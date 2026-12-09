@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestLegacyDNSHTTPRetiredWithStoredBundleAndAmbientBusinessConfiguration(t *testing.T) {
@@ -20,9 +21,7 @@ func TestLegacyDNSHTTPRetiredWithStoredBundleAndAmbientBusinessConfiguration(t *
 			t.Fatal("legacy bundle still served", r.Code, r.Body.String())
 		}
 		for _, host := range []string{app.Route.Hostname, "ambient.example.test", "old.example.test"} {
-			if strings.Contains(r.Body.String(), host) {
-				t.Fatal("retired endpoint leaked serving configuration", host)
-			}
+			testkit.Require(t, !strings.Contains(r.Body.String(), host), "retired endpoint leaked serving configuration", host)
 		}
 	}
 	check()
@@ -31,16 +30,10 @@ func TestLegacyDNSHTTPRetiredWithStoredBundleAndAmbientBusinessConfiguration(t *
 	bundle := signEdgeDNSBundle(model.EdgeDNSBundle{Version: "old-version", Generation: "old-generation", GeneratedAt: now, DNSNodeID: options.DNSNodeID, EdgeGroupID: options.EdgeGroupID, Zone: options.Zone, Records: []model.EdgeDNSRecord{{Name: "old.example.test", Type: "A", Values: options.AnswerIPs, TTL: 60, Status: model.EdgeRouteStatusActive}}}, server.bundleKeyring(), time.Minute)
 	publishFullEdgeDNSArtifactForTest(t, state, server, newEdgeDNSBundleArtifact(options, bundle, now))
 	before, _, found, err := state.GetActivePlatformArtifact(model.PlatformArtifactKindDNSAnswerBundle, edgeDNSBundleArtifactScopeKey(options), "full")
-	if err != nil || !found {
-		t.Fatal(err)
-	}
+	testkit.Require(t, !(err != nil || !found), err)
 	check()
 	after, _, found, err := state.GetActivePlatformArtifact(model.PlatformArtifactKindDNSAnswerBundle, edgeDNSBundleArtifactScopeKey(options), "full")
-	if err != nil || !found || after.ID != before.ID || after.ContentHash != before.ContentHash {
-		t.Fatal("retirement changed stored migration evidence", err)
-	}
+	testkit.Require(t, !(err != nil || !found || after.ID != before.ID || after.ContentHash != before.ContentHash), "retirement changed stored migration evidence", err)
 	r := performJSONRequest(t, server, http.MethodGet, strings.Replace(path, "token=edge-secret", "token=invalid", 1), "", nil)
-	if r.Code == http.StatusGone || r.Code == http.StatusOK {
-		t.Fatal("retired endpoint bypassed authorization", r.Code)
-	}
+	testkit.Require(t, !(r.Code == http.StatusGone || r.Code == http.StatusOK), "retired endpoint bypassed authorization", r.Code)
 }

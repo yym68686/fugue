@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"fugue/internal/trafficoverride"
 )
 
@@ -13,9 +14,7 @@ func TestTrafficOverrideStoreCASAndSigningKeyRotation(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	var initialized bool
 	mustNoErr(t, s.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM fugue_traffic_override_signing_keys)`).Scan(&initialized))
-	if initialized {
-		t.Fatal("store init must not create override signing state before the independent management path is used")
-	}
+	testkit.Require(t, !initialized, "store init must not create override signing state before the independent management path is used")
 	keyring, err := s.GetTrafficOverrideSigningKeyring()
 	if err != nil || keyring.Generation != 1 || keyring.CurrentKeyID == "" || keyring.CurrentPrivateKey == "" || keyring.CurrentPublicKey == "" {
 		t.Fatalf("unexpected initial keyring: %+v err=%v", keyring.Status(), err)
@@ -40,9 +39,7 @@ func TestTrafficOverrideStoreCASAndSigningKeyRotation(t *testing.T) {
 	candidate, err = trafficoverride.Sign(candidate, keyring.CurrentPrivateKey, keyring.CurrentKeyID)
 	mustNoErr(t, err)
 	stored, err := s.PutTrafficOverrideCAS(candidate, 0)
-	if err != nil || stored.Generation != 1 {
-		t.Fatalf("put override: %+v err=%v", stored, err)
-	}
+	testkit.Requiref(t, !(err != nil || stored.Generation != 1), "put override: %+v err=%v", stored, err)
 	if _, err := s.PutTrafficOverrideCAS(candidate, 0); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale create CAS must conflict: %v", err)
 	}

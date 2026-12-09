@@ -10,6 +10,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformsafety"
+	"fugue/internal/testkit"
 )
 
 func configureTestPlatformArtifactSigning(s *Store) {
@@ -54,9 +55,7 @@ func TestPlatformArtifactReleaseRollbackConsumerAndLKG(t *testing.T) {
 	mustNoErr(t, err)
 	content, err := s.GetPlatformArtifactContent(first.ContentHash)
 	mustNoErr(t, err)
-	if content.ContentHash != first.ContentHash || content.SizeBytes <= 0 || content.Content["weights"] == nil {
-		t.Fatalf("unexpected content-addressed artifact content: %+v", content)
-	}
+	testkit.Requiref(t, !(content.ContentHash != first.ContentHash || content.SizeBytes <= 0 || content.Content["weights"] == nil), "unexpected content-addressed artifact content: %+v", content)
 	second, err := s.CreatePlatformArtifact(model.PlatformArtifact{
 		ArtifactKind: model.PlatformArtifactKindEdgeRankingPolicy,
 		Scope:        scope,
@@ -69,43 +68,31 @@ func TestPlatformArtifactReleaseRollbackConsumerAndLKG(t *testing.T) {
 	mustNoErr(t, err)
 	second, err = s.ValidatePlatformArtifact(second.ID, passResults)
 	mustNoErr(t, err)
-	if first.Status != model.PlatformArtifactStatusValidated || second.Status != model.PlatformArtifactStatusValidated {
-		t.Fatalf("expected validated artifacts, got first=%s second=%s", first.Status, second.Status)
-	}
+	testkit.Requiref(t, !(first.Status != model.PlatformArtifactStatusValidated || second.Status != model.PlatformArtifactStatusValidated), "expected validated artifacts, got first=%s second=%s", first.Status, second.Status)
 	seedVerifiedPlatformLKG(t, s, first)
 	_, release, message, lkg, err := s.ReleasePlatformArtifact(second.ID, model.PlatformArtifactReleaseRequest{
 		ReleaseChannel: model.PlatformArtifactReleaseChannelFull,
 		IdempotencyKey: "release-rank-gen-2",
 	}, testPlatformPrincipal())
 	mustNoErr(t, err)
-	if release.Generation != second.Generation || message.Generation != second.Generation {
-		t.Fatalf("release/message generation mismatch: release=%+v message=%+v", release, message)
-	}
-	if release.VerificationState != model.PlatformArtifactVerificationStateServingUnverified ||
-		release.PinnedRollbackGeneration != first.Generation {
-		t.Fatalf("expected serving-unverified release pinned to first generation, got %+v", release)
-	}
-	if lkg == nil || lkg.Generation != first.Generation {
-		t.Fatalf("full release must retain the previous verified LKG until verification, got %+v", lkg)
-	}
+	testkit.Requiref(t, !(release.Generation != second.Generation || message.Generation != second.Generation), "release/message generation mismatch: release=%+v message=%+v", release, message)
+	testkit.Requiref(t, !(release.VerificationState != model.PlatformArtifactVerificationStateServingUnverified ||
+		release.PinnedRollbackGeneration != first.Generation), "expected serving-unverified release pinned to first generation, got %+v", release)
+	testkit.Requiref(t, !(lkg == nil || lkg.Generation != first.Generation), "full release must retain the previous verified LKG until verification, got %+v", lkg)
 	_, verifiedRelease, verifiedMessage, lkg, err := s.VerifyPlatformArtifactReleaseLKG(
 		release.ID,
 		completePlatformVerificationRequest(release.FencingToken, false),
 		testPlatformPrincipal(),
 	)
 	mustNoErr(t, err)
-	if verifiedRelease.VerificationState != model.PlatformArtifactVerificationStateVerified ||
+	testkit.Requiref(t, !(verifiedRelease.VerificationState != model.PlatformArtifactVerificationStateVerified ||
 		verifiedMessage.MessageType != model.PlatformReleaseMessageTypeVerifiedLKG ||
 		lkg == nil ||
 		lkg.Generation != second.Generation ||
-		!lkg.ExpiresAt.After(time.Now()) {
-		t.Fatalf("expected verified LKG for second generation, release=%+v message=%+v lkg=%+v", verifiedRelease, verifiedMessage, lkg)
-	}
+		!lkg.ExpiresAt.After(time.Now())), "expected verified LKG for second generation, release=%+v message=%+v lkg=%+v", verifiedRelease, verifiedMessage, lkg)
 	active, activeRelease, found, err := s.GetActivePlatformArtifact(model.PlatformArtifactKindEdgeRankingPolicy, "global", model.PlatformArtifactReleaseChannelFull)
 	mustNoErr(t, err)
-	if !found || active.ID != second.ID || activeRelease.ID != release.ID {
-		t.Fatalf("expected second active artifact, found=%t artifact=%+v release=%+v", found, active, activeRelease)
-	}
+	testkit.Requiref(t, !(!found || active.ID != second.ID || activeRelease.ID != release.ID), "expected second active artifact, found=%t artifact=%+v release=%+v", found, active, activeRelease)
 	heartbeatIssuedAt := time.Now().UTC().Add(-time.Second).Truncate(time.Millisecond)
 	consumer, err := s.UpsertPlatformConsumerHeartbeat(model.PlatformConsumerHeartbeatRequest{
 		ConsumerID:                "edge-worker-1",
@@ -130,10 +117,8 @@ func TestPlatformArtifactReleaseRollbackConsumerAndLKG(t *testing.T) {
 		ProbeStatus:               "unknown",
 	})
 	mustNoErr(t, err)
-	if consumer.DesiredGeneration != second.Generation || consumer.ActualGeneration != first.Generation {
-		t.Fatalf("unexpected consumer generation state: %+v", consumer)
-	}
-	if consumer.ReleaseSetID != "release-set-1" ||
+	testkit.Requiref(t, !(consumer.DesiredGeneration != second.Generation || consumer.ActualGeneration != first.Generation), "unexpected consumer generation state: %+v", consumer)
+	testkit.Requiref(t, !(consumer.ReleaseSetID != "release-set-1" ||
 		consumer.ExpectedConsumerSetID != "expected-set-1" ||
 		consumer.FencingToken != 7 ||
 		consumer.ProtocolVersion != model.PlatformConsumerProtocolVersionV1 ||
@@ -141,51 +126,37 @@ func TestPlatformArtifactReleaseRollbackConsumerAndLKG(t *testing.T) {
 		consumer.IssuedAt == nil || !consumer.IssuedAt.Equal(heartbeatIssuedAt) ||
 		consumer.GenerationSequence != second.GenerationSequence ||
 		consumer.EvidenceHash == "" ||
-		consumer.IdentityVerified {
-		t.Fatalf("unexpected shadow heartbeat envelope state: %+v", consumer)
-	}
+		consumer.IdentityVerified), "unexpected shadow heartbeat envelope state: %+v", consumer)
 	consumers, err := s.ListPlatformConsumers(model.PlatformArtifactKindEdgeRankingPolicy, "global")
 	mustNoErr(t, err)
-	if len(consumers) != 1 || consumers[0].ConsumerID != "edge-worker-1" {
-		t.Fatalf("expected one consumer, got %+v", consumers)
-	}
+	testkit.Requiref(t, !(len(consumers) != 1 || consumers[0].ConsumerID != "edge-worker-1"), "expected one consumer, got %+v", consumers)
 	target, rollbackRelease, rollbackMessage, rollbackLKG, err := s.RollbackPlatformArtifact(second.ID, model.PlatformArtifactRollbackRequest{
 		ReleaseChannel: model.PlatformArtifactReleaseChannelFull,
 		ToGeneration:   first.Generation,
 		Reason:         "test rollback",
 	}, testPlatformPrincipal())
 	mustNoErr(t, err)
-	if target.ID != first.ID || rollbackRelease.Generation != first.Generation || rollbackRelease.RollbackTargetGeneration != second.Generation || rollbackMessage.MessageType != model.PlatformReleaseMessageTypeRollback {
-		t.Fatalf("unexpected rollback state: target=%+v release=%+v message=%+v", target, rollbackRelease, rollbackMessage)
-	}
-	if rollbackLKG == nil || rollbackLKG.Generation != second.Generation {
-		t.Fatalf("rollback release must retain the second verified LKG until rollback verification, got %+v", rollbackLKG)
-	}
+	testkit.Requiref(t, !(target.ID != first.ID || rollbackRelease.Generation != first.Generation || rollbackRelease.RollbackTargetGeneration != second.Generation || rollbackMessage.MessageType != model.PlatformReleaseMessageTypeRollback), "unexpected rollback state: target=%+v release=%+v message=%+v", target, rollbackRelease, rollbackMessage)
+	testkit.Requiref(t, !(rollbackLKG == nil || rollbackLKG.Generation != second.Generation), "rollback release must retain the second verified LKG until rollback verification, got %+v", rollbackLKG)
 	_, rollbackRelease, rollbackMessage, rollbackLKG, err = s.VerifyPlatformArtifactReleaseLKG(
 		rollbackRelease.ID,
 		completePlatformVerificationRequest(rollbackRelease.FencingToken, false),
 		testPlatformPrincipal(),
 	)
 	mustNoErr(t, err)
-	if rollbackRelease.VerificationState != model.PlatformArtifactVerificationStateVerified ||
+	testkit.Requiref(t, !(rollbackRelease.VerificationState != model.PlatformArtifactVerificationStateVerified ||
 		rollbackMessage.MessageType != model.PlatformReleaseMessageTypeVerifiedLKG ||
 		rollbackLKG == nil ||
-		rollbackLKG.Generation != first.Generation {
-		t.Fatalf("expected verified rollback LKG for first generation, release=%+v message=%+v lkg=%+v", rollbackRelease, rollbackMessage, rollbackLKG)
-	}
+		rollbackLKG.Generation != first.Generation), "expected verified rollback LKG for first generation, release=%+v message=%+v lkg=%+v", rollbackRelease, rollbackMessage, rollbackLKG)
 	currentAfterRollback, err := s.GetPlatformLKG(model.PlatformArtifactKindEdgeRankingPolicy, "global")
 	mustNoErr(t, err)
-	if currentAfterRollback == nil || currentAfterRollback.ID != rollbackLKG.ID || currentAfterRollback.Generation != first.Generation {
-		t.Fatalf("verified rollback must become the current LKG: current=%+v rollback=%+v", currentAfterRollback, rollbackLKG)
-	}
+	testkit.Requiref(t, !(currentAfterRollback == nil || currentAfterRollback.ID != rollbackLKG.ID || currentAfterRollback.Generation != first.Generation), "verified rollback must become the current LKG: current=%+v rollback=%+v", currentAfterRollback, rollbackLKG)
 	historyAfterRollback, err := s.ListPlatformLKGHistory(model.PlatformArtifactKindEdgeRankingPolicy, "global", 10)
 	mustNoErr(t, err)
-	if len(historyAfterRollback) != 3 ||
+	testkit.Requiref(t, !(len(historyAfterRollback) != 3 ||
 		historyAfterRollback[0].ID != rollbackLKG.ID ||
 		historyAfterRollback[1].Generation != second.Generation ||
-		historyAfterRollback[2].Generation != first.Generation {
-		t.Fatalf("rollback must append an immutable verification event without deleting prior history: %+v", historyAfterRollback)
-	}
+		historyAfterRollback[2].Generation != first.Generation), "rollback must append an immutable verification event without deleting prior history: %+v", historyAfterRollback)
 }
 
 func TestPlatformLKGHistoryRetainsCurrentAndPreviousGenerations(t *testing.T) {
@@ -232,15 +203,11 @@ func TestPlatformLKGHistoryRetainsCurrentAndPreviousGenerations(t *testing.T) {
 		}
 		for index, snapshot := range history {
 			want := generations[len(generations)-1-index]
-			if snapshot.Generation != want {
-				t.Fatalf("history[%d] generation=%s, want %s", index, snapshot.Generation, want)
-			}
+			testkit.Requiref(t, snapshot.Generation == want, "history[%d] generation=%s, want %s", index, snapshot.Generation, want)
 		}
 		current, err := store.GetPlatformLKG(model.PlatformArtifactKindEdgeRouteBundle, "global")
 		mustNoErr(t, err)
-		if current == nil || current.ID != history[0].ID || current.Generation != generations[len(generations)-1] {
-			t.Fatalf("current LKG must remain the newest retained generation: current=%+v history=%+v", current, history)
-		}
+		testkit.Requiref(t, !(current == nil || current.ID != history[0].ID || current.Generation != generations[len(generations)-1]), "current LKG must remain the newest retained generation: current=%+v history=%+v", current, history)
 	}
 	assertHistory(s)
 
@@ -276,20 +243,14 @@ func TestPlatformLKGHistorySnapshotEquivalentRequiresSignedIdentity(t *testing.T
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
-	if !platformLKGHistorySnapshotEquivalent(existing, existing) {
-		t.Fatal("identical signed snapshots must be idempotent")
-	}
+	testkit.Require(t, platformLKGHistorySnapshotEquivalent(existing, existing), "identical signed snapshots must be idempotent")
 
 	mismatchedContent := existing
 	mismatchedContent.ContentHash = "content-hash-2"
-	if platformLKGHistorySnapshotEquivalent(existing, mismatchedContent) {
-		t.Fatal("same generation with different content must fail closed")
-	}
+	testkit.Require(t, !platformLKGHistorySnapshotEquivalent(existing, mismatchedContent), "same generation with different content must fail closed")
 	mismatchedSignature := existing
 	mismatchedSignature.SnapshotProvenance.Signature = "snapshot-signature-2"
-	if platformLKGHistorySnapshotEquivalent(existing, mismatchedSignature) {
-		t.Fatal("same generation with different snapshot signature must fail closed")
-	}
+	testkit.Require(t, !platformLKGHistorySnapshotEquivalent(existing, mismatchedSignature), "same generation with different snapshot signature must fail closed")
 }
 
 func TestPlatformServingUnverifiedCrashRecovery(t *testing.T) {
@@ -319,9 +280,7 @@ func TestPlatformServingUnverifiedCrashRecovery(t *testing.T) {
 		IdempotencyKey: "crash-before-verification",
 	}, testPlatformPrincipal())
 	mustNoErr(t, err)
-	if retainedLKG == nil || retainedLKG.ID != stableLKG.ID {
-		t.Fatalf("candidate release did not retain stable LKG: %+v", retainedLKG)
-	}
+	testkit.Requiref(t, !(retainedLKG == nil || retainedLKG.ID != stableLKG.ID), "candidate release did not retain stable LKG: %+v", retainedLKG)
 
 	restarted := newStoreTestDatabase(t, statePath)
 	configureTestPlatformArtifactSigning(restarted)
@@ -332,16 +291,12 @@ func TestPlatformServingUnverifiedCrashRecovery(t *testing.T) {
 		model.PlatformArtifactReleaseChannelFull,
 	)
 	mustNoErr(t, err)
-	if !found || activeArtifact.ID != candidate.ID || activeRelease.ID != candidateRelease.ID ||
+	testkit.Requiref(t, !(!found || activeArtifact.ID != candidate.ID || activeRelease.ID != candidateRelease.ID ||
 		activeRelease.VerificationState != model.PlatformArtifactVerificationStateServingUnverified ||
-		activeRelease.PinnedRollbackGeneration != stable.Generation {
-		t.Fatalf("serving-unverified state did not survive restart: artifact=%+v release=%+v", activeArtifact, activeRelease)
-	}
+		activeRelease.PinnedRollbackGeneration != stable.Generation), "serving-unverified state did not survive restart: artifact=%+v release=%+v", activeArtifact, activeRelease)
 	currentLKG, err := restarted.GetPlatformLKG(model.PlatformArtifactKindNodeDesiredState, "global")
 	mustNoErr(t, err)
-	if currentLKG == nil || currentLKG.ID != stableLKG.ID {
-		t.Fatalf("restart lost the stable LKG: %+v", currentLKG)
-	}
+	testkit.Requiref(t, !(currentLKG == nil || currentLKG.ID != stableLKG.ID), "restart lost the stable LKG: %+v", currentLKG)
 
 	_, rollbackRelease, _, rollbackLKG, err := restarted.RollbackPlatformArtifact(candidate.ID, model.PlatformArtifactRollbackRequest{
 		ReleaseChannel: model.PlatformArtifactReleaseChannelFull,
@@ -349,9 +304,7 @@ func TestPlatformServingUnverifiedCrashRecovery(t *testing.T) {
 		Reason:         "recover after coordinator crash",
 	}, testPlatformPrincipal())
 	mustNoErr(t, err)
-	if rollbackLKG == nil || rollbackLKG.ID != stableLKG.ID {
-		t.Fatalf("rollback replaced stable LKG before verification: %+v", rollbackLKG)
-	}
+	testkit.Requiref(t, !(rollbackLKG == nil || rollbackLKG.ID != stableLKG.ID), "rollback replaced stable LKG before verification: %+v", rollbackLKG)
 
 	restartedAgain := newStoreTestDatabase(t, statePath)
 	configureTestPlatformArtifactSigning(restartedAgain)
@@ -362,24 +315,18 @@ func TestPlatformServingUnverifiedCrashRecovery(t *testing.T) {
 		model.PlatformArtifactReleaseChannelFull,
 	)
 	mustNoErr(t, err)
-	if !found || recoveredRelease.ID != rollbackRelease.ID ||
-		recoveredRelease.VerificationState != model.PlatformArtifactVerificationStateServingUnverified {
-		t.Fatalf("rollback state did not survive second restart: %+v", recoveredRelease)
-	}
+	testkit.Requiref(t, !(!found || recoveredRelease.ID != rollbackRelease.ID ||
+		recoveredRelease.VerificationState != model.PlatformArtifactVerificationStateServingUnverified), "rollback state did not survive second restart: %+v", recoveredRelease)
 	_, _, _, verifiedRollbackLKG, err := restartedAgain.VerifyPlatformArtifactReleaseLKG(
 		recoveredRelease.ID,
 		completePlatformVerificationRequest(recoveredRelease.FencingToken, false),
 		testPlatformPrincipal(),
 	)
 	mustNoErr(t, err)
-	if verifiedRollbackLKG == nil || verifiedRollbackLKG.Generation != stable.Generation {
-		t.Fatalf("rollback verification did not restore stable generation: %+v", verifiedRollbackLKG)
-	}
+	testkit.Requiref(t, !(verifiedRollbackLKG == nil || verifiedRollbackLKG.Generation != stable.Generation), "rollback verification did not restore stable generation: %+v", verifiedRollbackLKG)
 	history, err := restartedAgain.ListPlatformLKGHistory(model.PlatformArtifactKindNodeDesiredState, "global", 10)
 	mustNoErr(t, err)
-	if len(history) != 2 || history[0].ID != verifiedRollbackLKG.ID || history[1].ID != stableLKG.ID {
-		t.Fatalf("crash recovery history lost an immutable verification event: %+v", history)
-	}
+	testkit.Requiref(t, !(len(history) != 2 || history[0].ID != verifiedRollbackLKG.ID || history[1].ID != stableLKG.ID), "crash recovery history lost an immutable verification event: %+v", history)
 }
 
 func TestPlatformGrayReleaseAbortDoesNotOverwriteFullLKG(t *testing.T) {
@@ -436,14 +383,10 @@ func TestPlatformGrayReleaseAbortDoesNotOverwriteFullLKG(t *testing.T) {
 	}
 	activeFull, _, found, err := s.GetActivePlatformArtifact(model.PlatformArtifactKindEdgeRouteBundle, "global", model.PlatformArtifactReleaseChannelFull)
 	mustNoErr(t, err)
-	if !found || activeFull.Generation != stable.Generation {
-		t.Fatalf("expected full channel to remain on stable generation, found=%t active=%+v", found, activeFull)
-	}
+	testkit.Requiref(t, !(!found || activeFull.Generation != stable.Generation), "expected full channel to remain on stable generation, found=%t active=%+v", found, activeFull)
 	fullLKG, err := s.GetPlatformLKG(model.PlatformArtifactKindEdgeRouteBundle, "global")
 	mustNoErr(t, err)
-	if fullLKG == nil || fullLKG.Generation != stable.Generation {
-		t.Fatalf("expected full LKG to remain stable after gray abort, got %+v", fullLKG)
-	}
+	testkit.Requiref(t, !(fullLKG == nil || fullLKG.Generation != stable.Generation), "expected full LKG to remain stable after gray abort, got %+v", fullLKG)
 }
 
 func TestPlatformBadFullReleaseDoesNotOverwriteVerifiedLKG(t *testing.T) {
@@ -460,9 +403,7 @@ func TestPlatformBadFullReleaseDoesNotOverwriteVerifiedLKG(t *testing.T) {
 		ReleaseChannel: model.PlatformArtifactReleaseChannelFull,
 	}, testPlatformPrincipal())
 	mustNoErr(t, err)
-	if lkg == nil || lkg.Generation != stable.Generation {
-		t.Fatalf("candidate release overwrote stable LKG before verification: %+v", lkg)
-	}
+	testkit.Requiref(t, !(lkg == nil || lkg.Generation != stable.Generation), "candidate release overwrote stable LKG before verification: %+v", lkg)
 	incomplete := completePlatformVerificationRequest(release.FencingToken, false)
 	incomplete.Evidence.PlatformEvidence = false
 	if _, _, _, _, err := s.VerifyPlatformArtifactReleaseLKG(release.ID, incomplete, testPlatformPrincipal()); !errors.Is(err, ErrConflict) {
@@ -470,9 +411,7 @@ func TestPlatformBadFullReleaseDoesNotOverwriteVerifiedLKG(t *testing.T) {
 	}
 	lkg, err = s.GetPlatformLKG(candidate.ArtifactKind, candidate.ScopeKey)
 	mustNoErr(t, err)
-	if lkg == nil || lkg.Generation != stable.Generation {
-		t.Fatalf("bad candidate must not overwrite verified LKG, got %+v", lkg)
-	}
+	testkit.Requiref(t, !(lkg == nil || lkg.Generation != stable.Generation), "bad candidate must not overwrite verified LKG, got %+v", lkg)
 }
 
 func TestPlatformReleaseFencingAndIdempotency(t *testing.T) {
@@ -494,17 +433,13 @@ func TestPlatformReleaseFencingAndIdempotency(t *testing.T) {
 	mustNoErr(t, err)
 	_, idempotentRelease, _, _, err := s.ReleasePlatformArtifact(first.ID, req, testPlatformPrincipal())
 	mustNoErr(t, err)
-	if idempotentRelease.ID != firstRelease.ID || idempotentRelease.FencingToken != firstRelease.FencingToken {
-		t.Fatalf("idempotent release created a second ledger entry: first=%+v repeated=%+v", firstRelease, idempotentRelease)
-	}
+	testkit.Requiref(t, !(idempotentRelease.ID != firstRelease.ID || idempotentRelease.FencingToken != firstRelease.FencingToken), "idempotent release created a second ledger entry: first=%+v repeated=%+v", firstRelease, idempotentRelease)
 	_, secondRelease, _, _, err := s.ReleasePlatformArtifact(second.ID, model.PlatformArtifactReleaseRequest{
 		ReleaseChannel: model.PlatformArtifactReleaseChannelFull,
 		IdempotencyKey: "dns-second-release",
 	}, testPlatformPrincipal())
 	mustNoErr(t, err)
-	if secondRelease.FencingToken <= firstRelease.FencingToken {
-		t.Fatalf("fencing token must increase monotonically: first=%d second=%d", firstRelease.FencingToken, secondRelease.FencingToken)
-	}
+	testkit.Requiref(t, secondRelease.FencingToken > firstRelease.FencingToken, "fencing token must increase monotonically: first=%d second=%d", firstRelease.FencingToken, secondRelease.FencingToken)
 	if _, _, _, _, err := s.VerifyPlatformArtifactReleaseLKG(firstRelease.ID, completePlatformVerificationRequest(firstRelease.FencingToken, false), testPlatformPrincipal()); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale release verification must fail, got %v", err)
 	}
@@ -554,14 +489,10 @@ func TestPlatformArtifactContentHashSurvivesJSONRoundTrip(t *testing.T) {
 	})
 	reloaded, err := s.GetPlatformArtifact(artifact.ID)
 	mustNoErr(t, err)
-	if reloaded.ContentHash != artifact.ContentHash {
-		t.Fatalf("content hash changed across persistence: created=%s reloaded=%s", artifact.ContentHash, reloaded.ContentHash)
-	}
-	if reloaded.SchemaVersion != model.PlatformArtifactSchemaVersionV1 ||
+	testkit.Requiref(t, reloaded.ContentHash == artifact.ContentHash, "content hash changed across persistence: created=%s reloaded=%s", artifact.ContentHash, reloaded.ContentHash)
+	testkit.Requiref(t, !(reloaded.SchemaVersion != model.PlatformArtifactSchemaVersionV1 ||
 		reloaded.GenerationSequence != 1 ||
-		reloaded.Provenance.Signature == "" {
-		t.Fatalf("artifact provenance did not survive persistence: %+v", reloaded)
-	}
+		reloaded.Provenance.Signature == ""), "artifact provenance did not survive persistence: %+v", reloaded)
 	if _, _, _, _, err := s.ReleasePlatformArtifact(reloaded.ID, model.PlatformArtifactReleaseRequest{
 		ReleaseChannel: model.PlatformArtifactReleaseChannelShadow,
 	}, testPlatformPrincipal()); err != nil {
@@ -577,9 +508,7 @@ func TestPlatformArtifactGenerationSequenceIsMonotonicAndRollbackOnlyExemption(t
 	mustNoErr(t, s.Init())
 	first := createValidatedPlatformArtifact(t, s, model.PlatformArtifactKindTrafficSafetyPolicy, "sequence-first", map[string]any{"min_healthy_edges": 1})
 	second := createValidatedPlatformArtifact(t, s, model.PlatformArtifactKindTrafficSafetyPolicy, "sequence-second", map[string]any{"min_healthy_edges": 2})
-	if first.GenerationSequence != 1 || second.GenerationSequence != 2 {
-		t.Fatalf("expected monotonic artifact sequences 1 and 2, got first=%d second=%d", first.GenerationSequence, second.GenerationSequence)
-	}
+	testkit.Requiref(t, !(first.GenerationSequence != 1 || second.GenerationSequence != 2), "expected monotonic artifact sequences 1 and 2, got first=%d second=%d", first.GenerationSequence, second.GenerationSequence)
 	request := model.PlatformArtifactReleaseRequest{
 		ReleaseChannel: model.PlatformArtifactReleaseChannelShadow,
 		IdempotencyKey: "sequence-second-release",
@@ -588,9 +517,7 @@ func TestPlatformArtifactGenerationSequenceIsMonotonicAndRollbackOnlyExemption(t
 	mustNoErr(t, err)
 	_, repeatedRelease, _, _, err := s.ReleasePlatformArtifact(second.ID, request, testPlatformPrincipal())
 	mustNoErr(t, err)
-	if repeatedRelease.ID != secondRelease.ID {
-		t.Fatalf("idempotent retry created a different release: first=%+v repeated=%+v", secondRelease, repeatedRelease)
-	}
+	testkit.Requiref(t, repeatedRelease.ID == secondRelease.ID, "idempotent retry created a different release: first=%+v repeated=%+v", secondRelease, repeatedRelease)
 	if _, _, _, _, err := s.ReleasePlatformArtifact(first.ID, model.PlatformArtifactReleaseRequest{
 		ReleaseChannel: model.PlatformArtifactReleaseChannelShadow,
 	}, testPlatformPrincipal()); !errors.Is(err, ErrConflict) {
@@ -674,9 +601,7 @@ func seedVerifiedPlatformLKG(t *testing.T, s *Store, artifact model.PlatformArti
 		IdempotencyKey: "seed-" + artifact.Generation,
 	}, testPlatformPrincipal())
 	mustNoErr(t, err)
-	if existing != nil {
-		t.Fatalf("expected no LKG before initial seed, got %+v", existing)
-	}
+	testkit.Requiref(t, existing == nil, "expected no LKG before initial seed, got %+v", existing)
 	_, _, _, lkg, err := s.VerifyPlatformArtifactReleaseLKG(
 		release.ID,
 		completePlatformVerificationRequest(release.FencingToken, true),

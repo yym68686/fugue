@@ -1,6 +1,7 @@
 package platformconfig
 
 import (
+	"fugue/internal/testkit"
 	"slices"
 	"testing"
 )
@@ -70,12 +71,8 @@ func TestHostedAliasAddressRequiresExactSameOwnerAndProbeGraph(t *testing.T) {
 			plan := &DNSReadinessPlan{Probes: []DNSReadinessProbe{p, q, x}, Records: []DNSReadinessRecord{{Hostname: parent, Targets: []DNSReadinessTarget{target}}, {Hostname: name, Targets: []DNSReadinessTarget{other}}}}
 			got := hostedAliasParents([]DNSIntent{r, a}, plan)[key]
 			decl := stableHostedAliasDeclarations(PlatformIntent{DNS: []DNSIntent{symbolic}}, PlatformIntent{DNS: []DNSIntent{next}})
-			if (got.host == parent && decl[name] == parent) != (tc == "exact") {
-				t.Fatal("incorrect reverse dependency", got, decl)
-			}
-			if tc == "exact" && !slices.Equal(plan.Records[1].Targets[0].ProbeIDs, []string{"q", "p"}) {
-				t.Fatal("changed original requirements")
-			}
+			testkit.Require(t, (got.host == parent && decl[name] == parent) == (tc == "exact"), "incorrect reverse dependency", got, decl)
+			testkit.Require(t, !(tc == "exact" && !slices.Equal(plan.Records[1].Targets[0].ProbeIDs, []string{"q", "p"})), "changed original requirements")
 		})
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"fugue/internal/releaseguardian"
+	"fugue/internal/testkit"
 	appsv1 "k8s.io/api/apps/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -14,12 +15,8 @@ import (
 
 func TestParseTargetsIsDataDrivenAndGroupScoped(t *testing.T) {
 	targets, err := parseTargets("edge-control,edge-pool-a,fugue-system,edge-control-alpha,fugue-fugue;edge-control,edge-pool-b,fugue-system,edge-control-beta,fugue-fugue")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(targets) != 2 || targets[0].Key.String() == targets[1].Key.String() {
-		t.Fatalf("targets=%+v", targets)
-	}
+	testkit.NoErr(t, err)
+	testkit.Requiref(t, !(len(targets) != 2 || targets[0].Key.String() == targets[1].Key.String()), "targets=%+v", targets)
 }
 
 func TestHistoricalArtifactEventsDoNotRequeueRuntimeReconciliation(t *testing.T) {
@@ -48,12 +45,8 @@ func TestParseArtifactRetentionConfigIsBoundedAndDataDriven(t *testing.T) {
 	t.Setenv("FUGUE_RELEASE_GUARDIAN_ARTIFACT_MAXIMUM_DELETES", "256")
 	t.Setenv("FUGUE_RELEASE_GUARDIAN_ARTIFACT_PRUNE_INTERVAL", "2m")
 	config, err := parseArtifactRetentionConfig()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if config.Policy.MinimumAge != 36*time.Hour || config.Policy.MinimumHistory != 48 || config.Policy.MaximumDeletes != 256 || config.Interval != 2*time.Minute {
-		t.Fatalf("config=%+v", config)
-	}
+	testkit.NoErr(t, err)
+	testkit.Requiref(t, !(config.Policy.MinimumAge != 36*time.Hour || config.Policy.MinimumHistory != 48 || config.Policy.MaximumDeletes != 256 || config.Interval != 2*time.Minute), "config=%+v", config)
 	for name, value := range map[string]string{
 		"FUGUE_RELEASE_GUARDIAN_ARTIFACT_MINIMUM_AGE":     "30m",
 		"FUGUE_RELEASE_GUARDIAN_ARTIFACT_MINIMUM_HISTORY": "7",
@@ -86,9 +79,7 @@ func TestParseCanaryRejectsUnboundedOrMalformedInput(t *testing.T) {
 
 func TestParseCanariesIsDataDrivenAndRejectsDuplicateTargets(t *testing.T) {
 	probes, err := parseProbes("edge-control-de,de,192.0.2.1:443,platform.example,/healthz,ok,10;edge-worker-de,de,192.0.2.1:443,platform.example,/healthz,ok,10")
-	if err != nil || len(probes) != 2 || probes[0].Key == probes[1].Key {
-		t.Fatalf("probes=%+v err=%v", probes, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(probes) != 2 || probes[0].Key == probes[1].Key), "probes=%+v err=%v", probes, err)
 	if _, err := parseProbes("edge-control-de,de,192.0.2.1:443,platform.example,/healthz,ok,10;edge-control-de,de,192.0.2.1:443,platform.example,/healthz,ok,10"); err == nil {
 		t.Fatal("duplicate canary target was accepted")
 	}
@@ -129,24 +120,16 @@ func TestGuardianEventFilterIgnoresUnrelatedNamespaceChurnAndRoutesTargets(t *te
 	depA := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "svc-api-deploy", Generation: 3}, Status: appsv1.DeploymentStatus{ObservedGeneration: 3, Replicas: 2, UpdatedReplicas: 2, ReadyReplicas: 2, AvailableReplicas: 2}}
 	depB := depA.DeepCopy()
 	depB.ResourceVersion = "999"
-	if deploymentMateriallyChanged(depA, depB) {
-		t.Fatal("resourceVersion-only Deployment update treated as material change")
-	}
+	testkit.Require(t, !deploymentMateriallyChanged(depA, depB), "resourceVersion-only Deployment update treated as material change")
 	depB.Status.ReadyReplicas = 1
-	if !deploymentMateriallyChanged(depA, depB) {
-		t.Fatal("ReadyReplicas change missed")
-	}
+	testkit.Require(t, deploymentMateriallyChanged(depA, depB), "ReadyReplicas change missed")
 
 	podA := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "svc-api-deploy-1"}, Status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}}}
 	podB := podA.DeepCopy()
 	podB.ResourceVersion = "1000"
-	if podMateriallyChanged(podA, podB) {
-		t.Fatal("resourceVersion-only Pod update treated as material change")
-	}
+	testkit.Require(t, !podMateriallyChanged(podA, podB), "resourceVersion-only Pod update treated as material change")
 	podB.Status.Conditions[0].Status = corev1.ConditionFalse
-	if !podMateriallyChanged(podA, podB) {
-		t.Fatal("Pod readiness change missed")
-	}
+	testkit.Require(t, podMateriallyChanged(podA, podB), "Pod readiness change missed")
 
 	holder := "holder-a"
 	trans := int32(2)
@@ -154,14 +137,10 @@ func TestGuardianEventFilterIgnoresUnrelatedNamespaceChurnAndRoutesTargets(t *te
 	leaseB := leaseA.DeepCopy()
 	now := metav1.NewMicroTime(time.Now().UTC())
 	leaseB.Spec.RenewTime = &now
-	if leaseOwnershipChanged(leaseA, leaseB) {
-		t.Fatal("routine Lease renew treated as ownership change")
-	}
+	testkit.Require(t, !leaseOwnershipChanged(leaseA, leaseB), "routine Lease renew treated as ownership change")
 	nextHolder := "holder-b"
 	leaseB.Spec.HolderIdentity = &nextHolder
-	if !leaseOwnershipChanged(leaseA, leaseB) {
-		t.Fatal("Lease holder change missed")
-	}
+	testkit.Require(t, leaseOwnershipChanged(leaseA, leaseB), "Lease holder change missed")
 
 	ready := true
 	slice := &discoveryv1.EndpointSlice{ObjectMeta: metav1.ObjectMeta{Name: "svc-api-dep-1", Labels: map[string]string{discoveryv1.LabelServiceName: "svc-api-dep"}}, Endpoints: []discoveryv1.Endpoint{{Conditions: discoveryv1.EndpointConditions{Ready: &ready}}}}

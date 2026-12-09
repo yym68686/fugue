@@ -3,6 +3,7 @@ package objectstorage
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"io"
 	"net/http"
 	"reflect"
@@ -35,13 +36,9 @@ func TestAuthorizeB2RefusesRestrictedKeysAndUnsafeEndpoints(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mock := b2TestTransport(func(r *http.Request) (*http.Response, error) {
-				if r.Method != http.MethodGet || r.URL.String() != b2AuthorizeURL {
-					t.Errorf("unexpected endpoint %s %s", r.Method, r.URL)
-				}
+				testkit.Checkf(t, !(r.Method != http.MethodGet || r.URL.String() != b2AuthorizeURL), "unexpected endpoint %s %s", r.Method, r.URL)
 				id, secret, ok := r.BasicAuth()
-				if !ok || id != tc.id || secret != "synthetic-secret" {
-					t.Error("expected only fixed-endpoint Basic auth")
-				}
+				testkit.Check(t, !(!ok || id != tc.id || secret != "synthetic-secret"), "expected only fixed-endpoint Basic auth")
 				return b2Response(200, strings.Replace(b2AuthFixture, tc.source, tc.replacement, 1))
 			})
 			if _, err := AuthorizeB2(ctx, tc.id, "synthetic-secret", mock); err == nil {
@@ -64,13 +61,9 @@ func TestB2ManagedBucketAndScopedKeyLifecycle(t *testing.T) {
 		if r.URL.String() == b2AuthorizeURL {
 			return b2Response(200, b2AuthFixture)
 		}
-		if r.Method != http.MethodPost || r.URL.Host != "api004.backblazeb2.com" || r.Header.Get("Authorization") != "synthetic-session" {
-			t.Error("wrong Native API destination or auth")
-		}
+		testkit.Check(t, !(r.Method != http.MethodPost || r.URL.Host != "api004.backblazeb2.com" || r.Header.Get("Authorization") != "synthetic-session"), "wrong Native API destination or auth")
 		var input map[string]any
-		if json.NewDecoder(r.Body).Decode(&input) != nil {
-			t.Fatal("invalid Native API request")
-		}
+		testkit.Require(t, json.NewDecoder(r.Body).Decode(&input) == nil, "invalid Native API request")
 		switch strings.TrimPrefix(r.URL.Path, "/b2api/v4/") {
 		case "b2_list_buckets":
 			if input["accountId"] != "012345abcdef" || input["bucketName"] != name {
@@ -114,20 +107,14 @@ func TestB2ManagedBucketAndScopedKeyLifecycle(t *testing.T) {
 		return b2Response(400, `{}`)
 	})
 	client, err := AuthorizeB2(ctx, "004012345abcdef0000000001", "synthetic-secret", mock)
-	if err != nil || client.Region != "us-west-004" {
-		t.Fatalf("authorization: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || client.Region != "us-west-004"), "authorization: %v", err)
 	for i := 0; i < 2; i++ {
 		id, err := client.ProvisionBucket(ctx, name)
-		if err != nil || id != "exact-bucket-id" {
-			t.Fatalf("provision: %s %v", id, err)
-		}
+		testkit.Requiref(t, !(err != nil || id != "exact-bucket-id"), "provision: %s %v", id, err)
 		client.BucketID = id
 	}
 	key, err := client.CreateCredential(ctx, grant, name, "read-only")
-	if err != nil || key.ID != keyID || key.Value != "synthetic-raw-key" || !reflect.DeepEqual(removed, []string{oldKeyID}) {
-		t.Fatalf("grant lifecycle error: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || key.ID != keyID || key.Value != "synthetic-raw-key" || !reflect.DeepEqual(removed, []string{oldKeyID})), "grant lifecycle error: %v", err)
 	client.BucketID = "foreign-id"
 	if err := client.DeleteBucket(ctx, name); err == nil || !exists {
 		t.Fatal("deleted with a mismatched bucket ID")

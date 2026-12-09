@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestRequestAppInternalHTTPStreamCapturesSSEFrames(t *testing.T) {
@@ -30,9 +31,7 @@ func TestRequestAppInternalHTTPStreamCapturesSSEFrames(t *testing.T) {
 		accepts = append(accepts, r.Header.Get("Accept"))
 		mu.Unlock()
 
-		if r.URL.Path != "/events" {
-			t.Fatalf("unexpected path %s", r.URL.Path)
-		}
+		testkit.Requiref(t, r.URL.Path == "/events", "unexpected path %s", r.URL.Path)
 		w.Header().Set("Content-Type", "text/event-stream")
 		flusher, _ := w.(http.Flusher)
 		w.WriteHeader(http.StatusOK)
@@ -76,15 +75,9 @@ func TestRequestAppInternalHTTPStreamCapturesSSEFrames(t *testing.T) {
 	}
 
 	for _, probe := range response.Probes {
-		if !probe.Timing.HeadersObserved {
-			t.Fatalf("expected headers observed, got %+v", probe)
-		}
-		if !probe.Timing.BodyByteObserved {
-			t.Fatalf("expected first body byte observed, got %+v", probe)
-		}
-		if !probe.Timing.SSEEventObserved {
-			t.Fatalf("expected first SSE event observed, got %+v", probe)
-		}
+		testkit.Requiref(t, probe.Timing.HeadersObserved, "expected headers observed, got %+v", probe)
+		testkit.Requiref(t, probe.Timing.BodyByteObserved, "expected first body byte observed, got %+v", probe)
+		testkit.Requiref(t, probe.Timing.SSEEventObserved, "expected first SSE event observed, got %+v", probe)
 		if len(probe.FirstChunks) < 2 {
 			t.Fatalf("expected at least 2 chunk samples, got %+v", probe.FirstChunks)
 		}
@@ -98,9 +91,7 @@ func TestRequestAppInternalHTTPStreamCapturesSSEFrames(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	if len(accepts) != 2 || accepts[0] != "*/*" || accepts[1] != "text/event-stream" {
-		t.Fatalf("unexpected Accept headers %+v", accepts)
-	}
+	testkit.Requiref(t, !(len(accepts) != 2 || accepts[0] != "*/*" || accepts[1] != "text/event-stream"), "unexpected Accept headers %+v", accepts)
 }
 
 func TestRequestAppInternalHTTPStreamMarksHeadersOnlyStall(t *testing.T) {
@@ -151,19 +142,9 @@ func TestRequestAppInternalHTTPStreamMarksHeadersOnlyStall(t *testing.T) {
 		t.Fatalf("expected 1 probe, got %+v", response.Probes)
 	}
 	probe := response.Probes[0]
-	if probe.StatusCode != http.StatusOK {
-		t.Fatalf("expected status 200, got %+v", probe)
-	}
-	if !probe.Timing.HeadersObserved || probe.Timing.BodyByteObserved {
-		t.Fatalf("expected headers without body bytes, got %+v", probe)
-	}
-	if !probe.HeadersOnlyStall {
-		t.Fatalf("expected headers_only_stall=true, got %+v", probe)
-	}
-	if probe.Timing.TimeToFirstBodyMS != 0 {
-		t.Fatalf("expected no first body byte timing, got %+v", probe.Timing)
-	}
-	if probe.Timing.TotalTimeMS < 50 {
-		t.Fatalf("expected total time to reflect timeout, got %+v", probe.Timing)
-	}
+	testkit.Requiref(t, probe.StatusCode == http.StatusOK, "expected status 200, got %+v", probe)
+	testkit.Requiref(t, !(!probe.Timing.HeadersObserved || probe.Timing.BodyByteObserved), "expected headers without body bytes, got %+v", probe)
+	testkit.Requiref(t, probe.HeadersOnlyStall, "expected headers_only_stall=true, got %+v", probe)
+	testkit.Requiref(t, probe.Timing.TimeToFirstBodyMS == 0, "expected no first body byte timing, got %+v", probe.Timing)
+	testkit.Requiref(t, probe.Timing.TotalTimeMS >= 50, "expected total time to reflect timeout, got %+v", probe.Timing)
 }

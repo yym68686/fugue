@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 type recordingQueue struct {
@@ -54,9 +55,7 @@ func TestScheduleReportsOnlyQueuesSupportedWork(t *testing.T) {
 		{ID: "already-queued", Status: active, UpdaterVersion: "v1"},
 		{ID: "upgrade", Status: active, UpdaterVersion: "v1"},
 	}}
-	if err := ScheduleReports(context.Background(), q, "v2", func(current, target string) bool { return current != target }); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, ScheduleReports(context.Background(), q, "v2", func(current, target string) bool { return current != target }))
 	want := []string{
 		"can-report:unsupported",
 		"can-report:current", "report:current",
@@ -64,9 +63,7 @@ func TestScheduleReportsOnlyQueuesSupportedWork(t *testing.T) {
 		"can-report:already-queued", "can-upgrade:already-queued", "has-upgrade:already-queued", "report:already-queued",
 		"can-report:upgrade", "can-upgrade:upgrade", "has-upgrade:upgrade", "upgrade:upgrade", "report:upgrade",
 	}
-	if !slices.Equal(q.calls, want) {
-		t.Fatalf("commands = %v, want %v", q.calls, want)
-	}
+	testkit.Requiref(t, slices.Equal(q.calls, want), "commands = %v, want %v", q.calls, want)
 }
 
 func TestScheduleReportsHonorsCancellationAndQueueErrors(t *testing.T) {

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 )
@@ -52,9 +53,7 @@ func TestPreparedBillingStatementsPreserveResultsWithoutForegroundPreparation(t 
 	mustNoErr(t, secondStore.WarmBillingStatements(context.Background(), 4))
 	var lastAccruedAt time.Time
 	mustNoErr(t, s.db.QueryRow("SELECT last_accrued_at FROM fugue_tenant_billing WHERE tenant_id = $1", tenant.ID).Scan(&lastAccruedAt))
-	if !lastAccruedAt.Equal(beforeWarm) {
-		t.Fatal("preparation executed billing accrual")
-	}
+	testkit.Require(t, lastAccruedAt.Equal(beforeWarm), "preparation executed billing accrual")
 	stages := map[string]time.Duration{}
 	second, err := secondStore.GetTenantBillingSnapshot(WithReadStageObserver(context.Background(), func(name string, duration time.Duration) { stages[name] += duration }), []string{tenant.ID})
 	mustNoErr(t, err)
@@ -67,9 +66,7 @@ func TestPreparedBillingStatementsPreserveResultsWithoutForegroundPreparation(t 
 	first.Billings[0].UpdatedAt = time.Time{}
 	second.Billings[0].LastAccruedAt = time.Time{}
 	second.Billings[0].UpdatedAt = time.Time{}
-	if !reflect.DeepEqual(first.Billings, second.Billings) {
-		t.Fatal("preparation changed billing results")
-	}
+	testkit.Require(t, reflect.DeepEqual(first.Billings, second.Billings), "preparation changed billing results")
 }
 
 func TestBillingStatementWarmDistinctConnectionsAndReplacement(t *testing.T) {
@@ -90,9 +87,7 @@ func TestBillingStatementWarmDistinctConnectionsAndReplacement(t *testing.T) {
 			held = append(held, conn)
 			var count int
 			err = conn.QueryRowContext(context.Background(), "SELECT count(*) FROM pg_prepared_statements WHERE statement = ANY($1::text[])", []string{billingSnapshotInputsSQL, billingSnapshotLocksSQL, billingSnapshotPersistSQL, billingSnapshotEventsSQL}).Scan(&count)
-			if err != nil || count != 4 {
-				t.Errorf("connection %d: prepared=%d error=%v", i, count, err)
-			}
+			testkit.Checkf(t, !(err != nil || count != 4), "connection %d: prepared=%d error=%v", i, count, err)
 		}
 		for _, conn := range held {
 			_ = conn.Close()
@@ -132,9 +127,7 @@ func TestBillingStatementWarmCannotWarmSeparateAPIPool(t *testing.T) {
 		var got int
 		queries := []string{billingSnapshotInputsSQL, billingSnapshotLocksSQL, billingSnapshotPersistSQL, billingSnapshotEventsSQL}
 		err := pool.db.QueryRowContext(t.Context(), "SELECT count(*) FROM pg_prepared_statements WHERE statement = ANY($1::text[])", queries).Scan(&got)
-		if err != nil || got != want {
-			t.Fatalf("prepared=%d, want %d: %v", got, want, err)
-		}
+		testkit.Requiref(t, !(err != nil || got != want), "prepared=%d, want %d: %v", got, want, err)
 	}
 	workerPool, apiPool := openPool(), openPool()
 	mustNoErr(t, workerPool.WarmBillingStatements(t.Context(), 1))

@@ -13,6 +13,7 @@ import (
 	"fugue/internal/platformproducer"
 	"fugue/internal/platformsafety"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 func refreshFixture(t *testing.T, address string) reconfigurationFixture {
@@ -85,14 +86,10 @@ func testProducerServingRefresh(t *testing.T, address string) {
 				t.Fatal("unsafe refresh admitted")
 			}
 			lkg, err := f.s.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, p.TargetScope)
-			if err != nil || !reflect.DeepEqual(lkg, &f.lkg) {
-				t.Fatal("refresh altered LKG", err)
-			}
+			testkit.Require(t, !(err != nil || !reflect.DeepEqual(lkg, &f.lkg)), "refresh altered LKG", err)
 			if scenario != "success" && scenario != "superseded retry" {
 				a, _, found, err := f.s.GetActivePlatformArtifact(f.old.ArtifactKind, f.old.ScopeKey, "shadow")
-				if err != nil || !found || a.ID != f.old.ID {
-					t.Fatal("rejected refresh changed policy", err)
-				}
+				testkit.Require(t, !(err != nil || !found || a.ID != f.old.ID), "rejected refresh changed policy", err)
 			}
 		})
 	}
@@ -104,9 +101,7 @@ func TestProducerServingRefreshPostgres(t *testing.T) {
 		t.Skip("disposable PostgreSQL not configured")
 	}
 	u, err := url.Parse(address)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("requires disposable loopback database")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires disposable loopback database")
 	testProducerServingRefresh(t, address)
 }
 
@@ -144,8 +139,6 @@ func (f *reconfigurationFixture) seedCompletedPublication(t *testing.T, policy, 
 
 	mustNoErr(t, err)
 	stored, err := f.s.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, f.policy.TargetScope)
-	if err != nil || stored == nil {
-		t.Fatal("seeded LKG", err)
-	}
+	testkit.Require(t, !(err != nil || stored == nil), "seeded LKG", err)
 	f.lkg = *stored
 }

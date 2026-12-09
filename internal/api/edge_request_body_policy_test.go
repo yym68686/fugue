@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestDeriveEdgeRouteBindingCarriesAppScopedRequestBodyPolicies(t *testing.T) {
@@ -39,16 +40,12 @@ func TestDeriveEdgeRouteBindingCarriesAppScopedRequestBodyPolicies(t *testing.T)
 		nil,
 	)
 
-	if binding.Status != model.EdgeRouteStatusActive {
-		t.Fatalf("expected valid policy route to stay active, got %+v", binding)
-	}
+	testkit.Requiref(t, binding.Status == model.EdgeRouteStatusActive, "expected valid policy route to stay active, got %+v", binding)
 	if len(binding.RequestBodyPolicies) != 1 {
 		t.Fatalf("expected request body policy in signed route material, got %+v", binding.RequestBodyPolicies)
 	}
 	policy := binding.RequestBodyPolicies[0]
-	if policy.Name != "source-imports" || policy.MaxBytes != 167772160 || policy.TimeoutSeconds != 300 || policy.MaxConcurrent != 2 {
-		t.Fatalf("unexpected request body policy: %+v", policy)
-	}
+	testkit.Requiref(t, !(policy.Name != "source-imports" || policy.MaxBytes != 167772160 || policy.TimeoutSeconds != 300 || policy.MaxConcurrent != 2), "unexpected request body policy: %+v", policy)
 }
 
 func TestDeriveEdgeRouteBindingFailsInvalidOptInPolicyClosed(t *testing.T) {
@@ -72,10 +69,6 @@ func TestDeriveEdgeRouteBindingFailsInvalidOptInPolicyClosed(t *testing.T) {
 		nil,
 	)
 
-	if binding.Status != model.EdgeRouteStatusUnavailable || binding.UpstreamURL != "" {
-		t.Fatalf("expected invalid opt-in policy to fail route closed, got %+v", binding)
-	}
-	if binding.StatusReason != "invalid app edge request body policy" {
-		t.Fatalf("unexpected invalid policy reason %q", binding.StatusReason)
-	}
+	testkit.Requiref(t, !(binding.Status != model.EdgeRouteStatusUnavailable || binding.UpstreamURL != ""), "expected invalid opt-in policy to fail route closed, got %+v", binding)
+	testkit.Requiref(t, binding.StatusReason == "invalid app edge request body policy", "unexpected invalid policy reason %q", binding.StatusReason)
 }

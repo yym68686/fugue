@@ -7,21 +7,18 @@ import (
 	"time"
 
 	"fugue/internal/store/contract"
+	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
 )
 
 func TestUpdaterTokenRotationPreservesServingStateAndFencesConcurrentWriters(t *testing.T) {
 	db, err := sql.Open("pgx", testpostgres.Database(t, ""))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	ctx := t.Context()
 	request := contract.NodeUpdaterEdgeToken{EdgeID: "updater-fixture", GroupID: "edge-group-fixture", Region: "original-region", Country: "xx"}
 	firstPrefix, firstToken, err := IssueForUpdater(ctx, db, request)
-	if err != nil || firstPrefix == "" || firstToken == "" {
-		t.Fatalf("initial registration failed: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || firstPrefix == "" || firstToken == ""), "initial registration failed: %v", err)
 	wrongGroup := request
 	wrongGroup.GroupID = "edge-group-unrelated"
 	if prefix, token, err := IssueForUpdater(ctx, db, wrongGroup); !errors.Is(err, contract.ErrConflict) || prefix != "" || token != "" {
@@ -41,9 +38,7 @@ WHERE id=$1`, request.EdgeID, heartbeatAt); err != nil {
 	request.ObservedTokenPrefix = firstPrefix
 	request.Region = "other-region"
 	secondPrefix, secondToken, err := IssueForUpdater(ctx, db, request)
-	if err != nil || secondPrefix == "" || secondToken == firstToken {
-		t.Fatalf("bounded credential rotation failed: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || secondPrefix == "" || secondToken == firstToken), "bounded credential rotation failed: %v", err)
 	if _, _, err := IssueForUpdater(ctx, db, request); !errors.Is(err, contract.ErrConflict) {
 		t.Fatalf("rotation with a stale prefix returned %v", err)
 	}
@@ -59,9 +54,7 @@ WHERE id=$1`, request.EdgeID, heartbeatAt); err != nil {
 	var lastHeartbeat time.Time
 	err = db.QueryRowContext(ctx, `SELECT healthy, route_bundle_version, region, canary_weight, last_heartbeat_at
 FROM fugue_edge_nodes WHERE id=$1`, request.EdgeID).Scan(&healthy, &route, &region, &weight, &lastHeartbeat)
-	if err != nil || !healthy || route != "active-route" || region != "original-region" || weight != 47 || !lastHeartbeat.Equal(heartbeatAt) {
-		t.Fatalf("rotation changed serving state: healthy=%v route=%s region=%s weight=%d heartbeat=%s error=%v", healthy, route, region, weight, lastHeartbeat, err)
-	}
+	testkit.Requiref(t, !(err != nil || !healthy || route != "active-route" || region != "original-region" || weight != 47 || !lastHeartbeat.Equal(heartbeatAt)), "rotation changed serving state: healthy=%v route=%s region=%s weight=%d heartbeat=%s error=%v", healthy, route, region, weight, lastHeartbeat, err)
 	if _, err := db.ExecContext(ctx, `UPDATE fugue_edge_nodes SET workload_mode='static' WHERE id=$1`, request.EdgeID); err != nil {
 		t.Fatal(err)
 	}

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestCompletedDeployCandidatesPageThroughEqualCompletionTimes(t *testing.T) {
@@ -41,9 +42,7 @@ func TestCompletedDeployCandidatesPageThroughEqualCompletionTimes(t *testing.T) 
 	for {
 		page, err := s.ListCompletedDeployCandidates(t.Context(), tenant, app, now.Add(-time.Minute), cursor)
 		mustNoErr(t, err)
-		if len(page) > CompletedDeployCandidatePageSize {
-			t.Fatal("unbounded page")
-		}
+		testkit.Require(t, len(page) <= CompletedDeployCandidatePageSize, "unbounded page")
 		for _, op := range page {
 			if !strings.HasPrefix(op.ID, "candidate-") || seen[op.ID] || op.ConfigBaseSpec != nil || op.DesiredSource == nil {
 				t.Fatalf("unexpected candidate: id=%s duplicate=%t source=%t config baseline=%t", op.ID, seen[op.ID], op.DesiredSource != nil, op.ConfigBaseSpec != nil)

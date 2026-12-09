@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func recoveryPlan() *platformconfig.DNSReadinessPlan {
@@ -20,13 +21,9 @@ func TestRecoveryConstraintsAreLocalAndComplete(t *testing.T) {
 			plan := recoveryPlan()
 			original, _ := json.Marshal(plan)
 			before, err := recoveryConstraints(plan)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			afterInput, _ := json.Marshal(plan)
-			if string(afterInput) != string(original) {
-				t.Fatal("signed plan mutated")
-			}
+			testkit.Require(t, string(afterInput) == string(original), "signed plan mutated")
 			switch mode {
 			case "unrelated":
 				plan.Records[1].MinimumHealthyEdges++
@@ -60,29 +57,19 @@ func TestRecoveryConstraintsAreLocalAndComplete(t *testing.T) {
 			}
 			after, err := recoveryConstraints(plan)
 			if mode == "missing probe" {
-				if err == nil {
-					t.Fatal("missing dependency accepted")
-				}
+				testkit.Require(t, err != nil, "missing dependency accepted")
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			if mode == "publication" || mode == "order" {
-				if !reflect.DeepEqual(before, after) {
-					t.Fatal("identity or iteration order changed constraints")
-				}
+				testkit.Require(t, reflect.DeepEqual(before, after), "identity or iteration order changed constraints")
 				return
 			}
 			if mode == "unrelated" {
-				if before["a"] != after["a"] || before["b"] == after["b"] {
-					t.Fatal("unrelated record changed probe recovery")
-				}
+				testkit.Require(t, !(before["a"] != after["a"] || before["b"] == after["b"]), "unrelated record changed probe recovery")
 				return
 			}
-			if before["a"] == after["a"] || before["b"] != after["b"] {
-				t.Fatal("relevant constraint was lost or affected unrelated record")
-			}
+			testkit.Require(t, !(before["a"] == after["a"] || before["b"] != after["b"]), "relevant constraint was lost or affected unrelated record")
 		})
 	}
 }

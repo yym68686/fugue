@@ -22,6 +22,7 @@ import (
 	"fugue/internal/originbinding"
 	"fugue/internal/routeprobe"
 	"fugue/internal/routeproof"
+	"fugue/internal/testkit"
 )
 
 // Recover a real signed cache without contacting the authority after its
@@ -59,10 +60,8 @@ func TestOriginVIPColdStartRejectsReusedAddress(t *testing.T) {
 		s.Config.CachePath = cachePath
 	})
 	before, ok := worker.Bundle()
-	if !ok || len(before.Routes) != 1 || len(before.Routes[0].Upstreams) != 1 || before.Routes[0].Upstreams[0].OriginBinding == nil ||
-		!before.Routes[0].Upstreams[0].OriginBinding.ValidUntil.Equal(until) {
-		t.Fatal("the signed publication omitted the reserved origin lease")
-	}
+	testkit.Require(t, !(!ok || len(before.Routes) != 1 || len(before.Routes[0].Upstreams) != 1 || before.Routes[0].Upstreams[0].OriginBinding == nil ||
+		!before.Routes[0].Upstreams[0].OriginBinding.ValidUntil.Equal(until)), "the signed publication omitted the reserved origin lease")
 	mustNoErr(t, os.WriteFile(gate+".cached", nil, 0o600))
 	deadline := time.NewTimer(95 * time.Second)
 	defer deadline.Stop()
@@ -80,9 +79,7 @@ func TestOriginVIPColdStartRejectsReusedAddress(t *testing.T) {
 		case <-poll.C:
 		}
 	}
-	if time.Now().Before(until.Add(originbinding.ClockMargin)) {
-		t.Fatal("fixture reassigned the address before its lease fence expired")
-	}
+	testkit.Require(t, !time.Now().Before(until.Add(originbinding.ClockMargin)), "fixture reassigned the address before its lease fence expired")
 	// New process-local state: no SyncOnce, no in-memory bundle and no
 	// dispatch evidence. Only the original signed cache can supply the route.
 	restarted := NewServiceWithEdgeSources(worker.Config, worker.RouteBundleSource, InventoryProducerConfig{}, log.New(io.Discard, "", 0))
@@ -130,9 +127,7 @@ func exerciseSignedVIPThroughCaddy(t *testing.T, binary string, route model.Edge
 		t.Fatal("signed authority publication was not applied by Caddy", s.Status())
 	}
 	wantIdentity := routeproof.OriginDispatchIdentity(route, route.Upstreams[0])
-	if wantIdentity == "" || routeproof.OriginDispatchIdentity(bundle.Routes[0], bundle.Routes[0].Upstreams[0]) != wantIdentity {
-		t.Fatal("signed publication changed the verified physical binding")
-	}
+	testkit.Require(t, !(wantIdentity == "" || routeproof.OriginDispatchIdentity(bundle.Routes[0], bundle.Routes[0].Upstreams[0]) != wantIdentity), "signed publication changed the verified physical binding")
 	observeRetirement := func(ready bool) {
 		t.Helper()
 		observer := os.Getenv("FUGUE_TEST_VIP_OBSERVER_BINARY")
@@ -292,9 +287,7 @@ func startSignedVIPCaddy(t *testing.T, s *Service, binary, host, observerCA stri
 			conn.Close()
 			break
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("isolated Caddy admin did not start", err)
-		}
+		testkit.Require(t, !time.Now().After(deadline), "isolated Caddy admin did not start", err)
 		time.Sleep(20 * time.Millisecond)
 	}
 	s.Config.CaddyAdminURL = "http://" + admin
@@ -305,9 +298,7 @@ func startSignedVIPCaddy(t *testing.T, s *Service, binary, host, observerCA stri
 	s.Config.CaddyStaticTLSCertFile = filepath.Join(state, "tls.crt")
 	s.Config.CaddyStaticTLSKeyFile = filepath.Join(state, "tls.key")
 	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM([]byte(cert + "\n")) {
-		t.Fatal("invalid fixture TLS certificate")
-	}
+	testkit.Require(t, roots.AppendCertsFromPEM([]byte(cert+"\n")), "invalid fixture TLS certificate")
 	transport := &http.Transport{
 		TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
 		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {

@@ -2,6 +2,7 @@ package declarativerelease
 
 import (
 	"bytes"
+	"fugue/internal/testkit"
 	"testing"
 )
 
@@ -12,13 +13,9 @@ func TestManifestTemplateAddsAThirdGroupUsingOnlyRegistryData(t *testing.T) {
 	})
 	mustNoErr(t, err)
 	for _, value := range []string{"edge-control-gamma", "edge-group-metro-gamma", `"fugue.io/edge-group":"gamma"`} {
-		if !bytes.Contains(raw, []byte(value)) {
-			t.Fatalf("third group manifest lost %q: %s", value, raw)
-		}
+		testkit.Requiref(t, bytes.Contains(raw, []byte(value)), "third group manifest lost %q: %s", value, raw)
 	}
-	if !bytes.Contains(raw, []byte("${RUNTIME_ENV}")) {
-		t.Fatalf("runtime shell variable was interpreted as a manifest placeholder: %s", raw)
-	}
+	testkit.Requiref(t, bytes.Contains(raw, []byte("${RUNTIME_ENV}")), "runtime shell variable was interpreted as a manifest placeholder: %s", raw)
 	if _, err := MaterializeManifestTemplate(template, map[string]string{"CONTROL_NAME": "edge-control-gamma"}); err == nil {
 		t.Fatal("template with unresolved group variables was accepted")
 	}

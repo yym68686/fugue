@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 // The fake API supports the real lock, refresh and reservation path, so these
@@ -102,25 +103,15 @@ func TestPlacementAfterOOMReportsActualConstraintAndRetryInputs(t *testing.T) {
 			_, reservation, err := s.tryReservePlacement(ctx, "build-a")
 			var placement *builderPlacementError
 			var memory *BuilderMemoryAdmissionError
-			if !errors.As(err, &placement) || errors.As(err, &memory) || reservation != "" {
-				t.Fatalf("wrong rejection: %s %v", reservation, err)
-			}
-			if placement.Inspection.Profile != "heavy" || placement.Inspection.Demand.MemoryBytes != (2<<30)+(1<<20) || placement.Inspection.Demand.EphemeralBytes != 12<<30 {
-				t.Fatalf("lost effective retry inputs: %+v", placement.Inspection)
-			}
+			testkit.Requiref(t, !(!errors.As(err, &placement) || errors.As(err, &memory) || reservation != ""), "wrong rejection: %s %v", reservation, err)
+			testkit.Requiref(t, !(placement.Inspection.Profile != "heavy" || placement.Inspection.Demand.MemoryBytes != (2<<30)+(1<<20) || placement.Inspection.Demand.EphemeralBytes != 12<<30), "lost effective retry inputs: %+v", placement.Inspection)
 			var fact model.BuilderAttemptEvidence
 			var diagnostics map[string]any
 			ctx = WithBuilderEvidenceRecorder(ctx, func(f model.BuilderAttemptEvidence, d map[string]any) { fact, diagnostics = f, d })
 			recordBuilderAttempt(ctx, "build-a", builderJobAttempt{Number: 3, OOMRetryCount: 1, EphemeralRetryCount: 1}, time.Now(), err)
-			if fact.Outcome != "rejected" || !hasBuilderCause(fact, test.cause) || hasBuilderCause(fact, "builder_memory_not_increased") || fact.MemoryLimitBytes != 0 {
-				t.Fatalf("incorrect execution evidence: %+v", fact)
-			}
-			if diagnostics["builder_placement"] == nil || diagnostics["effective_policy"] == nil || diagnostics["execution_started"] != false {
-				t.Fatalf("missing decision evidence: %+v", diagnostics)
-			}
-			if test.resource == "summary" && len(fact.MissingEvidence) == 0 {
-				t.Fatal("missing statistics presented as complete evidence")
-			}
+			testkit.Requiref(t, !(fact.Outcome != "rejected" || !hasBuilderCause(fact, test.cause) || hasBuilderCause(fact, "builder_memory_not_increased") || fact.MemoryLimitBytes != 0), "incorrect execution evidence: %+v", fact)
+			testkit.Requiref(t, !(diagnostics["builder_placement"] == nil || diagnostics["effective_policy"] == nil || diagnostics["execution_started"] != false), "missing decision evidence: %+v", diagnostics)
+			testkit.Require(t, !(test.resource == "summary" && len(fact.MissingEvidence) == 0), "missing statistics presented as complete evidence")
 		})
 	}
 }
@@ -131,9 +122,7 @@ func TestPlacementAfterOOMWaitsForCapacityAndReservesEscalatedStorage(t *testing
 	if err != nil || reservation == "" || reads.Load() < 4 {
 		t.Fatalf("did not wait and revalidate: %+v %s %v reads=%d", placement, reservation, err, reads.Load())
 	}
-	if placement.AllocatedDemand.MemoryBytes <= 2<<30 || placement.AllocatedDemand.EphemeralBytes != 12<<30 {
-		t.Fatalf("unsafe retry allocation: %+v", placement)
-	}
+	testkit.Requiref(t, !(placement.AllocatedDemand.MemoryBytes <= 2<<30 || placement.AllocatedDemand.EphemeralBytes != 12<<30), "unsafe retry allocation: %+v", placement)
 }
 
 func TestPlacementWaitIsBoundedAndDoesNotRestartJobRetry(t *testing.T) {

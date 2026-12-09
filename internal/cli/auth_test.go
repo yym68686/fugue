@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"fmt"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -21,21 +22,15 @@ func TestAuthCredentialStoreUsesFileFallbackAndPrecedence(t *testing.T) {
 
 	cred, err := saveAuthCredential("HTTPS://API.EXAMPLE.COM/", "saved-token")
 	mustNoErr(t, err)
-	if cred.Source != string(authTokenSourceSavedFile) {
-		t.Fatalf("expected file credential source, got %q", cred.Source)
-	}
+	testkit.Requiref(t, cred.Source == string(authTokenSourceSavedFile), "expected file credential source, got %q", cred.Source)
 	info, err := os.Stat(configPath)
 	mustNoErr(t, err)
 	if info.Mode().Perm() != authConfigFileMode {
 		t.Fatalf("expected config mode %o, got %o", authConfigFileMode, info.Mode().Perm())
 	}
 	loaded, ok, err := loadSavedAuthCredential("https://api.example.com")
-	if err != nil || !ok {
-		t.Fatalf("load saved credential ok=%t err=%v", ok, err)
-	}
-	if loaded.Token != "saved-token" {
-		t.Fatalf("unexpected saved token %q", loaded.Token)
-	}
+	testkit.Requiref(t, !(err != nil || !ok), "load saved credential ok=%t err=%v", ok, err)
+	testkit.Requiref(t, loaded.Token == "saved-token", "unexpected saved token %q", loaded.Token)
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
@@ -69,37 +64,25 @@ func TestAuthLoginStatusLogoutAndSavedTokenUse(t *testing.T) {
 
 	stdout, _, err := runAuthCLI("--base-url", server.URL, "auth", "login", "--token", secret)
 	mustNoErr(t, err)
-	if !strings.Contains(stdout, "Saved Fugue API key") || strings.Contains(stdout, secret) {
-		t.Fatalf("unexpected login output %q", stdout)
-	}
+	testkit.Requiref(t, !(!strings.Contains(stdout, "Saved Fugue API key") || strings.Contains(stdout, secret)), "unexpected login output %q", stdout)
 
 	stdout, _, err = runAuthCLI("--base-url", server.URL, "auth", "status")
 	mustNoErr(t, err)
 	for _, want := range []string{"Status: API key configured", "Active source:", "Token: sha256:"} {
-		if !strings.Contains(stdout, want) {
-			t.Fatalf("expected status output to contain %q, got %q", want, stdout)
-		}
+		testkit.Requiref(t, strings.Contains(stdout, want), "expected status output to contain %q, got %q", want, stdout)
 	}
-	if strings.Contains(stdout, secret) {
-		t.Fatalf("status leaked token: %q", stdout)
-	}
+	testkit.Requiref(t, !strings.Contains(stdout, secret), "status leaked token: %q", stdout)
 
 	stdout, _, err = runAuthCLI("--base-url", server.URL, "tenant", "ls")
 	mustNoErr(t, err)
-	if !strings.Contains(stdout, "Acme") {
-		t.Fatalf("expected tenant output, got %q", stdout)
-	}
+	testkit.Requiref(t, strings.Contains(stdout, "Acme"), "expected tenant output, got %q", stdout)
 
 	stdout, _, err = runAuthCLI("--base-url", server.URL, "auth", "logout")
 	mustNoErr(t, err)
-	if !strings.Contains(stdout, "Removed saved Fugue API key") {
-		t.Fatalf("unexpected logout output %q", stdout)
-	}
+	testkit.Requiref(t, strings.Contains(stdout, "Removed saved Fugue API key"), "unexpected logout output %q", stdout)
 	stdout, _, err = runAuthCLI("--base-url", server.URL, "auth", "status")
 	mustNoErr(t, err)
-	if !strings.Contains(stdout, "Status: no API key configured") {
-		t.Fatalf("expected no auth status, got %q", stdout)
-	}
+	testkit.Requiref(t, strings.Contains(stdout, "Status: no API key configured"), "expected no auth status, got %q", stdout)
 }
 
 func TestSaveTokenFlagPersistsVerifiedRootToken(t *testing.T) {
@@ -117,18 +100,12 @@ func TestSaveTokenFlagPersistsVerifiedRootToken(t *testing.T) {
 
 	stdout, stderr, err := runAuthCLI("--base-url", server.URL, "--token", secret, "--save-token", "tenant", "ls")
 	mustNoErr(t, err)
-	if !strings.Contains(stderr, "Saved Fugue API key") {
-		t.Fatalf("expected save-token progress on stderr, got %q", stderr)
-	}
-	if !strings.Contains(stdout, "Acme") {
-		t.Fatalf("expected tenant output, got %q", stdout)
-	}
+	testkit.Requiref(t, strings.Contains(stderr, "Saved Fugue API key"), "expected save-token progress on stderr, got %q", stderr)
+	testkit.Requiref(t, strings.Contains(stdout, "Acme"), "expected tenant output, got %q", stdout)
 
 	stdout, stderr, err = runAuthCLI("--base-url", server.URL, "tenant", "ls")
 	mustNoErr(t, err)
-	if !strings.Contains(stdout, "Acme") {
-		t.Fatalf("expected tenant output, got %q", stdout)
-	}
+	testkit.Requiref(t, strings.Contains(stdout, "Acme"), "expected tenant output, got %q", stdout)
 }
 
 func newAuthCommandTestServer(t *testing.T, token string) *httptest.Server {

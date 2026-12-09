@@ -1,22 +1,15 @@
 package model
 
 import "testing"
+import "fugue/internal/testkit"
 
 func TestRWOStorageClassSameNodeOnlineMountCapability(t *testing.T) {
 	t.Parallel()
 
-	if !AppRWOStorageClassSupportsSameNodeOnlineMount(AppStorageClassFugueLocalRWO) {
-		t.Fatal("expected fugue-local-rwo to support same-node online mount")
-	}
-	if !AppRWOStorageClassSupportsSameNodeOnlineMount(AppStorageClassFugueLonghornRWO) {
-		t.Fatal("expected filesystem Longhorn RWO to support same-node online mount")
-	}
-	if AppRWOStorageClassSupportsSameNodeOnlineMount(AppStorageClassFugueWorkspaceRWO) {
-		t.Fatal("expected fugue-workspace-rwo not to support same-node online mount")
-	}
-	if AppRWOStorageClassSupportsSameNodeOnlineMount("fast-rwo") {
-		t.Fatal("expected unknown RWO storage class not to advertise same-node online mount support")
-	}
+	testkit.Require(t, AppRWOStorageClassSupportsSameNodeOnlineMount(AppStorageClassFugueLocalRWO), "expected fugue-local-rwo to support same-node online mount")
+	testkit.Require(t, AppRWOStorageClassSupportsSameNodeOnlineMount(AppStorageClassFugueLonghornRWO), "expected filesystem Longhorn RWO to support same-node online mount")
+	testkit.Require(t, !AppRWOStorageClassSupportsSameNodeOnlineMount(AppStorageClassFugueWorkspaceRWO), "expected fugue-workspace-rwo not to support same-node online mount")
+	testkit.Require(t, !AppRWOStorageClassSupportsSameNodeOnlineMount("fast-rwo"), "expected unknown RWO storage class not to advertise same-node online mount support")
 }
 
 func TestPersistentStorageSpecSupportsSameNodeOnlineRollout(t *testing.T) {
@@ -29,36 +22,24 @@ func TestPersistentStorageSpecSupportsSameNodeOnlineRollout(t *testing.T) {
 			{Kind: AppPersistentStorageMountKindDirectory, Path: "/workspace"},
 		},
 	}
-	if !AppPersistentStorageSpecSupportsSameNodeOnlineRollout(spec) {
-		t.Fatal("expected fugue-local-rwo movable RWO storage to support same-node online rollout")
-	}
+	testkit.Require(t, AppPersistentStorageSpecSupportsSameNodeOnlineRollout(spec), "expected fugue-local-rwo movable RWO storage to support same-node online rollout")
 	longhorn := *spec
 	longhorn.StorageClassName = AppStorageClassFugueLonghornRWO
-	if !AppPersistentStorageSpecSupportsSameNodeOnlineRollout(&longhorn) {
-		t.Fatal("expected Longhorn RWO to request validated same-node online rollout")
-	}
+	testkit.Require(t, AppPersistentStorageSpecSupportsSameNodeOnlineRollout(&longhorn), "expected Longhorn RWO to request validated same-node online rollout")
 
 	unsupported := *spec
 	unsupported.StorageClassName = AppStorageClassFugueWorkspaceRWO
-	if AppPersistentStorageSpecSupportsSameNodeOnlineRollout(&unsupported) {
-		t.Fatal("expected fugue-workspace-rwo movable RWO storage not to support same-node online rollout")
-	}
+	testkit.Require(t, !AppPersistentStorageSpecSupportsSameNodeOnlineRollout(&unsupported), "expected fugue-workspace-rwo movable RWO storage not to support same-node online rollout")
 
 	shared := *spec
 	shared.Mode = AppPersistentStorageModeSharedProjectRWX
-	if AppPersistentStorageSpecSupportsSameNodeOnlineRollout(&shared) {
-		t.Fatal("shared RWX storage should not request same-node pinning")
-	}
+	testkit.Require(t, !AppPersistentStorageSpecSupportsSameNodeOnlineRollout(&shared), "shared RWX storage should not request same-node pinning")
 }
 
 func TestStorageEventIndicatesSameNodeOnlineMountUnsupported(t *testing.T) {
 	t.Parallel()
 
 	message := "MountVolume.SetUp failed: verifyMount: device already mounted at /var/lib/kubelet/pods/demo"
-	if !StorageEventIndicatesSameNodeOnlineMountUnsupported(message) {
-		t.Fatal("expected verifyMount device already mounted message to be classified")
-	}
-	if StorageEventIndicatesSameNodeOnlineMountUnsupported("Unable to attach or mount volumes: timed out waiting for the condition") {
-		t.Fatal("expected generic mount timeout not to be classified as same-node online mount unsupported")
-	}
+	testkit.Require(t, StorageEventIndicatesSameNodeOnlineMountUnsupported(message), "expected verifyMount device already mounted message to be classified")
+	testkit.Require(t, !StorageEventIndicatesSameNodeOnlineMountUnsupported("Unable to attach or mount volumes: timed out waiting for the condition"), "expected generic mount timeout not to be classified as same-node online mount unsupported")
 }

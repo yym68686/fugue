@@ -24,6 +24,7 @@ import (
 	"fugue/internal/platformcontrol"
 	"fugue/internal/routeprobe"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 func TestIsolatedDNSShadowRevalidatesSourceBetweenRecoveringSweeps(t *testing.T) {
@@ -72,9 +73,7 @@ func TestIsolatedDNSShadowRevalidatesSourceBetweenRecoveringSweeps(t *testing.T)
 			return
 		}
 		got := r.Header.Get("If-None-Match")
-		if (n == 1 || n == 6) && got != "" || n != 1 && n != 6 && got != validator {
-			t.Errorf("unexpected cache validator on read %d: %q", n, got)
-		}
+		testkit.Checkf(t, !((n == 1 || n == 6) && got != "" || n != 1 && n != 6 && got != validator), "unexpected cache validator on read %d: %q", n, got)
 		if got != "" && got == validator {
 			w.Header().Set("ETag", validator)
 			w.Header().Set(dnsroutewire.ObservedAtHeader, response.Snapshot.ObservedAt.Format(time.RFC3339Nano))
@@ -161,9 +160,7 @@ func TestIsolatedDNSShadowDefersOnlyAfterExactServingAdvance(t *testing.T) {
 			var checks atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				checks.Add(1)
-				if r.URL.Path != "/v1/platform-state/consumers/assignment" || r.URL.Query().Get("serving_only") != "true" {
-					t.Error("shadow advance must check current serving selection")
-				}
+				testkit.Check(t, !(r.URL.Path != "/v1/platform-state/consumers/assignment" || r.URL.Query().Get("serving_only") != "true"), "shadow advance must check current serving selection")
 				json.NewEncoder(w).Encode(model.PlatformConsumerAssignmentResponse{Assignments: []model.PlatformConsumerAssignment{remote}})
 			}))
 			defer server.Close()
@@ -245,9 +242,7 @@ func TestIsolatedDNSShadowSucceedsWhileServingLockedAndPreservesCheckpoint(t *te
 		mustNoErr(t, os.WriteFile(path, retained[path], 0600))
 	}
 	worker := s.newIsolatedDNSShadowValidator()
-	if worker == nil || worker.Config.CachePath == s.Config.CachePath || worker.platformServing.Load() != nil {
-		t.Fatal("not isolated")
-	}
+	testkit.Require(t, !(worker == nil || worker.Config.CachePath == s.Config.CachePath || worker.platformServing.Load() != nil), "not isolated")
 	s.platformConsumerMu.Lock()
 	done := make(chan struct{})
 	go func() { defer close(done); s.syncIsolatedDNSShadowOnce(context.Background(), worker) }()
@@ -264,9 +259,7 @@ func TestIsolatedDNSShadowSucceedsWhileServingLockedAndPreservesCheckpoint(t *te
 	before := s.platformServing.Load()
 	rejected.Store(true)
 	s.syncIsolatedDNSShadowOnce(context.Background(), worker)
-	if reports.Load() != 2 || s.Status().PlatformCandidate.State != "failed" || s.platformServing.Load() != before || s.platformServingError != "retained source unavailable" {
-		t.Fatal("rejected shadow changed serving")
-	}
+	testkit.Require(t, !(reports.Load() != 2 || s.Status().PlatformCandidate.State != "failed" || s.platformServing.Load() != before || s.platformServingError != "retained source unavailable"), "rejected shadow changed serving")
 	rejected.Store(false)
 	restarted := s.newIsolatedDNSShadowValidator()
 	s.syncIsolatedDNSShadowOnce(context.Background(), restarted)
@@ -294,14 +287,10 @@ func TestIsolatedDNSShadowSucceedsWhileServingLockedAndPreservesCheckpoint(t *te
 	case <-time.After(3 * time.Second):
 		t.Fatal("isolated validator did not stop with parent")
 	}
-	if !s.isolatedShadowStarted.Load() {
-		t.Fatal("production loop retained legacy shared validation")
-	}
+	testkit.Require(t, s.isolatedShadowStarted.Load(), "production loop retained legacy shared validation")
 	for path, want := range retained {
 		got, err := os.ReadFile(path)
-		if err != nil || !reflect.DeepEqual(got, want) {
-			t.Fatal("shadow changed retained file", path, err)
-		}
+		testkit.Require(t, !(err != nil || !reflect.DeepEqual(got, want)), "shadow changed retained file", path, err)
 	}
 }
 
@@ -318,9 +307,7 @@ func TestIsolatedDNSShadowSourceCursorCannotAdvanceServingCursor(t *testing.T) {
 	mustNoErr(t, err)
 	raw, _ := json.Marshal(snapshot)
 	var next model.PlatformDNSRouteSourceSnapshot
-	if json.Unmarshal(raw, &next) != nil {
-		t.Fatal("snapshot copy")
-	}
+	testkit.Require(t, json.Unmarshal(raw, &next) == nil, "snapshot copy")
 	for i := range next.Scopes {
 		for j := range next.Scopes[i].Lanes {
 			next.Scopes[i].Lanes[j].FencingToken++
@@ -331,9 +318,7 @@ func TestIsolatedDNSShadowSourceCursorCannotAdvanceServingCursor(t *testing.T) {
 	worker := s.newIsolatedDNSShadowValidator()
 	mustNoErr(t, worker.advanceDNSRouteCursor(next))
 	after, err := os.ReadFile(path)
-	if err != nil || !reflect.DeepEqual(before, after) {
-		t.Fatal("candidate advanced serving source cursor", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(before, after)), "candidate advanced serving source cursor", err)
 	mustNoErr(t, s.advanceDNSRouteCursor(snapshot))
 	if err := worker.advanceDNSRouteCursor(snapshot); err == nil {
 		t.Fatal("candidate source cursor rollback accepted")

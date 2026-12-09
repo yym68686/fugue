@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"fugue/internal/platformconsumer"
+	"fugue/internal/testkit"
 )
 
 func TestDNSRenewalRetiresOnlySupersededPhysicalRead(t *testing.T) {
@@ -59,9 +60,7 @@ func TestDNSRenewalRetiresOnlySupersededPhysicalRead(t *testing.T) {
 	defer releaseLate()
 	current, finish := pointer.publication.Load().renewalContext(parent)
 	defer finish()
-	if late.Err() == nil || current.Err() != nil || pointer.Load() != a || parent.Err() != nil {
-		t.Fatal("rollback reused an old installation or canceled the current one")
-	}
+	testkit.Require(t, !(late.Err() == nil || current.Err() != nil || pointer.Load() != a || parent.Err() != nil), "rollback reused an old installation or canceled the current one")
 }
 
 func TestDNSRenewalLocalCompletionDoesNotRetirePublication(t *testing.T) {
@@ -73,11 +72,7 @@ func TestDNSRenewalLocalCompletionDoesNotRetirePublication(t *testing.T) {
 	next, finish := p.renewalContext(parent)
 	defer finish()
 	stop()
-	if first.Err() == nil || next.Err() != nil || p.lifetime.Err() != nil {
-		t.Fatal("completed request retired a different observer")
-	}
+	testkit.Require(t, !(first.Err() == nil || next.Err() != nil || p.lifetime.Err() != nil), "completed request retired a different observer")
 	end()
-	if !errors.Is(context.Cause(next), context.Canceled) || errors.Is(context.Cause(next), platformconsumer.ErrAssignmentChanged) {
-		t.Fatal("parent cancellation mislabeled as a publication change")
-	}
+	testkit.Require(t, !(!errors.Is(context.Cause(next), context.Canceled) || errors.Is(context.Cause(next), platformconsumer.ErrAssignmentChanged)), "parent cancellation mislabeled as a publication change")
 }

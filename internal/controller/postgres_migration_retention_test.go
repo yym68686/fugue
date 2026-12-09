@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestMigrationRetentionKeepsSourceVolumeAndOnlyRemovesUnstartedReplica(t *testing.T) {
@@ -115,9 +116,7 @@ func TestMigrationRetentionKeepsSourceVolumeAndOnlyRemovesUnstartedReplica(t *te
 				deployment.ResourceKind = runtime.CloudNativePGClusterKind
 				var ready bool
 				ready, _, _, err = (&Service{}).managedBackingServicesRolloutReady(context.Background(), &kubeClient{baseURL: srv.URL, client: srv.Client()}, "tenant", app, []runtime.ManagedBackingServiceDeployment{deployment})
-				if ready {
-					t.Fatal("rollout must still wait for observed scale-down")
-				}
+				testkit.Require(t, !ready, "rollout must still wait for observed scale-down")
 			} else {
 				err = retainUnscheduledMigrationReplica(context.Background(), &kubeClient{baseURL: srv.URL, client: srv.Client()}, "tenant", app, deployment, cluster, []kubePod{primary, old})
 			}
@@ -129,9 +128,7 @@ func TestMigrationRetentionKeepsSourceVolumeAndOnlyRemovesUnstartedReplica(t *te
 			if scenario == "resume-retained" {
 				wantDeletes = 1
 			}
-			if err != nil || patches != want || deletes != wantDeletes {
-				t.Fatalf("patches=%d deletes=%d err=%v", patches, deletes, err)
-			}
+			testkit.Requiref(t, !(err != nil || patches != want || deletes != wantDeletes), "patches=%d deletes=%d err=%v", patches, deletes, err)
 		})
 	}
 }

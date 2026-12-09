@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"testing"
 )
 
@@ -50,9 +51,7 @@ func verifyPlatformArtifactGenerationFilter(t *testing.T, s *Store) {
 		if len(full) != want || len(metadata) != want {
 			t.Fatal("exact filter changed case/scope/kind or applied limit first", generation, len(full), len(metadata))
 		}
-		if want == 1 && (full[0].ID != one.ID || full[0].Content == nil || metadata[0].ID != one.ID || metadata[0].Content != nil) {
-			t.Fatal("generation query lost content/metadata projection")
-		}
+		testkit.Require(t, !(want == 1 && (full[0].ID != one.ID || full[0].Content == nil || metadata[0].ID != one.ID || metadata[0].Content != nil)), "generation query lost content/metadata projection")
 	}
 	wantDuplicates, wantRows := 2, 3
 	{

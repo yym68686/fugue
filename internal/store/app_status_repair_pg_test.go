@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestPostgresAppStatusRepairSkipsLockedRows(t *testing.T) {
@@ -36,10 +37,7 @@ WHERE id = $1`, app.ID)
 SELECT status_json->>'phase', spec_json->>'image', updated_at
 FROM fugue_apps WHERE id = $1`, app.ID).Scan(&storedPhase, &storedImage, &updatedAt)
 		mustNoErr(t, err)
-		if storedPhase != phase || storedImage != app.Spec.Image || !updatedAt.Equal(app.UpdatedAt.Truncate(time.Microsecond)) {
-			t.Fatalf("%s stored phase=%s image=%s updatedAt=%s; want %s, %s, %s",
-				app.Name, storedPhase, storedImage, updatedAt, phase, app.Spec.Image, app.UpdatedAt)
-		}
+		testkit.Requiref(t, !(storedPhase != phase || storedImage != app.Spec.Image || !updatedAt.Equal(app.UpdatedAt.Truncate(time.Microsecond))), "%s stored phase=%s image=%s updatedAt=%s; want %s, %s, %s", app.Name, storedPhase, storedImage, updatedAt, phase, app.Spec.Image, app.UpdatedAt)
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	mustNoErr(t, err)

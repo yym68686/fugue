@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -31,9 +32,7 @@ func TestAdminCockpitReadOnlyOverview(t *testing.T) {
 		"dns-us",
 		"admin_writes=disabled_until_action_plan",
 	} {
-		if !strings.Contains(stdout, want) {
-			t.Fatalf("expected stdout to contain %q, got %q", want, stdout)
-		}
+		testkit.Requiref(t, strings.Contains(stdout, want), "expected stdout to contain %q, got %q", want, stdout)
 	}
 }
 
@@ -49,12 +48,8 @@ func TestAdminCockpitJSONAndEdgeCases(t *testing.T) {
 			mustNoErr(t, err)
 			var payload adminCockpitPayload
 			mustNoErr(t, json.Unmarshal([]byte(stdout), &payload))
-			if payload.ReleasePath == "" {
-				t.Fatalf("expected release path in payload: %+v", payload)
-			}
-			if payload.Backup == nil {
-				t.Fatalf("expected backup status in payload: %+v", payload)
-			}
+			testkit.Requiref(t, payload.ReleasePath != "", "expected release path in payload: %+v", payload)
+			testkit.Requiref(t, payload.Backup != nil, "expected backup status in payload: %+v", payload)
 			switch mode {
 			case adminCockpitFixtureModeEmpty:
 				if len(payload.ClusterNodes) != 0 {

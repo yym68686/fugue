@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func schedulingAPIFixtureDecision() model.SchedulingDecision {
@@ -33,13 +34,9 @@ func TestSchedulingDecisionTenantAPIExplainsRejectionWithoutPlatformDetails(t *t
 		rec := mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+suffix, key, nil, http.StatusOK)
 		body := rec.Body.String()
 		for _, private := range []string{"private-physical-node", "private-pv-identity", "private-label", "private-affinity-value", "scheduling_diagnostics"} {
-			if strings.Contains(body, private) {
-				t.Errorf("%s leaked %s: %s", suffix, private, body)
-			}
+			testkit.Checkf(t, !strings.Contains(body, private), "%s leaked %s: %s", suffix, private, body)
 		}
-		if !strings.Contains(body, "memory_request_budget_exceeded") {
-			t.Errorf("%s lost actionable reason: %s", suffix, body)
-		}
+		testkit.Checkf(t, strings.Contains(body, "memory_request_budget_exceeded"), "%s lost actionable reason: %s", suffix, body)
 		if suffix == "/diagnosis" {
 			var out struct {
 				Diagnosis model.OperationDiagnosis `json:"diagnosis"`
@@ -48,9 +45,7 @@ func TestSchedulingDecisionTenantAPIExplainsRejectionWithoutPlatformDetails(t *t
 			if out.Diagnosis.Confidence != "confirmed" || out.Diagnosis.ConfirmedCause == nil || out.Diagnosis.SchedulingDecision == nil || len(out.Diagnosis.MissingEvidence) != 0 {
 				t.Fatalf("incorrect diagnosis: %+v", out.Diagnosis)
 			}
-			if strings.Contains(body, "previous_container_logs") || strings.Contains(body, "inspect application logs") {
-				t.Fatalf("pre-Pod rejection misdiagnosed as application failure: %s", body)
-			}
+			testkit.Requiref(t, !(strings.Contains(body, "previous_container_logs") || strings.Contains(body, "inspect application logs")), "pre-Pod rejection misdiagnosed as application failure: %s", body)
 		}
 	}
 	admin := performJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/evidence?include_payload=true", "test-platform-bootstrap", nil)
@@ -61,8 +56,6 @@ func TestSchedulingDecisionTenantAPIExplainsRejectionWithoutPlatformDetails(t *t
 	_, otherKey, _ := state.CreateAPIKey(other.ID, "reader", []string{"app.read"})
 	for _, suffix := range []string{"/diagnosis", "/evidence?include_payload=true", "/timeline?include_payload=true", "/debug-bundle"} {
 		rec := performJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+suffix, otherKey, nil)
-		if rec.Code != http.StatusForbidden {
-			t.Errorf("cross-tenant access %s: %d", suffix, rec.Code)
-		}
+		testkit.Checkf(t, rec.Code == http.StatusForbidden, "cross-tenant access %s: %d", suffix, rec.Code)
 	}
 }

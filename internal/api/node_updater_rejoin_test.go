@@ -16,6 +16,7 @@ import (
 
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestValidKubernetesBootstrapTokenComponent(t *testing.T) {
@@ -124,19 +125,13 @@ func TestNodeUpdaterClusterRejoinIssuesReusesAndRevokesBoundedCredential(t *test
 	}
 
 	first, warnings := server.nodeUpdaterClusterRejoin(context.Background(), principal, updater)
-	if len(warnings) != 0 {
-		t.Fatalf("unexpected first rejoin warnings: %v", warnings)
-	}
-	if first.Status != model.NodeUpdaterClusterRejoinStatusCredentialReady ||
+	testkit.Requiref(t, len(warnings) == 0, "unexpected first rejoin warnings: %v", warnings)
+	testkit.Requiref(t, !(first.Status != model.NodeUpdaterClusterRejoinStatusCredentialReady ||
 		first.Reason != "kubernetes_node_not_found" ||
 		first.Credential == nil ||
 		first.Credential.Class != nodeUpdaterRejoinCredentialClass ||
-		!strings.HasPrefix(first.Credential.Token, "K10"+strings.Repeat("a", 64)+"::") {
-		t.Fatalf("unexpected first rejoin plan: %+v", first)
-	}
-	if postCount != 1 {
-		t.Fatalf("bootstrap Secret posts = %d, want 1", postCount)
-	}
+		!strings.HasPrefix(first.Credential.Token, "K10"+strings.Repeat("a", 64)+"::")), "unexpected first rejoin plan: %+v", first)
+	testkit.Requiref(t, postCount == 1, "bootstrap Secret posts = %d, want 1", postCount)
 	if first.Credential.ExpiresAt.Nanosecond() != 0 {
 		t.Fatalf("first credential expiry has sub-second precision: %s", first.Credential.ExpiresAt.Format(time.RFC3339Nano))
 	}
@@ -152,26 +147,16 @@ func TestNodeUpdaterClusterRejoinIssuesReusesAndRevokesBoundedCredential(t *test
 	}
 
 	second, warnings := server.nodeUpdaterClusterRejoin(context.Background(), principal, updater)
-	if len(warnings) != 0 {
-		t.Fatalf("unexpected reused rejoin warnings: %v", warnings)
-	}
-	if second.Credential == nil || second.Credential.Token != first.Credential.Token || postCount != 1 {
-		t.Fatalf("expected the active bounded credential to be reused: first=%+v second=%+v posts=%d", first, second, postCount)
-	}
+	testkit.Requiref(t, len(warnings) == 0, "unexpected reused rejoin warnings: %v", warnings)
+	testkit.Requiref(t, !(second.Credential == nil || second.Credential.Token != first.Credential.Token || postCount != 1), "expected the active bounded credential to be reused: first=%+v second=%+v posts=%d", first, second, postCount)
 
 	mu.Lock()
 	nodePresent = true
 	mu.Unlock()
 	third, warnings := server.nodeUpdaterClusterRejoin(context.Background(), principal, updater)
-	if len(warnings) != 0 {
-		t.Fatalf("unexpected cleanup warnings: %v", warnings)
-	}
-	if third.Status != model.NodeUpdaterClusterRejoinStatusNotRequired || third.Reason != "node_present" {
-		t.Fatalf("unexpected node-present plan: %+v", third)
-	}
-	if deleteCount != 1 {
-		t.Fatalf("bootstrap Secret deletes = %d, want 1", deleteCount)
-	}
+	testkit.Requiref(t, len(warnings) == 0, "unexpected cleanup warnings: %v", warnings)
+	testkit.Requiref(t, !(third.Status != model.NodeUpdaterClusterRejoinStatusNotRequired || third.Reason != "node_present"), "unexpected node-present plan: %+v", third)
+	testkit.Requiref(t, deleteCount == 1, "bootstrap Secret deletes = %d, want 1", deleteCount)
 
 	events, err := stateStore.ListAuditEvents("", true, 100)
 	mustNoErr(t, err)
@@ -179,9 +164,7 @@ func TestNodeUpdaterClusterRejoinIssuesReusesAndRevokesBoundedCredential(t *test
 	for _, event := range events {
 		actionCounts[event.Action]++
 		for _, value := range event.Metadata {
-			if strings.Contains(value, first.Credential.Token) {
-				t.Fatalf("audit event leaked bootstrap token: %+v", event)
-			}
+			testkit.Requiref(t, !strings.Contains(value, first.Credential.Token), "audit event leaked bootstrap token: %+v", event)
 		}
 	}
 	if actionCounts["node_updater.cluster_rejoin.credential_issued"] != 1 {
@@ -225,12 +208,8 @@ func TestNodeUpdaterClusterRejoinSuppressesBindingMismatchWithoutKubernetesMutat
 	}
 
 	plan, _ := server.nodeUpdaterClusterRejoin(context.Background(), principal, updater)
-	if plan.Status != model.NodeUpdaterClusterRejoinStatusSuppressed || plan.Reason != "machine_binding_mismatch" {
-		t.Fatalf("unexpected suppressed plan: %+v", plan)
-	}
-	if kubernetesClientCalls != 0 {
-		t.Fatalf("Kubernetes client calls = %d, want 0 for a mismatched binding", kubernetesClientCalls)
-	}
+	testkit.Requiref(t, !(plan.Status != model.NodeUpdaterClusterRejoinStatusSuppressed || plan.Reason != "machine_binding_mismatch"), "unexpected suppressed plan: %+v", plan)
+	testkit.Requiref(t, kubernetesClientCalls == 0, "Kubernetes client calls = %d, want 0 for a mismatched binding", kubernetesClientCalls)
 }
 
 func TestNodeUpdaterClusterRejoinSuppressesLegacyUpdaterBeforeKubernetesAccess(t *testing.T) {
@@ -263,12 +242,8 @@ func TestNodeUpdaterClusterRejoinSuppressesLegacyUpdaterBeforeKubernetesAccess(t
 	}
 
 	plan, _ := server.nodeUpdaterClusterRejoin(context.Background(), principal, updater)
-	if plan.Status != model.NodeUpdaterClusterRejoinStatusSuppressed || plan.Reason != "safe_rejoin_capability_missing" {
-		t.Fatalf("unexpected legacy updater plan: %+v", plan)
-	}
-	if kubernetesClientCalls != 0 {
-		t.Fatalf("Kubernetes client calls = %d, want 0 for a legacy updater", kubernetesClientCalls)
-	}
+	testkit.Requiref(t, !(plan.Status != model.NodeUpdaterClusterRejoinStatusSuppressed || plan.Reason != "safe_rejoin_capability_missing"), "unexpected legacy updater plan: %+v", plan)
+	testkit.Requiref(t, kubernetesClientCalls == 0, "Kubernetes client calls = %d, want 0 for a legacy updater", kubernetesClientCalls)
 }
 
 func TestNodeUpdaterScriptAppliesRejoinCredentialOnceWithoutLeakingMetadata(t *testing.T) {
@@ -285,9 +260,7 @@ func TestNodeUpdaterScriptAppliesRejoinCredentialOnceWithoutLeakingMetadata(t *t
 	var server Server
 	script := server.nodeUpdaterInstallScript("https://api.fugue.pro")
 	prefix, _, ok := strings.Cut(script, "\ncase \"${1:-run-once}\" in")
-	if !ok {
-		t.Fatalf("node updater script missing command dispatch")
-	}
+	testkit.Requiref(t, ok, "node updater script missing command dispatch")
 
 	token := "abcdef.0123456789abcdef"
 	expiresAt := time.Now().UTC().Truncate(time.Second).Add(10*time.Minute + 123456789*time.Nanosecond).Format(time.RFC3339Nano)
@@ -421,9 +394,7 @@ func TestNodeUpdaterClusterRejoinRestartUsesNonBlockingSystemdRequest(t *testing
 	var server Server
 	script := server.nodeUpdaterInstallScript("https://api.fugue.pro")
 	prefix, _, ok := strings.Cut(script, "\ncase \"${1:-run-once}\" in")
-	if !ok {
-		t.Fatalf("node updater script missing command dispatch")
-	}
+	testkit.Requiref(t, ok, "node updater script missing command dispatch")
 	harness := prefix + `
 tmpdir="$(mktemp -d)"
 mkdir -p "${tmpdir}/bin"
@@ -480,9 +451,7 @@ func TestClusterNodeDeletionAuditRecordsExactActorReasonAndOutcome(t *testing.T)
 		map[string]string{"runtime_id": "runtime-1"},
 	)
 	mustNoErr(t, err)
-	if outcome != clusterNodeDeleteOutcomeDeleted {
-		t.Fatalf("deletion outcome = %q", outcome)
-	}
+	testkit.Requiref(t, outcome == clusterNodeDeleteOutcomeDeleted, "deletion outcome = %q", outcome)
 	events, err := stateStore.ListAuditEvents("", true, 10)
 	mustNoErr(t, err)
 	if len(events) != 2 {
@@ -490,11 +459,9 @@ func TestClusterNodeDeletionAuditRecordsExactActorReasonAndOutcome(t *testing.T)
 	}
 	var operationID string
 	for _, event := range events {
-		if event.ActorType != principal.ActorType || event.ActorID != principal.ActorID ||
+		testkit.Requiref(t, !(event.ActorType != principal.ActorType || event.ActorID != principal.ActorID ||
 			event.Metadata["reason"] != "test_explicit_deletion" ||
-			event.Metadata["runtime_id"] != "runtime-1" {
-			t.Fatalf("incomplete deletion audit event: %+v", event)
-		}
+			event.Metadata["runtime_id"] != "runtime-1"), "incomplete deletion audit event: %+v", event)
 		if operationID == "" {
 			operationID = event.Metadata["operation_id"]
 		} else if event.Metadata["operation_id"] != operationID {

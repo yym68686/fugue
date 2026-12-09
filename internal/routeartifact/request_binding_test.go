@@ -11,6 +11,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformsafety"
+	"fugue/internal/testkit"
 )
 
 func requestBindingFixture(t testing.TB, count int) (model.PlatformArtifact, model.PlatformArtifact, model.PlatformConsumerAssignment, model.PlatformArtifactRelease, bundleauth.Keyring) {
@@ -23,21 +24,15 @@ func requestBindingFixture(t testing.TB, count int) (model.PlatformArtifact, mod
 		Intent: platformconfig.PlatformIntent{Generation: "intent", Scope: "global", Routes: routes},
 		Policy: platformconfig.PolicySnapshot{Generation: "policy", Scope: "global", TrafficRolloutCohorts: []platformconfig.TrafficRolloutCohort{{ID: "first", EdgeGroupIDs: []string{"edge-group-test-a"}}}},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	keys := bundleauth.NewKeyring("synthetic-binding-key", "key", "", "", nil)
 	sign := func(artifact model.PlatformArtifact, id string) model.PlatformArtifact {
 		artifact.ID, artifact.Status, artifact.GenerationSequence = id, model.PlatformArtifactStatusValidated, 1
 		artifact.ScopeKey = artifact.Scope.Key
 		artifact.ContentHash, err = platformconfig.Digest(artifact.Content)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		artifact, err = platformsafety.SignPlatformArtifact(artifact, keys)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		return artifact
 	}
 	child := sign(compiled.RouteArtifact, "route")
@@ -55,20 +50,14 @@ func TestRequestBindingReaderReusesIdenticalProjectionAndOwnsResult(t *testing.T
 		return ProjectRelease(parent, child, assignment, release, keys)
 	})
 	want, err := ProjectRelease(p, c, a, r, keys)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	for range 4 {
 		binding, err := read(p, c, a, r, keys)
-		if err != nil || !reflect.DeepEqual(binding, want.TrafficRelease) {
-			t.Fatal("binding changed", binding, err)
-		}
+		testkit.Require(t, !(err != nil || !reflect.DeepEqual(binding, want.TrafficRelease)), "binding changed", binding, err)
 		binding.EdgeGroupIDs[0] = "changed-group"
 		binding.ReleaseID = "changed-release"
 	}
-	if calls != 1 {
-		t.Fatalf("identical request projection executed %d times, want 1", calls)
-	}
+	testkit.Requiref(t, calls == 1, "identical request projection executed %d times, want 1", calls)
 }
 
 func TestRequestBindingReaderRevalidatesChangedInputs(t *testing.T) {
@@ -115,9 +104,7 @@ func TestRequestBindingReaderRevalidatesChangedInputs(t *testing.T) {
 			}
 			_, originalErr := ProjectRelease(p, c, a, r, keys)
 			_, cachedErr := read(p, c, a, r, keys)
-			if originalErr == nil || cachedErr == nil || originalErr.Error() != cachedErr.Error() {
-				t.Fatal("changed input bypassed validation", originalErr, cachedErr)
-			}
+			testkit.Require(t, !(originalErr == nil || cachedErr == nil || originalErr.Error() != cachedErr.Error()), "changed input bypassed validation", originalErr, cachedErr)
 		})
 	}
 }
@@ -144,9 +131,7 @@ func TestRequestBindingReaderDoesNotReuseErrorsOrOtherRequests(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if calls != 3 {
-		t.Fatal("failure retained or valid result not reused", calls)
-	}
+	testkit.Require(t, calls == 3, "failure retained or valid result not reused", calls)
 	// A new topology revision and a subsequent request must independently
 	// perform the full validation, even when the resulting binding is equal.
 	a.Revision++

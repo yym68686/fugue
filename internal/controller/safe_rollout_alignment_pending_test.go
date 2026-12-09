@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestCanonicalSchedulingDeferralRequiresServingRevisionProof(t *testing.T) {
@@ -89,12 +90,8 @@ func TestCanonicalSchedulingDeferralRequiresServingRevisionProof(t *testing.T) {
 			}
 			state := &safeRolloutState{Enabled: true, StableAlignmentAllowed: true, Candidate: candidate, CandidateApp: app}
 			err = s.verifyPromotedServingDuringCanonicalWait(context.Background(), app, state, runtime.SchedulingConstraints{})
-			if (err == nil) != (scenario == "ready") {
-				t.Fatalf("serving proof scenario=%s error=%v", scenario, err)
-			}
-			if writes != 0 || f.deleteCalls != 0 {
-				t.Fatal("read-only serving proof mutated resources")
-			}
+			testkit.Requiref(t, (err == nil) == (scenario == "ready"), "serving proof scenario=%s error=%v", scenario, err)
+			testkit.Require(t, !(writes != 0 || f.deleteCalls != 0), "read-only serving proof mutated resources")
 		})
 	}
 }

@@ -2,6 +2,7 @@ package imagetracking
 
 import (
 	"bytes"
+	"fugue/internal/testkit"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -16,14 +17,10 @@ import (
 func TestImageTrackingDoesNotImportApplicationComposition(t *testing.T) {
 	cmd := exec.Command("go", "list", "-deps", ".")
 	deps, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("list dependencies: %v\n%s", err, deps)
-	}
+	testkit.NoErrf(t, err, "list dependencies: %v\n%s", err, deps)
 	for _, name := range strings.Fields(string(deps)) {
 		for _, forbidden := range []string{"fugue/internal/api", "fugue/internal/controller", "fugue/internal/store"} {
-			if name == forbidden || strings.HasPrefix(name, forbidden+"/") {
-				t.Errorf("tracking domain depends on composition package %s", name)
-			}
+			testkit.Checkf(t, !(name == forbidden || strings.HasPrefix(name, forbidden+"/")), "tracking domain depends on composition package %s", name)
 		}
 	}
 }
@@ -77,8 +74,6 @@ func TestTrackingWriteCapabilityIsWiredOnlyAtComposition(t *testing.T) {
 			})
 			return nil
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 	}
 }

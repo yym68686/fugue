@@ -8,6 +8,7 @@ import (
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/routeprobe"
+	"fugue/internal/testkit"
 )
 
 func TestClientProbeCapacityWitnessPreservesPhysicalProofAndObservationTimes(t *testing.T) {
@@ -17,12 +18,8 @@ func TestClientProbeCapacityWitnessPreservesPhysicalProofAndObservationTimes(t *
 	input := model.EdgeClientProbeRequest{Hostname: sample.Hostname, Path: sample.PathPrefix, TrafficClass: sample.TrafficClass}
 	capacity := edgequality.NodeCapacitySample{ID: "capacity", EdgeID: node.ID, EdgeGroupID: node.EdgeGroupID, Address: node.PublicIPv4, Capacity: qualityCapacityFixture(now)}
 	witnesses := clientProbeCapacityWitnesses(input, []model.EdgeNode{node}, []routeprobe.Proof{proof}, []edgequality.NodeCapacitySample{capacity}, now)
-	if len(witnesses) != 1 || witnesses[0].RouteDigest != proof.Digest || witnesses[0].BundleVersion != proof.Version || !witnesses[0].ObservedAt.Equal(proof.CheckedAt) || witnesses[0].ServiceRTTMS != nil || witnesses[0].ClientNetwork != nil || witnesses[0].ServiceTarget != "" {
-		t.Fatal("capacity observation fabricated transport metrics or lost proof identity", witnesses)
-	}
-	if !reflect.DeepEqual(*witnesses[0].RouteWitness.NodeCapacity, capacity.Capacity) {
-		t.Fatal("capacity timestamps or denominators changed")
-	}
+	testkit.Require(t, !(len(witnesses) != 1 || witnesses[0].RouteDigest != proof.Digest || witnesses[0].BundleVersion != proof.Version || !witnesses[0].ObservedAt.Equal(proof.CheckedAt) || witnesses[0].ServiceRTTMS != nil || witnesses[0].ClientNetwork != nil || witnesses[0].ServiceTarget != ""), "capacity observation fabricated transport metrics or lost proof identity", witnesses)
+	testkit.Require(t, reflect.DeepEqual(*witnesses[0].RouteWitness.NodeCapacity, capacity.Capacity), "capacity timestamps or denominators changed")
 	for _, scenario := range []string{"foreign_node", "foreign_group", "foreign_address", "expired_capacity", "expired_proof", "stale_proof", "negative_proof", "unpaired_proof"} {
 		changedCapacity, changedProof := capacity, proof
 		switch scenario {

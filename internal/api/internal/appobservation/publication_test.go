@@ -7,6 +7,7 @@ import (
 	"fugue/internal/api/internal/appobservation"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestAppObservedReadyForServingRequiresDesiredReplicaAgreement(t *testing.T) {
@@ -24,11 +25,7 @@ func TestAppObservedReadyForServingRequiresDesiredReplicaAgreement(t *testing.T)
 			EvidenceSource: runtime.AppObservationSourceKubernetesAPI,
 		},
 	}
-	if !appobservation.ReadyForServing(app, time.Now().UTC()) {
-		t.Fatal("complete matching runtime evidence should be publishable")
-	}
+	testkit.Require(t, appobservation.ReadyForServing(app, time.Now().UTC()), "complete matching runtime evidence should be publishable")
 	app.ObservedStatus.DesiredReplicas = 0
-	if appobservation.ReadyForServing(app, time.Now().UTC()) {
-		t.Fatal("observed desired replicas below the durable spec were accepted")
-	}
+	testkit.Require(t, !appobservation.ReadyForServing(app, time.Now().UTC()), "observed desired replicas below the durable spec were accepted")
 }

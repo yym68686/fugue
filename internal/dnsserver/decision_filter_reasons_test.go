@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -35,18 +36,14 @@ func TestDecisionDistinguishesPhysicalMembershipFromAnswerLimit(t *testing.T) {
 				for _, filtered := range capture.records[0].Filtered {
 					if filtered.EdgeID != "edge-b" {
 						outside++
-						if filtered.Reason != want {
-							t.Errorf("outside member misclassified: %+v", filtered)
-						}
+						testkit.Checkf(t, filtered.Reason == want, "outside member misclassified: %+v", filtered)
 					}
 				}
 				if outside != 2 || primaryReady && len(audit.Answered) != 1 || !primaryReady && len(audit.Answered) != 0 {
 					t.Fatal("fixture did not retain both excluded members and the original answer", capture.records)
 				}
 				after, _ := json.Marshal(input)
-				if string(before) != string(after) || !reflect.DeepEqual(capture.records[0].Answered, append([]model.EdgeDNSAnswerCandidate{}, audit.Answered...)) {
-					t.Fatal("diagnostic changed policy or selection")
-				}
+				testkit.Require(t, !(string(before) != string(after) || !reflect.DeepEqual(capture.records[0].Answered, append([]model.EdgeDNSAnswerCandidate{}, audit.Answered...))), "diagnostic changed policy or selection")
 			})
 		}
 	}
@@ -60,14 +57,10 @@ func TestDecisionDistinguishesPhysicalMembershipFromAnswerLimit(t *testing.T) {
 	for _, filtered := range capture.records[0].Filtered {
 		if filtered.EdgeID == "edge-a" {
 			found = true
-			if filtered.Reason != "not_selected_by_answer_limit" {
-				t.Fatal("real answer limit was relabeled", filtered)
-			}
+			testkit.Require(t, filtered.Reason == "not_selected_by_answer_limit", "real answer limit was relabeled", filtered)
 		}
 	}
-	if !found {
-		t.Fatal("real answer-limit omission not recorded")
-	}
+	testkit.Require(t, found, "real answer-limit omission not recorded")
 }
 
 func TestDecisionAvailabilityFallbackDoesNotMislabelAuthorizedBackup(t *testing.T) {
@@ -93,23 +86,17 @@ func testDecisionAvailabilityBackup(t *testing.T, version string) {
 		wantAnswers = 2
 	}
 	_, audit, _ := rrForEdgeDNSRecordWithGeoAuditAt(materialized, input.Name, dns.TypeA, dnsGeoHint{}, nil, nil, now)
-	if len(audit.Answered) != wantAnswers || version == model.DNSAvailabilityVersion && audit.SelectionResult != "availability_readiness_failover" {
-		t.Fatal("fixture did not execute independent fallback", audit)
-	}
+	testkit.Require(t, !(len(audit.Answered) != wantAnswers || version == model.DNSAvailabilityVersion && audit.SelectionResult != "availability_readiness_failover"), "fixture did not execute independent fallback", audit)
 	capture := &dnsDecisionCapture{}
 	capture.describeRecord(dnsServingRecord{record: input}, &materialized, dnsGeoHint{}, now, audit, "")
 	found := false
 	for _, filtered := range capture.records[0].Filtered {
 		if filtered.EdgeID == "unranked" {
 			found = true
-			if filtered.Reason != "not_selected_by_answer_limit" {
-				t.Fatal("authorized fallback candidate incorrectly excluded by quality order", filtered)
-			}
+			testkit.Require(t, filtered.Reason == "not_selected_by_answer_limit", "authorized fallback candidate incorrectly excluded by quality order", filtered)
 		}
 	}
-	if !found {
-		t.Fatal("authorized backup omission not recorded")
-	}
+	testkit.Require(t, found, "authorized backup omission not recorded")
 }
 
 func TestDecisionPhysicalFilterReasonsReplayNewAndHistoricalReceipts(t *testing.T) {
@@ -131,9 +118,7 @@ func TestDecisionPhysicalFilterReasonsReplayNewAndHistoricalReceipts(t *testing.
 	query := new(dns.Msg)
 	query.SetQuestion("target.example.test.", dns.TypeA)
 	receipt := captureDecision(t, state, query, "198.51.100.1:53", now)
-	if receipt.RCode != dns.RcodeServerFailure {
-		t.Fatal("expected empty physical selection", receipt)
-	}
+	testkit.Require(t, receipt.RCode == dns.RcodeServerFailure, "expected empty physical selection", receipt)
 	var input dnsDecisionReplay
 	if err := json.Unmarshal(receipt.ReplayInput, &input); err != nil || input.FilterReasonsVersion != dnsDecisionFilterReasonsVersion {
 		t.Fatal("new receipt omitted diagnostic replay version", err)

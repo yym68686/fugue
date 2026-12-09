@@ -1,6 +1,7 @@
 package storagepolicy
 
 import (
+	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,9 +15,7 @@ func TestStoragePolicyRetainsLastGoodValueAndRecovers(t *testing.T) {
 	state.Refresh(path, nil)
 	before := state.Snapshot()
 	want := Policy{Version: 1, CompilerInputChunks: true, CheckpointPages: true, DatabaseMaxOpen: 32, DatabaseMaxIdle: 8, DatabaseIdleSeconds: 60}
-	if before.Policy != want || before.ReadFailed || before.LoadedAt.IsZero() {
-		t.Fatalf("valid policy was not loaded: %#v", before)
-	}
+	testkit.Requiref(t, !(before.Policy != want || before.ReadFailed || before.LoadedAt.IsZero()), "valid policy was not loaded: %#v", before)
 	for _, raw := range []string{`{"version":2}`, `{"version":1,"database_max_open":2,"database_max_idle":3,"database_idle_seconds":60}`, `{"version":1,"compiler_input_chunks":true,"secret":"value"}`, `{} {}`, strings.Repeat(" ", maxPolicyBytes+1)} {
 		writePolicy(t, path, raw)
 		state.Refresh(path, nil)
@@ -67,17 +66,11 @@ func TestStorageActivationsFailClosedIndependently(t *testing.T) {
 				state.Refresh(base, nil)
 				got := state.Snapshot()
 				status := tc.status(got)
-				if tc.enabled(&state) != input.enabled || status.ReadFailed != input.failed || status.ObservedAt.IsZero() == tc.observeTime || !got.Policy.CompilerInputChunks || got.ReadFailed {
-					t.Fatalf("activation %q changed unexpectedly: %#v", input.raw, got)
-				}
+				testkit.Requiref(t, !(tc.enabled(&state) != input.enabled || status.ReadFailed != input.failed || status.ObservedAt.IsZero() == tc.observeTime || !got.Policy.CompilerInputChunks || got.ReadFailed), "activation %q changed unexpectedly: %#v", input.raw, got)
 			}
-			if err := os.Remove(path); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, os.Remove(path))
 			state.Refresh(base, nil)
-			if tc.enabled(&state) || tc.status(state.Snapshot()).ReadFailed {
-				t.Fatal("missing declaration must disable the writer without a read failure")
-			}
+			testkit.Require(t, !(tc.enabled(&state) || tc.status(state.Snapshot()).ReadFailed), "missing declaration must disable the writer without a read failure")
 		})
 	}
 }
@@ -97,7 +90,5 @@ func TestCompilerInputBlockPolicy(t *testing.T) {
 
 func writePolicy(t *testing.T, path, raw string) {
 	t.Helper()
-	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(path, []byte(raw), 0600))
 }

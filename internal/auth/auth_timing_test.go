@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -17,24 +18,18 @@ func TestAuthenticationTimingPreservesSuccessAndRejection(t *testing.T) {
 		calls := 0
 		r = r.WithContext(WithRequestTimingObserver(r.Context(), func(duration time.Duration) {
 			calls++
-			if duration < 0 {
-				t.Fatal("negative authentication duration")
-			}
+			testkit.Require(t, duration >= 0, "negative authentication duration")
 		}))
 		w := httptest.NewRecorder()
 		a.RequireAPI(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			principal, ok := PrincipalFromContext(r.Context())
-			if !valid || !ok || !principal.IsPlatformAdmin() {
-				t.Fatal("timing changed authorization")
-			}
+			testkit.Require(t, !(!valid || !ok || !principal.IsPlatformAdmin()), "timing changed authorization")
 			w.WriteHeader(http.StatusNoContent)
 		})).ServeHTTP(w, r)
 		want := http.StatusUnauthorized
 		if valid {
 			want = http.StatusNoContent
 		}
-		if w.Code != want || calls != 1 {
-			t.Fatalf("status=%d timing_calls=%d", w.Code, calls)
-		}
+		testkit.Requiref(t, !(w.Code != want || calls != 1), "status=%d timing_calls=%d", w.Code, calls)
 	}
 }

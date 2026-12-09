@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -62,13 +63,9 @@ func TestDNSRecordTransitionUsesNarrowerPhysicalSelectorWithExactSuccessorFacts(
 			oldRaw, newRaw := mustDNSJSON(t, old.payload), mustDNSJSON(t, bridge.payload)
 			host := old.payload.Plan.Records[0].Hostname
 			allowed := dnsTransitionRecords(old, bridge)
-			if !allowed[host] {
-				t.Fatal("same-primary selector restriction prevented forward recovery")
-			}
+			testkit.Require(t, allowed[host], "same-primary selector restriction prevented forward recovery")
 			for _, permitted := range compatibleDNSReleaseProbes(old, bridge) {
-				if permitted {
-					t.Fatal("narrower selector allowed rebinding proofs into the broader old policy")
-				}
+				testkit.Require(t, !permitted, "narrower selector allowed rebinding proofs into the broader old policy")
 			}
 			makeNext := func(nextFacts []dnsReadinessFact) *dnsServingState {
 				t.Helper()
@@ -80,14 +77,10 @@ func TestDNSRecordTransitionUsesNarrowerPhysicalSelectorWithExactSuccessorFacts(
 			query := new(dns.Msg)
 			query.SetQuestion(dns.Fqdn(host), dns.TypeA)
 			answer := old.answer(query, "", now)
-			if answer.Rcode != dns.RcodeSuccess || len(answer.Answer) != 1 || answer.Answer[0].(*dns.A).A.String() != "8.8.8.8" || answer.Answer[0].Header().Ttl > 30 {
-				t.Fatal("complete successor did not serve its original narrowed selector", answer)
-			}
+			testkit.Require(t, !(answer.Rcode != dns.RcodeSuccess || len(answer.Answer) != 1 || answer.Answer[0].(*dns.A).A.String() != "8.8.8.8" || answer.Answer[0].Header().Ttl > 30), "complete successor did not serve its original narrowed selector", answer)
 			receipt := captureDecision(t, old, query, "", now)
 			replay, err := ReplayDNSDecision(receipt)
-			if err != nil || !replay.Matched || receipt.RCode != dns.RcodeSuccess || receipt.AnswerPublication == nil || receipt.AnswerPublication.ArtifactID != "artifact-next" {
-				t.Fatal("forward answer lost its exact publication or replay", replay, err)
-			}
+			testkit.Require(t, !(err != nil || !replay.Matched || receipt.RCode != dns.RcodeSuccess || receipt.AnswerPublication == nil || receipt.AnswerPublication.ArtifactID != "artifact-next"), "forward answer lost its exact publication or replay", replay, err)
 			if got := old.answer(query, "", now.Add(time.Minute)); got.Rcode != dns.RcodeServerFailure {
 				t.Fatal("transition extended expired proofs", got)
 			}
@@ -101,9 +94,7 @@ func TestDNSRecordTransitionUsesNarrowerPhysicalSelectorWithExactSuccessorFacts(
 			if got := old.answer(query, "", now); got.Rcode != dns.RcodeServerFailure {
 				t.Fatal("one selected endpoint weakened the original two-edge quorum", got)
 			}
-			if !reflect.DeepEqual(oldRaw, mustDNSJSON(t, old.payload)) || !reflect.DeepEqual(newRaw, mustDNSJSON(t, bridge.payload)) || !old.record.Positive {
-				t.Fatal("comparison or query modified a signed policy or positive checkpoint")
-			}
+			testkit.Require(t, !(!reflect.DeepEqual(oldRaw, mustDNSJSON(t, old.payload)) || !reflect.DeepEqual(newRaw, mustDNSJSON(t, bridge.payload)) || !old.record.Positive), "comparison or query modified a signed policy or positive checkpoint")
 		})
 	}
 }
@@ -144,9 +135,7 @@ func TestDNSNarrowedPhysicalTransitionRetainsAuthorizationBoundaries(t *testing.
 			case "older publication":
 				bridge.candidate.Release.ReleasedAt = old.record.Candidate.Release.ReleasedAt
 			}
-			if dnsTransitionRecords(old, bridge)[old.payload.Plan.Records[0].Hostname] != (scenario == "reordered" || scenario == "primary changed" || scenario == "epoch changed") {
-				t.Fatal("narrowing bypassed an independent authorization boundary")
-			}
+			testkit.Require(t, dnsTransitionRecords(old, bridge)[old.payload.Plan.Records[0].Hostname] == (scenario == "reordered" || scenario == "primary changed" || scenario == "epoch changed"), "narrowing bypassed an independent authorization boundary")
 		})
 	}
 }
@@ -163,15 +152,11 @@ func TestDNSNarrowedTransitionDoesNotReviveRemovedFallback(t *testing.T) {
 		}
 		view := bridge.payload.Queries[0]
 		records, err := materializeDNSQueries(view, bridge.payload.Plan, bridge.payload.Policy.DNSReadiness, facts, now)
-		if err != nil || len(records[0].Values) == 0 {
-			t.Fatal("fixture must have a ready quorum before selector exclusion", err)
-		}
+		testkit.Require(t, !(err != nil || len(records[0].Values) == 0), "fixture must have a ready quorum before selector exclusion", err)
 		next, err := buildDNSServingState(dnsServingCheckpoint{AppliedAt: old.record.AppliedAt, Candidate: bridge.candidate}, bridge.payload, "route", view.NodeID, view.EdgeGroupID, facts, now)
 		mustNoErr(t, err)
 		hosts := dnsTransitionRecords(old, bridge)
-		if !hosts[old.payload.Plan.Records[0].Hostname] {
-			t.Fatal("fixture did not reach the forward transition")
-		}
+		testkit.Require(t, hosts[old.payload.Plan.Records[0].Hostname], "fixture did not reach the forward transition")
 		old.transition = &dnsRecordTransition{state: next, hosts: hosts}
 		query := new(dns.Msg)
 		query.SetQuestion(dns.Fqdn(old.payload.Plan.Records[0].Hostname), dns.TypeA)

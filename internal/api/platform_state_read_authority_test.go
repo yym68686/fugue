@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fugue/internal/testkit"
 	"net/http"
 	"testing"
 )
@@ -14,9 +15,7 @@ func TestPlatformStateReadRequiresArtifactAuthority(t *testing.T) {
 	}{{"app.read", 403}, {"artifact.read", 200}} {
 		_, key := mustCreateAPIKey(t, s, app.TenantID, tc.scope, []string{tc.scope})
 		r := performJSONRequest(t, server, http.MethodGet, path, key, nil)
-		if r.Code != tc.want {
-			t.Fatalf("%s: %d", tc.scope, r.Code)
-		}
+		testkit.Requiref(t, r.Code == tc.want, "%s: %d", tc.scope, r.Code)
 	}
 	if r := performJSONRequest(t, server, http.MethodGet, path, admin, nil); r.Code != 200 {
 		t.Fatal(r.Code)

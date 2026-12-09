@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestValidatorReusePreservesExactV1BytesAndRejectsNativeMutations(t *testing.T) {
@@ -16,9 +17,7 @@ func TestValidatorReusePreservesExactV1BytesAndRejectsNativeMutations(t *testing
 			r := model.PlatformConsumerDNSRouteSourcesResponse{Snapshot: model.PlatformDNSRouteSourceSnapshot{Scopes: []model.PlatformDNSRouteSourceScope{{Lanes: []model.PlatformDNSRouteSourceLane{{Version: 1}}, Publications: []model.PlatformDNSRouteSourcePublication{{Route: model.PlatformArtifact{ContentHash: "claimed", Content: map[string]any{"nested": []any{map[string]any{"value": "original"}}}, Metadata: map[string]string{"owner": "original"}}}}}}}}
 			before, err := Validator(r, nil)
 			want, wantErr := validatorUncached(model.PlatformConsumerRetainedDNSRouteSourcesResponse{PlatformConsumerDNSRouteSourcesResponse: r})
-			if err != nil || wantErr != nil || before != want {
-				t.Fatal("cache changed the established v1 wire validator", err, wantErr)
-			}
+			testkit.Require(t, !(err != nil || wantErr != nil || before != want), "cache changed the established v1 wire validator", err, wantErr)
 			pub := &r.Snapshot.Scopes[0].Publications[0]
 			switch change {
 			case "content":
@@ -42,9 +41,7 @@ func TestValidatorReusePreservesExactV1BytesAndRejectsNativeMutations(t *testing
 			}
 			after, err := Validator(r, nil)
 			want, wantErr = validatorUncached(model.PlatformConsumerRetainedDNSRouteSourcesResponse{PlatformConsumerDNSRouteSourcesResponse: r})
-			if err != nil || wantErr != nil || after == before || after != want {
-				t.Fatal("actual response mutation was hidden by reuse", err, wantErr)
-			}
+			testkit.Require(t, !(err != nil || wantErr != nil || after == before || after != want), "actual response mutation was hidden by reuse", err, wantErr)
 		})
 	}
 	// A successfully cached response cannot mask later unsupported or oversized
@@ -86,9 +83,7 @@ func BenchmarkSourceValidator(b *testing.B) {
 				} else {
 					_, err = validatorUncached(model.PlatformConsumerRetainedDNSRouteSourcesResponse{PlatformConsumerDNSRouteSourcesResponse: r})
 				}
-				if err != nil {
-					b.Fatal(err)
-				}
+				testkit.NoErr(b, err)
 			}
 		})
 	}
@@ -99,9 +94,7 @@ func TestValidatorBindsActualContentsAndFreshAuthority(t *testing.T) {
 		ObservedAt: time.Now(), SelectionDigest: "claimed-same", Scopes: []model.PlatformDNSRouteSourceScope{{Publications: []model.PlatformDNSRouteSourcePublication{{Route: model.PlatformArtifact{ContentHash: "claimed-same", Content: map[string]any{"value": "original"}}}}}},
 	}}
 	first, err := Validator(response, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	response.Snapshot.ObservedAt = time.Now().Add(time.Second)
 	if next, _ := Validator(response, nil); next != first {
 		t.Fatal("time change invalidated pure content reuse")

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"fugue/internal/declarativerelease"
+	"fugue/internal/testkit"
 )
 
 func TestExecuteAcknowledgesGuardianNoWriteOnlyAfterFinalization(t *testing.T) {
@@ -39,14 +40,10 @@ func TestExecuteAcknowledgesGuardianNoWriteOnlyAfterFinalization(t *testing.T) {
 			result := declarativerelease.ExecutionResult{Component: "edge-worker-test", Status: tc.result, Reason: "front-drain-preflight"}
 			err := executeTerminalError(result, tc.holder, tc.leaseErr, tc.monitorErr)
 			if tc.wantText == "" {
-				if err != nil {
-					t.Fatalf("Guardian did not receive the known terminal result: %v", err)
-				}
+				testkit.NoErrf(t, err, "Guardian did not receive the known terminal result: %v", err)
 				return
 			}
-			if err == nil || !strings.Contains(err.Error(), tc.wantText) || (tc.wantErr != nil && !errors.Is(err, tc.wantErr)) {
-				t.Fatalf("unproven or unsuccessful direct operation was accepted: %v", err)
-			}
+			testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), tc.wantText) || (tc.wantErr != nil && !errors.Is(err, tc.wantErr))), "unproven or unsuccessful direct operation was accepted: %v", err)
 		})
 	}
 }
@@ -56,42 +53,28 @@ func TestExecuteReportsTimeWindowRejectionBeforeClusterAccess(t *testing.T) {
 		t.Run(offset.String(), func(t *testing.T) {
 			files, _, _ := monitorBundleFixture(t)
 			var prepared declarativerelease.ExecutionPlan
-			if err := json.Unmarshal(files["execution-plan.json"], &prepared); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, json.Unmarshal(files["execution-plan.json"], &prepared))
 			prepared.PreparedAt = time.Now().UTC().Add(offset).Format(time.RFC3339Nano)
 			prepared.PlanDigest = ""
 			unsigned, err := declarativerelease.CanonicalJSON(prepared)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			prepared.PlanDigest = digestBytesForMonitorTest(unsigned)
 			files["execution-plan.json"], err = declarativerelease.CanonicalJSON(prepared)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			directory := t.TempDir()
-			if err := os.Chmod(directory, 0o700); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, os.Chmod(directory, 0o700))
 			for name, raw := range files {
-				if err := os.WriteFile(filepath.Join(directory, name), raw, 0o600); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, os.WriteFile(filepath.Join(directory, name), raw, 0o600))
 			}
 			t.Setenv("PATH", t.TempDir())
 			t.Setenv("KUBECONFIG", filepath.Join(t.TempDir(), "absent"))
 			var output bytes.Buffer
 			err = runExecute([]string{"execute", directory}, &output)
-			if err == nil || !strings.Contains(err.Error(), "stale or from the future") {
-				t.Fatalf("time-window rejection: %v", err)
-			}
+			testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "stale or from the future")), "time-window rejection: %v", err)
 			result, err := declarativerelease.DecodeExecutionResult(&output)
-			if err != nil || result.Status != "failed-no-write" || result.Reason != "execution-plan-time-window-rejected" ||
+			testkit.Requiref(t, !(err != nil || result.Status != "failed-no-write" || result.Reason != "execution-plan-time-window-rejected" ||
 				result.ConfigSHA != prepared.ConfigSHA || result.ExecutionPlanDigest != prepared.PlanDigest ||
-				result.ForwardApplyCount != 0 || result.LKGApplyCount != 0 {
-				t.Fatalf("unbound or missing no-write receipt: result=%+v err=%v", result, err)
-			}
+				result.ForwardApplyCount != 0 || result.LKGApplyCount != 0), "unbound or missing no-write receipt: result=%+v err=%v", result, err)
 			writeFile(t, filepath.Join(directory, "artifact-receipt.json"), []byte(`{}`))
 			output.Reset()
 			if err := runExecute([]string{"execute", directory}, &output); err == nil || output.Len() != 0 {
@@ -104,12 +87,8 @@ func TestExecuteReportsTimeWindowRejectionBeforeClusterAccess(t *testing.T) {
 func TestPlanCommandBindsFirstProductionAtom(t *testing.T) {
 	root := t.TempDir()
 	previousDirectory, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chdir(root); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
+	testkit.NoErr(t, os.Chdir(root))
 	t.Cleanup(func() { _ = os.Chdir(previousDirectory) })
 	runGit(t, "init", "--initial-branch=main")
 	runGit(t, "config", "user.email", "release@example.test")
@@ -159,9 +138,7 @@ func TestPlanCommandBindsFirstProductionAtom(t *testing.T) {
 	if err := json.Unmarshal(output.Bytes(), &plan); err != nil {
 		t.Fatalf("decode output: %v", err)
 	}
-	if plan.BaseSHA != base || plan.HeadSHA != head || len(plan.Releases) != 1 || plan.Releases[0].ComponentID != "api" {
-		t.Fatalf("unexpected plan: %+v", plan)
-	}
+	testkit.Requiref(t, !(plan.BaseSHA != base || plan.HeadSHA != head || len(plan.Releases) != 1 || plan.Releases[0].ComponentID != "api"), "unexpected plan: %+v", plan)
 	if plan.Releases[0].IntentGeneration != 1 || plan.Releases[0].ExpectedPreviousImageDigest != intent.ExpectedPreviousImageDigest {
 		t.Fatalf("intent was not bound: %+v", plan.Releases[0])
 	}
@@ -176,23 +153,15 @@ func TestPlanCommandBindsFirstProductionAtom(t *testing.T) {
 
 func TestComponentDependencyGraphIncludesTransitiveRepositoryPackages(t *testing.T) {
 	file, err := os.Open("../../deploy/releases/components.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	registry, decodeErr := declarativerelease.DecodeRegistry(file)
 	closeErr := file.Close()
-	if decodeErr != nil || closeErr != nil {
-		t.Fatalf("decode registry: decode=%v close=%v", decodeErr, closeErr)
-	}
+	testkit.Requiref(t, !(decodeErr != nil || closeErr != nil), "decode registry: decode=%v close=%v", decodeErr, closeErr)
 	expanded, err := expandComponentDependencyRoots(registry)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	foundAPIHTTP := false
 	for _, component := range expanded.Components {
-		if !sort.StringsAreSorted(component.SourceRoots) {
-			t.Fatalf("%s expanded roots are not canonical", component.ID)
-		}
+		testkit.Requiref(t, sort.StringsAreSorted(component.SourceRoots), "%s expanded roots are not canonical", component.ID)
 		if component.ID == "api" {
 			for _, root := range component.SourceRoots {
 				if root == "internal/httpx" {
@@ -201,20 +170,14 @@ func TestComponentDependencyGraphIncludesTransitiveRepositoryPackages(t *testing
 			}
 		}
 	}
-	if !foundAPIHTTP {
-		t.Fatal("API transitive internal/httpx dependency was omitted from the impact graph")
-	}
+	testkit.Require(t, foundAPIHTTP, "API transitive internal/httpx dependency was omitted from the impact graph")
 }
 
 func TestProductionRuntimeDiffDoesNotImportAnotherComponentIntent(t *testing.T) {
 	root := t.TempDir()
 	previous, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chdir(root); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
+	testkit.NoErr(t, os.Chdir(root))
 	t.Cleanup(func() { _ = os.Chdir(previous) })
 	runGit(t, "init", "--initial-branch=main")
 	runGit(t, "config", "user.email", "release@example.test")
@@ -245,35 +208,21 @@ func TestProductionRuntimeDiffDoesNotImportAnotherComponentIntent(t *testing.T) 
 	runGit(t, "commit", "-m", "release a")
 	head := runGit(t, "rev-parse", "HEAD")
 	expanded, err := expandComponentDependencyRoots(registry)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	paths, err := addProductionRuntimeChanges(expanded, head, []string{"shared/value.go", "deploy/a/intent.json"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if containsPath(paths, "deploy/b/intent.json") || containsPath(paths, "deploy/b/resources.json") {
-		t.Fatalf("selected component runtime diff imported another lane: %v", paths)
-	}
+	testkit.NoErr(t, err)
+	testkit.Requiref(t, !(containsPath(paths, "deploy/b/intent.json") || containsPath(paths, "deploy/b/resources.json")), "selected component runtime diff imported another lane: %v", paths)
 	writeJSON(t, "deploy/b/intent.json", declarativerelease.Intent{APIVersion: declarativerelease.IntentAPIVersion, Kind: declarativerelease.IntentKind, Component: "b", Generation: 1,
 		ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: base, ExpectedPreviousManifestSHA: base, ExpectedPreviousOCIRevision: base,
 		ExpectedPreviousImageDigest: "sha256:" + strings.Repeat("b", 64), Rollback: "previous-git-lkg"})
 	paths, err = addProductionRuntimeChanges(expanded, head, []string{"shared/value.go", "deploy/a/intent.json", "deploy/b/intent.json"})
-	if err != nil {
-		t.Fatalf("independently built artifact intents were rejected: %v", err)
-	}
-	if !containsPath(paths, "deploy/a/intent.json") || !containsPath(paths, "deploy/b/intent.json") || !containsPath(paths, "shared/value.go") {
-		t.Fatalf("multi-artifact runtime diff lost a selected lane: %v", paths)
-	}
+	testkit.NoErrf(t, err, "independently built artifact intents were rejected: %v", err)
+	testkit.Requiref(t, !(!containsPath(paths, "deploy/a/intent.json") || !containsPath(paths, "deploy/b/intent.json") || !containsPath(paths, "shared/value.go")), "multi-artifact runtime diff lost a selected lane: %v", paths)
 
 	expanded.Components[1].Artifact = expanded.Components[0].Artifact
 	paths, err = addProductionRuntimeChanges(expanded, head, []string{"shared/value.go", "deploy/a/intent.json", "deploy/b/intent.json"})
-	if err != nil {
-		t.Fatalf("shared artifact intents were rejected: %v", err)
-	}
-	if !containsPath(paths, "deploy/a/intent.json") || !containsPath(paths, "deploy/b/intent.json") || !containsPath(paths, "shared/value.go") {
-		t.Fatalf("shared artifact runtime diff lost a selected lane: %v", paths)
-	}
+	testkit.NoErrf(t, err, "shared artifact intents were rejected: %v", err)
+	testkit.Requiref(t, !(!containsPath(paths, "deploy/a/intent.json") || !containsPath(paths, "deploy/b/intent.json") || !containsPath(paths, "shared/value.go")), "shared artifact runtime diff lost a selected lane: %v", paths)
 }
 
 func TestReconcileRefusesToReplaceAnExistingCanonicalTerminalReceipt(t *testing.T) {
@@ -283,36 +232,26 @@ func TestReconcileRefusesToReplaceAnExistingCanonicalTerminalReceipt(t *testing.
 		Status: "recovery-required", Reason: "lease-release-unproven",
 	}
 	unsigned, err := declarativerelease.CanonicalJSON(result)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	digest := sha256.Sum256(unsigned)
 	result.ReceiptDigest = fmt.Sprintf("sha256:%x", digest)
 	filename := filepath.Join(t.TempDir(), "result.json")
 	writeJSON(t, filename, result)
 	err = run([]string{"reconcile", filepath.Join(t.TempDir(), "missing-plan"), filename}, &bytes.Buffer{})
-	if err == nil || !strings.Contains(err.Error(), "already emitted a canonical terminal receipt") {
-		t.Fatalf("canonical executor result was replaced: %v", err)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "already emitted a canonical terminal receipt")), "canonical executor result was replaced: %v", err)
 }
 
 func TestEveryCanonicalExecutorResultFinalizesItsHeldComponentLease(t *testing.T) {
 	for _, status := range []string{"verified", "compensated", "failed-no-write", "recovery-required"} {
-		if !finalizeComponentLeaseStatus(status) {
-			t.Fatalf("terminal status %q was not marked for lease finalization", status)
-		}
+		testkit.Requiref(t, finalizeComponentLeaseStatus(status), "terminal status %q was not marked for lease finalization", status)
 	}
 }
 
 func TestPlanCommandBindsSuccessorToLastComponentIntentCommit(t *testing.T) {
 	root := t.TempDir()
 	previousDirectory, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chdir(root); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
+	testkit.NoErr(t, os.Chdir(root))
 	t.Cleanup(func() { _ = os.Chdir(previousDirectory) })
 	runGit(t, "init", "--initial-branch=main")
 	runGit(t, "config", "user.email", "release@example.test")
@@ -349,9 +288,7 @@ func TestPlanCommandBindsSuccessorToLastComponentIntentCommit(t *testing.T) {
 		t.Fatalf("successor plan across unrelated commits: %v", err)
 	}
 	var plan declarativerelease.Plan
-	if err := json.Unmarshal(output.Bytes(), &plan); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(output.Bytes(), &plan))
 	if len(plan.Releases) != 1 || plan.Releases[0].ExpectedPreviousConfigSHA != firstAtom {
 		t.Fatalf("successor was not bound to its own prior atom: %+v", plan.Releases)
 	}
@@ -360,12 +297,8 @@ func TestPlanCommandBindsSuccessorToLastComponentIntentCommit(t *testing.T) {
 func TestPlanCommandAcceptsMergeCommitAsLivePredecessor(t *testing.T) {
 	root := t.TempDir()
 	previousDirectory, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chdir(root); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
+	testkit.NoErr(t, os.Chdir(root))
 	t.Cleanup(func() { _ = os.Chdir(previousDirectory) })
 	runGit(t, "init", "--initial-branch=main")
 	runGit(t, "config", "user.email", "release@example.test")
@@ -414,9 +347,7 @@ func TestPlanCommandAcceptsMergeCommitAsLivePredecessor(t *testing.T) {
 		t.Fatalf("plan after merge release: %v", err)
 	}
 	var plan declarativerelease.Plan
-	if err := json.Unmarshal(output.Bytes(), &plan); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(output.Bytes(), &plan))
 	if len(plan.Releases) != 1 || plan.Releases[0].ExpectedPreviousConfigSHA != liveMerge {
 		t.Fatalf("merge predecessor was not preserved: %+v", plan.Releases)
 	}
@@ -425,12 +356,8 @@ func TestPlanCommandAcceptsMergeCommitAsLivePredecessor(t *testing.T) {
 func TestPlanCommandAcceptsMergeCommitAsSupersededFailedAtom(t *testing.T) {
 	root := t.TempDir()
 	previousDirectory, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chdir(root); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
+	testkit.NoErr(t, os.Chdir(root))
 	t.Cleanup(func() { _ = os.Chdir(previousDirectory) })
 	runGit(t, "init", "--initial-branch=main")
 	runGit(t, "config", "user.email", "release@example.test")
@@ -468,9 +395,7 @@ func TestPlanCommandAcceptsMergeCommitAsSupersededFailedAtom(t *testing.T) {
 	runGit(t, "merge", "--no-ff", "failed-v2", "-m", "merge failed api v2")
 	failedMerge := runGit(t, "rev-parse", "HEAD")
 	_, priorProductionAtom, found, err := loadGitIntent(failedMerge, "deploy/releases/api/intent.json")
-	if err != nil || !found || priorProductionAtom != failedMerge {
-		t.Fatalf("failed merge was not resolved as the prior production atom: found=%v atom=%q err=%v", found, priorProductionAtom, err)
-	}
+	testkit.Requiref(t, !(err != nil || !found || priorProductionAtom != failedMerge), "failed merge was not resolved as the prior production atom: found=%v atom=%q err=%v", found, priorProductionAtom, err)
 
 	runGit(t, "checkout", "-b", "recovery-v3")
 	writeFile(t, "cmd/fugue-api/main.go", []byte("package main\nfunc main() { println(\"recovered\") }\n"))
@@ -491,9 +416,7 @@ func TestPlanCommandAcceptsMergeCommitAsSupersededFailedAtom(t *testing.T) {
 		t.Fatalf("plan after failed merge release: %v", err)
 	}
 	var plan declarativerelease.Plan
-	if err := json.Unmarshal(output.Bytes(), &plan); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(output.Bytes(), &plan))
 	if len(plan.Releases) != 1 || plan.Releases[0].ExpectedPreviousConfigSHA != lkg ||
 		plan.Releases[0].SupersedesFailedConfigSHA != failedMerge || plan.Releases[0].RetrySameLKG {
 		t.Fatalf("failed merge successor was not preserved: %+v", plan.Releases)
@@ -503,12 +426,8 @@ func TestPlanCommandAcceptsMergeCommitAsSupersededFailedAtom(t *testing.T) {
 func TestExactIntentAtomOrMergeRejectsUnrelatedSingleParent(t *testing.T) {
 	root := t.TempDir()
 	previousDirectory, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chdir(root); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
+	testkit.NoErr(t, os.Chdir(root))
 	t.Cleanup(func() { _ = os.Chdir(previousDirectory) })
 	runGit(t, "init", "--initial-branch=main")
 	runGit(t, "config", "user.email", "release@example.test")
@@ -520,20 +439,14 @@ func TestExactIntentAtomOrMergeRejectsUnrelatedSingleParent(t *testing.T) {
 	runGit(t, "add", ".")
 	runGit(t, "commit", "-m", "unrelated")
 
-	if isExactIntentAtomOrMerge(runGit(t, "rev-parse", "HEAD"), "deploy/releases/api/intent.json") {
-		t.Fatal("unrelated single-parent commit was accepted as a production intent atom")
-	}
+	testkit.Require(t, !isExactIntentAtomOrMerge(runGit(t, "rev-parse", "HEAD"), "deploy/releases/api/intent.json"), "unrelated single-parent commit was accepted as a production intent atom")
 }
 
 func TestExactIntentAtomOrMergeAcceptsProductionMerge(t *testing.T) {
 	root := t.TempDir()
 	previousDirectory, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chdir(root); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
+	testkit.NoErr(t, os.Chdir(root))
 	t.Cleanup(func() { _ = os.Chdir(previousDirectory) })
 	runGit(t, "init", "--initial-branch=main")
 	runGit(t, "config", "user.email", "release@example.test")
@@ -548,20 +461,14 @@ func TestExactIntentAtomOrMergeAcceptsProductionMerge(t *testing.T) {
 	runGit(t, "checkout", "main")
 	runGit(t, "merge", "--no-ff", "release", "-m", "merge release intent")
 	merge := runGit(t, "rev-parse", "HEAD")
-	if !isExactIntentAtomOrMerge(merge, "deploy/releases/api/intent.json") {
-		t.Fatal("production merge intent atom was rejected")
-	}
+	testkit.Require(t, isExactIntentAtomOrMerge(merge, "deploy/releases/api/intent.json"), "production merge intent atom was rejected")
 }
 
 func TestPlanCommandIncludesRuntimeChangesSinceProductionOCIRevision(t *testing.T) {
 	root := t.TempDir()
 	previousDirectory, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chdir(root); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
+	testkit.NoErr(t, os.Chdir(root))
 	t.Cleanup(func() { _ = os.Chdir(previousDirectory) })
 	runGit(t, "init", "--initial-branch=main")
 	runGit(t, "config", "user.email", "release@example.test")
@@ -598,9 +505,7 @@ func TestPlanCommandIncludesRuntimeChangesSinceProductionOCIRevision(t *testing.
 		t.Fatalf("plan command: %v", err)
 	}
 	var plan declarativerelease.Plan
-	if err := json.Unmarshal(output.Bytes(), &plan); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(output.Bytes(), &plan))
 	if len(plan.Releases) != 1 || plan.Releases[0].ComponentID != "api" ||
 		!containsPath(plan.Releases[0].ChangedPaths, "cmd/fugue-api/main.go") {
 		t.Fatalf("production runtime delta was omitted: %+v", plan.Releases)
@@ -631,9 +536,7 @@ func TestReceiptCommandMaterializesCanonicalArtifact(t *testing.T) {
 		}},
 	}
 	unsigned, err := declarativerelease.CanonicalJSON(plan)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	plan.PlanDigest = digestBytes(unsigned)
 	verification := declarativerelease.RegistryVerification{
 		Image:          "ghcr.io/example/fugue-api@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
@@ -664,9 +567,7 @@ func TestEmitGitHubOutputUsesCanonicalSingleComponentMatrix(t *testing.T) {
 		"release_count=1\nrelease_matrix={\"include\":[{\"build_lane\":\"%x\",\"component\":\"api\"}]}\nrelease_components=[\"api\"]\nedge_client_count=0\nedge_client_matrix={\"include\":[]}\nedge_control_count=0\nedge_control_matrix={\"include\":[]}\nedge_worker_count=0\nedge_worker_matrix={\"include\":[]}\n",
 		apiLane[:8],
 	)
-	if string(content) != want {
-		t.Fatalf("unexpected GitHub output:\n%s", content)
-	}
+	testkit.Requiref(t, string(content) == want, "unexpected GitHub output:\n%s", content)
 }
 
 func TestEmitGitHubOutputRoutesDataDefinedEdgeClient(t *testing.T) {
@@ -676,9 +577,7 @@ func TestEmitGitHubOutputRoutesDataDefinedEdgeClient(t *testing.T) {
 		"release_count=1\nrelease_matrix={\"include\":[{\"build_lane\":\"%x\",\"component\":\"edge-client-gamma\"}]}\nrelease_components=[\"edge-client-gamma\"]\nedge_client_count=1\nedge_client_matrix={\"include\":[{\"component\":\"edge-client-gamma\",\"concurrency\":\"fugue-production-edge-client-gamma\"}]}\nedge_control_count=0\nedge_control_matrix={\"include\":[]}\nedge_worker_count=0\nedge_worker_matrix={\"include\":[]}\n",
 		edgeLane[:8],
 	)
-	if string(content) != want {
-		t.Fatalf("unexpected Edge client GitHub output:\n%s", content)
-	}
+	testkit.Requiref(t, string(content) == want, "unexpected Edge client GitHub output:\n%s", content)
 }
 
 func emitGitHubOutputForComponent(t *testing.T, component, concurrency, repository string) []byte {
@@ -691,55 +590,37 @@ func emitGitHubOutputForComponent(t *testing.T, component, concurrency, reposito
 		},
 	}
 	unsigned, err := declarativerelease.CanonicalJSON(plan)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	plan.PlanDigest = digestBytes(unsigned)
 	root := t.TempDir()
 	planPath := filepath.Join(root, "plan.json")
 	outputPath := filepath.Join(root, "github-output")
 	writeAbsoluteJSON(t, planPath, plan)
-	if err := os.WriteFile(outputPath, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := runEmitGitHubOutput([]string{"emit-github-output", planPath, outputPath}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(outputPath, nil, 0o600))
+	testkit.NoErr(t, runEmitGitHubOutput([]string{"emit-github-output", planPath, outputPath}))
 	content, err := os.ReadFile(outputPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	return content
 }
 
 func writeJSON(t *testing.T, name string, value any) {
 	t.Helper()
 	content, err := declarativerelease.CanonicalJSON(value)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	writeFile(t, name, append(content, '\n'))
 }
 
 func writeFile(t *testing.T, name string, content []byte) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(name, content, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.MkdirAll(filepath.Dir(name), 0o755))
+	testkit.NoErr(t, os.WriteFile(name, content, 0o600))
 }
 
 func writeAbsoluteJSON(t *testing.T, name string, value any) {
 	t.Helper()
 	content, err := declarativerelease.CanonicalJSON(value)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(name, append(content, '\n'), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
+	testkit.NoErr(t, os.WriteFile(name, append(content, '\n'), 0o600))
 }
 
 func digestBytes(value []byte) string {
@@ -751,8 +632,6 @@ func runGit(t *testing.T, args ...string) string {
 	t.Helper()
 	command := exec.Command("git", args...)
 	output, err := command.CombinedOutput()
-	if err != nil {
-		t.Fatalf("git %v: %v: %s", args, err, output)
-	}
+	testkit.NoErrf(t, err, "git %v: %v: %s", args, err, output)
 	return string(bytes.TrimSpace(output))
 }

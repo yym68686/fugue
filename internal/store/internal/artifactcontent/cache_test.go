@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/testkit"
 	"reflect"
 	"strings"
 	"sync"
@@ -38,9 +39,7 @@ func TestPlatformContentCacheOwnsMutableContainers(t *testing.T) {
 	}
 	wg.Wait()
 	got, err := c.decode(raw)
-	if err != nil || !reflect.DeepEqual(got, want) || len(c.entries) != 1 {
-		t.Fatal("caller mutation escaped into cached content", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(got, want) || len(c.entries) != 1), "caller mutation escaped into cached content", err)
 }
 
 func TestPlatformContentCacheUsesActualBytesAndRemainsBounded(t *testing.T) {
@@ -54,15 +53,11 @@ func TestPlatformContentCacheUsesActualBytesAndRemainsBounded(t *testing.T) {
 	if _, found := c.getEntry(sha256.Sum256(b)); found {
 		t.Fatal("least recently used content was not evicted")
 	}
-	if len(c.entries) != 2 || c.bytes > c.maxBytes {
-		t.Fatal("entry bound exceeded")
-	}
+	testkit.Require(t, !(len(c.entries) != 2 || c.bytes > c.maxBytes), "entry bound exceeded")
 	for _, raw := range [][]byte{nil, []byte("null"), []byte(`{"small":true}`), []byte("{broken" + strings.Repeat(" ", 2048)), []byte(`{"payload":"` + strings.Repeat("a", (8<<20)+1) + `"}`)} {
 		want, wantErr := decodeJSON(raw)
 		got, gotErr := c.decode(raw)
-		if !reflect.DeepEqual(got, want) || (gotErr == nil) != (wantErr == nil) || len(c.entries) != 2 {
-			t.Fatal("bypass/error semantics changed", gotErr, wantErr)
-		}
+		testkit.Require(t, !(!reflect.DeepEqual(got, want) || (gotErr == nil) != (wantErr == nil) || len(c.entries) != 2), "bypass/error semantics changed", gotErr, wantErr)
 	}
 	decoded, _ := decodeJSON(a)
 	c = newPlatformContentCache(256+platformContentSize(decoded), 10)
@@ -70,9 +65,7 @@ func TestPlatformContentCacheUsesActualBytesAndRemainsBounded(t *testing.T) {
 		if _, err := c.decode(raw); err != nil {
 			t.Fatal(err)
 		}
-		if len(c.entries) != 1 || c.bytes > c.maxBytes {
-			t.Fatal("decoded byte budget exceeded")
-		}
+		testkit.Require(t, !(len(c.entries) != 1 || c.bytes > c.maxBytes), "decoded byte budget exceeded")
 	}
 	c = newPlatformContentCache(100, 10)
 	if _, err := c.decode(a); err != nil || len(c.entries) != 0 {
@@ -109,9 +102,7 @@ func BenchmarkPlatformContentDecode(b *testing.B) {
 					} else {
 						_, err = decodeJSON(raw)
 					}
-					if err != nil {
-						b.Fatal(err)
-					}
+					testkit.NoErr(b, err)
 				}
 			})
 		}

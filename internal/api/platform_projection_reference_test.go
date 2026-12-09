@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformproducer"
+	"fugue/internal/testkit"
 )
 
 func TestProjectionRequiresExactPolicyAndPreservesConfiguration(t *testing.T) {
@@ -38,14 +39,10 @@ func TestProjectionRequiresExactPolicyAndPreservesConfiguration(t *testing.T) {
 		}
 	}
 	after, err := state.ListPlatformArtifacts(model.PlatformArtifactFilter{})
-	if err != nil || !reflect.DeepEqual(before, after) {
-		t.Fatal("rejected preview wrote configuration", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(before, after)), "rejected preview wrote configuration", err)
 	for _, channel := range []string{"shadow", "gray", "full"} {
 		_, _, found, err := state.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, "global", channel)
-		if err != nil || found {
-			t.Fatal("preview published serving", channel, err)
-		}
+		testkit.Require(t, !(err != nil || found), "preview published serving", channel, err)
 	}
 	// A retired selector must fail even when called internally with ambient
 	// inputs available; an unsupported source cannot choose a legacy capture.
@@ -68,13 +65,9 @@ func TestRetiredProducerPolicyCannotActivateButRemainsReadable(t *testing.T) {
 		a, err = state.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "historical validation", Pass: true}})
 		mustNoErr(t, err)
 		_, _, _, _, err = state.ReleasePlatformArtifact(a.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, platformProducerPrincipal())
-		if err == nil {
-			t.Fatal("historical retired policy activated")
-		}
+		testkit.Require(t, err != nil, "historical retired policy activated")
 		r = performJSONRequest(t, s, http.MethodGet, "/v1/admin/artifacts/"+a.ID, admin, nil)
-		if r.Code != 200 || !strings.Contains(r.Body.String(), "business-migration") {
-			t.Fatal("history no longer readable", r.Code)
-		}
+		testkit.Require(t, !(r.Code != 200 || !strings.Contains(r.Body.String(), "business-migration")), "history no longer readable", r.Code)
 		if _, _, found, err := state.GetActivePlatformArtifact(model.PlatformArtifactKindPolicySnapshot, platformproducer.Scope, "shadow"); err != nil || found {
 			t.Fatal("rejected policy advanced authority", err)
 		}

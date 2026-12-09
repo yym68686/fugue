@@ -2,6 +2,7 @@ package nodehostpolicy
 
 import (
 	"fmt"
+	"fugue/internal/testkit"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -172,16 +173,10 @@ func TestHostZRAMPlanCompatibilityAndSizing(t *testing.T) {
 if fugue_host_zram_plan; then rc=0; else rc=$?; fi
 printf '%s|%s|%s|%s|%s\n' "${rc}" "${FUGUE_HOST_ZRAM_ELIGIBLE}" "${FUGUE_HOST_ZRAM_STATE}" "${FUGUE_HOST_ZRAM_SIZE_BYTES}" "${FUGUE_HOST_ZRAM_REASON}"
 `)
-			if err != nil {
-				t.Fatalf("run plan: %v\n%s", err, output)
-			}
+			testkit.NoErrf(t, err, "run plan: %v\n%s", err, output)
 			parts := strings.SplitN(output, "|", 5)
-			if len(parts) != 5 {
-				t.Fatalf("unexpected plan output %q", output)
-			}
-			if parts[1] != tc.wantEligible || parts[2] != tc.wantState || parts[3] != tc.wantSize {
-				t.Fatalf("unexpected plan output %q", output)
-			}
+			testkit.Requiref(t, len(parts) == 5, "unexpected plan output %q", output)
+			testkit.Requiref(t, !(parts[1] != tc.wantEligible || parts[2] != tc.wantState || parts[3] != tc.wantSize), "unexpected plan output %q", output)
 			if tc.wantReason != "" && !strings.Contains(parts[4], tc.wantReason) {
 				t.Fatalf("expected reason containing %q, got %q", tc.wantReason, parts[4])
 			}
@@ -202,24 +197,14 @@ if fugue_k3s_config_ensure_fail_swap_on_false %q; then first=changed; else first
 if fugue_k3s_config_ensure_fail_swap_on_false %q; then second=changed; else second=unchanged; fi
 printf '%%s|%%s\n' "${first}" "${second}"
 `, configPath, configPath))
-	if err != nil {
-		t.Fatalf("patch k3s config: %v\n%s", err, output)
-	}
-	if output != "changed|unchanged" {
-		t.Fatalf("unexpected idempotence result %q", output)
-	}
+	testkit.NoErrf(t, err, "patch k3s config: %v\n%s", err, output)
+	testkit.Requiref(t, output == "changed|unchanged", "unexpected idempotence result %q", output)
 	content, err := os.ReadFile(configPath)
-	if err != nil {
-		t.Fatalf("read config: %v", err)
-	}
+	testkit.NoErrf(t, err, "read config: %v", err)
 	got := string(content)
-	if strings.Count(got, "fail-swap-on=false") != 1 || strings.Contains(got, "fail-swap-on=true") {
-		t.Fatalf("unexpected fail-swap-on config:\n%s", got)
-	}
+	testkit.Requiref(t, !(strings.Count(got, "fail-swap-on=false") != 1 || strings.Contains(got, "fail-swap-on=true")), "unexpected fail-swap-on config:\n%s", got)
 	for _, want := range []string{"system-reserved=memory=1Gi", `node-name: "worker-1"`} {
-		if !strings.Contains(got, want) {
-			t.Fatalf("patched config lost %q:\n%s", want, got)
-		}
+		testkit.Requiref(t, strings.Contains(got, want), "patched config lost %q:\n%s", want, got)
 	}
 }
 
@@ -238,12 +223,8 @@ func TestHostZRAMPlanRefusesAnotherZRAMManager(t *testing.T) {
 if fugue_host_zram_plan; then rc=0; else rc=$?; fi
 printf '%s|%s|%s\n' "${rc}" "${FUGUE_HOST_ZRAM_STATE}" "${FUGUE_HOST_ZRAM_REASON}"
 `)
-	if err != nil {
-		t.Fatalf("run foreign manager plan: %v\n%s", err, output)
-	}
-	if !strings.HasPrefix(output, "1|skipped|") || !strings.Contains(output, "another zram manager") {
-		t.Fatalf("expected foreign zram manager refusal, got %q", output)
-	}
+	testkit.NoErrf(t, err, "run foreign manager plan: %v\n%s", err, output)
+	testkit.Requiref(t, !(!strings.HasPrefix(output, "1|skipped|") || !strings.Contains(output, "another zram manager")), "expected foreign zram manager refusal, got %q", output)
 }
 
 func TestHostZRAMStageFailureRollsBackManagedFiles(t *testing.T) {
@@ -265,12 +246,8 @@ fugue_host_zram_plan
 if fugue_host_zram_stage; then rc=0; else rc=$?; fi
 printf '%s|%s|%s\n' "${rc}" "${FUGUE_HOST_ZRAM_STATE}" "${FUGUE_HOST_ZRAM_REASON}"
 `)
-	if err != nil {
-		t.Fatalf("run stage rollback: %v\n%s", err, output)
-	}
-	if !strings.HasPrefix(output, "1|failed|") {
-		t.Fatalf("expected failed stage, got %q", output)
-	}
+	testkit.NoErrf(t, err, "run stage rollback: %v\n%s", err, output)
+	testkit.Requiref(t, strings.HasPrefix(output, "1|failed|"), "expected failed stage, got %q", output)
 	for _, key := range []string{"FUGUE_HOST_ZRAM_HELPER", "FUGUE_HOST_ZRAM_ENV_FILE", "FUGUE_HOST_ZRAM_UNIT_FILE"} {
 		if _, statErr := os.Stat(env[key]); !os.IsNotExist(statErr) {
 			t.Fatalf("expected %s to be rolled back, stat error=%v", env[key], statErr)
@@ -301,12 +278,8 @@ fugue_host_zram_stage
 if fugue_host_zram_activate; then rc=0; else rc=$?; fi
 printf '%s|%s|%s\n' "${rc}" "${FUGUE_HOST_ZRAM_STATE}" "${FUGUE_HOST_ZRAM_REASON}"
 `)
-	if err != nil {
-		t.Fatalf("run activation rollback: %v\n%s", err, output)
-	}
-	if !strings.HasPrefix(output, "1|failed|") || !strings.Contains(output, "did not become active") {
-		t.Fatalf("expected failed activation verification, got %q", output)
-	}
+	testkit.NoErrf(t, err, "run activation rollback: %v\n%s", err, output)
+	testkit.Requiref(t, !(!strings.HasPrefix(output, "1|failed|") || !strings.Contains(output, "did not become active")), "expected failed activation verification, got %q", output)
 	for _, key := range []string{"FUGUE_HOST_ZRAM_HELPER", "FUGUE_HOST_ZRAM_ENV_FILE", "FUGUE_HOST_ZRAM_UNIT_FILE"} {
 		if _, statErr := os.Stat(env[key]); !os.IsNotExist(statErr) {
 			t.Fatalf("expected %s to be rolled back, stat error=%v", env[key], statErr)

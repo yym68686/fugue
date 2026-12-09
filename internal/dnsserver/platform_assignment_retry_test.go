@@ -19,6 +19,7 @@ import (
 	"fugue/internal/platformconsumer"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/routeprobe"
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -53,16 +54,10 @@ func TestDNSAssignmentRacePreservesServingAndRetriesBoundedly(t *testing.T) {
 					attempts++
 					if attempts > 1 {
 						actual := s.platformServing.Load()
-						if !reflect.DeepEqual(actual.record, old.record) || actual.transition != old.transition {
-							t.Error("assignment race replaced the retained publication")
-						}
-						if scenario.negative && actual != old {
-							t.Error("foreign proof replaced the retained facts")
-						}
+						testkit.Check(t, !(!reflect.DeepEqual(actual.record, old.record) || actual.transition != old.transition), "assignment race replaced the retained publication")
+						testkit.Check(t, !(scenario.negative && actual != old), "foreign proof replaced the retained facts")
 						for _, fact := range actual.facts {
-							if !dnsFactMatchesRelease(fact, old.record.Parent, old.record.Candidate, old.routeID, old.payload) {
-								t.Error("superseded successor proof entered retained state")
-							}
+							testkit.Check(t, dnsFactMatchesRelease(fact, old.record.Parent, old.record.Candidate, old.routeID, old.payload), "superseded successor proof entered retained state")
 						}
 						if got := actual.answer(query, "", time.Now()); got.Rcode != dns.RcodeSuccess || len(got.Answer) != 1 {
 							t.Error("assignment race interrupted the retained DNS answer")
@@ -140,13 +135,9 @@ func TestDNSAssignmentRacePreservesServingAndRetriesBoundedly(t *testing.T) {
 			err = s.syncPlatformDNSServing(context.Background(), probe, func(*dnsServingState) error { return nil })
 			if continuous {
 				actual := s.platformServing.Load()
-				if !errors.Is(err, platformconsumer.ErrAssignmentChanged) || attempts != 3 || reports != 0 || !reflect.DeepEqual(actual.record, old.record) {
-					t.Fatal("churning publication was acknowledged or retried without bounds", attempts, reports, err)
-				}
+				testkit.Require(t, !(!errors.Is(err, platformconsumer.ErrAssignmentChanged) || attempts != 3 || reports != 0 || !reflect.DeepEqual(actual.record, old.record)), "churning publication was acknowledged or retried without bounds", attempts, reports, err)
 				after, readErr := os.ReadFile(cfg.CachePath + ".platform-serving.json")
-				if readErr != nil || string(after) != string(saved) {
-					t.Fatal("publication race overwrote positive LKG", readErr)
-				}
+				testkit.Require(t, !(readErr != nil || string(after) != string(saved)), "publication race overwrote positive LKG", readErr)
 				if scenario.retainedProof {
 					if got := old.answer(query, "", now.Add(2*time.Second)); got.Rcode != dns.RcodeServerFailure {
 						t.Fatal("fixture does not expire during publication churn")

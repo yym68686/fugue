@@ -14,6 +14,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/routeprobe"
+	"fugue/internal/testkit"
 )
 
 func TestDNSSoleChoiceIsBoundToSignedLocalFamilyAndPhysicalTarget(t *testing.T) {
@@ -48,9 +49,7 @@ func TestDNSSoleChoiceIsBoundToSignedLocalFamilyAndPhysicalTarget(t *testing.T) 
 					n++
 				}
 			}
-			if (kind == "order" || kind == "quality") && n == 0 {
-				t.Fatal("fixture lacks signed target")
-			}
+			testkit.Require(t, !((kind == "order" || kind == "quality") && n == 0), "fixture lacks signed target")
 		})
 	}
 }
@@ -93,17 +92,11 @@ func TestDNSComplementaryCoverageBalancesSignedAlternativesAroundPinnedWork(t *t
 			byHost[probe.Hostname]++
 		}
 	}
-	if !reflect.DeepEqual(counts, map[string]int{"edge-a": 5, "edge-b": 5}) || len(byHost) != 10 || len(prefs.sole) != 2 || len(prefs.alternateCover) != 8 {
-		t.Fatal("duplicate views or aligned physical queues left record coverage uneven", counts, byHost)
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(counts, map[string]int{"edge-a": 5, "edge-b": 5}) || len(byHost) != 10 || len(prefs.sole) != 2 || len(prefs.alternateCover) != 8), "duplicate views or aligned physical queues left record coverage uneven", counts, byHost)
 	for _, n := range byHost {
-		if n != 1 {
-			t.Fatal("missing or duplicated dependency")
-		}
+		testkit.Require(t, n == 1, "missing or duplicated dependency")
 	}
-	if !reflect.DeepEqual(before, mustDNSJSON(t, p)) {
-		t.Fatal("ordering mutated signed input")
-	}
+	testkit.Require(t, reflect.DeepEqual(before, mustDNSJSON(t, p)), "ordering mutated signed input")
 	if hints := dnsProbePriorities(p, "another-node", nil); len(hints.alternateCover) != 0 || len(hints.sole) != 0 {
 		t.Fatal("crossed node identity")
 	}
@@ -112,9 +105,7 @@ func TestDNSComplementaryCoverageBalancesSignedAlternativesAroundPinnedWork(t *t
 	for i := range plan.Records {
 		plan.Records[i].MinimumHealthyEdges = 2
 	}
-	if len(dnsProbePriorities(p, view.NodeID, nil).alternateCover) != 0 {
-		t.Fatal("used a single refresh to represent a multi-edge requirement")
-	}
+	testkit.Require(t, len(dnsProbePriorities(p, view.NodeID, nil).alternateCover) == 0, "used a single refresh to represent a multi-edge requirement")
 }
 
 func TestDNSSoleChoiceServesConstrainedRecordsWithoutStarvingAlternatives(t *testing.T) {
@@ -148,9 +139,7 @@ func TestDNSSoleChoiceServesConstrainedRecordsWithoutStarvingAlternatives(t *tes
 	}
 	seen := map[int]bool{}
 	for _, i := range indices {
-		if i < 0 || i >= 80 || seen[i] {
-			t.Fatal("lost exact plan membership", i)
-		}
+		testkit.Require(t, !(i < 0 || i >= 80 || seen[i]), "lost exact plan membership", i)
 		seen[i] = true
 	}
 }
@@ -180,10 +169,8 @@ func TestDNSProbePreferencesFollowLocalDeclaredCandidates(t *testing.T) {
 			priority := dnsProbePriorities(payload, view.NodeID, nil)
 			for _, probe := range plan.Probes {
 				key := dnsroutesource.ProbeKey(probe)
-				if priority.preferred[key] != wantPreferred[probe.EdgeID] || priority.candidates[key] != wantCandidates[probe.EdgeID] ||
-					priority.availability[key] != (kind == "availability" && wantCandidates[probe.EdgeID]) {
-					t.Fatal("priority differs from local declared DNS policy", probe, priority)
-				}
+				testkit.Require(t, !(priority.preferred[key] != wantPreferred[probe.EdgeID] || priority.candidates[key] != wantCandidates[probe.EdgeID] ||
+					priority.availability[key] != (kind == "availability" && wantCandidates[probe.EdgeID])), "priority differs from local declared DNS policy", probe, priority)
 			}
 			if other := dnsProbePriorities(payload, "absent-node", nil); len(other.preferred)+len(other.candidates)+len(other.availability) != 0 || !reflect.DeepEqual(before, mustDNSJSON(t, payload)) {
 				t.Fatal("priority changed signed inputs or crossed DNS identity")
@@ -229,15 +216,11 @@ func TestDNSReadinessProbesRankedFallbackDuringPartialSweep(t *testing.T) {
 	})
 	now := time.Now().UTC()
 	records, err := materializeDNSQueries(view, &plan, &policy, facts, now)
-	if err != nil || len(records[0].Candidates) != 1 || records[0].Candidates[0].EdgeID != "edge-b" {
-		t.Fatalf("partial sweep did not collect complete fallback evidence: %+v %v", records, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(records[0].Candidates) != 1 || records[0].Candidates[0].EdgeID != "edge-b"), "partial sweep did not collect complete fallback evidence: %+v %v", records, err)
 	if answers, err := executeDNSQueryRecord(records[0], dnsGeoHint{}, now); err != nil || len(answers) != 1 {
 		t.Fatalf("no authorized fallback answer: %v %v", answers, err)
 	}
-	if priority.candidates[dnsroutesource.ProbeKey(background)] || facts[0].Ready {
-		t.Fatal("partial sweep prioritized or accepted an unrelated target")
-	}
+	testkit.Require(t, !(priority.candidates[dnsroutesource.ProbeKey(background)] || facts[0].Ready), "partial sweep prioritized or accepted an unrelated target")
 }
 
 func TestDNSProbePreferencesFollowVerifiedRuntimePathWithoutExtendingEligibility(t *testing.T) {
@@ -266,9 +249,7 @@ func TestDNSProbePreferencesFollowVerifiedRuntimePathWithoutExtendingEligibility
 		for i, p := range runtime.Probes {
 			key := dnsroutesource.ProbeKey(p)
 			match := i%3 == 0
-			if priority.candidates[key] != match || priority.preferred[key] != (match && !availability && p.EdgeID == "edge-a") || priority.availability[key] != (match && availability) {
-				t.Fatal("runtime priority omitted a verified path or admitted a foreign target", p, priority)
-			}
+			testkit.Require(t, !(priority.candidates[key] != match || priority.preferred[key] != (match && !availability && p.EdgeID == "edge-a") || priority.availability[key] != (match && availability)), "runtime priority omitted a verified path or admitted a foreign target", p, priority)
 		}
 	}
 }
@@ -299,24 +280,16 @@ func TestDNSReadinessPrioritizesEveryAvailabilityCandidate(t *testing.T) {
 			return routeprobe.Proof{}, errors.New("unrelated route")
 		})
 		cancel()
-		if !reflect.DeepEqual(observed, []string{"app.example.test@8.8.8.8", "app.example.test@9.9.9.9", "app.example.test@8.8.8.8", "app.example.test@9.9.9.9"}) {
-			t.Fatalf("background work displaced an availability candidate during a partial scan: %v", observed)
-		}
+		testkit.Requiref(t, reflect.DeepEqual(observed, []string{"app.example.test@8.8.8.8", "app.example.test@9.9.9.9", "app.example.test@8.8.8.8", "app.example.test@9.9.9.9"}), "background work displaced an availability candidate during a partial scan: %v", observed)
 		if age == 0 {
 			now := time.Now().UTC()
 			records, err := materializeDNSQueries(view, &plan, &policy, facts, now)
-			if err != nil || len(records) == 0 || len(records[0].Candidates) != 2 {
-				t.Fatalf("partial sweeps did not recover both DNS candidates: %+v %v", records, err)
-			}
+			testkit.Requiref(t, !(err != nil || len(records) == 0 || len(records[0].Candidates) != 2), "partial sweeps did not recover both DNS candidates: %+v %v", records, err)
 			answers, err := executeDNSQueryRecord(records[0], dnsGeoHint{}, now)
-			if err != nil || len(answers) != 1 {
-				t.Fatalf("recovery did not produce a single DNS answer: %v %v", answers, err)
-			}
+			testkit.Requiref(t, !(err != nil || len(answers) != 1), "recovery did not produce a single DNS answer: %v %v", answers, err)
 		}
 	}
-	if priority.availability[dnsroutesource.ProbeKey(background)] {
-		t.Fatal("unrelated hostname was incorrectly promoted by the signed availability pool")
-	}
+	testkit.Require(t, !(priority.availability[dnsroutesource.ProbeKey(background)]), "unrelated hostname was incorrectly promoted by the signed availability pool")
 }
 
 func TestDNSReadinessRotatesAndBoundsAvailabilityPriority(t *testing.T) {
@@ -343,9 +316,7 @@ func TestDNSReadinessRotatesAndBoundsAvailabilityPriority(t *testing.T) {
 			return routeprobe.Proof{}, errors.New("synthetic route rejection")
 		})
 		cancel()
-		if len(observed) != 9 || observed[0] != first || observed[8] != "route-0.example.test" {
-			t.Fatalf("bounded priority lost rotation or displaced ordinary work: %v", observed)
-		}
+		testkit.Requiref(t, !(len(observed) != 9 || observed[0] != first || observed[8] != "route-0.example.test"), "bounded priority lost rotation or displaced ordinary work: %v", observed)
 		// An ordinary proof due for renewal still leads the non-priority tail.
 		scheduler.expires["0"] = time.Now().Add(time.Second)
 	}
@@ -390,9 +361,7 @@ func TestDNSReadinessReservesPriorityForAvailabilityAndRankedCandidates(t *testi
 			return routeprobe.Proof{}, errors.New("synthetic route rejection")
 		})
 		cancel()
-		if !reflect.DeepEqual(observed, want) {
-			t.Fatalf("partial sweep lost reserved slots, rotation or background progress: got %v, want %v", observed, want)
-		}
+		testkit.Requiref(t, reflect.DeepEqual(observed, want), "partial sweep lost reserved slots, rotation or background progress: got %v, want %v", observed, want)
 		scheduler.expires["background-0"] = time.Now().Add(time.Second)
 	}
 }
@@ -430,9 +399,7 @@ func TestDNSProbePreferencesPreserveExpiryAgingAndConnectionBackoff(t *testing.T
 				cancel()
 				return routeprobe.Proof{}, errors.New("observed rejection")
 			})
-			if scenario == "backoff" && len(calls) != 0 || scenario != "backoff" && !reflect.DeepEqual(calls, []string{"other.example.test"}) {
-				t.Fatal("preference bypassed expiry, fairness or connection backoff", scenario, calls)
-			}
+			testkit.Require(t, !(scenario == "backoff" && len(calls) != 0 || scenario != "backoff" && !reflect.DeepEqual(calls, []string{"other.example.test"})), "preference bypassed expiry, fairness or connection backoff", scenario, calls)
 		})
 	}
 }
@@ -477,9 +444,7 @@ func TestDNSReadinessPublicationBlockerIsBoundedAndAssignmentScoped(t *testing.T
 				scheduler.noteQueryBlocker(a, name+".example.test", at.Add(-time.Second))
 			}
 			scheduler.noteQueryBlocker(a, "alias.example.test.", at)
-			if len(scheduler.blockers) != 4 || !scheduler.blockers["alias.example.test"].Equal(at) {
-				t.Fatal("unbounded blocker history")
-			}
+			testkit.Require(t, !(len(scheduler.blockers) != 4 || !scheduler.blockers["alias.example.test"].Equal(at)), "unbounded blocker history")
 			if scenario == "changed-fence" {
 				a.FencingToken++
 			}
@@ -509,16 +474,10 @@ func TestDNSReadinessPublicationBlockerIsBoundedAndAssignmentScoped(t *testing.T
 				want = []string{"blocked-primary", "blocked-fallback", "availability-0", "availability-1", "availability-2", "ranked-0", "ranked-1", "ranked-2", "ordinary"}
 				attempts = 2
 			}
-			if !reflect.DeepEqual(order, want) {
-				t.Fatalf("unexpected limited sweep order: got %v want %v", order, want)
-			}
-			if !strings.Contains(observation.String(), fmt.Sprintf("\"query_blocker_attempts\":%d", attempts)) {
-				t.Fatal("missing bounded probe diagnostic")
-			}
+			testkit.Requiref(t, reflect.DeepEqual(order, want), "unexpected limited sweep order: got %v want %v", order, want)
+			testkit.Require(t, strings.Contains(observation.String(), fmt.Sprintf("\"query_blocker_attempts\":%d", attempts)), "missing bounded probe diagnostic")
 			for _, fact := range facts {
-				if fact.Ready || len(fact.ProbeHistory) != 0 {
-					t.Fatal("scheduling hint substituted for real positive evidence")
-				}
+				testkit.Require(t, !(fact.Ready || len(fact.ProbeHistory) != 0), "scheduling hint substituted for real positive evidence")
 			}
 		})
 	}
@@ -573,13 +532,9 @@ func TestDNSProbePreferencesStartNewAssignmentsWithoutStarvingOtherWork(t *testi
 			return routeprobe.Proof{}, errors.New("observed rejection")
 		})
 		cancel()
-		if !reflect.DeepEqual(called, []string{expected}) {
-			t.Fatal("priority or bounded fairness was lost", called, expected)
-		}
+		testkit.Require(t, reflect.DeepEqual(called, []string{expected}), "priority or bounded fairness was lost", called, expected)
 		for _, fact := range facts {
-			if fact.Ready {
-				t.Fatal("scheduling preference fabricated readiness")
-			}
+			testkit.Require(t, !fact.Ready, "scheduling preference fabricated readiness")
 		}
 	}
 	assignment.FencingToken++
@@ -591,7 +546,5 @@ func TestDNSProbePreferencesStartNewAssignmentsWithoutStarvingOtherWork(t *testi
 		cancel()
 		return routeprobe.Proof{}, errors.New("observed rejection")
 	})
-	if first != "primary.example.test" || !reflect.DeepEqual(before, mustDNSJSON(t, plan)) {
-		t.Fatal("new assignment lost declared preference or changed plan", first)
-	}
+	testkit.Require(t, !(first != "primary.example.test" || !reflect.DeepEqual(before, mustDNSJSON(t, plan))), "new assignment lost declared preference or changed plan", first)
 }

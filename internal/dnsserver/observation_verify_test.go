@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fugue/internal/dnsfacts"
+	"fugue/internal/testkit"
 )
 
 func TestExpiredPredecessorCannotAuthorizeTraffic(t *testing.T) {
@@ -15,9 +16,7 @@ func TestExpiredPredecessorCannotAuthorizeTraffic(t *testing.T) {
 	raw, err := json.Marshal(st.record)
 	mustNoErr(t, err)
 	base, err := dnsRuntimeFacts(st, now)
-	if err != nil || base.Ready || len(base.Facts) == 0 {
-		t.Fatal("invalid negative fixture", err)
-	}
+	testkit.Require(t, !(err != nil || base.Ready || len(base.Facts) == 0), "invalid negative fixture", err)
 	for _, name := range []string{"exact", "ready", "positive member", "wrong member", "omitted", "substituted assignment", "pre-expiry capture", "stale capture", "forged expiry", "revoked"} {
 		t.Run(name, func(t *testing.T) {
 			snap, cfg := base, s.Config
@@ -47,9 +46,7 @@ func TestExpiredPredecessorCannotAuthorizeTraffic(t *testing.T) {
 			if err := VerifyExpiredPredecessorObservation(cfg, raw, snap, now); (err == nil) != (name == "exact") {
 				t.Fatalf("unexpected expiry result: %v", err)
 			}
-			if VerifyServingObservation(cfg, raw, snap, now) == nil || VerifyUnreadyPredecessorObservation(cfg, raw, snap, now) == nil {
-				t.Fatal("expired evidence accepted as live authority")
-			}
+			testkit.Require(t, !(VerifyServingObservation(cfg, raw, snap, now) == nil || VerifyUnreadyPredecessorObservation(cfg, raw, snap, now) == nil), "expired evidence accepted as live authority")
 		})
 	}
 }
@@ -66,9 +63,7 @@ func TestServingObservationAuthenticatesCheckpointAndEveryPositiveProof(t *testi
 		t.Run(scenario, func(t *testing.T) {
 			raw, _ := json.Marshal(snapshot)
 			var changed dnsfacts.Snapshot
-			if json.Unmarshal(raw, &changed) != nil {
-				t.Fatal("fixture encoding failed")
-			}
+			testkit.Require(t, json.Unmarshal(raw, &changed) == nil, "fixture encoding failed")
 			encoded := append([]byte(nil), checkpoint...)
 			configuration := service.Config
 			var expected string
@@ -129,9 +124,7 @@ func TestUnreadyPredecessorObservationIsNotServingAuthorization(t *testing.T) {
 	checkpoint, err := json.Marshal(state.record)
 	mustNoErr(t, err)
 	healthy, err := dnsRuntimeFacts(state, now)
-	if err != nil || !healthy.Ready {
-		t.Fatal("expected ready observation", err)
-	}
+	testkit.Require(t, !(err != nil || !healthy.Ready), "expected ready observation", err)
 	if err := VerifyUnreadyPredecessorObservation(service.Config, checkpoint, healthy, now); err == nil {
 		t.Fatal("ready observation was classified as unready")
 	}
@@ -165,12 +158,8 @@ func TestUnreadyPredecessorObservationIsNotServingAuthorization(t *testing.T) {
 				unready.ObservedAt, unready.EvaluatedAt = now.Add(-time.Hour), now.Add(-time.Hour)
 			}
 			err = VerifyUnreadyPredecessorObservation(service.Config, checkpoint, unready, now)
-			if (err == nil) != (scenario == "exact") {
-				t.Fatalf("unexpected unready verdict: %v", err)
-			}
-			if VerifyServingObservation(service.Config, checkpoint, unready, now) == nil {
-				t.Fatal("unready evidence authorized serving")
-			}
+			testkit.Requiref(t, (err == nil) == (scenario == "exact"), "unexpected unready verdict: %v", err)
+			testkit.Require(t, VerifyServingObservation(service.Config, checkpoint, unready, now) != nil, "unready evidence authorized serving")
 		})
 	}
 }

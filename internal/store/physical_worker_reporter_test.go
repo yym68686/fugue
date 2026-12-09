@@ -11,6 +11,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 )
 
 func TestWorkerReporterPredecessorRejectsDelayedWriteAcrossRollback(t *testing.T) {
@@ -19,9 +20,7 @@ func TestWorkerReporterPredecessorRejectsDelayedWriteAcrossRollback(t *testing.T
 		t.Skip("requires disposable PostgreSQL")
 	}
 	u, err := url.Parse(dsn)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.HasPrefix(u.Path, "/fugue_test") {
-		t.Fatal("requires a disposable loopback database")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.HasPrefix(u.Path, "/fugue_test")), "requires a disposable loopback database")
 	db, err := sql.Open("pgx", dsn)
 	mustNoErr(t, err)
 	defer db.Close()
@@ -35,9 +34,7 @@ func TestWorkerReporterPredecessorRejectsDelayedWriteAcrossRollback(t *testing.T
 	digest := func(n int) string { return "sha256:" + strings.Repeat(hex[n:n+1], 64) }
 	read := func() WorkerReporterPredecessor {
 		p, e := s.ReadWorkerReporterPredecessor(ctx, claims.NodeID)
-		if e != nil {
-			t.Fatal(e)
-		}
+		testkit.Require(t, e == nil, e)
 		return p
 	}
 	write := func(p WorkerReporterPredecessor, d string, commit bool) error {
@@ -55,9 +52,7 @@ func TestWorkerReporterPredecessorRejectsDelayedWriteAcrossRollback(t *testing.T
 		return nil
 	}
 	original := read()
-	if original.Fenced() {
-		t.Fatal("unregistered node already fenced")
-	}
+	testkit.Require(t, !original.Fenced(), "unregistered node already fenced")
 	if err = s.acceptHostedWorker(ctx, nil, claims, true); !errors.Is(err, ErrWorkerReporterChanged) {
 		t.Fatal("held hosted-only Worker could report without an exact selected Front", err)
 	}
@@ -86,9 +81,7 @@ func TestWorkerReporterPredecessorRejectsDelayedWriteAcrossRollback(t *testing.T
 	if err = write(original, digest(0), true); !errors.Is(err, ErrWorkerReporterChanged) || read().Fenced() {
 		t.Fatal("activation overtook a staged receipt already in flight", err)
 	}
-	if err = legacyInFlight.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, legacyInFlight.Commit())
 	if err = write(original, digest(0), false); err != nil || read().revision != 0 {
 		t.Fatal("aborted receipt advanced the node", err)
 	}
@@ -101,13 +94,9 @@ func TestWorkerReporterPredecessorRejectsDelayedWriteAcrossRollback(t *testing.T
 	if err = unbound(); !errors.Is(err, ErrWorkerReporterChanged) {
 		t.Fatal("staged writer raced past an uncommitted activation", err)
 	}
-	if err = activeInFlight.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, activeInFlight.Commit())
 	first := read()
-	if !first.Fenced() {
-		t.Fatal("first committed head invisible to staged API")
-	}
+	testkit.Require(t, first.Fenced(), "first committed head invisible to staged API")
 	if err = unbound(); !errors.Is(err, ErrConflict) {
 		t.Fatal("missing pin reopened an enrolled node", err)
 	}
@@ -115,9 +104,7 @@ func TestWorkerReporterPredecessorRejectsDelayedWriteAcrossRollback(t *testing.T
 		t.Fatal("stable binding rewrote revision", err)
 	}
 	claims.CredentialID = "pod-b"
-	if err = write(first, digest(1), true); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, write(first, digest(1), true))
 	second := read()
 	claims.CredentialID = "pod-a"
 	if err = write(first, digest(0), true); !errors.Is(err, ErrConflict) {

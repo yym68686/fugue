@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 )
@@ -52,9 +53,7 @@ func TestKubernetesLogScannerRequiresCompleteTimestampedRecords(t *testing.T) {
 			t.Fatalf("incomplete record masked underlying read failure: %v; want %v", scanner.Err(), cause)
 		}
 	}
-	if logNodeUnavailable(errIncompleteKubernetesLogRecord) || logReadErrorClass(errIncompleteKubernetesLogRecord) != "record_incomplete" {
-		t.Fatal("source-local incomplete write became a node transport failure")
-	}
+	testkit.Require(t, !(logNodeUnavailable(errIncompleteKubernetesLogRecord) || logReadErrorClass(errIncompleteKubernetesLogRecord) != "record_incomplete"), "source-local incomplete write became a node transport failure")
 }
 
 // A non-following kubelet read can end successfully halfway through the CRI
@@ -112,16 +111,10 @@ func TestCursorRetriesIncompleteResponseTailWithoutInventingBoundary(t *testing.
 			if got := rotationMessages(t, c.pipeline); !reflect.DeepEqual(got, want) {
 				t.Fatalf("incomplete tail was admitted: got=%v want=%v", got, want)
 			}
-			if !cur.Time.Before(at) || cur.Complete || cur.PendingAt.IsZero() || !cur.DrainedThrough.IsZero() || cur.Boundary[sha256.Sum256([]byte("partial"))] != 0 {
-				t.Fatalf("incomplete tail advanced completeness or boundary: %+v", cur)
-			}
+			testkit.Requiref(t, !(!cur.Time.Before(at) || cur.Complete || cur.PendingAt.IsZero() || !cur.DrainedThrough.IsZero() || cur.Boundary[sha256.Sum256([]byte("partial"))] != 0), "incomplete tail advanced completeness or boundary: %+v", cur)
 			observation := c.pipeline.sourceObservations[key]
-			if observation.Outcome != "scan_error" || observation.ErrorClass != "record_incomplete" || c.pipeline.kubernetesLogErrors.Load() != 1 {
-				t.Fatalf("incomplete response failure lost: %+v", observation)
-			}
-			if c.nodeRetries[target.pod.Spec.NodeName].Failures != 0 {
-				t.Fatal("a source's incomplete write backed off the entire node")
-			}
+			testkit.Requiref(t, !(observation.Outcome != "scan_error" || observation.ErrorClass != "record_incomplete" || c.pipeline.kubernetesLogErrors.Load() != 1), "incomplete response failure lost: %+v", observation)
+			testkit.Require(t, c.nodeRetries[target.pod.Spec.NodeName].Failures == 0, "a source's incomplete write backed off the entire node")
 			// Retry after source backoff; no wall-clock wait.
 			now = now.Add(time.Minute)
 			phase.Store(1)

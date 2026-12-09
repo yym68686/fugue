@@ -11,6 +11,7 @@ import (
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
 
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -52,13 +53,9 @@ func TestClusterResourceReportAdminAPIRecommendationsAndMetricsFailure(t *testin
 	}
 	var report model.ClusterResourceReport
 	mustDecodeJSON(t, recorder, &report)
-	if len(report.Services) != 1 {
-		t.Fatalf("unexpected services: %+v", report)
-	}
+	testkit.Requiref(t, len(report.Services) == 1, "unexpected services: %+v", report)
 	row := report.Services[0]
-	if row.CPURequestMilliCores != 125 || row.CPURecommendedMilliCores == nil || *row.CPURecommendedMilliCores != 45 || row.CPUCapacityMilliCores == nil || *row.CPUCapacityMilliCores != 55 || row.CPUUsageMilliCores != nil || row.UsageStatus != "unavailable" || row.ContainerCount != 2 || len(report.Warnings) == 0 {
-		t.Fatalf("live requests and request/capacity recommendations must remain distinct: %+v", row)
-	}
+	testkit.Requiref(t, !(row.CPURequestMilliCores != 125 || row.CPURecommendedMilliCores == nil || *row.CPURecommendedMilliCores != 45 || row.CPUCapacityMilliCores == nil || *row.CPUCapacityMilliCores != 55 || row.CPUUsageMilliCores != nil || row.UsageStatus != "unavailable" || row.ContainerCount != 2 || len(report.Warnings) == 0), "live requests and request/capacity recommendations must remain distinct: %+v", row)
 	_, key := mustCreateAPIKey(t, s, tenant.ID, "viewer", []string{"app.read"})
 	if got := performJSONRequest(t, server, http.MethodGet, "/v1/cluster/resources?node=node-a", key, nil); got.Code != http.StatusForbidden {
 		t.Fatalf("tenant must not read node-wide report: %d", got.Code)
@@ -81,13 +78,9 @@ func TestBuildClusterResourceReportRetainsObservedUsageWhenOtherPodsAreMissing(t
 	}{{Name: "web", Usage: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("25m"), corev1.ResourceMemory: resource.MustParse("20Mi")}}}}}
 	apps := []model.App{{ID: "app_a", TenantID: "tenant_a", Name: "web", Spec: model.AppSpec{Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 64}}}}
 	report, _ := buildClusterResourceReport("node-a", pods, metrics, apps, nil, now)
-	if report.TotalPods != 2 || report.TotalServices != 1 || report.CPURequestMilliCores != 200 || report.MemoryRequestBytes != 128*1024*1024 {
-		t.Fatalf("unexpected node totals: %+v", report)
-	}
+	testkit.Requiref(t, !(report.TotalPods != 2 || report.TotalServices != 1 || report.CPURequestMilliCores != 200 || report.MemoryRequestBytes != 128*1024*1024), "unexpected node totals: %+v", report)
 	row := report.Services[0]
-	if row.PodCount != 2 || row.MeasuredPods != 1 || row.UsageStatus != "partial" || row.CPUUsageMilliCores == nil || *row.CPUUsageMilliCores != 25 || row.MemoryUsageBytes == nil || *row.MemoryUsageBytes != 20*1024*1024 || row.ContainerCount != 2 || row.CPUMeasuredContainers != 1 || row.MemoryMeasuredContainers != 1 {
-		t.Fatalf("available usage must survive missing pods with explicit coverage: %+v", row)
-	}
+	testkit.Requiref(t, !(row.PodCount != 2 || row.MeasuredPods != 1 || row.UsageStatus != "partial" || row.CPUUsageMilliCores == nil || *row.CPUUsageMilliCores != 25 || row.MemoryUsageBytes == nil || *row.MemoryUsageBytes != 20*1024*1024 || row.ContainerCount != 2 || row.CPUMeasuredContainers != 1 || row.MemoryMeasuredContainers != 1), "available usage must survive missing pods with explicit coverage: %+v", row)
 }
 
 func TestClusterPodResourceRequestsPreserveSidecarsAndInitPeakWhenReplacingMainContainer(t *testing.T) {
@@ -104,14 +97,10 @@ func TestClusterPodResourceRequestsPreserveSidecarsAndInitPeakWhenReplacingMainC
 		Overhead: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("5m"), corev1.ResourceMemory: resource.MustParse("4Mi")},
 	}}
 	requests := clusterPodResourceRequests(pod, &model.ResourceSpec{CPUMilliCores: 50, MemoryMebibytes: 32}, true, true)
-	if requests.cpuMilliCores != 305 || requests.memoryBytes != 94*1024*1024 {
-		t.Fatalf("unexpected request with init peak and retained sidecars: %+v", requests)
-	}
+	testkit.Requiref(t, !(requests.cpuMilliCores != 305 || requests.memoryBytes != 94*1024*1024), "unexpected request with init peak and retained sidecars: %+v", requests)
 	pod.Spec.InitContainers = pod.Spec.InitContainers[1:]
 	requests = clusterPodResourceRequests(pod, &model.ResourceSpec{CPUMilliCores: 50, MemoryMebibytes: 32}, true, true)
-	if requests.cpuMilliCores != 85 || requests.memoryBytes != 60*1024*1024 {
-		t.Fatalf("regular and restartable sidecar requests must survive replacement: %+v", requests)
-	}
+	testkit.Requiref(t, !(requests.cpuMilliCores != 85 || requests.memoryBytes != 60*1024*1024), "regular and restartable sidecar requests must survive replacement: %+v", requests)
 }
 
 func TestClusterResourceMetricsFallbackRetainsPartialUsageAndRejectsStaleObservations(t *testing.T) {
@@ -121,34 +110,24 @@ func TestClusterResourceMetricsFallbackRetainsPartialUsageAndRejectsStaleObserva
 	metrics := clusterResourceMetricsFromSummary(summary)
 	pod := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "app", Name: "web"}, Spec: corev1.PodSpec{NodeName: "node-a", Containers: []corev1.Container{{Name: "main"}}}}
 	report, _ := buildClusterResourceReport("node-a", []corev1.Pod{pod}, metrics, nil, nil, now)
-	if report.Services[0].CPUUsageMilliCores == nil || *report.Services[0].CPUUsageMilliCores != 12.5 || *report.Services[0].MemoryUsageBytes != int64(memory) {
-		t.Fatalf("fallback should preserve CPU precision and working set: %+v", report)
-	}
+	testkit.Requiref(t, !(report.Services[0].CPUUsageMilliCores == nil || *report.Services[0].CPUUsageMilliCores != 12.5 || *report.Services[0].MemoryUsageBytes != int64(memory)), "fallback should preserve CPU precision and working set: %+v", report)
 	report, _ = buildClusterResourceReport("node-a", []corev1.Pod{pod}, metrics, nil, nil, now.Add(6*time.Minute))
-	if report.Services[0].CPUUsageMilliCores != nil {
-		t.Fatal("stale fallback statistics must be unknown")
-	}
+	testkit.Require(t, report.Services[0].CPUUsageMilliCores == nil, "stale fallback statistics must be unknown")
 	pod.Spec.Containers = append(pod.Spec.Containers, corev1.Container{Name: "workspace"})
 	report, _ = buildClusterResourceReport("node-a", []corev1.Pod{pod}, metrics, nil, nil, now)
 	row := report.Services[0]
-	if row.CPUUsageMilliCores == nil || *row.CPUUsageMilliCores != 12.5 || row.MemoryUsageBytes == nil || *row.MemoryUsageBytes != int64(memory) || row.UsageStatus != "partial" || row.MeasuredPods != 0 || row.ContainerCount != 2 || row.CPUMeasuredContainers != 1 {
-		t.Fatalf("missing sidecar must not hide the observed main container: %+v", row)
-	}
+	testkit.Requiref(t, !(row.CPUUsageMilliCores == nil || *row.CPUUsageMilliCores != 12.5 || row.MemoryUsageBytes == nil || *row.MemoryUsageBytes != int64(memory) || row.UsageStatus != "partial" || row.MeasuredPods != 0 || row.ContainerCount != 2 || row.CPUMeasuredContainers != 1), "missing sidecar must not hide the observed main container: %+v", row)
 	summary.Pods[0].Containers[0].CPU.UsageNanoCores = nil
 	metrics = clusterResourceMetricsFromSummary(summary)
 	report, _ = buildClusterResourceReport("node-a", []corev1.Pod{pod}, metrics, nil, nil, now)
 	row = report.Services[0]
-	if row.CPUUsageMilliCores != nil || row.MemoryUsageBytes == nil || *row.MemoryUsageBytes != int64(memory) || row.MemoryMeasuredContainers != 1 {
-		t.Fatalf("fallback must retain memory without CPU: %+v", row)
-	}
+	testkit.Requiref(t, !(row.CPUUsageMilliCores != nil || row.MemoryUsageBytes == nil || *row.MemoryUsageBytes != int64(memory) || row.MemoryMeasuredContainers != 1), "fallback must retain memory without CPU: %+v", row)
 	summary.Pods[0].Containers[0].CPU.UsageNanoCores = &nano
 	summary.Pods[0].Containers[0].CPU.Time = now.Add(-6 * time.Minute).Format(time.RFC3339Nano)
 	metrics = clusterResourceMetricsFromSummary(summary)
 	report, _ = buildClusterResourceReport("node-a", []corev1.Pod{pod}, metrics, nil, nil, now)
 	row = report.Services[0]
-	if row.CPUUsageMilliCores != nil || row.MemoryUsageBytes == nil || *row.MemoryUsageBytes != int64(memory) {
-		t.Fatalf("a stale CPU observation must not erase fresh fallback memory: %+v", row)
-	}
+	testkit.Requiref(t, !(row.CPUUsageMilliCores != nil || row.MemoryUsageBytes == nil || *row.MemoryUsageBytes != int64(memory)), "a stale CPU observation must not erase fresh fallback memory: %+v", row)
 }
 
 func TestClusterResourcePartialContainersAndIndependentDimensions(t *testing.T) {
@@ -180,9 +159,7 @@ func TestClusterResourcePartialContainersAndIndependentDimensions(t *testing.T) 
 			}
 			report, _ := buildClusterResourceReport("node-a", []corev1.Pod{pod}, []clusterPodMetrics{metric}, nil, nil, now)
 			row := report.Services[0]
-			if (row.CPUUsageMilliCores == nil) != (test.cpu == nil) || (test.cpu != nil && *row.CPUUsageMilliCores != *test.cpu) || (row.MemoryUsageBytes == nil) != (test.memory == nil) || (test.memory != nil && *row.MemoryUsageBytes != *test.memory) || row.UsageStatus != test.status || row.CPUMeasuredContainers != test.cpuCount || row.MemoryMeasuredContainers != test.memoryCount || row.ContainerCount != 2 || row.MeasuredPods != test.measured {
-				t.Fatalf("wrong observed usage or coverage: %+v", row)
-			}
+			testkit.Requiref(t, !((row.CPUUsageMilliCores == nil) != (test.cpu == nil) || (test.cpu != nil && *row.CPUUsageMilliCores != *test.cpu) || (row.MemoryUsageBytes == nil) != (test.memory == nil) || (test.memory != nil && *row.MemoryUsageBytes != *test.memory) || row.UsageStatus != test.status || row.CPUMeasuredContainers != test.cpuCount || row.MemoryMeasuredContainers != test.memoryCount || row.ContainerCount != 2 || row.MeasuredPods != test.measured), "wrong observed usage or coverage: %+v", row)
 		})
 	}
 }

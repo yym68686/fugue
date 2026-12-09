@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
 )
 
@@ -84,15 +85,11 @@ INSERT INTO public.fugue_edge_performance_samples (id,sampled_at)
 		t.Fatalf("fence prohibited a legitimate tenant cascade: %v", err)
 	}
 	var tenantSample, anonymousSample, freshSample bool
-	if err := db.QueryRowContext(ctx, `SELECT
+	testkit.NoErr(t, db.QueryRowContext(ctx, `SELECT
           EXISTS(SELECT 1 FROM public.fugue_resource_usage_samples WHERE id='tenant-sample'),
           EXISTS(SELECT 1 FROM public.fugue_resource_usage_samples WHERE id='anonymous-sample'),
-          EXISTS(SELECT 1 FROM public.fugue_edge_network_samples WHERE id='fresh')`).Scan(&tenantSample, &anonymousSample, &freshSample); err != nil {
-		t.Fatal(err)
-	}
-	if tenantSample || !anonymousSample || !freshSample {
-		t.Fatalf("wrong rows after tenant cascade and foreground insert: tenant=%t anonymous=%t fresh=%t", tenantSample, anonymousSample, freshSample)
-	}
+          EXISTS(SELECT 1 FROM public.fugue_edge_network_samples WHERE id='fresh')`).Scan(&tenantSample, &anonymousSample, &freshSample))
+	testkit.Requiref(t, !(tenantSample || !anonymousSample || !freshSample), "wrong rows after tenant cascade and foreground insert: tenant=%t anonymous=%t fresh=%t", tenantSample, anonymousSample, freshSample)
 }
 
 func TestPostgresSampleRetentionWorkerUsesDurableFencedBatches(t *testing.T) {
@@ -203,9 +200,7 @@ GRANT SELECT ON fugue_observation_maintenance.sample_worker_progress TO %[1]s;`,
 			if _, resetErr := activation.ExecContext(ctx, `ROLLBACK`); resetErr != nil {
 				t.Fatal(resetErr)
 			}
-			if err == nil || !strings.Contains(err.Error(), "ingestion transaction is active") {
-				t.Fatalf("handoff bypassed an in-flight legacy operation: %v", err)
-			}
+			testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "ingestion transaction is active")), "handoff bypassed an in-flight legacy operation: %v", err)
 			pass(worker, true, "standby", 0)
 		}()
 	}
@@ -267,9 +262,7 @@ FROM generate_series(1,10010) n`)
 		var deleted int64
 		err := db.QueryRowContext(ctx, `SELECT state, deleted
 FROM fugue_observation_maintenance.prune_samples_v1('network',true,30,10000,1000)`).Scan(&state, &deleted)
-		if err != nil || state != "completed" || deleted != wantDeleted {
-			t.Fatalf("worker capacity pass: state=%q deleted=%d, want %d: %v", state, deleted, wantDeleted, err)
-		}
+		testkit.Requiref(t, !(err != nil || state != "completed" || deleted != wantDeleted), "worker capacity pass: state=%q deleted=%d, want %d: %v", state, deleted, wantDeleted, err)
 	}
 	pass(10)
 	exec(`UPDATE public.fugue_edge_network_samples SET observed_at=now();

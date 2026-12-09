@@ -1,6 +1,7 @@
 package appdomainpg
 
 import (
+	"fugue/internal/testkit"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -34,9 +35,7 @@ func TestAppDomainWritesStayInTheirRepository(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if write.Match(source) {
-				t.Errorf("%s: hostname claims must be written through the app-domain repository", relative)
-			}
+			testkit.Checkf(t, !write.Match(source), "%s: hostname claims must be written through the app-domain repository", relative)
 			return nil
 		}); err != nil {
 			t.Fatal(err)

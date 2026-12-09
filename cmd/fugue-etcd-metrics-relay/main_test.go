@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"fugue/internal/testkit"
 	"io"
 	"math/big"
 	"net/http"
@@ -39,35 +40,23 @@ func TestKubeletOnlyDoesNotServeEtcdOrHostMetrics(t *testing.T) {
 	}
 	dir := t.TempDir()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	root := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true,
 		BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
 	der, err := x509.CreateCertificate(rand.Reader, root, root, &key.PublicKey, key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "ca.crt"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
+	testkit.NoErr(t, os.WriteFile(filepath.Join(dir, "ca.crt"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0600))
 	handler, err := metricsEndpointHandler(dir, true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	for _, target := range []string{"/metrics", "/host-metrics", "/pods", "/kubelet-cadvisor?extra=1"} {
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, httptest.NewRequest("GET", target, nil))
-		if w.Code != http.StatusNotFound {
-			t.Errorf("%s returned %d", target, w.Code)
-		}
+		testkit.Checkf(t, w.Code == http.StatusNotFound, "%s returned %d", target, w.Code)
 	}
 	for _, target := range []string{"/kubelet-metrics", "/kubelet-cadvisor"} {
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, httptest.NewRequest("GET", target, nil))
-		if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "credentials unavailable") {
-			t.Errorf("%s did not require its projected credential: %d", target, w.Code)
-		}
+		testkit.Checkf(t, !(w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "credentials unavailable")), "%s did not require its projected credential: %d", target, w.Code)
 	}
 }
 
@@ -75,9 +64,7 @@ func TestRelayUsesOneFixedReadOnlyRequest(t *testing.T) {
 	var calls atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
-		if r.Method != http.MethodGet || r.RequestURI != "/metrics" || r.Header.Get("Authorization") != "" {
-			t.Errorf("unexpected upstream request: %s %s", r.Method, r.RequestURI)
-		}
+		testkit.Checkf(t, !(r.Method != http.MethodGet || r.RequestURI != "/metrics" || r.Header.Get("Authorization") != ""), "unexpected upstream request: %s %s", r.Method, r.RequestURI)
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 		_, _ = io.WriteString(w, "etcd_server_has_leader 1\n")
 	}))
@@ -94,9 +81,7 @@ func TestRelayUsesOneFixedReadOnlyRequest(t *testing.T) {
 		r.Header.Set("Authorization", "Bearer synthetic-no-forward")
 		w := httptest.NewRecorder()
 		relay.ServeHTTP(w, r)
-		if w.Code != tc.status || (w.Code == 200 && w.Body.String() != "etcd_server_has_leader 1\n") {
-			t.Errorf("%s %s returned %d", tc.method, tc.path, w.Code)
-		}
+		testkit.Checkf(t, !(w.Code != tc.status || (w.Code == 200 && w.Body.String() != "etcd_server_has_leader 1\n")), "%s %s returned %d", tc.method, tc.path, w.Code)
 	}
 	if calls.Load() != 1 {
 		t.Fatalf("invalid requests reached loopback: total=%d", calls.Load())
@@ -124,13 +109,9 @@ func TestRelayRejectsRedirectAndOversizedBodyWithoutLeakingBytes(t *testing.T) {
 	for _, path := range []string{"/oversized", "/redirect", "/unexpected"} {
 		w := httptest.NewRecorder()
 		relayHandler(upstream.URL+path).ServeHTTP(w, httptest.NewRequest("GET", "/metrics", nil))
-		if w.Code != http.StatusBadGateway || w.Body.Len() > 120 {
-			t.Errorf("%s leaked its upstream response", path)
-		}
+		testkit.Checkf(t, !(w.Code != http.StatusBadGateway || w.Body.Len() > 120), "%s leaked its upstream response", path)
 	}
-	if redirected.Load() != 0 {
-		t.Fatal("upstream followed a redirect")
-	}
+	testkit.Require(t, redirected.Load() == 0, "upstream followed a redirect")
 }
 
 func TestRelayTLSRequiresTrustedExactScraperIdentity(t *testing.T) {
@@ -138,20 +119,14 @@ func TestRelayTLSRequiresTrustedExactScraperIdentity(t *testing.T) {
 	makeCert := func(template, parent *x509.Certificate, parentKey *ecdsa.PrivateKey) (tls.Certificate, *x509.Certificate, *ecdsa.PrivateKey) {
 		t.Helper()
 		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		if parent == nil {
 			parent, parentKey = template, key
 		}
 		der, err := x509.CreateCertificate(rand.Reader, template, parent, key.Public(), parentKey)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		cert, err := x509.ParseCertificate(der)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key, Leaf: cert}, cert, key
 	}
 	newCA := func(serial int64) (*x509.Certificate, *ecdsa.PrivateKey) {
@@ -206,42 +181,28 @@ func TestRelayTLSRequiresTrustedExactScraperIdentity(t *testing.T) {
 		dir := t.TempDir()
 		pair := leaf(7, "relay.example", x509.ExtKeyUsageServerAuth, trusted, trustedKey)
 		key, err := x509.MarshalPKCS8PrivateKey(pair.PrivateKey)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		publish := func(generation string, ca *x509.Certificate) {
 			t.Helper()
 			path := filepath.Join(dir, generation)
-			if err := os.Mkdir(path, 0700); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, os.Mkdir(path, 0700))
 			for name, block := range map[string]*pem.Block{
 				"tls.crt":       {Type: "CERTIFICATE", Bytes: pair.Certificate[0]},
 				"tls.key":       {Type: "PRIVATE KEY", Bytes: key},
 				"client-ca.crt": {Type: "CERTIFICATE", Bytes: ca.Raw},
 			} {
-				if err := os.WriteFile(filepath.Join(path, name), pem.EncodeToMemory(block), 0600); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, os.WriteFile(filepath.Join(path, name), pem.EncodeToMemory(block), 0600))
 			}
 			next := filepath.Join(dir, "..data-next")
-			if err := os.Symlink(generation, next); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Rename(next, filepath.Join(dir, "..data")); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, os.Symlink(generation, next))
+			testkit.NoErr(t, os.Rename(next, filepath.Join(dir, "..data")))
 		}
 		publish("..2026_01_02_00_00_01.1001", trusted)
 		cfg, err := projectedRelayTLS(dir, "scraper.example")
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		server := httptest.NewUnstartedServer(nil)
 		server.Config = relayServer(cfg, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.ProtoMajor != 1 {
-				t.Error("expected one authenticated HTTP/1.1 scrape per TLS connection")
-			}
+			testkit.Check(t, r.ProtoMajor == 1, "expected one authenticated HTTP/1.1 scrape per TLS connection")
 			_, _ = io.WriteString(w, "ok")
 		}))
 		server.TLS = cfg
@@ -265,9 +226,7 @@ func TestRelayTLSRequiresTrustedExactScraperIdentity(t *testing.T) {
 					t.Fatalf("invalid authenticated scrape: status=%d close=%v read=%v", resp.StatusCode, resp.Close, readErr)
 				}
 			}
-			if (err == nil) != ok {
-				t.Fatalf("expected authenticated=%v: %v", ok, err)
-			}
+			testkit.Requiref(t, (err == nil) == ok, "expected authenticated=%v: %v", ok, err)
 		}
 		oldClient := makeClient(leaf(8, "scraper.example", x509.ExtKeyUsageClientAuth, trusted, trustedKey))
 		newClient := makeClient(leaf(9, "scraper.example", x509.ExtKeyUsageClientAuth, foreign, foreignKey))
@@ -276,9 +235,7 @@ func TestRelayTLSRequiresTrustedExactScraperIdentity(t *testing.T) {
 		publish("..2026_01_02_00_00_02.1002", foreign)
 		expect(oldClient, false)
 		expect(newClient, true)
-		if err := os.Remove(filepath.Join(dir, "..data")); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, os.Remove(filepath.Join(dir, "..data")))
 		expect(newClient, false)
 	})
 }

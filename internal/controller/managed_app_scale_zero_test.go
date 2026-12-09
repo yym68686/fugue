@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 // Exercise the real render -> ManagedApp -> live guard boundary. The durable
@@ -37,17 +38,11 @@ func TestManagedAppReconcileScaleToZeroIgnoresInjectedEnv(t *testing.T) {
 				desired := current
 				desired.Spec = current.Spec.DeepCopy()
 				desired.Spec.Replicas = 0
-				if inferredManagedReconcileOperationType(current, desired) != model.OperationTypeScale {
-					t.Fatal("raw replica-only change must infer scale")
-				}
+				testkit.Require(t, inferredManagedReconcileOperationType(current, desired) == model.OperationTypeScale, "raw replica-only change must infer scale")
 				prepared := svc.Renderer.PrepareApp(desired)
-				if inferredManagedReconcileOperationType(current, prepared) != model.OperationTypeScale {
-					t.Fatal("generated env must not turn scale-to-zero into deploy")
-				}
+				testkit.Require(t, inferredManagedReconcileOperationType(current, prepared) == model.OperationTypeScale, "generated env must not turn scale-to-zero into deploy")
 				live, found := svc.expectedManagedAppDeployment(svc.Renderer.PrepareApp(current), scheduling)
-				if !found {
-					t.Fatal("missing rendered fixture deployment")
-				}
+				testkit.Require(t, found, "missing rendered fixture deployment")
 				managedAppLiveGuardMarkReady(&live, 1)
 				if ready {
 					managed.Status = runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseReady, ReadyReplicas: 1}
@@ -68,24 +63,18 @@ func TestManagedAppReconcileScaleToZeroIgnoresInjectedEnv(t *testing.T) {
 				}
 				normalized := prepared
 				normalized.Spec, _ = model.StripFugueInjectedAppEnvFromSpec(prepared.Spec)
-				if inferredManagedReconcileOperationType(current, normalized) != model.OperationTypeScale {
-					t.Fatal("removing only injected fields did not restore scale classification")
-				}
+				testkit.Require(t, inferredManagedReconcileOperationType(current, normalized) == model.OperationTypeScale, "removing only injected fields did not restore scale classification")
 				if _, err := svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), client, managed.Metadata.Namespace, managed, normalized, "", scheduling); err != nil {
 					t.Fatalf("normalized automatic classification should pass: %v", err)
 				}
 				userChange := normalized
 				userChange.Spec = normalized.Spec.DeepCopy()
 				userChange.Spec.Env["FUGUE_CUSTOM_SETTING"] = "changed-user-value"
-				if inferredManagedReconcileOperationType(current, userChange) != model.OperationTypeDeploy {
-					t.Fatal("real user env change must remain distinguishable")
-				}
+				testkit.Require(t, inferredManagedReconcileOperationType(current, userChange) == model.OperationTypeDeploy, "real user env change must remain distinguishable")
 				if _, err := svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), client, managed.Metadata.Namespace, managed, userChange, "", scheduling); err == nil {
 					t.Fatal("true user configuration change must retain the deployment guard")
 				}
-				if writes != 0 {
-					t.Fatalf("diagnostic wrote %d times", writes)
-				}
+				testkit.Requiref(t, writes == 0, "diagnostic wrote %d times", writes)
 			})
 		}
 	}

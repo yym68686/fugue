@@ -13,6 +13,7 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/localwal"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	dns "github.com/miekg/dns"
 )
 
@@ -29,14 +30,10 @@ func TestDNSValueExpirationCapsEachResponseAndPreservesSignedInput(t *testing.T)
 			t.Fatalf("wrong answer count: %d", len(got))
 		}
 		for _, rr := range got {
-			if rr.Header().Ttl != test.ttl {
-				t.Fatalf("renewed expiry: %+v", rr)
-			}
+			testkit.Requiref(t, rr.Header().Ttl == test.ttl, "renewed expiry: %+v", rr)
 		}
 	}
-	if len(r.Values) != 3 || r.TTL != 60 || len(r.ValueExpirations) != 2 {
-		t.Fatal("expiration rewrote signed record")
-	}
+	testkit.Require(t, !(len(r.Values) != 3 || r.TTL != 60 || len(r.ValueExpirations) != 2), "expiration rewrote signed record")
 }
 
 func TestDNSValueExpirationSurvivesSignedLKGReloadAndEmitsFact(t *testing.T) {
@@ -51,22 +48,14 @@ func TestDNSValueExpirationSurvivesSignedLKGReloadAndEmitsFact(t *testing.T) {
 	mustNoErr(t, err)
 	mustNoErr(t, s.LoadCache())
 	answer := dnsQuery(t, s, r.Name, dns.TypeTXT)
-	if len(answer.Answer) != 0 || answer.Rcode != dns.RcodeSuccess {
-		t.Fatalf("expired token served or authority lost: %+v", answer)
-	}
+	testkit.Requiref(t, !(len(answer.Answer) != 0 || answer.Rcode != dns.RcodeSuccess), "expired token served or authority lost: %+v", answer)
 	_ = dnsQuery(t, s, r.Name, dns.TypeTXT)
 	after, err := os.ReadFile(cfg.CachePath)
-	if err != nil || !bytes.Equal(before, after) {
-		t.Fatal("query mutated LKG", err)
-	}
+	testkit.Require(t, !(err != nil || !bytes.Equal(before, after)), "query mutated LKG", err)
 	facts, err := localwal.ReadAll(cfg.AutonomyWALPath)
-	if err != nil || len(facts) != 1 || facts[0].Action != "dns_value_expired" || facts[0].Evidence["expired_value_count"] != "1" {
-		t.Fatalf("missing expiry fact: %+v %v", facts, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(facts) != 1 || facts[0].Action != "dns_value_expired" || facts[0].Evidence["expired_value_count"] != "1"), "missing expiry fact: %+v %v", facts, err)
 	raw, err := os.ReadFile(cfg.AutonomyWALPath)
-	if err != nil || bytes.Contains(raw, []byte("expired-token")) {
-		t.Fatal("expiry fact leaked token", err)
-	}
+	testkit.Require(t, !(err != nil || bytes.Contains(raw, []byte("expired-token"))), "expiry fact leaked token", err)
 	// A former consumer that ignores the expiry map cannot validate this signature.
 	b.Records = append([]model.EdgeDNSRecord(nil), b.Records...)
 	b.Records[0].ValueExpirations = nil
@@ -103,9 +92,7 @@ func TestAddressLeasesExpireAfterSignedLKGReload(t *testing.T) {
 	}
 	for _, record := range records {
 		live := rrForEdgeDNSRecordAt(record, record.Name, now.Add(-11*time.Second))
-		if len(live) != 1 || live[0].Header().Ttl != 10 {
-			t.Fatal("address lease was not applied", live)
-		}
+		testkit.Require(t, !(len(live) != 1 || live[0].Header().Ttl != 10), "address lease was not applied", live)
 	}
 	bundle := bundleauth.SignEdgeDNSBundle(model.EdgeDNSBundle{Version: "leased-lkg", Generation: "leased-lkg", Zone: cfg.Zone, GeneratedAt: now.Add(-2 * time.Minute), Records: records}, key, "key", time.Minute)
 	mustNoErr(t, s.writeCache(cacheFile{Version: cacheFileVersion, Bundle: bundle, CachedAt: now.Add(-2 * time.Minute)}))
@@ -113,16 +100,10 @@ func TestAddressLeasesExpireAfterSignedLKGReload(t *testing.T) {
 	mustNoErr(t, s.LoadCache())
 	for _, kind := range []uint16{dns.TypeA, dns.TypeAAAA} {
 		msg := dnsQuery(t, s, records[0].Name, kind)
-		if len(msg.Answer) != 0 || msg.Rcode != dns.RcodeSuccess || !msg.Authoritative || len(msg.Ns) != 1 {
-			t.Fatal("expired address served or authority lost", msg)
-		}
+		testkit.Require(t, !(len(msg.Answer) != 0 || msg.Rcode != dns.RcodeSuccess || !msg.Authoritative || len(msg.Ns) != 1), "expired address served or authority lost", msg)
 	}
 	facts, err := localwal.ReadAll(cfg.AutonomyWALPath)
-	if err != nil || len(facts) != 2 {
-		t.Fatal("missing address expiry facts", facts, err)
-	}
+	testkit.Require(t, !(err != nil || len(facts) != 2), "missing address expiry facts", facts, err)
 	after, _ := os.ReadFile(cfg.CachePath)
-	if !bytes.Equal(before, after) {
-		t.Fatal("queries mutated signed LKG")
-	}
+	testkit.Require(t, bytes.Equal(before, after), "queries mutated signed LKG")
 }

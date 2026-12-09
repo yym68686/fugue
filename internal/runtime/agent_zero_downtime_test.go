@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestAgentLiveGuardAllowsReadyStrategyOnlyUpgradeFromRecreate(t *testing.T) {
@@ -19,9 +20,7 @@ func TestAgentLiveGuardAllowsReadyStrategyOnlyUpgradeFromRecreate(t *testing.T) 
 
 	prepared, err := svc.prepareAgentTaskRollout(context.Background(), model.OperationTypeDeploy, current, current)
 	mustNoErr(t, err)
-	if !agentDeploymentStrategyIsSafe(agentRenderedDeployment(prepared, svc.Renderer)) {
-		t.Fatal("expected the prepared external deployment to use a safe RollingUpdate")
-	}
+	testkit.Require(t, agentDeploymentStrategyIsSafe(agentRenderedDeployment(prepared, svc.Renderer)), "expected the prepared external deployment to use a safe RollingUpdate")
 }
 
 func TestAgentLiveGuardRefusesUnknownReleaseIdentity(t *testing.T) {
@@ -36,9 +35,7 @@ func TestAgentLiveGuardRefusesUnknownReleaseIdentity(t *testing.T) {
 	desired.Spec.Env = map[string]string{"MODE": "new"}
 
 	_, err := svc.prepareAgentTaskRollout(context.Background(), model.OperationTypeDeploy, current, desired)
-	if err == nil || !strings.Contains(err.Error(), "matches neither current nor desired") {
-		t.Fatalf("unknown live identity must fail closed, got %v", err)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "matches neither current nor desired")), "unknown live identity must fail closed, got %v", err)
 }
 
 func TestAgentLiveGuardRefusesPreviouslyServingMissingDeployment(t *testing.T) {
@@ -47,9 +44,7 @@ func TestAgentLiveGuardRefusesPreviouslyServingMissingDeployment(t *testing.T) {
 	svc := agentTestLiveGuardService(t, nil, false)
 
 	_, err := svc.prepareAgentTaskRollout(context.Background(), model.OperationTypeDeploy, current, current)
-	if err == nil || !strings.Contains(err.Error(), "live deployment is missing") {
-		t.Fatalf("a missing deployment for a previously serving app must fail closed, got %v", err)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "live deployment is missing")), "a missing deployment for a previously serving app must fail closed, got %v", err)
 }
 
 func TestAgentLiveGuardRefusesWorkspaceRWOReplacementBeforeApply(t *testing.T) {
@@ -60,9 +55,7 @@ func TestAgentLiveGuardRefusesWorkspaceRWOReplacementBeforeApply(t *testing.T) {
 	desired.Spec.Env = map[string]string{"MODE": "new"}
 
 	_, err := svc.prepareAgentTaskRollout(context.Background(), model.OperationTypeDeploy, current, desired)
-	if err == nil || !strings.Contains(err.Error(), "does not support same-node online dual mount") {
-		t.Fatalf("workspace RWO replacement must fail closed, got %v", err)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "does not support same-node online dual mount")), "workspace RWO replacement must fail closed, got %v", err)
 }
 
 func TestAgentLiveGuardRefusesReleaseKeyIgnoredDrainTemplateDrift(t *testing.T) {
@@ -97,9 +90,7 @@ func TestAgentLiveGuardRefusesReleaseKeyIgnoredDrainTemplateDrift(t *testing.T) 
 	svc := agentTestLiveGuardService(t, live, true)
 
 	_, err := svc.prepareAgentTaskRollout(context.Background(), model.OperationTypeDeploy, current, current)
-	if err == nil || !strings.Contains(err.Error(), "does not support same-node online dual mount") {
-		t.Fatalf("release-key-ignored drain drift must fail closed on an external local-RWO runtime, got %v", err)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "does not support same-node online dual mount")), "release-key-ignored drain drift must fail closed on an external local-RWO runtime, got %v", err)
 }
 
 func TestAgentLiveGuardDoesNotMistakeJSONNumericTypesForDrainTemplateDrift(t *testing.T) {
@@ -110,9 +101,7 @@ func TestAgentLiveGuardDoesNotMistakeJSONNumericTypesForDrainTemplateDrift(t *te
 
 	prepared, err := svc.prepareAgentTaskRollout(context.Background(), model.OperationTypeDeploy, current, current)
 	mustNoErr(t, err)
-	if prepared.Spec.RolloutIntent != current.Spec.RolloutIntent {
-		t.Fatalf("expected rollout intent %q to be preserved, got %q", current.Spec.RolloutIntent, prepared.Spec.RolloutIntent)
-	}
+	testkit.Requiref(t, prepared.Spec.RolloutIntent == current.Spec.RolloutIntent, "expected rollout intent %q to be preserved, got %q", current.Spec.RolloutIntent, prepared.Spec.RolloutIntent)
 }
 
 func TestAgentZeroDowntimeRolloutRefusesServingWorkspaceRWOReplacement(t *testing.T) {
@@ -121,9 +110,7 @@ func TestAgentZeroDowntimeRolloutRefusesServingWorkspaceRWOReplacement(t *testin
 	desired.Spec.Env = map[string]string{"MODE": "new"}
 
 	_, err := agentZeroDowntimeRollout(model.OperationTypeDeploy, current, desired)
-	if err == nil || !strings.Contains(err.Error(), "does not support same-node online dual mount") {
-		t.Fatalf("expected serving workspace RWO rollout to fail closed, got %v", err)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "does not support same-node online dual mount")), "expected serving workspace RWO rollout to fail closed, got %v", err)
 }
 
 func TestAgentZeroDowntimeRolloutPreparesServingStatelessReplacement(t *testing.T) {
@@ -134,9 +121,7 @@ func TestAgentZeroDowntimeRolloutPreparesServingStatelessReplacement(t *testing.
 
 	prepared, err := agentZeroDowntimeRollout(model.OperationTypeDeploy, current, desired)
 	mustNoErr(t, err)
-	if prepared.Spec.RolloutIntent != model.AppRolloutIntentOnlineRestart {
-		t.Fatalf("expected transient online restart intent, got %q", prepared.Spec.RolloutIntent)
-	}
+	testkit.Requiref(t, prepared.Spec.RolloutIntent == model.AppRolloutIntentOnlineRestart, "expected transient online restart intent, got %q", prepared.Spec.RolloutIntent)
 	deployment := agentRenderedDeployment(prepared, Renderer{})
 	if got := agentDeploymentStrategy(deployment); got != "RollingUpdate" {
 		t.Fatalf("expected RollingUpdate strategy, got %q", got)
@@ -170,9 +155,7 @@ func TestAgentZeroDowntimeRolloutRefusesUnsupportedScaleUp(t *testing.T) {
 	desired.Spec.Replicas = 2
 
 	_, err := agentZeroDowntimeRollout(model.OperationTypeScale, current, desired)
-	if err == nil || !strings.Contains(err.Error(), "does not support same-node online dual mount") {
-		t.Fatalf("expected unsupported storage scale-up to fail closed, got %v", err)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "does not support same-node online dual mount")), "expected unsupported storage scale-up to fail closed, got %v", err)
 }
 
 func TestAgentZeroDowntimeRolloutAllowsExplicitScaleToZero(t *testing.T) {
@@ -277,9 +260,7 @@ func agentTestLiveGuardService(t *testing.T, deployment map[string]any, found bo
 		Config:   config.AgentConfig{ApplyWithKubectl: true},
 		Renderer: Renderer{},
 		CommandRunner: func(_ context.Context, name string, args ...string) ([]byte, error) {
-			if name != "kubectl" {
-				t.Fatalf("unexpected command %s", name)
-			}
+			testkit.Requiref(t, name == "kubectl", "unexpected command %s", name)
 			command := strings.Join(args, " ")
 			switch {
 			case strings.Contains(command, "get deployment"):

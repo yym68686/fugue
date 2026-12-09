@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"fugue/internal/testkit"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -25,9 +26,7 @@ func TestAuditCommandFiltersByRequestID(t *testing.T) {
 	defer server.Close()
 	var stdout, stderr bytes.Buffer
 	err := runWithStreams([]string{"--base-url", server.URL, "--token", "fixture-token", "operation", "audit", "--request-id", fixtureFilesystemRequestID, "--json"}, &stdout, &stderr)
-	if err != nil || !strings.Contains(stdout.String(), `"outcome": "unknown"`) {
-		t.Fatalf("audit receipt: %s %s %v", &stdout, &stderr, err)
-	}
+	testkit.Requiref(t, !(err != nil || !strings.Contains(stdout.String(), `"outcome": "unknown"`)), "audit receipt: %s %s %v", &stdout, &stderr, err)
 }
 
 func TestFilesystemClientStopsAtFirstResponse(t *testing.T) {
@@ -76,26 +75,20 @@ func TestFilesystemClientReportsUnconfirmedMutation(t *testing.T) {
 			calls := 0
 			client.httpClient.Transport = retryRoundTripFunc(func(r *http.Request) (*http.Response, error) {
 				calls++
-				if r.GetBody != nil {
-					t.Error("request body is replayable")
-				}
+				testkit.Check(t, r.GetBody == nil, "request body is replayable")
 				headers := make(http.Header)
 				headers.Set("X-Request-ID", tt.id)
 				return &http.Response{StatusCode: tt.status, Header: headers, Body: io.NopCloser(strings.NewReader(tt.body))}, nil
 			})
 			_, err = client.PutAppFilesystemFile("app_fixture", "app", "/business/file", "fixture", "utf-8", "", 0, false)
-			if err == nil || calls != 1 {
-				t.Fatalf("expected one failed attempt, calls=%d err=%v", calls, err)
-			}
+			testkit.Requiref(t, !(err == nil || calls != 1), "expected one failed attempt, calls=%d err=%v", calls, err)
 			result := describeCommandError(err)
 			wantID := ""
 			if tt.id == fixtureFilesystemRequestID {
 				wantID = tt.id
 			}
-			if result.RequestID != wantID || result.Retryable || (result.Code == filesystemOutcomeUnknownCode) != tt.unknown ||
-				(result.ExitCode == ExitCodeIndeterminate) != tt.unknown || (wantID != "" && !strings.Contains(err.Error(), wantID)) {
-				t.Fatalf("unexpected filesystem result: %+v (%v)", result, err)
-			}
+			testkit.Requiref(t, !(result.RequestID != wantID || result.Retryable || (result.Code == filesystemOutcomeUnknownCode) != tt.unknown ||
+				(result.ExitCode == ExitCodeIndeterminate) != tt.unknown || (wantID != "" && !strings.Contains(err.Error(), wantID))), "unexpected filesystem result: %+v (%v)", result, err)
 		})
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -24,9 +25,7 @@ func TestMigrationScannerNeverReportsArgumentsOrCredentialFiles(t *testing.T) {
 		t.Fatal(string(raw))
 	}
 	for _, secret := range []string{"synthetic-secret-arg", "private-app", "current-app", "private-env-value"} {
-		if strings.Contains(string(raw), secret) {
-			t.Fatalf("scanner disclosed %s", secret)
-		}
+		testkit.Requiref(t, !strings.Contains(string(raw), secret), "scanner disclosed %s", secret)
 	}
 }
 func TestRemovedCommandsAndFlagsDoNotMakeHTTPRequests(t *testing.T) {
@@ -38,16 +37,12 @@ func TestRemovedCommandsAndFlagsDoNotMakeHTTPRequests(t *testing.T) {
 		var out, stderr bytes.Buffer
 		args := append([]string{"--base-url", server.URL, "--token", "synthetic-secret", "--json"}, strings.Fields(path)...)
 		err := runWithStreams(args, &out, &stderr)
-		if ExitCodeForError(err) != 2 {
-			t.Errorf("%s: %v", path, err)
-		}
+		testkit.Checkf(t, ExitCodeForError(err) == 2, "%s: %v", path, err)
 		var object map[string]any
 		if json.Unmarshal(out.Bytes(), &object) != nil {
 			t.Error(out.String())
 		}
-		if strings.Contains(out.String(), "synthetic-secret") {
-			t.Fatal("error disclosed credential")
-		}
+		testkit.Require(t, !strings.Contains(out.String(), "synthetic-secret"), "error disclosed credential")
 	}
 }
 func TestExplicitResourceOutputVersionPreservesLegacyDefault(t *testing.T) {
@@ -66,9 +61,7 @@ func TestExplicitResourceOutputVersionPreservesLegacyDefault(t *testing.T) {
 		var payload map[string]any
 		json.Unmarshal(out.Bytes(), &payload)
 		if version == "legacy" {
-			if payload["releases"] == nil || payload["schema_version"] != nil {
-				t.Fatal(payload)
-			}
+			testkit.Require(t, !(payload["releases"] == nil || payload["schema_version"] != nil), payload)
 		} else if payload["schema_version"] != "fugue.app-release.v1" || payload["data"] == nil {
 			t.Fatal(payload)
 		}

@@ -14,6 +14,7 @@ import (
 
 	"fugue/internal/platformconfig"
 	"fugue/internal/routeprobe"
+	"fugue/internal/testkit"
 )
 
 func readinessTestPlan() (platformconfig.DNSReadinessPlan, platformconfig.DNSReadinessPolicy) {
@@ -49,9 +50,7 @@ func TestDNSReadinessUsesPolicyWindowAndEarlierCallerDeadline(t *testing.T) {
 		collectDNSReadinessFacts(ctx, &plan, &policy, func(ctx context.Context, _, _, _, _ string, timeout time.Duration) (routeprobe.Proof, error) {
 			deadline, ok := ctx.Deadline()
 			remaining := time.Until(deadline)
-			if !ok || remaining < window-time.Second || remaining > window || timeout != time.Second {
-				t.Errorf("window=%s remaining=%s timeout=%s", window, remaining, timeout)
-			}
+			testkit.Checkf(t, !(!ok || remaining < window-time.Second || remaining > window || timeout != time.Second), "window=%s remaining=%s timeout=%s", window, remaining, timeout)
 			return routeprobe.Proof{}, routeprobe.ErrUnavailable
 		})
 	}
@@ -71,18 +70,12 @@ func TestDNSReadinessFreshFactsExpireAndRequireEveryPathAndQuorum(t *testing.T) 
 	}
 	facts := collectDNSReadinessFacts(context.Background(), &plan, &policy, probe)
 	status := summarizeDNSReadiness(&plan, &policy, facts, "digest", now, now)
-	if status.ReadyProbes != 4 || status.ReadyRecords != 1 || status.Serving || !status.FreshUntil.Equal(originalExpiry) {
-		t.Fatalf("invalid readiness: %+v", status)
-	}
+	testkit.Requiref(t, !(status.ReadyProbes != 4 || status.ReadyRecords != 1 || status.Serving || !status.FreshUntil.Equal(originalExpiry)), "invalid readiness: %+v", status)
 	expired := summarizeDNSReadiness(&plan, &policy, facts, "digest", now, originalExpiry.Add(time.Second))
-	if expired.ReadyProbes != 0 || expired.ReadyRecords != 0 {
-		t.Fatal("cached facts renewed")
-	}
+	testkit.Require(t, !(expired.ReadyProbes != 0 || expired.ReadyRecords != 0), "cached facts renewed")
 	facts[0].Ready = false
 	partial := summarizeDNSReadiness(&plan, &policy, facts, "digest", now, now)
-	if partial.ReadyRecords != 0 {
-		t.Fatal("one path or one edge satisfied all dependencies")
-	}
+	testkit.Require(t, partial.ReadyRecords == 0, "one path or one edge satisfied all dependencies")
 	facts[0].Ready = true
 	facts[0].Proof.Digest = "wrong"
 	if status := summarizeDNSReadiness(&plan, &policy, facts, "digest", now, now); status.ReadyRecords != 0 {
@@ -113,9 +106,7 @@ func TestDNSReadinessRejectsWrongIdentityFutureStateAndBoundsFreshness(t *testin
 				return routeprobe.Proof{}, errors.New("unexpected target")
 			})
 			for _, fact := range facts {
-				if fact.Ready {
-					t.Fatal("bad proof became ready")
-				}
+				testkit.Require(t, !fact.Ready, "bad proof became ready")
 			}
 		})
 	}
@@ -129,9 +120,7 @@ func TestDNSReadinessRejectsWrongIdentityFutureStateAndBoundsFreshness(t *testin
 		return routeprobe.Proof{}, errors.New("unexpected target")
 	})
 	for _, f := range facts {
-		if !f.Ready || f.Proof.ValidUntil.Sub(f.Proof.CheckedAt) != 60*time.Second {
-			t.Fatal("policy freshness not enforced")
-		}
+		testkit.Require(t, !(!f.Ready || f.Proof.ValidUntil.Sub(f.Proof.CheckedAt) != 60*time.Second), "policy freshness not enforced")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -163,32 +152,24 @@ func TestDNSReadinessCacheRechecksProofsWithoutRenewingLease(t *testing.T) {
 	}
 	write()
 	result, err := service.observePlatformDNSReadiness(context.Background(), candidate, assignment)
-	if err != nil || result.Status.ReadyRecords != 1 || result.Status.ReadyProbes != 4 || !result.Status.FreshUntil.Equal(expiry) || !result.Status.CheckedAt.Equal(now) || result.Status.Serving {
-		t.Fatalf("cached summary was trusted or renewed: %+v %v", result, err)
-	}
+	testkit.Requiref(t, !(err != nil || result.Status.ReadyRecords != 1 || result.Status.ReadyProbes != 4 || !result.Status.FreshUntil.Equal(expiry) || !result.Status.CheckedAt.Equal(now) || result.Status.Serving), "cached summary was trusted or renewed: %+v %v", result, err)
 	cached.Facts[0].Proof.EdgeID = "wrong"
 	write()
 	result, err = service.observePlatformDNSReadiness(context.Background(), candidate, assignment)
-	if err != nil || result.Status.ReadyRecords != 0 {
-		t.Fatal("cached wrong identity accepted", err)
-	}
+	testkit.Require(t, !(err != nil || result.Status.ReadyRecords != 0), "cached wrong identity accepted", err)
 	for i := range cached.Facts {
 		cached.Facts[i].Proof.ValidUntil = now.Add(-time.Second)
 	}
 	write()
 	result, err = service.observePlatformDNSReadiness(context.Background(), candidate, assignment)
-	if err != nil || result.Status.ReadyProbes != 0 || result.Status.ReadyRecords != 0 {
-		t.Fatal("expired cache acquired readiness", err)
-	}
+	testkit.Require(t, !(err != nil || result.Status.ReadyProbes != 0 || result.Status.ReadyRecords != 0), "expired cache acquired readiness", err)
 	// A changed release must collect its own facts even before the old interval
 	// elapses. A canceled collection leaves every requirement unobserved.
 	assignment.FencingToken++
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	result, err = service.observePlatformDNSReadiness(ctx, candidate, assignment)
-	if err != nil || result.FencingToken != assignment.FencingToken || result.Status.ReadyProbes != 0 {
-		t.Fatal("new release reused old facts", err)
-	}
+	testkit.Require(t, !(err != nil || result.FencingToken != assignment.FencingToken || result.Status.ReadyProbes != 0), "new release reused old facts", err)
 	mustNoErr(t, os.WriteFile(path, []byte("corrupt"), 0600))
 	if _, err := service.observePlatformDNSReadiness(context.Background(), candidate, assignment); err == nil {
 		t.Fatal("corrupt readiness cache silently reset")
@@ -214,13 +195,9 @@ func TestRetainValidDNSReadinessFactsAcrossTransientRefresh(t *testing.T) {
 	}
 	retained := retainValidDNSReadinessFacts(&plan, &policy, previous, current, now)
 	status := summarizeDNSReadiness(&plan, &policy, retained, "digest", now, now)
-	if status.ReadyProbes != len(plan.Probes) || status.ReadyRecords != len(plan.Records) {
-		t.Fatalf("valid serving proofs were not retained: %+v", status)
-	}
+	testkit.Requiref(t, !(status.ReadyProbes != len(plan.Probes) || status.ReadyRecords != len(plan.Records)), "valid serving proofs were not retained: %+v", status)
 	for _, fact := range retained {
-		if fact.Reason != "retained_valid_proof" || !fact.Proof.ValidUntil.Equal(now.Add(20*time.Second)) {
-			t.Fatalf("retained proof was renewed or mislabeled: %+v", fact)
-		}
+		testkit.Requiref(t, !(fact.Reason != "retained_valid_proof" || !fact.Proof.ValidUntil.Equal(now.Add(20*time.Second))), "retained proof was renewed or mislabeled: %+v", fact)
 	}
 	expired := retainValidDNSReadinessFacts(&plan, &policy, previous, current, now.Add(25*time.Second))
 	if got := summarizeDNSReadiness(&plan, &policy, expired, "digest", now, now.Add(25*time.Second)); got.ReadyProbes != 0 || got.ReadyRecords != 0 {
@@ -230,13 +207,9 @@ func TestRetainValidDNSReadinessFactsAcrossTransientRefresh(t *testing.T) {
 		negative := append([]dnsReadinessFact(nil), current...)
 		negative[0].Reason = reason
 		got := retainValidDNSReadinessFacts(&plan, &policy, previous, negative, now)
-		if got[0].Ready || got[0].Reason != reason {
-			t.Fatalf("explicit negative evidence masked by cached proof: %s", reason)
-		}
+		testkit.Requiref(t, !(got[0].Ready || got[0].Reason != reason), "explicit negative evidence masked by cached proof: %s", reason)
 	}
-	if current[0].Ready || previous[0].Reason != "" {
-		t.Fatal("retention mutated its inputs")
-	}
+	testkit.Require(t, !(current[0].Ready || previous[0].Reason != ""), "retention mutated its inputs")
 }
 
 func TestDNSReadinessFailureSummaryContainsOnlyBoundedCodes(t *testing.T) {
@@ -249,9 +222,7 @@ func TestDNSReadinessFailureSummaryContainsOnlyBoundedCodes(t *testing.T) {
 	}
 	got := dnsReadinessFailureSummary(&plan, &policy, facts, time.Now())
 	want := "invalid_or_expired=1,not_observed=1,probe_unavailable=1,record_quorum_unavailable=1,traffic_release_mismatch=1"
-	if got != want {
-		t.Fatalf("diagnostic codes are not bounded and deterministic: %q", got)
-	}
+	testkit.Requiref(t, got == want, "diagnostic codes are not bounded and deterministic: %q", got)
 }
 
 func TestDNSReadinessFailureSummaryExplainsRecordFailuresWithValidProbes(t *testing.T) {
@@ -284,13 +255,9 @@ func TestDNSReadinessFailureSummaryExplainsRecordFailuresWithValidProbes(t *test
 			}
 			before, _ := json.Marshal(facts)
 			got := dnsReadinessFailureSummary(&plan, &policy, facts, now)
-			if got != want {
-				t.Fatalf("readiness failure not explained: got %q want %q", got, want)
-			}
+			testkit.Requiref(t, got == want, "readiness failure not explained: got %q want %q", got, want)
 			after, _ := json.Marshal(facts)
-			if string(before) != string(after) {
-				t.Fatal("diagnostic summary mutated evidence")
-			}
+			testkit.Require(t, string(before) == string(after), "diagnostic summary mutated evidence")
 		})
 	}
 }
@@ -321,9 +288,7 @@ func TestAppVersionDNSDeadlineDoesNotRenewOnReapply(t *testing.T) {
 		if got := st.payload.checkpointValidUntil(appliedAt); !got.Equal(deadline) {
 			t.Fatalf("applying again changed the deadline to %v", got)
 		}
-		if !dnsServingReady(st, deadline.Add(-time.Second)) || dnsServingReady(st, deadline) {
-			t.Fatal("DNS readiness violated the absolute expiry boundary")
-		}
+		testkit.Require(t, !(!dnsServingReady(st, deadline.Add(-time.Second)) || dnsServingReady(st, deadline)), "DNS readiness violated the absolute expiry boundary")
 	}
 }
 
@@ -342,23 +307,17 @@ func TestRetainedProofCannotRestoreRecoveryAfterUnavailableProbe(t *testing.T) {
 			observation := &dnsProbeHistoryObservation{ResetReason: "negative_observation", ResetAt: now, ObservationReason: reason}
 			current := dnsReadinessFact{ProbeID: requirement.ID, Reason: reason, HistoryObservation: observation}
 			got := retainValidDNSReadinessFacts(&plan, &policy, []dnsReadinessFact{previous}, []dnsReadinessFact{current}, now)[0]
-			if !got.Ready || got.Reason != "retained_valid_proof" || got.Proof != previous.Proof {
-				t.Fatal("retention lost or renewed the original valid proof", got)
-			}
+			testkit.Require(t, !(!got.Ready || got.Reason != "retained_valid_proof" || got.Proof != previous.Proof), "retention lost or renewed the original valid proof", got)
 			if reason == "probe_unavailable" {
 				if len(got.ProbeHistory) != 0 || got.HistoryObservation == nil || *got.HistoryObservation != *observation {
 					t.Fatal("failed refresh restored pre-failure recovery history", got.ProbeHistory, got.HistoryObservation)
 				}
 				got.HistoryObservation.ResetReason = "caller-mutation"
-				if observation.ResetReason != "negative_observation" {
-					t.Fatal("retained diagnostics alias the current observation")
-				}
+				testkit.Require(t, observation.ResetReason == "negative_observation", "retained diagnostics alias the current observation")
 			} else if len(got.ProbeHistory) != len(previous.ProbeHistory) {
 				t.Fatal("an unattempted probe erased recovery history", got.ProbeHistory)
 			}
-			if len(previous.ProbeHistory) != 3 || previous.HistoryObservation.ResetReason != "history_started" || current.Ready {
-				t.Fatal("retention mutated its input")
-			}
+			testkit.Require(t, !(len(previous.ProbeHistory) != 3 || previous.HistoryObservation.ResetReason != "history_started" || current.Ready), "retention mutated its input")
 		})
 	}
 }

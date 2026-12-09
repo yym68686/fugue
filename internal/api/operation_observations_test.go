@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"sync"
 	"testing"
 )
@@ -29,14 +30,10 @@ func TestOperationObservationsAreBoundedAndConcurrent(t *testing.T) {
 			Count int    `json:"count"`
 		} `json:"stages"`
 	}
-	if json.Unmarshal(raw, &result) != nil || len(result.Stages) != 41 {
-		t.Fatal("unexpected stage inventory")
-	}
+	testkit.Require(t, !(json.Unmarshal(raw, &result) != nil || len(result.Stages) != 41), "unexpected stage inventory")
 	stages := map[string]int{}
 	for _, stage := range result.Stages {
-		if stage.Stage == "untrusted-request-value" || stage.Stage == "consumer-assignment" && stage.Count != 24 {
-			t.Fatal("unbounded or inaccurate operation observations")
-		}
+		testkit.Require(t, !(stage.Stage == "untrusted-request-value" || stage.Stage == "consumer-assignment" && stage.Count != 24), "unbounded or inaccurate operation observations")
 		stages[stage.Stage] = stage.Count
 	}
 	if count, ok := stages["dns-snapshot-replacement-retry"]; !ok || count != 1 {

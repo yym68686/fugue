@@ -10,6 +10,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformsafety"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 func dnsSourceObservationFixture(t *testing.T, transition bool) (storeProjection, model.PlatformArtifact) {
@@ -128,11 +129,7 @@ func TestDNSRouteSourceGrayPublicationBindsCohortAndApproval(t *testing.T) {
 	seedDNSObservationRows(t, s, state)
 	got, err := s.ObserveDNSRouteSources(context.Background(), child)
 	mustNoErr(t, err)
-	if len(got.Scopes[0].Publications) != 2 || got.Scopes[0].Publications[0].Selections[0] != "gray" {
-		t.Fatal("gray/full overlap missing")
-	}
+	testkit.Require(t, !(len(got.Scopes[0].Publications) != 2 || got.Scopes[0].Publications[0].Selections[0] != "gray"), "gray/full overlap missing")
 	want, err := dnsroutesource.SelectionDigest(got)
-	if err != nil || want != got.SelectionDigest {
-		t.Fatal("invalid selection digest")
-	}
+	testkit.Require(t, !(err != nil || want != got.SelectionDigest), "invalid selection digest")
 }

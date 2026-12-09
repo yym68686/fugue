@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformproducer"
+	"fugue/internal/testkit"
 )
 
 func activationFixture(t *testing.T, address string) reconfigurationFixture {
@@ -26,9 +27,7 @@ func activationFixture(t *testing.T, address string) reconfigurationFixture {
 	f.bindKey(t)
 	f.setBaselineVerification(t, true)
 	lkg, err := f.s.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, f.policy.TargetScope)
-	if err != nil || lkg == nil {
-		t.Fatal("stored baseline", err)
-	}
+	testkit.Require(t, !(err != nil || lkg == nil), "stored baseline", err)
 	f.lkg = *lkg
 	return f
 }
@@ -68,9 +67,7 @@ func testProducerServingActivation(t *testing.T, address string) {
 			if scenario == "success" {
 				mustNoErr(t, err)
 				again, err := f.release()
-				if err != nil || r.ID != again.ID {
-					t.Fatal("activation retry", err)
-				}
+				testkit.Require(t, !(err != nil || r.ID != again.ID), "activation retry", err)
 			} else if err == nil {
 				t.Fatal("unsafe activation admitted")
 			}
@@ -79,13 +76,9 @@ func testProducerServingActivation(t *testing.T, address string) {
 			if scenario == "success" {
 				wanted = f.next.ID
 			}
-			if err != nil || !found || current.ID != wanted {
-				t.Fatal("policy transaction differs", err)
-			}
+			testkit.Require(t, !(err != nil || !found || current.ID != wanted), "policy transaction differs", err)
 			lkg, err := f.s.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, p.TargetScope)
-			if err != nil || !reflect.DeepEqual(lkg, &f.lkg) {
-				t.Fatal("activation changed LKG", err)
-			}
+			testkit.Require(t, !(err != nil || !reflect.DeepEqual(lkg, &f.lkg)), "activation changed LKG", err)
 		})
 	}
 }
@@ -96,9 +89,7 @@ func TestProducerServingActivationPostgres(t *testing.T) {
 		t.Skip("disposable PostgreSQL not configured")
 	}
 	u, err := url.Parse(address)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("requires disposable loopback database")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires disposable loopback database")
 	testProducerServingActivation(t, address)
 }
 

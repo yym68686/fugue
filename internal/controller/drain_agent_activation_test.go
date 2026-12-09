@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestDrainAgentImageActivationPreservesCurrentServingTemplate(t *testing.T) {
@@ -28,9 +29,7 @@ func TestDrainAgentImageActivationPreservesCurrentServingTemplate(t *testing.T) 
 					found = true
 				}
 			}
-			if !found {
-				t.Fatal("fixture has no drain agent")
-			}
+			testkit.Require(t, found, "fixture has no drain agent")
 			live["status"] = map[string]any{"replicas": 1, "updatedReplicas": 1, "readyReplicas": 1, "availableReplicas": 1, "observedGeneration": 1}
 			objectMapField(live, "metadata")["generation"] = 1
 			liveData, err := json.Marshal(live)
@@ -46,9 +45,7 @@ func TestDrainAgentImageActivationPreservesCurrentServingTemplate(t *testing.T) 
 			client := &kubeClient{baseURL: "http://kube.test", client: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) { return okJSONResponse(string(liveData)), nil })}}
 			got := svc.preserveManagedAppServingDeploymentTemplate(context.Background(), client, runtime.NamespaceForTenant(app.TenantID), app, objects)
 			prepared := firstManagedAppDeploymentObject(got, runtime.RuntimeAppResourceName(app))
-			if !normalizedKubeValueEqual(nestedObjectValue(prepared, "spec", "template"), nestedObjectValue(live, "spec", "template")) {
-				t.Fatal("same serving release would replace its Pods")
-			}
+			testkit.Require(t, normalizedKubeValueEqual(nestedObjectValue(prepared, "spec", "template"), nestedObjectValue(live, "spec", "template")), "same serving release would replace its Pods")
 			// A real restart has a different executable key and must render the
 			// new helper; preserving a template must not swallow desired work.
 			restarted := app
@@ -56,9 +53,7 @@ func TestDrainAgentImageActivationPreservesCurrentServingTemplate(t *testing.T) 
 			restartObjects := svc.Renderer.BuildManagedAppChildObjects(restarted, runtime.SchedulingConstraints{}, nil)
 			expected := cloneKubeMap(firstManagedAppDeploymentObject(restartObjects, runtime.RuntimeAppResourceName(restarted)))
 			got = svc.preserveManagedAppServingDeploymentTemplate(context.Background(), client, runtime.NamespaceForTenant(app.TenantID), restarted, restartObjects)
-			if !normalizedKubeValueEqual(firstManagedAppDeploymentObject(got, runtime.RuntimeAppResourceName(restarted)), expected) {
-				t.Fatal("real restart was swallowed")
-			}
+			testkit.Require(t, normalizedKubeValueEqual(firstManagedAppDeploymentObject(got, runtime.RuntimeAppResourceName(restarted)), expected), "real restart was swallowed")
 		})
 	}
 }
@@ -68,9 +63,7 @@ func TestDrainAgentImageOnlyChangeDoesNotRelaxOtherLifecycleGuards(t *testing.T)
 	app.Spec.RolloutIntent = model.AppRolloutIntentOnlineRestart
 	svc := &Service{Renderer: runtime.Renderer{StrictDrain: runtime.DefaultStrictDrainConfig()}}
 	live, found := svc.expectedManagedAppDeployment(svc.Renderer.PrepareApp(app), runtime.SchedulingConstraints{})
-	if !found {
-		t.Fatal("missing expected deployment")
-	}
+	testkit.Require(t, found, "missing expected deployment")
 	raw, _ := json.Marshal(live)
 	for _, scenario := range []string{"image_only", "quiet_period", "missing_agent", "termination_grace"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -84,9 +77,7 @@ func TestDrainAgentImageOnlyChangeDoesNotRelaxOtherLifecycleGuards(t *testing.T)
 					found = true
 				}
 			}
-			if !found {
-				t.Fatal("fixture has no drain agent")
-			}
+			testkit.Require(t, found, "fixture has no drain agent")
 			switch scenario {
 			case "quiet_period":
 				desired.Spec.Template.Metadata.Annotations["fugue.io/drain-quiet-period-seconds"] = "10"

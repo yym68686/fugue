@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -24,29 +25,21 @@ func TestAppActionReceiptReplaysAfterCASChangesAndIsActorScoped(t *testing.T) {
 	}
 	path := "/v1/apps/" + app.ID + "/restart"
 	first := submit(path, tag)
-	if first.Code != 202 {
-		t.Fatalf("first %d: %s", first.Code, first.Body)
-	}
+	testkit.Requiref(t, first.Code == 202, "first %d: %s", first.Code, first.Body)
 	second := submit(path, tag)
-	if second.Code != 202 {
-		t.Fatalf("replay %d: %s", second.Code, second.Body)
-	}
+	testkit.Requiref(t, second.Code == 202, "replay %d: %s", second.Code, second.Body)
 	var a, b struct {
 		Operation model.Operation `json:"operation"`
 	}
 	json.Unmarshal(first.Body.Bytes(), &a)
 	json.Unmarshal(second.Body.Bytes(), &b)
-	if a.Operation.ID == "" || a.Operation.ID != b.Operation.ID {
-		t.Fatal("replay created another operation")
-	}
+	testkit.Require(t, !(a.Operation.ID == "" || a.Operation.ID != b.Operation.ID), "replay created another operation")
 	if rec := submit(path, `"`+strings.Repeat("0", 64)+`"`); rec.Code != 409 {
 		t.Fatalf("different request accepted: %d", rec.Code)
 	}
 	receiptPath := "/v1/apps/" + app.ID + "/action-requests/request-a"
 	rec := performJSONRequest(t, server, http.MethodGet, receiptPath, key, nil)
-	if rec.Code != 200 {
-		t.Fatalf("recover receipt %d: %s", rec.Code, rec.Body)
-	}
+	testkit.Requiref(t, rec.Code == 200, "recover receipt %d: %s", rec.Code, rec.Body)
 	_, other := mustCreateAPIKey(t, state, app.TenantID, "other-actor", []string{"app.deploy"})
 	if rec := performJSONRequest(t, server, http.MethodGet, receiptPath, other, nil); rec.Code != 404 {
 		t.Fatalf("other actor read receipt: %d", rec.Code)
@@ -67,7 +60,5 @@ func TestAuthContextDeclaresAtomicActionReceipts(t *testing.T) {
 		} `json:"capabilities"`
 	}
 	mustNoErr(t, json.Unmarshal(response.Body.Bytes(), &body))
-	if response.Code != 200 || !body.Capabilities.Receipts {
-		t.Fatalf("missing capability: %s", response.Body)
-	}
+	testkit.Requiref(t, !(response.Code != 200 || !body.Capabilities.Receipts), "missing capability: %s", response.Body)
 }

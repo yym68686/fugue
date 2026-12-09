@@ -22,6 +22,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/originbinding"
 	"fugue/internal/routeproof"
+	"fugue/internal/testkit"
 )
 
 func vipTestRoute(ip string, port int, now time.Time) model.EdgeRouteBinding {
@@ -51,9 +52,7 @@ func TestOriginVIPProxyKeepsHostAndDoesNotReplayPOST(t *testing.T) {
 	finish := make(chan struct{})
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		attempts.Add(1)
-		if !strings.HasPrefix(r.Host, "backend.default.svc.cluster.local:") || r.Method != http.MethodPost {
-			t.Errorf("wrong logical upstream: %s %s", r.Method, r.Host)
-		}
+		testkit.Checkf(t, !(!strings.HasPrefix(r.Host, "backend.default.svc.cluster.local:") || r.Method != http.MethodPost), "wrong logical upstream: %s %s", r.Method, r.Host)
 		if body, err := io.ReadAll(r.Body); err != nil || string(body) != "one business request" {
 			t.Errorf("origin body = %q, %v", body, err)
 		}

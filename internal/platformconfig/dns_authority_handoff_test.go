@@ -8,6 +8,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 func TestAvailabilityHandoffPermitsOnlyDeclaredPolicyAddition(t *testing.T) {
@@ -33,16 +34,10 @@ func TestAvailabilityHandoffPermitsOnlyDeclaredPolicyAddition(t *testing.T) {
 			next := celldns.Compile(t, r).DNSArtifact
 			before, _ := json.Marshal(next)
 			err := platformconfig.ValidateDNSAvailabilityHandoff(r.PreviousTrafficPublication.DNS, next, "dns-a", declared)
-			if (err == nil) != (scenario == "valid") {
-				t.Fatal("unexpected scoped availability handoff", err)
-			}
-			if platformconfig.ValidateDNSAuthorityHandoff(r.PreviousTrafficPublication.DNS, next, "dns-a") == nil {
-				t.Fatal("ordinary handoff silently changed availability")
-			}
+			testkit.Require(t, (err == nil) == (scenario == "valid"), "unexpected scoped availability handoff", err)
+			testkit.Require(t, platformconfig.ValidateDNSAuthorityHandoff(r.PreviousTrafficPublication.DNS, next, "dns-a") != nil, "ordinary handoff silently changed availability")
 			after, _ := json.Marshal(next)
-			if string(before) != string(after) {
-				t.Fatal("handoff validation mutated signed artifact")
-			}
+			testkit.Require(t, string(before) == string(after), "handoff validation mutated signed artifact")
 		})
 	}
 }
@@ -50,9 +45,7 @@ func TestAvailabilityHandoffPermitsOnlyDeclaredPolicyAddition(t *testing.T) {
 func TestDNSAuthorityHandoffPreservesWholeNodeAnswerBehavior(t *testing.T) {
 	req := celldns.TransitionRequest(t)
 	compiled := celldns.Compile(t, req)
-	if err := platformconfig.ValidateDNSAuthorityHandoff(req.PreviousTrafficPublication.DNS, compiled.DNSArtifact, "dns-a"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, platformconfig.ValidateDNSAuthorityHandoff(req.PreviousTrafficPublication.DNS, compiled.DNSArtifact, "dns-a"))
 	if err := platformconfig.ValidateDNSAuthorityHandoff(req.PreviousTrafficPublication.DNS, compiled.DNSArtifact, "dns-other"); err == nil {
 		t.Fatal("undeclared physical DNS node accepted")
 	}
@@ -114,18 +107,14 @@ func BenchmarkDNSAuthorityHandoffs(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
 			for _, node := range nodes {
-				if err := platformconfig.ValidateDNSAuthorityHandoff(previous, next, node); err != nil {
-					b.Fatal(err)
-				}
+				testkit.NoErr(b, platformconfig.ValidateDNSAuthorityHandoff(previous, next, node))
 			}
 		}
 	})
 	b.Run("batch", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
-			if err := platformconfig.ValidateDNSAuthorityHandoffs(previous, next, nodes); err != nil {
-				b.Fatal(err)
-			}
+			testkit.NoErr(b, platformconfig.ValidateDNSAuthorityHandoffs(previous, next, nodes))
 		}
 	})
 }
@@ -151,9 +140,7 @@ func TestDNSAuthorityHandoffPreservesUnknownBehavior(t *testing.T) {
 			}
 			row["future_behavior"] = map[string]any{"enabled": true}
 			before, err := json.Marshal(next)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			err = platformconfig.ValidateDNSAuthorityHandoff(req.PreviousTrafficPublication.DNS, next, "dns-a")
 			prefix := "DNS handoff changes "
 			if field == "query policy" {
@@ -161,13 +148,9 @@ func TestDNSAuthorityHandoffPreservesUnknownBehavior(t *testing.T) {
 				// must be rejected before the generic behavior comparison.
 				prefix = "DNS artifact policy cannot be decoded: "
 			}
-			if err == nil || !strings.HasPrefix(err.Error(), prefix) {
-				t.Fatal("unknown configured behavior was not compared", err)
-			}
+			testkit.Require(t, !(err == nil || !strings.HasPrefix(err.Error(), prefix)), "unknown configured behavior was not compared", err)
 			after, _ := json.Marshal(next)
-			if string(before) != string(after) {
-				t.Fatal("handoff changed signed input")
-			}
+			testkit.Require(t, string(before) == string(after), "handoff changed signed input")
 		})
 	}
 }

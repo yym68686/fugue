@@ -1,27 +1,22 @@
 package platformproducer
 
 import (
+	"fugue/internal/testkit"
 	"testing"
 	"time"
 )
 
 func TestPlatformProducerRetryDelayIsBoundedAndResets(t *testing.T) {
 	for _, scope := range []string{"scope-a", "scope-b", ""} {
-		if retryDelay(scope, 1) != 30*time.Second || retryDelay(scope, 0) != 30*time.Second {
-			t.Fatal("first failure or new policy delayed beyond normal polling")
-		}
+		testkit.Require(t, !(retryDelay(scope, 1) != 30*time.Second || retryDelay(scope, 0) != 30*time.Second), "first failure or new policy delayed beyond normal polling")
 		prior := time.Duration(0)
 		for failures := 1; failures <= 100; failures++ {
 			delay := retryDelay(scope, failures)
-			if delay < prior || delay > 130*time.Second {
-				t.Fatal("retry storm or unbounded failure delay", failures, delay)
-			}
+			testkit.Require(t, !(delay < prior || delay > 130*time.Second), "retry storm or unbounded failure delay", failures, delay)
 			prior = delay
 		}
 	}
-	if retryDelay("scope-a", 3) == retryDelay("scope-b", 3) {
-		t.Fatal("independent authorities retry in lockstep")
-	}
+	testkit.Require(t, retryDelay("scope-a", 3) != retryDelay("scope-b", 3), "independent authorities retry in lockstep")
 }
 
 func TestPlatformProducerNextIntervalSeparatesRefreshAndFailureBackoff(t *testing.T) {

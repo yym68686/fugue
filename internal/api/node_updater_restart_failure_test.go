@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fugue/internal/testkit"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,13 +13,9 @@ func TestNodeUpdaterReportsHeartbeatTransportFailure(t *testing.T) {
 	var server Server
 	script := server.nodeUpdaterInstallScript("https://api.invalid")
 	_, tail, found := strings.Cut(script, "\nheartbeat() {\n")
-	if !found {
-		t.Fatal("missing node updater heartbeat")
-	}
+	testkit.Require(t, found, "missing node updater heartbeat")
 	body, _, found := strings.Cut(tail, "\n}\n")
-	if !found {
-		t.Fatal("missing node updater heartbeat body")
-	}
+	testkit.Require(t, found, "missing node updater heartbeat body")
 	harness := `
 set -e
 k3s_version() { printf v1.34.0; }
@@ -36,22 +33,16 @@ if heartbeat reconcile-observe; then exit 99; else exit "$?"; fi
 	cmd := exec.Command("bash", "-c", harness)
 	out, err := cmd.CombinedOutput()
 	exit, ok := err.(*exec.ExitError)
-	if !ok || exit.ExitCode() != 22 {
-		t.Fatalf("heartbeat did not preserve transport failure: %v\n%s", err, out)
-	}
+	testkit.Requiref(t, !(!ok || exit.ExitCode() != 22), "heartbeat did not preserve transport failure: %v\n%s", err, out)
 }
 
 func TestNodeUpdaterSelfUpgradePreservesInstalledScriptOnFailure(t *testing.T) {
 	var server Server
 	script := server.nodeUpdaterInstallScript("https://api.invalid")
 	_, tail, found := strings.Cut(script, "\nupgrade_node_updater() (\n")
-	if !found {
-		t.Fatal("missing atomic self-upgrade function")
-	}
+	testkit.Require(t, found, "missing atomic self-upgrade function")
 	body, _, found := strings.Cut(tail, "\n)\n")
-	if !found {
-		t.Fatal("missing self-upgrade function body")
-	}
+	testkit.Require(t, found, "missing self-upgrade function body")
 	for _, name := range []string{"download_failure", "empty_response", "invalid_shell", "wrong_version", "downgrade", "rename_failure", "success"} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -84,17 +75,11 @@ upgrade_node_updater() (
 			cmd := exec.Command("bash", "-c", harness)
 			cmd.Env = append(os.Environ(), "CASE="+name)
 			out, err := cmd.CombinedOutput()
-			if (err == nil) != (name == "success") {
-				t.Fatalf("unexpected self-upgrade status: %v\n%s", err, out)
-			}
+			testkit.Requiref(t, (err == nil) == (name == "success"), "unexpected self-upgrade status: %v\n%s", err, out)
 			installed, err := os.ReadFile(destination)
 			mustNoErr(t, err)
-			if name != "success" && string(installed) != "original updater\n" {
-				t.Fatal("self-upgrade failure damaged the installed updater")
-			}
-			if name == "success" && !strings.Contains(string(installed), `FUGUE_NODE_UPDATER_SCRIPT_VERSION="v48"`) {
-				t.Fatal("the validated updater was not installed")
-			}
+			testkit.Require(t, !(name != "success" && string(installed) != "original updater\n"), "self-upgrade failure damaged the installed updater")
+			testkit.Require(t, !(name == "success" && !strings.Contains(string(installed), `FUGUE_NODE_UPDATER_SCRIPT_VERSION="v48"`)), "the validated updater was not installed")
 		})
 	}
 }
@@ -104,13 +89,9 @@ func TestNodeUpdaterRestartFailureNotMasked(t *testing.T) {
 	script := server.nodeUpdaterInstallScript("https://api.invalid")
 	for _, name := range []string{"restart_k3s_agent", "restart_k3s_agent_for_config_reload"} {
 		_, tail, found := strings.Cut(script, "\n"+name+"() {\n")
-		if !found {
-			t.Fatalf("missing function %s", name)
-		}
+		testkit.Requiref(t, found, "missing function %s", name)
 		body, _, found := strings.Cut(tail, "\n}\n")
-		if !found {
-			t.Fatalf("missing body for %s", name)
-		}
+		testkit.Requiref(t, found, "missing body for %s", name)
 		for _, failure := range []string{"restart", "readiness"} {
 			t.Run(name+"/"+failure, func(t *testing.T) {
 				harness := `

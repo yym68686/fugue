@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestAgentCompleteDeleteOperationBlocksWhenLiveReferenceScanIncomplete(t *testing.T) {
@@ -21,9 +22,7 @@ func TestAgentCompleteDeleteOperationBlocksWhenLiveReferenceScanIncomplete(t *te
 	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
 	token, secret, err := stateStore.CreateEnrollmentToken(tenant.ID, "default", time.Hour)
 	mustNoErr(t, err)
-	if token.ID == "" || secret == "" {
-		t.Fatal("expected enrollment token secret")
-	}
+	testkit.Require(t, !(token.ID == "" || secret == ""), "expected enrollment token secret")
 	externalRuntime, runtimeKey, err := stateStore.ConsumeEnrollmentToken(secret, "worker-1", "https://worker-1.example.com", nil, "", "")
 	mustNoErr(t, err)
 
@@ -59,15 +58,9 @@ func TestAgentCompleteDeleteOperationBlocksWhenLiveReferenceScanIncomplete(t *te
 	mustNoErr(t, err)
 	claimed, found, err := stateStore.ClaimNextPendingOperation()
 	mustNoErr(t, err)
-	if !found {
-		t.Fatal("expected delete operation to be claimable")
-	}
-	if claimed.ID != deleteOp.ID {
-		t.Fatalf("expected claimed delete operation %s, got %s", deleteOp.ID, claimed.ID)
-	}
-	if claimed.Status != model.OperationStatusWaitingAgent || claimed.AssignedRuntimeID != externalRuntime.ID {
-		t.Fatalf("expected waiting agent delete operation assigned to %s, got %+v", externalRuntime.ID, claimed)
-	}
+	testkit.Require(t, found, "expected delete operation to be claimable")
+	testkit.Requiref(t, claimed.ID == deleteOp.ID, "expected claimed delete operation %s, got %s", deleteOp.ID, claimed.ID)
+	testkit.Requiref(t, !(claimed.Status != model.OperationStatusWaitingAgent || claimed.AssignedRuntimeID != externalRuntime.ID), "expected waiting agent delete operation assigned to %s, got %+v", externalRuntime.ID, claimed)
 
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{
 		ControlPlaneNamespace:       "fugue-system",
@@ -107,7 +100,5 @@ func TestAgentCompleteDeleteOperationBlocksWhenLiveReferenceScanIncomplete(t *te
 	if len(fakeRegistry.deleted) != 0 {
 		t.Fatalf("deleted image despite incomplete live scan: %#v", fakeRegistry.deleted)
 	}
-	if gcRequests != 0 {
-		t.Fatalf("queued registry GC despite incomplete live scan: %d", gcRequests)
-	}
+	testkit.Requiref(t, gcRequests == 0, "queued registry GC despite incomplete live scan: %d", gcRequests)
 }

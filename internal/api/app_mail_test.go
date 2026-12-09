@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestAppMailAPIRequiresOwnershipCASAndReportsUnreconciledIntent(t *testing.T) {
@@ -25,9 +26,7 @@ func TestAppMailAPIRequiresOwnershipCASAndReportsUnreconciledIntent(t *testing.T
 		Error      string               `json:"error"`
 	}
 	mustDecodeJSON(t, res, &observed)
-	if observed.Reconciled || observed.Error == "" || observed.Binding.Generation != 1 {
-		t.Fatal("unavailable provider reported success", observed)
-	}
+	testkit.Require(t, !(observed.Reconciled || observed.Error == "" || observed.Binding.Generation != 1), "unavailable provider reported success", observed)
 	if res = performJSONRequest(t, server, http.MethodPut, "/v1/apps/"+app.ID+"/mail", writer, map[string]any{"state": "suspended", "expected_generation": 0}); res.Code != 409 {
 		t.Fatal(res.Code, res.Body.String())
 	}

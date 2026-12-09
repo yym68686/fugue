@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	batchv1 "k8s.io/api/batch/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -71,13 +72,9 @@ func TestAdmissionSerializesReplicasAndRespectsGlobalBudget(t *testing.T) {
 	}
 	wg.Wait()
 	jobs, err := client.BatchV1().Jobs("system-test").List(context.Background(), metav1.ListOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	if len(jobs.Items) != livediagnostics.MaxActiveGlobal {
 		t.Fatalf("expected exactly %d admitted sessions, got %d", livediagnostics.MaxActiveGlobal, len(jobs.Items))
 	}
-	if lease.Spec.HolderIdentity == nil || *lease.Spec.HolderIdentity != "" {
-		t.Fatal("admission lease remained held")
-	}
+	testkit.Require(t, !(lease.Spec.HolderIdentity == nil || *lease.Spec.HolderIdentity != ""), "admission lease remained held")
 }

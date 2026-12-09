@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"fugue/internal/testkit"
 	"io"
 	"os"
 	"path/filepath"
@@ -34,15 +35,11 @@ tests
 
 	archiveBytes, archiveName, err := createSourceArchive(root, "demo")
 	mustNoErr(t, err)
-	if archiveName != "demo.tgz" {
-		t.Fatalf("expected archive name demo.tgz, got %q", archiveName)
-	}
+	testkit.Requiref(t, archiveName == "demo.tgz", "expected archive name demo.tgz, got %q", archiveName)
 	entries := listArchiveTestEntries(t, archiveBytes)
 
 	for _, want := range []string{"Dockerfile", ".dockerignore", "app.py", "important.pyc"} {
-		if !entries[want] {
-			t.Fatalf("expected archive to contain %q, got entries %#v", want, entries)
-		}
+		testkit.Requiref(t, entries[want], "expected archive to contain %q, got entries %#v", want, entries)
 	}
 	for _, unwanted := range []string{
 		"ignored.pyc",
@@ -59,9 +56,7 @@ tests
 		"demo.egg-info/",
 		"demo.egg-info/PKG-INFO",
 	} {
-		if entries[unwanted] {
-			t.Fatalf("expected archive to exclude %q, got entries %#v", unwanted, entries)
-		}
+		testkit.Requiref(t, !(entries[unwanted]), "expected archive to exclude %q, got entries %#v", unwanted, entries)
 	}
 }
 
@@ -69,14 +64,10 @@ func TestValidateSourceArchiveSizeExplainsUploadLimit(t *testing.T) {
 	t.Parallel()
 
 	err := validateSourceArchiveSize("demo.tgz", 129, 128)
-	if err == nil {
-		t.Fatal("expected archive size error")
-	}
+	testkit.Require(t, err != nil, "expected archive size error")
 	message := err.Error()
 	for _, want := range []string{"demo.tgz", "129 bytes", "128 bytes", ".dockerignore"} {
-		if !strings.Contains(message, want) {
-			t.Fatalf("expected error %q to contain %q", message, want)
-		}
+		testkit.Requiref(t, strings.Contains(message, want), "expected error %q to contain %q", message, want)
 	}
 	mustNoErr(t, validateSourceArchiveSize("demo.tgz", 128, 128))
 }

@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestRetainedDNSRouteSourceObservationRechecksLKGAndOwnership(t *testing.T) {
@@ -42,14 +43,10 @@ func TestRetainedDNSRouteSourceObservationRechecksLKGAndOwnership(t *testing.T) 
 			}
 			response, err := observeRetainedDNSRouteSources(context.Background(), lookup, observe)
 			if scenario == "unchanged" {
-				if err != nil || response.RetainedLKG.ID != "lkg" {
-					t.Fatal(err)
-				}
+				testkit.Require(t, !(err != nil || response.RetainedLKG.ID != "lkg"), err)
 				return
 			}
-			if !errors.Is(err, store.ErrConflict) || response.RetainedLKG.ID != "" {
-				t.Fatalf("raced retained authorization disclosed source: %+v %v", response, err)
-			}
+			testkit.Requiref(t, !(!errors.Is(err, store.ErrConflict) || response.RetainedLKG.ID != ""), "raced retained authorization disclosed source: %+v %v", response, err)
 		})
 	}
 }

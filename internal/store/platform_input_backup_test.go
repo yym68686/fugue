@@ -15,6 +15,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 )
 
 func inputBackupFixture(t *testing.T) ([]inputBackupRecord, CompilerInputBackupContract, []byte) {
@@ -69,13 +70,9 @@ func TestCompilerInputBackupLargeLogicalInputStaysWithinEncodedBound(t *testing.
 	records[0].Header.Digest, records[0].Header.LogicalBytes = c.Digest, c.ExpectedLogicalBytes
 	records[0].Header.Layout, records[0].Header.LayoutHash = layout, sharedHash(sha256.Sum256(layout))
 	wire := inputBackupWire(t, records)
-	if len(wire) >= 1<<20 || c.ExpectedLogicalBytes < 100<<20 {
-		t.Fatal("fixture did not exercise large compressed reconstruction")
-	}
+	testkit.Require(t, !(len(wire) >= 1<<20 || c.ExpectedLogicalBytes < 100<<20), "fixture did not exercise large compressed reconstruction")
 	r, err := DecodeCompilerInputBackup(t.Context(), bytes.NewReader(wire), c, io.Discard)
-	if err != nil || !r.Complete || !r.FullOriginalSHA256Verified || r.LogicalBytes != c.ExpectedLogicalBytes {
-		t.Fatal("large bounded reconstruction failed", r, err)
-	}
+	testkit.Require(t, !(err != nil || !r.Complete || !r.FullOriginalSHA256Verified || r.LogicalBytes != c.ExpectedLogicalBytes), "large bounded reconstruction failed", r, err)
 }
 
 func inputBackupWire(t *testing.T, records []inputBackupRecord) []byte {
@@ -94,9 +91,7 @@ func TestCompilerInputBackupExactReconstructionAndCorruption(t *testing.T) {
 	wire := inputBackupWire(t, records)
 	var out bytes.Buffer
 	r, err := DecodeCompilerInputBackup(t.Context(), bytes.NewReader(wire), c, &out)
-	if err != nil || !r.Complete || !r.FullOriginalSHA256Verified || !r.ReadOnly || !bytes.Equal(full, out.Bytes()) || r.Packs != 1 || r.Components != 2 || r.EncodedBytes != int64(len(wire)) {
-		t.Fatal("exact repeated evidence or shared pack changed", r, err)
-	}
+	testkit.Require(t, !(err != nil || !r.Complete || !r.FullOriginalSHA256Verified || !r.ReadOnly || !bytes.Equal(full, out.Bytes()) || r.Packs != 1 || r.Components != 2 || r.EncodedBytes != int64(len(wire))), "exact repeated evidence or shared pack changed", r, err)
 	for _, name := range []string{"layout hash", "object hash", "component hash", "decoded pack hash", "stored pack hash", "missing component", "missing pack", "duplicate component", "duplicate pack", "unexpected pack", "late component", "wrong root SHA", "wrong logical size"} {
 		t.Run(name, func(t *testing.T) {
 			records, c, _ := inputBackupFixture(t)
@@ -133,9 +128,7 @@ func TestCompilerInputBackupExactReconstructionAndCorruption(t *testing.T) {
 				records[0].Header.LogicalBytes++
 			}
 			r, err := DecodeCompilerInputBackup(t.Context(), bytes.NewReader(inputBackupWire(t, records)), c, io.Discard)
-			if err == nil || r.Complete || r.FullOriginalSHA256Verified {
-				t.Fatal("corruption accepted", r)
-			}
+			testkit.Require(t, !(err == nil || r.Complete || r.FullOriginalSHA256Verified), "corruption accepted", r)
 		})
 	}
 	for _, bad := range [][]byte{wire[:len(wire)-1], wire[:len(wire)/2], append(append([]byte(nil), wire...), '\n'), bytes.Replace(wire, []byte(`"kind":"header"`), []byte(`"kind":"header","kind":"header"`), 1), bytes.Replace(wire, []byte(`"kind":"header"`), []byte(`"unknown":0,"kind":"header"`), 1)} {
@@ -231,13 +224,9 @@ func TestCompilerInputBackupReadOnlyPostgres(t *testing.T) {
 	u.User = url.UserPassword(roleName, password)
 	var encoded, rebuilt bytes.Buffer
 	r, err := RunCompilerInputBackup(t.Context(), u.String(), c, &encoded)
-	if err != nil || !r.Complete || r.FullOriginalSHA256Verified || r.Snapshot == "" || r.ObservedAt.IsZero() {
-		t.Fatal("read-only exact snapshot export failed", r, err)
-	}
+	testkit.Require(t, !(err != nil || !r.Complete || r.FullOriginalSHA256Verified || r.Snapshot == "" || r.ObservedAt.IsZero()), "read-only exact snapshot export failed", r, err)
 	d, err := DecodeCompilerInputBackup(t.Context(), bytes.NewReader(encoded.Bytes()), c, &rebuilt)
-	if err != nil || !d.FullOriginalSHA256Verified || !bytes.Equal(raw, rebuilt.Bytes()) {
-		t.Fatal("database encoded representation changed original bytes", d, err)
-	}
+	testkit.Require(t, !(err != nil || !d.FullOriginalSHA256Verified || !bytes.Equal(raw, rebuilt.Bytes())), "database encoded representation changed original bytes", d, err)
 	// Metadata and original timestamps are unchanged; this does not create a pin.
 	m, err := readInputManifest(t.Context(), s.db, digest)
 	mustNoErr(t, err)
@@ -259,9 +248,7 @@ func TestCompilerInputBackupReadOnlyPostgres(t *testing.T) {
 			cancel()
 		}
 		r, err := RunCompilerInputBackup(ctx, u.String(), contract, out)
-		if err == nil || r.Complete {
-			t.Fatal("failed export completed", kind, r)
-		}
+		testkit.Require(t, !(err == nil || r.Complete), "failed export completed", kind, r)
 	}
 	var acquired bool
 	conn, err := s.db.Conn(t.Context())

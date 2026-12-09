@@ -20,6 +20,7 @@ import (
 	"fugue/internal/platformconsumer"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/routeprobe"
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -105,9 +106,7 @@ func TestDNSCompletesAcrossProbeWindowsOnlyForExactAssignment(t *testing.T) {
 			s := NewService(cfg, nil)
 			s.PlatformTokenFile = tokenFile
 			p, routeID, err := s.verifyDNSServingRelease(parent, candidate)
-			if err != nil || len(p.Plan.Probes) != 2 {
-				t.Fatal("expected two independent route proofs", err)
-			}
+			testkit.Require(t, !(err != nil || len(p.Plan.Probes) != 2), "expected two independent route proofs", err)
 			probe := func(_ context.Context, host, path, address, state string, _ time.Duration) (routeprobe.Proof, error) {
 				c := current()
 				if host == first && round.Load() >= 0 {
@@ -154,10 +153,8 @@ func TestDNSCompletesAcrossProbeWindowsOnlyForExactAssignment(t *testing.T) {
 				t.Fatal("first incomplete observation passed", err)
 			}
 			loaded := s.platformServing.Load()
-			if (standby && (loaded == nil || loaded.record.Candidate.Assignment.ArtifactReleaseID != baseline.ArtifactReleaseID)) ||
-				(!standby && loaded != nil) || reports.Load() != wantReports || s.pendingDNSProbeWindow == nil || len(s.pendingDNSProbeWindow.facts) != 1 {
-				t.Fatal("a private observation was lost, served or acknowledged")
-			}
+			testkit.Require(t, !((standby && (loaded == nil || loaded.record.Candidate.Assignment.ArtifactReleaseID != baseline.ArtifactReleaseID)) ||
+				(!standby && loaded != nil) || reports.Load() != wantReports || s.pendingDNSProbeWindow == nil || len(s.pendingDNSProbeWindow.facts) != 1), "a private observation was lost, served or acknowledged")
 			if _, err := os.Stat(cfg.CachePath + ".platform-serving.json"); !standby && !errors.Is(err, os.ErrNotExist) {
 				t.Fatal("incomplete observation created a checkpoint", err)
 			}
@@ -206,14 +203,10 @@ func TestDNSCompletesAcrossProbeWindowsOnlyForExactAssignment(t *testing.T) {
 				t.Fatal("the missing observation did not complete the exact release", err, firstAttempts.Load(), reports.Load())
 			}
 			st := s.platformServing.Load()
-			if standby && (st.record.Candidate.Assignment.ArtifactReleaseID != next.Assignment.ArtifactReleaseID || !s.Status().PlatformServing.ReportedAt.IsZero()) {
-				t.Fatal("standby did not load the new fence locally, or claimed a trusted receipt")
-			}
+			testkit.Require(t, !(standby && (st.record.Candidate.Assignment.ArtifactReleaseID != next.Assignment.ArtifactReleaseID || !s.Status().PlatformServing.ReportedAt.IsZero())), "standby did not load the new fence locally, or claimed a trusted receipt")
 			got := validDNSReadinessFacts(p.Plan, p.Policy.DNSReadiness, st.facts, time.Now())[original.ProbeID]
-			if !got.Proof.CheckedAt.Equal(original.Proof.CheckedAt) || !got.Proof.ValidUntil.Equal(original.Proof.ValidUntil) ||
-				got.ObservationID != original.ObservationID || len(got.ProbeHistory) != len(original.ProbeHistory) {
-				t.Fatal("deferral minted a new observation, deadline or recovery sample", got)
-			}
+			testkit.Require(t, !(!got.Proof.CheckedAt.Equal(original.Proof.CheckedAt) || !got.Proof.ValidUntil.Equal(original.Proof.ValidUntil) ||
+				got.ObservationID != original.ObservationID || len(got.ProbeHistory) != len(original.ProbeHistory)), "deferral minted a new observation, deadline or recovery sample", got)
 			if renewal {
 				aged := *st
 				aged.record.AppliedAt = time.Now().Add(-time.Duration(p.Policy.MaxStaleSeconds+10) * time.Second)
@@ -233,18 +226,14 @@ func TestDNSCompletesAcrossProbeWindowsOnlyForExactAssignment(t *testing.T) {
 				disk, err := os.ReadFile(cfg.CachePath + ".platform-serving.json")
 				mustNoErr(t, err)
 				saved, err := s.decodeDNSCheckpoint(disk)
-				if err != nil || !saved.AppliedAt.Equal(anchor) {
-					t.Fatal("verified checkpoint not durable", err)
-				}
+				testkit.Require(t, !(err != nil || !saved.AppliedAt.Equal(anchor)), "verified checkpoint not durable", err)
 			}
 			for network, addr := range map[string]string{"udp": s.Config.UDPAddr, "tcp": s.Config.TCPAddr} {
 				for _, host := range []string{first, second} {
 					q := new(dns.Msg)
 					q.SetQuestion(dns.Fqdn(host), dns.TypeA)
 					r, _, err := (&dns.Client{Net: network, Timeout: time.Second}).Exchange(q, addr)
-					if err != nil || !r.Authoritative || r.Rcode != dns.RcodeSuccess || len(r.Answer) != 1 {
-						t.Fatal("published candidate missing real wire answer", network, host, err, r)
-					}
+					testkit.Require(t, !(err != nil || !r.Authoritative || r.Rcode != dns.RcodeSuccess || len(r.Answer) != 1), "published candidate missing real wire answer", network, host, err, r)
 				}
 			}
 		})
@@ -254,15 +243,11 @@ func TestDNSCompletesAcrossProbeWindowsOnlyForExactAssignment(t *testing.T) {
 func TestDNSProbeDeferralLeavesTimeForFullCheckpointRefresh(t *testing.T) {
 	now := time.Now().UTC()
 	st := &dnsServingState{record: dnsServingCheckpoint{AppliedAt: now, Positive: true}, payload: dnsServingPayload{Policy: platformconfig.PolicySnapshot{MaxStaleSeconds: 3600}}}
-	if !dnsServingMayDeferProbes(st, now.Add(10*time.Minute)) || dnsServingMayDeferProbes(st, now.Add(30*time.Minute)) {
-		t.Fatal("deferral must leave a renewal window before checkpoint expiry")
-	}
+	testkit.Require(t, !(!dnsServingMayDeferProbes(st, now.Add(10*time.Minute)) || dnsServingMayDeferProbes(st, now.Add(30*time.Minute))), "deferral must leave a renewal window before checkpoint expiry")
 	next := st.record
 	next.AppliedAt = now.Add(10 * time.Minute)
 	retained := []dnsReadinessFact{{Reason: "retained_valid_proof"}}
-	if !preserveDNSCheckpointAge(next, st, retained).AppliedAt.Equal(now) {
-		t.Fatal("deferral extended the original positive checkpoint")
-	}
+	testkit.Require(t, preserveDNSCheckpointAge(next, st, retained).AppliedAt.Equal(now), "deferral extended the original positive checkpoint")
 	st.record.Positive = false
 	if fresh := preserveDNSCheckpointAge(next, st, retained); !fresh.Positive || !fresh.AppliedAt.Equal(next.AppliedAt) {
 		t.Fatal("a previous negative observation prevented positive apply")
@@ -307,15 +292,11 @@ func TestFreshUnrecoveredAvailabilityProofDoesNotDeferNextObservation(t *testing
 			}
 			dnsDeferRecoveredProbes(p, "dns-a", deferrable, now)
 			if scenario == "other-node" || scenario == "other-family" || scenario == "outside-pool" {
-				if len(deferrable) != len(st.facts) {
-					t.Fatal("policy changed scheduling of unrelated or recovered proofs")
-				}
+				testkit.Require(t, len(deferrable) == len(st.facts), "policy changed scheduling of unrelated or recovered proofs")
 				return
 			}
 			before, err := buildDNSServingState(st.record, p, st.routeID, "dns-a", "edge-group-a", st.facts, now)
-			if err != nil || checkDNSServingSnapshot(before, now, false) == nil {
-				t.Fatal("incomplete history satisfied signed recovery", err)
-			}
+			testkit.Require(t, !(err != nil || checkDNSServingSnapshot(before, now, false) == nil), "incomplete history satisfied signed recovery", err)
 			var attempted atomic.Int32
 			collected := scheduler.collectWindow(context.Background(), p.Plan, p.Policy.DNSReadiness, func(_ context.Context, host, path, address, _ string, _ time.Duration) (routeprobe.Proof, error) {
 				attempted.Add(1)

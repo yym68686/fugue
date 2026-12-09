@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/testkit"
 	"net"
 	"net/http"
 	"os"
@@ -72,9 +73,7 @@ func TestImportedCertificateReloadWithRealCaddy(t *testing.T) {
 			resp.Body.Close()
 			break
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("isolated Caddy did not start: %v", err)
-		}
+		testkit.Requiref(t, !time.Now().After(deadline), "isolated Caddy did not start: %v", err)
 		time.Sleep(100 * time.Millisecond)
 	}
 	fingerprint := func() [32]byte {
@@ -93,9 +92,7 @@ func TestImportedCertificateReloadWithRealCaddy(t *testing.T) {
 	resp, err := httpClient.Do(req)
 	mustNoErr(t, err)
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("reload returned %s", resp.Status)
-	}
+	testkit.Requiref(t, resp.StatusCode == http.StatusOK, "reload returned %s", resp.Status)
 	if after := fingerprint(); before == after {
 		t.Fatal(fmt.Sprintf("real Caddy kept the old certificate after forced reload: %x", after))
 	}
@@ -109,11 +106,7 @@ func TestImportedCertificateReloadWithRealCaddy(t *testing.T) {
 	response, err := client.Do(request)
 	mustNoErr(t, err)
 	response.Body.Close()
-	if response.StatusCode != http.StatusBadGateway {
-		t.Fatalf("expected isolated proxy error, got %s", response.Status)
-	}
+	testkit.Requiref(t, response.StatusCode == http.StatusBadGateway, "expected isolated proxy error, got %s", response.Status)
 	logs, err := exec.Command("docker", "logs", containerID).CombinedOutput()
-	if err != nil || !bytes.Contains(logs, []byte("http.log.error.log0")) || !bytes.Contains(logs, []byte("http.log.access.log0")) || strings.Contains(string(logs), secret) {
-		t.Fatalf("Caddy error/access log redaction failed: command_error=%v", err)
-	}
+	testkit.Requiref(t, !(err != nil || !bytes.Contains(logs, []byte("http.log.error.log0")) || !bytes.Contains(logs, []byte("http.log.access.log0")) || strings.Contains(string(logs), secret)), "Caddy error/access log redaction failed: command_error=%v", err)
 }

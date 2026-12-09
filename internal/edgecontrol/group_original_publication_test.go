@@ -12,6 +12,7 @@ import (
 
 	"fugue/internal/bundleauth"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"fugue/internal/trafficbinding"
 )
 
@@ -30,9 +31,7 @@ func publicationInputFixture(t *testing.T, bound bool) (*PersistentGroupStore, *
 	batch := compileInputRun(t, s, group, now, intent)
 	signer := &fixtureGroupSigner{keys: map[string][]byte{group: bytes.Repeat([]byte{0x73}, 32)}, validFor: time.Hour}
 	result, err := (GroupAuthorityPublisher{Store: s, Signer: signer, Now: func() time.Time { return now }}).Publish(t.Context(), batch)
-	if err != nil || result.Published != 1 {
-		t.Fatal("native publication", result, err)
-	}
+	testkit.Require(t, !(err != nil || result.Published != 1), "native publication", result, err)
 	state, err := s.readGroupState(s.groupStatePath(group), group)
 	mustNoErr(t, err)
 	return s, signer, group, originalExportKeys(t, group, state.Published.Bundle.KeyID, signer.keys[group]), now
@@ -46,35 +45,25 @@ func TestGroupOriginalPublicationBindsNativeSourceWithoutAdmittingClosure(t *tes
 			state, _ := s.readGroupState(path, group)
 			before, _ := os.ReadFile(path)
 			out, err := ExportGroupOriginalEvidence(t.Context(), path, group, keyDir, []string{state.Published.Bundle.Generation})
-			if err != nil || len(out.Generations[0].PublicationBindings) != 1 {
-				t.Fatal("native original was not bound", err)
-			}
+			testkit.Require(t, !(err != nil || len(out.Generations[0].PublicationBindings) != 1), "native original was not bound", err)
 			b := out.Generations[0].PublicationBindings[0]
-			if b.GroupID != group || b.Generation != state.Published.Bundle.Generation || b.PublicationSequence != state.Published.PublicationSequence ||
+			testkit.Require(t, !(b.GroupID != group || b.Generation != state.Published.Bundle.Generation || b.PublicationSequence != state.Published.PublicationSequence ||
 				b.CandidateSequence != state.Published.CandidateLedgerSequence || b.OriginalInputDigest != digestJSON(state.RetentionInputs[0]) ||
 				b.SignedBundleDigest != state.Published.Digest || b.SigningKeyringRevision != 7 || b.DependencyBindingKnown != bound ||
-				out.AdmissionAuthenticated || out.DependencyClosure || out.StateContentsValidated {
-				t.Fatal("source binding or proof boundary changed", b)
-			}
+				out.AdmissionAuthenticated || out.DependencyClosure || out.StateContentsValidated), "source binding or proof boundary changed", b)
 			commitment := b.Commitment
 			b.Commitment = ""
-			if commitment != digestJSON(b) {
-				t.Fatal("binding commitment mismatch")
-			}
+			testkit.Require(t, commitment == digestJSON(b), "binding commitment mismatch")
 			if bound {
-				if len(b.References) != 4 || !reflect.DeepEqual(b.TrafficRelease, state.RetentionInputs[0].RouteIntent.TrafficRelease) ||
+				testkit.Require(t, !(len(b.References) != 4 || !reflect.DeepEqual(b.TrafficRelease, state.RetentionInputs[0].RouteIntent.TrafficRelease) ||
 					b.References[0].ID != "release-set" || b.References[1].ID != "route-artifact" ||
-					b.References[2].Kind != "release" || b.References[3].Kind != "input" || b.References[3].ExpectedHash != "sha256:"+strings.Repeat("a", 64) || b.References[3].ID != b.References[3].ExpectedHash {
-					t.Fatal("signed dependency references changed", b)
-				}
+					b.References[2].Kind != "release" || b.References[3].Kind != "input" || b.References[3].ExpectedHash != "sha256:"+strings.Repeat("a", 64) || b.References[3].ID != b.References[3].ExpectedHash), "signed dependency references changed", b)
 				b.TrafficRelease.ReleaseID = "caller-change"
 			} else if b.TrafficRelease != nil || len(b.References) != 0 {
 				t.Fatal("unbound source invented dependencies")
 			}
 			after, _ := os.ReadFile(path)
-			if !bytes.Equal(before, after) {
-				t.Fatal("read-only verification changed original source")
-			}
+			testkit.Require(t, bytes.Equal(before, after), "read-only verification changed original source")
 		})
 	}
 }
@@ -131,16 +120,10 @@ func TestGroupOriginalPublicationSecondaryCannotRescueRevokedIssuance(t *testing
 	mustNoErr(t, bundleauth.VerifyEdgeRouteBundleWithKeyring(body, current, now))
 	policy := groupBundleSigningKey{GroupID: group, generation: 9, PrimaryKeyID: "new-key", PrimaryKey: base64.RawURLEncoding.EncodeToString([]byte(newKey)),
 		PreviousKeyID: "old-key", PreviousKey: base64.RawURLEncoding.EncodeToString([]byte(oldKey)), RevokedKeyIDs: []string{"old-key"}}
-	if verifyGroupOriginalIssuance(group, body, policy) {
-		t.Fatal("new secondary signature authenticated revoked original issuance")
-	}
+	testkit.Require(t, !verifyGroupOriginalIssuance(group, body, policy), "new secondary signature authenticated revoked original issuance")
 	policy.RevokedKeyIDs = nil
-	if !verifyGroupOriginalIssuance(group, body, policy) {
-		t.Fatal("still-trusted previous original signature was rejected")
-	}
-	if verifyGroupOriginalIssuance(group, body, groupBundleSigningKey{}) {
-		t.Fatal("empty verifier admitted signature")
-	}
+	testkit.Require(t, verifyGroupOriginalIssuance(group, body, policy), "still-trusted previous original signature was rejected")
+	testkit.Require(t, !verifyGroupOriginalIssuance(group, body, groupBundleSigningKey{}), "empty verifier admitted signature")
 }
 
 func TestGroupOriginalPublicationInheritsRecoveryEpochAfterNativeRefresh(t *testing.T) {
@@ -162,11 +145,7 @@ func TestGroupOriginalPublicationInheritsRecoveryEpochAfterNativeRefresh(t *test
 	}
 	state, _ = s.readGroupState(s.groupStatePath(group), group)
 	last := state.AuthorityLedger[len(state.AuthorityLedger)-1]
-	if last.RecoveryEpoch != 0 || state.Published.RecoveryEpoch != 1 {
-		t.Fatal("fixture did not exercise inherited epoch")
-	}
+	testkit.Require(t, !(last.RecoveryEpoch != 0 || state.Published.RecoveryEpoch != 1), "fixture did not exercise inherited epoch")
 	out, err := ExportGroupOriginalEvidence(t.Context(), s.groupStatePath(group), group, keyDir, []string{state.Published.Bundle.Generation})
-	if err != nil || len(out.Generations[0].PublicationBindings) != 1 || out.Generations[0].PublicationBindings[0].RecoveryEpoch != 1 || out.AdmissionAuthenticated || out.DependencyClosure {
-		t.Fatal("normal publication lost recovery epoch or bypassed admission", err)
-	}
+	testkit.Require(t, !(err != nil || len(out.Generations[0].PublicationBindings) != 1 || out.Generations[0].PublicationBindings[0].RecoveryEpoch != 1 || out.AdmissionAuthenticated || out.DependencyClosure), "normal publication lost recovery epoch or bypassed admission", err)
 }

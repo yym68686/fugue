@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
@@ -21,9 +22,7 @@ func verifiedPinAdmissionFixture(t *testing.T) (*sql.DB, string, compilerInputPi
 	}
 	t.Setenv("FUGUE_COMPILER_INPUT_ARCHIVE_MIGRATION_ENABLED", "true")
 	pin, err := RunCompilerInputLocalPin(t.Context(), address, CompilerInputLocalPinOptions{Key: "activation/neutral", Digest: digest, MaxRawBytes: 1024, Apply: true})
-	if err != nil || !pin.Verified {
-		t.Fatal(pin, err)
-	}
+	testkit.Require(t, !(err != nil || !pin.Verified), pin, err)
 	return db, address, compilerInputPinBinding{Key: pin.Key, Token: pin.Token, Digest: digest}
 }
 
@@ -50,9 +49,7 @@ func TestVerifiedPinAdmissionPostgresDurableAcrossConnectionsAndNoReleaseRace(t 
 	tx, err := reopened.BeginTx(t.Context(), nil)
 	mustNoErr(t, err)
 	defer tx.Rollback()
-	if err = lockCompilerInputVerifiedPins(t.Context(), tx, []compilerInputPinBinding{binding}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, lockCompilerInputVerifiedPins(t.Context(), tx, []compilerInputPinBinding{binding}))
 	// Another activation can share the barrier; ordinary writers are not
 	// serialized behind an exclusive activation lock.
 	other, err := db.BeginTx(t.Context(), nil)
@@ -61,9 +58,7 @@ func TestVerifiedPinAdmissionPostgresDurableAcrossConnectionsAndNoReleaseRace(t 
 	if err = lockCompilerInputVerifiedPins(t.Context(), other, []compilerInputPinBinding{binding}); err != nil {
 		t.Fatal("shared activation blocked", err)
 	}
-	if err = other.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, other.Commit())
 	release := CompilerInputLocalPinOptions{Key: binding.Key, Digest: binding.Digest, Apply: true, Release: true, ExpectedToken: binding.Token}
 	started := time.Now()
 	if _, err = RunCompilerInputLocalPin(t.Context(), address, release); err == nil || time.Since(started) > 2*time.Second {
@@ -77,9 +72,7 @@ func TestVerifiedPinAdmissionPostgresDurableAcrossConnectionsAndNoReleaseRace(t 
 	if _, err = tx.Exec(`INSERT INTO fugue_meta(key,value) VALUES('pin-admission-test','committed')`); err != nil {
 		t.Fatal(err)
 	}
-	if err = tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, tx.Commit())
 	if _, err = RunCompilerInputLocalPin(t.Context(), address, release); err != nil {
 		t.Fatal("pin not releasable after transaction ended", err)
 	}
@@ -147,9 +140,7 @@ func TestVerifiedPinAdmissionPostgresPreservesStricterBudgetsAndRejectsOldSnapsh
 		mustNoErr(t, err)
 		err = lockCompilerInputVerifiedPins(t.Context(), tx, []compilerInputPinBinding{binding})
 		_ = tx.Rollback()
-		if !errors.Is(err, ErrConflict) {
-			t.Fatal("old/read-only transaction admitted", err)
-		}
+		testkit.Require(t, errors.Is(err, ErrConflict), "old/read-only transaction admitted", err)
 	}
 	for _, limit := range []string{"0", "100ms", "10s"} {
 		tx, err := db.BeginTx(t.Context(), nil)
@@ -157,20 +148,14 @@ func TestVerifiedPinAdmissionPostgresPreservesStricterBudgetsAndRejectsOldSnapsh
 		if _, err = tx.Exec(`SELECT set_config('statement_timeout',$1,true),set_config('lock_timeout',$1,true)`, limit); err != nil {
 			t.Fatal(err)
 		}
-		if err = lockCompilerInputVerifiedPins(t.Context(), tx, []compilerInputPinBinding{binding}); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, lockCompilerInputVerifiedPins(t.Context(), tx, []compilerInputPinBinding{binding}))
 		var lockMS, statementMS int
-		if err = tx.QueryRow(`SELECT (SELECT setting::integer FROM pg_settings WHERE name='lock_timeout'),(SELECT setting::integer FROM pg_settings WHERE name='statement_timeout')`).Scan(&lockMS, &statementMS); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, tx.QueryRow(`SELECT (SELECT setting::integer FROM pg_settings WHERE name='lock_timeout'),(SELECT setting::integer FROM pg_settings WHERE name='statement_timeout')`).Scan(&lockMS, &statementMS))
 		wantLock, wantStatement := 250, 5000
 		if limit == "100ms" {
 			wantLock, wantStatement = 100, 100
 		}
-		if lockMS != wantLock || statementMS != wantStatement {
-			t.Fatal("caller timeout relaxed", limit, lockMS, statementMS)
-		}
+		testkit.Require(t, !(lockMS != wantLock || statementMS != wantStatement), "caller timeout relaxed", limit, lockMS, statementMS)
 		_ = tx.Rollback()
 	}
 }
@@ -185,9 +170,7 @@ func TestVerifiedPinAdmissionPostgresYieldsToWriterAndCancellation(t *testing.T)
 	started := time.Now()
 	err = lockCompilerInputVerifiedPins(t.Context(), tx, []compilerInputPinBinding{binding})
 	_ = tx.Rollback()
-	if err == nil || time.Since(started) > 2*time.Second {
-		t.Fatal("activation bypassed writer or retried", err)
-	}
+	testkit.Require(t, !(err == nil || time.Since(started) > 2*time.Second), "activation bypassed writer or retried", err)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	tx, err = db.BeginTx(t.Context(), nil)
@@ -201,18 +184,14 @@ func TestVerifiedPinAdmissionPostgresYieldsToWriterAndCancellation(t *testing.T)
 func TestVerifiedPinAdmissionPostgresMultiPinFailureRollsBackActivation(t *testing.T) {
 	db, address, first := verifiedPinAdmissionFixture(t)
 	second, err := RunCompilerInputLocalPin(t.Context(), address, CompilerInputLocalPinOptions{Key: "activation/second", Digest: first.Digest, MaxRawBytes: 1024, Apply: true})
-	if err != nil || !second.Verified {
-		t.Fatal(second, err)
-	}
+	testkit.Require(t, !(err != nil || !second.Verified), second, err)
 	bindings := []compilerInputPinBinding{{Key: second.Key, Token: second.Token, Digest: second.Digest}, first}
 	tx, err := db.BeginTx(t.Context(), nil)
 	mustNoErr(t, err)
 	if err = lockCompilerInputVerifiedPins(t.Context(), tx, bindings); err != nil {
 		t.Fatal("multiple independently owned pins rejected", err)
 	}
-	if bindings[0].Key != second.Key {
-		t.Fatal("input bindings mutated by lock ordering")
-	}
+	testkit.Require(t, bindings[0].Key == second.Key, "input bindings mutated by lock ordering")
 	_ = tx.Rollback()
 	if _, err = db.Exec(`UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL WHERE pin_key=$1`, second.Key); err != nil {
 		t.Fatal(err)
@@ -225,9 +204,7 @@ func TestVerifiedPinAdmissionPostgresMultiPinFailureRollsBackActivation(t *testi
 	if err = lockCompilerInputVerifiedPins(t.Context(), tx, bindings); !errors.Is(err, ErrConflict) {
 		t.Fatal("partial verified subset accepted", err)
 	}
-	if err = tx.Rollback(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, tx.Rollback())
 	var exists bool
 	if err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM fugue_meta WHERE key='must-not-activate')`).Scan(&exists); err != nil || exists {
 		t.Fatal("failed admission persisted activation", exists, err)

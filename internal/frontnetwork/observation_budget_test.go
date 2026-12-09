@@ -2,6 +2,7 @@ package frontnetwork
 
 import (
 	"context"
+	"fugue/internal/testkit"
 	"testing"
 	"time"
 )
@@ -35,31 +36,19 @@ func TestPublicFrontObservationBudgetIsBounded(t *testing.T) {
 func TestPublicFrontObservationWaitHonorsRequestDeadline(t *testing.T) {
 	var budget ObservationBudget
 	started := time.Now()
-	if !budget.Wait(context.Background(), "edge-a") {
-		t.Fatal("initial observation rejected")
-	}
+	testkit.Require(t, budget.Wait(context.Background(), "edge-a"), "initial observation rejected")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 	defer cancel()
-	if budget.Wait(ctx, "edge-a") {
-		t.Fatal("canceled waiter admitted")
-	}
-	if time.Since(started) > 500*time.Millisecond {
-		t.Fatal("wait exceeded request deadline")
-	}
-	if budget.Wait(context.Background(), "edge-a") {
-		t.Fatal("canceled reservation let another caller burst the budget")
-	}
+	testkit.Require(t, !budget.Wait(ctx, "edge-a"), "canceled waiter admitted")
+	testkit.Require(t, time.Since(started) <= 500*time.Millisecond, "wait exceeded request deadline")
+	testkit.Require(t, !budget.Wait(context.Background(), "edge-a"), "canceled reservation let another caller burst the budget")
 }
 
 func TestPublicFrontObservationWaitPreservesSpacing(t *testing.T) {
 	var budget ObservationBudget
-	if !budget.Wait(context.Background(), "edge-a") {
-		t.Fatal("initial observation rejected")
-	}
+	testkit.Require(t, budget.Wait(context.Background(), "edge-a"), "initial observation rejected")
 	started := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()
-	if !budget.Wait(ctx, "edge-a") || time.Since(started) < 900*time.Millisecond {
-		t.Fatal("waiter did not observe the original rate budget")
-	}
+	testkit.Require(t, !(!budget.Wait(ctx, "edge-a") || time.Since(started) < 900*time.Millisecond), "waiter did not observe the original rate budget")
 }

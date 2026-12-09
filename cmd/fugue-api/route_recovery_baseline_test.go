@@ -10,14 +10,13 @@ import (
 
 	"fugue/internal/config"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestRouteRecoveryInstallerRequiresSignaturesAndSeparateSettings(t *testing.T) {
 	signed := store.SignedRouteRecoveryProjection{Body: []byte("fixture"), Signature: make([]byte, ed25519.SignatureSize)}
 	envelope, err := json.Marshal(signed)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	if got, err := readRouteRecoveryEnvelope(bytes.NewReader(envelope)); err != nil || !bytes.Equal(got.Body, signed.Body) {
 		t.Fatalf("well-formed stdin was rejected: %v", err)
 	}
@@ -29,9 +28,7 @@ func TestRouteRecoveryInstallerRequiresSignaturesAndSeparateSettings(t *testing.
 	}
 	var output bytes.Buffer
 	err = runAuthorizedRouteRecoveryProjectionInstaller("", nil, bytes.NewReader(envelope), &output)
-	if err == nil || !strings.Contains(err.Error(), "installer database is not configured") || output.Len() != 0 {
-		t.Fatalf("installer did not require an explicit database: %v", err)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "installer database is not configured") || output.Len() != 0), "installer did not require an explicit database: %v", err)
 }
 
 func TestRouteRecoverySignerReadsOnlyCanonicalPrivateSeed(t *testing.T) {
@@ -39,16 +36,12 @@ func TestRouteRecoverySignerReadsOnlyCanonicalPrivateSeed(t *testing.T) {
 	encoded := base64.RawURLEncoding.EncodeToString(seed)
 	for _, raw := range []string{encoded, encoded + "\n"} {
 		got, err := readRouteRecoverySigningKey(strings.NewReader(raw))
-		if err != nil || !bytes.Equal(got, ed25519.NewKeyFromSeed(seed)) {
-			t.Fatalf("valid seed did not load: %v", err)
-		}
+		testkit.Requiref(t, !(err != nil || !bytes.Equal(got, ed25519.NewKeyFromSeed(seed))), "valid seed did not load: %v", err)
 	}
 	for _, raw := range []string{"", encoded + "=", encoded + "\n\n", " " + encoded,
 		encoded[:len(encoded)-1] + "p", strings.Repeat("a", 1024)} {
 		got, err := readRouteRecoverySigningKey(strings.NewReader(raw))
-		if err == nil || got != nil || strings.Contains(err.Error(), encoded) {
-			t.Fatal("invalid seed was accepted or leaked")
-		}
+		testkit.Require(t, !(err == nil || got != nil || strings.Contains(err.Error(), encoded)), "invalid seed was accepted or leaked")
 	}
 }
 

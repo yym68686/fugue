@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/imagecacheevidence"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
 )
 
@@ -47,17 +48,11 @@ func TestImageCacheIncompleteGraphEvidenceIsOptInAndNeverCarriesBytes(t *testing
 	}
 
 	defaultList, err := s.ListImageCacheManifests(model.ImageCacheManifestFilter{PresentOnly: true})
-	if err != nil {
-		t.Fatalf("list default manifests: %v", err)
-	}
-	if len(defaultList) != 1 || defaultList[0].Target != "complete" {
-		t.Fatalf("default consumers observed incomplete graph evidence: %+v", defaultList)
-	}
+	testkit.NoErrf(t, err, "list default manifests: %v", err)
+	testkit.Requiref(t, !(len(defaultList) != 1 || defaultList[0].Target != "complete"), "default consumers observed incomplete graph evidence: %+v", defaultList)
 
 	all, err := s.ListImageCacheManifests(model.ImageCacheManifestFilter{PresentOnly: true, IncludeIncomplete: true})
-	if err != nil {
-		t.Fatalf("list manifests with incomplete evidence: %v", err)
-	}
+	testkit.NoErrf(t, err, "list manifests with incomplete evidence: %v", err)
 	if len(all) != 2 {
 		t.Fatalf("manifest count with incomplete evidence = %d, want 2: %+v", len(all), all)
 	}
@@ -65,9 +60,7 @@ func TestImageCacheIncompleteGraphEvidenceIsOptInAndNeverCarriesBytes(t *testing
 		if manifest.Target != "incomplete" {
 			continue
 		}
-		if manifest.GraphFailureReason != imagecacheevidence.ReasonMissingBlob || manifest.ManifestSizeBytes != 0 || manifest.TotalBlobBytes != 0 || len(manifest.ReferencedBlobs) != 0 {
-			t.Fatalf("incomplete graph evidence retained countable bytes: %+v", manifest)
-		}
+		testkit.Requiref(t, !(manifest.GraphFailureReason != imagecacheevidence.ReasonMissingBlob || manifest.ManifestSizeBytes != 0 || manifest.TotalBlobBytes != 0 || len(manifest.ReferencedBlobs) != 0), "incomplete graph evidence retained countable bytes: %+v", manifest)
 		return
 	}
 	t.Fatal("incomplete graph evidence was not persisted")
@@ -102,19 +95,11 @@ func TestImageCacheInventoryUpsertAndStaleFilters(t *testing.T) {
 	}
 
 	nodes, err := s.ListImageCacheNodeInventories(model.ImageCacheNodeInventoryFilter{ClusterNodeName: "worker-1", StaleAfter: time.Now().UTC().Add(-time.Hour)})
-	if err != nil {
-		t.Fatalf("list nodes: %v", err)
-	}
-	if len(nodes) != 1 || nodes[0].ManifestCount != 2 {
-		t.Fatalf("unexpected nodes: %+v", nodes)
-	}
+	testkit.NoErrf(t, err, "list nodes: %v", err)
+	testkit.Requiref(t, !(len(nodes) != 1 || nodes[0].ManifestCount != 2), "unexpected nodes: %+v", nodes)
 	manifests, err := s.ListImageCacheManifests(model.ImageCacheManifestFilter{ClusterNodeName: "worker-1", SeenAfter: time.Now().UTC().Add(-time.Hour), PresentOnly: true})
-	if err != nil {
-		t.Fatalf("list manifests: %v", err)
-	}
-	if len(manifests) != 1 || manifests[0].Target != "new" || manifests[0].TotalBlobBytes != 20 {
-		t.Fatalf("unexpected fresh manifests: %+v", manifests)
-	}
+	testkit.NoErrf(t, err, "list manifests: %v", err)
+	testkit.Requiref(t, !(len(manifests) != 1 || manifests[0].Target != "new" || manifests[0].TotalBlobBytes != 20), "unexpected fresh manifests: %+v", manifests)
 }
 
 func TestImageCacheInventoryCompleteSnapshotMarksMissingManifestsAbsent(t *testing.T) {
@@ -150,12 +135,8 @@ func TestImageCacheInventoryCompleteSnapshotMarksMissingManifestsAbsent(t *testi
 		t.Fatalf("upsert first chunk: %v", err)
 	}
 	manifests, err := s.ListImageCacheManifests(model.ImageCacheManifestFilter{ClusterNodeName: "worker-1", PresentOnly: true})
-	if err != nil {
-		t.Fatalf("list first chunk manifests: %v", err)
-	}
-	if len(manifests) != 3 {
-		t.Fatalf("first chunk should not mark old manifests absent, got %+v", manifests)
-	}
+	testkit.NoErrf(t, err, "list first chunk manifests: %v", err)
+	testkit.Requiref(t, len(manifests) == 3, "first chunk should not mark old manifests absent, got %+v", manifests)
 
 	finalChunkNode := chunkNode
 	finalChunkNode.SnapshotComplete = true
@@ -165,29 +146,19 @@ func TestImageCacheInventoryCompleteSnapshotMarksMissingManifestsAbsent(t *testi
 		t.Fatalf("upsert final chunk: %v", err)
 	}
 	manifests, err = s.ListImageCacheManifests(model.ImageCacheManifestFilter{ClusterNodeName: "worker-1", PresentOnly: true})
-	if err != nil {
-		t.Fatalf("list final manifests: %v", err)
-	}
-	if len(manifests) != 2 {
-		t.Fatalf("expected only current snapshot manifests present, got %+v", manifests)
-	}
+	testkit.NoErrf(t, err, "list final manifests: %v", err)
+	testkit.Requiref(t, len(manifests) == 2, "expected only current snapshot manifests present, got %+v", manifests)
 	all, err := s.ListImageCacheManifests(model.ImageCacheManifestFilter{ClusterNodeName: "worker-1"})
-	if err != nil {
-		t.Fatalf("list all manifests: %v", err)
-	}
+	testkit.NoErrf(t, err, "list all manifests: %v", err)
 	for _, manifest := range all {
-		if manifest.Target == "gone" && manifest.Present {
-			t.Fatalf("missing manifest still marked present: %+v", manifest)
-		}
+		testkit.Requiref(t, !(manifest.Target == "gone" && manifest.Present), "missing manifest still marked present: %+v", manifest)
 	}
 }
 
 func testRepository(t *testing.T) Repository {
 	t.Helper()
 	db, err := sql.Open("pgx", testpostgres.Database(t, ""))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	return NewPostgres(db, errors.New("invalid inventory"), errors.New("snapshot conflict"))
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/x509"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -17,13 +18,9 @@ func TestStaticProbeRequiresPublicTLSNonceAndExactAppRoute(t *testing.T) {
 	mode := "valid"
 	nonces := map[string]bool{}
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "HEAD" || r.Host != "example.com" || r.URL.Path != "/health" || r.TLS.ServerName != "example.com" {
-			t.Error("probe lost exact target")
-		}
+		testkit.Check(t, !(r.Method != "HEAD" || r.Host != "example.com" || r.URL.Path != "/health" || r.TLS.ServerName != "example.com"), "probe lost exact target")
 		nonce := r.Header.Get(StaticNonceHeader)
-		if nonces[nonce] || len(nonce) != 32 {
-			t.Error("probe nonce reused")
-		}
+		testkit.Check(t, !(nonces[nonce] || len(nonce) != 32), "probe nonce reused")
 		nonces[nonce] = true
 		w.Header().Set(StaticNonceHeader, nonce)
 		w.Header().Set(StaticEdgeHeader, p.EdgeID)
@@ -61,14 +58,10 @@ func TestStaticProbeRequiresPublicTLSNonceAndExactAppRoute(t *testing.T) {
 			}
 			proof, err := probeStaticWithTransport(context.Background(), p, time.Second, time.Minute, transport)
 			if test != "valid" {
-				if err == nil {
-					t.Fatal("invalid static proof accepted")
-				}
+				testkit.Require(t, err != nil, "invalid static proof accepted")
 				return
 			}
-			if err != nil || proof.Kind != StaticEdgeProofKind || proof.TrafficRelease != nil || proof.ValidUntil.After(proof.CheckedAt.Add(time.Minute)) {
-				t.Fatal("valid static proof rejected or granted platform authority", proof, err)
-			}
+			testkit.Require(t, !(err != nil || proof.Kind != StaticEdgeProofKind || proof.TrafficRelease != nil || proof.ValidUntil.After(proof.CheckedAt.Add(time.Minute))), "valid static proof rejected or granted platform authority", proof, err)
 		})
 	}
 }

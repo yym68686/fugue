@@ -11,6 +11,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 )
 
 func TestRecoveredBackupRetirementFile(t *testing.T) {
@@ -24,9 +25,7 @@ func TestRecoveredBackupRetirementPostgresIntegration(t *testing.T) {
 		t.Skip("disposable loopback fugue_test database required")
 	}
 	u, err := url.Parse(dsn)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("requires disposable loopback fugue_test database")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires disposable loopback fugue_test database")
 	s := New(dsn)
 	if err := s.Init(); err != nil {
 		mustNoErr(t, schemamigrate.MigrateEdgeInstanceFencing(context.Background(), dsn))
@@ -83,19 +82,15 @@ func testRecoveredBackupRetirement(t *testing.T, s *Store) {
 		t.Fatalf("ordinary delete bypassed protection: %v", err)
 	}
 	preview, err := s.RecoveredBackupRetirement(ctx, old.ID, req, admin)
-	if err != nil || preview.Confirmation == "" || preview.Retired || len(preview.Blockers) != 0 || preview.RestoreEvidenceStatus != "not_provided" ||
-		strings.Join(preview.RetainedArtifactIDs, ",") != strings.Join([]string{replacement.ID, second.ID, third.ID}, ",") {
-		t.Fatalf("bad preview: %+v, %v", preview, err)
-	}
+	testkit.Requiref(t, !(err != nil || preview.Confirmation == "" || preview.Retired || len(preview.Blockers) != 0 || preview.RestoreEvidenceStatus != "not_provided" ||
+		strings.Join(preview.RetainedArtifactIDs, ",") != strings.Join([]string{replacement.ID, second.ID, third.ID}, ",")), "bad preview: %+v, %v", preview, err)
 	withEvidence := req
 	withEvidence.RestoreEvidenceSHA256 = strings.Repeat("a", 64)
 	if got, err := s.RecoveredBackupRetirement(ctx, old.ID, withEvidence, admin); err != nil || got.RestoreEvidenceStatus != "operator_attested" || got.Confirmation == "" || got.Confirmation == preview.Confirmation {
 		t.Fatalf("optional receipt must be bound to confirmation: %+v, %v", got, err)
 	}
 	before, err := s.GetBackupArtifact(old.ID, "", true)
-	if err != nil || !before.Protected || before.DeletedAt != nil {
-		t.Fatalf("preview mutated target: %+v, %v", before, err)
-	}
+	testkit.Requiref(t, !(err != nil || !before.Protected || before.DeletedAt != nil), "preview mutated target: %+v, %v", before, err)
 	stale := req
 	stale.Confirmation, stale.Reason = preview.Confirmation, "changed"
 	if got, err := s.RecoveredBackupRetirement(ctx, old.ID, stale, admin); err != nil || got.Retired || len(got.Blockers) == 0 {
@@ -112,38 +107,26 @@ func testRecoveredBackupRetirement(t *testing.T, s *Store) {
 
 	req.Confirmation = preview.Confirmation
 	retired, err := s.RecoveredBackupRetirement(ctx, old.ID, req, admin)
-	if err != nil || !retired.Retired || retired.AuditID == "" {
-		t.Fatalf("commit did not retire target: %+v, %v", retired, err)
-	}
+	testkit.Requiref(t, !(err != nil || !retired.Retired || retired.AuditID == ""), "commit did not retire target: %+v, %v", retired, err)
 	if got, err := s.RecoveredBackupRetirement(ctx, old.ID, req, admin); err != nil || got.Retired || len(got.Blockers) == 0 {
 		t.Fatalf("duplicate confirmation committed: %+v, %v", got, err)
 	}
 	after, err := s.GetBackupArtifact(old.ID, "", true)
-	if err != nil || after.Protected || after.Status != model.BackupArtifactStatusDeleted || after.DeletedAt == nil {
-		t.Fatalf("retired artifact not queued: %+v, %v", after, err)
-	}
+	testkit.Requiref(t, !(err != nil || after.Protected || after.Status != model.BackupArtifactStatusDeleted || after.DeletedAt == nil), "retired artifact not queued: %+v, %v", after, err)
 	run, err := s.GetBackupRun(old.RunID, "", true)
-	if err != nil || run.Status != model.BackupRunStatusFailed {
-		t.Fatalf("original run changed: %+v, %v", run, err)
-	}
+	testkit.Requiref(t, !(err != nil || run.Status != model.BackupRunStatusFailed), "original run changed: %+v, %v", run, err)
 	newer, err := s.GetBackupArtifact(replacement.ID, "", true)
-	if err != nil || newer.Status != model.BackupArtifactStatusActive {
-		t.Fatalf("replacement was not preserved: %+v, %v", newer, err)
-	}
+	testkit.Requiref(t, !(err != nil || newer.Status != model.BackupArtifactStatusActive), "replacement was not preserved: %+v, %v", newer, err)
 	events, err := s.ListAuditEvents("", true, 20)
 	mustNoErr(t, err)
 	var matching int
 	for _, event := range events {
 		if event.TargetID == old.ID && event.Action == recoveredBackupRetirementAction {
 			matching++
-			if event.ID != retired.AuditID || event.Metadata["restore_evidence_sha256"] != req.RestoreEvidenceSHA256 ||
+			testkit.Requiref(t, !(event.ID != retired.AuditID || event.Metadata["restore_evidence_sha256"] != req.RestoreEvidenceSHA256 ||
 				event.Metadata["evidence_source"] != "not_provided" ||
-				event.Metadata["retained_artifact_ids"] != strings.Join(preview.RetainedArtifactIDs, ",") || event.ActorID != admin.ActorID {
-				t.Fatalf("bad audit event: %+v", event)
-			}
+				event.Metadata["retained_artifact_ids"] != strings.Join(preview.RetainedArtifactIDs, ",") || event.ActorID != admin.ActorID), "bad audit event: %+v", event)
 		}
 	}
-	if matching != 1 {
-		t.Fatalf("got %d matching audit events", matching)
-	}
+	testkit.Requiref(t, matching == 1, "got %d matching audit events", matching)
 }

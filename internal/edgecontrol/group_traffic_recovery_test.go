@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"fugue/internal/trafficbinding"
 )
 
@@ -23,22 +24,16 @@ func TestGroupCodeRecoveryCannotRollBackTrafficAuthority(t *testing.T) {
 	group := "edge-group-country-de"
 	store, err := OpenPersistentGroupStore(privateStateDir(t))
 	mustNoErr(t, err)
-	if err = store.StoreGroupInventoryCAS(ctx, group, 0, groupInventoryFixture(group, "a", "epoch", "inventory", false)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, store.StoreGroupInventoryCAS(ctx, group, 0, groupInventoryFixture(group, "a", "epoch", "inventory", false)))
 	signer := &fixtureGroupSigner{keys: map[string][]byte{group: bytes.Repeat([]byte{0x73}, 32)}, validFor: time.Hour}
 	compiler := GroupShadowCompiler{Inventory: store, Ledger: store, Now: func() time.Time { return now }}
 	publisher := GroupAuthorityPublisher{Store: store, Signer: signer, Now: func() time.Time { return now }}
 	publish := func(snapshot model.EdgeRouteIntentSnapshot) GroupAuthorityState {
 		t.Helper()
 		batch, err := compiler.Reconcile(ctx, snapshot, []string{group})
-		if err != nil || batch.Succeeded != 1 {
-			t.Fatal("compile traffic", err)
-		}
+		testkit.Require(t, !(err != nil || batch.Succeeded != 1), "compile traffic", err)
 		result, err := publisher.Publish(ctx, batch)
-		if err != nil || result.Published != 1 {
-			t.Fatal("publish traffic", result, err)
-		}
+		testkit.Require(t, !(err != nil || result.Published != 1), "publish traffic", result, err)
 		state, err := store.ReadGroupAuthority(ctx, group)
 		mustNoErr(t, err)
 		now = now.Add(time.Second)
@@ -88,9 +83,7 @@ func TestGroupCodeRecoveryCannotRollBackTrafficAuthority(t *testing.T) {
 			t.Fatal("historical recovery changed traffic authority", r.Code, r.Body.String())
 		}
 		after, err := os.ReadFile(store.groupStatePath(group))
-		if err != nil || !bytes.Equal(before, after) {
-			t.Fatal("rejected recovery changed durable state", err)
-		}
+		testkit.Require(t, !(err != nil || !bytes.Equal(before, after)), "rejected recovery changed durable state", err)
 	}
 	// Exercise the store boundary directly with a previously published signed
 	// gray bundle. The HTTP layer must not be the sole protection.
@@ -122,9 +115,7 @@ func TestGroupCodeRecoveryCannotRollBackTrafficAuthority(t *testing.T) {
 		t.Fatal("current traffic renewal rejected", r.Code, r.Body.String())
 	}
 	renewed, err := store.ReadGroupAuthority(ctx, group)
-	if err != nil || !reflect.DeepEqual(renewed.Published.Bundle.TrafficRelease, full.Published.Bundle.TrafficRelease) || renewed.Published.RecoveryEpoch != epoch+1 {
-		t.Fatal("renewal changed traffic binding", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(renewed.Published.Bundle.TrafficRelease, full.Published.Bundle.TrafficRelease) || renewed.Published.RecoveryEpoch != epoch+1), "renewal changed traffic binding", err)
 	// A parent-authorized rollback is a normal new fenced publication, so the
 	// protection does not reject an older artifact under fresh authority.
 	rollback := snapshot
@@ -135,7 +126,5 @@ func TestGroupCodeRecoveryCannotRollBackTrafficAuthority(t *testing.T) {
 	rollback.TrafficRelease.ReleaseID = "release-explicit-rollback"
 	rollback.TrafficRelease.FencingToken++
 	rolled := publish(rollback)
-	if rolled.Published.Bundle.TrafficRelease.ReleaseID != "release-explicit-rollback" || rolled.Published.Bundle.TrafficRelease.RouteArtifactSequence != 1 {
-		t.Fatal("explicit traffic rollback did not publish")
-	}
+	testkit.Require(t, !(rolled.Published.Bundle.TrafficRelease.ReleaseID != "release-explicit-rollback" || rolled.Published.Bundle.TrafficRelease.RouteArtifactSequence != 1), "explicit traffic rollback did not publish")
 }

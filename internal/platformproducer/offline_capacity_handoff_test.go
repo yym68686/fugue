@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestOfflineCapacityHandoffChangesOnlyOneQuotaContract(t *testing.T) {
@@ -32,9 +33,7 @@ func TestOfflineCapacityHandoffChangesOnlyOneQuotaContract(t *testing.T) {
 				after = c.edit(after)
 			}
 			id, err := offlineCapacityOnlyChangedEdge(before, after)
-			if (err == nil) != c.want || c.want && id != old.EdgeID {
-				t.Fatalf("unexpected handoff validation: %q, %v", id, err)
-			}
+			testkit.Requiref(t, !((err == nil) != c.want || c.want && id != old.EdgeID), "unexpected handoff validation: %q, %v", id, err)
 		})
 	}
 }
@@ -66,9 +65,7 @@ func TestOfflineCapacityHandoffRequiresTheSameSignedExclusions(t *testing.T) {
 					return a
 				}
 				raw, err := json.Marshal(map[string]any{"captured_at": at, "observations": observations})
-				if err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, err)
 				a.Metadata = map[string]string{OfflineRecoveryMetadata: string(raw)}
 				return a
 			}

@@ -11,6 +11,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
+	"fugue/internal/testkit"
 )
 
 func TestCellProducerPlacementTransitionCapturesAndGuardsExactSource(t *testing.T) {
@@ -27,9 +28,7 @@ func TestCellProducerPlacementTransitionCapturesAndGuardsExactSource(t *testing.
 			source = rule
 		}
 	}
-	if source.Hostname == "" {
-		t.Fatal("source not projected")
-	}
+	testkit.Require(t, source.Hostname != "", "source not projected")
 	previous := original.Intent.EdgeTopology.Clone()
 	previous.Cells[0].LegacyGroupID = legacy.EdgeGroupID
 	sourceDigest, err := platformproducer.RouteConstraintDigest(source)
@@ -48,12 +47,8 @@ func TestCellProducerPlacementTransitionCapturesAndGuardsExactSource(t *testing.
 	response := mustJSONRequest(t, s, http.MethodGet, path, adminKey, nil, http.StatusOK)
 	var captured platformIntentProjectionResponse
 	mustDecodeJSON(t, response, &captured)
-	if !reflect.DeepEqual(original.Intent, captured.Intent) || captured.RuntimeSnapshot.PolicyGeneration != captured.Policy.Generation || captured.Policy.Generation == original.Policy.Generation {
-		t.Fatal("transition changed intent or failed to bind new policy generation")
-	}
-	if platformproducer.ValidateRoutePlacementOutput(p, captured.Policy) != nil {
-		t.Fatal("API omitted the exact transition")
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(original.Intent, captured.Intent) || captured.RuntimeSnapshot.PolicyGeneration != captured.Policy.Generation || captured.Policy.Generation == original.Policy.Generation), "transition changed intent or failed to bind new policy generation")
+	testkit.Require(t, platformproducer.ValidateRoutePlacementOutput(p, captured.Policy) == nil, "API omitted the exact transition")
 	if r := performJSONRequest(t, s, http.MethodGet, path, tenantKey, nil); r.Code != http.StatusForbidden {
 		t.Fatal("tenant obtained producer configuration")
 	}
@@ -64,9 +59,7 @@ func TestCellProducerPlacementTransitionCapturesAndGuardsExactSource(t *testing.
 		t.Fatal("transitioned producer publication", err)
 	}
 	parent, release, found, err := st.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, p.TargetScope, "shadow")
-	if err != nil || !found {
-		t.Fatal("transitioned output absent", err)
-	}
+	testkit.Require(t, !(err != nil || !found), "transitioned output absent", err)
 	for _, kind := range []string{model.PlatformArtifactKindEdgeRouteBundle, model.PlatformArtifactKindCaddyRouteConfig} {
 		child, err := s.consumerAssignmentChild(parent, kind)
 		mustNoErr(t, err)
@@ -74,9 +67,7 @@ func TestCellProducerPlacementTransitionCapturesAndGuardsExactSource(t *testing.
 			Policy platformconfig.PolicySnapshot `json:"policy"`
 		}
 		raw, _ := json.Marshal(child.Content)
-		if json.Unmarshal(raw, &payload) != nil || platformproducer.ValidateRoutePlacementOutput(p, payload.Policy) != nil {
-			t.Fatal("signed child did not retain exact transformed constraint")
-		}
+		testkit.Require(t, !(json.Unmarshal(raw, &payload) != nil || platformproducer.ValidateRoutePlacementOutput(p, payload.Policy) != nil), "signed child did not retain exact transformed constraint")
 	}
 	// Bypass capture with a valid but untransformed compiler input. The store
 	// must reject it even though the producer signed every derived artifact.
@@ -91,9 +82,7 @@ func TestCellProducerPlacementTransitionCapturesAndGuardsExactSource(t *testing.
 		t.Fatal("rejected business mutation damaged producer preview", r.Body.String())
 	}
 	afterParent, afterRelease, found, err := st.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, p.TargetScope, "shadow")
-	if err != nil || !found || afterParent.ID != parent.ID || afterRelease.ID != release.ID {
-		t.Fatal("failed transition replaced selected predecessor", err)
-	}
+	testkit.Require(t, !(err != nil || !found || afterParent.ID != parent.ID || afterRelease.ID != release.ID), "failed transition replaced selected predecessor", err)
 	for _, lane := range []string{"gray", "full"} {
 		if _, _, found, err := st.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, p.TargetScope, lane); err != nil || found {
 			t.Fatal("placement configuration published serving authority", lane, err)

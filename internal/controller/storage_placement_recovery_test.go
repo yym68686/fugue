@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestUnstartedStoragePlacementRecoveryRequiresExactUnusedWorkload(t *testing.T) {
@@ -18,9 +19,7 @@ func TestUnstartedStoragePlacementRecoveryRequiresExactUnusedWorkload(t *testing
 			after := schedulingPinnedToNode(runtime.SchedulingConstraints{}, "storage-ready")
 			managed := managedAppLiveGuardObject(t, app, before)
 			live, found := svc.expectedManagedAppDeployment(svc.Renderer.PrepareApp(app), before)
-			if !found {
-				t.Fatal("missing deployment")
-			}
+			testkit.Require(t, found, "missing deployment")
 			managedAppLiveGuardMarkReady(&live, 1)
 			live.Metadata.UID = "deployment-uid"
 			live.Status.ReadyReplicas = 0
@@ -71,9 +70,7 @@ func TestUnstartedStoragePlacementRecoveryRequiresExactUnusedWorkload(t *testing
 			f.pods = []kubePod{pod}
 			ok, err := svc.unstartedStoragePlacementRecovery(context.Background(), f.client, managed.Metadata.Namespace, managed, live, app, desired, before, after)
 			if scenario == "pending-only" {
-				if err != nil || !ok {
-					t.Fatalf("unused invalid placement was not recoverable: ok=%t err=%v", ok, err)
-				}
+				testkit.Requiref(t, !(err != nil || !ok), "unused invalid placement was not recoverable: ok=%t err=%v", ok, err)
 				if _, err := svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), f.client, managed.Metadata.Namespace, managed, svc.Renderer.PrepareApp(desired), "", after); err != nil {
 					t.Fatalf("live guard blocked verified unstarted repair: %v", err)
 				}
@@ -94,9 +91,7 @@ func TestStorageNoopDoesNotReadUnavailableInventory(t *testing.T) {
 	f.deployment = &live
 	f.failPath = "/persistentvolume"
 	mustNoErr(t, svc.validateAppStoragePlacement(context.Background(), f.client, app, scheduling, svc.Renderer.BuildManagedAppChildObjects(app, scheduling, nil)))
-	if f.reads["/apis/storage.k8s.io/v1/csinodes"] != 0 {
-		t.Fatal("no-op queried attachment inventory")
-	}
+	testkit.Require(t, f.reads["/apis/storage.k8s.io/v1/csinodes"] == 0, "no-op queried attachment inventory")
 	objects := svc.Renderer.BuildManagedAppRevisionChildObjects(app, scheduling, nil, nil, safeRolloutCandidateRevision("candidate"))
 	if err := svc.validateAppStoragePlacement(context.Background(), f.client, app, scheduling, objects); err == nil {
 		t.Fatal("a new candidate inherited the serving release's no-op exemption")

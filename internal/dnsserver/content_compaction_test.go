@@ -8,6 +8,7 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformsafety"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 	"reflect"
 	"runtime"
 	"testing"
@@ -21,16 +22,10 @@ func TestDNSContentCompactionPreservesExactEncoding(t *testing.T) {
 		before, _ := json.Marshal(a)
 		compactDNSArtifactContent(&a)
 		after, _ := json.Marshal(a)
-		if string(before) != string(after) {
-			t.Fatal("compaction changed signed input")
-		}
+		testkit.Require(t, string(before) == string(after), "compaction changed signed input")
 		if left, ok := a.Content["a"].(map[string]any); ok {
-			if reflect.ValueOf(left).Pointer() != reflect.ValueOf(a.Content["b"]).Pointer() {
-				t.Fatal("identical tree not shared")
-			}
-			if reflect.DeepEqual(left, a.Content["c"]) {
-				t.Fatal("different values aliased")
-			}
+			testkit.Require(t, reflect.ValueOf(left).Pointer() == reflect.ValueOf(a.Content["b"]).Pointer(), "identical tree not shared")
+			testkit.Require(t, !reflect.DeepEqual(left, a.Content["c"]), "different values aliased")
 		}
 	}
 }
@@ -82,12 +77,8 @@ func TestDNSContentCompactionRetainsSignedTransitionValidation(t *testing.T) {
 	mustNoErr(t, err)
 	compactDNSArtifactContent(&a)
 	after, err := platformconfig.Digest(a.Content)
-	if err != nil || before != after {
-		t.Fatal("signed digest changed", err)
-	}
-	if !platformsafety.EvaluateArtifactIntegrity(a, celldns.Keys()).Pass {
-		t.Fatal("signature changed")
-	}
+	testkit.Require(t, !(err != nil || before != after), "signed digest changed", err)
+	testkit.Require(t, platformsafety.EvaluateArtifactIntegrity(a, celldns.Keys()).Pass, "signature changed")
 	if _, err := cellpublication.VerifyDNSArtifact(a, celldns.Keys()); err != nil {
 		t.Fatal(err)
 	}

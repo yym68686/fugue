@@ -11,21 +11,18 @@ import (
 	"testing"
 
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestBillingPauseDoesNotConfuseTerminatingWithStopped(t *testing.T) {
 	var pods []kubePod
-	if err := json.Unmarshal([]byte(`[
+	testkit.NoErr(t, json.Unmarshal([]byte(`[
 	  {"metadata":{"deletionTimestamp":"2026-01-01T00:00:00Z"},"spec":{"nodeName":"node-b"},"status":{"phase":"Running","conditions":[{"type":"Ready","status":"True"}]}},
 	  {"spec":{"nodeName":"node-a"},"status":{"phase":"Running"}},
 	  {"spec":{"nodeName":"node-failed"},"status":{"phase":"Failed"}}
-	]`), &pods); err != nil {
-		t.Fatal(err)
-	}
+	]`), &pods))
 	got := observeBillingPausePods(pods)
-	if !got.Running || got.Ready || !reflect.DeepEqual(got.Nodes, []string{"node-a", "node-b"}) {
-		t.Fatalf("bad stop evidence: %+v", got)
-	}
+	testkit.Requiref(t, !(!got.Running || got.Ready || !reflect.DeepEqual(got.Nodes, []string{"node-a", "node-b"})), "bad stop evidence: %+v", got)
 }
 
 func TestBillingPauseObservesCNPGInstancesWithoutFugueLabels(t *testing.T) {
@@ -53,9 +50,7 @@ func TestBillingPauseObservesCNPGInstancesWithoutFugueLabels(t *testing.T) {
 	defer fake.Close()
 	client := &kubeClient{baseURL: fake.URL, client: fake.Client()}
 	got, err := observeBillingPausePostgres(context.Background(), client, "ns", target)
-	if err != nil || !got.Running || !got.Ready || got.Ambiguous || !slices.Equal(got.Nodes, []string{"node"}) {
-		t.Fatalf("expected ready CNPG workload with stop evidence, got %+v, %v", got, err)
-	}
+	testkit.Requiref(t, !(err != nil || !got.Running || !got.Ready || got.Ambiguous || !slices.Equal(got.Nodes, []string{"node"})), "expected ready CNPG workload with stop evidence, got %+v, %v", got, err)
 }
 
 func TestBillingPauseRequiresObservedDeploymentGeneration(t *testing.T) {
@@ -114,7 +109,5 @@ func TestBillingPausePostgresAllowsStaleProjectLabelAfterProjectMove(t *testing.
 	defer fake.Close()
 	client := &kubeClient{baseURL: fake.URL, client: fake.Client()}
 	got, err := observeBillingPausePostgres(context.Background(), client, "ns", target)
-	if err != nil || !got.Running || !got.Ready || got.Ambiguous || !slices.Equal(got.Nodes, []string{"node"}) {
-		t.Fatalf("expected moved CNPG workload to stay matched without ambiguity, got %+v, %v", got, err)
-	}
+	testkit.Requiref(t, !(err != nil || !got.Running || !got.Ready || got.Ambiguous || !slices.Equal(got.Nodes, []string{"node"})), "expected moved CNPG workload to stay matched without ambiguity, got %+v, %v", got, err)
 }

@@ -2,6 +2,7 @@ package nodeinstaller
 
 import (
 	"encoding/json"
+	"fugue/internal/testkit"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,9 +22,7 @@ func TestNodeUpdaterLocalPVDecommissionDecisionExecutesPathGuard(t *testing.T) {
 
 	script := Render("https://api.fugue.pro", "", "")
 	prefix, _, ok := strings.Cut(script, "\ncase \"${1:-run-once}\" in")
-	if !ok {
-		t.Fatalf("node updater script missing command dispatch")
-	}
+	testkit.Requiref(t, ok, "node updater script missing command dispatch")
 
 	tmpDir := t.TempDir()
 	imagePath := filepath.Join(tmpDir, "fugue-vg.img")
@@ -44,9 +43,7 @@ func TestNodeUpdaterLocalPVDecommissionDecisionExecutesPathGuard(t *testing.T) {
 			"safe_to_decommission": true,
 		},
 	})
-	if err != nil {
-		t.Fatalf("marshal LocalPV inventory fixture: %v", err)
-	}
+	testkit.NoErrf(t, err, "marshal LocalPV inventory fixture: %v", err)
 	if err := os.WriteFile(inventoryPath, inventory, 0o600); err != nil {
 		t.Fatalf("write LocalPV inventory fixture: %v", err)
 	}
@@ -88,9 +85,7 @@ func TestNodeUpdaterLocalPVInventoryLeavesBindingsToControlPlane(t *testing.T) {
 
 	script := Render("https://api.fugue.pro", "", "")
 	prefix, _, ok := strings.Cut(script, "\ncase \"${1:-run-once}\" in")
-	if !ok {
-		t.Fatalf("node updater script missing command dispatch")
-	}
+	testkit.Requiref(t, ok, "node updater script missing command dispatch")
 
 	tmpDir := t.TempDir()
 	binDir := filepath.Join(tmpDir, "bin")
@@ -161,9 +156,7 @@ localpv_inventory_json >"${TEST_OUTPUT_PATH}"
 		t.Fatalf("LocalPV inventory harness failed: %v\n%s", err, output)
 	}
 	raw, err := os.ReadFile(outputPath)
-	if err != nil {
-		t.Fatalf("read LocalPV inventory output: %v", err)
-	}
+	testkit.NoErrf(t, err, "read LocalPV inventory output: %v", err)
 	var report struct {
 		Inventory struct {
 			BoundPVCount       int      `json:"bound_pv_count"`
@@ -190,9 +183,7 @@ func TestNodeUpdaterK3sConfigReconcileRefreshesNodePolicyLabelsAndTaints(t *test
 
 	script := Render("https://api.fugue.pro", "", "")
 	prefix, _, ok := strings.Cut(script, "\ncase \"${1:-run-once}\" in")
-	if !ok {
-		t.Fatalf("node updater script missing command dispatch")
-	}
+	testkit.Requiref(t, ok, "node updater script missing command dispatch")
 
 	harness := prefix + `
 tmpdir="$(mktemp -d)"
@@ -341,9 +332,7 @@ func TestNodeUpdaterK3sConfigKeepsLegacyDNSEdgeStatic(t *testing.T) {
 
 	script := Render("https://api.fugue.pro", "", "")
 	prefix, _, ok := strings.Cut(script, "\ncase \"${1:-run-once}\" in")
-	if !ok {
-		t.Fatalf("node updater script missing command dispatch")
-	}
+	testkit.Requiref(t, ok, "node updater script missing command dispatch")
 
 	harness := prefix + `
 tmpdir="$(mktemp -d)"
@@ -457,9 +446,7 @@ func TestNodeUpdaterK3sConfigReconcileOnlyReportsRealChanges(t *testing.T) {
 
 	script := Render("https://api.fugue.pro", "", "")
 	prefix, _, ok := strings.Cut(script, "\ncase \"${1:-run-once}\" in")
-	if !ok {
-		t.Fatalf("node updater script missing command dispatch")
-	}
+	testkit.Requiref(t, ok, "node updater script missing command dispatch")
 
 	harness := prefix + `
 tmpdir="$(mktemp -d)"

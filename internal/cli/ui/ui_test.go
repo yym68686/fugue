@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/cli/terminal"
 	"fugue/internal/cli/viewmodel"
+	"fugue/internal/testkit"
 )
 
 func TestRendererWideSnapshot(t *testing.T) {
@@ -87,12 +88,8 @@ func TestRendererTableFitsPanelWidth(t *testing.T) {
 			t.Fatalf("expected table panel line <= 100 cells, got %d %q in\n%s", displayWidth(line), line, got)
 		}
 	}
-	if !strings.Contains(got, "┌") || !strings.Contains(got, "┼") || !strings.Contains(got, "┘") {
-		t.Fatalf("expected Unicode grid lines, got\n%s", got)
-	}
-	if strings.Contains(got, "\n│ app,build,shared") {
-		t.Fatalf("expected policy label to stay in the table row, got\n%s", got)
-	}
+	testkit.Requiref(t, !(!strings.Contains(got, "┌") || !strings.Contains(got, "┼") || !strings.Contains(got, "┘")), "expected Unicode grid lines, got\n%s", got)
+	testkit.Requiref(t, !strings.Contains(got, "\n│ app,build,shared"), "expected policy label to stay in the table row, got\n%s", got)
 }
 
 func renderOverviewBody(renderer Renderer) string {
@@ -130,7 +127,5 @@ func (e assertErr) Error() string {
 func assertSnapshot(t *testing.T, got string, want string) {
 	t.Helper()
 
-	if got != want {
-		t.Fatalf("snapshot mismatch\n--- got ---\n%s--- want ---\n%s", got, want)
-	}
+	testkit.Requiref(t, got == want, "snapshot mismatch\n--- got ---\n%s--- want ---\n%s", got, want)
 }

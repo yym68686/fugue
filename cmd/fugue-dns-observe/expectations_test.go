@@ -11,6 +11,7 @@ import (
 
 	"fugue/internal/dnsobservation"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -31,12 +32,8 @@ func expectationFixture() (configuration, dnsobservation.Expectations, time.Time
 
 func TestExpectationsBindDeclarationServersQueriesAndTime(t *testing.T) {
 	config, expected, now := expectationFixture()
-	if err := validate(config); err != nil {
-		t.Fatal(err)
-	}
-	if err := validateExpectations(expected, expected.DeclarationDigest, config, now); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, validate(config))
+	testkit.NoErr(t, validateExpectations(expected, expected.DeclarationDigest, config, now))
 	for _, scenario := range []string{"declaration", "future", "expired", "extended", "missing", "duplicate", "foreign-server", "foreign-query", "family", "duplicate-address", "fence", "shadow", "static-fallback"} {
 		t.Run(scenario, func(t *testing.T) {
 			raw, _ := json.Marshal(expected)
@@ -76,16 +73,12 @@ func TestExpectationsBindDeclarationServersQueriesAndTime(t *testing.T) {
 				}
 				return
 			}
-			if validateExpectations(changed, declaration, config, now) == nil {
-				t.Fatal("invalid expectations accepted")
-			}
+			testkit.Require(t, validateExpectations(changed, declaration, config, now) != nil, "invalid expectations accepted")
 		})
 	}
 	path := filepath.Join(t.TempDir(), "expected.json")
 	raw, _ := json.Marshal(expected)
-	if err := os.WriteFile(path, raw, 0600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(path, raw, 0600))
 	if _, err := loadExpectations(path, expected.DeclarationDigest, config, now); err != nil {
 		t.Fatal(err)
 	}
@@ -99,9 +92,7 @@ func TestExpectationsKeepAuthoritativeScopesSeparateAndRecursiveUnionExplicit(t 
 		if recursive {
 			want = append(want, "192.0.2.2")
 		}
-		if err != nil || ttl != 60 || !reflect.DeepEqual(query.Allowed, want) {
-			t.Fatal(query, ttl, err)
-		}
+		testkit.Require(t, !(err != nil || ttl != 60 || !reflect.DeepEqual(query.Allowed, want)), query, ttl, err)
 		request := new(dns.Msg)
 		request.SetQuestion("app.example.test.", dns.TypeA)
 		request.RecursionDesired = recursive
@@ -111,9 +102,7 @@ func TestExpectationsKeepAuthoritativeScopesSeparateAndRecursiveUnionExplicit(t 
 		answer.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: "app.example.test.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60}, A: []byte{192, 0, 2, 2}}}
 		result := observation{}
 		evaluate(answer, request, query, &result)
-		if result.Passed != recursive {
-			t.Fatal("server policy boundary lost", result)
-		}
+		testkit.Require(t, result.Passed == recursive, "server policy boundary lost", result)
 	}
 	if _, _, _, err := expectedIntent(config, config.Queries[0], config.Servers[0], false, now.Add(2*time.Minute)); err == nil {
 		t.Fatal("expired expectations used")
@@ -130,9 +119,7 @@ func TestRecoveredAuthorizedAddressPassesWithoutLearningUnexpectedAnswers(t *tes
 	config.Expectations = &expected
 	before, _ := json.Marshal(expected)
 	query, _, _, err := expectedIntent(config, config.Queries[0], config.Servers[0], false, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	request := new(dns.Msg)
 	request.SetQuestion("app.example.test.", dns.TypeA)
 	request.RecursionDesired = false
@@ -143,12 +130,8 @@ func TestRecoveredAuthorizedAddressPassesWithoutLearningUnexpectedAnswers(t *tes
 		answer.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: "app.example.test.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60}, A: []byte{192, 0, 2, last}}}
 		result := observation{}
 		evaluate(answer, request, query, &result)
-		if result.Passed != (last == 2) {
-			t.Fatal("recovery membership or unknown-answer rejection lost", result)
-		}
+		testkit.Require(t, result.Passed == (last == 2), "recovery membership or unknown-answer rejection lost", result)
 	}
 	after, _ := json.Marshal(config.Expectations)
-	if string(before) != string(after) {
-		t.Fatal("observations modified authenticated expectations")
-	}
+	testkit.Require(t, string(before) == string(after), "observations modified authenticated expectations")
 }

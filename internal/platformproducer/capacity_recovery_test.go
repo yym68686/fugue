@@ -2,6 +2,7 @@ package platformproducer
 
 import (
 	"encoding/json"
+	"fugue/internal/testkit"
 	"math"
 	"strings"
 	"testing"
@@ -27,32 +28,22 @@ func TestCapacityRecoveryRejectsHEADSuccessAndRequiresFreshStableTransfer(t *tes
 		at := base.Add(time.Duration(i) * 5 * time.Minute)
 		o = o.Record(h, at, true, at.Add(time.Hour))
 	}
-	if o.Admitted || o.Ready(h, base.Add(20*time.Minute)) {
-		t.Fatal("HEAD successes admitted a capacity-limited edge")
-	}
+	testkit.Require(t, !(o.Admitted || o.Ready(h, base.Add(20*time.Minute))), "HEAD successes admitted a capacity-limited edge")
 	o = OfflineRecoveryObservation{}
 	for i := 0; i < 3; i++ {
 		at := base.Add(time.Duration(i) * 5 * time.Minute)
 		e := capacityEvidence(at)
 		o = o.RecordCapacity(h, at, true, at.Add(time.Hour), &e, "capacity_verified")
-		if o.Ready(h, at) != (i == 2) {
-			t.Fatal("capacity recovery stability violated", i, o)
-		}
+		testkit.Require(t, o.Ready(h, at) == (i == 2), "capacity recovery stability violated", i, o)
 		duplicate := o.RecordCapacity(h, at, true, at.Add(time.Hour), &e, "capacity_verified")
-		if duplicate.Successes != o.Successes {
-			t.Fatal("duplicate probe grew recovery history")
-		}
+		testkit.Require(t, duplicate.Successes == o.Successes, "duplicate probe grew recovery history")
 	}
 	at := base.Add(15 * time.Minute)
 	o = o.RecordCapacity(h, at, false, at.Add(time.Hour), nil, "capacity_below_policy")
-	if o.Admitted || o.Successes != 0 || !o.FirstSuccess.IsZero() {
-		t.Fatal("failed transfer retained recovery progress", o)
-	}
+	testkit.Require(t, !(o.Admitted || o.Successes != 0 || !o.FirstSuccess.IsZero()), "failed transfer retained recovery progress", o)
 	e := capacityEvidence(at.Add(5 * time.Minute))
 	o = o.RecordCapacity(h, e.CheckedAt, true, e.CheckedAt.Add(time.Hour), &e, "capacity_verified")
-	if o.Admitted || o.Successes != 1 {
-		t.Fatal("flapping resumed the old success streak")
-	}
+	testkit.Require(t, !(o.Admitted || o.Successes != 1), "flapping resumed the old success streak")
 }
 
 func TestCapacityEvidenceCannotHideLatencyTransformOrCodeReplacement(t *testing.T) {
@@ -84,9 +75,7 @@ func TestCapacityEvidenceCannotHideLatencyTransformOrCodeReplacement(t *testing.
 		case "bad-digest":
 			e.ReportDigest = "unverified"
 		}
-		if e.Passes(*h.Recovery.Capacity, h.EdgeID) {
-			t.Fatal("invalid capacity evidence accepted", scenario)
-		}
+		testkit.Require(t, !e.Passes(*h.Recovery.Capacity, h.EdgeID), "invalid capacity evidence accepted", scenario)
 	}
 	o := OfflineRecoveryObservation{}
 	for i := 0; i < 2; i++ {
@@ -96,9 +85,7 @@ func TestCapacityEvidenceCannotHideLatencyTransformOrCodeReplacement(t *testing.
 	e := capacityEvidence(at.Add(10 * time.Minute))
 	e.Code.WorkerPodUID = "replacement"
 	o = o.RecordCapacity(h, e.CheckedAt, true, e.CheckedAt.Add(time.Hour), &e, "capacity_verified")
-	if o.Successes != 1 || o.Admitted {
-		t.Fatal("replaced code inherited previous recovery evidence")
-	}
+	testkit.Require(t, !(o.Successes != 1 || o.Admitted), "replaced code inherited previous recovery evidence")
 }
 
 func TestCapacityRecoveryCannotCountCloselySpacedSuccessOrMalformedAdmission(t *testing.T) {
@@ -110,9 +97,7 @@ func TestCapacityRecoveryCannotCountCloselySpacedSuccessOrMalformedAdmission(t *
 		e := capacityEvidence(at)
 		o = o.RecordCapacity(h, at, true, at.Add(time.Hour), &e, "capacity_verified")
 	}
-	if !o.Ready(h, base.Add(10*time.Minute)) {
-		t.Fatal("fixture not recovered")
-	}
+	testkit.Require(t, o.Ready(h, base.Add(10*time.Minute)), "fixture not recovered")
 	for _, scenario := range []string{"missing_result", "missing_successes", "retained_failures", "short_stability", "missing_code"} {
 		changed := o
 		switch scenario {
@@ -129,9 +114,7 @@ func TestCapacityRecoveryCannotCountCloselySpacedSuccessOrMalformedAdmission(t *
 			e.Code.WorkerPodUID = ""
 			changed.Capacity = &e
 		}
-		if changed.Ready(h, base.Add(10*time.Minute)) {
-			t.Fatal("malformed admission accepted", scenario)
-		}
+		testkit.Require(t, !changed.Ready(h, base.Add(10*time.Minute)), "malformed admission accepted", scenario)
 	}
 	e := capacityEvidence(base.Add(10*time.Minute + time.Second))
 	if got := o.RecordCapacity(h, e.CheckedAt, true, e.CheckedAt.Add(time.Hour), &e, "capacity_verified"); got.LastAttempt != o.LastAttempt {

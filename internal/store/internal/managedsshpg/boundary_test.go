@@ -1,6 +1,7 @@
 package managedsshpg
 
 import (
+	"fugue/internal/testkit"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -28,13 +29,9 @@ func TestManagedSSHControlWritesStayInRepository(t *testing.T) {
 				return err
 			}
 			body, err := os.ReadFile(path)
-			if err == nil && write.Match(body) {
-				t.Errorf("%s writes managed SSH control state outside its repository", name)
-			}
+			testkit.Checkf(t, !(err == nil && write.Match(body)), "%s writes managed SSH control state outside its repository", name)
 			return err
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 	}
 }

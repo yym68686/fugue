@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 type manualFixture struct {
@@ -51,9 +52,7 @@ func TestManualSyncRejectsDisabledOrWrongRefBeforeAnyMutation(t *testing.T) {
 	if _, err := service.Sync(context.Background(), principal, app, SyncRequest{ImageRef: &other}); !errors.Is(err, ErrReferenceMismatch) {
 		t.Fatalf("mismatched ref: %v", err)
 	}
-	if repository.writes != 0 || len(repository.checked) != 0 {
-		t.Fatalf("invalid requests made state changes: %+v", repository)
-	}
+	testkit.Requiref(t, !(repository.writes != 0 || len(repository.checked) != 0), "invalid requests made state changes: %+v", repository)
 }
 
 func TestManualSyncResolverErrorRecordsDecisionAndPreservesError(t *testing.T) {
@@ -65,16 +64,10 @@ func TestManualSyncResolverErrorRecordsDecisionAndPreservesError(t *testing.T) {
 	}, nil, nil, nil)
 	_, err := service.Sync(context.Background(), principal, app, SyncRequest{DeliveryID: " delivery "})
 	var resolveErr *ResolverError
-	if !errors.As(err, &resolveErr) || resolveErr.Error() != "registry unavailable" {
-		t.Fatalf("resolver error: %v", err)
-	}
-	if repository.writes != 1 || len(repository.checked) != 1 {
-		t.Fatalf("resolver decision writes: %+v", repository)
-	}
+	testkit.Requiref(t, !(!errors.As(err, &resolveErr) || resolveErr.Error() != "registry unavailable"), "resolver error: %v", err)
+	testkit.Requiref(t, !(repository.writes != 1 || len(repository.checked) != 1), "resolver decision writes: %+v", repository)
 	got := repository.checked[0]
-	if got.Decision != model.AppImageTrackingDecisionResolverError || got.Event != "manual" || got.DeliveryID != "delivery" {
-		t.Fatalf("unexpected check: %+v", got)
-	}
+	testkit.Requiref(t, !(got.Decision != model.AppImageTrackingDecisionResolverError || got.Event != "manual" || got.DeliveryID != "delivery"), "unexpected check: %+v", got)
 }
 
 func TestPollWorkerDisabledOrCanceledNeverStarts(t *testing.T) {
@@ -98,12 +91,8 @@ func TestMetricsOwnConcurrentCountersAndReturnDetachedSnapshot(t *testing.T) {
 	}
 	workers.Wait()
 	counts, _, queuedAt, _, _ := metrics.imageTrackingMetricsSnapshot()
-	if counts[check.Decision] != 8 || !queuedAt.Equal(check.CheckedAt) {
-		t.Fatalf("count=%v last queued=%v", counts, queuedAt)
-	}
+	testkit.Requiref(t, !(counts[check.Decision] != 8 || !queuedAt.Equal(check.CheckedAt)), "count=%v last queued=%v", counts, queuedAt)
 	clear(counts)
 	again, _, _, _, _ := metrics.imageTrackingMetricsSnapshot()
-	if !reflect.DeepEqual(again, map[string]int64{check.Decision: 8}) {
-		t.Fatalf("external snapshot rewrote metrics: %v", again)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(again, map[string]int64{check.Decision: 8}), "external snapshot rewrote metrics: %v", again)
 }

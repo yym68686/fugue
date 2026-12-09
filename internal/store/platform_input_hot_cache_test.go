@@ -11,6 +11,7 @@ import (
 
 	"fugue/internal/inputarchive"
 
+	"fugue/internal/testkit"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -45,9 +46,7 @@ func hotCacheRead(t *testing.T, tx *sql.Tx, c *compilerInputHotCache, refs []inp
 	got, err := c.resolve(t.Context(), tx, refs, nil, false)
 	mustNoErr(t, err)
 	want, err := resolveCompilerInputHotBatch(t.Context(), tx, refs)
-	if err != nil || !reflect.DeepEqual(got, want) {
-		t.Fatal("cache differs from fresh same-snapshot decoding", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(got, want)), "cache differs from fresh same-snapshot decoding", err)
 	return got
 }
 
@@ -92,9 +91,7 @@ func TestHotCachePostgresRevalidatesConcurrentUpdatesDeletesAndInsertions(t *tes
 			mustNoErr(t, err)
 			tx := hotCacheSnapshot(t, conn)
 			hotCacheRead(t, tx, c, []inputarchive.HotReference{ref})
-			if change == "unchanged" && (c.report.Hits != 1 || had != 1) || change != "unchanged" && c.report.Hits != 0 {
-				t.Fatal("stale/missing row reused", c.report)
-			}
+			testkit.Require(t, !(change == "unchanged" && (c.report.Hits != 1 || had != 1) || change != "unchanged" && c.report.Hits != 0), "stale/missing row reused", c.report)
 			_ = tx.Rollback()
 		})
 	}
@@ -111,9 +108,7 @@ func TestHotCachePostgresFinalSnapshotCannotMixLaterSourceOrRoots(t *testing.T) 
 	tx := hotCacheSnapshot(t, conn)
 	mustNoErr(t, c.bind(t.Context(), tx))
 	before, err := compilerInputRetentionInventorySnapshotCached(t.Context(), tx, c)
-	if err != nil || !before.UniverseComplete || c.report.Hits == 0 {
-		t.Fatal(before, err)
-	}
+	testkit.Require(t, !(err != nil || !before.UniverseComplete || c.report.Hits == 0), before, err)
 	if _, err := db.Exec(`UPDATE fugue_platform_artifacts SET metadata_json='{}' WHERE id=$1`, ref.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -121,18 +116,14 @@ func TestHotCachePostgresFinalSnapshotCannotMixLaterSourceOrRoots(t *testing.T) 
 		t.Fatal(err)
 	}
 	after, err := compilerInputRetentionInventorySnapshotCached(t.Context(), tx, c)
-	if err != nil || before.AuditSHA256 != after.AuditSHA256 {
-		t.Fatal("concurrent roots/source crossed RR", err)
-	}
+	testkit.Require(t, !(err != nil || before.AuditSHA256 != after.AuditSHA256), "concurrent roots/source crossed RR", err)
 	_ = tx.Rollback()
 	tx = hotCacheSnapshot(t, conn)
 	defer tx.Rollback()
 	mustNoErr(t, c.bind(t.Context(), tx))
 	fresh, err := compilerInputRetentionInventorySnapshotCached(t.Context(), tx, c)
 	plain, plainErr := compilerInputRetentionInventorySnapshot(t.Context(), tx)
-	if err != nil || plainErr != nil || fresh.AuditSHA256 != plain.AuditSHA256 || !reflect.DeepEqual(fresh.Entries, plain.Entries) || !reflect.DeepEqual(fresh.Native.Closure, plain.Native.Closure) || fresh.AuditSHA256 == before.AuditSHA256 {
-		t.Fatal("new snapshot used old authority or graph", err, plainErr)
-	}
+	testkit.Require(t, !(err != nil || plainErr != nil || fresh.AuditSHA256 != plain.AuditSHA256 || !reflect.DeepEqual(fresh.Entries, plain.Entries) || !reflect.DeepEqual(fresh.Native.Closure, plain.Native.Closure) || fresh.AuditSHA256 == before.AuditSHA256), "new snapshot used old authority or graph", err, plainErr)
 }
 
 func TestHotCachePostgresRelationRewriteAndDifferentConnectionInvalidate(t *testing.T) {
@@ -147,9 +138,7 @@ func TestHotCachePostgresRelationRewriteAndDifferentConnectionInvalidate(t *test
 	t.Cleanup(func() { _ = other.Close() })
 	tx := hotCacheSnapshot(t, other)
 	stamp, err := compilerInputHotCacheSessionRead(t.Context(), tx)
-	if err != nil || c.session.accepts(stamp) {
-		t.Fatal("other physical connection accepted", err)
-	}
+	testkit.Require(t, !(err != nil || c.session.accepts(stamp)), "other physical connection accepted", err)
 	_ = tx.Rollback()
 	_ = other.Close()
 	if _, err := db.Exec(`VACUUM FULL fugue_platform_artifacts`); err != nil {
@@ -158,18 +147,14 @@ func TestHotCachePostgresRelationRewriteAndDifferentConnectionInvalidate(t *test
 	tx = hotCacheSnapshot(t, conn)
 	defer tx.Rollback()
 	stamp, err = compilerInputHotCacheSessionRead(t.Context(), tx)
-	if err != nil || c.session.accepts(stamp) {
-		t.Fatal("rewritten relation accepted", err)
-	}
+	testkit.Require(t, !(err != nil || c.session.accepts(stamp)), "rewritten relation accepted", err)
 	// The production path discards all old entries on this mismatch.
 	if err := c.bind(t.Context(), tx); err != nil || c.report.SessionValidated {
 		t.Fatal("relation rewrite did not discard cache", err)
 	}
 	got, err := c.resolve(t.Context(), tx, []inputarchive.HotReference{ref}, nil, false)
 	want, wantErr := resolveCompilerInputHotBatch(t.Context(), tx, []inputarchive.HotReference{ref})
-	if err != nil || wantErr != nil || c.report.Hits != 0 || !reflect.DeepEqual(got, want) {
-		t.Fatal("relation mismatch bypassed fresh decoding", err, wantErr)
-	}
+	testkit.Require(t, !(err != nil || wantErr != nil || c.report.Hits != 0 || !reflect.DeepEqual(got, want)), "relation mismatch bypassed fresh decoding", err, wantErr)
 }
 
 func TestHotCacheRejectsEpochRegressionWrapAndCustodyChanges(t *testing.T) {
@@ -188,15 +173,11 @@ func TestHotCacheRejectsEpochRegressionWrapAndCustodyChanges(t *testing.T) {
 	} {
 		current := s
 		mutate(&current)
-		if s.accepts(current) {
-			t.Fatal("invalid cache custody/horizon accepted")
-		}
+		testkit.Require(t, !s.accepts(current), "invalid cache custody/horizon accepted")
 	}
 	current := s
 	current.Horizon += 1<<31 - 1
-	if !s.accepts(current) || !s.accepts(s) {
-		t.Fatal("safe horizon rejected")
-	}
+	testkit.Require(t, !(!s.accepts(current) || !s.accepts(s)), "safe horizon rejected")
 }
 
 func TestHotCacheRejectsAmbiguousFrozenXIDsBeforeWrap(t *testing.T) {
@@ -231,9 +212,7 @@ func TestHotCachePostgresOwnsResultsAndChargesCombinedBatch(t *testing.T) {
 	tx := hotCacheSnapshot(t, conn)
 	got := hotCacheRead(t, tx, c, refs[:4])
 	node := got[refs[0]]
-	if len(node.References) == 0 {
-		t.Fatal("fixture has no dependencies")
-	}
+	testkit.Require(t, len(node.References) != 0, "fixture has no dependencies")
 	node.References[0].ID = "mutated"
 	hotCacheRead(t, tx, c, refs[:4])
 	if _, err := c.resolve(t.Context(), tx, refs, nil, false); err == nil {
@@ -245,15 +224,11 @@ func TestPreparedRetentionInventoryPostgresMatchesFinalProofAndRefusesCancellati
 	db, address, _ := hotInventoryTestDatabase(t)
 	seedHotInventoryHistory(t, db)
 	report, err := RunCompilerInputPreparedRetentionInventory(t.Context(), address)
-	if err != nil || !report.UniverseComplete || report.Preparation == nil || !report.Preparation.SessionValidated || report.Preparation.Hits < 1 || report.ClassificationComplete || report.ExecutionAuthorized || report.Native.BodyVerification || report.Native.RetirementAuthorized {
-		t.Fatal("prepared inventory lost proof/refusal scope", report, err)
-	}
+	testkit.Require(t, !(err != nil || !report.UniverseComplete || report.Preparation == nil || !report.Preparation.SessionValidated || report.Preparation.Hits < 1 || report.ClassificationComplete || report.ExecutionAuthorized || report.Native.BodyVerification || report.Native.RetirementAuthorized), "prepared inventory lost proof/refusal scope", report, err)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	refused, err := RunCompilerInputPreparedRetentionInventory(ctx, address)
-	if err == nil || refused.UniverseComplete || refused.AuditSHA256 != "" || len(refused.Entries) != 0 {
-		t.Fatal("canceled preparation returned a proof", refused, err)
-	}
+	testkit.Require(t, !(err == nil || refused.UniverseComplete || refused.AuditSHA256 != "" || len(refused.Entries) != 0), "canceled preparation returned a proof", refused, err)
 }
 
 func TestHotCachePostgresFinalSnapshotLocksRelationAndBoundsPreparation(t *testing.T) {
@@ -273,9 +248,7 @@ func TestHotCachePostgresFinalSnapshotLocksRelationAndBoundsPreparation(t *testi
 	}
 	_, err = writer.Exec(`TRUNCATE fugue_platform_artifacts`)
 	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) || pgErr.Code != "55P03" {
-		t.Fatal("final proof did not hold relation lock", err)
-	}
+	testkit.Require(t, !(!errors.As(err, &pgErr) || pgErr.Code != "55P03"), "final proof did not hold relation lock", err)
 	_ = writer.Rollback()
 	_ = tx.Rollback()
 	for _, bound := range []string{"time", "encoded-bytes", "references"} {
@@ -343,7 +316,5 @@ func TestHotCachePostgresConnectionLossRefusesSameConnectionWork(t *testing.T) {
 		_ = tx.Rollback()
 		t.Fatal("lost pinned connection was silently replaced")
 	}
-	if c.report.Hits != 0 {
-		t.Fatal("connection loss consumed cache proof")
-	}
+	testkit.Require(t, c.report.Hits == 0, "connection loss consumed cache proof")
 }

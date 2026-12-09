@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"fugue/internal/observationdiagnostics"
+	"fugue/internal/testkit"
 	appsv1 "k8s.io/api/apps/v1"
 	authv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -64,18 +65,14 @@ func token(audiences string) string {
 func newKey(t *testing.T) *ecdsa.PrivateKey {
 	t.Helper()
 	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	return k
 }
 
 func csrFor(t *testing.T, key *ecdsa.PrivateKey, template *x509.CertificateRequest) []byte {
 	t.Helper()
 	der, err := x509.CreateCertificateRequest(rand.Reader, template, key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	return der
 }
 
@@ -88,13 +85,9 @@ func testCA(t *testing.T, now time.Time) (*x509.Certificate, *ecdsa.PrivateKey) 
 		BasicConstraintsValid: true, IsCA: true, KeyUsage: x509.KeyUsageCertSign,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, cert, cert, k.Public(), k)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	result, err := x509.ParseCertificate(der)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	return result, k
 }
 
@@ -139,9 +132,7 @@ func fixture(t *testing.T, kind, role string) (*Issuer, *testCluster, Binding) {
 	now := time.Now().UTC().Truncate(time.Second)
 	ca, key := testCA(t, now)
 	issuer, err := New(cluster, ca, key, []Binding{binding})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	issuer.now = func() time.Time { return now }
 	return issuer, cluster, binding
 }
@@ -159,18 +150,12 @@ func TestIssueDerivesSinglePurposeIdentity(t *testing.T) {
 			i, cluster, _ := fixture(t, tc.kind, tc.role)
 			key := newKey(t)
 			der, err := i.Issue(t.Context(), token(`["`+Audience+`"]`), csrFor(t, key, &x509.CertificateRequest{}))
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			cert, err := x509.ParseCertificate(der)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if cert.IsCA || cert.KeyUsage != x509.KeyUsageDigitalSignature || len(cert.DNSNames) != 1 || cert.DNSNames[0] != tc.name ||
+			testkit.NoErr(t, err)
+			testkit.Require(t, !(cert.IsCA || cert.KeyUsage != x509.KeyUsageDigitalSignature || len(cert.DNSNames) != 1 || cert.DNSNames[0] != tc.name ||
 				!cert.NotBefore.Equal(i.now()) || cert.NotAfter.Sub(cert.NotBefore) != lifetime ||
-				!key.PublicKey.Equal(cert.PublicKey) || cluster.reviews != 1 {
-				t.Fatal("leaf does not match the admitted identity, purpose, lifetime or public key")
-			}
+				!key.PublicKey.Equal(cert.PublicKey) || cluster.reviews != 1), "leaf does not match the admitted identity, purpose, lifetime or public key")
 			roots := x509.NewCertPool()
 			roots.AddCert(i.ca)
 			options := x509.VerifyOptions{DNSName: tc.name, Roots: roots, CurrentTime: i.now(), KeyUsages: []x509.ExtKeyUsage{tc.allowed}}
@@ -254,9 +239,7 @@ func TestIssueRejectsAmbiguousAudienceAndCallerIdentityBeforeReview(t *testing.T
 			t.Fatalf("unexpected credential or error: %v", err)
 		}
 	}
-	if cluster.reviews != 0 {
-		t.Fatal("invalid requests reached TokenReview")
-	}
+	testkit.Require(t, cluster.reviews == 0, "invalid requests reached TokenReview")
 }
 
 func TestIssueFailsClosedOnReviewAndShortCALifetime(t *testing.T) {
@@ -284,9 +267,7 @@ func TestIssueAdmitsOnlyExplicitRollbackImage(t *testing.T) {
 	i, cluster, binding := fixture(t, "Deployment", Worker)
 	binding.RollbackImage = "registry.example/diagnostics@sha256:" + strings.Repeat("b", 64)
 	withRollback, err := New(cluster, i.ca, i.key, []Binding{binding})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	cluster.pod.Spec.Containers[0].Image = binding.RollbackImage
 	valid := token(`["` + Audience + `"]`)
 	der := csrFor(t, newKey(t), &x509.CertificateRequest{})

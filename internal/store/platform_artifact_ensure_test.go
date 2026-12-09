@@ -10,6 +10,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformsafety"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -21,41 +22,31 @@ func TestEnsurePlatformArtifactJSONIsIdempotentAcrossLifecycle(t *testing.T) {
 	input := platformArtifactEnsureFixture("routegen_one", 100)
 	first, created, err := s.EnsurePlatformArtifact(input)
 	mustNoErr(t, err)
-	if !created || first.GenerationSequence != 1 || first.ID == "" {
-		t.Fatalf("expected first ensure to create sequence 1: created=%t artifact=%+v", created, first)
-	}
+	testkit.Requiref(t, !(!created || first.GenerationSequence != 1 || first.ID == ""), "expected first ensure to create sequence 1: created=%t artifact=%+v", created, first)
 	validated, err := s.ValidatePlatformArtifact(first.ID, []model.PlatformArtifactValidationResult{{
 		Name:     "schema",
 		Pass:     true,
 		Severity: model.RobustnessSeverityInfo,
 	}})
 	mustNoErr(t, err)
-	if validated.Status != model.PlatformArtifactStatusValidated {
-		t.Fatalf("expected validated artifact, got %+v", validated)
-	}
+	testkit.Requiref(t, validated.Status == model.PlatformArtifactStatusValidated, "expected validated artifact, got %+v", validated)
 
 	repeatedInput := platformArtifactEnsureFixture("routegen_one", 100)
 	repeatedInput.ID = "caller-generated-different-id"
 	repeated, created, err := s.EnsurePlatformArtifact(repeatedInput)
 	mustNoErr(t, err)
-	if created || repeated.ID != first.ID || repeated.GenerationSequence != first.GenerationSequence || repeated.Status != model.PlatformArtifactStatusValidated {
-		t.Fatalf("equivalent ensure did not return existing lifecycle state: created=%t first=%+v repeated=%+v", created, first, repeated)
-	}
+	testkit.Requiref(t, !(created || repeated.ID != first.ID || repeated.GenerationSequence != first.GenerationSequence || repeated.Status != model.PlatformArtifactStatusValidated), "equivalent ensure did not return existing lifecycle state: created=%t first=%+v repeated=%+v", created, first, repeated)
 
 	second, created, err := s.EnsurePlatformArtifact(platformArtifactEnsureFixture("routegen_two", 80))
 	mustNoErr(t, err)
-	if !created || second.GenerationSequence != 2 || second.ID == first.ID {
-		t.Fatalf("expected second generation sequence 2: created=%t artifact=%+v", created, second)
-	}
+	testkit.Requiref(t, !(!created || second.GenerationSequence != 2 || second.ID == first.ID), "expected second generation sequence 2: created=%t artifact=%+v", created, second)
 
 	artifacts, err := s.ListPlatformArtifacts(model.PlatformArtifactFilter{
 		ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle,
 		ScopeKey:     first.ScopeKey,
 	})
 	mustNoErr(t, err)
-	if len(artifacts) != 2 {
-		t.Fatalf("expected exactly two generations, got %+v", artifacts)
-	}
+	testkit.Requiref(t, len(artifacts) == 2, "expected exactly two generations, got %+v", artifacts)
 }
 
 func TestEnsurePlatformArtifactJSONRejectsImmutableConflicts(t *testing.T) {
@@ -143,21 +134,15 @@ func TestEnsurePlatformArtifactJSONSerializesConcurrentWriters(t *testing.T) {
 		if artifactID == "" {
 			artifactID = result.artifact.ID
 		}
-		if result.artifact.ID != artifactID || result.artifact.GenerationSequence != 1 {
-			t.Fatalf("concurrent ensure returned divergent artifact: first_id=%s result=%+v", artifactID, result.artifact)
-		}
+		testkit.Requiref(t, !(result.artifact.ID != artifactID || result.artifact.GenerationSequence != 1), "concurrent ensure returned divergent artifact: first_id=%s result=%+v", artifactID, result.artifact)
 	}
-	if createdCount != 1 {
-		t.Fatalf("concurrent ensure created %d artifacts, want 1", createdCount)
-	}
+	testkit.Requiref(t, createdCount == 1, "concurrent ensure created %d artifacts, want 1", createdCount)
 	artifacts, err := s.ListPlatformArtifacts(model.PlatformArtifactFilter{
 		ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle,
 		ScopeKey:     "edge:edge_group=edge-group-a,edge=edge-a",
 	})
 	mustNoErr(t, err)
-	if len(artifacts) != 1 || artifacts[0].ID != artifactID {
-		t.Fatalf("concurrent ensure persisted unexpected artifacts: %+v", artifacts)
-	}
+	testkit.Requiref(t, !(len(artifacts) != 1 || artifacts[0].ID != artifactID), "concurrent ensure persisted unexpected artifacts: %+v", artifacts)
 }
 
 func TestEnsurePlatformArtifactPostgresUsesExactIdentity(t *testing.T) {
@@ -181,9 +166,7 @@ func TestEnsurePlatformArtifactPostgresUsesExactIdentity(t *testing.T) {
 		WillReturnRows(platformArtifactEnsureRows(t, normalized))
 	ensured, created, err := s.EnsurePlatformArtifact(input)
 	mustNoErr(t, err)
-	if created || ensured.ID != normalized.ID || ensured.GenerationSequence != 7 || ensured.Status != model.PlatformArtifactStatusValidated {
-		t.Fatalf("unexpected Postgres ensure result: created=%t artifact=%+v", created, ensured)
-	}
+	testkit.Requiref(t, !(created || ensured.ID != normalized.ID || ensured.GenerationSequence != 7 || ensured.Status != model.PlatformArtifactStatusValidated), "unexpected Postgres ensure result: created=%t artifact=%+v", created, ensured)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
@@ -225,9 +208,7 @@ func TestEnsurePlatformArtifactPostgresRecoversEquivalentConcurrentInsert(t *tes
 
 	ensured, created, err := s.EnsurePlatformArtifact(input)
 	mustNoErr(t, err)
-	if created || ensured.ID != existing.ID || ensured.GenerationSequence != existing.GenerationSequence {
-		t.Fatalf("concurrent Postgres ensure did not return winner: created=%t artifact=%+v", created, ensured)
-	}
+	testkit.Requiref(t, !(created || ensured.ID != existing.ID || ensured.GenerationSequence != existing.GenerationSequence), "concurrent Postgres ensure did not return winner: created=%t artifact=%+v", created, ensured)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"fugue/internal/edgequality"
+	"fugue/internal/testkit"
 )
 
 func TestPhysicalQualityReplayIsOffline(t *testing.T) {
@@ -41,9 +42,7 @@ func TestPhysicalQualityCaptureOutputPreservesEmbeddedReceiptIntegrity(t *testin
 	receipt, err := edgequality.Capture(edgequality.Snapshot{Schema: edgequality.Schema, CapturedAt: actual.ObservedAt, Hostname: "app.example.test", TrafficClass: "streaming", Scope: "global", Policy: edgequality.DefaultShadowPolicy(), ActualDNSReceipt: rawActual})
 	mustNoErr(t, err)
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if request.Method != http.MethodGet || request.URL.Query().Get("dns_node_id") != "dns-test" {
-			t.Error("capture did not request exact DNS backend")
-		}
+		testkit.Check(t, !(request.Method != http.MethodGet || request.URL.Query().Get("dns_node_id") != "dns-test"), "capture did not request exact DNS backend")
 		if err := json.NewEncoder(writer).Encode(receipt); err != nil {
 			t.Error(err)
 		}

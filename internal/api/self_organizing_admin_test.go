@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestRegistryReachabilityCheckFailsWhenRegistryUnavailable(t *testing.T) {
@@ -20,12 +21,8 @@ func TestRegistryReachabilityCheckFailsWhenRegistryUnavailable(t *testing.T) {
 	}
 
 	pass, message := server.registryReachabilityCheck(context.Background())
-	if pass {
-		t.Fatalf("expected unavailable registry to fail, got message %q", message)
-	}
-	if !strings.Contains(message, "registry unavailable") {
-		t.Fatalf("expected unavailable registry message, got %q", message)
-	}
+	testkit.Requiref(t, !pass, "expected unavailable registry to fail, got message %q", message)
+	testkit.Requiref(t, strings.Contains(message, "registry unavailable"), "expected unavailable registry message, got %q", message)
 }
 
 func TestPlatformAutonomyControlsDefaultObserveOnlyAndKillSwitch(t *testing.T) {
@@ -41,9 +38,7 @@ func TestPlatformAutonomyControlsDefaultObserveOnlyAndKillSwitch(t *testing.T) {
 	t.Setenv("FUGUE_AUTONOMY_BLAST_RADIUS_CAP", "")
 	t.Setenv("FUGUE_AUTONOMY_ROLLBACK_PATH", "")
 	controls := platformAutonomyControlsFromEnv()
-	if controls.Mode != "observe-only" || controls.BlastRadiusCap == "" || controls.RollbackPath == "" || controls.AutomaticRepairEnabled || controls.QuarantineEnabled || controls.DNSFilteringEnabled || controls.PeerOverlayEnabled || controls.EndpointFallbackEnabled {
-		t.Fatalf("expected default observe-only controls, got %+v", controls)
-	}
+	testkit.Requiref(t, !(controls.Mode != "observe-only" || controls.BlastRadiusCap == "" || controls.RollbackPath == "" || controls.AutomaticRepairEnabled || controls.QuarantineEnabled || controls.DNSFilteringEnabled || controls.PeerOverlayEnabled || controls.EndpointFallbackEnabled), "expected default observe-only controls, got %+v", controls)
 
 	t.Setenv("FUGUE_AUTONOMY_MODE", "enforced")
 	t.Setenv("FUGUE_AUTONOMY_REPAIR_ENABLED", "true")
@@ -57,15 +52,11 @@ func TestPlatformAutonomyControlsDefaultObserveOnlyAndKillSwitch(t *testing.T) {
 	t.Setenv("FUGUE_AUTONOMY_BLAST_RADIUS_CAP", "one-edge")
 	t.Setenv("FUGUE_AUTONOMY_ROLLBACK_PATH", "set FUGUE_AUTONOMY_KILL_SWITCH=true")
 	controls = platformAutonomyControlsFromEnv()
-	if !controls.GlobalKillSwitch || controls.AutomaticRepairEnabled || controls.QuarantineEnabled || controls.DNSFilteringEnabled || controls.PeerOverlayEnabled || controls.EndpointFallbackEnabled {
-		t.Fatalf("expected kill switch to disable all autonomy actions, got %+v", controls)
-	}
+	testkit.Requiref(t, !(!controls.GlobalKillSwitch || controls.AutomaticRepairEnabled || controls.QuarantineEnabled || controls.DNSFilteringEnabled || controls.PeerOverlayEnabled || controls.EndpointFallbackEnabled), "expected kill switch to disable all autonomy actions, got %+v", controls)
 	if len(controls.DisabledNodes) != 2 || controls.DisabledNodes[0] != "node-a" || controls.DisabledNodes[1] != "node-b" {
 		t.Fatalf("expected per-node disabled list, got %+v", controls.DisabledNodes)
 	}
-	if len(controls.DisabledServices) != 2 || controls.BlastRadiusCap != "one-edge" || controls.RollbackPath == "" {
-		t.Fatalf("expected scoped safety controls, got %+v", controls)
-	}
+	testkit.Requiref(t, !(len(controls.DisabledServices) != 2 || controls.BlastRadiusCap != "one-edge" || controls.RollbackPath == ""), "expected scoped safety controls, got %+v", controls)
 	_ = os.Getenv("FUGUE_AUTONOMY_MODE")
 }
 
@@ -113,12 +104,8 @@ func TestRegistryReachabilityCheckFallsBackToReadyNodeLocalImageCache(t *testing
 		},
 	}
 	pass, message := server.registryReachabilityCheck(context.Background())
-	if !pass {
-		t.Fatalf("expected ready node-local image-cache to pass, got %q", message)
-	}
-	if !strings.Contains(message, "node-local image-cache") {
-		t.Fatalf("expected node-local image-cache message, got %q", message)
-	}
+	testkit.Requiref(t, pass, "expected ready node-local image-cache to pass, got %q", message)
+	testkit.Requiref(t, strings.Contains(message, "node-local image-cache"), "expected node-local image-cache message, got %q", message)
 }
 
 func TestDistributedRegistryCompatibilityDoesNotProbeLogicalHostname(t *testing.T) {
@@ -138,9 +125,7 @@ func TestDistributedRegistryCompatibilityDoesNotProbeLogicalHostname(t *testing.
 		},
 	}
 	pass, message := server.registryReachabilityCheck(context.Background())
-	if !pass || !strings.Contains(message, "node-local registry mirrors") || strings.Contains(message, "legacy push endpoint unavailable") {
-		t.Fatalf("unexpected distributed registry compatibility result: pass=%t message=%q", pass, message)
-	}
+	testkit.Requiref(t, !(!pass || !strings.Contains(message, "node-local registry mirrors") || strings.Contains(message, "legacy push endpoint unavailable")), "unexpected distributed registry compatibility result: pass=%t message=%q", pass, message)
 }
 
 func TestImageCacheDaemonSetAvailabilityHonorsConfiguredMinimum(t *testing.T) {
@@ -168,12 +153,8 @@ func TestImageCacheDaemonSetAvailabilityHonorsConfiguredMinimum(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			pass, message := imageCacheDaemonSetAvailability(test.desired, test.ready, test.available, test.updated, test.misscheduled, test.minimumReplicas)
-			if pass != test.wantPass {
-				t.Fatalf("expected pass=%t, got pass=%t message=%q", test.wantPass, pass, message)
-			}
-			if !strings.Contains(message, test.wantMessage) {
-				t.Fatalf("expected message containing %q, got %q", test.wantMessage, message)
-			}
+			testkit.Requiref(t, pass == test.wantPass, "expected pass=%t, got pass=%t message=%q", test.wantPass, pass, message)
+			testkit.Requiref(t, strings.Contains(message, test.wantMessage), "expected message containing %q, got %q", test.wantMessage, message)
 		})
 	}
 }
@@ -196,19 +177,13 @@ func TestImageStoreMinimumReplicasFromEnv(t *testing.T) {
 }
 
 func TestRegistryEndpointIsNodeLocalImageCacheRejectsLegacyNodePort(t *testing.T) {
-	if registryEndpointIsNodeLocalImageCache("127.0.0.1:30500", "registry.fugue.internal:5000") {
-		t.Fatal("expected legacy local registry NodePort to be rejected")
-	}
-	if !registryEndpointIsNodeLocalImageCache("http://127.0.0.1:5000", "registry.fugue.internal:5000") {
-		t.Fatal("expected loopback endpoint matching registry pull port to be accepted")
-	}
+	testkit.Require(t, !registryEndpointIsNodeLocalImageCache("127.0.0.1:30500", "registry.fugue.internal:5000"), "expected legacy local registry NodePort to be rejected")
+	testkit.Require(t, registryEndpointIsNodeLocalImageCache("http://127.0.0.1:5000", "registry.fugue.internal:5000"), "expected loopback endpoint matching registry pull port to be accepted")
 }
 
 func TestRegistryReachabilityCheckPassesOnRegistryV2Endpoint(t *testing.T) {
 	probe := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v2/" {
-			t.Fatalf("expected /v2/ probe path, got %q", r.URL.Path)
-		}
+		testkit.Requiref(t, r.URL.Path == "/v2/", "expected /v2/ probe path, got %q", r.URL.Path)
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer probe.Close()
@@ -219,9 +194,7 @@ func TestRegistryReachabilityCheckPassesOnRegistryV2Endpoint(t *testing.T) {
 		clusterJoinRegistryEndpoint: "127.0.0.1:30500",
 	}
 	pass, message := server.registryReachabilityCheck(context.Background())
-	if !pass {
-		t.Fatalf("expected reachable registry to pass, got %q", message)
-	}
+	testkit.Requiref(t, pass, "expected reachable registry to pass, got %q", message)
 }
 
 func TestRouteServingModesKeepPathPrefixRoutesSeparate(t *testing.T) {
@@ -248,9 +221,7 @@ func TestRouteServingModesKeepPathPrefixRoutesSeparate(t *testing.T) {
 	}
 
 	modes := routeServingModes(routes, generatedAt)
-	if len(modes) != 2 {
-		t.Fatalf("expected two serving modes, got %+v", modes)
-	}
+	testkit.Requiref(t, len(modes) == 2, "expected two serving modes, got %+v", modes)
 	if modes[0].Hostname != "api.example.com" || modes[0].PathPrefix != "/" {
 		t.Fatalf("expected root route first, got %+v", modes[0])
 	}
@@ -261,9 +232,7 @@ func TestRouteServingModesKeepPathPrefixRoutesSeparate(t *testing.T) {
 
 func TestHeadscaleReachabilityCheckFailsOnBadHealth(t *testing.T) {
 	probe := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/health" {
-			t.Fatalf("expected /health probe path, got %q", r.URL.Path)
-		}
+		testkit.Requiref(t, r.URL.Path == "/health", "expected /health probe path, got %q", r.URL.Path)
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
 	defer probe.Close()
@@ -273,9 +242,7 @@ func TestHeadscaleReachabilityCheckFailsOnBadHealth(t *testing.T) {
 		clusterJoinMeshLoginServer: probe.URL,
 	}
 	pass, message := server.headscaleReachabilityCheck(context.Background())
-	if pass {
-		t.Fatalf("expected unhealthy headscale to fail, got %q", message)
-	}
+	testkit.Requiref(t, !pass, "expected unhealthy headscale to fail, got %q", message)
 }
 
 func TestHeadscaleReachabilityCheckFailsOnUnpinnedHostPathDeployment(t *testing.T) {
@@ -364,12 +331,8 @@ func TestHeadscaleReachabilityCheckFailsOnUnpinnedHostPathDeployment(t *testing.
 		},
 	}
 	pass, message := server.headscaleReachabilityCheck(context.Background())
-	if pass {
-		t.Fatalf("expected unpinned headscale hostPath to fail, got %q", message)
-	}
-	if !strings.Contains(message, "hostPath storage is not pinned") {
-		t.Fatalf("expected hostPath pinning failure, got %q", message)
-	}
+	testkit.Requiref(t, !pass, "expected unpinned headscale hostPath to fail, got %q", message)
+	testkit.Requiref(t, strings.Contains(message, "hostPath storage is not pinned"), "expected hostPath pinning failure, got %q", message)
 }
 
 func TestEdgeInventoryHealthyAcceptsDegradedServingLKG(t *testing.T) {
@@ -386,9 +349,7 @@ func TestEdgeInventoryHealthyAcceptsDegradedServingLKG(t *testing.T) {
 		CacheStatus:        "stale",
 		LastHeartbeatAt:    &now,
 	}}
-	if !edgeInventoryHealthy(nodes) {
-		t.Fatalf("expected degraded edge serving LKG to satisfy autonomy edge inventory")
-	}
+	testkit.Requiref(t, edgeInventoryHealthy(nodes), "expected degraded edge serving LKG to satisfy autonomy edge inventory")
 }
 
 func TestEdgeInventoryHealthyIgnoresBootstrapPendingEdgeNodes(t *testing.T) {
@@ -414,9 +375,7 @@ func TestEdgeInventoryHealthyIgnoresBootstrapPendingEdgeNodes(t *testing.T) {
 			CaddyRouteCount: 0,
 		},
 	}
-	if !edgeInventoryHealthy(nodes) {
-		t.Fatalf("expected bootstrap pending edge node to be ignored while healthy edge remains serving")
-	}
+	testkit.Requiref(t, edgeInventoryHealthy(nodes), "expected bootstrap pending edge node to be ignored while healthy edge remains serving")
 }
 
 func TestEdgeInventoryHealthyIgnoresRouteBootstrapEdgeNodes(t *testing.T) {
@@ -447,9 +406,7 @@ func TestEdgeInventoryHealthyIgnoresRouteBootstrapEdgeNodes(t *testing.T) {
 			LastHeartbeatAt:    &now,
 		},
 	}
-	if !edgeInventoryHealthy(nodes) {
-		t.Fatalf("expected route bootstrap edge node to be ignored while healthy edge remains serving")
-	}
+	testkit.Requiref(t, edgeInventoryHealthy(nodes), "expected route bootstrap edge node to be ignored while healthy edge remains serving")
 }
 
 func TestActiveInventoryFiltersNodesRetiredByNodePolicy(t *testing.T) {
@@ -516,55 +473,37 @@ func TestActiveInventoryFiltersNodesRetiredByNodePolicy(t *testing.T) {
 	}
 
 	activeEdges := activeEdgeNodesForPolicy(edgeNodes, policies)
-	if len(activeEdges) != 1 || activeEdges[0].ID != "edge-us-1" {
-		t.Fatalf("expected only active edge policy node, got %#v", activeEdges)
-	}
-	if !edgeInventoryHealthy(activeEdges) {
-		t.Fatalf("expected active edge inventory to ignore retired stale edge node")
-	}
+	testkit.Requiref(t, !(len(activeEdges) != 1 || activeEdges[0].ID != "edge-us-1"), "expected only active edge policy node, got %#v", activeEdges)
+	testkit.Requiref(t, edgeInventoryHealthy(activeEdges), "expected active edge inventory to ignore retired stale edge node")
 
 	activeDNS := activeDNSNodesForPolicy(dnsNodes, policies)
-	if len(activeDNS) != 1 || activeDNS[0].ID != "edge-us-1" {
-		t.Fatalf("expected only active DNS policy node, got %#v", activeDNS)
-	}
-	if !dnsInventoryHealthy(activeDNS) {
-		t.Fatalf("expected active DNS inventory to ignore retired stale DNS node")
-	}
+	testkit.Requiref(t, !(len(activeDNS) != 1 || activeDNS[0].ID != "edge-us-1"), "expected only active DNS policy node, got %#v", activeDNS)
+	testkit.Requiref(t, dnsInventoryHealthy(activeDNS), "expected active DNS inventory to ignore retired stale DNS node")
 
 	groups := activeEdgeGroupsForInventory([]model.EdgeGroup{
 		{ID: "edge-group-country-us"},
 		{ID: "edge-group-country-hk"},
 	}, activeEdges, activeDNS)
-	if len(groups) != 1 || groups[0].ID != "edge-group-country-us" {
-		t.Fatalf("expected discovery groups to keep only active inventory groups, got %#v", groups)
-	}
+	testkit.Requiref(t, !(len(groups) != 1 || groups[0].ID != "edge-group-country-us"), "expected discovery groups to keep only active inventory groups, got %#v", groups)
 }
 
 func TestPlatformAutonomyBlockRolloutOnlyHardFailures(t *testing.T) {
-	if platformAutonomyBlockRollout(model.ControlPlaneStoreStatus{}, []model.StoreInvariantCheck{
+	testkit.Requiref(t, !platformAutonomyBlockRollout(model.ControlPlaneStoreStatus{}, []model.StoreInvariantCheck{
 		{Name: "edge", Pass: false, Message: "active=3 total=5"},
 		{Name: "dns", Pass: false, Message: "generation drift"},
 		{Name: "node_policy", Pass: false, Message: "policy inventory stale"},
-	}) {
-		t.Fatalf("expected data-plane degraded checks to stay visible without blocking rollout")
-	}
-	if !platformAutonomyBlockRollout(model.ControlPlaneStoreStatus{}, []model.StoreInvariantCheck{
+	}), "expected data-plane degraded checks to stay visible without blocking rollout")
+	testkit.Requiref(t, platformAutonomyBlockRollout(model.ControlPlaneStoreStatus{}, []model.StoreInvariantCheck{
 		{Name: "registry", Pass: false},
-	}) {
-		t.Fatalf("expected registry hard failure to block rollout")
-	}
-	if !platformAutonomyBlockRollout(model.ControlPlaneStoreStatus{BlockRollout: true}, nil) {
-		t.Fatalf("expected control-plane store block to block rollout")
-	}
+	}), "expected registry hard failure to block rollout")
+	testkit.Requiref(t, platformAutonomyBlockRollout(model.ControlPlaneStoreStatus{BlockRollout: true}, nil), "expected control-plane store block to block rollout")
 	blocking := platformAutonomyBlockingChecks([]model.StoreInvariantCheck{
 		{Name: "edge", Pass: false},
 		{Name: "discovery_bundle", Pass: false},
 		{Name: "registry", Pass: false},
 		{Name: "headscale", Pass: true},
 	})
-	if len(blocking) != 2 || blocking[0].Name != "discovery_bundle" || blocking[1].Name != "registry" {
-		t.Fatalf("expected exact failing hard-check set, got %+v", blocking)
-	}
+	testkit.Requiref(t, !(len(blocking) != 2 || blocking[0].Name != "discovery_bundle" || blocking[1].Name != "registry"), "expected exact failing hard-check set, got %+v", blocking)
 }
 
 func TestActiveInventoryFiltersNodesAbsentFromNodePolicyInventory(t *testing.T) {
@@ -623,13 +562,9 @@ func TestActiveInventoryFiltersNodesAbsentFromNodePolicyInventory(t *testing.T) 
 	}
 
 	activeEdges := activeEdgeNodesForPolicy(edgeNodes, policies)
-	if len(activeEdges) != 1 || activeEdges[0].ID != "vps-591f4447" {
-		t.Fatalf("expected absent edge node to be treated as retired, got %#v", activeEdges)
-	}
+	testkit.Requiref(t, !(len(activeEdges) != 1 || activeEdges[0].ID != "vps-591f4447"), "expected absent edge node to be treated as retired, got %#v", activeEdges)
 	activeDNS := activeDNSNodesForPolicy(dnsNodes, policies)
-	if len(activeDNS) != 1 || activeDNS[0].ID != "vps-591f4447" {
-		t.Fatalf("expected absent DNS node to be treated as retired, got %#v", activeDNS)
-	}
+	testkit.Requiref(t, !(len(activeDNS) != 1 || activeDNS[0].ID != "vps-591f4447"), "expected absent DNS node to be treated as retired, got %#v", activeDNS)
 
 	rejoinedPolicies := append(append([]model.ClusterNodePolicyStatus(nil), policies...), model.ClusterNodePolicyStatus{
 		NodeName: "bwg",
@@ -639,13 +574,9 @@ func TestActiveInventoryFiltersNodesAbsentFromNodePolicyInventory(t *testing.T) 
 		},
 	})
 	activeEdges = activeEdgeNodesForPolicy(edgeNodes, rejoinedPolicies)
-	if len(activeEdges) != 2 {
-		t.Fatalf("expected rejoined edge node to be admitted, got %#v", activeEdges)
-	}
+	testkit.Requiref(t, len(activeEdges) == 2, "expected rejoined edge node to be admitted, got %#v", activeEdges)
 	activeDNS = activeDNSNodesForPolicy(dnsNodes, rejoinedPolicies)
-	if len(activeDNS) != 2 {
-		t.Fatalf("expected rejoined DNS node to be admitted, got %#v", activeDNS)
-	}
+	testkit.Requiref(t, len(activeDNS) == 2, "expected rejoined DNS node to be admitted, got %#v", activeDNS)
 }
 
 func TestAutonomyActiveInventoryUsesHeartbeatFreshnessAndFailsClosedWhenEmpty(t *testing.T) {
@@ -707,13 +638,9 @@ func TestAutonomyActiveInventoryUsesHeartbeatFreshnessAndFailsClosedWhenEmpty(t 
 	}
 
 	activeEdges := activeEdgeNodesForAutonomy(edgeNodes, policies, now)
-	if len(activeEdges) != 1 || activeEdges[0].ID != "fresh-node" {
-		t.Fatalf("expected autonomy edge inventory to exclude stale heartbeat, got %#v", activeEdges)
-	}
+	testkit.Requiref(t, !(len(activeEdges) != 1 || activeEdges[0].ID != "fresh-node"), "expected autonomy edge inventory to exclude stale heartbeat, got %#v", activeEdges)
 	activeDNS := activeDNSNodesForAutonomy(dnsNodes, policies, now)
-	if len(activeDNS) != 1 || activeDNS[0].ID != "fresh-node" {
-		t.Fatalf("expected autonomy DNS inventory to exclude stale heartbeat, got %#v", activeDNS)
-	}
+	testkit.Requiref(t, !(len(activeDNS) != 1 || activeDNS[0].ID != "fresh-node"), "expected autonomy DNS inventory to exclude stale heartbeat, got %#v", activeDNS)
 
 	onlyStalePolicies := policies[1:]
 	if got := activeEdgeNodesForAutonomy(edgeNodes[1:], onlyStalePolicies, now); len(got) != 0 || edgeInventoryHealthy(got) {

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -42,11 +43,9 @@ func TestGroupOriginalExportScansLargeStateWithoutExportingUnselectedBodies(t *t
 	beforeFiles, _ := os.ReadDir(s.root)
 	out, err := ExportGroupOriginalEvidence(t.Context(), path, group, keys, []string{generation, "not-present"})
 	mustNoErr(t, err)
-	if out.StateDigest != state.Digest || out.EncodedBytes != int64(len(raw)) || out.DecodedBytes != int64(len(raw)) || out.ShadowEntries != 9000 || !out.ChecksumVerified ||
+	testkit.Require(t, !(out.StateDigest != state.Digest || out.EncodedBytes != int64(len(raw)) || out.DecodedBytes != int64(len(raw)) || out.ShadowEntries != 9000 || !out.ChecksumVerified ||
 		out.StateContentsValidated || out.AdmissionAuthenticated || out.DependencyClosure || len(out.Generations[0].Shadow) != 1 || len(out.Generations[0].Publications) != 1 ||
-		len(out.Generations[0].SignedBodies) != 2 || !out.Generations[0].SignedBodies[0].SignatureVerified || !reflect.DeepEqual(out.Generations[0].SignedBodies[0].PublicationSequences, []uint64{1}) || len(out.Generations[0].SignedBodies[1].PublicationSequences) != 0 || len(out.Generations[1].Shadow) != 0 {
-		t.Fatal("original selection or proof boundary lost")
-	}
+		len(out.Generations[0].SignedBodies) != 2 || !out.Generations[0].SignedBodies[0].SignatureVerified || !reflect.DeepEqual(out.Generations[0].SignedBodies[0].PublicationSequences, []uint64{1}) || len(out.Generations[0].SignedBodies[1].PublicationSequences) != 0 || len(out.Generations[1].Shadow) != 0), "original selection or proof boundary lost")
 	result, _ := json.Marshal(out)
 	if bytes.Contains(result, []byte("unselected-source-")) || bytes.Contains(result, []byte("primary_key")) || len(result) >= groupOriginalRecordBytes {
 		t.Fatal("unselected source/key leaked or unbounded output", len(result))
@@ -56,18 +55,14 @@ func TestGroupOriginalExportScansLargeStateWithoutExportingUnselectedBodies(t *t
 	}
 	after, _ := os.ReadFile(path)
 	afterFiles, _ := os.ReadDir(s.root)
-	if !bytes.Equal(raw, after) || !reflect.DeepEqual(beforeFiles, afterFiles) {
-		t.Fatal("export mutated original filesystem")
-	}
+	testkit.Require(t, !(!bytes.Equal(raw, after) || !reflect.DeepEqual(beforeFiles, afterFiles)), "export mutated original filesystem")
 	var zipped bytes.Buffer
 	z := gzip.NewWriter(&zipped)
 	_, _ = z.Write(raw)
 	_ = z.Close()
 	mustNoErr(t, os.WriteFile(path, zipped.Bytes(), 0o600))
 	compressed, err := ExportGroupOriginalEvidence(t.Context(), path, group, keys, []string{generation, "not-present"})
-	if err != nil || compressed.StateDigest != out.StateDigest || compressed.DecodedBytes != out.DecodedBytes || compressed.EncodedBytes != int64(zipped.Len()) || !reflect.DeepEqual(compressed.Generations, out.Generations) {
-		t.Fatal("compressed scan changed original evidence", err)
-	}
+	testkit.Require(t, !(err != nil || compressed.StateDigest != out.StateDigest || compressed.DecodedBytes != out.DecodedBytes || compressed.EncodedBytes != int64(zipped.Len()) || !reflect.DeepEqual(compressed.Generations, out.Generations)), "compressed scan changed original evidence", err)
 }
 
 func TestGroupOriginalExportRetainsMissingHistoricalWitnessAndCurrentRevocation(t *testing.T) {
@@ -88,15 +83,11 @@ func TestGroupOriginalExportRetainsMissingHistoricalWitnessAndCurrentRevocation(
 	out, err := ExportGroupOriginalEvidence(t.Context(), path, group, keys, []string{old.Published.Bundle.Generation})
 	mustNoErr(t, err)
 	g := out.Generations[0]
-	if len(g.Publications) != 2 || len(g.SignedBodies) != 1 || !reflect.DeepEqual(g.SignedBodies[0].PublicationSequences, []uint64{state.Published.PublicationSequence}) || g.Shadow[0].Bundle != nil || !g.Shadow[0].BundleArchived || len(g.CompileInputs) != 0 {
-		t.Fatal("refresh invented original publication or compile source")
-	}
+	testkit.Require(t, !(len(g.Publications) != 2 || len(g.SignedBodies) != 1 || !reflect.DeepEqual(g.SignedBodies[0].PublicationSequences, []uint64{state.Published.PublicationSequence}) || g.Shadow[0].Bundle != nil || !g.Shadow[0].BundleArchived || len(g.CompileInputs) != 0), "refresh invented original publication or compile source")
 	keyPath := filepath.Join(keys, group+".json")
 	var f groupBundleSigningKeyringFile
 	raw, _ := os.ReadFile(keyPath)
-	if json.Unmarshal(raw, &f) != nil {
-		t.Fatal("key fixture")
-	}
+	testkit.Require(t, json.Unmarshal(raw, &f) == nil, "key fixture")
 	f.Generation++
 	f.Group.RevokedKeyIDs = []string{f.Group.PrimaryKeyID}
 	raw, _ = json.Marshal(f)
@@ -109,9 +100,7 @@ func TestGroupOriginalExportRetainsMissingHistoricalWitnessAndCurrentRevocation(
 	raw, _ = json.Marshal(f)
 	mustNoErr(t, os.WriteFile(keyPath, raw, 0o600))
 	out, err = ExportGroupOriginalEvidence(t.Context(), path, group, keys, []string{old.Published.Bundle.Generation})
-	if err != nil || out.Generations[0].SignedBodies[0].SignatureVerified {
-		t.Fatal("current revocation bypassed", err)
-	}
+	testkit.Require(t, !(err != nil || out.Generations[0].SignedBodies[0].SignatureVerified), "current revocation bypassed", err)
 }
 
 func TestGroupOriginalExportRefusesCorruptionAndNoPartialReport(t *testing.T) {
@@ -177,9 +166,7 @@ func TestGroupOriginalExportRefusesCorruptionAndNoPartialReport(t *testing.T) {
 				mustNoErr(t, os.WriteFile(path, raw, 0o600))
 			}
 			out, err := ExportGroupOriginalEvidence(ctx, path, group, keys, generations)
-			if err == nil || !reflect.DeepEqual(out, GroupOriginalExport{}) {
-				t.Fatal("unsafe input produced partial evidence", mode, err)
-			}
+			testkit.Require(t, !(err == nil || !reflect.DeepEqual(out, GroupOriginalExport{})), "unsafe input produced partial evidence", mode, err)
 		})
 	}
 }
@@ -205,14 +192,10 @@ func TestGroupOriginalExportRejectsReboundPublicationAndInvalidSignature(t *test
 			// The native checksum is not an authentication substitute.
 			state.Digest = persistentGroupStateDigest(state)
 			raw, err := json.Marshal(state)
-			if err != nil || os.WriteFile(path, raw, 0o600) != nil {
-				t.Fatal("fixture write", err)
-			}
+			testkit.Require(t, !(err != nil || os.WriteFile(path, raw, 0o600) != nil), "fixture write", err)
 			out, err := ExportGroupOriginalEvidence(t.Context(), path, group, keys, []string{generation})
 			if mode == "candidate-binding" {
-				if err == nil || !reflect.DeepEqual(out, GroupOriginalExport{}) {
-					t.Fatal("recomputed checksum hid a broken original binding")
-				}
+				testkit.Require(t, !(err == nil || !reflect.DeepEqual(out, GroupOriginalExport{})), "recomputed checksum hid a broken original binding")
 			} else if err != nil || len(out.Generations[0].SignedBodies) != 1 || out.Generations[0].SignedBodies[0].SignatureVerified || !out.ChecksumVerified || out.AdmissionAuthenticated {
 				t.Fatal("native checksum authenticated a forged original", err)
 			}

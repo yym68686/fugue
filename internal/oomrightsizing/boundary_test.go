@@ -2,6 +2,7 @@ package oomrightsizing
 
 import (
 	"bytes"
+	"fugue/internal/testkit"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -15,14 +16,10 @@ import (
 
 func TestOOMRightSizingDoesNotImportComposition(t *testing.T) {
 	deps, err := exec.Command("go", "list", "-deps", ".").CombinedOutput()
-	if err != nil {
-		t.Fatalf("list dependencies: %v\n%s", err, deps)
-	}
+	testkit.NoErrf(t, err, "list dependencies: %v\n%s", err, deps)
 	for _, dependency := range strings.Fields(string(deps)) {
 		for _, root := range []string{"fugue/internal/api", "fugue/internal/controller", "fugue/internal/store"} {
-			if dependency == root || strings.HasPrefix(dependency, root+"/") {
-				t.Errorf("runtime OOM domain imports %s", dependency)
-			}
+			testkit.Checkf(t, !(dependency == root || strings.HasPrefix(dependency, root+"/")), "runtime OOM domain imports %s", dependency)
 		}
 	}
 }
@@ -32,7 +29,7 @@ func TestOnlyAPIAdapterUsesOOMRightSizingWritePort(t *testing.T) {
 	const allowed = "internal/api/oom_right_sizing.go"
 	root := filepath.Join("..", "..")
 	for _, sourceTree := range []string{"internal", "cmd"} {
-		if err := filepath.WalkDir(filepath.Join(root, sourceTree), func(path string, info fs.DirEntry, err error) error {
+		testkit.NoErr(t, filepath.WalkDir(filepath.Join(root, sourceTree), func(path string, info fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
@@ -65,8 +62,6 @@ func TestOnlyAPIAdapterUsesOOMRightSizingWritePort(t *testing.T) {
 				return true
 			})
 			return nil
-		}); err != nil {
-			t.Fatal(err)
-		}
+		}))
 	}
 }

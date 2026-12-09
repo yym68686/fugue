@@ -22,6 +22,7 @@ import (
 	"fugue/internal/edgegroupfront"
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
+	"fugue/internal/testkit"
 )
 
 func TestInventoryProducerBindsPlatformIdentityNodeGroupAndMonotonicCursor(t *testing.T) {
@@ -111,10 +112,8 @@ func TestInventoryProducerStatusSurvivesRouteSyncSnapshotReplacement(t *testing.
 	service.recordSyncSuccess(testBundle("route-generation-after-heartbeat"), `"etag"`, now.Add(time.Second), false)
 
 	status := service.Status()
-	if !status.InventoryProducerActive || status.InventoryHeartbeatGeneration != 42 || status.InventoryHeartbeatAt == nil ||
-		!status.InventoryHeartbeatAt.Equal(now) || status.InventoryHeartbeatError != "" {
-		t.Fatalf("route sync dropped verified inventory heartbeat evidence: %+v", status)
-	}
+	testkit.Requiref(t, !(!status.InventoryProducerActive || status.InventoryHeartbeatGeneration != 42 || status.InventoryHeartbeatAt == nil ||
+		!status.InventoryHeartbeatAt.Equal(now) || status.InventoryHeartbeatError != ""), "route sync dropped verified inventory heartbeat evidence: %+v", status)
 }
 
 func TestInventoryProducerBreaksOnlyGroupBundleBootstrapDeadlock(t *testing.T) {
@@ -127,9 +126,7 @@ func TestInventoryProducerBreaksOnlyGroupBundleBootstrapDeadlock(t *testing.T) {
 		LastError:    `edge routes returned status 503: {"schema":"edge-control-error/v1","error":"group_bundle_unavailable"}`,
 	}
 	nodeStatus, nodeHealthy, servingHealthy, bootstrapEligible := inventoryProducerHealth(base, config.EdgeConfig{CaddyEnabled: true})
-	if nodeStatus != model.EdgeHealthHealthy || !nodeHealthy || servingHealthy || !bootstrapEligible {
-		t.Fatalf("group bundle bootstrap health = %q, node=%t serving=%t bootstrap=%t", nodeStatus, nodeHealthy, servingHealthy, bootstrapEligible)
-	}
+	testkit.Requiref(t, !(nodeStatus != model.EdgeHealthHealthy || !nodeHealthy || servingHealthy || !bootstrapEligible), "group bundle bootstrap health = %q, node=%t serving=%t bootstrap=%t", nodeStatus, nodeHealthy, servingHealthy, bootstrapEligible)
 
 	tests := []struct {
 		name   string
@@ -157,9 +154,7 @@ func TestInventoryProducerBreaksOnlyGroupBundleBootstrapDeadlock(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			nodeStatus, nodeHealthy, servingHealthy, bootstrapEligible := inventoryProducerHealth(test.status, test.config)
-			if nodeStatus == model.EdgeHealthHealthy || nodeHealthy || servingHealthy || bootstrapEligible {
-				t.Fatalf("unsafe bootstrap health = %q, node=%t serving=%t bootstrap=%t", nodeStatus, nodeHealthy, servingHealthy, bootstrapEligible)
-			}
+			testkit.Requiref(t, !(nodeStatus == model.EdgeHealthHealthy || nodeHealthy || servingHealthy || bootstrapEligible), "unsafe bootstrap health = %q, node=%t serving=%t bootstrap=%t", nodeStatus, nodeHealthy, servingHealthy, bootstrapEligible)
 		})
 	}
 }
@@ -197,12 +192,10 @@ func TestInventoryProducerPublishesBootstrapHealthyHeartbeat(t *testing.T) {
 		var heartbeat edgecontrol.GroupInventoryHeartbeat
 		mustNoErr(t, json.NewDecoder(request.Body).Decode(&heartbeat))
 		instance := heartbeat.Inventory.Instances[0]
-		if !instance.NodeHealthy || instance.EffectiveHealthy || instance.ServingHealthy == nil || *instance.ServingHealthy ||
+		testkit.Requiref(t, !(!instance.NodeHealthy || instance.EffectiveHealthy || instance.ServingHealthy == nil || *instance.ServingHealthy ||
 			instance.NodeStatus != model.EdgeHealthHealthy || instance.BootstrapEligibility == nil ||
 			instance.BootstrapEligibility.GroupID != groupID || instance.BootstrapEligibility.ReleaseEpoch != sourceCommit ||
-			instance.BootstrapEligibility.ProducerGeneration != 3 || instance.BootstrapEligibility.ValidUntil.IsZero() {
-			t.Fatalf("bootstrap heartbeat did not separate bootstrap from serving health: %+v", instance)
-		}
+			instance.BootstrapEligibility.ProducerGeneration != 3 || instance.BootstrapEligibility.ValidUntil.IsZero()), "bootstrap heartbeat did not separate bootstrap from serving health: %+v", instance)
 		return inventoryJSONResponse(http.StatusCreated, edgecontrol.GroupInventoryHeartbeatReceipt{
 			Schema: edgecontrol.GroupInventoryHeartbeatReceiptSchemaV1, GroupID: groupID, Sequence: 3,
 			Generation: "inventory-bootstrap", InventoryDigest: "sha256:" + strings.Repeat("d", 64),
@@ -266,9 +259,7 @@ func TestInventoryProducerInteroperatesWithGroupAuthorityVerifierAndDurableLedge
 	service.mu.Unlock()
 	mustNoErr(t, service.InventoryHeartbeatOnce(context.Background()))
 	producer, exists, err := store.ReadGroupInventoryProducerState(context.Background(), groupID)
-	if err != nil || !exists || producer.Generation != 1 || len(producer.Observations) != 1 || producer.Observations[0].NodeID != nodeID {
-		t.Fatalf("durable producer ledger=%+v exists=%t err=%v", producer, exists, err)
-	}
+	testkit.Requiref(t, !(err != nil || !exists || producer.Generation != 1 || len(producer.Observations) != 1 || producer.Observations[0].NodeID != nodeID), "durable producer ledger=%+v exists=%t err=%v", producer, exists, err)
 }
 
 func TestInventoryProducerInactiveSlotDoesNotWriteAndCrossGroupIdentityFailsClosed(t *testing.T) {
@@ -293,9 +284,7 @@ func TestInventoryProducerInactiveSlotDoesNotWriteAndCrossGroupIdentityFailsClos
 		return nil, nil
 	})}
 	mustNoErr(t, service.InventoryHeartbeatOnce(context.Background()))
-	if service.Status().InventoryProducerActive {
-		t.Fatal("inactive slot claimed inventory producer authority")
-	}
+	testkit.Require(t, !service.Status().InventoryProducerActive, "inactive slot claimed inventory producer authority")
 
 	edgeConfig.EdgeSlot = model.EdgeSlotA
 	active := NewServiceWithEdgeSources(edgeConfig, RouteBundleSourceConfig{}, producer, log.New(io.Discard, "", 0))
@@ -386,10 +375,8 @@ func testInventoryProducerRetry(t *testing.T, failure string) {
 			}
 			return inventoryJSONResponse(http.StatusConflict, map[string]string{"schema": "edge-control-error/v1", "error": "sequence_conflict"}), nil
 		}
-		if request.Header.Get("Authorization") == "" || heartbeat.ExpectedSequence != firstHeartbeat.ExpectedSequence+1 ||
-			heartbeat.ProducerGeneration != firstHeartbeat.ProducerGeneration+1 || heartbeat.Nonce == firstHeartbeat.Nonce {
-			t.Fatalf("retried heartbeat did not use a fresh authority cursor: first=%+v retry=%+v", firstHeartbeat, heartbeat)
-		}
+		testkit.Requiref(t, !(request.Header.Get("Authorization") == "" || heartbeat.ExpectedSequence != firstHeartbeat.ExpectedSequence+1 ||
+			heartbeat.ProducerGeneration != firstHeartbeat.ProducerGeneration+1 || heartbeat.Nonce == firstHeartbeat.Nonce), "retried heartbeat did not use a fresh authority cursor: first=%+v retry=%+v", firstHeartbeat, heartbeat)
 		return inventoryJSONResponse(http.StatusCreated, edgecontrol.GroupInventoryHeartbeatReceipt{
 			Schema: edgecontrol.GroupInventoryHeartbeatReceiptSchemaV1, GroupID: groupID, Sequence: 13,
 			Generation: "inventory-server-generation", InventoryDigest: "sha256:" + strings.Repeat("a", 64),

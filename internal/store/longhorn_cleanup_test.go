@@ -5,6 +5,7 @@ import (
 	"fugue/internal/model"
 	"testing"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -29,9 +30,7 @@ func TestPGLonghornReconciliationProjectionAndReferenceGuard(t *testing.T) {
 	mock.ExpectQuery(`(?s)SELECT id, run_id, backend_id.*jsonb_build_object.*WHERE kind = 'longhorn-snapshot' ORDER BY created_at DESC, id DESC LIMIT \$1`).WithArgs(501).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "run_id", "backend_id", "tenant_id", "status", "protected", "deleted_at", "physical_deleted_at", "physical_delete_attempted_at", "physical_delete_error", "metadata"}).AddRow("artifact-one", "run-one", "backend-one", nil, "deleted", false, nil, nil, nil, "", raw))
 	items, err := s.ListLonghornReconciliationArtifacts(501)
-	if err != nil || len(items) != 1 || items[0].Artifact.Manifest.Metadata[model.BackupLonghornCleanupVersionKey] != "1" {
-		t.Fatalf("projection: %+v %v", items, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(items) != 1 || items[0].Artifact.Manifest.Metadata[model.BackupLonghornCleanupVersionKey] != "1"), "projection: %+v %v", items, err)
 	mock.ExpectQuery(`(?s)SELECT EXISTS.*longhorn_backup_url.*a.id <> \$2.*fugue_backup_restore_plans.*fugue_backup_restore_runs`).WithArgs("s3://example@auto/root?backup=one&volume=one", "artifact-one").WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
 	items[0].Artifact.Manifest.Metadata["longhorn_backup_url"] = "s3://example@auto/root?backup=one&volume=one"
 	if referenced, err := s.LonghornBackupHasOtherReferences(items[0].Artifact); err != nil || !referenced {

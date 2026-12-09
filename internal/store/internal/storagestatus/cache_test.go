@@ -8,14 +8,13 @@ import (
 	"time"
 
 	"fugue/internal/storageaudit"
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
 func TestStorageLifecycleStatusReadsOnlyWorkerProjection(t *testing.T) {
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer db.Close()
 	var status Cache
 	policy := storageaudit.Policy{Version: 1, Mode: "audit", EffectiveFrom: time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
@@ -42,9 +41,7 @@ func TestStorageLifecycleStatusReadsOnlyWorkerProjection(t *testing.T) {
 	}
 	copy := status.Snapshot()
 	copy.Sample.Relations[0].TotalBytes = 999
-	if status.Snapshot().Sample.Relations[0].TotalBytes != 0 {
-		t.Fatal("diagnostic caller changed the sample cache")
-	}
+	testkit.Require(t, status.Snapshot().Sample.Relations[0].TotalBytes == 0, "diagnostic caller changed the sample cache")
 	mock.ExpectQuery(query).WillReturnError(errors.New("transient database failure"))
 	status.Refresh(t.Context(), db)
 	if got := status.Snapshot(); got.Sample == nil || got.Sample.DatabaseBytes != 8192 ||
@@ -57,7 +54,5 @@ func TestStorageLifecycleStatusReadsOnlyWorkerProjection(t *testing.T) {
 	if got := status.Snapshot(); got.Sample == nil || !got.LastRunFailed {
 		t.Fatalf("unexpected owner replaced the worker sample: %+v", got)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, mock.ExpectationsWereMet())
 }

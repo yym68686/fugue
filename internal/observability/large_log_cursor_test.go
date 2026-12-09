@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
@@ -32,17 +33,11 @@ func TestCursorReadsLargeLineIndependentlyOfHTTPBodyLimit(t *testing.T) {
 		c.collectCursorTarget(t.Context(), target, &budget)
 		v, _ := p.DiagnosticSources(t.Context())
 		row := v.(map[string]any)["sources"].([]logSourceObservation)[0]
-		if row.LineLimitBytes != limit {
-			t.Fatal("missing source bound")
-		}
+		testkit.Require(t, row.LineLimitBytes == limit, "missing source bound")
 		if limit > len(line) {
-			if row.Outcome != "drained" || row.Lines != 2 || row.MaxLineBytes < len(line) || p.kubernetesLogErrors.Load() != 0 {
-				t.Fatalf("large record failed: %+v", row)
-			}
+			testkit.Requiref(t, !(row.Outcome != "drained" || row.Lines != 2 || row.MaxLineBytes < len(line) || p.kubernetesLogErrors.Load() != 0), "large record failed: %+v", row)
 			c.collectCursorTarget(t.Context(), target, &budget)
-			if p.kubernetesLogLines.Load() != 2 {
-				t.Fatal("large record replayed")
-			}
+			testkit.Require(t, p.kubernetesLogLines.Load() == 2, "large record replayed")
 		} else if row.Outcome != "scan_error" || row.ErrorClass != "line_too_long" || row.Lines != 0 || row.PendingAt.IsZero() || !row.CursorBefore.Equal(row.CursorAfter) {
 			t.Fatalf("oversize record skipped or hidden: %+v", row)
 		}

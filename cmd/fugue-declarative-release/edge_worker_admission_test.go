@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/declarativerelease"
+	"fugue/internal/testkit"
 )
 
 func TestInactiveWorkersCanStartFromMixedSlots(t *testing.T) {
@@ -29,10 +30,8 @@ func TestInactiveWorkersCanStartFromMixedSlots(t *testing.T) {
 				}
 				return tc.secondError
 			})
-			if calls != tc.wantChecks || (err != nil) != (tc.wantFailure || tc.wantWait) ||
-				errors.Is(err, declarativerelease.ErrInactiveWorkerDraining) != tc.wantWait {
-				t.Fatalf("calls %d, error %v", calls, err)
-			}
+			testkit.Requiref(t, !(calls != tc.wantChecks || (err != nil) != (tc.wantFailure || tc.wantWait) ||
+				errors.Is(err, declarativerelease.ErrInactiveWorkerDraining) != tc.wantWait), "calls %d, error %v", calls, err)
 		})
 	}
 }
@@ -42,9 +41,7 @@ func TestWorkerWaitRepreparePreservesInputs(t *testing.T) {
 	fresh := p
 	fresh.PlanDigest = "fresh"
 	fresh.Prewrite.ResourceVersion = "5"
-	if !sameWorkerWaitInputs(p, fresh) {
-		t.Fatal("fresh prewrite rejected status-only movement")
-	}
+	testkit.Require(t, sameWorkerWaitInputs(p, fresh), "fresh prewrite rejected status-only movement")
 	for _, change := range []func(*declarativerelease.ExecutionPlan){
 		func(next *declarativerelease.ExecutionPlan) {
 			next.Prewrite.Resources = []declarativerelease.ResourceObservation{{UID: "replacement"}}
@@ -57,8 +54,6 @@ func TestWorkerWaitRepreparePreservesInputs(t *testing.T) {
 	} {
 		next := fresh
 		change(&next)
-		if sameWorkerWaitInputs(p, next) {
-			t.Fatal("drifted scope accepted")
-		}
+		testkit.Require(t, !sameWorkerWaitInputs(p, next), "drifted scope accepted")
 	}
 }

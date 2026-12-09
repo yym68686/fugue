@@ -13,6 +13,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestComparisonHistorySurvivesAvailabilityPublicationAndRestart(t *testing.T) {
@@ -42,9 +43,7 @@ func TestComparisonHistorySurvivesAvailabilityPublicationAndRestart(t *testing.T
 			if fact.Type != "A" {
 				continue
 			}
-			if fact.PhysicalSelection != nil || len(fact.PhysicalEvidence) != 0 || len(fact.RetainedPhysicalEvidence) == 0 {
-				t.Fatal("fallback conflated serving selection and comparison history")
-			}
+			testkit.Require(t, !(fact.PhysicalSelection != nil || len(fact.PhysicalEvidence) != 0 || len(fact.RetainedPhysicalEvidence) == 0), "fallback conflated serving selection and comparison history")
 			input := platformconfig.RuntimeSnapshot{IntentGeneration: "intent-a", PolicyGeneration: "policy-a", DNSSelections: []platformconfig.DNSSelectionObservation{fact}}
 			s, _, _ := qualityRestoreInputFixture(t, input)
 			ctx, err := s.prepareHistoricalQualityContext(t.Context(), "global")
@@ -59,10 +58,8 @@ func TestComparisonHistorySurvivesAvailabilityPublicationAndRestart(t *testing.T
 			current := receipt.Snapshot
 			current.Policy, current.CapturedAt = edgequality.DefaultPairedContinuityPolicy(), time.Now().UTC()
 			s.bindHistoricalQualityEvidence(ctx, &current, fact.NodeID)
-			if current.HistoricalEvidence == nil || current.HistoricalEvidence.Receipt.Digest != receipt.Digest ||
-				!current.HistoricalEvidence.Selection.CapturedAt.Equal(selection.CapturedAt) {
-				t.Fatal("fallback/restart lost or renewed original comparison")
-			}
+			testkit.Require(t, !(current.HistoricalEvidence == nil || current.HistoricalEvidence.Receipt.Digest != receipt.Digest ||
+				!current.HistoricalEvidence.Selection.CapturedAt.Equal(selection.CapturedAt)), "fallback/restart lost or renewed original comparison")
 		}
 	}
 }
@@ -80,19 +77,13 @@ func TestRetainedComparisonNeverPromotesLearningOrReplacesNewerEvidence(t *testi
 		}
 	}
 	fact.RetainedPhysicalEvidence, fact.PhysicalEvidence = nil, bad
-	if len(retainedPhysicalHistory(fact, nil)) != 0 {
-		t.Fatal("learning was upgraded to a historical comparison")
-	}
+	testkit.Require(t, len(retainedPhysicalHistory(fact, nil)) == 0, "learning was upgraded to a historical comparison")
 	fact.Hostname, fact.PhysicalEvidence = "other.example.test", good
-	if len(retainedPhysicalHistory(fact, nil)) != 0 {
-		t.Fatal("history crossed a DNS query boundary")
-	}
+	testkit.Require(t, len(retainedPhysicalHistory(fact, nil)) == 0, "history crossed a DNS query boundary")
 	fact.Hostname, fact.PhysicalEvidence = measured.Snapshot.Hostname, good
 	fact.PhysicalSelection, _ = compileBoundPhysicalQualitySelection(measured, measured.Snapshot.CapturedAt)
 	fact.PhysicalSelection.PrimaryEdgeID = "tampered"
-	if len(retainedPhysicalHistory(fact, nil)) != 0 {
-		t.Fatal("audit retention laundered a mismatched declared selection")
-	}
+	testkit.Require(t, len(retainedPhysicalHistory(fact, nil)) == 0, "audit retention laundered a mismatched declared selection")
 	newerSnapshot := measured.Snapshot
 	newerSnapshot.CapturedAt = newerSnapshot.CapturedAt.Add(time.Second)
 	newer, err := edgequality.Capture(newerSnapshot)
@@ -122,9 +113,7 @@ func TestPreparedHistoricalFactsAreSharedWithoutStorageReads(t *testing.T) {
 	for i := 0; i < 32; i++ {
 		workers.Go(func() {
 			facts, err := s.historicalQualityFacts(ctx, source, "dns-a", "app.example.test")
-			if err != nil || !reflect.DeepEqual(facts, []historicalQualityFact{fact}) {
-				t.Error("prepared read not shared", err)
-			}
+			testkit.Check(t, !(err != nil || !reflect.DeepEqual(facts, []historicalQualityFact{fact})), "prepared read not shared", err)
 		})
 	}
 	workers.Wait()
@@ -154,9 +143,7 @@ func TestHistoricalSelectionBudgetIsBoundedAndIdempotent(t *testing.T) {
 	needed := boundedHistoricalQualitySelector(map[string]bool{"dns-a\x00app.example.test": true}, &remaining)
 	summary := store.CompilerDNSSelectionSummary{NodeID: "dns-a", Hostname: "app.example.test", Type: "A", HasRetainedEvidence: true, EvidenceBytes: 90}
 	for i := 0; i < 3; i++ {
-		if !needed(summary) || remaining != 10 {
-			t.Fatal("storage fallback spent the same body budget twice")
-		}
+		testkit.Require(t, !(!needed(summary) || remaining != 10), "storage fallback spent the same body budget twice")
 	}
 	for _, mutate := range []func(*store.CompilerDNSSelectionSummary){
 		func(s *store.CompilerDNSSelectionSummary) { s.Hostname = "other.example.test" },
@@ -165,15 +152,11 @@ func TestHistoricalSelectionBudgetIsBoundedAndIdempotent(t *testing.T) {
 	} {
 		other := summary
 		mutate(&other)
-		if needed(other) || remaining != 10 {
-			t.Fatal("bounded selection widened query scope or byte budget")
-		}
+		testkit.Require(t, !(needed(other) || remaining != 10), "bounded selection widened query scope or byte budget")
 	}
 	remaining = 80
 	needed = boundedHistoricalQualitySelector(nil, &remaining)
-	if needed(summary) || remaining != 80 {
-		t.Fatal("oversized optional history consumed live capture budget")
-	}
+	testkit.Require(t, !(needed(summary) || remaining != 80), "oversized optional history consumed live capture budget")
 }
 
 func TestReplayablePhysicalHistoryMetaCachesPositiveAndNegativeResults(t *testing.T) {
@@ -183,13 +166,9 @@ func TestReplayablePhysicalHistoryMetaCachesPositiveAndNegativeResults(t *testin
 	bad, _ := json.Marshal(learning)
 
 	at1, digest1, ok1 := replayablePhysicalHistoryMeta(good, measured.Snapshot.Hostname)
-	if !ok1 || at1.IsZero() || digest1 == "" {
-		t.Fatalf("expected positive replayable meta, got ok=%t at=%v digest=%q", ok1, at1, digest1)
-	}
+	testkit.Requiref(t, !(!ok1 || at1.IsZero() || digest1 == ""), "expected positive replayable meta, got ok=%t at=%v digest=%q", ok1, at1, digest1)
 	at2, digest2, ok2 := replayablePhysicalHistoryMeta(good, measured.Snapshot.Hostname)
-	if !ok2 || !at2.Equal(at1) || digest2 != digest1 {
-		t.Fatalf("cached positive meta drifted: (%v,%q,%t) vs (%v,%q,%t)", at2, digest2, ok2, at1, digest1, ok1)
-	}
+	testkit.Requiref(t, !(!ok2 || !at2.Equal(at1) || digest2 != digest1), "cached positive meta drifted: (%v,%q,%t) vs (%v,%q,%t)", at2, digest2, ok2, at1, digest1, ok1)
 
 	if _, _, ok := replayablePhysicalHistoryMeta(bad, measured.Snapshot.Hostname); ok {
 		t.Fatal("learning receipt must not be replayable")
@@ -217,9 +196,7 @@ func TestPriorQualityHistoryIndexCacheStoreLookupEvict(t *testing.T) {
 	emptyIndex := &priorQualityHistoryIndex{}
 	storePriorQualityHistoryIndex(key, emptyIndex)
 	got, ok := lookupPriorQualityHistoryIndex(key)
-	if !ok || got != emptyIndex {
-		t.Fatalf("expected stored index, got ok=%t ptr=%v", ok, got)
-	}
+	testkit.Requiref(t, !(!ok || got != emptyIndex), "expected stored index, got ok=%t ptr=%v", ok, got)
 	evictPriorQualityHistoryIndex(key)
 	if _, ok := lookupPriorQualityHistoryIndex(key); ok {
 		t.Fatal("expected cache miss after evict")

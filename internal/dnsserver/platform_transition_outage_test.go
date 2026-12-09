@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/routeprobe"
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -75,14 +76,10 @@ func TestDNSOutageUsesExactLateTransitionProofWithinOriginalDeadline(t *testing.
 			q := new(dns.Msg)
 			q.SetQuestion(dns.Fqdn(host), dns.TypeA)
 			got := refreshed.answer(q, "", time.Now().UTC())
-			if (got.Rcode == dns.RcodeSuccess && len(got.Answer) > 0) != (scenario == "exact") {
-				t.Fatalf("late transition proof result: %s", got)
-			}
+			testkit.Requiref(t, (got.Rcode == dns.RcodeSuccess && len(got.Answer) > 0) == (scenario == "exact"), "late transition proof result: %s", got)
 			if scenario == "exact" {
 				for _, fact := range refreshed.transition.state.facts {
-					if !fact.Ready || fact.Proof.ValidUntil.After(deadline) || fact.Proof.TrafficRelease.ReleaseID != candidate.Release.ID {
-						t.Fatal("transition changed proof identity or extended its deadline", fact)
-					}
+					testkit.Require(t, !(!fact.Ready || fact.Proof.ValidUntil.After(deadline) || fact.Proof.TrafficRelease.ReleaseID != candidate.Release.ID), "transition changed proof identity or extended its deadline", fact)
 				}
 				if got := refreshed.answer(q, "", deadline.Add(time.Millisecond)); got.Rcode != dns.RcodeServerFailure {
 					t.Fatal("offline transition outlived its original deadline")
@@ -92,14 +89,10 @@ func TestDNSOutageUsesExactLateTransitionProofWithinOriginalDeadline(t *testing.
 					t.Fatal("late transition cannot replay", replay, err)
 				}
 				second, err := s.refreshedDNSServingFacts(context.Background(), refreshed, probe, "control_plane_unavailable", nil, nil)
-				if err != nil || second.answer(q, "", deadline.Add(time.Millisecond)).Rcode != dns.RcodeServerFailure {
-					t.Fatal("repeated offline observations renewed pending authority", err)
-				}
+				testkit.Require(t, !(err != nil || second.answer(q, "", deadline.Add(time.Millisecond)).Rcode != dns.RcodeServerFailure), "repeated offline observations renewed pending authority", err)
 			}
-			if !reflect.DeepEqual(refreshed.record, old.record) || refreshed.transition.state.record.Positive ||
-				string(before) != string(mustDNSJSON(t, []any{old.record, old.facts, next.record, next.facts})) {
-				t.Fatal("offline observation mutated or promoted a publication")
-			}
+			testkit.Require(t, !(!reflect.DeepEqual(refreshed.record, old.record) || refreshed.transition.state.record.Positive ||
+				string(before) != string(mustDNSJSON(t, []any{old.record, old.facts, next.record, next.facts}))), "offline observation mutated or promoted a publication")
 		})
 	}
 }

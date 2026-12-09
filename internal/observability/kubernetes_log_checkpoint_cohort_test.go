@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -33,9 +34,7 @@ func (m multiCohortLease) Get(ctx context.Context, name string, opts metav1.GetO
 
 func TestScopedLogCohortOnlyWithdrawsNamedNamespacesOnItsNode(t *testing.T) {
 	for _, invalid := range []string{",fg-a", "fg-a,", "fg-b,fg-a", "fg-a,fg-a", "fg-", "fg-a,*", "fg-a, FG-b"} {
-		if validLogCohortScope(invalid) {
-			t.Fatalf("accepted invalid scope %q", invalid)
-		}
+		testkit.Requiref(t, !validLogCohortScope(invalid), "accepted invalid scope %q", invalid)
 	}
 	local, newNamespace, remote := runningLogPod("local"), runningLogPod("newns"), runningLogPod("remote")
 	local.Namespace, local.Spec.NodeName = "fg-a", "node"
@@ -43,9 +42,7 @@ func TestScopedLogCohortOnlyWithdrawsNamedNamespacesOnItsNode(t *testing.T) {
 	remote.Namespace, remote.Spec.NodeName = "fg-a", "another-node"
 	c, _ := coverageCollector(t, Config{KubernetesLogOtherNodesViaAPI: true, KubernetesLogNamespacePrefixes: []string{"fg-"}},
 		func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path != "/api/v1/pods" {
-				t.Errorf("unexpected discovery path: %s", r.URL.Path)
-			}
+			testkit.Checkf(t, r.URL.Path == "/api/v1/pods", "unexpected discovery path: %s", r.URL.Path)
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(corev1.PodList{Items: []corev1.Pod{local, newNamespace, remote}})
 		})
@@ -57,13 +54,9 @@ func TestScopedLogCohortOnlyWithdrawsNamedNamespacesOnItsNode(t *testing.T) {
 		t.Fatalf("scoped delegation lost unrelated coverage or selected both sides: targets=%d inventory=%+v complete=%t", len(targets), inv, ok)
 	}
 	checkpoint := logCheckpointState{Version: 2, Sources: map[string]logCheckpointPosition{}, Cohorts: c.cohorts}
-	if checkpoint.validCohortFormat() {
-		t.Fatal("scoped ownership was hidden in a v2 checkpoint")
-	}
+	testkit.Require(t, !checkpoint.validCohortFormat(), "scoped ownership was hidden in a v2 checkpoint")
 	checkpoint.Version = 3
-	if !checkpoint.validCohortFormat() || checkpoint.canAddCohort(logCheckpointCohort{}) {
-		t.Fatal("scoped ownership allowed a downgrade to whole-node exclusions")
-	}
+	testkit.Require(t, !(!checkpoint.validCohortFormat() || checkpoint.canAddCohort(logCheckpointCohort{})), "scoped ownership allowed a downgrade to whole-node exclusions")
 }
 
 func TestCohortActivationFencesBeforeGrantAndResumesPartialCommit(t *testing.T) {
@@ -91,18 +84,14 @@ func TestCohortActivationFencesBeforeGrantAndResumesPartialCommit(t *testing.T) 
 	if err := activate(); !errors.Is(err, parent.updateErr) {
 		t.Fatalf("unexpected predecessor CAS result: %v", err)
 	}
-	if !binding.matchesReleasedLease(parent.lease) || receiverAPI.lease.Annotations[logCheckpointPointerAnnotation] != "" {
-		t.Fatal("failed predecessor CAS changed ownership")
-	}
+	testkit.Require(t, !(!binding.matchesReleasedLease(parent.lease) || receiverAPI.lease.Annotations[logCheckpointPointerAnnotation] != ""), "failed predecessor CAS changed ownership")
 	parent.updateErr = nil
 	receiverAPI.updateErr = errors.New("receiver CAS unavailable")
 	if err := activate(); !errors.Is(err, receiverAPI.updateErr) {
 		t.Fatalf("unexpected receiver CAS result: %v", err)
 	}
-	if parent.lease.Annotations[cohortLeaseKey(binding.NodeName)] == "" ||
-		receiverAPI.lease.Annotations[logCheckpointPointerAnnotation] != "" {
-		t.Fatal("partial commit did not fence predecessor while keeping receiver inactive")
-	}
+	testkit.Require(t, !(parent.lease.Annotations[cohortLeaseKey(binding.NodeName)] == "" ||
+		receiverAPI.lease.Annotations[logCheckpointPointerAnnotation] != ""), "partial commit did not fence predecessor while keeping receiver inactive")
 	if _, allowed, err := receiver.acquire(ctx, now); err != nil || allowed {
 		t.Fatalf("only prepared receiver may not collect: allowed=%t err=%v", allowed, err)
 	}
@@ -110,9 +99,7 @@ func TestCohortActivationFencesBeforeGrantAndResumesPartialCommit(t *testing.T) 
 		t.Fatal("legacy restoration bypassed the cohort fence")
 	}
 	parentRaw, err := predecessor.readDiskCheckpoint(parent.lease.Annotations[logCheckpointPointerAnnotation])
-	if err != nil || !strings.HasPrefix(string(parentRaw), `{"v":2,`) {
-		t.Fatalf("predecessor can be read by a version-1 collector: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || !strings.HasPrefix(string(parentRaw), `{"v":2,`)), "predecessor can be read by a version-1 collector: %v", err)
 	// A newly started predecessor can already resume unrelated cohorts.
 	p := checkpointStore(t, parent)
 	p.directory = predecessor.directory
@@ -140,10 +127,8 @@ func TestCohortActivationFencesBeforeGrantAndResumesPartialCommit(t *testing.T) 
 	}
 	node.UID = binding.NodeUID
 	received, allowed, err := receiver.acquire(ctx, now)
-	if err != nil || !allowed || !reflect.DeepEqual(received.Sources, oldState.Sources) ||
-		received.ReplayFloor != oldState.ReplayFloor || !reflect.DeepEqual(received.ReplayFilter, oldState.ReplayFilter) {
-		t.Fatalf("activated receiver changed its exact or compacted progress: allowed=%t err=%v", allowed, err)
-	}
+	testkit.Requiref(t, !(err != nil || !allowed || !reflect.DeepEqual(received.Sources, oldState.Sources) ||
+		received.ReplayFloor != oldState.ReplayFloor || !reflect.DeepEqual(received.ReplayFilter, oldState.ReplayFilter)), "activated receiver changed its exact or compacted progress: allowed=%t err=%v", allowed, err)
 	mustNoErr(t, p.save(ctx, got, now, true))
 	mustNoErr(t, receiver.save(ctx, received, now, true))
 	if err := receiver.cancelPreparedCohort(ctx, predecessor, uid, binding); err == nil || parent.lease.Annotations[cohortLeaseKey(binding.NodeName)] == "" {
@@ -205,9 +190,7 @@ func TestCohortCancelFencesAnUngrantedReceiverBeforeReinstatingParent(t *testing
 	if err := cancel(); !errors.Is(err, parent.updateErr) {
 		t.Fatalf("failed to exercise partial cancellation: %v", err)
 	}
-	if receiverAPI.lease.Annotations[logCheckpointCohortCancelled] == "" || parent.lease.Annotations[cohortLeaseKey(binding.NodeName)] == "" {
-		t.Fatal("failed cancellation did not persist its fail-closed boundary")
-	}
+	testkit.Require(t, !(receiverAPI.lease.Annotations[logCheckpointCohortCancelled] == "" || parent.lease.Annotations[cohortLeaseKey(binding.NodeName)] == ""), "failed cancellation did not persist its fail-closed boundary")
 	if _, err := receiver.readDiskCheckpoint(receiverAPI.lease.Annotations[logCheckpointSeedPointerAnnotation]); err == nil ||
 		receiverAPI.lease.Annotations[logCheckpointSeedOriginAnnotation] != "" {
 		t.Fatal("a release without knowledge of the cancellation marker can still consume the seed")
@@ -224,11 +207,9 @@ func TestCohortCancelFencesAnUngrantedReceiverBeforeReinstatingParent(t *testing
 	p := checkpointStore(t, parent)
 	p.directory = predecessor.directory
 	state, allowed, err := p.acquire(ctx, now)
-	if err != nil || !allowed || len(state.Cohorts) != 0 || state.Version != 2 ||
+	testkit.Requiref(t, !(err != nil || !allowed || len(state.Cohorts) != 0 || state.Version != 2 ||
 		!reflect.DeepEqual(state.Sources, original.Sources) || state.ReplayFloor != original.ReplayFloor ||
-		!reflect.DeepEqual(state.ReplayFilter, original.ReplayFilter) {
-		t.Fatalf("predecessor did not recover its durable progress: allowed=%t err=%v", allowed, err)
-	}
+		!reflect.DeepEqual(state.ReplayFilter, original.ReplayFilter)), "predecessor did not recover its durable progress: allowed=%t err=%v", allowed, err)
 }
 
 func TestRemoteCohortRequiresPreparedReceiptAndExclusiveWithdrawal(t *testing.T) {
@@ -290,10 +271,8 @@ func TestRemoteCohortRequiresPreparedReceiptAndExclusiveWithdrawal(t *testing.T)
 		t.Fatalf("grant retry was not an exact readback: %v", err)
 	}
 	got, allowed, err := receiver.acquire(ctx, now)
-	if err != nil || !allowed || !reflect.DeepEqual(got.Sources, original.Sources) || got.ReplayFloor != original.ReplayFloor ||
-		!reflect.DeepEqual(got.ReplayFilter, original.ReplayFilter) {
-		t.Fatalf("remote grant changed or failed to authorize the saved progress: %t, %v", allowed, err)
-	}
+	testkit.Requiref(t, !(err != nil || !allowed || !reflect.DeepEqual(got.Sources, original.Sources) || got.ReplayFloor != original.ReplayFloor ||
+		!reflect.DeepEqual(got.ReplayFilter, original.ReplayFilter)), "remote grant changed or failed to authorize the saved progress: %t, %v", allowed, err)
 	got.Sources[logCheckpointKey("new-source")] = logCheckpointPosition{Time: now.UnixNano(), Visited: now.Unix()}
 	mustNoErr(t, receiver.save(ctx, got, now, true))
 	mustNoErr(t, grant())
@@ -334,20 +313,16 @@ func TestRemoteCohortCancellationRecoversAfterSourceCASWithoutReceiverDisk(t *te
 	if err := cancel(); !errors.Is(err, parentAPI.updateErr) {
 		t.Fatalf("did not report partial cancellation: %v", err)
 	}
-	if receiverAPI.lease.Annotations[logCheckpointCohortCancelled] == "" ||
-		parentAPI.lease.Annotations[cohortLeaseKey(b.NodeName)] == "" {
-		t.Fatal("partial cancellation did not fence receiver before restoring source")
-	}
+	testkit.Require(t, !(receiverAPI.lease.Annotations[logCheckpointCohortCancelled] == "" ||
+		parentAPI.lease.Annotations[cohortLeaseKey(b.NodeName)] == ""), "partial cancellation did not fence receiver before restoring source")
 	if err := receiver.grantRemoteCohort(ctx, &sourceView, nodes, uid, b); err == nil {
 		t.Fatal("cancelled receiver could still race a grant")
 	}
 	parentAPI.updateErr = nil
 	mustNoErr(t, cancel())
 	restored, err := source.readCommittedCheckpoint(parentAPI.lease)
-	if err != nil || len(restored.Cohorts) != 0 || !reflect.DeepEqual(restored.Sources, original.Sources) ||
-		restored.ReplayFloor != original.ReplayFloor || !reflect.DeepEqual(restored.ReplayFilter, original.ReplayFilter) {
-		t.Fatalf("cancellation did not restore exact incumbent progress: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || len(restored.Cohorts) != 0 || !reflect.DeepEqual(restored.Sources, original.Sources) ||
+		restored.ReplayFloor != original.ReplayFloor || !reflect.DeepEqual(restored.ReplayFilter, original.ReplayFilter)), "cancellation did not restore exact incumbent progress: %v", err)
 	parentRev, receiverRev := parentAPI.revision, receiverAPI.revision
 	if err := cancel(); err != nil || parentAPI.revision != parentRev || receiverAPI.revision != receiverRev {
 		t.Fatalf("cancel retry was not a readback: %v", err)
@@ -380,9 +355,7 @@ func TestDelegatedNodeDoesNotEnterPredecessorLogInventory(t *testing.T) {
 	delegated.Status.ContainerStatuses[0].LastTerminationState.Terminated = &corev1.ContainerStateTerminated{}
 	remaining := runningLogPod("remaining")
 	c, _ := coverageCollector(t, Config{Enabled: true}, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/pods" {
-			t.Errorf("inventory unexpectedly read log data: %s", r.URL.Path)
-		}
+		testkit.Checkf(t, r.URL.Path == "/api/v1/pods", "inventory unexpectedly read log data: %s", r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(corev1.PodList{Items: []corev1.Pod{delegated, remaining}})
 	})

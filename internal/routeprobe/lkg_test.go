@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/routeproof"
+	"fugue/internal/testkit"
 )
 
 func TestRetainedProofRequiresExplicitModeAndOriginalExpiredLease(t *testing.T) {
@@ -36,12 +37,8 @@ func TestRetainedProofRequiresExplicitModeAndOriginalExpiredLease(t *testing.T) 
 				h.Set(routeproof.ExpiryHeader, now.Add(-time.Second).Format(time.RFC3339Nano))
 			}
 			proof, err := parseResponse(&http.Response{StatusCode: 204, Header: h}, nonce, now, scenario != "unsolicited")
-			if (err == nil) != (scenario == "valid") {
-				t.Fatal(proof, err)
-			}
-			if scenario == "valid" && !proof.BundleValidUntil.Equal(now.Add(-time.Minute)) {
-				t.Fatal("original expiry lost", proof)
-			}
+			testkit.Require(t, (err == nil) == (scenario == "valid"), proof, err)
+			testkit.Require(t, !(scenario == "valid" && !proof.BundleValidUntil.Equal(now.Add(-time.Minute))), "original expiry lost", proof)
 		})
 	}
 }

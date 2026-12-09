@@ -3,6 +3,7 @@ package edgetopology
 import (
 	"bytes"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"os"
 	"reflect"
 	"strings"
@@ -12,30 +13,22 @@ import (
 func productionIntent(t *testing.T) Intent {
 	t.Helper()
 	raw, err := os.ReadFile("../../deploy/edge/topology.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	intent, err := Decode(bytes.NewReader(raw))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	return intent
 }
 
 func TestProductionTopologyRetainsLegacyAuthorityBindings(t *testing.T) {
 	intent := productionIntent(t)
 	raw, err := os.ReadFile("../../deploy/releases/edge-groups.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	var registry struct {
 		Groups []struct {
 			GroupID string `json:"groupId"`
 		} `json:"groups"`
 	}
-	if err := json.Unmarshal(raw, &registry); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(raw, &registry))
 	configured := make(map[string]struct{}, len(intent.Cells))
 	for _, cell := range intent.Cells {
 		configured[cell.LegacyGroupID] = struct{}{}
@@ -80,16 +73,12 @@ func TestNeutralCellCanRetireLegacyGroupAlias(t *testing.T) {
 		t.Fatalf("neutral cell identity was rejected: %v", err)
 	}
 	audit := intent.Audit([]ObservedEdge{{ID: "vps-84c8f0a9", LegacyGroupID: "cell-public-a"}})
-	if len(audit.MismatchedGroups) != 0 || len(audit.UnknownEdges) != 0 {
-		t.Fatalf("neutral serving identity failed audit: %+v", audit)
-	}
+	testkit.Requiref(t, !(len(audit.MismatchedGroups) != 0 || len(audit.UnknownEdges) != 0), "neutral serving identity failed audit: %+v", audit)
 }
 
 func TestDecodeRejectsUnknownAndTrailingFields(t *testing.T) {
 	raw, err := os.ReadFile("../../deploy/edge/topology.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	for _, value := range [][]byte{
 		bytes.Replace(raw, []byte(`"schema_version"`), []byte(`"unknown_schema"`), 1),
 		append(append([]byte(nil), raw...), []byte(`{"schema_version":"edge-topology/v1"}`)...),
@@ -107,9 +96,7 @@ func TestAuditReportsDriftWithoutCreatingAuthorization(t *testing.T) {
 		{ID: "new-edge", LegacyGroupID: "edge-group-country-us"},
 	}
 	got := intent.Audit(observed)
-	if !reflect.DeepEqual(got.UnknownEdges, []string{"new-edge"}) ||
+	testkit.Requiref(t, !(!reflect.DeepEqual(got.UnknownEdges, []string{"new-edge"}) ||
 		!reflect.DeepEqual(got.MismatchedGroups, []string{"vps-591f4447"}) ||
-		!reflect.DeepEqual(got.UnobservedEdges, []string{"bwg", "vps-84c8f0a9"}) {
-		t.Fatalf("unexpected topology drift: %+v", got)
-	}
+		!reflect.DeepEqual(got.UnobservedEdges, []string{"bwg", "vps-84c8f0a9"})), "unexpected topology drift: %+v", got)
 }

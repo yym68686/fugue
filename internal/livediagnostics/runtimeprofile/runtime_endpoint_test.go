@@ -3,6 +3,7 @@ package runtimeprofile
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"io"
 	"net"
 	"net/http"
@@ -13,26 +14,16 @@ import (
 
 func TestRuntimeEndpointUsesLocalAuthenticatedSocketAndServesProfiles(t *testing.T) {
 	temporary, err := os.CreateTemp("/tmp", "fugue-diagnostics-*.sock")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	socketPath := temporary.Name()
-	if err := temporary.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(socketPath); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, temporary.Close())
+	testkit.NoErr(t, os.Remove(socketPath))
 	t.Cleanup(func() { _ = os.Remove(socketPath) })
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	if err := startRuntimeEndpointAt(ctx, "api", socketPath); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, startRuntimeEndpointAt(ctx, "api", socketPath))
 	info, err := os.Stat(socketPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	if info.Mode().Perm() != runtimeSocketMode() {
 		t.Fatalf("socket permissions=%o, want %o", info.Mode().Perm(), runtimeSocketMode())
 	}
@@ -43,27 +34,17 @@ func TestRuntimeEndpointUsesLocalAuthenticatedSocketAndServesProfiles(t *testing
 	defer transport.CloseIdleConnections()
 
 	response, err := client.Get("http://runtime/v1/status")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer response.Body.Close()
 	var status map[string]any
-	if err := json.NewDecoder(response.Body).Decode(&status); err != nil {
-		t.Fatal(err)
-	}
-	if status["component"] != "api" {
-		t.Fatalf("unexpected status: %+v", status)
-	}
+	testkit.NoErr(t, json.NewDecoder(response.Body).Decode(&status))
+	testkit.Requiref(t, status["component"] == "api", "unexpected status: %+v", status)
 
 	profileResponse, err := client.Get("http://runtime/v1/profile/heap")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer profileResponse.Body.Close()
 	profile, err := io.ReadAll(io.LimitReader(profileResponse.Body, 4<<20))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	if profileResponse.StatusCode != http.StatusOK || len(profile) == 0 {
 		t.Fatalf("heap profile status=%d bytes=%d", profileResponse.StatusCode, len(profile))
 	}

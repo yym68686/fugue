@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -135,7 +136,5 @@ func TestManagedImageDigestInUseMatchesPinnedWorkloadDigest(t *testing.T) {
 		"registry.push.example/fugue-apps/demo@" + digest: {},
 	})
 	mustNoErr(t, err)
-	if !inUse {
-		t.Fatal("expected digest-pinned workload reference to protect candidate tag")
-	}
+	testkit.Require(t, inUse, "expected digest-pinned workload reference to protect candidate tag")
 }

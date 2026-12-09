@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestImageReplicationTaskAdvisoryLockIdentityIsTextSafeAndUnambiguous(t *testing.T) {
@@ -20,14 +21,8 @@ func TestImageReplicationTaskAdvisoryLockIdentityIsTextSafeAndUnambiguous(t *tes
 	mustNoErr(t, err)
 	right, err := imageReplicationTaskAdvisoryLockIdentity(second)
 	mustNoErr(t, err)
-	if strings.ContainsRune(left, '\x00') || strings.ContainsRune(right, '\x00') {
-		t.Fatal("advisory lock identity must be valid PostgreSQL text without NUL bytes")
-	}
-	if left == right {
-		t.Fatalf("distinct task identities collided: %q", left)
-	}
+	testkit.Require(t, !(strings.ContainsRune(left, '\x00') || strings.ContainsRune(right, '\x00')), "advisory lock identity must be valid PostgreSQL text without NUL bytes")
+	testkit.Requiref(t, left != right, "distinct task identities collided: %q", left)
 	again, err := imageReplicationTaskAdvisoryLockIdentity(first)
-	if err != nil || again != left {
-		t.Fatalf("identity must be deterministic: %q vs %q (err=%v)", left, again, err)
-	}
+	testkit.Requiref(t, !(err != nil || again != left), "identity must be deterministic: %q vs %q (err=%v)", left, again, err)
 }

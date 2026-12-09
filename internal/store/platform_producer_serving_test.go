@@ -8,6 +8,7 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/platformproducer"
+	"fugue/internal/testkit"
 	"net/url"
 	"os"
 	"reflect"
@@ -35,17 +36,13 @@ func newServingFixture(t *testing.T, _ string, legacyPolicyInput ...bool) servin
 	var coldObjects *archiveTestObjects
 	if len(legacyPolicyInput) > 0 && legacyPolicyInput[0] {
 		t.Setenv("FUGUE_COMPILER_INPUT_ARCHIVE_MIGRATION_ENABLED", "true")
-		if s.db == nil {
-			t.Fatal("cold producer fixture requires isolated PostgreSQL")
-		}
+		testkit.Require(t, s.db != nil, "cold producer fixture requires isolated PostgreSQL")
 		prepareCompilerInputTestSchema(t, s)
 		snapshot := platformconfig.RuntimeSnapshot{Facts: map[string]any{"neutral_policy_source": true}}
 		var err error
 		coldDigest, err = platformconfig.RuntimeSnapshotDigest(snapshot)
 		mustNoErr(t, err)
-		if err = s.ensureLegacyCompilerInputFixture(snapshot, coldDigest); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, s.ensureLegacyCompilerInputFixture(snapshot, coldDigest))
 		coldObjects = &archiveTestObjects{}
 		backend := "sha256:" + strings.Repeat("b", 64)
 		if _, err = copyCompilerInputArchive(t.Context(), s.db, coldObjects, backend, CompilerInputArchiveMigrationOptions{Digest: coldDigest, Apply: true}); err != nil {
@@ -198,16 +195,12 @@ func assertProducedExpectationsPublished(t *testing.T, s *Store, parent model.Pl
 	}
 	seen := map[string]bool{}
 	for _, set := range sets {
-		if seen[set.ArtifactKind] || set.ScopeKey != parent.ScopeKey || set.CreatedAt.Before(release.ReleasedAt.Add(-time.Millisecond)) || !set.ConvergenceDeadline.After(release.ReleasedAt) || platformcontrol.ValidateDeclaredTrafficConsumerSet(parent, set) != nil {
-			t.Fatal("publication expectation identity or observation window differs", set)
-		}
+		testkit.Require(t, !(seen[set.ArtifactKind] || set.ScopeKey != parent.ScopeKey || set.CreatedAt.Before(release.ReleasedAt.Add(-time.Millisecond)) || !set.ConvergenceDeadline.After(release.ReleasedAt) || platformcontrol.ValidateDeclaredTrafficConsumerSet(parent, set) != nil), "publication expectation identity or observation window differs", set)
 		seen[set.ArtifactKind] = true
 		observed, err := s.ListPlatformConsumers(set.ArtifactKind, set.ScopeKey)
 		mustNoErr(t, err)
 		for _, fact := range observed {
-			if fact.ExpectedConsumerSetID == set.ID {
-				t.Fatal("promotion fabricated evidence for its new expectation")
-			}
+			testkit.Require(t, fact.ExpectedConsumerSetID != set.ID, "promotion fabricated evidence for its new expectation")
 		}
 	}
 }
@@ -218,9 +211,7 @@ func TestProducedTrafficLifecyclePostgres(t *testing.T) {
 		t.Skip("requires disposable PostgreSQL")
 	}
 	u, err := url.Parse(dsn)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("requires disposable loopback fugue_test database; each fixture uses its own schema")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires disposable loopback fugue_test database; each fixture uses its own schema")
 	testProducedTrafficLifecycle(t, dsn)
 }
 
@@ -259,9 +250,7 @@ func testProducedTrafficLifecycle(t *testing.T, dsn string) {
 		t.Fatal(err)
 	}
 	_, unchanged, found, err := s.GetActivePlatformArtifact(candidate.ArtifactKind, candidate.ScopeKey, "gray")
-	if failed == nil || err != nil || !found || unchanged.ID != baseline.release.ID {
-		t.Fatal("failed expectation insert exposed a new release", failed, unchanged, err)
-	}
+	testkit.Require(t, !(failed == nil || err != nil || !found || unchanged.ID != baseline.release.ID), "failed expectation insert exposed a new release", failed, unchanged, err)
 
 	_, gray, _, _, err := s.ReleaseProducedTrafficArtifact(candidate.ID, f.authority.ID, "gray", baseline.release.ID, full.ID, lkg.ArtifactID, "cohort=test", p)
 	mustNoErr(t, err)
@@ -290,9 +279,7 @@ func testProducedTrafficLifecycle(t *testing.T, dsn string) {
 	tx, err := s.db.BeginTx(context.Background(), nil)
 	mustNoErr(t, err)
 	defer tx.Rollback()
-	if err = pgLockPromotionScope(context.Background(), tx, platformproducer.Scope, true); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, pgLockPromotionScope(context.Background(), tx, platformproducer.Scope, true))
 	done := make(chan error, 1)
 	go func() {
 		_, _, _, _, err := s.VerifyProducedTrafficLKG(next.ID, f.authority.ID, lkg.ArtifactID, completePlatformVerificationRequest(next.FencingToken, false), p)
@@ -301,23 +288,17 @@ func testProducedTrafficLifecycle(t *testing.T, dsn string) {
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		var n int
-		if err = s.db.QueryRow(`SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND wait_event='advisory'`).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, s.db.QueryRow(`SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND wait_event='advisory'`).Scan(&n))
 		if n > 0 {
 			break
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("verification did not acquire policy scope before mutable reads")
-		}
+		testkit.Require(t, !time.Now().After(deadline), "verification did not acquire policy scope before mutable reads")
 		time.Sleep(10 * time.Millisecond)
 	}
 	if _, err = tx.Exec(`UPDATE fugue_platform_release_lanes SET frozen=true WHERE scope_key=$1`, platformproducer.Scope); err != nil {
 		t.Fatal(err)
 	}
-	if err = tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, tx.Commit())
 	select {
 	case err := <-done:
 		if !errors.Is(err, ErrConflict) {
@@ -332,9 +313,7 @@ func testProducedTrafficLifecycle(t *testing.T, dsn string) {
 
 	_, next, _, positive, err := s.VerifyProducedTrafficLKG(next.ID, f.authority.ID, lkg.ArtifactID, request, p)
 	mustNoErr(t, err)
-	if positive.ArtifactID != candidate.ID {
-		t.Fatal("wrong LKG")
-	}
+	testkit.Require(t, positive.ArtifactID == candidate.ID, "wrong LKG")
 	// Both gray and full failures recover without revalidating their revoked
 	// inputs, while preserving all five positive recovery pointers.
 	for _, phase := range []string{"gray", "full", "policy revision"} {
@@ -412,14 +391,10 @@ func testProducedTrafficLifecycle(t *testing.T, dsn string) {
 		}
 		restored, err := rollback(f.authority.ID)
 		mustNoErr(t, err)
-		if restored.ArtifactID != positive.ArtifactID || !reflect.DeepEqual(before, trafficLKGState(t, s, "global")) {
-			t.Fatal("rollback changed verified recovery pointers")
-		}
+		testkit.Require(t, !(restored.ArtifactID != positive.ArtifactID || !reflect.DeepEqual(before, trafficLKGState(t, s, "global"))), "rollback changed verified recovery pointers")
 		for _, id := range []string{badGray.ID, badRelease.ID} {
 			rejected, err := s.GetPlatformArtifactRelease(id)
-			if err != nil || rejected.VerificationState != "failed" || rejected.VerificationEvidence["failed_source_digest"] != failed.Metadata[platformproducer.SourceDigestMetadata] || rejected.VerificationEvidence["recovered_by_release_id"] != restored.ID {
-				t.Fatal("failed candidate not recorded", phase, err)
-			}
+			testkit.Require(t, !(err != nil || rejected.VerificationState != "failed" || rejected.VerificationEvidence["failed_source_digest"] != failed.Metadata[platformproducer.SourceDigestMetadata] || rejected.VerificationEvidence["recovered_by_release_id"] != restored.ID), "failed candidate not recorded", phase, err)
 		}
 		if _, err = rollback(f.authority.ID); !errors.Is(err, ErrConflict) {
 			t.Fatal("stale rollback duplicated mutation", err)
@@ -440,9 +415,7 @@ func testProducedTrafficLifecycle(t *testing.T, dsn string) {
 			}
 		}
 		_, restored, _, recoveredLKG, err := s.VerifyProducedTrafficRecoveryLKG(restored.ID, f.authority.ID, positive.ArtifactID, request, p)
-		if err != nil || recoveredLKG == nil || restored.VerificationState != "verified" || recoveredLKG.VerifiedByReleaseID != restored.ID || recoveredLKG.ArtifactID != positive.ArtifactID {
-			t.Fatal("recovery did not verify exact positive baseline", phase, err)
-		}
+		testkit.Require(t, !(err != nil || recoveredLKG == nil || restored.VerificationState != "verified" || recoveredLKG.VerifiedByReleaseID != restored.ID || recoveredLKG.ArtifactID != positive.ArtifactID), "recovery did not verify exact positive baseline", phase, err)
 		positive = recoveredLKG
 		next = restored
 	}

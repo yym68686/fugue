@@ -1,30 +1,21 @@
 package model
 
 import "testing"
+import "fugue/internal/testkit"
 
 func TestAppNodeLossPolicyValidationAndLegacyDefaults(t *testing.T) {
 	seconds := int64(0)
 	for _, policy := range []*AppNodeLossPolicy{nil, {Mode: AppNodeLossWait}, {Mode: AppNodeLossLegacy}, {Mode: AppNodeLossReplace}, {Mode: AppNodeLossReplace, TolerationSeconds: &seconds}} {
-		if err := ValidateAppNodeLossPolicy(policy); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, ValidateAppNodeLossPolicy(policy))
 	}
 	for _, policy := range []*AppNodeLossPolicy{{}, {Mode: "automatic"}, {Mode: AppNodeLossWait, TolerationSeconds: &seconds}, {Mode: AppNodeLossLegacy, TolerationSeconds: &seconds}} {
-		if ValidateAppNodeLossPolicy(policy) == nil {
-			t.Fatal("invalid policy accepted", policy)
-		}
+		testkit.Require(t, ValidateAppNodeLossPolicy(policy) != nil, "invalid policy accepted", policy)
 	}
 	seconds = -1
-	if ValidateAppNodeLossPolicy(&AppNodeLossPolicy{Mode: AppNodeLossReplace, TolerationSeconds: &seconds}) == nil {
-		t.Fatal("negative timeout accepted")
-	}
+	testkit.Require(t, ValidateAppNodeLossPolicy(&AppNodeLossPolicy{Mode: AppNodeLossReplace, TolerationSeconds: &seconds}) != nil, "negative timeout accepted")
 	seconds = 86401
-	if ValidateAppNodeLossPolicy(&AppNodeLossPolicy{Mode: AppNodeLossReplace, TolerationSeconds: &seconds}) == nil {
-		t.Fatal("excessive timeout accepted")
-	}
+	testkit.Require(t, ValidateAppNodeLossPolicy(&AppNodeLossPolicy{Mode: AppNodeLossReplace, TolerationSeconds: &seconds}) != nil, "excessive timeout accepted")
 	var legacy AppSpec
 	ApplyAppSpecDefaults(&legacy)
-	if legacy.NodeLoss != nil {
-		t.Fatal("reading legacy spec silently changed lifecycle")
-	}
+	testkit.Require(t, legacy.NodeLoss == nil, "reading legacy spec silently changed lifecycle")
 }

@@ -2,6 +2,7 @@ package hostcontract
 
 import (
 	"fmt"
+	"fugue/internal/testkit"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -61,15 +62,9 @@ func TestPrepareLocalPVNodeRolePolicyDryRun(t *testing.T) {
 				cmd.Env = append(os.Environ(), "FUGUE_NODE_ROLES="+tt.envRoles)
 			}
 			output, err := cmd.CombinedOutput()
-			if tt.wantOK && err != nil {
-				t.Fatalf("expected success, got %v\n%s", err, output)
-			}
-			if !tt.wantOK && err == nil {
-				t.Fatalf("expected failure, got success\n%s", output)
-			}
-			if !strings.Contains(string(output), tt.wantText) {
-				t.Fatalf("expected output to contain %q, got\n%s", tt.wantText, output)
-			}
+			testkit.Requiref(t, !(tt.wantOK && err != nil), "expected success, got %v\n%s", err, output)
+			testkit.Requiref(t, !(!tt.wantOK && err == nil), "expected failure, got success\n%s", output)
+			testkit.Requiref(t, strings.Contains(string(output), tt.wantText), "expected output to contain %q, got\n%s", tt.wantText, output)
 		})
 	}
 }
@@ -79,17 +74,11 @@ func TestPrepareLocalPVLoopServiceChecksAssociationOutput(t *testing.T) {
 
 	scriptPath := prepareScript
 	raw, err := os.ReadFile(scriptPath)
-	if err != nil {
-		t.Fatalf("read LocalPV preparation script: %v", err)
-	}
+	testkit.NoErrf(t, err, "read LocalPV preparation script: %v", err)
 	script := string(raw)
 	want := `python3 "${LOCALPV_UNIT_RENDERER}" render "${IMAGE_PATH}" "${VG_NAME}"`
-	if !strings.Contains(script, want) {
-		t.Fatalf("LocalPV loop service must attach when losetup -j returns success with empty output; missing %q", want)
-	}
-	if strings.Contains(script, "losetup -j ${IMAGE_PATH} >/dev/null || losetup --find --show ${IMAGE_PATH}") {
-		t.Fatal("LocalPV loop service must not use losetup -j exit status as the association test")
-	}
+	testkit.Requiref(t, strings.Contains(script, want), "LocalPV loop service must attach when losetup -j returns success with empty output; missing %q", want)
+	testkit.Require(t, !strings.Contains(script, "losetup -j ${IMAGE_PATH} >/dev/null || losetup --find --show ${IMAGE_PATH}"), "LocalPV loop service must not use losetup -j exit status as the association test")
 }
 
 func TestPrepareLocalPVNodeRecoversExistingBackingMetadataWithoutReinitializingIt(t *testing.T) {
@@ -100,22 +89,16 @@ func TestPrepareLocalPVNodeRecoversExistingBackingMetadataWithoutReinitializingI
 	}
 	scriptPath := prepareScript
 	raw, err := os.ReadFile(scriptPath)
-	if err != nil {
-		t.Fatalf("read LocalPV preparation script: %v", err)
-	}
+	testkit.NoErrf(t, err, "read LocalPV preparation script: %v", err)
 	harness := string(raw)
 	rootGuard := `if [[ "${EUID}" -ne 0 ]]; then
   echo "run as root" >&2
   exit 1
 fi`
-	if !strings.Contains(harness, rootGuard) {
-		t.Fatal("LocalPV preparation script root guard changed; update executable harness deliberately")
-	}
+	testkit.Require(t, strings.Contains(harness, rootGuard), "LocalPV preparation script root guard changed; update executable harness deliberately")
 	harness = strings.Replace(harness, rootGuard, ":", 1)
 	const servicePath = `SERVICE_PATH="/etc/systemd/system/fugue-lvm-localpv-loop.service"`
-	if !strings.Contains(harness, servicePath) {
-		t.Fatal("LocalPV preparation service path changed; update executable harness deliberately")
-	}
+	testkit.Require(t, strings.Contains(harness, servicePath), "LocalPV preparation service path changed; update executable harness deliberately")
 	harness = strings.Replace(harness, servicePath, `SERVICE_PATH="${TEST_SERVICE_PATH}"`, 1)
 
 	tests := []struct {
@@ -253,16 +236,10 @@ printf '%s\n' "$(basename "$0") $*" >>"${TEST_ACTIONS}"
 			// Recreate the installation tree so this exercises the real script's
 			// default renderer lookup, rather than an override for the test.
 			scriptsDir := filepath.Join(tmpDir, "scripts")
-			if err := os.Mkdir(scriptsDir, 0o700); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, os.Mkdir(scriptsDir, 0o700))
 			installInternal, err := filepath.Abs("../..")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Symlink(installInternal, filepath.Join(tmpDir, "internal")); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
+			testkit.NoErr(t, os.Symlink(installInternal, filepath.Join(tmpDir, "internal")))
 			testScript := filepath.Join(scriptsDir, "prepare-localpv-test.sh")
 			if err := os.WriteFile(testScript, []byte(harness), 0o700); err != nil {
 				t.Fatalf("write LocalPV preparation harness: %v", err)
@@ -280,40 +257,24 @@ printf '%s\n' "$(basename "$0") $*" >>"${TEST_ACTIONS}"
 				"FUGUE_LOCALPV_UNIT_RENDERER=",
 			)
 			output, runErr := cmd.CombinedOutput()
-			if tt.wantOK && runErr != nil {
-				t.Fatalf("LocalPV preparation harness failed: %v\n%s", runErr, output)
-			}
-			if !tt.wantOK && runErr == nil {
-				t.Fatalf("LocalPV preparation harness unexpectedly succeeded\n%s", output)
-			}
-			if tt.wantOutput != "" && !strings.Contains(string(output), tt.wantOutput) {
-				t.Fatalf("LocalPV preparation output missing %q:\n%s", tt.wantOutput, output)
-			}
+			testkit.Requiref(t, !(tt.wantOK && runErr != nil), "LocalPV preparation harness failed: %v\n%s", runErr, output)
+			testkit.Requiref(t, !(!tt.wantOK && runErr == nil), "LocalPV preparation harness unexpectedly succeeded\n%s", output)
+			testkit.Requiref(t, !(tt.wantOutput != "" && !strings.Contains(string(output), tt.wantOutput)), "LocalPV preparation output missing %q:\n%s", tt.wantOutput, output)
 			actionsRaw, err := os.ReadFile(actionsPath)
-			if err != nil {
-				t.Fatalf("read fake command actions: %v", err)
-			}
+			testkit.NoErrf(t, err, "read fake command actions: %v", err)
 			actions := string(actionsRaw)
 			for _, want := range tt.wantActions {
-				if !strings.Contains(actions, want) {
-					t.Fatalf("LocalPV actions missing %q:\n%s", want, actions)
-				}
+				testkit.Requiref(t, strings.Contains(actions, want), "LocalPV actions missing %q:\n%s", want, actions)
 			}
 			for _, forbidden := range tt.forbiddenActions {
 				for _, action := range strings.Split(actions, "\n") {
-					if strings.HasPrefix(action, forbidden) {
-						t.Fatalf("LocalPV actions unexpectedly include %q:\n%s", action, actions)
-					}
+					testkit.Requiref(t, !strings.HasPrefix(action, forbidden), "LocalPV actions unexpectedly include %q:\n%s", action, actions)
 				}
 			}
 			if tt.wantOK {
 				serviceRaw, err := os.ReadFile(serviceFile)
-				if err != nil {
-					t.Fatalf("read generated LocalPV service: %v", err)
-				}
-				if !strings.Contains(string(serviceRaw), `association=$$(losetup -j "$$image"); if [ -z "$$association" ]`) {
-					t.Fatalf("generated LocalPV service does not test association output:\n%s", serviceRaw)
-				}
+				testkit.NoErrf(t, err, "read generated LocalPV service: %v", err)
+				testkit.Requiref(t, strings.Contains(string(serviceRaw), `association=$$(losetup -j "$$image"); if [ -z "$$association" ]`), "generated LocalPV service does not test association output:\n%s", serviceRaw)
 			}
 		})
 	}

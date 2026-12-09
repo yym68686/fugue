@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/store/contract"
+	"fugue/internal/testkit"
 )
 
 type keyLookup struct {
@@ -35,9 +36,7 @@ func TestRotationRequiresTenantAndRetainedScopes(t *testing.T) {
 			}
 			response := httptest.NewRecorder()
 			handler.RotateAPIKey(response, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(test.body)))
-			if response.Code != http.StatusForbidden || !strings.Contains(response.Body.String(), test.response) {
-				t.Fatalf("status=%d body=%s", response.Code, response.Body)
-			}
+			testkit.Requiref(t, !(response.Code != http.StatusForbidden || !strings.Contains(response.Body.String(), test.response)), "status=%d body=%s", response.Code, response.Body)
 		})
 	}
 }

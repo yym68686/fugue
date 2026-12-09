@@ -11,6 +11,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestAppCPUResizeOutageDoesNotCreateOperationsAndPendingReplacementRecovers(t *testing.T) {
@@ -73,9 +74,7 @@ func TestAppCPUResizeOutageDoesNotCreateOperationsAndPendingReplacementRecovers(
 	for n := 0; n < 2160; n++ {
 		queued, err := svc.reconcileAppCPUResizeTarget(t.Context(), c, app)
 		var waiting *appRequestResizeWaiting
-		if queued || !errors.As(err, &waiting) {
-			t.Fatalf("outage attempt %d: queued=%v err=%v", n, queued, err)
-		}
+		testkit.Requiref(t, !(queued || !errors.As(err, &waiting)), "outage attempt %d: queued=%v err=%v", n, queued, err)
 		now = now.Add(15 * time.Second)
 	}
 	ops, err := st.ListOperationsByApp(app.TenantID, false, app.ID)
@@ -88,18 +87,12 @@ func TestAppCPUResizeOutageDoesNotCreateOperationsAndPendingReplacementRecovers(
 	pod.Status.Conditions, pod.Status.ContainerStatuses = nil, nil
 	pods = []kubeResizePod{pod}
 	_, fp, needed, err := svc.planAppCPUResize(t.Context(), c, app, 75)
-	if err != nil || !needed {
-		t.Fatal("Pending restore blocked", err)
-	}
+	testkit.Require(t, !(err != nil || !needed), "Pending restore blocked", err)
 	pods[0].Metadata.ResourceVersion = "heartbeat-only-change"
 	_, fp2, _, err := svc.planAppCPUResize(t.Context(), c, app, 75)
-	if err != nil || fp != fp2 {
-		t.Fatal("resourceVersion reset the retry budget", err)
-	}
+	testkit.Require(t, !(err != nil || fp != fp2), "resourceVersion reset the retry budget", err)
 	queued, err := svc.reconcileAppCPUResizeTarget(t.Context(), c, app)
-	if err != nil || !queued {
-		t.Fatal("recovered cohort not queued", err)
-	}
+	testkit.Require(t, !(err != nil || !queued), "recovered cohort not queued", err)
 	ops, err = st.ListOperationsByApp(app.TenantID, false, app.ID)
 	if err != nil || len(ops) != 2 {
 		t.Fatalf("expected exactly one restore operation: %d %v", len(ops), err)
@@ -113,9 +106,7 @@ func TestAppCPUResizeOutageDoesNotCreateOperationsAndPendingReplacementRecovers(
 	}
 	queued, err = svc.reconcileAppCPUResizeTarget(t.Context(), c, app)
 	var waiting *appRequestResizeWaiting
-	if queued || !errors.As(err, &waiting) {
-		t.Fatal("fast failure bypassed backoff", queued, err)
-	}
+	testkit.Require(t, !(queued || !errors.As(err, &waiting)), "fast failure bypassed backoff", queued, err)
 }
 
 func TestAppCPUResizeRetryBudgetPersistsAcrossLeadersAndBoundsFailures(t *testing.T) {
@@ -137,9 +128,7 @@ func TestAppCPUResizeRetryBudgetPersistsAcrossLeadersAndBoundsFailures(t *testin
 		}
 		now = now.Add(5 * time.Second)
 	}
-	if admissions > 120 || admissions < 100 {
-		t.Fatalf("unbounded or permanently stalled retries: %d", admissions)
-	}
+	testkit.Requiref(t, !(admissions > 120 || admissions < 100), "unbounded or permanently stalled retries: %d", admissions)
 	if ok, err := newLeader().admitAppCPUResizeReconcile(t.Context(), app, "new-pod-identity"); err != nil || !ok {
 		t.Fatal("relevant change did not resume immediately", ok, err)
 	}

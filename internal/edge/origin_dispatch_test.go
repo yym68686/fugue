@@ -14,6 +14,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/routeprobe"
 	"fugue/internal/routeproof"
+	"fugue/internal/testkit"
 )
 
 func TestOriginDispatchThroughRealHTTPHeaders(t *testing.T) {
@@ -22,9 +23,7 @@ func TestOriginDispatchThroughRealHTTPHeaders(t *testing.T) {
 	defer listener.Close()
 	ip := originDispatchTestIPv4(t)
 	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Host != fmt.Sprintf("backend.default.svc.cluster.local:%d", listener.Addr().(*net.TCPAddr).Port) {
-			t.Errorf("logical upstream Host changed: %s", r.Host)
-		}
+		testkit.Checkf(t, r.Host == fmt.Sprintf("backend.default.svc.cluster.local:%d", listener.Addr().(*net.TCPAddr).Port), "logical upstream Host changed: %s", r.Host)
 		fmt.Fprintln(w, "next-release-pod")
 	})}
 	defer server.Close()
@@ -101,10 +100,8 @@ func exerciseVIPDispatch(t *testing.T, route model.EdgeRouteBinding, wantPod str
 		}
 		w := probe(true)
 		proof, err := routeprobe.ParseResponse(w.Result(), nonce, time.Now())
-		if err != nil || proof.OriginDispatch == nil || !proof.OriginDispatch.Valid(time.Now(), policyAt) ||
-			proof.OriginDispatch.Identity != routeproof.OriginDispatchIdentity(route, route.Upstreams[0]) {
-			t.Fatalf("successful request did not yield exact VIP evidence: proof=%+v err=%v", proof, err)
-		}
+		testkit.Requiref(t, !(err != nil || proof.OriginDispatch == nil || !proof.OriginDispatch.Valid(time.Now(), policyAt) ||
+			proof.OriginDispatch.Identity != routeproof.OriginDispatchIdentity(route, route.Upstreams[0])), "successful request did not yield exact VIP evidence: proof=%+v err=%v", proof, err)
 		if os.Getenv("FUGUE_TEST_ISOLATED_ORIGIN_SERVICE") != "" {
 			t.Logf("isolated dispatch: pod=%s bundle=%s identity=%s", wantPod, proof.Version, proof.OriginDispatch.Identity)
 		}

@@ -11,6 +11,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/routeprobe"
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -37,16 +38,12 @@ func TestAvailabilityRecoversQualityStoppedEndpointWithoutChangingSignedState(t 
 		t.Fatalf("authorized ready backup was lost to a quality stop: %+v", receipt.Records)
 	}
 	replay, err := ReplayDNSDecision(receipt)
-	if err != nil || !replay.Matched {
-		t.Fatalf("fallback is not replayable: %+v %v", replay, err)
-	}
+	testkit.Requiref(t, !(err != nil || !replay.Matched), "fallback is not replayable: %+v %v", replay, err)
 	after, _ := json.Marshal(struct {
 		Record model.EdgeDNSRecord
 		Facts  []dnsReadinessFact
 	}{entry.record, entry.facts})
-	if !bytes.Equal(before, after) {
-		t.Fatal("query changed signed configuration or proof facts")
-	}
+	testkit.Require(t, bytes.Equal(before, after), "query changed signed configuration or proof facts")
 	// An omitted policy retains the historical, intentionally restrictive result.
 	entry.record.AnswerPolicy.Availability = nil
 	if got := state.answer(query, "", now); got.Rcode != dns.RcodeServerFailure {
@@ -145,24 +142,18 @@ func TestAvailabilityProbeHistoryRequiresDistinctSuccessAfterFailure(t *testing.
 	first := f.Proof.CheckedAt
 	scheduler.observeProbeHistory(&f, &policy, f.Proof.CheckedAt)
 	scheduler.observeProbeHistory(&f, &policy, f.Proof.CheckedAt)
-	if len(f.ProbeHistory) != 1 {
-		t.Fatal("reused observation advanced recovery")
-	}
+	testkit.Require(t, len(f.ProbeHistory) == 1, "reused observation advanced recovery")
 	f.Proof.CheckedAt = first.Add(10 * time.Second)
 	f.Proof.ValidUntil = f.Proof.CheckedAt.Add(time.Minute)
 	scheduler.observeProbeHistory(&f, &policy, f.Proof.CheckedAt)
-	if !dnsAvailabilityRecovered(availabilityTestPolicy(), f, time.Minute, now.Add(10*time.Second)) {
-		t.Fatal("fresh independent probes did not recover")
-	}
+	testkit.Require(t, dnsAvailabilityRecovered(availabilityTestPolicy(), f, time.Minute, now.Add(10*time.Second)), "fresh independent probes did not recover")
 	failed := f
 	failed.Ready = false
 	failed.Reason = "probe_unavailable"
 	scheduler.observeProbeHistory(&failed, &policy, failed.Proof.CheckedAt)
 	f.Proof.CheckedAt = f.Proof.CheckedAt.Add(time.Second)
 	scheduler.observeProbeHistory(&f, &policy, f.Proof.CheckedAt)
-	if len(f.ProbeHistory) != 1 {
-		t.Fatal("failure did not reset recovery")
-	}
+	testkit.Require(t, len(f.ProbeHistory) == 1, "failure did not reset recovery")
 }
 
 func TestAvailabilityIntermittentSuccessRequiresSustainedRecovery(t *testing.T) {
@@ -193,14 +184,10 @@ func TestAvailabilityFailedRefreshDoesNotReuseRecoveryProgress(t *testing.T) {
 	current[0].Ready = false
 	current[0].Reason = "probe_unavailable"
 	got := retainValidDNSReadinessFacts(&plan, &policy, facts, current, now)
-	if !got[0].Ready || got[0].Proof.ValidUntil != facts[0].Proof.ValidUntil || len(got[0].ProbeHistory) != 0 {
-		t.Fatal("failed refresh retained availability progress or changed original deadline")
-	}
+	testkit.Require(t, !(!got[0].Ready || got[0].Proof.ValidUntil != facts[0].Proof.ValidUntil || len(got[0].ProbeHistory) != 0), "failed refresh retained availability progress or changed original deadline")
 	current[0].Reason = "not_observed"
 	got = retainValidDNSReadinessFacts(&plan, &policy, facts, current, now)
-	if len(got[0].ProbeHistory) != 2 {
-		t.Fatal("scheduler omission invented a failure")
-	}
+	testkit.Require(t, len(got[0].ProbeHistory) == 2, "scheduler omission invented a failure")
 }
 
 func TestAvailabilityControlPlaneLossPreservesProbeContinuityWithoutReusingSuccess(t *testing.T) {
@@ -215,28 +202,20 @@ func TestAvailabilityControlPlaneLossPreservesProbeContinuityWithoutReusingSucce
 	serving.observeProbeHistory(&fact, &policy, fact.Proof.CheckedAt)
 	// Another observer consuming the same proof is not another success.
 	retained.observeProbeHistory(&fact, &policy, fact.Proof.CheckedAt)
-	if len(fact.ProbeHistory) != 2 {
-		t.Fatal("scheduler switch duplicated or lost existing observations")
-	}
+	testkit.Require(t, len(fact.ProbeHistory) == 2, "scheduler switch duplicated or lost existing observations")
 	fact.Proof.CheckedAt = fact.Proof.CheckedAt.Add(time.Second)
 	retained.observeProbeHistory(&fact, &policy, fact.Proof.CheckedAt)
-	if len(fact.ProbeHistory) != 3 || !dnsAvailabilityRecovered(availabilityTestPolicy(), fact, time.Minute, now.Add(12*time.Second)) {
-		t.Fatal("control-plane loss invented recovery downtime")
-	}
+	testkit.Require(t, !(len(fact.ProbeHistory) != 3 || !dnsAvailabilityRecovered(availabilityTestPolicy(), fact, time.Minute, now.Add(12*time.Second))), "control-plane loss invented recovery downtime")
 	failed := fact
 	failed.Ready = false
 	retained.observeProbeHistory(&failed, &policy, failed.Proof.CheckedAt)
 	fact.Proof.CheckedAt = fact.Proof.CheckedAt.Add(time.Second)
 	serving.observeProbeHistory(&fact, &policy, fact.Proof.CheckedAt)
-	if len(fact.ProbeHistory) != 1 {
-		t.Fatal("another scheduler hid an actual failure")
-	}
+	testkit.Require(t, len(fact.ProbeHistory) == 1, "another scheduler hid an actual failure")
 	// A restarted process has no runtime history and must probe afresh.
 	restarted := &dnsReadinessScheduler{}
 	restarted.observeProbeHistory(&fact, &policy, fact.Proof.CheckedAt)
-	if len(fact.ProbeHistory) != 1 || dnsAvailabilityRecovered(availabilityTestPolicy(), fact, time.Minute, now.Add(13*time.Second)) {
-		t.Fatal("restart manufactured continuity")
-	}
+	testkit.Require(t, !(len(fact.ProbeHistory) != 1 || dnsAvailabilityRecovered(availabilityTestPolicy(), fact, time.Minute, now.Add(13*time.Second))), "restart manufactured continuity")
 }
 
 func TestAvailabilityDelayedSuccessUsesOnlyItsChronologicalHistoryPrefix(t *testing.T) {
@@ -265,16 +244,12 @@ func TestAvailabilityDelayedSuccessUsesOnlyItsChronologicalHistoryPrefix(t *test
 	// recorded a later proof. It gets the existing prefix through its own
 	// timestamp, while the shared history remains at its newest observation.
 	delayed := observe(second, true, third.Add(5*time.Second))
-	if !reflect.DeepEqual(delayed.ProbeHistory, []time.Time{first, second}) || !dnsAvailabilityRecovered(availability, delayed, time.Minute, third.Add(5*time.Second)) {
-		t.Fatal("delayed duplicate lost the history valid at its proof timestamp", delayed.ProbeHistory)
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(delayed.ProbeHistory, []time.Time{first, second}) || !dnsAvailabilityRecovered(availability, delayed, time.Minute, third.Add(5*time.Second))), "delayed duplicate lost the history valid at its proof timestamp", delayed.ProbeHistory)
 	// A distinct successful probe may also be delayed. Use its observed-time
 	// prefix for this fact only; a proof from the future cannot make it ready.
 	delayedAt := second.Add(2 * time.Second)
 	unique := observe(delayedAt, true, third.Add(5*time.Second))
-	if !reflect.DeepEqual(unique.ProbeHistory, []time.Time{first, second, delayedAt}) || !dnsAvailabilityRecovered(availability, unique, time.Minute, third.Add(5*time.Second)) {
-		t.Fatal("delayed exact success lost its chronological history", unique.ProbeHistory)
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(unique.ProbeHistory, []time.Time{first, second, delayedAt}) || !dnsAvailabilityRecovered(availability, unique, time.Minute, third.Add(5*time.Second))), "delayed exact success lost its chronological history", unique.ProbeHistory)
 	tooEarly := observe(first.Add(-time.Second), true, third.Add(5*time.Second))
 	if len(tooEarly.ProbeHistory) != 0 {
 		t.Fatal("delayed success crossed the start of the retained window", tooEarly.ProbeHistory)
@@ -282,9 +257,7 @@ func TestAvailabilityDelayedSuccessUsesOnlyItsChronologicalHistoryPrefix(t *test
 	store.mu.Lock()
 	after := slices.Clone(store.values["authenticated-semantic-history"].successes)
 	store.mu.Unlock()
-	if !reflect.DeepEqual(after, before) {
-		t.Fatal("delayed result modified newer shared history", before, after)
-	}
+	testkit.Require(t, reflect.DeepEqual(after, before), "delayed result modified newer shared history", before, after)
 
 	observe(third.Add(10*time.Second), false, third.Add(10*time.Second))
 	afterFailure := observe(second, true, third.Add(15*time.Second))
@@ -313,7 +286,5 @@ func TestAvailabilityDelayedSuccessCannotCrossAnotherSchedulersFailure(t *testin
 	fresh.Proof.CheckedAt = fresh.Proof.CheckedAt.Add(10 * time.Second)
 	fresh.Proof.ValidUntil = fresh.Proof.CheckedAt.Add(time.Minute)
 	serving.observeProbeHistory(&fresh, &policy, fresh.Proof.CheckedAt)
-	if dnsAvailabilityRecovered(availabilityTestPolicy(), fresh, time.Minute, now.Add(10*time.Second)) {
-		t.Fatal("delayed success counted across an intervening failure")
-	}
+	testkit.Require(t, !dnsAvailabilityRecovered(availabilityTestPolicy(), fresh, time.Minute, now.Add(10*time.Second)), "delayed success counted across an intervening failure")
 }

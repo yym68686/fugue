@@ -9,6 +9,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/platformsafety"
+	"fugue/internal/testkit"
 )
 
 func TestTrustedPlatformConsumerHeartbeatEndpointBindsIdentityAndRejectsReplay(t *testing.T) {
@@ -60,15 +61,13 @@ func TestTrustedPlatformConsumerHeartbeatEndpointBindsIdentityAndRejectsReplay(t
 	accepted := mustJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", token, heartbeat, http.StatusOK)
 	var acceptedResponse model.PlatformConsumerHeartbeatResponse
 	mustDecodeJSON(t, accepted, &acceptedResponse)
-	if !acceptedResponse.Consumer.IdentityVerified ||
+	testkit.Requiref(t, !(!acceptedResponse.Consumer.IdentityVerified ||
 		acceptedResponse.Consumer.ConsumerID != model.PlatformConsumerComponentEdgeWorker+":edge-node-api-trusted" ||
 		acceptedResponse.Consumer.Component != model.PlatformConsumerComponentEdgeWorker ||
 		acceptedResponse.Consumer.NodeID != "edge-node-api-trusted" ||
 		acceptedResponse.Consumer.ScopeKey != "global" ||
 		acceptedResponse.Consumer.ReleaseSetID != set.ReleaseSetID ||
-		acceptedResponse.Consumer.DesiredGeneration != set.ExpectedGeneration {
-		t.Fatalf("trusted heartbeat was not server-bound: %+v", acceptedResponse.Consumer)
-	}
+		acceptedResponse.Consumer.DesiredGeneration != set.ExpectedGeneration), "trusted heartbeat was not server-bound: %+v", acceptedResponse.Consumer)
 	auditEvents, err := storeState.ListAuditEvents("", true, 100)
 	mustNoErr(t, err)
 	chainID := "platform-consumer-heartbeat:" + acceptedResponse.Consumer.ID
@@ -78,10 +77,8 @@ func TestTrustedPlatformConsumerHeartbeatEndpointBindsIdentityAndRejectsReplay(t
 			heartbeatAudit = append(heartbeatAudit, event)
 		}
 	}
-	if len(heartbeatAudit) != 1 || heartbeatAudit[0].Action != "platform_consumer.heartbeat_accepted" ||
-		heartbeatAudit[0].Metadata["evidence_hash"] != acceptedResponse.Consumer.EvidenceHash {
-		t.Fatalf("trusted endpoint did not atomically persist heartbeat audit: %+v", heartbeatAudit)
-	}
+	testkit.Requiref(t, !(len(heartbeatAudit) != 1 || heartbeatAudit[0].Action != "platform_consumer.heartbeat_accepted" ||
+		heartbeatAudit[0].Metadata["evidence_hash"] != acceptedResponse.Consumer.EvidenceHash), "trusted endpoint did not atomically persist heartbeat audit: %+v", heartbeatAudit)
 	mustNoErr(t, platformsafety.VerifyTamperEvidentAuditChain(heartbeatAudit, chainID, server.heartbeatAuditKeyring))
 
 	mustJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", token, heartbeat, http.StatusConflict)
@@ -93,9 +90,7 @@ func TestTrustedPlatformConsumerHeartbeatEndpointBindsIdentityAndRejectsReplay(t
 			heartbeatAudit = append(heartbeatAudit, event)
 		}
 	}
-	if len(heartbeatAudit) != 1 {
-		t.Fatalf("rejected replay must not append a trusted audit event: %+v", heartbeatAudit)
-	}
+	testkit.Requiref(t, len(heartbeatAudit) == 1, "rejected replay must not append a trusted audit event: %+v", heartbeatAudit)
 
 	impersonationTests := []struct {
 		name   string
@@ -234,9 +229,7 @@ func TestTrustedPlatformConsumerHeartbeatEndpointFailsClosedWithoutAuditKey(t *t
 	mustJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", token, heartbeat, http.StatusInternalServerError)
 	consumers, err := storeState.ListPlatformConsumers(set.ArtifactKind, set.ScopeKey)
 	mustNoErr(t, err)
-	if len(consumers) != 0 {
-		t.Fatalf("audit failure must roll back trusted heartbeat: %+v", consumers)
-	}
+	testkit.Requiref(t, len(consumers) == 0, "audit failure must roll back trusted heartbeat: %+v", consumers)
 }
 
 func trustedHeartbeatAuditTestKeyring() bundleauth.Keyring {

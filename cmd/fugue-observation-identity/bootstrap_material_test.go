@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"os"
@@ -23,49 +24,33 @@ func TestBootstrapDiagnosticMaterialSeparatesServingTrustAndSigner(t *testing.T)
 		t.Fatalf("generate private key material without logging: %v", err)
 	}
 	st, err := os.Stat(dir)
-	if err != nil || st.Mode().Perm() != 0700 {
-		t.Fatal("issuer material directory must be private")
-	}
+	testkit.Require(t, !(err != nil || st.Mode().Perm() != 0700), "issuer material directory must be private")
 	entries, err := os.ReadDir(dir)
-	if err != nil || len(entries) != 5 {
-		t.Fatal("only the runtime keys and public trust may be written")
-	}
+	testkit.Require(t, !(err != nil || len(entries) != 5), "only the runtime keys and public trust may be written")
 	for _, entry := range entries {
 		f, err := entry.Info()
-		if err != nil || !f.Mode().IsRegular() || f.Mode().Perm() != 0600 {
-			t.Fatal("issuer material is not private and regular")
-		}
+		testkit.Require(t, !(err != nil || !f.Mode().IsRegular() || f.Mode().Perm() != 0600), "issuer material is not private and regular")
 	}
 	load := func(name string) []byte {
 		t.Helper()
 		b, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		return b
 	}
 	cert := func(name string) *x509.Certificate {
 		t.Helper()
 		block, tail := pem.Decode(load(name))
-		if block == nil || block.Type != "CERTIFICATE" || len(tail) != 0 {
-			t.Fatal("expected one public certificate")
-		}
+		testkit.Require(t, !(block == nil || block.Type != "CERTIFICATE" || len(tail) != 0), "expected one public certificate")
 		return mustParseLeaf(t, block.Bytes)
 	}
 	issuerTLS, err := readTLSPair(filepath.Join(dir, "issuer-tls.crt"), filepath.Join(dir, "issuer-tls.key"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	signer, signingKey, err := readSigner(filepath.Join(dir, "diagnostic-ca.crt"), filepath.Join(dir, "diagnostic-ca.key"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	trust := cert("issuer-tls-ca.crt")
-	if !trust.IsCA || !trust.MaxPathLenZero || !signer.IsCA || !signer.MaxPathLenZero ||
+	testkit.Require(t, !(!trust.IsCA || !trust.MaxPathLenZero || !signer.IsCA || !signer.MaxPathLenZero ||
 		bytes.Equal(issuerTLS.Leaf.RawSubjectPublicKeyInfo, signer.RawSubjectPublicKeyInfo) ||
-		bytes.Equal(trust.RawSubjectPublicKeyInfo, signer.RawSubjectPublicKeyInfo) || !independentTLSLeaf(signer, issuerTLS.Leaf) {
-		t.Fatal("identity material shares a key or can issue subordinate CAs")
-	}
+		bytes.Equal(trust.RawSubjectPublicKeyInfo, signer.RawSubjectPublicKeyInfo) || !independentTLSLeaf(signer, issuerTLS.Leaf)), "identity material shares a key or can issue subordinate CAs")
 	roots := x509.NewCertPool()
 	roots.AddCert(trust)
 	trustedName := "enrollment.diagnostics.svc"
@@ -87,14 +72,10 @@ func TestBootstrapDiagnosticMaterialSeparatesServingTrustAndSigner(t *testing.T)
 		t.Fatal("diagnostic clients would trust the issuer HTTPS leaf as workload identity")
 	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	// Separate keys with the same trust root are not an independent issuer.
 	bad, err := x509.CreateCertificate(rand.Reader, issuerTLS.Leaf, signer, key.Public(), signingKey)
-	if err != nil || independentTLSLeaf(signer, mustParseLeaf(t, bad)) {
-		t.Fatal("diagnostic root was accepted as the HTTPS signing root")
-	}
+	testkit.Require(t, !(err != nil || independentTLSLeaf(signer, mustParseLeaf(t, bad))), "diagnostic root was accepted as the HTTPS signing root")
 	before := load("issuer-tls.key")
 	if err := run(t.Context(), args, log.New(io.Discard, "", 0)); err == nil || !bytes.Equal(before, load("issuer-tls.key")) {
 		t.Fatal("bootstrap may not overwrite a prior identity")

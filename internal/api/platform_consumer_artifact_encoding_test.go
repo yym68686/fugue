@@ -12,6 +12,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformsafety"
+	"fugue/internal/testkit"
 )
 
 func TestAssignedArtifactContentCodingPreservesEntireEnvelope(t *testing.T) {
@@ -49,22 +50,16 @@ func TestAssignedArtifactContentCodingPreservesEntireEnvelope(t *testing.T) {
 				t.Fatal(got)
 			}
 			if tc.compressed {
-				if len(raw) >= want.Len()/2 || w.Header().Get("ETag") == `"digest"` {
-					t.Fatal("not a separate compressed representation")
-				}
+				testkit.Require(t, !(len(raw) >= want.Len()/2 || w.Header().Get("ETag") == `"digest"`), "not a separate compressed representation")
 				reader, err := gzip.NewReader(bytes.NewReader(raw))
 				mustNoErr(t, err)
 				raw, err = io.ReadAll(reader)
 				mustNoErr(t, err)
-				if err = reader.Close(); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, reader.Close())
 			} else if w.Header().Get("ETag") != `"digest"` {
 				t.Fatal("legacy identity tag changed")
 			}
-			if !bytes.Equal(raw, want.Bytes()) {
-				t.Fatal("signed envelope changed")
-			}
+			testkit.Require(t, bytes.Equal(raw, want.Bytes()), "signed envelope changed")
 		})
 	}
 }
@@ -140,9 +135,7 @@ func TestVerifiedArtifactContentJSONCachesByVerifiedSHA256AndSkipsMismatchedDige
 		t.Fatalf("expected verified content JSON cache hit/populate, ok=%t len=%d want=%d", ok, len(got), len(wantRaw))
 	}
 	got2, ok2 := verifiedArtifactContentJSON(a, true)
-	if !ok2 || !bytes.Equal(got2, wantRaw) {
-		t.Fatalf("expected second verified content JSON cache hit, ok=%t", ok2)
-	}
+	testkit.Requiref(t, !(!ok2 || !bytes.Equal(got2, wantRaw)), "expected second verified content JSON cache hit, ok=%t", ok2)
 	mismatched := model.PlatformArtifact{
 		ID:          "art_mismatched",
 		ContentHash: "sha256:" + strings.Repeat("0", 64),

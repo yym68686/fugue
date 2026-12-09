@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 // The persisted stream kinds must stay readable across old and new binaries.
@@ -50,13 +51,9 @@ func TestBuildResourceUsageSamplesUsesBusiestRunningMainContainerReplica(t *test
 	assertResourceUsage(t, currentResourceUsagePointer(overlay.apps[app.ID]), 1440, 1792*1024*1024, 9*1024*1024)
 
 	samples := buildResourceUsageSamples(time.Unix(100, 0).UTC(), []model.App{app}, nil, overlay)
-	if len(samples) != 1 {
-		t.Fatalf("expected one app sample, got %#v", samples)
-	}
+	testkit.Requiref(t, len(samples) == 1, "expected one app sample, got %#v", samples)
 	sample := samples[0]
-	if sample.TargetKind != rightSizingSampleTargetKindAppV1 {
-		t.Fatalf("expected versioned per-replica target kind, got %q", sample.TargetKind)
-	}
+	testkit.Requiref(t, sample.TargetKind == rightSizingSampleTargetKindAppV1, "expected versioned per-replica target kind, got %q", sample.TargetKind)
 	if sample.CPUMilliCores == nil || *sample.CPUMilliCores != 180 {
 		t.Fatalf("expected busiest main-container CPU 180m, got %#v", sample.CPUMilliCores)
 	}
@@ -90,9 +87,7 @@ func TestBuildResourceUsageSamplesUsesPerReplicaBackingServiceUsage(t *testing.T
 
 	overlay := buildCurrentResourceUsageOverlay(snapshots, nil, []model.BackingService{service})
 	samples := buildResourceUsageSamples(time.Unix(100, 0).UTC(), nil, []model.BackingService{service}, overlay)
-	if len(samples) != 1 {
-		t.Fatalf("expected one backing-service sample, got %#v", samples)
-	}
+	testkit.Requiref(t, len(samples) == 1, "expected one backing-service sample, got %#v", samples)
 	if samples[0].TargetKind != rightSizingSampleTargetKindBackingServiceV1 {
 		t.Fatalf("expected versioned backing-service target kind, got %q", samples[0].TargetKind)
 	}

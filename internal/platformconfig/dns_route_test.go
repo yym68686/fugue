@@ -1,6 +1,7 @@
 package platformconfig
 
 import (
+	"fugue/internal/testkit"
 	"reflect"
 	"slices"
 	"testing"
@@ -39,21 +40,15 @@ func TestDNSRouteReferencesCompileLeasedAliasesAndPlatformOwners(t *testing.T) {
 		result, err := Compile(r)
 		mustNoErr(t, err)
 		records := flattenedRecords(t, result)
-		if len(records) != 2 || records[0].Hostname != "target.example.test" || records[0].Route != nil || records[0].TTL != 10 {
-			t.Fatal(records)
-		}
-		if !reflect.DeepEqual(before, NormalizePlatformIntent(r.Intent)) {
-			t.Fatal("compiler mutated configuration")
-		}
+		testkit.Require(t, !(len(records) != 2 || records[0].Hostname != "target.example.test" || records[0].Route != nil || records[0].TTL != 10), records)
+		testkit.Require(t, reflect.DeepEqual(before, NormalizePlatformIntent(r.Intent)), "compiler mutated configuration")
 		if wire, err := DNSRecordsAt(records, r.RuntimeSnapshot.CapturedAt.Add(10*time.Second)); err != nil || len(wire) != 0 {
 			t.Fatal("alias renewed address lease", wire, err)
 		}
 		slices.Reverse(r.Intent.Routes)
 		slices.Reverse(r.Intent.DNS[0].Route.Hostnames)
 		replay, err := Compile(r)
-		if err != nil || !reflect.DeepEqual(result.DNSArtifact.Content, replay.DNSArtifact.Content) {
-			t.Fatal("reference order changed output", err)
-		}
+		testkit.Require(t, !(err != nil || !reflect.DeepEqual(result.DNSArtifact.Content, replay.DNSArtifact.Content)), "reference order changed output", err)
 		r.Intent.Routes[0].UpstreamURL = "http://changed:8080"
 		if _, err := Compile(r); err == nil {
 			t.Fatal("changed referenced path reused old readiness")
@@ -117,9 +112,7 @@ func TestDNSRouteNormalizationCopiesReferencesAndUnresolvedCannotServe(t *testin
 	r := routeDNSFixture()
 	normalized := NormalizePlatformIntent(r.Intent)
 	normalized.DNS[0].Route.Hostnames[0] = "other.example.test"
-	if r.Intent.DNS[0].Route.Hostnames[0] == normalized.DNS[0].Route.Hostnames[0] {
-		t.Fatal("normalization shares references")
-	}
+	testkit.Require(t, r.Intent.DNS[0].Route.Hostnames[0] != normalized.DNS[0].Route.Hostnames[0], "normalization shares references")
 	mustNoErr(t, ValidatePlatformIntent(r.Intent))
 	if err := ValidateDNSIntents(r.Intent.DNS); err == nil {
 		t.Fatal("unresolved route reference passed wire validation")

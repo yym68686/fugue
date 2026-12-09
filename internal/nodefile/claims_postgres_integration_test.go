@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
@@ -23,16 +24,12 @@ func TestPostgresMutationClaimAcrossIndependentExecutors(t *testing.T) {
 	// Unix socket with this test, and the database is deliberately nonstandard.
 	const dsn = "host=/fixture-pg port=5432 dbname=fugue_node_file_fixture user=fixture sslmode=disable"
 	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	if _, err := db.ExecContext(t.Context(), mutationClaimFixtureSchema); err != nil {
 		t.Fatal(err)
 	}
 	second, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer second.Close()
 	defer db.Close()
 	a, _, _ := dispatchFixture(Remove)
@@ -46,9 +43,7 @@ func TestPostgresMutationClaimAcrossIndependentExecutors(t *testing.T) {
 		}
 		wg.Go(func() {
 			claimed, err := (PostgresMutationClaims{DB: executor}).ClaimMutation(t.Context(), binding)
-			if err != nil {
-				t.Errorf("could not establish claim: %v", err)
-			}
+			testkit.Checkf(t, err == nil, "could not establish claim: %v", err)
 			if claimed {
 				accepted.Add(1)
 			}
@@ -60,9 +55,7 @@ func TestPostgresMutationClaimAcrossIndependentExecutors(t *testing.T) {
 	}
 	_ = db.Close()
 	replacement, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer replacement.Close()
 	if got, err := (PostgresMutationClaims{DB: replacement}).ClaimMutation(t.Context(), binding); got || err != nil {
 		t.Fatalf("a replacement accepted an already claimed grant: %v, %v", got, err)

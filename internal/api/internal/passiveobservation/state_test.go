@@ -12,6 +12,7 @@ import (
 
 	"fugue/internal/frontnetwork"
 	"fugue/internal/passiveasn"
+	"fugue/internal/testkit"
 )
 
 func TestObservationRetainsLastCompleteWindow(t *testing.T) {
@@ -35,9 +36,7 @@ func TestObservationRetainsLastCompleteWindow(t *testing.T) {
 		"fugue_edge_passive_asn_last_observed_timestamp_seconds 1000.000000",
 		`fugue_edge_passive_asn_observation{kind="dns_wire_verified"} 8.000000`,
 	} {
-		if !strings.Contains(got, want+"\n") {
-			t.Errorf("missing metric %q in %s", want, got)
-		}
+		testkit.Checkf(t, strings.Contains(got, want+"\n"), "missing metric %q in %s", want, got)
 	}
 }
 
@@ -61,24 +60,16 @@ func TestPublishedSnapshotHasNoWritableAliases(t *testing.T) {
 	state.replaceResolvers(source)
 	source.Prefixes[0] = netip.Prefix{}
 	got, ok := state.Resolvers()
-	if !ok || got.Prefixes[0] != prefix {
-		t.Fatalf("resolver snapshot was not initialized: %+v", got)
-	}
+	testkit.Requiref(t, !(!ok || got.Prefixes[0] != prefix), "resolver snapshot was not initialized: %+v", got)
 	got.Prefixes[0] = netip.Prefix{}
 	state.replaceResolvers(&passiveasn.ResolverSources{PublishedAt: at.Add(-time.Second)})
 	got, _ = state.Resolvers()
-	if got.Prefixes[0] != prefix {
-		t.Fatalf("caller or stale source changed the trusted prefixes: %+v", got)
-	}
+	testkit.Requiref(t, got.Prefixes[0] == prefix, "caller or stale source changed the trusted prefixes: %+v", got)
 
 	next := &passiveasn.Index{SourceAt: at}
-	if !state.replaceMapping(next) {
-		t.Fatal("first mapping rejected")
-	}
+	testkit.Require(t, state.replaceMapping(next), "first mapping rejected")
 	next.SourceAt = at.Add(-time.Second)
-	if state.replaceMapping(next) {
-		t.Fatal("stale mapping replaced newer evidence")
-	}
+	testkit.Require(t, !state.replaceMapping(next), "stale mapping replaced newer evidence")
 	if lookup, sourceAt := state.Mapping(); lookup == nil || !sourceAt.Equal(at) {
 		t.Fatalf("mapping timestamp was not isolated: %s", sourceAt)
 	}
@@ -100,9 +91,7 @@ func TestConcurrentRefreshKeepsNewestInput(t *testing.T) {
 	at := time.Unix(32, 0)
 	_, sourceAt := state.Mapping()
 	resolvers, _ := state.Resolvers()
-	if !sourceAt.Equal(at) || !resolvers.PublishedAt.Equal(at) {
-		t.Fatalf("refresh moved backwards: mapping=%s resolvers=%s", sourceAt, resolvers.PublishedAt)
-	}
+	testkit.Requiref(t, !(!sourceAt.Equal(at) || !resolvers.PublishedAt.Equal(at)), "refresh moved backwards: mapping=%s resolvers=%s", sourceAt, resolvers.PublishedAt)
 }
 
 func metricsOf(state *State) string {

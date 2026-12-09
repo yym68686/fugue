@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestDNSConsumerTopologyUsesPhysicalProcessWithoutInventingHealth(t *testing.T) {
@@ -19,17 +20,13 @@ func TestDNSConsumerTopologyUsesPhysicalProcessWithoutInventingHealth(t *testing
 	}
 	req := ExpectedConsumerSetBuildRequest{ReleaseSetID: "release", ArtifactReleaseID: "release-shadow", ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle, ScopeKey: "global", Generation: "dns-generation", PreparedAt: now, Topology: ExpectedConsumerTopology{DNSNodes: nodes}}
 	set := mustBuildExpectedConsumerSet(t, req)
-	if len(set.Consumers) != 2 || set.RequiredCardinality != 2 || set.Consumers[0].ConsumerID != "dns-server:node-a" || set.Consumers[1].ConsumerID != "dns-server:node-b" {
-		t.Fatal("zone telemetry became independent consumers", set)
-	}
+	testkit.Require(t, !(len(set.Consumers) != 2 || set.RequiredCardinality != 2 || set.Consumers[0].ConsumerID != "dns-server:node-a" || set.Consumers[1].ConsumerID != "dns-server:node-b"), "zone telemetry became independent consumers", set)
 	if status := EvaluateConsumerConvergence(set, nil, now); status.Pass || status.RequiredExpected != 2 {
 		t.Fatal("physical unhealthy process lost its required evidence", status)
 	}
 	req.Topology.DNSNodes = []model.DNSNode{nodes[3], nodes[2], nodes[1], nodes[0]}
 	reversed := mustBuildExpectedConsumerSet(t, req)
-	if !reflect.DeepEqual(set, reversed) {
-		t.Fatal("DNS zone ordering changed expected identity")
-	}
+	testkit.Require(t, reflect.DeepEqual(set, reversed), "DNS zone ordering changed expected identity")
 	legacy := set
 	legacy.Consumers = append([]model.PlatformExpectedConsumer(nil), set.Consumers...)
 	for _, id := range []string{"zone-two", "zone-three", "retired-node"} {
@@ -41,9 +38,7 @@ func TestDNSConsumerTopologyUsesPhysicalProcessWithoutInventingHealth(t *testing
 	before, _ := json.Marshal(legacy)
 	projected := ProjectExpectedConsumerSetToTopology(legacy, req.Topology)
 	after, _ := json.Marshal(legacy)
-	if string(before) != string(after) || projected.ID != legacy.ID || projected.TopologyRevision != legacy.TopologyRevision || projected.RequiredCardinality != 2 {
-		t.Fatal("live projection changed immutable lineage or failed to attribute aliases")
-	}
+	testkit.Require(t, !(string(before) != string(after) || projected.ID != legacy.ID || projected.TopologyRevision != legacy.TopologyRevision || projected.RequiredCardinality != 2), "live projection changed immutable lineage or failed to attribute aliases")
 	binding := &ConsumerReleaseBinding{ReleaseSetID: set.ReleaseSetID, ArtifactReleaseID: set.ArtifactReleaseID, ArtifactKind: set.ArtifactKind, ScopeKey: set.ScopeKey, Generation: set.ExpectedGeneration, FencingToken: 4, GenerationSequence: 7}
 	observed := []model.PlatformConsumerInstance{boundPassingConsumer(set, set.Consumers[0], now), boundPassingConsumer(set, set.Consumers[1], now)}
 	if status := EvaluateConsumerConvergence(projected, observed, now, binding); !status.Pass || status.RequiredPassing != 2 {
@@ -68,9 +63,7 @@ func TestDNSConsumerTopologyUsesPhysicalProcessWithoutInventingHealth(t *testing
 	// physical process; absence of its base row is not decommission evidence.
 	req.Topology.DNSNodes = []model.DNSNode{nodes[1]}
 	orphan := mustBuildExpectedConsumerSet(t, req)
-	if len(orphan.Consumers) != 1 || orphan.Consumers[0].NodeID != "node-a" || !orphan.Consumers[0].Required {
-		t.Fatal("missing parent telemetry dropped required process")
-	}
+	testkit.Require(t, !(len(orphan.Consumers) != 1 || orphan.Consumers[0].NodeID != "node-a" || !orphan.Consumers[0].Required), "missing parent telemetry dropped required process")
 }
 
 func TestDNSConsumerTopologyRejectsAmbiguousOwnership(t *testing.T) {
@@ -93,9 +86,7 @@ func TestDNSConsumerTopologyRejectsAmbiguousOwnership(t *testing.T) {
 		req.ArtifactKind = model.PlatformArtifactKindEdgeRouteBundle
 		req.Topology.EdgeNodes = []model.EdgeNode{{ID: "edge-a"}}
 		edgeSet := mustBuildExpectedConsumerSet(t, req)
-		if len(ProjectExpectedConsumerSetToTopology(edgeSet, req.Topology).Consumers) != 1 {
-			t.Fatal("DNS metadata fault invalidated independent Edge topology")
-		}
+		testkit.Require(t, len(ProjectExpectedConsumerSetToTopology(edgeSet, req.Topology).Consumers) == 1, "DNS metadata fault invalidated independent Edge topology")
 	}
 }
 
@@ -107,60 +98,42 @@ func TestDNSAuthoritiesSharePhysicalNodeWithoutSharingReceipts(t *testing.T) {
 	}
 	req := ExpectedConsumerSetBuildRequest{ReleaseSetID: "parent", ArtifactReleaseID: "shadow", ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle, ScopeKey: "global", Generation: "generation", PreparedAt: now, Topology: ExpectedConsumerTopology{DNSNodes: nodes}}
 	set := mustBuildExpectedConsumerSet(t, req)
-	if len(set.Consumers) != 3 || set.RequiredCardinality != 3 {
-		t.Fatal("authorities or aliases changed physical process cardinality", set)
-	}
+	testkit.Require(t, !(len(set.Consumers) != 3 || set.RequiredCardinality != 3), "authorities or aliases changed physical process cardinality", set)
 	before, _ := json.Marshal(set)
 	for _, authority := range []string{"", "cell-a", "cell-b"} {
 		claims := platformComponentTestClaims()
 		claims.Component, claims.NodeID, claims.AuthorityID = model.PlatformConsumerComponentDNSServer, "node-a", authority
 		claims.CredentialID, claims.ArtifactKinds = "kubernetes:test-system:dns-account:pod-a", []string{set.ArtifactKind}
 		token, err := IssuePlatformComponentIdentity(platformComponentTestKeyring(), claims, now, time.Minute)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		claims, err = ParsePlatformComponentIdentity(platformComponentTestKeyring(), token, now)
-		if err != nil || claims.AuthorityID != authority {
-			t.Fatal(claims, err)
-		}
+		testkit.Require(t, !(err != nil || claims.AuthorityID != authority), claims, err)
 		h, err := BindPlatformConsumerHeartbeatToExpectedSet(claims, set, PlatformConsumerHeartbeatEnvelope{})
-		if err != nil || h.ConsumerID != claims.ConsumerID() || h.NodeID != "node-a" {
-			t.Fatal(h, err)
-		}
+		testkit.Require(t, !(err != nil || h.ConsumerID != claims.ConsumerID() || h.NodeID != "node-a"), h, err)
 		for _, expected := range set.Consumers {
 			if expected.ConsumerID == claims.ConsumerID() {
-				if !ExpectedConsumerIdentityMatches(expected, claims) || expected.NodeID != "node-a" || (authority != "" && expected.FailureDomain != "node:node-a") {
-					t.Fatal("physical ownership changed", expected)
-				}
+				testkit.Require(t, !(!ExpectedConsumerIdentityMatches(expected, claims) || expected.NodeID != "node-a" || (authority != "" && expected.FailureDomain != "node:node-a")), "physical ownership changed", expected)
 				continue
 			}
-			if ExpectedConsumerIdentityMatches(expected, claims) {
-				t.Fatal("identity crossed authority")
-			}
+			testkit.Require(t, !ExpectedConsumerIdentityMatches(expected, claims), "identity crossed authority")
 			if _, err := BindPlatformConsumerHeartbeatToExpectedSet(claims, set, PlatformConsumerHeartbeatEnvelope{ConsumerID: expected.ConsumerID}); err == nil {
 				t.Fatal("foreign authority receipt accepted")
 			}
 		}
 	}
 	projected := ProjectExpectedConsumerSetToTopology(set, ExpectedConsumerTopology{DNSNodes: nodes[2:4]})
-	if projected.RequiredCardinality != 1 || len(projected.Consumers) != 1 || projected.Consumers[0].ConsumerID != "dns-server:cell-a:node-a" {
-		t.Fatal("projection moved an authority", projected)
-	}
+	testkit.Require(t, !(projected.RequiredCardinality != 1 || len(projected.Consumers) != 1 || projected.Consumers[0].ConsumerID != "dns-server:cell-a:node-a"), "projection moved an authority", projected)
 	binding := &ConsumerReleaseBinding{ReleaseSetID: set.ReleaseSetID, ArtifactReleaseID: set.ArtifactReleaseID, ArtifactKind: set.ArtifactKind, ScopeKey: set.ScopeKey, Generation: set.ExpectedGeneration, FencingToken: 4, GenerationSequence: 7}
 	for _, expected := range set.Consumers {
 		status := EvaluateConsumerConvergence(projected, []model.PlatformConsumerInstance{boundPassingConsumer(set, expected, now)}, now, binding)
 		if expected.AuthorityID == "cell-a" {
-			if !status.Pass || status.RequiredPassing != 1 {
-				t.Fatal(status)
-			}
+			testkit.Require(t, !(!status.Pass || status.RequiredPassing != 1), status)
 		} else if status.Pass || status.RequiredObserved != 0 {
 			t.Fatal("other authority supplied current health", status)
 		}
 	}
 	after, _ := json.Marshal(set)
-	if string(before) != string(after) {
-		t.Fatal("projection mutated immutable set")
-	}
+	testkit.Require(t, string(before) == string(after), "projection mutated immutable set")
 	for i, j := 0, len(nodes)-1; i < j; i, j = i+1, j-1 {
 		nodes[i], nodes[j] = nodes[j], nodes[i]
 	}
@@ -182,18 +155,12 @@ func TestDNSAuthorityAliasesCannotMoveBetweenCells(t *testing.T) {
 	}
 	before, _ := json.Marshal(set)
 	projected := ProjectExpectedConsumerSetToTopology(set, topology)
-	if len(projected.Consumers) != 2 || projected.Consumers[0].ConsumerID != "dns-server:cell-a:node-a" || projected.Consumers[1].ConsumerID != "dns-server:cell-b:node-b" {
-		t.Fatal("alias crossed cell boundary", projected)
-	}
+	testkit.Require(t, !(len(projected.Consumers) != 2 || projected.Consumers[0].ConsumerID != "dns-server:cell-a:node-a" || projected.Consumers[1].ConsumerID != "dns-server:cell-b:node-b"), "alias crossed cell boundary", projected)
 	after, _ := json.Marshal(set)
-	if string(before) != string(after) {
-		t.Fatal("alias projection changed immutable set")
-	}
+	testkit.Require(t, string(before) == string(after), "alias projection changed immutable set")
 	set.Consumers[0].ConsumerID = "dns-server:cell-b:shared-zone-alias"
 	projected = ProjectExpectedConsumerSetToTopology(set, topology)
-	if len(projected.Consumers) != 1 || projected.Consumers[0].AuthorityID != "cell-b" {
-		t.Fatal("alias projection repaired a forged authority identity", projected)
-	}
+	testkit.Require(t, !(len(projected.Consumers) != 1 || projected.Consumers[0].AuthorityID != "cell-b"), "alias projection repaired a forged authority identity", projected)
 	for _, nodes := range [][]model.DNSNode{
 		{{ID: "node-a", EdgeGroupID: "cell-A"}},
 		{{ID: "other:node", EdgeGroupID: "cell-a"}},

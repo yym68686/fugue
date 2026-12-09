@@ -1,6 +1,7 @@
 package nodeinstaller
 
 import (
+	"fugue/internal/testkit"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -106,9 +107,7 @@ FUGUE_NODE_UPDATER_KUBELET_KUBECONFIG="${FIXTURE}/kubeconfig"
 if upgrade_k3s_agent; then exit 0; else exit 1; fi
 `
 			for name, data := range map[string]string{"upgrade-test.sh": harness, "k3s": "original binary\n", "kubeconfig": "fixture\n"} {
-				if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o700); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, os.WriteFile(filepath.Join(dir, name), []byte(data), 0o700))
 			}
 			cmd := exec.Command("bash", filepath.Join(dir, "upgrade-test.sh"))
 			cmd.Env = append(os.Environ(), "FIXTURE="+dir, "CASE="+tc.name, "FUGUE_NODE_UPDATE_TASK_TARGET_K3S_VERSION="+tc.target)
@@ -116,20 +115,14 @@ if upgrade_k3s_agent; then exit 0; else exit 1; fi
 			if (err == nil) != tc.wantSuccess {
 				t.Fatalf("success=%t want=%t: %v\n%s", err == nil, tc.wantSuccess, err, out)
 			}
-			if !tc.wantSuccess && !strings.Contains(string(out), "failed at "+tc.phase+";") {
-				t.Fatalf("expected failure at %s, got:\n%s", tc.phase, out)
-			}
+			testkit.Requiref(t, !(!tc.wantSuccess && !strings.Contains(string(out), "failed at "+tc.phase+";")), "expected failure at %s, got:\n%s", tc.phase, out)
 			if tc.reached != "" {
 				trace, _ := os.ReadFile(filepath.Join(dir, "trace"))
-				if !strings.Contains(string(trace), tc.reached+"\n") {
-					t.Fatalf("did not reach %s: %s\n%s", tc.reached, trace, out)
-				}
+				testkit.Requiref(t, strings.Contains(string(trace), tc.reached+"\n"), "did not reach %s: %s\n%s", tc.reached, trace, out)
 			}
 			if tc.phase == "validate_versions" || tc.phase == "preflight" || tc.phase == "download_verify" {
 				binary, _ := os.ReadFile(filepath.Join(dir, "k3s"))
-				if string(binary) != "original binary\n" {
-					t.Fatal("preflight or download failure changed the installed binary")
-				}
+				testkit.Require(t, string(binary) == "original binary\n", "preflight or download failure changed the installed binary")
 			}
 		})
 	}

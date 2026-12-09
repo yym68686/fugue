@@ -6,21 +6,18 @@ import (
 	"regexp"
 	"testing"
 
+	"fugue/internal/testkit"
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
 )
 
 func TestPostgresMutationClaimRejectsUncertainAndRepeatedClaims(t *testing.T) {
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer db.Close()
 	a, _, _ := dispatchFixture(Write)
 	b := a.binding
 	b.Request.Options.Write, err = DescribeWrite([]byte("fixture writes"), 0600, false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	hash := sha256.Sum256([]byte(b.GrantID))
 	store := PostgresMutationClaims{DB: db}
 	query := regexp.QuoteMeta(reserveMutationClaim)
@@ -38,7 +35,5 @@ func TestPostgresMutationClaimRejectsUncertainAndRepeatedClaims(t *testing.T) {
 	if first, err := store.ClaimMutation(t.Context(), b); !first || err != nil {
 		t.Fatalf("first claim not recorded: %v, %v", first, err)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, mock.ExpectationsWereMet())
 }

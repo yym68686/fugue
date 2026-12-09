@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestCompleteSatisfiedImageReplicationTasksRequiresTargetCanonicalReplica(t *testing.T) {
@@ -51,9 +52,7 @@ func TestCompleteSatisfiedImageReplicationTasksRequiresTargetCanonicalReplica(t 
 	mustNoErr(t, svc.completeSatisfiedImageReplicationTasks(context.Background()))
 	refreshed, err := s.ListImageReplicationTasks(model.ImageReplicationTaskFilter{ImageID: image.ID, PlatformAdmin: true})
 	mustNoErr(t, err)
-	if len(refreshed) != 1 || refreshed[0].Status != model.ImageReplicationTaskStatusPending {
-		t.Fatalf("wrong-target replica must not complete task: %+v", refreshed)
-	}
+	testkit.Requiref(t, !(len(refreshed) != 1 || refreshed[0].Status != model.ImageReplicationTaskStatusPending), "wrong-target replica must not complete task: %+v", refreshed)
 	if _, err := s.UpsertImageReplica(model.ImageReplica{
 		ImageID:         image.ID,
 		Digest:          digest,
@@ -68,7 +67,5 @@ func TestCompleteSatisfiedImageReplicationTasksRequiresTargetCanonicalReplica(t 
 	mustNoErr(t, svc.completeSatisfiedImageReplicationTasks(context.Background()))
 	refreshed, err = s.ListImageReplicationTasks(model.ImageReplicationTaskFilter{ImageID: image.ID, PlatformAdmin: true})
 	mustNoErr(t, err)
-	if len(refreshed) != 1 || refreshed[0].Status != model.ImageReplicationTaskStatusCompleted {
-		t.Fatalf("canonical target replica should complete task: %+v", refreshed)
-	}
+	testkit.Requiref(t, !(len(refreshed) != 1 || refreshed[0].Status != model.ImageReplicationTaskStatusCompleted), "canonical target replica should complete task: %+v", refreshed)
 }

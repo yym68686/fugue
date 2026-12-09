@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func authorityPolicyFixture(t *testing.T) AuthorityPolicy {
@@ -18,9 +19,7 @@ func authorityPolicyFixture(t *testing.T) AuthorityPolicy {
 
 func TestIndependentAuthorityPolicyBindsTypedArtifactAndAllBounds(t *testing.T) {
 	p := authorityPolicyFixture(t)
-	if err := p.Validate(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, p.Validate())
 	for _, scenario := range []string{"scope", "foreign host", "tenant route", "missing trust key", "probe budget", "freshness mismatch", "capacity missing", "digest", "unknown field"} {
 		t.Run(scenario, func(t *testing.T) {
 			raw, _ := json.Marshal(p)

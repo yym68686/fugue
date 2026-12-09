@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestMultipartPlacementCommitment(t *testing.T) {
@@ -29,15 +30,11 @@ func TestMultipartPlacementCommitment(t *testing.T) {
 			other := backend
 			mutate(&other)
 			got, err := MultipartPlacementCommitment(other, key)
-			if err != nil || got == want {
-				t.Fatalf("routing change was not distinguished: %v", err)
-			}
+			testkit.Requiref(t, !(err != nil || got == want), "routing change was not distinguished: %v", err)
 		})
 	}
 	otherKey, err := MultipartPlacementCommitment(backend, "blobs/other")
-	if err != nil || otherKey == want {
-		t.Fatalf("object key change was not distinguished: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || otherKey == want), "object key change was not distinguished: %v", err)
 	rotated := backend
 	rotated.Provider, rotated.Prefix, rotated.Region = "cloudflare", "workspace", "auto"
 	rotated.Credentials = model.DataBackendCredentials{AccessKeyID: "new-key", SecretAccessKey: "new-secret", Token: "new-token"}

@@ -10,6 +10,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/store/internal/edgeactivationpg"
+	"fugue/internal/testkit"
 )
 
 type edgeReadinessCountingReader struct {
@@ -51,17 +52,13 @@ func TestEdgeReadinessBodiesPostgresPreserveSnapshotAndValidation(t *testing.T) 
 		reader := &edgeReadinessCountingReader{sqlQueryer: tx}
 		got, err := cache.ReadInstances(t.Context(), reader)
 		mustNoErr(t, err)
-		if !reflect.DeepEqual(got, want) {
-			t.Fatal("cached readiness changed full inventory")
-		}
+		testkit.Require(t, reflect.DeepEqual(got, want), "cached readiness changed full inventory")
 		mustNoErr(t, tx.Commit())
 		return got, reader.bodyQueries
 	}
 	_, cold := read()
 	got, warm := read()
-	if cold != 1 || warm != 0 {
-		t.Fatalf("cold=%d warm=%d", cold, warm)
-	}
+	testkit.Requiref(t, !(cold != 1 || warm != 0), "cold=%d warm=%d", cold, warm)
 	for i := range got {
 		got[i].Node.TLSLastMessage = "caller mutation"
 	}
@@ -80,13 +77,9 @@ func TestEdgeReadinessBodiesPostgresPreserveSnapshotAndValidation(t *testing.T) 
 		t.Fatal(err)
 	}
 	got, queries := read()
-	if queries != 0 {
-		t.Fatal("unchanged body retransferred for fresh metadata")
-	}
+	testkit.Require(t, queries == 0, "unchanged body retransferred for fresh metadata")
 	for _, i := range got {
-		if i.EdgeID == id && i.Slot == "a" && (i.EffectiveHealthy || i.FailureClass != model.EdgeInstanceFailureSignatureInvalid) {
-			t.Fatal("stale health or fence metadata")
-		}
+		testkit.Require(t, !(i.EdgeID == id && i.Slot == "a" && (i.EffectiveHealthy || i.FailureClass != model.EdgeInstanceFailureSignatureInvalid)), "stale health or fence metadata")
 	}
 	// Freeze a database snapshot, then change the same body from a second
 	// connection. A cold lookup must still return the earlier snapshot bytes.
@@ -99,9 +92,7 @@ func TestEdgeReadinessBodiesPostgresPreserveSnapshotAndValidation(t *testing.T) 
 		t.Fatal(err)
 	}
 	frozen, err := edgeactivationpg.NewReader(1<<20, 1).ReadInstances(t.Context(), tx)
-	if err != nil || !reflect.DeepEqual(before, frozen) {
-		t.Fatal("body read mixed database snapshots", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(before, frozen)), "body read mixed database snapshots", err)
 	mustNoErr(t, tx.Commit())
 	read()
 	if _, err := s.db.Exec(`DELETE FROM fugue_edge_node_instances WHERE edge_id=$1 AND slot='a'`, id); err != nil {
@@ -109,9 +100,7 @@ func TestEdgeReadinessBodiesPostgresPreserveSnapshotAndValidation(t *testing.T) 
 	}
 	got, _ = read()
 	for _, i := range got {
-		if i.EdgeID == id && i.Slot == "a" {
-			t.Fatal("deleted instance retained by cache")
-		}
+		testkit.Require(t, !(i.EdgeID == id && i.Slot == "a"), "deleted instance retained by cache")
 	}
 	// Invalid nested types still fail even when identity/timestamps are valid.
 	if _, err := s.UpdateEdgeInstanceHeartbeat(instance); err != nil {

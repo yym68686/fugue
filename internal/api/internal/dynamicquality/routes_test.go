@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestJobsForRoutesIndexesFactsWithoutChangingAddressFamilyStatus(t *testing.T) {
@@ -23,12 +24,8 @@ func TestJobsForRoutesIndexesFactsWithoutChangingAddressFamilyStatus(t *testing.
 	}
 	policy := platformconfig.DNSQueryPolicy{DynamicQuality: &platformconfig.DynamicQualityPolicy{}}
 	jobs, states, err := JobsForRoutes(records, facts, platformconfig.PolicySnapshot{}, policy, routeOwner)
-	if err != nil || len(jobs) != 2 || jobs[0].Key != "node-a\x00dual.test" || jobs[1].Key != "node-b\x00dual.test" {
-		t.Fatalf("unexpected job order: %+v, %v", jobs, err)
-	}
-	if states["dual.test"] != "learning_queued" || states["ipv6.test"] != "learning_address_family_evidence_required" || states["static.test"] != "static_constraint" {
-		t.Fatalf("unexpected address-family status: %+v", states)
-	}
+	testkit.Requiref(t, !(err != nil || len(jobs) != 2 || jobs[0].Key != "node-a\x00dual.test" || jobs[1].Key != "node-b\x00dual.test"), "unexpected job order: %+v, %v", jobs, err)
+	testkit.Requiref(t, !(states["dual.test"] != "learning_queued" || states["ipv6.test"] != "learning_address_family_evidence_required" || states["static.test"] != "static_constraint"), "unexpected address-family status: %+v", states)
 }
 
 func BenchmarkJobsForRoutes(b *testing.B) {

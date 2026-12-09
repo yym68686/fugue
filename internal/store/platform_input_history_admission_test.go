@@ -12,6 +12,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 )
 
 func historyPhase(t *testing.T, s *Store) string {
@@ -36,9 +37,7 @@ func TestHistoryPhasePostgresCapabilityPreservesRequestsButNeverPreparationProof
 	a, err := s.GetPlatformArtifact("activation-root")
 	mustNoErr(t, err)
 	reads := []PlatformInputReadSelection{{ArtifactID: a.ID, ContentHash: a.ContentHash}}
-	if historyPhase(t, s) != "capability" || s.CheckPlatformInputRead(t.Context(), reads) != nil {
-		t.Fatal("capability compatibility required pre-existing verified pins")
-	}
+	testkit.Require(t, !(historyPhase(t, s) != "capability" || s.CheckPlatformInputRead(t.Context(), reads) != nil), "capability compatibility required pre-existing verified pins")
 	if r, err := RunCompilerInputArchiveWriteFence(t.Context(), s.databaseURL, true, false); !errors.Is(err, ErrConflict) || r.Applied || historyPhase(t, s) != "capability" {
 		t.Fatal("capability compatibility armed writer fence", r, err)
 	}
@@ -127,9 +126,7 @@ func TestHistoryPhasePostgresCapabilityConsumerAndTaskKeepOriginalAuthority(t *t
 func TestHistoryPhasePostgresCapabilityTransactionGuardsLegacyStateAndMissingStateRefuses(t *testing.T) {
 	s, roots, _ := inputActivationFixturePhase(t, 0, false)
 	p, err := s.prepareOrdinaryCompilerInputProof(t.Context(), roots, nil, nil, nil, nil)
-	if err != nil || !p.capabilityOnly || p.closure.MetadataComplete {
-		t.Fatal(p, err)
-	}
+	testkit.Require(t, !(err != nil || !p.capabilityOnly || p.closure.MetadataComplete), p, err)
 	// Simulate an old binary/schema owner changing state. This deliberately
 	// does not recreate the removed full-history enabling implementation.
 	update := func() error {

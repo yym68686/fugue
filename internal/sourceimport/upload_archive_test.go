@@ -3,6 +3,7 @@ package sourceimport
 import (
 	"archive/zip"
 	"bytes"
+	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
 	"testing"
@@ -22,9 +23,7 @@ func TestExtractUploadArchiveSupportsZipAndNormalizesSingleRoot(t *testing.T) {
 	mustNoErr(t, err)
 
 	expectedRoot := filepath.Join(rootDir, "demo-main")
-	if extractedRoot != expectedRoot {
-		t.Fatalf("expected extracted root %q, got %q", expectedRoot, extractedRoot)
-	}
+	testkit.Requiref(t, extractedRoot == expectedRoot, "expected extracted root %q, got %q", expectedRoot, extractedRoot)
 
 	if _, err := os.Stat(filepath.Join(extractedRoot, "package.json")); err != nil {
 		t.Fatalf("expected package.json in extracted root: %v", err)

@@ -7,6 +7,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformcontrol"
+	"fugue/internal/testkit"
 	"net/url"
 	"os"
 	"reflect"
@@ -22,9 +23,7 @@ func TestTrafficConsumerRollbackPostgres(t *testing.T) {
 		t.Skip("set disposable test database")
 	}
 	u, err := url.Parse(address)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("requires disposable loopback database")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires disposable loopback database")
 	testTrafficConsumerRollback(t, address)
 }
 
@@ -98,9 +97,7 @@ func testTrafficConsumerRollback(t *testing.T, address string) {
 			if !fromShadow {
 				var message model.PlatformReleaseMessage
 				_, rollback, message, _, err = s.RollbackPlatformArtifact(parent.ID, model.PlatformArtifactRollbackRequest{ReleaseChannel: channel, ToGeneration: old.parent.Generation, CanaryRuleRef: "cohort=test", Reason: "recover previous verified artifact"}, testPlatformPrincipal())
-				if err != nil || message.MessageType != model.PlatformReleaseMessageTypeRollback {
-					t.Fatal("fixture lacks explicit rollback", err)
-				}
+				testkit.Require(t, !(err != nil || message.MessageType != model.PlatformReleaseMessageTypeRollback), "fixture lacks explicit rollback", err)
 			} else if !release.ReleasedAt.After(rollback.ReleasedAt) {
 				t.Fatal("shadow observation must be newer than the selected serving publication")
 			}
@@ -123,9 +120,7 @@ func testTrafficConsumerRollback(t *testing.T, address string) {
 			set, err = s.CreatePlatformExpectedConsumerSet(set)
 			mustNoErr(t, err)
 			facts, err := s.ListPlatformConsumers(set.ArtifactKind, scope)
-			if err != nil || len(facts) != 1 {
-				t.Fatal("consumer fixture", err)
-			}
+			testkit.Require(t, !(err != nil || len(facts) != 1), "consumer fixture", err)
 			previous := facts[0]
 			keys := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "key", Keys: map[string]string{"key": "synthetic-rollback-identity"}}
 			claims := platformcontrol.PlatformComponentIdentityClaims{CredentialID: "credential", TokenID: "token", Component: previous.Component, NodeID: previous.NodeID, ScopeKey: scope, ArtifactKinds: []string{previous.ArtifactKind}}
@@ -185,9 +180,7 @@ func testTrafficConsumerRollback(t *testing.T, address string) {
 			}
 			if scenario == "queued revocation" {
 				tx, txerr := s.db.BeginTx(context.Background(), nil)
-				if txerr != nil {
-					t.Fatal(txerr)
-				}
+				testkit.Require(t, txerr == nil, txerr)
 				defer tx.Rollback()
 				mustNoErr(t, pgLockPromotionScope(context.Background(), tx, scope, false))
 				done := make(chan error, 1)
@@ -199,9 +192,7 @@ func testTrafficConsumerRollback(t *testing.T, address string) {
 					if count > 0 {
 						break
 					}
-					if time.Now().After(deadline) {
-						t.Fatal("rollback failed to serialize")
-					}
+					testkit.Require(t, !time.Now().After(deadline), "rollback failed to serialize")
 					time.Sleep(10 * time.Millisecond)
 				}
 				if _, err := tx.Exec(`UPDATE fugue_platform_release_lanes SET frozen=true WHERE lane_key=$1`, rollback.LaneKey); err != nil {
@@ -217,26 +208,16 @@ func testTrafficConsumerRollback(t *testing.T, address string) {
 				err = accept()
 			}
 			after, readErr := s.ListPlatformConsumers(set.ArtifactKind, scope)
-			if readErr != nil {
-				t.Fatal(readErr)
-			}
+			testkit.Require(t, readErr == nil, readErr)
 			if scenario != "same lane" && scenario != "cross lane" && scenario != "dns member" && scenario != "tls member" && scenario != "transition" {
-				if err == nil || !reflect.DeepEqual(facts, after) {
-					t.Fatal("rejected rollback mutated consumer fact", err)
-				}
+				testkit.Require(t, !(err == nil || !reflect.DeepEqual(facts, after)), "rejected rollback mutated consumer fact", err)
 				if strings.HasPrefix(scenario, "replayed") || scenario == "older time" {
-					if !errors.Is(err, platformcontrol.ErrPlatformConsumerHeartbeatReplay) {
-						t.Fatal("rollback weakened replay validation", err)
-					}
+					testkit.Require(t, errors.Is(err, platformcontrol.ErrPlatformConsumerHeartbeatReplay), "rollback weakened replay validation", err)
 				}
 				return
 			}
-			if err != nil || len(after) != 1 || after[0].GenerationSequence != h.GenerationSequence || after[0].Sequence != h.Sequence || after[0].FencingToken != h.FencingToken || after[0].ExpectedConsumerSetID != set.ID {
-				t.Fatal("authorized rollback did not converge", err)
-			}
-			if !errors.Is(accept(), platformcontrol.ErrPlatformConsumerHeartbeatReplay) {
-				t.Fatal("replayed rollback accepted")
-			}
+			testkit.Require(t, !(err != nil || len(after) != 1 || after[0].GenerationSequence != h.GenerationSequence || after[0].Sequence != h.Sequence || after[0].FencingToken != h.FencingToken || after[0].ExpectedConsumerSetID != set.ID), "authorized rollback did not converge", err)
+			testkit.Require(t, errors.Is(accept(), platformcontrol.ErrPlatformConsumerHeartbeatReplay), "replayed rollback accepted")
 			h.Sequence++
 			h.IssuedAt = time.Now().UTC()
 			h.Nonce = fmt.Sprintf("%032d", h.IssuedAt.UnixNano())

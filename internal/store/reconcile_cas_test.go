@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 )
@@ -22,9 +23,7 @@ func TestReconcileSpecPreconditionAndActiveOperationAreAtomic(t *testing.T) {
 	}
 	created, err := s.CreateOperationForAppSpec(op, model.AppSpecSHA256(app.Spec))
 	mustNoErr(t, err)
-	if created.ID == "" {
-		t.Fatal("missing operation")
-	}
+	testkit.Require(t, created.ID != "", "missing operation")
 	current, err := s.GetApp(app.ID)
 	mustNoErr(t, err)
 	if _, err := s.CreateOperationForAppSpec(op, model.AppSpecSHA256(current.Spec)); !errors.Is(err, ErrConflict) {

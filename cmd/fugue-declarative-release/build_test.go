@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/declarativerelease"
+	"fugue/internal/testkit"
 )
 
 func TestBuildArgumentsAreSingleComponentImmutablePush(t *testing.T) {
@@ -20,14 +21,10 @@ func TestBuildArgumentsAreSingleComponentImmutablePush(t *testing.T) {
 		"--tag ghcr.io/example/fugue-api:" + sha,
 		"--metadata-file /tmp/metadata.json", "--push .",
 	} {
-		if !strings.Contains(got, required) {
-			t.Fatalf("build command is missing %q: %s", required, got)
-		}
+		testkit.Requiref(t, strings.Contains(got, required), "build command is missing %q: %s", required, got)
 	}
 	for _, forbidden := range []string{"--build-arg", "--load", "--output", "--cache-to"} {
-		if strings.Contains(got, forbidden) {
-			t.Fatalf("build command contains forbidden option %q: %s", forbidden, got)
-		}
+		testkit.Requiref(t, !strings.Contains(got, forbidden), "build command contains forbidden option %q: %s", forbidden, got)
 	}
 }
 
@@ -57,9 +54,7 @@ func TestImmutableTagPreflightIsAbsentOrFullyVerified(t *testing.T) {
 func TestBuildMetadataRequiresCanonicalDigest(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("b", 64)
 	got, err := topDigestFromBuildMetadata([]byte(`{"containerimage.digest":"` + digest + `"}`))
-	if err != nil || got != digest {
-		t.Fatalf("parse build metadata: got=%q err=%v", got, err)
-	}
+	testkit.Requiref(t, !(err != nil || got != digest), "parse build metadata: got=%q err=%v", got, err)
 	for _, invalid := range []string{
 		`{}`,
 		`{"containerimage.digest":"sha256:short"}`,

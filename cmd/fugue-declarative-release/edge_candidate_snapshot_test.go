@@ -15,6 +15,7 @@ import (
 
 	"fugue/internal/declarativerelease"
 	"fugue/internal/releaseguardian"
+	"fugue/internal/testkit"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
@@ -49,9 +50,7 @@ func TestStageCandidateRefreshesWorkerFactsWithoutRecoveringHealthyConfig(t *tes
 				GroupID: transition.GroupID, Keys: []edgeCandidateKey{{KeyID: "test-key", Secret: base64.RawURLEncoding.EncodeToString([]byte(strings.Repeat("s", 32))), NotBeforeUnix: now.Add(-time.Hour).Unix(), NotAfterUnix: now.Add(time.Hour).Unix()}}}
 			raw, _ = json.Marshal(keyring)
 			transition.CandidateKeyring = filepath.Join(t.TempDir(), "keyring.json")
-			if err := os.WriteFile(transition.CandidateKeyring, raw, 0600); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, os.WriteFile(transition.CandidateKeyring, raw, 0600))
 			posts, recoveryPosts, snapshots := 0, 0, 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 				if req.Method == http.MethodGet {
@@ -120,18 +119,14 @@ func TestStageCandidateRefreshesWorkerFactsWithoutRecoveringHealthyConfig(t *tes
 				return observed, nil
 			}
 			_, err := r.stageCandidate(context.Background(), before, "b", target, false, readSnapshot)
-			if (err == nil) != (scenario == "fresh publication" || strings.HasPrefix(scenario, "recovery ")) || recoveryPosts != 0 {
-				t.Fatalf("scenario=%s error=%v stages=%d recoveries=%d snapshots=%d", scenario, err, posts, recoveryPosts, snapshots)
-			}
+			testkit.Requiref(t, !((err == nil) != (scenario == "fresh publication" || strings.HasPrefix(scenario, "recovery ")) || recoveryPosts != 0), "scenario=%s error=%v stages=%d recoveries=%d snapshots=%d", scenario, err, posts, recoveryPosts, snapshots)
 			expectedPosts, expectedSnapshots := 1, 1
 			if scenario == "fresh publication" || strings.HasPrefix(scenario, "recovery ") {
 				expectedPosts = 2
 			} else if scenario == "conflict budget" {
 				expectedPosts, expectedSnapshots = edgeCandidateStageAttempts, edgeCandidateStageAttempts-1
 			}
-			if posts != expectedPosts || snapshots != expectedSnapshots {
-				t.Fatalf("unbounded or stale retry: stages=%d snapshots=%d", posts, snapshots)
-			}
+			testkit.Requiref(t, !(posts != expectedPosts || snapshots != expectedSnapshots), "unbounded or stale retry: stages=%d snapshots=%d", posts, snapshots)
 			for _, action := range client.Actions() {
 				if action.GetVerb() != "get" {
 					t.Fatal("candidate retry mutated code authority", action.GetVerb())

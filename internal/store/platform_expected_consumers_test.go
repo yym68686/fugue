@@ -13,6 +13,7 @@ import (
 	"fugue/internal/platformcontrol"
 	"fugue/internal/platformproducer"
 	"fugue/internal/platformsafety"
+	"fugue/internal/testkit"
 )
 
 func TestPlatformHostedOnlyConsumerNeedsSignedHeldIdentity(t *testing.T) {
@@ -66,9 +67,7 @@ func TestPlatformHostedOnlyConsumerNeedsSignedHeldIdentity(t *testing.T) {
 			set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: parent.ID, ArtifactReleaseID: "release", ArtifactKind: model.PlatformArtifactKindCaddyRouteConfig, ScopeKey: "global", Generation: "gen", Revision: 1, PreparedAt: at, Topology: top})
 			mustNoErr(t, err)
 			err = s.validateHostedRouteTLSExpectations(stateDNSRouteSourceReader(&storeProjection{PlatformArtifacts: []model.PlatformArtifact{parent, policy}}), set)
-			if (err == nil) != (scenario == "signed") {
-				t.Fatalf("unexpected registration result: %v", err)
-			}
+			testkit.Requiref(t, (err == nil) == (scenario == "signed"), "unexpected registration result: %v", err)
 		})
 	}
 }
@@ -81,9 +80,7 @@ func TestPlatformExpectedConsumerSetPersistsAndCannotMutateRevision(t *testing.T
 	set := expectedConsumerSetFixture(t, 1)
 	created, err := s.CreatePlatformExpectedConsumerSet(set)
 	mustNoErr(t, err)
-	if created.ScopeKey != "global" || created.Scope.Key != "global" || len(created.Consumers) != 1 {
-		t.Fatalf("unexpected normalized expected consumer set: %+v", created)
-	}
+	testkit.Requiref(t, !(created.ScopeKey != "global" || created.Scope.Key != "global" || len(created.Consumers) != 1), "unexpected normalized expected consumer set: %+v", created)
 
 	created.Consumers[0].AcceptedProtocolVersions[0] = "mutated"
 	got, err := s.GetPlatformExpectedConsumerSet(set.ID)
@@ -99,9 +96,7 @@ func TestPlatformExpectedConsumerSetPersistsAndCannotMutateRevision(t *testing.T
 		ScopeKey:     "GLOBAL",
 	})
 	mustNoErr(t, err)
-	if len(listed) != 1 || !reflect.DeepEqual(listed[0], got) {
-		t.Fatalf("unexpected persisted expected consumer sets: %+v", listed)
-	}
+	testkit.Requiref(t, !(len(listed) != 1 || !reflect.DeepEqual(listed[0], got)), "unexpected persisted expected consumer sets: %+v", listed)
 
 	if _, err := reopened.CreatePlatformExpectedConsumerSet(set); !errors.Is(err, ErrConflict) {
 		t.Fatalf("expected duplicate expected consumer set id to conflict, got %v", err)

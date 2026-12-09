@@ -6,6 +6,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/nodeplacement"
 	runtimepkg "fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestBuildMachineNodeLabelsPatchPreservesLocationMetadataForDNSOnlyNode(t *testing.T) {
@@ -61,9 +62,7 @@ func TestBuildMachineNodeMergePatchAppliesNodePolicyRolesAndHealthGate(t *testin
 	}
 
 	patch, changed := MachineNodePatch(node, machine, nil)
-	if !changed {
-		t.Fatal("expected node policy patch to change empty node")
-	}
+	testkit.Require(t, changed, "expected node policy patch to change empty node")
 	metadata := patch["metadata"].(map[string]any)
 	labels := metadata["labels"].(map[string]any)
 	for key, want := range map[string]string{
@@ -115,9 +114,7 @@ func TestBuildMachineNodeLabelsPatchPreservesUnmanagedMetadataLabels(t *testing.
 	}
 
 	patch, changed := machineNodeLabelsPatch(node, machine, nil)
-	if changed {
-		t.Fatalf("expected unmanaged metadata labels to be preserved without drift, got patch %#v", patch)
-	}
+	testkit.Requiref(t, !changed, "expected unmanaged metadata labels to be preserved without drift, got patch %#v", patch)
 	for _, key := range nodeplacement.MetadataLabelKeys() {
 		if _, ok := patch[key]; ok {
 			t.Fatalf("expected unmanaged metadata label %s to be omitted from patch, got %#v", key, patch)
@@ -156,9 +153,7 @@ func TestBuildMachineNodeLabelsPatchAppliesDeclaredMetadataLabels(t *testing.T) 
 	}
 
 	patch, changed := machineNodeLabelsPatch(node, machine, nil)
-	if !changed {
-		t.Fatal("expected declared metadata label drift to be reconciled")
-	}
+	testkit.Require(t, changed, "expected declared metadata label drift to be reconciled")
 	if got := patch[runtimepkg.EdgeWorkloadLabelKey]; got != runtimepkg.EdgeWorkloadDynamicValue {
 		t.Fatalf("expected edge workload patch to dynamic, got %#v in %#v", got, patch)
 	}
@@ -195,9 +190,7 @@ func TestBuildRuntimeNodeLabelsPatchHonorsSavedEdgeOnlyMachinePolicy(t *testing.
 	current[runtimepkg.NodeHealthLabelKey] = runtimepkg.NodeHealthReadyValue
 
 	patch, changed := runtimeNodeLabelsPatch(current, true, false, runtimeObj, &machine)
-	if !changed {
-		t.Fatal("expected runtime label patch to remove stale app-runtime label")
-	}
+	testkit.Require(t, changed, "expected runtime label patch to remove stale app-runtime label")
 	if got, ok := patch[runtimepkg.AppRuntimeRoleLabelKey]; !ok || got != nil {
 		t.Fatalf("expected stale app-runtime label removal, got %#v in %#v", got, patch)
 	}
@@ -228,14 +221,10 @@ func TestBuildMachineNodeMergePatchAppliesDedicatedEdgeTaintForPureEdgeNode(t *t
 	}
 
 	patch, changed := MachineNodePatch(node, machine, nil)
-	if !changed {
-		t.Fatal("expected node policy patch to change empty node")
-	}
+	testkit.Require(t, changed, "expected node policy patch to change empty node")
 	spec := patch["spec"].(map[string]any)
 	taints := spec["taints"].([]Taint)
-	if len(taints) != 1 || taints[0].Key != runtimepkg.DedicatedTaintKey || taints[0].Value != runtimepkg.DedicatedEdgeValue {
-		t.Fatalf("expected edge dedicated taint for pure edge+dns node, got %#v", taints)
-	}
+	testkit.Requiref(t, !(len(taints) != 1 || taints[0].Key != runtimepkg.DedicatedTaintKey || taints[0].Value != runtimepkg.DedicatedEdgeValue), "expected edge dedicated taint for pure edge+dns node, got %#v", taints)
 }
 
 func TestBuildMachineNodeMergePatchRemovesDedicatedTaintFromMixedEdgeNode(t *testing.T) {
@@ -264,14 +253,10 @@ func TestBuildMachineNodeMergePatchRemovesDedicatedTaintFromMixedEdgeNode(t *tes
 	}
 
 	patch, changed := MachineNodePatch(node, machine, nil)
-	if !changed {
-		t.Fatal("expected mixed edge policy to remove stale dedicated taint")
-	}
+	testkit.Require(t, changed, "expected mixed edge policy to remove stale dedicated taint")
 	spec := patch["spec"].(map[string]any)
 	taints := spec["taints"].([]Taint)
-	if len(taints) != 0 {
-		t.Fatalf("expected stale dedicated taint to be removed, got %#v", taints)
-	}
+	testkit.Requiref(t, len(taints) == 0, "expected stale dedicated taint to be removed, got %#v", taints)
 }
 
 func TestBuildMachineNodeMergePatchBlocksDiskPressureNodes(t *testing.T) {
@@ -302,9 +287,7 @@ func TestBuildMachineNodeMergePatchBlocksDiskPressureNodes(t *testing.T) {
 	}
 
 	patch, changed := MachineNodePatch(node, machine, nil)
-	if !changed {
-		t.Fatal("expected disk-pressure node to receive blocked health gate")
-	}
+	testkit.Require(t, changed, "expected disk-pressure node to receive blocked health gate")
 	metadata := patch["metadata"].(map[string]any)
 	labels := metadata["labels"].(map[string]any)
 	if got := labels[runtimepkg.NodeSchedulableLabelKey]; got != "false" {
@@ -321,9 +304,7 @@ func TestBuildMachineNodeMergePatchBlocksDiskPressureNodes(t *testing.T) {
 			foundHealthTaint = true
 		}
 	}
-	if !foundHealthTaint {
-		t.Fatalf("expected node-unhealthy NoSchedule taint, got %#v", taints)
-	}
+	testkit.Requiref(t, foundHealthTaint, "expected node-unhealthy NoSchedule taint, got %#v", taints)
 }
 
 func TestNodeReconciliationDoesNotDescheduleExistingDataPlaneOnKubeletFailure(t *testing.T) {
@@ -370,17 +351,11 @@ func TestNodeReconciliationDoesNotDescheduleExistingDataPlaneOnKubeletFailure(t 
 			} {
 				t.Run(reconcile.name, func(t *testing.T) {
 					patch, changed := reconcile.build()
-					if !changed {
-						t.Fatal("the unhealthy scheduling gate did not update")
-					}
+					testkit.Require(t, changed, "the unhealthy scheduling gate did not update")
 					labels := patch["metadata"].(map[string]any)["labels"].(map[string]any)
 					value, writesPlacement := labels[runtimepkg.NodeSchedulableLabelKey]
-					if writesPlacement == tc.retain || writesPlacement && value != "false" {
-						t.Fatalf("unexpected placement change (%t): %+v", tc.retain, labels)
-					}
-					if labels[runtimepkg.NodeHealthLabelKey] != runtimepkg.NodeHealthBlockedValue {
-						t.Fatalf("node health must remain blocked: %+v", labels)
-					}
+					testkit.Requiref(t, !(writesPlacement == tc.retain || writesPlacement && value != "false"), "unexpected placement change (%t): %+v", tc.retain, labels)
+					testkit.Requiref(t, labels[runtimepkg.NodeHealthLabelKey] == runtimepkg.NodeHealthBlockedValue, "node health must remain blocked: %+v", labels)
 					for _, taint := range patch["spec"].(map[string]any)["taints"].([]Taint) {
 						if taint.Key == runtimepkg.NodeUnhealthyTaintKey && taint.Effect == "NoSchedule" {
 							return

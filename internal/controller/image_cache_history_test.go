@@ -4,6 +4,7 @@ import (
 	"context"
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
@@ -48,12 +49,8 @@ func TestHistoricalImageAttributionRequiresCompletedImmutableReference(t *testin
 			svc := &Service{Store: s, registryPushBase: "registry.example", Config: config.ControllerConfig{ImageStoreMode: "distributed"}}
 			mustNoErr(t, svc.reconcileHistoricalImageProvenance(context.Background()))
 			images, err := s.ListImages(model.ImageFilter{PlatformAdmin: true})
-			if err != nil || len(images) != tc.want {
-				t.Fatalf("historical attribution: %+v %v", images, err)
-			}
-			if tc.want == 1 && (images[0].SourceOperationID != op.ID || images[0].LifecycleState != model.ImageLifecycleLost) {
-				t.Fatalf("recovery invented serving/deletion authority: %+v", images)
-			}
+			testkit.Requiref(t, !(err != nil || len(images) != tc.want), "historical attribution: %+v %v", images, err)
+			testkit.Requiref(t, !(tc.want == 1 && (images[0].SourceOperationID != op.ID || images[0].LifecycleState != model.ImageLifecycleLost)), "recovery invented serving/deletion authority: %+v", images)
 		})
 	}
 }

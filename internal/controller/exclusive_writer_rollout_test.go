@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestExclusiveWriterDeploymentWaitsForPreviousWriter(t *testing.T) {
@@ -19,9 +20,7 @@ func TestExclusiveWriterDeploymentWaitsForPreviousWriter(t *testing.T) {
 	svc := &Service{Renderer: runtime.Renderer{}}
 	objects := svc.Renderer.BuildManagedAppChildObjects(app, runtime.SchedulingConstraints{}, nil)
 	live, found := svc.expectedManagedAppDeployment(app, runtime.SchedulingConstraints{})
-	if !found {
-		t.Fatal("missing rendered deployment")
-	}
+	testkit.Require(t, found, "missing rendered deployment")
 	live.Metadata.Generation = 1
 	live.Metadata.ResourceVersion = "17"
 	live.Status.ObservedGeneration = 1
@@ -82,33 +81,25 @@ func TestExclusiveWriterDeploymentWaitsForPreviousWriter(t *testing.T) {
 	check := func(wantPending bool) {
 		t.Helper()
 		err := svc.prepareExclusiveWriterDeployment(t.Context(), client, namespace, app, objects)
-		if (wantPending && !errors.Is(err, errExclusiveWriterStopping)) || (!wantPending && err != nil) {
-			t.Fatalf("handoff pending=%v, got %v", wantPending, err)
-		}
+		testkit.Requiref(t, !((wantPending && !errors.Is(err, errExclusiveWriterStopping)) || (!wantPending && err != nil)), "handoff pending=%v, got %v", wantPending, err)
 	}
 	check(false) // An unchanged serving template does not restart.
 	live.Spec.Template.Metadata.Annotations[runtime.FugueAnnotationReleaseKey] = "failed-revision"
 	check(true) // A rollback scales its predecessor down.
 	check(true) // The controller has yet to observe zero.
-	if patches != 1 {
-		t.Fatalf("conditionally stopped Deployment %d times, want 1", patches)
-	}
+	testkit.Requiref(t, patches == 1, "conditionally stopped Deployment %d times, want 1", patches)
 
 	// Recover a previous attempt that already requested zero using Recreate.
 	live.Spec.Strategy.Type = "Recreate"
 	live.Status.Replicas = 2
 	live.Status.ObservedGeneration = live.Metadata.Generation
 	check(true)
-	if patches != 2 {
-		t.Fatalf("expected one repair of the stuck scale-to-zero, got %d total patches", patches)
-	}
+	testkit.Requiref(t, patches == 2, "expected one repair of the stuck scale-to-zero, got %d total patches", patches)
 	live.Status.ObservedGeneration = live.Metadata.Generation
 	live.Status.Replicas, live.Status.ReadyReplicas, live.Status.AvailableReplicas = 0, 0, 0
 	pods[0].Metadata.DeletionTimestamp = "2026-01-01T00:00:00Z"
 	check(true) // Zero reported replicas can still have a terminating writer.
 	pods = nil
 	check(false)
-	if patches != 2 {
-		t.Fatalf("scaled down or repaired Deployment %d times, want 2", patches)
-	}
+	testkit.Requiref(t, patches == 2, "scaled down or repaired Deployment %d times, want 2", patches)
 }

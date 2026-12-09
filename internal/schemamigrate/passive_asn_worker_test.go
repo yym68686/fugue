@@ -5,15 +5,14 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
 )
 
 func TestPassiveASNWorkerMigrationPreservesExistingWriterAndCheckpoint(t *testing.T) {
 	dsn := testpostgres.Database(t, "")
 	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer db.Close()
 	ctx := t.Context()
 	exec := func(statement string, args ...any) {
@@ -28,14 +27,10 @@ func TestPassiveASNWorkerMigrationPreservesExistingWriterAndCheckpoint(t *testin
 	const seed = `INSERT INTO public.fugue_meta(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`
 	exec(seed, "edge-passive-asn-writer/v1", "api")
 	var key string
-	if err := db.QueryRowContext(ctx, `SELECT 'observation/v1/' || encode(sha256(convert_to('edge-passive-asn-comparison/v1','UTF8')),'hex')`).Scan(&key); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, db.QueryRowContext(ctx, `SELECT 'observation/v1/' || encode(sha256(convert_to('edge-passive-asn-comparison/v1','UTF8')),'hex')`).Scan(&key))
 	exec(seed, key, checkpoint)
 	for pass := range 2 {
-		if err := MigratePassiveASNWorker(ctx, dsn); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, MigratePassiveASNWorker(ctx, dsn))
 		if pass == 0 {
 			exec(`INSERT INTO fugue_passive_asn.comparison_trial_acl VALUES
 				('11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222', 'test_reader', true)`)
@@ -61,12 +56,8 @@ func TestPassiveASNWorkerMigrationPreservesExistingWriterAndCheckpoint(t *testin
 		}
 		var owner, stored string
 		var observed time.Time
-		if err := db.QueryRowContext(ctx, `SELECT p.owner,p.observed_at,m.value FROM fugue_passive_asn.progress_v1() p JOIN public.fugue_meta m ON m.key=$1`, key).Scan(&owner, &observed, &stored); err != nil {
-			t.Fatal(err)
-		}
-		if owner != "api" || stored != checkpoint || !observed.Equal(time.Date(2025, 1, 1, 12, 0, 0, 0, time.UTC)) {
-			t.Fatalf("migration changed durable owner or checkpoint: owner=%q timestamp=%v", owner, observed)
-		}
+		testkit.NoErr(t, db.QueryRowContext(ctx, `SELECT p.owner,p.observed_at,m.value FROM fugue_passive_asn.progress_v1() p JOIN public.fugue_meta m ON m.key=$1`, key).Scan(&owner, &observed, &stored))
+		testkit.Requiref(t, !(owner != "api" || stored != checkpoint || !observed.Equal(time.Date(2025, 1, 1, 12, 0, 0, 0, time.UTC))), "migration changed durable owner or checkpoint: owner=%q timestamp=%v", owner, observed)
 		var admitted bool
 		if err := db.QueryRowContext(ctx, `SELECT admitted FROM fugue_passive_asn.claim_checkpoint_v1()`).Scan(&admitted); err != nil || admitted {
 			t.Fatalf("worker admitted while API is owner: %v, %v", admitted, err)

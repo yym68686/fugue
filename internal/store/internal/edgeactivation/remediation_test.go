@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/store/contract"
+	"fugue/internal/testkit"
 )
 
 func TestRemediationRequiresHealthyActiveEpochAndInactiveTarget(t *testing.T) {
@@ -29,9 +30,7 @@ func TestRemediationRequiresHealthyActiveEpochAndInactiveTarget(t *testing.T) {
 		},
 	}
 	next, err := NextRemediation(state, advance, []model.EdgeNodeInstance{instance}, []model.EdgeActiveEpoch{epoch}, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	if state.Remediation != nil || next.Generation != state.Generation+1 || next.Remediation == nil ||
 		next.Remediation.Sequence != 1 || next.Remediation.ActivationGeneration != state.Generation ||
 		next.Remediation.Target != advance.Target || next.UpdatedAt != now {

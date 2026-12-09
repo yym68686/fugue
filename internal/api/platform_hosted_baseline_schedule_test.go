@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestOrdinaryHostedBaselineDoesNotFollowItsOwnParent(t *testing.T) {
@@ -18,16 +19,12 @@ func TestOrdinaryHostedBaselineDoesNotFollowItsOwnParent(t *testing.T) {
 	next.selected.ID, next.selected.ArtifactID = "release-2", "full-2"
 	a, _ := first.sourceDigest("business")
 	b, _ := next.sourceDigest("business")
-	if a == b || !first.ordinaryPathOffers() || !next.ordinaryPathOffers() {
-		t.Fatal("lost parent binding or domain retry")
-	}
+	testkit.Require(t, !(a == b || !first.ordinaryPathOffers() || !next.ordinaryPathOffers()), "lost parent binding or domain retry")
 	candidate := model.PlatformArtifact{ID: next.selected.ArtifactID, Metadata: map[string]string{isolatedBaselineInput: key}}
 	same := func(p hostedCapturePlan, input string, owned bool, age, remaining time.Duration) bool {
 		return sameHostedBaseline(p, input, candidate, owned, now.Add(-age), now.Add(remaining), now, time.Minute, time.Hour)
 	}
-	if !same(next, key, true, time.Second, time.Hour) || same(first, key, true, time.Second, time.Hour) || same(next, key, false, time.Second, time.Hour) || same(next, key, true, time.Hour, time.Hour) || same(next, key, true, time.Second, time.Minute) {
-		t.Fatal("ordinary gate must use current owned full with time to refresh")
-	}
+	testkit.Require(t, !(!same(next, key, true, time.Second, time.Hour) || same(first, key, true, time.Second, time.Hour) || same(next, key, false, time.Second, time.Hour) || same(next, key, true, time.Hour, time.Hour) || same(next, key, true, time.Second, time.Minute)), "ordinary gate must use current owned full with time to refresh")
 	other := req
 	other.Intent.DNS = append([]platformconfig.DNSIntent(nil), req.Intent.DNS...)
 	other.Intent.DNS[0].TTL++
@@ -40,8 +37,6 @@ func TestOrdinaryHostedBaselineDoesNotFollowItsOwnParent(t *testing.T) {
 		{req, "policy", "compiler", []platformconfig.HostedAddressHold{{EdgeID: "edge-a", EdgeGroupID: "group", Address: "192.0.2.1"}}},
 	} {
 		nextKey, e := isolatedBaselineDigest(v.r, v.a, v.c, v.holds)
-		if e != nil || nextKey == key || same(next, nextKey, true, time.Second, time.Hour) {
-			t.Fatal("suppressed unrelated change or new hold", e)
-		}
+		testkit.Require(t, !(e != nil || nextKey == key || same(next, nextKey, true, time.Second, time.Hour)), "suppressed unrelated change or new hold", e)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestZeroDowntimePolicyNeverRendersRecreateForDurableService(t *testing.T) {
@@ -39,25 +40,13 @@ func TestZeroDowntimePolicyNeverRendersRecreateForDurableService(t *testing.T) {
 				t.Fatalf("zero-downtime service must never render Recreate, got %#v", got)
 			}
 			rolling := strategy["rollingUpdate"].(map[string]any)
-			if rolling["maxUnavailable"] != 0 || rolling["maxSurge"] != 1 {
-				t.Fatalf("unexpected zero-downtime rolling strategy: %#v", rolling)
-			}
+			testkit.Requiref(t, !(rolling["maxUnavailable"] != 0 || rolling["maxSurge"] != 1), "unexpected zero-downtime rolling strategy: %#v", rolling)
 			annotations := deployment["metadata"].(map[string]any)["annotations"].(map[string]string)
-			if annotations["fugue.io/downtime-class"] != "online-required" {
-				t.Fatalf("expected online-required annotation, got %#v", annotations)
-			}
-			if annotations["fugue.io/rollout-reason"] != model.AppZeroDowntimeRequirementSourceServicePolicy {
-				t.Fatalf("expected policy rollout reason, got %#v", annotations)
-			}
-			if annotations[FugueAnnotationZeroDowntimeSource] != model.AppZeroDowntimeRequirementSourceServicePolicy {
-				t.Fatalf("expected service-policy requirement source, got %#v", annotations)
-			}
-			if annotations[FugueAnnotationZeroDowntimeRequired] != "true" {
-				t.Fatalf("expected destructive repair guard annotation, got %#v", annotations)
-			}
-			if annotations["fugue.io/drain-mode"] == "" {
-				t.Fatalf("expected strict drain annotations, got %#v", annotations)
-			}
+			testkit.Requiref(t, annotations["fugue.io/downtime-class"] == "online-required", "expected online-required annotation, got %#v", annotations)
+			testkit.Requiref(t, annotations["fugue.io/rollout-reason"] == model.AppZeroDowntimeRequirementSourceServicePolicy, "expected policy rollout reason, got %#v", annotations)
+			testkit.Requiref(t, annotations[FugueAnnotationZeroDowntimeSource] == model.AppZeroDowntimeRequirementSourceServicePolicy, "expected service-policy requirement source, got %#v", annotations)
+			testkit.Requiref(t, annotations[FugueAnnotationZeroDowntimeRequired] == "true", "expected destructive repair guard annotation, got %#v", annotations)
+			testkit.Requiref(t, annotations["fugue.io/drain-mode"] != "", "expected strict drain annotations, got %#v", annotations)
 		})
 	}
 }
@@ -88,7 +77,5 @@ func TestEnvironmentRolloutIntentHasPreciseReason(t *testing.T) {
 	if got := annotations["fugue.io/rollout-reason"]; got != "environment-only" {
 		t.Fatalf("expected environment-only rollout reason, got %q", got)
 	}
-	if annotations[FugueAnnotationZeroDowntimeRequired] != "true" {
-		t.Fatalf("expected environment rollout to block destructive repair, got %#v", annotations)
-	}
+	testkit.Requiref(t, annotations[FugueAnnotationZeroDowntimeRequired] == "true", "expected environment rollout to block destructive repair, got %#v", annotations)
 }

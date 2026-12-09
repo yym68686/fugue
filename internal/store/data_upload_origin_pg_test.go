@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestWorkspaceUploadOriginUpdateIsAtomic(t *testing.T) {
@@ -30,9 +31,7 @@ func TestWorkspaceUploadOriginUpdateIsAtomic(t *testing.T) {
 	assertUnchanged := func(want model.DataTransfer, expectedCount int) {
 		t.Helper()
 		got, err := s.GetDataTransfer(want.ID)
-		if err != nil || !got.UpdatedAt.Equal(want.UpdatedAt) || got.Message != want.Message || len(got.PlanBlobs) != len(want.PlanBlobs) {
-			t.Fatalf("rejected update changed the plan: %v", err)
-		}
+		testkit.Requiref(t, !(err != nil || !got.UpdatedAt.Equal(want.UpdatedAt) || got.Message != want.Message || len(got.PlanBlobs) != len(want.PlanBlobs)), "rejected update changed the plan: %v", err)
 		var count int
 		if err := s.db.QueryRowContext(t.Context(), `SELECT count(*) FROM fugue_workspace_upload_origin.uploads WHERE transfer_id=$1`, want.ID).Scan(&count); err != nil || count != expectedCount {
 			t.Fatalf("ledger rows = %d, want %d: %v", count, expectedCount, err)

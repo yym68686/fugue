@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestAgentCompleteDeployOperationPrunesExcessAppImages(t *testing.T) {
@@ -21,9 +22,7 @@ func TestAgentCompleteDeployOperationPrunesExcessAppImages(t *testing.T) {
 	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
 	token, secret, err := stateStore.CreateEnrollmentToken(tenant.ID, "default", time.Hour)
 	mustNoErr(t, err)
-	if token.ID == "" || secret == "" {
-		t.Fatal("expected enrollment token secret")
-	}
+	testkit.Require(t, !(token.ID == "" || secret == ""), "expected enrollment token secret")
 	externalRuntime, runtimeKey, err := stateStore.ConsumeEnrollmentToken(secret, "worker-1", "https://worker-1.example.com", nil, "", "")
 	mustNoErr(t, err)
 
@@ -66,12 +65,8 @@ func TestAgentCompleteDeployOperationPrunesExcessAppImages(t *testing.T) {
 	mustNoErr(t, err)
 	claimedOld, found, err := stateStore.ClaimNextPendingOperation()
 	mustNoErr(t, err)
-	if !found {
-		t.Fatal("expected old deploy operation to be claimable")
-	}
-	if claimedOld.ID != oldDeployOp.ID {
-		t.Fatalf("expected claimed old deploy operation %s, got %s", oldDeployOp.ID, claimedOld.ID)
-	}
+	testkit.Require(t, found, "expected old deploy operation to be claimable")
+	testkit.Requiref(t, claimedOld.ID == oldDeployOp.ID, "expected claimed old deploy operation %s, got %s", oldDeployOp.ID, claimedOld.ID)
 	if _, err := stateStore.CompleteAgentOperation(oldDeployOp.ID, externalRuntime.ID, "/tmp/old.yaml", "old deployed"); err != nil {
 		t.Fatalf("complete old deploy operation: %v", err)
 	}
@@ -90,15 +85,9 @@ func TestAgentCompleteDeployOperationPrunesExcessAppImages(t *testing.T) {
 	mustNoErr(t, err)
 	claimedCurrent, found, err := stateStore.ClaimNextPendingOperation()
 	mustNoErr(t, err)
-	if !found {
-		t.Fatal("expected current deploy operation to be claimable")
-	}
-	if claimedCurrent.ID != currentDeployOp.ID {
-		t.Fatalf("expected claimed current deploy operation %s, got %s", currentDeployOp.ID, claimedCurrent.ID)
-	}
-	if claimedCurrent.Status != model.OperationStatusWaitingAgent || claimedCurrent.AssignedRuntimeID != externalRuntime.ID {
-		t.Fatalf("expected waiting agent deploy operation assigned to %s, got %+v", externalRuntime.ID, claimedCurrent)
-	}
+	testkit.Require(t, found, "expected current deploy operation to be claimable")
+	testkit.Requiref(t, claimedCurrent.ID == currentDeployOp.ID, "expected claimed current deploy operation %s, got %s", currentDeployOp.ID, claimedCurrent.ID)
+	testkit.Requiref(t, !(claimedCurrent.Status != model.OperationStatusWaitingAgent || claimedCurrent.AssignedRuntimeID != externalRuntime.ID), "expected waiting agent deploy operation assigned to %s, got %+v", externalRuntime.ID, claimedCurrent)
 
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{
 		ControlPlaneNamespace:       "fugue-system",
@@ -147,7 +136,5 @@ func TestAgentCompleteDeployOperationPrunesExcessAppImages(t *testing.T) {
 	if len(fakeRegistry.deleted) != 1 || fakeRegistry.deleted[0] != oldImageRef {
 		t.Fatalf("expected deleted image ref %q, got %#v", oldImageRef, fakeRegistry.deleted)
 	}
-	if gcRequests != 1 {
-		t.Fatalf("expected one registry GC request, got %d", gcRequests)
-	}
+	testkit.Requiref(t, gcRequests == 1, "expected one registry GC request, got %d", gcRequests)
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"fugue/internal/declarativerelease"
+	"fugue/internal/testkit"
 )
 
 func TestActivationEvidenceReadRetriesTransportFailure(t *testing.T) {
@@ -37,13 +38,9 @@ func TestActivationEvidenceReadRetriesTransportFailure(t *testing.T) {
 				attempts++
 				readContexts = append(readContexts, ctx)
 				deadline, bounded := ctx.Deadline()
-				if !bounded || time.Until(deadline) > 5*time.Second || ctx.Err() != nil {
-					t.Fatal("read attempt lost its unchanged deadline")
-				}
+				testkit.Require(t, !(!bounded || time.Until(deadline) > 5*time.Second || ctx.Err() != nil), "read attempt lost its unchanged deadline")
 				want := []string{"exec", "--namespace", "control", "front", "--container", "edge-front", "--", "sh", "-ceu", `if [ ! -e "$1" ]; then printf 'absent\n'; exit 0; fi; cat "$1"`, "sh", "/state/activation.json"}
-				if binary != "kubectl" || len(input) != 0 || !reflect.DeepEqual(arguments, want) {
-					t.Fatalf("activation read command changed: %s %q", binary, arguments)
-				}
+				testkit.Requiref(t, !(binary != "kubectl" || len(input) != 0 || !reflect.DeepEqual(arguments, want)), "activation read command changed: %s %q", binary, arguments)
 				if attempts <= test.failures {
 					return nil, errors.New("error dialing backend: EOF")
 				}
@@ -52,19 +49,11 @@ func TestActivationEvidenceReadRetriesTransportFailure(t *testing.T) {
 			release := declarativerelease.PlanRelease{Workload: declarativerelease.Workload{Namespace: "control"}}
 			transition := declarativerelease.EdgeGroupABTransition{GroupID: "edge-group-test", ActivationStatePath: "/state/activation.json"}
 			state, exists, err := cluster.readEdgeActivationStateFromPod(context.Background(), release, transition, edgeGroupPod{Name: "front"}, "edge-front")
-			if (err != nil) != test.wantError || exists != test.present {
-				t.Fatalf("exists=%v err=%v", exists, err)
-			}
-			if exists && (state.GroupID != transition.GroupID || state.Generation != 1 || state.ActiveSlot != "a") {
-				t.Fatalf("read changed activation evidence: %+v", state)
-			}
-			if attempts != test.attempts {
-				t.Fatalf("attempts=%d want=%d", attempts, test.attempts)
-			}
+			testkit.Requiref(t, !((err != nil) != test.wantError || exists != test.present), "exists=%v err=%v", exists, err)
+			testkit.Requiref(t, !(exists && (state.GroupID != transition.GroupID || state.Generation != 1 || state.ActiveSlot != "a")), "read changed activation evidence: %+v", state)
+			testkit.Requiref(t, attempts == test.attempts, "attempts=%d want=%d", attempts, test.attempts)
 			for _, readCtx := range readContexts {
-				if !errors.Is(readCtx.Err(), context.Canceled) {
-					t.Fatal("completed read attempt context was not canceled")
-				}
+				testkit.Require(t, errors.Is(readCtx.Err(), context.Canceled), "completed read attempt context was not canceled")
 			}
 		})
 	}

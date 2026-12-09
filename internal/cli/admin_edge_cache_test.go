@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -16,9 +17,7 @@ func TestAdminEdgeCacheCheckCommandReportsSecondHit(t *testing.T) {
 
 	var count atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/_next/static/chunks/app.js" {
-			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
-		}
+		testkit.Requiref(t, !(r.Method != http.MethodGet || r.URL.Path != "/_next/static/chunks/app.js"), "unexpected request %s %s", r.Method, r.URL.Path)
 		seen := count.Add(1)
 		if seen == 1 {
 			w.Header().Set("X-Fugue-Cache", "miss")
@@ -48,9 +47,7 @@ func TestAdminEdgeCacheCheckCommandReportsSecondHit(t *testing.T) {
 
 	var report edgeCacheCheckReport
 	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &report))
-	if !report.Pass {
-		t.Fatalf("expected cache check to pass, got %+v", report)
-	}
+	testkit.Requiref(t, report.Pass, "expected cache check to pass, got %+v", report)
 	if len(report.Attempts) != 2 {
 		t.Fatalf("expected 2 attempts, got %+v", report.Attempts)
 	}

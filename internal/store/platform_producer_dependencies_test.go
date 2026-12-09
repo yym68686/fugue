@@ -15,6 +15,7 @@ import (
 	"fugue/internal/platformproducer"
 	"fugue/internal/platformsafety"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 func dependencyFixture(t *testing.T, address string) reconfigurationFixture {
@@ -76,9 +77,7 @@ func testProducerDependencyRefresh(t *testing.T, address string) {
 				t.Fatal("unrelated mutation accepted")
 			}
 			lkg, err := f.s.GetPlatformLKG(f.lkg.ArtifactKind, f.lkg.ScopeKey)
-			if err != nil || !reflect.DeepEqual(lkg, &f.lkg) {
-				t.Fatal("dependency repair rewrote LKG", err)
-			}
+			testkit.Require(t, !(err != nil || !reflect.DeepEqual(lkg, &f.lkg)), "dependency repair rewrote LKG", err)
 		})
 	}
 	t.Run("route writes fail before persistence", func(t *testing.T) {
@@ -122,9 +121,7 @@ func TestProducerDependencyRefreshPostgres(t *testing.T) {
 		t.Skip("disposable PostgreSQL required")
 	}
 	u, err := url.Parse(dsn)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("requires disposable loopback PostgreSQL")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires disposable loopback PostgreSQL")
 	testProducerDependencyRefresh(t, dsn)
 	testDNSDependencyRefresh(t, dsn)
 }
@@ -159,9 +156,7 @@ func testDNSDependencyRefresh(t *testing.T, address string) {
 				t.Fatal("unsafe DNS handoff accepted")
 			}
 			lkg, err := f.s.GetPlatformLKG(f.lkg.ArtifactKind, f.lkg.ScopeKey)
-			if err != nil || !reflect.DeepEqual(lkg, &f.lkg) {
-				t.Fatal("DNS handoff rewrote positive LKG", err)
-			}
+			testkit.Require(t, !(err != nil || !reflect.DeepEqual(lkg, &f.lkg)), "DNS handoff rewrote positive LKG", err)
 		})
 	}
 }
@@ -238,9 +233,7 @@ func dnsDependencyFixture(t *testing.T, address string) reconfigurationFixture {
 
 	mustNoErr(t, err)
 	storedLKG, err := f.s.GetPlatformLKG(lkg.ArtifactKind, lkg.ScopeKey)
-	if err != nil || storedLKG == nil {
-		t.Fatal("stored DNS baseline unavailable", err)
-	}
+	testkit.Require(t, !(err != nil || storedLKG == nil), "stored DNS baseline unavailable", err)
 	f.lkg = *storedLKG
 	p.Generation = "dns-approved-successor"
 	p.DNSSource.ProducerPolicy = pin

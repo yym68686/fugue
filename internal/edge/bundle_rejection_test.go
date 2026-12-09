@@ -15,6 +15,7 @@ import (
 
 	"fugue/internal/bundleauth"
 	"fugue/internal/config"
+	"fugue/internal/testkit"
 )
 
 func TestRejectedRouteCandidatePreservesServingLKG(t *testing.T) {
@@ -69,9 +70,7 @@ func TestRejectedRouteCandidatePreservesServingLKG(t *testing.T) {
 				t.Fatalf("rejection changed serving LKG or lost failure: publication=%+v status=%+v", gotPublication, s.Status())
 			}
 			after, err := os.ReadFile(cfg.CachePath)
-			if err != nil || !bytes.Equal(before, after) {
-				t.Fatalf("rejection changed durable LKG: %v", err)
-			}
+			testkit.Requiref(t, !(err != nil || !bytes.Equal(before, after)), "rejection changed durable LKG: %v", err)
 			restarted := newService()
 			if err := restarted.LoadCache(); err != nil || restarted.Status().ServingGeneration != "current" {
 				t.Fatalf("restart lost current LKG: %v %+v", err, restarted.Status())

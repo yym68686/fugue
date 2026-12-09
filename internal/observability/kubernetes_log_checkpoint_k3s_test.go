@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -29,21 +30,15 @@ func TestRemoteCohortOnDisposableK3s(t *testing.T) {
 	defer cancel()
 	cfg, err := clientcmd.BuildConfigFromFlags("", "/etc/rancher/k3s/k3s.yaml")
 	mustNoErr(t, err)
-	if cfg.Host != "https://127.0.0.1:6443" {
-		t.Fatal("fixture must use the private local Kubernetes endpoint")
-	}
+	testkit.Require(t, cfg.Host == "https://127.0.0.1:6443", "fixture must use the private local Kubernetes endpoint")
 	client, err := kubernetes.NewForConfig(cfg)
 	mustNoErr(t, err)
 	nodes, err := client.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
-	if err != nil || len(nodes.Items) != 1 || !strings.HasPrefix(nodes.Items[0].Name, "fugue-log-cursor-") {
-		t.Fatalf("unexpected fixture node inventory: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || len(nodes.Items) != 1 || !strings.HasPrefix(nodes.Items[0].Name, "fugue-log-cursor-")), "unexpected fixture node inventory: %v", err)
 	node := nodes.Items[0]
 	const namespace = "fugue-log-cursor-fixture"
 	ns, err := client.CoreV1().Namespaces().Get(ctx, namespace, metav1.GetOptions{})
-	if err != nil || ns.Labels["fugue.test/log-cursor"] != "disposable" {
-		t.Fatalf("missing disposable namespace label: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || ns.Labels["fugue.test/log-cursor"] != "disposable"), "missing disposable namespace label: %v", err)
 	api := client.CoordinationV1().Leases(namespace)
 	for _, scenario := range []string{"grant", "cancel", "handback", "scoped-grant", "scoped-cancel", "scoped-handback"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -57,9 +52,7 @@ func TestRemoteCohortOnDisposableK3s(t *testing.T) {
 			source, err := newLogCheckpoint(api, namespace, "source-"+scenario)
 			mustNoErr(t, err)
 			seedState, acquired, err := source.acquire(ctx, now)
-			if err != nil || !acquired {
-				t.Fatalf("cannot initialize fixture predecessor: %v", err)
-			}
+			testkit.Requiref(t, !(err != nil || !acquired), "cannot initialize fixture predecessor: %v", err)
 			source.directory = privateDir()
 			seedState.Sources[logCheckpointKey("retained-fixture-source")] = logCheckpointPosition{
 				Time: now.Add(-time.Minute).UnixNano(), Visited: now.Unix(),
@@ -85,9 +78,7 @@ func TestRemoteCohortOnDisposableK3s(t *testing.T) {
 				spool, err = openLogSpool(journal, budget)
 				mustNoErr(t, err)
 				receipt, _, err := spool.head()
-				if err != nil || receipt == "" {
-					t.Fatalf("missing pending source receipt: %v", err)
-				}
+				testkit.Requiref(t, !(err != nil || receipt == ""), "missing pending source receipt: %v", err)
 				mustNoErr(t, errors.Join(spool.ack(receipt), spool.close()))
 			}
 			mustNoErr(t, stage())
@@ -125,9 +116,7 @@ func TestRemoteCohortOnDisposableK3s(t *testing.T) {
 				live, err := api.Get(ctx, source.name, metav1.GetOptions{})
 				mustNoErr(t, err)
 				state, err := source.readCommittedCheckpoint(live)
-				if err != nil || len(state.Cohorts) != 0 || !reflect.DeepEqual(seedState.Sources, state.Sources) {
-					t.Fatalf("cancel changed source progress: %v", err)
-				}
+				testkit.Requiref(t, !(err != nil || len(state.Cohorts) != 0 || !reflect.DeepEqual(seedState.Sources, state.Sources)), "cancel changed source progress: %v", err)
 				return
 			}
 			mustNoErr(t, grant())
@@ -144,9 +133,7 @@ func TestRemoteCohortOnDisposableK3s(t *testing.T) {
 				receiver.labelSelector = ""
 			}
 			state, acquired, err := receiver.acquire(ctx, now)
-			if err != nil || !acquired || !reflect.DeepEqual(seedState.Sources, state.Sources) {
-				t.Fatalf("could not reacquire exact receiver progress: %v", err)
-			}
+			testkit.Requiref(t, !(err != nil || !acquired || !reflect.DeepEqual(seedState.Sources, state.Sources)), "could not reacquire exact receiver progress: %v", err)
 			newKey := logCheckpointKey("new-incarnation-on-receiver")
 			state.Sources[newKey] = logCheckpointPosition{Time: now.UnixNano(), Visited: now.Unix()}
 			mustNoErr(t, receiver.save(ctx, state, now, true))
@@ -167,9 +154,7 @@ func TestRemoteCohortOnDisposableK3s(t *testing.T) {
 			mustNoErr(t, err)
 			incumbent.directory = source.directory
 			parentState, acquired, err := incumbent.acquire(ctx, now)
-			if err != nil || !acquired || len(parentState.Cohorts) != 1 {
-				t.Fatalf("predecessor did not resume with its cohort fenced: %v", err)
-			}
+			testkit.Requiref(t, !(err != nil || !acquired || len(parentState.Cohorts) != 1), "predecessor did not resume with its cohort fenced: %v", err)
 			otherKey := logCheckpointKey("incumbent-only-incarnation")
 			parentState.Sources[otherKey] = logCheckpointPosition{Time: now.Add(time.Second).UnixNano(), Visited: now.Unix()}
 			mustNoErr(t, incumbent.save(ctx, parentState, now, true))
@@ -209,10 +194,8 @@ func TestRemoteCohortOnDisposableK3s(t *testing.T) {
 			live, err := api.Get(ctx, source.name, metav1.GetOptions{})
 			mustNoErr(t, err)
 			got, err := source.readCommittedCheckpoint(live)
-			if err != nil || len(got.Cohorts) != 0 || got.Sources[newKey].Time != state.Sources[newKey].Time ||
-				got.Sources[otherKey].Time != parentState.Sources[otherKey].Time {
-				t.Fatalf("handback did not preserve both collectors' final progress: %v", err)
-			}
+			testkit.Requiref(t, !(err != nil || len(got.Cohorts) != 0 || got.Sources[newKey].Time != state.Sources[newKey].Time ||
+				got.Sources[otherKey].Time != parentState.Sources[otherKey].Time), "handback did not preserve both collectors' final progress: %v", err)
 			if _, acquired, err := receiver.acquire(ctx, now); acquired || !errors.Is(err, errLogCheckpointOwnership) {
 				t.Fatalf("the retired receiver could reacquire after handback: %v", err)
 			}

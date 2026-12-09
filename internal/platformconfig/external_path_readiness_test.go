@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestExternalPathReadinessConcurrentSharedTarget(t *testing.T) {
@@ -39,9 +40,7 @@ func TestExternalPathReadinessConcurrentSharedTarget(t *testing.T) {
 	apply := func(who ExternalPathTarget, current, want *DNSReadinessPlan, from, to []string) *DNSReadinessPlan {
 		t.Helper()
 		view, d, err := ComposeExternalPathRequirements(who, current, want, policy, from, to, records, records)
-		if err != nil || len(d.Edits) != 1 || d.Edits[0].Record != target || len(d.Edits[0].Before) != len(from) || len(d.Edits[0].After) != len(to) {
-			t.Fatalf("bad host patch: %+v %v", d, err)
-		}
+		testkit.Requiref(t, !(err != nil || len(d.Edits) != 1 || d.Edits[0].Record != target || len(d.Edits[0].Before) != len(from) || len(d.Edits[0].After) != len(to)), "bad host patch: %+v %v", d, err)
 		return view
 	}
 	original := plan(root, root)
@@ -49,13 +48,9 @@ func TestExternalPathReadinessConcurrentSharedTarget(t *testing.T) {
 	peer := owner
 	peer.Hostname = b
 	both := apply(peer, forward, plan(root, two), root, two)
-	if !reflect.DeepEqual(both, plan(four, two)) {
-		t.Fatal("peer publication replaced first host")
-	}
+	testkit.Require(t, reflect.DeepEqual(both, plan(four, two)), "peer publication replaced first host")
 	back := apply(owner, both, original, four, root)
-	if !reflect.DeepEqual(back, plan(root, two)) || !reflect.DeepEqual(original, plan(root, root)) {
-		t.Fatal("withdrawal lost concurrent shared-target update")
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(back, plan(root, two)) || !reflect.DeepEqual(original, plan(root, root))), "withdrawal lost concurrent shared-target update")
 	t.Run("recipient replays independent offers over its current plan", func(t *testing.T) {
 		live := DNSArtifactPayload{Records: slices.Clone(records), ReadinessPlan: original}
 		live.Policy.Scope = GlobalScopeKey
@@ -67,13 +62,9 @@ func TestExternalPathReadinessConcurrentSharedTarget(t *testing.T) {
 		offer := func(who ExternalPathTarget, paths []string, desired *DNSReadinessPlan) HostedScopeProposal {
 			t.Helper()
 			shape, members, e := externalPathShape(who, live)
-			if e != nil {
-				t.Fatal(e)
-			}
+			testkit.Require(t, e == nil, e)
 			_, delta, e := ComposeExternalPathRequirements(who, original, desired, policy, root, paths, records, records)
-			if e != nil {
-				t.Fatal(e)
-			}
+			testkit.Require(t, e == nil, e)
 			rows := func(paths []string) HostedDispatchRows {
 				r := HostedDispatchRows{Owner: model.EdgeTLSAllowlistEntry{Hostname: who.Hostname, TenantID: who.TenantID, AppID: who.AppID, Status: "verified"}}
 				for _, path := range paths {
@@ -89,9 +80,7 @@ func TestExternalPathReadinessConcurrentSharedTarget(t *testing.T) {
 				ExternalPath: &ExternalPathAnchor{Target: who, Shape: shape}, Changes: delta.Edits}
 			raw, e := json.Marshal(p)
 			var saved HostedScopeProposal
-			if e != nil || json.Unmarshal(raw, &saved) != nil {
-				t.Fatal("cannot round-trip offer", e)
-			}
+			testkit.Require(t, !(e != nil || json.Unmarshal(raw, &saved) != nil), "cannot round-trip offer", e)
 			return saved
 		}
 		left, right := offer(owner, four, plan(four, root)), offer(peer, two, plan(root, two))
@@ -118,9 +107,7 @@ func TestExternalPathReadinessConcurrentSharedTarget(t *testing.T) {
 		if _, e := ComposeHostedDNSPhase(live, right, "withdraw"); e == nil {
 			t.Fatal("old offer survived a wire TTL change")
 		}
-		if !reflect.DeepEqual(original, plan(root, root)) {
-			t.Fatal("receiver mutated the immutable parent")
-		}
+		testkit.Require(t, reflect.DeepEqual(original, plan(root, root)), "receiver mutated the immutable parent")
 	})
 	for _, name := range []string{"ttl", "owner", "address", "managed", "wrong-target", "other-record", "single-publication", "new-host-reference", "changed-quorum", "missing-record", "orphan-address"} {
 		t.Run(name, func(t *testing.T) {

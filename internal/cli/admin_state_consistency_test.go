@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestArtifactStateConsistencySafety(t *testing.T) {
@@ -24,9 +25,7 @@ func TestArtifactStateConsistencySafety(t *testing.T) {
 			lkg := model.PlatformLKGSnapshot{ID: "lkg-fixed", ArtifactID: artifact.ID, Generation: artifact.Generation, ContentHash: artifact.ContentHash, GenerationSequence: 1, VerifiedByReleaseID: release.ID, VerificationEvidenceHash: "evidence", ExpiresAt: expires, SnapshotProvenance: model.PlatformArtifactProvenance{Signature: "snapshot-signature"}, ArtifactProvenance: model.PlatformArtifactProvenance{Signature: "artifact-signature"}}
 			reads, convergences := 0, 0
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method != http.MethodGet {
-					t.Errorf("unexpected mutation %s", r.Method)
-				}
+				testkit.Checkf(t, r.Method == http.MethodGet, "unexpected mutation %s", r.Method)
 				switch r.URL.Path {
 				case "/v1/admin/artifacts/artifact-fixed":
 					json.NewEncoder(w).Encode(map[string]any{"artifact": artifact})
@@ -67,16 +66,12 @@ func TestArtifactStateConsistencySafety(t *testing.T) {
 			c := newCLI(&bytes.Buffer{}, &bytes.Buffer{})
 			view, err := c.loadCurrentArtifactState(client, artifact.ID, "full")
 			if scenario == "continuous-churn" || scenario == "final-read-unavailable" {
-				if ExitCodeForError(err) != ExitCodeIndeterminate || view.ConsumersConverged || view.VerifiedLKG || convergences != artifactStateReadAttempts {
-					t.Fatalf("unestablished read became success or retried without bounds: err=%v reads=%d convergence=%d view=%+v", err, reads, convergences, view)
-				}
+				testkit.Requiref(t, !(ExitCodeForError(err) != ExitCodeIndeterminate || view.ConsumersConverged || view.VerifiedLKG || convergences != artifactStateReadAttempts), "unestablished read became success or retried without bounds: err=%v reads=%d convergence=%d view=%+v", err, reads, convergences, view)
 				return
 			}
 			mustNoErr(t, err)
 			if scenario == "stable-authoritative-failure" {
-				if view.ConsumersConverged || convergences != 1 || !view.VerifiedLKG {
-					t.Fatal("stable negative evidence was retried away or conflated with LKG", view)
-				}
+				testkit.Require(t, !(view.ConsumersConverged || convergences != 1 || !view.VerifiedLKG), "stable negative evidence was retried away or conflated with LKG", view)
 			} else if view.VerifiedLKG {
 				t.Fatal("revoked or expired LKG was returned as verified", view)
 			}

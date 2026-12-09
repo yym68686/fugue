@@ -15,6 +15,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/objectstorage"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 type objectDeleteFixture struct {
@@ -45,16 +46,10 @@ func newObjectDeleteFixture(t *testing.T) *objectDeleteFixture {
 	account := strings.Repeat("a", 32)
 	secret, err := db.SealObjectStorageSecret(model.DataBackendCredentials{Token: strings.Repeat("b", 40), AccessKeyID: "management-id", SecretAccessKey: "synthetic-management-secret"})
 	mustNoErr(t, err)
-	if err = db.SaveObjectStorageConfig(model.ObjectStorageConfig{AccountID: account, Secret: secret}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, db.SaveObjectStorageConfig(model.ObjectStorageConfig{AccountID: account, Secret: secret}))
 	v := model.ObjectStore{ID: "object_store_sample", TenantID: tenant.ID, ProjectID: project.ID, Name: "events", Provider: "cloudflare-r2", Bucket: "fugue-objects-object-store-sample", Endpoint: "https://" + account + ".r2.cloudflarestorage.com", Region: "auto", Status: "active", ObjectCount: 100, UsedBytes: 2048, CreatedAt: time.Now().UTC()}
-	if err = db.SaveObjectStore(v); err != nil {
-		t.Fatal(err)
-	}
-	if err = db.SaveObjectStorageCredential(model.ObjectStorageCredentialRecord{Credential: model.ObjectStorageCredential{ID: "grant_sample", StoreID: v.ID, Name: "writer", Status: "active", AccessKeyID: "app-token"}}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, db.SaveObjectStore(v))
+	testkit.NoErr(t, db.SaveObjectStorageCredential(model.ObjectStorageCredentialRecord{Credential: model.ObjectStorageCredential{ID: "grant_sample", StoreID: v.ID, Name: "writer", Status: "active", AccessKeyID: "app-token"}}))
 	f := &objectDeleteFixture{db: db, statePath: statePath, v: v, key: key, reader: reader, attacker: attacker, exists: true}
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.providerCalls++
@@ -121,17 +116,11 @@ func newObjectDeleteFixture(t *testing.T) *objectDeleteFixture {
 	f.srv.newObjectStorageClient = func(a, b string) *objectstorage.Client { c := objectstorage.New(a, b); c.BaseURL = fake.URL; return c }
 	f.srv.cleanupObjectStoreBatch = func(ctx context.Context, b model.DataBackend) (objectstorage.CleanupBatch, error) {
 		f.batches++
-		if b.Bucket != v.Bucket || b.Credentials.Token != "" || b.Credentials.AccessKeyID != "temporary-bucket-token" || b.Credentials.SecretAccessKey != objectstorage.SecretAccessKey(strings.Repeat("c", 40)) {
-			t.Fatalf("unsafe cleanup connection: bucket=%s", b.Bucket)
-		}
+		testkit.Requiref(t, !(b.Bucket != v.Bucket || b.Credentials.Token != "" || b.Credentials.AccessKeyID != "temporary-bucket-token" || b.Credentials.SecretAccessKey != objectstorage.SecretAccessKey(strings.Repeat("c", 40))), "unsafe cleanup connection: bucket=%s", b.Bucket)
 		records, _ := db.ListObjectStorageCredentials(v.ID)
-		if records[0].Credential.Status != "revoked" {
-			t.Fatal("objects deleted before credentials revoked")
-		}
+		testkit.Require(t, records[0].Credential.Status == "revoked", "objects deleted before credentials revoked")
 		resource := "com.cloudflare.edge.r2.bucket." + account + "_default_" + v.Bucket
-		if f.temporaryCredentialPolicy["effect"] != "allow" || f.temporaryCredentialPolicy["resources"].(map[string]any)[resource] != "*" {
-			t.Fatalf("temporary deletion credential is not scoped to its bucket: %#v", f.temporaryCredentialPolicy)
-		}
+		testkit.Requiref(t, !(f.temporaryCredentialPolicy["effect"] != "allow" || f.temporaryCredentialPolicy["resources"].(map[string]any)[resource] != "*"), "temporary deletion credential is not scoped to its bucket: %#v", f.temporaryCredentialPolicy)
 		return objectstorage.CleanupBatch{DeletedObjects: 8, Empty: f.batches > 1}, nil
 	}
 	return f
@@ -156,9 +145,7 @@ func (f *objectDeleteFixture) plan(t *testing.T) (model.ObjectStoreDeleteRespons
 func TestObjectStoreDeletePreviewConfirmationIsolationAndResume(t *testing.T) {
 	f := newObjectDeleteFixture(t)
 	out, req := f.plan(t)
-	if out.Deleted || out.Inventory.Complete || out.Inventory.Source != "cached" || out.Inventory.Bytes != 2048 || f.providerCalls != 0 {
-		t.Fatalf("unsafe preview: %+v calls=%d", out, f.providerCalls)
-	}
+	testkit.Requiref(t, !(out.Deleted || out.Inventory.Complete || out.Inventory.Source != "cached" || out.Inventory.Bytes != 2048 || f.providerCalls != 0), "unsafe preview: %+v calls=%d", out, f.providerCalls)
 	f.request(t, "POST", "/deletion-plan", f.reader, nil, 403)
 	f.request(t, "DELETE", "", f.attacker, req, 404)
 	f.request(t, "DELETE", "", f.reader, req, 403)
@@ -170,31 +157,21 @@ func TestObjectStoreDeletePreviewConfirmationIsolationAndResume(t *testing.T) {
 	req["confirm_bucket"] = f.v.Bucket
 	req["plan_sha256"] = strings.Repeat("0", 64)
 	f.request(t, "DELETE", "", f.key, req, 409)
-	if f.providerCalls != 0 {
-		t.Fatal("invalid confirmation contacted provider")
-	}
+	testkit.Require(t, f.providerCalls == 0, "invalid confirmation contacted provider")
 	req["plan_sha256"] = out.Inventory.PlanSHA256
 	f.failRevoke = true
 	f.request(t, "DELETE", "", f.key, req, 502)
-	if f.batches != 0 {
-		t.Fatal("revoke failure deleted objects")
-	}
+	testkit.Require(t, f.batches == 0, "revoke failure deleted objects")
 	current, _ := f.db.GetObjectStore(f.v.ID)
-	if current.Status != "deleting" {
-		t.Fatal("failed delete did not persist fence")
-	}
+	testkit.Require(t, current.Status == "deleting", "failed delete did not persist fence")
 	f.request(t, "PATCH", "", f.key, map[string]bool{"enabled": true}, 409)
 	f.request(t, "PATCH", "", f.key, map[string]bool{"enabled": false}, 409)
 	f.request(t, "PATCH", "", f.key, map[string]int{"quota_bytes": 1}, 409)
 	create := performJSONRequest(t, f.srv, "POST", "/v1/object-stores", f.key, map[string]string{"project_id": f.v.ProjectID, "name": f.v.Name})
-	if create.Code != 409 {
-		t.Fatal("create resurrected a deleting store")
-	}
+	testkit.Require(t, create.Code == 409, "create resurrected a deleting store")
 	f.failRevoke = false
 	mustDecodeJSON(t, f.request(t, "DELETE", "", f.key, req, 202), &out)
-	if out.Deleted || out.Store.Deletion.DeletedObjects != 8 {
-		t.Fatal("incomplete batch reported completed")
-	}
+	testkit.Require(t, !(out.Deleted || out.Store.Deletion.DeletedObjects != 8), "incomplete batch reported completed")
 	// Reload durable state to model an API process restart between batches.
 	f.srv.store = newStoreTestDatabase(t, f.statePath)
 	mustNoErr(t, f.srv.store.Init())
@@ -205,16 +182,12 @@ func TestObjectStoreDeletePreviewConfirmationIsolationAndResume(t *testing.T) {
 	}
 	f.failBucket = false
 	mustDecodeJSON(t, f.request(t, "DELETE", "", f.key, req, 200), &out)
-	if !out.Deleted || f.exists {
-		t.Fatal("did not finish")
-	}
+	testkit.Require(t, !(!out.Deleted || f.exists), "did not finish")
 	if _, err := f.db.GetObjectStore(f.v.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatal("metadata retained after completed deletion")
 	}
 	creds, err := f.db.ListObjectStorageCredentials(f.v.ID)
-	if err != nil || len(creds) != 0 {
-		t.Fatal("credential metadata retained")
-	}
+	testkit.Require(t, !(err != nil || len(creds) != 0), "credential metadata retained")
 }
 
 func TestObjectStoreDeleteAbsentBucketAndTargetGuard(t *testing.T) {
@@ -222,16 +195,12 @@ func TestObjectStoreDeleteAbsentBucketAndTargetGuard(t *testing.T) {
 	_, req := f.plan(t)
 	f.exists = false
 	f.request(t, "DELETE", "", f.key, req, 200)
-	if f.revokes != 1 || f.batches != 0 || f.bucketDeletes != 0 || f.temporaryCredentialRevokes != 0 {
-		t.Fatal("absent-bucket recovery skipped revocation or contacted S3")
-	}
+	testkit.Require(t, !(f.revokes != 1 || f.batches != 0 || f.bucketDeletes != 0 || f.temporaryCredentialRevokes != 0), "absent-bucket recovery skipped revocation or contacted S3")
 	f = newObjectDeleteFixture(t)
 	f.v.Bucket = "shared-backups"
 	mustNoErr(t, f.db.SaveObjectStore(f.v))
 	f.request(t, "POST", "/deletion-plan", f.key, nil, 409)
-	if f.providerCalls != 0 {
-		t.Fatal("unsafe bucket contacted provider")
-	}
+	testkit.Require(t, f.providerCalls == 0, "unsafe bucket contacted provider")
 }
 
 func TestObjectStoreDeleteReconcilesTemporaryCredentialAfterRevocationFailure(t *testing.T) {
@@ -239,17 +208,11 @@ func TestObjectStoreDeleteReconcilesTemporaryCredentialAfterRevocationFailure(t 
 	out, req := f.plan(t)
 	f.failTemporaryRevoke = true
 	f.request(t, "DELETE", "", f.key, req, 502)
-	if f.batches != 1 || f.bucketDeletes != 0 || !f.temporaryCredentialActive {
-		t.Fatal("failed temporary-token revocation was not fenced")
-	}
+	testkit.Require(t, !(f.batches != 1 || f.bucketDeletes != 0 || !f.temporaryCredentialActive), "failed temporary-token revocation was not fenced")
 	f.failTemporaryRevoke = false
 	mustDecodeJSON(t, f.request(t, "DELETE", "", f.key, req, 200), &out)
-	if f.temporaryCredentialActive || f.temporaryCredentialRevokes != 3 {
-		t.Fatal("retry did not revoke the prior token and the newly issued token")
-	}
-	if !out.Deleted || out.Store.Deletion.DeletedObjects != 16 {
-		t.Fatalf("retry progress not persisted: %+v", out)
-	}
+	testkit.Require(t, !(f.temporaryCredentialActive || f.temporaryCredentialRevokes != 3), "retry did not revoke the prior token and the newly issued token")
+	testkit.Requiref(t, !(!out.Deleted || out.Store.Deletion.DeletedObjects != 16), "retry progress not persisted: %+v", out)
 }
 
 func TestObjectStoreDeleteRevokesTemporaryCredentialAfterClientCancellation(t *testing.T) {
@@ -269,11 +232,7 @@ func TestObjectStoreDeleteRevokesTemporaryCredentialAfterClientCancellation(t *t
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	f.srv.Handler().ServeHTTP(w, r)
-	if w.Code < 400 || f.temporaryCredentialRevokes != 1 || f.temporaryCredentialActive || f.bucketDeletes != 0 {
-		t.Fatalf("cancelled request leaked a temporary token or removed bucket: status=%d revokes=%d", w.Code, f.temporaryCredentialRevokes)
-	}
+	testkit.Requiref(t, !(w.Code < 400 || f.temporaryCredentialRevokes != 1 || f.temporaryCredentialActive || f.bucketDeletes != 0), "cancelled request leaked a temporary token or removed bucket: status=%d revokes=%d", w.Code, f.temporaryCredentialRevokes)
 	current, err := f.db.GetObjectStore(f.v.ID)
-	if err != nil || current.Status != "deleting" || current.Deletion.DeletedObjects != 8 {
-		t.Fatalf("cancellation lost durable progress: %+v, %v", current, err)
-	}
+	testkit.Requiref(t, !(err != nil || current.Status != "deleting" || current.Deletion.DeletedObjects != 8), "cancellation lost durable progress: %+v, %v", current, err)
 }

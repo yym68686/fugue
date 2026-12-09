@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -44,13 +45,9 @@ func TestProvisionMaterialReusesSecretAfterPartialRelease(t *testing.T) {
 		}
 		return false, nil, nil
 	})
-	if err := provisionMaterial(ctx, core, spec, now, false); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, provisionMaterial(ctx, core, spec, now, false))
 	for _, action := range kube.Actions() {
-		if action.GetVerb() != "get" {
-			t.Fatal("preflight changed Kubernetes state")
-		}
+		testkit.Require(t, action.GetVerb() == "get", "preflight changed Kubernetes state")
 	}
 	if err := provisionMaterial(ctx, core, spec, now, true); err != errMaterial {
 		t.Fatal("expected redacted error when the public trust could not be created")
@@ -58,36 +55,24 @@ func TestProvisionMaterialReusesSecretAfterPartialRelease(t *testing.T) {
 	secret := func() *corev1.Secret {
 		t.Helper()
 		s, err := core.Secrets(materialNamespace).Get(ctx, name, metav1.GetOptions{})
-		if err != nil || s.Immutable == nil || !*s.Immutable || s.Type != corev1.SecretTypeOpaque || !validMaterial(s.Data, now) {
-			t.Fatal("the expected immutable Secret was not provisioned")
-		}
+		testkit.Require(t, !(err != nil || s.Immutable == nil || !*s.Immutable || s.Type != corev1.SecretTypeOpaque || !validMaterial(s.Data, now)), "the expected immutable Secret was not provisioned")
 		return s
 	}
 	before := secret()
 	reportsPrivateErr = false
 	for range 2 {
-		if err := provisionMaterial(ctx, core, spec, now.Add(time.Second), true); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, provisionMaterial(ctx, core, spec, now.Add(time.Second), true))
 	}
 	after := secret()
-	if after.UID != before.UID || !bytes.Equal(before.Data["diagnostic-ca.key"], after.Data["diagnostic-ca.key"]) ||
-		!bytes.Equal(before.Data["issuer-tls.key"], after.Data["issuer-tls.key"]) {
-		t.Fatal("retry replaced the original runtime keys")
-	}
+	testkit.Require(t, !(after.UID != before.UID || !bytes.Equal(before.Data["diagnostic-ca.key"], after.Data["diagnostic-ca.key"]) ||
+		!bytes.Equal(before.Data["issuer-tls.key"], after.Data["issuer-tls.key"])), "retry replaced the original runtime keys")
 	trust, err := core.ConfigMaps(materialNamespace).Get(ctx, name, metav1.GetOptions{})
-	if err != nil || trust.Immutable == nil || !*trust.Immutable || len(trust.BinaryData) != 0 || len(trust.Data) != 2 {
-		t.Fatal("public trust does not match its immutable projection")
-	}
+	testkit.Require(t, !(err != nil || trust.Immutable == nil || !*trust.Immutable || len(trust.BinaryData) != 0 || len(trust.Data) != 2), "public trust does not match its immutable projection")
 	for k, v := range trust.Data {
-		if v != string(before.Data[k]) || !strings.HasPrefix(v, "-----BEGIN CERTIFICATE-----") {
-			t.Fatal("non-public material escaped the Secret")
-		}
+		testkit.Require(t, !(v != string(before.Data[k]) || !strings.HasPrefix(v, "-----BEGIN CERTIFICATE-----")), "non-public material escaped the Secret")
 	}
 	for _, action := range kube.Actions() {
-		if action.GetVerb() != "get" && action.GetVerb() != "create" {
-			t.Fatal("an existing trust object was mutated")
-		}
+		testkit.Require(t, !(action.GetVerb() != "get" && action.GetVerb() != "create"), "an existing trust object was mutated")
 	}
 }
 
@@ -110,9 +95,7 @@ func TestProvisionMaterialStopsBeforeWrongClusterOrOrphanedTrust(t *testing.T) {
 		t.Fatal("replaced trust under an existing name")
 	}
 	for _, action := range kube.Actions() {
-		if action.GetVerb() != "get" {
-			t.Fatal("refusing an orphaned ConfigMap must not create a new private key")
-		}
+		testkit.Require(t, action.GetVerb() == "get", "refusing an orphaned ConfigMap must not create a new private key")
 	}
 }
 
@@ -138,9 +121,7 @@ func TestProvisionMaterialRejectsChangedOrExpiringObjects(t *testing.T) {
 			kube, spec, now := materialFixture(t)
 			core := kube.CoreV1()
 			ctx := t.Context()
-			if err := provisionMaterial(ctx, core, spec, now, true); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, provisionMaterial(ctx, core, spec, now, true))
 			kube.PrependReactor("get", test.resource, func(a kubetesting.Action) (bool, runtime.Object, error) {
 				object, err := kube.Tracker().Get(a.GetResource(), a.GetNamespace(), a.(kubetesting.GetAction).GetName())
 				if err == nil {
@@ -153,9 +134,7 @@ func TestProvisionMaterialRejectsChangedOrExpiringObjects(t *testing.T) {
 				t.Fatal("accepted altered or expiring key material")
 			}
 			for _, action := range kube.Actions() {
-				if action.GetVerb() != "get" {
-					t.Fatal("attempted to change a previously installed identity")
-				}
+				testkit.Require(t, action.GetVerb() == "get", "attempted to change a previously installed identity")
 			}
 		})
 	}

@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/appmail/contract"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestAwaitReconciliationDoesNotReportSupersededProgress(t *testing.T) {
@@ -25,9 +26,7 @@ func TestAwaitReconciliationDoesNotReportSupersededProgress(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			observed := false
 			status := func(_ context.Context, appID string) (contract.AppMailReconcileStatus, error) {
-				if appID != binding.AppID {
-					t.Fatal("wrong binding status identity")
-				}
+				testkit.Require(t, appID == binding.AppID, "wrong binding status identity")
 				return contract.AppMailReconcileStatus{Generation: tc.generation, LastResult: tc.result}, nil
 			}
 			get := func(context.Context, model.AppMailBinding) (json.RawMessage, error) {
@@ -39,13 +38,9 @@ func TestAwaitReconciliationDoesNotReportSupersededProgress(t *testing.T) {
 				return json.RawMessage(raw), err
 			}
 			out, err := AwaitReconciliation(t.Context(), binding, status, get)
-			if observed != tc.wantObserve {
-				t.Fatalf("provider GET=%t, want %t", observed, tc.wantObserve)
-			}
+			testkit.Requiref(t, observed == tc.wantObserve, "provider GET=%t, want %t", observed, tc.wantObserve)
 			if tc.wantErr == "" {
-				if err != nil || !json.Valid(out) {
-					t.Fatalf("valid observation not returned: %q %v", out, err)
-				}
+				testkit.Requiref(t, !(err != nil || !json.Valid(out)), "valid observation not returned: %q %v", out, err)
 			} else if err == nil || err.Error() != tc.wantErr || out != nil {
 				t.Fatalf("unexpected observation or error: %q %v", out, err)
 			}
@@ -63,7 +58,5 @@ func TestAwaitReconciliationReturnsPendingWhenCallerLeaves(t *testing.T) {
 		t.Fatal("pending request must not call provider")
 		return nil, nil
 	})
-	if out != nil || err == nil || err.Error() != "mail reconciliation pending" {
-		t.Fatalf("cancellation: %q %v", out, err)
-	}
+	testkit.Requiref(t, !(out != nil || err == nil || err.Error() != "mail reconciliation pending"), "cancellation: %q %v", out, err)
 }

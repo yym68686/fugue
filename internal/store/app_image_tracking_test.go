@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestAppImageTrackingQueuesAsBackgroundImport(t *testing.T) {
@@ -20,9 +21,7 @@ func TestAppImageTrackingQueuesAsBackgroundImport(t *testing.T) {
 
 	op, err := s.ImageTracking().QueueAppImageTrackingImport(app, tracking, model.ActorTypeBootstrap, model.OperationRequestedByImageTracking)
 	mustNoErr(t, err)
-	if op.RequestedByID != model.OperationRequestedByImageTracking {
-		t.Fatalf("expected image tracking requested_by_id, got %q", op.RequestedByID)
-	}
+	testkit.Requiref(t, op.RequestedByID == model.OperationRequestedByImageTracking, "expected image tracking requested_by_id, got %q", op.RequestedByID)
 
 	if _, found, err := s.ClaimNextPendingForegroundOperation(); err != nil {
 		t.Fatalf("claim foreground operation: %v", err)
@@ -32,12 +31,8 @@ func TestAppImageTrackingQueuesAsBackgroundImport(t *testing.T) {
 
 	claimed, found, err := s.ClaimNextPendingGitHubSyncImportOperation()
 	mustNoErr(t, err)
-	if !found {
-		t.Fatal("expected background import operation")
-	}
-	if claimed.ID != op.ID || claimed.TenantID != tenant.ID {
-		t.Fatalf("unexpected claimed operation: %+v", claimed)
-	}
+	testkit.Require(t, found, "expected background import operation")
+	testkit.Requiref(t, !(claimed.ID != op.ID || claimed.TenantID != tenant.ID), "unexpected claimed operation: %+v", claimed)
 }
 
 func TestAppImageTrackingImportPreservesComposeMetadataFromUploadSource(t *testing.T) {
@@ -76,30 +71,16 @@ func TestAppImageTrackingImportPreservesComposeMetadataFromUploadSource(t *testi
 
 	op, err := s.ImageTracking().QueueAppImageTrackingImport(app, tracking, model.ActorTypeBootstrap, model.OperationRequestedByImageTracking)
 	mustNoErr(t, err)
-	if op.DesiredSource == nil {
-		t.Fatal("expected desired source")
-	}
-	if op.DesiredSource.Type != model.AppSourceTypeDockerImage {
-		t.Fatalf("expected docker image source, got %q", op.DesiredSource.Type)
-	}
-	if op.DesiredSource.ImageRef != tracking.ImageRef {
-		t.Fatalf("expected tracked image ref %q, got %q", tracking.ImageRef, op.DesiredSource.ImageRef)
-	}
-	if op.DesiredSource.ImageNameSuffix != "web" {
-		t.Fatalf("expected image suffix web, got %q", op.DesiredSource.ImageNameSuffix)
-	}
-	if op.DesiredSource.ComposeService != "web" {
-		t.Fatalf("expected compose service web, got %q", op.DesiredSource.ComposeService)
-	}
+	testkit.Require(t, op.DesiredSource != nil, "expected desired source")
+	testkit.Requiref(t, op.DesiredSource.Type == model.AppSourceTypeDockerImage, "expected docker image source, got %q", op.DesiredSource.Type)
+	testkit.Requiref(t, op.DesiredSource.ImageRef == tracking.ImageRef, "expected tracked image ref %q, got %q", tracking.ImageRef, op.DesiredSource.ImageRef)
+	testkit.Requiref(t, op.DesiredSource.ImageNameSuffix == "web", "expected image suffix web, got %q", op.DesiredSource.ImageNameSuffix)
+	testkit.Requiref(t, op.DesiredSource.ComposeService == "web", "expected compose service web, got %q", op.DesiredSource.ComposeService)
 	if len(op.DesiredSource.ComposeDependsOn) != 1 || op.DesiredSource.ComposeDependsOn[0] != "api" {
 		t.Fatalf("expected compose dependency [api], got %v", op.DesiredSource.ComposeDependsOn)
 	}
-	if op.DesiredSource.DetectedProvider != "dockerfile" {
-		t.Fatalf("expected detected provider dockerfile, got %q", op.DesiredSource.DetectedProvider)
-	}
-	if op.DesiredSource.DetectedStack != "nextjs" {
-		t.Fatalf("expected detected stack nextjs, got %q", op.DesiredSource.DetectedStack)
-	}
+	testkit.Requiref(t, op.DesiredSource.DetectedProvider == "dockerfile", "expected detected provider dockerfile, got %q", op.DesiredSource.DetectedProvider)
+	testkit.Requiref(t, op.DesiredSource.DetectedStack == "nextjs", "expected detected stack nextjs, got %q", op.DesiredSource.DetectedStack)
 }
 
 func TestAppImageTrackingRecordsDeployDigest(t *testing.T) {
@@ -151,12 +132,8 @@ func assertImageTrackingRecordsDeployDigest(t *testing.T, s *Store, tenant model
 
 	updated, err := s.ImageTracking().GetAppImageTracking(tenant.ID, false, app.ID)
 	mustNoErr(t, err)
-	if updated.LastDeployedDigest != "sha256:abc123" {
-		t.Fatalf("expected deployed digest to be recorded, got %q", updated.LastDeployedDigest)
-	}
-	if updated.LastOperationID != deployOp.ID {
-		t.Fatalf("expected last operation %s, got %s", deployOp.ID, updated.LastOperationID)
-	}
+	testkit.Requiref(t, updated.LastDeployedDigest == "sha256:abc123", "expected deployed digest to be recorded, got %q", updated.LastDeployedDigest)
+	testkit.Requiref(t, updated.LastOperationID == deployOp.ID, "expected last operation %s, got %s", deployOp.ID, updated.LastOperationID)
 }
 
 func TestAppImageTrackingClearsDeployDigestWhenDifferentSourceDeploys(t *testing.T) {
@@ -229,12 +206,8 @@ func TestAppImageTrackingClearsDeployDigestWhenDifferentSourceDeploys(t *testing
 
 	updated, err := s.ImageTracking().GetAppImageTracking(tenant.ID, false, app.ID)
 	mustNoErr(t, err)
-	if updated.LastDeployedDigest != "" {
-		t.Fatalf("expected deployed digest to be cleared after upload deploy, got %q", updated.LastDeployedDigest)
-	}
-	if updated.LastOperationID != uploadDeployOp.ID {
-		t.Fatalf("expected last operation %s, got %s", uploadDeployOp.ID, updated.LastOperationID)
-	}
+	testkit.Requiref(t, updated.LastDeployedDigest == "", "expected deployed digest to be cleared after upload deploy, got %q", updated.LastDeployedDigest)
+	testkit.Requiref(t, updated.LastOperationID == uploadDeployOp.ID, "expected last operation %s, got %s", uploadDeployOp.ID, updated.LastOperationID)
 }
 
 func TestAppImageTrackingCheckHistoryRecordsAndFilters(t *testing.T) {
@@ -260,12 +233,8 @@ func TestAppImageTrackingCheckHistoryRecordsAndFilters(t *testing.T) {
 		Event:            "poll",
 	})
 	mustNoErr(t, err)
-	if check.ID == "" {
-		t.Fatal("expected generated check id")
-	}
-	if check.TenantID != tenant.ID || check.AppID != app.ID || check.TrackingID != tracking.ID {
-		t.Fatalf("unexpected check scope: %+v", check)
-	}
+	testkit.Require(t, check.ID != "", "expected generated check id")
+	testkit.Requiref(t, !(check.TenantID != tenant.ID || check.AppID != app.ID || check.TrackingID != tracking.ID), "unexpected check scope: %+v", check)
 
 	checks, err := s.ImageTracking().ListAppImageTrackingChecks(model.AppImageTrackingCheckFilter{
 		TenantID: tenant.ID,
@@ -273,9 +242,7 @@ func TestAppImageTrackingCheckHistoryRecordsAndFilters(t *testing.T) {
 		Limit:    10,
 	})
 	mustNoErr(t, err)
-	if len(checks) != 1 || checks[0].ID != check.ID {
-		t.Fatalf("expected one recorded check, got %+v", checks)
-	}
+	testkit.Requiref(t, !(len(checks) != 1 || checks[0].ID != check.ID), "expected one recorded check, got %+v", checks)
 	if checks[0].Decision != model.AppImageTrackingDecisionQueued {
 		t.Fatalf("expected queued decision, got %q", checks[0].Decision)
 	}

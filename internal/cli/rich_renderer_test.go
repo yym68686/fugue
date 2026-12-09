@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -31,12 +32,8 @@ func TestRichTextRequiresExperimentFlag(t *testing.T) {
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
 	out := stdout.String()
-	if strings.Contains(out, "┌ App demo") {
-		t.Fatalf("expected rich output to stay disabled without experiment flag, got %q", out)
-	}
-	if !strings.Contains(out, "app=demo") {
-		t.Fatalf("expected legacy text fallback, got %q", out)
-	}
+	testkit.Requiref(t, !strings.Contains(out, "┌ App demo"), "expected rich output to stay disabled without experiment flag, got %q", out)
+	testkit.Requiref(t, strings.Contains(out, "app=demo"), "expected legacy text fallback, got %q", out)
 }
 
 func TestRichTextAppOverviewOptIn(t *testing.T) {
@@ -86,13 +83,9 @@ func runRichCommand(t *testing.T, baseURL string, args ...string) string {
 func assertRichOutput(t *testing.T, out string, wants ...string) {
 	t.Helper()
 
-	if strings.Contains(out, "\x1b") {
-		t.Fatalf("expected --color never rich output to contain no ANSI, got %q", out)
-	}
+	testkit.Requiref(t, !strings.Contains(out, "\x1b"), "expected --color never rich output to contain no ANSI, got %q", out)
 	for _, want := range wants {
-		if !strings.Contains(out, want) {
-			t.Fatalf("expected rich output to contain %q, got %q", want, out)
-		}
+		testkit.Requiref(t, strings.Contains(out, want), "expected rich output to contain %q, got %q", want, out)
 	}
 }
 

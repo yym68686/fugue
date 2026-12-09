@@ -8,6 +8,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
+	"fugue/internal/testkit"
 )
 
 func TestDynamicQualityTransactionIsFencedAndPreservesServingLKG(t *testing.T) {
@@ -55,17 +56,11 @@ func TestDynamicQualityTransactionIsFencedAndPreservesServingLKG(t *testing.T) {
 			}
 			fixture.bindKey(t)
 			_, _, _, _, err = fixture.s.ReleasePlatformArtifact(fixture.next.ID, fixture.request, testPlatformPrincipal())
-			if (err == nil) != (scenario == "success" || scenario == "adopt_equivalent") {
-				t.Fatal("unexpected configuration outcome", scenario, err)
-			}
+			testkit.Require(t, (err == nil) == (scenario == "success" || scenario == "adopt_equivalent"), "unexpected configuration outcome", scenario, err)
 			lkg, err := fixture.s.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, "global")
-			if err != nil || !reflect.DeepEqual(lkg, &fixture.lkg) {
-				t.Fatal("configuration changed positive LKG", err)
-			}
+			testkit.Require(t, !(err != nil || !reflect.DeepEqual(lkg, &fixture.lkg)), "configuration changed positive LKG", err)
 			_, full, found, err := fixture.s.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, "global", "full")
-			if err != nil || !found || full.ID != fixture.request.ProducerReconfiguration.ServingFull.ReleaseID {
-				t.Fatal("configuration changed serving full", err)
-			}
+			testkit.Require(t, !(err != nil || !found || full.ID != fixture.request.ProducerReconfiguration.ServingFull.ReleaseID), "configuration changed serving full", err)
 		})
 	}
 }

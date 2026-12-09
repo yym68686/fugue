@@ -11,6 +11,7 @@ import (
 
 	"fugue/internal/config"
 	"fugue/internal/edge/relayroute"
+	"fugue/internal/testkit"
 )
 
 func TestRelayWithdrawalPersistsWithoutEndpointAcrossRestart(t *testing.T) {
@@ -49,34 +50,24 @@ func TestRelayWithdrawalPersistsWithoutEndpointAcrossRestart(t *testing.T) {
 	e := start()
 	mount(2, "active", true)
 	e.refresh(now)
-	if e.current(now) != nil {
-		t.Fatal("active policy bootstrapped an uninitialized fence")
-	}
+	testkit.Require(t, e.current(now) == nil, "active policy bootstrapped an uninitialized fence")
 	mount(1, "off", true)
 	e.refresh(now)
 	mount(2, "active", true)
 	e.refresh(now)
-	if e.current(now) == nil {
-		t.Fatal("active policy did not follow the durable off bootstrap")
-	}
+	testkit.Require(t, e.current(now) != nil, "active policy did not follow the durable off bootstrap")
 	mount(3, "off", false)
 	e.refresh(now)
-	if e.current(now) != nil || e.fence.last.Generation != 3 {
-		t.Fatal("off without endpoints did not withdraw and advance the fence")
-	}
+	testkit.Require(t, !(e.current(now) != nil || e.fence.last.Generation != 3), "off without endpoints did not withdraw and advance the fence")
 	mount(2, "active", true)
 	for _, worker := range []*edgeOriginRelay{e, start()} {
 		worker.refresh(now)
-		if worker.current(now) != nil {
-			t.Fatal("a withdrawn active lease was restored")
-		}
+		testkit.Require(t, worker.current(now) == nil, "a withdrawn active lease was restored")
 	}
 	mount(3, "active", true)
 	e = start()
 	e.refresh(now)
-	if e.current(now) != nil {
-		t.Fatal("conflicting lease with the off generation was restored")
-	}
+	testkit.Require(t, e.current(now) == nil, "conflicting lease with the off generation was restored")
 	if _, err := openRelayPolicyFence(state, ep.Edge, "b", pub); err == nil {
 		t.Fatal("accepted a fence from another slot")
 	}

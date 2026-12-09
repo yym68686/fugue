@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -50,13 +51,9 @@ func TestReleaseSnapshotsRedactedInCLIOutput(t *testing.T) {
 				mustNoErr(t, err)
 				for _, output := range []string{stdout.String(), string(saved)} {
 					for _, secret := range []string{"synthetic-env-secret", "synthetic-db-secret"} {
-						if strings.Contains(output, secret) != raw {
-							t.Fatalf("secret visibility does not match explicit raw opt-in: raw=%t", raw)
-						}
+						testkit.Requiref(t, strings.Contains(output, secret) == raw, "secret visibility does not match explicit raw opt-in: raw=%t", raw)
 					}
-					if !strings.Contains(output, "registry.example/image:stable") || (!raw && !strings.Contains(output, redactedSecretValue)) {
-						t.Fatal("release metadata or redaction marker missing")
-					}
+					testkit.Require(t, !(!strings.Contains(output, "registry.example/image:stable") || (!raw && !strings.Contains(output, redactedSecretValue))), "release metadata or redaction marker missing")
 				}
 			})
 		}

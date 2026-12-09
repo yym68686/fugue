@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/store/contract"
+	"fugue/internal/testkit"
 )
 
 func target(tenant, id string) contract.BillingPauseTarget {
@@ -33,9 +34,7 @@ func TestBillingPauseSettlementEnrollment(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			all, selected := tenantPolicy(tc.configured)
 			got := settlementTenants(targets, existing, all, selected)
-			if !slices.Equal(got, tc.want) {
-				t.Fatalf("settles %v, want %v", got, tc.want)
-			}
+			testkit.Requiref(t, slices.Equal(got, tc.want), "settles %v, want %v", got, tc.want)
 		})
 	}
 }
@@ -57,16 +56,12 @@ func TestSweepReconcilesExistingHoldsAndOnlyBeginsWithSettledUnambiguousEvidence
 			return []contract.BillingPauseTarget{old}, nil
 		},
 		Preview: func(_ context.Context, ids []string) ([]contract.BillingPauseTarget, error) {
-			if !slices.Equal(ids, []string{"included", "other"}) {
-				t.Fatalf("preview scope = %v", ids)
-			}
+			testkit.Requiref(t, slices.Equal(ids, []string{"included", "other"}), "preview scope = %v", ids)
 			calls = append(calls, "preview")
 			return []contract.BillingPauseTarget{canary, ambiguous, notSettled, previewOnly, old}, nil
 		},
 		Settle: func(_ context.Context, ids []string) ([]contract.BillingPauseTarget, error) {
-			if !slices.Equal(ids, []string{"included"}) {
-				t.Fatalf("settlement scope = %v", ids)
-			}
+			testkit.Requiref(t, slices.Equal(ids, []string{"included"}), "settlement scope = %v", ids)
 			calls = append(calls, "settle")
 			return []contract.BillingPauseTarget{canary, ambiguous}, nil
 		},
@@ -76,9 +71,7 @@ func TestSweepReconcilesExistingHoldsAndOnlyBeginsWithSettledUnambiguousEvidence
 		},
 		Begin: func(_ context.Context, candidate contract.BillingPauseTarget, nodes []string) (bool, error) {
 			calls = append(calls, "begin:"+candidate.ID)
-			if !slices.Equal(nodes, []string{"node"}) {
-				t.Fatalf("begin evidence = %v", nodes)
-			}
+			testkit.Requiref(t, slices.Equal(nodes, []string{"node"}), "begin evidence = %v", nodes)
 			return true, nil
 		},
 		Reconcile: func(ctx context.Context, held contract.BillingPauseTarget) error {
@@ -94,15 +87,9 @@ func TestSweepReconcilesExistingHoldsAndOnlyBeginsWithSettledUnambiguousEvidence
 		},
 		Logf: t.Logf,
 	})
-	if !errors.Is(err, reconcileErr) {
-		t.Fatalf("expected original reconciliation error, got %v", err)
-	}
-	if oldCtx == nil || oldCtx.Err() != context.Canceled {
-		t.Fatal("reconciliation context was not canceled")
-	}
+	testkit.Requiref(t, errors.Is(err, reconcileErr), "expected original reconciliation error, got %v", err)
+	testkit.Require(t, !(oldCtx == nil || oldCtx.Err() != context.Canceled), "reconciliation context was not canceled")
 	want := []string{"preview", "settle", "observe:canary-app", "begin:canary-app", "observe:ambiguous-app",
 		"observe:ambiguous-app", "observe:charged-app", "observe:preview-app", "reconcile:old-app", "reconcile:canary-app"}
-	if !slices.Equal(calls, want) {
-		t.Fatalf("sweep calls = %v, want %v", calls, want)
-	}
+	testkit.Requiref(t, slices.Equal(calls, want), "sweep calls = %v, want %v", calls, want)
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func businessInputFixture() BusinessExplorationInput {
@@ -45,9 +46,7 @@ func businessInputFixture() BusinessExplorationInput {
 func priorBusinessState(t *testing.T, input BusinessExplorationInput) *BusinessExplorationState {
 	t.Helper()
 	decision, err := EvaluateBusinessExploration(input)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	decision.State.LastAdjustedAt = input.CapturedAt.Add(-5 * time.Minute)
 	decision.State.LastEvaluatedAt = input.CapturedAt.Add(-time.Minute)
 	decision.State.EvidenceValidUntil = decision.State.LastEvaluatedAt.Add(time.Duration(input.Policy.EvidenceMaxAgeSeconds) * time.Second)
@@ -76,9 +75,7 @@ func TestBusinessSampleBindingUsesCompositeObservationIdentity(t *testing.T) {
 			}
 			bound := BusinessSamplesFromBoundObservations(snapshot, candidates)
 			if scenario == "bound" {
-				if len(bound) != 1 || !reflect.DeepEqual(bound[0], sample) {
-					t.Fatal("bound raw business sample was lost or changed")
-				}
+				testkit.Require(t, !(len(bound) != 1 || !reflect.DeepEqual(bound[0], sample)), "bound raw business sample was lost or changed")
 			} else if len(bound) != 0 {
 				t.Fatal("unbound or unrelated sample admitted", scenario)
 			}
@@ -89,20 +86,14 @@ func TestBusinessSampleBindingUsesCompositeObservationIdentity(t *testing.T) {
 func TestBusinessObserveHasFixedBudgetAndDeterministicReplay(t *testing.T) {
 	input := businessInputFixture()
 	receipt, err := CaptureBusinessExploration(input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if receipt.Decision.State.BasisPoints["edge-b"] != 100 || receipt.Decision.ServingAuthority || receipt.Decision.Comparisons[0].Verdict != "better" {
-		t.Fatal(receipt.Decision)
-	}
+	testkit.NoErr(t, err)
+	testkit.Require(t, !(receipt.Decision.State.BasisPoints["edge-b"] != 100 || receipt.Decision.ServingAuthority || receipt.Decision.Comparisons[0].Verdict != "better"), receipt.Decision)
 	if len(receipt.Decision.Windows) != 6 || receipt.Decision.Windows[0].AcknowledgedBytesMedian != 100000 || receipt.Decision.Windows[0].BusyMicrosecondsMedian != 500000 {
 		t.Fatal("selected interval byte and busy-time evidence omitted", receipt.Decision.Windows)
 	}
 	raw, _ := json.Marshal(receipt)
 	var decoded BusinessExplorationReceipt
-	if err := json.Unmarshal(raw, &decoded); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(raw, &decoded))
 	if _, err := ReplayBusinessExploration(decoded); err != nil {
 		t.Fatal(err)
 	}
@@ -112,9 +103,7 @@ func TestBusinessObserveHasFixedBudgetAndDeterministicReplay(t *testing.T) {
 	}
 	input.Previous = priorBusinessState(t, input)
 	decision, err := EvaluateBusinessExploration(input)
-	if err != nil || decision.State.BasisPoints["edge-b"] != 100 {
-		t.Fatal("observe promoted candidate", decision, err)
-	}
+	testkit.Require(t, !(err != nil || decision.State.BasisPoints["edge-b"] != 100), "observe promoted candidate", decision, err)
 }
 
 func TestBusinessAdaptiveUsesBoundedStepsCooldownAndBudget(t *testing.T) {
@@ -122,21 +111,15 @@ func TestBusinessAdaptiveUsesBoundedStepsCooldownAndBudget(t *testing.T) {
 	input.Policy.Mode = "adaptive"
 	input.Previous = priorBusinessState(t, input)
 	decision, err := EvaluateBusinessExploration(input)
-	if err != nil || decision.Action != "increase" || decision.State.BasisPoints["edge-b"] != 150 {
-		t.Fatal(decision, err)
-	}
+	testkit.Require(t, !(err != nil || decision.Action != "increase" || decision.State.BasisPoints["edge-b"] != 150), decision, err)
 	input.Previous = &decision.State
 	decision, err = EvaluateBusinessExploration(input)
-	if err != nil || decision.Action != "hold" || decision.State.BasisPoints["edge-b"] != 150 {
-		t.Fatal("cooldown failed", decision, err)
-	}
+	testkit.Require(t, !(err != nil || decision.Action != "hold" || decision.State.BasisPoints["edge-b"] != 150), "cooldown failed", decision, err)
 	input.Previous.LastAdjustedAt = input.CapturedAt.Add(-time.Hour)
 	input.Previous.LastEvidenceBucket = time.Time{}
 	input.Previous.BasisPoints = map[string]int{"edge-a": 9000, "edge-b": 1000}
 	decision, err = EvaluateBusinessExploration(input)
-	if err != nil || decision.State.BasisPoints["edge-b"] != 1000 {
-		t.Fatal("exceeded total candidate budget", decision, err)
-	}
+	testkit.Require(t, !(err != nil || decision.State.BasisPoints["edge-b"] != 1000), "exceeded total candidate budget", decision, err)
 }
 
 func TestBusinessDoesNotReuseSameBucketAfterCooldown(t *testing.T) {
@@ -144,16 +127,12 @@ func TestBusinessDoesNotReuseSameBucketAfterCooldown(t *testing.T) {
 	input.Policy.Mode = "adaptive"
 	input.Previous = priorBusinessState(t, input)
 	decision, err := EvaluateBusinessExploration(input)
-	if err != nil || decision.Action != "increase" {
-		t.Fatal(decision, err)
-	}
+	testkit.Require(t, !(err != nil || decision.Action != "increase"), decision, err)
 	input.Previous = &decision.State
 	input.Previous.LastAdjustedAt = input.CapturedAt.Add(-time.Minute)
 	input.Previous.LastEvidenceBucket = input.Previous.LastAdjustedAt.Truncate(time.Minute)
 	decision, err = EvaluateBusinessExploration(input)
-	if err != nil || decision.Action == "increase" {
-		t.Fatal("same complete bucket authorized a second step", decision, err)
-	}
+	testkit.Require(t, !(err != nil || decision.Action == "increase"), "same complete bucket authorized a second step", decision, err)
 }
 
 func TestBusinessCohortDisagreementBlocksPromotion(t *testing.T) {
@@ -163,9 +142,7 @@ func TestBusinessCohortDisagreementBlocksPromotion(t *testing.T) {
 	for _, sample := range append([]model.EdgeNetworkSample(nil), input.NetworkSamples...) {
 		raw, _ := json.Marshal(sample)
 		var copy model.EdgeNetworkSample
-		if err := json.Unmarshal(raw, &copy); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, json.Unmarshal(raw, &copy))
 		copy.ID += "-other"
 		copy.ClientNetwork.ConnectionID += "-other"
 		copy.ClientNetwork.Scope = "tcp_peer:198.51.100.0/24"
@@ -175,9 +152,7 @@ func TestBusinessCohortDisagreementBlocksPromotion(t *testing.T) {
 		input.NetworkSamples = append(input.NetworkSamples, copy)
 	}
 	decision, err := EvaluateBusinessExploration(input)
-	if err != nil || decision.Action == "increase" || decision.Comparisons[0].Verdict != "inconclusive" {
-		t.Fatal("a good cohort concealed a bad cohort", decision, err)
-	}
+	testkit.Require(t, !(err != nil || decision.Action == "increase" || decision.Comparisons[0].Verdict != "inconclusive"), "a good cohort concealed a bad cohort", decision, err)
 }
 
 func TestBusinessTransportStopsAndDecreases(t *testing.T) {
@@ -192,18 +167,14 @@ func TestBusinessTransportStopsAndDecreases(t *testing.T) {
 		}
 	}
 	decision, err := EvaluateBusinessExploration(input)
-	if err != nil || decision.Action != "decrease" || decision.State.BasisPoints["edge-b"] != 450 {
-		t.Fatal("failed to bound downward step", decision, err)
-	}
+	testkit.Require(t, !(err != nil || decision.Action != "decrease" || decision.State.BasisPoints["edge-b"] != 450), "failed to bound downward step", decision, err)
 	for index := range input.NetworkSamples {
 		if input.NetworkSamples[index].EdgeID == "edge-b" {
 			input.NetworkSamples[index].ClientNetwork.Delivery.RetransmittedSegments = 30
 		}
 	}
 	decision, err = EvaluateBusinessExploration(input)
-	if err != nil || decision.State.BasisPoints["edge-b"] != 0 || decision.State.Stopped["edge-b"] != "observed_transport_stop_threshold" {
-		t.Fatal("stop condition failed", decision, err)
-	}
+	testkit.Require(t, !(err != nil || decision.State.BasisPoints["edge-b"] != 0 || decision.State.Stopped["edge-b"] != "observed_transport_stop_threshold"), "stop condition failed", decision, err)
 }
 
 func TestBusinessAdaptiveDoesNotManufactureComparableEvidence(t *testing.T) {
@@ -241,9 +212,7 @@ func TestBusinessAdaptiveDoesNotManufactureComparableEvidence(t *testing.T) {
 			input.Previous = priorBusinessState(t, input)
 			change(&input)
 			decision, err := EvaluateBusinessExploration(input)
-			if err != nil || decision.Action == "increase" || decision.State.BasisPoints["edge-b"] != 100 {
-				t.Fatal(decision, err)
-			}
+			testkit.Require(t, !(err != nil || decision.Action == "increase" || decision.State.BasisPoints["edge-b"] != 100), decision, err)
 		})
 	}
 }
@@ -254,24 +223,18 @@ func TestBusinessStopsAreStickyAndLeaseCannotPromote(t *testing.T) {
 	input.Previous = priorBusinessState(t, input)
 	input.Candidates[1].HardGates = []string{"maintenance"}
 	decision, err := EvaluateBusinessExploration(input)
-	if err != nil || decision.State.BasisPoints["edge-b"] != 0 || decision.State.Stopped["edge-b"] == "" || decision.State.BasisPoints["edge-a"] != 10000 {
-		t.Fatal(decision, err)
-	}
+	testkit.Require(t, !(err != nil || decision.State.BasisPoints["edge-b"] != 0 || decision.State.Stopped["edge-b"] == "" || decision.State.BasisPoints["edge-a"] != 10000), decision, err)
 	input.Previous = &decision.State
 	input.Candidates[1].HardGates = nil
 	decision, err = EvaluateBusinessExploration(input)
-	if err != nil || decision.State.BasisPoints["edge-b"] != 0 {
-		t.Fatal("heartbeat silently cleared stop", decision, err)
-	}
+	testkit.Require(t, !(err != nil || decision.State.BasisPoints["edge-b"] != 0), "heartbeat silently cleared stop", decision, err)
 	input = businessInputFixture()
 	input.CapturedAt = input.Policy.ExpiresAt
 	for index := range input.Candidates {
 		input.Candidates[index].ProofObservedAt = &input.CapturedAt
 	}
 	decision, err = EvaluateBusinessExploration(input)
-	if err != nil || decision.Action != "baseline_only" || decision.State.BasisPoints["edge-a"] != 10000 {
-		t.Fatal("expired intent explored", decision, err)
-	}
+	testkit.Require(t, !(err != nil || decision.Action != "baseline_only" || decision.State.BasisPoints["edge-a"] != 10000), "expired intent explored", decision, err)
 }
 
 func TestBusinessRejectsMutatedIntentAndDuplicateSamples(t *testing.T) {
@@ -296,9 +259,7 @@ func TestBusinessEvaluationDoesNotMutateInputs(t *testing.T) {
 		t.Fatal(err)
 	}
 	after, _ := json.Marshal(input)
-	if !reflect.DeepEqual(before, after) {
-		t.Fatal("mutated caller evidence")
-	}
+	testkit.Require(t, reflect.DeepEqual(before, after), "mutated caller evidence")
 }
 
 func TestBusinessIncompleteMetricsRemainInCoverageDenominator(t *testing.T) {
@@ -311,9 +272,7 @@ func TestBusinessIncompleteMetricsRemainInCoverageDenominator(t *testing.T) {
 		}
 		raw, _ := json.Marshal(sample)
 		var incomplete model.EdgeNetworkSample
-		if err := json.Unmarshal(raw, &incomplete); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, json.Unmarshal(raw, &incomplete))
 		incomplete.ID += "-limited"
 		incomplete.ClientNetwork.ConnectionID += "-limited"
 		incomplete.ClientNetwork.Scope = "tcp_peer:198.51.100.0/24"
@@ -321,13 +280,9 @@ func TestBusinessIncompleteMetricsRemainInCoverageDenominator(t *testing.T) {
 		input.NetworkSamples = append(input.NetworkSamples, incomplete)
 	}
 	decision, err := EvaluateBusinessExploration(input)
-	if err != nil || decision.Action == "increase" || decision.Comparisons[0].CoverageBasisPoints != 5000 {
-		t.Fatal("incomplete observations vanished from coverage", decision, err)
-	}
+	testkit.Require(t, !(err != nil || decision.Action == "increase" || decision.Comparisons[0].CoverageBasisPoints != 5000), "incomplete observations vanished from coverage", decision, err)
 	for _, coverage := range decision.Coverage {
-		if coverage.EdgeID == "edge-b" && (coverage.RTTRecords != 18 || coverage.AcknowledgedDeltaRecords != 18 || coverage.DeliveryRecords != 9 || coverage.RetransmissionRecords != 18 || coverage.Reasons["delivery_application_limited"] != 9) {
-			t.Fatal("application-limited evidence was misreported as absent traffic", coverage)
-		}
+		testkit.Require(t, !(coverage.EdgeID == "edge-b" && (coverage.RTTRecords != 18 || coverage.AcknowledgedDeltaRecords != 18 || coverage.DeliveryRecords != 9 || coverage.RetransmissionRecords != 18 || coverage.Reasons["delivery_application_limited"] != 9)), "application-limited evidence was misreported as absent traffic", coverage)
 	}
 }
 
@@ -339,9 +294,7 @@ func TestBusinessAdaptiveEvidenceExpirationDoesNotRenewUnknownQuality(t *testing
 	input.Previous.EvidenceValidUntil = input.CapturedAt
 	input.NetworkSamples = nil
 	decision, err := EvaluateBusinessExploration(input)
-	if err != nil || decision.Action != "evidence_expired" || decision.State.BasisPoints["edge-b"] != 100 || len(decision.State.Stopped) != 0 {
-		t.Fatal("expired evidence renewed adaptive allocation or became a failure", decision, err)
-	}
+	testkit.Require(t, !(err != nil || decision.Action != "evidence_expired" || decision.State.BasisPoints["edge-b"] != 100 || len(decision.State.Stopped) != 0), "expired evidence renewed adaptive allocation or became a failure", decision, err)
 }
 
 func TestBusinessScheduledIntentStartsWithExplorationFloor(t *testing.T) {
@@ -349,16 +302,12 @@ func TestBusinessScheduledIntentStartsWithExplorationFloor(t *testing.T) {
 	input.Policy.Mode = "adaptive"
 	input.Policy.StartsAt = input.CapturedAt.Add(time.Minute)
 	decision, err := EvaluateBusinessExploration(input)
-	if err != nil || decision.Action != "baseline_only" {
-		t.Fatal(decision, err)
-	}
+	testkit.Require(t, !(err != nil || decision.Action != "baseline_only"), decision, err)
 	input.Previous = &decision.State
 	input.CapturedAt = input.Policy.StartsAt
 	for index := range input.Candidates {
 		input.Candidates[index].ProofObservedAt = &input.CapturedAt
 	}
 	decision, err = EvaluateBusinessExploration(input)
-	if err != nil || decision.State.BasisPoints["edge-b"] != 100 || decision.Action != "initialize" {
-		t.Fatal("scheduled intent starved its candidate", decision, err)
-	}
+	testkit.Require(t, !(err != nil || decision.State.BasisPoints["edge-b"] != 100 || decision.Action != "initialize"), "scheduled intent starved its candidate", decision, err)
 }

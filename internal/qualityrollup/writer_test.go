@@ -12,6 +12,7 @@ import (
 	"fugue/internal/qualityrollup/contract"
 	"fugue/internal/qualityrollup/rolluptest"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
 )
 
@@ -62,9 +63,7 @@ func TestCompatibilityWriterHonorsPersistedOwner(t *testing.T) {
 			}
 			restarted := fixtureBuilder(rolluptest.Store(t, fixture), store.EdgeQualityRollupAPIWriter)
 			restarted.runOnce(ctx, time.Now().UTC())
-			if restarted.runCount != tc.runs || restarted.errorCount != tc.failed {
-				t.Fatalf("runs=%d failures=%d, want %d/%d", restarted.runCount, restarted.errorCount, tc.runs, tc.failed)
-			}
+			testkit.Requiref(t, !(restarted.runCount != tc.runs || restarted.errorCount != tc.failed), "runs=%d failures=%d, want %d/%d", restarted.runCount, restarted.errorCount, tc.runs, tc.failed)
 		})
 	}
 }
@@ -97,9 +96,7 @@ func TestPostgresWriterHandoffFencesOldWriterAndResumes(t *testing.T) {
 	inFlight, cancel := context.WithCancel(ctx)
 	defer cancel()
 	old, err := storage.BeginEdgeQualityRollupBuild(inFlight)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer old.Rollback()
 	if ok, err := old.AcquireWriter(store.EdgeQualityRollupAPIWriter); err != nil || !ok {
 		t.Fatalf("in-flight writer did not take fence: acquired=%t err=%v", ok, err)
@@ -122,9 +119,7 @@ func TestPostgresWriterHandoffFencesOldWriterAndResumes(t *testing.T) {
 	defer retry.Stop()
 	for {
 		transferred, err := storage.TransferEdgeQualityRollupsToWorker(drainCtx)
-		if err != nil {
-			t.Fatalf("handoff after cancellation: %v", err)
-		}
+		testkit.NoErrf(t, err, "handoff after cancellation: %v", err)
 		if transferred {
 			break
 		}
@@ -142,9 +137,7 @@ func TestPostgresWriterHandoffFencesOldWriterAndResumes(t *testing.T) {
 		t.Fatalf("restart did not reuse committed windows: count=%d ran=%t err=%v", count, ran, err)
 	}
 	raw.ID, raw.SampledAt = "second", now.Add(time.Minute)
-	if err := storage.RecordEdgePerformanceSamples([]model.EdgePerformanceSample{raw}, time.Time{}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, storage.RecordEdgePerformanceSamples([]model.EdgePerformanceSample{raw}, time.Time{}))
 	next := now.Add(5 * time.Minute)
 	if count, ran, err := fixtureBuilder(storage, store.EdgeQualityRollupAPIWriter).runOwnedPass(ctx, next); err != nil || ran || count != 0 {
 		t.Fatalf("API rollback reopened the fence: count=%d ran=%t err=%v", count, ran, err)

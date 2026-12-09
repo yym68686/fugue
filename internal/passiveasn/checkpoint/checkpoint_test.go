@@ -2,6 +2,7 @@ package checkpoint
 
 import (
 	"encoding/json"
+	"fugue/internal/testkit"
 	"reflect"
 	"testing"
 )
@@ -19,25 +20,15 @@ func TestLegacyCheckpointRoundTrip(t *testing.T) {
 	  "fleet_live_windows":{"4":[{"at":"2026-01-01T01:00:00Z","ranks":[],"bindings":[]},{"at":"2026-01-01T00:50:00Z","ranks":[],"bindings":[]}]}
 	}`
 	var state State
-	if err := json.Unmarshal([]byte(legacy), &state); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal([]byte(legacy), &state))
 	if proof := state.DNSProofs["dns-a"]; proof.Process != "daemon-a" || proof.Publication.FencingToken != 7 || !proof.WireVerified || proof.Verified ||
 		len(state.Cohorts) != 1 || state.Cohorts[0].ASN != 64496 || len(state.FleetLive) != 1 {
 		t.Fatalf("legacy evidence did not decode: %+v", state)
 	}
 	raw, err := json.Marshal(state)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	var want, got map[string]any
-	if err := json.Unmarshal([]byte(legacy), &want); err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal(raw, &got); err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("checkpoint format changed: got %s", raw)
-	}
+	testkit.NoErr(t, json.Unmarshal([]byte(legacy), &want))
+	testkit.NoErr(t, json.Unmarshal(raw, &got))
+	testkit.Requiref(t, reflect.DeepEqual(got, want), "checkpoint format changed: got %s", raw)
 }

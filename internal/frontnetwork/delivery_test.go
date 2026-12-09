@@ -2,6 +2,7 @@ package frontnetwork
 
 import (
 	"encoding/json"
+	"fugue/internal/testkit"
 	"testing"
 )
 
@@ -11,16 +12,12 @@ func TestDeliveryCountersRequireCompleteNewFrontEvidence(t *testing.T) {
 		connections.Active[0].TCPInfo[key] = json.RawMessage(value)
 	}
 	sample, err := SampleFromLiveConnections(query, connections, now)
-	if err != nil || sample.Delivery == nil || sample.Delivery.BytesAcked != 100000 || sample.Delivery.ApplicationLimited || sample.Delivery.DeliveryRateBytesPerSecond != 90000 {
-		t.Fatal(sample, err)
-	}
+	testkit.Require(t, !(err != nil || sample.Delivery == nil || sample.Delivery.BytesAcked != 100000 || sample.Delivery.ApplicationLimited || sample.Delivery.DeliveryRateBytesPerSecond != 90000), sample, err)
 	connections.Active[0].TCPInfo["tcp_busy_time_us"] = json.RawMessage(`"invalid"`)
 	if _, err := SampleFromLiveConnections(query, connections, now); err == nil {
 		t.Fatal("accepted malformed kernel evidence")
 	}
 	delete(connections.Active[0].TCPInfo, "tcp_busy_time_us")
 	sample, err = SampleFromLiveConnections(query, connections, now)
-	if err != nil || sample.Delivery != nil || sample.RTTMS == nil {
-		t.Fatal("old Front compatibility lost or missing counter invented", sample, err)
-	}
+	testkit.Require(t, !(err != nil || sample.Delivery != nil || sample.RTTMS == nil), "old Front compatibility lost or missing counter invented", sample, err)
 }

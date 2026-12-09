@@ -7,14 +7,13 @@ import (
 	"path/filepath"
 	"testing"
 
+	"fugue/internal/testkit"
 	"golang.org/x/sys/unix"
 )
 
 func TestPinCSIPublishedMountRejectsAnUnpublishedDirectory(t *testing.T) {
 	root, w, parent := csiMetadataFixture(t)
-	if err := os.MkdirAll(filepath.Join(parent, "mount"), 0700); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.MkdirAll(filepath.Join(parent, "mount"), 0700))
 	pinned, err := pinCSIPublishedMount(t.Context(), root, w, csiRootIdentity{
 		device: mountDevice{major: 8, minor: 1}, inode: 2,
 	})
@@ -46,14 +45,10 @@ func TestPinPublishedDirectoryRequiresExactKernelMountAndRoot(t *testing.T) {
 		t.Skip("separate shm mount unavailable")
 	}
 	pinned, err := pinPublishedDirectory(t.Context(), parent, "shm", c.root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	t.Cleanup(func() { pinned.Close() })
 	got, err := observeMountedDirectory(int(pinned.Fd()))
-	if err != nil || got != c {
-		t.Fatalf("wrong mount pinned: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || got != c), "wrong mount pinned: %v", err)
 	for _, want := range []csiRootIdentity{
 		p.root,
 		{device: c.root.device, inode: c.root.inode + 1},

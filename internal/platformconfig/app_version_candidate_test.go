@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestAppVersionCandidateRejoinsSplitInput(t *testing.T) {
@@ -25,9 +26,7 @@ func TestAppVersionCandidateRejoinsSplitInput(t *testing.T) {
 	a := model.PlatformArtifact{Metadata: map[string]string{"compiler_version": CompactOnlyInputCompilerVersion,
 		"runtime_input_digest": cd, QualityEvidenceDigestMetadata: qd}}
 	got, err := RestoreAppVersionQualityInput(compact, quality.DNSSelections, a)
-	if err != nil || !reflect.DeepEqual(got, in) || !reflect.DeepEqual(compact, ConfigurationRuntimeInput(in)) {
-		t.Fatalf("could not rejoin exact input: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(got, in) || !reflect.DeepEqual(compact, ConfigurationRuntimeInput(in))), "could not rejoin exact input: %v", err)
 	changed := quality.DNSSelections[0]
 	changed.ObservedAt = changed.ObservedAt.Add(time.Second)
 	for _, invalid := range [][]DNSSelectionObservation{nil, {changed, quality.DNSSelections[1]},
@@ -109,9 +108,7 @@ func TestAppVersionCandidatePreservesHostedCustody(t *testing.T) {
 	selection.SelectedEdgeGroupID = selection.Candidates[0].EdgeGroupID
 	selection.ScopedCandidates[0].Candidates = selection.ScopedCandidates[0].Candidates[:1]
 	withHold, err := CompileWithHostedAddressSource(req, source)
-	if err != nil || len(withHold.InputSnapshot.HostedAddressReservations) != 1 {
-		t.Fatalf("fixture has no preserved address: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || len(withHold.InputSnapshot.HostedAddressReservations) != 1), "fixture has no preserved address: %v", err)
 	base, pin = bind(&withHold, "held", 2)
 	intent := NormalizePlatformIntent(req.Intent)
 	source = HostedAddressSource{Publication: pin, Prior: base, PriorIntent: intent, PriorHolds: hold, EffectiveHolds: hold,
@@ -125,9 +122,7 @@ func TestAppVersionCandidatePreservesHostedCustody(t *testing.T) {
 		t.Helper()
 		raw, err := json.Marshal(c.RouteArtifact.Content["routes"])
 		var out []CompiledRoute
-		if err != nil || json.Unmarshal(raw, &out) != nil || len(out) != 1 {
-			t.Fatalf("unexpected routes: %v", err)
-		}
+		testkit.Requiref(t, !(err != nil || json.Unmarshal(raw, &out) != nil || len(out) != 1), "unexpected routes: %v", err)
 		return out
 	}
 	now := at.Add(time.Second)
@@ -136,11 +131,9 @@ func TestAppVersionCandidatePreservesHostedCustody(t *testing.T) {
 	candidate, err := CompileAppVersionCandidateWithCustody(prior, withHold.RouteArtifact, withHold.DNSArtifact, withHold.TLSArtifact,
 		newPolicy, route.RuntimeID, "new-image", rows(withHold), rows(newCompilation), []ReleaseObservation{next}, now, source)
 	mustNoErr(t, err)
-	if !sameHostedFleetCustody(source.Inherited, candidate.InputSnapshot.HostedAddressReservations, pin) ||
+	testkit.Require(t, !(!sameHostedFleetCustody(source.Inherited, candidate.InputSnapshot.HostedAddressReservations, pin) ||
 		!reflect.DeepEqual(candidate.DNSArtifact.Content["records"], withHold.DNSArtifact.Content["records"]) ||
-		!reflect.DeepEqual(candidate.DNSArtifact.Content["query_views"], withHold.DNSArtifact.Content["query_views"]) {
-		t.Fatal("application version edit changed hosted addresses or their selectors")
-	}
+		!reflect.DeepEqual(candidate.DNSArtifact.Content["query_views"], withHold.DNSArtifact.Content["query_views"])), "application version edit changed hosted addresses or their selectors")
 	source.EffectiveHolds = nil
 	if _, err := CompileAppVersionCandidateWithCustody(prior, withHold.RouteArtifact, withHold.DNSArtifact, withHold.TLSArtifact,
 		newPolicy, route.RuntimeID, "new-image", rows(withHold), rows(newCompilation), []ReleaseObservation{next}, now, source); !errors.Is(err, ErrAppVersionChangeNotIsolated) {

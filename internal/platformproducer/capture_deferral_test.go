@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func testCaptureDeferral() (CaptureDeferralRequest, CaptureDeferralObservation) {
@@ -24,9 +25,7 @@ func testCaptureDeferral() (CaptureDeferralRequest, CaptureDeferralObservation) 
 func TestCaptureDeferralExactControlTargets(t *testing.T) {
 	request, _ := testCaptureDeferral()
 	digest, err := request.Digest()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	copy := request
 	copy.Authorities = []CaptureDeferralAuthority{request.Authorities[1], request.Authorities[0]}
 	copy.RequestedAt = copy.RequestedAt.In(time.FixedZone("fixture", 3600))
@@ -40,9 +39,7 @@ func TestCaptureDeferralExactControlTargets(t *testing.T) {
 	valid := CaptureDeferralControlRequest{SchemaVersion: CaptureDeferralControlSchema, OperationID: request.OperationID, RequestDigest: digest, Action: "observe"}
 	for _, action := range []string{"observe", "release"} {
 		valid.Action = action
-		if err := valid.Validate(); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, valid.Validate())
 	}
 	for _, change := range []func(*CaptureDeferralControlRequest){
 		func(r *CaptureDeferralControlRequest) { r.SchemaVersion = CaptureDeferralSchema },
@@ -65,13 +62,9 @@ func TestCaptureDeferralExactControlTargets(t *testing.T) {
 func restartCaptureDeferral(t *testing.T, record CaptureDeferralRecord) CaptureDeferralRecord {
 	t.Helper()
 	raw, err := json.Marshal(record)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	var restored CaptureDeferralRecord
-	if err := json.Unmarshal(raw, &restored); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(raw, &restored))
 	return restored
 }
 
@@ -79,9 +72,7 @@ func TestCaptureDeferralDrainRestartAndAbsoluteExpiry(t *testing.T) {
 	request, observation := testCaptureDeferral()
 	observation.InFlight[Scope] = 1
 	record, err := PrepareCaptureDeferral(request, nil, observation)
-	if err != nil || record.Phase != "draining" || record.ActivatedAt != nil {
-		t.Fatal("failed to reserve bounded drain", record, err)
-	}
+	testkit.Require(t, !(err != nil || record.Phase != "draining" || record.ActivatedAt != nil), "failed to reserve bounded drain", record, err)
 	for scope, policy := range observation.Authorities {
 		if deferNew, err := record.DefersNewInput(scope, policy, observation.At); err != nil || !deferNew {
 			t.Fatal("drain admitted more new input", scope, err)
@@ -92,23 +83,17 @@ func TestCaptureDeferralDrainRestartAndAbsoluteExpiry(t *testing.T) {
 	observation.At = request.ExpiresAt.Add(-time.Second)
 	observation.InFlight[Scope] = 0
 	record, err = AdvanceCaptureDeferral(restartCaptureDeferral(t, record), observation)
-	if err != nil || record.Phase != "active" || !record.ActivatedAt.Equal(observation.At) || !record.Request.ExpiresAt.Equal(request.ExpiresAt) {
-		t.Fatal("activation reset deadline or failed after restart", record, err)
-	}
+	testkit.Require(t, !(err != nil || record.Phase != "active" || !record.ActivatedAt.Equal(observation.At) || !record.Request.ExpiresAt.Equal(request.ExpiresAt)), "activation reset deadline or failed after restart", record, err)
 	if deferred, err := record.DefersNewInput(Scope, observation.Authorities[Scope], request.ExpiresAt); err != nil || deferred {
 		t.Fatal("stale active record overran absolute expiry", err)
 	}
 	observation.At = request.ExpiresAt
 	record, err = AdvanceCaptureDeferral(restartCaptureDeferral(t, record), observation)
-	if err != nil || record.Phase != "expired" {
-		t.Fatal("exact deadline was not terminal", record, err)
-	}
+	testkit.Require(t, !(err != nil || record.Phase != "expired"), "exact deadline was not terminal", record, err)
 	// Terminal tombstones survive restart and even a clock moving backward.
 	observation.At = request.RequestedAt
 	record, err = AdvanceCaptureDeferral(restartCaptureDeferral(t, record), observation)
-	if err != nil || record.Phase != "expired" {
-		t.Fatal("expired request reactivated", err)
-	}
+	testkit.Require(t, !(err != nil || record.Phase != "expired"), "expired request reactivated", err)
 	if deferred, err := record.DefersNewInput(Scope, observation.Authorities[Scope], observation.At); err != nil || deferred {
 		t.Fatal("expiry retained deferral", err)
 	}
@@ -170,9 +155,7 @@ func TestCaptureDeferralScopeIsolationReleaseAndDrift(t *testing.T) {
 				observation.InFlight[Scope] = 1
 			}
 			record, err := PrepareCaptureDeferral(request, nil, observation)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			if deferred, err := record.DefersNewInput(Scope+":cell-unrelated", observation.Authorities[Scope], observation.At); err != nil || deferred {
 				t.Fatal("control leaked into another scope", err)
 			}
@@ -195,9 +178,7 @@ func TestCaptureDeferralScopeIsolationReleaseAndDrift(t *testing.T) {
 				observation.At = request.ExpiresAt
 				record, err = AdvanceCaptureDeferral(record, observation)
 			}
-			if err != nil || record.EndedAt == nil || !record.Request.ExpiresAt.Equal(request.ExpiresAt) {
-				t.Fatal("control was renewed or did not exit", record, err)
-			}
+			testkit.Require(t, !(err != nil || record.EndedAt == nil || !record.Request.ExpiresAt.Equal(request.ExpiresAt)), "control was renewed or did not exit", record, err)
 			if deferred, err := record.DefersNewInput(Scope, request.Authorities[0].Policy, observation.At); err != nil || deferred {
 				t.Fatal("ended control still applies", err)
 			}
@@ -212,9 +193,7 @@ func TestCaptureDeferralScopeIsolationReleaseAndDrift(t *testing.T) {
 func TestCaptureDeferralImmutableRequestAndFaultRefusal(t *testing.T) {
 	request, observation := testCaptureDeferral()
 	record, err := PrepareCaptureDeferral(request, nil, observation)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	request.Authorities[0].Policy.FencingToken++
 	if deferred, err := record.DefersNewInput(Scope, observation.Authorities[Scope], observation.At); err != nil || !deferred {
 		t.Fatal("caller changed stored binding through alias", err)
@@ -242,9 +221,7 @@ func TestCaptureDeferralImmutableRequestAndFaultRefusal(t *testing.T) {
 func TestCaptureDeferralCanonicalBindingAndAdmissionClock(t *testing.T) {
 	request, observation := testCaptureDeferral()
 	original, err := captureDeferralDigest(request)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	request.Authorities[0], request.Authorities[1] = request.Authorities[1], request.Authorities[0]
 	request.RequestedAt = request.RequestedAt.In(time.FixedZone("offset", 3600))
 	request.ExpiresAt = request.ExpiresAt.In(time.FixedZone("offset", 3600))
@@ -252,9 +229,7 @@ func TestCaptureDeferralCanonicalBindingAndAdmissionClock(t *testing.T) {
 		t.Fatal("equivalent binding produced another request identity", err)
 	}
 	record, err := PrepareCaptureDeferral(request, nil, observation)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	if _, err := record.DefersNewInput(Scope, observation.Authorities[Scope], observation.At.Add(-time.Nanosecond)); err == nil {
 		t.Fatal("admission clock regression was hidden")
 	}

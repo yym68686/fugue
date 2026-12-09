@@ -11,6 +11,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestBackupArtifactCleanupCandidatesHonorRestoreInterlocksAndMarker(t *testing.T) {
@@ -59,9 +60,7 @@ func TestBackupArtifactCleanupCandidatesHonorRestoreInterlocksAndMarker(t *testi
 	}
 	stillActive, err := stateStore.GetBackupArtifact(protectedByPlan.ID, protectedByPlan.TenantID, false)
 	mustNoErr(t, err)
-	if stillActive.Status != model.BackupArtifactStatusActive || stillActive.DeletedAt != nil {
-		t.Fatalf("restore-protected artifact changed: %+v", stillActive)
-	}
+	testkit.Requiref(t, !(stillActive.Status != model.BackupArtifactStatusActive || stillActive.DeletedAt != nil), "restore-protected artifact changed: %+v", stillActive)
 
 	collectable := newArtifact("collectable")
 	if _, err := stateStore.MarkBackupArtifactDeleted(collectable.ID, collectable.TenantID, false); err != nil {
@@ -73,18 +72,14 @@ func TestBackupArtifactCleanupCandidatesHonorRestoreInterlocksAndMarker(t *testi
 		Limit:  10,
 	})
 	mustNoErr(t, err)
-	if len(candidates) != 1 || candidates[0].ID != collectable.ID {
-		t.Fatalf("unexpected candidates: %#v", candidates)
-	}
+	testkit.Requiref(t, !(len(candidates) != 1 || candidates[0].ID != collectable.ID), "unexpected candidates: %#v", candidates)
 	mustNoErr(t, stateStore.MarkBackupArtifactPhysicalDeleted(collectable.ID, time.Now().UTC()))
 	candidates, err = stateStore.ListBackupArtifactCleanupCandidates(store.BackupArtifactCleanupFilter{
 		Before: time.Now().UTC().Add(time.Minute),
 		Limit:  10,
 	})
 	mustNoErr(t, err)
-	if len(candidates) != 0 {
-		t.Fatalf("marked artifact remained a candidate: %#v", candidates)
-	}
+	testkit.Requiref(t, len(candidates) == 0, "marked artifact remained a candidate: %#v", candidates)
 	if err := stateStore.MarkBackupArtifactPhysicalDeleted("missing", time.Now().UTC()); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("missing marker error = %v, want not found", err)
 	}
@@ -165,16 +160,12 @@ func TestSweepDeletedBackupArtifactsDeletesObjectsAndPersistsMarker(t *testing.T
 		"backup-root/" + artifact.ObjectKey,
 		"backup-root/" + artifact.ManifestObjectKey,
 	} {
-		if !strings.Contains(deleteBody, "<Key>"+key+"</Key>") {
-			t.Fatalf("delete request missing %s: %s", key, deleteBody)
-		}
+		testkit.Requiref(t, strings.Contains(deleteBody, "<Key>"+key+"</Key>"), "delete request missing %s: %s", key, deleteBody)
 	}
 	candidates, err := stateStore.ListBackupArtifactCleanupCandidates(store.BackupArtifactCleanupFilter{
 		Before: time.Now().UTC(),
 		Limit:  10,
 	})
 	mustNoErr(t, err)
-	if len(candidates) != 0 {
-		t.Fatalf("sweep did not persist the physical deletion marker: %#v", candidates)
-	}
+	testkit.Requiref(t, len(candidates) == 0, "sweep did not persist the physical deletion marker: %#v", candidates)
 }

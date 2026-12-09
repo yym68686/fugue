@@ -10,6 +10,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/store/contract"
 
+	"fugue/internal/testkit"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -29,18 +30,10 @@ func TestScanRunPreservesLeaseAndNormalizesLegacyValues(t *testing.T) {
 		*destinations[15].(*sql.NullTime) = sql.NullTime{Time: leaseUntil, Valid: true}
 		return nil
 	}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if run.ID != "run-1" || run.PolicyID != "policy-1" || run.Target.WorkspaceID != "workspace-1" || run.AppID != "" {
-		t.Fatalf("unexpected scan result: %#v", run)
-	}
-	if run.LeaseOwner != "worker-1" || run.LockedUntil == nil || !run.LockedUntil.Equal(leaseUntil) || run.HeartbeatAt != nil {
-		t.Fatalf("unexpected lease: %#v", run)
-	}
-	if run.Status != model.BackupRunStatusPending || run.Trigger != model.BackupRunTriggerManual || run.Attempt != 1 {
-		t.Fatalf("unexpected legacy defaults: %#v", run)
-	}
+	testkit.NoErr(t, err)
+	testkit.Requiref(t, !(run.ID != "run-1" || run.PolicyID != "policy-1" || run.Target.WorkspaceID != "workspace-1" || run.AppID != ""), "unexpected scan result: %#v", run)
+	testkit.Requiref(t, !(run.LeaseOwner != "worker-1" || run.LockedUntil == nil || !run.LockedUntil.Equal(leaseUntil) || run.HeartbeatAt != nil), "unexpected lease: %#v", run)
+	testkit.Requiref(t, !(run.Status != model.BackupRunStatusPending || run.Trigger != model.BackupRunTriggerManual || run.Attempt != 1), "unexpected legacy defaults: %#v", run)
 }
 
 func TestBackupRowScanErrorsUseStoreContract(t *testing.T) {
@@ -55,9 +48,7 @@ func TestBackupRowScanErrorsUseStoreContract(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			_, err := ScanArtifact(scanFunc(func(...any) error { return fmt.Errorf("scan: %w", test.err) }))
-			if !errors.Is(err, test.want) {
-				t.Fatalf("scan error %v, want %v", err, test.want)
-			}
+			testkit.Requiref(t, errors.Is(err, test.want), "scan error %v, want %v", err, test.want)
 		})
 	}
 }

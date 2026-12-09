@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -48,9 +49,7 @@ func TestAuthorityStatusReadsEachGroupStateExactlyOnce(t *testing.T) {
 
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, AuthorityStatusPathV1, nil))
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("authority status code = %d, want %d", recorder.Code, http.StatusOK)
-	}
+	testkit.Requiref(t, recorder.Code == http.StatusOK, "authority status code = %d, want %d", recorder.Code, http.StatusOK)
 	for _, groupID := range groups {
 		if got := counted.calls[groupID]; got != 1 {
 			t.Fatalf("group %s state reads = %d, want 1", groupID, got)
@@ -72,11 +71,9 @@ func TestAuthorityStatusExposesExactWorkerCandidateStageCAS(t *testing.T) {
 		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
 	group := status.Groups[0]
-	if group.AuthoritySequence != authority.LedgerHead.Sequence || group.PublicationSequence != authority.LedgerHead.Sequence ||
+	testkit.Requiref(t, !(group.AuthoritySequence != authority.LedgerHead.Sequence || group.PublicationSequence != authority.LedgerHead.Sequence ||
 		group.CurrentPublicationSequence != authority.Published.PublicationSequence || group.CandidateEpoch != candidate.Epoch ||
-		group.PublishedBundleDigest != authority.Published.Digest || group.RecoveryEpoch != authority.Published.RecoveryEpoch || !group.BootstrapEligible {
-		t.Fatalf("stage CAS status=%+v authority=%+v candidate=%+v", group, authority, candidate)
-	}
+		group.PublishedBundleDigest != authority.Published.Digest || group.RecoveryEpoch != authority.Published.RecoveryEpoch || !group.BootstrapEligible), "stage CAS status=%+v authority=%+v candidate=%+v", group, authority, candidate)
 }
 
 func TestAuthorityStatusSeparatesPreservedPublicationFromServingHealth(t *testing.T) {

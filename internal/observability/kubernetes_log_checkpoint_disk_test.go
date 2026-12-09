@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -25,9 +26,7 @@ func TestLogCheckpointSkipsOnlyVerifiedUnchangedDiskUpdates(t *testing.T) {
 	api := &checkpointLeaseAPI{}
 	owner := checkpointStore(t, api)
 	state, acquired, err := owner.acquire(ctx, now)
-	if err != nil || !acquired {
-		t.Fatal(acquired, err)
-	}
+	testkit.Require(t, !(err != nil || !acquired), acquired, err)
 	owner.directory = t.TempDir()
 	owner.preReadBudget = 20 * time.Second
 	mustNoErr(t, owner.save(ctx, state, now, false))
@@ -86,9 +85,7 @@ func TestLogCheckpointV2RetainsFullLegacyProgressWithCohortMetadata(t *testing.T
 		t.Fatalf("fixture did not exceed the legacy limit: bytes=%d err=%v", len(v2), err)
 	}
 	reloaded, err := decodeLogCheckpoint(string(v2))
-	if err != nil || !reflect.DeepEqual(state, reloaded) {
-		t.Fatalf("metadata cut into the exact progress: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(state, reloaded)), "metadata cut into the exact progress: %v", err)
 	if _, err := decodeLogCheckpoint(string(v1) + strings.Repeat(" ", 100)); err == nil {
 		t.Fatal("legacy annotation limit was widened")
 	}
@@ -117,9 +114,7 @@ func TestLogCheckpointCompatiblePredecessorRecoversFromActivatedSuccessor(t *tes
 	ctx, now, api := t.Context(), time.Now().UTC(), &checkpointLeaseAPI{}
 	legacy := checkpointStore(t, api)
 	state, ok, err := legacy.acquire(ctx, now)
-	if !ok || err != nil {
-		t.Fatal(ok, err)
-	}
+	testkit.Require(t, !(!ok || err != nil), ok, err)
 	mustNoErr(t, legacy.save(ctx, state, now, true))
 	dir := t.TempDir()
 	compatible := checkpointStore(t, api)
@@ -140,9 +135,7 @@ func TestLogCheckpointCompatiblePredecessorRecoversFromActivatedSuccessor(t *tes
 	rollback := checkpointStore(t, api)
 	rollback.directory, rollback.writeLease = dir, true
 	got, ok, err := rollback.acquire(ctx, now)
-	if !ok || err != nil || !reflect.DeepEqual(got, state) {
-		t.Fatalf("rollback did not adopt committed disk positions: %v %v %v", got, ok, err)
-	}
+	testkit.Requiref(t, !(!ok || err != nil || !reflect.DeepEqual(got, state)), "rollback did not adopt committed disk positions: %v %v %v", got, ok, err)
 	rollback.client = rejectCheckpointCommit{api, func(*coordinationv1.Lease) bool { return true }}
 	pointer := api.lease.Annotations[logCheckpointPointerAnnotation]
 	if err := rollback.save(ctx, got, now, false); err == nil || api.lease.Annotations[logCheckpointPointerAnnotation] != pointer {
@@ -151,9 +144,7 @@ func TestLogCheckpointCompatiblePredecessorRecoversFromActivatedSuccessor(t *tes
 	rollback.client = api
 	mustNoErr(t, rollback.save(ctx, got, now, true))
 	got, ok, err = checkpointStore(t, api).acquire(ctx, now)
-	if !ok || err != nil || !reflect.DeepEqual(got, state) {
-		t.Fatalf("legacy collector did not receive exact progress: %v %v %v", got, ok, err)
-	}
+	testkit.Requiref(t, !(!ok || err != nil || !reflect.DeepEqual(got, state)), "legacy collector did not receive exact progress: %v %v %v", got, ok, err)
 }
 
 type rejectCheckpointCommit struct {
@@ -175,23 +166,17 @@ func TestLogCheckpointExternalizesWithoutLosingPriorProgress(t *testing.T) {
 	key := logCheckpointKey("log")
 	legacy := checkpointStore(t, api)
 	state, ok, err := legacy.acquire(ctx, now)
-	if err != nil || !ok {
-		t.Fatalf("acquire legacy: %v %v", ok, err)
-	}
+	testkit.Requiref(t, !(err != nil || !ok), "acquire legacy: %v %v", ok, err)
 	state.Sources[key] = logCheckpointPosition{Time: now.UnixNano(), Visited: now.Unix()}
 	mustNoErr(t, legacy.save(ctx, state, now, true))
 	directory := t.TempDir()
 	owner := checkpointStore(t, api)
 	owner.directory = directory
 	restored, ok, err := owner.acquire(ctx, now.Add(time.Second))
-	if err != nil || !ok || restored.Sources[key].Time != now.UnixNano() {
-		t.Fatalf("read exact predecessor position, got %v %v %v", restored, ok, err)
-	}
+	testkit.Requiref(t, !(err != nil || !ok || restored.Sources[key].Time != now.UnixNano()), "read exact predecessor position, got %v %v %v", restored, ok, err)
 	mustNoErr(t, owner.save(ctx, restored, now.Add(time.Second), false))
 	committed, _ := api.Get(ctx, owner.name, metav1.GetOptions{})
-	if committed.Annotations[logCheckpointAnnotation] != "" || committed.Annotations[logCheckpointPointerAnnotation] == "" {
-		t.Fatalf("active Lease must refer to disk without the legacy payload: %v", committed.Annotations)
-	}
+	testkit.Requiref(t, !(committed.Annotations[logCheckpointAnnotation] != "" || committed.Annotations[logCheckpointPointerAnnotation] == ""), "active Lease must refer to disk without the legacy payload: %v", committed.Annotations)
 	withoutDisk := checkpointStore(t, api)
 	if _, ok, err := withoutDisk.acquire(ctx, now.Add(70*time.Second)); err == nil || ok {
 		t.Fatal("a legacy writer must fail closed on an external pointer")
@@ -206,9 +191,7 @@ func TestLogCheckpointExternalizesWithoutLosingPriorProgress(t *testing.T) {
 	successor := checkpointStore(t, api)
 	successor.directory = directory
 	got, ok, err := successor.acquire(ctx, now.Add(70*time.Second))
-	if err != nil || !ok || got.Sources[key].Time != now.UnixNano() {
-		t.Fatalf("restart must see last committed position, got %v %v %v", got, ok, err)
-	}
+	testkit.Requiref(t, !(err != nil || !ok || got.Sources[key].Time != now.UnixNano()), "restart must see last committed position, got %v %v %v", got, ok, err)
 	if err := owner.save(ctx, restored, now.Add(71*time.Second), false); !errors.Is(err, errLogCheckpointOwnership) {
 		t.Fatalf("stale writer was not fenced before touching disk: %v", err)
 	}
@@ -235,14 +218,10 @@ func TestLogCheckpointExternalizedRequiresExistingLeaseAndExactVolume(t *testing
 	}
 	legacy := checkpointStore(t, api)
 	state, ok, err := legacy.acquire(ctx, now)
-	if !ok || err != nil {
-		t.Fatalf("legacy acquire: %v %v", ok, err)
-	}
+	testkit.Requiref(t, !(!ok || err != nil), "legacy acquire: %v %v", ok, err)
 	mustNoErr(t, legacy.save(ctx, state, now, true))
 	state, ok, err = newOwner.acquire(ctx, now)
-	if !ok || err != nil {
-		t.Fatalf("migration acquire: %v %v", ok, err)
-	}
+	testkit.Requiref(t, !(!ok || err != nil), "migration acquire: %v %v", ok, err)
 	mustNoErr(t, newOwner.save(ctx, state, now, true))
 	wrongVolume := checkpointStore(t, api)
 	wrongVolume.directory = t.TempDir()
@@ -257,16 +236,12 @@ func TestLogCheckpointRestoreFencesWriterAndHandsExactProgressToLegacy(t *testin
 	api := &checkpointLeaseAPI{}
 	legacy := checkpointStore(t, api)
 	state, ok, err := legacy.acquire(ctx, now)
-	if err != nil || !ok {
-		t.Fatal(ok, err)
-	}
+	testkit.Require(t, !(err != nil || !ok), ok, err)
 	mustNoErr(t, legacy.save(ctx, state, now, true))
 	owner := checkpointStore(t, api)
 	owner.directory = t.TempDir()
 	state, ok, err = owner.acquire(ctx, now)
-	if err != nil || !ok {
-		t.Fatal(ok, err)
-	}
+	testkit.Require(t, !(err != nil || !ok), ok, err)
 	key := logCheckpointKey("new-progress")
 	state.Sources[key] = logCheckpointPosition{Time: now.UnixNano(), Visited: now.Unix()}
 	mustNoErr(t, owner.save(ctx, state, now, false))
@@ -283,9 +258,7 @@ func TestLogCheckpointRestoreFencesWriterAndHandsExactProgressToLegacy(t *testin
 		t.Fatal("a rejected rollback must be reported")
 	}
 	live, _ := api.Get(ctx, restore.name, metav1.GetOptions{})
-	if live.Annotations[logCheckpointPointerAnnotation] == "" {
-		t.Fatal("a rejected rollback changed the committed format")
-	}
+	testkit.Require(t, live.Annotations[logCheckpointPointerAnnotation] != "", "a rejected rollback changed the committed format")
 	restore.client = api
 	mustNoErr(t, restore.restoreToLease(ctx, later))
 	mustNoErr(t, restore.restoreToLease(ctx, later))
@@ -293,7 +266,5 @@ func TestLogCheckpointRestoreFencesWriterAndHandsExactProgressToLegacy(t *testin
 		t.Fatalf("paused predecessor was not fenced: %v", err)
 	}
 	got, ok, err := checkpointStore(t, api).acquire(ctx, later)
-	if err != nil || !ok || got.Sources[key].Time != now.UnixNano() || got.Sources[key].Visited != now.Unix() {
-		t.Fatalf("legacy collector lost committed progress: %v %v %v", got, ok, err)
-	}
+	testkit.Requiref(t, !(err != nil || !ok || got.Sources[key].Time != now.UnixNano() || got.Sources[key].Visited != now.Unix()), "legacy collector lost committed progress: %v %v %v", got, ok, err)
 }

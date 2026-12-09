@@ -11,13 +11,12 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestFrontNetworkReadRejectsMismatchedResponses(t *testing.T) {
 	directory, err := os.MkdirTemp("/tmp", "front-client-")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	t.Cleanup(func() { os.RemoveAll(directory) })
 	for _, test := range []struct {
 		name string
@@ -34,9 +33,7 @@ func TestFrontNetworkReadRejectsMismatchedResponses(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			path := filepath.Join(directory, test.name+".sock")
 			listener, err := net.Listen("unix", path)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			server := &http.Server{Handler: http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 				var query Request
 				if json.NewDecoder(request.Body).Decode(&query) != nil {
@@ -72,9 +69,7 @@ func TestFrontNetworkPublicPeerBoundary(t *testing.T) {
 
 func TestFrontNetworkFailureReasonsAreBounded(t *testing.T) {
 	directory, err := os.MkdirTemp("/tmp", "front-errors-")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	t.Cleanup(func() { os.RemoveAll(directory) })
 	for _, test := range []struct {
 		status int
@@ -90,9 +85,7 @@ func TestFrontNetworkFailureReasonsAreBounded(t *testing.T) {
 		t.Run(test.reason, func(t *testing.T) {
 			path := filepath.Join(directory, test.reason+".sock")
 			listener, err := net.Listen("unix", path)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			server := &http.Server{Handler: http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 				writer.WriteHeader(test.status)
 				writer.Write([]byte("sensitive response must not become a metric label"))
@@ -100,9 +93,7 @@ func TestFrontNetworkFailureReasonsAreBounded(t *testing.T) {
 			go server.Serve(listener)
 			defer server.Close()
 			_, err = Read(context.Background(), path, "edge-a", "group-a", "b", "203.0.113.1:41000")
-			if err == nil || FailureReason(err) != test.reason {
-				t.Fatal("unbounded or missing rejection reason", err)
-			}
+			testkit.Require(t, !(err == nil || FailureReason(err) != test.reason), "unbounded or missing rejection reason", err)
 		})
 	}
 }

@@ -22,6 +22,7 @@ import (
 	"fugue/internal/sshidentity"
 	"fugue/internal/sshkube"
 
+	"fugue/internal/testkit"
 	"golang.org/x/crypto/ssh"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -52,23 +53,15 @@ func TestNodeSSHIsolatedContainerd(t *testing.T) {
 		t.Skip("requires a task-owned kind node and Linux helper")
 	}
 	nodeName, err := os.Hostname()
-	if err != nil || !strings.HasPrefix(nodeName, "fugue-ssh-") || !strings.HasSuffix(nodeName, "-control-plane") {
-		t.Fatal("requires a task-owned isolated kind control plane node")
-	}
+	testkit.Require(t, !(err != nil || !strings.HasPrefix(nodeName, "fugue-ssh-") || !strings.HasSuffix(nodeName, "-control-plane")), "requires a task-owned isolated kind control plane node")
 	config, err := clientcmd.BuildConfigFromFlags("https://127.0.0.1:6443", "/etc/kubernetes/admin.conf")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	client, err := kubernetes.NewForConfig(config)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	ctx, cancel := context.WithTimeout(context.Background(), 125*time.Second)
 	defer cancel()
 	namespace, err := client.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: "fugue-ssh-direct-"}}, metav1.CreateOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer client.CoreV1().Namespaces().Delete(context.Background(), namespace.Name, metav1.DeleteOptions{})
 	pods := client.CoreV1().Pods(namespace.Name)
 	pod, err := pods.Create(ctx, &corev1.Pod{
@@ -77,9 +70,7 @@ func TestNodeSSHIsolatedContainerd(t *testing.T) {
 			Name: "workspace", Image: "alpine:3.22", ImagePullPolicy: corev1.PullNever, Command: []string{"sleep", "3600"},
 		}}},
 	}, metav1.CreateOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	for len(pod.Status.ContainerStatuses) == 0 || pod.Status.ContainerStatuses[0].State.Running == nil {
 		select {
 		case <-ctx.Done():
@@ -87,34 +78,26 @@ func TestNodeSSHIsolatedContainerd(t *testing.T) {
 		case <-time.After(200 * time.Millisecond):
 		}
 		pod, err = pods.Get(ctx, pod.Name, metav1.GetOptions{})
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 	}
 	target := managedssh.Target{TenantID: "tenant_fixture", AppID: "app_fixture", Namespace: namespace.Name,
 		PodName: pod.Name, PodUID: string(pod.UID), Container: "workspace", ContainerID: pod.Status.ContainerStatuses[0].ContainerID,
 		User: "root", WorkingDirectory: "/root"}
 	helper, err := os.ReadFile(helperPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	sum := sha256.Sum256(helper)
 	var down atomic.Bool
 	scoped := rest.CopyConfig(config)
 	scoped.Wrap(func(next http.RoundTripper) http.RoundTripper { return failingTransport{next, &down} })
 	runtime, conn, err := OpenRuntime(scoped, helper, "sha256:"+hex.EncodeToString(sum[:]), "/bin/sh", "/run/containerd/containerd.sock", nodeName)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer conn.Close()
 	ca := newAuthority(t)
 	nodeFiles, _ := ca.issue(t, nodeIdentity, 2, x509.ExtKeyUsageServerAuth)
 	gateway, pin := ca.issue(t, "gateway", 3, x509.ExtKeyUsageClientAuth)
 	socket := filepath.Join(t.TempDir(), "exec.sock")
 	nodeListener, err := ListenLocal(socket)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer nodeListener.Close()
 	bindings := Policy{Schema: protocol, Bindings: []Binding{{pin, target, time.Now().Add(3 * time.Minute)}}}
 	node := Server{Files: nodeFiles, Policy: func() (Policy, error) { return bindings, nil }, Open: func(ctx, setup context.Context, target managedssh.Target) (io.ReadWriteCloser, error) {
@@ -126,33 +109,19 @@ func TestNodeSSHIsolatedContainerd(t *testing.T) {
 	}}
 	go func() { _ = node.Serve(ctx, nodeListener) }()
 	open, err := dialer("unix", socket, nodeIdentity, gateway)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	server, err := managedssh.NewServer(sshkube.NewDirectExecutor(open), discardAudit{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	keyring, err := sshidentity.NewKeyring("fixture", map[string][]byte{"fixture": bytes.Repeat([]byte{42}, 32)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	host, err := keyring.Create(target.TenantID, target.AppID, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	userKey, err := keyring.Create(target.TenantID, "ssh_user_fixture", time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	hostSigner, err := keyring.Signer(host)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	userSigner, err := keyring.Signer(userKey)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	policy := managedssh.Configuration{Schema: "fugue.managed-ssh/v1", Generation: 1, Identity: host.Identity, Target: target,
 		Keys:       []managedssh.KeyGrant{{ID: "fixture", PublicKey: userKey.Identity.PublicKey, ExpiresAt: time.Now().Add(3 * time.Minute)}},
 		ValidUntil: time.Now().Add(4 * time.Minute), MaxConnections: 4, MaxConnectionsPerIP: 4, MaxChannels: 4}
@@ -160,32 +129,20 @@ func TestNodeSSHIsolatedContainerd(t *testing.T) {
 		t.Fatal("direct runtime probe failed", err)
 	}
 	sshListener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer sshListener.Close()
 	go func() { _ = server.Serve(ctx, sshListener) }()
 	sshClient, err := ssh.Dial("tcp", sshListener.Addr().String(), &ssh.ClientConfig{User: "root", Auth: []ssh.AuthMethod{ssh.PublicKeys(userSigner)}, HostKeyCallback: ssh.FixedHostKey(hostSigner.PublicKey()), Timeout: 5 * time.Second})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer sshClient.Close()
 	session, err := sshClient.NewSession()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer session.Close()
 	input, err := session.StdinPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	output, err := session.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := session.Start("cat"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
+	testkit.NoErr(t, session.Start("cat"))
 	reader := bufio.NewReader(output)
 	heartbeat := func(sequence string) {
 		t.Helper()
@@ -210,9 +167,7 @@ func TestNodeSSHIsolatedContainerd(t *testing.T) {
 	heartbeat("before")
 	down.Store(true)
 	unavailable, err := sshClient.NewSession()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	if err := unavailable.Run("true"); err == nil {
 		t.Fatal("fresh session used stale binding during API outage")
 	}

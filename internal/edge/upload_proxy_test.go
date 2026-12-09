@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"fugue/internal/config"
+	"fugue/internal/testkit"
 )
 
 func TestProxyStreamsMultipartWithoutApplyingSSEJSONBufferLimit(t *testing.T) {
@@ -49,10 +50,6 @@ func TestProxyStreamsMultipartWithoutApplyingSSEJSONBufferLimit(t *testing.T) {
 	if recorder.Code != http.StatusCreated {
 		t.Fatalf("expected status %d, got %d body=%q", http.StatusCreated, recorder.Code, recorder.Body.String())
 	}
-	if originBody != payload {
-		t.Fatalf("expected streamed origin body %q, got %q", payload, originBody)
-	}
-	if service.edgeRequestBodyBufferManager().activeRequests() != 0 {
-		t.Fatal("multipart upload unexpectedly acquired an edge replay-buffer reservation")
-	}
+	testkit.Requiref(t, originBody == payload, "expected streamed origin body %q, got %q", payload, originBody)
+	testkit.Require(t, service.edgeRequestBodyBufferManager().activeRequests() == 0, "multipart upload unexpectedly acquired an edge replay-buffer reservation")
 }

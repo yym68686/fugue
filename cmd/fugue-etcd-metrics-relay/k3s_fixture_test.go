@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"fugue/internal/testkit"
 	"io"
 	"net"
 	"net/http"
@@ -20,18 +21,12 @@ func TestRealEtcdScrapeWithoutAPIAccess(t *testing.T) {
 		t.Skip("requires a disposable K3s server and separate Docker scraper")
 	}
 	ip, err := netip.ParseAddr(os.Getenv("FUGUE_TEST_METRICS_IP"))
-	if err != nil || !ip.IsPrivate() || !ip.Is4() {
-		t.Fatal("requires an explicitly named private fixture address")
-	}
+	testkit.Require(t, !(err != nil || !ip.IsPrivate() || !ip.Is4()), "requires an explicitly named private fixture address")
 	trust, err := os.ReadFile("/fixture/client/ca.crt")
 	roots := x509.NewCertPool()
-	if err != nil || !roots.AppendCertsFromPEM(trust) {
-		t.Fatal("fixture CA unavailable")
-	}
+	testkit.Require(t, !(err != nil || !roots.AppendCertsFromPEM(trust)), "fixture CA unavailable")
 	clientCert, err := tls.LoadX509KeyPair("/fixture/client/tls.crt", "/fixture/client/tls.key")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	transport := &http.Transport{TLSClientConfig: &tls.Config{
 		MinVersion: tls.VersionTLS13, ServerName: "relay.fixture.invalid",
 		RootCAs: roots, Certificates: []tls.Certificate{clientCert},
@@ -42,9 +37,7 @@ func TestRealEtcdScrapeWithoutAPIAccess(t *testing.T) {
 	dialer := net.Dialer{Timeout: time.Second}
 	api := net.JoinHostPort(ip.String(), "6443")
 	mode := os.Getenv("FUGUE_TEST_METRICS_STAGE")
-	if mode != "before" && mode != "partition" {
-		t.Fatal("fixture stage must be before or partition")
-	}
+	testkit.Require(t, !(mode != "before" && mode != "partition"), "fixture stage must be before or partition")
 	started := time.Now()
 	reads, priorWAL := 0, float64(0)
 	for {
@@ -75,9 +68,7 @@ func TestRealEtcdScrapeWithoutAPIAccess(t *testing.T) {
 		}
 		wal := metricValue(t, body, "etcd_disk_wal_fsync_duration_seconds_count")
 		committed := metricValue(t, body, "etcd_server_proposals_committed_total")
-		if wal <= 0 || wal < priorWAL || committed <= 0 || metricValue(t, body, "etcd_server_has_leader") != 1 {
-			t.Fatal("scrape did not contain live embedded etcd evidence")
-		}
+		testkit.Require(t, !(wal <= 0 || wal < priorWAL || committed <= 0 || metricValue(t, body, "etcd_server_has_leader") != 1), "scrape did not contain live embedded etcd evidence")
 		priorWAL = wal
 		reads++
 		if mode == "before" || time.Since(started) >= time.Minute {
@@ -99,9 +90,7 @@ func metricValue(t *testing.T, body []byte, name string) float64 {
 	for line := range strings.SplitSeq(string(body), "\n") {
 		if sample, ok := strings.CutPrefix(line, name+" "); ok {
 			value, err := strconv.ParseFloat(strings.TrimSpace(sample), 64)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			return value
 		}
 	}

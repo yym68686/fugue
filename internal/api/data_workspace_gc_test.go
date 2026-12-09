@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestSweepDataWorkspaceGCPreservesLiveBlobsAndDeletesOrphans(t *testing.T) {
@@ -50,20 +51,12 @@ func TestSweepDataWorkspaceGCPreservesLiveBlobsAndDeletesOrphans(t *testing.T) {
 	server := NewServer(stateStore, nil, nil, ServerConfig{})
 	dryRun, err := server.sweepDataWorkspaceGC(nil, workspace, 7, true)
 	mustNoErr(t, err)
-	if dryRun.Deleted != 0 || len(dryRun.Candidates) != 1 || dryRun.Candidates[0].Key != orphanDigest {
-		t.Fatalf("unexpected dry-run result: %+v", dryRun)
-	}
+	testkit.Requiref(t, !(dryRun.Deleted != 0 || len(dryRun.Candidates) != 1 || dryRun.Candidates[0].Key != orphanDigest), "unexpected dry-run result: %+v", dryRun)
 	result, err := server.sweepDataWorkspaceGC(nil, workspace, 7, false)
 	mustNoErr(t, err)
-	if result.Deleted != 1 {
-		t.Fatalf("expected one deleted blob, got %+v", result)
-	}
-	if !stateStore.DataBlobExists(liveDigest) {
-		t.Fatal("live blob was deleted")
-	}
-	if stateStore.DataBlobExists(orphanDigest) {
-		t.Fatal("orphan blob was not deleted")
-	}
+	testkit.Requiref(t, result.Deleted == 1, "expected one deleted blob, got %+v", result)
+	testkit.Require(t, stateStore.DataBlobExists(liveDigest), "live blob was deleted")
+	testkit.Require(t, !stateStore.DataBlobExists(orphanDigest), "orphan blob was not deleted")
 }
 
 func TestSweepDataWorkspaceGCCleansOldMigrationBackendObjects(t *testing.T) {
@@ -140,12 +133,8 @@ func TestSweepDataWorkspaceGCCleansOldMigrationBackendObjects(t *testing.T) {
 	server := NewServer(stateStore, nil, nil, ServerConfig{})
 	result, err := server.sweepDataWorkspaceGC(nil, workspace, 7, false)
 	mustNoErr(t, err)
-	if !deletedOldBackend || result.Deleted != 1 || len(result.Candidates) != 1 || result.Candidates[0].Reason != "old-backend-unreferenced" {
-		t.Fatalf("expected old backend orphan deletion, deleted=%t result=%+v", deletedOldBackend, result)
-	}
-	if result.Candidates[0].Key != orphanKey {
-		t.Fatalf("expected orphan key candidate, got %+v", result.Candidates)
-	}
+	testkit.Requiref(t, !(!deletedOldBackend || result.Deleted != 1 || len(result.Candidates) != 1 || result.Candidates[0].Reason != "old-backend-unreferenced"), "expected old backend orphan deletion, deleted=%t result=%+v", deletedOldBackend, result)
+	testkit.Requiref(t, result.Candidates[0].Key == orphanKey, "expected orphan key candidate, got %+v", result.Candidates)
 }
 
 func testDataDigest(value string) string {

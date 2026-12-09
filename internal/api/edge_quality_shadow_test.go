@@ -15,6 +15,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/routeprobe"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestPhysicalQualityShadowReadOnlyAndLegacyUnknown(t *testing.T) {
@@ -27,12 +28,10 @@ func TestPhysicalQualityShadowReadOnlyAndLegacyUnknown(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := state.RecordEdgePerformanceSamples([]model.EdgePerformanceSample{
+	testkit.NoErr(t, state.RecordEdgePerformanceSamples([]model.EdgePerformanceSample{
 		{ID: "observation-a", EdgeID: "edge-a", EdgeGroupID: "shared", Hostname: "app.example.test", TrafficClass: "streaming", SampleCount: 100, TTFBMS: 90000, OriginConnectMS: 1, ClientTCPRTTMS: 2, ActiveRequests: 12, SampledAt: now},
 		{ID: "other-class", EdgeID: "edge-b", EdgeGroupID: "shared", Hostname: "app.example.test", TrafficClass: "static_cacheable", SampleCount: 100, SampledAt: now},
-	}, now.Add(-time.Hour)); err != nil {
-		t.Fatal(err)
-	}
+	}, now.Add(-time.Hour)))
 	rtt := 2.5
 	mustNoErr(t, state.RecordEdgeNetworkSamples(context.Background(), []model.EdgeNetworkSample{{ID: "network-a", EdgeID: "edge-a", EdgeGroupID: "shared", Hostname: "app.example.test", PathPrefix: "/", TrafficClass: "streaming", RouteDigest: "sha256:" + strings.Repeat("a", 64), BundleVersion: "bundle-1", ServiceTarget: "app.tenant.svc.cluster.local:3000", Source: "service_endpoint_tcp_info_v1", ServiceRTTMS: &rtt, ObservedAt: now}}, now.Add(-time.Hour)))
 	db := openStoreTestSQL(t, fixture)
@@ -44,20 +43,14 @@ func TestPhysicalQualityShadowReadOnlyAndLegacyUnknown(t *testing.T) {
 	}
 	var receipt edgequality.Receipt
 	mustNoErr(t, json.Unmarshal(response.Body.Bytes(), &receipt))
-	if len(receipt.Snapshot.Observations) != 0 || len(receipt.Result.Candidates) != 2 || receipt.Result.PromotionReady || !receipt.Result.DNSUnchanged {
-		t.Fatal(receipt)
-	}
+	testkit.Require(t, !(len(receipt.Snapshot.Observations) != 0 || len(receipt.Result.Candidates) != 2 || receipt.Result.PromotionReady || !receipt.Result.DNSUnchanged), receipt)
 	legacy, err := server.capturePhysicalQuality(context.Background(), "app.example.test", "streaming", edgeQualityRankScope{}, "", edgequality.DefaultNetworkPolicy())
-	if err != nil || len(legacy.Snapshot.Observations) != 1 {
-		t.Fatal("older evaluator capture semantics changed", legacy, err)
-	}
+	testkit.Require(t, !(err != nil || len(legacy.Snapshot.Observations) != 1), "older evaluator capture semantics changed", legacy, err)
 	if len(receipt.Snapshot.NetworkSamples) != 1 || *receipt.Snapshot.NetworkSamples[0].ServiceRTTMS != rtt {
 		t.Fatal("captured socket evidence missing", receipt.Snapshot.NetworkSamples)
 	}
 	for _, candidate := range receipt.Result.Candidates {
-		if candidate.Ready || candidate.Metrics["client_network_ms"].State != "unknown" || candidate.Metrics["service_network_ms"].State != "unknown" {
-			t.Fatal(candidate)
-		}
+		testkit.Require(t, !(candidate.Ready || candidate.Metrics["client_network_ms"].State != "unknown" || candidate.Metrics["service_network_ms"].State != "unknown"), candidate)
 	}
 	if _, err := edgequality.Replay(receipt); err != nil {
 		t.Fatal(err)
@@ -68,9 +61,7 @@ func TestPhysicalQualityShadowReadOnlyAndLegacyUnknown(t *testing.T) {
 	}
 	var after int64
 	mustNoErr(t, db.QueryRow(`SELECT count(*) FROM fugue_edge_quality_rollups`).Scan(&after))
-	if before != after {
-		t.Fatal("shadow read mutated serving state")
-	}
+	testkit.Require(t, before == after, "shadow read mutated serving state")
 	for _, query := range []string{"", "?traffic_class=bad", "?traffic_class=streaming&scope=invalid", "?traffic_class=streaming&path_prefix=", "?traffic_class=streaming&path_prefix=/a/../b", "?traffic_class=streaming&path_prefix=/a&path_prefix=/b"} {
 		if response := performJSONRequest(t, server, http.MethodGet, "/v1/edge/quality-shadow/app.example.test"+query, "shadow-admin", nil); response.Code != 400 {
 			t.Fatal(query, response.Code)
@@ -116,12 +107,8 @@ func TestQualityNetworkSampleBindingRequiresExactPhysicalRouteProof(t *testing.T
 			snapshot := edgequality.Snapshot{Schema: edgequality.Schema, CapturedAt: now, Hostname: sample.Hostname, TrafficClass: sample.TrafficClass, Scope: "global", Policy: edgequality.DefaultShadowPolicy(),
 				Candidates: []edgequality.Candidate{{EdgeID: "edge-a", EdgeGroupID: "shared"}}, NetworkSamples: []model.EdgeNetworkSample{modified}, Blockers: []string{"actual_dns_receipt_not_bound", "capacity_limit_unknown"}}
 			bindPhysicalQualityEvidence(&snapshot, evidence)
-			if snapshot.CurrentEdgeID != "edge-a" || len(snapshot.Observations) != test.want || !snapshot.Candidates[0].RouteProofVerified || len(snapshot.Blockers) != 1 || snapshot.Blockers[0] != "capacity_limit_unknown" {
-				t.Fatal(snapshot)
-			}
-			if test.want > 0 && (snapshot.Observations[0].ClientNetworkMS != nil || snapshot.Observations[0].ServiceFailureRate != nil || snapshot.Observations[0].CapacityUtilization != nil) {
-				t.Fatal("origin socket invented missing metrics")
-			}
+			testkit.Require(t, !(snapshot.CurrentEdgeID != "edge-a" || len(snapshot.Observations) != test.want || !snapshot.Candidates[0].RouteProofVerified || len(snapshot.Blockers) != 1 || snapshot.Blockers[0] != "capacity_limit_unknown"), snapshot)
+			testkit.Require(t, !(test.want > 0 && (snapshot.Observations[0].ClientNetworkMS != nil || snapshot.Observations[0].ServiceFailureRate != nil || snapshot.Observations[0].CapacityUtilization != nil)), "origin socket invented missing metrics")
 		})
 	}
 }
@@ -153,18 +140,12 @@ func TestQualityBindingReplacesRatherThanInheritsUnverifiedCooldown(t *testing.T
 	snapshot := edgequality.Snapshot{LastSwitchAt: &previous}
 	evidence := dnsserver.QualityAnswerEvidence{EdgeID: "edge-a"}
 	bindPhysicalQualityEvidence(&snapshot, evidence)
-	if snapshot.LastSwitchAt != nil {
-		t.Fatal("legacy answer inherited unrelated physical cooldown")
-	}
+	testkit.Require(t, snapshot.LastSwitchAt == nil, "legacy answer inherited unrelated physical cooldown")
 	evidence.PrimarySince = &previous
 	bindPhysicalQualityEvidence(&snapshot, evidence)
-	if snapshot.LastSwitchAt == nil || !snapshot.LastSwitchAt.Equal(previous) {
-		t.Fatal("signed primary assignment not retained")
-	}
+	testkit.Require(t, !(snapshot.LastSwitchAt == nil || !snapshot.LastSwitchAt.Equal(previous)), "signed primary assignment not retained")
 	*snapshot.LastSwitchAt = now
-	if !evidence.PrimarySince.Equal(previous) {
-		t.Fatal("mutable snapshot aliased original evidence")
-	}
+	testkit.Require(t, evidence.PrimarySince.Equal(previous), "mutable snapshot aliased original evidence")
 }
 
 func TestQualityClientNetworkBindingPreservesMissingMetricsAndScope(t *testing.T) {
@@ -188,18 +169,12 @@ func TestQualityClientNetworkBindingPreservesMissingMetricsAndScope(t *testing.T
 				Candidates: []edgequality.Candidate{{EdgeID: "edge-a", EdgeGroupID: "shared"}}, NetworkSamples: []model.EdgeNetworkSample{modified}}
 			bindPhysicalQualityEvidence(&snapshot, evidence)
 			if scope != "global" && scope != client.Scope {
-				if len(snapshot.Observations) != 0 {
-					t.Fatal("TCP peer scope attributed to unrelated cohort", scope)
-				}
+				testkit.Require(t, len(snapshot.Observations) == 0, "TCP peer scope attributed to unrelated cohort", scope)
 				continue
 			}
-			if len(snapshot.Observations) != 1 {
-				t.Fatal("exact client socket evidence not bound", snapshot)
-			}
+			testkit.Require(t, len(snapshot.Observations) == 1, "exact client socket evidence not bound", snapshot)
 			observation := snapshot.Observations[0]
-			if observation.ClientSource != "public_tcp_info" || observation.ServiceNetworkMS != nil || observation.ClientFailureRate != nil || observation.CapacityUtilization != nil || (observation.ClientNetworkMS != nil) != available {
-				t.Fatal("client RTT fabricated missing metrics", observation)
-			}
+			testkit.Require(t, !(observation.ClientSource != "public_tcp_info" || observation.ServiceNetworkMS != nil || observation.ClientFailureRate != nil || observation.CapacityUtilization != nil || (observation.ClientNetworkMS != nil) != available), "client RTT fabricated missing metrics", observation)
 		}
 	}
 }
@@ -257,9 +232,7 @@ func TestPhysicalQualityBatchSnapshotContextAttachment(t *testing.T) {
 	}
 	withSnap := context.WithValue(base, physicalQualityBatchSnapshotKey{}, want)
 	got, _ := withSnap.Value(physicalQualityBatchSnapshotKey{}).(*physicalQualityBatchSnapshot)
-	if got != want || len(got.nodes) != 1 || got.nodes[0].ID != "edge-a" || !got.hasAdmission {
-		t.Fatalf("expected attached batch snapshot, got %+v", got)
-	}
+	testkit.Requiref(t, !(got != want || len(got.nodes) != 1 || got.nodes[0].ID != "edge-a" || !got.hasAdmission), "expected attached batch snapshot, got %+v", got)
 }
 
 func TestPhysicalQualityBatchSnapshotReusesBatchStateAndFallsBackLive(t *testing.T) {
@@ -275,15 +248,11 @@ func TestPhysicalQualityBatchSnapshotReusesBatchStateAndFallsBackLive(t *testing
 
 	batchNoAdm := server.withPhysicalQualityBatchSnapshot(context.Background(), false)
 	snapNoAdm, _ := batchNoAdm.Value(physicalQualityBatchSnapshotKey{}).(*physicalQualityBatchSnapshot)
-	if snapNoAdm == nil || len(snapNoAdm.nodes) != 1 || snapNoAdm.hasAdmission {
-		t.Fatalf("unexpected non-continuity batch snapshot: %+v", snapNoAdm)
-	}
+	testkit.Requiref(t, !(snapNoAdm == nil || len(snapNoAdm.nodes) != 1 || snapNoAdm.hasAdmission), "unexpected non-continuity batch snapshot: %+v", snapNoAdm)
 
 	batchWithAdm := server.withPhysicalQualityBatchSnapshot(context.Background(), true)
 	snapWithAdm, _ := batchWithAdm.Value(physicalQualityBatchSnapshotKey{}).(*physicalQualityBatchSnapshot)
-	if snapWithAdm == nil || len(snapWithAdm.nodes) != 1 || !snapWithAdm.hasAdmission {
-		t.Fatalf("unexpected continuity batch snapshot: %+v", snapWithAdm)
-	}
+	testkit.Requiref(t, !(snapWithAdm == nil || len(snapWithAdm.nodes) != 1 || !snapWithAdm.hasAdmission), "unexpected continuity batch snapshot: %+v", snapWithAdm)
 
 	// Add a second active edge AFTER capturing the batch snapshots.
 	if _, _, err := state.UpdateEdgeHeartbeat(model.EdgeNode{
@@ -319,26 +288,18 @@ func TestPhysicalQualityBatchSnapshotReusesRoutePolicyAndHostSamples(t *testing.
 			policyCalls++
 			return model.EdgeRoutePolicy{Hostname: host}, nil
 		})
-		if err != nil || got.Hostname != "demo.example.invalid" {
-			t.Fatalf("readRoutePolicy iter %d: got=%+v err=%v", i, got, err)
-		}
+		testkit.Requiref(t, !(err != nil || got.Hostname != "demo.example.invalid"), "readRoutePolicy iter %d: got=%+v err=%v", i, got, err)
 	}
-	if policyCalls != 1 {
-		t.Fatalf("expected 1 route policy fetch, got %d", policyCalls)
-	}
+	testkit.Requiref(t, policyCalls == 1, "expected 1 route policy fetch, got %d", policyCalls)
 	notFoundCalls := 0
 	for i := 0; i < 2; i++ {
 		got, err := snap.readRoutePolicy("missing.example.invalid", func(string) (model.EdgeRoutePolicy, error) {
 			notFoundCalls++
 			return model.EdgeRoutePolicy{}, store.ErrNotFound
 		})
-		if err != nil || got.Hostname != "" {
-			t.Fatalf("readRoutePolicy not-found iter %d: got=%+v err=%v", i, got, err)
-		}
+		testkit.Requiref(t, !(err != nil || got.Hostname != ""), "readRoutePolicy not-found iter %d: got=%+v err=%v", i, got, err)
 	}
-	if notFoundCalls != 1 {
-		t.Fatalf("expected 1 not-found route policy fetch, got %d", notFoundCalls)
-	}
+	testkit.Requiref(t, notFoundCalls == 1, "expected 1 not-found route policy fetch, got %d", notFoundCalls)
 
 	sampleCalls := 0
 	key := batchHostSamplesKey{hostname: "demo.example.invalid", windowSeconds: 300, delivery: true}
@@ -349,11 +310,7 @@ func TestPhysicalQualityBatchSnapshotReusesRoutePolicyAndHostSamples(t *testing.
 				networkSamples: []model.EdgeNetworkSample{{ID: "sample-1"}},
 			}, nil
 		})
-		if err != nil || len(got.networkSamples) != 1 || got.networkSamples[0].ID != "sample-1" {
-			t.Fatalf("readHostSamples iter %d: got=%+v err=%v", i, got, err)
-		}
+		testkit.Requiref(t, !(err != nil || len(got.networkSamples) != 1 || got.networkSamples[0].ID != "sample-1"), "readHostSamples iter %d: got=%+v err=%v", i, got, err)
 	}
-	if sampleCalls != 1 {
-		t.Fatalf("expected 1 host samples fetch, got %d", sampleCalls)
-	}
+	testkit.Requiref(t, sampleCalls == 1, "expected 1 host samples fetch, got %d", sampleCalls)
 }

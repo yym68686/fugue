@@ -3,6 +3,7 @@ package observability
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"strings"
 	"sync"
 	"testing"
@@ -22,40 +23,24 @@ func TestLogAdmissionObservationReportsExactCapacityBranchWithoutChangingAdmissi
 			event := Event{Timestamp: time.Unix(100, 0), Kind: EventKindLog, Source: "synthetic-source", Message: strings.Repeat("private-record", 30)}
 			var receipt logAdmissionObservation
 			for i := 0; ; i++ {
-				if i > 100 {
-					t.Fatal("fixture did not reach admission bound")
-				}
+				testkit.Require(t, i <= 100, "fixture did not reach admission bound")
 				got := observed.ingestWithAdmission(t.Context(), event, true, &receipt)
 				if want := plain.ingest(t.Context(), event, true); got != want {
 					t.Fatal("observation changed admission decision")
 				}
-				if observed.queuedBytes.Load() != plain.queuedBytes.Load() || observed.ordinaryQueuedSlots.Load() != plain.ordinaryQueuedSlots.Load() || observed.received.Load() != plain.received.Load() || observed.dropped.Load() != plain.dropped.Load() || observed.kubernetesLogAdmissionDeferred.Load() != plain.kubernetesLogAdmissionDeferred.Load() {
-					t.Fatal("observation changed queue accounting")
-				}
+				testkit.Require(t, !(observed.queuedBytes.Load() != plain.queuedBytes.Load() || observed.ordinaryQueuedSlots.Load() != plain.ordinaryQueuedSlots.Load() || observed.received.Load() != plain.received.Load() || observed.dropped.Load() != plain.dropped.Load() || observed.kubernetesLogAdmissionDeferred.Load() != plain.kubernetesLogAdmissionDeferred.Load()), "observation changed queue accounting")
 				if !got {
 					break
 				}
-				if receipt.Reason != "" {
-					t.Fatal("successful admission fabricated a rejection")
-				}
+				testkit.Require(t, receipt.Reason == "", "successful admission fabricated a rejection")
 			}
-			if receipt.Reason != tc.name || receipt.ObservedAt.IsZero() || receipt.EventBytes <= 0 || receipt.ComparedValue <= receipt.ComparedLimit || receipt.QueueCapacity != tc.cfg.QueueSize || receipt.MemoryLimit != tc.cfg.MemoryLimitBytes {
-				t.Fatalf("missing exact rejecting comparison: %+v", receipt)
-			}
-			if tc.name == "ordinary_slots" && (receipt.ComparedLimit != 8 || receipt.ComparedValue != 9 || receipt.OrdinarySlots != 8) {
-				t.Fatalf("slot reservation/refund was not captured exactly: %+v", receipt)
-			}
-			if tc.name == "queued_bytes" && (receipt.ComparedLimit != 3227 || receipt.ComparedValue != receipt.QueuedBytes+receipt.EventBytes) {
-				t.Fatalf("byte reservation/refund was not captured exactly: %+v", receipt)
-			}
+			testkit.Requiref(t, !(receipt.Reason != tc.name || receipt.ObservedAt.IsZero() || receipt.EventBytes <= 0 || receipt.ComparedValue <= receipt.ComparedLimit || receipt.QueueCapacity != tc.cfg.QueueSize || receipt.MemoryLimit != tc.cfg.MemoryLimitBytes), "missing exact rejecting comparison: %+v", receipt)
+			testkit.Requiref(t, !(tc.name == "ordinary_slots" && (receipt.ComparedLimit != 8 || receipt.ComparedValue != 9 || receipt.OrdinarySlots != 8)), "slot reservation/refund was not captured exactly: %+v", receipt)
+			testkit.Requiref(t, !(tc.name == "queued_bytes" && (receipt.ComparedLimit != 3227 || receipt.ComparedValue != receipt.QueuedBytes+receipt.EventBytes)), "byte reservation/refund was not captured exactly: %+v", receipt)
 			beforeBytes, beforeSlots := observed.queuedBytes.Load(), observed.ordinaryQueuedSlots.Load()
-			if observed.ingestWithAdmission(t.Context(), event, true, &receipt) || observed.queuedBytes.Load() != beforeBytes || observed.ordinaryQueuedSlots.Load() != beforeSlots || observed.dropped.Load() != 0 {
-				t.Fatal("rejected replay leaked a reservation or reported a dropped record")
-			}
+			testkit.Require(t, !(observed.ingestWithAdmission(t.Context(), event, true, &receipt) || observed.queuedBytes.Load() != beforeBytes || observed.ordinaryQueuedSlots.Load() != beforeSlots || observed.dropped.Load() != 0), "rejected replay leaked a reservation or reported a dropped record")
 			raw, _ := json.Marshal(receipt)
-			if strings.Contains(string(raw), "private-record") || strings.Contains(string(raw), event.Source) {
-				t.Fatal("admission receipt leaked event contents")
-			}
+			testkit.Require(t, !(strings.Contains(string(raw), "private-record") || strings.Contains(string(raw), event.Source)), "admission receipt leaked event contents")
 		})
 	}
 }
@@ -80,12 +65,8 @@ func TestLogAdmissionObservationDistinguishesContextAndPhysicalQueue(t *testing.
 				defer cancel()
 			}
 			var receipt logAdmissionObservation
-			if p.ingestWithAdmission(ctx, Event{Kind: EventKindLog, Source: "test"}, true, &receipt) || receipt.Reason != reason || receipt.EventBytes <= 0 || receipt.ComparedLimit != 0 || receipt.ComparedValue != 0 {
-				t.Fatalf("wrong rejection branch: %+v", receipt)
-			}
-			if p.queuedBytes.Load() != 0 || p.ordinaryQueuedSlots.Load() != 0 || p.dropped.Load() != 0 || p.kubernetesLogAdmissionDeferred.Load() != 1 {
-				t.Fatal("diagnostic changed reservation refund or loss semantics")
-			}
+			testkit.Requiref(t, !(p.ingestWithAdmission(ctx, Event{Kind: EventKindLog, Source: "test"}, true, &receipt) || receipt.Reason != reason || receipt.EventBytes <= 0 || receipt.ComparedLimit != 0 || receipt.ComparedValue != 0), "wrong rejection branch: %+v", receipt)
+			testkit.Require(t, !(p.queuedBytes.Load() != 0 || p.ordinaryQueuedSlots.Load() != 0 || p.dropped.Load() != 0 || p.kubernetesLogAdmissionDeferred.Load() != 1), "diagnostic changed reservation refund or loss semantics")
 		})
 	}
 }
@@ -104,9 +85,7 @@ func TestLogAdmissionObservationRetainsIndependentImmutableSourceAndGapEvidence(
 		result := v.(map[string]any)
 		row := result["sources"].([]logSourceObservation)[0]
 		gap := result["gap_history"].(map[string]any)["receipts"].([]logGapObservation)[0]
-		if row.Outcome != "drained" || row.LastAdmission.Reason != "queued_bytes" || !row.LastAdmission.ObservedAt.Equal(at) || gap.LastAdmission.Reason != "queued_bytes" {
-			t.Fatal("recovery lost evidence or caller mutation rewrote it")
-		}
+		testkit.Require(t, !(row.Outcome != "drained" || row.LastAdmission.Reason != "queued_bytes" || !row.LastAdmission.ObservedAt.Equal(at) || gap.LastAdmission.Reason != "queued_bytes"), "recovery lost evidence or caller mutation rewrote it")
 		row.LastAdmission.Reason = "mutated-output"
 		gap.LastAdmission.Reason = "mutated-output"
 	}

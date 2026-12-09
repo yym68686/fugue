@@ -15,6 +15,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 
+	"fugue/internal/testkit"
 	"k8s.io/apimachinery/pkg/labels"
 )
 
@@ -32,9 +33,7 @@ func TestAppCPUResizeSafetyAndConvergence(t *testing.T) {
 	mustNoErr(t, err)
 	mustNoErr(t, assessAppCPURequestResize(ob, 75, false))
 	baseline := appRequestResizePodBaseline{Name: ob.PodName, UID: ob.PodUID, Node: ob.NodeName, Restarts: ob.RestartCount, StartedAt: ob.ContainerStartedAt, Resources: ob.DesiredResources}
-	if appCPURequestResizeConverged(ob, 75) {
-		t.Fatal("old actual resources counted as resized")
-	}
+	testkit.Require(t, !appCPURequestResizeConverged(ob, 75), "old actual resources counted as resized")
 	for _, change := range []string{"uid", "restart", "started", "node", "deleting"} {
 		changed := ob
 		switch change {
@@ -49,30 +48,20 @@ func TestAppCPUResizeSafetyAndConvergence(t *testing.T) {
 		case "deleting":
 			changed.DeletionTimestamp = "now"
 		}
-		if validateAppRequestResizeIdentity(changed, baseline) == nil {
-			t.Fatal("identity drift accepted", change)
-		}
+		testkit.Require(t, validateAppRequestResizeIdentity(changed, baseline) != nil, "identity drift accepted", change)
 	}
 	target := cloneKubeResourceRequirements(ob.DesiredResources)
 	target.Requests["cpu"] = "75m"
-	if !appCPUResizeEnvelopeMatches(target, ob.DesiredResources, 75) {
-		t.Fatal("CPU-only change rejected")
-	}
+	testkit.Require(t, appCPUResizeEnvelopeMatches(target, ob.DesiredResources, 75), "CPU-only change rejected")
 	target.Requests["ephemeral-storage"] = "2Gi"
-	if appCPUResizeEnvelopeMatches(target, ob.DesiredResources, 75) {
-		t.Fatal("extra resource silently changed")
-	}
+	testkit.Require(t, !appCPUResizeEnvelopeMatches(target, ob.DesiredResources, 75), "extra resource silently changed")
 	ob.ResizePolicy = []kubeResizePolicy{{ResourceName: "cpu", RestartPolicy: "RestartContainer"}}
-	if assessAppCPURequestResize(ob, 75, false) == nil {
-		t.Fatal("restart policy accepted")
-	}
+	testkit.Require(t, assessAppCPURequestResize(ob, 75, false) != nil, "restart policy accepted")
 	ob.ResizePolicy = nil
 	ob.DesiredResources.Limits["cpu"] = "100m"
 	ob.DesiredResources.Limits["memory"] = "128Mi"
 	ob.Containers[0].Resources = ob.DesiredResources
-	if assessAppCPURequestResize(ob, 75, false) == nil {
-		t.Fatal("QoS class transition accepted")
-	}
+	testkit.Require(t, assessAppCPURequestResize(ob, 75, false) != nil, "QoS class transition accepted")
 }
 
 func TestAppCPUResizeExecutorRecoversAcceptedPatchWithoutReplayingOrRedeploying(t *testing.T) {
@@ -133,9 +122,7 @@ func testAppRequestResizeExecutor(t *testing.T, dimension string) {
 			}
 			mustNoErr(t, err)
 			op, claimed, err := s.TryClaimPendingOperation(op.ID)
-			if err != nil || !claimed {
-				t.Fatal(err)
-			}
+			testkit.Require(t, !(err != nil || !claimed), err)
 			workload := runtime.RuntimeAppResourceName(app)
 			pod.Metadata.Labels = map[string]string{runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelTenantID: tenant.ID, runtime.FugueLabelAppID: app.ID, runtime.FugueLabelAppWorkload: workload}
 			if strings.HasPrefix(scenario, "legacy") {
@@ -243,29 +230,19 @@ func testAppRequestResizeExecutor(t *testing.T, dimension string) {
 			}
 			err = svc.executeAppRequestResize(context.Background(), op, app)
 			if scenario == "headroom-blocked" || scenario == "non-serving-oom" {
-				if err == nil || errors.Is(err, errAppRequestResizeUnsettled) || patches != 0 {
-					t.Fatalf("unsafe resize was not blocked before mutation: %d %v", patches, err)
-				}
+				testkit.Requiref(t, !(err == nil || errors.Is(err, errAppRequestResizeUnsettled) || patches != 0), "unsafe resize was not blocked before mutation: %d %v", patches, err)
 				return
 			}
 			if scenario == "spec-only-acceptance" {
-				if !errors.Is(err, errAppRequestResizeUnsettled) || patches != 1 {
-					t.Fatalf("spec-only acceptance was treated as success: %d %v", patches, err)
-				}
+				testkit.Requiref(t, !(!errors.Is(err, errAppRequestResizeUnsettled) || patches != 1), "spec-only acceptance was treated as success: %d %v", patches, err)
 				actual, _ := s.GetApp(app.ID)
-				if actual.Spec.Resources.MemoryLimitMebibytes != 256 {
-					t.Fatal("unverified limit persisted")
-				}
+				testkit.Require(t, actual.Spec.Resources.MemoryLimitMebibytes == 256, "unverified limit persisted")
 				return
 			}
 			if lostResponse {
-				if !errors.Is(err, errAppRequestResizeUnsettled) {
-					t.Fatal("ambiguous PATCH lost interlock", err)
-				}
+				testkit.Require(t, errors.Is(err, errAppRequestResizeUnsettled), "ambiguous PATCH lost interlock", err)
 				current, _ := s.GetOperation(op.ID)
-				if current.Status != model.OperationStatusRunning {
-					t.Fatal("unfinished mutation finalized")
-				}
+				testkit.Require(t, current.Status == model.OperationStatusRunning, "unfinished mutation finalized")
 				if scenario == "restart-compensation" {
 					pod.Status.ContainerStatuses[0].RestartCount++
 				}
@@ -290,46 +267,32 @@ func testAppRequestResizeExecutor(t *testing.T, dimension string) {
 			}
 			if strings.HasSuffix(scenario, "compensation") {
 				if limit {
-					if !errors.Is(err, errAppRequestResizeAborted) || patches != 1 || pod.Spec.Containers[0].Resources.Limits["memory"] != "384Mi" {
-						t.Fatalf("interrupted limit resize lowered the limit or reported success: %d %v", patches, err)
-					}
+					testkit.Requiref(t, !(!errors.Is(err, errAppRequestResizeAborted) || patches != 1 || pod.Spec.Containers[0].Resources.Limits["memory"] != "384Mi"), "interrupted limit resize lowered the limit or reported success: %d %v", patches, err)
 					journal, recorded, err := svc.loadAppRequestResizeJournal(op)
 					if err != nil || !recorded || journal.AbortReason == "" {
 						t.Fatalf("abort not retained across operation recovery: %t %v %v", recorded, journal.AbortReason, err)
 					}
 					return
 				}
-				if !errors.Is(err, errAppRequestResizeUnsettled) {
-					t.Fatal("compensation finalized before actual resource verification", err)
-				}
+				testkit.Require(t, errors.Is(err, errAppRequestResizeUnsettled), "compensation finalized before actual resource verification", err)
 				err = svc.executeAppRequestResize(context.Background(), op, app)
-				if !errors.Is(err, errAppRequestResizeAborted) || patches != 2 {
-					t.Fatal("interrupted resize not safely compensated", patches, err)
-				}
+				testkit.Require(t, !(!errors.Is(err, errAppRequestResizeAborted) || patches != 2), "interrupted resize not safely compensated", patches, err)
 				if _, err := s.FailManagedOperationGuarded(op, err.Error()); err != nil {
 					t.Fatal(err)
 				}
 				actual, _ := s.GetApp(app.ID)
-				if actual.Spec.Resources.CPUMilliCores != 100 || !reflect.DeepEqual(actual.Status, app.Status) {
-					t.Fatal("compensation changed serving configuration/status")
-				}
+				testkit.Require(t, !(actual.Spec.Resources.CPUMilliCores != 100 || !reflect.DeepEqual(actual.Status, app.Status)), "compensation changed serving configuration/status")
 				if _, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &actual.Spec}); err != nil {
 					t.Fatal("compensated resize blocked configuration recovery", err)
 				}
 				return
 			}
 			mustNoErr(t, err)
-			if patches != 1 {
-				t.Fatal("mutation replayed", patches)
-			}
+			testkit.Require(t, patches == 1, "mutation replayed", patches)
 			current, _ := s.GetOperation(op.ID)
-			if current.Status != model.OperationStatusCompleted {
-				t.Fatal(current.Status)
-			}
+			testkit.Require(t, current.Status == model.OperationStatusCompleted, current.Status)
 			actual, _ := s.GetApp(app.ID)
-			if actual.Spec.Resources.CPUMilliCores != desired.Resources.CPUMilliCores || actual.Spec.Resources.MemoryMebibytes != desired.Resources.MemoryMebibytes || actual.Spec.Resources.MemoryLimitMebibytes != desired.Resources.MemoryLimitMebibytes || !reflect.DeepEqual(actual.Status, app.Status) {
-				t.Fatal("resize lost serving state")
-			}
+			testkit.Require(t, !(actual.Spec.Resources.CPUMilliCores != desired.Resources.CPUMilliCores || actual.Spec.Resources.MemoryMebibytes != desired.Resources.MemoryMebibytes || actual.Spec.Resources.MemoryLimitMebibytes != desired.Resources.MemoryLimitMebibytes || !reflect.DeepEqual(actual.Status, app.Status)), "resize lost serving state")
 		})
 	}
 }

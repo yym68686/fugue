@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestRolloutComparisonsPreserveFileSnapshots(t *testing.T) {
@@ -25,12 +26,8 @@ func TestRolloutComparisonsPreserveFileSnapshots(t *testing.T) {
 			key := runtime.ManagedAppReleaseKey(app, runtime.SchedulingConstraints{})
 
 			comparison := tc.compare(app.Spec)
-			if comparison.Files[0].Content != "" {
-				t.Fatal("file contents must be excluded from the comparison")
-			}
-			if !reflect.DeepEqual(app.Spec, before) {
-				t.Fatal("comparison mutated its input snapshot")
-			}
+			testkit.Require(t, comparison.Files[0].Content == "", "file contents must be excluded from the comparison")
+			testkit.Require(t, reflect.DeepEqual(app.Spec, before), "comparison mutated its input snapshot")
 			if got := runtime.ManagedAppReleaseKey(app, runtime.SchedulingConstraints{}); got != key {
 				t.Fatalf("comparison changed release identity: %s -> %s", key, got)
 			}
@@ -64,9 +61,7 @@ func TestRolloutClassificationPreservesAcceptedAndRefusedFileSnapshots(t *testin
 				if got := rolloutIntentForManagedOperation(op, current, desired); got != wantIntent {
 					t.Fatalf("classification %d: want %q, got %q", attempt, wantIntent, got)
 				}
-				if !reflect.DeepEqual(current.Spec, currentBefore) || !reflect.DeepEqual(desired.Spec, desiredBefore) {
-					t.Fatal("classification mutated the serving or requested snapshot")
-				}
+				testkit.Require(t, !(!reflect.DeepEqual(current.Spec, currentBefore) || !reflect.DeepEqual(desired.Spec, desiredBefore)), "classification mutated the serving or requested snapshot")
 			}
 		})
 	}
@@ -81,9 +76,7 @@ func TestManagedAppLiveGuardPreservesConfigFileUpdate(t *testing.T) {
 	managed := managedAppLiveGuardObject(t, current, runtime.SchedulingConstraints{})
 	svc := &Service{Renderer: runtime.Renderer{}}
 	live, found := svc.expectedManagedAppDeployment(svc.Renderer.PrepareApp(current), managed.Spec.Scheduling)
-	if !found {
-		t.Fatal("expected serving deployment")
-	}
+	testkit.Require(t, found, "expected serving deployment")
 	managedAppLiveGuardMarkReady(&live, 1)
 	managed.Status = runtime.ManagedAppStatus{
 		Phase: runtime.ManagedAppPhaseReady, ReadyReplicas: 1,
@@ -95,10 +88,6 @@ func TestManagedAppLiveGuardPreservesConfigFileUpdate(t *testing.T) {
 		model.OperationTypeDeploy, managed.Spec.Scheduling,
 	)
 	mustNoErr(t, err)
-	if prepared.Spec.RolloutIntent != model.AppRolloutIntentOnlineConfigUpdate {
-		t.Fatalf("unexpected rollout intent %q", prepared.Spec.RolloutIntent)
-	}
-	if prepared.Spec.Files[0].Content != "mode=candidate\n" || current.Spec.Files[0].Content != "mode=stable\n" {
-		t.Fatal("live preflight must preserve both serving and requested file contents")
-	}
+	testkit.Requiref(t, prepared.Spec.RolloutIntent == model.AppRolloutIntentOnlineConfigUpdate, "unexpected rollout intent %q", prepared.Spec.RolloutIntent)
+	testkit.Require(t, !(prepared.Spec.Files[0].Content != "mode=candidate\n" || current.Spec.Files[0].Content != "mode=stable\n"), "live preflight must preserve both serving and requested file contents")
 }

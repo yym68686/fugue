@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func orderedPolicyFixture() DNSQueryPolicy {
@@ -58,7 +59,5 @@ func TestOrderedProjectionPolicyNormalizationDoesNotAliasConfiguration(t *testin
 	normalized := NormalizePolicySnapshot(PolicySnapshot{DNSQueryPolicy: &policy})
 	normalized.DNSQueryPolicy.OrderedProjection.DefaultOrder.OrderedEdgeIDs[0] = "other"
 	normalized.DNSQueryPolicy.OrderedProjection.Overrides[0].Order.OrderedEdgeIDs[0] = "other"
-	if policy.OrderedProjection.DefaultOrder.OrderedEdgeIDs[0] != "edge-a" || policy.OrderedProjection.Overrides[0].Order.OrderedEdgeIDs[0] != "edge-a" {
-		t.Fatal("normalized order aliases caller")
-	}
+	testkit.Require(t, !(policy.OrderedProjection.DefaultOrder.OrderedEdgeIDs[0] != "edge-a" || policy.OrderedProjection.Overrides[0].Order.OrderedEdgeIDs[0] != "edge-a"), "normalized order aliases caller")
 }

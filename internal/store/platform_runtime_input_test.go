@@ -10,6 +10,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformsafety"
+	"fugue/internal/testkit"
 )
 
 func TestConfigurationRuntimeRetentionStillProtectsOriginalProvenancePostgres(t *testing.T) {
@@ -57,16 +58,12 @@ func TestConfigurationRuntimeRetentionStillProtectsOriginalProvenancePostgres(t 
 		}
 	}
 	report, err := RunCompilerInputRetentionInventory(t.Context(), address)
-	if err != nil || !report.UniverseComplete || report.Totals["H"].Inputs != 2 || report.Totals["D"].Inputs != 0 || report.ExecutionAuthorized {
-		t.Fatal("operational independence released original provenance protection", report, err)
-	}
+	testkit.Require(t, !(err != nil || !report.UniverseComplete || report.Totals["H"].Inputs != 2 || report.Totals["D"].Inputs != 0 || report.ExecutionAuthorized), "operational independence released original provenance protection", report, err)
 	if _, err := db.Exec(`DELETE FROM fugue_platform_artifacts WHERE artifact_kind=$1 AND generation=$2`, model.PlatformArtifactKindPlatformIntent, compiled.IntentArtifact.Generation); err != nil {
 		t.Fatal(err)
 	}
 	report, err = RunCompilerInputRetentionInventory(t.Context(), address)
-	if err == nil || report.UniverseComplete || report.ClassificationComplete || len(report.Entries) != 0 || report.ExecutionAuthorized {
-		t.Fatal("missing original compiler source was treated as disposable or a complete inventory", report, err)
-	}
+	testkit.Require(t, !(err == nil || report.UniverseComplete || report.ClassificationComplete || len(report.Entries) != 0 || report.ExecutionAuthorized), "missing original compiler source was treated as disposable or a complete inventory", report, err)
 }
 
 func TestConfigurationRuntimeUsesSeparatedPGWithoutOriginalChunks(t *testing.T) {

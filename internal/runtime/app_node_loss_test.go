@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestAppNodeLossPolicyOnlyChangesExplicitAppPodTolerations(t *testing.T) {
@@ -37,31 +38,19 @@ func TestAppNodeLossPolicyOnlyChangesExplicitAppPodTolerations(t *testing.T) {
 				} `json:"spec"`
 			}
 			mustNoErr(t, json.Unmarshal(raw, &deployment))
-			if deployment.Spec.Replicas != 1 || !reflect.DeepEqual(deployment.Spec.Template.Spec.NodeSelector, base.NodeSelector) {
-				t.Fatal("node loss policy changed authorized capacity/placement")
-			}
+			testkit.Require(t, !(deployment.Spec.Replicas != 1 || !reflect.DeepEqual(deployment.Spec.Template.Spec.NodeSelector, base.NodeSelector)), "node loss policy changed authorized capacity/placement")
 			tols := deployment.Spec.Template.Spec.Tolerations
-			if len(tols) != 3 || !reflect.DeepEqual(tols[0], base.Tolerations[0]) {
-				t.Fatal("unrelated tenant tolerations changed", tols)
-			}
+			testkit.Require(t, !(len(tols) != 3 || !reflect.DeepEqual(tols[0], base.Tolerations[0])), "unrelated tenant tolerations changed", tols)
 			for _, tol := range tols[1:] {
-				if tol.Effect != "NoExecute" || !reflect.DeepEqual(tol.TolerationSeconds, tc.seconds) {
-					t.Fatal("wrong node eviction timeout", tol)
-				}
+				testkit.Require(t, !(tol.Effect != "NoExecute" || !reflect.DeepEqual(tol.TolerationSeconds, tc.seconds)), "wrong node eviction timeout", tol)
 			}
-			if len(base.Tolerations) != 2 || *base.Tolerations[1].TolerationSeconds != 42 {
-				t.Fatal("render mutated shared scheduling")
-			}
+			testkit.Require(t, !(len(base.Tolerations) != 2 || *base.Tolerations[1].TolerationSeconds != 42), "render mutated shared scheduling")
 		})
 	}
 	for _, policy := range []*model.AppNodeLossPolicy{nil, {Mode: model.AppNodeLossLegacy}} {
-		if !reflect.DeepEqual(AppNodeLossScheduling(policy, base), base) {
-			t.Fatal("legacy workloads changed during upgrade")
-		}
+		testkit.Require(t, reflect.DeepEqual(AppNodeLossScheduling(policy, base), base), "legacy workloads changed during upgrade")
 	}
 	clone := cloneSchedulingConstraints(base)
 	*clone.Tolerations[1].TolerationSeconds = 0
-	if *base.Tolerations[1].TolerationSeconds != 42 {
-		t.Fatal("scheduling clone aliases timeout")
-	}
+	testkit.Require(t, *base.Tolerations[1].TolerationSeconds == 42, "scheduling clone aliases timeout")
 }

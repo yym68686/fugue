@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func placementFixture() CompileRequest {
@@ -35,38 +36,24 @@ func TestDNSPlacementIsDeterministicAndLeasesNeverRenew(t *testing.T) {
 	result, err := Compile(r)
 	mustNoErr(t, err)
 	records := flattenedRecords(t, result)
-	if len(records) != 2 || records[0].TTL != 10 || len(records[0].Values) != 2 || records[0].Application != nil {
-		t.Fatalf("unexpected placement: %+v", records)
-	}
+	testkit.Requiref(t, !(len(records) != 2 || records[0].TTL != 10 || len(records[0].Values) != 2 || records[0].Application != nil), "unexpected placement: %+v", records)
 	for _, record := range records {
-		if len(record.ValueExpirations) != 2 {
-			t.Fatal("address lost absolute expiry")
-		}
+		testkit.Require(t, len(record.ValueExpirations) == 2, "address lost absolute expiry")
 	}
 	after, _ := json.Marshal(r)
-	if !slices.Equal(before, after) {
-		t.Fatal("compiler mutated input")
-	}
+	testkit.Require(t, slices.Equal(before, after), "compiler mutated input")
 	r.CreatedAt = time.Now().Add(48 * time.Hour)
 	slices.Reverse(r.RuntimeSnapshot.DNSPlacements[0].Candidates)
 	replay, err := Compile(r)
-	if err != nil || !reflect.DeepEqual(result.DNSArtifact.Content, replay.DNSArtifact.Content) {
-		t.Fatal("order/wall clock changed compiled content", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(result.DNSArtifact.Content, replay.DNSArtifact.Content)), "order/wall clock changed compiled content", err)
 	active, err := DNSRecordsAt(records, r.RuntimeSnapshot.CapturedAt.Add(10*time.Second))
-	if err != nil || len(active) != 0 {
-		t.Fatal("expired placement quorum survived", active, err)
-	}
+	testkit.Require(t, !(err != nil || len(active) != 0), "expired placement quorum survived", active, err)
 	active, err = DNSRecordsAt(records, r.RuntimeSnapshot.CapturedAt.Add(40*time.Second))
-	if err != nil || len(active) != 0 {
-		t.Fatal("placement extended by TTL", active, err)
-	}
+	testkit.Require(t, !(err != nil || len(active) != 0), "placement extended by TTL", active, err)
 	r.RuntimeSnapshot.DNSPlacements[0].Candidates[0].A = []string{"93.184.216.36"}
 	changed, err := Compile(r)
 	mustNoErr(t, err)
-	if changed.Lineage.IntentDigest != result.Lineage.IntentDigest || changed.Lineage.PolicyDigest != result.Lineage.PolicyDigest || changed.Lineage.InputSnapshotDigest == result.Lineage.InputSnapshotDigest || reflect.DeepEqual(changed.DNSArtifact.Content, result.DNSArtifact.Content) {
-		t.Fatal("facts not separated from configuration")
-	}
+	testkit.Require(t, !(changed.Lineage.IntentDigest != result.Lineage.IntentDigest || changed.Lineage.PolicyDigest != result.Lineage.PolicyDigest || changed.Lineage.InputSnapshotDigest == result.Lineage.InputSnapshotDigest || reflect.DeepEqual(changed.DNSArtifact.Content, result.DNSArtifact.Content)), "facts not separated from configuration")
 }
 func TestDNSPlacementRejectsUnboundInvalidAndInsufficientEvidence(t *testing.T) {
 	for name, mutate := range map[string]func(*CompileRequest){
@@ -172,16 +159,12 @@ func TestDNSPlacementHonorsRoutesExclusionsFamiliesAndFallback(t *testing.T) {
 			rebindPlacement(&r)
 			got, err := Compile(r)
 			if tc.wantError {
-				if err == nil {
-					t.Fatal("constraint ignored")
-				}
+				testkit.Require(t, err != nil, "constraint ignored")
 				return
 			}
 			mustNoErr(t, err)
 			records := flattenedRecords(t, got)
-			if len(records) != tc.count {
-				t.Fatal("wrong RRsets", records)
-			}
+			testkit.Require(t, len(records) == tc.count, "wrong RRsets", records)
 		})
 	}
 }

@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestZeroDowntimeRolloutGuardAllowsValidatedLocalRWOEnvironmentRestart(t *testing.T) {
@@ -21,12 +22,8 @@ func TestZeroDowntimeRolloutGuardAllowsValidatedLocalRWOEnvironmentRestart(t *te
 		desired,
 		runtime.SchedulingConstraints{NodeSelector: map[string]string{kubeHostnameLabelKey: "node-a"}},
 	)
-	if decision.Refused {
-		t.Fatalf("expected validated local RWO rollout to be allowed: %+v", decision)
-	}
-	if decision.RolloutIntent != model.AppRolloutIntentOnlineEnvironmentUpdate {
-		t.Fatalf("expected environment rollout intent, got %+v", decision)
-	}
+	testkit.Requiref(t, !decision.Refused, "expected validated local RWO rollout to be allowed: %+v", decision)
+	testkit.Requiref(t, decision.RolloutIntent == model.AppRolloutIntentOnlineEnvironmentUpdate, "expected environment rollout intent, got %+v", decision)
 }
 
 func TestZeroDowntimeRolloutGuardLonghornImageUpdateRequiresNodePin(t *testing.T) {
@@ -38,12 +35,8 @@ func TestZeroDowntimeRolloutGuardLonghornImageUpdateRequiresNodePin(t *testing.T
 	for _, pin := range []string{"", "node-a"} {
 		t.Run("pin="+pin, func(t *testing.T) {
 			decision := (&Service{Renderer: runtime.Renderer{}}).zeroDowntimeRolloutGuardDecision(op, current, desired, runtime.SchedulingConstraints{NodeSelector: map[string]string{kubeHostnameLabelKey: pin}})
-			if decision.Refused != (pin == "") {
-				t.Fatalf("Longhorn rolling upgrade requires same-node proof: %+v", decision)
-			}
-			if pin != "" && (decision.RolloutIntent != model.AppRolloutIntentOnlineImageUpdate || decision.Strategy != "RollingUpdate") {
-				t.Fatalf("expected an online image upgrade, got %+v", decision)
-			}
+			testkit.Requiref(t, decision.Refused == (pin == ""), "Longhorn rolling upgrade requires same-node proof: %+v", decision)
+			testkit.Requiref(t, !(pin != "" && (decision.RolloutIntent != model.AppRolloutIntentOnlineImageUpdate || decision.Strategy != "RollingUpdate")), "expected an online image upgrade, got %+v", decision)
 		})
 	}
 }
@@ -61,12 +54,8 @@ func TestZeroDowntimeRolloutGuardRefusesWorkspaceRWO(t *testing.T) {
 		desired,
 		runtime.SchedulingConstraints{NodeSelector: map[string]string{kubeHostnameLabelKey: "node-a"}},
 	)
-	if !decision.Refused {
-		t.Fatalf("expected workspace RWO rollout to be refused: %+v", decision)
-	}
-	if decision.Reason != "storage class fugue-workspace-rwo does not support same-node online dual mount" {
-		t.Fatalf("unexpected refusal reason: %+v", decision)
-	}
+	testkit.Requiref(t, decision.Refused, "expected workspace RWO rollout to be refused: %+v", decision)
+	testkit.Requiref(t, decision.Reason == "storage class fugue-workspace-rwo does not support same-node online dual mount", "unexpected refusal reason: %+v", decision)
 }
 
 func TestZeroDowntimeRolloutGuardRefusesUnclassifiedRestart(t *testing.T) {
@@ -83,9 +72,7 @@ func TestZeroDowntimeRolloutGuardRefusesUnclassifiedRestart(t *testing.T) {
 		desired,
 		runtime.SchedulingConstraints{},
 	)
-	if !decision.Refused || decision.Reason != "the requested restart has no validated online rollout plan" {
-		t.Fatalf("expected unclassified restart to fail closed: %+v", decision)
-	}
+	testkit.Requiref(t, !(!decision.Refused || decision.Reason != "the requested restart has no validated online rollout plan"), "expected unclassified restart to fail closed: %+v", decision)
 }
 
 func TestZeroDowntimeRolloutGuardRefusesMigration(t *testing.T) {
@@ -100,9 +87,7 @@ func TestZeroDowntimeRolloutGuardRefusesMigration(t *testing.T) {
 		desired,
 		runtime.SchedulingConstraints{},
 	)
-	if !decision.Refused || decision.Reason != "the requested restart has no validated online rollout plan" {
-		t.Fatalf("expected migration without an online handoff plan to fail closed: %+v", decision)
-	}
+	testkit.Requiref(t, !(!decision.Refused || decision.Reason != "the requested restart has no validated online rollout plan"), "expected migration without an online handoff plan to fail closed: %+v", decision)
 }
 
 func TestZeroDowntimeRolloutGuardAllowsStatelessManagedRuntimeMigration(t *testing.T) {
@@ -125,15 +110,9 @@ func TestZeroDowntimeRolloutGuardAllowsStatelessManagedRuntimeMigration(t *testi
 		}},
 		"",
 	)
-	if decision.Refused {
-		t.Fatalf("stateless managed runtime migration should have a validated online plan: %+v", decision)
-	}
-	if decision.RolloutIntent != model.AppRolloutIntentOnlineRestart {
-		t.Fatalf("expected online restart migration intent, got %+v", decision)
-	}
-	if !decision.PodTemplateChanged || decision.Strategy != "RollingUpdate" {
-		t.Fatalf("expected migration scheduling to produce an online RollingUpdate: %+v", decision)
-	}
+	testkit.Requiref(t, !decision.Refused, "stateless managed runtime migration should have a validated online plan: %+v", decision)
+	testkit.Requiref(t, decision.RolloutIntent == model.AppRolloutIntentOnlineRestart, "expected online restart migration intent, got %+v", decision)
+	testkit.Requiref(t, !(!decision.PodTemplateChanged || decision.Strategy != "RollingUpdate"), "expected migration scheduling to produce an online RollingUpdate: %+v", decision)
 }
 
 func TestZeroDowntimeRolloutGuardRefusesRestartThatRemovesService(t *testing.T) {
@@ -149,9 +128,7 @@ func TestZeroDowntimeRolloutGuardRefusesRestartThatRemovesService(t *testing.T) 
 		desired,
 		runtime.SchedulingConstraints{},
 	)
-	if !decision.Refused || decision.Reason != "the requested restart removes the cluster service while zero downtime is enabled" {
-		t.Fatalf("expected service removal to fail closed: %+v", decision)
-	}
+	testkit.Requiref(t, !(!decision.Refused || decision.Reason != "the requested restart removes the cluster service while zero downtime is enabled"), "expected service removal to fail closed: %+v", decision)
 }
 
 func TestZeroDowntimeRolloutGuardDisablesPolicyThroughOnlineLocalRWORollout(t *testing.T) {
@@ -167,18 +144,12 @@ func TestZeroDowntimeRolloutGuardDisablesPolicyThroughOnlineLocalRWORollout(t *t
 		desired,
 		runtime.SchedulingConstraints{},
 	)
-	if decision.Refused {
-		t.Fatalf("expected local RWO policy disable to preserve zero downtime: %+v", decision)
-	}
-	if decision.RolloutIntent != model.AppRolloutIntentOnlineRestart {
-		t.Fatalf("expected policy disable to use online restart, got %+v", decision)
-	}
+	testkit.Requiref(t, !decision.Refused, "expected local RWO policy disable to preserve zero downtime: %+v", decision)
+	testkit.Requiref(t, decision.RolloutIntent == model.AppRolloutIntentOnlineRestart, "expected policy disable to use online restart, got %+v", decision)
 	objects := runtime.BuildManagedAppChildObjects(desired, runtime.SchedulingConstraints{}, nil)
 	deployment := controllerTestFirstObjectByKind(t, objects, "Deployment")
 	annotations := deployment["metadata"].(map[string]any)["annotations"].(map[string]string)
-	if annotations[runtime.FugueAnnotationZeroDowntimeRequired] != "true" {
-		t.Fatalf("expected policy-disable transition to retain destructive repair guard, got %#v", annotations)
-	}
+	testkit.Requiref(t, annotations[runtime.FugueAnnotationZeroDowntimeRequired] == "true", "expected policy-disable transition to retain destructive repair guard, got %#v", annotations)
 }
 
 func TestZeroDowntimeRolloutGuardRefusesPolicyDisableThatWouldRecreate(t *testing.T) {
@@ -194,15 +165,9 @@ func TestZeroDowntimeRolloutGuardRefusesPolicyDisableThatWouldRecreate(t *testin
 		desired,
 		runtime.SchedulingConstraints{},
 	)
-	if !decision.Refused {
-		t.Fatalf("expected policy disable on unsupported storage to fail closed: %+v", decision)
-	}
-	if decision.Strategy != "RollingUpdate" || decision.DowntimeClass != "online-required" || decision.RolloutMode != "rolling-restart" {
-		t.Fatalf("expected the service default to prevent rendering Recreate: %+v", decision)
-	}
-	if decision.Reason != "storage class fugue-workspace-rwo does not support same-node online dual mount" {
-		t.Fatalf("unexpected rendered-strategy refusal reason: %+v", decision)
-	}
+	testkit.Requiref(t, decision.Refused, "expected policy disable on unsupported storage to fail closed: %+v", decision)
+	testkit.Requiref(t, !(decision.Strategy != "RollingUpdate" || decision.DowntimeClass != "online-required" || decision.RolloutMode != "rolling-restart"), "expected the service default to prevent rendering Recreate: %+v", decision)
+	testkit.Requiref(t, decision.Reason == "storage class fugue-workspace-rwo does not support same-node online dual mount", "unexpected rendered-strategy refusal reason: %+v", decision)
 }
 
 func TestZeroDowntimeRolloutGuardProtectsRunningServiceWithoutExplicitPolicy(t *testing.T) {
@@ -219,12 +184,8 @@ func TestZeroDowntimeRolloutGuardProtectsRunningServiceWithoutExplicitPolicy(t *
 		desired,
 		runtime.SchedulingConstraints{},
 	)
-	if !decision.Refused {
-		t.Fatalf("running service should fail closed without requiring an explicit policy: %+v", decision)
-	}
-	if decision.RequirementSource != model.AppZeroDowntimeRequirementSourceServiceDefault {
-		t.Fatalf("expected service-default requirement source: %+v", decision)
-	}
+	testkit.Requiref(t, decision.Refused, "running service should fail closed without requiring an explicit policy: %+v", decision)
+	testkit.Requiref(t, decision.RequirementSource == model.AppZeroDowntimeRequirementSourceServiceDefault, "expected service-default requirement source: %+v", decision)
 }
 
 func TestZeroDowntimeRolloutGuardProtectsPreviouslyServingAppWhileReplicasAreUnobserved(t *testing.T) {
@@ -242,12 +203,8 @@ func TestZeroDowntimeRolloutGuardProtectsPreviouslyServingAppWhileReplicasAreUno
 		desired,
 		runtime.SchedulingConstraints{},
 	)
-	if !decision.Refused {
-		t.Fatalf("previously serving app must remain protected while observed replicas are zero: %+v", decision)
-	}
-	if decision.Reason != "the requested restart removes the cluster service while zero downtime is enabled" {
-		t.Fatalf("unexpected refusal reason: %+v", decision)
-	}
+	testkit.Requiref(t, decision.Refused, "previously serving app must remain protected while observed replicas are zero: %+v", decision)
+	testkit.Requiref(t, decision.Reason == "the requested restart removes the cluster service while zero downtime is enabled", "unexpected refusal reason: %+v", decision)
 }
 
 func TestZeroDowntimeRolloutGuardAllowsInitialDeployWithoutAServiceToProtect(t *testing.T) {
@@ -265,9 +222,7 @@ func TestZeroDowntimeRolloutGuardAllowsInitialDeployWithoutAServiceToProtect(t *
 		desired,
 		runtime.SchedulingConstraints{},
 	)
-	if decision.Refused || decision.RequirementSource != "" {
-		t.Fatalf("initial deploy has no live service to protect: %+v", decision)
-	}
+	testkit.Requiref(t, !(decision.Refused || decision.RequirementSource != ""), "initial deploy has no live service to protect: %+v", decision)
 }
 
 func TestManagedAppReconcileGuardRefusesStoredDriftBeforeApply(t *testing.T) {
@@ -293,9 +248,7 @@ func TestManagedAppReconcileGuardRefusesStoredDriftBeforeApply(t *testing.T) {
 	_, err := (&Service{Renderer: runtime.Renderer{}}).prepareManagedAppReconcileRollout(
 		context.Background(), managed, desired, runtime.SchedulingConstraints{},
 	)
-	if err == nil {
-		t.Fatal("stored desired drift on unsupported serving storage must be refused before Kubernetes apply")
-	}
+	testkit.Require(t, err != nil, "stored desired drift on unsupported serving storage must be refused before Kubernetes apply")
 }
 
 func TestManagedAppReconcileGuardAllowsInitialStoredSnapshot(t *testing.T) {
@@ -354,9 +307,7 @@ func TestManagedAppAllowsRecoveryFromCrashLoopAfterPreviouslySuccessfulRelease(t
 	current := model.AppSpec{Image: "example.test/app:v1", Replicas: 1, NetworkMode: model.AppNetworkModeBackground}
 	desired := current
 	desired.Image = "example.test/app:v2"
-	if !managedAppAllowsUnavailableRecovery(deployment, current, desired, false, true) {
-		t.Fatal("CrashLoop pod evidence should permit stateless recovery")
-	}
+	testkit.Require(t, managedAppAllowsUnavailableRecovery(deployment, current, desired, false, true), "CrashLoop pod evidence should permit stateless recovery")
 }
 
 func zeroDowntimeGuardTestApp(storageClass string) model.App {

@@ -2,6 +2,7 @@ package platformconfig
 
 import (
 	"encoding/json"
+	"fugue/internal/testkit"
 	"slices"
 	"testing"
 )
@@ -55,28 +56,18 @@ func TestStagedHostedAliasPreservesOtherDependenciesAndCustody(t *testing.T) {
 			before, _ := json.Marshal([]PlatformIntent{prior, desired})
 			e := stageHostedAliasBindings(prior, desired, stage, map[string]bool{h: true})
 			after, _ := json.Marshal([]PlatformIntent{prior, desired})
-			if string(before) != string(after) {
-				t.Fatal("mutated input")
-			}
+			testkit.Require(t, string(before) == string(after), "mutated input")
 			if scenario == "deleted-alias" {
-				if e != nil || len(stage.DNS) != 0 {
-					t.Fatal("revived a removed alias", e)
-				}
+				testkit.Require(t, !(e != nil || len(stage.DNS) != 0), "revived a removed alias", e)
 				return
 			}
 			if scenario != "old-implicit" && scenario != "old-explicit" {
-				if e == nil {
-					t.Fatal("accepted unrelated change")
-				}
+				testkit.Require(t, e != nil, "accepted unrelated change")
 				return
 			}
-			if e != nil {
-				t.Fatal(e)
-			}
+			testkit.Require(t, e == nil, e)
 			want := []DNSRouteBinding{bind(other, "/", "old"), bind(other, "/green", "third"), bind(h, "/", "old")}
-			if !slices.Equal(stage.DNS[0].Route.Bindings, want) {
-				t.Fatal("rewrote unrelated bindings or did not restore the staged root")
-			}
+			testkit.Require(t, slices.Equal(stage.DNS[0].Route.Bindings, want), "rewrote unrelated bindings or did not restore the staged root")
 		})
 	}
 }

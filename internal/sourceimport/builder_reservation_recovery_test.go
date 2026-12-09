@@ -3,6 +3,7 @@ package sourceimport
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -163,9 +164,7 @@ func TestBuilderReservationRecoveryAfterInterruptedCleanup(t *testing.T) {
 			if (f.lease != nil) != tc.keep {
 				t.Fatalf("reservation retained=%t, want=%t", f.lease != nil, tc.keep)
 			}
-			if strings.HasPrefix(tc.name, "fresh") && f.workloadReads != 0 {
-				t.Fatal("recovery inspected an in-progress admission")
-			}
+			testkit.Require(t, !(strings.HasPrefix(tc.name, "fresh") && f.workloadReads != 0), "recovery inspected an in-progress admission")
 		})
 	}
 }
@@ -201,9 +200,7 @@ func TestBuilderReservationOldAttemptCannotReleaseRenewOrReplaceSuccessor(t *tes
 	if err := scheduler.upsertReservation(context.Background(), "build-example", "worker-b", builderResourceDemand{}); err == nil {
 		t.Fatal("old owner replaced successor")
 	}
-	if f.lease.Spec.HolderIdentity != "attempt-current" || f.lease.Metadata.ResourceVersion != "7" {
-		t.Fatal("successor was modified")
-	}
+	testkit.Require(t, !(f.lease.Spec.HolderIdentity != "attempt-current" || f.lease.Metadata.ResourceVersion != "7"), "successor was modified")
 }
 
 func TestBuilderReservationSubmissionRechecksOwnership(t *testing.T) {

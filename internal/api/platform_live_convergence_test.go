@@ -16,6 +16,7 @@ import (
 	"fugue/internal/platformproducer"
 	runtimepkg "fugue/internal/runtime"
 
+	"fugue/internal/testkit"
 	"k8s.io/utils/ptr"
 )
 
@@ -34,9 +35,7 @@ func TestLiveDNSConvergenceRejectsHistoricalBackendWithoutChangingFacts(t *testi
 		{node: model.ClusterNode{Name: "delegation-edge-0"}, labels: map[string]string{runtimepkg.EdgeRoleLabelKey: runtimepkg.NodeRoleLabelValue}},
 	})
 	parent, release, found, err := state.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, "global", "gray")
-	if err != nil || !found {
-		t.Fatal(err)
-	}
+	testkit.Require(t, !(err != nil || !found), err)
 	sets, err := s.currentReleaseSetExpectations(parent)
 	mustNoErr(t, err)
 	var set model.PlatformExpectedConsumerSet
@@ -95,21 +94,15 @@ func TestLiveDNSConvergenceRejectsHistoricalBackendWithoutChangingFacts(t *testi
 				t.Fatal("fixture no longer has a fresh positive receipt", got)
 			}
 			got := s.evaluateLiveConsumerConvergence(ctx, set, consumers, binding)
-			if got.Pass || got.State != wantState || got.RequiredObserved != 1 || got.RequiredPassing != 0 || len(got.Assessments) != 1 || !strings.Contains(strings.Join(got.Assessments[0].Reasons, ","), reason) {
-				t.Fatal(got)
-			}
-			if !reflect.DeepEqual(got.Assessments[0].Observed, &consumers[0]) {
-				t.Fatal("live assessment rewrote original evidence")
-			}
+			testkit.Require(t, !(got.Pass || got.State != wantState || got.RequiredObserved != 1 || got.RequiredPassing != 0 || len(got.Assessments) != 1 || !strings.Contains(strings.Join(got.Assessments[0].Reasons, ","), reason)), got)
+			testkit.Require(t, reflect.DeepEqual(got.Assessments[0].Observed, &consumers[0]), "live assessment rewrote original evidence")
 			if scenario != "canceled" {
 				response := performJSONRequest(t, s, "GET", "/v1/admin/platform-state/convergence?release_set_id="+parent.ID+"&artifact_kind=dns_answer_bundle", "backend-admin", nil)
 				if response.Code != 200 || !strings.Contains(response.Body.String(), reason) {
 					t.Fatal(response.Code, response.Body.String())
 				}
 				_, healthy, err := s.publishedRouteDiagnostics(ctx, "edge-group-a")
-				if err != nil || healthy["edge-group-a"] {
-					t.Fatal("route diagnostics accepted historical backend", healthy, err)
-				}
+				testkit.Require(t, !(err != nil || healthy["edge-group-a"]), "route diagnostics accepted historical backend", healthy, err)
 				if _, err := s.inspectPublishedTrafficArtifacts(ctx, "example.test", map[string]string{f.claims.NodeID: "edge-group-a"}); err == nil {
 					t.Fatal("traffic diagnostics accepted historical backend")
 				}
@@ -117,9 +110,7 @@ func TestLiveDNSConvergenceRejectsHistoricalBackendWithoutChangingFacts(t *testi
 				mustJSONRequest(t, s, "POST", "/v1/admin/artifact-releases/"+release.ID+"/verify-lkg", "backend-admin", platformArtifactVerifyLKGHTTPRequest{FencingToken: release.FencingToken, Reason: "must retain LKG", AllowInitialLKG: true, Evidence: passingPlatformVerificationEvidenceHTTPRequest()}, http.StatusConflict)
 			}
 			for table, after := range convergenceStoreFacts(t, db) {
-				if before[table] != after {
-					t.Fatal("convergence changed persistent facts in", table)
-				}
+				testkit.Require(t, before[table] == after, "convergence changed persistent facts in", table)
 			}
 		})
 	}
@@ -189,9 +180,7 @@ func assertProducerRejectsRetiredDNSBackend(t *testing.T, s *Server, fixture str
 		credentials[id] = credential
 	}
 	mustNoErr(t, rows.Err())
-	if len(credentials) == 0 {
-		t.Fatal("missing stored DNS consumer evidence")
-	}
+	testkit.Require(t, len(credentials) != 0, "missing stored DNS consumer evidence")
 	f := newDNSBackendFixture(t)
 	f.claims.NodeID = "dns-a"
 	f.pod.Spec.NodeName = "dns-a"
@@ -220,8 +209,6 @@ func assertProducerRejectsRetiredDNSBackend(t *testing.T, s *Server, fixture str
 		t.Fatal(handled, err)
 	}
 	after := convergenceStoreFacts(t, db)
-	if before["fugue_platform_artifact_releases"] != after["fugue_platform_artifact_releases"] ||
-		before["fugue_platform_lkg_snapshots"] != after["fugue_platform_lkg_snapshots"] {
-		t.Fatal("producer advanced with retired DNS backend")
-	}
+	testkit.Require(t, !(before["fugue_platform_artifact_releases"] != after["fugue_platform_artifact_releases"] ||
+		before["fugue_platform_lkg_snapshots"] != after["fugue_platform_lkg_snapshots"]), "producer advanced with retired DNS backend")
 }

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"testing"
 	"time"
@@ -50,9 +51,7 @@ func TestHostedZoneRequiresIndependentOwnership(t *testing.T) {
 	}
 	var result struct{ Zone model.HostedZone }
 	mustDecodeJSON(t, r, &result)
-	if result.Zone.Status != model.HostedZoneStatusPendingOwnership {
-		t.Fatal(result.Zone.Status)
-	}
+	testkit.Require(t, result.Zone.Status == model.HostedZoneStatusPendingOwnership, result.Zone.Status)
 	server.dnsParentNSLookup = func(context.Context, string) ([]string, error) { return nil, nil }
 	server.dnsOwnershipTXTLookup = func(context.Context, string) ([]string, error) { return []string{"another registration"}, nil }
 	r = performJSONRequest(t, server, http.MethodGet, "/v1/dns/zones/"+name+"/preflight", key, nil)

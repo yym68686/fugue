@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/localpvsafety"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestObservedSnapshotRecomputesSafetyAtTheFreshnessBoundary(t *testing.T) {
@@ -84,12 +85,8 @@ func TestEvaluateLocalPVDecommissionSafetyGates(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			safe, reasons := DecommissionSafety(tt.in)
-			if safe != tt.safe {
-				t.Fatalf("safe=%t want %t reasons=%v", safe, tt.safe, reasons)
-			}
-			if !tt.safe && len(reasons) == 0 {
-				t.Fatal("expected unsafe reasons")
-			}
+			testkit.Requiref(t, safe == tt.safe, "safe=%t want %t reasons=%v", safe, tt.safe, reasons)
+			testkit.Require(t, !(!tt.safe && len(reasons) == 0), "expected unsafe reasons")
 		})
 	}
 }

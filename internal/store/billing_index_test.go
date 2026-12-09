@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestTenantBillingSummaryUsesIndexedRelationships(t *testing.T) {
@@ -121,14 +122,10 @@ func TestTenantBillingSummaryUsesIndexedRelationships(t *testing.T) {
 	summary := buildTenantBillingSummaryWithIndex(state, index, record)
 
 	wantCommitted := addResourceSpec(appEffectiveResources(managedApp.Spec), backingServiceResources(service))
-	if summary.ManagedCommitted != wantCommitted {
-		t.Fatalf("expected duplicate bindings to count service once, want %+v got %+v", wantCommitted, summary.ManagedCommitted)
-	}
+	testkit.Requiref(t, summary.ManagedCommitted == wantCommitted, "expected duplicate bindings to count service once, want %+v got %+v", wantCommitted, summary.ManagedCommitted)
 
 	publicUsage := multiplyResourceSpec(appEffectiveResources(publicApp.Spec), int64(publicApp.Status.CurrentReplicas))
 	wantPublicHourly := publicRuntimeOfferHourlyRateMicroCents(offer, publicUsage)
 	wantHourly := billingHourlyRateMicroCents(record) + wantPublicHourly
-	if summary.HourlyRateMicroCents != wantHourly {
-		t.Fatalf("expected hourly rate %d, got %d", wantHourly, summary.HourlyRateMicroCents)
-	}
+	testkit.Requiref(t, summary.HourlyRateMicroCents == wantHourly, "expected hourly rate %d, got %d", wantHourly, summary.HourlyRateMicroCents)
 }

@@ -7,6 +7,7 @@ import (
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestHistoricalPublishedOrderRequiresExactActualPredecessorAndOriginalTime(t *testing.T) {
@@ -72,9 +73,7 @@ func TestHistoricalPublishedOrderFallbackPreservesOldClockOnlyFromVerifiedBaseli
 			if rule.PhysicalOrder == nil || rule.PhysicalOrder.OrderedEdgeIDs[0] != want || (rule.PhysicalOrder.QualityObservedAt != nil) != verified {
 				t.Fatal("old verified order expired or unauthenticated timestamp bypassed retention", verified, rule.PhysicalOrder)
 			}
-			if verified && !rule.PhysicalOrder.QualityObservedAt.Equal(at) {
-				t.Fatal("fallback renewed old timestamp")
-			}
+			testkit.Require(t, !(verified && !rule.PhysicalOrder.QualityObservedAt.Equal(at)), "fallback renewed old timestamp")
 		}
 	}
 }

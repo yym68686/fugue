@@ -26,6 +26,7 @@ import (
 	"fugue/internal/routebinding"
 	"fugue/internal/routeprobe"
 	"fugue/internal/routeproof"
+	"fugue/internal/testkit"
 )
 
 func TestAgentGrantRejectsCallerChosenIdentityAndUnprivilegedPreview(t *testing.T) {
@@ -47,9 +48,7 @@ func TestAgentGrantRejectsCallerChosenIdentityAndUnprivilegedPreview(t *testing.
 	}
 	mustNoErr(t, os.Remove(f.s.agentEdgeSigningKeyFile))
 	r := performJSONRequest(t, f.s, http.MethodGet, "/v1/agent/edge-candidates", f.runtimeKey, nil)
-	if r.Code != 503 {
-		t.Fatal("missing independent key did not fail closed", r.Code)
-	}
+	testkit.Require(t, r.Code == 503, "missing independent key did not fail closed", r.Code)
 	if _, err := os.Stat(f.s.agentEdgeSigningKeyFile); !os.IsNotExist(err) {
 		t.Fatal("request generated a new trust root")
 	}
@@ -136,13 +135,9 @@ func setupAgentAuthorityFixture(t *testing.T, fullBaseline ...bool) agentAuthori
 				keys := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "key", Keys: map[string]string{"key": "synthetic-agent-edge-capability"}}
 				claims := platformcontrol.PlatformComponentIdentityClaims{CredentialID: "test", Component: member.Component, NodeID: member.NodeID, ScopeKey: "global", ArtifactKinds: []string{child.ArtifactKind}}
 				token, e := platformcontrol.IssuePlatformComponentIdentity(keys, claims, time.Now(), time.Minute)
-				if e != nil {
-					t.Fatal(e)
-				}
+				testkit.Require(t, e == nil, e)
 				claims, e = platformcontrol.ParsePlatformComponentIdentity(keys, token, time.Now())
-				if e != nil {
-					t.Fatal(e)
-				}
+				testkit.Require(t, e == nil, e)
 				h := platformcontrol.PlatformConsumerHeartbeatEnvelope{ConsumerID: member.ConsumerID, Component: member.Component, NodeID: member.NodeID, ArtifactKind: child.ArtifactKind, ScopeKey: "global", ReleaseSetID: c.ReleaseArtifact.ID, ExpectedConsumerSetID: set.ID, FencingToken: release.FencingToken, ProtocolVersion: "v1", SchemaVersion: "v1", Sequence: int64(phase + 1), IssuedAt: time.Now().UTC(), Nonce: model.NewID("nonce"), GenerationSequence: child.GenerationSequence, DesiredGeneration: child.Generation, ActualGeneration: child.Generation, LKGGeneration: child.Generation, ApplyStatus: "applied", ProbeStatus: "passed", CompatibilityCapabilities: []string{platformcontrol.TrafficReleaseCapabilityV1}}
 				if channel == "shadow" {
 					h.ActualGeneration = ""
@@ -152,9 +147,7 @@ func setupAgentAuthorityFixture(t *testing.T, fullBaseline ...bool) agentAuthori
 					h.ProbeStatus = "shadow_validated"
 				}
 				h.EvidenceHash, e = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(h)
-				if e != nil {
-					t.Fatal(e)
-				}
+				testkit.Require(t, e == nil, e)
 				if _, e = st.AcceptTrustedPlatformConsumerHeartbeat(claims, set.ID, h, time.Now(), platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}); e != nil {
 					t.Fatal(e)
 				}
@@ -170,9 +163,7 @@ func setupAgentAuthorityFixture(t *testing.T, fullBaseline ...bool) agentAuthori
 	ring := agentedge.PrivateKeyring{Schema: agentedge.PrivateKeyringSchema, Generation: 1, Keys: []agentedge.PrivateKeyConfig{{PublicKeyConfig: agentedge.PublicKeyConfig{KeyID: "key-a", PublicKey: base64.RawURLEncoding.EncodeToString(public), NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour)}, PrivateKey: base64.RawURLEncoding.EncodeToString(private)}}}
 	raw, _ := json.Marshal(ring)
 	s.agentEdgeSigningKeyFile = filepath.Join(t.TempDir(), "signing.json")
-	if err = os.WriteFile(s.agentEdgeSigningKeyFile, raw, 0600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(s.agentEdgeSigningKeyFile, raw, 0600))
 	keys, err := ring.Public().PublicKeys()
 	mustNoErr(t, err)
 	p := agentedge.AuthorityPolicy{SchemaVersion: agentedge.AuthorityPolicySchema, Generation: "agent-authority", Scope: agentedge.PolicyScope, Mode: "shadow", Origin: "https://api.example.test", SigningKeyID: "key-a", TopologyIntentArtifactID: c.IntentArtifact.ID, TopologyIntentDigest: c.IntentArtifact.ContentHash,
@@ -207,9 +198,7 @@ func setupAgentAuthorityFixture(t *testing.T, fullBaseline ...bool) agentAuthori
 	snapshots := map[string]model.EdgeRouteIntentSnapshot{}
 	for _, cell := range topology.Cells {
 		snapshot, found, err := s.edgeRouteIntentSnapshotFromTrafficRelease(cell.ServingGroupID())
-		if err != nil || !found {
-			t.Fatal("source unavailable", err)
-		}
+		testkit.Require(t, !(err != nil || !found), "source unavailable", err)
 		snapshots[cell.ServingGroupID()] = snapshot
 	}
 	s.agentEdgeProbe = func(_ context.Context, host, path, address, state string, timeout time.Duration) (routeprobe.Proof, error) {
@@ -263,21 +252,15 @@ func TestAgentGrantBindsRuntimeAndEveryPathWithoutChangingTraffic(t *testing.T) 
 	v, err := agentedge.Verify(r.Body.Bytes(), f.keys, f.runtimeID, f.policy.Origin, nil, time.Now())
 	mustNoErr(t, err)
 	g := v.View()
-	if g.Mode != "shadow" || len(g.Candidates) != 2 || g.MinimumCandidates != 1 || g.MinDistinctCells != 1 || g.Policy.DesiredDistinctCells != 2 {
-		t.Fatalf("wrong grant: %+v", g)
-	}
+	testkit.Requiref(t, !(g.Mode != "shadow" || len(g.Candidates) != 2 || g.MinimumCandidates != 1 || g.MinDistinctCells != 1 || g.Policy.DesiredDistinctCells != 2), "wrong grant: %+v", g)
 	for _, c := range g.Candidates {
-		if len(c.RouteDigests) != 2 || !slices.IsSorted(c.RouteDigests) || c.Publication.ReleaseSetID != f.compiled.ReleaseArtifact.ID {
-			t.Fatal("missing path/publication binding")
-		}
+		testkit.Require(t, !(len(c.RouteDigests) != 2 || !slices.IsSorted(c.RouteDigests) || c.Publication.ReleaseSetID != f.compiled.ReleaseArtifact.ID), "missing path/publication binding")
 	}
 	if _, err = agentedge.Verify(r.Body.Bytes(), f.keys, "runtime-foreign", f.policy.Origin, nil, time.Now()); err == nil {
 		t.Fatal("foreign runtime accepted grant")
 	}
 	after, afterRelease, _, _ := f.s.selectTrafficRouteRelease("edge-group-a")
-	if !reflect.DeepEqual(before, after) || !reflect.DeepEqual(beforeRelease, afterRelease) {
-		t.Fatal("read-only grant issuance changed traffic authority")
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(before, after) || !reflect.DeepEqual(beforeRelease, afterRelease)), "read-only grant issuance changed traffic authority")
 	preview := performJSONRequest(t, f.s, http.MethodGet, "/v1/admin/agent-edge/preview?runtime_id="+f.runtimeID, f.admin, nil)
 	var result agentEdgePreview
 	mustDecodeJSON(t, preview, &result)
@@ -285,9 +268,7 @@ func TestAgentGrantBindsRuntimeAndEveryPathWithoutChangingTraffic(t *testing.T) 
 		t.Fatal("preview signed or authorized traffic", preview.Body.String())
 	}
 	trust := performJSONRequest(t, f.s, http.MethodGet, "/v1/admin/agent-edge/trust", f.admin, nil)
-	if trust.Code != 200 || strings.Contains(trust.Body.String(), "private_key") || !strings.Contains(trust.Body.String(), "public_key") {
-		t.Fatal("private material exposed", trust.Code)
-	}
+	testkit.Require(t, !(trust.Code != 200 || strings.Contains(trust.Body.String(), "private_key") || !strings.Contains(trust.Body.String(), "public_key")), "private material exposed", trust.Code)
 }
 
 func TestAgentGrantRejectsStaleForeignAndIncompleteEvidence(t *testing.T) {
@@ -362,9 +343,7 @@ func TestAgentGrantKeepsIndependentCellWhenAnotherPublicationChanges(t *testing.
 	mustNoErr(t, err)
 	for i, child := range []model.PlatformArtifact{next.RouteArtifact, next.DNSArtifact, next.TLSArtifact} {
 		set, e := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: next.ReleaseArtifact.ID, ArtifactReleaseID: shadow.ID, ArtifactKind: child.ArtifactKind, ScopeKey: "global", Generation: child.Generation, Revision: int64(i + 1), Topology: platformcontrol.ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: "edge-a", EdgeGroupID: "edge-group-a"}}, DNSNodes: []model.DNSNode{{ID: "dns-a", PhysicalNodeID: "dns-a", EdgeGroupID: "edge-group-a", Zone: "example.test"}}}})
-		if e != nil {
-			t.Fatal(e)
-		}
+		testkit.Require(t, e == nil, e)
 		if _, e = f.s.store.CreatePlatformExpectedConsumerSet(set); e != nil {
 			t.Fatal(e)
 		}
@@ -373,9 +352,7 @@ func TestAgentGrantKeepsIndependentCellWhenAnotherPublicationChanges(t *testing.
 	var once sync.Once
 	var publicationErr error
 	previous, previousRelease, found, err := f.s.selectTrafficRouteRelease("edge-group-a")
-	if err != nil || !found {
-		t.Fatal("fixture missing original cell authority", found, err)
-	}
+	testkit.Require(t, !(err != nil || !found), "fixture missing original cell authority", found, err)
 	var published model.PlatformArtifactRelease
 	f.s.agentEdgeProbe = func(ctx context.Context, host, path, address, state string, timeout time.Duration) (routeprobe.Proof, error) {
 		once.Do(func() {
@@ -384,27 +361,19 @@ func TestAgentGrantKeepsIndependentCellWhenAnotherPublicationChanges(t *testing.
 		return original(ctx, host, path, address, state, timeout)
 	}
 	grant, _, diagnostics, err := f.s.captureAgentEdgeGrant(context.Background(), f.runtimeID, "")
-	if publicationErr != nil {
-		t.Fatal(publicationErr)
-	}
-	if err != nil || len(grant.Candidates) != 1 || grant.Candidates[0].EdgeID != "edge-b" || diagnostics["edge-a"] != "cell_publication_changed" {
-		t.Fatal("one cell's update revoked unrelated stable authority", grant, diagnostics, err)
-	}
-	if !f.s.agentGrantAuthorityUnchanged(grant) {
-		t.Fatal("surviving independent publication was not valid for signing")
-	}
+	testkit.Require(t, publicationErr == nil, publicationErr)
+	testkit.Require(t, !(err != nil || len(grant.Candidates) != 1 || grant.Candidates[0].EdgeID != "edge-b" || diagnostics["edge-a"] != "cell_publication_changed"), "one cell's update revoked unrelated stable authority", grant, diagnostics, err)
+	testkit.Require(t, f.s.agentGrantAuthorityUnchanged(grant), "surviving independent publication was not valid for signing")
 	receipts := captureReceipts(t, f.s)
 	observed := captureSelectionPublication(next.ReleaseArtifact.ID, next.ReleaseArtifact.ContentHash, published.ID, published.ReleaseChannel, published.FencingToken)
 	want := &capturePublicationPair{
 		Expected: captureSelectionPublication(previous.ID, previous.ContentHash, previousRelease.ID, previousRelease.ReleaseChannel, previousRelease.FencingToken),
 		Observed: &observed,
 	}
-	if len(receipts) != 1 || !slices.ContainsFunc(receipts[0].Events, func(e captureEvent) bool {
+	testkit.Require(t, !(len(receipts) != 1 || !slices.ContainsFunc(receipts[0].Events, func(e captureEvent) bool {
 		return e.Stage == "cell_publication_changed" && e.Node == "edge-a" &&
 			e.Rejection == "selection_mismatch" && reflect.DeepEqual(e.Publication, want)
-	}) {
-		t.Fatal("final rejected authority comparison was not captured", receipts)
-	}
+	})), "final rejected authority comparison was not captured", receipts)
 }
 
 func TestAgentGrantPreservesExplicitSurvivorFloorAndRechecksAuthority(t *testing.T) {
@@ -417,19 +386,13 @@ func TestAgentGrantPreservesExplicitSurvivorFloorAndRechecksAuthority(t *testing
 		return original(ctx, host, path, address, state, timeout)
 	}
 	grant, _, diagnostics, err := f.s.captureAgentEdgeGrant(context.Background(), f.runtimeID, "edge-foreign")
-	if err != nil || len(grant.Candidates) != 1 || grant.Candidates[0].EdgeID != "edge-a" || grant.MinimumCandidates != 1 || grant.Policy.DesiredDistinctCells != 2 || diagnostics["edge-b"] == "" {
-		t.Fatal("desired redundancy became an implicit availability veto", grant, diagnostics, err)
-	}
-	if !f.s.agentGrantAuthorityUnchanged(grant) {
-		t.Fatal("current authority rejected")
-	}
+	testkit.Require(t, !(err != nil || len(grant.Candidates) != 1 || grant.Candidates[0].EdgeID != "edge-a" || grant.MinimumCandidates != 1 || grant.Policy.DesiredDistinctCells != 2 || diagnostics["edge-b"] == ""), "desired redundancy became an implicit availability veto", grant, diagnostics, err)
+	testkit.Require(t, f.s.agentGrantAuthorityUnchanged(grant), "current authority rejected")
 	p := f.policy
 	p.Generation = "stricter-agent-policy"
 	p.Constraint.MinCandidates = 2
 	f.publishPolicy(t, p)
-	if f.s.agentGrantAuthorityUnchanged(grant) {
-		t.Fatal("superseded policy remained valid for signing")
-	}
+	testkit.Require(t, !f.s.agentGrantAuthorityUnchanged(grant), "superseded policy remained valid for signing")
 	if _, _, _, err = f.s.captureAgentEdgeGrant(context.Background(), f.runtimeID, "edge-a"); err == nil {
 		t.Fatal("explicit hard minimum was relaxed during outage")
 	}
@@ -445,12 +408,8 @@ func TestAgentConstraintIntersectionNeverWidensExistingRoutePolicy(t *testing.T)
 	existing.MinDistinctDomains = map[string]int{"provider": 2}
 	existing.FactMaxAgeSeconds = 60
 	combined, err := combineAgentConstraints(base, []platformconfig.EdgeSelectionConstraint{existing})
-	if err != nil || !reflect.DeepEqual(combined.AllowedPoolIDs, []string{"pool-b"}) || !reflect.DeepEqual(combined.AllowedCountries, []string{"de"}) || combined.MinCandidates != 2 || combined.MinDistinctCells != 2 || combined.MinDistinctDomains["provider"] != 2 || combined.FactMaxAgeSeconds != 60 {
-		t.Fatal("signed route constraint weakened", combined, err)
-	}
-	if len(base.MinDistinctDomains) != 1 {
-		t.Fatal("authority policy mutated")
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(combined.AllowedPoolIDs, []string{"pool-b"}) || !reflect.DeepEqual(combined.AllowedCountries, []string{"de"}) || combined.MinCandidates != 2 || combined.MinDistinctCells != 2 || combined.MinDistinctDomains["provider"] != 2 || combined.FactMaxAgeSeconds != 60), "signed route constraint weakened", combined, err)
+	testkit.Require(t, len(base.MinDistinctDomains) == 1, "authority policy mutated")
 	existing.AllowedPoolIDs = []string{"pool-foreign"}
 	if _, err = combineAgentConstraints(base, []platformconfig.EdgeSelectionConstraint{existing}); err == nil {
 		t.Fatal("disjoint pools accepted")
@@ -476,28 +435,18 @@ func TestInitialAgentShadowPolicyCannotAuthorizeActiveTraffic(t *testing.T) {
 			t.Fatal(err)
 		}
 		got, _, release, err := s.currentAgentAuthority()
-		if mode == "shadow" && (err != nil || got.Mode != "shadow" || release.ReleaseChannel != "shadow") {
-			t.Fatal("initial observational policy unavailable", err)
-		}
-		if mode == "active" && err == nil {
-			t.Fatal("shadow publication authorized active requests")
-		}
+		testkit.Require(t, !(mode == "shadow" && (err != nil || got.Mode != "shadow" || release.ReleaseChannel != "shadow")), "initial observational policy unavailable", err)
+		testkit.Require(t, !(mode == "active" && err == nil), "shadow publication authorized active requests")
 	}
 }
 
 func TestAuthorityServiceMappingAcceptsNeutralIDsWithoutImplicitCountry(t *testing.T) {
 	services, err := parseEdgeAuthorityServices(`{"cell-public-a":"edge-control-public-a","edge-group-country-us":"edge-control-us"}`)
-	if err != nil || len(services) != 2 || services["cell-public-a"] != "edge-control-public-a" {
-		t.Fatal("neutral authority service mapping rejected", services, err)
-	}
+	testkit.Require(t, !(err != nil || len(services) != 2 || services["cell-public-a"] != "edge-control-public-a"), "neutral authority service mapping rejected", services, err)
 	for _, id := range []string{"cell-public-a", "cell-public-b", "edge-group-country-de"} {
-		if !trafficSourceGroup.MatchString(id) {
-			t.Fatal("neutral traffic selector rejected", id)
-		}
+		testkit.Require(t, trafficSourceGroup.MatchString(id), "neutral traffic selector rejected", id)
 	}
 	for _, id := range []string{"cell-", "cell-A", "cell-a/../../other", "country-us"} {
-		if trafficSourceGroup.MatchString(id) {
-			t.Fatal("malformed or implicit country authority accepted", id)
-		}
+		testkit.Require(t, !trafficSourceGroup.MatchString(id), "malformed or implicit country authority accepted", id)
 	}
 }

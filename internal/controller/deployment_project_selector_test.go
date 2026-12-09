@@ -11,6 +11,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestApplyObjectPreservesMovedProjectDeploymentSelectorUnderZeroDowntime(t *testing.T) {
@@ -166,15 +167,9 @@ func TestPreserveMovedProjectDeploymentSelectorRejectsNonProjectChanges(t *testi
 		}
 	}
 
-	if preserveMovedProjectDeploymentSelectorFromLive(base("t1", "p1", "a1", ""), base("t2", "p2", "a1", "")) {
-		t.Fatal("different tenant must not be preserved")
-	}
-	if preserveMovedProjectDeploymentSelectorFromLive(base("t1", "p1", "a1", ""), base("t1", "p2", "a2", "")) {
-		t.Fatal("different app must not be preserved")
-	}
-	if preserveMovedProjectDeploymentSelectorFromLive(base("t1", "p1", "a1", "1"), base("t1", "p2", "a1", "2")) {
-		t.Fatal("different fence epoch must not be preserved")
-	}
+	testkit.Require(t, !preserveMovedProjectDeploymentSelectorFromLive(base("t1", "p1", "a1", ""), base("t2", "p2", "a1", "")), "different tenant must not be preserved")
+	testkit.Require(t, !preserveMovedProjectDeploymentSelectorFromLive(base("t1", "p1", "a1", ""), base("t1", "p2", "a2", "")), "different app must not be preserved")
+	testkit.Require(t, !preserveMovedProjectDeploymentSelectorFromLive(base("t1", "p1", "a1", "1"), base("t1", "p2", "a1", "2")), "different fence epoch must not be preserved")
 }
 
 func TestRolloutIntentClassifiesProjectMoveOnlyAsOnlineEnvironmentUpdate(t *testing.T) {
@@ -220,9 +215,7 @@ func TestManagedAppLiveGuardRecoversMovedProjectServingBaselineAfterFailedDeploy
 	svc := &Service{Store: state, Renderer: runtime.Renderer{}}
 	// Live Deployment was deployed under sourceProject before move-project.
 	live, found := svc.expectedManagedAppDeployment(svc.Renderer.PrepareApp(app), runtime.SchedulingConstraints{})
-	if !found {
-		t.Fatal("expected live deployment")
-	}
+	testkit.Require(t, found, "expected live deployment")
 	managedAppLiveGuardMarkReady(&live, 1)
 
 	// Move the app in store to targetProject.
@@ -256,12 +249,8 @@ func TestManagedAppLiveGuardRecoversMovedProjectServingBaselineAfterFailedDeploy
 		managed.Spec.Scheduling,
 	)
 	mustNoErr(t, err)
-	if prepared.Spec.Image != desired.Spec.Image {
-		t.Fatalf("expected desired image %q, got %q", desired.Spec.Image, prepared.Spec.Image)
-	}
-	if prepared.Spec.RolloutIntent != model.AppRolloutIntentOnlineImageUpdate {
-		t.Fatalf("expected online image update rollout intent, got %q", prepared.Spec.RolloutIntent)
-	}
+	testkit.Requiref(t, prepared.Spec.Image == desired.Spec.Image, "expected desired image %q, got %q", desired.Spec.Image, prepared.Spec.Image)
+	testkit.Requiref(t, prepared.Spec.RolloutIntent == model.AppRolloutIntentOnlineImageUpdate, "expected online image update rollout intent, got %q", prepared.Spec.RolloutIntent)
 }
 
 func TestManagedAppLiveGuardRecoversMovedProjectServingBaselineFromEnvAfterSecondMove(t *testing.T) {
@@ -284,9 +273,7 @@ func TestManagedAppLiveGuardRecoversMovedProjectServingBaselineFromEnvAfterSecon
 	// (so Deployment preserves projectA selector/template label while running projectB release),
 	// then moved again to projectC before Deployment updates.
 	live, found := svc.expectedManagedAppDeployment(svc.Renderer.PrepareApp(app), runtime.SchedulingConstraints{})
-	if !found {
-		t.Fatal("expected live deployment")
-	}
+	testkit.Require(t, found, "expected live deployment")
 	live.Spec.Template.Metadata.Labels[runtime.FugueLabelProjectID] = projectA.ID
 	managedAppLiveGuardMarkReady(&live, 1)
 
@@ -318,10 +305,6 @@ func TestManagedAppLiveGuardRecoversMovedProjectServingBaselineFromEnvAfterSecon
 		managed.Spec.Scheduling,
 	)
 	mustNoErr(t, err)
-	if prepared.Spec.Image != desired.Spec.Image {
-		t.Fatalf("expected desired image %q, got %q", desired.Spec.Image, prepared.Spec.Image)
-	}
-	if prepared.Spec.RolloutIntent != model.AppRolloutIntentOnlineImageUpdate {
-		t.Fatalf("expected online image update rollout intent, got %q", prepared.Spec.RolloutIntent)
-	}
+	testkit.Requiref(t, prepared.Spec.Image == desired.Spec.Image, "expected desired image %q, got %q", desired.Spec.Image, prepared.Spec.Image)
+	testkit.Requiref(t, prepared.Spec.RolloutIntent == model.AppRolloutIntentOnlineImageUpdate, "expected online image update rollout intent, got %q", prepared.Spec.RolloutIntent)
 }

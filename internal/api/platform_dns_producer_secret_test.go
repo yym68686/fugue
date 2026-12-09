@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformproducer"
+	"fugue/internal/testkit"
 )
 
 func TestDNSProducerDraftHTTPRecognizesOnlyTypedFence(t *testing.T) {
@@ -57,14 +58,10 @@ func TestDNSProducerDraftHTTPRecognizesOnlyTypedFence(t *testing.T) {
 			stored, err := s.store.GetPlatformArtifact(draft.Artifact.ID)
 			mustNoErr(t, err)
 			after, _ := json.Marshal(stored.Content)
-			if string(before) != string(after) {
-				t.Fatal("secret scan mutated signed input")
-			}
+			testkit.Require(t, string(before) == string(after), "secret scan mutated signed input")
 			if scenario == "valid" {
 				decoded, err := platformproducer.Decode(stored)
-				if err != nil || decoded.DNSSource.ProducerPolicy.FencingToken != p.DNSSource.ProducerPolicy.FencingToken {
-					t.Fatal("publication fence was erased", err)
-				}
+				testkit.Require(t, !(err != nil || decoded.DNSSource.ProducerPolicy.FencingToken != p.DNSSource.ProducerPolicy.FencingToken), "publication fence was erased", err)
 			}
 		})
 	}

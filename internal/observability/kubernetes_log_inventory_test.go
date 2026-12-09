@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -19,9 +20,7 @@ func TestReceiverDoesNotDiscoverPodsUntilAuthorized(t *testing.T) {
 	var requests atomic.Int32
 	cfg := Config{KubernetesLogNodeName: "node", KubernetesLogNamespaces: []string{"ns"}}
 	c, p := coverageCollector(t, cfg, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/namespaces/ns/pods" {
-			t.Errorf("receiver attempted discovery outside its authorized namespace: %s", r.URL.Path)
-		}
+		testkit.Checkf(t, r.URL.Path == "/api/v1/namespaces/ns/pods", "receiver attempted discovery outside its authorized namespace: %s", r.URL.Path)
 		requests.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Query().Get("watch") == "true" {
@@ -45,9 +44,7 @@ func TestReceiverDoesNotDiscoverPodsUntilAuthorized(t *testing.T) {
 	assertStandby := func() {
 		t.Helper()
 		outcome, err := c.collectCheckpointedCycle(t.Context(), &loaded)
-		if err != nil || outcome != "standby" || c.podInventory != nil || requests.Load() != 0 || loaded || c.checkpoint.acquired {
-			t.Fatalf("unselected receiver did not stay idle: outcome=%s err=%v", outcome, err)
-		}
+		testkit.Requiref(t, !(err != nil || outcome != "standby" || c.podInventory != nil || requests.Load() != 0 || loaded || c.checkpoint.acquired), "unselected receiver did not stay idle: outcome=%s err=%v", outcome, err)
 	}
 	assertStandby()
 	api.lease.Annotations[logCheckpointSeedOriginAnnotation] = "reserved"
@@ -164,11 +161,9 @@ func TestNodeLogInventoryUsesOneListForMultipleCycles(t *testing.T) {
 	})
 	for range 20 {
 		targets, inventory, ok := c.kubernetesLogTargets(ctx, "fixture=managed")
-		if !ok || inventory.matchedPods != 1 || len(targets) != 1 || targets[0].pod.UID != "first" ||
+		testkit.Require(t, !(!ok || inventory.matchedPods != 1 || len(targets) != 1 || targets[0].pod.UID != "first" ||
 			len(targets[0].pod.Spec.Containers[0].Env) != 0 ||
-			targets[0].pod.Labels[kubernetesLabelFugueTenantID] != "tenant" || targets[0].pod.Labels["discard"] != "" {
-			t.Fatal("watch changed source coverage, identity, or retained unnecessary Pod metadata")
-		}
+			targets[0].pod.Labels[kubernetesLabelFugueTenantID] != "tenant" || targets[0].pod.Labels["discard"] != ""), "watch changed source coverage, identity, or retained unnecessary Pod metadata")
 	}
 	if lists.Load() != 1 || watches.Load() != 1 {
 		t.Fatalf("cycles repeated discovery: lists=%d watches=%d", lists.Load(), watches.Load())

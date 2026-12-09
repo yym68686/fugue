@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -30,13 +31,9 @@ func TestImageInventoryCannotClaimAnActiveProbe(t *testing.T) {
 	mustNoErr(t, err)
 	var result imageVerification
 	mustNoErr(t, json.Unmarshal(out.Bytes(), &result))
-	if result.Verified || !result.InventoryReady || result.EvidenceKind != "inventory" {
-		t.Fatal(result)
-	}
+	testkit.Require(t, !(result.Verified || !result.InventoryReady || result.EvidenceKind != "inventory"), result)
 	for _, call := range calls {
-		if !strings.HasPrefix(call, "GET ") {
-			t.Fatalf("inventory check mutated state: %s", call)
-		}
+		testkit.Requiref(t, strings.HasPrefix(call, "GET "), "inventory check mutated state: %s", call)
 	}
 }
 func TestImageReplicaFreshnessRequiresMatchingDigestAndTime(t *testing.T) {
@@ -46,15 +43,11 @@ func TestImageReplicaFreshnessRequiresMatchingDigestAndTime(t *testing.T) {
 	future := now.Add(time.Hour)
 	expired := now.Add(-time.Second)
 	base := model.ImageReplica{Status: "present", Digest: "sha256:known", LastVerifiedAt: &fresh}
-	if !imageReplicaFresh(base, base.Digest, now, 15*time.Minute) {
-		t.Fatal("fresh evidence rejected")
-	}
+	testkit.Require(t, imageReplicaFresh(base, base.Digest, now, 15*time.Minute), "fresh evidence rejected")
 	for _, mutate := range []func(*model.ImageReplica){func(r *model.ImageReplica) { r.LastVerifiedAt = nil }, func(r *model.ImageReplica) { r.LastVerifiedAt = &old }, func(r *model.ImageReplica) { r.LastVerifiedAt = &future }, func(r *model.ImageReplica) { r.Digest = "other" }, func(r *model.ImageReplica) { r.LeaseExpiresAt = &expired }, func(r *model.ImageReplica) { r.Status = "missing" }} {
 		r := base
 		mutate(&r)
-		if imageReplicaFresh(r, base.Digest, now, 15*time.Minute) {
-			t.Fatalf("accepted invalid replica %+v", r)
-		}
+		testkit.Requiref(t, !imageReplicaFresh(r, base.Digest, now, 15*time.Minute), "accepted invalid replica %+v", r)
 	}
 }
 func TestImagePinAndReplicateUseAuthorizedImmutableIdentity(t *testing.T) {
@@ -70,14 +63,10 @@ func TestImagePinAndReplicateUseAuthorizedImmutableIdentity(t *testing.T) {
 			t.Error(err)
 		}
 		if strings.HasSuffix(r.URL.Path, "pins") {
-			if request["reason"] != "user_pin" || request["app_id"] != "app_test" {
-				t.Error(request)
-			}
+			testkit.Check(t, !(request["reason"] != "user_pin" || request["app_id"] != "app_test"), request)
 			fmt.Fprint(w, `{"pin":{"id":"pin_test"}}`)
 		} else {
-			if request["image_id"] != "img_test" || request["target_cluster_node_name"] != "worker-test" {
-				t.Error(request)
-			}
+			testkit.Check(t, !(request["image_id"] != "img_test" || request["target_cluster_node_name"] != "worker-test"), request)
 			fmt.Fprint(w, `{"task":{"id":"task_test","status":"pending"}}`)
 		}
 	}))
@@ -87,9 +76,7 @@ func TestImagePinAndReplicateUseAuthorizedImmutableIdentity(t *testing.T) {
 		err := runWithStreams(append([]string{"--base-url", srv.URL, "--token", "test", "--json"}, args...), &out, &stderr)
 		mustNoErr(t, err)
 	}
-	if calls != 2 {
-		t.Fatal(calls)
-	}
+	testkit.Require(t, calls == 2, calls)
 }
 
 func TestActiveImageProbeRequiresRealTaskAndFreshMatchingNode(t *testing.T) {
@@ -107,9 +94,7 @@ func TestActiveImageProbeRequiresRealTaskAndFreshMatchingNode(t *testing.T) {
 				posts++
 				var req nodeUpdateTaskCreateRequest
 				json.NewDecoder(r.Body).Decode(&req)
-				if req.Type != model.NodeUpdateTaskTypeVerifyImageCache || req.Payload["digest"] != digest || req.ClusterNodeName != "node-test" {
-					t.Error(req)
-				}
+				testkit.Check(t, !(req.Type != model.NodeUpdateTaskTypeVerifyImageCache || req.Payload["digest"] != digest || req.ClusterNodeName != "node-test"), req)
 				json.NewEncoder(w).Encode(map[string]any{"task": task})
 			} else {
 				json.NewEncoder(w).Encode(map[string]any{"tasks": []model.NodeUpdateTask{task}})

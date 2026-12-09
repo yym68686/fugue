@@ -13,6 +13,7 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/tcpdiag"
+	"fugue/internal/testkit"
 )
 
 func TestOriginProbeAllRoutesUsesBoundedRoundRobinWithoutBusinessBytes(t *testing.T) {
@@ -51,9 +52,7 @@ func TestOriginProbeAllRoutesUsesBoundedRoundRobinWithoutBusinessBytes(t *testin
 	for _, sample := range service.originNetworkSamples() {
 		seen[sample.Hostname] = true
 	}
-	if len(seen) != 5 {
-		t.Fatal("quiet route never received a controlled probe", seen)
-	}
+	testkit.Require(t, len(seen) == 5, "quiet route never received a controlled probe", seen)
 }
 
 func TestOriginProbeSeparatesWeightedReleasesWithoutBusinessBytes(t *testing.T) {
@@ -93,17 +92,11 @@ func TestOriginProbeSeparatesWeightedReleasesWithoutBusinessBytes(t *testing.T) 
 			}
 			for cycle := 0; cycle < 2; cycle++ {
 				service.probeOriginNetworkOnce(context.Background(), now.Add(time.Duration(cycle)*30*time.Second), dial, func(net.Conn) tcpdiag.Snapshot { return tcpdiag.Snapshot{} })
-				if len(attempts) != cycle+1 {
-					t.Fatal("version-specific probe exceeded or lost its round-robin budget", attempts)
-				}
+				testkit.Require(t, len(attempts) == cycle+1, "version-specific probe exceeded or lost its round-robin budget", attempts)
 			}
-			if strings.Join(attempts, ",") != "192.0.2.22:8080,192.0.2.21:8080" || len(service.originNetworkSamples()) != 0 {
-				t.Fatal("weighted probe used the wrong address or polluted route-level metrics", attempts)
-			}
+			testkit.Require(t, !(strings.Join(attempts, ",") != "192.0.2.22:8080,192.0.2.21:8080" || len(service.originNetworkSamples()) != 0), "weighted probe used the wrong address or polluted route-level metrics", attempts)
 			for _, conn := range connections {
-				if conn.writes.Load() != 0 || !conn.closed.Load() {
-					t.Fatal("shadow/direct probe sent business bytes or leaked a socket")
-				}
+				testkit.Require(t, !(conn.writes.Load() != 0 || !conn.closed.Load()), "shadow/direct probe sent business bytes or leaked a socket")
 			}
 		})
 	}
@@ -214,9 +207,7 @@ func TestOriginProbeConnectsWithoutApplicationBytes(t *testing.T) {
 	dial := func(ctx context.Context, network, target string) (net.Conn, error) {
 		attempts++
 		deadline, exists := ctx.Deadline()
-		if !exists || time.Until(deadline) > 2*time.Second || network != "tcp" || target != "app.tenant.svc.cluster.local:3000" {
-			t.Fatal("unbounded or foreign target", network, target, deadline)
-		}
+		testkit.Require(t, !(!exists || time.Until(deadline) > 2*time.Second || network != "tcp" || target != "app.tenant.svc.cluster.local:3000"), "unbounded or foreign target", network, target, deadline)
 		return connection, nil
 	}
 	inspect := func(net.Conn) tcpdiag.Snapshot { return tcpdiag.Snapshot{Available: true, RTTUsec: 22000} }
@@ -224,14 +215,10 @@ func TestOriginProbeConnectsWithoutApplicationBytes(t *testing.T) {
 	service.probeOriginNetworkOnce(context.Background(), now, dial, inspect)
 	service.probeOriginNetworkOnce(context.Background(), now.Add(time.Second), dial, inspect)
 	samples := service.originNetworkSamples()
-	if attempts != 1 || len(samples) != 1 || samples[0].Source != "service_endpoint_tcp_probe_v1" ||
+	testkit.Require(t, !(attempts != 1 || len(samples) != 1 || samples[0].Source != "service_endpoint_tcp_probe_v1" ||
 		samples[0].ServiceConnectFailed == nil || *samples[0].ServiceConnectFailed || samples[0].ServiceRTTMS == nil || *samples[0].ServiceRTTMS != 22 ||
-		connection.writes.Load() != 0 || !connection.closed.Load() {
-		t.Fatal("probe sent business bytes, exceeded budget or lost raw outcome", attempts, samples)
-	}
-	if samples[0].BundleVersion != "bundle-one" || samples[0].TrafficClass != "streaming" || model.ValidateEdgeNetworkSample(samples[0]) != nil {
-		t.Fatal("immutable route identity lost", samples)
-	}
+		connection.writes.Load() != 0 || !connection.closed.Load()), "probe sent business bytes, exceeded budget or lost raw outcome", attempts, samples)
+	testkit.Require(t, !(samples[0].BundleVersion != "bundle-one" || samples[0].TrafficClass != "streaming" || model.ValidateEdgeNetworkSample(samples[0]) != nil), "immutable route identity lost", samples)
 }
 
 func TestOriginProbeScheduledCadenceDoesNotLoseTicksToWakeupJitter(t *testing.T) {
@@ -248,9 +235,7 @@ func TestOriginProbeScheduledCadenceDoesNotLoseTicksToWakeupJitter(t *testing.T)
 		service.probeOriginNetworkOnce(context.Background(), scheduledAt, dial, inspect)
 		service.probeOriginNetworkOnce(context.Background(), scheduledAt.Add(time.Millisecond), dial, inspect)
 	}
-	if attempts != 4 || len(service.originNetworkSamples()) != 4 {
-		t.Fatal("scheduled cadence lost a tick or allowed an extra probe", attempts)
-	}
+	testkit.Require(t, !(attempts != 4 || len(service.originNetworkSamples()) != 4), "scheduled cadence lost a tick or allowed an extra probe", attempts)
 }
 
 func TestOriginProbeFailuresAndUnavailableKernelRemainUnknown(t *testing.T) {
@@ -264,9 +249,7 @@ func TestOriginProbeFailuresAndUnavailableKernelRemainUnknown(t *testing.T) {
 		}
 		service.probeOriginNetworkOnce(context.Background(), time.Now(), dial, func(net.Conn) tcpdiag.Snapshot { return tcpdiag.Snapshot{} })
 		samples := service.originNetworkSamples()
-		if len(samples) != 1 || samples[0].ServiceRTTMS != nil || samples[0].ServiceConnectFailed == nil || *samples[0].ServiceConnectFailed != failed {
-			t.Fatal("missing RTT fabricated zero or failure disappeared", samples)
-		}
+		testkit.Require(t, !(len(samples) != 1 || samples[0].ServiceRTTMS != nil || samples[0].ServiceConnectFailed == nil || *samples[0].ServiceConnectFailed != failed), "missing RTT fabricated zero or failure disappeared", samples)
 	}
 }
 
@@ -305,9 +288,7 @@ func TestOriginProbeRejectsUnservedAndUnconfiguredState(t *testing.T) {
 				t.Fatal("unserved state contacted origin")
 				return nil, nil
 			}, func(net.Conn) tcpdiag.Snapshot { return tcpdiag.Snapshot{} })
-			if len(service.originNetworkSamples()) != 0 {
-				t.Fatal("unserved evidence recorded")
-			}
+			testkit.Require(t, len(service.originNetworkSamples()) == 0, "unserved evidence recorded")
 		})
 	}
 }
@@ -319,9 +300,7 @@ func TestOriginProbeDropsResultIfServingIndexChanged(t *testing.T) {
 		service.routeIndex.Store(&edgeRouteIndex{})
 		return connection, nil
 	}, func(net.Conn) tcpdiag.Snapshot { return tcpdiag.Snapshot{Available: true, RTTUsec: 1} })
-	if len(service.originNetworkSamples()) != 0 || !connection.closed.Load() {
-		t.Fatal("changed serving artifact inherited an old measurement")
-	}
+	testkit.Require(t, !(len(service.originNetworkSamples()) != 0 || !connection.closed.Load()), "changed serving artifact inherited an old measurement")
 }
 
 func TestOriginProbeTargetRejectsExternalWeightedExcludedAndForeignRoutes(t *testing.T) {

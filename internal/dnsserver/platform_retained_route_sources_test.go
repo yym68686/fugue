@@ -25,6 +25,7 @@ import (
 	"fugue/internal/platformsafety"
 	"fugue/internal/routeprobe"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -204,16 +205,12 @@ func testPendingDNSSuccessorRetainedSource(t *testing.T, scenario string) {
 		renewalObserving.Store(false)
 		s.platformConsumerMu.Unlock()
 		if scenario == "selected renewal race" {
-			if !errors.Is(err, platformconsumer.ErrAssignmentChanged) || s.currentDNSServingState() != old {
-				t.Fatal("deselected publication acquired new serving facts", err)
-			}
+			testkit.Require(t, !(!errors.Is(err, platformconsumer.ErrAssignmentChanged) || s.currentDNSServingState() != old), "deselected publication acquired new serving facts", err)
 		} else if err != nil || s.currentDNSServingState() == old || s.platformServing.Load() != old {
 			t.Fatal("selected authority did not independently renew", err)
 		}
 		after, err := os.ReadFile(s.Config.CachePath + ".platform-serving.json")
-		if err != nil || string(after) != string(checkpointBefore) {
-			t.Fatal("selected renewal changed publication checkpoint", err)
-		}
+		testkit.Require(t, !(err != nil || string(after) != string(checkpointBefore)), "selected renewal changed publication checkpoint", err)
 		return
 	}
 	// A different signed DNS candidate is not yet ready. Its source endpoint
@@ -277,17 +274,13 @@ func testPendingDNSSuccessorRetainedSource(t *testing.T, scenario string) {
 			saved, err := os.ReadFile(s.Config.CachePath + ".platform-serving.json")
 			mustNoErr(t, err)
 			worker := s.newDNSRenewalWorker()
-			if worker == nil {
-				t.Fatal("independent renewer missing")
-			}
+			testkit.Require(t, worker != nil, "independent renewer missing")
 			longRenewalLease.Store(true)
 			renewalObserving.Store(true)
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()
 			mustNoErr(t, s.observeDNSRenewal(ctx, worker, probe))
-			if s.platformServing.Load() != loaded || s.currentDNSServingState() == loaded {
-				t.Fatal("renewal installed a configuration or failed to expose new facts")
-			}
+			testkit.Require(t, !(s.platformServing.Load() != loaded || s.currentDNSServingState() == loaded), "renewal installed a configuration or failed to expose new facts")
 			deadline := loaded.facts[0].Proof.ValidUntil
 			if wait := time.Until(deadline.Add(25 * time.Millisecond)); wait > 0 {
 				time.Sleep(wait)
@@ -306,9 +299,7 @@ func testPendingDNSSuccessorRetainedSource(t *testing.T, scenario string) {
 				t.Fatal("runtime facts disagreed with renewed queries or changed configuration lease", response.Code)
 			}
 			after, err := os.ReadFile(s.Config.CachePath + ".platform-serving.json")
-			if err != nil || string(after) != string(saved) || !s.currentDNSServingState().record.AppliedAt.Equal(loaded.record.AppliedAt) {
-				t.Fatal("renewal changed publication checkpoint or its original lease", err)
-			}
+			testkit.Require(t, !(err != nil || string(after) != string(saved) || !s.currentDNSServingState().record.AppliedAt.Equal(loaded.record.AppliedAt)), "renewal changed publication checkpoint or its original lease", err)
 			negative := func(context.Context, string, string, string, string, time.Duration) (routeprobe.Proof, error) {
 				return routeprobe.Proof{}, errors.New("authenticated endpoint failure")
 			}
@@ -331,12 +322,8 @@ func testPendingDNSSuccessorRetainedSource(t *testing.T, scenario string) {
 		answer := s.platformServing.Load().answer(question, "", time.Now())
 		unblock()
 		err := <-done
-		if answer.Rcode != dns.RcodeSuccess || len(answer.Answer) == 0 {
-			t.Fatal("candidate processing starved retained proof refresh before fallback", answer)
-		}
-		if err == nil {
-			t.Fatal("delayed pending successor unexpectedly applied")
-		}
+		testkit.Require(t, !(answer.Rcode != dns.RcodeSuccess || len(answer.Answer) == 0), "candidate processing starved retained proof refresh before fallback", answer)
+		testkit.Require(t, err != nil, "delayed pending successor unexpectedly applied")
 	} else if err := s.syncPlatformDNSServingOnce(context.Background(), probe, probeDNSServingSnapshot); err == nil {
 		t.Fatal("pending successor unexpectedly applied")
 	}
@@ -345,9 +332,7 @@ func testPendingDNSSuccessorRetainedSource(t *testing.T, scenario string) {
 		if scenario == "changed grant" {
 			// A control-plane observation race is not a negative physical proof.
 			// Original authorized proofs may serve only to their unchanged deadline.
-			if retained.record.RouteSources.Snapshot.SelectionDigest != old.record.RouteSources.Snapshot.SelectionDigest || !retained.record.AppliedAt.Equal(old.record.AppliedAt) {
-				t.Fatal("raced grant changed retained authority")
-			}
+			testkit.Require(t, !(retained.record.RouteSources.Snapshot.SelectionDigest != old.record.RouteSources.Snapshot.SelectionDigest || !retained.record.AppliedAt.Equal(old.record.AppliedAt)), "raced grant changed retained authority")
 			if a := retained.answer(question, "", time.Now().Add(31*time.Second)); a.Rcode != dns.RcodeServerFailure {
 				t.Fatal("raced grant extended original proof deadline", a)
 			}
@@ -355,36 +340,24 @@ func testPendingDNSSuccessorRetainedSource(t *testing.T, scenario string) {
 			t.Fatal("invalid retained source authorization granted DNS", a)
 		}
 		checkpointAfter, _ := os.ReadFile(s.Config.CachePath + ".platform-serving.json")
-		if string(checkpointBefore) != string(checkpointAfter) {
-			t.Fatal("rejected retained source replaced positive checkpoint")
-		}
+		testkit.Require(t, string(checkpointBefore) == string(checkpointAfter), "rejected retained source replaced positive checkpoint")
 		return
 	}
 	if a := retained.answer(question, "", time.Now()); a.Rcode != dns.RcodeSuccess || len(a.Answer) == 0 {
 		t.Fatalf("pending successor stranded positive DNS on an authorized source advance: %s; facts=%+v", a, retained.facts)
 	}
-	if retainedReads < 2 {
-		t.Fatal("retained source ownership was not independently rechecked")
-	}
-	if !reflect.DeepEqual(retained.record.Candidate, oldCandidate) || !retained.record.AppliedAt.Equal(old.record.AppliedAt) {
-		t.Fatal("retained refresh changed DNS intent or extended checkpoint age")
-	}
-	if retained.record.RouteSources.Snapshot.SelectionDigest != snapshot.SelectionDigest {
-		t.Fatal("retained configuration did not acquire its own current source context")
-	}
+	testkit.Require(t, retainedReads >= 2, "retained source ownership was not independently rechecked")
+	testkit.Require(t, !(!reflect.DeepEqual(retained.record.Candidate, oldCandidate) || !retained.record.AppliedAt.Equal(old.record.AppliedAt)), "retained refresh changed DNS intent or extended checkpoint age")
+	testkit.Require(t, retained.record.RouteSources.Snapshot.SelectionDigest == snapshot.SelectionDigest, "retained configuration did not acquire its own current source context")
 	checkpointAfter, _ := os.ReadFile(s.Config.CachePath + ".platform-serving.json")
 	var refreshedCheckpoint dnsServingCheckpoint
 	mustNoErr(t, json.Unmarshal(checkpointAfter, &refreshedCheckpoint))
 	if _, err := s.decodeDNSCheckpoint(checkpointAfter); err != nil {
 		t.Fatal("retained source checkpoint was not re-signed", err)
 	}
-	if !reflect.DeepEqual(refreshedCheckpoint.Candidate, oldCandidate) || !refreshedCheckpoint.AppliedAt.Equal(old.record.AppliedAt) || refreshedCheckpoint.RouteSources.Snapshot.SelectionDigest != snapshot.SelectionDigest {
-		t.Fatal("durable retained checkpoint lost DNS identity, age or refreshed source")
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(refreshedCheckpoint.Candidate, oldCandidate) || !refreshedCheckpoint.AppliedAt.Equal(old.record.AppliedAt) || refreshedCheckpoint.RouteSources.Snapshot.SelectionDigest != snapshot.SelectionDigest), "durable retained checkpoint lost DNS identity, age or refreshed source")
 	previousCheckpoint, err := os.ReadFile(s.Config.CachePath + ".platform-serving.json.previous")
-	if err != nil || string(previousCheckpoint) != string(checkpointBefore) {
-		t.Fatal("previous positive checkpoint was not retained")
-	}
+	testkit.Require(t, !(err != nil || string(previousCheckpoint) != string(checkpointBefore)), "previous positive checkpoint was not retained")
 	restarted := NewService(s.Config, nil)
 	restarted.PlatformTokenFile = s.PlatformTokenFile
 	if loaded, err := restarted.loadDNSServingCache(); !loaded || err != nil {
@@ -399,9 +372,7 @@ func testPendingDNSSuccessorRetainedSource(t *testing.T, scenario string) {
 	if a := restarted.platformServing.Load().answer(question, "", time.Now()); a.Rcode != dns.RcodeSuccess || len(a.Answer) == 0 {
 		t.Fatal("retained DNS could not recover through its own source authority after restart", a)
 	}
-	if !restarted.platformServing.Load().record.AppliedAt.Equal(old.record.AppliedAt) {
-		t.Fatal("restart renewed old configuration age")
-	}
+	testkit.Require(t, restarted.platformServing.Load().record.AppliedAt.Equal(old.record.AppliedAt), "restart renewed old configuration age")
 }
 
 func TestRetainedDNSSourceProofDeadlineIncludesDNSLKG(t *testing.T) {
@@ -409,7 +380,5 @@ func TestRetainedDNSSourceProofDeadlineIncludesDNSLKG(t *testing.T) {
 	context := &dnsroutesource.Context{RetainedDNSLKG: &model.PlatformLKGSnapshot{ExpiresAt: deadline}}
 	binding := &model.TrafficReleaseBinding{ReleaseID: "active-route", ScopeKey: "global"}
 	got := context.ProofDeadline(binding)
-	if !got.Equal(deadline) {
-		t.Fatal("retained DNS source proof is not bounded by its positive LKG", got)
-	}
+	testkit.Require(t, got.Equal(deadline), "retained DNS source proof is not bounded by its positive LKG", got)
 }

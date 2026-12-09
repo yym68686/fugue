@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
@@ -258,9 +259,7 @@ func TestExecuteVerifiesForwardAndReconcilesCommitUnknown(t *testing.T) {
 	fake.applyErrors = []error{errors.New("transport closed")}
 	fake.health = []Observation{forward}
 	result := Execute(context.Background(), fake, plan, prepared, rendered.Forward, rendered.LKG)
-	if result.Status != "verified" || result.Reason != "forward-commit-unknown-reconciled" || result.ForwardApplyCount != 1 || result.LKGApplyCount != 0 || fake.applies != 1 {
-		t.Fatalf("unexpected execution result: %+v applies=%d", result, fake.applies)
-	}
+	testkit.Requiref(t, !(result.Status != "verified" || result.Reason != "forward-commit-unknown-reconciled" || result.ForwardApplyCount != 1 || result.LKGApplyCount != 0 || fake.applies != 1), "unexpected execution result: %+v applies=%d", result, fake.applies)
 }
 
 func TestExecuteRetainsApplyFailureWhenNoProductionWriteOccurred(t *testing.T) {
@@ -273,11 +272,9 @@ func TestExecuteRetainsApplyFailureWhenNoProductionWriteOccurred(t *testing.T) {
 	fake.health = []Observation{lkg}
 	fake.healthErrors = []error{errors.New("forward health was not reached")}
 	result := Execute(context.Background(), fake, plan, prepared, rendered.Forward, rendered.LKG)
-	if result.Status != "failed-no-write" || result.Reason != "forward-apply-rejected-before-commit" ||
+	testkit.Requiref(t, !(result.Status != "failed-no-write" || result.Reason != "forward-apply-rejected-before-commit" ||
 		result.FailureClass != "forward_apply" || result.FailureDetail != "stage edge Worker candidate: HTTP 409 (sequence_conflict)" ||
-		result.ForwardApplyCount != 1 || result.LKGApplyCount != 0 || fake.applies != 1 {
-		t.Fatalf("no-write apply failure lost its cause: result=%+v applies=%d", result, fake.applies)
-	}
+		result.ForwardApplyCount != 1 || result.LKGApplyCount != 0 || fake.applies != 1), "no-write apply failure lost its cause: result=%+v applies=%d", result, fake.applies)
 }
 
 func TestFailedEdgeGroupTransitionSkipsMixedIdentityHealthCheck(t *testing.T) {
@@ -293,9 +290,7 @@ func TestFailedEdgeGroupTransitionSkipsMixedIdentityHealthCheck(t *testing.T) {
 		Present: true, ImageRef: "ghcr.io/example/fugue-edge@sha256:" + strings.Repeat("b", 64), ConfigSHA: testSHA2,
 	}, []byte(`{"kind":"ComponentResourceSet"}`), applyErr)
 
-	if !errors.Is(healthErr, applyErr) || convergedErr != nil || observed.ResourceVersion != partial.ResourceVersion {
-		t.Fatalf("transition failure was not preserved: observed=%+v health=%v converged=%v", observed, healthErr, convergedErr)
-	}
+	testkit.Requiref(t, !(!errors.Is(healthErr, applyErr) || convergedErr != nil || observed.ResourceVersion != partial.ResourceVersion), "transition failure was not preserved: observed=%+v health=%v converged=%v", observed, healthErr, convergedErr)
 	if len(fake.healthTargets) != 0 || len(fake.converged) != 0 {
 		t.Fatalf("mixed edge transition ran generic target checks: health=%d converged=%d", len(fake.healthTargets), len(fake.converged))
 	}
@@ -327,9 +322,7 @@ func TestSuccessfulEdgeGroupTransitionUsesCommittedAuthorityReconciler(t *testin
 	fake.committedError = errors.New("authority drift")
 	_, healthErr, convergedErr = observeForwardResult(context.Background(), fake, release, target,
 		[]byte(`{"kind":"ComponentResourceSet"}`), nil)
-	if !errors.Is(healthErr, fake.committedError) || convergedErr != nil {
-		t.Fatalf("unproven committed edge transition was accepted: health=%v converged=%v", healthErr, convergedErr)
-	}
+	testkit.Requiref(t, !(!errors.Is(healthErr, fake.committedError) || convergedErr != nil), "unproven committed edge transition was accepted: health=%v converged=%v", healthErr, convergedErr)
 }
 
 func TestReconcileExecutionUsesCommittedAuthorityForEdgeGroup(t *testing.T) {
@@ -372,21 +365,15 @@ func TestReconcileExecutionUsesCommittedAuthorityForEdgeGroup(t *testing.T) {
 	fake := &committedFakeCluster{fakeCluster: &fakeCluster{}, committed: final}
 
 	result := ReconcileExecution(context.Background(), fake, plan, prepared, forwardManifest, lkgManifest)
-	if result.Status != "verified" || result.Reason != "committed-authority-reconciled-after-executor-failure" || fake.committedCalls != 1 || fake.applies != 0 {
-		t.Fatalf("result=%+v committedCalls=%d applies=%d", result, fake.committedCalls, fake.applies)
-	}
+	testkit.Requiref(t, !(result.Status != "verified" || result.Reason != "committed-authority-reconciled-after-executor-failure" || fake.committedCalls != 1 || fake.applies != 0), "result=%+v committedCalls=%d applies=%d", result, fake.committedCalls, fake.applies)
 	fake.committedError = errors.New("authority drift")
 	result = ReconcileExecution(context.Background(), fake, plan, prepared, forwardManifest, lkgManifest)
-	if result.Status != "recovery-required" || result.Reason != "committed-forward-reconcile-unproven" || result.FailureDetail != "authority drift" {
-		t.Fatalf("unproven authority was accepted: %+v", result)
-	}
+	testkit.Requiref(t, !(result.Status != "recovery-required" || result.Reason != "committed-forward-reconcile-unproven" || result.FailureDetail != "authority drift"), "unproven authority was accepted: %+v", result)
 	t.Run("inactive slot is still draining after other members progressed", func(t *testing.T) {
 		waiting := &fakeCluster{observations: []Observation{prewrite, final}, applyErrors: []error{ErrInactiveWorkerDraining}}
 		got := Execute(t.Context(), waiting, plan, prepared, forwardManifest, lkgManifest)
-		if got.Status != "recovery-required" || got.Reason != "inactive-worker-drain-pending" || got.Final.UID != final.UID ||
-			got.ForwardApplyCount != 1 || got.LKGApplyCount != 0 || waiting.applies != 1 {
-			t.Fatalf("draining was mistaken for completion or rollback: %+v", got)
-		}
+		testkit.Requiref(t, !(got.Status != "recovery-required" || got.Reason != "inactive-worker-drain-pending" || got.Final.UID != final.UID ||
+			got.ForwardApplyCount != 1 || got.LKGApplyCount != 0 || waiting.applies != 1), "draining was mistaken for completion or rollback: %+v", got)
 	})
 }
 
@@ -419,9 +406,7 @@ func TestPrepareObservesTheLivePredecessorAgainstTheLKGManifest(t *testing.T) {
 		t.Fatalf("observations=%d want=2", len(fake.observedManifests))
 	}
 	for index, manifest := range fake.observedManifests {
-		if !bytes.Equal(manifest, rendered.LKG) {
-			t.Fatalf("observation %d used the forward manifest to validate the live predecessor", index)
-		}
+		testkit.Requiref(t, bytes.Equal(manifest, rendered.LKG), "observation %d used the forward manifest to validate the live predecessor", index)
 	}
 }
 
@@ -554,9 +539,7 @@ func TestPrepareFailedAtomSuccessorAdvancesFromTypedReadyCountMismatch(t *testin
 	fake.cas = []Observation{current}
 	fake.health = []Observation{forward}
 	result := Execute(context.Background(), fake, plan, prepared, rendered.Forward, rendered.LKG)
-	if result.Status != "verified" || result.Reason != "forward-verified" || result.ForwardApplyCount != 1 || fake.applies != 1 {
-		t.Fatalf("failed-atom degraded predecessor did not execute: result=%+v applies=%d", result, fake.applies)
-	}
+	testkit.Requiref(t, !(result.Status != "verified" || result.Reason != "forward-verified" || result.ForwardApplyCount != 1 || fake.applies != 1), "failed-atom degraded predecessor did not execute: result=%+v applies=%d", result, fake.applies)
 }
 
 func TestDegradedPredecessorPreservesOnlyPreexistingPublicRouteFailure(t *testing.T) {
@@ -580,9 +563,7 @@ func TestDegradedPredecessorPreservesOnlyPreexistingPublicRouteFailure(t *testin
 		cas: []Observation{degraded, degraded},
 	}
 	prepared, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Now().UTC())
-	if err != nil || !prepared.DegradedPredecessor || !prepared.DegradedRoute {
-		t.Fatalf("prepare route-degraded predecessor: plan=%+v err=%v", prepared, err)
-	}
+	testkit.Requiref(t, !(err != nil || !prepared.DegradedPredecessor || !prepared.DegradedRoute), "prepare route-degraded predecessor: plan=%+v err=%v", prepared, err)
 	encoded, err := CanonicalJSON(prepared)
 	mustNoErr(t, err)
 	prepared, err = DecodeExecutionPlan(bytes.NewReader(encoded), plan, rendered.Forward, rendered.LKG)
@@ -606,9 +587,7 @@ func TestExecutionPlanRejectsUnprovenDegradedRoute(t *testing.T) {
 	degraded := casOnlyObservation(lkg)
 	fake := &fakeCluster{cas: []Observation{degraded, degraded}}
 	prepared, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Now().UTC())
-	if err != nil || !prepared.DegradedPredecessor {
-		t.Fatalf("prepare degraded predecessor: plan=%+v err=%v", prepared, err)
-	}
+	testkit.Requiref(t, !(err != nil || !prepared.DegradedPredecessor), "prepare degraded predecessor: plan=%+v err=%v", prepared, err)
 	prepared.DegradedRoute = true
 	prepared.PlanDigest = ""
 	unsigned, err := CanonicalJSON(prepared)
@@ -720,14 +699,10 @@ func TestMatchesSupersededFailedAtomAcceptsCASBoundLegacyConfigAnnotation(t *tes
 		Present: true, ConfigSHA: failedSHA, ManifestSHA: failedSHA, OCIRevision: failedSHA,
 		ImageRef: release.Artifact.Repository + "@" + testDigest,
 	}
-	if !exact.MatchesSupersededFailedAtom(release) {
-		t.Fatal("exact superseded failed atom was rejected")
-	}
+	testkit.Require(t, exact.MatchesSupersededFailedAtom(release), "exact superseded failed atom was rejected")
 	legacyConfig := exact
 	legacyConfig.ConfigSHA = strings.Repeat("e", 40)
-	if !legacyConfig.MatchesSupersededFailedAtom(release) {
-		t.Fatal("superseded failed atom with a legacy top-level config annotation was rejected")
-	}
+	testkit.Require(t, legacyConfig.MatchesSupersededFailedAtom(release), "superseded failed atom with a legacy top-level config annotation was rejected")
 	for name, mutate := range map[string]func(*Observation){
 		"config":   func(value *Observation) { value.ConfigSHA = "invalid" },
 		"manifest": func(value *Observation) { value.ManifestSHA = strings.Repeat("e", 40) },
@@ -738,9 +713,7 @@ func TestMatchesSupersededFailedAtomAcceptsCASBoundLegacyConfigAnnotation(t *tes
 		t.Run(name, func(t *testing.T) {
 			candidate := exact
 			mutate(&candidate)
-			if candidate.MatchesSupersededFailedAtom(release) {
-				t.Fatal("partial failed atom identity was accepted")
-			}
+			testkit.Require(t, !candidate.MatchesSupersededFailedAtom(release), "partial failed atom identity was accepted")
 		})
 	}
 }
@@ -793,12 +766,8 @@ func TestPrepareDegradedPredecessorRejectsIndependentNonRetryWithoutFailedAtom(t
 		cas:          []Observation{degraded, degraded},
 	}
 	_, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0))
-	if err == nil || !strings.Contains(err.Error(), "requires an explicit same-LKG retry or failed-release successor") {
-		t.Fatalf("ordinary independent release must fail at preparation with actionable recovery intent: %v", err)
-	}
-	if len(fake.verifiedTargets) != 0 || len(fake.casManifests) != 0 || fake.dryRuns != 0 || fake.applies != 0 {
-		t.Fatalf("unauthorized recovery reached artifact/CAS/dry-run/apply: %+v", fake)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "requires an explicit same-LKG retry or failed-release successor")), "ordinary independent release must fail at preparation with actionable recovery intent: %v", err)
+	testkit.Requiref(t, !(len(fake.verifiedTargets) != 0 || len(fake.casManifests) != 0 || fake.dryRuns != 0 || fake.applies != 0), "unauthorized recovery reached artifact/CAS/dry-run/apply: %+v", fake)
 }
 
 func TestPrepareAndExecuteRecoverAnExactDegradedSameLKGPredecessor(t *testing.T) {
@@ -818,9 +787,7 @@ func TestPrepareAndExecuteRecoverAnExactDegradedSameLKGPredecessor(t *testing.T)
 	fake.cas = []Observation{current}
 	fake.health = []Observation{forward}
 	result := Execute(context.Background(), fake, plan, prepared, rendered.Forward, rendered.LKG)
-	if result.Status != "verified" || result.Reason != "forward-verified" || result.ForwardApplyCount != 1 || fake.applies != 1 {
-		t.Fatalf("degraded predecessor did not execute with a fresh CAS: result=%+v applies=%d", result, fake.applies)
-	}
+	testkit.Requiref(t, !(result.Status != "verified" || result.Reason != "forward-verified" || result.ForwardApplyCount != 1 || fake.applies != 1), "degraded predecessor did not execute with a fresh CAS: result=%+v applies=%d", result, fake.applies)
 }
 
 func TestPrepareAndExecuteRecoverAnOwnedDegradedPriorAttempt(t *testing.T) {
@@ -850,9 +817,7 @@ func TestPrepareAndExecuteRecoverAnOwnedDegradedPriorAttempt(t *testing.T) {
 	fake.convergedErrors = []error{nil}
 	fake.health = []Observation{forward}
 	result := Execute(context.Background(), fake, plan, prepared, rendered.Forward, rendered.LKG)
-	if result.Status != "verified" || result.Reason != "forward-verified" || result.ForwardApplyCount != 1 || fake.applies != 1 {
-		t.Fatalf("owned degraded predecessor did not execute: result=%+v applies=%d", result, fake.applies)
-	}
+	testkit.Requiref(t, !(result.Status != "verified" || result.Reason != "forward-verified" || result.ForwardApplyCount != 1 || fake.applies != 1), "owned degraded predecessor did not execute: result=%+v applies=%d", result, fake.applies)
 }
 
 func TestPrepareOwnedDegradedPriorAttemptRejectsOwnershipAndSpecDrift(t *testing.T) {
@@ -913,9 +878,7 @@ func TestExecuteDegradedPredecessorRejectsSpecDriftBeforeApply(t *testing.T) {
 	drift.Resources[0].ObjectDigest = "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
 	fake.cas = []Observation{drift}
 	result := Execute(context.Background(), fake, plan, prepared, rendered.Forward, rendered.LKG)
-	if result.Status != "failed-no-write" || result.Reason != "prewrite-cas-drift" || result.ForwardApplyCount != 0 || fake.applies != 0 {
-		t.Fatalf("degraded predecessor drift reached apply: result=%+v applies=%d", result, fake.applies)
-	}
+	testkit.Requiref(t, !(result.Status != "failed-no-write" || result.Reason != "prewrite-cas-drift" || result.ForwardApplyCount != 0 || fake.applies != 0), "degraded predecessor drift reached apply: result=%+v applies=%d", result, fake.applies)
 }
 
 func TestPrepareAndExecuteReconcileAForwardThatAlreadyConverged(t *testing.T) {
@@ -928,9 +891,7 @@ func TestPrepareAndExecuteReconcileAForwardThatAlreadyConverged(t *testing.T) {
 	fake.observations = []Observation{forward}
 	fake.health = []Observation{forward}
 	result := Execute(context.Background(), fake, plan, prepared, rendered.Forward, rendered.LKG)
-	if result.Status != "verified" || result.Reason != "forward-already-converged" || result.ForwardApplyCount != 0 || result.LKGApplyCount != 0 || fake.applies != 0 {
-		t.Fatalf("already-converged target was not reconciled read-only: %+v applies=%d", result, fake.applies)
-	}
+	testkit.Requiref(t, !(result.Status != "verified" || result.Reason != "forward-already-converged" || result.ForwardApplyCount != 0 || result.LKGApplyCount != 0 || fake.applies != 0), "already-converged target was not reconciled read-only: %+v applies=%d", result, fake.applies)
 }
 
 func TestReadOnlyExecutionReconcileVerifiesForwardWithoutMutation(t *testing.T) {
@@ -941,9 +902,7 @@ func TestReadOnlyExecutionReconcileVerifiesForwardWithoutMutation(t *testing.T) 
 	fake.observations = []Observation{forward}
 	fake.health = []Observation{forward}
 	result := ReconcileExecution(context.Background(), fake, plan, prepared, rendered.Forward, rendered.LKG)
-	if result.Status != "verified" || result.Reason != "forward-reconciled-after-executor-failure" || fake.applies != 0 {
-		t.Fatalf("forward reconcile mutated or failed: %+v applies=%d", result, fake.applies)
-	}
+	testkit.Requiref(t, !(result.Status != "verified" || result.Reason != "forward-reconciled-after-executor-failure" || fake.applies != 0), "forward reconcile mutated or failed: %+v applies=%d", result, fake.applies)
 }
 
 func TestReadOnlyExecutionReconcileReportsLKGWithoutRetryingForward(t *testing.T) {
@@ -955,24 +914,18 @@ func TestReadOnlyExecutionReconcileReportsLKGWithoutRetryingForward(t *testing.T
 	fake.cas = []Observation{lkg}
 	fake.health = []Observation{lkg}
 	result := ReconcileExecution(context.Background(), fake, plan, prepared, rendered.Forward, rendered.LKG)
-	if result.Status != "failed-no-write" || result.Reason != "executor-failure-no-write-observed" || fake.applies != 0 {
-		t.Fatalf("LKG reconcile retried or misclassified: %+v applies=%d", result, fake.applies)
-	}
+	testkit.Requiref(t, !(result.Status != "failed-no-write" || result.Reason != "executor-failure-no-write-observed" || fake.applies != 0), "LKG reconcile retried or misclassified: %+v applies=%d", result, fake.applies)
 }
 
 func TestForwardOnlyResourcesBlockLKGTerminalReconcileUntilDeleted(t *testing.T) {
 	identity := ResourceIdentity{APIVersion: "v1", Kind: "Service", Namespace: "fugue-system", Name: "api-tls"}
 	before := Observation{Resources: []ResourceObservation{{Identity: identity}}}
 	current := Observation{Resources: []ResourceObservation{{Identity: identity, Present: true, UID: "uid", ResourceVersion: "10"}}}
-	if !forwardOnlyResourcesRemain(before, current) {
-		t.Fatal("forward-only resource was ignored during LKG reconcile")
-	}
+	testkit.Require(t, forwardOnlyResourcesRemain(before, current), "forward-only resource was ignored during LKG reconcile")
 	current.Resources[0].Present = false
 	current.Resources[0].UID = ""
 	current.Resources[0].ResourceVersion = ""
-	if forwardOnlyResourcesRemain(before, current) {
-		t.Fatal("absent forward-only resource blocked LKG reconcile")
-	}
+	testkit.Require(t, !forwardOnlyResourcesRemain(before, current), "absent forward-only resource blocked LKG reconcile")
 }
 
 func TestExecuteCompensatesUnhealthyForwardExactlyOnce(t *testing.T) {
@@ -988,13 +941,9 @@ func TestExecuteCompensatesUnhealthyForwardExactlyOnce(t *testing.T) {
 	fake.health = []Observation{unhealthy, lkg}
 	fake.healthErrors = []error{errors.New("rollout unhealthy"), nil}
 	result := Execute(context.Background(), fake, plan, prepared, rendered.Forward, rendered.LKG)
-	if result.Status != "compensated" || result.ForwardApplyCount != 1 || result.LKGApplyCount != 1 || fake.applies != 2 {
-		t.Fatalf("unexpected compensation result: %+v applies=%d", result, fake.applies)
-	}
+	testkit.Requiref(t, !(result.Status != "compensated" || result.ForwardApplyCount != 1 || result.LKGApplyCount != 1 || fake.applies != 2), "unexpected compensation result: %+v applies=%d", result, fake.applies)
 	item, err := ResourceSetItem(fake.appliedManifests[1], fresh.Primary)
-	if err != nil || item["metadata"].(map[string]any)["resourceVersion"] != "12" {
-		t.Fatalf("compensation failed to use the fresh status-only CAS: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || item["metadata"].(map[string]any)["resourceVersion"] != "12"), "compensation failed to use the fresh status-only CAS: %v", err)
 }
 
 func TestRefreshRollbackCASRefusesSpecOwnershipOrWorkloadDrift(t *testing.T) {
@@ -1039,9 +988,7 @@ func TestExecuteFailsClosedOnPrewriteDriftWithoutApply(t *testing.T) {
 	drift.ResourceVersion = "12"
 	fake.observations = []Observation{drift}
 	result := Execute(context.Background(), fake, plan, prepared, rendered.Forward, rendered.LKG)
-	if result.Status != "failed-no-write" || result.Reason != "prewrite-cas-drift" || fake.applies != 0 {
-		t.Fatalf("prewrite drift did not stop before write: %+v", result)
-	}
+	testkit.Requiref(t, !(result.Status != "failed-no-write" || result.Reason != "prewrite-cas-drift" || fake.applies != 0), "prewrite drift did not stop before write: %+v", result)
 }
 
 func TestExecuteClassifiesPrewriteObservationFailureAsNoWrite(t *testing.T) {
@@ -1051,10 +998,8 @@ func TestExecuteClassifiesPrewriteObservationFailureAsNoWrite(t *testing.T) {
 	mustNoErr(t, err)
 	fake.observationErrors = []error{errors.New("transient observation failure")}
 	result := Execute(context.Background(), fake, plan, prepared, rendered.Forward, rendered.LKG)
-	if result.Status != "failed-no-write" || result.Reason != "prewrite-cas-drift" ||
-		result.ForwardApplyCount != 0 || result.LKGApplyCount != 0 || fake.applies != 0 {
-		t.Fatalf("prewrite observation failure retained a false recovery fence: result=%+v applies=%d", result, fake.applies)
-	}
+	testkit.Requiref(t, !(result.Status != "failed-no-write" || result.Reason != "prewrite-cas-drift" ||
+		result.ForwardApplyCount != 0 || result.LKGApplyCount != 0 || fake.applies != 0), "prewrite observation failure retained a false recovery fence: result=%+v applies=%d", result, fake.applies)
 }
 
 func TestExecuteRecapturesOnlyResourceCASBeforeFirstWrite(t *testing.T) {
@@ -1083,11 +1028,9 @@ func TestExecuteRetainsRecoveryRequiredWhenLKGUnproven(t *testing.T) {
 	fake.healthErrors = []error{errors.New("forward unhealthy"), errors.New("LKG unknown")}
 	fake.applyErrors = []error{nil, errors.New("rollback write did not commit")}
 	result := Execute(context.Background(), fake, plan, prepared, rendered.Forward, rendered.LKG)
-	if result.Status != "recovery-required" || result.Reason != "lkg-unproven" ||
+	testkit.Requiref(t, !(result.Status != "recovery-required" || result.Reason != "lkg-unproven" ||
 		!strings.Contains(result.FailureDetail, "forward: forward unhealthy") ||
-		!strings.Contains(result.FailureDetail, "rollback: LKG apply: rollback write did not commit; LKG health: LKG unknown") || fake.applies != 2 {
-		t.Fatalf("unproven rollback was not retained: %+v", result)
-	}
+		!strings.Contains(result.FailureDetail, "rollback: LKG apply: rollback write did not commit; LKG health: LKG unknown") || fake.applies != 2), "unproven rollback was not retained: %+v", result)
 }
 
 func TestExecuteRollbackConvergenceIgnoresRendererEvidence(t *testing.T) {
@@ -1104,17 +1047,13 @@ func TestExecuteRollbackConvergenceIgnoresRendererEvidence(t *testing.T) {
 	fake.converged = nil
 
 	result := Execute(context.Background(), fake, plan, prepared, rendered.Forward, rendered.LKG)
-	if result.Status != "compensated" || result.Reason != "forward-unhealthy-lkg-restored" || fake.applies != 2 {
-		t.Fatalf("healthy LKG rollback was not proven: result=%+v applies=%d", result, fake.applies)
-	}
+	testkit.Requiref(t, !(result.Status != "compensated" || result.Reason != "forward-unhealthy-lkg-restored" || fake.applies != 2), "healthy LKG rollback was not proven: result=%+v applies=%d", result, fake.applies)
 	if len(fake.converged) != 2 {
 		t.Fatalf("unexpected convergence checks: %d", len(fake.converged))
 	}
 	rollbackWitness := string(fake.converged[1])
 	for _, annotation := range []string{"fugue.pro/production-config-sha", "fugue.pro/release-plan-digest", "fugue.pro/artifact-receipt-digest"} {
-		if strings.Contains(rollbackWitness, annotation) {
-			t.Fatalf("rollback witness retained renderer evidence %q: %s", annotation, rollbackWitness)
-		}
+		testkit.Requiref(t, !strings.Contains(rollbackWitness, annotation), "rollback witness retained renderer evidence %q: %s", annotation, rollbackWitness)
 	}
 }
 
@@ -1166,18 +1105,14 @@ func TestFirstInstallCompensatesToUIDBoundAbsentLKG(t *testing.T) {
 	fake.health = []Observation{forward}
 	fake.healthErrors = []error{errors.New("new component unhealthy")}
 	result := Execute(context.Background(), fake, plan, prepared, rendered.Forward, rendered.LKG)
-	if result.Status != "compensated" || result.LKGApplyCount != 1 || result.Final.Present {
-		t.Fatalf("first install did not return to absent LKG: %+v", result)
-	}
+	testkit.Requiref(t, !(result.Status != "compensated" || result.LKGApplyCount != 1 || result.Final.Present), "first install did not return to absent LKG: %+v", result)
 }
 
 func TestBindManifestCASPreservesDesiredSpec(t *testing.T) {
 	manifest := []byte(`{"apiVersion":"release.fugue.dev/v2","items":[{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"fugue-fugue-api","namespace":"fugue-system"},"spec":{"replicas":2}}],"kind":"ComponentResourceSet"}`)
 	observation := stableObservation("uid-1", "42", "ghcr.io/example/fugue-api@"+testDigest, testSHA1)
 	bound, err := BindManifestCAS(manifest, observation)
-	if err != nil || !bytes.Contains(bound, []byte(`"resourceVersion":"42"`)) || !bytes.Contains(bound, []byte(`"uid":"uid-1"`)) {
-		t.Fatalf("resource-set CAS binding failed: %v %s", err, bound)
-	}
+	testkit.Requiref(t, !(err != nil || !bytes.Contains(bound, []byte(`"resourceVersion":"42"`)) || !bytes.Contains(bound, []byte(`"uid":"uid-1"`))), "resource-set CAS binding failed: %v %s", err, bound)
 	observation.ResourceVersion = "0"
 	observation.Resources[0].ResourceVersion = "0"
 	if _, err := BindManifestCAS(manifest, observation); err == nil {
@@ -1199,9 +1134,7 @@ func TestAbsentLKGAllowsOnlyExplicitRetainedPVC(t *testing.T) {
 		t.Fatalf("retained PVC did not preserve absent workload LKG: %v %+v", err, observation)
 	}
 	observation.Resources[1].RetainOnRollback = false
-	if observation.Matches(TargetIdentity{Present: false}, PlanRelease{}, true) {
-		t.Fatal("ordinary present resource was accepted as an absent LKG")
-	}
+	testkit.Require(t, !observation.Matches(TargetIdentity{Present: false}, PlanRelease{}, true), "ordinary present resource was accepted as an absent LKG")
 }
 
 func bytesReader(value []byte) *bytes.Reader { return bytes.NewReader(value) }

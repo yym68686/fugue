@@ -22,6 +22,7 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/platformsafety"
+	"fugue/internal/testkit"
 	dns "github.com/miekg/dns"
 )
 
@@ -80,15 +81,9 @@ func TestBoundDNSDoesNotUseShadowOnServingErrorsOrRetainedState(t *testing.T) {
 				s.platformServing.Store(&dnsServingState{record: dnsServingCheckpoint{Positive: true}, payload: dnsServingPayload{Plan: &platformconfig.DNSReadinessPlan{}, Policy: platformconfig.PolicySnapshot{DNSReadiness: &platformconfig.DNSReadinessPolicy{ProbeIntervalSeconds: 30, MaxConcurrency: 1}}}})
 			}
 			s.syncPlatformConsumersOnce(context.Background())
-			if shadowReads != 0 || !s.platformServingBound.Load() {
-				t.Fatal("serving failure enabled shadow or ambient configuration", shadowReads)
-			}
-			if mode == "retained" && (s.platformServing.Load() == nil || !s.platformServing.Load().record.Positive) {
-				t.Fatal("retained state was removed")
-			}
-			if mode == "corrupt-checkpoint" && s.Status().PlatformServing.State != "recovery_failed" {
-				t.Fatal("corrupt checkpoint was disguised as initial enrollment")
-			}
+			testkit.Require(t, !(shadowReads != 0 || !s.platformServingBound.Load()), "serving failure enabled shadow or ambient configuration", shadowReads)
+			testkit.Require(t, !(mode == "retained" && (s.platformServing.Load() == nil || !s.platformServing.Load().record.Positive)), "retained state was removed")
+			testkit.Require(t, !(mode == "corrupt-checkpoint" && s.Status().PlatformServing.State != "recovery_failed"), "corrupt checkpoint was disguised as initial enrollment")
 		})
 	}
 }
@@ -150,12 +145,8 @@ func TestDNSShadowWithoutAssignmentWaitsWithoutServing(t *testing.T) {
 				t.Fatalf("state=%s want=%s serving=%v", s.platformCandidate.State, want, s.platformServing.Load())
 			}
 			status := s.Status()
-			if mode != "identity-missing" && status.PlatformServing.State != "awaiting_release" {
-				t.Fatal("confirmed absent serving assignment reported as recovery failure", status)
-			}
-			if status.Healthy || !s.platformServingRequired() {
-				t.Fatal("shadow-only enrollment granted serving readiness")
-			}
+			testkit.Require(t, !(mode != "identity-missing" && status.PlatformServing.State != "awaiting_release"), "confirmed absent serving assignment reported as recovery failure", status)
+			testkit.Require(t, !(status.Healthy || !s.platformServingRequired()), "shadow-only enrollment granted serving readiness")
 		})
 	}
 }
@@ -206,15 +197,11 @@ func testDNSPlatformShadowPreservesServingAndDurableCursor(t *testing.T, version
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/v1/platform-state/consumers/identity" {
-			if r.Header.Get("Authorization") != "Bearer pod-credential" {
-				t.Error("identity did not use Pod token")
-			}
+			testkit.Check(t, r.Header.Get("Authorization") == "Bearer pod-credential", "identity did not use Pod token")
 			json.NewEncoder(w).Encode(map[string]any{"token": "short-component-token", "expires_at": time.Now().Add(time.Minute), "component": "dns-server", "node_id": "physical-dns-node", "authority_id": authority, "consumer_id": consumerID, "scope_key": "global", "artifact_kinds": []string{a.ArtifactKind}})
 			return
 		}
-		if r.Header.Get("Authorization") != "Bearer short-component-token" {
-			t.Error("component API did not use exchanged credential")
-		}
+		testkit.Check(t, r.Header.Get("Authorization") == "Bearer short-component-token", "component API did not use exchanged credential")
 		switch r.URL.Path {
 		case "/v1/platform-state/consumers/assignment":
 			if r.URL.Query().Get("serving_only") == "true" {
@@ -286,29 +273,19 @@ func testDNSPlatformShadowPreservesServingAndDurableCursor(t *testing.T, version
 	if strings.Contains(consumerLogs.String(), "serving sync failed") || service.platformServingError != "" {
 		t.Fatal("shadow-only enrollment was reported as a serving failure", consumerLogs.String(), service.platformServingError)
 	}
-	if !service.platformServingBound.Load() || service.platformServing.Load() != nil {
-		t.Fatal("shadow enrollment downgraded artifact authority or created serving state")
-	}
+	testkit.Require(t, !(!service.platformServingBound.Load() || service.platformServing.Load() != nil), "shadow enrollment downgraded artifact authority or created serving state")
 	checkServing := func(s *Service) {
 		t.Helper()
 		after, _ := os.ReadFile(cfg.CachePath)
 		answer := dnsQuery(t, s, "app.example.test", dns.TypeA)
-		if !bytes.Equal(before, after) || len(answer.Answer) != 0 || answer.Rcode != dns.RcodeServerFailure || s.Status().Healthy {
-			t.Fatal("shadow mutated legacy cache or enrollment served without a published traffic artifact")
-		}
+		testkit.Require(t, !(!bytes.Equal(before, after) || len(answer.Answer) != 0 || answer.Rcode != dns.RcodeServerFailure || s.Status().Healthy), "shadow mutated legacy cache or enrollment served without a published traffic artifact")
 	}
 	checkServing(service)
-	if service.Status().PlatformCandidate.State != "shadow_verified" || service.Status().PlatformCandidate.ReportedAt.IsZero() {
-		t.Fatal("shadow facts were not exposed")
-	}
+	testkit.Require(t, !(service.Status().PlatformCandidate.State != "shadow_verified" || service.Status().PlatformCandidate.ReportedAt.IsZero()), "shadow facts were not exposed")
 	if versioned {
 		status := service.Status().PlatformCandidate
-		if status.Readiness == nil || status.Readiness.Serving || status.Readiness.PlanDigest == "" {
-			t.Fatal("readiness status missing or serving")
-		}
-		if status.RecordCount != 1 || status.ConsumerViewCount != 2 || status.ProbeRecordCount != 2 {
-			t.Fatalf("wrong verified counts: %+v", status)
-		}
+		testkit.Require(t, !(status.Readiness == nil || status.Readiness.Serving || status.Readiness.PlanDigest == ""), "readiness status missing or serving")
+		testkit.Requiref(t, !(status.RecordCount != 1 || status.ConsumerViewCount != 2 || status.ProbeRecordCount != 2), "wrong verified counts: %+v", status)
 		for _, identity := range [][3]string{{"unknown", "group-a", "example.test"}, {"physical-dns-node", "group-b", "example.test"}, {"physical-dns-node", "group-a", "absent.test"}} {
 			other := create()
 			other.Config.DNSNodeID = identity[0]
@@ -326,12 +303,8 @@ func testDNSPlatformShadowPreservesServingAndDurableCursor(t *testing.T, version
 		t.Fatal("tampered signature accepted")
 	}
 	stagedAfter, _ := os.ReadFile(cfg.CachePath + ".platform-shadow.json")
-	if !bytes.Equal(stagedBefore, stagedAfter) || reports != 1 {
-		t.Fatal("bad candidate overwrote verified cache or reported success")
-	}
-	if *service.Status().PlatformCandidate != verifiedStatus {
-		t.Fatal("invalid candidate changed verified statistics")
-	}
+	testkit.Require(t, !(!bytes.Equal(stagedBefore, stagedAfter) || reports != 1), "bad candidate overwrote verified cache or reported success")
+	testkit.Require(t, *service.Status().PlatformCandidate == verifiedStatus, "invalid candidate changed verified statistics")
 	checkServing(service)
 	candidate.Artifact = a
 	{
@@ -340,9 +313,7 @@ func testDNSPlatformShadowPreservesServingAndDurableCursor(t *testing.T, version
 			t.Fatal("changed assignment accepted", err)
 		}
 		unchanged, _ := os.ReadFile(cfg.CachePath + ".platform-shadow.json")
-		if !bytes.Equal(stagedBefore, unchanged) || reports != 1 {
-			t.Fatal("changed assignment wrote candidate or heartbeat")
-		}
+		testkit.Require(t, !(!bytes.Equal(stagedBefore, unchanged) || reports != 1), "changed assignment wrote candidate or heartbeat")
 		changeAssignmentDuringObservation = false
 		checkServing(service)
 	}
@@ -357,9 +328,7 @@ func testDNSPlatformShadowPreservesServingAndDurableCursor(t *testing.T, version
 	again := create()
 	loadLegacyBeforeEnrollment(again)
 	mustNoErr(t, again.SyncPlatformShadowOnce(context.Background()))
-	if reports != 3 || lastSequence <= first {
-		t.Fatal("cursor replay after restart")
-	}
+	testkit.Require(t, !(reports != 3 || lastSequence <= first), "cursor replay after restart")
 	checkServing(again)
 	overflow := candidate
 	overflow.Sequence = math.MaxInt64
@@ -369,9 +338,7 @@ func testDNSPlatformShadowPreservesServingAndDurableCursor(t *testing.T, version
 		t.Fatalf("overflowed cursor reset: %v", err)
 	}
 	afterOverflow, _ := os.ReadFile(cfg.CachePath + ".platform-shadow.json")
-	if !bytes.Equal(afterOverflow, overflowBytes) || reports != 3 {
-		t.Fatal("overflow changed cursor or submitted heartbeat")
-	}
+	testkit.Require(t, !(!bytes.Equal(afterOverflow, overflowBytes) || reports != 3), "overflow changed cursor or submitted heartbeat")
 	checkServing(again)
 	mustNoErr(t, os.WriteFile(cfg.CachePath+".platform-shadow.json", []byte("corrupt"), 0600))
 	if err := again.SyncPlatformShadowOnce(context.Background()); err == nil || !strings.Contains(err.Error(), "cursor is corrupt") {

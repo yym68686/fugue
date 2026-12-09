@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestExternalPathChangesFindsOneAliasWithoutChangingSharedTargetOrPeer(t *testing.T) {
@@ -23,12 +24,10 @@ func TestExternalPathChangesFindsOneAliasWithoutChangingSharedTargetOrPeer(t *te
 		after.Routes = append(after.Routes, RouteIntent{Hostname: "a.example.test", PathPrefix: p, AppID: "app", TenantID: "tenant"})
 	}
 	changes := externalPathChanges(before, after)
-	if len(changes) != 1 || changes["a.example.test"].target.Hostname != "a.example.test" || changes["a.example.test"].target.Target != target ||
+	testkit.Requiref(t, !(len(changes) != 1 || changes["a.example.test"].target.Hostname != "a.example.test" || changes["a.example.test"].target.Target != target ||
 		changes["a.example.test"].target.TenantID != "tenant" || changes["a.example.test"].target.AppID != "app" ||
 		len(changes["a.example.test"].target.Members) != 2 ||
-		changes["a.example.test"].before["/"] != "app" || len(changes["a.example.test"].after) != 4 || changes["b.example.test"].target.Hostname != "" {
-		t.Fatalf("unexpected independent change set: %+v", changes)
-	}
+		changes["a.example.test"].before["/"] != "app" || len(changes["a.example.test"].after) != 4 || changes["b.example.test"].target.Hostname != ""), "unexpected independent change set: %+v", changes)
 
 	after.TLS[0].DomainRef = "changed-owner"
 	if got := ExternalChangedHosts(before, after); len(got) != 0 {

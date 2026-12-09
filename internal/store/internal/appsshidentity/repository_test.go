@@ -9,14 +9,13 @@ import (
 	"time"
 
 	"fugue/internal/sshidentity"
+	"fugue/internal/testkit"
 )
 
 func testKeyring(t *testing.T) sshidentity.Keyring {
 	t.Helper()
 	keys, err := sshidentity.NewKeyring("fixture", map[string][]byte{"fixture": bytes.Repeat([]byte{21}, 32)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	return keys
 }
 
@@ -40,15 +39,11 @@ func TestIdentityKeyFileOverridesMemoryWithoutFallback(t *testing.T) {
 func TestAnchoredIdentityRejectsAnotherTenantOrMismatchedPublicRecord(t *testing.T) {
 	keys := testKeyring(t)
 	record, err := keys.Create("tenant-a", "app-a", time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	encode := func(value any) []byte {
 		t.Helper()
 		raw, err := json.Marshal(value)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		return raw
 	}
 	if _, err := decodeAnchoredSSHIdentity(encode(record), encode(record.Identity), "tenant-a", "app-a"); err != nil {

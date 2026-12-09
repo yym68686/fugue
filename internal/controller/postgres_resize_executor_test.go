@@ -11,6 +11,7 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestExecuteManagedPostgresResizeStagesConvergesOrderedStagesWithoutRestart(t *testing.T) {
@@ -36,21 +37,13 @@ func TestExecuteManagedPostgresResizeStagesConvergesOrderedStagesWithoutRestart(
 		fixture.hooks(),
 	)
 	mustNoErr(t, err)
-	if fixture.patchCalls != 2 {
-		t.Fatalf("patch calls = %d, want one limit and one request stage", fixture.patchCalls)
-	}
-	if fixture.probeCalls != 3 {
-		t.Fatalf("probe calls = %d, want preflight plus each stage", fixture.probeCalls)
-	}
-	if final.Observation.PodUID != fixture.initialPodUID ||
+	testkit.Requiref(t, fixture.patchCalls == 2, "patch calls = %d, want one limit and one request stage", fixture.patchCalls)
+	testkit.Requiref(t, fixture.probeCalls == 3, "probe calls = %d, want preflight plus each stage", fixture.probeCalls)
+	testkit.Requiref(t, !(final.Observation.PodUID != fixture.initialPodUID ||
 		final.Observation.RestartCount != fixture.initialRestartCount ||
-		final.Observation.ContainerStartedAt != fixture.initialStartedAt {
-		t.Fatalf("resize changed immutable Pod/container identity: %+v", final.Observation)
-	}
-	if final.Observation.Generation != fixture.initialGeneration+int64(fixture.patchCalls) ||
-		final.Observation.ObservedGeneration != final.Observation.Generation {
-		t.Fatalf("unexpected terminal generations: generation=%d observed=%d", final.Observation.Generation, final.Observation.ObservedGeneration)
-	}
+		final.Observation.ContainerStartedAt != fixture.initialStartedAt), "resize changed immutable Pod/container identity: %+v", final.Observation)
+	testkit.Requiref(t, !(final.Observation.Generation != fixture.initialGeneration+int64(fixture.patchCalls) ||
+		final.Observation.ObservedGeneration != final.Observation.Generation), "unexpected terminal generations: generation=%d observed=%d", final.Observation.Generation, final.Observation.ObservedGeneration)
 	if final.Observation.ActualResources == nil ||
 		!managedPostgresResizeResourcesEqual(managedPostgresCPUAndMemoryEnvelope(*final.Observation.ActualResources), target) {
 		t.Fatalf("terminal resources did not reach target: %+v", final.Observation.ActualResources)
@@ -85,12 +78,8 @@ func TestExecuteManagedPostgresResizeStagesConvergesMixedDirectionsInSafeOrder(t
 	if got := strings.Join(fixture.eventStageNames(model.OperationEvidenceTypePostgresResizeApplying), ","); got != wantStages {
 		t.Fatalf("applied stages = %q, want %q", got, wantStages)
 	}
-	if fixture.patchCalls != 4 || fixture.probeCalls != 5 {
-		t.Fatalf("mixed-direction calls: patches=%d probes=%d", fixture.patchCalls, fixture.probeCalls)
-	}
-	if final.Observation.Generation != fixture.initialGeneration+4 || final.Observation.RestartCount != fixture.initialRestartCount {
-		t.Fatalf("unexpected terminal identity: generation=%d restart=%d", final.Observation.Generation, final.Observation.RestartCount)
-	}
+	testkit.Requiref(t, !(fixture.patchCalls != 4 || fixture.probeCalls != 5), "mixed-direction calls: patches=%d probes=%d", fixture.patchCalls, fixture.probeCalls)
+	testkit.Requiref(t, !(final.Observation.Generation != fixture.initialGeneration+4 || final.Observation.RestartCount != fixture.initialRestartCount), "unexpected terminal identity: generation=%d restart=%d", final.Observation.Generation, final.Observation.RestartCount)
 	if final.Observation.ActualResources == nil ||
 		!managedPostgresResizeResourcesEqual(managedPostgresCPUAndMemoryEnvelope(*final.Observation.ActualResources), target) {
 		t.Fatalf("mixed-direction resize did not reach target: %+v", final.Observation.ActualResources)
@@ -112,12 +101,8 @@ func TestExecuteManagedPostgresResizeStagesValidatesEveryDirectionGateBeforePatc
 	_, err := executeManagedPostgresResizeStages(
 		context.Background(), target, gates, time.Second, time.Millisecond, fixture.hooks(),
 	)
-	if err == nil || !strings.Contains(err.Error(), "limits_memory_upscale_disabled") {
-		t.Fatalf("expected disabled later-stage gate to block the plan, got %v", err)
-	}
-	if fixture.patchCalls != 0 || fixture.probeCalls != 0 {
-		t.Fatalf("blocked plan crossed a mutation/probe boundary: patches=%d probes=%d", fixture.patchCalls, fixture.probeCalls)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "limits_memory_upscale_disabled")), "expected disabled later-stage gate to block the plan, got %v", err)
+	testkit.Requiref(t, !(fixture.patchCalls != 0 || fixture.probeCalls != 0), "blocked plan crossed a mutation/probe boundary: patches=%d probes=%d", fixture.patchCalls, fixture.probeCalls)
 	if got := fixture.lastEvent(); got.State != managedPostgresResizeStateBlocked || got.Reason != "resize_policy_blocked" {
 		t.Fatalf("unexpected terminal event: %+v", got)
 	}
@@ -145,9 +130,7 @@ func TestExecuteManagedPostgresResizeStagesReportsDeferredThenConverges(t *testi
 	if got := fixture.eventCount(model.OperationEvidenceTypePostgresResizeDeferred); got != 1 {
 		t.Fatalf("deferred event count = %d, want exactly one state transition", got)
 	}
-	if fixture.waitCalls != 1 {
-		t.Fatalf("wait calls = %d, want 1", fixture.waitCalls)
-	}
+	testkit.Requiref(t, fixture.waitCalls == 1, "wait calls = %d, want 1", fixture.waitCalls)
 }
 
 func TestExecuteManagedPostgresResizeStagesKeepsInfeasibleMutationUnsettled(t *testing.T) {
@@ -165,15 +148,9 @@ func TestExecuteManagedPostgresResizeStagesKeepsInfeasibleMutationUnsettled(t *t
 		time.Millisecond,
 		fixture.hooks(),
 	)
-	if !errors.Is(err, errManagedPostgresResizeUnsettled) || !strings.Contains(err.Error(), "infeasible") {
-		t.Fatalf("expected an active unsettled infeasible result, got %v", err)
-	}
-	if fixture.patchCalls != 1 || fixture.waitCalls != 0 {
-		t.Fatalf("unexpected infeasible calls: patches=%d waits=%d", fixture.patchCalls, fixture.waitCalls)
-	}
-	if fixture.snapshot.Observation.RestartCount != fixture.initialRestartCount || fixture.snapshot.Observation.PodUID != fixture.initialPodUID {
-		t.Fatalf("infeasible path changed Pod identity: %+v", fixture.snapshot.Observation)
-	}
+	testkit.Requiref(t, !(!errors.Is(err, errManagedPostgresResizeUnsettled) || !strings.Contains(err.Error(), "infeasible")), "expected an active unsettled infeasible result, got %v", err)
+	testkit.Requiref(t, !(fixture.patchCalls != 1 || fixture.waitCalls != 0), "unexpected infeasible calls: patches=%d waits=%d", fixture.patchCalls, fixture.waitCalls)
+	testkit.Requiref(t, !(fixture.snapshot.Observation.RestartCount != fixture.initialRestartCount || fixture.snapshot.Observation.PodUID != fixture.initialPodUID), "infeasible path changed Pod identity: %+v", fixture.snapshot.Observation)
 	if got := fixture.lastEvent(); got.State != managedPostgresResizeStateInfeasible || got.Reason != "kubernetes_resize_infeasible" {
 		t.Fatalf("unexpected infeasible evidence: %+v", got)
 	}
@@ -193,12 +170,8 @@ func TestExecuteManagedPostgresResizeStagesRejectsGenerationJumpAfterPatch(t *te
 		time.Millisecond,
 		fixture.hooks(),
 	)
-	if !errors.Is(err, errManagedPostgresResizeUnsettled) || !strings.Contains(err.Error(), "expected 4, got 5") {
-		t.Fatalf("expected generation jump to remain unsettled, got %v", err)
-	}
-	if fixture.patchCalls != 1 || fixture.waitCalls != 0 {
-		t.Fatalf("generation drift continued execution: patches=%d waits=%d", fixture.patchCalls, fixture.waitCalls)
-	}
+	testkit.Requiref(t, !(!errors.Is(err, errManagedPostgresResizeUnsettled) || !strings.Contains(err.Error(), "expected 4, got 5")), "expected generation jump to remain unsettled, got %v", err)
+	testkit.Requiref(t, !(fixture.patchCalls != 1 || fixture.waitCalls != 0), "generation drift continued execution: patches=%d waits=%d", fixture.patchCalls, fixture.waitCalls)
 }
 
 func TestExecuteManagedPostgresResizeStagesKeepsPostPatchProbeFailureUnsettled(t *testing.T) {
@@ -215,12 +188,8 @@ func TestExecuteManagedPostgresResizeStagesKeepsPostPatchProbeFailureUnsettled(t
 		time.Millisecond,
 		fixture.hooks(),
 	)
-	if !errors.Is(err, errManagedPostgresResizeUnsettled) || !strings.Contains(err.Error(), "probe failed") {
-		t.Fatalf("expected post-patch probe failure to remain unsettled, got %v", err)
-	}
-	if fixture.patchCalls != 1 || fixture.snapshot.Observation.RestartCount != fixture.initialRestartCount {
-		t.Fatalf("probe failure changed restart/patch contract: patches=%d restart=%d", fixture.patchCalls, fixture.snapshot.Observation.RestartCount)
-	}
+	testkit.Requiref(t, !(!errors.Is(err, errManagedPostgresResizeUnsettled) || !strings.Contains(err.Error(), "probe failed")), "expected post-patch probe failure to remain unsettled, got %v", err)
+	testkit.Requiref(t, !(fixture.patchCalls != 1 || fixture.snapshot.Observation.RestartCount != fixture.initialRestartCount), "probe failure changed restart/patch contract: patches=%d restart=%d", fixture.patchCalls, fixture.snapshot.Observation.RestartCount)
 }
 
 func TestExecuteManagedPostgresResizeStagesRetriesConclusivePatchConflict(t *testing.T) {
@@ -238,12 +207,8 @@ func TestExecuteManagedPostgresResizeStagesRetriesConclusivePatchConflict(t *tes
 		fixture.hooks(),
 	)
 	mustNoErr(t, err)
-	if fixture.patchCalls != 2 {
-		t.Fatalf("patch calls = %d, want one rejected conflict and one accepted resize", fixture.patchCalls)
-	}
-	if final.Observation.Generation != fixture.initialGeneration+1 {
-		t.Fatalf("generation = %d, want exactly one accepted mutation", final.Observation.Generation)
-	}
+	testkit.Requiref(t, fixture.patchCalls == 2, "patch calls = %d, want one rejected conflict and one accepted resize", fixture.patchCalls)
+	testkit.Requiref(t, final.Observation.Generation == fixture.initialGeneration+1, "generation = %d, want exactly one accepted mutation", final.Observation.Generation)
 	if got := fixture.eventCount(model.OperationEvidenceTypePostgresResizeDeferred); got != 1 {
 		t.Fatalf("resourceVersion conflict evidence count = %d, want 1", got)
 	}
@@ -268,15 +233,9 @@ func TestExecuteManagedPostgresResizeStagesRequeuesCancellationBeforeAcceptedPat
 		time.Millisecond,
 		fixture.hooks(),
 	)
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("expected pre-mutation cancellation to remain requeueable, got %v", err)
-	}
-	if errors.Is(err, errManagedPostgresResizeUnsettled) {
-		t.Fatalf("conclusively rejected conflict was incorrectly treated as an ambiguous mutation: %v", err)
-	}
-	if fixture.snapshot.Observation.Generation != fixture.initialGeneration {
-		t.Fatalf("rejected conflict changed generation to %d", fixture.snapshot.Observation.Generation)
-	}
+	testkit.Requiref(t, errors.Is(err, context.Canceled), "expected pre-mutation cancellation to remain requeueable, got %v", err)
+	testkit.Requiref(t, !errors.Is(err, errManagedPostgresResizeUnsettled), "conclusively rejected conflict was incorrectly treated as an ambiguous mutation: %v", err)
+	testkit.Requiref(t, fixture.snapshot.Observation.Generation == fixture.initialGeneration, "rejected conflict changed generation to %d", fixture.snapshot.Observation.Generation)
 }
 
 func TestExecuteManagedPostgresResizeStagesKeepsCancellationAfterAcceptedPatchUnsettled(t *testing.T) {
@@ -294,15 +253,9 @@ func TestExecuteManagedPostgresResizeStagesKeepsCancellationAfterAcceptedPatchUn
 		time.Millisecond,
 		fixture.hooks(),
 	)
-	if !errors.Is(err, errManagedPostgresResizeUnsettled) || !strings.Contains(err.Error(), context.Canceled.Error()) {
-		t.Fatalf("expected post-mutation cancellation to retain the operation, got %v", err)
-	}
-	if errors.Is(err, context.Canceled) {
-		t.Fatalf("post-mutation cancellation remained eligible for automatic requeue: %v", err)
-	}
-	if fixture.patchCalls != 1 || fixture.snapshot.Observation.Generation != fixture.initialGeneration+1 {
-		t.Fatalf("unexpected accepted mutation evidence: patches=%d generation=%d", fixture.patchCalls, fixture.snapshot.Observation.Generation)
-	}
+	testkit.Requiref(t, !(!errors.Is(err, errManagedPostgresResizeUnsettled) || !strings.Contains(err.Error(), context.Canceled.Error())), "expected post-mutation cancellation to retain the operation, got %v", err)
+	testkit.Requiref(t, !errors.Is(err, context.Canceled), "post-mutation cancellation remained eligible for automatic requeue: %v", err)
+	testkit.Requiref(t, !(fixture.patchCalls != 1 || fixture.snapshot.Observation.Generation != fixture.initialGeneration+1), "unexpected accepted mutation evidence: patches=%d generation=%d", fixture.patchCalls, fixture.snapshot.Observation.Generation)
 }
 
 func TestExecuteManagedPostgresResizeStagesNoopNeverPatches(t *testing.T) {
@@ -318,9 +271,7 @@ func TestExecuteManagedPostgresResizeStagesNoopNeverPatches(t *testing.T) {
 		fixture.hooks(),
 	)
 	mustNoErr(t, err)
-	if fixture.patchCalls != 0 || fixture.probeCalls != 1 {
-		t.Fatalf("no-op calls: patches=%d probes=%d", fixture.patchCalls, fixture.probeCalls)
-	}
+	testkit.Requiref(t, !(fixture.patchCalls != 0 || fixture.probeCalls != 1), "no-op calls: patches=%d probes=%d", fixture.patchCalls, fixture.probeCalls)
 	if final.Observation.PodUID != fixture.initialPodUID || fixture.lastEvent().State != managedPostgresResizeStateNoop {
 		t.Fatalf("unexpected no-op result: final=%+v event=%+v", final.Observation, fixture.lastEvent())
 	}
@@ -518,10 +469,8 @@ func TestExecuteManagedPostgresResizeFromUnlimitedCPU(t *testing.T) {
 			if got := strings.Join(fixture.eventStageNames(model.OperationEvidenceTypePostgresResizeApplying), ","); got != "limit_upscale,request_upscale,limit_downscale" {
 				t.Fatalf("unsafe stage ordering: %s", got)
 			}
-			if final.Observation.RestartCount != fixture.initialRestartCount || final.Observation.PodUID != fixture.initialPodUID ||
-				!managedPostgresResizeResourcesEqual(*final.Observation.ActualResources, target) {
-				t.Fatalf("resize did not preserve identity and reach exact resources: %+v", final.Observation)
-			}
+			testkit.Requiref(t, !(final.Observation.RestartCount != fixture.initialRestartCount || final.Observation.PodUID != fixture.initialPodUID ||
+				!managedPostgresResizeResourcesEqual(*final.Observation.ActualResources, target)), "resize did not preserve identity and reach exact resources: %+v", final.Observation)
 		})
 	}
 }
@@ -539,7 +488,5 @@ func TestExecuteManagedPostgresResizePreservesUnlimitedCPU(t *testing.T) {
 	if _, present := final.Observation.DesiredResources.Limits["cpu"]; present {
 		t.Fatal("memory resize introduced an unsolicited CPU limit")
 	}
-	if fixture.patchCalls != 2 || final.Observation.RestartCount != fixture.initialRestartCount {
-		t.Fatalf("unexpected resize or restart: patches=%d snapshot=%+v", fixture.patchCalls, final.Observation)
-	}
+	testkit.Requiref(t, !(fixture.patchCalls != 2 || final.Observation.RestartCount != fixture.initialRestartCount), "unexpected resize or restart: patches=%d snapshot=%+v", fixture.patchCalls, final.Observation)
 }

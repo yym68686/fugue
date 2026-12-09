@@ -12,6 +12,7 @@ import (
 	"fugue/internal/store/internal/backupfence"
 	"fugue/internal/store/internal/backuppg"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -89,9 +90,7 @@ func TestPGListDueBackupPoliciesRepairsNullThenRequeriesAuthoritatively(t *testi
 
 		policies, err := s.pgListDueBackupPolicies(now, 25)
 		mustNoErr(t, err)
-		if len(policies) != 0 {
-			t.Fatalf("expected future repair to be omitted, got %+v", policies)
-		}
+		testkit.Requiref(t, len(policies) == 0, "expected future repair to be omitted, got %+v", policies)
 		assertBackupSchedulePGExpectations(t, mock)
 	})
 
@@ -117,9 +116,7 @@ func TestPGListDueBackupPoliciesRepairsNullThenRequeriesAuthoritatively(t *testi
 
 		policies, err := s.pgListDueBackupPolicies(now, 25)
 		mustNoErr(t, err)
-		if len(policies) != 1 || policies[0].ID != policy.ID || policies[0].NextRunAt == nil || !policies[0].NextRunAt.Equal(wantNext) {
-			t.Fatalf("expected repaired due policy, got %+v", policies)
-		}
+		testkit.Requiref(t, !(len(policies) != 1 || policies[0].ID != policy.ID || policies[0].NextRunAt == nil || !policies[0].NextRunAt.Equal(wantNext)), "expected repaired due policy, got %+v", policies)
 		assertBackupSchedulePGExpectations(t, mock)
 	})
 
@@ -142,9 +139,7 @@ func TestPGListDueBackupPoliciesRepairsNullThenRequeriesAuthoritatively(t *testi
 
 		policies, err := s.pgListDueBackupPolicies(now, 25)
 		mustNoErr(t, err)
-		if len(policies) != 0 {
-			t.Fatalf("expected CAS loser to trust only the authoritative due query, got %+v", policies)
-		}
+		testkit.Requiref(t, len(policies) == 0, "expected CAS loser to trust only the authoritative due query, got %+v", policies)
 		assertBackupSchedulePGExpectations(t, mock)
 	})
 }
@@ -169,9 +164,7 @@ func TestPGUpsertBackupPolicySchedulesSixHourPolicy(t *testing.T) {
 
 	saved, err := s.UpsertBackupPolicy(policy)
 	mustNoErr(t, err)
-	if saved.NextRunAt == nil || !saved.NextRunAt.Equal(returnedNext) {
-		t.Fatalf("expected non-null six-hour next run, got %+v", saved)
-	}
+	testkit.Requiref(t, !(saved.NextRunAt == nil || !saved.NextRunAt.Equal(returnedNext)), "expected non-null six-hour next run, got %+v", saved)
 	assertBackupSchedulePGExpectations(t, mock)
 }
 
@@ -196,9 +189,7 @@ func TestPGUpsertBackupPolicyScheduleChangeUsesFreshNextRun(t *testing.T) {
 
 	saved, err := s.UpsertBackupPolicy(policy)
 	mustNoErr(t, err)
-	if saved.NextRunAt == nil || !saved.NextRunAt.Equal(returnedNext) {
-		t.Fatalf("expected changed schedule to use fresh next run, got %+v", saved)
-	}
+	testkit.Requiref(t, !(saved.NextRunAt == nil || !saved.NextRunAt.Equal(returnedNext)), "expected changed schedule to use fresh next run, got %+v", saved)
 	assertBackupSchedulePGExpectations(t, mock)
 }
 
@@ -246,9 +237,7 @@ func TestPGCreateBackupRunAdvancesSixHourSchedule(t *testing.T) {
 
 	created, err := s.CreateBackupRun(run)
 	mustNoErr(t, err)
-	if created.ID != run.ID || created.PolicyID != policy.ID {
-		t.Fatalf("unexpected created backup run: %+v", created)
-	}
+	testkit.Requiref(t, !(created.ID != run.ID || created.PolicyID != policy.ID), "unexpected created backup run: %+v", created)
 	assertBackupSchedulePGExpectations(t, mock)
 }
 
@@ -304,9 +293,7 @@ func TestPGCreatePolicyBackedRunPersistsReboundDatabasePlacement(t *testing.T) {
 
 	created, err := s.CreateBackupRun(run)
 	mustNoErr(t, err)
-	if !backuppg.TargetsEqual(created.Target, currentTarget) {
-		t.Fatalf("expected persisted run target to use current placement, got %+v", created.Target)
-	}
+	testkit.Requiref(t, backuppg.TargetsEqual(created.Target, currentTarget), "expected persisted run target to use current placement, got %+v", created.Target)
 	assertBackupSchedulePGExpectations(t, mock)
 }
 
@@ -381,9 +368,7 @@ func TestPGClaimBackupRunIsAtomicAndDueAware(t *testing.T) {
 
 		claimed, err := s.ClaimBackupRun(run.ID, "worker-a", now, leaseTTL)
 		mustNoErr(t, err)
-		if claimed.Status != model.BackupRunStatusRunning || claimed.LeaseOwner != "worker-a" || claimed.LockedUntil == nil || !claimed.LockedUntil.Equal(lockedUntil) {
-			t.Fatalf("unexpected claimed backup run: %+v", claimed)
-		}
+		testkit.Requiref(t, !(claimed.Status != model.BackupRunStatusRunning || claimed.LeaseOwner != "worker-a" || claimed.LockedUntil == nil || !claimed.LockedUntil.Equal(lockedUntil)), "unexpected claimed backup run: %+v", claimed)
 		assertBackupSchedulePGExpectations(t, mock)
 	})
 
@@ -505,24 +490,18 @@ func TestPGClaimDatabaseBackupRunPersistsTerminalFailureDuringSuspend(t *testing
 	mock.ExpectCommit()
 
 	observed, err := s.ClaimBackupRun(pending.ID, "scheduled-worker", now, 2*time.Minute)
-	if !errors.Is(err, ErrManagedPostgresSuspendBackupConflict) {
-		t.Fatalf("expected deterministic suspend conflict, got run=%+v err=%v", observed, err)
-	}
-	if observed.Status != model.BackupRunStatusFailed ||
+	testkit.Requiref(t, errors.Is(err, ErrManagedPostgresSuspendBackupConflict), "expected deterministic suspend conflict, got run=%+v err=%v", observed, err)
+	testkit.Requiref(t, !(observed.Status != model.BackupRunStatusFailed ||
 		observed.ErrorCode != ManagedPostgresSuspendBackupConflictCode ||
 		observed.ErrorMessage != ManagedPostgresSuspendBackupConflictMessage ||
-		observed.FinishedAt == nil {
-		t.Fatalf("unexpected terminal failed run: %+v", observed)
-	}
+		observed.FinishedAt == nil), "unexpected terminal failed run: %+v", observed)
 
 	mock.ExpectQuery(regexp.QuoteMeta(backupRunSelectSQL()+` WHERE id = $1 AND tenant_id = $2`)).
 		WithArgs(pending.ID, pending.TenantID).
 		WillReturnRows(backupScheduleRunRows(failed))
 	stored, err := s.GetBackupRun(pending.ID, pending.TenantID, false)
 	mustNoErr(t, err)
-	if stored.Status != model.BackupRunStatusFailed || stored.ErrorCode != ManagedPostgresSuspendBackupConflictCode {
-		t.Fatalf("terminal failure was not durable: %+v", stored)
-	}
+	testkit.Requiref(t, !(stored.Status != model.BackupRunStatusFailed || stored.ErrorCode != ManagedPostgresSuspendBackupConflictCode), "terminal failure was not durable: %+v", stored)
 
 	mock.ExpectBegin()
 	expectCandidateAndSuspend()
@@ -564,9 +543,7 @@ func TestPGBackupSchedulerQueriesFilterAndOrderBeforeLimit(t *testing.T) {
 
 		runs, err := s.ListDueBackupRetryRuns(now, 1)
 		mustNoErr(t, err)
-		if len(runs) != 1 || runs[0].ID != run.ID {
-			t.Fatalf("unexpected due retry runs: %+v", runs)
-		}
+		testkit.Requiref(t, !(len(runs) != 1 || runs[0].ID != run.ID), "unexpected due retry runs: %+v", runs)
 		assertBackupSchedulePGExpectations(t, mock)
 	})
 
@@ -590,9 +567,7 @@ func TestPGBackupSchedulerQueriesFilterAndOrderBeforeLimit(t *testing.T) {
 
 		runs, err := s.ListStaleBackupRuns(now, leaseTTL, 1)
 		mustNoErr(t, err)
-		if len(runs) != 1 || runs[0].ID != run.ID {
-			t.Fatalf("unexpected stale backup runs: %+v", runs)
-		}
+		testkit.Requiref(t, !(len(runs) != 1 || runs[0].ID != run.ID), "unexpected stale backup runs: %+v", runs)
 		assertBackupSchedulePGExpectations(t, mock)
 	})
 }
@@ -629,9 +604,7 @@ func TestPGBackupRunHeartbeatAndFinishAreLeaseFenced(t *testing.T) {
 
 	heartbeat, err := s.HeartbeatBackupRun(run.ID, "worker-owner", heartbeatAt, leaseTTL)
 	mustNoErr(t, err)
-	if heartbeat.LeaseOwner != "worker-owner" || heartbeat.LockedUntil == nil || !heartbeat.LockedUntil.Equal(lockedUntil) {
-		t.Fatalf("unexpected heartbeat result: %+v", heartbeat)
-	}
+	testkit.Requiref(t, !(heartbeat.LeaseOwner != "worker-owner" || heartbeat.LockedUntil == nil || !heartbeat.LockedUntil.Equal(lockedUntil)), "unexpected heartbeat result: %+v", heartbeat)
 
 	finishedAt := heartbeatAt.Add(time.Minute)
 	finish := BackupRunFinish{Status: model.BackupRunStatusSucceeded, BytesWritten: 42, ArtifactCount: 1, FinishedAt: finishedAt}
@@ -662,9 +635,7 @@ func TestPGBackupRunHeartbeatAndFinishAreLeaseFenced(t *testing.T) {
 	mock.ExpectCommit()
 	finished, err := s.FinishBackupRun(run.ID, "worker-owner", finish)
 	mustNoErr(t, err)
-	if finished.Status != model.BackupRunStatusSucceeded || finished.LockedUntil != nil || finished.FinishedAt == nil || !finished.FinishedAt.Equal(finishedAt) {
-		t.Fatalf("unexpected finished backup run: %+v", finished)
-	}
+	testkit.Requiref(t, !(finished.Status != model.BackupRunStatusSucceeded || finished.LockedUntil != nil || finished.FinishedAt == nil || !finished.FinishedAt.Equal(finishedAt)), "unexpected finished backup run: %+v", finished)
 	assertBackupSchedulePGExpectations(t, mock)
 }
 
@@ -712,9 +683,7 @@ func TestPGRecoverStaleBackupRunUsesObservedLeaseCAS(t *testing.T) {
 
 		got, err := s.RecoverStaleBackupRun(observed, recoveredAt, 2*time.Minute)
 		mustNoErr(t, err)
-		if got.Status != model.BackupRunStatusFailed || got.ErrorCode != backupRunLostErrorCode || got.LockedUntil != nil || got.FinishedAt == nil || !got.FinishedAt.Equal(recoveredAt) {
-			t.Fatalf("unexpected recovered backup run: %+v", got)
-		}
+		testkit.Requiref(t, !(got.Status != model.BackupRunStatusFailed || got.ErrorCode != backupRunLostErrorCode || got.LockedUntil != nil || got.FinishedAt == nil || !got.FinishedAt.Equal(recoveredAt)), "unexpected recovered backup run: %+v", got)
 		assertBackupSchedulePGExpectations(t, mock)
 	})
 
@@ -807,9 +776,7 @@ func TestPGCreateBackupArtifactForRunFencesLeaseInTransaction(t *testing.T) {
 
 		created, err := s.CreateBackupArtifactForRun(artifact, "worker-owner")
 		mustNoErr(t, err)
-		if created.ID != artifact.ID || created.RunID != artifact.RunID || created.PolicyID != artifact.PolicyID {
-			t.Fatalf("unexpected fenced artifact: %+v", created)
-		}
+		testkit.Requiref(t, !(created.ID != artifact.ID || created.RunID != artifact.RunID || created.PolicyID != artifact.PolicyID), "unexpected fenced artifact: %+v", created)
 		assertBackupSchedulePGExpectations(t, mock)
 	})
 
@@ -864,9 +831,7 @@ func TestPGFinishBackupRunAdvancesPolicyAfterFencedSuccess(t *testing.T) {
 
 	finished, err := s.FinishBackupRun(run.ID, run.LeaseOwner, finish)
 	mustNoErr(t, err)
-	if finished.Status != model.BackupRunStatusSucceeded || finished.PolicyID != run.PolicyID {
-		t.Fatalf("unexpected finished run: %+v", finished)
-	}
+	testkit.Requiref(t, !(finished.Status != model.BackupRunStatusSucceeded || finished.PolicyID != run.PolicyID), "unexpected finished run: %+v", finished)
 	assertBackupSchedulePGExpectations(t, mock)
 }
 
@@ -912,9 +877,7 @@ func TestPGSetBackupPolicyEnabledInvalidScheduleKillSwitch(t *testing.T) {
 
 		saved, err := s.SetBackupPolicyEnabled(policy.ID, "", true, false, returned.DisabledReason)
 		mustNoErr(t, err)
-		if saved.Enabled || saved.Status != model.BackupPolicyStatusDisabled || saved.NextRunAt != nil {
-			t.Fatalf("expected disabled invalid policy, got %+v", saved)
-		}
+		testkit.Requiref(t, !(saved.Enabled || saved.Status != model.BackupPolicyStatusDisabled || saved.NextRunAt != nil), "expected disabled invalid policy, got %+v", saved)
 		assertBackupSchedulePGExpectations(t, mock)
 	})
 }

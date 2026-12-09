@@ -14,6 +14,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestIndependentHostHeadCannotBeMaskedByGlobalPublication(t *testing.T) {
@@ -43,9 +44,7 @@ func TestIndependentHostHeadCannotBeMaskedByGlobalPublication(t *testing.T) {
 				}
 				return model.ProjectHostRoutePublicationStatus{State: tc.state}, true, nil
 			}, func() model.ProjectHostRoutePublicationStatus { globals++; return positive })
-			if globals != tc.wantGlobal || (err != nil) != tc.failure || owned != (tc.at <= 2 && !tc.failure) || tc.at <= 2 && got.ReleaseID != "" || tc.at == 3 && got.ReleaseID != "global" || owned && got.State != tc.state {
-				t.Fatalf("incorrect authority: %+v %v %v global calls=%d", got, owned, err, globals)
-			}
+			testkit.Requiref(t, !(globals != tc.wantGlobal || (err != nil) != tc.failure || owned != (tc.at <= 2 && !tc.failure) || tc.at <= 2 && got.ReleaseID != "" || tc.at == 3 && got.ReleaseID != "global" || owned && got.State != tc.state), "incorrect authority: %+v %v %v global calls=%d", got, owned, err, globals)
 		})
 	}
 }
@@ -57,9 +56,7 @@ func TestHostPreparationEvidenceCannotClaimServingOrMaskVerifiedGlobal(t *testin
 		out, owned, err := resolveHostPublication(read, func() model.ProjectHostRoutePublicationStatus {
 			return model.ProjectHostRoutePublicationStatus{State: state}
 		})
-		if err != nil || owned || out.State != state || (out.HostPreparation != nil) != (state == "pending") {
-			t.Fatalf("preparation changed serving authority: %+v %t %v", out, owned, err)
-		}
+		testkit.Requiref(t, !(err != nil || owned || out.State != state || (out.HostPreparation != nil) != (state == "pending")), "preparation changed serving authority: %+v %t %v", out, owned, err)
 	}
 }
 
@@ -78,9 +75,7 @@ func TestProjectHostRoutePlanRejectsStaleAndKeepsOwnership(t *testing.T) {
 	preview := func(edit model.ProjectHostRouteEdit, status int) model.ProjectHostRoutePlan {
 		t.Helper()
 		rec := performJSONRequest(t, srv, http.MethodPost, base+"host-plan", token, edit)
-		if rec.Code != status {
-			t.Fatalf("plan status %d, want %d: %s", rec.Code, status, rec.Body)
-		}
+		testkit.Requiref(t, rec.Code == status, "plan status %d, want %d: %s", rec.Code, status, rec.Body)
 		var plan model.ProjectHostRoutePlan
 		if status == http.StatusOK {
 			mustDecodeJSON(t, rec, &plan)
@@ -90,15 +85,11 @@ func TestProjectHostRoutePlanRejectsStaleAndKeepsOwnership(t *testing.T) {
 	apply := func(plan model.ProjectHostRoutePlan, status int, state string) {
 		t.Helper()
 		rec := performJSONRequest(t, srv, http.MethodPost, base+"host-apply", token, plan)
-		if rec.Code != status {
-			t.Fatalf("apply status %d, want %d: %s", rec.Code, status, rec.Body)
-		}
+		testkit.Requiref(t, rec.Code == status, "apply status %d, want %d: %s", rec.Code, status, rec.Body)
 		if status == http.StatusOK {
 			var result model.ProjectHostRoutePlan
 			mustDecodeJSON(t, rec, &result)
-			if result.State != state || result.PlanID != plan.PlanID || !maps.Equal(result.After, plan.After) {
-				t.Fatalf("unexpected apply result: %+v", result)
-			}
+			testkit.Requiref(t, !(result.State != state || result.PlanID != plan.PlanID || !maps.Equal(result.After, plan.After)), "unexpected apply result: %+v", result)
 		}
 	}
 	status := func(plan model.ProjectHostRoutePlan, state, reason string) {
@@ -106,15 +97,11 @@ func TestProjectHostRoutePlanRejectsStaleAndKeepsOwnership(t *testing.T) {
 		rec := mustJSONRequest(t, srv, http.MethodPost, base+"host-status", admin, plan, http.StatusOK)
 		var result model.ProjectHostRoutePublicationStatus
 		mustDecodeJSON(t, rec, &result)
-		if result.State != state || !strings.Contains(result.Reason, reason) {
-			t.Fatalf("publication status: got %+v, want %s containing %q", result, state, reason)
-		}
+		testkit.Requiref(t, !(result.State != state || !strings.Contains(result.Reason, reason)), "publication status: got %+v, want %s containing %q", result, state, reason)
 	}
 	preview(model.ProjectHostRouteEdit{Hostname: host, Paths: map[string]string{"/": web.ID}}, http.StatusConflict)
 	original := preview(edit, http.StatusOK)
-	if !maps.Equal(original.Before, map[string]string{"/": owner.ID}) || !maps.Equal(original.After, edit.Paths) {
-		t.Fatalf("wrong effective routing preview: %+v", original)
-	}
+	testkit.Requiref(t, !(!maps.Equal(original.Before, map[string]string{"/": owner.ID}) || !maps.Equal(original.After, edit.Paths)), "wrong effective routing preview: %+v", original)
 	if _, err := st.GetProjectRouteTable(owner.ProjectID); err == nil {
 		t.Fatal("preview wrote an explicit table")
 	}
@@ -125,20 +112,14 @@ func TestProjectHostRoutePlanRejectsStaleAndKeepsOwnership(t *testing.T) {
 	}
 	status(original, "pending", "has not been applied")
 	current := preview(edit, http.StatusOK)
-	if current.PlanID != original.PlanID {
-		t.Fatal("unrelated hostname invalidated a reviewed plan")
-	}
+	testkit.Require(t, current.PlanID == original.PlanID, "unrelated hostname invalidated a reviewed plan")
 	apply(original, http.StatusOK, "saved")
 	status(current, "pending", "no exact full global publication")
 	apply(current, http.StatusOK, "already_current")
 	table, err := st.GetProjectRouteTable(owner.ProjectID)
-	if err != nil || len(table.Entrypoints) != 2 || !reflect.DeepEqual(table.Entrypoints[0], model.NormalizeProjectRouteEntrypoint(other)) {
-		t.Fatalf("unrelated host overwritten: %+v %v", table, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(table.Entrypoints) != 2 || !reflect.DeepEqual(table.Entrypoints[0], model.NormalizeProjectRouteEntrypoint(other))), "unrelated host overwritten: %+v %v", table, err)
 	rollback := preview(model.ProjectHostRouteEdit{Hostname: host, RemovePaths: []string{"/", "/api", "/rpc", "/health"}}, http.StatusOK)
-	if !maps.Equal(rollback.After, original.Before) {
-		t.Fatalf("rollback did not restore inherited route: %+v", rollback)
-	}
+	testkit.Requiref(t, maps.Equal(rollback.After, original.Before), "rollback did not restore inherited route: %+v", rollback)
 	// A different hostname changes *again* after the inverse is reviewed.
 	table.Entrypoints[0].Routes[0].PathPrefix = "/updated"
 	if table, err = st.PutProjectRouteTable(owner.ProjectID, table); err != nil {
@@ -146,18 +127,14 @@ func TestProjectHostRoutePlanRejectsStaleAndKeepsOwnership(t *testing.T) {
 	}
 	apply(rollback, http.StatusOK, "saved")
 	got, err := st.GetProjectRouteTable(owner.ProjectID)
-	if err != nil || !reflect.DeepEqual(got.Entrypoints[0], table.Entrypoints[0]) {
-		t.Fatal("withdrawal lost the other host's later edit", got, err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(got.Entrypoints[0], table.Entrypoints[0])), "withdrawal lost the other host's later edit", got, err)
 	// A real concurrent edit of *this* host remains a conflict.
 	stale := preview(edit, http.StatusOK)
 	apply(preview(model.ProjectHostRouteEdit{Hostname: host, Paths: map[string]string{"/extra": owner.ID}}, http.StatusOK), http.StatusOK, "saved")
 	apply(stale, http.StatusConflict, "")
 	status(stale, "superseded", "desired routes differ")
 	after, err := st.GetAppDomain(host)
-	if err != nil || !reflect.DeepEqual(claim, after) {
-		t.Fatalf("hostname ownership or verification mutated: %+v %v", after, err)
-	}
+	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(claim, after)), "hostname ownership or verification mutated: %+v %v", after, err)
 }
 
 func TestProjectHostRouteStatusPreflightDoesNotApplyManagedChange(t *testing.T) {
@@ -191,9 +168,7 @@ func TestProjectHostRouteStatusPreflightDoesNotApplyManagedChange(t *testing.T) 
 		{admin, "?preflight=true", http.StatusOK, "blocked", platformconfig.DNSHostedPathTransitionCapabilityV1},
 	} {
 		rec := performJSONRequest(t, srv, http.MethodPost, base+"host-status"+tc.suffix, tc.credential, plan)
-		if rec.Code != tc.code {
-			t.Fatalf("status: %d, want %d: %s", rec.Code, tc.code, rec.Body)
-		}
+		testkit.Requiref(t, rec.Code == tc.code, "status: %d, want %d: %s", rec.Code, tc.code, rec.Body)
 		if tc.code == http.StatusOK {
 			var status model.ProjectHostRoutePublicationStatus
 			mustDecodeJSON(t, rec, &status)
@@ -205,9 +180,7 @@ func TestProjectHostRouteStatusPreflightDoesNotApplyManagedChange(t *testing.T) 
 		}
 	}
 	rec = performJSONRequest(t, srv, http.MethodPost, base+"host-apply", token, plan)
-	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), errProjectHostDNSContinuity.Error()) {
-		t.Fatalf("apply must enforce the same gate: %d %s", rec.Code, rec.Body)
-	}
+	testkit.Requiref(t, !(rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), errProjectHostDNSContinuity.Error())), "apply must enforce the same gate: %d %s", rec.Code, rec.Body)
 	if _, err := st.GetProjectRouteTable(owner.ProjectID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("preflight or blocked apply changed the route table: %v", err)
 	}
@@ -256,9 +229,7 @@ func TestProjectHostRoutePostgresSerializesPlans(t *testing.T) {
 	})
 	cancel()
 	mustNoErr(t, err)
-	if err = busy.Rollback(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, busy.Rollback())
 	save := func(in store.ProjectHostRouteInputs) (*model.ProjectRouteTable, error) {
 		current, next, _, err := projectrouteplan.Build(in, edit)
 		if err != nil {
@@ -274,9 +245,7 @@ func TestProjectHostRoutePostgresSerializesPlans(t *testing.T) {
 		go func() { results <- st.EditProjectHostRoutes(ctx, project.ID, host, true, save) }()
 	}
 	a, b := <-results, <-results
-	if !(a == nil && errors.Is(b, errProjectHostPlanChanged) || b == nil && errors.Is(a, errProjectHostPlanChanged)) {
-		t.Fatalf("concurrent apply did not compare against committed table: %v, %v", a, b)
-	}
+	testkit.Requiref(t, a == nil && errors.Is(b, errProjectHostPlanChanged) || b == nil && errors.Is(a, errProjectHostPlanChanged), "concurrent apply did not compare against committed table: %v, %v", a, b)
 }
 
 func TestProjectHostPublicationStatusRequiresExactFullRoutes(t *testing.T) {
@@ -308,9 +277,7 @@ func TestProjectHostPublicationStatusRequiresExactFullRoutes(t *testing.T) {
 				snapshot.TLSAllowlist[0].AppID = "web"
 			}
 			got := projectHostPublicationStatus(plan, snapshot, healthy)
-			if (got.State == "published") != (scenario == "exact full") {
-				t.Fatalf("unexpected production status: %+v", got)
-			}
+			testkit.Requiref(t, (got.State == "published") == (scenario == "exact full"), "unexpected production status: %+v", got)
 		})
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 	"reflect"
 	"testing"
 )
@@ -13,28 +14,16 @@ func TestDNSArtifactDecoderPreservesCellPlanRequirements(t *testing.T) {
 	compiled := celldns.Compile(t, celldns.Request(t))
 	artifact := compiled.DNSArtifact
 	payload, err := platformconfig.DecodeDNSArtifact(artifact)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	var expected platformconfig.DNSReadinessPlan
 	raw, err := json.Marshal(artifact.Content["readiness_plan"])
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = json.Unmarshal(raw, &expected); err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(payload.ReadinessPlan, &expected) || payload.Policy.PublicationRole != platformconfig.PublicationRoleCellDNS || len(payload.CellRoutePublications) != 2 {
-		t.Fatal("decoded Cell publication changed requirements")
-	}
+	testkit.NoErr(t, err)
+	testkit.NoErr(t, json.Unmarshal(raw, &expected))
+	testkit.Require(t, !(!reflect.DeepEqual(payload.ReadinessPlan, &expected) || payload.Policy.PublicationRole != platformconfig.PublicationRoleCellDNS || len(payload.CellRoutePublications) != 2), "decoded Cell publication changed requirements")
 	raw, err = json.Marshal(artifact)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	var changed model.PlatformArtifact
-	if err = json.Unmarshal(raw, &changed); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(raw, &changed))
 	plan := changed.Content["readiness_plan"].(map[string]any)
 	plan["probes"].([]any)[0].(map[string]any)["route_digest"] = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
 	if err = platformconfig.ValidateDNSCellPlan(changed); err == nil {

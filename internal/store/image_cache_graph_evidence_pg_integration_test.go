@@ -12,6 +12,7 @@ import (
 	"fugue/internal/imagecacheevidence"
 	"fugue/internal/model"
 	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 )
 
 func TestImageCacheGraphEvidencePostgresIntegration(t *testing.T) {
@@ -20,15 +21,11 @@ func TestImageCacheGraphEvidencePostgresIntegration(t *testing.T) {
 		t.Skip("set FUGUE_TEST_DATABASE_URL to run image-cache graph evidence Postgres integration test")
 	}
 	parsedDatabaseURL, err := url.Parse(databaseURL)
-	if err != nil || parsedDatabaseURL.Scheme == "" || parsedDatabaseURL.Host == "" {
-		t.Fatalf("image-cache graph evidence integration requires an absolute Postgres URL: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || parsedDatabaseURL.Scheme == "" || parsedDatabaseURL.Host == ""), "image-cache graph evidence integration requires an absolute Postgres URL: %v", err)
 	databaseName := strings.Trim(parsedDatabaseURL.Path, "/")
 	hostname := parsedDatabaseURL.Hostname()
 	loopback := hostname == "127.0.0.1" || hostname == "localhost" || hostname == "::1"
-	if !loopback || (!strings.Contains(databaseName, "fugue-pgtest") && !strings.Contains(databaseName, "fugue_test")) {
-		t.Fatalf("refusing non-disposable Postgres integration target host=%q database=%q", hostname, databaseName)
-	}
+	testkit.Requiref(t, !(!loopback || (!strings.Contains(databaseName, "fugue-pgtest") && !strings.Contains(databaseName, "fugue_test"))), "refusing non-disposable Postgres integration target host=%q database=%q", hostname, databaseName)
 
 	schemaName := model.NewID("image_cache_graph")
 	quotedSchema := quotePostgresIntegrationIdentifier(t, schemaName)
@@ -240,18 +237,14 @@ func assertPostgresIncompleteGraphEvidence(t *testing.T, stateStore *Store, node
 		t.Fatalf("Postgres incomplete graph evidence count = %d, want 1: %+v", len(manifests), manifests)
 	}
 	manifest := manifests[0]
-	if manifest.GraphStatus != imagecacheevidence.GraphStatusIncomplete || manifest.GraphFailureReason != imagecacheevidence.ReasonMissingBlob || manifest.ManifestSizeBytes != 0 || manifest.TotalBlobBytes != 0 || len(manifest.ReferencedBlobs) != 0 {
-		t.Fatalf("Postgres incomplete graph evidence retained countable bytes: %+v", manifest)
-	}
+	testkit.Requiref(t, !(manifest.GraphStatus != imagecacheevidence.GraphStatusIncomplete || manifest.GraphFailureReason != imagecacheevidence.ReasonMissingBlob || manifest.ManifestSizeBytes != 0 || manifest.TotalBlobBytes != 0 || len(manifest.ReferencedBlobs) != 0), "Postgres incomplete graph evidence retained countable bytes: %+v", manifest)
 }
 
 func postgresIntegrationURLWithSearchPath(t *testing.T, databaseURL, schema string) string {
 	t.Helper()
 
 	parsed, err := url.Parse(databaseURL)
-	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
-		t.Fatalf("Postgres integration URL must be absolute: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || parsed.Scheme == "" || parsed.Host == ""), "Postgres integration URL must be absolute: %v", err)
 	query := parsed.Query()
 	query.Set("search_path", schema)
 	parsed.RawQuery = query.Encode()
@@ -261,13 +254,9 @@ func postgresIntegrationURLWithSearchPath(t *testing.T, databaseURL, schema stri
 func quotePostgresIntegrationIdentifier(t *testing.T, value string) string {
 	t.Helper()
 
-	if value == "" {
-		t.Fatal("Postgres integration identifier is empty")
-	}
+	testkit.Require(t, value != "", "Postgres integration identifier is empty")
 	for _, char := range value {
-		if char != '_' && (char < 'a' || char > 'z') && (char < '0' || char > '9') {
-			t.Fatalf("unsafe Postgres integration identifier %q", value)
-		}
+		testkit.Requiref(t, !(char != '_' && (char < 'a' || char > 'z') && (char < '0' || char > '9')), "unsafe Postgres integration identifier %q", value)
 	}
 	return `"` + value + `"`
 }

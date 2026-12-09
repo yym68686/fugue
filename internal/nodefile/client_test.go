@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fugue/internal/testkit"
 	"io"
 	"net/http"
 	"strings"
@@ -23,21 +24,15 @@ func TestFileClientConstrainsPrivateTransport(t *testing.T) {
 		}
 	}
 	c, err := NewFileClient("10.0.0.1:8443", node, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	tr := c.client.Transport.(*http.Transport)
-	if tr.Proxy != nil || !tr.DisableKeepAlives || tr.TLSClientConfig.ServerName != node ||
-		tr.TLSClientConfig.MinVersion != tls.VersionTLS13 || !errors.Is(c.client.CheckRedirect(nil, nil), http.ErrUseLastResponse) {
-		t.Fatal("unexpected transport boundary")
-	}
+	testkit.Require(t, !(tr.Proxy != nil || !tr.DisableKeepAlives || tr.TLSClientConfig.ServerName != node ||
+		tr.TLSClientConfig.MinVersion != tls.VersionTLS13 || !errors.Is(c.client.CheckRedirect(nil, nil), http.ErrUseLastResponse)), "unexpected transport boundary")
 	for _, san := range []string{node, "*.fixture.invalid", "other.fixture.invalid"} {
 		cert := &x509.Certificate{DNSNames: []string{san}}
 		err := tr.TLSClientConfig.VerifyConnection(tls.ConnectionState{Version: tls.VersionTLS13,
 			PeerCertificates: []*x509.Certificate{cert}, VerifiedChains: [][]*x509.Certificate{{cert}}})
-		if (err == nil) != (san == node) {
-			t.Fatalf("unexpected identity result for %s: %v", san, err)
-		}
+		testkit.Requiref(t, (err == nil) == (san == node), "unexpected identity result for %s: %v", san, err)
 	}
 }
 
@@ -65,9 +60,7 @@ func TestFileClientRequiresCompleteReceiptWithoutReplayingMutation(t *testing.T)
 				Transport: fileRoundTrip(func(r *http.Request) (*http.Response, error) {
 					calls++
 					defer r.Body.Close()
-					if r.Method != http.MethodPost || r.GetBody != nil || r.URL.Path != FileRoute {
-						t.Fatal("file operation is not fixed or non-replayable")
-					}
+					testkit.Require(t, !(r.Method != http.MethodPost || r.GetBody != nil || r.URL.Path != FileRoute), "file operation is not fixed or non-replayable")
 					if tc.wire != nil {
 						return nil, tc.wire
 					}
@@ -80,9 +73,7 @@ func TestFileClientRequiresCompleteReceiptWithoutReplayingMutation(t *testing.T)
 				}),
 			}}
 			out, err := c.Execute(t.Context(), FileEnvelope{Grant: []byte("fixture"), Request: request})
-			if calls != 1 || !errors.Is(err, tc.want) || err != nil && out != nil || err == nil && string(out) != tc.body {
-				t.Fatalf("bad dispatch: calls=%d response=%q error=%v", calls, out, err)
-			}
+			testkit.Requiref(t, !(calls != 1 || !errors.Is(err, tc.want) || err != nil && out != nil || err == nil && string(out) != tc.body), "bad dispatch: calls=%d response=%q error=%v", calls, out, err)
 		})
 	}
 }

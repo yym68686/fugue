@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestOnlineDurableRolloutSchedulingSkipsWorkspaceRWOPersistentStorage(t *testing.T) {
@@ -46,9 +47,7 @@ func TestOnlineDurableRolloutSchedulingSkipsWorkspaceRWOPersistentStorage(t *tes
 	}
 
 	got := svc.onlineDurableRolloutScheduling(context.Background(), current, desired, base)
-	if got.NodeSelector[runtime.RuntimeIDLabelKey] != "runtime_demo" {
-		t.Fatalf("expected runtime node selector to be preserved, got %#v", got.NodeSelector)
-	}
+	testkit.Requiref(t, got.NodeSelector[runtime.RuntimeIDLabelKey] == "runtime_demo", "expected runtime node selector to be preserved, got %#v", got.NodeSelector)
 	if _, ok := got.NodeSelector[kubeHostnameLabelKey]; ok {
 		t.Fatalf("expected workspace RWO rollout not to pin hostname, got %#v", got.NodeSelector)
 	}
@@ -118,12 +117,8 @@ func testOnlineDurableRolloutSchedulingPinsRWO(t *testing.T, storageClass string
 	}
 
 	got := svc.onlineDurableRolloutScheduling(context.Background(), current, desired, base)
-	if got.NodeSelector[runtime.RuntimeIDLabelKey] != "runtime_demo" {
-		t.Fatalf("expected runtime node selector to be preserved, got %#v", got.NodeSelector)
-	}
-	if got.NodeSelector[kubeHostnameLabelKey] != "node-a" {
-		t.Fatalf("expected supported RWO online rollout to pin hostname node-a, got %#v", got.NodeSelector)
-	}
+	testkit.Requiref(t, got.NodeSelector[runtime.RuntimeIDLabelKey] == "runtime_demo", "expected runtime node selector to be preserved, got %#v", got.NodeSelector)
+	testkit.Requiref(t, got.NodeSelector[kubeHostnameLabelKey] == "node-a", "expected supported RWO online rollout to pin hostname node-a, got %#v", got.NodeSelector)
 }
 
 func TestOnlineDurableRolloutSchedulingSkipsSharedRWXPersistentStorage(t *testing.T) {

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestCanceledLaneDoesNotReachClaim(t *testing.T) {
@@ -81,7 +82,5 @@ func TestShutdownJoinsAnOperationClaimedWhileCancellationArrives(t *testing.T) {
 func TestTriggerCoalescesAndIgnoresUnconfiguredWakeups(t *testing.T) {
 	wake := make(chan struct{}, 1)
 	Trigger(nil, wake, wake)
-	if len(wake) != 1 {
-		t.Fatal("duplicate triggers were not coalesced")
-	}
+	testkit.Require(t, len(wake) == 1, "duplicate triggers were not coalesced")
 }

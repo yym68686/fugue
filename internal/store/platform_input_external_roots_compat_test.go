@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -27,9 +28,7 @@ func TestRetiredExternalRegistryReaderDoesNotIgnoreUnknownOrPartialState(t *test
 				mock.ExpectQuery("SELECT").WillReturnError(sql.ErrNoRows)
 			}
 			roots, revision, err := compilerInputExternalRoots(t.Context(), tx, 32, nil)
-			if (err == nil) != (scenario == "absent") || len(roots) != 0 || revision != 0 {
-				t.Fatal(scenario, roots, revision, err)
-			}
+			testkit.Require(t, !((err == nil) != (scenario == "absent") || len(roots) != 0 || revision != 0), scenario, roots, revision, err)
 			mock.ExpectRollback()
 			mustNoErr(t, tx.Rollback())
 			mustNoErr(t, mock.ExpectationsWereMet())

@@ -1,12 +1,11 @@
 package pgimage
 
 import "testing"
+import "fugue/internal/testkit"
 
 func TestCatalogRequiresExactVerifiedImmutableTarget(t *testing.T) {
 	c, err := ApprovedCatalog()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	if got, err := Target(""); err != nil || got != c.DefaultImage {
 		t.Fatalf("default target: %s %v", got, err)
 	}

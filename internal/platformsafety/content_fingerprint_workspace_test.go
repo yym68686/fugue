@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/testkit"
 	"hash"
 	"math"
 	"sort"
@@ -60,9 +61,7 @@ func TestContentFingerprintWorkspaceMatchesLegacy(t *testing.T) {
 		for i, v := range cases {
 			want, ws, wo := legacyContentFingerprint(v)
 			got, gs, goOK := fingerprintContent(v)
-			if got != want || gs != ws || goOK != wo {
-				t.Fatalf("pass=%d case=%d fingerprint differs: %x/%d/%t != %x/%d/%t", pass, i, got, gs, goOK, want, ws, wo)
-			}
+			testkit.Requiref(t, !(got != want || gs != ws || goOK != wo), "pass=%d case=%d fingerprint differs: %x/%d/%t != %x/%d/%t", pass, i, got, gs, goOK, want, ws, wo)
 		}
 	}
 }
@@ -79,9 +78,7 @@ func FuzzContentFingerprintWorkspaceMatchesLegacy(f *testing.F) {
 		}
 		want, ws, wo := legacyContentFingerprint(content)
 		got, gs, goOK := fingerprintContent(content)
-		if got != want || gs != ws || goOK != wo {
-			t.Fatal("fingerprint differs from existing encoding")
-		}
+		testkit.Require(t, !(got != want || gs != ws || goOK != wo), "fingerprint differs from existing encoding")
 	})
 }
 func BenchmarkContentFingerprintWorkspace(b *testing.B) {
@@ -180,13 +177,9 @@ func TestContentFingerprintWorkspaceReleasesKeys(t *testing.T) {
 	cyclic["cycle"] = cyclic
 	for _, value := range []any{nestedFingerprintFixture(64, 8), nestedFingerprintFixture(6000, 2), map[string]any{"a": make(chan int), "z": "unvisited"}, cyclic} {
 		w.value(value, 0)
-		if w.keyUsed != 0 {
-			t.Fatal("recursive workspace offset leaked")
-		}
+		testkit.Require(t, w.keyUsed == 0, "recursive workspace offset leaked")
 		for _, key := range w.keys {
-			if key != "" {
-				t.Fatal("workspace retained caller key")
-			}
+			testkit.Require(t, key == "", "workspace retained caller key")
 		}
 	}
 	content := nestedFingerprintFixture(64, 8)
@@ -198,9 +191,7 @@ func TestContentFingerprintWorkspaceReleasesKeys(t *testing.T) {
 			defer wg.Done()
 			for n := 0; n < 10; n++ {
 				got, gs, ok := fingerprintContent(content)
-				if got != want || gs != ws || ok != wo {
-					t.Error("concurrent fingerprint differs")
-				}
+				testkit.Check(t, !(got != want || gs != ws || ok != wo), "concurrent fingerprint differs")
 			}
 		}()
 	}

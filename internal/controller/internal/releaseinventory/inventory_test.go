@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestSelectedKubernetesObjectsCannotRewriteCachedInventory(t *testing.T) {
@@ -17,13 +18,9 @@ func TestSelectedKubernetesObjectsCannotRewriteCachedInventory(t *testing.T) {
 	// Even without its release label, the unexpected reference must remain
 	// visible so the caller can reject the drift before making a decision.
 	pods := inv.PodsForRelease("other-release", "", false, owned)
-	if len(pods) != 1 || field(metadata(pods[0]), "name") != "pod" {
-		t.Fatalf("ownership drift was hidden: %v", pods)
-	}
+	testkit.Requiref(t, !(len(pods) != 1 || field(metadata(pods[0]), "name") != "pod"), "ownership drift was hidden: %v", pods)
 	metadata(inv.ReplicasForDeployment("deployment-uid")[0])["uid"] = "changed"
 	pods[0]["spec"].(map[string]any)["nodeName"] = "changed"
-	if field(metadata(inv.ReplicasForDeployment("deployment-uid")[0]), "uid") != "replica-uid" ||
-		inv.PodsForRelease("old-release", "", false, nil)[0]["spec"].(map[string]any)["nodeName"] != "original-node" {
-		t.Fatal("a reader rewrote inventory that another reconciliation can reuse")
-	}
+	testkit.Require(t, !(field(metadata(inv.ReplicasForDeployment("deployment-uid")[0]), "uid") != "replica-uid" ||
+		inv.PodsForRelease("old-release", "", false, nil)[0]["spec"].(map[string]any)["nodeName"] != "original-node"), "a reader rewrote inventory that another reconciliation can reuse")
 }

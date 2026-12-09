@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"fugue/internal/declarativerelease"
+	"fugue/internal/testkit"
 )
 
 func TestHelmProbePathTransferKeepsExactScalarAndCAS(t *testing.T) {
@@ -22,14 +23,10 @@ func TestHelmProbePathTransferKeepsExactScalarAndCAS(t *testing.T) {
 	failure := func(p string) error {
 		return errors.New(`Apply failed with 1 conflict: conflict with "helm" using apps/v1: ` + ssaFieldForPointer(p))
 	}
-	if err := validateEmergencyOwnershipConflictEvidence(desired, live, allowed, "dns-declarative", failure(pointer)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, validateEmergencyOwnershipConflictEvidence(desired, live, allowed, "dns-declarative", failure(pointer)))
 	patch, found, err := nextOwnershipTransferPatch(desired, live, allowed, "dns-declarative", failure(pointer))
 	expected := []map[string]any{{"op": "test", "path": "/metadata/uid", "value": "workload-uid"}, {"op": "test", "path": "/metadata/resourceVersion", "value": "42"}, {"op": "test", "path": "/spec/template/spec/containers/0/name", "value": "dns"}, {"op": "test", "path": "/spec/template/spec/containers/0/livenessProbe/httpGet/path", "value": "/healthz"}, {"op": "replace", "path": "/spec/template/spec/containers/0/livenessProbe/httpGet/path", "value": "/livez"}}
-	if err != nil || !found || !reflect.DeepEqual(patch, expected) {
-		t.Fatal("probe transfer not exact", patch, err)
-	}
+	testkit.Require(t, !(err != nil || !found || !reflect.DeepEqual(patch, expected)), "probe transfer not exact", patch, err)
 	for _, tail := range []string{"livenessProbe/httpGet/port", "livenessProbe/timeoutSeconds", "livenessProbe/exec/command", "livenessProbe", "image"} {
 		outside := "/spec/template/spec/containers[name=dns]/" + tail
 		if err := validateEmergencyOwnershipConflictEvidence(desired, live, append(allowed, outside), "dns-declarative", failure(outside)); err == nil {

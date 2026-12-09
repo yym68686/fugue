@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestAppMemoryResizeRejectsUnsafeEnvelopeAndChecksActualAllocation(t *testing.T) {
@@ -28,15 +29,11 @@ func TestAppMemoryResizeRejectsUnsafeEnvelopeAndChecksActualAllocation(t *testin
 			}
 			err = assessAppRequestResize(ob, target, false)
 			unsafe := scenario == "init-floor" || scenario == "restart-policy" || scenario == "qos" || scenario == "missing-actual"
-			if (err != nil) != unsafe {
-				t.Fatalf("unexpected safety gate: %v", err)
-			}
+			testkit.Requiref(t, (err != nil) == unsafe, "unexpected safety gate: %v", err)
 			if unsafe {
 				return
 			}
-			if appRequestResizeConverged(ob, target) {
-				t.Fatal("old request counted as success")
-			}
+			testkit.Require(t, !appRequestResizeConverged(ob, target), "old request counted as success")
 			ob.DesiredResources = cloneKubeResourceRequirements(ob.DesiredResources)
 			ob.DesiredResources.Requests["memory"] = "96Mi"
 			actual := cloneKubeResourceRequirements(ob.DesiredResources)
@@ -48,9 +45,7 @@ func TestAppMemoryResizeRejectsUnsafeEnvelopeAndChecksActualAllocation(t *testin
 			if scenario == "old-allocation" {
 				ob.AllocatedResources["memory"] = "128Mi"
 			}
-			if appRequestResizeConverged(ob, target) != (scenario == "ready") {
-				t.Fatal("success did not require actual allocated resources")
-			}
+			testkit.Require(t, appRequestResizeConverged(ob, target) == (scenario == "ready"), "success did not require actual allocated resources")
 		})
 	}
 }
@@ -89,9 +84,7 @@ func TestAppMemoryResizeReadinessUsesVerifiedRequestAndImmutableTemplate(t *test
 			mustNoErr(t, err)
 			var pod kubePod
 			mustNoErr(t, json.Unmarshal(raw, &pod))
-			if podMatchesManagedAppDeploymentTemplate(pod, deployment, app) != (scenario == "converged" || scenario == "both-markers") {
-				t.Fatal("readiness mismatched verified memory/template")
-			}
+			testkit.Require(t, podMatchesManagedAppDeploymentTemplate(pod, deployment, app) == (scenario == "converged" || scenario == "both-markers"), "readiness mismatched verified memory/template")
 		})
 	}
 }

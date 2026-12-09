@@ -14,6 +14,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestSuspendBackingServiceQueuesOperationWithoutPersistingDesiredStateEarly(t *testing.T) {
@@ -29,24 +30,16 @@ func TestSuspendBackingServiceQueuesOperationWithoutPersistingDesiredStateEarly(
 		AlreadyCurrent bool                 `json:"already_current"`
 	}
 	mustDecodeJSON(t, response, &payload)
-	if payload.AlreadyCurrent {
-		t.Fatal("expected a newly queued suspend operation")
-	}
-	if payload.Operation.Type != model.OperationTypeDatabaseSuspend || payload.Operation.AppID != app.ID || payload.Operation.ServiceID != service.ID {
-		t.Fatalf("unexpected suspend operation: %+v", payload.Operation)
-	}
+	testkit.Require(t, !payload.AlreadyCurrent, "expected a newly queued suspend operation")
+	testkit.Requiref(t, !(payload.Operation.Type != model.OperationTypeDatabaseSuspend || payload.Operation.AppID != app.ID || payload.Operation.ServiceID != service.ID), "unexpected suspend operation: %+v", payload.Operation)
 	if payload.Operation.DesiredSpec == nil || payload.Operation.DesiredSpec.Postgres == nil || !payload.Operation.DesiredSpec.Postgres.Suspended {
 		t.Fatalf("expected suspended desired postgres spec, got %+v", payload.Operation.DesiredSpec)
 	}
-	if payload.Operation.DesiredSpec.Postgres.Password != apiRedactedSecretValue {
-		t.Fatalf("lifecycle operation leaked postgres password: %+v", payload.Operation.DesiredSpec.Postgres)
-	}
+	testkit.Requiref(t, payload.Operation.DesiredSpec.Postgres.Password == apiRedactedSecretValue, "lifecycle operation leaked postgres password: %+v", payload.Operation.DesiredSpec.Postgres)
 	if payload.BackingService.Spec.Postgres == nil || !payload.BackingService.Spec.Postgres.Suspended {
 		t.Fatalf("accepted response must project desired suspended=true, got %+v", payload.BackingService.Spec.Postgres)
 	}
-	if payload.BackingService.Spec.Postgres.Password != apiRedactedSecretValue {
-		t.Fatalf("lifecycle service leaked postgres password: %+v", payload.BackingService.Spec.Postgres)
-	}
+	testkit.Requiref(t, payload.BackingService.Spec.Postgres.Password == apiRedactedSecretValue, "lifecycle service leaked postgres password: %+v", payload.BackingService.Spec.Postgres)
 	if payload.BackingService.RuntimeStatus == nil || payload.BackingService.RuntimeStatus.Phase != model.ManagedPostgresRuntimePhaseSuspending {
 		t.Fatalf("accepted response must project suspending phase, got %+v", payload.BackingService.RuntimeStatus)
 	}
@@ -82,9 +75,7 @@ func TestResumeBackingServiceQueuesOperationAndProjectsResumingState(t *testing.
 		Operation      model.Operation      `json:"operation"`
 	}
 	mustDecodeJSON(t, response, &payload)
-	if payload.Operation.Type != model.OperationTypeDatabaseResume || payload.Operation.AppID != app.ID {
-		t.Fatalf("unexpected resume operation: %+v", payload.Operation)
-	}
+	testkit.Requiref(t, !(payload.Operation.Type != model.OperationTypeDatabaseResume || payload.Operation.AppID != app.ID), "unexpected resume operation: %+v", payload.Operation)
 	if payload.BackingService.Spec.Postgres == nil || payload.BackingService.Spec.Postgres.Suspended {
 		t.Fatalf("accepted response must project desired suspended=false, got %+v", payload.BackingService.Spec.Postgres)
 	}
@@ -112,9 +103,7 @@ func TestSuspendBackingServiceRejectsRunningOwnerWithoutBinding(t *testing.T) {
 	}
 	app, err := stateStore.GetApp(app.ID)
 	mustNoErr(t, err)
-	if app.HasServiceBinding(service.ID) {
-		t.Fatal("test setup still has a service binding")
-	}
+	testkit.Require(t, !app.HasServiceBinding(service.ID), "test setup still has a service binding")
 
 	response := mustJSONRequest(t, server, http.MethodPost, "/v1/backing-services/"+service.ID+"/suspend", apiKey, nil, http.StatusConflict)
 	if !strings.Contains(response.Body.String(), "stop every app") {
@@ -122,9 +111,7 @@ func TestSuspendBackingServiceRejectsRunningOwnerWithoutBinding(t *testing.T) {
 	}
 	operations, err := stateStore.ListOperations(app.TenantID, false)
 	mustNoErr(t, err)
-	if len(operations) != 0 {
-		t.Fatalf("unsafe suspend must not queue an operation, got %+v", operations)
-	}
+	testkit.Requiref(t, len(operations) == 0, "unsafe suspend must not queue an operation, got %+v", operations)
 	assertBackingServiceLifecycleAudit(t, stateStore, app.TenantID, "backing_service.suspend", "rejected_bound_app_running")
 }
 
@@ -158,9 +145,7 @@ func TestBackingServiceLifecycleRetryReusesSameOperationAndOppositeConflicts(t *
 		Operation model.Operation `json:"operation"`
 	}
 	mustDecodeJSON(t, first, &firstPayload)
-	if firstPayload.Operation.ID == "" {
-		t.Fatal("expected first lifecycle operation id")
-	}
+	testkit.Require(t, firstPayload.Operation.ID != "", "expected first lifecycle operation id")
 	auditsBefore := countAuditAction(t, stateStore, app.TenantID, "backing_service.suspend")
 	server.newManagedAppStatusClient = func() (*managedAppStatusClient, error) {
 		return nil, errors.New("runtime inventory unavailable during network retry")
@@ -171,9 +156,7 @@ func TestBackingServiceLifecycleRetryReusesSameOperationAndOppositeConflicts(t *
 		Operation model.Operation `json:"operation"`
 	}
 	mustDecodeJSON(t, retry, &retryPayload)
-	if retryPayload.Operation.ID != firstPayload.Operation.ID {
-		t.Fatalf("expected retry to reuse operation %s, got %s", firstPayload.Operation.ID, retryPayload.Operation.ID)
-	}
+	testkit.Requiref(t, retryPayload.Operation.ID == firstPayload.Operation.ID, "expected retry to reuse operation %s, got %s", firstPayload.Operation.ID, retryPayload.Operation.ID)
 	operations, err := stateStore.ListOperations(app.TenantID, false)
 	mustNoErr(t, err)
 	activeLifecycleCount := 0
@@ -183,9 +166,7 @@ func TestBackingServiceLifecycleRetryReusesSameOperationAndOppositeConflicts(t *
 			activeLifecycleCount++
 		}
 	}
-	if activeLifecycleCount != 1 {
-		t.Fatalf("expected one active lifecycle operation, got %d from %+v", activeLifecycleCount, operations)
-	}
+	testkit.Requiref(t, activeLifecycleCount == 1, "expected one active lifecycle operation, got %d from %+v", activeLifecycleCount, operations)
 	if auditsAfter := countAuditAction(t, stateStore, app.TenantID, "backing_service.suspend"); auditsAfter != auditsBefore {
 		t.Fatalf("idempotent retry duplicated accepted audit: before=%d after=%d", auditsBefore, auditsAfter)
 	}
@@ -204,15 +185,11 @@ func TestBackingServiceLifecycleConvergenceMatchesControllerReadiness(t *testing
 			DesiredInstances: 3,
 		},
 	}
-	if !backingServiceLifecycleConverged(service, false) {
-		t.Fatal("primary-ready active service must be considered converged while replicas recover")
-	}
+	testkit.Require(t, backingServiceLifecycleConverged(service, false), "primary-ready active service must be considered converged while replicas recover")
 	service.Spec.Postgres.Suspended = true
 	service.RuntimeStatus.Phase = model.ManagedPostgresRuntimePhaseSuspended
 	service.RuntimeStatus.ReadyInstances = 0
-	if !backingServiceLifecycleConverged(service, true) {
-		t.Fatal("hibernated service with zero ready instances must be considered converged")
-	}
+	testkit.Require(t, backingServiceLifecycleConverged(service, true), "hibernated service with zero ready instances must be considered converged")
 }
 
 func TestBackingServiceGetOverlaysObservedRuntimeStatus(t *testing.T) {
@@ -322,9 +299,7 @@ func TestBackingServiceLifecycleRefreshesStaleTransitionToTerminal(t *testing.T)
 				AlreadyCurrent bool `json:"already_current"`
 			}
 			mustDecodeJSON(t, repeat, &repeatPayload)
-			if !repeatPayload.AlreadyCurrent {
-				t.Fatal("expected already_current=true after fresh terminal observation")
-			}
+			testkit.Require(t, repeatPayload.AlreadyCurrent, "expected already_current=true after fresh terminal observation")
 			after, err := stateStore.ListOperations(app.TenantID, false)
 			mustNoErr(t, err)
 			if len(after) != len(before) {
@@ -398,9 +373,7 @@ func TestBackingServiceLifecycleEnforcesProjectScopedPrincipal(t *testing.T) {
 		t.Fatalf("same-project backing service should be authorized, allowed=%v service=%+v body=%s", allowed, loaded, sameRecorder.Body.String())
 	}
 	filtered := filterBackingServicesForPrincipal(principal, []model.BackingService{serviceA, serviceB})
-	if len(filtered) != 1 || filtered[0].ID != serviceA.ID {
-		t.Fatalf("expected project-scoped list filter to retain only service A, got %+v", filtered)
-	}
+	testkit.Requiref(t, !(len(filtered) != 1 || filtered[0].ID != serviceA.ID), "expected project-scoped list filter to retain only service A, got %+v", filtered)
 }
 
 func completeManagedPostgresLifecycleForTest(t *testing.T, stateStore *store.Store, app model.App, service model.BackingService, operationType string) {
@@ -548,9 +521,7 @@ func assertNoLifecycleOperation(t *testing.T, stateStore *store.Store, tenantID 
 	operations, err := stateStore.ListOperations(tenantID, false)
 	mustNoErr(t, err)
 	for _, operation := range operations {
-		if operation.Type == model.OperationTypeDatabaseSuspend || operation.Type == model.OperationTypeDatabaseResume {
-			t.Fatalf("unexpected lifecycle operation: %+v", operation)
-		}
+		testkit.Requiref(t, !(operation.Type == model.OperationTypeDatabaseSuspend || operation.Type == model.OperationTypeDatabaseResume), "unexpected lifecycle operation: %+v", operation)
 	}
 }
 
@@ -737,19 +708,13 @@ func TestManagedPostgresOrphanListAndAdoptAreAdminOnlyAndSecretSafe(t *testing.T
 	storageMode = "ready"
 	mustJSONRequest(t, server, http.MethodPost, "/v1/backing-services/orphans/"+managed.Spec.AppID+"/suspend", tenantKey, nil, http.StatusForbidden)
 	mustJSONRequest(t, server, http.MethodPost, "/v1/backing-services/orphans/"+managed.Spec.AppID+"/resume", bootstrapKey, nil, http.StatusOK)
-	if len(lifecyclePatches) != 1 || len(lifecyclePatches[0]) != 3 || lifecyclePatches[0][0]["path"] != "/metadata/uid" || lifecyclePatches[0][0]["value"] != managed.Metadata.UID || lifecyclePatches[0][1]["value"] != managed.Metadata.ResourceVersion {
-		t.Fatalf("already-resumed request must persist explicit intent with UID/version fencing: %+v", lifecyclePatches)
-	}
+	testkit.Requiref(t, !(len(lifecyclePatches) != 1 || len(lifecyclePatches[0]) != 3 || lifecyclePatches[0][0]["path"] != "/metadata/uid" || lifecyclePatches[0][0]["value"] != managed.Metadata.UID || lifecyclePatches[0][1]["value"] != managed.Metadata.ResourceVersion), "already-resumed request must persist explicit intent with UID/version fencing: %+v", lifecyclePatches)
 	annotations := lifecyclePatches[0][2]["value"].(map[string]any)
-	if annotations[runtime.FugueAnnotationOrphanPostgresLifecycle] != runtime.OrphanPostgresLifecycleExplicit {
-		t.Fatalf("already-resumed request must override automatic hibernation: %+v", annotations)
-	}
+	testkit.Requiref(t, annotations[runtime.FugueAnnotationOrphanPostgresLifecycle] == runtime.OrphanPostgresLifecycleExplicit, "already-resumed request must override automatic hibernation: %+v", annotations)
 	lifecyclePatches = nil
 	suspend := mustJSONRequest(t, server, http.MethodPost, "/v1/backing-services/orphans/"+managed.Spec.AppID+"/suspend", bootstrapKey, nil, http.StatusAccepted)
 	assertResponseOmitsSecrets(t, suspend.Body.String(), databasePassword, databaseURL, repositoryToken)
-	if len(lifecyclePatches) != 1 || len(lifecyclePatches[0]) != 4 || lifecyclePatches[0][0]["path"] != "/metadata/uid" || lifecyclePatches[0][0]["value"] != managed.Metadata.UID || lifecyclePatches[0][1]["value"] != managed.Metadata.ResourceVersion {
-		t.Fatalf("expected one resource-version-fenced lifecycle patch, got %+v", lifecyclePatches)
-	}
+	testkit.Requiref(t, !(len(lifecyclePatches) != 1 || len(lifecyclePatches[0]) != 4 || lifecyclePatches[0][0]["path"] != "/metadata/uid" || lifecyclePatches[0][0]["value"] != managed.Metadata.UID || lifecyclePatches[0][1]["value"] != managed.Metadata.ResourceVersion), "expected one resource-version-fenced lifecycle patch, got %+v", lifecyclePatches)
 	if lifecyclePatches[0][2]["path"] != "/spec/backingServices/0/spec/postgres/suspended" || lifecyclePatches[0][2]["value"] != true || lifecyclePatches[0][3]["path"] != "/metadata/annotations" {
 		t.Fatalf("expected lifecycle patch to contain only suspended field and explicit intent annotation, got %+v", lifecyclePatches[0])
 	}
@@ -793,9 +758,7 @@ func TestManagedPostgresOrphanListAndAdoptAreAdminOnlyAndSecretSafe(t *testing.T
 		AlreadyAdopted  bool                   `json:"already_adopted"`
 	}
 	mustDecodeJSON(t, adopt, &adoptPayload)
-	if adoptPayload.AlreadyAdopted || adoptPayload.App.Spec.Replicas != 0 || adoptPayload.App.Status.CurrentReplicas != 0 {
-		t.Fatalf("adopted app must remain disabled: %+v", adoptPayload.App)
-	}
+	testkit.Requiref(t, !(adoptPayload.AlreadyAdopted || adoptPayload.App.Spec.Replicas != 0 || adoptPayload.App.Status.CurrentReplicas != 0), "adopted app must remain disabled: %+v", adoptPayload.App)
 	if len(adoptPayload.BackingServices) != 1 || adoptPayload.BackingServices[0].Spec.Postgres == nil || adoptPayload.BackingServices[0].Spec.Postgres.Password != apiRedactedSecretValue {
 		t.Fatalf("expected one redacted adopted service, got %+v", adoptPayload.BackingServices)
 	}
@@ -810,9 +773,7 @@ func TestManagedPostgresOrphanListAndAdoptAreAdminOnlyAndSecretSafe(t *testing.T
 		AlreadyAdopted bool `json:"already_adopted"`
 	}
 	mustDecodeJSON(t, again, &againPayload)
-	if !againPayload.AlreadyAdopted {
-		t.Fatal("expected already_adopted=true on repeat adoption")
-	}
+	testkit.Require(t, againPayload.AlreadyAdopted, "expected already_adopted=true on repeat adoption")
 	managed.Spec.BackingServices[0].Spec.Postgres.Password = "changed-retained-password-must-not-leak"
 	managed.Metadata.Generation++
 	managed.Metadata.ResourceVersion = "4244"
@@ -835,9 +796,7 @@ func TestManagedPostgresOrphanListAndAdoptAreAdminOnlyAndSecretSafe(t *testing.T
 			break
 		}
 	}
-	if !foundVersionedAudit {
-		t.Fatalf("expected adoption audit to identify exact managed app revision, got %+v", events)
-	}
+	testkit.Requiref(t, foundVersionedAudit, "expected adoption audit to identify exact managed app revision, got %+v", events)
 }
 
 func TestManagedAppInventoryRejectsDuplicateAppID(t *testing.T) {
@@ -1004,8 +963,6 @@ func cacheManagedAppObject(server *Server, managed runtime.ManagedAppObject) {
 func assertResponseOmitsSecrets(t *testing.T, body string, secrets ...string) {
 	t.Helper()
 	for _, secret := range secrets {
-		if secret != "" && strings.Contains(body, secret) {
-			t.Fatalf("response leaked secret %q: %s", secret, body)
-		}
+		testkit.Requiref(t, !(secret != "" && strings.Contains(body, secret)), "response leaked secret %q: %s", secret, body)
 	}
 }

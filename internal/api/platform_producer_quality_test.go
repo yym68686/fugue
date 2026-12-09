@@ -9,6 +9,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
+	"fugue/internal/testkit"
 )
 
 func TestProducerQualityPlanKeepsDetachedContextAndRejectsChangedPolicy(t *testing.T) {
@@ -31,30 +32,20 @@ func TestProducerQualityPlanKeepsDetachedContextAndRejectsChangedPolicy(t *testi
 	server := &Server{}
 	server.rememberProducerQualityPlan(policy, projection)
 	plan := server.pendingProducerQualityPlan(policy, now)
-	if plan == nil || plan.JobCount() != 1 {
-		t.Fatal("producer capture did not retain its observation work list")
-	}
+	testkit.Require(t, !(plan == nil || plan.JobCount() != 1), "producer capture did not retain its observation work list")
 	jobs := plan.Jobs()
 	digest := plan.ContextFor(jobs[0].Key)
-	if digest == "" {
-		t.Fatal("producer capture did not freeze the job context")
-	}
+	testkit.Require(t, digest != "", "producer capture did not freeze the job context")
 	projection.RuntimeSnapshot.DNSConsumers[0].A[0] = "8.8.8.8"
-	if plan.Consumers()[0].A[0] != "8.8.4.4" {
-		t.Fatal("caller mutation changed retained observation endpoint")
-	}
+	testkit.Require(t, plan.Consumers()[0].A[0] == "8.8.4.4", "caller mutation changed retained observation endpoint")
 	changed := policy
 	changed.DNSPolicyDigest = "signed-policy-two"
-	if server.pendingProducerQualityPlan(changed, now) != nil || server.pendingProducerQualityPlan(policy, plan.ExpiresAt()) != nil || server.pendingProducerQualityPlan(policy, now.Add(-time.Second)) != nil {
-		t.Fatal("changed, expired or future observation context was reused")
-	}
+	testkit.Require(t, !(server.pendingProducerQualityPlan(changed, now) != nil || server.pendingProducerQualityPlan(policy, plan.ExpiresAt()) != nil || server.pendingProducerQualityPlan(policy, now.Add(-time.Second)) != nil), "changed, expired or future observation context was reused")
 	// Later publication must compare its fresh context. The retained plan does
 	// not make a receipt valid after an owning route changes.
 	projection.Intent.Routes[0].PathPrefix = "/changed"
 	current, err := newDynamicQualityContextReader(projection, jobs)(jobs[0])
-	if err != nil || current == digest {
-		t.Fatal("route change did not change publication context", err)
-	}
+	testkit.Require(t, !(err != nil || current == digest), "route change did not change publication context", err)
 	entry := dynamicQualityEntry{ContextDigest: digest, Compiled: compiledPhysicalDNSSelection{Selection: &model.DNSPhysicalSelection{CapturedAt: now}}}
 	server.dynamicQuality.Finished(jobs[0].Key, entry, query.DynamicQuality.Policy, now)
 	if _, _, reason := server.dynamicQuality.UsableSelection(jobs[0].Key, current, nil, query.DynamicQuality.Policy, now); reason != "configuration_context_changed" {
@@ -89,16 +80,12 @@ func TestPendingQualityRequiresUnchangedFreshPhysicalEndpoints(t *testing.T) {
 			if scenario == "unchanged" || scenario == "duplicate instance" {
 				want := previous[0]
 				want.ObservedAt = now
-				if !reflect.DeepEqual(current, []platformconfig.DNSConsumerObservation{want}) {
-					t.Fatal("fresh identical inventory was not used", current)
-				}
+				testkit.Require(t, reflect.DeepEqual(current, []platformconfig.DNSConsumerObservation{want}), "fresh identical inventory was not used", current)
 				current[0].A[0] = "192.0.2.3"
 			} else if len(current) != 0 {
 				t.Fatal("missing or changed endpoint was admitted for frozen observation", current)
 			}
-			if previous[0].ObservedAt.Equal(now) || previous[0].A[0] != "192.0.2.1" {
-				t.Fatal("old endpoint observation was mutated")
-			}
+			testkit.Require(t, !(previous[0].ObservedAt.Equal(now) || previous[0].A[0] != "192.0.2.1"), "old endpoint observation was mutated")
 		})
 	}
 }

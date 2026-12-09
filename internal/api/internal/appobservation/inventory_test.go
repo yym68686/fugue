@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestManagedAppAbsenceRequiresEveryPage(t *testing.T) {
@@ -42,9 +43,7 @@ func TestManagedAppAbsenceRequiresEveryPage(t *testing.T) {
 				}
 			}
 			app, found, err := ConfirmManagedAppAfterNotFound(context.Background(), read, tc.target)
-			if found != tc.found || (found && app.Spec.AppID != tc.target) || calls != 2 {
-				t.Fatalf("found=%v appID=%q calls=%d err=%v", found, app.Spec.AppID, calls, err)
-			}
+			testkit.Requiref(t, !(found != tc.found || (found && app.Spec.AppID != tc.target) || calls != 2), "found=%v appID=%q calls=%d err=%v", found, app.Spec.AppID, calls, err)
 			if tc.wantErr == "" && err != nil || tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
 				t.Fatalf("got %v, wanted %q", err, tc.wantErr)
 			}
@@ -87,26 +86,20 @@ func TestListResourcesPreservesSelectorOnContinuation(t *testing.T) {
 	var calls int
 	read := func(_ context.Context, path string, out any) error {
 		u, err := url.Parse(path)
-		if err != nil || u.Path != resource || u.Query().Get("labelSelector") != "example.test/app=app" || u.Query().Get("limit") != "100" {
-			t.Fatalf("request lost scope: %s (%v)", path, err)
-		}
+		testkit.Requiref(t, !(err != nil || u.Path != resource || u.Query().Get("labelSelector") != "example.test/app=app" || u.Query().Get("limit") != "100"), "request lost scope: %s (%v)", path, err)
 		page := out.(*ResourceList[string])
 		calls++
 		if calls == 1 {
 			page.Items = []string{"first"}
 			page.Metadata.Continue = "next+page"
 		} else {
-			if u.Query().Get("continue") != "next+page" {
-				t.Fatalf("wrong continuation: %s", path)
-			}
+			testkit.Requiref(t, u.Query().Get("continue") == "next+page", "wrong continuation: %s", path)
 			page.Items = []string{"second"}
 		}
 		return nil
 	}
 	items, err := ListResources[string](context.Background(), read, resource+"?labelSelector=example.test%2Fapp%3Dapp&limit=100")
-	if err != nil || calls != 2 || len(items) != 2 {
-		t.Fatalf("unexpected result %v, calls %d, err %v", items, calls, err)
-	}
+	testkit.Requiref(t, !(err != nil || calls != 2 || len(items) != 2), "unexpected result %v, calls %d, err %v", items, calls, err)
 }
 
 func TestListResourcesDoesNotReturnPartialResultsOnCancellation(t *testing.T) {
@@ -120,7 +113,5 @@ func TestListResourcesDoesNotReturnPartialResultsOnCancellation(t *testing.T) {
 		return ctx.Err()
 	}
 	items, err := ListResources[string](ctx, read, "/api/v1/namespaces")
-	if !errors.Is(err, context.Canceled) || items != nil {
-		t.Fatalf("incomplete observation was accepted: items=%v err=%v", items, err)
-	}
+	testkit.Requiref(t, !(!errors.Is(err, context.Canceled) || items != nil), "incomplete observation was accepted: items=%v err=%v", items, err)
 }

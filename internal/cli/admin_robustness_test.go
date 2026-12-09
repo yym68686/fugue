@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestWriteRobustnessStatusShowsLKGServingConsumers(t *testing.T) {
@@ -47,10 +48,6 @@ func TestWriteRobustnessStatusShowsLKGServingConsumers(t *testing.T) {
 	var out bytes.Buffer
 	mustNoErr(t, writeRobustnessStatus(&out, status))
 	body := out.String()
-	if !strings.Contains(body, "SERVING_LKG") || !strings.Contains(body, "consumer-lkg") {
-		t.Fatalf("expected LKG consumer table, got:\n%s", body)
-	}
-	if strings.Contains(body, "consumer-live") {
-		t.Fatalf("healthy non-LKG consumer should not be shown in compact robustness output:\n%s", body)
-	}
+	testkit.Requiref(t, !(!strings.Contains(body, "SERVING_LKG") || !strings.Contains(body, "consumer-lkg")), "expected LKG consumer table, got:\n%s", body)
+	testkit.Requiref(t, !strings.Contains(body, "consumer-live"), "healthy non-LKG consumer should not be shown in compact robustness output:\n%s", body)
 }

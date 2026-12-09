@@ -18,6 +18,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformsafety"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
 )
 
@@ -31,13 +32,9 @@ func TestPostgresShadowGateRejectsStaleProjection(t *testing.T) {
 	t.Cleanup(func() { _ = state.Close() })
 	keys := bundleauth.NewKeyring("automation-shadow-gate-fixture", "gate-test", "", "", nil)
 	state.ConfigurePlatformArtifactSigning(keys)
-	if err := state.BootstrapSchema(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, state.BootstrapSchema())
 	admin, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer admin.Close()
 	exec := func(query string, args ...any) {
 		t.Helper()
@@ -51,9 +48,7 @@ func TestPostgresShadowGateRejectsStaleProjection(t *testing.T) {
 	exec("CREATE ROLE " + role)
 	defer exec("DROP OWNED BY " + role + "; DROP ROLE " + role)
 	db, err := sql.Open("pgx", dsn+"&role="+name)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer db.Close()
 	exec("GRANT USAGE ON SCHEMA fugue_automation_shadow TO " + role +
 		"; GRANT EXECUTE ON FUNCTION fugue_automation_shadow.read_gate_policy_v1() TO " + role)
@@ -72,9 +67,7 @@ func TestPostgresShadowGateRejectsStaleProjection(t *testing.T) {
 		}
 	}
 	assertUnavailable()
-	if err := state.RefreshAutomationShadowGate(ctx); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, state.RefreshAutomationShadowGate(ctx))
 	assertMode(model.GatePolicyModeShadow)
 
 	artifact, err := state.CreatePlatformArtifact(model.PlatformArtifact{
@@ -85,18 +78,12 @@ func TestPostgresShadowGateRejectsStaleProjection(t *testing.T) {
 			"policies": []any{map[string]any{"id": "automation.app-restart", "mode": "enforced"}},
 		},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	artifact, err = state.ValidatePlatformArtifact(artifact.ID, []model.PlatformArtifactValidationResult{{Name: "gate", Pass: true}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	insertShadowGateSnapshot(t, ctx, admin, keys, artifact)
 	assertUnavailable()
-	if err := state.RefreshAutomationShadowGate(ctx); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, state.RefreshAutomationShadowGate(ctx))
 	assertMode(model.GatePolicyModeEnforced)
 	t.Setenv("FUGUE_GATE_AUTOMATION_APP_RESTART_MODE", model.GatePolicyModeDisabled)
 	assertMode(model.GatePolicyModeDisabled)
@@ -113,9 +100,7 @@ func TestPostgresShadowGateRejectsStaleProjection(t *testing.T) {
 	}
 	exec("UPDATE public.fugue_platform_lkg_snapshots SET snapshot_provenance_json = '{}'")
 	assertUnavailable()
-	if err := state.RefreshAutomationShadowGate(ctx); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, state.RefreshAutomationShadowGate(ctx))
 	assertMode(model.GatePolicyModeShadow)
 	exec("UPDATE fugue_automation_shadow.gate_policy_v1 SET valid_until = now() - interval '1 second'")
 	assertUnavailable()
@@ -132,13 +117,9 @@ func insertShadowGateSnapshot(t *testing.T, ctx context.Context, db *sql.DB, key
 		VerifiedByReleaseID: "release-gate-test", VerificationEvidenceHash: "sha256:" + strings.Repeat("a", 64),
 		CreatedAt: now, UpdatedAt: now, ExpiresAt: now.Add(time.Minute),
 	}, keys)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	raw, err := json.Marshal(lkg)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	_, err = db.ExecContext(ctx, `
 INSERT INTO public.fugue_platform_lkg_snapshots
     (id, artifact_id, artifact_kind, scope_key, scope_json, schema_version, generation, generation_sequence,
@@ -152,7 +133,5 @@ FROM jsonb_to_record($1::jsonb) AS lkg(
     generation text, generation_sequence bigint, content_hash text, artifact_provenance jsonb,
     verified_by_release_id text, verification_evidence_hash text, snapshot_provenance jsonb,
     expires_at timestamptz, created_at timestamptz, updated_at timestamptz)`, raw)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 }

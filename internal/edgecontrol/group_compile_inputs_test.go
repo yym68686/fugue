@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func compileInputFixture(t *testing.T, retain bool) (*PersistentGroupStore, string, time.Time, model.EdgeRouteIntentSnapshot) {
@@ -46,13 +47,9 @@ func TestGroupCompileInputOriginalCASRestartAndCompaction(t *testing.T) {
 	}
 	path := s.groupStatePath(group)
 	state, err := s.readGroupState(path, group)
-	if err != nil || !state.CompileInputsRequired || len(state.RetentionInputs) != 1 {
-		t.Fatal("missing original source", err)
-	}
+	testkit.Require(t, !(err != nil || !state.CompileInputsRequired || len(state.RetentionInputs) != 1), "missing original source", err)
 	original := cloneGroupCompileInput(state.RetentionInputs[0])
-	if !sameGroupCompileValue(original.RouteIntent, intent) || original.InventoryMaxAgeNanoseconds != int64(time.Minute) || !original.AllowBootstrap || original.Entry.Sequence != 1 {
-		t.Fatal("original conditions changed")
-	}
+	testkit.Require(t, !(!sameGroupCompileValue(original.RouteIntent, intent) || original.InventoryMaxAgeNanoseconds != int64(time.Minute) || !original.AllowBootstrap || original.Entry.Sequence != 1), "original conditions changed")
 	// New heartbeats and intent must not rewrite the first source record.
 	inventory := *state.Inventory
 	inventory.Sequence++
@@ -65,9 +62,7 @@ func TestGroupCompileInputOriginalCASRestartAndCompaction(t *testing.T) {
 		t.Fatal(b)
 	}
 	state, err = s.readGroupState(path, group)
-	if err != nil || len(state.RetentionInputs) != 2 || !sameGroupCompileValue(original, state.RetentionInputs[0]) || state.RetentionInputs[1].AllowBootstrap {
-		t.Fatal("heartbeat replaced original or changed bootstrap", err)
-	}
+	testkit.Require(t, !(err != nil || len(state.RetentionInputs) != 2 || !sameGroupCompileValue(original, state.RetentionInputs[0]) || state.RetentionInputs[1].AllowBootstrap), "heartbeat replaced original or changed bootstrap", err)
 	// Capture survives archival of the shadow payload, cache loss and reopen
 	// with the process option off. Validation replays at the original clock.
 	state.Ledger[0].Bundle = nil
@@ -77,16 +72,12 @@ func TestGroupCompileInputOriginalCASRestartAndCompaction(t *testing.T) {
 	restarted, err := OpenPersistentGroupStore(s.root)
 	mustNoErr(t, err)
 	state, err = restarted.readGroupState(path, group)
-	if err != nil || !sameGroupCompileValue(state.RetentionInputs[0], original) || validateGroupCompileInputs(state) != nil {
-		t.Fatal("restart lost source or replay used current clock", err)
-	}
+	testkit.Require(t, !(err != nil || !sameGroupCompileValue(state.RetentionInputs[0], original) || validateGroupCompileInputs(state) != nil), "restart lost source or replay used current clock", err)
 	// Mutating a returned clone cannot change the cached original.
 	copy := clonePersistentGroupState(state)
 	copy.RetentionInputs[0].RouteIntent.Routes[0].Hostname = "mutated.example.invalid"
 	copy.RetentionInputs[0].Entry.Bundle.Routes[0].Hostname = "mutated.example.invalid"
-	if !sameGroupCompileValue(state.RetentionInputs[0], original) {
-		t.Fatal("source clone aliases original")
-	}
+	testkit.Require(t, sameGroupCompileValue(state.RetentionInputs[0], original), "source clone aliases original")
 	before, _ := os.ReadFile(path)
 	next := cloneGroupShadowLedgerEntry(state.Ledger[1])
 	next.Sequence = 0
@@ -95,39 +86,29 @@ func TestGroupCompileInputOriginalCASRestartAndCompaction(t *testing.T) {
 		t.Fatal("old caller bypassed durable capture requirement", err)
 	}
 	after, _ := os.ReadFile(path)
-	if !bytes.Equal(before, after) {
-		t.Fatal("refused append changed durable state")
-	}
+	testkit.Require(t, bytes.Equal(before, after), "refused append changed durable state")
 }
 
 func TestGroupCompileInputNoLegacyBackfillOrJSONWitness(t *testing.T) {
 	s, group, now, intent := compileInputFixture(t, false)
 	compileInputRun(t, s, group, now, intent)
 	state, _ := s.readGroupState(s.groupStatePath(group), group)
-	if state.CompileInputsRequired || len(state.RetentionInputs) != 0 {
-		t.Fatal("default writer changed durable format")
-	}
+	testkit.Require(t, !(state.CompileInputsRequired || len(state.RetentionInputs) != 0), "default writer changed durable format")
 	upgraded, err := OpenPersistentGroupStoreWithOptions(s.root, PersistentGroupStoreOptions{RetainCompileInputs: true, CompileInputKeyringDir: s.compileInputKeyringDir})
 	mustNoErr(t, err)
 	// An unchanged successful head is returned without inventing old input.
 	compileInputRun(t, upgraded, group, now, intent)
 	state, _ = upgraded.readGroupState(s.groupStatePath(group), group)
-	if len(state.RetentionInputs) != 0 {
-		t.Fatal("unchanged legacy head was backfilled")
-	}
+	testkit.Require(t, len(state.RetentionInputs) == 0, "unchanged legacy head was backfilled")
 	intent.Generation = "intent-after-reader-upgrade"
 	compileInputRun(t, upgraded, group, now, intent)
 	state, err = upgraded.readGroupState(s.groupStatePath(group), group)
-	if err != nil || len(state.RetentionInputs) != 1 || state.RetentionInputs[0].Entry.Sequence != 2 {
-		t.Fatal("new sequence did not preserve legacy gap", err)
-	}
+	testkit.Require(t, !(err != nil || len(state.RetentionInputs) != 1 || state.RetentionInputs[0].Entry.Sequence != 2), "new sequence did not preserve legacy gap", err)
 	entry := state.Ledger[1]
 	entry.Sequence = 0
 	raw, _ := json.Marshal(entry)
 	var decoded GroupShadowLedgerEntry
-	if json.Unmarshal(raw, &decoded) != nil || decoded.compileInput != nil {
-		t.Fatal("JSON supplied process witness")
-	}
+	testkit.Require(t, !(json.Unmarshal(raw, &decoded) != nil || decoded.compileInput != nil), "JSON supplied process witness")
 	if _, err := upgraded.AppendCAS(t.Context(), group, 2, decoded); !errors.Is(err, ErrGroupCompileInput) {
 		t.Fatal("decoded ledger entry admitted as original", err)
 	}
@@ -168,9 +149,7 @@ func TestGroupCompileInputRefusesReboundOrIncompleteOriginal(t *testing.T) {
 				bad.Ledger = append(bad.Ledger, e)
 			}
 			bad.Digest = persistentGroupStateDigest(bad)
-			if validatePersistentGroupState(bad, group) == nil {
-				t.Fatal("rechecksummed altered source admitted")
-			}
+			testkit.Require(t, validatePersistentGroupState(bad, group) != nil, "rechecksummed altered source admitted")
 		})
 	}
 }
@@ -189,13 +168,9 @@ func TestGroupCompileInputCapacityRefusalKeepsAllOriginals(t *testing.T) {
 		t.Fatal("capture pruned originals to admit new generation", batch)
 	}
 	after, _ := os.ReadFile(s.groupStatePath(group))
-	if !bytes.Equal(before, after) {
-		t.Fatal("capacity refusal changed original file")
-	}
+	testkit.Require(t, bytes.Equal(before, after), "capacity refusal changed original file")
 	state, err := s.readGroupState(s.groupStatePath(group), group)
-	if err != nil || len(state.RetentionInputs) != 32 || len(state.Ledger) != 32 {
-		t.Fatal("originals lost", err)
-	}
+	testkit.Require(t, !(err != nil || len(state.RetentionInputs) != 32 || len(state.Ledger) != 32), "originals lost", err)
 }
 
 func TestGroupCompileInputSelectiveOriginalExport(t *testing.T) {
@@ -208,13 +183,9 @@ func TestGroupCompileInputSelectiveOriginalExport(t *testing.T) {
 	state, _ := s.readGroupState(s.groupStatePath(group), group)
 	keys := originalExportKeys(t, group, state.Published.Bundle.KeyID, signer.keys[group])
 	out, err := ExportGroupOriginalEvidence(t.Context(), s.groupStatePath(group), group, keys, []string{state.Published.Bundle.Generation})
-	if err != nil || len(out.Generations[0].CompileInputs) != 1 || out.AdmissionAuthenticated || out.DependencyClosure || out.StateContentsValidated {
-		t.Fatal("export lost exact source or promoted diagnostic to admission", err)
-	}
+	testkit.Require(t, !(err != nil || len(out.Generations[0].CompileInputs) != 1 || out.AdmissionAuthenticated || out.DependencyClosure || out.StateContentsValidated), "export lost exact source or promoted diagnostic to admission", err)
 	var input GroupCompileInput
-	if json.Unmarshal(out.Generations[0].CompileInputs[0], &input) != nil || !reflect.DeepEqual(input, state.RetentionInputs[0]) {
-		t.Fatal("export changed original source")
-	}
+	testkit.Require(t, !(json.Unmarshal(out.Generations[0].CompileInputs[0], &input) != nil || !reflect.DeepEqual(input, state.RetentionInputs[0])), "export changed original source")
 }
 
 type compileInputCaptureLedger struct {
@@ -231,24 +202,18 @@ func TestGroupCompileInputCASBindsOriginalHeartbeatNotOnlySemanticHash(t *testin
 	s, group, now, intent := compileInputFixture(t, true)
 	ledger := &compileInputCaptureLedger{PersistentGroupStore: s}
 	_, err := (GroupShadowCompiler{Inventory: s, Ledger: ledger, Now: func() time.Time { return now }, InventoryMaxAge: time.Minute}).Reconcile(t.Context(), intent, []string{group})
-	if err != nil || ledger.captured.compileInput == nil {
-		t.Fatal("native compiler did not provide witness", err)
-	}
+	testkit.Require(t, !(err != nil || ledger.captured.compileInput == nil), "native compiler did not provide witness", err)
 	inventory, _ := s.ReadGroupInventory(t.Context(), group)
 	digest := groupInventorySemanticDigest(inventory)
 	inventory.Sequence++
 	inventory.ObservedAt = now.Add(time.Second)
 	mustNoErr(t, s.StoreGroupInventoryCAS(t.Context(), group, inventory.Sequence-1, inventory))
-	if groupInventorySemanticDigest(inventory) != digest {
-		t.Fatal("fixture must change only nonsemantic heartbeat fields")
-	}
+	testkit.Require(t, groupInventorySemanticDigest(inventory) == digest, "fixture must change only nonsemantic heartbeat fields")
 	if _, err := s.AppendCAS(t.Context(), group, 0, ledger.captured); !errors.Is(err, ErrGroupShadowInputCAS) {
 		t.Fatal("new heartbeat substituted for original compiler observation", err)
 	}
 	state, _ := s.readGroupState(s.groupStatePath(group), group)
-	if len(state.Ledger) != 0 || len(state.RetentionInputs) != 0 || state.CompileInputsRequired {
-		t.Fatal("source drift partially committed")
-	}
+	testkit.Require(t, !(len(state.Ledger) != 0 || len(state.RetentionInputs) != 0 || state.CompileInputsRequired), "source drift partially committed")
 }
 
 func TestGroupCompileInputReplaysAuthenticatedBootstrapProducer(t *testing.T) {
@@ -269,13 +234,9 @@ func TestGroupCompileInputReplaysAuthenticatedBootstrapProducer(t *testing.T) {
 		t.Fatal(batch)
 	}
 	state, err := s.readGroupState(s.groupStatePath(group), group)
-	if err != nil || len(state.RetentionInputs) != 1 || state.RetentionInputs[0].InventoryProducer == nil || state.RetentionInputs[0].Entry.ActiveBootstrapInstances != 1 {
-		t.Fatal("authenticated producer not retained", err)
-	}
+	testkit.Require(t, !(err != nil || len(state.RetentionInputs) != 1 || state.RetentionInputs[0].InventoryProducer == nil || state.RetentionInputs[0].Entry.ActiveBootstrapInstances != 1), "authenticated producer not retained", err)
 	input := cloneGroupCompileInput(state.RetentionInputs[0])
-	if validateGroupCompileInput(input, group) != nil {
-		t.Fatal("original bootstrap could not replay after wire roundtrip")
-	}
+	testkit.Require(t, validateGroupCompileInput(input, group) == nil, "original bootstrap could not replay after wire roundtrip")
 	for _, mode := range []string{"producer-missing", "producer-instance", "epoch", "receipt-time", "original-bootstrap-deadline"} {
 		t.Run(mode, func(t *testing.T) {
 			bad := cloneGroupCompileInput(input)
@@ -291,9 +252,7 @@ func TestGroupCompileInputReplaysAuthenticatedBootstrapProducer(t *testing.T) {
 			case "original-bootstrap-deadline":
 				bad.Entry.RecordedAt = now.Add(time.Minute)
 			}
-			if validateGroupCompileInput(bad, group) == nil {
-				t.Fatal("changed original producer accepted")
-			}
+			testkit.Require(t, validateGroupCompileInput(bad, group) != nil, "changed original producer accepted")
 		})
 	}
 }
@@ -306,7 +265,5 @@ func TestGroupCompileInputRecordBoundRefusesWholeCAS(t *testing.T) {
 		t.Fatal("oversized input accepted", batch)
 	}
 	after, _ := os.ReadFile(s.groupStatePath(group))
-	if !bytes.Equal(before, after) {
-		t.Fatal("oversized input partially committed")
-	}
+	testkit.Require(t, bytes.Equal(before, after), "oversized input partially committed")
 }

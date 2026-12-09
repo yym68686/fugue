@@ -3,6 +3,7 @@ package observability
 import (
 	"context"
 	"errors"
+	"fugue/internal/testkit"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -54,9 +55,7 @@ func TestExportersReuseConnectionAfterEmptyChunkedSuccess(t *testing.T) {
 			for i := range 2 {
 				mustNoErr(t, export(ctx, i))
 			}
-			if len(reused) != 2 || reused[0] || !reused[1] {
-				t.Fatalf("expected a fresh connection followed by reuse, got %v", reused)
-			}
+			testkit.Requiref(t, !(len(reused) != 2 || reused[0] || !reused[1]), "expected a fresh connection followed by reuse, got %v", reused)
 		})
 	}
 }
@@ -98,9 +97,7 @@ func TestExporterSuccessDrainBoundsAndAcknowledgement(t *testing.T) {
 				if readError {
 					wantBytes = 0
 				}
-				if requests != 1 || body.bytes != wantBytes || body.closes != 1 {
-					t.Fatalf("unbounded read or changed body ownership: requests=%d body=%+v", requests, body)
-				}
+				testkit.Requiref(t, !(requests != 1 || body.bytes != wantBytes || body.closes != 1), "unbounded read or changed body ownership: requests=%d body=%+v", requests, body)
 				if name == "metrics" {
 					// The successful timestamp must still be committed even if
 					// optional draining fails, so an identical sample is not sent again.
@@ -128,9 +125,7 @@ func TestExporterSuccessDrainHonorsExistingClientTimeout(t *testing.T) {
 			export := responseTestExporter(name, client, server.URL)
 			started := time.Now()
 			mustNoErr(t, export(t.Context(), 0))
-			if time.Since(started) > 2*time.Second {
-				t.Fatal("draining ignored existing timeout")
-			}
+			testkit.Require(t, time.Since(started) <= 2*time.Second, "draining ignored existing timeout")
 		})
 	}
 }

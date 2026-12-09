@@ -2,6 +2,7 @@ package platformconfig
 
 import (
 	"encoding/json"
+	"fugue/internal/testkit"
 	"reflect"
 	"testing"
 )
@@ -34,9 +35,7 @@ func TestImportEnvironmentPreservesAllStaticDNSRecords(t *testing.T) {
 		for i, kind := range types {
 			got := byType[kind]
 			want := rows[i]["values"].([]string)
-			if !reflect.DeepEqual(got.Values, want) || got.TTL != 300 || got.RecordKind != "protected" || got.Status != "active" {
-				t.Fatalf("%s record changed: %+v", kind, got)
-			}
+			testkit.Requiref(t, !(!reflect.DeepEqual(got.Values, want) || got.TTL != 300 || got.RecordKind != "protected" || got.Status != "active"), "%s record changed: %+v", kind, got)
 		}
 	}
 }
@@ -53,9 +52,7 @@ func TestImportEnvironmentRejectsPartialOrUnsupportedInput(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			result, err := ImportEnvironment(map[string]string{"FUGUE_DNS_STATIC_RECORDS_JSON": raw}, "invalid-import")
-			if err == nil || len(result.ImportedKeys) != 0 {
-				t.Fatalf("partial import accepted: %+v %v", result, err)
-			}
+			testkit.Requiref(t, !(err == nil || len(result.ImportedKeys) != 0), "partial import accepted: %+v %v", result, err)
 		})
 	}
 }

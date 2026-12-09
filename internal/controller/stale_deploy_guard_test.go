@@ -11,6 +11,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestExecuteManagedDeployOperationSkipsStaleSnapshotAfterNewerDeploy(t *testing.T) {
@@ -83,9 +84,7 @@ func TestExecuteManagedDeployOperationSkipsStaleSnapshotAfterNewerDeploy(t *test
 
 	claimedStale, found, err := stateStore.TryClaimPendingOperation(staleDeploy.ID)
 	mustNoErr(t, err)
-	if !found {
-		t.Fatal("expected stale deploy operation to be claimable")
-	}
+	testkit.Require(t, found, "expected stale deploy operation to be claimable")
 
 	svc := &Service{
 		Store:            stateStore,
@@ -102,9 +101,7 @@ func TestExecuteManagedDeployOperationSkipsStaleSnapshotAfterNewerDeploy(t *test
 
 	gotApp, err := stateStore.GetApp(app.ID)
 	mustNoErr(t, err)
-	if gotApp.Spec.Image != newSpec.Image {
-		t.Fatalf("expected app image to remain %q, got %q", newSpec.Image, gotApp.Spec.Image)
-	}
+	testkit.Requiref(t, gotApp.Spec.Image == newSpec.Image, "expected app image to remain %q, got %q", newSpec.Image, gotApp.Spec.Image)
 	if build := model.AppBuildSource(gotApp); build == nil || build.CommitSHA != newSource.CommitSHA {
 		t.Fatalf("expected build source commit %q, got %+v", newSource.CommitSHA, build)
 	}
@@ -114,12 +111,8 @@ func TestExecuteManagedDeployOperationSkipsStaleSnapshotAfterNewerDeploy(t *test
 
 	gotStale, err := stateStore.GetOperation(staleDeploy.ID)
 	mustNoErr(t, err)
-	if gotStale.Status != model.OperationStatusCompleted {
-		t.Fatalf("expected stale operation completed, got %q", gotStale.Status)
-	}
-	if !strings.Contains(gotStale.ResultMessage, "skipped") {
-		t.Fatalf("expected stale operation skip message, got %q", gotStale.ResultMessage)
-	}
+	testkit.Requiref(t, gotStale.Status == model.OperationStatusCompleted, "expected stale operation completed, got %q", gotStale.Status)
+	testkit.Requiref(t, strings.Contains(gotStale.ResultMessage, "skipped"), "expected stale operation skip message, got %q", gotStale.ResultMessage)
 }
 
 func TestExecuteManagedDeployOperationSkipsNoopDesiredStateWithoutRender(t *testing.T) {
@@ -157,9 +150,7 @@ func TestExecuteManagedDeployOperationSkipsNoopDesiredStateWithoutRender(t *test
 	mustNoErr(t, err)
 	claimed, found, err := stateStore.TryClaimPendingOperation(op.ID)
 	mustNoErr(t, err)
-	if !found {
-		t.Fatal("expected no-op deploy operation to be claimable")
-	}
+	testkit.Require(t, found, "expected no-op deploy operation to be claimable")
 
 	renderFile := filepath.Join(t.TempDir(), "render-base-file")
 	mustNoErr(t, os.WriteFile(renderFile, []byte("not a directory"), 0o644))
@@ -175,17 +166,11 @@ func TestExecuteManagedDeployOperationSkipsNoopDesiredStateWithoutRender(t *test
 	mustNoErr(t, svc.executeManagedOperation(context.Background(), claimed))
 	completed, err := stateStore.GetOperation(op.ID)
 	mustNoErr(t, err)
-	if completed.Status != model.OperationStatusCompleted {
-		t.Fatalf("expected no-op operation completed, got %q", completed.Status)
-	}
-	if !strings.Contains(completed.ResultMessage, "desired state is already current") {
-		t.Fatalf("expected no-op skip message, got %q", completed.ResultMessage)
-	}
+	testkit.Requiref(t, completed.Status == model.OperationStatusCompleted, "expected no-op operation completed, got %q", completed.Status)
+	testkit.Requiref(t, strings.Contains(completed.ResultMessage, "desired state is already current"), "expected no-op skip message, got %q", completed.ResultMessage)
 	gotApp, err := stateStore.GetApp(app.ID)
 	mustNoErr(t, err)
-	if gotApp.Spec.Image != spec.Image || gotApp.Spec.Replicas != spec.Replicas {
-		t.Fatalf("expected app spec to stay current, got %+v", gotApp.Spec)
-	}
+	testkit.Requiref(t, !(gotApp.Spec.Image != spec.Image || gotApp.Spec.Replicas != spec.Replicas), "expected app spec to stay current, got %+v", gotApp.Spec)
 }
 
 func TestDeployOperationDesiredStateDoesNotMatchRestartOnlyChange(t *testing.T) {
@@ -206,9 +191,7 @@ func TestDeployOperationDesiredStateDoesNotMatchRestartOnlyChange(t *testing.T) 
 	desired := current.Spec
 	desired.RestartToken = "restart-new"
 	op := model.Operation{Type: model.OperationTypeDeploy, DesiredSpec: &desired}
-	if deployOperationDesiredStateMatchesApp(op, current) {
-		t.Fatal("restart-only deploy must not be treated as no-op")
-	}
+	testkit.Require(t, !deployOperationDesiredStateMatchesApp(op, current), "restart-only deploy must not be treated as no-op")
 }
 
 func TestRightSizingDowntimeFailSafeRefusesOnlySystemRightSizing(t *testing.T) {

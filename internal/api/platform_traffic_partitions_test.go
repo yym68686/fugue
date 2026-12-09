@@ -11,6 +11,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	runtimepkg "fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func retainedTrafficAPIFixture(t *testing.T, configure ...func(*platformconfig.CompileRequest)) (*Server, platformconfig.CompileRequest, model.PlatformArtifact, string) {
@@ -111,18 +112,12 @@ func TestRetainedTrafficHostnameProjectionPreservesMultiHostAndSharedPaths(t *te
 			t.Fatal(host, err, len(got))
 		}
 		for _, route := range got {
-			if route.Hostname != host || len(route.Upstreams) != 1 {
-				t.Fatal("hostname partition lost binding", route)
-			}
-			if route.AppID == "app-b" && route.Upstreams[0].UpstreamURL != "http://b-new:8080" {
-				t.Fatal("healthy shared-host peer blocked")
-			}
+			testkit.Require(t, !(route.Hostname != host || len(route.Upstreams) != 1), "hostname partition lost binding", route)
+			testkit.Require(t, !(route.AppID == "app-b" && route.Upstreams[0].UpstreamURL != "http://b-new:8080"), "healthy shared-host peer blocked")
 		}
 	}
 	after, _ := json.Marshal(p)
-	if string(before) != string(after) {
-		t.Fatal("hostname projection mutated complete partition")
-	}
+	testkit.Require(t, string(before) == string(after), "hostname projection mutated complete partition")
 }
 
 func TestRetainedTrafficDoesNotRestoreReboundReleaseService(t *testing.T) {
@@ -179,23 +174,17 @@ func TestRetainedTrafficDoesNotRestoreReboundReleaseService(t *testing.T) {
 			seen := map[string]bool{}
 			for _, route := range decodeRoutes(got) {
 				seen[route.AppID] = true
-				if route.AppID == "peer" && (len(route.Upstreams) != 1 || route.Upstreams[0].UpstreamURL != peer) {
-					t.Fatalf("unrelated app lost its serving route: %+v", route)
-				}
+				testkit.Requiref(t, !(route.AppID == "peer" && (len(route.Upstreams) != 1 || route.Upstreams[0].UpstreamURL != peer)), "unrelated app lost its serving route: %+v", route)
 				if route.AppID != "app" {
 					continue
 				}
 				if tc.wantURL == "" {
-					if len(route.Upstreams) != 0 || route.Status != model.EdgeRouteStatusUnavailable || len(p.RuntimeSnapshot.RetainedTrafficPartitions) != 0 {
-						t.Fatalf("rebound release republished an unproven origin: %+v", route)
-					}
+					testkit.Requiref(t, !(len(route.Upstreams) != 0 || route.Status != model.EdgeRouteStatusUnavailable || len(p.RuntimeSnapshot.RetainedTrafficPartitions) != 0), "rebound release republished an unproven origin: %+v", route)
 				} else if len(route.Upstreams) != 1 || route.Upstreams[0].UpstreamURL != tc.wantURL {
 					t.Fatalf("expected upstream %s; got %+v", tc.wantURL, route.Upstreams)
 				}
 			}
-			if !seen["app"] || !seen["peer"] {
-				t.Fatalf("route membership changed: %v", seen)
-			}
+			testkit.Requiref(t, !(!seen["app"] || !seen["peer"]), "route membership changed: %v", seen)
 		})
 	}
 }
@@ -206,26 +195,18 @@ func TestRetainedTrafficExpiryCannotBeRenewedOrOutliveRolloutBudget(t *testing.T
 	mustNoErr(t, err)
 	cutoff := time.Now().UTC().Add(10 * time.Second)
 	source.snapshot.RetainedTrafficPartitions = []platformconfig.RetainedTrafficPartition{{TenantID: "tenant-a", AppID: "app-a", ExpiresAt: cutoff}}
-	if !source.expiry("tenant-a", "app-a").Equal(cutoff) {
-		t.Fatal("chained capture renewed prior evidence")
-	}
+	testkit.Require(t, source.expiry("tenant-a", "app-a").Equal(cutoff), "chained capture renewed prior evidence")
 	r.RuntimeSnapshot.Releases[0].Status = model.EdgeRouteStatusUnavailable
 	p := platformIntentProjectionResponse{Intent: r.Intent, Policy: r.Policy, RuntimeSnapshot: r.RuntimeSnapshot, CapturedAt: *r.RuntimeSnapshot.CapturedAt}
 	s.captureRetainedTrafficPartitions(context.Background(), &p, 2*time.Hour)
-	if len(p.RuntimeSnapshot.RetainedTrafficPartitions) != 0 {
-		t.Fatal("evidence expires before safe observation windows")
-	}
+	testkit.Require(t, len(p.RuntimeSnapshot.RetainedTrafficPartitions) == 0, "evidence expires before safe observation windows")
 	result, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: p.Intent, Policy: p.Policy, RuntimeSnapshot: p.RuntimeSnapshot})
 	mustNoErr(t, err)
 	var routes []platformconfig.CompiledRoute
 	raw, _ := json.Marshal(result.RouteArtifact.Content["routes"])
 	_ = json.Unmarshal(raw, &routes)
 	for _, route := range routes {
-		if route.AppID == "app-a" && len(route.Upstreams) > 0 {
-			t.Fatal("unproven binding served")
-		}
-		if route.AppID == "app-b" && len(route.Upstreams) != 1 {
-			t.Fatal("healthy peer lost binding")
-		}
+		testkit.Require(t, !(route.AppID == "app-a" && len(route.Upstreams) > 0), "unproven binding served")
+		testkit.Require(t, !(route.AppID == "app-b" && len(route.Upstreams) != 1), "healthy peer lost binding")
 	}
 }

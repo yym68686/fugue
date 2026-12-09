@@ -2,6 +2,7 @@ package apprelease
 
 import (
 	"bytes"
+	"fugue/internal/testkit"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -40,13 +41,9 @@ func TestReleaseTablesStayInRepository(t *testing.T) {
 				return err
 			}
 			body = bytes.ToLower(body)
-			if bytes.Contains(body, []byte("fugue_app_releases")) || bytes.Contains(body, []byte("fugue_app_traffic_policies")) {
-				t.Errorf("%s: release and traffic access must go through the release repository", relative)
-			}
+			testkit.Checkf(t, !(bytes.Contains(body, []byte("fugue_app_releases")) || bytes.Contains(body, []byte("fugue_app_traffic_policies"))), "%s: release and traffic access must go through the release repository", relative)
 			return nil
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 	}
 }

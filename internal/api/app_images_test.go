@@ -18,6 +18,7 @@ import (
 	"fugue/internal/imagebilling"
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 type projectImageUsageLoadResult struct {
@@ -32,9 +33,7 @@ func mustRuntimeDigestRefForAppImagesTest(t *testing.T, pushBase, pullBase, imag
 		registryPullBase: pullBase,
 	}
 	runtimeImageRef := server.runtimeImageRefFromManagedRefWithDigest(imageRef, digest)
-	if runtimeImageRef == "" {
-		t.Fatalf("expected runtime digest ref for %q with digest %q", imageRef, digest)
-	}
+	testkit.Requiref(t, runtimeImageRef != "", "expected runtime digest ref for %q with digest %q", imageRef, digest)
 	return runtimeImageRef
 }
 
@@ -48,33 +47,15 @@ func TestHandleGetAppImagesReturnsCurrentAndHistoricalVersions(t *testing.T) {
 	var response appImageInventoryResponse
 	mustDecodeJSON(t, recorder, &response)
 
-	if response.AppID != app.ID {
-		t.Fatalf("expected app id %q, got %q", app.ID, response.AppID)
-	}
-	if !response.RegistryConfigured {
-		t.Fatal("expected registry inventory to be configured")
-	}
-	if response.Summary.VersionCount != 2 {
-		t.Fatalf("expected two image versions, got %#v", response.Summary)
-	}
-	if response.Summary.CurrentVersionCount != 1 {
-		t.Fatalf("expected one current version, got %#v", response.Summary)
-	}
-	if response.Summary.StaleVersionCount != 1 {
-		t.Fatalf("expected one stale version, got %#v", response.Summary)
-	}
-	if response.Summary.TotalSizeBytes != 240 {
-		t.Fatalf("expected total size 240, got %d", response.Summary.TotalSizeBytes)
-	}
-	if response.Summary.CurrentSizeBytes != 180 {
-		t.Fatalf("expected current size 180, got %d", response.Summary.CurrentSizeBytes)
-	}
-	if response.Summary.StaleSizeBytes != 160 {
-		t.Fatalf("expected stale size 160, got %d", response.Summary.StaleSizeBytes)
-	}
-	if response.Summary.ReclaimableSizeBytes != 60 {
-		t.Fatalf("expected reclaimable size 60, got %d", response.Summary.ReclaimableSizeBytes)
-	}
+	testkit.Requiref(t, response.AppID == app.ID, "expected app id %q, got %q", app.ID, response.AppID)
+	testkit.Require(t, response.RegistryConfigured, "expected registry inventory to be configured")
+	testkit.Requiref(t, response.Summary.VersionCount == 2, "expected two image versions, got %#v", response.Summary)
+	testkit.Requiref(t, response.Summary.CurrentVersionCount == 1, "expected one current version, got %#v", response.Summary)
+	testkit.Requiref(t, response.Summary.StaleVersionCount == 1, "expected one stale version, got %#v", response.Summary)
+	testkit.Requiref(t, response.Summary.TotalSizeBytes == 240, "expected total size 240, got %d", response.Summary.TotalSizeBytes)
+	testkit.Requiref(t, response.Summary.CurrentSizeBytes == 180, "expected current size 180, got %d", response.Summary.CurrentSizeBytes)
+	testkit.Requiref(t, response.Summary.StaleSizeBytes == 160, "expected stale size 160, got %d", response.Summary.StaleSizeBytes)
+	testkit.Requiref(t, response.Summary.ReclaimableSizeBytes == 60, "expected reclaimable size 60, got %d", response.Summary.ReclaimableSizeBytes)
 	if len(response.Versions) != 2 {
 		t.Fatalf("expected two versions in response, got %#v", response.Versions)
 	}
@@ -85,41 +66,19 @@ func TestHandleGetAppImagesReturnsCurrentAndHistoricalVersions(t *testing.T) {
 	}
 
 	currentVersion, ok := versionByImageRef[newImageRef]
-	if !ok {
-		t.Fatalf("expected current image %q in response", newImageRef)
-	}
-	if !currentVersion.Current {
-		t.Fatalf("expected %q to be current: %#v", newImageRef, currentVersion)
-	}
-	if currentVersion.Status != appImageStatusAvailable {
-		t.Fatalf("expected current version to be available, got %#v", currentVersion)
-	}
-	if currentVersion.DeleteSupported {
-		t.Fatalf("expected current version to be non-deletable, got %#v", currentVersion)
-	}
-	if !currentVersion.RedeploySupported {
-		t.Fatalf("expected current version to be redeployable, got %#v", currentVersion)
-	}
+	testkit.Requiref(t, ok, "expected current image %q in response", newImageRef)
+	testkit.Requiref(t, currentVersion.Current, "expected %q to be current: %#v", newImageRef, currentVersion)
+	testkit.Requiref(t, currentVersion.Status == appImageStatusAvailable, "expected current version to be available, got %#v", currentVersion)
+	testkit.Requiref(t, !currentVersion.DeleteSupported, "expected current version to be non-deletable, got %#v", currentVersion)
+	testkit.Requiref(t, currentVersion.RedeploySupported, "expected current version to be redeployable, got %#v", currentVersion)
 
 	staleVersion, ok := versionByImageRef[oldImageRef]
-	if !ok {
-		t.Fatalf("expected stale image %q in response", oldImageRef)
-	}
-	if staleVersion.Current {
-		t.Fatalf("expected %q to be stale: %#v", oldImageRef, staleVersion)
-	}
-	if staleVersion.ReclaimableSizeBytes != 60 {
-		t.Fatalf("expected stale reclaimable size 60, got %#v", staleVersion)
-	}
-	if !staleVersion.DeleteSupported {
-		t.Fatalf("expected stale version to be deletable, got %#v", staleVersion)
-	}
-	if staleVersion.Source == nil || staleVersion.Source.CommitSHA == "" {
-		t.Fatalf("expected stale version source metadata, got %#v", staleVersion)
-	}
-	if response.ReclaimRequiresGC {
-		t.Fatalf("expected inventory to report immediate cleanup, got %#v", response)
-	}
+	testkit.Requiref(t, ok, "expected stale image %q in response", oldImageRef)
+	testkit.Requiref(t, !staleVersion.Current, "expected %q to be stale: %#v", oldImageRef, staleVersion)
+	testkit.Requiref(t, staleVersion.ReclaimableSizeBytes == 60, "expected stale reclaimable size 60, got %#v", staleVersion)
+	testkit.Requiref(t, staleVersion.DeleteSupported, "expected stale version to be deletable, got %#v", staleVersion)
+	testkit.Requiref(t, !(staleVersion.Source == nil || staleVersion.Source.CommitSHA == ""), "expected stale version source metadata, got %#v", staleVersion)
+	testkit.Requiref(t, !response.ReclaimRequiresGC, "expected inventory to report immediate cleanup, got %#v", response)
 	if response.ReclaimNote != "" {
 		t.Fatalf("expected no reclaim note for project %s, got %q", project.ID, response.ReclaimNote)
 	}
@@ -131,9 +90,7 @@ func TestHandleGetAppImagesUsesRuntimeImageLocationEvidence(t *testing.T) {
 	stateStore, server, apiKey, _, _, app, fakeRegistry, _, newImageRef, _ := setupAppImagesTestServer(t)
 	delete(fakeRegistry.images, newImageRef)
 	runtimeImageRef := server.runtimeImageRefFromManagedRef(newImageRef)
-	if runtimeImageRef == "" || runtimeImageRef == newImageRef {
-		t.Fatalf("expected distinct runtime image ref for %q, got %q", newImageRef, runtimeImageRef)
-	}
+	testkit.Requiref(t, !(runtimeImageRef == "" || runtimeImageRef == newImageRef), "expected distinct runtime image ref for %q, got %q", newImageRef, runtimeImageRef)
 	if _, err := stateStore.UpsertImageLocation(model.ImageLocation{
 		TenantID:        app.TenantID,
 		AppID:           app.ID,
@@ -159,21 +116,11 @@ func TestHandleGetAppImagesUsesRuntimeImageLocationEvidence(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected current image %q in response: %#v", newImageRef, response.Versions)
 	}
-	if currentVersion.Status != appImageStatusAvailable {
-		t.Fatalf("expected runtime image location evidence to mark current image available, got %#v", currentVersion)
-	}
-	if currentVersion.RedeploySupported || currentVersion.RedeployBlockedReason != "registry_digest_unavailable" {
-		t.Fatalf("location evidence alone must not allow registry redeploy, got %#v", currentVersion)
-	}
-	if currentVersion.DeleteSupported {
-		t.Fatalf("expected image without registry manifest to be non-deletable, got %#v", currentVersion)
-	}
-	if currentVersion.SizeBytes != 123 {
-		t.Fatalf("expected image location size evidence, got %#v", currentVersion)
-	}
-	if response.MeasurementStatus != projectImageUsageMeasurementPartial {
-		t.Fatalf("expected mixed registry and location evidence to be marked partial, got %#v", response)
-	}
+	testkit.Requiref(t, currentVersion.Status == appImageStatusAvailable, "expected runtime image location evidence to mark current image available, got %#v", currentVersion)
+	testkit.Requiref(t, !(currentVersion.RedeploySupported || currentVersion.RedeployBlockedReason != "registry_digest_unavailable"), "location evidence alone must not allow registry redeploy, got %#v", currentVersion)
+	testkit.Requiref(t, !currentVersion.DeleteSupported, "expected image without registry manifest to be non-deletable, got %#v", currentVersion)
+	testkit.Requiref(t, currentVersion.SizeBytes == 123, "expected image location size evidence, got %#v", currentVersion)
+	testkit.Requiref(t, response.MeasurementStatus == projectImageUsageMeasurementPartial, "expected mixed registry and location evidence to be marked partial, got %#v", response)
 	if want := []string{projectImageUsageReasonMissingManifestEvidence}; !reflect.DeepEqual(currentVersion.SizeMeasurementReasons, want) || !reflect.DeepEqual(response.MeasurementReasons, want) {
 		t.Fatalf("expected stable missing-manifest attribution, version=%#v response=%#v", currentVersion.SizeMeasurementReasons, response.MeasurementReasons)
 	}
@@ -189,29 +136,17 @@ func TestHandleListProjectImageUsageReturnsProjectSummary(t *testing.T) {
 	var response projectImageUsageResponse
 	mustDecodeJSON(t, recorder, &response)
 
-	if !response.RegistryConfigured {
-		t.Fatal("expected registry inventory to be configured")
-	}
-	if response.ReclaimRequiresGC {
-		t.Fatalf("expected project image usage to report immediate cleanup, got %#v", response)
-	}
-	if response.ReclaimNote != "" {
-		t.Fatalf("expected no reclaim note in project usage response, got %q", response.ReclaimNote)
-	}
+	testkit.Require(t, response.RegistryConfigured, "expected registry inventory to be configured")
+	testkit.Requiref(t, !response.ReclaimRequiresGC, "expected project image usage to report immediate cleanup, got %#v", response)
+	testkit.Requiref(t, response.ReclaimNote == "", "expected no reclaim note in project usage response, got %q", response.ReclaimNote)
 	if len(response.Projects) != 1 {
 		t.Fatalf("expected one project summary, got %#v", response.Projects)
 	}
 
 	summary := response.Projects[0]
-	if summary.ProjectID != project.ID {
-		t.Fatalf("expected project id %q, got %#v", project.ID, summary)
-	}
-	if summary.VersionCount != 2 || summary.StaleVersionCount != 1 {
-		t.Fatalf("expected one stale and two total versions, got %#v", summary)
-	}
-	if summary.TotalSizeBytes != 240 || summary.ReclaimableSizeBytes != 60 {
-		t.Fatalf("expected project summary sizes 240/60, got %#v", summary)
-	}
+	testkit.Requiref(t, summary.ProjectID == project.ID, "expected project id %q, got %#v", project.ID, summary)
+	testkit.Requiref(t, !(summary.VersionCount != 2 || summary.StaleVersionCount != 1), "expected one stale and two total versions, got %#v", summary)
+	testkit.Requiref(t, !(summary.TotalSizeBytes != 240 || summary.ReclaimableSizeBytes != 60), "expected project summary sizes 240/60, got %#v", summary)
 	if len(summary.Apps) != 1 {
 		t.Fatalf("expected one app summary, got %#v", summary.Apps)
 	}
@@ -332,9 +267,7 @@ func TestCachedProjectImageUsageExpiredEntryUsesStaleWhileRevalidate(t *testing.
 		if fresh, ok := server.projectImageUsageCache.Fresh(key); ok && !reflect.DeepEqual(fresh, stale) {
 			break
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("timed out waiting for the background image usage refresh to finish")
-		}
+		testkit.Require(t, !time.Now().After(deadline), "timed out waiting for the background image usage refresh to finish")
 		time.Sleep(time.Millisecond)
 	}
 }
@@ -419,12 +352,8 @@ func TestHandleListProjectImageUsageUsesDistributedCacheInventory(t *testing.T) 
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/projects/image-usage", apiKey, nil, http.StatusOK)
 	var response projectImageUsageResponse
 	mustDecodeJSON(t, recorder, &response)
-	if response.ImageStoreMode != projectImageUsageModeDistributed {
-		t.Fatalf("expected distributed image store mode, got %#v", response)
-	}
-	if response.MeasurementStatus != projectImageUsageMeasurementComplete {
-		t.Fatalf("expected complete distributed measurement, got %#v", response)
-	}
+	testkit.Requiref(t, response.ImageStoreMode == projectImageUsageModeDistributed, "expected distributed image store mode, got %#v", response)
+	testkit.Requiref(t, response.MeasurementStatus == projectImageUsageMeasurementComplete, "expected complete distributed measurement, got %#v", response)
 	if len(response.Projects) != 1 || response.Projects[0].ProjectID != project.ID {
 		t.Fatalf("expected project summary for %q, got %#v", project.ID, response.Projects)
 	}
@@ -485,12 +414,8 @@ func TestHandleGetAppImagesUsesDistributedCacheInventory(t *testing.T) {
 		version.FreshReplicaObserved == nil || *version.FreshReplicaObserved {
 		t.Fatalf("size evidence is not a fresh digest-matched location: got %#v", version)
 	}
-	if response.Summary.TotalSizeBytes != 192 {
-		t.Fatalf("expected app distributed total 192, got %#v", response.Summary)
-	}
-	if response.Summary.ReclaimableSizeBytes != 0 || response.ReclaimNote == "" {
-		t.Fatalf("expected distributed reclaimability to remain explicitly unsupported, got %#v", response)
-	}
+	testkit.Requiref(t, response.Summary.TotalSizeBytes == 192, "expected app distributed total 192, got %#v", response.Summary)
+	testkit.Requiref(t, !(response.Summary.ReclaimableSizeBytes != 0 || response.ReclaimNote == ""), "expected distributed reclaimability to remain explicitly unsupported, got %#v", response)
 }
 
 func TestHandleGetAppImagesUsesKnownDigestEvidenceAcrossCacheNodes(t *testing.T) {
@@ -556,9 +481,7 @@ func TestHandleGetAppImagesUsesKnownDigestEvidenceAcrossCacheNodes(t *testing.T)
 	if len(response.Versions) != 1 || response.Versions[0].Digest != digest {
 		t.Fatalf("expected known digest version, got %#v", response.Versions)
 	}
-	if response.Versions[0].SizeBytes != 192 || response.MeasurementStatus != projectImageUsageMeasurementComplete {
-		t.Fatalf("expected complete same-digest evidence from either cache node, got %#v", response)
-	}
+	testkit.Requiref(t, !(response.Versions[0].SizeBytes != 192 || response.MeasurementStatus != projectImageUsageMeasurementComplete), "expected complete same-digest evidence from either cache node, got %#v", response)
 }
 
 func TestHandleGetAppImagesMapsSortedUniqueGraphFailureReasonsWithoutCountingIncompleteBytes(t *testing.T) {
@@ -638,12 +561,8 @@ func TestHandleGetAppImagesMapsSortedUniqueGraphFailureReasonsWithoutCountingInc
 	}
 	version := response.Versions[0]
 	wantReasons := []string{"missing_blob", "missing_child_manifest"}
-	if version.SizeBytes != 192 || version.SizeMeasurementStatus != projectImageUsageMeasurementPartial || !reflect.DeepEqual(version.SizeMeasurementReasons, wantReasons) {
-		t.Fatalf("incomplete graph evidence was counted or not attributed: %#v", version)
-	}
-	if response.MeasurementStatus != projectImageUsageMeasurementPartial || !reflect.DeepEqual(response.MeasurementReasons, wantReasons) {
-		t.Fatalf("graph failure reasons were not propagated in sorted unique form: %#v", response)
-	}
+	testkit.Requiref(t, !(version.SizeBytes != 192 || version.SizeMeasurementStatus != projectImageUsageMeasurementPartial || !reflect.DeepEqual(version.SizeMeasurementReasons, wantReasons)), "incomplete graph evidence was counted or not attributed: %#v", version)
+	testkit.Requiref(t, !(response.MeasurementStatus != projectImageUsageMeasurementPartial || !reflect.DeepEqual(response.MeasurementReasons, wantReasons)), "graph failure reasons were not propagated in sorted unique form: %#v", response)
 }
 
 func TestHandleGetAppImagesReportsDigestConflictAgainstKnownCanonicalDigest(t *testing.T) {
@@ -696,12 +615,8 @@ func TestHandleGetAppImagesReportsDigestConflictAgainstKnownCanonicalDigest(t *t
 	}
 	version := response.Versions[0]
 	want := []string{projectImageUsageReasonDigestConflict}
-	if version.Digest != canonicalDigest || version.SizeBytes != 0 || version.SizeMeasurementStatus != projectImageUsageMeasurementUnavailable || !reflect.DeepEqual(version.SizeMeasurementReasons, want) {
-		t.Fatalf("expected canonical digest with unavailable conflicting size evidence, got %#v", version)
-	}
-	if response.MeasurementStatus != projectImageUsageMeasurementUnavailable || !reflect.DeepEqual(response.MeasurementReasons, want) {
-		t.Fatalf("expected app-level digest conflict attribution, got %#v", response)
-	}
+	testkit.Requiref(t, !(version.Digest != canonicalDigest || version.SizeBytes != 0 || version.SizeMeasurementStatus != projectImageUsageMeasurementUnavailable || !reflect.DeepEqual(version.SizeMeasurementReasons, want)), "expected canonical digest with unavailable conflicting size evidence, got %#v", version)
+	testkit.Requiref(t, !(response.MeasurementStatus != projectImageUsageMeasurementUnavailable || !reflect.DeepEqual(response.MeasurementReasons, want)), "expected app-level digest conflict attribution, got %#v", response)
 }
 
 func TestHandleGetAppImagesDoesNotCountModelMetadataWithoutFreshPhysicalEvidence(t *testing.T) {
@@ -729,12 +644,8 @@ func TestHandleGetAppImagesDoesNotCountModelMetadataWithoutFreshPhysicalEvidence
 		t.Fatalf("expected current generation to remain visible, got %#v", response.Versions)
 	}
 	version := response.Versions[0]
-	if version.SizeBytes != 0 || version.SizeMeasurementStatus != projectImageUsageMeasurementUnavailable {
-		t.Fatalf("expected stale model-only bytes to remain unavailable, got %#v", version)
-	}
-	if version.Status != appImageStatusMissing || response.Summary.TotalSizeBytes != 0 || response.MeasurementStatus != projectImageUsageMeasurementUnavailable {
-		t.Fatalf("expected no physical cache claim from model metadata alone, got %#v", response)
-	}
+	testkit.Requiref(t, !(version.SizeBytes != 0 || version.SizeMeasurementStatus != projectImageUsageMeasurementUnavailable), "expected stale model-only bytes to remain unavailable, got %#v", version)
+	testkit.Requiref(t, !(version.Status != appImageStatusMissing || response.Summary.TotalSizeBytes != 0 || response.MeasurementStatus != projectImageUsageMeasurementUnavailable), "expected no physical cache claim from model metadata alone, got %#v", response)
 	if want := []string{projectImageUsageReasonNoStorageEvidence}; !reflect.DeepEqual(version.SizeMeasurementReasons, want) || !reflect.DeepEqual(response.MeasurementReasons, want) {
 		t.Fatalf("expected stable no-storage attribution, version=%#v response=%#v", version.SizeMeasurementReasons, response.MeasurementReasons)
 	}
@@ -769,12 +680,8 @@ func TestHandleGetAppImagesReportsMissingBlobSizeEvidence(t *testing.T) {
 	}
 	version := response.Versions[0]
 	want := []string{projectImageUsageReasonMissingBlobSize}
-	if version.SizeBytes != 12 || version.SizeMeasurementStatus != projectImageUsageMeasurementPartial || !reflect.DeepEqual(version.SizeMeasurementReasons, want) {
-		t.Fatalf("expected manifest-only lower bound with a stable reason, got %#v", version)
-	}
-	if response.MeasurementStatus != projectImageUsageMeasurementPartial || !reflect.DeepEqual(response.MeasurementReasons, want) {
-		t.Fatalf("expected app-level missing-blob-size attribution, got %#v", response)
-	}
+	testkit.Requiref(t, !(version.SizeBytes != 12 || version.SizeMeasurementStatus != projectImageUsageMeasurementPartial || !reflect.DeepEqual(version.SizeMeasurementReasons, want)), "expected manifest-only lower bound with a stable reason, got %#v", version)
+	testkit.Requiref(t, !(response.MeasurementStatus != projectImageUsageMeasurementPartial || !reflect.DeepEqual(response.MeasurementReasons, want)), "expected app-level missing-blob-size attribution, got %#v", response)
 }
 
 func TestHandleGetAppImagesRejectsConflictingCompleteSizesForSameDigest(t *testing.T) {
@@ -809,12 +716,8 @@ func TestHandleGetAppImagesRejectsConflictingCompleteSizesForSameDigest(t *testi
 		t.Fatalf("expected current version to remain visible, got %#v", response.Versions)
 	}
 	version := response.Versions[0]
-	if version.SizeBytes != 0 || version.SizeMeasurementStatus != projectImageUsageMeasurementUnavailable {
-		t.Fatalf("expected inconsistent complete reports to remain unavailable, got %#v", version)
-	}
-	if response.MeasurementStatus != projectImageUsageMeasurementUnavailable {
-		t.Fatalf("expected unavailable app measurement, got %#v", response)
-	}
+	testkit.Requiref(t, !(version.SizeBytes != 0 || version.SizeMeasurementStatus != projectImageUsageMeasurementUnavailable), "expected inconsistent complete reports to remain unavailable, got %#v", version)
+	testkit.Requiref(t, response.MeasurementStatus == projectImageUsageMeasurementUnavailable, "expected unavailable app measurement, got %#v", response)
 	if want := []string{projectImageUsageReasonSizeConflict}; !reflect.DeepEqual(version.SizeMeasurementReasons, want) || !reflect.DeepEqual(response.MeasurementReasons, want) {
 		t.Fatalf("expected stable size-conflict attribution, version=%#v response=%#v", version.SizeMeasurementReasons, response.MeasurementReasons)
 	}
@@ -862,12 +765,8 @@ func TestHandleGetAppImagesRejectsConflictingUnpinnedTagSizes(t *testing.T) {
 		t.Fatalf("expected current version to remain visible, got %#v", response.Versions)
 	}
 	version := response.Versions[0]
-	if version.SizeBytes != 0 || version.Digest != "" || version.SizeMeasurementStatus != projectImageUsageMeasurementUnavailable {
-		t.Fatalf("expected conflicting unpinned cache evidence to remain unavailable, got %#v", version)
-	}
-	if response.MeasurementStatus != projectImageUsageMeasurementUnavailable {
-		t.Fatalf("expected unavailable app measurement, got %#v", response)
-	}
+	testkit.Requiref(t, !(version.SizeBytes != 0 || version.Digest != "" || version.SizeMeasurementStatus != projectImageUsageMeasurementUnavailable), "expected conflicting unpinned cache evidence to remain unavailable, got %#v", version)
+	testkit.Requiref(t, response.MeasurementStatus == projectImageUsageMeasurementUnavailable, "expected unavailable app measurement, got %#v", response)
 	if want := []string{projectImageUsageReasonDigestConflict}; !reflect.DeepEqual(version.SizeMeasurementReasons, want) || !reflect.DeepEqual(response.MeasurementReasons, want) {
 		t.Fatalf("expected stable digest-conflict attribution, version=%#v response=%#v", version.SizeMeasurementReasons, response.MeasurementReasons)
 	}
@@ -897,9 +796,7 @@ func TestHandleGetAppImagesIgnoresStaleDistributedLocationEvidence(t *testing.T)
 	if len(response.Versions) != 1 || !response.Versions[0].Current {
 		t.Fatalf("expected only the current generation when historical location evidence is stale, got %#v", response.Versions)
 	}
-	if response.MeasurementStatus != projectImageUsageMeasurementUnavailable {
-		t.Fatalf("expected current generation without fresh size evidence to be unavailable, got %#v", response)
-	}
+	testkit.Requiref(t, response.MeasurementStatus == projectImageUsageMeasurementUnavailable, "expected current generation without fresh size evidence to be unavailable, got %#v", response)
 	if want := []string{projectImageUsageReasonStaleInventory}; !reflect.DeepEqual(response.Versions[0].SizeMeasurementReasons, want) || !reflect.DeepEqual(response.MeasurementReasons, want) {
 		t.Fatalf("expected stable stale-inventory attribution, version=%#v response=%#v", response.Versions[0].SizeMeasurementReasons, response.MeasurementReasons)
 	}
@@ -917,18 +814,14 @@ func TestHandleListProjectImageUsageDoesNotSerializeNullProjectsWhenDistributedE
 	if !ok {
 		t.Fatalf("expected projects array, got %#v", raw["projects"])
 	}
-	if len(projects) != 1 {
-		t.Fatalf("expected current app to remain visible with unavailable size evidence, got %#v", projects)
-	}
+	testkit.Requiref(t, len(projects) == 1, "expected current app to remain visible with unavailable size evidence, got %#v", projects)
 	if raw["measurement_status"] != projectImageUsageMeasurementUnavailable {
 		t.Fatalf("expected unavailable measurement status, got %#v", raw["measurement_status"])
 	}
 	var response projectImageUsageResponse
 	mustDecodeJSON(t, recorder, &response)
 	want := []string{projectImageUsageReasonNoStorageEvidence}
-	if !reflect.DeepEqual(response.MeasurementReasons, want) || len(response.Projects) != 1 || !reflect.DeepEqual(response.Projects[0].MeasurementReasons, want) || len(response.Projects[0].Apps) != 1 || !reflect.DeepEqual(response.Projects[0].Apps[0].MeasurementReasons, want) {
-		t.Fatalf("expected stable reasons at app, project, and response levels, got %#v", response)
-	}
+	testkit.Requiref(t, !(!reflect.DeepEqual(response.MeasurementReasons, want) || len(response.Projects) != 1 || !reflect.DeepEqual(response.Projects[0].MeasurementReasons, want) || len(response.Projects[0].Apps) != 1 || !reflect.DeepEqual(response.Projects[0].Apps[0].MeasurementReasons, want)), "expected stable reasons at app, project, and response levels, got %#v", response)
 }
 
 func TestHandleGetBillingCountsManagedImageInventoryStorage(t *testing.T) {
@@ -965,17 +858,13 @@ func TestHandleGetBillingCountsManagedImageInventoryStorage(t *testing.T) {
 	if got := response.Billing.ManagedCommitted.StorageGibibytes; got != 1 {
 		t.Fatalf("expected billing committed storage to include 1 GiB of image inventory, got %d", got)
 	}
-	if response.Billing.OverCap {
-		t.Fatalf("expected default 5 GiB storage cap to absorb 1 GiB of image inventory, got %#v", response.Billing)
-	}
+	testkit.Requiref(t, !response.Billing.OverCap, "expected default 5 GiB storage cap to absorb 1 GiB of image inventory, got %#v", response.Billing)
 	priceBook := model.DefaultBillingPriceBook()
 	freeCap := model.DefaultTenantFreeManagedCap()
 	expectedHourly := freeCap.CPUMilliCores*priceBook.CPUMicroCentsPerMilliCoreHour +
 		freeCap.MemoryMebibytes*priceBook.MemoryMicroCentsPerMiBHour +
 		freeCap.StorageGibibytes*priceBook.StorageMicroCentsPerGiBHour
-	if response.Billing.HourlyRateMicroCents != expectedHourly {
-		t.Fatalf("expected hourly rate %d with image inventory storage, got %d", expectedHourly, response.Billing.HourlyRateMicroCents)
-	}
+	testkit.Requiref(t, response.Billing.HourlyRateMicroCents == expectedHourly, "expected hourly rate %d with image inventory storage, got %d", expectedHourly, response.Billing.HourlyRateMicroCents)
 
 	summary, err := stateStore.GetTenantBillingSummary(tenant.ID)
 	mustNoErr(t, err)
@@ -999,9 +888,7 @@ func TestHandleRedeployAppImageQueuesHistoricalDeploy(t *testing.T) {
 
 	op, err := s.GetOperation(response.Operation.ID)
 	mustNoErr(t, err)
-	if op.Type != model.OperationTypeDeploy {
-		t.Fatalf("expected deploy operation, got %#v", op)
-	}
+	testkit.Requiref(t, op.Type == model.OperationTypeDeploy, "expected deploy operation, got %#v", op)
 	if op.DesiredSpec == nil || op.DesiredSpec.Image != oldRuntimeImageRef {
 		t.Fatalf("expected desired runtime image %q, got %#v", oldRuntimeImageRef, op.DesiredSpec)
 	}
@@ -1042,9 +929,7 @@ func TestHandleRedeployAppImageRejectsUnsafePlans(t *testing.T) {
 		t.Fatal(err)
 	}
 	recorder := performJSONRequest(t, server, http.MethodPost, target, apiKey, map[string]any{"image_ref": oldImageRef, "expected_digest": digest})
-	if recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), "app is stopped") {
-		t.Fatalf("stopped app returned %d: %s", recorder.Code, recorder.Body)
-	}
+	testkit.Requiref(t, !(recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), "app is stopped")), "stopped app returned %d: %s", recorder.Code, recorder.Body)
 	current, err := s.GetApp(app.ID)
 	if err != nil || current.Spec.Replicas != 0 {
 		t.Fatalf("rollback changed replica intent: %+v err=%v", current.Spec, err)
@@ -1062,9 +947,7 @@ func TestHandleDeleteAppImageBlocksWhenLiveReferenceScanIncomplete(t *testing.T)
 	gcRequests := 0
 	server.requestRegistryGC = func(_ context.Context, reason string) error {
 		gcRequests++
-		if reason == "" {
-			t.Fatal("expected registry GC request reason")
-		}
+		testkit.Require(t, reason != "", "expected registry GC request reason")
 		return nil
 	}
 
@@ -1096,9 +979,7 @@ func TestHandleDeleteAppImageBlocksBeforeRegistryGCWhenLiveReferenceScanIncomple
 		Error string `json:"error"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.Error == "" {
-		t.Fatalf("expected delete error message, got %#v", response)
-	}
+	testkit.Requiref(t, response.Error != "", "expected delete error message, got %#v", response)
 	if len(fakeRegistry.deleted) != 0 {
 		t.Fatalf("deleted manifest before complete scan: %#v", fakeRegistry.deleted)
 	}

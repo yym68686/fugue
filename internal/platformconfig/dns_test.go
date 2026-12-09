@@ -1,6 +1,7 @@
 package platformconfig
 
 import (
+	"fugue/internal/testkit"
 	"reflect"
 	"strings"
 	"testing"
@@ -19,17 +20,11 @@ func TestDNSCompilerDeterministicRRsetsAndTXTBytes(t *testing.T) {
 	request.Intent.DNS[0], request.Intent.DNS[2] = request.Intent.DNS[2], request.Intent.DNS[0]
 	second, err := Compile(request)
 	mustNoErr(t, err)
-	if !reflect.DeepEqual(first.DNSArtifact.Content, second.DNSArtifact.Content) {
-		t.Fatal("RRset input order changed digest")
-	}
+	testkit.Require(t, reflect.DeepEqual(first.DNSArtifact.Content, second.DNSArtifact.Content), "RRset input order changed digest")
 	normalized := NormalizePlatformIntent(intent)
-	if normalized.DNS[2].Values[0] != "  exact text  " {
-		t.Fatal("TXT whitespace lost")
-	}
+	testkit.Require(t, normalized.DNS[2].Values[0] == "  exact text  ", "TXT whitespace lost")
 	normalized.DNS[2].Values[0] = "changed"
-	if intent.DNS[0].Values[0] != "  exact text  " {
-		t.Fatal("normalization mutated original values")
-	}
+	testkit.Require(t, intent.DNS[0].Values[0] == "  exact text  ", "normalization mutated original values")
 }
 
 func TestDNSCompilerRejectsUnresolvedAndMalformedRecords(t *testing.T) {
@@ -49,9 +44,7 @@ func TestDNSCompilerRejectsUnresolvedAndMalformedRecords(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := Compile(CompileRequest{Intent: PlatformIntent{Generation: "invalid", DNS: records}, Policy: PolicySnapshot{Generation: "policy"}})
-			if err == nil {
-				t.Fatal("invalid DNS accepted")
-			}
+			testkit.Require(t, err != nil, "invalid DNS accepted")
 		})
 	}
 }

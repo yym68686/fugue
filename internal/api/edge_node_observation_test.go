@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformproducer"
+	"fugue/internal/testkit"
 )
 
 func TestEdgeInventoryObservationSeparatesAdmissionFromFreshness(t *testing.T) {
@@ -46,12 +47,8 @@ func TestEdgeInventoryObservationSeparatesAdmissionFromFreshness(t *testing.T) {
 				reason = "tls_state_missing"
 			}
 			result := observeEdgeNodeInventory(candidate, now)
-			if result.Reason != reason || result.Eligible != (scenario == "healthy") || !result.AdmissionAllowsDNS || result.RouteProofStatus != "not_evaluated" {
-				t.Fatal("inventory observation conflated intent and runtime facts", result)
-			}
-			if candidate.LastHeartbeatAt != nil && !result.FreshUntil.Equal(candidate.LastHeartbeatAt.Add(90*time.Second)) {
-				t.Fatal("observation read renewed freshness")
-			}
+			testkit.Require(t, !(result.Reason != reason || result.Eligible != (scenario == "healthy") || !result.AdmissionAllowsDNS || result.RouteProofStatus != "not_evaluated"), "inventory observation conflated intent and runtime facts", result)
+			testkit.Require(t, !(candidate.LastHeartbeatAt != nil && !result.FreshUntil.Equal(candidate.LastHeartbeatAt.Add(90*time.Second))), "observation read renewed freshness")
 		})
 	}
 }
@@ -72,21 +69,15 @@ func TestStaleEdgeDiagnosticsAreExplicitAndDoNotUpdateStoredHealth(t *testing.T)
 		} else {
 			subject = decoded["node"].(map[string]any)
 		}
-		if subject["observation"].(map[string]any)["route_proof_status"] != "not_evaluated" {
-			t.Fatal("diagnostic endpoint invented serving proof")
-		}
+		testkit.Require(t, subject["observation"].(map[string]any)["route_proof_status"] == "not_evaluated", "diagnostic endpoint invented serving proof")
 		intent := subject["observation"].(map[string]any)["dns_admission_intent"].(map[string]any)
-		if intent["state"] != "not_configured" || intent["serving_evidence"] != "not_evaluated" {
-			t.Fatal("diagnostic endpoint invented a configured hold or serving evidence", intent)
-		}
+		testkit.Require(t, !(intent["state"] != "not_configured" || intent["serving_evidence"] != "not_evaluated"), "diagnostic endpoint invented a configured hold or serving evidence", intent)
 	}
 	if response := performJSONRequest(t, server, http.MethodGet, "/v1/edge/nodes?include_stale=invalid", key, nil); response.Code != http.StatusBadRequest {
 		t.Fatal("invalid diagnostic selector accepted", response.Code)
 	}
 	after, _, err := storeState.GetEdgeNode(stored.ID)
-	if err != nil || after.Observation != nil || after.Healthy != stored.Healthy || !after.UpdatedAt.Equal(stored.UpdatedAt) {
-		t.Fatal("read-only observation changed stored inventory", err)
-	}
+	testkit.Require(t, !(err != nil || after.Observation != nil || after.Healthy != stored.Healthy || !after.UpdatedAt.Equal(stored.UpdatedAt)), "read-only observation changed stored inventory", err)
 }
 
 func TestDNSIntentObservationDoesNotConflateRecoveryDateOrHealthyInventory(t *testing.T) {
@@ -107,12 +98,8 @@ func TestDNSIntentObservationDoesNotConflateRecoveryDateOrHealthyInventory(t *te
 				declaration.State, want = "unavailable", "unavailable"
 			}
 			observed := dnsAdmissionForNode(candidate, declaration, holds)
-			if observed.State != want || observed.ProducerPolicyID != intent.ProducerPolicyID || observed.ServingEvidence != "not_evaluated" || !candidate.Healthy {
-				t.Fatal("planned intent was replaced by date, health or unknown state", observed)
-			}
-			if scenario == "held" && (observed.Reason != "quota_exhausted" || observed.ExpectedRecoveryDate != "2020-01-01") {
-				t.Fatal("planned downtime metadata absent", observed)
-			}
+			testkit.Require(t, !(observed.State != want || observed.ProducerPolicyID != intent.ProducerPolicyID || observed.ServingEvidence != "not_evaluated" || !candidate.Healthy), "planned intent was replaced by date, health or unknown state", observed)
+			testkit.Require(t, !(scenario == "held" && (observed.Reason != "quota_exhausted" || observed.ExpectedRecoveryDate != "2020-01-01")), "planned downtime metadata absent", observed)
 		})
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	coordinationv1 "k8s.io/api/coordination/v1"
 )
 
@@ -99,44 +100,28 @@ func TestManagerFencesSameHolderExecutionsAndReclaimsExpiredBackup(t *testing.T)
 	second := newTestManager(client, "backup/run-1", "token-second")
 
 	held, err := first.TryAcquireOrRenew(context.Background(), now)
-	if err != nil || !held {
-		t.Fatalf("first acquire: held=%v err=%v", held, err)
-	}
+	testkit.Requiref(t, !(err != nil || !held), "first acquire: held=%v err=%v", held, err)
 	created, found, err := client.Get(context.Background(), "control-plane", "backup")
-	if err != nil || !found {
-		t.Fatalf("read initial lease: found=%v err=%v", found, err)
-	}
+	testkit.Requiref(t, !(err != nil || !found), "read initial lease: found=%v err=%v", found, err)
 	if created.Spec.LeaseTransitions == nil || *created.Spec.LeaseTransitions != 0 {
 		t.Fatalf("initial acquisition must have zero holder transitions, got %+v", created.Spec.LeaseTransitions)
 	}
 	held, err = second.TryAcquireOrRenew(context.Background(), now.Add(time.Minute))
-	if err != nil || held {
-		t.Fatalf("second execution must be fenced before expiry: held=%v err=%v", held, err)
-	}
+	testkit.Requiref(t, !(err != nil || held), "second execution must be fenced before expiry: held=%v err=%v", held, err)
 	held, err = second.TryAcquireOrRenew(context.Background(), now.Add(2*time.Minute))
-	if err != nil || !held {
-		t.Fatalf("expired backup holder should be recoverable: held=%v err=%v", held, err)
-	}
+	testkit.Requiref(t, !(err != nil || !held), "expired backup holder should be recoverable: held=%v err=%v", held, err)
 	takenOver, found, err := client.Get(context.Background(), "control-plane", "backup")
-	if err != nil || !found {
-		t.Fatalf("read taken-over lease: found=%v err=%v", found, err)
-	}
+	testkit.Requiref(t, !(err != nil || !found), "read taken-over lease: found=%v err=%v", found, err)
 	if takenOver.Spec.LeaseTransitions == nil || *takenOver.Spec.LeaseTransitions != 1 {
 		t.Fatalf("holder takeover must increment transitions once, got %+v", takenOver.Spec.LeaseTransitions)
 	}
 
 	released, err := first.Release(context.Background(), now.Add(2*time.Minute))
-	if err != nil || released {
-		t.Fatalf("old token must not release new execution: released=%v err=%v", released, err)
-	}
+	testkit.Requiref(t, !(err != nil || released), "old token must not release new execution: released=%v err=%v", released, err)
 	released, err = second.Release(context.Background(), now.Add(2*time.Minute))
-	if err != nil || !released {
-		t.Fatalf("current execution release: released=%v err=%v", released, err)
-	}
+	testkit.Requiref(t, !(err != nil || !released), "current execution release: released=%v err=%v", released, err)
 	lease, found, err := client.Get(context.Background(), "control-plane", "backup")
-	if err != nil || !found {
-		t.Fatalf("read released lease: found=%v err=%v", found, err)
-	}
+	testkit.Requiref(t, !(err != nil || !found), "read released lease: found=%v err=%v", found, err)
 	if holder := leaseHolder(lease); holder != "" {
 		t.Fatalf("expected an empty holder after release, got %q", holder)
 	}
@@ -148,9 +133,7 @@ func TestManagerFencesSameHolderExecutionsAndReclaimsExpiredBackup(t *testing.T)
 	}
 	third := newTestManager(client, "backup/run-2", "token-third")
 	held, err = third.TryAcquireOrRenew(context.Background(), now.Add(2*time.Minute))
-	if err != nil || !held {
-		t.Fatalf("empty released Lease must be immediately reusable: held=%v err=%v", held, err)
-	}
+	testkit.Requiref(t, !(err != nil || !held), "empty released Lease must be immediately reusable: held=%v err=%v", held, err)
 }
 
 func TestManagerReleaseDoesNotOverwriteReplacementOwnerAfterConflict(t *testing.T) {
@@ -161,17 +144,11 @@ func TestManagerReleaseDoesNotOverwriteReplacementOwnerAfterConflict(t *testing.
 	now := time.Date(2026, 7, 14, 12, 0, 0, 0, time.UTC)
 	manager := newTestManager(client, "backup/original", "original-token")
 	held, err := manager.TryAcquireOrRenew(context.Background(), now)
-	if err != nil || !held {
-		t.Fatalf("acquire original Lease: held=%v err=%v", held, err)
-	}
+	testkit.Requiref(t, !(err != nil || !held), "acquire original Lease: held=%v err=%v", held, err)
 	released, err := manager.Release(context.Background(), now.Add(time.Second))
-	if err != nil || released {
-		t.Fatalf("release must observe replacement owner after conflict: released=%v err=%v", released, err)
-	}
+	testkit.Requiref(t, !(err != nil || released), "release must observe replacement owner after conflict: released=%v err=%v", released, err)
 	lease, found, err := base.Get(context.Background(), "control-plane", "backup")
-	if err != nil || !found {
-		t.Fatalf("read replacement Lease: found=%v err=%v", found, err)
-	}
+	testkit.Requiref(t, !(err != nil || !found), "read replacement Lease: found=%v err=%v", found, err)
 	if holder := leaseHolder(lease); holder != "backup/replacement" {
 		t.Fatalf("replacement holder was overwritten: %q", holder)
 	}
@@ -187,14 +164,10 @@ func TestManagerNeverTakesExpiredReleaseHolderWhenPolicyRejectsIt(t *testing.T) 
 	now := time.Date(2026, 7, 14, 12, 0, 0, 0, time.UTC)
 	release := newTestManager(client, "release/123-1", "release-token")
 	held, err := release.TryAcquireOrRenew(context.Background(), now)
-	if err != nil || !held {
-		t.Fatalf("release acquire: held=%v err=%v", held, err)
-	}
+	testkit.Requiref(t, !(err != nil || !held), "release acquire: held=%v err=%v", held, err)
 	backup := newTestManager(client, "backup/run-2", "backup-token")
 	held, err = backup.TryAcquireOrRenew(context.Background(), now.Add(24*time.Hour))
-	if err != nil || held {
-		t.Fatalf("backup must not take an expired release holder: held=%v err=%v", held, err)
-	}
+	testkit.Requiref(t, !(err != nil || held), "backup must not take an expired release holder: held=%v err=%v", held, err)
 }
 
 func TestManagerConcurrentCreateHasSingleWinner(t *testing.T) {
@@ -227,13 +200,9 @@ func TestManagerConcurrentCreateHasSingleWinner(t *testing.T) {
 		}
 	}
 	for err := range errorsCh {
-		if err != nil {
-			t.Fatalf("concurrent acquire error: %v", err)
-		}
+		testkit.NoErrf(t, err, "concurrent acquire error: %v", err)
 	}
-	if winners != 1 {
-		t.Fatalf("expected exactly one Lease winner, got %d", winners)
-	}
+	testkit.Requiref(t, winners == 1, "expected exactly one Lease winner, got %d", winners)
 }
 
 func TestManagerSurfacesClientErrors(t *testing.T) {

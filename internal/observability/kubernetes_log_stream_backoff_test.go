@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -80,9 +81,7 @@ func TestCursorBodyTransportFailureBacksOffNodeAndPreservesAdmittedProgress(t *t
 			})
 			c.client = recovered.client
 			collectStreamTarget(c, t.Context(), target)
-			if p.kubernetesLogErrors.Load() != 1 || p.kubernetesLogLines.Load() != 2 || c.nodeRetries["node"].Failures != 0 || !c.cursors[logTargetKey(target)].PendingAt.IsZero() {
-				t.Fatal("successful recovery failed to drain the retained cursor or close circuit")
-			}
+			testkit.Require(t, !(p.kubernetesLogErrors.Load() != 1 || p.kubernetesLogLines.Load() != 2 || c.nodeRetries["node"].Failures != 0 || !c.cursors[logTargetKey(target)].PendingAt.IsZero()), "successful recovery failed to drain the retained cursor or close circuit")
 		})
 	}
 }
@@ -107,27 +106,19 @@ func TestCursorGapOnNodeBackoffPreservesOtherSourcesTrigger(t *testing.T) {
 	value, err := p.DiagnosticSources(t.Context())
 	mustNoErr(t, err)
 	rows := value.(map[string]any)["gap_history"].(map[string]any)["receipts"].([]logGapObservation)
-	if requests != 1 || len(rows) != 1 || rows[0].Outcome != "node_backoff" || rows[0].ReadExchange != nil || rows[0].LastErrorClass != "not_found" {
-		t.Fatalf("skipped source issued a request or lost its original context: requests=%d rows=%+v", requests, rows)
-	}
+	testkit.Requiref(t, !(requests != 1 || len(rows) != 1 || rows[0].Outcome != "node_backoff" || rows[0].ReadExchange != nil || rows[0].LastErrorClass != "not_found"), "skipped source issued a request or lost its original context: requests=%d rows=%+v", requests, rows)
 	wantHash := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(logTargetKey(trigger))))
 	row := rows[0]
-	if row.NodeBackoff.SourceSHA256 != wantHash || row.NodeBackoff.Stage != "scan_error" || row.NodeBackoff.ErrorClass != "unexpected_eof" || row.NodeBackoff.LastReadPhase != "pod_log" || row.NodeBackoff.Epoch == 0 {
-		t.Fatalf("wrong node trigger: %+v", row.NodeBackoff)
-	}
+	testkit.Requiref(t, !(row.NodeBackoff.SourceSHA256 != wantHash || row.NodeBackoff.Stage != "scan_error" || row.NodeBackoff.ErrorClass != "unexpected_eof" || row.NodeBackoff.LastReadPhase != "pod_log" || row.NodeBackoff.Epoch == 0), "wrong node trigger: %+v", row.NodeBackoff)
 	if exchange := row.NodeBackoff.LastReadExchange; exchange.RoundTrips != 1 || exchange.Status != http.StatusOK || row.NodeBackoff.ErrorHTTPStatus != 0 {
 		t.Fatalf("body error confused with last HTTP response: %+v", row.NodeBackoff)
 	}
-	if p.sourceObservations[key].NodeBackoff != nil || p.sourceObservations[key].Attempts != 1 || !c.cursors[key].Time.Equal(now.Add(-time.Hour)) {
-		t.Fatal("diagnostics changed cursor, source attempts or per-source retention")
-	}
+	testkit.Require(t, !(p.sourceObservations[key].NodeBackoff != nil || p.sourceObservations[key].Attempts != 1 || !c.cursors[key].Time.Equal(now.Add(-time.Hour))), "diagnostics changed cursor, source attempts or per-source retention")
 	p.observeLogSource(logSourceObservation{Identity: "ordinary-gap", Outcome: "drained", GapEvents: 1})
 	value, err = p.DiagnosticSources(t.Context())
 	mustNoErr(t, err)
 	raw, err := json.Marshal(value.(map[string]any)["gap_history"].(map[string]any)["receipts"].([]logGapObservation)[1])
-	if err != nil || strings.Contains(string(raw), "node_backoff_trigger") {
-		t.Fatalf("ordinary gap invented a node trigger: %s %v", raw, err)
-	}
+	testkit.Requiref(t, !(err != nil || strings.Contains(string(raw), "node_backoff_trigger")), "ordinary gap invented a node trigger: %s %v", raw, err)
 }
 
 func TestCursorHalfOpenProbeWaitsForBodyAndDistinguishesCancellation(t *testing.T) {
@@ -147,9 +138,7 @@ func TestCursorHalfOpenProbeWaitsForBodyAndDistinguishesCancellation(t *testing.
 			c, p := streamBackoffCollector(t, func(*http.Request) io.Reader {
 				return logStreamReader(func([]byte) (int, error) {
 					state := c.nodeRetries["node"]
-					if !state.Probe || state.Failures != 2 {
-						t.Errorf("headers prematurely closed half-open probe: %+v", state)
-					}
+					testkit.Checkf(t, !(!state.Probe || state.Failures != 2), "headers prematurely closed half-open probe: %+v", state)
 					if _, _, ok := c.beginLogNodeRead("node", now); ok {
 						t.Error("sibling entered while probe body remained unread")
 					}

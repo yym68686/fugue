@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func businessPolicyForTest(now time.Time) model.BusinessEdgeExplorationPolicy {
@@ -29,9 +30,7 @@ func TestBusinessDNSQueryRequiresExplicitPolicyAndExactPath(t *testing.T) {
 	mustNoErr(t, json.Unmarshal(raw, &decoded))
 	copy := NormalizePolicySnapshot(PolicySnapshot{DNSQueryPolicy: &policy})
 	copy.DNSQueryPolicy.PhysicalRoutes[0].BusinessExploration.CandidateEdgeIDs[0] = "other"
-	if policy.PhysicalRoutes[0].BusinessExploration.CandidateEdgeIDs[0] != "edge-a" {
-		t.Fatal("normalization aliases exploration intent")
-	}
+	testkit.Require(t, policy.PhysicalRoutes[0].BusinessExploration.CandidateEdgeIDs[0] == "edge-a", "normalization aliases exploration intent")
 	for _, change := range []func(*DNSQueryPolicy){
 		func(value *DNSQueryPolicy) { value.PhysicalRoutes[0].PathPrefix = "" },
 		func(value *DNSQueryPolicy) { value.PhysicalRoutes[0].BusinessExploration = nil },
@@ -41,9 +40,7 @@ func TestBusinessDNSQueryRequiresExplicitPolicyAndExactPath(t *testing.T) {
 		var candidate DNSQueryPolicy
 		mustNoErr(t, json.Unmarshal(raw, &candidate))
 		change(&candidate)
-		if ValidateDNSQueryPolicy(&candidate) == nil {
-			t.Fatal("accepted incomplete exploration intent")
-		}
+		testkit.Require(t, ValidateDNSQueryPolicy(&candidate) != nil, "accepted incomplete exploration intent")
 	}
 }
 
@@ -51,19 +48,13 @@ func TestBusinessDNSCompilerRequiresMatchingProducerIntent(t *testing.T) {
 	policy := businessPolicyForTest(time.Now().UTC())
 	record := model.EdgeDNSRecord{Name: "app.example.test", Type: "A", AnswerPolicy: model.DNSAnswerPolicy{
 		PhysicalSelection: &model.DNSPhysicalSelection{BusinessAllocation: &model.DNSBusinessAllocation{Policy: policy}}}}
-	if validateDNSBusinessIntent(record, PolicySnapshot{}, "dns-a") == nil {
-		t.Fatal("accepted allocation without independent producer intent")
-	}
+	testkit.Require(t, validateDNSBusinessIntent(record, PolicySnapshot{}, "dns-a") != nil, "accepted allocation without independent producer intent")
 	declared := PolicySnapshot{DNSQueryPolicy: &DNSQueryPolicy{PhysicalRoutes: []PhysicalQualityRoute{{Hostname: record.Name, PathPrefix: "/", BusinessExploration: &policy}}}}
 	mustNoErr(t, validateDNSBusinessIntent(record, declared, "dns-a"))
 	record.AnswerPolicy.PhysicalSelection.BusinessAllocation.Policy.Mode = "adaptive"
-	if validateDNSBusinessIntent(record, declared, "dns-a") == nil {
-		t.Fatal("artifact silently enabled automatic promotion")
-	}
+	testkit.Require(t, validateDNSBusinessIntent(record, declared, "dns-a") != nil, "artifact silently enabled automatic promotion")
 	record.AnswerPolicy.PhysicalSelection = nil
-	if validateDNSBusinessIntent(record, declared, "dns-a") == nil {
-		t.Fatal("missing business allocation accepted")
-	}
+	testkit.Require(t, validateDNSBusinessIntent(record, declared, "dns-a") != nil, "missing business allocation accepted")
 }
 
 func TestBusinessDNSCompilerBindsBaselineToExactNode(t *testing.T) {
@@ -78,8 +69,6 @@ func TestBusinessDNSCompilerBindsBaselineToExactNode(t *testing.T) {
 	declared := PolicySnapshot{DNSQueryPolicy: &DNSQueryPolicy{PhysicalRoutes: []PhysicalQualityRoute{{Hostname: record.Name, PathPrefix: "/", BusinessExploration: &policy}}}}
 	mustNoErr(t, validateDNSBusinessIntent(record, declared, "dns-b"))
 	for _, wrongNode := range []string{"dns-a", "unknown"} {
-		if validateDNSBusinessIntent(record, declared, wrongNode) == nil {
-			t.Fatal("accepted another DNS node's baseline", wrongNode)
-		}
+		testkit.Require(t, validateDNSBusinessIntent(record, declared, wrongNode) != nil, "accepted another DNS node's baseline", wrongNode)
 	}
 }

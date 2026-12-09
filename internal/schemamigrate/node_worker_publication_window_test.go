@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
 )
 
@@ -15,13 +16,9 @@ func TestNodeWorkerPublicationWindowMigration(t *testing.T) {
 		ctx := context.Background()
 		dsn := testpostgres.Database(t, "")
 		db, err := sql.Open("pgx", dsn)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		defer db.Close()
-		if err := MigrateNodeWorkerPublicationWindow(ctx, dsn); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, MigrateNodeWorkerPublicationWindow(ctx, dsn))
 		var entries int
 		if err := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM fugue_node_worker_publication_windows) +
 			(SELECT count(*) FROM fugue_node_worker_publication_settlements)`).Scan(&entries); err != nil || entries != 0 {
@@ -46,9 +43,7 @@ func TestNodeWorkerPublicationWindowMigration(t *testing.T) {
 		ctx := context.Background()
 		dsn := testpostgres.Database(t, "")
 		db, err := sql.Open("pgx", dsn)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		defer db.Close()
 		// The CI template is already initialized by MigrateAll. Isolate the
 		// cold/partial schema cases from its correctly installed public tables.
@@ -60,9 +55,7 @@ func TestNodeWorkerPublicationWindowMigration(t *testing.T) {
 			t.Fatal(err)
 		}
 		scoped, err := url.Parse(dsn)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		params := scoped.Query()
 		params.Set("search_path", schema)
 		scoped.RawQuery = params.Encode()

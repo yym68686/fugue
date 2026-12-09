@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestPassiveASNSeparatesAuthorityMetadataFromRequestURL(t *testing.T) {
@@ -26,8 +27,6 @@ func TestPassiveASNSeparatesAuthorityMetadataFromRequestURL(t *testing.T) {
 	for _, suffix := range []string{"?authority_service=discovery#unused", "?"} {
 		client := Client{BaseURL: server.URL + "/api/" + suffix}
 		result, err := client.PassiveASN(context.Background(), Identity{Token: "component-token"}, assignment)
-		if err != nil || result.ID != "passive-observation" {
-			t.Fatalf("passive observation unavailable: %v", err)
-		}
+		testkit.Requiref(t, !(err != nil || result.ID != "passive-observation"), "passive observation unavailable: %v", err)
 	}
 }

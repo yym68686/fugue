@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -55,20 +56,14 @@ func TestUnifiedDNSSeparatesExplorationAndQualityAcrossExecutors(t *testing.T) {
 		counts, kinds := map[string]int{}, map[string]int{}
 		for bucket := 0; bucket < 10000; bucket++ {
 			ordered, decision := edgeDNSOrderedCandidatesWithDecision(record, businessBucketHint(bucket), now, false)
-			if len(ordered) != 2 {
-				t.Fatal("lost ready candidates", nodeID, bucket, decision)
-			}
+			testkit.Require(t, len(ordered) == 2, "lost ready candidates", nodeID, bucket, decision)
 			counts[ordered[0].EdgeID]++
 			kinds[decision.ExplorationKind]++
 		}
-		if counts["edge-a"] != 50 || counts["edge-b"] != 9950 || kinds["business_exploration"] != 100 || kinds["business_quality"] != 9900 {
-			t.Fatal(nodeID, counts, kinds)
-		}
+		testkit.Require(t, !(counts["edge-a"] != 50 || counts["edge-b"] != 9950 || kinds["business_exploration"] != 100 || kinds["business_quality"] != 9900), nodeID, counts, kinds)
 	}
 	selection.BusinessAllocation.ExecutionNodeID = "dns-other"
-	if model.ValidateDNSPhysicalSelection(selection) == nil {
-		t.Fatal("undeclared DNS executor accepted")
-	}
+	testkit.Require(t, model.ValidateDNSPhysicalSelection(selection) != nil, "undeclared DNS executor accepted")
 }
 
 func TestBusinessDNSWireTTLDoesNotOutliveAllocationLease(t *testing.T) {
@@ -78,15 +73,9 @@ func TestBusinessDNSWireTTLDoesNotOutliveAllocationLease(t *testing.T) {
 	for _, elapsed := range []time.Duration{0, 4 * time.Second, 4500 * time.Millisecond, 5 * time.Second} {
 		at := now.Add(elapsed)
 		answers, _, _ := rrForEdgeDNSRecordWithGeoAuditAt(record, record.Name, dns.TypeA, businessBucketHint(0), nil, nil, at)
-		if len(answers) != 1 {
-			t.Fatal("lost ready baseline", answers)
-		}
-		if elapsed < 5*time.Second && time.Duration(answers[0].Header().Ttl)*time.Second > 5*time.Second-elapsed {
-			t.Fatal("exploration cache exceeds intent lease", elapsed, answers)
-		}
-		if elapsed == 5*time.Second && answers[0].(*dns.A).A.String() != record.Candidates[1].IP {
-			t.Fatal("expiry did not use baseline", answers)
-		}
+		testkit.Require(t, len(answers) == 1, "lost ready baseline", answers)
+		testkit.Require(t, !(elapsed < 5*time.Second && time.Duration(answers[0].Header().Ttl)*time.Second > 5*time.Second-elapsed), "exploration cache exceeds intent lease", elapsed, answers)
+		testkit.Require(t, !(elapsed == 5*time.Second && answers[0].(*dns.A).A.String() != record.Candidates[1].IP), "expiry did not use baseline", answers)
 	}
 }
 
@@ -102,17 +91,11 @@ func TestBusinessDNSExecutesExactSignedBasisPointAllocation(t *testing.T) {
 			t.Fatal(ordered, decision, hint.decisionEntropy.err)
 		}
 		counts[ordered[0].EdgeID]++
-		if ordered[0].EdgeID == "edge-a" && edgeDNSSelectionResult(decision, ordered[:1], nil) != "business_allocated_candidate" {
-			t.Fatal("exploration was reported as readiness failover", decision)
-		}
+		testkit.Require(t, !(ordered[0].EdgeID == "edge-a" && edgeDNSSelectionResult(decision, ordered[:1], nil) != "business_allocated_candidate"), "exploration was reported as readiness failover", decision)
 	}
-	if counts["edge-a"] != 100 || counts["edge-b"] != 9900 || counts["unranked"] != 0 {
-		t.Fatal(counts)
-	}
+	testkit.Require(t, !(counts["edge-a"] != 100 || counts["edge-b"] != 9900 || counts["unranked"] != 0), counts)
 	after, _ := json.Marshal(record)
-	if string(before) != string(after) {
-		t.Fatal("mutated signed allocation")
-	}
+	testkit.Require(t, string(before) == string(after), "mutated signed allocation")
 }
 
 func TestBusinessDNSExpiryPreservesReadyBaselineAndNoLegacyExploration(t *testing.T) {
@@ -121,9 +104,7 @@ func TestBusinessDNSExpiryPreservesReadyBaselineAndNoLegacyExploration(t *testin
 	expires := record.AnswerPolicy.PhysicalSelection.BusinessAllocation.ValidUntil
 	hint := businessBucketHint(0)
 	ordered, decision := edgeDNSOrderedCandidatesWithDecision(record, hint, expires, false)
-	if len(ordered) != 2 || ordered[0].EdgeID != "edge-b" || decision.ExplorationKind != "" || hint.decisionEntropy.cursor != 0 {
-		t.Fatal("expired allocation continued exploring or invalidated LKG", ordered, decision)
-	}
+	testkit.Require(t, !(len(ordered) != 2 || ordered[0].EdgeID != "edge-b" || decision.ExplorationKind != "" || hint.decisionEntropy.cursor != 0), "expired allocation continued exploring or invalidated LKG", ordered, decision)
 	record.AnswerPolicy.ExplorationPercent = 10
 	if ordered, _ := edgeDNSOrderedCandidatesWithDecision(record, businessBucketHint(0), now, false); len(ordered) != 0 {
 		t.Fatal("legacy exploration overrode signed allocation")
@@ -135,14 +116,10 @@ func TestBusinessDNSDoesNotRenormalizeUnreadyCandidateWeight(t *testing.T) {
 	record := businessSelectionRecord(t, now)
 	record.Candidates[0].RouteReady = false
 	ordered, decision := edgeDNSOrderedCandidatesWithDecision(record, businessBucketHint(0), now, false)
-	if len(ordered) != 1 || ordered[0].EdgeID != "edge-b" || decision.ExplorationKind != "" {
-		t.Fatal("unready candidate received exploration", ordered, decision)
-	}
+	testkit.Require(t, !(len(ordered) != 1 || ordered[0].EdgeID != "edge-b" || decision.ExplorationKind != ""), "unready candidate received exploration", ordered, decision)
 	record.Candidates[1].TLSReady = false
 	ordered, _ = edgeDNSOrderedCandidatesWithDecision(record, businessBucketHint(0), now, false)
-	if len(ordered) != 0 {
-		t.Fatal("unranked endpoint bypassed signed membership", ordered)
-	}
+	testkit.Require(t, len(ordered) == 0, "unranked endpoint bypassed signed membership", ordered)
 }
 
 func TestBusinessDNSRejectsTamperedBudgetAndHistoricalVersion(t *testing.T) {
@@ -188,9 +165,7 @@ func TestBusinessDNSRealReceiptReplaysAndRetainsBaselineIdentity(t *testing.T) {
 	query.SetQuestion("target.example.test.", dns.TypeA)
 	receipt := captureDecision(t, state, query, "198.51.100.2:1234", now)
 	replayed, err := ReplayDNSDecision(receipt)
-	if err != nil || !replayed.Matched || len(receipt.RRSet) != 1 {
-		t.Fatal("business DNS receipt failed replay", replayed, err)
-	}
+	testkit.Require(t, !(err != nil || !replayed.Matched || len(receipt.RRSet) != 1), "business DNS receipt failed replay", replayed, err)
 	var input dnsDecisionReplay
 	mustNoErr(t, json.Unmarshal(receipt.ReplayInput, &input))
 	found := false
@@ -201,15 +176,9 @@ func TestBusinessDNSRealReceiptReplaysAndRetainsBaselineIdentity(t *testing.T) {
 			}
 		}
 	}
-	if !found {
-		t.Fatal("business allocation entropy was not retained")
-	}
+	testkit.Require(t, found, "business allocation entropy was not retained")
 	raw, _ := json.Marshal(receipt)
-	if strings.Contains(string(raw), "198.51.100.2") {
-		t.Fatal("allocation entropy retained raw resolver address")
-	}
+	testkit.Require(t, !strings.Contains(string(raw), "198.51.100.2"), "allocation entropy retained raw resolver address")
 	evidence, err := QualityEvidenceFromDNSDecision(receipt, receipt.ObservedAt, time.Minute)
-	if err != nil || evidence.EdgeID != "edge-b" || evidence.BusinessAllocation == nil {
-		t.Fatal("observed exploration answer lost immutable baseline", evidence, err)
-	}
+	testkit.Require(t, !(err != nil || evidence.EdgeID != "edge-b" || evidence.BusinessAllocation == nil), "observed exploration answer lost immutable baseline", evidence, err)
 }

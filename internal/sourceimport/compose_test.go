@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestInspectComposeStackFromRepoParsesBuildAndPostgresServices(t *testing.T) {
@@ -47,9 +48,7 @@ func TestInspectComposeStackFromRepoParsesBuildAndPostgresServices(t *testing.T)
 		DefaultAppName: "demo",
 	})
 	mustNoErr(t, err)
-	if stack.ComposePath != "docker-compose.yml" {
-		t.Fatalf("unexpected compose path: %q", stack.ComposePath)
-	}
+	testkit.Requiref(t, stack.ComposePath == "docker-compose.yml", "unexpected compose path: %q", stack.ComposePath)
 	if len(stack.Warnings) != 0 {
 		t.Fatalf("expected no warnings, got %v", stack.Warnings)
 	}
@@ -69,38 +68,20 @@ func TestInspectComposeStackFromRepoParsesBuildAndPostgresServices(t *testing.T)
 		}
 	}
 
-	if webService.Kind != ComposeServiceKindApp {
-		t.Fatalf("expected web to be an app, got %q", webService.Kind)
-	}
-	if webService.BuildStrategy != "dockerfile" || webService.DockerfilePath != "Dockerfile" || webService.BuildContextDir != "." {
-		t.Fatalf("unexpected web build inputs: %+v", webService)
-	}
-	if !webService.Published || webService.InternalPort != 3000 {
-		t.Fatalf("unexpected web exposure: %+v", webService)
-	}
+	testkit.Requiref(t, webService.Kind == ComposeServiceKindApp, "expected web to be an app, got %q", webService.Kind)
+	testkit.Requiref(t, !(webService.BuildStrategy != "dockerfile" || webService.DockerfilePath != "Dockerfile" || webService.BuildContextDir != "."), "unexpected web build inputs: %+v", webService)
+	testkit.Requiref(t, !(!webService.Published || webService.InternalPort != 3000), "unexpected web exposure: %+v", webService)
 
-	if apiService.Kind != ComposeServiceKindApp {
-		t.Fatalf("expected api to be an app, got %q", apiService.Kind)
-	}
-	if apiService.DockerfilePath != "apps/api/Dockerfile" || apiService.BuildContextDir != "apps/api" {
-		t.Fatalf("unexpected api build inputs: %+v", apiService)
-	}
-	if apiService.InternalPort != 8000 {
-		t.Fatalf("expected api port 8000, got %d", apiService.InternalPort)
-	}
+	testkit.Requiref(t, apiService.Kind == ComposeServiceKindApp, "expected api to be an app, got %q", apiService.Kind)
+	testkit.Requiref(t, !(apiService.DockerfilePath != "apps/api/Dockerfile" || apiService.BuildContextDir != "apps/api"), "unexpected api build inputs: %+v", apiService)
+	testkit.Requiref(t, apiService.InternalPort == 8000, "expected api port 8000, got %d", apiService.InternalPort)
 	if len(apiService.DependsOn) != 1 || apiService.DependsOn[0] != "db" {
 		t.Fatalf("unexpected api depends_on: %v", apiService.DependsOn)
 	}
 
-	if dbService.Kind != ComposeServiceKindPostgres {
-		t.Fatalf("expected db to be postgres, got %q", dbService.Kind)
-	}
-	if dbService.Image != "postgres:17.6-alpine" {
-		t.Fatalf("unexpected db image: %q", dbService.Image)
-	}
-	if dbService.Environment["POSTGRES_DB"] != "demo" {
-		t.Fatalf("unexpected db env: %v", dbService.Environment)
-	}
+	testkit.Requiref(t, dbService.Kind == ComposeServiceKindPostgres, "expected db to be postgres, got %q", dbService.Kind)
+	testkit.Requiref(t, dbService.Image == "postgres:17.6-alpine", "unexpected db image: %q", dbService.Image)
+	testkit.Requiref(t, dbService.Environment["POSTGRES_DB"] == "demo", "unexpected db env: %v", dbService.Environment)
 }
 
 func TestInspectComposeStackFromRepoParsesImageBackedServices(t *testing.T) {
@@ -140,9 +121,7 @@ func TestInspectComposeStackFromRepoParsesImageBackedServices(t *testing.T) {
 		DefaultAppName: "claude-code-hub",
 	})
 	mustNoErr(t, err)
-	if stack.ComposePath != "docker-compose.yaml" {
-		t.Fatalf("unexpected compose path: %q", stack.ComposePath)
-	}
+	testkit.Requiref(t, stack.ComposePath == "docker-compose.yaml", "unexpected compose path: %q", stack.ComposePath)
 	if len(stack.Warnings) != 2 {
 		t.Fatalf("expected warnings for app and redis image services, got %v", stack.Warnings)
 	}
@@ -162,35 +141,19 @@ func TestInspectComposeStackFromRepoParsesImageBackedServices(t *testing.T) {
 		}
 	}
 
-	if appService.Kind != ComposeServiceKindApp {
-		t.Fatalf("expected app to be importable, got %q", appService.Kind)
-	}
-	if appService.Image != "ghcr.io/ding113/claude-code-hub:latest" {
-		t.Fatalf("unexpected app image: %q", appService.Image)
-	}
-	if !appService.Published || appService.InternalPort != 3000 {
-		t.Fatalf("unexpected app exposure: %+v", appService)
-	}
+	testkit.Requiref(t, appService.Kind == ComposeServiceKindApp, "expected app to be importable, got %q", appService.Kind)
+	testkit.Requiref(t, appService.Image == "ghcr.io/ding113/claude-code-hub:latest", "unexpected app image: %q", appService.Image)
+	testkit.Requiref(t, !(!appService.Published || appService.InternalPort != 3000), "unexpected app exposure: %+v", appService)
 	if len(appService.DependsOn) != 2 || appService.DependsOn[0] != "postgres" || appService.DependsOn[1] != "redis" {
 		t.Fatalf("unexpected app depends_on: %v", appService.DependsOn)
 	}
 
-	if redisService.Kind != ComposeServiceKindApp {
-		t.Fatalf("expected redis to be importable as app, got %q", redisService.Kind)
-	}
-	if redisService.ServiceType != ServiceTypeRedis || !redisService.BackingService {
-		t.Fatalf("expected redis to be classified as mirrored redis backing service, got %+v", redisService)
-	}
-	if redisService.Image != "redis:7-alpine" {
-		t.Fatalf("unexpected redis image: %q", redisService.Image)
-	}
-	if redisService.Published || redisService.InternalPort != 6379 {
-		t.Fatalf("unexpected redis exposure: %+v", redisService)
-	}
+	testkit.Requiref(t, redisService.Kind == ComposeServiceKindApp, "expected redis to be importable as app, got %q", redisService.Kind)
+	testkit.Requiref(t, !(redisService.ServiceType != ServiceTypeRedis || !redisService.BackingService), "expected redis to be classified as mirrored redis backing service, got %+v", redisService)
+	testkit.Requiref(t, redisService.Image == "redis:7-alpine", "unexpected redis image: %q", redisService.Image)
+	testkit.Requiref(t, !(redisService.Published || redisService.InternalPort != 6379), "unexpected redis exposure: %+v", redisService)
 
-	if postgresService.Kind != ComposeServiceKindPostgres {
-		t.Fatalf("expected postgres to stay managed, got %q", postgresService.Kind)
-	}
+	testkit.Requiref(t, postgresService.Kind == ComposeServiceKindPostgres, "expected postgres to stay managed, got %q", postgresService.Kind)
 }
 
 func TestInspectComposeStackFromRepoParsesEnvFilesAndIgnoredFields(t *testing.T) {
@@ -228,9 +191,7 @@ func TestInspectComposeStackFromRepoParsesEnvFilesAndIgnoredFields(t *testing.T)
 	if len(service.EnvFiles) != 1 || service.EnvFiles[0] != "env/app.env" {
 		t.Fatalf("unexpected env files: %#v", service.EnvFiles)
 	}
-	if service.Environment["FROM_FILE"] != "true" || service.Environment["SHARED"] != "inline" {
-		t.Fatalf("expected env_file values to merge with inline env, got %#v", service.Environment)
-	}
+	testkit.Requiref(t, !(service.Environment["FROM_FILE"] != "true" || service.Environment["SHARED"] != "inline"), "expected env_file values to merge with inline env, got %#v", service.Environment)
 	if service.PersistentStorage == nil || len(service.PersistentStorage.Mounts) != 2 {
 		t.Fatalf("expected persistent storage mounts, got %+v", service.PersistentStorage)
 	}
@@ -252,9 +213,7 @@ func TestInspectComposeStackFromRepoParsesEnvFilesAndIgnoredFields(t *testing.T)
 			t.Fatalf("expected supported bind mounts not to remain in ignored fields, got %#v", service.IgnoredFields)
 		}
 	}
-	if len(service.IgnoredFields) == 0 {
-		t.Fatalf("expected ignored field report, got %+v", service)
-	}
+	testkit.Requiref(t, len(service.IgnoredFields) != 0, "expected ignored field report, got %+v", service)
 }
 
 func TestInspectComposeStackFromRepoIgnoresMissingEnvFilesDuringImport(t *testing.T) {
@@ -304,22 +263,14 @@ func TestInspectComposeStackFromRepoIgnoresMissingEnvFilesDuringImport(t *testin
 	if len(appService.EnvFiles) != 1 || appService.EnvFiles[0] != ".env" {
 		t.Fatalf("unexpected app env files: %#v", appService.EnvFiles)
 	}
-	if appService.Environment["DSN"] != composeFixturePostgresURL(user, password, "postgres", database) {
-		t.Fatalf("unexpected app DSN: %#v", appService.Environment)
-	}
-	if !hasComposeInference(appService.InferenceReport, InferenceLevelWarning, "env_file", ".env") {
-		t.Fatalf("expected app env_file warning, got %#v", appService.InferenceReport)
-	}
+	testkit.Requiref(t, appService.Environment["DSN"] == composeFixturePostgresURL(user, password, "postgres", database), "unexpected app DSN: %#v", appService.Environment)
+	testkit.Requiref(t, hasComposeInference(appService.InferenceReport, InferenceLevelWarning, "env_file", ".env"), "expected app env_file warning, got %#v", appService.InferenceReport)
 
 	if len(postgresService.EnvFiles) != 1 || postgresService.EnvFiles[0] != ".env" {
 		t.Fatalf("unexpected postgres env files: %#v", postgresService.EnvFiles)
 	}
-	if postgresService.Environment["POSTGRES_PASSWORD"] != password {
-		t.Fatalf("unexpected postgres env: %#v", postgresService.Environment)
-	}
-	if !hasComposeInference(postgresService.InferenceReport, InferenceLevelWarning, "env_file", ".env") {
-		t.Fatalf("expected postgres env_file warning, got %#v", postgresService.InferenceReport)
-	}
+	testkit.Requiref(t, postgresService.Environment["POSTGRES_PASSWORD"] == password, "unexpected postgres env: %#v", postgresService.Environment)
+	testkit.Requiref(t, hasComposeInference(postgresService.InferenceReport, InferenceLevelWarning, "env_file", ".env"), "expected postgres env_file warning, got %#v", postgresService.InferenceReport)
 }
 
 func TestInspectComposeStackFromRepoSupportsOptionalEnvFileEntries(t *testing.T) {
@@ -349,12 +300,8 @@ func TestInspectComposeStackFromRepoSupportsOptionalEnvFileEntries(t *testing.T)
 	if len(service.EnvFiles) != 2 || service.EnvFiles[0] != ".env" || service.EnvFiles[1] != "env/app.env" {
 		t.Fatalf("unexpected env files: %#v", service.EnvFiles)
 	}
-	if service.Environment["FROM_FILE"] != "true" || service.Environment["SHARED"] != "inline" {
-		t.Fatalf("unexpected environment: %#v", service.Environment)
-	}
-	if hasComposeInference(service.InferenceReport, InferenceLevelWarning, "env_file", ".env") {
-		t.Fatalf("expected optional missing env_file to stay quiet, got %#v", service.InferenceReport)
-	}
+	testkit.Requiref(t, !(service.Environment["FROM_FILE"] != "true" || service.Environment["SHARED"] != "inline"), "unexpected environment: %#v", service.Environment)
+	testkit.Requiref(t, !hasComposeInference(service.InferenceReport, InferenceLevelWarning, "env_file", ".env"), "expected optional missing env_file to stay quiet, got %#v", service.InferenceReport)
 }
 
 func TestInspectComposeStackFromRepoInfersMissingBindMountsAsEmptyPersistentStorage(t *testing.T) {
@@ -388,28 +335,16 @@ func TestInspectComposeStackFromRepoInfersMissingBindMountsAsEmptyPersistentStor
 	}
 
 	fileMount := service.PersistentStorage.Mounts[0]
-	if fileMount.Kind != model.AppPersistentStorageMountKindFile || fileMount.Path != "/home/api.yaml" {
-		t.Fatalf("unexpected inferred file mount: %+v", fileMount)
-	}
-	if fileMount.SeedContent != "" {
-		t.Fatalf("expected missing file mount to be empty, got %q", fileMount.SeedContent)
-	}
-	if fileMount.Mode != defaultComposePersistentFileMode {
-		t.Fatalf("expected missing file mount mode %o, got %o", defaultComposePersistentFileMode, fileMount.Mode)
-	}
+	testkit.Requiref(t, !(fileMount.Kind != model.AppPersistentStorageMountKindFile || fileMount.Path != "/home/api.yaml"), "unexpected inferred file mount: %+v", fileMount)
+	testkit.Requiref(t, fileMount.SeedContent == "", "expected missing file mount to be empty, got %q", fileMount.SeedContent)
+	testkit.Requiref(t, fileMount.Mode == defaultComposePersistentFileMode, "expected missing file mount mode %o, got %o", defaultComposePersistentFileMode, fileMount.Mode)
 
 	dirMount := service.PersistentStorage.Mounts[1]
-	if dirMount.Kind != model.AppPersistentStorageMountKindDirectory || dirMount.Path != "/home/data" {
-		t.Fatalf("unexpected inferred directory mount: %+v", dirMount)
-	}
-	if dirMount.Mode != defaultComposePersistentDirectoryMode {
-		t.Fatalf("expected missing directory mount mode %o, got %o", defaultComposePersistentDirectoryMode, dirMount.Mode)
-	}
+	testkit.Requiref(t, !(dirMount.Kind != model.AppPersistentStorageMountKindDirectory || dirMount.Path != "/home/data"), "unexpected inferred directory mount: %+v", dirMount)
+	testkit.Requiref(t, dirMount.Mode == defaultComposePersistentDirectoryMode, "expected missing directory mount mode %o, got %o", defaultComposePersistentDirectoryMode, dirMount.Mode)
 
 	extensionlessFileMount := service.PersistentStorage.Mounts[2]
-	if extensionlessFileMount.Kind != model.AppPersistentStorageMountKindFile || extensionlessFileMount.Path != "/workspace/Dockerfile" {
-		t.Fatalf("unexpected inferred extensionless file mount: %+v", extensionlessFileMount)
-	}
+	testkit.Requiref(t, !(extensionlessFileMount.Kind != model.AppPersistentStorageMountKindFile || extensionlessFileMount.Path != "/workspace/Dockerfile"), "unexpected inferred extensionless file mount: %+v", extensionlessFileMount)
 	if len(service.PersistentStorageSeedFiles) != 2 {
 		t.Fatalf("expected editable seed files for the missing file mounts, got %+v", service.PersistentStorageSeedFiles)
 	}
@@ -436,9 +371,7 @@ func TestInspectComposeStackFromRepoInfersMissingBindMountsAsEmptyPersistentStor
 		`inferred missing repository bind mount "./data" -> "/home/data" as empty persistent directory storage because the source path does not exist in the repository`,
 		`inferred missing repository bind mount "./Dockerfile" -> "/workspace/Dockerfile" as empty persistent file storage because the source path does not exist in the repository`,
 	} {
-		if !strings.Contains(reportText, expected) {
-			t.Fatalf("expected inference report to contain %q, got %s", expected, reportText)
-		}
+		testkit.Requiref(t, strings.Contains(reportText, expected), "expected inference report to contain %q, got %s", expected, reportText)
 	}
 }
 

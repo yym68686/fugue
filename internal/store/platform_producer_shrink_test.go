@@ -14,6 +14,7 @@ import (
 	"fugue/internal/platformproducer"
 	"fugue/internal/platformsafety"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 func testProducerMembershipShrink(t *testing.T, address string) {
@@ -72,13 +73,9 @@ func testProducerMembershipShrink(t *testing.T, address string) {
 				t.Fatal("unsafe shrink admitted")
 			}
 			lkg, err := f.s.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, f.policy.TargetScope)
-			if err != nil || !reflect.DeepEqual(lkg, &f.lkg) {
-				t.Fatal("positive checkpoint changed", err)
-			}
+			testkit.Require(t, !(err != nil || !reflect.DeepEqual(lkg, &f.lkg)), "positive checkpoint changed", err)
 			_, full, _, err := f.s.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, f.policy.TargetScope, "full")
-			if err != nil || full.ID != f.lkg.VerifiedByReleaseID {
-				t.Fatal("serving release changed", err)
-			}
+			testkit.Require(t, !(err != nil || full.ID != f.lkg.VerifiedByReleaseID), "serving release changed", err)
 		})
 	}
 }
@@ -88,9 +85,7 @@ func TestProducerMembershipShrinkPostgres(t *testing.T) {
 		t.Skip("disposable PostgreSQL not configured")
 	}
 	u, err := url.Parse(address)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("requires disposable loopback database")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires disposable loopback database")
 	testProducerMembershipShrink(t, address)
 }
 
@@ -137,9 +132,7 @@ func shrinkFixture(t *testing.T, address string) reconfigurationFixture {
 
 	mustNoErr(t, err)
 	stored, err := f.s.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, p.TargetScope)
-	if err != nil || stored == nil {
-		t.Fatal("persisted checkpoint", err)
-	}
+	testkit.Require(t, !(err != nil || stored == nil), "persisted checkpoint", err)
 	f.lkg = *stored
 	f.request.ProducerReconfiguration.ServingFull.ContentHash = parent.ContentHash
 	intent.Generation = "shrink-input"

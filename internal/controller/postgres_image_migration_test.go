@@ -19,6 +19,7 @@ import (
 	"fugue/internal/runtime"
 	"fugue/internal/storagerecovery"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestPostgresImageDrainPreservesConcurrentDatabaseSettings(t *testing.T) {
@@ -46,14 +47,10 @@ func TestPostgresImageDrainPreservesConcurrentDatabaseSettings(t *testing.T) {
 			params := imageObject(postgres["parameters"])
 			params[pgimage.DrainMarker] = w.Drain.Marker
 			original, staged, err := originalImageDrainSpec(cluster, w.Drain)
-			if err != nil || !staged || imagePreservedSpecHash(original) != before {
-				t.Fatalf("staged settings do not reconstruct original: %v", err)
-			}
+			testkit.Requiref(t, !(err != nil || !staged || imagePreservedSpecHash(original) != before), "staged settings do not reconstruct original: %v", err)
 			params["shared_buffers"] = "64MB"
 			original, _, err = originalImageDrainSpec(cluster, w.Drain)
-			if err == nil && imagePreservedSpecHash(original) == before {
-				t.Fatal("normalization masked independently changed parameters")
-			}
+			testkit.Require(t, !(err == nil && imagePreservedSpecHash(original) == before), "normalization masked independently changed parameters")
 		})
 	}
 }
@@ -83,9 +80,7 @@ VALUES ($1, $2, $3, $4, $5, 'system', 'test-recovery', $6, now(), now(), now())`
 		t.Fatalf("expected app read failure before recovery, got %v", err)
 	}
 	s := &Service{Store: state, Config: config.ControllerConfig{KubectlApply: true}, Logger: log.New(io.Discard, "", 0)}
-	if err = s.recoverCompletedManagedDeploys(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.recoverCompletedManagedDeploys(context.Background()))
 	current, err := state.GetOperation(operationID)
 	if err != nil || current.Status != model.OperationStatusRunning {
 		t.Fatalf("app read failure released an unknown mutation: status=%s err=%v", current.Status, err)
@@ -130,9 +125,7 @@ func testPostgresImageMigrationExecutor(t *testing.T, independent bool) {
 						break
 					}
 				}
-				if appSpec.Postgres.RuntimeID == "" || appSpec.Postgres.RuntimeID == model.DefaultManagedRuntimeID {
-					t.Fatal("location-shared runtime was not created")
-				}
+				testkit.Require(t, !(appSpec.Postgres.RuntimeID == "" || appSpec.Postgres.RuntimeID == model.DefaultManagedRuntimeID), "location-shared runtime was not created")
 			} else {
 				physical, _, err := state.CreateRuntime(tenant.ID, "dedicated", model.RuntimeTypeManagedOwned, "in-cluster", nil)
 				mustNoErr(t, err)
@@ -168,9 +161,7 @@ func testPostgresImageMigrationExecutor(t *testing.T, independent bool) {
 				recovery, err := state.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, ServiceID: service.ID, Type: storagerecovery.OperationType, TargetRuntimeID: current.RuntimeID, DesiredSpec: &desired})
 				mustNoErr(t, err)
 				claimedRecovery, claimed, err := state.TryClaimPendingOperation(recovery.ID)
-				if err != nil || !claimed {
-					t.Fatalf("claim cold recovery: %v", err)
-				}
+				testkit.Requiref(t, !(err != nil || !claimed), "claim cold recovery: %v", err)
 				next := current
 				next.RuntimeID = claimedRecovery.TargetRuntimeID
 				next.ServiceName = "restored-cluster"
@@ -223,9 +214,7 @@ func testPostgresImageMigrationExecutor(t *testing.T, independent bool) {
 			op, err := state.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, ServiceID: service.ID, Type: pgimage.OperationType, DesiredSpec: &model.AppSpec{Postgres: &model.AppPostgresSpec{Image: catalog.DefaultImage, ImageMigrationConfigHash: store.PostgresImageMigrationPlanHash(app, service, catalog.DefaultImage, budget), ImageMigrationDrainBudgetSeconds: budget}}})
 			mustNoErr(t, err)
 			op, found, err := state.TryClaimPendingOperation(op.ID)
-			if err != nil || !found {
-				t.Fatalf("claim: %v", err)
-			}
+			testkit.Requiref(t, !(err != nil || !found), "claim: %v", err)
 			before, _ := state.GetApp(app.ID)
 			ns, name := runtime.NamespaceForTenant(app.TenantID), postgres.ServiceName
 			var cluster, pod map[string]any
@@ -358,14 +347,10 @@ func testPostgresImageMigrationExecutor(t *testing.T, independent bool) {
 					var patch []map[string]any
 					json.NewDecoder(r.Body).Decode(&patch)
 					if fast && len(patch) == 5 && patch[3]["path"] == "/spec/smartShutdownTimeout" {
-						if pgimage.Hash(patch[2]["value"]) != pgimage.Hash(spec) {
-							t.Error("drain did not guard full Cluster spec")
-						}
+						testkit.Check(t, pgimage.Hash(patch[2]["value"]) == pgimage.Hash(spec), "drain did not guard full Cluster spec")
 						drainWrites++
 						spec["smartShutdownTimeout"] = patch[3]["value"]
-						if patch[4]["path"] != "/spec/postgresql/parameters/"+pgimage.DrainMarker {
-							t.Error("did not patch the exact acknowledgement parameter")
-						}
+						testkit.Check(t, patch[4]["path"] == "/spec/postgresql/parameters/"+pgimage.DrainMarker, "did not patch the exact acknowledgement parameter")
 						if patch[4]["op"] == "add" {
 							params[pgimage.DrainMarker] = patch[4]["value"]
 						} else {
@@ -399,9 +384,7 @@ func testPostgresImageMigrationExecutor(t *testing.T, independent bool) {
 					patches++
 					spec["imageName"] = catalog.DefaultImage
 					if resized {
-						if patch[4]["op"] != "replace" || patch[4]["path"] != "/spec/resources" || pgimage.Hash(patch[4]["value"]) != pgimage.Hash(resources) {
-							t.Fatal("restart template was not aligned atomically", patch)
-						}
+						testkit.Require(t, !(patch[4]["op"] != "replace" || patch[4]["path"] != "/spec/resources" || pgimage.Hash(patch[4]["value"]) != pgimage.Hash(resources)), "restart template was not aligned atomically", patch)
 						spec["resources"] = patch[4]["value"]
 						if reverted {
 							imageContainer(pod)["resources"] = resources
@@ -415,9 +398,7 @@ func testPostgresImageMigrationExecutor(t *testing.T, independent bool) {
 							http.Error(w, "stale patch would block replacement", http.StatusConflict)
 							return
 						}
-						if len(proofs) != 1 || proofs[0].Payload["bootstrap_pod_patch"] != migrationTestBootstrapPodPatch {
-							t.Error("annotation removal not pinned in durable intent")
-						}
+						testkit.Check(t, !(len(proofs) != 1 || proofs[0].Payload["bootstrap_pod_patch"] != migrationTestBootstrapPodPatch), "annotation removal not pinned in durable intent")
 						delete(imageObject(imageObject(cluster["metadata"])["annotations"]), imageMigrationPodPatchAnnotation)
 					}
 					imageObject(pod["metadata"])["uid"] = "new-pod-uid"
@@ -481,9 +462,7 @@ func testPostgresImageMigrationExecutor(t *testing.T, independent bool) {
 				case r.URL.Path == "/api/v1/nodes":
 					if shared {
 						nodeReads++
-						if r.URL.Query().Get("labelSelector") != kubeHostnameLabelKey+"=node-a" {
-							t.Error("did not check uniqueness of the hostname across all Nodes")
-						}
+						testkit.Check(t, r.URL.Query().Get("labelSelector") == kubeHostnameLabelKey+"=node-a", "did not check uniqueness of the hostname across all Nodes")
 						labels := map[string]any{runtime.RuntimeIDLabelKey: "physical-runtime", runtime.SharedPoolLabelKey: runtime.SharedPoolLabelValue, runtime.LocationCountryCodeLabelKey: country, kubeHostnameLabelKey: "node-a", "openebs.io/nodename": "node-a"}
 						if scenario == "shared-wrong-location" {
 							labels[runtime.LocationCountryCodeLabelKey] = "fr"
@@ -539,58 +518,38 @@ func testPostgresImageMigrationExecutor(t *testing.T, independent bool) {
 				"shared-local-volume-unpinned": "is not pinned",
 			}
 			if reason := sharedRejection[scenario]; reason != "" {
-				if err == nil || !strings.Contains(err.Error(), reason) || errors.Is(err, errPostgresImageMigrationUnsettled) || patches != 0 || probes != 0 {
-					t.Fatalf("unsafe shared placement reached mutation intent: patches=%d probes=%d err=%v", patches, probes, err)
-				}
+				testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), reason) || errors.Is(err, errPostgresImageMigrationUnsettled) || patches != 0 || probes != 0), "unsafe shared placement reached mutation intent: patches=%d probes=%d err=%v", patches, probes, err)
 				return
 			}
 			if scenario == "shared-node-recreated" {
-				if !errors.Is(err, errPostgresImageMigrationUnsettled) || !strings.Contains(err.Error(), "node identity is missing or changed") || patches != 0 || probes != 1 {
-					t.Fatalf("changed shared node identity reached mutation: patches=%d probes=%d err=%v", patches, probes, err)
-				}
+				testkit.Requiref(t, !(!errors.Is(err, errPostgresImageMigrationUnsettled) || !strings.Contains(err.Error(), "node identity is missing or changed") || patches != 0 || probes != 1), "changed shared node identity reached mutation: patches=%d probes=%d err=%v", patches, probes, err)
 				return
 			}
 			if fast {
 				if strings.HasSuffix(scenario, "response-lost") || scenario == "fast-image-lost-patch-response" {
-					if !errors.Is(err, errPostgresImageMigrationUnsettled) {
-						t.Fatalf("uncertain fast drain did not retain lock: %v", err)
-					}
+					testkit.Requiref(t, errors.Is(err, errPostgresImageMigrationUnsettled), "uncertain fast drain did not retain lock: %v", err)
 					err = s.executePostgresImageMigration(context.Background(), op, before)
 				}
 				if strings.HasPrefix(scenario, "fast-blocked") {
-					if err == nil || errors.Is(err, errPostgresImageMigrationUnsettled) || patches != 0 || params[pgimage.DrainMarker] != nil || spec["smartShutdownTimeout"] != float64(180) {
-						t.Fatalf("unsafe transaction did not abort cleanly: image patches=%d drain writes=%d err=%v", patches, drainWrites, err)
-					}
+					testkit.Requiref(t, !(err == nil || errors.Is(err, errPostgresImageMigrationUnsettled) || patches != 0 || params[pgimage.DrainMarker] != nil || spec["smartShutdownTimeout"] != float64(180)), "unsafe transaction did not abort cleanly: image patches=%d drain writes=%d err=%v", patches, drainWrites, err)
 					return
 				}
-				if err != nil || drainWrites != 2 || params[pgimage.DrainMarker] != nil || spec["smartShutdownTimeout"] != float64(180) || patches != 1 {
-					t.Fatalf("fast drain did not restore the original timeout after exactly one image replacement: writes=%d patches=%d err=%v", drainWrites, patches, err)
-				}
+				testkit.Requiref(t, !(err != nil || drainWrites != 2 || params[pgimage.DrainMarker] != nil || spec["smartShutdownTimeout"] != float64(180) || patches != 1), "fast drain did not restore the original timeout after exactly one image replacement: writes=%d patches=%d err=%v", drainWrites, patches, err)
 			}
 			if scenario == "wrong-source-digest" || scenario == "fenced" || scenario == "resized-unapplied" || scenario == "resized-extra-resource-drift" || scenario == "unpersisted-resource-drift" || scenario == "custom-pod-patch" {
-				if err == nil || patches != 0 || probes != 0 {
-					t.Fatalf("unsafe preflight passed: patches=%d probes=%d err=%v", patches, probes, err)
-				}
-				if scenario == "custom-pod-patch" && (!strings.Contains(err.Error(), "cnpg.io/podPatch") || errors.Is(err, errPostgresImageMigrationUnsettled)) {
-					t.Fatalf("custom patch must fail before intent: %v", err)
-				}
+				testkit.Requiref(t, !(err == nil || patches != 0 || probes != 0), "unsafe preflight passed: patches=%d probes=%d err=%v", patches, probes, err)
+				testkit.Requiref(t, !(scenario == "custom-pod-patch" && (!strings.Contains(err.Error(), "cnpg.io/podPatch") || errors.Is(err, errPostgresImageMigrationUnsettled))), "custom patch must fail before intent: %v", err)
 				return
 			}
 			if reverted && !strings.HasSuffix(scenario, "lost-patch-response") {
-				if err == nil || patches != 0 || probes != 0 || errors.Is(err, errPostgresImageMigrationUnsettled) {
-					t.Fatalf("unsafe restoration passed migration preflight: patches=%d probes=%d err=%v", patches, probes, err)
-				}
+				testkit.Requiref(t, !(err == nil || patches != 0 || probes != 0 || errors.Is(err, errPostgresImageMigrationUnsettled)), "unsafe restoration passed migration preflight: patches=%d probes=%d err=%v", patches, probes, err)
 				return
 			}
 			if !fast && (strings.HasSuffix(scenario, "changed-volume") || strings.HasSuffix(scenario, "lost-patch-response") || scenario == "resized-lost-before-patch" || scenario == "resized-cas-conflict" || scenario == "resized-replacement-drift" || scenario == "cold-target-marker-removed") {
-				if !errors.Is(err, errPostgresImageMigrationUnsettled) {
-					t.Fatalf("accepted mutation lost interlock: %v", err)
-				}
+				testkit.Requiref(t, errors.Is(err, errPostgresImageMigrationUnsettled), "accepted mutation lost interlock: %v", err)
 				active, _ := state.GetOperation(op.ID)
 				current, _ := state.GetBackingService(service.ID)
-				if active.Status != model.OperationStatusRunning || current.Spec.Postgres.Image != "" {
-					t.Fatal("unverified mutation marked terminal or persisted early")
-				}
+				testkit.Require(t, !(active.Status != model.OperationStatusRunning || current.Spec.Postgres.Image != ""), "unverified mutation marked terminal or persisted early")
 				if _, err = cancelFixtureOperation(state, op, "cancel"); !errors.Is(err, store.ErrConflict) {
 					t.Fatal("accepted mutation became cancellable")
 				}
@@ -612,31 +571,17 @@ func testPostgresImageMigrationExecutor(t *testing.T, independent bool) {
 			if scenario == "resized-lost-before-patch" {
 				expectedCalls = 2
 			}
-			if final.Status != model.OperationStatusCompleted || current.Spec.Postgres.Image != catalog.DefaultImage || patches != expectedCalls || probes != 2 {
-				t.Fatalf("unexpected terminal state: %s patches=%d probes=%d", final.Status, patches, probes)
-			}
+			testkit.Requiref(t, !(final.Status != model.OperationStatusCompleted || current.Spec.Postgres.Image != catalog.DefaultImage || patches != expectedCalls || probes != 2), "unexpected terminal state: %s patches=%d probes=%d", final.Status, patches, probes)
 			if resized {
-				if !reflect.DeepEqual(current.Spec.Postgres.Resources, postgres.RuntimeResources) || !reflect.DeepEqual(current.Spec.Postgres.RuntimeResources, postgres.RuntimeResources) {
-					t.Fatal("migration lost the authorized resource target")
-				}
+				testkit.Require(t, !(!reflect.DeepEqual(current.Spec.Postgres.Resources, postgres.RuntimeResources) || !reflect.DeepEqual(current.Spec.Postgres.RuntimeResources, postgres.RuntimeResources)), "migration lost the authorized resource target")
 				baselineSpec["resources"] = resources
 			}
 			baselineSpec["imageName"] = catalog.DefaultImage
-			if pgimage.Hash(baselineSpec) != pgimage.Hash(spec) {
-				t.Fatal("migration changed another Cluster field")
-			}
-			if bootstrapPatch && !reflect.DeepEqual(imageObject(cluster["metadata"])["annotations"], map[string]any{retainedAnnotation: "preserve"}) {
-				t.Fatal("migration did not remove only the obsolete bootstrap patch")
-			}
-			if current.OwnerAppID != service.OwnerAppID {
-				t.Fatal("migration changed independent ownership")
-			}
-			if coldTarget && (current.Spec.Postgres.EndpointServiceName != endpoint || imageObject(imageObject(cluster["metadata"])["annotations"])[coldMigrationAnnotation] != marker) {
-				t.Fatal("image migration changed the stable endpoint or the cold-recovery marker")
-			}
-			if !reflect.DeepEqual(before.Spec, after.Spec) || !reflect.DeepEqual(before.Status, after.Status) || !reflect.DeepEqual(before.Bindings, after.Bindings) || !before.UpdatedAt.Equal(after.UpdatedAt) {
-				t.Fatal("migration mutated the consumer application")
-			}
+			testkit.Require(t, pgimage.Hash(baselineSpec) == pgimage.Hash(spec), "migration changed another Cluster field")
+			testkit.Require(t, !(bootstrapPatch && !reflect.DeepEqual(imageObject(cluster["metadata"])["annotations"], map[string]any{retainedAnnotation: "preserve"})), "migration did not remove only the obsolete bootstrap patch")
+			testkit.Require(t, current.OwnerAppID == service.OwnerAppID, "migration changed independent ownership")
+			testkit.Require(t, !(coldTarget && (current.Spec.Postgres.EndpointServiceName != endpoint || imageObject(imageObject(cluster["metadata"])["annotations"])[coldMigrationAnnotation] != marker)), "image migration changed the stable endpoint or the cold-recovery marker")
+			testkit.Require(t, !(!reflect.DeepEqual(before.Spec, after.Spec) || !reflect.DeepEqual(before.Status, after.Status) || !reflect.DeepEqual(before.Bindings, after.Bindings) || !before.UpdatedAt.Equal(after.UpdatedAt)), "migration mutated the consumer application")
 		})
 	}
 }
@@ -674,9 +619,7 @@ func TestImageRestartWitnessRejectsPartialOrUnrelatedChanges(t *testing.T) {
 				spec["resources"] = map[string]any{"requests": map[string]any{"cpu": "100m", "memory": "1Gi"}, "limits": map[string]any{"memory": "1536Mi"}}
 			}
 			err = validateImageWitness(w, cluster, pod, snapshot)
-			if (err == nil) != (scenario == "source" || scenario == "target") {
-				t.Fatalf("unexpected witness validation: %v", err)
-			}
+			testkit.Requiref(t, (err == nil) == (scenario == "source" || scenario == "target"), "unexpected witness validation: %v", err)
 		})
 	}
 }

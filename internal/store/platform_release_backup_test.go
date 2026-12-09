@@ -15,6 +15,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 )
 
 func TestPlatformReleaseBackupContractAndCorruption(t *testing.T) {
@@ -47,9 +48,7 @@ func TestPlatformReleaseBackupContractAndCorruption(t *testing.T) {
 	wire, _ := json.Marshal(b)
 	wire = append(wire, '\n')
 	got, err := DecodePlatformReleaseBackup(bytes.NewReader(wire), c)
-	if err != nil || !bytes.Equal(got.Rows[0], row) {
-		t.Fatal("exact raw columns lost", err)
-	}
+	testkit.Require(t, !(err != nil || !bytes.Equal(got.Rows[0], row)), "exact raw columns lost", err)
 	for _, bad := range [][]byte{
 		wire[:len(wire)-1], wire[:len(wire)/2], append(append([]byte{}, wire...), '\n'),
 		bytes.Replace(wire, []byte(`"rows_sha256":`), []byte(`"unknown":0,"rows_sha256":`), 1),
@@ -79,9 +78,7 @@ func TestPlatformReleaseBackupReadOnlyPostgres(t *testing.T) {
 	if _, err = s.applyPostgresSchemaTx(t.Context(), tx); err != nil {
 		t.Fatal(err)
 	}
-	if err = tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, tx.Commit())
 	if _, err = s.db.Exec(schemamigrate.CompilerInputZeroTempSQL); err != nil {
 		t.Fatal(err)
 	}
@@ -113,17 +110,11 @@ func TestPlatformReleaseBackupReadOnlyPostgres(t *testing.T) {
 	c := PlatformReleaseBackupContract{Schema: PlatformReleaseBackupSchema, ReleaseIDs: []string{release.ID}, MaxEncodedBytes: 32 << 20}
 	var wire bytes.Buffer
 	r, err := RunPlatformReleaseBackup(t.Context(), u.String(), c, &wire)
-	if err != nil || !r.Complete || r.Records != 1 || r.Snapshot == "" || r.ObservedAt.IsZero() || r.SHA256 != sharedHash(sha256.Sum256(wire.Bytes())) {
-		t.Fatal("ordinary SELECT export failed", r, err)
-	}
+	testkit.Require(t, !(err != nil || !r.Complete || r.Records != 1 || r.Snapshot == "" || r.ObservedAt.IsZero() || r.SHA256 != sharedHash(sha256.Sum256(wire.Bytes()))), "ordinary SELECT export failed", r, err)
 	b, err := DecodePlatformReleaseBackup(bytes.NewReader(wire.Bytes()), c)
-	if err != nil || !bytes.Contains(b.Rows[0], []byte(`"future_field":"retain-me"`)) {
-		t.Fatal("raw scope not retained", err)
-	}
+	testkit.Require(t, !(err != nil || !bytes.Contains(b.Rows[0], []byte(`"future_field":"retain-me"`))), "raw scope not retained", err)
 	var fields map[string]json.RawMessage
-	if err = json.Unmarshal(b.Rows[0], &fields); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(b.Rows[0], &fields))
 	// Convert column aliases solely for comparison to the ordinary model read.
 	for _, pair := range [][2]string{{"scope_json", "scope"}, {"verification_evidence_json", "verification_evidence"}, {"bypassed_invariants_json", "bypassed_invariants"}} {
 		fields[pair[1]] = fields[pair[0]]
@@ -131,9 +122,7 @@ func TestPlatformReleaseBackupReadOnlyPostgres(t *testing.T) {
 	}
 	modelRaw, _ := json.Marshal(fields)
 	var got model.PlatformArtifactRelease
-	if err = json.Unmarshal(modelRaw, &got); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(modelRaw, &got))
 	if !reflect.DeepEqual(got, want) { // PG's timestamp zone representation may differ; normalize comparison copies.
 		got.ReleasedAt, want.ReleasedAt = got.ReleasedAt.UTC(), want.ReleasedAt.UTC()
 		got.CreatedAt, want.CreatedAt = got.CreatedAt.UTC(), want.CreatedAt.UTC()
@@ -142,9 +131,7 @@ func TestPlatformReleaseBackupReadOnlyPostgres(t *testing.T) {
 		got.VerifiedAt, want.VerifiedAt = &g, &w
 		g, w = got.OverrideExpiresAt.UTC(), want.OverrideExpiresAt.UTC()
 		got.OverrideExpiresAt, want.OverrideExpiresAt = &g, &w
-		if !reflect.DeepEqual(got, want) {
-			t.Fatal("persisted release facts changed")
-		}
+		testkit.Require(t, reflect.DeepEqual(got, want), "persisted release facts changed")
 	}
 	for _, kind := range []string{"missing", "budget", "short", "canceled"} {
 		ctx, contract, out := t.Context(), c, io.Writer(io.Discard)

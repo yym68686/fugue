@@ -10,6 +10,7 @@ import (
 	"fugue/internal/edgetopology"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func placementFixture(t *testing.T) (Policy, platformconfig.PolicySnapshot, StaticIntentInput) {
@@ -28,9 +29,7 @@ func placementFixture(t *testing.T) (Policy, platformconfig.PolicySnapshot, Stat
 	expired := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 	rule := normalizedRouteConstraint(platformconfig.RoutePolicyConstraint{ID: "policy-a", Hostname: "app.example.test", AppID: "app-a", TenantID: "tenant-a", MatchScope: "tenant_hostname", EdgeGroupID: "edge-group-second", ExcludedEdgeIDs: []string{"node-a"}, ExcludedEdgeGroupIDs: []string{"edge-group-first"}, ExclusionReason: "retained hold", ExclusionExpiresAt: &expired, ExclusionOwnerDigest: "sha256:" + strings.Repeat("b", 64), ExclusionGeneration: 9007199254740993, ExclusionFence: "fence-a", MinHealthyEdgeNodes: 1, RoutePolicy: model.EdgeRoutePolicyEnabled, Enabled: true})
 	digest, err := RouteConstraintDigest(rule)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	p := Policy{SchemaVersion: Schema, Generation: "producer", PublicationRole: platformconfig.PublicationRoleCellRoutes, AuthorityCellID: "cell-a", TargetScope: "authority-cell:cell-a", Mode: "shadow", InputSource: "business-static-intent", StaticIntentArtifactID: "static", StaticIntentDigest: "sha256:" + strings.Repeat("a", 64), DNSPolicyArtifactID: "projection", DNSPolicyDigest: "sha256:" + strings.Repeat("b", 64), RequireRouteDefaults: true, RequireApplicationDomains: true, IntervalSeconds: 30, RefreshSeconds: 120,
 		RoutePlacementTransition: &RoutePlacementTransition{PreviousTopology: previous, NextTopology: next, Constraints: []RouteConstraintTransition{{Source: rule, SourceDigest: digest}}}}
 	policy := platformconfig.NormalizePolicySnapshot(platformconfig.PolicySnapshot{SchemaVersion: platformconfig.SchemaVersion, Generation: "source", Scope: p.TargetScope, PublicationRole: p.PublicationRole, AuthorityCellID: p.AuthorityCellID, ConsumerTopologyDigest: "sha256:" + strings.Repeat("c", 64), MinimumHealthyEdges: 1, MaxStaleSeconds: 300, TLSReadiness: &platformconfig.ReadinessProbePolicy{ProbeIntervalSeconds: 30, ProbeTimeoutSeconds: 5, FactFreshnessSeconds: 120, MaxConcurrency: 8, MaxProbes: 4096}, RouteConstraints: []platformconfig.RoutePolicyConstraint{rule}})
@@ -74,46 +73,30 @@ func TestPlacementTransitionPreservesPhysicalEligibilityAndExpiredHold(t *testin
 	p, policy, static := placementFixture(t)
 	before, _ := json.Marshal(policy)
 	pinBefore, _ := json.Marshal(p)
-	if err := validatePlacementTransitionTopology(p, static); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, validatePlacementTransitionTopology(p, static))
 	got, err := ApplyRoutePlacementTransition(p, policy)
-	if err != nil || ValidateRoutePlacementOutput(p, got) != nil {
-		t.Fatal("transition failed", err)
-	}
+	testkit.Require(t, !(err != nil || ValidateRoutePlacementOutput(p, got) != nil), "transition failed", err)
 	r := got.RouteConstraints[0]
-	if r.EdgeGroupID != "cell-b" || !reflect.DeepEqual(r.ExcludedEdgeGroupIDs, []string{"cell-a"}) || got.Generation == policy.Generation {
-		t.Fatalf("neutral placement or lineage missing: %+v", r)
-	}
+	testkit.Requiref(t, !(r.EdgeGroupID != "cell-b" || !reflect.DeepEqual(r.ExcludedEdgeGroupIDs, []string{"cell-a"}) || got.Generation == policy.Generation), "neutral placement or lineage missing: %+v", r)
 	restored := r
 	restored.EdgeGroupID, restored.ExcludedEdgeGroupIDs = policy.RouteConstraints[0].EdgeGroupID, policy.RouteConstraints[0].ExcludedEdgeGroupIDs
-	if !reflect.DeepEqual(restored, policy.RouteConstraints[0]) {
-		t.Fatal("authority rewrite changed ownership, physical exclusions, lease metadata or minimums")
-	}
+	testkit.Require(t, reflect.DeepEqual(restored, policy.RouteConstraints[0]), "authority rewrite changed ownership, physical exclusions, lease metadata or minimums")
 	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	routes := []platformconfig.CompiledRoute{{RouteIntent: platformconfig.RouteIntent{Hostname: r.Hostname, TenantID: r.TenantID, AppID: "sibling-app", Enabled: true}}}
 	oldRoutes, err := platformconfig.ApplyRoutePolicyConstraints(routes, policy, &at)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	newRoutes, err := platformconfig.ApplyRoutePolicyConstraints(routes, got, &at)
-	if err != nil || newRoutes[0].ExclusionLifecycle != model.EdgeExclusionLifecycleExpiredHold {
-		t.Fatal("expired exclusion hold was removed", err)
-	}
+	testkit.Require(t, !(err != nil || newRoutes[0].ExclusionLifecycle != model.EdgeExclusionLifecycleExpiredHold), "expired exclusion hold was removed", err)
 	for i, edge := range p.RoutePlacementTransition.PreviousTopology.Edges {
 		oldGroup := p.RoutePlacementTransition.PreviousTopology.Cells[i].ServingGroupID()
 		newGroup := p.RoutePlacementTransition.NextTopology.Cells[i].ServingGroupID()
 		oldAllowed := platformconfig.DNSPlacementAllowsEdge(platformconfig.DNSIntent{}, oldRoutes, edge.ID, oldGroup)
 		newAllowed := platformconfig.DNSPlacementAllowsEdge(platformconfig.DNSIntent{}, newRoutes, edge.ID, newGroup)
-		if oldAllowed != newAllowed || newAllowed != (edge.ID == "node-b") {
-			t.Fatal("physical candidate eligibility changed")
-		}
+		testkit.Require(t, !(oldAllowed != newAllowed || newAllowed != (edge.ID == "node-b")), "physical candidate eligibility changed")
 	}
 	after, _ := json.Marshal(policy)
 	pinAfter, _ := json.Marshal(p)
-	if string(before) != string(after) || string(pinBefore) != string(pinAfter) {
-		t.Fatal("transition mutated immutable input")
-	}
+	testkit.Require(t, !(string(before) != string(after) || string(pinBefore) != string(pinAfter)), "transition mutated immutable input")
 }
 
 func TestPlacementTransitionRejectsTopologyAndScopeChanges(t *testing.T) {
@@ -151,9 +134,7 @@ func TestPlacementTransitionRejectsTopologyAndScopeChanges(t *testing.T) {
 			case "static identity":
 				static.EdgeTopology.Edges[0].FailureDomains["provider"] = "other"
 			}
-			if validatePlacementTransitionTopology(p, static) == nil {
-				t.Fatal("unauthorized transition accepted")
-			}
+			testkit.Require(t, validatePlacementTransitionTopology(p, static) != nil, "unauthorized transition accepted")
 		})
 	}
 }
@@ -166,9 +147,7 @@ func TestPlacementTransitionRequiresExactCaptureAndPublication(t *testing.T) {
 				if output {
 					var err error
 					input, err = ApplyRoutePlacementTransition(p, input)
-					if err != nil {
-						t.Fatal(err)
-					}
+					testkit.NoErr(t, err)
 				}
 				r := &input.RouteConstraints[0]
 				switch scenario {
@@ -200,9 +179,7 @@ func TestPlacementTransitionRequiresExactCaptureAndPublication(t *testing.T) {
 					input.Scope = "authority-cell:cell-other"
 				}
 				_, err := transitionRouteConstraints(p, input, output)
-				if (err == nil) != (scenario == "exact") {
-					t.Fatal(scenario, err)
-				}
+				testkit.Require(t, (err == nil) == (scenario == "exact"), scenario, err)
 			})
 		}
 	}
@@ -219,15 +196,11 @@ func TestPlacementTransitionDecodeIsOptInAndStrict(t *testing.T) {
 	p, _, _ := placementFixture(t)
 	raw, _ := json.Marshal(p)
 	a := model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, ScopeKey: Scope + ":cell-a", Generation: p.Generation}
-	if json.Unmarshal(raw, &a.Content) != nil {
-		t.Fatal("fixture")
-	}
+	testkit.Require(t, json.Unmarshal(raw, &a.Content) == nil, "fixture")
 	// Preserve large exclusion generations when emulating the artifact store.
 	d := json.NewDecoder(strings.NewReader(string(raw)))
 	d.UseNumber()
-	if err := d.Decode(&a.Content); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, d.Decode(&a.Content))
 	if _, err := Decode(a); err != nil {
 		t.Fatal(err)
 	}

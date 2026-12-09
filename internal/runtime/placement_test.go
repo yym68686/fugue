@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestSchedulingForRuntimeManagedOwnedKeepsRuntimeSpecificConstraints(t *testing.T) {
@@ -20,9 +21,7 @@ func TestSchedulingForRuntimeManagedOwnedKeepsRuntimeSpecificConstraints(t *test
 		RuntimeIDLabelKey: "runtime_owned",
 		TenantIDLabelKey:  "tenant_demo",
 	}
-	if !reflect.DeepEqual(got.NodeSelector, wantSelector) {
-		t.Fatalf("expected node selector %v, got %v", wantSelector, got.NodeSelector)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(got.NodeSelector, wantSelector), "expected node selector %v, got %v", wantSelector, got.NodeSelector)
 	if len(got.Tolerations) != 1 {
 		t.Fatalf("expected one toleration, got %d", len(got.Tolerations))
 	}
@@ -42,9 +41,7 @@ func TestSchedulingForRuntimeManagedOwnedSharedPoolDropsTenantTaint(t *testing.T
 	})
 
 	wantSelector := map[string]string{SharedPoolLabelKey: SharedPoolLabelValue, RuntimeIDLabelKey: "runtime_owned"}
-	if !reflect.DeepEqual(got.NodeSelector, wantSelector) {
-		t.Fatalf("expected node selector %v, got %v", wantSelector, got.NodeSelector)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(got.NodeSelector, wantSelector), "expected node selector %v, got %v", wantSelector, got.NodeSelector)
 	if len(got.Tolerations) != 0 {
 		t.Fatalf("expected shared-pool managed-owned runtime to drop tenant tolerations, got %#v", got.Tolerations)
 	}
@@ -64,9 +61,7 @@ func TestPlacementNodeSelectorForLabelsNormalizesLocationAliases(t *testing.T) {
 		ZoneLabelKey:                "ap-northeast-1a",
 		LocationCountryCodeLabelKey: "jp",
 	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("expected placement selector %v, got %v", want, got)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(got, want), "expected placement selector %v, got %v", want, got)
 }
 
 func TestSchedulingForRuntimeManagedSharedUsesPlacementLabelsOnlyWhenPresent(t *testing.T) {
@@ -79,9 +74,7 @@ func TestSchedulingForRuntimeManagedSharedUsesPlacementLabelsOnlyWhenPresent(t *
 	wantDefaultSelector := map[string]string{
 		SharedPoolLabelKey: SharedPoolLabelValue,
 	}
-	if !reflect.DeepEqual(withoutPlacement.NodeSelector, wantDefaultSelector) || len(withoutPlacement.Tolerations) != 0 {
-		t.Fatalf("expected unlabeled managed-shared runtime to require shared-pool selector, got %#v", withoutPlacement)
-	}
+	testkit.Requiref(t, !(!reflect.DeepEqual(withoutPlacement.NodeSelector, wantDefaultSelector) || len(withoutPlacement.Tolerations) != 0), "expected unlabeled managed-shared runtime to require shared-pool selector, got %#v", withoutPlacement)
 
 	withPlacement := SchedulingForRuntime(model.Runtime{
 		ID:   "runtime_shared_tokyo",
@@ -94,9 +87,7 @@ func TestSchedulingForRuntimeManagedSharedUsesPlacementLabelsOnlyWhenPresent(t *
 		SharedPoolLabelKey: SharedPoolLabelValue,
 		RegionLabelKey:     "ap-northeast-1",
 	}
-	if !reflect.DeepEqual(withPlacement.NodeSelector, wantSelector) {
-		t.Fatalf("expected shared runtime placement selector %v, got %v", wantSelector, withPlacement.NodeSelector)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(withPlacement.NodeSelector, wantSelector), "expected shared runtime placement selector %v, got %v", wantSelector, withPlacement.NodeSelector)
 	if len(withPlacement.Tolerations) != 0 {
 		t.Fatalf("expected no tolerations for managed-shared placement, got %#v", withPlacement.Tolerations)
 	}

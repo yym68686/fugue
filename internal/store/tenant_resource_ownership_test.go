@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestTenantResourceOwnership(t *testing.T) {
@@ -20,9 +21,7 @@ func TestTenantResourceOwnership(t *testing.T) {
 		if url == "" {
 			t.Skip("requires a disposable PostgreSQL test database")
 		}
-		if !localOwnershipTestDB(url) {
-			t.Fatal("requires a test database")
-		}
+		testkit.Require(t, localOwnershipTestDB(url), "requires a test database")
 		s := New(url)
 		if err := s.Init(); err != nil {
 			mustNoErr(t, schemamigrate.MigrateEdgeInstanceFencing(context.Background(), url))
@@ -52,16 +51,12 @@ func exerciseTenantResourceOwnership(t *testing.T, s *Store) {
 	}
 	request.TenantID = a.ID
 	retry, err := s.PutHostedZone(request)
-	if err != nil || retry.ID != zone.ID || retry.Status != zone.Status || !retry.UpdatedAt.Equal(zone.UpdatedAt) {
-		t.Fatalf("registration retry: %+v %v", retry, err)
-	}
+	testkit.Requiref(t, !(err != nil || retry.ID != zone.ID || retry.Status != zone.Status || !retry.UpdatedAt.Equal(zone.UpdatedAt)), "registration retry: %+v %v", retry, err)
 	if _, err = s.DeleteHostedZone(zone, actor); err != nil {
 		t.Fatal(err)
 	}
 	fresh, err := s.PutHostedZone(request)
-	if err != nil || fresh.ID == zone.ID {
-		t.Fatalf("new instance: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || fresh.ID == zone.ID), "new instance: %v", err)
 	if _, err = s.UpdateHostedZoneStatus(zone); !errors.Is(err, ErrConflict) {
 		t.Fatalf("old status update: %v", err)
 	}
@@ -115,9 +110,7 @@ func exerciseTenantResourceOwnership(t *testing.T, s *Store) {
 	go func() { <-start; _, e := s.DeleteDataBackend(racing.ID, a.ID, false, actor); deleted <- e }()
 	close(start)
 	aerr, derr := <-attached, <-deleted
-	if !(aerr == nil && errors.Is(derr, ErrConflict) || errors.Is(aerr, ErrNotFound) && derr == nil) {
-		t.Fatalf("attach: %v, delete: %v", aerr, derr)
-	}
+	testkit.Requiref(t, aerr == nil && errors.Is(derr, ErrConflict) || errors.Is(aerr, ErrNotFound) && derr == nil, "attach: %v, delete: %v", aerr, derr)
 	current, err := s.GetDataWorkspace(ws.ID, a.ID, false)
 	mustNoErr(t, err)
 	if _, err = s.GetDataBackend(current.StorageBackendID, a.ID, false); err != nil {

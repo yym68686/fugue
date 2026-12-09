@@ -1,6 +1,7 @@
 package declarativerelease
 
 import (
+	"fugue/internal/testkit"
 	"os"
 	"slices"
 	"testing"
@@ -23,7 +24,5 @@ func TestOperationCancellationReleaseSourceOwnership(t *testing.T) {
 	}
 	slices.Sort(got)
 	want := []string{"api", "controller", "ssh-control"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("operation cancellation source owners = %v, want %v", got, want)
-	}
+	testkit.Requiref(t, slices.Equal(got, want), "operation cancellation source owners = %v, want %v", got, want)
 }

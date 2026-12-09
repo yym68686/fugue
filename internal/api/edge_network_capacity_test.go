@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 )
@@ -51,9 +52,7 @@ func TestNetworkNodeCapacityPreservesSaturationAndOriginalLimits(t *testing.T) {
 			reads := 0
 			clockAt := now
 			server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-				if request.Header.Get("Authorization") != "Bearer capacity-test" {
-					t.Error("lost Kubernetes authentication")
-				}
+				testkit.Check(t, request.Header.Get("Authorization") == "Bearer capacity-test", "lost Kubernetes authentication")
 				if scenario == "auth_failure" {
 					writer.WriteHeader(http.StatusUnauthorized)
 					return
@@ -88,19 +87,13 @@ func TestNetworkNodeCapacityPreservesSaturationAndOriginalLimits(t *testing.T) {
 			capacity, err := readNetworkNodeCapacity(context.Background(), client, "edge-a", "203.0.113.5", func() time.Time { return clockAt })
 			valid := scenario == "fresh" || scenario == "saturated" || scenario == "pressure" || scenario == "zero_observed" || scenario == "collected_during_read"
 			if !valid {
-				if err == nil || capacity != nil {
-					t.Fatal("invalid capacity admitted", capacity, err)
-				}
+				testkit.Require(t, !(err == nil || capacity != nil), "invalid capacity admitted", capacity, err)
 				return
 			}
-			if err != nil || model.ValidateEdgeNetworkNodeCapacity(capacity) != nil || reads != 2 || capacity.NodeUID != string(node.UID) ||
+			testkit.Require(t, !(err != nil || model.ValidateEdgeNetworkNodeCapacity(capacity) != nil || reads != 2 || capacity.NodeUID != string(node.UID) ||
 				capacity.CPUUsageNanoCores != *summary.Node.CPU.UsageNanoCores || capacity.MemoryWorkingSetBytes != *summary.Node.Memory.WorkingSetBytes ||
-				capacity.CPUAllocatableMilliCores != 2000 || capacity.MemoryAllocatableBytes != 1<<30 || !capacity.ObservedAt.Equal(now.Add(-5*time.Second)) {
-				t.Fatal("capacity identity, timestamps or denominators changed", capacity, err)
-			}
-			if scenario == "pressure" && (len(capacity.Pressure) != 1 || capacity.Pressure[0] != "MemoryPressure") {
-				t.Fatal("observed pressure concealed", capacity)
-			}
+				capacity.CPUAllocatableMilliCores != 2000 || capacity.MemoryAllocatableBytes != 1<<30 || !capacity.ObservedAt.Equal(now.Add(-5*time.Second))), "capacity identity, timestamps or denominators changed", capacity, err)
+			testkit.Require(t, !(scenario == "pressure" && (len(capacity.Pressure) != 1 || capacity.Pressure[0] != "MemoryPressure")), "observed pressure concealed", capacity)
 		})
 	}
 }

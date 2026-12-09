@@ -1,6 +1,7 @@
 package inputarchive
 
 import (
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 )
@@ -10,13 +11,9 @@ func TestPendingRootCanonicalAndExactReceipt(t *testing.T) {
 	r := PendingRootRegistration{Schema: PendingRootSchema, Owner: "authority/neutral", Generation: "generation-neutral", SourceDigest: digest,
 		References: []HotReference{{Kind: "artifact", ID: "neutral", ExpectedHash: digest}, {Kind: "input", ID: digest, ExpectedHash: digest}}}
 	raw, hash, err := r.Canonical()
-	if err != nil || len(raw) == 0 || len(hash) != 64 {
-		t.Fatal(hash, err)
-	}
+	testkit.Require(t, !(err != nil || len(raw) == 0 || len(hash) != 64), hash, err)
 	receipt := PendingRootReceipt{hash, 1, 0}
-	if !receipt.Matches(r) {
-		t.Fatal("exact append receipt rejected")
-	}
+	testkit.Require(t, receipt.Matches(r), "exact append receipt rejected")
 	for _, change := range []func(*PendingRootRegistration){
 		func(r *PendingRootRegistration) { r.Schema = "unknown" },
 		func(r *PendingRootRegistration) { r.Owner = " other " },
@@ -37,8 +34,6 @@ func TestPendingRootCanonicalAndExactReceipt(t *testing.T) {
 		}
 	}
 	for _, bad := range []PendingRootReceipt{{hash, 0, 0}, {hash, 1, -1}, {strings.Repeat("b", 64), 1, 0}} {
-		if bad.Matches(r) {
-			t.Fatal("unbound receipt accepted", bad)
-		}
+		testkit.Require(t, !bad.Matches(r), "unbound receipt accepted", bad)
 	}
 }

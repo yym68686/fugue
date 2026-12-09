@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"fugue/internal/routeprobe"
+	"fugue/internal/testkit"
 )
 
 func TestAgentResponseObservationsDistinguishCaptureFromSigningWithoutLeaking(t *testing.T) {
@@ -43,21 +44,15 @@ func TestAgentResponseObservationsDistinguishCaptureFromSigningWithoutLeaking(t 
 					Count uint64 `json:"count"`
 				} `json:"stages"`
 			}
-			if json.Unmarshal(raw, &snapshot) != nil {
-				t.Fatal("invalid diagnostic snapshot")
-			}
+			testkit.Require(t, json.Unmarshal(raw, &snapshot) == nil, "invalid diagnostic snapshot")
 			count := uint64(0)
 			for _, stage := range snapshot.Stages {
 				if strings.HasPrefix(stage.Stage, "agent-response-") {
-					if stage.Stage == want && stage.Count != 1 {
-						t.Fatal(stage)
-					}
+					testkit.Require(t, !(stage.Stage == want && stage.Count != 1), stage)
 					count += stage.Count
 				}
 			}
-			if count != 1 {
-				t.Fatal("response did not have one exact fixed outcome", count)
-			}
+			testkit.Require(t, count == 1, "response did not have one exact fixed outcome", count)
 		})
 	}
 }

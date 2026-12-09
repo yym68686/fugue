@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestS3DeletePreviewAndConfirmedResumableBatches(t *testing.T) {
@@ -69,15 +70,11 @@ func TestS3DeletePreviewAndConfirmedResumableBatches(t *testing.T) {
 				t.Fatalf("err=%v output=%s stderr=%s", err, stdout.String(), stderr.String())
 			}
 			wantDeletes := map[string]int{"wait": 2, "one-batch": 1, "provider-failure": 1}[scenario]
-			if deletes != wantDeletes || (scenario == "preview" && plans != 1) || (scenario != "preview" && plans != 0) {
-				t.Fatalf("plans=%d deletes=%d", plans, deletes)
-			}
+			testkit.Requiref(t, !(deletes != wantDeletes || (scenario == "preview" && plans != 1) || (scenario != "preview" && plans != 0)), "plans=%d deletes=%d", plans, deletes)
 			if !wantError {
 				var out model.ObjectStoreDeleteResponse
 				mustNoErr(t, json.Unmarshal(stdout.Bytes(), &out))
-				if out.Deleted != (scenario == "wait") {
-					t.Fatal("incorrect completion")
-				}
+				testkit.Require(t, out.Deleted == (scenario == "wait"), "incorrect completion")
 			}
 		})
 	}
@@ -88,8 +85,6 @@ func TestS3DeleteRejectsIncompleteAcknowledgementsWithoutRequests(t *testing.T) 
 		var stdout, stderr bytes.Buffer
 		args := append([]string{"--base-url", "http://127.0.0.1:1", "--token", "synthetic", "s3", "delete", "events"}, flags...)
 		err := runWithStreams(args, &stdout, &stderr)
-		if err == nil || strings.Contains(err.Error(), "connect") {
-			t.Fatalf("bad flags contacted API: %v", err)
-		}
+		testkit.Requiref(t, !(err == nil || strings.Contains(err.Error(), "connect")), "bad flags contacted API: %v", err)
 	}
 }

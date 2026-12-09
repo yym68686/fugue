@@ -16,6 +16,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/observability"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestAutomationShadowLoopCatchesUpPastExpiredWindows(t *testing.T) {
@@ -44,9 +45,7 @@ func TestAutomationShadowLoopCatchesUpPastExpiredWindows(t *testing.T) {
 	key := strings.Join([]string{policy.ID, strconv.FormatInt(policy.Generation, 10), policy.Rules[0].ID}, "\n")
 	cursor := automationShadowLoopCursor{key: latest.Add(-8 * window)}
 	summary, _, err := fixture.server.runAutomationShadowLoopOnce(t.Context(), now, cursor)
-	if err != nil || summary.Evaluations != 8 || summary.CatchupWindowsSkipped == 0 || summary.DispatchesCreated == 0 || !cursor[key].Equal(latest) {
-		t.Fatalf("expired windows prevented catch-up: summary=%+v cursor=%v err=%v", summary, cursor, err)
-	}
+	testkit.Requiref(t, !(err != nil || summary.Evaluations != 8 || summary.CatchupWindowsSkipped == 0 || summary.DispatchesCreated == 0 || !cursor[key].Equal(latest)), "expired windows prevented catch-up: summary=%+v cursor=%v err=%v", summary, cursor, err)
 }
 
 func TestAutomationShadowLoopCreatesOneTrustedIntentAcrossLeaderReplay(t *testing.T) {
@@ -87,16 +86,10 @@ func TestAutomationShadowLoopCreatesOneTrustedIntentAcrossLeaderReplay(t *testin
 		endedAt time.Time,
 	) ([]model.AutomationRequestOutcomeAggregate, string, error) {
 		queryCount++
-		if appID != fixture.app.ID {
-			t.Fatalf("query app=%q, want %q", appID, fixture.app.ID)
-		}
-		if !reflect.DeepEqual(statusCodes, []int{503, 504}) {
-			t.Fatalf("query status codes=%v", statusCodes)
-		}
-		if endedAt.Sub(startedAt) != 2*time.Minute ||
-			endedAt.After(now.Add(-automationShadowLoopSettleDelay)) {
-			t.Fatalf("query window start=%s end=%s now=%s", startedAt, endedAt, now)
-		}
+		testkit.Requiref(t, appID == fixture.app.ID, "query app=%q, want %q", appID, fixture.app.ID)
+		testkit.Requiref(t, reflect.DeepEqual(statusCodes, []int{503, 504}), "query status codes=%v", statusCodes)
+		testkit.Requiref(t, !(endedAt.Sub(startedAt) != 2*time.Minute ||
+			endedAt.After(now.Add(-automationShadowLoopSettleDelay))), "query window start=%s end=%s now=%s", startedAt, endedAt, now)
 		return []model.AutomationRequestOutcomeAggregate{
 			{StatusCode: 503, Count: 2, FailureDomain: "edge:edge-us"},
 			{StatusCode: 504, Count: 1, FailureDomain: "edge:edge-us"},
@@ -115,7 +108,7 @@ func TestAutomationShadowLoopCreatesOneTrustedIntentAcrossLeaderReplay(t *testin
 		cursor,
 	)
 	mustNoErr(t, err)
-	if first.PoliciesScanned != 1 ||
+	testkit.Requiref(t, !(first.PoliciesScanned != 1 ||
 		first.ShadowPolicies != 1 ||
 		first.Evaluations != 1 ||
 		first.Matches != 1 ||
@@ -123,9 +116,7 @@ func TestAutomationShadowLoopCreatesOneTrustedIntentAcrossLeaderReplay(t *testin
 		first.IntentsReused != 0 ||
 		first.DispatchesCreated != 1 ||
 		first.DispatchesReused != 0 ||
-		first.Errors != 0 {
-		t.Fatalf("unexpected first run summary: %+v", first)
-	}
+		first.Errors != 0), "unexpected first run summary: %+v", first)
 
 	repeated, _, err := fixture.server.runAutomationShadowLoopOnce(
 		context.Background(),
@@ -133,21 +124,15 @@ func TestAutomationShadowLoopCreatesOneTrustedIntentAcrossLeaderReplay(t *testin
 		cursor,
 	)
 	mustNoErr(t, err)
-	if repeated.Evaluations != 0 || queryCount != 1 {
-		t.Fatalf("same leader reprocessed a completed window: summary=%+v queries=%d", repeated, queryCount)
-	}
+	testkit.Requiref(t, !(repeated.Evaluations != 0 || queryCount != 1), "same leader reprocessed a completed window: summary=%+v queries=%d", repeated, queryCount)
 
 	if _, err := automationshadow.SaveCursor(t.Context(), fixture.server.store, cursor, nil); err != nil {
 		t.Fatal(err)
 	}
 	resumed, _, err := automationshadow.LoadCursor(t.Context(), fixture.server.store)
-	if err != nil || len(resumed) != 1 {
-		t.Fatalf("reload completed shadow cursor: %v, %v", resumed, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(resumed) != 1), "reload completed shadow cursor: %v, %v", resumed, err)
 	afterRestart, _, err := fixture.server.runAutomationShadowLoopOnce(t.Context(), now, resumed)
-	if err != nil || afterRestart.Evaluations != 0 || queryCount != 1 {
-		t.Fatalf("replacement reprocessed a committed window: summary=%+v queries=%d err=%v", afterRestart, queryCount, err)
-	}
+	testkit.Requiref(t, !(err != nil || afterRestart.Evaluations != 0 || queryCount != 1), "replacement reprocessed a committed window: summary=%+v queries=%d err=%v", afterRestart, queryCount, err)
 	if _, err := automationshadow.SaveCursor(t.Context(), fixture.server.store, automationShadowLoopCursor{}, nil); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("stale leader replaced the committed automation cursor: %v", err)
 	}
@@ -158,15 +143,13 @@ func TestAutomationShadowLoopCreatesOneTrustedIntentAcrossLeaderReplay(t *testin
 		automationShadowLoopCursor{},
 	)
 	mustNoErr(t, err)
-	if failover.Evaluations != 1 ||
+	testkit.Requiref(t, !(failover.Evaluations != 1 ||
 		failover.Matches != 1 ||
 		failover.IntentsCreated != 0 ||
 		failover.IntentsReused != 1 ||
 		failover.DispatchesCreated != 0 ||
 		failover.DispatchesReused != 1 ||
-		queryCount != 2 {
-		t.Fatalf("leader replay was not idempotent: summary=%+v queries=%d", failover, queryCount)
-	}
+		queryCount != 2), "leader replay was not idempotent: summary=%+v queries=%d", failover, queryCount)
 
 	intents, err := fixture.server.store.ListAutomationActionIntents(
 		automationIntentFilterForTest(policy, fixture.app),
@@ -176,17 +159,13 @@ func TestAutomationShadowLoopCreatesOneTrustedIntentAcrossLeaderReplay(t *testin
 		t.Fatalf("control loop intent count=%d, want 1", len(intents))
 	}
 	intent := intents[0]
-	if intent.Source != model.AutomationIntentSourceControlLoop ||
+	testkit.Requiref(t, !(intent.Source != model.AutomationIntentSourceControlLoop ||
 		!intent.Evidence.Trusted ||
 		intent.Mode != model.GatePolicyModeShadow ||
 		intent.Status != model.AutomationIntentStatusObserved ||
 		intent.ProductionMutationAllowed ||
-		intent.Decision.ProductionMutationAllowed {
-		t.Fatalf("control loop crossed observe-only boundary: %+v", intent)
-	}
-	if intent.Decision.EvaluatedAt.Nanosecond()%1_000 != 0 {
-		t.Fatalf("control-loop decision timestamp is not PostgreSQL-canonical: %s", intent.Decision.EvaluatedAt)
-	}
+		intent.Decision.ProductionMutationAllowed), "control loop crossed observe-only boundary: %+v", intent)
+	testkit.Requiref(t, intent.Decision.EvaluatedAt.Nanosecond()%1_000 == 0, "control-loop decision timestamp is not PostgreSQL-canonical: %s", intent.Decision.EvaluatedAt)
 
 	events, err := fixture.store.ListAuditEvents(fixture.app.TenantID, false, 100)
 	mustNoErr(t, err)
@@ -198,25 +177,19 @@ func TestAutomationShadowLoopCreatesOneTrustedIntentAcrossLeaderReplay(t *testin
 			continue
 		}
 		controlLoopAudits++
-		if event.ActorType != model.ActorTypeSystem ||
+		testkit.Requiref(t, !(event.ActorType != model.ActorTypeSystem ||
 			event.ActorID != automationShadowLoopActorID ||
 			event.Metadata["intent_id"] != intent.ID ||
 			event.Metadata["production_mutation_allowed"] != "false" ||
-			event.Metadata["observation_layer"] != "edge" {
-			t.Fatalf("incomplete control-loop audit: %+v", event)
-		}
+			event.Metadata["observation_layer"] != "edge"), "incomplete control-loop audit: %+v", event)
 	}
-	if controlLoopAudits != 1 {
-		t.Fatalf("control-loop audit count=%d, want 1", controlLoopAudits)
-	}
+	testkit.Requiref(t, controlLoopAudits == 1, "control-loop audit count=%d, want 1", controlLoopAudits)
 	dispatch, err := fixture.server.store.GetAutomationActionDispatchByIntent(intent.ID)
 	mustNoErr(t, err)
-	if dispatch.Status != model.AutomationActionDispatchStatusHeld ||
+	testkit.Requiref(t, !(dispatch.Status != model.AutomationActionDispatchStatusHeld ||
 		dispatch.FencingToken != 1 ||
 		dispatch.SafetyDecision.ProductionMutationAllowed ||
-		dispatch.SafetyDecision.EffectiveMode == model.GatePolicyModeEnforced {
-		t.Fatalf("shadow action dispatch crossed safety boundary: %+v", dispatch)
-	}
+		dispatch.SafetyDecision.EffectiveMode == model.GatePolicyModeEnforced), "shadow action dispatch crossed safety boundary: %+v", dispatch)
 
 	operationsAfter, err := fixture.store.ListOperations(
 		fixture.app.TenantID,
@@ -289,14 +262,10 @@ func TestAutomationShadowLoopContinuesAfterPolicyQueryError(t *testing.T) {
 		time.Now().UTC(),
 		automationShadowLoopCursor{},
 	)
-	if err == nil || summary.Errors != 1 {
-		t.Fatalf("expected one isolated query error, summary=%+v err=%v", summary, err)
-	}
-	if summary.Evaluations != 1 ||
+	testkit.Requiref(t, !(err == nil || summary.Errors != 1), "expected one isolated query error, summary=%+v err=%v", summary, err)
+	testkit.Requiref(t, !(summary.Evaluations != 1 ||
 		summary.Matches != 1 ||
-		summary.IntentsCreated != 1 {
-		t.Fatalf("healthy policy was blocked by another policy error: %+v", summary)
-	}
+		summary.IntentsCreated != 1), "healthy policy was blocked by another policy error: %+v", summary)
 }
 
 var errorsForAutomationShadowLoopTest = fmt.Errorf("synthetic analytics failure")
@@ -362,12 +331,10 @@ func TestAutomationShadowLoopSkipsIneligibleAppWithoutTelemetryQuery(t *testing.
 		cursor,
 	)
 	mustNoErr(t, err)
-	if summary.IneligiblePolicies != 1 ||
+	testkit.Requiref(t, !(summary.IneligiblePolicies != 1 ||
 		summary.Evaluations != 0 ||
 		queryCount != 0 ||
-		len(cursor) != 2 {
-		t.Fatalf("ineligible app did not fail closed: summary=%+v queries=%d cursor=%v", summary, queryCount, cursor)
-	}
+		len(cursor) != 2), "ineligible app did not fail closed: summary=%+v queries=%d cursor=%v", summary, queryCount, cursor)
 }
 
 func automationIntentFilterForTest(

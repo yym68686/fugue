@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -32,9 +33,7 @@ func TestDNSConsumerMigrationCapturesDeclarationsWithoutHealth(t *testing.T) {
 	slices.Reverse(nodes)
 	second := makeDraft()
 	mustNoErr(t, projectDNSConsumerDeclarations(&second, nodes, map[string][]string{"group-a": {"example.test", "second.test"}, "group-b": {"example.test"}}, 60, now))
-	if !reflect.DeepEqual(first, second) {
-		t.Fatal("inventory enumeration changes desired state")
-	}
+	testkit.Require(t, reflect.DeepEqual(first, second), "inventory enumeration changes desired state")
 	for i := range nodes {
 		if nodes[i].PhysicalNodeID == "dns-a" {
 			nodes[i].PublicIPv4 = "1.1.1.1"
@@ -42,9 +41,7 @@ func TestDNSConsumerMigrationCapturesDeclarationsWithoutHealth(t *testing.T) {
 	}
 	third := makeDraft()
 	mustNoErr(t, projectDNSConsumerDeclarations(&third, nodes, map[string][]string{"group-a": {"example.test", "second.test"}, "group-b": {"example.test"}}, 60, now.Add(time.Hour)))
-	if !reflect.DeepEqual(first.Intent, third.Intent) || reflect.DeepEqual(first.RuntimeSnapshot, third.RuntimeSnapshot) {
-		t.Fatal("endpoint observations or capture time changed desired intent")
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(first.Intent, third.Intent) || reflect.DeepEqual(first.RuntimeSnapshot, third.RuntimeSnapshot)), "endpoint observations or capture time changed desired intent")
 }
 
 func TestDNSConsumerMigrationRejectsConflictingOwnershipAtomically(t *testing.T) {
@@ -69,9 +66,7 @@ func TestDNSConsumerMigrationRejectsConflictingOwnershipAtomically(t *testing.T)
 				t.Fatal("invalid ownership accepted")
 			}
 			after, _ := json.Marshal(draft)
-			if string(before) != string(after) {
-				t.Fatal("failed capture partially updated projection")
-			}
+			testkit.Require(t, string(before) == string(after), "failed capture partially updated projection")
 		})
 	}
 }
@@ -85,9 +80,7 @@ func TestDNSConsumerDeclaredZonesIgnoreHistoricalHeartbeats(t *testing.T) {
 	zones, err := dnsConsumerZonesFromWorkloads([]appsv1.DaemonSet{workload}, hosted)
 	mustNoErr(t, err)
 	want := []string{"degraded.test", "example.test", "new.test", "static.test"}
-	if !reflect.DeepEqual(zones["group-a"], want) {
-		t.Fatalf("wrong desired zones: %v", zones)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(zones["group-a"], want), "wrong desired zones: %v", zones)
 	nodes := []model.DNSNode{
 		{ID: "dns-a", PhysicalNodeID: "dns-a", EdgeGroupID: "group-a", Zone: "example.test", PublicIPv4: "8.8.8.8", Healthy: false},
 		{ID: "dns-a-old-zone", PhysicalNodeID: "dns-a", EdgeGroupID: "group-a", Zone: "deleted.test", PublicIPv4: "9.9.9.9", Healthy: true},

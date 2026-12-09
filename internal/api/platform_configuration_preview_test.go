@@ -15,6 +15,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
+	"fugue/internal/testkit"
 )
 
 func configurationPreviewFixture(t *testing.T, s *Server) (model.PlatformArtifact, platformproducer.Policy) {
@@ -75,16 +76,10 @@ func TestConfigurationPreviewSurvivesUnavailableRuntimeWithoutAuthorizingPublica
 		}
 		var result platformIntentProjectionResponse
 		mustDecodeJSON(t, response, &result)
-		if reads.Load() != 0 {
-			t.Fatal("configuration preview consulted unavailable runtime")
-		}
-		if result.PreviewMode != "configuration" || result.MigrationReady || result.BusinessSnapshotRevision == "" || len(result.OmittedRuntimeFields) == 0 {
-			t.Fatal("preview lacks explicit non-serving provenance")
-		}
+		testkit.Require(t, reads.Load() == 0, "configuration preview consulted unavailable runtime")
+		testkit.Require(t, !(result.PreviewMode != "configuration" || result.MigrationReady || result.BusinessSnapshotRevision == "" || len(result.OmittedRuntimeFields) == 0), "preview lacks explicit non-serving provenance")
 		expected := platformconfig.RuntimeSnapshot{IntentGeneration: result.Intent.Generation, PolicyGeneration: result.Policy.Generation}
-		if !reflect.DeepEqual(result.RuntimeSnapshot, expected) {
-			t.Fatal("preview invented or retained runtime evidence")
-		}
+		testkit.Require(t, reflect.DeepEqual(result.RuntimeSnapshot, expected), "preview invented or retained runtime evidence")
 		found, issue := false, false
 		for _, row := range result.Intent.DNS {
 			if row.Hostname == "mail._domainkey.example.test" && reflect.DeepEqual(row.Values, []string{"public-verification-value"}) {
@@ -96,9 +91,7 @@ func TestConfigurationPreviewSurvivesUnavailableRuntimeWithoutAuthorizingPublica
 				issue = true
 			}
 		}
-		if !found || !issue || len(result.Intent.DNSConsumers) != 1 || len(result.Policy.DNSQueryPolicy.PhysicalRoutes) != 1 {
-			t.Fatal("static DNS or declared dynamic policy lost")
-		}
+		testkit.Require(t, !(!found || !issue || len(result.Intent.DNSConsumers) != 1 || len(result.Policy.DNSQueryPolicy.PhysicalRoutes) != 1), "static DNS or declared dynamic policy lost")
 		if response.Body.Len() > 64<<10 {
 			t.Fatal("small configuration preview unexpectedly expanded", response.Body.Len())
 		}
@@ -109,22 +102,16 @@ func TestConfigurationPreviewSurvivesUnavailableRuntimeWithoutAuthorizingPublica
 	// Full diagnostics and the producer keep the fail-closed path.
 	for _, view := range []string{"runtime", "runtime_summary"} {
 		full := performJSONRequest(t, s, http.MethodGet, path+"&view="+view, admin, nil)
-		if full.Code != 503 {
-			t.Fatal("runtime view silently accepted unavailable evidence", view, full.Code)
-		}
+		testkit.Require(t, full.Code == 503, "runtime view silently accepted unavailable evidence", view, full.Code)
 	}
 	if _, err := s.capturePlatformIntentForProducer(context.Background(), platformProducerPrincipal(), control); err == nil {
 		t.Fatal("producer bypassed missing runtime")
 	}
 	after, err := state.ListPlatformArtifacts(model.PlatformArtifactFilter{})
-	if err != nil || !reflect.DeepEqual(before, after) {
-		t.Fatal("preview changed stored artifacts")
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(before, after)), "preview changed stored artifacts")
 	for _, channel := range []string{"shadow", "gray", "full"} {
 		_, _, found, err := state.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, "global", channel)
-		if err != nil || found {
-			t.Fatal("preview published traffic", channel, err)
-		}
+		testkit.Require(t, !(err != nil || found), "preview published traffic", channel, err)
 	}
 }
 
@@ -134,16 +121,12 @@ func TestConfigurationPreviewRejectsInvalidViewsAndUntrustedSources(t *testing.T
 	path := "/v1/admin/platform-config/routes/project?producer_policy_artifact_id=" + policy.ID
 	for _, query := range []string{"&view=", "&view=full", "&view=runtime&view=configuration"} {
 		r := performJSONRequest(t, s, http.MethodGet, path+query, admin, nil)
-		if r.Code != 400 {
-			t.Fatal(query, r.Code)
-		}
+		testkit.Require(t, r.Code == 400, query, r.Code)
 	}
 	s.bundleRevokedKeyIDs = append(s.bundleRevokedKeyIDs, policy.Provenance.KeyID)
 	for _, view := range []string{"configuration", "runtime", "runtime_summary"} {
 		r := performJSONRequest(t, s, http.MethodGet, path+"&view="+view, admin, nil)
-		if r.Code != 503 {
-			t.Fatal("revoked source accepted", view, r.Code)
-		}
+		testkit.Require(t, r.Code == 503, "revoked source accepted", view, r.Code)
 	}
 }
 
@@ -183,14 +166,8 @@ func TestConfigurationPreviewDistinguishesUncollectedEvidenceFromInvalidConfigur
 		}
 		return false
 	}
-	if !hasIssue("release_observations_require_repair") || !hasIssue("dns_app_placement_not_projected") || !hasIssue("dns_app_reference_unresolved") {
-		t.Fatal("fixture must exercise missing observations and a genuine unresolved application")
-	}
+	testkit.Require(t, !(!hasIssue("release_observations_require_repair") || !hasIssue("dns_app_placement_not_projected") || !hasIssue("dns_app_reference_unresolved")), "fixture must exercise missing observations and a genuine unresolved application")
 	configurationPreview(&result)
-	if hasIssue("release_observations_require_repair") || hasIssue("dns_app_placement_not_projected") || !hasIssue("runtime_evidence_not_collected") {
-		t.Fatal("uncollected evidence was presented as a runtime failure")
-	}
-	if !hasIssue("dns_app_reference_unresolved") || len(result.Policy.TrafficConstraints) != 1 || result.MigrationReady {
-		t.Fatal("configuration defect or signed traffic intent was hidden")
-	}
+	testkit.Require(t, !(hasIssue("release_observations_require_repair") || hasIssue("dns_app_placement_not_projected") || !hasIssue("runtime_evidence_not_collected")), "uncollected evidence was presented as a runtime failure")
+	testkit.Require(t, !(!hasIssue("dns_app_reference_unresolved") || len(result.Policy.TrafficConstraints) != 1 || result.MigrationReady), "configuration defect or signed traffic intent was hidden")
 }

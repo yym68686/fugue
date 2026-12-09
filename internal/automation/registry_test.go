@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
+	"fugue/internal/testkit"
 )
 
 func TestBuildManagedPoliciesProjectsEveryCompiledActionContract(t *testing.T) {
@@ -14,9 +15,7 @@ func TestBuildManagedPoliciesProjectsEveryCompiledActionContract(t *testing.T) {
 	gates := gatePoliciesForContracts(contracts)
 
 	policies, err := BuildManagedPolicies(contracts, gates)
-	if err != nil {
-		t.Fatalf("build managed policies: %v", err)
-	}
+	testkit.NoErrf(t, err, "build managed policies: %v", err)
 	if len(policies) != len(contracts) {
 		t.Fatalf("expected %d policies, got %d", len(contracts), len(policies))
 	}
@@ -26,15 +25,9 @@ func TestBuildManagedPoliciesProjectsEveryCompiledActionContract(t *testing.T) {
 		if index > 0 && policies[index-1].ID >= policy.ID {
 			t.Fatalf("policies are not sorted: %q then %q", policies[index-1].ID, policy.ID)
 		}
-		if !policy.Managed || policy.OwnerType != model.AutomationOwnerSystem {
-			t.Fatalf("compiled policy must be system managed: %+v", policy)
-		}
-		if policy.Kind != model.AutomationPolicyKindManagedSystem || policy.Generation != 1 {
-			t.Fatalf("compiled policy has invalid identity: %+v", policy)
-		}
-		if policy.CreatedAt.IsZero() || policy.UpdatedAt.IsZero() || policy.UpdatedAt.Before(policy.CreatedAt) {
-			t.Fatalf("compiled policy has invalid timestamps: %+v", policy)
-		}
+		testkit.Requiref(t, !(!policy.Managed || policy.OwnerType != model.AutomationOwnerSystem), "compiled policy must be system managed: %+v", policy)
+		testkit.Requiref(t, !(policy.Kind != model.AutomationPolicyKindManagedSystem || policy.Generation != 1), "compiled policy has invalid identity: %+v", policy)
+		testkit.Requiref(t, !(policy.CreatedAt.IsZero() || policy.UpdatedAt.IsZero() || policy.UpdatedAt.Before(policy.CreatedAt)), "compiled policy has invalid timestamps: %+v", policy)
 		if len(policy.Rules) != 1 {
 			t.Fatalf("compiled policy %q must contain one compatibility rule", policy.ID)
 		}
@@ -51,17 +44,8 @@ func TestBuildManagedPoliciesProjectsEveryCompiledActionContract(t *testing.T) {
 			t.Fatalf("missing policy for action contract %q", contract.ID)
 		}
 		rule := policy.Rules[0]
-		if rule.Action.Type != contract.ActionType {
-			t.Fatalf("contract %q action changed from %q to %q", contract.ID, contract.ActionType, rule.Action.Type)
-		}
-		if rule.Trigger.InvariantID != contract.TriggerInvariant {
-			t.Fatalf(
-				"contract %q trigger changed from %q to %q",
-				contract.ID,
-				contract.TriggerInvariant,
-				rule.Trigger.InvariantID,
-			)
-		}
+		testkit.Requiref(t, rule.Action.Type == contract.ActionType, "contract %q action changed from %q to %q", contract.ID, contract.ActionType, rule.Action.Type)
+		testkit.Requiref(t, rule.Trigger.InvariantID == contract.TriggerInvariant, "contract %q trigger changed from %q to %q", contract.ID, contract.TriggerInvariant, rule.Trigger.InvariantID)
 	}
 }
 
@@ -72,9 +56,7 @@ func TestBuildManagedPoliciesUsesIntroductionAsInitialUpdateTime(t *testing.T) {
 		[]model.AutomaticActionContract{managedContractFixture()},
 		[]model.GatePolicy{gate},
 	)
-	if err != nil {
-		t.Fatalf("build managed policies: %v", err)
-	}
+	testkit.NoErrf(t, err, "build managed policies: %v", err)
 	if len(policies) != 1 {
 		t.Fatalf("expected one policy, got %d", len(policies))
 	}
@@ -99,19 +81,13 @@ func TestBuildManagedPoliciesReturnsDetachedCollections(t *testing.T) {
 		[]model.AutomaticActionContract{contract},
 		[]model.GatePolicy{gate},
 	)
-	if err != nil {
-		t.Fatalf("build managed policies: %v", err)
-	}
+	testkit.NoErrf(t, err, "build managed policies: %v", err)
 	contract.RequiredEvidence[0] = "mutated"
 	contract.Metadata["executor"] = "mutated"
 
 	rule := policies[0].Rules[0]
-	if rule.Trigger.RequiredEvidence[0] != "safe" {
-		t.Fatalf("required evidence aliases caller input: %+v", rule.Trigger.RequiredEvidence)
-	}
-	if rule.Action.Parameters["executor"] != "domain" {
-		t.Fatalf("action parameters alias caller input: %+v", rule.Action.Parameters)
-	}
+	testkit.Requiref(t, rule.Trigger.RequiredEvidence[0] == "safe", "required evidence aliases caller input: %+v", rule.Trigger.RequiredEvidence)
+	testkit.Requiref(t, rule.Action.Parameters["executor"] == "domain", "action parameters alias caller input: %+v", rule.Action.Parameters)
 }
 
 func TestBuildManagedPoliciesFailsClosedForInvalidRegistry(t *testing.T) {

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"fugue/internal/testkit"
 	"io"
 	"strings"
 	"sync"
@@ -32,12 +33,8 @@ func TestCopyShortSourcePreservesCauseAndSafePosition(t *testing.T) {
 	var receipts int
 	_, err := Copy(t.Context(), objects, io.MultiReader(bytes.NewReader(data[:segment+7]), failedSource{cause}), planned, func(Segment) error { receipts++; return nil })
 	ordinal, received, found := SourceReadFailure(err)
-	if !found || ordinal != 1 || received != 7 || !errors.Is(err, ErrIntegrity) || !errors.Is(err, cause) || receipts != 1 || len(objects.values) != 1 {
-		t.Fatal("source cause/position or fail-closed behavior changed", ordinal, received, found, receipts, err)
-	}
-	if strings.Contains(err.Error(), "private") {
-		t.Fatal("source error message exposed its private cause")
-	}
+	testkit.Require(t, !(!found || ordinal != 1 || received != 7 || !errors.Is(err, ErrIntegrity) || !errors.Is(err, cause) || receipts != 1 || len(objects.values) != 1), "source cause/position or fail-closed behavior changed", ordinal, received, found, receipts, err)
+	testkit.Require(t, !strings.Contains(err.Error(), "private"), "source error message exposed its private cause")
 }
 
 func (m *memoryObjects) Put(_ context.Context, key string, b []byte) error {
@@ -104,19 +101,13 @@ func TestCopyAndReadStreamsBeyondLegacyLimit(t *testing.T) {
 		checkpoints[s.Ordinal] = s
 		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = got.Validate(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
+	testkit.NoErr(t, got.Validate())
 	if int64(len(checkpoints)) != (size+int64(planned.SegmentBytes)-1)/int64(planned.SegmentBytes) {
 		t.Fatalf("checkpoint count=%d", len(checkpoints))
 	}
 	r, err := Open(context.Background(), objects, got)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	count, err := io.Copy(io.Discard, r)
 	if err != nil || count != size || !r.Verified() {
 		t.Fatalf("stream verify bytes=%d verified=%v err=%v", count, r.Verified(), err)
@@ -142,12 +133,8 @@ func TestCopyResumesFromFencedCheckpointAndRejectsCorruption(t *testing.T) {
 	}
 	planned.Segments = append([]Segment(nil), receipts...)
 	got, err := Copy(context.Background(), objects, &repeated{pattern: pattern, left: size}, planned, func(s Segment) error { receipts = append(receipts, s); return nil })
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = Verify(context.Background(), objects, got); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
+	testkit.NoErr(t, Verify(context.Background(), objects, got))
 	objects.corrupt = true
 	if err = Verify(context.Background(), objects, got); !errors.Is(err, ErrIntegrity) {
 		t.Fatalf("corruption not rejected: %v", err)
@@ -158,9 +145,7 @@ func TestCopyRejectsWrongDigestAndInvalidRoutingMetadata(t *testing.T) {
 	objects := &memoryObjects{}
 	plan := Manifest{Format: Format, Digest: "sha256:" + fmt.Sprintf("%064d", 0), RawBytes: 3, SegmentBytes: 64 << 10, Prefix: "archive/test"}
 	_, err := Copy(context.Background(), objects, bytes.NewBufferString("bad"), plan, func(Segment) error { return nil })
-	if !errors.Is(err, ErrIntegrity) {
-		t.Fatalf("wrong digest accepted: %v", err)
-	}
+	testkit.Requiref(t, errors.Is(err, ErrIntegrity), "wrong digest accepted: %v", err)
 	if len(objects.values) != 1 {
 		t.Fatalf("expected orphan candidate object pending DB receipt, got %d", len(objects.values))
 	}

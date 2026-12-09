@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestPlanAppVersionEdgeSelectionMatchesFullCompiler(t *testing.T) {
@@ -42,9 +43,7 @@ func TestPlanAppVersionEdgeSelectionMatchesFullCompiler(t *testing.T) {
 			Policy PolicySnapshot  `json:"policy"`
 		}
 		raw, err := json.Marshal(c.RouteArtifact.Content)
-		if err != nil || json.Unmarshal(raw, &p) != nil || len(p.Routes) != 2 || p.Routes[1].AppID != app.AppID {
-			t.Fatal("unexpected fixture routes", err)
-		}
+		testkit.Require(t, !(err != nil || json.Unmarshal(raw, &p) != nil || len(p.Routes) != 2 || p.Routes[1].AppID != app.AppID), "unexpected fixture routes", err)
 		return c.RouteArtifact, p.Routes, p.Policy
 	}
 	base, before, policy := compile()
@@ -58,18 +57,12 @@ func TestPlanAppVersionEdgeSelectionMatchesFullCompiler(t *testing.T) {
 	got, err := PlanAppVersionEdgeSelection(r.Intent, base, policy, wanted, app.RuntimeID, app.DeploymentGeneration, before, after)
 	mustNoErr(t, err)
 	expected, err := AppVersionEdgeSelectionGrants(full)
-	if err != nil || !reflect.DeepEqual(got, expected) {
-		t.Fatalf("scoped grants differ from full compiler: got %+v want %+v: %v", got, expected, err)
-	}
+	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(got, expected)), "scoped grants differ from full compiler: got %+v want %+v: %v", got, expected, err)
 	prior, err := AppVersionEdgeSelectionGrants(base)
-	if err != nil || len(prior) != 1 || len(got) != 1 || len(got[0].RequiredRouteDigestsByCell) != 2 {
-		t.Fatal("fixture must exercise two cells", err)
-	}
+	testkit.Require(t, !(err != nil || len(prior) != 1 || len(got) != 1 || len(got[0].RequiredRouteDigestsByCell) != 2), "fixture must exercise two cells", err)
 	for cell, digests := range prior[0].RequiredRouteDigestsByCell {
 		current := got[0].RequiredRouteDigestsByCell[cell]
-		if len(digests) != 2 || len(current) != 2 || slices.ContainsFunc(current, func(d string) bool { return slices.Contains(digests, d) }) {
-			t.Fatal("version change failed to replace both path proofs", cell)
-		}
+		testkit.Require(t, !(len(digests) != 2 || len(current) != 2 || slices.ContainsFunc(current, func(d string) bool { return slices.Contains(digests, d) })), "version change failed to replace both path proofs", cell)
 	}
 	stale := base
 	stale.Content = maps.Clone(base.Content)

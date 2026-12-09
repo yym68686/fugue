@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func errorPageDNSFixture() CompileRequest {
@@ -31,23 +32,15 @@ func TestInactiveDNSRequiresExplicitPolicyAndExactStateEvidence(t *testing.T) {
 	}
 	r.CreatedAt = time.Now().Add(24 * time.Hour)
 	replayed, err := Compile(r)
-	if err != nil || !reflect.DeepEqual(compiled.DNSArtifact.Content, replayed.DNSArtifact.Content) {
-		t.Fatal("wall clock changed output", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(compiled.DNSArtifact.Content, replayed.DNSArtifact.Content)), "wall clock changed output", err)
 	r.CreatedAt = time.Time{}
 	after, _ := json.Marshal(r)
-	if string(before) != string(after) {
-		t.Fatal("compiler mutated input")
-	}
+	testkit.Require(t, string(before) == string(after), "compiler mutated input")
 	r.Policy.DNSRouteStateConstraints = nil
 	rebindPlacement(&r)
 	omitted, err := Compile(r)
-	if err != nil || len(flattenedRecords(t, omitted)) != 0 {
-		t.Fatal("implicit policy restored inactive DNS", err)
-	}
-	if !reflect.DeepEqual(compiled.RouteArtifact.Content["routes"], omitted.RouteArtifact.Content["routes"]) {
-		t.Fatal("DNS policy changed route or upstream behavior")
-	}
+	testkit.Require(t, !(err != nil || len(flattenedRecords(t, omitted)) != 0), "implicit policy restored inactive DNS", err)
+	testkit.Require(t, reflect.DeepEqual(compiled.RouteArtifact.Content["routes"], omitted.RouteArtifact.Content["routes"]), "DNS policy changed route or upstream behavior")
 	for name, mutate := range map[string]func(*CompileRequest){
 		"missing state proof": func(r *CompileRequest) {
 			r.RuntimeSnapshot.DNSPlacements[0].Candidates[0].InactiveRoutesVerified = false
@@ -78,9 +71,7 @@ func TestDNSRouteStatePolicyIsBoundedAndCannotEnableDisallowedRoutes(t *testing.
 		{{RecordKind: "custom-domain-target", InactiveBehavior: "omit"}, {RecordKind: "custom-domain-target", InactiveBehavior: "serve_error_page"}},
 	} {
 		p.DNSRouteStateConstraints = rules
-		if ValidatePolicySnapshot(p) == nil {
-			t.Fatal("invalid policy accepted", rules)
-		}
+		testkit.Require(t, ValidatePolicySnapshot(p) != nil, "invalid policy accepted", rules)
 	}
 	p = r.Policy
 	for _, route := range []CompiledRoute{
@@ -88,13 +79,9 @@ func TestDNSRouteStatePolicyIsBoundedAndCannotEnableDisallowedRoutes(t *testing.
 		{RouteIntent: RouteIntent{Enabled: false, Status: "disabled", RoutePolicy: "route_a_only"}},
 		{RouteIntent: RouteIntent{Enabled: false, Status: "unknown", RoutePolicy: "edge_enabled"}},
 	} {
-		if DNSRouteStateAllowed(r.Intent.DNS[0], route, p) {
-			t.Fatal("policy bypassed route state", route)
-		}
+		testkit.Require(t, !DNSRouteStateAllowed(r.Intent.DNS[0], route, p), "policy bypassed route state", route)
 	}
 	for _, status := range []string{"disabled", "unavailable"} {
-		if !DNSRouteStateAllowed(r.Intent.DNS[0], CompiledRoute{RouteIntent: RouteIntent{Enabled: false, Status: status, RoutePolicy: "edge_enabled"}}, p) {
-			t.Fatal("explicit error page rejected", status)
-		}
+		testkit.Require(t, DNSRouteStateAllowed(r.Intent.DNS[0], CompiledRoute{RouteIntent: RouteIntent{Enabled: false, Status: status, RoutePolicy: "edge_enabled"}}, p), "explicit error page rejected", status)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"fugue/internal/lkgcache"
 	"fugue/internal/model"
 	"fugue/internal/platformsafety"
+	"fugue/internal/testkit"
 )
 
 func TestCollectLocalCacheObservationsPassesExactRouteAndDNSGenerations(t *testing.T) {
@@ -33,15 +34,11 @@ func TestCollectLocalCacheObservationsPassesExactRouteAndDNSGenerations(t *testi
 		t.Fatalf("local cache observation count = %d, want 2: %+v", len(observations), observations)
 	}
 	result := platformsafety.EvaluateRollbackAssetPreflight(requirements, LocalCacheEvidence(observations), now)
-	if !result.Pass {
-		t.Fatalf("verified exact local cache generations must pass: %+v", result)
-	}
+	testkit.Requiref(t, result.Pass, "verified exact local cache generations must pass: %+v", result)
 	for _, observation := range observations {
-		if observation.Evidence.State != model.InvariantEvidenceStatePass ||
+		testkit.Requiref(t, !(observation.Evidence.State != model.InvariantEvidenceStatePass ||
 			!strings.Contains(observation.Detail, "verified local cache candidate") &&
-				!strings.Contains(observation.Detail, "verified local cache candidate(s)") {
-			t.Fatalf("unexpected passing observation: %+v", observation)
-		}
+				!strings.Contains(observation.Detail, "verified local cache candidate(s)")), "unexpected passing observation: %+v", observation)
 	}
 }
 
@@ -68,9 +65,7 @@ func TestCollectLocalCacheObservationsSelectsPinnedGenerationInsteadOfPreviousFi
 		inventory,
 		testKeyring(),
 	)
-	if len(observations) != 1 || observations[0].Evidence.State != model.InvariantEvidenceStatePass {
-		t.Fatalf("pinned archived generation must be selected by content, not filename ordering: %+v", observations)
-	}
+	testkit.Requiref(t, !(len(observations) != 1 || observations[0].Evidence.State != model.InvariantEvidenceStatePass), "pinned archived generation must be selected by content, not filename ordering: %+v", observations)
 }
 
 func TestCollectLocalCacheObservationsFailsClosed(t *testing.T) {
@@ -231,9 +226,7 @@ func TestCollectLocalCacheObservationsFailsClosed(t *testing.T) {
 				LocalCacheEvidence(observations),
 				now,
 			)
-			if result.Pass {
-				t.Fatalf("invalid local cache evidence must fail closed: %+v", result)
-			}
+			testkit.Requiref(t, !result.Pass, "invalid local cache evidence must fail closed: %+v", result)
 		})
 	}
 }
@@ -254,9 +247,7 @@ func TestCollectLocalCacheObservationsAllowsRuntimeMaxStaleWindow(t *testing.T) 
 	observations := CollectLocalCacheObservations(
 		[]platformsafety.RollbackAssetRequirement{requirement}, inventory, testKeyring(),
 	)
-	if len(observations) != 1 || observations[0].Evidence.State != model.InvariantEvidenceStatePass {
-		t.Fatalf("signed cache within configured max-stale must remain available: %+v", observations)
-	}
+	testkit.Requiref(t, !(len(observations) != 1 || observations[0].Evidence.State != model.InvariantEvidenceStatePass), "signed cache within configured max-stale must remain available: %+v", observations)
 }
 
 func TestCollectLocalCacheObservationsAllowsConfiguredClockUncertainty(t *testing.T) {
@@ -276,9 +267,7 @@ func TestCollectLocalCacheObservationsAllowsConfiguredClockUncertainty(t *testin
 	observations := CollectLocalCacheObservations(
 		[]platformsafety.RollbackAssetRequirement{requirement}, inventory, testKeyring(),
 	)
-	if len(observations) != 1 || observations[0].Evidence.State != model.InvariantEvidenceStatePass {
-		t.Fatalf("generation time inside explicit clock uncertainty must pass: %+v", observations)
-	}
+	testkit.Requiref(t, !(len(observations) != 1 || observations[0].Evidence.State != model.InvariantEvidenceStatePass), "generation time inside explicit clock uncertainty must pass: %+v", observations)
 }
 
 func TestCollectLocalCacheObservationsUsesVerifiedCopyWhenAnotherCopyIsCorrupt(t *testing.T) {
@@ -306,10 +295,8 @@ func TestCollectLocalCacheObservationsUsesVerifiedCopyWhenAnotherCopyIsCorrupt(t
 	observations := CollectLocalCacheObservations(
 		[]platformsafety.RollbackAssetRequirement{requirement}, inventory, testKeyring(),
 	)
-	if len(observations) != 1 || observations[0].Evidence.State != model.InvariantEvidenceStatePass ||
-		!strings.Contains(observations[0].Detail, "matching_fail=1") {
-		t.Fatalf("one independently verified copy must prove availability while retaining degraded detail: %+v", observations)
-	}
+	testkit.Requiref(t, !(len(observations) != 1 || observations[0].Evidence.State != model.InvariantEvidenceStatePass ||
+		!strings.Contains(observations[0].Detail, "matching_fail=1")), "one independently verified copy must prove availability while retaining degraded detail: %+v", observations)
 }
 
 func TestCollectLocalCacheObservationsVerifiesDNSEnvelopeAndInnerBundle(t *testing.T) {
@@ -398,9 +385,7 @@ func TestCollectLocalCacheObservationsVerifiesDNSEnvelopeAndInnerBundle(t *testi
 				cached.Bundle.Generation = "dnsgen_other"
 				cached.Bundle = bundleauth.SignEdgeDNSBundleWithKeyring(cached.Bundle, testKeyring(), 10*time.Minute)
 				payload, err := json.Marshal(cached)
-				if err != nil {
-					t.Fatalf("marshal mismatched dns payload: %v", err)
-				}
+				testkit.NoErrf(t, err, "marshal mismatched dns payload: %v", err)
 				envelope, err := lkgcache.NewEnvelope(
 					model.PlatformArtifactKindDNSAnswerBundle,
 					requirement.Identity,
@@ -408,9 +393,7 @@ func TestCollectLocalCacheObservationsVerifiesDNSEnvelopeAndInnerBundle(t *testi
 					cached.Bundle.ValidUntil.Add(time.Hour),
 					now,
 				)
-				if err != nil {
-					t.Fatalf("create mismatched dns envelope: %v", err)
-				}
+				testkit.NoErrf(t, err, "create mismatched dns envelope: %v", err)
 				candidate.Data, _ = json.Marshal(envelope)
 				return candidate
 			},
@@ -492,9 +475,7 @@ func localRouteCacheCandidate(
 		CachedAt: generatedAt,
 		Bundle:   bundle,
 	})
-	if err != nil {
-		t.Fatalf("marshal edge route cache fixture: %v", err)
-	}
+	testkit.NoErrf(t, err, "marshal edge route cache fixture: %v", err)
 	return LocalCacheCandidate{
 		Kind:        requirement.Kind,
 		ScopeKey:    requirement.ScopeKey,
@@ -528,9 +509,7 @@ func localDNSCacheCandidate(
 		CachedAt: generatedAt,
 		Bundle:   bundle,
 	})
-	if err != nil {
-		t.Fatalf("marshal dns cache fixture: %v", err)
-	}
+	testkit.NoErrf(t, err, "marshal dns cache fixture: %v", err)
 	data := payload
 	if envelope {
 		wrapped, err := lkgcache.NewEnvelope(
@@ -540,13 +519,9 @@ func localDNSCacheCandidate(
 			bundle.ValidUntil.Add(maxStale),
 			generatedAt,
 		)
-		if err != nil {
-			t.Fatalf("create dns cache envelope fixture: %v", err)
-		}
+		testkit.NoErrf(t, err, "create dns cache envelope fixture: %v", err)
 		data, err = json.Marshal(wrapped)
-		if err != nil {
-			t.Fatalf("marshal dns cache envelope fixture: %v", err)
-		}
+		testkit.NoErrf(t, err, "marshal dns cache envelope fixture: %v", err)
 	}
 	return LocalCacheCandidate{
 		Kind:        requirement.Kind,

@@ -11,6 +11,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/releaseflow"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 type unhealthyRetirementMetrics struct{ calls int }
@@ -45,13 +46,9 @@ func TestIndependentCandidateAbortDoesNotRewriteRetainedCanonicalWorkload(t *tes
 	mustNoErr(t, err)
 	mustNoErr(t, s.abortSafeZeroDowntimeRollout(context.Background(), op, state, "candidate could not be scheduled"))
 	failed, err := st.GetAppRelease(candidate.TenantID, true, state.Candidate.ID)
-	if err != nil || failed.Status != model.AppReleaseStatusFailed {
-		t.Fatal("abort did not persist failed release", err)
-	}
+	testkit.Require(t, !(err != nil || failed.Status != model.AppReleaseStatusFailed), "abort did not persist failed release", err)
 	policy, err := st.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID)
-	if err != nil || policy.StableReleaseID != state.StableRelease.ID || policy.CandidateReleaseID != "" {
-		t.Fatal("abort lost stable traffic", err)
-	}
+	testkit.Require(t, !(err != nil || policy.StableReleaseID != state.StableRelease.ID || policy.CandidateReleaseID != ""), "abort lost stable traffic", err)
 }
 
 func TestWithdrawnRetirementDoesNotDependOnServingBusinessHealth(t *testing.T) {
@@ -114,9 +111,7 @@ func TestFailedUnscheduledCandidateCancelsThenRetiresAfterZeroProof(t *testing.T
 				patches++
 				var patch map[string]any
 				mustNoErr(t, json.NewDecoder(r.Body).Decode(&patch))
-				if objectStringField(objectMapField(patch, "metadata"), "uid") != "deployment-uid" || objectStringField(objectMapField(patch, "metadata"), "resourceVersion") != "1" || nestedObjectValue(patch, "spec", "replicas") != float64(0) {
-					t.Error("cancellation lacks identity/version/zero replicas", patch)
-				}
+				testkit.Check(t, !(objectStringField(objectMapField(patch, "metadata"), "uid") != "deployment-uid" || objectStringField(objectMapField(patch, "metadata"), "resourceVersion") != "1" || nestedObjectValue(patch, "spec", "replicas") != float64(0)), "cancellation lacks identity/version/zero replicas", patch)
 				if scenario == "patch_conflict" {
 					http.Error(w, "conflict", http.StatusConflict)
 					return true
@@ -142,9 +137,7 @@ func TestFailedUnscheduledCandidateCancelsThenRetiresAfterZeroProof(t *testing.T
 			got, err := s.Store.GetAppRelease(app.TenantID, true, old.ID)
 			mustNoErr(t, err)
 			if scenario == "idle" {
-				if patches != 1 || got.Status != model.AppReleaseStatusRetired || f.deleteCalls != 2 || f.proxyCalls != 0 {
-					t.Fatalf("never-started candidate not retired: patches=%d status=%s deletes=%d proxies=%d", patches, got.Status, f.deleteCalls, f.proxyCalls)
-				}
+				testkit.Requiref(t, !(patches != 1 || got.Status != model.AppReleaseStatusRetired || f.deleteCalls != 2 || f.proxyCalls != 0), "never-started candidate not retired: patches=%d status=%s deletes=%d proxies=%d", patches, got.Status, f.deleteCalls, f.proxyCalls)
 			} else if got.Status == model.AppReleaseStatusRetired || f.deleteCalls != 0 {
 				t.Fatalf("retired without zero proof: %s deletes=%d", got.Status, f.deleteCalls)
 			}

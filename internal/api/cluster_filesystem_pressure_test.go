@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"fugue/internal/testkit"
 	"testing"
 )
 
@@ -15,26 +16,18 @@ func TestKubeletFilesystemPressureUsesPhysicalAvailability(t *testing.T) {
 	node.Status.Allocatable = map[string]string{"ephemeral-storage": "700"}
 	storage := buildClusterNodeStorageStats(node, &summary, int64Ptr(140))
 	image := buildClusterNodeImageFilesystemStats(&summary)
-	if storage.UsagePercent == nil || *storage.UsagePercent != 72 || image == nil || image.UsagePercent == nil || *image.UsagePercent != 72 {
-		t.Fatalf("physical availability must determine fullness: node=%+v image=%+v", storage, image)
-	}
-	if *storage.UsedBytes != 650 || *image.UsedBytes != 250 || *storage.AllocatableBytes != 700 || *storage.RequestPercent != 20 || *storage.SchedulableFreeBytes != 560 {
-		t.Fatalf("physical fullness must preserve raw counters and scheduling accounting: node=%+v image=%+v", storage, image)
-	}
+	testkit.Requiref(t, !(storage.UsagePercent == nil || *storage.UsagePercent != 72 || image == nil || image.UsagePercent == nil || *image.UsagePercent != 72), "physical availability must determine fullness: node=%+v image=%+v", storage, image)
+	testkit.Requiref(t, !(*storage.UsedBytes != 650 || *image.UsedBytes != 250 || *storage.AllocatableBytes != 700 || *storage.RequestPercent != 20 || *storage.SchedulableFreeBytes != 560), "physical fullness must preserve raw counters and scheduling accounting: node=%+v image=%+v", storage, image)
 	built := buildClusterNode(node, &summary, nil, false)
 	pressure, _, reason := clusterNodeFilesystemPressure(clusterNodeSnapshot{node: built})
-	if pressure {
-		t.Fatalf("scheduler reservations must not create filesystem pressure: %s", reason)
-	}
+	testkit.Requiref(t, !pressure, "scheduler reservations must not create filesystem pressure: %s", reason)
 	// The same small image-owned byte count on a physically full device must
 	// trigger pressure, even when nodefs is on a different, healthy filesystem.
 	available := uint64(80)
 	summary.Node.Runtime.ImageFS.AvailableBytes = &available
 	built = buildClusterNode(node, &summary, nil, false)
 	pressure, usage, _ := clusterNodeFilesystemPressure(clusterNodeSnapshot{node: built})
-	if !pressure || usage == nil || *usage != 92 {
-		t.Fatalf("image filesystem fullness was masked by image-owned bytes: pressure=%v usage=%v", pressure, usage)
-	}
+	testkit.Requiref(t, !(!pressure || usage == nil || *usage != 92), "image filesystem fullness was masked by image-owned bytes: pressure=%v usage=%v", pressure, usage)
 }
 
 func TestFilesystemUsageMissingAndInvalidAvailability(t *testing.T) {

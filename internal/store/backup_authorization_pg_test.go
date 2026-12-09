@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -87,9 +88,7 @@ func TestPGBackupTenantVisibilityExcludesPlatformRows(t *testing.T) {
 		"artifact": firstBackupFilterResult(backupArtifactFilterClauses(BackupArtifactFilter{TenantID: "tenant-user"})),
 	} {
 		joined := strings.Join(clauses, " ")
-		if !strings.Contains(joined, "tenant_id = $1") || strings.Contains(joined, "tenant_id IS NULL") {
-			t.Fatalf("%s filter must exclude platform rows: %s", name, joined)
-		}
+		testkit.Requiref(t, !(!strings.Contains(joined, "tenant_id = $1") || strings.Contains(joined, "tenant_id IS NULL")), "%s filter must exclude platform rows: %s", name, joined)
 	}
 	mustNoErr(t, mock.ExpectationsWereMet())
 }

@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestColdRecoveryPreflightsActualVolumeAndPreservesRetryIntent(t *testing.T) {
@@ -37,9 +38,7 @@ func TestColdRecoveryPreflightsActualVolumeAndPreservesRetryIntent(t *testing.T)
 		if retained {
 			want = "5Gi"
 		}
-		if err != nil || size != want {
-			t.Fatal("preflight missed actual destination capacity", size, err)
-		}
+		testkit.Require(t, !(err != nil || size != want), "preflight missed actual destination capacity", size, err)
 	}
 }
 
@@ -109,12 +108,8 @@ func TestColdRecoveryPreflightsReplicaStorageBeforeAnyMutation(t *testing.T) {
 			svc := &Service{Store: state}
 			placements, err := svc.coldRecoveryPlacements(context.Background(), c, model.App{TenantID: tenant.ID}, pg, "primary-node")
 			good := scenario == "ready" || scenario == "local-storage"
-			if (err == nil) != good {
-				t.Fatalf("placements=%+v err=%v", placements, err)
-			}
-			if good && (len(placements) != 2 || placements[0].NodeSelector[kubeHostnameLabelKey] != "primary-node" || placements[1].NodeSelector[kubeHostnameLabelKey] != "replica-node") {
-				t.Fatal("storage-compatible distinct hosts were not pinned", placements)
-			}
+			testkit.Requiref(t, (err == nil) == good, "placements=%+v err=%v", placements, err)
+			testkit.Require(t, !(good && (len(placements) != 2 || placements[0].NodeSelector[kubeHostnameLabelKey] != "primary-node" || placements[1].NodeSelector[kubeHostnameLabelKey] != "replica-node")), "storage-compatible distinct hosts were not pinned", placements)
 		})
 	}
 }

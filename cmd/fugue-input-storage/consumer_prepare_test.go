@@ -14,6 +14,7 @@ import (
 
 	"fugue/internal/platformcontrol"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func consumerTestContract() store.ConsumerInputPreparationContract {
@@ -67,9 +68,7 @@ func TestConsumerPreparationPublicTicketPinnedKeyAndStrictDecode(t *testing.T) {
 		"epoch": 0, "horizon": 1, "issued_at": now, "expires_at": now.Add(10 * time.Minute), "inputs": []any{},
 		"tuples": []any{map[string]any{"table": "fugue_platform_expected_consumer_sets", "key": c.ExpectedSetID, "xmin": "1", "ctid": "(1,1)", "relation": 1, "filenode": 1}}, "signature": ""})
 	var ticket store.ConsumerInputPreparationTicket
-	if err := json.Unmarshal(raw, &ticket); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(raw, &ticket))
 	raw, _ = json.Marshal(ticket)
 	ticket.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(private, raw))
 	plan := store.ConsumerInputPreparationPlan{Ticket: ticket, VerificationKey: key}
@@ -87,9 +86,7 @@ func TestConsumerPreparationPublicTicketPinnedKeyAndStrictDecode(t *testing.T) {
 		t.Fatal("expired ticket accepted")
 	}
 	path := filepath.Join(t.TempDir(), "consumer-plan.json")
-	if err := os.WriteFile(path, raw, 0600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(path, raw, 0600))
 	for _, anchor := range []string{"", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{11}, 32))} {
 		t.Setenv("FUGUE_CONSUMER_INPUT_PREPARATION_VERIFICATION_KEY", anchor)
 		if _, err := runConsumerPreparation(t.Context(), "consumer-input-restore", "", path, ""); !errors.Is(err, store.ErrConflict) {

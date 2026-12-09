@@ -15,6 +15,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/routeprobe"
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -40,9 +41,7 @@ func TestBusinessCoverageCompilerInputRoundTrip(t *testing.T) {
 		decoded, err := decode(encoded.Bytes())
 		mustNoErr(t, err)
 		actual, err := platformconfig.RuntimeSnapshotDigest(decoded)
-		if err != nil || actual != digest {
-			t.Fatalf("compiler input changed after storage decode: before=%s after=%s error=%v", digest, actual, err)
-		}
+		testkit.Requiref(t, !(err != nil || actual != digest), "compiler input changed after storage decode: before=%s after=%s error=%v", digest, actual, err)
 	}
 }
 
@@ -177,9 +176,7 @@ func TestBusinessPublicationPreservesDifferentDNSBaselines(t *testing.T) {
 			compiled, err := captureBusinessPublication(source, route, source.Snapshot.CapturedAt)
 			mustNoErr(t, err)
 			allocation := compiled.Selection.BusinessAllocation
-			if compiled.Selection.PrimaryEdgeID != baseline || allocation.Policy.BaselineEdgeID != baseline || allocation.State.BasisPoints[baseline] != 9900 || route.BusinessExploration.BaselineEdgeID != "edge-a" {
-				t.Fatal("initialization replaced a DNS node's serving baseline", allocation)
-			}
+			testkit.Require(t, !(compiled.Selection.PrimaryEdgeID != baseline || allocation.Policy.BaselineEdgeID != baseline || allocation.State.BasisPoints[baseline] != 9900 || route.BusinessExploration.BaselineEdgeID != "edge-a"), "initialization replaced a DNS node's serving baseline", allocation)
 			var evidence businessPublicationEvidence
 			mustNoErr(t, json.Unmarshal(compiled.Evidence, &evidence))
 			if _, err := compileBoundBusinessSelection(evidence, route, source.Snapshot.CapturedAt); err != nil {
@@ -194,9 +191,7 @@ func TestBusinessPublicationPreservesDifferentDNSBaselines(t *testing.T) {
 			nextSource, nextRoute := businessPublicationFixtureForBaselines(t, compiled.Selection, false, nodeID, baselines)
 			nextRoute.BusinessExploration.BaselineEdgeID = "edge-a"
 			next, err := captureBusinessPublication(nextSource, nextRoute, nextSource.Snapshot.CapturedAt)
-			if err != nil || next.Selection.BusinessAllocation.State.Stopped[other] == "" || next.Selection.BusinessAllocation.State.BasisPoints[baseline] != 10000 {
-				t.Fatal("node-local renewal lost stopped predecessor", err)
-			}
+			testkit.Require(t, !(err != nil || next.Selection.BusinessAllocation.State.Stopped[other] == "" || next.Selection.BusinessAllocation.State.BasisPoints[baseline] != 10000), "node-local renewal lost stopped predecessor", err)
 			anchor := route.BusinessExploration.InitialDNSPublications[nodeID]
 			anchor.BaselineEdgeID = other
 			route.BusinessExploration.InitialDNSPublications[nodeID] = anchor
@@ -218,9 +213,7 @@ func TestBusinessPublicationPreservesActualStoppedStateAcrossCapture(t *testing.
 	next, err := captureBusinessPublication(source, route, source.Snapshot.CapturedAt)
 	mustNoErr(t, err)
 	state := next.Selection.BusinessAllocation.State
-	if state.Stopped["edge-b"] != "observed_transport_stop_threshold" || state.BasisPoints["edge-b"] != 0 || !state.LastAdjustedAt.Equal(previous.BusinessAllocation.State.LastAdjustedAt) {
-		t.Fatal("actual serving predecessor stop or cooldown was reset", state)
-	}
+	testkit.Require(t, !(state.Stopped["edge-b"] != "observed_transport_stop_threshold" || state.BasisPoints["edge-b"] != 0 || !state.LastAdjustedAt.Equal(previous.BusinessAllocation.State.LastAdjustedAt)), "actual serving predecessor stop or cooldown was reset", state)
 	var evidence businessPublicationEvidence
 	mustNoErr(t, json.Unmarshal(next.Evidence, &evidence))
 	evidence.Evaluation.Input.Previous = nil
@@ -262,24 +255,18 @@ func TestBusinessPublicationRetainsCapturedPassiveSamples(t *testing.T) {
 	mustNoErr(t, err)
 	var evidence businessPublicationEvidence
 	mustNoErr(t, json.Unmarshal(compiled.Evidence, &evidence))
-	if len(evidence.Evaluation.Input.NetworkSamples) != 1 || evidence.Evaluation.Input.NetworkSamples[0].ID != sample.ID {
-		t.Fatal("derived observation ID omitted the original passive TCP sample")
-	}
+	testkit.Require(t, !(len(evidence.Evaluation.Input.NetworkSamples) != 1 || evidence.Evaluation.Input.NetworkSamples[0].ID != sample.ID), "derived observation ID omitted the original passive TCP sample")
 }
 
 func TestBusinessPublicationReconstructsExactDNSAndServingPredecessor(t *testing.T) {
 	source, route := businessPublicationFixture(t)
 	compiled, err := captureBusinessPublication(source, route, source.Snapshot.CapturedAt)
 	mustNoErr(t, err)
-	if compiled.Selection.Version != model.DNSPhysicalBusinessSelectionVersion || compiled.Selection.BusinessAllocation.State.BasisPoints["edge-b"] != 100 {
-		t.Fatal("explicit bounded exploration did not compile", compiled.Selection)
-	}
+	testkit.Require(t, !(compiled.Selection.Version != model.DNSPhysicalBusinessSelectionVersion || compiled.Selection.BusinessAllocation.State.BasisPoints["edge-b"] != 100), "explicit bounded exploration did not compile", compiled.Selection)
 	var evidence businessPublicationEvidence
 	mustNoErr(t, json.Unmarshal(compiled.Evidence, &evidence))
 	rebuilt, err := compileBoundBusinessSelection(evidence, route, source.Snapshot.CapturedAt)
-	if err != nil || !reflect.DeepEqual(rebuilt, compiled.Selection) {
-		t.Fatal("publication did not replay", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(rebuilt, compiled.Selection)), "publication did not replay", err)
 	for _, scenario := range []string{"path", "baseline", "candidate", "invented_previous", "omitted_candidates", "expired_dns", "unbound_route", "old_fence", "old_digest"} {
 		t.Run(scenario, func(t *testing.T) {
 			var changed businessPublicationEvidence
@@ -363,16 +350,12 @@ func TestBusinessPublicationAppliesOnlyExactOwnedServiceAtomically(t *testing.T)
 			err = applyPhysicalDNSSelections(&projection, policy, selections, now)
 			if scenario != "exact_service" {
 				after, _ := json.Marshal(projection)
-				if err == nil || string(before) != string(after) {
-					t.Fatal("unsafe allocation did not fail atomically", err)
-				}
+				testkit.Require(t, !(err == nil || string(before) != string(after)), "unsafe allocation did not fail atomically", err)
 				return
 			}
 			mustNoErr(t, err)
 			fact := projection.RuntimeSnapshot.DNSSelections[0]
-			if !reflect.DeepEqual(fact.PhysicalSelection, compiled.Selection) || len(fact.PhysicalEvidence) == 0 || projection.Policy.DNSAnswerRules[0].SelectionMode != model.DNSAnswerPolicyKindPhysicalQuality {
-				t.Fatal("verified allocation and evidence were not published together")
-			}
+			testkit.Require(t, !(!reflect.DeepEqual(fact.PhysicalSelection, compiled.Selection) || len(fact.PhysicalEvidence) == 0 || projection.Policy.DNSAnswerRules[0].SelectionMode != model.DNSAnswerPolicyKindPhysicalQuality), "verified allocation and evidence were not published together")
 		})
 	}
 }

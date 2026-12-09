@@ -16,6 +16,7 @@ import (
 
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -128,9 +129,7 @@ func TestEdgeOriginDNSFallbackUsesSameNameserverAsUDP(t *testing.T) {
 			if answer, err := stream.ReadMsg(); err != nil || answer.Id != q.Id || len(answer.Answer) != 1 {
 				t.Fatalf("expected matching TCP answer: %v, %v", answer, err)
 			}
-			if len(calls) != 2 || calls[0] != "udp "+server || calls[1] != "tcp "+server {
-				t.Fatalf("expected UDP and TCP to address %s: %v", server, calls)
-			}
+			testkit.Requiref(t, !(len(calls) != 2 || calls[0] != "udp "+server || calls[1] != "tcp "+server), "expected UDP and TCP to address %s: %v", server, calls)
 		})
 	}
 }
@@ -198,9 +197,7 @@ func TestEdgeOriginDNSLateUDPWhenTCPIsBlocked(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	ips, err := resolver.LookupNetIP(ctx, "ip4", edgeTestServiceHost+".")
-	if err != nil || len(ips) != 1 || !ips[0].IsLoopback() {
-		t.Fatalf("late UDP lookup ips=%v err=%v", ips, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(ips) != 1 || !ips[0].IsLoopback()), "late UDP lookup ips=%v err=%v", ips, err)
 }
 
 func TestEdgeOriginDNSRejectsUnrelatedTCPAnswer(t *testing.T) {
@@ -217,7 +214,5 @@ func TestEdgeOriginDNSRejectsUnrelatedTCPAnswer(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	ips, err := resolver.LookupNetIP(ctx, "ip4", edgeTestServiceHost+".")
-	if err != nil || len(ips) != 1 || !ips[0].IsLoopback() {
-		t.Fatalf("lookup must accept the late UDP answer, not the unrelated TCP answer: ips=%v err=%v", ips, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(ips) != 1 || !ips[0].IsLoopback()), "lookup must accept the late UDP answer, not the unrelated TCP answer: ips=%v err=%v", ips, err)
 }

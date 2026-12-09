@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"math/big"
@@ -39,9 +40,7 @@ func TestCheckpointCourierRequiresExactPeersAndCommitsOnlyVerifiedCapsule(t *tes
 	defer server.Close()
 	addr := strings.TrimPrefix(server.URL, "https://")
 	got, err := fetchCourierCapsule(t.Context(), clientTLS, b, addr)
-	if err != nil || !bytes.Equal(raw, got) {
-		t.Fatalf("exact courier failed: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || !bytes.Equal(raw, got)), "exact courier failed: %v", err)
 	if _, err := fetchCourierCapsule(t.Context(), clientTLS, logCheckpointSeedBinding{
 		LeaseUID: b.LeaseUID, ResourceVersion: b.ResourceVersion + "-other", Pointer: b.Pointer, NodeName: b.NodeName, NodeUID: b.NodeUID,
 	}, addr); err == nil {
@@ -77,9 +76,7 @@ func TestCheckpointCourierRequiresExactPeersAndCommitsOnlyVerifiedCapsule(t *tes
 	}
 	path := filepath.Join(dir, cohortSeedFilename(b))
 	info, err := os.Lstat(path)
-	if err != nil || info.Mode().Perm() != 0600 {
-		t.Fatalf("capsule is not private: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || info.Mode().Perm() != 0600), "capsule is not private: %v", err)
 	if err := installCourierCapsule(t.Context(), dir, b, append(bytes.Clone(got), '\n')); err == nil {
 		t.Fatal("installed altered capsule")
 	}
@@ -88,9 +85,7 @@ func TestCheckpointCourierRequiresExactPeersAndCommitsOnlyVerifiedCapsule(t *tes
 		t.Fatal("overwrote an existing different capsule")
 	}
 	for _, addr := range []string{"0.0.0.0:19000", "127.0.0.1:19000", "1.1.1.1:19000", "10.1.2.3:443", "fixture.test:19000"} {
-		if privateCourierAddress(addr) == nil {
-			t.Fatalf("courier accepted unsafe address %s", addr)
-		}
+		testkit.Requiref(t, privateCourierAddress(addr) != nil, "courier accepted unsafe address %s", addr)
 	}
 	mustNoErr(t, privateCourierAddress("10.1.2.3:19000"))
 }

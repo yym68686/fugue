@@ -13,6 +13,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/routeprobe"
 	"fugue/internal/routeproof"
+	"fugue/internal/testkit"
 )
 
 func TestRetainedRouteProofObservesAppliedSignedLKGWithoutRenewal(t *testing.T) {
@@ -63,25 +64,19 @@ func TestRetainedRouteProofObservesAppliedSignedLKGWithoutRenewal(t *testing.T) 
 			for range 2 {
 				w := request(true)
 				if scenario != "offline" {
-					if w.Code != 503 || w.Header().Get(routeproof.DigestHeader) != "" {
-						t.Fatal("invalid LKG was observed", w)
-					}
+					testkit.Require(t, !(w.Code != 503 || w.Header().Get(routeproof.DigestHeader) != ""), "invalid LKG was observed", w)
 					continue
 				}
-				if w.Code != 204 || w.Header().Get(routeproof.ModeHeader) != routeproof.RetainedLKGMode ||
+				testkit.Require(t, !(w.Code != 204 || w.Header().Get(routeproof.ModeHeader) != routeproof.RetainedLKGMode ||
 					w.Header().Get(routeproof.BundleExpiryHeader) != b.ValidUntil.Format(time.RFC3339Nano) ||
 					w.Header().Get(routeproof.ExpiryHeader) != b.ValidUntil.Add(time.Hour).Format(time.RFC3339Nano) ||
-					w.Header().Get(routeproof.AppTrafficHeader) != "" {
-					t.Fatal("retained proof lost original lease or renewed its deadline", w)
-				}
+					w.Header().Get(routeproof.AppTrafficHeader) != ""), "retained proof lost original lease or renewed its deadline", w)
 				if _, err := routeprobe.ParseResponse(w.Result(), "0123456789abcdef0123456789abcdef", now); err == nil {
 					t.Fatal("retained observation admitted as a new release proof")
 				}
 			}
 			after, _ := s.Bundle()
-			if !reflect.DeepEqual(before, after) {
-				t.Fatal("observation changed immutable serving configuration")
-			}
+			testkit.Require(t, reflect.DeepEqual(before, after), "observation changed immutable serving configuration")
 		})
 	}
 }

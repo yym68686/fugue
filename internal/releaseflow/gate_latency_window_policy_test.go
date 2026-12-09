@@ -2,6 +2,7 @@ package releaseflow
 
 import (
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"testing"
 )
 
@@ -13,14 +14,10 @@ func TestLatencyComparisonWindowPolicyIsExplicitAndBounded(t *testing.T) {
 		policy := &model.AppZeroDowntimePolicy{Enabled: true, Mode: model.AppZeroDowntimeModeSafe, Strategy: model.AppZeroDowntimeStrategyStableCandidate, Gate: &model.AppReleaseGatePolicy{WindowSeconds: 600, LatencyComparisonWindowSeconds: seconds}}
 		err := model.ValidateAppZeroDowntimePolicy(policy)
 		valid := seconds == 0 || seconds >= 600 && seconds <= 3600
-		if (err == nil) != valid {
-			t.Fatalf("window %d err=%v", seconds, err)
-		}
+		testkit.Requiref(t, (err == nil) == valid, "window %d err=%v", seconds, err)
 		if valid {
 			normalized := (ReleaseGateEvaluator{}).NormalizePolicy(policy.Gate)
-			if normalized.WindowSeconds != 600 || normalized.LatencyComparisonWindowSeconds != seconds || normalized.MinCandidateRequests != DefaultAppReleaseGateMinRequests {
-				t.Fatalf("policy changed unrelated gates: %+v", normalized)
-			}
+			testkit.Requiref(t, !(normalized.WindowSeconds != 600 || normalized.LatencyComparisonWindowSeconds != seconds || normalized.MinCandidateRequests != DefaultAppReleaseGateMinRequests), "policy changed unrelated gates: %+v", normalized)
 		}
 	}
 }

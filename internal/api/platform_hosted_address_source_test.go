@@ -10,6 +10,7 @@ import (
 	pc "fugue/internal/platformconfig"
 	"fugue/internal/store"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 func TestHostedAddressProducerPersistsAuthenticatedOperationalInput(t *testing.T) {
@@ -22,14 +23,10 @@ func TestHostedAddressProducerPersistsAuthenticatedOperationalInput(t *testing.T
 	src := platformCompilationSource{PolicyReleaseID: "policy-source", SourceDigest: pin.RouteArtifactDigest, StaticIntentID: "static-source", StaticIntentDigest: pin.TLSArtifactDigest, DNSPolicyID: "dns-policy-source", DNSPolicyDigest: pin.DNSArtifactDigest, HostedSource: pin}
 	req.RuntimeSnapshot.Facts = map[string]any{"configuration_producer": map[string]any{"policy_release_id": src.PolicyReleaseID, "source_digest": src.SourceDigest, "static_intent_artifact_id": src.StaticIntentID, "static_intent_digest": src.StaticIntentDigest, "dns_policy_artifact_id": src.DNSPolicyID, "dns_policy_digest": src.DNSPolicyDigest}}
 	ordinary, e := pc.Compile(req)
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	var old pc.DNSArtifactPayload
 	b, e := json.Marshal(ordinary.DNSArtifact.Content)
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	if e = json.Unmarshal(b, &old); e != nil {
 		t.Fatal(e)
 	}
@@ -39,16 +36,12 @@ func TestHostedAddressProducerPersistsAuthenticatedOperationalInput(t *testing.T
 	rec.Targets = append(slices.Clone(rec.Targets), target)
 	old.Records[0].Values = append(slices.Clone(old.Records[0].Values), target.Address)
 	result, e := pc.CompileWithHostedAddressSource(req, pc.HostedAddressSource{Publication: pin, Prior: old, EffectiveHolds: []pc.HostedAddressHold{{EdgeID: target.EdgeID, EdgeGroupID: target.EdgeGroupID, Address: target.Address}}})
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	if _, e = s.materializePlatformCompilation(t.Context(), result, platformProducerPrincipal(), nil); !errors.Is(e, store.ErrConflict) {
 		t.Fatal("ordinary facts substituted for independent verified full", e)
 	}
 	got, e := s.materializePlatformCompilation(t.Context(), result, platformProducerPrincipal(), nil, src)
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	for _, a := range []struct{ parent bool }{{true}, {false}} {
 		artifact := got.DNSArtifact
 		if a.parent {
@@ -58,12 +51,8 @@ func TestHostedAddressProducerPersistsAuthenticatedOperationalInput(t *testing.T
 			t.Fatal(e)
 		}
 		ref, d, e := pc.HostedAddressAuthority(artifact)
-		if e != nil || ref == nil || *ref != pin || d == "" {
-			t.Fatal("lost materialized reference", ref, e)
-		}
+		testkit.Require(t, !(e != nil || ref == nil || *ref != pin || d == ""), "lost materialized reference", ref, e)
 	}
 	stored, e := s.store.GetPlatformArtifactRuntimeInputContext(t.Context(), got.ReleaseArtifact)
-	if e != nil || !reflect.DeepEqual(stored.HostedAddressReservations, result.InputSnapshot.HostedAddressReservations) {
-		t.Fatal("persisted compact runtime changed reservation", e)
-	}
+	testkit.Require(t, !(e != nil || !reflect.DeepEqual(stored.HostedAddressReservations, result.InputSnapshot.HostedAddressReservations)), "persisted compact runtime changed reservation", e)
 }

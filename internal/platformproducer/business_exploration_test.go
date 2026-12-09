@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestBusinessExplorationConfigurationHasIndependentSingleRouteBoundary(t *testing.T) {
@@ -24,9 +25,7 @@ func TestBusinessExplorationConfigurationHasIndependentSingleRouteBoundary(t *te
 			changed.DNSQueryPolicy.PhysicalRoutes = nil
 		} else {
 			changed.DNSQueryPolicy.PhysicalRoutes[0].BusinessExploration.Mode = mode
-			if validateBusinessExplorationDelta(next, changed) == nil {
-				t.Fatal("changed intent reused sticky-stop identity")
-			}
+			testkit.Require(t, validateBusinessExplorationDelta(next, changed) != nil, "changed intent reused sticky-stop identity")
 			changed.DNSQueryPolicy.PhysicalRoutes[0].BusinessExploration.IntentID = "intent-" + mode
 		}
 		if err := validateBusinessExplorationDelta(next, changed); err != nil {
@@ -51,13 +50,9 @@ func TestBusinessExplorationConfigurationHasIndependentSingleRouteBoundary(t *te
 		case "ownership":
 			changed.Scope = "other"
 		}
-		if validateBusinessExplorationDelta(prior, changed) == nil {
-			t.Fatal("accepted broad configuration change", scenario)
-		}
+		testkit.Require(t, validateBusinessExplorationDelta(prior, changed) != nil, "accepted broad configuration change", scenario)
 	}
-	if next.DNSQueryPolicy.PhysicalRoutes[0].BusinessExploration.Mode != "observe" {
-		t.Fatal("validation mutated independent configuration")
-	}
+	testkit.Require(t, next.DNSQueryPolicy.PhysicalRoutes[0].BusinessExploration.Mode == "observe", "validation mutated independent configuration")
 }
 
 func TestBusinessExplorationRemovalRequiresExpiredLease(t *testing.T) {
@@ -78,12 +73,8 @@ func TestBusinessExplorationRemovalRequiresExpiredLease(t *testing.T) {
 			next.Generation = "after"
 			next.DNSQueryPolicy.PhysicalRoutes = nil
 			err := validateBusinessExplorationDeltaAt(prior, next, scenario.now)
-			if !scenario.now.Before(expires) && err != nil {
-				t.Fatal("expired intent could not be retired", err)
-			}
-			if scenario.now.Before(expires) && err == nil {
-				t.Fatal("active intent was retireable")
-			}
+			testkit.Require(t, !(!scenario.now.Before(expires) && err != nil), "expired intent could not be retired", err)
+			testkit.Require(t, !(scenario.now.Before(expires) && err == nil), "active intent was retireable")
 		})
 	}
 }

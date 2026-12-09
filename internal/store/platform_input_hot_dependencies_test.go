@@ -11,6 +11,7 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 func TestCompilerInputHotDependenciesFollowTypedProducerSources(t *testing.T) {
@@ -23,9 +24,7 @@ func TestCompilerInputHotDependenciesFollowTypedProducerSources(t *testing.T) {
 	makeArtifact := func(policy platformproducer.Policy) model.PlatformArtifact {
 		raw, err := json.Marshal(policy)
 		var content map[string]any
-		if err != nil || json.Unmarshal(raw, &content) != nil {
-			t.Fatal(err)
-		}
+		testkit.Require(t, !(err != nil || json.Unmarshal(raw, &content) != nil), err)
 		scope, err := platformproducer.PolicyScopeForTarget(policy.TargetScope)
 		mustNoErr(t, err)
 		return celldns.Sign(t, model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot,
@@ -36,32 +35,22 @@ func TestCompilerInputHotDependenciesFollowTypedProducerSources(t *testing.T) {
 		{Kind: "artifact", ID: previous.ProducerPolicy.ArtifactID, ExpectedHash: previous.ProducerPolicy.ContentHash}: true,
 		{Kind: "release", ID: previous.ProducerPolicy.ReleaseID}:                                                      true,
 	}
-	if err != nil || len(node.References) != len(want) {
-		t.Fatal("DNS producer omitted its typed source or invented empty static refs", node, err)
-	}
+	testkit.Require(t, !(err != nil || len(node.References) != len(want)), "DNS producer omitted its typed source or invented empty static refs", node, err)
 	for _, ref := range node.References {
-		if !want[ref] {
-			t.Fatal("DNS producer changed exact nested source identity", ref)
-		}
+		testkit.Require(t, want[ref], "DNS producer changed exact nested source identity", ref)
 	}
 	var static platformproducer.Policy
 	for i, policy := range policies {
 		if policy.ID == previous.ProducerPolicy.ArtifactID {
-			if releases[i].ID != previous.ProducerPolicy.ReleaseID {
-				t.Fatal("fixture source activation mismatch")
-			}
+			testkit.Require(t, releases[i].ID == previous.ProducerPolicy.ReleaseID, "fixture source activation mismatch")
 			static, err = platformproducer.Decode(policy)
 		}
 	}
-	if err != nil || static.StaticIntentArtifactID == "" {
-		t.Fatal("missing source policy", err)
-	}
+	testkit.Require(t, !(err != nil || static.StaticIntentArtifactID == ""), "missing source policy", err)
 	static.Mode, static.Serving, static.RequireApplicationDomains, static.RequireRouteDefaults, static.RequireDNSQueryPolicy = "shadow", nil, false, false, false
 	static.DNSPolicyArtifactID, static.DNSPolicyDigest = "", ""
 	node, err = compilerInputArtifactHotNode(makeArtifact(static))
-	if err != nil || len(node.References) != 1 || node.References[0].ID != static.StaticIntentArtifactID {
-		t.Fatal("optional absent projection hid valid static source", node, err)
-	}
+	testkit.Require(t, !(err != nil || len(node.References) != 1 || node.References[0].ID != static.StaticIntentArtifactID), "optional absent projection hid valid static source", node, err)
 	p.DNSSource.ProducerPolicy.ContentHash = "invalid"
 	if _, err := compilerInputArtifactHotNode(makeArtifact(p)); err == nil {
 		t.Fatal("malformed nested source was ignored")
@@ -84,29 +73,19 @@ func TestCompilerInputHotDependenciesRetainDNSPublicationAndProducerAncestors(t 
 		}
 		for _, publication := range req.CellRoutePublications {
 			for _, artifact := range []model.PlatformArtifact{publication.Parent, publication.Route, publication.TLS} {
-				if !has("artifact", artifact.ID, artifact.ContentHash) {
-					t.Fatal("DNS child lost its exact embedded publication ancestor", artifact.ID, node)
-				}
+				testkit.Require(t, has("artifact", artifact.ID, artifact.ContentHash), "DNS child lost its exact embedded publication ancestor", artifact.ID, node)
 			}
-			if !has("release", publication.Reference.ReleaseID, "") || !has("release", publication.ProducerPolicy.ReleaseID, "") {
-				t.Fatal("DNS source lost publication/producer release identity", node)
-			}
+			testkit.Require(t, !(!has("release", publication.Reference.ReleaseID, "") || !has("release", publication.ProducerPolicy.ReleaseID, "")), "DNS source lost publication/producer release identity", node)
 		}
 		if previous := req.PreviousTrafficPublication; previous != nil {
 			for _, artifact := range []model.PlatformArtifact{previous.Parent, previous.Route, previous.TLS, previous.DNS} {
-				if !has("artifact", artifact.ID, artifact.ContentHash) {
-					t.Fatal("DNS transition lost the previous complete publication", artifact.ID, node)
-				}
+				testkit.Require(t, has("artifact", artifact.ID, artifact.ContentHash), "DNS transition lost the previous complete publication", artifact.ID, node)
 			}
 		}
 		for _, policy := range policies {
-			if !has("artifact", policy.ID, policy.ContentHash) {
-				t.Fatal("DNS source lost authorized producer policy", policy.ID, node)
-			}
+			testkit.Require(t, has("artifact", policy.ID, policy.ContentHash), "DNS source lost authorized producer policy", policy.ID, node)
 			policyNode, err := compilerInputArtifactHotNode(policy)
-			if err != nil || len(policyNode.References) < 2 {
-				t.Fatal("producer lost its typed immutable input declarations", policyNode, err)
-			}
+			testkit.Require(t, !(err != nil || len(policyNode.References) < 2), "producer lost its typed immutable input declarations", policyNode, err)
 		}
 	}
 }
@@ -117,17 +96,13 @@ func TestCompilerInputHotTaskReferencesInspectNestedActivitiesAndRefuseInvalidRe
 		map[string]any{"artifact_id": "artifact-neutral"},
 		map[string]any{"deeper": map[string]any{"input_snapshot_digest": input}},
 	}})
-	if err != nil || len(refs) != 2 {
-		t.Fatal("nested task dependencies disappeared", refs, err)
-	}
+	testkit.Require(t, !(err != nil || len(refs) != 2), "nested task dependencies disappeared", refs, err)
 	want := map[inputarchive.HotReference]bool{{Kind: "artifact", ID: "artifact-neutral"}: true, {Kind: "input", ID: input}: true}
 	got := map[inputarchive.HotReference]bool{}
 	for _, ref := range refs {
 		got[ref] = true
 	}
-	if !reflect.DeepEqual(want, got) {
-		t.Fatal("nested dependency identities changed", got)
-	}
+	testkit.Require(t, reflect.DeepEqual(want, got), "nested dependency identities changed", got)
 	for _, payload := range []any{
 		map[string]any{"artifact_id": float64(1)},
 		map[string]any{"input_snapshot_digest": "generation-is-not-a-digest"},
@@ -152,9 +127,7 @@ func TestCompilerInputHotDependenciesBindCompositionAndRejectConflictingLineage(
 		ContentHash: "sha256:" + strings.Repeat("b", 64), Metadata: map[string]string{"input_snapshot_digest": input},
 		Content: map[string]any{"artifact_ids": []string{"child-a", "child-b"}, "lineage": platformconfig.Lineage{InputSnapshotDigest: input}}}
 	node, err := compilerInputArtifactHotNode(artifact)
-	if err != nil || len(node.References) != 3 {
-		t.Fatal("release composition/input edges missing", node, err)
-	}
+	testkit.Require(t, !(err != nil || len(node.References) != 3), "release composition/input edges missing", node, err)
 	artifact.Content["lineage"] = platformconfig.Lineage{InputSnapshotDigest: "sha256:" + strings.Repeat("c", 64)}
 	if _, err = compilerInputArtifactHotNode(artifact); err == nil {
 		t.Fatal("conflicting content/metadata lineage accepted")
@@ -214,9 +187,7 @@ func TestCompilerInputHotRetentionKeepsExactCompilerSources(t *testing.T) {
 			runtime, err := compilerInputArtifactRuntimeNode(artifact)
 			mustNoErr(t, err)
 			for _, ref := range runtime.References {
-				if ref.Kind == "generation" && ref.ArtifactKind == model.PlatformArtifactKindPlatformIntent {
-					t.Fatal("retained source became an operational dependency")
-				}
+				testkit.Require(t, !(ref.Kind == "generation" && ref.ArtifactKind == model.PlatformArtifactKindPlatformIntent), "retained source became an operational dependency")
 			}
 		}
 	}
@@ -237,9 +208,7 @@ func TestCompilerInputHotRetentionRefusesIncompleteOrChangedCompilerSources(t *t
 	} {
 		raw, err := json.Marshal(compiled.RouteArtifact)
 		var artifact model.PlatformArtifact
-		if err != nil || json.Unmarshal(raw, &artifact) != nil {
-			t.Fatal("fixture copy failed")
-		}
+		testkit.Require(t, !(err != nil || json.Unmarshal(raw, &artifact) != nil), "fixture copy failed")
 		change(&artifact)
 		if _, err := compilerInputArtifactHotNode(artifact); err == nil {
 			t.Fatal("incomplete or changed compiler source was treated as a complete graph")

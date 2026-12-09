@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/storageaudit"
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -40,9 +41,7 @@ func TestStorageLifecycleStatusReadsOnlyWorkerProjection(t *testing.T) {
 	}
 	copy := s.StorageLifecycleObservation()
 	copy.Sample.Relations[0].TotalBytes = 999
-	if s.StorageLifecycleObservation().Sample.Relations[0].TotalBytes != 0 {
-		t.Fatal("diagnostic caller changed the sample cache")
-	}
+	testkit.Require(t, s.StorageLifecycleObservation().Sample.Relations[0].TotalBytes == 0, "diagnostic caller changed the sample cache")
 	mock.ExpectQuery(query).WillReturnError(errors.New("transient database failure"))
 	s.lifecycle.Refresh(t.Context(), s.db)
 	if got := s.StorageLifecycleObservation(); got.Sample == nil || got.Sample.DatabaseBytes != 8192 ||

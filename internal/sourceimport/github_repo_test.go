@@ -1,6 +1,7 @@
 package sourceimport
 
 import (
+	"fugue/internal/testkit"
 	"net/url"
 	"os"
 	"os/exec"
@@ -36,9 +37,7 @@ func TestGitHubBuilderChecksOutPinnedTreeAfterBranchAdvances(t *testing.T) {
 	checkFile := func(path, want string) {
 		t.Helper()
 		got, err := os.ReadFile(path)
-		if err != nil || string(got) != want {
-			t.Fatalf("read %s: got %q, %v; want %q", path, got, err, want)
-		}
+		testkit.Requiref(t, !(err != nil || string(got) != want), "read %s: got %q, %v; want %q", path, got, err, want)
 	}
 	fileURL := func(dir string) string { return (&url.URL{Scheme: "file", Path: dir}).String() }
 	dep, origin := filepath.Join(root, "dependency"), filepath.Join(root, "origin")
@@ -62,9 +61,7 @@ func TestGitHubBuilderChecksOutPinnedTreeAfterBranchAdvances(t *testing.T) {
 	run := func(repoURL, sha, dst string) (string, error) {
 		t.Helper()
 		init := buildGitCloneInitContainers(repoURL, "main", sha, "")
-		if len(init) != 1 || init[0]["name"] != "git-checkout" {
-			t.Fatalf("expected a single pinned checkout init container: %#v", init)
-		}
+		testkit.Requiref(t, !(len(init) != 1 || init[0]["name"] != "git-checkout"), "expected a single pinned checkout init container: %#v", init)
 		args := init[0]["command"].([]string)
 		args[len(args)-2] = dst
 		cmd := exec.Command(args[0], args[1:]...)
@@ -104,18 +101,12 @@ func TestGitHubBuilderCheckoutCredentialIsScopedAndNotInArgv(t *testing.T) {
 		init := buildGitCloneInitContainers("https://github.com/example/repo.git", "main", sha, token)
 		command := strings.Join(init[0]["command"].([]string), " ")
 		header := gitHubAuthHeader(token)
-		if strings.Contains(command, token) || strings.Contains(command, header) {
-			t.Fatal("GitHub credential appeared in command arguments")
-		}
+		testkit.Require(t, !(strings.Contains(command, token) || strings.Contains(command, header)), "GitHub credential appeared in command arguments")
 		env := map[string]string{}
 		for _, entry := range init[0]["env"].([]map[string]any) {
 			env[entry["name"].(string)] = entry["value"].(string)
 		}
-		if env["GIT_CONFIG_COUNT"] != "1" || env["GIT_CONFIG_KEY_0"] != "http.https://github.com/.extraheader" || env["GIT_CONFIG_VALUE_0"] != header {
-			t.Fatal("GitHub fetch and submodule commands need the scoped credential")
-		}
-		if sha == "" && (init[0]["name"] != "git-clone" || !strings.Contains(command, "--branch main")) {
-			t.Fatal("the unpinned branch clone path changed")
-		}
+		testkit.Require(t, !(env["GIT_CONFIG_COUNT"] != "1" || env["GIT_CONFIG_KEY_0"] != "http.https://github.com/.extraheader" || env["GIT_CONFIG_VALUE_0"] != header), "GitHub fetch and submodule commands need the scoped credential")
+		testkit.Require(t, !(sha == "" && (init[0]["name"] != "git-clone" || !strings.Contains(command, "--branch main"))), "the unpinned branch clone path changed")
 	}
 }

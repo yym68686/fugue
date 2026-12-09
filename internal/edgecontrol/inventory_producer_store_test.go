@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestAggregatedBootstrapBindsAuthenticatedProducerObservations(t *testing.T) {
@@ -37,9 +38,7 @@ func TestAggregatedBootstrapBindsAuthenticatedProducerObservations(t *testing.T)
 	snapshot, err := restarted.ReadGroupInventory(ctx, group)
 	mustNoErr(t, err)
 	view, err := validateGroupInventory(group, snapshot, true, now.Add(time.Second))
-	if err != nil || len(view.bootstrapEdgeIDs) != 2 || len(view.servingEdgeIDs) != 0 {
-		t.Fatalf("authenticated aggregation lost bootstrap: %+v, %v", view, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(view.bootstrapEdgeIDs) != 2 || len(view.servingEdgeIDs) != 0), "authenticated aggregation lost bootstrap: %+v, %v", view, err)
 	if _, err := validateGroupInventory(group, snapshot, false, now); err == nil {
 		t.Fatal("bootstrap was usable after the first publication")
 	}
@@ -62,9 +61,7 @@ func TestAggregatedBootstrapBindsAuthenticatedProducerObservations(t *testing.T)
 	mustNoErr(t, err)
 	var networkCopy GroupInventorySnapshot
 	mustNoErr(t, json.Unmarshal(raw, &networkCopy))
-	if networkCopy.verifiedProducer != nil {
-		t.Fatal("local producer provenance leaked into the wire format")
-	}
+	testkit.Require(t, networkCopy.verifiedProducer == nil, "local producer provenance leaked into the wire format")
 	if _, err := validateGroupInventory(group, networkCopy, true, now); err == nil {
 		t.Fatal("an aggregate from outside the authenticated store authorized bootstrap")
 	}
@@ -97,12 +94,8 @@ func TestAuthenticatedCellInventoryPreservesIndependentPhysicalDomains(t *testin
 	snapshot, err := restarted.ReadGroupInventory(ctx, group)
 	mustNoErr(t, err)
 	view, err := validateGroupInventory(group, snapshot, false, now)
-	if err != nil || len(view.servingEdgeIDs) != 2 {
-		t.Fatal("one authority cannot combine independent domains", view, err)
-	}
-	if snapshot.Instances[0].FaultDomainID == snapshot.Instances[1].FaultDomainID || snapshot.Instances[0].EdgePoolID == snapshot.Instances[1].EdgePoolID {
-		t.Fatal("aggregate rewrote physical topology")
-	}
+	testkit.Require(t, !(err != nil || len(view.servingEdgeIDs) != 2), "one authority cannot combine independent domains", view, err)
+	testkit.Require(t, !(snapshot.Instances[0].FaultDomainID == snapshot.Instances[1].FaultDomainID || snapshot.Instances[0].EdgePoolID == snapshot.Instances[1].EdgePoolID), "aggregate rewrote physical topology")
 	raw, _ := json.Marshal(snapshot)
 	var unbound GroupInventorySnapshot
 	mustNoErr(t, json.Unmarshal(raw, &unbound))
@@ -155,14 +148,10 @@ func TestInventoryProducerAcceptsReleaseAuditChangeAtSameServingEpoch(t *testing
 	second.Inventory.Instances[0].ReleaseEpoch = second.Inventory.ActiveEpoch.ReleaseEpoch
 	stored, err := store.StoreGroupInventoryProducerHeartbeat(ctx, identity, second, now.Add(time.Second))
 	mustNoErr(t, err)
-	if stored.Sequence != 2 || stored.ActiveEpoch.ReleaseEpoch != second.Inventory.ActiveEpoch.ReleaseEpoch ||
-		len(stored.Instances) != 1 || stored.Instances[0].ReleaseEpoch != second.Inventory.ActiveEpoch.ReleaseEpoch {
-		t.Fatalf("stored inventory did not advance release audit: %+v", stored)
-	}
+	testkit.Requiref(t, !(stored.Sequence != 2 || stored.ActiveEpoch.ReleaseEpoch != second.Inventory.ActiveEpoch.ReleaseEpoch ||
+		len(stored.Instances) != 1 || stored.Instances[0].ReleaseEpoch != second.Inventory.ActiveEpoch.ReleaseEpoch), "stored inventory did not advance release audit: %+v", stored)
 	producer, exists, err := store.ReadGroupInventoryProducerState(ctx, groupID)
-	if err != nil || !exists || producer.Generation != 2 || producer.ActiveEpoch.ReleaseEpoch != second.Inventory.ActiveEpoch.ReleaseEpoch {
-		t.Fatalf("producer state did not advance release audit: state=%+v exists=%t err=%v", producer, exists, err)
-	}
+	testkit.Requiref(t, !(err != nil || !exists || producer.Generation != 2 || producer.ActiveEpoch.ReleaseEpoch != second.Inventory.ActiveEpoch.ReleaseEpoch), "producer state did not advance release audit: state=%+v exists=%t err=%v", producer, exists, err)
 }
 
 func TestInventoryProducerRejectsSlotChangeAtSameServingFence(t *testing.T) {

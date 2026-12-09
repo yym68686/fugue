@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func physicalOrderFixture() CompileRequest {
@@ -27,23 +28,15 @@ func TestPhysicalOrderCompilesExactConfiguredOrder(t *testing.T) {
 	compiled, err := Compile(request)
 	mustNoErr(t, err)
 	record := compiledQueryViews(t, compiled)[0].Records[0]
-	if !reflect.DeepEqual(record.AnswerPolicy.PhysicalOrder, request.Policy.DNSAnswerRules[0].PhysicalOrder) || record.AnswerPolicy.PhysicalSelection != nil {
-		t.Fatal("order changed or invented measurement evidence", record)
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(record.AnswerPolicy.PhysicalOrder, request.Policy.DNSAnswerRules[0].PhysicalOrder) || record.AnswerPolicy.PhysicalSelection != nil), "order changed or invented measurement evidence", record)
 	for _, candidate := range record.Candidates {
-		if candidate.Healthy || candidate.RouteReady || candidate.TLSReady {
-			t.Fatal("configuration fabricated readiness")
-		}
+		testkit.Require(t, !(candidate.Healthy || candidate.RouteReady || candidate.TLSReady), "configuration fabricated readiness")
 	}
 	after, _ := json.Marshal(request)
-	if string(before) != string(after) {
-		t.Fatal("compile mutated caller configuration")
-	}
+	testkit.Require(t, string(before) == string(after), "compile mutated caller configuration")
 	normalized := normalizeDNSAnswerRules(request.Policy.DNSAnswerRules)
 	normalized[0].PhysicalOrder.OrderedEdgeIDs[0] = "foreign"
-	if request.Policy.DNSAnswerRules[0].PhysicalOrder.OrderedEdgeIDs[0] != "edge-b" {
-		t.Fatal("order aliases caller configuration")
-	}
+	testkit.Require(t, request.Policy.DNSAnswerRules[0].PhysicalOrder.OrderedEdgeIDs[0] == "edge-b", "order aliases caller configuration")
 }
 
 func TestPhysicalOrderRejectsAmbiguousAuthority(t *testing.T) {

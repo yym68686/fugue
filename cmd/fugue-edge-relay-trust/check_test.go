@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
 	"testing"
@@ -12,21 +13,15 @@ import (
 func TestCheckPackagesRejectsMismatches(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	out := filepath.Join(t.TempDir(), "trust")
-	if err := createTrust(pilot(), out, now, 3*time.Hour); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, createTrust(pilot(), out, now, 3*time.Hour))
 	get := func(path ...string) string {
 		t.Helper()
 		raw, err := os.ReadFile(filepath.Join(append([]string{out}, path...)...))
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		return string(raw)
 	}
 	var receipt trustReceipt
-	if err := json.Unmarshal([]byte(get("trust-receipt.json")), &receipt); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal([]byte(get("trust-receipt.json")), &receipt))
 	in := checkInput{CA: get("issuer", "ca.pem"), Root: receipt.Root, PolicyVerify: receipt.PolicyVerify}
 	for _, l := range receipt.Leaves {
 		in.Packages = append(in.Packages, leafPackage{peerIdentity: l.peerIdentity, Leaf: l.Leaf,
@@ -35,14 +30,10 @@ func TestCheckPackagesRejectsMismatches(t *testing.T) {
 	check := func(i checkInput, clock time.Time) error {
 		t.Helper()
 		raw, err := json.Marshal(i)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		return checkPackages(bytes.NewReader(raw), clock)
 	}
-	if err := check(in, now); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, check(in, now))
 	for name, mutate := range map[string]func(*checkInput){
 		"another slot's private key": func(i *checkInput) { i.Packages[0].Key = i.Packages[1].Key },
 		"another slot's SAN":         func(i *checkInput) { i.Packages[0].TLSName = "foreign.example.test" },

@@ -3,6 +3,7 @@ package entryfailover
 import (
 	"context"
 	"errors"
+	"fugue/internal/testkit"
 	"testing"
 	"time"
 )
@@ -30,9 +31,7 @@ func TestAutomaticFailoverRequiresTwoVantagesAndManualFailback(t *testing.T) {
 	cycle := func() Decision {
 		t.Helper()
 		got, err := engine.Cycle(context.Background())
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		now = now.Add(10 * time.Second)
 		return got
 	}
@@ -46,16 +45,12 @@ func TestAutomaticFailoverRequiresTwoVantagesAndManualFailback(t *testing.T) {
 		}
 	}
 	got := cycle()
-	if got.Reason != "switched" || got.Selected != "managed" || dns.writes != 1 {
-		t.Fatalf("failover=%+v writes=%d", got, dns.writes)
-	}
+	testkit.Requiref(t, !(got.Reason != "switched" || got.Selected != "managed" || dns.writes != 1), "failover=%+v writes=%d", got, dns.writes)
 	probe.health["west"] = true
 	for i := 0; i < 4; i++ {
 		got = cycle()
 	}
-	if got.Selected != "managed" || dns.writes != 1 {
-		t.Fatalf("manual failback violated: %+v writes=%d", got, dns.writes)
-	}
+	testkit.Requiref(t, !(got.Selected != "managed" || dns.writes != 1), "manual failback violated: %+v writes=%d", got, dns.writes)
 	probe.health["managed"] = false
 	for i := 0; i < 2; i++ {
 		if got := cycle(); got.Reason != "current_failure_unconfirmed" || dns.writes != 1 {
@@ -63,9 +58,7 @@ func TestAutomaticFailoverRequiresTwoVantagesAndManualFailback(t *testing.T) {
 		}
 	}
 	got = cycle()
-	if got.Reason != "switched" || got.Selected != "west" || dns.writes != 2 {
-		t.Fatalf("reverse failover=%+v writes=%d", got, dns.writes)
-	}
+	testkit.Requiref(t, !(got.Reason != "switched" || got.Selected != "west" || dns.writes != 2), "reverse failover=%+v writes=%d", got, dns.writes)
 }
 
 func TestAutomaticFailoverDoesNotInferFailureFromMissingVantage(t *testing.T) {
@@ -77,17 +70,11 @@ func TestAutomaticFailoverDoesNotInferFailureFromMissingVantage(t *testing.T) {
 	engine := Engine{Executor: exec, Collector: probe, Clock: func() time.Time { return now }}
 	for i := 0; i < 5; i++ {
 		got, err := engine.Cycle(context.Background())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got.Selected != "west" || got.Health["west"] != "unknown" {
-			t.Fatalf("missing vantage: %+v", got)
-		}
+		testkit.NoErr(t, err)
+		testkit.Requiref(t, !(got.Selected != "west" || got.Health["west"] != "unknown"), "missing vantage: %+v", got)
 		now = now.Add(10 * time.Second)
 	}
-	if dns.writes != 0 {
-		t.Fatalf("DNS written with one vantage: %d", dns.writes)
-	}
+	testkit.Requiref(t, dns.writes == 0, "DNS written with one vantage: %d", dns.writes)
 }
 
 func TestThreeVantageQuorumAllowsOneDisagreementButNotTwo(t *testing.T) {

@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 )
 
 func TestManagedArchiveConfigurationLoadsSharedReaderAndWriterWithoutEnvironment(t *testing.T) {
@@ -33,9 +34,7 @@ func TestManagedArchiveConfigurationLoadsSharedReaderAndWriterWithoutEnvironment
 	now := time.Now().UTC()
 	account := strings.Repeat("a", 32)
 	config := model.ObjectStorageConfig{AccountID: account, CompilerInputArchive: &model.CompilerInputArchiveBackend{ID: "platform_archive_fixture", AccountID: account, Bucket: "isolated-archive", Prefix: "inputs", State: "provisioning", Reader: reader, Writer: writer, ReaderConfigured: true, WriterConfigured: true, ProtectionVerifiedAt: &now, RetentionPolicySHA256: strings.Repeat("b", 64)}}
-	if err = s.SaveObjectStorageConfig(config); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.SaveObjectStorageConfig(config))
 	if _, configured, err := resolveCompilerInputArchiveConfig(t.Context(), s.db, false); err != nil || configured {
 		t.Fatal("provisioning backend activated", err)
 	}
@@ -44,27 +43,17 @@ func TestManagedArchiveConfigurationLoadsSharedReaderAndWriterWithoutEnvironment
 		t.Fatal("reader barrier disabled before activation", err)
 	}
 	config.CompilerInputArchive.State = "active"
-	if err = s.SaveObjectStorageConfig(config); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.SaveObjectStorageConfig(config))
 	r, configured, err := resolveCompilerInputArchiveConfig(t.Context(), s.db, false)
-	if err != nil || !configured || r.AccessKeyID != "reader-key" || r.SecretAccessKey != "reader-secret" {
-		t.Fatal("shared read configuration unavailable", err)
-	}
+	testkit.Require(t, !(err != nil || !configured || r.AccessKeyID != "reader-key" || r.SecretAccessKey != "reader-secret"), "shared read configuration unavailable", err)
 	w, configured, err := resolveCompilerInputArchiveConfig(t.Context(), s.db, true)
-	if err != nil || !configured || w.AccessKeyID != "writer-key" {
-		t.Fatal("writer role unavailable", err)
-	}
+	testkit.Require(t, !(err != nil || !configured || w.AccessKeyID != "writer-key"), "writer role unavailable", err)
 	rh, _ := r.Fingerprint()
 	wh, _ := w.Fingerprint()
-	if rh != wh {
-		t.Fatal("role changes physical backend binding")
-	}
+	testkit.Require(t, rh == wh, "role changes physical backend binding")
 	tx, finish, err := s.BeginCompilerInputReadLease(context.Background())
 	mustNoErr(t, err)
 	defer finish()
 	r, configured, err = resolveCompilerInputArchiveConfig(t.Context(), tx, false)
-	if err != nil || !configured || r.AccessKeyID != "reader-key" {
-		t.Fatal("transaction-bound resolver failed", err)
-	}
+	testkit.Require(t, !(err != nil || !configured || r.AccessKeyID != "reader-key"), "transaction-bound resolver failed", err)
 }

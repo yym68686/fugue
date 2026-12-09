@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestReleaseRetirementTargetsDeduplicateAppsAndExcludeServingHistory(t *testing.T) {
@@ -32,9 +33,7 @@ func TestReleaseRetirementTargetsDeduplicateAppsAndExcludeServingHistory(t *test
 		}
 	}
 	targets, err := s.ListAppReleaseRetirementTargets(context.Background())
-	if err != nil || len(targets) != 1 || targets[0].AppID != app.ID || targets[0].TenantID != app.TenantID {
-		t.Fatal("target discovery lost isolation or deduplication", targets, err)
-	}
+	testkit.Require(t, !(err != nil || len(targets) != 1 || targets[0].AppID != app.ID || targets[0].TenantID != app.TenantID), "target discovery lost isolation or deduplication", targets, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if _, err := s.ListAppReleaseRetirementTargets(ctx); !errors.Is(err, context.Canceled) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
 	"strings"
@@ -143,18 +144,12 @@ func (f *retirementFake) plan() retirementPreview {
 func TestVolumeRetirementPreviewAndComplete(t *testing.T) {
 	f := newRetirementFake(t)
 	p := f.plan()
-	if !p.CanExecute || len(f.writes) != 0 || p.Plan.Tree.Inode != 9007199254740993 {
-		t.Fatalf("unsafe or imprecise preview: %+v", p)
-	}
+	testkit.Requiref(t, !(!p.CanExecute || len(f.writes) != 0 || p.Plan.Tree.Inode != 9007199254740993), "unsafe or imprecise preview: %+v", p)
 	r, err := executeVolumeRetirement(context.Background(), f.kube, f.host, p, "authorized old replica retirement")
-	if err != nil || r["phase"] != "completed" || len(f.pv) != 0 || len(f.pvc) != 0 {
-		t.Fatalf("result=%v err=%v", r, err)
-	}
+	testkit.Requiref(t, !(err != nil || r["phase"] != "completed" || len(f.pv) != 0 || len(f.pvc) != 0), "result=%v err=%v", r, err)
 	calls := f.hostCalls
 	_, err = executeVolumeRetirement(context.Background(), f.kube, f.host, p, "repeat")
-	if err != nil || f.hostCalls != calls {
-		t.Fatalf("repeat was not idempotent: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || f.hostCalls != calls), "repeat was not idempotent: %v", err)
 }
 
 func TestVolumeRetirementChangedReferencesBlockBeforeDeletion(t *testing.T) {
@@ -179,9 +174,7 @@ func TestVolumeRetirementChangedReferencesBlockBeforeDeletion(t *testing.T) {
 				f.objects = []any{map[string]any{"kind": "StatefulSet", "metadata": map[string]any{"name": "db"}, "spec": map[string]any{"volumeClaimTemplates": []any{map[string]any{"metadata": map[string]any{"name": "archive"}}}}}}
 			}
 			_, err := executeVolumeRetirement(context.Background(), f.kube, f.host, p, "test")
-			if err == nil || len(f.pvc) == 0 || f.hostCalls != 0 {
-				t.Fatalf("unsafe execution: err=%v", err)
-			}
+			testkit.Requiref(t, !(err == nil || len(f.pvc) == 0 || f.hostCalls != 0), "unsafe execution: err=%v", err)
 		})
 	}
 }
@@ -194,18 +187,12 @@ func TestVolumeRetirementResumesNodeFailureAndLostCompletion(t *testing.T) {
 			f.failHost = failure == "node"
 			f.failCompletion = failure == "completion"
 			_, err := executeVolumeRetirement(context.Background(), f.kube, f.host, p, "test")
-			if err == nil || len(f.cm) == 0 {
-				t.Fatal("failure was not durable")
-			}
-			if failure == "node" && len(f.pv) == 0 {
-				t.Fatal("PV lost before successful node deletion")
-			}
+			testkit.Require(t, !(err == nil || len(f.cm) == 0), "failure was not durable")
+			testkit.Require(t, !(failure == "node" && len(f.pv) == 0), "PV lost before successful node deletion")
 			f.failHost = false
 			f.failCompletion = false
 			r, err := executeVolumeRetirement(context.Background(), f.kube, f.host, p, "resume")
-			if err != nil || r["phase"] != "completed" {
-				t.Fatalf("resume=%v %v", r, err)
-			}
+			testkit.Requiref(t, !(err != nil || r["phase"] != "completed"), "resume=%v %v", r, err)
 		})
 	}
 }
@@ -215,9 +202,7 @@ func TestVolumeRetirementReferenceAfterClaimDeletionPreservesData(t *testing.T) 
 	p := f.plan()
 	f.referenceAfterDelete = true
 	_, err := executeVolumeRetirement(context.Background(), f.kube, f.host, p, "test")
-	if err == nil || f.hostCalls != 0 || len(f.pv) == 0 || len(f.pvc) != 0 {
-		t.Fatalf("unsafe partial retirement: %v", err)
-	}
+	testkit.Requiref(t, !(err == nil || f.hostCalls != 0 || len(f.pv) == 0 || len(f.pvc) != 0), "unsafe partial retirement: %v", err)
 }
 
 func TestVolumeRetirementPlanTamperRejected(t *testing.T) {
@@ -242,36 +227,24 @@ func TestVolumeRetirementTerminalJobRequiresExplicitPolicy(t *testing.T) {
 	job := map[string]any{"kind": "Job", "spec": map[string]any{"source": "archive-db-2"}, "status": map[string]any{"conditions": []any{map[string]any{"type": "Failed", "status": "True"}}}}
 	f.objects = []any{job}
 	p := f.plan()
-	if p.CanExecute {
-		t.Fatal("terminal Job history silently ignored")
-	}
+	testkit.Require(t, !p.CanExecute, "terminal Job history silently ignored")
 	p.Plan.AllowTerminalJobs = true
 	blockers, err := reviewRetirement(context.Background(), f.kube, p.Plan, false)
-	if err != nil || len(blockers) > 0 {
-		t.Fatalf("explicit terminal history policy blocked: %v %v", blockers, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(blockers) > 0), "explicit terminal history policy blocked: %v %v", blockers, err)
 	physicalMap(job, "status")["active"] = json.Number("1")
 	blockers, err = reviewRetirement(context.Background(), f.kube, p.Plan, false)
-	if err != nil || len(blockers) == 0 {
-		t.Fatal("active Job allowed")
-	}
+	testkit.Require(t, !(err != nil || len(blockers) == 0), "active Job allowed")
 	delete(physicalMap(job, "status"), "active")
 	physicalMap(job, "status")["conditions"] = []any{map[string]any{"type": "FailureTarget", "status": "True"}}
-	if retirementTerminalJob(job) {
-		t.Fatal("FailureTarget is not terminal completion")
-	}
+	testkit.Require(t, !retirementTerminalJob(job), "FailureTarget is not terminal completion")
 }
 
 func TestVolumeRetirementBroadAdministrativeMountIsNotOwnership(t *testing.T) {
 	for _, source := range []string{"/", "/var/lib", "/var/lib/storage"} {
-		if retirementHasReference(map[string]any{"hostPath": map[string]any{"path": source}}, "archive-db-2", "/var/lib/storage/archive") {
-			t.Fatalf("broad admin mount counted as volume ownership: %s", source)
-		}
+		testkit.Requiref(t, !retirementHasReference(map[string]any{"hostPath": map[string]any{"path": source}}, "archive-db-2", "/var/lib/storage/archive"), "broad admin mount counted as volume ownership: %s", source)
 	}
 	for _, source := range []string{"/var/lib/storage/archive", "/var/lib/storage/archive/data"} {
-		if !retirementHasReference(map[string]any{"hostPath": map[string]any{"path": source}}, "archive-db-2", "/var/lib/storage/archive") {
-			t.Fatalf("missed direct volume mount: %s", source)
-		}
+		testkit.Requiref(t, retirementHasReference(map[string]any{"hostPath": map[string]any{"path": source}}, "archive-db-2", "/var/lib/storage/archive"), "missed direct volume mount: %s", source)
 	}
 }
 
@@ -284,7 +257,5 @@ func TestVolumeRetirementReceiptPreservesLargeInode(t *testing.T) {
 	receipt, err := executeVolumeRetirement(context.Background(), f.kube, f.host, p, "read existing receipt")
 	mustNoErr(t, err)
 	raw, err := json.Marshal(receipt)
-	if err != nil || !strings.Contains(string(raw), `"inode":9007199254740993`) {
-		t.Fatalf("receipt rounded a pinned inode identity: %s %v", raw, err)
-	}
+	testkit.Requiref(t, !(err != nil || !strings.Contains(string(raw), `"inode":9007199254740993`)), "receipt rounded a pinned inode identity: %s %v", raw, err)
 }

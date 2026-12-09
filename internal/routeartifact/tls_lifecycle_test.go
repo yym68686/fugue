@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func tlsLifecycleFixture() platformconfig.CompileRequest {
@@ -26,45 +27,29 @@ func TestTLSDomainLifecycleBindsArtifactsWithoutRenewingEvidence(t *testing.T) {
 	request := tlsLifecycleFixture()
 	before, _ := json.Marshal(request)
 	compiled, err := platformconfig.Compile(request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(compiled.RouteArtifact.Content["tls_allowlist"], compiled.TLSArtifact.Content["tls_allowlist"]) {
-		t.Fatal("route and TLS artifacts disagree on domain authorization")
-	}
+	testkit.NoErr(t, err)
+	testkit.Require(t, reflect.DeepEqual(compiled.RouteArtifact.Content["tls_allowlist"], compiled.TLSArtifact.Content["tls_allowlist"]), "route and TLS artifacts disagree on domain authorization")
 	var states []platformconfig.TLSDomainObservation
 	raw, _ := json.Marshal(compiled.TLSArtifact.Content["domain_states"])
-	if json.Unmarshal(raw, &states) != nil || !reflect.DeepEqual(states, request.RuntimeSnapshot.TLSDomains) || states[0].TLSLastCheckedAt != nil {
-		t.Fatal("original TLS lifecycle timestamps were renewed or omitted")
-	}
+	testkit.Require(t, !(json.Unmarshal(raw, &states) != nil || !reflect.DeepEqual(states, request.RuntimeSnapshot.TLSDomains) || states[0].TLSLastCheckedAt != nil), "original TLS lifecycle timestamps were renewed or omitted")
 	projection, err := Project(compiled.RouteArtifact)
-	if err != nil || len(projection.TLSAllowlist) != 1 || projection.TLSAllowlist[0].TLSStatus != model.AppDomainTLSStatusReady {
-		t.Fatal("domain lifecycle projection missing", err)
-	}
+	testkit.Require(t, !(err != nil || len(projection.TLSAllowlist) != 1 || projection.TLSAllowlist[0].TLSStatus != model.AppDomainTLSStatusReady), "domain lifecycle projection missing", err)
 	for _, group := range []string{"edge-group-a", "edge-group-b"} {
 		bundle, err := MaterializeForGroup(compiled.RouteArtifact, group)
 		want := 0
 		if group == "edge-group-a" {
 			want = 1
 		}
-		if err != nil || len(bundle.TLSAllowlist) != want {
-			t.Fatal("group materialization lost or leaked domain authorization", group, err)
-		}
+		testkit.Require(t, !(err != nil || len(bundle.TLSAllowlist) != want), "group materialization lost or leaked domain authorization", group, err)
 	}
 	after, _ := json.Marshal(request)
-	if string(before) != string(after) {
-		t.Fatal("compilation mutated desired intent or historical facts")
-	}
+	testkit.Require(t, string(before) == string(after), "compilation mutated desired intent or historical facts")
 	request.CreatedAt = request.RuntimeSnapshot.CapturedAt.Add(24 * time.Hour)
 	replay, err := platformconfig.Compile(request)
-	if err != nil || !reflect.DeepEqual(compiled.RouteArtifact.Content, replay.RouteArtifact.Content) || !reflect.DeepEqual(compiled.TLSArtifact.Content, replay.TLSArtifact.Content) {
-		t.Fatal("wall clock changed domain lifecycle compilation", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(compiled.RouteArtifact.Content, replay.RouteArtifact.Content) || !reflect.DeepEqual(compiled.TLSArtifact.Content, replay.TLSArtifact.Content)), "wall clock changed domain lifecycle compilation", err)
 	request.RuntimeSnapshot.TLSDomains[0].TLSStatus = model.AppDomainTLSStatusPending
 	pending, err := platformconfig.Compile(request)
-	if err != nil || pending.Lineage.IntentDigest != compiled.Lineage.IntentDigest || pending.Lineage.PolicyDigest != compiled.Lineage.PolicyDigest || pending.Lineage.InputSnapshotDigest == compiled.Lineage.InputSnapshotDigest {
-		t.Fatal("TLS observation mutated desired intent or lost lineage", err)
-	}
+	testkit.Require(t, !(err != nil || pending.Lineage.IntentDigest != compiled.Lineage.IntentDigest || pending.Lineage.PolicyDigest != compiled.Lineage.PolicyDigest || pending.Lineage.InputSnapshotDigest == compiled.Lineage.InputSnapshotDigest), "TLS observation mutated desired intent or lost lineage", err)
 	// Lifecycle ready cannot authorize DNS without the independent placement
 	// facts required for the same app and compiled route.
 	request = tlsLifecycleFixture()
@@ -113,9 +98,7 @@ func TestTLSDomainLifecycleRejectsUnboundOrFabricatedFacts(t *testing.T) {
 		})
 	}
 	compiled, err := platformconfig.Compile(tlsLifecycleFixture())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	for name, entries := range map[string][]model.EdgeTLSAllowlistEntry{
 		"foreign owner":    {{Hostname: "domain.example.test", AppID: "other", TenantID: "tenant", Status: "verified", TLSStatus: "ready"}},
 		"foreign tenant":   {{Hostname: "domain.example.test", AppID: "app", TenantID: "other", Status: "verified", TLSStatus: "ready"}},

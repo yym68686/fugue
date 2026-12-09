@@ -11,6 +11,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/pgretire/retiretest"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestPostgresSourceRetirementAdmission(t *testing.T) {
@@ -65,14 +66,10 @@ func TestPostgresSourceRetirementAdmission(t *testing.T) {
 			}
 			mustDecodeJSON(t, preview, &plan)
 			ops, _ := st.ListOperationsByApp(app.TenantID, false, app.ID)
-			if !plan.DryRun || !plan.Plan.PreserveStorage || len(ops) != len(priorOps) || mutations != 0 {
-				t.Fatal("preview caused changes")
-			}
+			testkit.Require(t, !(!plan.DryRun || !plan.Plan.PreserveStorage || len(ops) != len(priorOps) || mutations != 0), "preview caused changes")
 			for _, request := range []map[string]any{{"apply": true}, {"apply": true, "expected_source_uid": "wrong", "expected_plan_hash": plan.Plan.PlanHash}} {
 				res := performJSONRequest(t, server, http.MethodPost, path, adminKey, request)
-				if res.Code != 400 && res.Code != 409 {
-					t.Fatalf("unconfirmed apply accepted: %d", res.Code)
-				}
+				testkit.Requiref(t, !(res.Code != 400 && res.Code != 409), "unconfirmed apply accepted: %d", res.Code)
 			}
 			var first model.Operation
 			for i := 0; i < 2; i++ {
@@ -92,9 +89,7 @@ func TestPostgresSourceRetirementAdmission(t *testing.T) {
 				}
 			}
 			after, _ := st.GetBackingService(svc.ID)
-			if !reflect.DeepEqual(before.Spec, after.Spec) || before.OwnerAppID != after.OwnerAppID || mutations != 0 {
-				t.Fatal("admission mutated runtime or desired state")
-			}
+			testkit.Require(t, !(!reflect.DeepEqual(before.Spec, after.Spec) || before.OwnerAppID != after.OwnerAppID || mutations != 0), "admission mutated runtime or desired state")
 			if _, err = st.UnbindBackingService(app.Bindings[0].ID); !errors.Is(err, store.ErrConflict) {
 				t.Fatalf("binding did not remain locked during retirement: %v", err)
 			}

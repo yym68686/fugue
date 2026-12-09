@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestACMEProjectionPreservesExpiredDesiredInput(t *testing.T) {
@@ -18,9 +19,7 @@ func TestACMEProjectionPreservesExpiredDesiredInput(t *testing.T) {
 	mustNoErr(t, projectACMEChallengeIntents(&first, challenges))
 	second := platformIntentProjectionResponse{CapturedAt: now.Add(time.Hour)}
 	mustNoErr(t, projectACMEChallengeIntents(&second, challenges))
-	if len(first.Issues) != 0 || len(second.Issues) != 0 || !reflect.DeepEqual(first.Intent, second.Intent) || len(second.Intent.ACMEChallenges) != 1 || first.RuntimeSnapshot.IntentGeneration != first.Intent.Generation {
-		t.Fatal("time changed desired challenge configuration")
-	}
+	testkit.Require(t, !(len(first.Issues) != 0 || len(second.Issues) != 0 || !reflect.DeepEqual(first.Intent, second.Intent) || len(second.Intent.ACMEChallenges) != 1 || first.RuntimeSnapshot.IntentGeneration != first.Intent.Generation), "time changed desired challenge configuration")
 }
 
 func TestACMEArtifactsCannotEnterTrafficBeforeConsumerSupport(t *testing.T) {

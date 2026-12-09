@@ -12,6 +12,7 @@ import (
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/passiveasn/evidence"
+	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
 )
 
@@ -49,9 +50,7 @@ func TestPassiveASNWriterPostgresAtomicRestartAndFences(t *testing.T) {
 	ctx := t.Context()
 	dsn := testpostgres.Database(t, "")
 	admin, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer admin.Close()
 	exec := func(query string, args ...any) {
 		t.Helper()
@@ -73,9 +72,7 @@ func TestPassiveASNWriterPostgresAtomicRestartAndFences(t *testing.T) {
 	open := func(process string) Repository {
 		t.Helper()
 		db, err := sql.Open("pgx", dsn+"&role="+role+"&application_name="+process)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		return NewRepository(db)
 	}
 	worker := open("passive-writer")
@@ -103,9 +100,7 @@ func TestPassiveASNWriterPostgresAtomicRestartAndFences(t *testing.T) {
 	progress := func(w Repository, owner string, at time.Time) {
 		t.Helper()
 		got, err := w.ReadProgress(ctx)
-		if got.Owner != owner || !got.ObservedAt.Equal(at) || err != nil {
-			t.Fatalf("read progress = %+v, %v; want %s at %s", got, err, owner, at)
-		}
+		testkit.Requiref(t, !(got.Owner != owner || !got.ObservedAt.Equal(at) || err != nil), "read progress = %+v, %v; want %s at %s", got, err, owner, at)
 	}
 	progress(worker, apiOwner, before)
 	sample := passiveASNFixtureSample(now.Truncate(edgequality.PassiveASNInterval).Add(-time.Minute))
@@ -118,9 +113,7 @@ func TestPassiveASNWriterPostgresAtomicRestartAndFences(t *testing.T) {
 	check := func(w Repository, at time.Time, fn func([]byte, evidence.ClosedWindows) ([]byte, error), want bool, wantErr error) {
 		t.Helper()
 		ok, err := w.CommitPassiveASNObservation(ctx, at, edges, batch, fn)
-		if ok != want || !errors.Is(err, wantErr) {
-			t.Fatalf("checkpoint committed=%t err=%v; want %t err=%v", ok, err, want, wantErr)
-		}
+		testkit.Requiref(t, !(ok != want || !errors.Is(err, wantErr)), "checkpoint committed=%t err=%v; want %t err=%v", ok, err, want, wantErr)
 	}
 	read := func(want []byte, count int) {
 		t.Helper()
@@ -135,9 +128,7 @@ func TestPassiveASNWriterPostgresAtomicRestartAndFences(t *testing.T) {
 	exec(write, ownerKey, workerOwner) // Disconnected test fixture only.
 	failure := errors.New("simulated interrupted pass")
 	check(worker, now, func(raw []byte, windows evidence.ClosedWindows) ([]byte, error) {
-		if string(raw) != string(previous) || len(windows.Current) != 1 || windows.Current[0].ID != sample.ID {
-			t.Fatalf("worker did not read its own sample and the previous checkpoint: %v", windows)
-		}
+		testkit.Requiref(t, !(string(raw) != string(previous) || len(windows.Current) != 1 || windows.Current[0].ID != sample.ID), "worker did not read its own sample and the previous checkpoint: %v", windows)
 		for _, lock := range []string{ownerKey, schedulerKey} {
 			var acquired bool
 			if err := admin.QueryRowContext(ctx, tryExclusive, lock).Scan(&acquired); err != nil || acquired {
@@ -151,9 +142,7 @@ func TestPassiveASNWriterPostgresAtomicRestartAndFences(t *testing.T) {
 	// Lose the actual PostgreSQL session after INSERT but before the checkpoint
 	// update. A Go error alone would only exercise an orderly client rollback.
 	committed, err := worker.CommitPassiveASNObservation(ctx, now, edges, batch, func(_ []byte, windows evidence.ClosedWindows) ([]byte, error) {
-		if len(windows.Current) != 1 || windows.Current[0].ID != sample.ID {
-			t.Fatal("session-loss fixture did not reach the sample write")
-		}
+		testkit.Require(t, !(len(windows.Current) != 1 || windows.Current[0].ID != sample.ID), "session-loss fixture did not reach the sample write")
 		var killed bool
 		if err := admin.QueryRowContext(ctx, `SELECT pg_terminate_backend(pid,5000) FROM pg_stat_activity
 			WHERE datname=current_database() AND application_name='passive-writer'`).Scan(&killed); err != nil || !killed {
@@ -161,20 +150,14 @@ func TestPassiveASNWriterPostgresAtomicRestartAndFences(t *testing.T) {
 		}
 		return next, nil
 	})
-	if committed || err == nil {
-		t.Fatalf("a lost session reported a commit: %t %v", committed, err)
-	}
+	testkit.Requiref(t, !(committed || err == nil), "a lost session reported a commit: %t %v", committed, err)
 	read(previous, 0)
-	if err := worker.db.Close(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, worker.db.Close())
 	restarted := open("passive-replacement")
 	defer restarted.db.Close()
 	progress(restarted, workerOwner, before)
 	check(restarted, now, func(raw []byte, windows evidence.ClosedWindows) ([]byte, error) {
-		if string(raw) != string(previous) || len(windows.Current) != 1 || windows.Current[0].ID != sample.ID {
-			t.Fatal("replacement worker did not resume from the committed state")
-		}
+		testkit.Require(t, !(string(raw) != string(previous) || len(windows.Current) != 1 || windows.Current[0].ID != sample.ID), "replacement worker did not resume from the committed state")
 		return next, nil
 	}, true, nil)
 	read(next, 1)
@@ -184,9 +167,7 @@ func TestPassiveASNWriterPostgresAtomicRestartAndFences(t *testing.T) {
 	check(restarted, now.Add(time.Second), never, false, nil) // another process started in the same bucket
 	exec(write, ownerKey, apiOwner)                           // Simulate a rollback before the stale execution arrives.
 	rolledBack, err := restarted.CommitPassiveASNObservation(ctx, now.Add(edgequality.PassiveASNInterval), edges, nil, never)
-	if rolledBack || err != nil {
-		t.Fatalf("rolled-back writer admitted a new bucket: %t, %v", rolledBack, err)
-	}
+	testkit.Requiref(t, !(rolledBack || err != nil), "rolled-back writer admitted a new bucket: %t, %v", rolledBack, err)
 	read(next, 1)
 	progress(restarted, apiOwner, now)
 }

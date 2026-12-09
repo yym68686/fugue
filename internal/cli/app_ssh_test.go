@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestAppSSHConfigPrintsOpenSSHBlock(t *testing.T) {
@@ -42,9 +43,7 @@ func TestAppSSHConfigPrintsOpenSSHBlock(t *testing.T) {
 		"User root",
 		"IdentityFile ~/.ssh/id_ed25519",
 	} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("expected config output to contain %q, got %q", want, out)
-		}
+		testkit.Requiref(t, strings.Contains(out, want), "expected config output to contain %q, got %q", want, out)
 	}
 }
 
@@ -67,12 +66,8 @@ func TestAppSSHConnectReportsMissingLocalSSHBinary(t *testing.T) {
 		"--token", "test-token",
 		"app", "ssh", "agent",
 	}, &stdout, &stderr)
-	if err == nil {
-		t.Fatal("expected missing ssh binary error")
-	}
-	if !strings.Contains(err.Error(), "local ssh binary not found") {
-		t.Fatalf("expected missing ssh binary error, got %v", err)
-	}
+	testkit.Require(t, err != nil, "expected missing ssh binary error")
+	testkit.Requiref(t, strings.Contains(err.Error(), "local ssh binary not found"), "expected missing ssh binary error, got %v", err)
 }
 
 func TestAppSSHConfigRejectsUnsupportedStatus(t *testing.T) {
@@ -92,12 +87,8 @@ func TestAppSSHConfigRejectsUnsupportedStatus(t *testing.T) {
 		"--token", "test-token",
 		"app", "ssh", "config", "agent",
 	}, &stdout, &stderr)
-	if err == nil {
-		t.Fatal("expected unsupported app SSH error")
-	}
-	if !strings.Contains(err.Error(), "app SSH is unsupported") {
-		t.Fatalf("expected unsupported error, got %v", err)
-	}
+	testkit.Require(t, err != nil, "expected unsupported app SSH error")
+	testkit.Requiref(t, strings.Contains(err.Error(), "app SSH is unsupported"), "expected unsupported error, got %v", err)
 }
 
 func TestAppSSHShowJSONRedactsAppSecretsByDefault(t *testing.T) {
@@ -123,12 +114,8 @@ func TestAppSSHShowJSONRedactsAppSecretsByDefault(t *testing.T) {
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
 	out := stdout.String()
-	if strings.Contains(out, "super-secret-value") {
-		t.Fatalf("expected app ssh JSON output to redact app env secret, got %q", out)
-	}
-	if !strings.Contains(out, `"SECRET_TOKEN": "[redacted]"`) {
-		t.Fatalf("expected app ssh JSON output to contain redacted env, got %q", out)
-	}
+	testkit.Requiref(t, !strings.Contains(out, "super-secret-value"), "expected app ssh JSON output to redact app env secret, got %q", out)
+	testkit.Requiref(t, strings.Contains(out, `"SECRET_TOKEN": "[redacted]"`), "expected app ssh JSON output to contain redacted env, got %q", out)
 }
 
 func TestSSHKeyListRendersTable(t *testing.T) {
@@ -162,9 +149,7 @@ func TestSSHKeyListRendersTable(t *testing.T) {
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
 	out := stdout.String()
-	if !strings.Contains(out, "KEY") || !strings.Contains(out, "laptop") || !strings.Contains(out, "SHA256:test") {
-		t.Fatalf("unexpected ssh-key table output: %q", out)
-	}
+	testkit.Requiref(t, !(!strings.Contains(out, "KEY") || !strings.Contains(out, "laptop") || !strings.Contains(out, "SHA256:test")), "unexpected ssh-key table output: %q", out)
 }
 
 func TestSSHKeyAddSendsResolvedTenantID(t *testing.T) {

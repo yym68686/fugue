@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 type delayedProbeBody struct {
@@ -34,12 +35,8 @@ func TestClientDownloadExcludesTimeBeforeFirstPayloadByte(t *testing.T) {
 	response := &http.Response{StatusCode: http.StatusOK, ContentLength: BodyBytes, Header: http.Header{AttestationHeader: {base64.RawURLEncoding.EncodeToString(encoded)}}, Body: &delayedProbeBody{reader: bytes.NewReader(Payload(permit.BodySeed))}}
 	started := time.Now()
 	outcome := receiveProbeResponse(model.EdgeClientProbeOutcome{AttemptID: permit.AttemptID, StartedAt: started}, permit, response)
-	if outcome.Failure != "" || outcome.BytesReceived != BodyBytes || outcome.BodySHA256 != permit.BodySHA256 || outcome.BodySeconds <= 0 {
-		t.Fatal(outcome)
-	}
-	if time.Since(started).Seconds()-outcome.BodySeconds < 0.09 {
-		t.Fatal("initial waiting polluted downstream transfer time", outcome.BodySeconds)
-	}
+	testkit.Require(t, !(outcome.Failure != "" || outcome.BytesReceived != BodyBytes || outcome.BodySHA256 != permit.BodySHA256 || outcome.BodySeconds <= 0), outcome)
+	testkit.Require(t, time.Since(started).Seconds()-outcome.BodySeconds >= 0.09, "initial waiting polluted downstream transfer time", outcome.BodySeconds)
 }
 
 func TestIncompleteOrTransformedProbeNeverBecomesSuccessfulThroughput(t *testing.T) {
@@ -61,8 +58,6 @@ func TestIncompleteOrTransformedProbeNeverBecomesSuccessfulThroughput(t *testing
 			response.Header.Del(AttestationHeader)
 		}
 		outcome := receiveProbeResponse(model.EdgeClientProbeOutcome{AttemptID: permit.AttemptID, StartedAt: time.Now()}, permit, response)
-		if outcome.Failure == "" {
-			t.Fatal("invalid response admitted", scenario)
-		}
+		testkit.Require(t, outcome.Failure != "", "invalid response admitted", scenario)
 	}
 }

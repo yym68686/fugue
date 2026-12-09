@@ -15,6 +15,7 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/edgegroupfront"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 const testCacheWarmupGroup = "edge-group-fixture"
@@ -49,9 +50,7 @@ func TestStandbyDoesNotScheduleOrRetryCacheWarmup(t *testing.T) {
 	s, bundle := newActivationWarmupFixture(t, path, "127.0.0.1:1")
 	s.Config.CaddyAdminURL = admin.URL
 	s.Config.CaddyProxyListenAddr = "127.0.0.1:2"
-	if s.edgeCacheWarmupSignature(bundle, "current") == "" {
-		t.Fatal("fixture is missing a cache warmup route")
-	}
+	testkit.Require(t, s.edgeCacheWarmupSignature(bundle, "current") != "", "fixture is missing a cache warmup route")
 	s.recordEdgeCacheWarmup("earlier-failure", "", edgeWarmupReport{}, 0, errors.New("previous cache warmup failed"))
 	s.cacheWarmupClientFactory = func(_, _ string) *http.Client {
 		t.Error("standby attempted to make a warmup client")
@@ -61,9 +60,7 @@ func TestStandbyDoesNotScheduleOrRetryCacheWarmup(t *testing.T) {
 		mustNoErr(t, s.applyCurrentCaddyConfig(context.Background()))
 		mustNoErr(t, s.maybeWarmupCurrentEdgeCache(context.Background(), bundle, "current"))
 	}
-	if s.caddyWarmupDone != nil || requests.Load() == 0 {
-		t.Fatal("standby must apply Caddy without scheduling an HTTP cache warmup")
-	}
+	testkit.Require(t, !(s.caddyWarmupDone != nil || requests.Load() == 0), "standby must apply Caddy without scheduling an HTTP cache warmup")
 }
 
 func TestCacheWarmupDemotionCancelsOnlyItsRequestsAndResumesOnRollback(t *testing.T) {
@@ -116,17 +113,13 @@ func TestCacheWarmupDemotionCancelsOnlyItsRequestsAndResumesOnRollback(t *testin
 	case <-ctx.Done():
 		t.Fatal("warmup HTTP connection was not canceled")
 	}
-	if s.metrics.CacheWarmupError != 0 {
-		t.Fatal("demotion recorded a false cache warmup failure")
-	}
+	testkit.Require(t, s.metrics.CacheWarmupError == 0, "demotion recorded a false cache warmup failure")
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL, nil)
 	mustNoErr(t, err)
 	resp, err := server.Client().Do(req)
 	mustNoErr(t, err)
 	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("ordinary probe returned %d", resp.StatusCode)
-	}
+	testkit.Requiref(t, resp.StatusCode == http.StatusOK, "ordinary probe returned %d", resp.StatusCode)
 	block.Store(false)
 	write("b", "a", "a", edgegroupfront.ActivationOperationRollback, 2, 2)
 	if err := s.maybeWarmupCurrentEdgeCache(ctx, bundle, "current"); err != nil || s.metrics.CacheWarmupSuccess != 1 {

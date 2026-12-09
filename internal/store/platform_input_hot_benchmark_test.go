@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 // DNS answer bodies are intentionally not dependency identities. The real
@@ -24,9 +25,7 @@ func BenchmarkCompilerInputHotDNSDependencies(b *testing.B) {
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				node, err := compilerInputArtifactHotNode(artifact)
-				if err != nil || len(node.References) != 0 {
-					b.Fatal("invalid dependency benchmark", err)
-				}
+				testkit.Require(b, !(err != nil || len(node.References) != 0), "invalid dependency benchmark", err)
 			}
 		})
 	}

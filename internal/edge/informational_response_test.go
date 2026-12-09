@@ -1,6 +1,7 @@
 package edge
 
 import (
+	"fugue/internal/testkit"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -23,9 +24,7 @@ func TestProxyResponseWritersPreserveFinalStatusAfterContinueAndEarlyHints(t *te
 				w.WriteHeader(http.StatusEarlyHints)
 				// Reading the body sends 100 Continue from the real net/http server.
 				b, err := io.ReadAll(r.Body)
-				if err != nil || len(b) == 0 {
-					t.Error("request body lost", err)
-				}
+				testkit.Check(t, !(err != nil || len(b) == 0), "request body lost", err)
 				w.Header().Set("X-Final-Response", "created")
 				w.WriteHeader(http.StatusCreated)
 				_, _ = w.Write([]byte("created"))

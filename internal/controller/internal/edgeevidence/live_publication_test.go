@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/routeprobe"
+	"fugue/internal/testkit"
 )
 
 func rolloutPublication(digit string, sequence, epoch int) string {
@@ -58,9 +59,7 @@ func TestSafeRolloutLiveProofCanLeadHealthyInventory(t *testing.T) {
 			}
 			got, err := o.ObserveOnce(context.Background(), app, release, 20, now.Add(-time.Minute))
 			want := scenario == "heartbeat lags" || scenario == "heartbeat catches up"
-			if err != nil || got.Ready != want || got.RequiredNodes != 1 {
-				t.Fatalf("unexpected observation: %+v error=%v", got, err)
-			}
+			testkit.Requiref(t, !(err != nil || got.Ready != want || got.RequiredNodes != 1), "unexpected observation: %+v error=%v", got, err)
 		})
 	}
 }
@@ -74,13 +73,9 @@ func TestSafeRolloutPublicationOrderRejectsMalformedVersions(t *testing.T) {
 		"edgegroupbundle_" + strings.Repeat("b", 64) + ".p43.r03",
 		"edgegroupbundle_" + strings.Repeat("b", 64) + ".p18446744073709551616.r3",
 	} {
-		if safeRolloutProofPublicationAtLeast(version, base) {
-			t.Fatal("invalid ordering accepted", version)
-		}
+		testkit.Require(t, !safeRolloutProofPublicationAtLeast(version, base), "invalid ordering accepted", version)
 	}
-	if !safeRolloutProofPublicationAtLeast(base, base) || !safeRolloutProofPublicationAtLeast(rolloutPublication("b", 43, 3), base) {
-		t.Fatal("valid ordering rejected")
-	}
+	testkit.Require(t, !(!safeRolloutProofPublicationAtLeast(base, base) || !safeRolloutProofPublicationAtLeast(rolloutPublication("b", 43, 3), base)), "valid ordering rejected")
 }
 
 func TestSafeRolloutWaitCoversPublicationAndHeartbeatConvergence(t *testing.T) {
@@ -111,9 +106,7 @@ func TestSafeRolloutWaitCoversPublicationAndHeartbeatConvergence(t *testing.T) {
 				return p, nil
 			}
 			got, err := o.WaitForSafeRolloutEdgeRouteBundle(context.Background(), app, release, 20, start.Add(-time.Minute))
-			if err != nil || got.Ready != converges {
-				t.Fatalf("unexpected convergence: %+v error=%v", got, err)
-			}
+			testkit.Requiref(t, !(err != nil || got.Ready != converges), "unexpected convergence: %+v error=%v", got, err)
 			wantElapsed := safeRolloutEdgeBundleWaitTimeout
 			if converges {
 				wantElapsed = 6 * time.Minute
@@ -121,11 +114,9 @@ func TestSafeRolloutWaitCoversPublicationAndHeartbeatConvergence(t *testing.T) {
 			if now.Sub(start) != wantElapsed {
 				t.Fatalf("elapsed=%v want=%v", now.Sub(start), wantElapsed)
 			}
-			if got.Summary["wait_reason_counts"].(map[string]int)[node.ID+":app_traffic_proof_mismatch"] == 0 ||
+			testkit.Requiref(t, !(got.Summary["wait_reason_counts"].(map[string]int)[node.ID+":app_traffic_proof_mismatch"] == 0 ||
 				got.Summary["inventory_applied_versions"].(map[string]string)[node.ID] != node.RouteBundleVersion ||
-				got.Summary["observed_proof_versions"].(map[string]string)[node.ID] != node.RouteBundleVersion {
-				t.Fatalf("missing bounded wait evidence: %+v", got.Summary)
-			}
+				got.Summary["observed_proof_versions"].(map[string]string)[node.ID] != node.RouteBundleVersion), "missing bounded wait evidence: %+v", got.Summary)
 		})
 	}
 }

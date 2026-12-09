@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestUsageSnapshotsDetachValuesAndPartitionVisibility(t *testing.T) {
@@ -28,9 +29,7 @@ func TestUsageSnapshotsDetachValuesAndPartitionVisibility(t *testing.T) {
 	value.MeasurementReasons[0] = "changed"
 	value.Projects[0].Apps[0].MeasurementReasons[0] = "changed"
 	got, ok := cache.Fresh(tenant)
-	if !ok || !reflect.DeepEqual(got, want) {
-		t.Fatalf("published value was changed: %+v", got)
-	}
+	testkit.Requiref(t, !(!ok || !reflect.DeepEqual(got, want)), "published value was changed: %+v", got)
 	*got.ObservedAt = now
 	got.Projects[0].MeasurementReasons[0] = "changed"
 	got.Projects[0].Apps[0].AppID = "changed"
@@ -121,9 +120,7 @@ func TestUsageSnapshotsStaleResponseAndBackgroundFailure(t *testing.T) {
 		return ProjectUsageResponse{}, wantErr
 	}, func(err error) { background <- err })
 	close(release)
-	if err != nil || !reflect.DeepEqual(value, stale) {
-		t.Fatalf("stale value = %+v, %v", value, err)
-	}
+	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(value, stale)), "stale value = %+v, %v", value, err)
 	select {
 	case err := <-background:
 		if !errors.Is(err, wantErr) {

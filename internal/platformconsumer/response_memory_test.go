@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fugue/internal/testkit"
 	"io"
 	"net/http"
 	"strings"
@@ -65,8 +66,6 @@ func BenchmarkPlatformResponseMemory(b *testing.B) {
 	b.ResetTimer()
 	for b.Loop() {
 		var out map[string]any
-		if err := client.json(context.Background(), "http://control.example.test/artifact", "synthetic-token", http.MethodGet, nil, &out); err != nil {
-			b.Fatal(err)
-		}
+		testkit.NoErr(b, client.json(context.Background(), "http://control.example.test/artifact", "synthetic-token", http.MethodGet, nil, &out))
 	}
 }

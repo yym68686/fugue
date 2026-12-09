@@ -9,15 +9,14 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestRunFindRendersResultsAndFollowupCommands(t *testing.T) {
 	t.Parallel()
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/v1/search" {
-			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
-		}
+		testkit.Requiref(t, !(r.Method != http.MethodGet || r.URL.Path != "/v1/search"), "unexpected request %s %s", r.Method, r.URL.Path)
 		if got := r.URL.Query().Get("q"); got != "sample-api-web" {
 			t.Fatalf("expected query sample-api-web, got %q", got)
 		}
@@ -64,9 +63,7 @@ func TestRunFindRendersResultsAndFollowupCommands(t *testing.T) {
 	mustNoErr(t, err)
 	out := stdout.String()
 	for _, want := range []string{"sample-api-web-api", "https://sample-api.example.com", "http://app-123.tenant-123.svc.cluster.local:8000", "next_commands", "fugue --tenant 'Ming Workspace' --project 'sample-api-web' app overview 'sample-api-web-api'"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("expected stdout to contain %q, got %q", want, out)
-		}
+		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
 	}
 }
 
@@ -184,9 +181,7 @@ func TestRunAppDatabaseTablesBuildsCatalogQuery(t *testing.T) {
 		"app", "db", "tables", "demo", "users",
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
-	if !strings.Contains(querySQL, "information_schema.tables") || !strings.Contains(querySQL, "users") {
-		t.Fatalf("expected catalog query with users filter, got %q", querySQL)
-	}
+	testkit.Requiref(t, !(!strings.Contains(querySQL, "information_schema.tables") || !strings.Contains(querySQL, "users")), "expected catalog query with users filter, got %q", querySQL)
 	if !strings.Contains(stdout.String(), "public") || !strings.Contains(stdout.String(), "users") {
 		t.Fatalf("expected table output, got %q", stdout.String())
 	}

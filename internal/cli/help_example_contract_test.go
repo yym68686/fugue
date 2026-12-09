@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 )
@@ -27,15 +28,9 @@ func TestDocumentedCommandExamplesParseWithoutExecution(t *testing.T) {
 				commandRoot := newCLI(&bytes.Buffer{}, &bytes.Buffer{}).newRootCommand()
 				cmd, remaining, err := commandRoot.Find(words)
 				mustNoErr(t, err)
-				if err = cmd.ParseFlags(remaining); err != nil {
-					t.Fatal(err)
-				}
-				if err = cmd.ValidateArgs(cmd.Flags().Args()); err != nil {
-					t.Fatal(err)
-				}
-				if err = cmd.ValidateRequiredFlags(); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, cmd.ParseFlags(remaining))
+				testkit.NoErr(t, cmd.ValidateArgs(cmd.Flags().Args()))
+				testkit.NoErr(t, cmd.ValidateRequiredFlags())
 			})
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fugue/internal/testkit"
 	"os"
 	"strings"
 	"testing"
@@ -15,12 +16,8 @@ func TestParseMode(t *testing.T) {
 
 	for _, value := range []string{"", "auto", "AUTO"} {
 		mode, err := ParseMode(value)
-		if err != nil {
-			t.Fatalf("parse %q: %v", value, err)
-		}
-		if mode != ModeAuto {
-			t.Fatalf("expected auto for %q, got %q", value, mode)
-		}
+		testkit.NoErrf(t, err, "parse %q: %v", value, err)
+		testkit.Requiref(t, mode == ModeAuto, "expected auto for %q, got %q", value, mode)
 	}
 	for _, value := range []string{"always", "never"} {
 		if _, err := ParseMode(value); err != nil {
@@ -55,12 +52,8 @@ func TestDetectorUsesTTYAndEnvFallbacks(t *testing.T) {
 	}
 
 	env := detector.Detect(ModeAuto, ModeAuto)
-	if !env.Stdout.IsTTY || env.Stdout.Width != 120 || env.Stdout.Height != 40 {
-		t.Fatalf("unexpected stdout detection %+v", env.Stdout)
-	}
-	if env.ColorLevel != ColorTrueColor {
-		t.Fatalf("expected truecolor, got %v", env.ColorLevel)
-	}
+	testkit.Requiref(t, !(!env.Stdout.IsTTY || env.Stdout.Width != 120 || env.Stdout.Height != 40), "unexpected stdout detection %+v", env.Stdout)
+	testkit.Requiref(t, env.ColorLevel == ColorTrueColor, "expected truecolor, got %v", env.ColorLevel)
 }
 
 func TestDetectorHonorsNoColorAndNonTTY(t *testing.T) {
@@ -83,12 +76,8 @@ func TestDetectorHonorsNoColorAndNonTTY(t *testing.T) {
 	}
 
 	env := detector.Detect(ModeAuto, ModeAuto)
-	if env.Stdout.IsTTY || env.Stdout.Width != 88 || env.Stdout.Height != 24 {
-		t.Fatalf("unexpected non-tty detection %+v", env.Stdout)
-	}
-	if !env.NoColor || env.ColorLevel != ColorNone {
-		t.Fatalf("expected NO_COLOR to disable color, got no_color=%v level=%v", env.NoColor, env.ColorLevel)
-	}
+	testkit.Requiref(t, !(env.Stdout.IsTTY || env.Stdout.Width != 88 || env.Stdout.Height != 24), "unexpected non-tty detection %+v", env.Stdout)
+	testkit.Requiref(t, !(!env.NoColor || env.ColorLevel != ColorNone), "expected NO_COLOR to disable color, got no_color=%v level=%v", env.NoColor, env.ColorLevel)
 	if level := DetectColorLevel(ModeAlways, false, lookup); level != ColorANSI256 {
 		t.Fatalf("expected --color always to force terminal color capability, got %v", level)
 	}
@@ -99,9 +88,7 @@ func TestPaletteAndGuardedWriter(t *testing.T) {
 
 	palette := Palette{Level: ColorBasic16}
 	colored := palette.Style(RoleSuccess, "ready")
-	if !strings.Contains(colored, "\x1b[32mready\x1b[0m") {
-		t.Fatalf("expected green success styling, got %q", colored)
-	}
+	testkit.Requiref(t, strings.Contains(colored, "\x1b[32mready\x1b[0m"), "expected green success styling, got %q", colored)
 	if got := (Palette{Level: ColorNone}).Style(RoleSuccess, "ready"); got != "ready" {
 		t.Fatalf("expected no-color palette to return plain text, got %q", got)
 	}
@@ -124,9 +111,7 @@ func TestRunBoundedProbeTimesOut(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 		return ProbeResult{CursorRow: 10}
 	})
-	if !result.TimedOut || result.Err == nil {
-		t.Fatalf("expected timed-out probe, got %+v", result)
-	}
+	testkit.Requiref(t, !(!result.TimedOut || result.Err == nil), "expected timed-out probe, got %+v", result)
 	if elapsed := time.Since(start); elapsed > 100*time.Millisecond {
 		t.Fatalf("expected bounded probe to return quickly, took %s", elapsed)
 	}
@@ -138,9 +123,7 @@ func TestRunBoundedProbeReturnsResult(t *testing.T) {
 	result := RunBoundedProbe(context.Background(), DefaultProbeTimeout, func(ctx context.Context) ProbeResult {
 		return ProbeResult{CursorRow: 3, CursorColumn: 9, DefaultForeground: "default", KeyboardEnhancement: true}
 	})
-	if result.TimedOut || result.CursorRow != 3 || result.CursorColumn != 9 || !result.KeyboardEnhancement {
-		t.Fatalf("unexpected probe result %+v", result)
-	}
+	testkit.Requiref(t, !(result.TimedOut || result.CursorRow != 3 || result.CursorColumn != 9 || !result.KeyboardEnhancement), "unexpected probe result %+v", result)
 }
 
 func TestSessionRestoresOnSuccessAndPanic(t *testing.T) {
@@ -158,17 +141,13 @@ func TestSessionRestoresOnSuccessAndPanic(t *testing.T) {
 	}, func(*Session) error {
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("run session: %v", err)
-	}
+	testkit.NoErrf(t, err, "run session: %v", err)
 	for _, want := range []string{escapeAltScreenEnter, escapeCursorHide, escapeBracketedPasteOn, escapeBracketedPasteOff, escapeCursorShow, escapeAltScreenExit} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("expected session output to contain %q, got %q", want, out.String())
 		}
 	}
-	if !controller.enabled || !controller.restored {
-		t.Fatalf("expected raw mode controller to enable and restore, got %+v", controller)
-	}
+	testkit.Requiref(t, !(!controller.enabled || !controller.restored), "expected raw mode controller to enable and restore, got %+v", controller)
 
 	controller = &fakeRawModeController{}
 	out.Reset()
@@ -181,9 +160,7 @@ func TestSessionRestoresOnSuccessAndPanic(t *testing.T) {
 		panic("boom")
 	})
 	var panicErr PanicError
-	if !errors.As(err, &panicErr) {
-		t.Fatalf("expected panic error, got %v", err)
-	}
+	testkit.Requiref(t, errors.As(err, &panicErr), "expected panic error, got %v", err)
 	if !strings.Contains(out.String(), escapeAltScreenExit) || !controller.restored {
 		t.Fatalf("expected panic path to restore terminal, output=%q controller=%+v", out.String(), controller)
 	}
@@ -215,9 +192,7 @@ func TestSessionRestoresOnCanceledAndFatalErrors(t *testing.T) {
 			}, func(*Session) error {
 				return tc.err
 			})
-			if !errors.Is(err, tc.err) {
-				t.Fatalf("expected %v, got %v", tc.err, err)
-			}
+			testkit.Requiref(t, errors.Is(err, tc.err), "expected %v, got %v", tc.err, err)
 			for _, want := range []string{escapeBracketedPasteOff, escapeCursorShow, escapeAltScreenExit} {
 				if !strings.Contains(out.String(), want) {
 					t.Fatalf("expected restore output to contain %q, got %q", want, out.String())

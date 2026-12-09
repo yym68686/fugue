@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fugue/internal/declarativerelease"
+	"fugue/internal/testkit"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -67,16 +68,12 @@ func TestDaemonSetHealthSeparatesRetiredPlacementWithoutIgnoringRequiredPods(t *
 			health := store.localHealth(context.Background(), release, target, nil, now)
 			evidence, err := store.oneWorkloadHealth(context.Background(), release, target, "daemonset", "worker")
 			if scenario == "retired" {
-				if health.State != HealthHealthy || err != nil || len(evidence.RetiredPods) != 1 || evidence.RetiredPods[0].PodUID != "retiring-uid" || evidence.RetiredPods[0].NodeResourceVersion != "20" {
-					t.Fatalf("retired placement was not independently attributed: health=%+v evidence=%+v err=%v", health, evidence, err)
-				}
+				testkit.Requiref(t, !(health.State != HealthHealthy || err != nil || len(evidence.RetiredPods) != 1 || evidence.RetiredPods[0].PodUID != "retiring-uid" || evidence.RetiredPods[0].NodeResourceVersion != "20"), "retired placement was not independently attributed: health=%+v evidence=%+v err=%v", health, evidence, err)
 			} else if health.State != HealthDegraded || err == nil {
 				t.Fatalf("required health constraint was bypassed: health=%+v err=%v", health, err)
 			}
 			for _, action := range client.Actions() {
-				if action.GetVerb() != "get" && action.GetVerb() != "list" {
-					t.Fatalf("health inspection modified cluster: %v", action)
-				}
+				testkit.Requiref(t, !(action.GetVerb() != "get" && action.GetVerb() != "list"), "health inspection modified cluster: %v", action)
 			}
 		})
 	}

@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/backupcredential"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestPostgresBackupWorkerCredentialBackfillAndRotation(t *testing.T) {
@@ -33,19 +34,13 @@ func TestPostgresBackupWorkerCredentialBackfillAndRotation(t *testing.T) {
 		t.Helper()
 		binding := backupcredential.Binding{BackendID: backend.ID}
 		var sealed, sourceHash string
-		if err := db.db.QueryRow(`SELECT id, COALESCE(tenant_id,''), worker_ciphertext, worker_source_sha256,
+		testkit.NoErr(t, db.db.QueryRow(`SELECT id, COALESCE(tenant_id,''), worker_ciphertext, worker_source_sha256,
 encode(sha256(convert_to(ciphertext,'UTF8')),'hex') FROM fugue_backup_backend_secrets WHERE backend_id=$1`,
-			backend.ID).Scan(&binding.SecretID, &binding.TenantID, &sealed, &binding.Revision, &sourceHash); err != nil {
-			t.Fatal(err)
-		}
+			backend.ID).Scan(&binding.SecretID, &binding.TenantID, &sealed, &binding.Revision, &sourceHash))
 		got, err := envelope.Open(binding, sealed)
-		if sourceHash != binding.Revision || got != want || err != nil {
-			t.Fatalf("backup worker credential did not match its legacy source: %v", err)
-		}
+		testkit.Requiref(t, !(sourceHash != binding.Revision || got != want || err != nil), "backup worker credential did not match its legacy source: %v", err)
 		forUse, err := db.GetBackupBackendForUse(backend.ID, "", true)
-		if err != nil || forUse.Credentials != want {
-			t.Fatalf("legacy API credential did not match: %v", err)
-		}
+		testkit.Requiref(t, !(err != nil || forUse.Credentials != want), "legacy API credential did not match: %v", err)
 	}
 	if n, err := db.BackfillBackupWorkerCredentials(t.Context(), 1); n != 1 || err != nil {
 		t.Fatalf("backfill converted %d rows: %v", n, err)

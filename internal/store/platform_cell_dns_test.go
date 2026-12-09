@@ -15,6 +15,7 @@ import (
 	"fugue/internal/platformcontrol"
 	"fugue/internal/testfixture/celldns"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -25,9 +26,7 @@ func TestCellDNSPublicationAndLKGPostgres(t *testing.T) {
 		t.Skip("set disposable test database")
 	}
 	u, err := url.Parse(address)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("requires disposable loopback database")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires disposable loopback database")
 	testCellDNSPublication(t, address, false)
 	t.Run("authorized sources", func(t *testing.T) { testCellDNSPublication(t, address, false, true) })
 	t.Run("authorized transition", func(t *testing.T) { testCellDNSPublication(t, address, true, true) })
@@ -67,9 +66,7 @@ func TestCellDNSPublicationWithSourceAuthorization(t *testing.T) {
 func testDNSPublicationAdmissionRefusesLongContention(t *testing.T, s *Store, parent model.PlatformArtifact) {
 	t.Helper()
 	before, err := s.GetPlatformLKG(parent.ArtifactKind, parent.ScopeKey)
-	if err != nil || before == nil {
-		t.Fatal("verified baseline missing", err)
-	}
+	testkit.Require(t, !(err != nil || before == nil), "verified baseline missing", err)
 	// Use a neutral policy in the same scope so the delay cannot alter the DNS
 	// publication or borrow its existing LKG as a new positive checkpoint.
 	successor, err := s.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindEdgeRankingPolicy, Scope: parent.Scope, Generation: "bounded-budget-successor", Content: map[string]any{"weights": map[string]any{"latency": 1}}})
@@ -105,9 +102,7 @@ func testDNSPublicationAdmissionRefusesLongContention(t *testing.T, s *Store, pa
 		t.Fatal("fresh publication failed after contention cleared", err)
 	}
 	after, err := s.GetPlatformLKG(parent.ArtifactKind, parent.ScopeKey)
-	if err != nil || after == nil || after.ID != before.ID || after.VerifiedByReleaseID != before.VerifiedByReleaseID || !after.ExpiresAt.Equal(before.ExpiresAt) {
-		t.Fatal("publication wait renewed or replaced verified LKG", err)
-	}
+	testkit.Require(t, !(err != nil || after == nil || after.ID != before.ID || after.VerifiedByReleaseID != before.VerifiedByReleaseID || !after.ExpiresAt.Equal(before.ExpiresAt)), "publication wait renewed or replaced verified LKG", err)
 	t.Logf("bounded refusal and fresh publication completed in %s", time.Since(started))
 }
 
@@ -131,9 +126,7 @@ func testDNSReferencesIndependentOfSourceHeartbeats(t *testing.T, s *Store, chil
 	parent := model.PlatformArtifact{ScopeKey: child.ScopeKey, Content: map[string]any{"publication_role": platformconfig.PublicationRoleCellDNS}}
 	started := time.Now()
 	mustNoErr(t, s.pgLoadCellDNSReferences(ctx, tx, parent, state))
-	if len(state.ExpectedConsumerSets) != 0 || len(state.PlatformConsumerInstances) != 0 || len(state.PlatformShadowConsumers) != 0 {
-		t.Fatal("DNS routing dependency loaded unrelated source consumer state")
-	}
+	testkit.Require(t, !(len(state.ExpectedConsumerSets) != 0 || len(state.PlatformConsumerInstances) != 0 || len(state.PlatformShadowConsumers) != 0), "DNS routing dependency loaded unrelated source consumer state")
 	mustNoErr(t, validateCellDNSReferencesInState(state, child, celldns.Keys()))
 	t.Logf("DNS reference authorization completed with source consumer tables exclusively locked: %s", time.Since(started))
 }
@@ -152,9 +145,7 @@ func TestCellDNSAdmissionReportsBusySourceSeparately(t *testing.T) {
 	mustNoErr(t, err)
 	s := &Store{db: db}
 	err = s.pgLoadCellDNSReferences(t.Context(), tx, parent, &storeProjection{PlatformArtifacts: []model.PlatformArtifact{child}})
-	if !errors.Is(err, ErrConflict) || PlatformReleaseFailureStage(err) != PlatformReleaseStageDNSRoutingSourceBusy {
-		t.Fatalf("source lock failure lost its retryable rejection stage: %v", err)
-	}
+	testkit.Requiref(t, !(!errors.Is(err, ErrConflict) || PlatformReleaseFailureStage(err) != PlatformReleaseStageDNSRoutingSourceBusy), "source lock failure lost its retryable rejection stage: %v", err)
 	mustNoErr(t, tx.Rollback())
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
@@ -192,12 +183,8 @@ func TestCellDNSAdmissionRejectsChangedReferencedAuthority(t *testing.T) {
 				state.PlatformReleaseLanes = append(state.PlatformReleaseLanes, model.PlatformReleaseLane{LaneKey: v.LaneKey, ActiveReleaseID: v.ID, FencingToken: v.FencingToken})
 			}
 			err := validateCellDNSReferencesInState(state, c.DNSArtifact, celldns.Keys())
-			if !errors.Is(err, ErrConflict) {
-				t.Fatal("stale dependency admitted")
-			}
-			if PlatformReleaseFailureStage(err) != "routing_source_selection" {
-				t.Fatal("source failure lost diagnostic stage", err)
-			}
+			testkit.Require(t, errors.Is(err, ErrConflict), "stale dependency admitted")
+			testkit.Require(t, PlatformReleaseFailureStage(err) == "routing_source_selection", "source failure lost diagnostic stage", err)
 		})
 	}
 }
@@ -209,9 +196,7 @@ func TestDNSAuthorityTransitionPublicationAndLKGPostgres(t *testing.T) {
 		t.Skip("set disposable test database")
 	}
 	u, err := url.Parse(address)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("requires disposable loopback database")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires disposable loopback database")
 	testCellDNSPublication(t, address, true)
 }
 
@@ -312,9 +297,7 @@ func testCellDNSPublication(t *testing.T, address string, transition bool, sourc
 		mustNoErr(t, err)
 		set, err = s.CreatePlatformExpectedConsumerSet(set)
 		mustNoErr(t, err)
-		if set.RequiredCardinality != 1 || len(set.Consumers) != 1 || set.Consumers[0].Component != model.PlatformConsumerComponentDNSServer {
-			t.Fatal("DNS enrolled routing receipts")
-		}
+		testkit.Require(t, !(set.RequiredCardinality != 1 || len(set.Consumers) != 1 || set.Consumers[0].Component != model.PlatformConsumerComponentDNSServer), "DNS enrolled routing receipts")
 		member := set.Consumers[0]
 		claims := platformcontrol.PlatformComponentIdentityClaims{CredentialID: "kubernetes:test-system:dns-account:pod-a", Component: member.Component, NodeID: member.NodeID, AuthorityID: member.AuthorityID, ScopeKey: parent.ScopeKey, ArtifactKinds: []string{child.ArtifactKind}}
 		keys := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "identity", Keys: map[string]string{"identity": "synthetic-component-identity"}}
@@ -378,9 +361,7 @@ func testCellDNSPublication(t *testing.T, address string, transition bool, sourc
 	started = time.Now()
 	_, _, _, _, err = s.ReleasePlatformArtifact(parent.ID, grayRequest, testPlatformPrincipal())
 	tx.Rollback()
-	if !errors.Is(err, ErrConflict) || time.Since(started) > 2*time.Second {
-		t.Fatal("DNS did not fail promptly during a Cell mutation", err)
-	}
+	testkit.Require(t, !(!errors.Is(err, ErrConflict) || time.Since(started) > 2*time.Second), "DNS did not fail promptly during a Cell mutation", err)
 	if withSources {
 		producerScope := "platform-config-producer"
 		if !retained {
@@ -395,9 +376,7 @@ func testCellDNSPublication(t *testing.T, address string, transition bool, sourc
 		started := time.Now()
 		err = s.ValidateDNSPublicationReferences(compiled.DNSArtifact)
 		tx.Rollback()
-		if !errors.Is(err, ErrConflict) || time.Since(started) > 2*time.Second {
-			t.Fatal("DNS did not fail promptly during a producer policy mutation", err)
-		}
+		testkit.Require(t, !(!errors.Is(err, ErrConflict) || time.Since(started) > 2*time.Second), "DNS did not fail promptly during a producer policy mutation", err)
 	}
 
 	_, gray, _, _, err := s.ReleasePlatformArtifact(parent.ID, grayRequest, testPlatformPrincipal())
@@ -442,9 +421,7 @@ func testCellDNSPublication(t *testing.T, address string, transition bool, sourc
 			if _, err := s.db.Exec("UPDATE fugue_platform_artifact_releases SET verification_state=$1 WHERE id=$2", restore, id); err != nil {
 				t.Fatal(err)
 			}
-			if !errors.Is(rejected, ErrConflict) {
-				t.Fatal("PostgreSQL accepted failed historical or current authority", id, rejected)
-			}
+			testkit.Require(t, errors.Is(rejected, ErrConflict), "PostgreSQL accepted failed historical or current authority", id, rejected)
 		}
 	}
 
@@ -471,22 +448,16 @@ func testCellDNSPublication(t *testing.T, address string, transition bool, sourc
 		lkg, err := s.GetPlatformLKG(kind, parent.ScopeKey)
 		mustNoErr(t, err)
 		if kind == model.PlatformArtifactKindEdgeRouteBundle || kind == model.PlatformArtifactKindCaddyRouteConfig {
-			if lkg != nil {
-				t.Fatal("DNS wrote a route/TLS LKG")
-			}
+			testkit.Require(t, lkg == nil, "DNS wrote a route/TLS LKG")
 		} else if lkg == nil || lkg.VerifiedByReleaseID != full.ID {
 			t.Fatal("DNS recovery members incomplete", kind)
 		}
 	}
 	if withSources {
 		snapshot, err := s.ObserveDNSRouteSources(context.Background(), child)
-		if err != nil || len(snapshot.Scopes) != len(req.Intent.DNSRouteSources) || snapshot.SelectionDigest == "" {
-			t.Fatal("coherent source observation failed", err)
-		}
+		testkit.Require(t, !(err != nil || len(snapshot.Scopes) != len(req.Intent.DNSRouteSources) || snapshot.SelectionDigest == ""), "coherent source observation failed", err)
 		for _, scope := range snapshot.Scopes {
-			if len(scope.Publications) != 1 || scope.Publications[0].Selections[0] != "full" {
-				t.Fatal("source observation lost selected full publication")
-			}
+			testkit.Require(t, !(len(scope.Publications) != 1 || scope.Publications[0].Selections[0] != "full"), "source observation lost selected full publication")
 		}
 
 		tx, err := s.db.BeginTx(context.Background(), nil)
@@ -505,9 +476,7 @@ func testCellDNSPublication(t *testing.T, address string, transition bool, sourc
 		started := time.Now()
 		_, err = s.ObserveDNSRouteSources(context.Background(), child)
 		tx.Rollback()
-		if err != nil || time.Since(started) > 2*time.Second {
-			t.Fatal("read-only source observation waited on a publication row lock", err)
-		}
+		testkit.Require(t, !(err != nil || time.Since(started) > 2*time.Second), "read-only source observation waited on a publication row lock", err)
 
 	}
 	testDNSPublicationSuccessorGuard(t, s, req, parent, shadow, gray, full)
@@ -521,15 +490,11 @@ func testCellDNSPublication(t *testing.T, address string, transition bool, sourc
 	guarded := func(channel string) model.PlatformArtifactReleaseRequest {
 		t.Helper()
 		lkg, err := s.GetPlatformLKG(parent.ArtifactKind, parent.ScopeKey)
-		if err != nil || lkg == nil {
-			t.Fatal("missing guarded promotion baseline", err)
-		}
+		testkit.Require(t, !(err != nil || lkg == nil), "missing guarded promotion baseline", err)
 		guard := &model.PlatformDNSPublicationPrecondition{LKGID: lkg.ID, VerificationEvidenceHash: lkg.VerificationEvidenceHash, Lanes: map[string]*model.PlatformPublicationPrecondition{}}
 		for _, lane := range []string{"shadow", "gray", "full"} {
 			a, r, found, err := s.GetActivePlatformArtifact(parent.ArtifactKind, parent.ScopeKey, lane)
-			if err != nil || !found {
-				t.Fatal("missing exact DNS lane", err)
-			}
+			testkit.Require(t, !(err != nil || !found), "missing exact DNS lane", err)
 			ref := &model.PlatformPublicationPrecondition{ArtifactID: a.ID, ContentHash: a.ContentHash, ReleaseID: r.ID, FencingToken: r.FencingToken}
 			guard.Lanes[lane] = ref
 			if r.ID == lkg.VerifiedByReleaseID {
@@ -553,17 +518,13 @@ func testCellDNSPublication(t *testing.T, address string, transition bool, sourc
 	_, full, _, _, err = s.ReleasePlatformArtifact(parent.ID, guarded("full"), testPlatformPrincipal())
 	mustNoErr(t, err)
 	previousLKG, err := s.GetPlatformLKG(parent.ArtifactKind, parent.ScopeKey)
-	if err != nil || previousLKG == nil || previousLKG.ArtifactID == parent.ID {
-		t.Fatal("publishing full replaced LKG before successor verification", err)
-	}
+	testkit.Require(t, !(err != nil || previousLKG == nil || previousLKG.ArtifactID == parent.ID), "publishing full replaced LKG before successor verification", err)
 	report(full, 19, fullCaps, false)
 	if _, _, _, _, err = s.VerifyPlatformArtifactReleaseLKG(full.ID, completePlatformVerificationRequest(full.FencingToken, false), testPlatformPrincipal()); !errors.Is(err, ErrConflict) {
 		t.Fatal("negative full observations replaced positive LKG", err)
 	}
 	stillRetained, err := s.GetPlatformLKG(parent.ArtifactKind, parent.ScopeKey)
-	if err != nil || stillRetained == nil || stillRetained.ID != previousLKG.ID {
-		t.Fatal("failed verification lost previous positive LKG", err)
-	}
+	testkit.Require(t, !(err != nil || stillRetained == nil || stillRetained.ID != previousLKG.ID), "failed verification lost previous positive LKG", err)
 	report(full, 20, fullCaps, true)
 	if _, _, _, _, err = s.VerifyPlatformArtifactReleaseLKG(full.ID, completePlatformVerificationRequest(full.FencingToken, false), testPlatformPrincipal()); err != nil {
 		t.Fatal("observed successor full LKG failed", err)

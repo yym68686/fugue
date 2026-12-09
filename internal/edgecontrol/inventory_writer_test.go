@@ -15,6 +15,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
+	"fugue/internal/testkit"
 )
 
 func TestGroupInventoryHeartbeatAuthenticatesAndAdvancesExactGroupCAS(t *testing.T) {
@@ -63,29 +64,21 @@ func TestGroupInventoryHeartbeatAuthenticatesAndAdvancesExactGroupCAS(t *testing
 	}
 	var receipt GroupInventoryHeartbeatReceipt
 	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &receipt))
-	if receipt.Schema != GroupInventoryHeartbeatReceiptSchemaV1 || receipt.GroupID != groupID || receipt.Sequence != 1 || receipt.Generation == inventory.Generation || receipt.InventoryDigest == "" ||
-		receipt.Authority != "edge-control" || !receipt.Publication || receipt.ProducerNodeID != nodeID || receipt.ProducerGeneration != 1 {
-		t.Fatalf("unexpected receipt: %+v", receipt)
-	}
+	testkit.Requiref(t, !(receipt.Schema != GroupInventoryHeartbeatReceiptSchemaV1 || receipt.GroupID != groupID || receipt.Sequence != 1 || receipt.Generation == inventory.Generation || receipt.InventoryDigest == "" ||
+		receipt.Authority != "edge-control" || !receipt.Publication || receipt.ProducerNodeID != nodeID || receipt.ProducerGeneration != 1), "unexpected receipt: %+v", receipt)
 	stored, err := store.ReadGroupInventory(context.Background(), groupID)
-	if err != nil || stored.Sequence != 1 || stored.Generation != receipt.Generation {
-		t.Fatalf("stored inventory = %+v, %v", stored, err)
-	}
+	testkit.Requiref(t, !(err != nil || stored.Sequence != 1 || stored.Generation != receipt.Generation), "stored inventory = %+v, %v", stored, err)
 	restarted, err := OpenPersistentGroupStore(stateDir)
 	mustNoErr(t, err)
 	producer, exists, err := restarted.ReadGroupInventoryProducerState(context.Background(), groupID)
-	if err != nil || !exists || producer.Generation != 1 || len(producer.Observations) != 1 || producer.Observations[0].NodeID != nodeID {
-		t.Fatalf("restarted producer cursor=%+v exists=%t err=%v", producer, exists, err)
-	}
+	testkit.Requiref(t, !(err != nil || !exists || producer.Generation != 1 || len(producer.Observations) != 1 || producer.Observations[0].NodeID != nodeID), "restarted producer cursor=%+v exists=%t err=%v", producer, exists, err)
 
 	replay := performAuthorityInventoryHeartbeat(t, handler, envelope, token)
 	if replay.Code != http.StatusConflict {
 		t.Fatalf("replay status=%d body=%s", replay.Code, replay.Body.String())
 	}
 	stored, err = store.ReadGroupInventory(context.Background(), groupID)
-	if err != nil || stored.Sequence != 1 {
-		t.Fatalf("replay advanced inventory = %+v, %v", stored, err)
-	}
+	testkit.Requiref(t, !(err != nil || stored.Sequence != 1), "replay advanced inventory = %+v, %v", stored, err)
 }
 
 func TestAuthorityInventoryProducerRejectsCrossGroupReplayAndIsolatesStaleGroup(t *testing.T) {
@@ -109,9 +102,7 @@ func TestAuthorityInventoryProducerRejectsCrossGroupReplayAndIsolatesStaleGroup(
 			Authority: "edge-control", PublicationEnabled: true, Path: GroupAuthorityInventoryHeartbeatPathV1,
 			Now: func() time.Time { return current },
 		})
-		if buildErr != nil {
-			t.Fatal(buildErr)
-		}
+		testkit.Require(t, buildErr == nil, buildErr)
 		fixtures[groupID] = producerFixture{handler: handler, token: token, nodeID: nodeID}
 		heartbeat := authorityInventoryHeartbeatFixture(groupID, nodeID, 0, 1, current, "heartbeat-initial-"+groupID)
 		if recorder := performAuthorityInventoryHeartbeat(t, handler, heartbeat, token); recorder.Code != http.StatusCreated {
@@ -141,23 +132,15 @@ func TestAuthorityInventoryProducerRejectsCrossGroupReplayAndIsolatesStaleGroup(
 		t.Fatalf("US advance status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
 	deInventory, err := store.ReadGroupInventory(context.Background(), groups[0])
-	if err != nil || deInventory.Sequence != 1 {
-		t.Fatalf("DE replay/cross-group request changed state: %+v err=%v", deInventory, err)
-	}
+	testkit.Requiref(t, !(err != nil || deInventory.Sequence != 1), "DE replay/cross-group request changed state: %+v err=%v", deInventory, err)
 	usInventory, err := store.ReadGroupInventory(context.Background(), groups[1])
-	if err != nil || usInventory.Sequence != 2 {
-		t.Fatalf("US independent producer did not advance: %+v err=%v", usInventory, err)
-	}
+	testkit.Requiref(t, !(err != nil || usInventory.Sequence != 2), "US independent producer did not advance: %+v err=%v", usInventory, err)
 
 	compiler := GroupShadowCompiler{Inventory: store, Ledger: store, Now: func() time.Time { return current }, InventoryMaxAge: GroupInventoryHeartbeatMaxAge}
 	batch, err := compiler.Reconcile(context.Background(), routeIntentFixture(), groups)
-	if err != nil || batch.Succeeded != 1 || batch.Failed != 1 {
-		t.Fatalf("stale group isolation batch=%+v err=%v", batch, err)
-	}
+	testkit.Requiref(t, !(err != nil || batch.Succeeded != 1 || batch.Failed != 1), "stale group isolation batch=%+v err=%v", batch, err)
 	results := shadowResultsByGroup(batch.Results)
-	if results[groups[0]].FailureCode != GroupShadowFailureInventoryInvalid || results[groups[1]].Status != GroupShadowStatusCompiled {
-		t.Fatalf("stale DE contaminated fresh US: %+v", results)
-	}
+	testkit.Requiref(t, !(results[groups[0]].FailureCode != GroupShadowFailureInventoryInvalid || results[groups[1]].Status != GroupShadowStatusCompiled), "stale DE contaminated fresh US: %+v", results)
 }
 
 func TestAuthorityInventoryProducerPreservesLegacyGroupLKGUntilThatGroupReports(t *testing.T) {
@@ -183,9 +166,7 @@ func TestAuthorityInventoryProducerPreservesLegacyGroupLKGUntilThatGroupReports(
 		t.Fatalf("initial legacy publication=%+v err=%v", published, err)
 	}
 	deBefore, err := store.ReadGroupAuthority(ctx, groups[0])
-	if err != nil || !deBefore.PublishedExists {
-		t.Fatalf("legacy DE publication=%+v err=%v", deBefore, err)
-	}
+	testkit.Requiref(t, !(err != nil || !deBefore.PublishedExists), "legacy DE publication=%+v err=%v", deBefore, err)
 
 	now = now.Add(3 * time.Minute)
 	usNodeID := "edge-us-node-1"
@@ -208,21 +189,13 @@ func TestAuthorityInventoryProducerPreservesLegacyGroupLKGUntilThatGroupReports(
 	intent.Generation = "route-intents-legacy-cutover-2"
 	intent.Routes[0].Generation = "route-all-legacy-cutover-2"
 	compiled, err := compiler.Reconcile(ctx, intent, groups)
-	if err != nil || compiled.Succeeded != 1 || compiled.Failed != 1 {
-		t.Fatalf("mixed legacy/producer reconcile=%+v err=%v", compiled, err)
-	}
+	testkit.Requiref(t, !(err != nil || compiled.Succeeded != 1 || compiled.Failed != 1), "mixed legacy/producer reconcile=%+v err=%v", compiled, err)
 	resultByGroup := shadowResultsByGroup(compiled.Results)
-	if resultByGroup[groups[0]].FailureCode != GroupShadowFailureInventoryInvalid || resultByGroup[groups[1]].Status != GroupShadowStatusCompiled {
-		t.Fatalf("legacy DE contaminated reporting US: %+v", resultByGroup)
-	}
+	testkit.Requiref(t, !(resultByGroup[groups[0]].FailureCode != GroupShadowFailureInventoryInvalid || resultByGroup[groups[1]].Status != GroupShadowStatusCompiled), "legacy DE contaminated reporting US: %+v", resultByGroup)
 	published, err := publisher.Publish(ctx, compiled)
-	if err != nil || published.Published != 1 || published.Failed != 1 {
-		t.Fatalf("mixed legacy/producer publication=%+v err=%v", published, err)
-	}
+	testkit.Requiref(t, !(err != nil || published.Published != 1 || published.Failed != 1), "mixed legacy/producer publication=%+v err=%v", published, err)
 	deAfter, err := store.ReadGroupAuthority(ctx, groups[0])
-	if err != nil || !deAfter.PublishedExists || deAfter.Published.Digest != deBefore.Published.Digest || deAfter.LedgerHead.Status != GroupAuthorityStatusFailed {
-		t.Fatalf("unreported legacy DE did not preserve its LKG: before=%+v after=%+v err=%v", deBefore, deAfter, err)
-	}
+	testkit.Requiref(t, !(err != nil || !deAfter.PublishedExists || deAfter.Published.Digest != deBefore.Published.Digest || deAfter.LedgerHead.Status != GroupAuthorityStatusFailed), "unreported legacy DE did not preserve its LKG: before=%+v after=%+v err=%v", deBefore, deAfter, err)
 }
 
 func TestGroupInventoryHeartbeatFailsClosedBeforeStore(t *testing.T) {

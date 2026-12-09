@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestCompilerInputPostgresBatchCountAndLateFailureRollback(t *testing.T) {
@@ -19,9 +20,7 @@ func TestCompilerInputPostgresBatchCountAndLateFailureRollback(t *testing.T) {
 	mustNoErr(t, err)
 	t.Cleanup(func() {
 		_, err := state.db.Exec(`DROP TRIGGER fugue_test_input_statement ON fugue_platform_input_hot_chunks; DROP FUNCTION fugue_test_input_statement(); DROP TABLE fugue_test_input_statements;`)
-		if err != nil {
-			t.Error(err)
-		}
+		testkit.Check(t, err == nil, err)
 	})
 	snapshot := platformconfig.RuntimeSnapshot{IntentGeneration: fmt.Sprintf("batch-test-%d", time.Now().UnixNano()), PolicyGeneration: "policy"}
 	for i := 0; i < 20; i++ {
@@ -40,16 +39,12 @@ func TestCompilerInputPostgresBatchCountAndLateFailureRollback(t *testing.T) {
 	mustNoErr(t, state.EnsurePlatformCompilerInput(snapshot, digest))
 	var statements, chunks int
 	mustNoErr(t, state.db.QueryRow(`SELECT (SELECT count(*) FROM fugue_test_input_statements),(SELECT count(*) FROM fugue_platform_input_hot_chunks WHERE content_hash=$1)`, digest).Scan(&statements, &chunks))
-	if chunks <= 16 || statements != (chunks+15)/16 {
-		t.Fatalf("unbounded per-chunk write round trips: %d statements for %d chunks", statements, chunks)
-	}
+	testkit.Requiref(t, !(chunks <= 16 || statements != (chunks+15)/16), "unbounded per-chunk write round trips: %d statements for %d chunks", statements, chunks)
 	t.Logf("stored %d chunks using %d INSERT statements", chunks, statements)
 	restored, err := state.GetPlatformCompilerInput(digest)
 	mustNoErr(t, err)
 	got, err := platformconfig.RuntimeSnapshotDigest(restored)
-	if err != nil || got != digest {
-		t.Fatal("stored bytes changed", err)
-	}
+	testkit.Require(t, !(err != nil || got != digest), "stored bytes changed", err)
 	// Integrity still compares actual stored bytes, not only claimed hashes.
 	for _, mode := range []string{"raise", "corrupt"} {
 		t.Run(mode, func(t *testing.T) {
@@ -64,9 +59,7 @@ func TestCompilerInputPostgresBatchCountAndLateFailureRollback(t *testing.T) {
 			mustNoErr(t, err)
 			defer func() {
 				_, err := state.db.Exec(`DROP TRIGGER fugue_test_input_late_failure ON fugue_platform_input_hot_chunks; DROP FUNCTION fugue_test_input_late_failure();`)
-				if err != nil {
-					t.Error(err)
-				}
+				testkit.Check(t, err == nil, err)
 			}()
 			if err := state.EnsurePlatformCompilerInput(snapshot, hash); err == nil {
 				t.Fatal("late failed/corrupt chunk accepted")
@@ -91,19 +84,13 @@ func BenchmarkCompilerInputNewWrite(b *testing.B) {
 		b.StopTimer()
 		snapshot.IntentGeneration = fmt.Sprintf("batch-benchmark-%d-%d", time.Now().UnixNano(), i)
 		digest, err := platformconfig.RuntimeSnapshotDigest(snapshot)
-		if err != nil {
-			b.Fatal(err)
-		}
+		testkit.NoErr(b, err)
 		b.StartTimer()
 		err = state.EnsurePlatformCompilerInput(snapshot, digest)
 		b.StopTimer()
-		if err != nil {
-			b.Fatal(err)
-		}
+		testkit.NoErr(b, err)
 		var size, chunks int64
-		if err := state.db.QueryRow(`SELECT size_bytes,chunk_count FROM fugue_platform_input_manifests WHERE content_hash=$1`, digest).Scan(&size, &chunks); err != nil {
-			b.Fatal(err)
-		}
+		testkit.NoErr(b, state.db.QueryRow(`SELECT size_bytes,chunk_count FROM fugue_platform_input_manifests WHERE content_hash=$1`, digest).Scan(&size, &chunks))
 		b.SetBytes(size)
 		b.ReportMetric(float64(chunks), "chunks/op")
 		if _, err := state.db.Exec(`DELETE FROM fugue_platform_input_hot_chunks WHERE content_hash=$1`, digest); err != nil {

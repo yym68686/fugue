@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestRepairFailedAppPhaseDoesNotReuseManagedReleaseReadyTimestamp(t *testing.T) {
@@ -18,12 +19,8 @@ func TestRepairFailedAppPhaseDoesNotReuseManagedReleaseReadyTimestamp(t *testing
 		},
 	}
 
-	if !repairFailedAppPhase(&app) {
-		t.Fatal("expected failed phase to be repaired")
-	}
-	if app.Status.Phase != "unknown" {
-		t.Fatalf("expected unknown phase without fresh runtime evidence, got %q", app.Status.Phase)
-	}
+	testkit.Require(t, repairFailedAppPhase(&app), "expected failed phase to be repaired")
+	testkit.Requiref(t, app.Status.Phase == "unknown", "expected unknown phase without fresh runtime evidence, got %q", app.Status.Phase)
 }
 
 func TestRepairFailedAppPhaseDoesNotReuseManagedReleaseStartedTimestamp(t *testing.T) {
@@ -37,12 +34,8 @@ func TestRepairFailedAppPhaseDoesNotReuseManagedReleaseStartedTimestamp(t *testi
 		},
 	}
 
-	if !repairFailedAppPhase(&app) {
-		t.Fatal("expected failed phase to be repaired")
-	}
-	if app.Status.Phase != "unknown" {
-		t.Fatalf("expected unknown phase without fresh runtime evidence, got %q", app.Status.Phase)
-	}
+	testkit.Require(t, repairFailedAppPhase(&app), "expected failed phase to be repaired")
+	testkit.Requiref(t, app.Status.Phase == "unknown", "expected unknown phase without fresh runtime evidence, got %q", app.Status.Phase)
 }
 
 func TestHistoricalFailedOperationDoesNotSuppressLaterOperation(t *testing.T) {
@@ -56,16 +49,12 @@ func TestHistoricalFailedOperationDoesNotSuppressLaterOperation(t *testing.T) {
 			ID: "op-old-failure",
 		},
 	}
-	if model.AppHasCurrentFailedOperation(status) {
-		t.Fatal("a failure superseded by a later operation must not remain current")
-	}
+	testkit.Require(t, !model.AppHasCurrentFailedOperation(status), "a failure superseded by a later operation must not remain current")
 	app := model.App{Status: status}
 	if invalidateStoredPhaseAfterFailure(&app) {
 		t.Fatalf("historical failure unexpectedly invalidated current phase: %+v", app.Status)
 	}
-	if app.Status.Phase != "deployed" {
-		t.Fatalf("historical failure changed current phase to %q", app.Status.Phase)
-	}
+	testkit.Requiref(t, app.Status.Phase == "deployed", "historical failure changed current phase to %q", app.Status.Phase)
 }
 
 func TestFreshObservedStatusRestoresServingPhaseWithFailureHistory(t *testing.T) {
@@ -82,10 +71,6 @@ func TestFreshObservedStatusRestoresServingPhaseWithFailureHistory(t *testing.T)
 			UpdatedAt: failureAt,
 		},
 	}}
-	if invalidateStoredPhaseAfterFailure(&app) {
-		t.Fatal("fresh observed serving evidence was invalidated")
-	}
-	if app.Status.Phase != "deployed" {
-		t.Fatalf("fresh observed status changed phase to %q", app.Status.Phase)
-	}
+	testkit.Require(t, !invalidateStoredPhaseAfterFailure(&app), "fresh observed serving evidence was invalidated")
+	testkit.Requiref(t, app.Status.Phase == "deployed", "fresh observed status changed phase to %q", app.Status.Phase)
 }

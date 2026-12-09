@@ -12,6 +12,7 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/edgecontrol"
 	"fugue/internal/edgegroupfront"
+	"fugue/internal/testkit"
 )
 
 func TestOverlapWorkerOnlySelectedImageReportsThroughRollback(t *testing.T) {
@@ -40,9 +41,7 @@ func TestOverlapWorkerOnlySelectedImageReportsThroughRollback(t *testing.T) {
 		t.Helper()
 		for _, s := range workers {
 			v, err := s.selectRouteBundleSource()
-			if err != nil || v.reporterInactive != (s != active) || v.candidate != (s.Config.EdgeSlot != active.Config.EdgeSlot) {
-				t.Fatalf("read source and reporting identity disagree: %+v err=%v", v, err)
-			}
+			testkit.Requiref(t, !(err != nil || v.reporterInactive != (s != active) || v.candidate != (s.Config.EdgeSlot != active.Config.EdgeSlot)), "read source and reporting identity disagree: %+v err=%v", v, err)
 			if yes, known := s.servingActiveForHeartbeat(); !known || yes != (s == active) {
 				t.Fatal("wrong node heartbeat owner")
 			}
@@ -72,9 +71,7 @@ func TestOverlapWorkerOnlySelectedImageReportsThroughRollback(t *testing.T) {
 	replacement.InventoryProducer.URL = "http://control.example.test"
 	gets := 0
 	replacement.InventoryProducerHTTPClient = &http.Client{Transport: inventoryRoundTripFunc(func(r *http.Request) (*http.Response, error) {
-		if r.Method != http.MethodGet {
-			t.Fatal("late inventory write after rollback")
-		}
+		testkit.Require(t, r.Method == http.MethodGet, "late inventory write after rollback")
 		gets++
 		change(3, "a", "b", oldImage, edgegroupfront.ActivationOperationRollback, 3)
 		return inventoryJSONResponse(http.StatusOK, edgecontrol.AuthorityGroupStatus{GroupID: group, Status: edgecontrol.GroupAuthorityHealthServingLKG, ServingHealthy: true, InventorySequence: 9, InventoryProducerGeneration: 7}), nil

@@ -3,6 +3,7 @@ package sourceimport
 import (
 	"context"
 	"errors"
+	"fugue/internal/testkit"
 	"testing"
 )
 
@@ -22,16 +23,12 @@ func TestBuildArtifactRegistrationPrecedesExecutionAndCommitIsRequired(t *testin
 				return nil
 			})
 			err := runBuilderJobWithRetry(ctx, "build", "job", "registry.example/apps/sample:unique", nil, func(context.Context, builderJobAttempt) error { events = append(events, "execute"); return nil })
-			if (err != nil) != (fail != "") {
-				t.Fatalf("unexpected result %v", err)
-			}
+			testkit.Requiref(t, (err != nil) == (fail != ""), "unexpected result %v", err)
 			want := 3
 			if fail == "register" {
 				want = 1
 			}
-			if len(events) != want || events[0] != "register" || (want == 3 && (events[1] != "execute" || events[2] != "commit")) {
-				t.Fatalf("unsafe ordering: %v", events)
-			}
+			testkit.Requiref(t, !(len(events) != want || events[0] != "register" || (want == 3 && (events[1] != "execute" || events[2] != "commit"))), "unsafe ordering: %v", events)
 		})
 	}
 }

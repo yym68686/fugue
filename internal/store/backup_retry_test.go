@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestBackupRetryCreationFencesConcurrentAndStaleWorkers(t *testing.T) {
@@ -39,13 +40,9 @@ func TestBackupRetryCreationFencesConcurrentAndStaleWorkers(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if success != 1 || conflict != 1 {
-		t.Fatalf("concurrent retry results: success=%d conflict=%d", success, conflict)
-	}
+	testkit.Requiref(t, !(success != 1 || conflict != 1), "concurrent retry results: success=%d conflict=%d", success, conflict)
 	runs, err := s.ListBackupRuns(BackupRunFilter{PolicyID: policy.ID, Status: model.BackupRunStatusPending, PlatformAdmin: true})
-	if err != nil || len(runs) != 1 {
-		t.Fatalf("pending retry inventory: %v %+v", err, runs)
-	}
+	testkit.Requiref(t, !(err != nil || len(runs) != 1), "pending retry inventory: %v %+v", err, runs)
 	succeeded := model.BackupRunStatusSucceeded
 	if _, err := s.UpdateBackupRun(runs[0].ID, BackupRunUpdate{Status: &succeeded}); err != nil {
 		t.Fatal(err)
@@ -66,8 +63,6 @@ func TestPGBackupRetryRejectsSupersededFailureUnderPolicyLock(t *testing.T) {
 	mock.ExpectRollback()
 	due := time.Now().UTC()
 	_, err := s.CreateBackupRetryRun(model.BackupRun{PolicyID: policy.ID, Target: policy.Target, Trigger: model.BackupRunTriggerRetry, Status: model.BackupRunStatusPending, NextRetryAt: &due}, "old-failure")
-	if !errors.Is(err, ErrConflict) {
-		t.Fatalf("expected superseded retry conflict, got %v", err)
-	}
+	testkit.Requiref(t, errors.Is(err, ErrConflict), "expected superseded retry conflict, got %v", err)
 	assertBackupSchedulePGExpectations(t, mock)
 }

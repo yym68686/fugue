@@ -6,14 +6,13 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestDigestPreservesBehaviorAndIgnoresPublicationDiagnostics(t *testing.T) {
 	route := model.EdgeRouteBinding{Hostname: "app.example.test", PathPrefix: "/api", AppID: "app-a", TenantID: "tenant-a", UpstreamURL: "http://private-origin:8080", Status: "active", ExcludedEdgeIDs: []string{"b", "a"}, Upstreams: []model.EdgeRouteUpstream{{ReleaseID: "stable", Weight: 80, UpstreamURL: "http://stable"}, {ReleaseID: "candidate", Weight: 20, UpstreamURL: "http://candidate"}}}
 	digest, err := Digest(route)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	changed := route
 	changed.Hostname = "APP.EXAMPLE.TEST."
 	changed.RouteGeneration, changed.DecisionID, changed.StatusReason = "new", "decision", "diagnostic"
@@ -22,9 +21,7 @@ func TestDigestPreservesBehaviorAndIgnoresPublicationDiagnostics(t *testing.T) {
 	if got, _ := Digest(changed); got != digest {
 		t.Fatal("bookkeeping changed proof")
 	}
-	if !reflect.DeepEqual(route.ExcludedEdgeIDs, []string{"b", "a"}) {
-		t.Fatal("digest mutated caller")
-	}
+	testkit.Require(t, reflect.DeepEqual(route.ExcludedEdgeIDs, []string{"b", "a"}), "digest mutated caller")
 	for name, mutate := range map[string]func(*model.EdgeRouteBinding){
 		"owner":    func(r *model.EdgeRouteBinding) { r.TenantID = "other" },
 		"path":     func(r *model.EdgeRouteBinding) { r.PathPrefix = "/other" },

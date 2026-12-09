@@ -6,6 +6,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
+	"fugue/internal/testkit"
 	"net/http"
 	"testing"
 	"time"
@@ -49,35 +50,25 @@ func TestPinnedDNSReferencesPersistThroughOperatorReplay(t *testing.T) {
 	_, release, _, _, err := state.ReleasePlatformArtifact(owner.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, platformProducerPrincipal())
 	mustNoErr(t, err)
 	defaults, present, err := p.RouteDefaults()
-	if err != nil || !present {
-		t.Fatal(err)
-	}
+	testkit.Require(t, !(err != nil || !present), err)
 	defaults.DNSQueryPolicy = p.DNSQueryPolicy
 	draft := platformIntentProjectionResponse{Intent: platformconfig.PlatformIntent{Generation: "intent", Scope: "global"}, Policy: defaults}
-	if err = projectPinnedDNSInputs(&draft, c, p, control.HostedZoneTemplates, nodes, nil, now); err != nil {
-		t.Fatal(err)
-	}
-	if err = projectDNSReadinessWithPolicy(&draft, []model.EdgeNode{{ID: "edge-a", EdgeGroupID: "edge-group-a", PublicIPv4: "1.1.1.1"}}, now, &p); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, projectPinnedDNSInputs(&draft, c, p, control.HostedZoneTemplates, nodes, nil, now))
+	testkit.NoErr(t, projectDNSReadinessWithPolicy(&draft, []model.EdgeNode{{ID: "edge-a", EdgeGroupID: "edge-group-a", PublicIPv4: "1.1.1.1"}}, now, &p))
 	digest := "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	draft.RuntimeSnapshot.Facts = map[string]any{"configuration_producer": map[string]any{"policy_release_id": release.ID, "source_digest": digest, "static_intent_artifact_id": base.ID, "static_intent_digest": base.ContentHash, "dns_policy_artifact_id": a.ID, "dns_policy_digest": a.ContentHash}}
 	compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: draft.Intent, Policy: draft.Policy, RuntimeSnapshot: draft.RuntimeSnapshot})
 	mustNoErr(t, err)
 	first, err := s.materializePlatformCompilation(context.Background(), compiled, platformProducerPrincipal(), nil)
 	mustNoErr(t, err)
-	if first.ReleaseArtifact.Metadata[platformproducer.DNSPolicyIDMetadata] != a.ID || first.ReleaseArtifact.Metadata[platformproducer.DNSPolicyDigestMetadata] != a.ContentHash {
-		t.Fatal("DNS source binding not signed")
-	}
+	testkit.Require(t, !(first.ReleaseArtifact.Metadata[platformproducer.DNSPolicyIDMetadata] != a.ID || first.ReleaseArtifact.Metadata[platformproducer.DNSPolicyDigestMetadata] != a.ContentHash), "DNS source binding not signed")
 	if _, _, _, _, err = state.ReleaseProducedPlatformArtifact(first.ReleaseArtifact.ID, release.ID, "", platformProducerPrincipal()); err != nil {
 		t.Fatal("valid complete DNS source rejected", err)
 	}
 	operator := platformProducerPrincipal()
 	operator.ActorID = "operator-replay"
 	second, err := s.materializePlatformCompilation(context.Background(), compiled, operator, &platformConfigStoredInputs{Intent: first.IntentArtifact, Policy: first.PolicyArtifact})
-	if err != nil || second.ReleaseArtifact.ID != first.ReleaseArtifact.ID {
-		t.Fatal("DNS references not replayable", err)
-	}
+	testkit.Require(t, !(err != nil || second.ReleaseArtifact.ID != first.ReleaseArtifact.ID), "DNS references not replayable", err)
 	// An explicit reference cannot silently run legacy capture with missing data.
 	bad := control
 	bad.DNSPolicyArtifactID = "missing"

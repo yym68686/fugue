@@ -17,6 +17,7 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestManagedAppExpectedObjectNamesOmitsVolSyncByDefault(t *testing.T) {
@@ -126,12 +127,8 @@ func TestEnsureManagedPostgresDataSafetyRejectsImplicitInitDBForExistingService(
 	}}
 
 	err := svc.ensureManagedPostgresDataSafety(context.Background(), client, "tenant-demo", runtime.ManagedAppObject{}, app, desiredObjects)
-	if err == nil {
-		t.Fatal("expected implicit initdb to be rejected")
-	}
-	if !strings.Contains(err.Error(), "refusing to initialize managed postgres cluster") {
-		t.Fatalf("expected managed postgres safety error, got %v", err)
-	}
+	testkit.Require(t, err != nil, "expected implicit initdb to be rejected")
+	testkit.Requiref(t, strings.Contains(err.Error(), "refusing to initialize managed postgres cluster"), "expected managed postgres safety error, got %v", err)
 }
 
 func TestStabilizeManagedPostgresStorageSpecsPreservesNonExpandablePVCSize(t *testing.T) {
@@ -217,9 +214,7 @@ func TestStabilizeManagedPostgresStorageSpecsPreservesNonExpandablePVCSize(t *te
 	svc := &Service{}
 	stabilized, err := svc.stabilizeManagedPostgresStorageSpecs(context.Background(), client, namespace, objects)
 	mustNoErr(t, err)
-	if !stabilized {
-		t.Fatal("expected managed postgres storage spec to be stabilized")
-	}
+	testkit.Require(t, stabilized, "expected managed postgres storage spec to be stabilized")
 
 	spec := objects[0]["spec"].(map[string]any)
 	storage := spec["storage"].(map[string]any)
@@ -323,9 +318,7 @@ func TestStabilizeManagedPostgresStorageSpecsDoesNotShrinkRecordedClusterSpec(t 
 	svc := &Service{}
 	stabilized, err := svc.stabilizeManagedPostgresStorageSpecs(context.Background(), client, namespace, objects)
 	mustNoErr(t, err)
-	if stabilized {
-		t.Fatal("expected recorded cluster storage spec to remain unchanged")
-	}
+	testkit.Require(t, !stabilized, "expected recorded cluster storage spec to remain unchanged")
 
 	spec := objects[0]["spec"].(map[string]any)
 	storage := spec["storage"].(map[string]any)
@@ -416,9 +409,7 @@ func TestPrepareManagedPostgresInPlaceStorageExpansionForDesiredObjectsPatchesPV
 
 	svc := &Service{Logger: log.New(io.Discard, "", 0)}
 	mustNoErr(t, svc.prepareManagedPostgresInPlaceStorageExpansionForDesiredObjects(context.Background(), client, namespace, objects))
-	if patchedStorage != "20Gi" {
-		t.Fatalf("expected pvc storage patch to 20Gi, got %q", patchedStorage)
-	}
+	testkit.Requiref(t, patchedStorage == "20Gi", "expected pvc storage patch to 20Gi, got %q", patchedStorage)
 }
 
 func TestManagedPostgresMissingClusterShouldBlockOnlyWhenServiceHasRuntimeHistory(t *testing.T) {
@@ -437,30 +428,20 @@ func TestManagedPostgresMissingClusterShouldBlockOnlyWhenServiceHasRuntimeHistor
 		CreatedAt: now.Add(-time.Hour),
 	}
 
-	if managedPostgresMissingClusterShouldBlock(app, service, runtime.ManagedBackingServiceStatus{}, now) {
-		t.Fatal("expected old undeployed service without runtime evidence to remain eligible for first initdb")
-	}
+	testkit.Require(t, !managedPostgresMissingClusterShouldBlock(app, service, runtime.ManagedBackingServiceStatus{}, now), "expected old undeployed service without runtime evidence to remain eligible for first initdb")
 
 	app.Status.Phase = "deployed"
-	if !managedPostgresMissingClusterShouldBlock(app, service, runtime.ManagedBackingServiceStatus{}, now) {
-		t.Fatal("expected deployed app with old postgres service to block missing cluster initdb")
-	}
+	testkit.Require(t, managedPostgresMissingClusterShouldBlock(app, service, runtime.ManagedBackingServiceStatus{}, now), "expected deployed app with old postgres service to block missing cluster initdb")
 
 	freshService := service
 	freshService.CreatedAt = now.Add(-time.Minute)
-	if managedPostgresMissingClusterShouldBlock(app, freshService, runtime.ManagedBackingServiceStatus{}, now) {
-		t.Fatal("expected fresh service inside init grace period not to block")
-	}
+	testkit.Require(t, !managedPostgresMissingClusterShouldBlock(app, freshService, runtime.ManagedBackingServiceStatus{}, now), "expected fresh service inside init grace period not to block")
 
-	if !managedPostgresMissingClusterShouldBlock(model.App{ID: "app_demo"}, freshService, runtime.ManagedBackingServiceStatus{CurrentRuntimeReadyAt: now.Format(time.RFC3339)}, now) {
-		t.Fatal("expected managed status runtime evidence to block even inside grace period")
-	}
+	testkit.Require(t, managedPostgresMissingClusterShouldBlock(model.App{ID: "app_demo"}, freshService, runtime.ManagedBackingServiceStatus{CurrentRuntimeReadyAt: now.Format(time.RFC3339)}, now), "expected managed status runtime evidence to block even inside grace period")
 
 	foreignService := service
 	foreignService.OwnerAppID = "app_other"
-	if managedPostgresMissingClusterShouldBlock(app, foreignService, runtime.ManagedBackingServiceStatus{}, now) {
-		t.Fatal("expected non-owned service not to block this app")
-	}
+	testkit.Require(t, !managedPostgresMissingClusterShouldBlock(app, foreignService, runtime.ManagedBackingServiceStatus{}, now), "expected non-owned service not to block this app")
 }
 
 func TestManagedPostgresStatefulClusterDetector(t *testing.T) {
@@ -470,9 +451,7 @@ func TestManagedPostgresStatefulClusterDetector(t *testing.T) {
 	cluster.Metadata.Labels = map[string]string{
 		runtime.FugueLabelBackingServiceID: "svc_pg",
 	}
-	if !managedPostgresClusterLooksStateful(cluster) {
-		t.Fatal("expected backing-service labeled CNPG cluster to look stateful")
-	}
+	testkit.Require(t, managedPostgresClusterLooksStateful(cluster), "expected backing-service labeled CNPG cluster to look stateful")
 }
 
 func TestPruneManagedAppStaleObjectsDoesNotInspectOrDeletePVCs(t *testing.T) {
@@ -529,12 +508,8 @@ func TestPruneManagedAppStaleObjectsDoesNotInspectOrDeletePVCs(t *testing.T) {
 	}
 
 	mustNoErr(t, svc.pruneManagedAppStaleObjects(context.Background(), client, namespace, app, desiredObjects))
-	if listedPVCs {
-		t.Fatal("ordinary stale-object pruning must not inventory PVCs for deletion")
-	}
-	if len(deleted) != 0 {
-		t.Fatalf("expected stale PVC to be retained, got delete requests %#v", deleted)
-	}
+	testkit.Require(t, !listedPVCs, "ordinary stale-object pruning must not inventory PVCs for deletion")
+	testkit.Requiref(t, len(deleted) == 0, "expected stale PVC to be retained, got delete requests %#v", deleted)
 }
 
 func TestBuildManagedAppStatusKeepsCurrentReleaseDuringRollout(t *testing.T) {
@@ -574,21 +549,11 @@ func TestBuildManagedAppStatusKeepsCurrentReleaseDuringRollout(t *testing.T) {
 
 	status := buildManagedAppStatus(managed, app, deployment, true, nil, nil)
 
-	if status.CurrentReleaseKey != "release_previous" {
-		t.Fatalf("expected current release key to stay on previous release, got %q", status.CurrentReleaseKey)
-	}
-	if status.CurrentReleaseStartedAt != currentStartedAt {
-		t.Fatalf("expected current release started at to stay %q, got %q", currentStartedAt, status.CurrentReleaseStartedAt)
-	}
-	if status.CurrentReleaseReadyAt != currentReadyAt {
-		t.Fatalf("expected current release ready at to stay %q, got %q", currentReadyAt, status.CurrentReleaseReadyAt)
-	}
-	if status.PendingReleaseKey != nextReleaseKey {
-		t.Fatalf("expected pending release key %q, got %q", nextReleaseKey, status.PendingReleaseKey)
-	}
-	if status.PendingReleaseStartedAt == "" {
-		t.Fatal("expected pending release started at to be set")
-	}
+	testkit.Requiref(t, status.CurrentReleaseKey == "release_previous", "expected current release key to stay on previous release, got %q", status.CurrentReleaseKey)
+	testkit.Requiref(t, status.CurrentReleaseStartedAt == currentStartedAt, "expected current release started at to stay %q, got %q", currentStartedAt, status.CurrentReleaseStartedAt)
+	testkit.Requiref(t, status.CurrentReleaseReadyAt == currentReadyAt, "expected current release ready at to stay %q, got %q", currentReadyAt, status.CurrentReleaseReadyAt)
+	testkit.Requiref(t, status.PendingReleaseKey == nextReleaseKey, "expected pending release key %q, got %q", nextReleaseKey, status.PendingReleaseKey)
+	testkit.Require(t, status.PendingReleaseStartedAt != "", "expected pending release started at to be set")
 }
 
 func TestManagedAppStatusEquivalentIgnoresRefreshTimestamp(t *testing.T) {
@@ -603,13 +568,9 @@ func TestManagedAppStatusEquivalentIgnoresRefreshTimestamp(t *testing.T) {
 	}
 	right := left
 	right.LastAppliedTime = "2026-07-28T10:05:00Z"
-	if !managedAppStatusEquivalent(left, right) {
-		t.Fatal("expected status refresh timestamp to be ignored")
-	}
+	testkit.Require(t, managedAppStatusEquivalent(left, right), "expected status refresh timestamp to be ignored")
 	right.Phase = runtime.ManagedAppPhaseError
-	if managedAppStatusEquivalent(left, right) {
-		t.Fatal("expected observed phase change to require a status patch")
-	}
+	testkit.Require(t, !managedAppStatusEquivalent(left, right), "expected observed phase change to require a status patch")
 }
 
 func TestBuildManagedAppStatusPromotesPendingReleaseWhenReady(t *testing.T) {
@@ -651,18 +612,10 @@ func TestBuildManagedAppStatusPromotesPendingReleaseWhenReady(t *testing.T) {
 	deployment.Status.AvailableReplicas = 1
 	status := buildManagedAppStatus(managed, app, deployment, true, nil, nil)
 
-	if status.CurrentReleaseKey != nextReleaseKey {
-		t.Fatalf("expected current release key %q, got %q", nextReleaseKey, status.CurrentReleaseKey)
-	}
-	if status.CurrentReleaseStartedAt != pendingStartedAt {
-		t.Fatalf("expected promoted release started at %q, got %q", pendingStartedAt, status.CurrentReleaseStartedAt)
-	}
-	if status.CurrentReleaseReadyAt == "" {
-		t.Fatal("expected promoted release ready at to be set")
-	}
-	if status.PendingReleaseKey != "" || status.PendingReleaseStartedAt != "" {
-		t.Fatalf("expected pending release to be cleared, got key=%q started_at=%q", status.PendingReleaseKey, status.PendingReleaseStartedAt)
-	}
+	testkit.Requiref(t, status.CurrentReleaseKey == nextReleaseKey, "expected current release key %q, got %q", nextReleaseKey, status.CurrentReleaseKey)
+	testkit.Requiref(t, status.CurrentReleaseStartedAt == pendingStartedAt, "expected promoted release started at %q, got %q", pendingStartedAt, status.CurrentReleaseStartedAt)
+	testkit.Require(t, status.CurrentReleaseReadyAt != "", "expected promoted release ready at to be set")
+	testkit.Requiref(t, !(status.PendingReleaseKey != "" || status.PendingReleaseStartedAt != ""), "expected pending release to be cleared, got key=%q started_at=%q", status.PendingReleaseKey, status.PendingReleaseStartedAt)
 }
 
 func TestBuildManagedAppStatusWaitsForOldReplicasToTerminate(t *testing.T) {
@@ -696,12 +649,8 @@ func TestBuildManagedAppStatusWaitsForOldReplicasToTerminate(t *testing.T) {
 
 	status := buildManagedAppStatus(managed, app, deployment, true, nil, nil)
 
-	if status.Phase != runtime.ManagedAppPhaseProgressing {
-		t.Fatalf("expected phase progressing while old replicas exist, got %q", status.Phase)
-	}
-	if !strings.Contains(status.Message, "old replicas to terminate") {
-		t.Fatalf("expected old replica wait message, got %q", status.Message)
-	}
+	testkit.Requiref(t, status.Phase == runtime.ManagedAppPhaseProgressing, "expected phase progressing while old replicas exist, got %q", status.Phase)
+	testkit.Requiref(t, strings.Contains(status.Message, "old replicas to terminate"), "expected old replica wait message, got %q", status.Message)
 }
 
 func TestBuildManagedAppStatusMarksCrashLoopingPodsAsError(t *testing.T) {
@@ -781,15 +730,9 @@ func TestBuildManagedAppStatusMarksCrashLoopingPodsAsError(t *testing.T) {
 
 	status := buildManagedAppStatus(managed, app, deployment, true, pods, nil)
 
-	if status.Phase != runtime.ManagedAppPhaseError {
-		t.Fatalf("expected phase error, got %q", status.Phase)
-	}
-	if !strings.Contains(status.Message, "OOMKilled") {
-		t.Fatalf("expected OOMKilled in message, got %q", status.Message)
-	}
-	if !strings.Contains(status.Message, "demo-abc123") {
-		t.Fatalf("expected pod name in message, got %q", status.Message)
-	}
+	testkit.Requiref(t, status.Phase == runtime.ManagedAppPhaseError, "expected phase error, got %q", status.Phase)
+	testkit.Requiref(t, strings.Contains(status.Message, "OOMKilled"), "expected OOMKilled in message, got %q", status.Message)
+	testkit.Requiref(t, strings.Contains(status.Message, "demo-abc123"), "expected pod name in message, got %q", status.Message)
 }
 
 func TestBuildManagedAppStatusIgnoresRecoveredContainerLastFailure(t *testing.T) {
@@ -863,12 +806,8 @@ func TestBuildManagedAppStatusIgnoresRecoveredContainerLastFailure(t *testing.T)
 
 	status := buildManagedAppStatus(managed, app, deployment, true, pods, nil)
 
-	if status.Phase != runtime.ManagedAppPhaseReady {
-		t.Fatalf("expected phase ready, got %q: %s", status.Phase, status.Message)
-	}
-	if strings.Contains(status.Message, "exit_code=3") {
-		t.Fatalf("expected recovered last failure to be ignored, got %q", status.Message)
-	}
+	testkit.Requiref(t, status.Phase == runtime.ManagedAppPhaseReady, "expected phase ready, got %q: %s", status.Phase, status.Message)
+	testkit.Requiref(t, !strings.Contains(status.Message, "exit_code=3"), "expected recovered last failure to be ignored, got %q", status.Message)
 }
 
 func TestBuildManagedAppStatusPrefersPodFailureOverDeploymentCondition(t *testing.T) {
@@ -953,15 +892,9 @@ func TestBuildManagedAppStatusPrefersPodFailureOverDeploymentCondition(t *testin
 
 	status := buildManagedAppStatus(managed, app, deployment, true, pods, nil)
 
-	if status.Phase != runtime.ManagedAppPhaseError {
-		t.Fatalf("expected phase error, got %q", status.Phase)
-	}
-	if !strings.Contains(status.Message, "demo-abc123") {
-		t.Fatalf("expected pod failure in message, got %q", status.Message)
-	}
-	if strings.Contains(status.Message, "ProgressDeadlineExceeded") {
-		t.Fatalf("expected pod failure to override deployment condition, got %q", status.Message)
-	}
+	testkit.Requiref(t, status.Phase == runtime.ManagedAppPhaseError, "expected phase error, got %q", status.Phase)
+	testkit.Requiref(t, strings.Contains(status.Message, "demo-abc123"), "expected pod failure in message, got %q", status.Message)
+	testkit.Requiref(t, !strings.Contains(status.Message, "ProgressDeadlineExceeded"), "expected pod failure to override deployment condition, got %q", status.Message)
 }
 
 func TestBuildManagedAppStatusIgnoresSIGTERMAndTerminatingPods(t *testing.T) {
@@ -1065,12 +998,8 @@ func TestBuildManagedAppStatusIgnoresSIGTERMAndTerminatingPods(t *testing.T) {
 
 	status := buildManagedAppStatus(managed, app, deployment, true, pods, nil)
 
-	if status.Phase != runtime.ManagedAppPhaseProgressing {
-		t.Fatalf("expected phase progressing, got %q message=%q", status.Phase, status.Message)
-	}
-	if strings.Contains(status.Message, "exit_code=143") {
-		t.Fatalf("expected SIGTERM to stay out of rollout message, got %q", status.Message)
-	}
+	testkit.Requiref(t, status.Phase == runtime.ManagedAppPhaseProgressing, "expected phase progressing, got %q message=%q", status.Phase, status.Message)
+	testkit.Requiref(t, !strings.Contains(status.Message, "exit_code=143"), "expected SIGTERM to stay out of rollout message, got %q", status.Message)
 }
 
 func TestBuildManagedAppStatusIgnoresPodFailuresFromPreviousRelease(t *testing.T) {
@@ -1141,12 +1070,8 @@ func TestBuildManagedAppStatusIgnoresPodFailuresFromPreviousRelease(t *testing.T
 
 	status := buildManagedAppStatus(managed, app, deployment, true, pods, nil)
 
-	if status.Phase != runtime.ManagedAppPhaseProgressing {
-		t.Fatalf("expected phase progressing, got %q", status.Phase)
-	}
-	if status.PendingReleaseKey != runtime.ManagedAppReleaseKey(app, runtime.SchedulingConstraints{}) {
-		t.Fatalf("expected pending release key to be set for the new rollout, got %q", status.PendingReleaseKey)
-	}
+	testkit.Requiref(t, status.Phase == runtime.ManagedAppPhaseProgressing, "expected phase progressing, got %q", status.Phase)
+	testkit.Requiref(t, status.PendingReleaseKey == runtime.ManagedAppReleaseKey(app, runtime.SchedulingConstraints{}), "expected pending release key to be set for the new rollout, got %q", status.PendingReleaseKey)
 }
 
 func TestBuildManagedAppStatusIgnoresFailureFromSupersededPendingRelease(t *testing.T) {
@@ -1194,18 +1119,10 @@ func TestBuildManagedAppStatusIgnoresFailureFromSupersededPendingRelease(t *test
 	}}
 
 	status := buildManagedAppStatus(managed, app, deployment, true, []kubePod{oldPod}, nil)
-	if status.Phase != runtime.ManagedAppPhaseProgressing {
-		t.Fatalf("expected superseding release to start as progressing, got phase=%q message=%q", status.Phase, status.Message)
-	}
-	if strings.Contains(status.Message, "demo-old-failed") || strings.Contains(status.Message, "old release") {
-		t.Fatalf("expected superseded pending-release failure to be ignored, got %q", status.Message)
-	}
-	if status.PendingReleaseKey != newReleaseKey {
-		t.Fatalf("expected new pending release key %q, got %q", newReleaseKey, status.PendingReleaseKey)
-	}
-	if status.PendingReleaseStartedAt == "" || status.PendingReleaseStartedAt == managed.Status.PendingReleaseStartedAt {
-		t.Fatalf("expected a fresh pending release cutoff, got %q", status.PendingReleaseStartedAt)
-	}
+	testkit.Requiref(t, status.Phase == runtime.ManagedAppPhaseProgressing, "expected superseding release to start as progressing, got phase=%q message=%q", status.Phase, status.Message)
+	testkit.Requiref(t, !(strings.Contains(status.Message, "demo-old-failed") || strings.Contains(status.Message, "old release")), "expected superseded pending-release failure to be ignored, got %q", status.Message)
+	testkit.Requiref(t, status.PendingReleaseKey == newReleaseKey, "expected new pending release key %q, got %q", newReleaseKey, status.PendingReleaseKey)
+	testkit.Requiref(t, !(status.PendingReleaseStartedAt == "" || status.PendingReleaseStartedAt == managed.Status.PendingReleaseStartedAt), "expected a fresh pending release cutoff, got %q", status.PendingReleaseStartedAt)
 }
 
 func TestBuildManagedAppStatusOnlyConsidersPodFailuresAfterPendingReleaseStart(t *testing.T) {
@@ -1310,15 +1227,9 @@ func TestBuildManagedAppStatusOnlyConsidersPodFailuresAfterPendingReleaseStart(t
 
 	status := buildManagedAppStatus(managed, app, deployment, true, pods, nil)
 
-	if status.Phase != runtime.ManagedAppPhaseError {
-		t.Fatalf("expected phase error, got %q", status.Phase)
-	}
-	if !strings.Contains(status.Message, "demo-new") {
-		t.Fatalf("expected only the new pod failure to be reported, got %q", status.Message)
-	}
-	if strings.Contains(status.Message, "demo-old") {
-		t.Fatalf("expected old pod failure to be ignored, got %q", status.Message)
-	}
+	testkit.Requiref(t, status.Phase == runtime.ManagedAppPhaseError, "expected phase error, got %q", status.Phase)
+	testkit.Requiref(t, strings.Contains(status.Message, "demo-new"), "expected only the new pod failure to be reported, got %q", status.Message)
+	testkit.Requiref(t, !strings.Contains(status.Message, "demo-old"), "expected old pod failure to be ignored, got %q", status.Message)
 }
 
 func TestBuildManagedAppStatusIgnoresLegacyPodFailuresBeforeLastAppliedTime(t *testing.T) {
@@ -1389,15 +1300,9 @@ func TestBuildManagedAppStatusIgnoresLegacyPodFailuresBeforeLastAppliedTime(t *t
 
 	status := buildManagedAppStatus(managed, app, deployment, true, pods, nil)
 
-	if status.Phase != runtime.ManagedAppPhaseProgressing {
-		t.Fatalf("expected phase progressing for legacy status, got %q message=%q", status.Phase, status.Message)
-	}
-	if strings.Contains(status.Message, "demo-old-failed") {
-		t.Fatalf("expected old failed pod to be ignored for legacy status, got %q", status.Message)
-	}
-	if status.PendingReleaseKey != runtime.ManagedAppReleaseKey(app, runtime.SchedulingConstraints{}) {
-		t.Fatalf("expected pending release key to be set, got %q", status.PendingReleaseKey)
-	}
+	testkit.Requiref(t, status.Phase == runtime.ManagedAppPhaseProgressing, "expected phase progressing for legacy status, got %q message=%q", status.Phase, status.Message)
+	testkit.Requiref(t, !strings.Contains(status.Message, "demo-old-failed"), "expected old failed pod to be ignored for legacy status, got %q", status.Message)
+	testkit.Requiref(t, status.PendingReleaseKey == runtime.ManagedAppReleaseKey(app, runtime.SchedulingConstraints{}), "expected pending release key to be set, got %q", status.PendingReleaseKey)
 }
 
 func TestBuildManagedAppStatusRefreshesPendingCutoffForSameReleaseRetry(t *testing.T) {
@@ -1471,18 +1376,10 @@ func TestBuildManagedAppStatusRefreshesPendingCutoffForSameReleaseRetry(t *testi
 
 	status := buildManagedAppStatus(managed, app, deployment, true, pods, nil)
 
-	if status.Phase != runtime.ManagedAppPhaseProgressing {
-		t.Fatalf("expected phase progressing for a fresh retry, got %q message=%q", status.Phase, status.Message)
-	}
-	if strings.Contains(status.Message, "demo-old-failed") {
-		t.Fatalf("expected old failed pod to be ignored for the fresh retry, got %q", status.Message)
-	}
-	if status.PendingReleaseKey != releaseKey {
-		t.Fatalf("expected pending release key %q, got %q", releaseKey, status.PendingReleaseKey)
-	}
-	if status.PendingReleaseStartedAt == "" || status.PendingReleaseStartedAt == oldPendingStartedAt.Format(time.RFC3339Nano) {
-		t.Fatalf("expected pending release start to refresh, got %q", status.PendingReleaseStartedAt)
-	}
+	testkit.Requiref(t, status.Phase == runtime.ManagedAppPhaseProgressing, "expected phase progressing for a fresh retry, got %q message=%q", status.Phase, status.Message)
+	testkit.Requiref(t, !strings.Contains(status.Message, "demo-old-failed"), "expected old failed pod to be ignored for the fresh retry, got %q", status.Message)
+	testkit.Requiref(t, status.PendingReleaseKey == releaseKey, "expected pending release key %q, got %q", releaseKey, status.PendingReleaseKey)
+	testkit.Requiref(t, !(status.PendingReleaseStartedAt == "" || status.PendingReleaseStartedAt == oldPendingStartedAt.Format(time.RFC3339Nano)), "expected pending release start to refresh, got %q", status.PendingReleaseStartedAt)
 }
 
 func TestBuildManagedAppStatusKeepsContainerCreatingPodsAsProgressing(t *testing.T) {
@@ -1539,12 +1436,8 @@ func TestBuildManagedAppStatusKeepsContainerCreatingPodsAsProgressing(t *testing
 
 	status := buildManagedAppStatus(managed, app, deployment, true, pods, nil)
 
-	if status.Phase != runtime.ManagedAppPhaseProgressing {
-		t.Fatalf("expected phase progressing, got %q", status.Phase)
-	}
-	if !strings.Contains(status.Message, "ready replicas 0/1") {
-		t.Fatalf("expected rollout progress message, got %q", status.Message)
-	}
+	testkit.Requiref(t, status.Phase == runtime.ManagedAppPhaseProgressing, "expected phase progressing, got %q", status.Phase)
+	testkit.Requiref(t, strings.Contains(status.Message, "ready replicas 0/1"), "expected rollout progress message, got %q", status.Message)
 }
 
 func TestBuildManagedAppStatusKeepsUnschedulablePodsProgressing(t *testing.T) {
@@ -1609,12 +1502,8 @@ func TestBuildManagedAppStatusKeepsUnschedulablePodsProgressing(t *testing.T) {
 
 	status := buildManagedAppStatus(managed, app, deployment, true, pods, nil)
 
-	if status.Phase != runtime.ManagedAppPhaseProgressing {
-		t.Fatalf("expected phase progressing, got %q message=%q", status.Phase, status.Message)
-	}
-	if !strings.Contains(status.Message, "Unschedulable") || !strings.Contains(status.Message, "volume node affinity conflict") {
-		t.Fatalf("expected scheduling block to stay visible in progressing status message, got %q", status.Message)
-	}
+	testkit.Requiref(t, status.Phase == runtime.ManagedAppPhaseProgressing, "expected phase progressing, got %q message=%q", status.Phase, status.Message)
+	testkit.Requiref(t, !(!strings.Contains(status.Message, "Unschedulable") || !strings.Contains(status.Message, "volume node affinity conflict")), "expected scheduling block to stay visible in progressing status message, got %q", status.Message)
 }
 
 func TestBuildManagedBackingServiceStatusTracksCurrentRuntime(t *testing.T) {
@@ -1643,12 +1532,8 @@ func TestBuildManagedBackingServiceStatusTracksCurrentRuntime(t *testing.T) {
 		RuntimeKey:   "runtime_same",
 	}, deployment, true)
 
-	if status.CurrentRuntimeStartedAt != startedAt {
-		t.Fatalf("expected service runtime started at %q, got %q", startedAt, status.CurrentRuntimeStartedAt)
-	}
-	if status.CurrentRuntimeReadyAt != readyAt {
-		t.Fatalf("expected service runtime ready at %q, got %q", readyAt, status.CurrentRuntimeReadyAt)
-	}
+	testkit.Requiref(t, status.CurrentRuntimeStartedAt == startedAt, "expected service runtime started at %q, got %q", startedAt, status.CurrentRuntimeStartedAt)
+	testkit.Requiref(t, status.CurrentRuntimeReadyAt == readyAt, "expected service runtime ready at %q, got %q", readyAt, status.CurrentRuntimeReadyAt)
 }
 
 func TestBuildManagedBackingServiceClusterStatusTracksHibernationLifecycle(t *testing.T) {
@@ -1680,27 +1565,15 @@ func TestBuildManagedBackingServiceClusterStatusTracksHibernationLifecycle(t *te
 	}}
 
 	progressing := buildManagedBackingServiceClusterStatus(previous, deployment, cluster, true)
-	if progressing.Phase != model.ManagedPostgresRuntimePhaseSuspending {
-		t.Fatalf("expected suspending while a ready instance remains, got %q", progressing.Phase)
-	}
-	if progressing.CurrentRuntimeStartedAt != startedAt {
-		t.Fatalf("expected existing runtime start time to be preserved, got %q", progressing.CurrentRuntimeStartedAt)
-	}
-	if progressing.CurrentRuntimeReadyAt != "" {
-		t.Fatalf("expected ready time cleared until suspension fully completes, got %q", progressing.CurrentRuntimeReadyAt)
-	}
+	testkit.Requiref(t, progressing.Phase == model.ManagedPostgresRuntimePhaseSuspending, "expected suspending while a ready instance remains, got %q", progressing.Phase)
+	testkit.Requiref(t, progressing.CurrentRuntimeStartedAt == startedAt, "expected existing runtime start time to be preserved, got %q", progressing.CurrentRuntimeStartedAt)
+	testkit.Requiref(t, progressing.CurrentRuntimeReadyAt == "", "expected ready time cleared until suspension fully completes, got %q", progressing.CurrentRuntimeReadyAt)
 
 	cluster.Status.ReadyInstances = 0
 	suspended := buildManagedBackingServiceClusterStatus(previous, deployment, cluster, true)
-	if suspended.Phase != model.ManagedPostgresRuntimePhaseSuspended {
-		t.Fatalf("expected suspended phase, got %q", suspended.Phase)
-	}
-	if suspended.ReadyInstances != 0 || suspended.DesiredInstances != 1 {
-		t.Fatalf("unexpected suspended capacity status: ready=%d desired=%d", suspended.ReadyInstances, suspended.DesiredInstances)
-	}
-	if suspended.CurrentRuntimeReadyAt == "" {
-		t.Fatal("expected completed suspension to record runtime readiness")
-	}
+	testkit.Requiref(t, suspended.Phase == model.ManagedPostgresRuntimePhaseSuspended, "expected suspended phase, got %q", suspended.Phase)
+	testkit.Requiref(t, !(suspended.ReadyInstances != 0 || suspended.DesiredInstances != 1), "unexpected suspended capacity status: ready=%d desired=%d", suspended.ReadyInstances, suspended.DesiredInstances)
+	testkit.Require(t, suspended.CurrentRuntimeReadyAt != "", "expected completed suspension to record runtime readiness")
 }
 
 func TestManagedBackingServiceClusterHibernationReadinessRequiresAllEvidence(t *testing.T) {
@@ -1715,41 +1588,27 @@ func TestManagedBackingServiceClusterHibernationReadinessRequiresAllEvidence(t *
 		Status: "True",
 		Reason: "Hibernated",
 	}}
-	if !managedBackingServiceClusterDeploymentReady(suspendedDeployment, cluster, true) {
-		t.Fatal("expected annotation on, hibernation True, and zero ready instances to complete suspension")
-	}
+	testkit.Require(t, managedBackingServiceClusterDeploymentReady(suspendedDeployment, cluster, true), "expected annotation on, hibernation True, and zero ready instances to complete suspension")
 
 	cluster.Status.ReadyInstances = 1
-	if managedBackingServiceClusterDeploymentReady(suspendedDeployment, cluster, true) {
-		t.Fatal("expected a remaining ready instance to keep suspension incomplete")
-	}
+	testkit.Require(t, !managedBackingServiceClusterDeploymentReady(suspendedDeployment, cluster, true), "expected a remaining ready instance to keep suspension incomplete")
 	cluster.Status.ReadyInstances = 0
 	cluster.Status.Conditions[0].Status = "False"
-	if managedBackingServiceClusterDeploymentReady(suspendedDeployment, cluster, true) {
-		t.Fatal("expected hibernation False condition to keep suspension incomplete")
-	}
+	testkit.Require(t, !managedBackingServiceClusterDeploymentReady(suspendedDeployment, cluster, true), "expected hibernation False condition to keep suspension incomplete")
 	cluster.Status.Conditions[0].Status = "True"
 	cluster.Metadata.Annotations[runtime.CloudNativePGHibernationAnno] = runtime.CloudNativePGHibernationOff
-	if managedBackingServiceClusterDeploymentReady(suspendedDeployment, cluster, true) {
-		t.Fatal("expected annotation off to keep requested suspension incomplete")
-	}
+	testkit.Require(t, !managedBackingServiceClusterDeploymentReady(suspendedDeployment, cluster, true), "expected annotation off to keep requested suspension incomplete")
 
 	activeDeployment := runtime.ManagedBackingServiceDeployment{DesiredInstances: 1}
 	cluster.Status.Conditions = nil
 	cluster.Status.ReadyInstances = 1
 	cluster.Status.CurrentPrimary = "demo-postgres-1"
-	if !managedBackingServiceClusterDeploymentReady(activeDeployment, cluster, true) {
-		t.Fatal("expected an active, non-hibernated primary to be ready")
-	}
+	testkit.Require(t, managedBackingServiceClusterDeploymentReady(activeDeployment, cluster, true), "expected an active, non-hibernated primary to be ready")
 	delete(cluster.Metadata.Annotations, runtime.CloudNativePGHibernationAnno)
-	if !managedBackingServiceClusterDeploymentReady(activeDeployment, cluster, true) {
-		t.Fatal("expected CNPG's supported absent annotation form to remain non-hibernated")
-	}
+	testkit.Require(t, managedBackingServiceClusterDeploymentReady(activeDeployment, cluster, true), "expected CNPG's supported absent annotation form to remain non-hibernated")
 	cluster.Metadata.Annotations[runtime.CloudNativePGHibernationAnno] = runtime.CloudNativePGHibernationOn
 	cluster.Status.Conditions = []runtime.ManagedAppCondition{{Type: runtime.CloudNativePGHibernationAnno, Status: "True"}}
-	if managedBackingServiceClusterDeploymentReady(activeDeployment, cluster, true) {
-		t.Fatal("expected a hibernated cluster to keep resume incomplete")
-	}
+	testkit.Require(t, !managedBackingServiceClusterDeploymentReady(activeDeployment, cluster, true), "expected a hibernated cluster to keep resume incomplete")
 }
 
 func TestManagedBackingServiceClusterRuntimeStatusReportsInvalidHibernation(t *testing.T) {
@@ -1766,12 +1625,8 @@ func TestManagedBackingServiceClusterRuntimeStatusReportsInvalidHibernation(t *t
 	}}
 
 	phase, message := managedBackingServiceClusterRuntimeStatus(deployment, cluster, true)
-	if phase != model.ManagedPostgresRuntimePhaseError {
-		t.Fatalf("expected invalid annotation to report error, got %q", phase)
-	}
-	if !strings.Contains(message, "WrongAnnotationValue") || !strings.Contains(message, "invalid annotation value") {
-		t.Fatalf("expected condition reason and message, got %q", message)
-	}
+	testkit.Requiref(t, phase == model.ManagedPostgresRuntimePhaseError, "expected invalid annotation to report error, got %q", phase)
+	testkit.Requiref(t, !(!strings.Contains(message, "WrongAnnotationValue") || !strings.Contains(message, "invalid annotation value")), "expected condition reason and message, got %q", message)
 }
 
 func TestDeleteManagedAppResourcesDeletesExpectedNamesWhenLabelsAreMissing(t *testing.T) {
@@ -1837,9 +1692,7 @@ func TestDeleteManagedAppResourcesDeletesExpectedNamesWhenLabelsAreMissing(t *te
 	}
 	sort.Strings(deleted)
 	sort.Strings(want)
-	if len(deleted) != len(want) {
-		t.Fatalf("expected delete requests %v, got %v", want, deleted)
-	}
+	testkit.Requiref(t, len(deleted) == len(want), "expected delete requests %v, got %v", want, deleted)
 	for i := range want {
 		if deleted[i] != want[i] {
 			t.Fatalf("expected delete request %q, got %q", want[i], deleted[i])
@@ -1864,12 +1717,8 @@ func TestBackfillManagedAppSourceUsesStoreSourceForLegacyManagedApps(t *testing.
 
 	backfillManagedAppSource(&app, stored)
 
-	if app.Source == nil {
-		t.Fatal("expected store source to backfill legacy managed app")
-	}
-	if app.Source.ComposeService != "mongodb" {
-		t.Fatalf("expected compose service mongodb, got %q", app.Source.ComposeService)
-	}
+	testkit.Require(t, app.Source != nil, "expected store source to backfill legacy managed app")
+	testkit.Requiref(t, app.Source.ComposeService == "mongodb", "expected compose service mongodb, got %q", app.Source.ComposeService)
 
 	stored.Source.ComposeDependsOn[0] = "changed"
 	if got := app.Source.ComposeDependsOn[0]; got != "api" {
@@ -1895,12 +1744,8 @@ func TestSelectManagedAppDesiredAppPrefersManagedSnapshotWhenStoredBaselineNeeds
 	}
 
 	got, usedStoredBaseline := selectManagedAppDesiredApp(managedSnapshot, stored, false)
-	if usedStoredBaseline {
-		t.Fatal("expected managed snapshot to win when stored app image is missing")
-	}
-	if got.Spec.Image != managedSnapshot.Spec.Image {
-		t.Fatalf("expected managed snapshot image %q, got %q", managedSnapshot.Spec.Image, got.Spec.Image)
-	}
+	testkit.Require(t, !usedStoredBaseline, "expected managed snapshot to win when stored app image is missing")
+	testkit.Requiref(t, got.Spec.Image == managedSnapshot.Spec.Image, "expected managed snapshot image %q, got %q", managedSnapshot.Spec.Image, got.Spec.Image)
 	if got.Source == nil || got.Source.ResolvedImageRef != stored.Source.ResolvedImageRef {
 		t.Fatalf("expected store source to backfill managed snapshot, got %+v", got.Source)
 	}
@@ -1963,19 +1808,13 @@ func TestSelectManagedAppDesiredAppRefreshesStoredBackingServicesDuringBaselineR
 	}
 
 	got, usedStoredBaseline := selectManagedAppDesiredApp(managedSnapshot, stored, false)
-	if usedStoredBaseline {
-		t.Fatal("expected managed snapshot runtime baseline to win when stored app image is missing")
-	}
-	if got.Spec.Image != managedSnapshot.Spec.Image {
-		t.Fatalf("expected managed snapshot image %q, got %q", managedSnapshot.Spec.Image, got.Spec.Image)
-	}
+	testkit.Require(t, !usedStoredBaseline, "expected managed snapshot runtime baseline to win when stored app image is missing")
+	testkit.Requiref(t, got.Spec.Image == managedSnapshot.Spec.Image, "expected managed snapshot image %q, got %q", managedSnapshot.Spec.Image, got.Spec.Image)
 	if len(got.BackingServices) != 1 || got.BackingServices[0].Spec.Postgres == nil {
 		t.Fatalf("expected stored backing service to be copied, got %+v", got.BackingServices)
 	}
 	postgres := got.BackingServices[0].Spec.Postgres
-	if postgres.RuntimeID != "runtime_target" || postgres.FailoverTargetRuntimeID != "" || postgres.Instances != 1 || postgres.PrimaryNodeName != "node-target" {
-		t.Fatalf("expected stored finalized postgres spec, got %+v", postgres)
-	}
+	testkit.Requiref(t, !(postgres.RuntimeID != "runtime_target" || postgres.FailoverTargetRuntimeID != "" || postgres.Instances != 1 || postgres.PrimaryNodeName != "node-target"), "expected stored finalized postgres spec, got %+v", postgres)
 	if len(got.Bindings) != 1 || got.Bindings[0].Env["DB_HOST"] != "demo-postgres-rw" {
 		t.Fatalf("expected stored service bindings to be copied, got %+v", got.Bindings)
 	}
@@ -2059,16 +1898,12 @@ func TestSelectManagedAppDesiredAppKeepsManagedSnapshotBackingServicesDuringActi
 	}
 
 	got, usedStoredBaseline := selectManagedAppDesiredApp(managedSnapshot, stored, true)
-	if usedStoredBaseline {
-		t.Fatal("expected active operation to keep managed snapshot")
-	}
+	testkit.Require(t, !usedStoredBaseline, "expected active operation to keep managed snapshot")
 	if len(got.BackingServices) != 1 || got.BackingServices[0].Spec.Postgres == nil {
 		t.Fatalf("expected managed snapshot backing service, got %+v", got.BackingServices)
 	}
 	postgres := got.BackingServices[0].Spec.Postgres
-	if postgres.RuntimeID != "runtime_source" || postgres.FailoverTargetRuntimeID != "runtime_target" || postgres.Instances != 2 {
-		t.Fatalf("expected active operation postgres spec to be preserved, got %+v", postgres)
-	}
+	testkit.Requiref(t, !(postgres.RuntimeID != "runtime_source" || postgres.FailoverTargetRuntimeID != "runtime_target" || postgres.Instances != 2), "expected active operation postgres spec to be preserved, got %+v", postgres)
 }
 
 func TestSelectManagedAppDesiredAppUsesStoredBaselineWhenRecoveryIsNotNeeded(t *testing.T) {
@@ -2092,12 +1927,8 @@ func TestSelectManagedAppDesiredAppUsesStoredBaselineWhenRecoveryIsNotNeeded(t *
 	}
 
 	got, usedStoredBaseline := selectManagedAppDesiredApp(managedSnapshot, stored, false)
-	if !usedStoredBaseline {
-		t.Fatal("expected stored app baseline to win when it is complete")
-	}
-	if got.Spec.Image != stored.Spec.Image {
-		t.Fatalf("expected stored image %q, got %q", stored.Spec.Image, got.Spec.Image)
-	}
+	testkit.Require(t, usedStoredBaseline, "expected stored app baseline to win when it is complete")
+	testkit.Requiref(t, got.Spec.Image == stored.Spec.Image, "expected stored image %q, got %q", stored.Spec.Image, got.Spec.Image)
 }
 
 func TestReconcileManagedAppObjectSkipsApplyWhileOperationIsActive(t *testing.T) {
@@ -2147,9 +1978,7 @@ func TestReconcileManagedAppObjectSkipsApplyWhileOperationIsActive(t *testing.T)
 		Store: stateStore,
 	}
 	mustNoErr(t, svc.reconcileManagedAppObject(context.Background(), client, managed))
-	if requests != 0 {
-		t.Fatalf("expected no kubernetes requests while active operation owns apply, got %d", requests)
-	}
+	testkit.Requiref(t, requests == 0, "expected no kubernetes requests while active operation owns apply, got %d", requests)
 }
 
 func TestReconcileManagedAppEventTargetsOnlyNotifiesApp(t *testing.T) {
@@ -2178,9 +2007,7 @@ func TestReconcileManagedAppEventTargetsOnlyNotifiesApp(t *testing.T) {
 		baseURL: "http://kube.test",
 		client: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			requests = append(requests, req.Method+" "+req.URL.Path)
-			if req.Method != http.MethodGet || req.URL.Path != managedAppAPIPath(runtime.NamespaceForTenant(tenant.ID), runtime.ManagedAppResourceName(model.App{ID: app.ID})) {
-				t.Fatalf("unexpected targeted reconcile request %s %s", req.Method, req.URL.Path)
-			}
+			testkit.Requiref(t, !(req.Method != http.MethodGet || req.URL.Path != managedAppAPIPath(runtime.NamespaceForTenant(tenant.ID), runtime.ManagedAppResourceName(model.App{ID: app.ID}))), "unexpected targeted reconcile request %s %s", req.Method, req.URL.Path)
 			return notFoundJSONResponse(), nil
 		})},
 	}
@@ -2192,13 +2019,9 @@ func TestReconcileManagedAppEventTargetsOnlyNotifiesApp(t *testing.T) {
 	}
 	ctx := context.Background()
 	key, found, err := svc.managedAppEventKey(ctx, op.ID)
-	if err != nil || !found {
-		t.Fatalf("resolve targeted reconcile key: found=%v err=%v", found, err)
-	}
+	testkit.Requiref(t, !(err != nil || !found), "resolve targeted reconcile key: found=%v err=%v", found, err)
 	mustNoErr(t, svc.reconcileManagedAppKey(ctx, key, false))
-	if len(requests) != 1 {
-		t.Fatalf("expected one targeted ManagedApp GET and no full LIST, got %v", requests)
-	}
+	testkit.Requiref(t, len(requests) == 1, "expected one targeted ManagedApp GET and no full LIST, got %v", requests)
 }
 
 func TestManagedAppBaselineUsesNormalizedBuildSource(t *testing.T) {
@@ -2217,9 +2040,7 @@ func TestManagedAppBaselineUsesNormalizedBuildSource(t *testing.T) {
 		},
 	}
 
-	if managedAppBaselineNeedsRecovery(app) {
-		t.Fatal("expected normalized build source to satisfy managed app baseline")
-	}
+	testkit.Require(t, !managedAppBaselineNeedsRecovery(app), "expected normalized build source to satisfy managed app baseline")
 }
 
 func TestManagedAppBaselineRecoveryPreservesVerifiedCPU(t *testing.T) {
@@ -2233,18 +2054,12 @@ func TestManagedAppBaselineRecoveryPreservesVerifiedCPU(t *testing.T) {
 			snapshot.Spec.RolloutIntent = model.AppRolloutIntentOnlineResourceUpdate
 		}
 		chosen, _ := selectManagedAppDesiredApp(snapshot, stored, false)
-		if chosen.Spec.Resources.CPUMilliCores != 75 || chosen.Spec.CPURequestTemplateMilliCores == nil || *chosen.Spec.CPURequestTemplateMilliCores != 100 {
-			t.Fatal("baseline recovery lost verified CPU request")
-		}
+		testkit.Require(t, !(chosen.Spec.Resources.CPUMilliCores != 75 || chosen.Spec.CPURequestTemplateMilliCores == nil || *chosen.Spec.CPURequestTemplateMilliCores != 100), "baseline recovery lost verified CPU request")
 		chosen.Spec.Resources.CPUMilliCores = 50
 		*chosen.Spec.CPURequestTemplateMilliCores = 90
-		if stored.Spec.Resources.CPUMilliCores != 75 || template != 100 || snapshot.Spec.Resources.CPUMilliCores != 100 {
-			t.Fatal("baseline recovery aliased another snapshot")
-		}
+		testkit.Require(t, !(stored.Spec.Resources.CPUMilliCores != 75 || template != 100 || snapshot.Spec.Resources.CPUMilliCores != 100), "baseline recovery aliased another snapshot")
 		active, _ := selectManagedAppDesiredApp(snapshot, stored, true)
-		if active.Spec.Resources.CPUMilliCores != 100 || active.Spec.CPURequestTemplateMilliCores != nil {
-			t.Fatal("active operation snapshot was rewritten")
-		}
+		testkit.Require(t, !(active.Spec.Resources.CPUMilliCores != 100 || active.Spec.CPURequestTemplateMilliCores != nil), "active operation snapshot was rewritten")
 	}
 }
 
@@ -2278,9 +2093,7 @@ func TestSelectManagedAppDesiredAppPreservesCurrentOnlineRolloutSnapshot(t *test
 	managedSnapshot.Spec.RolloutIntent = model.AppRolloutIntentOnlineLifecycleUpdate
 
 	selected, useStored := selectManagedAppDesiredApp(managedSnapshot, stored, false)
-	if useStored {
-		t.Fatal("expected current online rollout snapshot to keep driving reconcile")
-	}
+	testkit.Require(t, !useStored, "expected current online rollout snapshot to keep driving reconcile")
 	if got := selected.Spec.RolloutIntent; got != model.AppRolloutIntentOnlineLifecycleUpdate {
 		t.Fatalf("expected rollout intent to be preserved, got %q", got)
 	}
@@ -2288,9 +2101,7 @@ func TestSelectManagedAppDesiredAppPreservesCurrentOnlineRolloutSnapshot(t *test
 	changedStored := stored
 	changedStored.Spec.Image = "registry.fugue.internal:5000/fugue-apps/demo@sha256:def"
 	selected, useStored = selectManagedAppDesiredApp(managedSnapshot, changedStored, false)
-	if !useStored {
-		t.Fatal("expected stored app to win after a real desired-state change")
-	}
+	testkit.Require(t, useStored, "expected stored app to win after a real desired-state change")
 	if got := selected.Spec.Image; got != changedStored.Spec.Image {
 		t.Fatalf("expected changed stored image %q, got %q", changedStored.Spec.Image, got)
 	}
@@ -2329,9 +2140,7 @@ func TestSelectManagedAppDesiredAppPreservesCurrentOnlineResourceRolloutSnapshot
 	managedSnapshot.Spec.RolloutIntent = model.AppRolloutIntentOnlineResourceUpdate
 
 	selected, useStored := selectManagedAppDesiredApp(managedSnapshot, stored, false)
-	if useStored {
-		t.Fatal("expected current online resource rollout snapshot to keep driving reconcile")
-	}
+	testkit.Require(t, !useStored, "expected current online resource rollout snapshot to keep driving reconcile")
 	if got := selected.Spec.RolloutIntent; got != model.AppRolloutIntentOnlineResourceUpdate {
 		t.Fatalf("expected resource rollout intent to be preserved, got %q", got)
 	}
@@ -2339,9 +2148,7 @@ func TestSelectManagedAppDesiredAppPreservesCurrentOnlineResourceRolloutSnapshot
 	changedStored := stored
 	changedStored.Spec.Image = "registry.fugue.internal:5000/fugue-apps/demo@sha256:def"
 	selected, useStored = selectManagedAppDesiredApp(managedSnapshot, changedStored, false)
-	if !useStored {
-		t.Fatal("expected stored app to win after a non-resource desired-state change")
-	}
+	testkit.Require(t, useStored, "expected stored app to win after a non-resource desired-state change")
 	if got := selected.Spec.Image; got != changedStored.Spec.Image {
 		t.Fatalf("expected changed stored image %q, got %q", changedStored.Spec.Image, got)
 	}
@@ -2379,9 +2186,7 @@ func TestSelectManagedAppDesiredAppPreservesCurrentOnlineImageRolloutSnapshot(t 
 	managedSnapshot.Spec.RolloutIntent = model.AppRolloutIntentOnlineImageUpdate
 
 	selected, useStored := selectManagedAppDesiredApp(managedSnapshot, stored, false)
-	if useStored {
-		t.Fatal("expected current online image rollout snapshot to keep driving reconcile")
-	}
+	testkit.Require(t, !useStored, "expected current online image rollout snapshot to keep driving reconcile")
 	if got := selected.Spec.RolloutIntent; got != model.AppRolloutIntentOnlineImageUpdate {
 		t.Fatalf("expected image rollout intent to be preserved, got %q", got)
 	}
@@ -2389,9 +2194,7 @@ func TestSelectManagedAppDesiredAppPreservesCurrentOnlineImageRolloutSnapshot(t 
 	changedStored := stored
 	changedStored.Spec.Image = "registry.fugue.internal:5000/fugue-apps/demo@sha256:other"
 	selected, useStored = selectManagedAppDesiredApp(managedSnapshot, changedStored, false)
-	if !useStored {
-		t.Fatal("expected stored app to win after a newer image")
-	}
+	testkit.Require(t, useStored, "expected stored app to win after a newer image")
 	if got := selected.Spec.Image; got != changedStored.Spec.Image {
 		t.Fatalf("expected changed stored image %q, got %q", changedStored.Spec.Image, got)
 	}
@@ -2421,9 +2224,7 @@ func TestSelectManagedAppDesiredAppPreservesStatelessOnlineImageRolloutSnapshot(
 	managedSnapshot.Spec.RolloutIntent = model.AppRolloutIntentOnlineImageUpdate
 
 	selected, useStored := selectManagedAppDesiredApp(managedSnapshot, stored, false)
-	if useStored {
-		t.Fatal("expected stateless online image rollout snapshot to keep driving reconcile")
-	}
+	testkit.Require(t, !useStored, "expected stateless online image rollout snapshot to keep driving reconcile")
 	if got := selected.Spec.RolloutIntent; got != model.AppRolloutIntentOnlineImageUpdate {
 		t.Fatalf("expected image rollout intent to be preserved, got %q", got)
 	}
@@ -2431,9 +2232,7 @@ func TestSelectManagedAppDesiredAppPreservesStatelessOnlineImageRolloutSnapshot(
 	changedStored := stored
 	changedStored.Spec.Image = "registry.fugue.internal:5000/fugue-apps/demo@sha256:other"
 	selected, useStored = selectManagedAppDesiredApp(managedSnapshot, changedStored, false)
-	if !useStored {
-		t.Fatal("expected stored app to win after a newer stateless image")
-	}
+	testkit.Require(t, useStored, "expected stored app to win after a newer stateless image")
 	if got := selected.Spec.Image; got != changedStored.Spec.Image {
 		t.Fatalf("expected changed stored image %q, got %q", changedStored.Spec.Image, got)
 	}
@@ -2506,12 +2305,8 @@ func TestRefreshStoredManagedAppDesiredBeforeApplyUsesLatestOnlineRolloutSnapsho
 		runtime.AppFromManagedApp(staleManaged),
 	)
 	mustNoErr(t, err)
-	if skipApply {
-		t.Fatal("expected reconcile to continue after active operation completed")
-	}
-	if !gotLatestManaged {
-		t.Fatal("expected latest managed app snapshot to be fetched")
-	}
+	testkit.Require(t, !skipApply, "expected reconcile to continue after active operation completed")
+	testkit.Require(t, gotLatestManaged, "expected latest managed app snapshot to be fetched")
 	if got := refreshedApp.Spec.RolloutIntent; got != model.AppRolloutIntentOnlineResourceUpdate {
 		t.Fatalf("expected online resource rollout intent to be preserved, got %q", got)
 	}
@@ -2554,9 +2349,7 @@ func TestSelectManagedAppDesiredAppPreservesCurrentOnlineRestartRolloutSnapshot(
 	managedSnapshot.Spec.RolloutIntent = model.AppRolloutIntentOnlineRestart
 
 	selected, useStored := selectManagedAppDesiredApp(managedSnapshot, stored, false)
-	if useStored {
-		t.Fatal("expected current online restart rollout snapshot to keep driving reconcile")
-	}
+	testkit.Require(t, !useStored, "expected current online restart rollout snapshot to keep driving reconcile")
 	if got := selected.Spec.RolloutIntent; got != model.AppRolloutIntentOnlineRestart {
 		t.Fatalf("expected restart rollout intent to be preserved, got %q", got)
 	}
@@ -2564,9 +2357,7 @@ func TestSelectManagedAppDesiredAppPreservesCurrentOnlineRestartRolloutSnapshot(
 	changedStored := stored
 	changedStored.Spec.RestartToken = "restart_other"
 	selected, useStored = selectManagedAppDesiredApp(managedSnapshot, changedStored, false)
-	if !useStored {
-		t.Fatal("expected stored app to win after a newer restart token")
-	}
+	testkit.Require(t, useStored, "expected stored app to win after a newer restart token")
 	if got := selected.Spec.RestartToken; got != changedStored.Spec.RestartToken {
 		t.Fatalf("expected changed stored restart token %q, got %q", changedStored.Spec.RestartToken, got)
 	}
@@ -2604,9 +2395,7 @@ func TestStoredManagedAppDesiredWithRolloutIntentFailsClosedForWorkspaceRWOStora
 	storedDesired.Spec.PersistentStorage.Mounts[0].SeedContent = "providers:\n- openai\n"
 
 	got := storedManagedAppDesiredWithRolloutIntent(managedSnapshot, storedDesired)
-	if got.Spec.RolloutIntent != "" {
-		t.Fatalf("expected no online rollout intent for workspace RWO storage, got %q", got.Spec.RolloutIntent)
-	}
+	testkit.Requiref(t, got.Spec.RolloutIntent == "", "expected no online rollout intent for workspace RWO storage, got %q", got.Spec.RolloutIntent)
 	objects := runtime.BuildManagedAppChildObjects(got, runtime.SchedulingConstraints{}, runtime.ManagedAppOwnerReference(runtime.ManagedAppObject{}))
 	deployment := controllerTestFirstObjectByKind(t, objects, "Deployment")
 	spec, _ := deployment["spec"].(map[string]any)
@@ -2656,9 +2445,7 @@ func TestStoredManagedAppDesiredWithRolloutIntentKeepsOnlineConfigUpdateForLocal
 	storedDesired.Spec.PersistentStorage.Mounts[0].SeedContent = "providers:\n- openai\n"
 
 	got := storedManagedAppDesiredWithRolloutIntent(managedSnapshot, storedDesired)
-	if got.Spec.RolloutIntent != model.AppRolloutIntentOnlineConfigUpdate {
-		t.Fatalf("expected local RWO online config rollout intent, got %q", got.Spec.RolloutIntent)
-	}
+	testkit.Requiref(t, got.Spec.RolloutIntent == model.AppRolloutIntentOnlineConfigUpdate, "expected local RWO online config rollout intent, got %q", got.Spec.RolloutIntent)
 	objects := runtime.BuildManagedAppChildObjects(got, runtime.SchedulingConstraints{}, runtime.ManagedAppOwnerReference(runtime.ManagedAppObject{}))
 	deployment := controllerTestFirstObjectByKind(t, objects, "Deployment")
 	spec, _ := deployment["spec"].(map[string]any)
@@ -2705,9 +2492,7 @@ func TestStoredManagedAppDesiredWithRolloutIntentKeepsStorageStructureChangeFail
 	storedDesired.Spec.PersistentStorage.Mounts[0].SeedContent = "providers:\n- openai\n"
 
 	got := storedManagedAppDesiredWithRolloutIntent(managedSnapshot, storedDesired)
-	if got.Spec.RolloutIntent != "" {
-		t.Fatalf("expected no inferred rollout intent for storage structure change, got %q", got.Spec.RolloutIntent)
-	}
+	testkit.Requiref(t, got.Spec.RolloutIntent == "", "expected no inferred rollout intent for storage structure change, got %q", got.Spec.RolloutIntent)
 	objects := runtime.BuildManagedAppChildObjects(got, runtime.SchedulingConstraints{}, runtime.ManagedAppOwnerReference(runtime.ManagedAppObject{}))
 	deployment := controllerTestFirstObjectByKind(t, objects, "Deployment")
 	spec, _ := deployment["spec"].(map[string]any)
@@ -2760,9 +2545,7 @@ func TestSelectManagedAppDesiredAppPreservesCurrentOnlineRolloutSnapshotDespiteS
 	}
 
 	selected, useStored := selectManagedAppDesiredApp(managedSnapshot, stored, false)
-	if useStored {
-		t.Fatal("expected source and injected env drift to keep the current online rollout snapshot")
-	}
+	testkit.Require(t, !useStored, "expected source and injected env drift to keep the current online rollout snapshot")
 	if got := selected.Spec.RolloutIntent; got != model.AppRolloutIntentOnlineLifecycleUpdate {
 		t.Fatalf("expected rollout intent to be preserved, got %q", got)
 	}
@@ -2932,9 +2715,7 @@ func TestReconcileManagedAppObjectRepairsIncompleteStoredGitHubSourceFromReadyMa
 		testRenderer.PrepareApp(runtime.AppFromManagedApp(managed)),
 		managed.Spec.Scheduling,
 	)
-	if !found {
-		t.Fatal("expected managed app deployment")
-	}
+	testkit.Require(t, found, "expected managed app deployment")
 	deployment.Metadata.Generation = 1
 	deployment.Status.ObservedGeneration = 1
 	deployment.Status.Replicas = 1
@@ -3007,9 +2788,7 @@ func TestReconcileManagedAppObjectRepairsIncompleteStoredGitHubSourceFromReadyMa
 
 	updated, err := stateStore.GetApp(app.ID)
 	mustNoErr(t, err)
-	if updated.Source == nil {
-		t.Fatal("expected source to be preserved after reconcile")
-	}
+	testkit.Require(t, updated.Source != nil, "expected source to be preserved after reconcile")
 	if got := updated.Source.CommitSHA; got != "newcommit" {
 		t.Fatalf("expected recovered commit newcommit, got %q", got)
 	}
@@ -3135,17 +2914,13 @@ func TestReconcileManagedAppObjectScalesDownUnrecoverableFailedSnapshot(t *testi
 	}
 
 	mustNoErr(t, svc.reconcileManagedAppObject(context.Background(), client, managed))
-	if recordedDisabledManagedApp == nil {
-		t.Fatal("expected unrecoverable managed app snapshot to be disabled")
-	}
+	testkit.Require(t, recordedDisabledManagedApp != nil, "expected unrecoverable managed app snapshot to be disabled")
 	spec, _ := recordedDisabledManagedApp["spec"].(map[string]any)
 	appSpec, _ := spec["appSpec"].(map[string]any)
 	if got := appSpec["replicas"]; got != float64(0) {
 		t.Fatalf("expected managed app desired replicas to be 0, got %#v", got)
 	}
-	if scaledDeploymentReplicas == nil || *scaledDeploymentReplicas != 0 {
-		t.Fatalf("expected deployment to be scaled to 0, got %#v", scaledDeploymentReplicas)
-	}
+	testkit.Requiref(t, !(scaledDeploymentReplicas == nil || *scaledDeploymentReplicas != 0), "expected deployment to be scaled to 0, got %#v", scaledDeploymentReplicas)
 }
 
 func TestValidateManagedAppDeployableImageRejectsPositiveReplicasWithoutImage(t *testing.T) {
@@ -3157,9 +2932,7 @@ func TestValidateManagedAppDeployableImageRejectsPositiveReplicasWithoutImage(t 
 			Replicas: 1,
 		},
 	})
-	if err == nil {
-		t.Fatal("expected missing image with positive replicas to be rejected")
-	}
+	testkit.Require(t, err != nil, "expected missing image with positive replicas to be rejected")
 
 	if err := validateManagedAppDeployableImage(model.App{
 		ID: "app_disabled",
@@ -3311,12 +3084,8 @@ func TestApplyManagedAppDesiredStateInjectsWorkloadIdentityOnlyIntoRuntimeObject
 	}
 
 	mustNoErr(t, svc.applyManagedAppDesiredState(context.Background(), app, runtime.SchedulingConstraints{}))
-	if recordedManagedApp == nil {
-		t.Fatal("expected managed app object to be applied")
-	}
-	if recordedDeployment == nil {
-		t.Fatal("expected runtime deployment object to be applied")
-	}
+	testkit.Require(t, recordedManagedApp != nil, "expected managed app object to be applied")
+	testkit.Require(t, recordedDeployment != nil, "expected runtime deployment object to be applied")
 
 	managedEnv := managedAppSpecEnv(recordedManagedApp)
 	if got := managedEnv["APP_ENV"]; got != "prod" {
@@ -3483,18 +3252,10 @@ func TestApplyManagedAppDesiredStateOmitsDeploymentForDisabledAppWithoutImage(t 
 	}
 
 	mustNoErr(t, svc.applyManagedAppDesiredState(context.Background(), app, runtime.SchedulingConstraints{}))
-	if recordedManagedApp == nil {
-		t.Fatal("expected managed app desired state to be applied")
-	}
-	if appliedDeployment {
-		t.Fatal("disabled app without image must not apply a deployment")
-	}
-	if !appliedService {
-		t.Fatal("expected service object to remain applied")
-	}
-	if !deletedDeployment {
-		t.Fatal("expected stale deployment to be deleted")
-	}
+	testkit.Require(t, recordedManagedApp != nil, "expected managed app desired state to be applied")
+	testkit.Require(t, !appliedDeployment, "disabled app without image must not apply a deployment")
+	testkit.Require(t, appliedService, "expected service object to remain applied")
+	testkit.Require(t, deletedDeployment, "expected stale deployment to be deleted")
 	statusSpec, _ := recordedStatus["status"].(map[string]any)
 	if got := statusSpec["phase"]; got != runtime.ManagedAppPhaseDisabled {
 		t.Fatalf("expected disabled status, got %#v", got)
@@ -3623,17 +3384,13 @@ func TestApplyManagedAppDesiredStateUsesRequestedSchedulingWhenManagedAppReadIsS
 	}
 
 	mustNoErr(t, svc.applyManagedAppDesiredState(context.Background(), app, targetScheduling))
-	if recordedDeployment == nil {
-		t.Fatal("expected runtime deployment object to be applied")
-	}
+	testkit.Require(t, recordedDeployment != nil, "expected runtime deployment object to be applied")
 	if got := deploymentTemplateNodeSelector(recordedDeployment); !stringMapsEqual(got, targetScheduling.NodeSelector) {
 		t.Fatalf("expected deployment to use target runtime scheduling, got %#v", got)
 	}
 	refreshedImage, err := stateStore.GetImage(image.ID, tenant.ID, false)
 	mustNoErr(t, err)
-	if refreshedImage.LifecycleState != model.ImageLifecycleAvailable {
-		t.Fatalf("expected target image location evidence to restore lost image, got %q", refreshedImage.LifecycleState)
-	}
+	testkit.Requiref(t, refreshedImage.LifecycleState == model.ImageLifecycleAvailable, "expected target image location evidence to restore lost image, got %q", refreshedImage.LifecycleState)
 }
 
 func TestBackfillManagedAppSourceDoesNotOverrideManagedSnapshot(t *testing.T) {
@@ -3682,9 +3439,7 @@ func TestSummarizeManagedAppPodFailureReportsServiceProcessExit(t *testing.T) {
 	}}
 
 	summary := summarizeManagedAppPodFailure(pod)
-	if !strings.Contains(summary, "process exited successfully instead of staying online") {
-		t.Fatalf("expected service process exit summary, got %q", summary)
-	}
+	testkit.Requiref(t, strings.Contains(summary, "process exited successfully instead of staying online"), "expected service process exit summary, got %q", summary)
 }
 
 func TestManagedAppCloudNativePGApplyContextSkipsExistingForOnlineIntent(t *testing.T) {
@@ -3703,25 +3458,15 @@ func TestManagedAppCloudNativePGApplyContextSkipsExistingForOnlineIntent(t *test
 	}
 
 	ctx := managedAppCloudNativePGApplyContext(context.Background(), app, false)
-	if !skipExistingCloudNativePGWrites(ctx) {
-		t.Fatal("expected online rollout to skip existing CloudNativePG writes")
-	}
+	testkit.Require(t, skipExistingCloudNativePGWrites(ctx), "expected online rollout to skip existing CloudNativePG writes")
 	forcedCtx := managedAppCloudNativePGApplyContext(context.Background(), app, true)
-	if skipExistingCloudNativePGWrites(forcedCtx) {
-		t.Fatal("expected forced CloudNativePG write to override online rollout skip")
-	}
+	testkit.Require(t, !skipExistingCloudNativePGWrites(forcedCtx), "expected forced CloudNativePG write to override online rollout skip")
 	lifecycleCtx := managedAppCloudNativePGApplyContext(withForceExistingCloudNativePGWrites(context.Background()), app, false)
-	if skipExistingCloudNativePGWrites(lifecycleCtx) {
-		t.Fatal("expected lifecycle-forced CloudNativePG write to override online rollout skip")
-	}
-	if !forceExistingCloudNativePGWrites(lifecycleCtx) {
-		t.Fatal("expected lifecycle force marker to survive apply context normalization")
-	}
+	testkit.Require(t, !skipExistingCloudNativePGWrites(lifecycleCtx), "expected lifecycle-forced CloudNativePG write to override online rollout skip")
+	testkit.Require(t, forceExistingCloudNativePGWrites(lifecycleCtx), "expected lifecycle force marker to survive apply context normalization")
 	app.Spec.RolloutIntent = ""
 	plainCtx := managedAppCloudNativePGApplyContext(context.Background(), app, false)
-	if skipExistingCloudNativePGWrites(plainCtx) {
-		t.Fatal("expected non-online rollout to allow CloudNativePG writes")
-	}
+	testkit.Require(t, !skipExistingCloudNativePGWrites(plainCtx), "expected non-online rollout to allow CloudNativePG writes")
 }
 
 func managedAppSpecEnv(obj map[string]any) map[string]string {
@@ -3887,9 +3632,7 @@ func TestDeleteManagedAppResourcesIgnoresMissingCustomResourceAPIsForStatelessAp
 	}
 	sort.Strings(deleted)
 	sort.Strings(want)
-	if len(deleted) != len(want) {
-		t.Fatalf("expected delete requests %v, got %v", want, deleted)
-	}
+	testkit.Requiref(t, len(deleted) == len(want), "expected delete requests %v, got %v", want, deleted)
 	for i := range want {
 		if deleted[i] != want[i] {
 			t.Fatalf("expected delete request %q, got %q", want[i], deleted[i])
@@ -3999,36 +3742,22 @@ func TestReconcileManagedAppObjectDeletesOrphanedManagedApp(t *testing.T) {
 	}
 	logs.Reset()
 
-	if patchedStatus.Phase != runtime.ManagedAppPhaseDisabled {
-		t.Fatalf("expected disabled orphan status phase %q, got %q", runtime.ManagedAppPhaseDisabled, patchedStatus.Phase)
-	}
-	if !strings.Contains(patchedStatus.Message, "app not found in store") || !strings.Contains(patchedStatus.Message, "retained storage") {
-		t.Fatalf("expected orphan status message to mention missing store app, got %q", patchedStatus.Message)
-	}
-	if len(patchedStatuses) != 2 {
-		t.Fatalf("expected transitional and verified disabled status patches, got %+v", patchedStatuses)
-	}
+	testkit.Requiref(t, patchedStatus.Phase == runtime.ManagedAppPhaseDisabled, "expected disabled orphan status phase %q, got %q", runtime.ManagedAppPhaseDisabled, patchedStatus.Phase)
+	testkit.Requiref(t, !(!strings.Contains(patchedStatus.Message, "app not found in store") || !strings.Contains(patchedStatus.Message, "retained storage")), "expected orphan status message to mention missing store app, got %q", patchedStatus.Message)
+	testkit.Requiref(t, len(patchedStatuses) == 2, "expected transitional and verified disabled status patches, got %+v", patchedStatuses)
 	if patchedStatuses[0].Phase != runtime.ManagedAppPhaseProgressing || strings.Contains(strings.ToLower(patchedStatuses[0].Message), "retained storage") {
 		t.Fatalf("expected first status to be non-adoptable shutdown progress, got %+v", patchedStatuses[0])
 	}
 	if !managedAppOrphanWorkloadZeroVerified(patchedStatuses[1]) {
 		t.Fatalf("expected final disabled status to carry zero-workload proof, got %+v", patchedStatuses[1])
 	}
-	if len(scaled) != 1 || scaled[0] != deploymentAPIPath(namespace, managedName)+"=0" {
-		t.Fatalf("expected orphan reconcile to scale deployment to zero, got %v", scaled)
-	}
-	if len(deleted) != 1 || deleted[0] != "DELETE /api/v1/namespaces/fg-tenant-demo/services/app-demo" {
-		t.Fatalf("expected orphan reconcile to delete only app service, got deletes %v", deleted)
-	}
-	if patches != 2 {
-		t.Fatalf("expected transitional and disabled status patches, got %d", patches)
-	}
+	testkit.Requiref(t, !(len(scaled) != 1 || scaled[0] != deploymentAPIPath(namespace, managedName)+"=0"), "expected orphan reconcile to scale deployment to zero, got %v", scaled)
+	testkit.Requiref(t, !(len(deleted) != 1 || deleted[0] != "DELETE /api/v1/namespaces/fg-tenant-demo/services/app-demo"), "expected orphan reconcile to delete only app service, got deletes %v", deleted)
+	testkit.Requiref(t, patches == 2, "expected transitional and disabled status patches, got %d", patches)
 
 	managed.Status = patchedStatus
 	mustNoErr(t, svc.reconcileManagedAppObject(context.Background(), client, managed))
-	if patches != 2 {
-		t.Fatalf("expected unchanged disabled orphan status to skip patch, got %d patches", patches)
-	}
+	testkit.Requiref(t, patches == 2, "expected unchanged disabled orphan status to skip patch, got %d patches", patches)
 	if strings.Contains(logs.String(), "disabled orphan managed app") {
 		t.Fatalf("expected unchanged disabled orphan status to skip repeated log, got %q", logs.String())
 	}
@@ -4079,19 +3808,11 @@ func TestDisableMissingStoreManagedAppScaleFailureNeverPublishesAdoptableMarker(
 	}
 
 	err := (&Service{}).disableMissingStoreManagedApp(context.Background(), client, namespace, managed, app, reason)
-	if err == nil || !strings.Contains(err.Error(), "scale orphan managed app deployment") {
-		t.Fatalf("expected scale failure, got %v", err)
-	}
-	if len(statuses) != 2 {
-		t.Fatalf("expected transitional then error status, got %+v", statuses)
-	}
-	if statuses[0].Phase != runtime.ManagedAppPhaseProgressing || statuses[1].Phase != runtime.ManagedAppPhaseError {
-		t.Fatalf("expected progressing/error phases, got %+v", statuses)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "scale orphan managed app deployment")), "expected scale failure, got %v", err)
+	testkit.Requiref(t, len(statuses) == 2, "expected transitional then error status, got %+v", statuses)
+	testkit.Requiref(t, !(statuses[0].Phase != runtime.ManagedAppPhaseProgressing || statuses[1].Phase != runtime.ManagedAppPhaseError), "expected progressing/error phases, got %+v", statuses)
 	for _, status := range statuses {
-		if managedAppDisabledOrphanStatusCurrent(status, reason) {
-			t.Fatalf("scale failure must not publish adoptable marker: %+v", status)
-		}
+		testkit.Requiref(t, !managedAppDisabledOrphanStatusCurrent(status, reason), "scale failure must not publish adoptable marker: %+v", status)
 	}
 }
 
@@ -4152,9 +3873,7 @@ func TestDisableMissingStoreManagedAppRemainingPodNeverPublishesAdoptableMarker(
 	}
 
 	mustNoErr(t, (&Service{}).disableMissingStoreManagedApp(context.Background(), client, namespace, managed, app, reason))
-	if len(statuses) != 1 {
-		t.Fatalf("expected only non-adoptable transition status while pod remains, got %+v", statuses)
-	}
+	testkit.Requiref(t, len(statuses) == 1, "expected only non-adoptable transition status while pod remains, got %+v", statuses)
 	if statuses[0].Phase != runtime.ManagedAppPhaseProgressing || strings.Contains(strings.ToLower(statuses[0].Message), "retained storage") {
 		t.Fatalf("remaining pod must not publish adoptable marker: %+v", statuses[0])
 	}
@@ -4265,25 +3984,13 @@ func TestDisableMissingStoreManagedAppRevalidatesExistingAdoptableMarker(t *test
 			}
 
 			mustNoErr(t, (&Service{}).disableMissingStoreManagedApp(context.Background(), client, namespace, managed, app, reason))
-			if len(statuses) != 1 {
-				t.Fatalf("expected stale proof to be revoked without a new terminal marker, got %+v", statuses)
-			}
+			testkit.Requiref(t, len(statuses) == 1, "expected stale proof to be revoked without a new terminal marker, got %+v", statuses)
 			status := statuses[0]
-			if status.Phase != runtime.ManagedAppPhaseProgressing || managedAppOrphanWorkloadZeroVerified(status) {
-				t.Fatalf("expected non-adoptable progressing status after stale proof, got %+v", status)
-			}
-			if managedAppDisabledOrphanStatusCurrent(status, reason) {
-				t.Fatalf("stale proof must not remain adoptable: %+v", status)
-			}
-			if deploymentGets != 2 {
-				t.Fatalf("expected workload proof before and after shutdown retry, got %d deployment reads", deploymentGets)
-			}
-			if podListGets != test.wantPodListCalls {
-				t.Fatalf("expected %d pod-list reads, got %d", test.wantPodListCalls, podListGets)
-			}
-			if scalePatches != 1 || serviceDeletes != 1 {
-				t.Fatalf("expected shutdown retry after stale proof, got scale=%d service-delete=%d", scalePatches, serviceDeletes)
-			}
+			testkit.Requiref(t, !(status.Phase != runtime.ManagedAppPhaseProgressing || managedAppOrphanWorkloadZeroVerified(status)), "expected non-adoptable progressing status after stale proof, got %+v", status)
+			testkit.Requiref(t, !managedAppDisabledOrphanStatusCurrent(status, reason), "stale proof must not remain adoptable: %+v", status)
+			testkit.Requiref(t, deploymentGets == 2, "expected workload proof before and after shutdown retry, got %d deployment reads", deploymentGets)
+			testkit.Requiref(t, podListGets == test.wantPodListCalls, "expected %d pod-list reads, got %d", test.wantPodListCalls, podListGets)
+			testkit.Requiref(t, !(scalePatches != 1 || serviceDeletes != 1), "expected shutdown retry after stale proof, got scale=%d service-delete=%d", scalePatches, serviceDeletes)
 		})
 	}
 }
@@ -4291,23 +3998,15 @@ func TestDisableMissingStoreManagedAppRevalidatesExistingAdoptableMarker(t *test
 func TestManagedAppOrphanDeploymentAtZeroRequiresObservedZeroStatus(t *testing.T) {
 	t.Parallel()
 
-	if !managedAppOrphanDeploymentAtZero(kubeDeployment{}, false) {
-		t.Fatal("expected a missing deployment to count as zero")
-	}
+	testkit.Require(t, managedAppOrphanDeploymentAtZero(kubeDeployment{}, false), "expected a missing deployment to count as zero")
 	deployment := kubeDeployment{}
 	deployment.Metadata.Generation = 2
 	deployment.Status.ObservedGeneration = 1
-	if managedAppOrphanDeploymentAtZero(deployment, true) {
-		t.Fatal("expected stale deployment status to remain transitional")
-	}
+	testkit.Require(t, !managedAppOrphanDeploymentAtZero(deployment, true), "expected stale deployment status to remain transitional")
 	deployment.Status.ObservedGeneration = 2
-	if !managedAppOrphanDeploymentAtZero(deployment, true) {
-		t.Fatal("expected fully observed zero deployment status")
-	}
+	testkit.Require(t, managedAppOrphanDeploymentAtZero(deployment, true), "expected fully observed zero deployment status")
 	deployment.Status.ReadyReplicas = 1
-	if managedAppOrphanDeploymentAtZero(deployment, true) {
-		t.Fatal("expected any ready replica to block orphan adoption marker")
-	}
+	testkit.Require(t, !managedAppOrphanDeploymentAtZero(deployment, true), "expected any ready replica to block orphan adoption marker")
 }
 
 func TestManagedAppOrphanWorkloadAtZeroIgnoresAndPrunesTerminalPods(t *testing.T) {
@@ -4364,12 +4063,8 @@ func TestManagedAppOrphanWorkloadAtZeroIgnoresAndPrunesTerminalPods(t *testing.T
 
 	zero, err := service.managedAppOrphanWorkloadAtZero(context.Background(), client, namespace, app)
 	mustNoErr(t, err)
-	if !zero {
-		t.Fatal("expected terminal pods not to count as a live orphan workload")
-	}
-	if deleted != 1 {
-		t.Fatalf("expected the proven old Evicted pod to be pruned, got %d deletes", deleted)
-	}
+	testkit.Require(t, zero, "expected terminal pods not to count as a live orphan workload")
+	testkit.Requiref(t, deleted == 1, "expected the proven old Evicted pod to be pruned, got %d deletes", deleted)
 }
 
 func TestReconcileMissingStoreManagedPostgresLifecyclePatchesOnlyHibernationIntent(t *testing.T) {
@@ -4419,23 +4114,15 @@ func TestReconcileMissingStoreManagedPostgresLifecyclePatchesOnlyHibernationInte
 	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token"}
 	statuses, err := (&Service{}).reconcileMissingStoreManagedPostgresLifecycle(context.Background(), client, runtime.NamespaceForTenant(app.TenantID), managed, app)
 	mustNoErr(t, err)
-	if len(hibernationPatches) != 1 {
-		t.Fatalf("expected one CNPG hibernation patch, got %+v", hibernationPatches)
-	}
+	testkit.Requiref(t, len(hibernationPatches) == 1, "expected one CNPG hibernation patch, got %+v", hibernationPatches)
 	metadata := hibernationPatches[0]["metadata"].(map[string]any)
-	if metadata["uid"] != "cluster-uid" || metadata["resourceVersion"] != "42" {
-		t.Fatalf("expected UID/resourceVersion-fenced hibernation patch, got %+v", metadata)
-	}
+	testkit.Requiref(t, !(metadata["uid"] != "cluster-uid" || metadata["resourceVersion"] != "42"), "expected UID/resourceVersion-fenced hibernation patch, got %+v", metadata)
 	annotations := metadata["annotations"].(map[string]any)
 	if len(annotations) != 1 || annotations[runtime.CloudNativePGHibernationAnno] != runtime.CloudNativePGHibernationOn {
 		t.Fatalf("expected hibernation-only annotation patch, got %+v", hibernationPatches[0])
 	}
-	if clusterGets != 3 {
-		t.Fatalf("expected pre- and post-patch CNPG reads, got %d", clusterGets)
-	}
-	if len(statuses) != 1 || statuses[0].Phase != model.ManagedPostgresRuntimePhaseSuspended || statuses[0].ReadyInstances != 0 {
-		t.Fatalf("expected observed suspended zero-ready status from post-patch cluster, got %+v", statuses)
-	}
+	testkit.Requiref(t, clusterGets == 3, "expected pre- and post-patch CNPG reads, got %d", clusterGets)
+	testkit.Requiref(t, !(len(statuses) != 1 || statuses[0].Phase != model.ManagedPostgresRuntimePhaseSuspended || statuses[0].ReadyInstances != 0), "expected observed suspended zero-ready status from post-patch cluster, got %+v", statuses)
 }
 
 func TestReconcileMissingStoreManagedPostgresLifecycleSkipsNonOwnerCluster(t *testing.T) {
@@ -4473,12 +4160,8 @@ func TestReconcileMissingStoreManagedPostgresLifecycleSkipsNonOwnerCluster(t *te
 	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token"}
 	statuses, err := (&Service{}).reconcileMissingStoreManagedPostgresLifecycle(context.Background(), client, runtime.NamespaceForTenant(app.TenantID), managed, app)
 	mustNoErr(t, err)
-	if patches != 0 {
-		t.Fatalf("non-owner cluster must never be patched, got %d patches", patches)
-	}
-	if len(statuses) != 1 || statuses[0].Phase != model.ManagedPostgresRuntimePhaseError || !strings.Contains(statuses[0].Message, "ownership conflict") {
-		t.Fatalf("expected ownership-conflict status, got %+v", statuses)
-	}
+	testkit.Requiref(t, patches == 0, "non-owner cluster must never be patched, got %d patches", patches)
+	testkit.Requiref(t, !(len(statuses) != 1 || statuses[0].Phase != model.ManagedPostgresRuntimePhaseError || !strings.Contains(statuses[0].Message, "ownership conflict")), "expected ownership-conflict status, got %+v", statuses)
 }
 
 func TestManagedAppStatusServingCurrentAllowsTerminalCleanupDuringStatusError(t *testing.T) {
@@ -4492,18 +4175,12 @@ func TestManagedAppStatusServingCurrentAllowsTerminalCleanupDuringStatusError(t 
 		ReadyReplicas:      1,
 		ObservedGeneration: 7,
 	}
-	if !managedAppStatusServingCurrent(managed, status, app) {
-		t.Fatal("expected a current fully serving workload to permit old terminal-pod cleanup")
-	}
+	testkit.Require(t, managedAppStatusServingCurrent(managed, status, app), "expected a current fully serving workload to permit old terminal-pod cleanup")
 	status.ObservedGeneration = 6
-	if managedAppStatusServingCurrent(managed, status, app) {
-		t.Fatal("expected stale observed status to fail closed")
-	}
+	testkit.Require(t, !managedAppStatusServingCurrent(managed, status, app), "expected stale observed status to fail closed")
 	status.ObservedGeneration = 7
 	status.ReadyReplicas = 0
-	if managedAppStatusServingCurrent(managed, status, app) {
-		t.Fatal("expected a non-serving workload to fail closed")
-	}
+	testkit.Require(t, !managedAppStatusServingCurrent(managed, status, app), "expected a non-serving workload to fail closed")
 }
 
 func TestCurrentZeroDowntimeBlockPrunesOldEvictedPodAfterFreshReadyProof(t *testing.T) {
@@ -4586,9 +4263,7 @@ func TestCurrentZeroDowntimeBlockPrunesOldEvictedPodAfterFreshReadyProof(t *test
 	service := &Service{now: func() time.Time { return now }, Logger: log.New(io.Discard, "", 0)}
 
 	mustNoErr(t, service.reconcileCurrentManagedAppZeroDowntimeBlock(context.Background(), client, namespace, app))
-	if !deleted {
-		t.Fatal("expected the proven old Evicted pod to be pruned")
-	}
+	testkit.Require(t, deleted, "expected the proven old Evicted pod to be pruned")
 }
 
 func TestCurrentZeroDowntimeBlockSkipsCleanupWithoutFreshReadyProof(t *testing.T) {

@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -141,9 +142,7 @@ RETURNING id, tenant_id, app_id, image_ref, enabled, last_seen_digest, last_queu
 		Enabled:  true,
 	})
 	mustNoErr(t, err)
-	if tracking.ID != "imgtrack_123" || tracking.ImageRef != imageRef {
-		t.Fatalf("unexpected tracking row: %+v", tracking)
-	}
+	testkit.Requiref(t, !(tracking.ID != "imgtrack_123" || tracking.ImageRef != imageRef), "unexpected tracking row: %+v", tracking)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 

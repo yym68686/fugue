@@ -1,6 +1,7 @@
 package model
 
 import (
+	"fugue/internal/testkit"
 	"testing"
 	"time"
 )
@@ -15,14 +16,10 @@ func deliveryFixture() EdgeClientNetworkSample {
 func TestPublicDeliveryExcludesApplicationIdleAndUsesMeasuredDenominator(t *testing.T) {
 	sample := deliveryFixture()
 	rate, loss := EdgeClientDeliveryMetrics(&sample)
-	if rate == nil || *rate != 200000 || loss == nil || *loss != 0.05 {
-		t.Fatal(rate, loss)
-	}
+	testkit.Require(t, !(rate == nil || *rate != 200000 || loss == nil || *loss != 0.05), rate, loss)
 	sample.DeliveryBaseline.ObservedAt = sample.DeliveryBaseline.ObservedAt.Add(-20 * time.Second)
 	rate, loss = EdgeClientDeliveryMetrics(&sample)
-	if rate == nil || *rate != 200000 || loss == nil || *loss != 0.05 {
-		t.Fatal("idle or model wait contaminated kernel delivery", rate, loss)
-	}
+	testkit.Require(t, !(rate == nil || *rate != 200000 || loss == nil || *loss != 0.05), "idle or model wait contaminated kernel delivery", rate, loss)
 }
 
 func TestPublicDeliveryUnknownNeverBecomesZeroCostOrFalseCapacity(t *testing.T) {
@@ -53,8 +50,6 @@ func TestPublicDeliveryUnknownNeverBecomesZeroCostOrFalseCapacity(t *testing.T) 
 	} {
 		sample := deliveryFixture()
 		edit(&sample)
-		if ValidateEdgeClientNetworkSample(&sample) == nil {
-			t.Fatal("accepted counter reset, impossible interval or missing kernel evidence")
-		}
+		testkit.Require(t, ValidateEdgeClientNetworkSample(&sample) != nil, "accepted counter reset, impossible interval or missing kernel evidence")
 	}
 }

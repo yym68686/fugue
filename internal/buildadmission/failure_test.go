@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/sourceimport"
+	"fugue/internal/testkit"
 )
 
 func TestBuildFingerprintIgnoresOutputAndCredentialMetadata(t *testing.T) {
@@ -19,7 +20,5 @@ func TestBuildFingerprintIgnoresOutputAndCredentialMetadata(t *testing.T) {
 		t.Fatal("volatile metadata changed or leaked into fingerprint", got)
 	}
 	spec.Env = map[string]string{"TOKEN": "changed-secret"}
-	if InputFingerprint(source, spec, policy) == first {
-		t.Fatal("changed configuration did not invalidate guard")
-	}
+	testkit.Require(t, InputFingerprint(source, spec, policy) != first, "changed configuration did not invalidate guard")
 }

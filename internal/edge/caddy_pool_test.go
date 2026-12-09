@@ -17,6 +17,7 @@ import (
 
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func poolTestBundle(hosts []string) model.EdgeRouteBundle {
@@ -39,9 +40,7 @@ func TestCaddyConnectionPoolCountDoesNotGrowWithHostCount(t *testing.T) {
 		if count > 0 {
 			want = 1
 		}
-		if err != nil || actual != count || strings.Count(string(raw), `"handler":"reverse_proxy"`) != want {
-			t.Fatalf("%d hosts: routes=%d err=%v", count, actual, err)
-		}
+		testkit.Requiref(t, !(err != nil || actual != count || strings.Count(string(raw), `"handler":"reverse_proxy"`) != want), "%d hosts: routes=%d err=%v", count, actual, err)
 	}
 }
 
@@ -94,9 +93,7 @@ func TestRealCaddySharedPoolPreservesHostBoundary(t *testing.T) {
 			resp.Body.Close()
 			break
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("Caddy listener unavailable", err)
-		}
+		testkit.Require(t, !time.Now().After(deadline), "Caddy listener unavailable", err)
 		time.Sleep(20 * time.Millisecond)
 	}
 	connections := map[string]bool{}
@@ -122,9 +119,7 @@ func TestRealCaddySharedPoolPreservesHostBoundary(t *testing.T) {
 		io.Copy(io.Discard, resp.Body)
 		resp.Body.Close()
 		if tc.selected == "" {
-			if resp.StatusCode != http.StatusNotFound {
-				t.Fatal("unknown hostname reached proxy")
-			}
+			testkit.Require(t, resp.StatusCode == http.StatusNotFound, "unknown hostname reached proxy")
 			continue
 		}
 		if decodeErr != nil || resp.StatusCode != http.StatusOK || got.RouteHost != tc.selected || got.Host != tc.host || got.ForwardedHost != tc.host || got.Proto != "http" || got.ForwardedFor != "127.0.0.1" || got.Path != "/path/child?q=one" {
@@ -132,9 +127,7 @@ func TestRealCaddySharedPoolPreservesHostBoundary(t *testing.T) {
 		}
 		connections[got.Connection] = true
 	}
-	if len(connections) != 1 {
-		t.Fatalf("hostnames did not share the local Worker connection pool: %v", connections)
-	}
+	testkit.Requiref(t, len(connections) == 1, "hostnames did not share the local Worker connection pool: %v", connections)
 	errors := make(chan error, 32)
 	for i := 0; i < cap(errors); i++ {
 		host := []string{"alpha.example.test", "beta.example.test"}[i%2]

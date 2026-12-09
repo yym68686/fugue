@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func publishedOrderFixture(t *testing.T) (Snapshot, DNSBinding) {
@@ -31,30 +32,22 @@ func TestHistoricalPublishedOrderSurvivesMissingTranscriptsAndReadmitsRecovery(t
 			snapshot.Candidates[0].ServingBlockedReason = "dns_admission_suspended"
 		}
 		receipt, err := Capture(snapshot)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		selection, err := CompileSelection(receipt, binding, snapshot.CapturedAt)
 		want := []string{"edge-b", "edge-a"}
 		if suspended {
 			want = want[:1]
 		}
-		if err != nil || !reflect.DeepEqual(selection.OrderedEdgeIDs, want) || selection.History == nil || receipt.Result.History.EvidenceKind != "published_order" || selection.History.EvidenceKind != "" || !selection.QualityObservedAt.Equal(original) {
-			t.Fatal("published order lost, promoted as new measurement or recovery blocked", selection, err)
-		}
+		testkit.Require(t, !(err != nil || !reflect.DeepEqual(selection.OrderedEdgeIDs, want) || selection.History == nil || receipt.Result.History.EvidenceKind != "published_order" || selection.History.EvidenceKind != "" || !selection.QualityObservedAt.Equal(original)), "published order lost, promoted as new measurement or recovery blocked", selection, err)
 		serving, _ := json.Marshal(selection)
 		var fields map[string]json.RawMessage
 		_ = json.Unmarshal(serving, &fields)
 		var history map[string]json.RawMessage
 		_ = json.Unmarshal(fields["history"], &history)
-		if history["evidence_kind"] != nil {
-			t.Fatal("new diagnostic field leaked to strict existing DNS readers")
-		}
+		testkit.Require(t, history["evidence_kind"] == nil, "new diagnostic field leaked to strict existing DNS readers")
 		raw, _ := json.Marshal(receipt)
 		var restarted Receipt
-		if json.Unmarshal(raw, &restarted) != nil {
-			t.Fatal("round trip")
-		}
+		testkit.Require(t, json.Unmarshal(raw, &restarted) == nil, "round trip")
 		if _, err := Replay(restarted); err != nil {
 			t.Fatal("published order not replayable", err)
 		}

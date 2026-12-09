@@ -18,6 +18,7 @@ import (
 	"fugue/internal/platformproducer/offlinerecovery"
 	"fugue/internal/routeprobe"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func offlineRecoveryFixture(t *testing.T) (*Server, platformproducer.Policy, platformproducer.OfflineEdge, platformproducer.ProjectionPolicyInput) {
@@ -27,9 +28,7 @@ func offlineRecoveryFixture(t *testing.T) (*Server, platformproducer.Policy, pla
 		raw, err := json.Marshal(value)
 		mustNoErr(t, err)
 		var content map[string]any
-		if err = json.Unmarshal(raw, &content); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, json.Unmarshal(raw, &content))
 		a, err := state.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: kind, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: "global"}, Generation: generation, Content: content})
 		mustNoErr(t, err)
 		a, err = state.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "fixture", Pass: true}})
@@ -90,9 +89,7 @@ func TestOfflineRecoveryProjectionVerifiesPinnedInputsAndRejectsReplay(t *testin
 	raw, signature, err := offlinerecovery.SignRouteProjection(private, now, release, gate, dns, static, verifyArtifact)
 	mustNoErr(t, err)
 	got, err := offlinerecovery.VerifyRouteProjection(public, now, current, raw, signature)
-	if err != nil || len(got.RouteHolds) != 1 || platformproducer.OfflineRecoveryDigest(got.RouteHolds[0]) != platformproducer.OfflineRecoveryDigest(hold) {
-		t.Fatalf("Guardian projection differs from API inputs: %+v, %v", got, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(got.RouteHolds) != 1 || platformproducer.OfflineRecoveryDigest(got.RouteHolds[0]) != platformproducer.OfflineRecoveryDigest(hold)), "Guardian projection differs from API inputs: %+v, %v", got, err)
 	if len(got.RouteKeys) != 1 || got.RouteKeys[0] != platformproducer.OfflineRecoveryDigest(hold) {
 		t.Fatalf("Guardian checkpoint scope differs from API inputs: %v", got.RouteKeys)
 	}
@@ -100,34 +97,24 @@ func TestOfflineRecoveryProjectionVerifiesPinnedInputsAndRejectsReplay(t *testin
 	baselineReconciler.ExternalCapacity = true
 	baselineReconciler.Checkpoints = nil
 	baseline, err := baselineReconciler.PreviewAPIRoutes(t.Context(), policy, now, func(_ context.Context, key string) ([]byte, error) {
-		if key != platformproducer.OfflineRecoveryKey(hold) {
-			t.Fatal("unexpected checkpoint read")
-		}
+		testkit.Require(t, key == platformproducer.OfflineRecoveryKey(hold), "unexpected checkpoint read")
 		return json.Marshal(platformproducer.OfflineRecoveryObservation{LastAttempt: now.Add(-5 * time.Minute)})
 	})
 	preview, previewErr := offlinerecovery.PreviewVerifiedRoutes(t.Context(), now, got.RouteHolds, func(context.Context, string) (time.Time, error) {
 		return now.Add(-5 * time.Minute), nil
 	})
-	if err != nil || previewErr != nil || preview.Due != 1 || baseline != preview {
-		t.Fatalf("API and Guardian schedule differ: %+v/%v vs %+v/%v", baseline, err, preview, previewErr)
-	}
+	testkit.Requiref(t, !(err != nil || previewErr != nil || preview.Due != 1 || baseline != preview), "API and Guardian schedule differ: %+v/%v vs %+v/%v", baseline, err, preview, previewErr)
 	_, err = baselineReconciler.PreviewAPIRoutes(t.Context(), policy, now, func(context.Context, string) ([]byte, error) {
 		return []byte(`{"last_attempt":"bad"}`), nil
 	})
-	if err == nil {
-		t.Fatal("accepted a corrupt API checkpoint as usable evidence")
-	}
+	testkit.Require(t, err != nil, "accepted a corrupt API checkpoint as usable evidence")
 	baselineReconciler.ExternalCapacity = false
 	_, err = baselineReconciler.PreviewAPIRoutes(t.Context(), policy, now, func(context.Context, string) ([]byte, error) {
 		t.Fatal("must not read checkpoints if capacity is still bundled")
 		return nil, nil
 	})
-	if err == nil {
-		t.Fatal("compared a scheduler still sharing its budget with capacity work")
-	}
-	if strings.Contains(string(raw), "127.0.0.1") {
-		t.Fatal("projected a static route origin")
-	}
+	testkit.Require(t, err != nil, "compared a scheduler still sharing its budget with capacity work")
+	testkit.Require(t, !strings.Contains(string(raw), "127.0.0.1"), "projected a static route origin")
 	superseded := current
 	superseded.ReleaseFence++
 	if _, err := offlinerecovery.VerifyRouteProjection(public, now, superseded, raw, signature); err == nil {
@@ -158,9 +145,7 @@ func TestOfflineRecoveryProbeBudgetAndConcurrentReplicas(t *testing.T) {
 		calls.Add(1)
 		close(entered)
 		<-release
-		if host != hold.Recovery.Hostname || path != "/" || address != hold.PublicIPv4 || state != "" || timeout != 5*time.Second {
-			t.Error("probe lost pinned target")
-		}
+		testkit.Check(t, !(host != hold.Recovery.Hostname || path != "/" || address != hold.PublicIPv4 || state != "" || timeout != 5*time.Second), "probe lost pinned target")
 		now := time.Now().UTC()
 		return routeprobe.Proof{EdgeID: hold.EdgeID, GroupID: hold.EdgeGroupID, Digest: "sha256:" + strings.Repeat("a", 64), CheckedAt: now, ValidUntil: now.Add(time.Hour)}, nil
 	}
@@ -200,9 +185,7 @@ func TestOfflineRecoveryReplacementResumesPersistedClaim(t *testing.T) {
 	save := func(o platformproducer.OfflineRecoveryObservation) {
 		t.Helper()
 		locked, err := s.store.UpdateObservationCheckpoint(t.Context(), key, func([]byte) ([]byte, error) { return json.Marshal(o) })
-		if err != nil || !locked {
-			t.Fatalf("persist recovery checkpoint: locked=%v err=%v", locked, err)
-		}
+		testkit.Requiref(t, !(err != nil || !locked), "persist recovery checkpoint: locked=%v err=%v", locked, err)
 	}
 	// A departed scheduler recorded a claim but no result. The replacement
 	// sees no in-memory state, only the original Postgres checkpoint.
@@ -221,9 +204,7 @@ func TestOfflineRecoveryReplacementResumesPersistedClaim(t *testing.T) {
 	save(prior)
 	mustNoErr(t, replacement.Reconcile(t.Context(), policy))
 	result, err := offlinerecovery.ReadObservation(t.Context(), s.store.ReadObservationCheckpoint, hold)
-	if err != nil || probes != 1 || result.Successes != 2 || result.Admitted || !result.LastAttempt.After(now) {
-		t.Fatalf("replacement did not continue from the original checkpoint: probes=%d result=%+v err=%v", probes, result, err)
-	}
+	testkit.Requiref(t, !(err != nil || probes != 1 || result.Successes != 2 || result.Admitted || !result.LastAttempt.After(now)), "replacement did not continue from the original checkpoint: probes=%d result=%+v err=%v", probes, result, err)
 }
 
 func TestEnrolledRouteRecoveryRequiresCurrentExactCode(t *testing.T) {
@@ -241,28 +222,18 @@ func TestEnrolledRouteRecoveryRequiresCurrentExactCode(t *testing.T) {
 	reads := 0
 	live := code
 	s.offlineCapacityCode = func(_ context.Context, seen model.EdgeNode) (platformproducer.CapacityCodeIdentity, error) {
-		if seen.ID != h.EdgeID {
-			t.Fatal("verified a different node")
-		}
+		testkit.Require(t, seen.ID == h.EdgeID, "verified a different node")
 		reads++
 		return live, nil
 	}
-	if !o.Ready(h, now) || s.offlineRecoveryReady(ctx, h, o, node, now) || reads != 0 {
-		t.Fatal("a legacy route-only sample readmitted the enrolled Worker")
-	}
+	testkit.Require(t, !(!o.Ready(h, now) || s.offlineRecoveryReady(ctx, h, o, node, now) || reads != 0), "a legacy route-only sample readmitted the enrolled Worker")
 	o.RouteCode, o.LastResult = &code, "route_code_verified"
-	if !s.offlineRecoveryReady(ctx, h, o, node, now) || reads != 1 {
-		t.Fatal("matching fresh executable and route evidence did not allow recovery", reads)
-	}
+	testkit.Require(t, !(!s.offlineRecoveryReady(ctx, h, o, node, now) || reads != 1), "matching fresh executable and route evidence did not allow recovery", reads)
 	live.WorkerPodUID = "new-worker"
-	if s.offlineRecoveryReady(ctx, h, o, node, now) {
-		t.Fatal("a replaced Worker inherited a previous Pod's route evidence")
-	}
+	testkit.Require(t, !s.offlineRecoveryReady(ctx, h, o, node, now), "a replaced Worker inherited a previous Pod's route evidence")
 	live = code
 	live.NodeUID = "different-node"
-	if s.offlineRecoveryReady(ctx, h, o, node, now) {
-		t.Fatal("a replacement Node inherited the enrolled Node's route evidence")
-	}
+	testkit.Require(t, !s.offlineRecoveryReady(ctx, h, o, node, now), "a replacement Node inherited the enrolled Node's route evidence")
 }
 
 func TestPinnedWorkerRecoveryRejectsOldCodeAndDoesNotObserveOfflineNode(t *testing.T) {
@@ -287,17 +258,11 @@ func TestPinnedWorkerRecoveryRejectsOldCodeAndDoesNotObserveOfflineNode(t *testi
 	stale := node
 	old := now.Add(-time.Hour)
 	stale.LastSeenAt, stale.LastHeartbeatAt = &old, &old
-	if s.offlineRecoveryReady(t.Context(), h, o, stale, now) || reads != 0 {
-		t.Fatal("offline node was probed or admitted")
-	}
+	testkit.Require(t, !(s.offlineRecoveryReady(t.Context(), h, o, stale, now) || reads != 0), "offline node was probed or admitted")
 	live.WorkerReleaseDigest = "sha256:" + strings.Repeat("b", 64)
-	if s.offlineRecoveryReady(t.Context(), h, o, node, now) || reads != 1 {
-		t.Fatal("historical executable receipt admitted the node")
-	}
+	testkit.Require(t, !(s.offlineRecoveryReady(t.Context(), h, o, node, now) || reads != 1), "historical executable receipt admitted the node")
 	live = code
-	if !s.offlineRecoveryReady(t.Context(), h, o, node, now) || reads != 2 {
-		t.Fatal("exact current Worker and prior verification did not authorize readiness")
-	}
+	testkit.Require(t, !(!s.offlineRecoveryReady(t.Context(), h, o, node, now) || reads != 2), "exact current Worker and prior verification did not authorize readiness")
 }
 
 func TestOfflineRecoveryRestoresCandidatesAndRetractsOnFailedProof(t *testing.T) {
@@ -318,9 +283,7 @@ func TestOfflineRecoveryRestoresCandidatesAndRetractsOnFailedProof(t *testing.T)
 	}
 	mustNoErr(t, s.reconcileOfflineEdgeRecovery(ctx, policy))
 	o, err := s.readOfflineRecovery(ctx, hold)
-	if err != nil || !o.Ready(hold, time.Now().UTC()) {
-		t.Fatal("third success did not recover", o, err)
-	}
+	testkit.Require(t, !(err != nil || !o.Ready(hold, time.Now().UTC())), "third success did not recover", o, err)
 	nodes := []model.EdgeNode{{ID: hold.EdgeID, EdgeGroupID: hold.EdgeGroupID, PublicIPv4: hold.PublicIPv4}, {ID: "edge-b", EdgeGroupID: hold.EdgeGroupID, PublicIPv4: "9.9.9.9"}}
 	projection := platformIntentProjectionResponse{Policy: platformconfig.PolicySnapshot{Generation: "old", Scope: "global"}}
 	if err := s.projectDNSReadinessWithRecovery(ctx, &projection, nodes, time.Now().UTC(), &input); err != nil || len(projection.RuntimeSnapshot.DNSEdgeEndpoints) != 2 {
@@ -331,9 +294,7 @@ func TestOfflineRecoveryRestoresCandidatesAndRetractsOnFailedProof(t *testing.T)
 	parent := model.PlatformArtifact{Metadata: map[string]string{}, Provenance: model.PlatformArtifactProvenance{SignedAt: time.Now().UTC()}}
 	mustNoErr(t, materialization.PinOfflineRecoveryEvidence(&parent, projection.RuntimeSnapshot))
 	frozen, err := platformproducer.PublicationOfflineHolds(parent, []platformproducer.OfflineEdge{hold})
-	if err != nil || len(frozen) != 0 {
-		t.Fatal("recovery not frozen in parent", err)
-	}
+	testkit.Require(t, !(err != nil || len(frozen) != 0), "recovery not frozen in parent", err)
 	o.LastAttempt = now.Add(-6 * time.Minute)
 	o.LastSuccess = o.LastAttempt
 	write(o)
@@ -346,13 +307,9 @@ func TestOfflineRecoveryRestoresCandidatesAndRetractsOnFailedProof(t *testing.T)
 		t.Fatal("failed proof retained candidate", projection, err)
 	}
 	after, err := platformProducerSourceDigest(projection, "authority")
-	if err != nil || before == after {
-		t.Fatal("recovery state change did not trigger compilation", err)
-	}
+	testkit.Require(t, !(err != nil || before == after), "recovery state change did not trigger compilation", err)
 	frozen, err = platformproducer.PublicationOfflineHolds(parent, []platformproducer.OfflineEdge{hold})
-	if err != nil || len(frozen) != 0 {
-		t.Fatal("live failure rewrote historical membership", err)
-	}
+	testkit.Require(t, !(err != nil || len(frozen) != 0), "live failure rewrote historical membership", err)
 }
 
 func TestOfflineRecoveryRetainsSignedHoldForRetiredRouteEnrollment(t *testing.T) {
@@ -388,15 +345,11 @@ func TestOfflineRecoveryRetainsSignedHoldForRetiredRouteEnrollment(t *testing.T)
 			}
 			intent := model.EdgeDNSAdmissionIntent{State: "suspended", Reason: retiredHold.Reason}
 			s.observeOfflineRecoveryChecked(nodes[0], &intent, input.OfflineEdges, at, lookup)
-			if intent.State != "suspended" || intent.RecoveryState != "enrollment_retired" || calls != 1 {
-				t.Fatal("inventory reported a retired enrollment as eligible", intent)
-			}
+			testkit.Require(t, !(intent.State != "suspended" || intent.RecoveryState != "enrollment_retired" || calls != 1), "inventory reported a retired enrollment as eligible", intent)
 			calls = 0
 			batchLookup := func(ctx context.Context, targets []store.PlatformConsumerRetirementTarget) (map[store.PlatformConsumerRetirementTarget]bool, error) {
 				matches, err := lookup(ctx, targets)
-				if len(targets) != 4 || len(matches) != 1 {
-					t.Fatal("expected one batch with both exact route enrollments per recovered edge", targets)
-				}
+				testkit.Require(t, !(len(targets) != 4 || len(matches) != 1), "expected one batch with both exact route enrollments per recovered edge", targets)
 				return matches, err
 			}
 			projection := platformIntentProjectionResponse{Policy: platformconfig.PolicySnapshot{Generation: "old", Scope: "global"}}
@@ -405,16 +358,12 @@ func TestOfflineRecoveryRetainsSignedHoldForRetiredRouteEnrollment(t *testing.T)
 				t.Fatal("retired enrollment blocked independent recovery or serving membership", calls, projection.RuntimeSnapshot.DNSEdgeEndpoints)
 			}
 			for _, e := range projection.RuntimeSnapshot.DNSEdgeEndpoints {
-				if e.EdgeID == retiredHold.EdgeID {
-					t.Fatal("retired enrollment returned to DNS candidates")
-				}
+				testkit.Require(t, e.EdgeID != retiredHold.EdgeID, "retired enrollment returned to DNS candidates")
 			}
 			parent := model.PlatformArtifact{Metadata: map[string]string{}, Provenance: model.PlatformArtifactProvenance{SignedAt: at}}
 			mustNoErr(t, materialization.PinOfflineRecoveryEvidence(&parent, projection.RuntimeSnapshot))
 			holds, err := platformproducer.PublicationOfflineHolds(parent, input.OfflineEdges)
-			if err != nil || len(holds) != 1 || holds[0].EdgeID != retiredHold.EdgeID {
-				t.Fatal("publication replay did not retain exactly the retired enrollment's hold", holds, err)
-			}
+			testkit.Require(t, !(err != nil || len(holds) != 1 || holds[0].EdgeID != retiredHold.EdgeID), "publication replay did not retain exactly the retired enrollment's hold", holds, err)
 		})
 	}
 	unavailable := errors.New("retirement lookup unavailable")
@@ -422,9 +371,7 @@ func TestOfflineRecoveryRetainsSignedHoldForRetiredRouteEnrollment(t *testing.T)
 	err := s.projectDNSReadinessWithRecoveryChecked(t.Context(), &projection, nodes, at, &input, func(context.Context, []store.PlatformConsumerRetirementTarget) (map[store.PlatformConsumerRetirementTarget]bool, error) {
 		return nil, unavailable
 	})
-	if !errors.Is(err, unavailable) || len(projection.RuntimeSnapshot.DNSEdgeEndpoints) != 0 || len(projection.RuntimeSnapshot.Facts) != 0 {
-		t.Fatal("unavailable ledger did not stop candidate publication", err)
-	}
+	testkit.Require(t, !(!errors.Is(err, unavailable) || len(projection.RuntimeSnapshot.DNSEdgeEndpoints) != 0 || len(projection.RuntimeSnapshot.Facts) != 0), "unavailable ledger did not stop candidate publication", err)
 }
 
 func TestOfflineRecoveryRejectsForeignAndExpiredProofs(t *testing.T) {
@@ -452,9 +399,7 @@ func TestOfflineRecoveryRejectsForeignAndExpiredProofs(t *testing.T) {
 			}
 			mustNoErr(t, s.reconcileOfflineEdgeRecovery(context.Background(), policy))
 			o, err := s.readOfflineRecovery(context.Background(), hold)
-			if err != nil || o.Successes != 0 || o.Failures != 1 || o.Admitted {
-				t.Fatal("invalid proof contributed recovery success", o, err)
-			}
+			testkit.Require(t, !(err != nil || o.Successes != 0 || o.Failures != 1 || o.Admitted), "invalid proof contributed recovery success", o, err)
 		})
 	}
 }
@@ -466,17 +411,13 @@ func TestOfflineRecoveryDoesNotProbeExplicitlyDisabledStaticRoute(t *testing.T) 
 	var intent platformconfig.PlatformIntent
 	raw, err := json.Marshal(static.Content)
 	mustNoErr(t, err)
-	if err = json.Unmarshal(raw, &intent); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(raw, &intent))
 	intent.Generation = "disabled-probe-route"
 	intent.Routes[0].Enabled = false
 	raw, err = json.Marshal(intent)
 	mustNoErr(t, err)
 	var content map[string]any
-	if err = json.Unmarshal(raw, &content); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(raw, &content))
 	static, err = s.store.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPlatformIntent, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: "global"}, Generation: intent.Generation, Content: content})
 	mustNoErr(t, err)
 	static, err = s.store.ValidatePlatformArtifact(static.ID, []model.PlatformArtifactValidationResult{{Name: "fixture", Pass: true}})

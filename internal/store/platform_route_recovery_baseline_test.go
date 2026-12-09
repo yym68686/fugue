@@ -21,6 +21,7 @@ import (
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testpostgres"
 
+	"fugue/internal/testkit"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -86,9 +87,7 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 		}
 		_, err = tx.ExecContext(ctx, q)
 		var pgErr *pgconn.PgError
-		if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
-			t.Fatalf("installer denial not enforced for %s: %v", q, err)
-		}
+		testkit.Requiref(t, !(!errors.As(err, &pgErr) || pgErr.Code != "42501"), "installer denial not enforced for %s: %v", q, err)
 	}
 	call := `SELECT fugue_platform_ownership.install_route_projection_v1(NULL,NULL)`
 	mustDeny(installer, call)
@@ -195,18 +194,14 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 	// The API baseline must yield a nonempty schedule before any projection
 	// has been installed. The sign-only command must not have stored it.
 	got, err := PreviewAPIRouteRecovery(ctx, db, keys, false)
-	if err != nil || got.Binding != want || got.At.IsZero() || got.Schedule.Declarations != 1 || got.Schedule.Due != 1 ||
-		!platformproducer.ValidDigest(got.Schedule.InputDigest) || !platformproducer.ValidDigest(got.Schedule.DueDigest) {
-		t.Fatalf("unexpected baseline: %+v, %v", got, err)
-	}
+	testkit.Requiref(t, !(err != nil || got.Binding != want || got.At.IsZero() || got.Schedule.Declarations != 1 || got.Schedule.Due != 1 ||
+		!platformproducer.ValidDigest(got.Schedule.InputDigest) || !platformproducer.ValidDigest(got.Schedule.DueDigest)), "unexpected baseline: %+v, %v", got, err)
 	if _, err := checkpointpg.ReadProjection(ctx, db, public, got.At); !errors.Is(err, checkpointpg.ErrProjectionUnavailable) {
 		t.Fatalf("preview or signer installed a projection: %v", err)
 	}
 	projection, err := offlinerecovery.VerifyRouteProjection(public, time.Now(), want, signed.Body, signed.Signature)
-	if err != nil || projection.Binding != want || len(projection.RouteHolds) != 1 || len(projection.RouteKeys) != 1 ||
-		projection.RouteKeys[0] != platformproducer.OfflineRecoveryDigest(hold) || projection.IssuedAt.After(got.At) {
-		t.Fatalf("unexpected signed projection: %+v, %v", projection, err)
-	}
+	testkit.Requiref(t, !(err != nil || projection.Binding != want || len(projection.RouteHolds) != 1 || len(projection.RouteKeys) != 1 ||
+		projection.RouteKeys[0] != platformproducer.OfflineRecoveryDigest(hold) || projection.IssuedAt.After(got.At)), "unexpected signed projection: %+v, %v", projection, err)
 	authorize := func(envelope SignedRouteRecoveryProjection) error {
 		_, err := AuthorizeRouteRecoveryProjection(ctx, authorizer, public, keys, want.ReleaseID, want.ReleaseVersion, want.ReleaseFence, envelope)
 		return err
@@ -284,9 +279,7 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 		if err != nil {
 			return offlinerecovery.SchedulePreview{}, err
 		}
-		if p.Binding != want {
-			t.Fatalf("Guardian compared a different release: %+v", p.Binding)
-		}
+		testkit.Requiref(t, p.Binding == want, "Guardian compared a different release: %+v", p.Binding)
 		schedule, err := offlinerecovery.PreviewVerifiedRoutes(ctx, got.At, p.RouteHolds, func(ctx context.Context, key string) (time.Time, error) {
 			return checkpointpg.PreviewLastAttempt(ctx, tx, key)
 		})

@@ -11,6 +11,7 @@ import (
 
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestInternalImageImportVerifiesSourceAndPreparesDeployTarget(t *testing.T) {
@@ -76,9 +77,7 @@ func TestInternalImageImportVerifiesSourceAndPreparesDeployTarget(t *testing.T) 
 			}
 			svc.verifyDestinationImageCache = func(_ context.Context, endpoint, imageRef string) (destinationImageCacheVerification, error) {
 				calls = append(calls, endpoint)
-				if imageRef != imageRefWithDigest(ref, digest) {
-					t.Fatalf("verification was not pinned: %s", imageRef)
-				}
+				testkit.Requiref(t, imageRef == imageRefWithDigest(ref, digest), "verification was not pinned: %s", imageRef)
 				if endpoint == targetEndpoint && !targetReady || scenario == "no-source" {
 					return destinationImageCacheVerification{}, &destinationImageCacheHTTPError{StatusCode: 404, Detail: "MANIFEST_UNKNOWN"}
 				}
@@ -94,48 +93,28 @@ func TestInternalImageImportVerifiesSourceAndPreparesDeployTarget(t *testing.T) 
 			}
 			err = svc.executeManagedImportOperation(context.Background(), op, app)
 			wantSuccess := scenario == "source-only" || scenario == "target-present" || scenario == "pull-base" || scenario == "unresolved-shared"
-			if (err == nil) != wantSuccess {
-				t.Fatalf("success=%t error=%v", wantSuccess, err)
-			}
-			if importer.dockerImageReq != nil {
-				t.Fatal("internal reference sent to external importer")
-			}
+			testkit.Requiref(t, (err == nil) == wantSuccess, "success=%t error=%v", wantSuccess, err)
+			testkit.Require(t, importer.dockerImageReq == nil, "internal reference sent to external importer")
 			ops, err := state.ListOperationsByApp(tenant.ID, false, app.ID)
 			mustNoErr(t, err)
 			var deploy model.Operation
 			for _, candidate := range ops {
 				if candidate.Type == model.OperationTypeDeploy {
-					if deploy.ID != "" {
-						t.Fatal("duplicate deploy")
-					}
+					testkit.Require(t, deploy.ID == "", "duplicate deploy")
 					deploy = candidate
 				}
 			}
 			if !wantSuccess {
-				if deploy.ID != "" {
-					t.Fatal("unverified image queued deploy")
-				}
-				if scenario == "foreign-source" && len(calls) != 0 {
-					t.Fatal("cross-tenant cache was accessed")
-				}
-				if scenario == "no-source" && !reflect.DeepEqual(calls, []string{targetEndpoint, sourceEndpoint}) {
-					t.Fatalf("duplicate source checks: %v", calls)
-				}
+				testkit.Require(t, deploy.ID == "", "unverified image queued deploy")
+				testkit.Require(t, !(scenario == "foreign-source" && len(calls) != 0), "cross-tenant cache was accessed")
+				testkit.Requiref(t, !(scenario == "no-source" && !reflect.DeepEqual(calls, []string{targetEndpoint, sourceEndpoint})), "duplicate source checks: %v", calls)
 				return
 			}
-			if deploy.DesiredSpec == nil || deploy.DesiredSource == nil {
-				t.Fatalf("missing deploy: %+v", deploy)
-			}
-			if deploy.DesiredSpec.RuntimeID != spec.RuntimeID || deploy.DesiredSpec.Replicas != spec.Replicas || !reflect.DeepEqual(deploy.DesiredSpec.Ports, spec.Ports) || !reflect.DeepEqual(deploy.DesiredSpec.Env, spec.Env) {
-				t.Fatalf("placement or spec changed: %+v", deploy.DesiredSpec)
-			}
-			if deploy.DesiredSpec.Image != imageRefWithDigest(strings.Replace(ref, "registry.fugue.internal:5000", pullBase, 1), digest) || deploy.DesiredSource.ImageRef != queuedRef {
-				t.Fatalf("unpinned or changed source: %+v %+v", deploy.DesiredSpec, deploy.DesiredSource)
-			}
+			testkit.Requiref(t, !(deploy.DesiredSpec == nil || deploy.DesiredSource == nil), "missing deploy: %+v", deploy)
+			testkit.Requiref(t, !(deploy.DesiredSpec.RuntimeID != spec.RuntimeID || deploy.DesiredSpec.Replicas != spec.Replicas || !reflect.DeepEqual(deploy.DesiredSpec.Ports, spec.Ports) || !reflect.DeepEqual(deploy.DesiredSpec.Env, spec.Env)), "placement or spec changed: %+v", deploy.DesiredSpec)
+			testkit.Requiref(t, !(deploy.DesiredSpec.Image != imageRefWithDigest(strings.Replace(ref, "registry.fugue.internal:5000", pullBase, 1), digest) || deploy.DesiredSource.ImageRef != queuedRef), "unpinned or changed source: %+v %+v", deploy.DesiredSpec, deploy.DesiredSource)
 			if scenario == "target-present" {
-				if !reflect.DeepEqual(calls, []string{targetEndpoint}) {
-					t.Fatalf("unnecessary source access: %v", calls)
-				}
+				testkit.Requiref(t, reflect.DeepEqual(calls, []string{targetEndpoint}), "unnecessary source access: %v", calls)
 				return
 			}
 			evidence, err := state.ListOperationEvidence(model.OperationEvidenceFilter{TenantID: tenant.ID, OperationID: op.ID})
@@ -149,35 +128,25 @@ func TestInternalImageImportVerifiesSourceAndPreparesDeployTarget(t *testing.T) 
 					verifiedSource = true
 				}
 			}
-			if (!failedTarget && scenario != "unresolved-shared") || !verifiedSource {
-				t.Fatalf("missing durable cache evidence: %+v", evidence)
-			}
+			testkit.Requiref(t, !((!failedTarget && scenario != "unresolved-shared") || !verifiedSource), "missing durable cache evidence: %+v", evidence)
 			replicas, err := state.ListImageReplicas(model.ImageReplicaFilter{TenantID: tenant.ID, Status: model.ImageReplicaStatusPresent})
 			mustNoErr(t, err)
 			for _, replica := range replicas {
-				if replica.ClusterNodeName == "worker-b" {
-					t.Fatal("missing target falsely recorded present")
-				}
+				testkit.Require(t, replica.ClusterNodeName != "worker-b", "missing target falsely recorded present")
 			}
 			deployedApp := app
 			deployedApp.Spec, deployedApp.Source = *deploy.DesiredSpec, deploy.DesiredSource
 			target := deployImageTarget{RuntimeID: updaters[1].RuntimeID, ClusterNodeName: "worker-b"}
 			for i := 0; i < 2; i++ {
 				available, err := svc.deployImageRefAvailable(context.Background(), deployedApp, target, deploy.DesiredSource.ResolvedImageRef)
-				if available || !errors.Is(err, errDeployImageReplicationPending) {
-					t.Fatalf("deployment must wait for target copy: available=%t err=%v", available, err)
-				}
+				testkit.Requiref(t, !(available || !errors.Is(err, errDeployImageReplicationPending)), "deployment must wait for target copy: available=%t err=%v", available, err)
 			}
 			tasks, err := state.ListImageReplicationTasks(model.ImageReplicationTaskFilter{TenantID: tenant.ID})
 			mustNoErr(t, err)
-			if len(tasks) != 1 || tasks[0].Priority != model.ImageReplicationPriorityDeployBlocking || tasks[0].TargetClusterNodeName != "worker-b" || tasks[0].ImageID == "" {
-				t.Fatalf("replication not deduplicated or wrong target: %+v", tasks)
-			}
+			testkit.Requiref(t, !(len(tasks) != 1 || tasks[0].Priority != model.ImageReplicationPriorityDeployBlocking || tasks[0].TargetClusterNodeName != "worker-b" || tasks[0].ImageID == ""), "replication not deduplicated or wrong target: %+v", tasks)
 			targetReady = true
 			available, err := svc.deployImageRefAvailable(context.Background(), deployedApp, target, deploy.DesiredSource.ResolvedImageRef)
-			if err != nil || !available {
-				t.Fatalf("verified target did not unblock deployment: %t %v", available, err)
-			}
+			testkit.Requiref(t, !(err != nil || !available), "verified target did not unblock deployment: %t %v", available, err)
 		})
 	}
 }

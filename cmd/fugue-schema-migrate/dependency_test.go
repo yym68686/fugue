@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fugue/internal/testkit"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -12,9 +13,7 @@ func TestSchemaMigratorDoesNotLinkSharedProductPackages(t *testing.T) {
 	command := exec.Command("go", "list", "-deps", "./cmd/fugue-schema-migrate")
 	command.Dir = repositoryRoot
 	raw, err := command.Output()
-	if err != nil {
-		t.Fatalf("list schema migrator dependencies: %v", err)
-	}
+	testkit.NoErrf(t, err, "list schema migrator dependencies: %v", err)
 	dependencies := make(map[string]struct{})
 	for _, line := range strings.Split(string(raw), "\n") {
 		dependencies[strings.TrimSpace(line)] = struct{}{}
@@ -40,12 +39,8 @@ func TestSchemaMigratorDoesNotLinkSharedProductPackages(t *testing.T) {
 	command = exec.Command("go", "list", "-deps", "./cmd/fugue-api", "./cmd/fugue-controller")
 	command.Dir = repositoryRoot
 	raw, err = command.Output()
-	if err != nil {
-		t.Fatalf("list API and Controller dependencies: %v", err)
-	}
+	testkit.NoErrf(t, err, "list API and Controller dependencies: %v", err)
 	for _, dependency := range strings.Fields(string(raw)) {
-		if dependency == workspaceSchema {
-			t.Fatal("an API or Controller binary links the workspace transfer installer")
-		}
+		testkit.Require(t, dependency != workspaceSchema, "an API or Controller binary links the workspace transfer installer")
 	}
 }

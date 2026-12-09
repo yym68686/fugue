@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestReadinessUsesExactControlAndEpochIdentity(t *testing.T) {
@@ -24,9 +25,7 @@ func TestReadinessUsesExactControlAndEpochIdentity(t *testing.T) {
 		EdgeGroupID: row.EdgeGroupID, Slot: row.Slot, ReleaseEpoch: row.ReleaseEpoch,
 		FenceSequence: 1, MinHealthyInstances: 1,
 	}
-	if err := VerifyReadiness([]model.EdgeNodeInstance{row}, []model.EdgeActiveEpoch{epoch}, []model.EdgeNode{control}, state); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, VerifyReadiness([]model.EdgeNodeInstance{row}, []model.EdgeActiveEpoch{epoch}, []model.EdgeNode{control}, state))
 	moved := control
 	moved.EdgeGroupID = "group-two"
 	wrongEpoch := epoch

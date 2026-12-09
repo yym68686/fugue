@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"fugue/internal/platformcontrol"
+	"fugue/internal/testkit"
 	authenticationv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -156,21 +157,13 @@ func TestPlatformConsumerIdentityExchangesOnlyLiveBoundPods(t *testing.T) {
 							t.Fatalf("Control scope=%s wanted=%d got=%d body=%s", query.group, query.status, route.Code, route.Body.String())
 						}
 					}
-					if strings.Contains(response.Body.String(), "independent-control-test-secret") {
-						t.Fatal("issuer secret was exported")
-					}
+					testkit.Require(t, !strings.Contains(response.Body.String(), "independent-control-test-secret"), "issuer secret was exported")
 				}
-				if err != nil || body.NodeID != "physical-node" || claims.NodeID != body.NodeID || claims.Component != wantComponent || claims.ScopeKey != "global" || claims.CredentialID != "kubernetes:"+ns+":dns-consumer:pod-uid" || len(claims.ArtifactKinds) != 1 || claims.ArtifactKinds[0] != wantKind || claims.ExpiresAtUnix-claims.IssuedAtUnix != 120 || claims.AuthorityID != wantAuthority || body.AuthorityID != wantAuthority || body.ConsumerID != wantConsumer {
-					t.Fatalf("claims not derived from live Pod: %+v %v", claims, err)
-				}
-				if response.Header().Get("Cache-Control") != "no-store" || body.ExpiresAt.Unix() != claims.ExpiresAtUnix {
-					t.Fatal("credential expiry/cache controls missing")
-				}
+				testkit.Requiref(t, !(err != nil || body.NodeID != "physical-node" || claims.NodeID != body.NodeID || claims.Component != wantComponent || claims.ScopeKey != "global" || claims.CredentialID != "kubernetes:"+ns+":dns-consumer:pod-uid" || len(claims.ArtifactKinds) != 1 || claims.ArtifactKinds[0] != wantKind || claims.ExpiresAtUnix-claims.IssuedAtUnix != 120 || claims.AuthorityID != wantAuthority || body.AuthorityID != wantAuthority || body.ConsumerID != wantConsumer), "claims not derived from live Pod: %+v %v", claims, err)
+				testkit.Require(t, !(response.Header().Get("Cache-Control") != "no-store" || body.ExpiresAt.Unix() != claims.ExpiresAtUnix), "credential expiry/cache controls missing")
 			}
 			consumers, err := state.ListPlatformConsumers("dns_answer_bundle", "global")
-			if err != nil || len(consumers) != 0 {
-				t.Fatal("credential issuance created runtime facts")
-			}
+			testkit.Require(t, !(err != nil || len(consumers) != 0), "credential issuance created runtime facts")
 		})
 	}
 }
@@ -198,7 +191,5 @@ func TestPlatformConsumerIdentityVerifierFailureDoesNotLeakTokens(t *testing.T) 
 		})
 	}
 	noHeader := performJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/identity?token=bound-token", "", nil)
-	if noHeader.Code != 401 {
-		t.Fatalf("query token accepted: %d", noHeader.Code)
-	}
+	testkit.Requiref(t, noHeader.Code == 401, "query token accepted: %d", noHeader.Code)
 }

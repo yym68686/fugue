@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func physicalQueryFixture() CompileRequest {
@@ -35,23 +36,15 @@ func TestPhysicalQueryCompilesImmutableOrderWithoutReadiness(t *testing.T) {
 	mustNoErr(t, err)
 	views := compiledQueryViews(t, compiled)
 	record := views[0].Records[0]
-	if record.AnswerPolicy.PhysicalSelection.PrimaryEdgeID != "edge-b" || len(record.ScopedCandidates) != 0 || record.AnswerPolicy.SelectedEdgeGroupID != "" {
-		t.Fatal("compiled legacy selection authority", record)
-	}
+	testkit.Require(t, !(record.AnswerPolicy.PhysicalSelection.PrimaryEdgeID != "edge-b" || len(record.ScopedCandidates) != 0 || record.AnswerPolicy.SelectedEdgeGroupID != ""), "compiled legacy selection authority", record)
 	for _, candidate := range record.Candidates {
-		if candidate.Healthy || candidate.RouteReady || candidate.TLSReady || candidate.DNSEligible {
-			t.Fatal("compiled fabricated readiness")
-		}
+		testkit.Require(t, !(candidate.Healthy || candidate.RouteReady || candidate.TLSReady || candidate.DNSEligible), "compiled fabricated readiness")
 	}
 	after, _ := json.Marshal(request)
-	if string(before) != string(after) {
-		t.Fatal("mutated caller-owned observations")
-	}
+	testkit.Require(t, string(before) == string(after), "mutated caller-owned observations")
 	normalized := normalizeDNSSelections(request.RuntimeSnapshot.DNSSelections)
 	normalized[0].PhysicalSelection.OrderedEdgeIDs[0] = "other"
-	if request.RuntimeSnapshot.DNSSelections[0].PhysicalSelection.OrderedEdgeIDs[0] != "edge-b" {
-		t.Fatal("physical order aliases mutable caller state")
-	}
+	testkit.Require(t, request.RuntimeSnapshot.DNSSelections[0].PhysicalSelection.OrderedEdgeIDs[0] == "edge-b", "physical order aliases mutable caller state")
 }
 
 func TestPhysicalQueryRejectsConflictingAuthority(t *testing.T) {

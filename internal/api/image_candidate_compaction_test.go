@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestImageCandidateCompactionPreservesInterleavedHistory(t *testing.T) {
@@ -48,9 +49,7 @@ func TestImageCandidateCompactionPreservesInterleavedHistory(t *testing.T) {
 		compact := store.CompactImageCandidateOperations(ops)
 		want := s.collectAppImageCandidates(app, ops)
 		got := s.collectAppImageCandidates(app, compact)
-		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("seed %d changed candidates after compaction", seed)
-		}
+		testkit.Requiref(t, reflect.DeepEqual(got, want), "seed %d changed candidates after compaction", seed)
 		if len(compact) >= len(ops)/2 {
 			t.Fatalf("seed %d did not compact repeated inputs: %d", seed, len(compact))
 		}

@@ -1,6 +1,7 @@
 package qualityevidence
 
 import (
+	"fugue/internal/testkit"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -32,9 +33,7 @@ func TestQualityEvidenceWritesStayWithinExplicitOwners(t *testing.T) {
 				return nil
 			}
 			body, err := os.ReadFile(path)
-			if err == nil && writes.Match(body) {
-				t.Errorf("%s writes outside foreground admission and the fenced retention function", relative)
-			}
+			testkit.Checkf(t, !(err == nil && writes.Match(body)), "%s writes outside foreground admission and the fenced retention function", relative)
 			return err
 		}); err != nil {
 			t.Fatal(err)

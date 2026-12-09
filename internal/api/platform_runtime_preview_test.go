@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/api/internal/runtimepreview"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestRuntimeSummaryPreservesResponseMetadata(t *testing.T) {
@@ -21,17 +22,13 @@ func TestRuntimeSummaryPreservesResponseMetadata(t *testing.T) {
 	}
 	result := original
 	mustNoErr(t, summarizeRuntimePreview(&result))
-	if result.RuntimeSummary == nil || result.MigrationReady || result.PreviewMode != original.PreviewMode ||
+	testkit.Require(t, !(result.RuntimeSummary == nil || result.MigrationReady || result.PreviewMode != original.PreviewMode ||
 		!reflect.DeepEqual(original.Intent, result.Intent) || !reflect.DeepEqual(original.Policy, result.Policy) ||
 		!reflect.DeepEqual(original.Issues, result.Issues) || original.BusinessSnapshotRevision != result.BusinessSnapshotRevision ||
-		original.BusinessSnapshotAt != result.BusinessSnapshotAt || original.CapturedAt != result.CapturedAt {
-		t.Fatal("summary changed response configuration or revision")
-	}
+		original.BusinessSnapshotAt != result.BusinessSnapshotAt || original.CapturedAt != result.CapturedAt), "summary changed response configuration or revision")
 	result.OmittedRuntimeFields[0] = "replacement"
-	if len(original.OmittedRuntimeFields) != 3 || original.OmittedRuntimeFields[0] != "selected_edge_group" ||
-		len(result.OmittedRuntimeFields) != 4 || result.OmittedRuntimeFields[3] != runtimepreview.OmittedPhysicalEvidence {
-		t.Fatal("omission list not detached")
-	}
+	testkit.Require(t, !(len(original.OmittedRuntimeFields) != 3 || original.OmittedRuntimeFields[0] != "selected_edge_group" ||
+		len(result.OmittedRuntimeFields) != 4 || result.OmittedRuntimeFields[3] != runtimepreview.OmittedPhysicalEvidence), "omission list not detached")
 }
 
 func TestRuntimeSummaryEmptyCaptureIsExplicitAndRequiresAdmin(t *testing.T) {
@@ -48,14 +45,10 @@ func TestRuntimeSummaryEmptyCaptureIsExplicitAndRequiresAdmin(t *testing.T) {
 		t.Fatal("empty summary lost explicit semantics", result.RuntimeSummary)
 	}
 	digest, err := platformconfig.RuntimeSnapshotDigest(result.RuntimeSnapshot)
-	if err != nil || digest != result.RuntimeSummary.FullSnapshotDigest {
-		t.Fatal("empty summary digest mismatch", err)
-	}
+	testkit.Require(t, !(err != nil || digest != result.RuntimeSummary.FullSnapshotDigest), "empty summary digest mismatch", err)
 	if unauthorized := performJSONRequest(t, s, http.MethodGet, path, "invalid-key", nil); unauthorized.Code != 401 {
 		t.Fatal("summary relaxed authorization", unauthorized.Code)
 	}
 	full := performJSONRequest(t, s, http.MethodGet, strings.Replace(path, "runtime_summary", "runtime", 1), admin, nil)
-	if full.Code != 200 || strings.Contains(full.Body.String(), `"runtime_summary"`) {
-		t.Fatal("full replay contract changed", full.Code)
-	}
+	testkit.Require(t, !(full.Code != 200 || strings.Contains(full.Body.String(), `"runtime_summary"`)), "full replay contract changed", full.Code)
 }

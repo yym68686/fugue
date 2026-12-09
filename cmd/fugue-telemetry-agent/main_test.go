@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/observability"
+	"fugue/internal/testkit"
 )
 
 func TestCheckpointMaintenanceRejectsMalformedCommand(t *testing.T) {
@@ -27,9 +28,7 @@ func TestCheckpointMaintenanceRejectsMalformedCommand(t *testing.T) {
 		{"unknown", "a", "b", "c", "d", "e"},
 	} {
 		err := runCheckpointMaintenance(t.Context(), observability.Config{}, args)
-		if err == nil || !strings.Contains(err.Error(), "unsupported") {
-			t.Fatalf("invalid args %v did not fail at parsing: %v", args, err)
-		}
+		testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "unsupported")), "invalid args %v did not fail at parsing: %v", args, err)
 	}
 }
 
@@ -42,21 +41,15 @@ func TestBoundTelemetryAgentMemoryCapsRetainedQueueAndBatchRisk(t *testing.T) {
 		KubernetesLogMaxPods:          500,
 		KubernetesLogMaxLinesPerCycle: 20000,
 	})
-	if cfg.MemoryLimitBytes != telemetryAgentMemoryLimitBytes || cfg.QueueSize != telemetryAgentQueueSize || cfg.BatchSize != telemetryAgentBatchSize ||
+	testkit.Requiref(t, !(cfg.MemoryLimitBytes != telemetryAgentMemoryLimitBytes || cfg.QueueSize != telemetryAgentQueueSize || cfg.BatchSize != telemetryAgentBatchSize ||
 		cfg.KubernetesLogTailLines != telemetryAgentKubernetesLogTailLines || cfg.KubernetesLogMaxPods != telemetryAgentKubernetesLogMaxPods ||
-		cfg.KubernetesLogMaxLinesPerCycle != telemetryAgentKubernetesLogMaxLines {
-		t.Fatalf("telemetry memory bounds were not applied: %+v", cfg)
-	}
-	if cfg.KubernetesLogMaxPods != observability.DefaultKubernetesLogMaxPods {
-		t.Fatalf("telemetry pod coverage drifted below the configured default: %+v", cfg)
-	}
+		cfg.KubernetesLogMaxLinesPerCycle != telemetryAgentKubernetesLogMaxLines), "telemetry memory bounds were not applied: %+v", cfg)
+	testkit.Requiref(t, cfg.KubernetesLogMaxPods == observability.DefaultKubernetesLogMaxPods, "telemetry pod coverage drifted below the configured default: %+v", cfg)
 }
 
 func TestConfiguredTelemetryBurstFitsWithoutIncreasingPayloadBudget(t *testing.T) {
 	cfg := boundTelemetryAgentMemory(observability.Config{Enabled: true, QueueSize: 8192, KubernetesLogMaxLinesPerCycle: 8000, MemoryLimitBytes: 128 << 20})
-	if cfg.QueueSize != 8192 || cfg.KubernetesLogMaxLinesPerCycle != 8000 {
-		t.Fatalf("configured bounded throughput was silently reduced: queue=%d cycle=%d", cfg.QueueSize, cfg.KubernetesLogMaxLinesPerCycle)
-	}
+	testkit.Requiref(t, !(cfg.QueueSize != 8192 || cfg.KubernetesLogMaxLinesPerCycle != 8000), "configured bounded throughput was silently reduced: queue=%d cycle=%d", cfg.QueueSize, cfg.KubernetesLogMaxLinesPerCycle)
 	p := observability.NewPipeline(cfg, nil)
 	for i := 0; i < 6000; i++ {
 		if !p.IngestLogLine(t.Context(), "synthetic-burst", "bounded request completed") {
@@ -88,8 +81,6 @@ func TestBoundTelemetryAgentMemoryPreservesStricterConfiguration(t *testing.T) {
 		KubernetesLogMaxPods:          10,
 		KubernetesLogMaxLinesPerCycle: 100,
 	})
-	if cfg.MemoryLimitBytes != 8<<20 || cfg.BatchSize != 8 || cfg.QueueSize != 16 || cfg.KubernetesLogTailLines != 20 ||
-		cfg.KubernetesLogMaxPods != 10 || cfg.KubernetesLogMaxLinesPerCycle != 100 {
-		t.Fatalf("stricter telemetry memory bounds changed: %+v", cfg)
-	}
+	testkit.Requiref(t, !(cfg.MemoryLimitBytes != 8<<20 || cfg.BatchSize != 8 || cfg.QueueSize != 16 || cfg.KubernetesLogTailLines != 20 ||
+		cfg.KubernetesLogMaxPods != 10 || cfg.KubernetesLogMaxLinesPerCycle != 100), "stricter telemetry memory bounds changed: %+v", cfg)
 }

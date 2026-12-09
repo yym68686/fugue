@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestExtractUploadedArchiveDerivesDefaultAppNameFromArchiveFilenameWhenAppNameBlank(t *testing.T) {
@@ -32,9 +33,7 @@ func TestExtractUploadedArchiveDerivesDefaultAppNameFromArchiveFilenameWhenAppNa
 		releaseExtractedUploadSource(src)
 	})
 
-	if src.DefaultAppName != "demo-main" {
-		t.Fatalf("expected derived default app name demo-main, got %q", src.DefaultAppName)
-	}
+	testkit.Requiref(t, src.DefaultAppName == "demo-main", "expected derived default app name demo-main, got %q", src.DefaultAppName)
 }
 
 func TestDefaultUploadedImageRefAvoidsDuplicateServiceSuffix(t *testing.T) {
@@ -49,9 +48,7 @@ func TestDefaultUploadedImageRefAvoidsDuplicateServiceSuffix(t *testing.T) {
 		nil,
 	)
 	want := "registry.push.example/fugue-apps/argus-runtime:upload-abcdef123456"
-	if got != want {
-		t.Fatalf("expected upload image ref %q, got %q", want, got)
-	}
+	testkit.Requiref(t, got == want, "expected upload image ref %q, got %q", want, got)
 }
 
 func TestValidateUploadedImportOutputRequiresImageRef(t *testing.T) {
@@ -63,12 +60,8 @@ func TestValidateUploadedImportOutputRequiresImageRef(t *testing.T) {
 		DockerfilePath:  "Dockerfile",
 		BuildContextDir: ".",
 	}, GitHubSourceImportOutput{})
-	if err == nil {
-		t.Fatal("expected empty image ref to be rejected")
-	}
-	if !strings.Contains(err.Error(), "empty image ref") {
-		t.Fatalf("expected empty image ref error, got %v", err)
-	}
+	testkit.Require(t, err != nil, "expected empty image ref to be rejected")
+	testkit.Requiref(t, strings.Contains(err.Error(), "empty image ref"), "expected empty image ref error, got %v", err)
 }
 
 func TestValidateUploadedImportOutputRequiresBuilderEvidenceForBuilderStrategies(t *testing.T) {
@@ -82,12 +75,8 @@ func TestValidateUploadedImportOutputRequiresBuilderEvidenceForBuilderStrategies
 			ImageRef: "registry.push.example/fugue-apps/demo:upload-abc123",
 		},
 	})
-	if err == nil {
-		t.Fatal("expected missing builder job name to be rejected")
-	}
-	if !strings.Contains(err.Error(), "empty builder job name") {
-		t.Fatalf("expected empty builder job name error, got %v", err)
-	}
+	testkit.Require(t, err != nil, "expected missing builder job name to be rejected")
+	testkit.Requiref(t, strings.Contains(err.Error(), "empty builder job name"), "expected empty builder job name error, got %v", err)
 }
 
 func TestValidateUploadedImportOutputAllowsStaticSiteWithoutBuilderEvidence(t *testing.T) {

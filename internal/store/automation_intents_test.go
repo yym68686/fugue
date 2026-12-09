@@ -10,6 +10,7 @@ import (
 	automationdomain "fugue/internal/automation"
 	"fugue/internal/model"
 	"fugue/internal/store/internal/recoverygrant"
+	"fugue/internal/testkit"
 )
 
 func TestAutomationActionIntentPostgresIsAppendOnlyIdempotentAndIsolated(t *testing.T) {
@@ -23,27 +24,21 @@ func TestAutomationActionIntentPostgresIsAppendOnlyIdempotentAndIsolated(t *test
 	intent := testObservedAutomationIntent(t, policy, app, time.Now().UTC())
 	created, wasCreated, err := stateStore.CreateAutomationActionIntent(intent)
 	mustNoErr(t, err)
-	if !wasCreated ||
+	testkit.Requiref(t, !(!wasCreated ||
 		!strings.HasPrefix(created.ID, "automation_intent_") ||
 		created.CreatedAt.IsZero() ||
 		!created.CreatedAt.Equal(created.UpdatedAt) ||
-		created.ProductionMutationAllowed {
-		t.Fatalf("unexpected created intent: %+v created=%t", created, wasCreated)
-	}
+		created.ProductionMutationAllowed), "unexpected created intent: %+v created=%t", created, wasCreated)
 
 	reused, wasCreated, err := stateStore.CreateAutomationActionIntent(intent)
 	mustNoErr(t, err)
-	if wasCreated || reused.ID != created.ID || reused.IdempotencyKey != created.IdempotencyKey {
-		t.Fatalf("immutable replay was not reused: first=%+v repeated=%+v created=%t", created, reused, wasCreated)
-	}
+	testkit.Requiref(t, !(wasCreated || reused.ID != created.ID || reused.IdempotencyKey != created.IdempotencyKey), "immutable replay was not reused: first=%+v repeated=%+v created=%t", created, reused, wasCreated)
 	laterReplay := intent
 	laterReplay.Decision.EvaluatedAt = laterReplay.Decision.EvaluatedAt.Add(time.Second)
 	laterReplay.ExpiresAt = laterReplay.ExpiresAt.Add(time.Second)
 	reused, wasCreated, err = stateStore.CreateAutomationActionIntent(laterReplay)
 	mustNoErr(t, err)
-	if wasCreated || reused.ID != created.ID || !reused.Decision.EvaluatedAt.Equal(created.Decision.EvaluatedAt) {
-		t.Fatalf("later replay did not return the first immutable record: first=%+v repeated=%+v created=%t", created, reused, wasCreated)
-	}
+	testkit.Requiref(t, !(wasCreated || reused.ID != created.ID || !reused.Decision.EvaluatedAt.Equal(created.Decision.EvaluatedAt)), "later replay did not return the first immutable record: first=%+v repeated=%+v created=%t", created, reused, wasCreated)
 
 	listed, err := stateStore.ListAutomationActionIntents(AutomationActionIntentFilter{
 		TenantID:  tenant.ID,
@@ -55,9 +50,7 @@ func TestAutomationActionIntentPostgresIsAppendOnlyIdempotentAndIsolated(t *test
 		Limit:     10,
 	})
 	mustNoErr(t, err)
-	if len(listed) != 1 || listed[0].ID != created.ID {
-		t.Fatalf("unexpected intent list: %+v", listed)
-	}
+	testkit.Requiref(t, !(len(listed) != 1 || listed[0].ID != created.ID), "unexpected intent list: %+v", listed)
 	if _, err := stateStore.GetAutomationActionIntent(created.ID, otherTenant.ID, false); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("cross-tenant get error=%v, want not found", err)
 	}
@@ -68,17 +61,13 @@ func TestAutomationActionIntentPostgresIsAppendOnlyIdempotentAndIsolated(t *test
 	listed[0].Evidence.RequestOutcomes[0].Count = 999
 	again, err := stateStore.GetAutomationActionIntent(created.ID, tenant.ID, false)
 	mustNoErr(t, err)
-	if again.Evidence.RequestOutcomes[0].Count == 999 {
-		t.Fatal("mutating a returned intent changed persisted evidence")
-	}
+	testkit.Require(t, again.Evidence.RequestOutcomes[0].Count != 999, "mutating a returned intent changed persisted evidence")
 
 	reopened := newStoreTestDatabase(t, storePath)
 	persisted, err := reopened.GetAutomationActionIntent(created.ID, tenant.ID, false)
 	mustNoErr(t, err)
-	if persisted.IdempotencyKey != created.IdempotencyKey ||
-		persisted.EvidenceHash != created.EvidenceHash {
-		t.Fatalf("intent changed across JSON persistence: before=%+v after=%+v", created, persisted)
-	}
+	testkit.Requiref(t, !(persisted.IdempotencyKey != created.IdempotencyKey ||
+		persisted.EvidenceHash != created.EvidenceHash), "intent changed across JSON persistence: before=%+v after=%+v", created, persisted)
 }
 
 func TestAutomationActionIntentSurvivesPolicyDeletionButCascadesTenantDeletion(t *testing.T) {
@@ -104,9 +93,7 @@ func TestAutomationActionIntentSurvivesPolicyDeletionButCascadesTenantDeletion(t
 		Limit:         10,
 	})
 	mustNoErr(t, err)
-	if len(intents) != 0 {
-		t.Fatalf("tenant deletion left automation intents: %+v", intents)
-	}
+	testkit.Requiref(t, len(intents) == 0, "tenant deletion left automation intents: %+v", intents)
 }
 
 func TestAutomationActionIntentRejectsStalePolicyAndExecutableMutation(t *testing.T) {
@@ -120,9 +107,7 @@ func TestAutomationActionIntentRejectsStalePolicyAndExecutableMutation(t *testin
 	update.Description = "new generation"
 	updated, err := stateStore.UpdateAutomationPolicy(update, tenant.ID, false, policy.Generation)
 	mustNoErr(t, err)
-	if updated.Generation != policy.Generation+1 {
-		t.Fatalf("policy generation did not advance: %+v", updated)
-	}
+	testkit.Requiref(t, updated.Generation == policy.Generation+1, "policy generation did not advance: %+v", updated)
 	if _, _, err := stateStore.CreateAutomationActionIntent(intent); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale-generation intent error=%v, want conflict", err)
 	}
@@ -164,9 +149,7 @@ func TestAutomationActionIntentPermissionAndSchemaBoundaryIsAppendOnly(t *testin
 		"fugue_automation_action_fencing:insert",
 		"fugue_automation_action_fencing:update",
 	} {
-		if !strings.Contains(grants, required) {
-			t.Fatalf("default permission audit is missing %q", required)
-		}
+		testkit.Requiref(t, strings.Contains(grants, required), "default permission audit is missing %q", required)
 	}
 	for _, forbidden := range []string{
 		"fugue_automation_action_intents:update",
@@ -174,9 +157,7 @@ func TestAutomationActionIntentPermissionAndSchemaBoundaryIsAppendOnly(t *testin
 		"fugue_automation_action_dispatches:delete",
 		"fugue_automation_action_fencing:delete",
 	} {
-		if strings.Contains(grants, forbidden) {
-			t.Fatalf("append-only intent table unexpectedly requires %q", forbidden)
-		}
+		testkit.Requiref(t, !strings.Contains(grants, forbidden), "append-only intent table unexpectedly requires %q", forbidden)
 	}
 
 	schema := strings.Join(postgresSchemaStatements, "\n")
@@ -202,9 +183,7 @@ func TestAutomationActionIntentPermissionAndSchemaBoundaryIsAppendOnly(t *testin
 		"idx_fugue_automation_dispatches_subject_status",
 		"idx_fugue_automation_dispatches_status_updated",
 	} {
-		if !strings.Contains(schema, required) {
-			t.Fatalf("postgres schema is missing append-only automation intent boundary %q", required)
-		}
+		testkit.Requiref(t, strings.Contains(schema, required), "postgres schema is missing append-only automation intent boundary %q", required)
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func cachedProjectionFixture(t testing.TB) (model.PlatformArtifact, model.PlatformArtifact) {
@@ -33,9 +34,7 @@ func TestTrafficProjectionCacheChecksActualPolicyAndBindings(t *testing.T) {
 			mustNoErr(t, ValidateTrafficCohortProjection(parent, child))
 			raw, _ := json.Marshal(child.Content["policy"])
 			key, ok := trafficProjectionKey(parent, child, raw)
-			if !ok || !trafficProjectionCached(key) {
-				t.Fatal("fixture did not exercise a warm cache")
-			}
+			testkit.Require(t, !(!ok || !trafficProjectionCached(key)), "fixture did not exercise a warm cache")
 			switch scenario {
 			case "child scope":
 				child.ScopeKey = AuthorityCellScope("cell-b")
@@ -60,14 +59,10 @@ func TestTrafficProjectionCacheChecksActualPolicyAndBindings(t *testing.T) {
 			case "parent membership":
 				parent.Content["consumer_topology"] = nil
 			}
-			if ValidateTrafficCohortProjection(parent, child) == nil {
-				t.Fatal("cached projection accepted changed authority inputs")
-			}
+			testkit.Require(t, ValidateTrafficCohortProjection(parent, child) != nil, "cached projection accepted changed authority inputs")
 			raw, _ = json.Marshal(child.Content["policy"])
 			key, ok = trafficProjectionKey(parent, child, raw)
-			if ok && trafficProjectionCached(key) {
-				t.Fatal("failed validation cached")
-			}
+			testkit.Require(t, !(ok && trafficProjectionCached(key)), "failed validation cached")
 		})
 	}
 }
@@ -91,9 +86,7 @@ func TestTrafficProjectionCacheConcurrentAndBounded(t *testing.T) {
 	}
 	trafficProjectionValidations.Lock()
 	defer trafficProjectionValidations.Unlock()
-	if len(trafficProjectionValidations.keys) > 256 || trafficProjectionValidations.count > 256 {
-		t.Fatal("projection cache exceeded its bound")
-	}
+	testkit.Require(t, !(len(trafficProjectionValidations.keys) > 256 || trafficProjectionValidations.count > 256), "projection cache exceeded its bound")
 }
 
 func BenchmarkTrafficProjectionMemoization(b *testing.B) {
@@ -107,15 +100,11 @@ func BenchmarkTrafficProjectionMemoization(b *testing.B) {
 	}
 	rebindPlacement(&req)
 	out, err := Compile(req)
-	if err != nil {
-		b.Fatal(err)
-	}
+	testkit.NoErr(b, err)
 	parent, child := out.ReleaseArtifact, out.RouteArtifact
 	for _, cached := range []bool{false, true} {
 		b.Run(fmt.Sprintf("cached=%t", cached), func(b *testing.B) {
-			if err := ValidateTrafficCohortProjection(parent, child); err != nil {
-				b.Fatal(err)
-			}
+			testkit.NoErr(b, ValidateTrafficCohortProjection(parent, child))
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
@@ -126,9 +115,7 @@ func BenchmarkTrafficProjectionMemoization(b *testing.B) {
 					raw, _ := json.Marshal(child.Content["policy"])
 					err = validateTrafficCohortPolicy(parent, child, raw)
 				}
-				if err != nil {
-					b.Fatal(err)
-				}
+				testkit.NoErr(b, err)
 			}
 		})
 	}

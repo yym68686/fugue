@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func appTrafficRoute() model.EdgeRouteBinding {
@@ -17,9 +18,7 @@ func appTrafficRoute() model.EdgeRouteBinding {
 func TestAppTrafficDigestBindsActualReleasePartition(t *testing.T) {
 	route := appTrafficRoute()
 	want, err := AppTrafficDigest(route)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	for name, change := range map[string]func(*model.EdgeRouteBinding){
 		"owner":      func(r *model.EdgeRouteBinding) { r.TenantID = "other" },
 		"app":        func(r *model.EdgeRouteBinding) { r.AppID = "other" },
@@ -51,9 +50,7 @@ func TestAppTrafficDigestBindsActualReleasePartition(t *testing.T) {
 	if got, err := AppTrafficDigest(canonical); err != nil || got != want {
 		t.Fatal("publication changed app traffic proof", got, err)
 	}
-	if !reflect.DeepEqual(route, appTrafficRoute()) {
-		t.Fatal("digest mutated input")
-	}
+	testkit.Require(t, reflect.DeepEqual(route, appTrafficRoute()), "digest mutated input")
 }
 
 func TestAppTrafficDigestRejectsAmbiguousOrIncompleteWeights(t *testing.T) {

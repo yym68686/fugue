@@ -3,6 +3,7 @@ package objectstorage
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -41,11 +42,7 @@ func TestArchiveProtectionRefusesExternalPolicyAndVerifiesLock(t *testing.T) {
 	}
 	external = false
 	first, err := c.ProtectArchiveBucket(context.Background(), "dedicated-archive")
-	if err != nil || len(first) != 64 || mutations != 1 {
-		t.Fatal("protection not verified", err)
-	}
+	testkit.Require(t, !(err != nil || len(first) != 64 || mutations != 1), "protection not verified", err)
 	second, err := c.ProtectArchiveBucket(context.Background(), "dedicated-archive")
-	if err != nil || first != second || mutations != 1 {
-		t.Fatal("idempotent protection changed", err)
-	}
+	testkit.Require(t, !(err != nil || first != second || mutations != 1), "idempotent protection changed", err)
 }

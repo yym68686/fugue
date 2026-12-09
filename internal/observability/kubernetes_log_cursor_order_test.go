@@ -3,6 +3,7 @@ package observability
 import (
 	"context"
 	"fmt"
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -54,9 +55,7 @@ func TestCursorBoundaryContainsOnlyItsTimestamp(t *testing.T) {
 	poll()
 	poll()
 	got := rotationMessages(t, p)
-	if !reflect.DeepEqual(got, []string{"later-written-first", "earlier-written-last", "next", "next"}) {
-		t.Fatalf("changed source record multiplicity: %v", got)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(got, []string{"later-written-first", "earlier-written-last", "next", "next"}), "changed source record multiplicity: %v", got)
 	if retainedReads.Load() != 0 || p.kubernetesLogCursorGaps.Load() != 0 || p.kubernetesLogRotationReplays.Load() != 0 {
 		t.Fatalf("unordered records caused spurious recovery: retained=%d gaps=%d replays=%d", retainedReads.Load(), p.kubernetesLogCursorGaps.Load(), p.kubernetesLogRotationReplays.Load())
 	}

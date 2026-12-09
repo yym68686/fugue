@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestPlanDistributedImageRetentionKeepsLatestLimitAndCurrentWorkload(t *testing.T) {
@@ -18,18 +19,14 @@ func TestPlanDistributedImageRetentionKeepsLatestLimitAndCurrentWorkload(t *test
 	plan := planDistributedImageRetention(model.App{ID: "app_1", Spec: model.AppSpec{ImageMirrorLimit: 1}}, images, nil, nil, map[string]struct{}{
 		"registry.example/fugue-apps/demo@" + digestCurrent: {},
 	}, now)
-	if plan.EffectiveLimit != 1 {
-		t.Fatalf("effective limit = %d", plan.EffectiveLimit)
-	}
+	testkit.Requiref(t, plan.EffectiveLimit == 1, "effective limit = %d", plan.EffectiveLimit)
 	if got := stringSet(plan.KeepImageIDs); len(got) != 1 {
 		t.Fatalf("expected only current image kept, got %+v", plan)
 	} else if _, ok := got["img-new"]; !ok {
 		t.Fatalf("expected current image kept, got %+v", plan)
 	}
 	for _, decision := range plan.ImageDecisions {
-		if decision.ImageID == "img-old" && (decision.Keep || decision.Reason != "retention_excess") {
-			t.Fatalf("expected old image to be retention_excess, got %+v", decision)
-		}
+		testkit.Requiref(t, !(decision.ImageID == "img-old" && (decision.Keep || decision.Reason != "retention_excess")), "expected old image to be retention_excess, got %+v", decision)
 	}
 }
 
@@ -44,16 +41,12 @@ func TestPlanDistributedImageRetentionCountsCurrentWorkloadAgainstLimit(t *testi
 		"registry.example/fugue-apps/demo@" + digestCurrent: {},
 	}, now)
 	kept := stringSet(plan.KeepImageIDs)
-	if len(kept) != 1 {
-		t.Fatalf("expected current workload to consume limit=1, got %+v", plan)
-	}
+	testkit.Requiref(t, len(kept) == 1, "expected current workload to consume limit=1, got %+v", plan)
 	if _, ok := kept["img-current-old"]; !ok {
 		t.Fatalf("expected old current workload kept, got %+v", plan)
 	}
 	for _, decision := range plan.ImageDecisions {
-		if decision.ImageID == "img-newer" && (decision.Keep || decision.Reason != "retention_excess") {
-			t.Fatalf("expected newer non-current image to be retention_excess when limit is consumed, got %+v", decision)
-		}
+		testkit.Requiref(t, !(decision.ImageID == "img-newer" && (decision.Keep || decision.Reason != "retention_excess")), "expected newer non-current image to be retention_excess when limit is consumed, got %+v", decision)
 	}
 }
 
@@ -77,42 +70,32 @@ func TestPlanDistributedImageRetentionHonorsUserPinAndActiveOperation(t *testing
 	for _, decision := range plan.ImageDecisions {
 		reasons[decision.ImageID] = decision.Reason
 	}
-	if reasons["img-pinned"] != "user_pin" || reasons["img-active"] != "active_operation" || reasons["img-latest"] != "retention_keep_latest_n" {
-		t.Fatalf("unexpected reasons: %+v", reasons)
-	}
+	testkit.Requiref(t, !(reasons["img-pinned"] != "user_pin" || reasons["img-active"] != "active_operation" || reasons["img-latest"] != "retention_keep_latest_n"), "unexpected reasons: %+v", reasons)
 }
 
 func TestDistributedImageRetirementSettledRequiresNoActiveWork(t *testing.T) {
 	t.Parallel()
 
 	image := model.Image{ID: "img_settled", LifecycleState: model.ImageLifecycleDeleting}
-	if !distributedImageRetirementSettled(image, &distributedImageRetirementFacts{
+	testkit.Require(t, distributedImageRetirementSettled(image, &distributedImageRetirementFacts{
 		replicasByImageID: map[string][]model.ImageReplica{
 			image.ID: {{ImageID: image.ID, Status: model.ImageReplicaStatusStale}},
 		},
 		cancellableTaskByImageID: map[string]bool{},
-	}) {
-		t.Fatal("deleting image with only stale replicas should already be settled")
-	}
-	if distributedImageRetirementSettled(image, &distributedImageRetirementFacts{
+	}), "deleting image with only stale replicas should already be settled")
+	testkit.Require(t, !distributedImageRetirementSettled(image, &distributedImageRetirementFacts{
 		replicasByImageID: map[string][]model.ImageReplica{
 			image.ID: {{ImageID: image.ID, Status: model.ImageReplicaStatusPresent}},
 		},
 		cancellableTaskByImageID: map[string]bool{},
-	}) {
-		t.Fatal("present replica must keep retirement reconciliation active")
-	}
-	if distributedImageRetirementSettled(image, &distributedImageRetirementFacts{
+	}), "present replica must keep retirement reconciliation active")
+	testkit.Require(t, !distributedImageRetirementSettled(image, &distributedImageRetirementFacts{
 		replicasByImageID:        map[string][]model.ImageReplica{},
 		cancellableTaskByImageID: map[string]bool{image.ID: true},
-	}) {
-		t.Fatal("cancellable replication task must keep retirement reconciliation active")
-	}
+	}), "cancellable replication task must keep retirement reconciliation active")
 	image.LifecycleState = model.ImageLifecycleLost
-	if distributedImageRetirementSettled(image, &distributedImageRetirementFacts{
+	testkit.Require(t, !distributedImageRetirementSettled(image, &distributedImageRetirementFacts{
 		replicasByImageID:        map[string][]model.ImageReplica{},
 		cancellableTaskByImageID: map[string]bool{},
-	}) {
-		t.Fatal("lost image still requires the deleting lifecycle transition")
-	}
+	}), "lost image still requires the deleting lifecycle transition")
 }

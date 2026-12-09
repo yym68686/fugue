@@ -1,6 +1,7 @@
 package model
 
 import (
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 )
@@ -18,19 +19,13 @@ func TestParseEdgeRequestBodyPoliciesNormalizesAndMatchesExactRoutes(t *testing.
 			"max_concurrent":2
 		}
 	]`)
-	if err != nil {
-		t.Fatalf("parse request body policies: %v", err)
-	}
-	if len(policies) != 1 {
-		t.Fatalf("expected one policy, got %#v", policies)
-	}
+	testkit.NoErrf(t, err, "parse request body policies: %v", err)
+	testkit.Requiref(t, len(policies) == 1, "expected one policy, got %#v", policies)
 	policy := policies[0]
 	if got := strings.Join(policy.Methods, ","); got != "POST" {
 		t.Fatalf("expected normalized POST method, got %q", got)
 	}
-	if policy.RetryAfterSeconds != 5 {
-		t.Fatalf("expected default retry-after 5, got %d", policy.RetryAfterSeconds)
-	}
+	testkit.Requiref(t, policy.RetryAfterSeconds == 5, "expected default retry-after 5, got %d", policy.RetryAfterSeconds)
 	if matched, ok := MatchEdgeRequestBodyPolicy(policies, "POST", "/api/fugue/apps/import-upload"); !ok || matched.Name != policy.Name {
 		t.Fatalf("expected exact route match, got policy=%#v ok=%t", matched, ok)
 	}

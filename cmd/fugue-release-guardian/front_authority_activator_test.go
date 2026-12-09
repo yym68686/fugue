@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/edgegroupfront"
 	"fugue/internal/releaseguardian"
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -50,9 +51,7 @@ func TestPostActivationRouteRequiresConsecutiveExactAttestations(t *testing.T) {
 			calls++
 			return response.status, body, response.headers, response.err
 		})
-	if err != nil || calls != len(responses) {
-		t.Fatalf("exact route did not converge after transient failures: calls=%d err=%v", calls, err)
-	}
+	testkit.Requiref(t, !(err != nil || calls != len(responses)), "exact route did not converge after transient failures: calls=%d err=%v", calls, err)
 }
 
 func TestPostActivationRouteFailsClosedWithoutExactAttestation(t *testing.T) {
@@ -72,15 +71,11 @@ func TestPostActivationRouteFailsClosedWithoutExactAttestation(t *testing.T) {
 			}
 			return http.StatusOK, body, wrong, nil
 		})
-	if err == nil || calls != 4 {
-		t.Fatalf("wrong route attestation was accepted: calls=%d err=%v", calls, err)
-	}
+	testkit.Requiref(t, !(err == nil || calls != 4), "wrong route attestation was accepted: calls=%d err=%v", calls, err)
 	message := err.Error()
 	for _, want := range []string{"attempts=4", "status=200", "bodyDigest=" + bodyDigest,
 		"recordDigest=sha256:" + strings.Repeat("2", 64), "slot=a", "transport=none"} {
-		if !strings.Contains(message, want) {
-			t.Fatalf("typed route failure omits %q: %s", want, message)
-		}
+		testkit.Requiref(t, strings.Contains(message, want), "typed route failure omits %q: %s", want, message)
 	}
 }
 
@@ -119,32 +114,20 @@ func TestPostActivationConfigurationAdvanceRequiresIndependentCodeEvidence(t *te
 				return http.StatusOK, body, headers, nil
 			}, witness)
 			err := waitForAuthorityRoute(context.Background(), canaryProbe{}, shaDigest([]byte("ok")), record, releaseguardian.AuthoritySlotA, true, 3, 3, 0, request)
-			if (err == nil) != (scenario == "verified") {
-				t.Fatalf("scenario %s outcome=%v", scenario, err)
-			}
-			if scenario == "verified" && (witnessCalls != 3 || len(headers) != 0) {
-				t.Fatal("code witness not rechecked per sample or observations were fabricated")
-			}
-			if (scenario == "wrong attestation" || scenario == "partial attestation") && witnessCalls != 0 {
-				t.Fatal("runtime fallback used for a contradictory attestation")
-			}
+			testkit.Requiref(t, (err == nil) == (scenario == "verified"), "scenario %s outcome=%v", scenario, err)
+			testkit.Require(t, !(scenario == "verified" && (witnessCalls != 3 || len(headers) != 0)), "code witness not rechecked per sample or observations were fabricated")
+			testkit.Require(t, !((scenario == "wrong attestation" || scenario == "partial attestation") && witnessCalls != 0), "runtime fallback used for a contradictory attestation")
 		})
 	}
 }
 
 func TestFrontLKGGenerationAcceptsOnlyExactCompensationChain(t *testing.T) {
 	base := uint64(34)
-	if !frontLKGGenerationMatches(edgegroupfront.ActivationState{Generation: base}, base, edgegroupfront.ActivationOperationPromote) {
-		t.Fatal("exact baseline generation was rejected")
-	}
+	testkit.Require(t, frontLKGGenerationMatches(edgegroupfront.ActivationState{Generation: base}, base, edgegroupfront.ActivationOperationPromote), "exact baseline generation was rejected")
 	compensated := edgegroupfront.ActivationState{Generation: base + 2, Operation: edgegroupfront.ActivationOperationRollback, RollbackOfGeneration: base + 1}
-	if !frontLKGGenerationMatches(compensated, base, edgegroupfront.ActivationOperationPromote) {
-		t.Fatal("exact adjacent compensation was rejected")
-	}
+	testkit.Require(t, frontLKGGenerationMatches(compensated, base, edgegroupfront.ActivationOperationPromote), "exact adjacent compensation was rejected")
 	secondCompensation := edgegroupfront.ActivationState{Generation: base + 4, Operation: edgegroupfront.ActivationOperationRollback, RollbackOfGeneration: base + 3}
-	if !frontLKGGenerationMatches(secondCompensation, base, edgegroupfront.ActivationOperationPromote) {
-		t.Fatal("second exact compensation in one durable journal was rejected")
-	}
+	testkit.Require(t, frontLKGGenerationMatches(secondCompensation, base, edgegroupfront.ActivationOperationPromote), "second exact compensation in one durable journal was rejected")
 	for name, state := range map[string]edgegroupfront.ActivationState{
 		"generation gap":   {Generation: base + 3, Operation: edgegroupfront.ActivationOperationRollback, RollbackOfGeneration: base + 2},
 		"wrong link":       {Generation: base + 2, Operation: edgegroupfront.ActivationOperationRollback, RollbackOfGeneration: base},
@@ -152,34 +135,24 @@ func TestFrontLKGGenerationAcceptsOnlyExactCompensationChain(t *testing.T) {
 		"not rollback":     {Generation: base + 2, Operation: edgegroupfront.ActivationOperationPromote},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if frontLKGGenerationMatches(state, base, edgegroupfront.ActivationOperationPromote) {
-				t.Fatal("non-adjacent compensation was accepted")
-			}
+			testkit.Require(t, !frontLKGGenerationMatches(state, base, edgegroupfront.ActivationOperationPromote), "non-adjacent compensation was accepted")
 		})
 	}
-	if !frontLKGGenerationMatches(compensated, base, edgegroupfront.ActivationOperationRollback) {
-		t.Fatal("restore retry rejected exact compensation chain")
-	}
+	testkit.Require(t, frontLKGGenerationMatches(compensated, base, edgegroupfront.ActivationOperationRollback), "restore retry rejected exact compensation chain")
 }
 
 func TestFrontRestoreGenerationAcceptsOnlyExactRetryChain(t *testing.T) {
 	base := uint64(95)
-	if !frontTargetGenerationMatches(edgegroupfront.ActivationState{Generation: base + 1}, base, edgegroupfront.ActivationOperationRollback) {
-		t.Fatal("first restore generation was rejected")
-	}
+	testkit.Require(t, frontTargetGenerationMatches(edgegroupfront.ActivationState{Generation: base + 1}, base, edgegroupfront.ActivationOperationRollback), "first restore generation was rejected")
 	retry := edgegroupfront.ActivationState{Generation: base + 3, Operation: edgegroupfront.ActivationOperationRollback, RollbackOfGeneration: base + 2}
-	if !frontTargetGenerationMatches(retry, base, edgegroupfront.ActivationOperationRollback) {
-		t.Fatal("exact compensated restore retry was rejected")
-	}
+	testkit.Require(t, frontTargetGenerationMatches(retry, base, edgegroupfront.ActivationOperationRollback), "exact compensated restore retry was rejected")
 	for name, state := range map[string]edgegroupfront.ActivationState{
 		"even target":  {Generation: base + 2, Operation: edgegroupfront.ActivationOperationRollback, RollbackOfGeneration: base + 1},
 		"wrong link":   {Generation: base + 3, Operation: edgegroupfront.ActivationOperationRollback, RollbackOfGeneration: base + 1},
 		"not rollback": {Generation: base + 3, Operation: edgegroupfront.ActivationOperationPromote},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if frontTargetGenerationMatches(state, base, edgegroupfront.ActivationOperationRollback) {
-				t.Fatal("invalid restore retry generation was accepted")
-			}
+			testkit.Require(t, !frontTargetGenerationMatches(state, base, edgegroupfront.ActivationOperationRollback), "invalid restore retry generation was accepted")
 		})
 	}
 }
@@ -192,9 +165,7 @@ func TestRollbackReplayBundleAcceptsOnlyMonotonicSignedPublication(t *testing.T)
 		"edgegroupbundle_new.p41672.r175",
 		"edgegroupbundle_standby.p41672.r0",
 	} {
-		if !authorityBundleAtOrAfter(observed, committed) {
-			t.Fatalf("valid rollback replay bundle %q was rejected", observed)
-		}
+		testkit.Requiref(t, authorityBundleAtOrAfter(observed, committed), "valid rollback replay bundle %q was rejected", observed)
 	}
 	for _, observed := range []string{
 		"edgegroupbundle_new.p41138.r176",
@@ -204,9 +175,7 @@ func TestRollbackReplayBundleAcceptsOnlyMonotonicSignedPublication(t *testing.T)
 		"edgegroupbundle_standby.p41137.r0",
 		"edgegroupbundle_new",
 	} {
-		if authorityBundleAtOrAfter(observed, committed) {
-			t.Fatalf("invalid rollback replay bundle %q was accepted", observed)
-		}
+		testkit.Requiref(t, !authorityBundleAtOrAfter(observed, committed), "invalid rollback replay bundle %q was accepted", observed)
 	}
 }
 
@@ -215,11 +184,9 @@ func TestObservedFrontFromActivationPreservesRecoveryWitness(t *testing.T) {
 		BundleGeneration: "bundle.p42.r7", WorkerSourceCommit: strings.Repeat("1", 40),
 		WorkerImageDigest: "sha256:" + strings.Repeat("2", 64), Authority: edgegroupfront.ActivationAuthority}
 	observed := observedFrontFromActivation(state)
-	if observed.Status != "recovery-witness" || observed.Generation != state.Generation || observed.ActiveSlot != state.ActiveSlot ||
+	testkit.Requiref(t, !(observed.Status != "recovery-witness" || observed.Generation != state.Generation || observed.ActiveSlot != state.ActiveSlot ||
 		observed.BundleGeneration != state.BundleGeneration || observed.WorkerSourceCommit != state.WorkerSourceCommit ||
-		observed.WorkerImageDigest != state.WorkerImageDigest || observed.RouteAuthority != state.Authority {
-		t.Fatalf("activation witness was not preserved: observed=%+v state=%+v", observed, state)
-	}
+		observed.WorkerImageDigest != state.WorkerImageDigest || observed.RouteAuthority != state.Authority), "activation witness was not preserved: observed=%+v state=%+v", observed, state)
 }
 
 func TestAuthorityRuntimeRequiresExactWorkerAndFrontIdentity(t *testing.T) {
@@ -232,25 +199,17 @@ func TestAuthorityRuntimeRequiresExactWorkerAndFrontIdentity(t *testing.T) {
 	cohort := releaseguardian.CandidateWorkerCohort{WorkerSourceSHA: source, WorkerImageDigest: digest}
 	fronts := map[string]observedFront{"node-a": {Generation: 12, ActiveSlot: "a", BundleGeneration: "bundle-a.p8.r1",
 		WorkerSourceCommit: source, WorkerImageDigest: digest}}
-	if !authorityRuntimeMatches(workers, cohort, fronts, releaseguardian.AuthoritySlotA, source, digest, 12, "bundle-a.p8.r1", true) {
-		t.Fatal("exact current authority runtime was rejected")
-	}
-	if !authorityRuntimeMatches(workers, cohort, nil, releaseguardian.AuthoritySlotA, source, digest, 0, "bundle-a.p8.r1", false) {
-		t.Fatal("exact inactive LKG Worker was rejected")
-	}
+	testkit.Require(t, authorityRuntimeMatches(workers, cohort, fronts, releaseguardian.AuthoritySlotA, source, digest, 12, "bundle-a.p8.r1", true), "exact current authority runtime was rejected")
+	testkit.Require(t, authorityRuntimeMatches(workers, cohort, nil, releaseguardian.AuthoritySlotA, source, digest, 0, "bundle-a.p8.r1", false), "exact inactive LKG Worker was rejected")
 	oldSource := strings.Repeat("3", 40)
 	oldDigest := "sha256:" + strings.Repeat("4", 64)
 	oldWorker := worker
 	oldWorker.Annotations = map[string]string{"fugue.pro/source-commit": oldSource}
 	oldWorker.Status.ContainerStatuses[0].ImageID = "ghcr.io/example/edge@" + oldDigest
-	if authorityRuntimeMatches(map[string]corev1.Pod{"node-a": oldWorker}, cohort, fronts, releaseguardian.AuthoritySlotA, source, digest, 12, "bundle-a.p8.r1", true) {
-		t.Fatal("candidate pointer accepted a compensated LKG Worker runtime")
-	}
-	if authorityRuntimeMatches(workers, cohort, map[string]observedFront{"node-a": {
+	testkit.Require(t, !authorityRuntimeMatches(map[string]corev1.Pod{"node-a": oldWorker}, cohort, fronts, releaseguardian.AuthoritySlotA, source, digest, 12, "bundle-a.p8.r1", true), "candidate pointer accepted a compensated LKG Worker runtime")
+	testkit.Require(t, !authorityRuntimeMatches(workers, cohort, map[string]observedFront{"node-a": {
 		Generation: 12, ActiveSlot: "a", BundleGeneration: "bundle-a.p8.r1", WorkerSourceCommit: oldSource, WorkerImageDigest: oldDigest,
-	}}, releaseguardian.AuthoritySlotA, source, digest, 12, "bundle-a.p8.r1", true) {
-		t.Fatal("candidate pointer accepted a compensated LKG Front runtime")
-	}
+	}}, releaseguardian.AuthoritySlotA, source, digest, 12, "bundle-a.p8.r1", true), "candidate pointer accepted a compensated LKG Front runtime")
 }
 
 func TestCompensatedCurrentRuntimeAcceptsOnlyExactRollbackChain(t *testing.T) {
@@ -269,14 +228,10 @@ func TestCompensatedCurrentRuntimeAcceptsOnlyExactRollbackChain(t *testing.T) {
 		ActiveSlot: "a", BundleGeneration: bundle, WorkerSourceCommit: source, WorkerImageDigest: digest,
 		Authority: edgegroupfront.ActivationAuthority, Operation: edgegroupfront.ActivationOperationRollback, RollbackOfGeneration: 78}
 	raw, err := json.Marshal(state)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	activator := &frontAuthorityActivator{executor: activationFixtureExecutor{raw: raw}, config: frontAuthorityConfig{GroupID: group, Namespace: "fugue-system"}}
-	if !activator.compensatedCurrentRuntimeMatches(context.Background(), workers, cohort, fronts, releaseguardian.AuthoritySlotA,
-		source, digest, 29, bundle) {
-		t.Fatal("production compensation chain 29 -> 79 was rejected")
-	}
+	testkit.Require(t, activator.compensatedCurrentRuntimeMatches(context.Background(), workers, cohort, fronts, releaseguardian.AuthoritySlotA,
+		source, digest, 29, bundle), "production compensation chain 29 -> 79 was rejected")
 
 	for name, mutate := range map[string]func(*edgegroupfront.ActivationState){
 		"odd generation": func(value *edgegroupfront.ActivationState) { value.Generation = 78; value.RollbackOfGeneration = 77 },
@@ -290,15 +245,11 @@ func TestCompensatedCurrentRuntimeAcceptsOnlyExactRollbackChain(t *testing.T) {
 			changed := state
 			mutate(&changed)
 			changedRaw, marshalErr := json.Marshal(changed)
-			if marshalErr != nil {
-				t.Fatal(marshalErr)
-			}
+			testkit.Require(t, marshalErr == nil, marshalErr)
 			candidate := *activator
 			candidate.executor = activationFixtureExecutor{raw: changedRaw}
-			if candidate.compensatedCurrentRuntimeMatches(context.Background(), workers, cohort, fronts, releaseguardian.AuthoritySlotA,
-				source, digest, 29, bundle) {
-				t.Fatal("invalid compensation chain was accepted")
-			}
+			testkit.Require(t, !candidate.compensatedCurrentRuntimeMatches(context.Background(), workers, cohort, fronts, releaseguardian.AuthoritySlotA,
+				source, digest, 29, bundle), "invalid compensation chain was accepted")
 		})
 	}
 }

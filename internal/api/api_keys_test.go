@@ -7,6 +7,7 @@ import (
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestPatchAPIKeyUpdatesLabelAndScopes(t *testing.T) {
@@ -27,15 +28,11 @@ func TestPatchAPIKeyUpdatesLabelAndScopes(t *testing.T) {
 		APIKey model.APIKey `json:"api_key"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.APIKey.Label != "preview-ops" {
-		t.Fatalf("expected updated label, got %q", response.APIKey.Label)
-	}
+	testkit.Requiref(t, response.APIKey.Label == "preview-ops", "expected updated label, got %q", response.APIKey.Label)
 	if len(response.APIKey.Scopes) != 2 || response.APIKey.Scopes[0] != "app.write" || response.APIKey.Scopes[1] != "app.deploy" {
 		t.Fatalf("expected updated scopes, got %+v", response.APIKey.Scopes)
 	}
-	if response.APIKey.Hash != "" {
-		t.Fatalf("expected redacted hash, got %q", response.APIKey.Hash)
-	}
+	testkit.Requiref(t, response.APIKey.Hash == "", "expected redacted hash, got %q", response.APIKey.Hash)
 
 	recorder = mustJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/restart", targetSecret, map[string]any{}, http.StatusAccepted)
 }
@@ -57,12 +54,8 @@ func TestRotateAPIKeyInvalidatesOldSecretAndReturnsNewSecret(t *testing.T) {
 		Secret string       `json:"secret"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.APIKey.Label != "preview-ops" {
-		t.Fatalf("expected rotated key label preview-ops, got %q", response.APIKey.Label)
-	}
-	if response.Secret == "" {
-		t.Fatal("expected rotated secret")
-	}
+	testkit.Requiref(t, response.APIKey.Label == "preview-ops", "expected rotated key label preview-ops, got %q", response.APIKey.Label)
+	testkit.Require(t, response.Secret != "", "expected rotated secret")
 
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/apps", targetSecret, nil, http.StatusUnauthorized)
 
@@ -81,15 +74,11 @@ func TestRotateAPIKeyAllowsEmptyBodyAndKeepsCurrentSettings(t *testing.T) {
 		Secret string       `json:"secret"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.APIKey.Label != targetKey.Label {
-		t.Fatalf("expected label %q to be preserved, got %q", targetKey.Label, response.APIKey.Label)
-	}
+	testkit.Requiref(t, response.APIKey.Label == targetKey.Label, "expected label %q to be preserved, got %q", targetKey.Label, response.APIKey.Label)
 	if len(response.APIKey.Scopes) != len(targetKey.Scopes) || response.APIKey.Scopes[0] != targetKey.Scopes[0] {
 		t.Fatalf("expected scopes %+v to be preserved, got %+v", targetKey.Scopes, response.APIKey.Scopes)
 	}
-	if response.Secret == "" {
-		t.Fatal("expected rotated secret")
-	}
+	testkit.Require(t, response.Secret != "", "expected rotated secret")
 
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/apps", targetSecret, nil, http.StatusUnauthorized)
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/apps", response.Secret, nil, http.StatusOK)
@@ -109,12 +98,8 @@ func TestDisableAndEnableAPIKeyTogglesAuthentication(t *testing.T) {
 		APIKey model.APIKey `json:"api_key"`
 	}
 	mustDecodeJSON(t, recorder, &disableResponse)
-	if disableResponse.APIKey.Status != model.APIKeyStatusDisabled {
-		t.Fatalf("expected disabled status, got %q", disableResponse.APIKey.Status)
-	}
-	if disableResponse.APIKey.DisabledAt == nil {
-		t.Fatal("expected disabled_at to be populated")
-	}
+	testkit.Requiref(t, disableResponse.APIKey.Status == model.APIKeyStatusDisabled, "expected disabled status, got %q", disableResponse.APIKey.Status)
+	testkit.Require(t, disableResponse.APIKey.DisabledAt != nil, "expected disabled_at to be populated")
 
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/apps", targetSecret, nil, http.StatusUnauthorized)
 
@@ -124,9 +109,7 @@ func TestDisableAndEnableAPIKeyTogglesAuthentication(t *testing.T) {
 		APIKey model.APIKey `json:"api_key"`
 	}
 	mustDecodeJSON(t, recorder, &enableResponse)
-	if enableResponse.APIKey.Status != model.APIKeyStatusActive {
-		t.Fatalf("expected active status after enable, got %q", enableResponse.APIKey.Status)
-	}
+	testkit.Requiref(t, enableResponse.APIKey.Status == model.APIKeyStatusActive, "expected active status after enable, got %q", enableResponse.APIKey.Status)
 	if enableResponse.APIKey.DisabledAt != nil {
 		t.Fatalf("expected disabled_at to be cleared, got %v", enableResponse.APIKey.DisabledAt)
 	}
@@ -147,12 +130,8 @@ func TestDeleteAPIKeyRevokesSecretAndRemovesItFromList(t *testing.T) {
 		APIKey  model.APIKey `json:"api_key"`
 	}
 	mustDecodeJSON(t, recorder, &deleteResponse)
-	if !deleteResponse.Deleted {
-		t.Fatal("expected deleted=true in response")
-	}
-	if deleteResponse.APIKey.ID != targetKey.ID {
-		t.Fatalf("expected deleted key id %q, got %q", targetKey.ID, deleteResponse.APIKey.ID)
-	}
+	testkit.Require(t, deleteResponse.Deleted, "expected deleted=true in response")
+	testkit.Requiref(t, deleteResponse.APIKey.ID == targetKey.ID, "expected deleted key id %q, got %q", targetKey.ID, deleteResponse.APIKey.ID)
 
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/apps", targetSecret, nil, http.StatusUnauthorized)
 
@@ -161,9 +140,7 @@ func TestDeleteAPIKeyRevokesSecretAndRemovesItFromList(t *testing.T) {
 	if len(keys) != 1 {
 		t.Fatalf("expected 1 api key after delete, got %d", len(keys))
 	}
-	if keys[0].ID == targetKey.ID {
-		t.Fatalf("expected deleted key %q to be absent", targetKey.ID)
-	}
+	testkit.Requiref(t, keys[0].ID != targetKey.ID, "expected deleted key %q to be absent", targetKey.ID)
 }
 
 func setupAPIKeyTestServer(t *testing.T) (*store.Store, *Server, string, string, model.APIKey, model.App) {

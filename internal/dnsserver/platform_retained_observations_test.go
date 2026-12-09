@@ -9,6 +9,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/routeprobe"
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -67,23 +68,15 @@ func TestRetainedObservationRefreshRejectsSupersededOrUntrustedProofs(t *testing
 			before := mustDNSJSON(t, old.facts)
 			got := s.refreshRetainedDNSFactsFromObservations(old, &plan, observations, now)
 			if name != "exact" && name != "bounded_policy" && name != "independent_predecessor_copy" {
-				if got != nil {
-					t.Fatal("invalid observation refreshed retained facts")
-				}
+				testkit.Require(t, got == nil, "invalid observation refreshed retained facts")
 				return
 			}
-			if got == nil || !reflect.DeepEqual(got.record, old.record) || got.checkedAt != old.checkedAt || got.transition != old.transition {
-				t.Fatal("fresh exact proof did not preserve publication and scan boundaries")
-			}
-			if string(before) != string(mustDNSJSON(t, old.facts)) || got.facts[0].Proof.CheckedAt != proof.CheckedAt || got.facts[0].Proof.ValidUntil != proof.ValidUntil {
-				t.Fatal("refresh mutated old facts or extended observed validity")
-			}
+			testkit.Require(t, !(got == nil || !reflect.DeepEqual(got.record, old.record) || got.checkedAt != old.checkedAt || got.transition != old.transition), "fresh exact proof did not preserve publication and scan boundaries")
+			testkit.Require(t, !(string(before) != string(mustDNSJSON(t, old.facts)) || got.facts[0].Proof.CheckedAt != proof.CheckedAt || got.facts[0].Proof.ValidUntil != proof.ValidUntil), "refresh mutated old facts or extended observed validity")
 			query := new(dns.Msg)
 			query.SetQuestion("app.example.test.", dns.TypeA)
 			got.transition = nil
-			if got.answer(query, "", now.Add(2*time.Second)).Rcode != dns.RcodeSuccess || got.answer(query, "", now.Add(time.Minute)).Rcode != dns.RcodeServerFailure {
-				t.Fatal("refreshed proof did not retain its real expiry")
-			}
+			testkit.Require(t, !(got.answer(query, "", now.Add(2*time.Second)).Rcode != dns.RcodeSuccess || got.answer(query, "", now.Add(time.Minute)).Rcode != dns.RcodeServerFailure), "refreshed proof did not retain its real expiry")
 		})
 	}
 }

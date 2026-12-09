@@ -3,6 +3,7 @@ package edgecontrol
 import (
 	"errors"
 	"fugue/internal/inputarchive"
+	"fugue/internal/testkit"
 	"testing"
 )
 
@@ -11,9 +12,7 @@ func TestRetiredPendingRetentionDoesNotEraseLegacyRequirements(t *testing.T) {
 		{PendingRootsRequired: true},
 		{PendingRootRecords: []GroupPendingRootRecord{{Receipt: inputarchive.PendingRootReceipt{RegistryRevision: 1}}}},
 	} {
-		if !errors.Is(validateGroupPendingRoots(state), ErrGroupPendingRoot) {
-			t.Fatal("invalid legacy retention state treated as empty")
-		}
+		testkit.Require(t, errors.Is(validateGroupPendingRoots(state), ErrGroupPendingRoot), "invalid legacy retention state treated as empty")
 	}
 	mustNoErr(t, validateGroupPendingRoots(persistentGroupState{}))
 }

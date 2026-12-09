@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fugue/internal/testkit"
 	"net/netip"
 	"testing"
 	"time"
@@ -33,9 +34,7 @@ func TestNodeWorkerProbeBindsOnlyOneExactLiveTCPTuple(t *testing.T) {
 			}
 			out, err := nodeWorkerConnectionAtSource([]nodeWorkerConnectionEntry{value}, "front-uid", source, host, now)
 			if tc.edit == nil {
-				if err != nil || !out.Same(entry.fact("front-uid")) {
-					t.Fatalf("exact tuple did not bind to the Front: %+v, %v", out, err)
-				}
+				testkit.Requiref(t, !(err != nil || !out.Same(entry.fact("front-uid"))), "exact tuple did not bind to the Front: %+v, %v", out, err)
 			} else if err == nil {
 				t.Fatal("accepted unrelated socket or worker")
 			}

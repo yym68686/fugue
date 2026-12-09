@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -49,9 +50,7 @@ func TestNodeWorkerComponentLeaseExcludesAnAlreadyRunningGroupWriter(t *testing.
 	mustNoErr(t, held.Release(ctx, now.Add(time.Second)))
 	l, err = client.CoordinationV1().Leases(component.Namespace).Get(ctx, component.LeaseName, metav1.GetOptions{})
 	holder, _, _, parseErr := ReadComponentLease(l)
-	if err != nil || parseErr != nil || holder != "" || l.ResourceVersion != "25" {
-		t.Fatalf("legacy group release could not acquire the now-empty component Lease: %q %v %v", holder, err, parseErr)
-	}
+	testkit.Requiref(t, !(err != nil || parseErr != nil || holder != "" || l.ResourceVersion != "25"), "legacy group release could not acquire the now-empty component Lease: %q %v %v", holder, err, parseErr)
 	if err := held.Release(ctx, now.Add(2*time.Second)); err == nil {
 		t.Fatal("a stale holder was allowed to release its prior Lease")
 	}

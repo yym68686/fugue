@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"fugue/internal/testkit"
 	"gopkg.in/yaml.v3"
 )
 
@@ -27,9 +28,7 @@ func TestWorkerWaitShellPreservesReceiptAndUnsuccessfulJob(t *testing.T) {
 			submit = step.Run
 		}
 	}
-	if submit == "" {
-		t.Fatal("missing submission step")
-	}
+	testkit.Require(t, submit != "", "missing submission step")
 	a, b := "sha256:"+strings.Repeat("a", 64), "sha256:"+strings.Repeat("b", 64)
 	for _, tc := range []string{"wait", "stale-plan", "empty", "double", "different-component", "committed", "missing-receipt"} {
 		t.Run(tc, func(t *testing.T) {
@@ -68,17 +67,11 @@ func TestWorkerWaitShellPreservesReceiptAndUnsuccessfulJob(t *testing.T) {
 			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "RELEASE_TOOL=" + release, "RESULT=" + result, "EXECUTION=" + dir, "GITHUB_OUTPUT=" + out, "CASE_INPUT=" + in}
 			msg, err := cmd.CombinedOutput()
 			var exit *exec.ExitError
-			if !errors.As(err, &exit) || exit.ExitCode() != 1 {
-				t.Fatalf("submit outcome=%v %s", err, msg)
-			}
+			testkit.Requiref(t, !(!errors.As(err, &exit) || exit.ExitCode() != 1), "submit outcome=%v %s", err, msg)
 			flag, err := os.ReadFile(out)
-			if err != nil || (string(flag) == "worker_drain_wait=true\n") != (tc == "wait") {
-				t.Fatalf("unexpected classification %q, %v", flag, err)
-			}
+			testkit.Requiref(t, !(err != nil || (string(flag) == "worker_drain_wait=true\n") != (tc == "wait")), "unexpected classification %q, %v", flag, err)
 			artifact, err := os.ReadFile(result)
-			if err != nil || string(artifact) != payload {
-				t.Fatal("original receipt was lost")
-			}
+			testkit.Require(t, !(err != nil || string(artifact) != payload), "original receipt was lost")
 		})
 	}
 }
@@ -96,9 +89,7 @@ func TestGuardianFailureAdoptionUsesOnlyExactEdgeABPlan(t *testing.T) {
 			resolve = step.Run
 		}
 	}
-	if resolve == "" {
-		t.Fatal("missing Guardian failure step")
-	}
+	testkit.Require(t, resolve != "", "missing Guardian failure step")
 	const ordinary = `{"component":"api","delivery":{"writer":"guardian"}}`
 	const edge = `{"component":"edge-client-us","delivery":{"writer":"guardian"},"transition":{"type":"edge-group-ab","edgeGroupAB":{}}}`
 	for _, tc := range []struct {
@@ -124,17 +115,13 @@ func TestGuardianFailureAdoptionUsesOnlyExactEdgeABPlan(t *testing.T) {
 			cmd := exec.Command("bash", "-c", resolve)
 			cmd.Env = append(os.Environ(), "COMPONENT="+tc.component, "EXECUTION="+dir, "RESULT="+result, "RELEASE_TOOL="+tool)
 			output, err := cmd.CombinedOutput()
-			if (err == nil) != tc.wantsAdoption {
-				t.Fatalf("resolution = %v, stdout/stderr %s", err, output)
-			}
+			testkit.Requiref(t, (err == nil) == tc.wantsAdoption, "resolution = %v, stdout/stderr %s", err, output)
 			want := "original\n"
 			if tc.wantsAdoption {
 				want = "adopted\n"
 			}
 			observed, err := os.ReadFile(result)
-			if err != nil || string(observed) != want {
-				t.Fatalf("receipt = %q, error = %v, want %q", observed, err, want)
-			}
+			testkit.Requiref(t, !(err != nil || string(observed) != want), "receipt = %q, error = %v, want %q", observed, err, want)
 		})
 	}
 }
@@ -169,13 +156,9 @@ func TestWorkerObservationCannotTurnFailedPrepareIntoRelease(t *testing.T) {
 				cmd.Env = []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "RELEASE_TOOL=" + release, "PLAN=p", "RECEIPT=a", "COMPONENT=c", "EXECUTION=e", "GITHUB_OUTPUT=" + out, "RC=" + rc}
 				msg, err := cmd.CombinedOutput()
 				var exit *exec.ExitError
-				if (rc == "0") != (err == nil) || (rc == "1" || rc == "78") && (!errors.As(err, &exit) || exit.ExitCode() != map[string]int{"1": 1, "78": 78}[rc]) {
-					t.Fatalf("prepare %s: %v %s", rc, err, msg)
-				}
+				testkit.Requiref(t, !((rc == "0") != (err == nil) || (rc == "1" || rc == "78") && (!errors.As(err, &exit) || exit.ExitCode() != map[string]int{"1": 1, "78": 78}[rc])), "prepare %s: %v %s", rc, err, msg)
 				v, err := os.ReadFile(out)
-				if err != nil || (rc == "78" && string(v) != "mixed_activation=true\n") || (rc != "78" && len(v) != 0) {
-					t.Fatalf("wrong diagnostic routing for %s: %q %v", rc, v, err)
-				}
+				testkit.Requiref(t, !(err != nil || (rc == "78" && string(v) != "mixed_activation=true\n") || (rc != "78" && len(v) != 0)), "wrong diagnostic routing for %s: %q %v", rc, v, err)
 			}
 		case step.ID == "mixed_members":
 			observed = prepare && step.If == "failure() && steps.prepare.outcome == 'failure' && steps.prepare.outputs.mixed_activation == 'true'" &&
@@ -184,7 +167,5 @@ func TestWorkerObservationCannotTurnFailedPrepareIntoRelease(t *testing.T) {
 			uploaded = observed && step.If == "failure() && steps.mixed_members.outcome == 'success'" && strings.HasPrefix(step.Uses, "actions/upload-artifact@")
 		}
 	}
-	if !prepare || !observed || !uploaded {
-		t.Fatal("mixed-member observation is not bound to a failed prewrite")
-	}
+	testkit.Require(t, !(!prepare || !observed || !uploaded), "mixed-member observation is not bound to a failed prewrite")
 }

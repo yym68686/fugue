@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestValidateReleaseSetReferencesCachedReusesVerifiedResultAndDetectsChanges(t *testing.T) {
@@ -44,19 +45,11 @@ func TestValidateReleaseSetReferencesCachedReusesVerifiedResultAndDetectsChanges
 		return child, nil
 	}
 	first := validateReleaseSetReferencesCached(parent, read)
-	if !first.Pass {
-		t.Fatalf("expected pass, got %+v", first)
-	}
-	if reads != 1 {
-		t.Fatalf("expected 1 read on cache miss, got %d", reads)
-	}
+	testkit.Requiref(t, first.Pass, "expected pass, got %+v", first)
+	testkit.Requiref(t, reads == 1, "expected 1 read on cache miss, got %d", reads)
 	second := validateReleaseSetReferencesCached(parent, read)
-	if !second.Pass {
-		t.Fatalf("expected pass on cache hit, got %+v", second)
-	}
-	if reads != 2 {
-		t.Fatalf("expected fresh child read even on cache hit, got %d", reads)
-	}
+	testkit.Requiref(t, second.Pass, "expected pass on cache hit, got %+v", second)
+	testkit.Requiref(t, reads == 2, "expected fresh child read even on cache hit, got %d", reads)
 
 	// Mutating child envelope must invalidate cache entry and fail validation.
 	corrupted := child
@@ -64,7 +57,5 @@ func TestValidateReleaseSetReferencesCachedReusesVerifiedResultAndDetectsChanges
 	third := validateReleaseSetReferencesCached(parent, func(id string) (model.PlatformArtifact, error) {
 		return corrupted, nil
 	})
-	if third.Pass {
-		t.Fatalf("expected mutated child status to fail validation")
-	}
+	testkit.Requiref(t, !third.Pass, "expected mutated child status to fail validation")
 }

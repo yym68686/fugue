@@ -3,6 +3,7 @@ package schemamigrate
 import (
 	"context"
 	"fmt"
+	"fugue/internal/testkit"
 	"net/url"
 	"os"
 	"strings"
@@ -16,32 +17,22 @@ func TestCompilerInputSharedSchemaCompatibilityAndFences(t *testing.T) {
 		t.Skip("requires disposable PostgreSQL")
 	}
 	u, err := url.Parse(dsn)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("disposable loopback only")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "disposable loopback only")
 	ctx := context.Background()
 	for _, migrate := range []func(context.Context, string) error{MigrateBoundedContent, MigrateCompilerInputCodec, MigrateCompilerInputShared, MigrateCompilerInputShared, MigrateCompilerInputCodec, MigrateBoundedContent} {
-		if err = migrate(ctx, dsn); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, migrate(ctx, dsn))
 	}
 	db, err := openDatabase(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer db.Close()
 	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer tx.Rollback()
 	if _, err = tx.Exec(`INSERT INTO fugue_platform_input_manifests VALUES('sha256:'||repeat('e',64),'runtime-snapshot-shared-v3',100,262144,1,now())`); err != nil {
 		t.Fatal(err)
 	}
 	var pack int64
-	if err = tx.QueryRow(`INSERT INTO fugue_platform_input_shared_packs(pack_hash,size_bytes,stored_hash,data,created_at) VALUES(sha256('pack'::bytea),4,sha256('data'::bytea),'data'::bytea,now()) RETURNING pack_id`).Scan(&pack); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, tx.QueryRow(`INSERT INTO fugue_platform_input_shared_packs(pack_hash,size_bytes,stored_hash,data,created_at) VALUES(sha256('pack'::bytea),4,sha256('data'::bytea),'data'::bytea,now()) RETURNING pack_id`).Scan(&pack))
 	if _, err = tx.Exec(`INSERT INTO fugue_platform_input_shared_refs VALUES('sha256:'||repeat('e',64),$1)`, pack); err != nil {
 		t.Fatal(err)
 	}
@@ -57,9 +48,7 @@ func TestCompilerInputSharedSchemaCompatibilityAndFences(t *testing.T) {
 	if _, err = tx.Exec(`DELETE FROM fugue_platform_input_manifests WHERE content_hash='sha256:'||repeat('e',64); SET CONSTRAINTS ALL IMMEDIATE`); err == nil {
 		t.Fatal("referenced manifest deleted")
 	}
-	if err = tx.Rollback(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, tx.Rollback())
 	var valid bool
 	if err = db.QueryRow(`SELECT convalidated FROM pg_constraint WHERE conrelid='fugue_platform_input_manifests'::regclass AND conname='fugue_platform_input_manifests_format_check'`).Scan(&valid); err != nil || !valid {
 		t.Fatal("format constraint not validated", err)
@@ -79,16 +68,10 @@ func TestCompilerInputSharedSchemaCompatibilityAndFences(t *testing.T) {
 		q := isolated.Query()
 		q.Set("search_path", schema)
 		isolated.RawQuery = q.Encode()
-		if err = MigrateBoundedContent(ctx, isolated.String()); err != nil {
-			t.Fatal(err)
-		}
-		if err = MigrateCompilerInputCodec(ctx, isolated.String()); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, MigrateBoundedContent(ctx, isolated.String()))
+		testkit.NoErr(t, MigrateCompilerInputCodec(ctx, isolated.String()))
 		bad, err := openDatabase(isolated.String())
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		if _, err = bad.Exec(ddl); err != nil {
 			bad.Close()
 			t.Fatal(err)

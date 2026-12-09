@@ -18,6 +18,7 @@ import (
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testpostgres"
 
+	"fugue/internal/testkit"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -37,9 +38,7 @@ func TestPlatformRouteRecoveryCheckpointBlocksLegacyWritesAndResumes(t *testing.
 	sqlState := func(err error, code string) {
 		t.Helper()
 		var pg *pgconn.PgError
-		if !errors.As(err, &pg) || pg.Code != code {
-			t.Fatalf("wanted SQLSTATE %s, got %v", code, err)
-		}
+		testkit.Requiref(t, !(!errors.As(err, &pg) || pg.Code != code), "wanted SQLSTATE %s, got %v", code, err)
 	}
 	connect := func(name string) *sql.DB {
 		t.Helper()
@@ -96,9 +95,7 @@ func TestPlatformRouteRecoveryCheckpointBlocksLegacyWritesAndResumes(t *testing.
 	_, err = admin.ExecContext(ctx, arm, []string{route, capacity})
 	sqlState(err, "55000")
 	snapshot, err := checkpointpg.Read(ctx, guardian, route)
-	if err != nil || snapshot.Armed {
-		t.Fatalf("failed arming partially published a route: %+v, %v", snapshot, err)
-	}
+	testkit.Requiref(t, !(err != nil || snapshot.Armed), "failed arming partially published a route: %+v, %v", snapshot, err)
 	inFlight, err := apiDB.BeginTx(ctx, nil)
 	mustNoErr(t, err)
 	defer inFlight.Rollback()
@@ -136,9 +133,7 @@ func TestPlatformRouteRecoveryCheckpointBlocksLegacyWritesAndResumes(t *testing.
 	}
 	update := func(bound context.Context) (bool, error) {
 		return api.UpdateObservationCheckpoint(bound, routeKey, func(previous []byte) ([]byte, error) {
-			if string(previous) != activeClaim {
-				t.Fatalf("old claim lost: %s", previous)
-			}
+			testkit.Requiref(t, string(previous) == activeClaim, "old claim lost: %s", previous)
 			return []byte(`{"last_result":"pending"}`), nil
 		})
 	}
@@ -158,9 +153,7 @@ func TestPlatformRouteRecoveryCheckpointBlocksLegacyWritesAndResumes(t *testing.
 		var next int64
 		err := admin.QueryRowContext(ctx, `SELECT fugue_platform_ownership.transfer_v1('offline-recovery',$1,$2,$3,$4)`,
 			epoch, from, to, "sha256:"+strings.Repeat(receipt, 64)).Scan(&next)
-		if err != nil || next != epoch+1 {
-			t.Fatalf("transfer %d: %d, %v", epoch, next, err)
-		}
+		testkit.Requiref(t, !(err != nil || next != epoch+1), "transfer %d: %d, %v", epoch, next, err)
 	}
 	const put = `SELECT fugue_platform_ownership.put_route_checkpoint_v1($1,$2,$3,$4)`
 	standby := checkpointpg.Guardian{DB: guardian}
@@ -196,9 +189,7 @@ func TestPlatformRouteRecoveryCheckpointBlocksLegacyWritesAndResumes(t *testing.
 			t.Fatalf("elected single-connection reader could not see pending work: %q, %v", payload, err)
 		}
 		if ok, err := restarted.UpdateObservationCheckpoint(bound, routeKey, func(payload []byte) ([]byte, error) {
-			if string(payload) != `{"last_result":"pending"}` {
-				t.Fatalf("replacement did not find the durable claim: %s", payload)
-			}
+			testkit.Requiref(t, string(payload) == `{"last_result":"pending"}`, "replacement did not find the durable claim: %s", payload)
 			return []byte(`{"last_result":"verified"}`), nil
 		}); !ok || err != nil {
 			t.Fatalf("replacement did not complete the durable claim: %t, %v", ok, err)

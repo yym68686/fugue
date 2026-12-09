@@ -10,6 +10,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func deployBillingUsageTestApp(
@@ -242,9 +243,7 @@ func TestHandleGetBillingCurrentUsageOnlyCountsInternalClusterWorkloads(t *testi
 		Billings []model.TenantBillingSummary `json:"billings"`
 	}
 	mustNoErr(t, json.Unmarshal(aggregateResponse.Body.Bytes(), &aggregate))
-	if len(aggregate.Billings) != 1 {
-		t.Fatalf("incomplete billing aggregate: %+v", aggregate)
-	}
+	testkit.Requiref(t, len(aggregate.Billings) == 1, "incomplete billing aggregate: %+v", aggregate)
 	assertResourceUsage(t, aggregate.Billings[0].CurrentUsage, 100, 128*1024*1024, 1*1024*1024*1024)
 }
 

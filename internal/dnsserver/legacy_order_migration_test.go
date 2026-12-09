@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/dnslegacy"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestLegacyMigrationFreezesOnlyNormalGlobalOrder(t *testing.T) {
@@ -23,18 +24,14 @@ func TestLegacyMigrationFreezesOnlyNormalGlobalOrder(t *testing.T) {
 				}
 				before := record.AnswerPolicy
 				order, err := dnslegacy.GlobalOrder(record)
-				if err != nil || !reflect.DeepEqual(before, record.AnswerPolicy) {
-					t.Fatal("migration modified signed configuration", err)
-				}
+				testkit.Require(t, !(err != nil || !reflect.DeepEqual(before, record.AnswerPolicy)), "migration modified signed configuration", err)
 				record.AnswerPolicy.ExplorationPercent = 0
 				candidates, _ := replayLegacyDNSCandidateOrder(record, dnsGeoHint{}, time.Time{}, false)
 				actual := []string{}
 				for _, candidate := range candidates {
 					actual = append(actual, candidate.EdgeID)
 				}
-				if !reflect.DeepEqual(order.OrderedEdgeIDs, actual) {
-					t.Fatalf("%s/%s/%v migration changed normal order: %v != %v", mode, selected, scored, order.OrderedEdgeIDs, actual)
-				}
+				testkit.Requiref(t, reflect.DeepEqual(order.OrderedEdgeIDs, actual), "%s/%s/%v migration changed normal order: %v != %v", mode, selected, scored, order.OrderedEdgeIDs, actual)
 			}
 		}
 	}

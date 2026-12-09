@@ -14,6 +14,7 @@ import (
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	fugueruntime "fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestOOMScanReusesNamespaceConnectionsAndClosesEachPass(t *testing.T) {
@@ -130,18 +131,14 @@ func TestOOMScanReusesNamespaceConnectionsAndClosesEachPass(t *testing.T) {
 					if open == 0 {
 						break
 					}
-					if time.Now().After(deadline) {
-						t.Fatalf("scan returned with %d connections still open", open)
-					}
+					testkit.Requiref(t, !time.Now().After(deadline), "scan returned with %d connections still open", open)
 					time.Sleep(time.Millisecond)
 				}
 			}
 			mu.Lock()
 			defer mu.Unlock()
 			if cancelDuringScan {
-				if requestCount != 3 {
-					t.Fatalf("canceled scan made %d requests; want 3", requestCount)
-				}
+				testkit.Requiref(t, requestCount == 3, "canceled scan made %d requests; want 3", requestCount)
 			} else {
 				if createdConnections != 4 || len(transports) != 4 {
 					t.Fatalf("two passes used %d connections / %d transports; want 4", createdConnections, len(transports))
@@ -150,14 +147,10 @@ func TestOOMScanReusesNamespaceConnectionsAndClosesEachPass(t *testing.T) {
 					t.Fatalf("observed %d distinct app selectors; want 20", len(requests))
 				}
 				for key, count := range requests {
-					if count != 2 {
-						t.Fatalf("%s was queried %d times; want once per pass", key, count)
-					}
+					testkit.Requiref(t, count == 2, "%s was queried %d times; want once per pass", key, count)
 				}
 				for namespace, count := range factoryCalls {
-					if count != 2 {
-						t.Fatalf("%s client reused beyond a pass or duplicated: %d", namespace, count)
-					}
+					testkit.Requiref(t, count == 2, "%s client reused beyond a pass or duplicated: %d", namespace, count)
 				}
 			}
 		})

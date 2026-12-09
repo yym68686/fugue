@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"fugue/internal/config"
+	"fugue/internal/testkit"
 )
 
 func TestHTTPCacheGCExpiryAndStaleWindow(t *testing.T) {
@@ -43,9 +44,7 @@ func TestHTTPCacheGCExpiryAndStaleWindow(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if s.httpCacheDisk().removed[0] != 2 {
-		t.Fatal("expired removals not counted")
-	}
+	testkit.Require(t, s.httpCacheDisk().removed[0] == 2, "expired removals not counted")
 }
 
 func TestHTTPCacheGCCapacityConcurrentWrites(t *testing.T) {
@@ -70,21 +69,15 @@ func TestHTTPCacheGCCapacityConcurrentWrites(t *testing.T) {
 	for _, e := range es {
 		info, _ := e.Info()
 		allocated += cacheAllocatedBytes(info)
-		if strings.HasSuffix(e.Name(), ".tmp") {
-			t.Fatal("temp leaked")
-		}
+		testkit.Require(t, !strings.HasSuffix(e.Name(), ".tmp"), "temp leaked")
 	}
-	if allocated > state.limit || state.used != allocated {
-		t.Fatalf("allocation mismatch: disk=%d accounting=%d limit=%d", allocated, state.used, state.limit)
-	}
+	testkit.Requiref(t, !(allocated > state.limit || state.used != allocated), "allocation mismatch: disk=%d accounting=%d limit=%d", allocated, state.used, state.limit)
 	// A startup inventory over budget evicts old entries down to the low watermark.
 	for _, name := range []string{"old.json", "new.json"} {
 		mustNoErr(t, os.WriteFile(filepath.Join(s.Config.AssetCachePath, name), gcTestBody(t, 20000), 0600))
 	}
 	mustNoErr(t, s.collectHTTPCache(context.Background(), time.Now()))
-	if state.used > state.limit*8/10 || state.removed[1] == 0 {
-		t.Fatalf("capacity did not converge: %+v", state)
-	}
+	testkit.Requiref(t, !(state.used > state.limit*8/10 || state.removed[1] == 0), "capacity did not converge: %+v", state)
 }
 
 func TestHTTPCacheGCConfinesFilesAndBypassesWithoutInventory(t *testing.T) {

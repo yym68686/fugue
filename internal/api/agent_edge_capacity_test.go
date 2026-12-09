@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"fugue/internal/agentedge"
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -78,9 +79,7 @@ func TestAgentCapacityUsesOriginalAuthenticatedFactsAndRejectsUnknowns(t *testin
 			}
 			reads := 0
 			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Header.Get("Authorization") != "Bearer synthetic-capacity-token" {
-					t.Error("capacity request lost Kubernetes authentication")
-				}
+				testkit.Check(t, r.Header.Get("Authorization") == "Bearer synthetic-capacity-token", "capacity request lost Kubernetes authentication")
 				if scenario == "unauthenticated" {
 					w.WriteHeader(http.StatusUnauthorized)
 					return
@@ -118,9 +117,7 @@ func TestAgentCapacityUsesOriginalAuthenticatedFactsAndRejectsUnknowns(t *testin
 			var failures []string
 			e, err := readAgentCapacityWithObserver(context.Background(), client, "edge-a", "8.8.8.8", agentedge.CapacityPolicy{MaxNodeCPUPercent: 85, MaxNodeMemoryPercent: 85, FactMaxAgeSeconds: 120}, clockNow, func(stage string) { failures = append(failures, stage) })
 			if scenario != "fresh" && scenario != "collected during read" {
-				if err == nil {
-					t.Fatal("invalid capacity authorized an Edge")
-				}
+				testkit.Require(t, err != nil, "invalid capacity authorized an Edge")
 				want := "agent-capacity-node-unavailable"
 				switch scenario {
 				case "expired during recheck", "old cpu":
@@ -134,18 +131,14 @@ func TestAgentCapacityUsesOriginalAuthenticatedFactsAndRejectsUnknowns(t *testin
 				case "changed uid", "changed allocatable", "drained during observation":
 					want = "agent-capacity-node-changed"
 				}
-				if len(failures) != 1 || failures[0] != want {
-					t.Fatalf("wrong bounded failure observation: %v, want %s", failures, want)
-				}
+				testkit.Requiref(t, !(len(failures) != 1 || failures[0] != want), "wrong bounded failure observation: %v, want %s", failures, want)
 				return
 			}
 			wantObserved := now.Add(-5 * time.Second)
 			if scenario == "collected during read" {
 				wantObserved = now.Add(time.Second)
 			}
-			if err != nil || len(failures) != 0 || !e.ObservedAt.Equal(wantObserved) || !e.ValidUntil.Equal(wantObserved.Add(120*time.Second)) || e.NodeUID != "edge-a-uid" || reads != 2 {
-				t.Fatalf("original capacity identity/lifetime was lost: %+v %v", e, err)
-			}
+			testkit.Requiref(t, !(err != nil || len(failures) != 0 || !e.ObservedAt.Equal(wantObserved) || !e.ValidUntil.Equal(wantObserved.Add(120*time.Second)) || e.NodeUID != "edge-a-uid" || reads != 2), "original capacity identity/lifetime was lost: %+v %v", e, err)
 		})
 	}
 }

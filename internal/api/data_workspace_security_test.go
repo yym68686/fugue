@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestDataBackendMigrationProgressRemainsServerOwned(t *testing.T) {
@@ -67,12 +68,8 @@ func TestDataGrantScopeAndCredentialBoundary(t *testing.T) {
 	mustJSONRequest(t, server, http.MethodPost, "/v1/data/workspaces/"+workspace.ID+"/grants", readOnlyKey, map[string]any{"mode": "read-write"}, http.StatusForbidden)
 	created := mustJSONRequest(t, server, http.MethodPost, "/v1/data/workspaces/"+workspace.ID+"/grants", grantKey, map[string]any{"mode": "read-write"}, http.StatusCreated)
 	body := created.Body.String()
-	if strings.Contains(body, "provider-secret") || strings.Contains(body, "secret_access_key") || strings.Contains(body, "provider-access") {
-		t.Fatalf("grant response exposed provider credential: %s", body)
-	}
-	if !strings.Contains(body, "fugue_data_grant") {
-		t.Fatalf("grant response did not include grant secret: %s", body)
-	}
+	testkit.Requiref(t, !(strings.Contains(body, "provider-secret") || strings.Contains(body, "secret_access_key") || strings.Contains(body, "provider-access")), "grant response exposed provider credential: %s", body)
+	testkit.Requiref(t, strings.Contains(body, "fugue_data_grant"), "grant response did not include grant secret: %s", body)
 }
 
 func TestDataTransferCheckpointPersistsServerSideState(t *testing.T) {
@@ -124,13 +121,7 @@ func TestDataTransferCheckpointPersistsServerSideState(t *testing.T) {
 	mustStatus(t, recorder, http.StatusOK)
 	updated, err := stateStore.GetDataTransfer(transfer.ID)
 	mustNoErr(t, err)
-	if updated.Status != model.DataTransferStatusRunning || updated.BytesDone != 10 || updated.FilesDone != 1 {
-		t.Fatalf("unexpected checkpointed transfer: %+v", updated)
-	}
-	if !updated.PlanBlobs[0].Exists || !updated.PlanBlobs[0].Parts[0].Completed || updated.PlanBlobs[0].Parts[0].ETag != "etag-1" {
-		t.Fatalf("checkpoint did not persist part state: %+v", updated.PlanBlobs)
-	}
-	if updated.PlanBlobs[0].UploadURL != "" || updated.PlanBlobs[0].Parts[0].UploadURL != "" {
-		t.Fatalf("checkpoint persisted live presigned URLs: %+v", updated.PlanBlobs)
-	}
+	testkit.Requiref(t, !(updated.Status != model.DataTransferStatusRunning || updated.BytesDone != 10 || updated.FilesDone != 1), "unexpected checkpointed transfer: %+v", updated)
+	testkit.Requiref(t, !(!updated.PlanBlobs[0].Exists || !updated.PlanBlobs[0].Parts[0].Completed || updated.PlanBlobs[0].Parts[0].ETag != "etag-1"), "checkpoint did not persist part state: %+v", updated.PlanBlobs)
+	testkit.Requiref(t, !(updated.PlanBlobs[0].UploadURL != "" || updated.PlanBlobs[0].Parts[0].UploadURL != ""), "checkpoint persisted live presigned URLs: %+v", updated.PlanBlobs)
 }

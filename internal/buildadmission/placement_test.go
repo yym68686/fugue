@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/sourceimport"
+	"fugue/internal/testkit"
 )
 
 func TestEvaluatePlacementRequiresEligibleAllocationAbovePreviousOOM(t *testing.T) {
@@ -36,28 +37,20 @@ func TestEvaluatePlacementRequiresEligibleAllocationAbovePreviousOOM(t *testing.
 			raw, err := json.Marshal(OOMHistory{Version: 1, BuilderOOMObservation: sourceimport.BuilderOOMObservation{
 				MemoryLimitBytes: limit, WorkloadProfile: tc.profile,
 			}})
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			admission := New(memoryCheckpoints{key: raw}, nil)
 			called := false
 			reject, err := admission.EvaluatePlacement(t.Context(), app, source, spec,
 				func(ctx context.Context, strategy string, stateful bool, previous int64) (model.BuilderPlacementInspection, error) {
 					called = true
 					deadline, bounded := ctx.Deadline()
-					if strategy != tc.strategy || stateful || previous != limit || !bounded || time.Until(deadline) > 8*time.Second {
-						t.Fatalf("unexpected probe input: %q %v %d, deadline %v", strategy, stateful, previous, deadline)
-					}
+					testkit.Requiref(t, !(strategy != tc.strategy || stateful || previous != limit || !bounded || time.Until(deadline) > 8*time.Second), "unexpected probe input: %q %v %d, deadline %v", strategy, stateful, previous, deadline)
 					return model.BuilderPlacementInspection{Nodes: []model.BuilderPlacementNodeInspection{{
 						Eligible: tc.eligible, Allocation: model.BuilderResourceSnapshot{MemoryBytes: tc.allocation},
 					}}}, tc.probeErr
 				})
-			if !errors.Is(err, tc.wantErr) || called != (tc.strategy != "") || (reject != nil) != tc.wantReject {
-				t.Fatalf("called=%t rejection=%v error=%v", called, reject, err)
-			}
-			if reject != nil && (reject.PreviousOOMBytes != limit || reject.AllocatedBytes != tc.allocation) {
-				t.Fatalf("unexpected rejection evidence: %+v", reject)
-			}
+			testkit.Requiref(t, !(!errors.Is(err, tc.wantErr) || called != (tc.strategy != "") || (reject != nil) != tc.wantReject), "called=%t rejection=%v error=%v", called, reject, err)
+			testkit.Requiref(t, !(reject != nil && (reject.PreviousOOMBytes != limit || reject.AllocatedBytes != tc.allocation)), "unexpected rejection evidence: %+v", reject)
 		})
 	}
 }

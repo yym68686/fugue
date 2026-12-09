@@ -13,6 +13,7 @@ import (
 	"fugue/internal/runtime"
 	"fugue/internal/store"
 
+	"fugue/internal/testkit"
 	networkingv1 "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 )
@@ -67,21 +68,15 @@ func TestLivePostgresIngressIncludesRetainedGenerations(t *testing.T) {
 			backupPolicies[name] = false
 			for _, peer := range policy.Spec.Ingress[0].From {
 				if peer.PodSelector != nil && peer.PodSelector.MatchLabels["app.kubernetes.io/component"] == "database-import-worker" {
-					if peer.NamespaceSelector == nil || peer.NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] != "fugue-system" || peer.PodSelector.MatchLabels["app.kubernetes.io/name"] != "fugue-database-import-worker" || *policy.Spec.Ingress[0].Ports[0].Port != intstr.FromInt(5432) {
-						t.Errorf("expected only the isolated import worker's PostgreSQL grant, got %#v", peer)
-					}
+					testkit.Checkf(t, !(peer.NamespaceSelector == nil || peer.NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] != "fugue-system" || peer.PodSelector.MatchLabels["app.kubernetes.io/name"] != "fugue-database-import-worker" || *policy.Spec.Ingress[0].Ports[0].Port != intstr.FromInt(5432)), "expected only the isolated import worker's PostgreSQL grant, got %#v", peer)
 					importPolicies[name] = true
 				}
 				if peer.PodSelector != nil && peer.PodSelector.MatchLabels["app.kubernetes.io/component"] == "backup-execution-worker" {
-					if peer.NamespaceSelector == nil || peer.NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] != "fugue-system" || peer.PodSelector.MatchLabels["app.kubernetes.io/name"] != "fugue-backup-execution-worker" || *policy.Spec.Ingress[0].Ports[0].Port != intstr.FromInt(5432) {
-						t.Errorf("invalid backup worker PostgreSQL grant: %#v", peer)
-					}
+					testkit.Checkf(t, !(peer.NamespaceSelector == nil || peer.NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] != "fugue-system" || peer.PodSelector.MatchLabels["app.kubernetes.io/name"] != "fugue-backup-execution-worker" || *policy.Spec.Ingress[0].Ports[0].Port != intstr.FromInt(5432)), "invalid backup worker PostgreSQL grant: %#v", peer)
 					backupPolicies[name] = true
 				}
 				if peer.PodSelector != nil && peer.PodSelector.MatchLabels[runtime.FugueLabelTenantID] == app.TenantID {
-					if peer.NamespaceSelector != nil || len(peer.PodSelector.MatchExpressions) != 1 || peer.PodSelector.MatchExpressions[0].Key != runtime.FugueLabelAppID || peer.PodSelector.MatchExpressions[0].Operator != "Exists" {
-						t.Errorf("expected a grant for applications inside the workspace only, got %#v", peer)
-					}
+					testkit.Checkf(t, !(peer.NamespaceSelector != nil || len(peer.PodSelector.MatchExpressions) != 1 || peer.PodSelector.MatchExpressions[0].Key != runtime.FugueLabelAppID || peer.PodSelector.MatchExpressions[0].Operator != "Exists"), "expected a grant for applications inside the workspace only, got %#v", peer)
 					policies[name] = true
 				}
 			}
@@ -94,29 +89,15 @@ func TestLivePostgresIngressIncludesRetainedGenerations(t *testing.T) {
 	s := &Service{Store: state, Config: config.ControllerConfig{ControlPlaneNamespace: "fugue-system"}}
 	mustNoErr(t, s.reconcileLivePostgres(context.Background(), &kubeClient{client: handler.Client(), baseURL: handler.URL}))
 	retained, created := policies["retained"]
-	if len(policies) != 2 || !policies[names[0]] || !created || retained {
-		t.Fatalf("unexpected application grants: %v", policies)
-	}
-	if len(importPolicies) != 2 || !importPolicies[names[0]] || importPolicies["retained"] {
-		t.Fatalf("unexpected import worker grants: %v", importPolicies)
-	}
-	if len(backupPolicies) != 2 || !backupPolicies[names[0]] || backupPolicies["retained"] {
-		t.Fatalf("unexpected backup worker grants: %v", backupPolicies)
-	}
+	testkit.Requiref(t, !(len(policies) != 2 || !policies[names[0]] || !created || retained), "unexpected application grants: %v", policies)
+	testkit.Requiref(t, !(len(importPolicies) != 2 || !importPolicies[names[0]] || importPolicies["retained"]), "unexpected import worker grants: %v", importPolicies)
+	testkit.Requiref(t, !(len(backupPolicies) != 2 || !backupPolicies[names[0]] || backupPolicies["retained"]), "unexpected backup worker grants: %v", backupPolicies)
 	db.Spec.Postgres.Suspended = true
 	mustNoErr(t, s.reconcilePostgresIngress(context.Background(), &kubeClient{client: handler.Client(), baseURL: handler.URL}, ns, names[0], db, true))
-	if importPolicies[names[0]] {
-		t.Fatal("suspended database admitted the import worker")
-	}
-	if backupPolicies[names[0]] {
-		t.Fatal("suspended database admitted the backup worker")
-	}
+	testkit.Require(t, !(importPolicies[names[0]]), "suspended database admitted the import worker")
+	testkit.Require(t, !(backupPolicies[names[0]]), "suspended database admitted the backup worker")
 	db.Spec.Postgres.Suspended = false
 	mustNoErr(t, s.reconcilePostgresIngress(context.Background(), &kubeClient{client: handler.Client(), baseURL: handler.URL}, ns, names[0], db, false))
-	if importPolicies[names[0]] {
-		t.Fatal("held tenant admitted the import worker")
-	}
-	if backupPolicies[names[0]] {
-		t.Fatal("held tenant admitted the backup worker")
-	}
+	testkit.Require(t, !(importPolicies[names[0]]), "held tenant admitted the import worker")
+	testkit.Require(t, !(backupPolicies[names[0]]), "held tenant admitted the backup worker")
 }

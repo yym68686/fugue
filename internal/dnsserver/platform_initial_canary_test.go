@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -64,13 +65,9 @@ func TestDNSInitialCanaryUsesCompleteSuccessorWithoutReplacingPositiveCheckpoint
 	host := old.payload.Plan.Records[0].Hostname
 	before, after, checkpoint := mustDNSJSON(t, old.payload), mustDNSJSON(t, bridge.payload), old.record
 	hosts := dnsTransitionRecords(old, bridge)
-	if !hosts[host] {
-		t.Fatal("starting an authorized canary invalidated unchanged DNS endpoint authority")
-	}
+	testkit.Require(t, hosts[host], "starting an authorized canary invalidated unchanged DNS endpoint authority")
 	for _, permitted := range compatibleDNSReleaseProbes(old, bridge) {
-		if permitted {
-			t.Fatal("canary proofs were rebound into the old single-release policy")
-		}
+		testkit.Require(t, !permitted, "canary proofs were rebound into the old single-release policy")
 	}
 	makeNext := func(observations []dnsReadinessFact) *dnsServingState {
 		t.Helper()
@@ -84,14 +81,10 @@ func TestDNSInitialCanaryUsesCompleteSuccessorWithoutReplacingPositiveCheckpoint
 	query := new(dns.Msg)
 	query.SetQuestion(dns.Fqdn(host), dns.TypeA)
 	answer := old.answer(query, "", now)
-	if answer.Rcode != dns.RcodeSuccess || len(answer.Answer) == 0 {
-		t.Fatal("ready successor did not answer", answer)
-	}
+	testkit.Require(t, !(answer.Rcode != dns.RcodeSuccess || len(answer.Answer) == 0), "ready successor did not answer", answer)
 	receipt := captureDecision(t, old, query, "", now)
 	replay, err := ReplayDNSDecision(receipt)
-	if err != nil || !replay.Matched || receipt.AnswerPublication == nil || receipt.AnswerPublication.ArtifactID != "next-artifact" {
-		t.Fatal("successor answer lost its exact publication or replay", replay, err)
-	}
+	testkit.Require(t, !(err != nil || !replay.Matched || receipt.AnswerPublication == nil || receipt.AnswerPublication.ArtifactID != "next-artifact"), "successor answer lost its exact publication or replay", replay, err)
 	if got := old.answer(query, "", now.Add(time.Minute)); got.Rcode != dns.RcodeServerFailure {
 		t.Fatal("expired canary proof was extended", got)
 	}
@@ -99,10 +92,8 @@ func TestDNSInitialCanaryUsesCompleteSuccessorWithoutReplacingPositiveCheckpoint
 	if got := old.answer(query, "", now); got.Rcode != dns.RcodeServerFailure {
 		t.Fatal("an incomplete successor quorum was accepted", got)
 	}
-	if !reflect.DeepEqual(checkpoint, old.record) || old.transition.state.record.Positive ||
-		string(before) != string(mustDNSJSON(t, old.payload)) || string(after) != string(mustDNSJSON(t, bridge.payload)) {
-		t.Fatal("volatile transition changed a signed policy or positive checkpoint")
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(checkpoint, old.record) || old.transition.state.record.Positive ||
+		string(before) != string(mustDNSJSON(t, old.payload)) || string(after) != string(mustDNSJSON(t, bridge.payload))), "volatile transition changed a signed policy or positive checkpoint")
 }
 
 func TestDNSInitialCanaryPreservesIdentityAndExistingReleaseBoundaries(t *testing.T) {
@@ -152,9 +143,7 @@ func TestDNSInitialCanaryPreservesIdentityAndExistingReleaseBoundaries(t *testin
 			case "older publication":
 				bridge.candidate.Release.ReleasedAt = old.record.Candidate.Release.ReleasedAt
 			}
-			if dnsTransitionRecords(old, bridge)[old.payload.Plan.Records[0].Hostname] != (scenario == "prior canary") {
-				t.Fatal("initial canary bypassed an independent authorization boundary")
-			}
+			testkit.Require(t, dnsTransitionRecords(old, bridge)[old.payload.Plan.Records[0].Hostname] == (scenario == "prior canary"), "initial canary bypassed an independent authorization boundary")
 		})
 	}
 }
@@ -200,13 +189,9 @@ func TestDNSReplacementCanaryPreservesStableAndDNSAuthority(t *testing.T) {
 			case "older publication":
 				bridge.candidate.Release.ReleasedAt = old.record.Candidate.Release.ReleasedAt
 			}
-			if dnsTransitionRecords(old, bridge)[old.payload.Plan.Records[0].Hostname] != (scenario == "replace") {
-				t.Fatal("replacement changed independent authority", scenario)
-			}
+			testkit.Require(t, dnsTransitionRecords(old, bridge)[old.payload.Plan.Records[0].Hostname] == (scenario == "replace"), "replacement changed independent authority", scenario)
 			for _, allowed := range compatibleDNSReleaseProbes(old, bridge) {
-				if allowed {
-					t.Fatal("replacement proofs rebound to old publication")
-				}
+				testkit.Require(t, !allowed, "replacement proofs rebound to old publication")
 			}
 		})
 	}

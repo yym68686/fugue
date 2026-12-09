@@ -17,6 +17,7 @@ import (
 	"fugue/internal/routeproof"
 	"fugue/internal/runtime"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
 )
 
@@ -37,9 +38,7 @@ func controllerProjectionPostgres(t *testing.T) (*store.Store, *sql.DB, *atomic.
 	t.Helper()
 	address := testpostgres.Database(t, "")
 	u, err := url.Parse(address)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("requires a disposable loopback fugue_test database")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires a disposable loopback fugue_test database")
 	db, err := sql.Open("pgx", address)
 	mustNoErr(t, err)
 	t.Cleanup(func() { _ = db.Close() })
@@ -139,9 +138,7 @@ func TestControllerReleaseMetadataPathsBoundPostgresTransfer(t *testing.T) {
 		run()
 		bytes := received.Load() - before
 		t.Logf("PostgreSQL response bytes: %d", bytes)
-		if bytes > 64<<10 {
-			t.Errorf("identity-only observation transferred executable snapshots: %d bytes", bytes)
-		}
+		testkit.Checkf(t, bytes <= 64<<10, "identity-only observation transferred executable snapshots: %d bytes", bytes)
 	}
 	t.Run("resource protection", func(t *testing.T) {
 		measure(t, func() {
@@ -152,9 +149,7 @@ func TestControllerReleaseMetadataPathsBoundPostgresTransfer(t *testing.T) {
 				for kind, names := range map[string][]string{"Deployment": {release.DeploymentName, runtime.RuntimeAppResourceNameWithOptions(app, options)}, "Service": {release.ServiceName, runtime.RuntimeAppServiceNameWithOptions(app, options)}} {
 					for _, name := range names {
 						_, found := protected[kind][name]
-						if found != (release.Status != model.AppReleaseStatusRetired) {
-							t.Fatalf("resource protection changed for %s %s in %s", kind, name, release.Status)
-						}
+						testkit.Requiref(t, found == (release.Status != model.AppReleaseStatusRetired), "resource protection changed for %s %s in %s", kind, name, release.Status)
 					}
 				}
 			}
@@ -169,9 +164,7 @@ func TestControllerReleaseMetadataPathsBoundPostgresTransfer(t *testing.T) {
 				return model.EdgeRouteUpstream{Role: release.Role, ReleaseID: release.ID, Weight: weight, UpstreamKind: model.EdgeRouteUpstreamKindKubernetesService, UpstreamScope: model.EdgeRouteUpstreamScopeLocalService, UpstreamURL: release.UpstreamURL, ServicePort: 8080, RuntimeID: release.RuntimeID, DeploymentGeneration: release.ResolvedImageRef}
 			}
 			want, err := routeproof.AppTrafficDigest(model.EdgeRouteBinding{Hostname: app.Route.Hostname, PathPrefix: "/", AppID: app.ID, TenantID: app.TenantID, Upstreams: []model.EdgeRouteUpstream{upstream(stable, 80), upstream(candidate, 20)}})
-			if err != nil || got != want {
-				t.Fatal("metadata changed exact traffic proof", got, want, err)
-			}
+			testkit.Require(t, !(err != nil || got != want), "metadata changed exact traffic proof", got, want, err)
 		})
 	})
 	t.Run("retirement reads only drain configurations", func(t *testing.T) {
@@ -184,23 +177,17 @@ func TestControllerReleaseMetadataPathsBoundPostgresTransfer(t *testing.T) {
 		configs := 0
 		for _, release := range got {
 			if retirement.AwaitingDrain(release) {
-				if release.SpecSnapshot == nil || release.SpecSnapshot.Env["LARGE_CONFIG"] != large {
-					t.Fatal("lost executable drain configuration")
-				}
+				testkit.Require(t, !(release.SpecSnapshot == nil || release.SpecSnapshot.Env["LARGE_CONFIG"] != large), "lost executable drain configuration")
 				configs++
 			} else if release.SpecSnapshot != nil {
 				t.Fatal("unneeded snapshot transferred")
 			}
 		}
 		t.Logf("PostgreSQL response bytes for %d required snapshots: %d", configs, bytes)
-		if configs != 2 || bytes < int64(2*len(large)) || bytes > int64(2*len(large)+(64<<10)) {
-			t.Fatal("unexpected retirement transfer", configs, bytes)
-		}
+		testkit.Require(t, !(configs != 2 || bytes < int64(2*len(large)) || bytes > int64(2*len(large)+(64<<10))), "unexpected retirement transfer", configs, bytes)
 	})
 	for _, release := range releases {
 		stored, err := state.GetAppRelease(tenant.ID, false, release.ID)
-		if err != nil || stored.SpecSnapshot == nil || stored.SpecSnapshot.Env["LARGE_CONFIG"] != large {
-			t.Fatal("observation changed retained executable configuration", err)
-		}
+		testkit.Require(t, !(err != nil || stored.SpecSnapshot == nil || stored.SpecSnapshot.Env["LARGE_CONFIG"] != large), "observation changed retained executable configuration", err)
 	}
 }

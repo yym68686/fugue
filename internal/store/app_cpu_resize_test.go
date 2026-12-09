@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func cpuResizeStoreFixture(t *testing.T) (*Store, model.App) {
@@ -34,16 +35,12 @@ func TestAppCPUResizePreservesServingStateAndFencesOtherOperations(t *testing.T)
 	desired.Resources.CPUMilliCores, desired.Resources.MemoryMebibytes = 75, 999
 	op, err := s.CreateAppRequestResizeOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeAppCPUResize, DesiredSpec: &desired}, app.Spec)
 	mustNoErr(t, err)
-	if op.DesiredSpec.Image != app.Spec.Image || op.DesiredSpec.Resources.MemoryMebibytes != 128 || len(op.DesiredSpec.Env) != 0 {
-		t.Fatal("resize accepted unrelated changes")
-	}
+	testkit.Require(t, !(op.DesiredSpec.Image != app.Spec.Image || op.DesiredSpec.Resources.MemoryMebibytes != 128 || len(op.DesiredSpec.Env) != 0), "resize accepted unrelated changes")
 	if _, err := s.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("concurrent deploy: %v", err)
 	}
 	op, claimed, err := s.TryClaimPendingOperation(op.ID)
-	if err != nil || !claimed {
-		t.Fatal(err)
-	}
+	testkit.Require(t, !(err != nil || !claimed), err)
 	if _, err := cancelOperationForTest(s, op, "stop"); !errors.Is(err, ErrConflict) {
 		t.Fatal("running mutation canceled", err)
 	}
@@ -61,14 +58,10 @@ func TestAppCPUResizePreservesServingStateAndFencesOtherOperations(t *testing.T)
 	if current.Spec.Resources.CPUMilliCores != 75 || current.Spec.CPURequestTemplateMilliCores == nil || *current.Spec.CPURequestTemplateMilliCores != 100 {
 		t.Fatalf("target/template: %+v", current.Spec)
 	}
-	if !reflect.DeepEqual(app.Status, current.Status) || current.Spec.Image != app.Spec.Image || !reflect.DeepEqual(app.Route, current.Route) {
-		t.Fatal("serving identity/status changed")
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(app.Status, current.Status) || current.Spec.Image != app.Spec.Image || !reflect.DeepEqual(app.Route, current.Route)), "serving identity/status changed")
 	deploy, err := s.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &current.Spec})
 	mustNoErr(t, err)
-	if deploy.DesiredSpec.CPURequestTemplateMilliCores != nil || deploy.DesiredSpec.Resources.CPUMilliCores != 75 {
-		t.Fatal("new release restored old CPU template")
-	}
+	testkit.Require(t, !(deploy.DesiredSpec.CPURequestTemplateMilliCores != nil || deploy.DesiredSpec.Resources.CPUMilliCores != 75), "new release restored old CPU template")
 }
 
 func TestAppCPUResizeRejectsStaleBaselineAndInvalidTargets(t *testing.T) {
@@ -90,9 +83,7 @@ func TestAppCPUResizeRejectsStaleBaselineAndInvalidTargets(t *testing.T) {
 	copy.CPURequestTemplateMilliCores = &cpu
 	clone := cloneAppSpec(copy)
 	*clone.CPURequestTemplateMilliCores = 25
-	if *copy.CPURequestTemplateMilliCores != 100 {
-		t.Fatal("snapshot pointer aliases")
-	}
+	testkit.Require(t, *copy.CPURequestTemplateMilliCores == 100, "snapshot pointer aliases")
 }
 
 func TestAppCPUResizeConfigurationRebaseFoldsVerifiedTarget(t *testing.T) {
@@ -105,9 +96,7 @@ func TestAppCPUResizeConfigurationRebaseFoldsVerifiedTarget(t *testing.T) {
 	app.Spec.CPURequestTemplateMilliCores = &cpu
 	op := model.Operation{Type: model.OperationTypeDeploy, DesiredSpec: &desired}
 	mustNoErr(t, rebaseImportDeployConfiguration(&op, app, &base))
-	if op.DesiredSpec.Resources.CPUMilliCores != 75 || op.DesiredSpec.CPURequestTemplateMilliCores != nil || op.DesiredSpec.Image != desired.Image {
-		t.Fatal("release lost independently verified CPU target")
-	}
+	testkit.Require(t, !(op.DesiredSpec.Resources.CPUMilliCores != 75 || op.DesiredSpec.CPURequestTemplateMilliCores != nil || op.DesiredSpec.Image != desired.Image), "release lost independently verified CPU target")
 }
 
 func TestAppCPUResizeSurvivesStaleObservedBaseline(t *testing.T) {
@@ -130,9 +119,7 @@ func TestAppCPUResizeSurvivesStaleObservedBaseline(t *testing.T) {
 				t.Fatalf("active resize accepted observed baseline: %v", err)
 			}
 			op, claimed, err := s.TryClaimPendingOperation(op.ID)
-			if err != nil || !claimed {
-				t.Fatal(err)
-			}
+			testkit.Require(t, !(err != nil || !claimed), err)
 			if _, err := s.CompleteManagedOperationGuarded(op, &app, "", "verified", nil, nil, nil); err != nil {
 				t.Fatal(err)
 			}
@@ -142,9 +129,7 @@ func TestAppCPUResizeSurvivesStaleObservedBaseline(t *testing.T) {
 			for i := 0; i < 2; i++ {
 				current, err := sync()
 				mustNoErr(t, err)
-				if current.Spec.Resources.CPUMilliCores != 75 || current.Spec.CPURequestTemplateMilliCores == nil || *current.Spec.CPURequestTemplateMilliCores != 100 {
-					t.Fatal("observed snapshot overwrote verified CPU target")
-				}
+				testkit.Require(t, !(current.Spec.Resources.CPUMilliCores != 75 || current.Spec.CPURequestTemplateMilliCores == nil || *current.Spec.CPURequestTemplateMilliCores != 100), "observed snapshot overwrote verified CPU target")
 			}
 		})
 	}

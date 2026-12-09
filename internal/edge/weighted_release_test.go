@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestSelectWeightedEdgeRouteUpstreamIsSticky(t *testing.T) {
@@ -18,12 +19,8 @@ func TestSelectWeightedEdgeRouteUpstreamIsSticky(t *testing.T) {
 
 	selectedA, upstreamA := selectWeightedEdgeRouteUpstream(req, route, "demo.fugue.pro", "trace_a", "edge_req_a")
 	selectedB, upstreamB := selectWeightedEdgeRouteUpstream(req, route, "demo.fugue.pro", "trace_b", "edge_req_b")
-	if upstreamA.ReleaseID == "" || upstreamA.ReleaseID != upstreamB.ReleaseID {
-		t.Fatalf("expected sticky release selection, got %q and %q", upstreamA.ReleaseID, upstreamB.ReleaseID)
-	}
-	if selectedA.UpstreamURL != upstreamA.UpstreamURL || selectedB.UpstreamURL != upstreamB.UpstreamURL {
-		t.Fatalf("selected route did not adopt upstream URL: %+v %+v", selectedA, selectedB)
-	}
+	testkit.Requiref(t, !(upstreamA.ReleaseID == "" || upstreamA.ReleaseID != upstreamB.ReleaseID), "expected sticky release selection, got %q and %q", upstreamA.ReleaseID, upstreamB.ReleaseID)
+	testkit.Requiref(t, !(selectedA.UpstreamURL != upstreamA.UpstreamURL || selectedB.UpstreamURL != upstreamB.UpstreamURL), "selected route did not adopt upstream URL: %+v %+v", selectedA, selectedB)
 }
 
 func TestSelectWeightedEdgeRouteUpstreamDistribution(t *testing.T) {
@@ -37,9 +34,7 @@ func TestSelectWeightedEdgeRouteUpstreamDistribution(t *testing.T) {
 		_, upstream := selectWeightedEdgeRouteUpstream(req, route, "demo.fugue.pro", "", "")
 		counts[upstream.Role]++
 	}
-	if counts[model.AppReleaseRoleCandidate] < 50 || counts[model.AppReleaseRoleCandidate] > 150 {
-		t.Fatalf("expected candidate distribution near 10%%, got %+v", counts)
-	}
+	testkit.Requiref(t, !(counts[model.AppReleaseRoleCandidate] < 50 || counts[model.AppReleaseRoleCandidate] > 150), "expected candidate distribution near 10%%, got %+v", counts)
 }
 
 func TestSelectWeightedEdgeRouteUpstreamDoesNotPinAnonymousTrafficToClientIP(t *testing.T) {
@@ -56,9 +51,7 @@ func TestSelectWeightedEdgeRouteUpstreamDoesNotPinAnonymousTrafficToClientIP(t *
 		_, upstream := selectWeightedEdgeRouteUpstream(req, route, "demo.fugue.pro", "", "edge_req_"+strconv.Itoa(i))
 		counts[upstream.Role]++
 	}
-	if counts[model.AppReleaseRoleCandidate] < 150 || counts[model.AppReleaseRoleCandidate] > 350 {
-		t.Fatalf("expected anonymous same-IP traffic to be sampled per request, got %+v", counts)
-	}
+	testkit.Requiref(t, !(counts[model.AppReleaseRoleCandidate] < 150 || counts[model.AppReleaseRoleCandidate] > 350), "expected anonymous same-IP traffic to be sampled per request, got %+v", counts)
 }
 
 func weightedReleaseTestRoute() model.EdgeRouteBinding {

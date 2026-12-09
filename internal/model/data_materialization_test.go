@@ -1,6 +1,7 @@
 package model
 
 import "testing"
+import "fugue/internal/testkit"
 
 func TestPlanAppDataMaterializationChecksDiskLocalityAndEgress(t *testing.T) {
 	spec := AppDataMaterializationSpec{
@@ -22,15 +23,9 @@ func TestPlanAppDataMaterializationChecksDiskLocalityAndEgress(t *testing.T) {
 		}},
 	}
 	plan := PlanAppDataMaterialization(spec, 10)
-	if plan.DiskOK {
-		t.Fatalf("expected disk check to fail, got %+v", plan)
-	}
-	if plan.RequiredBytes != 10 || plan.RequiredFreeBytes != 20 || plan.EstimatedEgressBytes != 10 {
-		t.Fatalf("unexpected materialization byte plan: %+v", plan)
-	}
-	if plan.LocalityHint != "same-region" || plan.EgressEstimate == nil || !plan.EgressEstimate.CrossRegion {
-		t.Fatalf("unexpected locality/egress plan: %+v", plan)
-	}
+	testkit.Requiref(t, !plan.DiskOK, "expected disk check to fail, got %+v", plan)
+	testkit.Requiref(t, !(plan.RequiredBytes != 10 || plan.RequiredFreeBytes != 20 || plan.EstimatedEgressBytes != 10), "unexpected materialization byte plan: %+v", plan)
+	testkit.Requiref(t, !(plan.LocalityHint != "same-region" || plan.EgressEstimate == nil || !plan.EgressEstimate.CrossRegion), "unexpected locality/egress plan: %+v", plan)
 	if okPlan := PlanAppDataMaterialization(spec, 25); !okPlan.DiskOK {
 		t.Fatalf("expected disk check to pass, got %+v", okPlan)
 	}
@@ -38,7 +33,5 @@ func TestPlanAppDataMaterializationChecksDiskLocalityAndEgress(t *testing.T) {
 
 func TestHuggingFaceBackendBestEffortResumeProfile(t *testing.T) {
 	caps := DataBackendCapabilitiesForProvider(DataBackendProviderHuggingFace)
-	if !caps.BestEffortResume || !caps.RangeDownload || caps.StrongResume || caps.S3Compatible {
-		t.Fatalf("unexpected Hugging Face resume capabilities: %+v", caps)
-	}
+	testkit.Requiref(t, !(!caps.BestEffortResume || !caps.RangeDownload || caps.StrongResume || caps.S3Compatible), "unexpected Hugging Face resume capabilities: %+v", caps)
 }

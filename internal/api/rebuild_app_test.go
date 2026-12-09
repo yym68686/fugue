@@ -8,6 +8,7 @@ import (
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestRebuildAppQueuesImportForGitHubSource(t *testing.T) {
@@ -42,48 +43,24 @@ func TestRebuildAppQueuesImportForGitHubSource(t *testing.T) {
 	}
 	mustDecodeJSON(t, recorder, &response)
 
-	if response.Operation.ID == "" {
-		t.Fatal("expected operation id in response")
-	}
-	if response.Build.SourceType != model.AppSourceTypeGitHubPublic {
-		t.Fatalf("expected build source type %q, got %q", model.AppSourceTypeGitHubPublic, response.Build.SourceType)
-	}
-	if response.Build.Branch != "release" {
-		t.Fatalf("expected build branch release, got %q", response.Build.Branch)
-	}
-	if response.Build.SourceDir != "dist" {
-		t.Fatalf("expected build source_dir dist, got %q", response.Build.SourceDir)
-	}
-	if response.Operation.DesiredSource == nil {
-		t.Fatal("expected sanitized desired source in response")
-	}
+	testkit.Require(t, response.Operation.ID != "", "expected operation id in response")
+	testkit.Requiref(t, response.Build.SourceType == model.AppSourceTypeGitHubPublic, "expected build source type %q, got %q", model.AppSourceTypeGitHubPublic, response.Build.SourceType)
+	testkit.Requiref(t, response.Build.Branch == "release", "expected build branch release, got %q", response.Build.Branch)
+	testkit.Requiref(t, response.Build.SourceDir == "dist", "expected build source_dir dist, got %q", response.Build.SourceDir)
+	testkit.Require(t, response.Operation.DesiredSource != nil, "expected sanitized desired source in response")
 	if len(response.Operation.DesiredSource.ComposeDependsOn) != 0 {
 		t.Fatalf("expected response desired source to hide internal compose dependencies, got %v", response.Operation.DesiredSource.ComposeDependsOn)
 	}
 
 	op, err := s.GetOperation(response.Operation.ID)
 	mustNoErr(t, err)
-	if op.Type != model.OperationTypeImport {
-		t.Fatalf("expected import operation, got %q", op.Type)
-	}
-	if op.DesiredSource == nil {
-		t.Fatal("expected desired source on queued operation")
-	}
-	if op.DesiredSource.Type != model.AppSourceTypeGitHubPublic {
-		t.Fatalf("expected queued source type %q, got %q", model.AppSourceTypeGitHubPublic, op.DesiredSource.Type)
-	}
-	if op.DesiredSource.RepoBranch != "release" {
-		t.Fatalf("expected queued branch release, got %q", op.DesiredSource.RepoBranch)
-	}
-	if op.DesiredSource.SourceDir != "dist" {
-		t.Fatalf("expected queued source_dir dist, got %q", op.DesiredSource.SourceDir)
-	}
-	if op.DesiredSource.ImageNameSuffix != "web" {
-		t.Fatalf("expected queued image name suffix web, got %q", op.DesiredSource.ImageNameSuffix)
-	}
-	if op.DesiredSource.ComposeService != "app" {
-		t.Fatalf("expected queued compose service app, got %q", op.DesiredSource.ComposeService)
-	}
+	testkit.Requiref(t, op.Type == model.OperationTypeImport, "expected import operation, got %q", op.Type)
+	testkit.Require(t, op.DesiredSource != nil, "expected desired source on queued operation")
+	testkit.Requiref(t, op.DesiredSource.Type == model.AppSourceTypeGitHubPublic, "expected queued source type %q, got %q", model.AppSourceTypeGitHubPublic, op.DesiredSource.Type)
+	testkit.Requiref(t, op.DesiredSource.RepoBranch == "release", "expected queued branch release, got %q", op.DesiredSource.RepoBranch)
+	testkit.Requiref(t, op.DesiredSource.SourceDir == "dist", "expected queued source_dir dist, got %q", op.DesiredSource.SourceDir)
+	testkit.Requiref(t, op.DesiredSource.ImageNameSuffix == "web", "expected queued image name suffix web, got %q", op.DesiredSource.ImageNameSuffix)
+	testkit.Requiref(t, op.DesiredSource.ComposeService == "app", "expected queued compose service app, got %q", op.DesiredSource.ComposeService)
 	if len(op.DesiredSource.ComposeDependsOn) != 1 || op.DesiredSource.ComposeDependsOn[0] != "redis" {
 		t.Fatalf("expected queued compose dependencies [redis], got %v", op.DesiredSource.ComposeDependsOn)
 	}
@@ -136,15 +113,11 @@ func TestRebuildAppCanClearConfiguredFiles(t *testing.T) {
 		} `json:"build"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if !response.Build.ClearFiles {
-		t.Fatal("expected rebuild response to report clear_files=true")
-	}
+	testkit.Require(t, response.Build.ClearFiles, "expected rebuild response to report clear_files=true")
 
 	op, err := s.GetOperation(response.Operation.ID)
 	mustNoErr(t, err)
-	if op.DesiredSpec == nil {
-		t.Fatal("expected desired spec on queued operation")
-	}
+	testkit.Require(t, op.DesiredSpec != nil, "expected desired spec on queued operation")
 	if len(op.DesiredSpec.Files) != 0 {
 		t.Fatalf("expected clear_files to remove configured files from rebuild spec, got %+v", op.DesiredSpec.Files)
 	}
@@ -179,42 +152,20 @@ func TestRebuildAppQueuesImportForUploadSource(t *testing.T) {
 	}
 	mustDecodeJSON(t, recorder, &response)
 
-	if response.Build.SourceType != model.AppSourceTypeUpload {
-		t.Fatalf("expected build source type %q, got %q", model.AppSourceTypeUpload, response.Build.SourceType)
-	}
-	if response.Build.UploadID != upload.ID {
-		t.Fatalf("expected build upload_id %q, got %q", upload.ID, response.Build.UploadID)
-	}
-	if response.Build.SourceDir != "dist" {
-		t.Fatalf("expected build source_dir dist, got %q", response.Build.SourceDir)
-	}
+	testkit.Requiref(t, response.Build.SourceType == model.AppSourceTypeUpload, "expected build source type %q, got %q", model.AppSourceTypeUpload, response.Build.SourceType)
+	testkit.Requiref(t, response.Build.UploadID == upload.ID, "expected build upload_id %q, got %q", upload.ID, response.Build.UploadID)
+	testkit.Requiref(t, response.Build.SourceDir == "dist", "expected build source_dir dist, got %q", response.Build.SourceDir)
 
 	op, err := s.GetOperation(response.Operation.ID)
 	mustNoErr(t, err)
-	if op.Type != model.OperationTypeImport {
-		t.Fatalf("expected import operation, got %q", op.Type)
-	}
-	if op.DesiredSource == nil {
-		t.Fatal("expected desired source on queued operation")
-	}
-	if op.DesiredSource.Type != model.AppSourceTypeUpload {
-		t.Fatalf("expected queued source type %q, got %q", model.AppSourceTypeUpload, op.DesiredSource.Type)
-	}
-	if op.DesiredSource.UploadID != upload.ID {
-		t.Fatalf("expected queued upload_id %q, got %q", upload.ID, op.DesiredSource.UploadID)
-	}
-	if op.DesiredSource.UploadFilename != upload.Filename {
-		t.Fatalf("expected queued upload filename %q, got %q", upload.Filename, op.DesiredSource.UploadFilename)
-	}
-	if op.DesiredSource.ArchiveSHA256 != upload.SHA256 {
-		t.Fatalf("expected queued archive sha256 %q, got %q", upload.SHA256, op.DesiredSource.ArchiveSHA256)
-	}
-	if op.DesiredSource.SourceDir != "dist" {
-		t.Fatalf("expected queued source_dir dist, got %q", op.DesiredSource.SourceDir)
-	}
-	if op.DesiredSource.ImageNameSuffix != "site" {
-		t.Fatalf("expected queued image name suffix site, got %q", op.DesiredSource.ImageNameSuffix)
-	}
+	testkit.Requiref(t, op.Type == model.OperationTypeImport, "expected import operation, got %q", op.Type)
+	testkit.Require(t, op.DesiredSource != nil, "expected desired source on queued operation")
+	testkit.Requiref(t, op.DesiredSource.Type == model.AppSourceTypeUpload, "expected queued source type %q, got %q", model.AppSourceTypeUpload, op.DesiredSource.Type)
+	testkit.Requiref(t, op.DesiredSource.UploadID == upload.ID, "expected queued upload_id %q, got %q", upload.ID, op.DesiredSource.UploadID)
+	testkit.Requiref(t, op.DesiredSource.UploadFilename == upload.Filename, "expected queued upload filename %q, got %q", upload.Filename, op.DesiredSource.UploadFilename)
+	testkit.Requiref(t, op.DesiredSource.ArchiveSHA256 == upload.SHA256, "expected queued archive sha256 %q, got %q", upload.SHA256, op.DesiredSource.ArchiveSHA256)
+	testkit.Requiref(t, op.DesiredSource.SourceDir == "dist", "expected queued source_dir dist, got %q", op.DesiredSource.SourceDir)
+	testkit.Requiref(t, op.DesiredSource.ImageNameSuffix == "site", "expected queued image name suffix site, got %q", op.DesiredSource.ImageNameSuffix)
 }
 
 func TestRebuildAppRejectsImageOverrideForSourceBackedApps(t *testing.T) {
@@ -265,30 +216,16 @@ func TestRebuildAppQueuesImportForDockerImageSource(t *testing.T) {
 	}
 	mustDecodeJSON(t, recorder, &response)
 
-	if response.Build.SourceType != model.AppSourceTypeDockerImage {
-		t.Fatalf("expected build source type %q, got %q", model.AppSourceTypeDockerImage, response.Build.SourceType)
-	}
-	if response.Build.ImageRef != replacement {
-		t.Fatalf("expected build image_ref to match requested override, got %q", response.Build.ImageRef)
-	}
-	if response.Build.ResolvedImageRef != "" {
-		t.Fatalf("expected queued rebuild resolved image ref to be empty, got %q", response.Build.ResolvedImageRef)
-	}
+	testkit.Requiref(t, response.Build.SourceType == model.AppSourceTypeDockerImage, "expected build source type %q, got %q", model.AppSourceTypeDockerImage, response.Build.SourceType)
+	testkit.Requiref(t, response.Build.ImageRef == replacement, "expected build image_ref to match requested override, got %q", response.Build.ImageRef)
+	testkit.Requiref(t, response.Build.ResolvedImageRef == "", "expected queued rebuild resolved image ref to be empty, got %q", response.Build.ResolvedImageRef)
 
 	op, err := s.GetOperation(response.Operation.ID)
 	mustNoErr(t, err)
-	if op.Type != model.OperationTypeImport {
-		t.Fatalf("expected import operation, got %q", op.Type)
-	}
-	if op.DesiredSource == nil {
-		t.Fatal("expected desired source on queued operation")
-	}
-	if op.DesiredSource.Type != model.AppSourceTypeDockerImage {
-		t.Fatalf("expected queued source type %q, got %q", model.AppSourceTypeDockerImage, op.DesiredSource.Type)
-	}
-	if op.DesiredSource.ImageRef != replacement {
-		t.Fatalf("expected queued image_ref ghcr.io/example/demo:1.2.3, got %q", op.DesiredSource.ImageRef)
-	}
+	testkit.Requiref(t, op.Type == model.OperationTypeImport, "expected import operation, got %q", op.Type)
+	testkit.Require(t, op.DesiredSource != nil, "expected desired source on queued operation")
+	testkit.Requiref(t, op.DesiredSource.Type == model.AppSourceTypeDockerImage, "expected queued source type %q, got %q", model.AppSourceTypeDockerImage, op.DesiredSource.Type)
+	testkit.Requiref(t, op.DesiredSource.ImageRef == replacement, "expected queued image_ref ghcr.io/example/demo:1.2.3, got %q", op.DesiredSource.ImageRef)
 }
 
 func TestRebuildAppRejectsActiveAutomaticImageOperation(t *testing.T) {
@@ -386,15 +323,9 @@ func TestRebuildAppRefreshesWorkspaceResetToken(t *testing.T) {
 		Operation model.Operation `json:"operation"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.Operation.DesiredSpec == nil || response.Operation.DesiredSpec.Workspace == nil {
-		t.Fatal("expected desired spec workspace on rebuild operation")
-	}
-	if response.Operation.DesiredSpec.Workspace.ResetToken == "" {
-		t.Fatal("expected workspace reset token to be refreshed")
-	}
-	if response.Operation.DesiredSpec.Workspace.ResetToken == "workspace-reset-old" {
-		t.Fatal("expected rebuild to generate a fresh workspace reset token")
-	}
+	testkit.Require(t, !(response.Operation.DesiredSpec == nil || response.Operation.DesiredSpec.Workspace == nil), "expected desired spec workspace on rebuild operation")
+	testkit.Require(t, response.Operation.DesiredSpec.Workspace.ResetToken != "", "expected workspace reset token to be refreshed")
+	testkit.Require(t, response.Operation.DesiredSpec.Workspace.ResetToken != "workspace-reset-old", "expected rebuild to generate a fresh workspace reset token")
 }
 
 func TestRebuildAppRecoversFailedImportedAppPatchedEnv(t *testing.T) {
@@ -421,18 +352,12 @@ func TestRebuildAppRecoversFailedImportedAppPatchedEnv(t *testing.T) {
 	}
 	mustDecodeJSON(t, recorder, &response)
 
-	if response.Build.SourceType != model.AppSourceTypeDockerImage {
-		t.Fatalf("expected rebuild source type %q, got %q", model.AppSourceTypeDockerImage, response.Build.SourceType)
-	}
+	testkit.Requiref(t, response.Build.SourceType == model.AppSourceTypeDockerImage, "expected rebuild source type %q, got %q", model.AppSourceTypeDockerImage, response.Build.SourceType)
 
 	op, err := s.GetOperation(response.Operation.ID)
 	mustNoErr(t, err)
-	if op.Type != model.OperationTypeImport {
-		t.Fatalf("expected import operation, got %q", op.Type)
-	}
-	if op.DesiredSpec == nil {
-		t.Fatal("expected desired spec on rebuild operation")
-	}
+	testkit.Requiref(t, op.Type == model.OperationTypeImport, "expected import operation, got %q", op.Type)
+	testkit.Require(t, op.DesiredSpec != nil, "expected desired spec on rebuild operation")
 	if got := op.DesiredSpec.Image; got != recoveredImage {
 		t.Fatalf("expected recovered image %q, got %q", recoveredImage, got)
 	}

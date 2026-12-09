@@ -14,6 +14,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 
+	"fugue/internal/testkit"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -62,9 +63,7 @@ func TestAppPlatformEnvDriftReportsStalePlatformEnv(t *testing.T) {
 	if strings.Contains(joinedEvidence, "FUGUE_TOKEN") || strings.Contains(joinedEvidence, "FUGUE_OBSERVABILITY_ENDPOINT") || strings.Contains(joinedEvidence, "FUGUE_OBSERVABILITY_APP_ID") || strings.Contains(joinedEvidence, "USER_ENV") {
 		t.Fatalf("expected injected Fugue and user env to be ignored, got %#v", report.evidence)
 	}
-	if len(report.warnings) == 0 {
-		t.Fatalf("expected drift warning, got %#v", report)
-	}
+	testkit.Requiref(t, len(report.warnings) != 0, "expected drift warning, got %#v", report)
 }
 
 func TestGetAppDiagnosisExplainsEvictionVolumeAffinityChain(t *testing.T) {
@@ -197,15 +196,9 @@ func TestGetAppDiagnosisExplainsEvictionVolumeAffinityChain(t *testing.T) {
 		Diagnosis appDiagnosis `json:"diagnosis"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.Diagnosis.Category != "evicted-disk-pressure-volume-affinity" {
-		t.Fatalf("expected eviction chain diagnosis, got %+v", response.Diagnosis)
-	}
-	if response.Diagnosis.ImplicatedNode != "gcp1" || response.Diagnosis.ImplicatedPod != "demo-7c9d89d4c6-old" {
-		t.Fatalf("unexpected implicated workload %+v", response.Diagnosis)
-	}
-	if !strings.Contains(response.Diagnosis.Summary, "blocked by volume node affinity") {
-		t.Fatalf("expected summary to explain volume affinity, got %+v", response.Diagnosis)
-	}
+	testkit.Requiref(t, response.Diagnosis.Category == "evicted-disk-pressure-volume-affinity", "expected eviction chain diagnosis, got %+v", response.Diagnosis)
+	testkit.Requiref(t, !(response.Diagnosis.ImplicatedNode != "gcp1" || response.Diagnosis.ImplicatedPod != "demo-7c9d89d4c6-old"), "unexpected implicated workload %+v", response.Diagnosis)
+	testkit.Requiref(t, strings.Contains(response.Diagnosis.Summary, "blocked by volume node affinity"), "expected summary to explain volume affinity, got %+v", response.Diagnosis)
 	joinedEvidence := strings.Join(response.Diagnosis.Evidence, "\n")
 	for _, want := range []string{
 		"DiskPressure=True",
@@ -266,15 +259,9 @@ func TestGetAppDiagnosisCountsOnlyActivePodsWhenReadyReplicaExists(t *testing.T)
 		Diagnosis appDiagnosis `json:"diagnosis"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.Diagnosis.Category != "available" {
-		t.Fatalf("expected available diagnosis, got %+v", response.Diagnosis)
-	}
-	if response.Diagnosis.LivePods != 1 || response.Diagnosis.ReadyPods != 1 {
-		t.Fatalf("expected 1/1 active ready pods, got live=%d ready=%d", response.Diagnosis.LivePods, response.Diagnosis.ReadyPods)
-	}
-	if response.Diagnosis.Summary != "1/1 runtime pods are ready" {
-		t.Fatalf("expected active-only readiness summary, got %q", response.Diagnosis.Summary)
-	}
+	testkit.Requiref(t, response.Diagnosis.Category == "available", "expected available diagnosis, got %+v", response.Diagnosis)
+	testkit.Requiref(t, !(response.Diagnosis.LivePods != 1 || response.Diagnosis.ReadyPods != 1), "expected 1/1 active ready pods, got live=%d ready=%d", response.Diagnosis.LivePods, response.Diagnosis.ReadyPods)
+	testkit.Requiref(t, response.Diagnosis.Summary == "1/1 runtime pods are ready", "expected active-only readiness summary, got %q", response.Diagnosis.Summary)
 }
 
 func TestGetAppDiagnosisPrefersCurrentImagePullFailureOverHistoricalEviction(t *testing.T) {
@@ -317,15 +304,9 @@ func TestGetAppDiagnosisPrefersCurrentImagePullFailureOverHistoricalEviction(t *
 		Diagnosis appDiagnosis `json:"diagnosis"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.Diagnosis.Category != "pod-failure" {
-		t.Fatalf("expected current pod failure diagnosis, got %+v", response.Diagnosis)
-	}
-	if response.Diagnosis.ImplicatedPod != "demo-current" || response.Diagnosis.ImplicatedNode != "current-node" {
-		t.Fatalf("expected current pending pod to be implicated, got %+v", response.Diagnosis)
-	}
-	if !strings.Contains(response.Diagnosis.Summary, "ImagePullBackOff") || strings.Contains(response.Diagnosis.Summary, "Evicted") {
-		t.Fatalf("expected current image pull failure summary, got %q", response.Diagnosis.Summary)
-	}
+	testkit.Requiref(t, response.Diagnosis.Category == "pod-failure", "expected current pod failure diagnosis, got %+v", response.Diagnosis)
+	testkit.Requiref(t, !(response.Diagnosis.ImplicatedPod != "demo-current" || response.Diagnosis.ImplicatedNode != "current-node"), "expected current pending pod to be implicated, got %+v", response.Diagnosis)
+	testkit.Requiref(t, !(!strings.Contains(response.Diagnosis.Summary, "ImagePullBackOff") || strings.Contains(response.Diagnosis.Summary, "Evicted")), "expected current image pull failure summary, got %q", response.Diagnosis.Summary)
 }
 
 func TestGetAppDiagnosisIncludesStrictDrainEvidence(t *testing.T) {
@@ -470,17 +451,11 @@ func TestLatestDrainAgentEventConclusionIgnoresOtherAppPods(t *testing.T) {
 	}
 
 	conclusion, detail := latestDrainAgentEventConclusion(events, "app-target-abcde")
-	if !strings.Contains(conclusion, "waited_ms=42") || !strings.Contains(conclusion, "pod=app-target-abcde-live") {
-		t.Fatalf("expected target app drain conclusion, got conclusion=%q detail=%q", conclusion, detail)
-	}
-	if strings.Contains(conclusion, "waited_ms=999") || strings.Contains(detail, "app-other-12345") {
-		t.Fatalf("expected other app event to be ignored, got conclusion=%q detail=%q", conclusion, detail)
-	}
+	testkit.Requiref(t, !(!strings.Contains(conclusion, "waited_ms=42") || !strings.Contains(conclusion, "pod=app-target-abcde-live")), "expected target app drain conclusion, got conclusion=%q detail=%q", conclusion, detail)
+	testkit.Requiref(t, !(strings.Contains(conclusion, "waited_ms=999") || strings.Contains(detail, "app-other-12345")), "expected other app event to be ignored, got conclusion=%q detail=%q", conclusion, detail)
 
 	conclusion, detail = latestDrainAgentEventConclusion(events[:1], "app-target-abcde")
-	if conclusion != "" || detail != "" {
-		t.Fatalf("expected no conclusion for only other app events, got conclusion=%q detail=%q", conclusion, detail)
-	}
+	testkit.Requiref(t, !(conclusion != "" || detail != ""), "expected no conclusion for only other app events, got conclusion=%q detail=%q", conclusion, detail)
 }
 
 func TestSameNodeOnlineMountUnsupportedDiagnosisEvidence(t *testing.T) {
@@ -504,16 +479,10 @@ func TestSameNodeOnlineMountUnsupportedDiagnosisEvidence(t *testing.T) {
 			Reason: "FailedMount",
 		},
 	}
-	if !isSameNodeOnlineMountUnsupportedEvent(event) {
-		t.Fatal("expected FailedMount verifyMount device already mounted to be classified")
-	}
+	testkit.Require(t, isSameNodeOnlineMountUnsupportedEvent(event), "expected FailedMount verifyMount device already mounted to be classified")
 	evidence := sameNodeOnlineMountUnsupportedEvidence(app, event)
-	if !strings.Contains(evidence, "storage class fugue-workspace-rwo does not support same-node online dual mount") {
-		t.Fatalf("expected storage class capability evidence, got %q", evidence)
-	}
-	if !strings.Contains(evidence, "pod=demo-replacement") {
-		t.Fatalf("expected implicated pod in evidence, got %q", evidence)
-	}
+	testkit.Requiref(t, strings.Contains(evidence, "storage class fugue-workspace-rwo does not support same-node online dual mount"), "expected storage class capability evidence, got %q", evidence)
+	testkit.Requiref(t, strings.Contains(evidence, "pod=demo-replacement"), "expected implicated pod in evidence, got %q", evidence)
 }
 
 func TestGetAppDiagnosisDetectsReadyPodHTTPTimeout(t *testing.T) {
@@ -558,18 +527,10 @@ func TestGetAppDiagnosisDetectsReadyPodHTTPTimeout(t *testing.T) {
 		Diagnosis appDiagnosis `json:"diagnosis"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.Diagnosis.Category != "http-timeout" {
-		t.Fatalf("expected http-timeout diagnosis, got %+v", response.Diagnosis)
-	}
-	if response.Diagnosis.LivePods != 1 || response.Diagnosis.ReadyPods != 1 {
-		t.Fatalf("expected 1/1 active ready pods, got live=%d ready=%d", response.Diagnosis.LivePods, response.Diagnosis.ReadyPods)
-	}
-	if !strings.Contains(response.Diagnosis.Summary, "internal HTTP probe timed out") {
-		t.Fatalf("expected timeout summary, got %q", response.Diagnosis.Summary)
-	}
-	if strings.Join(probedPaths, ",") != "/healthz,/" {
-		t.Fatalf("expected /healthz and / probes, got %#v", probedPaths)
-	}
+	testkit.Requiref(t, response.Diagnosis.Category == "http-timeout", "expected http-timeout diagnosis, got %+v", response.Diagnosis)
+	testkit.Requiref(t, !(response.Diagnosis.LivePods != 1 || response.Diagnosis.ReadyPods != 1), "expected 1/1 active ready pods, got live=%d ready=%d", response.Diagnosis.LivePods, response.Diagnosis.ReadyPods)
+	testkit.Requiref(t, strings.Contains(response.Diagnosis.Summary, "internal HTTP probe timed out"), "expected timeout summary, got %q", response.Diagnosis.Summary)
+	testkit.Requiref(t, strings.Join(probedPaths, ",") == "/healthz,/", "expected /healthz and / probes, got %#v", probedPaths)
 	joinedEvidence := strings.Join(response.Diagnosis.Evidence, "\n")
 	if !strings.Contains(joinedEvidence, "http probe GET /healthz failed") || !strings.Contains(joinedEvidence, "http probe GET / failed") {
 		t.Fatalf("expected HTTP probe evidence, got %+v", response.Diagnosis.Evidence)
@@ -617,15 +578,9 @@ func TestGetAppDiagnosisTreatsRestrictedIngressProbeFailureAsInconclusive(t *tes
 		Diagnosis appDiagnosis `json:"diagnosis"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.Diagnosis.Category != "http-probe-inconclusive" {
-		t.Fatalf("expected restricted-ingress probe to be inconclusive, got %+v", response.Diagnosis)
-	}
-	if !strings.Contains(response.Diagnosis.Summary, "restricted ingress") {
-		t.Fatalf("expected restricted ingress summary, got %q", response.Diagnosis.Summary)
-	}
-	if !strings.Contains(strings.Join(response.Diagnosis.Evidence, "\n"), "allowed application peers") {
-		t.Fatalf("expected policy-aware evidence, got %+v", response.Diagnosis.Evidence)
-	}
+	testkit.Requiref(t, response.Diagnosis.Category == "http-probe-inconclusive", "expected restricted-ingress probe to be inconclusive, got %+v", response.Diagnosis)
+	testkit.Requiref(t, strings.Contains(response.Diagnosis.Summary, "restricted ingress"), "expected restricted ingress summary, got %q", response.Diagnosis.Summary)
+	testkit.Requiref(t, strings.Contains(strings.Join(response.Diagnosis.Evidence, "\n"), "allowed application peers"), "expected policy-aware evidence, got %+v", response.Diagnosis.Evidence)
 }
 
 func TestGetAppDiagnosisExplainsEstablishedTCPWithoutHTTPResponse(t *testing.T) {
@@ -669,18 +624,10 @@ func TestGetAppDiagnosisExplainsEstablishedTCPWithoutHTTPResponse(t *testing.T) 
 		Diagnosis appDiagnosis `json:"diagnosis"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.Diagnosis.Category != "http-probe-inconclusive" {
-		t.Fatalf("expected established TCP probe to be inconclusive, got %+v", response.Diagnosis)
-	}
-	if !strings.Contains(response.Diagnosis.Summary, "accepted TCP") {
-		t.Fatalf("expected transport-aware summary, got %q", response.Diagnosis.Summary)
-	}
-	if strings.Contains(response.Diagnosis.Hint, "NetworkPolicy") {
-		t.Fatalf("expected protocol guidance instead of stale NetworkPolicy guidance, got %q", response.Diagnosis.Hint)
-	}
-	if !strings.Contains(strings.Join(response.Diagnosis.Evidence, "\n"), "established TCP connection") {
-		t.Fatalf("expected established TCP evidence, got %+v", response.Diagnosis.Evidence)
-	}
+	testkit.Requiref(t, response.Diagnosis.Category == "http-probe-inconclusive", "expected established TCP probe to be inconclusive, got %+v", response.Diagnosis)
+	testkit.Requiref(t, strings.Contains(response.Diagnosis.Summary, "accepted TCP"), "expected transport-aware summary, got %q", response.Diagnosis.Summary)
+	testkit.Requiref(t, !strings.Contains(response.Diagnosis.Hint, "NetworkPolicy"), "expected protocol guidance instead of stale NetworkPolicy guidance, got %q", response.Diagnosis.Hint)
+	testkit.Requiref(t, strings.Contains(strings.Join(response.Diagnosis.Evidence, "\n"), "established TCP connection"), "expected established TCP evidence, got %+v", response.Diagnosis.Evidence)
 }
 
 func TestAppDiagnosisHTTPProbeReachedPeer(t *testing.T) {
@@ -757,12 +704,8 @@ func TestGetAppDiagnosisKeepsHealthzTimeoutWhenRootResponds(t *testing.T) {
 		Diagnosis appDiagnosis `json:"diagnosis"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.Diagnosis.Category != "http-timeout" {
-		t.Fatalf("expected healthz timeout diagnosis, got %+v", response.Diagnosis)
-	}
-	if strings.Join(probedPaths, ",") != "/healthz,/" {
-		t.Fatalf("expected /healthz and / probes, got %#v", probedPaths)
-	}
+	testkit.Requiref(t, response.Diagnosis.Category == "http-timeout", "expected healthz timeout diagnosis, got %+v", response.Diagnosis)
+	testkit.Requiref(t, strings.Join(probedPaths, ",") == "/healthz,/", "expected /healthz and / probes, got %#v", probedPaths)
 }
 
 func TestGetAppDiagnosisDetectsReadyPodHTTPHealthFailure(t *testing.T) {
@@ -812,12 +755,8 @@ func TestGetAppDiagnosisDetectsReadyPodHTTPHealthFailure(t *testing.T) {
 		Diagnosis appDiagnosis `json:"diagnosis"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.Diagnosis.Category != "http-unhealthy" {
-		t.Fatalf("expected unhealthy diagnosis, got %+v", response.Diagnosis)
-	}
-	if strings.Join(probedPaths, ",") != "/healthz" {
-		t.Fatalf("expected only /healthz probe, got %#v", probedPaths)
-	}
+	testkit.Requiref(t, response.Diagnosis.Category == "http-unhealthy", "expected unhealthy diagnosis, got %+v", response.Diagnosis)
+	testkit.Requiref(t, strings.Join(probedPaths, ",") == "/healthz", "expected only /healthz probe, got %#v", probedPaths)
 	joinedEvidence := strings.Join(response.Diagnosis.Evidence, "\n")
 	if !strings.Contains(joinedEvidence, "503 Service Unavailable") {
 		t.Fatalf("expected HTTP 503 evidence, got %+v", response.Diagnosis.Evidence)
@@ -873,9 +812,7 @@ func TestGetAppDiagnosisIncludesCrashLogSnippetForPodFailure(t *testing.T) {
 		Diagnosis appDiagnosis `json:"diagnosis"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.Diagnosis.Category != "pod-failure" {
-		t.Fatalf("expected pod-failure diagnosis, got %+v", response.Diagnosis)
-	}
+	testkit.Requiref(t, response.Diagnosis.Category == "pod-failure", "expected pod-failure diagnosis, got %+v", response.Diagnosis)
 	joinedEvidence := strings.Join(response.Diagnosis.Evidence, "\n")
 	if !strings.Contains(joinedEvidence, `Attribute "app" not found in module "mecgod_cloud.app"`) {
 		t.Fatalf("expected crash log evidence, got %+v", response.Diagnosis.Evidence)
@@ -920,10 +857,6 @@ func TestGetAppDiagnosisClassifiesServiceProcessExit(t *testing.T) {
 		Diagnosis appDiagnosis `json:"diagnosis"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.Diagnosis.Category != "process-exited" {
-		t.Fatalf("expected process-exited diagnosis, got %+v", response.Diagnosis)
-	}
-	if !strings.Contains(response.Diagnosis.Summary, "exited successfully") {
-		t.Fatalf("expected process exit summary, got %q", response.Diagnosis.Summary)
-	}
+	testkit.Requiref(t, response.Diagnosis.Category == "process-exited", "expected process-exited diagnosis, got %+v", response.Diagnosis)
+	testkit.Requiref(t, strings.Contains(response.Diagnosis.Summary, "exited successfully"), "expected process exit summary, got %q", response.Diagnosis.Summary)
 }

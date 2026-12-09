@@ -21,6 +21,7 @@ import (
 	"fugue/internal/platformcontrol"
 	"fugue/internal/platformsafety"
 	"fugue/internal/routeprobe"
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -99,23 +100,17 @@ func TestRejectedDNSCandidateRefreshesRetainedReleaseWithoutRenewingAuthority(t 
 				applied = time.Now().Add(-2 * time.Hour)
 			}
 			checkpoint := dnsServingCheckpoint{Schema: "fugue.dns.positive-checkpoint/v1", NodeID: cfg.DNSNodeID, GroupID: cfg.EdgeGroupID, Parent: parent, Candidate: baseline, AppliedAt: applied, Positive: true}
-			if err = s.signDNSCheckpoint(&checkpoint); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, s.signDNSCheckpoint(&checkpoint))
 			saved := mustDNSJSON(t, checkpoint)
 			cache := cfg.CachePath + ".platform-serving.json"
-			if err = os.WriteFile(cache, saved, 0600); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, os.WriteFile(cache, saved, 0600))
 			old, err := buildDNSServingState(checkpoint, p, routeID, cfg.DNSNodeID, cfg.EdgeGroupID, nil, time.Now().Add(-time.Hour))
 			mustNoErr(t, err)
 			s.platformServing.Store(old)
 			s.platformServingBound.Store(true)
 			if scenario == "persistence" {
 				s.Config.CachePath = filepath.Join(dir, "blocked", "cache")
-				if err = os.WriteFile(filepath.Join(dir, "blocked"), []byte("not-directory"), 0600); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, os.WriteFile(filepath.Join(dir, "blocked"), []byte("not-directory"), 0600))
 			}
 			var probes atomic.Int32
 			probe := func(_ context.Context, host, path, address, state string, _ time.Duration) (routeprobe.Proof, error) {
@@ -147,36 +142,20 @@ func TestRejectedDNSCandidateRefreshesRetainedReleaseWithoutRenewingAuthority(t 
 				}
 				return nil
 			})
-			if err == nil {
-				t.Fatal("candidate failure hidden")
-			}
-			if scenario == "policy-decode" && (!strings.Contains(err.Error(), "DNS artifact policy cannot be decoded") || !strings.Contains(err.Error(), "DNS query strategy requires complete explicit fields")) {
-				t.Fatalf("policy failure lost its actual cause: %v", err)
-			}
+			testkit.Require(t, err != nil, "candidate failure hidden")
+			testkit.Requiref(t, !(scenario == "policy-decode" && (!strings.Contains(err.Error(), "DNS artifact policy cannot be decoded") || !strings.Contains(err.Error(), "DNS query strategy requires complete explicit fields"))), "policy failure lost its actual cause: %v", err)
 			actual := s.platformServing.Load()
-			if !reflect.DeepEqual(actual.record, checkpoint) {
-				t.Fatal("fallback changed artifact/release/applied time/signature")
-			}
+			testkit.Require(t, reflect.DeepEqual(actual.record, checkpoint), "fallback changed artifact/release/applied time/signature")
 			after, e := os.ReadFile(cache)
-			if e != nil || string(after) != string(saved) {
-				t.Fatal("fallback changed persisted checkpoint", e)
-			}
-			if reports.Load() != 0 {
-				t.Fatal("candidate emitted apply-success evidence")
-			}
+			testkit.Require(t, !(e != nil || string(after) != string(saved)), "fallback changed persisted checkpoint", e)
+			testkit.Require(t, reports.Load() == 0, "candidate emitted apply-success evidence")
 			if scenario == "cancelled" {
-				if probes.Load() != 0 || actual != old {
-					t.Fatal("cancelled sync refreshed")
-				}
+				testkit.Require(t, !(probes.Load() != 0 || actual != old), "cancelled sync refreshed")
 				return
 			}
-			if actual.fallback != "candidate_rejected" {
-				t.Fatal("candidate rejection reason was lost", actual.fallback)
-			}
+			testkit.Require(t, actual.fallback == "candidate_rejected", "candidate rejection reason was lost", actual.fallback)
 			if scenario == "expired-checkpoint" {
-				if probes.Load() != 0 || !actual.checkedAt.Equal(old.checkedAt) {
-					t.Fatal("expired fallback consumed probe budget or invented a fresh observation")
-				}
+				testkit.Require(t, !(probes.Load() != 0 || !actual.checkedAt.Equal(old.checkedAt)), "expired fallback consumed probe budget or invented a fresh observation")
 			} else if probes.Load() == 0 || !actual.checkedAt.After(old.checkedAt) {
 				t.Fatal("rejected candidate starved retained readiness", actual.fallback, probes.Load())
 			}
@@ -281,19 +260,11 @@ func TestRetainedDNSRefreshReusesOnlyBoundObservations(t *testing.T) {
 				t.Fatal("retained refresh repeated or skipped required probes", len(got), calls.Load(), wantCalls)
 			}
 			for i, fact := range got {
-				if fact.ProbeID != facts[i].ProbeID || !fact.Proof.ValidUntil.Equal(facts[i].Proof.ValidUntil) {
-					t.Fatal("retained refresh changed identity or extended proof expiry")
-				}
+				testkit.Require(t, !(fact.ProbeID != facts[i].ProbeID || !fact.Proof.ValidUntil.Equal(facts[i].Proof.ValidUntil)), "retained refresh changed identity or extended proof expiry")
 			}
-			if wantCalls > 0 && got[0].Proof.Version != "reprobed" {
-				t.Fatal("ambiguous or foreign observation replaced an independent probe")
-			}
-			if scenario == "negative" && (got[0].Ready || got[0].Reason != "route_state_mismatch") {
-				t.Fatal("reuse hid negative route evidence")
-			}
-			if string(before) != string(mustDNSJSON(t, observed)) {
-				t.Fatal("retained scan mutated the candidate observations")
-			}
+			testkit.Require(t, !(wantCalls > 0 && got[0].Proof.Version != "reprobed"), "ambiguous or foreign observation replaced an independent probe")
+			testkit.Require(t, !(scenario == "negative" && (got[0].Ready || got[0].Reason != "route_state_mismatch")), "reuse hid negative route evidence")
+			testkit.Require(t, string(before) == string(mustDNSJSON(t, observed)), "retained scan mutated the candidate observations")
 		})
 	}
 }

@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestAppContinuityKeepsExplicitLatencyHistoryInQueuedIntent(t *testing.T) {
@@ -34,13 +35,9 @@ func TestAppContinuityKeepsExplicitLatencyHistoryInQueuedIntent(t *testing.T) {
 		op, err := s.GetOperation(response.Operation.ID)
 		mustNoErr(t, err)
 		gate := op.DesiredSpec.Continuity.ZeroDowntime.Gate
-		if !gate.LatencyCohortModel || !response.ZeroDowntime.Gate.LatencyCohortModel || gate.LatencyComparisonWindowSeconds != 1800 || gate.WindowSeconds != 600 || gate.MinCandidateRequests != 20 || gate.Max5xxRate != .01 || response.ZeroDowntime.Gate.LatencyComparisonWindowSeconds != 1800 {
-			t.Fatalf("policy lost or gates changed: %+v", gate)
-		}
+		testkit.Requiref(t, !(!gate.LatencyCohortModel || !response.ZeroDowntime.Gate.LatencyCohortModel || gate.LatencyComparisonWindowSeconds != 1800 || gate.WindowSeconds != 600 || gate.MinCandidateRequests != 20 || gate.Max5xxRate != .01 || response.ZeroDowntime.Gate.LatencyComparisonWindowSeconds != 1800), "policy lost or gates changed: %+v", gate)
 		current, err := s.GetApp(app.ID)
 		mustNoErr(t, err)
-		if current.Spec.Continuity != nil || current.Spec.Image != app.Spec.Image {
-			t.Fatal("queueing intent rewrote serving app")
-		}
+		testkit.Require(t, !(current.Spec.Continuity != nil || current.Spec.Image != app.Spec.Image), "queueing intent rewrote serving app")
 	}
 }

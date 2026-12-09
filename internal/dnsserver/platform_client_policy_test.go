@@ -4,6 +4,7 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 	"net"
 	"testing"
@@ -43,14 +44,10 @@ func TestDNSClientPacketHintsUseSignedPolicy(t *testing.T) {
 				}
 			}
 			hint := platformDNSHintForQuery(matcher, packet, test.remote)
-			if hint.Country != test.country {
-				t.Fatalf("wrong client hint: %+v", hint)
-			}
+			testkit.Requiref(t, hint.Country == test.country, "wrong client hint: %+v", hint)
 			if test.country == "bb" {
 				answers, err := executeDNSQueryRecord(records[0], hint, now)
-				if err != nil || len(answers) != 1 || answers[0].(*dns.A).A.String() != "8.8.8.8" {
-					t.Fatal("client mapping changed declared physical order", answers, err)
-				}
+				testkit.Require(t, !(err != nil || len(answers) != 1 || answers[0].(*dns.A).A.String() != "8.8.8.8"), "client mapping changed declared physical order", answers, err)
 			}
 		})
 	}
@@ -64,7 +61,5 @@ func TestDNSClientPacketHintsUseSignedPolicy(t *testing.T) {
 	receipt, err := service.evaluatePlatformDNSQueries(c, a, &readiness)
 	mustNoErr(t, err)
 	digest, _ := platformconfig.Digest(client)
-	if receipt.Status.ClientPolicyDigest != digest || receipt.Status.ClientPolicyRules != len(rules) || receipt.Status.Serving {
-		t.Fatal("client policy receipt incorrect")
-	}
+	testkit.Require(t, !(receipt.Status.ClientPolicyDigest != digest || receipt.Status.ClientPolicyRules != len(rules) || receipt.Status.Serving), "client policy receipt incorrect")
 }

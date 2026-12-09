@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestRefreshIdentityRetainsExactAuthorityAndUsesRotatedPodCredential(t *testing.T) {
@@ -26,9 +27,7 @@ func TestRefreshIdentityRetainsExactAuthorityAndUsesRotatedPodCredential(t *test
 			issued := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				issued++
-				if r.Method != http.MethodPost || r.URL.Path != "/v1/platform-state/consumers/identity" || r.Header.Get("Authorization") != "Bearer rotated-pod-token" {
-					t.Error("renewal did not use the live Pod credential on the exact issuance endpoint")
-				}
+				testkit.Check(t, !(r.Method != http.MethodPost || r.URL.Path != "/v1/platform-state/consumers/identity" || r.Header.Get("Authorization") != "Bearer rotated-pod-token"), "renewal did not use the live Pod credential on the exact issuance endpoint")
 				after := before
 				after.Token, after.ExpiresAt = "fresh-component-token", time.Now().Add(2*time.Minute)
 				switch mode {
@@ -58,9 +57,7 @@ func TestRefreshIdentityRetainsExactAuthorityAndUsesRotatedPodCredential(t *test
 			}))
 			defer server.Close()
 			path := filepath.Join(t.TempDir(), "pod-token")
-			if err := os.WriteFile(path, []byte("rotated-pod-token\n"), 0600); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, os.WriteFile(path, []byte("rotated-pod-token\n"), 0600))
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			if mode == "cancelled" {
@@ -68,13 +65,9 @@ func TestRefreshIdentityRetainsExactAuthorityAndUsesRotatedPodCredential(t *test
 			}
 			got, err := (Client{BaseURL: server.URL, TokenFile: path, AuthorityID: before.AuthorityID}).RefreshIdentity(ctx, input)
 			if mode == "fresh" {
-				if err != nil || !reflect.DeepEqual(got, input) || issued != 0 {
-					t.Fatal("fresh identity caused an unnecessary issuance", err)
-				}
+				testkit.Require(t, !(err != nil || !reflect.DeepEqual(got, input) || issued != 0), "fresh identity caused an unnecessary issuance", err)
 			} else if mode == "same" {
-				if err != nil || got.Token != "fresh-component-token" || issued != 1 {
-					t.Fatal("long observation did not renew its exact identity", err)
-				}
+				testkit.Require(t, !(err != nil || got.Token != "fresh-component-token" || issued != 1), "long observation did not renew its exact identity", err)
 			} else if err == nil || issued > 1 || mode == "cancelled" && (!errors.Is(err, context.Canceled) || issued != 0) {
 				t.Fatal("invalid renewal was accepted or retried", err)
 			}
@@ -114,9 +107,7 @@ func TestExpiredIdentityRechecksExactAssignmentAndNeverRetriesHeartbeat(t *testi
 				}
 				posts++
 				var body map[string]string
-				if json.NewDecoder(r.Body).Decode(&body) != nil || body["evidence"] != "original-observation" {
-					t.Error("renewal rewrote the observation")
-				}
+				testkit.Check(t, !(json.NewDecoder(r.Body).Decode(&body) != nil || body["evidence"] != "original-observation"), "renewal rewrote the observation")
 				if mode == "lost-response" {
 					w.WriteHeader(http.StatusServiceUnavailable)
 					return
@@ -125,25 +116,17 @@ func TestExpiredIdentityRechecksExactAssignmentAndNeverRetriesHeartbeat(t *testi
 			}))
 			defer server.Close()
 			path := filepath.Join(t.TempDir(), "token")
-			if err := os.WriteFile(path, []byte("pod"), 0600); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, os.WriteFile(path, []byte("pod"), 0600))
 			client := Client{BaseURL: server.URL, TokenFile: path}
 			err := client.CheckServingAssignment(context.Background(), id, a)
 			if mode == "changed" || mode == "revoked" {
-				if err == nil || mode == "changed" && !errors.Is(err, ErrAssignmentChanged) || posts != 0 {
-					t.Fatal("renewal waived the current assignment or revocation gate", err)
-				}
+				testkit.Require(t, !(err == nil || mode == "changed" && !errors.Is(err, ErrAssignmentChanged) || posts != 0), "renewal waived the current assignment or revocation gate", err)
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			var reply map[string]bool
 			err = client.PostIdentityJSON(context.Background(), "/v1/platform-state/consumers/trusted-heartbeat", id, map[string]string{"evidence": "original-observation"}, &reply)
-			if posts != 1 || mode == "same" && (err != nil || !reply["accepted"]) || mode == "lost-response" && err == nil {
-				t.Fatal("heartbeat was retried or renewed reporting failed", err, posts)
-			}
+			testkit.Require(t, !(posts != 1 || mode == "same" && (err != nil || !reply["accepted"]) || mode == "lost-response" && err == nil), "heartbeat was retried or renewed reporting failed", err, posts)
 		})
 	}
 }

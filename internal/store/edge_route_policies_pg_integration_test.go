@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestEdgeRoutePolicyExclusionPostgresCAS(t *testing.T) {
@@ -37,10 +38,8 @@ func TestEdgeRoutePolicyExclusionPostgresCAS(t *testing.T) {
 	pgCreated, err := pg.PutEdgeRoutePolicyCAS(input, 0, "")
 	mustNoErr(t, err)
 
-	if pgCreated.ExclusionScope != model.EdgeExclusionScopeEdgeGroup || pgCreated.ExclusionGeneration != 1 ||
-		pgCreated.ExclusionOwnerDigest != input.ExclusionOwnerDigest || pgCreated.ExclusionReason != input.ExclusionReason {
-		t.Fatalf("unexpected initial exclusion: %+v", pgCreated)
-	}
+	testkit.Requiref(t, !(pgCreated.ExclusionScope != model.EdgeExclusionScopeEdgeGroup || pgCreated.ExclusionGeneration != 1 ||
+		pgCreated.ExclusionOwnerDigest != input.ExclusionOwnerDigest || pgCreated.ExclusionReason != input.ExclusionReason), "unexpected initial exclusion: %+v", pgCreated)
 
 	second := New(databaseURL)
 	mustNoErr(t, second.Init())
@@ -73,9 +72,7 @@ func TestEdgeRoutePolicyExclusionPostgresCAS(t *testing.T) {
 	}
 	stored, err := pg.GetEdgeRoutePolicy(input.Hostname)
 	mustNoErr(t, err)
-	if stored.ExclusionGeneration != 2 || stored.ExclusionFence == pgCreated.ExclusionFence {
-		t.Fatalf("PG CAS did not advance: %+v", stored)
-	}
+	testkit.Requiref(t, !(stored.ExclusionGeneration != 2 || stored.ExclusionFence == pgCreated.ExclusionFence), "PG CAS did not advance: %+v", stored)
 	if _, err := pg.DeleteEdgeRoutePolicyCAS(input.Hostname, pgCreated.ExclusionGeneration, pgCreated.ExclusionFence); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale PG delete = %v", err)
 	}
@@ -96,7 +93,5 @@ func TestEdgeRoutePolicyExclusionPostgresCAS(t *testing.T) {
 	cleared.ExcludedEdgeGroupIDs = nil
 	cleared, err = pg.PutEdgeRoutePolicyCAS(cleared, stored.ExclusionGeneration, stored.ExclusionFence)
 	mustNoErr(t, err)
-	if model.EdgeRoutePolicyHasExclusions(cleared) || cleared.ExclusionGeneration != stored.ExclusionGeneration+1 {
-		t.Fatalf("PG clear did not preserve CAS semantics: %+v", cleared)
-	}
+	testkit.Requiref(t, !(model.EdgeRoutePolicyHasExclusions(cleared) || cleared.ExclusionGeneration != stored.ExclusionGeneration+1), "PG clear did not preserve CAS semantics: %+v", cleared)
 }

@@ -19,6 +19,7 @@ import (
 	"fugue/internal/pgretire/retiretest"
 	"fugue/internal/store"
 
+	"fugue/internal/testkit"
 	jsonpatch "gopkg.in/evanphx/json-patch.v4"
 )
 
@@ -38,9 +39,7 @@ func TestPostgresSourceRetirementExecutor(t *testing.T) {
 				mustNoErr(t, err)
 				if independent {
 					svc, e := st.CreateBackingService(tenant.ID, project.ID, "database", "", model.BackingServiceSpec{Postgres: pg})
-					if e != nil {
-						t.Fatal(e)
-					}
+					testkit.Require(t, e == nil, e)
 					if _, e = st.BindBackingService(tenant.ID, app.ID, svc.ID, "postgres", nil); e != nil {
 						t.Fatal(e)
 					}
@@ -61,9 +60,7 @@ func TestPostgresSourceRetirementExecutor(t *testing.T) {
 				op, err := st.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, ServiceID: svc.ID, Type: pgretire.OperationType, DesiredSpec: &model.AppSpec{Postgres: &model.AppPostgresSpec{SourceRetirement: &p}}})
 				mustNoErr(t, err)
 				op, found, err := st.TryClaimPendingOperation(op.ID)
-				if err != nil || !found {
-					t.Fatalf("claim: %v", err)
-				}
+				testkit.Requiref(t, !(err != nil || !found), "claim: %v", err)
 				before, _ := st.GetApp(app.ID)
 				mutations, lost := 0, false
 				sourcePath := pgretire.Path(p.Namespace, "clusters", p.SourceCluster)
@@ -76,9 +73,7 @@ func TestPostgresSourceRetirementExecutor(t *testing.T) {
 						return
 					}
 					proof, e := st.ListOperationEvidence(model.OperationEvidenceFilter{TenantID: op.TenantID, OperationID: op.ID, Types: []string{pgretire.IntentEvidence}, Limit: 1})
-					if e != nil || len(proof) != 1 {
-						t.Error("mutation without durable intent")
-					}
+					testkit.Check(t, !(e != nil || len(proof) != 1), "mutation without durable intent")
 					path := r.URL.Path
 					obj := objects[path]
 					if obj == nil {
@@ -101,9 +96,7 @@ func TestPostgresSourceRetirementExecutor(t *testing.T) {
 						}
 						for _, field := range fields[2:] {
 							allowed := (path == sourcePath && field["path"] == "/metadata/annotations") || (path == pvPath && field["path"] == "/spec/persistentVolumeReclaimPolicy" && field["value"] == "Retain") || (path == pvcPath && (field["path"] == "/metadata/ownerReferences" || field["path"] == "/metadata/annotations" || field["path"] == "/metadata/labels"))
-							if !allowed {
-								t.Error("unexpected patch field", field)
-							}
+							testkit.Check(t, allowed, "unexpected patch field", field)
 						}
 						patch, e := jsonpatch.DecodePatch(raw)
 						if e != nil {
@@ -174,24 +167,16 @@ func TestPostgresSourceRetirementExecutor(t *testing.T) {
 				}}
 				err = s.executePostgresSourceRetirement(context.Background(), op, before)
 				if scenario == "source-running" || scenario == "sql-unhealthy" {
-					if err == nil || mutations != 0 {
-						t.Fatalf("unsafe preflight: %v mutations=%d", err, mutations)
-					}
+					testkit.Requiref(t, !(err == nil || mutations != 0), "unsafe preflight: %v mutations=%d", err, mutations)
 					return
 				}
 				if scenario != "complete" {
-					if !errors.Is(err, errPostgresSourceRetirementUnsettled) {
-						t.Fatalf("unknown mutation lost interlock: %v", err)
-					}
+					testkit.Requiref(t, errors.Is(err, errPostgresSourceRetirementUnsettled), "unknown mutation lost interlock: %v", err)
 					for _, action := range []func() error{func() error { _, e := cancelFixtureOperation(st, op, "cancel"); return e }, func() error { _, e := st.RequeueManagedOperationGuarded(op, "requeue"); return e }, func() error { _, e := st.UnbindBackingService(app.Bindings[0].ID); return e }} {
-						if !errors.Is(action(), store.ErrConflict) {
-							t.Fatal("retirement lease bypassed")
-						}
+						testkit.Require(t, errors.Is(action(), store.ErrConflict), "retirement lease bypassed")
 					}
 					if scenario == "changed-after-intent" || scenario == "protected-changed-after-intent" {
-						if mutations != 1 {
-							t.Fatal("continued after identity change")
-						}
+						testkit.Require(t, mutations == 1, "continued after identity change")
 						return
 					}
 					err = s.executePostgresSourceRetirement(context.Background(), op, before)
@@ -200,18 +185,10 @@ func TestPostgresSourceRetirementExecutor(t *testing.T) {
 				final, _ := st.GetOperation(op.ID)
 				after, _ := st.GetApp(app.ID)
 				current, _ := st.GetBackingService(svc.ID)
-				if final.Status != model.OperationStatusCompleted || mutations != 5 {
-					t.Fatalf("retirement did not settle: %s mutations=%d", final.Status, mutations)
-				}
-				if !reflect.DeepEqual(before.Spec, after.Spec) || !reflect.DeepEqual(before.Status, after.Status) || !reflect.DeepEqual(before.Bindings, after.Bindings) || !before.UpdatedAt.Equal(after.UpdatedAt) || !reflect.DeepEqual(originalService.Spec, current.Spec) || originalService.OwnerAppID != current.OwnerAppID {
-					t.Fatal("retirement changed active service/consumer")
-				}
-				if objects[sourcePath] != nil || objects[podPath] != nil || objects[pvcPath] == nil || objects[pvPath] == nil {
-					t.Fatal("wrong retirement footprint")
-				}
-				if protectedBefore != pgretire.Hash([]any{objects[protectedPVCPath], objects["/api/v1/persistentvolumes/protected-pv"]}) {
-					t.Fatal("retirement modified protected unowned storage")
-				}
+				testkit.Requiref(t, !(final.Status != model.OperationStatusCompleted || mutations != 5), "retirement did not settle: %s mutations=%d", final.Status, mutations)
+				testkit.Require(t, !(!reflect.DeepEqual(before.Spec, after.Spec) || !reflect.DeepEqual(before.Status, after.Status) || !reflect.DeepEqual(before.Bindings, after.Bindings) || !before.UpdatedAt.Equal(after.UpdatedAt) || !reflect.DeepEqual(originalService.Spec, current.Spec) || originalService.OwnerAppID != current.OwnerAppID), "retirement changed active service/consumer")
+				testkit.Require(t, !(objects[sourcePath] != nil || objects[podPath] != nil || objects[pvcPath] == nil || objects[pvPath] == nil), "wrong retirement footprint")
+				testkit.Require(t, protectedBefore == pgretire.Hash([]any{objects[protectedPVCPath], objects["/api/v1/persistentvolumes/protected-pv"]}), "retirement modified protected unowned storage")
 			})
 		}
 	}

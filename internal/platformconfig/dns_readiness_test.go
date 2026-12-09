@@ -11,6 +11,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/routebinding"
 	"fugue/internal/routeproof"
+	"fugue/internal/testkit"
 )
 
 func dnsReadinessFixture() CompileRequest {
@@ -34,39 +35,27 @@ func TestDNSReadinessPlanMatchesSharedRouteProjectionWithoutRenewingValues(t *te
 	var plan DNSReadinessPlan
 	b, _ := json.Marshal(compiled.DNSArtifact.Content["readiness_plan"])
 	json.Unmarshal(b, &plan)
-	if len(plan.Probes) != 4 || len(plan.Records) != 1 || len(plan.Records[0].Targets) != 4 {
-		t.Fatalf("missing endpoint requirements: %+v", plan)
-	}
+	testkit.Requiref(t, !(len(plan.Probes) != 4 || len(plan.Records) != 1 || len(plan.Records[0].Targets) != 4), "missing endpoint requirements: %+v", plan)
 	projected, err := ProjectRouteArtifact(compiled.RouteArtifact)
 	mustNoErr(t, err)
 	for _, p := range plan.Probes {
 		route := projected.Routes[0]
 		digest, err := routeproof.Digest(routebinding.FromIntent(route, p.EdgeGroupID))
-		if err != nil || p.RouteDigest != digest || p.Hostname != route.Hostname || p.Path != route.PathPrefix {
-			t.Fatal("compiler and executor proof disagree", err)
-		}
+		testkit.Require(t, !(err != nil || p.RouteDigest != digest || p.Hostname != route.Hostname || p.Path != route.PathPrefix), "compiler and executor proof disagree", err)
 	}
 	records := flattenedRecords(t, compiled)
 	later, err := DNSRecordsAt(records, r.RuntimeSnapshot.CapturedAt.Add(time.Minute))
-	if err != nil || len(later) != 0 {
-		t.Fatal("readiness requirements revived expired DNS values", err)
-	}
+	testkit.Require(t, !(err != nil || len(later) != 0), "readiness requirements revived expired DNS values", err)
 	after, _ := json.Marshal(r)
-	if string(raw) != string(after) {
-		t.Fatal("compile changed intent or facts")
-	}
+	testkit.Require(t, string(raw) == string(after), "compile changed intent or facts")
 	slices.Reverse(r.RuntimeSnapshot.DNSEdgeEndpoints)
 	r.CreatedAt = time.Now()
 	replay, err := Compile(r)
-	if err != nil || !reflect.DeepEqual(compiled.DNSArtifact.Content, replay.DNSArtifact.Content) {
-		t.Fatal("readiness plan depends on enumeration or wall clock", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(compiled.DNSArtifact.Content, replay.DNSArtifact.Content)), "readiness plan depends on enumeration or wall clock", err)
 	r.RuntimeSnapshot.DNSEdgeEndpoints[0].ObservedAt = r.RuntimeSnapshot.DNSEdgeEndpoints[0].ObservedAt.Add(-time.Hour)
 	changed, err := Compile(r)
 	mustNoErr(t, err)
-	if compiled.Lineage.IntentDigest != changed.Lineage.IntentDigest || compiled.Lineage.PolicyDigest != changed.Lineage.PolicyDigest || compiled.Lineage.InputSnapshotDigest == changed.Lineage.InputSnapshotDigest || !reflect.DeepEqual(compiled.DNSArtifact.Content["readiness_plan"], changed.DNSArtifact.Content["readiness_plan"]) {
-		t.Fatal("endpoint observation became readiness or altered stable requirements")
-	}
+	testkit.Require(t, !(compiled.Lineage.IntentDigest != changed.Lineage.IntentDigest || compiled.Lineage.PolicyDigest != changed.Lineage.PolicyDigest || compiled.Lineage.InputSnapshotDigest == changed.Lineage.InputSnapshotDigest || !reflect.DeepEqual(compiled.DNSArtifact.Content["readiness_plan"], changed.DNSArtifact.Content["readiness_plan"])), "endpoint observation became readiness or altered stable requirements")
 }
 
 func TestDNSReadinessRejectsAmbiguityAndBindsAllDependencyPaths(t *testing.T) {
@@ -78,13 +67,9 @@ func TestDNSReadinessRejectsAmbiguityAndBindsAllDependencyPaths(t *testing.T) {
 	mustNoErr(t, err)
 	plan, err := CompileDNSReadiness(r.Intent, routes, r.RuntimeSnapshot, r.Policy)
 	mustNoErr(t, err)
-	if len(plan.Probes) != 8 {
-		t.Fatal("missing shared-host dependency")
-	}
+	testkit.Require(t, len(plan.Probes) == 8, "missing shared-host dependency")
 	for _, target := range plan.Records[0].Targets {
-		if len(target.ProbeIDs) != 2 {
-			t.Fatal("partial route dependency authorized")
-		}
+		testkit.Require(t, len(target.ProbeIDs) == 2, "partial route dependency authorized")
 	}
 	for name, mutate := range map[string]func(*CompileRequest){
 		"future endpoint": func(r *CompileRequest) {
@@ -122,17 +107,11 @@ func TestDNSReadinessRequirementsRetainExplicitInactiveState(t *testing.T) {
 	routes := []CompiledRoute{{RouteIntent: r.Intent.Routes[0]}}
 	plan, err := CompileDNSReadiness(r.Intent, routes, r.RuntimeSnapshot, r.Policy)
 	mustNoErr(t, err)
-	if len(plan.Probes) == 0 {
-		t.Fatal("inactive error-page proof missing")
-	}
+	testkit.Require(t, len(plan.Probes) != 0, "inactive error-page proof missing")
 	for _, p := range plan.Probes {
-		if p.State != model.EdgeRouteStatusDisabled {
-			t.Fatal("inactive route treated as active")
-		}
+		testkit.Require(t, p.State == model.EdgeRouteStatusDisabled, "inactive route treated as active")
 	}
 	r.Policy.DNSRouteStateConstraints = nil
 	plan, err = CompileDNSReadiness(r.Intent, routes, r.RuntimeSnapshot, r.Policy)
-	if err != nil || len(plan.Probes) != 0 {
-		t.Fatal("implicit inactive DNS authorization", err)
-	}
+	testkit.Require(t, !(err != nil || len(plan.Probes) != 0), "implicit inactive DNS authorization", err)
 }

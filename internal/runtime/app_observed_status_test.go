@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestCalculateAppObservedStatusDistinguishesAbsentFromQueryFailure(t *testing.T) {
@@ -23,12 +24,8 @@ func TestCalculateAppObservedStatusDistinguishesAbsentFromQueryFailure(t *testin
 		ObservedAt: now,
 		ClusterID:  "cluster-uid",
 	})
-	if absent.Phase != "unavailable" || absent.ReadyReplicas == nil || *absent.ReadyReplicas != 0 {
-		t.Fatalf("authoritative absence must be unavailable with zero ready replicas: %+v", absent)
-	}
-	if absent.RuntimeObjectPresent == nil || *absent.RuntimeObjectPresent || !absent.Fresh {
-		t.Fatalf("authoritative absence must record a fresh false presence value: %+v", absent)
-	}
+	testkit.Requiref(t, !(absent.Phase != "unavailable" || absent.ReadyReplicas == nil || *absent.ReadyReplicas != 0), "authoritative absence must be unavailable with zero ready replicas: %+v", absent)
+	testkit.Requiref(t, !(absent.RuntimeObjectPresent == nil || *absent.RuntimeObjectPresent || !absent.Fresh), "authoritative absence must record a fresh false presence value: %+v", absent)
 
 	unknown := CalculateAppObservedStatus(app, AppRuntimeObservation{
 		Complete:     false,
@@ -37,12 +34,8 @@ func TestCalculateAppObservedStatusDistinguishesAbsentFromQueryFailure(t *testin
 		ClusterID:    "cluster-uid",
 		ErrorMessage: "kubernetes timeout",
 	})
-	if unknown.Phase != "unknown" || unknown.ReadyReplicas != nil || unknown.RuntimeObjectPresent != nil || unknown.Fresh {
-		t.Fatalf("query failure must remain unknown, not absent: %+v", unknown)
-	}
-	if unknown.Reason != AppObservationReasonKubernetesQueryFailed {
-		t.Fatalf("unexpected unknown reason %q", unknown.Reason)
-	}
+	testkit.Requiref(t, !(unknown.Phase != "unknown" || unknown.ReadyReplicas != nil || unknown.RuntimeObjectPresent != nil || unknown.Fresh), "query failure must remain unknown, not absent: %+v", unknown)
+	testkit.Requiref(t, unknown.Reason == AppObservationReasonKubernetesQueryFailed, "unexpected unknown reason %q", unknown.Reason)
 }
 
 func TestCalculateAppObservedStatusAuthoritativeAbsenceOverridesDisabledDesiredState(t *testing.T) {
@@ -56,13 +49,9 @@ func TestCalculateAppObservedStatusAuthoritativeAbsenceOverridesDisabledDesiredS
 		ClusterID:        "cluster-uid",
 		NamespacePresent: boolPointer(false),
 	})
-	if status.Phase != "unavailable" || status.ReadyReplicas == nil || *status.ReadyReplicas != 0 {
-		t.Fatalf("authoritative absence must remain unavailable even when desired replicas is zero: %+v", status)
-	}
+	testkit.Requiref(t, !(status.Phase != "unavailable" || status.ReadyReplicas == nil || *status.ReadyReplicas != 0), "authoritative absence must remain unavailable even when desired replicas is zero: %+v", status)
 	for _, violation := range []string{"managed_app_missing", "namespace_missing", "stored_deployed_without_runtime_evidence"} {
-		if !slices.Contains(status.InvariantViolations, violation) {
-			t.Fatalf("authoritative absence omitted invariant %q: %+v", violation, status.InvariantViolations)
-		}
+		testkit.Requiref(t, slices.Contains(status.InvariantViolations, violation), "authoritative absence omitted invariant %q: %+v", violation, status.InvariantViolations)
 	}
 }
 
@@ -77,9 +66,7 @@ func TestCalculateAppObservedStatusDisabledRequiresExistingRuntimeObject(t *test
 		ObservedAt: time.Now().UTC(),
 		ClusterID:  "cluster-uid",
 	})
-	if status.Phase != "disabled" || status.ReadyReplicas == nil || *status.ReadyReplicas != 0 {
-		t.Fatalf("an existing zero-replica runtime object should be disabled: %+v", status)
-	}
+	testkit.Requiref(t, !(status.Phase != "disabled" || status.ReadyReplicas == nil || *status.ReadyReplicas != 0), "an existing zero-replica runtime object should be disabled: %+v", status)
 }
 
 func TestCalculateAppObservedStatusRequiresClusterIdentityForAuthoritativeAbsence(t *testing.T) {
@@ -90,12 +77,8 @@ func TestCalculateAppObservedStatusRequiresClusterIdentityForAuthoritativeAbsenc
 		Fresh:      true,
 		ObservedAt: time.Now().UTC(),
 	})
-	if status.Phase != "unknown" || status.Fresh || status.ReadyReplicas != nil || status.RuntimeObjectPresent != nil {
-		t.Fatalf("identity-free observation must not claim runtime absence: %+v", status)
-	}
-	if status.Reason != AppObservationReasonClusterIdentityMissing {
-		t.Fatalf("unexpected identity-free reason %q", status.Reason)
-	}
+	testkit.Requiref(t, !(status.Phase != "unknown" || status.Fresh || status.ReadyReplicas != nil || status.RuntimeObjectPresent != nil), "identity-free observation must not claim runtime absence: %+v", status)
+	testkit.Requiref(t, status.Reason == AppObservationReasonClusterIdentityMissing, "unexpected identity-free reason %q", status.Reason)
 }
 
 func TestObservedStatusJSONAlwaysCarriesClusterAndGenerationFields(t *testing.T) {
@@ -105,9 +88,7 @@ func TestObservedStatusJSONAlwaysCarriesClusterAndGenerationFields(t *testing.T)
 	})
 	mustNoErr(t, err)
 	for _, field := range []string{`"cluster_id":""`, `"generation":0`, `"observed_generation":0`} {
-		if !strings.Contains(string(payload), field) {
-			t.Fatalf("observed contract omitted %s: %s", field, payload)
-		}
+		testkit.Requiref(t, strings.Contains(string(payload), field), "observed contract omitted %s: %s", field, payload)
 	}
 }
 
@@ -117,12 +98,8 @@ func TestCalculateAppObservedStatusRequiresObservationTimestamp(t *testing.T) {
 	}, AppRuntimeObservation{
 		Complete: true, Fresh: true, Found: false, ClusterID: "cluster-uid",
 	})
-	if status.Phase != "unknown" || status.Fresh || status.RuntimeObjectPresent != nil || status.ReadyReplicas != nil {
-		t.Fatalf("timestamp-free evidence must remain unknown: %+v", status)
-	}
-	if status.Reason != AppObservationReasonObservationTimestampMissing {
-		t.Fatalf("unexpected timestamp-free reason: %q", status.Reason)
-	}
+	testkit.Requiref(t, !(status.Phase != "unknown" || status.Fresh || status.RuntimeObjectPresent != nil || status.ReadyReplicas != nil), "timestamp-free evidence must remain unknown: %+v", status)
+	testkit.Requiref(t, status.Reason == AppObservationReasonObservationTimestampMissing, "unexpected timestamp-free reason: %q", status.Reason)
 }
 
 func TestCalculateAppObservedStatusTreatsStaleAbsenceAsUnknown(t *testing.T) {
@@ -137,12 +114,8 @@ func TestCalculateAppObservedStatusTreatsStaleAbsenceAsUnknown(t *testing.T) {
 		ClusterID:    "cluster-uid",
 		ErrorMessage: "refresh timed out",
 	})
-	if status.Phase != "unknown" || status.Fresh || status.RuntimeObjectPresent != nil || status.ReadyReplicas != nil {
-		t.Fatalf("stale absence must not be published as unavailable: %+v", status)
-	}
-	if status.Reason != AppObservationReasonObservationStale {
-		t.Fatalf("unexpected stale reason: %+v", status)
-	}
+	testkit.Requiref(t, !(status.Phase != "unknown" || status.Fresh || status.RuntimeObjectPresent != nil || status.ReadyReplicas != nil), "stale absence must not be published as unavailable: %+v", status)
+	testkit.Requiref(t, status.Reason == AppObservationReasonObservationStale, "unexpected stale reason: %+v", status)
 }
 
 func TestCalculateAppObservedStatusRequiresCurrentGeneration(t *testing.T) {
@@ -163,9 +136,7 @@ func TestCalculateAppObservedStatusRequiresCurrentGeneration(t *testing.T) {
 		ObservedAt: time.Now(),
 		ClusterID:  "cluster-uid",
 	})
-	if status.Phase != "unknown" || status.Fresh || status.Reason != AppObservationReasonGenerationNotObserved {
-		t.Fatalf("unobserved generation must not be deployed: %+v", status)
-	}
+	testkit.Requiref(t, !(status.Phase != "unknown" || status.Fresh || status.Reason != AppObservationReasonGenerationNotObserved), "unobserved generation must not be deployed: %+v", status)
 
 	managed.Metadata.Generation = 0
 	managed.Status.ObservedGeneration = 0
@@ -177,9 +148,7 @@ func TestCalculateAppObservedStatusRequiresCurrentGeneration(t *testing.T) {
 		ObservedAt: time.Now(),
 		ClusterID:  "cluster-uid",
 	})
-	if status.Phase != "unknown" || status.Fresh || status.Reason != AppObservationReasonGenerationNotObserved {
-		t.Fatalf("missing generation evidence must not be deployed: %+v", status)
-	}
+	testkit.Requiref(t, !(status.Phase != "unknown" || status.Fresh || status.Reason != AppObservationReasonGenerationNotObserved), "missing generation evidence must not be deployed: %+v", status)
 
 	managed.Metadata.Generation = 4
 	managed.Status.ObservedGeneration = managed.Metadata.Generation
@@ -191,9 +160,7 @@ func TestCalculateAppObservedStatusRequiresCurrentGeneration(t *testing.T) {
 		ObservedAt: time.Now(),
 		ClusterID:  "cluster-uid",
 	})
-	if status.Phase != "deployed" || !status.Fresh || status.ReadyReplicas == nil || *status.ReadyReplicas != 1 {
-		t.Fatalf("current generation ready status must be deployed: %+v", status)
-	}
+	testkit.Requiref(t, !(status.Phase != "deployed" || !status.Fresh || status.ReadyReplicas == nil || *status.ReadyReplicas != 1), "current generation ready status must be deployed: %+v", status)
 }
 
 func TestCalculateAppObservedStatusUsesObservedRuntimeIdentity(t *testing.T) {
@@ -207,9 +174,7 @@ func TestCalculateAppObservedStatusUsesObservedRuntimeIdentity(t *testing.T) {
 		ManagedApp: managed, Found: true, Complete: true, Fresh: true,
 		ObservedAt: time.Now().UTC(), ClusterID: "cluster-target",
 	})
-	if status.Phase != "deployed" || status.RuntimeID != "runtime-target" {
-		t.Fatalf("observed runtime identity must win over stored source runtime: %+v", status)
-	}
+	testkit.Requiref(t, !(status.Phase != "deployed" || status.RuntimeID != "runtime-target"), "observed runtime identity must win over stored source runtime: %+v", status)
 }
 
 func TestCalculateAppObservedStatusUsesProvenCurrentRuntimeIdentity(t *testing.T) {
@@ -223,9 +188,7 @@ func TestCalculateAppObservedStatusUsesProvenCurrentRuntimeIdentity(t *testing.T
 		ManagedApp: managed, Found: true, Complete: true, Fresh: true,
 		ObservedAt: time.Now().UTC(), ClusterID: "cluster-target", CurrentRuntimeID: "runtime-source",
 	})
-	if status.RuntimeID != "runtime-source" {
-		t.Fatalf("proven current runtime identity must override an incomplete target rollout: %+v", status)
-	}
+	testkit.Requiref(t, status.RuntimeID == "runtime-source", "proven current runtime identity must override an incomplete target rollout: %+v", status)
 }
 
 func TestCalculateAppObservedStatusPreservesServingLKGAfterFailedOperation(t *testing.T) {
@@ -265,12 +228,8 @@ func TestCalculateAppObservedStatusPreservesServingLKGAfterFailedOperation(t *te
 		PhysicalDesiredReplicas: intPointer(1),
 		ImagePresent:            boolPointer(true),
 	})
-	if status.Phase != "deployed" || status.Reason != AppObservationReasonManagedAppErrorLKGServing {
-		t.Fatalf("healthy serving LKG must remain deployed while exposing the error reason: %+v", status)
-	}
-	if status.Message != "zero-downtime deploy refused" {
-		t.Fatalf("failed operation message must remain visible: %+v", status)
-	}
+	testkit.Requiref(t, !(status.Phase != "deployed" || status.Reason != AppObservationReasonManagedAppErrorLKGServing), "healthy serving LKG must remain deployed while exposing the error reason: %+v", status)
+	testkit.Requiref(t, status.Message == "zero-downtime deploy refused", "failed operation message must remain visible: %+v", status)
 }
 
 func TestCalculateAppObservedStatusRestoresInvalidatedLKGWithFreshRuntimeEvidence(t *testing.T) {
@@ -310,9 +269,7 @@ func TestCalculateAppObservedStatusRestoresInvalidatedLKGWithFreshRuntimeEvidenc
 		EndpointPresent: boolPointer(true), EndpointReady: boolPointer(true),
 		PhysicalReplicas: intPointer(1), PhysicalDesiredReplicas: intPointer(1), ImagePresent: boolPointer(true),
 	})
-	if status.Phase != "deployed" || status.Reason != AppObservationReasonManagedAppErrorLKGServing {
-		t.Fatalf("fresh runtime evidence must restore the invalidated serving LKG: %+v", status)
-	}
+	testkit.Requiref(t, !(status.Phase != "deployed" || status.Reason != AppObservationReasonManagedAppErrorLKGServing), "fresh runtime evidence must restore the invalidated serving LKG: %+v", status)
 }
 
 func TestCalculateAppObservedStatusPreservesServingLKGAfterSuccessfulScale(t *testing.T) {
@@ -359,9 +316,7 @@ func TestCalculateAppObservedStatusPreservesServingLKGAfterSuccessfulScale(t *te
 		PhysicalDesiredReplicas: intPointer(1),
 		ImagePresent:            boolPointer(true),
 	})
-	if status.Phase != "deployed" || status.Reason != AppObservationReasonManagedAppErrorLKGServing {
-		t.Fatalf("successful scaled serving baseline must remain deployed while exposing the error reason: %+v", status)
-	}
+	testkit.Requiref(t, !(status.Phase != "deployed" || status.Reason != AppObservationReasonManagedAppErrorLKGServing), "successful scaled serving baseline must remain deployed while exposing the error reason: %+v", status)
 }
 
 func TestCalculateAppObservedStatusDoesNotRestoreUnknownWithoutCompletedLKG(t *testing.T) {
@@ -389,9 +344,7 @@ func TestCalculateAppObservedStatusDoesNotRestoreUnknownWithoutCompletedLKG(t *t
 		EndpointPresent: boolPointer(true), EndpointReady: boolPointer(true),
 		PhysicalReplicas: intPointer(1), PhysicalDesiredReplicas: intPointer(1), ImagePresent: boolPointer(true),
 	})
-	if status.Phase != "failed" || status.Reason != AppObservationReasonManagedAppError {
-		t.Fatalf("unknown status without a completed durable release must remain failed: %+v", status)
-	}
+	testkit.Requiref(t, !(status.Phase != "failed" || status.Reason != AppObservationReasonManagedAppError), "unknown status without a completed durable release must remain failed: %+v", status)
 }
 
 func TestCalculateAppObservedStatusDoesNotPromoteInitialFailureToLKG(t *testing.T) {
@@ -413,9 +366,7 @@ func TestCalculateAppObservedStatusDoesNotPromoteInitialFailureToLKG(t *testing.
 		EndpointPresent: boolPointer(true), EndpointReady: boolPointer(true),
 		PhysicalReplicas: intPointer(1), PhysicalDesiredReplicas: intPointer(1), ImagePresent: boolPointer(true),
 	})
-	if status.Phase != "failed" || status.Reason != AppObservationReasonManagedAppError {
-		t.Fatalf("a runtime without a durable deployed LKG must remain failed, got %+v", status)
-	}
+	testkit.Requiref(t, !(status.Phase != "failed" || status.Reason != AppObservationReasonManagedAppError), "a runtime without a durable deployed LKG must remain failed, got %+v", status)
 }
 
 func TestCalculateAppObservedStatusDoesNotPreserveLKGWithoutEndpointEvidence(t *testing.T) {
@@ -437,9 +388,7 @@ func TestCalculateAppObservedStatusDoesNotPreserveLKGWithoutEndpointEvidence(t *
 		EndpointPresent: boolPointer(false), EndpointReady: boolPointer(false),
 		PhysicalReplicas: intPointer(1), PhysicalDesiredReplicas: intPointer(1), ImagePresent: boolPointer(true),
 	})
-	if status.Phase != "failed" {
-		t.Fatalf("missing endpoint evidence must remain failed closed, got %+v", status)
-	}
+	testkit.Requiref(t, status.Phase == "failed", "missing endpoint evidence must remain failed closed, got %+v", status)
 }
 
 func TestApplyAppObservedStatusPreservesStoredStateAndClearsUnknownReplicaClaim(t *testing.T) {
@@ -456,9 +405,7 @@ func TestApplyAppObservedStatusPreservesStoredStateAndClearsUnknownReplicaClaim(
 	if updated.StoredStatus == nil || updated.StoredStatus.Phase != "deployed" || updated.StoredStatus.CurrentReplicas != 1 {
 		t.Fatalf("durable status was not preserved: %+v", updated.StoredStatus)
 	}
-	if updated.Status.Phase != "unknown" || updated.Status.CurrentReplicas != 0 || !updated.Status.UpdatedAt.Equal(observedAt) {
-		t.Fatalf("legacy projection reused stale runtime state: %+v", updated.Status)
-	}
+	testkit.Requiref(t, !(updated.Status.Phase != "unknown" || updated.Status.CurrentReplicas != 0 || !updated.Status.UpdatedAt.Equal(observedAt)), "legacy projection reused stale runtime state: %+v", updated.Status)
 }
 
 func TestApplyAppObservedStatusDoesNotPromotePriorObservationToStoredState(t *testing.T) {
@@ -538,9 +485,7 @@ func TestCalculateAppObservedStatusFailsClosedOnRuntimeInvariants(t *testing.T) 
 			if status.Phase != "unavailable" {
 				t.Fatalf("invariant %s must fail a ready state closed, got %+v", test.violation, status)
 			}
-			if !slices.Contains(status.InvariantViolations, test.violation) {
-				t.Fatalf("missing invariant %s in %+v", test.violation, status.InvariantViolations)
-			}
+			testkit.Requiref(t, slices.Contains(status.InvariantViolations, test.violation), "missing invariant %s in %+v", test.violation, status.InvariantViolations)
 		})
 	}
 }

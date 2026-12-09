@@ -6,6 +6,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
+	"fugue/internal/testkit"
 	"net/http"
 	"reflect"
 	"testing"
@@ -34,16 +35,12 @@ func TestPinnedApplicationDomainsIgnoreAmbientConfiguration(t *testing.T) {
 	s.reservedAppHosts = map[string]struct{}{"alias.customer.test": {}}
 	pinned, err := s.capturePlatformIntentForProducer(context.Background(), platformProducerPrincipal(), p)
 	mustNoErr(t, err)
-	if !reflect.DeepEqual(old.Intent, pinned.Intent) || !reflect.DeepEqual(old.Policy, pinned.Policy) || !reflect.DeepEqual(old.DNSExclusions, pinned.DNSExclusions) {
-		t.Fatal("ambient domain configuration changed pinned projection")
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(old.Intent, pinned.Intent) || !reflect.DeepEqual(old.Policy, pinned.Policy) || !reflect.DeepEqual(old.DNSExclusions, pinned.DNSExclusions)), "ambient domain configuration changed pinned projection")
 	kinds := map[string]string{}
 	for _, r := range pinned.Intent.Routes {
 		kinds[r.Hostname] = r.Kind
 	}
-	if kinds["owned.apps.example.test"] != model.EdgeRouteKindPlatformDomain || kinds["alias.customer.test"] != model.EdgeRouteKindCustomDomain || kinds["reserved.customer.test"] != "" {
-		t.Fatal("explicit namespace not respected", kinds)
-	}
+	testkit.Require(t, !(kinds["owned.apps.example.test"] != model.EdgeRouteKindPlatformDomain || kinds["alias.customer.test"] != model.EdgeRouteKindCustomDomain || kinds["reserved.customer.test"] != ""), "explicit namespace not respected", kinds)
 	input, err := s.loadStaticPlatformIntent(base.ID, base.ContentHash)
 	mustNoErr(t, err)
 	input.ApplicationDomains.DefaultDNSTTL = 180
@@ -53,14 +50,10 @@ func TestPinnedApplicationDomainsIgnoreAmbientConfiguration(t *testing.T) {
 	for _, r := range changed.Intent.DNS {
 		if r.Route != nil {
 			count++
-			if r.TTL != 180 {
-				t.Fatal("explicit TTL clamped", r.Hostname, r.TTL)
-			}
+			testkit.Require(t, r.TTL == 180, "explicit TTL clamped", r.Hostname, r.TTL)
 		}
 	}
-	if count < 3 || reflect.DeepEqual(changed.Intent, pinned.Intent) {
-		t.Fatal("namespace version did not change desired DNS")
-	}
+	testkit.Require(t, !(count < 3 || reflect.DeepEqual(changed.Intent, pinned.Intent)), "namespace version did not change desired DNS")
 	missing := createTestStaticIntent(t, s, "missing-domains", "http://static:8080")
 	p.StaticIntentArtifactID, p.StaticIntentDigest = missing.ID, missing.ContentHash
 	if _, err = s.capturePlatformIntentForProducer(context.Background(), platformProducerPrincipal(), p); err == nil {
@@ -80,13 +73,9 @@ func TestPinnedApplicationDomainsIgnoreAmbientConfiguration(t *testing.T) {
 	mustDecodeJSON(t, preview, &result)
 	var out model.PlatformArtifactResponse
 	mustDecodeJSON(t, created, &out)
-	if !reflect.DeepEqual(out.Artifact.Content, mustPlatformIntentContent(result.Intent)) || out.Artifact.Metadata["source_digest"] != result.SourceDigest {
-		t.Fatal("importer source audit mismatch")
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(out.Artifact.Content, mustPlatformIntentContent(result.Intent)) || out.Artifact.Metadata["source_digest"] != result.SourceDigest), "importer source audit mismatch")
 	raw, _ := json.Marshal(result.Intent.ApplicationDomains)
-	if string(raw) == "null" {
-		t.Fatal("effective application domains missing from importer")
-	}
+	testkit.Require(t, string(raw) != "null", "effective application domains missing from importer")
 }
 
 func TestApplicationDomainProjectRouteClassificationIsExplicit(t *testing.T) {
@@ -111,7 +100,5 @@ func TestApplicationDomainProjectRouteClassificationIsExplicit(t *testing.T) {
 	}
 	s.appBaseDomain = "outside.test"
 	kind, _, _, ok := cfg.projectRouteEdgePolicy("customer.test", domains)
-	if !ok || kind != model.EdgeRouteKindCustomDomain {
-		t.Fatal("explicit project namespace changed")
-	}
+	testkit.Require(t, !(!ok || kind != model.EdgeRouteKindCustomDomain), "explicit project namespace changed")
 }

@@ -2,6 +2,7 @@ package schemamigrate
 
 import (
 	"context"
+	"fugue/internal/testkit"
 	"net/url"
 	"os"
 	"strings"
@@ -14,31 +15,19 @@ func TestCompilerInputCodecSchemaIsIdempotentAndRollbackCompatible(t *testing.T)
 		t.Skip("requires disposable PostgreSQL")
 	}
 	u, err := url.Parse(dsn)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("disposable loopback only")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "disposable loopback only")
 	ctx := context.Background()
-	if err = MigrateBoundedContent(ctx, dsn); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, MigrateBoundedContent(ctx, dsn))
 	for i := 0; i < 2; i++ {
-		if err = MigrateCompilerInputCodec(ctx, dsn); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, MigrateCompilerInputCodec(ctx, dsn))
 	}
 	// The previous schema release's migration does not contract v2 admission.
-	if err = MigrateBoundedContent(ctx, dsn); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, MigrateBoundedContent(ctx, dsn))
 	db, err := openDatabase(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer db.Close()
 	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer tx.Rollback()
 	if _, err = tx.Exec(`INSERT INTO fugue_platform_input_manifests VALUES('sha256:'||repeat('a',64),'runtime-snapshot-json-chunk-codec-v2',100,100,1,now())`); err != nil {
 		t.Fatal(err)
@@ -47,9 +36,7 @@ func TestCompilerInputCodecSchemaIsIdempotentAndRollbackCompatible(t *testing.T)
 	if _, err = tx.Exec(`INSERT INTO fugue_platform_input_manifests VALUES('sha256:'||repeat('b',64),'unknown',100,100,1,now())`); err == nil {
 		t.Fatal("unknown format accepted")
 	}
-	if err = tx.Rollback(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, tx.Rollback())
 	var validated bool
 	if err = db.QueryRow(`SELECT convalidated FROM pg_constraint WHERE conrelid='fugue_platform_input_manifests'::regclass AND conname='fugue_platform_input_manifests_format_check'`).Scan(&validated); err != nil || !validated {
 		t.Fatal("constraint not validated", err)

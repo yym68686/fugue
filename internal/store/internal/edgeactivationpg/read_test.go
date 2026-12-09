@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 	"regexp"
 	"strings"
@@ -16,9 +17,7 @@ func TestEdgeReadinessBodiesRejectMissingOrDifferentContent(t *testing.T) {
 	for _, scenario := range []string{"missing", "changed", "foreign", "duplicate", "invalid_json", "reference_failure"} {
 		t.Run(scenario, func(t *testing.T) {
 			db, mock, err := sqlmock.New()
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			defer db.Close()
 			body := []byte(`{"id":"edge-a","edge_group_id":"edge-group-a","status":"healthy"}`)
 			if scenario == "invalid_json" {
@@ -52,18 +51,14 @@ func TestEdgeReadinessBodiesRejectMissingOrDifferentContent(t *testing.T) {
 			if _, err := NewReader(1<<20, 10).ReadInstances(t.Context(), db); err == nil {
 				t.Fatal("unsafe readiness body accepted")
 			}
-			if err := mock.ExpectationsWereMet(); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, mock.ExpectationsWereMet())
 		})
 	}
 }
 
 func TestEdgeReadinessBodiesBoundColdBatchAndSurviveEviction(t *testing.T) {
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer db.Close()
 	refs := sqlmock.NewRows([]string{"edge", "group", "slot", "uid", "epoch", "bytes", "hash", "failure", "healthy", "good", "bad", "since", "heartbeat", "created", "updated"})
 	now := time.Now().UTC()
@@ -88,17 +83,11 @@ func TestEdgeReadinessBodiesBoundColdBatchAndSurviveEviction(t *testing.T) {
 		t.Fatal("cold batching lost members", len(got), err)
 	}
 	for i, v := range got {
-		if v.InstanceUID != fmt.Sprintf("pod-%03d", i) || v.Node.TLSLastMessage != fmt.Sprint(i) {
-			t.Fatal("body eviction changed caller result")
-		}
+		testkit.Require(t, !(v.InstanceUID != fmt.Sprintf("pod-%03d", i) || v.Node.TLSLastMessage != fmt.Sprint(i)), "body eviction changed caller result")
 	}
 	if entries, bytes := reader.bodies.Size(); entries != 1 || bytes > 1024 {
 		t.Fatal("cache exceeded budget")
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(edgeReadinessReferencesSQL, "sha256(convert_to(node_json::text,'UTF8'))") || strings.Contains(edgeReadinessReferencesSQL, "node_json,") {
-		t.Fatal("readiness cache key is not bound to actual current body bytes")
-	}
+	testkit.NoErr(t, mock.ExpectationsWereMet())
+	testkit.Require(t, !(!strings.Contains(edgeReadinessReferencesSQL, "sha256(convert_to(node_json::text,'UTF8'))") || strings.Contains(edgeReadinessReferencesSQL, "node_json,")), "readiness cache key is not bound to actual current body bytes")
 }

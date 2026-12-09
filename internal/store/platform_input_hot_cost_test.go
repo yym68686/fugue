@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 func TestHotDecodeCostSeparatesJSONAndDependencyRefusals(t *testing.T) {
@@ -27,15 +28,9 @@ func TestHotDecodeCostSeparatesJSONAndDependencyRefusals(t *testing.T) {
 			var aggregate CompilerInputHotReadCost
 			cost := compilerInputHotDecodeCost(&aggregate, a.ArtifactKind)
 			_, err := decodeCompilerInputHotBatchArtifactObserved(a, []byte(test.content), []byte(`{}`), test.originalBytes, cost)
-			if (err != nil) != test.wantRejected || cost.Attempts != 1 || (cost.Rejected == 1) != test.wantRejected || cost.SourceBytes != test.originalBytes || cost.TransportBytes != int64(len(test.content)+2) {
-				t.Fatal("decode work/refusal not represented", cost, err)
-			}
-			if cost.JSONUS < 0 || cost.DependenciesUS < 0 || !test.wantDependency && cost.DependenciesUS != 0 {
-				t.Fatal("failed JSON was attributed to dependency validation", cost)
-			}
-			if cost.SourceBoundRejected+cost.MetadataBoundRejected+cost.JSONRejected+cost.DependencyRejected != cost.Rejected || (cost.DependencyRejected != 0) != (test.wantDependency && test.wantRejected) || cost.DNS != nil {
-				t.Fatal("fixed refusal counts changed or non-DNS work mislabeled", cost)
-			}
+			testkit.Require(t, !((err != nil) != test.wantRejected || cost.Attempts != 1 || (cost.Rejected == 1) != test.wantRejected || cost.SourceBytes != test.originalBytes || cost.TransportBytes != int64(len(test.content)+2)), "decode work/refusal not represented", cost, err)
+			testkit.Require(t, !(cost.JSONUS < 0 || cost.DependenciesUS < 0 || !test.wantDependency && cost.DependenciesUS != 0), "failed JSON was attributed to dependency validation", cost)
+			testkit.Require(t, !(cost.SourceBoundRejected+cost.MetadataBoundRejected+cost.JSONRejected+cost.DependencyRejected != cost.Rejected || (cost.DependencyRejected != 0) != (test.wantDependency && test.wantRejected) || cost.DNS != nil), "fixed refusal counts changed or non-DNS work mislabeled", cost)
 		})
 	}
 }
@@ -51,13 +46,9 @@ func TestHotDecodeCostIncludesDNSStagesWithoutChangingNode(t *testing.T) {
 		want, oldErr := decodeCompilerInputHotBatchArtifact(a, content, metadata, int64(len(content)))
 		encodedGot, _ := json.Marshal(got)
 		encodedWant, _ := json.Marshal(want)
-		if err != nil || oldErr != nil || string(encodedGot) != string(encodedWant) || cost.DNS == nil || cost.DNS.Attempts != 1 || cost.DNS.Rejected != 0 || cost.Rejected != 0 {
-			t.Fatal("DNS observation changed the node or lost nested work", cost, err, oldErr)
-		}
+		testkit.Require(t, !(err != nil || oldErr != nil || string(encodedGot) != string(encodedWant) || cost.DNS == nil || cost.DNS.Attempts != 1 || cost.DNS.Rejected != 0 || cost.Rejected != 0), "DNS observation changed the node or lost nested work", cost, err, oldErr)
 		raw, _ := json.Marshal(cost)
-		if strings.Contains(string(raw), a.ID) || strings.Contains(string(raw), a.ContentHash) || strings.Contains(string(raw), "example.test") {
-			t.Fatal("DNS diagnostics exposed artifact identities or content")
-		}
+		testkit.Require(t, !(strings.Contains(string(raw), a.ID) || strings.Contains(string(raw), a.ContentHash) || strings.Contains(string(raw), "example.test")), "DNS diagnostics exposed artifact identities or content")
 	}
 }
 
@@ -75,9 +66,7 @@ func TestHotDecodeCostRetainsOriginalRefusalOrder(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var cost CompilerInputHotDecodeCost
 			_, err := decodeCompilerInputHotBatchArtifactObserved(a, []byte(tc.content), []byte(tc.metadata), tc.bytes, &cost)
-			if err != ErrConflict || cost.Rejected != 1 || cost.SourceBoundRejected != tc.source || cost.MetadataBoundRejected != tc.meta || cost.JSONRejected != tc.syntax || cost.DependencyRejected != 0 || cost.DependenciesUS != 0 || cost.DNS != nil {
-				t.Fatal("original short-circuit refusal order changed", cost, err)
-			}
+			testkit.Require(t, !(err != ErrConflict || cost.Rejected != 1 || cost.SourceBoundRejected != tc.source || cost.MetadataBoundRejected != tc.meta || cost.JSONRejected != tc.syntax || cost.DependencyRejected != 0 || cost.DependenciesUS != 0 || cost.DNS != nil), "original short-circuit refusal order changed", cost, err)
 		})
 	}
 }
@@ -90,9 +79,7 @@ func TestHotDecodeCostUsesOnlySixFixedKindBuckets(t *testing.T) {
 	for i := 0; i < 1000; i++ {
 		compilerInputHotDecodeCost(&cost, fmt.Sprintf("untrusted-neutral-kind-%d", i)).Attempts++
 	}
-	if len(cost.DecodeByKind) != 6 || cost.DecodeByKind["other"].Attempts != 1000 || compilerInputHotDecodeCost(nil, "untrusted-neutral-kind") != nil {
-		t.Fatal("diagnostic cardinality or nil observation changed", cost)
-	}
+	testkit.Require(t, !(len(cost.DecodeByKind) != 6 || cost.DecodeByKind["other"].Attempts != 1000 || compilerInputHotDecodeCost(nil, "untrusted-neutral-kind") != nil), "diagnostic cardinality or nil observation changed", cost)
 	raw, err := json.Marshal(cost)
 	if err != nil || strings.Contains(string(raw), "untrusted-neutral") || strings.Contains(string(raw), "artifact-neutral") {
 		t.Fatal("arbitrary identity leaked through aggregate kind labels", string(raw), err)

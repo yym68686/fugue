@@ -12,6 +12,7 @@ import (
 	"fugue/internal/imagetracking"
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestSyncTrackedAppImagesQueuesWhenHistoryMatchesButCurrentSourceDiffers(t *testing.T) {
@@ -61,42 +62,28 @@ func TestSyncTrackedAppImagesQueuesWhenHistoryMatchesButCurrentSourceDiffers(t *
 
 	queued, found, err := s.ClaimNextPendingGitHubSyncImportOperation()
 	mustNoErr(t, err)
-	if !found {
-		t.Fatal("expected image tracking import to be queued")
-	}
-	if queued.RequestedByID != model.OperationRequestedByImageTracking {
-		t.Fatalf("expected image tracking requested_by_id, got %q", queued.RequestedByID)
-	}
+	testkit.Require(t, found, "expected image tracking import to be queued")
+	testkit.Requiref(t, queued.RequestedByID == model.OperationRequestedByImageTracking, "expected image tracking requested_by_id, got %q", queued.RequestedByID)
 	if queued.DesiredSource == nil || queued.DesiredSource.ImageRef != tracking.ImageRef {
 		t.Fatalf("expected desired image ref %q, got %+v", tracking.ImageRef, queued.DesiredSource)
 	}
 
 	updated, err := s.ImageTracking().GetAppImageTracking(tenant.ID, false, app.ID)
 	mustNoErr(t, err)
-	if updated.LastQueuedDigest != "sha256:abc123" {
-		t.Fatalf("expected digest to be queued, got %q", updated.LastQueuedDigest)
-	}
+	testkit.Requiref(t, updated.LastQueuedDigest == "sha256:abc123", "expected digest to be queued, got %q", updated.LastQueuedDigest)
 	check := latestImageTrackingCheckForTest(t, s, tenant.ID, app.ID)
-	if check.Decision != model.AppImageTrackingDecisionQueued {
-		t.Fatalf("expected queued decision, got %+v", check)
-	}
-	if check.OperationID == "" {
-		t.Fatalf("expected queued decision to include operation id, got %+v", check)
-	}
+	testkit.Requiref(t, check.Decision == model.AppImageTrackingDecisionQueued, "expected queued decision, got %+v", check)
+	testkit.Requiref(t, check.OperationID != "", "expected queued decision to include operation id, got %+v", check)
 	attempts, err := s.ListReleaseAttempts(model.ReleaseAttemptFilter{TenantID: tenant.ID, AppID: app.ID})
 	mustNoErr(t, err)
-	if len(attempts) != 1 {
-		t.Fatalf("expected one release attempt, got %+v", attempts)
-	}
+	testkit.Requiref(t, len(attempts) == 1, "expected one release attempt, got %+v", attempts)
 	if attempts[0].TriggerType != model.ReleaseAttemptTriggerImageTrackingAuto || attempts[0].SourceOperationID != queued.ID || attempts[0].TargetDigest != "sha256:abc123" {
 		t.Fatalf("unexpected release attempt: %+v", attempts[0])
 	}
 	steps, err := s.ListReleaseSteps(tenant.ID, false, attempts[0].ID)
 	mustNoErr(t, err)
 	for _, want := range []string{model.ReleaseStepTypeTriggerReceived, model.ReleaseStepTypeImageTrackingCheck, model.ReleaseStepTypeImageImport} {
-		if !releaseStepHasType(steps, want) {
-			t.Fatalf("expected release step %s, got %+v", want, steps)
-		}
+		testkit.Requiref(t, releaseStepHasType(steps, want), "expected release step %s, got %+v", want, steps)
 	}
 }
 
@@ -153,16 +140,10 @@ func TestSyncTrackedAppImagesNoopsWhenFugueMirrorTagMatchesDigest(t *testing.T) 
 
 	updated, err := s.ImageTracking().GetAppImageTracking(tenant.ID, false, app.ID)
 	mustNoErr(t, err)
-	if updated.LastSeenDigest != fullDigest {
-		t.Fatalf("expected digest check to be recorded, got %q", updated.LastSeenDigest)
-	}
-	if updated.LastOperationID != tracking.LastOperationID {
-		t.Fatalf("expected no queued operation, got last operation %q", updated.LastOperationID)
-	}
+	testkit.Requiref(t, updated.LastSeenDigest == fullDigest, "expected digest check to be recorded, got %q", updated.LastSeenDigest)
+	testkit.Requiref(t, updated.LastOperationID == tracking.LastOperationID, "expected no queued operation, got last operation %q", updated.LastOperationID)
 	check := latestImageTrackingCheckForTest(t, s, tenant.ID, app.ID)
-	if check.Decision != model.AppImageTrackingDecisionAlreadyDeployed {
-		t.Fatalf("expected already_deployed decision, got %+v", check)
-	}
+	testkit.Requiref(t, check.Decision == model.AppImageTrackingDecisionAlreadyDeployed, "expected already_deployed decision, got %+v", check)
 }
 
 func TestSyncTrackedAppImagesRecordsActiveOperationSkip(t *testing.T) {
@@ -192,12 +173,8 @@ func TestSyncTrackedAppImagesRecordsActiveOperationSkip(t *testing.T) {
 	mustNoErr(t, svc.imageTrackingPoller().Sync(context.Background()))
 
 	check := latestImageTrackingCheckForTest(t, s, tenant.ID, app.ID)
-	if check.Decision != model.AppImageTrackingDecisionActiveOperation {
-		t.Fatalf("expected active_operation decision, got %+v", check)
-	}
-	if check.ActiveOperationID != activeOp.ID {
-		t.Fatalf("expected active operation %s, got %+v", activeOp.ID, check)
-	}
+	testkit.Requiref(t, check.Decision == model.AppImageTrackingDecisionActiveOperation, "expected active_operation decision, got %+v", check)
+	testkit.Requiref(t, check.ActiveOperationID == activeOp.ID, "expected active operation %s, got %+v", activeOp.ID, check)
 }
 
 func TestSyncTrackedAppImagesRecordsResolverError(t *testing.T) {
@@ -220,12 +197,8 @@ func TestSyncTrackedAppImagesRecordsResolverError(t *testing.T) {
 	mustNoErr(t, svc.imageTrackingPoller().Sync(context.Background()))
 
 	check := latestImageTrackingCheckForTest(t, s, tenant.ID, app.ID)
-	if check.Decision != model.AppImageTrackingDecisionResolverError {
-		t.Fatalf("expected resolver_error decision, got %+v", check)
-	}
-	if check.ResolverError != "registry timeout" {
-		t.Fatalf("expected resolver error evidence, got %+v", check)
-	}
+	testkit.Requiref(t, check.Decision == model.AppImageTrackingDecisionResolverError, "expected resolver_error decision, got %+v", check)
+	testkit.Requiref(t, check.ResolverError == "registry timeout", "expected resolver error evidence, got %+v", check)
 }
 
 func TestSyncTrackedAppImagesRecordsReplicasZeroSkip(t *testing.T) {
@@ -251,9 +224,7 @@ func TestSyncTrackedAppImagesRecordsReplicasZeroSkip(t *testing.T) {
 	}
 	app, err = s.GetApp(app.ID)
 	mustNoErr(t, err)
-	if app.Spec.Replicas != 0 {
-		t.Fatalf("expected replicas=0 after scale, got %d", app.Spec.Replicas)
-	}
+	testkit.Requiref(t, app.Spec.Replicas == 0, "expected replicas=0 after scale, got %d", app.Spec.Replicas)
 	if _, err := s.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{
 		TenantID: tenant.ID,
 		AppID:    app.ID,
@@ -267,9 +238,7 @@ func TestSyncTrackedAppImagesRecordsReplicasZeroSkip(t *testing.T) {
 	mustNoErr(t, svc.imageTrackingPoller().Sync(context.Background()))
 
 	check := latestImageTrackingCheckForTest(t, s, tenant.ID, app.ID)
-	if check.Decision != model.AppImageTrackingDecisionReplicasZero {
-		t.Fatalf("expected replicas_zero decision, got %+v", check)
-	}
+	testkit.Requiref(t, check.Decision == model.AppImageTrackingDecisionReplicasZero, "expected replicas_zero decision, got %+v", check)
 }
 
 func TestSyncTrackedAppImagesRecordsRetrySuppressed(t *testing.T) {
@@ -295,9 +264,7 @@ func TestSyncTrackedAppImagesRecordsRetrySuppressed(t *testing.T) {
 	mustNoErr(t, svc.imageTrackingPoller().Sync(context.Background()))
 
 	check := latestImageTrackingCheckForTest(t, s, tenant.ID, app.ID)
-	if check.Decision != model.AppImageTrackingDecisionRetrySuppressed {
-		t.Fatalf("expected retry_suppressed decision, got %+v", check)
-	}
+	testkit.Requiref(t, check.Decision == model.AppImageTrackingDecisionRetrySuppressed, "expected retry_suppressed decision, got %+v", check)
 }
 
 func TestRecordAppImageTrackingDecisionAcceptsKnownDecisionValues(t *testing.T) {
@@ -342,9 +309,7 @@ func TestRecordAppImageTrackingDecisionAcceptsKnownDecisionValues(t *testing.T) 
 		seen[check.Decision] = true
 	}
 	for _, decision := range decisions {
-		if !seen[decision] {
-			t.Fatalf("expected decision %s in %+v", decision, checks)
-		}
+		testkit.Requiref(t, seen[decision], "expected decision %s in %+v", decision, checks)
 	}
 }
 
@@ -394,9 +359,7 @@ func latestImageTrackingCheckForTest(t *testing.T, s *store.Store, tenantID, app
 		Limit:    1,
 	})
 	mustNoErr(t, err)
-	if len(checks) == 0 {
-		t.Fatal("expected image tracking check")
-	}
+	testkit.Require(t, len(checks) != 0, "expected image tracking check")
 	return checks[0]
 }
 

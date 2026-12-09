@@ -8,6 +8,7 @@ import (
 	"fugue/internal/api/internal/appobservation"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestObservationSequenceIsMonotonic(t *testing.T) {
@@ -17,9 +18,7 @@ func TestObservationSequenceIsMonotonic(t *testing.T) {
 	second := cache.NextSequence()
 	cache.Invalidate()
 	third := cache.NextSequence()
-	if !(first > 0 && first < second && second < third) {
-		t.Fatalf("observation sequence is not monotonic: %d %d %d", first, second, third)
-	}
+	testkit.Requiref(t, first > 0 && first < second && second < third, "observation sequence is not monotonic: %d %d %d", first, second, third)
 }
 
 func TestCacheDetachesInputsAndReads(t *testing.T) {
@@ -48,14 +47,10 @@ func TestCacheDetachesInputsAndReads(t *testing.T) {
 	cache.SetApp(id, appobservation.AppEntry{Managed: managed, Evidence: observed, OK: true, ExpiresAt: input.ExpiresAt})
 	// Mutating results must leave both the original input and the cached state intact.
 	app, hit, _ := cache.GetApp(id)
-	if !hit {
-		t.Fatal("missing direct cache entry")
-	}
+	testkit.Require(t, hit, "missing direct cache entry")
 	app.Managed.Metadata.Labels["owner"] = "caller"
 	*app.Evidence.NamespacePresent = false
-	if managed.Metadata.Labels["owner"] != "app" || !namespacePresent {
-		t.Fatal("direct cache result aliases its input")
-	}
+	testkit.Require(t, !(managed.Metadata.Labels["owner"] != "app" || !namespacePresent), "direct cache result aliases its input")
 	cache.SetList(input)
 	managed.Metadata.Labels["owner"] = "input"
 	managed.Spec.Source.ComposeDependsOn[0] = "input"
@@ -78,17 +73,13 @@ func TestCacheDetachesInputsAndReads(t *testing.T) {
 	apps[id].Metadata.Labels["owner"] = "bulk caller"
 	delete(apps, id)
 	evidence, exists := snapshot.EvidenceFor(id)
-	if !exists {
-		t.Fatal("missing list evidence")
-	}
+	testkit.Require(t, exists, "missing list evidence")
 	evidence.EvidenceSources[0] = "evidence caller"
 	for _, entry := range []appobservation.AppEntry{snapshot.App(id), getApp(t, &cache, id)} {
-		if entry.Managed.Metadata.Labels["owner"] != "app" ||
+		testkit.Requiref(t, !(entry.Managed.Metadata.Labels["owner"] != "app" ||
 			entry.Managed.Spec.Source.ComposeDependsOn[0] != "db" ||
 			entry.Managed.Status.Conditions[0].Type != "Ready" ||
-			entry.Evidence.EvidenceSources[0] != "kubernetes" || !*entry.Evidence.NamespacePresent {
-			t.Fatalf("caller wrote through the cache: %+v", entry)
-		}
+			entry.Evidence.EvidenceSources[0] != "kubernetes" || !*entry.Evidence.NamespacePresent), "caller wrote through the cache: %+v", entry)
 	}
 	cache.SetList(appobservation.ListEntry{OK: true, ClusterID: "cluster", ExpiresAt: input.ExpiresAt})
 	if entry := getApp(t, &cache, id); entry.Found {
@@ -103,9 +94,7 @@ func TestListBackoffDoesNotBlockInventoryAndInvalidationClearsIt(t *testing.T) {
 	_, err := cache.RefreshList(func() (appobservation.ListSnapshot, error) {
 		return appobservation.ListSnapshot{}, wantErr
 	})
-	if !errors.Is(err, wantErr) {
-		t.Fatalf("unexpected refresh error: %v", err)
-	}
+	testkit.Requiref(t, errors.Is(err, wantErr), "unexpected refresh error: %v", err)
 	unexpected := func() (appobservation.ListSnapshot, error) {
 		t.Fatal("list fetch ran during backoff")
 		return appobservation.ListSnapshot{}, nil
@@ -119,16 +108,12 @@ func TestListBackoffDoesNotBlockInventoryAndInvalidationClearsIt(t *testing.T) {
 		t.Fatalf("list backoff blocked an inventory fetch: %v", err)
 	}
 	cache.Invalidate()
-	if !cache.ListRefreshAllowed(time.Now()) {
-		t.Fatal("invalidation did not clear list backoff")
-	}
+	testkit.Require(t, cache.ListRefreshAllowed(time.Now()), "invalidation did not clear list backoff")
 }
 
 func getApp(t *testing.T, cache *appobservation.Cache, id string) appobservation.AppEntry {
 	t.Helper()
 	entry, ok, expired := cache.GetObservedApp(id)
-	if !ok || expired {
-		t.Fatalf("expected a fresh app entry: ok=%v expired=%v", ok, expired)
-	}
+	testkit.Requiref(t, !(!ok || expired), "expected a fresh app entry: ok=%v expired=%v", ok, expired)
 	return entry
 }

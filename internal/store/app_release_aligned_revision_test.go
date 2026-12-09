@@ -7,14 +7,13 @@ import (
 
 	"fugue/internal/model"
 	retirement "fugue/internal/releaseretirement/contract"
+	"fugue/internal/testkit"
 )
 
 func TestAlignedReleaseRevisionContractKeepsServingRelease(t *testing.T) {
 	r := model.AppRelease{Role: model.AppReleaseRoleStable, Status: model.AppReleaseStatusServing,
 		DeploymentName: "canonical", ServiceName: "canonical", RevisionWorkload: &model.AppReleaseWorkload{DeploymentName: "original", ServiceName: "original"}}
-	if retirement.AwaitingDrain(r) || !retirement.HasAlignedRevision(r) {
-		t.Fatal("workload withdrawal was confused with release retirement")
-	}
+	testkit.Require(t, !(retirement.AwaitingDrain(r) || !retirement.HasAlignedRevision(r)), "workload withdrawal was confused with release retirement")
 	for _, scenario := range []string{"same_target", "same_service", "not_serving", "unbound", "empty_target"} {
 		copy := r
 		switch scenario {
@@ -29,9 +28,7 @@ func TestAlignedReleaseRevisionContractKeepsServingRelease(t *testing.T) {
 		case "empty_target":
 			copy.DeploymentName = ""
 		}
-		if retirement.HasAlignedRevision(copy) {
-			t.Fatal("unsafe aligned revision discovered", scenario)
-		}
+		testkit.Require(t, !retirement.HasAlignedRevision(copy), "unsafe aligned revision discovered", scenario)
 	}
 }
 
@@ -55,17 +52,13 @@ func TestAlignedReleaseRevisionPostgresDiscovery(t *testing.T) {
 			count++
 		}
 	}
-	if count != 1 {
-		t.Fatal("Postgres omitted aligned stable original workload", targets)
-	}
+	testkit.Require(t, count == 1, "Postgres omitted aligned stable original workload", targets)
 	if _, err := s.db.Exec(`UPDATE fugue_app_releases SET service_name='original' WHERE app_id=$1`, app.ID); err != nil {
 		t.Fatal(err)
 	}
 	targets, err = s.ListAppReleaseRetirementTargets(context.Background())
 	mustNoErr(t, err)
 	for _, target := range targets {
-		if target.AppID == app.ID {
-			t.Fatal("Postgres queued a release whose Service still uses the original workload")
-		}
+		testkit.Require(t, target.AppID != app.ID, "Postgres queued a release whose Service still uses the original workload")
 	}
 }

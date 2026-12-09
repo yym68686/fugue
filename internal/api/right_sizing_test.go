@@ -11,6 +11,7 @@ import (
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestAppResourceRecommendationIgnoresLegacyAggregateSamples(t *testing.T) {
@@ -95,15 +96,9 @@ func TestApplyAppRightSizingRecommendationQueuesDeployForAppAndPostgres(t *testi
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	recommendation, op, alreadyCurrent, err := server.applyAppRightSizingRecommendation(context.Background(), app, 24, 3, model.ActorTypeAPIKey, "test-key")
 	mustNoErr(t, err)
-	if alreadyCurrent {
-		t.Fatal("expected recommendation to queue a deploy")
-	}
-	if op == nil || op.DesiredSpec == nil {
-		t.Fatalf("expected deploy operation with desired spec, got %+v", op)
-	}
-	if !recommendation.App.Ready || len(recommendation.BackingServices) != 1 || !recommendation.BackingServices[0].Ready {
-		t.Fatalf("expected ready app and postgres recommendations, got %+v", recommendation)
-	}
+	testkit.Require(t, !alreadyCurrent, "expected recommendation to queue a deploy")
+	testkit.Requiref(t, !(op == nil || op.DesiredSpec == nil), "expected deploy operation with desired spec, got %+v", op)
+	testkit.Requiref(t, !(!recommendation.App.Ready || len(recommendation.BackingServices) != 1 || !recommendation.BackingServices[0].Ready), "expected ready app and postgres recommendations, got %+v", recommendation)
 
 	if got := op.DesiredSpec.Resources; got == nil || got.CPUMilliCores != 30 || got.MemoryMebibytes != 128 || got.MemoryLimitMebibytes != 256 {
 		t.Fatalf("unexpected app desired resources: %+v", got)
@@ -112,12 +107,8 @@ func TestApplyAppRightSizingRecommendationQueuesDeployForAppAndPostgres(t *testi
 		t.Fatalf("expected postgres desired resources, got %+v", op.DesiredSpec.Postgres)
 	}
 	postgresResources := op.DesiredSpec.Postgres.Resources
-	if postgresResources.CPUMilliCores != 60 || postgresResources.CPULimitMilliCores != 0 {
-		t.Fatalf("unexpected postgres CPU recommendation: %+v", postgresResources)
-	}
-	if postgresResources.MemoryMebibytes != 256 || postgresResources.MemoryLimitMebibytes != 384 {
-		t.Fatalf("unexpected postgres memory recommendation: %+v", postgresResources)
-	}
+	testkit.Requiref(t, !(postgresResources.CPUMilliCores != 60 || postgresResources.CPULimitMilliCores != 0), "unexpected postgres CPU recommendation: %+v", postgresResources)
+	testkit.Requiref(t, !(postgresResources.MemoryMebibytes != 256 || postgresResources.MemoryLimitMebibytes != 384), "unexpected postgres memory recommendation: %+v", postgresResources)
 }
 
 func TestAutoRightSizingQueuesSafeDownscaleWithoutPostgres(t *testing.T) {
@@ -168,30 +159,18 @@ func TestAutoRightSizingQueuesSafeDownscaleWithoutPostgres(t *testing.T) {
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	recommendation, op, alreadyCurrent, err := server.applyAutoAppRightSizingRecommendation(app, 24, 3)
 	mustNoErr(t, err)
-	if alreadyCurrent || op == nil || op.DesiredSpec == nil {
-		t.Fatalf("expected auto right-sizing to queue safe downscale, already_current=%v op=%+v", alreadyCurrent, op)
-	}
+	testkit.Requiref(t, !(alreadyCurrent || op == nil || op.DesiredSpec == nil), "expected auto right-sizing to queue safe downscale, already_current=%v op=%+v", alreadyCurrent, op)
 	if got := op.RequestedByID; got != rightSizingAutoDownscaleRequestedByID {
 		t.Fatalf("expected downscale requester %q, got %q", rightSizingAutoDownscaleRequestedByID, got)
 	}
 	resources := op.DesiredSpec.Resources
-	if resources == nil {
-		t.Fatal("expected desired app resources")
-	}
-	if op.Type != model.OperationTypeAppMemoryResize || resources.CPUMilliCores != 500 || resources.MemoryMebibytes != 384 || resources.MemoryLimitMebibytes != 1024 {
-		t.Fatalf("expected memory-first request-only downscale below creation default, got %+v", resources)
-	}
-	if !reflect.DeepEqual(op.DesiredSpec.Postgres, app.Spec.Postgres) {
-		t.Fatalf("request-only resizing must preserve postgres resources, got %+v", op.DesiredSpec.Postgres)
-	}
-	if !recommendation.App.Ready || len(recommendation.BackingServices) != 1 || !recommendation.BackingServices[0].Ready {
-		t.Fatalf("expected ready app and postgres recommendations, got %+v", recommendation)
-	}
+	testkit.Require(t, resources != nil, "expected desired app resources")
+	testkit.Requiref(t, !(op.Type != model.OperationTypeAppMemoryResize || resources.CPUMilliCores != 500 || resources.MemoryMebibytes != 384 || resources.MemoryLimitMebibytes != 1024), "expected memory-first request-only downscale below creation default, got %+v", resources)
+	testkit.Requiref(t, reflect.DeepEqual(op.DesiredSpec.Postgres, app.Spec.Postgres), "request-only resizing must preserve postgres resources, got %+v", op.DesiredSpec.Postgres)
+	testkit.Requiref(t, !(!recommendation.App.Ready || len(recommendation.BackingServices) != 1 || !recommendation.BackingServices[0].Ready), "expected ready app and postgres recommendations, got %+v", recommendation)
 	operations, err := stateStore.ListOperationsByApp(tenant.ID, false, app.ID)
 	mustNoErr(t, err)
-	if len(operations) != 1 {
-		t.Fatalf("expected one auto deploy operation, got %+v", operations)
-	}
+	testkit.Requiref(t, len(operations) == 1, "expected one auto deploy operation, got %+v", operations)
 }
 
 func TestAutoRightSizingActiveDeployReturnsBenignSkip(t *testing.T) {
@@ -225,9 +204,7 @@ func TestAutoRightSizingActiveDeployReturnsBenignSkip(t *testing.T) {
 		DesiredSpec:     &desired,
 	})
 	mustNoErr(t, err)
-	if outcome.Decision != store.AutoscalingDeployDecisionQueued {
-		t.Fatalf("expected active operation queued, outcome=%+v", outcome)
-	}
+	testkit.Requiref(t, outcome.Decision == store.AutoscalingDeployDecisionQueued, "expected active operation queued, outcome=%+v", outcome)
 	samples := rightSizingUsageSamples(tenant.ID, model.ClusterNodeWorkloadKindApp, app.ID, []rightSizingUsageValue{
 		{cpuMilli: 20, memoryMiB: 64},
 		{cpuMilli: 30, memoryMiB: 80},
@@ -238,9 +215,7 @@ func TestAutoRightSizingActiveDeployReturnsBenignSkip(t *testing.T) {
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	_, op, alreadyCurrent, err := server.applyAutoAppRightSizingRecommendation(app, 24, 3)
 	mustNoErr(t, err)
-	if !alreadyCurrent || op != nil {
-		t.Fatalf("expected active deploy benign skip, already_current=%v op=%+v", alreadyCurrent, op)
-	}
+	testkit.Requiref(t, !(!alreadyCurrent || op != nil), "expected active deploy benign skip, already_current=%v op=%+v", alreadyCurrent, op)
 	operations, err := stateStore.ListOperationsByApp(tenant.ID, false, app.ID)
 	mustNoErr(t, err)
 	if len(operations) != 1 || operations[0].ID != activeOp.ID {
@@ -285,23 +260,17 @@ func TestAutoRightSizingAlreadyCurrentReturnsBenignSkipWithoutOperation(t *testi
 	app, _ = stateStore.GetApp(app.ID)
 	_, first, alreadyCurrent, err := server.applyAutoAppRightSizingRecommendation(app, 24, 3)
 	mustNoErr(t, err)
-	if alreadyCurrent || first == nil {
-		t.Fatalf("expected first recommendation to queue operation, already_current=%v op=%+v", alreadyCurrent, first)
-	}
+	testkit.Requiref(t, !(alreadyCurrent || first == nil), "expected first recommendation to queue operation, already_current=%v op=%+v", alreadyCurrent, first)
 	if _, err := stateStore.CompleteManagedOperation(first.ID, "/tmp/demo.yaml", "autoscaling applied"); err != nil {
 		t.Fatalf("complete first autoscaling operation: %v", err)
 	}
 
 	_, duplicate, alreadyCurrent, err := server.applyAutoAppRightSizingRecommendation(app, 24, 3)
 	mustNoErr(t, err)
-	if !alreadyCurrent || duplicate != nil {
-		t.Fatalf("expected already-current benign skip, already_current=%v op=%+v", alreadyCurrent, duplicate)
-	}
+	testkit.Requiref(t, !(!alreadyCurrent || duplicate != nil), "expected already-current benign skip, already_current=%v op=%+v", alreadyCurrent, duplicate)
 	operations, err := stateStore.ListOperationsByApp(tenant.ID, false, app.ID)
 	mustNoErr(t, err)
-	if len(operations) != 1 {
-		t.Fatalf("expected no duplicate operation after already-current skip, got %+v", operations)
-	}
+	testkit.Requiref(t, len(operations) == 1, "expected no duplicate operation after already-current skip, got %+v", operations)
 }
 
 func TestAutoRightSizingRecentOOMPreservesMemoryButAllowsCPURequestDownscale(t *testing.T) {
@@ -342,17 +311,13 @@ func TestAutoRightSizingRecentOOMPreservesMemoryButAllowsCPURequestDownscale(t *
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	_, op, alreadyCurrent, err := server.applyAutoAppRightSizingRecommendation(app, 24, 3)
 	mustNoErr(t, err)
-	if alreadyCurrent || op == nil || op.DesiredSpec == nil || op.DesiredSpec.Resources == nil {
-		t.Fatalf("expected recent OOM to preserve memory while queuing CPU request downscale, already_current=%v op=%+v", alreadyCurrent, op)
-	}
+	testkit.Requiref(t, !(alreadyCurrent || op == nil || op.DesiredSpec == nil || op.DesiredSpec.Resources == nil), "expected recent OOM to preserve memory while queuing CPU request downscale, already_current=%v op=%+v", alreadyCurrent, op)
 	if got := op.DesiredSpec.Resources; got.CPUMilliCores != 90 || got.MemoryMebibytes != 2048 || got.MemoryLimitMebibytes != 4096 {
 		t.Fatalf("expected CPU-only request downscale with OOM memory preserved, got %+v", got)
 	}
 	operations, err := stateStore.ListOperationsByApp(tenant.ID, false, app.ID)
 	mustNoErr(t, err)
-	if len(operations) != 2 {
-		t.Fatalf("expected prior OOM operation and CPU-only downscale, got %+v", operations)
-	}
+	testkit.Requiref(t, len(operations) == 2, "expected prior OOM operation and CPU-only downscale, got %+v", operations)
 }
 
 func TestAutoRightSizingQueuesMaterialAppIncreaseWithoutPostgres(t *testing.T) {
@@ -401,9 +366,7 @@ func TestAutoRightSizingQueuesMaterialAppIncreaseWithoutPostgres(t *testing.T) {
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	_, op, alreadyCurrent, err := server.applyAutoAppRightSizingRecommendation(app, 24, 3)
 	mustNoErr(t, err)
-	if alreadyCurrent || op == nil || op.DesiredSpec == nil {
-		t.Fatalf("expected material app increase to queue deploy, already_current=%v op=%+v", alreadyCurrent, op)
-	}
+	testkit.Requiref(t, !(alreadyCurrent || op == nil || op.DesiredSpec == nil), "expected material app increase to queue deploy, already_current=%v op=%+v", alreadyCurrent, op)
 	if got := op.RequestedByID; got != rightSizingAutoApplyRequestedByID {
 		t.Fatalf("expected auto right-sizing requester %q, got %q", rightSizingAutoApplyRequestedByID, got)
 	}
@@ -411,9 +374,7 @@ func TestAutoRightSizingQueuesMaterialAppIncreaseWithoutPostgres(t *testing.T) {
 		t.Fatalf("auto right-sizing must not mutate postgres resources, got %+v", op.DesiredSpec.Postgres)
 	}
 	resources := op.DesiredSpec.Resources
-	if resources == nil || resources.CPUMilliCores <= 100 || resources.MemoryMebibytes <= 128 {
-		t.Fatalf("expected app resources to increase, got %+v", resources)
-	}
+	testkit.Requiref(t, !(resources == nil || resources.CPUMilliCores <= 100 || resources.MemoryMebibytes <= 128), "expected app resources to increase, got %+v", resources)
 }
 
 func TestAutoRightSizingAdmissionBlocksUnsupportedRWO(t *testing.T) {
@@ -424,9 +385,7 @@ func TestAutoRightSizingAdmissionBlocksUnsupportedRWO(t *testing.T) {
 	}
 	reason, err := (&Server{}).autoRightSizingAdmission(model.App{}, desired, nil)
 	mustNoErr(t, err)
-	if !strings.Contains(reason, "requires in-place resource changes") {
-		t.Fatalf("expected in-place resource change requirement, got %q", reason)
-	}
+	testkit.Requiref(t, strings.Contains(reason, "requires in-place resource changes"), "expected in-place resource change requirement, got %q", reason)
 }
 
 func TestAutoRightSizingAdmissionRequiresInPlaceForMountableRWO(t *testing.T) {
@@ -441,9 +400,7 @@ func TestAutoRightSizingAdmissionRequiresInPlaceForMountableRWO(t *testing.T) {
 	for _, policy := range []string{"", model.AppStorageWriterPolicyExclusive} {
 		desired.PersistentStorage.WriterPolicy = policy
 		reason, err := (&Server{}).autoRightSizingAdmission(model.App{}, desired, nil)
-		if err != nil || reason != "persistent single-writer storage requires in-place resource changes" {
-			t.Fatalf("policy %q allowed a replacement resize: reason=%q err=%v", policy, reason, err)
-		}
+		testkit.Requiref(t, !(err != nil || reason != "persistent single-writer storage requires in-place resource changes"), "policy %q allowed a replacement resize: reason=%q err=%v", policy, reason, err)
 	}
 	desired.PersistentStorage.WriterPolicy = model.AppStorageWriterPolicyAllowOverlap
 	if reason, err := (&Server{}).autoRightSizingAdmission(model.App{}, desired, nil); err != nil || reason != "" {
@@ -462,9 +419,7 @@ func TestAutoRightSizingAdmissionAllowsSharedRWX(t *testing.T) {
 		},
 	}
 	reason, err := (&Server{}).autoRightSizingAdmission(model.App{}, desired, nil)
-	if err != nil || reason != "" {
-		t.Fatalf("expected shared RWX admission to pass, reason=%q err=%v", reason, err)
-	}
+	testkit.Requiref(t, !(err != nil || reason != ""), "expected shared RWX admission to pass, reason=%q err=%v", reason, err)
 }
 
 func TestAutoRightSizingAdmissionBlocksInsufficientActualCPUHeadroom(t *testing.T) {
@@ -490,9 +445,7 @@ func TestAutoRightSizingAdmissionBlocksInsufficientActualCPUHeadroom(t *testing.
 		Resources: &model.ResourceSpec{CPUMilliCores: 25, MemoryMebibytes: 256},
 	}
 	reason, err := server.autoRightSizingAdmission(model.App{}, desired, &model.ResourceSpec{CPUMilliCores: 200})
-	if err == nil || reason != "" || !strings.Contains(err.Error(), "actual CPU headroom") {
-		t.Fatalf("expected actual CPU headroom rejection, reason=%q err=%v", reason, err)
-	}
+	testkit.Requiref(t, !(err == nil || reason != "" || !strings.Contains(err.Error(), "actual CPU headroom")), "expected actual CPU headroom rejection, reason=%q err=%v", reason, err)
 }
 
 func TestAutoRightSizingAdmissionIgnoresCPURequestPressure(t *testing.T) {
@@ -519,9 +472,7 @@ func TestAutoRightSizingAdmissionIgnoresCPURequestPressure(t *testing.T) {
 		Resources: &model.ResourceSpec{CPUMilliCores: 25, MemoryMebibytes: 256},
 	}
 	reason, err := server.autoRightSizingAdmission(model.App{}, desired, &model.ResourceSpec{CPUMilliCores: 500})
-	if err != nil || reason != "" {
-		t.Fatalf("expected request pressure to be ignored when actual CPU and memory are safe, reason=%q err=%v", reason, err)
-	}
+	testkit.Requiref(t, !(err != nil || reason != ""), "expected request pressure to be ignored when actual CPU and memory are safe, reason=%q err=%v", reason, err)
 }
 
 func TestAutoRightSizingAdmissionBlocksInsufficientMemory(t *testing.T) {
@@ -547,9 +498,7 @@ func TestAutoRightSizingAdmissionBlocksInsufficientMemory(t *testing.T) {
 		Resources: &model.ResourceSpec{CPUMilliCores: 25, MemoryMebibytes: 256},
 	}
 	reason, err := server.autoRightSizingAdmission(model.App{}, desired, &model.ResourceSpec{CPUMilliCores: 200})
-	if err == nil || reason != "" || !strings.Contains(err.Error(), "schedulable memory") {
-		t.Fatalf("expected memory rejection, reason=%q err=%v", reason, err)
-	}
+	testkit.Requiref(t, !(err == nil || reason != "" || !strings.Contains(err.Error(), "schedulable memory")), "expected memory rejection, reason=%q err=%v", reason, err)
 }
 
 func TestAutoRightSizingFailureBackoffMatchesTargetResources(t *testing.T) {
@@ -574,9 +523,7 @@ func TestAutoRightSizingFailureBackoffMatchesTargetResources(t *testing.T) {
 	}
 	server := &Server{store: stateStore}
 	blocked, err := server.appHasRecentAutoRightSizingFailure(app, desired, time.Now().Add(-rightSizingAutoFailureBackoff))
-	if err != nil || !blocked {
-		t.Fatalf("expected matching failure backoff, blocked=%t err=%v", blocked, err)
-	}
+	testkit.Requiref(t, !(err != nil || !blocked), "expected matching failure backoff, blocked=%t err=%v", blocked, err)
 }
 
 func TestAutoRightSizingQueuesMemoryOnlyDownscaleBelowCreationDefault(t *testing.T) {
@@ -611,17 +558,11 @@ func TestAutoRightSizingQueuesMemoryOnlyDownscaleBelowCreationDefault(t *testing
 			mustNoErr(t, stateStore.SyncManagedAppObservedStatus(app.ID, "ready", 1, "serving", nil, nil, nil))
 			app, _ = stateStore.GetApp(app.ID)
 			_, op, alreadyCurrent, err := server.applyAutoAppRightSizingRecommendation(app, 24, 3)
-			if err != nil || alreadyCurrent || op == nil || op.DesiredSpec == nil || op.DesiredSpec.Resources == nil {
-				t.Fatalf("expected memory-only resize, op=%+v already_current=%t err=%v", op, alreadyCurrent, err)
-			}
+			testkit.Requiref(t, !(err != nil || alreadyCurrent || op == nil || op.DesiredSpec == nil || op.DesiredSpec.Resources == nil), "expected memory-only resize, op=%+v already_current=%t err=%v", op, alreadyCurrent, err)
 			got := op.DesiredSpec.Resources
-			if op.Type != model.OperationTypeAppMemoryResize || op.RequestedByID != rightSizingAutoDownscaleRequestedByID || got.CPUMilliCores != 20 || got.MemoryMebibytes != test.wantRequest || got.MemoryLimitMebibytes != test.wantLimit {
-				t.Fatalf("unexpected memory-only operation: op=%+v resources=%+v", op, got)
-			}
+			testkit.Requiref(t, !(op.Type != model.OperationTypeAppMemoryResize || op.RequestedByID != rightSizingAutoDownscaleRequestedByID || got.CPUMilliCores != 20 || got.MemoryMebibytes != test.wantRequest || got.MemoryLimitMebibytes != test.wantLimit), "unexpected memory-only operation: op=%+v resources=%+v", op, got)
 			_, duplicate, _, err := server.applyAutoAppRightSizingRecommendation(app, 24, 3)
-			if err != nil || duplicate != nil {
-				t.Fatalf("memory resize must retain active-operation deduplication: op=%+v err=%v", duplicate, err)
-			}
+			testkit.Requiref(t, !(err != nil || duplicate != nil), "memory resize must retain active-operation deduplication: op=%+v err=%v", duplicate, err)
 		})
 	}
 }

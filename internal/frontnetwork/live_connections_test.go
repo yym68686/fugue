@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func liveFixture() (Request, LiveConnections, time.Time) {
@@ -22,13 +23,9 @@ func liveFixture() (Request, LiveConnections, time.Time) {
 func TestLiveFrontSocketBindsExactIdentityWithoutPersistingPeer(t *testing.T) {
 	query, connections, now := liveFixture()
 	sample, err := SampleFromLiveConnections(query, connections, now)
-	if err != nil || sample.RTTMS == nil || *sample.RTTMS != 170.5 || sample.RetransmittedSegments != 1 || sample.Scope != "tcp_peer:203.0.113.0/24" {
-		t.Fatal(sample, err)
-	}
+	testkit.Require(t, !(err != nil || sample.RTTMS == nil || *sample.RTTMS != 170.5 || sample.RetransmittedSegments != 1 || sample.Scope != "tcp_peer:203.0.113.0/24"), sample, err)
 	raw, _ := json.Marshal(sample)
-	if strings.Contains(string(raw), query.RemoteAddr) {
-		t.Fatal("retained transient peer endpoint")
-	}
+	testkit.Require(t, !strings.Contains(string(raw), query.RemoteAddr), "retained transient peer endpoint")
 	for _, edit := range []func(*LiveConnections){
 		func(value *LiveConnections) { value.Count++ },
 		func(value *LiveConnections) { value.Active[0].Slot = "a" },
@@ -48,18 +45,14 @@ func TestLiveFrontSocketBindsExactIdentityWithoutPersistingPeer(t *testing.T) {
 	}
 	connections.Active[0].TCPInfo = map[string]json.RawMessage{"tcp_info_available": json.RawMessage("false")}
 	sample, err = SampleFromLiveConnections(query, connections, now)
-	if err != nil || sample.RTTMS != nil || sample.SegmentsOut != 0 {
-		t.Fatal("unavailable TCP_INFO did not remain unknown", sample, err)
-	}
+	testkit.Require(t, !(err != nil || sample.RTTMS != nil || sample.SegmentsOut != 0), "unavailable TCP_INFO did not remain unknown", sample, err)
 }
 
 func TestReadAPIRequiresTransportWitnessAndRejectsRedirect(t *testing.T) {
 	for _, scenario := range []string{"valid", "missing_backend", "redirect"} {
 		t.Run(scenario, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-				if request.URL.Path != "/v1/edge/network-observation" || request.Header.Get("Authorization") != "Bearer scoped" {
-					t.Error("incorrect credential destination")
-				}
+				testkit.Check(t, !(request.URL.Path != "/v1/edge/network-observation" || request.Header.Get("Authorization") != "Bearer scoped"), "incorrect credential destination")
 				if scenario == "redirect" {
 					http.Redirect(writer, request, "https://untrusted.example.test", http.StatusTemporaryRedirect)
 					return
@@ -75,9 +68,7 @@ func TestReadAPIRequiresTransportWitnessAndRejectsRedirect(t *testing.T) {
 			}))
 			defer server.Close()
 			_, err := ReadAPI(context.Background(), server.Client(), server.URL, "scoped", "edge-a", "group-a", "b", "203.0.113.1:41000")
-			if (err == nil) != (scenario == "valid") {
-				t.Fatal(scenario, err)
-			}
+			testkit.Require(t, (err == nil) == (scenario == "valid"), scenario, err)
 		})
 	}
 }

@@ -1,6 +1,7 @@
 package edgeactivationpg
 
 import (
+	"fugue/internal/testkit"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -46,18 +47,12 @@ func TestEdgeActivationWritesStayInTheirRepository(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if !owners[rel] && mutation.Match(source) {
-				t.Errorf("%s: activation writes must go through the private transaction repository", rel)
-			}
+			testkit.Checkf(t, !(!owners[rel] && mutation.Match(source)), "%s: activation writes must go through the private transaction repository", rel)
 			for call, adapter := range adapters {
-				if rel != adapter && strings.Contains(string(source), call) {
-					t.Errorf("%s: %s belongs to the scoped Store adapter %s", rel, call, adapter)
-				}
+				testkit.Checkf(t, !(rel != adapter && strings.Contains(string(source), call)), "%s: %s belongs to the scoped Store adapter %s", rel, call, adapter)
 			}
 			return nil
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 	}
 }

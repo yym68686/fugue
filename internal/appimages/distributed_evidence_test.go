@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestDistributedEvidenceIndexesOnlyAuthorizedApps(t *testing.T) {
@@ -37,14 +38,10 @@ func TestDistributedEvidenceIndexesOnlyAuthorizedApps(t *testing.T) {
 		t.Fatalf("foreign location affected scoped timestamp: %s", got)
 	}
 	measurement := evidence.Measure("own", Candidate{ImageRef: ref, Current: true})
-	if !measurement.Available || !measurement.HasSize || measurement.SizeBytes != 110 ||
-		measurement.Digest != digest || measurement.Status != ProjectImageUsageMeasurementComplete {
-		t.Fatalf("authorized measurement: %+v", measurement)
-	}
+	testkit.Requiref(t, !(!measurement.Available || !measurement.HasSize || measurement.SizeBytes != 110 ||
+		measurement.Digest != digest || measurement.Status != ProjectImageUsageMeasurementComplete), "authorized measurement: %+v", measurement)
 	measurement = evidence.Measure("foreign", Candidate{ImageRef: foreignRef})
-	if measurement.Available || measurement.HadFreshEvidence || measurement.HasSize {
-		t.Fatalf("foreign app evidence was retained: %+v", measurement)
-	}
+	testkit.Requiref(t, !(measurement.Available || measurement.HadFreshEvidence || measurement.HasSize), "foreign app evidence was retained: %+v", measurement)
 }
 
 func TestMergeProjectImageMeasurementReasonsIsStableAndUnique(t *testing.T) {
@@ -59,9 +56,7 @@ func TestMergeProjectImageMeasurementReasonsIsStableAndUnique(t *testing.T) {
 		ProjectImageUsageReasonSizeConflict,
 		ProjectImageUsageReasonStaleInventory,
 	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("measurement reasons = %#v, want stable unique order %#v", got, want)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(got, want), "measurement reasons = %#v, want stable unique order %#v", got, want)
 }
 
 func TestDistributedImageCandidateMeasurementReportsKnownDigestLocationConflict(t *testing.T) {
@@ -107,9 +102,7 @@ func TestDistributedImageCandidateMeasurementReportsKnownDigestLocationConflict(
 	}
 
 	measurement := distributedImageCandidateMeasurementFor(model.App{ID: appID}, candidate, evidence)
-	if measurement.digest != canonicalDigest || measurement.hasSize || !measurement.digestConflict {
-		t.Fatalf("expected canonical digest with unavailable conflicting location evidence, got %#v", measurement)
-	}
+	testkit.Requiref(t, !(measurement.digest != canonicalDigest || measurement.hasSize || !measurement.digestConflict), "expected canonical digest with unavailable conflicting location evidence, got %#v", measurement)
 	if want := []string{ProjectImageUsageReasonDigestConflict}; !reflect.DeepEqual(measurement.reasons, want) {
 		t.Fatalf("expected stable location digest-conflict attribution, got %#v", measurement.reasons)
 	}
@@ -163,12 +156,8 @@ func TestDistributedImageCandidateMeasurementIgnoresMismatchedRuntimeGeneration(
 	}
 
 	measurement := distributedImageCandidateMeasurementFor(model.App{ID: appID}, candidate, evidence)
-	if measurement.digest != sourceDigest || measurement.sizeBytes != 110 || !measurement.hasSize || !measurement.complete {
-		t.Fatalf("expected only the source generation's complete measurement, got %#v", measurement)
-	}
-	if measurement.digestConflict || measurement.sizeConflict || len(measurement.reasons) != 0 {
-		t.Fatalf("expected mismatched runtime generation to be excluded from measurement evidence, got %#v", measurement)
-	}
+	testkit.Requiref(t, !(measurement.digest != sourceDigest || measurement.sizeBytes != 110 || !measurement.hasSize || !measurement.complete), "expected only the source generation's complete measurement, got %#v", measurement)
+	testkit.Requiref(t, !(measurement.digestConflict || measurement.sizeConflict || len(measurement.reasons) != 0), "expected mismatched runtime generation to be excluded from measurement evidence, got %#v", measurement)
 }
 
 func TestDistributedRuntimeImageReferenceCoherence(t *testing.T) {

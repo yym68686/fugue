@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
+	"fugue/internal/testkit"
 )
 
 func TestConsumerMembershipRetainsSilentEdgesAndBlocksPartialConvergence(t *testing.T) {
@@ -45,31 +46,19 @@ func TestConsumerMembershipRetainsSilentEdgesAndBlocksPartialConvergence(t *test
 		Convergence []model.PlatformConsumerConvergenceStatus `json:"convergence"`
 	}
 	mustDecodeJSON(t, response, &body)
-	if len(body.Convergence) != 1 {
-		t.Fatal(body)
-	}
+	testkit.Require(t, len(body.Convergence) == 1, body)
 	// This fixture has no real artifact/release record, so its observed
 	// heartbeat remains unknown under the authoritative binding gate.
 	status := body.Convergence[0]
-	if status.RequiredExpected != 2 || status.RequiredObserved != 1 || status.RequiredPassing != 0 || status.Pass {
-		t.Fatal("silent edge disappeared from required membership", status)
-	}
+	testkit.Require(t, !(status.RequiredExpected != 2 || status.RequiredObserved != 1 || status.RequiredPassing != 0 || status.Pass), "silent edge disappeared from required membership", status)
 	gate := server.validateReleaseSetConvergence(context.Background(), model.PlatformArtifact{ID: set.ReleaseSetID})
-	if gate.Pass {
-		t.Fatal("partial cohort passed full promotion", gate)
-	}
+	testkit.Require(t, !gate.Pass, "partial cohort passed full promotion", gate)
 	// The same membership source feeds initial prepare, independently of health.
 	topology, err := server.platformConsumerTopology(context.Background(), model.Principal{})
-	if err != nil || len(topology.EdgeNodes) != 2 {
-		t.Fatal("prepare topology discarded silent edge", topology, err)
-	}
+	testkit.Require(t, !(err != nil || len(topology.EdgeNodes) != 2), "prepare topology discarded silent edge", topology, err)
 	// Only authoritative removal, rather than silence, can remove an expectation.
 	projected := platformcontrol.ProjectExpectedConsumerSetToTopology(set, platformcontrol.ExpectedConsumerTopology{EdgeNodes: activeEdgeNodesForPolicy(nodes, []model.ClusterNodePolicyStatus{{NodeName: "edge-current"}})})
-	if projected.RequiredCardinality != 1 {
-		t.Fatal("authoritative removal ignored", projected)
-	}
+	testkit.Require(t, projected.RequiredCardinality == 1, "authoritative removal ignored", projected)
 	stored, err := state.GetPlatformExpectedConsumerSet(set.ID)
-	if err != nil || stored.RequiredCardinality != 2 {
-		t.Fatal("immutable expected set changed", err)
-	}
+	testkit.Require(t, !(err != nil || stored.RequiredCardinality != 2), "immutable expected set changed", err)
 }

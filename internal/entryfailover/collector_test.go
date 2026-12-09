@@ -7,26 +7,21 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 )
 
 func TestProbeRPCRequiresSignedScopedRequest(t *testing.T) {
 	public, private, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	der, err := x509.MarshalPKIXPublicKey(public)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	verificationKey := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})
 	policy := testPolicy()
 	policy.Vantages = append(policy.Vantages, Vantage{ID: "remote", Transport: "ssh", SSHHost: "separate", BinaryPath: "/usr/local/bin/fugue-entry-failover", PublicKeyPath: "/etc/fugue-entry-failover/signing.pub"})
 	signed, err := Sign(policy, "signer", private)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	request := ProbeRPCRequest{Schema: PolicySchema, SignedPolicy: signed, TargetID: "west", VantageID: "remote", Nonce: strings.Repeat("a", 32)}
 	raw, _ := json.Marshal(request)
 	ctx, cancel := context.WithCancel(context.Background())

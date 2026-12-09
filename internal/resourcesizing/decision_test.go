@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestAutoRightSizingMixedDirectionPrioritizesMaterialUpscale(t *testing.T) {
@@ -21,18 +22,10 @@ func TestAutoRightSizingMixedDirectionPrioritizesMaterialUpscale(t *testing.T) {
 	}
 
 	decision := AutomaticChange(current, recommended)
-	if !decision.Allowed {
-		t.Fatal("expected a material CPU increase to be allowed even when memory recommendations decrease")
-	}
-	if decision.Downscale {
-		t.Fatal("expected mixed-direction recommendation to be treated as an upscale")
-	}
-	if decision.RequestedByID != model.OperationRequestedByRightSizing {
-		t.Fatalf("expected upscale requester %q, got %q", model.OperationRequestedByRightSizing, decision.RequestedByID)
-	}
-	if decision.Resources == nil {
-		t.Fatal("expected an upscale resource target")
-	}
+	testkit.Require(t, decision.Allowed, "expected a material CPU increase to be allowed even when memory recommendations decrease")
+	testkit.Require(t, !decision.Downscale, "expected mixed-direction recommendation to be treated as an upscale")
+	testkit.Requiref(t, decision.RequestedByID == model.OperationRequestedByRightSizing, "expected upscale requester %q, got %q", model.OperationRequestedByRightSizing, decision.RequestedByID)
+	testkit.Require(t, decision.Resources != nil, "expected an upscale resource target")
 	if got := decision.Resources.CPUMilliCores; got != recommended.CPUMilliCores {
 		t.Fatalf("expected CPU request to increase to %dm, got %dm", recommended.CPUMilliCores, got)
 	}
@@ -96,19 +89,13 @@ func TestAutoRightSizingCPURequestDownscaleConvergesDirectly(t *testing.T) {
 			t.Parallel()
 
 			decision := AutomaticChange(test.current, test.recommended)
-			if !decision.Allowed || !decision.Downscale || decision.Resources == nil {
-				t.Fatalf("expected CPU downscale, got %+v", decision)
-			}
+			testkit.Requiref(t, !(!decision.Allowed || !decision.Downscale || decision.Resources == nil), "expected CPU downscale, got %+v", decision)
 			if got := decision.Resources.CPUMilliCores; got != test.wantCPU {
 				t.Fatalf("expected CPU target %dm, got %dm", test.wantCPU, got)
 			}
 			current := *test.current
-			if decision.Resources.CPUMilliCores >= current.CPUMilliCores {
-				t.Fatalf("downscale must lower CPU from %dm, got %dm", current.CPUMilliCores, decision.Resources.CPUMilliCores)
-			}
-			if decision.Resources.MemoryMebibytes != current.MemoryMebibytes {
-				t.Fatalf("CPU-only downscale must preserve memory at %dMi, got %dMi", current.MemoryMebibytes, decision.Resources.MemoryMebibytes)
-			}
+			testkit.Requiref(t, decision.Resources.CPUMilliCores < current.CPUMilliCores, "downscale must lower CPU from %dm, got %dm", current.CPUMilliCores, decision.Resources.CPUMilliCores)
+			testkit.Requiref(t, decision.Resources.MemoryMebibytes == current.MemoryMebibytes, "CPU-only downscale must preserve memory at %dMi, got %dMi", current.MemoryMebibytes, decision.Resources.MemoryMebibytes)
 		})
 	}
 }
@@ -117,12 +104,8 @@ func TestAutoRightSizingNilResourcesAreZeroRequestUpscale(t *testing.T) {
 	t.Parallel()
 	recommended := &model.ResourceSpec{CPUMilliCores: 25, MemoryMebibytes: 64}
 	decision := AutomaticChange(nil, recommended)
-	if !decision.Allowed || decision.Downscale || decision.Resources == nil {
-		t.Fatalf("expected nil resources to be an allowed upscale, got %+v", decision)
-	}
-	if decision.Resources.CPUMilliCores != 25 || decision.Resources.MemoryMebibytes != 64 {
-		t.Fatalf("unexpected upscale target: %+v", decision.Resources)
-	}
+	testkit.Requiref(t, !(!decision.Allowed || decision.Downscale || decision.Resources == nil), "expected nil resources to be an allowed upscale, got %+v", decision)
+	testkit.Requiref(t, !(decision.Resources.CPUMilliCores != 25 || decision.Resources.MemoryMebibytes != 64), "unexpected upscale target: %+v", decision.Resources)
 }
 
 func TestAutoRightSizingSmallCPURequestIncreaseUsesGuaranteeHysteresis(t *testing.T) {
@@ -131,9 +114,7 @@ func TestAutoRightSizingSmallCPURequestIncreaseUsesGuaranteeHysteresis(t *testin
 	current := &model.ResourceSpec{CPUMilliCores: 25, MemoryMebibytes: 128}
 	recommended := &model.ResourceSpec{CPUMilliCores: 40, MemoryMebibytes: 128}
 	decision := AutomaticChange(current, recommended)
-	if !decision.Allowed || decision.Downscale || decision.Resources == nil || decision.Resources.CPUMilliCores != 40 {
-		t.Fatalf("expected material small CPU guarantee increase to apply, got %+v", decision)
-	}
+	testkit.Requiref(t, !(!decision.Allowed || decision.Downscale || decision.Resources == nil || decision.Resources.CPUMilliCores != 40), "expected material small CPU guarantee increase to apply, got %+v", decision)
 }
 
 func TestAutoRightSizingLowCPUDownscaleKeepsRatioHysteresis(t *testing.T) {
@@ -142,9 +123,7 @@ func TestAutoRightSizingLowCPUDownscaleKeepsRatioHysteresis(t *testing.T) {
 	current := &model.ResourceSpec{CPUMilliCores: 200, MemoryMebibytes: 128}
 	recommended := &model.ResourceSpec{CPUMilliCores: 195, MemoryMebibytes: 128}
 	decision := AutomaticChange(current, recommended)
-	if decision.Allowed {
-		t.Fatalf("expected a CPU change below 5%% to remain blocked, got %+v", decision)
-	}
+	testkit.Requiref(t, !decision.Allowed, "expected a CPU change below 5%% to remain blocked, got %+v", decision)
 }
 
 func TestAutoRightSizingDownscaleDimensionsAreIndependent(t *testing.T) {
@@ -164,9 +143,7 @@ func TestAutoRightSizingDownscaleDimensionsAreIndependent(t *testing.T) {
 			MemoryLimitMebibytes: 560,
 		}
 		decision := AutomaticChange(current, recommended)
-		if !decision.Allowed || decision.Resources == nil {
-			t.Fatalf("expected CPU downscale, got %+v", decision)
-		}
+		testkit.Requiref(t, !(!decision.Allowed || decision.Resources == nil), "expected CPU downscale, got %+v", decision)
 		if got := decision.Resources; got.CPUMilliCores != 25 || got.MemoryMebibytes != 288 || got.MemoryLimitMebibytes != 576 {
 			t.Fatalf("expected only CPU to downscale, got %+v", got)
 		}
@@ -186,9 +163,7 @@ func TestAutoRightSizingDownscaleDimensionsAreIndependent(t *testing.T) {
 			MemoryLimitMebibytes: 1024,
 		}
 		decision := AutomaticChange(current, recommended)
-		if !decision.Allowed || decision.Resources == nil {
-			t.Fatalf("expected memory downscale, got %+v", decision)
-		}
+		testkit.Requiref(t, !(!decision.Allowed || decision.Resources == nil), "expected memory downscale, got %+v", decision)
 		if got := decision.Resources; got.CPUMilliCores != 100 || got.MemoryMebibytes != 768 || got.MemoryLimitMebibytes != 1536 {
 			t.Fatalf("expected only memory to downscale, got %+v", got)
 		}
@@ -200,9 +175,7 @@ func TestAutoRightSizingDownscaleDimensionsAreIndependent(t *testing.T) {
 		current := &model.ResourceSpec{CPUMilliCores: 50, MemoryMebibytes: 256}
 		recommended := &model.ResourceSpec{CPUMilliCores: 25, MemoryMebibytes: 264}
 		decision := AutomaticChange(current, recommended)
-		if !decision.Allowed || decision.Resources == nil {
-			t.Fatalf("expected CPU downscale, got %+v", decision)
-		}
+		testkit.Requiref(t, !(!decision.Allowed || decision.Resources == nil), "expected CPU downscale, got %+v", decision)
 		if got := decision.Resources; got.CPUMilliCores != 25 || got.MemoryMebibytes != 256 {
 			t.Fatalf("expected CPU downscale with memory preserved, got %+v", got)
 		}
@@ -223,9 +196,7 @@ func TestAutoRightSizingDownscaleContinuesBelowManagedCreationDefault(t *testing
 		MemoryLimitMebibytes: 128,
 	}
 	decision := AutomaticChange(current, recommended)
-	if !decision.Allowed || decision.Resources == nil {
-		t.Fatalf("expected CPU downscale, got %+v", decision)
-	}
+	testkit.Requiref(t, !(!decision.Allowed || decision.Resources == nil), "expected CPU downscale, got %+v", decision)
 	if got := decision.Resources; got.CPUMilliCores != 25 || got.MemoryMebibytes != 304 || got.MemoryLimitMebibytes != 608 {
 		t.Fatalf("downscale must keep reducing memory below managed creation defaults, got %+v", got)
 	}
@@ -252,20 +223,14 @@ func TestAutoRightSizingMemoryChangesUseOnlyFivePercentThreshold(t *testing.T) {
 			current := &model.ResourceSpec{CPUMilliCores: 10, MemoryMebibytes: test.current}
 			target := &model.ResourceSpec{CPUMilliCores: 10, MemoryMebibytes: test.target}
 			decision := AutomaticChange(current, target)
-			if decision.Allowed != test.allowed || decision.Downscale != test.downscale {
-				t.Fatalf("unexpected decision for %dMi -> %dMi: %+v", test.current, test.target, decision)
-			}
+			testkit.Requiref(t, !(decision.Allowed != test.allowed || decision.Downscale != test.downscale), "unexpected decision for %dMi -> %dMi: %+v", test.current, test.target, decision)
 			if !test.allowed {
 				return
 			}
-			if decision.Resources == nil || decision.Resources.CPUMilliCores != current.CPUMilliCores {
-				t.Fatalf("memory-only change must preserve CPU: %+v", decision)
-			}
+			testkit.Requiref(t, !(decision.Resources == nil || decision.Resources.CPUMilliCores != current.CPUMilliCores), "memory-only change must preserve CPU: %+v", decision)
 			got := decision.Resources.MemoryMebibytes
 			if test.downscale {
-				if got >= test.current || got < test.target {
-					t.Fatalf("memory downscale must progress without undershooting recommendation: %+v", decision)
-				}
+				testkit.Requiref(t, !(got >= test.current || got < test.target), "memory downscale must progress without undershooting recommendation: %+v", decision)
 			} else if got != test.target {
 				t.Fatalf("expected memory increase to %dMi, got %dMi", test.target, got)
 			}
@@ -298,12 +263,8 @@ func TestAutoRightSizingMemoryDownscaleConvergesWithoutDefaultFloor(t *testing.T
 					t.Fatalf("memory downscale stalled above %dMi: current=%+v decision=%+v", test.target, current, decision)
 				}
 				next := decision.Resources
-				if next.MemoryMebibytes >= current.MemoryMebibytes || next.MemoryMebibytes < test.target {
-					t.Fatalf("invalid memory progression: current=%+v next=%+v", current, next)
-				}
-				if next.MemoryLimitMebibytes < next.MemoryMebibytes || next.MemoryLimitMebibytes > current.MemoryLimitMebibytes {
-					t.Fatalf("invalid memory limit progression: current=%+v next=%+v", current, next)
-				}
+				testkit.Requiref(t, !(next.MemoryMebibytes >= current.MemoryMebibytes || next.MemoryMebibytes < test.target), "invalid memory progression: current=%+v next=%+v", current, next)
+				testkit.Requiref(t, !(next.MemoryLimitMebibytes < next.MemoryMebibytes || next.MemoryLimitMebibytes > current.MemoryLimitMebibytes), "invalid memory limit progression: current=%+v next=%+v", current, next)
 				current = next
 			}
 		})
@@ -314,9 +275,7 @@ func TestAppCPURequestOnlyChangeDoesNotSwallowOtherDimensions(t *testing.T) {
 	current := &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 128, MemoryLimitMebibytes: 256}
 	target := *current
 	target.CPUMilliCores = 75
-	if !CPURequestOnlyChange(current, &target) {
-		t.Fatal("CPU-only downscale not selected")
-	}
+	testkit.Require(t, CPURequestOnlyChange(current, &target), "CPU-only downscale not selected")
 	for _, change := range []string{"memory", "memory-limit", "cpu-limit"} {
 		other := target
 		switch change {
@@ -327,26 +286,18 @@ func TestAppCPURequestOnlyChangeDoesNotSwallowOtherDimensions(t *testing.T) {
 		case "cpu-limit":
 			other.CPULimitMilliCores++
 		}
-		if CPURequestOnlyChange(current, &other) {
-			t.Fatal("lost recommendation dimension", change)
-		}
+		testkit.Require(t, !CPURequestOnlyChange(current, &other), "lost recommendation dimension", change)
 	}
-	if CPURequestOnlyChange(nil, &target) || CPURequestOnlyChange(current, current) {
-		t.Fatal("invalid/noop target selected")
-	}
+	testkit.Require(t, !(CPURequestOnlyChange(nil, &target) || CPURequestOnlyChange(current, current)), "invalid/noop target selected")
 }
 
 func TestAppCPUResizeAutoStagesCPUWithoutChangingMemoryOrLimits(t *testing.T) {
 	current := &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 256, MemoryLimitMebibytes: 512}
 	target := &model.ResourceSpec{CPUMilliCores: 25, MemoryMebibytes: 128, MemoryLimitMebibytes: 256}
 	decision := AutomaticCPURequestChange(current, target)
-	if !decision.Allowed || decision.Resources.CPUMilliCores != 25 || decision.Resources.MemoryMebibytes != 256 || decision.Resources.MemoryLimitMebibytes != 512 {
-		t.Fatal("CPU stage lost independent resource intent", decision)
-	}
+	testkit.Require(t, !(!decision.Allowed || decision.Resources.CPUMilliCores != 25 || decision.Resources.MemoryMebibytes != 256 || decision.Resources.MemoryLimitMebibytes != 512), "CPU stage lost independent resource intent", decision)
 	target.CPUMilliCores = 96
-	if AutomaticCPURequestChange(current, target).Allowed {
-		t.Fatal("CPU stage bypassed the change threshold")
-	}
+	testkit.Require(t, !AutomaticCPURequestChange(current, target).Allowed, "CPU stage bypassed the change threshold")
 }
 
 func TestAppCPUResizeAutoUsesFivePercentAndFiveMillicoreThresholds(t *testing.T) {
@@ -361,9 +312,7 @@ func TestAppCPUResizeAutoUsesFivePercentAndFiveMillicoreThresholds(t *testing.T)
 		{10, 6, false}, {10, 5, true},
 	} {
 		decision := AutomaticCPURequestChange(&model.ResourceSpec{CPUMilliCores: test.current}, &model.ResourceSpec{CPUMilliCores: test.target})
-		if decision.Allowed != test.allowed {
-			t.Fatalf("%dm -> %dm allowed=%v, want %v", test.current, test.target, decision.Allowed, test.allowed)
-		}
+		testkit.Requiref(t, decision.Allowed == test.allowed, "%dm -> %dm allowed=%v, want %v", test.current, test.target, decision.Allowed, test.allowed)
 	}
 }
 
@@ -375,11 +324,7 @@ func TestAutoAppMemoryRequestChangePreservesOtherDimensionsAndThreshold(t *testi
 		current := &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: tc.current, MemoryLimitMebibytes: 2048}
 		target := &model.ResourceSpec{CPUMilliCores: 25, MemoryMebibytes: tc.target, MemoryLimitMebibytes: 256}
 		d := AutomaticMemoryRequestChange(current, target)
-		if d.Allowed != tc.allowed || (tc.allowed && (d.Resources.MemoryMebibytes != tc.want || d.Resources.MemoryLimitMebibytes != 2048 || d.Resources.CPUMilliCores != 100)) {
-			t.Fatalf("%d -> %d: %+v", tc.current, tc.target, d)
-		}
+		testkit.Requiref(t, !(d.Allowed != tc.allowed || (tc.allowed && (d.Resources.MemoryMebibytes != tc.want || d.Resources.MemoryLimitMebibytes != 2048 || d.Resources.CPUMilliCores != 100))), "%d -> %d: %+v", tc.current, tc.target, d)
 	}
-	if AutomaticMemoryRequestChange(&model.ResourceSpec{MemoryMebibytes: 128, MemoryLimitMebibytes: 256}, &model.ResourceSpec{MemoryMebibytes: 512}).Allowed {
-		t.Fatal("request-only resize raised a limit")
-	}
+	testkit.Require(t, !AutomaticMemoryRequestChange(&model.ResourceSpec{MemoryMebibytes: 128, MemoryLimitMebibytes: 256}, &model.ResourceSpec{MemoryMebibytes: 512}).Allowed, "request-only resize raised a limit")
 }

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 )
@@ -72,9 +73,7 @@ func TestCursorPendingRotationDoesNotRequirePodLogOpen(t *testing.T) {
 				t.Fatalf("unused pod-log failure blocked retained recovery: messages=%v want=%v pod_opens=%d inventories=%d files=%d", got, want, podOpens, inventories, files)
 			}
 			cur := c.cursors[key]
-			if podOpens != 0 || inventories != 2 || files != 2 || cur.RecoveringRotation || !cur.Time.Equal(at.Add(2*time.Second)) || cur.DrainedThrough.IsZero() || c.pipeline.kubernetesLogErrors.Load() != 0 || c.pipeline.kubernetesLogCursorGaps.Load() != 0 || c.nodeRetries[target.pod.Spec.NodeName].Failures != 0 {
-				t.Fatalf("recovery changed safety or opened unused stream: cursor=%+v pod_opens=%d inventories=%d files=%d", cur, podOpens, inventories, files)
-			}
+			testkit.Requiref(t, !(podOpens != 0 || inventories != 2 || files != 2 || cur.RecoveringRotation || !cur.Time.Equal(at.Add(2*time.Second)) || cur.DrainedThrough.IsZero() || c.pipeline.kubernetesLogErrors.Load() != 0 || c.pipeline.kubernetesLogCursorGaps.Load() != 0 || c.nodeRetries[target.pod.Spec.NodeName].Failures != 0), "recovery changed safety or opened unused stream: cursor=%+v pod_opens=%d inventories=%d files=%d", cur, podOpens, inventories, files)
 		})
 	}
 }
@@ -114,9 +113,7 @@ func TestCursorDirectRotationFailureKeepsRetryAndNodeCircuit(t *testing.T) {
 			rotationPoll(t, c, target)
 			cur := c.cursors[key]
 			row := c.pipeline.sourceObservations[key]
-			if !cur.Time.Equal(at) || !cur.RecoveringRotation || cur.PendingAt.IsZero() || cur.NextAttempt.IsZero() || !cur.DrainedThrough.IsZero() || row.ErrorClass != "deadline" || c.pipeline.kubernetesLogErrors.Load() != 1 || c.pipeline.kubernetesLogCursorGaps.Load() != 0 || c.nodeRetries[target.pod.Spec.NodeName].Failures != 1 {
-				t.Fatalf("direct recovery lost failure or advanced coverage: cursor=%+v observation=%+v", cur, row)
-			}
+			testkit.Requiref(t, !(!cur.Time.Equal(at) || !cur.RecoveringRotation || cur.PendingAt.IsZero() || cur.NextAttempt.IsZero() || !cur.DrainedThrough.IsZero() || row.ErrorClass != "deadline" || c.pipeline.kubernetesLogErrors.Load() != 1 || c.pipeline.kubernetesLogCursorGaps.Load() != 0 || c.nodeRetries[target.pod.Spec.NodeName].Failures != 1), "direct recovery lost failure or advanced coverage: cursor=%+v observation=%+v", cur, row)
 		})
 	}
 }

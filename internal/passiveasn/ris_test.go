@@ -3,6 +3,7 @@ package passiveasn
 import (
 	"context"
 	"fmt"
+	"fugue/internal/testkit"
 	"net/netip"
 	"os"
 	"strings"
@@ -17,13 +18,9 @@ func TestRISLookupRequiresCompleteUnambiguousPrefix(t *testing.T) {
 		"6453\t0.0.0.0/0\t200\n3356\t12.0.0.0/25\t50\n"
 	input6 := "3356\t2001:500::/32\t290\n3356\t2001:500:1::/48\t120\n3356\t2001:500:1::/56\t55\n"
 	v4, err := parseRIS(strings.NewReader(input4), true, 100)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	v6, err := parseRIS(strings.NewReader(input6), false, 100)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	index := &Index{v4: v4, v6: v6}
 	for prefix, want := range map[string]uint32{
 		"0.0.0.0/0": 0, "11.12.1.0/24": 6453, "11.1.1.0/24": 0, "11.1.1.96/27": 6453,
@@ -56,8 +53,6 @@ func TestRISPublicDumpIntegration(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	i, err := FetchRIS(ctx, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	fmt.Printf("RIS IPv4=%d IPv6=%d source=%s\n", len(i.v4), len(i.v6), i.SourceAt)
 }

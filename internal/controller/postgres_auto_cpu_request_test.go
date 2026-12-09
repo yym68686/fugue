@@ -12,6 +12,7 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestReconcileManagedPostgresAutoCPUQueuesGuardedOperation(t *testing.T) {
@@ -103,13 +104,9 @@ func TestReconcileManagedPostgresAutoCPUQueuesGuardedOperation(t *testing.T) {
 	op := ops[0]
 	want := model.ResourceSpec{CPUMilliCores: 15, MemoryMebibytes: 512, MemoryLimitMebibytes: 768}
 	actor := managedPostgresCPURequestActor(managedPostgresResizeSnapshot{Cluster: cluster, Observation: observation}, 100)
-	if op.Type != model.OperationTypeDatabaseResize || op.RequestedByID != actor || op.ServiceID != service.ID || op.DesiredSpec.Postgres.RuntimeResources == nil || *op.DesiredSpec.Postgres.RuntimeResources != want {
-		t.Fatalf("unexpected queued intent %+v", op)
-	}
+	testkit.Requiref(t, !(op.Type != model.OperationTypeDatabaseResize || op.RequestedByID != actor || op.ServiceID != service.ID || op.DesiredSpec.Postgres.RuntimeResources == nil || *op.DesiredSpec.Postgres.RuntimeResources != want), "unexpected queued intent %+v", op)
 	stored, err := st.GetBackingService(service.ID)
-	if err != nil || stored.Spec.Postgres.RuntimeResources != nil {
-		t.Fatalf("unverified runtime target persisted: err=%v", err)
-	}
+	testkit.Requiref(t, !(err != nil || stored.Spec.Postgres.RuntimeResources != nil), "unverified runtime target persisted: err=%v", err)
 	if reads.Load() != 6 {
 		t.Fatalf("expected Cluster and Pod reads before, during and after the probe, got %d", reads.Load())
 	}
@@ -143,15 +140,11 @@ func TestManagedPostgresAutoCPURecommendationPreservesLiveEnvelope(t *testing.T)
 			}
 			target := managedPostgresAutoCPURequestTarget(current, samples, now)
 			if test.want == 0 {
-				if target != nil {
-					t.Fatalf("unexpected target %+v", target)
-				}
+				testkit.Requiref(t, target == nil, "unexpected target %+v", target)
 				return
 			}
 			want := model.ResourceSpec{CPUMilliCores: test.want, MemoryMebibytes: 512, CPULimitMilliCores: 250, MemoryLimitMebibytes: 768}
-			if target == nil || *target != want {
-				t.Fatalf("target=%+v want=%+v", target, want)
-			}
+			testkit.Requiref(t, !(target == nil || *target != want), "target=%+v want=%+v", target, want)
 		})
 	}
 	// P75 must not turn a single CPU spike into a request or use P50.
@@ -161,9 +154,7 @@ func TestManagedPostgresAutoCPURecommendationPreservesLiveEnvelope(t *testing.T)
 		samples[i] = model.ResourceUsageSample{CPUMilliCores: &values[i], ObservedAt: now.Add(-time.Minute)}
 	}
 	target := managedPostgresAutoCPURequestTarget(current, samples, now)
-	if target == nil || target.CPUMilliCores != 15 {
-		t.Fatalf("P75 target=%+v", target)
-	}
+	testkit.Requiref(t, !(target == nil || target.CPUMilliCores != 15), "P75 target=%+v", target)
 }
 
 func TestAutomaticPostgresCPURequiresExactDatabaseProcess(t *testing.T) {
@@ -222,8 +213,6 @@ func TestExecuteManagedPostgresCPUDownscalePreservesPodAndLimits(t *testing.T) {
 	target.Requests["cpu"] = "15m"
 	final, err := executeManagedPostgresResizeStages(context.Background(), target, config.ManagedPostgresInPlaceResizeConfig{Enabled: true, CPURequestDownscaleEnabled: true}, 5*time.Second, time.Millisecond, f.hooks())
 	mustNoErr(t, err)
-	if f.patchCalls != 1 || final.Observation.PodUID != f.initialPodUID || final.Observation.RestartCount != f.initialRestartCount {
-		t.Fatalf("unexpected mutation/restart %+v", final.Observation)
-	}
+	testkit.Requiref(t, !(f.patchCalls != 1 || final.Observation.PodUID != f.initialPodUID || final.Observation.RestartCount != f.initialRestartCount), "unexpected mutation/restart %+v", final.Observation)
 	mustNoErr(t, validateManagedPostgresAutomaticCPUTarget(op, "service-db", final, target))
 }

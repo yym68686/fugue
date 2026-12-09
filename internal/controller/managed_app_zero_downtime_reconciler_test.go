@@ -5,6 +5,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestStoredManagedAppDesiredInfersEnvironmentOnlyOnlineRollout(t *testing.T) {
@@ -14,9 +15,7 @@ func TestStoredManagedAppDesiredInfersEnvironmentOnlyOnlineRollout(t *testing.T)
 	storedDesired.Spec.Env = map[string]string{"MODE": "new"}
 
 	got := storedManagedAppDesiredWithRolloutIntent(managedSnapshot, storedDesired)
-	if got.Spec.RolloutIntent != model.AppRolloutIntentOnlineEnvironmentUpdate {
-		t.Fatalf("expected environment-only rollout intent, got %q", got.Spec.RolloutIntent)
-	}
+	testkit.Requiref(t, got.Spec.RolloutIntent == model.AppRolloutIntentOnlineEnvironmentUpdate, "expected environment-only rollout intent, got %q", got.Spec.RolloutIntent)
 	objects := runtime.BuildManagedAppChildObjects(got, runtime.SchedulingConstraints{}, runtime.ManagedAppOwnerReference(runtime.ManagedAppObject{}))
 	deployment := controllerTestFirstObjectByKind(t, objects, "Deployment")
 	spec := deployment["spec"].(map[string]any)
@@ -37,14 +36,10 @@ func TestManagedAppSnapshotKeepsCurrentEnvironmentRollout(t *testing.T) {
 	managedSnapshot := stored
 	managedSnapshot.Spec.RolloutIntent = model.AppRolloutIntentOnlineEnvironmentUpdate
 
-	if !managedAppSnapshotCarriesCurrentOnlineRollout(managedSnapshot, stored) {
-		t.Fatal("expected matching environment rollout snapshot to remain authoritative")
-	}
+	testkit.Require(t, managedAppSnapshotCarriesCurrentOnlineRollout(managedSnapshot, stored), "expected matching environment rollout snapshot to remain authoritative")
 	newerStored := stored
 	newerStored.Spec.Env = map[string]string{"MODE": "newer"}
-	if managedAppSnapshotCarriesCurrentOnlineRollout(managedSnapshot, newerStored) {
-		t.Fatal("expected a newer stored environment update to supersede the old snapshot")
-	}
+	testkit.Require(t, !managedAppSnapshotCarriesCurrentOnlineRollout(managedSnapshot, newerStored), "expected a newer stored environment update to supersede the old snapshot")
 }
 
 func TestManagedAppSnapshotKeepsCurrentMixedZeroDowntimeRestart(t *testing.T) {
@@ -54,22 +49,16 @@ func TestManagedAppSnapshotKeepsCurrentMixedZeroDowntimeRestart(t *testing.T) {
 	managedSnapshot := stored
 	managedSnapshot.Spec.RolloutIntent = model.AppRolloutIntentOnlineRestart
 
-	if !managedAppSnapshotCarriesCurrentOnlineRollout(managedSnapshot, stored) {
-		t.Fatal("expected matching mixed zero-downtime restart snapshot to remain authoritative")
-	}
+	testkit.Require(t, managedAppSnapshotCarriesCurrentOnlineRollout(managedSnapshot, stored), "expected matching mixed zero-downtime restart snapshot to remain authoritative")
 	newerStored := stored
 	newerStored.Spec.Image = "ghcr.io/example/demo:v3"
-	if managedAppSnapshotCarriesCurrentOnlineRollout(managedSnapshot, newerStored) {
-		t.Fatal("expected a newer mixed restart to supersede the old snapshot")
-	}
+	testkit.Require(t, !managedAppSnapshotCarriesCurrentOnlineRollout(managedSnapshot, newerStored), "expected a newer mixed restart to supersede the old snapshot")
 
 	disabledStored := stored
 	disabledStored.Spec.Continuity = nil
 	disabledSnapshot := disabledStored
 	disabledSnapshot.Spec.RolloutIntent = model.AppRolloutIntentOnlineRestart
-	if !managedAppSnapshotCarriesCurrentOnlineRollout(disabledSnapshot, disabledStored) {
-		t.Fatal("expected completed online policy-disable snapshot to remain authoritative")
-	}
+	testkit.Require(t, managedAppSnapshotCarriesCurrentOnlineRollout(disabledSnapshot, disabledStored), "expected completed online policy-disable snapshot to remain authoritative")
 }
 
 func TestManagedAppSnapshotTreatsBuildpacksLauncherAsExecutionPlumbing(t *testing.T) {
@@ -85,9 +74,7 @@ func TestManagedAppSnapshotTreatsBuildpacksLauncherAsExecutionPlumbing(t *testin
 	managedSnapshot.Spec.Args = append([]string(nil), stored.Spec.Command...)
 	managedSnapshot.Spec.RolloutIntent = model.AppRolloutIntentOnlineRestart
 
-	if !managedAppSnapshotCarriesCurrentOnlineRollout(managedSnapshot, stored) {
-		t.Fatal("buildpacks launcher wrapper must not supersede the matching serving snapshot")
-	}
+	testkit.Require(t, managedAppSnapshotCarriesCurrentOnlineRollout(managedSnapshot, stored), "buildpacks launcher wrapper must not supersede the matching serving snapshot")
 }
 
 func zeroDowntimeReconcilerTestApp() model.App {

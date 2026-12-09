@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"testing"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -41,7 +42,5 @@ func TestPostgresNodeUpdateTaskSummaryRealDatabase(t *testing.T) {
 	}
 	t.Logf("same authorized task: full=%d bytes summary=%d bytes", len(f), len(b))
 	other, err := s.ListNodeUpdateTasksWithOptions("tenant-a", false, "", "", NodeUpdateTaskListOptions{TaskID: "tenant-b", Limit: 1})
-	if err != nil || len(other) != 0 {
-		t.Fatalf("cross-tenant lookup: %v %v", other, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(other) != 0), "cross-tenant lookup: %v %v", other, err)
 }

@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 )
@@ -53,7 +54,5 @@ VALUES
 	}
 	mustNoErr(t, rows.Err())
 	plan := strings.Join(lines, "\n")
-	if !strings.Contains(plan, "idx_fugue_platform_messages_release_created_id") || strings.Contains(plan, "Sort") || strings.Contains(plan, "Seq Scan") {
-		t.Fatalf("latest message lookup must use the release/time/ID index without scanning or sorting history:\n%s", plan)
-	}
+	testkit.Requiref(t, !(!strings.Contains(plan, "idx_fugue_platform_messages_release_created_id") || strings.Contains(plan, "Sort") || strings.Contains(plan, "Seq Scan")), "latest message lookup must use the release/time/ID index without scanning or sorting history:\n%s", plan)
 }

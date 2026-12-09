@@ -11,6 +11,7 @@ import (
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/platformproducer"
+	"fugue/internal/testkit"
 )
 
 func producerRuntimeSnapshot(t *testing.T, s *Server) producerobservation.Observation {
@@ -18,13 +19,9 @@ func producerRuntimeSnapshot(t *testing.T, s *Server) producerobservation.Observ
 	value, err := s.ProducerRuntimeObservation(t.Context())
 	mustNoErr(t, err)
 	out := value.(producerobservation.Observation)
-	if out.SchemaVersion != producerobservation.Schema || out.BootID == "" || out.PID <= 0 || out.StartedAt.IsZero() || out.FleetCoverageProven {
-		t.Fatal("invalid process identity or self-certified fleet coverage", out)
-	}
+	testkit.Require(t, !(out.SchemaVersion != producerobservation.Schema || out.BootID == "" || out.PID <= 0 || out.StartedAt.IsZero() || out.FleetCoverageProven), "invalid process identity or self-certified fleet coverage", out)
 	for _, calls := range []producerobservation.Calls{out.Managers, out.Workers, out.NewInput} {
-		if calls.Started != calls.Active+calls.Returned {
-			t.Fatal("inconsistent function lifetime counters", calls)
-		}
+		testkit.Require(t, calls.Started == calls.Active+calls.Returned, "inconsistent function lifetime counters", calls)
 	}
 	return out
 }
@@ -33,12 +30,8 @@ func TestProducerRuntimeRealCaptureCancellationAndPanic(t *testing.T) {
 	state, server, _, _, _, _ := setupAppDomainTestServerWithDomains(t, "example.test")
 	activateTestProducer(t, server, "runtime-observation", "shadow")
 	initial := producerRuntimeSnapshot(t, server)
-	if initial.InputDeferralProtocol != platformproducer.InputDeferralSchema {
-		t.Fatal("finite control capability not identified", initial)
-	}
-	if initial.AdmissionInstalled || initial.Participant != nil || initial.ProducerStarted {
-		t.Fatal("observation installed a production gate", initial)
-	}
+	testkit.Require(t, initial.InputDeferralProtocol == platformproducer.InputDeferralSchema, "finite control capability not identified", initial)
+	testkit.Require(t, !(initial.AdmissionInstalled || initial.Participant != nil || initial.ProducerStarted), "observation installed a production gate", initial)
 	entered, release := make(chan struct{}), make(chan struct{})
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -69,23 +62,17 @@ func TestProducerRuntimeRealCaptureCancellationAndPanic(t *testing.T) {
 	}
 	func() {
 		defer func() {
-			if recover() != "synthetic-capture-panic" {
-				t.Error("producer panic was changed or swallowed")
-			}
+			testkit.Check(t, recover() == "synthetic-capture-panic", "producer panic was changed or swallowed")
 		}()
 		_, _ = server.reconcilePlatformConfigurationWithCapture(t.Context(), func(context.Context, model.Principal) (platformIntentProjectionResponse, error) {
 			panic("synthetic-capture-panic")
 		})
 	}()
 	returned := producerRuntimeSnapshot(t, server)
-	if returned.NewInput != (producerobservation.Calls{Started: 2, Returned: 2}) || !returned.TrackingComplete {
-		t.Fatal("real capture error/panic lost its lifetime", returned)
-	}
+	testkit.Require(t, !(returned.NewInput != (producerobservation.Calls{Started: 2, Returned: 2}) || !returned.TrackingComplete), "real capture error/panic lost its lifetime", returned)
 	restarted := NewServer(state, auth.New(state, ""), nil, ServerConfig{})
 	fresh := producerRuntimeSnapshot(t, restarted)
-	if fresh.BootID == returned.BootID || fresh.NewInput.Started != 0 {
-		t.Fatal("new boot inherited another process's evidence", fresh)
-	}
+	testkit.Require(t, !(fresh.BootID == returned.BootID || fresh.NewInput.Started != 0), "new boot inherited another process's evidence", fresh)
 }
 
 func TestProducerRuntimeRealBackgroundJoinsWorkers(t *testing.T) {
@@ -105,9 +92,7 @@ func TestProducerRuntimeRealBackgroundJoinsWorkers(t *testing.T) {
 		t.Fatal("background worker did not start")
 	}
 	live := producerRuntimeSnapshot(t, server)
-	if live.Managers.Active != 1 || live.Workers.Active != 1 || len(live.ActiveWorkers) != 1 || live.ActiveWorkers[0].Scope != platformproducer.Scope {
-		t.Fatal("background lifetime was not wired", live)
-	}
+	testkit.Require(t, !(live.Managers.Active != 1 || live.Workers.Active != 1 || len(live.ActiveWorkers) != 1 || live.ActiveWorkers[0].Scope != platformproducer.Scope), "background lifetime was not wired", live)
 	cancel()
 	select {
 	case <-done:
@@ -115,7 +100,5 @@ func TestProducerRuntimeRealBackgroundJoinsWorkers(t *testing.T) {
 		t.Fatal("background worker did not return")
 	}
 	exited := producerRuntimeSnapshot(t, server)
-	if exited.Managers != (producerobservation.Calls{Started: 1, Returned: 1}) || exited.Workers != (producerobservation.Calls{Started: 1, Returned: 1}) || len(exited.ActiveWorkers) != 0 || !exited.TrackingComplete {
-		t.Fatal("background return did not join its workers", exited)
-	}
+	testkit.Require(t, !(exited.Managers != (producerobservation.Calls{Started: 1, Returned: 1}) || exited.Workers != (producerobservation.Calls{Started: 1, Returned: 1}) || len(exited.ActiveWorkers) != 0 || !exited.TrackingComplete), "background return did not join its workers", exited)
 }

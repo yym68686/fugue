@@ -5,6 +5,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestCustomDomainCertificateOwnerRequiresSignedReferenceAndLocalOwner(t *testing.T) {
@@ -51,9 +52,7 @@ func TestCustomDomainCertificateOwnerRequiresSignedReferenceAndLocalOwner(t *tes
 			owner, err := CustomDomainCertificateOwner(refs, bundle, host)
 			allowed := scenario == "custom" || scenario == "shared custom paths" || scenario == "shared platform reference"
 			if allowed {
-				if err != nil || owner != (CertificateOwner{Hostname: host, AppID: "app-one", TenantID: "tenant-one"}) {
-					t.Fatal("signed owner unavailable", err)
-				}
+				testkit.Require(t, !(err != nil || owner != (CertificateOwner{Hostname: host, AppID: "app-one", TenantID: "tenant-one"})), "signed owner unavailable", err)
 			} else if err == nil {
 				t.Fatal("invalid certificate owner authorized")
 			}

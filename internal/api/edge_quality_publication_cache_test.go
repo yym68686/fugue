@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 )
@@ -52,25 +53,19 @@ func TestDecodeManagedAppCachedRefreshesOnResourceVersionChange(t *testing.T) {
 	}
 	first, err := inf.decodeManagedAppCached(obj)
 	mustNoErr(t, err)
-	if first.Spec.AppID != "app_sample_1" || first.Metadata.ResourceVersion != "10" {
-		t.Fatalf("unexpected first decode: %+v", first)
-	}
+	testkit.Requiref(t, !(first.Spec.AppID != "app_sample_1" || first.Metadata.ResourceVersion != "10"), "unexpected first decode: %+v", first)
 
 	// Same UID and ResourceVersion hits cache.
 	second, err := inf.decodeManagedAppCached(obj)
 	mustNoErr(t, err)
-	if second.Metadata.ResourceVersion != "10" {
-		t.Fatalf("unexpected cached decode: %+v", second)
-	}
+	testkit.Requiref(t, second.Metadata.ResourceVersion == "10", "unexpected cached decode: %+v", second)
 
 	// Bumping ResourceVersion invalidates cache and decodes new content.
 	obj.SetResourceVersion("11")
 	obj.Object["spec"].(map[string]any)["appId"] = "app_sample_2"
 	third, err := inf.decodeManagedAppCached(obj)
 	mustNoErr(t, err)
-	if third.Spec.AppID != "app_sample_2" || third.Metadata.ResourceVersion != "11" {
-		t.Fatalf("expected refreshed decode, got %+v", third)
-	}
+	testkit.Requiref(t, !(third.Spec.AppID != "app_sample_2" || third.Metadata.ResourceVersion != "11"), "expected refreshed decode, got %+v", third)
 }
 
 func TestPrewarmVerifiedPhysicalSelectionAndHistoryMeta(t *testing.T) {
@@ -82,16 +77,10 @@ func TestPrewarmVerifiedPhysicalSelectionAndHistoryMeta(t *testing.T) {
 	mustNoErr(t, err)
 	prewarmVerifiedPhysicalSelection(raw, receipt, selection, deadline, now)
 	entry, hit := lookupVerifiedPhysicalSelection(raw, now)
-	if !hit {
-		t.Fatal("expected prewarmed verified physical selection cache hit")
-	}
-	if entry.dnsHostname != receipt.Snapshot.Hostname || entry.selection == nil || entry.selection.PrimaryEdgeID != selection.PrimaryEdgeID {
-		t.Fatalf("unexpected prewarmed selection entry: %+v", entry)
-	}
+	testkit.Require(t, hit, "expected prewarmed verified physical selection cache hit")
+	testkit.Requiref(t, !(entry.dnsHostname != receipt.Snapshot.Hostname || entry.selection == nil || entry.selection.PrimaryEdgeID != selection.PrimaryEdgeID), "unexpected prewarmed selection entry: %+v", entry)
 
 	prewarmReplayablePhysicalHistoryMeta(raw, receipt.Snapshot.Hostname, receipt, selection)
 	_, histVal, histHit := lookupReplayablePhysicalHistoryCache(raw, receipt.Snapshot.Hostname)
-	if !histHit || !histVal.ok || histVal.selectionDigest == "" {
-		t.Fatalf("expected prewarmed replayable history cache hit, got hit=%v val=%+v", histHit, histVal)
-	}
+	testkit.Requiref(t, !(!histHit || !histVal.ok || histVal.selectionDigest == ""), "expected prewarmed replayable history cache hit, got hit=%v val=%+v", histHit, histVal)
 }

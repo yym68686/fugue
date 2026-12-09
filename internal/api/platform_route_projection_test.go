@@ -13,6 +13,7 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/platformsafety"
+	"fugue/internal/testkit"
 )
 
 // Exercise the producer API, signed persistence/LKG migration projection and
@@ -32,42 +33,28 @@ func TestCompiledPlatformArtifactFeedsEdgeControl(t *testing.T) {
 	mustDecodeJSON(t, response, &compiled)
 	seedVerifiedPlatformArtifactAPI(t, server, admin, compiled.RouteArtifact.ID)
 	snapshot := readArtifactRouteProjection(t, server)
-	if snapshot.Generation != compiled.RouteArtifact.Generation {
-		t.Fatal("projection lost the artifact generation binding")
-	}
+	testkit.Require(t, snapshot.Generation == compiled.RouteArtifact.Generation, "projection lost the artifact generation binding")
 	for _, route := range snapshot.Routes {
-		if route.Generation != edgeRouteIntentGeneration(route) || route.MinHealthyEdgeNodes != 2 {
-			t.Fatalf("route identity or policy changed: %+v", route)
-		}
+		testkit.Requiref(t, !(route.Generation != edgeRouteIntentGeneration(route) || route.MinHealthyEdgeNodes != 2), "route identity or policy changed: %+v", route)
 	}
 	now := time.Now().UTC()
 	ledger := edgecontrol.NewMemoryGroupShadowLedger()
 	compiler := edgecontrol.GroupShadowCompiler{Inventory: projectionInventory{now}, Ledger: ledger, Now: func() time.Time { return now }}
 	batch, err := compiler.Reconcile(context.Background(), snapshot, []string{"edge-group-test-a", "edge-group-test-b"})
-	if err != nil || batch.Succeeded != 2 {
-		t.Fatalf("Edge Control rejected compiled artifact: %+v %v", batch, err)
-	}
+	testkit.Requiref(t, !(err != nil || batch.Succeeded != 2), "Edge Control rejected compiled artifact: %+v %v", batch, err)
 	for _, group := range []string{"edge-group-test-a", "edge-group-test-b"} {
 		head, found, err := ledger.Head(context.Background(), group)
-		if err != nil || !found || head.Bundle == nil {
-			t.Fatalf("missing candidate for %s: %v", group, err)
-		}
+		testkit.Requiref(t, !(err != nil || !found || head.Bundle == nil), "missing candidate for %s: %v", group, err)
 		routes := map[string]model.EdgeRouteBinding{}
 		for _, route := range head.Bundle.Routes {
 			routes[route.Hostname] = route
 		}
 		active := routes["active.example.test"]
-		if active.Status != model.EdgeRouteStatusActive || !model.EdgeRoutePolicyAllowsTraffic(active.RoutePolicy) || active.UpstreamURL != "http://active:8080" {
-			t.Fatalf("active route cannot serve: %+v", active)
-		}
+		testkit.Requiref(t, !(active.Status != model.EdgeRouteStatusActive || !model.EdgeRoutePolicyAllowsTraffic(active.RoutePolicy) || active.UpstreamURL != "http://active:8080"), "active route cannot serve: %+v", active)
 		disabled := routes["disabled.example.test"]
-		if disabled.Status != model.EdgeRouteStatusDisabled || disabled.UpstreamURL != "" {
-			t.Fatalf("disabled route regained an upstream: %+v", disabled)
-		}
+		testkit.Requiref(t, !(disabled.Status != model.EdgeRouteStatusDisabled || disabled.UpstreamURL != ""), "disabled route regained an upstream: %+v", disabled)
 		_, pinned := routes["pinned.example.test"]
-		if pinned != (group == "edge-group-test-a") {
-			t.Fatalf("pinned route leaked across groups: %s %+v", group, routes)
-		}
+		testkit.Requiref(t, pinned == (group == "edge-group-test-a"), "pinned route leaked across groups: %s %+v", group, routes)
 	}
 
 	// Validation timestamps are mutable runtime facts and must not rotate the
@@ -77,9 +64,7 @@ func TestCompiledPlatformArtifactFeedsEdgeControl(t *testing.T) {
 	mustNoErr(t, err)
 	artifact.UpdatedAt = artifact.UpdatedAt.Add(time.Hour)
 	second, err := projectPlatformRouteArtifact(artifact)
-	if err != nil || !reflect.DeepEqual(first, second) {
-		t.Fatal("validation time changed the serving projection", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(first, second)), "validation time changed the serving projection", err)
 }
 
 type projectionInventory struct{ now time.Time }
@@ -97,9 +82,7 @@ func (p projectionInventory) ReadGroupInventory(_ context.Context, group string)
 func readArtifactRouteProjection(t *testing.T, server *Server) model.EdgeRouteIntentSnapshot {
 	t.Helper()
 	snapshot, found, err := server.edgeRouteIntentSnapshotFromVerifiedArtifact()
-	if err != nil || !found {
-		t.Fatalf("migration projection unavailable: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || !found), "migration projection unavailable: %v", err)
 	return snapshot
 }
 
@@ -133,9 +116,7 @@ func TestInvalidRouteLKGDoesNotFallBackToBusinessProjection(t *testing.T) {
 	seedVerifiedPlatformArtifactAPI(t, server, admin, compiled.RouteArtifact.ID)
 	server.bundleRevokedKeyIDs = append(server.bundleRevokedKeyIDs, compiled.RouteArtifact.Provenance.KeyID)
 	_, found, err := server.edgeRouteIntentSnapshotFromVerifiedArtifact()
-	if err == nil || !found {
-		t.Fatal("invalid LKG was treated as absence of configuration")
-	}
+	testkit.Require(t, !(err == nil || !found), "invalid LKG was treated as absence of configuration")
 	server.auth.EdgeRouteIntentIdentityKeyring = edgeRouteIntentTestKeyring()
 	token, err := platformcontrol.IssuePlatformComponentIdentity(edgeRouteIntentTestKeyring(), *edgeRouteIntentTestClaims(model.PlatformConsumerComponentEdgeControl, "global", []string{model.PlatformArtifactKindEdgeRouteIntent}), time.Now().UTC(), 5*time.Minute)
 	mustNoErr(t, err)
@@ -155,33 +136,23 @@ func TestCompiledRoutePathsPreservePortAndExplicitStreaming(t *testing.T) {
 	var compiled platformConfigCompileResponse
 	mustDecodeJSON(t, response, &compiled)
 	projection, err := projectPlatformRouteArtifact(compiled.RouteArtifact)
-	if err != nil || len(projection.Routes) != 2 {
-		t.Fatalf("projection: %+v %v", projection, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(projection.Routes) != 2), "projection: %+v %v", projection, err)
 	root, apiRoute := projection.Routes[0], projection.Routes[1]
 	if root.PathPrefix != "/" || !root.Streaming || root.ServicePort != 0 || apiRoute.PathPrefix != "/api" || apiRoute.Streaming || apiRoute.ServicePort != 9000 {
 		t.Fatalf("path/port/streaming lost: %+v", projection.Routes)
 	}
 	for _, route := range projection.Routes {
-		if route.Generation != edgeRouteIntentGeneration(route) {
-			t.Fatal("path route generation does not bind all semantics")
-		}
+		testkit.Require(t, route.Generation == edgeRouteIntentGeneration(route), "path route generation does not bind all semantics")
 	}
 	now := time.Now().UTC()
 	ledger := edgecontrol.NewMemoryGroupShadowLedger()
 	compiler := edgecontrol.GroupShadowCompiler{Inventory: projectionInventory{now}, Ledger: ledger, Now: func() time.Time { return now }}
 	batch, err := compiler.Reconcile(context.Background(), projection, []string{"edge-group-test-a"})
-	if err != nil || batch.Succeeded != 1 {
-		t.Fatalf("Edge Control failed to materialize paths: %+v %v", batch, err)
-	}
+	testkit.Requiref(t, !(err != nil || batch.Succeeded != 1), "Edge Control failed to materialize paths: %+v %v", batch, err)
 	head, found, err := ledger.Head(context.Background(), "edge-group-test-a")
-	if err != nil || !found || head.Bundle == nil || len(head.Bundle.Routes) != 2 {
-		t.Fatalf("Edge Control lost a path: %+v %v", head, err)
-	}
+	testkit.Requiref(t, !(err != nil || !found || head.Bundle == nil || len(head.Bundle.Routes) != 2), "Edge Control lost a path: %+v %v", head, err)
 	for _, route := range head.Bundle.Routes {
-		if route.PathPrefix == "/api" && (route.ServicePort != 9000 || route.Streaming || route.UpstreamURL != "http://api:9000") {
-			t.Fatalf("materialized semantics changed: %+v", route)
-		}
+		testkit.Requiref(t, !(route.PathPrefix == "/api" && (route.ServicePort != 9000 || route.Streaming || route.UpstreamURL != "http://api:9000")), "materialized semantics changed: %+v", route)
 	}
 }
 
@@ -201,13 +172,9 @@ func TestCompiledWeightedUpstreamsProjectWithoutRuntimeFacts(t *testing.T) {
 	var compiled platformConfigCompileResponse
 	mustDecodeJSON(t, response, &compiled)
 	projection, err := projectPlatformRouteArtifact(compiled.RouteArtifact)
-	if err != nil || len(projection.Routes) != 1 || len(projection.Routes[0].Upstreams) != 2 {
-		t.Fatalf("weighted projection: %+v %v", projection, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(projection.Routes) != 1 || len(projection.Routes[0].Upstreams) != 2), "weighted projection: %+v %v", projection, err)
 	upstreams := projection.Routes[0].Upstreams
-	if upstreams[0].ReleaseID != "release-stable" || upstreams[0].Weight != 80 || upstreams[1].ReleaseID != "release-canary" || upstreams[1].Weight != 20 || upstreams[0].Status != "" {
-		t.Fatalf("weighted intent mixed runtime facts or changed order: %+v", upstreams)
-	}
+	testkit.Requiref(t, !(upstreams[0].ReleaseID != "release-stable" || upstreams[0].Weight != 80 || upstreams[1].ReleaseID != "release-canary" || upstreams[1].Weight != 20 || upstreams[0].Status != ""), "weighted intent mixed runtime facts or changed order: %+v", upstreams)
 }
 
 func TestCompiledOriginObservationPreservesDisabledTrafficAndIdentity(t *testing.T) {
@@ -230,20 +197,12 @@ func TestCompiledOriginObservationPreservesDisabledTrafficAndIdentity(t *testing
 			var compiled platformConfigCompileResponse
 			mustDecodeJSON(t, response, &compiled)
 			projection, err := projectPlatformRouteArtifact(compiled.RouteArtifact)
-			if err != nil || len(projection.Routes) != 1 {
-				t.Fatalf("projection: %+v %v", projection, err)
-			}
+			testkit.Requiref(t, !(err != nil || len(projection.Routes) != 1), "projection: %+v %v", projection, err)
 			route := projection.Routes[0]
-			if route.AppID != "app-test" || route.TenantID != "tenant-test" || route.RuntimeID != "runtime-test" || route.RuntimeClusterNode != "node-test" || route.RuntimeEdgeGroupID != "edge-group-test" {
-				t.Fatalf("origin identity lost: %+v", route)
-			}
-			if route.OriginStatus != status {
-				t.Fatalf("origin status lost: %+v", route)
-			}
+			testkit.Requiref(t, !(route.AppID != "app-test" || route.TenantID != "tenant-test" || route.RuntimeID != "runtime-test" || route.RuntimeClusterNode != "node-test" || route.RuntimeEdgeGroupID != "edge-group-test"), "origin identity lost: %+v", route)
+			testkit.Requiref(t, route.OriginStatus == status, "origin status lost: %+v", route)
 			if status == model.EdgeRouteStatusActive {
-				if route.UpstreamURL != "http://service:8080" || len(route.Upstreams) != 1 {
-					t.Fatal("active origin cannot serve")
-				}
+				testkit.Require(t, !(route.UpstreamURL != "http://service:8080" || len(route.Upstreams) != 1), "active origin cannot serve")
 			} else if route.UpstreamURL != "" || len(route.Upstreams) != 0 {
 				t.Fatal("unavailable/disabled origin regained traffic")
 			}

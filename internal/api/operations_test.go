@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestOperationReadSecurityConfinesProjectsAndDeepRedactsDesiredState(t *testing.T) {
@@ -51,9 +52,7 @@ func TestOperationReadSecurityConfinesProjectsAndDeepRedactsDesiredState(t *test
 	mustNoErr(t, err)
 	serviceB, err := s.GetBackingService(appB.BackingServices[0].ID)
 	mustNoErr(t, err)
-	if serviceB.Spec.Postgres == nil {
-		t.Fatalf("app B managed postgres service is missing postgres spec: %+v", serviceB)
-	}
+	testkit.Requiref(t, serviceB.Spec.Postgres != nil, "app B managed postgres service is missing postgres spec: %+v", serviceB)
 
 	const (
 		envSecret        = "operation-env-secret-sentinel"

@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 	storecontract "fugue/internal/store/contract"
+	"fugue/internal/testkit"
 )
 
 type migrationRepository struct {
@@ -77,20 +78,14 @@ func TestMigrationCopiesSharedBlobOnceAndCommitsSnapshotCoverage(t *testing.T) {
 	}}
 	workspace := model.DataWorkspace{ID: "workspace", StorageBackendID: "source"}
 	transfer, err := s.Migrate(t.Context(), workspace, "target", true, true)
-	if err != nil || transfer.Status != model.DataTransferStatusCompleted || transfer.Message != "dry-run" || dst.puts != 0 || r.cutover {
-		t.Fatalf("dry-run changed state: %+v %v", transfer, err)
-	}
+	testkit.Requiref(t, !(err != nil || transfer.Status != model.DataTransferStatusCompleted || transfer.Message != "dry-run" || dst.puts != 0 || r.cutover), "dry-run changed state: %+v %v", transfer, err)
 	transfer, err = s.Migrate(t.Context(), workspace, "target", false, true)
-	if err != nil || transfer.Status != model.DataTransferStatusCompleted || transfer.FilesDone != 1 || transfer.BytesDone != 5 || dst.data != "hello" || dst.puts != 1 || !r.cutover || strings.Join(r.ids, ",") != "one,two" {
-		t.Fatalf("copy or snapshot coverage differs: %+v %v", transfer, err)
-	}
+	testkit.Requiref(t, !(err != nil || transfer.Status != model.DataTransferStatusCompleted || transfer.FilesDone != 1 || transfer.BytesDone != 5 || dst.data != "hello" || dst.puts != 1 || !r.cutover || strings.Join(r.ids, ",") != "one,two"), "copy or snapshot coverage differs: %+v %v", transfer, err)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	r.cutover = false
 	_, err = s.Migrate(ctx, workspace, "target", false, true)
-	if !errors.Is(err, context.Canceled) || r.transfer.Status != model.DataTransferStatusFailed || r.cutover {
-		t.Fatalf("canceled copy did not fail closed: %+v %v", r.transfer, err)
-	}
+	testkit.Requiref(t, !(!errors.Is(err, context.Canceled) || r.transfer.Status != model.DataTransferStatusFailed || r.cutover), "canceled copy did not fail closed: %+v %v", r.transfer, err)
 }
 
 func TestMigrationKeepsDistinctHistoricalKeysAndRejectsConflictingObjects(t *testing.T) {
@@ -99,9 +94,7 @@ func TestMigrationKeepsDistinctHistoricalKeysAndRejectsConflictingObjects(t *tes
 	alias.ObjectKey = "historical/alias"
 	snapshots := []model.DataSnapshot{{Manifest: model.DataManifest{Entries: []model.DataManifestEntry{first, alias, first}}}}
 	manifest, err := uniqueFiles(snapshots)
-	if err != nil || manifest.FileCount != 2 || manifest.TotalBytes != 10 {
-		t.Fatalf("historical keys were merged: %+v, %v", manifest, err)
-	}
+	testkit.Requiref(t, !(err != nil || manifest.FileCount != 2 || manifest.TotalBytes != 10), "historical keys were merged: %+v, %v", manifest, err)
 	conflicting := alias
 	conflicting.SHA256 = "dcba"
 	snapshots[0].Manifest.Entries = append(snapshots[0].Manifest.Entries, conflicting)

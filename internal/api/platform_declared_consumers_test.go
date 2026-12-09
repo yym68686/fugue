@@ -11,6 +11,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformcontrol"
+	"fugue/internal/testkit"
 )
 
 func TestDeclaredCellPreparationIgnoresLegacyInventoryAndRequiresEveryMember(t *testing.T) {
@@ -44,39 +45,29 @@ func TestDeclaredCellPreparationIgnoresLegacyInventoryAndRequiresEveryMember(t *
 	var released model.PlatformArtifactReleaseResponse
 	mustDecodeJSON(t, r, &released)
 	sets, err := s.preparePlatformReleaseSetConsumers(context.Background(), model.Principal{}, compiled.ReleaseArtifact, released.Release)
-	if err != nil || len(sets) != 3 {
-		t.Fatal(sets, err)
-	}
+	testkit.Require(t, !(err != nil || len(sets) != 3), sets, err)
 	for _, set := range sets {
 		want := 2
 		if set.ArtifactKind == model.PlatformArtifactKindDNSAnswerBundle {
 			want = 1
 		}
-		if set.RequiredCardinality != want || set.OptionalCardinality != 0 || len(set.Consumers) != want {
-			t.Fatal("declared member missing", set)
-		}
+		testkit.Require(t, !(set.RequiredCardinality != want || set.OptionalCardinality != 0 || len(set.Consumers) != want), "declared member missing", set)
 		mustNoErr(t, platformcontrol.ValidateDeclaredTrafficConsumerSet(compiled.ReleaseArtifact, set))
 		rounded := set
 		rounded.CreatedAt = rounded.CreatedAt.Truncate(time.Microsecond)
 		mustNoErr(t, platformcontrol.ValidateDeclaredTrafficConsumerSet(compiled.ReleaseArtifact, rounded))
 		for _, member := range set.Consumers {
-			if member.AuthorityID != "cell-a" || member.Cohort != "cell-a" || !member.Required {
-				t.Fatal(member)
-			}
+			testkit.Require(t, !(member.AuthorityID != "cell-a" || member.Cohort != "cell-a" || !member.Required), member)
 		}
 		if got := platformcontrol.EvaluateConsumerConvergence(set, nil, time.Now(), s.platformConvergenceBinding(set)); got.Pass {
 			t.Fatal("declaration invented serving health")
 		}
 	}
 	more, err := s.preparePlatformReleaseSetConsumers(context.Background(), model.Principal{}, compiled.ReleaseArtifact, released.Release)
-	if err != nil || !reflect.DeepEqual(sets, more) {
-		t.Fatal("repeat preparation changed immutable declaration", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(sets, more)), "repeat preparation changed immutable declaration", err)
 	newEdges, _, _ := state.ListEdgeNodes("")
 	newDNS, _ := state.ListDNSNodes("")
-	if !reflect.DeepEqual(oldEdges, newEdges) || !reflect.DeepEqual(oldDNS, newDNS) {
-		t.Fatal("preparation rewrote retained inventory")
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(oldEdges, newEdges) || !reflect.DeepEqual(oldDNS, newDNS)), "preparation rewrote retained inventory")
 	response := performJSONRequest(t, s, "GET", "/v1/admin/platform-state/convergence?release_set_id="+compiled.ReleaseArtifact.ID, admin, nil)
 	if response.Code != 200 {
 		t.Fatal(response.Code, response.Body.String())
@@ -85,13 +76,9 @@ func TestDeclaredCellPreparationIgnoresLegacyInventoryAndRequiresEveryMember(t *
 		Convergence []model.PlatformConsumerConvergenceStatus `json:"convergence"`
 	}
 	mustDecodeJSON(t, response, &statuses)
-	if len(statuses.Convergence) != 3 {
-		t.Fatal("cell convergence absent")
-	}
+	testkit.Require(t, len(statuses.Convergence) == 3, "cell convergence absent")
 	for _, status := range statuses.Convergence {
-		if status.Pass || status.RequiredExpected == 0 {
-			t.Fatal("legacy projection removed required cell members", status)
-		}
+		testkit.Require(t, !(status.Pass || status.RequiredExpected == 0), "legacy projection removed required cell members", status)
 	}
 	full := performJSONRequest(t, s, "POST", "/v1/admin/artifacts/"+compiled.ReleaseArtifact.ID+"/release", admin, model.PlatformArtifactReleaseRequest{ReleaseChannel: "full", Reason: "missing consumers must reject"})
 	if full.Code != 409 {

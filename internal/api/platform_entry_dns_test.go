@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestProjectPlatformEntryDNSReplacesOnlyAddressRecordsAndPreservesAudit(t *testing.T) {
@@ -33,18 +34,14 @@ func TestProjectPlatformEntryDNSReplacesOnlyAddressRecordsAndPreservesAudit(t *t
 			route = record
 		}
 	}
-	if route.Type != "FUGUE_ROUTE" || route.Route == nil || !reflect.DeepEqual(route.Route.Hostnames, []string{"api.example.test"}) || route.TTL != 60 || len(route.Values) != 0 {
-		t.Fatalf("route=%+v", route)
-	}
+	testkit.Requiref(t, !(route.Type != "FUGUE_ROUTE" || route.Route == nil || !reflect.DeepEqual(route.Route.Hostnames, []string{"api.example.test"}) || route.TTL != 60 || len(route.Values) != 0), "route=%+v", route)
 	var mail platformconfig.DNSIntent
 	for _, record := range result.Intent.DNS {
 		if record.Hostname == "mail.example.test" {
 			mail = record
 		}
 	}
-	if mail.Type != "MX" || len(mail.Values) != 1 {
-		t.Fatalf("mail record lost=%+v", mail)
-	}
+	testkit.Requiref(t, !(mail.Type != "MX" || len(mail.Values) != 1), "mail record lost=%+v", mail)
 	mustNoErr(t, platformconfig.ValidatePlatformIntent(result.Intent))
 }
 
@@ -74,9 +71,7 @@ func TestProjectPlatformEntryDNSPreservesConflictingTenantRecord(t *testing.T) {
 	for _, issue := range result.Issues {
 		found = found || issue.Code == "platform_dns_conflicting_business_record"
 	}
-	if !found {
-		t.Fatal("conflicting record lost diagnostic")
-	}
+	testkit.Require(t, found, "conflicting record lost diagnostic")
 	if err := platformconfig.ValidatePlatformIntent(result.Intent); err == nil {
 		t.Fatal("conflict did not prevent compilation")
 	}

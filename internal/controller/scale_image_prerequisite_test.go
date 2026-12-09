@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestScaleImagePrerequisiteWaitsWithoutFailingOrChangingStableState(t *testing.T) {
@@ -45,16 +46,12 @@ func TestScaleImagePrerequisiteWaitsWithoutFailingOrChangingStableState(t *testi
 			op, err := st.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeScale, DesiredReplicas: &test.desired})
 			mustNoErr(t, err)
 			op, found, err := st.TryClaimPendingOperation(op.ID)
-			if err != nil || !found {
-				t.Fatal("claim scale", err)
-			}
+			testkit.Require(t, !(err != nil || !found), "claim scale", err)
 			available, calls := false, 0
 			svc := &Service{Store: st, Renderer: runtime.Renderer{BaseDir: t.TempDir()}, Logger: log.New(io.Discard, "", 0),
 				inspectManagedImage: func(context.Context, string) (bool, map[string]int64, error) {
 					calls++
-					if !test.pending {
-						t.Fatal("stop must not depend on an image cache")
-					}
+					testkit.Require(t, test.pending, "stop must not depend on an image cache")
 					if test.hardErr {
 						return false, nil, errors.New("invalid cache manifest")
 					}
@@ -67,33 +64,23 @@ func TestScaleImagePrerequisiteWaitsWithoutFailingOrChangingStableState(t *testi
 			if test.hardErr {
 				mustNoErr(t, svc.handleClaimedOperation(context.Background(), op))
 				failed, err := st.GetOperation(op.ID)
-				if err != nil || failed.Status != model.OperationStatusFailed {
-					t.Fatal("ordinary image inspection failure was incorrectly retried", err)
-				}
+				testkit.Require(t, !(err != nil || failed.Status != model.OperationStatusFailed), "ordinary image inspection failure was incorrectly retried", err)
 				stable, err := st.GetApp(app.ID)
-				if err != nil || stable.Spec.Replicas != test.current {
-					t.Fatal("hard image failure changed stable replicas", err)
-				}
+				testkit.Require(t, !(err != nil || stable.Spec.Replicas != test.current), "hard image failure changed stable replicas", err)
 				return
 			}
 			err = svc.executeManagedOperation(context.Background(), op)
 			if test.pending {
-				if !errors.Is(err, errOperationNoLongerActive) || calls == 0 {
-					t.Fatalf("expected asynchronous wait before apply, calls=%d err=%v", calls, err)
-				}
+				testkit.Requiref(t, !(!errors.Is(err, errOperationNoLongerActive) || calls == 0), "expected asynchronous wait before apply, calls=%d err=%v", calls, err)
 				waiting, err := st.GetOperation(op.ID)
 				if err != nil || !model.OperationWaitingForImageReplication(waiting) {
 					t.Fatalf("scale must remain retryable, status=%s err=%v", waiting.Status, err)
 				}
 				stable, err := st.GetApp(app.ID)
-				if err != nil || stable.Spec.Replicas != test.current || stable.Spec.RuntimeID != rt.ID || stable.Spec.Image != app.Spec.Image {
-					t.Fatal("pending cache changed stable application configuration", err)
-				}
+				testkit.Require(t, !(err != nil || stable.Spec.Replicas != test.current || stable.Spec.RuntimeID != rt.ID || stable.Spec.Image != app.Spec.Image), "pending cache changed stable application configuration", err)
 				available = true
 				op, found, err = st.TryClaimPendingOperation(op.ID)
-				if err != nil || !found {
-					t.Fatal("reclaim same scale operation", err)
-				}
+				testkit.Require(t, !(err != nil || !found), "reclaim same scale operation", err)
 				mustNoErr(t, svc.executeManagedOperation(context.Background(), op))
 			} else if err != nil {
 				t.Fatal("stop with unavailable image cache", err)
@@ -103,9 +90,7 @@ func TestScaleImagePrerequisiteWaitsWithoutFailingOrChangingStableState(t *testi
 				t.Fatalf("scale did not finish: status=%s err=%v", completed.Status, err)
 			}
 			stable, err := st.GetApp(app.ID)
-			if err != nil || stable.Spec.Replicas != test.desired || stable.Spec.RuntimeID != rt.ID {
-				t.Fatal("scale completion did not preserve placement", err)
-			}
+			testkit.Require(t, !(err != nil || stable.Spec.Replicas != test.desired || stable.Spec.RuntimeID != rt.ID), "scale completion did not preserve placement", err)
 		})
 	}
 }

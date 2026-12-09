@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/config"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestPlanManagedPostgresResizeStagesUsesSafeDirectionOrder(t *testing.T) {
@@ -60,15 +61,11 @@ func TestPlanManagedPostgresResizeStagesRejectsMissingMemoryLimit(t *testing.T) 
 
 func TestManagedPostgresResizeResourcesEqualOmittedCPULimit(t *testing.T) {
 	current := kubeResourceRequirements{Requests: map[string]string{"cpu": "100m", "memory": "1024Mi"}, Limits: map[string]string{"memory": "1536Mi"}}
-	if !managedPostgresResizeResourcesEqual(current, managedPostgresCPUAndMemoryEnvelope(current)) {
-		t.Fatal("identical unlimited CPU observations reported as resource drift")
-	}
+	testkit.Require(t, managedPostgresResizeResourcesEqual(current, managedPostgresCPUAndMemoryEnvelope(current)), "identical unlimited CPU observations reported as resource drift")
 	for _, value := range []string{"", "0", "invalid", "200m"} {
 		target := cloneKubeResourceRequirements(current)
 		target.Limits["cpu"] = value
-		if managedPostgresResizeResourcesEqual(current, target) {
-			t.Fatalf("omitted CPU limit equated with explicit %q", value)
-		}
+		testkit.Requiref(t, !managedPostgresResizeResourcesEqual(current, target), "omitted CPU limit equated with explicit %q", value)
 	}
 }
 
@@ -139,9 +136,7 @@ func TestManagedPostgresResizeInvariantAdvancesOnlyForOneAuthenticatedResizeGene
 	// The apiserver has accepted the new desired generation while the kubelet
 	// still reports the previously observed generation.
 	mustNoErr(t, advanceManagedPostgresResizeInvariantBaseline(&baseline, cluster, accepted))
-	if baseline.PodGeneration != accepted.Generation {
-		t.Fatalf("baseline generation = %d, want %d", baseline.PodGeneration, accepted.Generation)
-	}
+	testkit.Requiref(t, baseline.PodGeneration == accepted.Generation, "baseline generation = %d, want %d", baseline.PodGeneration, accepted.Generation)
 	mustNoErr(t, validateManagedPostgresResizeInvariantDuringResize(baseline, cluster, accepted))
 	if err := validateManagedPostgresResizeInvariantBaseline(baseline, cluster, accepted); err == nil || !strings.Contains(err.Error(), "observed Pod identity") {
 		t.Fatalf("expected terminal validation to reject observedGeneration lag, got %v", err)
@@ -168,9 +163,7 @@ func TestManagedPostgresResizeInvariantRejectsUnattributedGenerationMovement(t *
 	if err := advanceManagedPostgresResizeInvariantBaseline(&baseline, cluster, jumped); err == nil || !strings.Contains(err.Error(), "expected 4, got 5") {
 		t.Fatalf("expected multi-generation jump to fail closed, got %v", err)
 	}
-	if baseline.PodGeneration != observation.Generation {
-		t.Fatalf("failed generation advance mutated baseline to %d", baseline.PodGeneration)
-	}
+	testkit.Requiref(t, baseline.PodGeneration == observation.Generation, "failed generation advance mutated baseline to %d", baseline.PodGeneration)
 
 	drifted := observation
 	drifted.Generation++

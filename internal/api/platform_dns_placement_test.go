@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestDNSPlacementCompilationPreservesReleaseAndRejectsUnreadyEvidence(t *testing.T) {
@@ -47,14 +48,10 @@ func TestDNSPlacementCompilationPreservesReleaseAndRejectsUnreadyEvidence(t *tes
 	request.RuntimeSnapshot.DNSPlacements[0].Candidates[0].TLSReady = false
 	mustJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/compile", admin, request, http.StatusBadRequest)
 	after, err := state.ListPlatformArtifacts(model.PlatformArtifactFilter{})
-	if err != nil || !reflect.DeepEqual(before, after) {
-		t.Fatal("rejected compilation modified artifact storage", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(before, after)), "rejected compilation modified artifact storage", err)
 	for _, kind := range []string{model.PlatformArtifactKindDNSAnswerBundle, model.PlatformArtifactKindReleaseSet, model.PlatformArtifactKindPolicySnapshot} {
 		lkg, err := state.GetPlatformLKG(kind, "global")
-		if err != nil || lkg != nil {
-			t.Fatal("compilation or rejected promotion manufactured an LKG", err)
-		}
+		testkit.Require(t, !(err != nil || lkg != nil), "compilation or rejected promotion manufactured an LKG", err)
 	}
 }
 

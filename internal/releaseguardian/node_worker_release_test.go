@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/declarativerelease"
 	"fugue/internal/edgegroupfront"
+	"fugue/internal/testkit"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -21,31 +22,21 @@ func TestFixedNodeWorkerIsolatedDaemonSetScope(t *testing.T) {
 	r := declarativerelease.PlanRelease{ComponentID: "edge-worker-fixture",
 		Workload: declarativerelease.Workload{APIVersion: "apps/v1", Kind: "DaemonSet", Name: "worker-a",
 			Namespace: "test", Container: "edge", RolloutMode: "on-delete"}}
-	if !fixedWorkerReleaseScope(r, j, "worker-a", "test", true) || fixedWorkerReleaseScope(r, j, "different-worker", "test", true) ||
-		fixedWorkerReleaseScope(r, j, "worker-a", "foreign", true) {
-		t.Fatal("isolated release was not bound to its exact controller")
-	}
+	testkit.Require(t, !(!fixedWorkerReleaseScope(r, j, "worker-a", "test", true) || fixedWorkerReleaseScope(r, j, "different-worker", "test", true) ||
+		fixedWorkerReleaseScope(r, j, "worker-a", "foreign", true)), "isolated release was not bound to its exact controller")
 	legacy := j
 	legacy.FixedRotation = false
-	if fixedWorkerReleaseScope(r, legacy, "worker-a", "test", true) {
-		t.Fatal("legacy fixed Front accepted an independently rotated release")
-	}
+	testkit.Require(t, !fixedWorkerReleaseScope(r, legacy, "worker-a", "test", true), "legacy fixed Front accepted an independently rotated release")
 	overlap := legacy
 	overlap.OverlapPredecessor = true
-	if !fixedWorkerReleaseScope(r, overlap, "worker-a", "test", true) || fixedWorkerReleaseScope(r, overlap, "different-worker", "test", true) {
-		t.Fatal("overlap predecessor must bind the exact independently released fixed controller")
-	}
+	testkit.Require(t, !(!fixedWorkerReleaseScope(r, overlap, "worker-a", "test", true) || fixedWorkerReleaseScope(r, overlap, "different-worker", "test", true)), "overlap predecessor must bind the exact independently released fixed controller")
 	overlap.FixedTransport = false
-	if fixedWorkerReleaseScope(r, overlap, "worker-a", "test", true) {
-		t.Fatal("nonfixed candidate accepted a fixed workload receipt")
-	}
+	testkit.Require(t, !fixedWorkerReleaseScope(r, overlap, "worker-a", "test", true), "nonfixed candidate accepted a fixed workload receipt")
 	group := r
 	group.Transition = &declarativerelease.Transition{Type: "edge-group-ab",
 		EdgeGroupAB: &declarativerelease.EdgeGroupABTransition{GroupID: j.Recipient.Group}}
-	if !fixedWorkerReleaseScope(group, j, "worker-a", "test", false) ||
-		fixedWorkerReleaseScope(group, j, "worker-a", "test", true) {
-		t.Fatal("a different component must not use a group receipt to claim a fixed Worker")
-	}
+	testkit.Require(t, !(!fixedWorkerReleaseScope(group, j, "worker-a", "test", false) ||
+		fixedWorkerReleaseScope(group, j, "worker-a", "test", true)), "a different component must not use a group receipt to claim a fixed Worker")
 	template := corev1.PodTemplateSpec{
 		ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"fugue.io/edge-node": j.Recipient.Node,
 			"fugue.io/edge-group-id": j.Recipient.Group, "fugue.io/edge-slot": "a"}},
@@ -56,9 +47,7 @@ func TestFixedNodeWorkerIsolatedDaemonSetScope(t *testing.T) {
 				}}},
 			}}}},
 	}
-	if !fixedWorkerNodeTemplate(template, j) {
-		t.Fatal("pinned node template rejected")
-	}
+	testkit.Require(t, fixedWorkerNodeTemplate(template, j), "pinned node template rejected")
 	for _, change := range []func(*corev1.PodTemplateSpec){
 		func(p *corev1.PodTemplateSpec) { p.Spec.Affinity = nil },
 		func(p *corev1.PodTemplateSpec) { p.Spec.HostNetwork = true },
@@ -70,9 +59,7 @@ func TestFixedNodeWorkerIsolatedDaemonSetScope(t *testing.T) {
 	} {
 		copy := template.DeepCopy()
 		change(copy)
-		if fixedWorkerNodeTemplate(*copy, j) {
-			t.Fatal("drifted isolated node template accepted")
-		}
+		testkit.Require(t, !fixedWorkerNodeTemplate(*copy, j), "drifted isolated node template accepted")
 	}
 }
 
@@ -89,9 +76,7 @@ func TestFixedNodeWorkerRevisionAcceptsNumericHashWithExactOwnership(t *testing.
 	mustNoErr(t, err)
 	ctx := context.Background()
 	got, err := store.readFixedNodeWorkerRevision(ctx, hash, &owner)
-	if err != nil || got.UID != revision.UID {
-		t.Fatalf("did not resolve the exact digit-leading DaemonSet revision: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || got.UID != revision.UID), "did not resolve the exact digit-leading DaemonSet revision: %v", err)
 	for _, invalid := range []string{"", "../old-worker", "57B9C47F56"} {
 		if _, err := store.readFixedNodeWorkerRevision(ctx, invalid, &owner); err == nil {
 			t.Fatalf("invalid revision hash accepted: %q", invalid)

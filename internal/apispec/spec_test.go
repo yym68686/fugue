@@ -11,35 +11,28 @@ import (
 
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	"github.com/getkin/kin-openapi/openapi3"
 )
 
 func TestRequestExplainContractCoversAllResponseFields(t *testing.T) {
 	loader := openapi3.NewLoader()
 	doc, err := loader.LoadFromData(YAML())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	schema := doc.Components.Schemas["RequestExplainResponse"].Value
 	responseType := reflect.TypeOf(model.RequestExplainResponse{})
 	for i := 0; i < responseType.NumField(); i++ {
 		name := strings.Split(responseType.Field(i).Tag.Get("json"), ",")[0]
-		if name != "" && name != "-" && schema.Properties[name] == nil {
-			t.Errorf("request explain response field %s is not declared in its strict schema", name)
-		}
+		testkit.Checkf(t, !(name != "" && name != "-" && schema.Properties[name] == nil), "request explain response field %s is not declared in its strict schema", name)
 	}
 	response := model.RequestExplainResponse{
 		RequestID: "edge_abcd_1234", FailurePlane: "control_plane_observability",
 		OriginEndpointConnectMS: 12, SecretSafe: true, GeneratedAt: time.Now().UTC(),
 	}
 	encoded, err := json.Marshal(response)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	var value any
-	if err := json.Unmarshal(encoded, &value); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(encoded, &value))
 	if err := schema.VisitJSON(value); err != nil {
 		t.Fatalf("actual request explain response violates OpenAPI: %v", err)
 	}
@@ -48,30 +41,20 @@ func TestRequestExplainContractCoversAllResponseFields(t *testing.T) {
 func TestNodeUpdateTaskCreationDeclaresInputAdmissionConflict(t *testing.T) {
 	loader := openapi3.NewLoader()
 	doc, err := loader.LoadFromData(YAML())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	op := doc.Paths.Find("/v1/node-update-tasks").Post
-	if op == nil || op.OperationID != "createNodeUpdateTask" || op.Responses.Status(409) == nil {
-		t.Fatal("task create input-admission conflict is undocumented")
-	}
+	testkit.Require(t, !(op == nil || op.OperationID != "createNodeUpdateTask" || op.Responses.Status(409) == nil), "task create input-admission conflict is undocumented")
 	for _, term := range []string{"signed dependency closure", "In PostgreSQL, cold inputs may be queued", "full-readback pins", "global verified ReleaseSet selector", "without", "never restores", "Maintenance tasks"} {
-		if !strings.Contains(op.Description, term) {
-			t.Errorf("task create admission contract omits %q", term)
-		}
+		testkit.Checkf(t, strings.Contains(op.Description, term), "task create admission contract omits %q", term)
 	}
 }
 
 func TestAdminCompilerInputUnavailableProofHasErrorOnlyResponse(t *testing.T) {
 	loader := openapi3.NewLoader()
 	doc, err := loader.LoadFromData(YAML())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	op := doc.Paths.Find("/v1/admin/artifacts/{artifact_id}/compiler-input").Get
-	if op == nil || op.OperationID != "getPlatformArtifactCompilerInput" || op.Responses.Status(503) == nil {
-		t.Fatal("complete input proof unavailability is undocumented")
-	}
+	testkit.Require(t, !(op == nil || op.OperationID != "getPlatformArtifactCompilerInput" || op.Responses.Status(503) == nil), "complete input proof unavailability is undocumented")
 	schema := op.Responses.Status(503).Value.Content["application/json"].Schema.Value
 	if err := schema.VisitJSON(map[string]any{"error": "compiler input dependency proof unavailable"}); err != nil {
 		t.Fatal("actual unavailable response violates contract", err)
@@ -91,21 +74,15 @@ func TestGeneratedArtifactsAreUpToDate(t *testing.T) {
 		"-check",
 	)
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("generated OpenAPI artifacts are stale: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "generated OpenAPI artifacts are stale: %v\n%s", err, output)
 }
 
 func TestEmbeddedSpecIsValid(t *testing.T) {
-	if !json.Valid(JSON()) {
-		t.Fatal("embedded OpenAPI JSON is invalid")
-	}
+	testkit.Require(t, json.Valid(JSON()), "embedded OpenAPI JSON is invalid")
 
 	loader := openapi3.NewLoader()
 	doc, err := loader.LoadFromData(YAML())
-	if err != nil {
-		t.Fatalf("load embedded OpenAPI YAML: %v", err)
-	}
+	testkit.NoErrf(t, err, "load embedded OpenAPI YAML: %v", err)
 	if err := doc.Validate(context.Background()); err != nil {
 		t.Fatalf("validate embedded OpenAPI YAML: %v", err)
 	}
@@ -122,17 +99,11 @@ func TestEmbeddedSpecIsValid(t *testing.T) {
 func TestImageCacheManifestGraphFailureEvidenceContract(t *testing.T) {
 	loader := openapi3.NewLoader()
 	doc, err := loader.LoadFromData(YAML())
-	if err != nil {
-		t.Fatalf("load embedded OpenAPI YAML: %v", err)
-	}
+	testkit.NoErrf(t, err, "load embedded OpenAPI YAML: %v", err)
 	manifestRef := doc.Components.Schemas["ImageCacheManifest"]
-	if manifestRef == nil || manifestRef.Value == nil {
-		t.Fatal("missing ImageCacheManifest schema")
-	}
+	testkit.Require(t, !(manifestRef == nil || manifestRef.Value == nil), "missing ImageCacheManifest schema")
 	statusRef := manifestRef.Value.Properties["graph_status"]
-	if statusRef == nil || statusRef.Value == nil {
-		t.Fatal("ImageCacheManifest.graph_status must be documented")
-	}
+	testkit.Require(t, !(statusRef == nil || statusRef.Value == nil), "ImageCacheManifest.graph_status must be documented")
 	wantStatus := map[any]bool{"complete": false, "incomplete": false}
 	for _, value := range statusRef.Value.Enum {
 		if _, ok := wantStatus[value]; ok {
@@ -140,22 +111,16 @@ func TestImageCacheManifestGraphFailureEvidenceContract(t *testing.T) {
 		}
 	}
 	for value, found := range wantStatus {
-		if !found {
-			t.Errorf("ImageCacheManifest.graph_status is missing enum value %q", value)
-		}
+		testkit.Checkf(t, found, "ImageCacheManifest.graph_status is missing enum value %q", value)
 	}
 	reasonRef := manifestRef.Value.Properties["graph_failure_reason"]
-	if reasonRef == nil || reasonRef.Ref != "#/components/schemas/ImageMeasurementReason" {
-		t.Fatalf("ImageCacheManifest.graph_failure_reason must reuse ImageMeasurementReason, got %#v", reasonRef)
-	}
+	testkit.Requiref(t, !(reasonRef == nil || reasonRef.Ref != "#/components/schemas/ImageMeasurementReason"), "ImageCacheManifest.graph_failure_reason must reuse ImageMeasurementReason, got %#v", reasonRef)
 }
 
 func TestStreamingOperationsDeclareEveryHandlerParameter(t *testing.T) {
 	loader := openapi3.NewLoader()
 	doc, err := loader.LoadFromData(YAML())
-	if err != nil {
-		t.Fatalf("load embedded OpenAPI YAML: %v", err)
-	}
+	testkit.NoErrf(t, err, "load embedded OpenAPI YAML: %v", err)
 
 	tests := map[string][]string{
 		"/v1/apps/{id}/build-logs/stream": {
@@ -171,21 +136,15 @@ func TestStreamingOperationsDeclareEveryHandlerParameter(t *testing.T) {
 
 	for path, expected := range tests {
 		pathItem := doc.Paths.Find(path)
-		if pathItem == nil || pathItem.Get == nil {
-			t.Fatalf("missing GET operation for %s", path)
-		}
+		testkit.Requiref(t, !(pathItem == nil || pathItem.Get == nil), "missing GET operation for %s", path)
 		actual := make(map[string]bool, len(pathItem.Get.Parameters))
 		for _, parameterRef := range pathItem.Get.Parameters {
-			if parameterRef == nil || parameterRef.Value == nil {
-				t.Fatalf("unresolved parameter in %s", path)
-			}
+			testkit.Requiref(t, !(parameterRef == nil || parameterRef.Value == nil), "unresolved parameter in %s", path)
 			parameter := parameterRef.Value
 			actual[parameter.In+":"+parameter.Name] = true
 		}
 		for _, key := range expected {
-			if !actual[key] {
-				t.Errorf("%s does not declare %s", path, key)
-			}
+			testkit.Checkf(t, actual[key], "%s does not declare %s", path, key)
 		}
 	}
 }
@@ -193,40 +152,24 @@ func TestStreamingOperationsDeclareEveryHandlerParameter(t *testing.T) {
 func TestEdgeTLSAskAndSourceArchiveContracts(t *testing.T) {
 	loader := openapi3.NewLoader()
 	doc, err := loader.LoadFromData(YAML())
-	if err != nil {
-		t.Fatalf("load embedded OpenAPI YAML: %v", err)
-	}
+	testkit.NoErrf(t, err, "load embedded OpenAPI YAML: %v", err)
 
 	edgeTLSAsk := doc.Paths.Find("/v1/edge/tls/ask")
-	if edgeTLSAsk == nil || edgeTLSAsk.Get == nil {
-		t.Fatal("missing GET /v1/edge/tls/ask operation")
-	}
+	testkit.Require(t, !(edgeTLSAsk == nil || edgeTLSAsk.Get == nil), "missing GET /v1/edge/tls/ask operation")
 	domain := edgeTLSAsk.Get.Parameters.GetByInAndName("query", "domain")
-	if domain == nil || !domain.Required {
-		t.Fatal("edge TLS ask domain query parameter must be required")
-	}
+	testkit.Require(t, !(domain == nil || !domain.Required), "edge TLS ask domain query parameter must be required")
 	edgeSuccess := edgeTLSAsk.Get.Responses.Value("200")
-	if edgeSuccess == nil || edgeSuccess.Value == nil || edgeSuccess.Value.Content.Get("text/plain") == nil {
-		t.Fatal("edge TLS ask 200 response must declare text/plain")
-	}
+	testkit.Require(t, !(edgeSuccess == nil || edgeSuccess.Value == nil || edgeSuccess.Value.Content.Get("text/plain") == nil), "edge TLS ask 200 response must declare text/plain")
 	for _, status := range []string{"400", "403", "404", "500", "502"} {
 		response := edgeTLSAsk.Get.Responses.Value(status)
-		if response == nil || response.Value == nil || response.Value.Content.Get("application/json") == nil {
-			t.Errorf("edge TLS ask %s response must declare JSON ErrorResponse content", status)
-		}
+		testkit.Checkf(t, !(response == nil || response.Value == nil || response.Value.Content.Get("application/json") == nil), "edge TLS ask %s response must declare JSON ErrorResponse content", status)
 	}
 
 	archive := doc.Paths.Find("/v1/source-uploads/{id}/archive")
-	if archive == nil || archive.Get == nil {
-		t.Fatal("missing GET /v1/source-uploads/{id}/archive operation")
-	}
+	testkit.Require(t, !(archive == nil || archive.Get == nil), "missing GET /v1/source-uploads/{id}/archive operation")
 	archiveSuccess := archive.Get.Responses.Value("200")
-	if archiveSuccess == nil || archiveSuccess.Value == nil {
-		t.Fatal("missing source upload archive 200 response")
-	}
-	if archiveSuccess.Value.Content.Get("application/octet-stream") == nil {
-		t.Fatal("source upload archive must declare application/octet-stream")
-	}
+	testkit.Require(t, !(archiveSuccess == nil || archiveSuccess.Value == nil), "missing source upload archive 200 response")
+	testkit.Require(t, archiveSuccess.Value.Content.Get("application/octet-stream") != nil, "source upload archive must declare application/octet-stream")
 	for _, header := range []string{"Content-Length", "Content-Disposition"} {
 		if ref := archiveSuccess.Value.Headers[header]; ref == nil || ref.Value == nil {
 			t.Errorf("source upload archive must declare %s", header)
@@ -237,87 +180,57 @@ func TestEdgeTLSAskAndSourceArchiveContracts(t *testing.T) {
 func TestAutomationPolicyContracts(t *testing.T) {
 	loader := openapi3.NewLoader()
 	doc, err := loader.LoadFromData(YAML())
-	if err != nil {
-		t.Fatalf("load embedded OpenAPI YAML: %v", err)
-	}
+	testkit.NoErrf(t, err, "load embedded OpenAPI YAML: %v", err)
 
 	list := doc.Paths.Find("/v1/admin/automations")
-	if list == nil || list.Get == nil {
-		t.Fatal("missing GET /v1/admin/automations operation")
-	}
-	if list.Get.OperationID != "listAutomationPolicies" {
-		t.Fatalf("unexpected automation list operation id %q", list.Get.OperationID)
-	}
+	testkit.Require(t, !(list == nil || list.Get == nil), "missing GET /v1/admin/automations operation")
+	testkit.Requiref(t, list.Get.OperationID == "listAutomationPolicies", "unexpected automation list operation id %q", list.Get.OperationID)
 	if list.Get.Extensions["x-fugue-handler"] != "handleListAutomationPolicies" {
 		t.Fatalf("unexpected automation list handler %v", list.Get.Extensions["x-fugue-handler"])
 	}
-	if list.Get.Security == nil || len(*list.Get.Security) != 1 {
-		t.Fatal("automation list must require BearerAuth")
-	}
+	testkit.Require(t, !(list.Get.Security == nil || len(*list.Get.Security) != 1), "automation list must require BearerAuth")
 	if _, ok := (*list.Get.Security)[0]["BearerAuth"]; !ok {
 		t.Fatal("automation list must require BearerAuth")
 	}
 	listResponse := list.Get.Responses.Value("200")
-	if listResponse == nil || listResponse.Value == nil ||
+	testkit.Require(t, !(listResponse == nil || listResponse.Value == nil ||
 		listResponse.Value.Content.Get("application/json") == nil ||
 		listResponse.Value.Content.Get("application/json").Schema == nil ||
-		listResponse.Value.Content.Get("application/json").Schema.Ref != "#/components/schemas/AutomationPolicyListResponse" {
-		t.Fatal("automation list must return AutomationPolicyListResponse")
-	}
+		listResponse.Value.Content.Get("application/json").Schema.Ref != "#/components/schemas/AutomationPolicyListResponse"), "automation list must return AutomationPolicyListResponse")
 
 	show := doc.Paths.Find("/v1/admin/automations/{policy_id}")
-	if show == nil || show.Get == nil {
-		t.Fatal("missing GET /v1/admin/automations/{policy_id} operation")
-	}
+	testkit.Require(t, !(show == nil || show.Get == nil), "missing GET /v1/admin/automations/{policy_id} operation")
 	if show.Get.OperationID != "getAutomationPolicy" ||
 		show.Get.Extensions["x-fugue-handler"] != "handleGetAutomationPolicy" {
 		t.Fatalf("unexpected automation show operation: id=%q handler=%v", show.Get.OperationID, show.Get.Extensions["x-fugue-handler"])
 	}
 	policyID := show.Get.Parameters.GetByInAndName("path", "policy_id")
-	if policyID == nil || !policyID.Required {
-		t.Fatal("automation policy_id path parameter must be required")
-	}
+	testkit.Require(t, !(policyID == nil || !policyID.Required), "automation policy_id path parameter must be required")
 	showResponse := show.Get.Responses.Value("200")
-	if showResponse == nil || showResponse.Value == nil ||
+	testkit.Require(t, !(showResponse == nil || showResponse.Value == nil ||
 		showResponse.Value.Content.Get("application/json") == nil ||
 		showResponse.Value.Content.Get("application/json").Schema == nil ||
-		showResponse.Value.Content.Get("application/json").Schema.Ref != "#/components/schemas/AutomationPolicyResponse" {
-		t.Fatal("automation show must return AutomationPolicyResponse")
-	}
+		showResponse.Value.Content.Get("application/json").Schema.Ref != "#/components/schemas/AutomationPolicyResponse"), "automation show must return AutomationPolicyResponse")
 
 	userList := doc.Paths.Find("/v1/automations")
-	if userList == nil || userList.Get == nil || userList.Post == nil {
-		t.Fatal("missing tenant automation list/create operations")
-	}
-	if userList.Get.OperationID != "listUserAutomationPolicies" ||
-		userList.Post.OperationID != "createUserAutomationPolicy" {
-		t.Fatalf("unexpected tenant automation operations: get=%q post=%q", userList.Get.OperationID, userList.Post.OperationID)
-	}
-	if userList.Post.RequestBody == nil || userList.Post.RequestBody.Value == nil ||
+	testkit.Require(t, !(userList == nil || userList.Get == nil || userList.Post == nil), "missing tenant automation list/create operations")
+	testkit.Requiref(t, !(userList.Get.OperationID != "listUserAutomationPolicies" ||
+		userList.Post.OperationID != "createUserAutomationPolicy"), "unexpected tenant automation operations: get=%q post=%q", userList.Get.OperationID, userList.Post.OperationID)
+	testkit.Require(t, !(userList.Post.RequestBody == nil || userList.Post.RequestBody.Value == nil ||
 		userList.Post.RequestBody.Value.Required != true ||
-		userList.Post.RequestBody.Value.Content.Get("application/json").Schema.Ref != "#/components/schemas/CreateAutomationPolicyRequest" {
-		t.Fatal("automation create must require CreateAutomationPolicyRequest")
-	}
+		userList.Post.RequestBody.Value.Content.Get("application/json").Schema.Ref != "#/components/schemas/CreateAutomationPolicyRequest"), "automation create must require CreateAutomationPolicyRequest")
 	userItem := doc.Paths.Find("/v1/automations/{policy_id}")
-	if userItem == nil || userItem.Get == nil || userItem.Put == nil || userItem.Delete == nil {
-		t.Fatal("missing tenant automation lifecycle operations")
-	}
-	if userItem.Put.OperationID != "updateUserAutomationPolicy" ||
-		userItem.Delete.OperationID != "deleteUserAutomationPolicy" {
-		t.Fatalf("unexpected tenant automation lifecycle operation IDs: put=%q delete=%q", userItem.Put.OperationID, userItem.Delete.OperationID)
-	}
+	testkit.Require(t, !(userItem == nil || userItem.Get == nil || userItem.Put == nil || userItem.Delete == nil), "missing tenant automation lifecycle operations")
+	testkit.Requiref(t, !(userItem.Put.OperationID != "updateUserAutomationPolicy" ||
+		userItem.Delete.OperationID != "deleteUserAutomationPolicy"), "unexpected tenant automation lifecycle operation IDs: put=%q delete=%q", userItem.Put.OperationID, userItem.Delete.OperationID)
 	expectedGeneration := userItem.Delete.Parameters.GetByInAndName("query", "expected_generation")
-	if expectedGeneration == nil || !expectedGeneration.Required {
-		t.Fatal("automation delete must require expected_generation")
-	}
+	testkit.Require(t, !(expectedGeneration == nil || !expectedGeneration.Required), "automation delete must require expected_generation")
 	if _, ok := doc.Components.Schemas["AutomationRequestMetricSelector"]; !ok {
 		t.Fatal("missing typed automation request metric selector schema")
 	}
 
 	replay := doc.Paths.Find("/v1/admin/automation-evaluations")
-	if replay == nil || replay.Post == nil {
-		t.Fatal("missing POST /v1/admin/automation-evaluations operation")
-	}
+	testkit.Require(t, !(replay == nil || replay.Post == nil), "missing POST /v1/admin/automation-evaluations operation")
 	if replay.Post.OperationID != "evaluateAutomationPolicyReplay" ||
 		replay.Post.Extensions["x-fugue-handler"] != "handleEvaluateAutomationPolicyReplay" {
 		t.Fatalf(
@@ -326,26 +239,18 @@ func TestAutomationPolicyContracts(t *testing.T) {
 			replay.Post.Extensions["x-fugue-handler"],
 		)
 	}
-	if replay.Post.RequestBody == nil || replay.Post.RequestBody.Value == nil ||
+	testkit.Require(t, !(replay.Post.RequestBody == nil || replay.Post.RequestBody.Value == nil ||
 		!replay.Post.RequestBody.Value.Required ||
 		replay.Post.RequestBody.Value.Content.Get("application/json") == nil ||
-		replay.Post.RequestBody.Value.Content.Get("application/json").Schema.Ref != "#/components/schemas/EvaluateAutomationPolicyRequest" {
-		t.Fatal("automation replay must require EvaluateAutomationPolicyRequest")
-	}
+		replay.Post.RequestBody.Value.Content.Get("application/json").Schema.Ref != "#/components/schemas/EvaluateAutomationPolicyRequest"), "automation replay must require EvaluateAutomationPolicyRequest")
 	replayResponse := replay.Post.Responses.Value("200")
-	if replayResponse == nil || replayResponse.Value == nil ||
+	testkit.Require(t, !(replayResponse == nil || replayResponse.Value == nil ||
 		replayResponse.Value.Content.Get("application/json") == nil ||
-		replayResponse.Value.Content.Get("application/json").Schema.Ref != "#/components/schemas/AutomationEvaluationResponse" {
-		t.Fatal("automation replay must return AutomationEvaluationResponse")
-	}
+		replayResponse.Value.Content.Get("application/json").Schema.Ref != "#/components/schemas/AutomationEvaluationResponse"), "automation replay must return AutomationEvaluationResponse")
 
 	intentList := doc.Paths.Find("/v1/automation-intents")
-	if intentList == nil || intentList.Get == nil {
-		t.Fatal("missing GET /v1/automation-intents operation")
-	}
-	if intentList.Post != nil || intentList.Put != nil || intentList.Patch != nil || intentList.Delete != nil {
-		t.Fatal("automation intent collection must be read-only")
-	}
+	testkit.Require(t, !(intentList == nil || intentList.Get == nil), "missing GET /v1/automation-intents operation")
+	testkit.Require(t, !(intentList.Post != nil || intentList.Put != nil || intentList.Patch != nil || intentList.Delete != nil), "automation intent collection must be read-only")
 	if intentList.Get.OperationID != "listAutomationActionIntents" ||
 		intentList.Get.Extensions["x-fugue-handler"] != "handleListAutomationActionIntents" {
 		t.Fatalf(
@@ -355,19 +260,13 @@ func TestAutomationPolicyContracts(t *testing.T) {
 		)
 	}
 	intentListResponse := intentList.Get.Responses.Value("200")
-	if intentListResponse == nil || intentListResponse.Value == nil ||
+	testkit.Require(t, !(intentListResponse == nil || intentListResponse.Value == nil ||
 		intentListResponse.Value.Content.Get("application/json") == nil ||
-		intentListResponse.Value.Content.Get("application/json").Schema.Ref != "#/components/schemas/AutomationActionIntentListResponse" {
-		t.Fatal("automation intent list must return AutomationActionIntentListResponse")
-	}
+		intentListResponse.Value.Content.Get("application/json").Schema.Ref != "#/components/schemas/AutomationActionIntentListResponse"), "automation intent list must return AutomationActionIntentListResponse")
 
 	intentItem := doc.Paths.Find("/v1/automation-intents/{intent_id}")
-	if intentItem == nil || intentItem.Get == nil {
-		t.Fatal("missing GET /v1/automation-intents/{intent_id} operation")
-	}
-	if intentItem.Post != nil || intentItem.Put != nil || intentItem.Patch != nil || intentItem.Delete != nil {
-		t.Fatal("automation intent item must be append-only and read-only")
-	}
+	testkit.Require(t, !(intentItem == nil || intentItem.Get == nil), "missing GET /v1/automation-intents/{intent_id} operation")
+	testkit.Require(t, !(intentItem.Post != nil || intentItem.Put != nil || intentItem.Patch != nil || intentItem.Delete != nil), "automation intent item must be append-only and read-only")
 	if intentItem.Get.OperationID != "getAutomationActionIntent" ||
 		intentItem.Get.Extensions["x-fugue-handler"] != "handleGetAutomationActionIntent" {
 		t.Fatalf(
@@ -377,24 +276,16 @@ func TestAutomationPolicyContracts(t *testing.T) {
 		)
 	}
 	intentID := intentItem.Get.Parameters.GetByInAndName("path", "intent_id")
-	if intentID == nil || !intentID.Required {
-		t.Fatal("automation intent_id path parameter must be required")
-	}
+	testkit.Require(t, !(intentID == nil || !intentID.Required), "automation intent_id path parameter must be required")
 	intentResponse := intentItem.Get.Responses.Value("200")
-	if intentResponse == nil || intentResponse.Value == nil ||
+	testkit.Require(t, !(intentResponse == nil || intentResponse.Value == nil ||
 		intentResponse.Value.Content.Get("application/json") == nil ||
-		intentResponse.Value.Content.Get("application/json").Schema.Ref != "#/components/schemas/AutomationActionIntentResponse" {
-		t.Fatal("automation intent show must return AutomationActionIntentResponse")
-	}
+		intentResponse.Value.Content.Get("application/json").Schema.Ref != "#/components/schemas/AutomationActionIntentResponse"), "automation intent show must return AutomationActionIntentResponse")
 
 	intentSchema := doc.Components.Schemas["AutomationActionIntent"]
-	if intentSchema == nil || intentSchema.Value == nil {
-		t.Fatal("missing AutomationActionIntent schema")
-	}
+	testkit.Require(t, !(intentSchema == nil || intentSchema.Value == nil), "missing AutomationActionIntent schema")
 	for _, property := range []string{"mode", "status", "production_mutation_allowed"} {
 		schema := intentSchema.Value.Properties[property]
-		if schema == nil || schema.Value == nil || len(schema.Value.Enum) != 1 {
-			t.Fatalf("automation intent %s must have a single observe-only enum", property)
-		}
+		testkit.Requiref(t, !(schema == nil || schema.Value == nil || len(schema.Value.Enum) != 1), "automation intent %s must have a single observe-only enum", property)
 	}
 }

@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -40,21 +41,13 @@ func TestRunAppReleaseTrackingSyncWaitsForAlreadyCurrentOperation(t *testing.T) 
 		"app", "image", "tracking", "sync", "demo",
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
-	if operationPolls == 0 {
-		t.Fatal("expected sync --wait to poll the returned operation")
-	}
-	if appPolls == 0 {
-		t.Fatal("expected sync --wait to refresh app status after operation completion")
-	}
+	testkit.Require(t, operationPolls != 0, "expected sync --wait to poll the returned operation")
+	testkit.Require(t, appPolls != 0, "expected sync --wait to refresh app status after operation completion")
 	out := stdout.String()
 	for _, want := range []string{"operation_id=op_deploy", "app_phase=unknown"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("expected stdout to contain %q, got %q", want, out)
-		}
+		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
 	}
-	if strings.Contains(out, "rollout_pending=true") {
-		t.Fatalf("expected rollout_pending to clear after wait, got %q", out)
-	}
+	testkit.Requiref(t, !strings.Contains(out, "rollout_pending=true"), "expected rollout_pending to clear after wait, got %q", out)
 }
 
 func TestRunAppReleaseTrackingSyncWaitsForQueuedDeployAfterImport(t *testing.T) {
@@ -94,9 +87,7 @@ func TestRunAppReleaseTrackingSyncWaitsForQueuedDeployAfterImport(t *testing.T) 
 		"app", "image", "tracking", "sync", "demo",
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
-	if operationPolls["op_import"] == 0 || operationPolls["op_deploy"] == 0 {
-		t.Fatalf("expected import and queued deploy to be polled, got %v", operationPolls)
-	}
+	testkit.Requiref(t, !(operationPolls["op_import"] == 0 || operationPolls["op_deploy"] == 0), "expected import and queued deploy to be polled, got %v", operationPolls)
 	for _, want := range []string{"operation_id=op_deploy", "release_attempt_id=rel_123", "release_attempt_status=importing", "phase=deploy_rollout"} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Fatalf("expected final output to contain %q, got %q", want, stdout.String())
@@ -137,9 +128,7 @@ func TestRunAppReleaseTrackingSyncRetriesAfterDeferredActiveOperation(t *testing
 		"app", "image", "tracking", "sync", "demo",
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
-	if syncAttempts != 2 {
-		t.Fatalf("expected sync to retry after deferred active operation, got %d attempts", syncAttempts)
-	}
+	testkit.Requiref(t, syncAttempts == 2, "expected sync to retry after deferred active operation, got %d attempts", syncAttempts)
 	if !strings.Contains(stdout.String(), "already_current=true") {
 		t.Fatalf("expected final retry result, got %q", stdout.String())
 	}
@@ -177,9 +166,7 @@ func TestRunAppReleaseTrafficSupportsStableReleaseFlag(t *testing.T) {
 		"--json",
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
-	if gotPatch.StableReleaseID != "apprel_stable" || gotPatch.CandidateReleaseID != "apprel_candidate" || gotPatch.StableWeight == nil || *gotPatch.StableWeight != 100 || gotPatch.CandidateWeight == nil || *gotPatch.CandidateWeight != 0 {
-		t.Fatalf("unexpected traffic patch body: %+v", gotPatch)
-	}
+	testkit.Requiref(t, !(gotPatch.StableReleaseID != "apprel_stable" || gotPatch.CandidateReleaseID != "apprel_candidate" || gotPatch.StableWeight == nil || *gotPatch.StableWeight != 100 || gotPatch.CandidateWeight == nil || *gotPatch.CandidateWeight != 0), "unexpected traffic patch body: %+v", gotPatch)
 	if !strings.Contains(stdout.String(), `"stable_release_id": "apprel_stable"`) {
 		t.Fatalf("expected JSON output to include stable release, got %s", stdout.String())
 	}

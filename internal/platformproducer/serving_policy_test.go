@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestServingPolicyHasExplicitBoundsAndPinnedSources(t *testing.T) {
@@ -30,9 +31,7 @@ func TestServingPolicyHasExplicitBoundsAndPinnedSources(t *testing.T) {
 			var content map[string]any
 			json.Unmarshal(raw, &content)
 			_, err := Decode(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, ScopeKey: Scope, Generation: "policy", Content: content})
-			if (name == "valid") != (err == nil) {
-				t.Fatal("policy boundary differs", err)
-			}
+			testkit.Require(t, (name == "valid") == (err == nil), "policy boundary differs", err)
 			if name == "valid" {
 				content["serving"].(map[string]any)["shell"] = "arbitrary"
 				if _, err = Decode(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, ScopeKey: Scope, Generation: "policy", Content: content}); err == nil {

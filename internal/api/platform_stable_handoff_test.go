@@ -10,6 +10,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestAutomaticStableHandoffPreservesPositiveArtifactUntilIndependentReady(t *testing.T) {
@@ -36,17 +37,11 @@ func TestAutomaticStableHandoffPreservesPositiveArtifactUntilIndependentReady(t 
 	}
 	before, _ := json.Marshal(projection)
 	err := s.guardPendingStableHandoffs(context.Background(), projection, business)
-	if err == nil || !strings.Contains(err.Error(), "managed app serving handoff pending") || !strings.Contains(err.Error(), "endpoint Pods are not ready") {
-		t.Fatal("negative publication not blocked", err)
-	}
+	testkit.Require(t, !(err == nil || !strings.Contains(err.Error(), "managed app serving handoff pending") || !strings.Contains(err.Error(), "endpoint Pods are not ready")), "negative publication not blocked", err)
 	after, _ := json.Marshal(projection)
-	if string(before) != string(after) {
-		t.Fatal("gate rewrote serving authority or observations")
-	}
+	testkit.Require(t, string(before) == string(after), "gate rewrote serving authority or observations")
 	active, _, found, err := s.store.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, "global", "full")
-	if err != nil || !found || active.ID != parent.ID || active.ContentHash != parent.ContentHash {
-		t.Fatal("current signed artifact changed", err)
-	}
+	testkit.Require(t, !(err != nil || !found || active.ID != parent.ID || active.ContentHash != parent.ContentHash), "current signed artifact changed", err)
 	// A later fresh observation authorizes the new target normally. No evidence
 	// or LKG lifetime is renewed by the failed capture.
 	projection.RuntimeSnapshot.Releases[0].Status = model.EdgeRouteStatusActive
@@ -138,13 +133,9 @@ func TestInPlaceDeployPreservesPositiveArtifactBeforeStableSync(t *testing.T) {
 		t.Fatal("in-place deploy withdrew the verified path before stable sync", err)
 	}
 	after, _ := json.Marshal(projection)
-	if string(before) != string(after) {
-		t.Fatal("guard changed authority or invented ready observations")
-	}
+	testkit.Require(t, string(before) == string(after), "guard changed authority or invented ready observations")
 	active, _, found, err := s.store.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, "global", "full")
-	if err != nil || !found || active.ID != parent.ID || active.ContentHash != parent.ContentHash {
-		t.Fatal("current signed artifact changed", err)
-	}
+	testkit.Require(t, !(err != nil || !found || active.ID != parent.ID || active.ContentHash != parent.ContentHash), "current signed artifact changed", err)
 	for _, scenario := range []string{"no operation", "completed", "failed", "scaling", "importing", "unmanaged", "wrong tenant", "expired evidence", "disable", "route change", "peer recovery", "policy recovery", "explicit stable selection", "candidate", "ready", "other readiness failure", "no old binding"} {
 		t.Run(scenario, func(t *testing.T) {
 			var p platformIntentProjectionResponse

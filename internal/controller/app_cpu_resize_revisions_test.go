@@ -12,6 +12,7 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestAppCPUResizeIncludesVerifiedRevisionsAndRecovers(t *testing.T) {
@@ -45,9 +46,7 @@ func testAppRequestResizeRevisions(t *testing.T, dimension string) {
 			op, err := st.CreateAppRequestResizeOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: opType, DesiredSpec: &desired}, app.Spec)
 			mustNoErr(t, err)
 			op, claimed, err := st.TryClaimPendingOperation(op.ID)
-			if err != nil || !claimed {
-				t.Fatal(err)
-			}
+			testkit.Require(t, !(err != nil || !claimed), err)
 			serving := runtime.RuntimeAppResourceName(app)
 			revision := serving + "-revision"
 			controller := true
@@ -182,9 +181,7 @@ func testAppRequestResizeRevisions(t *testing.T, dimension string) {
 			}}
 			err = svc.executeAppRequestResize(context.Background(), op, app)
 			if lostResponse {
-				if !errors.Is(err, errAppRequestResizeUnsettled) {
-					t.Fatal("accepted candidate PATCH lost its interlock", err)
-				}
+				testkit.Require(t, errors.Is(err, errAppRequestResizeUnsettled), "accepted candidate PATCH lost its interlock", err)
 				if scenario == "retired" {
 					delete(pods, revision+"-pod")
 				}
@@ -209,9 +206,7 @@ func testAppRequestResizeRevisions(t *testing.T, dimension string) {
 				for attempt := 0; attempt < 3 && !errors.Is(err, errAppRequestResizeAborted); attempt++ {
 					err = svc.executeAppRequestResize(context.Background(), op, app)
 				}
-				if !errors.Is(err, errAppRequestResizeAborted) {
-					t.Fatal("revision drift did not compensate the whole cohort", err)
-				}
+				testkit.Require(t, errors.Is(err, errAppRequestResizeAborted), "revision drift did not compensate the whole cohort", err)
 				for _, pod := range pods {
 					if pod.Spec.Containers[0].Resources.Requests[dimension] != original {
 						t.Fatal("surviving Pod not restored", pod.Metadata.Name)
@@ -220,20 +215,14 @@ func testAppRequestResizeRevisions(t *testing.T, dimension string) {
 				return
 			}
 			mustNoErr(t, err)
-			if patches[serving+"-pod"] != 1 {
-				t.Fatal("serving patch repeated", patches)
-			}
+			testkit.Require(t, patches[serving+"-pod"] == 1, "serving patch repeated", patches)
 			want := 1
 			if scenario == "foreign-owner" || scenario == "policy-blocked" || scenario == "actual-missing" || scenario == "unstable" {
 				want = 0
 			}
-			if patches[revision+"-pod"] != want {
-				t.Fatal("revision was skipped, replayed or not owned", patches)
-			}
+			testkit.Require(t, patches[revision+"-pod"] == want, "revision was skipped, replayed or not owned", patches)
 			actual, _ := st.GetApp(app.ID)
-			if actual.Spec.Resources.CPUMilliCores != desired.Resources.CPUMilliCores || actual.Spec.Resources.MemoryMebibytes != desired.Resources.MemoryMebibytes || actual.Status.Phase != app.Status.Phase {
-				t.Fatal("resize did not preserve and commit app state")
-			}
+			testkit.Require(t, !(actual.Spec.Resources.CPUMilliCores != desired.Resources.CPUMilliCores || actual.Spec.Resources.MemoryMebibytes != desired.Resources.MemoryMebibytes || actual.Status.Phase != app.Status.Phase), "resize did not preserve and commit app state")
 			if scenario == "replacement" {
 				client, _ := svc.kubeClient()
 				var queued bool
@@ -242,9 +231,7 @@ func testAppRequestResizeRevisions(t *testing.T, dimension string) {
 				} else {
 					queued, err = svc.reconcileAppCPUResizeTarget(t.Context(), client, actual)
 				}
-				if err != nil || !queued || patches[revision+"-pod"] != 1 {
-					t.Fatal("replacement revision did not queue a fresh guarded resize", queued, patches, err)
-				}
+				testkit.Require(t, !(err != nil || !queued || patches[revision+"-pod"] != 1), "replacement revision did not queue a fresh guarded resize", queued, patches, err)
 			}
 			if scenario == "policy-blocked" || scenario == "actual-missing" || scenario == "unstable" {
 				journal, _, _ := svc.loadAppRequestResizeJournal(op)

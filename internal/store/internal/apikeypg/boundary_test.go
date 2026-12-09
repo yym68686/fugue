@@ -1,6 +1,7 @@
 package apikeypg
 
 import (
+	"fugue/internal/testkit"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -33,9 +34,7 @@ func TestAPIKeySQLAndAdministrationStayInTheirDomain(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if relative != "internal/store/internal/apikeypg/repository.go" && table.Match(body) {
-				t.Errorf("%s queries the API key table outside its repository", relative)
-			}
+			testkit.Checkf(t, !(relative != "internal/store/internal/apikeypg/repository.go" && table.Match(body)), "%s queries the API key table outside its repository", relative)
 			switch relative {
 			case "internal/api/api_key_administration.go", "internal/api/internal/apikeyadmin/handler.go", "internal/store/api_keys.go":
 			default:
@@ -45,8 +44,6 @@ func TestAPIKeySQLAndAdministrationStayInTheirDomain(t *testing.T) {
 			}
 			return nil
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 	}
 }

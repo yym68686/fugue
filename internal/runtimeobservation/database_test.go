@@ -3,6 +3,7 @@ package runtimeobservation
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"strings"
 	"sync"
 	"testing"
@@ -20,43 +21,29 @@ func TestDatabaseObserverNeverRetainsPayloadAndKeepsLargeOperations(t *testing.T
 		r.Finish(id, false)
 	}
 	v, err := r.Snapshot(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	raw, _ := json.Marshal(v)
-	if strings.Contains(string(raw), "private-payload") || strings.Contains(string(raw), "INSERT INTO") {
-		t.Fatal("SQL or value escaped observer")
-	}
+	testkit.Require(t, !(strings.Contains(string(raw), "private-payload") || strings.Contains(string(raw), "INSERT INTO")), "SQL or value escaped observer")
 	m := v.(map[string]any)
 	large := m["large_queries"].([]DatabaseQueryFact)
-	if len(large) != 1 || large[0].InputBytes != int64(len(secret)) || large[0].UnknownInputs != 1 || large[0].Operation.ID == 0 || large[0].BackendPID != 31 || large[0].OutputBytes != nil {
-		t.Fatalf("wrong measurements %+v", large)
-	}
-	if len(m["queries"].([]DatabaseQueryFact)) != 256 || m["overwritten"] != true {
-		t.Fatal("unbounded or silent overwrites")
-	}
+	testkit.Requiref(t, !(len(large) != 1 || large[0].InputBytes != int64(len(secret)) || large[0].UnknownInputs != 1 || large[0].Operation.ID == 0 || large[0].BackendPID != 31 || large[0].OutputBytes != nil), "wrong measurements %+v", large)
+	testkit.Require(t, !(len(m["queries"].([]DatabaseQueryFact)) != 256 || m["overwritten"] != true), "unbounded or silent overwrites")
 }
 func TestDatabaseObservationDropsInsteadOfBlocking(t *testing.T) {
 	r := &DatabaseRecorder{}
 	r.mu.Lock()
 	id := r.Start(context.Background(), 1, 1, time.Now(), "SELECT 1", nil)
 	r.mu.Unlock()
-	if id != 0 || r.dropped.Load() != 1 {
-		t.Fatal("busy observer must drop")
-	}
+	testkit.Require(t, !(id != 0 || r.dropped.Load() != 1), "busy observer must drop")
 }
 func TestDatabaseOperationContextDoesNotCopyCancellation(t *testing.T) {
 	src, cancel := context.WithCancel(WithDatabaseOperation(context.Background(), "parent"))
 	cancel()
 	copied := CopyDatabaseOperation(context.Background(), src)
-	if copied.Err() != nil {
-		t.Fatal("changed store cancellation semantics")
-	}
+	testkit.Require(t, copied.Err() == nil, "changed store cancellation semantics")
 	a := copied.Value(databaseOperationKey{}).(DatabaseOperation)
 	child := WithDatabaseOperation(copied, "child").Value(databaseOperationKey{}).(DatabaseOperation)
-	if child.Parent != a.ID || child.ID == a.ID {
-		t.Fatal("operation lineage lost")
-	}
+	testkit.Require(t, !(child.Parent != a.ID || child.ID == a.ID), "operation lineage lost")
 }
 func TestDatabaseObserverConcurrentReaders(t *testing.T) {
 	r := &DatabaseRecorder{}
@@ -74,9 +61,7 @@ func TestDatabaseObserverConcurrentReaders(t *testing.T) {
 	}
 	wg.Wait()
 	v, _ := r.Snapshot(context.Background())
-	if len(v.(map[string]any)["active"].([]DatabaseQueryFact)) > 128 {
-		t.Fatal("active budget exceeded")
-	}
+	testkit.Require(t, len(v.(map[string]any)["active"].([]DatabaseQueryFact)) <= 128, "active budget exceeded")
 }
 func BenchmarkDatabaseObservation(b *testing.B) {
 	r := &DatabaseRecorder{}
@@ -98,10 +83,6 @@ func TestDatabaseOutputBoundToExactChildOperation(t *testing.T) {
 	r.RecordOutput(ctx, 2<<20)
 	v, _ := r.Snapshot(context.Background())
 	facts := v.(map[string]any)["queries"].([]DatabaseQueryFact)
-	if len(facts) != 1 || facts[0].OutputBytes == nil || *facts[0].OutputBytes != 2<<20 {
-		t.Fatalf("result measurement lost: %+v", facts)
-	}
-	if len(v.(map[string]any)["large_queries"].([]DatabaseQueryFact)) != 1 {
-		t.Fatal("large output not retained")
-	}
+	testkit.Requiref(t, !(len(facts) != 1 || facts[0].OutputBytes == nil || *facts[0].OutputBytes != 2<<20), "result measurement lost: %+v", facts)
+	testkit.Require(t, len(v.(map[string]any)["large_queries"].([]DatabaseQueryFact)) == 1, "large output not retained")
 }

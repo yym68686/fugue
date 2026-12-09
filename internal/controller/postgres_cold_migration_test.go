@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -19,16 +20,10 @@ func TestColdSeedEvidenceReadsCompleteLargeReceipt(t *testing.T) {
 	}
 	body, err := json.Marshal(want)
 	mustNoErr(t, err)
-	if len(body) <= 5*16384 {
-		t.Fatal("receipt must span more than five CRI records")
-	}
+	testkit.Require(t, len(body) > 5*16384, "receipt must span more than five CRI records")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/namespaces/ns/pods/seed-verify/log" || r.URL.Query().Get("container") != "verify" {
-			t.Errorf("unexpected evidence request: %s", r.URL)
-		}
-		if r.URL.Query().Has("tailLines") {
-			t.Error("structured receipt requested as truncated log tail")
-		}
+		testkit.Checkf(t, !(r.URL.Path != "/api/v1/namespaces/ns/pods/seed-verify/log" || r.URL.Query().Get("container") != "verify"), "unexpected evidence request: %s", r.URL)
+		testkit.Check(t, !r.URL.Query().Has("tailLines"), "structured receipt requested as truncated log tail")
 		w.Write(body)
 	}))
 	defer server.Close()
@@ -43,42 +38,30 @@ func TestColdCutoverOnlyChangesStableServiceSelector(t *testing.T) {
 		t.Run(cluster, func(t *testing.T) {
 			writes := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != "/api/v1/namespaces/ns/services/stable" {
-					t.Errorf("cutover touched non-endpoint resource: %s", r.URL.Path)
-				}
+				testkit.Checkf(t, r.URL.Path == "/api/v1/namespaces/ns/services/stable", "cutover touched non-endpoint resource: %s", r.URL.Path)
 				if r.Method == http.MethodGet {
 					json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]string{"uid": "service-uid", "resourceVersion": "42"}, "spec": map[string]any{"selector": map[string]string{"cnpg.io/cluster": cluster, "cnpg.io/instanceRole": "primary"}}})
 					return
 				}
 				writes++
-				if r.Method != http.MethodPatch || r.Header.Get("Content-Type") != "application/json-patch+json" {
-					t.Fatal("cutover must use compare-and-swap selector patch")
-				}
+				testkit.Require(t, !(r.Method != http.MethodPatch || r.Header.Get("Content-Type") != "application/json-patch+json"), "cutover must use compare-and-swap selector patch")
 				var patch []map[string]any
 				mustNoErr(t, json.NewDecoder(r.Body).Decode(&patch))
-				if len(patch) != 4 || patch[0]["op"] != "test" || patch[0]["path"] != "/metadata/uid" || patch[0]["value"] != "service-uid" || patch[1]["op"] != "test" || patch[1]["path"] != "/metadata/resourceVersion" || patch[1]["value"] != "42" || patch[2]["op"] != "test" || patch[2]["path"] != "/spec/selector" || patch[3]["op"] != "replace" || patch[3]["path"] != "/spec/selector" {
-					t.Fatal("cutover lost CAS or changed non-selector state", patch)
-				}
-				if normalizeKubeMap(patch[2]["value"])["cnpg.io/cluster"] != "source" || normalizeKubeMap(patch[3]["value"])["cnpg.io/cluster"] != "target" {
-					t.Fatal("wrong cluster identity", patch)
-				}
+				testkit.Require(t, !(len(patch) != 4 || patch[0]["op"] != "test" || patch[0]["path"] != "/metadata/uid" || patch[0]["value"] != "service-uid" || patch[1]["op"] != "test" || patch[1]["path"] != "/metadata/resourceVersion" || patch[1]["value"] != "42" || patch[2]["op"] != "test" || patch[2]["path"] != "/spec/selector" || patch[3]["op"] != "replace" || patch[3]["path"] != "/spec/selector"), "cutover lost CAS or changed non-selector state", patch)
+				testkit.Require(t, !(normalizeKubeMap(patch[2]["value"])["cnpg.io/cluster"] != "source" || normalizeKubeMap(patch[3]["value"])["cnpg.io/cluster"] != "target"), "wrong cluster identity", patch)
 				w.Write([]byte(`{}`))
 			}))
 			defer server.Close()
 			err := switchColdStableService(context.Background(), &kubeClient{baseURL: server.URL, client: server.Client()}, "ns", &coldPostgresState{SourceName: "source", TargetName: "target", Endpoint: "stable"})
 			if cluster == "unrelated" {
-				if err == nil || writes != 0 {
-					t.Fatal("unrelated endpoint mutated", err, writes)
-				}
+				testkit.Require(t, !(err == nil || writes != 0), "unrelated endpoint mutated", err, writes)
 				return
 			}
 			wantWrites := 0
 			if cluster == "source" {
 				wantWrites = 1
 			}
-			if err != nil || writes != wantWrites {
-				t.Fatal("cutover not safely idempotent", err, writes)
-			}
+			testkit.Require(t, !(err != nil || writes != wantWrites), "cutover not safely idempotent", err, writes)
 		})
 	}
 }
@@ -90,9 +73,7 @@ func TestColdTargetBootstrapNeverTouchesSourceOrServingEndpoint(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		if !strings.HasSuffix(r.URL.Path, "/clusters/restored") {
-			t.Errorf("unexpected mutation: %s %s", r.Method, r.URL.Path)
-		}
+		testkit.Checkf(t, strings.HasSuffix(r.URL.Path, "/clusters/restored"), "unexpected mutation: %s %s", r.Method, r.URL.Path)
 		var obj map[string]any
 		mustNoErr(t, json.NewDecoder(r.Body).Decode(&obj))
 		writes = append(writes, obj)
@@ -110,24 +91,16 @@ func TestColdTargetBootstrapNeverTouchesSourceOrServingEndpoint(t *testing.T) {
 	}
 	spec := normalizeKubeMap(writes[0]["spec"])
 	recovery := normalizeKubeMap(normalizeKubeMap(spec["bootstrap"])["recovery"])
-	if recovery["database"] != "demo" || recovery["owner"] != "owner" || normalizeKubeMap(recovery["secret"])["name"] != "stable-secret" {
-		t.Fatal("recovery lost application ownership/credentials", recovery)
-	}
+	testkit.Require(t, !(recovery["database"] != "demo" || recovery["owner"] != "owner" || normalizeKubeMap(recovery["secret"])["name"] != "stable-secret"), "recovery lost application ownership/credentials", recovery)
 	seed := normalizeKubeMap(normalizeKubeMap(recovery["volumeSnapshots"])["storage"])
-	if seed["kind"] != "PersistentVolumeClaim" || seed["name"] != "seed" {
-		t.Fatal(seed)
-	}
+	testkit.Require(t, !(seed["kind"] != "PersistentVolumeClaim" || seed["name"] != "seed"), seed)
 	if group, ok := seed["apiGroup"].(string); !ok || group != "" {
 		t.Fatal("core PVC API group must survive CNPG defaulting as a string", seed)
 	}
-	if spec["imageName"] != pg.Image {
-		t.Fatal("recovery changed PostgreSQL binary")
-	}
+	testkit.Require(t, spec["imageName"] == pg.Image, "recovery changed PostgreSQL binary")
 	pvc := coldSeedPVC("namespace", st)
 	labels := normalizeKubeMap(normalizeKubeMap(pvc["metadata"])["labels"])
-	if labels["cnpg.io/cluster"] != nil || labels["cnpg.io/nodeSerial"] != nil {
-		t.Fatal("seed may be adopted by source cluster")
-	}
+	testkit.Require(t, !(labels["cnpg.io/cluster"] != nil || labels["cnpg.io/nodeSerial"] != nil), "seed may be adopted by source cluster")
 	writes = nil
 	st.FileDigest = ""
 	if err := svc.ensureColdTarget(context.Background(), c, "namespace", st, app, pg, runtimepkg.SchedulingConstraints{}); err == nil || len(writes) != 0 {
@@ -150,9 +123,7 @@ func TestColdSourceFenceSurvivesReconcileAndReplacement(t *testing.T) {
 	desired["spec"] = map[string]any{"storage": map[string]any{"size": "10Gi"}}
 	mustNoErr(t, c.applyObject(context.Background(), desired, nil))
 	mustNoErr(t, c.replaceObjectSpec(context.Background(), desired))
-	if mutations != 0 {
-		t.Fatal("reconcile mutated retained source")
-	}
+	testkit.Require(t, mutations == 0, "reconcile mutated retained source")
 }
 
 func TestColdTargetResumeRejectsReplacedCluster(t *testing.T) {
@@ -202,9 +173,7 @@ func TestColdStateRetryKeepsUIDsAndUsesResourceVersion(t *testing.T) {
 	rv := ""
 	mustNoErr(t, saveColdState(context.Background(), c, "ns", st, &rv))
 	restored, readRV, err := loadColdState(context.Background(), c, "ns", st.ServiceID)
-	if err != nil || readRV != rv || restored.Phase != "restoring" || restored.TargetUID != "target-uid" || restored.SeedUID != "seed-uid" {
-		t.Fatalf("lost durable state: %+v %v", restored, err)
-	}
+	testkit.Requiref(t, !(err != nil || readRV != rv || restored.Phase != "restoring" || restored.TargetUID != "target-uid" || restored.SeedUID != "seed-uid"), "lost durable state: %+v %v", restored, err)
 	stale := rv
 	st.Phase = "validated"
 	mustNoErr(t, saveColdState(context.Background(), c, "ns", st, &rv))
@@ -212,9 +181,7 @@ func TestColdStateRetryKeepsUIDsAndUsesResourceVersion(t *testing.T) {
 	if err := saveColdState(context.Background(), c, "ns", st, &stale); err == nil {
 		t.Fatal("stale worker overwrote validated phase")
 	}
-	if writes != 2 {
-		t.Fatal("stale state write accepted")
-	}
+	testkit.Require(t, writes == 2, "stale state write accepted")
 }
 
 func TestColdTargetIdentitySurvivesOrdinaryReconcile(t *testing.T) {
@@ -222,7 +189,5 @@ func TestColdTargetIdentitySurvivesOrdinaryReconcile(t *testing.T) {
 	desired := map[string]any{"metadata": map[string]any{"annotations": map[string]string{"cnpg.io/hibernation": "off"}}}
 	preserveColdMigrationAnnotation(current, desired)
 	a := normalizeKubeMap(normalizeKubeMap(desired["metadata"])["annotations"])
-	if a[coldMigrationAnnotation] != "persisted-plan" || a["cnpg.io/hibernation"] != "off" {
-		t.Fatal("normal apply would erase recovery identity", a)
-	}
+	testkit.Require(t, !(a[coldMigrationAnnotation] != "persisted-plan" || a["cnpg.io/hibernation"] != "off"), "normal apply would erase recovery identity", a)
 }

@@ -9,6 +9,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 func TestDNSRuntimeSourcePlanManagedHostPreservesEndpointAcrossPathTransitions(t *testing.T) {
@@ -53,24 +54,16 @@ func TestDNSRuntimeSourcePlanManagedHostPreservesEndpointAcrossPathTransitions(t
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			plan, binding, err := platformconfig.DNSRuntimeSourcePlan(test.source, req.Policy, test.pub, "cell-a")
-			if err != nil || len(plan.Records) != 1 || len(plan.Records[0].Targets) != 1 {
-				t.Fatalf("original endpoint unavailable: %+v, %v", plan, err)
-			}
+			testkit.Requiref(t, !(err != nil || len(plan.Records) != 1 || len(plan.Records[0].Targets) != 1), "original endpoint unavailable: %+v, %v", plan, err)
 			target := plan.Records[0].Targets[0]
-			if target.EdgeID != "edge-a" || target.Address != "93.184.216.34" || !target.RequireSinglePublication || len(target.ProbeIDs) != len(test.paths) || binding.RouteArtifactDigest != test.pub.Route.ContentHash {
-				t.Fatalf("unexpected endpoint or authority binding: %+v", target)
-			}
+			testkit.Requiref(t, !(target.EdgeID != "edge-a" || target.Address != "93.184.216.34" || !target.RequireSinglePublication || len(target.ProbeIDs) != len(test.paths) || binding.RouteArtifactDigest != test.pub.Route.ContentHash), "unexpected endpoint or authority binding: %+v", target)
 			paths := make([]string, 0, len(plan.Probes))
 			for _, probe := range plan.Probes {
 				paths = append(paths, probe.Path)
-				if probe.RouteDigest == "" || probe.CellPublicationDigest == "" {
-					t.Fatalf("missing exact proof binding: %+v", probe)
-				}
+				testkit.Requiref(t, !(probe.RouteDigest == "" || probe.CellPublicationDigest == ""), "missing exact proof binding: %+v", probe)
 			}
 			slices.Sort(paths)
-			if !slices.Equal(paths, test.paths) {
-				t.Fatalf("proof paths %v, expected %v", paths, test.paths)
-			}
+			testkit.Requiref(t, slices.Equal(paths, test.paths), "proof paths %v, expected %v", paths, test.paths)
 		})
 	}
 	for _, test := range []string{"unmarked", "different_owner", "incomplete_paths", "tls_pending"} {
@@ -106,9 +99,7 @@ func TestCurrentSourceHardPolicyRestrictsPositivePublication(t *testing.T) {
 	for _, scenario := range []string{"unready-candidate", "exclusion", "higher-quorum", "disabled", "owner-mismatch"} {
 		t.Run(scenario, func(t *testing.T) {
 			plan, _, err := platformconfig.DNSRuntimeSourcePlan(source, req.Policy, pub, "cell-a")
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			var current model.PlatformDNSRouteSourcePublication
 			raw, _ := json.Marshal(pub)
 			json.Unmarshal(raw, &current)
@@ -134,27 +125,17 @@ func TestCurrentSourceHardPolicyRestrictsPositivePublication(t *testing.T) {
 			current.Route.Content["policy"] = policy
 			err = platformconfig.RestrictDNSRuntimeSourcePlan(plan, source, pub, []model.PlatformDNSRouteSourcePublication{current})
 			if scenario == "owner-mismatch" {
-				if err == nil {
-					t.Fatal("foreign policy owner accepted")
-				}
+				testkit.Require(t, err != nil, "foreign policy owner accepted")
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(plan.Records) != 1 {
-				t.Fatal("record was silently omitted")
-			}
+			testkit.NoErr(t, err)
+			testkit.Require(t, len(plan.Records) == 1, "record was silently omitted")
 			if scenario == "exclusion" || scenario == "disabled" {
-				if len(plan.Records[0].Targets) != 0 {
-					t.Fatal("hard policy bypassed")
-				}
+				testkit.Require(t, len(plan.Records[0].Targets) == 0, "hard policy bypassed")
 			} else if len(plan.Records[0].Targets) != 1 {
 				t.Fatal("unready candidate erased positive LKG")
 			}
-			if scenario == "higher-quorum" && plan.Records[0].MinimumHealthyEdges != 3 {
-				t.Fatal("source quorum lowered")
-			}
+			testkit.Require(t, !(scenario == "higher-quorum" && plan.Records[0].MinimumHealthyEdges != 3), "source quorum lowered")
 		})
 	}
 }

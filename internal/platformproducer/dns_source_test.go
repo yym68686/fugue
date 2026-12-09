@@ -9,6 +9,7 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 func dnsProducerFixture(t testing.TB) (platformproducer.Policy, platformconfig.CompileRequest, platformconfig.CompileRequest) {
@@ -30,30 +31,16 @@ func TestDNSProducerPreservesCompleteVerifiedBehavior(t *testing.T) {
 	source.RuntimeSnapshot.HostedAddressReservations = []platformconfig.HostedAddressReservation{{Source: req.PreviousTrafficPublication.Reference}}
 	before, _ := json.Marshal(source)
 	projected, err := platformproducer.ComposeDNSProjection(p, *req.PreviousTrafficPublication, source.Intent, source.Policy, source.RuntimeSnapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(projected.RuntimeSnapshot.HostedAddressReservations) != 0 {
-		t.Fatal("projection copied global-only authorization into Cell inputs")
-	}
+	testkit.NoErr(t, err)
+	testkit.Require(t, len(projected.RuntimeSnapshot.HostedAddressReservations) == 0, "projection copied global-only authorization into Cell inputs")
 	compiled := celldns.Compile(t, projected)
-	if err := platformproducer.ValidateDNSProducerOutput(p, compiled.DNSArtifact); err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(compiled.ReleaseSet.ArtifactKinds, []string{model.PlatformArtifactKindDNSAnswerBundle}) {
-		t.Fatal("producer emitted route/TLS execution")
-	}
-	if !reflect.DeepEqual(source.RuntimeSnapshot.CapturedAt, projected.RuntimeSnapshot.CapturedAt) {
-		t.Fatal("renewed source observation")
-	}
+	testkit.NoErr(t, platformproducer.ValidateDNSProducerOutput(p, compiled.DNSArtifact))
+	testkit.Require(t, reflect.DeepEqual(compiled.ReleaseSet.ArtifactKinds, []string{model.PlatformArtifactKindDNSAnswerBundle}), "producer emitted route/TLS execution")
+	testkit.Require(t, reflect.DeepEqual(source.RuntimeSnapshot.CapturedAt, projected.RuntimeSnapshot.CapturedAt), "renewed source observation")
 	after, _ := json.Marshal(source)
-	if string(before) != string(after) {
-		t.Fatal("mutated signed source inputs")
-	}
+	testkit.Require(t, string(before) == string(after), "mutated signed source inputs")
 	replay, err := platformproducer.ComposeDNSProjection(p, *req.PreviousTrafficPublication, source.Intent, source.Policy, source.RuntimeSnapshot)
-	if err != nil || !reflect.DeepEqual(projected, replay) {
-		t.Fatal("projection is not deterministic", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(projected, replay)), "projection is not deterministic", err)
 	for name, mutate := range map[string]func(*platformconfig.CompileRequest){
 		"stale deadline":  func(r *platformconfig.CompileRequest) { r.Policy.MaxStaleSeconds-- },
 		"proof freshness": func(r *platformconfig.CompileRequest) { r.Policy.DNSReadiness.FactFreshnessSeconds-- },
@@ -68,14 +55,10 @@ func TestDNSProducerPreservesCompleteVerifiedBehavior(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			fresh, err := platformproducer.ComposeDNSProjection(p, *req.PreviousTrafficPublication, source.Intent, source.Policy, source.RuntimeSnapshot)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			mutate(&fresh)
 			c := celldns.Compile(t, fresh)
-			if platformproducer.ValidateDNSProducerOutput(p, c.DNSArtifact) == nil {
-				t.Fatal("accepted unauthorized behavior change")
-			}
+			testkit.Require(t, platformproducer.ValidateDNSProducerOutput(p, c.DNSArtifact) != nil, "accepted unauthorized behavior change")
 		})
 	}
 }
@@ -119,9 +102,7 @@ func TestDNSProducerPolicyRequiresExplicitSourceAndBounds(t *testing.T) {
 				a.Content["dns_source"] = nil
 			}
 			_, err := platformproducer.Decode(a)
-			if (err == nil) != (scenario == "valid" || scenario == "paused" || scenario == "shadow") {
-				t.Fatal("unexpected admission", err)
-			}
+			testkit.Require(t, (err == nil) == (scenario == "valid" || scenario == "paused" || scenario == "shadow"), "unexpected admission", err)
 		})
 	}
 }
@@ -154,18 +135,14 @@ func TestDNSProducerRejectsChangedSourceLineageAndMembership(t *testing.T) {
 func TestDNSProducerFollowsNewVerifiedRecordsWithoutEditingRoutes(t *testing.T) {
 	p, req, source := dnsProducerFixture(t)
 	first, err := platformproducer.ComposeDNSProjection(p, *req.PreviousTrafficPublication, source.Intent, source.Policy, source.RuntimeSnapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	// The source publisher owns this change. The DNS producer may project it
 	// only after the resulting complete source has passed its own verification.
 	source.Intent.Generation = "new-record-source"
 	source.Intent.DNS = append(source.Intent.DNS, platformconfig.DNSIntent{Hostname: "new.example.test", Type: "TXT", Values: []string{"verified-value"}, TTL: 120})
 	source.RuntimeSnapshot.IntentGeneration = source.Intent.Generation
 	c, err := platformconfig.Compile(source)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	previous := *req.PreviousTrafficPublication
 	previous.Route = celldns.Sign(t, c.RouteArtifact, "new-route", 2)
 	previous.TLS = celldns.Sign(t, c.TLSArtifact, "new-tls", 2)
@@ -175,27 +152,17 @@ func TestDNSProducerFollowsNewVerifiedRecordsWithoutEditingRoutes(t *testing.T) 
 	previous.Parent = celldns.Sign(t, parent, "new-parent", 2)
 	previous.Reference = platformconfig.PreviousTrafficPublicationReference{ReleaseSetID: previous.Parent.ID, ReleaseSetDigest: previous.Parent.ContentHash, ReleaseID: "new-full", FencingToken: 2, RouteArtifactID: previous.Route.ID, RouteArtifactDigest: previous.Route.ContentHash, TLSArtifactID: previous.TLS.ID, TLSArtifactDigest: previous.TLS.ContentHash, DNSArtifactID: previous.DNS.ID, DNSArtifactDigest: previous.DNS.ContentHash}
 	next, err := platformproducer.ComposeDNSProjection(p, previous, source.Intent, source.Policy, source.RuntimeSnapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if first.Intent.Generation == next.Intent.Generation {
-		t.Fatal("new source did not produce a new immutable identity")
-	}
+	testkit.NoErr(t, err)
+	testkit.Require(t, first.Intent.Generation != next.Intent.Generation, "new source did not produce a new immutable identity")
 	compiled := celldns.Compile(t, next)
-	if err := platformproducer.ValidateDNSProducerOutput(p, compiled.DNSArtifact); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, platformproducer.ValidateDNSProducerOutput(p, compiled.DNSArtifact))
 	payload, err := platformconfig.DecodeDNSArtifact(compiled.DNSArtifact)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	found := false
 	for _, record := range payload.Records {
 		if record.Hostname == "new.example.test" && record.TTL == 120 && reflect.DeepEqual(record.Values, []string{"verified-value"}) {
 			found = true
 		}
 	}
-	if !found || len(next.Intent.Routes) != 0 || len(next.Intent.TLS) != 0 {
-		t.Fatal("successor lost new DNS intent or acquired route execution")
-	}
+	testkit.Require(t, !(!found || len(next.Intent.Routes) != 0 || len(next.Intent.TLS) != 0), "successor lost new DNS intent or acquired route execution")
 }

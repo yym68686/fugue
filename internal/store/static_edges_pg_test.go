@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 // Run only against a dedicated empty test database. This exercises the real
@@ -38,9 +39,7 @@ func TestStaticEdgeRegistrationPostgresLifecycle(t *testing.T) {
 	s := &Store{databaseURL: dsn, db: db, dbReady: true}
 	filter := StaticEdgeRegistrationFilter{TenantID: "owner"}
 	listed, err := s.ListStaticEdgeRegistrations(filter)
-	if err != nil || listed == nil || len(listed) != 0 {
-		t.Fatalf("empty list: %+v %v", listed, err)
-	}
+	testkit.Requiref(t, !(err != nil || listed == nil || len(listed) != 0), "empty list: %+v %v", listed, err)
 	in := model.StaticEdgeRegistration{TenantID: "owner", ProjectID: "project", Name: "Sample", EdgeID: "edge-one", Transport: "mtls", SigningKeyID: "key", PossessionProofDigest: "sha256:" + strings.Repeat("a", 64)}
 	bad := in
 	bad.ProjectID = "foreign"
@@ -55,9 +54,7 @@ func TestStaticEdgeRegistrationPostgresLifecycle(t *testing.T) {
 		t.Fatalf("case-insensitive duplicate accepted: %v", err)
 	}
 	updated, err := s.UpdateStaticEdgeRegistrationProof(created.ID, "owner", in.PossessionProofDigest, "key-two", true)
-	if err != nil || updated.Status != model.StaticEdgeStatusReady || updated.LastProofAt == nil {
-		t.Fatalf("ready update: %+v %v", updated, err)
-	}
+	testkit.Requiref(t, !(err != nil || updated.Status != model.StaticEdgeStatusReady || updated.LastProofAt == nil), "ready update: %+v %v", updated, err)
 	if _, err := s.UpdateStaticEdgeRegistrationProof(created.ID, "other", in.PossessionProofDigest, "key", true); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("foreign proof accepted: %v", err)
 	}
@@ -81,7 +78,5 @@ func TestStaticEdgeRegistrationPostgresLifecycle(t *testing.T) {
 		t.Fatalf("revoked proof must conflict: %v", err)
 	}
 	final, err := s.GetStaticEdgeRegistration(created.ID, "owner", false)
-	if err != nil || final.Status != model.StaticEdgeStatusRevoked {
-		t.Fatalf("revoke lost: %+v %v", final, err)
-	}
+	testkit.Requiref(t, !(err != nil || final.Status != model.StaticEdgeStatusRevoked), "revoke lost: %+v %v", final, err)
 }

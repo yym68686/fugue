@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	"net/http"
 	"net/http/httptest"
@@ -28,21 +29,15 @@ func TestLocalPVControlPlaneCountsBoundClaimEvenWithoutHostLV(t *testing.T) {
 	}}
 	in := model.LocalPVInventory{ClusterNodeName: "worker", VGName: "vg", BoundPVCount: -1, UnsafeReasons: []string{"kubectl_pv_unavailable", "lvm_tools_unavailable_or_vg_missing"}}
 	s.enrichLocalPVBindings(context.Background(), &in)
-	if !in.BoundPVCountKnown || in.BoundPVCount != 1 || len(in.BoundPVCRefs) != 1 || containsString(in.UnsafeReasons, "kubectl_pv_unavailable") {
-		t.Fatalf("incorrect enrichment: %+v", in)
-	}
-	if !containsString(in.UnsafeReasons, "lvm_tools_unavailable_or_vg_missing") {
-		t.Fatal("enrichment erased host failure")
-	}
+	testkit.Requiref(t, !(!in.BoundPVCountKnown || in.BoundPVCount != 1 || len(in.BoundPVCRefs) != 1 || containsString(in.UnsafeReasons, "kubectl_pv_unavailable")), "incorrect enrichment: %+v", in)
+	testkit.Require(t, containsString(in.UnsafeReasons, "lvm_tools_unavailable_or_vg_missing"), "enrichment erased host failure")
 }
 func TestLocalPVAffinityUncertaintyCannotProveExclusion(t *testing.T) {
 	var pv corev1.PersistentVolume
 	var node corev1.Node
 	json.Unmarshal([]byte(`{"metadata":{"name":"worker"}}`), &node)
 	json.Unmarshal([]byte(`{"spec":{"nodeAffinity":{"required":{"nodeSelectorTerms":[{"matchExpressions":[{"key":"unknown","operator":"In","values":["zone"]}]}]}}}}`), &pv)
-	if !localPVPossiblyTargetsNode(pv, node) {
-		t.Fatal("unknown affinity hid binding")
-	}
+	testkit.Require(t, localPVPossiblyTargetsNode(pv, node), "unknown affinity hid binding")
 }
 func TestLocalPVFailedReadCannotBecomeKnownZero(t *testing.T) {
 	kube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "unavailable", 503) }))
@@ -52,7 +47,5 @@ func TestLocalPVFailedReadCannotBecomeKnownZero(t *testing.T) {
 	}}
 	in := model.LocalPVInventory{ClusterNodeName: "worker", BoundPVCount: 0, BoundPVCountKnown: true}
 	s.enrichLocalPVBindings(context.Background(), &in)
-	if in.BoundPVCount >= 0 || in.BoundPVCountKnown {
-		t.Fatalf("read failure invented zero: %+v", in)
-	}
+	testkit.Requiref(t, !(in.BoundPVCount >= 0 || in.BoundPVCountKnown), "read failure invented zero: %+v", in)
 }

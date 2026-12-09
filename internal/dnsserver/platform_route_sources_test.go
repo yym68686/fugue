@@ -21,6 +21,7 @@ import (
 	"fugue/internal/platformconsumer"
 	"fugue/internal/routeprobe"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -54,9 +55,7 @@ func TestDynamicDNSRouteSourcesObserveRecheckAndRecover(t *testing.T) {
 			var beforeRace map[string]dnsProbeHistory
 			if scenario == "selection-race" {
 				recoveryKeys, err := dnsRouteRecoveryKeys(compiled.DNSArtifact, plans)
-				if err != nil || len(recoveryKeys) == 0 {
-					t.Fatal("missing recovery test bindings", err)
-				}
+				testkit.Require(t, !(err != nil || len(recoveryKeys) == 0), "missing recovery test bindings", err)
 				history := s.probeHistoryStore()
 				history.values = map[string]dnsProbeHistory{}
 				at := now.Add(-time.Second)
@@ -74,9 +73,7 @@ func TestDynamicDNSRouteSourcesObserveRecheckAndRecover(t *testing.T) {
 					next.SelectionDigest = "changed-before-history"
 				}
 				if scenario == "post-evaluation-selection-race" && read == 3 {
-					if !evaluated.Load() {
-						t.Error("final source read preceded local query evaluation")
-					}
+					testkit.Check(t, evaluated.Load(), "final source read preceded local query evaluation")
 					next.SelectionDigest = "changed"
 				}
 				json.NewEncoder(w).Encode(model.PlatformConsumerDNSRouteSourcesResponse{Assignment: assignment, Release: release, Snapshot: next})
@@ -121,29 +118,21 @@ func TestDynamicDNSRouteSourcesObserveRecheckAndRecover(t *testing.T) {
 				mustNoErr(t, s.advanceDNSRouteCursor(newer))
 			}
 			effective, facts, err := s.observeDNSRouteSources(context.Background(), client, platformconsumer.Identity{Token: "test"}, candidate, payload, nil, probe, func(p dnsServingPayload, f []dnsReadinessFact) error {
-				if reads.Load() != 2 || p.routeSources == nil || len(f) == 0 {
-					t.Fatal("local query evaluation did not receive the selected observation before its final recheck")
-				}
+				testkit.Require(t, !(reads.Load() != 2 || p.routeSources == nil || len(f) == 0), "local query evaluation did not receive the selected observation before its final recheck")
 				evaluated.Store(true)
 				return nil
 			})
 			if scenario == "selection-race" {
-				if !errors.Is(err, platformconsumer.ErrAssignmentChanged) || reads.Load() != 2 || evaluated.Load() ||
-					!reflect.DeepEqual(beforeRace, s.probeHistoryStore().values) || len(s.platformDNSRouteFacts) != 0 {
-					t.Fatal("an obsolete sweep affected recovery, cache or query evaluation", err)
-				}
+				testkit.Require(t, !(!errors.Is(err, platformconsumer.ErrAssignmentChanged) || reads.Load() != 2 || evaluated.Load() ||
+					!reflect.DeepEqual(beforeRace, s.probeHistoryStore().values) || len(s.platformDNSRouteFacts) != 0), "an obsolete sweep affected recovery, cache or query evaluation", err)
 				return
 			}
 			if scenario == "post-evaluation-selection-race" {
-				if !errors.Is(err, platformconsumer.ErrAssignmentChanged) || reads.Load() != 3 || !evaluated.Load() {
-					t.Fatal("selection drift after local evaluation accepted", err)
-				}
+				testkit.Require(t, !(!errors.Is(err, platformconsumer.ErrAssignmentChanged) || reads.Load() != 3 || !evaluated.Load()), "selection drift after local evaluation accepted", err)
 				return
 			}
 			if scenario == "old-fence" {
-				if err == nil || !strings.Contains(err.Error(), "replay") {
-					t.Fatal("durable source fence regressed", err)
-				}
+				testkit.Require(t, !(err == nil || !strings.Contains(err.Error(), "replay")), "durable source fence regressed", err)
 				return
 			}
 			mustNoErr(t, err)
@@ -187,16 +176,12 @@ func TestDynamicDNSRouteSourcesObserveRecheckAndRecover(t *testing.T) {
 					}
 					if scenario == "transient-refresh" {
 						old := original[f.ProbeID]
-						if f.Ready != old.Ready || !f.Proof.CheckedAt.Equal(old.Proof.CheckedAt) || !f.Proof.ValidUntil.Equal(old.Proof.ValidUntil) {
-							t.Fatal("transient refresh renewed or lost actual proof", f)
-						}
+						testkit.Require(t, !(f.Ready != old.Ready || !f.Proof.CheckedAt.Equal(old.Proof.CheckedAt) || !f.Proof.ValidUntil.Equal(old.Proof.ValidUntil)), "transient refresh renewed or lost actual proof", f)
 					} else if f.Ready {
 						t.Fatal("expired or negative proof retained", f)
 					}
 				}
-				if scenario != "transient-refresh" && len(s.platformDNSRouteFacts) != 0 {
-					t.Fatal("invalid proof remained cached")
-				}
+				testkit.Require(t, !(scenario != "transient-refresh" && len(s.platformDNSRouteFacts) != 0), "invalid proof remained cached")
 				return
 			}
 			record := dnsServingCheckpoint{Schema: "fugue.dns.positive-checkpoint/v1", NodeID: "dns-a", GroupID: "cell-dns", Parent: compiled.ReleaseArtifact, Candidate: candidate, AppliedAt: now, Positive: true, RouteSources: effective.routeSources}
@@ -207,23 +192,17 @@ func TestDynamicDNSRouteSourcesObserveRecheckAndRecover(t *testing.T) {
 			question.SetQuestion("app.example.test.", dns.TypeA)
 			answer := st.answer(question, "", time.Now())
 			if scenario == "negative-probe" || scenario == "wrong-binding" || scenario == "mixed-publications" {
-				if answer.Rcode != dns.RcodeServerFailure {
-					t.Fatal("invalid proof granted an answer", answer)
-				}
+				testkit.Require(t, answer.Rcode == dns.RcodeServerFailure, "invalid proof granted an answer", answer)
 				return
 			}
-			if answer.Rcode != dns.RcodeSuccess || len(answer.Answer) == 0 {
-				t.Fatal("authorized successor did not converge", answer)
-			}
+			testkit.Require(t, !(answer.Rcode != dns.RcodeSuccess || len(answer.Answer) == 0), "authorized successor did not converge", answer)
 			if scenario == "forged-checkpoint" {
 				record.RouteSources.Selections = map[string]string{"foreign": "foreign"}
 			}
 			raw, _ := json.Marshal(record)
 			decoded, err := s.decodeDNSCheckpoint(raw)
 			if scenario == "forged-checkpoint" {
-				if err == nil {
-					t.Fatal("context tampering escaped checkpoint MAC")
-				}
+				testkit.Require(t, err != nil, "context tampering escaped checkpoint MAC")
 				return
 			}
 			mustNoErr(t, err)
@@ -231,13 +210,9 @@ func TestDynamicDNSRouteSourcesObserveRecheckAndRecover(t *testing.T) {
 			mustNoErr(t, err)
 			restarted, err := buildDNSServingState(decoded, restored, "", "dns-a", "cell-dns", nil, time.Now())
 			mustNoErr(t, err)
-			if restarted.answer(question, "", time.Now()).Rcode != dns.RcodeServerFailure {
-				t.Fatal("restart fabricated positive proofs")
-			}
+			testkit.Require(t, restarted.answer(question, "", time.Now()).Rcode == dns.RcodeServerFailure, "restart fabricated positive proofs")
 			deadline := record.AppliedAt.Add(time.Duration(payload.Policy.MaxStaleSeconds) * time.Second)
-			if dnsServingReady(st, deadline.Add(time.Second)) {
-				t.Fatal("source context renewed checkpoint deadline")
-			}
+			testkit.Require(t, !dnsServingReady(st, deadline.Add(time.Second)), "source context renewed checkpoint deadline")
 			mustNoErr(t, s.checkDNSRouteSources(context.Background(), client, platformconsumer.Identity{Token: "test"}, candidate, effective.routeSources))
 		})
 	}
@@ -253,13 +228,9 @@ func TestRuntimeSourceFactCannotBorrowAnotherRecordsBinding(t *testing.T) {
 	payload := dnsServingPayload{routeSources: &dnsroutesource.Context{}, Plan: &platformconfig.DNSReadinessPlan{Probes: []platformconfig.DNSReadinessProbe{requirement, other}}, sourceBindings: map[string]*model.TrafficReleaseBinding{"reference-a": bindingA, "reference-b": bindingB}}
 	payload.indexSourceRequirements()
 	fact := dnsReadinessFact{ProbeID: "a", Proof: routeprobe.Proof{EdgeID: "edge-a", GroupID: "cell-a", Digest: "digest", TrafficRelease: bindingB}}
-	if dnsFactMatchesRelease(fact, model.PlatformArtifact{}, dnsPlatformCandidate{}, "", payload) {
-		t.Fatal("same behavior from another record's publication accepted")
-	}
+	testkit.Require(t, !dnsFactMatchesRelease(fact, model.PlatformArtifact{}, dnsPlatformCandidate{}, "", payload), "same behavior from another record's publication accepted")
 	fact.Proof.TrafficRelease = bindingA
-	if !dnsFactMatchesRelease(fact, model.PlatformArtifact{}, dnsPlatformCandidate{}, "", payload) {
-		t.Fatal("exact requirement rejected")
-	}
+	testkit.Require(t, dnsFactMatchesRelease(fact, model.PlatformArtifact{}, dnsPlatformCandidate{}, "", payload), "exact requirement rejected")
 }
 
 func TestDNSRouteSourceVariantsDoNotOccupyNetworkWorkers(t *testing.T) {
@@ -301,9 +272,7 @@ func TestDNSRouteSourceVariantsDoNotOccupyNetworkWorkers(t *testing.T) {
 		t.Fatal("lost source variants", len(facts))
 	}
 	for _, f := range facts {
-		if f.Ready != strings.HasSuffix(f.ProbeID, "current") || !f.Proof.CheckedAt.Equal(checked) {
-			t.Fatal("proof identity, original time, or digest evaluation changed", f)
-		}
+		testkit.Require(t, !(f.Ready != strings.HasSuffix(f.ProbeID, "current") || !f.Proof.CheckedAt.Equal(checked)), "proof identity, original time, or digest evaluation changed", f)
 	}
 	select {
 	case <-started:
@@ -336,12 +305,8 @@ func TestDNSRouteSourceSchedulerRenewsMatchedNonRepresentativeProof(t *testing.T
 	deadline := func(*model.TrafficReleaseBinding) time.Time { return sourceEnd }
 	scheduler := &dnsReadinessScheduler{}
 	facts := collectDNSRouteSourceFacts(t.Context(), plan, policy, probe, match, deadline, scheduler, nil)
-	if facts[1].Ready || !facts[2].Ready || facts[2].ProbeID != matched.ID || !facts[2].Proof.ValidUntil.After(sourceEnd) {
-		t.Fatal("scheduling projection replaced the original proof or its variant", facts)
-	}
-	if !scheduler.expires[representative.ID].Equal(sourceEnd) || !scheduler.expires[background.ID].IsZero() {
-		t.Fatal("scheduler lost the verified alternate expiry or credited an unmatched binding", scheduler.expires)
-	}
+	testkit.Require(t, !(facts[1].Ready || !facts[2].Ready || facts[2].ProbeID != matched.ID || !facts[2].Proof.ValidUntil.After(sourceEnd)), "scheduling projection replaced the original proof or its variant", facts)
+	testkit.Require(t, !(!scheduler.expires[representative.ID].Equal(sourceEnd) || !scheduler.expires[background.ID].IsZero()), "scheduler lost the verified alternate expiry or credited an unmatched binding", scheduler.expires)
 	// Make the ordinary route overdue so that it would beat a variant whose
 	// expiry was lost. Stop after one probe: a saturated sweep models that gap.
 	scheduler.attempts[background.ID] = check.Add(-2 * time.Minute)
@@ -353,9 +318,7 @@ func TestDNSRouteSourceSchedulerRenewsMatchedNonRepresentativeProof(t *testing.T
 		cancel()
 		return probe(ctx, host, path, address, state, timeout)
 	}, match, deadline, scheduler, nil)
-	if first != matched.Hostname {
-		t.Fatal("the verified route lost its renewal slot before expiry", first)
-	}
+	testkit.Require(t, first == matched.Hostname, "the verified route lost its renewal slot before expiry", first)
 }
 
 func TestDNSRouteSourceSchedulerPrioritizesAliasAcrossPublicationVariants(t *testing.T) {
@@ -392,9 +355,7 @@ func TestDNSRouteSourceSchedulerPrioritizesAliasAcrossPublicationVariants(t *tes
 				calls[address] = append(calls[address], name)
 				return routeprobe.Proof{}, errors.New("synthetic negative proof")
 			}, func(platformconfig.DNSReadinessProbe, routeprobe.Proof) bool { return false }, nil, scheduler, deps)
-			if len(calls) != 2 {
-				t.Fatalf("did not probe both address families: %v", calls)
-			}
+			testkit.Requiref(t, len(calls) == 2, "did not probe both address families: %v", calls)
 			for address, hosts := range calls {
 				if len(hosts) != 2 || hosts[0] != tc.first {
 					t.Fatalf("%s: expected %s before the other host and one request per physical probe; got %v", address, tc.first, hosts)

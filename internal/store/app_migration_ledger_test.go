@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func migrationLedgerFixture(t *testing.T) (*Store, model.App, model.Operation, model.Runtime) {
@@ -35,20 +36,12 @@ func migrationLedgerFixture(t *testing.T) (*Store, model.App, model.Operation, m
 func TestMigrationOperationCreatesNinetyDayLedgerAndFailsClosed(t *testing.T) {
 	s, app, op, target := migrationLedgerFixture(t)
 	initial, found, err := s.LatestAppMigrationLedger(op.ID)
-	if err != nil || !found {
-		t.Fatalf("latest migration ledger: found=%v err=%v", found, err)
-	}
-	if initial.CutoverStatus != model.AppMigrationCutoverPending || !initial.OldArtifactsProtected ||
-		initial.OldRuntimeID != app.Spec.RuntimeID || initial.NewRuntimeID != target.ID {
-		t.Fatalf("unexpected initial ledger: %+v", initial)
-	}
-	if initial.RetainUntil.Before(initial.CreatedAt.Add(90 * 24 * time.Hour)) {
-		t.Fatalf("ledger retention is shorter than 90 days: %+v", initial)
-	}
+	testkit.Requiref(t, !(err != nil || !found), "latest migration ledger: found=%v err=%v", found, err)
+	testkit.Requiref(t, !(initial.CutoverStatus != model.AppMigrationCutoverPending || !initial.OldArtifactsProtected ||
+		initial.OldRuntimeID != app.Spec.RuntimeID || initial.NewRuntimeID != target.ID), "unexpected initial ledger: %+v", initial)
+	testkit.Requiref(t, !initial.RetainUntil.Before(initial.CreatedAt.Add(90*24*time.Hour)), "ledger retention is shorter than 90 days: %+v", initial)
 	claimed, found, err := s.ClaimNextPendingOperation()
-	if err != nil || !found || claimed.ID != op.ID {
-		t.Fatalf("claim migration: found=%v op=%+v err=%v", found, claimed, err)
-	}
+	testkit.Requiref(t, !(err != nil || !found || claimed.ID != op.ID), "claim migration: found=%v op=%+v err=%v", found, claimed, err)
 	if _, err := s.CompleteAgentOperation(op.ID, target.ID, "", "migrated"); !errors.Is(err, errMigrationCutoverEvidenceMissing) {
 		t.Fatalf("completion without verified evidence = %v, want fail-closed", err)
 	}
@@ -57,9 +50,7 @@ func TestMigrationOperationCreatesNinetyDayLedgerAndFailsClosed(t *testing.T) {
 func TestVerifiedMigrationLedgerAllowsCompletion(t *testing.T) {
 	s, app, op, target := migrationLedgerFixture(t)
 	claimed, found, err := s.ClaimNextPendingOperation()
-	if err != nil || !found || claimed.ID != op.ID {
-		t.Fatalf("claim migration: found=%v op=%+v err=%v", found, claimed, err)
-	}
+	testkit.Requiref(t, !(err != nil || !found || claimed.ID != op.ID), "claim migration: found=%v op=%+v err=%v", found, claimed, err)
 	ready := true
 	physical := 1
 	verified, err := s.RecordAppMigrationLedger(model.AppMigrationLedger{
@@ -75,31 +66,21 @@ func TestVerifiedMigrationLedgerAllowsCompletion(t *testing.T) {
 	mustNoErr(t, err)
 	mustNoErr(t, ValidateAppMigrationCutover(verified))
 	completed, err := s.CompleteAgentOperation(op.ID, target.ID, "", "migrated")
-	if err != nil || completed.Status != model.OperationStatusCompleted {
-		t.Fatalf("complete verified migration: op=%+v err=%v", completed, err)
-	}
+	testkit.Requiref(t, !(err != nil || completed.Status != model.OperationStatusCompleted), "complete verified migration: op=%+v err=%v", completed, err)
 }
 
 func TestMigrationArtifactsStayProtectedUntilVerifiedCutover(t *testing.T) {
 	s, app, op, target := migrationLedgerFixture(t)
 	blocked, reason, err := s.MigrationArtifactsRetirementBlocked(app.ID)
-	if err != nil || !blocked || reason == "" {
-		t.Fatalf("pending migration must protect artifacts: blocked=%v reason=%q err=%v", blocked, reason, err)
-	}
+	testkit.Requiref(t, !(err != nil || !blocked || reason == ""), "pending migration must protect artifacts: blocked=%v reason=%q err=%v", blocked, reason, err)
 	mustNoErr(t, s.RecordMigrationArtifactRetirementBlocked(app.ID, "target endpoint not ready"))
 	latest, found, err := s.LatestAppMigrationLedger(op.ID)
-	if err != nil || !found || latest.CutoverStatus != model.AppMigrationCutoverBlocked || latest.FailureReason != "target endpoint not ready" {
-		t.Fatalf("expected blocked ledger event, got found=%v ledger=%+v err=%v", found, latest, err)
-	}
+	testkit.Requiref(t, !(err != nil || !found || latest.CutoverStatus != model.AppMigrationCutoverBlocked || latest.FailureReason != "target endpoint not ready"), "expected blocked ledger event, got found=%v ledger=%+v err=%v", found, latest, err)
 	mustNoErr(t, s.RecordMigrationArtifactRetirementBlocked(app.ID, "distributed image retention blocked: target endpoint not ready"))
 	latest, found, err = s.LatestAppMigrationLedger(op.ID)
-	if err != nil || !found || latest.FailureReason != "target endpoint not ready" {
-		t.Fatalf("repeat cleanup must not rewrite the blocked authority: found=%v ledger=%+v err=%v", found, latest, err)
-	}
+	testkit.Requiref(t, !(err != nil || !found || latest.FailureReason != "target endpoint not ready"), "repeat cleanup must not rewrite the blocked authority: found=%v ledger=%+v err=%v", found, latest, err)
 	blocked, reason, err = s.MigrationArtifactsRetirementBlocked(app.ID)
-	if err != nil || !blocked || reason != "target endpoint not ready" {
-		t.Fatalf("normalized blocked gate mismatch: blocked=%v reason=%q err=%v", blocked, reason, err)
-	}
+	testkit.Requiref(t, !(err != nil || !blocked || reason != "target endpoint not ready"), "normalized blocked gate mismatch: blocked=%v reason=%q err=%v", blocked, reason, err)
 	ready := true
 	physical := 1
 	if _, err := s.RecordAppMigrationLedger(model.AppMigrationLedger{
@@ -114,16 +95,12 @@ func TestMigrationArtifactsStayProtectedUntilVerifiedCutover(t *testing.T) {
 		t.Fatalf("record verified cutover: %v", err)
 	}
 	claimed, found, err := s.ClaimNextPendingOperation()
-	if err != nil || !found || claimed.ID != op.ID {
-		t.Fatalf("claim migration for cutover completion: found=%v op=%+v err=%v", found, claimed, err)
-	}
+	testkit.Requiref(t, !(err != nil || !found || claimed.ID != op.ID), "claim migration for cutover completion: found=%v op=%+v err=%v", found, claimed, err)
 	if completed, completeErr := s.CompleteAgentOperation(op.ID, target.ID, "", "migrated"); completeErr != nil || completed.Status != model.OperationStatusCompleted {
 		t.Fatalf("complete migration before releasing artifacts: op=%+v err=%v", completed, completeErr)
 	}
 	blocked, reason, err = s.MigrationArtifactsRetirementBlocked(app.ID)
-	if err != nil || blocked || reason != "" {
-		t.Fatalf("verified migration must release retirement gate: blocked=%v reason=%q err=%v", blocked, reason, err)
-	}
+	testkit.Requiref(t, !(err != nil || blocked || reason != ""), "verified migration must release retirement gate: blocked=%v reason=%q err=%v", blocked, reason, err)
 }
 
 func TestMigrationArtifactRetirementGatesMatchPerAppDecision(t *testing.T) {
@@ -193,9 +170,7 @@ func TestCompletedMigrationRetirementGateAcceptsHistoricalVerifiedEvidence(t *te
 		t.Fatalf("record historical completed ledger: %v", err)
 	}
 	blocked, reason, err := s.MigrationArtifactsRetirementBlocked(app.ID)
-	if err != nil || blocked || reason != "" {
-		t.Fatalf("completed historical ledger must release retirement gate: blocked=%v reason=%q err=%v", blocked, reason, err)
-	}
+	testkit.Requiref(t, !(err != nil || blocked || reason != ""), "completed historical ledger must release retirement gate: blocked=%v reason=%q err=%v", blocked, reason, err)
 }
 
 func TestMigrationLedgerInternalReaderDoesNotUseDiagnosticPageLimit(t *testing.T) {
@@ -208,43 +183,29 @@ func TestMigrationLedgerInternalReaderDoesNotUseDiagnosticPageLimit(t *testing.T
 		IncludeMigrationLedger: true,
 		Limit:                  unboundedMigrationEvidenceLimit,
 	})
-	if filter.Limit != unboundedMigrationEvidenceLimit {
-		t.Fatalf("migration ledger reader was silently capped at the diagnostic page limit: %+v", filter)
-	}
+	testkit.Requiref(t, filter.Limit == unboundedMigrationEvidenceLimit, "migration ledger reader was silently capped at the diagnostic page limit: %+v", filter)
 
 	ordinary := normalizeOperationEvidenceFilter(model.OperationEvidenceFilter{
 		Types: []string{model.OperationEvidenceTypeRolloutProgress},
 		Limit: unboundedMigrationEvidenceLimit,
 	})
-	if ordinary.Limit != defaultOperationEvidenceLimit {
-		t.Fatalf("unbounded reads must remain restricted to migration ledgers: %+v", ordinary)
-	}
+	testkit.Requiref(t, ordinary.Limit == defaultOperationEvidenceLimit, "unbounded reads must remain restricted to migration ledgers: %+v", ordinary)
 }
 
 func TestMigrationLedgerArchiveSurvivesTenantPurge(t *testing.T) {
 	t.Parallel()
 	s, app, op, _ := migrationLedgerFixture(t)
 	before, found, err := s.LatestAppMigrationLedger(op.ID)
-	if err != nil || !found {
-		t.Fatalf("read migration ledger before tenant purge: found=%v ledger=%+v err=%v", found, before, err)
-	}
+	testkit.Requiref(t, !(err != nil || !found), "read migration ledger before tenant purge: found=%v ledger=%+v err=%v", found, before, err)
 	if _, err := s.DeleteTenant(app.TenantID); err != nil {
 		t.Fatalf("delete tenant: %v", err)
 	}
 	after, found, err := s.LatestAppMigrationLedger(op.ID)
-	if err != nil || !found {
-		t.Fatalf("migration ledger was cascaded with tenant data: found=%v ledger=%+v err=%v", found, after, err)
-	}
-	if after.ID != before.ID || after.AppID != app.ID || after.OperationID != op.ID {
-		t.Fatalf("archived migration ledger changed across tenant purge: before=%+v after=%+v", before, after)
-	}
-	if after.RetainUntil.Before(after.CreatedAt.Add(90 * 24 * time.Hour)) {
-		t.Fatalf("archived ledger retention is shorter than 90 days: %+v", after)
-	}
+	testkit.Requiref(t, !(err != nil || !found), "migration ledger was cascaded with tenant data: found=%v ledger=%+v err=%v", found, after, err)
+	testkit.Requiref(t, !(after.ID != before.ID || after.AppID != app.ID || after.OperationID != op.ID), "archived migration ledger changed across tenant purge: before=%+v after=%+v", before, after)
+	testkit.Requiref(t, !after.RetainUntil.Before(after.CreatedAt.Add(90*24*time.Hour)), "archived ledger retention is shorter than 90 days: %+v", after)
 	blocked, reason, err := s.MigrationArtifactsRetirementBlocked(app.ID)
-	if err != nil || !blocked || reason == "" {
-		t.Fatalf("purged parent records must keep archived migration artifacts protected: blocked=%v reason=%q err=%v", blocked, reason, err)
-	}
+	testkit.Requiref(t, !(err != nil || !blocked || reason == ""), "purged parent records must keep archived migration artifacts protected: blocked=%v reason=%q err=%v", blocked, reason, err)
 }
 
 func TestMigrationCutoverGateRejectsMissingOrStaleEvidence(t *testing.T) {

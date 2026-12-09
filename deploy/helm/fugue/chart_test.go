@@ -3,6 +3,7 @@ package fuguechart_test
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fugue/internal/testkit"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,20 +17,14 @@ func TestBuildpacksBuilderDefaultsToImmutableDigest(t *testing.T) {
 		t.Skip("helm not installed")
 	}
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	cmd := exec.Command("helm", "template", "fugue", chartDir)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 	controller := manifestDocumentForKindAndName(string(output), "Deployment", "fugue-fugue-controller")
 	const expected = "name: FUGUE_BUILDPACKS_BUILDER_IMAGE\n              value: \"docker.io/paketobuildpacks/builder-jammy-base@sha256:029a4f6bf32aec6fe05fd576cbf2ba3e793761690ce2b0aff6f95940bf78cabf\""
-	if !strings.Contains(controller, expected) || strings.Contains(controller, "builder-jammy-base:latest") {
-		t.Fatalf("controller does not use the immutable Buildpacks builder policy:\n%s", controller)
-	}
+	testkit.Requiref(t, !(!strings.Contains(controller, expected) || strings.Contains(controller, "builder-jammy-base:latest")), "controller does not use the immutable Buildpacks builder policy:\n%s", controller)
 }
 
 func TestBuildpacksRunImageDefaultsToImmutableDigest(t *testing.T) {
@@ -37,20 +32,14 @@ func TestBuildpacksRunImageDefaultsToImmutableDigest(t *testing.T) {
 		t.Skip("helm not installed")
 	}
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	cmd := exec.Command("helm", "template", "fugue", chartDir)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 	controller := manifestDocumentForKindAndName(string(output), "Deployment", "fugue-fugue-controller")
 	const expected = "name: FUGUE_BUILDPACKS_RUN_IMAGE\n              value: \"docker.io/paketobuildpacks/run-jammy-base@sha256:b82178b8ebe68c192a7f71b9eeb8c62366b4139ecf573a1064c0e624644a6bfd\""
-	if !strings.Contains(controller, expected) || strings.Contains(controller, "run-jammy-base:latest") {
-		t.Fatalf("controller does not use the immutable Buildpacks run-image policy:\n%s", controller)
-	}
+	testkit.Requiref(t, !(!strings.Contains(controller, expected) || strings.Contains(controller, "run-jammy-base:latest")), "controller does not use the immutable Buildpacks run-image policy:\n%s", controller)
 }
 
 func TestEdgeActivationSigningProjectionIsDefaultOffAndAPIScoped(t *testing.T) {
@@ -58,9 +47,7 @@ func TestEdgeActivationSigningProjectionIsDefaultOffAndAPIScoped(t *testing.T) {
 		t.Skip("helm not installed")
 	}
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	render := func(args ...string) string {
 		commandArgs := []string{
 			"template", "fugue", chartDir,
@@ -71,9 +58,7 @@ func TestEdgeActivationSigningProjectionIsDefaultOffAndAPIScoped(t *testing.T) {
 		cmd := exec.Command("helm", commandArgs...)
 		cmd.Dir = chartDir
 		output, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("helm template failed: %v\n%s", err, output)
-		}
+		testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 		return string(output)
 	}
 
@@ -82,14 +67,10 @@ func TestEdgeActivationSigningProjectionIsDefaultOffAndAPIScoped(t *testing.T) {
 		"--set", "edgeActivation.enabled=false",
 		"--set-string", "edgeActivation.signingSecretName=",
 	)
-	if baseline != disabled {
-		t.Fatal("explicit default-off edge activation changed the rendered chart")
-	}
+	testkit.Require(t, baseline == disabled, "explicit default-off edge activation changed the rendered chart")
 	baselineAPI := manifestDocumentForKindAndName(baseline, "Deployment", "fugue-fugue-api")
-	if strings.Contains(baselineAPI, "edge-activation-plan-signing-key") ||
-		strings.Contains(baselineAPI, "FUGUE_EDGE_ACTIVATION_PLAN_SIGNING_PROJECTION_DIR") {
-		t.Fatalf("edge activation signing projection must default off:\n%s", baselineAPI)
-	}
+	testkit.Requiref(t, !(strings.Contains(baselineAPI, "edge-activation-plan-signing-key") ||
+		strings.Contains(baselineAPI, "FUGUE_EDGE_ACTIVATION_PLAN_SIGNING_PROJECTION_DIR")), "edge activation signing projection must default off:\n%s", baselineAPI)
 
 	const secretName = "fugue-fugue-edge-activation-signing-v1"
 	enabled := render(
@@ -106,13 +87,9 @@ func TestEdgeActivationSigningProjectionIsDefaultOffAndAPIScoped(t *testing.T) {
 		"key: FUGUE_EDGE_ACTIVATION_PLAN_SIGNING_KEY_ID\n                path: key-id",
 		"key: FUGUE_EDGE_ACTIVATION_PLAN_SIGNING_KEY_GENERATION\n                path: key-generation",
 	} {
-		if !strings.Contains(enabledAPI, want) {
-			t.Fatalf("enabled API projection missing %q:\n%s", want, enabledAPI)
-		}
+		testkit.Requiref(t, strings.Contains(enabledAPI, want), "enabled API projection missing %q:\n%s", want, enabledAPI)
 	}
-	if strings.Replace(enabled, enabledAPI, baselineAPI, 1) != baseline {
-		t.Fatal("edge activation Helm values changed an object other than the API Deployment")
-	}
+	testkit.Require(t, strings.Replace(enabled, enabledAPI, baselineAPI, 1) == baseline, "edge activation Helm values changed an object other than the API Deployment")
 
 	cmd := exec.Command(
 		"helm", "template", "fugue", chartDir,
@@ -129,24 +106,16 @@ func TestEdgeExclusionClearDefaultsOffAndIsAPIScoped(t *testing.T) {
 		t.Skip("helm not installed")
 	}
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	cmd := exec.Command("helm", "template", "fugue", chartDir)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 	manifest := string(output)
 	api := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-api")
-	if !strings.Contains(api, "name: FUGUE_EDGE_EXCLUSION_CLEAR_ENABLED\n              value: \"false\"") {
-		t.Fatalf("edge exclusion clear must default off in API:\n%s", api)
-	}
+	testkit.Requiref(t, strings.Contains(api, "name: FUGUE_EDGE_EXCLUSION_CLEAR_ENABLED\n              value: \"false\""), "edge exclusion clear must default off in API:\n%s", api)
 	controller := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-controller")
-	if strings.Contains(controller, "FUGUE_EDGE_EXCLUSION_CLEAR_ENABLED") {
-		t.Fatalf("edge exclusion clear setting leaked outside API:\n%s", controller)
-	}
+	testkit.Requiref(t, !strings.Contains(controller, "FUGUE_EDGE_EXCLUSION_CLEAR_ENABLED"), "edge exclusion clear setting leaked outside API:\n%s", controller)
 }
 
 func TestNodeJanitorDefaultsToSystemNodeCritical(t *testing.T) {
@@ -155,26 +124,16 @@ func TestNodeJanitorDefaultsToSystemNodeCritical(t *testing.T) {
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command("helm", "template", "fugue", chartDir)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	manifest := string(output)
-	if !strings.Contains(manifest, "name: fugue-fugue-node-janitor") {
-		t.Fatalf("rendered manifest missing node-janitor daemonset:\n%s", manifest)
-	}
-	if !strings.Contains(manifest, "priorityClassName: \"system-node-critical\"") {
-		t.Fatalf("node-janitor should render with system-node-critical priority:\n%s", manifest)
-	}
-	if !strings.Contains(manifest, "hostPID: true") {
-		t.Fatalf("node-janitor should render with host PID access for host maintenance:\n%s", manifest)
-	}
+	testkit.Requiref(t, strings.Contains(manifest, "name: fugue-fugue-node-janitor"), "rendered manifest missing node-janitor daemonset:\n%s", manifest)
+	testkit.Requiref(t, strings.Contains(manifest, "priorityClassName: \"system-node-critical\""), "node-janitor should render with system-node-critical priority:\n%s", manifest)
+	testkit.Requiref(t, strings.Contains(manifest, "hostPID: true"), "node-janitor should render with host PID access for host maintenance:\n%s", manifest)
 }
 
 func TestManagedPostgresInPlaceResizeGatesMatchReviewedDefaultsAndCanClose(t *testing.T) {
@@ -182,9 +141,7 @@ func TestManagedPostgresInPlaceResizeGatesMatchReviewedDefaultsAndCanClose(t *te
 		t.Skip("helm not installed")
 	}
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	gates := []struct {
 		name    string
 		key     string
@@ -212,13 +169,9 @@ func TestManagedPostgresInPlaceResizeGatesMatchReviewedDefaultsAndCanClose(t *te
 		cmd := exec.Command("helm", args...)
 		cmd.Dir = chartDir
 		output, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("helm template failed: %v\n%s", err, output)
-		}
+		testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 		controller := manifestDocumentForKindAndName(string(output), "Deployment", "fugue-fugue-controller")
-		if !strings.Contains(controller, "            - name: FUGUE_MANAGED_POSTGRES_AUTO_CPU_LIMIT_UPSCALE_TARGETS_JSON\n              value: \"[]\"") {
-			t.Errorf("CPU limit automatic enrollment must default closed (closeAll=%t)", closeAll)
-		}
+		testkit.Checkf(t, strings.Contains(controller, "            - name: FUGUE_MANAGED_POSTGRES_AUTO_CPU_LIMIT_UPSCALE_TARGETS_JSON\n              value: \"[]\""), "CPU limit automatic enrollment must default closed (closeAll=%t)", closeAll)
 		for _, gate := range gates {
 			want := strconv.FormatBool(gate.enabled && !closeAll)
 			needle := "            - name: " + gate.name + "\n              value: \"" + want + "\""
@@ -234,19 +187,13 @@ func TestControllerLegacyMigrationGuardIsRetired(t *testing.T) {
 		t.Skip("helm not installed")
 	}
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	cmd := exec.Command("helm", "template", "fugue", chartDir)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 	controller := manifestDocumentForKindAndName(string(output), "Deployment", "fugue-fugue-controller")
-	if strings.Contains(controller, "FUGUE_CONTROLLER_LEGACY_CONTROLLER_") {
-		t.Fatalf("retired Controller migration guard remains in the rendered Deployment:\n%s", controller)
-	}
+	testkit.Requiref(t, !strings.Contains(controller, "FUGUE_CONTROLLER_LEGACY_CONTROLLER_"), "retired Controller migration guard remains in the rendered Deployment:\n%s", controller)
 }
 
 func TestAutomationShadowLoopConfigurationIsScopedToAPI(t *testing.T) {
@@ -254,9 +201,7 @@ func TestAutomationShadowLoopConfigurationIsScopedToAPI(t *testing.T) {
 		t.Skip("helm not installed")
 	}
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command(
 		"helm",
 		"template",
@@ -269,31 +214,23 @@ func TestAutomationShadowLoopConfigurationIsScopedToAPI(t *testing.T) {
 	)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	manifest := string(output)
 	api := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-api")
-	if api == "" {
-		t.Fatalf("rendered manifest missing API deployment:\n%s", manifest)
-	}
+	testkit.Requiref(t, api != "", "rendered manifest missing API deployment:\n%s", manifest)
 	for _, want := range []string{
 		"name: FUGUE_AUTOMATION_SHADOW_LOOP_ENABLED\n              value: \"false\"",
 		"name: FUGUE_AUTOMATION_SHADOW_LOOP_INTERVAL\n              value: \"7s\"",
 	} {
-		if !strings.Contains(api, want) {
-			t.Fatalf("API automation shadow-loop configuration missing %q:\n%s", want, api)
-		}
+		testkit.Requiref(t, strings.Contains(api, want), "API automation shadow-loop configuration missing %q:\n%s", want, api)
 	}
 	controller := manifestDocumentForKindAndName(
 		manifest,
 		"Deployment",
 		"fugue-fugue-controller",
 	)
-	if strings.Contains(controller, "FUGUE_AUTOMATION_SHADOW_LOOP_") {
-		t.Fatalf("automation shadow-loop configuration leaked into controller:\n%s", controller)
-	}
+	testkit.Requiref(t, !strings.Contains(controller, "FUGUE_AUTOMATION_SHADOW_LOOP_"), "automation shadow-loop configuration leaked into controller:\n%s", controller)
 }
 
 func TestDedicatedControlPlaneServiceAccountIsolatesSecretRBAC(t *testing.T) {
@@ -302,25 +239,17 @@ func TestDedicatedControlPlaneServiceAccountIsolatesSecretRBAC(t *testing.T) {
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command("helm", "template", "fugue", chartDir)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	manifest := string(output)
 	serviceAccount := manifestDocumentForKindAndName(manifest, "ServiceAccount", "fugue-fugue-control-plane-sa")
-	if serviceAccount == "" {
-		t.Fatalf("rendered manifest missing dedicated control-plane service account:\n%s", manifest)
-	}
+	testkit.Requiref(t, serviceAccount != "", "rendered manifest missing dedicated control-plane service account:\n%s", manifest)
 	role := manifestDocumentForKindAndName(manifest, "ClusterRole", "fugue-fugue-control-plane")
-	if role == "" {
-		t.Fatalf("rendered manifest missing dedicated control-plane role:\n%s", manifest)
-	}
+	testkit.Requiref(t, role != "", "rendered manifest missing dedicated control-plane role:\n%s", manifest)
 	for _, want := range []string{
 		`resources: ["namespaces", "services", "secrets", "pods", "endpoints", "persistentvolumeclaims", "persistentvolumes"]`,
 		`verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]`,
@@ -328,91 +257,59 @@ func TestDedicatedControlPlaneServiceAccountIsolatesSecretRBAC(t *testing.T) {
 		`resources: ["endpointslices"]`,
 		`verbs: ["get", "list", "watch"]`,
 	} {
-		if !strings.Contains(role, want) {
-			t.Fatalf("dedicated control-plane role missing %q:\n%s", want, role)
-		}
+		testkit.Requiref(t, strings.Contains(role, want), "dedicated control-plane role missing %q:\n%s", want, role)
 	}
 	sharedRole := manifestDocumentForKindAndName(manifest, "ClusterRole", "fugue-fugue")
 	sharedRulesOffset := strings.Index(sharedRole, "rules:")
 	controlPlaneRulesOffset := strings.Index(role, "rules:")
-	if sharedRulesOffset < 0 || controlPlaneRulesOffset < 0 {
-		t.Fatalf("rendered roles must both contain rules:\nshared:\n%s\ncontrol-plane:\n%s", sharedRole, role)
-	}
+	testkit.Requiref(t, !(sharedRulesOffset < 0 || controlPlaneRulesOffset < 0), "rendered roles must both contain rules:\nshared:\n%s\ncontrol-plane:\n%s", sharedRole, role)
 	sharedRules := strings.TrimSpace(sharedRole[sharedRulesOffset:])
 	controlPlaneRules := strings.TrimSpace(role[controlPlaneRulesOffset:])
-	if strings.Contains(sharedRules, `"secrets"`) {
-		t.Fatalf("shared platform role must not grant Kubernetes Secret API access:\n%s", sharedRole)
-	}
-	if strings.Contains(sharedRules, `resources: ["pods/resize"]`) {
-		t.Fatalf("shared platform role must not grant the pod resize subresource:\n%s", sharedRole)
-	}
-	if strings.Contains(sharedRules, `resources: ["pods/status"]`) {
-		t.Fatalf("shared platform role must not grant the pod status subresource:\n%s", sharedRole)
-	}
-	if strings.Contains(sharedRules, `resources: ["endpointslices"]`) {
-		t.Fatalf("shared platform role must not grant EndpointSlice inventory access:\n%s", sharedRole)
-	}
+	testkit.Requiref(t, !strings.Contains(sharedRules, `"secrets"`), "shared platform role must not grant Kubernetes Secret API access:\n%s", sharedRole)
+	testkit.Requiref(t, !strings.Contains(sharedRules, `resources: ["pods/resize"]`), "shared platform role must not grant the pod resize subresource:\n%s", sharedRole)
+	testkit.Requiref(t, !strings.Contains(sharedRules, `resources: ["pods/status"]`), "shared platform role must not grant the pod status subresource:\n%s", sharedRole)
+	testkit.Requiref(t, !strings.Contains(sharedRules, `resources: ["endpointslices"]`), "shared platform role must not grant EndpointSlice inventory access:\n%s", sharedRole)
 	resizeRule := "  - apiGroups: [\"\"]\n" +
 		"    resources: [\"pods/resize\"]\n" +
 		"    verbs: [\"patch\"]\n"
-	if !strings.Contains(controlPlaneRules, strings.TrimSpace(resizeRule)) {
-		t.Fatalf("dedicated control-plane role must grant only patch on pods/resize:\n%s", role)
-	}
+	testkit.Requiref(t, strings.Contains(controlPlaneRules, strings.TrimSpace(resizeRule)), "dedicated control-plane role must grant only patch on pods/resize:\n%s", role)
 	statusRule := "  - apiGroups: [\"\"]\n" +
 		"    resources: [\"pods/status\"]\n" +
 		"    verbs: [\"patch\"]\n"
-	if !strings.Contains(controlPlaneRules, strings.TrimSpace(statusRule)) {
-		t.Fatalf("dedicated control-plane role must grant only patch on pods/status:\n%s", role)
-	}
+	testkit.Requiref(t, strings.Contains(controlPlaneRules, strings.TrimSpace(statusRule)), "dedicated control-plane role must grant only patch on pods/status:\n%s", role)
 	endpointSliceRule := "  - apiGroups: [\"discovery.k8s.io\"]\n" +
 		"    resources: [\"endpointslices\"]\n" +
 		"    verbs: [\"get\", \"list\", \"watch\"]\n"
-	if !strings.Contains(controlPlaneRules, strings.TrimSpace(endpointSliceRule)) {
-		t.Fatalf("dedicated control-plane role must grant read-only EndpointSlice inventory access:\n%s", role)
-	}
+	testkit.Requiref(t, strings.Contains(controlPlaneRules, strings.TrimSpace(endpointSliceRule)), "dedicated control-plane role must grant read-only EndpointSlice inventory access:\n%s", role)
 	wantSharedRules := strings.Replace(controlPlaneRules, `"secrets", `, "", 1)
 	wantSharedRules = strings.Replace(wantSharedRules, resizeRule, "", 1)
 	wantSharedRules = strings.Replace(wantSharedRules, statusRule, "", 1)
 	wantSharedRules = strings.Replace(wantSharedRules, endpointSliceRule, "", 1)
-	if sharedRules != wantSharedRules {
-		t.Fatalf("shared and control-plane roles must differ only by Secret API access, pod resize and status patch access, and read-only EndpointSlice inventory access:\nshared:\n%s\ncontrol-plane:\n%s", sharedRole, role)
-	}
+	testkit.Requiref(t, sharedRules == wantSharedRules, "shared and control-plane roles must differ only by Secret API access, pod resize and status patch access, and read-only EndpointSlice inventory access:\nshared:\n%s\ncontrol-plane:\n%s", sharedRole, role)
 	binding := manifestDocumentForKindAndName(manifest, "ClusterRoleBinding", "fugue-fugue-control-plane")
-	if binding == "" {
-		t.Fatalf("rendered manifest missing dedicated control-plane role binding:\n%s", manifest)
-	}
+	testkit.Requiref(t, binding != "", "rendered manifest missing dedicated control-plane role binding:\n%s", manifest)
 	for _, want := range []string{
 		"kind: ClusterRole",
 		"name: fugue-fugue",
 		"kind: ServiceAccount",
 		"name: fugue-fugue-control-plane-sa",
 	} {
-		if !strings.Contains(binding, want) {
-			t.Fatalf("dedicated control-plane binding missing %q:\n%s", want, binding)
-		}
+		testkit.Requiref(t, strings.Contains(binding, want), "dedicated control-plane binding missing %q:\n%s", want, binding)
 	}
 	isolatedBinding := manifestDocumentForKindAndName(manifest, "ClusterRoleBinding", "fugue-fugue-control-plane-isolated")
-	if isolatedBinding == "" {
-		t.Fatalf("rendered manifest missing isolated control-plane role binding:\n%s", manifest)
-	}
+	testkit.Requiref(t, isolatedBinding != "", "rendered manifest missing isolated control-plane role binding:\n%s", manifest)
 	for _, want := range []string{
 		"kind: ClusterRole",
 		"name: fugue-fugue-control-plane",
 		"kind: ServiceAccount",
 		"name: fugue-fugue-control-plane-sa",
 	} {
-		if !strings.Contains(isolatedBinding, want) {
-			t.Fatalf("isolated control-plane binding missing %q:\n%s", want, isolatedBinding)
-		}
+		testkit.Requiref(t, strings.Contains(isolatedBinding, want), "isolated control-plane binding missing %q:\n%s", want, isolatedBinding)
 	}
 	api := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-api")
-	if !strings.Contains(api, "serviceAccountName: fugue-fugue-control-plane-sa") {
-		t.Fatalf("API should canary the dedicated control-plane service account:\n%s", api)
-	}
+	testkit.Requiref(t, strings.Contains(api, "serviceAccountName: fugue-fugue-control-plane-sa"), "API should canary the dedicated control-plane service account:\n%s", api)
 	controller := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-controller")
-	if !strings.Contains(controller, "serviceAccountName: fugue-fugue-control-plane-sa") {
-		t.Fatalf("controller should use the dedicated control-plane service account after the API canary:\n%s", controller)
-	}
+	testkit.Requiref(t, strings.Contains(controller, "serviceAccountName: fugue-fugue-control-plane-sa"), "controller should use the dedicated control-plane service account after the API canary:\n%s", controller)
 }
 
 func TestPlatformComponentIdentitySecretIsIndependentAndRetained(t *testing.T) {
@@ -421,9 +318,7 @@ func TestPlatformComponentIdentitySecretIsIndependentAndRetained(t *testing.T) {
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command(
 		"helm", "template", "fugue", chartDir,
 		"--set-string", "platformComponentIdentity.signingKey=component-current-secret",
@@ -434,15 +329,11 @@ func TestPlatformComponentIdentitySecretIsIndependentAndRetained(t *testing.T) {
 	)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	manifest := string(output)
 	secret := manifestDocumentForKindAndName(manifest, "Secret", "fugue-fugue-platform-component-identity")
-	if secret == "" {
-		t.Fatalf("rendered manifest missing platform component identity secret:\n%s", manifest)
-	}
+	testkit.Requiref(t, secret != "", "rendered manifest missing platform component identity secret:\n%s", manifest)
 	for _, want := range []string{
 		"helm.sh/resource-policy: keep",
 		`FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY: "component-current-secret"`,
@@ -451,18 +342,14 @@ func TestPlatformComponentIdentitySecretIsIndependentAndRetained(t *testing.T) {
 		`FUGUE_PLATFORM_COMPONENT_IDENTITY_PREVIOUS_SIGNING_KEY_ID: "component-previous"`,
 		`FUGUE_PLATFORM_COMPONENT_IDENTITY_REVOKED_KEY_IDS: "component-revoked"`,
 	} {
-		if !strings.Contains(secret, want) {
-			t.Fatalf("platform component identity secret missing %q:\n%s", want, secret)
-		}
+		testkit.Requiref(t, strings.Contains(secret, want), "platform component identity secret missing %q:\n%s", want, secret)
 	}
 	for _, forbidden := range []string{
 		"FUGUE_BOOTSTRAP_ADMIN_KEY",
 		"FUGUE_WORKLOAD_IDENTITY_SIGNING_KEY",
 		"FUGUE_BUNDLE_SIGNING_KEY",
 	} {
-		if strings.Contains(secret, forbidden) {
-			t.Fatalf("platform component identity secret must not contain %q:\n%s", forbidden, secret)
-		}
+		testkit.Requiref(t, !strings.Contains(secret, forbidden), "platform component identity secret must not contain %q:\n%s", forbidden, secret)
 	}
 }
 
@@ -472,9 +359,7 @@ func TestPlatformComponentIdentityMissingManagedSecretBootstrapsOneKey(t *testin
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command(
 		"helm", "template", "fugue", chartDir,
 		"--set-string", "workloadIdentity.signingKey=workload-test-key",
@@ -484,27 +369,17 @@ func TestPlatformComponentIdentityMissingManagedSecretBootstrapsOneKey(t *testin
 	)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	secret := manifestDocumentForKindAndName(string(output), "Secret", "fugue-fugue-platform-component-identity")
-	if secret == "" {
-		t.Fatalf("rendered manifest missing managed platform component identity secret:\n%s", output)
-	}
+	testkit.Requiref(t, secret != "", "rendered manifest missing managed platform component identity secret:\n%s", output)
 	signingKey, ok := manifestStringDataValue(secret, "FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY")
-	if !ok || len(signingKey) != 48 {
-		t.Fatalf("missing managed secret must bootstrap one 48-character signing key, got %q:\n%s", signingKey, secret)
-	}
+	testkit.Requiref(t, !(!ok || len(signingKey) != 48), "missing managed secret must bootstrap one 48-character signing key, got %q:\n%s", signingKey, secret)
 	signingKeyID, ok := manifestStringDataValue(secret, "FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY_ID")
-	if !ok {
-		t.Fatalf("managed component identity secret missing signing key id:\n%s", secret)
-	}
+	testkit.Requiref(t, ok, "managed component identity secret missing signing key id:\n%s", secret)
 	digest := sha256.Sum256([]byte(signingKey))
 	wantKeyID := "pci-" + hex.EncodeToString(digest[:])[:16]
-	if signingKeyID != wantKeyID {
-		t.Fatalf("managed component identity key id = %q, want %q", signingKeyID, wantKeyID)
-	}
+	testkit.Requiref(t, signingKeyID == wantKeyID, "managed component identity key id = %q, want %q", signingKeyID, wantKeyID)
 	for _, key := range []string{
 		"FUGUE_PLATFORM_COMPONENT_IDENTITY_PREVIOUS_SIGNING_KEY",
 		"FUGUE_PLATFORM_COMPONENT_IDENTITY_PREVIOUS_SIGNING_KEY_ID",
@@ -522,9 +397,7 @@ func TestPlatformComponentIdentityManagedSecretUpgradeAndRollbackPreserveKeys(t 
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	testChartDir := copyChartWithPlatformComponentIdentityProbe(t, chartDir)
 	v1Settings := []string{
 		"platformComponentIdentityResolutionTest.existingSigningKey=component-current-v1",
@@ -535,9 +408,7 @@ func TestPlatformComponentIdentityManagedSecretUpgradeAndRollbackPreserveKeys(t 
 	}
 	firstUpgrade := renderPlatformComponentIdentityResolution(t, testChartDir, v1Settings...)
 	secondUpgrade := renderPlatformComponentIdentityResolution(t, testChartDir, v1Settings...)
-	if firstUpgrade != secondUpgrade {
-		t.Fatalf("unchanged upgrade generated different component identity data:\nfirst:\n%s\nsecond:\n%s", firstUpgrade, secondUpgrade)
-	}
+	testkit.Requiref(t, firstUpgrade == secondUpgrade, "unchanged upgrade generated different component identity data:\nfirst:\n%s\nsecond:\n%s", firstUpgrade, secondUpgrade)
 	for _, want := range []string{
 		`signingKey: "component-current-v1"`,
 		`signingKeyID: "component-v1"`,
@@ -545,9 +416,7 @@ func TestPlatformComponentIdentityManagedSecretUpgradeAndRollbackPreserveKeys(t 
 		`previousSigningKeyID: "component-v0"`,
 		`revokedKeyIDs: "component-revoked-v0"`,
 	} {
-		if !strings.Contains(firstUpgrade, want) {
-			t.Fatalf("unchanged upgrade did not retain %q:\n%s", want, firstUpgrade)
-		}
+		testkit.Requiref(t, strings.Contains(firstUpgrade, want), "unchanged upgrade did not retain %q:\n%s", want, firstUpgrade)
 	}
 
 	rotated := renderPlatformComponentIdentityResolution(t, testChartDir, append(v1Settings,
@@ -560,9 +429,7 @@ func TestPlatformComponentIdentityManagedSecretUpgradeAndRollbackPreserveKeys(t 
 		`previousSigningKey: "component-current-v1"`,
 		`previousSigningKeyID: "component-v1"`,
 	} {
-		if !strings.Contains(rotated, want) {
-			t.Fatalf("explicit rotation did not produce %q:\n%s", want, rotated)
-		}
+		testkit.Requiref(t, strings.Contains(rotated, want), "explicit rotation did not produce %q:\n%s", want, rotated)
 	}
 
 	rollbackSettings := []string{
@@ -580,9 +447,7 @@ func TestPlatformComponentIdentityManagedSecretUpgradeAndRollbackPreserveKeys(t 
 		`previousSigningKeyID: "component-v1"`,
 		`revokedKeyIDs: "component-revoked-v0"`,
 	} {
-		if !strings.Contains(rollback, want) {
-			t.Fatalf("rollback with historical empty values rotated retained key %q:\n%s", want, rollback)
-		}
+		testkit.Requiref(t, strings.Contains(rollback, want), "rollback with historical empty values rotated retained key %q:\n%s", want, rollback)
 	}
 }
 
@@ -592,18 +457,14 @@ func TestPlatformComponentIdentityMissingExternalSecretFailsClosed(t *testing.T)
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command(
 		"helm", "template", "fugue", chartDir,
 		"--set-string", "platformComponentIdentity.existingSecretName=external-component-identity",
 	)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	manifest := string(output)
 	if secret := manifestDocumentForKindAndName(manifest, "Secret", "fugue-fugue-platform-component-identity"); secret != "" {
@@ -627,18 +488,14 @@ func TestPlatformComponentIdentityMissingExternalSecretFailsClosed(t *testing.T)
 		"key: FUGUE_PLATFORM_COMPONENT_IDENTITY_REVOKED_KEY_IDS",
 		"name: external-component-identity",
 	} {
-		if !strings.Contains(api, want) {
-			t.Fatalf("API component identity canary missing %q:\n%s", want, api)
-		}
+		testkit.Requiref(t, strings.Contains(api, want), "API component identity canary missing %q:\n%s", want, api)
 	}
 	for _, requiredEnv := range []string{
 		"FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY",
 		"FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY_ID",
 	} {
 		block := manifestEnvBlock(api, requiredEnv)
-		if block == "" || strings.Contains(block, "optional: true") {
-			t.Fatalf("API %s reference must fail closed when the external secret or key is absent:\n%s", requiredEnv, block)
-		}
+		testkit.Requiref(t, !(block == "" || strings.Contains(block, "optional: true")), "API %s reference must fail closed when the external secret or key is absent:\n%s", requiredEnv, block)
 	}
 	controller := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-controller")
 	for _, want := range []string{
@@ -655,18 +512,14 @@ func TestPlatformComponentIdentityMissingExternalSecretFailsClosed(t *testing.T)
 		"key: FUGUE_PLATFORM_COMPONENT_IDENTITY_REVOKED_KEY_IDS",
 		"name: external-component-identity",
 	} {
-		if !strings.Contains(controller, want) {
-			t.Fatalf("controller component identity canary missing %q:\n%s", want, controller)
-		}
+		testkit.Requiref(t, strings.Contains(controller, want), "controller component identity canary missing %q:\n%s", want, controller)
 	}
 	for _, requiredEnv := range []string{
 		"FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY",
 		"FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY_ID",
 	} {
 		block := manifestEnvBlock(controller, requiredEnv)
-		if block == "" || strings.Contains(block, "optional: true") {
-			t.Fatalf("controller %s reference must fail closed when the external secret or key is absent:\n%s", requiredEnv, block)
-		}
+		testkit.Requiref(t, !(block == "" || strings.Contains(block, "optional: true")), "controller %s reference must fail closed when the external secret or key is absent:\n%s", requiredEnv, block)
 	}
 }
 
@@ -676,15 +529,11 @@ func TestMaintenanceDaemonSetsDefaultToInternalNodes(t *testing.T) {
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command("helm", "template", "fugue", chartDir, "--set", "imagePrePull.images[0]=busybox:latest")
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	manifest := string(output)
 	for _, name := range []string{
@@ -693,9 +542,7 @@ func TestMaintenanceDaemonSetsDefaultToInternalNodes(t *testing.T) {
 		"fugue-fugue-image-prepull",
 	} {
 		doc := manifestDocumentForKindAndName(manifest, "DaemonSet", name)
-		if doc == "" {
-			t.Fatalf("rendered manifest missing %s:\n%s", name, manifest)
-		}
+		testkit.Requiref(t, doc != "", "rendered manifest missing %s:\n%s", name, manifest)
 		for _, want := range []string{
 			"affinity:",
 			"nodeAffinity:",
@@ -703,9 +550,7 @@ func TestMaintenanceDaemonSetsDefaultToInternalNodes(t *testing.T) {
 			"fugue.io/shared-pool",
 			"- internal",
 		} {
-			if !strings.Contains(doc, want) {
-				t.Fatalf("%s manifest missing internal-node affinity fragment %q:\n%s", name, want, doc)
-			}
+			testkit.Requiref(t, strings.Contains(doc, want), "%s manifest missing internal-node affinity fragment %q:\n%s", name, want, doc)
 		}
 	}
 }
@@ -716,9 +561,7 @@ func TestMaintenanceDaemonSetImagesCanBePreservedIndependently(t *testing.T) {
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command(
 		"helm", "template", "fugue", chartDir,
 		"--set-string", "controller.image.repository=ghcr.io/example/fugue-controller",
@@ -730,9 +573,7 @@ func TestMaintenanceDaemonSetImagesCanBePreservedIndependently(t *testing.T) {
 	)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	manifest := string(output)
 	for _, name := range []string{
@@ -740,15 +581,9 @@ func TestMaintenanceDaemonSetImagesCanBePreservedIndependently(t *testing.T) {
 		"fugue-fugue-topology-labeler",
 	} {
 		doc := manifestDocumentForKindAndName(manifest, "DaemonSet", name)
-		if doc == "" {
-			t.Fatalf("rendered manifest missing %s:\n%s", name, manifest)
-		}
-		if !strings.Contains(doc, `image: "ghcr.io/example/fugue-controller:old-maintenance"`) {
-			t.Fatalf("%s should preserve maintenance image independently from controller:\n%s", name, doc)
-		}
-		if strings.Contains(doc, "new-controller") {
-			t.Fatalf("%s should not inherit the new controller image when maintenance image is set:\n%s", name, doc)
-		}
+		testkit.Requiref(t, doc != "", "rendered manifest missing %s:\n%s", name, manifest)
+		testkit.Requiref(t, strings.Contains(doc, `image: "ghcr.io/example/fugue-controller:old-maintenance"`), "%s should preserve maintenance image independently from controller:\n%s", name, doc)
+		testkit.Requiref(t, !strings.Contains(doc, "new-controller"), "%s should not inherit the new controller image when maintenance image is set:\n%s", name, doc)
 	}
 }
 
@@ -758,9 +593,7 @@ func TestBuiltImageSparseFallbacksDoNotReviveParentDigests(t *testing.T) {
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	render := func(t *testing.T, values string) string {
 		t.Helper()
 		valuesPath := filepath.Join(t.TempDir(), "values.yaml")
@@ -770,17 +603,13 @@ func TestBuiltImageSparseFallbacksDoNotReviveParentDigests(t *testing.T) {
 		cmd := exec.Command("helm", "template", "fugue", chartDir, "-f", valuesPath)
 		cmd.Dir = chartDir
 		output, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("helm template failed: %v\n%s", err, output)
-		}
+		testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 		return string(output)
 	}
 	assertDaemonSetImage := func(t *testing.T, manifest, name, image string) {
 		t.Helper()
 		doc := manifestDocumentForKindAndName(manifest, "DaemonSet", name)
-		if doc == "" {
-			t.Fatalf("rendered manifest missing daemonset %s", name)
-		}
+		testkit.Requiref(t, doc != "", "rendered manifest missing daemonset %s", name)
 		if want := `image: "` + image + `"`; !strings.Contains(doc, want) {
 			t.Fatalf("daemonset %s missing image %q:\n%s", name, image, doc)
 		}
@@ -896,21 +725,15 @@ func TestTopologyLabelerUsesNarrowInternalTolerations(t *testing.T) {
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command("helm", "template", "fugue", chartDir)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	manifest := string(output)
 	doc := manifestDocumentForKindAndName(manifest, "DaemonSet", "fugue-fugue-topology-labeler")
-	if doc == "" {
-		t.Fatalf("rendered manifest missing topology-labeler daemonset:\n%s", manifest)
-	}
+	testkit.Requiref(t, doc != "", "rendered manifest missing topology-labeler daemonset:\n%s", manifest)
 	for _, want := range []string{
 		"tolerations:",
 		"key: node-role.kubernetes.io/control-plane",
@@ -922,30 +745,20 @@ func TestTopologyLabelerUsesNarrowInternalTolerations(t *testing.T) {
 		"operator: Equal",
 		"effect: NoSchedule",
 	} {
-		if !strings.Contains(doc, want) {
-			t.Fatalf("topology-labeler manifest missing narrow toleration fragment %q:\n%s", want, doc)
-		}
+		testkit.Requiref(t, strings.Contains(doc, want), "topology-labeler manifest missing narrow toleration fragment %q:\n%s", want, doc)
 	}
 	tolerationsBlock := manifestTolerationsBlock(doc)
-	if tolerationsBlock == "" {
-		t.Fatalf("topology-labeler manifest missing tolerations block:\n%s", doc)
-	}
+	testkit.Requiref(t, tolerationsBlock != "", "topology-labeler manifest missing tolerations block:\n%s", doc)
 	for _, unwanted := range []string{
 		"operator: Exists",
 		"node.kubernetes.io/disk-pressure",
 	} {
-		if strings.Contains(tolerationsBlock, unwanted) {
-			t.Fatalf("topology-labeler tolerations should not contain %q:\n%s", unwanted, tolerationsBlock)
-		}
+		testkit.Requiref(t, !strings.Contains(tolerationsBlock, unwanted), "topology-labeler tolerations should not contain %q:\n%s", unwanted, tolerationsBlock)
 	}
 
 	nodeJanitorDoc := manifestDocumentForKindAndName(manifest, "DaemonSet", "fugue-fugue-node-janitor")
-	if nodeJanitorDoc == "" {
-		t.Fatalf("rendered manifest missing node-janitor daemonset:\n%s", manifest)
-	}
-	if !strings.Contains(nodeJanitorDoc, "- operator: Exists") {
-		t.Fatalf("node-janitor should keep broad abnormal-node cleanup toleration:\n%s", nodeJanitorDoc)
-	}
+	testkit.Requiref(t, nodeJanitorDoc != "", "rendered manifest missing node-janitor daemonset:\n%s", manifest)
+	testkit.Requiref(t, strings.Contains(nodeJanitorDoc, "- operator: Exists"), "node-janitor should keep broad abnormal-node cleanup toleration:\n%s", nodeJanitorDoc)
 }
 
 func TestAPIAndControllerEvictQuicklyOnNodeFailure(t *testing.T) {
@@ -954,15 +767,11 @@ func TestAPIAndControllerEvictQuicklyOnNodeFailure(t *testing.T) {
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command("helm", "template", "fugue", chartDir)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	manifest := string(output)
 	for _, tc := range []struct {
@@ -995,21 +804,15 @@ func TestDefaultControlPlaneResourceEnvelopeKeepsK3SHeadroom(t *testing.T) {
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command("helm", "template", "fugue", chartDir)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	manifest := string(output)
 	apiDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-api")
-	if apiDoc == "" {
-		t.Fatalf("rendered manifest missing fugue-fugue-api deployment:\n%s", manifest)
-	}
+	testkit.Requiref(t, apiDoc != "", "rendered manifest missing fugue-fugue-api deployment:\n%s", manifest)
 	for _, want := range []string{
 		"replicas: 2",
 		"maxSurge: 1",
@@ -1020,15 +823,11 @@ func TestDefaultControlPlaneResourceEnvelopeKeepsK3SHeadroom(t *testing.T) {
 		"name: GOMEMLIMIT",
 		"value: 1GiB",
 	} {
-		if !strings.Contains(apiDoc, want) {
-			t.Fatalf("api deployment should keep conservative single-node defaults; missing %q:\n%s", want, apiDoc)
-		}
+		testkit.Requiref(t, strings.Contains(apiDoc, want), "api deployment should keep conservative single-node defaults; missing %q:\n%s", want, apiDoc)
 	}
 
 	controllerDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-controller")
-	if controllerDoc == "" {
-		t.Fatalf("rendered manifest missing fugue-fugue-controller deployment:\n%s", manifest)
-	}
+	testkit.Requiref(t, controllerDoc != "", "rendered manifest missing fugue-fugue-controller deployment:\n%s", manifest)
 	controllerContract := []string{
 		"replicas: 2",
 		"maxUnavailable: 0",
@@ -1052,18 +851,12 @@ func TestDefaultControlPlaneResourceEnvelopeKeepsK3SHeadroom(t *testing.T) {
 		return true
 	}
 	for _, want := range controllerContract {
-		if !strings.Contains(controllerDoc, want) {
-			t.Fatalf("controller deployment should have resource boundaries; missing %q:\n%s", want, controllerDoc)
-		}
+		testkit.Requiref(t, strings.Contains(controllerDoc, want), "controller deployment should have resource boundaries; missing %q:\n%s", want, controllerDoc)
 	}
-	if !controllerMatchesContract(controllerDoc) {
-		t.Fatalf("controller deployment should match the exact resource and rollout contract:\n%s", controllerDoc)
-	}
+	testkit.Requiref(t, controllerMatchesContract(controllerDoc), "controller deployment should match the exact resource and rollout contract:\n%s", controllerDoc)
 	for _, nearMiss := range []string{"512Mi", "769Mi"} {
 		mutated := strings.Replace(controllerDoc, "memory: 768Mi", "memory: "+nearMiss, 1)
-		if controllerMatchesContract(mutated) {
-			t.Fatalf("controller memory contract accepted near-miss limit %s:\n%s", nearMiss, mutated)
-		}
+		testkit.Requiref(t, !controllerMatchesContract(mutated), "controller memory contract accepted near-miss limit %s:\n%s", nearMiss, mutated)
 	}
 }
 
@@ -1073,30 +866,22 @@ func TestAPIDefaultStartupProbeCoversDatabaseBootstrapLockWait(t *testing.T) {
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command("helm", "template", "fugue", chartDir)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	manifest := string(output)
 	apiDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-api")
-	if apiDoc == "" {
-		t.Fatalf("rendered manifest missing fugue-fugue-api deployment:\n%s", manifest)
-	}
+	testkit.Requiref(t, apiDoc != "", "rendered manifest missing fugue-fugue-api deployment:\n%s", manifest)
 	for _, want := range []string{
 		"startupProbe:",
 		"path: /healthz",
 		"failureThreshold: 180",
 		"periodSeconds: 2",
 	} {
-		if !strings.Contains(apiDoc, want) {
-			t.Fatalf("api deployment startup probe should cover database bootstrap lock waits; missing %q:\n%s", want, apiDoc)
-		}
+		testkit.Requiref(t, strings.Contains(apiDoc, want), "api deployment startup probe should cover database bootstrap lock waits; missing %q:\n%s", want, apiDoc)
 	}
 }
 
@@ -1106,15 +891,11 @@ func TestAPIAndControllerReceivePublicAPIDomain(t *testing.T) {
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command("helm", "template", "fugue", chartDir, "--set", "api.apiPublicDomain=api.example.com")
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	manifest := string(output)
 	for _, name := range []string{
@@ -1122,16 +903,12 @@ func TestAPIAndControllerReceivePublicAPIDomain(t *testing.T) {
 		"fugue-fugue-controller",
 	} {
 		doc := manifestDocumentForKindAndName(manifest, "Deployment", name)
-		if doc == "" {
-			t.Fatalf("rendered manifest missing Deployment %s:\n%s", name, manifest)
-		}
+		testkit.Requiref(t, doc != "", "rendered manifest missing Deployment %s:\n%s", name, manifest)
 		for _, want := range []string{
 			"name: FUGUE_API_PUBLIC_DOMAIN",
 			"value: \"api.example.com\"",
 		} {
-			if !strings.Contains(doc, want) {
-				t.Fatalf("%s should receive API public domain; missing %q:\n%s", name, want, doc)
-			}
+			testkit.Requiref(t, strings.Contains(doc, want), "%s should receive API public domain; missing %q:\n%s", name, want, doc)
 		}
 	}
 }
@@ -1142,28 +919,20 @@ func TestAPIReceivesImageStoreMinimumReplicas(t *testing.T) {
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command("helm", "template", "fugue", chartDir, "--set", "imageStore.minReplicas=3")
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	manifest := string(output)
 	apiDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-api")
-	if apiDoc == "" {
-		t.Fatalf("rendered manifest missing fugue-fugue-api deployment:\n%s", manifest)
-	}
+	testkit.Requiref(t, apiDoc != "", "rendered manifest missing fugue-fugue-api deployment:\n%s", manifest)
 	for _, want := range []string{
 		"name: FUGUE_IMAGE_STORE_MIN_REPLICAS",
 		`value: "3"`,
 	} {
-		if !strings.Contains(apiDoc, want) {
-			t.Fatalf("api deployment should receive image-store minimum replicas; missing %q:\n%s", want, apiDoc)
-		}
+		testkit.Requiref(t, strings.Contains(apiDoc, want), "api deployment should receive image-store minimum replicas; missing %q:\n%s", want, apiDoc)
 	}
 }
 
@@ -1173,76 +942,52 @@ func TestTelemetryAgentIsDisabledByDefaultAndAPIReceivesObservabilityDefaults(t 
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command("helm", "template", "fugue", chartDir)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	manifest := string(output)
 	if doc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-telemetry-agent"); doc != "" {
 		t.Fatalf("telemetry agent should not render by default:\n%s", doc)
 	}
 	apiDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-api")
-	if apiDoc == "" {
-		t.Fatalf("rendered manifest missing fugue-fugue-api deployment:\n%s", manifest)
-	}
+	testkit.Requiref(t, apiDoc != "", "rendered manifest missing fugue-fugue-api deployment:\n%s", manifest)
 	controllerDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-controller")
-	if controllerDoc == "" {
-		t.Fatalf("rendered manifest missing fugue-fugue-controller deployment:\n%s", manifest)
-	}
+	testkit.Requiref(t, controllerDoc != "", "rendered manifest missing fugue-fugue-controller deployment:\n%s", manifest)
 	for _, want := range []string{
 		"name: FUGUE_OBSERVABILITY_ENABLED",
 		"value: \"false\"",
 		"name: FUGUE_OBSERVABILITY_RETENTION",
 		"value: \"24h\"",
 	} {
-		if !strings.Contains(apiDoc, want) {
-			t.Fatalf("api deployment missing observability default %q:\n%s", want, apiDoc)
-		}
+		testkit.Requiref(t, strings.Contains(apiDoc, want), "api deployment missing observability default %q:\n%s", want, apiDoc)
 	}
-	if strings.Contains(apiDoc, "FUGUE_OBSERVABILITY_LOKI_URL") {
-		t.Fatalf("api deployment should not render exporter secret envs by default:\n%s", apiDoc)
-	}
-	if strings.Contains(controllerDoc, "FUGUE_APP_OBSERVABILITY_ENDPOINT") {
-		t.Fatalf("controller deployment should not inject app observability endpoint by default:\n%s", controllerDoc)
-	}
+	testkit.Requiref(t, !strings.Contains(apiDoc, "FUGUE_OBSERVABILITY_LOKI_URL"), "api deployment should not render exporter secret envs by default:\n%s", apiDoc)
+	testkit.Requiref(t, !strings.Contains(controllerDoc, "FUGUE_APP_OBSERVABILITY_ENDPOINT"), "controller deployment should not inject app observability endpoint by default:\n%s", controllerDoc)
 	for _, want := range []string{
 		"name: FUGUE_OBSERVABILITY_ENABLED",
 		"value: \"false\"",
 		"name: FUGUE_OBSERVABILITY_RETENTION",
 		"value: \"24h\"",
 	} {
-		if !strings.Contains(controllerDoc, want) {
-			t.Fatalf("controller deployment missing observability default %q:\n%s", want, controllerDoc)
-		}
+		testkit.Requiref(t, strings.Contains(controllerDoc, want), "controller deployment missing observability default %q:\n%s", want, controllerDoc)
 	}
 
 	cmd = exec.Command("helm", "template", "fugue", chartDir, "--set", "observability.enabled=true")
 	cmd.Dir = chartDir
 	output, err = cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 	manifest = string(output)
 	controllerDoc = manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-controller")
-	if controllerDoc == "" {
-		t.Fatalf("rendered manifest missing fugue-fugue-controller deployment:\n%s", manifest)
-	}
-	if strings.Contains(controllerDoc, "FUGUE_APP_OBSERVABILITY_ENDPOINT") {
-		t.Fatalf("controller deployment should not inject app observability endpoint without telemetry-agent:\n%s", controllerDoc)
-	}
+	testkit.Requiref(t, controllerDoc != "", "rendered manifest missing fugue-fugue-controller deployment:\n%s", manifest)
+	testkit.Requiref(t, !strings.Contains(controllerDoc, "FUGUE_APP_OBSERVABILITY_ENDPOINT"), "controller deployment should not inject app observability endpoint without telemetry-agent:\n%s", controllerDoc)
 	for _, want := range []string{
 		"name: FUGUE_OBSERVABILITY_ENABLED",
 		"value: \"true\"",
 	} {
-		if !strings.Contains(controllerDoc, want) {
-			t.Fatalf("controller deployment missing observability enabled setting %q:\n%s", want, controllerDoc)
-		}
+		testkit.Requiref(t, strings.Contains(controllerDoc, want), "controller deployment missing observability enabled setting %q:\n%s", want, controllerDoc)
 	}
 }
 
@@ -1252,9 +997,7 @@ func TestTelemetryAgentCanBeRenderedExplicitly(t *testing.T) {
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command(
 		"helm", "template", "fugue", chartDir,
 		"--set", "observability.enabled=true",
@@ -1275,15 +1018,11 @@ func TestTelemetryAgentCanBeRenderedExplicitly(t *testing.T) {
 	)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	manifest := string(output)
 	doc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-telemetry-agent")
-	if doc == "" {
-		t.Fatalf("rendered manifest missing telemetry-agent deployment:\n%s", manifest)
-	}
+	testkit.Requiref(t, doc != "", "rendered manifest missing telemetry-agent deployment:\n%s", manifest)
 	for _, want := range []string{
 		`image: "ghcr.io/example/fugue-telemetry-agent:agent-test"`,
 		"name: FUGUE_OBSERVABILITY_ENABLED",
@@ -1324,15 +1063,11 @@ func TestTelemetryAgentCanBeRenderedExplicitly(t *testing.T) {
 		"path: /readyz",
 		"path: /healthz",
 	} {
-		if !strings.Contains(doc, want) {
-			t.Fatalf("telemetry agent deployment missing %q:\n%s", want, doc)
-		}
+		testkit.Requiref(t, strings.Contains(doc, want), "telemetry agent deployment missing %q:\n%s", want, doc)
 	}
 	apiDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-api")
 	controllerDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-controller")
-	if controllerDoc == "" {
-		t.Fatalf("rendered manifest missing fugue-fugue-controller deployment:\n%s", manifest)
-	}
+	testkit.Requiref(t, controllerDoc != "", "rendered manifest missing fugue-fugue-controller deployment:\n%s", manifest)
 	for _, want := range []string{
 		"name: FUGUE_OBSERVABILITY_METRICS_QUERY_URL",
 		"key: \"FUGUE_OBSERVABILITY_METRICS_QUERY_URL\"",
@@ -1340,9 +1075,7 @@ func TestTelemetryAgentCanBeRenderedExplicitly(t *testing.T) {
 		"name: \"fugue-observability-exporters\"",
 		"key: \"FUGUE_OBSERVABILITY_CLICKHOUSE_DSN\"",
 	} {
-		if !strings.Contains(apiDoc, want) {
-			t.Fatalf("api deployment missing exporter secret env %q:\n%s", want, apiDoc)
-		}
+		testkit.Requiref(t, strings.Contains(apiDoc, want), "api deployment missing exporter secret env %q:\n%s", want, apiDoc)
 	}
 	for _, want := range []string{
 		"name: FUGUE_APP_OBSERVABILITY_ENDPOINT",
@@ -1354,9 +1087,7 @@ func TestTelemetryAgentCanBeRenderedExplicitly(t *testing.T) {
 		"name: FUGUE_OBSERVABILITY_CLICKHOUSE_DSN",
 		"key: \"FUGUE_OBSERVABILITY_CLICKHOUSE_DSN\"",
 	} {
-		if !strings.Contains(controllerDoc, want) {
-			t.Fatalf("controller deployment missing app observability endpoint %q:\n%s", want, controllerDoc)
-		}
+		testkit.Requiref(t, strings.Contains(controllerDoc, want), "controller deployment missing app observability endpoint %q:\n%s", want, controllerDoc)
 	}
 
 	t.Run("ownership handoff is keep then omit", func(t *testing.T) {
@@ -1364,9 +1095,7 @@ func TestTelemetryAgentCanBeRenderedExplicitly(t *testing.T) {
 			t.Skip("helm not installed")
 		}
 		chartDir, err := os.Getwd()
-		if err != nil {
-			t.Fatalf("getwd: %v", err)
-		}
+		testkit.NoErrf(t, err, "getwd: %v", err)
 		render := func(ownership string) string {
 			args := []string{
 				"template", "fugue", chartDir,
@@ -1381,19 +1110,15 @@ func TestTelemetryAgentCanBeRenderedExplicitly(t *testing.T) {
 			cmd := exec.Command("helm", args...)
 			cmd.Dir = chartDir
 			output, err := cmd.CombinedOutput()
-			if err != nil {
-				t.Fatalf("helm template ownership=%q failed: %v\n%s", ownership, err, output)
-			}
+			testkit.NoErrf(t, err, "helm template ownership=%q failed: %v\n%s", ownership, err, output)
 			return string(output)
 		}
 
 		helmOwned := render("")
 		deployment := manifestDocumentForKindAndName(helmOwned, "Deployment", "fugue-fugue-telemetry-agent")
-		if deployment == "" ||
+		testkit.Requiref(t, !(deployment == "" ||
 			!strings.Contains(deployment, "helm.sh/resource-policy: keep") ||
-			!strings.Contains(deployment, "fugue.pro/telemetry-ownership: helm") {
-			t.Fatalf("Helm-owned Telemetry must be retained before handoff:\n%s", deployment)
-		}
+			!strings.Contains(deployment, "fugue.pro/telemetry-ownership: helm")), "Helm-owned Telemetry must be retained before handoff:\n%s", deployment)
 
 		declarative := render("declarative")
 		if got := manifestDocumentForKindAndName(declarative, "Deployment", "fugue-fugue-telemetry-agent"); got != "" {
@@ -1417,9 +1142,7 @@ func TestTelemetryAgentCanBeRenderedExplicitly(t *testing.T) {
 			}
 			return strings.Join(kept, "\n---\n")
 		}
-		if withoutTelemetryDeployment(helmOwned) != withoutTelemetryDeployment(declarative) {
-			t.Fatal("ownership handoff changed a Helm object other than the Telemetry Deployment")
-		}
+		testkit.Require(t, withoutTelemetryDeployment(helmOwned) == withoutTelemetryDeployment(declarative), "ownership handoff changed a Helm object other than the Telemetry Deployment")
 
 		cmd := exec.Command(
 			"helm", "template", "fugue", chartDir,
@@ -1440,9 +1163,7 @@ func TestControllerReceivesInternalObservabilityQueryEnv(t *testing.T) {
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command(
 		"helm", "template", "fugue", chartDir,
 		"--set", "observability.enabled=true",
@@ -1452,14 +1173,10 @@ func TestControllerReceivesInternalObservabilityQueryEnv(t *testing.T) {
 	)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	controllerDoc := manifestDocumentForKindAndName(string(output), "Deployment", "fugue-fugue-controller")
-	if controllerDoc == "" {
-		t.Fatalf("rendered manifest missing fugue-fugue-controller deployment:\n%s", output)
-	}
+	testkit.Requiref(t, controllerDoc != "", "rendered manifest missing fugue-fugue-controller deployment:\n%s", output)
 	for _, want := range []string{
 		"name: FUGUE_OBSERVABILITY_METRICS_QUERY_URL",
 		"value: \"http://fugue-fugue-observability-prometheus:9090/api/v1/query\"",
@@ -1468,9 +1185,7 @@ func TestControllerReceivesInternalObservabilityQueryEnv(t *testing.T) {
 		"name: FUGUE_OBSERVABILITY_CLICKHOUSE_DSN",
 		"value: \"http://fugue-fugue-observability-clickhouse:8123?database=fugue_observability\"",
 	} {
-		if !strings.Contains(controllerDoc, want) {
-			t.Fatalf("controller deployment missing internal observability query env %q:\n%s", want, controllerDoc)
-		}
+		testkit.Requiref(t, strings.Contains(controllerDoc, want), "controller deployment missing internal observability query env %q:\n%s", want, controllerDoc)
 	}
 }
 
@@ -1479,9 +1194,7 @@ func TestControllerOwnershipHandoffIsKeepThenOmit(t *testing.T) {
 		t.Skip("helm not installed")
 	}
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	render := func(ownership string) string {
 		args := []string{
 			"template", "fugue", chartDir,
@@ -1494,19 +1207,15 @@ func TestControllerOwnershipHandoffIsKeepThenOmit(t *testing.T) {
 		cmd := exec.Command("helm", args...)
 		cmd.Dir = chartDir
 		output, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("helm template ownership=%q failed: %v\n%s", ownership, err, output)
-		}
+		testkit.NoErrf(t, err, "helm template ownership=%q failed: %v\n%s", ownership, err, output)
 		return string(output)
 	}
 
 	helmOwned := render("")
 	deployment := manifestDocumentForKindAndName(helmOwned, "Deployment", "fugue-fugue-controller")
-	if deployment == "" ||
+	testkit.Requiref(t, !(deployment == "" ||
 		!strings.Contains(deployment, "helm.sh/resource-policy: keep") ||
-		!strings.Contains(deployment, "fugue.pro/controller-ownership: helm") {
-		t.Fatalf("Helm-owned Controller must be retained before handoff:\n%s", deployment)
-	}
+		!strings.Contains(deployment, "fugue.pro/controller-ownership: helm")), "Helm-owned Controller must be retained before handoff:\n%s", deployment)
 
 	declarative := render("declarative")
 	if got := manifestDocumentForKindAndName(declarative, "Deployment", "fugue-fugue-controller"); got != "" {
@@ -1526,9 +1235,7 @@ func TestControllerOwnershipHandoffIsKeepThenOmit(t *testing.T) {
 		}
 		return strings.Join(kept, "\n---\n")
 	}
-	if withoutControllerDeployment(helmOwned) != withoutControllerDeployment(declarative) {
-		t.Fatal("ownership handoff changed a Helm object other than the Controller Deployment")
-	}
+	testkit.Require(t, withoutControllerDeployment(helmOwned) == withoutControllerDeployment(declarative), "ownership handoff changed a Helm object other than the Controller Deployment")
 
 	cmd := exec.Command(
 		"helm", "template", "fugue", chartDir,
@@ -1547,15 +1254,11 @@ func TestObservabilityPrometheusIsDisabledByDefaultAndCanRender(t *testing.T) {
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command("helm", "template", "fugue", chartDir)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 	manifest := string(output)
 	for _, tc := range []struct {
 		kind string
@@ -1579,9 +1282,7 @@ func TestObservabilityPrometheusIsDisabledByDefaultAndCanRender(t *testing.T) {
 	)
 	cmd.Dir = chartDir
 	output, err = cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 	manifest = string(output)
 	deploymentDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-observability-prometheus")
 	serviceDoc := manifestDocumentForKindAndName(manifest, "Service", "fugue-fugue-observability-prometheus")
@@ -1593,9 +1294,7 @@ func TestObservabilityPrometheusIsDisabledByDefaultAndCanRender(t *testing.T) {
 		"prometheus config":     configDoc,
 		"agent service":         agentServiceDoc,
 	} {
-		if doc == "" {
-			t.Fatalf("expected %s to render:\n%s", name, manifest)
-		}
+		testkit.Requiref(t, doc != "", "expected %s to render:\n%s", name, manifest)
 	}
 	for _, want := range []string{
 		`image: "prom/prometheus:test"`,
@@ -1605,9 +1304,7 @@ func TestObservabilityPrometheusIsDisabledByDefaultAndCanRender(t *testing.T) {
 		"path: /-/ready",
 		"path: /-/healthy",
 	} {
-		if !strings.Contains(deploymentDoc, want) {
-			t.Fatalf("prometheus deployment missing %q:\n%s", want, deploymentDoc)
-		}
+		testkit.Requiref(t, strings.Contains(deploymentDoc, want), "prometheus deployment missing %q:\n%s", want, deploymentDoc)
 	}
 	for _, want := range []string{
 		"rule_files:",
@@ -1650,9 +1347,7 @@ func TestObservabilityPrometheusIsDisabledByDefaultAndCanRender(t *testing.T) {
 		"FugueRegistryUnreferencedBlobsHigh",
 		"FugueRegistryGCOverdue",
 	} {
-		if !strings.Contains(configDoc, want) {
-			t.Fatalf("prometheus config missing %q:\n%s", want, configDoc)
-		}
+		testkit.Requiref(t, strings.Contains(configDoc, want), "prometheus config missing %q:\n%s", want, configDoc)
 	}
 }
 
@@ -1662,15 +1357,11 @@ func TestControlPlaneMetricsPortsRender(t *testing.T) {
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command("helm", "template", "fugue", chartDir)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	manifest := string(output)
 	apiDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-api")
@@ -1679,9 +1370,7 @@ func TestControlPlaneMetricsPortsRender(t *testing.T) {
 		"api":        apiDoc,
 		"controller": controllerDoc,
 	} {
-		if doc == "" {
-			t.Fatalf("rendered manifest missing %s deployment:\n%s", name, manifest)
-		}
+		testkit.Requiref(t, doc != "", "rendered manifest missing %s deployment:\n%s", name, manifest)
 	}
 	for _, want := range []string{
 		"name: metrics",
@@ -1689,9 +1378,7 @@ func TestControlPlaneMetricsPortsRender(t *testing.T) {
 		"name: FUGUE_API_METRICS_BIND_ADDR",
 		"value: \":9090\"",
 	} {
-		if !strings.Contains(apiDoc, want) {
-			t.Fatalf("api deployment missing metrics fragment %q:\n%s", want, apiDoc)
-		}
+		testkit.Requiref(t, strings.Contains(apiDoc, want), "api deployment missing metrics fragment %q:\n%s", want, apiDoc)
 	}
 	for _, want := range []string{
 		"name: metrics",
@@ -1699,9 +1386,7 @@ func TestControlPlaneMetricsPortsRender(t *testing.T) {
 		"name: FUGUE_CONTROLLER_METRICS_BIND_ADDR",
 		"value: \":9090\"",
 	} {
-		if !strings.Contains(controllerDoc, want) {
-			t.Fatalf("controller deployment missing metrics fragment %q:\n%s", want, controllerDoc)
-		}
+		testkit.Requiref(t, strings.Contains(controllerDoc, want), "controller deployment missing metrics fragment %q:\n%s", want, controllerDoc)
 	}
 }
 
@@ -1711,9 +1396,7 @@ func TestObservabilityInternalBackendsInjectLocalEndpoints(t *testing.T) {
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command(
 		"helm", "template", "fugue", chartDir,
 		"--set", "observability.enabled=true",
@@ -1726,9 +1409,7 @@ func TestObservabilityInternalBackendsInjectLocalEndpoints(t *testing.T) {
 	)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	manifest := string(output)
 	apiDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-api")
@@ -1737,9 +1418,7 @@ func TestObservabilityInternalBackendsInjectLocalEndpoints(t *testing.T) {
 		"api":             apiDoc,
 		"telemetry-agent": agentDoc,
 	} {
-		if doc == "" {
-			t.Fatalf("rendered manifest missing %s deployment:\n%s", name, manifest)
-		}
+		testkit.Requiref(t, doc != "", "rendered manifest missing %s deployment:\n%s", name, manifest)
 	}
 	for _, want := range []string{
 		"name: FUGUE_OBSERVABILITY_METRICS_QUERY_URL",
@@ -1749,9 +1428,7 @@ func TestObservabilityInternalBackendsInjectLocalEndpoints(t *testing.T) {
 		"name: FUGUE_OBSERVABILITY_CLICKHOUSE_DSN",
 		"value: \"http://fugue-fugue-observability-clickhouse:8123?database=fugue_observability\"",
 	} {
-		if !strings.Contains(apiDoc, want) {
-			t.Fatalf("api deployment missing local observability endpoint %q:\n%s", want, apiDoc)
-		}
+		testkit.Requiref(t, strings.Contains(apiDoc, want), "api deployment missing local observability endpoint %q:\n%s", want, apiDoc)
 	}
 	for _, want := range []string{
 		"name: FUGUE_OBSERVABILITY_METRICS_REMOTE_WRITE_URL",
@@ -1763,9 +1440,7 @@ func TestObservabilityInternalBackendsInjectLocalEndpoints(t *testing.T) {
 		"name: FUGUE_OBSERVABILITY_CLICKHOUSE_DSN",
 		"value: \"http://fugue-fugue-observability-clickhouse:8123?database=fugue_observability\"",
 	} {
-		if !strings.Contains(agentDoc, want) {
-			t.Fatalf("telemetry agent deployment missing local observability endpoint %q:\n%s", want, agentDoc)
-		}
+		testkit.Requiref(t, strings.Contains(agentDoc, want), "telemetry agent deployment missing local observability endpoint %q:\n%s", want, agentDoc)
 	}
 }
 
@@ -1775,15 +1450,11 @@ func TestObservabilityAlertmanagerIsDisabledByDefaultAndCanRender(t *testing.T) 
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command("helm", "template", "fugue", chartDir)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 	manifest := string(output)
 	for _, tc := range []struct {
 		kind string
@@ -1808,9 +1479,7 @@ func TestObservabilityAlertmanagerIsDisabledByDefaultAndCanRender(t *testing.T) 
 	)
 	cmd.Dir = chartDir
 	output, err = cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 	manifest = string(output)
 	deploymentDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-observability-alertmanager")
 	serviceDoc := manifestDocumentForKindAndName(manifest, "Service", "fugue-fugue-observability-alertmanager")
@@ -1820,9 +1489,7 @@ func TestObservabilityAlertmanagerIsDisabledByDefaultAndCanRender(t *testing.T) 
 		"alertmanager service":    serviceDoc,
 		"alertmanager config":     configDoc,
 	} {
-		if doc == "" {
-			t.Fatalf("expected %s to render:\n%s", name, manifest)
-		}
+		testkit.Requiref(t, doc != "", "expected %s to render:\n%s", name, manifest)
 	}
 	for _, want := range []string{
 		`image: "prom/alertmanager:test"`,
@@ -1830,9 +1497,7 @@ func TestObservabilityAlertmanagerIsDisabledByDefaultAndCanRender(t *testing.T) 
 		"path: /-/ready",
 		"path: /-/healthy",
 	} {
-		if !strings.Contains(deploymentDoc, want) {
-			t.Fatalf("alertmanager deployment missing %q:\n%s", want, deploymentDoc)
-		}
+		testkit.Requiref(t, strings.Contains(deploymentDoc, want), "alertmanager deployment missing %q:\n%s", want, deploymentDoc)
 	}
 	for _, want := range []string{
 		"receiver: default",
@@ -1840,9 +1505,7 @@ func TestObservabilityAlertmanagerIsDisabledByDefaultAndCanRender(t *testing.T) 
 		"url: \"https://alerts.example.test/hook\"",
 		"send_resolved: true",
 	} {
-		if !strings.Contains(configDoc, want) {
-			t.Fatalf("alertmanager config missing %q:\n%s", want, configDoc)
-		}
+		testkit.Requiref(t, strings.Contains(configDoc, want), "alertmanager config missing %q:\n%s", want, configDoc)
 	}
 }
 
@@ -1852,15 +1515,11 @@ func TestObservabilityLokiIsDisabledByDefaultAndCanRender(t *testing.T) {
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command("helm", "template", "fugue", chartDir)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 	manifest := string(output)
 	for _, tc := range []struct {
 		kind string
@@ -1884,9 +1543,7 @@ func TestObservabilityLokiIsDisabledByDefaultAndCanRender(t *testing.T) {
 	)
 	cmd.Dir = chartDir
 	output, err = cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 	manifest = string(output)
 	deploymentDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-observability-loki")
 	serviceDoc := manifestDocumentForKindAndName(manifest, "Service", "fugue-fugue-observability-loki")
@@ -1898,9 +1555,7 @@ func TestObservabilityLokiIsDisabledByDefaultAndCanRender(t *testing.T) {
 		"openebs loki alias service": openEBSAliasServiceDoc,
 		"loki config":                configDoc,
 	} {
-		if doc == "" {
-			t.Fatalf("expected %s to render:\n%s", name, manifest)
-		}
+		testkit.Requiref(t, doc != "", "expected %s to render:\n%s", name, manifest)
 	}
 	for _, want := range []string{
 		`image: "grafana/loki:test"`,
@@ -1908,9 +1563,7 @@ func TestObservabilityLokiIsDisabledByDefaultAndCanRender(t *testing.T) {
 		"checksum/loki-config:",
 		"path: /ready",
 	} {
-		if !strings.Contains(deploymentDoc, want) {
-			t.Fatalf("loki deployment missing %q:\n%s", want, deploymentDoc)
-		}
+		testkit.Requiref(t, strings.Contains(deploymentDoc, want), "loki deployment missing %q:\n%s", want, deploymentDoc)
 	}
 	for _, want := range []string{
 		"auth_enabled: false",
@@ -1919,9 +1572,7 @@ func TestObservabilityLokiIsDisabledByDefaultAndCanRender(t *testing.T) {
 		"delete_request_store: filesystem",
 		"schema: v13",
 	} {
-		if !strings.Contains(configDoc, want) {
-			t.Fatalf("loki config missing %q:\n%s", want, configDoc)
-		}
+		testkit.Requiref(t, strings.Contains(configDoc, want), "loki config missing %q:\n%s", want, configDoc)
 	}
 	for _, want := range []string{
 		"name: fugue-loki",
@@ -1930,9 +1581,7 @@ func TestObservabilityLokiIsDisabledByDefaultAndCanRender(t *testing.T) {
 		"port: 3100",
 		"targetPort: http",
 	} {
-		if !strings.Contains(openEBSAliasServiceDoc, want) {
-			t.Fatalf("openebs loki alias service missing %q:\n%s", want, openEBSAliasServiceDoc)
-		}
+		testkit.Requiref(t, strings.Contains(openEBSAliasServiceDoc, want), "openebs loki alias service missing %q:\n%s", want, openEBSAliasServiceDoc)
 	}
 
 	cmd = exec.Command(
@@ -1942,9 +1591,7 @@ func TestObservabilityLokiIsDisabledByDefaultAndCanRender(t *testing.T) {
 	)
 	cmd.Dir = chartDir
 	output, err = cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 	if doc := manifestDocumentForKindAndName(string(output), "Service", "fugue-loki"); doc != "" {
 		t.Fatalf("openebs loki alias service should not render when openebs alloy is disabled:\n%s", doc)
 	}
@@ -1956,15 +1603,11 @@ func TestObservabilityClickHouseIsDisabledByDefaultAndCanRender(t *testing.T) {
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command("helm", "template", "fugue", chartDir)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 	manifest := string(output)
 	for _, tc := range []struct {
 		kind string
@@ -1987,9 +1630,7 @@ func TestObservabilityClickHouseIsDisabledByDefaultAndCanRender(t *testing.T) {
 	)
 	cmd.Dir = chartDir
 	output, err = cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 	manifest = string(output)
 	deploymentDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-observability-clickhouse")
 	serviceDoc := manifestDocumentForKindAndName(manifest, "Service", "fugue-fugue-observability-clickhouse")
@@ -1999,9 +1640,7 @@ func TestObservabilityClickHouseIsDisabledByDefaultAndCanRender(t *testing.T) {
 		"clickhouse service":    serviceDoc,
 		"clickhouse config":     configDoc,
 	} {
-		if doc == "" {
-			t.Fatalf("expected %s to render:\n%s", name, manifest)
-		}
+		testkit.Requiref(t, doc != "", "expected %s to render:\n%s", name, manifest)
 	}
 	for _, want := range []string{
 		`image: "clickhouse/clickhouse-server:test"`,
@@ -2015,9 +1654,7 @@ func TestObservabilityClickHouseIsDisabledByDefaultAndCanRender(t *testing.T) {
 		"subPath: fugue-observability-users.xml",
 		"checksum/clickhouse-config:",
 	} {
-		if !strings.Contains(deploymentDoc, want) {
-			t.Fatalf("clickhouse deployment missing %q:\n%s", want, deploymentDoc)
-		}
+		testkit.Requiref(t, strings.Contains(deploymentDoc, want), "clickhouse deployment missing %q:\n%s", want, deploymentDoc)
 	}
 	for _, want := range []string{
 		"<clickhouse>",
@@ -2056,16 +1693,10 @@ func TestObservabilityClickHouseIsDisabledByDefaultAndCanRender(t *testing.T) {
 		"CREATE MATERIALIZED VIEW IF NOT EXISTS fugue_observability.release_gate_rollups_1m_mv",
 		"TTL ts + INTERVAL 1 DAY DELETE",
 	} {
-		if !strings.Contains(configDoc, want) {
-			t.Fatalf("clickhouse config missing %q:\n%s", want, configDoc)
-		}
+		testkit.Requiref(t, strings.Contains(configDoc, want), "clickhouse config missing %q:\n%s", want, configDoc)
 	}
-	if !strings.Contains(deploymentDoc, "memory: 1Gi") || !strings.Contains(deploymentDoc, "memory: 4Gi") {
-		t.Fatalf("clickhouse deployment missing 4Gi memory envelope:\n%s", deploymentDoc)
-	}
-	if !strings.Contains(serviceDoc, "port: 8123") || !strings.Contains(serviceDoc, "port: 9000") {
-		t.Fatalf("clickhouse service missing expected ports:\n%s", serviceDoc)
-	}
+	testkit.Requiref(t, !(!strings.Contains(deploymentDoc, "memory: 1Gi") || !strings.Contains(deploymentDoc, "memory: 4Gi")), "clickhouse deployment missing 4Gi memory envelope:\n%s", deploymentDoc)
+	testkit.Requiref(t, !(!strings.Contains(serviceDoc, "port: 8123") || !strings.Contains(serviceDoc, "port: 9000")), "clickhouse service missing expected ports:\n%s", serviceDoc)
 }
 
 func TestStatelessControlPlaneTopologySpreadAllowsFailover(t *testing.T) {
@@ -2074,15 +1705,11 @@ func TestStatelessControlPlaneTopologySpreadAllowsFailover(t *testing.T) {
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command("helm", "template", "fugue", chartDir)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	manifest := string(output)
 	for _, tc := range []struct {
@@ -2123,9 +1750,7 @@ func TestControllerRendersStrictDrainConfiguration(t *testing.T) {
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command(
 		"helm", "template", "fugue", chartDir,
 		"--set-string", "runtime.strictDrain.agent.image.repository=ghcr.io/example/fugue-drain-agent",
@@ -2134,14 +1759,10 @@ func TestControllerRendersStrictDrainConfiguration(t *testing.T) {
 	)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	doc := manifestDocumentForKindAndName(string(output), "Deployment", "fugue-fugue-controller")
-	if doc == "" {
-		t.Fatalf("rendered manifest missing controller deployment:\n%s", output)
-	}
+	testkit.Requiref(t, doc != "", "rendered manifest missing controller deployment:\n%s", output)
 	for _, want := range []string{
 		"name: FUGUE_STRICT_DRAIN_MODE",
 		"value: \"connection-aware\"",
@@ -2152,9 +1773,7 @@ func TestControllerRendersStrictDrainConfiguration(t *testing.T) {
 		"name: FUGUE_DRAIN_AGENT_IMAGE_TAG",
 		"value: \"test-sha\"",
 	} {
-		if !strings.Contains(doc, want) {
-			t.Fatalf("controller deployment missing strict drain fragment %q:\n%s", want, doc)
-		}
+		testkit.Requiref(t, strings.Contains(doc, want), "controller deployment missing strict drain fragment %q:\n%s", want, doc)
 	}
 }
 
@@ -2164,9 +1783,7 @@ func TestControlPlaneSingletonSelectorOverridesPrimaryNodeSelector(t *testing.T)
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	valuesPath := filepath.Join(t.TempDir(), "values.yaml")
 	values := `
 registry:
@@ -2208,9 +1825,7 @@ sharedWorkspaceStorage:
 	cmd := exec.Command("helm", "template", "fugue", chartDir, "-f", valuesPath)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	manifest := string(output)
 	for _, name := range []string{
@@ -2221,15 +1836,9 @@ sharedWorkspaceStorage:
 		"fugue-fugue-shared-workspace-provisioner",
 	} {
 		doc := manifestDocumentForKindAndName(manifest, "Deployment", name)
-		if doc == "" {
-			t.Fatalf("rendered manifest missing %s:\n%s", name, manifest)
-		}
-		if !strings.Contains(doc, "fugue.io/control-plane-singleton: \"true\"") {
-			t.Fatalf("%s should render singleton anchor selector:\n%s", name, doc)
-		}
-		if strings.Contains(doc, "fugue.install/role: primary") || strings.Contains(doc, "node-role.kubernetes.io/control-plane: \"true\"") {
-			t.Fatalf("%s should not keep legacy primary/control-plane selector with singleton anchor:\n%s", name, doc)
-		}
+		testkit.Requiref(t, doc != "", "rendered manifest missing %s:\n%s", name, manifest)
+		testkit.Requiref(t, strings.Contains(doc, "fugue.io/control-plane-singleton: \"true\""), "%s should render singleton anchor selector:\n%s", name, doc)
+		testkit.Requiref(t, !(strings.Contains(doc, "fugue.install/role: primary") || strings.Contains(doc, "node-role.kubernetes.io/control-plane: \"true\"")), "%s should not keep legacy primary/control-plane selector with singleton anchor:\n%s", name, doc)
 	}
 }
 
@@ -2239,9 +1848,7 @@ func TestSharedWorkspaceStorageRequiresClusterIP(t *testing.T) {
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	valuesPath := filepath.Join(t.TempDir(), "values.yaml")
 	values := `
 sharedWorkspaceStorage:
@@ -2254,12 +1861,8 @@ sharedWorkspaceStorage:
 	cmd := exec.Command("helm", "template", "fugue", chartDir, "-f", valuesPath)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err == nil {
-		t.Fatalf("expected helm template to fail without shared workspace NFS clusterIP:\n%s", output)
-	}
-	if !strings.Contains(string(output), "sharedWorkspaceStorage.server.clusterIP is required") {
-		t.Fatalf("expected clusterIP requirement failure, got:\n%s", output)
-	}
+	testkit.Requiref(t, err != nil, "expected helm template to fail without shared workspace NFS clusterIP:\n%s", output)
+	testkit.Requiref(t, strings.Contains(string(output), "sharedWorkspaceStorage.server.clusterIP is required"), "expected clusterIP requirement failure, got:\n%s", output)
 }
 
 func TestMovableRWOStorageDefaultsToOpenEBSWorkspaceClass(t *testing.T) {
@@ -2268,43 +1871,31 @@ func TestMovableRWOStorageDefaultsToOpenEBSWorkspaceClass(t *testing.T) {
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command("helm", "template", "fugue", chartDir)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	manifest := string(output)
 	storageClassDoc := manifestDocumentForKindAndName(manifest, "StorageClass", "fugue-workspace-rwo")
-	if storageClassDoc == "" {
-		t.Fatalf("rendered manifest missing workspace RWO StorageClass:\n%s", manifest)
-	}
+	testkit.Requiref(t, storageClassDoc != "", "rendered manifest missing workspace RWO StorageClass:\n%s", manifest)
 	for _, want := range []string{
 		`provisioner: "local.csi.openebs.io"`,
 		"allowVolumeExpansion: true",
 		"storage: lvm",
 		"volgroup: fugue-vg",
 	} {
-		if !strings.Contains(storageClassDoc, want) {
-			t.Fatalf("workspace RWO StorageClass missing %q:\n%s", want, storageClassDoc)
-		}
+		testkit.Requiref(t, strings.Contains(storageClassDoc, want), "workspace RWO StorageClass missing %q:\n%s", want, storageClassDoc)
 	}
 
 	legacyStorageClassDoc := manifestDocumentForKindAndName(manifest, "StorageClass", "fugue-local-rwo")
-	if legacyStorageClassDoc == "" {
-		t.Fatalf("rendered manifest should retain legacy local RWO StorageClass:\n%s", manifest)
-	}
+	testkit.Requiref(t, legacyStorageClassDoc != "", "rendered manifest should retain legacy local RWO StorageClass:\n%s", manifest)
 	for _, want := range []string{
 		`provisioner: "rancher.io/local-path"`,
 		"allowVolumeExpansion: false",
 	} {
-		if !strings.Contains(legacyStorageClassDoc, want) {
-			t.Fatalf("legacy local RWO StorageClass missing %q:\n%s", want, legacyStorageClassDoc)
-		}
+		testkit.Requiref(t, strings.Contains(legacyStorageClassDoc, want), "legacy local RWO StorageClass missing %q:\n%s", want, legacyStorageClassDoc)
 	}
 }
 
@@ -2314,40 +1905,26 @@ func TestRegistryDefaultsToPVCStorage(t *testing.T) {
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command("helm", "template", "fugue", chartDir)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	manifest := string(output)
 	pvcDoc := manifestDocumentForKindAndName(manifest, "PersistentVolumeClaim", "fugue-fugue-registry-data")
-	if pvcDoc == "" {
-		t.Fatalf("rendered manifest missing registry PVC:\n%s", manifest)
-	}
+	testkit.Requiref(t, pvcDoc != "", "rendered manifest missing registry PVC:\n%s", manifest)
 	for _, want := range []string{
 		`storageClassName: "fugue-workspace-rwo"`,
 		"storage: 200Gi",
 	} {
-		if !strings.Contains(pvcDoc, want) {
-			t.Fatalf("registry PVC missing %q:\n%s", want, pvcDoc)
-		}
+		testkit.Requiref(t, strings.Contains(pvcDoc, want), "registry PVC missing %q:\n%s", want, pvcDoc)
 	}
 
 	deploymentDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-registry")
-	if deploymentDoc == "" {
-		t.Fatalf("rendered manifest missing registry deployment:\n%s", manifest)
-	}
-	if !strings.Contains(deploymentDoc, "persistentVolumeClaim:") || !strings.Contains(deploymentDoc, `claimName: "fugue-fugue-registry-data"`) {
-		t.Fatalf("registry deployment should mount the registry PVC:\n%s", deploymentDoc)
-	}
-	if strings.Contains(deploymentDoc, "hostPath:") {
-		t.Fatalf("registry deployment should not render hostPath by default:\n%s", deploymentDoc)
-	}
+	testkit.Requiref(t, deploymentDoc != "", "rendered manifest missing registry deployment:\n%s", manifest)
+	testkit.Requiref(t, !(!strings.Contains(deploymentDoc, "persistentVolumeClaim:") || !strings.Contains(deploymentDoc, `claimName: "fugue-fugue-registry-data"`)), "registry deployment should mount the registry PVC:\n%s", deploymentDoc)
+	testkit.Requiref(t, !strings.Contains(deploymentDoc, "hostPath:"), "registry deployment should not render hostPath by default:\n%s", deploymentDoc)
 }
 
 func TestRegistryMaintenanceJobsRenderByDefault(t *testing.T) {
@@ -2356,36 +1933,26 @@ func TestRegistryMaintenanceJobsRenderByDefault(t *testing.T) {
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command("helm", "template", "fugue", chartDir)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	manifest := string(output)
 	janitor := manifestDocumentForKindAndName(manifest, "CronJob", "fugue-fugue-registry-janitor")
-	if janitor == "" {
-		t.Fatalf("rendered manifest missing registry janitor:\n%s", manifest)
-	}
+	testkit.Requiref(t, janitor != "", "rendered manifest missing registry janitor:\n%s", manifest)
 	for _, want := range []string{
 		"kubectl get deployments,statefulsets,daemonsets --all-namespaces",
 		"controller retention owns these manifests",
 		"fugue.pro/registry-gc-requested-at",
 		"protected registry GC is running",
 	} {
-		if !strings.Contains(janitor, want) {
-			t.Fatalf("registry janitor missing %q:\n%s", want, janitor)
-		}
+		testkit.Requiref(t, strings.Contains(janitor, want), "registry janitor missing %q:\n%s", want, janitor)
 	}
 
 	gc := manifestDocumentForKindAndName(manifest, "CronJob", "fugue-fugue-registry-gc")
-	if gc == "" {
-		t.Fatalf("rendered manifest missing registry GC:\n%s", manifest)
-	}
+	testkit.Requiref(t, gc != "", "rendered manifest missing registry GC:\n%s", manifest)
 	for _, want := range []string{
 		"fugue-registry-maintenance active-imports",
 		"fugue-registry-maintenance scan",
@@ -2399,13 +1966,9 @@ func TestRegistryMaintenanceJobsRenderByDefault(t *testing.T) {
 		"persistentVolumeClaim:",
 		`claimName: "fugue-fugue-registry-data"`,
 	} {
-		if !strings.Contains(gc, want) {
-			t.Fatalf("registry GC missing %q:\n%s", want, gc)
-		}
+		testkit.Requiref(t, strings.Contains(gc, want), "registry GC missing %q:\n%s", want, gc)
 	}
-	if strings.Contains(gc, "--delete-untagged") {
-		t.Fatalf("protected registry GC must not delete untagged digest-pinned manifests:\n%s", gc)
-	}
+	testkit.Requiref(t, !strings.Contains(gc, "--delete-untagged"), "protected registry GC must not delete untagged digest-pinned manifests:\n%s", gc)
 	testRegistryGCDependencyGate(t, gc)
 	if lease := manifestDocumentForKindAndName(manifest, "Lease", "fugue-fugue-registry-gc"); lease == "" {
 		t.Fatalf("rendered manifest missing registry GC coordination lease:\n%s", manifest)
@@ -2422,22 +1985,16 @@ func TestRegistryMaintenanceJobsRenderByDefault(t *testing.T) {
 		"name: FUGUE_CONTROL_PLANE_BACKUP_COORDINATION_LEASE_RENEW_SECONDS",
 		`value: "30"`,
 	} {
-		if !strings.Contains(api, want) {
-			t.Fatalf("API deployment missing registry GC coordination value %q:\n%s", want, api)
-		}
+		testkit.Requiref(t, strings.Contains(api, want), "API deployment missing registry GC coordination value %q:\n%s", want, api)
 	}
 }
 
 func testRegistryGCDependencyGate(t *testing.T, manifest string) {
 	t.Helper()
 	_, remainder, ok := strings.Cut(manifest, "maintenance_safe() {")
-	if !ok {
-		t.Fatal("rendered registry GC has no dependency gate")
-	}
+	testkit.Require(t, ok, "rendered registry GC has no dependency gate")
 	body, _, ok := strings.Cut(remainder, "collect_workload_digests() {")
-	if !ok {
-		t.Fatal("rendered registry GC gate is not followed by the workload scan")
-	}
+	testkit.Require(t, ok, "rendered registry GC gate is not followed by the workload scan")
 	for _, tt := range []struct {
 		name, builders, imports, retention string
 		skip                               bool
@@ -2475,9 +2032,7 @@ func TestRegistryMaintenanceJobsCanBeDisabled(t *testing.T) {
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command(
 		"helm", "template", "fugue", chartDir,
 		"--set", "registryJanitor.enabled=false",
@@ -2485,9 +2040,7 @@ func TestRegistryMaintenanceJobsCanBeDisabled(t *testing.T) {
 	)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 	manifest := string(output)
 	if doc := manifestDocumentForKindAndName(manifest, "CronJob", "fugue-fugue-registry-janitor"); doc != "" {
 		t.Fatalf("registry janitor should be disabled:\n%s", doc)
@@ -2506,18 +2059,12 @@ func TestRegistryHostPathRequiresUnsafeOptIn(t *testing.T) {
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command("helm", "template", "fugue", chartDir, "--set", "registry.persistence.mode=hostPath")
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err == nil {
-		t.Fatalf("expected unsafe hostPath registry render to fail:\n%s", output)
-	}
-	if !strings.Contains(string(output), "registry.persistence.mode=hostPath is unsafe") {
-		t.Fatalf("hostPath failure should explain the unsafe mode:\n%s", output)
-	}
+	testkit.Requiref(t, err != nil, "expected unsafe hostPath registry render to fail:\n%s", output)
+	testkit.Requiref(t, strings.Contains(string(output), "registry.persistence.mode=hostPath is unsafe"), "hostPath failure should explain the unsafe mode:\n%s", output)
 
 	cmd = exec.Command(
 		"helm",
@@ -2533,17 +2080,11 @@ func TestRegistryHostPathRequiresUnsafeOptIn(t *testing.T) {
 	)
 	cmd.Dir = chartDir
 	output, err = cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("unsafe hostPath opt-in should render: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "unsafe hostPath opt-in should render: %v\n%s", err, output)
 	manifest := string(output)
 	doc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-registry")
-	if doc == "" {
-		t.Fatalf("rendered manifest missing registry deployment:\n%s", manifest)
-	}
-	if !strings.Contains(doc, "hostPath:") || !strings.Contains(doc, `path: "/var/lib/fugue/registry"`) {
-		t.Fatalf("unsafe hostPath opt-in should render hostPath volume:\n%s", doc)
-	}
+	testkit.Requiref(t, doc != "", "rendered manifest missing registry deployment:\n%s", manifest)
+	testkit.Requiref(t, !(!strings.Contains(doc, "hostPath:") || !strings.Contains(doc, `path: "/var/lib/fugue/registry"`)), "unsafe hostPath opt-in should render hostPath volume:\n%s", doc)
 }
 
 func TestHeadscaleDefaultsToPVCStorage(t *testing.T) {
@@ -2552,40 +2093,26 @@ func TestHeadscaleDefaultsToPVCStorage(t *testing.T) {
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command("helm", "template", "fugue", chartDir, "--set", "headscale.enabled=true", "--set-string", "headscale.domain=mesh.example.com")
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	manifest := string(output)
 	pvcDoc := manifestDocumentForKindAndName(manifest, "PersistentVolumeClaim", "fugue-fugue-headscale-data")
-	if pvcDoc == "" {
-		t.Fatalf("rendered manifest missing headscale PVC:\n%s", manifest)
-	}
+	testkit.Requiref(t, pvcDoc != "", "rendered manifest missing headscale PVC:\n%s", manifest)
 	for _, want := range []string{
 		`storageClassName: "fugue-workspace-rwo"`,
 		"storage: 1Gi",
 	} {
-		if !strings.Contains(pvcDoc, want) {
-			t.Fatalf("headscale PVC missing %q:\n%s", want, pvcDoc)
-		}
+		testkit.Requiref(t, strings.Contains(pvcDoc, want), "headscale PVC missing %q:\n%s", want, pvcDoc)
 	}
 
 	deploymentDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-headscale")
-	if deploymentDoc == "" {
-		t.Fatalf("rendered manifest missing headscale deployment:\n%s", manifest)
-	}
-	if !strings.Contains(deploymentDoc, "persistentVolumeClaim:") || !strings.Contains(deploymentDoc, `claimName: "fugue-fugue-headscale-data"`) {
-		t.Fatalf("headscale deployment should mount the headscale PVC:\n%s", deploymentDoc)
-	}
-	if strings.Contains(deploymentDoc, "hostPath:") {
-		t.Fatalf("headscale deployment should not render hostPath by default:\n%s", deploymentDoc)
-	}
+	testkit.Requiref(t, deploymentDoc != "", "rendered manifest missing headscale deployment:\n%s", manifest)
+	testkit.Requiref(t, !(!strings.Contains(deploymentDoc, "persistentVolumeClaim:") || !strings.Contains(deploymentDoc, `claimName: "fugue-fugue-headscale-data"`)), "headscale deployment should mount the headscale PVC:\n%s", deploymentDoc)
+	testkit.Requiref(t, !strings.Contains(deploymentDoc, "hostPath:"), "headscale deployment should not render hostPath by default:\n%s", deploymentDoc)
 }
 
 func TestHeadscaleHostPathRequiresStableNodeSelector(t *testing.T) {
@@ -2594,9 +2121,7 @@ func TestHeadscaleHostPathRequiresStableNodeSelector(t *testing.T) {
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command(
 		"helm",
 		"template",
@@ -2611,12 +2136,8 @@ func TestHeadscaleHostPathRequiresStableNodeSelector(t *testing.T) {
 	)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err == nil {
-		t.Fatalf("expected headscale hostPath render to fail without selector:\n%s", output)
-	}
-	if !strings.Contains(string(output), "headscale.persistence.mode=hostPath requires") {
-		t.Fatalf("hostPath failure should explain the missing selector:\n%s", output)
-	}
+	testkit.Requiref(t, err != nil, "expected headscale hostPath render to fail without selector:\n%s", output)
+	testkit.Requiref(t, strings.Contains(string(output), "headscale.persistence.mode=hostPath requires"), "hostPath failure should explain the missing selector:\n%s", output)
 
 	cmd = exec.Command(
 		"helm",
@@ -2634,21 +2155,15 @@ func TestHeadscaleHostPathRequiresStableNodeSelector(t *testing.T) {
 	)
 	cmd.Dir = chartDir
 	output, err = cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("headscale hostPath with selector should render: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "headscale hostPath with selector should render: %v\n%s", err, output)
 	doc := manifestDocumentForKindAndName(string(output), "Deployment", "fugue-fugue-headscale")
-	if doc == "" {
-		t.Fatalf("rendered manifest missing headscale deployment:\n%s", output)
-	}
+	testkit.Requiref(t, doc != "", "rendered manifest missing headscale deployment:\n%s", output)
 	for _, want := range []string{
 		"hostPath:",
 		`path: "/var/lib/fugue/headscale"`,
 		"kubernetes.io/hostname: control-1",
 	} {
-		if !strings.Contains(doc, want) {
-			t.Fatalf("headscale hostPath deployment missing %q:\n%s", want, doc)
-		}
+		testkit.Requiref(t, strings.Contains(doc, want), "headscale hostPath deployment missing %q:\n%s", want, doc)
 	}
 }
 
@@ -2658,9 +2173,7 @@ func TestMeshRecoveryDaemonSetCanBeEnabled(t *testing.T) {
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command(
 		"helm",
 		"template",
@@ -2679,15 +2192,11 @@ func TestMeshRecoveryDaemonSetCanBeEnabled(t *testing.T) {
 	)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	manifest := string(output)
 	doc := manifestDocumentForKindAndName(manifest, "DaemonSet", "fugue-fugue-mesh-recovery")
-	if doc == "" {
-		t.Fatalf("rendered manifest missing mesh recovery daemonset:\n%s", manifest)
-	}
+	testkit.Requiref(t, doc != "", "rendered manifest missing mesh recovery daemonset:\n%s", manifest)
 	for _, want := range []string{
 		`image: "fugue-edge:latest"`,
 		`- /usr/local/bin/fugue-mesh-recovery`,
@@ -2704,9 +2213,7 @@ func TestMeshRecoveryDaemonSetCanBeEnabled(t *testing.T) {
 		`path: /healthz`,
 		`containerPort: 7840`,
 	} {
-		if !strings.Contains(doc, want) {
-			t.Fatalf("mesh recovery daemonset missing %q:\n%s", want, doc)
-		}
+		testkit.Requiref(t, strings.Contains(doc, want), "mesh recovery daemonset missing %q:\n%s", want, doc)
 	}
 }
 
@@ -2716,9 +2223,7 @@ func TestMeshRecoveryDaemonSetRequiresExplicitSecrets(t *testing.T) {
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command(
 		"helm",
 		"template",
@@ -2729,12 +2234,8 @@ func TestMeshRecoveryDaemonSetRequiresExplicitSecrets(t *testing.T) {
 	)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err == nil {
-		t.Fatalf("expected helm template to fail without mesh recovery secrets:\n%s", output)
-	}
-	if !strings.Contains(string(output), "meshRecovery.tokenSecret.name is required") {
-		t.Fatalf("unexpected helm error:\n%s", output)
-	}
+	testkit.Requiref(t, err != nil, "expected helm template to fail without mesh recovery secrets:\n%s", output)
+	testkit.Requiref(t, strings.Contains(string(output), "meshRecovery.tokenSecret.name is required"), "unexpected helm error:\n%s", output)
 }
 
 func TestAPIStaticDNSRecordsEnvRenders(t *testing.T) {
@@ -2743,9 +2244,7 @@ func TestAPIStaticDNSRecordsEnvRenders(t *testing.T) {
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	valuesPath := t.TempDir() + "/values.yaml"
 	values := `
 api:
@@ -2763,15 +2262,11 @@ dns:
 	cmd := exec.Command("helm", "template", "fugue", chartDir, "-f", valuesPath)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	manifest := string(output)
 	doc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-api")
-	if doc == "" {
-		t.Fatalf("rendered manifest missing api deployment:\n%s", manifest)
-	}
+	testkit.Requiref(t, doc != "", "rendered manifest missing api deployment:\n%s", manifest)
 	for _, want := range []string{
 		`name: FUGUE_DNS_STATIC_RECORDS_JSON`,
 		`name: FUGUE_EDGE_AUTHORITY_SERVICES_JSON`,
@@ -2786,9 +2281,7 @@ dns:
 		`mail.fugue.pro`,
 		`protected`,
 	} {
-		if !strings.Contains(doc, want) {
-			t.Fatalf("api deployment missing %q:\n%s", want, doc)
-		}
+		testkit.Requiref(t, strings.Contains(doc, want), "api deployment missing %q:\n%s", want, doc)
 	}
 }
 
@@ -2798,15 +2291,11 @@ func TestNodeLocalDNSDefaultsDisabled(t *testing.T) {
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command("helm", "template", "fugue", chartDir)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	manifest := string(output)
 	for _, kind := range []string{"DaemonSet", "PriorityClass"} {
@@ -2822,9 +2311,7 @@ func TestNodeLocalDNSShadowModeIsObservableWithoutInterceptingPodDNS(t *testing.
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command(
 		"helm", "template", "fugue", chartDir,
 		"--set", "nodeLocalDNS.enabled=true",
@@ -2835,9 +2322,7 @@ func TestNodeLocalDNSShadowModeIsObservableWithoutInterceptingPodDNS(t *testing.
 	)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	manifest := string(output)
 	name := "fugue-fugue-node-local-dns"
@@ -2861,18 +2346,14 @@ func TestNodeLocalDNSShadowModeIsObservableWithoutInterceptingPodDNS(t *testing.
 	}
 	priorityClass := manifestDocumentForKindAndName(manifest, "PriorityClass", name)
 	for _, want := range []string{"value: 1000000000", "globalDefault: false", "preemptionPolicy: Never"} {
-		if !strings.Contains(priorityClass, want) {
-			t.Fatalf("node-local DNS priority class missing %q:\n%s", want, priorityClass)
-		}
+		testkit.Requiref(t, strings.Contains(priorityClass, want), "node-local DNS priority class missing %q:\n%s", want, priorityClass)
 	}
 
 	config := manifestDocumentForKindAndName(manifest, "ConfigMap", name)
 	shadowStart := strings.Index(config, "  Corefile.shadow: |")
 	ipTablesStart := strings.Index(config, "  Corefile.iptables: |")
 	legacyStart := strings.Index(config, "  Corefile: |")
-	if shadowStart < 0 || ipTablesStart <= shadowStart || legacyStart <= ipTablesStart {
-		t.Fatalf("node-local DNS config must contain stable shadow, iptables, and compatibility Corefiles:\n%s", config)
-	}
+	testkit.Requiref(t, !(shadowStart < 0 || ipTablesStart <= shadowStart || legacyStart <= ipTablesStart), "node-local DNS config must contain stable shadow, iptables, and compatibility Corefiles:\n%s", config)
 	shadowCorefile := config[shadowStart:ipTablesStart]
 	ipTablesCorefile := config[ipTablesStart:legacyStart]
 	legacyCorefile := config[legacyStart:]
@@ -2883,9 +2364,7 @@ func TestNodeLocalDNSShadowModeIsObservableWithoutInterceptingPodDNS(t *testing.
 		"force_tcp",
 		"health 169.254.20.10:8080",
 	} {
-		if !strings.Contains(shadowCorefile, want) {
-			t.Fatalf("shadow node-local DNS config missing %q:\n%s", want, shadowCorefile)
-		}
+		testkit.Requiref(t, strings.Contains(shadowCorefile, want), "shadow node-local DNS config missing %q:\n%s", want, shadowCorefile)
 	}
 	for entryName, corefile := range map[string]string{
 		"shadow":        shadowCorefile,
@@ -2901,9 +2380,7 @@ func TestNodeLocalDNSShadowModeIsObservableWithoutInterceptingPodDNS(t *testing.
 		"__PILLAR__UPSTREAM__SERVERS__",
 		"/etc/resolv.conf",
 	} {
-		if strings.Contains(shadowCorefile, unwanted) || strings.Contains(legacyCorefile, unwanted) {
-			t.Fatalf("shadow and selected compatibility Corefiles must not contain %q:\n%s", unwanted, config)
-		}
+		testkit.Requiref(t, !(strings.Contains(shadowCorefile, unwanted) || strings.Contains(legacyCorefile, unwanted)), "shadow and selected compatibility Corefiles must not contain %q:\n%s", unwanted, config)
 	}
 	if got := strings.Count(ipTablesCorefile, "bind 169.254.20.10 10.43.0.10"); got != 4 {
 		t.Fatalf("stable iptables Corefile must bind both addresses in every zone; got %d:\n%s", got, ipTablesCorefile)
@@ -2915,15 +2392,11 @@ func TestNodeLocalDNSShadowModeIsObservableWithoutInterceptingPodDNS(t *testing.
 		"protocol: UDP",
 		"protocol: TCP",
 	} {
-		if !strings.Contains(upstream, want) {
-			t.Fatalf("central CoreDNS upstream service missing %q:\n%s", want, upstream)
-		}
+		testkit.Requiref(t, strings.Contains(upstream, want), "central CoreDNS upstream service missing %q:\n%s", want, upstream)
 	}
 	metricsService := manifestDocumentForKindAndName(manifest, "Service", name)
 	for _, want := range []string{`fugue.io/node-local-dns-cohort: "active"`, "targetPort: 9253", "targetPort: 9353"} {
-		if !strings.Contains(metricsService, want) {
-			t.Fatalf("node-local DNS metrics Service missing %q:\n%s", want, metricsService)
-		}
+		testkit.Requiref(t, strings.Contains(metricsService, want), "node-local DNS metrics Service missing %q:\n%s", want, metricsService)
 	}
 	prometheusConfig := manifestDocumentForKindAndName(manifest, "ConfigMap", "fugue-fugue-observability-prometheus")
 	for _, want := range []string{
@@ -2933,17 +2406,13 @@ func TestNodeLocalDNSShadowModeIsObservableWithoutInterceptingPodDNS(t *testing.
 		"__meta_kubernetes_endpoint_port_name",
 		`regex: "metrics|setup-metrics"`,
 	} {
-		if !strings.Contains(prometheusConfig, want) {
-			t.Fatalf("node-local DNS Prometheus endpoint discovery missing %q after removing container ports:\n%s", want, prometheusConfig)
-		}
+		testkit.Requiref(t, strings.Contains(prometheusConfig, want), "node-local DNS Prometheus endpoint discovery missing %q after removing container ports:\n%s", want, prometheusConfig)
 	}
 	nodeLocalJob := prometheusConfig[strings.Index(prometheusConfig, "job_name: fugue-node-local-dns"):]
 	if nextJob := strings.Index(nodeLocalJob[len("job_name: fugue-node-local-dns"):], "- job_name:"); nextJob >= 0 {
 		nodeLocalJob = nodeLocalJob[:len("job_name: fugue-node-local-dns")+nextJob]
 	}
-	if strings.Contains(nodeLocalJob, "__meta_kubernetes_pod_container_port_name") {
-		t.Fatalf("node-local DNS Prometheus job must not depend on removed pod container ports:\n%s", nodeLocalJob)
-	}
+	testkit.Requiref(t, !strings.Contains(nodeLocalJob, "__meta_kubernetes_pod_container_port_name"), "node-local DNS Prometheus job must not depend on removed pod container ports:\n%s", nodeLocalJob)
 	daemonSet := manifestDocumentForKindAndName(manifest, "DaemonSet", name)
 	for _, want := range []string{
 		`fugue.io/node-local-dns-mode: "shadow"`,
@@ -2966,14 +2435,10 @@ func TestNodeLocalDNSShadowModeIsObservableWithoutInterceptingPodDNS(t *testing.
 		"effect: NoSchedule",
 		"effect: NoExecute",
 	} {
-		if !strings.Contains(daemonSet, want) {
-			t.Fatalf("node-local DNS daemonset missing %q:\n%s", want, daemonSet)
-		}
+		testkit.Requiref(t, strings.Contains(daemonSet, want), "node-local DNS daemonset missing %q:\n%s", want, daemonSet)
 	}
 	for _, unwanted := range []string{"containerPort:", "hostPort:", "rollingUpdate:", "maxUnavailable:", `- "169.254.20.10,10.43.0.10"`} {
-		if strings.Contains(daemonSet, unwanted) {
-			t.Fatalf("shadow node-local DNS daemonset must not contain %q:\n%s", unwanted, daemonSet)
-		}
+		testkit.Requiref(t, !strings.Contains(daemonSet, unwanted), "shadow node-local DNS daemonset must not contain %q:\n%s", unwanted, daemonSet)
 	}
 }
 
@@ -2983,9 +2448,7 @@ func TestNodeLocalDNSIPTablesModeInterceptsTheExistingKubeDNSServiceIP(t *testin
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command(
 		"helm", "template", "fugue", chartDir,
 		"--set", "nodeLocalDNS.enabled=true",
@@ -2995,17 +2458,13 @@ func TestNodeLocalDNSIPTablesModeInterceptsTheExistingKubeDNSServiceIP(t *testin
 	)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	manifest := string(output)
 	config := manifestDocumentForKindAndName(manifest, "ConfigMap", "fugue-fugue-node-local-dns")
 	ipTablesStart := strings.Index(config, "  Corefile.iptables: |")
 	legacyStart := strings.Index(config, "  Corefile: |")
-	if ipTablesStart < 0 || legacyStart <= ipTablesStart {
-		t.Fatalf("iptables node-local DNS config must contain stable and compatibility Corefiles:\n%s", config)
-	}
+	testkit.Requiref(t, !(ipTablesStart < 0 || legacyStart <= ipTablesStart), "iptables node-local DNS config must contain stable and compatibility Corefiles:\n%s", config)
 	if got := strings.Count(config[ipTablesStart:legacyStart], "bind 169.254.20.10 10.44.0.10"); got != 4 {
 		t.Fatalf("stable iptables Corefile must bind the local and existing kube-dns service IP in every zone; got %d:\n%s", got, config)
 	}
@@ -3020,9 +2479,7 @@ func TestNodeLocalDNSIPTablesModeInterceptsTheExistingKubeDNSServiceIP(t *testin
 		"key: Corefile.iptables",
 		"minReadySeconds: 10",
 	} {
-		if !strings.Contains(daemonSet, want) {
-			t.Fatalf("iptables node-local DNS daemonset missing %q:\n%s", want, daemonSet)
-		}
+		testkit.Requiref(t, strings.Contains(daemonSet, want), "iptables node-local DNS daemonset missing %q:\n%s", want, daemonSet)
 	}
 }
 
@@ -3032,9 +2489,7 @@ func TestNodeLocalDNSLegacyCorefileCanRemainIPTablesWhileNewPodsUseShadow(t *tes
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command(
 		"helm", "template", "fugue", chartDir,
 		"--set", "nodeLocalDNS.enabled=true",
@@ -3045,17 +2500,13 @@ func TestNodeLocalDNSLegacyCorefileCanRemainIPTablesWhileNewPodsUseShadow(t *tes
 	)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	manifest := string(output)
 	config := manifestDocumentForKindAndName(manifest, "ConfigMap", "fugue-fugue-node-local-dns")
 	ipTablesStart := strings.Index(config, "  Corefile.iptables: |")
 	legacyStart := strings.Index(config, "  Corefile: |")
-	if ipTablesStart < 0 || legacyStart <= ipTablesStart {
-		t.Fatalf("node-local DNS config must contain stable iptables and compatibility Corefiles:\n%s", config)
-	}
+	testkit.Requiref(t, !(ipTablesStart < 0 || legacyStart <= ipTablesStart), "node-local DNS config must contain stable iptables and compatibility Corefiles:\n%s", config)
 	if got := strings.Count(config[legacyStart:], "bind 169.254.20.10 10.44.0.10"); got != 4 {
 		t.Fatalf("legacy Corefile must stay in iptables mode for every zone; got %d:\n%s", got, config)
 	}
@@ -3066,14 +2517,10 @@ func TestNodeLocalDNSLegacyCorefileCanRemainIPTablesWhileNewPodsUseShadow(t *tes
 		`- "169.254.20.10"`,
 		"key: Corefile.shadow",
 	} {
-		if !strings.Contains(daemonSet, want) {
-			t.Fatalf("new shadow Pod template missing %q:\n%s", want, daemonSet)
-		}
+		testkit.Requiref(t, strings.Contains(daemonSet, want), "new shadow Pod template missing %q:\n%s", want, daemonSet)
 	}
 	for _, unwanted := range []string{`- "169.254.20.10,10.44.0.10"`, "key: Corefile.iptables"} {
-		if strings.Contains(daemonSet, unwanted) {
-			t.Fatalf("new shadow Pod template must not contain %q:\n%s", unwanted, daemonSet)
-		}
+		testkit.Requiref(t, !strings.Contains(daemonSet, unwanted), "new shadow Pod template must not contain %q:\n%s", unwanted, daemonSet)
 	}
 }
 
@@ -3083,9 +2530,7 @@ func TestNodeLocalDNSSplitCohortsPreserveIPTablesWhileActiveUsesShadow(t *testin
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command(
 		"helm", "template", "fugue", chartDir,
 		"--set", "nodeLocalDNS.enabled=true",
@@ -3100,26 +2545,20 @@ func TestNodeLocalDNSSplitCohortsPreserveIPTablesWhileActiveUsesShadow(t *testin
 	)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	manifest := string(output)
 	const preservedName = "fugue-fugue-node-local-dns"
 	const activeName = "fugue-fugue-node-local-dns-active"
 	preservedDaemonSet := manifestDocumentForKindAndName(manifest, "DaemonSet", preservedName)
 	activeDaemonSet := manifestDocumentForKindAndName(manifest, "DaemonSet", activeName)
-	if preservedDaemonSet == "" || activeDaemonSet == "" {
-		t.Fatalf("split node-local DNS render must contain distinct preserved and active DaemonSets:\npreserved:\n%s\nactive:\n%s\nmanifest:\n%s", preservedDaemonSet, activeDaemonSet, manifest)
-	}
+	testkit.Requiref(t, !(preservedDaemonSet == "" || activeDaemonSet == ""), "split node-local DNS render must contain distinct preserved and active DaemonSets:\npreserved:\n%s\nactive:\n%s\nmanifest:\n%s", preservedDaemonSet, activeDaemonSet, manifest)
 	for name, daemonSet := range map[string]string{
 		"preserved": preservedDaemonSet,
 		"active":    activeDaemonSet,
 	} {
 		const canonicalSelector = "      nodeSelector:\n        kubernetes.io/os: linux\n      affinity:\n"
-		if !strings.Contains(daemonSet, canonicalSelector) {
-			t.Fatalf("%s DaemonSet must discard the empty legacy hostname selector and render only the canonical OS selector:\n%s", name, daemonSet)
-		}
+		testkit.Requiref(t, strings.Contains(daemonSet, canonicalSelector), "%s DaemonSet must discard the empty legacy hostname selector and render only the canonical OS selector:\n%s", name, daemonSet)
 	}
 	nodeLocalDaemonSetCount := 0
 	for _, document := range strings.Split(manifest, "\n---") {
@@ -3130,9 +2569,7 @@ func TestNodeLocalDNSSplitCohortsPreserveIPTablesWhileActiveUsesShadow(t *testin
 			nodeLocalDaemonSetCount++
 		}
 	}
-	if nodeLocalDaemonSetCount != 2 {
-		t.Fatalf("split node-local DNS render must contain exactly two cohort DaemonSets, got %d", nodeLocalDaemonSetCount)
-	}
+	testkit.Requiref(t, nodeLocalDaemonSetCount == 2, "split node-local DNS render must contain exactly two cohort DaemonSets, got %d", nodeLocalDaemonSetCount)
 	if got := strings.Count(preservedDaemonSet, "app.kubernetes.io/component: node-local-dns\n"); got != 3 {
 		t.Fatalf("preserved DaemonSet metadata, selector, and Pod template must share one component source; got %d occurrences:\n%s", got, preservedDaemonSet)
 	}
@@ -3150,9 +2587,7 @@ func TestNodeLocalDNSSplitCohortsPreserveIPTablesWhileActiveUsesShadow(t *testin
 		"operator: In",
 		`- "dmit"`,
 	} {
-		if !strings.Contains(preservedDaemonSet, want) {
-			t.Fatalf("preserved node-local DNS DaemonSet missing %q:\n%s", want, preservedDaemonSet)
-		}
+		testkit.Requiref(t, strings.Contains(preservedDaemonSet, want), "preserved node-local DNS DaemonSet missing %q:\n%s", want, preservedDaemonSet)
 	}
 	for _, unwanted := range []string{
 		"app.kubernetes.io/component: node-local-dns-active",
@@ -3161,9 +2596,7 @@ func TestNodeLocalDNSSplitCohortsPreserveIPTablesWhileActiveUsesShadow(t *testin
 		`- "online-a"`,
 		`- "online-b"`,
 	} {
-		if strings.Contains(preservedDaemonSet, unwanted) {
-			t.Fatalf("preserved node-local DNS DaemonSet must not contain %q:\n%s", unwanted, preservedDaemonSet)
-		}
+		testkit.Requiref(t, !strings.Contains(preservedDaemonSet, unwanted), "preserved node-local DNS DaemonSet must not contain %q:\n%s", unwanted, preservedDaemonSet)
 	}
 	for _, want := range []string{
 		"app.kubernetes.io/component: node-local-dns-active",
@@ -3177,9 +2610,7 @@ func TestNodeLocalDNSSplitCohortsPreserveIPTablesWhileActiveUsesShadow(t *testin
 		`- "online-a"`,
 		`- "online-b"`,
 	} {
-		if !strings.Contains(activeDaemonSet, want) {
-			t.Fatalf("active node-local DNS DaemonSet missing %q:\n%s", want, activeDaemonSet)
-		}
+		testkit.Requiref(t, strings.Contains(activeDaemonSet, want), "active node-local DNS DaemonSet missing %q:\n%s", want, activeDaemonSet)
 	}
 	for _, unwanted := range []string{
 		`fugue.io/node-local-dns-cohort: "preserved"`,
@@ -3188,16 +2619,12 @@ func TestNodeLocalDNSSplitCohortsPreserveIPTablesWhileActiveUsesShadow(t *testin
 		"key: Corefile.iptables",
 		`- "dmit"`,
 	} {
-		if strings.Contains(activeDaemonSet, unwanted) {
-			t.Fatalf("active node-local DNS DaemonSet must not contain %q:\n%s", unwanted, activeDaemonSet)
-		}
+		testkit.Requiref(t, !strings.Contains(activeDaemonSet, unwanted), "active node-local DNS DaemonSet must not contain %q:\n%s", unwanted, activeDaemonSet)
 	}
 
 	preservedService := manifestDocumentForKindAndName(manifest, "Service", preservedName)
 	activeService := manifestDocumentForKindAndName(manifest, "Service", activeName)
-	if preservedService == "" || activeService == "" {
-		t.Fatalf("split node-local DNS render must contain distinct preserved and active metrics Services:\npreserved:\n%s\nactive:\n%s", preservedService, activeService)
-	}
+	testkit.Requiref(t, !(preservedService == "" || activeService == ""), "split node-local DNS render must contain distinct preserved and active metrics Services:\npreserved:\n%s\nactive:\n%s", preservedService, activeService)
 	for _, test := range []struct {
 		name      string
 		document  string
@@ -3216,9 +2643,7 @@ func TestNodeLocalDNSSplitCohortsPreserveIPTablesWhileActiveUsesShadow(t *testin
 			"targetPort: 9253",
 			"targetPort: 9353",
 		} {
-			if !strings.Contains(test.document, want) {
-				t.Fatalf("%s node-local DNS metrics Service missing %q:\n%s", test.name, want, test.document)
-			}
+			testkit.Requiref(t, strings.Contains(test.document, want), "%s node-local DNS metrics Service missing %q:\n%s", test.name, want, test.document)
 		}
 	}
 
@@ -3226,9 +2651,7 @@ func TestNodeLocalDNSSplitCohortsPreserveIPTablesWhileActiveUsesShadow(t *testin
 	shadowStart := strings.Index(config, "  Corefile.shadow: |")
 	ipTablesStart := strings.Index(config, "  Corefile.iptables: |")
 	legacyStart := strings.Index(config, "  Corefile: |")
-	if shadowStart < 0 || ipTablesStart <= shadowStart || legacyStart <= ipTablesStart {
-		t.Fatalf("split node-local DNS config must contain stable shadow, iptables, and compatibility Corefiles:\n%s", config)
-	}
+	testkit.Requiref(t, !(shadowStart < 0 || ipTablesStart <= shadowStart || legacyStart <= ipTablesStart), "split node-local DNS config must contain stable shadow, iptables, and compatibility Corefiles:\n%s", config)
 	if got := strings.Count(config[shadowStart:ipTablesStart], "bind 169.254.20.10"); got != 4 {
 		t.Fatalf("active stable shadow Corefile must bind only the local address in every zone; got %d:\n%s", got, config[shadowStart:ipTablesStart])
 	}
@@ -3250,9 +2673,7 @@ func TestNodeLocalDNSSplitCohortsPreserveIPTablesWhileActiveUsesShadow(t *testin
 		"__meta_kubernetes_service_label_fugue_io_node_local_dns_cohort",
 		`expr: up{job="fugue-node-local-dns",cohort="active"} == 0 or absent(up{job="fugue-node-local-dns",cohort="active"})`,
 	} {
-		if !strings.Contains(prometheusConfig, want) {
-			t.Fatalf("split node-local DNS Prometheus config missing %q:\n%s", want, prometheusConfig)
-		}
+		testkit.Requiref(t, strings.Contains(prometheusConfig, want), "split node-local DNS Prometheus config missing %q:\n%s", want, prometheusConfig)
 	}
 }
 
@@ -3262,9 +2683,7 @@ func TestNodeLocalDNSSplitCohortNamesRemainDistinctForLongReleaseNames(t *testin
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	releaseName := strings.Repeat("r", 53)
 	cmd := exec.Command(
 		"helm", "template", releaseName, chartDir,
@@ -3277,9 +2696,7 @@ func TestNodeLocalDNSSplitCohortNamesRemainDistinctForLongReleaseNames(t *testin
 	)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	// This intentionally mirrors both Helm's fugue.fullname/name derivation and
 	// node_local_dns_configure_cohort_names in the release script. The active
@@ -3294,9 +2711,7 @@ func TestNodeLocalDNSSplitCohortNamesRemainDistinctForLongReleaseNames(t *testin
 	fullName := truncateAndTrim(releaseName+"-fugue", 63)
 	preservedName := truncateAndTrim(fullName+"-node-local-dns", 63)
 	activeName := truncateAndTrim(preservedName, 56) + "-active"
-	if preservedName == activeName || len(preservedName) > 63 || len(activeName) > 63 {
-		t.Fatalf("test name derivation is not a valid split cohort: preserved=%q active=%q", preservedName, activeName)
-	}
+	testkit.Requiref(t, !(preservedName == activeName || len(preservedName) > 63 || len(activeName) > 63), "test name derivation is not a valid split cohort: preserved=%q active=%q", preservedName, activeName)
 
 	manifest := string(output)
 	for _, resource := range []struct {
@@ -3320,9 +2735,7 @@ func TestNodeLocalDNSSplitCohortsRejectUnsafeMembershipAndStrategy(t *testing.T)
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	tests := []struct {
 		name string
 		args []string
@@ -3384,12 +2797,8 @@ func TestNodeLocalDNSSplitCohortsRejectUnsafeMembershipAndStrategy(t *testing.T)
 			cmd := exec.Command("helm", args...)
 			cmd.Dir = chartDir
 			output, err := cmd.CombinedOutput()
-			if err == nil {
-				t.Fatalf("expected helm template to reject unsafe split node-local DNS values:\n%s", output)
-			}
-			if !strings.Contains(string(output), test.want) {
-				t.Fatalf("unexpected helm error; want %q:\n%s", test.want, output)
-			}
+			testkit.Requiref(t, err != nil, "expected helm template to reject unsafe split node-local DNS values:\n%s", output)
+			testkit.Requiref(t, strings.Contains(string(output), test.want), "unexpected helm error; want %q:\n%s", test.want, output)
 		})
 	}
 }
@@ -3400,9 +2809,7 @@ func TestNodeLocalDNSRollingUpdateMustBeExplicit(t *testing.T) {
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command(
 		"helm", "template", "fugue", chartDir,
 		"--set", "nodeLocalDNS.enabled=true",
@@ -3413,15 +2820,11 @@ func TestNodeLocalDNSRollingUpdateMustBeExplicit(t *testing.T) {
 	)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	daemonSet := manifestDocumentForKindAndName(string(output), "DaemonSet", "fugue-fugue-node-local-dns")
 	for _, want := range []string{"type: RollingUpdate", "rollingUpdate:", "maxUnavailable: 1"} {
-		if !strings.Contains(daemonSet, want) {
-			t.Fatalf("explicit rolling update strategy missing %q:\n%s", want, daemonSet)
-		}
+		testkit.Requiref(t, strings.Contains(daemonSet, want), "explicit rolling update strategy missing %q:\n%s", want, daemonSet)
 	}
 }
 
@@ -3431,9 +2834,7 @@ func TestNodeLocalDNSChecksumTracksOnlyTheSelectedCorefile(t *testing.T) {
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	render := func(t *testing.T, mode string, serviceIP string) (string, string) {
 		t.Helper()
 		cmd := exec.Command(
@@ -3445,9 +2846,7 @@ func TestNodeLocalDNSChecksumTracksOnlyTheSelectedCorefile(t *testing.T) {
 		)
 		cmd.Dir = chartDir
 		output, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("helm template failed: %v\n%s", err, output)
-		}
+		testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 		manifest := string(output)
 		return manifestDocumentForKindAndName(manifest, "DaemonSet", "fugue-fugue-node-local-dns"),
 			manifestDocumentForKindAndName(manifest, "ConfigMap", "fugue-fugue-node-local-dns")
@@ -3467,9 +2866,7 @@ func TestNodeLocalDNSChecksumTracksOnlyTheSelectedCorefile(t *testing.T) {
 
 	shadowA, configA := render(t, "shadow", "10.43.0.10")
 	shadowB, configB := render(t, "shadow", "10.44.0.10")
-	if configA == configB {
-		t.Fatal("test setup did not change the unselected stable iptables Corefile")
-	}
+	testkit.Require(t, configA != configB, "test setup did not change the unselected stable iptables Corefile")
 	if gotA, gotB := checksum(t, shadowA), checksum(t, shadowB); gotA != gotB {
 		t.Fatalf("shadow rollout checksum changed with only the unselected iptables Corefile: %s != %s", gotA, gotB)
 	}
@@ -3487,9 +2884,7 @@ func TestNodeLocalDNSRejectsUnsafeAddressingAndModes(t *testing.T) {
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	missingTargets := exec.Command(
 		"helm", "template", "fugue", chartDir,
 		"--set", "nodeLocalDNS.enabled=true",
@@ -3497,9 +2892,7 @@ func TestNodeLocalDNSRejectsUnsafeAddressingAndModes(t *testing.T) {
 	)
 	missingTargets.Dir = chartDir
 	missingTargetOutput, missingTargetErr := missingTargets.CombinedOutput()
-	if missingTargetErr == nil {
-		t.Fatalf("expected helm template to reject an empty node-local DNS target cohort:\n%s", missingTargetOutput)
-	}
+	testkit.Requiref(t, missingTargetErr != nil, "expected helm template to reject an empty node-local DNS target cohort:\n%s", missingTargetOutput)
 	if want := "nodeLocalDNS.targetNodes must be a non-empty hostname list"; !strings.Contains(string(missingTargetOutput), want) {
 		t.Fatalf("unexpected empty target cohort error; want %q:\n%s", want, missingTargetOutput)
 	}
@@ -3573,12 +2966,8 @@ func TestNodeLocalDNSRejectsUnsafeAddressingAndModes(t *testing.T) {
 			cmd := exec.Command("helm", args...)
 			cmd.Dir = chartDir
 			output, err := cmd.CombinedOutput()
-			if err == nil {
-				t.Fatalf("expected helm template to reject unsafe node-local DNS values:\n%s", output)
-			}
-			if !strings.Contains(string(output), test.want) {
-				t.Fatalf("unexpected helm error; want %q:\n%s", test.want, output)
-			}
+			testkit.Requiref(t, err != nil, "expected helm template to reject unsafe node-local DNS values:\n%s", output)
+			testkit.Requiref(t, strings.Contains(string(output), test.want), "unexpected helm error; want %q:\n%s", test.want, output)
 		})
 	}
 }
@@ -3589,9 +2978,7 @@ func TestSingletonDependenciesDeclareIsolatedRolloutSemantics(t *testing.T) {
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	valuesPath := t.TempDir() + "/values.yaml"
 	values := `
 headscale:
@@ -3608,9 +2995,7 @@ sharedWorkspaceStorage:
 	cmd := exec.Command("helm", "template", "fugue", chartDir, "-f", valuesPath)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	manifest := string(output)
 	for _, tc := range []struct {
@@ -3640,16 +3025,12 @@ sharedWorkspaceStorage:
 	}
 
 	releaseSafety := manifestDocumentForKindAndName(manifest, "ConfigMap", "fugue-fugue-release-safety")
-	if releaseSafety == "" {
-		t.Fatalf("rendered manifest missing release safety catalog:\n%s", manifest)
-	}
+	testkit.Requiref(t, releaseSafety != "", "rendered manifest missing release safety catalog:\n%s", manifest)
 	for _, want := range []string{
 		`public-data-plane: "isolated; node-local front plus worker a/b blue-green required for edge image/template changes"`,
 		`shared-workspace-storage: "downtime-required; single NFS writer"`,
 	} {
-		if !strings.Contains(releaseSafety, want) {
-			t.Fatalf("release safety catalog missing %q:\n%s", want, releaseSafety)
-		}
+		testkit.Requiref(t, strings.Contains(releaseSafety, want), "release safety catalog missing %q:\n%s", want, releaseSafety)
 	}
 }
 
@@ -3754,13 +3135,9 @@ func renderPlatformComponentIdentityResolution(t *testing.T, chartDir string, se
 	cmd := exec.Command("helm", args...)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template component identity lifecycle probe failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template component identity lifecycle probe failed: %v\n%s", err, output)
 	probe := manifestDocumentForKindAndName(string(output), "ConfigMap", "fugue-component-identity-resolution-probe")
-	if probe == "" {
-		t.Fatalf("rendered manifest missing component identity lifecycle probe:\n%s", output)
-	}
+	testkit.Requiref(t, probe != "", "rendered manifest missing component identity lifecycle probe:\n%s", output)
 	return probe
 }
 
@@ -3784,9 +3161,7 @@ func TestControlPlanePostgresCNPGCanDriveAPI(t *testing.T) {
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command(
 		"helm",
 		"template",
@@ -3799,15 +3174,11 @@ func TestControlPlanePostgresCNPGCanDriveAPI(t *testing.T) {
 	)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	manifest := string(output)
 	cluster := manifestDocumentForKindAndName(manifest, "Cluster", "fugue-fugue-control-plane-postgres")
-	if cluster == "" {
-		t.Fatalf("rendered manifest missing control-plane CNPG cluster:\n%s", manifest)
-	}
+	testkit.Requiref(t, cluster != "", "rendered manifest missing control-plane CNPG cluster:\n%s", manifest)
 	for _, want := range []string{
 		"instances: 1",
 		"kind: Cluster",
@@ -3817,20 +3188,12 @@ func TestControlPlanePostgresCNPGCanDriveAPI(t *testing.T) {
 		"node-role.kubernetes.io/control-plane",
 		"podAntiAffinityType: \"preferred\"",
 	} {
-		if !strings.Contains(cluster, want) {
-			t.Fatalf("control-plane CNPG cluster missing %q:\n%s", want, cluster)
-		}
+		testkit.Requiref(t, strings.Contains(cluster, want), "control-plane CNPG cluster missing %q:\n%s", want, cluster)
 	}
-	if strings.Contains(cluster, "synchronizeReplicas:") || strings.Contains(cluster, "synchronous:") {
-		t.Fatalf("single-instance control-plane cluster must not render synchronous replication: %s", cluster)
-	}
-	if !strings.Contains(manifest, "FUGUE_DATABASE_URL: \"postgres://fugue:") ||
-		!strings.Contains(manifest, "@fugue-fugue-control-plane-postgres-rw.default.svc.cluster.local:5432/fugue?sslmode=disable\"") {
-		t.Fatalf("config secret should point API at control-plane CNPG rw service:\n%s", manifest)
-	}
-	if strings.Contains(manifest, "name: fugue-fugue-postgres\n") {
-		t.Fatalf("legacy postgres deployment should not render when postgres.enabled=false:\n%s", manifest)
-	}
+	testkit.Requiref(t, !(strings.Contains(cluster, "synchronizeReplicas:") || strings.Contains(cluster, "synchronous:")), "single-instance control-plane cluster must not render synchronous replication: %s", cluster)
+	testkit.Requiref(t, !(!strings.Contains(manifest, "FUGUE_DATABASE_URL: \"postgres://fugue:") ||
+		!strings.Contains(manifest, "@fugue-fugue-control-plane-postgres-rw.default.svc.cluster.local:5432/fugue?sslmode=disable\"")), "config secret should point API at control-plane CNPG rw service:\n%s", manifest)
+	testkit.Requiref(t, !strings.Contains(manifest, "name: fugue-fugue-postgres\n"), "legacy postgres deployment should not render when postgres.enabled=false:\n%s", manifest)
 }
 
 func TestControlPlanePostgresBackupAndDrillsRender(t *testing.T) {
@@ -3839,9 +3202,7 @@ func TestControlPlanePostgresBackupAndDrillsRender(t *testing.T) {
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	valuesPath := filepath.Join(t.TempDir(), "values.yaml")
 	values := `
 controlPlanePostgres:
@@ -3870,15 +3231,11 @@ platformFailureDrill:
 	cmd := exec.Command("helm", "template", "fugue", chartDir, "-f", valuesPath)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	manifest := string(output)
 	cluster := manifestDocumentForKindAndName(manifest, "Cluster", "fugue-fugue-control-plane-postgres")
-	if cluster == "" {
-		t.Fatalf("rendered manifest missing control-plane CNPG cluster:\n%s", manifest)
-	}
+	testkit.Requiref(t, cluster != "", "rendered manifest missing control-plane CNPG cluster:\n%s", manifest)
 	for _, want := range []string{
 		"barmanObjectStore:",
 		"destinationPath: \"s3://fugue-control-plane-pitr\"",
@@ -3886,9 +3243,7 @@ platformFailureDrill:
 		"compression: \"gzip\"",
 		"name: \"pitr-secret\"",
 	} {
-		if !strings.Contains(cluster, want) {
-			t.Fatalf("control-plane CNPG cluster missing PITR fragment %q:\n%s", want, cluster)
-		}
+		testkit.Requiref(t, strings.Contains(cluster, want), "control-plane CNPG cluster missing PITR fragment %q:\n%s", want, cluster)
 	}
 	if doc := manifestDocumentForKindAndName(manifest, "ScheduledBackup", "fugue-fugue-control-plane-postgres-backup"); doc == "" ||
 		!strings.Contains(doc, "schedule: \"0 0 3 * * *\"") {
@@ -3912,24 +3267,18 @@ func TestControlPlaneRBACCoversDiagnosableWorkloads(t *testing.T) {
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command("helm", "template", "fugue", chartDir)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	manifest := string(output)
 	for _, want := range []string{
 		`resources: ["deployments", "replicasets", "daemonsets", "statefulsets"]`,
 		`resources: ["networkpolicies"]`,
 	} {
-		if !strings.Contains(manifest, want) {
-			t.Fatalf("control plane RBAC should cover managed app workload resource %s:\n%s", want, manifest)
-		}
+		testkit.Requiref(t, strings.Contains(manifest, want), "control plane RBAC should cover managed app workload resource %s:\n%s", want, manifest)
 	}
 }
 
@@ -3939,15 +3288,11 @@ func TestCloudNativePGOperatorHasHAAndResources(t *testing.T) {
 	}
 
 	chartDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testkit.NoErrf(t, err, "getwd: %v", err)
 	cmd := exec.Command("helm", "template", "fugue", chartDir)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	manifest := string(output)
 	for _, want := range []string{
@@ -3959,8 +3304,6 @@ func TestCloudNativePGOperatorHasHAAndResources(t *testing.T) {
 		"memory: 128Mi",
 		"app.kubernetes.io/name: cloudnative-pg",
 	} {
-		if !strings.Contains(manifest, want) {
-			t.Fatalf("cloudnative-pg operator manifest missing %q:\n%s", want, manifest)
-		}
+		testkit.Requiref(t, strings.Contains(manifest, want), "cloudnative-pg operator manifest missing %q:\n%s", want, manifest)
 	}
 }

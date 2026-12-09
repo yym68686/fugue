@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -24,14 +25,10 @@ func TestDNSAddressRecoveryIsIndependentOfSameNameMailAndText(t *testing.T) {
 			bridge.payload.Queries[0].Records = append(bridge.payload.Queries[0].Records, model.EdgeDNSRecord{Name: host, Type: kind, TTL: 60, Values: []string{"10 mail.example.test"}})
 			before, after := mustDNSJSON(t, old.payload), mustDNSJSON(t, bridge.payload)
 			for _, probe := range old.payload.Plan.Probes {
-				if !compatibleDNSReleaseProbes(old, bridge)[probe.ID] {
-					t.Fatal("independent RRset vetoed identical address proof")
-				}
+				testkit.Require(t, compatibleDNSReleaseProbes(old, bridge)[probe.ID], "independent RRset vetoed identical address proof")
 			}
 			assertDNSForwardOrderAnswer(t, old, bridge, facts, now, "8.8.8.8")
-			if !reflect.DeepEqual(before, mustDNSJSON(t, old.payload)) || !reflect.DeepEqual(after, mustDNSJSON(t, bridge.payload)) {
-				t.Fatal("comparison mutated signed inputs")
-			}
+			testkit.Require(t, !(!reflect.DeepEqual(before, mustDNSJSON(t, old.payload)) || !reflect.DeepEqual(after, mustDNSJSON(t, bridge.payload))), "comparison mutated signed inputs")
 		})
 	}
 }
@@ -41,13 +38,9 @@ func TestDNSForwardPermutationExecutesSuccessorWithoutRebindingOrBorrowingRecove
 	selection := bridge.payload.Queries[0].Records[0].AnswerPolicy.PhysicalSelection
 	selection.PrimaryEdgeID, selection.OrderedEdgeIDs, selection.PrimarySince = "edge-b", []string{"edge-b", "edge-a"}, &now
 	before, after := mustDNSJSON(t, old.payload), mustDNSJSON(t, bridge.payload)
-	if len(compatibleDNSReleaseProbes(old, bridge)) != 0 {
-		t.Fatal("new selector rebound proofs into old checkpoint")
-	}
+	testkit.Require(t, len(compatibleDNSReleaseProbes(old, bridge)) == 0, "new selector rebound proofs into old checkpoint")
 	assertDNSForwardOrderAnswer(t, old, bridge, facts, now, "9.9.9.9")
-	if !reflect.DeepEqual(before, mustDNSJSON(t, old.payload)) || !reflect.DeepEqual(after, mustDNSJSON(t, bridge.payload)) {
-		t.Fatal("forward comparison changed signed policies")
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(before, mustDNSJSON(t, old.payload)) || !reflect.DeepEqual(after, mustDNSJSON(t, bridge.payload))), "forward comparison changed signed policies")
 	// A valid new selector cannot bypass the signed recovery count/span gate.
 	var next dnsServingPayload
 	mustNoErr(t, json.Unmarshal(after, &next))
@@ -66,9 +59,7 @@ func assertDNSForwardOrderAnswer(t *testing.T, old *dnsServingState, bridge *dns
 	t.Helper()
 	host := old.payload.Plan.Records[0].Hostname
 	hosts := dnsTransitionRecords(old, bridge)
-	if !hosts[host] {
-		t.Fatal("signed successor blocked despite unchanged address authority")
-	}
+	testkit.Require(t, hosts[host], "signed successor blocked despite unchanged address authority")
 	build := func(observations []dnsReadinessFact) *dnsServingState {
 		t.Helper()
 		state, err := buildDNSServingState(dnsServingCheckpoint{AppliedAt: old.record.AppliedAt, Candidate: bridge.candidate}, bridge.payload, "route", "dns-a", "edge-group-a", observations, now)
@@ -79,9 +70,7 @@ func assertDNSForwardOrderAnswer(t *testing.T, old *dnsServingState, bridge *dns
 	query := new(dns.Msg)
 	query.SetQuestion(dns.Fqdn(host), dns.TypeA)
 	answer := old.answer(query, "", now)
-	if answer.Rcode != dns.RcodeSuccess || len(answer.Answer) != 1 || answer.Answer[0].(*dns.A).A.String() != expected {
-		t.Fatal("wrong successor answer", answer)
-	}
+	testkit.Require(t, !(answer.Rcode != dns.RcodeSuccess || len(answer.Answer) != 1 || answer.Answer[0].(*dns.A).A.String() != expected), "wrong successor answer", answer)
 	receipt := captureDecision(t, old, query, "", now)
 	if replay, err := ReplayDNSDecision(receipt); err != nil || !replay.Matched || receipt.AnswerPublication == nil || receipt.AnswerPublication.ArtifactID != bridge.candidate.Artifact.ID {
 		t.Fatal("lost exact answer publication/replay", replay, err)

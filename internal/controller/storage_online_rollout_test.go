@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 )
 
@@ -64,21 +65,15 @@ func TestLonghornOnlineRolloutRechecksLiveVolumeBeforeWriting(t *testing.T) {
 			svc := &Service{}
 			objects := svc.Renderer.BuildManagedAppChildObjects(app, scheduling, nil)
 			claims, err := appStorageClaimRequests(objects)
-			if err != nil || len(claims) != 1 {
-				t.Fatalf("expected one rendered claim: %v", err)
-			}
+			testkit.Requiref(t, !(err != nil || len(claims) != 1), "expected one rendered claim: %v", err)
 			f.pvc.Name = claims[0].Name
 			f.pvc.Namespace = runtime.NamespaceForTenant(app.TenantID)
 			if f.pv.Spec.ClaimRef != nil {
 				f.pv.Spec.ClaimRef.Name, f.pv.Spec.ClaimRef.Namespace = f.pvc.Name, f.pvc.Namespace
 			}
 			err = svc.validateAppStoragePlacement(context.Background(), f.client, app, scheduling, objects)
-			if want == "" && err != nil {
-				t.Fatal(err)
-			}
-			if want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
-				t.Fatalf("want %q, got %v", want, err)
-			}
+			testkit.Require(t, !(want == "" && err != nil), err)
+			testkit.Requiref(t, !(want != "" && (err == nil || !strings.Contains(err.Error(), want))), "want %q, got %v", want, err)
 			if scenario == "same-node" {
 				// Fresh observations must invalidate a previously safe plan.
 				f.pvc.Spec.AccessModes = []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOncePod}

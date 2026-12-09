@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func selectionFixture(t *testing.T) (Receipt, DNSBinding) {
@@ -16,9 +17,7 @@ func selectionFixture(t *testing.T) (Receipt, DNSBinding) {
 		snapshot.Observations[index].Scope = snapshot.Scope
 	}
 	receipt, err := Capture(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	digest := "sha256:" + strings.Repeat("a", 64)
 	return receipt, DNSBinding{ReceiptID: "actual-answer-1", LoadedDigest: digest, PolicyDigest: digest,
 		Hostname: snapshot.Hostname, Scope: snapshot.Scope, CurrentEdgeID: snapshot.CurrentEdgeID,
@@ -28,12 +27,8 @@ func selectionFixture(t *testing.T) (Receipt, DNSBinding) {
 func TestCompilePhysicalSelectionRequiresBoundEvidence(t *testing.T) {
 	receipt, binding := selectionFixture(t)
 	selection, err := CompileSelection(receipt, binding, receipt.Snapshot.CapturedAt)
-	if err != nil || selection.PrimaryEdgeID != "edge-b" || len(selection.OrderedEdgeIDs) != 2 || selection.EvidenceDigest != receipt.Digest {
-		t.Fatal(selection, err)
-	}
-	if err := model.ValidateDNSPhysicalSelection(selection); err != nil {
-		t.Fatal(err)
-	}
+	testkit.Require(t, !(err != nil || selection.PrimaryEdgeID != "edge-b" || len(selection.OrderedEdgeIDs) != 2 || selection.EvidenceDigest != receipt.Digest), selection, err)
+	testkit.NoErr(t, model.ValidateDNSPhysicalSelection(selection))
 	for _, test := range []struct {
 		name string
 		edit func(*DNSBinding)
@@ -72,9 +67,7 @@ func TestCompilePhysicalSelectionCannotPromoteIncompleteShadow(t *testing.T) {
 		receipt, binding := selectionFixture(t)
 		mutation(&receipt.Snapshot)
 		modified, err := Capture(receipt.Snapshot)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		if _, err := CompileSelection(modified, binding, receipt.Snapshot.CapturedAt); err == nil {
 			t.Fatal("promoted incomplete evidence")
 		}
@@ -86,22 +79,14 @@ func TestCompilePhysicalSelectionPreservesCooldownAndFastFailure(t *testing.T) {
 	now := receipt.Snapshot.CapturedAt
 	receipt.Snapshot.LastSwitchAt = &now
 	held, err := Capture(receipt.Snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	selection, err := CompileSelection(held, binding, now)
-	if err != nil || selection.PrimaryEdgeID != "edge-a" {
-		t.Fatal("ignored switch cooldown", selection, err)
-	}
+	testkit.Require(t, !(err != nil || selection.PrimaryEdgeID != "edge-a"), "ignored switch cooldown", selection, err)
 	receipt.Snapshot.Candidates[0].HardGates = []string{"route_unready"}
 	failed, err := Capture(receipt.Snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	selection, err = CompileSelection(failed, binding, now)
-	if err != nil || selection.PrimaryEdgeID != "edge-b" || len(selection.OrderedEdgeIDs) != 1 {
-		t.Fatal("failure did not bypass comparative cooldown", selection, err)
-	}
+	testkit.Require(t, !(err != nil || selection.PrimaryEdgeID != "edge-b" || len(selection.OrderedEdgeIDs) != 1), "failure did not bypass comparative cooldown", selection, err)
 }
 
 func TestCompilePhysicalSelectionPrimarySinceIsStableAcrossHoldRenewal(t *testing.T) {
@@ -110,30 +95,18 @@ func TestCompilePhysicalSelectionPrimarySinceIsStableAcrossHoldRenewal(t *testin
 	primarySince := now.Add(-time.Minute)
 	receipt.Snapshot.LastSwitchAt = &primarySince
 	held, err := Capture(receipt.Snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	selection, err := CompileSelection(held, binding, now)
-	if err != nil || selection.PrimarySince == nil || !selection.PrimarySince.Equal(primarySince) {
-		t.Fatal("evidence renewal reset signed primary history", selection, err)
-	}
+	testkit.Require(t, !(err != nil || selection.PrimarySince == nil || !selection.PrimarySince.Equal(primarySince)), "evidence renewal reset signed primary history", selection, err)
 	receipt.Snapshot.LastSwitchAt = nil
 	held, err = Capture(receipt.Snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	selection, err = CompileSelection(held, binding, now)
-	if err != nil || selection.PrimarySince == nil || !selection.PrimarySince.Equal(now) {
-		t.Fatal("initial adoption invented past residence", selection, err)
-	}
+	testkit.Require(t, !(err != nil || selection.PrimarySince == nil || !selection.PrimarySince.Equal(now)), "initial adoption invented past residence", selection, err)
 	receipt.Snapshot.Candidates[0].HardGates = []string{"route_unready"}
 	receipt.Snapshot.LastSwitchAt = &primarySince
 	failed, err := Capture(receipt.Snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	selection, err = CompileSelection(failed, binding, now)
-	if err != nil || selection.PrimarySince == nil || !selection.PrimarySince.Equal(now) {
-		t.Fatal("new physical primary retained previous primary history", selection, err)
-	}
+	testkit.Require(t, !(err != nil || selection.PrimarySince == nil || !selection.PrimarySince.Equal(now)), "new physical primary retained previous primary history", selection, err)
 }

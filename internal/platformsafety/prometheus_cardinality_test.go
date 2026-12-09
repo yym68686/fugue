@@ -1,6 +1,7 @@
 package platformsafety
 
 import (
+	"fugue/internal/testkit"
 	"os"
 	"strings"
 	"testing"
@@ -26,19 +27,13 @@ func TestProductionPrometheusSurfacesExcludeHighCardinalityIdentity(t *testing.T
 			"hostname", "path_prefix", "route_kind", "client_country", "client_region", "client_asn",
 			"bundle_version", "decision_id",
 		} {
-			if strings.Contains(source, forbidden) {
-				t.Fatalf("%s retained forbidden high-cardinality Prometheus identity %q", name, forbidden)
-			}
+			testkit.Requiref(t, !strings.Contains(source, forbidden), "%s retained forbidden high-cardinality Prometheus identity %q", name, forbidden)
 		}
 	}
-	if !strings.Contains(worker, `component=\"worker\",group=\"%s\",slot=\"%s\",release_epoch=\"%s\",status_class=\"%s\",platform_error_class=\"%s\"`) {
-		t.Fatal("edge worker release metric does not expose the exact low-cardinality platform labels")
-	}
+	testkit.Require(t, strings.Contains(worker, `component=\"worker\",group=\"%s\",slot=\"%s\",release_epoch=\"%s\",status_class=\"%s\",platform_error_class=\"%s\"`), "edge worker release metric does not expose the exact low-cardinality platform labels")
 	clickHouse := readTextFile(t, "../../deploy/helm/fugue/templates/observability-clickhouse-configmap.yaml")
 	for _, field := range []string{"tenant_id", "app_id", "hostname", "path_template", "decision_id", "route_generation"} {
-		if !strings.Contains(clickHouse, field) {
-			t.Fatalf("ClickHouse drilldown lost high-cardinality field %q", field)
-		}
+		testkit.Requiref(t, strings.Contains(clickHouse, field), "ClickHouse drilldown lost high-cardinality field %q", field)
 	}
 }
 
@@ -46,22 +41,16 @@ func readFunctionSource(t *testing.T, path, signature string) string {
 	t.Helper()
 	text := readTextFile(t, path)
 	start := strings.Index(text, signature)
-	if start < 0 {
-		t.Fatalf("%s does not contain %s", path, signature)
-	}
+	testkit.Requiref(t, start >= 0, "%s does not contain %s", path, signature)
 	rest := text[start+len(signature):]
 	end := strings.Index(rest, "\n}\n\nfunc ")
-	if end < 0 {
-		t.Fatalf("%s function %s is unterminated", path, signature)
-	}
+	testkit.Requiref(t, end >= 0, "%s function %s is unterminated", path, signature)
 	return rest[:end]
 }
 
 func readTextFile(t *testing.T, path string) string {
 	t.Helper()
 	body, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	return string(body)
 }

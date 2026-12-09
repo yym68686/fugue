@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/passiveasn"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestAttributionAllowsBulkOnlyForExplicitlyEmptyRules(t *testing.T) {
@@ -31,13 +32,9 @@ func TestAttributionAllowsBulkOnlyForExplicitlyEmptyRules(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := SelectAttribution(tt.policies, now, bulk, tt.at)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got.Mapping == "" || (got.Mapping == RISMapping) != tt.wantBulk ||
-				got.BGPSourceAt.IsZero() == tt.wantBulk || got.Lookup(prefix) != tt.wantASN {
-				t.Fatalf("wrong attribution basis for %s", tt.name)
-			}
+			testkit.NoErr(t, err)
+			testkit.Requiref(t, !(got.Mapping == "" || (got.Mapping == RISMapping) != tt.wantBulk ||
+				got.BGPSourceAt.IsZero() == tt.wantBulk || got.Lookup(prefix) != tt.wantASN), "wrong attribution basis for %s", tt.name)
 		})
 	}
 }

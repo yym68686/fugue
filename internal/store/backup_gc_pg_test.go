@@ -10,6 +10,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/store/internal/backuppg"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -27,9 +28,7 @@ func TestPGBackupArtifactPhysicalCleanupIsRestoreSafeAndDurable(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows(strings.Split(backuppg.ArtifactColumns(), ", ")))
 	candidates, err := stateStore.ListBackupArtifactCleanupCandidates(BackupArtifactCleanupFilter{Before: cutoff, Limit: 20})
 	mustNoErr(t, err)
-	if len(candidates) != 0 {
-		t.Fatalf("unexpected candidates: %#v", candidates)
-	}
+	testkit.Requiref(t, len(candidates) == 0, "unexpected candidates: %#v", candidates)
 
 	completedAt := cutoff.Add(time.Minute)
 	markQuery := `(?s)UPDATE fugue_backup_artifacts SET physical_deleted_at = \$2,.*longhorn_cleanup_version.*WHERE id = \$1 AND status IN \('deleted', 'expired'\) AND protected = FALSE.*SELECT EXISTS .*EXISTS`
@@ -75,17 +74,13 @@ func TestPGFailedBackupRunObjectCleanupIsDurableAndArtifactSafe(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows(strings.Split(backuppg.RunColumns(), ", ")))
 	runs, err := stateStore.ListFailedBackupRunObjectCleanupCandidates(BackupRunObjectCleanupFilter{Before: cutoff, Limit: 20})
 	mustNoErr(t, err)
-	if len(runs) != 0 {
-		t.Fatalf("unexpected failed-run cleanup candidates: %#v", runs)
-	}
+	testkit.Requiref(t, len(runs) == 0, "unexpected failed-run cleanup candidates: %#v", runs)
 
 	mock.ExpectQuery(`SELECT EXISTS \(SELECT 1 FROM fugue_backup_artifacts WHERE run_id = \$1\)`).
 		WithArgs("run-no-artifact").
 		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
 	exists, err := stateStore.BackupArtifactExistsForRun("run-no-artifact")
-	if err != nil || exists {
-		t.Fatalf("artifact existence check = %t, %v", exists, err)
-	}
+	testkit.Requiref(t, !(err != nil || exists), "artifact existence check = %t, %v", exists, err)
 
 	completedAt := cutoff.Add(time.Minute)
 	mock.ExpectExec(`UPDATE fugue_backup_runs SET orphan_cleanup_at = COALESCE\(orphan_cleanup_at, \$2\),.*NOT EXISTS \(.*fugue_backup_artifacts`).
@@ -135,9 +130,7 @@ func TestPGListBackupUsageArtifactsIsUnpaginatedAndIncludesPhysicalState(t *test
 
 	artifacts, err := stateStore.ListBackupUsageArtifacts(artifact.TenantID, false)
 	mustNoErr(t, err)
-	if len(artifacts) != 1 || artifacts[0].Artifact.ID != artifact.ID {
-		t.Fatalf("unexpected artifacts: %+v", artifacts)
-	}
+	testkit.Requiref(t, !(len(artifacts) != 1 || artifacts[0].Artifact.ID != artifact.ID), "unexpected artifacts: %+v", artifacts)
 	if artifacts[0].Artifact.Manifest.Metadata["backup_target_url"] != "s3://bucket@auto/root/repository" {
 		t.Fatalf("lost narrow repository metadata projection: %+v", artifacts[0].Artifact.Manifest)
 	}
@@ -183,9 +176,7 @@ func TestPGBackupArtifactRestoreMutationInterlockUsesArtifactRowLock(t *testing.
 
 		created, err := s.CreateBackupRestorePlan(plan)
 		mustNoErr(t, err)
-		if created.ID != plan.ID || created.ArtifactID != artifact.ID {
-			t.Fatalf("unexpected restore plan: %+v", created)
-		}
+		testkit.Requiref(t, !(created.ID != plan.ID || created.ArtifactID != artifact.ID), "unexpected restore plan: %+v", created)
 		assertBackupSchedulePGExpectations(t, mock)
 	})
 
@@ -244,9 +235,7 @@ func TestPGBackupArtifactRestoreMutationInterlockUsesArtifactRowLock(t *testing.
 
 		got, err := s.MarkBackupArtifactDeleted(artifact.ID, artifact.TenantID, false)
 		mustNoErr(t, err)
-		if got.Status != model.BackupArtifactStatusDeleted {
-			t.Fatalf("unexpected deleted artifact: %+v", got)
-		}
+		testkit.Requiref(t, got.Status == model.BackupArtifactStatusDeleted, "unexpected deleted artifact: %+v", got)
 		assertBackupSchedulePGExpectations(t, mock)
 	})
 }

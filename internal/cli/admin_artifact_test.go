@@ -12,6 +12,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformsafety"
+	"fugue/internal/testkit"
 )
 
 func TestAdminArtifactReleaseSerializesKernelBreakGlassAuthorization(t *testing.T) {
@@ -19,9 +20,7 @@ func TestAdminArtifactReleaseSerializesKernelBreakGlassAuthorization(t *testing.
 
 	var got model.PlatformArtifactReleaseRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/v1/admin/artifacts/artifact-1/release" {
-			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
-		}
+		testkit.Requiref(t, !(r.Method != http.MethodPost || r.URL.Path != "/v1/admin/artifacts/artifact-1/release"), "unexpected request %s %s", r.Method, r.URL.Path)
 		mustNoErr(t, json.NewDecoder(r.Body).Decode(&got))
 		writeJSONResponse(t, w, platformArtifactReleaseEnvelope{
 			Artifact: model.PlatformArtifact{ID: "artifact-1", Generation: "generation-1"},
@@ -55,17 +54,13 @@ func TestAdminArtifactReleaseSerializesKernelBreakGlassAuthorization(t *testing.
 	}, &stdout, &stderr)
 	after := time.Now().UTC()
 	mustNoErr(t, err)
-	if got.KernelBreakGlass == nil ||
+	testkit.Requiref(t, !(got.KernelBreakGlass == nil ||
 		got.KernelBreakGlass.Confirmation != platformsafety.KernelBreakGlassConfirmation ||
 		got.KernelBreakGlass.TargetConfirmation != "artifact-1" ||
 		got.SoftOverride ||
-		got.ForcePublish {
-		t.Fatalf("unexpected serialized kernel break-glass request: %+v", got)
-	}
-	if got.KernelBreakGlass.ExpiresAt.Before(before.Add(5*time.Minute-time.Second)) ||
-		got.KernelBreakGlass.ExpiresAt.After(after.Add(5*time.Minute+time.Second)) {
-		t.Fatalf("unexpected break-glass expiry: %s", got.KernelBreakGlass.ExpiresAt)
-	}
+		got.ForcePublish), "unexpected serialized kernel break-glass request: %+v", got)
+	testkit.Requiref(t, !(got.KernelBreakGlass.ExpiresAt.Before(before.Add(5*time.Minute-time.Second)) ||
+		got.KernelBreakGlass.ExpiresAt.After(after.Add(5*time.Minute+time.Second))), "unexpected break-glass expiry: %s", got.KernelBreakGlass.ExpiresAt)
 }
 
 func TestAdminArtifactReleaseUsesSoftOverride(t *testing.T) {
@@ -100,9 +95,7 @@ func TestAdminArtifactReleaseUsesSoftOverride(t *testing.T) {
 		"--reason", "legacy compatibility",
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
-	if !got.SoftOverride || got.ForcePublish || got.KernelBreakGlass != nil {
-		t.Fatalf("legacy force publish was not normalized to canonical soft override: %+v", got)
-	}
+	testkit.Requiref(t, !(!got.SoftOverride || got.ForcePublish || got.KernelBreakGlass != nil), "legacy force publish was not normalized to canonical soft override: %+v", got)
 }
 
 func TestAdminArtifactReleaseRejectsInvalidBreakGlassLocally(t *testing.T) {

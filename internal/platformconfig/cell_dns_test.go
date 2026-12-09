@@ -11,56 +11,37 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/routeartifact"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 func TestCellDNSReferencesIndependentProjectionsAndPreservesQuorum(t *testing.T) {
 	r := celldns.Request(t)
 	before, _ := json.Marshal(r)
 	c := celldns.Compile(t, r)
-	if c.RouteArtifact.Content != nil || c.TLSArtifact.Content != nil || !reflect.DeepEqual(c.ReleaseSet.ArtifactKinds, []string{model.PlatformArtifactKindDNSAnswerBundle}) || len(c.ReleaseSet.ConsumerTopology.EdgeNodeIDs) != 0 || !reflect.DeepEqual(c.ReleaseSet.ConsumerTopology.DNSNodeIDs, []string{"dns-a"}) {
-		t.Fatal("DNS publication acquired routing authority")
-	}
-	if err := platformconfig.ValidateDNSCellPlan(c.DNSArtifact); err != nil {
-		t.Fatal(err)
-	}
+	testkit.Require(t, !(c.RouteArtifact.Content != nil || c.TLSArtifact.Content != nil || !reflect.DeepEqual(c.ReleaseSet.ArtifactKinds, []string{model.PlatformArtifactKindDNSAnswerBundle}) || len(c.ReleaseSet.ConsumerTopology.EdgeNodeIDs) != 0 || !reflect.DeepEqual(c.ReleaseSet.ConsumerTopology.DNSNodeIDs, []string{"dns-a"})), "DNS publication acquired routing authority")
+	testkit.NoErr(t, platformconfig.ValidateDNSCellPlan(c.DNSArtifact))
 	var plan platformconfig.DNSReadinessPlan
 	raw, _ := json.Marshal(c.DNSArtifact.Content["readiness_plan"])
 	json.Unmarshal(raw, &plan)
-	if len(plan.Probes) != 2 || len(plan.Records) != 1 || plan.Records[0].MinimumHealthyEdges != 2 || plan.Records[0].MinDistinctCells != 2 || plan.Records[0].MinDistinctDomains["provider"] != 2 {
-		t.Fatalf("lost route quorum: %+v", plan)
-	}
-	if platformconfig.DNSReadinessQuorum(plan.Records[0], func(target platformconfig.DNSReadinessTarget) bool { return target.EdgeID == "edge-a" }) {
-		t.Fatal("one physical Edge satisfied quorum")
-	}
-	if !platformconfig.DNSReadinessQuorum(plan.Records[0], func(platformconfig.DNSReadinessTarget) bool { return true }) {
-		t.Fatal("complete quorum rejected")
-	}
-	if plan.Probes[0].RouteDigest == plan.Probes[1].RouteDigest {
-		t.Fatal("independent upstream projections were merged")
-	}
+	testkit.Requiref(t, !(len(plan.Probes) != 2 || len(plan.Records) != 1 || plan.Records[0].MinimumHealthyEdges != 2 || plan.Records[0].MinDistinctCells != 2 || plan.Records[0].MinDistinctDomains["provider"] != 2), "lost route quorum: %+v", plan)
+	testkit.Require(t, !platformconfig.DNSReadinessQuorum(plan.Records[0], func(target platformconfig.DNSReadinessTarget) bool { return target.EdgeID == "edge-a" }), "one physical Edge satisfied quorum")
+	testkit.Require(t, platformconfig.DNSReadinessQuorum(plan.Records[0], func(platformconfig.DNSReadinessTarget) bool { return true }), "complete quorum rejected")
+	testkit.Require(t, plan.Probes[0].RouteDigest != plan.Probes[1].RouteDigest, "independent upstream projections were merged")
 	for _, p := range r.CellRoutePublications {
 		binding, err := platformconfig.CellRoutePublicationBinding(p)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		a := model.PlatformConsumerAssignment{ReleaseSetID: p.Parent.ID, ArtifactID: p.Route.ID, ArtifactKind: p.Route.ArtifactKind, ScopeKey: p.Parent.ScopeKey, ContentHash: p.Route.ContentHash, ExpectedGeneration: p.Route.Generation, GenerationSequence: p.Route.GenerationSequence, ExpectedConsumerSetID: "set", Revision: 1, ArtifactReleaseID: celldns.Publication(p).ID, FencingToken: celldns.Publication(p).FencingToken, ReleaseChannel: celldns.Publication(p).ReleaseChannel}
 		projected, err := routeartifact.ProjectRelease(p.Parent, p.Route, a, celldns.Publication(p), celldns.Keys())
-		if err != nil || !reflect.DeepEqual(binding, projected.TrafficRelease) {
-			t.Fatal("DNS reference and actual Worker binding differ", err)
-		}
+		testkit.Require(t, !(err != nil || !reflect.DeepEqual(binding, projected.TrafficRelease)), "DNS reference and actual Worker binding differ", err)
 	}
 	after, _ := json.Marshal(r)
-	if string(before) != string(after) {
-		t.Fatal("compiler changed caller inputs")
-	}
+	testkit.Require(t, string(before) == string(after), "compiler changed caller inputs")
 	slices.Reverse(r.Intent.CellRoutePublications)
 	slices.Reverse(r.CellRoutePublications)
 	slices.Reverse(r.RuntimeSnapshot.DNSEdgeEndpoints)
 	r.CreatedAt = r.CreatedAt.Add(24 * time.Hour)
 	replay := celldns.Compile(t, r)
-	if !reflect.DeepEqual(c.DNSArtifact.Content, replay.DNSArtifact.Content) {
-		t.Fatal("replay depends on enumeration or wall clock")
-	}
+	testkit.Require(t, reflect.DeepEqual(c.DNSArtifact.Content, replay.DNSArtifact.Content), "replay depends on enumeration or wall clock")
 }
 
 func TestCellDNSRejectsUnboundOrInsufficientInputs(t *testing.T) {
@@ -124,9 +105,7 @@ func TestCellDNSReplayRejectsEditedRequirements(t *testing.T) {
 			default:
 				plan["probes"].([]any)[0].(map[string]any)[field] = "changed"
 			}
-			if platformconfig.ValidateDNSCellPlan(c.DNSArtifact) == nil {
-				t.Fatal("edited proof requirements accepted")
-			}
+			testkit.Require(t, platformconfig.ValidateDNSCellPlan(c.DNSArtifact) != nil, "edited proof requirements accepted")
 		})
 	}
 }
@@ -135,15 +114,11 @@ func TestCellDNSRetainsCellPolicyFloorWithoutDNSSelectionOverride(t *testing.T) 
 	r := celldns.Request(t)
 	r.Policy.EdgeSelectionConstraints = nil
 	c := celldns.Compile(t, r)
-	if err := platformconfig.ValidateDNSCellPlan(c.DNSArtifact); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, platformconfig.ValidateDNSCellPlan(c.DNSArtifact))
 	var plan platformconfig.DNSReadinessPlan
 	raw, _ := json.Marshal(c.DNSArtifact.Content["readiness_plan"])
 	json.Unmarshal(raw, &plan)
-	if plan.Records[0].MinimumHealthyEdges != 2 {
-		t.Fatal("DNS lowered referenced Cell policy floor")
-	}
+	testkit.Require(t, plan.Records[0].MinimumHealthyEdges == 2, "DNS lowered referenced Cell policy floor")
 	r.RuntimeSnapshot.DNSEdgeEndpoints = r.RuntimeSnapshot.DNSEdgeEndpoints[:1]
 	if _, err := platformconfig.Compile(r); err == nil {
 		t.Fatal("one physical Edge bypassed Cell floor")
@@ -191,9 +166,7 @@ func TestCellDNSPerRouteMinimumCannotLowerCellPolicyFloor(t *testing.T) {
 	var plan platformconfig.DNSReadinessPlan
 	raw, _ := json.Marshal(c.DNSArtifact.Content["readiness_plan"])
 	json.Unmarshal(raw, &plan)
-	if plan.Records[0].MinimumHealthyEdges != 2 {
-		t.Fatal("route override lowered Cell minimum")
-	}
+	testkit.Require(t, plan.Records[0].MinimumHealthyEdges == 2, "route override lowered Cell minimum")
 }
 
 func TestCellDNSInactiveDependenciesRespectOmitAndErrorPagePolicy(t *testing.T) {
@@ -232,14 +205,10 @@ func TestCellDNSInactiveDependenciesRespectOmitAndErrorPagePolicy(t *testing.T) 
 			}
 			compiled, err := platformconfig.Compile(r)
 			if scenario == "mixed active" || scenario == "missing dependency" || scenario == "foreign owner" || scenario == "orphan query rule" {
-				if err == nil {
-					t.Fatal("missing, unauthorized or insufficient active dependencies accepted")
-				}
+				testkit.Require(t, err != nil, "missing, unauthorized or insufficient active dependencies accepted")
 				return
 			}
-			if err != nil {
-				t.Fatal("known inactive dependencies blocked compilation", err)
-			}
+			testkit.Require(t, err == nil, "known inactive dependencies blocked compilation", err)
 			if err := platformconfig.ValidateDNSCellPlan(compiled.DNSArtifact); err != nil {
 				t.Fatal("offline replay rejected", err)
 			}
@@ -249,37 +218,23 @@ func TestCellDNSInactiveDependenciesRespectOmitAndErrorPagePolicy(t *testing.T) 
 				Queries []platformconfig.DNSQueryView   `json:"query_views"`
 			}
 			raw, _ := json.Marshal(compiled.DNSArtifact.Content)
-			if err := json.Unmarshal(raw, &payload); err != nil {
-				t.Fatal(err)
-			}
-			if !slices.ContainsFunc(payload.Records, func(r platformconfig.DNSIntent) bool {
+			testkit.NoErr(t, json.Unmarshal(raw, &payload))
+			testkit.Require(t, slices.ContainsFunc(payload.Records, func(r platformconfig.DNSIntent) bool {
 				return r.Hostname == "static.example.test" && r.Type == "TXT" && reflect.DeepEqual(r.Values, []string{"retained"})
-			}) {
-				t.Fatal("inactive route removed unrelated DNS data")
-			}
+			}), "inactive route removed unrelated DNS data")
 			if scenario == "error page" {
-				if len(payload.Plan.Records) != 1 || len(payload.Plan.Probes) != 2 || payload.Plan.Records[0].MinimumHealthyEdges != 2 {
-					t.Fatal("error page lost exact quorum")
-				}
+				testkit.Require(t, !(len(payload.Plan.Records) != 1 || len(payload.Plan.Probes) != 2 || payload.Plan.Records[0].MinimumHealthyEdges != 2), "error page lost exact quorum")
 				for _, p := range payload.Plan.Probes {
-					if p.State != "unavailable" {
-						t.Fatal("error page lost loaded-state proof")
-					}
+					testkit.Require(t, p.State == "unavailable", "error page lost loaded-state proof")
 				}
 			} else {
-				if len(payload.Plan.Records) != 0 || len(payload.Plan.Probes) != 0 {
-					t.Fatal("omitted route obtained proof authority")
-				}
+				testkit.Require(t, !(len(payload.Plan.Records) != 0 || len(payload.Plan.Probes) != 0), "omitted route obtained proof authority")
 				for _, record := range payload.Records {
-					if record.Hostname == "app.example.test" {
-						t.Fatal("omitted route regained an answer")
-					}
+					testkit.Require(t, record.Hostname != "app.example.test", "omitted route regained an answer")
 				}
 				for _, view := range payload.Queries {
 					for _, record := range view.Records {
-						if record.Name == "app.example.test" {
-							t.Fatal("omitted route regained query candidates")
-						}
+						testkit.Require(t, record.Name != "app.example.test", "omitted route regained query candidates")
 					}
 				}
 			}

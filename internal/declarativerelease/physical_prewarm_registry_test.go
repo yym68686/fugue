@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"fugue/internal/prewarmconfig"
+	"fugue/internal/testkit"
 )
 
 func TestProductionPhysicalPrewarmOwnsOnlyBoundedPrivateJob(t *testing.T) {
@@ -29,9 +30,7 @@ func assertBoundedProductionPhysicalPrewarm(t *testing.T, component, trustFile s
 	t.Helper()
 	raw, err := os.ReadFile("../../deploy/releases/" + component + "/resources.json")
 	var set struct{ Items []batchv1.Job }
-	if err != nil || json.Unmarshal(raw, &set) != nil || len(set.Items) != 1 {
-		t.Fatal("expected exactly one Job")
-	}
+	testkit.Require(t, !(err != nil || json.Unmarshal(raw, &set) != nil || len(set.Items) != 1), "expected exactly one Job")
 	j := set.Items[0]
 	// An API round trip omits zero-valued optional fields. The declarative
 	// writer must see its own Job as converged after successful execution,
@@ -39,22 +38,16 @@ func assertBoundedProductionPhysicalPrewarm(t *testing.T, component, trustFile s
 	var declared struct{ Items []map[string]any }
 	var roundTripped map[string]any
 	live, err := json.Marshal(j)
-	if err != nil || json.Unmarshal(live, &roundTripped) != nil || json.Unmarshal(raw, &declared) != nil {
-		t.Fatal("failed Job API round trip", err)
-	}
+	testkit.Require(t, !(err != nil || json.Unmarshal(live, &roundTripped) != nil || json.Unmarshal(raw, &declared) != nil), "failed Job API round trip", err)
 	if path := ResourceDesiredMismatch(declared.Items[0], roundTripped); path != "" {
 		t.Fatal("Job diverges after Kubernetes serialization at", path)
 	}
 	p := j.Spec.Template.Spec
-	if j.Kind != "Job" || j.Spec.ActiveDeadlineSeconds == nil || *j.Spec.ActiveDeadlineSeconds > 240 || j.Spec.BackoffLimit == nil || *j.Spec.BackoffLimit != 0 ||
+	testkit.Require(t, !(j.Kind != "Job" || j.Spec.ActiveDeadlineSeconds == nil || *j.Spec.ActiveDeadlineSeconds > 240 || j.Spec.BackoffLimit == nil || *j.Spec.BackoffLimit != 0 ||
 		j.Spec.Parallelism == nil || *j.Spec.Parallelism != 1 || p.RestartPolicy != "Never" || p.NodeSelector["kubernetes.io/hostname"] == "" ||
-		p.AutomountServiceAccountToken == nil || *p.AutomountServiceAccountToken || p.HostNetwork || p.HostPID || len(p.InitContainers) != 0 || len(p.Containers) != 1 {
-		t.Fatal("unbounded or publicly exposed prewarm")
-	}
+		p.AutomountServiceAccountToken == nil || *p.AutomountServiceAccountToken || p.HostNetwork || p.HostPID || len(p.InitContainers) != 0 || len(p.Containers) != 1), "unbounded or publicly exposed prewarm")
 	c := p.Containers[0]
-	if p.DNSPolicy != "None" || p.DNSConfig == nil || !reflect.DeepEqual(p.DNSConfig.Nameservers, []string{"127.0.0.1"}) {
-		t.Fatal("private prewarm must not use cluster or public DNS")
-	}
+	testkit.Require(t, !(p.DNSPolicy != "None" || p.DNSConfig == nil || !reflect.DeepEqual(p.DNSConfig.Nameservers, []string{"127.0.0.1"})), "private prewarm must not use cluster or public DNS")
 	var trust struct {
 		Generation  string `json:"generation"`
 		Authorities []struct {
@@ -65,22 +58,16 @@ func assertBoundedProductionPhysicalPrewarm(t *testing.T, component, trustFile s
 	}
 	// An existing Job stays bound to the authority and CA it was released with.
 	trustRaw, err := os.ReadFile("../../deploy/environments/production/origin-vip/" + trustFile)
-	if err != nil || json.Unmarshal(trustRaw, &trust) != nil {
-		t.Fatal("expected origin bootstrap declaration", err)
-	}
+	testkit.Require(t, !(err != nil || json.Unmarshal(trustRaw, &trust) != nil), "expected origin bootstrap declaration", err)
 	group := j.Spec.Template.Labels["fugue.io/edge-group-id"]
 	name, address := "", ""
 	for _, authority := range trust.Authorities {
 		if group != "" && authority.GroupID == group {
-			if name != "" {
-				t.Fatal("ambiguous origin bootstrap declaration")
-			}
+			testkit.Require(t, name == "", "ambiguous origin bootstrap declaration")
 			name, address = authority.Name, authority.ClusterIP
 		}
 	}
-	if name == "" || address == "" {
-		t.Fatal("expected exact origin bootstrap declaration for the Job group")
-	}
+	testkit.Require(t, !(name == "" || address == ""), "expected exact origin bootstrap declaration for the Job group")
 	const caPath = "/var/run/secrets/fugue-edge/authority-ca"
 	base := "https://" + name + ".fugue-system.svc:8443"
 	boot := map[string]string{
@@ -97,17 +84,11 @@ func assertBoundedProductionPhysicalPrewarm(t *testing.T, component, trustFile s
 			delete(boot, e.Name)
 		}
 	}
-	if len(boot) != 0 {
-		t.Fatal("missing DNS-independent TLS bootstrap")
-	}
+	testkit.Require(t, len(boot) == 0, "missing DNS-independent TLS bootstrap")
 	hosts, err := prewarmconfig.Parse(j.Spec.Template.Annotations[prewarmconfig.Annotation])
-	if err != nil || len(c.Args) != 1 || strings.Contains(c.Args[0], "FUGUE_EDGE_PRIVATE_PREWARM_HOSTS") {
-		t.Fatal("targets must be typed data, not command input", err)
-	}
+	testkit.Require(t, !(err != nil || len(c.Args) != 1 || strings.Contains(c.Args[0], "FUGUE_EDGE_PRIVATE_PREWARM_HOSTS")), "targets must be typed data, not command input", err)
 	for _, h := range hosts {
-		if strings.Contains(c.Args[0], h) {
-			t.Fatal("executable contains a hostname")
-		}
+		testkit.Require(t, !strings.Contains(c.Args[0], h), "executable contains a hostname")
 	}
 	projected := false
 	for _, env := range c.Env {
@@ -115,20 +96,14 @@ func assertBoundedProductionPhysicalPrewarm(t *testing.T, component, trustFile s
 			projected = true
 		}
 	}
-	if !projected {
-		t.Fatal("private target list projection is missing")
-	}
-	if len(c.Ports) != 0 || c.SecurityContext == nil || c.SecurityContext.ReadOnlyRootFilesystem == nil || !*c.SecurityContext.ReadOnlyRootFilesystem || len(c.EnvFrom) != 0 {
-		t.Fatal("non-isolated runner")
-	}
+	testkit.Require(t, projected, "private target list projection is missing")
+	testkit.Require(t, !(len(c.Ports) != 0 || c.SecurityContext == nil || c.SecurityContext.ReadOnlyRootFilesystem == nil || !*c.SecurityContext.ReadOnlyRootFilesystem || len(c.EnvFrom) != 0), "non-isolated runner")
 	mounts := map[string]bool{}
 	for _, m := range c.VolumeMounts {
 		mounts[m.Name] = m.ReadOnly
 	}
 	authoritySuffix, ok := strings.CutPrefix(name, "edge-control-")
-	if !ok || authoritySuffix == "" {
-		t.Fatal("missing route authority identity")
-	}
+	testkit.Require(t, !(!ok || authoritySuffix == ""), "missing route authority identity")
 	secrets := map[string]string{
 		"reader":     "fugue-edge-worker-reader-" + authoritySuffix,
 		"verifier":   "fugue-edge-control-signing-" + authoritySuffix,
@@ -167,7 +142,5 @@ func assertBoundedProductionPhysicalPrewarm(t *testing.T, component, trustFile s
 			t.Fatal("unexpected private Job volume", v.Name)
 		}
 	}
-	if len(secrets) != 0 {
-		t.Fatal("missing route-reader, verifier, or static TLS credential")
-	}
+	testkit.Require(t, len(secrets) == 0, "missing route-reader, verifier, or static TLS credential")
 }

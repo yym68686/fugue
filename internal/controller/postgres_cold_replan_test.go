@@ -14,21 +14,18 @@ import (
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/storagerecovery"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestColdStorageRetryCannotChangeHistoryOrActivatedDestination(t *testing.T) {
 	pg := model.AppPostgresSpec{ServiceName: "database", RuntimeID: "destination", PrimaryNodeName: "destination-node", StorageClassName: "old-class", StorageSize: "1Gi", Instances: 2, SynchronousReplicas: 1, FailoverTargetRuntimeID: "replica", Database: "records", User: "owner", Password: "fixture"}
 	st := &coldPostgresState{AppID: "app", OfflineSource: true, TargetRuntime: pg.RuntimeID, TargetNode: pg.PrimaryNodeName, TargetClass: pg.StorageClassName, IntentHash: store.PostgresSpecFingerprint(pg), Phase: "restoring"}
 	pg.StorageClassName = "new-class"
-	if !coldStorageReplanAllowed(st, "app", pg) {
-		t.Fatal("class-only unpublished retry rejected")
-	}
+	testkit.Require(t, coldStorageReplanAllowed(st, "app", pg), "class-only unpublished retry rejected")
 	for _, phase := range []string{"planned", "copying", "validated", "cutover", "complete", "unknown"} {
 		changed := *st
 		changed.Phase = phase
-		if coldStorageReplanAllowed(&changed, "app", pg) {
-			t.Fatalf("accepted phase %s", phase)
-		}
+		testkit.Requiref(t, !coldStorageReplanAllowed(&changed, "app", pg), "accepted phase %s", phase)
 	}
 	for _, change := range []func(*model.AppPostgresSpec){
 		func(p *model.AppPostgresSpec) { p.RuntimeID = "elsewhere" },
@@ -41,44 +38,32 @@ func TestColdStorageRetryCannotChangeHistoryOrActivatedDestination(t *testing.T)
 	} {
 		changed := *model.CloneAppPostgresSpec(&pg)
 		change(&changed)
-		if coldStorageReplanAllowed(st, "app", changed) {
-			t.Fatal("accepted unrelated intent change")
-		}
+		testkit.Require(t, !coldStorageReplanAllowed(st, "app", changed), "accepted unrelated intent change")
 	}
 	for _, change := range []func(*coldPostgresState){func(p *coldPostgresState) { p.OfflineSource = false }, func(p *coldPostgresState) { p.IntentHash = "" }, func(p *coldPostgresState) { p.AppID = "foreign" }, func(p *coldPostgresState) { p.RetainedAttempts = make([]coldRetainedAttempt, 4) }} {
 		changed := *st
 		change(&changed)
-		if coldStorageReplanAllowed(&changed, "app", pg) {
-			t.Fatal("accepted unproven/beyond-bound retry")
-		}
+		testkit.Require(t, !coldStorageReplanAllowed(&changed, "app", pg), "accepted unproven/beyond-bound retry")
 	}
 	st.ServiceID, st.SourceUID, st.SourcePVCUID, st.SourceReaderUID = "service", "source-uid", "pvc-uid", "reader-uid"
 	st.TargetName, st.TargetUID, st.SeedName, st.SeedUID = "previous-target", "target-uid", "previous-seed", "seed-uid"
 	st.SystemID, st.ControlDigest, st.FileDigest = "123", strings.Repeat("a", 64), strings.Repeat("b", 64)
 	before := *st
 	next := coldReplannedState(st, pg)
-	if !reflect.DeepEqual(*st, before) || next.SourcePVCUID != st.SourcePVCUID || next.SourceReaderUID != st.SourceReaderUID || next.FileDigest != st.FileDigest || next.ControlDigest != st.ControlDigest || next.SystemID != st.SystemID {
-		t.Fatal("retry changed source or verified receipt")
-	}
-	if next.TargetName == st.TargetName || next.SeedName == st.SeedName || next.TargetUID != "" || next.SeedUID != "" || next.Phase != "planned" || len(next.RetainedAttempts) != 1 || next.RetainedAttempts[0].TargetUID != st.TargetUID || next.RetainedAttempts[0].SeedUID != st.SeedUID {
-		t.Fatal("retry overwrites a destination or loses retained data identities", next)
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(*st, before) || next.SourcePVCUID != st.SourcePVCUID || next.SourceReaderUID != st.SourceReaderUID || next.FileDigest != st.FileDigest || next.ControlDigest != st.ControlDigest || next.SystemID != st.SystemID), "retry changed source or verified receipt")
+	testkit.Require(t, !(next.TargetName == st.TargetName || next.SeedName == st.SeedName || next.TargetUID != "" || next.SeedUID != "" || next.Phase != "planned" || len(next.RetainedAttempts) != 1 || next.RetainedAttempts[0].TargetUID != st.TargetUID || next.RetainedAttempts[0].SeedUID != st.SeedUID), "retry overwrites a destination or loses retained data identities", next)
 }
 
 func TestColdStorageRetryRefusesChangedServingEndpoint(t *testing.T) {
 	for _, selected := range []string{"source", "target", "foreign"} {
 		t.Run(selected, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method != http.MethodGet {
-					t.Fatal("retry changed serving endpoint")
-				}
+				testkit.Require(t, r.Method == http.MethodGet, "retry changed serving endpoint")
 				json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]string{"uid": "service-uid"}, "spec": map[string]any{"selector": map[string]string{"cnpg.io/cluster": selected, "cnpg.io/instanceRole": "primary"}}})
 			}))
 			defer srv.Close()
 			err := coldEndpointStillSelectsSource(context.Background(), &kubeClient{baseURL: srv.URL, client: srv.Client()}, "ns", &coldPostgresState{SourceName: "source", Endpoint: "stable"})
-			if (err == nil) != (selected == "source") {
-				t.Fatal(err)
-			}
+			testkit.Require(t, (err == nil) == (selected == "source"), err)
 		})
 	}
 }
@@ -103,29 +88,21 @@ func TestColdStorageRetryFencesOnlyOwnedUnpublishedTargetAndRetainsClaims(t *tes
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				path := r.URL.Path
 				if r.Method == http.MethodPatch {
-					if !strings.HasSuffix(path, "/clusters/target") {
-						t.Fatalf("unexpected mutation %s", path)
-					}
+					testkit.Requiref(t, strings.HasSuffix(path, "/clusters/target"), "unexpected mutation %s", path)
 					var body map[string]any
 					json.NewDecoder(r.Body).Decode(&body)
 					meta := normalizeKubeMap(body["metadata"])
 					ann := normalizeKubeMap(meta["annotations"])
-					if len(body) != 1 || meta["uid"] != st.TargetUID || meta["resourceVersion"] != "42" || ann[coldReconciliationAnnotation] != coldReconciliationDisabled || ann["cnpg.io/fencedInstances"] != `["*"]` {
-						t.Fatal("fence lost scope/preconditions", body)
-					}
+					testkit.Require(t, !(len(body) != 1 || meta["uid"] != st.TargetUID || meta["resourceVersion"] != "42" || ann[coldReconciliationAnnotation] != coldReconciliationDisabled || ann["cnpg.io/fencedInstances"] != `["*"]`), "fence lost scope/preconditions", body)
 					patched = true
 					w.Write([]byte(`{}`))
 					return
 				}
 				if r.Method == http.MethodDelete {
-					if !strings.HasSuffix(path, "/pods/target-1") && !strings.HasSuffix(path, "/jobs/target-join") {
-						t.Fatalf("deleted data/unrelated resource %s", path)
-					}
+					testkit.Requiref(t, !(!strings.HasSuffix(path, "/pods/target-1") && !strings.HasSuffix(path, "/jobs/target-join")), "deleted data/unrelated resource %s", path)
 					var body map[string]any
 					json.NewDecoder(r.Body).Decode(&body)
-					if body["gracePeriodSeconds"] != nil || normalizeKubeMap(body["preconditions"])["uid"] == nil {
-						t.Fatal("force/unconditional deletion", body)
-					}
+					testkit.Require(t, !(body["gracePeriodSeconds"] != nil || normalizeKubeMap(body["preconditions"])["uid"] == nil), "force/unconditional deletion", body)
 					deleted = true
 					w.Write([]byte(`{}`))
 					return
@@ -185,13 +162,9 @@ func TestColdStorageRetryFencesOnlyOwnedUnpublishedTargetAndRetainsClaims(t *tes
 			ctx, cancel := context.WithTimeout(context.Background(), timeout)
 			defer cancel()
 			err = (&Service{Store: state}).stopUnpublishedColdTarget(ctx, &kubeClient{baseURL: srv.URL, client: srv.Client()}, "ns", st, op.ID)
-			if (err == nil) != good {
-				t.Fatalf("normal shutdown not safely acknowledged: %v", err)
-			}
+			testkit.Requiref(t, (err == nil) == good, "normal shutdown not safely acknowledged: %v", err)
 			wantDelete := scenario == "primary" || scenario == "join"
-			if deleted != wantDelete || (scenario == "foreign-cluster" || scenario == "inactive") && patched {
-				t.Fatalf("unsafe target change: patched=%t deleted=%t err=%v", patched, deleted, err)
-			}
+			testkit.Requiref(t, !(deleted != wantDelete || (scenario == "foreign-cluster" || scenario == "inactive") && patched), "unsafe target change: patched=%t deleted=%t err=%v", patched, deleted, err)
 		})
 	}
 }

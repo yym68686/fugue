@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestOOMRightSizingWritePortRejectsMalformedOrUnscopedRequest(t *testing.T) {
@@ -71,9 +72,7 @@ func TestPGOOMRightSizingWritePortKeepsTenantAndEventFence(t *testing.T) {
 			t.Errorf("unexpected enqueue result: %v", err)
 		}
 	}
-	if created != 1 || conflicts != 1 {
-		t.Fatalf("created=%d conflicts=%d, want one of each", created, conflicts)
-	}
+	testkit.Requiref(t, !(created != 1 || conflicts != 1), "created=%d conflicts=%d, want one of each", created, conflicts)
 	ops, err := s.ListOperationsByApp(tenant.ID, false, app.ID)
 	if err != nil || len(ops) != 1 {
 		t.Fatalf("expected exactly one persisted operation, got %d: %v", len(ops), err)

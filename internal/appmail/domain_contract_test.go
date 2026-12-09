@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestAppMailHostnameRequiresExactOwnedApplicationSubdomain(t *testing.T) {
@@ -22,9 +23,7 @@ func TestAppMailProviderObservationMustMatchSavedGenerationAndOwner(t *testing.T
 	b := model.AppMailBinding{AppID: "app", TenantID: "tenant", ProjectID: "project", Hostname: "app.apps.example.test", Generation: 3, State: "suspended"}
 	value := map[string]any{"appId": b.AppID, "tenantId": b.TenantID, "projectId": b.ProjectID, "hostname": b.Hostname, "generation": b.Generation, "state": b.State}
 	raw, _ := json.Marshal(value)
-	if err := ValidateObservation(raw, b); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, ValidateObservation(raw, b))
 	for key, altered := range map[string]any{"tenantId": "other", "projectId": "other", "hostname": "other.apps.example.test", "generation": 2, "state": "active"} {
 		copy := map[string]any{}
 		for k, v := range value {

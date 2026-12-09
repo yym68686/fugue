@@ -1,6 +1,7 @@
 package sourceimport
 
 import (
+	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
 	"testing"
@@ -14,9 +15,7 @@ func TestDetectDockerfilePortSignalMarksExposeAsPublic(t *testing.T) {
 
 	port, exposesPublicService, err := detectDockerfilePortSignal(repoDir, "Dockerfile")
 	mustNoErr(t, err)
-	if port != 8080 || !exposesPublicService {
-		t.Fatalf("unexpected dockerfile port signal: got %d/%t want 8080/true", port, exposesPublicService)
-	}
+	testkit.Requiref(t, !(port != 8080 || !exposesPublicService), "unexpected dockerfile port signal: got %d/%t want 8080/true", port, exposesPublicService)
 }
 
 func TestDetectDockerfilePortSignalFallsBackWithoutExpose(t *testing.T) {
@@ -27,9 +26,7 @@ func TestDetectDockerfilePortSignalFallsBackWithoutExpose(t *testing.T) {
 
 	port, exposesPublicService, err := detectDockerfilePortSignal(repoDir, "Dockerfile")
 	mustNoErr(t, err)
-	if port != 80 || exposesPublicService {
-		t.Fatalf("unexpected dockerfile port signal: got %d/%t want 80/false", port, exposesPublicService)
-	}
+	testkit.Requiref(t, !(port != 80 || exposesPublicService), "unexpected dockerfile port signal: got %d/%t want 80/false", port, exposesPublicService)
 }
 
 func TestDetectDockerfilePortSignalResolvesEnvExpose(t *testing.T) {
@@ -46,9 +43,7 @@ EXPOSE ${PORT}
 
 	port, exposesPublicService, err := detectDockerfilePortSignal(repoDir, "Dockerfile")
 	mustNoErr(t, err)
-	if port != 8032 || !exposesPublicService {
-		t.Fatalf("unexpected dockerfile port signal: got %d/%t want 8032/true", port, exposesPublicService)
-	}
+	testkit.Requiref(t, !(port != 8032 || !exposesPublicService), "unexpected dockerfile port signal: got %d/%t want 8032/true", port, exposesPublicService)
 }
 
 func TestDetectDockerfilePortSignalResolvesArgExpose(t *testing.T) {
@@ -63,9 +58,7 @@ EXPOSE $SERVICE_PORT/tcp
 
 	port, exposesPublicService, err := detectDockerfilePortSignal(repoDir, "Dockerfile")
 	mustNoErr(t, err)
-	if port != 9090 || !exposesPublicService {
-		t.Fatalf("unexpected dockerfile port signal: got %d/%t want 9090/true", port, exposesPublicService)
-	}
+	testkit.Requiref(t, !(port != 9090 || !exposesPublicService), "unexpected dockerfile port signal: got %d/%t want 9090/true", port, exposesPublicService)
 }
 
 func TestShouldSuppressDetectedPublicServiceForDualModePythonProject(t *testing.T) {
@@ -85,7 +78,5 @@ else:
 		t.Fatalf("write bot.py: %v", err)
 	}
 
-	if !shouldSuppressDetectedPublicServiceForProject(repoDir, ".", "python") {
-		t.Fatal("expected dual-mode python project to suppress auto public-service detection")
-	}
+	testkit.Require(t, shouldSuppressDetectedPublicServiceForProject(repoDir, ".", "python"), "expected dual-mode python project to suppress auto public-service detection")
 }

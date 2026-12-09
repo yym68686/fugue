@@ -3,6 +3,7 @@ package edgeimagegc
 import (
 	"context"
 	"fmt"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -31,12 +32,8 @@ func TestInventoryRequiresAllEvidenceAndFollowsPagination(t *testing.T) {
 		return []byte(`{"containers":[]}`), nil
 	}}
 	evidence, err := runtime.Observe(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if calls != 18 || !evidence.Protected["registry.example/system:rollback"] {
-		t.Fatalf("incomplete history: calls=%d protection=%v", calls, evidence.Protected)
-	}
+	testkit.NoErr(t, err)
+	testkit.Requiref(t, !(calls != 18 || !evidence.Protected["registry.example/system:rollback"]), "incomplete history: calls=%d protection=%v", calls, evidence.Protected)
 	fail = true
 	if _, err := runtime.Observe(context.Background()); err == nil {
 		t.Fatal("forbidden history accepted")

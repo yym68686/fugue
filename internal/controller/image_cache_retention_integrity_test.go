@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestControllerImageCachePruneProtectsActiveImageDigestBlob(t *testing.T) {
@@ -67,7 +68,5 @@ func TestControllerImageCachePruneProtectsActiveImageDigestBlob(t *testing.T) {
 		registryPullBase: "registry.pull.example",
 	}
 	_, err = svc.controllerImageCacheProtectedSet(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "live image reference scan incomplete") {
-		t.Fatalf("expected incomplete live scan to block protection snapshot, got %v", err)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "live image reference scan incomplete")), "expected incomplete live scan to block protection snapshot, got %v", err)
 }

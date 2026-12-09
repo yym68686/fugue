@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestBuildAppObjectsIncludesStatefulResources(t *testing.T) {
@@ -118,9 +119,7 @@ func TestBuildAppObjectsIncludesStatefulResources(t *testing.T) {
 	appTemplate := appDeployment["spec"].(map[string]any)["template"].(map[string]any)
 	appPodSpec := appTemplate["spec"].(map[string]any)
 	initContainers, ok := appPodSpec["initContainers"].([]map[string]any)
-	if !ok {
-		t.Fatalf("expected wait-postgres init container")
-	}
+	testkit.Requiref(t, ok, "expected wait-postgres init container")
 	if len(initContainers) < 1 {
 		t.Fatalf("expected wait-postgres init container, got %d", len(initContainers))
 	}
@@ -140,9 +139,7 @@ func TestBuildAppObjectsIncludesStatefulResources(t *testing.T) {
 	}
 	assertWaitPostgresResources(t, waitPostgres["resources"])
 	volumeMounts, ok := containers[0]["volumeMounts"].([]map[string]any)
-	if !ok {
-		t.Fatalf("expected declarative app files to be mounted into the app container")
-	}
+	testkit.Requiref(t, ok, "expected declarative app files to be mounted into the app container")
 	if len(volumeMounts) != 1 {
 		t.Fatalf("expected one app file volume mount, got %d", len(volumeMounts))
 	}
@@ -303,18 +300,14 @@ func TestBuildAppObjectsExplicitlyClearsVolumeFieldsWhenNoMountsRemain(t *testin
 	if !ok {
 		t.Fatalf("expected empty volumes list to be present, got %#v", appPodSpec["volumes"])
 	}
-	if len(volumes) != 0 {
-		t.Fatalf("expected no volumes, got %#v", volumes)
-	}
+	testkit.Requiref(t, len(volumes) == 0, "expected no volumes, got %#v", volumes)
 
 	containers := appPodSpec["containers"].([]map[string]any)
 	volumeMounts, ok := containers[0]["volumeMounts"].([]map[string]any)
 	if !ok {
 		t.Fatalf("expected empty volumeMounts list to be present, got %#v", containers[0]["volumeMounts"])
 	}
-	if len(volumeMounts) != 0 {
-		t.Fatalf("expected no volume mounts, got %#v", volumeMounts)
-	}
+	testkit.Requiref(t, len(volumeMounts) == 0, "expected no volume mounts, got %#v", volumeMounts)
 }
 
 func TestBuildAppObjectsIncludeComposeServiceAlias(t *testing.T) {
@@ -380,22 +373,14 @@ func TestBuildAppObjectsIncludeComposeServiceAlias(t *testing.T) {
 			serviceNames = append(serviceNames, object["metadata"].(map[string]any)["name"].(string))
 		}
 	}
-	if len(serviceNames) != 1 || serviceNames[0] != RuntimeAppServiceName(app) {
-		t.Fatalf("existing GitHub app should retain only its canonical service, got %v", serviceNames)
-	}
+	testkit.Requiref(t, !(len(serviceNames) != 1 || serviceNames[0] != RuntimeAppServiceName(app)), "existing GitHub app should retain only its canonical service, got %v", serviceNames)
 }
 
 func TestNormalizeRuntimePostgresSpecDefaultsToAppScopedUser(t *testing.T) {
 	spec := normalizeRuntimePostgresSpec("fugue-web", model.AppPostgresSpec{})
-	if spec.User != "fugue_web" {
-		t.Fatalf("expected app-scoped user fugue_web, got %q", spec.User)
-	}
-	if spec.Instances != 1 {
-		t.Fatalf("expected default postgres instances 1, got %d", spec.Instances)
-	}
-	if spec.SynchronousReplicas != 0 {
-		t.Fatalf("expected default synchronous replicas 0 for single-instance postgres, got %d", spec.SynchronousReplicas)
-	}
+	testkit.Requiref(t, spec.User == "fugue_web", "expected app-scoped user fugue_web, got %q", spec.User)
+	testkit.Requiref(t, spec.Instances == 1, "expected default postgres instances 1, got %d", spec.Instances)
+	testkit.Requiref(t, spec.SynchronousReplicas == 0, "expected default synchronous replicas 0 for single-instance postgres, got %d", spec.SynchronousReplicas)
 }
 
 func TestNormalizeRuntimePostgresSpecAllowsAsyncMultiInstance(t *testing.T) {
@@ -403,12 +388,8 @@ func TestNormalizeRuntimePostgresSpecAllowsAsyncMultiInstance(t *testing.T) {
 		Instances:           2,
 		SynchronousReplicas: 0,
 	})
-	if spec.Instances != 2 {
-		t.Fatalf("expected two postgres instances, got %d", spec.Instances)
-	}
-	if spec.SynchronousReplicas != 0 {
-		t.Fatalf("expected async multi-instance postgres to keep sync replicas 0, got %d", spec.SynchronousReplicas)
-	}
+	testkit.Requiref(t, spec.Instances == 2, "expected two postgres instances, got %d", spec.Instances)
+	testkit.Requiref(t, spec.SynchronousReplicas == 0, "expected async multi-instance postgres to keep sync replicas 0, got %d", spec.SynchronousReplicas)
 
 	cluster := buildPostgresClusterObject("tenant-demo", "demo-secret", "demo-postgres", nil, spec, nil)
 	clusterSpec := cluster["spec"].(map[string]any)
@@ -431,9 +412,7 @@ func TestBuildPostgresClusterManagesApplicationRolePassword(t *testing.T) {
 	clusterSpec := cluster["spec"].(map[string]any)
 	managed := clusterSpec["managed"].(map[string]any)
 	roles := managed["roles"].([]map[string]any)
-	if len(roles) != 1 {
-		t.Fatalf("expected one managed role, got %#v", roles)
-	}
+	testkit.Requiref(t, len(roles) == 1, "expected one managed role, got %#v", roles)
 	role := roles[0]
 	if got := role["name"]; got != "fugue_web" {
 		t.Fatalf("expected managed role name fugue_web, got %#v", got)
@@ -451,9 +430,7 @@ func TestNormalizeRuntimePostgresSpecStripsOfficialPostgresImage(t *testing.T) {
 	spec := normalizeRuntimePostgresSpec("fugue-web", model.AppPostgresSpec{
 		Image: "postgres:16-alpine",
 	})
-	if spec.Image != "" {
-		t.Fatalf("expected official postgres image to be stripped, got %q", spec.Image)
-	}
+	testkit.Requiref(t, spec.Image == "", "expected official postgres image to be stripped, got %q", spec.Image)
 }
 
 func TestBuildPostgresClusterUsesSingleRuntimePlacement(t *testing.T) {
@@ -745,9 +722,7 @@ func TestBuildAppDeploymentTemplateAnnotationsTrackFilesAndRestart(t *testing.T)
 	template := deployment["spec"].(map[string]any)["template"].(map[string]any)
 	annotations := template["metadata"].(map[string]any)["annotations"].(map[string]string)
 	initialChecksum := annotations["fugue.pro/files-checksum"]
-	if initialChecksum == "" {
-		t.Fatal("expected file checksum annotation")
-	}
+	testkit.Require(t, initialChecksum != "", "expected file checksum annotation")
 	if annotations["fugue.pro/restart-token"] != "restart_1" {
 		t.Fatalf("unexpected restart token annotation: %#v", annotations["fugue.pro/restart-token"])
 	}
@@ -757,9 +732,7 @@ func TestBuildAppDeploymentTemplateAnnotationsTrackFilesAndRestart(t *testing.T)
 	updatedDeployment := updatedObjects[2]
 	updatedTemplate := updatedDeployment["spec"].(map[string]any)["template"].(map[string]any)
 	updatedAnnotations := updatedTemplate["metadata"].(map[string]any)["annotations"].(map[string]string)
-	if updatedAnnotations["fugue.pro/files-checksum"] == initialChecksum {
-		t.Fatal("expected file checksum annotation to change when file content changes")
-	}
+	testkit.Require(t, updatedAnnotations["fugue.pro/files-checksum"] != initialChecksum, "expected file checksum annotation to change when file content changes")
 }
 
 func TestBuildAppDeploymentAnnotatesReleaseKey(t *testing.T) {
@@ -782,9 +755,7 @@ func TestBuildAppDeploymentAnnotatesReleaseKey(t *testing.T) {
 		t.Fatalf("expected deployment annotations, got %#v", metadata["annotations"])
 	}
 	releaseKey := annotations[FugueAnnotationReleaseKey]
-	if releaseKey == "" {
-		t.Fatal("expected deployment release key annotation")
-	}
+	testkit.Require(t, releaseKey != "", "expected deployment release key annotation")
 	if expected := ManagedAppReleaseKey(app, SchedulingConstraints{}); releaseKey != expected {
 		t.Fatalf("expected release key %q, got %q", expected, releaseKey)
 	}
@@ -805,9 +776,7 @@ func TestBuildAppDeploymentAnnotatesReleaseKey(t *testing.T) {
 	updatedDeployment := buildAppObjects(app, SchedulingConstraints{})[1]
 	updatedMetadata := updatedDeployment["metadata"].(map[string]any)
 	updatedAnnotations := updatedMetadata["annotations"].(map[string]string)
-	if updatedAnnotations[FugueAnnotationReleaseKey] == releaseKey {
-		t.Fatal("expected release key to change when deployment template changes")
-	}
+	testkit.Require(t, updatedAnnotations[FugueAnnotationReleaseKey] != releaseKey, "expected release key to change when deployment template changes")
 }
 
 func TestManagedAppReleaseKeyKeepsWaitPostgresResourceCompatibility(t *testing.T) {
@@ -869,9 +838,7 @@ func TestBuildAppRevisionObjectsKeepDefaultRenderCompatible(t *testing.T) {
 	options.Revision = AppRevisionRenderOptions{Role: AppRevisionRoleDefault}
 	revisionObjects := buildAppObjectsWithPlacementsAndOptions(app, SchedulingConstraints{}, nil, options)
 
-	if !reflect.DeepEqual(defaultObjects, revisionObjects) {
-		t.Fatalf("expected default revision render to match existing render")
-	}
+	testkit.Requiref(t, reflect.DeepEqual(defaultObjects, revisionObjects), "expected default revision render to match existing render")
 }
 
 func TestBuildAppRevisionObjectsUseIndependentDeploymentAndService(t *testing.T) {
@@ -972,9 +939,7 @@ func TestManagedPostgresFailoverPlacementDoesNotChangeAppPodTemplate(t *testing.
 	stagedDeployment := buildAppObjects(staged, SchedulingConstraints{})[4]
 	stagedTemplate := stagedDeployment["spec"].(map[string]any)["template"]
 
-	if !reflect.DeepEqual(baseTemplate, stagedTemplate) {
-		t.Fatalf("expected database failover placement to leave app pod template unchanged\nbase=%#v\nstaged=%#v", baseTemplate, stagedTemplate)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(baseTemplate, stagedTemplate), "expected database failover placement to leave app pod template unchanged\nbase=%#v\nstaged=%#v", baseTemplate, stagedTemplate)
 }
 
 func TestBuildAppDeploymentUsesRollingUpdateAndReadinessProbe(t *testing.T) {
@@ -1058,9 +1023,7 @@ func TestBuildAppDeploymentUsesRollingUpdateAndReadinessProbe(t *testing.T) {
 		t.Fatalf("expected connection-aware strict drain to enable shareProcessNamespace, got %#v", got)
 	}
 	initContainers := podSpec["initContainers"].([]map[string]any)
-	if len(initContainers) == 0 || initContainers[0]["name"] != "fugue-drain-agent" {
-		t.Fatalf("expected connection-aware drain-agent native sidecar, got %#v", initContainers)
-	}
+	testkit.Requiref(t, !(len(initContainers) == 0 || initContainers[0]["name"] != "fugue-drain-agent"), "expected connection-aware drain-agent native sidecar, got %#v", initContainers)
 	if got := initContainers[0]["restartPolicy"]; got != "Always" {
 		t.Fatalf("expected drain-agent native sidecar restartPolicy Always, got %#v", got)
 	}
@@ -1090,9 +1053,7 @@ func TestBuildAppDeploymentDefaultsDurableServiceToFailClosedWithoutChangingPodT
 			break
 		}
 	}
-	if deployment == nil {
-		t.Fatal("expected Deployment object")
-	}
+	testkit.Require(t, deployment != nil, "expected Deployment object")
 	annotations := deployment["metadata"].(map[string]any)["annotations"].(map[string]string)
 	if annotations["fugue.io/downtime-class"] != "online-required" {
 		t.Fatalf("expected durable service default to be online-required, got %#v", annotations["fugue.io/downtime-class"])
@@ -1139,9 +1100,7 @@ func TestComposeReadinessAndStartupEndpointsAreRenderedOnNewPods(t *testing.T) {
 	pod := deployment["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	container := pod["containers"].([]map[string]any)[0]
 	want := map[string]any{"exec": map[string]any{"command": []string{"probe", "ready"}}, "periodSeconds": 4, "timeoutSeconds": 2, "failureThreshold": 1}
-	if !reflect.DeepEqual(container["readinessProbe"], want) || container["livenessProbe"] != nil {
-		t.Fatalf("incorrect readiness: %#v", container)
-	}
+	testkit.Requiref(t, !(!reflect.DeepEqual(container["readinessProbe"], want) || container["livenessProbe"] != nil), "incorrect readiness: %#v", container)
 	for _, init := range pod["initContainers"].([]map[string]any) {
 		if init["name"] == "wait-startup-tcp" && reflect.DeepEqual(init["args"], []string{"external:44", "project-api:9000"}) {
 			return
@@ -1171,14 +1130,10 @@ func TestBuildAppObjectsWaitForDeclaredStartupTCPDependencies(t *testing.T) {
 	}
 	spec := podSpec()
 	init := spec["initContainers"].([]map[string]any)
-	if len(init) != len(defaultInit)+1 || !reflect.DeepEqual(init[:len(defaultInit)], defaultInit) {
-		t.Fatalf("unexpected init containers: %#v", init)
-	}
+	testkit.Requiref(t, !(len(init) != len(defaultInit)+1 || !reflect.DeepEqual(init[:len(defaultInit)], defaultInit)), "unexpected init containers: %#v", init)
 	wait := init[len(defaultInit)]
 	wantArgs := []string{"backend.fixture.svc.cluster.local:9000", "2001:db8::1:9001"}
-	if wait["name"] != "wait-startup-tcp" || !reflect.DeepEqual(wait["args"], wantArgs) {
-		t.Fatalf("unexpected dependency init container: %#v", wait)
-	}
+	testkit.Requiref(t, !(wait["name"] != "wait-startup-tcp" || !reflect.DeepEqual(wait["args"], wantArgs)), "unexpected dependency init container: %#v", wait)
 	container := spec["containers"].([]map[string]any)[0]
 	if !reflect.DeepEqual(container["readinessProbe"], buildAppTCPReadinessProbe(8080)) {
 		t.Fatalf("application readiness probe was replaced: %#v", container["readinessProbe"])
@@ -1311,22 +1266,14 @@ func TestBuildAppObjectsAddsDrainAgentEventRecorderRBAC(t *testing.T) {
 	}
 	roleMeta := role["metadata"].(map[string]any)
 	roleName := drainAgentEventRecorderRoleName(app)
-	if roleMeta["name"] != roleName || roleMeta["namespace"] != NamespaceForTenant(app.TenantID) {
-		t.Fatalf("unexpected drain-agent event recorder Role metadata %#v", roleMeta)
-	}
+	testkit.Requiref(t, !(roleMeta["name"] != roleName || roleMeta["namespace"] != NamespaceForTenant(app.TenantID)), "unexpected drain-agent event recorder Role metadata %#v", roleMeta)
 	rules := role["rules"].([]map[string]any)
-	if len(rules) != 2 {
-		t.Fatalf("expected core and events.k8s.io event rules, got %#v", rules)
-	}
+	testkit.Requiref(t, len(rules) == 2, "expected core and events.k8s.io event rules, got %#v", rules)
 	roleBinding := firstObjectByKind(t, objects, "RoleBinding")
 	roleRef := roleBinding["roleRef"].(map[string]any)
-	if roleRef["apiGroup"] != "rbac.authorization.k8s.io" || roleRef["kind"] != "Role" || roleRef["name"] != roleName {
-		t.Fatalf("unexpected drain-agent event recorder RoleBinding roleRef %#v", roleRef)
-	}
+	testkit.Requiref(t, !(roleRef["apiGroup"] != "rbac.authorization.k8s.io" || roleRef["kind"] != "Role" || roleRef["name"] != roleName), "unexpected drain-agent event recorder RoleBinding roleRef %#v", roleRef)
 	subjects := roleBinding["subjects"].([]map[string]any)
-	if len(subjects) != 1 || subjects[0]["kind"] != "ServiceAccount" || subjects[0]["name"] != "default" {
-		t.Fatalf("unexpected drain-agent event recorder RoleBinding subjects %#v", subjects)
-	}
+	testkit.Requiref(t, !(len(subjects) != 1 || subjects[0]["kind"] != "ServiceAccount" || subjects[0]["name"] != "default"), "unexpected drain-agent event recorder RoleBinding subjects %#v", subjects)
 }
 
 func TestBuildAppDeploymentUsesIfNotPresentForDigestPinnedImages(t *testing.T) {
@@ -1441,9 +1388,7 @@ func TestBuildAppObjectsKeepsInternalServiceWithoutPublicRoute(t *testing.T) {
 	service := objects[2]
 	serviceSpec := service["spec"].(map[string]any)
 	ports := serviceSpec["ports"].([]map[string]any)
-	if len(ports) != 1 || ports[0]["port"] != 7777 {
-		t.Fatalf("expected internal service port 7777, got %#v", ports)
-	}
+	testkit.Requiref(t, !(len(ports) != 1 || ports[0]["port"] != 7777), "expected internal service port 7777, got %#v", ports)
 }
 
 func TestBuildAppObjectsRendersSSHPortWithoutChangingHTTPReadiness(t *testing.T) {
@@ -1496,42 +1441,30 @@ func TestBuildAppObjectsRendersSSHPortWithoutChangingHTTPReadiness(t *testing.T)
 		t.Fatalf("expected HTTP readiness to stay on port 8080, got %#v", tcpSocket["port"])
 	}
 	containerPorts := container["ports"].([]map[string]any)
-	if !containerPortsContain(containerPorts, 8080) || !containerPortsContain(containerPorts, 22) {
-		t.Fatalf("expected container ports 8080 and 22, got %#v", containerPorts)
-	}
+	testkit.Requiref(t, !(!containerPortsContain(containerPorts, 8080) || !containerPortsContain(containerPorts, 22)), "expected container ports 8080 and 22, got %#v", containerPorts)
 	volumeMounts := container["volumeMounts"].([]map[string]any)
 	if got := volumeMounts[0]["mountPath"]; got != model.DefaultAppSSHAuthorizedKeysPath {
 		t.Fatalf("expected authorized_keys mount path, got %#v", got)
 	}
-	if !volumeMountsContainPath(volumeMounts, path.Dir(AppSSHSessionEnvConfigPath)) {
-		t.Fatalf("expected SSH session env config volume mount, got %#v", volumeMounts)
-	}
+	testkit.Requiref(t, volumeMountsContainPath(volumeMounts, path.Dir(AppSSHSessionEnvConfigPath)), "expected SSH session env config volume mount, got %#v", volumeMounts)
 	volumes := podSpec["volumes"].([]map[string]any)
-	if !volumesContainSecret(volumes, appSSHSessionEnvVolumeName, appSSHSessionEnvSecretName(RuntimeAppResourceName(app))) {
-		t.Fatalf("expected SSH session env secret volume, got %#v", volumes)
-	}
+	testkit.Requiref(t, volumesContainSecret(volumes, appSSHSessionEnvVolumeName, appSSHSessionEnvSecretName(RuntimeAppResourceName(app))), "expected SSH session env secret volume, got %#v", volumes)
 
 	sessionEnvSecret := objectByName(t, objects, appSSHSessionEnvSecretName(RuntimeAppResourceName(app)))
 	sessionEnvStringData := sessionEnvSecret["stringData"].(map[string]string)
 	sessionEnvConfig := sessionEnvStringData[appSSHSessionEnvConfigKey]
-	if !strings.HasPrefix(sessionEnvConfig, "SetEnv ") || !strings.HasSuffix(sessionEnvConfig, "\n") {
-		t.Fatalf("expected SSH session env config to be a SetEnv line, got %q", sessionEnvConfig)
-	}
+	testkit.Requiref(t, !(!strings.HasPrefix(sessionEnvConfig, "SetEnv ") || !strings.HasSuffix(sessionEnvConfig, "\n")), "expected SSH session env config to be a SetEnv line, got %q", sessionEnvConfig)
 	for _, want := range []string{
 		"APP_WORKSPACE=/workspace",
 		"ARGUS_OPENAI_TOKEN=argus-openai-v1.demo",
 		"FUGUE_SSH_SESSION_ENV_CONFIG=" + AppSSHSessionEnvConfigPath,
 	} {
-		if !strings.Contains(sessionEnvConfig, want) {
-			t.Fatalf("expected SSH session env config to contain %q, got %q", want, sessionEnvConfig)
-		}
+		testkit.Requiref(t, strings.Contains(sessionEnvConfig, want), "expected SSH session env config to contain %q, got %q", want, sessionEnvConfig)
 	}
 
 	service := firstObjectByKind(t, objects, "Service")
 	servicePorts := service["spec"].(map[string]any)["ports"].([]map[string]any)
-	if !servicePortsContain(servicePorts, 8080) || !servicePortsContain(servicePorts, 22) {
-		t.Fatalf("expected service ports 8080 and 22, got %#v", servicePorts)
-	}
+	testkit.Requiref(t, !(!servicePortsContain(servicePorts, 8080) || !servicePortsContain(servicePorts, 22)), "expected service ports 8080 and 22, got %#v", servicePorts)
 }
 
 func TestBuildAppObjectsSSHKeyChecksumRollsTemplate(t *testing.T) {
@@ -1555,18 +1488,14 @@ func TestBuildAppObjectsSSHKeyChecksumRollsTemplate(t *testing.T) {
 	template := deployment["spec"].(map[string]any)["template"].(map[string]any)
 	annotations := template["metadata"].(map[string]any)["annotations"].(map[string]string)
 	initialChecksum := annotations["fugue.pro/ssh-authorized-keys-checksum"]
-	if initialChecksum == "" {
-		t.Fatal("expected ssh authorized keys checksum annotation")
-	}
+	testkit.Require(t, initialChecksum != "", "expected ssh authorized keys checksum annotation")
 
 	app.Spec.SSH.AuthorizedKeys = []string{"ssh-ed25519 CQoLDA0ODxA= workstation"}
 	updatedObjects := buildAppObjects(app, SchedulingConstraints{})
 	updatedDeployment := firstObjectByKind(t, updatedObjects, "Deployment")
 	updatedTemplate := updatedDeployment["spec"].(map[string]any)["template"].(map[string]any)
 	updatedAnnotations := updatedTemplate["metadata"].(map[string]any)["annotations"].(map[string]string)
-	if updatedAnnotations["fugue.pro/ssh-authorized-keys-checksum"] == initialChecksum {
-		t.Fatal("expected ssh authorized keys checksum to change when key content changes")
-	}
+	testkit.Require(t, updatedAnnotations["fugue.pro/ssh-authorized-keys-checksum"] != initialChecksum, "expected ssh authorized keys checksum to change when key content changes")
 }
 
 func TestBuildAppObjectsRendersServiceForBackgroundSSHApp(t *testing.T) {
@@ -1590,9 +1519,7 @@ func TestBuildAppObjectsRendersServiceForBackgroundSSHApp(t *testing.T) {
 	objects := buildAppObjects(app, SchedulingConstraints{})
 	service := firstObjectByKind(t, objects, "Service")
 	servicePorts := service["spec"].(map[string]any)["ports"].([]map[string]any)
-	if len(servicePorts) != 1 || servicePorts[0]["port"] != 22 {
-		t.Fatalf("expected SSH-only service port 22, got %#v", servicePorts)
-	}
+	testkit.Requiref(t, !(len(servicePorts) != 1 || servicePorts[0]["port"] != 22), "expected SSH-only service port 22, got %#v", servicePorts)
 	deployment := firstObjectByKind(t, objects, "Deployment")
 	container := deployment["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)["containers"].([]map[string]any)[0]
 	if _, ok := container["readinessProbe"]; ok {
@@ -1862,9 +1789,7 @@ func TestBuildAppObjectsIncludesPersistentStorageMounts(t *testing.T) {
 	}
 	assertHelperResources(t, containers[1]["resources"])
 	appMounts := containers[0]["volumeMounts"].([]map[string]any)
-	if len(appMounts) != 2 {
-		t.Fatalf("expected two persistent storage mounts, got %+v", appMounts)
-	}
+	testkit.Requiref(t, len(appMounts) == 2, "expected two persistent storage mounts, got %+v", appMounts)
 	if appMounts[0]["mountPath"] != "/home/api.yaml" {
 		t.Fatalf("unexpected file mount path: %#v", appMounts[0]["mountPath"])
 	}
@@ -2118,9 +2043,7 @@ func testBuildAppObjectsOnlineRWOImageUpdate(t *testing.T, storageClass string) 
 		t.Fatalf("expected local RWO online image update to use RollingUpdate, got %#v", got)
 	}
 	rolling := strategy["rollingUpdate"].(map[string]any)
-	if rolling["maxUnavailable"] != 0 || rolling["maxSurge"] != 1 {
-		t.Fatalf("expected zero-downtime rolling update parameters, got %#v", rolling)
-	}
+	testkit.Requiref(t, !(rolling["maxUnavailable"] != 0 || rolling["maxSurge"] != 1), "expected zero-downtime rolling update parameters, got %#v", rolling)
 
 	annotations := deployment["metadata"].(map[string]any)["annotations"].(map[string]string)
 	if annotations["fugue.io/rollout-mode"] != "rolling-restart" {
@@ -2132,9 +2055,7 @@ func testBuildAppObjectsOnlineRWOImageUpdate(t *testing.T, storageClass string) 
 	if annotations["fugue.io/rollout-reason"] != "image-only" {
 		t.Fatalf("expected image-only rollout reason, got %#v", annotations["fugue.io/rollout-reason"])
 	}
-	if annotations["fugue.io/drain-mode"] == "" {
-		t.Fatalf("expected local RWO online update to include strict drain annotations, got %#v", annotations)
-	}
+	testkit.Requiref(t, annotations["fugue.io/drain-mode"] != "", "expected local RWO online update to include strict drain annotations, got %#v", annotations)
 	podSpec := spec["template"].(map[string]any)["spec"].(map[string]any)
 	containers := podSpec["containers"].([]map[string]any)
 	if _, ok := containers[0]["lifecycle"]; !ok {
@@ -2318,9 +2239,7 @@ func TestBuildManagedAppChildObjectsIncludesSharedProjectRWXPersistentStorage(t 
 	}
 	pvcSpec := sharedPVC["spec"].(map[string]any)
 	accessModes := pvcSpec["accessModes"].([]string)
-	if len(accessModes) != 1 || accessModes[0] != "ReadWriteMany" {
-		t.Fatalf("expected RWX access mode, got %#v", accessModes)
-	}
+	testkit.Requiref(t, !(len(accessModes) != 1 || accessModes[0] != "ReadWriteMany"), "expected RWX access mode, got %#v", accessModes)
 
 	deployment := objects[1]
 	template := deployment["spec"].(map[string]any)["template"].(map[string]any)
@@ -2392,9 +2311,7 @@ func TestBuildManagedAppChildObjectsIncludesMovableRWOPersistentStorage(t *testi
 	}
 	pvcSpec := pvc["spec"].(map[string]any)
 	accessModes := pvcSpec["accessModes"].([]string)
-	if len(accessModes) != 1 || accessModes[0] != "ReadWriteOnce" {
-		t.Fatalf("expected RWO access mode, got %#v", accessModes)
-	}
+	testkit.Requiref(t, !(len(accessModes) != 1 || accessModes[0] != "ReadWriteOnce"), "expected RWO access mode, got %#v", accessModes)
 	if got := pvcSpec["storageClassName"]; got != "fast-rwo" {
 		t.Fatalf("expected storage class fast-rwo, got %#v", got)
 	}
@@ -2723,12 +2640,8 @@ func TestManagedBackingServiceDeploymentsUseCNPGCluster(t *testing.T) {
 	if deployments[0].ResourceName != "managed-postgres-demo-postgres" {
 		t.Fatalf("unexpected resource name %q", deployments[0].ResourceName)
 	}
-	if deployments[0].RuntimeKey == "" {
-		t.Fatal("expected runtime key for CNPG cluster")
-	}
-	if deployments[0].Suspended {
-		t.Fatal("expected active managed postgres deployment")
-	}
+	testkit.Require(t, deployments[0].RuntimeKey != "", "expected runtime key for CNPG cluster")
+	testkit.Require(t, !deployments[0].Suspended, "expected active managed postgres deployment")
 	if deployments[0].DesiredInstances != 1 {
 		t.Fatalf("expected desired instances 1, got %d", deployments[0].DesiredInstances)
 	}
@@ -2804,9 +2717,7 @@ func TestManagedBackingServiceDeploymentsCarrySuspendedDesiredState(t *testing.T
 	if len(deployments) != 1 {
 		t.Fatalf("expected one managed postgres deployment, got %d", len(deployments))
 	}
-	if !deployments[0].Suspended {
-		t.Fatal("expected suspended desired state on rollout target")
-	}
+	testkit.Require(t, deployments[0].Suspended, "expected suspended desired state on rollout target")
 	if deployments[0].DesiredInstances != 3 {
 		t.Fatalf("expected desired instances 3, got %d", deployments[0].DesiredInstances)
 	}
@@ -2816,9 +2727,7 @@ func TestManagedBackingServiceDeploymentsCarrySuspendedDesiredState(t *testing.T
 	if len(activeDeployments) != 1 {
 		t.Fatalf("expected one active managed postgres deployment, got %d", len(activeDeployments))
 	}
-	if activeDeployments[0].RuntimeKey == suspendedRuntimeKey {
-		t.Fatal("expected hibernation lifecycle transition to change the backing service runtime key")
-	}
+	testkit.Require(t, activeDeployments[0].RuntimeKey != suspendedRuntimeKey, "expected hibernation lifecycle transition to change the backing service runtime key")
 }
 
 func TestBuildWorkspaceReplicationSourceObject(t *testing.T) {
@@ -2989,27 +2898,19 @@ func TestBuildAppObjectsIncludesRestrictedNetworkPolicy(t *testing.T) {
 		t.Fatalf("expected DNS egress to target kube-system, got %#v", dnsNamespaceSelector)
 	}
 	dnsPorts := dnsRule["ports"].([]map[string]any)
-	if len(dnsPorts) != 2 || dnsPorts[0]["port"] != 53 || dnsPorts[1]["port"] != 53 {
-		t.Fatalf("expected DNS egress ports 53/TCP and 53/UDP, got %#v", dnsPorts)
-	}
+	testkit.Requiref(t, !(len(dnsPorts) != 2 || dnsPorts[0]["port"] != 53 || dnsPorts[1]["port"] != 53), "expected DNS egress ports 53/TCP and 53/UDP, got %#v", dnsPorts)
 	_ = networkPolicyIPBlock(t, egress, "10.43.0.10/32")
-	if !networkPolicyHasPortOnlyDNSRule(egress) {
-		t.Fatalf("expected port-only DNS fallback rule in %#v", egress)
-	}
+	testkit.Requiref(t, networkPolicyHasPortOnlyDNSRule(egress), "expected port-only DNS fallback rule in %#v", egress)
 
 	publicIPv4 := networkPolicyIPBlock(t, egress, "0.0.0.0/0")
 	publicIPv4Except := publicIPv4["except"].([]string)
 	for _, cidr := range []string{"10.0.0.0/8", "169.254.0.0/16", "198.18.0.0/15", "224.0.0.0/4"} {
-		if !stringSliceContains(publicIPv4Except, cidr) {
-			t.Fatalf("expected IPv4 public internet exception %q in %#v", cidr, publicIPv4Except)
-		}
+		testkit.Requiref(t, stringSliceContains(publicIPv4Except, cidr), "expected IPv4 public internet exception %q in %#v", cidr, publicIPv4Except)
 	}
 	publicIPv6 := networkPolicyIPBlock(t, egress, "::/0")
 	publicIPv6Except := publicIPv6["except"].([]string)
 	for _, cidr := range []string{"::1/128", "fc00::/7", "fe80::/10"} {
-		if !stringSliceContains(publicIPv6Except, cidr) {
-			t.Fatalf("expected IPv6 public internet exception %q in %#v", cidr, publicIPv6Except)
-		}
+		testkit.Requiref(t, stringSliceContains(publicIPv6Except, cidr), "expected IPv6 public internet exception %q in %#v", cidr, publicIPv6Except)
 	}
 
 	gatewayEgress := networkPolicyRuleByPodSelector(t, egress, map[string]string{FugueLabelAppID: "app_gateway"})
@@ -3043,9 +2944,7 @@ func TestBuildAppObjectsIncludesRestrictedNetworkPolicy(t *testing.T) {
 		t.Fatalf("expected Fugue API ingress to use a cross-namespace selector, got %#v", apiFrom[0])
 	}
 	apiPorts := apiIngress["ports"].([]map[string]any)
-	if len(apiPorts) != 1 || apiPorts[0]["port"] != 7777 {
-		t.Fatalf("expected Fugue API ingress on app service port 7777, got %#v", apiPorts)
-	}
+	testkit.Requiref(t, !(len(apiPorts) != 1 || apiPorts[0]["port"] != 7777), "expected Fugue API ingress on app service port 7777, got %#v", apiPorts)
 }
 
 func TestBuildAppObjectsNetworkPolicyAllowsSSHFront(t *testing.T) {
@@ -3078,9 +2977,7 @@ func TestBuildAppObjectsNetworkPolicyAllowsSSHFront(t *testing.T) {
 		"app.kubernetes.io/component": "fugue-ssh-front",
 	})
 	ports := sshRule["ports"].([]map[string]any)
-	if len(ports) != 1 || ports[0]["port"] != 2222 {
-		t.Fatalf("expected ssh-front ingress port 2222, got %#v", ports)
-	}
+	testkit.Requiref(t, !(len(ports) != 1 || ports[0]["port"] != 2222), "expected ssh-front ingress port 2222, got %#v", ports)
 	from := sshRule["from"].([]map[string]any)
 	hasHostNetworkSource := false
 	for _, target := range from {
@@ -3090,9 +2987,7 @@ func TestBuildAppObjectsNetworkPolicyAllowsSSHFront(t *testing.T) {
 			break
 		}
 	}
-	if !hasHostNetworkSource {
-		t.Fatalf("expected ssh-front ingress to allow hostNetwork source ipBlock, got %#v", from)
-	}
+	testkit.Requiref(t, hasHostNetworkSource, "expected ssh-front ingress to allow hostNetwork source ipBlock, got %#v", from)
 }
 
 func TestBuildAppObjectsNetworkPolicyAllowsBackingPostgres(t *testing.T) {
@@ -3130,9 +3025,7 @@ func TestBuildAppObjectsNetworkPolicyAllowsBackingPostgres(t *testing.T) {
 		"cnpg.io/instanceRole": "primary",
 	})
 	postgresPorts := postgresEgress["ports"].([]map[string]any)
-	if len(postgresPorts) != 1 || postgresPorts[0]["port"] != 5432 {
-		t.Fatalf("expected backing postgres egress port 5432, got %#v", postgresPorts)
-	}
+	testkit.Requiref(t, !(len(postgresPorts) != 1 || postgresPorts[0]["port"] != 5432), "expected backing postgres egress port 5432, got %#v", postgresPorts)
 }
 
 func TestBuildAppObjectsNetworkPolicyAllowsInjectedAppObservabilityEndpoint(t *testing.T) {
@@ -3173,16 +3066,12 @@ func TestBuildAppObjectsNetworkPolicyAllowsInjectedAppObservabilityEndpoint(t *t
 		t.Fatalf("expected telemetry egress to target fugue-system, got %#v", namespaceSelector)
 	}
 	telemetryPorts := telemetryEgress["ports"].([]map[string]any)
-	if len(telemetryPorts) != 1 || telemetryPorts[0]["port"] != 7834 {
-		t.Fatalf("expected telemetry egress port 7834, got %#v", telemetryPorts)
-	}
+	testkit.Requiref(t, !(len(telemetryPorts) != 1 || telemetryPorts[0]["port"] != 7834), "expected telemetry egress port 7834, got %#v", telemetryPorts)
 
 	for _, cidr := range []string{"10.43.0.0/16", "10.96.0.0/12", "172.20.0.0/16"} {
 		serviceCIDRRule := networkPolicyRuleByIPBlock(t, egress, cidr)
 		serviceCIDRPorts := serviceCIDRRule["ports"].([]map[string]any)
-		if len(serviceCIDRPorts) != 1 || serviceCIDRPorts[0]["port"] != 7834 {
-			t.Fatalf("expected telemetry service CIDR %s to allow port 7834, got %#v", cidr, serviceCIDRPorts)
-		}
+		testkit.Requiref(t, !(len(serviceCIDRPorts) != 1 || serviceCIDRPorts[0]["port"] != 7834), "expected telemetry service CIDR %s to allow port 7834, got %#v", cidr, serviceCIDRPorts)
 	}
 }
 
@@ -3232,9 +3121,7 @@ func networkPolicyIngressRuleByPodSelector(t *testing.T, rules []map[string]any,
 func networkPolicyTargetWithPodSelector(t *testing.T, rule map[string]any, selector map[string]string) map[string]any {
 	t.Helper()
 	target := networkPolicyTargetWithPodSelectorMaybe(rule, selector)
-	if target == nil {
-		t.Fatalf("expected network policy target with pod selector %#v in %#v", selector, rule)
-	}
+	testkit.Requiref(t, target != nil, "expected network policy target with pod selector %#v in %#v", selector, rule)
 	return target
 }
 
@@ -3411,9 +3298,7 @@ func assertHelperResources(t *testing.T, value any) {
 	t.Helper()
 
 	resources, ok := value.(map[string]any)
-	if !ok {
-		t.Fatalf("expected helper resources object, got %#v", value)
-	}
+	testkit.Requiref(t, ok, "expected helper resources object, got %#v", value)
 	requests := resourceStringValues(t, resources["requests"])
 	limits := resourceStringValues(t, resources["limits"])
 	if got := requests["cpu"]; got != defaultHelperCPURequest {
@@ -3440,9 +3325,7 @@ func assertWaitPostgresResources(t *testing.T, value any) {
 	t.Helper()
 
 	resources, ok := value.(map[string]any)
-	if !ok {
-		t.Fatalf("expected wait-postgres resources object, got %#v", value)
-	}
+	testkit.Requiref(t, ok, "expected wait-postgres resources object, got %#v", value)
 	requests := resourceStringValues(t, resources["requests"])
 	limits := resourceStringValues(t, resources["limits"])
 	if _, ok := requests["cpu"]; ok {
@@ -3468,9 +3351,7 @@ func assertWaitPostgresResources(t *testing.T, value any) {
 func resourceStringValues(t *testing.T, value any) map[string]string {
 	t.Helper()
 	values, ok := value.(map[string]string)
-	if !ok {
-		t.Fatalf("expected resource values map, got %#v", value)
-	}
+	testkit.Requiref(t, ok, "expected resource values map, got %#v", value)
 	return values
 }
 
@@ -3495,9 +3376,7 @@ func TestBuildAppObjectsSplitsLargeDeclarativeFilesAcrossSecrets(t *testing.T) {
 		t.Fatalf("expected two file volumes, got %d", len(volumes))
 	}
 	mounts := podSpec["containers"].([]map[string]any)[0]["volumeMounts"].([]map[string]any)
-	if mounts[0]["name"] == mounts[1]["name"] {
-		t.Fatalf("large files must use separate secret volumes: %#v", mounts)
-	}
+	testkit.Requiref(t, mounts[0]["name"] != mounts[1]["name"], "large files must use separate secret volumes: %#v", mounts)
 }
 
 func TestAppFileSecretChunksPreservePayloadAndLegacyBoundary(t *testing.T) {
@@ -3516,14 +3395,10 @@ func TestAppFileSecretChunksPreservePayloadAndLegacyBoundary(t *testing.T) {
 				for _, content := range data {
 					bytes += len(content)
 				}
-				if bytes > 1<<20 {
-					t.Fatalf("oversized Secret: %d bytes", bytes)
-				}
+				testkit.Requiref(t, bytes <= 1<<20, "oversized Secret: %d bytes", bytes)
 				secrets[o["metadata"].(map[string]any)["name"].(string)] = data
 			}
-			if total <= 1<<20 && len(secrets) != 1 {
-				t.Fatal("changed previously valid single-Secret layout")
-			}
+			testkit.Require(t, !(total <= 1<<20 && len(secrets) != 1), "changed previously valid single-Secret layout")
 			deployment := firstObjectByKind(t, objects, "Deployment")
 			podSpec := deployment["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 			volumes := map[string]map[string]any{}
@@ -3534,21 +3409,15 @@ func TestAppFileSecretChunksPreservePayloadAndLegacyBoundary(t *testing.T) {
 			for i, mount := range mounts {
 				secret := volumes[mount["name"].(string)]["secret"].(map[string]any)
 				key := mount["subPath"].(string)
-				if secrets[secret["secretName"].(string)][key] != files[i].Content || mount["mountPath"] != files[i].Path {
-					t.Fatalf("file %d payload or path changed", i)
-				}
+				testkit.Requiref(t, !(secrets[secret["secretName"].(string)][key] != files[i].Content || mount["mountPath"] != files[i].Path), "file %d payload or path changed", i)
 				found := false
 				for _, item := range secret["items"].([]map[string]any) {
 					if item["key"] == key {
 						found = true
-						if item["mode"] != appFileMode(files[i]) {
-							t.Fatal("file mode changed")
-						}
+						testkit.Require(t, item["mode"] == appFileMode(files[i]), "file mode changed")
 					}
 				}
-				if !found {
-					t.Fatal("mount has no projected item")
-				}
+				testkit.Require(t, found, "mount has no projected item")
 			}
 		})
 	}
@@ -3572,20 +3441,14 @@ func TestBuildAppObjectsExclusiveWriterUsesRecreateEvenWithOnlineIntent(t *testi
 	deployment := firstObjectByKind(t, buildAppObjects(app, SchedulingConstraints{}), "Deployment")
 	spec := deployment["spec"].(map[string]any)
 	strategy := spec["strategy"].(map[string]any)
-	if strategy["type"] != "Recreate" || strategy["rollingUpdate"] != nil {
-		t.Fatalf("exclusive writer requires Recreate without surge: %#v", strategy)
-	}
+	testkit.Requiref(t, !(strategy["type"] != "Recreate" || strategy["rollingUpdate"] != nil), "exclusive writer requires Recreate without surge: %#v", strategy)
 	annotations := deployment["metadata"].(map[string]any)["annotations"].(map[string]string)
-	if annotations["fugue.io/rollout-mode"] != "isolated-singleton" || annotations[FugueAnnotationZeroDowntimeRequired] != "" {
-		t.Fatalf("contradictory exclusive writer annotations: %#v", annotations)
-	}
+	testkit.Requiref(t, !(annotations["fugue.io/rollout-mode"] != "isolated-singleton" || annotations[FugueAnnotationZeroDowntimeRequired] != ""), "contradictory exclusive writer annotations: %#v", annotations)
 
 	template := spec["template"].(map[string]any)["spec"].(map[string]any)
 	tolerations := template["tolerations"].([]map[string]any)
 	for _, toleration := range tolerations {
-		if toleration["effect"] == "NoExecute" && toleration["tolerationSeconds"] != nil {
-			t.Fatalf("exclusive writer must wait for an unreachable node: %#v", tolerations)
-		}
+		testkit.Requiref(t, !(toleration["effect"] == "NoExecute" && toleration["tolerationSeconds"] != nil), "exclusive writer must wait for an unreachable node: %#v", tolerations)
 	}
 }
 
@@ -3606,9 +3469,7 @@ func TestStoppedDurableWorkloadScalesAllReplicaSetsWithoutSurge(t *testing.T) {
 		spec := deployment["spec"].(map[string]any)
 		strategy := spec["strategy"].(map[string]any)
 		rolling, _ := strategy["rollingUpdate"].(map[string]any)
-		if spec["replicas"] != 0 || strategy["type"] != "RollingUpdate" ||
-			rolling["maxSurge"] != 0 || rolling["maxUnavailable"] != 1 {
-			t.Fatalf("writer policy %q must drain all ReplicaSets without a surge: %#v", policy, strategy)
-		}
+		testkit.Requiref(t, !(spec["replicas"] != 0 || strategy["type"] != "RollingUpdate" ||
+			rolling["maxSurge"] != 0 || rolling["maxUnavailable"] != 1), "writer policy %q must drain all ReplicaSets without a surge: %#v", policy, strategy)
 	}
 }

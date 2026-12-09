@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestManagedHandoffAfterAutomaticStableSyncRetainsVerifiedPath(t *testing.T) {
@@ -26,33 +27,21 @@ func TestManagedHandoffAfterAutomaticStableSyncRetainsVerifiedPath(t *testing.T)
 	source, err := s.readRetainedTrafficSource(ctx, p.Intent.Scope)
 	mustNoErr(t, err)
 	before, _ := json.Marshal(p)
-	if err = s.captureManagedHandoffPartitions(ctx, &p, b); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.captureManagedHandoffPartitions(ctx, &p, b))
 	if len(p.RuntimeSnapshot.RetainedTrafficPartitions) != 1 {
 		t.Fatal("successive automatic deploy withdrew the verified path", p.Issues)
 	}
 	part := p.RuntimeSnapshot.RetainedTrafficPartitions[0]
-	if !reflect.DeepEqual(part.Routes, source.routes["tenant-a\x00app-a"]) || !part.ExpiresAt.Equal(source.expiry("tenant-a", "app-a")) {
-		t.Fatal("successive handoff changed route or renewed evidence")
-	}
-	if p.RuntimeSnapshot.Releases[0].Status != model.EdgeRouteStatusUnavailable || p.RuntimeSnapshot.Origins[0].Status != model.EdgeRouteStatusUnavailable {
-		t.Fatal("handoff invented readiness")
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(part.Routes, source.routes["tenant-a\x00app-a"]) || !part.ExpiresAt.Equal(source.expiry("tenant-a", "app-a"))), "successive handoff changed route or renewed evidence")
+	testkit.Require(t, !(p.RuntimeSnapshot.Releases[0].Status != model.EdgeRouteStatusUnavailable || p.RuntimeSnapshot.Origins[0].Status != model.EdgeRouteStatusUnavailable), "handoff invented readiness")
 	compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: p.Intent, Policy: p.Policy, RuntimeSnapshot: p.RuntimeSnapshot})
 	mustNoErr(t, err)
 	var routes []platformconfig.CompiledRoute
 	raw, _ := json.Marshal(compiled.RouteArtifact.Content["routes"])
-	if err = json.Unmarshal(raw, &routes); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(raw, &routes))
 	for _, r := range routes {
-		if r.AppID == "app-a" && (r.Status == model.EdgeRouteStatusUnavailable || len(r.Upstreams) != 1 || r.Upstreams[0].ReleaseID != "release-a" || r.DeploymentGeneration != "deploy-old") {
-			t.Fatal("exact earlier verified path lost", r)
-		}
-		if r.AppID == "app-b" && r.Enabled {
-			t.Fatal("peer configuration recovery blocked")
-		}
+		testkit.Require(t, !(r.AppID == "app-a" && (r.Status == model.EdgeRouteStatusUnavailable || len(r.Upstreams) != 1 || r.Upstreams[0].ReleaseID != "release-a" || r.DeploymentGeneration != "deploy-old")), "exact earlier verified path lost", r)
+		testkit.Require(t, !(r.AppID == "app-b" && r.Enabled), "peer configuration recovery blocked")
 	}
 	if err = s.validateRetainedTrafficCompilation(ctx, compiled); err != nil {
 		t.Fatal("successive handoff refused independent admission", err)
@@ -64,9 +53,7 @@ func TestManagedHandoffAfterAutomaticStableSyncRetainsVerifiedPath(t *testing.T)
 	var retry platformIntentProjectionResponse
 	_ = json.Unmarshal(before, &retry)
 	err = s.captureManagedHandoffPartitionsWithSource(ctx, &retry, b, func() (retainedTrafficSource, error) { return source, context.DeadlineExceeded })
-	if !errors.Is(err, context.DeadlineExceeded) || len(retry.RuntimeSnapshot.RetainedTrafficPartitions) != 0 {
-		t.Fatal("successive handoff swallowed proof failure or reused partial proof", err)
-	}
+	testkit.Require(t, !(!errors.Is(err, context.DeadlineExceeded) || len(retry.RuntimeSnapshot.RetainedTrafficPartitions) != 0), "successive handoff swallowed proof failure or reused partial proof", err)
 	// Automatic selection is a durable admission condition, not trust in the
 	// capture's claimed handoff. A later operator edit revokes this exception.
 	b.TrafficPolicies[0].UpdatedByType = "user"
@@ -94,12 +81,8 @@ func TestManagedHandoffAfterAutomaticStableSyncRetainsVerifiedPath(t *testing.T)
 	}
 	var repeated platformIntentProjectionResponse
 	_ = json.Unmarshal(before, &repeated)
-	if err = s.captureManagedHandoffPartitions(ctx, &repeated, b); err != nil {
-		t.Fatal(err)
-	}
-	if len(repeated.RuntimeSnapshot.RetainedTrafficPartitions) != 1 || !reflect.DeepEqual(repeated.RuntimeSnapshot.RetainedTrafficPartitions[0].Routes, part.Routes) || !repeated.RuntimeSnapshot.RetainedTrafficPartitions[0].ExpiresAt.Equal(part.ExpiresAt) {
-		t.Fatal("repeated successive handoff lost exact route or renewed expiry")
-	}
+	testkit.NoErr(t, s.captureManagedHandoffPartitions(ctx, &repeated, b))
+	testkit.Require(t, !(len(repeated.RuntimeSnapshot.RetainedTrafficPartitions) != 1 || !reflect.DeepEqual(repeated.RuntimeSnapshot.RetainedTrafficPartitions[0].Routes, part.Routes) || !repeated.RuntimeSnapshot.RetainedTrafficPartitions[0].ExpiresAt.Equal(part.ExpiresAt)), "repeated successive handoff lost exact route or renewed expiry")
 	compiled, err = platformconfig.Compile(platformconfig.CompileRequest{Intent: repeated.Intent, Policy: repeated.Policy, RuntimeSnapshot: repeated.RuntimeSnapshot})
 	mustNoErr(t, err)
 	if err = s.validateRetainedTrafficCompilation(ctx, compiled); err != nil {
@@ -154,9 +137,7 @@ func TestSuccessiveManagedHandoffRequiresAutomaticSelectionAndExactAuthority(t *
 				raw, _ := json.Marshal(compiled.RouteArtifact.Content["routes"])
 				_ = json.Unmarshal(raw, &routes)
 				for _, r := range routes {
-					if r.AppID == "app-a" && (r.Status != model.EdgeRouteStatusUnavailable || len(r.Upstreams) > 0) {
-						t.Fatal("unrelated failure bypassed")
-					}
+					testkit.Require(t, !(r.AppID == "app-a" && (r.Status != model.EdgeRouteStatusUnavailable || len(r.Upstreams) > 0)), "unrelated failure bypassed")
 				}
 			} else if len(p.RuntimeSnapshot.RetainedTrafficPartitions) != 0 {
 				t.Fatal("explicit authority or invalid deployment retained")

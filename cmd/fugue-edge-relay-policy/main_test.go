@@ -16,26 +16,21 @@ import (
 	"fugue/internal/edge/relayroute"
 	"fugue/internal/model"
 	"fugue/internal/routeproof"
+	"fugue/internal/testkit"
 )
 
 func TestVerifyDeliveryAuthenticatesBeforeLeasePublication(t *testing.T) {
 	now := time.Unix(1800000000, 0).UTC()
 	pub, key, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	off := relayroute.Policy{Schema: relayroute.Schema, Mode: "off", Generation: 4,
 		NotBefore: now.Add(-time.Second), Expires: now.Add(3 * time.Minute), MaxConcurrent: 1}
 	raw, _ := json.Marshal(off)
 	envelope, err := issue(raw, model.EdgeRouteBinding{}, model.EdgeRouteBinding{}, key, false, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	input, _ := json.Marshal(map[string]any{"verify_key": hex.EncodeToString(pub), "envelope": json.RawMessage(envelope)})
 	verified, err := verifyDelivery(bytes.NewReader(input), now)
-	if err != nil || verified.Policy.Generation != 4 || len(verified.PayloadSHA256) != 64 {
-		t.Fatalf("a current verified off lease was not bound to its hash: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || verified.Policy.Generation != 4 || len(verified.PayloadSHA256) != 64), "a current verified off lease was not bound to its hash: %v", err)
 	if _, err := verifyDelivery(bytes.NewReader(input), now.Add(time.Minute+time.Second)); err == nil {
 		t.Fatal("delivery accepted a lease with under two minutes remaining")
 	}
@@ -48,22 +43,16 @@ func TestVerifyDeliveryAuthenticatesBeforeLeasePublication(t *testing.T) {
 func TestReadSigningKeyFileRejectsLoosePermissionsAndLinks(t *testing.T) {
 	dir := t.TempDir()
 	name := filepath.Join(dir, "private.pem")
-	if err := os.WriteFile(name, []byte("dummy"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(name, []byte("dummy"), 0600))
 	if _, err := readFile(name, 64, true); err != nil {
 		t.Fatal(err)
 	}
 	alias := filepath.Join(dir, "alias.pem")
-	if err := os.Symlink(name, alias); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.Symlink(name, alias))
 	if _, err := readFile(alias, 64, true); err == nil {
 		t.Fatal("signing key reader accepted a symbolic link")
 	}
-	if err := os.Chmod(name, 0640); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.Chmod(name, 0640))
 	if _, err := readFile(name, 64, true); err == nil {
 		t.Fatal("signing key reader accepted group read access")
 	}
@@ -72,17 +61,11 @@ func TestReadSigningKeyFileRejectsLoosePermissionsAndLinks(t *testing.T) {
 func TestIssueBindsBothExactStableRoutes(t *testing.T) {
 	now := time.Unix(1800000000, 0).UTC()
 	pub, key, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	der, err := x509.MarshalPKCS8PrivateKey(key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	key, err = parseSigningKey(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	source := model.EdgeRouteBinding{Hostname: "app.example.test", PathPrefix: "/v1", TenantID: "tenant-test", AppID: "app-test",
 		EdgeGroupID: "west", RoutePolicy: model.EdgeRoutePolicyEnabled, Status: model.EdgeRouteStatusActive,
 		UpstreamURL:  "http://service.ns.svc.cluster.local:8000",
@@ -126,23 +109,15 @@ func TestIssueBindsBothExactStableRoutes(t *testing.T) {
 				tt.edit(&p, &b)
 			}
 			raw, err := json.Marshal(p)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			got, err := issue(raw, source, b, key, tt.active, now)
 			if !tt.allowed {
-				if err == nil || len(got) != 0 {
-					t.Fatal("unauthorized policy was signed")
-				}
+				testkit.Require(t, !(err == nil || len(got) != 0), "unauthorized policy was signed")
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			verified, err := relayroute.Verify(got, pub, now)
-			if err != nil || verified.Mode != p.Mode || verified.Generation != p.Generation {
-				t.Fatalf("worker could not verify issued policy: %v", err)
-			}
+			testkit.Requiref(t, !(err != nil || verified.Mode != p.Mode || verified.Generation != p.Generation), "worker could not verify issued policy: %v", err)
 		})
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"fugue/internal/declarativerelease"
+	"fugue/internal/testkit"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kubernetesfake "k8s.io/client-go/kubernetes/fake"
 )
@@ -52,21 +53,13 @@ func TestRestoreMonitorLeaseFencesCurrentPointerNotRollbackDestination(t *testin
 			client := kubernetesfake.NewSimpleClientset(testLeaseObject(release, holder, now.Add(-20*time.Minute)))
 			store := &monitorStore{client: client.CoreV1(), now: func() time.Time { return now }}
 			parent, err := store.persistVerified(ctx, release, parentFiles, parentTerminal)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			current, err := store.persistVerified(ctx, release, files, terminal)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if current.Bundle.Prepared.LKG != parent.Bundle.Prepared.Forward {
-				t.Fatalf("fixture predecessor is not exact: lkg=%+v parent=%+v", current.Bundle.Prepared.LKG, parent.Bundle.Prepared.Forward)
-			}
+			testkit.NoErr(t, err)
+			testkit.Requiref(t, current.Bundle.Prepared.LKG == parent.Bundle.Prepared.Forward, "fixture predecessor is not exact: lkg=%+v parent=%+v", current.Bundle.Prepared.LKG, parent.Bundle.Prepared.Forward)
 			if mode == "uncommitted-candidate" {
 				current, err = store.activateExistingRecord(ctx, current, parent.RecordName, parent.Bundle)
-				if err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, err)
 			}
 			before := current
 			if mode == "recreated-pointer" {
@@ -81,9 +74,7 @@ func TestRestoreMonitorLeaseFencesCurrentPointerNotRollbackDestination(t *testin
 				}
 			}
 			if mode == "missing-pointer" {
-				if err := client.CoreV1().ConfigMaps(release.Workload.Namespace).Delete(ctx, current.StateName, metav1.DeleteOptions{}); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, client.CoreV1().ConfigMaps(release.Workload.Namespace).Delete(ctx, current.StateName, metav1.DeleteOptions{}))
 			}
 			t.Setenv("GITHUB_REPOSITORY", "example/release")
 			t.Setenv("GITHUB_RUN_ID", "42")
@@ -104,31 +95,21 @@ func TestRestoreMonitorLeaseFencesCurrentPointerNotRollbackDestination(t *testin
 			}
 			err = restoreMonitorWithLease(ctx, &output, store, cluster, lease, release, monitorRestoreBinding{before, bundle, parent.RecordName, parent.Bundle})
 			if mode == "tampered-source" {
-				if err == nil || !strings.Contains(err.Error(), "not bound") || cluster.observations != 0 || output.Len() != 0 {
-					t.Fatalf("unbound rollback source reached workload recovery: %v", err)
-				}
+				testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "not bound") || cluster.observations != 0 || output.Len() != 0), "unbound rollback source reached workload recovery: %v", err)
 				return // No Lease was acquired for an unauthorized source.
 			} else if mode == "changed-pointer" || mode == "missing-pointer" || mode == "recreated-pointer" || mode == "state-race" {
 				if err == nil || !strings.Contains(err.Error(), "monitor pointer changed") || cluster.observations != 0 || output.Len() != 0 {
 					t.Fatalf("pointer race reached workload recovery: err=%v observations=%d output=%s", err, cluster.observations, output.String())
 				}
 			} else {
-				if err != nil {
-					t.Fatalf("unchanged pointer was mistaken for rollback destination: %v", err)
-				}
+				testkit.NoErrf(t, err, "unchanged pointer was mistaken for rollback destination: %v", err)
 				result, err := declarativerelease.DecodeExecutionResult(bytes.NewReader(output.Bytes()))
-				if err != nil || result.Status != "compensated" || result.LKGApplyCount != 0 {
-					t.Fatalf("LKG receipt=%+v err=%v", result, err)
-				}
+				testkit.Requiref(t, !(err != nil || result.Status != "compensated" || result.LKGApplyCount != 0), "LKG receipt=%+v err=%v", result, err)
 				after, err := store.load(ctx, release.Workload.Namespace, release.ComponentID)
-				if err != nil || after.Bundle.Record != parent.Bundle.Record {
-					t.Fatalf("compensated workload retained forward monitor: err=%v", err)
-				}
+				testkit.Requiref(t, !(err != nil || after.Bundle.Record != parent.Bundle.Record), "compensated workload retained forward monitor: err=%v", err)
 			}
 			object, err := client.CoordinationV1().Leases(release.Workload.Namespace).Get(ctx, release.Concurrency, metav1.GetOptions{})
-			if err != nil || object.Spec.HolderIdentity == nil || *object.Spec.HolderIdentity != "" {
-				t.Fatalf("terminal path leaked component Lease: %v", err)
-			}
+			testkit.Requiref(t, !(err != nil || object.Spec.HolderIdentity == nil || *object.Spec.HolderIdentity != ""), "terminal path leaked component Lease: %v", err)
 		})
 	}
 }
@@ -136,12 +117,8 @@ func TestRestoreMonitorLeaseFencesCurrentPointerNotRollbackDestination(t *testin
 func currentPlan(t *testing.T, files map[string][]byte, terminal declarativerelease.ExecutionResult) monitorBundle {
 	t.Helper()
 	raw, err := declarativerelease.CanonicalJSON(terminal)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	bundle, err := decodeMonitorBundle(files, raw)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	return bundle
 }

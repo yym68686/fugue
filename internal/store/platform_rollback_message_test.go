@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestCurrentFullRollbackMessage(t *testing.T) {
@@ -68,9 +69,7 @@ func TestCurrentFullRollbackMessage(t *testing.T) {
 				t.Fatalf("feed: %d %v", len(feed), err)
 			}
 			for _, m := range feed {
-				if m.ID == original.ID {
-					t.Fatal("historical record leaked into recent feed")
-				}
+				testkit.Require(t, m.ID != original.ID, "historical record leaked into recent feed")
 			}
 			for _, change := range []func(*model.PlatformArtifactRelease){func(r *model.PlatformArtifactRelease) { r.ID = "other" }, func(r *model.PlatformArtifactRelease) { r.Version++ }, func(r *model.PlatformArtifactRelease) { r.FencingToken++ }} {
 				stale := r

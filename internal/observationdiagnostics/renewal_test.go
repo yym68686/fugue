@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"fugue/internal/testkit"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -17,9 +18,7 @@ import (
 func renewedLeaf(t *testing.T, a testAuthority, csrDER []byte, name string, usage []x509.ExtKeyUsage, ttl time.Duration, useWrongKey bool) []byte {
 	t.Helper()
 	csr, err := x509.ParseCertificateRequest(csrDER)
-	if err != nil || csr.CheckSignature() != nil || len(csr.Subject.Names) != 0 || len(csr.Extensions) != 0 {
-		t.Fatal("renewal must submit an identity-free CSR with proof of possession")
-	}
+	testkit.Require(t, !(err != nil || csr.CheckSignature() != nil || len(csr.Subject.Names) != 0 || len(csr.Extensions) != 0), "renewal must submit an identity-free CSR with proof of possession")
 	key := csr.PublicKey
 	if useWrongKey {
 		key = a.key.Public()
@@ -30,9 +29,7 @@ func renewedLeaf(t *testing.T, a testAuthority, csrDER []byte, name string, usag
 		NotBefore: now.Add(-time.Second), NotAfter: now.Add(ttl - time.Second),
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: usage,
 	}, a.cert, key, a.key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	return der
 }
 
@@ -40,14 +37,10 @@ func TestRenewalRetainsUsableBundleUntilVerifiedReplacement(t *testing.T) {
 	a := newTestAuthority(t)
 	dir := a.issue(t, WorkerName, x509.ExtKeyUsageClientAuth)
 	client, err := NewClient(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	path := filepath.Join(dir, credentialBundle)
 	initial, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	validUsage := []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}
 	foreign := newTestAuthority(t)
 	for _, test := range []struct {
@@ -76,16 +69,12 @@ func TestRenewalRetainsUsableBundleUntilVerifiedReplacement(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			renewal, err := NewWorkerRenewal(dir, test.fetch)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			if _, err := renewal.Refresh(t.Context()); err == nil {
 				t.Fatal("invalid renewal accepted")
 			}
 			current, err := os.ReadFile(path)
-			if err != nil || !bytes.Equal(initial, current) || client.Ready() != nil {
-				t.Fatal("failed renewal changed or invalidated the previous keypair")
-			}
+			testkit.Require(t, !(err != nil || !bytes.Equal(initial, current) || client.Ready() != nil), "failed renewal changed or invalidated the previous keypair")
 		})
 	}
 
@@ -97,21 +86,13 @@ func TestRenewalRetainsUsableBundleUntilVerifiedReplacement(t *testing.T) {
 		}
 		return renewedLeaf(t, a, csr, WorkerName, validUsage, 9*time.Minute, false), nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	expires, err := renewal.Refresh(t.Context())
-	if err != nil || client.Ready() != nil || time.Until(expires) < 8*time.Minute {
-		t.Fatalf("existing client did not load replacement: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || client.Ready() != nil || time.Until(expires) < 8*time.Minute), "existing client did not load replacement: %v", err)
 	current, err := os.ReadFile(path)
-	if err != nil || bytes.Equal(initial, current) {
-		t.Fatal("new keypair not published")
-	}
+	testkit.Require(t, !(err != nil || bytes.Equal(initial, current)), "new keypair not published")
 	stat, err := os.Stat(path)
-	if err != nil || stat.Mode().Perm() != 0600 {
-		t.Fatal("renewed private key is not private")
-	}
+	testkit.Require(t, !(err != nil || stat.Mode().Perm() != 0600), "renewed private key is not private")
 	if reused, err := renewal.Refresh(t.Context()); err != nil || !reused.Equal(expires) || requests != 1 {
 		t.Fatal("fresh certificate should be reused")
 	}
@@ -121,27 +102,19 @@ func TestServerBundleGroupSharingRequiresDedicatedSetgidDirectory(t *testing.T) 
 	directory := t.TempDir()
 	path := filepath.Join(directory, credentialBundle)
 	old, next := []byte("previous"), []byte("next")
-	if err := commitBundle(directory, old, false); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, commitBundle(directory, old, false))
 	if err := commitBundle(directory, next, true); err == nil {
 		t.Fatal("shared a bundle without setgid inheritance")
 	}
-	if err := os.Chmod(directory, os.ModeSetgid|0777); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.Chmod(directory, os.ModeSetgid|0777))
 	if err := commitBundle(directory, next, true); err == nil {
 		t.Fatal("shared a bundle in a world-writable directory")
 	}
 	if original, err := os.ReadFile(path); err != nil || !bytes.Equal(original, old) {
 		t.Fatal("refused writes must preserve the original bundle")
 	}
-	if err := os.Chmod(directory, os.ModeSetgid|0750); err != nil {
-		t.Fatal(err)
-	}
-	if err := commitBundle(directory, next, true); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.Chmod(directory, os.ModeSetgid|0750))
+	testkit.NoErr(t, commitBundle(directory, next, true))
 	if current, err := os.ReadFile(path); err != nil || !sharedBundleMode(directory) || !bytes.Equal(current, next) {
 		t.Fatal("expected atomically replaced bundle readable only by owner and group")
 	}
@@ -157,51 +130,35 @@ func TestPreparePrivateGroupBundleBelowKubeletVolumeRoot(t *testing.T) {
 	if err := prepareSharedBundleDirectory(directory); err == nil {
 		t.Fatal("accepted a volume without group inheritance")
 	}
-	if err := os.Chmod(volume, os.ModeSetgid|0777); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(t.TempDir(), directory); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.Chmod(volume, os.ModeSetgid|0777))
+	testkit.NoErr(t, os.Symlink(t.TempDir(), directory))
 	if err := prepareSharedBundleDirectory(directory); err == nil {
 		t.Fatal("accepted a symlink as the private bundle directory")
 	}
-	if err := os.Remove(directory); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.Remove(directory))
 	for i := 0; i < 2; i++ {
-		if err := prepareSharedBundleDirectory(directory); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, prepareSharedBundleDirectory(directory))
 	}
 }
 
 func TestSharedServerRenewalPublishesOnlyTheVerifiedPodKeypair(t *testing.T) {
 	authority := newTestAuthority(t)
 	volume := t.TempDir()
-	if err := os.Chmod(volume, os.ModeSetgid|0770); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.Chmod(volume, os.ModeSetgid|0770))
 	directory := filepath.Join(volume, SharedServerBundleSubdir)
 	trust := filepath.Join(authority.issue(t, WorkerName, x509.ExtKeyUsageClientAuth), "ca.crt")
 	const namespace, uid = "fixture", "11111111-2222-4333-8444-555555555555"
 	name, err := ServerName(namespace, uid, Front)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	requests := 0
 	r, err := NewSharedServerRenewalWithTrust(directory, trust, namespace, uid, Front,
 		func(_ context.Context, csr []byte) ([]byte, error) {
 			requests++
 			return renewedLeaf(t, authority, csr, name, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, 9*time.Minute, false), nil
 		})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	validity, err := r.Refresh(t.Context())
-	if err != nil || !sharedBundleMode(directory) {
-		t.Fatalf("shared server credential was not published as 0640: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || !sharedBundleMode(directory)), "shared server credential was not published as 0640: %v", err)
 	if _, _, err := r.files.verified(name, x509.ExtKeyUsageServerAuth); err != nil {
 		t.Fatal(err)
 	}
@@ -214,9 +171,7 @@ func TestRenewalAndClientUseSeparateReadOnlyTrust(t *testing.T) {
 	trusted, wrong := newTestAuthority(t), newTestAuthority(t)
 	bundleDir := wrong.issue(t, WorkerName, x509.ExtKeyUsageClientAuth)
 	trustFile := filepath.Join(t.TempDir(), "diagnostic-ca.crt")
-	if err := os.WriteFile(trustFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: trusted.raw}), 0400); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(trustFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: trusted.raw}), 0400))
 	if _, err := NewClientWithTrust(bundleDir, trustFile); err == nil {
 		t.Fatal("used the CA file from the writable bundle volume")
 	}
@@ -225,16 +180,12 @@ func TestRenewalAndClientUseSeparateReadOnlyTrust(t *testing.T) {
 	}
 	usage := []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}
 	original, err := os.ReadFile(filepath.Join(bundleDir, credentialBundle))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	authority := wrong
 	renewal, err := NewWorkerRenewalWithTrust(bundleDir, trustFile, func(_ context.Context, csr []byte) ([]byte, error) {
 		return renewedLeaf(t, authority, csr, WorkerName, usage, 9*time.Minute, false), nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	if _, err := renewal.Refresh(t.Context()); err == nil {
 		t.Fatal("renewed against the writable bundle's CA")
 	}

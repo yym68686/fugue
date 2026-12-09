@@ -11,6 +11,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 // Preserve the previous complete-object decoder as an independent oracle.
@@ -104,16 +105,12 @@ func TestHotRouteDecodePreservesConfigurationRuntimePolicyBinding(t *testing.T) 
 		a.Content = nil
 		assertHotRouteDecodeEquivalent(t, a, content, metadata, int64(len(content)))
 		node, err := decodeCompilerInputHotBatchArtifact(a, content, metadata, int64(len(content)))
-		if err != nil || len(node.References) != 4 {
-			t.Fatal("large optimized decode lost runtime or original retention binding", node, err)
-		}
+		testkit.Require(t, !(err != nil || len(node.References) != 4), "large optimized decode lost runtime or original retention binding", node, err)
 		seen := map[string]bool{}
 		for _, ref := range node.References {
 			seen[ref.ID] = true
 		}
-		if !seen[compiled.Lineage.RuntimeInputDigest] || !seen[compiled.Lineage.InputSnapshotDigest] {
-			t.Fatal("retention decoder dropped original provenance", node)
-		}
+		testkit.Require(t, !(!seen[compiled.Lineage.RuntimeInputDigest] || !seen[compiled.Lineage.InputSnapshotDigest]), "retention decoder dropped original provenance", node)
 		for _, source := range []model.PlatformArtifact{compiled.IntentArtifact, compiled.PolicyArtifact} {
 			want := inputarchive.HotReference{Kind: "generation", ID: source.Generation,
 				ArtifactKind: source.ArtifactKind, ScopeKey: source.ScopeKey}
@@ -121,9 +118,7 @@ func TestHotRouteDecodePreservesConfigurationRuntimePolicyBinding(t *testing.T) 
 			for _, ref := range node.References {
 				found = found || ref == want
 			}
-			if !found {
-				t.Fatal("large decoder dropped original compiler source", want, node)
-			}
+			testkit.Require(t, found, "large decoder dropped original compiler source", want, node)
 		}
 	}
 }

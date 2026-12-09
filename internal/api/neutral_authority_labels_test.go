@@ -5,6 +5,7 @@ import (
 
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestExplicitNeutralRuntimeAuthorityPreservedByRouteDerivation(t *testing.T) {
@@ -26,9 +27,7 @@ func TestExplicitNeutralRuntimeAuthorityPreservedByRouteDerivation(t *testing.T)
 		if got := derivedEdgeGroupIDForLabels(map[string]string{runtimepkg.EdgeGroupIDLabelKey: invalid}); got != defaultEdgeGroupID {
 			t.Fatalf("invalid authority %q selected %q", invalid, got)
 		}
-		if edgeGroupIDFromEdgeID(invalid) != "" {
-			t.Fatalf("invalid authority selector %q accepted", invalid)
-		}
+		testkit.Requiref(t, edgeGroupIDFromEdgeID(invalid) == "", "invalid authority selector %q accepted", invalid)
 	}
 	if got := derivedEdgeGroupIDForLabels(map[string]string{runtimepkg.LocationCountryCodeLabelKey: "us"}); got != defaultEdgeGroupID {
 		t.Fatalf("country alone manufactured authority: %s", got)

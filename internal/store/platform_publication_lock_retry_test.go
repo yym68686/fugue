@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -34,15 +35,9 @@ func TestPublicationAdmissionOnlyMarksProducerAdvisoryLockTimeout(t *testing.T) 
 			defer tx.Rollback()
 			err = pgLockPublicationAdmissionArtifact(t.Context(), tx, "candidate", true, name != "operator advisory")
 			var busy *publicationScopeLockBusy
-			if errors.As(err, &busy) != (name == "producer advisory") || !errors.Is(err, raw) {
-				t.Fatal("incorrectly classified lock timeout", err)
-			}
-			if err = tx.Rollback(); err != nil {
-				t.Fatal(err)
-			}
-			if err = mock.ExpectationsWereMet(); err != nil {
-				t.Fatal(err)
-			}
+			testkit.Require(t, !(errors.As(err, &busy) != (name == "producer advisory") || !errors.Is(err, raw)), "incorrectly classified lock timeout", err)
+			testkit.NoErr(t, tx.Rollback())
+			testkit.NoErr(t, mock.ExpectationsWereMet())
 		})
 	}
 }

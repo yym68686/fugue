@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformsafety"
+	"fugue/internal/testkit"
 )
 
 func TestInvariantRegistryCoversSafetyKernelAndActionBindings(t *testing.T) {
@@ -21,7 +22,7 @@ func TestInvariantRegistryCoversSafetyKernelAndActionBindings(t *testing.T) {
 		contracts[contract.ID] = struct{}{}
 	}
 	for _, definition := range definitions {
-		if strings.TrimSpace(definition.ID) == "" ||
+		testkit.Requiref(t, !(strings.TrimSpace(definition.ID) == "" ||
 			strings.TrimSpace(definition.Category) == "" ||
 			strings.TrimSpace(definition.Scope) == "" ||
 			strings.TrimSpace(definition.Owner) == "" ||
@@ -30,9 +31,7 @@ func TestInvariantRegistryCoversSafetyKernelAndActionBindings(t *testing.T) {
 			strings.TrimSpace(definition.DefaultMode) == "" ||
 			strings.TrimSpace(definition.RunbookRef) == "" ||
 			strings.TrimSpace(definition.UnknownBehavior) == "" ||
-			strings.TrimSpace(definition.StaleBehavior) == "" {
-			t.Fatalf("invariant definition is incomplete: %+v", definition)
-		}
+			strings.TrimSpace(definition.StaleBehavior) == ""), "invariant definition is incomplete: %+v", definition)
 		if _, duplicate := byID[definition.ID]; duplicate {
 			t.Fatalf("duplicate invariant id %q", definition.ID)
 		}
@@ -45,12 +44,8 @@ func TestInvariantRegistryCoversSafetyKernelAndActionBindings(t *testing.T) {
 	}
 	for _, invariantID := range platformsafety.ImmutableInvariantIDs() {
 		definition, ok := byID[invariantID]
-		if !ok {
-			t.Fatalf("platform safety invariant %s is missing from the registry", invariantID)
-		}
-		if definition.DefaultMode != model.GatePolicyModeEnforced {
-			t.Fatalf("platform safety invariant %s must be enforced, got %s", invariantID, definition.DefaultMode)
-		}
+		testkit.Requiref(t, ok, "platform safety invariant %s is missing from the registry", invariantID)
+		testkit.Requiref(t, definition.DefaultMode == model.GatePolicyModeEnforced, "platform safety invariant %s must be enforced, got %s", invariantID, definition.DefaultMode)
 	}
 	for _, invariantID := range []string{
 		"node.pod_dns_to_kube_dns_service",
@@ -88,7 +83,7 @@ func TestAutomaticActionContractsAreBoundedAndAuditable(t *testing.T) {
 			t.Fatalf("duplicate action contract id %q", contract.ID)
 		}
 		seen[contract.ID] = struct{}{}
-		if strings.TrimSpace(contract.ActionType) == "" ||
+		testkit.Requiref(t, !(strings.TrimSpace(contract.ActionType) == "" ||
 			strings.TrimSpace(contract.Scope) == "" ||
 			strings.TrimSpace(contract.TriggerInvariant) == "" ||
 			strings.TrimSpace(contract.GatePolicyID) == "" ||
@@ -97,22 +92,16 @@ func TestAutomaticActionContractsAreBoundedAndAuditable(t *testing.T) {
 			strings.TrimSpace(contract.RollbackAction) == "" ||
 			strings.TrimSpace(contract.EnableEnv) == "" ||
 			strings.TrimSpace(contract.KillSwitchEnv) == "" ||
-			strings.TrimSpace(contract.RunbookRef) == "" {
-			t.Fatalf("action contract is incomplete: %+v", contract)
-		}
-		if !contract.RequiresAudit || !contract.RequiresIdempotencyKey {
-			t.Fatalf("action contract %s must require audit and idempotency", contract.ID)
-		}
+			strings.TrimSpace(contract.RunbookRef) == ""), "action contract is incomplete: %+v", contract)
+		testkit.Requiref(t, !(!contract.RequiresAudit || !contract.RequiresIdempotencyKey), "action contract %s must require audit and idempotency", contract.ID)
 		if len(contract.AllowedModes) == 0 || stringInSlice(model.GatePolicyModeDisabled, contract.AllowedModes) {
 			t.Fatalf("action contract %s has unsafe allowed modes: %+v", contract.ID, contract.AllowedModes)
 		}
 	}
 
 	appRestart, ok := AutomaticActionContractByID(ActionContractAppRestart)
-	if !ok {
-		t.Fatal("app restart action contract is missing")
-	}
-	if appRestart.ActionType != "restart_app" ||
+	testkit.Require(t, ok, "app restart action contract is missing")
+	testkit.Requiref(t, !(appRestart.ActionType != "restart_app" ||
 		appRestart.Scope != model.GatePolicyScopeApp ||
 		appRestart.TriggerInvariant != "app.request_unavailability" ||
 		appRestart.GatePolicyID != "automation.app-restart" ||
@@ -121,13 +110,9 @@ func TestAutomaticActionContractsAreBoundedAndAuditable(t *testing.T) {
 		!appRestart.RequiresAudit ||
 		!appRestart.RequiresWAL ||
 		!appRestart.RequiresIdempotencyKey ||
-		!appRestart.RequiresFencingToken {
-		t.Fatalf("app restart contract is not fail-closed: %+v", appRestart)
-	}
+		!appRestart.RequiresFencingToken), "app restart contract is not fail-closed: %+v", appRestart)
 	byAction, ok := AutomaticActionContractByActionType("restart_app")
-	if !ok || byAction.ID != appRestart.ID {
-		t.Fatalf("action-type lookup did not resolve app restart: %+v ok=%v", byAction, ok)
-	}
+	testkit.Requiref(t, !(!ok || byAction.ID != appRestart.ID), "action-type lookup did not resolve app restart: %+v ok=%v", byAction, ok)
 }
 
 func TestConsumerAndLKGInventoriesCoverPlatformArtifactKinds(t *testing.T) {
@@ -143,25 +128,19 @@ func TestConsumerAndLKGInventoriesCoverPlatformArtifactKinds(t *testing.T) {
 			t.Fatalf("duplicate platform consumer component %q", contract.Component)
 		}
 		components[contract.Component] = struct{}{}
-		if !contract.Required ||
+		testkit.Requiref(t, !(!contract.Required ||
 			!contract.LoadLKGFirst ||
 			!contract.AtomicApply ||
 			!contract.LocalProbe ||
 			!contract.HeartbeatGeneration ||
 			strings.TrimSpace(contract.IdentityKind) == "" ||
-			strings.TrimSpace(contract.ExpectedConsumerSource) == "" {
-			t.Fatalf("consumer contract is incomplete: %+v", contract)
-		}
+			strings.TrimSpace(contract.ExpectedConsumerSource) == ""), "consumer contract is incomplete: %+v", contract)
 	}
 	policyKinds := map[string]struct{}{}
 	for _, policy := range LKGPolicies() {
 		policyKinds[policy.ArtifactKind] = struct{}{}
-		if strings.TrimSpace(policy.StorageLocation) == "" {
-			t.Fatalf("LKG policy %s must declare its storage location", policy.ArtifactKind)
-		}
-		if policy.MinimumGenerations < 3 {
-			t.Fatalf("LKG policy %s must retain at least three generations", policy.ArtifactKind)
-		}
+		testkit.Requiref(t, strings.TrimSpace(policy.StorageLocation) != "", "LKG policy %s must declare its storage location", policy.ArtifactKind)
+		testkit.Requiref(t, policy.MinimumGenerations >= 3, "LKG policy %s must retain at least three generations", policy.ArtifactKind)
 	}
 	for _, kind := range []string{
 		model.PlatformArtifactKindEdgeRouteBundle,

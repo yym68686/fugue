@@ -15,6 +15,7 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/frontnetwork"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestPublicClientSamplerNeverBlocksBusinessAndBindsExactRequest(t *testing.T) {
@@ -65,21 +66,13 @@ func TestPublicClientSamplerNeverBlocksBusinessAndBindsExactRequest(t *testing.T
 		t.Fatal(calls.Load(), samples)
 	}
 	raw, _ := json.Marshal(samples)
-	if strings.Contains(string(raw), "203.0.113.1:") {
-		t.Fatal("durable sample retained peer endpoint")
-	}
+	testkit.Require(t, !strings.Contains(string(raw), "203.0.113.1:"), "durable sample retained peer endpoint")
 	service.observePublicClientNetwork(request, observation.Route, observation.BundleVersion, time.Now().Add(2*time.Second))
-	if service.frontNetworkInFlight.Load() || calls.Load() != 1 {
-		t.Fatal("same route bypassed passive sample interval")
-	}
+	testkit.Require(t, !(service.frontNetworkInFlight.Load() || calls.Load() != 1), "same route bypassed passive sample interval")
 	status := service.frontNetworkObservationStatus()
-	if status.Attempts != 1 || status.Successes != 1 || status.LastAttemptAt == nil || status.LastSuccessAt == nil || status.Rejections["in_flight"] != 1 || status.Rejections["same_route_recent"] != 1 {
-		t.Fatal("passive observation accounting incomplete", status)
-	}
+	testkit.Require(t, !(status.Attempts != 1 || status.Successes != 1 || status.LastAttemptAt == nil || status.LastSuccessAt == nil || status.Rejections["in_flight"] != 1 || status.Rejections["same_route_recent"] != 1), "passive observation accounting incomplete", status)
 	status.Rejections["same_route_recent"] = 99
-	if service.frontNetworkObservationStatus().Rejections["same_route_recent"] != 1 {
-		t.Fatal("diagnostic snapshot aliased mutable state")
-	}
+	testkit.Require(t, service.frontNetworkObservationStatus().Rejections["same_route_recent"] == 1, "diagnostic snapshot aliased mutable state")
 }
 
 func TestPublicClientSamplerDoesNotSuppressAnotherPeerCohort(t *testing.T) {
@@ -125,9 +118,7 @@ func TestPublicClientSamplerDoesNotSuppressAnotherPeerCohort(t *testing.T) {
 		t.Fatal("existing route sample suppressed a different network", service.frontNetworkObservationStatus())
 	}
 	service.observePublicClientNetwork(request, observation.Route, observation.BundleVersion, time.Now().Add(2*time.Second))
-	if service.frontNetworkInFlight.Load() || service.frontNetworkObservationStatus().Rejections["same_route_recent"] != 1 {
-		t.Fatal("same peer cohort bypassed the bounded interval")
-	}
+	testkit.Require(t, !(service.frontNetworkInFlight.Load() || service.frontNetworkObservationStatus().Rejections["same_route_recent"] != 1), "same peer cohort bypassed the bounded interval")
 }
 
 func TestPublicClientSamplerRejectsUntrustedHeadersAndDisabledConfiguration(t *testing.T) {
@@ -153,9 +144,7 @@ func TestPublicClientSamplerRejectsUntrustedHeadersAndDisabledConfiguration(t *t
 			test.edit(service, request)
 			observation := networkTestObservation()
 			service.observePublicClientNetwork(request, observation.Route, observation.BundleVersion, time.Now())
-			if service.frontNetworkInFlight.Load() || service.frontNetworkLast.Load() != 0 || len(service.originNetworkSamples()) != 0 {
-				t.Fatal("untrusted request entered observation queue")
-			}
+			testkit.Require(t, !(service.frontNetworkInFlight.Load() || service.frontNetworkLast.Load() != 0 || len(service.originNetworkSamples()) != 0), "untrusted request entered observation queue")
 			if status := service.frontNetworkObservationStatus(); status.Attempts != 0 || status.Successes != 0 || status.Rejections[test.reason] != 1 {
 				t.Fatal("missing exact rejection reason", status)
 			}
@@ -175,9 +164,7 @@ func TestNetworkQueueRetainsBothSegmentsUnderOneSidedTraffic(t *testing.T) {
 	for _, sample := range service.originNetworkSamples() {
 		counts[sample.Source]++
 	}
-	if counts["service_endpoint_tcp_info_v1"] != 16 || counts["public_front_tcp_info_v1"] != 16 {
-		t.Fatal(counts)
-	}
+	testkit.Require(t, !(counts["service_endpoint_tcp_info_v1"] != 16 || counts["public_front_tcp_info_v1"] != 16), counts)
 }
 
 func TestDeliveryPairRejectsOtherConnectionOrReplacedFront(t *testing.T) {
@@ -188,9 +175,7 @@ func TestDeliveryPairRejectsOtherConnectionOrReplacedFront(t *testing.T) {
 	current.ObservedAt = now
 	current.Delivery = &model.EdgeClientDeliveryCounters{ObservedAt: now, BytesAcked: 101000, BusyMicroseconds: 600000, DataSegmentsOut: 100, DeliveryRateBytesPerSecond: 200000}
 	paired, ok := pairPublicDelivery(baseline, current)
-	if !ok || paired.DeliveryBaseline == nil || baseline.DeliveryBaseline != nil || current.DeliveryBaseline != nil {
-		t.Fatal("pair mutated its input or lost counters", paired, ok)
-	}
+	testkit.Require(t, !(!ok || paired.DeliveryBaseline == nil || baseline.DeliveryBaseline != nil || current.DeliveryBaseline != nil), "pair mutated its input or lost counters", paired, ok)
 	for _, edit := range []func(*model.EdgeClientNetworkSample){
 		func(value *model.EdgeClientNetworkSample) { value.ConnectionID = "other" },
 		func(value *model.EdgeClientNetworkSample) { value.StartedAt = value.StartedAt.Add(time.Second) },

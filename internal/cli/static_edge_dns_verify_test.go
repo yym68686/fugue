@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -54,9 +55,7 @@ func TestStaticEdgeAuthoritativeRejectsStaleAndRecursiveAnswers(t *testing.T) {
 func TestStaticEdgeAuthoritativeWaitsForEveryNameserverAndProtocol(t *testing.T) {
 	calls := map[string]int{}
 	exchange := func(_ context.Context, address, network string, q *dns.Msg, _ time.Duration) (*dns.Msg, error) {
-		if q.RecursionDesired {
-			t.Fatal("recursive query")
-		}
+		testkit.Require(t, !q.RecursionDesired, "recursive query")
 		key := address + "/" + network
 		calls[key]++
 		ip := "192.0.2.20"
@@ -68,14 +67,10 @@ func TestStaticEdgeAuthoritativeWaitsForEveryNameserverAndProtocol(t *testing.T)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	e := waitStaticEdgeDNSAnswers(ctx, []string{"192.0.2.53:53", "192.0.2.54:53"}, []string{"example.test"}, "192.0.2.20", time.Second, time.Millisecond, exchange)
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	for _, address := range []string{"192.0.2.53:53", "192.0.2.54:53"} {
 		for _, network := range []string{"udp", "tcp"} {
-			if calls[address+"/"+network] != 2 {
-				t.Fatal(calls)
-			}
+			testkit.Require(t, calls[address+"/"+network] == 2, calls)
 		}
 	}
 }
@@ -86,9 +81,7 @@ func TestStaticEdgeAuthoritativeTimeoutDoesNotVerifyAPIWrite(t *testing.T) {
 		return authoritativeAnswer(q, "192.0.2.10"), nil
 	}
 	err := waitStaticEdgeDNSAnswers(ctx, []string{"192.0.2.53:53"}, []string{"example.test"}, "192.0.2.20", time.Second, time.Millisecond, exchange)
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("stale answer did not preserve unverified state: %v", err)
-	}
+	testkit.Requiref(t, errors.Is(err, context.DeadlineExceeded), "stale answer did not preserve unverified state: %v", err)
 }
 func TestStaticEdgeAuthoritativeRealUDPAndTCP(t *testing.T) {
 	// Real isolated wire round trips exercise the DNS client's response handling.
@@ -111,8 +104,6 @@ func TestStaticEdgeAuthoritativeRealUDPAndTCP(t *testing.T) {
 		q.RecursionDesired = false
 		a, err := exchangeStaticEdgeDNS(context.Background(), address, network, q, time.Second)
 		mustNoErr(t, err)
-		if err = verifyStaticEdgeDNSAnswer(q, a, "192.0.2.20"); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, verifyStaticEdgeDNSAnswer(q, a, "192.0.2.20"))
 	}
 }

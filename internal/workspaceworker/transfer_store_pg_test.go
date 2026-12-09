@@ -14,6 +14,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/objectstorage"
 	"fugue/internal/store/contract"
+	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
 	"fugue/internal/workspacetransferschema"
 )
@@ -21,14 +22,10 @@ import (
 func TestTransferExpiryPostgreSQLAdapterFencesAndRetries(t *testing.T) {
 	dsn := testpostgres.Database(t, "")
 	admin, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer admin.Close()
 	worker, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer worker.Close()
 	worker.SetMaxOpenConns(1)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
@@ -43,9 +40,7 @@ func TestTransferExpiryPostgreSQLAdapterFencesAndRetries(t *testing.T) {
 	// the old queue installation as well as reapplying the additive migration.
 	exec("DROP SCHEMA fugue_workspace_transfer_expiry CASCADE")
 	for range 2 {
-		if err := workspacetransferschema.Install(ctx, dsn); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, workspacetransferschema.Install(ctx, dsn))
 	}
 	const (
 		item     = "data_transfer_1_aaaaaaaaaaaa"
@@ -81,9 +76,7 @@ func TestTransferExpiryPostgreSQLAdapterFencesAndRetries(t *testing.T) {
 		Capabilities: model.DataBackendCapabilities{S3Compatible: true},
 		Credentials:  model.DataBackendCredentials{AccessKeyID: "fixture-key", SecretAccessKey: "fixture-secret"}}
 	placement, err := objectstorage.MultipartPlacementCommitment(originalBackend, "blob")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	var recorded bool
 	if err := admin.QueryRowContext(ctx, `SELECT fugue_workspace_upload_origin.record_v1(id,updated_at,jsonb_build_array(
 		jsonb_build_object('object_key','blob','upload_id','old-upload','placement_sha256',$2::text)))
@@ -106,9 +99,7 @@ func TestTransferExpiryPostgreSQLAdapterFencesAndRetries(t *testing.T) {
 				_, err = db.Exec("DROP ROLE " + role)
 			}
 		}
-		if err != nil {
-			t.Error(err)
-		}
+		testkit.Check(t, err == nil, err)
 	})
 	// Keep the role switched on the sole pooled session. The watchdog ping
 	// and all worker operations below use that same connection.
@@ -140,25 +131,19 @@ func TestTransferExpiryPostgreSQLAdapterFencesAndRetries(t *testing.T) {
 		t.Helper()
 		err := admin.QueryRowContext(ctx, `SELECT status,error_code,jsonb_array_length(plan_blobs_json)
 			FROM public.fugue_data_transfers WHERE id=$1`, item).Scan(&state, &code, &handles)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		return
 	}
 	run := func(want error, callback RunTransferExpiry) {
 		t.Helper()
 		ran, err := RunTransferExpiryPass(ctx, worker, callback)
-		if !ran || !errors.Is(err, want) {
-			t.Fatalf("transfer pass ran=%v err=%v, want %v", ran, err, want)
-		}
+		testkit.Requiref(t, !(!ran || !errors.Is(err, want)), "transfer pass ran=%v err=%v, want %v", ran, err, want)
 	}
 	store := PostgreSQLTransferExpiry{}
 	seed(preview, false)
 	run(nil, func(ctx context.Context, claim TransferClaim) (TransferExpiryEvidence, error) {
 		list, err := store.ListIdleTransfers(ctx, claim)
-		if err != nil || len(list) != 2 || list[0].ID != item || list[1].ID != other {
-			t.Fatalf("preview candidates = %+v, %v", list, err)
-		}
+		testkit.Requiref(t, !(err != nil || len(list) != 2 || list[0].ID != item || list[1].ID != other), "preview candidates = %+v, %v", list, err)
 		bad := claim
 		bad.Job.Execute = true // Database must reject a forged local execution flag.
 		if _, err = store.PrepareIdleTransfer(ctx, bad, list[0]); !errors.Is(err, ErrClaimLost) {
@@ -172,14 +157,10 @@ func TestTransferExpiryPostgreSQLAdapterFencesAndRetries(t *testing.T) {
 	seed(execute, true)
 	run(ErrIncomplete, func(ctx context.Context, claim TransferClaim) (TransferExpiryEvidence, error) {
 		list, err := store.ListIdleTransfers(ctx, claim)
-		if err != nil || len(list) != 2 {
-			t.Fatalf("execution candidates = %+v, %v", list, err)
-		}
+		testkit.Requiref(t, !(err != nil || len(list) != 2), "execution candidates = %+v, %v", list, err)
 		wrongSession := claim
 		wrongSession.conn, err = admin.Conn(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		defer wrongSession.conn.Close()
 		if _, err = store.ListIdleTransfers(ctx, wrongSession); !errors.Is(err, ErrClaimLost) {
 			t.Fatalf("claim on another session returned %v", err)
@@ -191,9 +172,7 @@ func TestTransferExpiryPostgreSQLAdapterFencesAndRetries(t *testing.T) {
 		}
 		// A different transaction is advancing foreground workspace state.
 		tx, err := admin.BeginTx(ctx, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		defer tx.Rollback()
 		if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('fugue-data-references-v1',0))`); err != nil {
 			t.Fatal(err)
@@ -201,9 +180,7 @@ func TestTransferExpiryPostgreSQLAdapterFencesAndRetries(t *testing.T) {
 		if _, err = store.PrepareIdleTransfer(ctx, claim, list[0]); !errors.Is(err, ErrIncomplete) {
 			t.Fatalf("busy reference fence returned %v", err)
 		}
-		if err := tx.Rollback(); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, tx.Rollback())
 		return ExecuteTransferExpiry(store)(ctx, claim)
 	})
 	// The absent resolver did not drop the handle. Retrying does not
@@ -227,9 +204,7 @@ func TestTransferExpiryPostgreSQLAdapterFencesAndRetries(t *testing.T) {
 	}
 	reconfigured := true
 	store.Resolve = func(_ context.Context, upload OriginalUpload) (model.DataBackend, error) {
-		if upload.TransferID != item || upload.BackendID != original || upload.TenantID != "" || upload.CreatedAt.IsZero() {
-			t.Fatalf("unexpected original upload identity: %+v", upload)
-		}
+		testkit.Requiref(t, !(upload.TransferID != item || upload.BackendID != original || upload.TenantID != "" || upload.CreatedAt.IsZero()), "unexpected original upload identity: %+v", upload)
 		backend := originalBackend
 		if reconfigured {
 			backend.Prefix = "different-prefix"

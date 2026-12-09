@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestArtifactStateUsesNewestExactExpectationRevision(t *testing.T) {
@@ -25,9 +26,7 @@ func TestArtifactStateUsesNewestExactExpectationRevision(t *testing.T) {
 				return model.PlatformConsumerConvergenceStatus{ExpectedConsumerSetID: set.ID, ArtifactKind: set.ArtifactKind, ScopeKey: set.ScopeKey, ExpectedGeneration: set.ExpectedGeneration, Pass: pass}
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method != http.MethodGet {
-					t.Errorf("state inspection mutated: %s", r.Method)
-				}
+				testkit.Checkf(t, r.Method == http.MethodGet, "state inspection mutated: %s", r.Method)
 				switch r.URL.Path {
 				case "/v1/admin/artifacts/release-set":
 					json.NewEncoder(w).Encode(map[string]any{"artifact": artifact})
@@ -95,22 +94,14 @@ func TestArtifactStateUsesNewestExactExpectationRevision(t *testing.T) {
 			c := newCLI(&bytes.Buffer{}, &bytes.Buffer{})
 			view, err := c.loadCurrentArtifactState(client, artifact.ID, "gray")
 			if scenario == "continuous-revision-churn" || scenario == "final-read-fails" {
-				if ExitCodeForError(err) != ExitCodeIndeterminate || view.ConsumersConverged || convergenceReads > artifactStateReadAttempts {
-					t.Fatalf("revision churn became success or unbounded retry: err=%v reads=%d view=%+v", err, convergenceReads, view)
-				}
+				testkit.Requiref(t, !(ExitCodeForError(err) != ExitCodeIndeterminate || view.ConsumersConverged || convergenceReads > artifactStateReadAttempts), "revision churn became success or unbounded retry: err=%v reads=%d view=%+v", err, convergenceReads, view)
 				return
 			}
 			mustNoErr(t, err)
 			want := scenario == "latest-pass" || scenario == "revision-changes" || scenario == "out-of-order"
-			if view.ConsumersConverged != want {
-				t.Fatalf("historical/missing/ambiguous evidence changed newest convergence: want=%v view=%+v", want, view)
-			}
-			if want && (len(view.Convergence) != 1 || view.Convergence[0].ExpectedConsumerSetID == old.ID) {
-				t.Fatal("history remained in the current state projection", view)
-			}
-			if scenario == "revision-changes" && (convergenceReads != 2 || view.Convergence[0].ExpectedConsumerSetID != newest.ID) {
-				t.Fatal("revision change was not reread within a bound", view)
-			}
+			testkit.Requiref(t, view.ConsumersConverged == want, "historical/missing/ambiguous evidence changed newest convergence: want=%v view=%+v", want, view)
+			testkit.Require(t, !(want && (len(view.Convergence) != 1 || view.Convergence[0].ExpectedConsumerSetID == old.ID)), "history remained in the current state projection", view)
+			testkit.Require(t, !(scenario == "revision-changes" && (convergenceReads != 2 || view.Convergence[0].ExpectedConsumerSetID != newest.ID)), "revision change was not reread within a bound", view)
 		})
 	}
 }

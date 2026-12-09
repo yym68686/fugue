@@ -15,6 +15,7 @@ import (
 	"fugue/internal/auth"
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -33,13 +34,9 @@ func TestCloudflareR2DataWorkspacePushPullIntegration(t *testing.T) {
 		t.Fatalf("init store: %v", err)
 	}
 	tenant, err := stateStore.CreateTenant("R2 Data Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	testkit.NoErrf(t, err, "create tenant: %v", err)
 	_, secret, err := stateStore.CreateAPIKey(tenant.ID, "data", []string{"data.read", "data.write", "data.delete", "data.grant", "data.admin"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	testkit.NoErrf(t, err, "create api key: %v", err)
 	backend, err := stateStore.CreateDataBackend(model.DataBackend{
 		TenantID: tenant.ID,
 		Name:     "r2-integration",
@@ -55,9 +52,7 @@ func TestCloudflareR2DataWorkspacePushPullIntegration(t *testing.T) {
 		},
 		Capabilities: model.DataBackendCapabilitiesForProvider(model.DataBackendProviderCloudflareR2),
 	})
-	if err != nil {
-		t.Fatalf("create backend: %v", err)
-	}
+	testkit.NoErrf(t, err, "create backend: %v", err)
 	server := api.NewServer(stateStore, auth.New(stateStore, ""), nil, api.ServerConfig{})
 	httpServer := httptest.NewServer(server.Handler())
 	defer httpServer.Close()
@@ -76,13 +71,9 @@ func TestCloudflareR2DataWorkspacePushPullIntegration(t *testing.T) {
 		StorageBackendID: backend.ID,
 		Assets:           []model.DataAsset{{Name: "data", Path: "./data"}},
 	})
-	if err != nil {
-		t.Fatalf("create workspace: %v", err)
-	}
+	testkit.NoErrf(t, err, "create workspace: %v", err)
 	pushOut := runDataCLIInDir(t, sourceDir, "--base-url", httpServer.URL, "--token", secret, "data", "push", "--version", "r2-e2e")
-	if !strings.Contains(pushOut, "r2-e2e") {
-		t.Fatalf("expected push output to mention r2-e2e, got %s", pushOut)
-	}
+	testkit.Requiref(t, strings.Contains(pushOut, "r2-e2e"), "expected push output to mention r2-e2e, got %s", pushOut)
 
 	targetDir := filepath.Join(t.TempDir(), "r2-target")
 	if err := os.MkdirAll(targetDir, 0o755); err != nil {
@@ -90,13 +81,9 @@ func TestCloudflareR2DataWorkspacePushPullIntegration(t *testing.T) {
 	}
 	runDataCLIInDir(t, targetDir, "--base-url", httpServer.URL, "--token", secret, "data", "workspace", "use", "r2-training-project")
 	pullOut := runDataCLIInDir(t, targetDir, "--base-url", httpServer.URL, "--token", secret, "data", "pull")
-	if !strings.Contains(pullOut, "Restored version r2-e2e") {
-		t.Fatalf("expected pull output to mention restored r2-e2e, got %s", pullOut)
-	}
+	testkit.Requiref(t, strings.Contains(pullOut, "Restored version r2-e2e"), "expected pull output to mention restored r2-e2e, got %s", pullOut)
 	restored, err := os.ReadFile(filepath.Join(targetDir, "data", "sample.txt"))
-	if err != nil {
-		t.Fatalf("read restored R2 file: %v", err)
-	}
+	testkit.NoErrf(t, err, "read restored R2 file: %v", err)
 	if string(restored) != "training-data-r2-e2e" {
 		t.Fatalf("unexpected restored R2 content %q", string(restored))
 	}

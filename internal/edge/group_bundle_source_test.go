@@ -21,6 +21,7 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/edgegroupfront"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestEdgeControlRouteSourceSurvivesCoreBlackholeAndRejectsGroupReplayAndBlackhole(t *testing.T) {
@@ -48,9 +49,7 @@ func TestEdgeControlRouteSourceSurvivesCoreBlackholeAndRejectsGroupReplayAndBlac
 			request.URL.Query().Get("edge_id") != edgeID || request.URL.Query().Get("edge_group_id") != groupID {
 			t.Fatalf("unexpected route request: %s %s", request.Method, request.URL.String())
 		}
-		if strings.Contains(request.URL.String(), readerToken) {
-			t.Fatal("reader token leaked into route URL")
-		}
+		testkit.Require(t, !strings.Contains(request.URL.String(), readerToken), "reader token leaked into route URL")
 		publicationMu.Lock()
 		observed := current
 		publicationMu.Unlock()
@@ -67,9 +66,7 @@ func TestEdgeControlRouteSourceSurvivesCoreBlackholeAndRejectsGroupReplayAndBlac
 	}))
 	defer routeServer.Close()
 	caddy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/load" {
-			t.Error("unexpected Caddy operation", r.Method, r.URL.Path)
-		}
+		testkit.Check(t, !(r.Method != http.MethodPost || r.URL.Path != "/load"), "unexpected Caddy operation", r.Method, r.URL.Path)
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer caddy.Close()
@@ -95,9 +92,7 @@ func TestEdgeControlRouteSourceSurvivesCoreBlackholeAndRejectsGroupReplayAndBlac
 	defer service.cancelCurrentCaddyWarmup()
 	mustNoErr(t, service.SyncOnce(context.Background()))
 	status := service.Status()
-	if status.RouteBundleSource != edgeControlRouteSourceV1 || status.PublicationSequence != 1 || status.RecoveryEpoch != 0 || status.ServingGeneration != "generation-one" {
-		t.Fatalf("unexpected first publication status: %+v", status)
-	}
+	testkit.Requiref(t, !(status.RouteBundleSource != edgeControlRouteSourceV1 || status.PublicationSequence != 1 || status.RecoveryEpoch != 0 || status.ServingGeneration != "generation-one"), "unexpected first publication status: %+v", status)
 
 	// An HTTP 200 replay cannot advance the worker's durable publication CAS.
 	service.mu.Lock()
@@ -127,9 +122,7 @@ func TestEdgeControlRouteSourceSurvivesCoreBlackholeAndRejectsGroupReplayAndBlac
 		t.Fatalf("catastrophic candidate did not preserve the group LKG: %+v", got)
 	}
 	state, healthy, serving, bootstrap := inventoryProducerHealth(service.Status(), service.Config)
-	if state != model.EdgeHealthHealthy || !healthy || !serving || bootstrap || !service.Status().StaleCache {
-		t.Fatal("rejected signed candidate invalidated the applied LKG's serving inventory")
-	}
+	testkit.Require(t, !(state != model.EdgeHealthHealthy || !healthy || !serving || bootstrap || !service.Status().StaleCache), "rejected signed candidate invalidated the applied LKG's serving inventory")
 
 	// A process restart verifies and restores the independently signed group LKG
 	// without consulting Core.
@@ -187,12 +180,10 @@ func TestRouteBundleSourceFromEnvIsIndependentFromHeartbeatAPI(t *testing.T) {
 	t.Setenv("FUGUE_EDGE_ROUTE_BUNDLE_VERIFIER_KEYRING_FILE", "/var/run/secrets/fugue-edge/bundle-verifier/keyring.json")
 	heartbeat := config.EdgeFromEnv()
 	routes := RouteBundleSourceFromEnv()
-	if heartbeat.APIURL != "https://api.example.test" ||
+	testkit.Requiref(t, !(heartbeat.APIURL != "https://api.example.test" ||
 		routes.URL != "http://edge-control-us.fugue-system.svc:8092/v1/edge/routes" ||
 		routes.TokenFile != "/var/run/secrets/fugue-edge/route-reader/token" ||
-		routes.VerifierKeyringFile != "/var/run/secrets/fugue-edge/bundle-verifier/keyring.json" {
-		t.Fatalf("edge route source was not independently configured: heartbeat=%+v routes=%+v", heartbeat, routes)
-	}
+		routes.VerifierKeyringFile != "/var/run/secrets/fugue-edge/bundle-verifier/keyring.json"), "edge route source was not independently configured: heartbeat=%+v routes=%+v", heartbeat, routes)
 }
 
 func TestProductionEdgeServiceRequiresEdgeControlRouteSource(t *testing.T) {
@@ -282,25 +273,15 @@ func TestInactiveWorkerLoadsCandidateWithoutChangingActiveWorkerOrAuthority(t *t
 	mustNoErr(t, active.SyncOnce(context.Background()))
 	mustNoErr(t, inactive.SyncOnce(context.Background()))
 	activeStatus, inactiveStatus := active.Status(), inactive.Status()
-	if activeStatus.CandidateBundleLoaded || activeStatus.ServingGeneration != "generation-current" || activeStatus.RouteCount != 2 {
-		t.Fatalf("active worker was changed by candidate loading: %+v", activeStatus)
-	}
-	if !inactiveStatus.CandidateBundleLoaded || inactiveStatus.CandidateRecordDigest != candidateRecord ||
+	testkit.Requiref(t, !(activeStatus.CandidateBundleLoaded || activeStatus.ServingGeneration != "generation-current" || activeStatus.RouteCount != 2), "active worker was changed by candidate loading: %+v", activeStatus)
+	testkit.Requiref(t, !(!inactiveStatus.CandidateBundleLoaded || inactiveStatus.CandidateRecordDigest != candidateRecord ||
 		inactiveStatus.CandidateReleaseRecordDigest != releaseRecord || inactiveStatus.CandidateWorkerSlot != model.EdgeSlotB ||
-		inactiveStatus.ServingGeneration != "generation-candidate" || inactiveStatus.RouteCount != 1 {
-		t.Fatalf("inactive worker did not bind the candidate: %+v", inactiveStatus)
-	}
+		inactiveStatus.ServingGeneration != "generation-candidate" || inactiveStatus.RouteCount != 1), "inactive worker did not bind the candidate: %+v", inactiveStatus)
 	activeBundle, ok := active.Bundle()
-	if !ok || len(activeBundle.Routes) != 2 || activeBundle.Routes[0].Hostname != "candidate-canary.example.test" {
-		t.Fatalf("ordinary current bundle changed: %+v", activeBundle)
-	}
+	testkit.Requiref(t, !(!ok || len(activeBundle.Routes) != 2 || activeBundle.Routes[0].Hostname != "candidate-canary.example.test"), "ordinary current bundle changed: %+v", activeBundle)
 	activation, exists, err := edgegroupfront.ReadActivationState(activationFile)
-	if err != nil || !exists || activation.ActiveSlot != model.EdgeSlotA || activation.Generation != 1 {
-		t.Fatalf("candidate loading changed CurrentAuthority: state=%+v exists=%t err=%v", activation, exists, err)
-	}
-	if currentRequests != 1 || candidateRequests != 1 {
-		t.Fatalf("route source selection current=%d candidate=%d", currentRequests, candidateRequests)
-	}
+	testkit.Requiref(t, !(err != nil || !exists || activation.ActiveSlot != model.EdgeSlotA || activation.Generation != 1), "candidate loading changed CurrentAuthority: state=%+v exists=%t err=%v", activation, exists, err)
+	testkit.Requiref(t, !(currentRequests != 1 || candidateRequests != 1), "route source selection current=%d candidate=%d", currentRequests, candidateRequests)
 }
 
 func TestInactiveWorkerTreatsEmptyCandidateAsHealthyLKG(t *testing.T) {
@@ -315,9 +296,7 @@ func TestInactiveWorkerTreatsEmptyCandidateAsHealthyLKG(t *testing.T) {
 	activationFile := writeInventoryActivationFixture(t, time.Now().UTC(), groupID, model.EdgeSlotA, strings.Repeat("1", 40))
 	current := signedEdgeControlTestBundle(groupID, "generation-current", 1, 0, keyID, key)
 	routeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
-		if request.URL.Path != edgeControlCandidateBundlePath {
-			t.Fatalf("unexpected route path %q", request.URL.Path)
-		}
+		testkit.Requiref(t, request.URL.Path == edgeControlCandidateBundlePath, "unexpected route path %q", request.URL.Path)
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer routeServer.Close()
@@ -332,19 +311,15 @@ func TestInactiveWorkerTreatsEmptyCandidateAsHealthyLKG(t *testing.T) {
 	service.recordSyncSuccess(current, strconv.Quote(current.Version), time.Now().UTC(), false)
 	mustNoErr(t, service.SyncOnce(context.Background()))
 	status := service.Status()
-	if !status.Healthy || status.StaleCache || status.LastError != "" || status.ServingGeneration != current.Generation {
-		t.Fatalf("empty candidate degraded cached worker: %+v", status)
-	}
+	testkit.Requiref(t, !(!status.Healthy || status.StaleCache || status.LastError != "" || status.ServingGeneration != current.Generation), "empty candidate degraded cached worker: %+v", status)
 
 	// A settled inactive slot continues to receive 204 after its immutable
 	// candidate has been cleared. Bundle age remains visible, but it must not
 	// make the standby DaemonSet unready or block the next safe transition.
 	service.recordNoCandidate(current.ValidUntil.Add(service.Config.MaxStale + time.Minute))
 	status = service.Status()
-	if !status.Healthy || !status.StaleCache || !status.MaxStaleExceeded || status.Status != "degraded" ||
-		status.DegradedReason != "inactive candidate is empty; retaining standby LKG beyond max_stale" {
-		t.Fatalf("expired inactive standby was not ready and degraded: %+v", status)
-	}
+	testkit.Requiref(t, !(!status.Healthy || !status.StaleCache || !status.MaxStaleExceeded || status.Status != "degraded" ||
+		status.DegradedReason != "inactive candidate is empty; retaining standby LKG beyond max_stale"), "expired inactive standby was not ready and degraded: %+v", status)
 	recorder := httptest.NewRecorder()
 	service.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/readyz", nil))
 	if recorder.Code != http.StatusOK {
@@ -353,9 +328,7 @@ func TestInactiveWorkerTreatsEmptyCandidateAsHealthyLKG(t *testing.T) {
 
 	service.recordNoCandidate(current.ValidUntil.Add(edgeEmergencyLKGMaxAge + time.Minute))
 	status = service.Status()
-	if status.Healthy || status.Status != "unhealthy" {
-		t.Fatalf("inactive standby exceeded emergency retention but remained ready: %+v", status)
-	}
+	testkit.Requiref(t, !(status.Healthy || status.Status != "unhealthy"), "inactive standby exceeded emergency retention but remained ready: %+v", status)
 	recorder = httptest.NewRecorder()
 	service.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/readyz", nil))
 	if recorder.Code != http.StatusServiceUnavailable {
@@ -368,9 +341,7 @@ func TestInactiveWorkerTreatsEmptyCandidateAsHealthyLKG(t *testing.T) {
 	service.mu.Unlock()
 	service.recordNoCandidate(current.ValidUntil.Add(service.Config.MaxStale + time.Minute))
 	status = service.Status()
-	if status.Healthy || status.Status != "caddy-error" || status.CaddyLastError == "" {
-		t.Fatalf("inactive standby candidate exception masked Caddy failure: %+v", status)
-	}
+	testkit.Requiref(t, !(status.Healthy || status.Status != "caddy-error" || status.CaddyLastError == ""), "inactive standby candidate exception masked Caddy failure: %+v", status)
 }
 
 func TestEmptyCandidateRetriesFailedCaddyWithVerifiedCache(t *testing.T) {
@@ -383,9 +354,7 @@ func TestEmptyCandidateRetriesFailedCaddyWithVerifiedCache(t *testing.T) {
 	activationFile := writeInventoryActivationFixture(t, time.Now().UTC(), groupID, model.EdgeSlotA, strings.Repeat("1", 40))
 	activationBefore, _ := os.ReadFile(activationFile)
 	routes := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != edgeControlCandidateBundlePath {
-			t.Error("unexpected serving source", r.URL.Path)
-		}
+		testkit.Check(t, r.URL.Path == edgeControlCandidateBundlePath, "unexpected serving source", r.URL.Path)
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer routes.Close()
@@ -395,9 +364,7 @@ func TestEmptyCandidateRetriesFailedCaddyWithVerifiedCache(t *testing.T) {
 		mu.Lock()
 		defer mu.Unlock()
 		attempts++
-		if r.Method != http.MethodPost || r.URL.Path != "/load" {
-			t.Error("unexpected Caddy operation", r.Method, r.URL.Path)
-		}
+		testkit.Check(t, !(r.Method != http.MethodPost || r.URL.Path != "/load"), "unexpected Caddy operation", r.Method, r.URL.Path)
 		if !ready {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
@@ -416,29 +383,21 @@ func TestEmptyCandidateRetriesFailedCaddyWithVerifiedCache(t *testing.T) {
 		t.Fatal("startup apply unexpectedly succeeded")
 	}
 	mustNoErr(t, service.SyncOnce(context.Background()))
-	if service.Status().Healthy || service.Status().CaddyLastError == "" {
-		t.Fatal("failed retry masked Caddy failure")
-	}
+	testkit.Require(t, !(service.Status().Healthy || service.Status().CaddyLastError == ""), "failed retry masked Caddy failure")
 	mu.Lock()
 	ready = true
 	mu.Unlock()
 	mustNoErr(t, service.SyncOnce(context.Background()))
 	status := service.Status()
-	if !status.Healthy || status.CaddyLastError != "" || status.CaddyAppliedVersion != bundle.Version || service.metricSnapshot().Metrics.CaddyRouteCount == 0 {
-		t.Fatalf("empty candidate never recovered cached Caddy: %+v", status)
-	}
+	testkit.Requiref(t, !(!status.Healthy || status.CaddyLastError != "" || status.CaddyAppliedVersion != bundle.Version || service.metricSnapshot().Metrics.CaddyRouteCount == 0), "empty candidate never recovered cached Caddy: %+v", status)
 	mu.Lock()
 	count := attempts
 	mu.Unlock()
-	if count != 3 {
-		t.Fatalf("expected startup and two bounded sync attempts, got %d", count)
-	}
+	testkit.Requiref(t, count == 3, "expected startup and two bounded sync attempts, got %d", count)
 	cacheAfter, _ := os.ReadFile(service.Config.CachePath)
 	activationAfter, _ := os.ReadFile(activationFile)
 	publicationAfter, current := service.currentRoutePublicationAndBundle()
-	if string(cacheBefore) != string(cacheAfter) || string(activationBefore) != string(activationAfter) || publicationBefore != publicationAfter || current.Version != bundle.Version || !current.ValidUntil.Equal(bundle.ValidUntil) {
-		t.Fatal("Caddy recovery changed artifact, lease or traffic authority")
-	}
+	testkit.Require(t, !(string(cacheBefore) != string(cacheAfter) || string(activationBefore) != string(activationAfter) || publicationBefore != publicationAfter || current.Version != bundle.Version || !current.ValidUntil.Equal(bundle.ValidUntil)), "Caddy recovery changed artifact, lease or traffic authority")
 }
 
 func TestInactiveWorkerRejectsEmptyCandidateAfterActivationChanges(t *testing.T) {
@@ -493,9 +452,7 @@ func TestCandidateRouteSourceRejectsActivationChangeAndCrossSlotRecord(t *testin
 	}, log.New(io.Discard, "", 0))
 	mustNoErr(t, validateEdgeControlRouteSourceConfig(service.edgeRouteSourceConfig()))
 	selection, err := service.selectRouteBundleSource()
-	if err != nil || !selection.candidate {
-		t.Fatalf("inactive candidate selection failed: selection=%+v err=%v", selection, err)
-	}
+	testkit.Requiref(t, !(err != nil || !selection.candidate), "inactive candidate selection failed: selection=%+v err=%v", selection, err)
 	if _, err := edgegroupfront.ApplyActivationCAS(activationFile, edgegroupfront.ActivationCASRequest{
 		GroupID: "edge-group-country-us", ExpectedGeneration: 1, ExpectedSlot: model.EdgeSlotA, TargetSlot: model.EdgeSlotB,
 		BundleGeneration: "bundle-generation-2", WorkerSourceCommit: strings.Repeat("2", 40),
@@ -535,13 +492,9 @@ func TestHeartbeatServingAuthorityFollowsFrontActiveSlot(t *testing.T) {
 	}
 
 	active, known := newWorker(model.EdgeSlotB).servingActiveForHeartbeat()
-	if !known || !active {
-		t.Fatalf("front-selected B slot was not reported active: known=%t active=%t", known, active)
-	}
+	testkit.Requiref(t, !(!known || !active), "front-selected B slot was not reported active: known=%t active=%t", known, active)
 	inactive, known := newWorker(model.EdgeSlotA).servingActiveForHeartbeat()
-	if !known || inactive {
-		t.Fatalf("standby A slot was reported active: known=%t active=%t", known, inactive)
-	}
+	testkit.Requiref(t, !(!known || inactive), "standby A slot was reported active: known=%t active=%t", known, inactive)
 }
 
 func TestActiveWorkerRejectsCurrentPublicationOutsideActivationGeneration(t *testing.T) {
@@ -584,9 +537,7 @@ func TestActiveWorkerAcceptsOnlyActivationBoundCurrentRefresh(t *testing.T) {
 		})
 	}
 	generation, sequence, recovery, err := parseActivatedPublicationVersion("routes-current.p11341.r109")
-	if err != nil || generation != "routes-current" || sequence != 11341 || recovery != 109 {
-		t.Fatalf("activation publication version was not parsed exactly: generation=%q sequence=%d recovery=%d err=%v", generation, sequence, recovery, err)
-	}
+	testkit.Requiref(t, !(err != nil || generation != "routes-current" || sequence != 11341 || recovery != 109), "activation publication version was not parsed exactly: generation=%q sequence=%d recovery=%d err=%v", generation, sequence, recovery, err)
 }
 
 func TestActivatedCandidateAttestationFollowsPromotedCurrentPublications(t *testing.T) {
@@ -601,26 +552,20 @@ func TestActivatedCandidateAttestationFollowsPromotedCurrentPublications(t *test
 		PublicationSequence: 11502, RecoveryEpoch: 41,
 	}
 	promoted = retainActivatedCandidateAttestation(selection, model.EdgeSlotB, loadedCandidate, promoted)
-	if promoted.Candidate || promoted.CandidateRecord != loadedCandidate.CandidateRecord ||
-		promoted.ReleaseRecord != loadedCandidate.ReleaseRecord || promoted.WorkerSlot != loadedCandidate.WorkerSlot || promoted.CandidatePublicationSequence != loadedCandidate.PublicationSequence {
-		t.Fatalf("promoted current lost candidate attestation: %+v", promoted)
-	}
+	testkit.Requiref(t, !(promoted.Candidate || promoted.CandidateRecord != loadedCandidate.CandidateRecord ||
+		promoted.ReleaseRecord != loadedCandidate.ReleaseRecord || promoted.WorkerSlot != loadedCandidate.WorkerSlot || promoted.CandidatePublicationSequence != loadedCandidate.PublicationSequence), "promoted current lost candidate attestation: %+v", promoted)
 	refreshed := promoted
 	refreshed.Generation = "current-refresh"
 	refreshed.PublicationSequence++
 	refreshed.CandidatePublicationSequence = 0
 	refreshed.CandidateRecord, refreshed.ReleaseRecord, refreshed.WorkerSlot = "", "", ""
 	refreshed = retainActivatedCandidateAttestation(selection, model.EdgeSlotB, promoted, refreshed)
-	if refreshed.CandidateRecord != "" || refreshed.ReleaseRecord != "" || refreshed.WorkerSlot != "" || refreshed.CandidatePublicationSequence != 0 {
-		t.Fatalf("new current publication retained stale release attestation: %+v", refreshed)
-	}
+	testkit.Requiref(t, !(refreshed.CandidateRecord != "" || refreshed.ReleaseRecord != "" || refreshed.WorkerSlot != "" || refreshed.CandidatePublicationSequence != 0), "new current publication retained stale release attestation: %+v", refreshed)
 	samePublication := promoted
 	samePublication.CandidateRecord, samePublication.ReleaseRecord, samePublication.WorkerSlot = "", "", ""
 	samePublication.Candidate = false
 	samePublication = retainActivatedCandidateAttestation(selection, model.EdgeSlotB, promoted, samePublication)
-	if samePublication.CandidateRecord != loadedCandidate.CandidateRecord || samePublication.CandidatePublicationSequence != loadedCandidate.PublicationSequence {
-		t.Fatalf("same current publication lost release attestation: %+v", samePublication)
-	}
+	testkit.Requiref(t, !(samePublication.CandidateRecord != loadedCandidate.CandidateRecord || samePublication.CandidatePublicationSequence != loadedCandidate.PublicationSequence), "same current publication lost release attestation: %+v", samePublication)
 	otherSlotCurrent := promoted
 	otherSlotCurrent.CandidateRecord, otherSlotCurrent.ReleaseRecord, otherSlotCurrent.WorkerSlot = "", "", ""
 	if got := retainActivatedCandidateAttestation(selection, model.EdgeSlotA, loadedCandidate, otherSlotCurrent); got.CandidateRecord != "" {
@@ -658,14 +603,10 @@ func TestLegacyCacheDropsUnboundPromotedAttestation(t *testing.T) {
 		CandidateWorkerSlot: model.EdgeSlotB, Bundle: model.EdgeRouteBundle{EdgeGroupID: "edge-group-country-us", Generation: "routes"},
 	}
 	metadata := routePublicationFromCache(cached)
-	if metadata.CandidateRecord != "" || metadata.ReleaseRecord != "" || metadata.WorkerSlot != "" || metadata.CandidatePublicationSequence != 0 {
-		t.Fatalf("legacy promoted cache retained unbound attestation: %+v", metadata)
-	}
+	testkit.Requiref(t, !(metadata.CandidateRecord != "" || metadata.ReleaseRecord != "" || metadata.WorkerSlot != "" || metadata.CandidatePublicationSequence != 0), "legacy promoted cache retained unbound attestation: %+v", metadata)
 	cached.Candidate = true
 	metadata = routePublicationFromCache(cached)
-	if metadata.CandidatePublicationSequence != cached.PublicationSequence || metadata.CandidateRecord != cached.CandidateRecordDigest {
-		t.Fatalf("legacy candidate cache lost its publication binding: %+v", metadata)
-	}
+	testkit.Requiref(t, !(metadata.CandidatePublicationSequence != cached.PublicationSequence || metadata.CandidateRecord != cached.CandidateRecordDigest), "legacy candidate cache lost its publication binding: %+v", metadata)
 }
 
 func TestCandidatePublicationCanPromoteToCurrentOnRecoveryAdvance(t *testing.T) {

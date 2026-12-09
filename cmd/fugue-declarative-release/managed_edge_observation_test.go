@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/declarativerelease"
 	"fugue/internal/model/edgecohort"
+	"fugue/internal/testkit"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -30,13 +31,9 @@ func TestHeldWorkerFinalObservationUsesSameFrozenMembersAsActivation(t *testing.
 	}
 	cluster := &kubectlCluster{edgeCohorts: map[string]edgecohort.Snapshot{group: {Group: group, Expected: 1, Suspended: map[string]bool{"limited": true}}}}
 	filtered, count, err := cluster.edgeObservationMembers(release, workload, pods)
-	if err != nil || count == nil || *count != 1 {
-		t.Fatal(count, err)
-	}
+	testkit.Require(t, !(err != nil || count == nil || *count != 1), count, err)
 	result, err := parseObservationWithCohort(workload, filtered, release, count)
-	if err != nil || result.Desired != 1 || result.Ready != 1 || result.Updated != 1 {
-		t.Fatal("final observation still waits for a held process", result, err)
-	}
+	testkit.Require(t, !(err != nil || result.Desired != 1 || result.Ready != 1 || result.Updated != 1), "final observation still waits for a held process", result, err)
 	for _, scenario := range []string{"missing", "duplicate", "wrong-owner", "stale-node", "unready"} {
 		p := *good.DeepCopy()
 		values := []corev1.Pod{p, old}
@@ -59,8 +56,6 @@ func TestHeldWorkerFinalObservationUsesSameFrozenMembersAsActivation(t *testing.
 		if err == nil {
 			_, err = parseObservationWithCohort(workload, filtered, release, count)
 		}
-		if err == nil {
-			t.Fatal("unproven member accepted", scenario)
-		}
+		testkit.Require(t, err != nil, "unproven member accepted", scenario)
 	}
 }

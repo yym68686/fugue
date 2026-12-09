@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"fugue/internal/store/internal/storagepolicy"
+	"fugue/internal/testkit"
 )
 
 type storagePolicySnapshot = storagepolicy.Snapshot
@@ -59,7 +60,5 @@ func TestStoreRunsStoragePolicy(t *testing.T) {
 	for s.StoragePolicy() != p && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
 	}
-	if s.StoragePolicy() != p {
-		t.Fatal("policy not loaded")
-	}
+	testkit.Require(t, s.StoragePolicy() == p, "policy not loaded")
 }

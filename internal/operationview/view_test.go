@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 type representativeReads struct {
@@ -95,9 +96,7 @@ func TestProjectionNeverLinksADifferentTenantOrApp(t *testing.T) {
 		},
 	}
 	AttachQueuedDeploy(read, &op)
-	if op.QueuedDeployOperationID != "related" {
-		t.Fatalf("linked %q", op.QueuedDeployOperationID)
-	}
+	testkit.Requiref(t, op.QueuedDeployOperationID == "related", "linked %q", op.QueuedDeployOperationID)
 }
 
 func TestTimingProjectionNeverChangesOriginalAttempt(t *testing.T) {
@@ -110,7 +109,5 @@ func TestTimingProjectionNeverChangesOriginalAttempt(t *testing.T) {
 	if err := ProjectFirstDeployStarts(t.Context(), reads, page); err != nil || !page[0].StartedAt.Equal(first) {
 		t.Fatalf("projection failed: %v, %v", page[0].StartedAt, err)
 	}
-	if !original.StartedAt.Equal(retry) || !reflect.DeepEqual(reads.timingIDs, []string{"deploy"}) {
-		t.Fatal("projection changed the attempt snapshot or requested unrelated evidence")
-	}
+	testkit.Require(t, !(!original.StartedAt.Equal(retry) || !reflect.DeepEqual(reads.timingIDs, []string{"deploy"})), "projection changed the attempt snapshot or requested unrelated evidence")
 }

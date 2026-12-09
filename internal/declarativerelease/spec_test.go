@@ -1,6 +1,7 @@
 package declarativerelease
 
 import (
+	"fugue/internal/testkit"
 	"reflect"
 	"strings"
 	"testing"
@@ -140,9 +141,7 @@ func TestBuildPlanRequiresSameCommitIntent(t *testing.T) {
 		"deploy/releases/api/intent.json",
 	})
 	mustNoErr(t, err)
-	if len(plan.Releases) != 1 || plan.Releases[0].ComponentID != "api" {
-		t.Fatalf("unexpected release plan: %+v", plan)
-	}
+	testkit.Requiref(t, !(len(plan.Releases) != 1 || plan.Releases[0].ComponentID != "api"), "unexpected release plan: %+v", plan)
 	if len(plan.Releases[0].ChangedPaths) != 1 || plan.Releases[0].ChangedPaths[0] != "internal/api/server.go" {
 		t.Fatalf("unexpected API changed paths: %+v", plan.Releases[0].ChangedPaths)
 	}
@@ -282,9 +281,7 @@ func TestBindIntentsLocksPlanAndConsecutiveProductionAtom(t *testing.T) {
 	previous.ExpectedPreviousOCIRevision = previous.ExpectedPreviousConfigSHA
 	bound, err := BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous}, map[string]string{"api": testSHA1})
 	mustNoErr(t, err)
-	if !digestPattern.MatchString(bound.PlanDigest) || !digestPattern.MatchString(bound.Releases[0].IntentDigest) {
-		t.Fatalf("bound plan is missing canonical digests: %+v", bound)
-	}
+	testkit.Requiref(t, !(!digestPattern.MatchString(bound.PlanDigest) || !digestPattern.MatchString(bound.Releases[0].IntentDigest)), "bound plan is missing canonical digests: %+v", bound)
 	if bound.Releases[0].Artifact.Repository != "ghcr.io/example/fugue-api" || bound.Releases[0].Concurrency != "fugue-production-api" {
 		t.Fatalf("bound plan lost static release mechanics: %+v", bound.Releases[0])
 	}
@@ -379,9 +376,7 @@ func TestBindIntentsKeepsSharedFailedAtomIntentsComponentScoped(t *testing.T) {
 		t.Fatalf("shared failed atom lost a component release: %+v", bound.Releases)
 	}
 	for _, release := range bound.Releases {
-		if release.SupersedesFailedConfigSHA != failedSHA || release.ExpectedPreviousConfigSHA != testSHA1 {
-			t.Fatalf("component-scoped failed intent was not bound: %+v", release)
-		}
+		testkit.Requiref(t, !(release.SupersedesFailedConfigSHA != failedSHA || release.ExpectedPreviousConfigSHA != testSHA1), "component-scoped failed intent was not bound: %+v", release)
 	}
 }
 

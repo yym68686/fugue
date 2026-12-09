@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -18,16 +19,12 @@ func TestRedundantAvailabilityReturnsCachedRetryAddresses(t *testing.T) {
 		OrderedEdgeIDs: []string{"edge-b", "edge-a"}, RecoverySuccesses: 2, RecoveryMinSeconds: 10,
 	}
 	answers, _, _ := rrForEdgeDNSRecordWithGeoAuditAt(record, record.Name, dns.TypeA, dnsGeoHint{}, nil, nil, time.Now())
-	if len(answers) != 2 {
-		t.Fatalf("caching client has no address to retry after primary exit: %v", answers)
-	}
+	testkit.Requiref(t, len(answers) == 2, "caching client has no address to retry after primary exit: %v", answers)
 	// Existing policies must retain their single-answer semantics.
 	record.AnswerPolicy.Availability.Version = model.DNSAvailabilityVersion
 	record.AnswerPolicy.Availability.MaxAnswers = 0
 	answers, _, _ = rrForEdgeDNSRecordWithGeoAuditAt(record, record.Name, dns.TypeA, dnsGeoHint{}, nil, nil, time.Now())
-	if len(answers) != 1 {
-		t.Fatal("legacy policy silently changed", answers)
-	}
+	testkit.Require(t, len(answers) == 1, "legacy policy silently changed", answers)
 }
 
 func redundantTestPolicy() *model.DNSAvailabilityPolicy {
@@ -80,13 +77,9 @@ func TestRedundantAvailabilityIncludesOnlyAuthorizedHealthyDistinctEdges(t *test
 			}
 			before, _ := json.Marshal(record)
 			answers, _, _ := rrForEdgeDNSRecordWithGeoAuditAt(record, record.Name, kind, dnsGeoHint{}, local, peer, time.Now())
-			if len(answers) != want {
-				t.Fatalf("%s: wanted %d answers, got %v", scenario, want, answers)
-			}
+			testkit.Requiref(t, len(answers) == want, "%s: wanted %d answers, got %v", scenario, want, answers)
 			after, _ := json.Marshal(record)
-			if !reflect.DeepEqual(before, after) {
-				t.Fatal("answering changed signed policy")
-			}
+			testkit.Require(t, reflect.DeepEqual(before, after), "answering changed signed policy")
 		})
 	}
 }
@@ -131,13 +124,9 @@ func TestRedundantAvailabilityActualAnswerReplaysAndKeepsProofGates(t *testing.T
 			if scenario == "ready" {
 				want = 2
 			}
-			if receipt.RCode != dns.RcodeSuccess || len(receipt.RRSet) != want {
-				t.Fatalf("proof gates changed: %+v", receipt)
-			}
+			testkit.Requiref(t, !(receipt.RCode != dns.RcodeSuccess || len(receipt.RRSet) != want), "proof gates changed: %+v", receipt)
 			replay, err := ReplayDNSDecision(receipt)
-			if err != nil || !replay.Matched || !slices.Equal(replay.RRSet, receipt.RRSet) {
-				t.Fatal("redundant answer cannot be replayed", replay, err)
-			}
+			testkit.Require(t, !(err != nil || !replay.Matched || !slices.Equal(replay.RRSet, receipt.RRSet)), "redundant answer cannot be replayed", replay, err)
 		})
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func availabilityCompileFixture() CompileRequest {
@@ -26,18 +27,12 @@ func TestAvailabilityCompilationBindsExactPolicyWithoutGrantingReadiness(t *test
 	mustNoErr(t, err)
 	views := compiledQueryViews(t, result)
 	policy := views[0].Records[0].AnswerPolicy.Availability
-	if !reflect.DeepEqual(policy, &input.Policy.DNSQueryPolicy.AvailabilityRoutes[0].Policy) {
-		t.Fatal("availability declaration lost")
-	}
+	testkit.Require(t, reflect.DeepEqual(policy, &input.Policy.DNSQueryPolicy.AvailabilityRoutes[0].Policy), "availability declaration lost")
 	for _, candidate := range views[0].Records[0].Candidates {
-		if candidate.Healthy || candidate.RouteReady || candidate.TLSReady {
-			t.Fatal("compiler invented readiness")
-		}
+		testkit.Require(t, !(candidate.Healthy || candidate.RouteReady || candidate.TLSReady), "compiler invented readiness")
 	}
 	after, _ := json.Marshal(input)
-	if string(before) != string(after) {
-		t.Fatal("compile changed signed input")
-	}
+	testkit.Require(t, string(before) == string(after), "compile changed signed input")
 	raw, _ := json.Marshal(result.DNSArtifact.Content["consumer_views"])
 	var consumers []DNSConsumerView
 	_ = json.Unmarshal(raw, &consumers)
@@ -60,16 +55,12 @@ func TestAvailabilityCompilationBindsExactPolicyWithoutGrantingReadiness(t *test
 			case "version":
 				p.Version = "unknown"
 			}
-			if ValidateDNSQueryViews(changed, flattenedRecords(t, result), consumers, &plan, input.Policy) == nil {
-				t.Fatal("modified availability authority accepted")
-			}
+			testkit.Require(t, ValidateDNSQueryViews(changed, flattenedRecords(t, result), consumers, &plan, input.Policy) != nil, "modified availability authority accepted")
 		})
 	}
 	normalized := NormalizePolicySnapshot(input.Policy)
 	normalized.DNSQueryPolicy.AvailabilityRoutes[0].Policy.OrderedEdgeIDs[0] = "foreign"
-	if input.Policy.DNSQueryPolicy.AvailabilityRoutes[0].Policy.OrderedEdgeIDs[0] != "edge-b" {
-		t.Fatal("normalization aliases intent")
-	}
+	testkit.Require(t, input.Policy.DNSQueryPolicy.AvailabilityRoutes[0].Policy.OrderedEdgeIDs[0] == "edge-b", "normalization aliases intent")
 }
 
 func TestAvailabilityCannotAuthorizeLegacyOrUnboundedRecovery(t *testing.T) {
@@ -114,16 +105,10 @@ func TestRedundantAvailabilityCompilationBindsExactAnswerCount(t *testing.T) {
 	compiled, err := Compile(input)
 	mustNoErr(t, err)
 	record := compiledQueryViews(t, compiled)[0].Records[0]
-	if !reflect.DeepEqual(record.AnswerPolicy.Availability, policy) {
-		t.Fatal("compiler lost explicit redundant authority")
-	}
+	testkit.Require(t, reflect.DeepEqual(record.AnswerPolicy.Availability, policy), "compiler lost explicit redundant authority")
 	record.AnswerPolicy.Availability.MaxAnswers = 3
-	if validateDNSAvailabilityIntent(record, input.Policy) == nil {
-		t.Fatal("unsigned answer fanout accepted")
-	}
+	testkit.Require(t, validateDNSAvailabilityIntent(record, input.Policy) != nil, "unsigned answer fanout accepted")
 	for _, candidate := range record.Candidates {
-		if candidate.Healthy || candidate.TLSReady || candidate.RouteReady {
-			t.Fatal("answer count invented readiness")
-		}
+		testkit.Require(t, !(candidate.Healthy || candidate.TLSReady || candidate.RouteReady), "answer count invented readiness")
 	}
 }

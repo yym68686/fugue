@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestManagedAppChildAuditSkipsUnchangedWritesAtFleetScale(t *testing.T) {
@@ -199,9 +200,7 @@ func TestManagedAppDeploymentReadinessProbeInitialDelayZeroIsNoop(t *testing.T) 
 			"httpGet": map[string]any{"path": "/drain/prestop", "port": float64(19090), "scheme": "HTTP"},
 		},
 	}
-	if !managedAppChildApplyAlreadyDone(live, wanted) {
-		t.Fatal("expected deployment with readinessProbe initialDelaySeconds=0 to match live API-defaulted object")
-	}
+	testkit.Require(t, managedAppChildApplyAlreadyDone(live, wanted), "expected deployment with readinessProbe initialDelaySeconds=0 to match live API-defaulted object")
 }
 
 func TestManagedAppExtendedChildKindsNoopAndDrift(t *testing.T) {
@@ -347,16 +346,10 @@ func TestManagedAppExtendedChildKindsNoopAndDrift(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := withManagedAppWriteObservation(context.Background(), &kubeWriteStats{})
-			if !canObserveManagedAppChild(ctx, tc.desired) {
-				t.Fatalf("expected %s to be observable", tc.name)
-			}
-			if !managedAppChildApplyAlreadyDone(tc.live, tc.desired) {
-				t.Fatalf("expected unchanged %s to skip apply", tc.name)
-			}
+			testkit.Requiref(t, canObserveManagedAppChild(ctx, tc.desired), "expected %s to be observable", tc.name)
+			testkit.Requiref(t, managedAppChildApplyAlreadyDone(tc.live, tc.desired), "expected unchanged %s to skip apply", tc.name)
 			tc.drift(tc.live)
-			if managedAppChildApplyAlreadyDone(tc.live, tc.desired) {
-				t.Fatalf("expected drifted %s not to skip apply", tc.name)
-			}
+			testkit.Requiref(t, !managedAppChildApplyAlreadyDone(tc.live, tc.desired), "expected drifted %s not to skip apply", tc.name)
 		})
 	}
 }

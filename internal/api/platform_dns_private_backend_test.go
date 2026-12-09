@@ -20,6 +20,7 @@ import (
 	"fugue/internal/platformsafety"
 	"fugue/internal/testfixture/celldns"
 
+	"fugue/internal/testkit"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
@@ -40,9 +41,7 @@ func TestDeclaredPrivateDNSServicesMatchExecutorIdentityAndDigest(t *testing.T) 
 	var manifests []string
 	for _, name := range []string{"components.json", "retired-dns-components.json"} {
 		raw, err := os.ReadFile(filepath.Join("..", "..", "deploy", "releases", name))
-		if err != nil || json.Unmarshal(raw, &registry) != nil {
-			t.Fatal("registry unavailable", name, err)
-		}
+		testkit.Require(t, !(err != nil || json.Unmarshal(raw, &registry) != nil), "registry unavailable", name, err)
 		for _, component := range registry.Components {
 			manifests = append(manifests, component.ManifestPath)
 		}
@@ -55,9 +54,7 @@ func TestDeclaredPrivateDNSServicesMatchExecutorIdentityAndDigest(t *testing.T) 
 		var list struct {
 			Items []json.RawMessage `json:"items"`
 		}
-		if json.Unmarshal(raw, &list) != nil {
-			t.Fatal("invalid manifest")
-		}
+		testkit.Require(t, json.Unmarshal(raw, &list) == nil, "invalid manifest")
 		var deployments []appsv1.Deployment
 		var services []corev1.Service
 		for _, item := range list.Items {
@@ -86,50 +83,34 @@ func TestDeclaredPrivateDNSServicesMatchExecutorIdentityAndDigest(t *testing.T) 
 				pod.Namespace = d.Namespace
 				pod.Spec.NodeName = pod.Spec.NodeSelector["kubernetes.io/hostname"]
 				if dnsServiceSelectsPod(svc, *pod) {
-					if owner != nil {
-						t.Fatal("ambiguous private DNS executor")
-					}
+					testkit.Require(t, owner == nil, "ambiguous private DNS executor")
 					owner = pod
 				}
 			}
-			if owner == nil || owner.Spec.NodeName == "" || owner.Spec.HostNetwork || owner.Annotations["fugue.pro/authority-transition-role"] != "isolated-candidate" {
-				t.Fatal("private DNS executor is not independently declared")
-			}
+			testkit.Require(t, !(owner == nil || owner.Spec.NodeName == "" || owner.Spec.HostNetwork || owner.Annotations["fugue.pro/authority-transition-role"] != "isolated-candidate"), "private DNS executor is not independently declared")
 			policy, valid := decodePlatformConsumerIdentityPolicy(owner.Annotations[platformConsumerIdentityAnnotation])
-			if !valid || policy.Component != model.PlatformConsumerComponentDNSServer || policy.AuthorityID == "" || policy.ScopeKey != platformconfig.AuthorityCellScope(policy.AuthorityID) {
-				t.Fatal("private DNS component identity differs")
-			}
+			testkit.Require(t, !(!valid || policy.Component != model.PlatformConsumerComponentDNSServer || policy.AuthorityID == "" || policy.ScopeKey != platformconfig.AuthorityCellScope(policy.AuthorityID)), "private DNS component identity differs")
 			svc.UID, svc.ResourceVersion = "observed-service", "1"
-			if !validDNSPrivateTransport(svc, owner.Namespace, policy.AuthorityID, owner.Spec.NodeName) {
-				t.Fatal("private DNS declaration differs from transport digest/identity", manifest)
-			}
+			testkit.Require(t, validDNSPrivateTransport(svc, owner.Namespace, policy.AuthorityID, owner.Spec.NodeName), "private DNS declaration differs from transport digest/identity", manifest)
 			if _, ok := dnsBackendObservationPort(*owner, svc); !ok {
 				t.Fatal("private DNS observation has no unique socket owner")
 			}
 			member := policy.ScopeKey + "/" + owner.Spec.NodeName
-			if seenMembers[member] {
-				t.Fatal("duplicate private DNS member")
-			}
+			testkit.Require(t, !(seenMembers[member]), "duplicate private DNS member")
 			seenMembers[member] = true
 			stateClaims := 0
 			for _, v := range owner.Spec.Volumes {
 				if v.PersistentVolumeClaim != nil {
 					stateClaims++
 					claim := owner.Namespace + "/" + v.PersistentVolumeClaim.ClaimName
-					if seenClaims[claim] {
-						t.Fatal("private DNS executors share mutable recovery state")
-					}
+					testkit.Require(t, !(seenClaims[claim]), "private DNS executors share mutable recovery state")
 					seenClaims[claim] = true
 				}
 			}
-			if stateClaims != 1 {
-				t.Fatal("private DNS requires one independent recovery PVC")
-			}
+			testkit.Require(t, stateClaims == 1, "private DNS requires one independent recovery PVC")
 		}
 	}
-	if count == 0 {
-		t.Fatal("no private DNS declaration was exercised")
-	}
+	testkit.Require(t, count != 0, "no private DNS declaration was exercised")
 }
 
 func privateDNSServiceFixture(t *testing.T, pod corev1.Pod) corev1.Service {
@@ -295,9 +276,7 @@ func TestPrivateDNSBackendNeverReplacesPublicAuthority(t *testing.T) {
 			} else {
 				got = s.inspectDNSBackendTransport(context.Background(), claims, h, nil, true, nil, nil)
 			}
-			if got != want {
-				t.Fatal("private/public transport binding", got, want)
-			}
+			testkit.Require(t, got == want, "private/public transport binding", got, want)
 			if scenario == "positive" {
 				testPrivateDNSHeartbeatPersistence(t, s, claims, func() { svc.Annotations["transport.fugue.dev/digest"] = "changed" })
 			}
@@ -346,9 +325,7 @@ func testPrivateDNSHeartbeatPersistence(t *testing.T, transport *Server, claims 
 	shadowRelease.FencingToken = 2
 	shadowRelease.LaneKey = platformsafety.ReleaseLaneKey(r.ArtifactKind, r.ScopeKey, "shadow")
 	shadowSet, e := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: shadowCompiled.ReleaseArtifact.ID, ArtifactReleaseID: shadowRelease.ID, ArtifactKind: shadowCompiled.DNSArtifact.ArtifactKind, Generation: shadowCompiled.DNSArtifact.Generation, Scope: shadowCompiled.ReleaseArtifact.Scope, ScopeKey: shadowCompiled.ReleaseArtifact.ScopeKey, Revision: 1, PreparedAt: now, Topology: topology})
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	state.artifacts = append(state.artifacts, shadowCompiled.ReleaseArtifact, shadowCompiled.DNSArtifact)
 	state.releases = append(state.releases, shadowRelease)
 	state.sets = append(state.sets, shadowSet)
@@ -376,9 +353,7 @@ func testPrivateDNSHeartbeatPersistence(t *testing.T, transport *Server, claims 
 	response := mustJSONRequest(t, s, http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", token, heartbeat(1), http.StatusOK)
 	before, err := st.ListPlatformConsumers(set.ArtifactKind, set.ScopeKey)
 	mustNoErr(t, err)
-	if len(before) != 1 || !before[0].IdentityVerified {
-		t.Fatal("private scoped receipt missing")
-	}
+	testkit.Require(t, !(len(before) != 1 || !before[0].IdentityVerified), "private scoped receipt missing")
 	if result := s.evaluateLiveConsumerConvergence(context.Background(), set, before, s.platformConvergenceBinding(set)); !result.Pass {
 		t.Fatal("private local convergence rejected", result)
 	}
@@ -397,25 +372,15 @@ func testPrivateDNSHeartbeatPersistence(t *testing.T, transport *Server, claims 
 	shadowHeartbeat.EvidenceHash, _ = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(shadowHeartbeat)
 	response = mustJSONRequest(t, s, http.MethodPost, "/v1/platform-state/consumers/shadow-heartbeat", token, shadowHeartbeat, http.StatusOK)
 	shadowFacts, e := st.ListPlatformShadowConsumers(set.ArtifactKind, set.ScopeKey)
-	if e != nil || len(shadowFacts) != 1 || shadowFacts[0].ExpectedConsumerSetID != shadowSet.ID {
-		t.Fatal("shadow observation missing", e)
-	}
+	testkit.Require(t, !(e != nil || len(shadowFacts) != 1 || shadowFacts[0].ExpectedConsumerSetID != shadowSet.ID), "shadow observation missing", e)
 	current, e := st.ListPlatformConsumers(set.ArtifactKind, set.ScopeKey)
-	if e != nil || !reflect.DeepEqual(before, current) {
-		t.Fatal("shadow overwrote serving observation", e)
-	}
+	testkit.Require(t, !(e != nil || !reflect.DeepEqual(before, current)), "shadow overwrote serving observation", e)
 	observed, e := s.platformConsumersForConvergence(shadowSet)
-	if e != nil || len(observed) != 1 || observed[0].ExpectedConsumerSetID != shadowSet.ID {
-		t.Fatal("shadow convergence did not select isolated observation", e)
-	}
+	testkit.Require(t, !(e != nil || len(observed) != 1 || observed[0].ExpectedConsumerSetID != shadowSet.ID), "shadow convergence did not select isolated observation", e)
 	observed, e = s.platformConsumersForConvergence(set)
-	if e != nil || !reflect.DeepEqual(before, observed) {
-		t.Fatal("serving convergence selected shadow", e)
-	}
+	testkit.Require(t, !(e != nil || !reflect.DeepEqual(before, observed)), "serving convergence selected shadow", e)
 	response = performJSONRequest(t, s, http.MethodPost, "/v1/platform-state/consumers/shadow-heartbeat", token, heartbeat(2))
-	if response.Code == http.StatusOK {
-		t.Fatal("serving receipt accepted on shadow endpoint")
-	}
+	testkit.Require(t, response.Code != http.StatusOK, "serving receipt accepted on shadow endpoint")
 	auditBefore, err := st.ListAuditEvents("", true, 100)
 	mustNoErr(t, err)
 	invalidate()
@@ -426,16 +391,12 @@ func testPrivateDNSHeartbeatPersistence(t *testing.T, transport *Server, claims 
 	shadowHeartbeat.EvidenceHash, _ = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(shadowHeartbeat)
 	response = mustJSONRequest(t, s, http.MethodPost, "/v1/platform-state/consumers/shadow-heartbeat", token, shadowHeartbeat, http.StatusConflict)
 	afterShadow, e := st.ListPlatformShadowConsumers(set.ArtifactKind, set.ScopeKey)
-	if e != nil || !reflect.DeepEqual(shadowFacts, afterShadow) {
-		t.Fatal("rejected shadow changed isolated observation", e)
-	}
+	testkit.Require(t, !(e != nil || !reflect.DeepEqual(shadowFacts, afterShadow)), "rejected shadow changed isolated observation", e)
 	after, err := st.ListPlatformConsumers(set.ArtifactKind, set.ScopeKey)
 	mustNoErr(t, err)
 	auditAfter, err := st.ListAuditEvents("", true, 100)
 	mustNoErr(t, err)
-	if !reflect.DeepEqual(before, after) || !reflect.DeepEqual(auditBefore, auditAfter) {
-		t.Fatal("rejected private transport changed facts, cursor or audit")
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(before, after) || !reflect.DeepEqual(auditBefore, auditAfter)), "rejected private transport changed facts, cursor or audit")
 	if result := s.evaluateLiveConsumerConvergence(context.Background(), set, after, s.platformConvergenceBinding(set)); result.Pass {
 		t.Fatal("retained private receipt hid changed transport")
 	}

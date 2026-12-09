@@ -8,6 +8,7 @@ import (
 	"fugue/internal/kubelease"
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -49,9 +50,7 @@ func TestCoordinationClearForHandoff(t *testing.T) {
 			reads := 0
 			clear, err := config.CoordinationClearForHandoff(t.Context(), handoffLeaseReader{lease: lease, found: tc.found}, now, func(_ context.Context, id string) (model.BackupRun, error) {
 				reads++
-				if id != "run" {
-					t.Errorf("unexpected durable run %q", id)
-				}
+				testkit.Checkf(t, id == "run", "unexpected durable run %q", id)
 				return model.BackupRun{ID: id, Status: tc.status, Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}}, nil
 			})
 			if err != nil || clear != tc.clear || reads != tc.reads {

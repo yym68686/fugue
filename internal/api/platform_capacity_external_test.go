@@ -13,6 +13,7 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/platformproducer/materialization"
+	"fugue/internal/testkit"
 )
 
 func TestSingleCapacityRoundRestoresPublishedMembershipAndSurvivesRestart(t *testing.T) {
@@ -22,9 +23,7 @@ func TestSingleCapacityRoundRestoresPublishedMembershipAndSurvivesRestart(t *tes
 	input.OfflineEdges = []platformproducer.OfflineEdge{hold}
 	ctx := t.Context()
 	plan, blocked, err := s.claimExternalCapacity(ctx, hold, input.OfflineEdges, "observer-a")
-	if err != nil || plan == nil || blocked != "" {
-		t.Fatal("single-round policy could not claim a signed measurement", blocked, err)
-	}
+	testkit.Require(t, !(err != nil || plan == nil || blocked != ""), "single-round policy could not claim a signed measurement", blocked, err)
 	started := time.Now().UTC()
 	time.Sleep(time.Millisecond)
 	report := capacityReport(t, s, plan.Plan, started, time.Now().UTC())
@@ -35,9 +34,7 @@ func TestSingleCapacityRoundRestoresPublishedMembershipAndSurvivesRestart(t *tes
 	}
 	observation, err := s.readOfflineRecovery(ctx, hold)
 	later := time.Now().UTC().Add(365 * 24 * time.Hour)
-	if err != nil || !observation.Ready(hold, later) || observation.Successes != 1 {
-		t.Fatal("completed recovery was lost on checkpoint reload or by age", observation, err)
-	}
+	testkit.Require(t, !(err != nil || !observation.Ready(hold, later) || observation.Successes != 1), "completed recovery was lost on checkpoint reload or by age", observation, err)
 	nodes := []model.EdgeNode{{ID: hold.EdgeID, EdgeGroupID: hold.EdgeGroupID, PublicIPv4: hold.PublicIPv4}, {ID: "edge-b", EdgeGroupID: hold.EdgeGroupID, PublicIPv4: "9.9.9.9"}}
 	projection := platformIntentProjectionResponse{Policy: platformconfig.PolicySnapshot{Generation: "old", Scope: "global"}}
 	if err := s.projectDNSReadinessWithRecovery(ctx, &projection, nodes, later, &input); err != nil || len(projection.RuntimeSnapshot.DNSEdgeEndpoints) != 2 {
@@ -60,13 +57,9 @@ func TestCapacityExternalClaimsAreBoundedAndReportsCannotReplayOrChangeIdentity(
 			key := platformproducer.OfflineRecoveryKey(hold)
 			s.store.UpdateObservationCheckpoint(ctx, key, func([]byte) ([]byte, error) { return json.Marshal(previous) })
 			plan, blocked, err := s.claimExternalCapacity(ctx, hold, input.OfflineEdges, "observer-a")
-			if err != nil || plan == nil || blocked != "" {
-				t.Fatal("failed to issue bounded plan", blocked, err)
-			}
+			testkit.Require(t, !(err != nil || plan == nil || blocked != ""), "failed to issue bounded plan", blocked, err)
 			second, blocked, err := s.claimExternalCapacity(ctx, hold, input.OfflineEdges, "observer-b")
-			if err != nil || second != nil || blocked != "" {
-				t.Fatal("duplicate observer spent interval budget", blocked, err)
-			}
+			testkit.Require(t, !(err != nil || second != nil || blocked != ""), "duplicate observer spent interval budget", blocked, err)
 			started := time.Now().UTC()
 			time.Sleep(time.Millisecond)
 			report := capacityReport(t, s, plan.Plan, started, time.Now().UTC())
@@ -96,9 +89,7 @@ func TestCapacityExternalClaimsAreBoundedAndReportsCannotReplayOrChangeIdentity(
 			}
 			result, err := s.recordExternalCapacity(ctx, input.OfflineEdges, observer, report)
 			rejected := scenario == "foreign_observer" || scenario == "forged" || scenario == "superseded" || scenario == "changed_policy"
-			if (err != nil) != rejected {
-				t.Fatal("unexpected report disposition", result, err)
-			}
+			testkit.Require(t, (err != nil) == rejected, "unexpected report disposition", result, err)
 			if scenario == "replay" || scenario == "resume_completion" {
 				if scenario == "resume_completion" {
 					// Simulate a crash after persisting the consumed report but
@@ -120,12 +111,8 @@ func TestCapacityExternalClaimsAreBoundedAndReportsCannotReplayOrChangeIdentity(
 			}
 			observed, err := s.readOfflineRecovery(ctx, hold)
 			valid := scenario == "valid" || scenario == "replay" || scenario == "resume_completion"
-			if err != nil || observed.Ready(hold, time.Now().UTC()) != valid {
-				t.Fatal("incorrect readmission", observed, err)
-			}
-			if valid && observed.Successes != 3 {
-				t.Fatal("report replay manufactured consecutive successes", observed)
-			}
+			testkit.Require(t, !(err != nil || observed.Ready(hold, time.Now().UTC()) != valid), "incorrect readmission", observed, err)
+			testkit.Require(t, !(valid && observed.Successes != 3), "report replay manufactured consecutive successes", observed)
 		})
 	}
 }
@@ -137,9 +124,7 @@ func TestCapacityExternalBlockedPreparationIsNotAnIdleInterval(t *testing.T) {
 	}
 	for _, want := range []string{"code_not_current", ""} {
 		plan, blocked, err := s.claimExternalCapacity(t.Context(), hold, input.OfflineEdges, "observer-a")
-		if err != nil || plan != nil || blocked != want {
-			t.Fatalf("unexpected claim: plan=%v, blocked=%q, error=%v", plan, blocked, err)
-		}
+		testkit.Requiref(t, !(err != nil || plan != nil || blocked != want), "unexpected claim: plan=%v, blocked=%q, error=%v", plan, blocked, err)
 		w := httptest.NewRecorder()
 		writeNoExternalCapacityPlan(w, blocked)
 		if w.Code != http.StatusNoContent || w.Header().Get("X-Fugue-Capacity-Recovery-Blocked") != want || w.Body.Len() != 0 {
@@ -147,9 +132,7 @@ func TestCapacityExternalBlockedPreparationIsNotAnIdleInterval(t *testing.T) {
 		}
 	}
 	o, err := s.readOfflineRecovery(t.Context(), hold)
-	if err != nil || o.LastResult != "code_not_current" || o.CodeDetail != "code_binding" || o.Ready(hold, time.Now().UTC()) {
-		t.Fatal("diagnostic did not preserve the failed recovery observation", o, err)
-	}
+	testkit.Require(t, !(err != nil || o.LastResult != "code_not_current" || o.CodeDetail != "code_binding" || o.Ready(hold, time.Now().UTC())), "diagnostic did not preserve the failed recovery observation", o, err)
 }
 
 func TestCapacityExternalObserverOwnsOnlyCapacityIntervals(t *testing.T) {
@@ -161,7 +144,5 @@ func TestCapacityExternalObserverOwnsOnlyCapacityIntervals(t *testing.T) {
 	}
 	mustNoErr(t, s.reconcileOfflineEdgeRecovery(context.Background(), policy))
 	o, err := s.readOfflineRecovery(context.Background(), hold)
-	if err != nil || !o.LastAttempt.IsZero() {
-		t.Fatal("internal worker claimed external interval", o, err)
-	}
+	testkit.Require(t, !(err != nil || !o.LastAttempt.IsZero()), "internal worker claimed external interval", o, err)
 }

@@ -2,6 +2,7 @@ package edgecontrol
 
 import (
 	"encoding/json"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -20,11 +21,9 @@ func TestBoundaryStatusHasNoAuthorityOrMutationCapability(t *testing.T) {
 		}
 		var status BoundaryStatus
 		mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &status))
-		if status.Schema != BoundarySchemaV1 || status.Mode != "boundary-only" || status.Authority != "none" ||
+		testkit.Requiref(t, !(status.Schema != BoundarySchemaV1 || status.Mode != "boundary-only" || status.Authority != "none" ||
 			!status.Enabled || status.PublicationEnabled || status.DataPlaneDependency || status.DatabaseCapability ||
-			status.KubernetesCapability || status.BundleSignerCapability {
-			t.Fatalf("unsafe boundary status for %s: %+v", path, status)
-		}
+			status.KubernetesCapability || status.BundleSignerCapability), "unsafe boundary status for %s: %+v", path, status)
 	}
 }
 

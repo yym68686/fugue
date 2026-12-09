@@ -7,6 +7,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformcontrol"
+	"fugue/internal/testkit"
 	"net/url"
 	"os"
 	"reflect"
@@ -22,9 +23,7 @@ func TestLeasedTrafficAdmissionPostgres(t *testing.T) {
 		t.Skip("set disposable test database")
 	}
 	u, err := url.Parse(address)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("requires disposable loopback database")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires disposable loopback database")
 	testLeasedTrafficAdmission(t, address)
 }
 
@@ -275,9 +274,7 @@ func testTrafficExecutionAdmission(t *testing.T, address string, planning bool) 
 						id = f.parent.Content["artifact_ids"].([]any)[i].(string)
 					}
 				}
-				if id == f.parent.ID {
-					t.Fatal("route child missing")
-				}
+				testkit.Require(t, id != f.parent.ID, "route child missing")
 			}
 			before, err := s.ListPlatformReleaseMessages(model.PlatformArtifactKindReleaseSet, scope, time.Time{}, 100)
 			mustNoErr(t, err)
@@ -296,9 +293,7 @@ func testTrafficExecutionAdmission(t *testing.T, address string, planning bool) 
 			}
 			if scenario == "queued revocation" {
 				tx, e := s.db.BeginTx(context.Background(), nil)
-				if e != nil {
-					t.Fatal(e)
-				}
+				testkit.Require(t, e == nil, e)
 				defer tx.Rollback()
 				if e = pgLockPromotionScope(context.Background(), tx, scope, false); e != nil {
 					t.Fatal(e)
@@ -314,9 +309,7 @@ func testTrafficExecutionAdmission(t *testing.T, address string, planning bool) 
 					if waiting > 0 {
 						break
 					}
-					if time.Now().After(deadline) {
-						t.Fatal("admission did not serialize with fact writers")
-					}
+					testkit.Require(t, !time.Now().After(deadline), "admission did not serialize with fact writers")
 					time.Sleep(10 * time.Millisecond)
 				}
 				if _, e = tx.Exec(`UPDATE fugue_platform_consumer_instances SET compatibility_capabilities_json='[]'::jsonb WHERE scope_key=$1`, scope); e != nil {
@@ -334,18 +327,12 @@ func testTrafficExecutionAdmission(t *testing.T, address string, planning bool) 
 				err = publish()
 			}
 			after, e := s.ListPlatformReleaseMessages(model.PlatformArtifactKindReleaseSet, scope, time.Time{}, 100)
-			if e != nil {
-				t.Fatal(e)
-			}
+			testkit.Require(t, e == nil, e)
 			valid := scenario == "paired supported" || scenario == "static supported" || scenario == "availability supported" || scenario == "supported" || scenario == "physical supported" || scenario == "failure aware supported" || scenario == "comparable supported" || scenario == "business supported" || scenario == "business unified supported" || scenario == "business DNS baseline supported" || scenario == "projection supported" || scenario == "failed facts still support recovery" || scenario == "rollback"
 			if valid || scenario == "availability redundant supported" || scenario == "last valid supported" || scenario == "shared host supported" || scenario == "vip supported" {
-				if err != nil || len(after) != len(before)+1 {
-					t.Fatal("supported release rejected", err)
-				}
+				testkit.Require(t, !(err != nil || len(after) != len(before)+1), "supported release rejected", err)
 			} else {
-				if !errors.Is(err, ErrConflict) || !reflect.DeepEqual(before, after) {
-					t.Fatal("failed admission changed release ledger", err)
-				}
+				testkit.Require(t, !(!errors.Is(err, ErrConflict) || !reflect.DeepEqual(before, after)), "failed admission changed release ledger", err)
 			}
 			switch scenario {
 			case "stale issued", "stale received", "missing issued", "shared host missing route", "shared host missing TLS", "vip missing route", "vip incompatible outside gray":

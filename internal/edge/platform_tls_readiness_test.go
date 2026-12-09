@@ -19,6 +19,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/routeartifact"
+	"fugue/internal/testkit"
 )
 
 type tlsProbeBufferedConn struct {
@@ -82,13 +83,9 @@ func TestTLSReadinessTransportVerifiesCertificateAndProxyHeader(t *testing.T) {
 			}
 			leaf, err := probePlatformTLSWithRoots(context.Background(), listener.Addr().String(), hostname, scenario == "proxy", time.Second, roots)
 			expected := scenario == "trusted" || scenario == "proxy"
-			if (err == nil) != expected || (leaf != nil) != expected {
-				t.Fatalf("certificate verification mismatch: %v", err)
-			}
+			testkit.Requiref(t, !((err == nil) != expected || (leaf != nil) != expected), "certificate verification mismatch: %v", err)
 			serverErr := <-done
-			if expected && serverErr != nil {
-				t.Fatal(serverErr)
-			}
+			testkit.Require(t, !(expected && serverErr != nil), serverErr)
 		})
 	}
 	for _, address := range []string{"example.test:443", "192.0.2.1:443", "127.0.0.1:0", "127.0.0.1:65536"} {
@@ -130,32 +127,20 @@ func TestTLSReadinessFreshnessBindingAndRestart(t *testing.T) {
 	}
 	receipt, err := s.observePlatformTLSReadinessWithProbe(context.Background(), candidate, route, payload, probe)
 	mustNoErr(t, err)
-	if calls != 1 || len(receipt.Facts) != 1 || !receipt.Facts[0].Ready || receipt.Facts[0].ValidUntil.After(receipt.BundleValidUntil) {
-		t.Fatal("unbound TLS fact", receipt)
-	}
+	testkit.Require(t, !(calls != 1 || len(receipt.Facts) != 1 || !receipt.Facts[0].Ready || receipt.Facts[0].ValidUntil.After(receipt.BundleValidUntil)), "unbound TLS fact", receipt)
 	s.platformTLSReadiness = receipt
 	s.platformTLSCandidate.State = "shadow_verified"
 	original, _ := json.Marshal(receipt)
 	reused, err := s.observePlatformTLSReadinessWithProbe(context.Background(), candidate, route, payload, probe)
-	if err != nil || reused != receipt || calls != 1 {
-		t.Fatal("fresh in-process observation was not reused", err)
-	}
+	testkit.Require(t, !(err != nil || reused != receipt || calls != 1), "fresh in-process observation was not reused", err)
 	current := s.Status().PlatformTLSCandidate
-	if !current.TLSVerified || current.Serving || current.Readiness.Serving || current.Readiness.ReadyProbes != 1 {
-		t.Fatal("fresh TLS evidence misreported", current)
-	}
+	testkit.Require(t, !(!current.TLSVerified || current.Serving || current.Readiness.Serving || current.Readiness.ReadyProbes != 1), "fresh TLS evidence misreported", current)
 	expired := summarizePlatformTLSReadiness(receipt, receipt.BundleVersion, receipt.BundleValidUntil)
-	if expired.ReadyProbes != 0 || expired.FailedProbes != 1 {
-		t.Fatal("expired evidence stayed ready")
-	}
+	testkit.Require(t, !(expired.ReadyProbes != 0 || expired.FailedProbes != 1), "expired evidence stayed ready")
 	changed := summarizePlatformTLSReadiness(receipt, "other", time.Now())
-	if changed.ReadyProbes != 0 {
-		t.Fatal("other serving bundle reused facts")
-	}
+	testkit.Require(t, changed.ReadyProbes == 0, "other serving bundle reused facts")
 	after, _ := json.Marshal(receipt)
-	if string(original) != string(after) {
-		t.Fatal("summary renewed original evidence")
-	}
+	testkit.Require(t, string(original) == string(after), "summary renewed original evidence")
 	candidate.Assignment.FencingToken++
 	if _, err = s.observePlatformTLSReadinessWithProbe(context.Background(), candidate, route, payload, probe); err != nil || calls != 2 {
 		t.Fatal("new assignment reused old observation", err)
@@ -209,21 +194,15 @@ func TestTLSReadinessFailsClosedWithoutChangingServing(t *testing.T) {
 			}
 			receipt, err := s.observePlatformTLSReadinessWithProbe(ctx, c, r, p, probe)
 			if scenario == "untrusted TLS" || scenario == "foreign tenant" || scenario == "missing allowlist" {
-				if err != nil || receipt == nil || len(receipt.Facts) != 1 || receipt.Facts[0].Ready || receipt.Facts[0].Reason == "" {
-					t.Fatal("failure did not remain a negative fact", err, receipt)
-				}
-				if scenario != "untrusted TLS" && calls.Load() != 0 {
-					t.Fatal("unauthorized hostname was probed")
-				}
+				testkit.Require(t, !(err != nil || receipt == nil || len(receipt.Facts) != 1 || receipt.Facts[0].Ready || receipt.Facts[0].Reason == ""), "failure did not remain a negative fact", err, receipt)
+				testkit.Require(t, !(scenario != "untrusted TLS" && calls.Load() != 0), "unauthorized hostname was probed")
 			} else if err == nil || receipt != nil {
 				t.Fatal("invalid observation succeeded")
 			}
 			if scenario == "untrusted TLS" {
 				after, _ := s.Bundle()
 				encoded, _ := json.Marshal(after)
-				if string(initial) != string(encoded) {
-					t.Fatal("failed probe changed serving")
-				}
+				testkit.Require(t, string(initial) == string(encoded), "failed probe changed serving")
 			}
 		})
 	}
@@ -238,13 +217,9 @@ func TestTLSReadinessPlatformCertificateUsesSignedRouteOwner(t *testing.T) {
 	ref.TenantID = ""
 	b.Routes[0].TLSPolicy = ref.Policy
 	expected := append([]model.EdgeRouteBinding(nil), b.Routes...)
-	if !s.tlsReadinessHostAuthorized(ref, expected, b) {
-		t.Fatal("platform reference lost signed route owner")
-	}
+	testkit.Require(t, s.tlsReadinessHostAuthorized(ref, expected, b), "platform reference lost signed route owner")
 	b.Routes[0].TenantID = "other"
-	if s.tlsReadinessHostAuthorized(ref, expected, b) {
-		t.Fatal("platform reference authorized another tenant")
-	}
+	testkit.Require(t, !s.tlsReadinessHostAuthorized(ref, expected, b), "platform reference authorized another tenant")
 }
 
 func TestTLSReadinessSharedCustomHostnameRequiresExactSignedPaths(t *testing.T) {
@@ -257,18 +232,12 @@ func TestTLSReadinessSharedCustomHostnameRequiresExactSignedPaths(t *testing.T) 
 	web := b.Routes[0]
 	web.AppID, web.PathPrefix = "second-app", "/"
 	b.Routes = []model.EdgeRouteBinding{web, api}
-	if !s.tlsReadinessHostAuthorized(ref, []model.EdgeRouteBinding{web, api}, b) {
-		t.Fatal("same-tenant signed paths could not use the existing certificate")
-	}
+	testkit.Require(t, s.tlsReadinessHostAuthorized(ref, []model.EdgeRouteBinding{web, api}, b), "same-tenant signed paths could not use the existing certificate")
 	b.Routes[0].AppID = "different-app"
-	if s.tlsReadinessHostAuthorized(ref, []model.EdgeRouteBinding{web, api}, b) {
-		t.Fatal("mismatched root path accepted")
-	}
+	testkit.Require(t, !s.tlsReadinessHostAuthorized(ref, []model.EdgeRouteBinding{web, api}, b), "mismatched root path accepted")
 	b.Routes[0] = web
 	b.Routes = b.Routes[:1]
-	if s.tlsReadinessHostAuthorized(ref, []model.EdgeRouteBinding{web}, b) {
-		t.Fatal("hostname certificate owner no longer on any path was accepted")
-	}
+	testkit.Require(t, !s.tlsReadinessHostAuthorized(ref, []model.EdgeRouteBinding{web}, b), "hostname certificate owner no longer on any path was accepted")
 }
 
 func TestTLSReadinessProbeTimeoutIsBounded(t *testing.T) {
@@ -288,9 +257,7 @@ func TestTLSReadinessProbeTimeoutIsBounded(t *testing.T) {
 	}()
 	started := time.Now()
 	_, err = probePlatformTLS(context.Background(), listener.Addr().String(), "tls.example.test", false, 50*time.Millisecond)
-	if err == nil || time.Since(started) > time.Second {
-		t.Fatal("stalled handshake was not bounded", err)
-	}
+	testkit.Require(t, !(err == nil || time.Since(started) > time.Second), "stalled handshake was not bounded", err)
 	<-done
 }
 
@@ -322,9 +289,7 @@ func TestTLSReadinessPartialFailureNeverClaimsAllVerified(t *testing.T) {
 	s.platformTLSReadiness = receipt
 	s.platformTLSCandidate.State = "shadow_verified"
 	status := s.Status().PlatformTLSCandidate
-	if calls.Load() != 2 || status.TLSVerified || status.Serving || status.Readiness.Probes != 2 || status.Readiness.ReadyProbes != 1 || status.Readiness.FailedProbes != 1 {
-		t.Fatal("partial observations claimed success", status)
-	}
+	testkit.Require(t, !(calls.Load() != 2 || status.TLSVerified || status.Serving || status.Readiness.Probes != 2 || status.Readiness.ReadyProbes != 1 || status.Readiness.FailedProbes != 1), "partial observations claimed success", status)
 }
 
 func TestTLSReadinessSkipsHostnamesPinnedToAnotherGroup(t *testing.T) {
@@ -341,14 +306,10 @@ func TestTLSReadinessSkipsHostnamesPinnedToAnotherGroup(t *testing.T) {
 	calls := 0
 	receipt, err := s.observePlatformTLSReadinessWithProbe(context.Background(), c, r, p, func(_ context.Context, _, host string, _ bool, _ time.Duration) (*platformTLSCertificate, error) {
 		calls++
-		if host == other.Hostname {
-			t.Error("foreign group hostname was probed")
-		}
+		testkit.Check(t, host != other.Hostname, "foreign group hostname was probed")
 		return &platformTLSCertificate{Leaf: leaf, ValidUntil: leaf.NotAfter}, nil
 	})
-	if err != nil || receipt == nil || len(receipt.Facts) != 1 || calls != 1 || !receipt.Facts[0].Ready {
-		t.Fatal("group-scoped TLS requirement changed", err, receipt)
-	}
+	testkit.Require(t, !(err != nil || receipt == nil || len(receipt.Facts) != 1 || calls != 1 || !receipt.Facts[0].Ready), "group-scoped TLS requirement changed", err, receipt)
 }
 
 func TestTLSReadinessCannotOutliveVerifiedChain(t *testing.T) {
@@ -357,14 +318,8 @@ func TestTLSReadinessCannotOutliveVerifiedChain(t *testing.T) {
 	receipt, err := s.observePlatformTLSReadinessWithProbe(context.Background(), c, r, p, func(context.Context, string, string, bool, time.Duration) (*platformTLSCertificate, error) {
 		return &platformTLSCertificate{Leaf: leaf, ValidUntil: trustUntil}, nil
 	})
-	if err != nil || receipt == nil {
-		t.Fatal(err)
-	}
+	testkit.Require(t, !(err != nil || receipt == nil), err)
 	fact := receipt.Facts[0]
-	if !fact.Ready || !fact.ValidUntil.Equal(trustUntil) || !fact.NotAfter.After(trustUntil) {
-		t.Fatal("chain expiry was not preserved", fact)
-	}
-	if summarizePlatformTLSReadiness(receipt, receipt.BundleVersion, trustUntil).ReadyProbes != 0 {
-		t.Fatal("expired chain remained ready")
-	}
+	testkit.Require(t, !(!fact.Ready || !fact.ValidUntil.Equal(trustUntil) || !fact.NotAfter.After(trustUntil)), "chain expiry was not preserved", fact)
+	testkit.Require(t, summarizePlatformTLSReadiness(receipt, receipt.BundleVersion, trustUntil).ReadyProbes == 0, "expired chain remained ready")
 }

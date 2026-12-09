@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func physicalRecordForTest(record model.EdgeDNSRecord) model.EdgeDNSRecord {
@@ -81,11 +82,7 @@ func TestHistoricalDNSReceiptsReplayAfterSelectorRetirement(t *testing.T) {
 			t.Fatal(receipt.DecisionID, err)
 		}
 		seen[receipt.Records[0].ExplorationKind] = true
-		if result.Records[0].Policy.PolicyKind != "latency_aware" {
-			t.Fatal("history reinterpreted with current selector")
-		}
+		testkit.Require(t, result.Records[0].Policy.PolicyKind == "latency_aware", "history reinterpreted with current selector")
 	}
-	if !seen[""] || !seen["same_group"] || !seen["cross_group"] {
-		t.Fatal("historical exploration coverage lost", seen)
-	}
+	testkit.Require(t, !(!seen[""] || !seen["same_group"] || !seen["cross_group"]), "historical exploration coverage lost", seen)
 }

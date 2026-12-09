@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,9 +14,7 @@ func TestMigrationStoragePreservesCompatibleClassAndSelectsApprovedFallback(t *t
 	for _, scenario := range []string{"preserve", "fallback", "unapproved", "destination-not-ready", "unknown-capacity", "observation-failed"} {
 		t.Run(scenario, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method != http.MethodGet {
-					t.Fatalf("preflight performed mutation: %s", r.Method)
-				}
+				testkit.Requiref(t, r.Method == http.MethodGet, "preflight performed mutation: %s", r.Method)
 				var result any
 				switch r.URL.Path {
 				case "/api/v1/nodes/destination":
@@ -56,17 +55,13 @@ func TestMigrationStoragePreservesCompatibleClassAndSelectsApprovedFallback(t *t
 			defer srv.Close()
 			class, err := migrationStorageClass(context.Background(), &kubeClient{baseURL: srv.URL, client: srv.Client()}, "destination", "source-local", "5Gi", true)
 			if scenario == "unapproved" || scenario == "destination-not-ready" || scenario == "observation-failed" {
-				if err == nil {
-					t.Fatalf("unsafe fallback accepted: %s", class)
-				}
+				testkit.Requiref(t, err != nil, "unsafe fallback accepted: %s", class)
 			} else {
 				want := "source-local"
 				if scenario == "fallback" {
 					want = "replicated"
 				}
-				if err != nil || class != want {
-					t.Fatalf("class=%q want=%q err=%v", class, want, err)
-				}
+				testkit.Requiref(t, !(err != nil || class != want), "class=%q want=%q err=%v", class, want, err)
 			}
 		})
 	}

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestAppServicesSelectOnlyTheirWorkload(t *testing.T) {
@@ -18,17 +19,11 @@ func TestAppServicesSelectOnlyTheirWorkload(t *testing.T) {
 		spec := deployment["spec"].(map[string]any)
 		labels[i] = spec["template"].(map[string]any)["metadata"].(map[string]any)["labels"].(map[string]string)
 		selector := spec["selector"].(map[string]any)["matchLabels"].(map[string]string)
-		if selector[FugueLabelAppWorkload] != "" {
-			t.Fatal("changed the immutable Deployment selector", selector)
-		}
-		if !reflect.DeepEqual(selector, mergeStringMaps(appLabels(app), appRevisionLabels(option))) {
-			t.Fatal("legacy Deployment selector changed")
-		}
+		testkit.Require(t, selector[FugueLabelAppWorkload] == "", "changed the immutable Deployment selector", selector)
+		testkit.Require(t, reflect.DeepEqual(selector, mergeStringMaps(appLabels(app), appRevisionLabels(option))), "legacy Deployment selector changed")
 		key := managedDeploymentRuntimeKey(deployment)
 		delete(labels[i], FugueLabelAppWorkload)
-		if managedDeploymentRuntimeKey(deployment) != key {
-			t.Fatal("isolation metadata changed executable release identity")
-		}
+		testkit.Require(t, managedDeploymentRuntimeKey(deployment) == key, "isolation metadata changed executable release identity")
 		labels[i][FugueLabelAppWorkload] = RuntimeAppResourceNameWithOptions(app, option)
 	}
 	for i, group := range objects {
@@ -38,9 +33,7 @@ func TestAppServicesSelectOnlyTheirWorkload(t *testing.T) {
 			}
 			name := object["metadata"].(map[string]any)["name"].(string)
 			selector := object["spec"].(map[string]any)["selector"].(map[string]string)
-			if selector[FugueLabelName] != "" || selector[FugueLabelProjectID] != "" {
-				t.Fatalf("Service selector coupled to mutable metadata: %v", selector)
-			}
+			testkit.Requiref(t, !(selector[FugueLabelName] != "" || selector[FugueLabelProjectID] != ""), "Service selector coupled to mutable metadata: %v", selector)
 			want := 0
 			if name == RuntimeAppServiceNameWithOptions(app, options[i]) {
 				want = i
@@ -54,9 +47,7 @@ func TestAppServicesSelectOnlyTheirWorkload(t *testing.T) {
 				for k, v := range selector {
 					matches = matches && podLabels[k] == v
 				}
-				if matches != (j == want) {
-					t.Fatalf("Service %s matched workload %d, want only %d", name, j, want)
-				}
+				testkit.Requiref(t, matches == (j == want), "Service %s matched workload %d, want only %d", name, j, want)
 			}
 		}
 	}

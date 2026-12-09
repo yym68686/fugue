@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func inputDeferralFixture(t *testing.T) (InputDeferral, model.PlatformArtifact) {
@@ -19,24 +20,18 @@ func inputDeferralFixture(t *testing.T) (InputDeferral, model.PlatformArtifact) 
 	p.RequestDigest, _ = p.Request.Digest()
 	raw, _ := json.Marshal(p)
 	a := model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, ScopeKey: InputDeferralScope, Generation: p.Generation}
-	if err := json.Unmarshal(raw, &a.Content); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(raw, &a.Content))
 	return p, a
 }
 
 func TestInputDeferralAbsoluteBoundAndTerminalRelease(t *testing.T) {
 	p, a := inputDeferralFixture(t)
 	decoded, err := DecodeInputDeferral(a)
-	if err != nil || decoded.RequestDigest != p.RequestDigest {
-		t.Fatal(err)
-	}
+	testkit.Require(t, !(err != nil || decoded.RequestDigest != p.RequestDigest), err)
 	b := p.Request.Authorities[0]
 	for _, offset := range []time.Duration{0, time.Minute, 30*time.Minute - time.Nanosecond, 30 * time.Minute, time.Hour} {
 		got, err := decoded.Defers(p.Request.RequestedAt.Add(offset), b.Scope, b.Policy)
-		if err != nil || got != (offset < 30*time.Minute) {
-			t.Fatal("absolute deadline changed on observation/restart", offset, got, err)
-		}
+		testkit.Require(t, !(err != nil || got != (offset < 30*time.Minute)), "absolute deadline changed on observation/restart", offset, got, err)
 	}
 	if _, err := p.Defers(p.Request.RequestedAt.Add(-time.Second), b.Scope, b.Policy); err == nil {
 		t.Fatal("clock uncertainty granted admission")
@@ -51,9 +46,7 @@ func TestInputDeferralAbsoluteBoundAndTerminalRelease(t *testing.T) {
 	}
 	released := p
 	released.Action, released.Generation = "release", p.Generation+":release"
-	if err := ValidateInputDeferralTransition(released, &p, p.Request.RequestedAt.Add(time.Minute)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, ValidateInputDeferralTransition(released, &p, p.Request.RequestedAt.Add(time.Minute)))
 	if got, err := released.Defers(p.Request.RequestedAt.Add(time.Minute), b.Scope, b.Policy); err != nil || got {
 		t.Fatal("release retained restriction", err)
 	}
@@ -63,9 +56,7 @@ func TestInputDeferralAbsoluteBoundAndTerminalRelease(t *testing.T) {
 	if got, err := released.Defers(p.Request.RequestedAt.Add(-time.Hour), b.Scope, b.Policy); err != nil || got {
 		t.Fatal("clock uncertainty reactivated released restriction", err)
 	}
-	if ValidateInputDeferralTransition(p, &released, p.Request.RequestedAt.Add(time.Minute)) == nil {
-		t.Fatal("early release was reactivated")
-	}
+	testkit.Require(t, ValidateInputDeferralTransition(p, &released, p.Request.RequestedAt.Add(time.Minute)) != nil, "early release was reactivated")
 	extended := p
 	extended.Request.ExpiresAt = extended.Request.ExpiresAt.Add(time.Second)
 	if _, err := extended.Request.Digest(); err == nil {
@@ -73,12 +64,8 @@ func TestInputDeferralAbsoluteBoundAndTerminalRelease(t *testing.T) {
 	}
 	changedRequest := p
 	changedRequest.RequestDigest = "sha256:" + strings.Repeat("b", 64)
-	if ValidateInputDeferralTransition(changedRequest, &p, p.Request.RequestedAt) == nil {
-		t.Fatal("same operation was rebound")
-	}
-	if ValidateInputDeferralTransition(p, nil, p.Request.ExpiresAt) == nil {
-		t.Fatal("expired control was enabled")
-	}
+	testkit.Require(t, ValidateInputDeferralTransition(changedRequest, &p, p.Request.RequestedAt) != nil, "same operation was rebound")
+	testkit.Require(t, ValidateInputDeferralTransition(p, nil, p.Request.ExpiresAt) != nil, "expired control was enabled")
 }
 
 func TestInputDeferralStrictSignedIdentity(t *testing.T) {

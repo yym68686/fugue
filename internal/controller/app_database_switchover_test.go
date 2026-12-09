@@ -19,6 +19,7 @@ import (
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
 
+	"fugue/internal/testkit"
 	"github.com/jackc/pgx/v5"
 	"k8s.io/apimachinery/pkg/api/resource"
 )
@@ -44,13 +45,9 @@ func TestRecoverableManagedPostgresTransitionErrorPreservesCause(t *testing.T) {
 
 	cause := errors.New("connection reset after status patch")
 	err := recoverableManagedPostgresTransitionError("switchover request", cause)
-	if !errors.Is(err, cause) {
-		t.Fatalf("expected recoverable transition error to preserve cause, got %v", err)
-	}
-	if !strings.Contains(err.Error(), "recoverable from observed cluster state") ||
-		!strings.Contains(err.Error(), "without issuing a blind rollback") {
-		t.Fatalf("expected actionable recovery semantics, got %v", err)
-	}
+	testkit.Requiref(t, errors.Is(err, cause), "expected recoverable transition error to preserve cause, got %v", err)
+	testkit.Requiref(t, !(!strings.Contains(err.Error(), "recoverable from observed cluster state") ||
+		!strings.Contains(err.Error(), "without issuing a blind rollback")), "expected actionable recovery semantics, got %v", err)
 }
 
 func TestManagedPostgresPodSchedulingBlockMessageReturnsSchedulerReason(t *testing.T) {
@@ -100,9 +97,7 @@ func TestManagedPostgresPodSchedulingBlockMessageReturnsSchedulerReason(t *testi
 		context.Background(), client, namespace, clusterName,
 	)
 	mustNoErr(t, err)
-	if !strings.Contains(message, clusterName+"-2-join") || !strings.Contains(message, "Insufficient memory") {
-		t.Fatalf("expected pending Pod and scheduler reason, got %q", message)
-	}
+	testkit.Requiref(t, !(!strings.Contains(message, clusterName+"-2-join") || !strings.Contains(message, "Insufficient memory")), "expected pending Pod and scheduler reason, got %q", message)
 }
 
 func TestManagedPostgresPrimaryReadinessRequiresPodEndpointAndSQL(t *testing.T) {
@@ -194,15 +189,9 @@ func TestManagedPostgresPrimaryReadinessRequiresPodEndpointAndSQL(t *testing.T) 
 		Logger: log.New(io.Discard, "", 0),
 		managedPostgresPrimarySQLProbe: func(_ context.Context, serviceHost, expectedPodIP string, got model.AppPostgresSpec) error {
 			sqlCalls.Add(1)
-			if serviceHost != clusterName+"-rw."+namespace+".svc" {
-				t.Fatalf("unexpected SQL service host %q", serviceHost)
-			}
-			if expectedPodIP != primaryIP {
-				t.Fatalf("unexpected SQL target Pod IP %q", expectedPodIP)
-			}
-			if got.Database != postgres.Database || got.User != postgres.User || got.Password != postgres.Password {
-				t.Fatalf("unexpected SQL probe credentials: %+v", got)
-			}
+			testkit.Requiref(t, serviceHost == clusterName+"-rw."+namespace+".svc", "unexpected SQL service host %q", serviceHost)
+			testkit.Requiref(t, expectedPodIP == primaryIP, "unexpected SQL target Pod IP %q", expectedPodIP)
+			testkit.Requiref(t, !(got.Database != postgres.Database || got.User != postgres.User || got.Password != postgres.Password), "unexpected SQL probe credentials: %+v", got)
 			if !sqlReady.Load() {
 				if cancelAfterSQL != nil {
 					cancelAfterSQL()
@@ -216,9 +205,7 @@ func TestManagedPostgresPrimaryReadinessRequiresPodEndpointAndSQL(t *testing.T) 
 	placement, ready, detail, err := svc.observeManagedPostgresPrimaryReadiness(
 		context.Background(), client, namespace, clusterName, targetPrimary, postgres,
 	)
-	if err != nil || ready || !strings.Contains(detail, "Ready condition") {
-		t.Fatalf("unready primary pod must block completion: ready=%t detail=%q err=%v", ready, detail, err)
-	}
+	testkit.Requiref(t, !(err != nil || ready || !strings.Contains(detail, "Ready condition")), "unready primary pod must block completion: ready=%t detail=%q err=%v", ready, detail, err)
 	if got := sqlCalls.Load(); got != 0 {
 		t.Fatalf("SQL probe ran before Pod readiness: calls=%d", got)
 	}
@@ -227,9 +214,7 @@ func TestManagedPostgresPrimaryReadinessRequiresPodEndpointAndSQL(t *testing.T) 
 	placement, ready, detail, err = svc.observeManagedPostgresPrimaryReadiness(
 		context.Background(), client, namespace, clusterName, targetPrimary, postgres,
 	)
-	if err != nil || ready || !strings.Contains(detail, "publish ready endpoint") {
-		t.Fatalf("stale -rw endpoint must block completion: ready=%t detail=%q err=%v", ready, detail, err)
-	}
+	testkit.Requiref(t, !(err != nil || ready || !strings.Contains(detail, "publish ready endpoint")), "stale -rw endpoint must block completion: ready=%t detail=%q err=%v", ready, detail, err)
 	if got := sqlCalls.Load(); got != 0 {
 		t.Fatalf("SQL probe ran before endpoint convergence: calls=%d", got)
 	}
@@ -238,9 +223,7 @@ func TestManagedPostgresPrimaryReadinessRequiresPodEndpointAndSQL(t *testing.T) 
 	placement, ready, detail, err = svc.observeManagedPostgresPrimaryReadiness(
 		context.Background(), client, namespace, clusterName, targetPrimary, postgres,
 	)
-	if err != nil || ready || !strings.Contains(detail, "database system is shutting down") {
-		t.Fatalf("transient SQL shutdown must remain pending: ready=%t detail=%q err=%v", ready, detail, err)
-	}
+	testkit.Requiref(t, !(err != nil || ready || !strings.Contains(detail, "database system is shutting down")), "transient SQL shutdown must remain pending: ready=%t detail=%q err=%v", ready, detail, err)
 
 	// Cancel only after the wait loop reaches SQL. A tiny wall-clock deadline
 	// could instead expire during any of the preceding HTTP requests under load,
@@ -253,19 +236,15 @@ func TestManagedPostgresPrimaryReadinessRequiresPodEndpointAndSQL(t *testing.T) 
 		waitCtx, client, namespace, clusterName, targetPrimary, "", postgres,
 	)
 	cancelAfterSQL = nil
-	if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "database system is shutting down") || sqlCalls.Load() != callsBeforeWait+1 {
-		t.Fatalf("wait gate completed while SQL was shutting down: %v", err)
-	}
+	testkit.Requiref(t, !(!errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "database system is shutting down") || sqlCalls.Load() != callsBeforeWait+1), "wait gate completed while SQL was shutting down: %v", err)
 
 	sqlReady.Store(true)
 	placement, err = svc.waitForManagedPostgresPrimary(
 		context.Background(), client, namespace, clusterName, targetPrimary, "", postgres,
 	)
 	mustNoErr(t, err)
-	if placement.RuntimeID != primaryRuntime || placement.NodeName != primaryNode ||
-		placement.PrimaryPod != targetPrimary || placement.PodIP != primaryIP {
-		t.Fatalf("completion gate returned non-atomic placement witness: %+v", placement)
-	}
+	testkit.Requiref(t, !(placement.RuntimeID != primaryRuntime || placement.NodeName != primaryNode ||
+		placement.PrimaryPod != targetPrimary || placement.PodIP != primaryIP), "completion gate returned non-atomic placement witness: %+v", placement)
 	if got := sqlCalls.Load(); got < 3 {
 		t.Fatalf("expected SQL readiness to be reprobed through convergence, calls=%d", got)
 	}
@@ -329,9 +308,7 @@ func TestManagedPostgresEndpointSliceHonorsKubernetesReadinessSemantics(t *testi
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			got := managedPostgresEndpointSlicesContainIP([]kubeEndpointSlice{{Endpoints: []kubeEndpoint{test.endpoint}}}, "10.42.0.22")
-			if got != test.want {
-				t.Fatalf("EndpointSlice readiness = %t, want %t", got, test.want)
-			}
+			testkit.Requiref(t, got == test.want, "EndpointSlice readiness = %t, want %t", got, test.want)
 		})
 	}
 }
@@ -357,47 +334,29 @@ func TestRollbackManagedPostgresStageRestoresThroughForcedApply(t *testing.T) {
 	})
 	mustNoErr(t, err)
 	claimed, found, err := stateStore.ClaimNextPendingOperation()
-	if err != nil || !found || claimed.ID != op.ID {
-		t.Fatalf("claim operation: found=%t operation=%+v err=%v", found, claimed, err)
-	}
+	testkit.Requiref(t, !(err != nil || !found || claimed.ID != op.ID), "claim operation: found=%t operation=%+v err=%v", found, claimed, err)
 
 	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0)}
 	cause := errors.New("standby readiness timed out")
 	rollbackCalled := false
 	err = svc.rollbackManagedPostgresStage(context.Background(), claimed, cause, func(rollbackCtx context.Context) error {
 		rollbackCalled = true
-		if !forceExistingCloudNativePGWrites(rollbackCtx) {
-			t.Fatal("expected rollback to force reconciliation of the previous CloudNativePG spec")
-		}
+		testkit.Require(t, forceExistingCloudNativePGWrites(rollbackCtx), "expected rollback to force reconciliation of the previous CloudNativePG spec")
 		return nil
 	})
-	if !rollbackCalled {
-		t.Fatal("expected staged-state rollback callback to run")
-	}
-	if !errors.Is(err, cause) || !strings.Contains(err.Error(), "was rolled back") {
-		t.Fatalf("expected original failure plus successful rollback evidence, got %v", err)
-	}
+	testkit.Require(t, rollbackCalled, "expected staged-state rollback callback to run")
+	testkit.Requiref(t, !(!errors.Is(err, cause) || !strings.Contains(err.Error(), "was rolled back")), "expected original failure plus successful rollback evidence, got %v", err)
 	stored, getErr := stateStore.GetOperation(op.ID)
-	if getErr != nil {
-		t.Fatalf("get operation: %v", getErr)
-	}
-	if stored.Status != model.OperationStatusRunning || !strings.Contains(stored.ResultMessage, "previous stable state restored") {
-		t.Fatalf("expected running operation to record rollback phase, got %+v", stored)
-	}
+	testkit.Requiref(t, getErr == nil, "get operation: %v", getErr)
+	testkit.Requiref(t, !(stored.Status != model.OperationStatusRunning || !strings.Contains(stored.ResultMessage, "previous stable state restored")), "expected running operation to record rollback phase, got %+v", stored)
 	err = svc.rollbackManagedPostgresStage(context.Background(), claimed, cause, func(context.Context) error {
 		return errors.New("configuration applied, but writable SQL endpoint is unavailable")
 	})
-	if !errors.Is(err, cause) || !strings.Contains(err.Error(), "service recovery is unverified") ||
-		!strings.Contains(err.Error(), "recoverable from observed cluster state") {
-		t.Fatalf("unverified service recovery must stay actionable and preserve cause: %v", err)
-	}
+	testkit.Requiref(t, !(!errors.Is(err, cause) || !strings.Contains(err.Error(), "service recovery is unverified") ||
+		!strings.Contains(err.Error(), "recoverable from observed cluster state")), "unverified service recovery must stay actionable and preserve cause: %v", err)
 	stored, getErr = stateStore.GetOperation(op.ID)
-	if getErr != nil {
-		t.Fatal(getErr)
-	}
-	if strings.Contains(stored.ResultMessage, "previous stable state restored") {
-		t.Fatalf("failed SQL recovery must not record restored service: %s", stored.ResultMessage)
-	}
+	testkit.Require(t, getErr == nil, getErr)
+	testkit.Requiref(t, !strings.Contains(stored.ResultMessage, "previous stable state restored"), "failed SQL recovery must not record restored service: %s", stored.ResultMessage)
 }
 
 func TestDatabaseSwitchoverStagePreservesNodeAndFinalUsesWitness(t *testing.T) {
@@ -420,23 +379,13 @@ func TestDatabaseSwitchoverStagePreservesNodeAndFinalUsesWitness(t *testing.T) {
 	}
 
 	stage := databaseSwitchoverStageSpec(base, postgres, "runtime_source", "runtime_target")
-	if stage.Postgres == nil {
-		t.Fatalf("expected postgres stage spec, got %+v", stage)
-	}
-	if stage.Postgres.PrimaryNodeName != "node-source" {
-		t.Fatalf("stage changed durable source node pin: %+v", stage.Postgres)
-	}
-	if !stage.Postgres.PrimaryPlacementPendingRebalance {
-		t.Fatal("staging must hold CNPG PodSpec reconciliation before altering affinity")
-	}
+	testkit.Requiref(t, stage.Postgres != nil, "expected postgres stage spec, got %+v", stage)
+	testkit.Requiref(t, stage.Postgres.PrimaryNodeName == "node-source", "stage changed durable source node pin: %+v", stage.Postgres)
+	testkit.Require(t, stage.Postgres.PrimaryPlacementPendingRebalance, "staging must hold CNPG PodSpec reconciliation before altering affinity")
 	final := databaseSwitchoverFinalPostgresSpec(postgres, "runtime_target", "runtime_source", "node-target")
-	if final.PrimaryNodeName != "node-target" || final.RuntimeID != "runtime_target" ||
-		final.FailoverTargetRuntimeID != "runtime_source" {
-		t.Fatalf("final spec did not bind the target placement witness: %+v", final)
-	}
-	if final.PrimaryPlacementPendingRebalance {
-		t.Fatalf("expected explicit switchover to clear pending placement hold, got %+v", final)
-	}
+	testkit.Requiref(t, !(final.PrimaryNodeName != "node-target" || final.RuntimeID != "runtime_target" ||
+		final.FailoverTargetRuntimeID != "runtime_source"), "final spec did not bind the target placement witness: %+v", final)
+	testkit.Requiref(t, !final.PrimaryPlacementPendingRebalance, "expected explicit switchover to clear pending placement hold, got %+v", final)
 }
 
 func TestDatabaseLocalizeStageSpecPinsTargetNodeWithPlacementHold(t *testing.T) {
@@ -459,15 +408,9 @@ func TestDatabaseLocalizeStageSpecPinsTargetNodeWithPlacementHold(t *testing.T) 
 	}
 
 	stage := databaseLocalizeStageSpec(base, postgres, "runtime_source", "runtime_app", "instance-us-1")
-	if stage.Postgres == nil {
-		t.Fatalf("expected postgres spec, got %+v", stage)
-	}
-	if stage.Postgres.RuntimeID != "runtime_app" || stage.Postgres.FailoverTargetRuntimeID != "" || stage.Postgres.PrimaryNodeName != "instance-us-1" {
-		t.Fatalf("unexpected stage postgres placement: %+v", stage.Postgres)
-	}
-	if stage.Postgres.Instances != 2 || stage.Postgres.SynchronousReplicas != 0 || !stage.Postgres.PrimaryPlacementPendingRebalance {
-		t.Fatalf("unexpected stage postgres lifecycle: %+v", stage.Postgres)
-	}
+	testkit.Requiref(t, stage.Postgres != nil, "expected postgres spec, got %+v", stage)
+	testkit.Requiref(t, !(stage.Postgres.RuntimeID != "runtime_app" || stage.Postgres.FailoverTargetRuntimeID != "" || stage.Postgres.PrimaryNodeName != "instance-us-1"), "unexpected stage postgres placement: %+v", stage.Postgres)
+	testkit.Requiref(t, !(stage.Postgres.Instances != 2 || stage.Postgres.SynchronousReplicas != 0 || !stage.Postgres.PrimaryPlacementPendingRebalance), "unexpected stage postgres lifecycle: %+v", stage.Postgres)
 }
 
 func TestDatabaseLocalizeStageSpecHoldsCrossRuntimePrimaryWithoutTargetNode(t *testing.T) {
@@ -487,15 +430,9 @@ func TestDatabaseLocalizeStageSpecHoldsCrossRuntimePrimaryWithoutTargetNode(t *t
 	}
 
 	stage := databaseLocalizeStageSpec(base, postgres, "runtime_source", "runtime_app", "")
-	if stage.Postgres == nil {
-		t.Fatalf("expected postgres spec, got %+v", stage)
-	}
-	if stage.Postgres.RuntimeID != "runtime_source" || stage.Postgres.FailoverTargetRuntimeID != "runtime_app" || stage.Postgres.PrimaryNodeName != "" {
-		t.Fatalf("unexpected stage postgres placement: %+v", stage.Postgres)
-	}
-	if stage.Postgres.Instances != 2 || stage.Postgres.SynchronousReplicas != 1 || !stage.Postgres.PrimaryPlacementPendingRebalance {
-		t.Fatalf("unexpected stage postgres lifecycle: %+v", stage.Postgres)
-	}
+	testkit.Requiref(t, stage.Postgres != nil, "expected postgres spec, got %+v", stage)
+	testkit.Requiref(t, !(stage.Postgres.RuntimeID != "runtime_source" || stage.Postgres.FailoverTargetRuntimeID != "runtime_app" || stage.Postgres.PrimaryNodeName != ""), "unexpected stage postgres placement: %+v", stage.Postgres)
+	testkit.Requiref(t, !(stage.Postgres.Instances != 2 || stage.Postgres.SynchronousReplicas != 1 || !stage.Postgres.PrimaryPlacementPendingRebalance), "unexpected stage postgres lifecycle: %+v", stage.Postgres)
 }
 
 func TestDatabaseLocalizeSpecClearsFailoverAndPinsTargetNode(t *testing.T) {
@@ -518,15 +455,9 @@ func TestDatabaseLocalizeSpecClearsFailoverAndPinsTargetNode(t *testing.T) {
 	}
 
 	final := databaseLocalizeSpec(base, postgres, "runtime_app", "instance-us-1", true, false)
-	if final.Postgres == nil {
-		t.Fatalf("expected postgres spec, got %+v", final)
-	}
-	if final.Postgres.RuntimeID != "runtime_app" || final.Postgres.FailoverTargetRuntimeID != "" || final.Postgres.PrimaryNodeName != "instance-us-1" {
-		t.Fatalf("unexpected final postgres placement: %+v", final.Postgres)
-	}
-	if final.Postgres.Instances != 1 || final.Postgres.SynchronousReplicas != 0 || final.Postgres.PrimaryPlacementPendingRebalance {
-		t.Fatalf("unexpected final postgres lifecycle: %+v", final.Postgres)
-	}
+	testkit.Requiref(t, final.Postgres != nil, "expected postgres spec, got %+v", final)
+	testkit.Requiref(t, !(final.Postgres.RuntimeID != "runtime_app" || final.Postgres.FailoverTargetRuntimeID != "" || final.Postgres.PrimaryNodeName != "instance-us-1"), "unexpected final postgres placement: %+v", final.Postgres)
+	testkit.Requiref(t, !(final.Postgres.Instances != 1 || final.Postgres.SynchronousReplicas != 0 || final.Postgres.PrimaryPlacementPendingRebalance), "unexpected final postgres lifecycle: %+v", final.Postgres)
 }
 
 func TestDatabaseLocalizeStorageMigrationForcesExtraReplica(t *testing.T) {
@@ -544,18 +475,12 @@ func TestDatabaseLocalizeStorageMigrationForcesExtraReplica(t *testing.T) {
 		Instances:        1,
 	}
 	merged := databaseLocalizeDesiredPostgresSpec(current, desired)
-	if !managedPostgresStorageMigrationRequired(current, merged) {
-		t.Fatal("expected storage migration to be required")
-	}
+	testkit.Require(t, managedPostgresStorageMigrationRequired(current, merged), "expected storage migration to be required")
 
 	stage := databaseLocalizeStagePostgresSpec(merged, "runtime_app", "runtime_app", "")
 	ensureDatabaseLocalizeStorageMigrationCapacity(&stage, current)
-	if stage.StorageSize != "5Gi" || stage.StorageClassName != "fugue-postgres-rwo" {
-		t.Fatalf("expected stage to use target storage, got %+v", stage)
-	}
-	if stage.Instances != 3 {
-		t.Fatalf("expected storage migration to force one extra replica, got %+v", stage)
-	}
+	testkit.Requiref(t, !(stage.StorageSize != "5Gi" || stage.StorageClassName != "fugue-postgres-rwo"), "expected stage to use target storage, got %+v", stage)
+	testkit.Requiref(t, stage.Instances == 3, "expected storage migration to force one extra replica, got %+v", stage)
 }
 
 func TestManagedPostgresInPlaceStorageExpansionRequired(t *testing.T) {
@@ -570,22 +495,14 @@ func TestManagedPostgresInPlaceStorageExpansionRequired(t *testing.T) {
 		StorageClassName: "fugue-postgres-rwo",
 	}
 
-	if !managedPostgresInPlaceStorageExpansionRequired(current, desired, "runtime_a", "runtime_a", "") {
-		t.Fatal("expected same-class storage growth to require in-place expansion")
-	}
+	testkit.Require(t, managedPostgresInPlaceStorageExpansionRequired(current, desired, "runtime_a", "runtime_a", ""), "expected same-class storage growth to require in-place expansion")
 
 	desired.StorageClassName = "other"
-	if managedPostgresInPlaceStorageExpansionRequired(current, desired, "runtime_a", "runtime_a", "") {
-		t.Fatal("expected different storage class to fall back to migration path")
-	}
+	testkit.Require(t, !managedPostgresInPlaceStorageExpansionRequired(current, desired, "runtime_a", "runtime_a", ""), "expected different storage class to fall back to migration path")
 
 	desired.StorageClassName = "fugue-postgres-rwo"
-	if managedPostgresInPlaceStorageExpansionRequired(current, desired, "runtime_a", "runtime_b", "") {
-		t.Fatal("expected cross-runtime storage growth to fall back to migration path")
-	}
-	if managedPostgresInPlaceStorageExpansionRequired(current, desired, "runtime_a", "runtime_a", "node-a") {
-		t.Fatal("expected explicit target node to remain a placement localize")
-	}
+	testkit.Require(t, !managedPostgresInPlaceStorageExpansionRequired(current, desired, "runtime_a", "runtime_b", ""), "expected cross-runtime storage growth to fall back to migration path")
+	testkit.Require(t, !managedPostgresInPlaceStorageExpansionRequired(current, desired, "runtime_a", "runtime_a", "node-a"), "expected explicit target node to remain a placement localize")
 }
 
 // An unhealthy app must not be a prerequisite for reaching the storage
@@ -637,9 +554,7 @@ func TestDatabaseLocalizePreservesStorageIntentDuringAppOutage(t *testing.T) {
 				return &kubeClient{client: server.Client(), baseURL: server.URL, namespace: namespace}, nil
 			}}
 			err := svc.executeManagedDatabaseLocalizeOperation(context.Background(), op, app)
-			if err == nil || !strings.Contains(err.Error(), "storage class "+postgres.StorageClassName+" does not allow") {
-				t.Fatalf("expected original class preflight rejection, got %v", err)
-			}
+			testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "storage class "+postgres.StorageClassName+" does not allow")), "expected original class preflight rejection, got %v", err)
 			if wrongClassReads.Load() != 0 || podReads.Load() != 0 || writes.Load() != 0 {
 				t.Fatalf("storage intent was not isolated: replacement reads=%d pod reads=%d writes=%d", wrongClassReads.Load(), podReads.Load(), writes.Load())
 			}
@@ -718,9 +633,7 @@ func TestPrepareManagedPostgresInPlaceStorageExpansionPatchesPVCRequest(t *testi
 		StorageSize: "10Gi",
 	})
 	mustNoErr(t, err)
-	if patchedStorage != "10Gi" {
-		t.Fatalf("expected pvc storage patch to 10Gi, got %q", patchedStorage)
-	}
+	testkit.Requiref(t, patchedStorage == "10Gi", "expected pvc storage patch to 10Gi, got %q", patchedStorage)
 }
 
 func TestPrepareManagedPostgresInPlaceStorageExpansionRequiresPVCForExistingCluster(t *testing.T) {
@@ -763,9 +676,7 @@ func TestPrepareManagedPostgresInPlaceStorageExpansionRequiresPVCForExistingClus
 		clusterName,
 		target,
 	)
-	if err == nil || !strings.Contains(err.Error(), "no postgres data PVCs found") {
-		t.Fatalf("expected existing-cluster PVC preflight failure, got %v", err)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "no postgres data PVCs found")), "expected existing-cluster PVC preflight failure, got %v", err)
 	if err := svc.prepareManagedPostgresInPlaceStorageExpansion(
 		context.Background(),
 		client,
@@ -884,12 +795,8 @@ func TestPrepareManagedPostgresInPlaceStorageExpansionRejectsInsufficientLocalPV
 			StorageSize:      "40Gi",
 		},
 	)
-	if err == nil || !strings.Contains(err.Error(), "insufficient LocalPV capacity") {
-		t.Fatalf("expected LocalPV capacity rejection, got %v", err)
-	}
-	if patchCount != 0 {
-		t.Fatalf("PVC request was patched before capacity preflight: patches=%d", patchCount)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "insufficient LocalPV capacity")), "expected LocalPV capacity rejection, got %v", err)
+	testkit.Requiref(t, patchCount == 0, "PVC request was patched before capacity preflight: patches=%d", patchCount)
 	if _, err := stateStore.LocalPVInventoryReporter().Report(model.LocalPVInventory{
 		NodeID:          nodeName,
 		ClusterNodeName: nodeName,
@@ -910,12 +817,8 @@ func TestPrepareManagedPostgresInPlaceStorageExpansionRejectsInsufficientLocalPV
 			StorageSize:      "40Gi",
 		},
 	)
-	if err == nil || !strings.Contains(err.Error(), "is stale") {
-		t.Fatalf("expected stale LocalPV inventory rejection, got %v", err)
-	}
-	if patchCount != 0 {
-		t.Fatalf("PVC request was patched with stale inventory: patches=%d", patchCount)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "is stale")), "expected stale LocalPV inventory rejection, got %v", err)
+	testkit.Requiref(t, patchCount == 0, "PVC request was patched with stale inventory: patches=%d", patchCount)
 	if _, err := stateStore.LocalPVInventoryReporter().Report(model.LocalPVInventory{
 		NodeID:          nodeName,
 		ClusterNodeName: nodeName,
@@ -938,9 +841,7 @@ func TestPrepareManagedPostgresInPlaceStorageExpansionRejectsInsufficientLocalPV
 	); err != nil {
 		t.Fatalf("expected expansion preflight to pass with sufficient capacity: %v", err)
 	}
-	if patchCount != 1 {
-		t.Fatalf("expected one PVC patch after successful capacity preflight, got %d", patchCount)
-	}
+	testkit.Requiref(t, patchCount == 1, "expected one PVC patch after successful capacity preflight, got %d", patchCount)
 }
 
 func TestInspectManagedPostgresStorageExpansionRequiresFilesystemCapacity(t *testing.T) {
@@ -1041,9 +942,7 @@ func TestInspectManagedPostgresStorageExpansionRequiresFilesystemCapacity(t *tes
 		target,
 	)
 	mustNoErr(t, err)
-	if converged || !strings.Contains(detail, "filesystem capacity") {
-		t.Fatalf("expected filesystem convergence wait, converged=%t detail=%q", converged, detail)
-	}
+	testkit.Requiref(t, !(converged || !strings.Contains(detail, "filesystem capacity")), "expected filesystem convergence wait, converged=%t detail=%q", converged, detail)
 
 	filesystemCapacity = 40 << 30
 	converged, detail, err = inspectManagedPostgresStorageExpansion(
@@ -1054,9 +953,7 @@ func TestInspectManagedPostgresStorageExpansionRequiresFilesystemCapacity(t *tes
 		target,
 	)
 	mustNoErr(t, err)
-	if !converged || detail != "" {
-		t.Fatalf("expected converged expansion, converged=%t detail=%q", converged, detail)
-	}
+	testkit.Requiref(t, !(!converged || detail != ""), "expected converged expansion, converged=%t detail=%q", converged, detail)
 }
 
 func TestManagedDeployStorageConvergenceRejectsPVCResizeError(t *testing.T) {
@@ -1130,9 +1027,7 @@ func TestManagedDeployStorageConvergenceRejectsPVCResizeError(t *testing.T) {
 			StorageSize:      "40Gi",
 		}},
 	)
-	if err == nil || !strings.Contains(err.Error(), "NodeResizeError") {
-		t.Fatalf("managed deploy must reject a PVC resize error before operation completion, got %v", err)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "NodeResizeError")), "managed deploy must reject a PVC resize error before operation completion, got %v", err)
 
 	err = svc.waitForManagedPostgresStorageConvergenceForDeployments(
 		context.Background(),
@@ -1313,16 +1208,10 @@ func TestPrepareManagedPostgresStorageMigrationExpansionTemporarilyEnablesLegacy
 		StorageSize:      "5Gi",
 	})
 	mustNoErr(t, err)
-	if restore == nil {
-		t.Fatal("expected restore function")
-	}
-	if len(patchValues) != 1 || !patchValues[0] {
-		t.Fatalf("expected temporary allowVolumeExpansion=true patch, got %v", patchValues)
-	}
+	testkit.Require(t, restore != nil, "expected restore function")
+	testkit.Requiref(t, !(len(patchValues) != 1 || !patchValues[0]), "expected temporary allowVolumeExpansion=true patch, got %v", patchValues)
 	mustNoErr(t, restore(context.Background()))
-	if len(patchValues) != 2 || patchValues[1] {
-		t.Fatalf("expected restore allowVolumeExpansion=false patch, got %v", patchValues)
-	}
+	testkit.Requiref(t, !(len(patchValues) != 2 || patchValues[1]), "expected restore allowVolumeExpansion=false patch, got %v", patchValues)
 }
 
 func TestBindManagedPostgresPendingReplicaOnNodeBindsPVCOnTargetNode(t *testing.T) {
@@ -1415,9 +1304,7 @@ func TestBindManagedPostgresPendingReplicaOnNodeBindsPVCOnTargetNode(t *testing.
 		StorageSize:      "5Gi",
 	})
 	mustNoErr(t, err)
-	if podName != "demo-postgres-3" || boundNode != "node-a" {
-		t.Fatalf("expected demo-postgres-3 bound to node-a, got pod=%q node=%q", podName, boundNode)
-	}
+	testkit.Requiref(t, !(podName != "demo-postgres-3" || boundNode != "node-a"), "expected demo-postgres-3 bound to node-a, got pod=%q node=%q", podName, boundNode)
 }
 
 func TestSelectManagedPostgresSwitchoverTargetMatchesManagedSharedLocationNode(t *testing.T) {
@@ -1507,7 +1394,5 @@ func TestSelectManagedPostgresSwitchoverTargetMatchesManagedSharedLocationNode(t
 
 	got, err := svc.selectManagedPostgresSwitchoverTarget(context.Background(), client, namespace, clusterName, targetRuntimeID, currentPrimary, managedPostgresStorageTarget{})
 	mustNoErr(t, err)
-	if got != standbyPod {
-		t.Fatalf("expected standby pod %q, got %q", standbyPod, got)
-	}
+	testkit.Requiref(t, got == standbyPod, "expected standby pod %q, got %q", standbyPod, got)
 }

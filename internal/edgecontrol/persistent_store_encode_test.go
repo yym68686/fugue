@@ -3,6 +3,7 @@ package edgecontrol
 import (
 	"bytes"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"testing"
 	"time"
 )
@@ -45,9 +46,7 @@ func TestEncodePersistentGroupStateWithDigestMatchesStandardMarshal(t *testing.T
 	wantBytes, err := json.Marshal(wantState)
 	mustNoErr(t, err)
 
-	if gotState.Digest != wantState.Digest {
-		t.Fatalf("digest mismatch: got %q want %q", gotState.Digest, wantState.Digest)
-	}
+	testkit.Requiref(t, gotState.Digest == wantState.Digest, "digest mismatch: got %q want %q", gotState.Digest, wantState.Digest)
 	if !bytes.Equal(gotBytes, wantBytes) {
 		t.Fatalf("encoded bytes differ:\ngot:  %s\nwant: %s", string(gotBytes), string(wantBytes))
 	}

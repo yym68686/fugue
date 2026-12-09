@@ -10,6 +10,7 @@ import (
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/objectstorage"
+	"fugue/internal/testkit"
 )
 
 type b2APITestTransport func(*http.Request) (*http.Response, error)
@@ -73,20 +74,14 @@ func TestObjectStoreBackblazeConfigurationAndProvisioning(t *testing.T) {
 			t.Fatalf("tenant reached admin endpoint: %d", rec.Code)
 		}
 	}
-	if calls != 0 {
-		t.Fatal("unauthorized request contacted provider")
-	}
+	testkit.Require(t, calls == 0, "unauthorized request contacted provider")
 	for _, method := range []string{http.MethodPut, http.MethodGet} {
 		rec := performJSONRequest(t, srv, method, path, adminKey, req)
-		if rec.Code != 200 || strings.Contains(rec.Body.String(), key) || strings.Contains(rec.Body.String(), keyID) || !strings.Contains(rec.Body.String(), "us-west-004") || !strings.Contains(rec.Header().Get("Cache-Control"), "no-store") {
-			t.Fatalf("unsafe configuration response: status=%d", rec.Code)
-		}
+		testkit.Requiref(t, !(rec.Code != 200 || strings.Contains(rec.Body.String(), key) || strings.Contains(rec.Body.String(), keyID) || !strings.Contains(rec.Body.String(), "us-west-004") || !strings.Contains(rec.Header().Get("Cache-Control"), "no-store")), "unsafe configuration response: status=%d", rec.Code)
 	}
 	cfg, err := db.GetObjectStorageConfig()
 	b2, b2Err := db.GetBackblazeB2Config()
-	if err != nil || b2Err != nil || cfg.AccountID != r2.AccountID || b2 == nil || strings.Contains(b2.Secret.Ciphertext, key) {
-		t.Fatal("B2 management settings did not coexist with R2 or were not sealed")
-	}
+	testkit.Require(t, !(err != nil || b2Err != nil || cfg.AccountID != r2.AccountID || b2 == nil || strings.Contains(b2.Secret.Ciphertext, key)), "B2 management settings did not coexist with R2 or were not sealed")
 	req["application_key"] = "anotherSyntheticKey123"
 	if rec := performJSONRequest(t, srv, http.MethodPut, path, adminKey, req); rec.Code != 502 || strings.Contains(rec.Body.String(), req["application_key"]) {
 		t.Fatal("bad credentials were accepted or exposed")
@@ -98,9 +93,7 @@ func TestObjectStoreBackblazeConfigurationAndProvisioning(t *testing.T) {
 	}
 	var out struct{ Store model.ObjectStore }
 	mustDecodeJSON(t, rec, &out)
-	if out.Store.Status != "active" || out.Store.BucketID != "bucket001" || out.Store.Endpoint != endpoint || out.Store.Region != "us-west-004" {
-		t.Fatalf("wrong B2 store: %+v", out.Store)
-	}
+	testkit.Requiref(t, !(out.Store.Status != "active" || out.Store.BucketID != "bucket001" || out.Store.Endpoint != endpoint || out.Store.Region != "us-west-004"), "wrong B2 store: %+v", out.Store)
 	create["provider"] = model.DataBackendProviderCloudflareR2
 	if rec := performJSONRequest(t, srv, http.MethodPost, "/v1/object-stores", tenantKey, create); rec.Code != 409 {
 		t.Fatal("existing store may not change providers")
@@ -110,7 +103,5 @@ func TestObjectStoreBackblazeConfigurationAndProvisioning(t *testing.T) {
 	if rec := performJSONRequest(t, srv, http.MethodPut, path, adminKey, req); rec.Code != 409 {
 		t.Fatal("live bucket allowed account switch")
 	}
-	if objectStoreS3Secret(model.DataBackendProviderBackblazeB2, key) != key || objectStoreS3Secret(model.DataBackendProviderCloudflareR2, key) != objectstorage.SecretAccessKey(key) {
-		t.Fatal("incorrect provider credential conversion")
-	}
+	testkit.Require(t, !(objectStoreS3Secret(model.DataBackendProviderBackblazeB2, key) != key || objectStoreS3Secret(model.DataBackendProviderCloudflareR2, key) != objectstorage.SecretAccessKey(key)), "incorrect provider credential conversion")
 }

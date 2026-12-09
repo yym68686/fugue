@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/testkit"
 	"io"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -54,9 +55,7 @@ func TestSourceObservationCountersAndConcurrentProjection(t *testing.T) {
 	v, err := p.DiagnosticSources(context.Background())
 	mustNoErr(t, err)
 	row := v.(map[string]any)["sources"].([]logSourceObservation)[0]
-	if row.Attempts != 400 || row.Errors != 400 || row.TotalLines != 800 {
-		t.Fatalf("lost observations: %+v", row)
-	}
+	testkit.Requiref(t, !(row.Attempts != 400 || row.Errors != 400 || row.TotalLines != 800), "lost observations: %+v", row)
 }
 
 func TestCursorObservationCapturesBudgetReasonWithoutLogPayload(t *testing.T) {
@@ -76,13 +75,9 @@ func TestCursorObservationCapturesBudgetReasonWithoutLogPayload(t *testing.T) {
 	v, err := p.DiagnosticSources(context.Background())
 	mustNoErr(t, err)
 	raw, _ := json.Marshal(v)
-	if strings.Contains(string(raw), "private-message") {
-		t.Fatal("log payload leaked through metadata observation")
-	}
+	testkit.Require(t, !strings.Contains(string(raw), "private-message"), "log payload leaked through metadata observation")
 	rows := v.(map[string]any)["sources"].([]logSourceObservation)
-	if len(rows) != 1 || rows[0].Outcome != "source_budget" || rows[0].Lines != 1 || rows[0].PendingAt.IsZero() {
-		t.Fatalf("missing collection reason: %+v", rows)
-	}
+	testkit.Requiref(t, !(len(rows) != 1 || rows[0].Outcome != "source_budget" || rows[0].Lines != 1 || rows[0].PendingAt.IsZero()), "missing collection reason: %+v", rows)
 }
 
 func TestSourceRecoveryRetainsLastErrorEvidence(t *testing.T) {
@@ -93,9 +88,7 @@ func TestSourceRecoveryRetainsLastErrorEvidence(t *testing.T) {
 	v, err := p.DiagnosticSources(t.Context())
 	mustNoErr(t, err)
 	row := v.(map[string]any)["sources"].([]logSourceObservation)[0]
-	if row.Outcome != "drained" || row.ErrorClass != "" || row.Errors != 1 || !row.LastErrorAt.Equal(failedAt) || row.LastErrorStage != "open_error" || row.LastErrorClass != "deadline" || row.LastErrorMillis != 15000 {
-		t.Fatalf("recovery erased or misrepresented previous failure: %+v", row)
-	}
+	testkit.Requiref(t, !(row.Outcome != "drained" || row.ErrorClass != "" || row.Errors != 1 || !row.LastErrorAt.Equal(failedAt) || row.LastErrorStage != "open_error" || row.LastErrorClass != "deadline" || row.LastErrorMillis != 15000), "recovery erased or misrepresented previous failure: %+v", row)
 }
 
 func TestSourceErrorSummarySurvivesDetailTruncation(t *testing.T) {
@@ -107,13 +100,9 @@ func TestSourceErrorSummarySurvivesDetailTruncation(t *testing.T) {
 	v, err := p.DiagnosticSources(t.Context())
 	mustNoErr(t, err)
 	result := v.(map[string]any)
-	if result["truncated"] != true {
-		t.Fatal("detail truncation was not reported")
-	}
+	testkit.Require(t, result["truncated"] == true, "detail truncation was not reported")
 	summaries := result["error_summary"].([]sourceErrorSummary)
-	if len(summaries) != 2 || summaries[0].Node != "node-a" || summaries[0].Sources != 700 || summaries[0].Errors != 700 || summaries[1].Node != "node-b" {
-		t.Fatalf("error summary lost sources outside detail window: %+v", summaries)
-	}
+	testkit.Requiref(t, !(len(summaries) != 2 || summaries[0].Node != "node-a" || summaries[0].Sources != 700 || summaries[0].Errors != 700 || summaries[1].Node != "node-b"), "error summary lost sources outside detail window: %+v", summaries)
 }
 
 func TestSourceObservationProjectsSelectedInventoryLifecycle(t *testing.T) {
@@ -124,9 +113,7 @@ func TestSourceObservationProjectsSelectedInventoryLifecycle(t *testing.T) {
 	p.observeLogSource(logSourceObservation{Identity: logTargetKey(current), Node: "node-a", ObservedAt: now, Outcome: "drained"})
 	p.observeLogSource(logSourceObservation{Identity: logTargetKey(retired), Node: "node-b", ObservedAt: now, Outcome: "open_error", ErrorClass: "not_found"})
 	value, _ := p.DiagnosticSources(t.Context())
-	if value.(map[string]any)["selected_inventory"] != nil || value.(map[string]any)["sources"].([]logSourceObservation)[0].SelectedInventoryState != "" {
-		t.Fatal("invented membership before successful discovery")
-	}
+	testkit.Require(t, !(value.(map[string]any)["selected_inventory"] != nil || value.(map[string]any)["sources"].([]logSourceObservation)[0].SelectedInventoryState != ""), "invented membership before successful discovery")
 	c := newKubernetesLogCollectorWithClient(p, nil)
 	c.clock = func() time.Time { return now }
 	c.observeSelectedLogInventory([]kubernetesLogTarget{current})
@@ -140,17 +127,11 @@ func TestSourceObservationProjectsSelectedInventoryLifecycle(t *testing.T) {
 	states := map[string]string{}
 	for _, row := range rows {
 		states[row.Identity] = row.SelectedInventoryState
-		if row.Identity == logTargetKey(retired) && (row.Errors != 1 || row.LastErrorClass != "not_found") {
-			t.Fatal("inventory erased retained failure evidence")
-		}
+		testkit.Require(t, !(row.Identity == logTargetKey(retired) && (row.Errors != 1 || row.LastErrorClass != "not_found")), "inventory erased retained failure evidence")
 	}
-	if states[logTargetKey(current)] != "present" || states[logTargetKey(retired)] != "absent" {
-		t.Fatalf("inventory lifecycle missing: %+v", states)
-	}
+	testkit.Requiref(t, !(states[logTargetKey(current)] != "present" || states[logTargetKey(retired)] != "absent"), "inventory lifecycle missing: %+v", states)
 	inventory := result["selected_inventory"].(map[string]any)
-	if inventory["targets"] != 1 || inventory["tracked_sources"] != 2 || inventory["tracked_present"] != 1 || inventory["tracked_absent"] != 1 || inventory["tracked_unknown"] != 0 || !inventory["observed_at"].(time.Time).Equal(now) {
-		t.Fatalf("selected inventory summary inconsistent: %+v", inventory)
-	}
+	testkit.Requiref(t, !(inventory["targets"] != 1 || inventory["tracked_sources"] != 2 || inventory["tracked_present"] != 1 || inventory["tracked_absent"] != 1 || inventory["tracked_unknown"] != 0 || !inventory["observed_at"].(time.Time).Equal(now)), "selected inventory summary inconsistent: %+v", inventory)
 }
 
 func TestSelectedInventoryUsesPodAndContainerIdentityAndDoesNotGuessNewMembership(t *testing.T) {
@@ -178,13 +159,9 @@ func TestSelectedInventoryUsesPodAndContainerIdentityAndDoesNotGuessNewMembershi
 	for _, row := range value.(map[string]any)["sources"].([]logSourceObservation) {
 		states[row.Identity] = row.SelectedInventoryState
 	}
-	if states[logTargetKey(current)] != "unknown" || states[logTargetKey(previous)] != "present" || states[logTargetKey(oldPod)] != "absent" || states[logTargetKey(oldContainer)] != "absent" {
-		t.Fatal("membership confused replacements, previous logs, or new observations", states)
-	}
+	testkit.Require(t, !(states[logTargetKey(current)] != "unknown" || states[logTargetKey(previous)] != "present" || states[logTargetKey(oldPod)] != "absent" || states[logTargetKey(oldContainer)] != "absent"), "membership confused replacements, previous logs, or new observations", states)
 	c.observeSelectedLogInventory([]kubernetesLogTarget{current, previous})
-	if p.sourceObservations[logTargetKey(current)].SelectedInventoryState != "present" {
-		t.Fatal("next successful inventory did not resolve unknown membership")
-	}
+	testkit.Require(t, p.sourceObservations[logTargetKey(current)].SelectedInventoryState == "present", "next successful inventory did not resolve unknown membership")
 }
 
 func TestSelectedInventorySummaryCoversBoundedRetentionNotOnlyDetailRows(t *testing.T) {
@@ -200,9 +177,7 @@ func TestSelectedInventorySummaryCoversBoundedRetentionNotOnlyDetailRows(t *test
 	value, _ := p.DiagnosticSources(t.Context())
 	result := value.(map[string]any)
 	inventory := result["selected_inventory"].(map[string]any)
-	if len(p.sourceObservations) != 2048 || result["source_count"] != 2048 || len(result["sources"].([]logSourceObservation)) != 512 || result["truncated"] != true || inventory["targets"] != 2100 || inventory["tracked_sources"] != 2048 || inventory["tracked_present"] != 1947 || inventory["tracked_absent"] != 100 || inventory["tracked_unknown"] != 1 {
-		t.Fatal("inventory retention or full-set summary is incorrect", inventory)
-	}
+	testkit.Require(t, !(len(p.sourceObservations) != 2048 || result["source_count"] != 2048 || len(result["sources"].([]logSourceObservation)) != 512 || result["truncated"] != true || inventory["targets"] != 2100 || inventory["tracked_sources"] != 2048 || inventory["tracked_present"] != 1947 || inventory["tracked_absent"] != 100 || inventory["tracked_unknown"] != 1), "inventory retention or full-set summary is incorrect", inventory)
 }
 
 func TestSelectedInventoryIgnoresFailedPartialDiscoveryAndRetainsCompletedSources(t *testing.T) {
@@ -219,9 +194,7 @@ func TestSelectedInventoryIgnoresFailedPartialDiscoveryAndRetainsCompletedSource
 			http.Error(w, "unexpected log read", http.StatusInternalServerError)
 			return
 		}
-		if r.URL.Query().Get("labelSelector") != "app=example" {
-			t.Error("discovery changed the label selector")
-		}
+		testkit.Check(t, r.URL.Query().Get("labelSelector") == "app=example", "discovery changed the label selector")
 		w.Header().Set("Content-Type", "application/json")
 		switch phase.Load() {
 		case 0:
@@ -246,30 +219,20 @@ func TestSelectedInventoryIgnoresFailedPartialDiscoveryAndRetainsCompletedSource
 		c.cursors[key] = kubernetesLogCursor{Time: now, Visited: now, Complete: true}
 	}
 	c.collectOnce(t.Context())
-	if p.sourceInventoryTargetCount != 2 || !p.sourceInventoryObservedAt.Equal(now) || p.kubernetesLogDiscoveryComplete.Load() != 1 {
-		t.Fatal("successful discovery did not include completed current/previous sources")
-	}
+	testkit.Require(t, !(p.sourceInventoryTargetCount != 2 || !p.sourceInventoryObservedAt.Equal(now) || p.kubernetesLogDiscoveryComplete.Load() != 1), "successful discovery did not include completed current/previous sources")
 	phase.Store(1)
 	now = now.Add(time.Second)
 	c.collectOnce(t.Context())
-	if !p.sourceInventoryObservedAt.Equal(now.Add(-time.Second)) || p.sourceInventoryTargetCount != 2 || p.kubernetesLogDiscoveryComplete.Load() != 0 {
-		t.Fatal("partial failed discovery replaced the last successful inventory")
-	}
+	testkit.Require(t, !(!p.sourceInventoryObservedAt.Equal(now.Add(-time.Second)) || p.sourceInventoryTargetCount != 2 || p.kubernetesLogDiscoveryComplete.Load() != 0), "partial failed discovery replaced the last successful inventory")
 	for _, row := range p.sourceObservations {
-		if row.SelectedInventoryState != "present" || row.Attempts != 1 {
-			t.Fatal("completed source membership or read counters changed", row)
-		}
+		testkit.Require(t, !(row.SelectedInventoryState != "present" || row.Attempts != 1), "completed source membership or read counters changed", row)
 	}
 	phase.Store(2)
 	now = now.Add(time.Second)
 	c.collectOnce(t.Context())
-	if p.sourceInventoryTargetCount != 0 || !p.sourceInventoryObservedAt.Equal(now) || unexpectedReads.Load() != 0 {
-		t.Fatal("empty successful inventory was ignored or annotation caused log reads")
-	}
+	testkit.Require(t, !(p.sourceInventoryTargetCount != 0 || !p.sourceInventoryObservedAt.Equal(now) || unexpectedReads.Load() != 0), "empty successful inventory was ignored or annotation caused log reads")
 	for _, row := range p.sourceObservations {
-		if row.SelectedInventoryState != "absent" || row.Attempts != 1 {
-			t.Fatal("empty inventory fabricated delivery or modified read counters", row)
-		}
+		testkit.Require(t, !(row.SelectedInventoryState != "absent" || row.Attempts != 1), "empty inventory fabricated delivery or modified read counters", row)
 	}
 }
 
@@ -295,9 +258,7 @@ func TestSelectedInventoryConcurrentObservationAndProjection(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if p.sourceObservations[logTargetKey(target)].Attempts != 100 {
-		t.Fatal("inventory annotation changed read accounting")
-	}
+	testkit.Require(t, p.sourceObservations[logTargetKey(target)].Attempts == 100, "inventory annotation changed read accounting")
 }
 
 func TestSourceRecoveryRetainsGapAndHTTPStatusWithoutCountingBackoffAsRead(t *testing.T) {
@@ -310,14 +271,10 @@ func TestSourceRecoveryRetainsGapAndHTTPStatusWithoutCountingBackoffAsRead(t *te
 	p.observeLogSource(logSourceObservation{Identity: "source", Node: "node-a", ObservedAt: now, Outcome: "drained"})
 	value, _ := p.DiagnosticSources(t.Context())
 	row := value.(map[string]any)["sources"].([]logSourceObservation)[0]
-	if row.Attempts != 2 || row.Errors != 1 || row.HTTPStatus != 0 || row.LastHTTPStatus != 403 || row.GapEvents != 1 || row.GapReason != "retention_window" || !row.GapLowerBound.Equal(lower) || !row.GapUpperBound.Equal(upper) {
-		t.Fatalf("recovery/backoff lost evidence or counted synthetic reads: %+v", row)
-	}
+	testkit.Requiref(t, !(row.Attempts != 2 || row.Errors != 1 || row.HTTPStatus != 0 || row.LastHTTPStatus != 403 || row.GapEvents != 1 || row.GapReason != "retention_window" || !row.GapLowerBound.Equal(lower) || !row.GapUpperBound.Equal(upper)), "recovery/backoff lost evidence or counted synthetic reads: %+v", row)
 	p.observeLogSource(logSourceObservation{Identity: "source", Node: "node-a", ObservedAt: now, Outcome: "rotation_gap", GapEvents: 1, GapReason: "rotation_boundary_missing", GapLowerBound: upper, GapUpperBound: now})
 	row = p.sourceObservations["source"]
-	if row.GapEvents != 2 || row.GapReason != "rotation_boundary_missing" || !row.GapLowerBound.Equal(upper) || !row.GapUpperBound.Equal(now) {
-		t.Fatalf("new gap did not accumulate and replace latest bounds: %+v", row)
-	}
+	testkit.Requiref(t, !(row.GapEvents != 2 || row.GapReason != "rotation_boundary_missing" || !row.GapLowerBound.Equal(upper) || !row.GapUpperBound.Equal(now)), "new gap did not accumulate and replace latest bounds: %+v", row)
 }
 
 func TestSameGapWideningPreservesCountAndUpdatedCoverageBounds(t *testing.T) {
@@ -330,9 +287,7 @@ func TestSameGapWideningPreservesCountAndUpdatedCoverageBounds(t *testing.T) {
 		GapReason: "rotation_boundary_missing", GapLowerBound: lower, GapUpperBound: secondUpper})
 	p.observeLogSource(logSourceObservation{Identity: "source", ObservedAt: now, Outcome: "node_backoff"})
 	row := p.sourceObservations["source"]
-	if row.GapEvents != 1 || row.GapReason != "rotation_boundary_missing" || !row.GapLowerBound.Equal(lower) || !row.GapUpperBound.Equal(secondUpper) {
-		t.Fatal("same-gap extension lost coverage or fabricated another event", row)
-	}
+	testkit.Require(t, !(row.GapEvents != 1 || row.GapReason != "rotation_boundary_missing" || !row.GapLowerBound.Equal(lower) || !row.GapUpperBound.Equal(secondUpper)), "same-gap extension lost coverage or fabricated another event", row)
 }
 
 func TestGapHTTPExchangeOnlyDescribesItsOwnSourceTurn(t *testing.T) {
@@ -351,14 +306,10 @@ func TestGapHTTPExchangeOnlyDescribesItsOwnSourceTurn(t *testing.T) {
 		return value.(map[string]any)["gap_history"].(map[string]any)["receipts"].([]logGapObservation)
 	}
 	receipts := view()
-	if len(receipts) != 2 || receipts[0].ReadExchange == nil || *receipts[0].ReadExchange != read.HTTPExchange ||
-		receipts[0].ReadPhase != read.Phase || receipts[1].ReadExchange != nil || receipts[1].ReadPhase != "" {
-		t.Fatalf("gap exchange attribution is not exact: %+v", receipts)
-	}
+	testkit.Requiref(t, !(len(receipts) != 2 || receipts[0].ReadExchange == nil || *receipts[0].ReadExchange != read.HTTPExchange ||
+		receipts[0].ReadPhase != read.Phase || receipts[1].ReadExchange != nil || receipts[1].ReadPhase != ""), "gap exchange attribution is not exact: %+v", receipts)
 	receipts[0].ReadExchange.Status = 0
-	if view()[0].ReadExchange.Status != 404 {
-		t.Fatal("diagnostic projection shares mutable gap exchange")
-	}
+	testkit.Require(t, view()[0].ReadExchange.Status == 404, "diagnostic projection shares mutable gap exchange")
 }
 
 func TestLogReadErrorMetadataIsTypedAndDoesNotDependOnBody(t *testing.T) {

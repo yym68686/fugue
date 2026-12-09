@@ -13,6 +13,7 @@ import (
 
 	"fugue/internal/appdbimport"
 
+	"fugue/internal/testkit"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -24,16 +25,12 @@ func TestAppDatabaseImportActivationPostgres(t *testing.T) {
 		t.Skip("set FUGUE_IMPORT_FENCE_TEST_DATABASE_URL to a fresh local PostgreSQL instance")
 	}
 	u, err := url.Parse(dsn)
-	if err != nil || u.Scheme != "postgresql" || u.Hostname() != "127.0.0.1" ||
-		u.Path != "/fugue_test_import_fence" || u.RawQuery != "sslmode=disable" {
-		t.Fatal("requires a fresh loopback fugue_test_import_fence database")
-	}
+	testkit.Require(t, !(err != nil || u.Scheme != "postgresql" || u.Hostname() != "127.0.0.1" ||
+		u.Path != "/fugue_test_import_fence" || u.RawQuery != "sslmode=disable"), "requires a fresh loopback fugue_test_import_fence database")
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer db.Close()
 	db.SetMaxOpenConns(3)
 	var fresh bool
@@ -99,9 +96,7 @@ INSERT INTO public.fugue_app_database_import_jobs(id,status,tenant_id,app_id,sou
 VALUES ('ready','pending','tenant','another-app',NULL),('held-job','pending','held','held-app',NULL);
 `)
 	capability, err := os.ReadFile("app_database_import_worker_reads.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	mustExec(string(capability))
 	workerURL := *u
 	// A random base32 value also works on CI's password-authenticated fixture.
@@ -109,18 +104,14 @@ VALUES ('ready','pending','tenant','another-app',NULL),('held-job','pending','he
 	mustExec("ALTER ROLE fugue_app_db_import_worker PASSWORD '" + password + "'")
 	workerURL.User = url.UserPassword("fugue_app_db_import_worker", password)
 	worker, err := sql.Open("pgx", workerURL.String())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer worker.Close()
 	if wrong, err := OpenPostgresExecutor(ctx, dsn); err == nil {
 		_ = wrong.Close()
 		t.Fatal("adapter accepted the general database login")
 	}
 	adapter, err := OpenPostgresExecutor(ctx, workerURL.String())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer adapter.Close()
 	if owner, err := adapter.Owner(ctx); err != nil || owner != "api" {
 		t.Fatalf("standby adapter did not observe the API owner: %q %v", owner, err)
@@ -159,15 +150,11 @@ VALUES ('ready','pending','tenant','another-app',NULL),('held-job','pending','he
 	checkWorker(appendSQL, "false", "old", "lease-1", "standby log")
 	checkWorker(completeSQL, "false", "old", "lease-1", "completed", "standby result", "")
 	source, err := os.ReadFile("app_database_import_activate.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	activate := func() error {
 		t.Helper()
 		conn, err := db.Conn(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		defer conn.Close()
 		_, err = conn.ExecContext(ctx, string(source))
 		if err != nil {
@@ -191,20 +178,14 @@ SELECT EXISTS(SELECT FROM public.fugue_meta)
 	requireRejected("queue still has a running attempt")
 	mustExec("UPDATE public.fugue_app_database_import_jobs SET status='completed' WHERE id='old'")
 	block, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer block.Rollback()
 	if _, err := block.ExecContext(ctx, "UPDATE public.fugue_app_database_import_jobs SET result_message='uncommitted' WHERE id='old'"); err != nil {
 		t.Fatal(err)
 	}
 	requireRejected("could not obtain lock")
-	if err := block.Rollback(); err != nil {
-		t.Fatal(err)
-	}
-	if err := activate(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, block.Rollback())
+	testkit.NoErr(t, activate())
 	checkWorker(ownerSQL, "worker")
 	if owner, err := adapter.Owner(ctx); err != nil || owner != "worker" {
 		t.Fatalf("active adapter did not observe its writer role: %q %v", owner, err)
@@ -242,9 +223,7 @@ SELECT EXISTS(SELECT FROM public.fugue_meta)
 	runAs := func(role, query string) error {
 		t.Helper()
 		tx, err := db.BeginTx(ctx, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		defer tx.Rollback()
 		if _, err := tx.ExecContext(ctx, "SET LOCAL ROLE "+role); err != nil {
 			t.Fatal(err)
@@ -264,9 +243,7 @@ SELECT EXISTS(SELECT FROM public.fugue_meta)
 	checkWorker(claimSQL, "fresh:sql:false", "fresh", "lease-1")
 	checkWorker(claimSQL, "", "fresh", "second-lease")
 	drain, err := os.ReadFile("app_database_import_rollout_drain.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	mustExec(string(drain))
 	mustExec(`INSERT INTO fugue_app_db_import_fence.rollout_drain_v1
 VALUES (true, '123:1', clock_timestamp() + interval '5 minutes')`)
@@ -282,9 +259,7 @@ FROM public.fugue_app_database_import_jobs WHERE id='ready'`).Scan(&readyStatus,
 	}
 	checkWorker(touchSQL, "true", "fresh", "lease-1", false)
 	checkWorker(pendingSQL, "ready")
-	if err := runAs("fixture_old_api", "INSERT INTO public.fugue_app_database_import_jobs(id,status,tenant_id,app_id,source_upload_id) VALUES ('ready-after-drain','pending','tenant','another-app','upload')"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, runAs("fixture_old_api", "INSERT INTO public.fugue_app_database_import_jobs(id,status,tenant_id,app_id,source_upload_id) VALUES ('ready-after-drain','pending','tenant','another-app','upload')"))
 	mustExec(`UPDATE fugue_app_db_import_fence.rollout_drain_v1 SET expires_at=clock_timestamp()-interval '1 second'`)
 	checkWorker(claimSQL, "ready-after-drain:sql:false", "ready-after-drain", "resumed-lease")
 	checkWorker(completeSQL, "true", "ready-after-drain", "resumed-lease", "failed", "", "fixture completed before applying SQL")
@@ -305,16 +280,12 @@ FROM public.fugue_app_database_import_jobs WHERE id='ready'`).Scan(&readyStatus,
 	} {
 		var rejected *pgconn.PgError
 		err := runAs("fixture_old_api", query)
-		if !errors.As(err, &rejected) || rejected.Code != "42501" {
-			t.Fatalf("legacy execution was not fenced for %q: %v", query, err)
-		}
+		testkit.Requiref(t, !(!errors.As(err, &rejected) || rejected.Code != "42501"), "legacy execution was not fenced for %q: %v", query, err)
 	}
-	if err := runAs("fixture_old_api", `INSERT INTO public.fugue_app_database_import_jobs
+	testkit.NoErr(t, runAs("fixture_old_api", `INSERT INTO public.fugue_app_database_import_jobs
 	    (id,status,tenant_id,app_id,source_upload_id) VALUES
 	    ('race-1','pending','tenant','racing-app','upload'), ('race-2','pending','tenant','racing-app','upload'),
-	    ('blocked-job','pending','tenant','blocked-app','upload')`); err != nil {
-		t.Fatal(err)
-	}
+	    ('blocked-job','pending','tenant','blocked-app','upload')`))
 	checkWorker(claimSQL, "", "blocked-job", "blocked-lease")
 	var blocked string
 	if err := db.QueryRowContext(ctx, "SELECT status FROM public.fugue_app_database_import_jobs WHERE id='blocked-job'").Scan(&blocked); err != nil || blocked != "failed" {
@@ -342,18 +313,14 @@ FROM public.fugue_app_database_import_jobs WHERE id='ready'`).Scan(&readyStatus,
 			t.Fatal(result.err)
 		}
 		if result.claim != "" {
-			if result.claim != result.id+":sql:false" {
-				t.Fatalf("wrong claim: %v", result)
-			}
+			testkit.Requiref(t, result.claim == result.id+":sql:false", "wrong claim: %v", result)
 			wins++
 			checkWorker(archiveSQL, "dump.sql:select 1", result.id, result.id+"-lease", 16)
 		} else {
 			checkWorker(archiveSQL, "", result.id, result.id+"-lease", 16)
 		}
 	}
-	if wins != 1 {
-		t.Fatalf("concurrent claims for the same app: %d winners", wins)
-	}
+	testkit.Requiref(t, wins == 1, "concurrent claims for the same app: %d winners", wins)
 	checkWorker(archiveSQL, "dump.sql:select 1", "fresh", "lease-1", 16)
 	checkWorker(connectionSQL, "owned:tenant:stable-rw:owned:fixture:owned-password", "fresh", "lease-1")
 	checkWorker(connectionSQL, "", "fresh", "wrong-lease")
@@ -378,17 +345,11 @@ FROM public.fugue_app_database_import_jobs WHERE id='ready'`).Scan(&readyStatus,
 	checkWorker(connectionSQL, "", "fresh", "lease-1")
 	checkWorker(touchSQL, "false", "fresh", "lease-1", true)
 	mustExec("UPDATE public.fugue_tenants SET status='active' WHERE id='tenant'")
-	if err := runAs("fugue_app_db_import_definer", `UPDATE public.fugue_meta SET updated_at=clock_timestamp()-interval '61 seconds'
-	    WHERE key='app-database-import/v1/attempt/fresh'`); err != nil {
-		t.Fatal(err)
-	}
-	if err := adapter.Close(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, runAs("fugue_app_db_import_definer", `UPDATE public.fugue_meta SET updated_at=clock_timestamp()-interval '61 seconds'
+	    WHERE key='app-database-import/v1/attempt/fresh'`))
+	testkit.NoErr(t, adapter.Close())
 	adapter, err = OpenPostgresExecutor(ctx, workerURL.String())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer adapter.Close()
 	checkWorker(archiveSQL, "", "fresh", "lease-1", 16)
 	checkWorker(connectionSQL, "", "fresh", "lease-1")
@@ -418,14 +379,10 @@ FROM public.fugue_app_database_import_jobs WHERE id='ready'`).Scan(&readyStatus,
 	checkWorker(touchSQL, "false", "fresh", "recovered-lease", true)
 	checkWorker(touchSQL, "true", "fresh", "recovered-lease", false)
 	checkWorker(archiveSQL, "", "fresh", "recovered-lease", 16)
-	if err := runAs("fixture_old_api", `INSERT INTO public.fugue_app_database_import_jobs
-	    (id,status,tenant_id,app_id,source_upload_id) VALUES ('queued','pending','tenant','fixture-app','upload')`); err != nil {
-		t.Fatal(err)
-	}
-	if err := runAs("fugue_app_db_import_definer", `UPDATE public.fugue_meta SET updated_at=clock_timestamp()-interval '61 seconds'
-	    WHERE key='app-database-import/v1/attempt/fresh'`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, runAs("fixture_old_api", `INSERT INTO public.fugue_app_database_import_jobs
+	    (id,status,tenant_id,app_id,source_upload_id) VALUES ('queued','pending','tenant','fixture-app','upload')`))
+	testkit.NoErr(t, runAs("fugue_app_db_import_definer", `UPDATE public.fugue_meta SET updated_at=clock_timestamp()-interval '61 seconds'
+	    WHERE key='app-database-import/v1/attempt/fresh'`))
 	checkWorker(recoverSQL, "1")
 	checkWorker(recoverSQL, "0")
 	checkJob("fresh", "failed", "database import outcome is unknown after SQL execution began; inspect the target database before submitting another import", false)
@@ -434,12 +391,10 @@ FROM public.fugue_app_database_import_jobs WHERE id='ready'`).Scan(&readyStatus,
 	checkWorker(claimSQL, "", "queued", "unsafe-retry")
 	checkWorker(touchSQL, "false", "fresh", "recovered-lease", false)
 
-	if err := runAs("fixture_old_api", `INSERT INTO public.fugue_app_database_import_jobs
+	testkit.NoErr(t, runAs("fixture_old_api", `INSERT INTO public.fugue_app_database_import_jobs
 	    (id,status,tenant_id,app_id,source_upload_id) VALUES ('prepare-error','pending','tenant','fixture-app','upload'),
 	    ('success','pending','tenant','fixture-app','upload'),('execute-error','pending','tenant','fixture-app','upload'),
-	    ('queue-after-error','pending','tenant','fixture-app','upload')`); err != nil {
-		t.Fatal(err)
-	}
+	    ('queue-after-error','pending','tenant','fixture-app','upload')`))
 	checkWorker(claimSQL, "prepare-error:sql:false", "prepare-error", "prepare-lease")
 	checkWorker(completeSQL, "false", "prepare-error", "prepare-lease", "completed", "not executed", "")
 	checkWorker(completeSQL, "true", "prepare-error", "prepare-lease", "failed", "", "could not prepare")
@@ -469,10 +424,8 @@ FROM public.fugue_app_database_import_jobs WHERE id='ready'`).Scan(&readyStatus,
 	    WHERE id='execute-error'`).Scan(&messages); err != nil || messages != "client exited with error" {
 		t.Fatalf("ambiguous failure lost the client diagnostic: %q %v", messages, err)
 	}
-	if err := runAs("fixture_old_api", `INSERT INTO public.fugue_app_database_import_jobs
-	    (id,status,tenant_id,app_id,source_upload_id) VALUES ('adapter-job','pending','tenant','fixture-app','upload')`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, runAs("fixture_old_api", `INSERT INTO public.fugue_app_database_import_jobs
+	    (id,status,tenant_id,app_id,source_upload_id) VALUES ('adapter-job','pending','tenant','fixture-app','upload')`))
 	if job, err := adapter.Claim(ctx, "adapter-job", "adapter-lease"); err != nil || job.ID != "adapter-job" || job.Format != "sql" || job.Clean {
 		t.Fatalf("adapter claim mismatch: %q %q %v %v", job.ID, job.Format, job.Clean, err)
 	}
@@ -485,18 +438,10 @@ FROM public.fugue_app_database_import_jobs WHERE id='ready'`).Scan(&readyStatus,
 	if connection, err := adapter.ReadConnection(ctx, "adapter-job", "adapter-lease"); err != nil || connection.ServiceID != "owned" || connection.Host != "stable-rw.fg-tenant.svc.cluster.local" || connection.Database != "owned" {
 		t.Fatal("adapter did not resolve the claimed database binding")
 	}
-	if err := adapter.AppendLog(ctx, "adapter-job", "adapter-lease", "adapter starting"); err != nil {
-		t.Fatal(err)
-	}
-	if err := adapter.BeginEffect(ctx, "adapter-job", "adapter-lease"); err != nil {
-		t.Fatal(err)
-	}
-	if err := adapter.Renew(ctx, "adapter-job", "adapter-lease"); err != nil {
-		t.Fatal(err)
-	}
-	if err := adapter.Complete(ctx, "adapter-job", "adapter-lease", "completed", "adapter done", ""); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, adapter.AppendLog(ctx, "adapter-job", "adapter-lease", "adapter starting"))
+	testkit.NoErr(t, adapter.BeginEffect(ctx, "adapter-job", "adapter-lease"))
+	testkit.NoErr(t, adapter.Renew(ctx, "adapter-job", "adapter-lease"))
+	testkit.NoErr(t, adapter.Complete(ctx, "adapter-job", "adapter-lease", "completed", "adapter done", ""))
 	checkJob("adapter-job", "completed", "", false)
 	var denied *pgconn.PgError
 	if err := runAs("fugue_app_db_import_definer", "UPDATE public.fugue_meta SET value='api' WHERE key='app-database-import/v1/writer'"); !errors.As(err, &denied) || denied.Code != "42501" {
@@ -511,7 +456,5 @@ FROM public.fugue_app_database_import_jobs WHERE id='ready'`).Scan(&readyStatus,
 	if err := activate(); err == nil || !strings.Contains(err.Error(), "without its write fence") {
 		t.Fatalf("activation retry accepted a missing live fence: %v", err)
 	}
-	if !readOwner().Equal(first) {
-		t.Fatal("invalid fence silently restored API ownership")
-	}
+	testkit.Require(t, readOwner().Equal(first), "invalid fence silently restored API ownership")
 }

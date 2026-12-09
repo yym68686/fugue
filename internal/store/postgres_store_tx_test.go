@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -37,9 +38,7 @@ func TestPGFailOperationReplacesProgressMessageAtomically(t *testing.T) {
 	mock.ExpectCommit()
 	op, err := s.FailOperation("op-demo", "  capacity exhausted  ")
 	mustNoErr(t, err)
-	if op.Status != model.OperationStatusFailed || op.ResultMessage != "capacity exhausted" || op.ErrorMessage != "capacity exhausted" || op.CompletedAt == nil {
-		t.Fatalf("unexpected terminal operation: %+v", op)
-	}
+	testkit.Requiref(t, !(op.Status != model.OperationStatusFailed || op.ResultMessage != "capacity exhausted" || op.ErrorMessage != "capacity exhausted" || op.CompletedAt == nil), "unexpected terminal operation: %+v", op)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
@@ -243,9 +242,7 @@ ORDER BY b.created_at ASC, s.created_at ASC
 	}
 
 	postgresSpec := OwnedManagedPostgresSpec(app)
-	if postgresSpec == nil {
-		t.Fatal("expected owned managed postgres spec from hydrated backing service")
-	}
+	testkit.Require(t, postgresSpec != nil, "expected owned managed postgres spec from hydrated backing service")
 	if got := postgresSpec.RuntimeID; got != runtimeID {
 		t.Fatalf("expected hydrated postgres runtime %q, got %q", runtimeID, got)
 	}

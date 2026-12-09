@@ -8,6 +8,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/routebinding"
 	"fugue/internal/routeproof"
+	"fugue/internal/testkit"
 )
 
 func candidateFixture(t *testing.T) (Intent, RouteGrant, []RouteFact, time.Time) {
@@ -27,9 +28,7 @@ func candidateFixture(t *testing.T) (Intent, RouteGrant, []RouteFact, time.Time)
 	for _, cell := range intent.Cells {
 		for _, path := range []string{"/", "/api"} {
 			digest, err := routeproof.Digest(routebinding.FromIntent(model.EdgeRouteIntent{Hostname: "app.example.test", PathPrefix: path}, cell.ServingGroupID()))
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			proofs[cell.ID] = append(proofs[cell.ID], digest)
 		}
 		slices.Sort(proofs[cell.ID])
@@ -58,17 +57,11 @@ func candidateFixture(t *testing.T) (Intent, RouteGrant, []RouteFact, time.Time)
 
 func TestEligibleCandidatesCrossCellWithoutCountryPin(t *testing.T) {
 	intent, grant, facts, now := candidateFixture(t)
-	if slices.Equal(grant.RequiredRouteDigestsByCell["cell-a"], grant.RequiredRouteDigestsByCell["cell-b"]) {
-		t.Fatal("route proofs unexpectedly match across serving groups")
-	}
+	testkit.Require(t, !slices.Equal(grant.RequiredRouteDigestsByCell["cell-a"], grant.RequiredRouteDigestsByCell["cell-b"]), "route proofs unexpectedly match across serving groups")
 	got, err := intent.EligibleCandidates(grant, facts, now)
-	if err != nil || len(got) != 3 || got[0].EdgeID != "edge-a" || got[2].EdgeID != "edge-c" {
-		t.Fatalf("unexpected cross-cell candidates: %+v, %v", got, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(got) != 3 || got[0].EdgeID != "edge-a" || got[2].EdgeID != "edge-c"), "unexpected cross-cell candidates: %+v, %v", got, err)
 	got[0].FailureDomains["host"] = "changed"
-	if intent.Edges[0].FailureDomains["host"] == "changed" {
-		t.Fatal("candidate mutated topology intent")
-	}
+	testkit.Require(t, intent.Edges[0].FailureDomains["host"] != "changed", "candidate mutated topology intent")
 }
 
 func TestRouteGrantRejectsUnknownOrMissingCellProofs(t *testing.T) {

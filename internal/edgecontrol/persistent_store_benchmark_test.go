@@ -3,6 +3,7 @@ package edgecontrol
 import (
 	"context"
 	"fmt"
+	"fugue/internal/testkit"
 	"os"
 	"testing"
 	"time"
@@ -12,13 +13,9 @@ import (
 func benchmarkPersistentStore(b *testing.B, entries int) (*PersistentGroupStore, string) {
 	b.Helper()
 	root := b.TempDir()
-	if err := os.Chmod(root, 0o700); err != nil {
-		b.Fatal(err)
-	}
+	testkit.NoErr(b, os.Chmod(root, 0o700))
 	store, err := OpenPersistentGroupStore(root)
-	if err != nil {
-		b.Fatal(err)
-	}
+	testkit.NoErr(b, err)
 	groupID := "edge-group-benchmark"
 	state := persistentGroupState{Schema: persistentGroupStateSchemaV1, GroupID: groupID, Revision: 1,
 		Inventory: &GroupInventorySnapshot{Schema: GroupInventorySchemaV1, GroupID: groupID, Sequence: 1, Generation: "inventory-1"}}
@@ -31,9 +28,7 @@ func benchmarkPersistentStore(b *testing.B, entries int) (*PersistentGroupStore,
 			InputDigest: fmt.Sprintf("sha256:%064x", i), RecordedAt: time.Unix(int64(i+1), 0).UTC(),
 		})
 	}
-	if err := store.writeGroupState(store.groupStatePath(groupID), state); err != nil {
-		b.Fatal(err)
-	}
+	testkit.NoErr(b, store.writeGroupState(store.groupStatePath(groupID), state))
 	return store, groupID
 }
 
@@ -68,8 +63,6 @@ func BenchmarkPersistentGroupInventoryWrite(b *testing.B) {
 		sequence := uint64(i + 1)
 		err := store.StoreGroupInventoryCAS(ctx, group, sequence, GroupInventorySnapshot{
 			Schema: GroupInventorySchemaV1, GroupID: group, Sequence: sequence + 1, Generation: "inventory-next"})
-		if err != nil {
-			b.Fatal(err)
-		}
+		testkit.NoErr(b, err)
 	}
 }

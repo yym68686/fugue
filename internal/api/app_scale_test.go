@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestScaleAppIfMatchGuardsCommittedSpec(t *testing.T) {
@@ -53,21 +54,15 @@ func TestScaleAppRecoversFailedImportedAppDesiredState(t *testing.T) {
 		Operation model.Operation `json:"operation"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.Operation.Type != model.OperationTypeDeploy {
-		t.Fatalf("expected recovered scale to queue deploy operation, got %q", response.Operation.Type)
-	}
-	if response.Operation.DesiredSpec == nil {
-		t.Fatal("expected recovered scale operation to include desired spec")
-	}
+	testkit.Requiref(t, response.Operation.Type == model.OperationTypeDeploy, "expected recovered scale to queue deploy operation, got %q", response.Operation.Type)
+	testkit.Require(t, response.Operation.DesiredSpec != nil, "expected recovered scale operation to include desired spec")
 	if got := response.Operation.DesiredSpec.Image; got != recoveredImage {
 		t.Fatalf("expected recovered image %q, got %q", recoveredImage, got)
 	}
 	if got := response.Operation.DesiredSpec.Replicas; got != 2 {
 		t.Fatalf("expected recovered replicas 2, got %d", got)
 	}
-	if response.Operation.DesiredSource == nil {
-		t.Fatal("expected recovered scale operation to include desired source")
-	}
+	testkit.Require(t, response.Operation.DesiredSource != nil, "expected recovered scale operation to include desired source")
 	if got := response.Operation.DesiredSource.ResolvedImageRef; got != recoveredSource.ResolvedImageRef {
 		t.Fatalf("expected recovered resolved image ref %q, got %q", recoveredSource.ResolvedImageRef, got)
 	}
@@ -93,9 +88,7 @@ func TestScaleAppWithCurrentImageKeepsScaleOperation(t *testing.T) {
 		Operation model.Operation `json:"operation"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.Operation.Type != model.OperationTypeScale {
-		t.Fatalf("expected scale operation, got %q", response.Operation.Type)
-	}
+	testkit.Requiref(t, response.Operation.Type == model.OperationTypeScale, "expected scale operation, got %q", response.Operation.Type)
 	if response.Operation.DesiredReplicas == nil || *response.Operation.DesiredReplicas != 3 {
 		t.Fatalf("expected desired replicas 3, got %+v", response.Operation.DesiredReplicas)
 	}

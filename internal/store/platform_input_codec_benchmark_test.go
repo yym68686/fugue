@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func syntheticCodecSnapshot() platformconfig.RuntimeSnapshot {
@@ -41,12 +42,8 @@ func BenchmarkCompilerInputCodecSnapshot(b *testing.B) {
 					c = &inputChunkEncoder{}
 				}
 				w := &inputChunkWriter{hash: h, chunk: make([]byte, 0, size), codec: c}
-				if err := platformconfig.WriteRuntimeSnapshot(w, s); err != nil {
-					b.Fatal(err)
-				}
-				if err := w.flush(); err != nil {
-					b.Fatal(err)
-				}
+				testkit.NoErr(b, platformconfig.WriteRuntimeSnapshot(w, s))
+				testkit.NoErr(b, w.flush())
 				stored := int64(0)
 				for _, n := range w.storedSizes {
 					stored += int64(n)
@@ -64,9 +61,7 @@ func BenchmarkCompilerInputCodecSnapshot(b *testing.B) {
 
 func BenchmarkCompilerInputCodecPostgres(b *testing.B) {
 	s := boundedContentTestStore(b)
-	if err := schemamigrate.MigrateCompilerInputCodec(b.Context(), s.databaseURL); err != nil {
-		b.Fatal(err)
-	}
+	testkit.NoErr(b, schemamigrate.MigrateCompilerInputCodec(b.Context(), s.databaseURL))
 	for _, compressed := range []bool{false, true} {
 		b.Run(fmt.Sprint(compressed), func(b *testing.B) {
 			snapshot := syntheticCodecSnapshot()
@@ -79,18 +74,12 @@ func BenchmarkCompilerInputCodecPostgres(b *testing.B) {
 				b.StopTimer()
 				snapshot.IntentGeneration = fmt.Sprintf("bench-%d-%d", time.Now().UnixNano(), i)
 				digest, err := platformconfig.RuntimeSnapshotDigest(snapshot)
-				if err != nil {
-					b.Fatal(err)
-				}
+				testkit.NoErr(b, err)
 				b.StartTimer()
-				if err = s.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
-					b.Fatal(err)
-				}
+				testkit.NoErr(b, s.EnsurePlatformCompilerInput(snapshot, digest))
 				b.StopTimer()
 				var logical, wire, datum int64
-				if err = s.db.QueryRow(`SELECT m.size_bytes,sum(octet_length(c.data)),sum(pg_column_size(c.data)) FROM fugue_platform_input_manifests m JOIN fugue_platform_input_chunks c USING(content_hash) WHERE content_hash=$1 GROUP BY m.size_bytes`, digest).Scan(&logical, &wire, &datum); err != nil {
-					b.Fatal(err)
-				}
+				testkit.NoErr(b, s.db.QueryRow(`SELECT m.size_bytes,sum(octet_length(c.data)),sum(pg_column_size(c.data)) FROM fugue_platform_input_manifests m JOIN fugue_platform_input_chunks c USING(content_hash) WHERE content_hash=$1 GROUP BY m.size_bytes`, digest).Scan(&logical, &wire, &datum))
 				b.ReportMetric(float64(logical), "logical-B/op")
 				b.ReportMetric(float64(wire), "stored-wire-B/op")
 				b.ReportMetric(float64(datum), "PG-datum-B/op")

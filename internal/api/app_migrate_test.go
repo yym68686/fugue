@@ -10,6 +10,7 @@ import (
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestMigrateAppDryRunChecksRuntimeVisibility(t *testing.T) {
@@ -40,18 +41,14 @@ func TestMigrateAppDryRunChecksRuntimeVisibility(t *testing.T) {
 		Impact model.AppMoveImpact `json:"impact"`
 	}
 	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
-	if response.Impact.Pass {
-		t.Fatalf("expected dry-run impact to fail for hidden runtime, got %+v", response.Impact)
-	}
+	testkit.Requiref(t, !response.Impact.Pass, "expected dry-run impact to fail for hidden runtime, got %+v", response.Impact)
 	foundAccessCheck := false
 	for _, check := range response.Impact.Checks {
 		if check.Name != "target_runtime_access" {
 			continue
 		}
 		foundAccessCheck = true
-		if check.Pass || !strings.Contains(check.Message, "not visible") {
-			t.Fatalf("unexpected access check: %+v", check)
-		}
+		testkit.Requiref(t, !(check.Pass || !strings.Contains(check.Message, "not visible")), "unexpected access check: %+v", check)
 	}
 	if !foundAccessCheck {
 		t.Fatalf("expected target_runtime_access check, got %+v", response.Impact.Checks)
@@ -96,18 +93,14 @@ func TestMigrateAppDryRunRejectsManifestOnlyTrackedImage(t *testing.T) {
 		Impact model.AppMoveImpact `json:"impact"`
 	}
 	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
-	if response.Impact.Pass {
-		t.Fatalf("expected manifest-only image to block move, got %+v", response.Impact)
-	}
+	testkit.Requiref(t, !response.Impact.Pass, "expected manifest-only image to block move, got %+v", response.Impact)
 	found := false
 	for _, check := range response.Impact.Checks {
 		if check.Name != "image_blob_integrity" {
 			continue
 		}
 		found = true
-		if check.Pass || !strings.Contains(check.Message, "config/layer") {
-			t.Fatalf("unexpected image integrity check: %+v", check)
-		}
+		testkit.Requiref(t, !(check.Pass || !strings.Contains(check.Message, "config/layer")), "unexpected image integrity check: %+v", check)
 	}
 	if !found {
 		t.Fatalf("expected image_blob_integrity check, got %+v", response.Impact.Checks)
@@ -189,9 +182,7 @@ func TestMigrateAppRejectsStatefulFailoverBlockers(t *testing.T) {
 		"live transfer is blocked by persistent storage",
 		"replicated operator-backed storage before failover",
 	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("expected response to contain %q, got %s", want, body)
-		}
+		testkit.Requiref(t, strings.Contains(body, want), "expected response to contain %q, got %s", want, body)
 	}
 }
 
@@ -227,9 +218,7 @@ func TestMigrateAppRequiresManagedPostgresLocalization(t *testing.T) {
 	}
 	ops, err := s.ListOperationsByApp(tenant.ID, true, app.ID)
 	mustNoErr(t, err)
-	if len(ops) != 0 {
-		t.Fatalf("expected no app operation before database localization, got %+v", ops)
-	}
+	testkit.Requiref(t, len(ops) == 0, "expected no app operation before database localization, got %+v", ops)
 }
 
 func TestCreateAppRejectsSharedProjectRWXPersistentStorage(t *testing.T) {
@@ -253,9 +242,7 @@ func TestCreateAppRejectsSharedProjectRWXPersistentStorage(t *testing.T) {
 			SharedSubPath: "argus/sessions/demo",
 		},
 	})
-	if !errors.Is(err, store.ErrInvalidInput) {
-		t.Fatalf("expected invalid input for disabled shared_project_rwx, got %v", err)
-	}
+	testkit.Requiref(t, errors.Is(err, store.ErrInvalidInput), "expected invalid input for disabled shared_project_rwx, got %v", err)
 }
 
 func TestMigrateAppAllowsMovableRWOPersistentStorage(t *testing.T) {
@@ -352,15 +339,9 @@ func TestMigrateAppRecoversFailedImportedAppBaseline(t *testing.T) {
 		migrateOp = op
 		found = true
 	}
-	if !found {
-		t.Fatal("expected pending migrate operation")
-	}
-	if migrateOp.DesiredSpec == nil {
-		t.Fatal("expected migrate operation desired spec")
-	}
-	if migrateOp.DesiredSource == nil {
-		t.Fatal("expected migrate operation desired source")
-	}
+	testkit.Require(t, found, "expected pending migrate operation")
+	testkit.Require(t, migrateOp.DesiredSpec != nil, "expected migrate operation desired spec")
+	testkit.Require(t, migrateOp.DesiredSource != nil, "expected migrate operation desired source")
 	if got := migrateOp.DesiredSpec.Image; got != recoveredImage {
 		t.Fatalf("expected recovered image %q, got %q", recoveredImage, got)
 	}
@@ -405,31 +386,21 @@ func TestMigrateAppOfflineDedicatedVolumeKeepsSourceAndStoppedState(t *testing.T
 		Impact model.AppMoveImpact `json:"impact"`
 	}
 	mustNoErr(t, json.Unmarshal(rec.Body.Bytes(), &preflight))
-	if !preflight.Impact.Pass {
-		t.Fatalf("offline preflight blocked: %+v", preflight.Impact)
-	}
+	testkit.Requiref(t, preflight.Impact.Pass, "offline preflight blocked: %+v", preflight.Impact)
 	unchanged, err := s.GetApp(app.ID)
 	mustNoErr(t, err)
-	if unchanged.Spec.PersistentStorage.Mode != model.AppPersistentStorageModeDedicatedPVC || unchanged.Spec.PersistentStorage.StorageClassName != "source-local" {
-		t.Fatal("dry run changed source volume")
-	}
+	testkit.Require(t, !(unchanged.Spec.PersistentStorage.Mode != model.AppPersistentStorageModeDedicatedPVC || unchanged.Spec.PersistentStorage.StorageClassName != "source-local"), "dry run changed source volume")
 	request["dry_run"] = false
 	rec = mustJSONRequest(t, server, http.MethodPost, path, key, request, http.StatusAccepted)
 	rec = mustJSONRequest(t, server, http.MethodPost, path, key, request, http.StatusAccepted)
 	ops, err := s.ListOperationsByApp(tenant.ID, false, app.ID)
 	mustNoErr(t, err)
-	if len(ops) != 1 || ops[0].DesiredSpec == nil {
-		t.Fatalf("expected one operation: %+v", ops)
-	}
+	testkit.Requiref(t, !(len(ops) != 1 || ops[0].DesiredSpec == nil), "expected one operation: %+v", ops)
 	desired := ops[0].DesiredSpec
-	if desired.Replicas != 0 || desired.PersistentStorage.Mode != model.AppPersistentStorageModeMovableRWO || desired.PersistentStorage.StorageClassName != "target-network" || desired.PersistentStorage.StorageSize != "10Gi" {
-		t.Fatalf("unexpected desired state: %+v", desired)
-	}
+	testkit.Requiref(t, !(desired.Replicas != 0 || desired.PersistentStorage.Mode != model.AppPersistentStorageModeMovableRWO || desired.PersistentStorage.StorageClassName != "target-network" || desired.PersistentStorage.StorageSize != "10Gi"), "unexpected desired state: %+v", desired)
 	unchanged, err = s.GetApp(app.ID)
 	mustNoErr(t, err)
-	if unchanged.Spec.RuntimeID != source.ID || unchanged.Spec.PersistentStorage.StorageClassName != "source-local" {
-		t.Fatal("queued operation changed source app")
-	}
+	testkit.Require(t, !(unchanged.Spec.RuntimeID != source.ID || unchanged.Spec.PersistentStorage.StorageClassName != "source-local"), "queued operation changed source app")
 }
 
 func TestMigrateAppOfflineVolumeRejectsRunningApp(t *testing.T) {

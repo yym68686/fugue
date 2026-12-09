@@ -10,6 +10,7 @@ import (
 	"fugue/internal/bundleauth"
 	"fugue/internal/model"
 	"fugue/internal/platformsafety"
+	"fugue/internal/testkit"
 )
 
 func TestShadowAndGrayLedgerEntriesNeverClaimProductionServingProperty(t *testing.T) {
@@ -121,9 +122,7 @@ func TestPlatformOverrideAuditFailureAbortsReleaseTransaction(t *testing.T) {
 	}
 	events, err := s.ListAuditEvents("", true, 0)
 	mustNoErr(t, err)
-	if len(events) != 0 {
-		t.Fatalf("audit transaction partially committed: %+v", events)
-	}
+	testkit.Requiref(t, len(events) == 0, "audit transaction partially committed: %+v", events)
 }
 
 func TestPlatformOverrideAuthorizationIsEnforcedAtStoreBoundary(t *testing.T) {
@@ -169,9 +168,7 @@ func TestOrdinaryAuditAppendCannotInjectPlatformSafetyChain(t *testing.T) {
 	}
 	events, err := s.ListAuditEvents("", true, 0)
 	mustNoErr(t, err)
-	if len(events) != 0 {
-		t.Fatalf("forged chain event was persisted: %+v", events)
-	}
+	testkit.Requiref(t, len(events) == 0, "forged chain event was persisted: %+v", events)
 }
 
 func testPlatformSoftOverridePrincipal() model.Principal {

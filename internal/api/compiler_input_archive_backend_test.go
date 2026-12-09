@@ -10,6 +10,7 @@ import (
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/objectstorage"
+	"fugue/internal/testkit"
 )
 
 func TestManagedArchiveProvisioningIsolationResumeAndSecretRedaction(t *testing.T) {
@@ -21,9 +22,7 @@ func TestManagedArchiveProvisioningIsolationResumeAndSecretRedaction(t *testing.
 	secret, err := db.SealObjectStorageSecret(model.DataBackendCredentials{Token: "management-secret"})
 	mustNoErr(t, err)
 	account := strings.Repeat("a", 32)
-	if err = db.SaveObjectStorageConfig(model.ObjectStorageConfig{AccountID: account, Secret: secret}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, db.SaveObjectStorageConfig(model.ObjectStorageConfig{AccountID: account, Secret: secret}))
 	bucket := ""
 	locked := false
 	missing := false
@@ -108,22 +107,16 @@ func TestManagedArchiveProvisioningIsolationResumeAndSecretRedaction(t *testing.
 	path := "/v1/admin/storage/compiler-input-archive"
 	for _, method := range []string{"GET", "POST"} {
 		rec := performJSONRequest(t, srv, method, path, owner, map[string]bool{"execute": true})
-		if rec.Code != 403 {
-			t.Fatal("tenant administrator got platform access", rec.Code)
-		}
+		testkit.Require(t, rec.Code == 403, "tenant administrator got platform access", rec.Code)
 	}
 	rec := performJSONRequest(t, srv, "POST", path, admin, map[string]bool{"execute": false})
-	if rec.Code != 200 || calls != 0 {
-		t.Fatal("preview mutated provider", rec.Code, calls)
-	}
+	testkit.Require(t, !(rec.Code != 200 || calls != 0), "preview mutated provider", rec.Code, calls)
 	rec = performJSONRequest(t, srv, "POST", path, admin, map[string]bool{"execute": true})
 	if rec.Code != 502 {
 		t.Fatal("writer failure reported success", rec.Code, rec.Body.String())
 	}
 	cfg, _ := db.GetObjectStorageConfig()
-	if cfg.CompilerInputArchive == nil || !cfg.CompilerInputArchive.ReaderConfigured || cfg.CompilerInputArchive.WriterConfigured || cfg.CompilerInputArchive.State != "provisioning" {
-		t.Fatal("retry state lost")
-	}
+	testkit.Require(t, !(cfg.CompilerInputArchive == nil || !cfg.CompilerInputArchive.ReaderConfigured || cfg.CompilerInputArchive.WriterConfigured || cfg.CompilerInputArchive.State != "provisioning"), "retry state lost")
 	rec = performJSONRequest(t, srv, "POST", path, admin, map[string]bool{"execute": true})
 	if rec.Code != 200 || len(grants) != 2 || grants[0] != objectstorage.ReadPermission || grants[1] != objectstorage.WritePermission {
 		t.Fatal("retry did not preserve reader", rec.Code, grants)
@@ -134,9 +127,7 @@ func TestManagedArchiveProvisioningIsolationResumeAndSecretRedaction(t *testing.
 	}
 	missing = true
 	rec = performJSONRequest(t, srv, "POST", path, admin, map[string]bool{"execute": true})
-	if rec.Code != 409 {
-		t.Fatal("active bucket silently recreated", rec.Code)
-	}
+	testkit.Require(t, rec.Code == 409, "active bucket silently recreated", rec.Code)
 }
 
 const archiveTestLockID = "fugue-compiler-input-archive"

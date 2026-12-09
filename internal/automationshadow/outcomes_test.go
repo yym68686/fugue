@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestClickHouseOutcomesRequiresCompleteEvidence(t *testing.T) {
@@ -33,11 +34,9 @@ func TestClickHouseOutcomesRequiresCompleteEvidence(t *testing.T) {
 				}
 				user, pass, ok := r.BasicAuth()
 				params := r.URL.Query()
-				if !ok || user != "shadow" || pass != "fixture" || r.Method != http.MethodPost ||
+				testkit.Check(t, !(!ok || user != "shadow" || pass != "fixture" || r.Method != http.MethodPost ||
 					params.Get("result_overflow_mode") != "throw" || params.Get("wait_end_of_query") != "1" ||
-					params.Get("max_result_bytes") != fmt.Sprint(maxAutomationEvidenceBytes) || !strings.Contains(params.Get("query"), "FROM request_facts WHERE") {
-					t.Error("did not send bounded evidence query with dedicated authentication")
-				}
+					params.Get("max_result_bytes") != fmt.Sprint(maxAutomationEvidenceBytes) || !strings.Contains(params.Get("query"), "FROM request_facts WHERE")), "did not send bounded evidence query with dedicated authentication")
 				if test.redirect {
 					http.Redirect(w, r, "/unexpected", http.StatusFound)
 					return
@@ -50,26 +49,18 @@ func TestClickHouseOutcomesRequiresCompleteEvidence(t *testing.T) {
 			}))
 			defer server.Close()
 			target, err := url.Parse(server.URL)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			target.User = url.UserPassword("shadow", "fixture")
 			start := time.Date(2026, 7, 29, 3, 0, 0, 0, time.UTC)
 			evidence, err := NewClickHouseEvidence(target.String())
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			rows, layer, err := evidence.RequestOutcomes(t.Context(), "app", []int{503}, start, start.Add(time.Minute))
 			if test.name != "complete" {
-				if err == nil || len(rows) != 0 || layer != "" {
-					t.Fatalf("unverified evidence accepted: rows=%v layer=%q err=%v", rows, layer, err)
-				}
+				testkit.Requiref(t, !(err == nil || len(rows) != 0 || layer != ""), "unverified evidence accepted: rows=%v layer=%q err=%v", rows, layer, err)
 				return
 			}
 			want := []model.AutomationRequestOutcomeAggregate{{StatusCode: 503, Count: 3, FailureDomain: "app:runtime-a"}}
-			if err != nil || layer != "app" || !reflect.DeepEqual(rows, want) {
-				t.Fatalf("rows=%v layer=%q err=%v, want %v", rows, layer, err, want)
-			}
+			testkit.Requiref(t, !(err != nil || layer != "app" || !reflect.DeepEqual(rows, want)), "rows=%v layer=%q err=%v, want %v", rows, layer, err, want)
 		})
 	}
 }
@@ -85,9 +76,7 @@ func TestAutomationRequestOutcomeQueryAndLayerSelectionAreBounded(t *testing.T) 
 		startedAt,
 		endedAt,
 	)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	for _, expected := range []string{
 		"app_id = 'app_\\'quoted'",
 		"ts >= parseDateTime64BestEffort",
@@ -97,9 +86,7 @@ func TestAutomationRequestOutcomeQueryAndLayerSelectionAreBounded(t *testing.T) 
 		"uniqExact(if(request_id != '', concat('request:', request_id), concat('trace:', trace_id)))",
 		"LIMIT 514 FORMAT JSONEachRow",
 	} {
-		if !strings.Contains(query, expected) {
-			t.Fatalf("query missing %q:\n%s", expected, query)
-		}
+		testkit.Requiref(t, strings.Contains(query, expected), "query missing %q:\n%s", expected, query)
 	}
 
 	outcomes, layer, err := automationRequestOutcomesFromClickHouseRows([]map[string]any{
@@ -122,16 +109,12 @@ func TestAutomationRequestOutcomeQueryAndLayerSelectionAreBounded(t *testing.T) 
 			"request_count":     float64(2),
 		},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	want := []model.AutomationRequestOutcomeAggregate{
 		{StatusCode: 503, Count: 2},
 		{StatusCode: 504, Count: 3, FailureDomain: "app:runtime-a"},
 	}
-	if layer != "app" || !reflect.DeepEqual(outcomes, want) {
-		t.Fatalf("layer selection=%q outcomes=%+v, want app %+v", layer, outcomes, want)
-	}
+	testkit.Requiref(t, !(layer != "app" || !reflect.DeepEqual(outcomes, want)), "layer selection=%q outcomes=%+v, want app %+v", layer, outcomes, want)
 
 	tooMany := make([]map[string]any, 0, maxAutomationShadowOutcomeAggregates+1)
 	for index := 0; index <= maxAutomationShadowOutcomeAggregates; index++ {

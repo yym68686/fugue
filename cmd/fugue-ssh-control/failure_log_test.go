@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fugue/internal/testkit"
 	"testing"
 	"time"
 )
@@ -31,7 +32,5 @@ func TestFailureLoggingReportsChangesRecoveryAndBoundedSummaries(t *testing.T) {
 		t.Fatal("recurrence hidden")
 	}
 	reporter.retain(map[string]bool{"app-b": true})
-	if len(reporter.entries) != 0 {
-		t.Fatal("removed intents retained forever")
-	}
+	testkit.Require(t, len(reporter.entries) == 0, "removed intents retained forever")
 }

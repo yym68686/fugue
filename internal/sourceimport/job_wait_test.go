@@ -2,6 +2,7 @@ package sourceimport
 
 import (
 	"errors"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -13,12 +14,8 @@ func TestBuilderJobFailedWithFailedCondition(t *testing.T) {
 			{Type: "Failed", Status: "True", Reason: "BackoffLimitExceeded"},
 		},
 	}
-	if !builderJobFailed(status) {
-		t.Fatal("expected job to be failed")
-	}
-	if builderJobCompleted(status) {
-		t.Fatal("did not expect job to be completed")
-	}
+	testkit.Require(t, builderJobFailed(status), "expected job to be failed")
+	testkit.Require(t, !builderJobCompleted(status), "did not expect job to be completed")
 }
 
 func TestBuilderJobFailedWithFailedCountAndNoActivePods(t *testing.T) {
@@ -27,9 +24,7 @@ func TestBuilderJobFailedWithFailedCountAndNoActivePods(t *testing.T) {
 		Active:    0,
 		Succeeded: 0,
 	}
-	if !builderJobFailed(status) {
-		t.Fatal("expected job to be failed from failed count")
-	}
+	testkit.Require(t, builderJobFailed(status), "expected job to be failed from failed count")
 }
 
 func TestSummarizeBuilderPodFailureEvicted(t *testing.T) {
@@ -42,9 +37,7 @@ func TestSummarizeBuilderPodFailureEvicted(t *testing.T) {
 
 	got := summarizeBuilderPodFailure(pod)
 	want := "pod build-pod-1 on node node-a failed: Evicted: The node was low on resource: ephemeral-storage."
-	if got != want {
-		t.Fatalf("unexpected summary:\nwant: %s\ngot:  %s", want, got)
-	}
+	testkit.Requiref(t, got == want, "unexpected summary:\nwant: %s\ngot:  %s", want, got)
 }
 
 func TestSummarizeBuilderPodFailureIgnoresCompletedInitContainers(t *testing.T) {
@@ -77,17 +70,13 @@ func TestSummarizeBuilderPodFailureIgnoresCompletedInitContainers(t *testing.T) 
 
 	got := summarizeBuilderPodFailure(pod)
 	want := "pod build-pod-2 on node node-a container buildpacks failed: Error: exit_code=1"
-	if got != want {
-		t.Fatalf("unexpected summary:\nwant: %s\ngot:  %s", want, got)
-	}
+	testkit.Requiref(t, got == want, "unexpected summary:\nwant: %s\ngot:  %s", want, got)
 }
 
 func TestSummarizeBuilderLogTailUsesLastNonEmptyLines(t *testing.T) {
 	got := summarizeBuilderLogTail("\nline one\n\nline two\nline three\nline four\n")
 	want := "line two | line three | line four"
-	if got != want {
-		t.Fatalf("unexpected log tail summary:\nwant: %s\ngot:  %s", want, got)
-	}
+	testkit.Requiref(t, got == want, "unexpected log tail summary:\nwant: %s\ngot:  %s", want, got)
 }
 
 func TestSummarizeBuilderLogTailPreservesFailureSignals(t *testing.T) {
@@ -106,9 +95,7 @@ func TestSummarizeBuilderLogTailPreservesFailureSignals(t *testing.T) {
 			output := tc.cause + "\r\n" + strings.Repeat("native stack frame\n", 30) +
 				"Aborted (core dumped)\nerror building image: " + strings.Repeat("wrapper detail ", 30) + "exit status 134\n"
 			summary := summarizeBuilderLogTail(output)
-			if !strings.Contains(summary, tc.cause) || len(summary) > 320 {
-				t.Fatalf("causal line lost or unbounded summary: %q", summary)
-			}
+			testkit.Requiref(t, !(!strings.Contains(summary, tc.cause) || len(summary) > 320), "causal line lost or unbounded summary: %q", summary)
 			err := errors.New(summary)
 			retry, signal := shouldRetryBuilderJobFailure(err)
 			if !retry || signal != tc.signal || isBuilderOOMFailure(err, signal) != tc.oom {
@@ -126,12 +113,8 @@ func TestSummarizeBuilderLogTailPrioritizesMemoryAndBoundsUnicode(t *testing.T) 
 		"out of memory\n" + strings.Repeat("stack frame\n", 3) + "unexpected EOF\n",
 	} {
 		summary := summarizeBuilderLogTail(output)
-		if len(summary) > 320 || !utf8.ValidString(summary) {
-			t.Fatalf("invalid bounded summary: %q", summary)
-		}
-		if strings.Contains(strings.ToLower(output), "out of memory") && !isBuilderOOMFailure(errors.New(summary), "") {
-			t.Fatalf("memory failure lost: %q", summary)
-		}
+		testkit.Requiref(t, !(len(summary) > 320 || !utf8.ValidString(summary)), "invalid bounded summary: %q", summary)
+		testkit.Requiref(t, !(strings.Contains(strings.ToLower(output), "out of memory") && !isBuilderOOMFailure(errors.New(summary), "")), "memory failure lost: %q", summary)
 	}
 }
 
@@ -140,9 +123,7 @@ func TestSummarizeBuilderLogTailDoesNotInferOOMFromExitCode(t *testing.T) {
 	for _, output := range []string{"", "Aborted (core dumped)\nexit status 134", "Killed\nexit status 137"} {
 		summary := summarizeBuilderLogTail(output)
 		retry, signal := shouldRetryBuilderJobFailure(errors.New(summary))
-		if retry || isBuilderOOMFailure(errors.New(summary), signal) {
-			t.Fatalf("unconfirmed memory failure inferred from %q", summary)
-		}
+		testkit.Requiref(t, !(retry || isBuilderOOMFailure(errors.New(summary), signal)), "unconfirmed memory failure inferred from %q", summary)
 	}
 }
 
@@ -173,13 +154,7 @@ func TestFailingBuilderContainerNamePrefersTerminatedFailure(t *testing.T) {
 func TestIsTransientBuilderObservationError(t *testing.T) {
 	t.Parallel()
 
-	if !isTransientBuilderObservationError(errors.New("kubectl -n fugue-system get job build-demo -o json: signal: killed")) {
-		t.Fatal("expected signal: killed observation error to be treated as transient")
-	}
-	if !isTransientBuilderObservationError(errors.New("kubectl -n fugue-system get job build-demo -o json: exit status 1")) {
-		t.Fatal("expected empty kubectl get job exit status 1 to be treated as transient")
-	}
-	if isTransientBuilderObservationError(errors.New("kubectl -n fugue-system get job build-demo -o json: error: the server doesn't have a resource type")) {
-		t.Fatal("did not expect permanent kubectl errors to be treated as transient")
-	}
+	testkit.Require(t, isTransientBuilderObservationError(errors.New("kubectl -n fugue-system get job build-demo -o json: signal: killed")), "expected signal: killed observation error to be treated as transient")
+	testkit.Require(t, isTransientBuilderObservationError(errors.New("kubectl -n fugue-system get job build-demo -o json: exit status 1")), "expected empty kubectl get job exit status 1 to be treated as transient")
+	testkit.Require(t, !isTransientBuilderObservationError(errors.New("kubectl -n fugue-system get job build-demo -o json: error: the server doesn't have a resource type")), "did not expect permanent kubectl errors to be treated as transient")
 }

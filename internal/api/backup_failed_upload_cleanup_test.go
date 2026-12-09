@@ -19,6 +19,7 @@ import (
 	"fugue/internal/backupworker"
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestBackupFailedRunObjectKeyAllowed(t *testing.T) {
@@ -116,12 +117,8 @@ func TestBackupObjectUploadTransactionCleansAttemptedPutAfterFailure(t *testing.
 	rootErr := errors.New("verify failed")
 	retErr := rootErr
 	tx.CleanupOnError(context.Background(), &retErr)
-	if !errors.Is(retErr, rootErr) {
-		t.Fatalf("cleanup replaced root error: %v", retErr)
-	}
-	if fake.has("backup-root/" + key) {
-		t.Fatal("failed upload object remained after synchronous cleanup")
-	}
+	testkit.Requiref(t, errors.Is(retErr, rootErr), "cleanup replaced root error: %v", retErr)
+	testkit.Require(t, !fake.has("backup-root/"+key), "failed upload object remained after synchronous cleanup")
 	if fake.deleteCalls() != 1 {
 		t.Fatalf("expected one delete call, got %d", fake.deleteCalls())
 	}
@@ -136,16 +133,10 @@ func TestBackupObjectUploadTransactionCleansAmbiguousFailedPut(t *testing.T) {
 	tx := newBackupObjectUploadTransaction(&Server{store: stateStore}, run, backend)
 	key := "control-plane/2026/07/29/21/backup_run_ambiguous_put/control-plane.dump"
 	putErr := tx.Put(context.Background(), key, bytes.NewReader([]byte("dump")), 4)
-	if putErr == nil {
-		t.Fatal("expected ambiguous put to return an error")
-	}
-	if !fake.has(key) {
-		t.Fatal("ambiguous put fixture did not persist the object before returning an error")
-	}
+	testkit.Require(t, putErr != nil, "expected ambiguous put to return an error")
+	testkit.Require(t, fake.has(key), "ambiguous put fixture did not persist the object before returning an error")
 	tx.CleanupOnError(context.Background(), &putErr)
-	if fake.has(key) {
-		t.Fatal("ambiguous failed put left its uploaded object behind")
-	}
+	testkit.Require(t, !fake.has(key), "ambiguous failed put left its uploaded object behind")
 	if fake.deleteCalls() != 1 {
 		t.Fatalf("expected one delete call, got %d", fake.deleteCalls())
 	}
@@ -171,9 +162,7 @@ func TestBackupObjectUploadTransactionPreservesCommittedArtifact(t *testing.T) {
 	}
 	retErr := errors.New("ambiguous artifact commit")
 	tx.CleanupOnError(context.Background(), &retErr)
-	if !fake.has(key) {
-		t.Fatal("cleanup deleted an object referenced by a committed artifact")
-	}
+	testkit.Require(t, fake.has(key), "cleanup deleted an object referenced by a committed artifact")
 	if fake.deleteCalls() != 0 {
 		t.Fatalf("expected no delete call, got %d", fake.deleteCalls())
 	}
@@ -335,23 +324,15 @@ func TestSweepFailedBackupRunObjectsDeletesOnlyExactUnreferencedRunObjects(t *te
 
 	server := &Server{store: stateStore}
 	server.sweepFailedBackupRunObjects(context.Background())
-	if fake.has(orphanKey) {
-		t.Fatal("durable failed-run sweep left the orphan object behind")
-	}
-	if !fake.has(unrelatedKey) {
-		t.Fatal("durable failed-run sweep deleted an unrelated object")
-	}
-	if !fake.has(referencedKey) {
-		t.Fatal("durable failed-run sweep deleted an artifact-referenced object")
-	}
+	testkit.Require(t, !fake.has(orphanKey), "durable failed-run sweep left the orphan object behind")
+	testkit.Require(t, fake.has(unrelatedKey), "durable failed-run sweep deleted an unrelated object")
+	testkit.Require(t, fake.has(referencedKey), "durable failed-run sweep deleted an artifact-referenced object")
 	candidates, err := stateStore.ListFailedBackupRunObjectCleanupCandidates(store.BackupRunObjectCleanupFilter{
 		Before: time.Now().UTC(),
 		Limit:  10,
 	})
 	mustNoErr(t, err)
-	if len(candidates) != 0 {
-		t.Fatalf("expected durable cleanup marker to suppress retry, got %+v", candidates)
-	}
+	testkit.Requiref(t, len(candidates) == 0, "expected durable cleanup marker to suppress retry, got %+v", candidates)
 }
 
 func TestBackupFailedRunProvesNoObjectUploadFailsClosed(t *testing.T) {
@@ -360,9 +341,7 @@ func TestBackupFailedRunProvesNoObjectUploadFailsClosed(t *testing.T) {
 		Status:    model.BackupRunStatusFailed,
 		ErrorCode: "backup_backend_missing",
 	}
-	if !backupFailedRunProvesNoObjectUpload(base) {
-		t.Fatal("expected exact backend-missing terminal run to prove no upload")
-	}
+	testkit.Require(t, backupFailedRunProvesNoObjectUpload(base), "expected exact backend-missing terminal run to prove no upload")
 	tests := []struct {
 		name string
 		run  model.BackupRun
@@ -375,9 +354,7 @@ func TestBackupFailedRunProvesNoObjectUploadFailsClosed(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if backupFailedRunProvesNoObjectUpload(test.run) {
-				t.Fatalf("inconsistent run was accepted: %+v", test.run)
-			}
+			testkit.Requiref(t, !backupFailedRunProvesNoObjectUpload(test.run), "inconsistent run was accepted: %+v", test.run)
 		})
 	}
 }
@@ -389,12 +366,8 @@ func TestBackupFailedRunObjectKeysFailsClosedOnUnexpectedSameRunKey(t *testing.T
 		{Key: "backup-root/control-plane/2026/07/29/20/backup_run_shape/unknown.bin", Size: 20},
 	}
 	keys, bytes, err := backupFailedRunObjectKeys(run, "backup-root", objects)
-	if err == nil {
-		t.Fatal("expected unexpected same-run key to fail closed")
-	}
-	if len(keys) != 0 || bytes != 0 {
-		t.Fatalf("failed-closed matcher returned deletable objects: keys=%v bytes=%d", keys, bytes)
-	}
+	testkit.Require(t, err != nil, "expected unexpected same-run key to fail closed")
+	testkit.Requiref(t, !(len(keys) != 0 || bytes != 0), "failed-closed matcher returned deletable objects: keys=%v bytes=%d", keys, bytes)
 }
 
 type failedUploadS3 struct {

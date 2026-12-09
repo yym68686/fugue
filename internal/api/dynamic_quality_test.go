@@ -10,6 +10,7 @@ import (
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestDynamicQualityPreservesVerifiedMembershipWhenEvidenceExpires(t *testing.T) {
@@ -32,9 +33,7 @@ func TestDynamicQualityPreservesVerifiedMembershipWhenEvidenceExpires(t *testing
 				candidates = append(candidates, platformconfig.DNSSelectionCandidate{EdgeID: edgeID})
 			}
 			order := preservedDynamicQualityOrder(scenario.previous, []string{"edge-a", "edge-b"}, candidates)
-			if !slices.Equal(order, scenario.want) {
-				t.Fatalf("verified order changed outside current constraints: got %v, want %v", order, scenario.want)
-			}
+			testkit.Requiref(t, slices.Equal(order, scenario.want), "verified order changed outside current constraints: got %v, want %v", order, scenario.want)
 		})
 	}
 }
@@ -49,15 +48,11 @@ func TestDynamicQualityCoversFutureDomainsAndPreservesStaticPinned(t *testing.T)
 	projection.Intent.DNS = append(projection.Intent.DNS, platformconfig.DNSIntent{Hostname: "static.example.test", Type: "A", Values: []string{"8.8.4.4"}, TTL: 300})
 	mustNoErr(t, projectDirectDNSQueries(&projection, policy, nodes, now))
 	jobs, states, err := dynamicQualityRoutes(projection, policy)
-	if err != nil || len(jobs) != 1 || states["static.example.test"] != "static_constraint" || jobs[0].Route.Hostname != "app.example.test" {
-		t.Fatal(jobs, states, err)
-	}
+	testkit.Require(t, !(err != nil || len(jobs) != 1 || states["static.example.test"] != "static_constraint" || jobs[0].Route.Hostname != "app.example.test"), jobs, states, err)
 	projection.Intent.Routes[0].EdgeGroupMode = model.PlatformRouteEdgeGroupModePinned
 	projection.Intent.Routes[0].EdgeGroupID = "edge-group-a"
 	jobs, states, err = dynamicQualityRoutes(projection, policy)
-	if err != nil || len(jobs) != 0 || states["app.example.test"] != "pinned_constraint" {
-		t.Fatal(jobs, states, err)
-	}
+	testkit.Require(t, !(err != nil || len(jobs) != 0 || states["app.example.test"] != "pinned_constraint"), jobs, states, err)
 }
 
 func TestDynamicQualityAliasesUseDeclaredServiceOwner(t *testing.T) {
@@ -74,26 +69,18 @@ func TestDynamicQualityAliasesUseDeclaredServiceOwner(t *testing.T) {
 	projection.Intent.DNS = append(projection.Intent.DNS, record)
 	mustNoErr(t, projectDirectDNSQueries(&projection, policy, nodes, now))
 	jobs, states, err := dynamicQualityRoutes(projection, policy)
-	if err != nil || len(jobs) != 2 || states[record.Hostname] != "learning_queued" {
-		t.Fatal(jobs, states, err)
-	}
+	testkit.Require(t, !(err != nil || len(jobs) != 2 || states[record.Hostname] != "learning_queued"), jobs, states, err)
 	for _, job := range jobs {
-		if job.EvidenceHostname != "app.example.test" {
-			t.Fatal("alias fabricated a service route for its DNS-only name", job)
-		}
+		testkit.Require(t, job.EvidenceHostname == "app.example.test", "alias fabricated a service route for its DNS-only name", job)
 	}
 	other := projection.Intent.Routes[0]
 	other.Hostname = "other.example.test"
 	projection.Intent.Routes = append(projection.Intent.Routes, other)
 	projection.Intent.DNS[1].Route.Hostnames = append(projection.Intent.DNS[1].Route.Hostnames, other.Hostname)
 	jobs, states, err = dynamicQualityRoutes(projection, policy)
-	if err != nil || len(jobs) != 2 || states[record.Hostname] != "learning_queued" {
-		t.Fatal("shared owners were permanently excluded", jobs, states, err)
-	}
+	testkit.Require(t, !(err != nil || len(jobs) != 2 || states[record.Hostname] != "learning_queued"), "shared owners were permanently excluded", jobs, states, err)
 	for _, job := range jobs {
-		if job.Route.Hostname == record.Hostname && (job.EvidenceHostname != record.Hostname || len(job.EvidenceHostnames) != 2) {
-			t.Fatal("shared alias did not retain every declared service", job)
-		}
+		testkit.Require(t, !(job.Route.Hostname == record.Hostname && (job.EvidenceHostname != record.Hostname || len(job.EvidenceHostnames) != 2)), "shared alias did not retain every declared service", job)
 	}
 }
 
@@ -109,9 +96,7 @@ func TestDynamicQualityCapturesEveryDeclaredPathAndClass(t *testing.T) {
 	projection.Intent.Routes = append(projection.Intent.Routes, other)
 	mustNoErr(t, projectDirectDNSQueries(&projection, policy, nodes, now))
 	jobs, _, err := dynamicQualityRoutes(projection, policy)
-	if err != nil || len(jobs) != 1 || len(jobs[0].EvidenceServices) != 2 {
-		t.Fatal("multi-path owner was skipped", jobs, err)
-	}
+	testkit.Require(t, !(err != nil || len(jobs) != 1 || len(jobs[0].EvidenceServices) != 2), "multi-path owner was skipped", jobs, err)
 	if jobs[0].EvidenceServices[0].PathPrefix != "/" || jobs[0].EvidenceServices[0].TrafficClass != "dynamic_api" || jobs[0].EvidenceServices[1].PathPrefix != "/stream" || jobs[0].EvidenceServices[1].TrafficClass != "streaming" {
 		t.Fatal("service paths or classes were mixed", jobs[0])
 	}
@@ -125,9 +110,7 @@ func TestDynamicQualityCoverageRetainsDynamicOwnerWithStaticMetadata(t *testing.
 	projection.Intent.DNS = append(projection.Intent.DNS, platformconfig.DNSIntent{Hostname: "app.example.test", Type: "TXT", Values: []string{"verification-token"}, TTL: 300})
 	mustNoErr(t, projectDirectDNSQueries(&projection, policy, nodes, now))
 	jobs, states, err := dynamicQualityRoutes(projection, policy)
-	if err != nil || len(jobs) != 1 || states["app.example.test"] != "learning_queued" {
-		t.Fatal("static metadata hid dynamic coverage", jobs, states, err)
-	}
+	testkit.Require(t, !(err != nil || len(jobs) != 1 || states["app.example.test"] != "learning_queued"), "static metadata hid dynamic coverage", jobs, states, err)
 }
 
 func TestDynamicQualityRetainedEvidenceRequiresPublicationRevalidation(t *testing.T) {
@@ -150,9 +133,7 @@ func TestDynamicQualityRetainedEvidenceRequiresPublicationRevalidation(t *testin
 			now := captured.Add(time.Second)
 			state.Finished(key, dynamicQualityEntry{Attempted: now, ContextDigest: "same", Failure: "probe timeout"}, route.Policy, now)
 			compiled, _, reason := state.UsableSelection(key, "same", nil, route.Policy, now)
-			if compiled.Selection == nil {
-				t.Fatal("refresh failure discarded the valid selection", reason)
-			}
+			testkit.Require(t, compiled.Selection != nil, "refresh failure discarded the valid selection", reason)
 			switch scenario {
 			case "tampered receipt":
 				receipt.Snapshot.Hostname = "foreign.example.test"
@@ -168,18 +149,12 @@ func TestDynamicQualityRetainedEvidenceRequiresPublicationRevalidation(t *testin
 			err = applyPhysicalDNSSelections(&projection, policy, map[string]compiledPhysicalDNSSelection{key: compiled}, now)
 			if scenario == "valid" {
 				mustNoErr(t, err)
-				if projection.Policy.DNSAnswerRules[0].SelectionMode != model.DNSAnswerPolicyKindPhysicalQuality || !projection.RuntimeSnapshot.DNSSelections[0].PhysicalSelection.CapturedAt.Equal(captured) {
-					t.Fatal("retained evidence changed policy mode or freshness")
-				}
+				testkit.Require(t, !(projection.Policy.DNSAnswerRules[0].SelectionMode != model.DNSAnswerPolicyKindPhysicalQuality || !projection.RuntimeSnapshot.DNSSelections[0].PhysicalSelection.CapturedAt.Equal(captured)), "retained evidence changed policy mode or freshness")
 				return
 			}
-			if err == nil {
-				t.Fatal("cached selection bypassed publication validation")
-			}
+			testkit.Require(t, err != nil, "cached selection bypassed publication validation")
 			after, _ := json.Marshal(projection)
-			if string(before) != string(after) {
-				t.Fatal("rejected cache entry partially changed the projection")
-			}
+			testkit.Require(t, string(before) == string(after), "rejected cache entry partially changed the projection")
 		})
 	}
 }

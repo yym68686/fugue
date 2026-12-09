@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/platformconfig"
 	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 )
 
 func TestLocalInputPinRejectsInvalidIntentBeforeDatabaseAccess(t *testing.T) {
@@ -28,9 +29,7 @@ func TestLocalInputPinRejectsInvalidIntentBeforeDatabaseAccess(t *testing.T) {
 		o := valid
 		change(&o)
 		r, err := RunCompilerInputLocalPin(t.Context(), "invalid", o)
-		if !errors.Is(err, ErrInvalidInput) || r.Applied || r.Verified || r.RetirementAuthorized {
-			t.Fatal("invalid pin reached database or granted authority", r, err)
-		}
+		testkit.Require(t, !(!errors.Is(err, ErrInvalidInput) || r.Applied || r.Verified || r.RetirementAuthorized), "invalid pin reached database or granted authority", r, err)
 	}
 	t.Setenv("FUGUE_COMPILER_INPUT_ARCHIVE_MIGRATION_ENABLED", "false")
 	valid.Apply = true
@@ -56,33 +55,21 @@ func TestLocalInputPinPostgresVerifiedProtectionAndExactRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, err := RunCompilerInputLocalPin(t.Context(), address, o)
-	if err != nil || r.Applied || r.Verified || r.State != "unverified-preview" || r.RetirementAuthorized {
-		t.Fatal("preview was not read-only metadata", r, err)
-	}
+	testkit.Require(t, !(err != nil || r.Applied || r.Verified || r.State != "unverified-preview" || r.RetirementAuthorized), "preview was not read-only metadata", r, err)
 	t.Setenv("FUGUE_COMPILER_INPUT_ARCHIVE_MIGRATION_ENABLED", "true")
 	o.Apply = true
 	r, err = RunCompilerInputLocalPin(t.Context(), address, o)
-	if err != nil || !r.Applied || !r.Verified || r.State != "verified" || r.Token < 1 || r.RetirementAuthorized {
-		t.Fatal("complete local pin did not verify", r, err)
-	}
+	testkit.Require(t, !(err != nil || !r.Applied || !r.Verified || r.State != "verified" || r.Token < 1 || r.RetirementAuthorized), "complete local pin did not verify", r, err)
 	token := r.Token
 	r, err = RunCompilerInputLocalPin(t.Context(), address, o)
-	if err != nil || r.Token != token || !r.Verified {
-		t.Fatal("exact retry changed fencing identity", r, err)
-	}
+	testkit.Require(t, !(err != nil || r.Token != token || !r.Verified), "exact retry changed fencing identity", r, err)
 	o.Key = "consumer/neutral-2"
 	r2, err := RunCompilerInputLocalPin(t.Context(), address, o)
-	if err != nil || r2.Token == token || !r2.Verified {
-		t.Fatal("independent pin failed", r2, err)
-	}
+	testkit.Require(t, !(err != nil || r2.Token == token || !r2.Verified), "independent pin failed", r2, err)
 	roots, err := RunCompilerInputHotRootsInventory(t.Context(), address)
-	if err != nil || roots.RootCounts["local-input-pin"] != 2 || roots.ReactivationProtected || roots.RetirementAuthorized {
-		t.Fatal("durable pins not retained as roots, or exaggerated proof", roots, err)
-	}
+	testkit.Require(t, !(err != nil || roots.RootCounts["local-input-pin"] != 2 || roots.ReactivationProtected || roots.RetirementAuthorized), "durable pins not retained as roots, or exaggerated proof", roots, err)
 	for _, source := range roots.UncoveredSources {
-		if source == "manual-input-pins-registry" {
-			t.Fatal("installed manual registry was reported missing")
-		}
+		testkit.Require(t, source != "manual-input-pins-registry", "installed manual registry was reported missing")
 	}
 	s := &Store{db: db}
 	if _, err = s.maintainCompilerInput(t.Context(), CompilerInputMaintenanceOptions{Action: "migrate", Digest: digest, MaxInputBytes: 1024, Apply: true}); !errors.Is(err, ErrConflict) {
@@ -100,9 +87,7 @@ func TestLocalInputPinPostgresVerifiedProtectionAndExactRelease(t *testing.T) {
 		t.Fatal("exact release failed", r, err)
 	}
 	pinned, err := compilerInputLocalPinsSource(t.Context(), db, digest)
-	if err != nil || !pinned {
-		t.Fatal("one release removed another owner's pin", pinned, err)
-	}
+	testkit.Require(t, !(err != nil || !pinned), "one release removed another owner's pin", pinned, err)
 	o.Key = release.Key
 	if _, err = RunCompilerInputLocalPin(t.Context(), address, o); !errors.Is(err, ErrConflict) {
 		t.Fatal("released key silently reused", err)
@@ -152,13 +137,9 @@ func TestLocalInputPinPostgresFailureRemainsPendingAndYieldsWriter(t *testing.T)
 	t.Setenv("FUGUE_COMPILER_INPUT_ARCHIVE_MIGRATION_ENABLED", "true")
 	o := CompilerInputLocalPinOptions{Key: "rollback/corrupt", Digest: digest, MaxRawBytes: 1024, Apply: true}
 	r, err := RunCompilerInputLocalPin(t.Context(), address, o)
-	if err == nil || !r.Applied || r.Verified || r.State != "pending" || r.Token < 1 {
-		t.Fatal("failure did not retain visible protective pending pin", r, err)
-	}
+	testkit.Require(t, !(err == nil || !r.Applied || r.Verified || r.State != "pending" || r.Token < 1), "failure did not retain visible protective pending pin", r, err)
 	roots, err := RunCompilerInputHotRootsInventory(t.Context(), address)
-	if err != nil || !hotInventoryHasRoot(roots, "local-input-pin", digest) {
-		t.Fatal("pending pin omitted from roots", err)
-	}
+	testkit.Require(t, !(err != nil || !hotInventoryHasRoot(roots, "local-input-pin", digest)), "pending pin omitted from roots", err)
 	if _, err = db.Exec(`UPDATE fugue_platform_input_hot_chunks SET data=$2,chunk_hash=$1 WHERE content_hash=$1`, digest, []byte(`{"a":1}`)); err != nil {
 		t.Fatal(err)
 	}
@@ -204,9 +185,7 @@ func TestLocalInputPinPostgresSharedFormatsProtectRollbackAndCollector(t *testin
 			mustNoErr(t, s.pgEnsureChunkedInput(t.Context(), snapshot, digest))
 			t.Setenv("FUGUE_COMPILER_INPUT_ARCHIVE_MIGRATION_ENABLED", "true")
 			r, err := RunCompilerInputLocalPin(t.Context(), address, CompilerInputLocalPinOptions{Key: "current/neutral", Digest: digest, MaxRawBytes: inputMaxBytes, Apply: true})
-			if err != nil || !r.Verified {
-				t.Fatal(r, err)
-			}
+			testkit.Require(t, !(err != nil || !r.Verified), r, err)
 			if _, err = s.maintainCompilerInput(t.Context(), CompilerInputMaintenanceOptions{Action: "rollback", Digest: digest, Apply: true, MaxInputBytes: 1 << 20}); !errors.Is(err, ErrConflict) {
 				t.Fatal("pinned shared bytes were rolled back", err)
 			}
@@ -252,15 +231,11 @@ func TestLocalInputPinPostgresReadbackDoesNotHoldWriterAndRechecksEpoch(t *testi
 			deadline := time.Now().Add(2 * time.Second)
 			for {
 				var registered bool
-				if err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM fugue_platform_input_local_pins WHERE pin_key='reactivation/neutral' AND state='pending')`).Scan(&registered); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, db.QueryRow(`SELECT EXISTS(SELECT 1 FROM fugue_platform_input_local_pins WHERE pin_key='reactivation/neutral' AND state='pending')`).Scan(&registered))
 				if registered {
 					break
 				}
-				if time.Now().After(deadline) {
-					t.Fatal("pin registration did not complete ahead of readback")
-				}
+				testkit.Require(t, !time.Now().After(deadline), "pin registration did not complete ahead of readback")
 				time.Sleep(10 * time.Millisecond)
 			}
 			writer, err := db.BeginTx(t.Context(), nil)
@@ -275,9 +250,7 @@ func TestLocalInputPinPostgresReadbackDoesNotHoldWriterAndRechecksEpoch(t *testi
 					t.Fatal(err)
 				}
 			}
-			if err = writer.Commit(); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, writer.Commit())
 			if cancelRead {
 				cancel()
 			}
@@ -325,8 +298,6 @@ func testLocalInputPinPostgresSchemaBarrierFailsClosed(t *testing.T, change stri
 	t.Setenv("FUGUE_COMPILER_INPUT_ARCHIVE_MIGRATION_ENABLED", "true")
 	for _, apply := range []bool{false, true} {
 		r, err := RunCompilerInputLocalPin(t.Context(), address, CompilerInputLocalPinOptions{Key: "rollback/neutral", Digest: digest, MaxRawBytes: 1024, Apply: apply})
-		if err == nil || r.Applied || r.Verified {
-			t.Fatal("pin ignored missing schema barrier", r, err)
-		}
+		testkit.Require(t, !(err == nil || r.Applied || r.Verified), "pin ignored missing schema barrier", r, err)
 	}
 }

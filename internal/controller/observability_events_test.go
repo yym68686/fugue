@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestControllerOperationAppEventFieldsAreRoutedAndRedacted(t *testing.T) {
@@ -35,16 +36,10 @@ func TestControllerOperationAppEventFieldsAreRoutedAndRedacted(t *testing.T) {
 		"token":      "secret",
 		"elapsed_ms": int64(1200),
 	})
-	if fields["event_type"] != "deploy_event" || fields["operation_id"] != "op_123" || fields["project_id"] != "project_123" {
-		t.Fatalf("unexpected operation event fields: %+v", fields)
-	}
+	testkit.Requiref(t, !(fields["event_type"] != "deploy_event" || fields["operation_id"] != "op_123" || fields["project_id"] != "project_123"), "unexpected operation event fields: %+v", fields)
 	attrs := fmt.Sprint(fields["attributes_json"])
-	if strings.Contains(attrs, "secret") || strings.Contains(attrs, "token") {
-		t.Fatalf("attributes leaked secret-like fields: %s", attrs)
-	}
+	testkit.Requiref(t, !(strings.Contains(attrs, "secret") || strings.Contains(attrs, "token")), "attributes leaked secret-like fields: %s", attrs)
 	var decoded map[string]any
 	mustNoErr(t, json.Unmarshal([]byte(attrs), &decoded))
-	if decoded["action"] != "completed" || decoded["operation_type"] != model.OperationTypeDeploy {
-		t.Fatalf("unexpected decoded attrs: %+v", decoded)
-	}
+	testkit.Requiref(t, !(decoded["action"] != "completed" || decoded["operation_type"] != model.OperationTypeDeploy), "unexpected decoded attrs: %+v", decoded)
 }

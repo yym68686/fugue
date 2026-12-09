@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestMachineSharedPoolPreservesDisabledBuildsPostgres(t *testing.T) {
@@ -16,9 +17,7 @@ func TestMachineSharedPoolPreservesDisabledBuildsPostgres(t *testing.T) {
 		t.Skip("set disposable local PostgreSQL URL")
 	}
 	u, err := url.Parse(address)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("requires a disposable loopback fugue_test database")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires a disposable loopback fugue_test database")
 	testMachineSharedPoolPreservesDisabledBuilds(t, address)
 }
 
@@ -61,7 +60,5 @@ func testMachineSharedPoolPreservesDisabledBuilds(t *testing.T, address string) 
 	}
 	machine, err = reopened.GetMachineByClusterNodeName(runtime.ClusterNodeName)
 	mustNoErr(t, err)
-	if machine.Policy.AllowBuilds || !machine.Policy.AllowAppRuntime || !machine.Policy.AllowSharedPool || machine.RuntimeID != runtime.ID || machine.TenantID != tenant.ID {
-		t.Fatalf("shared runtime overwrote build isolation or ownership: %+v", machine)
-	}
+	testkit.Requiref(t, !(machine.Policy.AllowBuilds || !machine.Policy.AllowAppRuntime || !machine.Policy.AllowSharedPool || machine.RuntimeID != runtime.ID || machine.TenantID != tenant.ID), "shared runtime overwrote build isolation or ownership: %+v", machine)
 }

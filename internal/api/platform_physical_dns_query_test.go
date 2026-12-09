@@ -10,6 +10,7 @@ import (
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func physicalQueryProjectionFixture(t *testing.T) (platformIntentProjectionResponse, platformconfig.DNSQueryPolicy, map[string]compiledPhysicalDNSSelection, time.Time) {
@@ -37,21 +38,13 @@ func TestPhysicalDNSPublicationReplacesOnlyExplicitDynamicQueries(t *testing.T) 
 	projection.Intent.DNS = append(projection.Intent.DNS, static)
 	mustNoErr(t, applyPhysicalDNSSelections(&projection, policy, selections, now))
 	rule, fact := projection.Policy.DNSAnswerRules[0], projection.RuntimeSnapshot.DNSSelections[0]
-	if rule.SelectionMode != model.DNSAnswerPolicyKindPhysicalQuality || rule.ECSEnabled || rule.ExplorationPercent != 0 || rule.ScopedSelectionMode != "" || len(rule.PreferredEdgeGroups) != 0 ||
-		fact.PhysicalSelection == nil || fact.PhysicalSelection.PrimaryEdgeID != "edge-b" || fact.SelectedEdgeGroupID != "" || len(fact.ScopedCandidates) != 0 || len(fact.PhysicalEvidence) == 0 {
-		t.Fatal("legacy authority leaked into signed physical order", rule, fact)
-	}
+	testkit.Require(t, !(rule.SelectionMode != model.DNSAnswerPolicyKindPhysicalQuality || rule.ECSEnabled || rule.ExplorationPercent != 0 || rule.ScopedSelectionMode != "" || len(rule.PreferredEdgeGroups) != 0 ||
+		fact.PhysicalSelection == nil || fact.PhysicalSelection.PrimaryEdgeID != "edge-b" || fact.SelectedEdgeGroupID != "" || len(fact.ScopedCandidates) != 0 || len(fact.PhysicalEvidence) == 0), "legacy authority leaked into signed physical order", rule, fact)
 	for _, candidate := range fact.Candidates {
-		if candidate.Score != 0 || candidate.Weight != 0 || candidate.Priority != 0 || candidate.Country != "" {
-			t.Fatal("legacy score or geography retained as authority", candidate)
-		}
+		testkit.Require(t, !(candidate.Score != 0 || candidate.Weight != 0 || candidate.Priority != 0 || candidate.Country != ""), "legacy score or geography retained as authority", candidate)
 	}
-	if !reflect.DeepEqual(otherFact, projection.RuntimeSnapshot.DNSSelections[1]) || !reflect.DeepEqual(otherRule, projection.Policy.DNSAnswerRules[1]) || !reflect.DeepEqual(static, projection.Intent.DNS[1]) {
-		t.Fatal("physical opt-in modified unrelated or static DNS")
-	}
-	if projection.RuntimeSnapshot.PolicyGeneration != projection.Policy.Generation || projection.Policy.Generation == "policy" {
-		t.Fatal("new policy not content addressed")
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(otherFact, projection.RuntimeSnapshot.DNSSelections[1]) || !reflect.DeepEqual(otherRule, projection.Policy.DNSAnswerRules[1]) || !reflect.DeepEqual(static, projection.Intent.DNS[1])), "physical opt-in modified unrelated or static DNS")
+	testkit.Require(t, !(projection.RuntimeSnapshot.PolicyGeneration != projection.Policy.Generation || projection.Policy.Generation == "policy"), "new policy not content addressed")
 }
 
 func TestPhysicalDNSOptInDoesNotAuthorizeAnUnboundManagedAlias(t *testing.T) {
@@ -67,17 +60,13 @@ func TestPhysicalDNSOptInDoesNotAuthorizeAnUnboundManagedAlias(t *testing.T) {
 	mustNoErr(t, projectDirectDNSQueries(&projection, policy, nodes, now))
 	for index, rule := range projection.Policy.DNSAnswerRules {
 		if rule.Hostname == alias.Hostname {
-			if !reflect.DeepEqual(rule, baseline.Policy.DNSAnswerRules[index]) {
-				t.Fatal("explicit physical host leaked into the managed alias", rule)
-			}
+			testkit.Require(t, reflect.DeepEqual(rule, baseline.Policy.DNSAnswerRules[index]), "explicit physical host leaked into the managed alias", rule)
 		} else if rule.SelectionMode != model.DNSAnswerPolicyKindPhysicalQuality {
 			t.Fatal("explicit physical hostname not selected", rule)
 		}
 	}
 	for index, fact := range projection.RuntimeSnapshot.DNSSelections {
-		if fact.Hostname == alias.Hostname && !reflect.DeepEqual(fact, baseline.RuntimeSnapshot.DNSSelections[index]) {
-			t.Fatal("alias observation changed without its own binding", fact)
-		}
+		testkit.Require(t, !(fact.Hostname == alias.Hostname && !reflect.DeepEqual(fact, baseline.RuntimeSnapshot.DNSSelections[index])), "alias observation changed without its own binding", fact)
 	}
 }
 
@@ -88,9 +77,7 @@ func TestPhysicalDNSSelectionPreservesStaticNonAddressRecordsAtDynamicOwner(t *t
 			static := platformconfig.DNSIntent{Hostname: "app.example.test", Type: recordType, Values: []string{"synthetic-static-value"}, TTL: 300}
 			projection.Intent.DNS = append(projection.Intent.DNS, static)
 			mustNoErr(t, applyPhysicalDNSSelections(&projection, policy, selections, now))
-			if !reflect.DeepEqual(static, projection.Intent.DNS[1]) || projection.Policy.DNSAnswerRules[0].SelectionMode != model.DNSAnswerPolicyKindPhysicalQuality {
-				t.Fatal("dynamic selection modified static content")
-			}
+			testkit.Require(t, !(!reflect.DeepEqual(static, projection.Intent.DNS[1]) || projection.Policy.DNSAnswerRules[0].SelectionMode != model.DNSAnswerPolicyKindPhysicalQuality), "dynamic selection modified static content")
 		})
 	}
 	for _, recordType := range []string{"A", "AAAA", "CNAME"} {
@@ -143,13 +130,9 @@ func TestPhysicalDNSPublicationRejectsUnsafeProjectionAtomically(t *testing.T) {
 			projection, policy, selections, now := physicalQueryProjectionFixture(t)
 			test.edit(&projection, &policy, selections)
 			before, _ := json.Marshal(projection)
-			if applyPhysicalDNSSelections(&projection, policy, selections, now) == nil {
-				t.Fatal("unsafe projection accepted")
-			}
+			testkit.Require(t, applyPhysicalDNSSelections(&projection, policy, selections, now) != nil, "unsafe projection accepted")
 			after, _ := json.Marshal(projection)
-			if string(before) != string(after) {
-				t.Fatal("rejected physical query partially mutated compilation")
-			}
+			testkit.Require(t, string(before) == string(after), "rejected physical query partially mutated compilation")
 		})
 	}
 }
@@ -184,22 +167,14 @@ func TestPhysicalDNSPublicationCompilesSignedOrderWithoutInventingReadiness(t *t
 				continue
 			}
 			found = true
-			if record.AnswerPolicy.PolicyKind != model.DNSAnswerPolicyKindPhysicalQuality || record.AnswerPolicy.PhysicalSelection.PrimaryEdgeID != "edge-b" || record.AnswerPolicy.ExplorationPercent != 0 {
-				t.Fatal("compiled query lost physical order", record)
-			}
+			testkit.Require(t, !(record.AnswerPolicy.PolicyKind != model.DNSAnswerPolicyKindPhysicalQuality || record.AnswerPolicy.PhysicalSelection.PrimaryEdgeID != "edge-b" || record.AnswerPolicy.ExplorationPercent != 0), "compiled query lost physical order", record)
 			for _, candidate := range record.Candidates {
-				if candidate.Healthy || candidate.RouteReady || candidate.TLSReady {
-					t.Fatal("quality compilation fabricated current route readiness")
-				}
+				testkit.Require(t, !(candidate.Healthy || candidate.RouteReady || candidate.TLSReady), "quality compilation fabricated current route readiness")
 			}
 		}
 	}
-	if !found {
-		t.Fatal("compiled physical query missing")
-	}
+	testkit.Require(t, found, "compiled physical query missing")
 	request.CreatedAt = now.Add(time.Hour)
 	replayed, err := platformconfig.Compile(request)
-	if err != nil || !reflect.DeepEqual(compiled.DNSArtifact.Content, replayed.DNSArtifact.Content) {
-		t.Fatal("immutable network input compilation was not replayable", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(compiled.DNSArtifact.Content, replayed.DNSArtifact.Content)), "immutable network input compilation was not replayable", err)
 }

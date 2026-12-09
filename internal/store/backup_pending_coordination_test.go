@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestPGListPendingCoordinatedBackupRunsFiltersBeforeLimit(t *testing.T) {
@@ -26,8 +27,6 @@ func TestPGListPendingCoordinatedBackupRunsFiltersBeforeLimit(t *testing.T) {
 		WithArgs(model.BackupTargetControlPlaneDatabase, model.BackupEngineLonghornSnapshot, now, 1).
 		WillReturnRows(backupScheduleRunRows(run))
 	runs, err := s.ListPendingCoordinatedBackupRuns(now, 1)
-	if err != nil || len(runs) != 1 || runs[0].ID != run.ID {
-		t.Fatalf("unexpected eligible SQL runs: %+v %v", runs, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(runs) != 1 || runs[0].ID != run.ID), "unexpected eligible SQL runs: %+v %v", runs, err)
 	assertBackupSchedulePGExpectations(t, mock)
 }

@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"testing"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -54,19 +55,13 @@ func TestCompilerInputWritesBoundedBatchesWithoutReusingEncoderBytes(t *testing.
 				end := min(offset+29, len(raw))
 				part := bytes.Clone(raw[offset:end])
 				n, err := w.Write(part)
-				if err != nil || n != len(part) {
-					t.Fatal("write failed", n, err)
-				}
+				testkit.Require(t, !(err != nil || n != len(part)), "write failed", n, err)
 				clear(part)
 				offset = end
-				if len(w.pending) >= 16 {
-					t.Fatal("completed batch retained")
-				}
+				testkit.Require(t, len(w.pending) < 16, "completed batch retained")
 			}
 			mustNoErr(t, w.flush())
-			if w.count != count || w.size != int64(size) || len(w.pending) != 0 || !bytes.Equal(w.hash.Sum(nil), sum[:]) {
-				t.Fatal("stream identity changed")
-			}
+			testkit.Require(t, !(w.count != count || w.size != int64(size) || len(w.pending) != 0 || !bytes.Equal(w.hash.Sum(nil), sum[:])), "stream identity changed")
 			for i, h := range w.expected {
 				if want := sha256.Sum256(raw[i*64 : min((i+1)*64, size)]); h != want {
 					t.Fatal("chunk hash changed", i)

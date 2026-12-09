@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fugue/internal/auth"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -31,9 +32,7 @@ func TestAdminStorageRequiresPlatformAdminAndReportsUnknowns(t *testing.T) {
 		if tc.status == 200 {
 			var out adminStorageOverview
 			mustNoErr(t, json.Unmarshal(rec.Body.Bytes(), &out))
-			if out.BucketsComplete || out.LonghornComplete || len(out.Warnings) == 0 || !strings.HasPrefix(out.BillingStatus, "unavailable") {
-				t.Fatalf("unknown sources reported as complete: %+v", out)
-			}
+			testkit.Requiref(t, !(out.BucketsComplete || out.LonghornComplete || len(out.Warnings) == 0 || !strings.HasPrefix(out.BillingStatus, "unavailable")), "unknown sources reported as complete: %+v", out)
 		}
 	}
 }
@@ -41,12 +40,8 @@ func TestAdminStorageRequiresPlatformAdminAndReportsUnknowns(t *testing.T) {
 func TestAdminStorageObservesUntrackedRemoteWithoutDeleting(t *testing.T) {
 	db := newStoreTestDatabase(t, "")
 	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
-			t.Fatalf("mutating inventory request: %s", r.Method)
-		}
-		if !strings.Contains(r.URL.Path, "/longhorn-system/backups") {
-			t.Fatalf("unexpected inventory path: %s", r.URL)
-		}
+		testkit.Requiref(t, r.Method == http.MethodGet, "mutating inventory request: %s", r.Method)
+		testkit.Requiref(t, strings.Contains(r.URL.Path, "/longhorn-system/backups"), "unexpected inventory path: %s", r.URL)
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`{"items":[{"metadata":{"name":"untracked-backup"},"status":{"state":"Completed","volumeName":"example-volume","backupTargetName":"default"}}]}`))
 	}))
@@ -54,7 +49,5 @@ func TestAdminStorageObservesUntrackedRemoteWithoutDeleting(t *testing.T) {
 	s := NewServer(db, auth.New(db, ""), nil, ServerConfig{})
 	out := adminStorageOverview{}
 	s.adminStorageLonghorn(context.Background(), &kubeLogsClient{baseURL: remote.URL, client: remote.Client()}, &out)
-	if !out.LonghornComplete || len(out.Longhorn) != 1 || out.Longhorn[0].Status != "untracked" || out.Longhorn[0].CleanupState != "blocked" {
-		t.Fatalf("untracked remote was lost: %+v", out)
-	}
+	testkit.Requiref(t, !(!out.LonghornComplete || len(out.Longhorn) != 1 || out.Longhorn[0].Status != "untracked" || out.Longhorn[0].CleanupState != "blocked"), "untracked remote was lost: %+v", out)
 }

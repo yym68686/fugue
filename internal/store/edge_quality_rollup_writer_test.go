@@ -13,6 +13,7 @@ import (
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testpostgres"
 
+	"fugue/internal/testkit"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -80,9 +81,7 @@ func TestEdgeQualityRollupWorkerRequiresSeparateDatabaseRole(t *testing.T) {
 		t.Fatalf("transfer owner: activated=%t err=%v", ok, err)
 	}
 	pass, err := worker.BeginRollupPass(ctx)
-	if err != nil || pass == nil {
-		t.Fatalf("worker could not acquire its writer fence through the projection: acquired=%t err=%v", pass != nil, err)
-	}
+	testkit.Requiref(t, !(err != nil || pass == nil), "worker could not acquire its writer fence through the projection: acquired=%t err=%v", pass != nil, err)
 	defer pass.Rollback()
 	if _, canChangeWriter := pass.(interface {
 		AcquireWriter(EdgeQualityRollupWriter) (bool, error)
@@ -120,9 +119,7 @@ func TestEdgeQualityRollupWorkerRequiresSeparateDatabaseRole(t *testing.T) {
 		t.Fatal(err)
 	}
 	failedPass, err := restarted.BeginRollupPass(ctx)
-	if err != nil || failedPass == nil {
-		t.Fatalf("acquire next writer pass: acquired=%t err=%v", failedPass != nil, err)
-	}
+	testkit.Requiref(t, !(err != nil || failedPass == nil), "acquire next writer pass: acquired=%t err=%v", failedPass != nil, err)
 	defer failedPass.Rollback()
 	nextEnd := end.Add(5 * time.Minute)
 	for i := range rollups {

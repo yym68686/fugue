@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestPlatformVerificationEvidenceWireSupportsLegacyAndFourState(t *testing.T) {
@@ -20,24 +21,18 @@ func TestPlatformVerificationEvidenceWireSupportsLegacyAndFourState(t *testing.T
 		BaselineMonotonic:          &legacyPass,
 		DatabaseRollbackCompatible: &legacyPass,
 	}).modelEvidence()
-	if err != nil || !legacyEvidence.ConsumerConvergence || len(nonPassingPlatformVerificationEvidence(legacyStates)) != 0 {
-		t.Fatalf("legacy passing evidence must remain accepted: evidence=%+v states=%+v err=%v", legacyEvidence, legacyStates, err)
-	}
+	testkit.Requiref(t, !(err != nil || !legacyEvidence.ConsumerConvergence || len(nonPassingPlatformVerificationEvidence(legacyStates)) != 0), "legacy passing evidence must remain accepted: evidence=%+v states=%+v err=%v", legacyEvidence, legacyStates, err)
 
 	stateOnly := passingPlatformVerificationEvidenceHTTPRequest()
 	stateEvidence, stateValues, err := stateOnly.modelEvidence()
-	if err != nil || !stateEvidence.ConsumerConvergence || !stateEvidence.LocalProbe ||
+	testkit.Requiref(t, !(err != nil || !stateEvidence.ConsumerConvergence || !stateEvidence.LocalProbe ||
 		!stateEvidence.PlatformEvidence || !stateEvidence.WatchWindow ||
 		!stateEvidence.BaselineMonotonic || !stateEvidence.DatabaseRollbackCompatible ||
-		len(nonPassingPlatformVerificationEvidence(stateValues)) != 0 {
-		t.Fatalf("state-only passing evidence must be accepted: evidence=%+v states=%+v err=%v", stateEvidence, stateValues, err)
-	}
+		len(nonPassingPlatformVerificationEvidence(stateValues)) != 0), "state-only passing evidence must be accepted: evidence=%+v states=%+v err=%v", stateEvidence, stateValues, err)
 
 	stateOnly.LocalProbeState = model.InvariantEvidenceStateStale
 	stateEvidence, stateValues, err = stateOnly.modelEvidence()
-	if err != nil || stateEvidence.LocalProbe {
-		t.Fatalf("stale evidence must remain non-passing without becoming invalid: evidence=%+v err=%v", stateEvidence, err)
-	}
+	testkit.Requiref(t, !(err != nil || stateEvidence.LocalProbe), "stale evidence must remain non-passing without becoming invalid: evidence=%+v err=%v", stateEvidence, err)
 	if got := strings.Join(nonPassingPlatformVerificationEvidence(stateValues), ","); got != "local_probe=stale" {
 		t.Fatalf("unexpected non-passing evidence: %q", got)
 	}
@@ -94,9 +89,7 @@ func TestVerifyPlatformArtifactReleaseLKGAcceptsStateOnlyEvidence(t *testing.T) 
 	mustStatus(t, verified, http.StatusOK)
 	var response model.PlatformArtifactReleaseResponse
 	mustDecodeJSON(t, verified, &response)
-	if response.LKG == nil || response.Release.VerificationState != model.PlatformArtifactVerificationStateVerified {
-		t.Fatalf("state-only verification did not promote verified LKG: %+v", response)
-	}
+	testkit.Requiref(t, !(response.LKG == nil || response.Release.VerificationState != model.PlatformArtifactVerificationStateVerified), "state-only verification did not promote verified LKG: %+v", response)
 }
 
 func passingPlatformVerificationEvidenceHTTPRequest() platformArtifactVerificationEvidenceHTTPRequest {

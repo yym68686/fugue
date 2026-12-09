@@ -1,6 +1,7 @@
 package model
 
 import "testing"
+import "fugue/internal/testkit"
 
 func TestEdgeRouteDecisionCorrelationKeyIsCanonicalAndComplete(t *testing.T) {
 	t.Parallel()
@@ -12,7 +13,5 @@ func TestEdgeRouteDecisionCorrelationKeyIsCanonicalAndComplete(t *testing.T) {
 			t.Fatalf("incomplete correlation produced key %q for %+v", got, values)
 		}
 	}
-	if EdgeRouteDecisionCorrelationKey("a", "bc", "d") == EdgeRouteDecisionCorrelationKey("ab", "c", "d") {
-		t.Fatal("canonical framing is ambiguous")
-	}
+	testkit.Require(t, EdgeRouteDecisionCorrelationKey("a", "bc", "d") != EdgeRouteDecisionCorrelationKey("ab", "c", "d"), "canonical framing is ambiguous")
 }

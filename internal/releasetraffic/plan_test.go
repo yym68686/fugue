@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestTrafficPlannerFailsClosedToStableWhenCandidateUnavailable(t *testing.T) {
@@ -31,7 +32,5 @@ func TestTrafficPlannerFailsClosedToStableWhenCandidateUnavailable(t *testing.T)
 	if planned.Binding.Upstreams[1].Weight != 0 || planned.Binding.Upstreams[1].Status != model.EdgeRouteStatusUnavailable {
 		t.Fatalf("expected candidate unavailable with zero weight, got %+v", planned.Binding.Upstreams[1])
 	}
-	if !strings.Contains(planned.StatusReason, "not ready") {
-		t.Fatalf("expected not ready reason, got %q", planned.StatusReason)
-	}
+	testkit.Requiref(t, strings.Contains(planned.StatusReason, "not ready"), "expected not ready reason, got %q", planned.StatusReason)
 }

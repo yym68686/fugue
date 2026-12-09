@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/declarativerelease"
+	"fugue/internal/testkit"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
@@ -59,13 +60,9 @@ func TestPublishDesiredCreatesImmutableRecordAndRejectsUnsettledSuccessor(t *tes
 	stableGuardian, err := NewReleaseRecord(key, stableTarget.ConfigSHA, stableArtifact.TopDigest, stableRecord.ForwardManifestDigest, stableRecord.RecordDigest, digest(healthRaw))
 	mustNoErr(t, err)
 	canonicalStable, canonicalMonitor, err := canonicalStableReleaseRecord(key, stableData)
-	if err != nil || canonicalStable != stableGuardian || canonicalMonitor != stableRecord {
-		t.Fatalf("canonical stable record=%+v monitor=%+v err=%v", canonicalStable, canonicalMonitor, err)
-	}
+	testkit.Requiref(t, !(err != nil || canonicalStable != stableGuardian || canonicalMonitor != stableRecord), "canonical stable record=%+v monitor=%+v err=%v", canonicalStable, canonicalMonitor, err)
 	equivalentAlias, err := NewReleaseRecord(key, stableTarget.ConfigSHA, stableArtifact.TopDigest, stableRecord.ForwardManifestDigest, otherDigest, digest(healthRaw))
-	if err != nil || equivalentAlias.RecordDigest == canonicalStable.RecordDigest {
-		t.Fatalf("equivalent historical alias was not distinct: alias=%+v err=%v", equivalentAlias, err)
-	}
+	testkit.Requiref(t, !(err != nil || equivalentAlias.RecordDigest == canonicalStable.RecordDigest), "equivalent historical alias was not distinct: alias=%+v err=%v", equivalentAlias, err)
 	canary, err := NewCanaryResult(stableGuardian, HealthHealthy, testDigest, now, now.Add(time.Minute))
 	mustNoErr(t, err)
 	canaryRaw, _ := declarativerelease.CanonicalJSON(canary)
@@ -76,9 +73,7 @@ func TestPublishDesiredCreatesImmutableRecordAndRejectsUnsettledSuccessor(t *tes
 	candidatePlan, err := declarativerelease.DecodePlan(bytes.NewReader(candidate["release-plan.json"]))
 	mustNoErr(t, err)
 	exactLKG, err := store.LoadStableLKG(context.Background(), key, candidatePlan.Releases[0])
-	if err != nil || !bytes.Equal(exactLKG, bytes.TrimSpace([]byte(stableData["forward.json"]))) {
-		t.Fatalf("exact stable LKG=%s err=%v", exactLKG, err)
-	}
+	testkit.Requiref(t, !(err != nil || !bytes.Equal(exactLKG, bytes.TrimSpace([]byte(stableData["forward.json"])))), "exact stable LKG=%s err=%v", exactLKG, err)
 	driftedRelease := candidatePlan.Releases[0]
 	driftedRelease.ExpectedPreviousImageDigest = testDigest
 	if _, err := store.LoadStableLKG(context.Background(), key, driftedRelease); err == nil || !strings.Contains(err.Error(), "does not match") {
@@ -86,17 +81,11 @@ func TestPublishDesiredCreatesImmutableRecordAndRejectsUnsettledSuccessor(t *tes
 	}
 	record, desired, err := store.PublishDesired(context.Background(), key, candidate)
 	mustNoErr(t, err)
-	if desired.RecordDigest != record.RecordDigest || desired.Generation != 2 || record.LKGRecordDigest != stableGuardian.RecordDigest {
-		t.Fatalf("record=%+v desired=%+v", record, desired)
-	}
+	testkit.Requiref(t, !(desired.RecordDigest != record.RecordDigest || desired.Generation != 2 || record.LKGRecordDigest != stableGuardian.RecordDigest), "record=%+v desired=%+v", record, desired)
 	currentRecord, err := store.LoadRecord(context.Background(), key)
-	if err != nil || currentRecord != stableGuardian {
-		t.Fatalf("public route canary was rebound from current LKG to an inactive candidate: record=%+v err=%v", currentRecord, err)
-	}
+	testkit.Requiref(t, !(err != nil || currentRecord != stableGuardian), "public route canary was rebound from current LKG to an inactive candidate: record=%+v err=%v", currentRecord, err)
 	created, err := client.CoreV1().ConfigMaps("fugue-system").Get(context.Background(), releaseRecordName(key, record.RecordDigest), metav1.GetOptions{})
-	if err != nil || created.Immutable == nil || !*created.Immutable || created.Data["lkg-monitor-record-digest"] != stableRecord.RecordDigest {
-		t.Fatalf("immutable candidate=%+v err=%v", created, err)
-	}
+	testkit.Requiref(t, !(err != nil || created.Immutable == nil || !*created.Immutable || created.Data["lkg-monitor-record-digest"] != stableRecord.RecordDigest), "immutable candidate=%+v err=%v", created, err)
 	if _, _, err := store.PublishDesired(context.Background(), key, candidate); err == nil || !strings.Contains(err.Error(), "not a healthy settled release") {
 		t.Fatalf("unsettled successor was accepted: %v", err)
 	}
@@ -108,37 +97,25 @@ func TestPublishDesiredCreatesImmutableRecordAndRejectsUnsettledSuccessor(t *tes
 	}
 	snapshot, err := store.Load(context.Background(), key)
 	mustNoErr(t, err)
-	if snapshot.Record.RecordDigest != record.RecordDigest || snapshot.LKGMonitorRecordDigest != stableRecord.RecordDigest {
-		t.Fatalf("candidate snapshot=%+v", snapshot)
-	}
+	testkit.Requiref(t, !(snapshot.Record.RecordDigest != record.RecordDigest || snapshot.LKGMonitorRecordDigest != stableRecord.RecordDigest), "candidate snapshot=%+v", snapshot)
 	mustNoErr(t, store.SetDesiredToLKG(context.Background(), snapshot))
 	rolledBack, err := client.CoreV1().ConfigMaps("fugue-system").Get(context.Background(), desiredName(key), metav1.GetOptions{})
 	mustNoErr(t, err)
 	var restored DesiredRelease
-	if decodeStrict([]byte(rolledBack.Data["desired.json"]), &restored) != nil || restored.RecordDigest != stableGuardian.RecordDigest || restored.Generation != 3 {
-		t.Fatalf("restored DesiredRelease=%+v", restored)
-	}
+	testkit.Requiref(t, !(decodeStrict([]byte(rolledBack.Data["desired.json"]), &restored) != nil || restored.RecordDigest != stableGuardian.RecordDigest || restored.Generation != 3), "restored DesiredRelease=%+v", restored)
 	restoredSnapshot, err := store.Load(context.Background(), key)
 	mustNoErr(t, err)
-	if restoredSnapshot.Record != stableGuardian || restoredSnapshot.CurrentRecordDigest != stableGuardian.RecordDigest ||
-		restoredSnapshot.LKGMonitorRecordDigest != stableRecord.RecordDigest {
-		t.Fatalf("restored snapshot=%+v", restoredSnapshot)
-	}
+	testkit.Requiref(t, !(restoredSnapshot.Record != stableGuardian || restoredSnapshot.CurrentRecordDigest != stableGuardian.RecordDigest ||
+		restoredSnapshot.LKGMonitorRecordDigest != stableRecord.RecordDigest), "restored snapshot=%+v", restoredSnapshot)
 	freshCandidate := guardianCandidateWithResourceVersion(t, candidate, "11")
 	retriedRecord, retriedDesired, err := store.PublishDesired(context.Background(), key, freshCandidate)
 	mustNoErr(t, err)
-	if retriedRecord != record || retriedDesired.RecordDigest != record.RecordDigest || retriedDesired.Generation != 4 {
-		t.Fatalf("retried record=%+v desired=%+v", retriedRecord, retriedDesired)
-	}
+	testkit.Requiref(t, !(retriedRecord != record || retriedDesired.RecordDigest != record.RecordDigest || retriedDesired.Generation != 4), "retried record=%+v desired=%+v", retriedRecord, retriedDesired)
 	executionMap, err := client.CoreV1().ConfigMaps("fugue-system").Get(context.Background(), executionSnapshotName(key, 4), metav1.GetOptions{})
-	if err != nil || executionMap.Immutable == nil || !*executionMap.Immutable || executionMap.Data["record-digest"] != record.RecordDigest {
-		t.Fatalf("fresh execution snapshot=%+v err=%v", executionMap, err)
-	}
+	testkit.Requiref(t, !(err != nil || executionMap.Immutable == nil || !*executionMap.Immutable || executionMap.Data["record-digest"] != record.RecordDigest), "fresh execution snapshot=%+v err=%v", executionMap, err)
 	retriedSnapshot, err := store.Load(context.Background(), key)
 	mustNoErr(t, err)
-	if retriedSnapshot.Bundle.Prepared.Prewrite.ResourceVersion != "11" || retriedSnapshot.Bundle.Prepared.PlanDigest == snapshot.Bundle.Prepared.PlanDigest {
-		t.Fatalf("fresh execution snapshot was not selected: %+v", retriedSnapshot.Bundle.Prepared)
-	}
+	testkit.Requiref(t, !(retriedSnapshot.Bundle.Prepared.Prewrite.ResourceVersion != "11" || retriedSnapshot.Bundle.Prepared.PlanDigest == snapshot.Bundle.Prepared.PlanDigest), "fresh execution snapshot was not selected: %+v", retriedSnapshot.Bundle.Prepared)
 	immutableTarget, err := client.CoreV1().ConfigMaps("fugue-system").Get(context.Background(), releaseRecordName(key, record.RecordDigest), metav1.GetOptions{})
 	mustNoErr(t, err)
 	var embedded declarativerelease.ExecutionPlan
@@ -176,9 +153,7 @@ func TestDegradedPredecessorPublishRequiresExactStableBindings(t *testing.T) {
 			ExpectedPreviousImageDigest: imageDigest, Artifact: declarativerelease.Artifact{Repository: repository},
 		},
 	}
-	if !degradedPredecessorPublishEligible(snapshot, bundle) || !publishDesiredEligible(snapshot, bundle, record) {
-		t.Fatal("exact degraded predecessor candidate was rejected")
-	}
+	testkit.Require(t, !(!degradedPredecessorPublishEligible(snapshot, bundle) || !publishDesiredEligible(snapshot, bundle, record)), "exact degraded predecessor candidate was rejected")
 	for name, mutate := range map[string]func(*Snapshot, *ExecutionBundle){
 		"unmanaged":       func(value *Snapshot, _ *ExecutionBundle) { value.Managed = false },
 		"unknown health":  func(value *Snapshot, _ *ExecutionBundle) { value.Health.Route.State = HealthUnknown },
@@ -198,9 +173,7 @@ func TestDegradedPredecessorPublishRequiresExactStableBindings(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			candidateSnapshot, candidateBundle := snapshot, bundle
 			mutate(&candidateSnapshot, &candidateBundle)
-			if degradedPredecessorPublishEligible(candidateSnapshot, candidateBundle) || publishDesiredEligible(candidateSnapshot, candidateBundle, record) {
-				t.Fatal("drifted degraded predecessor candidate was accepted")
-			}
+			testkit.Require(t, !(degradedPredecessorPublishEligible(candidateSnapshot, candidateBundle) || publishDesiredEligible(candidateSnapshot, candidateBundle, record)), "drifted degraded predecessor candidate was accepted")
 		})
 	}
 	fenced := snapshot
@@ -212,9 +185,7 @@ func TestDegradedPredecessorPublishRequiresExactStableBindings(t *testing.T) {
 		Reason: "desired rollout is fenced because the current release dependencies are degraded",
 	}
 	bundle.Release.RetrySameLKG = true
-	if !fencedDesiredReplacementEligible(fenced, bundle, record) || !publishDesiredEligible(fenced, bundle, record) {
-		t.Fatal("exact fenced DesiredRelease replacement was rejected")
-	}
+	testkit.Require(t, !(!fencedDesiredReplacementEligible(fenced, bundle, record) || !publishDesiredEligible(fenced, bundle, record)), "exact fenced DesiredRelease replacement was rejected")
 	for name, mutate := range map[string]func(*Snapshot, *ExecutionBundle){
 		"not retry":       func(_ *Snapshot, value *ExecutionBundle) { value.Release.RetrySameLKG = false },
 		"rollout receipt": func(value *Snapshot, _ *ExecutionBundle) { value.PreviousStatus.RolloutReceiptDigest = testDigest },
@@ -227,9 +198,7 @@ func TestDegradedPredecessorPublishRequiresExactStableBindings(t *testing.T) {
 			previous := *fenced.PreviousStatus
 			candidateSnapshot.PreviousStatus = &previous
 			mutate(&candidateSnapshot, &candidateBundle)
-			if fencedDesiredReplacementEligible(candidateSnapshot, candidateBundle, record) || publishDesiredEligible(candidateSnapshot, candidateBundle, record) {
-				t.Fatal("unsafe fenced DesiredRelease replacement was accepted")
-			}
+			testkit.Require(t, !(fencedDesiredReplacementEligible(candidateSnapshot, candidateBundle, record) || publishDesiredEligible(candidateSnapshot, candidateBundle, record)), "unsafe fenced DesiredRelease replacement was accepted")
 		})
 	}
 	localFenced := fenced
@@ -250,14 +219,10 @@ func TestDegradedPredecessorPublishRequiresExactStableBindings(t *testing.T) {
 		Present: true, ConfigSHA: targetSHA, ManifestSHA: targetSHA, OCIRevision: targetSHA,
 		ImageRef: bundle.Prepared.Forward.ImageRef,
 	}
-	if !fencedDesiredReplacementEligible(localFenced, bundle, record) || !publishDesiredEligible(localFenced, bundle, record) {
-		t.Fatal("exact superseded local failure was rejected")
-	}
+	testkit.Require(t, !(!fencedDesiredReplacementEligible(localFenced, bundle, record) || !publishDesiredEligible(localFenced, bundle, record)), "exact superseded local failure was rejected")
 	legacyConfigBundle := bundle
 	legacyConfigBundle.Prepared.Prewrite.ConfigSHA = strings.Repeat("3", 40)
-	if !fencedDesiredReplacementEligible(localFenced, legacyConfigBundle, record) || !publishDesiredEligible(localFenced, legacyConfigBundle, record) {
-		t.Fatal("CAS-bound legacy config annotation was rejected")
-	}
+	testkit.Require(t, !(!fencedDesiredReplacementEligible(localFenced, legacyConfigBundle, record) || !publishDesiredEligible(localFenced, legacyConfigBundle, record)), "CAS-bound legacy config annotation was rejected")
 	for name, mutate := range map[string]func(*Snapshot, *ExecutionBundle){
 		"not superseded": func(_ *Snapshot, value *ExecutionBundle) { value.Release.SupersedesFailedConfigSHA = "" },
 		"wrong failed SHA": func(_ *Snapshot, value *ExecutionBundle) {
@@ -278,9 +243,7 @@ func TestDegradedPredecessorPublishRequiresExactStableBindings(t *testing.T) {
 			previous := *localFenced.PreviousStatus
 			candidateSnapshot.PreviousStatus = &previous
 			mutate(&candidateSnapshot, &candidateBundle)
-			if fencedDesiredReplacementEligible(candidateSnapshot, candidateBundle, record) || publishDesiredEligible(candidateSnapshot, candidateBundle, record) {
-				t.Fatal("unsafe local failed DesiredRelease replacement was accepted")
-			}
+			testkit.Require(t, !(fencedDesiredReplacementEligible(candidateSnapshot, candidateBundle, record) || publishDesiredEligible(candidateSnapshot, candidateBundle, record)), "unsafe local failed DesiredRelease replacement was accepted")
 		})
 	}
 	runtimeDrifted := localFenced
@@ -301,15 +264,11 @@ func TestDegradedPredecessorPublishRequiresExactStableBindings(t *testing.T) {
 			FieldManagers: []string{"edge-worker-us-declarative"},
 		}},
 	}
-	if !runtimeDriftedDesiredEdgeRecoveryEligible(runtimeDrifted, runtimeBundle, record) || !publishDesiredEligible(runtimeDrifted, runtimeBundle, record) {
-		t.Fatal("exact edge runtime-drift recovery was rejected")
-	}
+	testkit.Require(t, !(!runtimeDriftedDesiredEdgeRecoveryEligible(runtimeDrifted, runtimeBundle, record) || !publishDesiredEligible(runtimeDrifted, runtimeBundle, record)), "exact edge runtime-drift recovery was rejected")
 	historicalAlias := runtimeDrifted
 	historicalAlias.Record.LKGRecordDigest = otherDigest
-	if runtimeDriftedDesiredEdgeRecoveryEligible(historicalAlias, runtimeBundle, record) ||
-		!runtimeDriftedDesiredEdgeRecoveryEligibleWithStableBinding(historicalAlias, runtimeBundle, record, true) {
-		t.Fatal("historical LKG alias bypassed or failed its explicit stable binding")
-	}
+	testkit.Require(t, !(runtimeDriftedDesiredEdgeRecoveryEligible(historicalAlias, runtimeBundle, record) ||
+		!runtimeDriftedDesiredEdgeRecoveryEligibleWithStableBinding(historicalAlias, runtimeBundle, record, true)), "historical LKG alias bypassed or failed its explicit stable binding")
 	for name, mutate := range map[string]func(*Snapshot, *ExecutionBundle){
 		"not edge A/B":   func(_ *Snapshot, value *ExecutionBundle) { value.Release.Transition = nil },
 		"route degraded": func(value *Snapshot, _ *ExecutionBundle) { value.Health.Route.State = HealthDegraded },
@@ -323,9 +282,7 @@ func TestDegradedPredecessorPublishRequiresExactStableBindings(t *testing.T) {
 			previous := *runtimeDrifted.PreviousStatus
 			candidateSnapshot.PreviousStatus = &previous
 			mutate(&candidateSnapshot, &candidateBundle)
-			if runtimeDriftedDesiredEdgeRecoveryEligible(candidateSnapshot, candidateBundle, record) {
-				t.Fatal("unsafe edge runtime-drift recovery was accepted")
-			}
+			testkit.Require(t, !runtimeDriftedDesiredEdgeRecoveryEligible(candidateSnapshot, candidateBundle, record), "unsafe edge runtime-drift recovery was accepted")
 		})
 	}
 	failedDesired := snapshot
@@ -345,9 +302,7 @@ func TestDegradedPredecessorPublishRequiresExactStableBindings(t *testing.T) {
 	successor.Prepared.Forward.ImageRef = repository + "@sha256:" + strings.Repeat("f", 64)
 	successor.Release.RetrySameLKG = false
 	successor.Release.SupersedesFailedConfigSHA = targetSHA
-	if !failedDesiredReplacementEligible(failedDesired, successor, record) || !publishDesiredEligible(failedDesired, successor, record) {
-		t.Fatal("exact failed DesiredRelease successor was rejected")
-	}
+	testkit.Require(t, !(!failedDesiredReplacementEligible(failedDesired, successor, record) || !publishDesiredEligible(failedDesired, successor, record)), "exact failed DesiredRelease successor was rejected")
 	for name, mutate := range map[string]func(*Snapshot, *ExecutionBundle){
 		"missing rollout receipt": func(value *Snapshot, _ *ExecutionBundle) { value.PreviousStatus.RolloutReceiptDigest = "" },
 		"rollback receipt":        func(value *Snapshot, _ *ExecutionBundle) { value.PreviousStatus.RollbackReceiptDigest = testDigest },
@@ -372,17 +327,13 @@ func TestDegradedPredecessorPublishRequiresExactStableBindings(t *testing.T) {
 			previous := *failedDesired.PreviousStatus
 			candidateSnapshot.PreviousStatus = &previous
 			mutate(&candidateSnapshot, &candidateBundle)
-			if failedDesiredReplacementEligible(candidateSnapshot, candidateBundle, record) || publishDesiredEligible(candidateSnapshot, candidateBundle, record) {
-				t.Fatal("unsafe failed DesiredRelease successor was accepted")
-			}
+			testkit.Require(t, !(failedDesiredReplacementEligible(candidateSnapshot, candidateBundle, record) || publishDesiredEligible(candidateSnapshot, candidateBundle, record)), "unsafe failed DesiredRelease successor was accepted")
 		})
 	}
 	healthy := snapshot
 	healthy.Managed = false
 	healthy.Health = testHealth(HealthHealthy, HealthHealthy, HealthHealthy, now)
-	if !publishDesiredEligible(healthy, ExecutionBundle{}, record) {
-		t.Fatal("ordinary healthy settled release was rejected")
-	}
+	testkit.Require(t, publishDesiredEligible(healthy, ExecutionBundle{}, record), "ordinary healthy settled release was rejected")
 }
 
 func TestHistoricalLKGRecordAliasRequiresImmutableCanonicalTarget(t *testing.T) {
@@ -395,9 +346,7 @@ func TestHistoricalLKGRecordAliasRequiresImmutableCanonicalTarget(t *testing.T) 
 	historical, err := bundle.ReleaseRecord(key, testDigest)
 	mustNoErr(t, err)
 	stableAlias, err := bundle.ReleaseRecord(key, otherDigest)
-	if err != nil || stableAlias.RecordDigest == historical.RecordDigest {
-		t.Fatalf("stable alias=%+v historical=%+v err=%v", stableAlias, historical, err)
-	}
+	testkit.Requiref(t, !(err != nil || stableAlias.RecordDigest == historical.RecordDigest), "stable alias=%+v historical=%+v err=%v", stableAlias, historical, err)
 	data := make(map[string]string, len(candidate)+2)
 	for name, raw := range candidate {
 		data[name] = string(raw)
@@ -468,9 +417,7 @@ func TestAdoptCurrentStableUsesMonitorAndDesiredResourceVersionCAS(t *testing.T)
 	mustNoErr(t, err)
 
 	next, err := store.AdoptCurrentStable(context.Background(), key, expected, "20", stable, monitor.RecordDigest)
-	if err != nil || next.RecordDigest != stable.RecordDigest || next.Generation != 8 {
-		t.Fatalf("adopted=%+v err=%v", next, err)
-	}
+	testkit.Requiref(t, !(err != nil || next.RecordDigest != stable.RecordDigest || next.Generation != 8), "adopted=%+v err=%v", next, err)
 	stored, err := client.CoreV1().ConfigMaps("fugue-system").Get(context.Background(), desiredName(key), metav1.GetOptions{})
 	mustNoErr(t, err)
 	var observed DesiredRelease
@@ -501,9 +448,7 @@ func TestEdgeRouteRecoveryPublishAllowsExactDegradedPredecessor(t *testing.T) {
 		Release: declarativerelease.PlanRelease{ComponentID: key.Component, SupersedesFailedConfigSHA: stableSHA,
 			Transition: &declarativerelease.Transition{Type: "edge-group-ab", EdgeGroupAB: &declarativerelease.EdgeGroupABTransition{GroupID: "edge-group-country-de"}}},
 	}
-	if !degradedEdgeRouteRecoveryEligible(snapshot, bundle) || !publishDesiredEligible(snapshot, bundle, record) {
-		t.Fatal("exact degraded edge route recovery candidate was rejected")
-	}
+	testkit.Require(t, !(!degradedEdgeRouteRecoveryEligible(snapshot, bundle) || !publishDesiredEligible(snapshot, bundle, record)), "exact degraded edge route recovery candidate was rejected")
 	for name, mutate := range map[string]func(*Snapshot, *ExecutionBundle){
 		"unknown local health":      func(value *Snapshot, _ *ExecutionBundle) { value.Health.Local.State = HealthUnknown },
 		"unknown dependency health": func(value *Snapshot, _ *ExecutionBundle) { value.Health.Dependency.State = HealthUnknown },
@@ -518,9 +463,7 @@ func TestEdgeRouteRecoveryPublishAllowsExactDegradedPredecessor(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			candidateSnapshot, candidateBundle := snapshot, bundle
 			mutate(&candidateSnapshot, &candidateBundle)
-			if degradedEdgeRouteRecoveryEligible(candidateSnapshot, candidateBundle) || publishDesiredEligible(candidateSnapshot, candidateBundle, record) {
-				t.Fatal("unsafe degraded edge route recovery candidate was accepted")
-			}
+			testkit.Require(t, !(degradedEdgeRouteRecoveryEligible(candidateSnapshot, candidateBundle) || publishDesiredEligible(candidateSnapshot, candidateBundle, record)), "unsafe degraded edge route recovery candidate was accepted")
 		})
 	}
 }
@@ -540,9 +483,7 @@ func TestEdgeControlRouteRecoveryPublishAllowsHealthyLocalDegradedRoute(t *testi
 		Prepared: declarativerelease.ExecutionPlan{Component: key.Component, ConfigSHA: targetSHA, DegradedPredecessor: true, DegradedRoute: true},
 		Release:  declarativerelease.PlanRelease{ComponentID: key.Component, SupersedesFailedConfigSHA: stableSHA},
 	}
-	if !degradedEdgeRouteRecoveryEligible(snapshot, bundle) || !publishDesiredEligible(snapshot, bundle, snapshot.Record) {
-		t.Fatal("exact edge-control route recovery candidate was rejected")
-	}
+	testkit.Require(t, !(!degradedEdgeRouteRecoveryEligible(snapshot, bundle) || !publishDesiredEligible(snapshot, bundle, snapshot.Record)), "exact edge-control route recovery candidate was rejected")
 	for name, mutate := range map[string]func(*Snapshot, *ExecutionBundle){
 		"worker component": func(value *Snapshot, _ *ExecutionBundle) { value.Key.Component = "api" },
 		"worker transition": func(_ *Snapshot, value *ExecutionBundle) {
@@ -554,9 +495,7 @@ func TestEdgeControlRouteRecoveryPublishAllowsHealthyLocalDegradedRoute(t *testi
 		t.Run(name, func(t *testing.T) {
 			candidateSnapshot, candidateBundle := snapshot, bundle
 			mutate(&candidateSnapshot, &candidateBundle)
-			if degradedEdgeRouteRecoveryEligible(candidateSnapshot, candidateBundle) {
-				t.Fatal("unsafe edge-control route recovery candidate was accepted")
-			}
+			testkit.Require(t, !degradedEdgeRouteRecoveryEligible(candidateSnapshot, candidateBundle), "unsafe edge-control route recovery candidate was accepted")
 		})
 	}
 }
@@ -636,9 +575,7 @@ func TestWaitForTerminalRecognizesSuccessAndExactLKGCompensation(t *testing.T) {
 			store.now = func() time.Time { return now }
 			got, waitErr := store.WaitForTerminal(context.Background(), key, candidate, time.Second)
 			if test.wantErr {
-				if waitErr == nil || !strings.Contains(waitErr.Error(), test.wantReason) || got.StatusDigest != sealed.StatusDigest {
-					t.Fatalf("status=%+v err=%v", got, waitErr)
-				}
+				testkit.Requiref(t, !(waitErr == nil || !strings.Contains(waitErr.Error(), test.wantReason) || got.StatusDigest != sealed.StatusDigest), "status=%+v err=%v", got, waitErr)
 			} else if waitErr != nil || got.StatusDigest != sealed.StatusDigest {
 				t.Fatalf("status=%+v err=%v", got, waitErr)
 			}
@@ -676,9 +613,7 @@ func TestDegradedRouteTargetTerminalRequiresExactAcceptedTarget(t *testing.T) {
 	status := ReleaseStatus{Component: key.Component, Group: key.Group, State: StateDegraded,
 		CurrentRecordDigest: testDigest, TargetRecordDigest: testDigest, LastSuccessfulLKG: testDigest,
 		Health: HealthSnapshot{Local: LayerHealth{State: HealthHealthy}, Dependency: LayerHealth{State: HealthHealthy}, Route: LayerHealth{State: HealthDegraded}}}
-	if !degradedRouteTargetTerminal(status, expected) {
-		t.Fatal("exact accepted target with preserved route degradation was not terminal")
-	}
+	testkit.Require(t, degradedRouteTargetTerminal(status, expected), "exact accepted target with preserved route degradation was not terminal")
 	for name, mutate := range map[string]func(*ReleaseStatus){
 		"current":    func(value *ReleaseStatus) { value.CurrentRecordDigest = otherDigest },
 		"target":     func(value *ReleaseStatus) { value.TargetRecordDigest = otherDigest },
@@ -690,9 +625,7 @@ func TestDegradedRouteTargetTerminalRequiresExactAcceptedTarget(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			candidate := status
 			mutate(&candidate)
-			if degradedRouteTargetTerminal(candidate, expected) {
-				t.Fatalf("non-exact degraded target was accepted: %+v", candidate)
-			}
+			testkit.Requiref(t, !degradedRouteTargetTerminal(candidate, expected), "non-exact degraded target was accepted: %+v", candidate)
 		})
 	}
 }
@@ -823,9 +756,7 @@ func TestCommittedReleaseTargetAliasRetainsEveryServingIdentity(t *testing.T) {
 	mustNoErr(t, err)
 	alias, err := NewReleaseRecord(key, testSHA, testDigest, testDigest, otherDigest, testDigest)
 	mustNoErr(t, err)
-	if !SameCommittedReleaseTarget(alias, canonical) {
-		t.Fatal("verified target with predecessor alias rejected")
-	}
+	testkit.Require(t, SameCommittedReleaseTarget(alias, canonical), "verified target with predecessor alias rejected")
 	for name, change := range map[string]func(*ReleaseRecord){
 		"component": func(r *ReleaseRecord) { r.Component = "foreign" },
 		"group":     func(r *ReleaseRecord) { r.Group = "foreign" },
@@ -840,9 +771,7 @@ func TestCommittedReleaseTargetAliasRetainsEveryServingIdentity(t *testing.T) {
 			value.RecordDigest = ""
 			raw, _ := declarativerelease.CanonicalJSON(value)
 			value.RecordDigest = digest(raw)
-			if SameCommittedReleaseTarget(value, canonical) {
-				t.Fatal("different target adopted")
-			}
+			testkit.Require(t, !SameCommittedReleaseTarget(value, canonical), "different target adopted")
 		})
 	}
 }

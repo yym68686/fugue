@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 type sourceBudgetTransport func(*http.Request) (*http.Response, error)
@@ -35,9 +36,7 @@ func TestDNSRouteSourceReadBudgets(t *testing.T) {
 			httpClient := &http.Client{Timeout: time.Millisecond, Transport: sourceBudgetTransport(func(req *http.Request) (*http.Response, error) {
 				deadline, ok := req.Context().Deadline()
 				remaining := time.Until(deadline)
-				if !ok || remaining > want || remaining < want-time.Second/2 {
-					t.Errorf("wrong bounded read budget: %v, want %v", remaining, want)
-				}
+				testkit.Checkf(t, !(!ok || remaining > want || remaining < want-time.Second/2), "wrong bounded read budget: %v, want %v", remaining, want)
 				return nil, context.DeadlineExceeded
 			})}
 			client := Client{BaseURL: "https://control.example", HTTPClient: httpClient}
@@ -50,9 +49,7 @@ func TestDNSRouteSourceReadBudgets(t *testing.T) {
 			default:
 				_, err = client.DNSRouteSources(ctx, Identity{}, model.PlatformConsumerAssignment{}, model.PlatformArtifactRelease{})
 			}
-			if !errors.Is(err, ErrUnavailable) || httpClient.Timeout != time.Millisecond || httpClient.CheckRedirect != nil {
-				t.Fatal("request lost unavailable classification or mutated shared client", err)
-			}
+			testkit.Require(t, !(!errors.Is(err, ErrUnavailable) || httpClient.Timeout != time.Millisecond || httpClient.CheckRedirect != nil), "request lost unavailable classification or mutated shared client", err)
 		})
 	}
 }
@@ -75,9 +72,7 @@ func TestDNSRouteSourceReadBeyondInteractiveBudget(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	got, err := (Client{BaseURL: server.URL}).DNSRouteSources(ctx, Identity{}, a, r)
-	if err != nil || got.SelectionDigest != "authenticated-selection" {
-		t.Fatal("complete source read was cut off at the interactive deadline", err)
-	}
+	testkit.Require(t, !(err != nil || got.SelectionDigest != "authenticated-selection"), "complete source read was cut off at the interactive deadline", err)
 }
 
 type timeoutSourceBody struct{}
@@ -96,9 +91,7 @@ func TestSourceResponseTimeoutIsNotMalformedInput(t *testing.T) {
 				return &http.Response{StatusCode: http.StatusOK, Body: body, Header: http.Header{}}, nil
 			})}}
 			err := client.json(t.Context(), "https://control.example/read", "scoped", http.MethodGet, nil, &struct{}{})
-			if err == nil || errors.Is(err, ErrUnavailable) != (mode == "timeout") {
-				t.Fatal("malformed and unavailable source reads were conflated", err)
-			}
+			testkit.Require(t, !(err == nil || errors.Is(err, ErrUnavailable) != (mode == "timeout")), "malformed and unavailable source reads were conflated", err)
 		})
 	}
 }

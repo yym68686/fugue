@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestCompilerInputBlockProfilesPreserveExactStream(t *testing.T) {
@@ -18,18 +19,14 @@ func TestCompilerInputBlockProfilesPreserveExactStream(t *testing.T) {
 				var restored []byte
 				for offset := 0; offset < len(raw); offset += inputChunkBytes {
 					if err := s.blocks(raw[offset:min(offset+inputChunkBytes, len(raw))], func(block []byte) error {
-						if len(block) < 1 || len(block) > sharedBlockMax {
-							t.Fatal("unbounded block")
-						}
+						testkit.Require(t, !(len(block) < 1 || len(block) > sharedBlockMax), "unbounded block")
 						restored = append(restored, block...)
 						return nil
 					}); err != nil {
 						t.Fatal(err)
 					}
 				}
-				if !bytes.Equal(raw, restored) {
-					t.Fatal("profile changed bytes")
-				}
+				testkit.Require(t, bytes.Equal(raw, restored), "profile changed bytes")
 			})
 		}
 	}
@@ -43,9 +40,7 @@ func TestCompilerInputAnchoredBlocksPostgresOldReader(t *testing.T) {
 	snapshot := separatedFixture(t)
 	digest, err := platformconfig.RuntimeSnapshotDigest(snapshot)
 	mustNoErr(t, err)
-	if err = s.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
 	reader := &Store{db: s.db, databaseURL: s.databaseURL, dbReady: true}
 	assertSeparatedEquivalent(t, reader, snapshot, digest)
 }

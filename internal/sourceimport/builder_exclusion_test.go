@@ -5,6 +5,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestBuilderExplicitExclusionOverridesSharedFallback(t *testing.T) {
@@ -24,9 +25,7 @@ func TestBuilderExplicitExclusionOverridesSharedFallback(t *testing.T) {
 			isolated.Labels[key] = "false"
 			spare := builderTestNode("build-node", "build-node", current, "4000m", "8Gi", "30Gi", "250m", "1Gi", "2Gi")
 			got := selectBuilderCandidates(current, builderWorkloadProfileHeavy, demand, []builderNodeSnapshot{isolated, spare}, nil, nil)
-			if len(got) != 1 || got[0].Node.Name != spare.Name {
-				t.Fatalf("explicit exclusion ignored: %+v", got)
-			}
+			testkit.Requiref(t, !(len(got) != 1 || got[0].Node.Name != spare.Name), "explicit exclusion ignored: %+v", got)
 		})
 	}
 }

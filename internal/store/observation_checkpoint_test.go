@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fugue/internal/testkit"
 	"path/filepath"
 	"testing"
 )
@@ -16,9 +17,7 @@ func TestGenericObservationWriterCannotModifyBackupInventory(t *testing.T) {
 			t.Fatal("generic writer entered the dedicated backup namespace")
 			return nil, nil
 		})
-		if ok || !errors.Is(err, ErrInvalidInput) {
-			t.Fatalf("expected scope rejection, got %v, %v", ok, err)
-		}
+		testkit.Requiref(t, !(ok || !errors.Is(err, ErrInvalidInput)), "expected scope rejection, got %v, %v", ok, err)
 	}
 }
 
@@ -52,9 +51,7 @@ func TestPostgresBackupInventoryFencePreservesCursor(t *testing.T) {
 				return nil, nil
 			}
 			ok, err := workerCheckpoint.Update(ctx, namespace, unexpectedPage, unexpectedLegacy)
-			if ok || err != nil {
-				t.Fatalf("standby writer accepted=%t err=%v", ok, err)
-			}
+			testkit.Requiref(t, !(ok || err != nil), "standby writer accepted=%t err=%v", ok, err)
 			verifyTransferBlocked := func() {
 				if changed, err := worker.TransferBackupInventoryToWorker(ctx); err != nil || changed {
 					t.Fatalf("owner changed during page: changed=%t err=%v", changed, err)
@@ -67,9 +64,7 @@ func TestPostgresBackupInventoryFencePreservesCursor(t *testing.T) {
 				verifyTransferBlocked()
 				return []byte("next"), nil
 			})
-			if !ok || err != nil {
-				t.Fatalf("initial API page: accepted=%t err=%v", ok, err)
-			}
+			testkit.Requiref(t, !(!ok || err != nil), "initial API page: accepted=%t err=%v", ok, err)
 			for i := 0; i < 2; i++ {
 				if changed, err := worker.TransferBackupInventoryToWorker(ctx); err != nil || !changed {
 					t.Fatalf("owner transfer %d: changed=%t err=%v", i, changed, err)
@@ -79,28 +74,20 @@ func TestPostgresBackupInventoryFencePreservesCursor(t *testing.T) {
 				t.Fatalf("worker owner: owned=%t err=%v", owned, err)
 			}
 			ok, err = checkpoint.Update(ctx, namespace, unexpectedPage, unexpectedLegacy)
-			if ok || err != nil {
-				t.Fatalf("former writer accepted=%t err=%v", ok, err)
-			}
+			testkit.Requiref(t, !(ok || err != nil), "former writer accepted=%t err=%v", ok, err)
 			checkCursor := func(raw []byte) []byte {
-				if string(raw) != "next" {
-					t.Fatalf("worker did not inherit the API cursor: %q", raw)
-				}
+				testkit.Requiref(t, string(raw) == "next", "worker did not inherit the API cursor: %q", raw)
 				return []byte("worker next")
 			}
 			ok, err = workerCheckpoint.Update(ctx, namespace, func(pages ObservationPages, _ []byte) (ObservationPages, error) {
 				return ObservationPages{Metadata: checkCursor(pages.Metadata)}, nil
 			}, func(raw []byte) ([]byte, error) { return checkCursor(raw), nil })
-			if !ok || err != nil {
-				t.Fatalf("worker page: accepted=%t err=%v", ok, err)
-			}
+			testkit.Requiref(t, !(!ok || err != nil), "worker page: accepted=%t err=%v", ok, err)
 			pages, legacy, err := checkpoint.Read(ctx, namespace)
 			if profile == "paged" {
 				legacy = pages.Metadata
 			}
-			if err != nil || string(legacy) != "worker next" {
-				t.Fatalf("cursor after owner change: %q, err=%v", legacy, err)
-			}
+			testkit.Requiref(t, !(err != nil || string(legacy) != "worker next"), "cursor after owner change: %q, err=%v", legacy, err)
 		})
 	}
 }
@@ -109,29 +96,19 @@ func TestObservationCheckpointRestartLockAndCanceledWrite(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "postgres-fixture")
 	a, b := newStoreTestDatabase(t, path), newStoreTestDatabase(t, path)
 	ok, err := a.UpdateObservationCheckpoint(t.Context(), "scan", func(raw []byte) ([]byte, error) {
-		if len(raw) != 0 {
-			t.Fatal("unexpected initial value")
-		}
+		testkit.Require(t, len(raw) == 0, "unexpected initial value")
 		acquired, e := b.UpdateObservationCheckpoint(t.Context(), "scan", func([]byte) ([]byte, error) { t.Fatal("concurrent callback ran"); return nil, nil })
-		if e != nil || acquired {
-			t.Fatalf("lock: %v %v", acquired, e)
-		}
+		testkit.Requiref(t, !(e != nil || acquired), "lock: %v %v", acquired, e)
 		return []byte(`{"page":1}`), nil
 	})
-	if !ok || err != nil {
-		t.Fatal(ok, err)
-	}
+	testkit.Require(t, !(!ok || err != nil), ok, err)
 	raw, err := b.ReadObservationCheckpoint(t.Context(), "scan")
 	if err != nil || string(raw) != `{"page":1}` {
 		t.Fatal(string(raw), err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	_, err = b.UpdateObservationCheckpoint(ctx, "scan", func([]byte) ([]byte, error) { cancel(); return []byte(`{"page":2}`), nil })
-	if !errors.Is(err, context.Canceled) {
-		t.Fatal(err)
-	}
+	testkit.Require(t, errors.Is(err, context.Canceled), err)
 	raw, _ = a.ReadObservationCheckpoint(t.Context(), "scan")
-	if string(raw) != `{"page":1}` {
-		t.Fatal("canceled update changed cursor")
-	}
+	testkit.Require(t, string(raw) == `{"page":1}`, "canceled update changed cursor")
 }

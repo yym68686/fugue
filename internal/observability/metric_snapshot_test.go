@@ -3,6 +3,7 @@ package observability
 import (
 	"context"
 	"errors"
+	"fugue/internal/testkit"
 	"io"
 	"strings"
 	"testing"
@@ -11,9 +12,7 @@ import (
 
 func TestMetricSnapshotScrapeDoesNotWaitForRefresh(t *testing.T) {
 	var s MetricSnapshot
-	if err := s.Refresh(t.Context(), func(_ context.Context, w io.Writer) error { _, e := io.WriteString(w, "sample 1\n"); return e }); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.Refresh(t.Context(), func(_ context.Context, w io.Writer) error { _, e := io.WriteString(w, "sample 1\n"); return e }))
 	started := make(chan struct{})
 	release := make(chan struct{})
 	done := make(chan struct{})

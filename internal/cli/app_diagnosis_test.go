@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestSummarizeLatestPodStateIgnoresHistoricalFailuresAndInitImageMismatches(t *testing.T) {
@@ -40,12 +41,8 @@ func TestSummarizeLatestPodStateIgnoresHistoricalFailuresAndInitImageMismatches(
 	}
 
 	state := summarizeLatestPodState(inventory, "registry.pull.example/fugue-apps/demo:git-newcommit")
-	if state.LivePods != 1 {
-		t.Fatalf("expected only active pods to count as live, got %d", state.LivePods)
-	}
-	if state.ReadyPods != 1 {
-		t.Fatalf("expected one ready active pod, got %d", state.ReadyPods)
-	}
+	testkit.Requiref(t, state.LivePods == 1, "expected only active pods to count as live, got %d", state.LivePods)
+	testkit.Requiref(t, state.ReadyPods == 1, "expected one ready active pod, got %d", state.ReadyPods)
 	if len(state.Issues) != 0 {
 		t.Fatalf("expected no runtime issues for ready pod with helper init container, got %+v", state.Issues)
 	}
@@ -64,9 +61,7 @@ func TestDescribePodIssueReportsExpectedImageMismatchWhenNoContainerMatches(t *t
 	}
 
 	issue := describePodIssue(pod, "registry.pull.example/fugue-apps/demo:git-newcommit")
-	if issue == "" {
-		t.Fatal("expected image mismatch issue")
-	}
+	testkit.Require(t, issue != "", "expected image mismatch issue")
 }
 
 func TestDescribePodIssueAttributesImageMismatchToAppContainerNotDrainAgent(t *testing.T) {
@@ -83,12 +78,8 @@ func TestDescribePodIssueAttributesImageMismatchToAppContainerNotDrainAgent(t *t
 	}
 
 	issue := describePodIssue(pod, "registry.example/fugue-apps/demo:desired")
-	if !strings.Contains(issue, "container demo") {
-		t.Fatalf("expected mismatch to identify the app container, got %q", issue)
-	}
-	if strings.Contains(issue, "fugue-drain-agent") {
-		t.Fatalf("expected drain agent to be excluded from app-image comparison, got %q", issue)
-	}
+	testkit.Requiref(t, strings.Contains(issue, "container demo"), "expected mismatch to identify the app container, got %q", issue)
+	testkit.Requiref(t, !strings.Contains(issue, "fugue-drain-agent"), "expected drain agent to be excluded from app-image comparison, got %q", issue)
 }
 
 func TestDescribePodIssueDoesNotCompareRuntimeImageIDToExpectedSpecImage(t *testing.T) {
@@ -110,9 +101,7 @@ func TestDescribePodIssueDoesNotCompareRuntimeImageIDToExpectedSpecImage(t *test
 	}
 
 	issue := describePodIssue(pod, "registry.pull.example/fugue-apps/demo@sha256:expected")
-	if issue != "" {
-		t.Fatalf("expected no issue when spec image matches and image_id differs, got %q", issue)
-	}
+	testkit.Requiref(t, issue == "", "expected no issue when spec image matches and image_id differs, got %q", issue)
 }
 
 func TestDescribePodIssueIgnoresNonComparableRuntimeImageIDs(t *testing.T) {
@@ -139,9 +128,7 @@ func TestDescribePodIssueIgnoresNonComparableRuntimeImageIDs(t *testing.T) {
 		}
 
 		issue := describePodIssue(pod, "registry.pull.example/fugue-apps/demo@sha256:expected")
-		if issue != "" {
-			t.Fatalf("expected no issue for non-comparable image %q, got %q", image, issue)
-		}
+		testkit.Requiref(t, issue == "", "expected no issue for non-comparable image %q, got %q", image, issue)
 	}
 }
 
@@ -169,9 +156,7 @@ func TestDescribePodIssueIgnoresCompletedInitLikeContainers(t *testing.T) {
 	}
 
 	issue := describePodIssue(pod, "")
-	if issue != "" {
-		t.Fatalf("expected no issue for completed helper container in ready pod, got %q", issue)
-	}
+	testkit.Requiref(t, issue == "", "expected no issue for completed helper container in ready pod, got %q", issue)
 }
 
 func TestSummarizeAppBuildArtifactFallsBackToCurrentAppImageRefs(t *testing.T) {
@@ -223,26 +208,16 @@ func TestSummarizeAppBuildArtifactFallsBackToCurrentAppImageRefs(t *testing.T) {
 	}
 
 	report, _, latestDeploy := summarizeAppBuildArtifact(app, operations, images, pods)
-	if report == nil {
-		t.Fatal("expected artifact report")
-	}
-	if report.ManagedImageRef != managedRef {
-		t.Fatalf("expected managed image ref fallback %q, got %q", managedRef, report.ManagedImageRef)
-	}
-	if report.RuntimeImageRef != runtimeRef {
-		t.Fatalf("expected runtime image ref fallback %q, got %q", runtimeRef, report.RuntimeImageRef)
-	}
-	if report.RegistryImageStatus != "available" || !report.RegistryImageCurrent {
-		t.Fatalf("expected current available registry image, got status=%q current=%v", report.RegistryImageStatus, report.RegistryImageCurrent)
-	}
+	testkit.Require(t, report != nil, "expected artifact report")
+	testkit.Requiref(t, report.ManagedImageRef == managedRef, "expected managed image ref fallback %q, got %q", managedRef, report.ManagedImageRef)
+	testkit.Requiref(t, report.RuntimeImageRef == runtimeRef, "expected runtime image ref fallback %q, got %q", runtimeRef, report.RuntimeImageRef)
+	testkit.Requiref(t, !(report.RegistryImageStatus != "available" || !report.RegistryImageCurrent), "expected current available registry image, got status=%q current=%v", report.RegistryImageStatus, report.RegistryImageCurrent)
 	if len(report.PodIssues) != 0 || report.ReadyPods != 1 {
 		t.Fatalf("expected one ready pod with no issues, got ready=%d issues=%+v", report.ReadyPods, report.PodIssues)
 	}
 
 	diagnosis := summarizeAppOverviewDiagnosis(app, nil, latestDeploy, nil, report)
-	if diagnosis != nil {
-		t.Fatalf("expected healthy artifact summary to suppress overview diagnosis, got %+v", diagnosis)
-	}
+	testkit.Requiref(t, diagnosis == nil, "expected healthy artifact summary to suppress overview diagnosis, got %+v", diagnosis)
 }
 
 func TestSummarizeAppOverviewDiagnosisIgnoresMissingInventoryWhenRuntimeReady(t *testing.T) {
@@ -262,9 +237,7 @@ func TestSummarizeAppOverviewDiagnosisIgnoresMissingInventoryWhenRuntimeReady(t 
 	}
 
 	diagnosis := summarizeAppOverviewDiagnosis(model.App{}, nil, latestDeploy, nil, report)
-	if diagnosis != nil {
-		t.Fatalf("expected ready runtime to suppress missing inventory diagnosis, got %+v", diagnosis)
-	}
+	testkit.Requiref(t, diagnosis == nil, "expected ready runtime to suppress missing inventory diagnosis, got %+v", diagnosis)
 	if category := statusCategoryFromReport(report); category != "" {
 		t.Fatalf("expected project status category to be empty for ready runtime, got %q", category)
 	}
@@ -289,12 +262,8 @@ func TestSummarizeAppOverviewDiagnosisWaitsForLinkedDeployBeforeImageMissing(t *
 	}
 
 	diagnosis := summarizeAppOverviewDiagnosis(model.App{}, nil, latestDeploy, nil, report)
-	if diagnosis == nil {
-		t.Fatal("expected deploy progress diagnosis")
-	}
-	if diagnosis.Category != "deploy-pending" {
-		t.Fatalf("expected deploy-pending, got %+v", diagnosis)
-	}
+	testkit.Require(t, diagnosis != nil, "expected deploy progress diagnosis")
+	testkit.Requiref(t, diagnosis.Category == "deploy-pending", "expected deploy-pending, got %+v", diagnosis)
 	if category := statusCategoryFromReport(report); category != "" {
 		t.Fatalf("expected project status to suppress image-missing while deploy is pending, got %q", category)
 	}

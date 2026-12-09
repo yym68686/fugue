@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/controller/internal/edgeevidence"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 type blockingRetirementEdgeLister struct {
@@ -66,9 +67,7 @@ func TestRetirementPublicationReadsBoundedAndCancellationJoins(t *testing.T) {
 	if cancelled.Load() != 100-appReleaseRetirementReadConcurrency {
 		t.Fatalf("cancelled reads=%d", cancelled.Load())
 	}
-	if len(lister.entered) != 0 {
-		t.Fatal("a cancelled waiter started a publication read")
-	}
+	testkit.Require(t, len(lister.entered) == 0, "a cancelled waiter started a publication read")
 }
 
 func TestRetirementReadSlotsReleasedWithoutCachingEvidence(t *testing.T) {

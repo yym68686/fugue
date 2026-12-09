@@ -10,14 +10,13 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func testDNSPublicationSuccessorGuard(t *testing.T, s *Store, input platformconfig.CompileRequest, old model.PlatformArtifact, shadow, gray, full model.PlatformArtifactRelease) {
 	t.Helper()
 	lkg, err := s.GetPlatformLKG(old.ArtifactKind, old.ScopeKey)
-	if err != nil || lkg == nil {
-		t.Fatal("missing real DNS LKG", err)
-	}
+	testkit.Require(t, !(err != nil || lkg == nil), "missing real DNS LKG", err)
 	ref := func(a model.PlatformArtifact, r model.PlatformArtifactRelease) *model.PlatformPublicationPrecondition {
 		return &model.PlatformPublicationPrecondition{ArtifactID: a.ID, ContentHash: a.ContentHash, ReleaseID: r.ID, FencingToken: r.FencingToken}
 	}
@@ -61,9 +60,7 @@ func testDNSPublicationSuccessorGuard(t *testing.T, s *Store, input platformconf
 		t.Helper()
 		current, err := s.GetPlatformLKG(old.ArtifactKind, old.ScopeKey)
 		_, selected, found, readErr := s.GetActivePlatformArtifact(old.ArtifactKind, old.ScopeKey, "full")
-		if err != nil || !reflect.DeepEqual(lkg, current) || readErr != nil || !found || selected.ID != full.ID {
-			t.Fatal("shadow update changed serving full or positive LKG", err, readErr)
-		}
+		testkit.Require(t, !(err != nil || !reflect.DeepEqual(lkg, current) || readErr != nil || !found || selected.ID != full.ID), "shadow update changed serving full or positive LKG", err, readErr)
 	}
 	for _, scenario := range []string{"shadow", "gray", "full", "absent-gray", "missing-lane", "lkg-id", "lkg-fence", "evidence", "override", "foreign-kind", "wrong-key", "generation-alias"} {
 		t.Run("successor rejects "+scenario, func(t *testing.T) {
@@ -122,9 +119,7 @@ func testDNSPublicationSuccessorGuard(t *testing.T, s *Store, input platformconf
 	_, successor, _, _, err := s.ReleasePlatformArtifact(next.ID, req, testPlatformPrincipal())
 	mustNoErr(t, err)
 	_, retry, _, _, err := s.ReleasePlatformArtifact(next.ID, req, testPlatformPrincipal())
-	if err != nil || retry.ID != successor.ID {
-		t.Fatal("current exact retry not idempotent", err)
-	}
+	testkit.Require(t, !(err != nil || retry.ID != successor.ID), "current exact retry not idempotent", err)
 	preserve()
 	rejectSupersededShadow := testShadowObservationIsolation(t, s, next, successor)
 	base.DNSPublicationPrecondition.Lanes["shadow"] = ref(next, successor)
@@ -147,9 +142,7 @@ func testDNSPublicationSuccessorGuard(t *testing.T, s *Store, input platformconf
 			passed++
 		}
 	}
-	if passed != 1 {
-		t.Fatal("competing DNS successors did not have exactly one winner", errorsSeen)
-	}
+	testkit.Require(t, passed == 1, "competing DNS successors did not have exactly one winner", errorsSeen)
 	for i, err := range errorsSeen {
 		if err == nil {
 			continue
@@ -160,9 +153,7 @@ func testDNSPublicationSuccessorGuard(t *testing.T, s *Store, input platformconf
 			// exact same stale precondition and require it to reject the loser.
 			_, _, _, _, err = s.ReleasePlatformArtifact(values[i].ID, requests[i], testPlatformPrincipal())
 		}
-		if !errors.Is(err, ErrConflict) {
-			t.Fatal("competing publication was not fenced by the committed winner", err)
-		}
+		testkit.Require(t, errors.Is(err, ErrConflict), "competing publication was not fenced by the committed winner", err)
 	}
 	if _, _, _, _, err := s.ReleasePlatformArtifact(next.ID, req, testPlatformPrincipal()); !errors.Is(err, ErrConflict) {
 		t.Fatal("superseded retry accepted", err)

@@ -6,13 +6,12 @@ import (
 	"testing"
 
 	"fugue/internal/observationdiagnostics"
+	"fugue/internal/testkit"
 )
 
 func TestDiagnosticBackendIsOptIn(t *testing.T) {
 	stop, err := startBackend(func(string) string { return "" }, observationdiagnostics.DNS, nil, nil)
-	if err != nil || stop == nil {
-		t.Fatalf("disabled diagnostics should not require a handler or credentials: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || stop == nil), "disabled diagnostics should not require a handler or credentials: %v", err)
 	stop()
 }
 

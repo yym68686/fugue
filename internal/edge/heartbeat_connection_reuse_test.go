@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"fugue/internal/config"
+	"fugue/internal/testkit"
 )
 
 func TestHeartbeatSuccessReusesConnectionWithoutRepeatingPost(t *testing.T) {
@@ -22,9 +23,7 @@ func TestHeartbeatSuccessReusesConnectionWithoutRepeatingPost(t *testing.T) {
 		t.Run(strconv.FormatBool(lengthKnown), func(t *testing.T) {
 			var connections, posts atomic.Int32
 			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method != http.MethodPost || r.URL.Path != "/v1/edge/heartbeat" {
-					t.Errorf("unexpected heartbeat request: %s %s", r.Method, r.URL.Path)
-				}
+				testkit.Checkf(t, !(r.Method != http.MethodPost || r.URL.Path != "/v1/edge/heartbeat"), "unexpected heartbeat request: %s %s", r.Method, r.URL.Path)
 				posts.Add(1)
 				_, _ = io.Copy(io.Discard, r.Body)
 				// Larger than the server's automatic small-response buffer; exercise
@@ -97,9 +96,7 @@ func TestHeartbeatAcknowledgmentSurvivesBoundedResponseDiscard(t *testing.T) {
 				return &http.Response{StatusCode: http.StatusOK, Body: body, ContentLength: tc.length, Header: make(http.Header), Request: r}, nil
 			})}
 			mustNoErr(t, service.HeartbeatOnce(context.Background()))
-			if posts != 1 || body.read != tc.wantRead || !body.closed {
-				t.Fatalf("posts=%d bytes=%d closed=%v", posts, body.read, body.closed)
-			}
+			testkit.Requiref(t, !(posts != 1 || body.read != tc.wantRead || !body.closed), "posts=%d bytes=%d closed=%v", posts, body.read, body.closed)
 		})
 	}
 }

@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/appmail"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestAppMailDNSAPIRequiresOwnershipAndDoesNotQueryInactiveBindings(t *testing.T) {
@@ -21,9 +22,7 @@ func TestAppMailDNSAPIRequiresOwnershipAndDoesNotQueryInactiveBindings(t *testin
 	var calls atomic.Int32
 	server.mailDNSLookup = func(_ context.Context, name, kind string) ([]string, error) {
 		calls.Add(1)
-		if name != app.Route.Hostname || kind != "MX" {
-			t.Error(name, kind)
-		}
+		testkit.Check(t, !(name != app.Route.Hostname || kind != "MX"), name, kind)
 		return []string{"10 mx.example.test."}, nil
 	}
 	path := "/v1/apps/" + app.ID + "/mail/dns"
@@ -39,25 +38,19 @@ func TestAppMailDNSAPIRequiresOwnershipAndDoesNotQueryInactiveBindings(t *testin
 		t.Fatal(res.Code, res.Body.String())
 	}
 	mustDecodeJSON(t, res, &observation)
-	if observation.Status != "verified" || len(observation.Records) != 1 || res.Header().Get("Cache-Control") != "no-store" {
-		t.Fatal(observation)
-	}
+	testkit.Require(t, !(observation.Status != "verified" || len(observation.Records) != 1 || res.Header().Get("Cache-Control") != "no-store"), observation)
 	other, _ := st.CreateTenant("DNS peer")
 	_, key := mustCreateAPIKey(t, st, other.ID, "peer", []string{"app.read"})
 	if res := performJSONRequest(t, server, http.MethodGet, path, key, nil); res.Code != 403 && res.Code != 404 {
 		t.Fatal(res.Code)
 	}
-	if calls.Load() != 1 {
-		t.Fatal("foreign tenant queried DNS")
-	}
+	testkit.Require(t, calls.Load() == 1, "foreign tenant queried DNS")
 	binding.State = "suspended"
 	if _, err = st.AppMailIntent().SaveAppMailBinding(binding, 1); err != nil {
 		t.Fatal(err)
 	}
 	res = performJSONRequest(t, server, http.MethodGet, path, reader, nil)
-	if res.Code != 200 {
-		t.Fatal(res.Code)
-	}
+	testkit.Require(t, res.Code == 200, res.Code)
 	mustDecodeJSON(t, res, &observation)
 	if observation.Status != "inactive" || len(observation.Records) != 0 || calls.Load() != 1 {
 		t.Fatal(observation, calls.Load())
@@ -69,9 +62,7 @@ func TestAppMailServiceURLNeverContainsCredentialsOrAPath(t *testing.T) {
 	mustNoErr(t, st.AppMailIntent().SaveMailPlatformConfig(model.MailPlatformConfig{MailflareAppID: app.ID, Enabled: true}))
 	result := map[string]any{}
 	server.addMailServiceURL(result)
-	if result["service_url"] != app.Route.PublicURL {
-		t.Fatal(result)
-	}
+	testkit.Require(t, result["service_url"] == app.Route.PublicURL, result)
 	for _, raw := range []string{"http://mail.example.test", "https://user:private@mail.example.test", "https://mail.example.test/?token=private", "https://mail.example.test/#private", "https://foreign.example.test", "https://mail.example.test/nested"} {
 		if origin := appMailServiceOrigin(model.AppRoute{Hostname: "mail.example.test", PublicURL: raw}); origin != "" {
 			t.Fatal("unsafe origin", origin)

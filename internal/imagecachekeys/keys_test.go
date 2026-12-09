@@ -1,6 +1,7 @@
 package imagecachekeys
 
 import "testing"
+import "fugue/internal/testkit"
 
 func TestManifestReferenceKeysMatchWorkloadDigestForms(t *testing.T) {
 	t.Parallel()
@@ -15,9 +16,7 @@ func TestManifestReferenceKeysMatchWorkloadDigestForms(t *testing.T) {
 		if _, ok := live[required]; !ok {
 			t.Fatalf("live ref keys missing %q: %+v", required, live)
 		}
-		if !containsKey(manifest, required) {
-			t.Fatalf("manifest keys missing %q: %+v", required, manifest)
-		}
+		testkit.Requiref(t, containsKey(manifest, required), "manifest keys missing %q: %+v", required, manifest)
 	}
 }
 
@@ -43,9 +42,7 @@ func TestSplitRepoTargetHandlesTaggedDigestReference(t *testing.T) {
 		digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	)
 	gotRepo, gotTarget, ok := SplitRepoTarget(repo + ":" + tag + "@" + digest)
-	if !ok || gotRepo != repo || gotTarget != digest {
-		t.Fatalf("SplitRepoTarget tagged digest = (%q, %q, %t), want (%q, %q, true)", gotRepo, gotTarget, ok, repo, digest)
-	}
+	testkit.Requiref(t, !(!ok || gotRepo != repo || gotTarget != digest), "SplitRepoTarget tagged digest = (%q, %q, %t), want (%q, %q, true)", gotRepo, gotTarget, ok, repo, digest)
 	keys := keySet(ExactImageReferenceKeys("registry.example/"+repo+":"+tag+"@"+digest, ""))
 	if _, ok := keys[repo+"@"+digest]; !ok {
 		t.Fatalf("tagged digest keys missing canonical repository digest %q: %+v", repo+"@"+digest, keys)

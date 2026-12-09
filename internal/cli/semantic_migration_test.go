@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/testkit"
 	"github.com/spf13/pflag"
 	"net/http"
 	"net/http/httptest"
@@ -22,16 +23,12 @@ func TestCanonicalReplacementsPreserveR1Baseline(t *testing.T) {
 			Flags       []commandFlagInfo `json:"flags"`
 		}
 	}
-	if err = json.Unmarshal(raw, &baseline); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(raw, &baseline))
 	root := newCLI(&bytes.Buffer{}, &bytes.Buffer{}).newRootCommand()
 	for _, old := range baseline.Cases {
 		t.Run(old.Old, func(t *testing.T) {
 			cmd, rest, err := root.Find(strings.Fields(strings.TrimPrefix(old.Replacement, "fugue ")))
-			if err != nil || len(rest) > 0 {
-				t.Fatalf("missing replacement: %v %v", err, rest)
-			}
+			testkit.Requiref(t, !(err != nil || len(rest) > 0), "missing replacement: %v %v", err, rest)
 			flags := pflag.NewFlagSet("parity", pflag.ContinueOnError)
 			flags.AddFlagSet(cmd.InheritedFlags())
 			flags.AddFlagSet(cmd.Flags())
@@ -57,9 +54,7 @@ func TestCanonicalReplacementsPreserveR1Baseline(t *testing.T) {
 
 func TestTrafficShowIsReadOnlyAndReleaseListUsesVersions(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "GET" {
-			t.Errorf("unexpected mutation: %s", r.Method)
-		}
+		testkit.Checkf(t, r.Method == "GET", "unexpected mutation: %s", r.Method)
 		switch r.URL.Path {
 		case "/v1/apps":
 			fmt.Fprint(w, `{"apps":[{"id":"app_demo","name":"demo"}]}`)
@@ -78,12 +73,8 @@ func TestTrafficShowIsReadOnlyAndReleaseListUsesVersions(t *testing.T) {
 		mustNoErr(t, err)
 		var payload map[string]any
 		mustNoErr(t, json.Unmarshal(out.Bytes(), &payload))
-		if args[1] == "traffic" && payload["observed_state"] != "unknown" {
-			t.Fatal(payload)
-		}
-		if args[1] == "release" && payload["releases"] == nil {
-			t.Fatal(payload)
-		}
+		testkit.Require(t, !(args[1] == "traffic" && payload["observed_state"] != "unknown"), payload)
+		testkit.Require(t, !(args[1] == "release" && payload["releases"] == nil), payload)
 	}
 }
 func TestCanarySecondStepFailurePreservesCreatedRelease(t *testing.T) {
@@ -105,12 +96,8 @@ func TestCanarySecondStepFailurePreservesCreatedRelease(t *testing.T) {
 	defer srv.Close()
 	var out, stderr bytes.Buffer
 	err := runWithStreams([]string{"--base-url", srv.URL, "--token", "test", "--json", "app", "release", "canary", "start", "demo"}, &out, &stderr)
-	if err == nil {
-		t.Fatal("wanted failure")
-	}
+	testkit.Require(t, err != nil, "wanted failure")
 	var payload map[string]any
 	mustNoErr(t, json.Unmarshal(out.Bytes(), &payload))
-	if payload["outcome"] != "partial" || payload["release"].(map[string]any)["id"] != "release_demo" {
-		t.Fatal(payload)
-	}
+	testkit.Require(t, !(payload["outcome"] != "partial" || payload["release"].(map[string]any)["id"] != "release_demo"), payload)
 }

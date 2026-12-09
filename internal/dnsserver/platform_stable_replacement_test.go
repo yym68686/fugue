@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestDNSStableReplacementPreservesIndependentAuthority(t *testing.T) {
@@ -61,13 +62,9 @@ func TestDNSStableReplacementPreservesIndependentAuthority(t *testing.T) {
 				t.Fatalf("replacement permission=%t for %s", got, scenario)
 			}
 			for _, allowed := range compatibleDNSReleaseProbes(old, bridge) {
-				if allowed {
-					t.Fatal("replacement proof was rebound into the old stable publication")
-				}
+				testkit.Require(t, !allowed, "replacement proof was rebound into the old stable publication")
 			}
-			if !reflect.DeepEqual(previousBytes, mustDNSJSON(t, old.payload)) || !reflect.DeepEqual(nextBytes, mustDNSJSON(t, bridge.payload)) {
-				t.Fatal("comparison changed signed inputs")
-			}
+			testkit.Require(t, !(!reflect.DeepEqual(previousBytes, mustDNSJSON(t, old.payload)) || !reflect.DeepEqual(nextBytes, mustDNSJSON(t, bridge.payload))), "comparison changed signed inputs")
 		})
 	}
 }

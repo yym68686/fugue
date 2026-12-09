@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/testkit"
 	"io"
 	"net"
 	"net/http"
@@ -46,9 +47,7 @@ func TestRequestFailureTransportIsPrivateDetachedAndCompatible(t *testing.T) {
 				calls.Add(1)
 				before, _ := ctx.Deadline()
 				after, ok := req.Context().Deadline()
-				if !ok || !after.Equal(before) || req.Header.Get("Authorization") != "Bearer private-token" || req.Header.Get("Content-Type") != "application/json" || req.URL.Query().Get("token") != "private-query" {
-					t.Fatal("request or caller deadline changed")
-				}
+				testkit.Require(t, !(!ok || !after.Equal(before) || req.Header.Get("Authorization") != "Bearer private-token" || req.Header.Get("Content-Type") != "application/json" || req.URL.Query().Get("token") != "private-query"), "request or caller deadline changed")
 				late = httptrace.ContextClientTrace(req.Context())
 				late.DNSStart(httptrace.DNSStartInfo{Host: "private-host"})
 				late.DNSDone(httptrace.DNSDoneInfo{Err: errors.New("private resolver error")})
@@ -65,13 +64,9 @@ func TestRequestFailureTransportIsPrivateDetachedAndCompatible(t *testing.T) {
 			if !errors.Is(err, ErrUnavailable) || !IsUnavailable(err) || err.Error() != ErrUnavailable.Error() || errors.Is(err, trial.err) || calls.Load() != 1 || existing.Load() != 1 || shared.Timeout != time.Hour || shared.CheckRedirect != nil {
 				t.Fatal("outage semantics, attempts, trace composition or shared client changed", err, calls.Load(), existing.Load())
 			}
-			if httptrace.ContextClientTrace(ctx).DNSStart != nil {
-				t.Fatal("caller trace mutated")
-			}
+			testkit.Require(t, httptrace.ContextClientTrace(ctx).DNSStart == nil, "caller trace mutated")
 			fact := RequestFailure(fmt.Errorf("outer: %w", err))
-			if fact == nil || fact.Operation != "assignment" || fact.Phase != "request" || fact.Class != trial.class || fact.StartedAt.IsZero() || fact.DurationMS < 0 || fact.HTTPStatus != 0 || !fact.DNSStarted || !fact.DNSCompleted || !fact.ConnectStarted || !fact.ConnectCompleted || !fact.TLSStarted || !fact.TLSCompleted || !fact.ConnectionReady || !fact.ConnectionReused || !fact.RequestWritten || !fact.FirstResponseByte {
-				t.Fatal("missing real transport milestones", fact)
-			}
+			testkit.Require(t, !(fact == nil || fact.Operation != "assignment" || fact.Phase != "request" || fact.Class != trial.class || fact.StartedAt.IsZero() || fact.DurationMS < 0 || fact.HTTPStatus != 0 || !fact.DNSStarted || !fact.DNSCompleted || !fact.ConnectStarted || !fact.ConnectCompleted || !fact.TLSStarted || !fact.TLSCompleted || !fact.ConnectionReady || !fact.ConnectionReused || !fact.RequestWritten || !fact.FirstResponseByte), "missing real transport milestones", fact)
 			before, _ := json.Marshal(fact)
 			fact.Operation = "private mutation"
 			var workers sync.WaitGroup
@@ -106,20 +101,14 @@ func TestRequestFailureStatusAndDecodePreserveExistingBehavior(t *testing.T) {
 			})}}
 			var out map[string]any
 			err := client.GetJSON(t.Context(), "/private-path?secret=private-query", "private-token", &out)
-			if calls != 1 || body.closes != 1 || IsUnavailable(err) != (code >= 500) {
-				t.Fatal("response behavior changed", calls, body, err)
-			}
+			testkit.Require(t, !(calls != 1 || body.closes != 1 || IsUnavailable(err) != (code >= 500)), "response behavior changed", calls, body, err)
 			if code == 200 {
-				if err != nil || out["private-field"] != "private-body" || body.reads == 0 || RequestFailure(err) != nil {
-					t.Fatal("successful response changed", err, out)
-				}
+				testkit.Require(t, !(err != nil || out["private-field"] != "private-body" || body.reads == 0 || RequestFailure(err) != nil), "successful response changed", err, out)
 				return
 			}
 			var status *responseStatusError
 			fact := RequestFailure(err)
-			if !errors.As(err, &status) || status.Code != code || body.reads != 0 || fact == nil || fact.HTTPStatus != code || fact.Phase != "status" || fact.Class != "http_status" || fact.Operation != "other" || fact.ConnectionReady || fact.FirstResponseByte {
-				t.Fatal("status or absent callbacks misreported", err, fact)
-			}
+			testkit.Require(t, !(!errors.As(err, &status) || status.Code != code || body.reads != 0 || fact == nil || fact.HTTPStatus != code || fact.Phase != "status" || fact.Class != "http_status" || fact.Operation != "other" || fact.ConnectionReady || fact.FirstResponseByte), "status or absent callbacks misreported", err, fact)
 			raw, _ := json.Marshal(fact)
 			if strings.Contains(string(raw), "private") {
 				t.Fatal("private material escaped", string(raw))
@@ -136,9 +125,7 @@ func TestRequestFailureStatusAndDecodePreserveExistingBehavior(t *testing.T) {
 	})}}
 	err := client.GetJSON(t.Context(), "/v1/platform-state/consumers/assignment", "private-token", &struct{}{})
 	fact := RequestFailure(err)
-	if !errors.Is(err, ErrUnavailable) || !IsUnavailable(err) || body.reads != 1 || body.closes != 1 || fact == nil || fact.Phase != "decode" || fact.Class != "deadline" || fact.HTTPStatus != 200 || !fact.FirstResponseByte {
-		t.Fatal("body timeout changed or lost phase", err, fact, body)
-	}
+	testkit.Require(t, !(!errors.Is(err, ErrUnavailable) || !IsUnavailable(err) || body.reads != 1 || body.closes != 1 || fact == nil || fact.Phase != "decode" || fact.Class != "deadline" || fact.HTTPStatus != 200 || !fact.FirstResponseByte), "body timeout changed or lost phase", err, fact, body)
 }
 
 func TestRequestFailureDoesNotChangeConflictOrValidatorSemantics(t *testing.T) {
@@ -147,21 +134,15 @@ func TestRequestFailureDoesNotChangeConflictOrValidatorSemantics(t *testing.T) {
 			return &http.Response{StatusCode: 409, Body: io.NopCloser(strings.NewReader(`{"code":"` + code + `"}`)), Header: make(http.Header)}, nil
 		})}}
 		err := client.PostJSON(t.Context(), "/v1/platform-state/consumers/trusted-heartbeat", "private-token", struct{}{}, &struct{}{})
-		if IsUnavailable(err) || errors.Is(err, ErrAssignmentChanged) != (code == "platform_assignment_changed") || errors.Is(err, ErrDNSBackendNotSelected) != (code == "dns_backend_not_selected") {
-			t.Fatal("conflict semantics changed", code, err)
-		}
+		testkit.Require(t, !(IsUnavailable(err) || errors.Is(err, ErrAssignmentChanged) != (code == "platform_assignment_changed") || errors.Is(err, ErrDNSBackendNotSelected) != (code == "dns_backend_not_selected")), "conflict semantics changed", code, err)
 	}
 	want := errors.New("validator-result")
 	client := Client{HTTPClient: &http.Client{Transport: sourceBudgetTransport(func(req *http.Request) (*http.Response, error) {
-		if req.Header.Get("If-None-Match") != "validator" {
-			t.Fatal("validator changed")
-		}
+		testkit.Require(t, req.Header.Get("If-None-Match") == "validator", "validator changed")
 		return &http.Response{StatusCode: 304, Body: http.NoBody, Header: http.Header{"Etag": []string{"validator"}}}, nil
 	})}}
 	err := client.jsonRevalidated(t.Context(), "https://private-host/read", "private-token", http.MethodGet, nil, &struct{}{}, 100, "validator", func(http.Header) error { return want })
-	if err != want || RequestFailure(err) != nil {
-		t.Fatal("validator result changed", err)
-	}
+	testkit.Require(t, !(err != want || RequestFailure(err) != nil), "validator result changed", err)
 }
 
 func TestConsumerFailureIDRequiresSingleValid503Header(t *testing.T) {
@@ -184,9 +165,7 @@ func TestConsumerFailureIDRequiresSingleValid503Header(t *testing.T) {
 			calls := 0
 			client := Client{BaseURL: "https://example.test", HTTPClient: &http.Client{Transport: sourceBudgetTransport(func(req *http.Request) (*http.Response, error) {
 				calls++
-				if req.Header.Get(FailureIDHeader) != "" {
-					t.Fatal("client sent a diagnostic ID as a request input")
-				}
+				testkit.Require(t, req.Header.Get(FailureIDHeader) == "", "client sent a diagnostic ID as a request input")
 				header := make(http.Header)
 				for _, value := range test.values {
 					header.Add(FailureIDHeader, value)

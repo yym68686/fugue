@@ -11,6 +11,7 @@ import (
 
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestManagedEdgeEnrollmentPreflightAndCredentialRetry(t *testing.T) {
@@ -54,9 +55,7 @@ func TestManagedEdgeEnrollmentPreflightAndCredentialRetry(t *testing.T) {
 	req := httptest.NewRequest("GET", "https://api.example.test/v1/node-updaters/desired-state", nil)
 	credential, _, err := server.nodeUpdaterEdgeCredential(req, updater, policy)
 	mustNoErr(t, err)
-	if credential == nil || credential.Token == "" || credential.WorkloadMode != "dynamic" || credential.TokenPrefix == edge.TokenPrefix {
-		t.Fatalf("partial enrollment did not issue the intended credential: %+v", credential)
-	}
+	testkit.Requiref(t, !(credential == nil || credential.Token == "" || credential.WorkloadMode != "dynamic" || credential.TokenPrefix == edge.TokenPrefix), "partial enrollment did not issue the intended credential: %+v", credential)
 	updater.EdgeEnvGeneration = "v2:" + credential.TokenPrefix + ":fixture"
 	updater, err = s.UpdateNodeUpdaterHeartbeat(updater.ID, updater)
 	mustNoErr(t, err)
@@ -65,9 +64,7 @@ func TestManagedEdgeEnrollmentPreflightAndCredentialRetry(t *testing.T) {
 	}
 	retry, _, err := server.nodeUpdaterEdgeCredential(req, updater, policy)
 	mustNoErr(t, err)
-	if retry.Token != "" || retry.TokenPrefix != credential.TokenPrefix {
-		t.Fatal("idempotent retry rotated an acknowledged credential")
-	}
+	testkit.Require(t, !(retry.Token != "" || retry.TokenPrefix != credential.TokenPrefix), "idempotent retry rotated an acknowledged credential")
 	// An established static node must not be silently converted by enrollment.
 	_, _, err = s.CreateEdgeNodeToken(model.EdgeNode{ID: machine.ClusterNodeName, EdgeGroupID: edge.EdgeGroupID, WorkloadMode: model.EdgeWorkloadModeStatic})
 	mustNoErr(t, err)
@@ -83,9 +80,7 @@ func TestEdgeEnrollmentLeaseIsExplicitStableAndCannotFollowAuthorityChange(t *te
 	group := "edge-group-fixture"
 	authority := edgeEnrollmentAuthority{GroupID: group, Record: "sha256:" + strings.Repeat("a", 64), Slot: "a", Fence: 5, Bundle: "fixture.p8.r0", Source: strings.Repeat("b", 40), Image: "sha256:" + strings.Repeat("c", 64)}
 	kube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "GET" || r.URL.Path != "/api/v1/namespaces/system-fixture/configmaps/fugue-current-authority-"+group {
-			t.Errorf("unexpected Kubernetes mutation/read: %s %s", r.Method, r.URL.Path)
-		}
+		testkit.Checkf(t, !(r.Method != "GET" || r.URL.Path != "/api/v1/namespaces/system-fixture/configmaps/fugue-current-authority-"+group), "unexpected Kubernetes mutation/read: %s %s", r.Method, r.URL.Path)
 		raw, _ := json.Marshal(authority)
 		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]string{"authority.json": string(raw)}})
 	}))
@@ -96,23 +91,15 @@ func TestEdgeEnrollmentLeaseIsExplicitStableAndCannotFollowAuthorityChange(t *te
 	machine := model.Machine{ClusterNodeName: "node-new", Labels: map[string]string{}}
 	first, err := server.prepareManagedEdgeEnrollment(context.Background(), machine, group)
 	mustNoErr(t, err)
-	if first.Validate(machine.ClusterNodeName, group, now) != nil {
-		t.Fatal("invalid initial lease")
-	}
+	testkit.Require(t, first.Validate(machine.ClusterNodeName, group, now) == nil, "invalid initial lease")
 	raw, _ := json.Marshal(first)
 	machine.Labels[model.MachineEdgeEnrollmentLabel] = string(raw)
 	retry, err := server.prepareManagedEdgeEnrollment(context.Background(), machine, group)
-	if err != nil || retry != first {
-		t.Fatal("retry renewed or changed its existing lease", err)
-	}
+	testkit.Require(t, !(err != nil || retry != first), "retry renewed or changed its existing lease", err)
 	authority.Record = "sha256:" + strings.Repeat("d", 64)
 	next, err := server.prepareManagedEdgeEnrollment(context.Background(), machine, group)
-	if err != nil || next.ID == first.ID {
-		t.Fatal("changed authority reused prior permission", err)
-	}
+	testkit.Require(t, !(err != nil || next.ID == first.ID), "changed authority reused prior permission", err)
 	// A desired-state read only returns the stored permission if it still
 	// equals current authority; it never stores this newly prepared successor.
-	if machine.Labels[model.MachineEdgeEnrollmentLabel] != string(raw) {
-		t.Fatal("read rewrote stored intent")
-	}
+	testkit.Require(t, machine.Labels[model.MachineEdgeEnrollmentLabel] == string(raw), "read rewrote stored intent")
 }

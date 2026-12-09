@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestImageStoreReplicaPinAndTaskSemantics(t *testing.T) {
@@ -46,20 +47,14 @@ func TestImageStoreReplicaPinAndTaskSemantics(t *testing.T) {
 		LastVerifiedAt:  &now,
 	})
 	mustNoErr(t, err)
-	if second.ID != first.ID {
-		t.Fatalf("expected duplicate target to update same replica, got %s and %s", first.ID, second.ID)
-	}
+	testkit.Requiref(t, second.ID == first.ID, "expected duplicate target to update same replica, got %s and %s", first.ID, second.ID)
 	staleCutoff := now.Add(time.Minute)
 	stale, err := s.MarkStaleImageReplicas(staleCutoff, staleCutoff)
 	mustNoErr(t, err)
-	if stale != 1 {
-		t.Fatalf("expected one stale replica, got %d", stale)
-	}
+	testkit.Requiref(t, stale == 1, "expected one stale replica, got %d", stale)
 	replicas, err := s.ListImageReplicas(model.ImageReplicaFilter{ImageID: image.ID, TenantID: image.TenantID, Status: model.ImageReplicaStatusStale})
 	mustNoErr(t, err)
-	if len(replicas) != 1 || replicas[0].ID != first.ID {
-		t.Fatalf("expected first replica stale, got %+v", replicas)
-	}
+	testkit.Requiref(t, !(len(replicas) != 1 || replicas[0].ID != first.ID), "expected first replica stale, got %+v", replicas)
 
 	pin, err := s.UpsertImagePin(model.ImagePin{
 		ImageID:     image.ID,
@@ -73,9 +68,7 @@ func TestImageStoreReplicaPinAndTaskSemantics(t *testing.T) {
 	mustNoErr(t, s.DeleteImagePin(pin.ID, image.TenantID, false))
 	pins, err := s.ListImagePins(model.ImagePinFilter{ImageID: image.ID, TenantID: image.TenantID})
 	mustNoErr(t, err)
-	if len(pins) != 0 {
-		t.Fatalf("expected pin deleted, got %+v", pins)
-	}
+	testkit.Requiref(t, len(pins) == 0, "expected pin deleted, got %+v", pins)
 
 	task, err := s.UpsertImageReplicationTask(model.ImageReplicationTask{
 		ImageID:               image.ID,
@@ -97,9 +90,7 @@ func TestImageStoreReplicaPinAndTaskSemantics(t *testing.T) {
 		Status:                model.ImageReplicationTaskStatusPending,
 	})
 	mustNoErr(t, err)
-	if duplicate.ID != task.ID {
-		t.Fatalf("expected task dedupe, got %s and %s", task.ID, duplicate.ID)
-	}
+	testkit.Requiref(t, duplicate.ID == task.ID, "expected task dedupe, got %s and %s", task.ID, duplicate.ID)
 	deployBlocking, err := s.UpsertImageReplicationTask(model.ImageReplicationTask{
 		ImageID:               image.ID,
 		TenantID:              image.TenantID,
@@ -116,18 +107,14 @@ func TestImageStoreReplicaPinAndTaskSemantics(t *testing.T) {
 		Status:   model.ImageReplicationTaskStatusPending,
 	})
 	mustNoErr(t, err)
-	if len(pendingTasks) != 2 {
-		t.Fatalf("expected repair and deploy-blocking pending tasks, got %+v", pendingTasks)
-	}
+	testkit.Requiref(t, len(pendingTasks) == 2, "expected repair and deploy-blocking pending tasks, got %+v", pendingTasks)
 	foundDeployBlocking := false
 	for _, pending := range pendingTasks {
 		if pending.ID == deployBlocking.ID {
 			foundDeployBlocking = true
 		}
 	}
-	if !foundDeployBlocking {
-		t.Fatalf("expected status-only task filter to include deploy-blocking task, got %+v", pendingTasks)
-	}
+	testkit.Requiref(t, foundDeployBlocking, "expected status-only task filter to include deploy-blocking task, got %+v", pendingTasks)
 }
 
 func TestImageMetadataStripsNULBytesBeforePersistence(t *testing.T) {
@@ -139,12 +126,8 @@ func TestImageMetadataStripsNULBytesBeforePersistence(t *testing.T) {
 		ManifestJSON: "{\"config\":null}\x00", LifecycleState: model.ImageLifecycleAvailable,
 	})
 	mustNoErr(t, err)
-	if strings.ContainsAny(image.ImageRef+image.CanonicalDigest+image.MediaType+image.ManifestJSON, "\x00") {
-		t.Fatalf("persisted image metadata still contains NUL: %+v", image)
-	}
+	testkit.Requiref(t, !strings.ContainsAny(image.ImageRef+image.CanonicalDigest+image.MediaType+image.ManifestJSON, "\x00"), "persisted image metadata still contains NUL: %+v", image)
 	got, err := s.GetImage(image.ID, "", true)
 	mustNoErr(t, err)
-	if strings.ContainsAny(got.ImageRef+got.CanonicalDigest+got.MediaType+got.ManifestJSON, "\x00") {
-		t.Fatalf("read image metadata still contains NUL: %+v", got)
-	}
+	testkit.Requiref(t, !strings.ContainsAny(got.ImageRef+got.CanonicalDigest+got.MediaType+got.ManifestJSON, "\x00"), "read image metadata still contains NUL: %+v", got)
 }

@@ -6,18 +6,15 @@ import (
 	"testing"
 
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
 )
 
 func openStoreTestSQL(t testing.TB, fixture string) *sql.DB {
 	t.Helper()
-	if fixture == "" {
-		t.Fatal("SQL access requires a named store fixture")
-	}
+	testkit.Require(t, fixture != "", "SQL access requires a named store fixture")
 	db, err := sql.Open("pgx", testpostgres.Database(t, fixture))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	return db
 }

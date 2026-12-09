@@ -1,6 +1,7 @@
 package runtimepg
 
 import (
+	"fugue/internal/testkit"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -40,18 +41,12 @@ func TestRuntimeWritesHaveExplicitOwners(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if !strings.HasPrefix(relative, "internal/store/internal/runtimepg/") && mutation.Match(body) {
-				t.Errorf("%s: runtime writes must use the private runtime repository", relative)
-			}
+			testkit.Checkf(t, !(!strings.HasPrefix(relative, "internal/store/internal/runtimepg/") && mutation.Match(body)), "%s: runtime writes must use the private runtime repository", relative)
 			for command, owners := range commands {
-				if !owners[relative] && strings.Contains(string(body), command) {
-					t.Errorf("%s: shared location command %s belongs to its domain adapter", relative, command)
-				}
+				testkit.Checkf(t, !(!owners[relative] && strings.Contains(string(body), command)), "%s: shared location command %s belongs to its domain adapter", relative, command)
 			}
 			return nil
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 	}
 }

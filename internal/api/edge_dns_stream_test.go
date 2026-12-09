@@ -13,6 +13,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/qualityrollup/rolluptest"
+	"fugue/internal/testkit"
 )
 
 func TestStreamedDNSProfilesMatchMaterializedEveryField(t *testing.T) {
@@ -33,9 +34,7 @@ func TestStreamedDNSProfilesMatchMaterializedEveryField(t *testing.T) {
 			ordered, err := st.ListEdgePerformanceSamples("", now.Add(-edgeDNSLatencyWindow))
 			mustNoErr(t, err)
 			_, decisions := legacyMaterializedDNSProfiles(ordered, nil, now.Add(-time.Minute))
-			if len(decisions) == 0 {
-				t.Fatal("fixture must exercise enabled routing profiles")
-			}
+			testkit.Require(t, len(decisions) != 0, "fixture must exercise enabled routing profiles")
 			for i := range decisions {
 				decisions[i].SelectedEdgeGroupID = "edge-group-2"
 				decisions[i].CooldownUntil = now.Add(time.Minute)
@@ -49,13 +48,9 @@ func TestStreamedDNSProfilesMatchMaterializedEveryField(t *testing.T) {
 				if severe {
 					edgeDNSApplySevereDegradeGroupsToCatalog(&got, degradation)
 					edgeDNSApplySevereDegradeToCatalog(&want, ordered, now)
-					if !reflect.DeepEqual(degradation, edgeDNSSevereDegradeGroups(ordered, now)) {
-						t.Fatal("severity changed")
-					}
+					testkit.Require(t, reflect.DeepEqual(degradation, edgeDNSSevereDegradeGroups(ordered, now)), "severity changed")
 				}
-				if !reflect.DeepEqual(got, want) || !reflect.DeepEqual(gotUpdates, wantUpdates) {
-					t.Fatal("streaming changed catalog, rank, weights or cooldown decisions")
-				}
+				testkit.Require(t, !(!reflect.DeepEqual(got, want) || !reflect.DeepEqual(gotUpdates, wantUpdates)), "streaming changed catalog, rank, weights or cooldown decisions")
 			}
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
@@ -78,9 +73,7 @@ func TestStreamedDNSProfilesPostgresParity(t *testing.T) {
 	edgeDNSApplySevereDegradeToCatalog(&want, ordered, now)
 	got, gotUpdates := builder.finish(nil, now)
 	edgeDNSApplySevereDegradeGroupsToCatalog(&got, degraded)
-	if !reflect.DeepEqual(got, want) || !reflect.DeepEqual(updates, gotUpdates) {
-		t.Fatal("Postgres streaming DNS output differs")
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(got, want) || !reflect.DeepEqual(updates, gotUpdates)), "Postgres streaming DNS output differs")
 }
 
 func BenchmarkDNSProfilesPostgres(b *testing.B) {
@@ -122,16 +115,12 @@ func BenchmarkDNSProfilesPostgres(b *testing.B) {
 			for i := 0; i < b.N; i++ {
 				if streamed {
 					builder, degraded, err := server.loadEdgeDNSLatencyProfileBuilder(context.Background(), now, true)
-					if err != nil {
-						b.Fatal(err)
-					}
+					testkit.NoErr(b, err)
 					dnsBenchmarkSink, _ = builder.finish(nil, now)
 					edgeDNSApplySevereDegradeGroupsToCatalog(&dnsBenchmarkSink, degraded)
 				} else {
 					rows, err := st.ListEdgePerformanceSamples("", now.Add(-edgeDNSLatencyWindow))
-					if err != nil {
-						b.Fatal(err)
-					}
+					testkit.NoErr(b, err)
 					dnsBenchmarkSink, _ = legacyMaterializedDNSProfiles(rows, nil, now)
 					edgeDNSApplySevereDegradeToCatalog(&dnsBenchmarkSink, rows, now)
 				}

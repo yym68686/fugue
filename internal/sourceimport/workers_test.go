@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"github.com/gorilla/websocket"
 )
 
@@ -57,17 +58,11 @@ const example = 'addEventListener("fetch", callback)';`}, "nixpacks", "", ""},
 				}
 				return
 			}
-			if err != nil || strategy != tc.strategy {
-				t.Fatalf("strategy=%s err=%v", strategy, err)
-			}
+			testkit.Requiref(t, !(err != nil || strategy != tc.strategy), "strategy=%s err=%v", strategy, err)
 			if strategy == model.AppBuildStrategyWorkers {
 				p, err := detectWorkersProject(root, dir)
-				if err != nil || p.Format != tc.format {
-					t.Fatalf("project=%+v err=%v", p, err)
-				}
-				if tc.name == "jsonc" && (p.SuggestedEnv["URL"] != "https://example.test/a//b" || len(p.JSONVars) != 1) {
-					t.Fatalf("JSON variables lost: %+v", p)
-				}
+				testkit.Requiref(t, !(err != nil || p.Format != tc.format), "project=%+v err=%v", p, err)
+				testkit.Requiref(t, !(tc.name == "jsonc" && (p.SuggestedEnv["URL"] != "https://example.test/a//b" || len(p.JSONVars) != 1)), "JSON variables lost: %+v", p)
 			}
 		})
 	}
@@ -78,20 +73,14 @@ func TestWorkersOverlayAndSourceBoundary(t *testing.T) {
 	before, _ := os.ReadFile(filepath.Join(root, "src/worker.js"))
 	p, files, err := workersBuildOverlay(root, "src")
 	mustNoErr(t, err)
-	if p.Main != "worker.js" || len(files) < 5 {
-		t.Fatalf("incomplete overlay: %+v", p)
-	}
+	testkit.Requiref(t, !(p.Main != "worker.js" || len(files) < 5), "incomplete overlay: %+v", p)
 	after, _ := os.ReadFile(filepath.Join(root, "src/worker.js"))
-	if string(before) != string(after) {
-		t.Fatal("source mutated")
-	}
+	testkit.Require(t, string(before) == string(after), "source mutated")
 	if _, err := os.Stat(filepath.Join(root, workersOverlayDir)); !os.IsNotExist(err) {
 		t.Fatal("overlay written into source")
 	}
 	for _, f := range files {
-		if strings.Contains(f.Content, "__WORKERD_VERSION__") {
-			t.Fatal("unpinned runtime")
-		}
+		testkit.Require(t, !strings.Contains(f.Content, "__WORKERD_VERSION__"), "unpinned runtime")
 	}
 	outside := workersFixture(t, map[string]string{"outside.js": "export default {}"})
 	mustNoErr(t, os.Symlink(filepath.Join(outside, "outside.js"), filepath.Join(root, "src/link.js")))
@@ -180,12 +169,8 @@ func TestWorkersRuntime(t *testing.T) {
 					if authority == "APP.EXAMPLE.TEST:443" {
 						publicAuthority = "app.example.test"
 					}
-					if body["url"] != "https://"+publicAuthority+requestPath || body["host"] != publicAuthority || body["message"] != "hello" {
-						t.Fatalf("public request not preserved: %s", data)
-					}
-					if format == "modules" && (body["secret"] != "test-runtime-secret" || body["origin"] != "https://app.example.test" || body["options"].(map[string]any)["enabled"] != true) {
-						t.Fatalf("bindings/Origin not preserved: %s", data)
-					}
+					testkit.Requiref(t, !(body["url"] != "https://"+publicAuthority+requestPath || body["host"] != publicAuthority || body["message"] != "hello"), "public request not preserved: %s", data)
+					testkit.Requiref(t, !(format == "modules" && (body["secret"] != "test-runtime-secret" || body["origin"] != "https://app.example.test" || body["options"].(map[string]any)["enabled"] != true)), "bindings/Origin not preserved: %s", data)
 				}
 			}
 			if format == "modules" {
@@ -195,9 +180,7 @@ func TestWorkersRuntime(t *testing.T) {
 				connection.SetReadDeadline(time.Now().Add(3 * time.Second))
 				mustNoErr(t, connection.WriteMessage(websocket.BinaryMessage, []byte("echo")))
 				kind, data, err := connection.ReadMessage()
-				if err != nil || kind != websocket.BinaryMessage || string(data) != "echo" {
-					t.Fatalf("WebSocket echo: %s %v", data, err)
-				}
+				testkit.Requiref(t, !(err != nil || kind != websocket.BinaryMessage || string(data) != "echo"), "WebSocket echo: %s %v", data, err)
 			}
 		})
 	}

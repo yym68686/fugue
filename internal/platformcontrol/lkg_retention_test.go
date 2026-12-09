@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestPlanPlatformLKGHistoryGCProtectsVerifiedPinnedAndMinimumHistory(t *testing.T) {
@@ -22,9 +23,7 @@ func TestPlanPlatformLKGHistoryGCProtectsVerifiedPinnedAndMinimumHistory(t *test
 		DeleteBefore:              now.Add(-24 * time.Hour),
 		RetainGenerations:         3,
 	})
-	if !plan.SafeToApply || len(plan.Blockers) != 0 || plan.KeepCount != 4 || plan.DeleteCount != 1 {
-		t.Fatalf("unexpected protected LKG GC plan: %+v", plan)
-	}
+	testkit.Requiref(t, !(!plan.SafeToApply || len(plan.Blockers) != 0 || plan.KeepCount != 4 || plan.DeleteCount != 1), "unexpected protected LKG GC plan: %+v", plan)
 	reasons := lkgGCDecisionReasons(plan.Decisions)
 	if reasons["generation-5"] != "current_verified_lkg" ||
 		reasons["generation-1"] != "pinned_rollback_generation" ||
@@ -48,9 +47,7 @@ func TestPlanPlatformLKGHistoryGCClampsUnsafeRetentionAndKeepsRecentEvents(t *te
 		DeleteBefore:      now.Add(-108 * time.Hour),
 		RetainGenerations: 1,
 	})
-	if !plan.SafeToApply || plan.KeepCount != 4 || plan.DeleteCount != 2 {
-		t.Fatalf("minimum retention and recent events must be protected: %+v", plan)
-	}
+	testkit.Requiref(t, !(!plan.SafeToApply || plan.KeepCount != 4 || plan.DeleteCount != 2), "minimum retention and recent events must be protected: %+v", plan)
 	reasons := lkgGCDecisionReasons(plan.Decisions)
 	if reasons["generation-3"] != "retention_window" ||
 		reasons["generation-2"] != "retention_expired" ||
@@ -75,9 +72,7 @@ func TestPlanPlatformLKGHistoryGCRollbackReverificationOrdersByVerificationEvent
 		EvaluatedAt:  now,
 		DeleteBefore: now.Add(-24 * time.Hour),
 	})
-	if !plan.SafeToApply || plan.DeleteCount != 1 {
-		t.Fatalf("rollback re-verification must retain the latest three distinct generations: %+v", plan)
-	}
+	testkit.Requiref(t, !(!plan.SafeToApply || plan.DeleteCount != 1), "rollback re-verification must retain the latest three distinct generations: %+v", plan)
 	for _, decision := range plan.Decisions {
 		if decision.Generation == "generation-1" && (decision.Delete || decision.Reason != "current_verified_lkg") {
 			t.Fatalf("all events for the current re-verified generation must be protected: %+v", plan.Decisions)
@@ -169,13 +164,9 @@ func TestPlanPlatformLKGHistoryGCFailsClosedOnMissingReferencesOrMalformedEviden
 			}
 			test.mutate(&req)
 			plan := PlanPlatformLKGHistoryGC(req)
-			if plan.SafeToApply || len(plan.Blockers) == 0 || plan.DeleteCount != 0 || plan.KeepCount != len(history) {
-				t.Fatalf("unsafe LKG GC input must fail closed: %+v", plan)
-			}
+			testkit.Requiref(t, !(plan.SafeToApply || len(plan.Blockers) == 0 || plan.DeleteCount != 0 || plan.KeepCount != len(history)), "unsafe LKG GC input must fail closed: %+v", plan)
 			for _, decision := range plan.Decisions {
-				if decision.Delete {
-					t.Fatalf("blocked LKG GC plan must not contain delete decisions: %+v", plan)
-				}
+				testkit.Requiref(t, !decision.Delete, "blocked LKG GC plan must not contain delete decisions: %+v", plan)
 			}
 		})
 	}

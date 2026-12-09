@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	"gopkg.in/yaml.v3"
 )
 
@@ -15,7 +16,7 @@ func TestComposeHealthDependencyRuntime(t *testing.T) {
 		DependsOn   any `yaml:"depends_on"`
 		Healthcheck any `yaml:"healthcheck"`
 	}
-	if err := yaml.Unmarshal([]byte(`depends_on:
+	testkit.NoErr(t, yaml.Unmarshal([]byte(`depends_on:
   api: {condition: service_healthy}
   missing: {required: false, condition: service_healthy}
   cache: {condition: service_started}
@@ -24,14 +25,10 @@ healthcheck:
   interval: 1500ms
   timeout: 3s
   retries: 5
-`), &raw); err != nil {
-		t.Fatal(err)
-	}
+`), &raw))
 	rules, err := parseComposeDependencyRules(raw.DependsOn)
 	mustNoErr(t, err)
-	if rules["api"] != (ComposeDependency{Condition: ComposeDependencyHealthy, Required: true}) || rules["missing"].Required {
-		t.Fatalf("lost long-form dependency rule: %#v", rules)
-	}
+	testkit.Requiref(t, !(rules["api"] != (ComposeDependency{Condition: ComposeDependencyHealthy, Required: true}) || rules["missing"].Required), "lost long-form dependency rule: %#v", rules)
 	web := ComposeService{Name: "web", Kind: ComposeServiceKindApp, DependsOn: composeDependencyNames(rules), DependencyRules: rules}
 	api := ComposeService{Name: "api", Kind: ComposeServiceKindApp, Healthcheck: parseComposeHealthcheck(raw.Healthcheck, nil)}
 	cache := ComposeService{Name: "cache", Kind: ComposeServiceKindApp}
@@ -42,14 +39,10 @@ healthcheck:
 	}
 	deploy := TopologyDeployment{ServiceHosts: map[string]string{"api": "project-api", "cache": "project-cache"}, ServicePorts: map[string]int{"api": 9000, "cache": 6379}}
 	checks, err := ResolveTopologyServiceRuntime(plan, web, deploy)
-	if err != nil || !reflect.DeepEqual(checks.HealthyServices, []string{"api"}) ||
-		!reflect.DeepEqual(checks.StartupEndpoints, []model.AppStartupTCPDependency{{Host: "project-api", Port: 9000}}) {
-		t.Fatalf("runtime dependency: %#v, %v", checks, err)
-	}
+	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(checks.HealthyServices, []string{"api"}) ||
+		!reflect.DeepEqual(checks.StartupEndpoints, []model.AppStartupTCPDependency{{Host: "project-api", Port: 9000}})), "runtime dependency: %#v, %v", checks, err)
 	checks, err = ResolveTopologyServiceRuntime(plan, api, deploy)
-	if err != nil || !reflect.DeepEqual(checks.Readiness, &model.AppExecReadiness{Command: []string{"/bin/sh", "-c", "check ${PORT}"}, PeriodSeconds: 2, TimeoutSeconds: 3, FailureThreshold: 5}) {
-		t.Fatalf("readiness: %#v, %v", checks, err)
-	}
+	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(checks.Readiness, &model.AppExecReadiness{Command: []string{"/bin/sh", "-c", "check ${PORT}"}, PeriodSeconds: 2, TimeoutSeconds: 3, FailureThreshold: 5})), "readiness: %#v, %v", checks, err)
 }
 
 func TestComposeHealthDependencyRejectsUnsupportedIntent(t *testing.T) {
@@ -86,7 +79,5 @@ func TestComposeHealthManagedPostgresUsesManagedEndpoint(t *testing.T) {
 	plan, err := AnalyzeNormalizedTopology(NormalizedTopology{Services: []ComposeService{api, db}}, "")
 	mustNoErr(t, err)
 	checks, err := ResolveTopologyServiceRuntime(plan, api, TopologyDeployment{ManagedPostgresByOwner: map[string]model.AppPostgresSpec{"api": {ServiceName: "managed-db"}}})
-	if err != nil || len(checks.HealthyServices) != 0 || !reflect.DeepEqual(checks.StartupEndpoints, []model.AppStartupTCPDependency{{Host: "managed-db", Port: 5432}}) {
-		t.Fatalf("managed dependency: %#v, %v", checks, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(checks.HealthyServices) != 0 || !reflect.DeepEqual(checks.StartupEndpoints, []model.AppStartupTCPDependency{{Host: "managed-db", Port: 5432}})), "managed dependency: %#v, %v", checks, err)
 }

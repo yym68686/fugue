@@ -3,6 +3,7 @@ package schemamigrate
 import (
 	"context"
 	"database/sql"
+	"fugue/internal/testkit"
 	"net/url"
 	"os"
 	"strings"
@@ -16,13 +17,9 @@ func TestPlatformArtifactReadIndexPostgres(t *testing.T) {
 		t.Skip("set FUGUE_ARTIFACT_INDEX_TEST_DATABASE_URL to a disposable loopback database")
 	}
 	u, err := url.Parse(dsn)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.HasPrefix(u.Path, "/fugue_test_artifact_index") {
-		t.Fatal("requires a disposable loopback fugue_test_artifact_index database")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.HasPrefix(u.Path, "/fugue_test_artifact_index")), "requires a disposable loopback fugue_test_artifact_index database")
 	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if _, err := db.ExecContext(ctx, `CREATE TABLE fugue_platform_artifacts (id text PRIMARY KEY, updated_at timestamptz NOT NULL, content_json jsonb NOT NULL)`); err != nil {
@@ -41,16 +38,12 @@ func TestPlatformArtifactReadIndexPostgres(t *testing.T) {
 	}
 	const resultSQL = `SELECT md5(string_agg(id || content_json::text, ',' ORDER BY updated_at DESC, id ASC)) FROM (SELECT * FROM fugue_platform_artifacts ORDER BY updated_at DESC, id ASC LIMIT 500) selected`
 	var before, after string
-	if err := db.QueryRowContext(ctx, resultSQL).Scan(&before); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, db.QueryRowContext(ctx, resultSQL).Scan(&before))
 
 	// Keep a writer transaction open so the online builder cannot finish its
 	// first phase; concurrent updates must remain possible.
 	writer, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer writer.Rollback()
 	if _, err := writer.ExecContext(ctx, `UPDATE fugue_platform_artifacts SET content_json=content_json WHERE id='1'`); err != nil {
 		t.Fatal(err)
@@ -67,55 +60,29 @@ func TestPlatformArtifactReadIndexPostgres(t *testing.T) {
 	if err := <-build; err == nil {
 		t.Fatal("canceled builder succeeded")
 	}
-	if err := writer.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, writer.Commit())
 	// PostgreSQL leaves an invalid index after cancellation. A retry repairs
 	// exactly that definition, and a completed second run retains its OID.
 	valid, exists, err := inspectPlatformArtifactReadIndex(ctx, db)
-	if err != nil || valid || !exists {
-		t.Fatalf("canceled state valid=%v exists=%v error=%v", valid, exists, err)
-	}
-	if err := MigratePlatformArtifactReadIndex(ctx, dsn); err != nil {
-		t.Fatal(err)
-	}
+	testkit.Requiref(t, !(err != nil || valid || !exists), "canceled state valid=%v exists=%v error=%v", valid, exists, err)
+	testkit.NoErr(t, MigratePlatformArtifactReadIndex(ctx, dsn))
 	var oidBefore, oidAfter int64
-	if err := db.QueryRowContext(ctx, `SELECT to_regclass($1)::oid`, platformArtifactReadIndexName).Scan(&oidBefore); err != nil {
-		t.Fatal(err)
-	}
-	if err := MigratePlatformArtifactReadIndex(ctx, dsn); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.QueryRowContext(ctx, `SELECT to_regclass($1)::oid`, platformArtifactReadIndexName).Scan(&oidAfter); err != nil {
-		t.Fatal(err)
-	}
-	if oidBefore != oidAfter {
-		t.Fatal("idempotent migration rebuilt a valid index")
-	}
-	if err := db.QueryRowContext(ctx, resultSQL).Scan(&after); err != nil {
-		t.Fatal(err)
-	}
-	if before != after {
-		t.Fatal("index migration changed ordered data")
-	}
+	testkit.NoErr(t, db.QueryRowContext(ctx, `SELECT to_regclass($1)::oid`, platformArtifactReadIndexName).Scan(&oidBefore))
+	testkit.NoErr(t, MigratePlatformArtifactReadIndex(ctx, dsn))
+	testkit.NoErr(t, db.QueryRowContext(ctx, `SELECT to_regclass($1)::oid`, platformArtifactReadIndexName).Scan(&oidAfter))
+	testkit.Require(t, oidBefore == oidAfter, "idempotent migration rebuilt a valid index")
+	testkit.NoErr(t, db.QueryRowContext(ctx, resultSQL).Scan(&after))
+	testkit.Require(t, before == after, "index migration changed ordered data")
 	rows, err := db.QueryContext(ctx, `EXPLAIN SELECT * FROM fugue_platform_artifacts ORDER BY updated_at DESC, id ASC LIMIT 500`)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	var plan string
 	for rows.Next() {
 		var line string
-		if err := rows.Scan(&line); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, rows.Scan(&line))
 		plan += line + "\n"
 	}
-	if err := rows.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(plan, platformArtifactReadIndexName) || strings.Contains(plan, "Sort") {
-		t.Fatalf("unexpected plan: %s", plan)
-	}
+	testkit.NoErr(t, rows.Close())
+	testkit.Requiref(t, !(!strings.Contains(plan, platformArtifactReadIndexName) || strings.Contains(plan, "Sort")), "unexpected plan: %s", plan)
 	if _, err := db.ExecContext(ctx, `DROP INDEX `+platformArtifactReadIndexName+`; CREATE INDEX `+platformArtifactReadIndexName+` ON fugue_platform_artifacts(id)`); err != nil {
 		t.Fatal(err)
 	}
@@ -129,9 +96,7 @@ func waitForIndexBuild(t *testing.T, ctx context.Context, db *sql.DB) {
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
 		var count int
-		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_progress_create_index WHERE relid='fugue_platform_artifacts'::regclass`).Scan(&count); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, db.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_progress_create_index WHERE relid='fugue_platform_artifacts'::regclass`).Scan(&count))
 		if count > 0 {
 			return
 		}

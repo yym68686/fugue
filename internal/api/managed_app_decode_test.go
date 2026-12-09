@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fugue/internal/testkit"
 	"net/http"
 	"strings"
 	"testing"
@@ -30,14 +31,10 @@ func BenchmarkRuntimeObservationDecode(b *testing.B) {
 		b.ReportAllocs()
 		for i := 0; i < b.N; i++ {
 			var list struct{ Items []map[string]any }
-			if err := json.Unmarshal(payload, &list); err != nil {
-				b.Fatal(err)
-			}
+			testkit.NoErr(b, json.Unmarshal(payload, &list))
 			for _, v := range list.Items {
 				var out kubeDeploymentRuntimeEvidence
-				if err := decodeKubeObject(v, &out); err != nil {
-					b.Fatal(err)
-				}
+				testkit.NoErr(b, decodeKubeObject(v, &out))
 			}
 		}
 	})
@@ -45,9 +42,7 @@ func BenchmarkRuntimeObservationDecode(b *testing.B) {
 		b.ReportAllocs()
 		for i := 0; i < b.N; i++ {
 			var list kubeTypedResourceList[kubeDeploymentRuntimeEvidence]
-			if err := json.Unmarshal(payload, &list); err != nil {
-				b.Fatal(err)
-			}
+			testkit.NoErr(b, json.Unmarshal(payload, &list))
 		}
 	})
 }

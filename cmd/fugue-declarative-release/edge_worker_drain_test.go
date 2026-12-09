@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"fugue/internal/declarativerelease"
+	"fugue/internal/testkit"
 )
 
 func TestEdgeGroupDrainCannotBeBypassedByAnAutomaticRoll(t *testing.T) {
@@ -66,12 +67,8 @@ func TestVerifyEdgeWorkerDrainRequiresStableInactiveSlotAndNoSockets(t *testing.
 			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 				t.Fatalf("drain result=%v, want %q", err, tc.want)
 			}
-			if (socketReads == 1) != tc.readSocket {
-				t.Fatalf("socket inventory read %d times, expected %t", socketReads, tc.readSocket)
-			}
-			if errors.Is(err, declarativerelease.ErrInactiveWorkerDraining) != (tc.sockets > 0 && !tc.race) {
-				t.Fatalf("unsafe wait classification: %v", err)
-			}
+			testkit.Requiref(t, (socketReads == 1) == tc.readSocket, "socket inventory read %d times, expected %t", socketReads, tc.readSocket)
+			testkit.Requiref(t, errors.Is(err, declarativerelease.ErrInactiveWorkerDraining) == (tc.sockets > 0 && !tc.race), "unsafe wait classification: %v", err)
 		})
 	}
 }
@@ -90,10 +87,8 @@ func TestDrainingMemberDoesNotBlockIndependentReplacement(t *testing.T) {
 			}
 			return nil
 		})
-		if err == nil || errors.Is(err, declarativerelease.ErrInactiveWorkerDraining) == uncertain ||
-			!uncertain && !slices.Equal(visited, nodes) || uncertain && !slices.Equal(visited, nodes[:2]) {
-			t.Fatalf("uncertain=%t visited=%v err=%v", uncertain, visited, err)
-		}
+		testkit.Requiref(t, !(err == nil || errors.Is(err, declarativerelease.ErrInactiveWorkerDraining) == uncertain ||
+			!uncertain && !slices.Equal(visited, nodes) || uncertain && !slices.Equal(visited, nodes[:2])), "uncertain=%t visited=%v err=%v", uncertain, visited, err)
 	}
 }
 
@@ -109,9 +104,7 @@ func TestEdgeDrainContinuesOnlyThePendingMembersOfSameAttempt(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil || waits != 2 || !slices.Equal(visited, []string{"first", "second", "third", "first", "second", "first"}) {
-		t.Fatal("missed a member or retried completed work", visited, err)
-	}
+	testkit.Require(t, !(err != nil || waits != 2 || !slices.Equal(visited, []string{"first", "second", "third", "first", "second", "first"})), "missed a member or retried completed work", visited, err)
 }
 
 func TestEdgeWorkerSocketInventoryIncludesBothFamiliesAndFailsClosed(t *testing.T) {
@@ -132,19 +125,13 @@ func TestEdgeWorkerSocketInventoryIncludesBothFamiliesAndFailsClosed(t *testing.
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			ip4, ip6 := filepath.Join(dir, "tcp"), filepath.Join(dir, "tcp6")
-			if err := os.WriteFile(ip4, []byte(tc.tcp4), 0600); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, os.WriteFile(ip4, []byte(tc.tcp4), 0600))
 			if tc.tcp6 != "" {
-				if err := os.WriteFile(ip6, []byte(tc.tcp6), 0600); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, os.WriteFile(ip6, []byte(tc.tcp6), 0600))
 			}
 			output, err := exec.Command("sh", "-ceu", script, "sh", "46A0", "480B", ip4, ip6).Output()
 			if tc.want == "" {
-				if err == nil {
-					t.Fatal("incomplete socket table passed")
-				}
+				testkit.Require(t, err != nil, "incomplete socket table passed")
 			} else if err != nil || strings.TrimSpace(string(output)) != tc.want {
 				t.Fatalf("socket inventory=%q, err=%v, want %q", output, err, tc.want)
 			}

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestManagedAppStoreSnapshotMatchesPointReads(t *testing.T) {
@@ -33,14 +34,10 @@ func TestManagedAppStoreSnapshotMatchesPointReads(t *testing.T) {
 	snapshot, err := s.loadManagedAppStoreSnapshot(context.Background(), app.ID)
 	mustNoErr(t, err)
 	want, wantFound := s.servingReleaseTrafficTarget(app)
-	if want.SpecSnapshot == nil {
-		t.Fatal("full release unexpectedly omitted config")
-	}
+	testkit.Require(t, want.SpecSnapshot != nil, "full release unexpectedly omitted config")
 	want.SpecSnapshot = nil
 	got, gotFound := s.servingReleaseTrafficTargetWithSnapshot(app, snapshot)
-	if !wantFound || gotFound != wantFound || !reflect.DeepEqual(got, want) {
-		t.Fatalf("snapshot serving target differs from point read: got=%+v found=%t want=%+v found=%t", got, gotFound, want, wantFound)
-	}
+	testkit.Requiref(t, !(!wantFound || gotFound != wantFound || !reflect.DeepEqual(got, want)), "snapshot serving target differs from point read: got=%+v found=%t want=%+v found=%t", got, gotFound, want, wantFound)
 	// A complete snapshot remains internally stable during a concurrent policy
 	// change; the next refresh must observe that change rather than retain it.
 	_, err = state.UpsertAppTrafficPolicy(model.AppTrafficPolicy{
@@ -112,9 +109,7 @@ func TestManagedAppStoreSnapshotImageEvidenceRetainsIdentityAndPrecedence(t *tes
 			snapshot := &managedAppStoreSnapshot{locations: map[string][]model.ImageLocation{app.ID: rows}}
 			s := &Server{store: newStoreTestDatabase(t, "")}
 			present, observation, err := s.currentManagedImagePresenceWithStoreSnapshot(app, app.Spec.Image, "target", snapshot)
-			if err != nil || !reflect.DeepEqual(present, test.present) || observation.status != test.status {
-				t.Fatalf("got present=%v observation=%+v err=%v", present, observation, err)
-			}
+			testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(present, test.present) || observation.status != test.status), "got present=%v observation=%+v err=%v", present, observation, err)
 		})
 	}
 }
@@ -134,8 +129,6 @@ func TestManagedAppStoreSnapshotLoadsNegativeAndPendingLocations(t *testing.T) {
 		want, wantObservation, err := s.currentManagedImagePresenceWithObservation(app, app.Spec.Image, "target")
 		mustNoErr(t, err)
 		got, gotObservation, err := s.currentManagedImagePresenceWithStoreSnapshot(app, app.Spec.Image, "target", snapshot)
-		if err != nil || !reflect.DeepEqual(got, want) || !reflect.DeepEqual(gotObservation, wantObservation) {
-			t.Fatalf("status %s changed in batch: got=%v %+v want=%v %+v err=%v", status, got, gotObservation, want, wantObservation, err)
-		}
+		testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(got, want) || !reflect.DeepEqual(gotObservation, wantObservation)), "status %s changed in batch: got=%v %+v want=%v %+v err=%v", status, got, gotObservation, want, wantObservation, err)
 	}
 }

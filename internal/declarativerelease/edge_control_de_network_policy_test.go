@@ -2,6 +2,7 @@ package declarativerelease
 
 import (
 	"encoding/json"
+	"fugue/internal/testkit"
 	"os"
 	"reflect"
 	"testing"
@@ -22,12 +23,8 @@ func TestEdgeControlDEStagesDNSIndependentWorkerTLS(t *testing.T) {
 			us = &registry.Groups[index]
 		}
 	}
-	if de == nil || us == nil {
-		t.Fatal("DE or US Edge group is absent")
-	}
-	if de.Control.ManifestPath != "internal/edgecontrol/component/resources.authority.de.json" {
-		t.Fatalf("DE Edge Control manifest path=%q", de.Control.ManifestPath)
-	}
+	testkit.Require(t, !(de == nil || us == nil), "DE or US Edge group is absent")
+	testkit.Requiref(t, de.Control.ManifestPath == "internal/edgecontrol/component/resources.authority.de.json", "DE Edge Control manifest path=%q", de.Control.ManifestPath)
 	deIngress := materializedNetworkPolicyIngress(t, de.Control.ManifestPath, de.Control.ManifestVariables)
 	sharedIngress := materializedNetworkPolicyIngress(t, "internal/edgecontrol/component/resources.authority.group.json", de.Control.ManifestVariables)
 	importerRule := map[string]any{
@@ -43,12 +40,8 @@ func TestEdgeControlDEStagesDNSIndependentWorkerTLS(t *testing.T) {
 			importerRules++
 		}
 	}
-	if importerRules != 1 {
-		t.Fatalf("shared Edge Control NetworkPolicy importer rules=%d want=1: %#v", importerRules, sharedIngress)
-	}
-	if len(deIngress) != len(sharedIngress)+2 || !reflect.DeepEqual(deIngress[:len(sharedIngress)], sharedIngress) {
-		t.Fatalf("DE NetworkPolicy changed existing ingress rules: DE=%#v shared=%#v", deIngress, sharedIngress)
-	}
+	testkit.Requiref(t, importerRules == 1, "shared Edge Control NetworkPolicy importer rules=%d want=1: %#v", importerRules, sharedIngress)
+	testkit.Requiref(t, !(len(deIngress) != len(sharedIngress)+2 || !reflect.DeepEqual(deIngress[:len(sharedIngress)], sharedIngress)), "DE NetworkPolicy changed existing ingress rules: DE=%#v shared=%#v", deIngress, sharedIngress)
 	want := map[string]any{
 		"from": []any{map[string]any{
 			"namespaceSelector": map[string]any{"matchLabels": map[string]any{"kubernetes.io/metadata.name": "fugue-system"}},
@@ -92,9 +85,7 @@ func TestEdgeControlDEStagesDNSIndependentWorkerTLS(t *testing.T) {
 				if entry["name"] != "FUGUE_EDGE_CONTROL_COMPRESS_STATE_WRITES" {
 					continue
 				}
-				if !reflect.DeepEqual(entry, map[string]any{"name": "FUGUE_EDGE_CONTROL_COMPRESS_STATE_WRITES", "value": "true"}) {
-					t.Fatal("DE must preserve the authority ledger using the bounded compressed format")
-				}
+				testkit.Require(t, reflect.DeepEqual(entry, map[string]any{"name": "FUGUE_EDGE_CONTROL_COMPRESS_STATE_WRITES", "value": "true"}), "DE must preserve the authority ledger using the bounded compressed format")
 				compressionEntries++
 			}
 			if compressionEntries != 1 {

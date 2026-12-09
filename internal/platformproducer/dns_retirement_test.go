@@ -6,18 +6,15 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func retirementTestArtifact(t *testing.T, id, kind, generation string, sequence int64, value any) model.PlatformArtifact {
 	t.Helper()
 	raw, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	artifact := model.PlatformArtifact{ID: id, ArtifactKind: kind, ScopeKey: "global", Generation: generation, GenerationSequence: sequence, ContentHash: "sha256:" + id}
-	if json.Unmarshal(raw, &artifact.Content) != nil {
-		t.Fatal("fixture cannot decode")
-	}
+	testkit.Require(t, json.Unmarshal(raw, &artifact.Content) == nil, "fixture cannot decode")
 	return artifact
 }
 
@@ -82,9 +79,7 @@ func TestDNSSelectorRetirementPreservesConstraintsAndExactNormalOrder(t *testing
 			}
 			baseline := retirementTestArtifact(t, "baseline", model.PlatformArtifactKindDNSAnswerBundle, "baseline", 4, map[string]any{"query_views": []platformconfig.DNSQueryView{{NodeID: "dns-a", Zone: "example.test", Records: []model.EdgeDNSRecord{record, {Name: "static.example.test", Type: "A", Values: []string{"1.1.1.1"}}}}}})
 			err := ValidateDNSSelectorRetirement(previous, next, static, oldDNS, newDNS, baseline)
-			if (scenario == "valid") != (err == nil) {
-				t.Fatalf("retirement boundary %s: %v", scenario, err)
-			}
+			testkit.Requiref(t, (scenario == "valid") == (err == nil), "retirement boundary %s: %v", scenario, err)
 		})
 	}
 }

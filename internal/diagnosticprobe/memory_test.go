@@ -7,19 +7,16 @@ import (
 	"time"
 
 	"fugue/internal/livediagnostics"
+	"fugue/internal/testkit"
 )
 
 func TestMemoryCollectorBudgetAllowsCaptureAndAnalysis(t *testing.T) {
 	for _, capture := range []int{5, 60, 120} {
 		session := capture + 30
 		budget := collectorBudget(session, "process-memory-profile")
-		if budget < time.Duration(capture+20)*time.Second || budget >= time.Duration(session)*time.Second {
-			t.Fatalf("memory capture %ds has insufficient or unbounded deadline: %s", capture, budget)
-		}
+		testkit.Requiref(t, !(budget < time.Duration(capture+20)*time.Second || budget >= time.Duration(session)*time.Second), "memory capture %ds has insufficient or unbounded deadline: %s", capture, budget)
 	}
-	if collectorBudget(90, "kubernetes-objects") > 8*time.Second {
-		t.Fatal("profiling relaxed the ordinary collector timeout")
-	}
+	testkit.Require(t, collectorBudget(90, "kubernetes-objects") <= 8*time.Second, "profiling relaxed the ordinary collector timeout")
 }
 
 func TestMemoryProfileRequiresExactBoundedContainer(t *testing.T) {
@@ -70,15 +67,11 @@ func TestMemoryProfileEvidencePreservesIdentityAndReportsMissingCoverage(t *test
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			if (len(got.Gaps) == 0) != (mode == "complete") {
 				t.Fatalf("incorrect evidence completeness: %+v", got.Gaps)
 			}
-			if got.Value.(map[string]any)["peak_cgroup_memory_bytes"] != json.Number("9007199254740993") {
-				t.Fatal("lost memory counter precision")
-			}
+			testkit.Require(t, got.Value.(map[string]any)["peak_cgroup_memory_bytes"] == json.Number("9007199254740993"), "lost memory counter precision")
 		})
 	}
 }

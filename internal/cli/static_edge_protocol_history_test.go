@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fugue/internal/testkit"
 	"reflect"
 	"testing"
 	"time"
@@ -44,16 +45,12 @@ func TestStaticEdgeHistoricalQUICRequirementsPersistAndChangeIntentIdentity(t *t
 	o.RequiredHTTP3Ports = []int{31443, 443, 443}
 	required, err := normalizeStaticEdgeCutover(o)
 	mustNoErr(t, err)
-	if !reflect.DeepEqual(required.RequiredHTTP3Ports, []int{443, 31443}) || staticEdgeCutoverID(required) == staticEdgeCutoverID(base) {
-		t.Fatal("historical coverage not bound to intent")
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(required.RequiredHTTP3Ports, []int{443, 31443}) || staticEdgeCutoverID(required) == staticEdgeCutoverID(base)), "historical coverage not bound to intent")
 	if _, err := runCutoverFixture(required); err != nil {
 		t.Fatal(err)
 	}
 	journal, err := readStaticEdgeCutoverJournal(staticEdgeCutoverID(required))
-	if err != nil || !reflect.DeepEqual(journal.Options.RequiredHTTP3Ports, required.RequiredHTTP3Ports) {
-		t.Fatalf("history lost on resume: %+v %v", journal, err)
-	}
+	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(journal.Options.RequiredHTTP3Ports, required.RequiredHTTP3Ports)), "history lost on resume: %+v %v", journal, err)
 	for _, port := range []int{0, -1, 65536} {
 		o.RequiredHTTP3Ports = []int{port}
 		if _, err := normalizeStaticEdgeCutover(o); err == nil {

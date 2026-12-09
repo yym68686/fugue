@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func platformSequenceTestDB(t *testing.T) *sql.DB {
@@ -117,9 +118,7 @@ func TestPlatformSequencePostgresBoundsHistoryAndSerializesWriters(t *testing.T)
 	defer cancel()
 	capture := &platformSequenceQueryCapture{platformStateDB: db}
 	got, err := pgNextPlatformArtifactGenerationSequence(ctx, capture, "route", "scope", time.Now())
-	if err != nil || got != 100001 {
-		t.Fatalf("restored high-water mark: got=%d err=%v", got, err)
-	}
+	testkit.Requiref(t, !(err != nil || got != 100001), "restored high-water mark: got=%d err=%v", got, err)
 	// Explain the actual allocator UPDATE, then roll back its reservation.
 	tx, err := db.BeginTx(ctx, nil)
 	mustNoErr(t, err)
@@ -133,9 +132,7 @@ func TestPlatformSequencePostgresBoundsHistoryAndSerializesWriters(t *testing.T)
 	var inspect func(map[string]any)
 	inspect = func(plan map[string]any) {
 		if plan["Relation Name"] == "fugue_platform_artifacts" {
-			if plan["Index Name"] != "idx_fugue_platform_artifacts_sequence" || plan["Scan Direction"] != "Backward" {
-				t.Fatalf("history scan is not using the sequence index: %s", raw)
-			}
+			testkit.Requiref(t, !(plan["Index Name"] != "idx_fugue_platform_artifacts_sequence" || plan["Scan Direction"] != "Backward"), "history scan is not using the sequence index: %s", raw)
 			indexed = true
 			examined += plan["Actual Rows"].(float64) * plan["Actual Loops"].(float64)
 		}
@@ -146,9 +143,7 @@ func TestPlatformSequencePostgresBoundsHistoryAndSerializesWriters(t *testing.T)
 		}
 	}
 	inspect(plans[0]["Plan"].(map[string]any))
-	if !indexed || examined != 1 {
-		t.Fatalf("100000 history rows required %v reads (indexed=%t): %s", examined, indexed, raw)
-	}
+	testkit.Requiref(t, !(!indexed || examined != 1), "100000 history rows required %v reads (indexed=%t): %s", examined, indexed, raw)
 	t.Logf("100000 history rows: allocator index rows=%v, execution_ms=%v", examined, plans[0]["Execution Time"])
 
 	type allocation struct {
@@ -213,8 +208,6 @@ func TestPlatformSequencePostgresBoundsHistoryAndSerializesWriters(t *testing.T)
 		t.Fatalf("wanted eight actual concurrent backends, got %d", len(backends))
 	}
 	for i, sequence := range sequences {
-		if sequence != int64(100002+i) {
-			t.Fatalf("concurrent allocations lost order or uniqueness: %v", sequences)
-		}
+		testkit.Requiref(t, sequence == int64(100002+i), "concurrent allocations lost order or uniqueness: %v", sequences)
 	}
 }

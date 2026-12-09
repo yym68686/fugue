@@ -10,15 +10,14 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 func testDNSPositiveRecoveryAfterSourceRevocation(t *testing.T, s *Store, parent model.PlatformArtifact) {
 	t.Helper()
 	now := time.Now().UTC()
 	lkg, err := s.GetPlatformLKG(parent.ArtifactKind, parent.ScopeKey)
-	if err != nil || lkg == nil || lkg.ArtifactID != parent.ID {
-		t.Fatal("positive recovery baseline missing", err)
-	}
+	testkit.Require(t, !(err != nil || lkg == nil || lkg.ArtifactID != parent.ID), "positive recovery baseline missing", err)
 	guard := &platformProducerReleaseGuard{Phase: "rollback", BaselineArtifactID: parent.ID}
 	var state *storeProjection
 
@@ -68,10 +67,6 @@ func testDNSPositiveRecoveryAfterSourceRevocation(t *testing.T, s *Store, parent
 		t.Fatal("recovery accepted corrupt member", err)
 	}
 	current, err := s.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, parent.ScopeKey)
-	if err != nil || !reflect.DeepEqual(current, lkg) {
-		t.Fatal("recovery admission altered positive LKG", err)
-	}
-	if parent.Content["publication_role"] != platformconfig.PublicationRoleCellDNS {
-		t.Fatal("fixture did not exercise DNS-only recovery")
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(current, lkg)), "recovery admission altered positive LKG", err)
+	testkit.Require(t, parent.Content["publication_role"] == platformconfig.PublicationRoleCellDNS, "fixture did not exercise DNS-only recovery")
 }

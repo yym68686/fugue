@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestCompletedInventoryMustCoverThisObservation(t *testing.T) {
@@ -18,12 +19,8 @@ func TestCompletedInventoryMustCoverThisObservation(t *testing.T) {
 	dryRun.Payload = map[string]string{"allow_delete": "false", "dry_run": "true"}
 	incomplete := report
 	incomplete.CompletedAt = nil
-	if HasCompletedInventory(observed, []model.NodeUpdateTask{old, dryRun, incomplete}) {
-		t.Fatal("old, dry-run or partial tasks cannot confirm a new inventory")
-	}
-	if !HasCompletedInventory(observed, []model.NodeUpdateTask{old, report}) {
-		t.Fatal("the completed report covering the observation should confirm it")
-	}
+	testkit.Require(t, !HasCompletedInventory(observed, []model.NodeUpdateTask{old, dryRun, incomplete}), "old, dry-run or partial tasks cannot confirm a new inventory")
+	testkit.Require(t, HasCompletedInventory(observed, []model.NodeUpdateTask{old, report}), "the completed report covering the observation should confirm it")
 }
 
 func TestAutomaticDeleteRequiresPositiveRemovalEvidence(t *testing.T) {
@@ -45,9 +42,7 @@ func TestAutomaticDeleteRequiresPositiveRemovalEvidence(t *testing.T) {
 		{Reason: "missing_control_plane_image", Target: "unsafe"},
 		{Reason: "deleted_image_generation", Target: "safe"},
 	})
-	if len(mixed) != 1 || mixed[0].Target != "safe" {
-		t.Fatalf("automatic delete filter did not preserve only the authorized target: %+v", mixed)
-	}
+	testkit.Requiref(t, !(len(mixed) != 1 || mixed[0].Target != "safe"), "automatic delete filter did not preserve only the authorized target: %+v", mixed)
 }
 
 func TestNodePressureUsesAvailableCapacity(t *testing.T) {
@@ -59,9 +54,7 @@ func TestNodePressureUsesAvailableCapacity(t *testing.T) {
 		FilesystemUsedPercent: 70,
 		Status:                "reported",
 	}
-	if !NodePressure(node) {
-		t.Fatal("expected 90% unavailable capacity to be treated as node pressure")
-	}
+	testkit.Require(t, NodePressure(node), "expected 90% unavailable capacity to be treated as node pressure")
 }
 
 func TestPruneRecoveryRequiresNodeEvidence(t *testing.T) {
@@ -96,9 +89,7 @@ func TestPruneRecoveryRequiresNodeEvidence(t *testing.T) {
 				tc.mutate(&n, &failures)
 			}
 			_, reason := RecoveryBlock(n, updater, failures, now)
-			if reason != tc.want {
-				t.Fatalf("recovery reason=%q, want %q", reason, tc.want)
-			}
+			testkit.Requiref(t, reason == tc.want, "recovery reason=%q, want %q", reason, tc.want)
 		})
 	}
 }

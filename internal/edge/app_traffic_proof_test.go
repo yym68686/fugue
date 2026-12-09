@@ -10,6 +10,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/routeprobe"
 	"fugue/internal/routeproof"
+	"fugue/internal/testkit"
 )
 
 func TestAppTrafficProofRequiresExactAppliedServingBundle(t *testing.T) {
@@ -57,9 +58,7 @@ func TestAppTrafficProofRequiresExactAppliedServingBundle(t *testing.T) {
 			want, err := routeproof.AppTrafficDigest(bundle.Routes[0])
 			mustNoErr(t, err)
 			proof, err := routeprobe.ParseResponse(rec.Result(), nonce, now)
-			if err != nil || proof.AppTrafficDigest != want || proof.Version != bundle.Version || !proof.ValidUntil.Equal(bundle.ValidUntil) || rec.Body.Len() != 0 {
-				t.Fatalf("proof=%+v error=%v", proof, err)
-			}
+			testkit.Requiref(t, !(err != nil || proof.AppTrafficDigest != want || proof.Version != bundle.Version || !proof.ValidUntil.Equal(bundle.ValidUntil) || rec.Body.Len() != 0), "proof=%+v error=%v", proof, err)
 		})
 	}
 }
@@ -73,10 +72,6 @@ func TestAppTrafficProofRejectsReplacedIndex(t *testing.T) {
 	s.mu.Lock()
 	s.snapshot.Healthy, s.snapshot.CaddyAppliedVersion = true, b.Version
 	s.mu.Unlock()
-	if s.appTrafficProofApplied(old) {
-		t.Fatal("replaced index obtained proof")
-	}
-	if !s.appTrafficProofApplied(s.currentRouteIndex()) {
-		t.Fatal("current applied index rejected")
-	}
+	testkit.Require(t, !s.appTrafficProofApplied(old), "replaced index obtained proof")
+	testkit.Require(t, s.appTrafficProofApplied(s.currentRouteIndex()), "current applied index rejected")
 }

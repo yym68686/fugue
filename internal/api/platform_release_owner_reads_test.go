@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestReleaseOwnerReadsOnlyReferencedReplicaSets(t *testing.T) {
@@ -71,17 +72,13 @@ func TestReleaseOwnerReadsOnlyReferencedReplicaSets(t *testing.T) {
 			pods = append(pods, unrelated)
 			var ownerReads, podPages atomic.Int64
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Header.Get("Authorization") != "Bearer synthetic-token" {
-					t.Error("credentials changed")
-				}
+				testkit.Check(t, r.Header.Get("Authorization") == "Bearer synthetic-token", "credentials changed")
 				if r.URL.Path == "/api/v1/pods" {
 					podPages.Add(1)
 					if r.URL.Query().Get("continue") == "" {
 						json.NewEncoder(w).Encode(map[string]any{"items": pods[:1], "metadata": map[string]string{"continue": "page-two"}})
 					} else {
-						if r.URL.Query().Get("continue") != "page-two" {
-							t.Error("pagination token changed")
-						}
+						testkit.Check(t, r.URL.Query().Get("continue") == "page-two", "pagination token changed")
 						json.NewEncoder(w).Encode(map[string]any{"items": pods[1:]})
 					}
 					return
@@ -109,12 +106,8 @@ func TestReleaseOwnerReadsOnlyReferencedReplicaSets(t *testing.T) {
 			now := time.Now().UTC()
 			wantFact, wantProof := (&Server{}).observeReleaseRuntimeReadiness(app, release, true, original, now)
 			gotFact, gotProof := (&Server{}).observeReleaseRuntimeReadiness(app, release, true, got, now)
-			if !reflect.DeepEqual(wantFact, gotFact) || !reflect.DeepEqual(wantProof, gotProof) {
-				t.Fatalf("targeted reads changed readiness: want=%+v got=%+v", wantProof, gotProof)
-			}
-			if scenario == "ready" && !gotProof.Ready || scenario != "ready" && gotProof.Ready {
-				t.Fatal("fixture readiness incorrect", gotProof)
-			}
+			testkit.Requiref(t, !(!reflect.DeepEqual(wantFact, gotFact) || !reflect.DeepEqual(wantProof, gotProof)), "targeted reads changed readiness: want=%+v got=%+v", wantProof, gotProof)
+			testkit.Require(t, !(scenario == "ready" && !gotProof.Ready || scenario != "ready" && gotProof.Ready), "fixture readiness incorrect", gotProof)
 		})
 	}
 }
@@ -174,9 +167,7 @@ func TestReleaseOwnerReadFailuresDoNotPublishPartialSnapshot(t *testing.T) {
 			}
 			afterPods, _ := json.Marshal(snapshot.releasePods)
 			afterOwners, _ := json.Marshal(snapshot.releaseReplicaSets)
-			if string(beforePods) != string(afterPods) || string(beforeOwners) != string(afterOwners) {
-				t.Fatal("failed read changed prior snapshot")
-			}
+			testkit.Require(t, !(string(beforePods) != string(afterPods) || string(beforeOwners) != string(afterOwners)), "failed read changed prior snapshot")
 		})
 	}
 }
@@ -291,9 +282,7 @@ func BenchmarkReleaseOwnerCapture(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		snapshot := managedAppKubeSnapshot{releaseEndpointSlices: map[string][]kubeEndpointSliceEvidence{"service": {slice}}}
-		if err := client.captureReleaseEndpointOwners(context.Background(), &snapshot); err != nil {
-			b.Fatal(err)
-		}
+		testkit.NoErr(b, client.captureReleaseEndpointOwners(context.Background(), &snapshot))
 		for j := range referenced {
 			if _, found := snapshot.releaseReplicaSets[fmt.Sprintf("tenant-example/revision-%d", j)]; !found {
 				b.Fatal("referenced owner missing")

@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestNodeLossUnknownExecutionOverridesStaleReadyDeployment(t *testing.T) {
@@ -33,9 +34,7 @@ func TestNodeLossUnknownExecutionOverridesStaleReadyDeployment(t *testing.T) {
 				pod.Status.Conditions = []kubePodCondition{{Type: "Ready", Status: "Unknown"}}
 			}
 			status := buildManagedAppStatus(runtime.ManagedAppObject{}, app, deployment, true, []kubePod{pod}, nil)
-			if status.Phase != runtime.ManagedAppPhaseProgressing || status.ReadyReplicas != 0 {
-				t.Fatalf("unknown execution was reported ready: %#v", status)
-			}
+			testkit.Requiref(t, !(status.Phase != runtime.ManagedAppPhaseProgressing || status.ReadyReplicas != 0), "unknown execution was reported ready: %#v", status)
 			for _, condition := range status.Conditions {
 				if condition.Type == "NodeExecutionUnknown" && condition.Status == "True" {
 					return
@@ -77,9 +76,7 @@ func TestDisconnectedPodCleanupRequiresTerminalStateAndUID(t *testing.T) {
 			err := (&Service{}).cleanupStrandedPodsBySelector(t.Context(), &kubeClient{baseURL: server.URL, client: server.Client()}, "tenant-example", "app=example", "app")
 			mustNoErr(t, err)
 			want := 0 // API terminal phase alone also cannot fence an unavailable node.
-			if deletes != want {
-				t.Fatalf("%s deletion count %d, want %d", phase, deletes, want)
-			}
+			testkit.Requiref(t, deletes == want, "%s deletion count %d, want %d", phase, deletes, want)
 		})
 	}
 }
@@ -114,9 +111,7 @@ func TestFailoverCannotUseMissingPodOrNewNodeIdentityAsTerminationProof(t *testi
 			defer server.Close()
 			proof := appFailoverSource{RuntimeID: "runtime_source", Nodes: map[string]string{"worker-old": "old-node-uid"}}
 			err := verifyAppFailoverSourceStopped(t.Context(), &kubeClient{baseURL: server.URL, client: server.Client()}, model.App{ID: "app_example", TenantID: "tenant_example"}, proof)
-			if (err == nil) != (scenario == "confirmed-stop") {
-				t.Fatalf("%s: %v", scenario, err)
-			}
+			testkit.Requiref(t, (err == nil) == (scenario == "confirmed-stop"), "%s: %v", scenario, err)
 		})
 	}
 }

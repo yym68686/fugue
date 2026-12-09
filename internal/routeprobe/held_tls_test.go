@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"fmt"
+	"fugue/internal/testkit"
 	"io"
 	"net"
 	"net/http"
@@ -35,29 +36,19 @@ func TestHeldTLSNeverReconnects(t *testing.T) {
 	roots.AddCert(srv.Certificate())
 	address := netip.MustParseAddrPort(srv.Listener.Addr().String())
 	conn, err := OpenHeldTLS(context.Background(), address, address.Addr().String(), roots)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer conn.Close()
 	source := conn.Source()
 	digest := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(body)))
 	for i := 0; i < 3; i++ {
-		if err := conn.Serving(context.Background(), "/", digest); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, conn.Serving(context.Background(), "/", digest))
 	}
-	if conn.Source() != source || connections.Load() != 1 {
-		t.Fatal("three requests did not retain exactly one TLS connection")
-	}
+	testkit.Require(t, !(conn.Source() != source || connections.Load() != 1), "three requests did not retain exactly one TLS connection")
 	forceClose.Store(true)
 	for i := 0; i < 2; i++ {
-		if conn.Serving(context.Background(), "/", digest) == nil {
-			t.Fatal("closed connection was accepted as a retained session")
-		}
+		testkit.Require(t, conn.Serving(context.Background(), "/", digest) != nil, "closed connection was accepted as a retained session")
 	}
-	if connections.Load() != 1 {
-		t.Fatal("replacement TCP socket was opened")
-	}
+	testkit.Require(t, connections.Load() == 1, "replacement TCP socket was opened")
 }
 
 func TestHeldTLSRequiresTrustedCertificateAndExactBody(t *testing.T) {
@@ -77,13 +68,9 @@ func TestHeldTLSRequiresTrustedCertificateAndExactBody(t *testing.T) {
 		t.Fatal("wrong SNI accepted")
 	}
 	conn, err := OpenHeldTLS(context.Background(), addr, addr.Addr().String(), roots)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer conn.Close()
-	if conn.Serving(context.Background(), "/", fmt.Sprintf("sha256:%x", sha256.Sum256([]byte("expected")))) == nil {
-		t.Fatal("incorrect body accepted")
-	}
+	testkit.Require(t, conn.Serving(context.Background(), "/", fmt.Sprintf("sha256:%x", sha256.Sum256([]byte("expected")))) != nil, "incorrect body accepted")
 	if _, err := conn.ActiveProof(context.Background(), "/", "node", "group"); err == nil {
 		t.Fatal("ordinary HTTP success accepted as active route evidence")
 	}

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -25,13 +26,9 @@ func TestLogCheckpointCohortSeedPreservesUndiscoveredAndCompactedPositions(t *te
 	lease, owner, state, binding := cohortSeedFixture(t, now)
 	seed, err := owner.makeCohortSeed(t.Context(), binding)
 	mustNoErr(t, err)
-	if lease.lease.ResourceVersion != binding.ResourceVersion {
-		t.Fatal("inert seed mutated the predecessor")
-	}
+	testkit.Require(t, lease.lease.ResourceVersion == binding.ResourceVersion, "inert seed mutated the predecessor")
 	loaded, err := decodeCohortSeed(seed, binding)
-	if err != nil || !reflect.DeepEqual(loaded, state) {
-		t.Fatalf("seed lost exact or compacted state: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(loaded, state)), "seed lost exact or compacted state: %v", err)
 	c := kubernetesLogCollector{restored: loaded.Sources, replayFloor: loaded.ReplayFloor, replayFilter: loaded.ReplayFilter}
 	if actual := c.restoreCursor("undiscovered-container", now.Add(time.Hour)); actual.Time.UnixNano() != state.Sources[logCheckpointKey("undiscovered-container")].Time ||
 		len(actual.RecoveryBoundary) != 1 || !actual.RecoveringRotation {
@@ -112,16 +109,12 @@ func TestLogCheckpointCohortSeedPublishesOnePrivateSlot(t *testing.T) {
 	raw, err := os.ReadFile(path)
 	mustNoErr(t, err)
 	got, err := decodeCohortSeed(raw, binding)
-	if err != nil || !reflect.DeepEqual(state, got) {
-		t.Fatalf("seed changed checkpoint: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(state, got)), "seed changed checkpoint: %v", err)
 	other := binding
 	other.NodeUID = "different-node-uid"
 	mustNoErr(t, owner.stageCohortSeed(t.Context(), other))
 	existing, err := os.ReadFile(path)
-	if err != nil || !bytes.Equal(raw, existing) {
-		t.Fatalf("previously staged seed was changed: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || !bytes.Equal(raw, existing)), "previously staged seed was changed: %v", err)
 	newRaw, err := owner.readStagedCohortSeed(other)
 	mustNoErr(t, err)
 	if _, err := decodeCohortSeed(newRaw, binding); err == nil {
@@ -138,9 +131,7 @@ func TestLogCheckpointSeedRequiresDrainedRetainedJournal(t *testing.T) {
 	assertNoSeed := func(dir string, want string) {
 		t.Helper()
 		err := owner.stageDrainedCohortSeed(ctx, binding, dir, budget)
-		if err == nil || !strings.Contains(err.Error(), want) {
-			t.Fatalf("staging should fail with %q: %v", want, err)
-		}
+		testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), want)), "staging should fail with %q: %v", want, err)
 		if _, err := os.Stat(seed); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("rejected staging left a visible seed: %v", err)
 		}
@@ -171,9 +162,7 @@ func TestLogCheckpointSeedRequiresDrainedRetainedJournal(t *testing.T) {
 	for range 2 {
 		mustNoErr(t, owner.stageDrainedCohortSeed(ctx, binding, journal, budget))
 	}
-	if lease.lease.ResourceVersion != binding.ResourceVersion {
-		t.Fatal("staging rewrote the predecessor Lease")
-	}
+	testkit.Require(t, lease.lease.ResourceVersion == binding.ResourceVersion, "staging rewrote the predecessor Lease")
 }
 
 func TestLogCheckpointStagesOtherNodesWithAnExplicitStorageBound(t *testing.T) {
@@ -247,9 +236,7 @@ func TestLogCheckpointCohortPreparationIsInertAndCASFenced(t *testing.T) {
 			})
 			err = receiver.prepareCohortReceiver(t.Context(), &ownerBackup, nodes, uid, binding)
 			if test != "valid" {
-				if err == nil || api.lease.ResourceVersion != "1" || api.lease.Annotations[logCheckpointSeedPointerAnnotation] != "" {
-					t.Fatalf("failed condition committed receiver state: %v", err)
-				}
+				testkit.Requiref(t, !(err == nil || api.lease.ResourceVersion != "1" || api.lease.Annotations[logCheckpointSeedPointerAnnotation] != ""), "failed condition committed receiver state: %v", err)
 				if test == "CAS failure" {
 					api.updateErr = nil
 					mustNoErr(t, receiver.prepareCohortReceiver(t.Context(), &ownerBackup, nodes, uid, binding))
@@ -267,15 +254,11 @@ func TestLogCheckpointCohortPreparationIsInertAndCASFenced(t *testing.T) {
 			raw, err := receiver.readDiskCheckpoint(api.lease.Annotations[logCheckpointSeedPointerAnnotation])
 			mustNoErr(t, err)
 			decoded, err := decodeLogCheckpoint(string(raw))
-			if err != nil || !reflect.DeepEqual(decoded, state) {
-				t.Fatalf("wrong receiver positions: %v", err)
-			}
+			testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(decoded, state)), "wrong receiver positions: %v", err)
 			if _, acquired, err := receiver.acquire(t.Context(), now); err != nil || acquired || api.lease.ResourceVersion != rv {
 				t.Fatalf("staged progress authorized collection: acquired=%t err=%v", acquired, err)
 			}
-			if lease.lease.ResourceVersion != binding.ResourceVersion {
-				t.Fatal("preparation modified the predecessor")
-			}
+			testkit.Require(t, lease.lease.ResourceVersion == binding.ResourceVersion, "preparation modified the predecessor")
 		})
 	}
 }
@@ -316,9 +299,7 @@ func TestLogCheckpointReceiverImportsExactBytesWithoutPredecessorVolume(t *testi
 	raw, err := receiver.readDiskCheckpoint(api.lease.Annotations[logCheckpointSeedPointerAnnotation])
 	mustNoErr(t, err)
 	got, err := decodeLogCheckpoint(string(raw))
-	if err != nil || !reflect.DeepEqual(original, got) {
-		t.Fatalf("cross-volume prepare did not preserve the checkpoint: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(original, got)), "cross-volume prepare did not preserve the checkpoint: %v", err)
 	if _, allowed, err := receiver.acquire(t.Context(), now); err != nil || allowed {
 		t.Fatalf("import authorized collection: allowed=%t err=%v", allowed, err)
 	}
@@ -333,9 +314,7 @@ func cohortSeedFixture(t *testing.T, now time.Time) (*checkpointLeaseAPI, *logCh
 	lease := &checkpointLeaseAPI{}
 	legacy := checkpointStore(t, lease)
 	state, acquired, err := legacy.acquire(t.Context(), now)
-	if err != nil || !acquired {
-		t.Fatal(acquired, err)
-	}
+	testkit.Require(t, !(err != nil || !acquired), acquired, err)
 	lease.lease.UID = "lease-identity"
 	legacy.lease.UID = lease.lease.UID
 	mustNoErr(t, legacy.save(t.Context(), state, now, true))

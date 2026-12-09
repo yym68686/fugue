@@ -20,6 +20,7 @@ import (
 
 	"fugue/internal/frontnetwork"
 	"fugue/internal/observationdiagnostics"
+	"fugue/internal/testkit"
 	appsv1 "k8s.io/api/apps/v1"
 	authv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -40,28 +41,20 @@ func diagnosticKindClient(t *testing.T) (*kubernetes.Clientset, *rest.Config) {
 	if path == "" {
 		t.Skip("set FUGUE_TEST_DIAGNOSTIC_KIND_KUBECONFIG for the disposable kind rehearsal")
 	}
-	if !filepath.IsAbs(path) {
-		t.Fatal("explicit absolute kubeconfig path required")
-	}
+	testkit.Require(t, filepath.IsAbs(path), "explicit absolute kubeconfig path required")
 	raw, err := clientcmd.LoadFromFile(path)
 	mustRehearse(t, "load kind kubeconfig", err)
 	name := raw.CurrentContext
 	selected := raw.Contexts[name]
-	if !strings.HasPrefix(name, "kind-fugue-diagnostic-") || selected == nil ||
-		selected.Cluster != name || len(raw.Clusters) != 1 || len(raw.Contexts) != 1 {
-		t.Fatal("expected a single disposable kind-fugue-diagnostic-* context")
-	}
+	testkit.Require(t, !(!strings.HasPrefix(name, "kind-fugue-diagnostic-") || selected == nil ||
+		selected.Cluster != name || len(raw.Clusters) != 1 || len(raw.Contexts) != 1), "expected a single disposable kind-fugue-diagnostic-* context")
 	cluster := raw.Clusters[name]
-	if cluster == nil || cluster.ProxyURL != "" || cluster.InsecureSkipTLSVerify || len(cluster.CertificateAuthorityData) == 0 {
-		t.Fatal("expected an embedded kind API trust root without a proxy")
-	}
+	testkit.Require(t, !(cluster == nil || cluster.ProxyURL != "" || cluster.InsecureSkipTLSVerify || len(cluster.CertificateAuthorityData) == 0), "expected an embedded kind API trust root without a proxy")
 	target, err := url.Parse(cluster.Server)
 	mustRehearse(t, "parse kind API URL", err)
 	ip, err := netip.ParseAddr(target.Hostname())
-	if err != nil || !ip.IsLoopback() || target.Scheme != "https" || target.Port() == "" ||
-		target.User != nil || target.Path != "" || target.RawQuery != "" || target.Fragment != "" {
-		t.Fatal("kind API server must be a literal HTTPS loopback endpoint")
-	}
+	testkit.Require(t, !(err != nil || !ip.IsLoopback() || target.Scheme != "https" || target.Port() == "" ||
+		target.User != nil || target.Path != "" || target.RawQuery != "" || target.Fragment != ""), "kind API server must be a literal HTTPS loopback endpoint")
 	cfg, err := clientcmd.NewDefaultClientConfig(*raw, &clientcmd.ConfigOverrides{}).ClientConfig()
 	mustRehearse(t, "open kind kubeconfig", err)
 	cfg.Proxy = func(*http.Request) (*url.URL, error) { return nil, nil }
@@ -70,9 +63,7 @@ func diagnosticKindClient(t *testing.T) (*kubernetes.Clientset, *rest.Config) {
 	mustRehearse(t, "open kind admin client", err)
 	nodes, err := admin.CoreV1().Nodes().List(t.Context(), metav1.ListOptions{})
 	mustRehearse(t, "inspect the local kind node", err)
-	if len(nodes.Items) != 1 || nodes.Items[0].Name != strings.TrimPrefix(name, "kind-")+"-control-plane" {
-		t.Fatal("expected the disposable single-node kind control plane")
-	}
+	testkit.Require(t, !(len(nodes.Items) != 1 || nodes.Items[0].Name != strings.TrimPrefix(name, "kind-")+"-control-plane"), "expected the disposable single-node kind control plane")
 	return admin, cfg
 }
 
@@ -150,9 +141,7 @@ func TestRealKubernetesPodBoundEnrollment(t *testing.T) {
 	reviewerClient, err := kubernetes.NewForConfig(reviewCfg)
 	mustRehearse(t, "open scoped reviewer client", err)
 	_, err = reviewerClient.CoreV1().Secrets(ns.Name).Get(ctx, "not-a-secret", metav1.GetOptions{})
-	if !apierrors.IsForbidden(err) {
-		t.Fatal("reviewer must not be authorized to read Secrets")
-	}
+	testkit.Require(t, apierrors.IsForbidden(err), "reviewer must not be authorized to read Secrets")
 	kube, err := newKubeCluster(reviewCfg)
 	mustRehearse(t, "open issuer Kubernetes client", err)
 
@@ -212,9 +201,7 @@ func TestRealKubernetesPodBoundEnrollment(t *testing.T) {
 	roots.AddCert(ca)
 	_, err = leaf.Verify(x509.VerifyOptions{Roots: roots, DNSName: name, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}})
 	mustRehearse(t, "verify signed Pod-scoped server leaf", err)
-	if len(leaf.DNSNames) != 1 || len(leaf.ExtKeyUsage) != 1 {
-		t.Fatal("the fixture leaf was authorized for more than one identity or use")
-	}
+	testkit.Require(t, !(len(leaf.DNSNames) != 1 || len(leaf.ExtKeyUsage) != 1), "the fixture leaf was authorized for more than one identity or use")
 
 	template.NodeName = pod.Spec.NodeName
 	unowned, err := pods.Create(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "unowned"}, Spec: template}, create)
@@ -350,8 +337,6 @@ func rehearseMutualTLS(t *testing.T, ctx context.Context, signer *Issuer, namesp
 		data, err := io.ReadAll(io.LimitReader(resp.Body, 256))
 		_ = resp.Body.Close()
 		mustRehearse(t, "read diagnostic response", err)
-		if resp.StatusCode != tc.want || tc.want == http.StatusOK && string(data) != "{\"ready\":true}\n" {
-			t.Fatalf("%s returned %d; want %d", tc.label, resp.StatusCode, tc.want)
-		}
+		testkit.Requiref(t, !(resp.StatusCode != tc.want || tc.want == http.StatusOK && string(data) != "{\"ready\":true}\n"), "%s returned %d; want %d", tc.label, resp.StatusCode, tc.want)
 	}
 }

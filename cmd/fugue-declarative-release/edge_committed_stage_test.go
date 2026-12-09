@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/releaseguardian"
+	"fugue/internal/testkit"
 )
 
 func TestCommittedConfigurationRefreshMustBindSameImmutableCodeRelease(t *testing.T) {
@@ -21,9 +22,7 @@ func TestCommittedConfigurationRefreshMustBindSameImmutableCodeRelease(t *testin
 		CurrentWorkerSourceSHA: stage.WorkerSourceSHA, CurrentWorkerImageDigest: stage.WorkerImageDigest, PreviousRecordDigest: digest("8"), PreviousWorkerSlot: releaseguardian.AuthoritySlotA,
 		PreviousFrontGeneration: 11, PreviousBundleGeneration: "prior-config.p10.r0", PreviousWorkerSourceSHA: strings.Repeat("9", 40), PreviousWorkerImageDigest: digest("a"), AuthorityEpoch: 7}
 	resolved, ok := resolveCommittedStage(current, stage, candidate)
-	if !ok || resolved.CandidateRecordDigest != candidate.RecordDigest || !edgeCurrentAuthorityMatchesCandidate(current, resolved) {
-		t.Fatal("committed configuration refresh was mistaken for a different code release")
-	}
+	testkit.Require(t, !(!ok || resolved.CandidateRecordDigest != candidate.RecordDigest || !edgeCurrentAuthorityMatchesCandidate(current, resolved)), "committed configuration refresh was mistaken for a different code release")
 	for _, mutate := range []func(*releaseguardian.CandidateAuthority){
 		func(value *releaseguardian.CandidateAuthority) { value.ReleaseRecordDigest = digest("b") },
 		func(value *releaseguardian.CandidateAuthority) { value.WorkerSourceSHA = strings.Repeat("c", 40) },

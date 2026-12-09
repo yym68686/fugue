@@ -12,6 +12,7 @@ import (
 
 	"fugue/internal/inputarchive"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 const hotRouteTestTextSource = ` CROSS JOIN LATERAL (SELECT content_json::text AS compiler_input_source_text OFFSET 0) hot_source`
@@ -56,22 +57,16 @@ func TestHotRouteReadProjectionPostgresMatchesFullSource(t *testing.T) {
 			}
 			// Unsafe ignored numbers must not disappear behind a tiny projection.
 			var parsed map[string]any
-			if json.Unmarshal(full, &parsed) != nil && string(full) != string(projected) {
-				t.Fatal("unsafe source was projected instead of keeping original rejection")
-			}
+			testkit.Require(t, !(json.Unmarshal(full, &parsed) != nil && string(full) != string(projected)), "unsafe source was projected instead of keeping original rejection")
 		}
 	}
 	// Small, nonobject and unrelated sources retain their full representation.
 	for _, kind := range []string{model.PlatformArtifactKindEdgeRouteBundle, model.PlatformArtifactKindCaddyRouteConfig, model.PlatformArtifactKindPolicySnapshot} {
 		for _, content := range []string{`null`, `[]`, `{"ignored":42}`, `{"ignored":"` + strings.Repeat("x", 80<<10) + `"}`} {
 			var same bool
-			if err := tx.QueryRow(`SELECT (`+compilerInputHotReadProjection+`)=compiler_input_source_text
- FROM (SELECT $1::text AS artifact_kind,$2::jsonb AS content_json) source`+hotRouteTestTextSource, kind, content).Scan(&same); err != nil {
-				t.Fatal(err)
-			}
-			if (kind == model.PlatformArtifactKindPolicySnapshot || len(content) < 65536) && !same {
-				t.Fatal("fallback representation changed")
-			}
+			testkit.NoErr(t, tx.QueryRow(`SELECT (`+compilerInputHotReadProjection+`)=compiler_input_source_text
+ FROM (SELECT $1::text AS artifact_kind,$2::jsonb AS content_json) source`+hotRouteTestTextSource, kind, content).Scan(&same))
+			testkit.Require(t, !((kind == model.PlatformArtifactKindPolicySnapshot || len(content) < 65536) && !same), "fallback representation changed")
 		}
 	}
 }
@@ -118,21 +113,15 @@ func TestHotRouteReadProjectionPostgresMeasuresTransport(t *testing.T) {
 				for i := 0; i < 16; i++ {
 					var raw []byte
 					var original int64
-					if err := tx.QueryRow(`SELECT (`+field+`),octet_length(compiler_input_source_text)
- FROM fugue_platform_artifacts`+hotRouteTestTextSource+` WHERE id=$1`, fmt.Sprintf("neutral-measurement-%t", objects)).Scan(&raw, &original); err != nil {
-						t.Fatal(err)
-					}
+					testkit.NoErr(t, tx.QueryRow(`SELECT (`+field+`),octet_length(compiler_input_source_text)
+ FROM fugue_platform_artifacts`+hotRouteTestTextSource+` WHERE id=$1`, fmt.Sprintf("neutral-measurement-%t", objects)).Scan(&raw, &original))
 					got, err := decodeCompilerInputHotBatchArtifact(source, raw, metadata, original)
-					if err != nil || projected && !reflect.DeepEqual(want, got) {
-						t.Fatal("transport projection changed dependency result", err)
-					}
+					testkit.Require(t, !(err != nil || projected && !reflect.DeepEqual(want, got)), "transport projection changed dependency result", err)
 					want = got
 					bytes += len(raw)
 				}
 				t.Logf("projected=%t rows=16 sourceBytes=%d returnedBytes=%d query+decode=%s", projected, len(content)*16, bytes, time.Since(started))
-				if projected && bytes >= len(content)*4 {
-					t.Fatal("irrelevant wide view was still transported")
-				}
+				testkit.Require(t, !(projected && bytes >= len(content)*4), "irrelevant wide view was still transported")
 				_ = tx.Rollback()
 			}
 		})
@@ -157,18 +146,12 @@ func TestHotRouteReadProjectionPostgresDeepSourcesKeepOriginalDecoder(t *testing
  FROM (SELECT 'edge_route_bundle'::text AS artifact_kind, pg_temp.neutral_deep_route($1) AS content_json) source`+hotRouteTestTextSource, depth).Scan(&full, &projected); err != nil {
 			t.Fatal("deep source fallback", depth, err)
 		}
-		if depth >= 64 && string(full) != string(projected) {
-			t.Fatal("deep source bypassed the original decoder", depth)
-		}
-		if depth < 64 && len(projected) >= len(full) {
-			t.Fatal("shallow boundary did not use the projection", depth)
-		}
+		testkit.Require(t, !(depth >= 64 && string(full) != string(projected)), "deep source bypassed the original decoder", depth)
+		testkit.Require(t, !(depth < 64 && len(projected) >= len(full)), "shallow boundary did not use the projection", depth)
 		var fullValue map[string]any
 		fullErr := json.Unmarshal(full, &fullValue)
 		a := model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle}
 		gotErr := decodeCompilerInputHotArtifactJSON(&a, projected, []byte(`{}`))
-		if (fullErr == nil) != (gotErr == nil) {
-			t.Fatal("original depth refusal changed", depth, fullErr, gotErr)
-		}
+		testkit.Require(t, (fullErr == nil) == (gotErr == nil), "original depth refusal changed", depth, fullErr, gotErr)
 	}
 }

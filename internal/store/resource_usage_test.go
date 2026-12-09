@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestRecordResourceUsageSamplesPrunesAndListsByTarget(t *testing.T) {
@@ -47,9 +48,7 @@ func TestRecordResourceUsageSamplesPrunesAndListsByTarget(t *testing.T) {
 
 	samples, err := s.ListResourceUsageSamples(tenant.ID, model.ClusterNodeWorkloadKindApp, "app_a", time.Time{})
 	mustNoErr(t, err)
-	if len(samples) != 1 {
-		t.Fatalf("expected one current app sample, got %+v", samples)
-	}
+	testkit.Requiref(t, len(samples) == 1, "expected one current app sample, got %+v", samples)
 	if samples[0].CPUMilliCores == nil || *samples[0].CPUMilliCores != recentCPU {
 		t.Fatalf("expected recent cpu sample %d, got %+v", recentCPU, samples[0].CPUMilliCores)
 	}

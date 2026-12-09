@@ -15,6 +15,7 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func postgresMemorySamples(now time.Time, mib int64, count int) []model.ResourceUsageSample {
@@ -49,19 +50,13 @@ func TestManagedPostgresAutoMemoryRecommendation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			current := kubeResourceRequirements{Requests: map[string]string{"cpu": "100m", "memory": fmtMemory(tc.request)}, Limits: map[string]string{"cpu": "250m", "memory": "2Gi"}}
 			target, err := managedPostgresAutoMemoryRequestTarget(current, postgresMemorySamples(now, tc.usage, tc.count), now.Add(-tc.age), now)
-			if (err != nil) != tc.wantErr {
-				t.Fatalf("target=%+v err=%v", target, err)
-			}
+			testkit.Requiref(t, (err != nil) == tc.wantErr, "target=%+v err=%v", target, err)
 			if tc.want == 0 {
-				if target != nil {
-					t.Fatalf("unexpected target %+v", target)
-				}
+				testkit.Requiref(t, target == nil, "unexpected target %+v", target)
 				return
 			}
 			want := model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: tc.want, CPULimitMilliCores: 250, MemoryLimitMebibytes: 2048}
-			if target == nil || *target != want {
-				t.Fatalf("target=%+v want=%+v", target, want)
-			}
+			testkit.Requiref(t, !(target == nil || *target != want), "target=%+v want=%+v", target, want)
 		})
 	}
 }
@@ -97,9 +92,7 @@ func TestManagedPostgresAutoMemoryRejectsInvalidMetrics(t *testing.T) {
 				}
 			}
 			target, err := managedPostgresAutoMemoryRequestTarget(current, samples, now.Add(-72*time.Hour), now)
-			if target != nil || (kind == "overflow" && err == nil) {
-				t.Fatalf("target=%+v err=%v", target, err)
-			}
+			testkit.Requiref(t, !(target != nil || (kind == "overflow" && err == nil)), "target=%+v err=%v", target, err)
 		})
 	}
 }
@@ -142,9 +135,7 @@ func TestManagedPostgresAutoMemoryFencesIdentityAndEnvelope(t *testing.T) {
 	final, err := executeManagedPostgresResizeStages(context.Background(), target, config.ManagedPostgresInPlaceResizeConfig{Enabled: true, MemoryRequestDownscaleEnabled: true}, time.Second, time.Millisecond, f.hooks())
 	mustNoErr(t, err)
 	mustNoErr(t, validateManagedPostgresAutomaticMemoryTarget(actor, final, target))
-	if f.patchCalls != 1 || final.Observation.PodUID != f.initialPodUID || final.Observation.RestartCount != f.initialRestartCount || final.Observation.ContainerStartedAt != f.initialStartedAt {
-		t.Fatal("memory resize changed Pod/process identity")
-	}
+	testkit.Require(t, !(f.patchCalls != 1 || final.Observation.PodUID != f.initialPodUID || final.Observation.RestartCount != f.initialRestartCount || final.Observation.ContainerStartedAt != f.initialStartedAt), "memory resize changed Pod/process identity")
 }
 
 func TestManagedPostgresAutoMemoryPreservesUnlimitedCPU(t *testing.T) {
@@ -162,9 +153,7 @@ func TestManagedPostgresAutoMemoryPreservesUnlimitedCPU(t *testing.T) {
 	if _, set := final.Observation.DesiredResources.Limits["cpu"]; set {
 		t.Fatal("memory resize synthesized a CPU limit")
 	}
-	if f.patchCalls != 1 || final.Observation.PodUID != f.initialPodUID || final.Observation.RestartCount != f.initialRestartCount {
-		t.Fatal("unexpected mutation/restart")
-	}
+	testkit.Require(t, !(f.patchCalls != 1 || final.Observation.PodUID != f.initialPodUID || final.Observation.RestartCount != f.initialRestartCount), "unexpected mutation/restart")
 	changed := cloneKubeResourceRequirements(target)
 	changed.Limits["cpu"] = "200m"
 	if err := validateManagedPostgresAutomaticMemoryTarget(actor, f.snapshot, changed); err == nil {
@@ -196,9 +185,7 @@ func TestManagedPostgresAutoMemoryRecoveryWaitsWithoutRepatch(t *testing.T) {
 	hooks.AcceptedBaseline = &baseline
 	final, err := executeManagedPostgresResizeStages(context.Background(), target, config.ManagedPostgresInPlaceResizeConfig{Enabled: true, RecoveryEnabled: true, MemoryRequestUpscaleEnabled: true}, time.Second, time.Millisecond, hooks)
 	mustNoErr(t, err)
-	if f.patchCalls != 0 || f.waitCalls == 0 || final.Observation.PodUID != f.initialPodUID || final.Observation.RestartCount != f.initialRestartCount {
-		t.Fatal("recovery replayed resize or changed process identity")
-	}
+	testkit.Require(t, !(f.patchCalls != 0 || f.waitCalls == 0 || final.Observation.PodUID != f.initialPodUID || final.Observation.RestartCount != f.initialRestartCount), "recovery replayed resize or changed process identity")
 }
 
 func TestManagedPostgresAutoMemoryRecoveryFencesAcceptedIdentity(t *testing.T) {
@@ -278,19 +265,13 @@ func TestManagedPostgresAutoMemoryWithoutEligibleServicesSkipsStore(t *testing.T
 
 func TestManagedPostgresAutoMemoryNodePressure(t *testing.T) {
 	var node kubeNode
-	if validateManagedPostgresAutoMemoryNode(node, false, true) == nil {
-		t.Fatal("missing node accepted")
-	}
+	testkit.Require(t, validateManagedPostgresAutoMemoryNode(node, false, true) != nil, "missing node accepted")
 	node.Status.Conditions = []kubeNodeCondition{{Type: "Ready", Status: "True"}, {Type: "MemoryPressure", Status: "True"}}
-	if validateManagedPostgresAutoMemoryNode(node, true, true) == nil || validateManagedPostgresAutoMemoryNode(node, true, false) != nil {
-		t.Fatal("pressure guard did not distinguish downscale from upscale")
-	}
+	testkit.Require(t, !(validateManagedPostgresAutoMemoryNode(node, true, true) == nil || validateManagedPostgresAutoMemoryNode(node, true, false) != nil), "pressure guard did not distinguish downscale from upscale")
 	node.Status.Conditions[1].Status = "False"
 	mustNoErr(t, validateManagedPostgresAutoMemoryNode(node, true, true))
 	node.Status.Conditions = node.Status.Conditions[:1]
-	if validateManagedPostgresAutoMemoryNode(node, true, true) == nil {
-		t.Fatal("unknown pressure admitted")
-	}
+	testkit.Require(t, validateManagedPostgresAutoMemoryNode(node, true, true) != nil, "unknown pressure admitted")
 }
 
 func TestManagedPostgresAutoMemoryInitFloorNeverMutates(t *testing.T) {
@@ -365,18 +346,12 @@ func TestReconcileManagedPostgresAutoMemoryQueuesIndependentlyOfAppMode(t *testi
 		t.Fatalf("default database policy did not queue: queued=%v err=%v", queued, err)
 	}
 	ops, err := st.ListOperationsByApp(tenant.ID, false, app.ID)
-	if err != nil || len(ops) != 1 {
-		t.Fatalf("ops=%+v err=%v", ops, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(ops) != 1), "ops=%+v err=%v", ops, err)
 	op := ops[0]
-	if op.Type != model.OperationTypeDatabaseResize || op.ServiceID != service.ID || op.DesiredSpec.Postgres.RuntimeResources.MemoryMebibytes != 768 || op.RequestedByID != managedPostgresMemoryActor(f.snapshot, 1024) {
-		t.Fatalf("unexpected operation %+v", op)
-	}
+	testkit.Requiref(t, !(op.Type != model.OperationTypeDatabaseResize || op.ServiceID != service.ID || op.DesiredSpec.Postgres.RuntimeResources.MemoryMebibytes != 768 || op.RequestedByID != managedPostgresMemoryActor(f.snapshot, 1024)), "unexpected operation %+v", op)
 	if queued, err := s.reconcileManagedPostgresAutoMemoryRequest(context.Background(), client, app); err != nil || queued || reads != 6 {
 		t.Fatalf("active operation not deduplicated: queued=%v reads=%d err=%v", queued, reads, err)
 	}
 	stored, err := st.GetBackingService(service.ID)
-	if err != nil || !reflect.DeepEqual(stored.Spec.Postgres, original) {
-		t.Fatal("queueing changed unverified database resources")
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(stored.Spec.Postgres, original)), "queueing changed unverified database resources")
 }

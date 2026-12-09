@@ -13,6 +13,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestSafeRolloutBindsVerifiedRevisionAndPreservesCanonicalIdentity(t *testing.T) {
@@ -21,9 +22,7 @@ func TestSafeRolloutBindsVerifiedRevisionAndPreservesCanonicalIdentity(t *testin
 			t.Parallel()
 			st, _, app, op := newSafeRolloutTestState(t)
 			op, claimed, err := st.TryClaimPendingOperation(op.ID)
-			if err != nil || !claimed {
-				t.Fatal("claim", err)
-			}
+			testkit.Require(t, !(err != nil || !claimed), "claim", err)
 			app.Spec.RuntimeID = "runtime"
 			app.Spec.Env = map[string]string{"OPTIONAL_SETTING": "", "NORMAL_SETTING": "configured"}
 			svc := &Service{Store: st, Renderer: runtime.Renderer{StrictDrain: runtime.DefaultStrictDrainConfig()}}
@@ -135,39 +134,27 @@ func TestSafeRolloutBindsVerifiedRevisionAndPreservesCanonicalIdentity(t *testin
 			err = svc.bindSafeRolloutWorkload(context.Background(), client, op, state, objects)
 			valid := scenario == "kubernetes_serialization" || scenario == "valid" || scenario == "defaults" || scenario == "omitted_zero_delay"
 			if !valid {
-				if err == nil {
-					t.Fatal("invalid binding accepted")
-				}
+				testkit.Require(t, err != nil, "invalid binding accepted")
 				stored, _ := st.GetAppRelease(app.TenantID, true, release.ID)
-				if stored.RevisionWorkload != nil {
-					t.Fatal("rejected identity was written")
-				}
+				testkit.Require(t, stored.RevisionWorkload == nil, "rejected identity was written")
 				return
 			}
 			mustNoErr(t, err)
 			binding := state.Candidate.RevisionWorkload
-			if binding == nil || binding.OperationID != op.ID || binding.DeploymentUID != "deployment-uid" || binding.ServiceUID != "service-uid" || binding.BoundAt.IsZero() {
-				t.Fatalf("incomplete binding: %+v", binding)
-			}
+			testkit.Requiref(t, !(binding == nil || binding.OperationID != op.ID || binding.DeploymentUID != "deployment-uid" || binding.ServiceUID != "service-uid" || binding.BoundAt.IsZero()), "incomplete binding: %+v", binding)
 			aligned := svc.safeRolloutApplyCanonicalStableFields(context.Background(), app, state.Candidate, "aligned")
 			aligned, err = st.UpdateAppRelease(aligned)
 			mustNoErr(t, err)
-			if aligned.DeploymentName == binding.DeploymentName || !reflect.DeepEqual(aligned.RevisionWorkload, binding) {
-				t.Fatal("canonical alignment rewrote immutable revision")
-			}
+			testkit.Require(t, !(aligned.DeploymentName == binding.DeploymentName || !reflect.DeepEqual(aligned.RevisionWorkload, binding)), "canonical alignment rewrote immutable revision")
 			changed := app
 			changed.Spec = *cloneControllerAppSpec(&app.Spec)
 			changed.Spec.Env = map[string]string{"CONFIG_VERSION": "new"}
-			if !svc.safeRolloutBoundReleaseMatchesApp(app, aligned) || svc.safeRolloutBoundReleaseMatchesApp(changed, aligned) {
-				t.Fatal("bound execution comparison did not distinguish configuration with the same image")
-			}
+			testkit.Require(t, !(!svc.safeRolloutBoundReleaseMatchesApp(app, aligned) || svc.safeRolloutBoundReleaseMatchesApp(changed, aligned)), "bound execution comparison did not distinguish configuration with the same image")
 			// Starting a later operation must retain the previously verified
 			// stable revision even if the business AppSpec has since changed.
 			principal := model.Principal{TenantID: app.TenantID, ActorType: model.ActorTypeSystem, ActorID: "safe-rollout-controller"}
 			baseline, err := svc.ensureSafeRolloutCanonicalStableBaseline(context.Background(), op, changed, principal)
-			if err != nil || !reflect.DeepEqual(baseline, aligned) {
-				t.Fatal("next baseline rewrote bound stable", err)
-			}
+			testkit.Require(t, !(err != nil || !reflect.DeepEqual(baseline, aligned)), "next baseline rewrote bound stable", err)
 			mismatch := &safeRolloutState{Enabled: true, StableAlignmentAllowed: true, CandidateApp: changed, Candidate: aligned}
 			if ok, err := svc.alignSafeRolloutPromotedStableRelease(context.Background(), op, mismatch); err == nil || ok {
 				t.Fatal("promoted alignment accepted different intent")
@@ -180,20 +167,14 @@ func TestSafeRolloutBindsVerifiedRevisionAndPreservesCanonicalIdentity(t *testin
 				t.Fatal("mismatched reconciler should retain target without probing canonical", err)
 			}
 			retained, err := st.GetAppRelease(app.TenantID, true, aligned.ID)
-			if err != nil || !reflect.DeepEqual(retained, aligned) {
-				t.Fatal("mismatched reconciliation changed release", err)
-			}
+			testkit.Require(t, !(err != nil || !reflect.DeepEqual(retained, aligned)), "mismatched reconciliation changed release", err)
 			changed.Spec.RuntimeID, changed.Spec.Image = "new-runtime", "registry.example/app:v3"
 			preserved := svc.safeRolloutApplyCanonicalStableFields(context.Background(), changed, aligned, "reconcile")
-			if preserved.SourceRef != aligned.SourceRef || preserved.ResolvedImageRef != aligned.ResolvedImageRef || preserved.RuntimeID != aligned.RuntimeID || !reflect.DeepEqual(preserved.SpecSnapshot, aligned.SpecSnapshot) {
-				t.Fatal("canonical alignment overwrote bound executable intent")
-			}
+			testkit.Require(t, !(preserved.SourceRef != aligned.SourceRef || preserved.ResolvedImageRef != aligned.ResolvedImageRef || preserved.RuntimeID != aligned.RuntimeID || !reflect.DeepEqual(preserved.SpecSnapshot, aligned.SpecSnapshot)), "canonical alignment overwrote bound executable intent")
 			mustNoErr(t, svc.bindSafeRolloutWorkload(context.Background(), client, op, state, objects))
 			state.Candidate = aligned
 			mustNoErr(t, svc.verifyResumedSafeRolloutWorkload(context.Background(), client, op, state, objects))
-			if state.Candidate.DeploymentName != aligned.DeploymentName {
-				t.Fatal("resumed verification rewrote serving target")
-			}
+			testkit.Require(t, state.Candidate.DeploymentName == aligned.DeploymentName, "resumed verification rewrote serving target")
 			objectMapField(dep, "metadata")["uid"] = "replacement"
 			if err := svc.verifyResumedSafeRolloutWorkload(context.Background(), client, op, state, objects); err == nil {
 				t.Fatal("resumed verification accepted replacement UID")
@@ -244,7 +225,5 @@ func TestRevisionIdentityEmptyLiteralEnvironmentDefault(t *testing.T) {
 			}
 		})
 	}
-	if revisionAppliedFieldsMatch("spec.template.metadata.annotations", map[string]any{}, map[string]any{"arbitrary": ""}) {
-		t.Fatal("empty default allowance escaped EnvVar scope")
-	}
+	testkit.Require(t, !revisionAppliedFieldsMatch("spec.template.metadata.annotations", map[string]any{}, map[string]any{"arbitrary": ""}), "empty default allowance escaped EnvVar scope")
 }

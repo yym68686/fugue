@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
+	"fugue/internal/testkit"
 )
 
 func TestAutomationInventoryRequiresPlatformAdmin(t *testing.T) {
@@ -36,17 +37,13 @@ func TestAutomationInventoryProjectsManagedPolicies(t *testing.T) {
 		if index > 0 && response.Policies[index-1].ID >= policy.ID {
 			t.Fatalf("automation inventory is not sorted: %q before %q", response.Policies[index-1].ID, policy.ID)
 		}
-		if !strings.HasPrefix(policy.ID, "system.") ||
+		testkit.Requiref(t, !(!strings.HasPrefix(policy.ID, "system.") ||
 			policy.OwnerType != model.AutomationOwnerSystem ||
 			policy.Kind != model.AutomationPolicyKindManagedSystem ||
 			!policy.Managed ||
 			policy.Generation != 1 ||
-			len(policy.Rules) != 1 {
-			t.Fatalf("incomplete managed automation policy: %+v", policy)
-		}
-		if policy.CreatedAt.IsZero() || policy.UpdatedAt.IsZero() || policy.UpdatedAt.Before(policy.CreatedAt) {
-			t.Fatalf("managed automation policy has invalid timestamps: %+v", policy)
-		}
+			len(policy.Rules) != 1), "incomplete managed automation policy: %+v", policy)
+		testkit.Requiref(t, !(policy.CreatedAt.IsZero() || policy.UpdatedAt.IsZero() || policy.UpdatedAt.Before(policy.CreatedAt)), "managed automation policy has invalid timestamps: %+v", policy)
 		if policy.Rules[0].Safety.ActionContractID == "" ||
 			policy.Rules[0].Safety.GatePolicyID == "" ||
 			policy.Rules[0].Trigger.Source == "" ||
@@ -59,11 +56,9 @@ func TestAutomationInventoryProjectsManagedPolicies(t *testing.T) {
 	show := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/automations/"+policyID, platformAdminKey, nil, http.StatusOK)
 	var policyResponse model.AutomationPolicyResponse
 	mustDecodeJSON(t, show, &policyResponse)
-	if policyResponse.Policy.ID != policyID ||
+	testkit.Requiref(t, !(policyResponse.Policy.ID != policyID ||
 		policyResponse.Policy.Mode == "" ||
-		policyResponse.Policy.Rules[0].Action.Type != "dns_answer_filter" {
-		t.Fatalf("unexpected automation policy response: %+v", policyResponse.Policy)
-	}
+		policyResponse.Policy.Rules[0].Action.Type != "dns_answer_filter"), "unexpected automation policy response: %+v", policyResponse.Policy)
 
 	mustJSONRequest(t, server, http.MethodGet, "/v1/admin/automations/system.missing", platformAdminKey, nil, http.StatusNotFound)
 }
@@ -84,7 +79,7 @@ func TestUserAutomationPolicyLifecycleDerivesSafetyAndAuditsMutations(t *testing
 	var createdResponse model.AutomationPolicyResponse
 	mustDecodeJSON(t, create, &createdResponse)
 	created := createdResponse.Policy
-	if created.TenantID != fixture.app.TenantID ||
+	testkit.Requiref(t, !(created.TenantID != fixture.app.TenantID ||
 		created.ProjectID != fixture.app.ProjectID ||
 		created.OwnerType != model.AutomationOwnerUser ||
 		created.Managed ||
@@ -92,9 +87,7 @@ func TestUserAutomationPolicyLifecycleDerivesSafetyAndAuditsMutations(t *testing
 		created.Scope.Type != model.AutomationScopeApp ||
 		created.Scope.ID != fixture.app.ID ||
 		created.Generation != 1 ||
-		len(created.Rules) != 1 {
-		t.Fatalf("unexpected created automation policy: %+v", created)
-	}
+		len(created.Rules) != 1), "unexpected created automation policy: %+v", created)
 	rule := created.Rules[0]
 	if rule.Trigger.InvariantID != "app.request_unavailability" ||
 		rule.Trigger.MinimumSamples != 3 ||
@@ -105,16 +98,14 @@ func TestUserAutomationPolicyLifecycleDerivesSafetyAndAuditsMutations(t *testing
 		rule.Trigger.RequestMetric.StatusCodes[1] != 504 {
 		t.Fatalf("server did not normalize and floor trigger safety: %+v", rule.Trigger)
 	}
-	if rule.Safety.ActionContractID != platformcontrol.ActionContractAppRestart ||
+	testkit.Requiref(t, !(rule.Safety.ActionContractID != platformcontrol.ActionContractAppRestart ||
 		rule.Safety.GatePolicyID != "automation.app-restart" ||
 		rule.Safety.BlastRadius.MaxApps != 1 ||
 		!rule.Safety.RequiresRollbackTarget ||
 		!rule.Safety.RequiresAudit ||
 		!rule.Safety.RequiresWAL ||
 		!rule.Safety.RequiresIdempotencyKey ||
-		!rule.Safety.RequiresFencingToken {
-		t.Fatalf("server did not derive the registered action safety contract: %+v", rule.Safety)
-	}
+		!rule.Safety.RequiresFencingToken), "server did not derive the registered action safety contract: %+v", rule.Safety)
 
 	for _, key := range []string{fixture.readKey, fixture.writeKey} {
 		list := mustJSONRequest(t, fixture.server, http.MethodGet, "/v1/automations", key, nil, http.StatusOK)
@@ -147,9 +138,7 @@ func TestUserAutomationPolicyLifecycleDerivesSafetyAndAuditsMutations(t *testing
 	var updatedResponse model.AutomationPolicyResponse
 	mustDecodeJSON(t, update, &updatedResponse)
 	updated := updatedResponse.Policy
-	if updated.Generation != 2 || updated.Mode != model.GatePolicyModeShadow || updated.Name != "API recovery shadow" {
-		t.Fatalf("unexpected updated automation policy: %+v", updated)
-	}
+	testkit.Requiref(t, !(updated.Generation != 2 || updated.Mode != model.GatePolicyModeShadow || updated.Name != "API recovery shadow"), "unexpected updated automation policy: %+v", updated)
 
 	staleUpdate := performJSONRequest(
 		t,
@@ -180,9 +169,7 @@ func TestUserAutomationPolicyLifecycleDerivesSafetyAndAuditsMutations(t *testing
 	mustStatus(t, remove, http.StatusOK)
 	var removed model.DeleteAutomationPolicyResponse
 	mustDecodeJSON(t, remove, &removed)
-	if !removed.Deleted || removed.Policy.ID != created.ID || removed.Policy.Generation != 2 {
-		t.Fatalf("unexpected delete response: %+v", removed)
-	}
+	testkit.Requiref(t, !(!removed.Deleted || removed.Policy.ID != created.ID || removed.Policy.Generation != 2), "unexpected delete response: %+v", removed)
 	mustJSONRequest(t, fixture.server, http.MethodGet, "/v1/automations/"+created.ID, fixture.readKey, nil, http.StatusNotFound)
 
 	events, err := fixture.store.ListAuditEvents(fixture.app.TenantID, false, 100)
@@ -191,11 +178,9 @@ func TestUserAutomationPolicyLifecycleDerivesSafetyAndAuditsMutations(t *testing
 	for _, event := range events {
 		if event.TargetType == "automation_policy" && event.TargetID == created.ID {
 			actions[event.Action] = true
-			if event.Metadata["app_id"] != fixture.app.ID ||
+			testkit.Requiref(t, !(event.Metadata["app_id"] != fixture.app.ID ||
 				event.Metadata["project_id"] != fixture.app.ProjectID ||
-				event.Metadata["generation"] == "" {
-				t.Fatalf("automation audit event lost policy identity: %+v", event)
-			}
+				event.Metadata["generation"] == ""), "automation audit event lost policy identity: %+v", event)
 		}
 	}
 	for _, action := range []string{
@@ -203,9 +188,7 @@ func TestUserAutomationPolicyLifecycleDerivesSafetyAndAuditsMutations(t *testing
 		"automation.policy.update",
 		"automation.policy.delete",
 	} {
-		if !actions[action] {
-			t.Fatalf("missing automation mutation audit %q in %+v", action, actions)
-		}
+		testkit.Requiref(t, actions[action], "missing automation mutation audit %q in %+v", action, actions)
 	}
 }
 

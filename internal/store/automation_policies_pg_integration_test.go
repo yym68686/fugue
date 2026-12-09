@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -34,22 +35,16 @@ func TestAutomationPolicyPostgresIntegration(t *testing.T) {
 	policy := testAutomationPolicy(tenant.ID, project.ID, "Postgres Recovery")
 	created, err := stateStore.CreateAutomationPolicy(policy)
 	mustNoErr(t, err)
-	if created.Generation != 1 {
-		t.Fatalf("created generation=%d, want 1", created.Generation)
-	}
+	testkit.Requiref(t, created.Generation == 1, "created generation=%d, want 1", created.Generation)
 	listed, err := stateStore.ListAutomationPolicies(AutomationPolicyFilter{TenantID: tenant.ID})
 	mustNoErr(t, err)
-	if len(listed) != 1 || listed[0].ID != created.ID {
-		t.Fatalf("listed policies=%+v", listed)
-	}
+	testkit.Requiref(t, !(len(listed) != 1 || listed[0].ID != created.ID), "listed policies=%+v", listed)
 
 	created.Name = "Postgres Recovery Shadow"
 	created.Mode = model.GatePolicyModeShadow
 	updated, err := stateStore.UpdateAutomationPolicy(created, tenant.ID, false, 1)
 	mustNoErr(t, err)
-	if updated.Generation != 2 {
-		t.Fatalf("updated generation=%d, want 2", updated.Generation)
-	}
+	testkit.Requiref(t, updated.Generation == 2, "updated generation=%d, want 2", updated.Generation)
 	if _, err := stateStore.UpdateAutomationPolicy(updated, tenant.ID, false, 1); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale update error=%v, want conflict", err)
 	}
@@ -75,9 +70,7 @@ func TestAutomationPolicyPostgresIntegration(t *testing.T) {
 	mustNoErr(t, err)
 	movedPolicy, err := stateStore.GetAutomationPolicy(appPolicy.ID, tenant.ID, false)
 	mustNoErr(t, err)
-	if movedPolicy.ProjectID != targetProject.ID || movedPolicy.Generation != 2 {
-		t.Fatalf("Postgres policy did not follow app move: %+v", movedPolicy)
-	}
+	testkit.Requiref(t, !(movedPolicy.ProjectID != targetProject.ID || movedPolicy.Generation != 2), "Postgres policy did not follow app move: %+v", movedPolicy)
 
 	pendingApp, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "automation-pg-pending-"+suffix, "", model.AppSpec{
 		Replicas:  1,
@@ -129,7 +122,5 @@ VALUES (
 		rulesJSON, mismatched.Generation, metadataJSON, mismatched.CreatedAt, mismatched.UpdatedAt,
 	)
 	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) || pgErr.Code != "23503" {
-		t.Fatalf("mismatched project database error=%v, want foreign-key violation", err)
-	}
+	testkit.Requiref(t, !(!errors.As(err, &pgErr) || pgErr.Code != "23503"), "mismatched project database error=%v, want foreign-key violation", err)
 }

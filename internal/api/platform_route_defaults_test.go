@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 	"reflect"
 	"testing"
 	"time"
@@ -22,18 +23,14 @@ func TestPinnedRouteDefaultsPreserveMigrationThenChangeCompilerBehavior(t *testi
 	before, _ := json.Marshal(defaults)
 	pinned, err := projectBusinessRouteDraftWithPolicy(snapshot, nil, nil, configured, nil, nil, nil, nil, nil, nil, &defaults)
 	mustNoErr(t, err)
-	if !reflect.DeepEqual(legacy, pinned) {
-		t.Fatal("pinned route defaults changed migration output")
-	}
+	testkit.Require(t, reflect.DeepEqual(legacy, pinned), "pinned route defaults changed migration output")
 	defaults.MinimumHealthyEdges = 3
 	defaults.MaxStaleSeconds = 10
 	defaults.RouteConstraints[0].MinHealthyEdgeNodes = 4
 	defaults.DNSRouteStateConstraints = []platformconfig.DNSRouteStateConstraint{}
 	changed, err := projectBusinessRouteDraftWithPolicy(snapshot, nil, nil, configured, nil, nil, nil, nil, nil, nil, &defaults)
 	mustNoErr(t, err)
-	if !reflect.DeepEqual(changed.Intent, pinned.Intent) || changed.Policy.Generation == pinned.Policy.Generation {
-		t.Fatal("policy update mutated intent or lost identity")
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(changed.Intent, pinned.Intent) || changed.Policy.Generation == pinned.Policy.Generation), "policy update mutated intent or lost identity")
 	// Complete compilation must carry the global threshold and hostname override.
 	compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: changed.Intent, Policy: changed.Policy, RuntimeSnapshot: changed.RuntimeSnapshot})
 	mustNoErr(t, err)
@@ -44,9 +41,7 @@ func TestPinnedRouteDefaultsPreserveMigrationThenChangeCompilerBehavior(t *testi
 		if r.Hostname == "control.example.test" {
 			want = 4
 		}
-		if r.MinHealthyEdgeNodes != want {
-			t.Fatal("compiled route threshold ignored", r.Hostname, r.MinHealthyEdgeNodes)
-		}
+		testkit.Require(t, r.MinHealthyEdgeNodes == want, "compiled route threshold ignored", r.Hostname, r.MinHealthyEdgeNodes)
 	}
 	// The same frozen fact becomes stale under the new signed freshness window.
 	originRoute := platformconfig.RouteIntent{Hostname: "origin.example.test", UpstreamURL: "http://origin:80", Enabled: true, OriginRef: "origin", RuntimeID: "runtime"}
@@ -59,17 +54,11 @@ func TestPinnedRouteDefaultsPreserveMigrationThenChangeCompilerBehavior(t *testi
 	}
 	record := platformconfig.DNSIntent{RecordKind: model.EdgeDNSRecordKindCustomDomainTarget}
 	inactive := platformconfig.CompiledRoute{RouteIntent: platformconfig.RouteIntent{RoutePolicy: model.EdgeRoutePolicyEnabled, Status: model.EdgeRouteStatusDisabled}}
-	if !platformconfig.DNSRouteStateAllowed(record, inactive, pinned.Policy) || platformconfig.DNSRouteStateAllowed(record, inactive, changed.Policy) {
-		t.Fatal("signed DNS inactive behavior ignored")
-	}
+	testkit.Require(t, !(!platformconfig.DNSRouteStateAllowed(record, inactive, pinned.Policy) || platformconfig.DNSRouteStateAllowed(record, inactive, changed.Policy)), "signed DNS inactive behavior ignored")
 	restored, err := projectBusinessRouteDraftWithPolicy(snapshot, nil, nil, configured, nil, nil, nil, nil, nil, nil, &pinned.Policy)
-	if err != nil || !reflect.DeepEqual(restored.Policy, pinned.Policy) {
-		t.Fatal("prior policy not replayable", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(restored.Policy, pinned.Policy)), "prior policy not replayable", err)
 	after, _ := json.Marshal(pinned.Policy)
-	if string(before) != string(after) {
-		t.Fatal("source policy mutated")
-	}
+	testkit.Require(t, string(before) == string(after), "source policy mutated")
 }
 
 func TestPinnedRouteDefaultsExplicitBusinessOverrideAndOwnership(t *testing.T) {
@@ -93,7 +82,5 @@ func TestPinnedRouteDefaultsExplicitBusinessOverrideAndOwnership(t *testing.T) {
 	result, err = projectBusinessRouteDraftWithPolicy(snap, apps, apps, nil, nil, nil, nil, nil, nil, nil, &defaults)
 	mustNoErr(t, err)
 	_, err = platformconfig.ApplyRoutePolicyConstraints([]platformconfig.CompiledRoute{{RouteIntent: result.Intent.Routes[0]}}, result.Policy, &now)
-	if err == nil {
-		t.Fatal("foreign policy owner granted authority")
-	}
+	testkit.Require(t, err != nil, "foreign policy owner granted authority")
 }

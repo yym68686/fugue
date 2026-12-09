@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"fugue/internal/objectstorage"
+	"fugue/internal/testkit"
 )
 
 func TestDataGCIdentityRequiresUnchangedETagForTimestampPrecision(t *testing.T) {
@@ -29,7 +30,5 @@ func TestDataGCIdentityRequiresUnchangedETagForTimestampPrecision(t *testing.T) 
 		})
 	}
 	listed.ETag = ""
-	if DataGCObjectIdentityMatches(listed, dataObjectInfo{Size: 13, LastModified: stamp.Truncate(time.Second)}) {
-		t.Fatal("relaxed timestamp precision without ETag")
-	}
+	testkit.Require(t, !DataGCObjectIdentityMatches(listed, dataObjectInfo{Size: 13, LastModified: stamp.Truncate(time.Second)}), "relaxed timestamp precision without ETag")
 }

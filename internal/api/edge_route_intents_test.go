@@ -11,6 +11,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
+	"fugue/internal/testkit"
 )
 
 func TestEdgeRouteIntentsRequireExactEdgeControlIdentity(t *testing.T) {
@@ -67,9 +68,7 @@ func TestNeutralRouteIntentsRequireExactSignedAuthority(t *testing.T) {
 		token, err := platformcontrol.IssuePlatformComponentIdentity(keyring, *claims, time.Now().UTC(), time.Minute)
 		mustNoErr(t, err)
 		r := performJSONRequest(t, server, http.MethodGet, "/v1/edge/route-intents?edge_group_id="+tc.group, token, nil)
-		if r.Code != tc.want {
-			t.Fatalf("authority=%q group=%q got=%d want=%d", tc.authority, tc.group, r.Code, tc.want)
-		}
+		testkit.Requiref(t, r.Code == tc.want, "authority=%q group=%q got=%d want=%d", tc.authority, tc.group, r.Code, tc.want)
 	}
 }
 
@@ -91,12 +90,8 @@ func TestEdgeRouteIntentUsesVerifiedRouteArtifactLKG(t *testing.T) {
 	seedVerifiedPlatformArtifactAPI(t, server, platformAdminKey, created.Artifact.ID)
 	releaseAndVerifyFullPlatformArtifactAPI(t, server, platformAdminKey, created.Artifact.ID)
 	snapshot, found, err := server.edgeRouteIntentSnapshotFromVerifiedArtifact()
-	if err != nil || !found {
-		t.Fatalf("expected verified route artifact projection, found=%v err=%v", found, err)
-	}
-	if snapshot.Generation != created.Artifact.Generation || len(snapshot.Routes) != 1 || snapshot.Routes[0].Hostname != "artifact.fugue.pro" || snapshot.Routes[0].UpstreamURL != "http://artifact:8080" || snapshot.Routes[0].RoutePolicy != model.EdgeRoutePolicyEnabled || snapshot.Routes[0].UpstreamKind != model.EdgeRouteUpstreamKindKubernetesService || snapshot.Routes[0].UpstreamScope != model.EdgeRouteUpstreamScopeCluster || snapshot.Routes[0].OriginStatus != model.EdgeRouteStatusActive {
-		t.Fatalf("unexpected route artifact projection: %+v", snapshot)
-	}
+	testkit.Requiref(t, !(err != nil || !found), "expected verified route artifact projection, found=%v err=%v", found, err)
+	testkit.Requiref(t, !(snapshot.Generation != created.Artifact.Generation || len(snapshot.Routes) != 1 || snapshot.Routes[0].Hostname != "artifact.fugue.pro" || snapshot.Routes[0].UpstreamURL != "http://artifact:8080" || snapshot.Routes[0].RoutePolicy != model.EdgeRoutePolicyEnabled || snapshot.Routes[0].UpstreamKind != model.EdgeRouteUpstreamKindKubernetesService || snapshot.Routes[0].UpstreamScope != model.EdgeRouteUpstreamScopeCluster || snapshot.Routes[0].OriginStatus != model.EdgeRouteStatusActive), "unexpected route artifact projection: %+v", snapshot)
 }
 
 func TestEdgeRouteIntentArtifactProjectionPreservesDisabledAndPinnedSemantics(t *testing.T) {
@@ -114,16 +109,10 @@ func TestEdgeRouteIntentArtifactProjectionPreservesDisabledAndPinnedSemantics(t 
 	performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+created.Artifact.ID+"/validate", platformAdminKey, map[string]any{"dry_run": false})
 	seedVerifiedPlatformArtifactAPI(t, server, platformAdminKey, created.Artifact.ID)
 	snapshot, found, err := server.edgeRouteIntentSnapshotFromVerifiedArtifact()
-	if err != nil || !found || len(snapshot.Routes) != 2 {
-		t.Fatalf("unexpected projection: found=%v err=%v snapshot=%+v", found, err, snapshot)
-	}
+	testkit.Requiref(t, !(err != nil || !found || len(snapshot.Routes) != 2), "unexpected projection: found=%v err=%v snapshot=%+v", found, err, snapshot)
 	for _, route := range snapshot.Routes {
-		if route.Hostname == "disabled.example" && (route.OriginStatus != model.EdgeRouteStatusDisabled || route.UpstreamURL != "") {
-			t.Fatalf("disabled semantics lost: %+v", route)
-		}
-		if route.Hostname == "pinned.example" && (route.TargetGroupMode != model.EdgeRouteIntentGroupModePinnedGroup || route.PinnedEdgeGroupID != "edge-group-country-us") {
-			t.Fatalf("pinned semantics lost: %+v", route)
-		}
+		testkit.Requiref(t, !(route.Hostname == "disabled.example" && (route.OriginStatus != model.EdgeRouteStatusDisabled || route.UpstreamURL != "")), "disabled semantics lost: %+v", route)
+		testkit.Requiref(t, !(route.Hostname == "pinned.example" && (route.TargetGroupMode != model.EdgeRouteIntentGroupModePinnedGroup || route.PinnedEdgeGroupID != "edge-group-country-us")), "pinned semantics lost: %+v", route)
 	}
 }
 
@@ -150,13 +139,9 @@ func TestEdgeRouteIntentSnapshotIsIndependentOfMixedEdgeInventory(t *testing.T) 
 
 	before, err := server.deriveEdgeRouteIntentSnapshot(req, storeState)
 	mustNoErr(t, err)
-	if before.SchemaVersion != model.EdgeRouteIntentSchemaVersionV1 || before.Generation == "" || len(before.Routes) != 1 {
-		t.Fatalf("unexpected initial route intent snapshot: %+v", before)
-	}
+	testkit.Requiref(t, !(before.SchemaVersion != model.EdgeRouteIntentSchemaVersionV1 || before.Generation == "" || len(before.Routes) != 1), "unexpected initial route intent snapshot: %+v", before)
 	intent := before.Routes[0]
-	if intent.Hostname != app.Route.Hostname || intent.TargetGroupMode != model.EdgeRouteIntentGroupModeAllGroups || intent.PinnedEdgeGroupID != "" {
-		t.Fatalf("unexpected inventory-independent intent: %+v", intent)
-	}
+	testkit.Requiref(t, !(intent.Hostname != app.Route.Hostname || intent.TargetGroupMode != model.EdgeRouteIntentGroupModeAllGroups || intent.PinnedEdgeGroupID != ""), "unexpected inventory-independent intent: %+v", intent)
 
 	active := []model.EdgeNodeInstance{
 		edgeRouteIntentActiveInstance("edge-us-1", "edge-group-country-us", "15.204.94.71"),
@@ -177,9 +162,7 @@ func TestEdgeRouteIntentSnapshotIsIndependentOfMixedEdgeInventory(t *testing.T) 
 
 	after, err := server.deriveEdgeRouteIntentSnapshot(req, storeState)
 	mustNoErr(t, err)
-	if before.Generation != after.Generation || !reflect.DeepEqual(before.Routes, after.Routes) || !reflect.DeepEqual(before.TLSAllowlist, after.TLSAllowlist) || !reflect.DeepEqual(before.CachePolicies, after.CachePolicies) {
-		t.Fatalf("edge inventory changed route intent: before=%+v after=%+v", before, after)
-	}
+	testkit.Requiref(t, !(before.Generation != after.Generation || !reflect.DeepEqual(before.Routes, after.Routes) || !reflect.DeepEqual(before.TLSAllowlist, after.TLSAllowlist) || !reflect.DeepEqual(before.CachePolicies, after.CachePolicies)), "edge inventory changed route intent: before=%+v after=%+v", before, after)
 
 	payload, err := json.Marshal(after)
 	mustNoErr(t, err)
@@ -188,9 +171,7 @@ func TestEdgeRouteIntentSnapshotIsIndependentOfMixedEdgeInventory(t *testing.T) 
 		`"healthy_edge_node_count"`, `"edge_redundancy_status"`, `"edge_redundancy_reason"`,
 		`"signature"`, `"key_id"`, `"valid_until"`,
 	} {
-		if strings.Contains(string(payload), forbidden) {
-			t.Fatalf("route intent leaked Edge Control-owned field %s: %s", forbidden, payload)
-		}
+		testkit.Requiref(t, !strings.Contains(string(payload), forbidden), "route intent leaked Edge Control-owned field %s: %s", forbidden, payload)
 	}
 }
 
@@ -216,23 +197,13 @@ func TestEdgeRouteIntentDiagnosticBindingsDoNotInventMaterializedGroupFacts(t *t
 		UpstreamURL:       "http://pinned.internal",
 		OriginStatus:      model.EdgeRouteStatusActive,
 	}})
-	if len(bindings) != 2 {
-		t.Fatalf("expected two diagnostic bindings, got %+v", bindings)
-	}
+	testkit.Requiref(t, len(bindings) == 2, "expected two diagnostic bindings, got %+v", bindings)
 	all := bindings[0]
-	if all.Hostname != "api.example.com" || all.RuntimeEdgeGroup != "runtime-group" || all.RouteGeneration != "routeintent_all" {
-		t.Fatalf("expected canonical intent fields in diagnostic binding, got %+v", all)
-	}
-	if all.SelectedEdgeGroup != "" || all.EdgeGroupID != "" || all.HealthyEdgeNodeCount != 0 || all.DecisionID != "" {
-		t.Fatalf("diagnostic projection must not invent Edge Control facts: %+v", all)
-	}
+	testkit.Requiref(t, !(all.Hostname != "api.example.com" || all.RuntimeEdgeGroup != "runtime-group" || all.RouteGeneration != "routeintent_all"), "expected canonical intent fields in diagnostic binding, got %+v", all)
+	testkit.Requiref(t, !(all.SelectedEdgeGroup != "" || all.EdgeGroupID != "" || all.HealthyEdgeNodeCount != 0 || all.DecisionID != ""), "diagnostic projection must not invent Edge Control facts: %+v", all)
 	pinned := bindings[1]
-	if pinned.PolicyEdgeGroupID != "edge-group-country-de" || pinned.SelectedEdgeGroup != "" || pinned.EdgeGroupID != "" {
-		t.Fatalf("pinned intent must remain policy without claiming materialization: %+v", pinned)
-	}
-	if pinned.UpstreamURL != "" {
-		t.Fatalf("route-a-only intent must not expose an active edge upstream: %+v", pinned)
-	}
+	testkit.Requiref(t, !(pinned.PolicyEdgeGroupID != "edge-group-country-de" || pinned.SelectedEdgeGroup != "" || pinned.EdgeGroupID != ""), "pinned intent must remain policy without claiming materialization: %+v", pinned)
+	testkit.Requiref(t, pinned.UpstreamURL == "", "route-a-only intent must not expose an active edge upstream: %+v", pinned)
 }
 
 func TestValidateEdgeRouteIntentSnapshotForDiagnosticsRejectsDrift(t *testing.T) {
@@ -291,12 +262,8 @@ func TestEdgeRouteIntentTreatsTrafficPlacementAsDNSDrain(t *testing.T) {
 	}
 
 	intent := edgeRouteIntentFromBinding(binding, policy, now)
-	if intent.TargetGroupMode != model.EdgeRouteIntentGroupModeAllGroups || intent.PinnedEdgeGroupID != "" {
-		t.Fatalf("traffic placement revoked Edge routes: %+v", intent)
-	}
-	if !reflect.DeepEqual(intent.ExcludedEdgeIDs, policy.ExcludedEdgeIDs) || !reflect.DeepEqual(intent.ExcludedEdgeGroupIDs, policy.ExcludedEdgeGroupIDs) {
-		t.Fatalf("traffic drain evidence was not preserved: %+v", intent)
-	}
+	testkit.Requiref(t, !(intent.TargetGroupMode != model.EdgeRouteIntentGroupModeAllGroups || intent.PinnedEdgeGroupID != ""), "traffic placement revoked Edge routes: %+v", intent)
+	testkit.Requiref(t, !(!reflect.DeepEqual(intent.ExcludedEdgeIDs, policy.ExcludedEdgeIDs) || !reflect.DeepEqual(intent.ExcludedEdgeGroupIDs, policy.ExcludedEdgeGroupIDs)), "traffic drain evidence was not preserved: %+v", intent)
 }
 
 func TestEdgeRouteIntentEndpointReadIsDeterministic(t *testing.T) {
@@ -318,12 +285,10 @@ func TestEdgeRouteIntentEndpointReadIsDeterministic(t *testing.T) {
 	mustNoErr(t, err)
 	after, err := server.deriveEdgeRouteIntentSnapshot(req, storeState)
 	mustNoErr(t, err)
-	if before.Generation != after.Generation ||
+	testkit.Requiref(t, !(before.Generation != after.Generation ||
 		!reflect.DeepEqual(before.Routes, after.Routes) ||
 		!reflect.DeepEqual(before.TLSAllowlist, after.TLSAllowlist) ||
-		!reflect.DeepEqual(before.CachePolicies, after.CachePolicies) {
-		t.Fatalf("read-only RouteIntent is not deterministic: before=%+v after=%+v", before, after)
-	}
+		!reflect.DeepEqual(before.CachePolicies, after.CachePolicies)), "read-only RouteIntent is not deterministic: before=%+v after=%+v", before, after)
 }
 
 func TestEdgeRouteIntentGenerationIgnoresTransportTimestamp(t *testing.T) {
@@ -365,17 +330,11 @@ func TestEdgeRouteIntentProjectionIgnoresSourceTimestamps(t *testing.T) {
 	binding.UpdatedAt = binding.UpdatedAt.Add(time.Minute)
 	second := edgeRouteIntentFromBinding(binding, model.EdgeRoutePolicy{}, time.Time{})
 
-	if !first.CreatedAt.IsZero() || !first.UpdatedAt.IsZero() || !second.CreatedAt.IsZero() || !second.UpdatedAt.IsZero() {
-		t.Fatalf("RouteIntent projected non-serving source timestamps: first=%+v second=%+v", first, second)
-	}
-	if !reflect.DeepEqual(first, second) || first.Generation != second.Generation {
-		t.Fatalf("source timestamp refresh changed RouteIntent: first=%+v second=%+v", first, second)
-	}
+	testkit.Requiref(t, !(!first.CreatedAt.IsZero() || !first.UpdatedAt.IsZero() || !second.CreatedAt.IsZero() || !second.UpdatedAt.IsZero()), "RouteIntent projected non-serving source timestamps: first=%+v second=%+v", first, second)
+	testkit.Requiref(t, !(!reflect.DeepEqual(first, second) || first.Generation != second.Generation), "source timestamp refresh changed RouteIntent: first=%+v second=%+v", first, second)
 	before := model.EdgeRouteIntentSnapshot{SchemaVersion: model.EdgeRouteIntentSchemaVersionV1, Routes: []model.EdgeRouteIntent{first}}
 	after := model.EdgeRouteIntentSnapshot{SchemaVersion: model.EdgeRouteIntentSchemaVersionV1, Routes: []model.EdgeRouteIntent{second}}
-	if edgeRouteIntentSnapshotGeneration(before) != edgeRouteIntentSnapshotGeneration(after) {
-		t.Fatal("source timestamp refresh changed RouteIntent snapshot generation")
-	}
+	testkit.Require(t, edgeRouteIntentSnapshotGeneration(before) == edgeRouteIntentSnapshotGeneration(after), "source timestamp refresh changed RouteIntent snapshot generation")
 }
 
 func edgeRouteIntentTestKeyring() platformcontrol.PlatformComponentIdentityKeyring {
@@ -409,25 +368,11 @@ func TestEdgeRouteBundleETagMatchesAndFormat(t *testing.T) {
 	t.Parallel()
 	gen := "route-intents-gen-42"
 	etag := edgeRouteBundleETag(gen)
-	if !strings.HasPrefix(etag, "\"") || !strings.HasSuffix(etag, "\"") {
-		t.Fatalf("expected quoted ETag, got %q", etag)
-	}
-	if !edgeRouteBundleETagMatches(etag, gen) {
-		t.Fatalf("expected exact ETag %q to match generation %q", etag, gen)
-	}
-	if !edgeRouteBundleETagMatches("W/"+etag, gen) {
-		t.Fatalf("expected weak ETag to match generation %q", gen)
-	}
-	if !edgeRouteBundleETagMatches("\"other\", "+etag, gen) {
-		t.Fatalf("expected comma-separated ETag list to match generation %q", gen)
-	}
-	if edgeRouteBundleETagMatches("*", gen) {
-		t.Fatal("expected wildcard ETag not to match exact generation")
-	}
-	if edgeRouteBundleETagMatches("\"different\"", gen) {
-		t.Fatal("expected mismatched ETag not to match")
-	}
-	if edgeRouteBundleETagMatches("", gen) {
-		t.Fatal("expected empty If-None-Match not to match")
-	}
+	testkit.Requiref(t, !(!strings.HasPrefix(etag, "\"") || !strings.HasSuffix(etag, "\"")), "expected quoted ETag, got %q", etag)
+	testkit.Requiref(t, edgeRouteBundleETagMatches(etag, gen), "expected exact ETag %q to match generation %q", etag, gen)
+	testkit.Requiref(t, edgeRouteBundleETagMatches("W/"+etag, gen), "expected weak ETag to match generation %q", gen)
+	testkit.Requiref(t, edgeRouteBundleETagMatches("\"other\", "+etag, gen), "expected comma-separated ETag list to match generation %q", gen)
+	testkit.Require(t, !edgeRouteBundleETagMatches("*", gen), "expected wildcard ETag not to match exact generation")
+	testkit.Require(t, !edgeRouteBundleETagMatches("\"different\"", gen), "expected mismatched ETag not to match")
+	testkit.Require(t, !edgeRouteBundleETagMatches("", gen), "expected empty If-None-Match not to match")
 }

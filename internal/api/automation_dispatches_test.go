@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/observability"
+	"fugue/internal/testkit"
 )
 
 func TestAutomationActionDispatchPreservesUserPolicyModeCeiling(t *testing.T) {
@@ -39,9 +40,7 @@ func TestAutomationActionDispatchPreservesUserPolicyModeCeiling(t *testing.T) {
 	mustDecodeJSON(t, promote, &promotion)
 	verifyPlatformArtifactReleaseAPI(t, fixture.server, fixture.platformAdminKey, promotion.Release, true)
 	gatePolicy, ok := gatePolicyByID(fixture.server.gatePolicyRegistry(), "automation.app-restart")
-	if !ok || gatePolicy.Mode != model.GatePolicyModeEnforced {
-		t.Fatalf("app restart gate was not promoted: %+v found=%t", gatePolicy, ok)
-	}
+	testkit.Requiref(t, !(!ok || gatePolicy.Mode != model.GatePolicyModeEnforced), "app restart gate was not promoted: %+v found=%t", gatePolicy, ok)
 
 	fixture.server.automationShadowLoopConfig = AutomationShadowLoopConfig{
 		Enabled:  true,
@@ -78,16 +77,12 @@ func TestAutomationActionDispatchPreservesUserPolicyModeCeiling(t *testing.T) {
 		t.Fatalf("list generated intents: count=%d err=%v", len(intents), err)
 	}
 	intent := intents[0]
-	if intent.Mode != model.GatePolicyModeShadow {
-		t.Fatalf("intent mode=%q, want immutable shadow policy mode", intent.Mode)
-	}
+	testkit.Requiref(t, intent.Mode == model.GatePolicyModeShadow, "intent mode=%q, want immutable shadow policy mode", intent.Mode)
 	dispatch, err := fixture.server.store.GetAutomationActionDispatchByIntent(intent.ID)
 	mustNoErr(t, err)
-	if dispatch.SafetyDecision.EffectiveMode != model.GatePolicyModeShadow ||
+	testkit.Requiref(t, !(dispatch.SafetyDecision.EffectiveMode != model.GatePolicyModeShadow ||
 		dispatch.SafetyDecision.ProductionMutationAllowed ||
-		dispatch.Status != model.AutomationActionDispatchStatusHeld {
-		t.Fatalf("platform promotion elevated user policy intent: %+v", dispatch)
-	}
+		dispatch.Status != model.AutomationActionDispatchStatusHeld), "platform promotion elevated user policy intent: %+v", dispatch)
 }
 
 func TestAutomationActionDispatchReadEndpointsRespectBoundary(t *testing.T) {
@@ -153,9 +148,7 @@ func TestAutomationActionDispatchReadEndpointsRespectBoundary(t *testing.T) {
 	mustStatus(t, show, http.StatusOK)
 	var showResponse model.AutomationActionDispatchResponse
 	mustDecodeJSON(t, show, &showResponse)
-	if showResponse.Dispatch.ID != dispatch.ID || showResponse.Dispatch.IntentID != intent.ID {
-		t.Fatalf("unexpected dispatch detail: %+v", showResponse.Dispatch)
-	}
+	testkit.Requiref(t, !(showResponse.Dispatch.ID != dispatch.ID || showResponse.Dispatch.IntentID != intent.ID), "unexpected dispatch detail: %+v", showResponse.Dispatch)
 
 	otherList := mustJSONRequest(t, fixture.server, http.MethodGet, "/v1/automation-dispatches", fixture.otherReadKey, nil, http.StatusOK)
 	var otherListResponse model.AutomationActionDispatchListResponse

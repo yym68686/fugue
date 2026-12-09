@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -22,9 +23,7 @@ func TestStorageMaintenanceCommandPreviewAndTerminalFailure(t *testing.T) {
 					if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 						t.Error(err)
 					}
-					if body.Execute != confirm || body.Kind != "retention" {
-						t.Errorf("unsafe request %+v", body)
-					}
+					testkit.Checkf(t, !(body.Execute != confirm || body.Kind != "retention"), "unsafe request %+v", body)
 					w.Write([]byte(`{"id":"job","status":"queued"}`))
 				} else {
 					w.Write([]byte(`{"id":"job","status":"failed","error":"safety interlock"}`))
@@ -37,9 +36,7 @@ func TestStorageMaintenanceCommandPreviewAndTerminalFailure(t *testing.T) {
 			}
 			var out, stderr bytes.Buffer
 			err := runWithStreams(args, &out, &stderr)
-			if (err != nil) != confirm || calls != map[bool]int{false: 1, true: 2}[confirm] {
-				t.Fatalf("calls=%d err=%v", calls, err)
-			}
+			testkit.Requiref(t, !((err != nil) != confirm || calls != map[bool]int{false: 1, true: 2}[confirm]), "calls=%d err=%v", calls, err)
 		})
 	}
 }

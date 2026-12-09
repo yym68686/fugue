@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestAppCPUResizeAutoQueuesWithoutRollingCapacityOrBuildSource(t *testing.T) {
@@ -22,14 +23,8 @@ func TestAppCPUResizeAutoQueuesWithoutRollingCapacityOrBuildSource(t *testing.T)
 	mustNoErr(t, s.RecordResourceUsageSamples(rightSizingUsageSamples(tenant.ID, model.ClusterNodeWorkloadKindApp, app.ID, []rightSizingUsageValue{{cpuMilli: 20, memoryMiB: 64}, {cpuMilli: 25, memoryMiB: 64}, {cpuMilli: 30, memoryMiB: 64}}), time.Time{}))
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	rec, op, skipped, err := server.applyAutoAppRightSizingRecommendation(app, 24, 3)
-	if err != nil || skipped || op == nil || op.Type != model.OperationTypeAppCPUResize {
-		t.Fatal("CPU request depended on rolling capacity/image/source", op, skipped, err)
-	}
-	if op.DesiredSpec.Resources.MemoryMebibytes != 512 || rec.App.RequestTarget.MemoryMebibytes == 512 {
-		t.Fatal("independent memory suggestion was lost or prematurely applied")
-	}
+	testkit.Require(t, !(err != nil || skipped || op == nil || op.Type != model.OperationTypeAppCPUResize), "CPU request depended on rolling capacity/image/source", op, skipped, err)
+	testkit.Require(t, !(op.DesiredSpec.Resources.MemoryMebibytes != 512 || rec.App.RequestTarget.MemoryMebibytes == 512), "independent memory suggestion was lost or prematurely applied")
 	_, duplicate, skipped, err := server.applyAutoAppRightSizingRecommendation(app, 24, 3)
-	if err != nil || !skipped || duplicate != nil {
-		t.Fatal("concurrent scan bypassed operation serialization", duplicate, skipped, err)
-	}
+	testkit.Require(t, !(err != nil || !skipped || duplicate != nil), "concurrent scan bypassed operation serialization", duplicate, skipped, err)
 }

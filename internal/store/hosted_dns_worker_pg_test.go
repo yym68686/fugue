@@ -11,6 +11,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 
+	"fugue/internal/testkit"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -96,9 +97,7 @@ func TestHostedDNSWorkerUsesBoundedDatabaseRole(t *testing.T) {
 		t.Fatalf("standby advanced the cursor: more=%t err=%v", more, err)
 	}
 	progress, err := worker.Progress(ctx)
-	if err != nil || progress.Owner != "api" || progress.CompletedAt.Valid {
-		t.Fatalf("standby recorded work: %+v %v", progress, err)
-	}
+	testkit.Requiref(t, !(err != nil || progress.Owner != "api" || progress.CompletedAt.Valid), "standby recorded work: %+v %v", progress, err)
 	var zones int
 	if err := restricted.QueryRowContext(ctx, "SELECT count(*) FROM fugue_hosted_dns_maintenance.records_v1('')").Scan(&zones); err != nil || zones != 0 {
 		t.Fatalf("standby read production input: %d %v", zones, err)
@@ -130,13 +129,9 @@ EXECUTE FUNCTION hosted_dns_test_reject_checkpoint();
 		t.Fatalf("failed checkpoint unexpectedly committed: more=%t err=%v", more, err)
 	}
 	unchanged, err := api.GetDNSRecord(zone.ID, record.ID)
-	if err != nil || unchanged.ResolveError != "" {
-		t.Fatalf("answer was written without its checkpoint: %+v %v", unchanged, err)
-	}
+	testkit.Requiref(t, !(err != nil || unchanged.ResolveError != ""), "answer was written without its checkpoint: %+v %v", unchanged, err)
 	progress, err = worker.Progress(ctx)
-	if err != nil || progress.Owner != "worker" || progress.CompletedAt.Valid || progress.Cursor != "" {
-		t.Fatalf("failed checkpoint changed progress: %+v %v", progress, err)
-	}
+	testkit.Requiref(t, !(err != nil || progress.Owner != "worker" || progress.CompletedAt.Valid || progress.Cursor != ""), "failed checkpoint changed progress: %+v %v", progress, err)
 	if _, err := api.db.ExecContext(ctx, `DROP TRIGGER hosted_dns_test_reject_checkpoint ON fugue_meta`); err != nil {
 		t.Fatal(err)
 	}
@@ -144,14 +139,10 @@ EXECUTE FUNCTION hosted_dns_test_reject_checkpoint();
 		t.Fatalf("processed page did not advance the cursor: more=%t err=%v", more, err)
 	}
 	observed, err := api.GetDNSRecord(zone.ID, record.ID)
-	if err != nil || observed.FlattenStatus != model.DNSRecordFlattenStatusError || observed.ResolveError != "flatten target is empty" {
-		t.Fatalf("worker did not publish the bounded DNS result: %+v %v", observed, err)
-	}
+	testkit.Requiref(t, !(err != nil || observed.FlattenStatus != model.DNSRecordFlattenStatusError || observed.ResolveError != "flatten target is empty"), "worker did not publish the bounded DNS result: %+v %v", observed, err)
 	committed, err := worker.Progress(ctx)
-	if err != nil || committed.Owner != "worker" || !committed.CompletedAt.Valid ||
-		!committed.Updated.Valid || committed.Updated.Int64 != 1 || committed.Cursor != record.ID {
-		t.Fatalf("worker did not persist the committed page: %+v %v", committed, err)
-	}
+	testkit.Requiref(t, !(err != nil || committed.Owner != "worker" || !committed.CompletedAt.Valid ||
+		!committed.Updated.Valid || committed.Updated.Int64 != 1 || committed.Cursor != record.ID), "worker did not persist the committed page: %+v %v", committed, err)
 	// A second Pod may be Ready before the first has drained. Hold the
 	// same session lock as an old in-flight pass, then disconnect it.
 	old, err := restricted.Conn(ctx)
@@ -167,10 +158,8 @@ EXECUTE FUNCTION hosted_dns_test_reject_checkpoint();
 		t.Fatalf("replacement did not defer to the old pass: more=%t err=%v", more, err)
 	}
 	progress, err = replacement.Progress(ctx)
-	if err != nil || progress.Owner != committed.Owner || progress.Cursor != committed.Cursor ||
-		!progress.CompletedAt.Valid || !progress.CompletedAt.Time.Equal(committed.CompletedAt.Time) || progress.Updated != committed.Updated {
-		t.Fatalf("replacement changed the committed DNS pass while the old writer held the lock: %+v %v", progress, err)
-	}
+	testkit.Requiref(t, !(err != nil || progress.Owner != committed.Owner || progress.Cursor != committed.Cursor ||
+		!progress.CompletedAt.Valid || !progress.CompletedAt.Time.Equal(committed.CompletedAt.Time) || progress.Updated != committed.Updated), "replacement changed the committed DNS pass while the old writer held the lock: %+v %v", progress, err)
 	// Closing a pooled Conn alone would return the locked session to its
 	// pool. Terminate the simulated old process's connection explicitly.
 	var oldPID int
@@ -183,12 +172,8 @@ EXECUTE FUNCTION hosted_dns_test_reject_checkpoint();
 		t.Fatalf("last page did not finish the sweep: more=%t err=%v", more, err)
 	}
 	progress, err = replacement.Progress(ctx)
-	if err != nil || progress.Owner != "worker" || progress.Cursor != "" || !progress.Updated.Valid ||
-		progress.Updated.Int64 != 0 || !progress.CompletedAt.Valid || !progress.CompletedAt.Time.After(committed.CompletedAt.Time) {
-		t.Fatalf("worker did not start its next traversal: %+v %v", progress, err)
-	}
+	testkit.Requiref(t, !(err != nil || progress.Owner != "worker" || progress.Cursor != "" || !progress.Updated.Valid ||
+		progress.Updated.Int64 != 0 || !progress.CompletedAt.Valid || !progress.CompletedAt.Time.After(committed.CompletedAt.Time)), "worker did not start its next traversal: %+v %v", progress, err)
 	after, err := api.GetDNSRecord(zone.ID, record.ID)
-	if err != nil || !after.UpdatedAt.Equal(observed.UpdatedAt) {
-		t.Fatalf("replacement replayed the committed page: %+v %v", after, err)
-	}
+	testkit.Requiref(t, !(err != nil || !after.UpdatedAt.Equal(observed.UpdatedAt)), "replacement replayed the committed page: %+v %v", after, err)
 }

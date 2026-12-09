@@ -3,6 +3,7 @@ package edge
 import (
 	"bufio"
 	"bytes"
+	"fugue/internal/testkit"
 	"io"
 	"math"
 	"net"
@@ -79,9 +80,7 @@ func TestBodyBufferRecoveryRetainsLimitWithoutRoutePolicy(t *testing.T) {
 func TestBodyBufferSetupFailureStreamsBeforeReading(t *testing.T) {
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
-		if string(b) != "body" {
-			t.Errorf("body=%q", b)
-		}
+		testkit.Checkf(t, string(b) == "body", "body=%q", b)
 		w.WriteHeader(204)
 	}))
 	defer origin.Close()
@@ -93,18 +92,12 @@ func TestBodyBufferSetupFailureStreamsBeforeReading(t *testing.T) {
 	r, _ := recoveryRequest([]byte("body"), "text/event-stream", "application/json")
 	w := httptest.NewRecorder()
 	s.ProxyHandler().ServeHTTP(w, r)
-	if w.Code != 204 {
-		t.Fatalf("status=%d", w.Code)
-	}
+	testkit.Requiref(t, w.Code == 204, "status=%d", w.Code)
 	f := recoverySummary(t, l)
-	if f["request_body_buffer_reason"] != "directory_create_failed" || f["request_body_buffer_stream_fallback"] != true {
-		t.Fatalf("fact=%v", f)
-	}
+	testkit.Requiref(t, !(f["request_body_buffer_reason"] != "directory_create_failed" || f["request_body_buffer_stream_fallback"] != true), "fact=%v", f)
 	recoveryNoReservation(t, s)
 	b, _ := os.ReadFile(cfg.RequestBodyBufferPath)
-	if string(b) != "existing" {
-		t.Fatal("existing file altered")
-	}
+	testkit.Require(t, string(b) == "existing", "existing file altered")
 }
 
 type changeBudgetReader struct {
@@ -144,12 +137,8 @@ func TestBodyBufferMidReadResourceFailureDoesNotReplayOrBlameClient(t *testing.T
 		t.Fatalf("status=%d hits=%d", w.Code, hits.Load())
 	}
 	f := recoverySummary(t, l)
-	if f["platform_error_class"] != "edge_body_buffer" || f["request_body_buffer_stream_fallback"] != false || f["request_body_buffer_reason"] != "disk_reserve_threshold" {
-		t.Fatalf("facts=%v", f)
-	}
-	if !strings.Contains(l.String(), "client_canceled=false") {
-		t.Fatal("resource failure blamed client")
-	}
+	testkit.Requiref(t, !(f["platform_error_class"] != "edge_body_buffer" || f["request_body_buffer_stream_fallback"] != false || f["request_body_buffer_reason"] != "disk_reserve_threshold"), "facts=%v", f)
+	testkit.Require(t, strings.Contains(l.String(), "client_canceled=false"), "resource failure blamed client")
 	recoveryNoReservation(t, s)
 }
 
@@ -162,8 +151,6 @@ func TestBodyBufferMetricsExposeZeroBudgetAndStreamFallback(t *testing.T) {
 	w := httptest.NewRecorder()
 	s.handleMetrics(w, httptest.NewRequest("GET", "/metrics", nil))
 	for _, want := range []string{"fugue_edge_body_buffer_budget_bytes 0", "fugue_edge_body_buffer_used_bytes 0", `fugue_edge_body_buffer_stream_fallback_total{reason="disk_reserve_threshold"} 1`} {
-		if !strings.Contains(w.Body.String(), want) {
-			t.Fatalf("missing %s", want)
-		}
+		testkit.Requiref(t, strings.Contains(w.Body.String(), want), "missing %s", want)
 	}
 }

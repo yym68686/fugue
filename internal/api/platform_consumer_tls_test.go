@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
+	"fugue/internal/testkit"
 )
 
 func TestCellCertificateReferenceAllowsSharedHostnamePlatformPaths(t *testing.T) {
@@ -34,9 +35,7 @@ func assertCellCertificateAccess(t *testing.T, s *Server, app model.App, parent 
 	t.Helper()
 	s.auth.PlatformComponentIdentityKeyring = edgeRouteIntentTestKeyring()
 	sets, err := s.store.ListPlatformExpectedConsumerSets(model.PlatformExpectedConsumerSetFilter{ReleaseSetID: parent.ID, ArtifactReleaseID: release.ID, ArtifactKind: model.PlatformArtifactKindCaddyRouteConfig})
-	if err != nil || len(sets) != 1 {
-		t.Fatal("TLS expectation", err)
-	}
+	testkit.Require(t, !(err != nil || len(sets) != 1), "TLS expectation", err)
 	child, err := s.consumerAssignmentChild(parent, model.PlatformArtifactKindCaddyRouteConfig)
 	mustNoErr(t, err)
 	base := "/v1/platform-state/consumers/artifacts/" + child.ID + "/tls/"
@@ -54,12 +53,8 @@ func assertCellCertificateAccess(t *testing.T, s *Server, app model.App, parent 
 		if response.Code != status {
 			t.Fatalf("certificate response %d want %d: %s", response.Code, status, response.Body.String())
 		}
-		if response.Header().Get("Cache-Control") != "private, no-store" {
-			t.Fatal("certificate response is cacheable")
-		}
-		if strings.Contains(response.Body.String(), "synthetic-private-key") != (status == http.StatusOK) {
-			t.Fatal("certificate disclosure does not match authorization")
-		}
+		testkit.Require(t, response.Header().Get("Cache-Control") == "private, no-store", "certificate response is cacheable")
+		testkit.Require(t, strings.Contains(response.Body.String(), "synthetic-private-key") == (status == http.StatusOK), "certificate disclosure does not match authorization")
 	}
 	if !allowed {
 		read(token, path, http.StatusNotFound)

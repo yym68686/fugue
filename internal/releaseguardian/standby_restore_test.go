@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"fugue/internal/testkit"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 )
@@ -69,9 +70,7 @@ func TestCompletedStandbyRollbackStillRequiresExactAuthorityIdentity(t *testing.
 			live, _, _, err := store.LoadCurrent(ctx, group)
 			mustNoErr(t, err)
 			if test.change == nil {
-				if restoreErr != nil || receipt.Validate() != nil || !tx.committed || tx.rolledBack || live.CurrentWorkerSlot != AuthoritySlotB || live.CurrentBundleGeneration != tx.receipt.TargetBundleGeneration {
-					t.Fatalf("completed standby rollback not recorded: live=%+v receipt=%+v err=%v", live, receipt, restoreErr)
-				}
+				testkit.Requiref(t, !(restoreErr != nil || receipt.Validate() != nil || !tx.committed || tx.rolledBack || live.CurrentWorkerSlot != AuthoritySlotB || live.CurrentBundleGeneration != tx.receipt.TargetBundleGeneration), "completed standby rollback not recorded: live=%+v receipt=%+v err=%v", live, receipt, restoreErr)
 			} else if restoreErr == nil || live != current || tx.committed || !tx.rolledBack {
 				t.Fatalf("invalid rollback changed authority: live=%+v err=%v", live, restoreErr)
 			}

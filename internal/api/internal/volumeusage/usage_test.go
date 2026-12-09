@@ -3,6 +3,7 @@ package volumeusage
 import (
 	"context"
 	"errors"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
@@ -35,9 +36,7 @@ func TestPlanPersistentVolumeUsagePoliciesClassifiesLocalPath(t *testing.T) {
 	if policy := policies[claimKey("tenant", "lvm-data")]; !policy.useKubelet {
 		t.Fatalf("expected dedicated LVM volume to use kubelet stats, got %#v", policy)
 	}
-	if len(targets["node-a"]) != 1 || targets["node-a"][0].hostPath != "/var/lib/rancher/k3s/storage/pvc-local" {
-		t.Fatalf("unexpected local-path measurement targets: %#v", targets)
-	}
+	testkit.Requiref(t, !(len(targets["node-a"]) != 1 || targets["node-a"][0].hostPath != "/var/lib/rancher/k3s/storage/pvc-local"), "unexpected local-path measurement targets: %#v", targets)
 }
 
 func TestLegacyLocalPathClassificationSupportsHistoricalMetadata(t *testing.T) {
@@ -50,9 +49,7 @@ func TestLegacyLocalPathClassificationSupportsHistoricalMetadata(t *testing.T) {
 	} {
 		volume := Volume{}
 		volume.Metadata.Annotations = map[string]string{annotation: legacyLocalPathProvisioner}
-		if !isLegacyLocalPathPersistentVolume(volume) {
-			t.Fatalf("expected annotation %q to classify local-path volume", annotation)
-		}
+		testkit.Requiref(t, isLegacyLocalPathPersistentVolume(volume), "expected annotation %q to classify local-path volume", annotation)
 	}
 
 	volume := Volume{}
@@ -60,9 +57,7 @@ func TestLegacyLocalPathClassificationSupportsHistoricalMetadata(t *testing.T) {
 	volume.Spec.HostPath = &struct {
 		Path string `json:"path,omitempty"`
 	}{Path: "/var/lib/rancher/k3s/storage/pvc-data"}
-	if !isLegacyLocalPathPersistentVolume(volume) {
-		t.Fatal("expected local-path storage class with a directory source to be classified")
-	}
+	testkit.Require(t, isLegacyLocalPathPersistentVolume(volume), "expected local-path storage class with a directory source to be classified")
 }
 
 func TestPlanPersistentVolumeUsagePoliciesIgnoresReleasedVolume(t *testing.T) {
@@ -96,12 +91,8 @@ func TestPlanPersistentVolumeUsagePoliciesSuppressesSharedNFSFilesystemStats(t *
 
 	policies, targets := planPersistentVolumeUsagePolicies(observed, []Volume{volume})
 	policy, ok := policies[claimKey]
-	if !ok || policy.useKubelet || policy.usedBytes != nil {
-		t.Fatalf("expected shared NFS stats to be suppressed, got %#v", policy)
-	}
-	if len(targets) != 0 {
-		t.Fatalf("expected no host directory target for NFS volume, got %#v", targets)
-	}
+	testkit.Requiref(t, !(!ok || policy.useKubelet || policy.usedBytes != nil), "expected shared NFS stats to be suppressed, got %#v", policy)
+	testkit.Requiref(t, len(targets) == 0, "expected no host directory target for NFS volume, got %#v", targets)
 }
 
 func TestMergePersistentVolumeUsagePoliciesKeepsOnlyRecentAccurateValue(t *testing.T) {
@@ -146,15 +137,11 @@ func TestPersistentVolumeDirectoryUsageScriptAndParser(t *testing.T) {
 	}
 	script := buildPersistentVolumeDirectoryUsageScript(targets)
 	for _, required := range []string{"chroot /host /bin/sh -lc", "du -x -s -B1", "timeout --kill-after=5s"} {
-		if !strings.Contains(script, required) {
-			t.Fatalf("expected script to contain %q, got %q", required, script)
-		}
+		testkit.Requiref(t, strings.Contains(script, required), "expected script to contain %q, got %q", required, script)
 	}
 
 	usage := parsePersistentVolumeDirectoryUsage([]byte("0\t123\n1\t456\n1\t400\ninvalid\n2\t999\n"), targets)
-	if usage["tenant/one"] != 123 || usage["tenant/two"] != 456 || len(usage) != 2 {
-		t.Fatalf("unexpected parsed directory usage: %#v", usage)
-	}
+	testkit.Requiref(t, !(usage["tenant/one"] != 123 || usage["tenant/two"] != 456 || len(usage) != 2), "unexpected parsed directory usage: %#v", usage)
 }
 
 func TestPersistentVolumeDirectoryPathRejectsUnsafeRoots(t *testing.T) {
@@ -188,9 +175,7 @@ func TestLoaderReusesFreshSnapshotWithoutSharingMutableValues(t *testing.T) {
 	}
 	loader := NewLoader()
 	policies, err := loader.Load(context.Background(), claims, open, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	if use, bytes := policies.ForClaim(claimKey("tenant", "local")); use || bytes == nil || *bytes != 42 {
 		t.Fatalf("local policy: use kubelet = %t, bytes = %v", use, bytes)
 	} else {
@@ -200,9 +185,7 @@ func TestLoaderReusesFreshSnapshotWithoutSharingMutableValues(t *testing.T) {
 	reordered.Add("tenant", "dedicated", "worker")
 	reordered.Add("tenant", "local", "worker")
 	policies, err = loader.Load(context.Background(), reordered, open, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	if use, bytes := policies.ForClaim(claimKey("tenant", "local")); use || bytes == nil || *bytes != 42 {
 		t.Fatalf("cached local policy: use kubelet = %t, bytes = %v", use, bytes)
 	}
@@ -212,17 +195,13 @@ func TestLoaderReusesFreshSnapshotWithoutSharingMutableValues(t *testing.T) {
 	if use, bytes := policies.ForClaim(claimKey("tenant", "unknown")); use || bytes != nil {
 		t.Fatalf("unknown claim must fail closed: %t, %v", use, bytes)
 	}
-	if opens != 1 || source.closed != 1 || source.node != "worker" || !strings.Contains(source.script, "/var/lib/example/pvc") {
-		t.Fatalf("unexpected probe lifecycle: opens=%d, closed=%d, node=%q, script=%q", opens, source.closed, source.node, source.script)
-	}
+	testkit.Requiref(t, !(opens != 1 || source.closed != 1 || source.node != "worker" || !strings.Contains(source.script, "/var/lib/example/pvc")), "unexpected probe lifecycle: opens=%d, closed=%d, node=%q, script=%q", opens, source.closed, source.node, source.script)
 	var moved ObservedClaims
 	moved.Add("tenant", "local", "other-worker")
 	if _, err := loader.Load(context.Background(), moved, open, nil); err != nil {
 		t.Fatal(err)
 	}
-	if opens != 2 || source.closed != 2 || source.node != "other-worker" {
-		t.Fatalf("claim placement change did not refresh: opens=%d, closed=%d, node=%q", opens, source.closed, source.node)
-	}
+	testkit.Requiref(t, !(opens != 2 || source.closed != 2 || source.node != "other-worker"), "claim placement change did not refresh: opens=%d, closed=%d, node=%q", opens, source.closed, source.node)
 }
 
 func TestLoaderClosesFailedSourceAndDoesNotCacheFailure(t *testing.T) {

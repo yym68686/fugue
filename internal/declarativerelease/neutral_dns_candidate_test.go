@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"fugue/internal/edgetopology"
+	"fugue/internal/testkit"
 )
 
 func TestRetiredNeutralDNSCandidateTemplatesKeepIndependentState(t *testing.T) {
@@ -37,9 +38,7 @@ func testIndependentDNSCandidateTemplates(t *testing.T, registryPath string) {
 		}
 		checked++
 		items := materializedResourceSetItems(t, component.ManifestPath, component.ManifestVariables)
-		if component.Transition != nil || component.Delivery != nil || component.Workload.RolloutMode != "recreate" || component.Workload.Replicas != 1 {
-			t.Fatal("candidate can mutate existing serving authority")
-		}
+		testkit.Require(t, !(component.Transition != nil || component.Delivery != nil || component.Workload.RolloutMode != "recreate" || component.Workload.Replicas != 1), "candidate can mutate existing serving authority")
 		var selector map[string]any
 		stateClaim := ""
 		validationPorts := map[string]bool{}
@@ -48,9 +47,7 @@ func testIndependentDNSCandidateTemplates(t *testing.T, registryPath string) {
 				continue
 			}
 			meta := item["metadata"].(map[string]any)
-			if meta["annotations"].(map[string]any)["fugue.pro/authority-transition-role"] != "isolated-candidate" {
-				t.Fatal("unmarked DNS staging workload")
-			}
+			testkit.Require(t, meta["annotations"].(map[string]any)["fugue.pro/authority-transition-role"] == "isolated-candidate", "unmarked DNS staging workload")
 			cell := meta["labels"].(map[string]any)["fugue.io/authority-cell-id"]
 			spec := item["spec"].(map[string]any)
 			selector = spec["selector"].(map[string]any)["matchLabels"].(map[string]any)
@@ -58,14 +55,10 @@ func testIndependentDNSCandidateTemplates(t *testing.T, registryPath string) {
 			templateMeta := template["metadata"].(map[string]any)
 			labels := templateMeta["labels"].(map[string]any)
 			for k, v := range selector {
-				if labels[k] != v {
-					t.Fatal("candidate selector differs from workload")
-				}
+				testkit.Require(t, labels[k] == v, "candidate selector differs from workload")
 			}
 			var identity map[string]any
-			if json.Unmarshal([]byte(templateMeta["annotations"].(map[string]any)["fugue.pro/consumer-identity"].(string)), &identity) != nil || identity["component"] != "dns-server" || identity["authority_id"] != cell || labels["fugue.io/edge-group-id"] != cell {
-				t.Fatal("DNS authority lacks exact Pod policy")
-			}
+			testkit.Require(t, !(json.Unmarshal([]byte(templateMeta["annotations"].(map[string]any)["fugue.pro/consumer-identity"].(string)), &identity) != nil || identity["component"] != "dns-server" || identity["authority_id"] != cell || labels["fugue.io/edge-group-id"] != cell), "DNS authority lacks exact Pod policy")
 			pod := template["spec"].(map[string]any)
 			placement := pod["nodeSelector"].(map[string]any)
 			independentDNS := false
@@ -80,9 +73,7 @@ func testIndependentDNSCandidateTemplates(t *testing.T, registryPath string) {
 				}
 				annotations, _ := metadata["annotations"].(map[string]any)
 				service := resource["spec"].(map[string]any)
-				if independentDNS || annotations["transport.fugue.dev/authority-id"] != cell || annotations["transport.fugue.dev/node-id"] != placement["kubernetes.io/hostname"] || !reflect.DeepEqual(service["selector"], selector) {
-					t.Fatal("private DNS validation member is ambiguous or mismatched")
-				}
+				testkit.Require(t, !(independentDNS || annotations["transport.fugue.dev/authority-id"] != cell || annotations["transport.fugue.dev/node-id"] != placement["kubernetes.io/hostname"] || !reflect.DeepEqual(service["selector"], selector)), "private DNS validation member is ambiguous or mismatched")
 				independentDNS = true
 				for _, raw := range service["ports"].([]any) {
 					port := raw.(map[string]any)
@@ -93,48 +84,32 @@ func testIndependentDNSCandidateTemplates(t *testing.T, registryPath string) {
 			for _, edge := range topology.Edges {
 				member = member || edge.ID == placement["kubernetes.io/hostname"] && (independentDNS || edge.AuthorityCellID == cell)
 			}
-			if len(placement) != 1 || !member || pod["hostNetwork"] == true || pod["automountServiceAccountToken"] != false {
-				t.Fatal("DNS placement or credential boundary is implicit")
-			}
+			testkit.Require(t, !(len(placement) != 1 || !member || pod["hostNetwork"] == true || pod["automountServiceAccountToken"] != false), "DNS placement or credential boundary is implicit")
 			containers := pod["containers"].([]any)
-			if len(containers) != 1 {
-				t.Fatal("DNS code couples unrelated executor")
-			}
+			testkit.Require(t, len(containers) == 1, "DNS code couples unrelated executor")
 			c := containers[0].(map[string]any)
 			for _, raw := range c["ports"].([]any) {
-				if raw.(map[string]any)["hostPort"] != nil {
-					t.Fatal("candidate owns public port")
-				}
+				testkit.Require(t, raw.(map[string]any)["hostPort"] == nil, "candidate owns public port")
 			}
 			env := map[string]map[string]any{}
 			for _, raw := range c["env"].([]any) {
 				e := raw.(map[string]any)
 				env[e["name"].(string)] = e
 			}
-			if env["FUGUE_DNS_TOKEN"] != nil || env["FUGUE_EDGE_TOKEN"] != nil || env["FUGUE_EDGE_GROUP_ID"]["value"] != cell || env["FUGUE_DNS_PLATFORM_TOKEN_FILE"]["value"] == "" {
-				t.Fatal("candidate can impersonate legacy DNS inventory")
-			}
-			if env["FUGUE_DNS_NODE_ID"]["valueFrom"].(map[string]any)["fieldRef"].(map[string]any)["fieldPath"] != "spec.nodeName" {
-				t.Fatal("candidate invented physical identity")
-			}
+			testkit.Require(t, !(env["FUGUE_DNS_TOKEN"] != nil || env["FUGUE_EDGE_TOKEN"] != nil || env["FUGUE_EDGE_GROUP_ID"]["value"] != cell || env["FUGUE_DNS_PLATFORM_TOKEN_FILE"]["value"] == ""), "candidate can impersonate legacy DNS inventory")
+			testkit.Require(t, env["FUGUE_DNS_NODE_ID"]["valueFrom"].(map[string]any)["fieldRef"].(map[string]any)["fieldPath"] == "spec.nodeName", "candidate invented physical identity")
 			identityVolume := false
 			for _, raw := range pod["volumes"].([]any) {
 				v := raw.(map[string]any)
-				if v["hostPath"] != nil {
-					t.Fatal("candidate shares host DNS cache")
-				}
+				testkit.Require(t, v["hostPath"] == nil, "candidate shares host DNS cache")
 				if v["persistentVolumeClaim"] != nil {
 					stateClaim = v["persistentVolumeClaim"].(map[string]any)["claimName"].(string)
 				}
 				identityVolume = identityVolume || v["name"] == "platform-consumer-identity" && v["projected"] != nil
 			}
-			if stateClaim != component.Workload.Name+"-state" || !identityVolume {
-				t.Fatal("missing independent state or projected identity")
-			}
+			testkit.Require(t, !(stateClaim != component.Workload.Name+"-state" || !identityVolume), "missing independent state or projected identity")
 			for _, field := range []string{"readinessProbe", "livenessProbe"} {
-				if c[field].(map[string]any)["httpGet"].(map[string]any)["path"] != "/livez" {
-					t.Fatal("configuration absence blocks candidate process recovery")
-				}
+				testkit.Require(t, c[field].(map[string]any)["httpGet"].(map[string]any)["path"] == "/livez", "configuration absence blocks candidate process recovery")
 			}
 		}
 		retained, privateService, privatePolicy := false, false, false
@@ -150,9 +125,7 @@ func testIndependentDNSCandidateTemplates(t *testing.T, registryPath string) {
 					t.Fatal("candidate owns public or foreign Service transport")
 				}
 				for _, raw := range ports {
-					if raw.(map[string]any)["nodePort"] != nil {
-						t.Fatal("candidate owns node port")
-					}
+					testkit.Require(t, raw.(map[string]any)["nodePort"] == nil, "candidate owns node port")
 				}
 				privateService = privateService || len(ports) == 1 && ports[0].(map[string]any)["name"] == "health"
 			case "NetworkPolicy":
@@ -171,24 +144,16 @@ func testIndependentDNSCandidateTemplates(t *testing.T, registryPath string) {
 				for _, raw := range ports {
 					port := raw.(map[string]any)
 					key := fmt.Sprint(port["protocol"]) + "/" + fmt.Sprint(port["port"])
-					if seenPorts[key] || key != "TCP/7834" && !validationPorts[key] {
-						t.Fatal("candidate permits undeclared ingress port")
-					}
+					testkit.Require(t, !(seenPorts[key] || key != "TCP/7834" && !validationPorts[key]), "candidate permits undeclared ingress port")
 					seenPorts[key] = true
 				}
 				peer := from[0].(map[string]any)
 				privatePolicy = reflect.DeepEqual(s["podSelector"].(map[string]any)["matchLabels"], selector) && peer["namespaceSelector"] != nil && peer["podSelector"].(map[string]any)["matchLabels"].(map[string]any)["app.kubernetes.io/component"] == "api"
 			}
 		}
-		if !retained || !privateService || !privatePolicy {
-			t.Fatal("candidate state or transport isolation incomplete")
-		}
+		testkit.Require(t, !(!retained || !privateService || !privatePolicy), "candidate state or transport isolation incomplete")
 		plan, err := BuildPlan(registry, testSHA1, testSHA2, []string{"internal/dnsserver/service.go", component.IntentPath, component.ManifestPath})
-		if err != nil || len(plan.Releases) != 1 || plan.Releases[0].ComponentID != component.ID {
-			t.Fatal("DNS candidate rolls unrelated executors", err)
-		}
+		testkit.Require(t, !(err != nil || len(plan.Releases) != 1 || plan.Releases[0].ComponentID != component.ID), "DNS candidate rolls unrelated executors", err)
 	}
-	if checked == 0 {
-		t.Fatal("no neutral DNS candidate declared")
-	}
+	testkit.Require(t, checked != 0, "no neutral DNS candidate declared")
 }

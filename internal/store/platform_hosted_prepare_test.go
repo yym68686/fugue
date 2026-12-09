@@ -13,6 +13,7 @@ import (
 
 	"fugue/internal/routeartifact"
 	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 )
 
 // Shadows the catalog with session-local relations. Exercises PostgreSQL's
@@ -24,9 +25,7 @@ func TestHostedPreparationOfferPostgresCAS(t *testing.T) {
 		t.Skip("disposable local PostgreSQL required")
 	}
 	u, err := url.Parse(dsn)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.HasPrefix(u.Path, "/fugue_test") || u.Query().Get("host") != "" && !strings.HasPrefix(u.Query().Get("host"), "/") {
-		t.Fatal("local test database required")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.HasPrefix(u.Path, "/fugue_test") || u.Query().Get("host") != "" && !strings.HasPrefix(u.Query().Get("host"), "/")), "local test database required")
 	db, err := sql.Open("pgx", dsn)
 	mustNoErr(t, err)
 	defer db.Close()
@@ -57,14 +56,10 @@ func TestHostedPreparationOfferPostgresCAS(t *testing.T) {
 		var n int64
 		e := tx.QueryRowContext(t.Context(), hostedPrepareOfferCAS, "scope", id, hash, "project", owner, d("c"), d("d"), d("e"), expires).Scan(&n)
 		if want == 0 {
-			if !errors.Is(e, sql.ErrNoRows) {
-				t.Fatalf("invalid offer not rejected: %v %d", e, n)
-			}
+			testkit.Requiref(t, errors.Is(e, sql.ErrNoRows), "invalid offer not rejected: %v %d", e, n)
 			return
 		}
-		if e != nil || n != want {
-			t.Fatalf("expected sequence %d, got %d: %v", want, n, e)
-		}
+		testkit.Requiref(t, !(e != nil || n != want), "expected sequence %d, got %d: %v", want, n, e)
 	}
 	call("first", d("a"), d("b"), end, 1)
 	wireDigest := func(b []byte) string { return fmt.Sprintf("sha256:%x", sha256.Sum256(b)) }
@@ -103,9 +98,7 @@ func TestHostedPreparationOfferPostgresCAS(t *testing.T) {
 		return c, e
 	}
 	first, e := readPin()
-	if e != nil || first.Sequence != 1 || first.Draft != "first" || first.Prepared != d("d") || first.Forward != d("e") {
-		t.Fatal("cannot bind existing offer", first, e)
-	}
+	testkit.Require(t, !(e != nil || first.Sequence != 1 || first.Draft != "first" || first.Prepared != d("d") || first.Forward != d("e")), "cannot bind existing offer", first, e)
 	var offered time.Time
 	mustNoErr(t, tx.QueryRow("SELECT offered_at FROM fugue_hosted_path_prepare_offers WHERE scope_key='scope'").Scan(&offered))
 	call("first", d("a"), d("b"), end, 1)
@@ -137,7 +130,5 @@ func TestHostedPreparationOfferPostgresCAS(t *testing.T) {
 		t.Fatal("host B image no longer matches", e)
 	}
 	second, e := readPin()
-	if e != nil || second.Sequence != 2 || second.Draft != "second" || second == first {
-		t.Fatal("new offer did not fence previous sequence", second, e)
-	}
+	testkit.Require(t, !(e != nil || second.Sequence != 2 || second.Draft != "second" || second == first), "new offer did not fence previous sequence", second, e)
 }

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestNormalizeAppFilesUsesDefaultConfigPath(t *testing.T) {
@@ -24,20 +25,14 @@ func TestNormalizeAppFilesUsesDefaultConfigPath(t *testing.T) {
 func TestNormalizeAppFilesAllowsEmptyInput(t *testing.T) {
 	files, err := normalizeAppFiles("", nil)
 	mustNoErr(t, err)
-	if files != nil {
-		t.Fatalf("expected nil files, got %#v", files)
-	}
+	testkit.Requiref(t, files == nil, "expected nil files, got %#v", files)
 }
 
 func TestNormalizeGenericPostgresSpecDefaultsToAppScopedUserForCNPG(t *testing.T) {
 	spec, err := normalizeGenericPostgresSpec("fugue-web", nil)
 	mustNoErr(t, err)
-	if spec.Image != "" {
-		t.Fatalf("expected generic managed postgres image to stay empty, got %q", spec.Image)
-	}
-	if spec.User != "fugue_web" {
-		t.Fatalf("expected app-scoped user fugue_web, got %q", spec.User)
-	}
+	testkit.Requiref(t, spec.Image == "", "expected generic managed postgres image to stay empty, got %q", spec.Image)
+	testkit.Requiref(t, spec.User == "fugue_web", "expected app-scoped user fugue_web, got %q", spec.User)
 }
 
 func TestNormalizeGenericPostgresSpecStripsOfficialPostgresImage(t *testing.T) {
@@ -45,9 +40,7 @@ func TestNormalizeGenericPostgresSpecStripsOfficialPostgresImage(t *testing.T) {
 		Image: "postgres:17.6-alpine",
 	})
 	mustNoErr(t, err)
-	if spec.Image != "" {
-		t.Fatalf("expected official postgres image to be stripped, got %q", spec.Image)
-	}
+	testkit.Requiref(t, spec.Image == "", "expected official postgres image to be stripped, got %q", spec.Image)
 }
 
 func TestNormalizeGenericPostgresSpecKeepsCNPGImage(t *testing.T) {
@@ -55,9 +48,7 @@ func TestNormalizeGenericPostgresSpecKeepsCNPGImage(t *testing.T) {
 		Image: "ghcr.io/cloudnative-pg/postgresql:18.3-system-trixie",
 	})
 	mustNoErr(t, err)
-	if spec.Image != "ghcr.io/cloudnative-pg/postgresql:18.3-system-trixie" {
-		t.Fatalf("expected CNPG image to be preserved, got %q", spec.Image)
-	}
+	testkit.Requiref(t, spec.Image == "ghcr.io/cloudnative-pg/postgresql:18.3-system-trixie", "expected CNPG image to be preserved, got %q", spec.Image)
 }
 
 func TestNormalizeGenericPostgresSpecKeepsManagedPostgresOverrides(t *testing.T) {
@@ -77,46 +68,24 @@ func TestNormalizeGenericPostgresSpecKeepsManagedPostgresOverrides(t *testing.T)
 		Resources:                        resources,
 	})
 	mustNoErr(t, err)
-	if spec.RuntimeID != "runtime_primary" {
-		t.Fatalf("expected runtime override to be preserved, got %q", spec.RuntimeID)
-	}
-	if spec.FailoverTargetRuntimeID != "runtime_failover" {
-		t.Fatalf("expected failover runtime override to be preserved, got %q", spec.FailoverTargetRuntimeID)
-	}
-	if spec.PrimaryNodeName != "node-a" {
-		t.Fatalf("expected primary node override to be preserved, got %q", spec.PrimaryNodeName)
-	}
-	if !spec.PrimaryPlacementPendingRebalance {
-		t.Fatal("expected primary placement rebalance override to be preserved")
-	}
-	if spec.StorageSize != "5Gi" {
-		t.Fatalf("expected storage size override 5Gi, got %q", spec.StorageSize)
-	}
-	if spec.StorageClassName != "fast-rwo" {
-		t.Fatalf("expected storage class override fast-rwo, got %q", spec.StorageClassName)
-	}
-	if spec.Instances != 2 {
-		t.Fatalf("expected instances override 2, got %d", spec.Instances)
-	}
-	if spec.SynchronousReplicas != 1 {
-		t.Fatalf("expected synchronous replicas override 1, got %d", spec.SynchronousReplicas)
-	}
+	testkit.Requiref(t, spec.RuntimeID == "runtime_primary", "expected runtime override to be preserved, got %q", spec.RuntimeID)
+	testkit.Requiref(t, spec.FailoverTargetRuntimeID == "runtime_failover", "expected failover runtime override to be preserved, got %q", spec.FailoverTargetRuntimeID)
+	testkit.Requiref(t, spec.PrimaryNodeName == "node-a", "expected primary node override to be preserved, got %q", spec.PrimaryNodeName)
+	testkit.Require(t, spec.PrimaryPlacementPendingRebalance, "expected primary placement rebalance override to be preserved")
+	testkit.Requiref(t, spec.StorageSize == "5Gi", "expected storage size override 5Gi, got %q", spec.StorageSize)
+	testkit.Requiref(t, spec.StorageClassName == "fast-rwo", "expected storage class override fast-rwo, got %q", spec.StorageClassName)
+	testkit.Requiref(t, spec.Instances == 2, "expected instances override 2, got %d", spec.Instances)
+	testkit.Requiref(t, spec.SynchronousReplicas == 1, "expected synchronous replicas override 1, got %d", spec.SynchronousReplicas)
 	if spec.Resources == nil || spec.Resources.CPUMilliCores != 300 || spec.Resources.MemoryMebibytes != 768 {
 		t.Fatalf("expected resource override to be preserved, got %+v", spec.Resources)
 	}
-	if spec.Resources == resources {
-		t.Fatal("expected resources override to be cloned")
-	}
+	testkit.Require(t, spec.Resources != resources, "expected resources override to be cloned")
 }
 
 func TestNormalizeGenericPostgresSpecRejectsReservedCNPGUser(t *testing.T) {
 	_, err := normalizeGenericPostgresSpec("fugue-web", &model.AppPostgresSpec{
 		User: "postgres",
 	})
-	if err == nil {
-		t.Fatal("expected reserved user error")
-	}
-	if !strings.Contains(err.Error(), `managed CNPG postgres user "postgres" is reserved`) {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testkit.Require(t, err != nil, "expected reserved user error")
+	testkit.Requiref(t, strings.Contains(err.Error(), `managed CNPG postgres user "postgres" is reserved`), "unexpected error: %v", err)
 }

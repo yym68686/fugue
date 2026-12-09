@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestSchedulerRetainsScopeLocksUntilPendingWorkHasStopped(t *testing.T) {
@@ -59,22 +60,16 @@ func TestSchedulerRetainsScopeLocksUntilPendingWorkHasStopped(t *testing.T) {
 		scheduler.Run(ctx)
 	}()
 	scopes := map[string]bool{wait(): true, wait(): true}
-	if !scopes[Scope] || !scopes[cell] || len(unlocked) != 0 {
-		t.Fatalf("unexpected reconciliation or early lock release: %v", scopes)
-	}
+	testkit.Requiref(t, !(!scopes[Scope] || !scopes[cell] || len(unlocked) != 0), "unexpected reconciliation or early lock release: %v", scopes)
 	cancel()
 	select {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("scheduler did not join its scoped and offline workers")
 	}
-	if len(returned) != 2 || len(unlocked) != 2 {
-		t.Fatal("scheduler returned before cleaning up both scopes")
-	}
+	testkit.Require(t, !(len(returned) != 2 || len(unlocked) != 2), "scheduler returned before cleaning up both scopes")
 	locks := map[string]bool{<-unlocked: true, <-unlocked: true}
-	if !locks[Scope] || !locks[cell] {
-		t.Fatalf("scheduler changed lock scopes: %v", locks)
-	}
+	testkit.Requiref(t, !(!locks[Scope] || !locks[cell]), "scheduler changed lock scopes: %v", locks)
 	select {
 	case <-offlineStopped:
 	default:

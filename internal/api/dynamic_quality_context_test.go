@@ -8,6 +8,7 @@ import (
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 // Preserve the prior computation as a differential oracle for the optimization.
@@ -89,17 +90,13 @@ func TestQualityContextReaderPreservesDigestAndRejections(t *testing.T) {
 			var wg sync.WaitGroup
 			for _, job := range jobs {
 				want, wantErr := uncachedQualityContext(projection, job)
-				if (scenario == "invalid ownership" || scenario == "invalid policy" || scenario == "invalid origin") && wantErr == nil {
-					t.Fatalf("fixture does not exercise rejection: %s", scenario)
-				}
+				testkit.Requiref(t, !((scenario == "invalid ownership" || scenario == "invalid policy" || scenario == "invalid origin") && wantErr == nil), "fixture does not exercise rejection: %s", scenario)
 				for i := 0; i < 3; i++ {
 					wg.Add(1)
 					go func(job dynamicQualityJob, want string, wantErr error) {
 						defer wg.Done()
 						got, err := read(job)
-						if got != want || fmt.Sprint(err) != fmt.Sprint(wantErr) {
-							t.Errorf("context changed: %s %v; want %s %v", got, err, want, wantErr)
-						}
+						testkit.Checkf(t, !(got != want || fmt.Sprint(err) != fmt.Sprint(wantErr)), "context changed: %s %v; want %s %v", got, err, want, wantErr)
 					}(job, want, wantErr)
 				}
 			}
@@ -114,14 +111,10 @@ func TestQualityContextReaderRebuildsAtProjectionBoundary(t *testing.T) {
 	mustNoErr(t, err)
 	projection.RuntimeSnapshot.DNSSelections[0].Candidates[0].EdgeID = "replacement-edge"
 	second, err := newDynamicQualityContextReader(projection, jobs)(jobs[0])
-	if err != nil || first == second {
-		t.Fatal("changed candidate reused an earlier context", err)
-	}
+	testkit.Require(t, !(err != nil || first == second), "changed candidate reused an earlier context", err)
 	projection.Intent.DNS[0].TTL++
 	third, err := newDynamicQualityContextReader(projection, jobs)(jobs[0])
-	if err != nil || second == third {
-		t.Fatal("changed intent reused an earlier context", err)
-	}
+	testkit.Require(t, !(err != nil || second == third), "changed intent reused an earlier context", err)
 	projection.Policy.SchemaVersion = "unsupported"
 	if _, err := newDynamicQualityContextReader(projection, jobs)(jobs[0]); err == nil {
 		t.Fatal("invalid new policy reused a validated route")
@@ -140,15 +133,11 @@ func TestQualityContextReaderDoesNotMutateProjection(t *testing.T) {
 		values = append(values, value)
 	}
 	after, err := platformconfig.Digest(projection)
-	if err != nil || before != after {
-		t.Fatal("context read changed its input", err)
-	}
+	testkit.Require(t, !(err != nil || before != after), "context read changed its input", err)
 	again := newDynamicQualityContextReader(projection, jobs)
 	for i, job := range jobs {
 		value, _ := again(job)
-		if value != values[i] {
-			t.Fatal("capture depends on prior reader")
-		}
+		testkit.Require(t, value == values[i], "capture depends on prior reader")
 	}
 }
 

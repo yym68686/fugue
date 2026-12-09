@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"fugue/internal/config"
+	"fugue/internal/testkit"
 )
 
 func TestProxyObservesSSEFromResponseWithoutRequestAccept(t *testing.T) {
@@ -18,9 +19,7 @@ func TestProxyObservesSSEFromResponseWithoutRequestAccept(t *testing.T) {
 		t.Run(contentType, func(t *testing.T) {
 			const body = "data: first\n\ndata: done\n\n"
 			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Header.Get("Accept") != "*/*" {
-					t.Error("proxy changed request negotiation")
-				}
+				testkit.Check(t, r.Header.Get("Accept") == "*/*", "proxy changed request negotiation")
 				w.Header().Set("Content-Type", contentType)
 				fmt.Fprint(w, body)
 			}))

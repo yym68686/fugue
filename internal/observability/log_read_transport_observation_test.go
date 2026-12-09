@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 )
@@ -24,9 +25,7 @@ func TestLogHTTPResponseUsesFinalClientGoExchange(t *testing.T) {
 	requests := make(chan string, 4)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/nodes/example/proxy/logs/pods/example/", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
-			t.Error("method changed")
-		}
+		testkit.Check(t, r.Method == http.MethodGet, "method changed")
 		first := len(requests) == 0
 		requests <- r.Header.Get("Audit-ID")
 		if first {
@@ -54,17 +53,13 @@ func TestLogHTTPResponseUsesFinalClientGoExchange(t *testing.T) {
 	if body != nil {
 		body.Close()
 	}
-	if logReadHTTPStatus(err) != 404 || len(requests) != 2 || <-requests != "" || <-requests != "" {
-		t.Fatalf("request, retry, or client-go error handling changed: %v", err)
-	}
+	testkit.Requiref(t, !(logReadHTTPStatus(err) != 404 || len(requests) != 2 || <-requests != "" || <-requests != ""), "request, retry, or client-go error handling changed: %v", err)
 	fact := trace.snapshot()
 	if want := (logHTTPExchangeObservation{RoundTrips: 2, Status: 404, AuditID: lastID, AuditState: "present"}); fact.HTTPExchange != want {
 		t.Fatalf("wrong last exchange: %+v", fact)
 	}
 	raw, _ := json.Marshal(fact)
-	if strings.Contains(string(raw), firstID) || strings.Contains(string(raw), "private-body") {
-		t.Fatal("wrong audit ID or body retained")
-	}
+	testkit.Require(t, !(strings.Contains(string(raw), firstID) || strings.Contains(string(raw), "private-body")), "wrong audit ID or body retained")
 }
 
 type logObservationRoundTripper func(*http.Request) (*http.Response, error)
@@ -89,9 +84,7 @@ func TestLogHTTPResponseRejectsUnexpectedAuditHeadersAndSkipsOutsideStreams(t *t
 			ctx := context.WithValue(t.Context(), logReadTransportKey{}, trace)
 			errSentinel := errors.New("private-error")
 			rt := observeLogHTTPResponse(logObservationRoundTripper(func(r *http.Request) (*http.Response, error) {
-				if r.Header.Get("Audit-ID") != "" {
-					t.Fatal("unexpected request mutation")
-				}
+				testkit.Require(t, r.Header.Get("Audit-ID") == "", "unexpected request mutation")
 				return &http.Response{StatusCode: 404, Header: http.Header{"Audit-Id": tc.values}}, errSentinel
 			}))
 			_, err := observedLogStream(ctx, tc.phase, func(ctx context.Context) (io.ReadCloser, error) {
@@ -108,9 +101,7 @@ func TestLogHTTPResponseRejectsUnexpectedAuditHeadersAndSkipsOutsideStreams(t *t
 
 func TestLogReadTransportMilestonesPreserveStreamAndExistingTrace(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer private-credential" {
-			t.Error("request identity changed")
-		}
+		testkit.Check(t, r.Header.Get("Authorization") == "Bearer private-credential", "request identity changed")
 		io.WriteString(w, "private-body")
 	}))
 	defer server.Close()
@@ -129,22 +120,14 @@ func TestLogReadTransportMilestonesPreserveStreamAndExistingTrace(t *testing.T) 
 	})
 	mustNoErr(t, err)
 	raw, err := io.ReadAll(body)
-	if err != nil || string(raw) != "private-body" {
-		t.Fatal("stream changed", err)
-	}
+	testkit.Require(t, !(err != nil || string(raw) != "private-body"), "stream changed", err)
 	body.Close()
 	fact := timing.snapshot()
-	if !seen || fact.Attempts != 1 || !fact.ConnectionReady || !fact.RequestWritten || !fact.FirstResponseByte || !fact.StreamOpened || fact.BodyBytes != 12 || fact.BodyReadError || fact.ChainStreams != 1 || fact.ChainBodyBytes != 12 {
-		t.Fatalf("missing HTTP milestones: %+v", fact)
-	}
+	testkit.Requiref(t, !(!seen || fact.Attempts != 1 || !fact.ConnectionReady || !fact.RequestWritten || !fact.FirstResponseByte || !fact.StreamOpened || fact.BodyBytes != 12 || fact.BodyReadError || fact.ChainStreams != 1 || fact.ChainBodyBytes != 12), "missing HTTP milestones: %+v", fact)
 	encoded, _ := json.Marshal(fact)
-	if strings.Contains(string(encoded), "private") || strings.Contains(string(encoded), server.URL) {
-		t.Fatal("trace retained request or body values")
-	}
+	testkit.Require(t, !(strings.Contains(string(encoded), "private") || strings.Contains(string(encoded), server.URL)), "trace retained request or body values")
 	fact.Phase = "mutated"
-	if timing.snapshot().Phase != "pod_log" {
-		t.Fatal("snapshot shares mutable receipt")
-	}
+	testkit.Require(t, timing.snapshot().Phase == "pod_log", "snapshot shares mutable receipt")
 }
 
 func TestLogReadTransportSelectsFailingOlderBodyNotLaterInventory(t *testing.T) {
@@ -163,9 +146,7 @@ func TestLogReadTransportSelectsFailingOlderBodyNotLaterInventory(t *testing.T) 
 	_, err = io.ReadAll(body)
 	body.Close()
 	fact := timing.snapshot()
-	if !errors.Is(err, io.ErrUnexpectedEOF) || fact.Phase != "rotation_current" || fact.BodyBytes != 5 || !fact.BodyReadError || fact.ChainStreams != 2 || fact.ChainBodyBytes != 14 {
-		t.Fatalf("failure attributed to the wrong outstanding stream: %+v %v", fact, err)
-	}
+	testkit.Requiref(t, !(!errors.Is(err, io.ErrUnexpectedEOF) || fact.Phase != "rotation_current" || fact.BodyBytes != 5 || !fact.BodyReadError || fact.ChainStreams != 2 || fact.ChainBodyBytes != 14), "failure attributed to the wrong outstanding stream: %+v %v", fact, err)
 }
 
 func TestLogReadTransportTimingsSeparateChainBudgetFromFailingStream(t *testing.T) {
@@ -198,9 +179,7 @@ func TestLogReadTransportTimingsSeparateChainBudgetFromFailingStream(t *testing.
 		t.Fatal("observations changed the response", string(raw), err)
 	}
 	fact := timing.snapshot()
-	if fact.StartOffsetMillis != 0 || fact.DeadlineMillis != 3600000 || fact.ConnectionMillis != 30 || fact.RequestMillis != 35 || fact.FirstByteMillis != 75 || fact.OpenMillis != 80 || fact.BodyReadMillis != 25 {
-		t.Fatalf("stream milestones are not relative to open entry: %+v", fact)
-	}
+	testkit.Requiref(t, !(fact.StartOffsetMillis != 0 || fact.DeadlineMillis != 3600000 || fact.ConnectionMillis != 30 || fact.RequestMillis != 35 || fact.FirstByteMillis != 75 || fact.OpenMillis != 80 || fact.BodyReadMillis != 25), "stream milestones are not relative to open entry: %+v", fact)
 	// Local decoding/admission is not a body Read. Its cost remains visible as
 	// elapsed chain time, not falsely attributed to network read latency.
 	advance(200 * time.Millisecond)
@@ -216,9 +195,7 @@ func TestLogReadTransportTimingsSeparateChainBudgetFromFailingStream(t *testing.
 		return nil, context.DeadlineExceeded
 	})
 	fact = timing.snapshot()
-	if !errors.Is(err, context.DeadlineExceeded) || fact.Phase != "rotation_inventory_before" || fact.StartOffsetMillis != 305 || fact.DeadlineMillis != 3599695 || fact.OpenMillis != 30 || fact.BodyReadMillis != 0 || fact.FirstResponseByte || fact.FirstByteMillis != 0 || fact.ChainStreams != 2 || fact.ChainOpenMillis != 110 || fact.ChainReadMillis != 25 || fact.ChainBodyBytes != 3 {
-		t.Fatalf("failed stream borrowed prior timings or lost chain totals: %+v %v", fact, err)
-	}
+	testkit.Requiref(t, !(!errors.Is(err, context.DeadlineExceeded) || fact.Phase != "rotation_inventory_before" || fact.StartOffsetMillis != 305 || fact.DeadlineMillis != 3599695 || fact.OpenMillis != 30 || fact.BodyReadMillis != 0 || fact.FirstResponseByte || fact.FirstByteMillis != 0 || fact.ChainStreams != 2 || fact.ChainOpenMillis != 110 || fact.ChainReadMillis != 25 || fact.ChainBodyBytes != 3), "failed stream borrowed prior timings or lost chain totals: %+v %v", fact, err)
 }
 
 func TestLogReadTransportRetryResetsMilestonesAndPreservesSubmillisecondReads(t *testing.T) {
@@ -249,9 +226,7 @@ func TestLogReadTransportRetryResetsMilestonesAndPreservesSubmillisecondReads(t 
 	raw, err := io.ReadAll(body)
 	body.Close()
 	fact := timing.snapshot()
-	if string(raw) != "xy" || !errors.Is(err, io.ErrUnexpectedEOF) || fact.Attempts != 2 || fact.ConnectionReady || fact.RequestWritten || fact.FirstResponseByte || fact.ConnectionMillis != 0 || fact.RequestMillis != 0 || fact.FirstByteMillis != 0 || fact.DeadlineMillis != -1 || fact.BodyReadMillis != 1 || fact.ChainReadMillis != 1 || fact.ChainBodyBytes != 2 || !fact.BodyReadError {
-		t.Fatalf("retry retained stale milestones or rounded every Read: %+v %v", fact, err)
-	}
+	testkit.Requiref(t, !(string(raw) != "xy" || !errors.Is(err, io.ErrUnexpectedEOF) || fact.Attempts != 2 || fact.ConnectionReady || fact.RequestWritten || fact.FirstResponseByte || fact.ConnectionMillis != 0 || fact.RequestMillis != 0 || fact.FirstByteMillis != 0 || fact.DeadlineMillis != -1 || fact.BodyReadMillis != 1 || fact.ChainReadMillis != 1 || fact.ChainBodyBytes != 2 || !fact.BodyReadError), "retry retained stale milestones or rounded every Read: %+v %v", fact, err)
 }
 
 func TestLogReadTransportConcurrentCallbacksAndCancellation(t *testing.T) {
@@ -260,9 +235,7 @@ func TestLogReadTransportConcurrentCallbacksAndCancellation(t *testing.T) {
 	cancel()
 	ctx := context.WithValue(parent, logReadTransportKey{}, timing)
 	_, err := observedLogStream(ctx, "private-phase", func(ctx context.Context) (io.ReadCloser, error) {
-		if ctx.Err() != context.Canceled {
-			t.Fatal("cancellation changed")
-		}
+		testkit.Require(t, ctx.Err() == context.Canceled, "cancellation changed")
 		trace := httptrace.ContextClientTrace(ctx)
 		var wg sync.WaitGroup
 		for i := 0; i < 4; i++ {
@@ -282,9 +255,7 @@ func TestLogReadTransportConcurrentCallbacksAndCancellation(t *testing.T) {
 		return nil, ctx.Err()
 	})
 	fact := timing.snapshot()
-	if !errors.Is(err, context.Canceled) || fact.Phase != "other" || fact.Attempts != 400 || fact.StreamOpened {
-		t.Fatalf("unbounded or incorrect trace: %+v %v", fact, err)
-	}
+	testkit.Requiref(t, !(!errors.Is(err, context.Canceled) || fact.Phase != "other" || fact.Attempts != 400 || fact.StreamOpened), "unbounded or incorrect trace: %+v %v", fact, err)
 }
 
 func TestLogReadTransportRecoveryDoesNotKeepEarlierOpenFailure(t *testing.T) {
@@ -293,9 +264,7 @@ func TestLogReadTransportRecoveryDoesNotKeepEarlierOpenFailure(t *testing.T) {
 	_, err := observedLogStream(ctx, "rotation_retained", func(context.Context) (io.ReadCloser, error) {
 		return nil, io.ErrUnexpectedEOF
 	})
-	if !errors.Is(err, io.ErrUnexpectedEOF) {
-		t.Fatal(err)
-	}
+	testkit.Require(t, errors.Is(err, io.ErrUnexpectedEOF), err)
 	body, err := observedLogStream(ctx, "rotation_retained", func(context.Context) (io.ReadCloser, error) {
 		return io.NopCloser(strings.NewReader("recovered")), nil
 	})
@@ -315,17 +284,11 @@ func TestSourceObservationRetainsFailureTransportMetadataAndClonesIt(t *testing.
 	p.observeLogSource(logSourceObservation{Identity: "source", Outcome: "drained"})
 	value, _ := p.DiagnosticSources(t.Context())
 	row := value.(map[string]any)["sources"].([]logSourceObservation)[0]
-	if row.LastErrorRead == nil || row.LastErrorRead.Phase != "rotation_inventory_after" {
-		t.Fatal("recovery erased last failure trace")
-	}
+	testkit.Require(t, !(row.LastErrorRead == nil || row.LastErrorRead.Phase != "rotation_inventory_after"), "recovery erased last failure trace")
 	row.LastErrorRead.Phase = "changed"
-	if p.sourceObservations["source"].LastErrorRead.Phase != "rotation_inventory_after" {
-		t.Fatal("projection shares mutable evidence")
-	}
+	testkit.Require(t, p.sourceObservations["source"].LastErrorRead.Phase == "rotation_inventory_after", "projection shares mutable evidence")
 	p.observeLogSource(logSourceObservation{Identity: "source", Outcome: "open_error"})
-	if p.sourceObservations["source"].LastErrorRead != nil {
-		t.Fatal("new untraced error borrowed an unrelated old receipt")
-	}
+	testkit.Require(t, p.sourceObservations["source"].LastErrorRead == nil, "new untraced error borrowed an unrelated old receipt")
 }
 
 func TestLogReadTransportTimingsFitSourceSnapshotResponseBudget(t *testing.T) {
@@ -356,8 +319,6 @@ func TestLogReadTransportTimingsFitSourceSnapshotResponseBudget(t *testing.T) {
 	if err != nil || len(raw) > 1<<20 {
 		t.Fatal("fixed-size timings exceeded the owner snapshot response budget", len(raw), err)
 	}
-	if len(value.(map[string]any)["sources"].([]logSourceObservation)) != 512 {
-		t.Fatal("response budget was met by dropping source rows")
-	}
+	testkit.Require(t, len(value.(map[string]any)["sources"].([]logSourceObservation)) == 512, "response budget was met by dropping source rows")
 	t.Logf("512 timed sources and 64 gap receipts: %d bytes", len(raw))
 }

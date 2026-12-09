@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/platformconfig"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 // Exercise full signed publication composition and typed source validation,
@@ -20,9 +21,7 @@ func BenchmarkDNSRouteDependencyTypedDecode(b *testing.B) {
 				a := celldns.Compile(b, req).DNSArtifact
 				a.Content["policy"].(map[string]any)["unknown_padding"] = strings.Repeat("x", padding)
 				raw, err := json.Marshal(a.Content)
-				if err != nil {
-					b.Fatal(err)
-				}
+				testkit.NoErr(b, err)
 				if _, err := platformconfig.DecodeDNSRouteDependencyEvidence(a); err != nil {
 					b.Fatal(err)
 				}
@@ -74,9 +73,7 @@ func BenchmarkDNSDependencyRetainedContent(b *testing.B) {
 			req.Intent.RouteAuthorityTransition.PreviousPublication = previous.Reference
 			a := celldns.Compile(b, req).DNSArtifact
 			raw, err := json.Marshal(a.Content)
-			if err != nil {
-				b.Fatal(err)
-			}
+			testkit.NoErr(b, err)
 			if _, err := platformconfig.DecodeDNSRouteDependencyEvidence(a); err != nil {
 				b.Fatal(err)
 			}

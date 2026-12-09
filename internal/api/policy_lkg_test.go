@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/bundleauth"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestPlatformPolicyLKGStorageFailureIsUnavailable(t *testing.T) {
@@ -42,9 +43,7 @@ VALUES ('policy-lkg', $1, $2, 'global', $3, $4, now()+interval '1 hour', now(), 
 				}
 			}
 			response := mustJSONRequest(t, server, http.MethodGet, "http://localhost/v1/admin/platform-config/policy-lkg", admin, nil, http.StatusServiceUnavailable)
-			if strings.Contains(response.Body.String(), `"artifact":`) || strings.Contains(response.Body.String(), `"lkg":`) {
-				t.Fatal("unusable recovery state must not be returned as a policy")
-			}
+			testkit.Require(t, !(strings.Contains(response.Body.String(), `"artifact":`) || strings.Contains(response.Body.String(), `"lkg":`)), "unusable recovery state must not be returned as a policy")
 		})
 	}
 }

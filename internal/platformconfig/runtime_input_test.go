@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestConfigurationRuntimeContractIsExplicitAndPreservesOriginalFacts(t *testing.T) {
@@ -16,21 +17,15 @@ func TestConfigurationRuntimeContractIsExplicitAndPreservesOriginalFacts(t *test
 		RuntimeSnapshot: RuntimeSnapshot{CapturedAt: &at, Facts: map[string]any{"replay": strings.Repeat("x", 1<<16)}}}
 	legacy, err := Compile(req)
 	mustNoErr(t, err)
-	if legacy.RuntimeInput != nil || legacy.Lineage.RuntimeInputDigest != "" || legacy.Lineage.CompilerVersion != CompilerVersion {
-		t.Fatal("legacy policy silently opted in")
-	}
+	testkit.Require(t, !(legacy.RuntimeInput != nil || legacy.Lineage.RuntimeInputDigest != "" || legacy.Lineage.CompilerVersion != CompilerVersion), "legacy policy silently opted in")
 	req.Policy.RuntimeInputMode = RuntimeInputConfigurationV1
 	compiled, err := Compile(req)
 	mustNoErr(t, err)
-	if compiled.RuntimeInput == nil || compiled.RuntimeInput.Facts != nil || compiled.InputSnapshot.Facts["replay"] != req.RuntimeSnapshot.Facts["replay"] ||
+	testkit.Require(t, !(compiled.RuntimeInput == nil || compiled.RuntimeInput.Facts != nil || compiled.InputSnapshot.Facts["replay"] != req.RuntimeSnapshot.Facts["replay"] ||
 		compiled.RuntimeInput.CapturedAt == nil || !compiled.RuntimeInput.CapturedAt.Equal(at) || compiled.Lineage.CompilerVersion != ConfigurationInputCompilerVersion ||
-		compiled.Lineage.RuntimeInputDigest == compiled.Lineage.InputSnapshotDigest || compiled.ReleaseArtifact.Generation == legacy.ReleaseArtifact.Generation {
-		t.Fatal("runtime input not independent, renewed, or changed original facts")
-	}
+		compiled.Lineage.RuntimeInputDigest == compiled.Lineage.InputSnapshotDigest || compiled.ReleaseArtifact.Generation == legacy.ReleaseArtifact.Generation), "runtime input not independent, renewed, or changed original facts")
 	replay, err := Compile(req)
-	if err != nil || !reflect.DeepEqual(compiled, replay) {
-		t.Fatal("runtime contract is not deterministic", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(compiled, replay)), "runtime contract is not deterministic", err)
 	for _, a := range []model.PlatformArtifact{compiled.ReleaseArtifact, compiled.RouteArtifact, compiled.DNSArtifact, compiled.TLSArtifact} {
 		if digest, err := ArtifactRuntimeInputDigest(a); err != nil || digest != compiled.Lineage.RuntimeInputDigest {
 			t.Fatal("compiled artifact cannot resolve exact runtime input", a.ArtifactKind, err)
@@ -48,14 +43,10 @@ func TestConfigurationRuntimeProjectionPreservesTypedLeaseAndSelection(t *testin
 		DNSSelections: []DNSSelectionObservation{{ObservedAt: at, PhysicalSelection: &model.DNSPhysicalSelection{CapturedAt: at}, PhysicalEvidence: json.RawMessage(`{"original":true}`), RetainedPhysicalEvidence: json.RawMessage(`{"retained":true}`)}},
 		Releases:      []ReleaseObservation{{ID: "release", ObservedAt: at}}, RetainedTrafficPartitions: []RetainedTrafficPartition{{ExpiresAt: at}}}
 	out := ConfigurationRuntimeInput(in)
-	if len(out.DNSSelections[0].RetainedPhysicalEvidence) != 0 || len(in.DNSSelections[0].RetainedPhysicalEvidence) == 0 {
-		t.Fatal("audit history leaked into legacy Worker runtime input or mutated the audit source")
-	}
-	if out.Facts != nil || len(out.DNSSelections[0].PhysicalEvidence) != 0 || len(in.DNSSelections[0].PhysicalEvidence) == 0 ||
+	testkit.Require(t, !(len(out.DNSSelections[0].RetainedPhysicalEvidence) != 0 || len(in.DNSSelections[0].RetainedPhysicalEvidence) == 0), "audit history leaked into legacy Worker runtime input or mutated the audit source")
+	testkit.Require(t, !(out.Facts != nil || len(out.DNSSelections[0].PhysicalEvidence) != 0 || len(in.DNSSelections[0].PhysicalEvidence) == 0 ||
 		!out.DNSSelections[0].ObservedAt.Equal(at) || !out.DNSSelections[0].PhysicalSelection.CapturedAt.Equal(at) ||
-		!out.RetainedTrafficPartitions[0].ExpiresAt.Equal(at) || !out.Releases[0].ObservedAt.Equal(at) || !out.IsolateTrafficAvailability {
-		t.Fatal("projection changed typed authority, freshness or caller's evidence")
-	}
+		!out.RetainedTrafficPartitions[0].ExpiresAt.Equal(at) || !out.Releases[0].ObservedAt.Equal(at) || !out.IsolateTrafficAvailability), "projection changed typed authority, freshness or caller's evidence")
 }
 
 func TestConfigurationRuntimeContractRejectsForgedOrPartialBindings(t *testing.T) {

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/config"
+	"fugue/internal/testkit"
 )
 
 func TestLivenessPreservesAnEnrolledExecutorAwaitingRecovery(t *testing.T) {
@@ -17,9 +18,7 @@ func TestLivenessPreservesAnEnrolledExecutorAwaitingRecovery(t *testing.T) {
 		t.Helper()
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
-		if w.Code != want {
-			t.Fatalf("%s: got %d want %d", path, w.Code, want)
-		}
+		testkit.Requiref(t, w.Code == want, "%s: got %d want %d", path, w.Code, want)
 	}
 	check("/healthz", http.StatusServiceUnavailable)
 	check("/livez", http.StatusOK)
@@ -45,7 +44,5 @@ func TestLivenessPreservesAnEnrolledExecutorAwaitingRecovery(t *testing.T) {
 	check("/livez", http.StatusServiceUnavailable)
 	check("/healthz", http.StatusServiceUnavailable)
 	// A failed execution listener does not change the signed serving state.
-	if s.platformServing.Load() != nil {
-		t.Fatal("liveness manufactured serving state")
-	}
+	testkit.Require(t, s.platformServing.Load() == nil, "liveness manufactured serving state")
 }

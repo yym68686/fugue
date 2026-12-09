@@ -11,6 +11,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 type fakeServiceResolver struct {
@@ -45,9 +46,7 @@ func TestMaybeHandleAppProxyUsesCustomDomainLookup(t *testing.T) {
 		Domain model.AppDomain `json:"domain"`
 	}
 	mustDecodeJSON(t, recorder, &result)
-	if result.Domain.Status != model.AppDomainStatusVerified {
-		t.Fatalf("expected verified custom domain, got %+v", result.Domain)
-	}
+	testkit.Requiref(t, result.Domain.Status == model.AppDomainStatusVerified, "expected verified custom domain, got %+v", result.Domain)
 
 	request := httptest.NewRequest(http.MethodGet, "https://"+hostname+"/application-probe", nil)
 	proxied := httptest.NewRecorder()
@@ -88,9 +87,7 @@ func TestMaybeHandleAppProxyReturnsLiveFailureDetailsWhenReplicasAreUnavailable(
 
 	mustStatus(t, recorder, http.StatusServiceUnavailable)
 	body := recorder.Body.String()
-	if !strings.Contains(body, "app is unavailable: failed: image pull backoff") {
-		t.Fatalf("expected live failure detail in body, got %q", body)
-	}
+	testkit.Requiref(t, strings.Contains(body, "app is unavailable: failed: image pull backoff"), "expected live failure detail in body, got %q", body)
 }
 
 func TestMaybeHandleAppProxyReturnsDisabledWhenDesiredReplicasAreZero(t *testing.T) {

@@ -13,6 +13,7 @@ import (
 	"fugue/internal/model"
 	pc "fugue/internal/platformconfig"
 	"fugue/internal/platformsafety"
+	"fugue/internal/testkit"
 )
 
 func appVersionPlanFixture(t *testing.T) (AppVersionBase, AppVersionPlan, bundleauth.Keyring, time.Time) {
@@ -68,22 +69,16 @@ func appVersionPlanFixture(t *testing.T) (AppVersionBase, AppVersionPlan, bundle
 		}
 	}
 	old, err := pc.Compile(req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	keys := bundleauth.NewKeyring("synthetic-app-version-signing-key", "test", "", "", nil)
 	sign := func(a model.PlatformArtifact, id string) model.PlatformArtifact {
 		t.Helper()
 		a.ID, a.Status, a.GenerationSequence = id, model.PlatformArtifactStatusValidated, 1
 		a.ScopeKey = a.Scope.Key
 		a.ContentHash, err = pc.Digest(a.Content)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		a, err = platformsafety.SignPlatformArtifact(a, keys)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		return a
 	}
 	parent := sign(pc.BuildReleaseSetArtifact(old.ReleaseSet, []string{"route", "dns", "tls"}, now), "parent")
@@ -98,40 +93,28 @@ func appVersionPlanFixture(t *testing.T) (AppVersionBase, AppVersionPlan, bundle
 		ContentHash: parent.ContentHash, ArtifactProvenance: parent.Provenance, VerifiedByReleaseID: base.Release.ID,
 		VerificationEvidenceHash: "sha256:" + strings.Repeat("b", 64), ExpiresAt: now.Add(2 * time.Minute), CreatedAt: now, UpdatedAt: now,
 	}, keys)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	base.LKG = lkg
 	dns, err := pc.DecodeDNSArtifact(base.DNS)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	desired := stable
 	desired.Mode, desired.CandidateReleaseID, desired.StableWeight, desired.CandidateWeight = model.AppTrafficModeCanary, "new", 80, 20
 	req.Policy.TrafficConstraints = []pc.TrafficPolicyConstraint{desired}
 	req.Intent.Routes[0].DeploymentGeneration = "new-image"
 	next, err := pc.Compile(req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	routes := func(a model.PlatformArtifact) []pc.CompiledRoute {
 		t.Helper()
 		var rows []pc.CompiledRoute
 		raw, err := json.Marshal(a.Content["routes"])
-		if err != nil || json.Unmarshal(raw, &rows) != nil || len(rows) != 1 {
-			t.Fatal("missing compiled route", err)
-		}
+		testkit.Require(t, !(err != nil || json.Unmarshal(raw, &rows) != nil || len(rows) != 1), "missing compiled route", err)
 		return rows
 	}
 	after := routes(next.RouteArtifact)
 	proof, err := pc.PlanAppVersionProofs(base.Intent, base.Route, dns, desired, cluster, "new-image", routes(base.Route), after)
-	if err != nil || proof.DNSDelta == nil {
-		t.Fatal("missing app delta", err)
-	}
+	testkit.Require(t, !(err != nil || proof.DNSDelta == nil), "missing app delta", err)
 	edgeDigest, err := pc.AppVersionEdgeSelectionDigest(proof.Edge, after)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	return base, AppVersionPlan{
 		Parent: appVersionParent(base), LKGID: lkg.ID, LKGEvidence: lkg.VerificationEvidenceHash, RouteDigest: base.Route.ContentHash, DNSDigest: base.DNS.ContentHash,
 		Revision: 1<<53 + 1, Runtime: cluster, Epoch: "new-image", Policy: desired, Routes: after, DNS: *proof.DNSDelta, EdgeDigest: edgeDigest,
@@ -142,28 +125,18 @@ func appVersionPlanFixture(t *testing.T) (AppVersionBase, AppVersionPlan, bundle
 func TestAppVersionPlanSignatureReplaysAliasAndDualStack(t *testing.T) {
 	base, plan, keys, now := appVersionPlanFixture(t)
 	signed, err := SignAppVersionPlan(plan, base, keys, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	b, err := json.Marshal(signed)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	// Use the same integer-preserving encoding as the private artifact reader.
 	var wire model.PlatformArtifact
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.UseNumber()
-	if err := dec.Decode(&wire); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, dec.Decode(&wire))
 	got, proof, err := VerifyAppVersionPlan(wire, base, plan.Policy.TenantID, plan.Policy.AppID, plan.Revision, keys, now)
-	if err != nil || !reflect.DeepEqual(got, plan) || len(proof.DNS.Records) != 2 || len(proof.DNS.Probes) != 2 {
-		t.Fatalf("exact signed plan did not round trip: %+v %v", got, err)
-	}
+	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(got, plan) || len(proof.DNS.Records) != 2 || len(proof.DNS.Probes) != 2), "exact signed plan did not round trip: %+v %v", got, err)
 	for _, r := range proof.DNS.Records {
-		if !r.RequireDualStack || len(r.Targets) != 2 {
-			t.Fatal("incomplete alias or host target set:", r)
-		}
+		testkit.Require(t, !(!r.RequireDualStack || len(r.Targets) != 2), "incomplete alias or host target set:", r)
 	}
 	for _, test := range []struct {
 		name string

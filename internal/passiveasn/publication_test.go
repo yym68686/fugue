@@ -8,6 +8,7 @@ import (
 	"fugue/internal/bundleauth"
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestPassiveASNObservationAssignmentAndExploration(t *testing.T) {
@@ -30,20 +31,14 @@ func TestPassiveASNObservationAssignmentAndExploration(t *testing.T) {
 		ReleaseSetID: p.ReleaseSetID, ExpectedConsumerSetID: p.ConsumerSetID, FencingToken: p.FencingToken}
 	keys := bundleauth.NewKeyring("observation-key", "key-id", "", "", nil)
 	artifact, err := Sign(p, keys)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	view, err := Verify(artifact, assignment, p.NodeID, keys, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	order := []edgequality.PassiveEndpoint{a, b, c, d}
 	if choice := view.Choose(64496, 4, order, 0); choice.Edge != a || !choice.EvidenceAt.Equal(p.Pairs[0].ObservedAt) {
 		t.Fatal("lost original comparison", choice)
 	}
-	if view.Choose(64496, 4, order, 1).Edge != c || view.Choose(64496, 4, order, 2).Edge != d {
-		t.Fatal("exploration retried the proven loser or failed to rotate")
-	}
+	testkit.Require(t, !(view.Choose(64496, 4, order, 1).Edge != c || view.Choose(64496, 4, order, 2).Edge != d), "exploration retried the proven loser or failed to rotate")
 	if _, err := Verify(artifact, assignment, p.NodeID, keys, p.ExpiresAt); err == nil {
 		t.Fatal("expired observation accepted")
 	}

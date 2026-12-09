@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 // Prior validation order is a compatibility oracle for synthetic malformed inputs.
@@ -74,9 +75,7 @@ func TestDNSCellPlanDecodeReusePreservesOrdinaryValidation(t *testing.T) {
 				mustNoErr(t, json.Unmarshal(raw, &a))
 				a.Content[field] = value
 				want, got := previousDNSCellPlanValidation(a), ValidateDNSCellPlan(a)
-				if fmt.Sprint(want) != fmt.Sprint(got) {
-					t.Fatalf("validation changed: old=%v new=%v", want, got)
-				}
+				testkit.Requiref(t, fmt.Sprint(want) == fmt.Sprint(got), "validation changed: old=%v new=%v", want, got)
 			})
 		}
 	}

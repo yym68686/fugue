@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestLegacyCanonicalIdentityRequiresExactOwnedRelease(t *testing.T) {
@@ -88,9 +89,7 @@ func TestManagedAppLiveGuardLegacyIdentityDefaultRollout(t *testing.T) {
 			writes := 0
 			client := managedAppLiveGuardClientWithPods(t, managed, live, true, !tc.noEndpoint, []kubePod{pod}, &writes)
 			prepared, err := svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), client, managed.Metadata.Namespace, managed, desired, opType, scheduling)
-			if writes != 0 {
-				t.Fatalf("rollout preflight wrote %d Kubernetes objects", writes)
-			}
+			testkit.Requiref(t, writes == 0, "rollout preflight wrote %d Kubernetes objects", writes)
 			if tc.wantError != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
 					t.Fatalf("want %q, got %v", tc.wantError, err)
@@ -98,10 +97,8 @@ func TestManagedAppLiveGuardLegacyIdentityDefaultRollout(t *testing.T) {
 				return
 			}
 			mustNoErr(t, err)
-			if prepared.Spec.RolloutIntent != model.AppRolloutIntentOnlineImageUpdate || prepared.Spec.Image != desired.Spec.Image ||
-				!zeroDowntimeDeploymentStrategyIsSafe(svc.zeroDowntimeManagedAppDeployment(prepared, scheduling)) {
-				t.Fatal("legacy predecessor was not prepared for a safe online image update")
-			}
+			testkit.Require(t, !(prepared.Spec.RolloutIntent != model.AppRolloutIntentOnlineImageUpdate || prepared.Spec.Image != desired.Spec.Image ||
+				!zeroDowntimeDeploymentStrategyIsSafe(svc.zeroDowntimeManagedAppDeployment(prepared, scheduling))), "legacy predecessor was not prepared for a safe online image update")
 			if _, exists := svc.Renderer.PrepareApp(prepared).Spec.Env["FUGUE_TOKEN"]; exists {
 				t.Fatal("legacy token escaped into the replacement")
 			}
@@ -139,9 +136,7 @@ func TestManagedAppLiveGuardLegacyIdentitySafeHandoffRequiresPromotion(t *testin
 			}
 			client := managedAppLiveGuardClient(t, managed, live, true, true, nil)
 			_, err := svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), client, managed.Metadata.Namespace, managed, desired, model.OperationTypeDeploy, managed.Spec.Scheduling)
-			if err == nil || !strings.Contains(err.Error(), "awaits a promoted independent release") {
-				t.Fatalf("direct canonical replacement must stay blocked, got %v", err)
-			}
+			testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "awaits a promoted independent release")), "direct canonical replacement must stay blocked, got %v", err)
 		})
 	}
 }
@@ -153,9 +148,7 @@ func legacyIdentityFixture(t *testing.T, svc *Service, app model.App) (runtime.M
 	managed.Metadata.UID = "managed-app-uid"
 	prepared := svc.Renderer.PrepareApp(app)
 	live, found := svc.expectedManagedAppDeployment(prepared, managed.Spec.Scheduling)
-	if !found {
-		t.Fatal("fixture Deployment missing")
-	}
+	testkit.Require(t, found, "fixture Deployment missing")
 	prepared.Spec.Env["FUGUE_TOKEN"] = fakeToken
 	key := svc.Renderer.ManagedAppReleaseKey(prepared, managed.Spec.Scheduling)
 	live.Metadata.UID = "serving-deployment-uid"

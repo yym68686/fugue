@@ -2,6 +2,7 @@ package cli
 
 import (
 	"crypto/tls"
+	"fugue/internal/testkit"
 	"io"
 	"net/http"
 	"net/http/httptrace"
@@ -56,9 +57,7 @@ func TestClientTraceConcurrentAndLateCallbacks(t *testing.T) {
 			if (err != nil) != fail || observed.Timing != before || before.Total <= 0 {
 				t.Fatalf("request result or immutable timing changed: err=%v before=%+v after=%+v", err, before, observed.Timing)
 			}
-			if !fail && (string(result.Payload) != "ok" || result.Timing != before) {
-				t.Fatal("trace changed response or observer timing")
-			}
+			testkit.Require(t, !(!fail && (string(result.Payload) != "ok" || result.Timing != before)), "trace changed response or observer timing")
 		})
 	}
 }

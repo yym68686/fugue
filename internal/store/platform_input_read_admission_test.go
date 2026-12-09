@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestPlatformInputReadPostgresColdRestoreAndFreshPool(t *testing.T) {
@@ -22,9 +23,7 @@ func TestPlatformInputReadPostgresColdRestoreAndFreshPool(t *testing.T) {
 		t.Fatal("cold read bypassed verified pins or changed state", err)
 	}
 	r, err := restoreConsumerInputs(t.Context(), s.db, plan.Ticket, plan.VerificationKey, objects)
-	if err != nil || r.Usage.GetRequests != 1 || r.Usage.PutRequests != 0 {
-		t.Fatal(r, err)
-	}
+	testkit.Require(t, !(err != nil || r.Usage.GetRequests != 1 || r.Usage.PutRequests != 0), r, err)
 	objects.failGet = true
 	db, err := openPostgresDatabase(s.databaseURL)
 	mustNoErr(t, err)
@@ -53,9 +52,7 @@ func TestPlatformInputReadPostgresExactLKGSelectorIncludingAbsence(t *testing.T)
 			if change != "initial-empty" && change != "insert" {
 				insertTaskConfigurationLKG(t, s, "activation-root")
 				lkg, err := s.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, "global")
-				if err != nil || lkg == nil {
-					t.Fatal(lkg, err)
-				}
+				testkit.Require(t, !(err != nil || lkg == nil), lkg, err)
 				reads[0].LKG = lkg
 			}
 			mustNoErr(t, s.CheckPlatformInputRead(t.Context(), reads))
@@ -84,9 +81,7 @@ func TestPlatformInputReadPostgresExactLKGSelectorIncludingAbsence(t *testing.T)
 			}
 			mustNoErr(t, err)
 			err = s.withPreparedCompilerInputActivation(t.Context(), proof, pins, func(context.Context, *sql.Tx) error { return nil })
-			if (err == nil) != (change == "initial-empty") {
-				t.Fatal("reader consumed a changed selector/epoch/pin/keyring", change, err)
-			}
+			testkit.Require(t, (err == nil) == (change == "initial-empty"), "reader consumed a changed selector/epoch/pin/keyring", change, err)
 			if change == "insert" || change == "delete" || change == "expired" {
 				if err := s.CheckPlatformInputRead(t.Context(), reads); !errors.Is(err, ErrConflict) {
 					t.Fatal("old observed selection accepted a changed current LKG", err)

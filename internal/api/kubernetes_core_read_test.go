@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -73,9 +74,7 @@ func TestKubernetesNodeReadNegotiatesWithoutChangingObservation(t *testing.T) {
 			if mode == "fallback" {
 				wantCalls = 2
 			}
-			if calls != wantCalls {
-				t.Fatalf("calls=%d, want %d", calls, wantCalls)
-			}
+			testkit.Requiref(t, calls == wantCalls, "calls=%d, want %d", calls, wantCalls)
 			switch mode {
 			case "protobuf", "json", "fallback":
 				// Quantity formatting/cache and timezone representation are
@@ -141,10 +140,8 @@ func TestKubernetesObjectRevisionFailsClosed(t *testing.T) {
 			err := c.getKubernetesObjectRevision(t.Context(), "/api/v1/namespaces/fugue-system/pods/pod-a", "Pod", &got)
 			wantMatch := mode == "protobuf" || mode == "full_json" || mode == "fallback"
 			wantErr := mode == "forbidden" || mode == "wrong_kind"
-			if got.matches(&original) != wantMatch || (err != nil) != wantErr ||
-				(calls == 2) != (mode == "fallback") {
-				t.Fatalf("unexpected match/calls: %+v err=%v calls=%d", got, err, calls)
-			}
+			testkit.Requiref(t, !(got.matches(&original) != wantMatch || (err != nil) != wantErr ||
+				(calls == 2) != (mode == "fallback")), "unexpected match/calls: %+v err=%v calls=%d", got, err, calls)
 		})
 	}
 }
@@ -177,9 +174,7 @@ func TestNodeCapacitySummaryOnlyRetriesExplicitRejection(t *testing.T) {
 			c := &clusterNodeClient{baseURL: ts.URL, client: ts.Client()}
 			got, err := c.getNodeCapacitySummary(t.Context(), "edge-a")
 			success := tc.first == 200 || tc.calls == 2
-			if (err == nil) != success || calls != tc.calls || success && !reflect.DeepEqual(got, &sample.Node) {
-				t.Fatalf("unexpected summary result: %+v err=%v calls=%d", got, err, calls)
-			}
+			testkit.Requiref(t, !((err == nil) != success || calls != tc.calls || success && !reflect.DeepEqual(got, &sample.Node)), "unexpected summary result: %+v err=%v calls=%d", got, err, calls)
 		})
 	}
 }
@@ -224,14 +219,10 @@ func TestKubernetesServiceAndEndpointSliceListProtobufNegotiation(t *testing.T) 
 			var got corev1.ServiceList
 			err := c.getKubernetesServiceList(t.Context(), "/api/v1/namespaces/system/services?limit=256", &got)
 			if mode == "wrong_kind" {
-				if err == nil {
-					t.Fatal("wrong kind succeeded")
-				}
+				testkit.Require(t, err != nil, "wrong kind succeeded")
 				return
 			}
-			if err != nil || len(got.Items) != 1 || got.Items[0].UID != svc.UID || got.Items[0].ResourceVersion != svc.ResourceVersion {
-				t.Fatalf("unexpected ServiceList: err=%v got=%+v", err, got)
-			}
+			testkit.Requiref(t, !(err != nil || len(got.Items) != 1 || got.Items[0].UID != svc.UID || got.Items[0].ResourceVersion != svc.ResourceVersion), "unexpected ServiceList: err=%v got=%+v", err, got)
 		})
 		t.Run("endpointslices_"+mode, func(t *testing.T) {
 			calls := 0
@@ -259,14 +250,10 @@ func TestKubernetesServiceAndEndpointSliceListProtobufNegotiation(t *testing.T) 
 			var got discoveryv1.EndpointSliceList
 			err := c.getKubernetesEndpointSliceList(t.Context(), "/apis/discovery.k8s.io/v1/namespaces/system/endpointslices?limit=256", &got)
 			if mode == "wrong_kind" {
-				if err == nil {
-					t.Fatal("wrong kind succeeded")
-				}
+				testkit.Require(t, err != nil, "wrong kind succeeded")
 				return
 			}
-			if err != nil || !reflect.DeepEqual(got.Items, slices.Items) {
-				t.Fatalf("unexpected EndpointSliceList: err=%v got=%+v", err, got)
-			}
+			testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(got.Items, slices.Items)), "unexpected EndpointSliceList: err=%v got=%+v", err, got)
 		})
 	}
 }

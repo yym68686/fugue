@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -60,9 +61,7 @@ func TestReconcilePlanNeverWritesAndApplySendsPrecondition(t *testing.T) {
 			var out, stderr bytes.Buffer
 			err := runWithStreams(args, &out, &stderr)
 			if apply {
-				if writes != 1 || ExitCodeForError(err) != 2 {
-					t.Fatalf("writes=%d err=%v", writes, err)
-				}
+				testkit.Requiref(t, !(writes != 1 || ExitCodeForError(err) != 2), "writes=%d err=%v", writes, err)
 			} else if writes != 0 || err != nil {
 				t.Fatalf("plan mutated state: %d %v", writes, err)
 			}
@@ -100,8 +99,6 @@ func TestReconcileWaitFlagPreservesPlanAndAllowsQueueOnlyApply(t *testing.T) {
 		if apply && (writes != 1 || !strings.Contains(out.String(), `"outcome": "queued"`)) {
 			t.Fatal(out.String())
 		}
-		if !apply && writes != 0 {
-			t.Fatal("--wait authorized a mutation")
-		}
+		testkit.Require(t, !(!apply && writes != 0), "--wait authorized a mutation")
 	}
 }

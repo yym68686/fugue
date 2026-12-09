@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -15,9 +16,7 @@ func TestPGListManagedSharedLocationRuntimesTxScansPublicOfferColumn(t *testing.
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock db: %v", err)
-	}
+	testkit.NoErrf(t, err, "create sqlmock db: %v", err)
 	defer db.Close()
 
 	now := time.Date(2026, time.April, 8, 9, 30, 0, 0, time.UTC)
@@ -26,9 +25,7 @@ func TestPGListManagedSharedLocationRuntimesTxScansPublicOfferColumn(t *testing.
 
 	mock.ExpectBegin()
 	tx, err := db.BeginTx(context.Background(), nil)
-	if err != nil {
-		t.Fatalf("begin tx: %v", err)
-	}
+	testkit.NoErrf(t, err, "begin tx: %v", err)
 
 	mock.ExpectQuery(regexp.QuoteMeta(`
 SELECT id, tenant_id, name, machine_name, type, access_mode, public_offer_json, pool_mode, connection_mode, status, endpoint, labels_json, node_key_id, cluster_node_name, fingerprint_prefix, fingerprint_hash, agent_key_prefix, agent_key_hash, last_seen_at, last_heartbeat_at, created_at, updated_at
@@ -88,9 +85,7 @@ FOR UPDATE
 		))
 
 	runtimes, err := listManagedSharedLocations(context.Background(), tx)
-	if err != nil {
-		t.Fatalf("pgListManagedSharedLocationRuntimesTx: %v", err)
-	}
+	testkit.NoErrf(t, err, "pgListManagedSharedLocationRuntimesTx: %v", err)
 	if len(runtimes) != 1 {
 		t.Fatalf("expected 1 runtime, got %d", len(runtimes))
 	}
@@ -99,18 +94,14 @@ FOR UPDATE
 	if runtimeObj.ID != managedSharedLocationRuntimeID("region:us-west1") {
 		t.Fatalf("expected runtime id %q, got %q", managedSharedLocationRuntimeID("region:us-west1"), runtimeObj.ID)
 	}
-	if runtimeObj.PublicOffer == nil {
-		t.Fatal("expected managed shared location runtime to decode public offer")
-	}
+	testkit.Require(t, runtimeObj.PublicOffer != nil, "expected managed shared location runtime to decode public offer")
 	if got := runtimeObj.PublicOffer.ReferenceMonthlyPriceMicroCents; got != 123456789 {
 		t.Fatalf("expected reference monthly price 123456789, got %d", got)
 	}
 	if got := runtimeObj.PublicOffer.ReferenceBundle.CPUMilliCores; got != 2000 {
 		t.Fatalf("expected reference cpu 2000, got %d", got)
 	}
-	if !runtimeObj.PublicOffer.FreeStorage {
-		t.Fatal("expected free storage flag to decode")
-	}
+	testkit.Require(t, runtimeObj.PublicOffer.FreeStorage, "expected free storage flag to decode")
 	if got := runtimeObj.PublicOffer.PriceBook.CPUMicroCentsPerMilliCoreHour; got != 77 {
 		t.Fatalf("expected cpu price 77, got %d", got)
 	}

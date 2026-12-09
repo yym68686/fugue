@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 )
@@ -13,21 +14,13 @@ func TestStackPathsKeepCallerOrderAndCountEachRecursiveFrameOncePerSample(t *tes
 	counts := map[string]int{}
 	for _, row := range cumulative {
 		counts[row.Function] = row.Samples
-		if row.Samples > samples {
-			t.Fatal("recursive frame inflated samples")
-		}
+		testkit.Require(t, row.Samples <= samples, "recursive frame inflated samples")
 	}
-	if samples != 3 || counts["wrapper (/app/worker)"] != 2 {
-		t.Fatal("sample counts changed", counts)
-	}
+	testkit.Require(t, !(samples != 3 || counts["wrapper (/app/worker)"] != 2), "sample counts changed", counts)
 	result := summarizeStackPaths(raw)
-	if result.ObservedSamples != 3 || result.OmittedSamples != 0 || len(result.Paths) != 2 || result.Paths[0].Samples != 2 {
-		t.Fatalf("lost paths: %+v", result)
-	}
+	testkit.Requiref(t, !(result.ObservedSamples != 3 || result.OmittedSamples != 0 || len(result.Paths) != 2 || result.Paths[0].Samples != 2), "lost paths: %+v", result)
 	path := result.Paths[0].Frames
-	if len(path) != 4 || path[1] != path[2] || result.Frames[path[3]] != "caller (/app/worker)" {
-		t.Fatal("caller order/recursion lost")
-	}
+	testkit.Require(t, !(len(path) != 4 || path[1] != path[2] || result.Frames[path[3]] != "caller (/app/worker)"), "caller order/recursion lost")
 }
 
 func TestStackPathsDeclareOmittedSamplesAtBudget(t *testing.T) {
@@ -36,7 +29,5 @@ func TestStackPathsDeclareOmittedSamplesAtBudget(t *testing.T) {
 		fmt.Fprintf(&raw, " 10 leaf-%d (/app/worker)\n\n", i)
 	}
 	result := summarizeStackPaths([]byte(raw.String()))
-	if !result.Truncated || result.ObservedSamples != 520 || result.OmittedSamples != 8 || len(result.Paths) != 512 {
-		t.Fatalf("missing sample accounting: %+v", result)
-	}
+	testkit.Requiref(t, !(!result.Truncated || result.ObservedSamples != 520 || result.OmittedSamples != 8 || len(result.Paths) != 512), "missing sample accounting: %+v", result)
 }

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestBuilderAttemptCaptureAfterDeadlineIsSafeAndIndependent(t *testing.T) {
@@ -35,19 +36,13 @@ esac
 	ctx = WithBuilderEvidenceRecorder(ctx, func(f model.BuilderAttemptEvidence, _ map[string]any) { facts = append(facts, f) })
 	cancel()
 	recordBuilderAttempt(ctx, "private-job", builderJobAttempt{Number: 1}, time.Now().Add(-time.Minute), context.DeadlineExceeded)
-	if len(facts) != 1 || facts[0].EphemeralLimitBytes != 8*1024*1024*1024 || !hasBuilderCause(facts[0], "builder_memory_unavailable") || !hasBuilderCause(facts[0], "ephemeral_storage_limit_exceeded") {
-		t.Fatalf("missing evidence %+v", facts)
-	}
+	testkit.Requiref(t, !(len(facts) != 1 || facts[0].EphemeralLimitBytes != 8*1024*1024*1024 || !hasBuilderCause(facts[0], "builder_memory_unavailable") || !hasBuilderCause(facts[0], "ephemeral_storage_limit_exceeded")), "missing evidence %+v", facts)
 	data, _ := json.Marshal(BuilderAttemptPayload(facts[0]))
 	for _, private := range []string{"private-node", "10.42.1.1", "private-namespace", "password", "private-job"} {
-		if strings.Contains(string(data), private) {
-			t.Fatalf("public evidence leaks %s", private)
-		}
+		testkit.Requiref(t, !strings.Contains(string(data), private), "public evidence leaks %s", private)
 	}
 	recordBuilderAttempt(ctx, "private-job", builderJobAttempt{Number: 2}, time.Now(), errors.New("unknown error private-node"))
-	if len(facts) != 2 || facts[1].Attempt != 2 {
-		t.Fatal("retry overwrote first attempt")
-	}
+	testkit.Require(t, !(len(facts) != 2 || facts[1].Attempt != 2), "retry overwrote first attempt")
 }
 func TestBuilderCaptureMissingDoesNotInventReason(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
@@ -55,7 +50,5 @@ func TestBuilderCaptureMissingDoesNotInventReason(t *testing.T) {
 	var fact model.BuilderAttemptEvidence
 	ctx := WithBuilderEvidenceRecorder(context.Background(), func(f model.BuilderAttemptEvidence, _ map[string]any) { fact = f })
 	recordBuilderAttempt(ctx, "job", builderJobAttempt{Number: 1}, time.Now(), errors.New("unclassified"))
-	if !hasBuilderCause(fact, "evidence_unavailable") || len(fact.MissingEvidence) == 0 {
-		t.Fatalf("must retain evidence gap %+v", fact)
-	}
+	testkit.Requiref(t, !(!hasBuilderCause(fact, "evidence_unavailable") || len(fact.MissingEvidence) == 0), "must retain evidence gap %+v", fact)
 }

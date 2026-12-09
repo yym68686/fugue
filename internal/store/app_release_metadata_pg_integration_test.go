@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestReleaseMetadataPostgresPreservesFactsAndFullConfig(t *testing.T) {
@@ -17,20 +18,12 @@ func TestReleaseMetadataPostgresPreservesFactsAndFullConfig(t *testing.T) {
 	mustNoErr(t, err)
 	filter := model.AppReleaseFilter{TenantID: tenant.ID, AppID: app.ID, ActiveOnly: true}
 	full, err := s.ListAppReleases(filter)
-	if err != nil || len(full) != 1 {
-		t.Fatal(err)
-	}
+	testkit.Require(t, !(err != nil || len(full) != 1), err)
 	metadata, err := s.ListAppReleaseMetadata(filter)
-	if err != nil || len(metadata) != 1 {
-		t.Fatal(err)
-	}
+	testkit.Require(t, !(err != nil || len(metadata) != 1), err)
 	want := full[0]
 	want.SpecSnapshot = nil
-	if !reflect.DeepEqual(metadata[0], want) {
-		t.Fatal("metadata changed release facts")
-	}
+	testkit.Require(t, reflect.DeepEqual(metadata[0], want), "metadata changed release facts")
 	stored, err := s.GetAppRelease(tenant.ID, false, release.ID)
-	if err != nil || stored.SpecSnapshot.Env["PRIVATE"] != "config" {
-		t.Fatal("metadata reader altered rollback config")
-	}
+	testkit.Require(t, !(err != nil || stored.SpecSnapshot.Env["PRIVATE"] != "config"), "metadata reader altered rollback config")
 }

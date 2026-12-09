@@ -9,6 +9,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformcontrol"
+	"fugue/internal/testkit"
 )
 
 func routeDiagnosticFixture(t *testing.T) *Server {
@@ -90,8 +91,6 @@ func TestPublishedRouteDiagnosticDistinguishesUnverifiedFromFailedProbe(t *testi
 	} {
 		r := model.EdgeRouteBinding{Status: model.EdgeRouteStatusActive, RoutePolicy: model.EdgeRoutePolicyEnabled, PolicyEdgeGroupID: "required", UpstreamURL: "http://test.invalid"}
 		requirePublishedRouteServingEvidence(&r, map[string]bool{"required": tc.healthy, "other": true}, map[string]string{"required": tc.evidence})
-		if r.Status != tc.status || routeServingMode(r) != tc.mode || (r.UpstreamURL != "") != tc.healthy {
-			t.Fatalf("evidence %s: %+v", tc.evidence, r)
-		}
+		testkit.Requiref(t, !(r.Status != tc.status || routeServingMode(r) != tc.mode || (r.UpstreamURL != "") != tc.healthy), "evidence %s: %+v", tc.evidence, r)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/platformsafety"
+	"fugue/internal/testkit"
 )
 
 func TestPlatformExpectedConsumerSetListAPIIsReadOnlyAndAdminScoped(t *testing.T) {
@@ -40,9 +41,7 @@ func TestPlatformExpectedConsumerSetListAPIIsReadOnlyAndAdminScoped(t *testing.T
 	mustStatus(t, response, http.StatusOK)
 	var listed model.PlatformExpectedConsumerSetListResponse
 	mustDecodeJSON(t, response, &listed)
-	if len(listed.ExpectedConsumerSets) != 1 || listed.ExpectedConsumerSets[0].ID != set.ID || listed.GeneratedAt.IsZero() {
-		t.Fatalf("unexpected expected consumer set response: %+v", listed)
-	}
+	testkit.Requiref(t, !(len(listed.ExpectedConsumerSets) != 1 || listed.ExpectedConsumerSets[0].ID != set.ID || listed.GeneratedAt.IsZero()), "unexpected expected consumer set response: %+v", listed)
 	convergence := performJSONRequest(t, server, http.MethodGet, "/v1/admin/platform-state/convergence?release_set_id=release-set-api-test&limit=1", platformAdminKey, nil)
 	if convergence.Code != http.StatusOK || !strings.Contains(convergence.Body.String(), `"convergence"`) || !strings.Contains(convergence.Body.String(), set.ID) {
 		t.Fatalf("unexpected convergence response: %d %s", convergence.Code, convergence.Body.String())
@@ -63,9 +62,7 @@ func TestReleaseSetFullPromotionRequiresExpectedConsumerSets(t *testing.T) {
 		t.Fatal(err)
 	}
 	result := server.validateReleaseSetConvergence(context.Background(), artifact)
-	if result.Pass || !strings.Contains(result.Message, "expected consumer sets are missing") {
-		t.Fatalf("missing expected consumers must block full promotion: %+v", result)
-	}
+	testkit.Requiref(t, !(result.Pass || !strings.Contains(result.Message, "expected consumer sets are missing")), "missing expected consumers must block full promotion: %+v", result)
 }
 
 func TestPreparePlatformReleaseSetConsumersBindsAllTrafficArtifacts(t *testing.T) {
@@ -92,9 +89,7 @@ func TestPreparePlatformReleaseSetConsumersBindsAllTrafficArtifacts(t *testing.T
 		t.Fatalf("expected route, DNS and TLS sets, got %d", len(body.Expected))
 	}
 	for _, set := range body.Expected {
-		if set.ReleaseSetID != result.ReleaseArtifact.ID || set.ArtifactReleaseID != released.Release.ID || set.ExpectedGeneration == "" {
-			t.Fatalf("unbound expected set: %+v", set)
-		}
+		testkit.Requiref(t, !(set.ReleaseSetID != result.ReleaseArtifact.ID || set.ArtifactReleaseID != released.Release.ID || set.ExpectedGeneration == ""), "unbound expected set: %+v", set)
 	}
 	mustJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/release-set/prepare-consumers", admin, map[string]any{"release_set_id": result.ReleaseArtifact.ID, "artifact_release_id": released.Release.ID}, http.StatusCreated)
 }
@@ -113,36 +108,26 @@ func TestPlatformArtifactAPIReleaseConsumerAndFailureContracts(t *testing.T) {
 	mustStatus(t, create, http.StatusCreated)
 	var created model.PlatformArtifactResponse
 	mustDecodeJSON(t, create, &created)
-	if created.Artifact.ContentHash == "" || created.Artifact.ScopeKey != "global" {
-		t.Fatalf("unexpected created artifact: %+v", created.Artifact)
-	}
+	testkit.Requiref(t, !(created.Artifact.ContentHash == "" || created.Artifact.ScopeKey != "global"), "unexpected created artifact: %+v", created.Artifact)
 
 	validate := mustJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+created.Artifact.ID+"/validate", platformAdminKey, map[string]any{"dry_run": false}, http.StatusOK)
 	var validation model.PlatformArtifactValidationResponse
 	mustDecodeJSON(t, validate, &validation)
-	if !validation.Pass || validation.Artifact.Status != model.PlatformArtifactStatusValidated {
-		t.Fatalf("expected persisted validation pass, got %+v", validation)
-	}
+	testkit.Requiref(t, !(!validation.Pass || validation.Artifact.Status != model.PlatformArtifactStatusValidated), "expected persisted validation pass, got %+v", validation)
 
 	seeded := seedVerifiedPlatformArtifactAPI(t, server, platformAdminKey, created.Artifact.ID)
 	released := releaseAndVerifyFullPlatformArtifactAPI(t, server, platformAdminKey, created.Artifact.ID)
-	if released.Release.Generation != created.Artifact.Generation ||
+	testkit.Requiref(t, !(released.Release.Generation != created.Artifact.Generation ||
 		released.Release.VerificationState != model.PlatformArtifactVerificationStateVerified ||
 		released.LKG == nil ||
 		released.LKG.Generation != created.Artifact.Generation ||
-		seeded.LKG == nil {
-		t.Fatalf("expected explicitly verified full release and LKG, seeded=%+v released=%+v", seeded, released)
-	}
+		seeded.LKG == nil), "expected explicitly verified full release and LKG, seeded=%+v released=%+v", seeded, released)
 
 	pull := mustJSONRequest(t, server, http.MethodGet, "/v1/platform-state/artifacts/edge_ranking_policy?scope_key=global", platformAdminKey, nil, http.StatusOK)
 	var pulled model.PlatformStateArtifactResponse
 	mustDecodeJSON(t, pull, &pulled)
-	if strings.Contains(pull.Body.String(), "current_rollback_message") {
-		t.Fatal("default feed unexpectedly included historical proof")
-	}
-	if pulled.Artifact == nil || pulled.Artifact.Generation != created.Artifact.Generation || pulled.LKG == nil {
-		t.Fatalf("expected active artifact and LKG in pull response, got %+v", pulled)
-	}
+	testkit.Require(t, !strings.Contains(pull.Body.String(), "current_rollback_message"), "default feed unexpectedly included historical proof")
+	testkit.Requiref(t, !(pulled.Artifact == nil || pulled.Artifact.Generation != created.Artifact.Generation || pulled.LKG == nil), "expected active artifact and LKG in pull response, got %+v", pulled)
 
 	heartbeatIssuedAt := time.Now().UTC().Add(-time.Second).Truncate(time.Millisecond)
 	for suffix, want := range map[string]int{
@@ -188,7 +173,7 @@ func TestPlatformArtifactAPIReleaseConsumerAndFailureContracts(t *testing.T) {
 		t.Fatalf("expected heartbeat consumer, got %+v", consumerResponse.Consumers)
 	}
 	consumer := consumerResponse.Consumers[0]
-	if consumer.ReleaseSetID != "release-set-api-test" ||
+	testkit.Requiref(t, !(consumer.ReleaseSetID != "release-set-api-test" ||
 		consumer.ExpectedConsumerSetID != "expected-set-api-test" ||
 		consumer.FencingToken != 9 ||
 		consumer.ProtocolVersion != model.PlatformConsumerProtocolVersionV1 ||
@@ -197,9 +182,7 @@ func TestPlatformArtifactAPIReleaseConsumerAndFailureContracts(t *testing.T) {
 		consumer.IssuedAt == nil || !consumer.IssuedAt.Equal(heartbeatIssuedAt) ||
 		consumer.GenerationSequence != created.Artifact.GenerationSequence ||
 		consumer.EvidenceHash == "" ||
-		consumer.IdentityVerified {
-		t.Fatalf("expected unverified shadow heartbeat envelope, got %+v", consumer)
-	}
+		consumer.IdentityVerified), "expected unverified shadow heartbeat envelope, got %+v", consumer)
 	rejectedHeartbeat := performJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/heartbeat", tenantKey, model.PlatformConsumerHeartbeatRequest{
 		ConsumerID:   "forged-edge-worker",
 		ArtifactKind: model.PlatformArtifactKindEdgeRankingPolicy,

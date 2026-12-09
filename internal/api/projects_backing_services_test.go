@@ -9,6 +9,7 @@ import (
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestPatchProjectUpdatesNameAndDescription(t *testing.T) {
@@ -31,15 +32,9 @@ func TestPatchProjectUpdatesNameAndDescription(t *testing.T) {
 		Project model.Project `json:"project"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.Project.Name != "backend core" {
-		t.Fatalf("expected updated name, got %q", response.Project.Name)
-	}
-	if response.Project.Description != "core services" {
-		t.Fatalf("expected updated description, got %q", response.Project.Description)
-	}
-	if response.Project.Slug != "backend-core" {
-		t.Fatalf("expected updated slug backend-core, got %q", response.Project.Slug)
-	}
+	testkit.Requiref(t, response.Project.Name == "backend core", "expected updated name, got %q", response.Project.Name)
+	testkit.Requiref(t, response.Project.Description == "core services", "expected updated description, got %q", response.Project.Description)
+	testkit.Requiref(t, response.Project.Slug == "backend-core", "expected updated slug backend-core, got %q", response.Project.Slug)
 }
 
 func TestPatchProjectDefaultRuntime(t *testing.T) {
@@ -62,9 +57,7 @@ func TestPatchProjectDefaultRuntime(t *testing.T) {
 		Project model.Project `json:"project"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.Project.DefaultRuntimeID != runtimeObj.ID {
-		t.Fatalf("expected default runtime %q, got %q", runtimeObj.ID, response.Project.DefaultRuntimeID)
-	}
+	testkit.Requiref(t, response.Project.DefaultRuntimeID == runtimeObj.ID, "expected default runtime %q, got %q", runtimeObj.ID, response.Project.DefaultRuntimeID)
 
 	app, err := s.CreateApp(tenant.ID, project.ID, "defaulted", "", model.AppSpec{
 		Image:    "nginx:1.27",
@@ -72,9 +65,7 @@ func TestPatchProjectDefaultRuntime(t *testing.T) {
 		Replicas: 1,
 	})
 	mustNoErr(t, err)
-	if app.Spec.RuntimeID != runtimeObj.ID {
-		t.Fatalf("expected app runtime %q, got %q", runtimeObj.ID, app.Spec.RuntimeID)
-	}
+	testkit.Requiref(t, app.Spec.RuntimeID == runtimeObj.ID, "expected app runtime %q, got %q", runtimeObj.ID, app.Spec.RuntimeID)
 
 	recorder = performJSONRequest(t, server, http.MethodPatch, "/v1/projects/"+project.ID, apiKey, map[string]any{
 		"clear_default_runtime_id": true,
@@ -84,9 +75,7 @@ func TestPatchProjectDefaultRuntime(t *testing.T) {
 		Project model.Project `json:"project"`
 	}{}
 	mustDecodeJSON(t, recorder, &response)
-	if response.Project.DefaultRuntimeID != "" {
-		t.Fatalf("expected cleared default runtime, got %q", response.Project.DefaultRuntimeID)
-	}
+	testkit.Requiref(t, response.Project.DefaultRuntimeID == "", "expected cleared default runtime, got %q", response.Project.DefaultRuntimeID)
 }
 
 func TestDeleteProjectCascadeQueuesDeleteAndFinalizesProject(t *testing.T) {
@@ -135,12 +124,8 @@ func TestDeleteProjectCascadeQueuesDeleteAndFinalizesProject(t *testing.T) {
 		Project         model.Project     `json:"project"`
 	}
 	mustDecodeJSON(t, recorder, &deleteResponse)
-	if !deleteResponse.DeleteRequested {
-		t.Fatal("expected delete_requested=true")
-	}
-	if deleteResponse.Deleted {
-		t.Fatal("expected project delete to remain in progress")
-	}
+	testkit.Require(t, deleteResponse.DeleteRequested, "expected delete_requested=true")
+	testkit.Require(t, !deleteResponse.Deleted, "expected project delete to remain in progress")
 	if len(deleteResponse.Operations) != 1 {
 		t.Fatalf("expected one queued delete operation, got %+v", deleteResponse.Operations)
 	}
@@ -229,9 +214,7 @@ func TestBackingServiceLifecycleAndBindingsQueueDeploy(t *testing.T) {
 	}
 	mustDecodeJSON(t, recorder, &createServiceResponse)
 	service := createServiceResponse.BackingService
-	if service.ID == "" {
-		t.Fatal("expected backing service id")
-	}
+	testkit.Require(t, service.ID != "", "expected backing service id")
 
 	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/bindings", apiKey, map[string]any{
 		"service_id": service.ID,
@@ -243,12 +226,8 @@ func TestBackingServiceLifecycleAndBindingsQueueDeploy(t *testing.T) {
 		Operation model.Operation      `json:"operation"`
 	}
 	mustDecodeJSON(t, recorder, &bindResponse)
-	if bindResponse.Binding.ID == "" {
-		t.Fatal("expected binding id")
-	}
-	if bindResponse.Operation.Type != model.OperationTypeDeploy {
-		t.Fatalf("expected deploy operation, got %q", bindResponse.Operation.Type)
-	}
+	testkit.Require(t, bindResponse.Binding.ID != "", "expected binding id")
+	testkit.Requiref(t, bindResponse.Operation.Type == model.OperationTypeDeploy, "expected deploy operation, got %q", bindResponse.Operation.Type)
 
 	completeNextManagedOperation(t, s)
 
@@ -269,9 +248,7 @@ func TestBackingServiceLifecycleAndBindingsQueueDeploy(t *testing.T) {
 		Operation model.Operation `json:"operation"`
 	}
 	mustDecodeJSON(t, recorder, &unbindResponse)
-	if unbindResponse.Operation.Type != model.OperationTypeDeploy {
-		t.Fatalf("expected deploy operation for unbind, got %q", unbindResponse.Operation.Type)
-	}
+	testkit.Requiref(t, unbindResponse.Operation.Type == model.OperationTypeDeploy, "expected deploy operation for unbind, got %q", unbindResponse.Operation.Type)
 
 	completeNextManagedOperation(t, s)
 
@@ -337,9 +314,7 @@ func TestMigrateBackingServiceQueuesManagedPostgresSwitchover(t *testing.T) {
 		Operation *model.Operation `json:"operation"`
 	}
 	mustDecodeJSON(t, dryRunRecorder, &dryRunResponse)
-	if !dryRunResponse.DryRun || dryRunResponse.Operation != nil {
-		t.Fatalf("expected dry-run response without operation, got %+v", dryRunResponse)
-	}
+	testkit.Requiref(t, !(!dryRunResponse.DryRun || dryRunResponse.Operation != nil), "expected dry-run response without operation, got %+v", dryRunResponse)
 	if operations, listErr := s.ListOperations(tenant.ID, false); listErr != nil {
 		t.Fatalf("list operations after dry-run: %v", listErr)
 	} else if len(operations) != 0 {
@@ -358,18 +333,10 @@ func TestMigrateBackingServiceQueuesManagedPostgresSwitchover(t *testing.T) {
 	if postgres == nil {
 		t.Fatalf("expected postgres spec, got %+v", response.BackingService)
 	}
-	if postgres.RuntimeID != sourceRuntime.ID {
-		t.Fatalf("expected service response to remain on source runtime %q before switchover, got %q", sourceRuntime.ID, postgres.RuntimeID)
-	}
-	if response.Operation.Type != model.OperationTypeDatabaseSwitchover {
-		t.Fatalf("expected database switchover operation, got %+v", response.Operation)
-	}
-	if response.Operation.AppID != app.ID || response.Operation.ServiceID != service.ID {
-		t.Fatalf("expected operation scoped to app %s service %s, got app=%s service=%s", app.ID, service.ID, response.Operation.AppID, response.Operation.ServiceID)
-	}
-	if response.Operation.SourceRuntimeID != sourceRuntime.ID || response.Operation.TargetRuntimeID != targetRuntime.ID {
-		t.Fatalf("expected operation runtimes %s -> %s, got %s -> %s", sourceRuntime.ID, targetRuntime.ID, response.Operation.SourceRuntimeID, response.Operation.TargetRuntimeID)
-	}
+	testkit.Requiref(t, postgres.RuntimeID == sourceRuntime.ID, "expected service response to remain on source runtime %q before switchover, got %q", sourceRuntime.ID, postgres.RuntimeID)
+	testkit.Requiref(t, response.Operation.Type == model.OperationTypeDatabaseSwitchover, "expected database switchover operation, got %+v", response.Operation)
+	testkit.Requiref(t, !(response.Operation.AppID != app.ID || response.Operation.ServiceID != service.ID), "expected operation scoped to app %s service %s, got app=%s service=%s", app.ID, service.ID, response.Operation.AppID, response.Operation.ServiceID)
+	testkit.Requiref(t, !(response.Operation.SourceRuntimeID != sourceRuntime.ID || response.Operation.TargetRuntimeID != targetRuntime.ID), "expected operation runtimes %s -> %s, got %s -> %s", sourceRuntime.ID, targetRuntime.ID, response.Operation.SourceRuntimeID, response.Operation.TargetRuntimeID)
 	persisted, err := s.GetBackingService(service.ID)
 	mustNoErr(t, err)
 	if persisted.Spec.Postgres == nil || persisted.Spec.Postgres.RuntimeID != sourceRuntime.ID {
@@ -387,9 +354,7 @@ func TestRetireBackingServiceReplicaQueuesOnlyExactDatabaseIntent(t *testing.T) 
 		Image: "example.invalid/app:stable", RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1,
 		Postgres: &model.AppPostgresSpec{Instances: 2, SynchronousReplicas: 1, PrimaryNodeName: "primary-node", Database: "fixture", User: "fixture", Password: "fixture-secret"},
 	})
-	if err != nil || len(app.BackingServices) != 1 {
-		t.Fatalf("initialize retirement target: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || len(app.BackingServices) != 1), "initialize retirement target: %v", err)
 	service := app.BackingServices[0]
 	_, key, _ := s.CreateAPIKey(tenant.ID, "writer", []string{"project.write"})
 	_, reader, _ := s.CreateAPIKey(tenant.ID, "reader", []string{"project.read"})
@@ -416,11 +381,9 @@ func TestRetireBackingServiceReplicaQueuesOnlyExactDatabaseIntent(t *testing.T) 
 			}
 			mustDecodeJSON(t, rec, &out)
 			op, err := s.GetOperation(out.Operation.ID)
-			if err != nil || op.Type != model.OperationTypeDatabaseReplicaRetire || op.ServiceID != service.ID ||
+			testkit.Requiref(t, !(err != nil || op.Type != model.OperationTypeDatabaseReplicaRetire || op.ServiceID != service.ID ||
 				op.SourceRuntimeID != op.TargetRuntimeID || op.DesiredSpec.Postgres.RetireReplicaNode != "standby-node" ||
-				op.DesiredSpec.Postgres.RetireReplicaPodUID != "standby-uid" || op.DesiredSpec.Postgres.Instances != 2 {
-				t.Fatalf("unexpected operation scope or pending spec: %v", err)
-			}
+				op.DesiredSpec.Postgres.RetireReplicaPodUID != "standby-uid" || op.DesiredSpec.Postgres.Instances != 2), "unexpected operation scope or pending spec: %v", err)
 		}
 	}
 }
@@ -480,28 +443,16 @@ func TestLocalizeBackingServiceQueuesManagedPostgresLocalize(t *testing.T) {
 		t.Fatalf("expected response service to remain on source runtime before controller apply, got %+v", response.BackingService.Spec.Postgres)
 	}
 	op := response.Operation
-	if op.Type != model.OperationTypeDatabaseLocalize {
-		t.Fatalf("expected database localize operation, got %+v", op)
-	}
-	if op.AppID != app.ID || op.ServiceID != service.ID {
-		t.Fatalf("expected operation scoped to app %s service %s, got app=%s service=%s", app.ID, service.ID, op.AppID, op.ServiceID)
-	}
-	if op.SourceRuntimeID != sourceRuntime.ID || op.TargetRuntimeID != targetRuntime.ID {
-		t.Fatalf("expected operation runtimes %s -> %s, got %s -> %s", sourceRuntime.ID, targetRuntime.ID, op.SourceRuntimeID, op.TargetRuntimeID)
-	}
+	testkit.Requiref(t, op.Type == model.OperationTypeDatabaseLocalize, "expected database localize operation, got %+v", op)
+	testkit.Requiref(t, !(op.AppID != app.ID || op.ServiceID != service.ID), "expected operation scoped to app %s service %s, got app=%s service=%s", app.ID, service.ID, op.AppID, op.ServiceID)
+	testkit.Requiref(t, !(op.SourceRuntimeID != sourceRuntime.ID || op.TargetRuntimeID != targetRuntime.ID), "expected operation runtimes %s -> %s, got %s -> %s", sourceRuntime.ID, targetRuntime.ID, op.SourceRuntimeID, op.TargetRuntimeID)
 	if op.DesiredSpec == nil || op.DesiredSpec.Postgres == nil {
 		t.Fatalf("expected desired postgres spec, got %+v", op.DesiredSpec)
 	}
 	postgres := op.DesiredSpec.Postgres
-	if postgres.RuntimeID != targetRuntime.ID || postgres.FailoverTargetRuntimeID != "" || postgres.PrimaryNodeName != "target-node" {
-		t.Fatalf("unexpected desired postgres placement: %+v", postgres)
-	}
-	if postgres.StorageSize != "5Gi" || postgres.StorageClassName != "fugue-postgres-rwo" {
-		t.Fatalf("unexpected desired postgres storage migration target: %+v", postgres)
-	}
-	if postgres.Instances != 1 || postgres.SynchronousReplicas != 0 || postgres.PrimaryPlacementPendingRebalance {
-		t.Fatalf("expected single localized postgres spec, got %+v", postgres)
-	}
+	testkit.Requiref(t, !(postgres.RuntimeID != targetRuntime.ID || postgres.FailoverTargetRuntimeID != "" || postgres.PrimaryNodeName != "target-node"), "unexpected desired postgres placement: %+v", postgres)
+	testkit.Requiref(t, !(postgres.StorageSize != "5Gi" || postgres.StorageClassName != "fugue-postgres-rwo"), "unexpected desired postgres storage migration target: %+v", postgres)
+	testkit.Requiref(t, !(postgres.Instances != 1 || postgres.SynchronousReplicas != 0 || postgres.PrimaryPlacementPendingRebalance), "expected single localized postgres spec, got %+v", postgres)
 
 	persisted, err := s.GetBackingService(service.ID)
 	mustNoErr(t, err)
@@ -613,19 +564,13 @@ func TestImportGitHubInlineProjectRollbackOnSynchronousFailure(t *testing.T) {
 
 	projects, err := s.ListProjects(tenant.ID)
 	mustNoErr(t, err)
-	if len(projects) != 0 {
-		t.Fatalf("expected no project residue after failed import, got %+v", projects)
-	}
+	testkit.Requiref(t, len(projects) == 0, "expected no project residue after failed import, got %+v", projects)
 
 	apps, err := s.ListApps(tenant.ID, false)
 	mustNoErr(t, err)
-	if len(apps) != 0 {
-		t.Fatalf("expected no app residue after failed import, got %+v", apps)
-	}
+	testkit.Requiref(t, len(apps) == 0, "expected no app residue after failed import, got %+v", apps)
 
 	ops, err := s.ListOperations(tenant.ID, false)
 	mustNoErr(t, err)
-	if len(ops) != 0 {
-		t.Fatalf("expected no operation residue after failed import, got %+v", ops)
-	}
+	testkit.Requiref(t, len(ops) == 0, "expected no operation residue after failed import, got %+v", ops)
 }

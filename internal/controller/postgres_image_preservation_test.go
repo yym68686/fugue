@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"io"
 	"net/http"
 	"strings"
@@ -53,9 +54,7 @@ func TestExistingPostgresDefaultImageIsNotResetByApplyOrSpecReplacement(t *testi
 				err = client.applyObject(context.Background(), desired, nil)
 			}
 			mustNoErr(t, err)
-			if writes != 0 {
-				t.Fatalf("unchanged image caused %d writes", writes)
-			}
+			testkit.Requiref(t, writes == 0, "unchanged image caused %d writes", writes)
 		})
 	}
 }

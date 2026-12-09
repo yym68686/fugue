@@ -14,6 +14,7 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/store/internal/compilerdnsindex"
+	"fugue/internal/testkit"
 )
 
 func TestCompilerInputCodecEncoderBoundsAndFallback(t *testing.T) {
@@ -24,15 +25,9 @@ func TestCompilerInputCodecEncoderBoundsAndFallback(t *testing.T) {
 		got, err := e.encode(raw)
 		mustNoErr(t, err)
 		decoded, err := decodeInputChunk(inputFormatCodecV2, got, len(raw))
-		if err != nil || !bytes.Equal(raw, decoded) {
-			t.Fatal("codec roundtrip", err)
-		}
-		if len(got) > inputChunkBytes || len(got) > len(raw)+inputCodecHeaderBytes {
-			t.Fatal("stored bounds exceeded")
-		}
-		if len(raw) == len(random) && got[0] != 0 {
-			t.Fatal("incompressible input did not use raw fallback")
-		}
+		testkit.Require(t, !(err != nil || !bytes.Equal(raw, decoded)), "codec roundtrip", err)
+		testkit.Require(t, !(len(got) > inputChunkBytes || len(got) > len(raw)+inputCodecHeaderBytes), "stored bounds exceeded")
+		testkit.Require(t, !(len(raw) == len(random) && got[0] != 0), "incompressible input did not use raw fallback")
 	}
 	for _, raw := range [][]byte{nil, make([]byte, inputChunkBytes)} {
 		if _, err := e.encode(raw); err == nil {
@@ -57,12 +52,8 @@ func TestCompilerInputCodecProductionWriterPostgres(t *testing.T) {
 		t.Fatal("writer did not use codec", m.Format, err)
 	}
 	var stored int64
-	if err = s.db.QueryRow(`SELECT sum(octet_length(data)) FROM fugue_platform_input_hot_chunks WHERE content_hash=$1`, digest).Scan(&stored); err != nil {
-		t.Fatal(err)
-	}
-	if stored >= m.Size/2 {
-		t.Fatal("compressible fixture not reduced", stored, m.Size)
-	}
+	testkit.NoErr(t, s.db.QueryRow(`SELECT sum(octet_length(data)) FROM fugue_platform_input_hot_chunks WHERE content_hash=$1`, digest).Scan(&stored))
+	testkit.Require(t, stored < m.Size/2, "compressible fixture not reduced", stored, m.Size)
 	for _, cold := range []bool{false, true} {
 		if cold {
 			s.compilerDNSInputs = compilerdnsindex.Cache{}
@@ -71,9 +62,7 @@ func TestCompilerInputCodecProductionWriterPostgres(t *testing.T) {
 		mustNoErr(t, err)
 		a, _ := json.Marshal(got.DNSSelections)
 		b, _ := json.Marshal(snapshot.DNSSelections[2:3])
-		if !bytes.Equal(a, b) || len(got.Omitted) != 4 {
-			t.Fatal("selective read differs")
-		}
+		testkit.Require(t, !(!bytes.Equal(a, b) || len(got.Omitted) != 4), "selective read differs")
 	}
 	for i := 0; i < 2; i++ {
 		if err = s.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
@@ -86,21 +75,15 @@ func TestCompilerInputCodecProductionWriterPostgres(t *testing.T) {
 	got, err := s.GetPlatformCompilerInput(digest)
 	mustNoErr(t, err)
 	actual, _ := platformconfig.RuntimeSnapshotDigest(got)
-	if actual != digest {
-		t.Fatal("disabled writer changed reader")
-	}
+	testkit.Require(t, actual == digest, "disabled writer changed reader")
 	snapshot, d2 := chunkedInputFixture(t)
-	if err = s.EnsurePlatformCompilerInput(snapshot, d2); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.EnsurePlatformCompilerInput(snapshot, d2))
 	t.Cleanup(func() {
 		s.db.Exec(`DELETE FROM fugue_platform_input_hot_chunks WHERE content_hash=$1`, d2)
 		s.db.Exec(`DELETE FROM fugue_platform_input_manifests WHERE content_hash=$1`, d2)
 	})
 	m, err = readInputManifest(t.Context(), s.db, d2)
-	if err != nil || m.Format != inputFormatV1 {
-		t.Fatal("disabling did not revert future writes")
-	}
+	testkit.Require(t, !(err != nil || m.Format != inputFormatV1), "disabling did not revert future writes")
 }
 func TestCompilerInputCodecWriterRollsBackChangedStoredBytes(t *testing.T) {
 	s := boundedContentTestStore(t)
@@ -139,9 +122,7 @@ func BenchmarkCompilerInputCodecEncode(b *testing.B) {
 				if codec {
 					var err error
 					out, err = e.encode(raw)
-					if err != nil {
-						b.Fatal(err)
-					}
+					testkit.NoErr(b, err)
 				}
 				sha256.Sum256(out)
 			}
@@ -157,7 +138,5 @@ func TestCompilerInputCodecPhysicalWitness(t *testing.T) {
 	mustNoErr(t, err)
 	a := sha256.Sum256(raw)
 	b := sha256.Sum256(out)
-	if hex.EncodeToString(a[:]) == hex.EncodeToString(b[:]) {
-		t.Fatal("physical and logical identities collapsed")
-	}
+	testkit.Require(t, hex.EncodeToString(a[:]) != hex.EncodeToString(b[:]), "physical and logical identities collapsed")
 }

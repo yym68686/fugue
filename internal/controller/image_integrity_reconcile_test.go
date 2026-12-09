@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 const integrityTestDigest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -39,9 +40,7 @@ func TestDistributedImageIdentityExistsRequiresAvailableCanonicalPeer(t *testing
 			}
 			got := distributedImageIdentityExists([]model.Image{legacy, peer}, legacy, digest)
 			want := lifecycle == model.ImageLifecycleAvailable
-			if got != want {
-				t.Fatalf("identity exists for lifecycle %q = %t, want %t", lifecycle, got, want)
-			}
+			testkit.Requiref(t, got == want, "identity exists for lifecycle %q = %t, want %t", lifecycle, got, want)
 		})
 	}
 }
@@ -124,14 +123,10 @@ func assertReconcileRefusesLegacyDemotionForNonServingPeer(t *testing.T, lifecyc
 	}
 	refreshedLegacy, err := stateStore.GetImage(legacy.ID, "", true)
 	mustNoErr(t, err)
-	if refreshedLegacy.CanonicalDigest != "" || refreshedLegacy.LifecycleState != model.ImageLifecycleAvailable {
-		t.Fatalf("legacy image changed without an available canonical peer: %+v", refreshedLegacy)
-	}
+	testkit.Requiref(t, !(refreshedLegacy.CanonicalDigest != "" || refreshedLegacy.LifecycleState != model.ImageLifecycleAvailable), "legacy image changed without an available canonical peer: %+v", refreshedLegacy)
 	refreshedCanonical, err := stateStore.GetImage(canonical.ID, "", true)
 	mustNoErr(t, err)
-	if refreshedCanonical.CanonicalDigest != integrityTestDigest || refreshedCanonical.LifecycleState != lifecycle {
-		t.Fatalf("non-serving canonical peer changed unexpectedly: %+v", refreshedCanonical)
-	}
+	testkit.Requiref(t, !(refreshedCanonical.CanonicalDigest != integrityTestDigest || refreshedCanonical.LifecycleState != lifecycle), "non-serving canonical peer changed unexpectedly: %+v", refreshedCanonical)
 }
 
 func TestImageIntegrityManifestForReplicaRequiresExactFreshCompleteProof(t *testing.T) {
@@ -188,9 +183,7 @@ func TestImageIntegrityManifestForReplicaRequiresExactFreshCompleteProof(t *test
 				tt.mutate(&manifest)
 			}
 			_, got := imageIntegrityManifestForReplica(image, replica, []model.ImageCacheManifest{manifest}, cutoff)
-			if got != tt.want {
-				t.Fatalf("proof=%v, want %v: %+v", got, tt.want, manifest)
-			}
+			testkit.Requiref(t, got == tt.want, "proof=%v, want %v: %+v", got, tt.want, manifest)
 		})
 	}
 }

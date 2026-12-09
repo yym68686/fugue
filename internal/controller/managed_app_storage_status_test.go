@@ -11,6 +11,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestPatchManagedAppStorageExpansionErrorStatusPreservesReadyDeployment(t *testing.T) {
@@ -135,22 +136,12 @@ func TestPatchManagedAppStorageExpansionErrorStatusPreservesReadyDeployment(t *t
 				app,
 				cause,
 			)
-			if !errors.Is(err, cause) {
-				t.Fatalf("expected original cause, got %v", err)
-			}
-			if patched.Phase != runtime.ManagedAppPhaseError {
-				t.Fatalf("expected error phase, got %q", patched.Phase)
-			}
-			if !strings.Contains(patched.Message, "resize error") {
-				t.Fatalf("expected resize error message, got %q", patched.Message)
-			}
-			if patched.ReadyReplicas != tt.wantReady {
-				t.Fatalf("expected ready replicas %d, got %d", tt.wantReady, patched.ReadyReplicas)
-			}
-			if patched.CurrentReleaseKey != "release-previous" ||
-				patched.CurrentReleaseReadyAt != "2026-07-27T12:01:00Z" {
-				t.Fatalf("expected current release metadata to be preserved, got %+v", patched)
-			}
+			testkit.Requiref(t, errors.Is(err, cause), "expected original cause, got %v", err)
+			testkit.Requiref(t, patched.Phase == runtime.ManagedAppPhaseError, "expected error phase, got %q", patched.Phase)
+			testkit.Requiref(t, strings.Contains(patched.Message, "resize error"), "expected resize error message, got %q", patched.Message)
+			testkit.Requiref(t, patched.ReadyReplicas == tt.wantReady, "expected ready replicas %d, got %d", tt.wantReady, patched.ReadyReplicas)
+			testkit.Requiref(t, !(patched.CurrentReleaseKey != "release-previous" ||
+				patched.CurrentReleaseReadyAt != "2026-07-27T12:01:00Z"), "expected current release metadata to be preserved, got %+v", patched)
 		})
 	}
 }
@@ -212,7 +203,5 @@ func TestPrepareManagedPostgresExpansionSkipsLegacyStorageClassWhenCapacityConve
 		},
 	)
 	mustNoErr(t, err)
-	if storageClassRequests != 0 {
-		t.Fatalf("expected no storage-class lookup for a converged PVC, got %d", storageClassRequests)
-	}
+	testkit.Requiref(t, storageClassRequests == 0, "expected no storage-class lookup for a converged PVC, got %d", storageClassRequests)
 }

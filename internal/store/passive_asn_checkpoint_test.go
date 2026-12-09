@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestGenericObservationWriterCannotModifyPassiveASN(t *testing.T) {
@@ -16,9 +17,7 @@ func TestGenericObservationWriterCannotModifyPassiveASN(t *testing.T) {
 			t.Fatal("generic writer entered the passive ASN namespace")
 			return nil, nil
 		})
-		if ok || !errors.Is(err, ErrInvalidInput) {
-			t.Fatalf("checkpoint %s: accepted=%t err=%v", key, ok, err)
-		}
+		testkit.Requiref(t, !(ok || !errors.Is(err, ErrInvalidInput)), "checkpoint %s: accepted=%t err=%v", key, ok, err)
 	}
 }
 
@@ -39,18 +38,14 @@ func TestPostgresPassiveASNCheckpointFencesDelayedAPIWriter(t *testing.T) {
 	var admitted bool
 	started, err := api.WithAPIPassiveASNObservation(ctx, func() error {
 		committed, err := api.UpdateAPIPassiveASNCheckpoint(ctx, func(raw []byte) ([]byte, error) {
-			if string(raw) != string(legacy) {
-				t.Fatalf("compatibility writer did not inherit prior checkpoint: %q", raw)
-			}
+			testkit.Requiref(t, string(raw) == string(legacy), "compatibility writer did not inherit prior checkpoint: %q", raw)
 			var couldTransfer bool
 			if err := transfer.db.QueryRowContext(ctx, ownerLock, passiveASNWriterKey).Scan(&couldTransfer); err != nil || couldTransfer {
 				t.Fatalf("transfer lock inside active checkpoint transaction: acquired=%t err=%v", couldTransfer, err)
 			}
 			return []byte(`{"mapping":"next","comparisons":{}}`), nil
 		})
-		if err != nil || !committed {
-			t.Fatalf("compatible API write: committed=%t err=%v", committed, err)
-		}
+		testkit.Requiref(t, !(err != nil || !committed), "compatible API write: committed=%t err=%v", committed, err)
 
 		// The running pass has collected evidence, but has not committed its
 		// next write. Change the writer under the exclusive transaction lock.
@@ -73,9 +68,7 @@ func TestPostgresPassiveASNCheckpointFencesDelayedAPIWriter(t *testing.T) {
 		}
 		return nil
 	})
-	if !started || !admitted || err != nil {
-		t.Fatalf("compatible API pass: scheduled=%t transfer=%t err=%v", started, admitted, err)
-	}
+	testkit.Requiref(t, !(!started || !admitted || err != nil), "compatible API pass: scheduled=%t transfer=%t err=%v", started, admitted, err)
 	if ok, err := api.WithAPIPassiveASNObservation(ctx, func() error {
 		t.Fatal("former owner started another pass")
 		return nil
@@ -83,9 +76,7 @@ func TestPostgresPassiveASNCheckpointFencesDelayedAPIWriter(t *testing.T) {
 		t.Fatalf("former owner schedule: accepted=%t err=%v", ok, err)
 	}
 	raw, err := api.ReadPassiveASNCheckpoint(ctx)
-	if err != nil || string(raw) != `{"mapping":"next","comparisons":{}}` {
-		t.Fatalf("reader lost compatible checkpoint after transfer: %q err=%v", raw, err)
-	}
+	testkit.Requiref(t, !(err != nil || string(raw) != `{"mapping":"next","comparisons":{}}`), "reader lost compatible checkpoint after transfer: %q err=%v", raw, err)
 	if _, err := transfer.db.ExecContext(ctx, write, passiveASNWriterKey, "invalid"); err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +148,5 @@ func TestPostgresPassiveFrontSamplesUseTheSameWriterFence(t *testing.T) {
 		t.Fatalf("invalid owner did not fail closed: committed=%t err=%v", written, err)
 	}
 	got, err := api.ListPassiveEdgeNetworkSamples(ctx, []string{sample.EdgeID}, now.Add(-time.Minute), now.Add(time.Minute), 5)
-	if err != nil || len(got) != 1 || got[0].ID != sample.ID {
-		t.Fatalf("retry or rejected writer changed durable evidence: samples=%v err=%v", got, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(got) != 1 || got[0].ID != sample.ID), "retry or rejected writer changed durable evidence: samples=%v err=%v", got, err)
 }

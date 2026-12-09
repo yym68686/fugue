@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestBusinessDNSProjectionExcludesDeletedAndUnownedRecords(t *testing.T) {
@@ -19,21 +20,15 @@ func TestBusinessDNSProjectionExcludesDeletedAndUnownedRecords(t *testing.T) {
 	}
 	result := platformIntentProjectionResponse{}
 	dns, excluded := projectBusinessDNSDraft(&result, nil, zones, records, nil)
-	if len(dns) != 1 || len(excluded) != 4 || dns[0].RecordKind != model.EdgeDNSRecordKindHosted || dns[0].AppID != "" {
-		t.Fatalf("incorrect DNS projection: %+v %+v", dns, excluded)
-	}
+	testkit.Requiref(t, !(len(dns) != 1 || len(excluded) != 4 || dns[0].RecordKind != model.EdgeDNSRecordKindHosted || dns[0].AppID != ""), "incorrect DNS projection: %+v %+v", dns, excluded)
 	if len(result.Issues) != 3 {
 		t.Fatalf("deleted tombstone confused with orphan: %+v", result.Issues)
 	}
 	for _, issue := range result.Issues {
-		if issue.Hostname == "deleted.example" {
-			t.Fatal("deleted zone blocks migration")
-		}
+		testkit.Require(t, issue.Hostname != "deleted.example", "deleted zone blocks migration")
 	}
 	for _, row := range excluded {
-		if row.RecordID == "deleted-row" && row.Reason != "dns_zone_deleted" {
-			t.Fatal("deleted zone reason lost")
-		}
+		testkit.Require(t, !(row.RecordID == "deleted-row" && row.Reason != "dns_zone_deleted"), "deleted zone reason lost")
 	}
 }
 
@@ -47,18 +42,10 @@ func TestBusinessDNSProjectionPreservesDesiredBindingsAndStaticInputs(t *testing
 	static := []model.EdgeDNSRecord{{Name: "example", Type: "NS", TTL: 300, Values: []string{"ns.example"}, RecordKind: "protected", Status: "active"}}
 	result := platformIntentProjectionResponse{}
 	first, excluded := projectBusinessDNSDraft(&result, apps, zones, records, static)
-	if len(first) != 3 || len(excluded) != 0 {
-		t.Fatalf("missing DNS sources: %+v", first)
-	}
-	if first[1].AppID != "app-id" {
-		t.Fatal("source_ref hostname used as app identity")
-	}
-	if first[1].Application == nil || first[1].Application.IPv4Policy != "auto" || first[1].Application.TTLPolicy != "bounded" {
-		t.Fatal("application DNS behavior was lost")
-	}
-	if first[0].Flatten == nil || first[0].Flatten.Target != "external.example" {
-		t.Fatal("flatten intent lost")
-	}
+	testkit.Requiref(t, !(len(first) != 3 || len(excluded) != 0), "missing DNS sources: %+v", first)
+	testkit.Require(t, first[1].AppID == "app-id", "source_ref hostname used as app identity")
+	testkit.Require(t, !(first[1].Application == nil || first[1].Application.IPv4Policy != "auto" || first[1].Application.TTLPolicy != "bounded"), "application DNS behavior was lost")
+	testkit.Require(t, !(first[0].Flatten == nil || first[0].Flatten.Target != "external.example"), "flatten intent lost")
 	if err := platformconfig.ValidateDNSIntents(first); err == nil {
 		t.Fatal("unresolved draft is compilable")
 	}
@@ -66,13 +53,9 @@ func TestBusinessDNSProjectionPreservesDesiredBindingsAndStaticInputs(t *testing
 	records[1].FlattenStatus = "error"
 	records[1].ResolveError = "transient failure"
 	second, _ := projectBusinessDNSDraft(&result, apps, zones, records, static)
-	if !reflect.DeepEqual(first, second) {
-		t.Fatal("runtime DNS resolution changed desired configuration")
-	}
+	testkit.Require(t, reflect.DeepEqual(first, second), "runtime DNS resolution changed desired configuration")
 	static[0].Values[0] = "changed"
-	if first[2].Values[0] != "ns.example" {
-		t.Fatal("static values alias input")
-	}
+	testkit.Require(t, first[2].Values[0] == "ns.example", "static values alias input")
 }
 
 func TestBusinessDNSProjectionResolvesNamesToStableOwnedApplicationIDs(t *testing.T) {
@@ -81,14 +64,10 @@ func TestBusinessDNSProjectionResolvesNamesToStableOwnedApplicationIDs(t *testin
 	records := []model.DNSRecord{{ID: "dns", ZoneID: "zone", TenantID: "tenant", FQDN: "app.example.test", Type: "FUGUE_APP", Values: []string{"display-name"}, TTL: 60, FlattenIPv4Policy: "ipv4_only", FlattenTTLPolicy: "min", FlattenFallbackPolicy: "stale_if_error"}}
 	result := platformIntentProjectionResponse{}
 	projected, _ := projectBusinessDNSDraft(&result, apps, zones, records, nil)
-	if len(projected) != 1 || projected[0].AppID != "id-a" || !reflect.DeepEqual(projected[0].Values, []string{"id-a"}) || projected[0].Application.IPv4Policy != "ipv4_only" || projected[0].Application.TTLPolicy != "min" || projected[0].Application.FallbackPolicy != "stale_if_error" {
-		t.Fatalf("application desired configuration lost: %+v", projected)
-	}
+	testkit.Requiref(t, !(len(projected) != 1 || projected[0].AppID != "id-a" || !reflect.DeepEqual(projected[0].Values, []string{"id-a"}) || projected[0].Application.IPv4Policy != "ipv4_only" || projected[0].Application.TTLPolicy != "min" || projected[0].Application.FallbackPolicy != "stale_if_error"), "application desired configuration lost: %+v", projected)
 	apps["id-b"] = model.App{ID: "id-b", TenantID: "tenant", Name: "display-name"}
 	ambiguous, _ := projectBusinessDNSDraft(&result, apps, zones, records, nil)
-	if ambiguous[0].AppID != "" {
-		t.Fatal("ambiguous name silently selected an app")
-	}
+	testkit.Require(t, ambiguous[0].AppID == "", "ambiguous name silently selected an app")
 }
 
 func TestManagedHostedDNSProjectsAllSameProjectPathsWithoutChangingRecord(t *testing.T) {
@@ -119,27 +98,19 @@ func TestManagedHostedDNSProjectsAllSameProjectPathsWithoutChangingRecord(t *tes
 				result.Intent.Routes[1].AppID = "web"
 			}
 			intents, excluded := projectBusinessDNSDraft(&result, apps, zones, []model.DNSRecord{record}, nil, claim)
-			if len(intents) != 1 || len(excluded) != 0 {
-				t.Fatalf("unexpected projection %v %v", intents, excluded)
-			}
+			testkit.Requiref(t, !(len(intents) != 1 || len(excluded) != 0), "unexpected projection %v %v", intents, excluded)
 			got := intents[0]
 			if scenario != "split" {
-				if got.Type != model.DNSRecordTypeFUGUEAPP || got.Route != nil {
-					t.Fatalf("unowned/unnecessary path adaptation: %+v", got)
-				}
+				testkit.Requiref(t, !(got.Type != model.DNSRecordTypeFUGUEAPP || got.Route != nil), "unowned/unnecessary path adaptation: %+v", got)
 				return
 			}
-			if got.Type != "FUGUE_ROUTE" || got.Application != nil || got.Route == nil || got.AppID != domain.AppID || got.TTL != row.TTL || got.Route.IPv4Policy != "ipv4_only" || len(got.Values) != 0 {
-				t.Fatalf("record policy or owner changed: %+v", got)
-			}
+			testkit.Requiref(t, !(got.Type != "FUGUE_ROUTE" || got.Application != nil || got.Route == nil || got.AppID != domain.AppID || got.TTL != row.TTL || got.Route.IPv4Policy != "ipv4_only" || len(got.Values) != 0), "record policy or owner changed: %+v", got)
 			routes := []platformconfig.CompiledRoute{{RouteIntent: result.Intent.Routes[0]}, {RouteIntent: result.Intent.Routes[1]}}
 			mustNoErr(t, platformconfig.ValidateDNSRouteOwners(got, routes))
 			if err := platformconfig.ValidateDNSRouteOwners(got, routes[:1]); err == nil {
 				t.Fatal("a missing API path was accepted")
 			}
-			if row.Values[0] != "api" {
-				t.Fatal("source record rewritten")
-			}
+			testkit.Require(t, row.Values[0] == "api", "source record rewritten")
 		})
 	}
 }

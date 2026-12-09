@@ -9,21 +9,18 @@ import (
 	"time"
 
 	"fugue/internal/passiveasn/evidence"
+	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
 )
 
 func TestPassiveASNProjectionDistinguishesReadyEmptyAndStale(t *testing.T) {
 	got, ready, err := decodePassiveASNInputs(PassiveASNAPIWriter, []byte("[]"), []byte("[]"))
-	if err != nil || !ready || got.Owner != PassiveASNAPIWriter || got.Nodes == nil || got.Mappings == nil {
-		t.Fatalf("a signed empty input was not distinguished from unavailable: ready=%v err=%v", ready, err)
-	}
+	testkit.Requiref(t, !(err != nil || !ready || got.Owner != PassiveASNAPIWriter || got.Nodes == nil || got.Mappings == nil), "a signed empty input was not distinguished from unavailable: ready=%v err=%v", ready, err)
 	for _, absent := range []struct{ nodes, policies []byte }{
 		{nil, []byte("[]")}, {[]byte("[{}]"), nil},
 	} {
 		got, ready, err := decodePassiveASNInputs(PassiveASNObservationWriter, absent.nodes, absent.policies)
-		if err != nil || ready || got.Owner != PassiveASNObservationWriter || got.Nodes != nil || got.Mappings != nil {
-			t.Fatalf("an incomplete projection leaked partial inputs: ready=%v err=%v", ready, err)
-		}
+		testkit.Requiref(t, !(err != nil || ready || got.Owner != PassiveASNObservationWriter || got.Nodes != nil || got.Mappings != nil), "an incomplete projection leaked partial inputs: ready=%v err=%v", ready, err)
 	}
 }
 
@@ -40,9 +37,7 @@ func TestPassiveASNProjectionFailsClosed(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got, ready, err := decodePassiveASNInputs(tc.owner, []byte(tc.nodes), []byte(tc.policies))
-			if err == nil || ready || got.Owner != "" {
-				t.Fatalf("invalid projection did not fail closed: ready=%v err=%v", ready, err)
-			}
+			testkit.Requiref(t, !(err == nil || ready || got.Owner != ""), "invalid projection did not fail closed: ready=%v err=%v", ready, err)
 		})
 	}
 }
@@ -51,9 +46,7 @@ func TestPassiveASNInputsPostgresReadScopeAndFreshness(t *testing.T) {
 	ctx := t.Context()
 	dsn := testpostgres.Database(t, "")
 	admin, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer admin.Close()
 	exec := func(query string) {
 		t.Helper()
@@ -91,16 +84,12 @@ func TestPassiveASNInputsPostgresReadScopeAndFreshness(t *testing.T) {
 			VALUES(true,'release-fixture',1,2,'gate-fixture','digest','{}',now(),'[]');
 	`)
 	db, err := sql.Open("pgx", dsn+"&role="+role)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer db.Close()
 	worker := &Worker{db: db}
 	got, ready, err := worker.ReadPassiveASNInputs(ctx)
-	if err != nil || !ready || got.Owner != PassiveASNAPIWriter || len(got.Nodes) != 1 ||
-		got.Nodes[0].ID != "edge-fixture" || got.Mappings == nil || len(got.Mappings) != 0 {
-		t.Fatalf("read-only standby could not read the bounded projections: ready=%v err=%v", ready, err)
-	}
+	testkit.Requiref(t, !(err != nil || !ready || got.Owner != PassiveASNAPIWriter || len(got.Nodes) != 1 ||
+		got.Nodes[0].ID != "edge-fixture" || got.Mappings == nil || len(got.Mappings) != 0), "read-only standby could not read the bounded projections: ready=%v err=%v", ready, err)
 	for _, denied := range []string{
 		`SELECT * FROM public.fugue_meta`,
 		`SELECT * FROM fugue_passive_asn.client_mapping`,
@@ -178,9 +167,7 @@ func TestPassiveASNInputsPostgresReadScopeAndFreshness(t *testing.T) {
 		t.Fatal(err)
 	}
 	snapshot, windows, ready, err := worker.ReadPassiveASNComparisonInputs(ctx, now)
-	if err != nil || !ready || snapshot.Witness != nil || len(windows.Current)+len(windows.Prior) != 0 {
-		t.Fatal("an old checkpoint without a witness must allow only transport checks", ready, err)
-	}
+	testkit.Require(t, !(err != nil || !ready || snapshot.Witness != nil || len(windows.Current)+len(windows.Prior) != 0), "an old checkpoint without a witness must allow only transport checks", ready, err)
 	digest := "sha256:" + strings.Repeat("a", 64)
 	if _, err := admin.ExecContext(ctx, `INSERT INTO public.fugue_meta(key,value) VALUES(fugue_passive_asn.checkpoint_key_v1(),
 		jsonb_build_object('observed_at',$1::text,'private_checkpoint_field','must-not-leak',
@@ -208,9 +195,7 @@ func TestPassiveASNInputsPostgresReadScopeAndFreshness(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: tc.readOnly})
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			defer tx.Rollback()
 			if _, err := tx.ExecContext(ctx, "SELECT sample FROM fugue_passive_asn.classification_samples_v1($1,$2,$3)", tc.ids, tc.reference, tc.cutoff); err == nil {
 				t.Fatal("shadow sample access escaped the approved snapshot")
@@ -226,9 +211,7 @@ func TestPassiveASNInputsPostgresReadScopeAndFreshness(t *testing.T) {
 		t.Fatalf("comparison received unexpected samples: ready=%v current=%d prior=%d err=%v", ready, len(windows.Current), len(windows.Prior), err)
 	}
 	snapshot, windows, ready, err = worker.ReadPassiveASNComparisonInputs(ctx, observed.Add(7*time.Minute))
-	if err != nil || !ready || snapshot.Witness != nil || len(windows.Current)+len(windows.Prior) != 0 {
-		t.Fatal("an expired witness was used for comparison", ready, err)
-	}
+	testkit.Require(t, !(err != nil || !ready || snapshot.Witness != nil || len(windows.Current)+len(windows.Prior) != 0), "an expired witness was used for comparison", ready, err)
 	exec(`UPDATE public.fugue_meta SET value='observation-worker' WHERE key='edge-passive-asn-writer/v1'`)
 	snapshot, windows, ready, err = worker.ReadPassiveASNComparisonInputs(ctx, now)
 	if err != nil || ready || snapshot.Owner != PassiveASNObservationWriter || len(windows.Current) != 0 || len(windows.Prior) != 0 {
@@ -242,22 +225,16 @@ func TestPassiveASNInputsPostgresReadScopeAndFreshness(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, windows, ready, err = worker.ReadPassiveASNComparisonInputs(ctx, now)
-	if err == nil || ready || len(windows.Current) != 0 || len(windows.Prior) != 0 {
-		t.Fatal("oversized sample must fail the comparison without returning partial evidence")
-	}
+	testkit.Require(t, !(err == nil || ready || len(windows.Current) != 0 || len(windows.Prior) != 0), "oversized sample must fail the comparison without returning partial evidence")
 	exec(`UPDATE public.fugue_edge_activation SET generation=4 WHERE singleton`)
 	got, ready, err = worker.ReadPassiveASNInputs(ctx)
-	if err != nil || ready || got.Owner != PassiveASNAPIWriter || got.Nodes != nil || got.Mappings != nil {
-		t.Fatalf("a stale route generation became an empty or partial result: ready=%v err=%v", ready, err)
-	}
+	testkit.Requiref(t, !(err != nil || ready || got.Owner != PassiveASNAPIWriter || got.Nodes != nil || got.Mappings != nil), "a stale route generation became an empty or partial result: ready=%v err=%v", ready, err)
 	exec(`
 		UPDATE fugue_passive_asn.legacy_route_inventory SET activation_generation=4, observed_at=now() WHERE singleton;
 		UPDATE public.fugue_platform_artifact_releases SET version=2 WHERE id='release-fixture';
 	`)
 	got, ready, err = worker.ReadPassiveASNInputs(ctx)
-	if err != nil || ready || got.Owner != PassiveASNAPIWriter || got.Nodes != nil || got.Mappings != nil {
-		t.Fatalf("an unbound mapping became an empty or partial result: ready=%v err=%v", ready, err)
-	}
+	testkit.Requiref(t, !(err != nil || ready || got.Owner != PassiveASNAPIWriter || got.Nodes != nil || got.Mappings != nil), "an unbound mapping became an empty or partial result: ready=%v err=%v", ready, err)
 	if got, err := worker.ReadPassiveASNDNSCandidates(ctx, "dns-fixture"); err != nil || len(got) != 0 {
 		t.Fatalf("a lost mapping still admitted DNS candidates: count=%d err=%v", len(got), err)
 	}

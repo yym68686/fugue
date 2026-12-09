@@ -18,6 +18,7 @@ import (
 	"fugue/internal/runtimeobservation"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestMonitoringReadsOnlyAppIdentityPostgres(t *testing.T) {
@@ -26,9 +27,7 @@ func TestMonitoringReadsOnlyAppIdentityPostgres(t *testing.T) {
 		t.Skip("set FUGUE_TEST_DATABASE_URL for disposable PostgreSQL")
 	}
 	u, err := url.Parse(address)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("requires disposable loopback fugue_test database")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires disposable loopback fugue_test database")
 	state := store.New(address)
 	// Bootstrap the disposable base tables before running the independent
 	// schema lane. A fresh database has no edge-instance marker yet.
@@ -89,13 +88,9 @@ func TestMonitoringReadsOnlyAppIdentityPostgres(t *testing.T) {
 			fingerprint = f.Fingerprint
 		}
 	}
-	if fingerprint == "" {
-		t.Fatal("identity query was not observed")
-	}
+	testkit.Require(t, fingerprint != "", "identity query was not observed")
 	for _, app := range identities {
-		if len(app.Spec.Env) > 0 || len(app.Spec.Files) > 0 || app.Source != nil || len(app.BackingServices) > 0 {
-			t.Fatal("identity query transferred executable payload")
-		}
+		testkit.Require(t, !(len(app.Spec.Env) > 0 || len(app.Spec.Files) > 0 || app.Source != nil || len(app.BackingServices) > 0), "identity query transferred executable payload")
 	}
 	assertIdentityRead := func(start time.Time) {
 		t.Helper()
@@ -106,14 +101,10 @@ func TestMonitoringReadsOnlyAppIdentityPostgres(t *testing.T) {
 			}
 			if strings.HasSuffix(f.Caller, ".pgReadAppRows") {
 				count++
-				if f.Fingerprint != fingerprint {
-					t.Fatal("monitor read full application payload instead of attribution identity")
-				}
+				testkit.Require(t, f.Fingerprint == fingerprint, "monitor read full application payload instead of attribution identity")
 			}
 		}
-		if count != 1 {
-			t.Fatalf("expected one identity inventory, observed%d", count)
-		}
+		testkit.Requiref(t, count == 1, "expected one identity inventory, observed%d", count)
 	}
 	server := NewServer(state, auth.New(state, ""), nil, ServerConfig{})
 	var metrics bytes.Buffer
@@ -144,12 +135,8 @@ func TestMonitoringReadsOnlyAppIdentityPostgres(t *testing.T) {
 			t.Fatal("tenant workload sample missing", len(samples), err)
 		}
 		s := samples[0]
-		if s.TargetID != app.ID || s.TargetName != app.Name || s.ProjectID != app.ProjectID || s.CPUMilliCores == nil || *s.CPUMilliCores != 180 || s.MemoryBytes == nil || *s.MemoryBytes != 320*1024*1024 {
-			t.Fatalf("identity projection changed resource attribution:%+v", s)
-		}
+		testkit.Requiref(t, !(s.TargetID != app.ID || s.TargetName != app.Name || s.ProjectID != app.ProjectID || s.CPUMilliCores == nil || *s.CPUMilliCores != 180 || s.MemoryBytes == nil || *s.MemoryBytes != 320*1024*1024), "identity projection changed resource attribution:%+v", s)
 		full, err := state.GetApp(app.ID)
-		if err != nil || len(full.Spec.Env) == 0 || len(full.Spec.Files) == 0 {
-			t.Fatal("monitor mutated stored configuration", err)
-		}
+		testkit.Require(t, !(err != nil || len(full.Spec.Env) == 0 || len(full.Spec.Files) == 0), "monitor mutated stored configuration", err)
 	}
 }

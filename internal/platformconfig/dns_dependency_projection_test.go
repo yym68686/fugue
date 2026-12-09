@@ -10,6 +10,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 func trialDNSProjection(t testing.TB, transition bool, padding int) model.PlatformArtifact {
@@ -25,13 +26,9 @@ func trialDNSProjection(t testing.TB, transition bool, padding int) model.Platfo
 	}
 	a.Content["policy"].(map[string]any)["unknown_padding"] = strings.Repeat("x", padding)
 	raw, err := json.Marshal(a.Content)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	a.Content = nil
-	if err := json.Unmarshal(raw, &a.Content); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(raw, &a.Content))
 	return a
 }
 
@@ -54,12 +51,8 @@ func TestProjectedDNSFieldTrial(t *testing.T) {
 			want, oldErr := platformconfig.DecodeDNSRouteDependencyEvidence(a)
 			var cost platformconfig.DNSDependencyDecodeCost
 			got, newErr := platformconfig.DecodeProjectedDNSRouteDependencyEvidenceObserved(a, &cost)
-			if !reflect.DeepEqual(want, got) || fmt.Sprint(oldErr) != fmt.Sprint(newErr) || cost.Attempts != 1 || (cost.Rejected == 1) != (newErr != nil) {
-				t.Fatalf("transition=%t mutation=%d typed views changed (old=%v new=%v)", transition, i, oldErr, newErr)
-			}
-			if i == 0 && oldErr != nil {
-				t.Fatalf("invalid fixture: %v", oldErr)
-			}
+			testkit.Requiref(t, !(!reflect.DeepEqual(want, got) || fmt.Sprint(oldErr) != fmt.Sprint(newErr) || cost.Attempts != 1 || (cost.Rejected == 1) != (newErr != nil)), "transition=%t mutation=%d typed views changed (old=%v new=%v)", transition, i, oldErr, newErr)
+			testkit.Requiref(t, !(i == 0 && oldErr != nil), "invalid fixture: %v", oldErr)
 		}
 	}
 }

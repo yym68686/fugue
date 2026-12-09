@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestBuilderEvidencePrivateDiagnosticsAreNotTenantVisible(t *testing.T) {
@@ -18,17 +19,11 @@ func TestBuilderEvidencePrivateDiagnosticsAreNotTenantVisible(t *testing.T) {
 	mustNoErr(t, err)
 	response := mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/evidence?include_payload=true", key, nil, http.StatusOK)
 	for _, private := range []string{"private-node", "10.42.1.1", "secret-value", "builder_diagnostics"} {
-		if strings.Contains(response.Body.String(), private) {
-			t.Fatalf("tenant evidence leaked %s", private)
-		}
+		testkit.Requiref(t, !strings.Contains(response.Body.String(), private), "tenant evidence leaked %s", private)
 	}
-	if !strings.Contains(response.Body.String(), "ephemeral_storage_limit_exceeded") {
-		t.Fatal("public reason removed")
-	}
+	testkit.Require(t, strings.Contains(response.Body.String(), "ephemeral_storage_limit_exceeded"), "public reason removed")
 	timeline := performJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/timeline?include_payload=true", key, nil)
-	if strings.Contains(timeline.Body.String(), "builder_diagnostics") {
-		t.Fatal("timeline leaked private evidence")
-	}
+	testkit.Require(t, !strings.Contains(timeline.Body.String(), "builder_diagnostics"), "timeline leaked private evidence")
 }
 func TestQueuedDeploymentLinkIsExplicitAndScoped(t *testing.T) {
 	state, server, key, app, parent := setupOperationEvidenceAPITest(t)
@@ -37,20 +32,14 @@ func TestQueuedDeploymentLinkIsExplicitAndScoped(t *testing.T) {
 	parent.Type = model.OperationTypeImport
 	parent.Status = model.OperationStatusCompleted
 	server.attachQueuedDeployOperation(&parent)
-	if parent.QueuedDeployOperationID != "" {
-		t.Fatal("unlinked deployment inferred")
-	}
+	testkit.Require(t, parent.QueuedDeployOperationID == "", "unlinked deployment inferred")
 	_, err = state.RecordOperationEvidence(model.OperationEvidence{TenantID: app.TenantID, AppID: app.ID, OperationID: parent.ID, Type: "deploy_queued", Source: "import_controller", Severity: "info", Confidence: "confirmed", Summary: "Deployment queued", Payload: map[string]any{"queued_deploy_operation_id": child.ID}})
 	mustNoErr(t, err)
 	server.attachQueuedDeployOperation(&parent)
-	if parent.QueuedDeployOperationID != child.ID {
-		t.Fatal("durable link missing")
-	}
+	testkit.Require(t, parent.QueuedDeployOperationID == child.ID, "durable link missing")
 	// Existing operation responses remain readable; optional enrichment does not
 	// change the original operation or require a database migration.
 	response := performJSONRequest(t, server, http.MethodGet, "/v1/operations/"+parent.ID, key, nil)
 	var payload map[string]any
-	if json.Unmarshal(response.Body.Bytes(), &payload) != nil || response.Code != http.StatusOK {
-		t.Fatal("operation response broken")
-	}
+	testkit.Require(t, !(json.Unmarshal(response.Body.Bytes(), &payload) != nil || response.Code != http.StatusOK), "operation response broken")
 }

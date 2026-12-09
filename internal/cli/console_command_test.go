@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -31,13 +32,9 @@ func TestConsolePlainPreviewLoadsReadOnlyPages(t *testing.T) {
 		"cancel operation action is not enabled",
 		"mouse=optional",
 	} {
-		if !strings.Contains(stdout, want) {
-			t.Fatalf("expected stdout to contain %q, got %q", want, stdout)
-		}
+		testkit.Requiref(t, strings.Contains(stdout, want), "expected stdout to contain %q, got %q", want, stdout)
 	}
-	if strings.Contains(stdout, "\x1b") {
-		t.Fatalf("expected --color never console output without ANSI, got %q", stdout)
-	}
+	testkit.Requiref(t, !strings.Contains(stdout, "\x1b"), "expected --color never console output without ANSI, got %q", stdout)
 }
 
 func TestConsoleJSONIsMachineReadable(t *testing.T) {
@@ -55,9 +52,7 @@ func TestConsoleJSONIsMachineReadable(t *testing.T) {
 		} `json:"tables"`
 	}
 	mustNoErr(t, json.Unmarshal([]byte(stdout), &view))
-	if !view.Preview || len(view.Tables) == 0 {
-		t.Fatalf("unexpected console JSON view: %+v", view)
-	}
+	testkit.Requiref(t, !(!view.Preview || len(view.Tables) == 0), "unexpected console JSON view: %+v", view)
 }
 
 func TestConsoleDefaultProjectUsesStableID(t *testing.T) {
@@ -68,12 +63,8 @@ func TestConsoleDefaultProjectUsesStableID(t *testing.T) {
 
 	stdout, _, err := runConsoleCommand(server.URL, "console", "--plain")
 	mustNoErr(t, err)
-	if strings.Contains(stdout, "state=error") {
-		t.Fatalf("expected default console project to load by id, got %q", stdout)
-	}
-	if !strings.Contains(stdout, "Project Pretty Name") || !strings.Contains(stdout, "web") {
-		t.Fatalf("expected console to render default project detail, got %q", stdout)
-	}
+	testkit.Requiref(t, !strings.Contains(stdout, "state=error"), "expected default console project to load by id, got %q", stdout)
+	testkit.Requiref(t, !(!strings.Contains(stdout, "Project Pretty Name") || !strings.Contains(stdout, "web")), "expected console to render default project detail, got %q", stdout)
 }
 
 func runConsoleCommand(baseURL string, args ...string) (string, string, error) {

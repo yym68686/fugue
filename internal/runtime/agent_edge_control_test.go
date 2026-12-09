@@ -16,6 +16,7 @@ import (
 
 	"fugue/internal/agentedge"
 	"fugue/internal/config"
+	"fugue/internal/testkit"
 )
 
 type agentEdgeCountingTransport struct{ calls int }
@@ -42,9 +43,7 @@ func TestActivatedAgentDoesNotSendControlRequestsThroughLegacyClientAfterRestart
 	checkpoint := filepath.Join(dir, "checkpoint.json")
 	for path, value := range map[string]any{trustPath: ring, checkpoint: map[string]any{"schema": "fugue.agent-edge-checkpoint/v1", "audience": g.Audience, "origin": g.Origin, "activated": true, "trust": ring, "last_grant": signed, "cell_watermarks": map[string]any{"cell-a": publication}}} {
 		raw, _ := json.Marshal(value)
-		if err = os.WriteFile(path, raw, 0600); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, os.WriteFile(path, raw, 0600))
 	}
 	control, err := agentedge.NewControl(agentedge.ControlOptions{Audience: g.Audience, Origin: g.Origin, RuntimeKey: "runtime-token", TrustFile: trustPath, CheckpointFile: checkpoint})
 	mustNoErr(t, err)
@@ -58,7 +57,5 @@ func TestActivatedAgentDoesNotSendControlRequestsThroughLegacyClientAfterRestart
 			t.Fatal("restart without fresh measurements sent a control request", request.path)
 		}
 	}
-	if legacy.calls != 0 {
-		t.Fatal("Agent bypassed selected transport through its legacy client")
-	}
+	testkit.Require(t, legacy.calls == 0, "Agent bypassed selected transport through its legacy client")
 }

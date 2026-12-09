@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestRouteBusinessSnapshotPostgresIsRepeatableAcrossBusinessWrites(t *testing.T) {
@@ -51,17 +52,13 @@ VALUES ($1,$2,$3,'deploy','running','managed','system','snapshot-test',now(),now
 		t.Fatal(err)
 	}
 	app.Spec.Image = "registry.example/image:v2"
-	if err := s.pgSyncStableReleaseForCompletedDeployTx(ctx, writer, app, model.Operation{
+	testkit.NoErr(t, s.pgSyncStableReleaseForCompletedDeployTx(ctx, writer, app, model.Operation{
 		Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec,
-	}, completed); err != nil {
-		t.Fatal(err)
-	}
+	}, completed))
 	mustNoErr(t, writer.Commit())
 	old, err := readRouteBusinessSnapshotTx(ctx, tx)
 	mustNoErr(t, err)
-	if old.Revision != "postgres:"+revision {
-		t.Fatal("snapshot revision changed")
-	}
+	testkit.Require(t, old.Revision == "postgres:"+revision, "snapshot revision changed")
 	find := func(snapshot RouteBusinessSnapshot) (string, string) {
 		var name, url string
 		for _, a := range snapshot.Apps {

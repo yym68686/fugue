@@ -15,6 +15,7 @@ import (
 	"fugue/internal/livediagnostics"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 	batchv1 "k8s.io/api/batch/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -80,9 +81,7 @@ func TestStoppedRuntimeReportRequiresFreshCompleteIdentity(t *testing.T) {
 			}
 			r.Evidence[0].Data, _ = json.Marshal(d)
 			err := validateStoppedRuntimeReport(r, pod, "tenant", now)
-			if (err == nil) != (scenario == "valid") {
-				t.Fatalf("%s accepted=%t err=%v", scenario, err == nil, err)
-			}
+			testkit.Requiref(t, (err == nil) == (scenario == "valid"), "%s accepted=%t err=%v", scenario, err == nil, err)
 		})
 	}
 }
@@ -263,17 +262,12 @@ func testStoppedWorkloadUsesSignedProbeBeforeRetirement(t *testing.T, historical
 			got, err := s.Store.GetAppRelease(app.TenantID, false, old.ID)
 			mustNoErr(t, err)
 			if scenario == "valid" || scenario == "old_status_fresh_lease" {
-				if got.Status != model.AppReleaseStatusRetired || f.deleteCalls != 2 || logReads != 1 || nodeReads < 2 || !historical && nodeReads < 3 {
-
-					t.Fatalf("not retired: status=%s deletes=%d logs=%d nodes=%d", got.Status, f.deleteCalls, logReads, nodeReads)
-				}
+				testkit.Requiref(t, !(got.Status != model.AppReleaseStatusRetired || f.deleteCalls != 2 || logReads != 1 || nodeReads < 2 || !historical && nodeReads < 3), "not retired: status=%s deletes=%d logs=%d nodes=%d", got.Status, f.deleteCalls, logReads, nodeReads)
 			} else if got.Status == model.AppReleaseStatusRetired || f.deleteCalls != 0 {
 				t.Fatal("unverified stopped runtime retired", scenario)
 			}
 			if historical && (scenario == "valid" || scenario == "old_status_fresh_lease") {
-				if got.RevisionWorkload == nil || got.RevisionWorkload.BoundAt.IsZero() || !reflect.DeepEqual(got.SpecSnapshot, old.SpecSnapshot) {
-					t.Fatal("atomic historical retirement rewrote intent or lost binding")
-				}
+				testkit.Require(t, !(got.RevisionWorkload == nil || got.RevisionWorkload.BoundAt.IsZero() || !reflect.DeepEqual(got.SpecSnapshot, old.SpecSnapshot)), "atomic historical retirement rewrote intent or lost binding")
 			} else if !reflect.DeepEqual(got.RevisionWorkload, old.RevisionWorkload) {
 				t.Fatal("runtime observation changed binding")
 			}

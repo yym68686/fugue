@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestAppServiceWorkloadMigrationOrdersAndRecoversWrites(t *testing.T) {
@@ -76,9 +77,7 @@ func TestAppServiceWorkloadMigrationOrdersAndRecoversWrites(t *testing.T) {
 							var patch map[string]any
 							_ = json.NewDecoder(req.Body).Decode(&patch)
 							for _, key := range []string{"uid", "resourceVersion"} {
-								if objectMapField(patch, "metadata")[key] != objectMapField(object, "metadata")[key] {
-									t.Error("unguarded object patch", key)
-								}
+								testkit.Check(t, objectMapField(patch, "metadata")[key] == objectMapField(object, "metadata")[key], "unguarded object patch", key)
 							}
 							if failPodPatch && !failed && strings.HasSuffix(req.URL.Path, "/pods/pod") {
 								failed = true
@@ -100,36 +99,22 @@ func TestAppServiceWorkloadMigrationOrdersAndRecoversWrites(t *testing.T) {
 					client := &kubeClient{client: server.Client(), baseURL: server.URL}
 					err := client.applyObjects(context.Background(), []map[string]any{service})
 					if failPodPatch {
-						if err == nil || serviceApplied || objectStringMapValue(objectMapField(deployment, "metadata")["annotations"])[appWorkloadMigrationAnnotation] == "" {
-							t.Fatal("failed migration did not retain resumable state", err)
-						}
+						testkit.Require(t, !(err == nil || serviceApplied || objectStringMapValue(objectMapField(deployment, "metadata")["annotations"])[appWorkloadMigrationAnnotation] == ""), "failed migration did not retain resumable state", err)
 						client = &kubeClient{client: server.Client(), baseURL: server.URL}
 						err = client.resumeAppWorkloadMigration(context.Background(), "tenant", "workload", "app_test", "tenant_test")
 						if err == nil {
 							err = client.applyObjects(context.Background(), []map[string]any{service})
 						}
 					}
-					if err != nil || !serviceApplied {
-						t.Fatal("migration did not complete", err)
-					}
-					if !reflect.DeepEqual(selectorBefore, objectMapField(objectMapField(deployment, "spec"), "selector")) || objectMapField(deployment, "spec")["paused"] != paused {
-						t.Fatal("changed immutable selector or original pause state")
-					}
-					if objectStringMapValue(objectMapField(foreign, "metadata")["labels"])[runtime.FugueLabelAppWorkload] != "" {
-						t.Fatal("labeled a Pod owned by another ReplicaSet UID")
-					}
-					if objectStringMapValue(nestedObjectValue(rs, "spec", "template", "metadata", "labels"))[runtime.FugueLabelAppWorkload] != "workload" {
-						t.Fatal("ReplicaSet cannot produce correctly labeled replacements")
-					}
+					testkit.Require(t, !(err != nil || !serviceApplied), "migration did not complete", err)
+					testkit.Require(t, !(!reflect.DeepEqual(selectorBefore, objectMapField(objectMapField(deployment, "spec"), "selector")) || objectMapField(deployment, "spec")["paused"] != paused), "changed immutable selector or original pause state")
+					testkit.Require(t, objectStringMapValue(objectMapField(foreign, "metadata")["labels"])[runtime.FugueLabelAppWorkload] == "", "labeled a Pod owned by another ReplicaSet UID")
+					testkit.Require(t, objectStringMapValue(nestedObjectValue(rs, "spec", "template", "metadata", "labels"))[runtime.FugueLabelAppWorkload] == "workload", "ReplicaSet cannot produce correctly labeled replacements")
 					for _, old := range []map[string]any{deployment, rs} {
-						if objectStringMapValue(nestedObjectValue(old, "spec", "template", "metadata", "labels"))[runtime.FugueLabelFenceEpoch] != oldEpoch {
-							t.Fatal("identity migration reactivated a fenced workload template")
-						}
+						testkit.Require(t, objectStringMapValue(nestedObjectValue(old, "spec", "template", "metadata", "labels"))[runtime.FugueLabelFenceEpoch] == oldEpoch, "identity migration reactivated a fenced workload template")
 					}
-					if objectStringMapValue(objectMapField(pod, "metadata")["labels"])[runtime.FugueLabelFenceEpoch] != oldEpoch ||
-						objectStringMapValue(nestedObjectValue(service, "spec", "selector"))[runtime.FugueLabelFenceEpoch] != "7" {
-						t.Fatal("identity migration weakened the Service fence")
-					}
+					testkit.Require(t, !(objectStringMapValue(objectMapField(pod, "metadata")["labels"])[runtime.FugueLabelFenceEpoch] != oldEpoch ||
+						objectStringMapValue(nestedObjectValue(service, "spec", "selector"))[runtime.FugueLabelFenceEpoch] != "7"), "identity migration weakened the Service fence")
 					beforeWrites := writes
 					if err := client.prepareAppServiceWorkloads(context.Background(), []map[string]any{service}); err != nil || writes != beforeWrites {
 						t.Fatal("completed migration was not idempotent", err)
@@ -178,9 +163,7 @@ func TestAppServiceWorkloadRejectsUnsafeIdentityBeforeMutation(t *testing.T) {
 				meta["annotations"] = map[string]string{appWorkloadMigrationAnnotation: "unknown"}
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method != http.MethodGet || !strings.HasSuffix(r.URL.Path, "/deployments/workload") {
-					t.Errorf("unsafe identity caused further action: %s %s", r.Method, r.URL)
-				}
+				testkit.Checkf(t, !(r.Method != http.MethodGet || !strings.HasSuffix(r.URL.Path, "/deployments/workload")), "unsafe identity caused further action: %s %s", r.Method, r.URL)
 				_ = json.NewEncoder(w).Encode(deployment)
 			}))
 			defer server.Close()
@@ -214,17 +197,13 @@ func TestAppWorkloadPatchRetriesOnlyStatusConflicts(t *testing.T) {
 				}
 				var patch map[string]any
 				_ = json.NewDecoder(r.Body).Decode(&patch)
-				if objectMapField(patch, "metadata")["resourceVersion"] != "2" {
-					t.Error("retry did not use fresh version")
-				}
+				testkit.Check(t, objectMapField(patch, "metadata")["resourceVersion"] == "2", "retry did not use fresh version")
 				_, _ = w.Write([]byte(`{}`))
 			}))
 			defer server.Close()
 			client := &kubeClient{client: server.Client(), baseURL: server.URL}
 			err := client.patchAppWorkloadObject(context.Background(), "/deployment", original, map[string]any{"spec": map[string]any{"paused": false}})
-			if changedSpec && (err == nil || patches != 1) || !changedSpec && (err != nil || patches != 2) {
-				t.Fatalf("retry state patches=%d error=%v", patches, err)
-			}
+			testkit.Requiref(t, !(changedSpec && (err == nil || patches != 1) || !changedSpec && (err != nil || patches != 2)), "retry state patches=%d error=%v", patches, err)
 		})
 	}
 }

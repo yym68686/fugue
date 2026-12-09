@@ -13,6 +13,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/runtimeobservation"
 
+	"fugue/internal/testkit"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -29,18 +30,14 @@ func TestPlatformMutationObservationStagesAndOriginalErrors(t *testing.T) {
 	r := &platformMutationRecorder{}
 	r.record(trace, ErrConflict)
 	got := r.snapshot()["receipts"].([]platformMutationReceipt)
-	if len(got) != 1 || !got[0].Failed || got[0].Failure.ErrorClass != "conflict" || got[0].Operation != runtimeobservation.DatabaseOperationFromContext(ctx) {
-		t.Fatal("missing original operation or classified failure", got)
-	}
+	testkit.Require(t, !(len(got) != 1 || !got[0].Failed || got[0].Failure.ErrorClass != "conflict" || got[0].Operation != runtimeobservation.DatabaseOperationFromContext(ctx)), "missing original operation or classified failure", got)
 	want := []platformMutationStage{{"setup", 0}, {"read-artifact", 20}, {"verify-members", 30}}
 	if !reflect.DeepEqual(got[0].Stages, want) || got[0].Stage != "read-artifact" {
 		t.Fatal("repeated and final stages lost their duration", got[0].Stages)
 	}
 	for _, original := range []error{nil, ErrConflict, ErrNotFound, errors.New("private-error-content")} {
 		_, tr := startPlatformMutationTrace(context.Background(), "platform-release")
-		if tr.finish(original) != original {
-			t.Fatal("diagnostic changed original ordinary error identity")
-		}
+		testkit.Require(t, tr.finish(original) == original, "diagnostic changed original ordinary error identity")
 	}
 }
 
@@ -96,9 +93,7 @@ func TestPlatformMutationPublicationWitnessRequiresNewSuccessfulCommit(t *testin
 				t.Fatal("wrong bound or transaction identity", p)
 			}
 			body, err := json.Marshal(row)
-			if err != nil || strings.Contains(string(body), "private-") {
-				t.Fatal("observation leaked an input or failed to encode", err)
-			}
+			testkit.Require(t, !(err != nil || strings.Contains(string(body), "private-")), "observation leaked an input or failed to encode", err)
 		})
 	}
 }
@@ -124,14 +119,10 @@ func TestPlatformMutationObservationDriverHookRetainsBoundedHeadAndTail(t *testi
 		if i >= platformMutationQueryHead {
 			index += 52
 		}
-		if q.Started != first.Add(time.Duration(index)*time.Nanosecond) || q.BackendPID != 71 || q.Connection != 9 || q.ConnectionFirstObserved != first || q.Failed || q.Fingerprint == "" {
-			t.Fatal("driver identity or bounded head/tail lost", i, q)
-		}
+		testkit.Require(t, !(q.Started != first.Add(time.Duration(index)*time.Nanosecond) || q.BackendPID != 71 || q.Connection != 9 || q.ConnectionFirstObserved != first || q.Failed || q.Fingerprint == ""), "driver identity or bounded head/tail lost", i, q)
 	}
 	encoded, err := json.Marshal(receipt)
-	if err != nil || strings.Contains(string(encoded), "private-query") {
-		t.Fatal("query content leaked or encoding failed", err)
-	}
+	testkit.Require(t, !(err != nil || strings.Contains(string(encoded), "private-query")), "query content leaked or encoding failed", err)
 }
 
 func TestPlatformMutationObservationFailureRetentionAndResponseBudget(t *testing.T) {
@@ -187,9 +178,7 @@ func TestPlatformMutationObservationFailureRetentionAndResponseBudget(t *testing
 		t.Fatal("bounded rings or explicit evictions incorrect", snapshot["evicted"], snapshot["failure_evicted"])
 	}
 	for _, f := range failures {
-		if !f.Failed || f.Failure.ErrorClass != "unclassified" {
-			t.Fatal("success erased or relabeled failures")
-		}
+		testkit.Require(t, !(!f.Failed || f.Failure.ErrorClass != "unclassified"), "success erased or relabeled failures")
 	}
 	encoded, err := json.Marshal(snapshot)
 	if err != nil || len(encoded) > 800<<10 || strings.Contains(string(encoded), "never-retain") {
@@ -222,16 +211,12 @@ func TestPlatformAdmissionObservationIsBoundedAndRedacted(t *testing.T) {
 	recorder := &platformMutationRecorder{}
 	recorder.record(trace, nil)
 	receipts := recorder.snapshot()["receipts"].([]platformMutationReceipt)
-	if len(receipts) != 1 || len(receipts[0].Admissions) != platformAdmissionObservationLimit || receipts[0].AdmissionsOmitted != 1 {
-		t.Fatal("admission observation limit or omission count incorrect", receipts)
-	}
+	testkit.Require(t, !(len(receipts) != 1 || len(receipts[0].Admissions) != platformAdmissionObservationLimit || receipts[0].AdmissionsOmitted != 1), "admission observation limit or omission count incorrect", receipts)
 	got := receipts[0].Admissions[0]
 	want := []platformMutationStage{{"setup", 5}, {"topology", 7}, {"capability_projection", 11}}
-	if !got.Failed || got.FinalPhase != "capability_projection" || !reflect.DeepEqual(got.Stages, want) ||
+	testkit.Require(t, !(!got.Failed || got.FinalPhase != "capability_projection" || !reflect.DeepEqual(got.Stages, want) ||
 		got.Artifacts != 1 || got.ExpectedSets != 1 || got.ServingFacts != 1 || got.RequiredConsumers != 2 ||
-		got.CapabilityProjections != 2 || got.CapabilityFacts != 5 {
-		t.Fatal("fixed admission phase measurements or bounded counts incorrect", got)
-	}
+		got.CapabilityProjections != 2 || got.CapabilityFacts != 5), "fixed admission phase measurements or bounded counts incorrect", got)
 	encoded, err := json.Marshal(receipts[0])
 	if err != nil || strings.Contains(string(encoded), "private-") || len(encoded) > 800<<10 {
 		t.Fatal("admission receipt retained private state or exceeded budget", len(encoded), err)
@@ -275,19 +260,13 @@ func TestPlatformMutationObservationRetainsPromotionLocksAfterPreparationAndQuer
 		if i >= platformMutationLockQueryHead {
 			index += 12
 		}
-		if lock.Started != first.Add(time.Duration(index)*time.Nanosecond) || lock.BackendPID != 71 || lock.Connection != 9 || lock.Failed != (index == 60) {
-			t.Fatal("original lock driver identity, outcome or head/tail timing lost", i, lock)
-		}
+		testkit.Require(t, !(lock.Started != first.Add(time.Duration(index)*time.Nanosecond) || lock.BackendPID != 71 || lock.Connection != 9 || lock.Failed != (index == 60)), "original lock driver identity, outcome or head/tail timing lost", i, lock)
 	}
 	for _, ordinary := range receipt.Queries {
-		if ordinary.Caller == "fugue/internal/store.pgLockPromotionScope" {
-			t.Fatal("fixture did not reproduce loss from ordinary head/tail")
-		}
+		testkit.Require(t, ordinary.Caller != "fugue/internal/store.pgLockPromotionScope", "fixture did not reproduce loss from ordinary head/tail")
 	}
 	encoded, err := json.Marshal(receipt)
-	if err != nil || strings.Contains(string(encoded), "private-query") || strings.Contains(string(encoded), "private-error") {
-		t.Fatal("lock observation retained private data", err)
-	}
+	testkit.Require(t, !(err != nil || strings.Contains(string(encoded), "private-query") || strings.Contains(string(encoded), "private-error")), "lock observation retained private data", err)
 }
 
 func TestPlatformMutationObservationNonblockingAndConcurrent(t *testing.T) {
@@ -296,15 +275,11 @@ func TestPlatformMutationObservationNonblockingAndConcurrent(t *testing.T) {
 	trace.database.mu.Lock()
 	observePlatformMutationQuery(ctx, runtimeobservation.DatabaseQueryFact{}, nil)
 	trace.database.mu.Unlock()
-	if trace.database.dropped.Load() != 1 {
-		t.Fatal("contended observer blocked instead of explicitly dropping")
-	}
+	testkit.Require(t, trace.database.dropped.Load() == 1, "contended observer blocked instead of explicitly dropping")
 	r.mu.Lock()
 	r.record(trace, nil)
 	r.mu.Unlock()
-	if r.dropped.Load() != 1 {
-		t.Fatal("contended recorder did not explicitly drop")
-	}
+	testkit.Require(t, r.dropped.Load() == 1, "contended recorder did not explicitly drop")
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
 		wg.Add(1)
@@ -349,29 +324,21 @@ func TestPlatformMutationObservationPostgresPublicationDriverAndStages(t *testin
 			break
 		}
 	}
-	if receipt == nil || receipt.Failed || receipt.Stage != "admission-commit" || len(receipt.Queries) == 0 || receipt.Dropped != 0 {
-		t.Fatal("real driver completion or admission context was lost", receipt)
-	}
+	testkit.Require(t, !(receipt == nil || receipt.Failed || receipt.Stage != "admission-commit" || len(receipt.Queries) == 0 || receipt.Dropped != 0), "real driver completion or admission context was lost", receipt)
 	stages := map[string]bool{}
 	for _, stage := range receipt.Stages {
 		stages[stage.Stage] = true
 	}
 	for _, stage := range []string{"prepare-input-admission", "admission-publication-locks", "admission-barrier", "admission-verified-pins", "admission-dependencies", "admission-commit-keyring", "admission-commit"} {
-		if !stages[stage] {
-			t.Fatal("publication did not retain the original stage", stage)
-		}
+		testkit.Require(t, stages[stage], "publication did not retain the original stage", stage)
 	}
 	for _, query := range receipt.Queries {
-		if query.BackendPID == 0 || query.Connection == 0 || query.ConnectionFirstObserved.IsZero() || query.Fingerprint == "" || query.Finished.Before(query.Started) {
-			t.Fatal("real driver identity or timing missing", query)
-		}
+		testkit.Require(t, !(query.BackendPID == 0 || query.Connection == 0 || query.ConnectionFirstObserved.IsZero() || query.Fingerprint == "" || query.Finished.Before(query.Started)), "real driver identity or timing missing", query)
 	}
 	if receipt.LockCompleted == 0 || len(receipt.Locks) == 0 || receipt.LockOmitted != 0 {
 		t.Fatal("real publication promotion lock driver facts missing", receipt.LockCompleted, receipt.LockOmitted)
 	}
 	for _, lock := range receipt.Locks {
-		if lock.Caller != "fugue/internal/store.pgLockPromotionScope" || lock.BackendPID == 0 || lock.Connection == 0 || lock.Failed || lock.Finished.Before(lock.Started) {
-			t.Fatal("real promotion lock identity or outcome missing", lock)
-		}
+		testkit.Require(t, !(lock.Caller != "fugue/internal/store.pgLockPromotionScope" || lock.BackendPID == 0 || lock.Connection == 0 || lock.Failed || lock.Finished.Before(lock.Started)), "real promotion lock identity or outcome missing", lock)
 	}
 }

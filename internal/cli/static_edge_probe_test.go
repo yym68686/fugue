@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -48,16 +49,12 @@ printf '%s' '{"status":200,"edge_id":"candidate","peer_ip":"192.0.2.20","body_by
 		t.Fatal(e)
 	}
 	raw, e := os.ReadFile(os.Getenv("PROBE_INPUT"))
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	var input staticEdgeProbeRequest
 	if e = json.Unmarshal(raw, &input); e != nil {
 		t.Fatal(e)
 	}
-	if input.IP != "192.0.2.20" || input.Host != "example.test" {
-		t.Fatal(input)
-	}
+	testkit.Require(t, !(input.IP != "192.0.2.20" || input.Host != "example.test"), input)
 }
 
 func TestStaticEdgePythonProbeParsesRealTLSHTTP(t *testing.T) {
@@ -66,9 +63,7 @@ func TestStaticEdgePythonProbeParsesRealTLSHTTP(t *testing.T) {
 		t.Skip("python3 unavailable")
 	}
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Host != "example.test" || r.URL.Path != "/health" {
-			t.Error(r.Host, r.URL.Path)
-		}
+		testkit.Check(t, !(r.Host != "example.test" || r.URL.Path != "/health"), r.Host, r.URL.Path)
 		w.Header().Set("X-Fugue-Static-Edge", "candidate")
 		w.Header().Add("Alt-Svc", `h2=":443"`)
 		w.Header().Add("Alt-Svc", `h3=":443"`)
@@ -91,9 +86,7 @@ func TestStaticEdgePythonProbeParsesRealTLSHTTP(t *testing.T) {
 	if e = json.Unmarshal(output, &result); e != nil {
 		t.Fatal(e, string(output))
 	}
-	if result.Status != 200 || result.EdgeID != "candidate" || result.BodyBytes != 2 || result.AltSvc != `h2=":443", h3=":443"` {
-		t.Fatal(result)
-	}
+	testkit.Require(t, !(result.Status != 200 || result.EdgeID != "candidate" || result.BodyBytes != 2 || result.AltSvc != `h2=":443", h3=":443"`), result)
 }
 
 func TestStaticEdgeProbeFailsClosedOnUnverifiedHTTP3(t *testing.T) {

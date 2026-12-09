@@ -19,6 +19,7 @@ import (
 	"fugue/internal/platformproducer"
 	"fugue/internal/routeartifact"
 	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 )
 
 // Uses distinct, committed PostgreSQL connections, not a simulated cursor.
@@ -29,13 +30,9 @@ func TestHostedChoicesFenceOnlyOneHostAndCanWithdrawPartialForward(t *testing.T)
 		t.Skip("requires disposable local PostgreSQL")
 	}
 	u, e := url.Parse(dsn)
-	if e != nil || u.Hostname() != "127.0.0.1" || !strings.HasPrefix(u.Path, "/fugue_test") {
-		t.Fatal("disposable local PostgreSQL required")
-	}
+	testkit.Require(t, !(e != nil || u.Hostname() != "127.0.0.1" || !strings.HasPrefix(u.Path, "/fugue_test")), "disposable local PostgreSQL required")
 	base, e := sql.Open("pgx", dsn)
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	defer base.Close()
 	schema := fmt.Sprintf("scoped_choice_%d", time.Now().UnixNano())
 	if _, e = base.Exec("CREATE SCHEMA " + schema); e != nil {
@@ -46,9 +43,7 @@ func TestHostedChoicesFenceOnlyOneHostAndCanWithdrawPartialForward(t *testing.T)
 	q.Set("search_path", schema)
 	u.RawQuery = q.Encode()
 	db, e := sql.Open("pgx", u.String())
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	defer db.Close()
 	for _, ddl := range []string{`CREATE TABLE fugue_platform_artifacts (id text,content_hash text,artifact_kind text,scope_key text,status text,updated_at timestamptz)`, schemamigrate.HostedPrepareOffersSQL, schemamigrate.HostedProgramImagesSQL, schemamigrate.HostedSelectionsSQL, schemamigrate.HostedSelectionReceiptsSQL, schemamigrate.HostedMemberDirectorySQL, schemamigrate.HostedExecutorPresenceSQL, schemamigrate.WorkerReporterHeadsSQL, schemamigrate.HostedMembershipRebindSQL, schemamigrate.HostedMemberDirectoryHostIndexSQL} {
 		if _, e = db.Exec(ddl); e != nil {
@@ -148,14 +143,10 @@ func TestHostedChoicesFenceOnlyOneHostAndCanWithdrawPartialForward(t *testing.T)
 		mustNoErr(t, err)
 	}
 	held, e := db.BeginTx(t.Context(), nil)
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	defer held.Rollback()
 	ah, e := pgSelectHostedPhase(t.Context(), held, a)
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	bh := mustSelect(b)
 	if e = held.Commit(); e != nil {
 		t.Fatal(e)
@@ -244,9 +235,7 @@ func TestHostedChoicesFenceOnlyOneHostAndCanWithdrawPartialForward(t *testing.T)
 	}
 	status(aw, awh, 3)
 	status(bf, bh, 3)
-	if awh.Fence != 3 || awh.Decision == ah.Decision {
-		t.Fatal("withdraw lacked own fence")
-	}
+	testkit.Require(t, !(awh.Fence != 3 || awh.Decision == ah.Decision), "withdraw lacked own fence")
 	var skipped, prior, priorEdge, nowEdge string
 	if e := db.QueryRow("SELECT skipped_forward_from,previous_decision,previous_members->>$2,members->>$2 FROM fugue_hosted_selections WHERE hostname=$1", a.Claim.Host, d("edge-member")).Scan(&skipped, &prior, &priorEdge, &nowEdge); e != nil || skipped != af.Previous || prior != ah.Decision || priorEdge != af.Parts[d("edge-member")] || nowEdge != a.Parts[d("edge-member")] {
 		t.Fatal("did not retain both authorized withdrawal sources", e)
@@ -282,14 +271,10 @@ func TestHostedChoicesFenceOnlyOneHostAndCanWithdrawPartialForward(t *testing.T)
 		t.Fatal("wrong recipient page or stale hint", e, first.Next)
 	}
 	tail, e := pgHostedHintPage(t.Context(), db, "member", a1, first.Next)
-	if e != nil || tail.Next != "" || len(tail.Selections) != 1 || tail.Selections[0].Host != "p30.example.test" {
-		t.Fatal("keyset lost terminal host", e)
-	}
+	testkit.Require(t, !(e != nil || tail.Next != "" || len(tail.Selections) != 1 || tail.Selections[0].Host != "p30.example.test"), "keyset lost terminal host", e)
 	for _, key := range []struct{ member, kind, set, child string }{{"other", "route", "set", "child"}, {"member", "tls", "set", "child"}, {"member", "route", "new-set", "child"}, {"member", "route", "set", "new-child"}} {
 		q, e := pgHostedHintPage(t.Context(), db, key.member, model.PlatformConsumerAssignment{ArtifactKind: key.kind, ExpectedConsumerSetID: key.set, ArtifactID: key.child}, "")
-		if e != nil || len(q.Selections) != 0 {
-			t.Fatal("foreign membership disclosed", e)
-		}
+		testkit.Require(t, !(e != nil || len(q.Selections) != 0), "foreign membership disclosed", e)
 	}
 	if _, err := db.Exec(`CREATE TABLE fugue_meta (key text PRIMARY KEY,value text NOT NULL,updated_at timestamptz NOT NULL DEFAULT clock_timestamp())`); err != nil {
 		t.Fatal(err)
@@ -337,9 +322,7 @@ func TestHostedChoicesFenceOnlyOneHostAndCanWithdrawPartialForward(t *testing.T)
 		part := routeartifact.HostedDeliveryPart{Recipient: routeartifact.HostedRecipient{Kind: "route", Node: "node", Group: "group"}, ContentDigest: f.Parts[d("edge-member")]}
 		v.Parts = []routeartifact.HostedDeliveryPart{part}
 		memberKey, e := v.PartKey(part)
-		if e != nil {
-			t.Fatal(e)
-		}
+		testkit.Require(t, e == nil, e)
 		prepared := map[string]string{}
 		for key, value := range f.Parts {
 			k := d("new-key-" + key)
@@ -371,9 +354,7 @@ func TestHostedChoicesFenceOnlyOneHostAndCanWithdrawPartialForward(t *testing.T)
 		status(f, fh, 3)
 		status(bf, bh, 3)
 		h2, e := move(w)
-		if e != nil {
-			t.Fatal(e)
-		}
+		testkit.Require(t, e == nil, e)
 		status(n, h2, 0)
 		status(bf, bh, 3)
 		if _, e = move(w); !errors.Is(e, ErrConflict) {
@@ -389,9 +370,7 @@ func TestHostedChoicesFenceOnlyOneHostAndCanWithdrawPartialForward(t *testing.T)
 		}
 		p := routeartifact.HostedSelectedPacket{Fence: h2.Fence, Decision: h2.Decision, Previous: fh.Decision, MemberBaseline: d("base"), Delivery: v}
 		p, e = hostedWirePredecessor(p, n.Parts, prepared, journal)
-		if e != nil || p.MembershipRebind == nil || p.MembershipRebind.Predecessor != d("packet-"+d("edge-member")) || p.PriorParts[memberKey] != part.ContentDigest {
-			t.Fatal("did not encode exact forward predecessor", e)
-		}
+		testkit.Require(t, !(e != nil || p.MembershipRebind == nil || p.MembershipRebind.Predecessor != d("packet-"+d("edge-member")) || p.PriorParts[memberKey] != part.ContentDigest), "did not encode exact forward predecessor", e)
 		if e := record(receipt(f, fh, d("edge-member"), true)); !errors.Is(e, ErrConflict) {
 			t.Fatal("old evidence accepted", e)
 		}
@@ -405,9 +384,7 @@ func TestHostedChoicesFenceOnlyOneHostAndCanWithdrawPartialForward(t *testing.T)
 		p.Delivery.Parts[0].ContentDigest = prepared[memberKey]
 		wpacket := routeartifact.HostedSelectedPacket{Fence: wh.Fence, Decision: wh.Decision, Previous: h2.Decision, MemberBaseline: p.MemberBaseline, SkippedForwardFrom: fh.Decision, Delivery: p.Delivery}
 		wpacket, e = hostedWirePredecessor(wpacket, prepared, n.Parts, journal)
-		if e != nil || !wpacket.ExactWithdrawal || wpacket.SkippedForwardFrom != "" || wpacket.MembershipRebind != nil || wpacket.PriorParts[memberKey] != part.ContentDigest {
-			t.Fatal("withdraw may skip across membership", e)
-		}
+		testkit.Require(t, !(e != nil || !wpacket.ExactWithdrawal || wpacket.SkippedForwardFrom != "" || wpacket.MembershipRebind != nil || wpacket.PriorParts[memberKey] != part.ContentDigest), "withdraw may skip across membership", e)
 		for key := range wc.Parts {
 			mustRecord(receipt(wc, wh, key, true))
 		}
@@ -437,9 +414,7 @@ func TestHostedChoicesFenceOnlyOneHostAndCanWithdrawPartialForward(t *testing.T)
 			e := txcall(func(tx *sql.Tx) error {
 				return pgCheckHostedPhysical(t.Context(), tx, p, []platformproducer.OfflineEdge{h, other}, now)
 			})
-			if allow && e != nil || !allow && !errors.Is(e, ErrConflict) {
-				t.Fatalf("unexpected physical decision allowed=%v error=%v", allow, e)
-			}
+			testkit.Requiref(t, !(allow && e != nil || !allow && !errors.Is(e, ErrConflict)), "unexpected physical decision allowed=%v error=%v", allow, e)
 		}
 		check(true)
 		o := platformproducer.OfflineRecoveryObservation{EdgeID: h.EdgeID, DeclarationDigest: platformproducer.OfflineRecoveryDigest(h), LastSuccess: now, LastAttempt: now, ProofValidUntil: now.Add(time.Hour), Successes: 3, Admitted: true}

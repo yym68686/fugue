@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"fmt"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -38,9 +39,7 @@ func TestRunAppMetricsUsesObservabilityEndpoint(t *testing.T) {
 	mustNoErr(t, err)
 	out := stdout.String()
 	for _, want := range []string{"observability_status=disabled", "reason=observability is disabled", "metrics=0"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("expected output to contain %q, got %q", want, out)
-		}
+		testkit.Requiref(t, strings.Contains(out, want), "expected output to contain %q, got %q", want, out)
 	}
 }
 
@@ -106,9 +105,7 @@ func TestRunAppMetricsQueryUsesObservabilityEndpoint(t *testing.T) {
 	mustNoErr(t, err)
 	out := stdout.String()
 	for _, want := range []string{"observability_status=disabled", "query=p95 latency", "metrics=0"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("expected output to contain %q, got %q", want, out)
-		}
+		testkit.Requiref(t, strings.Contains(out, want), "expected output to contain %q, got %q", want, out)
 	}
 }
 
@@ -289,9 +286,7 @@ func TestRunAppRequestsFollowUsesObservabilityStream(t *testing.T) {
 	mustNoErr(t, err)
 	out := stdout.String()
 	for _, want := range []string{"TIMESTAMP\tSTATUS_CODE\tDURATION_MS\tSUMMARY_STAGE", "2026-04-20T00:00:01Z\t503\t1200\tretry"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("expected output to contain %q, got %q", want, out)
-		}
+		testkit.Requiref(t, strings.Contains(out, want), "expected output to contain %q, got %q", want, out)
 	}
 	if !strings.Contains(stderr.String(), "observability_status=available") {
 		t.Fatalf("expected status on stderr, got %q", stderr.String())
@@ -327,9 +322,7 @@ func TestRunAppDiagnoseWindowUsesObservabilityEndpoint(t *testing.T) {
 	mustNoErr(t, err)
 	out := stdout.String()
 	for _, want := range []string{"bottleneck=unavailable", "evidence=observability is disabled", "next_action=enable observability"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("expected output to contain %q, got %q", want, out)
-		}
+		testkit.Requiref(t, strings.Contains(out, want), "expected output to contain %q, got %q", want, out)
 	}
 }
 
@@ -347,18 +340,14 @@ func TestAppObservabilityRequestFieldsFallbackToSummary(t *testing.T) {
 	}
 
 	line := appObservabilityRequestFieldLine(row, appObservabilityRequestFields("timestamp,status,model,provider,role"))
-	if line != "2026-04-20T00:00:01Z\t200\tgpt-5.5\tprimary\treader" {
-		t.Fatalf("unexpected field line: %q", line)
-	}
+	testkit.Requiref(t, line == "2026-04-20T00:00:01Z\t200\tgpt-5.5\tprimary\treader", "unexpected field line: %q", line)
 }
 
 func TestAppObservabilityRequestFieldsDistinguishTTFBAndTTFT(t *testing.T) {
 	t.Parallel()
 
 	fields := appObservabilityRequestFields("ttfb,ttft")
-	if len(fields) != 2 || fields[0] != "ttfb_ms" || fields[1] != "ttft_ms" {
-		t.Fatalf("unexpected timing field normalization: %#v", fields)
-	}
+	testkit.Requiref(t, !(len(fields) != 2 || fields[0] != "ttfb_ms" || fields[1] != "ttft_ms"), "unexpected timing field normalization: %#v", fields)
 	row := map[string]any{"ttfb_ms": float64(120), "ttft_ms": float64(340)}
 	if line := appObservabilityRequestFieldLine(row, fields); line != "120\t340" {
 		t.Fatalf("unexpected timing field line: %q", line)
@@ -415,9 +404,7 @@ func TestRunAppObservabilityExportBundlesExistingEndpoints(t *testing.T) {
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
 	for _, key := range []string{"metrics", "logs", "requests", "trace", "diagnosis"} {
-		if !seen[key] {
-			t.Fatalf("expected %s endpoint to be queried", key)
-		}
+		testkit.Requiref(t, seen[key], "expected %s endpoint to be queried", key)
 	}
 	out := stdout.String()
 	for _, want := range []string{
@@ -429,9 +416,7 @@ func TestRunAppObservabilityExportBundlesExistingEndpoints(t *testing.T) {
 		`"trace_id": "trace_123"`,
 		`"bottleneck": "none"`,
 	} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("expected export output to contain %q, got %s", want, out)
-		}
+		testkit.Requiref(t, strings.Contains(out, want), "expected export output to contain %q, got %s", want, out)
 	}
 }
 

@@ -24,6 +24,7 @@ import (
 
 	c "fugue/internal/staticedgecontract"
 	m "fugue/internal/staticedgemanager"
+	"fugue/internal/testkit"
 )
 
 func tlsFixture(t *testing.T) (staticEdgeContext, *m.TLSCredentials) {
@@ -32,9 +33,7 @@ func tlsFixture(t *testing.T) (staticEdgeContext, *m.TLSCredentials) {
 	caKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	ca := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "management test CA"}, IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
 	der, e := x509.CreateCertificate(rand.Reader, ca, ca, &caKey.PublicKey, caKey)
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	ca, _ = x509.ParseCertificate(der)
 	caPath := filepath.Join(dir, "ca.pem")
 	os.WriteFile(caPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0600)
@@ -42,9 +41,7 @@ func tlsFixture(t *testing.T) (staticEdgeContext, *m.TLSCredentials) {
 		key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		tpl := &x509.Certificate{SerialNumber: big.NewInt(int64(len(name) + 2)), Subject: pkix.Name{CommonName: name}, DNSNames: []string{name}, ExtKeyUsage: []x509.ExtKeyUsage{usage}, KeyUsage: x509.KeyUsageDigitalSignature, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
 		b, e := x509.CreateCertificate(rand.Reader, tpl, ca, &key.PublicKey, caKey)
-		if e != nil {
-			t.Fatal(e)
-		}
+		testkit.Require(t, e == nil, e)
 		certPath := filepath.Join(dir, name+".pem")
 		keyPath := filepath.Join(dir, name+".key")
 		os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: b}), 0600)
@@ -56,9 +53,7 @@ func tlsFixture(t *testing.T) (staticEdgeContext, *m.TLSCredentials) {
 	serverCert, serverKey, _ := issue("manager.example.test", x509.ExtKeyUsageServerAuth)
 	clientCert, clientKey, fp := issue("operator", x509.ExtKeyUsageClientAuth)
 	creds, e := m.NewCredentials(map[string]m.CredentialSlot{"a": {ServerCert: serverCert, ServerKey: serverKey, ClientCA: caPath, Grants: map[string]string{fp: "operator"}}, "b": {ServerCert: serverCert, ServerKey: serverKey, ClientCA: caPath, Grants: map[string]string{strings.Repeat("0", 64): "read"}}}, "a")
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	return staticEdgeContext{Name: "local-test", EdgeID: "test-edge", Transport: "mtls", ServerName: "manager.example.test", CAFile: caPath, ClientCert: clientCert, ClientKey: clientKey}, creds
 }
 func TestStaticEdgeMTLSRequiresCorrectIdentityAndNeverCallsFugue(t *testing.T) {
@@ -76,9 +71,7 @@ func TestStaticEdgeMTLSRequiresCorrectIdentityAndNeverCallsFugue(t *testing.T) {
 			http.Error(w, "denied", 403)
 			return
 		}
-		if r.Header.Get("Authorization") != "" {
-			t.Error("Fugue token leaked")
-		}
+		testkit.Check(t, r.Header.Get("Authorization") == "", "Fugue token leaked")
 		var req c.Request
 		json.NewDecoder(r.Body).Decode(&req)
 		json.NewEncoder(w).Encode(c.Response{Schema: c.RPCSchema, RequestID: req.RequestID, EdgeID: req.EdgeID, OK: true, Status: 200, Result: &c.Observed{EdgeID: req.EdgeID, Ready: true}})
@@ -95,9 +88,7 @@ func TestStaticEdgeMTLSRequiresCorrectIdentityAndNeverCallsFugue(t *testing.T) {
 	if e := runWithStreams([]string{"--json", "static-edge", "status", cfg.Name}, &out, &stderr); e != nil {
 		t.Fatal(e, stderr.String())
 	}
-	if apiCalls != 0 {
-		t.Fatal("Fugue API contacted")
-	}
+	testkit.Require(t, apiCalls == 0, "Fugue API contacted")
 	req := c.Request{Schema: c.RPCSchema, EdgeID: cfg.EdgeID, RequestID: "probe", Operation: "status"}
 	cfg.ServerName = "wrong.example.test"
 	if _, e := staticEdgeCall(context.Background(), cfg, req); e == nil {
@@ -121,23 +112,17 @@ func TestStaticEdgeMTLSRejectsRedirect(t *testing.T) {
 	defer srv.Close()
 	cfg.ManagerURL = srv.URL
 	_, e := staticEdgeCall(context.Background(), cfg, c.Request{Schema: c.RPCSchema, EdgeID: cfg.EdgeID, RequestID: "x", Operation: "status"})
-	if e == nil || !strings.Contains(e.Error(), "redirect") {
-		t.Fatal(e)
-	}
+	testkit.Require(t, !(e == nil || !strings.Contains(e.Error(), "redirect")), e)
 }
 func TestStaticEdgeContextStrictAndSSHInjection(t *testing.T) {
 	base := staticEdgeContext{Name: "example", EdgeID: "edge", Transport: "ssh", SSHHost: "alias", ManagerCommand: "/usr/local/bin/manager"}
 	for _, host := range []string{"-oProxyCommand=bad", "alias;bad", "user@host", "alias\ncommand"} {
 		x := base
 		x.SSHHost = host
-		if validateStaticEdgeContext(x) == nil {
-			t.Fatal(host)
-		}
+		testkit.Require(t, validateStaticEdgeContext(x) != nil, host)
 	}
 	base.ManagerCommand = "/bin/sh -c bad"
-	if validateStaticEdgeContext(base) == nil {
-		t.Fatal("shell command accepted")
-	}
+	testkit.Require(t, validateStaticEdgeContext(base) != nil, "shell command accepted")
 	p := filepath.Join(t.TempDir(), "contexts.json")
 	t.Setenv("FUGUE_STATIC_EDGE_CONTEXT_FILE", p)
 	for _, raw := range []string{`{"schema_version":2,"contexts":[]}`, `{"schema_version":1,"contexts":[]} {}`, `{"schema_version":1,"contexts":[],"secret":"bad"}`} {

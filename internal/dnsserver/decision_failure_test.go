@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -36,14 +37,10 @@ func TestDNSFailureReceiptSurvivesSuccessfulTrafficAndFullRecentQueue(t *testing
 		queueTestDecision(t, recent, state, now, true)
 	}
 	queueTestDecision(t, recent, state, now.Add(2*time.Hour), true)
-	if recent.dropped.Load() != 1 || len(failures.queue) != 1 {
-		t.Fatal("recent overflow lost independent failure")
-	}
+	testkit.Require(t, !(recent.dropped.Load() != 1 || len(failures.queue) != 1), "recent overflow lost independent failure")
 	failures.append(<-failures.queue)
 	receipt := (*failures.records.Load())[0]
-	if receipt.RCode != dns.RcodeServerFailure || receipt.Publication.Loaded == nil || len(receipt.ReplayInput) == 0 {
-		t.Fatalf("incomplete failure evidence: %+v", receipt)
-	}
+	testkit.Requiref(t, !(receipt.RCode != dns.RcodeServerFailure || receipt.Publication.Loaded == nil || len(receipt.ReplayInput) == 0), "incomplete failure evidence: %+v", receipt)
 	if replay, err := ReplayDNSDecision(receipt); err != nil || !replay.Matched {
 		t.Fatalf("failure replay: %+v %v", replay, err)
 	}
@@ -55,14 +52,10 @@ func TestDNSFailureReceiptSurvivesSuccessfulTrafficAndFullRecentQueue(t *testing
 		recent.append(<-recent.queue)
 	}
 	files, err := os.ReadDir(failures.directory)
-	if err != nil || len(files) != 1 || failures.dropped.Load() != 0 {
-		t.Fatal("success traffic altered failure history", err)
-	}
+	testkit.Require(t, !(err != nil || len(files) != 1 || failures.dropped.Load() != 0), "success traffic altered failure history", err)
 	raw, err := os.ReadFile(filepath.Join(failures.directory, files[0].Name()))
 	var persisted DNSDecisionReceipt
-	if err != nil || json.Unmarshal(raw, &persisted) != nil || persisted.EvidenceDigest != receipt.EvidenceDigest {
-		t.Fatal("failure evidence was overwritten")
-	}
+	testkit.Require(t, !(err != nil || json.Unmarshal(raw, &persisted) != nil || persisted.EvidenceDigest != receipt.EvidenceDigest), "failure evidence was overwritten")
 }
 
 func TestDNSFailureReceiptDiskBoundAndRestartRotation(t *testing.T) {
@@ -74,28 +67,20 @@ func TestDNSFailureReceiptDiskBoundAndRestartRotation(t *testing.T) {
 		recent.append(<-recent.queue)
 	}
 	files, _ := os.ReadDir(failures.directory)
-	if len(files) != 4 {
-		t.Fatal("failure disk history is unbounded")
-	}
+	testkit.Require(t, len(files) == 4, "failure disk history is unbounded")
 	restarted := decisionTestJournal(t)
 	restarted.directory, restarted.diskLimit = failures.directory, failures.diskLimit
 	restarted.recover()
-	if len(*restarted.records.Load()) != 4 || restarted.nextSlot != 2 {
-		t.Fatal("restart lost ring position")
-	}
+	testkit.Require(t, !(len(*restarted.records.Load()) != 4 || restarted.nextSlot != 2), "restart lost ring position")
 	recent.failures = restarted
 	queueTestDecision(t, recent, state, now.Add(6*time.Second), false)
 	restarted.append(<-restarted.queue)
 	restarted.recover()
 	receipts := *restarted.records.Load()
-	if len(receipts) != 4 || !receipts[0].ObservedAt.Equal(now.Add(3*time.Second)) {
-		t.Fatal("restart overwrote recent evidence instead of oldest")
-	}
+	testkit.Require(t, !(len(receipts) != 4 || !receipts[0].ObservedAt.Equal(now.Add(3*time.Second))), "restart overwrote recent evidence instead of oldest")
 	mustNoErr(t, os.WriteFile(filepath.Join(restarted.directory, "00.json"), []byte("corrupt"), 0600))
 	restarted.recover()
-	if restarted.recoveryErrors.Load() != 1 || len(*restarted.records.Load()) != 3 {
-		t.Fatal("corrupt evidence accepted")
-	}
+	testkit.Require(t, !(restarted.recoveryErrors.Load() != 1 || len(*restarted.records.Load()) != 3), "corrupt evidence accepted")
 }
 
 func TestDNSFailureReceiptWorkersOwnMutableDescriptions(t *testing.T) {
@@ -115,7 +100,5 @@ func TestDNSFailureReceiptWorkersOwnMutableDescriptions(t *testing.T) {
 	}
 	cancel()
 	workers.Wait()
-	if failures.persisted.Load() != 20 || failures.dropped.Load() != 0 || recent.dropped.Load() != 0 {
-		t.Fatal("concurrent capture lost or mutated evidence")
-	}
+	testkit.Require(t, !(failures.persisted.Load() != 20 || failures.dropped.Load() != 0 || recent.dropped.Load() != 0), "concurrent capture lost or mutated evidence")
 }

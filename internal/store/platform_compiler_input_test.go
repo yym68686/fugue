@@ -12,6 +12,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 )
 
 func TestCompilerInputPhysicalEvidenceSurvivesPostgresJSONB(t *testing.T) {
@@ -20,9 +21,7 @@ func TestCompilerInputPhysicalEvidenceSurvivesPostgresJSONB(t *testing.T) {
 		t.Skip("disposable PostgreSQL not configured")
 	}
 	parsed, err := url.Parse(dsn)
-	if err != nil || parsed.Hostname() != "127.0.0.1" || !strings.Contains(parsed.Path, "fugue_test") {
-		t.Fatal("requires disposable loopback PostgreSQL")
-	}
+	testkit.Require(t, !(err != nil || parsed.Hostname() != "127.0.0.1" || !strings.Contains(parsed.Path, "fugue_test")), "requires disposable loopback PostgreSQL")
 	testCompilerPhysicalEvidence(t, dsn)
 }
 
@@ -60,9 +59,7 @@ func TestCompilerInputRetentionPostgres(t *testing.T) {
 		t.Skip("disposable PostgreSQL not configured")
 	}
 	u, err := url.Parse(dsn)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("requires disposable loopback PostgreSQL")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires disposable loopback PostgreSQL")
 	testCompilerInputRetention(t, dsn)
 }
 
@@ -76,15 +73,11 @@ func testCompilerInputRetention(t *testing.T, dsn string) {
 	snapshot := platformconfig.RuntimeSnapshot{IntentGeneration: model.NewID("intent"), PolicyGeneration: "policy", CapturedAt: &now, Facts: map[string]any{"source": "fixed", "weight": 0.25}}
 	digest, err := platformconfig.RuntimeSnapshotDigest(snapshot)
 	mustNoErr(t, err)
-	if err = s.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
 	before, err := s.GetPlatformArtifactContent(digest)
 	mustNoErr(t, err)
 	got, err := platformconfig.DecodeRuntimeSnapshotContent(before.Content)
-	if err != nil || got.CapturedAt == nil || !got.CapturedAt.Equal(now) || got.Facts["source"] != "fixed" {
-		t.Fatal("stored input differs", err)
-	}
+	testkit.Require(t, !(err != nil || got.CapturedAt == nil || !got.CapturedAt.Equal(now) || got.Facts["source"] != "fixed"), "stored input differs", err)
 	if actual, err := platformconfig.RuntimeSnapshotDigest(got); err != nil || actual != digest {
 		t.Fatal("stored input cannot reproduce lineage", err)
 	}
@@ -92,9 +85,7 @@ func testCompilerInputRetention(t *testing.T, dsn string) {
 		t.Fatal("retry failed", err)
 	}
 	after, err := s.GetPlatformArtifactContent(digest)
-	if err != nil || !before.CreatedAt.Equal(after.CreatedAt) || !before.UpdatedAt.Equal(after.UpdatedAt) {
-		t.Fatal("retry mutated input", err)
-	}
+	testkit.Require(t, !(err != nil || !before.CreatedAt.Equal(after.CreatedAt) || !before.UpdatedAt.Equal(after.UpdatedAt)), "retry mutated input", err)
 
 	result, err := s.db.Exec(`UPDATE fugue_platform_input_hot_chunks SET data=data || ' '::bytea WHERE content_hash=$1`, digest)
 	mustNoErr(t, err)

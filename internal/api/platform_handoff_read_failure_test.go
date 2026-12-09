@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestManagedHandoffReadFailureBoundariesAndRetry(t *testing.T) {
@@ -43,24 +44,14 @@ func TestManagedHandoffReadFailureBoundariesAndRetry(t *testing.T) {
 			readFailure := func() (retainedTrafficSource, error) { return old, context.DeadlineExceeded }
 			err := s.captureManagedHandoffPartitionsWithSource(ctx, &p, business, readFailure)
 			if scenario == "timeout" {
-				if !errors.Is(err, context.DeadlineExceeded) {
-					t.Fatal("read failure was swallowed", err)
-				}
-				if len(p.RuntimeSnapshot.RetainedTrafficPartitions) != 0 {
-					t.Fatal("failed proof authorized route reuse")
-				}
+				testkit.Require(t, errors.Is(err, context.DeadlineExceeded), "read failure was swallowed", err)
+				testkit.Require(t, len(p.RuntimeSnapshot.RetainedTrafficPartitions) == 0, "failed proof authorized route reuse")
 				// A fresh successful retry retains the exact old path, allows the
 				// independent peer/DNS changes, and keeps the original expiry.
-				if err = s.captureManagedHandoffPartitions(ctx, &p, business); err != nil {
-					t.Fatal(err)
-				}
-				if len(p.RuntimeSnapshot.RetainedTrafficPartitions) != 1 {
-					t.Fatal("successful retry did not recover continuity")
-				}
+				testkit.NoErr(t, s.captureManagedHandoffPartitions(ctx, &p, business))
+				testkit.Require(t, len(p.RuntimeSnapshot.RetainedTrafficPartitions) == 1, "successful retry did not recover continuity")
 				part := p.RuntimeSnapshot.RetainedTrafficPartitions[0]
-				if !part.ExpiresAt.Equal(source.expiry("tenant-a", "app-a")) || !reflect.DeepEqual(part.Routes, source.routes["tenant-a\x00app-a"]) {
-					t.Fatal("retry rewrote or renewed old evidence")
-				}
+				testkit.Require(t, !(!part.ExpiresAt.Equal(source.expiry("tenant-a", "app-a")) || !reflect.DeepEqual(part.Routes, source.routes["tenant-a\x00app-a"])), "retry rewrote or renewed old evidence")
 				if _, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: p.Intent, Policy: p.Policy, RuntimeSnapshot: p.RuntimeSnapshot}); err != nil {
 					t.Fatal("peer/DNS changes did not compile after proof recovered", err)
 				}
@@ -77,9 +68,7 @@ func TestRetainedSourceMemoizationDoesNotBypassPublicationAdmission(t *testing.T
 	readSource := s.newRetainedTrafficSourceReader(ctx, p.Intent.Scope)
 	source, err := readSource()
 	mustNoErr(t, err)
-	if err = s.captureManagedHandoffPartitionsWithSource(ctx, &p, b, readSource); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.captureManagedHandoffPartitionsWithSource(ctx, &p, b, readSource))
 	compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: p.Intent, Policy: p.Policy, RuntimeSnapshot: p.RuntimeSnapshot})
 	mustNoErr(t, err)
 	if _, err = s.store.ValidatePlatformArtifact(source.route.ID, []model.PlatformArtifactValidationResult{{Name: "revoked", Pass: false}}); err != nil {

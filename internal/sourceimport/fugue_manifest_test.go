@@ -1,6 +1,7 @@
 package sourceimport
 
 import (
+	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
 	"strings"
@@ -58,12 +59,8 @@ services:
 		DefaultAppName: "demo",
 	})
 	mustNoErr(t, err)
-	if parsed.ManifestPath != "fugue.yaml" {
-		t.Fatalf("unexpected manifest path: %q", parsed.ManifestPath)
-	}
-	if parsed.PrimaryService != "web" {
-		t.Fatalf("unexpected primary service: %q", parsed.PrimaryService)
-	}
+	testkit.Requiref(t, parsed.ManifestPath == "fugue.yaml", "unexpected manifest path: %q", parsed.ManifestPath)
+	testkit.Requiref(t, parsed.PrimaryService == "web", "unexpected primary service: %q", parsed.PrimaryService)
 	if len(parsed.Services) != 3 {
 		t.Fatalf("expected 3 services, got %d", len(parsed.Services))
 	}
@@ -80,25 +77,15 @@ services:
 		}
 	}
 
-	if webService.Kind != ComposeServiceKindApp || !webService.Published {
-		t.Fatalf("unexpected web service: %+v", webService)
-	}
-	if webService.DockerfilePath != "Dockerfile" || webService.BuildContextDir != "." || webService.InternalPort != 3000 {
-		t.Fatalf("unexpected web build inputs: %+v", webService)
-	}
+	testkit.Requiref(t, !(webService.Kind != ComposeServiceKindApp || !webService.Published), "unexpected web service: %+v", webService)
+	testkit.Requiref(t, !(webService.DockerfilePath != "Dockerfile" || webService.BuildContextDir != "." || webService.InternalPort != 3000), "unexpected web build inputs: %+v", webService)
 	if dependencies := webService.StartupTCPDependencies; len(dependencies) != 1 ||
 		dependencies[0].Host != "api.fixture.svc.cluster.local" || dependencies[0].Port != 8000 {
 		t.Fatalf("unexpected startup TCP dependencies: %+v", dependencies)
 	}
-	if apiService.Kind != ComposeServiceKindApp || apiService.DockerfilePath != "apps/api/Dockerfile" || apiService.BuildContextDir != "apps/api" || apiService.InternalPort != 8000 {
-		t.Fatalf("unexpected api service: %+v", apiService)
-	}
-	if dbService.Kind != ComposeServiceKindPostgres || dbService.Postgres == nil {
-		t.Fatalf("unexpected db service: %+v", dbService)
-	}
-	if dbService.Postgres.ServiceName != "explicit-db" {
-		t.Fatalf("unexpected explicit postgres service name: %q", dbService.Postgres.ServiceName)
-	}
+	testkit.Requiref(t, !(apiService.Kind != ComposeServiceKindApp || apiService.DockerfilePath != "apps/api/Dockerfile" || apiService.BuildContextDir != "apps/api" || apiService.InternalPort != 8000), "unexpected api service: %+v", apiService)
+	testkit.Requiref(t, !(dbService.Kind != ComposeServiceKindPostgres || dbService.Postgres == nil), "unexpected db service: %+v", dbService)
+	testkit.Requiref(t, dbService.Postgres.ServiceName == "explicit-db", "unexpected explicit postgres service name: %q", dbService.Postgres.ServiceName)
 	if dbService.Postgres.Database != "demo" || dbService.Postgres.User != "demo" || dbService.Postgres.Password != "secret" {
 		t.Fatalf("unexpected postgres spec: %+v", *dbService.Postgres)
 	}
@@ -147,16 +134,12 @@ intent:
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "fugue.yaml"), []byte(manifest), 0o644))
 	parsed, err := inspectFugueManifestFromRepo(clonedGitHubRepo{RepoDir: repoDir, RepoOwner: "example", RepoName: "demo", Branch: "main", CommitSHA: "abcdef123456", DefaultAppName: "demo"})
 	mustNoErr(t, err)
-	if parsed.Version != 2 || parsed.Project == nil || parsed.Project.Name != "demo" || parsed.Observability == nil || parsed.Release == nil || parsed.Intent == nil {
-		t.Fatalf("unexpected v2 metadata: %+v", parsed)
-	}
+	testkit.Requiref(t, !(parsed.Version != 2 || parsed.Project == nil || parsed.Project.Name != "demo" || parsed.Observability == nil || parsed.Release == nil || parsed.Intent == nil), "unexpected v2 metadata: %+v", parsed)
 	plan, err := AnalyzeNormalizedTopology(parsed.Topology(), "")
 	mustNoErr(t, err)
 	env, _, err := ResolveTopologyServiceEnvironment(plan, "api", TopologyDeployment{ServicePublicHosts: map[string]string{"web": "demo.fugue.pro"}})
 	mustNoErr(t, err)
-	if env["APP_PUBLIC_URL"] != "https://demo.fugue.pro" || env["PASSKEY_RP_ID"] != "demo.fugue.pro" || env["PASSKEY_ORIGINS"] != "https://demo.fugue.pro" {
-		t.Fatalf("unexpected v2 runtime references: %#v", env)
-	}
+	testkit.Requiref(t, !(env["APP_PUBLIC_URL"] != "https://demo.fugue.pro" || env["PASSKEY_RP_ID"] != "demo.fugue.pro" || env["PASSKEY_ORIGINS"] != "https://demo.fugue.pro"), "unexpected v2 runtime references: %#v", env)
 }
 
 func TestInspectFugueManifestParsesGeneratedEnv(t *testing.T) {
@@ -246,20 +229,14 @@ services:
 		t.Fatalf("expected one domain, got %+v", parsed.Domains)
 	}
 	domain := parsed.Domains[0]
-	if domain.Name != "app" || domain.Host != "app.example.com" || domain.TLS != "managed" || domain.OwnerService != "api" {
-		t.Fatalf("unexpected domain: %+v", domain)
-	}
+	testkit.Requiref(t, !(domain.Name != "app" || domain.Host != "app.example.com" || domain.TLS != "managed" || domain.OwnerService != "api"), "unexpected domain: %+v", domain)
 	if len(parsed.Entrypoints) != 1 || len(parsed.Entrypoints[0].Routes) != 1 {
 		t.Fatalf("expected one entrypoint route, got %+v", parsed.Entrypoints)
 	}
 	entrypoint := parsed.Entrypoints[0]
 	route := entrypoint.Routes[0]
-	if entrypoint.Name != "api" || entrypoint.Domain != "app" {
-		t.Fatalf("unexpected entrypoint header: %+v", entrypoint)
-	}
-	if route.Path != "/api" || route.PathPrefix != "/api" || route.Service != "api" {
-		t.Fatalf("unexpected entrypoint route: %+v", route)
-	}
+	testkit.Requiref(t, !(entrypoint.Name != "api" || entrypoint.Domain != "app"), "unexpected entrypoint header: %+v", entrypoint)
+	testkit.Requiref(t, !(route.Path != "/api" || route.PathPrefix != "/api" || route.Service != "api"), "unexpected entrypoint route: %+v", route)
 	topology := parsed.Topology()
 	if len(topology.Domains) != 1 || topology.Domains[0].OwnerService != "api" {
 		t.Fatalf("expected topology to carry domains, got %+v", topology.Domains)
@@ -344,9 +321,7 @@ services:
 		CommitSHA:      "abcdef123456",
 		DefaultAppName: "demo",
 	})
-	if err == nil {
-		t.Fatal("expected multiple public services to be rejected")
-	}
+	testkit.Require(t, err != nil, "expected multiple public services to be rejected")
 }
 
 func TestInspectFugueManifestAllowsSinglePublicServiceWithoutPrimary(t *testing.T) {
@@ -375,9 +350,7 @@ services:
 		DefaultAppName: "demo",
 	})
 	mustNoErr(t, err)
-	if parsed.PrimaryService != "web" {
-		t.Fatalf("expected inferred primary service web, got %q", parsed.PrimaryService)
-	}
+	testkit.Requiref(t, parsed.PrimaryService == "web", "expected inferred primary service web, got %q", parsed.PrimaryService)
 }
 
 func TestInspectFugueManifestSupportsBackgroundWorkers(t *testing.T) {
@@ -416,15 +389,9 @@ services:
 			break
 		}
 	}
-	if workerService.Name == "" {
-		t.Fatal("expected worker service to be present")
-	}
-	if workerService.NetworkMode != "background" {
-		t.Fatalf("expected worker network mode background, got %q", workerService.NetworkMode)
-	}
-	if workerService.InternalPort != 0 {
-		t.Fatalf("expected worker internal port to be cleared for background mode, got %d", workerService.InternalPort)
-	}
+	testkit.Require(t, workerService.Name != "", "expected worker service to be present")
+	testkit.Requiref(t, workerService.NetworkMode == "background", "expected worker network mode background, got %q", workerService.NetworkMode)
+	testkit.Requiref(t, workerService.InternalPort == 0, "expected worker internal port to be cleared for background mode, got %d", workerService.InternalPort)
 }
 
 func TestInspectFugueManifestRejectsPublicBackgroundService(t *testing.T) {
@@ -449,9 +416,7 @@ services:
 		CommitSHA:      "abcdef123456",
 		DefaultAppName: "demo",
 	})
-	if err == nil || !strings.Contains(err.Error(), "public=true") {
-		t.Fatalf("expected public/background conflict error, got %v", err)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "public=true")), "expected public/background conflict error, got %v", err)
 }
 
 func TestInspectFugueManifestParsesTemplateMetadata(t *testing.T) {
@@ -498,21 +463,11 @@ services:
 		DefaultAppName: "storefront",
 	})
 	mustNoErr(t, err)
-	if parsed.Template == nil {
-		t.Fatal("expected template metadata to be parsed")
-	}
-	if parsed.Template.Slug != "starter-storefront" {
-		t.Fatalf("unexpected template slug: %q", parsed.Template.Slug)
-	}
-	if parsed.Template.Name != "Starter storefront" {
-		t.Fatalf("unexpected template name: %q", parsed.Template.Name)
-	}
-	if parsed.Template.DefaultRuntime != "runtime_edge_hk" {
-		t.Fatalf("unexpected default runtime: %q", parsed.Template.DefaultRuntime)
-	}
-	if parsed.Template.SourceMode != "github" {
-		t.Fatalf("unexpected source mode: %q", parsed.Template.SourceMode)
-	}
+	testkit.Require(t, parsed.Template != nil, "expected template metadata to be parsed")
+	testkit.Requiref(t, parsed.Template.Slug == "starter-storefront", "unexpected template slug: %q", parsed.Template.Slug)
+	testkit.Requiref(t, parsed.Template.Name == "Starter storefront", "unexpected template name: %q", parsed.Template.Name)
+	testkit.Requiref(t, parsed.Template.DefaultRuntime == "runtime_edge_hk", "unexpected default runtime: %q", parsed.Template.DefaultRuntime)
+	testkit.Requiref(t, parsed.Template.SourceMode == "github", "unexpected source mode: %q", parsed.Template.SourceMode)
 	if len(parsed.Template.Variables) != 2 {
 		t.Fatalf("expected 2 template variables, got %d", len(parsed.Template.Variables))
 	}
@@ -578,15 +533,9 @@ backing_services:
 	if len(apiService.Bindings) != 2 {
 		t.Fatalf("expected explicit api bindings, got %+v", apiService.Bindings)
 	}
-	if dbService.Kind != ComposeServiceKindPostgres || !dbService.BackingService || dbService.OwnerService != "api" {
-		t.Fatalf("unexpected db service: %+v", dbService)
-	}
-	if cacheService.Kind != ComposeServiceKindApp || cacheService.ServiceType != ServiceTypeRedis || !cacheService.BackingService {
-		t.Fatalf("unexpected cache service: %+v", cacheService)
-	}
-	if len(parsed.InferenceReport) == 0 {
-		t.Fatalf("expected inference report, got %+v", parsed)
-	}
+	testkit.Requiref(t, !(dbService.Kind != ComposeServiceKindPostgres || !dbService.BackingService || dbService.OwnerService != "api"), "unexpected db service: %+v", dbService)
+	testkit.Requiref(t, !(cacheService.Kind != ComposeServiceKindApp || cacheService.ServiceType != ServiceTypeRedis || !cacheService.BackingService), "unexpected cache service: %+v", cacheService)
+	testkit.Requiref(t, len(parsed.InferenceReport) != 0, "expected inference report, got %+v", parsed)
 }
 
 func TestInspectFugueManifestMergesPersistentStorageSettings(t *testing.T) {
@@ -622,9 +571,7 @@ services:
 		t.Fatalf("expected 1 service, got %d", len(parsed.Services))
 	}
 	service := parsed.Services[0]
-	if service.PersistentStorage == nil {
-		t.Fatal("expected persistent storage to be present")
-	}
+	testkit.Require(t, service.PersistentStorage != nil, "expected persistent storage to be present")
 	if got := service.PersistentStorage.StorageSize; got != "512Mi" {
 		t.Fatalf("expected storage size 512Mi, got %q", got)
 	}
@@ -676,9 +623,7 @@ services:
 		t.Fatalf("expected 1 service, got %d", len(parsed.Services))
 	}
 	policy := parsed.Services[0].NetworkPolicy
-	if policy == nil || policy.Egress == nil || policy.Ingress == nil {
-		t.Fatalf("expected network policy to be parsed, got %+v", policy)
-	}
+	testkit.Requiref(t, !(policy == nil || policy.Egress == nil || policy.Ingress == nil), "expected network policy to be parsed, got %+v", policy)
 	if got := policy.Egress.Mode; got != "restricted" {
 		t.Fatalf("expected egress mode restricted, got %q", got)
 	}

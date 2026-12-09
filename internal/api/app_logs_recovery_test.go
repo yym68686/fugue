@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
@@ -16,12 +17,8 @@ func TestCollectRuntimeLogsFallsBackToPreviousContainerLogs(t *testing.T) {
 	fake.setLogLines("tenant-123", "demo-abc", "demo", true, "previous line 1", "previous line 2")
 
 	logs, warnings := collectRuntimeLogs(context.Background(), fake, "tenant-123", []kubePodInfo{pod}, "demo", 20, false)
-	if len(warnings) != 0 {
-		t.Fatalf("expected no warnings, got %+v", warnings)
-	}
-	if !strings.Contains(logs, "==> demo-abc (previous) <==") || !strings.Contains(logs, "previous line 1") {
-		t.Fatalf("expected previous log fallback, got %q", logs)
-	}
+	testkit.Requiref(t, len(warnings) == 0, "expected no warnings, got %+v", warnings)
+	testkit.Requiref(t, !(!strings.Contains(logs, "==> demo-abc (previous) <==") || !strings.Contains(logs, "previous line 1")), "expected previous log fallback, got %q", logs)
 }
 
 func TestCollectRuntimeLogsFallsBackToFailureSummaryWhenLogsAreGone(t *testing.T) {
@@ -35,10 +32,6 @@ func TestCollectRuntimeLogsFallsBackToFailureSummaryWhenLogsAreGone(t *testing.T
 	pod.Status.Message = "The node had condition: [DiskPressure]."
 
 	logs, warnings := collectRuntimeLogs(context.Background(), fake, "tenant-123", []kubePodInfo{pod}, "demo", 20, false)
-	if len(warnings) != 0 {
-		t.Fatalf("expected no warnings, got %+v", warnings)
-	}
-	if !strings.Contains(logs, "pod demo-evicted on node gcp1 failed: Evicted: The node had condition: [DiskPressure].") {
-		t.Fatalf("expected failure summary fallback, got %q", logs)
-	}
+	testkit.Requiref(t, len(warnings) == 0, "expected no warnings, got %+v", warnings)
+	testkit.Requiref(t, strings.Contains(logs, "pod demo-evicted on node gcp1 failed: Evicted: The node had condition: [DiskPressure]."), "expected failure summary fallback, got %q", logs)
 }

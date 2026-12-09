@@ -22,6 +22,7 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/edgecontrol"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestEmptyGroupBootstrapsSignedBundleThenServesRealRoute(t *testing.T) {
@@ -87,9 +88,7 @@ func bootstrapSignedGroupRoute(t *testing.T, route model.EdgeRouteIntent, config
 	})}
 	mustNoErr(t, service.InventoryHeartbeatOnce(context.Background()))
 	instance := heartbeat.Inventory.Instances[0]
-	if instance.ServingHealthy == nil || *instance.ServingHealthy || instance.EffectiveHealthy || instance.BootstrapEligibility == nil {
-		t.Fatalf("worker without a bundle claimed serving health: %+v", instance)
-	}
+	testkit.Requiref(t, !(instance.ServingHealthy == nil || *instance.ServingHealthy || instance.EffectiveHealthy || instance.BootstrapEligibility == nil), "worker without a bundle claimed serving health: %+v", instance)
 
 	store, err := edgecontrol.OpenPersistentGroupStore(privateBootstrapStateDir(t))
 	mustNoErr(t, err)
@@ -107,16 +106,12 @@ func bootstrapSignedGroupRoute(t *testing.T, route model.EdgeRouteIntent, config
 	}
 	compiler := edgecontrol.GroupShadowCompiler{Inventory: store, Ledger: store, Now: func() time.Time { return now }, InventoryMaxAge: edgecontrol.GroupInventoryHeartbeatMaxAge}
 	compiled, err := compiler.Reconcile(context.Background(), intent, []string{groupID})
-	if err != nil || compiled.Succeeded != 1 {
-		t.Fatalf("bootstrap compile = %+v, %v", compiled, err)
-	}
+	testkit.Requiref(t, !(err != nil || compiled.Succeeded != 1), "bootstrap compile = %+v, %v", compiled, err)
 	signingKey := bytes.Repeat([]byte{0x42}, 32)
 	keyID := "bootstrap-signing-key-1"
 	publisher := edgecontrol.GroupAuthorityPublisher{Store: store, Signer: bootstrapBundleSigner{key: signingKey, keyID: keyID}, Now: func() time.Time { return now }}
 	published, err := publisher.Publish(context.Background(), compiled)
-	if err != nil || published.Published != 1 {
-		t.Fatalf("bootstrap publish = %+v, %v", published, err)
-	}
+	testkit.Requiref(t, !(err != nil || published.Published != 1), "bootstrap publish = %+v, %v", published, err)
 
 	readerToken := "bootstrap-reader-token-0123456789abcdef"
 	readerDir := t.TempDir()

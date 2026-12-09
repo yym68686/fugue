@@ -13,6 +13,7 @@ import (
 	"fugue/internal/qualityrollup/contract"
 	"fugue/internal/qualityrollup/rolluptest"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 type legacyEdgeQualityWeightedValue struct {
@@ -38,9 +39,7 @@ func TestChunkedEdgeQualityRollupsExactlyMatchLegacyEveryField(t *testing.T) {
 	want := buildLegacyCurrentEdgeQualityRollups(samples, now)
 	for _, chunkSize := range []int{1, 17, edgeQualityRollupSampleChunkSize, len(samples)} {
 		got := buildChunkedCurrentEdgeQualityRollups(samples, now, chunkSize)
-		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("chunk size %d changed one or more rollup fields:\nwant=%#v\ngot=%#v", chunkSize, want, got)
-		}
+		testkit.Requiref(t, reflect.DeepEqual(got, want), "chunk size %d changed one or more rollup fields:\nwant=%#v\ngot=%#v", chunkSize, want, got)
 	}
 }
 
@@ -49,26 +48,18 @@ func TestPlanEdgeQualityRollupWindowsUsesOnlyNewClosedWindows(t *testing.T) {
 
 	now := time.Date(2026, 9, 5, 12, 3, 0, 0, time.UTC)
 	plans, _, pending, earliest, latest := planEdgeQualityRollupWindows(now, nil)
-	if len(plans) != len(edgeQualityRollupWindows) || edgeQualityRollupTargetCount(plans) != len(edgeQualityRollupWindows) {
-		t.Fatalf("first run should plan only the latest closed window for each duration: plans=%+v", plans)
-	}
-	if earliest != now.Truncate(24*time.Hour).Add(-24*time.Hour) || latest != now.Truncate(5*time.Minute) {
-		t.Fatalf("unexpected first-run scan bounds: earliest=%s latest=%s", earliest, latest)
-	}
+	testkit.Requiref(t, !(len(plans) != len(edgeQualityRollupWindows) || edgeQualityRollupTargetCount(plans) != len(edgeQualityRollupWindows)), "first run should plan only the latest closed window for each duration: plans=%+v", plans)
+	testkit.Requiref(t, !(earliest != now.Truncate(24*time.Hour).Add(-24*time.Hour) || latest != now.Truncate(5*time.Minute)), "unexpected first-run scan bounds: earliest=%s latest=%s", earliest, latest)
 	watermarks := make(map[string]time.Time, len(pending))
 	for window, endedAt := range pending {
 		watermarks[window] = endedAt
 	}
 	plans, _, pending, _, _ = planEdgeQualityRollupWindows(now, watermarks)
-	if len(plans) != 0 || len(pending) != 0 {
-		t.Fatalf("unchanged closed windows must be skipped: plans=%+v pending=%+v", plans, pending)
-	}
+	testkit.Requiref(t, !(len(plans) != 0 || len(pending) != 0), "unchanged closed windows must be skipped: plans=%+v pending=%+v", plans, pending)
 
 	watermarks["5m"] = now.Truncate(5 * time.Minute).Add(-15 * time.Minute)
 	plans, _, pending, _, _ = planEdgeQualityRollupWindows(now, watermarks)
-	if edgeQualityRollupTargetCount(plans) != 3 || pending["5m"] != now.Truncate(5*time.Minute) {
-		t.Fatalf("expected exactly three newly closed 5m windows: plans=%+v pending=%+v", plans, pending)
-	}
+	testkit.Requiref(t, !(edgeQualityRollupTargetCount(plans) != 3 || pending["5m"] != now.Truncate(5*time.Minute)), "expected exactly three newly closed 5m windows: plans=%+v pending=%+v", plans, pending)
 }
 
 func TestRebuildEdgeQualityRollupsPersistsAndUsesWatermarks(t *testing.T) {
@@ -90,14 +81,10 @@ func TestRebuildEdgeQualityRollupsPersistsAndUsesWatermarks(t *testing.T) {
 	}
 	builder := fixtureBuilder(stateStore, store.EdgeQualityRollupAPIWriter)
 	firstCount, ran, err := builder.runOwnedPass(context.Background(), now)
-	if err != nil || !ran || firstCount == 0 {
-		t.Fatalf("first rebuild count=%d err=%v", firstCount, err)
-	}
+	testkit.Requiref(t, !(err != nil || !ran || firstCount == 0), "first rebuild count=%d err=%v", firstCount, err)
 	restarted := rolluptest.Store(t, fixture)
 	secondCount, ran, err := fixtureBuilder(restarted, store.EdgeQualityRollupAPIWriter).runOwnedPass(context.Background(), now)
-	if err != nil || !ran || secondCount != 0 {
-		t.Fatalf("unchanged closed windows must not rebuild: count=%d err=%v", secondCount, err)
-	}
+	testkit.Requiref(t, !(err != nil || !ran || secondCount != 0), "unchanged closed windows must not rebuild: count=%d err=%v", secondCount, err)
 
 	nextNow := now.Add(5 * time.Minute)
 	if err := stateStore.RecordEdgePerformanceSamples([]model.EdgePerformanceSample{{
@@ -112,13 +99,9 @@ func TestRebuildEdgeQualityRollupsPersistsAndUsesWatermarks(t *testing.T) {
 		t.Fatalf("record next-window sample: %v", err)
 	}
 	thirdCount, ran, err := builder.runOwnedPass(context.Background(), nextNow)
-	if err != nil || !ran || thirdCount == 0 {
-		t.Fatalf("newly closed 5m window was not built: count=%d err=%v", thirdCount, err)
-	}
+	testkit.Requiref(t, !(err != nil || !ran || thirdCount == 0), "newly closed 5m window was not built: count=%d err=%v", thirdCount, err)
 	rollups, err := stateStore.ListEdgeQualityRollups("service.example.test", "5m", now.Add(-10*time.Minute))
-	if err != nil {
-		t.Fatalf("list 5m rollups: %v", err)
-	}
+	testkit.NoErrf(t, err, "list 5m rollups: %v", err)
 	if len(rollups) != 4 {
 		t.Fatalf("expected group and node rollups for two 5m windows, got %d", len(rollups))
 	}
@@ -152,9 +135,7 @@ func BenchmarkEdgeQualityRollupsPostgresLegacy(b *testing.B) {
 	b.ResetTimer()
 	for index := 0; index < b.N; index++ {
 		loaded, err := stateStore.ListEdgePerformanceSamples("", now.Add(-24*time.Hour))
-		if err != nil {
-			b.Fatal(err)
-		}
+		testkit.NoErr(b, err)
 		benchmarkEdgeQualityRollupSink = buildLegacyCurrentEdgeQualityRollups(loaded, now)
 	}
 }
@@ -164,14 +145,10 @@ func BenchmarkEdgeQualityRollupsPostgresChunked(b *testing.B) {
 	samples := rolluptest.Samples(8192, now, 1)
 	stateStore := rolluptest.PostgresStore(b, samples)
 	wantLoaded, err := stateStore.ListEdgePerformanceSamples("", now.Add(-24*time.Hour))
-	if err != nil {
-		b.Fatal(err)
-	}
+	testkit.NoErr(b, err)
 	want := buildLegacyCurrentEdgeQualityRollups(wantLoaded, now)
 	got := buildChunkedEdgeQualityRollupsFromStore(b, stateStore, now)
-	if !reflect.DeepEqual(got, want) {
-		b.Fatal("Postgres chunked rollups differ from legacy output")
-	}
+	testkit.Require(b, reflect.DeepEqual(got, want), "Postgres chunked rollups differ from legacy output")
 	b.ReportAllocs()
 	b.ResetTimer()
 	for index := 0; index < b.N; index++ {
@@ -184,23 +161,17 @@ var benchmarkEdgeQualityRollupSink []model.EdgeQualityRollup
 func buildChunkedEdgeQualityRollupsFromStore(b *testing.B, stateStore *store.Store, now time.Time) []model.EdgeQualityRollup {
 	b.Helper()
 	session, err := stateStore.BeginEdgeQualityRollupBuild(context.Background())
-	if err != nil {
-		b.Fatal(err)
-	}
+	testkit.NoErr(b, err)
 	defer session.Rollback()
 	plans, _, _, earliest, latest := planEdgeQualityRollupWindows(now, nil)
 	builder := newEdgeQualityRollupBuildState(plans)
 	session.SetPercentileWindows(builder.percentileWindows())
-	if err := session.ForEachSampleChunk(earliest, latest, edgeQualityRollupSampleChunkSize, func(samples []model.EdgePerformanceSample) error {
+	testkit.NoErr(b, session.ForEachSampleChunk(earliest, latest, edgeQualityRollupSampleChunkSize, func(samples []model.EdgePerformanceSample) error {
 		builder.addSamples(samples, nil)
 		return nil
-	}); err != nil {
-		b.Fatal(err)
-	}
+	}))
 	percentiles, err := session.Percentiles()
-	if err != nil {
-		b.Fatal(err)
-	}
+	testkit.NoErr(b, err)
 	return builder.rollups(percentiles, now)
 }
 

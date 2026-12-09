@@ -1,6 +1,7 @@
 package sourceimport
 
 import (
+	"fugue/internal/testkit"
 	"testing"
 	"time"
 )
@@ -75,9 +76,7 @@ func TestBuilderReservationAccountingUsesOnlyMatchingPodRequestsAndUsage(t *test
 			if tc.measured {
 				wantPhysical = builderResourceDemand{CPUMilli: 400, MemoryBytes: 4 * gib, EphemeralBytes: gib}
 			}
-			if physical != wantPhysical || requested != wantRequested || filesystem != 3*gib {
-				t.Fatalf("physical=%+v, requested=%+v, filesystem=%d; want %+v, %+v, %d", physical, requested, filesystem, wantPhysical, wantRequested, 3*gib)
-			}
+			testkit.Requiref(t, !(physical != wantPhysical || requested != wantRequested || filesystem != 3*gib), "physical=%+v, requested=%+v, filesystem=%d; want %+v, %+v, %d", physical, requested, filesystem, wantPhysical, wantRequested, 3*gib)
 		})
 	}
 }

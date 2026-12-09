@@ -2,6 +2,7 @@ package platformconfig
 
 import (
 	"encoding/json"
+	"fugue/internal/testkit"
 	"reflect"
 	"testing"
 )
@@ -14,25 +15,17 @@ func TestTLSReadinessPolicyIsBoundedVersionedAndImmutable(t *testing.T) {
 	compiled, err := Compile(req)
 	mustNoErr(t, err)
 	replay, err := Compile(req)
-	if err != nil || !reflect.DeepEqual(compiled.TLSArtifact.Content, replay.TLSArtifact.Content) {
-		t.Fatal("TLS policy replay changed", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(compiled.TLSArtifact.Content, replay.TLSArtifact.Content)), "TLS policy replay changed", err)
 	after, _ := json.Marshal(req)
-	if string(before) != string(after) {
-		t.Fatal("compiler mutated TLS policy")
-	}
+	testkit.Require(t, string(before) == string(after), "compiler mutated TLS policy")
 	normalized := NormalizePolicySnapshot(req.Policy)
 	normalized.TLSReadiness.MaxConcurrency = 4
-	if req.Policy.TLSReadiness.MaxConcurrency != 8 {
-		t.Fatal("normalized TLS policy aliases caller")
-	}
+	testkit.Require(t, req.Policy.TLSReadiness.MaxConcurrency == 8, "normalized TLS policy aliases caller")
 	req.Policy.TLSReadiness.FactFreshnessSeconds = 90
 	rebindPlacement(&req)
 	changed, err := Compile(req)
 	mustNoErr(t, err)
-	if changed.Lineage.PolicyDigest == compiled.Lineage.PolicyDigest || changed.TLSArtifact.Generation == compiled.TLSArtifact.Generation || changed.Lineage.IntentDigest != compiled.Lineage.IntentDigest {
-		t.Fatal("TLS observation policy is not independently versioned")
-	}
+	testkit.Require(t, !(changed.Lineage.PolicyDigest == compiled.Lineage.PolicyDigest || changed.TLSArtifact.Generation == compiled.TLSArtifact.Generation || changed.Lineage.IntentDigest != compiled.Lineage.IntentDigest), "TLS observation policy is not independently versioned")
 	for name, mutate := range map[string]func(*ReadinessProbePolicy){
 		"zero concurrency":      func(p *ReadinessProbePolicy) { p.MaxConcurrency = 0 },
 		"unbounded concurrency": func(p *ReadinessProbePolicy) { p.MaxConcurrency = 17 },

@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -40,7 +41,5 @@ func TestProjectCreateGitHubPreservesAccountAndExplicitRuntime(t *testing.T) {
 	var out, errs bytes.Buffer
 	err := runWithStreams([]string{"--base-url", backend.URL, "--web-base-url", backend.URL, "--token", "test-admin-token", "--account", "owner@example.com", "--json", "project", "create", "example-project", "--github", "example/source", "--private", "--branch", "main", "--default-runtime", "example-node", "--wait=false"}, &out, &errs)
 	mustNoErr(t, err)
-	if posts != 1 {
-		t.Fatalf("expected one import submission, got %d", posts)
-	}
+	testkit.Requiref(t, posts == 1, "expected one import submission, got %d", posts)
 }

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestBuildManagedAppStateObjectsEncodesDesiredState(t *testing.T) {
@@ -175,9 +176,7 @@ func TestBuildManagedAppChildObjectsAddsOwnerReferences(t *testing.T) {
 		}
 		metadata := obj["metadata"].(map[string]any)
 		ownerRefs := metadata["ownerReferences"].([]map[string]any)
-		if len(ownerRefs) != 1 {
-			t.Fatalf("expected one owner reference, got %#v", ownerRefs)
-		}
+		testkit.Requiref(t, len(ownerRefs) == 1, "expected one owner reference, got %#v", ownerRefs)
 		if got := ownerRefs[0]["uid"]; got != "uid-demo" {
 			t.Fatalf("unexpected owner reference uid: %#v", got)
 		}
@@ -210,9 +209,7 @@ func TestBuildManagedAppChildObjectsOmitsDeploymentForDisabledAppWithoutImage(t 
 			hasService = true
 		}
 	}
-	if !hasService {
-		t.Fatalf("expected service object to remain for disabled app, got %#v", objects)
-	}
+	testkit.Requiref(t, hasService, "expected service object to remain for disabled app, got %#v", objects)
 }
 
 func TestRuntimeServiceNamesUseDNS1035Labels(t *testing.T) {
@@ -267,12 +264,8 @@ func TestManagedAppRoundTripPreservesSourceForComposeAliases(t *testing.T) {
 	mustNoErr(t, err)
 
 	roundTrip := AppFromManagedApp(managed)
-	if roundTrip.Source == nil {
-		t.Fatal("expected source to survive managed app round-trip")
-	}
-	if roundTrip.Source.ComposeService != "mongodb" {
-		t.Fatalf("expected compose service mongodb, got %q", roundTrip.Source.ComposeService)
-	}
+	testkit.Require(t, roundTrip.Source != nil, "expected source to survive managed app round-trip")
+	testkit.Requiref(t, roundTrip.Source.ComposeService == "mongodb", "expected compose service mongodb, got %q", roundTrip.Source.ComposeService)
 	if roundTrip.Route == nil || roundTrip.Route.PublicURL != "https://mongo.example.com" {
 		t.Fatalf("expected route to survive managed app round-trip, got %+v", roundTrip.Route)
 	}
@@ -323,15 +316,9 @@ func TestOverlayAppStatusFromManagedAppUsesObservedReadyReplicas(t *testing.T) {
 		},
 	})
 
-	if updated.Status.Phase != "deploying" {
-		t.Fatalf("expected phase deploying, got %q", updated.Status.Phase)
-	}
-	if updated.Status.CurrentReplicas != 1 {
-		t.Fatalf("expected current replicas 1, got %d", updated.Status.CurrentReplicas)
-	}
-	if updated.Status.LastMessage != "rollout in progress" {
-		t.Fatalf("unexpected last message: %q", updated.Status.LastMessage)
-	}
+	testkit.Requiref(t, updated.Status.Phase == "deploying", "expected phase deploying, got %q", updated.Status.Phase)
+	testkit.Requiref(t, updated.Status.CurrentReplicas == 1, "expected current replicas 1, got %d", updated.Status.CurrentReplicas)
+	testkit.Requiref(t, updated.Status.LastMessage == "rollout in progress", "unexpected last message: %q", updated.Status.LastMessage)
 }
 
 func TestOverlayAppStatusFromManagedAppRetainsDurableStateUntilGenerationObserved(t *testing.T) {
@@ -356,15 +343,11 @@ func TestOverlayAppStatusFromManagedAppRetainsDurableStateUntilGenerationObserve
 	}
 
 	updated := OverlayAppStatusFromManagedApp(app, managed)
-	if updated.Status.Phase != app.Status.Phase || updated.Status.CurrentReplicas != app.Status.CurrentReplicas {
-		t.Fatalf("unobserved status must not replace durable state, got %+v", updated.Status)
-	}
+	testkit.Requiref(t, !(updated.Status.Phase != app.Status.Phase || updated.Status.CurrentReplicas != app.Status.CurrentReplicas), "unobserved status must not replace durable state, got %+v", updated.Status)
 
 	managed.Status.ObservedGeneration = managed.Metadata.Generation
 	updated = OverlayAppStatusFromManagedApp(app, managed)
-	if updated.Status.Phase != "failed" || updated.Status.CurrentReplicas != 0 {
-		t.Fatalf("observed status must replace durable state, got %+v", updated.Status)
-	}
+	testkit.Requiref(t, !(updated.Status.Phase != "failed" || updated.Status.CurrentReplicas != 0), "observed status must replace durable state, got %+v", updated.Status)
 }
 
 func TestOverlayAppStatusFromManagedAppOverlaysRuntimeTimestamps(t *testing.T) {
@@ -422,9 +405,7 @@ func TestOverlayAppStatusFromManagedAppOverlaysRuntimeTimestamps(t *testing.T) {
 	if updated.BackingServices[0].CurrentRuntimeReadyAt == nil || !updated.BackingServices[0].CurrentRuntimeReadyAt.Equal(serviceReadyAt) {
 		t.Fatalf("expected service ready at %s, got %#v", serviceReadyAt.Format(time.RFC3339Nano), updated.BackingServices[0].CurrentRuntimeReadyAt)
 	}
-	if updated.BackingServices[0].RuntimeStatus == nil {
-		t.Fatal("expected observed backing service runtime status")
-	}
+	testkit.Require(t, updated.BackingServices[0].RuntimeStatus != nil, "expected observed backing service runtime status")
 	if got := updated.BackingServices[0].RuntimeStatus.Phase; got != model.ManagedPostgresRuntimePhaseSuspended {
 		t.Fatalf("expected suspended runtime phase, got %q", got)
 	}
@@ -444,9 +425,7 @@ func TestOverlayAppStatusFromManagedAppNormalizesLegacyBackingServicePhase(t *te
 		BackingServices: []ManagedBackingServiceStatus{{ServiceID: "service_demo"}},
 	}})
 
-	if updated.BackingServices[0].RuntimeStatus == nil {
-		t.Fatal("expected legacy managed status to produce an observed runtime status")
-	}
+	testkit.Require(t, updated.BackingServices[0].RuntimeStatus != nil, "expected legacy managed status to produce an observed runtime status")
 	if got := updated.BackingServices[0].RuntimeStatus.Phase; got != model.ManagedPostgresRuntimePhaseUnknown {
 		t.Fatalf("expected legacy empty phase to normalize to unknown, got %q", got)
 	}

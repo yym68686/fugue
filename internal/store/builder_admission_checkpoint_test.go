@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/buildadmission/contract"
+	"fugue/internal/testkit"
 )
 
 func TestBuilderAdmissionCheckpointNamespaceCannotBeBypassed(t *testing.T) {
@@ -51,22 +52,16 @@ func TestPostgresBuilderAdmissionCheckpointPortPreservesLegacyKeys(t *testing.T)
 				t.Fatal(err)
 			}
 			got, err := port.Read(ctx, entry.key)
-			if err != nil || string(got) != string(legacy) {
-				t.Fatalf("read existing checkpoint: %q, err=%v", got, err)
-			}
+			testkit.Requiref(t, !(err != nil || string(got) != string(legacy)), "read existing checkpoint: %q, err=%v", got, err)
 			ok, err := port.Update(ctx, entry.key, func(raw []byte) ([]byte, error) {
-				if string(raw) != string(legacy) {
-					t.Fatalf("update received %q, want legacy value %q", raw, legacy)
-				}
+				testkit.Requiref(t, string(raw) == string(legacy), "update received %q, want legacy value %q", raw, legacy)
 				var acquired bool
 				if err := s.db.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))`, storedKey).Scan(&acquired); err != nil || acquired {
 					t.Fatalf("checkpoint lock was not held through callback: acquired=%t err=%v", acquired, err)
 				}
 				return append(append([]byte(nil), raw...), []byte("-updated")...), nil
 			})
-			if !ok || err != nil {
-				t.Fatalf("update legacy checkpoint: acquired=%t err=%v", ok, err)
-			}
+			testkit.Requiref(t, !(!ok || err != nil), "update legacy checkpoint: acquired=%t err=%v", ok, err)
 			if ok, err := s.UpdateObservationCheckpoint(ctx, entry.key, func([]byte) ([]byte, error) {
 				t.Fatal("generic checkpoint writer bypassed the admission port")
 				return nil, nil
@@ -74,9 +69,7 @@ func TestPostgresBuilderAdmissionCheckpointPortPreservesLegacyKeys(t *testing.T)
 				t.Fatalf("generic checkpoint writer accepted namespace: acquired=%t err=%v", ok, err)
 			}
 			got, err = port.Read(ctx, entry.key)
-			if err != nil || string(got) != string(append(append([]byte(nil), legacy...), []byte("-updated")...)) {
-				t.Fatalf("read updated legacy checkpoint: %q, err=%v", got, err)
-			}
+			testkit.Requiref(t, !(err != nil || string(got) != string(append(append([]byte(nil), legacy...), []byte("-updated")...))), "read updated legacy checkpoint: %q, err=%v", got, err)
 		})
 	}
 }

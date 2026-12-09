@@ -13,6 +13,7 @@ import (
 	"fugue/internal/passiveasn"
 	"fugue/internal/passiveasn/evidence"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 type passiveASNWriterInputs struct {
@@ -49,9 +50,7 @@ func TestPassiveASNWriterDefersTransportAndEnforcesPersistedCustody(t *testing.T
 		}
 		return mayCommit, nil
 	}))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	check := func(want PassStatus, refresh bool) {
 		t.Helper()
 		if got := w.runPass(t.Context(), now); got != refresh || *w.status.Load() != want {
@@ -62,9 +61,7 @@ func TestPassiveASNWriterDefersTransportAndEnforcesPersistedCustody(t *testing.T
 	inputs.projected.Owner = observationstorage.PassiveASNObservationWriter
 	inputs.projected.Mappings = []platformconfig.DNSClientPolicy{{NodeID: "test"}}
 	check(PassNeedsRIS, true)
-	if connected != 0 || commits != 0 {
-		t.Fatal("active transport or write reached before custody and mapping")
-	}
+	testkit.Require(t, !(connected != 0 || commits != 0), "active transport or write reached before custody and mapping")
 	inputs.projected.Mappings[0].Rules = []platformconfig.DNSClientRule{{CIDR: "198.51.100.0/24", ASN: "64496"}}
 	check(PassContended, false)
 	mayCommit = true
@@ -72,9 +69,7 @@ func TestPassiveASNWriterDefersTransportAndEnforcesPersistedCustody(t *testing.T
 	inputs.projected.Owner = observationstorage.PassiveASNAPIWriter
 	w.ris.Store(&passiveasn.Index{SourceAt: now})
 	check(PassInactive, false)
-	if connected != 2 || commits != 2 {
-		t.Fatal("worker used a previously cached permission after handback")
-	}
+	testkit.Require(t, !(connected != 2 || commits != 2), "worker used a previously cached permission after handback")
 }
 
 func TestPassiveASNWriterSchedulerStopsDuringPass(t *testing.T) {
@@ -90,9 +85,7 @@ func TestPassiveASNWriterSchedulerStopsDuringPass(t *testing.T) {
 		<-ctx.Done()
 		return false, ctx.Err()
 	}))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	done := make(chan struct{})
 	go func() { defer close(done); w.Run(ctx) }()
 	select {
@@ -100,9 +93,7 @@ func TestPassiveASNWriterSchedulerStopsDuringPass(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("writer scheduler did not shut down")
 	}
-	if w.status.Load() != nil {
-		t.Fatal("a shutdown-interrupted pass must not replace the previous status")
-	}
+	testkit.Require(t, w.status.Load() == nil, "a shutdown-interrupted pass must not replace the previous status")
 }
 
 func TestPassiveASNWriterMetricsSeparateLocalResultAndDurableState(t *testing.T) {

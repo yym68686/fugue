@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestShadowTransportRejectsRedirectAndUnboundResponse(t *testing.T) {
@@ -80,24 +81,18 @@ func TestShadowTransportRejectsRedirectAndUnboundResponse(t *testing.T) {
 			}))
 			defer server.Close()
 			path := filepath.Join(t.TempDir(), "token")
-			if err := os.WriteFile(path, []byte("pod-token"), 0600); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, os.WriteFile(path, []byte("pod-token"), 0600))
 			client := Client{BaseURL: server.URL + "?authority_service=test", TokenFile: path}
 			if strings.Contains(mode, "cell") {
 				client.AuthorityID = "cell-a"
 			}
 			_, _, artifact, _, err := client.Sync(context.Background(), "edge-worker", "node", "global", assignment.ArtifactKind)
 			if mode == "valid" || mode == "valid-cell" {
-				if err != nil || artifact.ID != "candidate" {
-					t.Fatalf("valid download failed: %v", err)
-				}
+				testkit.Requiref(t, !(err != nil || artifact.ID != "candidate"), "valid download failed: %v", err)
 			} else if err == nil {
 				t.Fatal("unbound or invalid response accepted")
 			}
-			if credentialLeak {
-				t.Fatal("redirect forwarded a credential")
-			}
+			testkit.Require(t, !credentialLeak, "redirect forwarded a credential")
 		})
 	}
 }
@@ -126,9 +121,7 @@ func TestSyncSelectsExplicitReleaseChannel(t *testing.T) {
 			}))
 			defer server.Close()
 			path := filepath.Join(t.TempDir(), "token")
-			if err := os.WriteFile(path, []byte("pod-token"), 0600); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, os.WriteFile(path, []byte("pod-token"), 0600))
 			client := Client{BaseURL: server.URL, TokenFile: path}
 			_, selected, _, _, err := client.SyncChannel(context.Background(), "edge-worker", "node", "global", assignment.ArtifactKind, channel)
 			if err != nil || selected.ReleaseChannel != channel {
@@ -141,9 +134,7 @@ func TestSyncSelectsExplicitReleaseChannel(t *testing.T) {
 func TestSyncRejectsInvalidReleaseChannel(t *testing.T) {
 	client := Client{}
 	_, _, _, _, err := client.SyncChannel(context.Background(), "edge-worker", "node", "global", model.PlatformArtifactKindEdgeRouteBundle, "production")
-	if err == nil || !strings.Contains(err.Error(), "release channel") {
-		t.Fatalf("invalid release channel accepted: %v", err)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "release channel")), "invalid release channel accepted: %v", err)
 }
 
 func TestParentReadAllowsVerificationCompletionButRejectsAuthorityChanges(t *testing.T) {
@@ -188,9 +179,7 @@ func TestParentReadAllowsVerificationCompletionButRejectsAuthorityChanges(t *tes
 			client := Client{BaseURL: server.URL}
 			parent, err := client.ReleaseSet(context.Background(), Identity{Token: "identity", ScopeKey: a.ScopeKey, ArtifactKinds: []string{a.ArtifactKind}}, a, r)
 			if scenario == "verified" || scenario == "unchanged" {
-				if err != nil || parent.ID != "parent" {
-					t.Fatal("same publication rejected", err)
-				}
+				testkit.Require(t, !(err != nil || parent.ID != "parent"), "same publication rejected", err)
 			} else if err == nil || errors.Is(err, ErrAssignmentChanged) != (scenario == "assignment-race") {
 				t.Fatal("authority change incorrectly classified", err)
 			}
@@ -221,20 +210,14 @@ func TestDownloadConflictRetriesOnlyAfterObservedAssignmentChange(t *testing.T) 
 				}))
 				defer server.Close()
 				token := filepath.Join(t.TempDir(), "token")
-				if err := os.WriteFile(token, []byte("pod-token"), 0600); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, os.WriteFile(token, []byte("pod-token"), 0600))
 				client := Client{BaseURL: server.URL, TokenFile: token}
 				_, _, _, _, err := client.SyncServing(context.Background(), "edge-worker", "node", "global", a.ArtifactKind)
 				wantRace := changed && (code == 404 || code == 409)
-				if err == nil || errors.Is(err, ErrAssignmentChanged) != wantRace {
-					t.Fatalf("child: race=%t err=%v", wantRace, err)
-				}
+				testkit.Requiref(t, !(err == nil || errors.Is(err, ErrAssignmentChanged) != wantRace), "child: race=%t err=%v", wantRace, err)
 				reads = 1
 				_, err = client.ReleaseSet(context.Background(), Identity{Token: "identity", ScopeKey: "global", ArtifactKinds: []string{a.ArtifactKind}}, a, model.PlatformArtifactRelease{})
-				if err == nil || errors.Is(err, ErrAssignmentChanged) != wantRace {
-					t.Fatalf("parent: race=%t err=%v", wantRace, err)
-				}
+				testkit.Requiref(t, !(err == nil || errors.Is(err, ErrAssignmentChanged) != wantRace), "parent: race=%t err=%v", wantRace, err)
 			})
 		}
 	}
@@ -282,25 +265,17 @@ func TestServingDownloadsRecheckSelectedLaneNotRetainedAssignment(t *testing.T) 
 			}))
 			defer server.Close()
 			path := filepath.Join(t.TempDir(), "token")
-			if err := os.WriteFile(path, []byte("pod-token"), 0600); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, os.WriteFile(path, []byte("pod-token"), 0600))
 			ctx := context.Background()
 			client := Client{BaseURL: server.URL, TokenFile: path}
 			wantRace := scenario == "promoted" || scenario == "ambiguous"
 			_, _, _, _, err := client.SyncServing(ctx, "dns-server", "node", gray.ScopeKey, gray.ArtifactKind)
-			if err == nil || errors.Is(err, ErrAssignmentChanged) != wantRace {
-				t.Fatalf("child: race=%t err=%v", wantRace, err)
-			}
+			testkit.Requiref(t, !(err == nil || errors.Is(err, ErrAssignmentChanged) != wantRace), "child: race=%t err=%v", wantRace, err)
 			id := Identity{Token: "identity", ScopeKey: gray.ScopeKey, ArtifactKinds: []string{gray.ArtifactKind}}
 			_, err = client.ServingReleaseSet(ctx, id, gray, model.PlatformArtifactRelease{})
-			if err == nil || errors.Is(err, ErrAssignmentChanged) != wantRace {
-				t.Fatalf("parent: race=%t err=%v", wantRace, err)
-			}
+			testkit.Requiref(t, !(err == nil || errors.Is(err, ErrAssignmentChanged) != wantRace), "parent: race=%t err=%v", wantRace, err)
 			_, err = client.ReleaseSet(ctx, id, gray, model.PlatformArtifactRelease{})
-			if err == nil || errors.Is(err, ErrAssignmentChanged) {
-				t.Fatalf("explicit lane compared against serving selection: %v", err)
-			}
+			testkit.Requiref(t, !(err == nil || errors.Is(err, ErrAssignmentChanged)), "explicit lane compared against serving selection: %v", err)
 		})
 	}
 }
@@ -310,9 +285,7 @@ func TestCheckAssignmentRejectsChangedMissingAndDuplicateAuthority(t *testing.T)
 	for _, scenario := range []string{"same", "other lanes", "missing", "new fence", "new revision", "duplicate", "unavailable"} {
 		t.Run(scenario, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method != http.MethodGet || r.URL.RawQuery != "" || r.Header.Get("Authorization") != "Bearer identity-token" {
-					t.Error("incorrect assignment request")
-				}
+				testkit.Check(t, !(r.Method != http.MethodGet || r.URL.RawQuery != "" || r.Header.Get("Authorization") != "Bearer identity-token"), "incorrect assignment request")
 				values := []model.PlatformConsumerAssignment{want}
 				switch scenario {
 				case "other lanes":
@@ -337,9 +310,7 @@ func TestCheckAssignmentRejectsChangedMissingAndDuplicateAuthority(t *testing.T)
 			defer server.Close()
 			client := Client{BaseURL: server.URL + "?authority_service=example"}
 			err := client.CheckAssignment(context.Background(), Identity{Token: "identity-token"}, want)
-			if (err == nil) != (scenario == "same" || scenario == "other lanes") {
-				t.Fatalf("unexpected assignment result: %v", err)
-			}
+			testkit.Requiref(t, (err == nil) == (scenario == "same" || scenario == "other lanes"), "unexpected assignment result: %v", err)
 		})
 	}
 }
@@ -364,13 +335,9 @@ func TestHeartbeatConflictsKeepStandbyAndAssignmentRacesDistinct(t *testing.T) {
 				client := Client{BaseURL: server.URL}
 				var reply any
 				err := client.PostJSON(context.Background(), endpoint, "identity", struct{}{}, &reply)
-				if err == nil || tc.want != nil && !errors.Is(err, tc.want) || tc.want == nil && (errors.Is(err, ErrDNSBackendNotSelected) || errors.Is(err, ErrAssignmentChanged)) || strings.Contains(err.Error(), "secret") {
-					t.Fatal("incorrect conflict classification", err)
-				}
+				testkit.Require(t, !(err == nil || tc.want != nil && !errors.Is(err, tc.want) || tc.want == nil && (errors.Is(err, ErrDNSBackendNotSelected) || errors.Is(err, ErrAssignmentChanged)) || strings.Contains(err.Error(), "secret")), "incorrect conflict classification", err)
 				err = client.GetJSON(context.Background(), "/v1/platform-state/consumers/assignment", "identity", &reply)
-				if errors.Is(err, ErrDNSBackendNotSelected) || errors.Is(err, ErrAssignmentChanged) {
-					t.Fatal("another endpoint granted heartbeat semantics", err)
-				}
+				testkit.Require(t, !(errors.Is(err, ErrDNSBackendNotSelected) || errors.Is(err, ErrAssignmentChanged)), "another endpoint granted heartbeat semantics", err)
 			})
 		}
 	}

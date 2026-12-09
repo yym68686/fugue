@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/dnsroutesource"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 func TestCompilerReusesOnlyPureProjectionAndReturnsOwnedPlans(t *testing.T) {
@@ -18,13 +19,9 @@ func TestCompilerReusesOnlyPureProjectionAndReturnsOwnedPlans(t *testing.T) {
 	snapshot := celldns.SourceSnapshot(t, req, dns, policies, activations, now)
 	var compiler dnsroutesource.Compiler
 	first, err := compiler.Build(dns, snapshot, celldns.Keys(), now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	want, err := dnsroutesource.Build(dns, snapshot, celldns.Keys(), now)
-	if err != nil || !reflect.DeepEqual(first, want) {
-		t.Fatal("cached compilation differs from ordinary builder", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(first, want)), "cached compilation differs from ordinary builder", err)
 	for id, p := range first.Probes {
 		p.RouteDigest = "mutated"
 		if p.PreviousAuthority != nil {
@@ -37,9 +34,7 @@ func TestCompilerReusesOnlyPureProjectionAndReturnsOwnedPlans(t *testing.T) {
 	}
 	chosen := first.Choose(func(string) bool { return true })
 	plan, err := first.Replay(chosen)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	for i := range plan.Records {
 		if plan.Records[i].MinDistinctDomains != nil {
 			plan.Records[i].MinDistinctDomains["host"] = 99
@@ -51,9 +46,7 @@ func TestCompilerReusesOnlyPureProjectionAndReturnsOwnedPlans(t *testing.T) {
 	snapshot.ObservedAt = now.Add(time.Second)
 	next, err := compiler.Build(dns, snapshot, celldns.Keys(), now.Add(time.Second))
 	want.Snapshot = snapshot
-	if err != nil || !reflect.DeepEqual(next, want) {
-		t.Fatal("caller mutation contaminated cache or observation clock was cached", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(next, want)), "caller mutation contaminated cache or observation clock was cached", err)
 	// A changed release must recompile, even when the DNS configuration is stable.
 	changed := clone(snapshot)
 	pub := &changed.Scopes[0].Publications[0]
@@ -65,9 +58,7 @@ func TestCompilerReusesOnlyPureProjectionAndReturnsOwnedPlans(t *testing.T) {
 	changed.SelectionDigest, _ = dnsroutesource.SelectionDigest(changed)
 	got, err := compiler.Build(dns, changed, celldns.Keys(), now.Add(time.Second))
 	want, ordinaryErr := dnsroutesource.Build(dns, changed, celldns.Keys(), now.Add(time.Second))
-	if err != nil || ordinaryErr != nil || !reflect.DeepEqual(got, want) || reflect.DeepEqual(got.Bindings, next.Bindings) {
-		t.Fatal("release change did not invalidate pure projection", err, ordinaryErr)
-	}
+	testkit.Require(t, !(err != nil || ordinaryErr != nil || !reflect.DeepEqual(got, want) || reflect.DeepEqual(got.Bindings, next.Bindings)), "release change did not invalidate pure projection", err, ordinaryErr)
 }
 
 func TestWarmCompilerStillRejectsRevocationCorruptionAndLedgerMismatch(t *testing.T) {
@@ -129,9 +120,7 @@ func TestCompilerConcurrentCallersOwnTheirPlans(t *testing.T) {
 	callers.Wait()
 	got, err := compiler.Build(dns, snapshot, celldns.Keys(), now)
 	want, ordinaryErr := dnsroutesource.Build(dns, snapshot, celldns.Keys(), now)
-	if err != nil || ordinaryErr != nil || !reflect.DeepEqual(got, want) {
-		t.Fatal("concurrent caller contaminated projection", err, ordinaryErr)
-	}
+	testkit.Require(t, !(err != nil || ordinaryErr != nil || !reflect.DeepEqual(got, want)), "concurrent caller contaminated projection", err, ordinaryErr)
 }
 
 func BenchmarkSourceCompiler(b *testing.B) {
@@ -152,18 +141,14 @@ func BenchmarkSourceCompiler(b *testing.B) {
 				if name == "lane-change" {
 					snapshot.Scopes[0].Lanes[0].Version++
 					snapshot.SelectionDigest, err = dnsroutesource.SelectionDigest(snapshot)
-					if err != nil {
-						b.Fatal(err)
-					}
+					testkit.NoErr(b, err)
 				}
 				if name != "uncached" {
 					_, err = compiler.Build(dns, snapshot, celldns.Keys(), now)
 				} else {
 					_, err = dnsroutesource.Build(dns, snapshot, celldns.Keys(), now)
 				}
-				if err != nil {
-					b.Fatal(err)
-				}
+				testkit.NoErr(b, err)
 			}
 		})
 	}

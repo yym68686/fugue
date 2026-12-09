@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/edgegroupfront"
 	"fugue/internal/releaseguardian"
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -108,9 +109,7 @@ func nodeWorkerRuntimeFixture(t *testing.T) (*frontAuthorityActivator, *fake.Cli
 		Candidate: edgegroupfront.ActivationRepairRelease{Slot: "a", BundleGeneration: "test.p21.r1", WorkerSourceCommit: source("a"), WorkerImageDigest: digest("a")},
 		CreatedAt: now.Add(time.Second),
 	}).Seal()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	client := fake.NewSimpleClientset(n, s, &f, &old, &next, endpoint)
 	return &frontAuthorityActivator{client: client, config: frontAuthorityConfig{Namespace: namespace, GroupID: group}}, client, journal
 }
@@ -120,13 +119,9 @@ func TestBoundedDrainRejectsAnotherIngressButNotAnUnselectedFront(t *testing.T) 
 	ctx := context.Background()
 	core := client.CoreV1()
 	front, err := core.Pods("fugue-system").Get(ctx, "selected-front", metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	public, err := core.Services("fugue-system").Get(ctx, "node-public", metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	probe := public.DeepCopy()
 	probe.Name, probe.UID = "node-probe", "another-service"
 	r := nodeWorkerRuntime{front: *front, service: *public, probe: *probe}
@@ -157,12 +152,8 @@ func TestIndependentRuntimeRejectsDriftInFullPublicSelectorAndPhysicalOwner(t *t
 	test := func(t *testing.T, mutate func(*fake.Clientset, nodeWorkerRuntime) error) {
 		a, client, j := nodeWorkerRuntimeFixture(t)
 		r, err := a.observeNodeWorkerRuntime(ctx, j, true, true)
-		if err != nil || r.prior.target != "192.0.2.7:28443" || r.next.target != "192.0.2.7:38443" {
-			t.Fatalf("exact one-node observation failed: %v", err)
-		}
-		if err := mutate(client, r); err != nil {
-			t.Fatal(err)
-		}
+		testkit.Requiref(t, !(err != nil || r.prior.target != "192.0.2.7:28443" || r.next.target != "192.0.2.7:38443"), "exact one-node observation failed: %v", err)
+		testkit.NoErr(t, mutate(client, r))
 		if _, err := a.observeNodeWorkerRuntime(ctx, j, true, true); err == nil {
 			t.Fatal("unsafe scope was accepted")
 		}
@@ -207,13 +198,9 @@ func TestFailedCandidateMayMakeFrontUnreadyButCannotPreventSafeRecovery(t *testi
 	ctx := context.Background()
 	a, client, j := nodeWorkerRuntimeFixture(t)
 	r, err := a.observeNodeWorkerRuntime(ctx, j, true, true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	ns := r.front.Namespace
-	if err := client.CoreV1().Pods(ns).Delete(ctx, r.next.pod.Name, metav1.DeleteOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, client.CoreV1().Pods(ns).Delete(ctx, r.next.pod.Name, metav1.DeleteOptions{}))
 	f := r.front.DeepCopy()
 	f.Status.ContainerStatuses[0].Ready = false
 	f.Status.Conditions[0].Status = corev1.ConditionFalse
@@ -250,21 +237,15 @@ func TestNodeWorkerConnectionWitnessRejectsReconnectAndWrongUpperPort(t *testing
 			items = append(items, map[string]any{"id": x.ID, "started_at": x.StartedAt, "protocol": "https", "slot": x.Slot, "target": x.Target})
 		}
 		b, err := json.Marshal(map[string]any{"count": len(items), "active": items})
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		return b
 	}
 	refs := []releaseguardian.NodeWorkerConnection{original, fresh}
-	if !nodeWorkerConnectionInventoryMatches(encode(original, fresh), "front", refs) {
-		t.Fatal("exact original connection and new listener were not accepted")
-	}
+	testkit.Require(t, nodeWorkerConnectionInventoryMatches(encode(original, fresh), "front", refs), "exact original connection and new listener were not accepted")
 	reconnected, wrongWorker := original, fresh
 	reconnected.StartedAt = fresh.StartedAt
 	wrongWorker.Target = "192.0.2.7:18443"
 	for _, b := range [][]byte{encode(reconnected, fresh), encode(original, wrongWorker), encode(original, fresh, fresh)} {
-		if nodeWorkerConnectionInventoryMatches(b, "front", refs) {
-			t.Fatal("false held-connection or physical listener proof was accepted")
-		}
+		testkit.Require(t, !nodeWorkerConnectionInventoryMatches(b, "front", refs), "false held-connection or physical listener proof was accepted")
 	}
 }

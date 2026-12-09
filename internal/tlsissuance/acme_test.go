@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fugue/internal/testkit"
 	"io"
 	"math/big"
 	"net/http"
@@ -42,14 +43,10 @@ func TestACMEProtocolUsesSharedProofAndPublishesMatchingCertificate(t *testing.T
 	orders, finalizations := 0, 0
 	var issued []byte
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	rootTemplate := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Fixture CA"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(365 * 24 * time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
 	rootDER, err := x509.CreateCertificate(rand.Reader, rootTemplate, rootTemplate, &key.PublicKey, key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	root, _ := x509.ParseCertificate(rootDER)
 	var authority *httptest.Server
 	token := strings.Repeat("a", 32)
@@ -160,23 +157,15 @@ func TestACMEProtocolUsesSharedProofAndPublishesMatchingCertificate(t *testing.T
 		t.Fatalf("did not preserve the existing certificate on a lost publication: %v", err)
 	}
 	saved := b.states["site.example.test"]
-	if saved.Order == nil || saved.Order.URI == "" || saved.Order.CertificateKey == "" {
-		t.Fatal("CA order and certificate key were missing after the failed publication")
-	}
+	testkit.Require(t, !(saved.Order == nil || saved.Order.URI == "" || saved.Order.CertificateKey == ""), "CA order and certificate key were missing after the failed publication")
 	b.p.Generation++
 	replacement := &Engine{Backend: publisher, Owner: "replacement", HTTPClient: authority.Client(),
 		Now: func() time.Time { return saved.NextAttempt.Add(time.Second) }}
-	if err := replacement.Reconcile(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if orders != 1 || finalizations != 1 || !validated || !finalized || b.publishes != 1 || b.cert.SHA256 == "old-valid" || b.cert.KeyPEM != saved.Order.CertificateKey {
-		t.Fatal("ACME order was not resumed", orders, finalizations, validated, finalized, b.publishes)
-	}
+	testkit.NoErr(t, replacement.Reconcile(t.Context()))
+	testkit.Require(t, !(orders != 1 || finalizations != 1 || !validated || !finalized || b.publishes != 1 || b.cert.SHA256 == "old-valid" || b.cert.KeyPEM != saved.Order.CertificateKey), "ACME order was not resumed", orders, finalizations, validated, finalized, b.publishes)
 	block, _ := pem.Decode([]byte(b.cert.PEM))
 	leaf, err := x509.ParseCertificate(block.Bytes)
-	if err != nil || leaf.VerifyHostname("site.example.test") != nil {
-		t.Fatal("published wrong certificate", err)
-	}
+	testkit.Require(t, !(err != nil || leaf.VerifyHostname("site.example.test") != nil), "published wrong certificate", err)
 	if state := b.states["site.example.test"]; state.Token != "" || state.Order != nil {
 		t.Fatal("finished proof or order remained active")
 	}
@@ -235,9 +224,7 @@ func TestACMEOrderCreationWithLostResultIsNotRetriedByReplacement(t *testing.T) 
 		t.Fatalf("first attempt did not report an ambiguous order creation: %v", err)
 	}
 	state := b.states["site.example.test"]
-	if state.Order == nil || !state.Order.CreationPending || state.LastError != "ca_order_creation_unknown" {
-		t.Fatalf("ambiguous creation was not durable: %#v", state)
-	}
+	testkit.Requiref(t, !(state.Order == nil || !state.Order.CreationPending || state.LastError != "ca_order_creation_unknown"), "ambiguous creation was not durable: %#v", state)
 	// A routine policy generation increase must not release the recovery hold.
 	b.p.Generation++
 	replacement := &Engine{Backend: b, Owner: "replacement", HTTPClient: authority.Client(),
@@ -255,9 +242,7 @@ func TestACMEOrderCreationWithLostResultIsNotRetriedByReplacement(t *testing.T) 
 		t.Fatal("foreign hostname cleared the hold")
 	}
 	orderURL := authority.URL + "/order/recovered"
-	if err := replacement.RecoverOrder(t.Context(), "site.example.test", orderURL); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, replacement.RecoverOrder(t.Context(), "site.example.test", orderURL))
 	state = b.states["site.example.test"]
 	if state.Order == nil || state.Order.CreationPending || state.Order.URI != orderURL || !state.NextAttempt.IsZero() || requests.Load() != 1 || lookups.Load() != 2 || b.publishes != 0 {
 		t.Fatalf("verified recovery changed the wrong state: %+v", state.Order)
@@ -295,19 +280,13 @@ func TestACMELegacyWriterLeavesOrderStateReadableByRollback(t *testing.T) {
 	domain := b.p.Domains[0]
 	b.states[domain.Hostname] = State{Owner: issuer.Owner, LeaseUntil: time.Now().Add(LeaseDuration)}
 	client, err := issuer.account(t.Context(), b.p)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	_, order, err := issuer.openOrder(t.Context(), client, b.p, domain)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	if _, err = issuer.orderKey(t.Context(), b.p, domain, order); err != nil {
 		t.Fatal(err)
 	}
-	if order.URI == "" || order.CertificateKey == "" || b.states[domain.Hostname].Order != nil {
-		t.Fatal("legacy issuer did not keep ACME order and key in memory")
-	}
+	testkit.Require(t, !(order.URI == "" || order.CertificateKey == "" || b.states[domain.Hostname].Order != nil), "legacy issuer did not keep ACME order and key in memory")
 }
 
 func TestACMEAccountRegistrationRecoversWithThePersistedKey(t *testing.T) {
@@ -342,16 +321,12 @@ func TestACMEAccountRegistrationRecoversWithThePersistedKey(t *testing.T) {
 		t.Fatal("lost registration response was reported as a success")
 	}
 	prior := b.states["account"]
-	if prior.AccountKeyPEM == "" || prior.NextAttempt.IsZero() {
-		t.Fatalf("account key and retry were not saved: key present=%t next=%v", prior.AccountKeyPEM != "", prior.NextAttempt)
-	}
+	testkit.Requiref(t, !(prior.AccountKeyPEM == "" || prior.NextAttempt.IsZero()), "account key and retry were not saved: key present=%t next=%v", prior.AccountKeyPEM != "", prior.NextAttempt)
 	replacement := &Engine{Backend: b, Owner: "replacement", HTTPClient: authority.Client(),
 		Now: func() time.Time { return prior.NextAttempt.Add(time.Second) }}
 	if _, err := replacement.account(t.Context(), b.p); err != nil {
 		t.Fatal(err)
 	}
 	saved := b.states["account"]
-	if registrations.Load() != 2 || saved.AccountKeyPEM != prior.AccountKeyPEM || saved.AccountURI != authority.URL+"/account/1" || !saved.NextAttempt.IsZero() {
-		t.Fatal("replacement did not recover the same ACME account")
-	}
+	testkit.Require(t, !(registrations.Load() != 2 || saved.AccountKeyPEM != prior.AccountKeyPEM || saved.AccountURI != authority.URL+"/account/1" || !saved.NextAttempt.IsZero()), "replacement did not recover the same ACME account")
 }

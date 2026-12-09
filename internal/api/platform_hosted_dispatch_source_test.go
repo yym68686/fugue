@@ -2,6 +2,7 @@ package api
 
 import (
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"testing"
 )
 
@@ -22,9 +23,7 @@ func TestHostedDispatchSelectsOnlyPlannedHostAndSameCertificateOwner(t *testing.
 			CachePolicies: []model.CachePolicy{{ID: "other-cache"}, {ID: "cache-original"}}}
 	}
 	got, e := selectHostedDispatchRows(host, tenant, owner, paths, fixture(), []model.EdgeTLSAllowlistEntry{entry})
-	if e != nil || len(got.Routes) != 2 || got.Routes[0].PathPrefix != "/" || got.Routes[0].AppID != "site" || got.Owner != entry || len(got.Policies) != 1 || got.Policies[0].ID != "cache-original" {
-		t.Fatal("wrong source closure", e)
-	}
+	testkit.Require(t, !(e != nil || len(got.Routes) != 2 || got.Routes[0].PathPrefix != "/" || got.Routes[0].AppID != "site" || got.Owner != entry || len(got.Policies) != 1 || got.Policies[0].ID != "cache-original"), "wrong source closure", e)
 	for name, edit := range map[string]func(*model.EdgeRouteIntentSnapshot){
 		"omitted-prefix":       func(p *model.EdgeRouteIntentSnapshot) { p.Routes = p.Routes[1:] },
 		"extra-prefix":         func(p *model.EdgeRouteIntentSnapshot) { p.Routes = append(p.Routes, route(host, "/api-shadow", owner)) },

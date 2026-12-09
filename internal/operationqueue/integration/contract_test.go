@@ -8,6 +8,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/operationqueue"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
 )
 
@@ -25,25 +26,15 @@ func TestImageReplicationRetryDoesNotStarveLaterOperation(t *testing.T) {
 	t.Parallel()
 	stateStore := newQueueContractStore(t, "")
 	tenant, err := stateStore.CreateTenant("Retry Fairness Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	testkit.NoErrf(t, err, "create tenant: %v", err)
 	project, err := stateStore.CreateProject(tenant.ID, "retry-fairness", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	testkit.NoErrf(t, err, "create project: %v", err)
 	firstApp, err := stateStore.CreateApp(tenant.ID, project.ID, "first", "", model.AppSpec{Image: "nginx:latest", Replicas: 1})
-	if err != nil {
-		t.Fatalf("create first app: %v", err)
-	}
+	testkit.NoErrf(t, err, "create first app: %v", err)
 	secondApp, err := stateStore.CreateApp(tenant.ID, project.ID, "second", "", model.AppSpec{Image: "nginx:latest", Replicas: 1})
-	if err != nil {
-		t.Fatalf("create second app: %v", err)
-	}
+	testkit.NoErrf(t, err, "create second app: %v", err)
 	first, err := stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDelete, AppID: firstApp.ID})
-	if err != nil {
-		t.Fatalf("create first operation: %v", err)
-	}
+	testkit.NoErrf(t, err, "create first operation: %v", err)
 	var q operationqueue.Queue
 	claimed, found, err := q.Claim(stateStore.OperationQueue(), operationqueue.ForegroundActivate, nil, nil)
 	if err != nil || !found || claimed.ID != first.ID {
@@ -53,13 +44,9 @@ func TestImageReplicationRetryDoesNotStarveLaterOperation(t *testing.T) {
 		t.Fatalf("requeue first operation: %v", err)
 	}
 	second, err := stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDelete, AppID: secondApp.ID})
-	if err != nil {
-		t.Fatalf("create second operation: %v", err)
-	}
+	testkit.NoErrf(t, err, "create second operation: %v", err)
 	claimed, found, err = q.Claim(stateStore.OperationQueue(), operationqueue.ForegroundActivate, nil, nil)
-	if err != nil || !found {
-		t.Fatalf("claim later operation: found=%v err=%v", found, err)
-	}
+	testkit.Requiref(t, !(err != nil || !found), "claim later operation: found=%v err=%v", found, err)
 	if claimed.ID != second.ID {
 		t.Fatalf("expected later operation %s while %s is backed off, got %s", second.ID, first.ID, claimed.ID)
 	}
@@ -71,13 +58,9 @@ func TestForegroundActivateClaimsDependencyReadyDeployFirst(t *testing.T) {
 	stateStore := newQueueContractStore(t, "")
 
 	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	testkit.NoErrf(t, err, "create tenant: %v", err)
 	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	testkit.NoErrf(t, err, "create project: %v", err)
 
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-app", "", model.AppSpec{
 		Image:     "registry.push.example/fugue-apps/demo-app:git-old",
@@ -90,9 +73,7 @@ func TestForegroundActivateClaimsDependencyReadyDeployFirst(t *testing.T) {
 		ComposeService:   "app",
 		ComposeDependsOn: []string{"redis"},
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create app service: %v", err)
-	}
+	testkit.NoErrf(t, err, "create app service: %v", err)
 
 	redis, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-redis", "", model.AppSpec{
 		Image:     "registry.push.example/fugue-apps/demo-redis:git-old",
@@ -104,9 +85,7 @@ func TestForegroundActivateClaimsDependencyReadyDeployFirst(t *testing.T) {
 		ImageRef:       "redis:7-alpine",
 		ComposeService: "redis",
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create redis service: %v", err)
-	}
+	testkit.NoErrf(t, err, "create redis service: %v", err)
 
 	appSpec := app.Spec
 	appSpec.Image = "registry.push.example/fugue-apps/demo-app:new"
@@ -118,9 +97,7 @@ func TestForegroundActivateClaimsDependencyReadyDeployFirst(t *testing.T) {
 		DesiredSpec:   &appSpec,
 		DesiredSource: &appSource,
 	})
-	if err != nil {
-		t.Fatalf("create app deploy: %v", err)
-	}
+	testkit.NoErrf(t, err, "create app deploy: %v", err)
 
 	redisSpec := redis.Spec
 	redisSpec.Image = "registry.push.example/fugue-apps/demo-redis:new"
@@ -132,22 +109,14 @@ func TestForegroundActivateClaimsDependencyReadyDeployFirst(t *testing.T) {
 		DesiredSpec:   &redisSpec,
 		DesiredSource: &redisSource,
 	})
-	if err != nil {
-		t.Fatalf("create redis deploy: %v", err)
-	}
+	testkit.NoErrf(t, err, "create redis deploy: %v", err)
 
 	var q operationqueue.Queue
 
 	claimed, found, err := q.Claim(stateStore.OperationQueue(), operationqueue.ForegroundActivate, nil, nil)
-	if err != nil {
-		t.Fatalf("claim first deploy: %v", err)
-	}
-	if !found {
-		t.Fatal("expected a deploy operation to be claimable")
-	}
-	if claimed.ID != redisDeploy.ID {
-		t.Fatalf("expected dependency deploy %s to be claimed first, got %s", redisDeploy.ID, claimed.ID)
-	}
+	testkit.NoErrf(t, err, "claim first deploy: %v", err)
+	testkit.Require(t, found, "expected a deploy operation to be claimable")
+	testkit.Requiref(t, claimed.ID == redisDeploy.ID, "expected dependency deploy %s to be claimed first, got %s", redisDeploy.ID, claimed.ID)
 
 	if _, found, err := q.Claim(stateStore.OperationQueue(), operationqueue.ForegroundActivate, nil, nil); err != nil {
 		t.Fatalf("claim blocked deploy while dependency running: %v", err)
@@ -160,15 +129,9 @@ func TestForegroundActivateClaimsDependencyReadyDeployFirst(t *testing.T) {
 	}
 
 	claimed, found, err = q.Claim(stateStore.OperationQueue(), operationqueue.ForegroundActivate, nil, nil)
-	if err != nil {
-		t.Fatalf("claim dependent deploy after dependency ready: %v", err)
-	}
-	if !found {
-		t.Fatal("expected dependent deploy to become claimable")
-	}
-	if claimed.ID != appDeploy.ID {
-		t.Fatalf("expected app deploy %s after dependency ready, got %s", appDeploy.ID, claimed.ID)
-	}
+	testkit.NoErrf(t, err, "claim dependent deploy after dependency ready: %v", err)
+	testkit.Require(t, found, "expected dependent deploy to become claimable")
+	testkit.Requiref(t, claimed.ID == appDeploy.ID, "expected app deploy %s after dependency ready, got %s", appDeploy.ID, claimed.ID)
 }
 
 func TestForegroundActivateFailsDeployWithMissingComposeDependency(t *testing.T) {
@@ -177,13 +140,9 @@ func TestForegroundActivateFailsDeployWithMissingComposeDependency(t *testing.T)
 	stateStore := newQueueContractStore(t, "")
 
 	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	testkit.NoErrf(t, err, "create tenant: %v", err)
 	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	testkit.NoErrf(t, err, "create project: %v", err)
 
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-app", "", model.AppSpec{
 		Image:     "registry.push.example/fugue-apps/demo-app:git-old",
@@ -196,9 +155,7 @@ func TestForegroundActivateFailsDeployWithMissingComposeDependency(t *testing.T)
 		ComposeService:   "app",
 		ComposeDependsOn: []string{"redis"},
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create app service: %v", err)
-	}
+	testkit.NoErrf(t, err, "create app service: %v", err)
 
 	appSpec := app.Spec
 	appSpec.Image = "registry.push.example/fugue-apps/demo-app:new"
@@ -210,9 +167,7 @@ func TestForegroundActivateFailsDeployWithMissingComposeDependency(t *testing.T)
 		DesiredSpec:   &appSpec,
 		DesiredSource: &appSource,
 	})
-	if err != nil {
-		t.Fatalf("create app deploy: %v", err)
-	}
+	testkit.NoErrf(t, err, "create app deploy: %v", err)
 
 	var q operationqueue.Queue
 
@@ -223,15 +178,9 @@ func TestForegroundActivateFailsDeployWithMissingComposeDependency(t *testing.T)
 	}
 
 	op, err := stateStore.GetOperation(appDeploy.ID)
-	if err != nil {
-		t.Fatalf("get blocked deploy: %v", err)
-	}
-	if op.Status != model.OperationStatusFailed {
-		t.Fatalf("expected blocked deploy status %q, got %q", model.OperationStatusFailed, op.Status)
-	}
-	if !strings.Contains(op.ErrorMessage, `compose dependency "redis"`) {
-		t.Fatalf("expected compose dependency failure message, got %q", op.ErrorMessage)
-	}
+	testkit.NoErrf(t, err, "get blocked deploy: %v", err)
+	testkit.Requiref(t, op.Status == model.OperationStatusFailed, "expected blocked deploy status %q, got %q", model.OperationStatusFailed, op.Status)
+	testkit.Requiref(t, strings.Contains(op.ErrorMessage, `compose dependency "redis"`), "expected compose dependency failure message, got %q", op.ErrorMessage)
 }
 
 func TestForegroundActivateCancelsBlockedComposeDeployAndClaimsQueuedDelete(t *testing.T) {
@@ -240,13 +189,9 @@ func TestForegroundActivateCancelsBlockedComposeDeployAndClaimsQueuedDelete(t *t
 	stateStore := newQueueContractStore(t, "")
 
 	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	testkit.NoErrf(t, err, "create tenant: %v", err)
 	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	testkit.NoErrf(t, err, "create project: %v", err)
 
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-app", "", model.AppSpec{
 		Image:     "registry.push.example/fugue-apps/demo-app:git-old",
@@ -259,9 +204,7 @@ func TestForegroundActivateCancelsBlockedComposeDeployAndClaimsQueuedDelete(t *t
 		ComposeService:   "app",
 		ComposeDependsOn: []string{"redis"},
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create app service: %v", err)
-	}
+	testkit.NoErrf(t, err, "create app service: %v", err)
 
 	redis, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-redis", "", model.AppSpec{
 		Image:     "registry.push.example/fugue-apps/demo-redis:git-old",
@@ -273,9 +216,7 @@ func TestForegroundActivateCancelsBlockedComposeDeployAndClaimsQueuedDelete(t *t
 		ImageRef:       "redis:7-alpine",
 		ComposeService: "redis",
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create redis service: %v", err)
-	}
+	testkit.NoErrf(t, err, "create redis service: %v", err)
 
 	redisSpec := redis.Spec
 	redisSource := *redis.Source
@@ -286,9 +227,7 @@ func TestForegroundActivateCancelsBlockedComposeDeployAndClaimsQueuedDelete(t *t
 		DesiredSpec:   &redisSpec,
 		DesiredSource: &redisSource,
 	})
-	if err != nil {
-		t.Fatalf("create redis import: %v", err)
-	}
+	testkit.NoErrf(t, err, "create redis import: %v", err)
 	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim redis import: %v", err)
 	} else if !found {
@@ -308,79 +247,51 @@ func TestForegroundActivateCancelsBlockedComposeDeployAndClaimsQueuedDelete(t *t
 		DesiredSpec:   &appSpec,
 		DesiredSource: &appSource,
 	})
-	if err != nil {
-		t.Fatalf("create app deploy: %v", err)
-	}
+	testkit.NoErrf(t, err, "create app deploy: %v", err)
 
 	deleteOp, err := stateStore.CreateOperation(model.Operation{
 		TenantID: tenant.ID,
 		Type:     model.OperationTypeDelete,
 		AppID:    app.ID,
 	})
-	if err != nil {
-		t.Fatalf("create queued delete: %v", err)
-	}
+	testkit.NoErrf(t, err, "create queued delete: %v", err)
 
 	var q operationqueue.Queue
 
 	claimed, found, err := q.Claim(stateStore.OperationQueue(), operationqueue.ForegroundActivate, nil, nil)
-	if err != nil {
-		t.Fatalf("claim after dependency failure: %v", err)
-	}
-	if !found {
-		t.Fatal("expected queued delete to become claimable after blocked deploy is canceled")
-	}
-	if claimed.ID != deleteOp.ID {
-		t.Fatalf("expected delete operation %s after dependency failure, got %s", deleteOp.ID, claimed.ID)
-	}
+	testkit.NoErrf(t, err, "claim after dependency failure: %v", err)
+	testkit.Require(t, found, "expected queued delete to become claimable after blocked deploy is canceled")
+	testkit.Requiref(t, claimed.ID == deleteOp.ID, "expected delete operation %s after dependency failure, got %s", deleteOp.ID, claimed.ID)
 
 	op, err := stateStore.GetOperation(appDeploy.ID)
-	if err != nil {
-		t.Fatalf("get blocked deploy: %v", err)
-	}
-	if op.Status != model.OperationStatusCanceled {
-		t.Fatalf("expected blocked deploy status %q, got %q", model.OperationStatusCanceled, op.Status)
-	}
-	if !strings.Contains(op.ResultMessage, "superseded by app deletion") {
-		t.Fatalf("expected deletion supersession reason, got %q", op.ResultMessage)
-	}
+	testkit.NoErrf(t, err, "get blocked deploy: %v", err)
+	testkit.Requiref(t, op.Status == model.OperationStatusCanceled, "expected blocked deploy status %q, got %q", model.OperationStatusCanceled, op.Status)
+	testkit.Requiref(t, strings.Contains(op.ResultMessage, "superseded by app deletion"), "expected deletion supersession reason, got %q", op.ResultMessage)
 }
 
 func TestPendingDeleteCancelsStuckDeployBeforeClaim(t *testing.T) {
 	for _, running := range []bool{false, true} {
 		s := newQueueContractStore(t, strconv.FormatBool(running))
 		tenant, err := s.CreateTenant("example")
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		project, err := s.CreateProject(tenant.ID, "example", "")
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		app, err := s.CreateApp(tenant.ID, project.ID, "example", "", model.AppSpec{RuntimeID: "runtime_managed_shared", Image: "example/image:latest", Replicas: 1, Ports: []int{8080}})
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		deploy, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec})
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		if running {
 			if _, ok, err := s.TryClaimPendingOperation(deploy.ID); err != nil || !ok {
 				t.Fatalf("claim %v %v", ok, err)
 			}
 		}
 		deletion, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDelete})
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		var q operationqueue.Queue
 		if claimed, found, err := q.Claim(s.OperationQueue(), operationqueue.ForegroundActivate, nil, nil); err != nil || !found || claimed.ID != deletion.ID {
 			t.Fatalf("deletion claim: %s, found=%v, err=%v", claimed.ID, found, err)
 		}
 		op, err := s.GetOperation(deploy.ID)
-		if err != nil || op.Status != model.OperationStatusCanceled {
-			t.Fatalf("deploy still active: %+v %v", op, err)
-		}
+		testkit.Requiref(t, !(err != nil || op.Status != model.OperationStatusCanceled), "deploy still active: %+v %v", op, err)
 	}
 }

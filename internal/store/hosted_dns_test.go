@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestHostedDNSFlattenObservationFencesConcurrentIntent(t *testing.T) {
@@ -57,11 +58,9 @@ $1,$2,$3,$4,$5,$6,'["1.1.1.1"]'::jsonb,'[]'::jsonb,$7,$8,$9,'','')`,
 	}
 	current, err := s.GetDNSRecord(zone.ID, record.ID)
 	mustNoErr(t, err)
-	if current.TTL != 420 || current.FlattenTarget != "new.example.net" ||
+	testkit.Requiref(t, !(current.TTL != 420 || current.FlattenTarget != "new.example.net" ||
 		len(current.FlattenedA) != 1 || current.FlattenedA[0] != "1.1.1.1" ||
-		!current.UpdatedAt.After(changedIntent.UpdatedAt) {
-		t.Fatalf("wrong persisted intent or answer: %+v", current)
-	}
+		!current.UpdatedAt.After(changedIntent.UpdatedAt)), "wrong persisted intent or answer: %+v", current)
 	if changed, err := commit(changedIntent); err != nil || changed {
 		t.Fatalf("competing observation reused a consumed revision: changed=%t err=%v", changed, err)
 	}
@@ -95,15 +94,11 @@ func TestHostedDNSZonesAreTenantScoped(t *testing.T) {
 
 	zones, err := s.ListHostedZones(a, false)
 	mustNoErr(t, err)
-	if len(zones) != 1 || zones[0].ZoneName != "example.com" {
-		t.Fatalf("expected tenant scoped zones, got %+v", zones)
-	}
+	testkit.Requiref(t, !(len(zones) != 1 || zones[0].ZoneName != "example.com"), "expected tenant scoped zones, got %+v", zones)
 
 	allZones, err := s.ListHostedZones("", true)
 	mustNoErr(t, err)
-	if len(allZones) != 2 {
-		t.Fatalf("expected platform admin to see both zones, got %+v", allZones)
-	}
+	testkit.Requiref(t, len(allZones) == 2, "expected platform admin to see both zones, got %+v", allZones)
 }
 
 func TestHostedDNSPatchKeepsObservationCommittedWhileWaitingForZone(t *testing.T) {
@@ -138,10 +133,8 @@ func TestHostedDNSPatchKeepsObservationCommittedWhileWaitingForZone(t *testing.T
 	defer ticker.Stop()
 	for {
 		var waiting bool
-		if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%fugue_dns_zones%FOR UPDATE%')`).Scan(&waiting); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%fugue_dns_zones%FOR UPDATE%')`).Scan(&waiting))
 		if waiting {
 			break
 		}
@@ -187,9 +180,7 @@ func TestHostedDNSRecordConflictsProtectSystemRecords(t *testing.T) {
 		Source: model.DNSRecordSourceUser,
 		Status: model.DNSRecordStatusActive,
 	}, true)
-	if !errors.Is(err, ErrConflict) {
-		t.Fatalf("expected system record conflict, got %v", err)
-	}
+	testkit.Requiref(t, errors.Is(err, ErrConflict), "expected system record conflict, got %v", err)
 }
 
 func TestHostedDNSRecordConflictsRejectApexAddressPublishers(t *testing.T) {
@@ -212,9 +203,7 @@ func TestHostedDNSRecordConflictsRejectApexAddressPublishers(t *testing.T) {
 		Source: model.DNSRecordSourceUser,
 		Status: model.DNSRecordStatusActive,
 	}, false)
-	if !errors.Is(err, ErrConflict) {
-		t.Fatalf("expected apex A/ALIAS conflict, got %v", err)
-	}
+	testkit.Requiref(t, errors.Is(err, ErrConflict), "expected apex A/ALIAS conflict, got %v", err)
 }
 
 func TestHostedDNSRecordsDeleteBySourceRef(t *testing.T) {
@@ -241,9 +230,7 @@ func TestHostedDNSRecordsDeleteBySourceRef(t *testing.T) {
 
 	deleted, err := s.DeleteDNSRecordsBySourceRef(zone.ID, model.DNSRecordSourceAppDomain, model.DNSRecordSourceRefTypeAppDomain, "example.com")
 	mustNoErr(t, err)
-	if len(deleted) != 1 || deleted[0].ID != managed.ID {
-		t.Fatalf("expected only managed source ref record to be deleted, got %+v", deleted)
-	}
+	testkit.Requiref(t, !(len(deleted) != 1 || deleted[0].ID != managed.ID), "expected only managed source ref record to be deleted, got %+v", deleted)
 	if _, err := s.GetDNSRecord(zone.ID, manual.ID); err != nil {
 		t.Fatalf("manual record must survive source ref delete: %v", err)
 	}

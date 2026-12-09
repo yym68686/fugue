@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"net"
@@ -48,9 +49,7 @@ func TestDeclaredWorkerTransportRejectsAmbiguousOrOffNodeInputs(t *testing.T) {
 			change(&c, &v)
 			b, _ := json.Marshal(v)
 			c.WorkerTransport = string(b)
-			if c.prepareWorkerTransport() == nil {
-				t.Fatal("accepted invalid transport")
-			}
+			testkit.Require(t, c.prepareWorkerTransport() != nil, "accepted invalid transport")
 		})
 	}
 	c, v := transportFixture()
@@ -63,13 +62,9 @@ func TestDeclaredWorkerTransportRejectsAmbiguousOrOffNodeInputs(t *testing.T) {
 	wrong.HTTPS = 6443
 	unregistered, _ := json.Marshal(wrong)
 	c.WorkerTransport = string(unregistered)
-	if c.prepareWorkerTransport() == nil {
-		t.Fatal("selected an unregistered node port")
-	}
+	testkit.Require(t, c.prepareWorkerTransport() != nil, "selected an unregistered node port")
 	c.WorkerTransport = strings.Replace(string(b), "{", "{\"node\":\"wrong\",", 1)
-	if c.prepareWorkerTransport() == nil {
-		t.Fatal("duplicate field accepted")
-	}
+	testkit.Require(t, c.prepareWorkerTransport() != nil, "duplicate field accepted")
 }
 
 func TestFixedWorkerTransportSelectsOnlyTheTwoDeclaredImages(t *testing.T) {
@@ -79,15 +74,11 @@ func TestFixedWorkerTransportSelectsOnlyTheTwoDeclaredImages(t *testing.T) {
 	set := func() {
 		t.Helper()
 		raw, err := json.Marshal(v)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		c.WorkerTransport = string(raw)
 	}
 	set()
-	if err := c.prepareWorkerTransport(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, c.prepareWorkerTransport())
 	if len(c.workerTargets) != 2 {
 		t.Fatalf("fixed transport bound %d endpoints, want two", len(c.workerTargets))
 	}
@@ -137,9 +128,7 @@ func TestNodeOverlapReusesLogicalSlotWithoutDroppingEitherRetainedTLSStream(t *t
 	}
 	front := NewService(c, log.New(io.Discard, "", 0))
 	ln, e := net.Listen("tcp4", "127.0.0.1:0")
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	done := make(chan struct{})
 	var wg sync.WaitGroup
 	go func() {
@@ -175,9 +164,7 @@ func TestNodeOverlapReusesLogicalSlotWithoutDroppingEitherRetainedTLSStream(t *t
 	}
 	dial := func() *stream {
 		conn, e := tls.DialWithDialer(&net.Dialer{Timeout: 2 * time.Second}, "tcp4", ln.Addr().String(), &tls.Config{RootCAs: roots, ServerName: "example.com", MinVersion: tls.VersionTLS12})
-		if e != nil {
-			t.Fatal(e)
-		}
+		testkit.Require(t, e == nil, e)
 		t.Cleanup(func() { conn.Close() })
 		return &stream{conn, bufio.NewReader(conn)}
 	}
@@ -188,14 +175,10 @@ func TestNodeOverlapReusesLogicalSlotWithoutDroppingEitherRetainedTLSStream(t *t
 			t.Fatal(e)
 		}
 		r, e := http.ReadResponse(s.reader, nil)
-		if e != nil {
-			t.Fatal(e)
-		}
+		testkit.Require(t, e == nil, e)
 		b, e := io.ReadAll(r.Body)
 		r.Body.Close()
-		if e != nil || string(b) != want {
-			t.Fatalf("same TLS stream: got %q, want %q, error %v", b, want, e)
-		}
+		testkit.Requiref(t, !(e != nil || string(b) != want), "same TLS stream: got %q, want %q, error %v", b, want, e)
 	}
 	change(ActivationOperationInit, 0, "a", v.Retained[0])
 	a := dial()

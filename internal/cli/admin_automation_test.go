@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestAdminAutomationCommands(t *testing.T) {
@@ -100,7 +101,5 @@ func TestAdminAutomationCommands(t *testing.T) {
 	}
 	var jsonResponse model.AutomationPolicyListResponse
 	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &jsonResponse))
-	if len(jsonResponse.Policies) != 1 || jsonResponse.GeneratedAt.IsZero() {
-		t.Fatalf("unexpected json list response: %+v", jsonResponse)
-	}
+	testkit.Requiref(t, !(len(jsonResponse.Policies) != 1 || jsonResponse.GeneratedAt.IsZero()), "unexpected json list response: %+v", jsonResponse)
 }

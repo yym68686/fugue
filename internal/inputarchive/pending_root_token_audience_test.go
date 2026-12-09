@@ -2,6 +2,7 @@ package inputarchive
 
 import (
 	"encoding/base64"
+	"fugue/internal/testkit"
 	"testing"
 )
 
@@ -20,8 +21,6 @@ func TestPodTokenAudienceCannotBeInferredFromReviewIntersection(t *testing.T) {
 		{`{"aud":["reader"]}`, false},
 	} {
 		token := "eyJhbGciOiJFUzI1NiJ9." + base64.RawURLEncoding.EncodeToString([]byte(tc.payload)) + ".c2ln"
-		if PodTokenHasExclusiveAudience(token, "dedicated") != tc.valid {
-			t.Fatal(tc.payload)
-		}
+		testkit.Require(t, PodTokenHasExclusiveAudience(token, "dedicated") == tc.valid, tc.payload)
 	}
 }

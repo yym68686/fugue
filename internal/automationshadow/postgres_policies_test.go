@@ -11,6 +11,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
 )
 
@@ -22,13 +23,9 @@ func TestPostgresShadowPoliciesAreReadOnlyAndProjected(t *testing.T) {
 	dsn := testpostgres.Database(t, "")
 	state := store.New(dsn)
 	t.Cleanup(func() { _ = state.Close() })
-	if err := state.BootstrapSchema(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, state.BootstrapSchema())
 	admin, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer admin.Close()
 	exec := func(query string) {
 		t.Helper()
@@ -51,9 +48,7 @@ VALUES
 	exec("CREATE ROLE " + role)
 	defer exec("DROP OWNED BY " + role + "; DROP ROLE " + role)
 	db, err := sql.Open("pgx", dsn+"&role="+name)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer db.Close()
 	projection := PostgresPolicies{DB: db}
 	if _, err := projection.ListAutomationShadowPolicies(ctx); err == nil {
@@ -74,9 +69,7 @@ VALUES
 	if err != nil || len(rows) != 3 {
 		t.Fatalf("cannot read ordered projection: rows=%d err=%v", len(rows), err)
 	}
-	if rows[0].ID != "disabled" || rows[0].Mode != model.GatePolicyModeDisabled || len(rows[0].Rules) != 0 ||
+	testkit.Requiref(t, !(rows[0].ID != "disabled" || rows[0].Mode != model.GatePolicyModeDisabled || len(rows[0].Rules) != 0 ||
 		rows[1].ID != "shadow-a" || rows[1].Generation != 4 || len(rows[1].Rules) != 1 || rows[1].Rules[0].ID != "rule-a" ||
-		rows[2].ID != "shadow-z" {
-		t.Fatalf("policy order, evaluation input or redaction changed: %+v", rows)
-	}
+		rows[2].ID != "shadow-z"), "policy order, evaluation input or redaction changed: %+v", rows)
 }

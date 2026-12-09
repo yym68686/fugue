@@ -1,6 +1,7 @@
 package edgequality
 
 import "testing"
+import "fugue/internal/testkit"
 
 func failureAwareFixture() Snapshot {
 	snapshot := networkFixture()
@@ -21,9 +22,7 @@ func failureAwareFixture() Snapshot {
 func TestFailureAwareComparisonDoesNotRequireFailingDownloadsToComplete(t *testing.T) {
 	snapshot := failureAwareFixture()
 	current := evaluateTest(t, snapshot)
-	if current.Hypothesis != "switch" || current.ProposedEdgeID != "edge-b" || current.SustainedBuckets != snapshot.Policy.RequiredBuckets {
-		t.Fatal("explicit repeated transfer failures froze a healthy alternative", current)
-	}
+	testkit.Require(t, !(current.Hypothesis != "switch" || current.ProposedEdgeID != "edge-b" || current.SustainedBuckets != snapshot.Policy.RequiredBuckets), "explicit repeated transfer failures froze a healthy alternative", current)
 	snapshot.Policy.Version = DeliveryNetworkPolicyVersion
 	historical, err := Capture(snapshot)
 	if err != nil || historical.Result.Hypothesis != "hold" {
@@ -66,8 +65,6 @@ func TestFailureAwareCohortsBoundUnknownWithoutIgnoringProvenDisagreement(t *tes
 		}
 		snapshot.Observations = append(snapshot.Observations, additional...)
 		result := evaluateTest(t, snapshot)
-		if enough && result.Hypothesis != "hold" || !enough && result.Hypothesis != "switch" {
-			t.Fatal("cohort evidence was treated as either an invented veto or ignored disagreement", enough, result)
-		}
+		testkit.Require(t, !(enough && result.Hypothesis != "hold" || !enough && result.Hypothesis != "switch"), "cohort evidence was treated as either an invented veto or ignored disagreement", enough, result)
 	}
 }

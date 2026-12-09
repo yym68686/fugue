@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 type managedPostgresResizeFixture struct {
@@ -114,16 +115,12 @@ func TestManagedPostgresCPULimitAutoResizeRequiresSystemActorAndOwner(t *testing
 	}
 	request.RequestedByType = model.ActorTypeSystem
 	op, result, err := f.store.CreateOperationWithResult(request)
-	if err != nil || !result.Created {
-		t.Fatalf("authorized enrolled system operation was rejected: result=%+v err=%v", result, err)
-	}
+	testkit.Requiref(t, !(err != nil || !result.Created), "authorized enrolled system operation was rejected: result=%+v err=%v", result, err)
 	if _, err := f.store.CompleteManagedOperation(op.ID, "", "verified in-place CPU limit resize"); err != nil {
 		t.Fatal(err)
 	}
 	service, err := f.store.GetBackingService(f.service.ID)
-	if err != nil || service.OwnerAppID != f.app.ID || *service.Spec.Postgres.RuntimeResources != target || *service.Spec.Postgres.Resources != f.bootstrap {
-		t.Fatalf("limit resize changed ownership/bootstrap or lost runtime target: service=%+v err=%v", service, err)
-	}
+	testkit.Requiref(t, !(err != nil || service.OwnerAppID != f.app.ID || *service.Spec.Postgres.RuntimeResources != target || *service.Spec.Postgres.Resources != f.bootstrap), "limit resize changed ownership/bootstrap or lost runtime target: service=%+v err=%v", service, err)
 	mutatePostgresResizeService(t, f, func(s *model.BackingService) { s.OwnerAppID = "" })
 	request.DesiredSpec.Postgres.RuntimeResources = &target
 	if _, _, err := f.store.CreateOperationWithResult(request); !errors.Is(err, ErrConflict) {
@@ -175,9 +172,7 @@ func TestManagedPostgresMemoryResizeStandaloneRequiresSystemActorAndExclusiveBin
 		t.Fatal(err)
 	}
 	service, err := f.store.GetBackingService(f.service.ID)
-	if err != nil || service.OwnerAppID != "" || *service.Spec.Postgres.Resources != f.bootstrap || *service.Spec.Postgres.RuntimeResources != target {
-		t.Fatalf("resize changed ownership/bootstrap or lost runtime target: service=%+v err=%v", service, err)
-	}
+	testkit.Requiref(t, !(err != nil || service.OwnerAppID != "" || *service.Spec.Postgres.Resources != f.bootstrap || *service.Spec.Postgres.RuntimeResources != target), "resize changed ownership/bootstrap or lost runtime target: service=%+v err=%v", service, err)
 	addPostgresResizeBinding(t, f)
 	target.MemoryMebibytes = 320
 	request.DesiredSpec.Postgres.RuntimeResources = &target
@@ -197,31 +192,23 @@ func TestManagedPostgresResizePersistsOnlyExactRuntimeTarget(t *testing.T) {
 
 	created, result, err := f.store.CreateOperationWithResult(managedPostgresResizeOperation(f, target))
 	mustNoErr(t, err)
-	if !result.Created || created.Status != model.OperationStatusPending || created.ExecutionMode != model.ExecutionModeManaged {
-		t.Fatalf("resize operation was not queued for the managed controller: op=%+v result=%+v", created, result)
-	}
-	if created.ServiceID != f.service.ID || created.SourceRuntimeID != model.DefaultManagedRuntimeID ||
+	testkit.Requiref(t, !(!result.Created || created.Status != model.OperationStatusPending || created.ExecutionMode != model.ExecutionModeManaged), "resize operation was not queued for the managed controller: op=%+v result=%+v", created, result)
+	testkit.Requiref(t, !(created.ServiceID != f.service.ID || created.SourceRuntimeID != model.DefaultManagedRuntimeID ||
 		created.TargetRuntimeID != model.DefaultManagedRuntimeID || created.DesiredReplicas != nil ||
-		created.DesiredSource != nil || created.DesiredOriginSource != nil {
-		t.Fatalf("resize operation retained caller-controlled routing/source state: %+v", created)
-	}
+		created.DesiredSource != nil || created.DesiredOriginSource != nil), "resize operation retained caller-controlled routing/source state: %+v", created)
 	if created.DesiredSpec == nil || created.DesiredSpec.Postgres == nil ||
 		created.DesiredSpec.Postgres.RuntimeResources == nil ||
 		*created.DesiredSpec.Postgres.RuntimeResources != target {
 		t.Fatalf("resize operation lost the exact runtime target: %+v", created.DesiredSpec)
 	}
-	if created.DesiredSpec.Image != baselineApp.Spec.Image || created.DesiredSpec.Replicas != baselineApp.Spec.Replicas ||
-		created.DesiredSpec.RuntimeID != baselineApp.Spec.RuntimeID || created.DesiredSpec.Env["MUTATED"] != "" {
-		t.Fatalf("resize operation accepted caller-controlled app changes: %+v", created.DesiredSpec)
-	}
+	testkit.Requiref(t, !(created.DesiredSpec.Image != baselineApp.Spec.Image || created.DesiredSpec.Replicas != baselineApp.Spec.Replicas ||
+		created.DesiredSpec.RuntimeID != baselineApp.Spec.RuntimeID || created.DesiredSpec.Env["MUTATED"] != ""), "resize operation accepted caller-controlled app changes: %+v", created.DesiredSpec)
 	if created.DesiredSpec.Postgres.Resources == nil || *created.DesiredSpec.Postgres.Resources != f.bootstrap {
 		t.Fatalf("resize operation changed the CNPG bootstrap template: %+v", created.DesiredSpec.Postgres.Resources)
 	}
 	queuedService, err := f.store.GetBackingService(f.service.ID)
 	mustNoErr(t, err)
-	if !reflect.DeepEqual(queuedService.Spec, baselineService.Spec) {
-		t.Fatalf("queued resize changed persisted service before completion: before=%+v after=%+v", baselineService.Spec, queuedService.Spec)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(queuedService.Spec, baselineService.Spec), "queued resize changed persisted service before completion: before=%+v after=%+v", baselineService.Spec, queuedService.Spec)
 
 	malicious := baselineApp.Spec
 	malicious.Image = "ghcr.io/attacker/completion:latest"
@@ -240,11 +227,9 @@ func TestManagedPostgresResizePersistsOnlyExactRuntimeTarget(t *testing.T) {
 		&model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "attacker/completion"},
 	)
 	mustNoErr(t, err)
-	if completed.Status != model.OperationStatusCompleted || completed.DesiredSpec == nil ||
+	testkit.Requiref(t, !(completed.Status != model.OperationStatusCompleted || completed.DesiredSpec == nil ||
 		completed.DesiredSpec.Postgres == nil || completed.DesiredSpec.Postgres.RuntimeResources == nil ||
-		*completed.DesiredSpec.Postgres.RuntimeResources != target {
-		t.Fatalf("completion replaced the server-owned resize target: %+v", completed)
-	}
+		*completed.DesiredSpec.Postgres.RuntimeResources != target), "completion replaced the server-owned resize target: %+v", completed)
 
 	afterService, err := f.store.GetBackingService(f.service.ID)
 	mustNoErr(t, err)
@@ -256,16 +241,12 @@ func TestManagedPostgresResizePersistsOnlyExactRuntimeTarget(t *testing.T) {
 	afterPostgres := model.CloneAppPostgresSpec(afterService.Spec.Postgres)
 	beforePostgres.RuntimeResources = nil
 	afterPostgres.RuntimeResources = nil
-	if !reflect.DeepEqual(beforePostgres, afterPostgres) {
-		t.Fatalf("resize completion changed bootstrap or database identity: before=%+v after=%+v", beforePostgres, afterPostgres)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(beforePostgres, afterPostgres), "resize completion changed bootstrap or database identity: before=%+v after=%+v", beforePostgres, afterPostgres)
 	afterApp, err := f.store.GetApp(f.app.ID)
 	mustNoErr(t, err)
-	if !reflect.DeepEqual(afterApp.Spec, baselineApp.Spec) || !reflect.DeepEqual(afterApp.Status, baselineApp.Status) ||
+	testkit.Requiref(t, !(!reflect.DeepEqual(afterApp.Spec, baselineApp.Spec) || !reflect.DeepEqual(afterApp.Status, baselineApp.Status) ||
 		!afterApp.UpdatedAt.Equal(baselineApp.UpdatedAt) || !reflect.DeepEqual(afterApp.Source, baselineApp.Source) ||
-		!reflect.DeepEqual(afterApp.BuildSource, baselineApp.BuildSource) || !reflect.DeepEqual(afterApp.OriginSource, baselineApp.OriginSource) {
-		t.Fatalf("database resize changed app state: before=%+v after=%+v", baselineApp, afterApp)
-	}
+		!reflect.DeepEqual(afterApp.BuildSource, baselineApp.BuildSource) || !reflect.DeepEqual(afterApp.OriginSource, baselineApp.OriginSource)), "database resize changed app state: before=%+v after=%+v", baselineApp, afterApp)
 
 	reopened := newStoreTestDatabase(t, f.path)
 	persisted, err := reopened.GetBackingService(f.service.ID)
@@ -276,11 +257,9 @@ func TestManagedPostgresResizePersistsOnlyExactRuntimeTarget(t *testing.T) {
 	}
 	persistedOperation, err := reopened.GetOperation(completed.ID)
 	mustNoErr(t, err)
-	if persistedOperation.DesiredSpec == nil || persistedOperation.DesiredSpec.Postgres == nil ||
+	testkit.Requiref(t, !(persistedOperation.DesiredSpec == nil || persistedOperation.DesiredSpec.Postgres == nil ||
 		persistedOperation.DesiredSpec.Postgres.RuntimeResources == nil ||
-		*persistedOperation.DesiredSpec.Postgres.RuntimeResources != target {
-		t.Fatalf("resize operation target did not survive JSON persistence: %+v", persistedOperation)
-	}
+		*persistedOperation.DesiredSpec.Postgres.RuntimeResources != target), "resize operation target did not survive JSON persistence: %+v", persistedOperation)
 }
 
 func TestManagedPostgresResizeRetryIsExactAndManaged(t *testing.T) {
@@ -289,23 +268,17 @@ func TestManagedPostgresResizeRetryIsExactAndManaged(t *testing.T) {
 	target := managedPostgresResizeTarget()
 	request := managedPostgresResizeOperation(f, target)
 	created, result, err := f.store.CreateOperationWithResult(request)
-	if err != nil || !result.Created {
-		t.Fatalf("create first resize operation: op=%+v result=%+v err=%v", created, result, err)
-	}
+	testkit.Requiref(t, !(err != nil || !result.Created), "create first resize operation: op=%+v result=%+v err=%v", created, result, err)
 	reused, result, err := f.store.CreateOperationWithResult(request)
-	if err != nil || result.Created || reused.ID != created.ID {
-		t.Fatalf("exact retry did not reuse active resize: first=%+v retry=%+v result=%+v err=%v", created, reused, result, err)
-	}
+	testkit.Requiref(t, !(err != nil || result.Created || reused.ID != created.ID), "exact retry did not reuse active resize: first=%+v retry=%+v result=%+v err=%v", created, reused, result, err)
 	changed := target
 	changed.CPUMilliCores++
 	if returned, result, err := f.store.CreateOperationWithResult(managedPostgresResizeOperation(f, changed)); !errors.Is(err, ErrConflict) || returned.ID != "" || returned.DesiredSpec != nil || result.Created {
 		t.Fatalf("changed active resize did not fail closed: op=%+v result=%+v err=%v", returned, result, err)
 	}
 	claimed, found, err := f.store.TryClaimPendingOperation(created.ID)
-	if err != nil || !found || claimed.Status != model.OperationStatusRunning ||
-		claimed.ExecutionMode != model.ExecutionModeManaged || claimed.AssignedRuntimeID != "" {
-		t.Fatalf("resize escaped the managed controller: op=%+v found=%t err=%v", claimed, found, err)
-	}
+	testkit.Requiref(t, !(err != nil || !found || claimed.Status != model.OperationStatusRunning ||
+		claimed.ExecutionMode != model.ExecutionModeManaged || claimed.AssignedRuntimeID != ""), "resize escaped the managed controller: op=%+v found=%t err=%v", claimed, found, err)
 }
 
 func TestManagedPostgresResizeRejectsIncompleteOrUnsafeIntent(t *testing.T) {
@@ -415,12 +388,8 @@ func TestManagedPostgresResizeRejectsIncompleteOrUnsafeIntent(t *testing.T) {
 			before, err := f.store.ListOperationsByApp(f.tenant.ID, false, f.app.ID)
 			mustNoErr(t, err)
 			created, result, err := f.store.CreateOperationWithResult(op)
-			if !errors.Is(err, test.want) {
-				t.Fatalf("expected %v, got %v", test.want, err)
-			}
-			if created.ID != "" || created.DesiredSpec != nil || result.Created {
-				t.Fatalf("rejected resize leaked an operation: op=%+v result=%+v", created, result)
-			}
+			testkit.Requiref(t, errors.Is(err, test.want), "expected %v, got %v", test.want, err)
+			testkit.Requiref(t, !(created.ID != "" || created.DesiredSpec != nil || result.Created), "rejected resize leaked an operation: op=%+v result=%+v", created, result)
 			after, listErr := f.store.ListOperationsByApp(f.tenant.ID, false, f.app.ID)
 			if listErr != nil || len(after) != len(before) {
 				t.Fatalf("rejected resize changed operation count: before=%d after=%d err=%v", len(before), len(after), listErr)
@@ -450,7 +419,5 @@ func TestManagedPostgresResizePreservesUnlimitedCPU(t *testing.T) {
 	target := managedPostgresResizeTarget()
 	target.CPULimitMilliCores = 0
 	op, result, err := f.store.CreateOperationWithResult(managedPostgresResizeOperation(f, target))
-	if err != nil || !result.Created || op.DesiredSpec.Postgres.RuntimeResources.CPULimitMilliCores != 0 {
-		t.Fatalf("unlimited CPU preservation rejected: op=%+v result=%+v err=%v", op, result, err)
-	}
+	testkit.Requiref(t, !(err != nil || !result.Created || op.DesiredSpec.Postgres.RuntimeResources.CPULimitMilliCores != 0), "unlimited CPU preservation rejected: op=%+v result=%+v err=%v", op, result, err)
 }

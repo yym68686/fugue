@@ -1,6 +1,7 @@
 package declarativerelease
 
 import (
+	"fugue/internal/testkit"
 	"os"
 	"reflect"
 	"testing"
@@ -16,12 +17,8 @@ func TestSharedReleaseProofSelectsBothRuntimeObservers(t *testing.T) {
 	mustNoErr(t, err)
 	var got []string
 	for _, release := range p.Releases {
-		if !reflect.DeepEqual(release.ChangedPaths, []string{"internal/releaseproof/readiness.go"}) {
-			t.Fatalf("shared readiness gate missing from %s lane: %v", release.ComponentID, release.ChangedPaths)
-		}
+		testkit.Requiref(t, reflect.DeepEqual(release.ChangedPaths, []string{"internal/releaseproof/readiness.go"}), "shared readiness gate missing from %s lane: %v", release.ComponentID, release.ChangedPaths)
 		got = append(got, release.ComponentID)
 	}
-	if !reflect.DeepEqual(got, []string{"api", "controller"}) {
-		t.Fatalf("readiness gate change must rebuild both observers only: %v", got)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(got, []string{"api", "controller"}), "readiness gate change must rebuild both observers only: %v", got)
 }

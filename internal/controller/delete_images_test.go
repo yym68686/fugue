@@ -10,6 +10,7 @@ import (
 	"fugue/internal/appimages"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestExecuteManagedDeleteOperationDeletesOnlyExclusiveManagedImages(t *testing.T) {
@@ -94,12 +95,8 @@ func TestExecuteManagedDeleteOperationDeletesOnlyExclusiveManagedImages(t *testi
 	mustNoErr(t, err)
 	claimed, found, err := stateStore.ClaimNextPendingOperation()
 	mustNoErr(t, err)
-	if !found {
-		t.Fatal("expected delete operation to be claimable")
-	}
-	if claimed.ID != deleteOp.ID {
-		t.Fatalf("expected claimed delete operation %s, got %s", deleteOp.ID, claimed.ID)
-	}
+	testkit.Require(t, found, "expected delete operation to be claimable")
+	testkit.Requiref(t, claimed.ID == deleteOp.ID, "expected claimed delete operation %s, got %s", deleteOp.ID, claimed.ID)
 
 	deletedRefs := make(chan string, 4)
 	svc := &Service{
@@ -120,7 +117,5 @@ func TestExecuteManagedDeleteOperationDeletesOnlyExclusiveManagedImages(t *testi
 		pushBase + "/fugue-apps/example-demo:git-old",
 	}
 	gotDeletedRefs := waitForDeletedRefs(t, deletedRefs, len(wantDeletedRefs))
-	if !reflect.DeepEqual(gotDeletedRefs, wantDeletedRefs) {
-		t.Fatalf("expected deleted refs %v, got %v", wantDeletedRefs, gotDeletedRefs)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(gotDeletedRefs, wantDeletedRefs), "expected deleted refs %v, got %v", wantDeletedRefs, gotDeletedRefs)
 }

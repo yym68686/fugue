@@ -6,6 +6,7 @@ import (
 	"fugue/internal/api/internal/routeobservation"
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestEdgeRouteInventoryFallbackReasonIsFailClosedOutsideLegacyAuthority(t *testing.T) {
@@ -24,9 +25,7 @@ func TestEdgeRouteInventoryFallbackReasonIsFailClosedOutsideLegacyAuthority(t *t
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			got := edgeRouteInventoryFallbackReason(test.inventory, test.nodes, model.EdgeActivationState{RouteAuthority: test.authority}, nil)
-			if got != test.wantReason {
-				t.Fatalf("fallback reason=%q, want %q", got, test.wantReason)
-			}
+			testkit.Requiref(t, got == test.wantReason, "fallback reason=%q, want %q", got, test.wantReason)
 		})
 	}
 }

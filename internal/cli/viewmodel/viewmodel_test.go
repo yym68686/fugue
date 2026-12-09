@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestViewModelsNormalStateAndFieldMapping(t *testing.T) {
@@ -69,43 +70,27 @@ func TestViewModelsNormalStateAndFieldMapping(t *testing.T) {
 	}
 
 	route := NewRoutePathFromApp(app)
-	if route.State.Kind != StateReady || route.PublicURL != "https://web.example.com" || route.Tone != TonePositive {
-		t.Fatalf("unexpected route view %+v", route)
-	}
+	testkit.Requiref(t, !(route.State.Kind != StateReady || route.PublicURL != "https://web.example.com" || route.Tone != TonePositive), "unexpected route view %+v", route)
 
 	timeline := NewOperationTimeline(operations)
-	if timeline.State.Kind != StateReady || timeline.ActiveCount != 1 || timeline.LatestID != "op_deploy" || len(timeline.Steps) != 2 {
-		t.Fatalf("unexpected timeline %+v", timeline)
-	}
-	if timeline.Steps[0].ID != "op_import" || timeline.Steps[1].ID != "op_deploy" || !timeline.Steps[1].Active {
-		t.Fatalf("unexpected timeline steps %+v", timeline.Steps)
-	}
+	testkit.Requiref(t, !(timeline.State.Kind != StateReady || timeline.ActiveCount != 1 || timeline.LatestID != "op_deploy" || len(timeline.Steps) != 2), "unexpected timeline %+v", timeline)
+	testkit.Requiref(t, !(timeline.Steps[0].ID != "op_import" || timeline.Steps[1].ID != "op_deploy" || !timeline.Steps[1].Active), "unexpected timeline steps %+v", timeline.Steps)
 
 	health := NewAppHealth(app, operations)
-	if health.State.Kind != StateReady || health.Name != "web" || health.Phase != "deployed" || health.Tone != TonePositive || health.Operations.ActiveCount != 1 {
-		t.Fatalf("unexpected app health %+v", health)
-	}
+	testkit.Requiref(t, !(health.State.Kind != StateReady || health.Name != "web" || health.Phase != "deployed" || health.Tone != TonePositive || health.Operations.ActiveCount != 1), "unexpected app health %+v", health)
 
 	project := model.Project{ID: "project_123", TenantID: "tenant_123", Name: "production", Description: "prod"}
 	workbench := NewProjectWorkbench(project, []model.App{app}, []model.BackingService{service}, operations)
-	if workbench.State.Kind != StateReady || workbench.AppCount != 1 || workbench.ServiceCount != 1 || workbench.OperationCount != 2 {
-		t.Fatalf("unexpected project workbench %+v", workbench)
-	}
+	testkit.Requiref(t, !(workbench.State.Kind != StateReady || workbench.AppCount != 1 || workbench.ServiceCount != 1 || workbench.OperationCount != 2), "unexpected project workbench %+v", workbench)
 
 	runtime := NewRuntimeCapacity(model.Runtime{ID: "runtime_a", Name: "runtime-a", Type: "external", Status: "active", ClusterNodeName: "node-a"})
-	if runtime.State.Kind != StateReady || runtime.Tone != TonePositive || runtime.ClusterNodeName != "node-a" {
-		t.Fatalf("unexpected runtime capacity %+v", runtime)
-	}
+	testkit.Requiref(t, !(runtime.State.Kind != StateReady || runtime.Tone != TonePositive || runtime.ClusterNodeName != "node-a"), "unexpected runtime capacity %+v", runtime)
 
 	diagnosis := NewOperationDiagnosisEvidence(model.OperationDiagnosis{Category: "deploy-runtime-failed", Summary: "deploy failed", Hint: "inspect logs", Evidence: []string{"pod failed"}})
-	if diagnosis.State.Kind != StateReady || diagnosis.Tone != ToneDanger || diagnosis.Category != "deploy-runtime-failed" || len(diagnosis.Evidence) != 1 {
-		t.Fatalf("unexpected diagnosis evidence %+v", diagnosis)
-	}
+	testkit.Requiref(t, !(diagnosis.State.Kind != StateReady || diagnosis.Tone != ToneDanger || diagnosis.Category != "deploy-runtime-failed" || len(diagnosis.Evidence) != 1), "unexpected diagnosis evidence %+v", diagnosis)
 
 	action := NewActionPlan("restart", "web", "project production", "POST /v1/apps/app_123/restart", "restart", false)
-	if action.State.Kind != StateReady || action.Action != "restart" || action.Target != "web" || action.APICall == "" {
-		t.Fatalf("unexpected action plan %+v", action)
-	}
+	testkit.Requiref(t, !(action.State.Kind != StateReady || action.Action != "restart" || action.Target != "web" || action.APICall == ""), "unexpected action plan %+v", action)
 }
 
 func TestAppHealthGreenRequiresCompleteFreshRuntimeEvidence(t *testing.T) {
@@ -170,9 +155,7 @@ func TestStoredDeployedWithoutObservationIsNotGreen(t *testing.T) {
 		Status: model.AppStatus{Phase: "deployed", CurrentReplicas: 1},
 	}
 	health := NewAppHealth(app, nil)
-	if health.Tone == TonePositive || health.Route.Tone == TonePositive {
-		t.Fatalf("stored deployed state without runtime evidence must not be green: %+v", health)
-	}
+	testkit.Requiref(t, !(health.Tone == TonePositive || health.Route.Tone == TonePositive), "stored deployed state without runtime evidence must not be green: %+v", health)
 }
 
 func TestViewModelsEmptyErrorAndPermissionStates(t *testing.T) {
@@ -197,15 +180,9 @@ func TestViewModelsEmptyErrorAndPermissionStates(t *testing.T) {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if tc.empty.Kind != StateEmpty || tc.empty.Message == "" {
-				t.Fatalf("expected empty state with message, got %+v", tc.empty)
-			}
-			if tc.errorState.Kind != StateError || tc.errorState.Message != "api unavailable" {
-				t.Fatalf("expected error state, got %+v", tc.errorState)
-			}
-			if tc.permission.Kind != StatePermission || tc.permission.Message != "forbidden" {
-				t.Fatalf("expected permission state, got %+v", tc.permission)
-			}
+			testkit.Requiref(t, !(tc.empty.Kind != StateEmpty || tc.empty.Message == ""), "expected empty state with message, got %+v", tc.empty)
+			testkit.Requiref(t, !(tc.errorState.Kind != StateError || tc.errorState.Message != "api unavailable"), "expected error state, got %+v", tc.errorState)
+			testkit.Requiref(t, !(tc.permission.Kind != StatePermission || tc.permission.Message != "forbidden"), "expected permission state, got %+v", tc.permission)
 		})
 	}
 }
@@ -214,21 +191,13 @@ func TestNewOperationTimelineEmpty(t *testing.T) {
 	t.Parallel()
 
 	timeline := NewOperationTimeline(nil)
-	if timeline.State.Kind != StateEmpty || len(timeline.Steps) != 0 || timeline.ActiveCount != 0 {
-		t.Fatalf("unexpected empty timeline %+v", timeline)
-	}
+	testkit.Requiref(t, !(timeline.State.Kind != StateEmpty || len(timeline.Steps) != 0 || timeline.ActiveCount != 0), "unexpected empty timeline %+v", timeline)
 }
 
 func TestPermissionErrorClassification(t *testing.T) {
 	t.Parallel()
 
-	if !IsPermissionError(PermissionDeniedError("workspace")) {
-		t.Fatal("expected wrapped permission error to classify")
-	}
-	if !IsPermissionError(errors.New("request failed: 403 forbidden")) {
-		t.Fatal("expected forbidden text to classify")
-	}
-	if IsPermissionError(errors.New("network unavailable")) {
-		t.Fatal("did not expect generic error to classify as permission")
-	}
+	testkit.Require(t, IsPermissionError(PermissionDeniedError("workspace")), "expected wrapped permission error to classify")
+	testkit.Require(t, IsPermissionError(errors.New("request failed: 403 forbidden")), "expected forbidden text to classify")
+	testkit.Require(t, !IsPermissionError(errors.New("network unavailable")), "did not expect generic error to classify as permission")
 }

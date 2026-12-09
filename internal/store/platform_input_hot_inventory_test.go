@@ -18,6 +18,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
 )
 
@@ -30,9 +31,7 @@ func hotInventoryTestDatabase(t *testing.T) (*sql.DB, string, string) {
 		dsn = testpostgres.Database(t, "")
 	}
 	u, err := url.Parse(dsn)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("requires disposable loopback fugue_test database")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires disposable loopback fugue_test database")
 	base, err := sql.Open("pgx", dsn)
 	mustNoErr(t, err)
 	t.Cleanup(func() { _ = base.Close() })
@@ -116,56 +115,36 @@ func TestHotInventoryPostgresUsesOneSnapshotAndDistinctRollbackGenerations(t *te
 	defer tx.Rollback()
 	// Establish the read snapshot, then change the serving root concurrently.
 	var version string
-	if err = tx.QueryRow(`SELECT pg_current_snapshot()::text`).Scan(&version); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, tx.QueryRow(`SELECT pg_current_snapshot()::text`).Scan(&version))
 	if _, err = db.Exec(`UPDATE fugue_platform_lkg_snapshots SET artifact_id='artifact-neutral-4',generation='artifact-neutral-4'`); err != nil {
 		t.Fatal(err)
 	}
 	report, err := compilerInputHotInventoryFromSnapshot(t.Context(), tx)
-	if err != nil || !report.CoherentMetadata || report.Snapshot != version || !report.Closure.MetadataComplete || report.Closure.RequiredLocalCopyBytes != 7 {
-		t.Fatal("coherent metadata/unique input accounting failed", report, err)
-	}
-	if !hotInventoryHasRoot(report, "current-lkg", "artifact-neutral-1") || hotInventoryHasRoot(report, "current-lkg", "artifact-neutral-4") {
-		t.Fatal("roots from different snapshots were combined", report)
-	}
+	testkit.Require(t, !(err != nil || !report.CoherentMetadata || report.Snapshot != version || !report.Closure.MetadataComplete || report.Closure.RequiredLocalCopyBytes != 7), "coherent metadata/unique input accounting failed", report, err)
+	testkit.Require(t, !(!hotInventoryHasRoot(report, "current-lkg", "artifact-neutral-1") || hotInventoryHasRoot(report, "current-lkg", "artifact-neutral-4")), "roots from different snapshots were combined", report)
 	for i := 1; i <= 3; i++ {
-		if !hotInventoryHasRoot(report, "rollback-history", fmt.Sprintf("artifact-neutral-%d", i)) {
-			t.Fatal("repeat verification/zero sequence hid an older rollback generation", report)
-		}
+		testkit.Require(t, hotInventoryHasRoot(report, "rollback-history", fmt.Sprintf("artifact-neutral-%d", i)), "repeat verification/zero sequence hid an older rollback generation", report)
 	}
-	if hotInventoryHasRoot(report, "rollback-history", "artifact-neutral-4") || report.BodyVerification || report.ReactivationProtected || report.RetirementAuthorized || report.Closure.LocalCopiesVerified || len(report.UncoveredSources) == 0 {
-		t.Fatal("metadata inventory granted full hot verification or retirement", report)
-	}
-	if err = tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.Require(t, !(hotInventoryHasRoot(report, "rollback-history", "artifact-neutral-4") || report.BodyVerification || report.ReactivationProtected || report.RetirementAuthorized || report.Closure.LocalCopiesVerified || len(report.UncoveredSources) == 0), "metadata inventory granted full hot verification or retirement", report)
+	testkit.NoErr(t, tx.Commit())
 	next, err := RunCompilerInputHotInventory(t.Context(), address)
-	if err != nil || !hotInventoryHasRoot(next, "current-lkg", "artifact-neutral-4") || next.Closure.PlanSHA256 == report.Closure.PlanSHA256 {
-		t.Fatal("changed hot root did not invalidate the plan", next, err)
-	}
+	testkit.Require(t, !(err != nil || !hotInventoryHasRoot(next, "current-lkg", "artifact-neutral-4") || next.Closure.PlanSHA256 == report.Closure.PlanSHA256), "changed hot root did not invalidate the plan", next, err)
 	// An active release pins a generation older than the minimum history set.
 	if _, err = db.Exec(`INSERT INTO fugue_platform_artifact_releases(id,artifact_id,artifact_kind,scope_key,generation,release_channel,status,pinned_rollback_generation,rollback_target_generation,candidate_generation,serving_unverified_generation,verified_lkg_generation,released_at,created_at,updated_at)
  VALUES('release-neutral','artifact-neutral-1','edge_route_bundle','scope-neutral','artifact-neutral-1','stable','active','artifact-neutral-4','artifact-neutral-3','artifact-neutral-2','artifact-neutral-2','artifact-neutral-3',now(),now(),now())`); err != nil {
 		t.Fatal(err)
 	}
 	next, err = RunCompilerInputHotInventory(t.Context(), address)
-	if err != nil || !next.Closure.MetadataComplete {
-		t.Fatal(next, err)
-	}
+	testkit.Require(t, !(err != nil || !next.Closure.MetadataComplete), next, err)
 	found := map[string]bool{}
 	for _, node := range next.Closure.Nodes {
 		if node.Identity.Kind == "generation" {
 			found[node.Identity.ID] = true
 		}
-		if node.Identity.Kind == "input" && node.Identity.ID != digest {
-			t.Fatal("invented an input identity", node)
-		}
+		testkit.Require(t, !(node.Identity.Kind == "input" && node.Identity.ID != digest), "invented an input identity", node)
 	}
 	for i := 1; i <= 4; i++ {
-		if !found[fmt.Sprintf("artifact-neutral-%d", i)] {
-			t.Fatal("release activation or rollback identity omitted", found)
-		}
+		testkit.Require(t, found[fmt.Sprintf("artifact-neutral-%d", i)], "release activation or rollback identity omitted", found)
 	}
 }
 
@@ -179,9 +158,7 @@ func TestHotInventoryPostgresRejectsPartialOrUntrustedProof(t *testing.T) {
 		t.Fatal(err)
 	}
 	report, err := RunCompilerInputHotInventory(t.Context(), address)
-	if err != nil || report.Closure.MetadataComplete || report.Closure.LocalCopiesVerified || len(report.Closure.Blockers) != 2 {
-		t.Fatal("LKG hash conflict or incomplete input coverage was hidden", report, err)
-	}
+	testkit.Require(t, !(err != nil || report.Closure.MetadataComplete || report.Closure.LocalCopiesVerified || len(report.Closure.Blockers) != 2), "LKG hash conflict or incomplete input coverage was hidden", report, err)
 	// Incorrect transaction isolation must fail before collecting any roots.
 	tx, err := db.BeginTx(t.Context(), nil)
 	mustNoErr(t, err)
@@ -209,23 +186,15 @@ func TestHotInventoryPostgresRootCensusDoesNotPretendToTraverseOrVerify(t *testi
 		t.Fatal(err)
 	}
 	report, err := RunCompilerInputHotRootsInventory(t.Context(), address)
-	if err != nil || !report.CoherentMetadata || !report.RootInventoryComplete || report.RootCounts["active-lane"] != 5000 || len(report.Closure.Roots) < 5000 {
-		t.Fatal("root census was truncated", report, err)
-	}
-	if report.Action != "archive-hot-roots" || report.TraversalPerformed || report.Closure.MetadataComplete || report.Closure.LocalCopiesVerified || report.BodyVerification || report.ReactivationProtected || report.RetirementAuthorized || report.Closure.PlanSHA256 != "" {
-		t.Fatal("a root census was exposed as a graph or retirement proof", report)
-	}
+	testkit.Require(t, !(err != nil || !report.CoherentMetadata || !report.RootInventoryComplete || report.RootCounts["active-lane"] != 5000 || len(report.Closure.Roots) < 5000), "root census was truncated", report, err)
+	testkit.Require(t, !(report.Action != "archive-hot-roots" || report.TraversalPerformed || report.Closure.MetadataComplete || report.Closure.LocalCopiesVerified || report.BodyVerification || report.ReactivationProtected || report.RetirementAuthorized || report.Closure.PlanSHA256 != ""), "a root census was exposed as a graph or retirement proof", report)
 	full, err := RunCompilerInputHotInventory(t.Context(), address)
-	if err != nil || !full.RootInventoryComplete || !full.TraversalPerformed || full.Closure.MetadataComplete || len(full.Closure.Blockers) != 1 {
-		t.Fatal("unresolved root was silently accepted by the full traversal", full, err)
-	}
+	testkit.Require(t, !(err != nil || !full.RootInventoryComplete || !full.TraversalPerformed || full.Closure.MetadataComplete || len(full.Closure.Blockers) != 1), "unresolved root was silently accepted by the full traversal", full, err)
 }
 
 func TestHotInventoryFailureStageDoesNotIncludeDriverText(t *testing.T) {
 	err := &compilerInputHotInventoryError{stage: "direct-active-lane", cause: fmt.Errorf("synthetic private DSN")}
-	if HotInventoryFailureStage(err) != "direct-active-lane" || strings.Contains(err.Error(), "private") || HotInventoryFailureStage(fmt.Errorf("synthetic private DSN")) != "connection-or-snapshot" {
-		t.Fatal("operator diagnostic exposed error details")
-	}
+	testkit.Require(t, !(HotInventoryFailureStage(err) != "direct-active-lane" || strings.Contains(err.Error(), "private") || HotInventoryFailureStage(fmt.Errorf("synthetic private DSN")) != "connection-or-snapshot"), "operator diagnostic exposed error details")
 }
 
 func TestHotInventoryPostgresUnexpiredEventsPreserveHashConflictsAndSnapshot(t *testing.T) {
@@ -244,28 +213,20 @@ func TestHotInventoryPostgresUnexpiredEventsPreserveHashConflictsAndSnapshot(t *
 	mustNoErr(t, err)
 	defer tx.Rollback()
 	roots, err := compilerInputUnexpiredLKGRoots(t.Context(), tx, compilerInputHotRootLimit)
-	if err != nil || len(roots) != 2 || roots[0].Reference.ExpectedHash == roots[1].Reference.ExpectedHash {
-		t.Fatal("dedup collapsed a conflicting binding or retained expired rows", roots, err)
-	}
+	testkit.Require(t, !(err != nil || len(roots) != 2 || roots[0].Reference.ExpectedHash == roots[1].Reference.ExpectedHash), "dedup collapsed a conflicting binding or retained expired rows", roots, err)
 	if _, err := db.Exec(`UPDATE fugue_platform_lkg_snapshot_history SET expires_at=now()+interval '1 day' WHERE artifact_id='artifact-neutral-4'`); err != nil {
 		t.Fatal(err)
 	}
 	again, err := compilerInputUnexpiredLKGRoots(t.Context(), tx, compilerInputHotRootLimit)
-	if err != nil || len(again) != 2 {
-		t.Fatal("unexpired census crossed snapshots", again, err)
-	}
+	testkit.Require(t, !(err != nil || len(again) != 2), "unexpired census crossed snapshots", again, err)
 	limited, err := compilerInputUnexpiredLKGRoots(t.Context(), tx, 1)
-	if err != nil || len(limited) != 2 {
-		t.Fatal("distinct-root overflow sentinel disappeared", limited, err)
-	}
+	testkit.Require(t, !(err != nil || len(limited) != 2), "distinct-root overflow sentinel disappeared", limited, err)
 	mustNoErr(t, tx.Commit())
 	fresh, err := db.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	mustNoErr(t, err)
 	defer fresh.Rollback()
 	roots, err = compilerInputUnexpiredLKGRoots(t.Context(), fresh, compilerInputHotRootLimit)
-	if err != nil || len(roots) != 3 {
-		t.Fatal("fresh snapshot failed to retain newly unexpired history", roots, err)
-	}
+	testkit.Require(t, !(err != nil || len(roots) != 3), "fresh snapshot failed to retain newly unexpired history", roots, err)
 }
 
 func TestHotInventoryPostgresStreamsLargeUnexpiredHistoryWithinOriginalGuards(t *testing.T) {
@@ -309,9 +270,7 @@ func TestHotInventoryPostgresBatchMatchesSingleIdentityValidation(t *testing.T) 
 		{Kind: "input", ID: "sha256:" + strings.Repeat("f", 64)},
 	}
 	batch, err := resolveCompilerInputHotBatch(t.Context(), tx, refs)
-	if err != nil || len(batch) != 3 {
-		t.Fatal("bounded metadata batch coverage changed", batch, err)
-	}
+	testkit.Require(t, !(err != nil || len(batch) != 3), "bounded metadata batch coverage changed", batch, err)
 	for _, ref := range refs {
 		single, err := resolveCompilerInputHotNode(t.Context(), tx, ref)
 		if err != nil {
@@ -326,9 +285,7 @@ func TestHotInventoryPostgresBatchMatchesSingleIdentityValidation(t *testing.T) 
 	}
 	var cost CompilerInputHotCost
 	observed, err := resolveCompilerInputHotBatchObserved(t.Context(), tx, refs, &cost)
-	if err != nil || !reflect.DeepEqual(batch, observed) || cost.Artifacts.Queries != 1 || cost.Artifacts.Rows != 1 || cost.Inputs.Queries != 2 || cost.Inputs.Rows != 1 || cost.Ledger.Queries != 1 || cost.Ledger.Rows != 1 || cost.Artifacts.SourceBytes < 1 || cost.Artifacts.TransportBytes < 1 {
-		t.Fatal("aggregate observation changed resolution or hid query/row coverage", cost, err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(batch, observed) || cost.Artifacts.Queries != 1 || cost.Artifacts.Rows != 1 || cost.Inputs.Queries != 2 || cost.Inputs.Rows != 1 || cost.Ledger.Queries != 1 || cost.Ledger.Rows != 1 || cost.Artifacts.SourceBytes < 1 || cost.Artifacts.TransportBytes < 1), "aggregate observation changed resolution or hid query/row coverage", cost, err)
 	decode := cost.Artifacts.DecodeByKind[model.PlatformArtifactKindEdgeRouteBundle]
 	if len(cost.Artifacts.DecodeByKind) != 1 || decode == nil || decode.Attempts != 1 || decode.Rejected != 0 || decode.SourceBytes != cost.Artifacts.SourceBytes || decode.TransportBytes != cost.Artifacts.TransportBytes {
 		t.Fatal("decode breakdown lost artifact or source/transport accounting", cost.Artifacts)
@@ -358,9 +315,7 @@ func TestHotInventoryPostgresLargeRouteDecodeMatchesSingle(t *testing.T) {
 			content, err := json.Marshal(base.Content)
 			mustNoErr(t, err)
 			a.Content = nil
-			if err = json.Unmarshal(content, &a.Content); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, json.Unmarshal(content, &a.Content))
 			view := make([]any, 1000)
 			for i := range view {
 				view[i] = map[string]any{"host": "neutral.example.test", "ports": []int{80, 443}, "enabled": true}
@@ -458,9 +413,7 @@ func TestHotInventoryPostgresDNSProjectionPreservesTypedDependenciesAndBounds(t 
 			want, singleErr := resolveCompilerInputHotNode(t.Context(), tx, ref)
 			got, batchErr := resolveCompilerInputHotBatch(t.Context(), tx, []inputarchive.HotReference{ref})
 			_ = tx.Rollback()
-			if batchErr != nil || singleErr != nil && len(got) != 0 || singleErr == nil && !reflect.DeepEqual(want, got[ref]) {
-				t.Fatal("DNS projection changed typed dependency behavior", transition, mutation, singleErr, batchErr)
-			}
+			testkit.Require(t, !(batchErr != nil || singleErr != nil && len(got) != 0 || singleErr == nil && !reflect.DeepEqual(want, got[ref])), "DNS projection changed typed dependency behavior", transition, mutation, singleErr, batchErr)
 		}
 	}
 	// Omitting a large answer body cannot turn an oversized source into a
@@ -475,9 +428,7 @@ func TestHotInventoryPostgresDNSProjectionPreservesTypedDependenciesAndBounds(t 
 	defer tx.Rollback()
 	ref := inputarchive.HotReference{Kind: "artifact", ID: "neutral-oversized-dns"}
 	got, err := resolveCompilerInputHotBatch(t.Context(), tx, []inputarchive.HotReference{ref})
-	if err != nil || len(got) != 0 {
-		t.Fatal("projected source bypassed original artifact size bound", got, err)
-	}
+	testkit.Require(t, !(err != nil || len(got) != 0), "projected source bypassed original artifact size bound", got, err)
 }
 
 func TestHotInventoryPostgresLargeDNSDependencyFieldsDoNotMaterialize(t *testing.T) {
@@ -489,9 +440,7 @@ func TestHotInventoryPostgresLargeDNSDependencyFieldsDoNotMaterialize(t *testing
 	mustNoErr(t, err)
 	for _, variant := range []string{"large-policy", "large-lineage", "null-policy", "missing-policy"} {
 		var value map[string]any
-		if err = json.Unmarshal(content, &value); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, json.Unmarshal(content, &value))
 		switch variant {
 		case "large-policy", "large-lineage":
 			field := strings.TrimPrefix(variant, "large-")
@@ -523,9 +472,7 @@ func TestHotInventoryPostgresLargeDNSDependencyFieldsDoNotMaterialize(t *testing
 				ref := inputarchive.HotReference{Kind: "artifact", ID: id}
 				want, singleErr := resolveCompilerInputHotNode(t.Context(), tx, ref)
 				got, batchErr := resolveCompilerInputHotBatchWithIndex(t.Context(), tx, []inputarchive.HotReference{ref}, nil, indexed)
-				if batchErr != nil || singleErr != nil && len(got) != 0 || singleErr == nil && !reflect.DeepEqual(want, got[ref]) {
-					t.Fatal("large dependency transport changed bounded single-read semantics", singleErr, batchErr)
-				}
+				testkit.Require(t, !(batchErr != nil || singleErr != nil && len(got) != 0 || singleErr == nil && !reflect.DeepEqual(want, got[ref])), "large dependency transport changed bounded single-read semantics", singleErr, batchErr)
 			})
 		}
 	}
@@ -559,32 +506,18 @@ func TestHotInventoryPostgresWorksWithReadOnlyOrdinaryRole(t *testing.T) {
 	u, _ := url.Parse(address)
 	u.User = url.UserPassword(role, password)
 	report, err := RunCompilerInputHotInventory(context.Background(), u.String())
-	if err != nil || !report.CoherentMetadata || !report.Closure.MetadataComplete {
-		t.Fatal("ordinary read-only role could not run metadata inventory", report, err)
-	}
-	if report.RetirementAuthorized || report.BodyVerification || report.ReactivationProtected || report.Closure.LocalCopiesVerified {
-		t.Fatal("read-only metadata was promoted to destructive authority", report)
-	}
+	testkit.Require(t, !(err != nil || !report.CoherentMetadata || !report.Closure.MetadataComplete), "ordinary read-only role could not run metadata inventory", report, err)
+	testkit.Require(t, !(report.RetirementAuthorized || report.BodyVerification || report.ReactivationProtected || report.Closure.LocalCopiesVerified), "read-only metadata was promoted to destructive authority", report)
 	obligations, err := RunCompilerInputHotObligations(t.Context(), u.String(), []inputarchive.HotReference{{Kind: "artifact", ID: "artifact-neutral-1"}})
-	if err != nil || !obligations.CoherentMetadata || !obligations.RootInventoryComplete || !obligations.TraversalComplete || !obligations.PathsComplete || len(obligations.Paths) == 0 {
-		t.Fatal("ordinary read-only role could not inspect original root obligations", obligations, err)
-	}
-	if obligations.AllSourcesComplete || obligations.BodyVerification || obligations.RetirementAuthorized || obligations.PlanSHA256 != "" {
-		t.Fatal("read-only root witnesses were promoted to destructive authority", obligations)
-	}
+	testkit.Require(t, !(err != nil || !obligations.CoherentMetadata || !obligations.RootInventoryComplete || !obligations.TraversalComplete || !obligations.PathsComplete || len(obligations.Paths) == 0), "ordinary read-only role could not inspect original root obligations", obligations, err)
+	testkit.Require(t, !(obligations.AllSourcesComplete || obligations.BodyVerification || obligations.RetirementAuthorized || obligations.PlanSHA256 != ""), "read-only root witnesses were promoted to destructive authority", obligations)
 	for _, obligation := range obligations.Obligations {
-		if obligation.StrongestRootKnown || obligation.DisposalAuthorized {
-			t.Fatal("partial root witnesses were promoted to complete retention authority", obligation)
-		}
+		testkit.Require(t, !(obligation.StrongestRootKnown || obligation.DisposalAuthorized), "partial root witnesses were promoted to complete retention authority", obligation)
 	}
 	retention, err := RunCompilerInputRetentionInventory(t.Context(), u.String())
-	if err != nil || !retention.UniverseComplete || retention.ClassificationComplete || retention.ExecutionAuthorized || retention.Totals["H"].Inputs != 1 || retention.Totals["D"].Inputs != 0 {
-		t.Fatal("ordinary read-only role could not audit the universe without destructive authority", retention, err)
-	}
+	testkit.Require(t, !(err != nil || !retention.UniverseComplete || retention.ClassificationComplete || retention.ExecutionAuthorized || retention.Totals["H"].Inputs != 1 || retention.Totals["D"].Inputs != 0), "ordinary read-only role could not audit the universe without destructive authority", retention, err)
 	prepared, err := RunCompilerInputPreparedRetentionInventory(t.Context(), u.String())
-	if err != nil || !prepared.UniverseComplete || prepared.ClassificationComplete || prepared.ExecutionAuthorized || prepared.Preparation == nil || !prepared.Preparation.SessionValidated || prepared.Preparation.Hits == 0 || prepared.Totals["H"].Inputs != 1 || prepared.Totals["D"].Inputs != 0 {
-		t.Fatal("read-only role could not revalidate prepared dependency metadata", prepared, err)
-	}
+	testkit.Require(t, !(err != nil || !prepared.UniverseComplete || prepared.ClassificationComplete || prepared.ExecutionAuthorized || prepared.Preparation == nil || !prepared.Preparation.SessionValidated || prepared.Preparation.Hits == 0 || prepared.Totals["H"].Inputs != 1 || prepared.Totals["D"].Inputs != 0), "read-only role could not revalidate prepared dependency metadata", prepared, err)
 }
 
 func TestHotInventoryPostgresKeepsScopedShadowRootsAndUnresolvedNativeIdentities(t *testing.T) {
@@ -597,21 +530,15 @@ func TestHotInventoryPostgresKeepsScopedShadowRootsAndUnresolvedNativeIdentities
 		}
 	}
 	report, err := RunCompilerInputHotInventory(t.Context(), address)
-	if err != nil || report.Closure.MetadataComplete || report.Closure.LocalCopiesVerified || len(report.Closure.Blockers) != 2 {
-		t.Fatal("native execution identities were guessed, dropped or rejected as duplicate shadow roots", report, err)
-	}
+	testkit.Require(t, !(err != nil || report.Closure.MetadataComplete || report.Closure.LocalCopiesVerified || len(report.Closure.Blockers) != 2), "native execution identities were guessed, dropped or rejected as duplicate shadow roots", report, err)
 	parentRoots := 0
 	for _, root := range report.Closure.Roots {
 		if root.Source == "shadow-consumer-parent" && root.Reference.ID == "artifact-neutral-1" {
 			parentRoots++
 		}
 	}
-	if parentRoots != 2 {
-		t.Fatal("two scopes sharing one consumer and parent were merged", report)
-	}
+	testkit.Require(t, parentRoots == 2, "two scopes sharing one consumer and parent were merged", report)
 	for _, blocker := range report.Closure.Blockers {
-		if blocker.Reference.Kind != "generation" || blocker.Reference.ID != "native-generation-neutral" || blocker.Reference.ArtifactKind != "dns_answer_bundle" || blocker.Reference.ScopeKey == "" {
-			t.Fatal("unresolved native reference lost its exact scope or became an input", blocker)
-		}
+		testkit.Require(t, !(blocker.Reference.Kind != "generation" || blocker.Reference.ID != "native-generation-neutral" || blocker.Reference.ArtifactKind != "dns_answer_bundle" || blocker.Reference.ScopeKey == ""), "unresolved native reference lost its exact scope or became an input", blocker)
 	}
 }

@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformsafety"
+	"fugue/internal/testkit"
 )
 
 func producerPreparationFixture(t *testing.T, action string) (servingFixture, PublicationInputPreparationContract, func(*Store) error) {
@@ -173,18 +174,12 @@ func TestProducerPreparationPostgresColdAllOriginalWorkflows(t *testing.T) {
 					lanes++
 				}
 			}
-			if !found || lanes != 4 {
-				t.Fatal("producer authority source or lane witnesses omitted", found, lanes)
-			}
+			testkit.Require(t, !(!found || lanes != 4), "producer authority source or lane witnesses omitted", found, lanes)
 			restored, err := restorePublicationInputs(t.Context(), s.db, plan.Ticket, plan.VerificationKey, f.coldObjects)
-			if err != nil || restored.Prepared || restored.PublicationActivated || restored.RetirementAuthorized || restored.Usage.GetRequests < 1 || restored.Usage.PutRequests != 0 || publicationInputCounts(t, s) != before {
-				t.Fatal("producer restore failed or activated", restored, err)
-			}
+			testkit.Require(t, !(err != nil || restored.Prepared || restored.PublicationActivated || restored.RetirementAuthorized || restored.Usage.GetRequests < 1 || restored.Usage.PutRequests != 0 || publicationInputCounts(t, s) != before), "producer restore failed or activated", restored, err)
 			f.coldObjects.failGet = true
 			confirmed, err := RunPublicationInputPreparationConfirmation(t.Context(), s.databaseURL, s.platformArtifactSigningKeyring(), plan.Ticket)
-			if err != nil || !confirmed.Prepared || confirmed.PublicationActivated || publicationInputCounts(t, s) != before {
-				t.Fatal("producer fresh confirmation", confirmed, err)
-			}
+			testkit.Require(t, !(err != nil || !confirmed.Prepared || confirmed.PublicationActivated || publicationInputCounts(t, s) != before), "producer fresh confirmation", confirmed, err)
 			db, err := openPostgresDatabase(s.databaseURL)
 			mustNoErr(t, err)
 			defer db.Close()
@@ -224,9 +219,7 @@ func TestProducerPreparationPostgresPolicyFenceAndBusinessAuthorityRemainIndepen
 					for _, v := range plan.Ticket.Tuples {
 						absent = absent || v.Table == "fugue_platform_release_lanes" && v.Key == lane && v.Xmin == "0" && v.CTID == "(0,0)"
 					}
-					if !absent {
-						t.Fatal("missing target lane was not bound")
-					}
+					testkit.Require(t, absent, "missing target lane was not bound")
 					if _, err := f.s.db.Exec(`INSERT INTO fugue_platform_release_lanes(lane_key,artifact_kind,scope_key,release_channel,frozen,updated_at) VALUES($1,$2,'global','shadow',true,now())`, lane, model.PlatformArtifactKindReleaseSet); err != nil {
 						t.Fatal(err)
 					}
@@ -234,9 +227,7 @@ func TestProducerPreparationPostgresPolicyFenceAndBusinessAuthorityRemainIndepen
 				before := publicationInputCounts(t, f.s)
 				if phase == "before-get" {
 					r, err := restorePublicationInputs(t.Context(), f.s.db, plan.Ticket, plan.VerificationKey, f.coldObjects)
-					if err == nil || r.Usage.GetRequests != 0 {
-						t.Fatal("changed policy fence spent GET", r, err)
-					}
+					testkit.Require(t, !(err == nil || r.Usage.GetRequests != 0), "changed policy fence spent GET", r, err)
 				} else if phase == "after-restore" {
 					if r, err := f.s.confirmPublicationInputPreparation(t.Context(), plan.Ticket); err == nil || r.Prepared {
 						t.Fatal("changed policy fence confirmed", r, err)
@@ -244,9 +235,7 @@ func TestProducerPreparationPostgresPolicyFenceAndBusinessAuthorityRemainIndepen
 				} else if err := invoke(f.s); !errors.Is(err, ErrConflict) {
 					t.Fatal("preparation bypassed original business authority", err)
 				}
-				if publicationInputCounts(t, f.s) != before {
-					t.Fatal("refusal changed business state")
-				}
+				testkit.Require(t, publicationInputCounts(t, f.s) == before, "refusal changed business state")
 			})
 		}
 	}
@@ -274,8 +263,6 @@ func TestProducerPreparationContractDerivesExactOriginalIntent(t *testing.T) {
 		case "evidence":
 			bad.Producer.Verification = &model.PlatformArtifactVerifyLKGRequest{}
 		}
-		if bad.Validate(false) == nil {
-			t.Fatal("cross-workflow or changed original intent accepted", field)
-		}
+		testkit.Require(t, bad.Validate(false) != nil, "cross-workflow or changed original intent accepted", field)
 	}
 }

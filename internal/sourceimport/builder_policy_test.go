@@ -1,6 +1,7 @@
 package sourceimport
 
 import (
+	"fugue/internal/testkit"
 	"reflect"
 	"strings"
 	"testing"
@@ -65,12 +66,8 @@ func TestBuilderPodPolicyEscalatesHeavyEphemeralAfterEviction(t *testing.T) {
 			if request := got.Heavy.Resources.Requests["ephemeral-storage"]; request != tc.want {
 				t.Fatalf("ephemeral retries=%d: expected ephemeral request %s, got %s", tc.ephemeralRetries, tc.want, request)
 			}
-			if got.Heavy.WorkspaceSizeLimit != tc.want {
-				t.Fatalf("ephemeral retries=%d: expected workspace sizeLimit %s, got %s", tc.ephemeralRetries, tc.want, got.Heavy.WorkspaceSizeLimit)
-			}
-			if got.Heavy.DockerDataSizeLimit != tc.want {
-				t.Fatalf("ephemeral retries=%d: expected docker-data sizeLimit %s, got %s", tc.ephemeralRetries, tc.want, got.Heavy.DockerDataSizeLimit)
-			}
+			testkit.Requiref(t, got.Heavy.WorkspaceSizeLimit == tc.want, "ephemeral retries=%d: expected workspace sizeLimit %s, got %s", tc.ephemeralRetries, tc.want, got.Heavy.WorkspaceSizeLimit)
+			testkit.Requiref(t, got.Heavy.DockerDataSizeLimit == tc.want, "ephemeral retries=%d: expected docker-data sizeLimit %s, got %s", tc.ephemeralRetries, tc.want, got.Heavy.DockerDataSizeLimit)
 		}
 	}
 }
@@ -264,13 +261,9 @@ func TestBuildBuildpacksJobPinsBuilderAndProbesNodeRuntime(t *testing.T) {
 		"--entrypoint /cnb/lifecycle/launcher",
 		"'node' '--version'",
 	} {
-		if !strings.Contains(command, expected) {
-			t.Fatalf("Buildpacks command lacks %q: %s", expected, command)
-		}
+		testkit.Requiref(t, strings.Contains(command, expected), "Buildpacks command lacks %q: %s", expected, command)
 	}
-	if strings.Contains(command, "builder-jammy-base:latest") {
-		t.Fatalf("Buildpacks command uses a floating builder: %s", command)
-	}
+	testkit.Requiref(t, !strings.Contains(command, "builder-jammy-base:latest"), "Buildpacks command uses a floating builder: %s", command)
 }
 
 func TestBuildBuildpacksJobDoesNotRelaxDockerDaemonForSecureRegistry(t *testing.T) {
@@ -284,9 +277,7 @@ func TestBuildBuildpacksJobDoesNotRelaxDockerDaemonForSecureRegistry(t *testing.
 	podSpec := jobObject["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	command := podSpec["containers"].([]map[string]any)[0]["command"].([]string)[2]
 	dockerdLine := strings.SplitN(strings.SplitN(command, "dockerd ", 2)[1], "\n", 2)[0]
-	if strings.Contains(dockerdLine, "--insecure-registry") {
-		t.Fatalf("secure registry unexpectedly relaxed in Docker daemon: %s", dockerdLine)
-	}
+	testkit.Requiref(t, !strings.Contains(dockerdLine, "--insecure-registry"), "secure registry unexpectedly relaxed in Docker daemon: %s", dockerdLine)
 }
 
 func TestBuildBuildpacksJobRejectsFloatingBuilderOverride(t *testing.T) {
@@ -296,9 +287,7 @@ func TestBuildBuildpacksJobRejectsFloatingBuilderOverride(t *testing.T) {
 		ImageRef:     "registry.example/demo:v1",
 		BuilderImage: "docker.io/paketobuildpacks/builder-jammy-base:latest",
 	})
-	if err == nil || !strings.Contains(err.Error(), "pinned by sha256 digest") {
-		t.Fatalf("floating builder override was accepted: %v", err)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "pinned by sha256 digest")), "floating builder override was accepted: %v", err)
 }
 
 func TestBuildBuildpacksJobRejectsFloatingRunImageOverride(t *testing.T) {
@@ -308,9 +297,7 @@ func TestBuildBuildpacksJobRejectsFloatingRunImageOverride(t *testing.T) {
 		ImageRef: "registry.example/demo:v1",
 		RunImage: "docker.io/paketobuildpacks/run-jammy-base:latest",
 	})
-	if err == nil || !strings.Contains(err.Error(), "pinned by sha256 digest") {
-		t.Fatalf("floating run image override was accepted: %v", err)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "pinned by sha256 digest")), "floating run image override was accepted: %v", err)
 }
 
 func TestBuildBuildpacksJobObjectAddsAptAndLanguageBuildpacksWhenRequested(t *testing.T) {
@@ -400,9 +387,7 @@ func TestBuildKanikoJobObjectAppliesBuilderTolerationsForArchive(t *testing.T) {
 
 	podSpec := jobObject["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	tolerations, ok := podSpec["tolerations"].([]map[string]any)
-	if !ok {
-		t.Fatalf("expected pod tolerations to be present")
-	}
+	testkit.Requiref(t, ok, "expected pod tolerations to be present")
 	expected := []map[string]any{
 		{
 			"key":      "dedicated",
@@ -411,9 +396,7 @@ func TestBuildKanikoJobObjectAppliesBuilderTolerationsForArchive(t *testing.T) {
 			"effect":   "NoSchedule",
 		},
 	}
-	if !reflect.DeepEqual(tolerations, expected) {
-		t.Fatalf("expected tolerations %v, got %v", expected, tolerations)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(tolerations, expected), "expected tolerations %v, got %v", expected, tolerations)
 }
 
 func TestGeneratedBuilderJobsPushToNodeLocalRegistryWhenConfigured(t *testing.T) {
@@ -465,9 +448,7 @@ func TestGeneratedBuilderJobsPushToNodeLocalRegistryWhenConfigured(t *testing.T)
 		}
 		container := podSpec["containers"].([]map[string]any)[0]
 		args := container["args"].([]string)
-		if !strings.Contains(strings.Join(args, " "), "--destination=127.0.0.1:5000/fugue-apps/demo:git-abc123") {
-			t.Fatalf("expected nixpacks destination to use node-local registry, got args: %v", args)
-		}
+		testkit.Requiref(t, strings.Contains(strings.Join(args, " "), "--destination=127.0.0.1:5000/fugue-apps/demo:git-abc123"), "expected nixpacks destination to use node-local registry, got args: %v", args)
 	})
 }
 
@@ -475,15 +456,11 @@ func builderEmptyDirVolume(t *testing.T, podSpec map[string]any, name string) ma
 	t.Helper()
 
 	volumes, ok := podSpec["volumes"].([]map[string]any)
-	if !ok {
-		t.Fatalf("pod spec is missing volumes")
-	}
+	testkit.Requiref(t, ok, "pod spec is missing volumes")
 	for _, volume := range volumes {
 		if volume["name"] == name {
 			emptyDir, ok := volume["emptyDir"].(map[string]any)
-			if !ok {
-				t.Fatalf("volume %q is missing emptyDir", name)
-			}
+			testkit.Requiref(t, ok, "volume %q is missing emptyDir", name)
 			return emptyDir
 		}
 	}
@@ -495,12 +472,8 @@ func builderResourceValues(t *testing.T, container map[string]any, key string) m
 	t.Helper()
 
 	resources, ok := container["resources"].(map[string]any)
-	if !ok {
-		t.Fatalf("container is missing resources")
-	}
+	testkit.Requiref(t, ok, "container is missing resources")
 	values, ok := resources[key].(map[string]string)
-	if !ok {
-		t.Fatalf("resources[%q] is missing or has unexpected type", key)
-	}
+	testkit.Requiref(t, ok, "resources[%q] is missing or has unexpected type", key)
 	return values
 }

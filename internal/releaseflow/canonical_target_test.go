@@ -4,6 +4,7 @@ import (
 	"context"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 	"reflect"
 	"testing"
 )
@@ -44,15 +45,11 @@ func TestCanonicalStableTargetRequiresCompleteOwnedReference(t *testing.T) {
 			}
 			got := CanonicalStableTarget(app, r)
 			if scenario == "valid" || scenario == "no snapshot" {
-				if got.DeploymentName != runtime.RuntimeAppResourceName(app) || got.ServiceName != runtime.RuntimeAppServiceName(app) {
-					t.Fatal("canonical workload missing")
-				}
+				testkit.Require(t, !(got.DeploymentName != runtime.RuntimeAppResourceName(app) || got.ServiceName != runtime.RuntimeAppServiceName(app)), "canonical workload missing")
 				got.DeploymentName = ""
 				got.ServiceName = ""
 			}
-			if !reflect.DeepEqual(got, r) {
-				t.Fatal("identity resolver changed other release state")
-			}
+			testkit.Require(t, reflect.DeepEqual(got, r), "identity resolver changed other release state")
 		})
 	}
 	s := newStoreTestDatabase(t, "")
@@ -60,11 +57,7 @@ func TestCanonicalStableTargetRequiresCompleteOwnedReference(t *testing.T) {
 	upstream = "http://" + runtime.RuntimeAppServiceName(app) + "." + runtime.NamespaceForTenant(app.TenantID) + ".svc.cluster.local:8080"
 	service := AppReleaseService{Store: s, ServiceURLForApp: func(context.Context, model.App) string { return upstream }}
 	r, err := service.EnsureStableRelease(context.Background(), app)
-	if err != nil || r.DeploymentName != runtime.RuntimeAppResourceName(app) || r.ServiceName != runtime.RuntimeAppServiceName(app) {
-		t.Fatal("stable initializer omitted identity", err)
-	}
+	testkit.Require(t, !(err != nil || r.DeploymentName != runtime.RuntimeAppResourceName(app) || r.ServiceName != runtime.RuntimeAppServiceName(app)), "stable initializer omitted identity", err)
 	r, err = service.CreateRelease(context.Background(), app, CreateReleaseRequest{Role: model.AppReleaseRoleStable, ResolvedImageRef: app.Spec.Image, Status: model.AppReleaseStatusReady})
-	if err != nil || r.DeploymentName != runtime.RuntimeAppResourceName(app) {
-		t.Fatal("stable create omitted canonical identity", err)
-	}
+	testkit.Require(t, !(err != nil || r.DeploymentName != runtime.RuntimeAppResourceName(app)), "stable create omitted canonical identity", err)
 }

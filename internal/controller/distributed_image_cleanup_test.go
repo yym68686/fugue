@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestScheduleDistributedImagePruneUsesDiskLimitDeletePayloadWhenEnabled(t *testing.T) {
@@ -100,19 +101,13 @@ func TestApplyDistributedImageRetentionPlanSchedulesSingleReplicaAfterDeletingTr
 
 	tasks, err := stateStore.ListNodeUpdateTasks(image.TenantID, false, updater.ID, model.NodeUpdateTaskStatusPending)
 	mustNoErr(t, err)
-	if len(tasks) != 1 || tasks[0].Payload["prune_reason"] != "unpinned-excess-replica" || tasks[0].Payload["image_id"] != image.ID {
-		t.Fatalf("expected one targeted retention prune task, got %+v", tasks)
-	}
+	testkit.Requiref(t, !(len(tasks) != 1 || tasks[0].Payload["prune_reason"] != "unpinned-excess-replica" || tasks[0].Payload["image_id"] != image.ID), "expected one targeted retention prune task, got %+v", tasks)
 	images, err := stateStore.ListImages(model.ImageFilter{TenantID: image.TenantID, AppID: image.AppID})
 	mustNoErr(t, err)
-	if len(images) != 1 || images[0].LifecycleState != model.ImageLifecycleDeleting {
-		t.Fatalf("expected deleting image after retention, got %+v", images)
-	}
+	testkit.Requiref(t, !(len(images) != 1 || images[0].LifecycleState != model.ImageLifecycleDeleting), "expected deleting image after retention, got %+v", images)
 	replicas, err := stateStore.ListImageReplicas(model.ImageReplicaFilter{ImageID: image.ID, PlatformAdmin: true})
 	mustNoErr(t, err)
-	if len(replicas) != 1 || replicas[0].Status != model.ImageReplicaStatusStale {
-		t.Fatalf("expected stale replica after retention, got %+v", replicas)
-	}
+	testkit.Requiref(t, !(len(replicas) != 1 || replicas[0].Status != model.ImageReplicaStatusStale), "expected stale replica after retention, got %+v", replicas)
 }
 
 func scheduleDistributedImagePruneTestPayload(t *testing.T, pruneEnabled bool) map[string]string {
@@ -220,19 +215,13 @@ func TestCleanupDeletedAppDistributedImagesRetiresUnreferencedImage(t *testing.T
 	mustNoErr(t, svc.cleanupDeletedAppDistributedImages(context.Background(), model.App{ID: image.AppID, TenantID: image.TenantID}))
 	got, err := stateStore.GetImage(image.ID, image.TenantID, false)
 	mustNoErr(t, err)
-	if got.LifecycleState != model.ImageLifecycleDeleting {
-		t.Fatalf("deleted app image lifecycle = %q, want deleting", got.LifecycleState)
-	}
+	testkit.Requiref(t, got.LifecycleState == model.ImageLifecycleDeleting, "deleted app image lifecycle = %q, want deleting", got.LifecycleState)
 	pins, err := stateStore.ListImagePins(model.ImagePinFilter{ImageID: image.ID, PlatformAdmin: true})
 	mustNoErr(t, err)
-	if len(pins) != 0 {
-		t.Fatalf("deleted app pins should be removed: %+v", pins)
-	}
+	testkit.Requiref(t, len(pins) == 0, "deleted app pins should be removed: %+v", pins)
 	replicas, err := stateStore.ListImageReplicas(model.ImageReplicaFilter{ImageID: image.ID, PlatformAdmin: true})
 	mustNoErr(t, err)
-	if len(replicas) != 1 || replicas[0].Status != model.ImageReplicaStatusStale || replicas[0].LastError != "retention_excess" {
-		t.Fatalf("retired image replica should be stale: %+v", replicas)
-	}
+	testkit.Requiref(t, !(len(replicas) != 1 || replicas[0].Status != model.ImageReplicaStatusStale || replicas[0].LastError != "retention_excess"), "retired image replica should be stale: %+v", replicas)
 }
 
 func TestCleanupDeletedAppDistributedImagesPreservesSharedPinnedImage(t *testing.T) {
@@ -264,14 +253,10 @@ func TestCleanupDeletedAppDistributedImagesPreservesSharedPinnedImage(t *testing
 	mustNoErr(t, svc.cleanupDeletedAppDistributedImages(context.Background(), model.App{ID: "app_deleted", TenantID: image.TenantID}))
 	got, err := stateStore.GetImage(image.ID, image.TenantID, false)
 	mustNoErr(t, err)
-	if got.LifecycleState != model.ImageLifecycleAvailable {
-		t.Fatalf("shared pinned image lifecycle = %q, want available", got.LifecycleState)
-	}
+	testkit.Requiref(t, got.LifecycleState == model.ImageLifecycleAvailable, "shared pinned image lifecycle = %q, want available", got.LifecycleState)
 	pins, err := stateStore.ListImagePins(model.ImagePinFilter{ImageID: image.ID, PlatformAdmin: true})
 	mustNoErr(t, err)
-	if len(pins) != 1 || pins[0].AppID != "app_active" {
-		t.Fatalf("active app pin must remain: %+v", pins)
-	}
+	testkit.Requiref(t, !(len(pins) != 1 || pins[0].AppID != "app_active"), "active app pin must remain: %+v", pins)
 }
 
 func TestDistributedImageRetentionSweepReplaysDeletedAppCleanup(t *testing.T) {
@@ -308,14 +293,10 @@ func TestDistributedImageRetentionSweepReplaysDeletedAppCleanup(t *testing.T) {
 	mustNoErr(t, svc.sweepDistributedImageRetention(context.Background()))
 	got, err := stateStore.GetImage(image.ID, tenant.ID, false)
 	mustNoErr(t, err)
-	if got.LifecycleState != model.ImageLifecycleDeleting {
-		t.Fatalf("replayed deleted-app image lifecycle = %q, want deleting", got.LifecycleState)
-	}
+	testkit.Requiref(t, got.LifecycleState == model.ImageLifecycleDeleting, "replayed deleted-app image lifecycle = %q, want deleting", got.LifecycleState)
 	pins, err := stateStore.ListImagePins(model.ImagePinFilter{ImageID: image.ID, PlatformAdmin: true})
 	mustNoErr(t, err)
-	if len(pins) != 0 {
-		t.Fatalf("deleted-app replay must remove obsolete pins: %+v", pins)
-	}
+	testkit.Requiref(t, len(pins) == 0, "deleted-app replay must remove obsolete pins: %+v", pins)
 	deletedApps, err := stateStore.ListDeletedAppsMetadata("", true)
 	mustNoErr(t, err)
 	if len(deletedApps) != 1 || deletedApps[0].ID != app.ID {

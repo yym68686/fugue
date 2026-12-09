@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func deployBillingTestApp(t *testing.T, s *Store, tenantID, projectID, name string, spec model.AppSpec) model.App {
@@ -56,9 +57,7 @@ func TestManagedOwnedAppRuntimeDoesNotConsumeBillingOrBlockScale(t *testing.T) {
 
 	summary, err := s.GetTenantBillingSummary(tenant.ID)
 	mustNoErr(t, err)
-	if summary.ManagedCommitted != (model.BillingResourceSpec{}) {
-		t.Fatalf("expected managed-owned deployment to stay outside billing, got %+v", summary.ManagedCommitted)
-	}
+	testkit.Requiref(t, summary.ManagedCommitted == (model.BillingResourceSpec{}), "expected managed-owned deployment to stay outside billing, got %+v", summary.ManagedCommitted)
 
 	if _, err := s.SetTenantBillingBalance(tenant.ID, 0, nil); err != nil {
 		t.Fatalf("deplete billing balance: %v", err)
@@ -102,9 +101,7 @@ func TestManagedOwnedBackingServiceDoesNotConsumeManagedBilling(t *testing.T) {
 	mustNoErr(t, err)
 
 	want := model.BillingResourceSpecFromResourceSpec(appResources)
-	if summary.ManagedCommitted != want {
-		t.Fatalf("expected managed-owned postgres to stay free, want %+v got %+v", want, summary.ManagedCommitted)
-	}
+	testkit.Requiref(t, summary.ManagedCommitted == want, "expected managed-owned postgres to stay free, want %+v got %+v", want, summary.ManagedCommitted)
 }
 
 func TestManagedSharedBackingServiceStillCountsWhenAppRunsOnManagedOwned(t *testing.T) {
@@ -135,7 +132,5 @@ func TestManagedSharedBackingServiceStillCountsWhenAppRunsOnManagedOwned(t *test
 	mustNoErr(t, err)
 
 	want := model.DefaultManagedPostgresBillingResources()
-	if summary.ManagedCommitted != want {
-		t.Fatalf("expected managed-shared postgres to remain billable, want %+v got %+v", want, summary.ManagedCommitted)
-	}
+	testkit.Requiref(t, summary.ManagedCommitted == want, "expected managed-shared postgres to remain billable, want %+v got %+v", want, summary.ManagedCommitted)
 }

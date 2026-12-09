@@ -9,6 +9,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 func largeDNSValidationArtifact(t testing.TB) model.PlatformArtifact {
@@ -24,9 +25,7 @@ func TestDNSValidationRechecksMutatedInputs(t *testing.T) {
 	for _, change := range []string{"plan", "policy", "metadata", "previous content", "previous envelope", "alias"} {
 		t.Run(change, func(t *testing.T) {
 			a := largeDNSValidationArtifact(t)
-			if err := platformconfig.ValidateDNSCellPlan(a); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, platformconfig.ValidateDNSCellPlan(a))
 			switch change {
 			case "plan":
 				a.Content["readiness_plan"].(map[string]any)["records"] = []any{}
@@ -53,12 +52,8 @@ func TestPreviousValidationRechecksContentAndEnvelope(t *testing.T) {
 		t.Run(change, func(t *testing.T) {
 			a := largeDNSValidationArtifact(t)
 			p, err := platformconfig.DecodePreviousTrafficPublication(a)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err = platformconfig.ValidatePreviousTrafficPublication(*p); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
+			testkit.NoErr(t, platformconfig.ValidatePreviousTrafficPublication(*p))
 			switch change {
 			case "content":
 				p.Route.Content["routes"] = []any{}
@@ -85,9 +80,7 @@ func BenchmarkDNSValidationReuse(b *testing.B) {
 	raw, _ := json.Marshal(a.Content)
 	for _, warm := range []bool{false, true} {
 		b.Run(fmt.Sprintf("warm=%t", warm), func(b *testing.B) {
-			if err := platformconfig.ValidateDNSCellPlan(a); err != nil {
-				b.Fatal(err)
-			}
+			testkit.NoErr(b, platformconfig.ValidateDNSCellPlan(a))
 			b.ReportAllocs()
 			b.SetBytes(int64(len(raw)))
 			b.ResetTimer()
@@ -96,9 +89,7 @@ func BenchmarkDNSValidationReuse(b *testing.B) {
 				if !warm {
 					a.ID = fmt.Sprintf("uncached-dns-%d", dnsValidationBenchmarkID.Add(1))
 				}
-				if err := platformconfig.ValidateDNSCellPlan(a); err != nil {
-					b.Fatal(err)
-				}
+				testkit.NoErr(b, platformconfig.ValidateDNSCellPlan(a))
 			}
 		})
 	}

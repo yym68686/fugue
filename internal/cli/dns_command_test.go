@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -60,13 +61,7 @@ func TestDNSZoneAddWithAccountResolvesWorkspaceTarget(t *testing.T) {
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
 
-	if createRequest.ZoneName != "example.com" {
-		t.Fatalf("expected zone name example.com, got %+v", createRequest)
-	}
-	if createRequest.TenantID != "tenant_acct" {
-		t.Fatalf("expected resolved tenant id, got %+v", createRequest)
-	}
-	if createRequest.ProjectID != "project_target" {
-		t.Fatalf("expected resolved project id, got %+v", createRequest)
-	}
+	testkit.Requiref(t, createRequest.ZoneName == "example.com", "expected zone name example.com, got %+v", createRequest)
+	testkit.Requiref(t, createRequest.TenantID == "tenant_acct", "expected resolved tenant id, got %+v", createRequest)
+	testkit.Requiref(t, createRequest.ProjectID == "project_target", "expected resolved project id, got %+v", createRequest)
 }

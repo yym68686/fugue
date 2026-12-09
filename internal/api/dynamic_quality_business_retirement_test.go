@@ -7,6 +7,7 @@ import (
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestBusinessRetirementReturnsHostnameToDynamicLearningOnlyAfterExplicitRemoval(t *testing.T) {
@@ -18,19 +19,13 @@ func TestBusinessRetirementReturnsHostnameToDynamicLearningOnlyAfterExplicitRemo
 	for _, expires := range []time.Time{at.Add(time.Hour), at.Add(-time.Hour)} {
 		policy.PhysicalRoutes = []platformconfig.PhysicalQualityRoute{{Hostname: "app.example.test", BusinessExploration: &model.BusinessEdgeExplorationPolicy{IntentID: "intent-a", ExpiresAt: expires}}}
 		jobs, states, err := dynamicQualityRoutes(projection, policy)
-		if err != nil || len(jobs) != 0 || states["app.example.test"] != "explicit_quality_policy" {
-			t.Fatal("wall-clock expiry silently discarded explicit experiment authority", jobs, states, err)
-		}
+		testkit.Require(t, !(err != nil || len(jobs) != 0 || states["app.example.test"] != "explicit_quality_policy"), "wall-clock expiry silently discarded explicit experiment authority", jobs, states, err)
 	}
 	policy.PhysicalRoutes = nil // Applied only by the independently fenced configuration transaction.
 	jobs, states, err := dynamicQualityRoutes(projection, policy)
-	if err != nil || len(jobs) != 1 || states["app.example.test"] != "learning_queued" || jobs[0].Route.BusinessExploration != nil {
-		t.Fatal("retired experiment continued to exclude dynamic learning", jobs, states, err)
-	}
+	testkit.Require(t, !(err != nil || len(jobs) != 1 || states["app.example.test"] != "learning_queued" || jobs[0].Route.BusinessExploration != nil), "retired experiment continued to exclude dynamic learning", jobs, states, err)
 	projection.Intent.Routes[0].EdgeGroupMode = model.PlatformRouteEdgeGroupModePinned
 	projection.Intent.Routes[0].EdgeGroupID = "edge-group-a"
 	jobs, states, err = dynamicQualityRoutes(projection, policy)
-	if err != nil || len(jobs) != 0 || states["app.example.test"] != "pinned_constraint" {
-		t.Fatal("experiment retirement discarded an independent placement constraint", jobs, states, err)
-	}
+	testkit.Require(t, !(err != nil || len(jobs) != 0 || states["app.example.test"] != "pinned_constraint"), "experiment retirement discarded an independent placement constraint", jobs, states, err)
 }

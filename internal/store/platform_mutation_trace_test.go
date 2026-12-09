@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
@@ -22,18 +23,10 @@ func TestPlatformMutationTraceDistinguishesValidationFromExpiredCommit(t *testin
 	trace.advance("commit")
 	at = at.Add(time.Millisecond)
 	err := trace.finish(sql.ErrTxDone)
-	if !errors.Is(err, sql.ErrTxDone) {
-		t.Fatal("observation changed underlying transaction error", err)
-	}
+	testkit.Require(t, errors.Is(err, sql.ErrTxDone), "observation changed underlying transaction error", err)
 	for _, part := range []string{"phase=commit", "deadline_exceeded=true", "read-artifact:50", "verify-members:11000", "commit:1", "elapsed_ms=11051"} {
-		if !strings.Contains(err.Error(), part) {
-			t.Fatal("missing exact failing-stage timing", part, err)
-		}
+		testkit.Require(t, strings.Contains(err.Error(), part), "missing exact failing-stage timing", part, err)
 	}
-	if trace.finish(ErrConflict) != ErrConflict || trace.finish(ErrNotFound) != ErrNotFound {
-		t.Fatal("observability changed ordinary sentinel identity")
-	}
-	if trace.finish(nil) != nil {
-		t.Fatal("observation fabricated a successful-transaction error")
-	}
+	testkit.Require(t, !(trace.finish(ErrConflict) != ErrConflict || trace.finish(ErrNotFound) != ErrNotFound), "observability changed ordinary sentinel identity")
+	testkit.Require(t, trace.finish(nil) == nil, "observation fabricated a successful-transaction error")
 }

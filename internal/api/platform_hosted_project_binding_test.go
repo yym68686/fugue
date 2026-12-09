@@ -4,6 +4,7 @@ import (
 	"fugue/internal/model"
 	pc "fugue/internal/platformconfig"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"testing"
 	"time"
 )
@@ -34,22 +35,16 @@ func TestHostedProjectBindingUsesSavedIntentAndNotTenantUptime(t *testing.T) {
 		in.Apps = append(in.Apps, model.App{ID: id, Name: id, TenantID: "tenant", ProjectID: "project", Spec: model.AppSpec{Ports: []int{8080}}})
 	}
 	base, err := matchHostedProjectIntent(in, p)
-	if err != nil || base.Direction != "baseline" {
-		t.Fatal("unapplied intent became forward", err)
-	}
+	testkit.Require(t, !(err != nil || base.Direction != "baseline"), "unapplied intent became forward", err)
 	in.Table.Domains = []model.ProjectRouteDomain{{Name: "primary", Hostname: h}, {Name: "another", Hostname: "other.example.test"}}
 	in.Table.Entrypoints = []model.ProjectRouteEntrypoint{{Name: "desired", Domain: "primary", Routes: []model.ProjectRouteEntrypointRoute{{PathPrefix: "/", AppID: "site"}, {PathPrefix: "/api", AppID: "owner"}}},
 		{Name: "not-in-scope", Domain: "another", Routes: []model.ProjectRouteEntrypointRoute{{PathPrefix: "/", AppID: "unavailable-foreign"}}}}
 	forward, err := matchHostedProjectIntent(in, p)
-	if err != nil || forward.Direction != "forward" || base.OwnerDigest != forward.OwnerDigest || base.PathDigest == forward.PathDigest {
-		t.Fatal("wrong source or path scope", err)
-	}
+	testkit.Require(t, !(err != nil || forward.Direction != "forward" || base.OwnerDigest != forward.OwnerDigest || base.PathDigest == forward.PathDigest), "wrong source or path scope", err)
 	in.Table.Entrypoints[1].Routes[0].AppID = "other-foreign"
 	in.Table.UpdatedAt = stamp.Add(time.Hour)
 	got, err := matchHostedProjectIntent(in, p)
-	if err != nil || got != forward {
-		t.Fatal("unrelated project activity changed scope", err)
-	}
+	testkit.Require(t, !(err != nil || got != forward), "unrelated project activity changed scope", err)
 	t.Run("verified external target follows saved routes without granting zone ownership", func(t *testing.T) {
 		x, q := in, p
 		x.DNS, x.Zone = model.DNSRecord{}, model.HostedZone{}
@@ -59,9 +54,7 @@ func TestHostedProjectBindingUsesSavedIntentAndNotTenantUptime(t *testing.T) {
 		q.Prepared.Owner, q.After.Owner = q.Before.Owner, q.Before.Owner
 		q.ExternalPath = &pc.ExternalPathAnchor{Target: pc.ExternalPathTarget{Hostname: h, Target: x.Domain.RouteTarget, TenantID: x.Domain.TenantID, AppID: x.Domain.AppID, Members: []string{h}}}
 		current, err := matchHostedProjectIntent(x, q)
-		if err != nil || current.Direction != "forward" || current.PathDigest != forward.PathDigest || current.OwnerDigest == forward.OwnerDigest {
-			t.Fatal("external route failed to bind independently", err)
-		}
+		testkit.Require(t, !(err != nil || current.Direction != "forward" || current.PathDigest != forward.PathDigest || current.OwnerDigest == forward.OwnerDigest), "external route failed to bind independently", err)
 		for name, change := range map[string]func(*model.AppDomain){
 			"target":            func(d *model.AppDomain) { d.RouteTarget = "other.example.test" },
 			"owner":             func(d *model.AppDomain) { d.AppID = "other" },
@@ -85,9 +78,7 @@ func TestHostedProjectBindingUsesSavedIntentAndNotTenantUptime(t *testing.T) {
 	})
 	in.DNS.TTL++
 	got, err = matchHostedProjectIntent(in, p)
-	if err != nil || got.OwnerDigest == forward.OwnerDigest {
-		t.Fatal("changed wire identity reused old binding", err)
-	}
+	testkit.Require(t, !(err != nil || got.OwnerDigest == forward.OwnerDigest), "changed wire identity reused old binding", err)
 	in.Table.Entrypoints[0].Routes[1].StripPrefix = true
 	if _, err := matchHostedProjectIntent(in, p); err == nil {
 		t.Fatal("different dispatch transformation matched")

@@ -3,6 +3,7 @@ package platformconfig
 import (
 	"encoding/json"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"reflect"
 	"strings"
 	"testing"
@@ -16,17 +17,11 @@ func TestTrafficCohortsAreCanonicalPolicyProjection(t *testing.T) {
 	out, err := Compile(r)
 	mustNoErr(t, err)
 	replay, err := Compile(r)
-	if err != nil || !reflect.DeepEqual(out.ReleaseArtifact.Content, replay.ReleaseArtifact.Content) {
-		t.Fatal("cohort compilation not deterministic", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(out.ReleaseArtifact.Content, replay.ReleaseArtifact.Content)), "cohort compilation not deterministic", err)
 	after, _ := json.Marshal(r)
-	if string(before) != string(after) {
-		t.Fatal("compiler mutated caller")
-	}
+	testkit.Require(t, string(before) == string(after), "compiler mutated caller")
 	groups, err := ResolveTrafficCanary(out.ReleaseArtifact, "cohort=first")
-	if err != nil || !reflect.DeepEqual(groups, []string{"edge-group-a"}) {
-		t.Fatal(groups, err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(groups, []string{"edge-group-a"})), groups, err)
 	for _, child := range []model.PlatformArtifact{out.RouteArtifact, out.DNSArtifact, out.TLSArtifact} {
 		mustNoErr(t, ValidateTrafficCohortProjection(out.ReleaseArtifact, child))
 	}
@@ -34,12 +29,8 @@ func TestTrafficCohortsAreCanonicalPolicyProjection(t *testing.T) {
 	rebindPlacement(&r)
 	changed, err := Compile(r)
 	mustNoErr(t, err)
-	if out.Lineage.PolicyDigest == changed.Lineage.PolicyDigest || out.ReleaseArtifact.Generation == changed.ReleaseArtifact.Generation || out.Lineage.IntentDigest != changed.Lineage.IntentDigest {
-		t.Fatal("target change did not change policy and ReleaseSet")
-	}
-	if ValidateTrafficCohortProjection(out.ReleaseArtifact, changed.RouteArtifact) == nil {
-		t.Fatal("mismatched child policy accepted")
-	}
+	testkit.Require(t, !(out.Lineage.PolicyDigest == changed.Lineage.PolicyDigest || out.ReleaseArtifact.Generation == changed.ReleaseArtifact.Generation || out.Lineage.IntentDigest != changed.Lineage.IntentDigest), "target change did not change policy and ReleaseSet")
+	testkit.Require(t, ValidateTrafficCohortProjection(out.ReleaseArtifact, changed.RouteArtifact) != nil, "mismatched child policy accepted")
 }
 
 func TestTrafficCohortSchemaAndReferenceFailClosed(t *testing.T) {
@@ -48,9 +39,7 @@ func TestTrafficCohortSchemaAndReferenceFailClosed(t *testing.T) {
 		{{ID: "a", EdgeGroupIDs: []string{"*"}}}, {{ID: strings.Repeat("a", 129), EdgeGroupIDs: []string{"edge-group-a"}}},
 		{{ID: "a", EdgeGroupIDs: []string{"edge-group-a"}}, {ID: "a", EdgeGroupIDs: []string{"edge-group-b"}}},
 	} {
-		if ValidateTrafficRolloutCohorts(cohorts) == nil {
-			t.Fatal("invalid cohort accepted", cohorts)
-		}
+		testkit.Require(t, ValidateTrafficRolloutCohorts(cohorts) != nil, "invalid cohort accepted", cohorts)
 	}
 	r := dnsQueryFixture()
 	r.Policy.TrafficRolloutCohorts = []TrafficRolloutCohort{{ID: "selected", EdgeGroupIDs: []string{"edge-group-a"}}}
@@ -63,7 +52,5 @@ func TestTrafficCohortSchemaAndReferenceFailClosed(t *testing.T) {
 		}
 	}
 	out.ReleaseArtifact.Content["traffic_rollout_cohorts"] = []any{map[string]any{"id": "selected", "edge_group_ids": []string{"edge-group-b"}}}
-	if ValidateTrafficCohortProjection(out.ReleaseArtifact, out.RouteArtifact) == nil {
-		t.Fatal("parent widened child policy")
-	}
+	testkit.Require(t, ValidateTrafficCohortProjection(out.ReleaseArtifact, out.RouteArtifact) != nil, "parent widened child policy")
 }

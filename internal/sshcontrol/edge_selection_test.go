@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kuberuntime "k8s.io/apimachinery/pkg/runtime"
@@ -23,9 +24,7 @@ func TestEdgeSelectionDistinguishesTerminalEvidenceFromPossibleExecutors(t *test
 			client := fake.NewClientset()
 			client.PrependReactor("list", "pods", func(action kubetesting.Action) (bool, kuberuntime.Object, error) {
 				fields := action.(kubetesting.ListAction).GetListRestrictions().Fields.String()
-				if !strings.Contains(fields, "status.phase!=Failed") || !strings.Contains(fields, "status.phase!=Succeeded") || !strings.Contains(fields, "spec.nodeName="+edge.EdgeID) {
-					t.Fatal("terminal history can fill the server-side limit", fields)
-				}
+				testkit.Require(t, !(!strings.Contains(fields, "status.phase!=Failed") || !strings.Contains(fields, "status.phase!=Succeeded") || !strings.Contains(fields, "spec.nodeName="+edge.EdgeID)), "terminal history can fill the server-side limit", fields)
 				return true, &corev1.PodList{Items: []corev1.Pod{*old, pod}}, nil
 			})
 			runtime := &KubernetesRuntime{client: client}
@@ -64,18 +63,14 @@ func TestEdgeSelectionBackoffIsBoundedAndConfigurationChangeBypassesIt(t *testin
 			t.Fatal("negative cache authorized an executor")
 		}
 	}
-	if requests != 1 {
-		t.Fatal("stable failure retried without backoff", requests)
-	}
+	testkit.Require(t, requests == 1, "stable failure retried without backoff", requests)
 	raw, _ := json.Marshal(edge)
 	failure := runtime.selectionFailures[string(raw)]
 	for i := 0; i < 8; i++ {
 		failure.retryAt = time.Time{}
 		_, _ = runtime.edgePod(t.Context(), edge)
 		failure = runtime.selectionFailures[string(raw)]
-		if failure.delay > time.Minute {
-			t.Fatal("unbounded recovery delay", failure.delay)
-		}
+		testkit.Require(t, failure.delay <= time.Minute, "unbounded recovery delay", failure.delay)
 	}
 	complete = true
 	edge.ServiceUID = "new-reviewed-service"

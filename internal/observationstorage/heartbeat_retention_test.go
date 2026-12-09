@@ -14,6 +14,7 @@ import (
 	"fugue/internal/bundleauth"
 	"fugue/internal/model"
 	"fugue/internal/platformsafety"
+	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
 )
 
@@ -21,9 +22,7 @@ func TestHeartbeatRetentionPostgresResumesWithSignedBoundary(t *testing.T) {
 	ctx := t.Context()
 	dsn := testpostgres.Database(t, "")
 	admin, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer admin.Close()
 	exec := func(query string, args ...any) {
 		t.Helper()
@@ -38,9 +37,7 @@ CREATE TABLE IF NOT EXISTS fugue_audit_events(id text PRIMARY KEY,tenant_id text
  metadata_json jsonb,chain_id text,chain_sequence bigint,previous_hash text,event_hash text,provenance_json jsonb,created_at timestamptz);
 CREATE UNIQUE INDEX ON fugue_audit_events(chain_id,chain_sequence) WHERE chain_id<>'' AND chain_sequence>0`)
 	installer, err := os.ReadFile("heartbeat_retention.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	exec(string(installer))
 	keys := bundleauth.NewKeyring("synthetic-key", "test", "", "", nil)
 	verify := func(event model.AuditEvent) error { return platformsafety.VerifyTamperEvidentAuditEvent(event, keys) }
@@ -58,9 +55,7 @@ CREATE UNIQUE INDEX ON fugue_audit_events(chain_id,chain_sequence) WHERE chain_i
 				Action: action, TargetType: kind, TargetID: target,
 				ChainID: chain, ChainSequence: int64(i), PreviousHash: prior, CreatedAt: now.Add(-10 * 24 * time.Hour),
 			}, keys)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			prior = event.EventHash
 			provenance, _ := json.Marshal(event.Provenance)
 			exec(`INSERT INTO fugue_audit_events(id,tenant_id,actor_type,actor_id,action,target_type,target_id,metadata_json,chain_id,chain_sequence,previous_hash,event_hash,provenance_json,created_at)
@@ -89,17 +84,13 @@ fugue_observation_maintenance.finish_heartbeat_retention_v1(text,text[],integer,
 GRANT SELECT,INSERT ON public.fugue_meta TO ` + legacyRole)
 	open := func() (*Worker, func()) {
 		db, err := sql.Open("pgx", dsn+"&role="+role)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		return &Worker{db: db}, func() { _ = db.Close() }
 	}
 	check := func(worker *Worker, state string, count int64) {
 		t.Helper()
 		pass, err := worker.RunHeartbeatRetentionPass(ctx, policy, verify)
-		if err != nil || pass.State != state || pass.Deleted != count {
-			t.Fatalf("worker pass = %+v, %v, want %s with %d deletions", pass, err, state, count)
-		}
+		testkit.Requiref(t, !(err != nil || pass.State != state || pass.Deleted != count), "worker pass = %+v, %v, want %s with %d deletions", pass, err, state, count)
 	}
 	worker, closeWorker := open()
 	defer closeWorker()
@@ -120,13 +111,9 @@ GRANT SELECT,INSERT ON public.fugue_meta TO ` + legacyRole)
 		t.Fatalf("worker retention delete fence is not enabled in every replication mode: %q, %v", triggerEnabled, err)
 	}
 	activation, err := os.ReadFile("heartbeat_retention_activate.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	lock, err := admin.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer lock.Rollback()
 	if _, err = lock.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, HeartbeatRetentionLock); err != nil {
 		t.Fatal(err)
@@ -136,21 +123,15 @@ GRANT SELECT,INSERT ON public.fugue_meta TO ` + legacyRole)
 	if _, err = admin.ExecContext(ctx, string(activation)); !errors.As(err, &lockError) || lockError.Code != "55P03" {
 		t.Fatalf("handoff did not honor the legacy advisory lock: %v", err)
 	}
-	if err = lock.Rollback(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, lock.Rollback())
 	check(worker, "standby", 0)
 	exec(string(activation))
 	exec(string(activation))
 	legacy, err := sql.Open("pgx", dsn+"&role="+legacyRole)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer legacy.Close()
 	legacyTx, err := legacy.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer legacyTx.Rollback()
 	const staleAnchor = "observation-retention/heartbeat-boundary/platform-consumer-heartbeat:consumer-a"
 	if _, err = legacyTx.ExecContext(ctx, `INSERT INTO fugue_meta VALUES($1,'stale',clock_timestamp())`, staleAnchor); err != nil {
@@ -170,18 +151,14 @@ GRANT SELECT,INSERT ON public.fugue_meta TO ` + legacyRole)
 	check(replacement, "wrap", 0)
 	check(replacement, "ready", 0)
 	progress, err := replacement.ReadHeartbeatRetentionProgress(ctx)
-	if err != nil || progress.Owner != "worker" || progress.CompletedPasses != 4 || progress.TotalDeleted != 4 || progress.IntegrityFailures != 0 {
-		t.Fatalf("unexpected durable progress: %+v, %v", progress, err)
-	}
+	testkit.Requiref(t, !(err != nil || progress.Owner != "worker" || progress.CompletedPasses != 4 || progress.TotalDeleted != 4 || progress.IntegrityFailures != 0), "unexpected durable progress: %+v, %v", progress, err)
 	var retained int
 	if err = admin.QueryRowContext(ctx, `SELECT count(*) FROM fugue_audit_events WHERE chain_sequence = 3`).Scan(&retained); err != nil || retained != 2 {
 		t.Fatalf("replay heads retained = %d, %v", retained, err)
 	}
 	var boundaryRaw string
-	if err = admin.QueryRowContext(ctx, `SELECT value FROM public.fugue_meta
-		WHERE key='observation-retention/heartbeat-boundary/platform-consumer-heartbeat:shadow_consumer-b'`).Scan(&boundaryRaw); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, admin.QueryRowContext(ctx, `SELECT value FROM public.fugue_meta
+		WHERE key='observation-retention/heartbeat-boundary/platform-consumer-heartbeat:shadow_consumer-b'`).Scan(&boundaryRaw))
 	var boundary model.AuditEvent
 	if err = json.Unmarshal([]byte(boundaryRaw), &boundary); err != nil || boundary.ChainSequence != 2 || verify(boundary) != nil {
 		t.Fatalf("worker did not preserve the verifiable shadow boundary: %v", err)

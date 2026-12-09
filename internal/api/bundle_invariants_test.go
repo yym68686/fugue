@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestEdgeDNSBundleInvariantRejectsMissingProtectedRecord(t *testing.T) {
@@ -40,9 +41,7 @@ func TestEdgeDNSBundleInvariantRejectsMissingProtectedRecord(t *testing.T) {
 		Options:          edgeDNSBundleOptions{Zone: "fugue.pro"},
 		ProtectedRecords: protected,
 	})
-	if err == nil || !strings.Contains(err.Error(), "protected fugue.pro NS value is missing") {
-		t.Fatalf("expected protected record invariant failure, got %v", err)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "protected fugue.pro NS value is missing")), "expected protected record invariant failure, got %v", err)
 }
 
 func TestEdgeDNSBundleInvariantRejectsRouteReadyMismatch(t *testing.T) {
@@ -80,9 +79,7 @@ func TestEdgeDNSBundleInvariantRejectsRouteReadyMismatch(t *testing.T) {
 			"demo.fugue.pro": {"demo.fugue.pro"},
 		},
 	})
-	if err == nil || !strings.Contains(err.Error(), "without active route for demo.fugue.pro") {
-		t.Fatalf("expected route-ready mismatch failure, got %v", err)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "without active route for demo.fugue.pro")), "expected route-ready mismatch failure, got %v", err)
 }
 
 func TestEdgeDNSBundleInvariantRejectsCustomDomainTargetRouteReadyMismatch(t *testing.T) {
@@ -122,16 +119,14 @@ func TestEdgeDNSBundleInvariantRejectsCustomDomainTargetRouteReadyMismatch(t *te
 			"d-shared.dns.fugue.pro": {"shared.example.net"},
 		},
 	})
-	if err == nil || !strings.Contains(err.Error(), "without active route for shared.example.net") {
-		t.Fatalf("expected custom-domain target route-ready mismatch failure, got %v", err)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "without active route for shared.example.net")), "expected custom-domain target route-ready mismatch failure, got %v", err)
 }
 
 func TestDNSInventoryHealthyAllowsHistoricalSyncErrors(t *testing.T) {
 	t.Parallel()
 
 	now := time.Now().UTC()
-	if !dnsInventoryHealthy([]model.DNSNode{{
+	testkit.Require(t, dnsInventoryHealthy([]model.DNSNode{{
 		ID:               "dns-us-1",
 		Status:           model.EdgeHealthHealthy,
 		Healthy:          true,
@@ -140,20 +135,16 @@ func TestDNSInventoryHealthyAllowsHistoricalSyncErrors(t *testing.T) {
 		CacheLoadErrors:  1,
 		BundleSyncErrors: 3,
 		LastHeartbeatAt:  &now,
-	}}) {
-		t.Fatal("historical sync/cache load errors should not block currently healthy DNS inventory after LKG recovery")
-	}
-	if dnsInventoryHealthy([]model.DNSNode{{
+	}}), "historical sync/cache load errors should not block currently healthy DNS inventory after LKG recovery")
+	testkit.Require(t, !dnsInventoryHealthy([]model.DNSNode{{
 		ID:               "dns-us-1",
 		Status:           model.EdgeHealthHealthy,
 		Healthy:          true,
 		CacheStatus:      "ready",
 		CacheWriteErrors: 1,
 		LastHeartbeatAt:  &now,
-	}}) {
-		t.Fatal("cache write errors must still block DNS inventory")
-	}
-	if dnsInventoryHealthy([]model.DNSNode{{
+	}}), "cache write errors must still block DNS inventory")
+	testkit.Require(t, !dnsInventoryHealthy([]model.DNSNode{{
 		ID:               "dns-us-1",
 		Status:           model.EdgeHealthHealthy,
 		Healthy:          true,
@@ -161,9 +152,7 @@ func TestDNSInventoryHealthyAllowsHistoricalSyncErrors(t *testing.T) {
 		DNSBundleVersion: "dnsgen_bad",
 		CacheLoadErrors:  1,
 		LastHeartbeatAt:  &now,
-	}}) {
-		t.Fatal("unrecovered cache load errors must block DNS inventory")
-	}
+	}}), "unrecovered cache load errors must block DNS inventory")
 }
 
 func TestEdgeRouteHealthyGroupsIgnoreStaleHeartbeat(t *testing.T) {
@@ -191,15 +180,9 @@ func TestEdgeRouteHealthyGroupsIgnoreStaleHeartbeat(t *testing.T) {
 	forceEdgeInstanceHeartbeatTimeForAPITest(t, storePath, stale)
 	healthy, _, expected, minimum, err := (&Server{store: storeState}).edgeRouteGroupInventory(context.Background())
 	mustNoErr(t, err)
-	if healthy["edge-group-country-de"] {
-		t.Fatalf("stale edge heartbeat must not keep group healthy: %v", healthy)
-	}
-	if !expected["edge-group-country-de"] {
-		t.Fatalf("stale edge with previous route state should remain expected non-empty: %v", expected)
-	}
-	if minimum["edge-group-country-de"] != 3 {
-		t.Fatalf("stale edge LKG route state must preserve a minimum route count, got %v", minimum)
-	}
+	testkit.Requiref(t, !(healthy["edge-group-country-de"]), "stale edge heartbeat must not keep group healthy: %v", healthy)
+	testkit.Requiref(t, expected["edge-group-country-de"], "stale edge with previous route state should remain expected non-empty: %v", expected)
+	testkit.Requiref(t, minimum["edge-group-country-de"] == 3, "stale edge LKG route state must preserve a minimum route count, got %v", minimum)
 }
 
 func forceEdgeInstanceHeartbeatTimeForAPITest(t *testing.T, fixture string, heartbeatAt time.Time) {
@@ -251,10 +234,6 @@ func TestEdgeRouteHealthyGroupsIncludeDegradedServingCache(t *testing.T) {
 	}
 	healthy, _, expected, minimum, err := (&Server{store: storeState}).edgeRouteGroupInventory(context.Background())
 	mustNoErr(t, err)
-	if !healthy["edge-group-country-de"] {
-		t.Fatalf("degraded edge serving LKG should remain route-capable: %v", healthy)
-	}
-	if !expected["edge-group-country-de"] || minimum["edge-group-country-de"] != 39 {
-		t.Fatalf("expected LKG serving metadata to remain visible, expected=%v minimum=%v", expected, minimum)
-	}
+	testkit.Requiref(t, healthy["edge-group-country-de"], "degraded edge serving LKG should remain route-capable: %v", healthy)
+	testkit.Requiref(t, !(!expected["edge-group-country-de"] || minimum["edge-group-country-de"] != 39), "expected LKG serving metadata to remain visible, expected=%v minimum=%v", expected, minimum)
 }

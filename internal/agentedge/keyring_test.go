@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,44 +18,26 @@ func TestKeyConfigurationSeparatesPrivateAuthorityFromPublicTrust(t *testing.T) 
 		KeyID: "key-one", PublicKey: base64.RawURLEncoding.EncodeToString(anchor.PublicKey), NotBefore: anchor.NotBefore, NotAfter: anchor.NotAfter}, PrivateKey: base64.RawURLEncoding.EncodeToString(private)}}}
 	path := filepath.Join(t.TempDir(), "keys.json")
 	raw, _ := json.Marshal(k)
-	if err := os.WriteFile(path, raw, 0600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(path, raw, 0600))
 	loaded, err := LoadPrivateKeyring(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	key, _, err := loaded.SigningKey("key-one", now)
-	if err != nil || !key.Equal(ed25519.PrivateKey(private)) {
-		t.Fatal("private key projection changed", err)
-	}
+	testkit.Require(t, !(err != nil || !key.Equal(ed25519.PrivateKey(private))), "private key projection changed", err)
 	public, _ := json.Marshal(k.Public())
-	if strings.Contains(string(public), "private_key") || strings.Contains(string(public), k.Keys[0].PrivateKey) {
-		t.Fatal("public configuration leaked signing authority")
-	}
-	if err := os.WriteFile(path, public, 0600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.Require(t, !(strings.Contains(string(public), "private_key") || strings.Contains(string(public), k.Keys[0].PrivateKey)), "public configuration leaked signing authority")
+	testkit.NoErr(t, os.WriteFile(path, public, 0600))
 	trust, err := LoadTrustKeyring(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	verified, err := trust.PublicKeys()
-	if err != nil || !verified["key-one"].PublicKey.Equal(anchor.PublicKey) {
-		t.Fatal("public trust projection changed", err)
-	}
+	testkit.Require(t, !(err != nil || !verified["key-one"].PublicKey.Equal(anchor.PublicKey)), "public trust projection changed", err)
 	if _, err := LoadPrivateKeyring(path); err == nil {
 		t.Fatal("public trust could mint grants")
 	}
-	if err := os.WriteFile(path, raw, 0600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(path, raw, 0600))
 	if _, err := LoadTrustKeyring(path); err == nil {
 		t.Fatal("client loaded a private key configuration")
 	}
-	if err := os.Chmod(path, 0644); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.Chmod(path, 0644))
 	if _, err := LoadPrivateKeyring(path); err == nil {
 		t.Fatal("world-readable private key accepted")
 	}
@@ -90,9 +73,7 @@ func TestKeyConfigurationRejectsCorruptionAndAmbiguity(t *testing.T) {
 			case "private missing":
 				bad.Keys[0].PrivateKey = ""
 			}
-			if bad.Validate() == nil {
-				t.Fatal("invalid key configuration accepted")
-			}
+			testkit.Require(t, bad.Validate() != nil, "invalid key configuration accepted")
 		})
 	}
 }

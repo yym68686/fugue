@@ -12,6 +12,7 @@ import (
 	"fugue/internal/model"
 	retirement "fugue/internal/releaseretirement/contract"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func newAlignedRevisionFixture(t *testing.T) (*Service, model.App, model.AppRelease, *drainWorkloadFixture, map[string]any, *int) {
@@ -167,9 +168,7 @@ func TestAlignedRevisionQuiescesOnlyAfterCanonicalPublicationAndDrain(t *testing
 				t.Fatalf("patches=%d want=%d err=%v", *patches, wantPatches, err)
 			}
 			current, _ := s.Store.GetAppRelease(app.TenantID, true, release.ID)
-			if !reflect.DeepEqual(current, release) || f.deleteCalls != 0 {
-				t.Fatal("retired or rewrote the serving release, provenance, or resource objects")
-			}
+			testkit.Require(t, !(!reflect.DeepEqual(current, release) || f.deleteCalls != 0), "retired or rewrote the serving release, provenance, or resource objects")
 			if scenario == "idle" {
 				// A new leader uses only persisted zero replicas, never an in-memory
 				// drain receipt. It must not restart or re-drain the old candidate.
@@ -179,9 +178,7 @@ func TestAlignedRevisionQuiescesOnlyAfterCanonicalPublicationAndDrain(t *testing
 					t.Fatal("non-idempotent recovery", err)
 				}
 				events, _ := s.Store.ListAuditEvents(app.TenantID, true, 100)
-				if !auditEventsContainAction(events, "app.release.aligned_revision.quiesced") {
-					t.Fatal("missing durable cleanup audit")
-				}
+				testkit.Require(t, auditEventsContainAction(events, "app.release.aligned_revision.quiesced"), "missing durable cleanup audit")
 			}
 		})
 	}
@@ -190,18 +187,14 @@ func TestAlignedRevisionQuiescesOnlyAfterCanonicalPublicationAndDrain(t *testing
 func TestAlignedRevisionIsQueuedAndQuiescedByBackgroundSweep(t *testing.T) {
 	s, app, release, _, _, patches := newAlignedRevisionFixture(t)
 	targets, err := s.Store.ListAppReleaseRetirementTargets(context.Background())
-	if err != nil || len(targets) != 1 || targets[0].AppID != app.ID {
-		t.Fatal("aligned revision omitted by background discovery", targets, err)
-	}
+	testkit.Require(t, !(err != nil || len(targets) != 1 || targets[0].AppID != app.ID), "aligned revision omitted by background discovery", targets, err)
 	projection, err := s.Store.AppReleaseRetirement(app.TenantID, app.ID).List(context.Background())
 	mustNoErr(t, err)
 	queued := false
 	for _, item := range projection {
 		queued = queued || item.ID == release.ID && retirement.HasAlignedRevision(item)
 	}
-	if !queued {
-		t.Fatal("serving release's immutable workload omitted by retirement queue")
-	}
+	testkit.Require(t, queued, "serving release's immutable workload omitted by retirement queue")
 	if err := s.retryDrainingAppReleaseRetirement(context.Background(), app); err != nil || *patches != 1 {
 		t.Fatal("background sweep did not quiesce aligned revision", *patches, err)
 	}
@@ -225,13 +218,9 @@ func TestQuiescedAlignedRevisionCanLaterBeRetired(t *testing.T) {
 	// A fully removed owned ReplicaSet is also a valid zero-workload state.
 	f.replicas = f.replicas[1:]
 	before, err := s.captureUnstartedReleaseWorkload(context.Background(), client, app, release)
-	if err != nil || !before.Quiesced || len(before.Pods) != 0 {
-		t.Fatal("previous aligned revision blocked from normal retirement", before, err)
-	}
+	testkit.Require(t, !(err != nil || !before.Quiesced || len(before.Pods) != 0), "previous aligned revision blocked from normal retirement", before, err)
 	after, err := s.recaptureReleaseDrainWorkload(context.Background(), client, app, release, before)
-	if err != nil || !reflect.DeepEqual(before, after) {
-		t.Fatal("zero workload could not be reverified", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(before, after)), "zero workload could not be reverified", err)
 	delete(objectMapField(f.deployment, "metadata")["annotations"].(map[string]any), alignedRevisionQuiescedAnnotation)
 	if _, err := s.recaptureReleaseDrainWorkload(context.Background(), client, app, release, before); err == nil {
 		t.Fatal("quiescence identity change ignored")

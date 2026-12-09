@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestRetainedDNSRouteSourcesPinsImmutableReleaseAndAssignment(t *testing.T) {
@@ -45,17 +46,13 @@ func TestRetainedDNSRouteSourcesPinsImmutableReleaseAndAssignment(t *testing.T) 
 				response.RetainedLKG = model.PlatformLKGSnapshot{}
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != "/v1/platform-state/consumers/artifacts/dns/retained-route-sources" || r.URL.Query().Get("expected_consumer_set_id") != "set" || r.Header.Get("Authorization") != "Bearer test" {
-					t.Error("lost scoped retained source read")
-				}
+				testkit.Check(t, !(r.URL.Path != "/v1/platform-state/consumers/artifacts/dns/retained-route-sources" || r.URL.Query().Get("expected_consumer_set_id") != "set" || r.Header.Get("Authorization") != "Bearer test"), "lost scoped retained source read")
 				json.NewEncoder(w).Encode(response)
 			}))
 			defer server.Close()
 			_, err := (Client{BaseURL: server.URL}).RetainedDNSRouteSources(context.Background(), Identity{Token: "test"}, a, r)
 			positive := scenario == "verified" || scenario == "superseded"
-			if (err == nil) != positive {
-				t.Fatalf("retained release binding validation: %v", err)
-			}
+			testkit.Requiref(t, (err == nil) == positive, "retained release binding validation: %v", err)
 		})
 	}
 }

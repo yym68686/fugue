@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestEvidenceInputsAndPublicationSnapshotsCannotChangeStoredState(t *testing.T) {
@@ -22,15 +23,11 @@ func TestEvidenceInputsAndPublicationSnapshotsCannotChangeStoredState(t *testing
 	entry.Compiled.Selection.OrderedEdgeIDs[0] = "unowned"
 	entry.Compiled.Evidence[0] = '!'
 	snapshot, _, why := state.UsableSelection("key", "digest", nil, policy, now)
-	if why != "" || snapshot.Selection.OrderedEdgeIDs[0] != "edge-a" || !json.Valid(snapshot.Evidence) {
-		t.Fatalf("caller mutated cached inputs: %+v %s", snapshot, why)
-	}
+	testkit.Requiref(t, !(why != "" || snapshot.Selection.OrderedEdgeIDs[0] != "edge-a" || !json.Valid(snapshot.Evidence)), "caller mutated cached inputs: %+v %s", snapshot, why)
 	snapshot.Selection.OrderedEdgeIDs[0] = "unowned"
 	snapshot.Evidence[0] = '!'
 	snapshot, _, why = state.UsableSelection("key", "digest", nil, policy, now)
-	if why != "" || snapshot.Selection.OrderedEdgeIDs[0] != "edge-a" || !json.Valid(snapshot.Evidence) {
-		t.Fatalf("caller mutated cached outputs: %+v %s", snapshot, why)
-	}
+	testkit.Requiref(t, !(why != "" || snapshot.Selection.OrderedEdgeIDs[0] != "edge-a" || !json.Valid(snapshot.Evidence)), "caller mutated cached outputs: %+v %s", snapshot, why)
 }
 
 func TestRestoreKeepsFresherCacheAndOriginalAttempt(t *testing.T) {
@@ -70,14 +67,10 @@ func TestObservationPlanDoesNotExposeStoredJobsOrConsumers(t *testing.T) {
 	consumers := []platformconfig.DNSConsumerObservation{{NodeID: "dns-a", A: []string{"192.0.2.1"}}}
 	state.RememberPlan("scope", "binding", now, now, time.Minute, jobs, consumers, func(Job) (string, error) { return "context", nil })
 	plan := state.PendingPlan("scope", "binding", now)
-	if plan == nil {
-		t.Fatal("observations were not retained")
-	}
+	testkit.Require(t, plan != nil, "observations were not retained")
 	jobs[0].EvidenceHostnames[0] = "input.test"
 	consumers[0].A[0] = "192.0.2.2"
 	plan.Jobs()[0].EvidenceHostnames[0] = "output.test"
 	plan.Consumers()[0].A[0] = "192.0.2.3"
-	if plan.Jobs()[0].EvidenceHostnames[0] != "service.test" || plan.Consumers()[0].A[0] != "192.0.2.1" || plan.ContextFor("job") != "context" {
-		t.Fatal("external mutation altered the frozen observation plan")
-	}
+	testkit.Require(t, !(plan.Jobs()[0].EvidenceHostnames[0] != "service.test" || plan.Consumers()[0].A[0] != "192.0.2.1" || plan.ContextFor("job") != "context"), "external mutation altered the frozen observation plan")
 }

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fugue/internal/model"
 	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 	"os"
 	"strings"
 	"testing"
@@ -15,9 +16,7 @@ func TestImageRetirementPostgresArchive(t *testing.T) {
 	if dsn == "" {
 		t.Skip("isolated PostgreSQL required")
 	}
-	if !strings.Contains(dsn, "fugue_test") {
-		t.Fatal("test database required")
-	}
+	testkit.Require(t, strings.Contains(dsn, "fugue_test"), "test database required")
 
 	db, err := sql.Open("pgx", dsn)
 	mustNoErr(t, err)
@@ -29,9 +28,7 @@ func TestImageRetirementPostgresArchive(t *testing.T) {
 		tx.Rollback()
 		t.Fatal(err)
 	}
-	if err = tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, tx.Commit())
 	for i := 0; i < 2; i++ {
 		mustNoErr(t, schemamigrate.MigrateImageRetirement(context.Background(), dsn))
 	}
@@ -50,7 +47,5 @@ func TestImageRetirementPostgresArchive(t *testing.T) {
 			found = true
 		}
 	}
-	if !found {
-		t.Fatal("retirement authority disappeared with metadata")
-	}
+	testkit.Require(t, found, "retirement authority disappeared with metadata")
 }

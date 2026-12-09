@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"fugue/internal/testkit"
 	"net/url"
 	"os"
 	"strings"
@@ -18,13 +19,9 @@ func TestAppReleaseRetirementFencePostgres(t *testing.T) {
 		t.Skip("set FUGUE_TEST_DATABASE_URL for disposable PostgreSQL integration")
 	}
 	u, err := url.Parse(address)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("requires a disposable loopback fugue_test database")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires a disposable loopback fugue_test database")
 	root, err := sql.Open("pgx", address)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer root.Close()
 	schema := fmt.Sprintf("retirement_%d", time.Now().UnixNano())
 	if _, err = root.Exec(`CREATE SCHEMA ` + schema); err != nil {
@@ -35,9 +32,7 @@ func TestAppReleaseRetirementFencePostgres(t *testing.T) {
 	q.Set("search_path", schema)
 	u.RawQuery = q.Encode()
 	db, err := sql.Open("pgx", u.String())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer db.Close()
 	if _, err = db.Exec(`CREATE TABLE fugue_app_releases(id text PRIMARY KEY,app_id text NOT NULL,status text NOT NULL,role text NOT NULL,message text NOT NULL DEFAULT '');
 CREATE TABLE fugue_app_traffic_policies(app_id text PRIMARY KEY,stable_release_id text NOT NULL,candidate_release_id text NOT NULL DEFAULT '',stable_weight int NOT NULL DEFAULT 100);
@@ -46,9 +41,7 @@ INSERT INTO fugue_app_traffic_policies(app_id,stable_release_id) VALUES ('app','
 		t.Fatal(err)
 	}
 	for i := 0; i < 2; i++ {
-		if err = MigrateAppReleaseRetirement(context.Background(), u.String()); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, MigrateAppReleaseRetirement(context.Background(), u.String()))
 	}
 	// Unretired writers and current serving policy remain compatible.
 	if _, err = db.Exec(`UPDATE fugue_app_releases SET message='old writer' WHERE id='old';UPDATE fugue_app_traffic_policies SET stable_weight=100 WHERE app_id='app'`); err != nil {
@@ -71,9 +64,7 @@ INSERT INTO fugue_app_traffic_policies(app_id,stable_release_id) VALUES ('app','
 			t.Fatalf("unsafe old writer accepted: %s", query)
 		}
 	}
-	if err = MigrateAppReleaseRetirement(context.Background(), u.String()); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, MigrateAppReleaseRetirement(context.Background(), u.String()))
 	// Race both an existing policy update and its first insertion against
 	// retirement. Whichever wins must fence the opposing state transition.
 	for i := 0; i < 20; i++ {
@@ -116,9 +107,7 @@ INSERT INTO fugue_app_traffic_policies(app_id,stable_release_id) VALUES ('app','
 				wins++
 			}
 		}
-		if wins != 1 {
-			t.Fatalf("competing retirement/reference writes: %d committed", wins)
-		}
+		testkit.Requiref(t, wins == 1, "competing retirement/reference writes: %d committed", wins)
 		var unsafe bool
 		if err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM fugue_app_releases r JOIN fugue_app_traffic_policies p ON r.id=p.stable_release_id OR r.id=p.candidate_release_id WHERE r.id=$1 AND r.status='retired')`, id).Scan(&unsafe); err != nil || unsafe {
 			t.Fatalf("retired traffic reference committed: %v %v", unsafe, err)

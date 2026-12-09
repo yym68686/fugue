@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestAdministratorMigrationAuthorityAndSafetyBoundary(t *testing.T) {
@@ -35,9 +36,7 @@ func TestAdministratorMigrationAuthorityAndSafetyBoundary(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			op := model.Operation{Type: test.kind, RequestedByType: test.actor, RequestedByID: test.id}
 			decision := svc.zeroDowntimeRolloutGuardDecision(op, current, desired, runtime.SchedulingConstraints{})
-			if decision.AdministratorMigration != test.allow || decision.Refused == test.allow {
-				t.Fatalf("decision=%+v", decision)
-			}
+			testkit.Requiref(t, !(decision.AdministratorMigration != test.allow || decision.Refused == test.allow), "decision=%+v", decision)
 		})
 	}
 	op := model.Operation{Type: model.OperationTypeMigrate, RequestedByType: model.ActorTypeBootstrap, RequestedByID: "bootstrap-admin"}
@@ -47,13 +46,9 @@ func TestAdministratorMigrationAuthorityAndSafetyBoundary(t *testing.T) {
 			t.Fatalf("scale %d maintenance authority=%t", replicas, got)
 		}
 		stop.RequestedByID = "automatic-recovery"
-		if svc.administratorMigrationOperation(stop) {
-			t.Fatal("automated scale gained maintenance authority")
-		}
+		testkit.Require(t, !svc.administratorMigrationOperation(stop), "automated scale gained maintenance authority")
 	}
-	if svc.administratorMigrationOperation(model.Operation{Type: model.OperationTypeScale, RequestedByType: model.ActorTypeBootstrap, RequestedByID: "bootstrap-admin"}) {
-		t.Fatal("scale without a replica intent gained maintenance authority")
-	}
+	testkit.Require(t, !svc.administratorMigrationOperation(model.Operation{Type: model.OperationTypeScale, RequestedByType: model.ActorTypeBootstrap, RequestedByID: "bootstrap-admin"}), "scale without a replica intent gained maintenance authority")
 	desired.Spec.Replicas = 2
 	if decision := svc.zeroDowntimeRolloutGuardDecision(op, current, desired, runtime.SchedulingConstraints{}); !decision.Refused {
 		t.Fatal("administrator migration bypassed single-writer data protection")
@@ -61,9 +56,7 @@ func TestAdministratorMigrationAuthorityAndSafetyBoundary(t *testing.T) {
 	if _, err := state.DisableAPIKey(admin.ID); err != nil {
 		t.Fatal(err)
 	}
-	if svc.administratorMigrationOperation(model.Operation{Type: model.OperationTypeMigrate, RequestedByType: model.ActorTypeAPIKey, RequestedByID: admin.ID}) {
-		t.Fatal("revoked key retained administrator migration authority")
-	}
+	testkit.Require(t, !svc.administratorMigrationOperation(model.Operation{Type: model.OperationTypeMigrate, RequestedByType: model.ActorTypeAPIKey, RequestedByID: admin.ID}), "revoked key retained administrator migration authority")
 }
 
 func TestAdministratorMigrationLowLevelScopeCannotEscapeAppIdentity(t *testing.T) {
@@ -73,18 +66,12 @@ func TestAdministratorMigrationLowLevelScopeCannotEscapeAppIdentity(t *testing.T
 		"annotations": map[string]string{runtime.FugueAnnotationZeroDowntimeRequired: "true"},
 	}}
 	ctx := context.WithValue(context.Background(), adminMigrationApplyKey{}, adminMigrationApplyIdentity{appID: "sample", tenantID: "owner"})
-	if deploymentRequiresZeroDowntimeForApply(ctx, object) {
-		t.Fatal("operation maintenance authority lost")
-	}
+	testkit.Require(t, !deploymentRequiresZeroDowntimeForApply(ctx, object), "operation maintenance authority lost")
 	for _, identity := range []adminMigrationApplyIdentity{{appID: "other", tenantID: "owner"}, {appID: "sample", tenantID: "other"}, {}} {
 		ctx := context.WithValue(context.Background(), adminMigrationApplyKey{}, identity)
-		if !deploymentRequiresZeroDowntimeForApply(ctx, object) {
-			t.Fatal("maintenance authority escaped app or tenant", identity)
-		}
+		testkit.Require(t, deploymentRequiresZeroDowntimeForApply(ctx, object), "maintenance authority escaped app or tenant", identity)
 	}
-	if !deploymentRequiresZeroDowntimeForApply(context.Background(), object) {
-		t.Fatal("ordinary reconciliation gained maintenance authority")
-	}
+	testkit.Require(t, deploymentRequiresZeroDowntimeForApply(context.Background(), object), "ordinary reconciliation gained maintenance authority")
 	stop := context.WithValue(context.Background(), adminMigrationApplyKey{}, adminMigrationApplyIdentity{appID: "sample", tenantID: "owner", stopOnly: true})
 	for _, replicas := range []any{nil, 1, float64(1), "0", -1, 0, float64(0)} {
 		object["spec"] = map[string]any{"replicas": replicas}
@@ -107,23 +94,17 @@ func TestRevisionServiceSelectorAcceptsOnlyKnownSchemas(t *testing.T) {
 	legacy[runtime.FugueLabelOwnerAppID] = "app"
 	service := map[string]any{"spec": map[string]any{"selector": stable}}
 	deployment := map[string]any{"spec": map[string]any{"template": map[string]any{"metadata": map[string]any{"labels": legacy}}}}
-	if !revisionServiceSelectorMatches(stable, service, deployment) || !revisionServiceSelectorMatches(legacy, service, deployment) {
-		t.Fatal("known selector rejected")
-	}
+	testkit.Require(t, !(!revisionServiceSelectorMatches(stable, service, deployment) || !revisionServiceSelectorMatches(legacy, service, deployment)), "known selector rejected")
 	for _, field := range []string{runtime.FugueLabelTenantID, runtime.FugueLabelAppWorkload, runtime.FugueLabelAppReleaseID, runtime.FugueLabelName, "extra"} {
 		invalid := make(map[string]string)
 		for k, v := range legacy {
 			invalid[k] = v
 		}
 		invalid[field] = "different"
-		if revisionServiceSelectorMatches(invalid, service, deployment) {
-			t.Fatal("unsafe selector accepted", field)
-		}
+		testkit.Require(t, !revisionServiceSelectorMatches(invalid, service, deployment), "unsafe selector accepted", field)
 	}
 	delete(legacy, runtime.FugueLabelAppReleaseID)
-	if revisionServiceSelectorMatches(legacy, service, deployment) {
-		t.Fatal("release isolation lost")
-	}
+	testkit.Require(t, !revisionServiceSelectorMatches(legacy, service, deployment), "release isolation lost")
 }
 
 func TestAdministratorMigrationResumptionRequiresStoredActiveAuthority(t *testing.T) {

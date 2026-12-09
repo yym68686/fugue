@@ -16,6 +16,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/objectstorage"
+	"fugue/internal/testkit"
 )
 
 func TestDataPresignTTLClamp(t *testing.T) {
@@ -79,15 +80,9 @@ func TestPutObjectMultipartUploadsPartsAndCompletes(t *testing.T) {
 
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
-	if fake.createCalls != 1 {
-		t.Fatalf("expected one create multipart call, got %d", fake.createCalls)
-	}
-	if fake.abortCalls != 0 {
-		t.Fatalf("expected no abort call, got %d", fake.abortCalls)
-	}
-	if fake.completeCalls != 1 {
-		t.Fatalf("expected one complete call, got %d", fake.completeCalls)
-	}
+	testkit.Requiref(t, fake.createCalls == 1, "expected one create multipart call, got %d", fake.createCalls)
+	testkit.Requiref(t, fake.abortCalls == 0, "expected no abort call, got %d", fake.abortCalls)
+	testkit.Requiref(t, fake.completeCalls == 1, "expected one complete call, got %d", fake.completeCalls)
 	if got := len(fake.parts); got != 3 {
 		t.Fatalf("expected 3 uploaded parts, got %d", got)
 	}
@@ -95,9 +90,7 @@ func TestPutObjectMultipartUploadsPartsAndCompletes(t *testing.T) {
 		t.Fatalf("unexpected part sizes: part1=%d part2=%d part3=%d", len(fake.parts[1]), len(fake.parts[2]), len(fake.parts[3]))
 	}
 	for _, want := range []string{"<PartNumber>1</PartNumber>", "<ETag>etag-1</ETag>", "<PartNumber>2</PartNumber>", "<ETag>etag-2</ETag>", "<PartNumber>3</PartNumber>", "<ETag>etag-3</ETag>"} {
-		if !strings.Contains(fake.completeBody, want) {
-			t.Fatalf("complete request missing %q: %s", want, fake.completeBody)
-		}
+		testkit.Requiref(t, strings.Contains(fake.completeBody, want), "complete request missing %q: %s", want, fake.completeBody)
 	}
 }
 
@@ -108,40 +101,24 @@ func TestPutObjectMultipartAbortsOnPartFailure(t *testing.T) {
 	payload := bytes.Repeat([]byte("b"), int(objectstorage.MultipartMinPartSize*2+1))
 
 	err := backend.PutObjectMultipart(context.Background(), "backups/control-plane.dump", bytes.NewReader(payload), int64(len(payload)), objectstorage.MultipartMinPartSize)
-	if err == nil {
-		t.Fatal("expected multipart upload to fail")
-	}
-	if !strings.Contains(err.Error(), "upload multipart part 2") {
-		t.Fatalf("expected part failure, got %v", err)
-	}
+	testkit.Require(t, err != nil, "expected multipart upload to fail")
+	testkit.Requiref(t, strings.Contains(err.Error(), "upload multipart part 2"), "expected part failure, got %v", err)
 
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
-	if fake.createCalls != 1 {
-		t.Fatalf("expected one create multipart call, got %d", fake.createCalls)
-	}
-	if fake.completeCalls != 0 {
-		t.Fatalf("expected no complete call, got %d", fake.completeCalls)
-	}
-	if fake.abortCalls != 1 {
-		t.Fatalf("expected one abort call, got %d", fake.abortCalls)
-	}
+	testkit.Requiref(t, fake.createCalls == 1, "expected one create multipart call, got %d", fake.createCalls)
+	testkit.Requiref(t, fake.completeCalls == 0, "expected no complete call, got %d", fake.completeCalls)
+	testkit.Requiref(t, fake.abortCalls == 1, "expected one abort call, got %d", fake.abortCalls)
 }
 
 func TestDataMultipartPartSizeForObjectKeepsPartCountWithinS3Limit(t *testing.T) {
 	size := objectstorage.MultipartPartSize*objectstorage.MultipartMaxParts + 1
 	partSize, err := objectstorage.MultipartPartSizeForObject(size)
 	mustNoErr(t, err)
-	if partSize <= objectstorage.MultipartPartSize {
-		t.Fatalf("expected dynamic part size above default, got %d", partSize)
-	}
-	if partSize%objectstorage.MultipartMinPartSize != 0 {
-		t.Fatalf("expected part size rounded to S3 minimum multiple, got %d", partSize)
-	}
+	testkit.Requiref(t, partSize > objectstorage.MultipartPartSize, "expected dynamic part size above default, got %d", partSize)
+	testkit.Requiref(t, partSize%objectstorage.MultipartMinPartSize == 0, "expected part size rounded to S3 minimum multiple, got %d", partSize)
 	parts := ((size - 1) / partSize) + 1
-	if parts > objectstorage.MultipartMaxParts {
-		t.Fatalf("expected at most %d parts, got %d with part size %d", objectstorage.MultipartMaxParts, parts, partSize)
-	}
+	testkit.Requiref(t, parts <= objectstorage.MultipartMaxParts, "expected at most %d parts, got %d with part size %d", objectstorage.MultipartMaxParts, parts, partSize)
 }
 
 func TestDeleteLogicalObjectsAppliesPrefixExactlyOnce(t *testing.T) {
@@ -166,9 +143,7 @@ func TestDeleteLogicalObjectsAppliesPrefixExactlyOnce(t *testing.T) {
 	backend := newTestDataObjectBackend(t, server.URL, "backup-root")
 
 	mustNoErr(t, backend.DeleteLogicalObjects(context.Background(), []string{"apps/tenant/run/database.dump"}))
-	if !strings.Contains(requestBody, "<Key>backup-root/apps/tenant/run/database.dump</Key>") {
-		t.Fatalf("delete request did not apply backend prefix exactly once: %s", requestBody)
-	}
+	testkit.Requiref(t, strings.Contains(requestBody, "<Key>backup-root/apps/tenant/run/database.dump</Key>"), "delete request did not apply backend prefix exactly once: %s", requestBody)
 }
 
 func TestLogicalObjectKeyRequiresExactBackendPrefix(t *testing.T) {
@@ -204,9 +179,7 @@ func TestDeleteObjectsReportsPerObjectS3Errors(t *testing.T) {
 	backend := newTestDataObjectBackend(t, server.URL)
 
 	err := backend.DeleteObjects(context.Background(), []string{"backup-root/object"})
-	if err == nil || !strings.Contains(err.Error(), "AccessDenied") {
-		t.Fatalf("per-object delete error was not surfaced: %v", err)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "AccessDenied")), "per-object delete error was not surfaced: %v", err)
 }
 
 type fakeS3MultipartServer struct {

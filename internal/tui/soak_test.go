@@ -11,6 +11,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"fugue/internal/testkit"
 )
 
 type soakProvider struct {
@@ -53,9 +54,7 @@ func TestSoak(t *testing.T) {
 		t.Skip("set FUGUE_TUI_SOAK=10m for sustained runtime validation")
 	}
 	duration, err := time.ParseDuration(durationText)
-	if err != nil || duration < time.Minute {
-		t.Fatal("soak requires at least 1m")
-	}
+	testkit.Require(t, !(err != nil || duration < time.Minute), "soak requires at least 1m")
 	ctx, cancel := context.WithTimeout(context.Background(), duration+time.Minute)
 	defer cancel()
 	input, writer := io.Pipe()
@@ -137,7 +136,5 @@ func TestSoak(t *testing.T) {
 	runtime.ReadMemStats(&final)
 	finalG := runtime.NumGoroutine()
 	t.Logf("duration=%s loads=%d baseline_goroutines=%d final_goroutines=%d heap_baseline=%d heap_final=%d retained_logs=%d active_streams=%d", time.Since(started).Round(time.Second), provider.loads.Load(), baselineG, finalG, baseline.HeapAlloc, final.HeapAlloc, len(m.snapshot.Logs), provider.active.Load())
-	if finalG > baselineG+8 || final.HeapAlloc > baseline.HeapAlloc+16*1024*1024 || len(m.snapshot.Logs) > maxLogLines || provider.active.Load() != 0 {
-		t.Fatal("unbounded resource growth")
-	}
+	testkit.Require(t, !(finalG > baselineG+8 || final.HeapAlloc > baseline.HeapAlloc+16*1024*1024 || len(m.snapshot.Logs) > maxLogLines || provider.active.Load() != 0), "unbounded resource growth")
 }

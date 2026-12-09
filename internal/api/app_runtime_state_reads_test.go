@@ -11,6 +11,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 type runtimeReadEvidence struct{ inspected map[string]bool }
@@ -62,12 +63,8 @@ func TestRuntimeStatePreservesReferencedSnapshotsAndMissingEvidence(t *testing.T
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/runtime-state", key, nil, http.StatusOK)
 	var result model.AppRuntimeState
 	mustDecodeJSON(t, recorder, &result)
-	if len(result.ReadyPods) != 6 || result.PendingOperations == nil || len(result.PendingOperations) != 0 {
-		t.Fatalf("inventory or empty pending response changed: %+v", result)
-	}
-	if result.State != "inconclusive" {
-		t.Fatalf("missing immutable snapshots must not pass: %s", result.State)
-	}
+	testkit.Requiref(t, !(len(result.ReadyPods) != 6 || result.PendingOperations == nil || len(result.PendingOperations) != 0), "inventory or empty pending response changed: %+v", result)
+	testkit.Requiref(t, result.State == "inconclusive", "missing immutable snapshots must not pass: %s", result.State)
 	unknown := map[string]bool{}
 	validFiles := 0
 	for _, check := range result.Checks {
@@ -78,16 +75,12 @@ func TestRuntimeStatePreservesReferencedSnapshotsAndMissingEvidence(t *testing.T
 			validFiles++
 		}
 	}
-	if len(unknown) != 3 || !unknown["pod-02"] || !unknown["pod-03"] || !unknown["pod-04"] || validFiles != 2 {
-		t.Fatalf("release eligibility/snapshot checks changed: unknown=%v valid_files=%d", unknown, validFiles)
-	}
+	testkit.Requiref(t, !(len(unknown) != 3 || !unknown["pod-02"] || !unknown["pod-03"] || !unknown["pod-04"] || validFiles != 2), "release eligibility/snapshot checks changed: unknown=%v valid_files=%d", unknown, validFiles)
 	if len(evidence.inspected) != 3 || !evidence.inspected["pod-00"] || !evidence.inspected["pod-01"] || !evidence.inspected["pod-05"] {
 		t.Fatalf("unexpected runtime inspection membership: %v", evidence.inspected)
 	}
 	for _, secret := range []string{"release-value", "private-config-marker"} {
-		if strings.Contains(recorder.Body.String(), secret) {
-			t.Fatal("runtime response exposed snapshot values")
-		}
+		testkit.Require(t, !strings.Contains(recorder.Body.String(), secret), "runtime response exposed snapshot values")
 	}
 
 	// The complete ready inventory remains visible, but only the sorted first

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"fugue/internal/declarativerelease"
+	"fugue/internal/testkit"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
@@ -182,27 +183,17 @@ func TestAuthorityControllerSwitchesAndRevertsOneGroupWithExactCAS(t *testing.T)
 	controller.now = func() time.Time { return now.Add(time.Second) }
 	switched, changed, err := controller.Reconcile(ctx, group)
 	mustNoErr(t, err)
-	if !changed {
-		t.Fatal("fresh immutable candidate canary did not trigger an authority switch")
-	}
-	if switched.Action != AuthorityCurrentSwitched || switched.Before != current || switched.After.CurrentRecordDigest != candidate.RecordDigest ||
-		switched.After.CurrentWorkerSlot != AuthoritySlotB || switched.After.PreviousRecordDigest != current.CurrentRecordDigest || switched.Validate() != nil {
-		t.Fatalf("switch receipt is invalid: %+v", switched)
-	}
+	testkit.Require(t, changed, "fresh immutable candidate canary did not trigger an authority switch")
+	testkit.Requiref(t, !(switched.Action != AuthorityCurrentSwitched || switched.Before != current || switched.After.CurrentRecordDigest != candidate.RecordDigest ||
+		switched.After.CurrentWorkerSlot != AuthoritySlotB || switched.After.PreviousRecordDigest != current.CurrentRecordDigest || switched.Validate() != nil), "switch receipt is invalid: %+v", switched)
 	live, _, _, err := store.LoadCurrent(ctx, group)
-	if err != nil || live != switched.After {
-		t.Fatalf("current authority did not switch: live=%+v err=%v", live, err)
-	}
+	testkit.Requiref(t, !(err != nil || live != switched.After), "current authority did not switch: live=%+v err=%v", live, err)
 	reverted, err := controller.Revert(ctx, group, candidate.RecordDigest, result.ResultDigest)
 	mustNoErr(t, err)
-	if reverted.Action != AuthorityCurrentReverted || reverted.After.CurrentRecordDigest != current.CurrentRecordDigest ||
-		reverted.After.CurrentWorkerSlot != AuthoritySlotA || reverted.After.AuthorityEpoch != current.AuthorityEpoch+2 || reverted.Validate() != nil {
-		t.Fatalf("revert receipt is invalid: %+v", reverted)
-	}
+	testkit.Requiref(t, !(reverted.Action != AuthorityCurrentReverted || reverted.After.CurrentRecordDigest != current.CurrentRecordDigest ||
+		reverted.After.CurrentWorkerSlot != AuthoritySlotA || reverted.After.AuthorityEpoch != current.AuthorityEpoch+2 || reverted.Validate() != nil), "revert receipt is invalid: %+v", reverted)
 	untouched, _, _, err := store.LoadCurrent(ctx, otherGroup.GroupID)
-	if err != nil || untouched != otherGroup {
-		t.Fatalf("group-local A->B->A changed another group: %+v err=%v", untouched, err)
-	}
+	testkit.Requiref(t, !(err != nil || untouched != otherGroup), "group-local A->B->A changed another group: %+v err=%v", untouched, err)
 }
 
 func TestAuthorityControllerRevertsOnlyAfterThreeCandidateOnlyRouteFailures(t *testing.T) {
@@ -223,9 +214,7 @@ func TestAuthorityControllerRevertsOnlyAfterThreeCandidateOnlyRouteFailures(t *t
 	controller, err := NewAuthorityControllerWithActivators(testAuthorityDecisionStore{AuthorityStore: store},
 		map[string]CandidateCanaryVerifier{group: {KeyID: "candidate-canary-v1", Key: make([]byte, 32)}},
 		map[string]FrontAuthorityActivator{group: testFrontActivator{}})
-	if err != nil || controller.SetHealthObservers(map[string]AuthorityHealthObserver{group: observer}) != nil {
-		t.Fatalf("create health controller: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || controller.SetHealthObservers(map[string]AuthorityHealthObserver{group: observer}) != nil), "create health controller: %v", err)
 	controller.now = func() time.Time { return now }
 	for attempt := 1; attempt <= 2; attempt++ {
 		if receipt, changed, err := controller.ObserveAndRevert(ctx, group); err != nil || changed || receipt.Action != "" {
@@ -233,10 +222,8 @@ func TestAuthorityControllerRevertsOnlyAfterThreeCandidateOnlyRouteFailures(t *t
 		}
 	}
 	receipt, changed, err := controller.ObserveAndRevert(ctx, group)
-	if err != nil || !changed || receipt.Action != AuthorityCurrentReverted || receipt.Before != current ||
-		receipt.After.CurrentRecordDigest != current.PreviousRecordDigest || receipt.After.CurrentFrontGeneration != current.CurrentFrontGeneration+1 {
-		t.Fatalf("bounded rollback receipt=%+v changed=%v err=%v", receipt, changed, err)
-	}
+	testkit.Requiref(t, !(err != nil || !changed || receipt.Action != AuthorityCurrentReverted || receipt.Before != current ||
+		receipt.After.CurrentRecordDigest != current.PreviousRecordDigest || receipt.After.CurrentFrontGeneration != current.CurrentFrontGeneration+1), "bounded rollback receipt=%+v changed=%v err=%v", receipt, changed, err)
 }
 
 func TestAuthorityControllerDoesNotRevertSharedDependencyFailure(t *testing.T) {
@@ -252,39 +239,25 @@ func TestAuthorityControllerDoesNotRevertSharedDependencyFailure(t *testing.T) {
 	controller, err := NewAuthorityControllerWithActivators(testAuthorityDecisionStore{AuthorityStore: store},
 		map[string]CandidateCanaryVerifier{group: {KeyID: "candidate-canary-v1", Key: make([]byte, 32)}},
 		map[string]FrontAuthorityActivator{group: testFrontActivator{}})
-	if err != nil || controller.SetHealthObservers(map[string]AuthorityHealthObserver{group: testAuthorityHealthObserver{
+	testkit.Requiref(t, !(err != nil || controller.SetHealthObservers(map[string]AuthorityHealthObserver{group: testAuthorityHealthObserver{
 		currentHealthy: false, lkgHealthy: false, digest: testDigest,
-	}}) != nil {
-		t.Fatalf("create dependency health controller: %v", err)
-	}
+	}}) != nil), "create dependency health controller: %v", err)
 	for attempt := 0; attempt < 5; attempt++ {
 		if _, changed, err := controller.ObserveAndRevert(ctx, group); err != nil || changed {
 			t.Fatalf("shared dependency failure triggered rollback: changed=%v err=%v", changed, err)
 		}
 	}
 	live, _, _, _ := store.LoadCurrent(ctx, group)
-	if live != current {
-		t.Fatalf("shared dependency failure changed current authority: %+v", live)
-	}
+	testkit.Requiref(t, live == current, "shared dependency failure changed current authority: %+v", live)
 }
 
 func TestRestoredBundleGenerationAllowsNewerSignedConfiguration(t *testing.T) {
 	previous := "route-generation.p11377.r127"
-	if !restoredBundleGenerationMatches("route-generation.p11486.r131", previous) {
-		t.Fatal("monotonically refreshed exact LKG was rejected")
-	}
-	if !restoredBundleGenerationMatches("new-route-generation.p11486.r127", previous) {
-		t.Fatal("newer signed configuration for the same LKG code was rejected")
-	}
-	if !restoredBundleGenerationMatches(previous, previous) {
-		t.Fatal("unchanged exact LKG was rejected")
-	}
-	if !restoredBundleGenerationMatches("standby-generation.p11486.r0", previous) {
-		t.Fatal("completed rollback to a newer standby envelope was rejected")
-	}
-	if !restoredBundleGenerationMatches("standby-generation.p24.r0", "standby-generation.p20.r0") {
-		t.Fatal("newer standby epoch in the same candidate family was rejected")
-	}
+	testkit.Require(t, restoredBundleGenerationMatches("route-generation.p11486.r131", previous), "monotonically refreshed exact LKG was rejected")
+	testkit.Require(t, restoredBundleGenerationMatches("new-route-generation.p11486.r127", previous), "newer signed configuration for the same LKG code was rejected")
+	testkit.Require(t, restoredBundleGenerationMatches(previous, previous), "unchanged exact LKG was rejected")
+	testkit.Require(t, restoredBundleGenerationMatches("standby-generation.p11486.r0", previous), "completed rollback to a newer standby envelope was rejected")
+	testkit.Require(t, restoredBundleGenerationMatches("standby-generation.p24.r0", "standby-generation.p20.r0"), "newer standby epoch in the same candidate family was rejected")
 	for name, value := range map[string]string{
 		"changed same publication": "other-generation.p11377.r131",
 		"stale publication":        "route-generation.p11376.r131", "stale recovery": "route-generation.p11486.r127",
@@ -292,9 +265,7 @@ func TestRestoredBundleGenerationAllowsNewerSignedConfiguration(t *testing.T) {
 		"same standby publication": "standby-generation.p11377.r0", "older standby publication": "standby-generation.p11376.r0",
 	} {
 		t.Run(name, func(t *testing.T) {
-			if restoredBundleGenerationMatches(value, previous) {
-				t.Fatal("invalid restored LKG generation was accepted")
-			}
+			testkit.Require(t, !restoredBundleGenerationMatches(value, previous), "invalid restored LKG generation was accepted")
 		})
 	}
 }
@@ -324,14 +295,10 @@ func TestAuthorityControllerRetiresPreparedJournalAfterCommittedCurrentCAS(t *te
 		AuthorityEpoch: fixture.current.AuthorityEpoch + 20, BaselineReceiptDigest: fixture.current.BaselineReceiptDigest}
 	changed := committed
 	changed.PreviousBundleGeneration = "unrelated-bundle.p98.r1"
-	if preparedJournalMatchesCommittedAuthority(changed, journal) {
-		t.Fatal("prepared journal with unrelated predecessor was accepted")
-	}
+	testkit.Require(t, !preparedJournalMatchesCommittedAuthority(changed, journal), "prepared journal with unrelated predecessor was accepted")
 	changed = committed
 	changed.CurrentFrontGeneration++
-	if preparedJournalMatchesCommittedAuthority(changed, journal) {
-		t.Fatal("prepared journal with non-adjacent current generation was accepted")
-	}
+	testkit.Require(t, !preparedJournalMatchesCommittedAuthority(changed, journal), "prepared journal with non-adjacent current generation was accepted")
 	object, err := fixture.client.CoreV1().ConfigMaps("fugue-system").Get(context.Background(), currentAuthorityName(fixture.group), metav1.GetOptions{})
 	mustNoErr(t, err)
 	object.Data["authority.json"] = mustCanonicalJSON(t, committed)
@@ -426,9 +393,7 @@ func TestAuthorityControllerWaitsForBoundCandidateCanary(t *testing.T) {
 		t.Fatalf("missing candidate canary was not a no-op: receipt=%+v changed=%v err=%v", receipt, changed, err)
 	}
 	live, _, _, err := store.LoadCurrent(ctx, group)
-	if err != nil || live != current {
-		t.Fatalf("missing candidate canary changed current authority: live=%+v err=%v", live, err)
-	}
+	testkit.Requiref(t, !(err != nil || live != current), "missing candidate canary changed current authority: live=%+v err=%v", live, err)
 }
 
 func TestAuthorityControllerRejectsBadCandidateWithoutChangingCurrent(t *testing.T) {
@@ -456,26 +421,18 @@ func TestAuthorityControllerRejectsBadCandidateWithoutChangingCurrent(t *testing
 		t.Fatal("candidate canary signed by another key was accepted")
 	}
 	stillLoaded, _, _, err := store.LoadCandidate(ctx, group)
-	if err != nil || stillLoaded.State != CandidateAuthorityLoaded {
-		t.Fatalf("bad signature changed candidate state: %+v err=%v", stillLoaded, err)
-	}
+	testkit.Requiref(t, !(err != nil || stillLoaded.State != CandidateAuthorityLoaded), "bad signature changed candidate state: %+v err=%v", stillLoaded, err)
 	publicKey, err := CandidateCanaryPublicKey(candidateCanaryTestKey)
 	mustNoErr(t, err)
 	controller, _ := NewAuthorityController(store, map[string]CandidateCanaryVerifier{group: {KeyID: "candidate-canary-v1", Key: publicKey}})
 	controller.now = func() time.Time { return now.Add(time.Second) }
 	receipt, err := controller.VerifyAndSwitch(ctx, group, result.ResultDigest)
 	mustNoErr(t, err)
-	if receipt.Action != AuthorityCandidateRejected || receipt.Before != current || receipt.After != current || receipt.Validate() != nil {
-		t.Fatalf("candidate rejection receipt is invalid: %+v", receipt)
-	}
+	testkit.Requiref(t, !(receipt.Action != AuthorityCandidateRejected || receipt.Before != current || receipt.After != current || receipt.Validate() != nil), "candidate rejection receipt is invalid: %+v", receipt)
 	live, _, _, err := store.LoadCurrent(ctx, group)
-	if err != nil || live != current {
-		t.Fatalf("rejected candidate changed current authority: live=%+v err=%v", live, err)
-	}
+	testkit.Requiref(t, !(err != nil || live != current), "rejected candidate changed current authority: live=%+v err=%v", live, err)
 	rejected, _, _, err := store.LoadCandidate(ctx, group)
-	if err != nil || rejected.State != CandidateAuthorityRejected || rejected.CanaryResultDigest != result.ResultDigest {
-		t.Fatalf("candidate was not rejected exactly: %+v err=%v", rejected, err)
-	}
+	testkit.Requiref(t, !(err != nil || rejected.State != CandidateAuthorityRejected || rejected.CanaryResultDigest != result.ResultDigest), "candidate was not rejected exactly: %+v err=%v", rejected, err)
 }
 
 func TestAuthorityControllerDoesNotSwitchWhenProductionActivationFails(t *testing.T) {
@@ -484,9 +441,7 @@ func TestAuthorityControllerDoesNotSwitchWhenProductionActivationFails(t *testin
 		t.Fatalf("activation failure was not returned: %v", err)
 	}
 	current, _, _, err := fixture.store.LoadCurrent(context.Background(), fixture.group)
-	if err != nil || current != fixture.current {
-		t.Fatalf("activation failure changed current: %+v err=%v", current, err)
-	}
+	testkit.Requiref(t, !(err != nil || current != fixture.current), "activation failure changed current: %+v err=%v", current, err)
 }
 
 func TestAuthorityControllerRejectsLegacyControlSelfCandidateBeforeJournalOrTraffic(t *testing.T) {
@@ -496,22 +451,16 @@ func TestAuthorityControllerRejectsLegacyControlSelfCandidateBeforeJournalOrTraf
 	legacy := candidate
 	legacy.WorkerSourceSHA, legacy.WorkerImageDigest = "", ""
 	object, err := fixture.client.CoreV1().ConfigMaps("fugue-system").Get(context.Background(), candidateAuthorityName(fixture.group), metav1.GetOptions{})
-	if err != nil || object.UID != uid || object.ResourceVersion != rv {
-		t.Fatal(err)
-	}
+	testkit.Require(t, !(err != nil || object.UID != uid || object.ResourceVersion != rv), err)
 	object.Data["candidate.json"] = mustCanonicalJSON(t, legacy)
 	if _, err := fixture.client.CoreV1().ConfigMaps("fugue-system").Update(context.Background(), object, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	before := fixture.current
 	receipt, changed, err := fixture.controller.Reconcile(context.Background(), fixture.group)
-	if err != nil || changed || receipt.ReceiptDigest != "" {
-		t.Fatalf("legacy Control self-candidate was not inert: receipt=%+v changed=%v err=%v", receipt, changed, err)
-	}
+	testkit.Requiref(t, !(err != nil || changed || receipt.ReceiptDigest != ""), "legacy Control self-candidate was not inert: receipt=%+v changed=%v err=%v", receipt, changed, err)
 	after, _, _, err := fixture.store.LoadCurrent(context.Background(), fixture.group)
-	if err != nil || after != before {
-		t.Fatalf("legacy Control self-candidate changed authority: before=%+v after=%+v err=%v", before, after, err)
-	}
+	testkit.Requiref(t, !(err != nil || after != before), "legacy Control self-candidate changed authority: before=%+v after=%+v err=%v", before, after, err)
 	if _, exists, err := fixture.store.LoadTransitionJournal(context.Background(), fixture.group); err != nil || exists {
 		t.Fatalf("legacy Control self-candidate created a journal: exists=%v err=%v", exists, err)
 	}
@@ -524,9 +473,7 @@ func TestAuthorityControllerPreservesHistoricalJournalWithoutWorkerIdentity(t *t
 	candidate.WorkerSourceSHA, candidate.WorkerImageDigest = "", ""
 	candidate.State, candidate.Generation, candidate.CanaryResultDigest = CandidateAuthorityVerified, candidate.Generation+1, fixture.result.ResultDigest
 	object, err := fixture.client.CoreV1().ConfigMaps("fugue-system").Get(context.Background(), candidateAuthorityName(fixture.group), metav1.GetOptions{})
-	if err != nil || object.UID != uid || object.ResourceVersion != rv {
-		t.Fatal(err)
-	}
+	testkit.Require(t, !(err != nil || object.UID != uid || object.ResourceVersion != rv), err)
 	object.Data["candidate.json"] = mustCanonicalJSON(t, candidate)
 	if _, err := fixture.client.CoreV1().ConfigMaps("fugue-system").Update(context.Background(), object, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
@@ -543,9 +490,7 @@ func TestAuthorityControllerPreservesHistoricalJournalWithoutWorkerIdentity(t *t
 		t.Fatalf("historical journal was not rejected: changed=%v err=%v", changed, err)
 	}
 	after, _, _, err := fixture.store.LoadCurrent(context.Background(), fixture.group)
-	if err != nil || after != before || journal.JournalDigest == "" {
-		t.Fatalf("historical journal rejection changed evidence: before=%+v after=%+v journal=%+v err=%v", before, after, journal, err)
-	}
+	testkit.Requiref(t, !(err != nil || after != before || journal.JournalDigest == ""), "historical journal rejection changed evidence: before=%+v after=%+v journal=%+v err=%v", before, after, journal, err)
 }
 
 func TestAuthorityControllerPersistsPreparedJournalBeforeTerminalCandidate(t *testing.T) {
@@ -555,9 +500,7 @@ func TestAuthorityControllerPersistsPreparedJournalBeforeTerminalCandidate(t *te
 		t.Fatalf("missing journal error=%v", err)
 	}
 	candidate, _, _, err := fixture.store.LoadCandidate(context.Background(), fixture.group)
-	if err != nil || candidate.State != CandidateAuthorityLoaded || candidate.CanaryResultDigest != "" {
-		t.Fatalf("journal failure terminalized candidate: %+v err=%v", candidate, err)
-	}
+	testkit.Requiref(t, !(err != nil || candidate.State != CandidateAuthorityLoaded || candidate.CanaryResultDigest != ""), "journal failure terminalized candidate: %+v err=%v", candidate, err)
 }
 
 func TestAuthorityControllerDropsPreparedJournalAfterTypedPrewriteCASWithoutTrafficChange(t *testing.T) {
@@ -565,17 +508,11 @@ func TestAuthorityControllerDropsPreparedJournalAfterTypedPrewriteCASWithoutTraf
 	fixture := newAuthoritySwitchFixture(t, testFrontActivator{beginErr: errTestAuthorityPrewriteCAS})
 	fixture.controller.store = testAuthorityDecisionStore{AuthorityStore: fixture.store, baseline: fixture.baseline, journal: &journal}
 	receipt, changed, err := fixture.controller.Reconcile(context.Background(), fixture.group)
-	if err != nil || changed || receipt.ReceiptDigest != "" || journal.JournalDigest != "" {
-		t.Fatalf("typed prewrite CAS was not settled: receipt=%+v changed=%v journal=%+v err=%v", receipt, changed, journal, err)
-	}
+	testkit.Requiref(t, !(err != nil || changed || receipt.ReceiptDigest != "" || journal.JournalDigest != ""), "typed prewrite CAS was not settled: receipt=%+v changed=%v journal=%+v err=%v", receipt, changed, journal, err)
 	current, _, _, err := fixture.store.LoadCurrent(context.Background(), fixture.group)
-	if err != nil || current != fixture.current {
-		t.Fatalf("typed prewrite CAS changed traffic authority: current=%+v err=%v", current, err)
-	}
+	testkit.Requiref(t, !(err != nil || current != fixture.current), "typed prewrite CAS changed traffic authority: current=%+v err=%v", current, err)
 	candidate, _, _, err := fixture.store.LoadCandidate(context.Background(), fixture.group)
-	if err != nil || candidate.State != CandidateAuthorityVerified {
-		t.Fatalf("typed prewrite CAS did not retain terminal candidate: candidate=%+v err=%v", candidate, err)
-	}
+	testkit.Requiref(t, !(err != nil || candidate.State != CandidateAuthorityVerified), "typed prewrite CAS did not retain terminal candidate: candidate=%+v err=%v", candidate, err)
 }
 
 func TestAuthorityControllerReplaysVerifiedCandidateAfterJournalWasSettled(t *testing.T) {
@@ -591,13 +528,9 @@ func TestAuthorityControllerReplaysVerifiedCandidateAfterJournalWasSettled(t *te
 		t.Fatalf("verified candidate unexpectedly has a transition journal: exists=%v err=%v", exists, err)
 	}
 	receipt, changed, err := fixture.controller.Reconcile(context.Background(), fixture.group)
-	if err != nil || !changed || receipt.Action != AuthorityCurrentSwitched {
-		t.Fatalf("verified candidate was not replayed: receipt=%+v changed=%v err=%v", receipt, changed, err)
-	}
+	testkit.Requiref(t, !(err != nil || !changed || receipt.Action != AuthorityCurrentSwitched), "verified candidate was not replayed: receipt=%+v changed=%v err=%v", receipt, changed, err)
 	current, _, _, err := fixture.store.LoadCurrent(context.Background(), fixture.group)
-	if err != nil || current.CurrentRecordDigest != verified.RecordDigest || current.CurrentWorkerSlot != verified.WorkerSlot {
-		t.Fatalf("replayed candidate did not become current: current=%+v err=%v", current, err)
-	}
+	testkit.Requiref(t, !(err != nil || current.CurrentRecordDigest != verified.RecordDigest || current.CurrentWorkerSlot != verified.WorkerSlot), "replayed candidate did not become current: current=%+v err=%v", current, err)
 }
 
 func TestAuthorityControllerLeavesVerifiedCurrentCandidateSettled(t *testing.T) {
@@ -625,9 +558,7 @@ func TestAuthorityControllerLeavesVerifiedCurrentCandidateSettled(t *testing.T) 
 		t.Fatal(err)
 	}
 	receipt, changed, err := fixture.controller.Reconcile(context.Background(), fixture.group)
-	if err != nil || changed || receipt.ReceiptDigest != "" || beginCount != 0 {
-		t.Fatalf("settled current candidate was replayed: receipt=%+v changed=%v begins=%d err=%v", receipt, changed, beginCount, err)
-	}
+	testkit.Requiref(t, !(err != nil || changed || receipt.ReceiptDigest != "" || beginCount != 0), "settled current candidate was replayed: receipt=%+v changed=%v begins=%d err=%v", receipt, changed, beginCount, err)
 }
 
 func TestAuthorityControllerDoesNotReplayCandidateLostDuringClaim(t *testing.T) {
@@ -643,16 +574,10 @@ func TestAuthorityControllerDoesNotReplayCandidateLostDuringClaim(t *testing.T) 
 	}
 	fixture.controller.store = testAuthorityDecisionStore{AuthorityStore: fixture.store, baseline: fixture.baseline, journal: &journal, claimErr: errors.New("candidate replacement won CAS")}
 	receipt, changed, err := fixture.controller.Reconcile(context.Background(), fixture.group)
-	if err == nil || changed || receipt.ReceiptDigest != "" || !strings.Contains(err.Error(), "candidate replacement won CAS") {
-		t.Fatalf("lost candidate claim was accepted: receipt=%+v changed=%v err=%v", receipt, changed, err)
-	}
-	if beginCount != 0 || journal.JournalDigest != "" {
-		t.Fatalf("lost candidate claim reached traffic or retained its journal: begins=%d journal=%+v", beginCount, journal)
-	}
+	testkit.Requiref(t, !(err == nil || changed || receipt.ReceiptDigest != "" || !strings.Contains(err.Error(), "candidate replacement won CAS")), "lost candidate claim was accepted: receipt=%+v changed=%v err=%v", receipt, changed, err)
+	testkit.Requiref(t, !(beginCount != 0 || journal.JournalDigest != ""), "lost candidate claim reached traffic or retained its journal: begins=%d journal=%+v", beginCount, journal)
 	current, _, _, err := fixture.store.LoadCurrent(context.Background(), fixture.group)
-	if err != nil || current != fixture.current {
-		t.Fatalf("lost candidate claim changed current authority: current=%+v err=%v", current, err)
-	}
+	testkit.Requiref(t, !(err != nil || current != fixture.current), "lost candidate claim changed current authority: current=%+v err=%v", current, err)
 }
 
 func TestAuthorityControllerDropsResumedPreparedJournalAfterTypedPrewriteCASWithoutTrafficChange(t *testing.T) {
@@ -662,21 +587,13 @@ func TestAuthorityControllerDropsResumedPreparedJournalAfterTypedPrewriteCASWith
 	if _, err := fixture.controller.VerifyAndSwitch(context.Background(), fixture.group, fixture.result.ResultDigest); !errors.Is(err, errTestAuthorityPrewriteCAS) {
 		t.Fatalf("prepared fixture did not stop at the typed prewrite CAS: %v", err)
 	}
-	if journal.Phase != AuthorityTransitionPrepared || journal.JournalDigest == "" {
-		t.Fatalf("prepared fixture did not retain its journal: %+v", journal)
-	}
+	testkit.Requiref(t, !(journal.Phase != AuthorityTransitionPrepared || journal.JournalDigest == ""), "prepared fixture did not retain its journal: %+v", journal)
 	receipt, changed, err := fixture.controller.Reconcile(context.Background(), fixture.group)
-	if err != nil || changed || receipt.ReceiptDigest != "" || journal.JournalDigest != "" {
-		t.Fatalf("resumed typed prewrite CAS was not settled: receipt=%+v changed=%v journal=%+v err=%v", receipt, changed, journal, err)
-	}
+	testkit.Requiref(t, !(err != nil || changed || receipt.ReceiptDigest != "" || journal.JournalDigest != ""), "resumed typed prewrite CAS was not settled: receipt=%+v changed=%v journal=%+v err=%v", receipt, changed, journal, err)
 	current, _, _, err := fixture.store.LoadCurrent(context.Background(), fixture.group)
-	if err != nil || current != fixture.current {
-		t.Fatalf("resumed typed prewrite CAS changed traffic authority: current=%+v err=%v", current, err)
-	}
+	testkit.Requiref(t, !(err != nil || current != fixture.current), "resumed typed prewrite CAS changed traffic authority: current=%+v err=%v", current, err)
 	candidate, _, _, err := fixture.store.LoadCandidate(context.Background(), fixture.group)
-	if err != nil || candidate.State != CandidateAuthorityVerified {
-		t.Fatalf("resumed typed prewrite CAS did not retain terminal candidate: candidate=%+v err=%v", candidate, err)
-	}
+	testkit.Requiref(t, !(err != nil || candidate.State != CandidateAuthorityVerified), "resumed typed prewrite CAS did not retain terminal candidate: candidate=%+v err=%v", candidate, err)
 }
 
 func TestAuthorityControllerRetiresOnlyProvenCompensatedActivatedJournal(t *testing.T) {
@@ -732,9 +649,7 @@ func TestAuthorityControllerActivatedResumeUsesJournalFrontGeneration(t *testing
 	if _, err := fixture.controller.verifyAndSwitch(context.Background(), fixture.group, fixture.result.ResultDigest, &journal); err != nil {
 		t.Fatalf("%v expected=%+v actual=%+v", err, *journal.Activation, transaction.receipt)
 	}
-	if transaction.receipt.PreviousGeneration != 9 || transaction.receipt.TargetGeneration != 10 {
-		t.Fatalf("activated resume ignored journal generation: %+v", transaction.receipt)
-	}
+	testkit.Requiref(t, !(transaction.receipt.PreviousGeneration != 9 || transaction.receipt.TargetGeneration != 10), "activated resume ignored journal generation: %+v", transaction.receipt)
 }
 
 func TestAuthorityControllerRollsBackActivationWhenCurrentCASChanges(t *testing.T) {
@@ -744,9 +659,7 @@ func TestAuthorityControllerRollsBackActivationWhenCurrentCASChanges(t *testing.
 	if _, err := fixture.controller.VerifyAndSwitch(context.Background(), fixture.group, fixture.result.ResultDigest); err == nil {
 		t.Fatal("CurrentAuthority CAS drift was accepted")
 	}
-	if !transaction.rolledBack || transaction.committed {
-		t.Fatalf("CurrentAuthority CAS drift did not compensate activation: %+v", transaction)
-	}
+	testkit.Requiref(t, !(!transaction.rolledBack || transaction.committed), "CurrentAuthority CAS drift did not compensate activation: %+v", transaction)
 }
 
 type authoritySwitchFixture struct {

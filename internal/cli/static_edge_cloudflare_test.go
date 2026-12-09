@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -103,26 +104,18 @@ func TestStaticEdgeCutoverPreservesAttributesAndResumes(t *testing.T) {
 	}
 	f.failName = ""
 	out, e := runCutoverFixture(o)
-	if e != nil {
-		t.Fatal(e)
-	}
-	if !strings.Contains(out, "completed_old_retained") {
-		t.Fatal(out)
-	}
+	testkit.Require(t, e == nil, e)
+	testkit.Require(t, strings.Contains(out, "completed_old_retained"), out)
 	if len(f.writes) != 2 || f.records["other"].str("content") != "192.0.2.99" {
 		t.Fatal(f.writes)
 	}
 	for _, id := range []string{"apex", "api"} {
-		if f.records[id].str("comment") != "keep" || string(f.records[id]["tags"]) != `["owner:edge"]` {
-			t.Fatal("attributes lost")
-		}
+		testkit.Require(t, !(f.records[id].str("comment") != "keep" || string(f.records[id]["tags"]) != `["owner:edge"]`), "attributes lost")
 	}
 	if _, e = runCutoverFixture(o); e != nil {
 		t.Fatal(e)
 	}
-	if len(f.writes) != 2 {
-		t.Fatal("completed intent repeated writes")
-	}
+	testkit.Require(t, len(f.writes) == 2, "completed intent repeated writes")
 }
 func TestStaticEdgeCutoverReadsBackAmbiguousWrite(t *testing.T) {
 	f, o := newCutoverFixture(t)
@@ -177,17 +170,13 @@ func TestStaticEdgeCutoverRejectsAlternateAddresses(t *testing.T) {
 func TestStaticEdgeCutoverLockReleasesWithoutDeletingInode(t *testing.T) {
 	t.Setenv("FUGUE_STATIC_EDGE_STATE_DIR", t.TempDir())
 	release, e := acquireStaticEdgeCutoverLock("example.test")
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	if _, e = acquireStaticEdgeCutoverLock("example.test"); e == nil {
 		t.Fatal("concurrent lock accepted")
 	}
 	release()
 	release, e = acquireStaticEdgeCutoverLock("example.test")
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	release()
 }
 func TestStaticEdgeCloudflareTokenImportIsPrivate(t *testing.T) {
@@ -200,11 +189,7 @@ func TestStaticEdgeCloudflareTokenImportIsPrivate(t *testing.T) {
 	if e := cmd.Execute(); e != nil {
 		t.Fatal(e)
 	}
-	if strings.Contains(out.String(), "private-token") {
-		t.Fatal("token leaked")
-	}
+	testkit.Require(t, !strings.Contains(out.String(), "private-token"), "token leaked")
 	st, e := os.Stat(p)
-	if e != nil || st.Mode().Perm() != 0600 {
-		t.Fatal(e, st)
-	}
+	testkit.Require(t, !(e != nil || st.Mode().Perm() != 0600), e, st)
 }

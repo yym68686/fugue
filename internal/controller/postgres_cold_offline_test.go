@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	runtimepkg "fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 // Fixture mutation must retain references; normalizeKubeMap intentionally copies.
@@ -33,21 +34,15 @@ func coldTestDecodePod(t *testing.T, raw map[string]any) kubePod {
 func TestColdUnstartedPrimaryAndVolumeLayout(t *testing.T) {
 	raw := coldTestClusterPod("primary", "")
 	pod := coldTestDecodePod(t, raw)
-	if !coldPrimaryUnstarted(pod) {
-		t.Fatal("unscheduled primary was not eligible for offline copy")
-	}
+	testkit.Require(t, coldPrimaryUnstarted(pod), "unscheduled primary was not eligible for offline copy")
 	for _, mutation := range []func(*kubePod){func(p *kubePod) { p.Spec.NodeName = "node" }, func(p *kubePod) { p.Status.Phase = "Running" }, func(p *kubePod) { p.ObservedUID = "" }, func(p *kubePod) { p.Status.ContainerStatuses = []kubeContainerStatus{{Name: "postgres"}} }, func(p *kubePod) { p.Status.InitContainerStatuses = []kubeContainerStatus{{Name: "bootstrap"}} }} {
 		changed := pod
 		mutation(&changed)
-		if coldPrimaryUnstarted(changed) {
-			t.Fatal("started/unknown source accepted")
-		}
+		testkit.Require(t, !coldPrimaryUnstarted(changed), "started/unknown source accepted")
 	}
 	st := &coldPostgresState{SourcePVC: "primary"}
 	mustNoErr(t, coldRecordVolumeLayout(raw, st))
-	if st.SourceDataPath != "/data/pgdata" || st.SourceMountPath != "/data" || st.SourceRunAsUser != 26 || st.SourceRunAsGroup != 26 {
-		t.Fatal("layout did not come from original Pod", st)
-	}
+	testkit.Require(t, !(st.SourceDataPath != "/data/pgdata" || st.SourceMountPath != "/data" || st.SourceRunAsUser != 26 || st.SourceRunAsGroup != 26), "layout did not come from original Pod", st)
 	for _, mutation := range []func(map[string]any){
 		func(spec map[string]any) {
 			mapSlice(mapSlice(spec["containers"])[0]["env"])[0]["value"] = "/another/pgdata"
@@ -93,16 +88,12 @@ func TestColdOfflineImageRequiresExactClusterAndBinary(t *testing.T) {
 				items = append(items, other)
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method != "GET" {
-					t.Fatal("image witness mutated source")
-				}
+				testkit.Require(t, r.Method == "GET", "image witness mutated source")
 				json.NewEncoder(w).Encode(map[string]any{"items": items})
 			}))
 			defer server.Close()
 			image, err := coldPeerImageID(context.Background(), &kubeClient{baseURL: server.URL, client: server.Client()}, "ns", cluster, primary)
-			if (err == nil) != (scenario == "matching") || (err == nil && !strings.HasSuffix(image, strings.Repeat("a", 64))) {
-				t.Fatalf("image=%s err=%v", image, err)
-			}
+			testkit.Requiref(t, !((err == nil) != (scenario == "matching") || (err == nil && !strings.HasSuffix(image, strings.Repeat("a", 64)))), "image=%s err=%v", image, err)
 		})
 	}
 }
@@ -125,9 +116,7 @@ func TestColdOfflineRequiresPausedReconciliationAndHealthyNodes(t *testing.T) {
 				coldTestMap(cluster["metadata"])["uid"] = "replaced"
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method != "GET" {
-					t.Fatal("quiescence check wrote a resource")
-				}
+				testkit.Require(t, r.Method == "GET", "quiescence check wrote a resource")
 				switch {
 				case strings.HasSuffix(r.URL.Path, "/clusters/source"):
 					json.NewEncoder(w).Encode(cluster)
@@ -150,9 +139,7 @@ func TestColdOfflineRequiresPausedReconciliationAndHealthyNodes(t *testing.T) {
 			}))
 			defer server.Close()
 			err := verifyColdOfflineQuiesced(context.Background(), &kubeClient{baseURL: server.URL, client: server.Client()}, "ns", st)
-			if (err == nil) != (scenario == "ready") {
-				t.Fatal(scenario, err)
-			}
+			testkit.Require(t, (err == nil) == (scenario == "ready"), scenario, err)
 		})
 	}
 }
@@ -184,21 +171,15 @@ func TestColdOfflineReaderCannotWriteOrStartDatabase(t *testing.T) {
 				coldTestMap(container["securityContext"])["privileged"] = true
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method != "GET" {
-					t.Fatal("reader validation mutated source")
-				}
+				testkit.Require(t, r.Method == "GET", "reader validation mutated source")
 				json.NewEncoder(w).Encode(raw)
 			}))
 			defer server.Close()
 			err := verifyColdOfflineReader(context.Background(), &kubeClient{baseURL: server.URL, client: server.Client()}, "ns", st)
-			if (err == nil) != (scenario == "ready") {
-				t.Fatal(scenario, err)
-			}
+			testkit.Require(t, (err == nil) == (scenario == "ready"), scenario, err)
 			if scenario == "ready" {
 				requests := coldTestMap(coldTestMap(container["resources"])["requests"])
-				if requests["cpu"] != "5m" || spec["automountServiceAccountToken"] != false || coldTestMap(spec["securityContext"])["fsGroup"] != nil {
-					t.Fatal("reader needs database capacity or can chown source", spec)
-				}
+				testkit.Require(t, !(requests["cpu"] != "5m" || spec["automountServiceAccountToken"] != false || coldTestMap(spec["securityContext"])["fsGroup"] != nil), "reader needs database capacity or can chown source", spec)
 			}
 		})
 	}
@@ -244,9 +225,7 @@ func TestColdOfflineStopUsesNormalUIDBoundDeletionAndRetainsClaims(t *testing.T)
 			}))
 			defer server.Close()
 			err := stopColdOfflineInstances(context.Background(), &kubeClient{baseURL: server.URL, client: server.Client()}, "ns", st)
-			if (err == nil) != (scenario == "owned") || deletes != map[string]int{"owned": 1}[scenario] {
-				t.Fatal(scenario, err, deletes)
-			}
+			testkit.Require(t, !((err == nil) != (scenario == "owned") || deletes != map[string]int{"owned": 1}[scenario]), scenario, err, deletes)
 		})
 	}
 }
@@ -257,9 +236,7 @@ func TestColdHAExpansionOnlyMutatesOwnedTargetPlacement(t *testing.T) {
 			st := &coldPostgresState{ServiceID: "service", TargetName: "restored", TargetUID: "target-uid"}
 			writes := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if !strings.HasSuffix(r.URL.Path, "/clusters/restored") {
-					t.Fatal("HA restoration touched source/app/endpoint", r.URL.Path)
-				}
+				testkit.Require(t, strings.HasSuffix(r.URL.Path, "/clusters/restored"), "HA restoration touched source/app/endpoint", r.URL.Path)
 				if r.Method == "GET" {
 					uid := st.TargetUID
 					if scenario == "replaced" {
@@ -269,24 +246,18 @@ func TestColdHAExpansionOnlyMutatesOwnedTargetPlacement(t *testing.T) {
 					return
 				}
 				writes++
-				if r.Method != "PATCH" {
-					t.Fatal(r.Method)
-				}
+				testkit.Require(t, r.Method == "PATCH", r.Method)
 				var patch map[string]any
 				json.NewDecoder(r.Body).Decode(&patch)
 				m := coldTestMap(patch["metadata"])
 				spec := coldTestMap(patch["spec"])
-				if m["uid"] != st.TargetUID || m["resourceVersion"] != "7" || len(spec) != 4 || coldTestMap(m["annotations"])[runtimepkg.CloudNativePGReconcilePodSpecAnno] != runtimepkg.CloudNativePGReconcilePodSpecHold || spec["instances"] != float64(2) {
-					t.Fatal("HA patch lost CAS/hold or changed unrelated fields", patch)
-				}
+				testkit.Require(t, !(m["uid"] != st.TargetUID || m["resourceVersion"] != "7" || len(spec) != 4 || coldTestMap(m["annotations"])[runtimepkg.CloudNativePGReconcilePodSpecAnno] != runtimepkg.CloudNativePGReconcilePodSpecHold || spec["instances"] != float64(2)), "HA patch lost CAS/hold or changed unrelated fields", patch)
 				w.Write([]byte(`{}`))
 			}))
 			defer server.Close()
 			desired := map[string]any{"spec": map[string]any{"instances": 2, "minSyncReplicas": 0, "maxSyncReplicas": 1, "affinity": map[string]any{"nodeSelector": map[string]string{"test": "yes"}}, "bootstrap": "do-not-apply", "imageName": "do-not-apply", "resources": "do-not-apply"}}
 			err := patchColdTargetHA(context.Background(), &kubeClient{baseURL: server.URL, client: server.Client()}, "ns", st, desired)
-			if (err == nil) != (scenario == "owned") || writes != map[string]int{"owned": 1, "replaced": 0}[scenario] {
-				t.Fatal(scenario, err, writes)
-			}
+			testkit.Require(t, !((err == nil) != (scenario == "owned") || writes != map[string]int{"owned": 1, "replaced": 0}[scenario]), scenario, err, writes)
 		})
 	}
 }
@@ -304,9 +275,7 @@ func TestColdHAReadinessRequiresDistinctOwnedReplicasAndDestinationPrimary(t *te
 	}
 	pods := []kubePod{makeReady("primary", "target"), makeReady("replica", "replica-node")}
 	primary, replicas, err := coldReadyHAInstances(cluster, pods, "target", 2)
-	if err != nil || primary != "primary" || !reflect.DeepEqual(replicas, []string{"replica"}) {
-		t.Fatal(primary, replicas, err)
-	}
+	testkit.Require(t, !(err != nil || primary != "primary" || !reflect.DeepEqual(replicas, []string{"replica"})), primary, replicas, err)
 	for _, scenario := range []string{"same-node", "wrong-primary-node", "foreign-owner", "not-ready"} {
 		t.Run(scenario, func(t *testing.T) {
 			changed := []kubePod{makeReady("primary", "target"), makeReady("replica", "replica-node")}
@@ -321,9 +290,7 @@ func TestColdHAReadinessRequiresDistinctOwnedReplicasAndDestinationPrimary(t *te
 				changed[1].Status.Conditions = nil
 			}
 			primary, _, err := coldReadyHAInstances(cluster, changed, "target", 2)
-			if primary != "" || (scenario != "not-ready" && err == nil) {
-				t.Fatal("invalid HA passed", scenario, primary, err)
-			}
+			testkit.Require(t, !(primary != "" || (scenario != "not-ready" && err == nil)), "invalid HA passed", scenario, primary, err)
 		})
 	}
 }

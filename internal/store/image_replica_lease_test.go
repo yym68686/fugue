@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestMarkStaleImageReplicasHonorsLeaseBeforeVerifyFallback(t *testing.T) {
@@ -38,12 +39,8 @@ func TestMarkStaleImageReplicasHonorsLeaseBeforeVerifyFallback(t *testing.T) {
 
 	stale, err := s.MarkStaleImageReplicas(now, now.Add(-10*time.Minute))
 	mustNoErr(t, err)
-	if stale != 0 {
-		t.Fatalf("valid lease must prevent staleness, got %d", stale)
-	}
+	testkit.Requiref(t, stale == 0, "valid lease must prevent staleness, got %d", stale)
 	stale, err = s.MarkStaleImageReplicas(now.Add(2*time.Hour), now.Add(2*time.Hour-10*time.Minute))
 	mustNoErr(t, err)
-	if stale != 1 {
-		t.Fatalf("expired lease should become stale, got %d", stale)
-	}
+	testkit.Requiref(t, stale == 1, "expired lease should become stale, got %d", stale)
 }

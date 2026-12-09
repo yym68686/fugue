@@ -2,6 +2,7 @@ package edgenetwork
 
 import (
 	"bytes"
+	"fugue/internal/testkit"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -45,15 +46,11 @@ func TestEdgeNetworkWritesStayOnCollectionPorts(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if bytes.Contains(bytes.ToLower(content), []byte("fugue_edge_network_samples")) && relative != "internal/store/postgres.go" {
-				t.Errorf("%s: use the edge network repository for sample storage", relative)
-			}
+			testkit.Checkf(t, !(bytes.Contains(bytes.ToLower(content), []byte("fugue_edge_network_samples")) && relative != "internal/store/postgres.go"), "%s: use the edge network repository for sample storage", relative)
 			if relative == adapter {
 				return nil
 			}
-			if bytes.Contains(content, []byte(`"fugue/internal/store/internal/edgenetwork"`)) {
-				t.Errorf("%s: only the Store adapter may open the edge network repository", relative)
-			}
+			testkit.Checkf(t, !bytes.Contains(content, []byte(`"fugue/internal/store/internal/edgenetwork"`)), "%s: only the Store adapter may open the edge network repository", relative)
 			if !bytes.Contains(content, []byte("RecordEdge")) {
 				return nil
 			}

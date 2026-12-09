@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
@@ -13,9 +14,7 @@ func grantFixture(t *testing.T) (Grant, ed25519.PrivateKey, map[string]TrustKey,
 	t.Helper()
 	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	pub, private, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	digest := "sha256:" + strings.Repeat("a", 64)
 	publication := Publication{ReleaseSetID: "parent-one", ReleaseSetDigest: digest, RouteArtifactID: "route-one", RouteArtifactDigest: digest,
 		PolicyDigest: digest, IntentDigest: digest, InputSnapshotDigest: digest, TopologyDigest: digest,
@@ -41,13 +40,9 @@ func grantFixture(t *testing.T) (Grant, ed25519.PrivateKey, map[string]TrustKey,
 func encodeGrant(t *testing.T, g Grant, key ed25519.PrivateKey) []byte {
 	t.Helper()
 	s, err := Sign(g, "key-one", key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	raw, err := json.Marshal(s)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	return raw
 }
 
@@ -55,9 +50,7 @@ func TestGrantVerificationBindsAudienceOriginAndAbsoluteEvidenceExpiry(t *testin
 	g, private, keys, now := grantFixture(t)
 	raw := encodeGrant(t, g, private)
 	verified, err := Verify(raw, keys, g.Audience, g.Origin, nil, now)
-	if err != nil || !verified.Live(keys, now) {
-		t.Fatal("fresh independently signed grant rejected", err)
-	}
+	testkit.Require(t, !(err != nil || !verified.Live(keys, now)), "fresh independently signed grant rejected", err)
 	for _, tc := range []struct {
 		name, audience, origin string
 		at                     time.Time
@@ -78,12 +71,8 @@ func TestGrantVerificationBindsAudienceOriginAndAbsoluteEvidenceExpiry(t *testin
 	view.Candidates[0].RouteDigests[0] = "changed"
 	view.Candidates[0].FailureDomains["host"] = "changed"
 	view.MinDistinctDomains["host"] = 1
-	if !verified.Live(keys, now) || verified.View().Candidates[0].Address != g.Candidates[0].Address {
-		t.Fatal("caller mutated the verified permission")
-	}
-	if verified.Live(keys, g.ValidUntil) || (VerifiedGrant{}).Live(keys, now) {
-		t.Fatal("expiration or zero-value verification fabricated authorization")
-	}
+	testkit.Require(t, !(!verified.Live(keys, now) || verified.View().Candidates[0].Address != g.Candidates[0].Address), "caller mutated the verified permission")
+	testkit.Require(t, !(verified.Live(keys, g.ValidUntil) || (VerifiedGrant{}).Live(keys, now)), "expiration or zero-value verification fabricated authorization")
 }
 
 func TestGrantBindsIndependentPublicationScopeToCandidateCell(t *testing.T) {
@@ -106,9 +95,7 @@ func TestGrantBindsIndependentPublicationScopeToCandidateCell(t *testing.T) {
 				g.Candidates[0].Publication.ServingGroupID = "edge-group-a"
 			}
 			if scenario != "mixed transition" && scenario != "two independent cells" {
-				if g.Validate() == nil {
-					t.Fatal("foreign publication authority accepted")
-				}
+				testkit.Require(t, g.Validate() != nil, "foreign publication authority accepted")
 				return
 			}
 			if _, err := Verify(encodeGrant(t, g, private), keys, g.Audience, g.Origin, nil, now); err != nil {
@@ -123,9 +110,7 @@ func TestPublicationScopeTransitionRequiresNewPolicyAndIndependentFence(t *testi
 		t.Run(scenario, func(t *testing.T) {
 			g, private, keys, now := grantFixture(t)
 			before, err := Verify(encodeGrant(t, g, private), keys, g.Audience, g.Origin, nil, now)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			next := g
 			next.Candidates = append([]Candidate(nil), g.Candidates...)
 			next.IssuedAt = now
@@ -147,9 +132,7 @@ func TestPublicationScopeTransitionRequiresNewPolicyAndIndependentFence(t *testi
 				next.Candidates[0].Publication.ScopeKey = "global"
 			}
 			_, err = Verify(encodeGrant(t, next, private), keys, g.Audience, g.Origin, &before, now)
-			if (err == nil) != (scenario == "new scope and policy") {
-				t.Fatal(scenario, err)
-			}
+			testkit.Require(t, (err == nil) == (scenario == "new scope and policy"), scenario, err)
 		})
 	}
 }
@@ -171,9 +154,7 @@ func TestGrantRejectsTamperingAmbiguousJSONAndUntrustedKeys(t *testing.T) {
 		})
 	}
 	other, _, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	for _, scenario := range []string{"unknown", "wrong key", "revoked", "not yet valid", "expired", "grant outlives key"} {
 		t.Run(scenario, func(t *testing.T) {
 			key := keys["key-one"]
@@ -238,9 +219,7 @@ func TestGrantPreservesAuthorityAndRiskConstraints(t *testing.T) {
 func TestGrantReplayProtectionAllowsExplicitNewRollbackPublication(t *testing.T) {
 	g, private, keys, now := grantFixture(t)
 	previous, err := Verify(encodeGrant(t, g, private), keys, g.Audience, g.Origin, nil, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	for _, scenario := range []string{"same", "fresh observation", "old issuance", "old publication", "equivocation", "same-time changed permission", "new rollback"} {
 		t.Run(scenario, func(t *testing.T) {
 			next := cloneGrant(g)
@@ -270,12 +249,8 @@ func TestGrantReplayProtectionAllowsExplicitNewRollbackPublication(t *testing.T)
 				want = true
 			}
 			_, err := Verify(encodeGrant(t, next, private), keys, g.Audience, g.Origin, &previous, now)
-			if (err == nil) != want {
-				t.Fatalf("publication order decision wrong: %v", err)
-			}
-			if !previous.Live(keys, now) {
-				t.Fatal("verification replaced the previous permission")
-			}
+			testkit.Requiref(t, (err == nil) == want, "publication order decision wrong: %v", err)
+			testkit.Require(t, previous.Live(keys, now), "verification replaced the previous permission")
 		})
 	}
 }
@@ -285,25 +260,19 @@ func TestIndependentCellRenewalRetainsWatermarksAcrossDegradedGrants(t *testing.
 	g.MinDistinctCells = 1
 	g.MinDistinctDomains = map[string]int{"host": 1}
 	first, err := Verify(encodeGrant(t, g, private), keys, g.Audience, g.Origin, nil, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	next := cloneGrant(g)
 	next.IssuedAt = now.Add(time.Second)
 	next.Candidates[0].Publication.PublishedAt = now
 	next.Candidates[0].Publication.FencingToken++
 	next.Candidates[0].Publication.ReleaseID = "cell-a-next"
 	advanced, err := Verify(encodeGrant(t, next, private), keys, g.Audience, g.Origin, &first, next.IssuedAt)
-	if err != nil {
-		t.Fatal("one cell could not advance independently", err)
-	}
+	testkit.Require(t, err == nil, "one cell could not advance independently", err)
 	only := cloneGrant(next)
 	only.IssuedAt = now.Add(2 * time.Second)
 	only.Candidates = only.Candidates[1:]
 	degraded, err := Verify(encodeGrant(t, only, private), keys, g.Audience, g.Origin, &advanced, only.IssuedAt)
-	if err != nil {
-		t.Fatal("explicit one-candidate floor revoked a healthy surviving cell", err)
-	}
+	testkit.Require(t, err == nil, "explicit one-candidate floor revoked a healthy surviving cell", err)
 	replay := cloneGrant(g)
 	replay.IssuedAt = now.Add(3 * time.Second)
 	if _, err := Verify(encodeGrant(t, replay, private), keys, g.Audience, g.Origin, &degraded, replay.IssuedAt); err == nil {

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fugue/internal/testkit"
 	"testing"
 	"time"
 )
@@ -19,9 +20,7 @@ WHERE id IN ('deleted','deleting')`); err != nil {
 	}
 	page, err := s.ListAppsPage(AppListPageOptions{Limit: 50, PrincipalProjectID: "project-a", Sort: AppListSortCreatedAtDesc, TenantID: "tenant-a"})
 	mustNoErr(t, err)
-	if len(page.Apps) != 1 || page.Apps[0].ID != "visible" || page.TotalItems != 1 {
-		t.Fatalf("permission or soft-delete filter drifted: %+v", page)
-	}
+	testkit.Requiref(t, !(len(page.Apps) != 1 || page.Apps[0].ID != "visible" || page.TotalItems != 1), "permission or soft-delete filter drifted: %+v", page)
 }
 
 func TestListAppsPageBoundsTenThousandStoredApps(t *testing.T) {
@@ -55,17 +54,13 @@ func TestListAppsPageBoundsTenThousandStoredApps(t *testing.T) {
 					t.Fatalf("unexpected page: length=%d total=%d next=%t", len(page.Apps), page.TotalItems, page.HasNextPage)
 				}
 				for _, app := range page.Apps {
-					if seen[app.ID] {
-						t.Fatalf("duplicate app across pages: %s", app.ID)
-					}
+					testkit.Requiref(t, !(seen[app.ID]), "duplicate app across pages: %s", app.ID)
 					seen[app.ID] = true
 				}
 				if !page.HasNextPage {
 					break
 				}
-				if len(page.Apps) == 0 {
-					t.Fatal("next page reported without a cursor row")
-				}
+				testkit.Require(t, len(page.Apps) != 0, "next page reported without a cursor row")
 				last := page.Apps[len(page.Apps)-1]
 				cursor := AppListPageCursor{Direction: AppListPageDirectionNext, ID: last.ID, Name: last.Name, Timestamp: last.CreatedAt}
 				if sort == AppListSortUpdatedAtDesc {

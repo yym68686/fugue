@@ -12,6 +12,7 @@ import (
 	"fugue/internal/inputarchive"
 	"fugue/internal/model"
 	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 )
 
 func installCompilerContractTest(t *testing.T, s *Store) {
@@ -35,9 +36,7 @@ func TestCompilerContractPostgresOverridesCapabilityAndTraversesChildren(t *test
 	activationInsertSigned(t, s, "wrapper", model.PlatformArtifactKindReleaseSet, map[string]any{"artifact_ids": []string{"old-child"}}, nil)
 	roots := []inputarchive.HotRoot{{Source: "activation", ID: "neutral", Reference: inputarchive.HotReference{Kind: "artifact", ID: "wrapper"}}}
 	proof, err := s.prepareOrdinaryCompilerInputProof(t.Context(), roots, nil, nil, nil, nil)
-	if err != nil || !proof.capabilityOnly {
-		t.Fatal("observe rollout changed existing availability", err)
-	}
+	testkit.Require(t, !(err != nil || !proof.capabilityOnly), "observe rollout changed existing availability", err)
 	enforceCompilerContractTest(t, s)
 	if err := s.withPreparedCompilerInputActivation(t.Context(), proof, nil, func(context.Context, *sql.Tx) error { return nil }); !errors.Is(err, ErrConflict) {
 		t.Fatal("pre-transition proof admitted after epoch change", err)
@@ -87,12 +86,8 @@ func TestCompilerContractPostgresEnforcedNonCompilerProofStillCommits(t *testing
 	installCompilerContractTest(t, s)
 	enforceCompilerContractTest(t, s)
 	proof, err := s.prepareOrdinaryCompilerInputProof(t.Context(), roots, nil, nil, nil, nil)
-	if err != nil || proof.capabilityOnly || !proof.closure.MetadataComplete {
-		t.Fatal("contract enforcement lost complete proof", err)
-	}
-	if err = s.withPreparedCompilerInputActivation(t.Context(), proof, nil, func(context.Context, *sql.Tx) error { return nil }); err != nil {
-		t.Fatal(err)
-	}
+	testkit.Require(t, !(err != nil || proof.capabilityOnly || !proof.closure.MetadataComplete), "contract enforcement lost complete proof", err)
+	testkit.NoErr(t, s.withPreparedCompilerInputActivation(t.Context(), proof, nil, func(context.Context, *sql.Tx) error { return nil }))
 }
 
 func TestCompilerContractPostgresTransitionWaitsForObserveWriter(t *testing.T) {
@@ -114,9 +109,7 @@ func TestCompilerContractPostgresTransitionWaitsForObserveWriter(t *testing.T) {
 	}
 	_, err = transition.Exec(`UPDATE fugue_platform_compiler_contract SET epoch=epoch+1,phase='enforced',plan_sha256=$1,enforced_at=now() WHERE singleton`, strings.Repeat("a", 64))
 	var blocked *pgconn.PgError
-	if !errors.As(err, &blocked) || blocked.Code != "55P03" {
-		t.Fatal("transition did not wait for an admitted observe writer", err)
-	}
+	testkit.Require(t, !(!errors.As(err, &blocked) || blocked.Code != "55P03"), "transition did not wait for an admitted observe writer", err)
 	// A caller deadline alone leaves an autocommit query's outcome uncertain.
 	// Roll back the server-side lock timeout before releasing the writer.
 	mustNoErr(t, transition.Rollback())

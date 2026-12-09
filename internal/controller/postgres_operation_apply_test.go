@@ -13,6 +13,7 @@ import (
 	"fugue/internal/runtime"
 	"fugue/internal/store"
 
+	"fugue/internal/testkit"
 	jsonpatch "gopkg.in/evanphx/json-patch.v4"
 )
 
@@ -134,36 +135,22 @@ func TestPostgresPlacementOperationWritesOnlyExactExistingCluster(t *testing.T) 
 			placements := map[string][]runtime.SchedulingConstraints{"sample-postgres": {{NodeSelector: map[string]string{"kubernetes.io/hostname": "destination"}}}}
 			err = svc.applyManagedPostgresOperationObjects(context.Background(), op.ID, app, placements)
 			if scenario != "stage" && scenario != "release hold" {
-				if err == nil || writes != 0 {
-					t.Fatalf("unsafe mutation: err=%v writes=%d", err, writes)
-				}
+				testkit.Requiref(t, !(err == nil || writes != 0), "unsafe mutation: err=%v writes=%d", err, writes)
 				return
 			}
-			if err != nil || writes != 1 {
-				t.Fatalf("apply: err=%v writes=%d", err, writes)
-			}
+			testkit.Requiref(t, !(err != nil || writes != 1), "apply: err=%v writes=%d", err, writes)
 			actual := objectMapField(live, "spec")
 			for _, field := range []string{"bootstrap", "managed", "imageName", "resources", "enableSuperuserAccess"} {
-				if !reflect.DeepEqual(actual[field], objectMapField(before, "spec")[field]) {
-					t.Fatal("placement changed", field)
-				}
+				testkit.Require(t, reflect.DeepEqual(actual[field], objectMapField(before, "spec")[field]), "placement changed", field)
 			}
-			if actual["instances"] != float64(2) || objectMapField(actual, "storage")["resizeInUseVolumes"] != false {
-				t.Fatal("placement or resize policy lost")
-			}
+			testkit.Require(t, !(actual["instances"] != float64(2) || objectMapField(actual, "storage")["resizeInUseVolumes"] != false), "placement or resize policy lost")
 			annotations := objectMapField(objectMapField(live, "metadata"), "annotations")
-			if annotations["external.example/setting"] != "keep" {
-				t.Fatal("external annotation lost")
-			}
+			testkit.Require(t, annotations["external.example/setting"] == "keep", "external annotation lost")
 			_, held := annotations[runtime.CloudNativePGReconcilePodSpecAnno]
-			if held != (scenario == "stage") {
-				t.Fatal("hold did not follow operation phase")
-			}
+			testkit.Require(t, held == (scenario == "stage"), "hold did not follow operation phase")
 			witness, err := postgresStageWitnessFrom(live, op.ID)
-			if err != nil || (witness != nil) != (scenario == "stage") ||
-				(witness != nil && (witness.Instances != 1 || witness.Serial != 1 || witness.Primary != "sample-postgres-1")) {
-				t.Fatalf("unexpected original placement witness: %+v (%v)", witness, err)
-			}
+			testkit.Requiref(t, !(err != nil || (witness != nil) != (scenario == "stage") ||
+				(witness != nil && (witness.Instances != 1 || witness.Serial != 1 || witness.Primary != "sample-postgres-1"))), "unexpected original placement witness: %+v (%v)", witness, err)
 		})
 	}
 }
@@ -171,8 +158,6 @@ func TestPostgresPlacementOperationWritesOnlyExactExistingCluster(t *testing.T) 
 func TestPostgresPlacementPatchRequiresConcurrencyIdentity(t *testing.T) {
 	for _, identity := range []map[string]any{{}, {"uid": "one"}, {"resourceVersion": "1"}} {
 		_, err := managedPostgresPlacementOperationPatch(map[string]any{"metadata": identity}, map[string]any{})
-		if err == nil || !strings.Contains(err.Error(), "concurrency") {
-			t.Fatal("missing identity accepted")
-		}
+		testkit.Require(t, !(err == nil || !strings.Contains(err.Error(), "concurrency")), "missing identity accepted")
 	}
 }

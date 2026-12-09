@@ -2,6 +2,7 @@ package api
 
 import (
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"strings"
 	"testing"
@@ -31,25 +32,17 @@ func TestAppStaticDNSRequiresAdminRegistrationAndCAS(t *testing.T) {
 		t.Fatal("stale CAS accepted", response.Code)
 	}
 	updated, err := s.GetApp(app.ID)
-	if err != nil || updated.Route.DNSRouting == nil {
-		t.Fatal("routing not persisted", err)
-	}
-	if updated.ProjectID != app.ProjectID || updated.Spec.Image != app.Spec.Image {
-		t.Fatal("DNS write changed application")
-	}
+	testkit.Require(t, !(err != nil || updated.Route.DNSRouting == nil), "routing not persisted", err)
+	testkit.Require(t, !(updated.ProjectID != app.ProjectID || updated.Spec.Image != app.Spec.Image), "DNS write changed application")
 	response = performJSONRequest(t, server, http.MethodPut, path, adminKey, map[string]any{"expected_revision": model.AppRouteRevision(updated.Route)})
 	if response.Code != 200 {
 		t.Fatal("restore failed", response.Code, response.Body.String())
 	}
 	updated, _ = s.GetApp(app.ID)
-	if updated.Route.DNSRouting != nil {
-		t.Fatal("restore retained static authority")
-	}
+	testkit.Require(t, updated.Route.DNSRouting == nil, "restore retained static authority")
 	routing.Candidates[0].RegistrationID = "foreign-registration"
 	response = performJSONRequest(t, server, http.MethodPut, path, adminKey, map[string]any{"expected_revision": model.AppRouteRevision(updated.Route), "routing": routing})
-	if response.Code != 400 {
-		t.Fatal("foreign registration accepted", response.Code)
-	}
+	testkit.Require(t, response.Code == 400, "foreign registration accepted", response.Code)
 	if _, err = s.UpdateAppRoute(app.ID, model.AppRoute{Hostname: app.Route.Hostname, DNSRouting: routing}); err == nil {
 		t.Fatal("generic route update bypassed dedicated authorization")
 	}

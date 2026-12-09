@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestActionSafetyEvaluatorShadowNeverMutatesProduction(t *testing.T) {
@@ -14,9 +15,7 @@ func TestActionSafetyEvaluatorShadowNeverMutatesProduction(t *testing.T) {
 	evaluator := actionEvaluatorFixture(now, model.GatePolicyModeShadow)
 	request := passingActionRequest(now)
 	decision := evaluator.Evaluate(request)
-	if !decision.Pass || decision.Allowed || !decision.WouldAction || decision.ProductionMutationAllowed {
-		t.Fatalf("shadow action must only produce would_action: %+v", decision)
-	}
+	testkit.Requiref(t, !(!decision.Pass || decision.Allowed || !decision.WouldAction || decision.ProductionMutationAllowed), "shadow action must only produce would_action: %+v", decision)
 }
 
 func TestActionSafetyEvaluatorEnforcedAllowsBoundedAction(t *testing.T) {
@@ -25,9 +24,7 @@ func TestActionSafetyEvaluatorEnforcedAllowsBoundedAction(t *testing.T) {
 	now := time.Date(2026, 7, 10, 6, 0, 0, 0, time.UTC)
 	evaluator := actionEvaluatorFixture(now, model.GatePolicyModeEnforced)
 	decision := evaluator.Evaluate(passingActionRequest(now))
-	if !decision.Pass || !decision.Allowed || decision.WouldAction || !decision.ProductionMutationAllowed {
-		t.Fatalf("enforced bounded action should pass: %+v", decision)
-	}
+	testkit.Requiref(t, !(!decision.Pass || !decision.Allowed || decision.WouldAction || !decision.ProductionMutationAllowed), "enforced bounded action should pass: %+v", decision)
 	if decision.ExpiresAt == nil || !decision.ExpiresAt.Equal(now.Add(5*time.Minute)) {
 		t.Fatalf("expected bounded action expiry, got %+v", decision.ExpiresAt)
 	}
@@ -42,9 +39,7 @@ func TestActionSafetyEvaluatorRejectsUnknownEvidenceAndBlastRadius(t *testing.T)
 	request.Evidence[0].State = model.InvariantEvidenceStateUnknown
 	request.CandidateCounts["hostname"] = 0
 	decision := evaluator.Evaluate(request)
-	if decision.Pass || decision.Allowed || decision.ProductionMutationAllowed {
-		t.Fatalf("unknown evidence and zero eligible targets must fail closed: %+v", decision)
-	}
+	testkit.Requiref(t, !(decision.Pass || decision.Allowed || decision.ProductionMutationAllowed), "unknown evidence and zero eligible targets must fail closed: %+v", decision)
 	assertActionViolation(t, decision, "evidence.unknown")
 	assertActionViolation(t, decision, "blast_radius.exceeded")
 }
@@ -63,9 +58,7 @@ func TestActionSafetyEvaluatorRejectsGlobalKillSwitchAndCanaryEscape(t *testing.
 	request := passingActionRequest(now)
 	request.CanaryScopeMatch = false
 	decision := evaluator.Evaluate(request)
-	if decision.Pass || decision.Allowed {
-		t.Fatalf("kill switch and canary escape must be rejected: %+v", decision)
-	}
+	testkit.Requiref(t, !(decision.Pass || decision.Allowed), "kill switch and canary escape must be rejected: %+v", decision)
 	assertActionViolation(t, decision, "gate_policy.outside_canary_scope")
 	assertActionViolation(t, decision, "kill_switch.global")
 }
@@ -88,9 +81,7 @@ func TestActionSafetyEvaluatorSeparatesEnableAndKillSwitchSemantics(t *testing.T
 	}
 	disabledDecision := disabled.Evaluate(passingActionRequest(now))
 	assertActionViolation(t, disabledDecision, "enable_switch.action")
-	if disabledDecision.ProductionMutationAllowed {
-		t.Fatalf("disabled enable switch must block production mutation: %+v", disabledDecision)
-	}
+	testkit.Requiref(t, !disabledDecision.ProductionMutationAllowed, "disabled enable switch must block production mutation: %+v", disabledDecision)
 
 	killed := actionEvaluatorFixture(now, model.GatePolicyModeEnforced)
 	killed.LookupEnv = func(name string) string {
@@ -107,9 +98,7 @@ func TestActionSafetyEvaluatorSeparatesEnableAndKillSwitchSemantics(t *testing.T
 	}
 	killedDecision := killed.Evaluate(passingActionRequest(now))
 	assertActionViolation(t, killedDecision, "kill_switch.action")
-	if killedDecision.ProductionMutationAllowed {
-		t.Fatalf("active action kill switch must block production mutation: %+v", killedDecision)
-	}
+	testkit.Requiref(t, !killedDecision.ProductionMutationAllowed, "active action kill switch must block production mutation: %+v", killedDecision)
 }
 
 func TestActionSafetyEvaluatorRequiresAuditWALIdempotencyAndFencing(t *testing.T) {
@@ -180,9 +169,7 @@ func TestActionSafetyEvaluatorEnforcesAppBlastRadius(t *testing.T) {
 	request.CandidateCounts = map[string]int{"app-a": 0, "app-b": 0}
 
 	decision := evaluator.Evaluate(request)
-	if decision.Pass || decision.Allowed || decision.ProductionMutationAllowed {
-		t.Fatalf("two-app action must exceed the one-app contract: %+v", decision)
-	}
+	testkit.Requiref(t, !(decision.Pass || decision.Allowed || decision.ProductionMutationAllowed), "two-app action must exceed the one-app contract: %+v", decision)
 	assertActionViolation(t, decision, "blast_radius.max_apps")
 }
 

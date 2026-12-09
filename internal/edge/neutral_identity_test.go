@@ -12,6 +12,7 @@ import (
 
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestFencedCellWorkerNeverNeedsOrUsesLegacyCoreIdentity(t *testing.T) {
@@ -40,14 +41,10 @@ func TestFencedCellWorkerNeverNeedsOrUsesLegacyCoreIdentity(t *testing.T) {
 	}
 	s := newService()
 	mustNoErr(t, s.validateConfig())
-	if s.heartbeatEnabled() {
-		t.Fatal("candidate enabled the legacy heartbeat")
-	}
+	testkit.Require(t, !s.heartbeatEnabled(), "candidate enabled the legacy heartbeat")
 	mustNoErr(t, s.HeartbeatOnce(context.Background()))
 	mustNoErr(t, s.RefreshDesiredState(context.Background()))
-	if coreRequests != 0 {
-		t.Fatal("candidate contacted legacy Core")
-	}
+	testkit.Require(t, coreRequests == 0, "candidate contacted legacy Core")
 	for name, mutate := range map[string]func(*Service){
 		"unfenced":              func(s *Service) { s.Config.EdgeHeartbeatFenced = false },
 		"legacy authority":      func(s *Service) { s.Config.EdgeGroupID = "edge-group-a" },

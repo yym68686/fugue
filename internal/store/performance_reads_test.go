@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -21,12 +22,8 @@ func TestReleaseMetricsSnapshotUsesTwoQueriesAndNarrowProjection(t *testing.T) {
 	mock.ExpectCommit()
 	got, err := s.LoadReleaseMetricsSnapshot(t.Context(), 500)
 	mustNoErr(t, err)
-	if len(got.Attempts) != 1 || len(got.Steps["attempt"]) != 1 || got.Steps["attempt"][0].Payload["phase"] != "candidate" {
-		t.Fatalf("bad projection %+v", got)
-	}
-	if err = mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.Requiref(t, !(len(got.Attempts) != 1 || len(got.Steps["attempt"]) != 1 || got.Steps["attempt"][0].Payload["phase"] != "candidate"), "bad projection %+v", got)
+	testkit.NoErr(t, mock.ExpectationsWereMet())
 }
 
 type performanceArrayConverter struct{}

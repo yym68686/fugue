@@ -11,6 +11,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/observability"
+	"fugue/internal/testkit"
 )
 
 func TestRequestExplainBufferFailureAndSuccessfulFallback(t *testing.T) {
@@ -43,18 +44,12 @@ func TestRequestExplainBufferFailureAndSuccessfulFallback(t *testing.T) {
 			response := performJSONRequest(t, server, http.MethodGet, "/v1/admin/requests/edge_example/explain?since=1h", adminKey, nil)
 			var result model.RequestExplainResponseEnvelope
 			mustDecodeJSON(t, response, &result)
-			if result.Explain.ErrorClass != tc.want || result.Explain.Evidence["request_body_buffer_budget_bytes"] != "0" {
-				t.Fatalf("explain=%+v", result.Explain)
-			}
+			testkit.Requiref(t, !(result.Explain.ErrorClass != tc.want || result.Explain.Evidence["request_body_buffer_budget_bytes"] != "0"), "explain=%+v", result.Explain)
 			if !tc.fallback && (len(result.Explain.Attribution) != 1 || result.Explain.Attribution[0] != "edge_request_body_buffer") {
 				t.Fatalf("attribution=%v", result.Explain.Attribution)
 			}
-			if tc.fallback && result.Explain.Evidence["buffer_decision_available_bytes"] != "17" {
-				t.Fatal("snapshot lost")
-			}
-			if strings.Contains(response.Body.String(), "private") || strings.Contains(response.Body.String(), "credential") {
-				t.Fatal("raw error leaked")
-			}
+			testkit.Require(t, !(tc.fallback && result.Explain.Evidence["buffer_decision_available_bytes"] != "17"), "snapshot lost")
+			testkit.Require(t, !(strings.Contains(response.Body.String(), "private") || strings.Contains(response.Body.String(), "credential")), "raw error leaked")
 		})
 	}
 }
@@ -71,9 +66,7 @@ func TestRequestExplainQueriesRealIDsAcrossRequestFactsAndPlatformEvents(t *test
 			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				query := r.URL.Query().Get("query")
 				for _, want := range []string{"FROM request_facts", "FROM app_events", "event_type = 'request_fact_incomplete'", "JSONExtractString(summary_json, 'edge_request_id')", "trace_id = '" + id + "'", "LIMIT 2", "max_threads = 1", "max_memory_usage = 134217728"} {
-					if !strings.Contains(query, want) {
-						t.Errorf("missing %q in %s", want, query)
-					}
+					testkit.Checkf(t, strings.Contains(query, want), "missing %q in %s", want, query)
 				}
 				summary := `{"edge_request_id":"edge_abcd_1234","request_content_length":40000,"request_body_read_bytes":30000,"request_body_complete":false,"origin_dns_ms":3,"origin_ttfb_ms":300001,"authorization":"Bearer private","request_body_read_error":""}`
 				_ = json.NewEncoder(w).Encode(map[string]any{"ts": at.Format(time.RFC3339Nano), "evidence_source": source, "trace_id": "trace_example", "request_id": "", "status_code": 408, "hostname": "api.example.test", "method": "POST", "path_template": "/v1?token=private", "summary_json": summary})
@@ -87,15 +80,9 @@ func TestRequestExplainQueriesRealIDsAcrossRequestFactsAndPlatformEvents(t *test
 			var result model.RequestExplainResponseEnvelope
 			mustDecodeJSON(t, recorder, &result)
 			e := result.Explain
-			if !e.Found || e.StatusCode != 408 || e.Hostname != "api.example.test" || e.RequestBodyReadBytes != 30000 || e.ErrorClass != "edge.body_incomplete" || e.Evidence["source"] != source || e.PathPrefix != "/v1" {
-				t.Fatalf("wrong request attribution: %+v", e)
-			}
-			if e.OriginFailureClass != "" || e.RuntimeNode != "" {
-				t.Fatalf("inferred cause or current topology: %+v", e)
-			}
-			if strings.Contains(recorder.Body.String(), "private") {
-				t.Fatal("raw request material leaked")
-			}
+			testkit.Requiref(t, !(!e.Found || e.StatusCode != 408 || e.Hostname != "api.example.test" || e.RequestBodyReadBytes != 30000 || e.ErrorClass != "edge.body_incomplete" || e.Evidence["source"] != source || e.PathPrefix != "/v1"), "wrong request attribution: %+v", e)
+			testkit.Requiref(t, !(e.OriginFailureClass != "" || e.RuntimeNode != ""), "inferred cause or current topology: %+v", e)
+			testkit.Require(t, !strings.Contains(recorder.Body.String(), "private"), "raw request material leaked")
 		})
 	}
 }
@@ -123,24 +110,16 @@ func TestRequestExplainDistinguishesUnavailableAbsentAmbiguousAndUnauthorized(t 
 			server.observabilityConfig = observability.Config{Enabled: true, ClickHouseDSN: backend.URL}.Normalize()
 			path := "/v1/admin/requests/edge_abcd_1234/explain?since=1h"
 			denied := performJSONRequest(t, server, http.MethodGet, path, apiKey, nil)
-			if denied.Code != 403 || calls != 0 {
-				t.Fatalf("unauthorized lookup: %d calls=%d", denied.Code, calls)
-			}
+			testkit.Requiref(t, !(denied.Code != 403 || calls != 0), "unauthorized lookup: %d calls=%d", denied.Code, calls)
 			response := performJSONRequest(t, server, http.MethodGet, path, adminKey, nil)
 			var result model.RequestExplainResponseEnvelope
 			mustDecodeJSON(t, response, &result)
-			if result.Explain.Found || result.Explain.Evidence["lookup_status"] != tc.status {
-				t.Fatalf("unexpected lookup: %+v", result.Explain)
-			}
-			if strings.Contains(response.Body.String(), "password") {
-				t.Fatal("query error leaked")
-			}
+			testkit.Requiref(t, !(result.Explain.Found || result.Explain.Evidence["lookup_status"] != tc.status), "unexpected lookup: %+v", result.Explain)
+			testkit.Require(t, !strings.Contains(response.Body.String(), "password"), "query error leaked")
 			server.observabilityConfig.Enabled = false
 			response = performJSONRequest(t, server, http.MethodGet, path, adminKey, nil)
 			mustDecodeJSON(t, response, &result)
-			if result.Explain.Evidence["lookup_status"] != "not_configured" || calls != 1 {
-				t.Fatalf("disabled query: %+v calls=%d", result.Explain, calls)
-			}
+			testkit.Requiref(t, !(result.Explain.Evidence["lookup_status"] != "not_configured" || calls != 1), "disabled query: %+v calls=%d", result.Explain, calls)
 		})
 	}
 }
@@ -150,9 +129,7 @@ func TestRecordedRequestQueryEscapesIdentifiersAndBoundsWindow(t *testing.T) {
 	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	query := recordedRequestQuery("req_' OR 1=1 --", at, at.Add(time.Hour))
 	for _, want := range []string{`req_\' OR 1=1 --`, "ts >= parseDateTime64BestEffort('2026-01-01T00:00:00Z')", "ts <= parseDateTime64BestEffort('2026-01-01T01:00:00Z')"} {
-		if !strings.Contains(query, want) {
-			t.Fatalf("missing %s in %s", want, query)
-		}
+		testkit.Requiref(t, strings.Contains(query, want), "missing %s in %s", want, query)
 	}
 }
 
@@ -181,9 +158,7 @@ func TestRequestExplainTraceAndApplicationIDsDoNotInventMissingMeasurements(t *t
 			var result model.RequestExplainResponseEnvelope
 			mustDecodeJSON(t, response, &result)
 			e := result.Explain
-			if !e.Found || e.ErrorClass != tc.class || e.OriginFailureClass != "" || e.BodyIncompleteCount != 0 || e.BodyReadErrorCount != 0 {
-				t.Fatalf("invented missing measurements or failure: %+v", e)
-			}
+			testkit.Requiref(t, !(!e.Found || e.ErrorClass != tc.class || e.OriginFailureClass != "" || e.BodyIncompleteCount != 0 || e.BodyReadErrorCount != 0), "invented missing measurements or failure: %+v", e)
 			if _, exists := e.Evidence["request_body_read_complete"]; exists {
 				t.Fatal("missing read-byte measurement was treated as zero")
 			}

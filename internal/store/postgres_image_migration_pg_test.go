@@ -9,6 +9,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/pgimage"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -61,9 +62,7 @@ func TestPGIndependentImageMigrationAdmissionPreservesConsumer(t *testing.T) {
 	mock.ExpectCommit()
 	op, result, err := s.CreateOperationWithResult(model.Operation{TenantID: app.TenantID, AppID: app.ID, ServiceID: svc.ID, Type: pgimage.OperationType, RequestedByType: model.ActorTypeAPIKey, RequestedByID: "requester", DesiredSpec: &model.AppSpec{Image: "untrusted", Replicas: 99, Postgres: &model.AppPostgresSpec{Image: image, ImageMigrationConfigHash: hash}}})
 	mustNoErr(t, err)
-	if !result.Created || op.AppID != app.ID || op.ServiceID != svc.ID || op.DesiredSpec.Image != app.Spec.Image {
-		t.Fatalf("incorrect independent migration intent: %+v", op)
-	}
+	testkit.Requiref(t, !(!result.Created || op.AppID != app.ID || op.ServiceID != svc.ID || op.DesiredSpec.Image != app.Spec.Image), "incorrect independent migration intent: %+v", op)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
@@ -101,9 +100,7 @@ func testPGPostgresImageMigrationCompletion(t *testing.T, owner string, resized 
 	mustNoErr(t, err)
 	row := pgResizeBoundServiceRow(now, "tenant", "project", owner, "service", resources, &target)
 	var serviceSpec model.BackingServiceSpec
-	if err = json.Unmarshal(row[17].([]byte), &serviceSpec); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(row[17].([]byte), &serviceSpec))
 	svc := model.BackingService{ID: "service", TenantID: "tenant", ProjectID: "project", OwnerAppID: owner, Name: "demo-postgres", Type: model.BackingServiceTypePostgres, Provisioner: model.BackingServiceProvisionerManaged, Spec: serviceSpec}
 	app := model.App{ID: "app", TenantID: "tenant", ProjectID: "project", Name: "demo", Spec: model.AppSpec{Image: "registry.invalid/client:1", RuntimeID: "runtime_us"}, BackingServices: []model.BackingService{svc}, Bindings: []model.ServiceBinding{{ID: "binding", TenantID: "tenant", AppID: "app", ServiceID: "service", Alias: "postgres"}}}
 	op := model.Operation{ID: "op", AppID: app.ID, TenantID: app.TenantID, ServiceID: svc.ID, Type: pgimage.OperationType, DesiredSpec: &model.AppSpec{Postgres: &model.AppPostgresSpec{Image: image, ImageMigrationConfigHash: PostgresImageMigrationConfigHash(app, svc, image)}}}
@@ -139,14 +136,8 @@ func testPGPostgresImageMigrationCompletion(t *testing.T, owner string, resized 
 		}
 		return pgimage.Hash(actual.Postgres) == pgimage.Hash(want)
 	}), nil, nil, now, sqlmock.AnyArg()).WillReturnResult(sqlmock.NewResult(0, 1))
-	if err = s.pgApplyPostgresImageMigration(context.Background(), tx, &app, &op); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.pgApplyPostgresImageMigration(context.Background(), tx, &app, &op))
 	mock.ExpectRollback()
-	if err = tx.Rollback(); err != nil {
-		t.Fatal(err)
-	}
-	if err = mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, tx.Rollback())
+	testkit.NoErr(t, mock.ExpectationsWereMet())
 }

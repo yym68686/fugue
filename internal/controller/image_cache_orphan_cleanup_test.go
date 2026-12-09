@@ -11,6 +11,7 @@ import (
 	"fugue/internal/controller/internal/imagecacheprune"
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestScheduleImageCacheInventoryReportsRequiresCapability(t *testing.T) {
@@ -36,9 +37,7 @@ func TestScheduleImageCacheInventoryReportsRequiresCapability(t *testing.T) {
 	mustNoErr(t, svc.scheduleImageCacheInventoryReports(context.Background()))
 	tasks, err := stateStore.ListNodeUpdateTasks("", true, "", model.NodeUpdateTaskStatusPending)
 	mustNoErr(t, err)
-	if len(tasks) != 1 || tasks[0].Type != model.NodeUpdateTaskTypeReportImageCache || tasks[0].ClusterNodeName != "worker-1" {
-		t.Fatalf("unexpected tasks: %+v", tasks)
-	}
+	testkit.Requiref(t, !(len(tasks) != 1 || tasks[0].Type != model.NodeUpdateTaskTypeReportImageCache || tasks[0].ClusterNodeName != "worker-1"), "unexpected tasks: %+v", tasks)
 }
 
 func TestScheduleOrphanImageCachePruneObservePersistsPlanOnly(t *testing.T) {
@@ -63,17 +62,13 @@ func TestScheduleOrphanImageCachePruneObservePersistsPlanOnly(t *testing.T) {
 	mustNoErr(t, svc.scheduleOrphanImageCachePrune(context.Background()))
 	plans, err := stateStore.ListImageCachePrunePlans(model.ImageCachePrunePlanFilter{Mode: model.ImageCachePruneModeObserve})
 	mustNoErr(t, err)
-	if len(plans) != 1 || plans[0].CandidateManifestCount != 1 {
-		t.Fatalf("unexpected plans: %+v", plans)
-	}
+	testkit.Requiref(t, !(len(plans) != 1 || plans[0].CandidateManifestCount != 1), "unexpected plans: %+v", plans)
 	if plans[0].PlanHash == "" || len(plans[0].Candidates) != 0 || len(plans[0].ProtectedManifests) != 0 || len(plans[0].SkippedManifests) != 0 || len(plans[0].UnreferencedBlobs) != 0 {
 		t.Fatalf("automatic observe plan persisted unbounded detail: %+v", plans[0])
 	}
 	tasks, err := stateStore.ListNodeUpdateTasks("", true, "", model.NodeUpdateTaskStatusPending)
 	mustNoErr(t, err)
-	if len(tasks) != 0 {
-		t.Fatalf("observe mode created tasks: %+v", tasks)
-	}
+	testkit.Requiref(t, len(tasks) == 0, "observe mode created tasks: %+v", tasks)
 }
 
 func TestScheduleOrphanImageCachePruneDryRunCreatesNonDeletingTask(t *testing.T) {
@@ -98,20 +93,14 @@ func TestScheduleOrphanImageCachePruneDryRunCreatesNonDeletingTask(t *testing.T)
 	mustNoErr(t, svc.scheduleOrphanImageCachePrune(context.Background()))
 	tasks, err := stateStore.ListNodeUpdateTasks("", true, "", model.NodeUpdateTaskStatusPending)
 	mustNoErr(t, err)
-	if len(tasks) != 1 || tasks[0].Type != model.NodeUpdateTaskTypePruneImageCache {
-		t.Fatalf("unexpected tasks: %+v", tasks)
-	}
+	testkit.Requiref(t, !(len(tasks) != 1 || tasks[0].Type != model.NodeUpdateTaskTypePruneImageCache), "unexpected tasks: %+v", tasks)
 	if tasks[0].Payload["dry_run"] != "true" || tasks[0].Payload["allow_delete"] != "false" || tasks[0].Payload["targets_json"] == "" {
 		t.Fatalf("unexpected prune payload: %+v", tasks[0].Payload)
 	}
 	plans, err := stateStore.ListImageCachePrunePlans(model.ImageCachePrunePlanFilter{Mode: model.ImageCachePruneModeDryRun})
 	mustNoErr(t, err)
-	if len(plans) != 1 || plans[0].PlanHash == "" || len(plans[0].Candidates) != 0 || len(plans[0].ProtectedManifests) != 0 || len(plans[0].SkippedManifests) != 0 || len(plans[0].UnreferencedBlobs) != 0 {
-		t.Fatalf("automatic dry-run plan persisted unbounded detail: %+v", plans)
-	}
-	if tasks[0].Payload["prune_plan_id"] != plans[0].ID || tasks[0].Payload["plan_hash"] != plans[0].PlanHash {
-		t.Fatal("scheduled task lost its persisted full-plan binding")
-	}
+	testkit.Requiref(t, !(len(plans) != 1 || plans[0].PlanHash == "" || len(plans[0].Candidates) != 0 || len(plans[0].ProtectedManifests) != 0 || len(plans[0].SkippedManifests) != 0 || len(plans[0].UnreferencedBlobs) != 0), "automatic dry-run plan persisted unbounded detail: %+v", plans)
+	testkit.Require(t, !(tasks[0].Payload["prune_plan_id"] != plans[0].ID || tasks[0].Payload["plan_hash"] != plans[0].PlanHash), "scheduled task lost its persisted full-plan binding")
 	mustNoErr(t, svc.scheduleOrphanImageCachePrune(context.Background()))
 	again, err := stateStore.ListImageCachePrunePlans(model.ImageCachePrunePlanFilter{Mode: model.ImageCachePruneModeDryRun})
 	if err != nil || len(again) != 1 {
@@ -151,9 +140,7 @@ func TestScheduleOrphanImageCachePruneDeleteCreatesLimitedDeletingTask(t *testin
 	mustNoErr(t, svc.scheduleOrphanImageCachePrune(context.Background()))
 	tasks, err := stateStore.ListNodeUpdateTasks("", true, "", model.NodeUpdateTaskStatusPending)
 	mustNoErr(t, err)
-	if len(tasks) != 1 || tasks[0].Type != model.NodeUpdateTaskTypePruneImageCache {
-		t.Fatalf("unexpected tasks: %+v", tasks)
-	}
+	testkit.Requiref(t, !(len(tasks) != 1 || tasks[0].Type != model.NodeUpdateTaskTypePruneImageCache), "unexpected tasks: %+v", tasks)
 	if tasks[0].Payload["dry_run"] != "false" ||
 		tasks[0].Payload["allow_delete"] != "true" ||
 		tasks[0].Payload["max_delete_bytes"] != "104857600" ||
@@ -167,9 +154,7 @@ func TestScheduleOrphanImageCachePruneDeleteCreatesLimitedDeletingTask(t *testin
 	}
 	var targets []map[string]string
 	mustNoErr(t, json.Unmarshal([]byte(tasks[0].Payload["targets_json"]), &targets))
-	if len(targets) != 1 || targets[0]["repo"] != "fugue-apps/demo" {
-		t.Fatalf("unexpected targets: %+v", targets)
-	}
+	testkit.Requiref(t, !(len(targets) != 1 || targets[0]["repo"] != "fugue-apps/demo"), "unexpected targets: %+v", targets)
 }
 
 func TestScheduleOrphanImageCachePruneDeleteRefusesUntrackedManifest(t *testing.T) {
@@ -194,14 +179,10 @@ func TestScheduleOrphanImageCachePruneDeleteRefusesUntrackedManifest(t *testing.
 	mustNoErr(t, svc.scheduleOrphanImageCachePrune(context.Background()))
 	tasks, err := stateStore.ListNodeUpdateTasks("", true, "", model.NodeUpdateTaskStatusPending)
 	mustNoErr(t, err)
-	if len(tasks) != 0 {
-		t.Fatalf("untracked manifest created a destructive prune task: %+v", tasks)
-	}
+	testkit.Requiref(t, len(tasks) == 0, "untracked manifest created a destructive prune task: %+v", tasks)
 	plans, err := stateStore.ListImageCachePrunePlans(model.ImageCachePrunePlanFilter{Mode: model.ImageCachePruneModeDelete})
 	mustNoErr(t, err)
-	if len(plans) != 1 || plans[0].ProtectionSummary["unsafe candidate reason missing_control_plane_image"] != 1 {
-		t.Fatalf("expected an observable but non-deletable untracked candidate, got %+v", plans)
-	}
+	testkit.Requiref(t, !(len(plans) != 1 || plans[0].ProtectionSummary["unsafe candidate reason missing_control_plane_image"] != 1), "expected an observable but non-deletable untracked candidate, got %+v", plans)
 }
 
 func TestScheduleOrphanImageCachePruneDeleteKeepsUnsafeManifestOutOfBlobOnlyTask(t *testing.T) {
@@ -244,9 +225,7 @@ func TestScheduleOrphanImageCachePruneDeleteKeepsUnsafeManifestOutOfBlobOnlyTask
 	mustNoErr(t, svc.scheduleOrphanImageCachePrune(context.Background()))
 	tasks, err := stateStore.ListNodeUpdateTasks("", true, "", model.NodeUpdateTaskStatusPending)
 	mustNoErr(t, err)
-	if len(tasks) != 1 || tasks[0].Payload["allow_delete"] != "true" || tasks[0].Payload["include_unreferenced_blobs"] != "true" {
-		t.Fatalf("expected one deleting blob task, got %+v", tasks)
-	}
+	testkit.Requiref(t, !(len(tasks) != 1 || tasks[0].Payload["allow_delete"] != "true" || tasks[0].Payload["include_unreferenced_blobs"] != "true"), "expected one deleting blob task, got %+v", tasks)
 	if tasks[0].Payload["targets_json"] != "[]" {
 		t.Fatalf("unsafe manifest leaked into automatic delete targets: %+v", tasks[0].Payload)
 	}
@@ -323,14 +302,10 @@ func TestScheduleOrphanImageCachePrunePrioritizesPressureAndDoesNotLetPendingSta
 			break
 		}
 	}
-	if pressureTask == nil {
-		t.Fatalf("expected a pressure-node prune task despite existing pending task, got %+v", tasks)
-	}
-	if pressureTask.Payload["candidate_blob_bytes"] != "8589934592" ||
+	testkit.Requiref(t, pressureTask != nil, "expected a pressure-node prune task despite existing pending task, got %+v", tasks)
+	testkit.Requiref(t, !(pressureTask.Payload["candidate_blob_bytes"] != "8589934592" ||
 		pressureTask.Payload["include_unreferenced_blobs"] != "true" ||
-		pressureTask.Payload["max_delete_bytes"] != "1073741824" {
-		t.Fatalf("unexpected pressure prune payload: %+v", pressureTask.Payload)
-	}
+		pressureTask.Payload["max_delete_bytes"] != "1073741824"), "unexpected pressure prune payload: %+v", pressureTask.Payload)
 }
 
 func TestControllerImageCacheProtectsDigestWorkloadRef(t *testing.T) {
@@ -359,9 +334,7 @@ func TestControllerImageCacheProtectsDigestWorkloadRef(t *testing.T) {
 		LastSeenAt:        created,
 		Present:           true,
 	}, protected, time.Now().UTC())
-	if !candidate.Protected || candidate.SkipReason != "current_workload" {
-		t.Fatalf("expected digest workload ref to protect cache manifest, got %+v", candidate)
-	}
+	testkit.Requiref(t, !(!candidate.Protected || candidate.SkipReason != "current_workload"), "expected digest workload ref to protect cache manifest, got %+v", candidate)
 }
 
 func TestControllerImageCachePrunePlanProtectsAliasesSharingLiveDigest(t *testing.T) {
@@ -423,12 +396,8 @@ func TestControllerImageCachePrunePlanProtectsAliasesSharingLiveDigest(t *testin
 	}
 	plan, err := svc.computeControllerImageCachePrunePlan(context.Background(), node, protected, model.ImageCachePruneModeObserve)
 	mustNoErr(t, err)
-	if plan.CandidateManifestCount != 0 || plan.ProtectedManifestCount != 2 {
-		t.Fatalf("expected both digest aliases protected, got %+v", plan)
-	}
-	if plan.ProtectionSummary["current_workload"] != 1 || plan.ProtectionSummary["shared_digest_protected_alias"] != 1 {
-		t.Fatalf("unexpected protection summary: %+v", plan.ProtectionSummary)
-	}
+	testkit.Requiref(t, !(plan.CandidateManifestCount != 0 || plan.ProtectedManifestCount != 2), "expected both digest aliases protected, got %+v", plan)
+	testkit.Requiref(t, !(plan.ProtectionSummary["current_workload"] != 1 || plan.ProtectionSummary["shared_digest_protected_alias"] != 1), "unexpected protection summary: %+v", plan.ProtectionSummary)
 	var digestAlias *model.ImageCachePruneCandidate
 	for idx := range plan.ProtectedManifests {
 		if plan.ProtectedManifests[idx].Target == digest {
@@ -436,9 +405,7 @@ func TestControllerImageCachePrunePlanProtectsAliasesSharingLiveDigest(t *testin
 			break
 		}
 	}
-	if digestAlias == nil || digestAlias.SkipReason != "shared_digest_protected_alias" || len(digestAlias.MatchedWorkloadRefs) != 1 {
-		t.Fatalf("expected digest alias to inherit live workload protection, got %+v", digestAlias)
-	}
+	testkit.Requiref(t, !(digestAlias == nil || digestAlias.SkipReason != "shared_digest_protected_alias" || len(digestAlias.MatchedWorkloadRefs) != 1), "expected digest alias to inherit live workload protection, got %+v", digestAlias)
 	if targets := imagecacheprune.Targets(plan.Candidates, 10); len(targets) != 0 {
 		t.Fatalf("protected digest group produced prune targets: %+v", targets)
 	}
@@ -476,9 +443,7 @@ func TestControllerImageCacheDoesNotProtectSameRepoHistoryWithCurrentTag(t *test
 		LastSeenAt:        created,
 		Present:           true,
 	}, protected, time.Now().UTC())
-	if candidate.Protected || candidate.Reason == "" {
-		t.Fatalf("expected same-repo historical tag to be a prune candidate, got %+v", candidate)
-	}
+	testkit.Requiref(t, !(candidate.Protected || candidate.Reason == ""), "expected same-repo historical tag to be a prune candidate, got %+v", candidate)
 }
 
 func TestScheduleOrphanImageCachePruneDeleteAllowsStaleReplicaCandidateReasons(t *testing.T) {
@@ -539,14 +504,10 @@ func TestScheduleOrphanImageCachePruneDeleteAllowsStaleReplicaCandidateReasons(t
 	mustNoErr(t, svc.scheduleOrphanImageCachePrune(context.Background()))
 	plans, err := stateStore.ListImageCachePrunePlans(model.ImageCachePrunePlanFilter{Mode: model.ImageCachePruneModeDelete})
 	mustNoErr(t, err)
-	if len(plans) != 1 || plans[0].CandidateSummary["stale_replica"] != 1 {
-		t.Fatalf("expected persisted unsafe plan, got %+v", plans)
-	}
+	testkit.Requiref(t, !(len(plans) != 1 || plans[0].CandidateSummary["stale_replica"] != 1), "expected persisted unsafe plan, got %+v", plans)
 	tasks, err := stateStore.ListNodeUpdateTasks("", true, "", model.NodeUpdateTaskStatusPending)
 	mustNoErr(t, err)
-	if len(tasks) != 1 {
-		t.Fatalf("expected stale replica candidate to create one prune task, got %+v", tasks)
-	}
+	testkit.Requiref(t, len(tasks) == 1, "expected stale replica candidate to create one prune task, got %+v", tasks)
 }
 
 func TestScheduleOrphanImageCachePruneSkipsWhenPruneAlreadyActive(t *testing.T) {
@@ -575,9 +536,7 @@ func TestScheduleOrphanImageCachePruneSkipsWhenPruneAlreadyActive(t *testing.T) 
 	mustNoErr(t, svc.scheduleOrphanImageCachePrune(context.Background()))
 	tasks, err := stateStore.ListNodeUpdateTasks("", true, "", model.NodeUpdateTaskStatusPending)
 	mustNoErr(t, err)
-	if len(tasks) != 1 || tasks[0].Payload["prune_reason"] != "manual-canary" {
-		t.Fatalf("expected only existing prune task, got %+v", tasks)
-	}
+	testkit.Requiref(t, !(len(tasks) != 1 || tasks[0].Payload["prune_reason"] != "manual-canary"), "expected only existing prune task, got %+v", tasks)
 }
 
 func TestScheduleOrphanImageCachePrunePausesAfterControllerFailure(t *testing.T) {
@@ -619,9 +578,7 @@ func TestScheduleOrphanImageCachePrunePausesAfterControllerFailure(t *testing.T)
 	mustNoErr(t, svc.scheduleOrphanImageCachePrune(context.Background()))
 	pending, err := stateStore.ListNodeUpdateTasks("", true, "", model.NodeUpdateTaskStatusPending)
 	mustNoErr(t, err)
-	if len(pending) != 0 {
-		t.Fatalf("failed controller prune did not halt automation: %+v", pending)
-	}
+	testkit.Requiref(t, len(pending) == 0, "failed controller prune did not halt automation: %+v", pending)
 }
 
 func TestControllerImageCachePruneDoesNotHaltAfterPreExecutionRefusal(t *testing.T) {
@@ -640,9 +597,7 @@ func TestControllerImageCachePruneDoesNotHaltAfterPreExecutionRefusal(t *testing
 	svc := &Service{Store: stateStore}
 	failed, err := svc.controllerImageCacheAutomaticPruneFailedTasks()
 	mustNoErr(t, err)
-	if len(failed) != 0 {
-		t.Fatalf("pre-execution refusal permanently halted automation: %+v", failed)
-	}
+	testkit.Requiref(t, len(failed) == 0, "pre-execution refusal permanently halted automation: %+v", failed)
 }
 
 func TestControllerImageCachePrunePlanClassifiesStaleReplica(t *testing.T) {
@@ -700,9 +655,7 @@ func TestControllerImageCachePrunePlanClassifiesStaleReplica(t *testing.T) {
 	node := model.ImageCacheNodeInventory{NodeID: "machine-1", RuntimeID: "runtime-1", ClusterNodeName: "worker-1"}
 	plan, err := svc.computeControllerImageCachePrunePlan(context.Background(), node, protected, model.ImageCachePruneModeObserve)
 	mustNoErr(t, err)
-	if len(plan.Candidates) != 1 || plan.Candidates[0].Reason != "stale_replica" {
-		t.Fatalf("expected stale replica candidate, got %+v", plan)
-	}
+	testkit.Requiref(t, !(len(plan.Candidates) != 1 || plan.Candidates[0].Reason != "stale_replica"), "expected stale replica candidate, got %+v", plan)
 }
 
 func TestControllerImageCacheActiveAppDoesNotProtectDeletingGeneration(t *testing.T) {
@@ -770,9 +723,7 @@ func TestControllerImageCacheActiveAppDoesNotProtectDeletingGeneration(t *testin
 	node := model.ImageCacheNodeInventory{NodeID: "machine-1", RuntimeID: "runtime-1", ClusterNodeName: "worker-1"}
 	plan, err := svc.computeControllerImageCachePrunePlan(context.Background(), node, protected, model.ImageCachePruneModeObserve)
 	mustNoErr(t, err)
-	if len(plan.Candidates) != 1 || plan.Candidates[0].Reason != "deleted_image_generation" || plan.Candidates[0].Protected {
-		t.Fatalf("expected deleting generation candidate, got %+v", plan)
-	}
+	testkit.Requiref(t, !(len(plan.Candidates) != 1 || plan.Candidates[0].Reason != "deleted_image_generation" || plan.Candidates[0].Protected), "expected deleting generation candidate, got %+v", plan)
 }
 
 func TestControllerImageCachePrunePlanClassifiesDeletedGeneration(t *testing.T) {
@@ -805,9 +756,7 @@ func TestControllerImageCachePrunePlanClassifiesDeletedGeneration(t *testing.T) 
 	node := model.ImageCacheNodeInventory{NodeID: "machine-1", RuntimeID: "runtime-1", ClusterNodeName: "worker-1"}
 	plan, err := svc.computeControllerImageCachePrunePlan(context.Background(), node, protected, model.ImageCachePruneModeObserve)
 	mustNoErr(t, err)
-	if len(plan.Candidates) != 1 || plan.Candidates[0].Reason != "deleted_image_generation" {
-		t.Fatalf("expected deleted generation candidate, got %+v", plan)
-	}
+	testkit.Requiref(t, !(len(plan.Candidates) != 1 || plan.Candidates[0].Reason != "deleted_image_generation"), "expected deleted generation candidate, got %+v", plan)
 }
 
 func TestControllerImageCachePrunePlanRetiresAuthorizedManifestGraph(t *testing.T) {
@@ -855,13 +804,9 @@ func TestControllerImageCachePrunePlanRetiresAuthorizedManifestGraph(t *testing.
 		NodeID: "machine-1", ClusterNodeName: "worker-1", RuntimeID: "runtime-1",
 	}, protected, model.ImageCachePruneModeObserve)
 	mustNoErr(t, err)
-	if len(plan.Candidates) != 2 {
-		t.Fatalf("expected root and child candidates, got %+v", plan)
-	}
+	testkit.Requiref(t, len(plan.Candidates) == 2, "expected root and child candidates, got %+v", plan)
 	for _, candidate := range plan.Candidates {
-		if candidate.Protected || candidate.Reason != "deleted_image_generation" {
-			t.Fatalf("manifest graph member was not authorized with its root: %+v", candidate)
-		}
+		testkit.Requiref(t, !(candidate.Protected || candidate.Reason != "deleted_image_generation"), "manifest graph member was not authorized with its root: %+v", candidate)
 	}
 }
 

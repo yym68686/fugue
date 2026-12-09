@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"fugue/internal/tlscertificate"
 )
 
@@ -29,9 +30,7 @@ func TestAppDomainCertificateImportCASAndEdgeReportIsolation(t *testing.T) {
 		CertificatePEM: "first-certificate", PrivateKeyPEM: "first-key", IssuerStorage: tlscertificate.ImportedIssuerStorage,
 		CertificateSHA256: strings.Repeat("a", 64), NotAfter: &firstExpiry}
 	stored, err := s.ImportAppDomainCertificate(first, project.ID, "", []string{host})
-	if err != nil || stored.CertificateSHA256 != first.CertificateSHA256 {
-		t.Fatalf("initial import: %+v %v", stored, err)
-	}
+	testkit.Requiref(t, !(err != nil || stored.CertificateSHA256 != first.CertificateSHA256), "initial import: %+v %v", stored, err)
 	if _, err := s.ImportAppDomainCertificate(first, project.ID, "", []string{host}); err != nil {
 		t.Fatalf("identical retry: %v", err)
 	}
@@ -73,16 +72,12 @@ func TestAppDomainCertificateImportCASAndEdgeReportIsolation(t *testing.T) {
 			t.Fatalf("unexpected CAS failure: %v", err)
 		}
 	}
-	if successes != 1 || conflicts != 1 {
-		t.Fatalf("CAS allowed %d winners and %d conflicts", successes, conflicts)
-	}
+	testkit.Requiref(t, !(successes != 1 || conflicts != 1), "CAS allowed %d winners and %d conflicts", successes, conflicts)
 	current, err := s.GetEdgeTLSCertificate(host)
 	mustNoErr(t, err)
 	if _, err := s.PutEdgeTLSCertificate(first); err != nil {
 		t.Fatal(err)
 	}
 	after, err := s.GetEdgeTLSCertificate(host)
-	if err != nil || after.CertificateSHA256 != current.CertificateSHA256 {
-		t.Fatalf("edge report replaced imported certificate: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || after.CertificateSHA256 != current.CertificateSHA256), "edge report replaced imported certificate: %v", err)
 }

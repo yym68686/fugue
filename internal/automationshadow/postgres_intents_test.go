@@ -17,6 +17,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/store"
 	"fugue/internal/store/contract"
+	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
 )
 
@@ -31,13 +32,9 @@ func TestPostgresShadowIntentsAreFencedObserveOnlyAndReplayable(t *testing.T) {
 	dsn := testpostgres.Database(t, "")
 	state := store.New(dsn)
 	t.Cleanup(func() { _ = state.Close() })
-	if err := state.BootstrapSchema(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, state.BootstrapSchema())
 	admin, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer admin.Close()
 	exec := func(query string, args ...any) {
 		t.Helper()
@@ -63,9 +60,7 @@ func TestPostgresShadowIntentsAreFencedObserveOnlyAndReplayable(t *testing.T) {
 		}},
 	}
 	rules, err := json.Marshal(policy.Rules)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	exec("INSERT INTO public.fugue_tenants(id,name,slug,status,created_at,updated_at) VALUES ('tenant','Tenant','tenant','active',now(),now())")
 	exec("INSERT INTO public.fugue_projects(id,tenant_id,name,slug,created_at,updated_at) VALUES ('project','tenant','Project','project',now(),now())")
 	exec(`INSERT INTO public.fugue_apps(id,tenant_id,project_id,name,spec_json,status_json,created_at,updated_at)
@@ -73,25 +68,17 @@ func TestPostgresShadowIntentsAreFencedObserveOnlyAndReplayable(t *testing.T) {
 	exec(`INSERT INTO public.fugue_automation_policies
 		(id,tenant_id,project_id,name,kind,owner_type,scope_type,scope_id,mode,rules_json,generation,created_at,updated_at)
 		VALUES ('policy','tenant','project','Policy','app_recovery','user','app','app','shadow',$1::jsonb,1,now(),now())`, rules)
-	if err := state.ReconcileAutomationShadowApps(ctx); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, state.ReconcileAutomationShadowApps(ctx))
 	app, err := state.GetApp("app")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	view, err := ObserveApp(app)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	name := fmt.Sprintf("fugue_shadow_intents_%d", os.Getpid())
 	role := pgx.Identifier{name}.Sanitize()
 	exec("CREATE ROLE " + role)
 	defer exec("DROP OWNED BY " + role + "; DROP ROLE " + role)
 	worker, err := sql.Open("pgx", dsn+"&role="+name)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer worker.Close()
 	exec("GRANT USAGE ON SCHEMA fugue_automation_shadow TO " + role +
 		"; GRANT EXECUTE ON FUNCTION fugue_automation_shadow.read_owner_v1(), fugue_automation_shadow.append_audited_intent_v1(jsonb,text), " +
@@ -104,22 +91,16 @@ func TestPostgresShadowIntentsAreFencedObserveOnlyAndReplayable(t *testing.T) {
 	candidate := func(evidence model.AutomationEvaluationEvidence) model.AutomationActionIntent {
 		t.Helper()
 		result, err := automation.EvaluatePolicy(automation.EvaluationInput{Policy: policy, RuleID: "rule", Evidence: evidence, Now: evidence.WindowEndedAt})
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		intent, err := automation.NewObservedActionIntent(policy, result)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		return intent
 	}
 	intent := candidate(evidence)
 	assertCode := func(err error, want string) {
 		t.Helper()
 		var pgerr *pgconn.PgError
-		if !errors.As(err, &pgerr) || pgerr.Code != want {
-			t.Fatalf("error = %v, want PostgreSQL %s", err, want)
-		}
+		testkit.Requiref(t, !(!errors.As(err, &pgerr) || pgerr.Code != want), "error = %v, want PostgreSQL %s", err, want)
 	}
 	for _, query := range []string{
 		"SELECT id FROM public.fugue_automation_action_intents",
@@ -135,9 +116,7 @@ func TestPostgresShadowIntentsAreFencedObserveOnlyAndReplayable(t *testing.T) {
 		assertCode(err, "42501")
 	}
 	raw, err := json.Marshal(intent)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	_, err = worker.ExecContext(ctx, "SELECT * FROM fugue_automation_shadow.append_audited_intent_v1($1,'app')", raw)
 	assertCode(err, "55000")
 	exec("INSERT INTO public.fugue_meta(key,value) VALUES ('automation-shadow/owner/v1','worker')")
@@ -175,9 +154,7 @@ func TestPostgresShadowIntentsAreFencedObserveOnlyAndReplayable(t *testing.T) {
 			t.Fatalf("API could not validate the worker WAL: id:%s token:%d err:%v", fromAPI.ID, fromAPI.FencingToken, err)
 		}
 		decoded, err := json.Marshal(dispatch)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		for _, rejected := range []struct{ patch, code string }{
 			{`{"status":"ready"}`, "22023"},
 			{`{"subject":"another-app"}`, "22023"},
@@ -229,9 +206,7 @@ func TestPostgresShadowIntentsAreFencedObserveOnlyAndReplayable(t *testing.T) {
 		assertCode(err, "55000")
 		return nil
 	})
-	if err != nil || !acquired {
-		t.Fatalf("worker did not complete fenced verification: acquired=%t err=%v", acquired, err)
-	}
+	testkit.Requiref(t, !(err != nil || !acquired), "worker did not complete fenced verification: acquired=%t err=%v", acquired, err)
 	var auditCount int
 	if err := admin.QueryRowContext(ctx, `
 SELECT count(*) FROM public.fugue_audit_events AS a

@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestAutomationReplayCreatesOnlyAppendOnlyObserveIntent(t *testing.T) {
@@ -60,16 +61,14 @@ func TestAutomationReplayCreatesOnlyAppendOnlyObserveIntent(t *testing.T) {
 	mustStatus(t, evaluate, http.StatusOK)
 	var response model.AutomationEvaluationResponse
 	mustDecodeJSON(t, evaluate, &response)
-	if !response.Decision.Matched ||
+	testkit.Requiref(t, !(!response.Decision.Matched ||
 		!response.Decision.WouldAction ||
 		response.Decision.ProductionMutationAllowed ||
 		response.Decision.MatchingSamples != 3 ||
 		!response.IntentCreated ||
-		response.Intent == nil {
-		t.Fatalf("unexpected replay decision: %+v", response)
-	}
+		response.Intent == nil), "unexpected replay decision: %+v", response)
 	intent := *response.Intent
-	if intent.PolicyID != policy.ID ||
+	testkit.Requiref(t, !(intent.PolicyID != policy.ID ||
 		intent.PolicyGeneration != policy.Generation ||
 		intent.Scope.ID != fixture.app.ID ||
 		intent.Source != model.AutomationIntentSourceAdminReplay ||
@@ -80,9 +79,7 @@ func TestAutomationReplayCreatesOnlyAppendOnlyObserveIntent(t *testing.T) {
 		intent.Decision.ProductionMutationAllowed ||
 		intent.RuleSnapshot.Safety.ActionContractID != "app.restart" ||
 		intent.IdempotencyKey == "" ||
-		intent.RollbackTarget == "" {
-		t.Fatalf("observe-only boundary was not preserved: %+v", intent)
-	}
+		intent.RollbackTarget == ""), "observe-only boundary was not preserved: %+v", intent)
 	if _, _, err := fixture.server.prepareAutomationActionDispatch(intent, "admin_replay"); err == nil {
 		t.Fatal("untrusted admin replay prepared an action dispatch")
 	}
@@ -101,11 +98,9 @@ func TestAutomationReplayCreatesOnlyAppendOnlyObserveIntent(t *testing.T) {
 	mustStatus(t, repeated, http.StatusOK)
 	var repeatedResponse model.AutomationEvaluationResponse
 	mustDecodeJSON(t, repeated, &repeatedResponse)
-	if repeatedResponse.IntentCreated ||
+	testkit.Requiref(t, !(repeatedResponse.IntentCreated ||
 		repeatedResponse.Intent == nil ||
-		repeatedResponse.Intent.ID != intent.ID {
-		t.Fatalf("identical replay was not idempotent: %+v", repeatedResponse)
-	}
+		repeatedResponse.Intent.ID != intent.ID), "identical replay was not idempotent: %+v", repeatedResponse)
 
 	list := performJSONRequest(
 		t,
@@ -168,10 +163,8 @@ func TestAutomationReplayCreatesOnlyAppendOnlyObserveIntent(t *testing.T) {
 
 	appAfter, err := fixture.store.GetApp(fixture.app.ID)
 	mustNoErr(t, err)
-	if !reflect.DeepEqual(appAfter.Spec, appBefore.Spec) ||
-		!reflect.DeepEqual(appAfter.Status, appBefore.Status) {
-		t.Fatalf("observe-only replay mutated app: before=%+v after=%+v", appBefore, appAfter)
-	}
+	testkit.Requiref(t, !(!reflect.DeepEqual(appAfter.Spec, appBefore.Spec) ||
+		!reflect.DeepEqual(appAfter.Status, appBefore.Status)), "observe-only replay mutated app: before=%+v after=%+v", appBefore, appAfter)
 	operationsAfter, err := fixture.store.ListOperations(fixture.app.TenantID, false)
 	mustNoErr(t, err)
 	if len(operationsAfter) != len(operationsBefore) {
@@ -187,19 +180,13 @@ func TestAutomationReplayCreatesOnlyAppendOnlyObserveIntent(t *testing.T) {
 		}
 		if event.Action == "automation.policy.evaluate_replay" {
 			replayAudits++
-			if event.Metadata["production_mutation_allowed"] != "false" ||
+			testkit.Requiref(t, !(event.Metadata["production_mutation_allowed"] != "false" ||
 				event.Metadata["intent_id"] != intent.ID ||
-				event.Metadata["evidence_hash"] != intent.EvidenceHash {
-				t.Fatalf("incomplete replay audit: %+v", event)
-			}
+				event.Metadata["evidence_hash"] != intent.EvidenceHash), "incomplete replay audit: %+v", event)
 		}
-		if strings.Contains(event.Action, "execute") || strings.Contains(event.Action, "restart") {
-			t.Fatalf("replay emitted an execution audit: %+v", event)
-		}
+		testkit.Requiref(t, !(strings.Contains(event.Action, "execute") || strings.Contains(event.Action, "restart")), "replay emitted an execution audit: %+v", event)
 	}
-	if replayAudits != 2 {
-		t.Fatalf("replay audit count=%d, want 2", replayAudits)
-	}
+	testkit.Requiref(t, replayAudits == 2, "replay audit count=%d, want 2", replayAudits)
 }
 
 func TestAutomationReplayFailsClosedForDisabledStaleUnauthorizedAndMalformedRequests(t *testing.T) {
@@ -243,13 +230,11 @@ func TestAutomationReplayFailsClosedForDisabledStaleUnauthorizedAndMalformedRequ
 	mustStatus(t, disabled, http.StatusOK)
 	var disabledResponse model.AutomationEvaluationResponse
 	mustDecodeJSON(t, disabled, &disabledResponse)
-	if disabledResponse.Decision.Matched ||
+	testkit.Requiref(t, !(disabledResponse.Decision.Matched ||
 		disabledResponse.Decision.WouldAction ||
 		disabledResponse.Intent != nil ||
 		disabledResponse.IntentCreated ||
-		!reflect.DeepEqual(disabledResponse.Decision.ReasonCodes, []string{"policy.disabled"}) {
-		t.Fatalf("disabled policy escaped observe boundary: %+v", disabledResponse)
-	}
+		!reflect.DeepEqual(disabledResponse.Decision.ReasonCodes, []string{"policy.disabled"})), "disabled policy escaped observe boundary: %+v", disabledResponse)
 
 	stale := valid
 	stale.ExpectedGeneration++

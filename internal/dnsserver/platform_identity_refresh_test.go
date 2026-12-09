@@ -15,6 +15,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconsumer"
 	"fugue/internal/platformcontrol"
+	"fugue/internal/testkit"
 )
 
 func TestDNSLongObservationRenewsIdentityWithoutAcknowledgingFailedSuccessor(t *testing.T) {
@@ -50,9 +51,7 @@ func TestDNSLongObservationRenewsIdentityWithoutAcknowledgingFailedSuccessor(t *
 				}
 				reports++
 				var h platformcontrol.PlatformConsumerHeartbeatEnvelope
-				if json.NewDecoder(r.Body).Decode(&h) != nil || h.ApplyStatus != "failed" || h.ProbeStatus != "failed" || !h.ServingLKG || h.ActualGeneration != "old-generation" || h.DesiredGeneration != "new-generation" {
-					t.Error("renewal turned a rejected successor into a positive acknowledgement")
-				}
+				testkit.Check(t, !(json.NewDecoder(r.Body).Decode(&h) != nil || h.ApplyStatus != "failed" || h.ProbeStatus != "failed" || !h.ServingLKG || h.ActualGeneration != "old-generation" || h.DesiredGeneration != "new-generation"), "renewal turned a rejected successor into a positive acknowledgement")
 				json.NewEncoder(w).Encode(model.PlatformConsumerHeartbeatResponse{Consumer: model.PlatformConsumerInstance{IdentityVerified: true, ConsumerID: h.ConsumerID, Sequence: h.Sequence, EvidenceHash: h.EvidenceHash, ExpectedConsumerSetID: h.ExpectedConsumerSetID}})
 			}))
 			defer server.Close()
@@ -65,15 +64,11 @@ func TestDNSLongObservationRenewsIdentityWithoutAcknowledgingFailedSuccessor(t *
 			s.platformServing.Store(loaded)
 			err := s.reportDNSAssignmentState(context.Background(), platformconsumer.Client{BaseURL: server.URL, TokenFile: token}, id, a, loaded, platformcontrol.PlatformConsumerHeartbeatEnvelope{ActualGeneration: "old-generation", ApplyStatus: "failed", ProbeStatus: "failed", ServingLKG: true})
 			if changed {
-				if !errors.Is(err, platformconsumer.ErrAssignmentChanged) || reports != 0 {
-					t.Fatal("renewed identity bypassed assignment CAS", err)
-				}
+				testkit.Require(t, !(!errors.Is(err, platformconsumer.ErrAssignmentChanged) || reports != 0), "renewed identity bypassed assignment CAS", err)
 			} else if err != nil || reports != 1 {
 				t.Fatal("long DNS observation lost its authenticated failure heartbeat", err)
 			}
-			if s.platformServing.Load() != loaded || !loaded.record.AppliedAt.Equal(appliedAt) {
-				t.Fatal("credential renewal changed publication identity or configuration age")
-			}
+			testkit.Require(t, !(s.platformServing.Load() != loaded || !loaded.record.AppliedAt.Equal(appliedAt)), "credential renewal changed publication identity or configuration age")
 		})
 	}
 }

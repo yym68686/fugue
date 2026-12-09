@@ -8,6 +8,7 @@ import (
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestAppSSHKeyAndEndpointLifecycle(t *testing.T) {
@@ -24,9 +25,7 @@ func TestAppSSHKeyAndEndpointLifecycle(t *testing.T) {
 		SSHKey model.SSHKey `json:"ssh_key"`
 	}
 	mustDecodeJSON(t, createKey, &createKeyResp)
-	if createKeyResp.SSHKey.Fingerprint == "" {
-		t.Fatalf("expected key fingerprint, got %+v", createKeyResp.SSHKey)
-	}
+	testkit.Requiref(t, createKeyResp.SSHKey.Fingerprint != "", "expected key fingerprint, got %+v", createKeyResp.SSHKey)
 
 	listKeys := mustJSONRequest(t, server, http.MethodGet, "/v1/ssh/keys", apiKey, nil, http.StatusOK)
 	var listKeysResp struct {
@@ -49,18 +48,10 @@ func TestAppSSHKeyAndEndpointLifecycle(t *testing.T) {
 		Operation model.Operation      `json:"operation"`
 	}
 	mustDecodeJSON(t, enable, &enableResp)
-	if !enableResp.SSH.Ready || !enableResp.SSH.RouteConfigured || enableResp.SSH.IdentityVerified || enableResp.SSH.IdentityState != "unmanaged" {
-		t.Fatalf("legacy clients must retain routing readiness without claiming managed identity verification: %+v", enableResp.SSH)
-	}
-	if enableResp.SSH.Hostname != "ssh.fugue.pro" || enableResp.SSH.PublicPort != model.DefaultAppSSHPublicPortStart || enableResp.SSH.TargetPort != 2222 {
-		t.Fatalf("unexpected SSH status after enable: %+v", enableResp.SSH)
-	}
-	if enableResp.SSH.User != model.DefaultAppSSHUser || enableResp.Endpoint.User != model.DefaultAppSSHUser {
-		t.Fatalf("expected default SSH user %q, got status=%q endpoint=%q", model.DefaultAppSSHUser, enableResp.SSH.User, enableResp.Endpoint.User)
-	}
-	if enableResp.Operation.ID == "" {
-		t.Fatalf("expected deploy operation after enabling SSH, got %+v", enableResp.Operation)
-	}
+	testkit.Requiref(t, !(!enableResp.SSH.Ready || !enableResp.SSH.RouteConfigured || enableResp.SSH.IdentityVerified || enableResp.SSH.IdentityState != "unmanaged"), "legacy clients must retain routing readiness without claiming managed identity verification: %+v", enableResp.SSH)
+	testkit.Requiref(t, !(enableResp.SSH.Hostname != "ssh.fugue.pro" || enableResp.SSH.PublicPort != model.DefaultAppSSHPublicPortStart || enableResp.SSH.TargetPort != 2222), "unexpected SSH status after enable: %+v", enableResp.SSH)
+	testkit.Requiref(t, !(enableResp.SSH.User != model.DefaultAppSSHUser || enableResp.Endpoint.User != model.DefaultAppSSHUser), "expected default SSH user %q, got status=%q endpoint=%q", model.DefaultAppSSHUser, enableResp.SSH.User, enableResp.Endpoint.User)
+	testkit.Requiref(t, enableResp.Operation.ID != "", "expected deploy operation after enabling SSH, got %+v", enableResp.Operation)
 
 	storedApp, err := s.GetApp(app.ID)
 	mustNoErr(t, err)
@@ -73,18 +64,14 @@ func TestAppSSHKeyAndEndpointLifecycle(t *testing.T) {
 		Checks []appSSHDiagnosisCheck `json:"checks"`
 	}
 	mustDecodeJSON(t, diagnose, &diagnoseResp)
-	if !appSSHTestCheckPassed(diagnoseResp.Checks, "ssh_enabled") || !appSSHTestCheckPassed(diagnoseResp.Checks, "edge_route") {
-		t.Fatalf("expected ssh_enabled and edge_route checks to pass, got %+v", diagnoseResp.Checks)
-	}
+	testkit.Requiref(t, !(!appSSHTestCheckPassed(diagnoseResp.Checks, "ssh_enabled") || !appSSHTestCheckPassed(diagnoseResp.Checks, "edge_route")), "expected ssh_enabled and edge_route checks to pass, got %+v", diagnoseResp.Checks)
 
 	rotate := mustJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/ssh/rotate-port", apiKey, nil, http.StatusOK)
 	var rotateResp struct {
 		SSH model.AppSSHStatus `json:"ssh"`
 	}
 	mustDecodeJSON(t, rotate, &rotateResp)
-	if rotateResp.SSH.PublicPort == enableResp.SSH.PublicPort {
-		t.Fatalf("expected rotated port to change from %d, got %+v", enableResp.SSH.PublicPort, rotateResp.SSH)
-	}
+	testkit.Requiref(t, rotateResp.SSH.PublicPort != enableResp.SSH.PublicPort, "expected rotated port to change from %d, got %+v", enableResp.SSH.PublicPort, rotateResp.SSH)
 
 	disable := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/ssh", apiKey, map[string]any{
 		"enabled": false,
@@ -94,9 +81,7 @@ func TestAppSSHKeyAndEndpointLifecycle(t *testing.T) {
 		SSH model.AppSSHStatus `json:"ssh"`
 	}
 	mustDecodeJSON(t, disable, &disableResp)
-	if disableResp.SSH.Ready {
-		t.Fatalf("expected disabled SSH to be not ready, got %+v", disableResp.SSH)
-	}
+	testkit.Requiref(t, !disableResp.SSH.Ready, "expected disabled SSH to be not ready, got %+v", disableResp.SSH)
 
 	mustJSONRequest(t, server, http.MethodDelete, "/v1/ssh/keys/"+createKeyResp.SSHKey.ID, apiKey, nil, http.StatusOK)
 }
@@ -114,9 +99,7 @@ func TestEdgeSSHRoutesPublishesFilteredBundle(t *testing.T) {
 	routes := mustJSONRequest(t, server, http.MethodGet, "/v1/edge/ssh/routes?token=edge-secret&edge_group_id=edge-group-country-us", "", nil, http.StatusOK)
 	var bundle model.EdgeSSHRouteBundle
 	mustDecodeJSON(t, routes, &bundle)
-	if bundle.Version == "" || bundle.EdgeGroupID != "edge-group-country-us" {
-		t.Fatalf("unexpected bundle metadata: %+v", bundle)
-	}
+	testkit.Requiref(t, !(bundle.Version == "" || bundle.EdgeGroupID != "edge-group-country-us"), "unexpected bundle metadata: %+v", bundle)
 	if len(bundle.Routes) != 1 || bundle.Routes[0].AppID != app.ID || bundle.Routes[0].PublicPort != model.DefaultAppSSHPublicPortStart {
 		t.Fatalf("unexpected SSH routes: %+v", bundle.Routes)
 	}

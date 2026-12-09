@@ -11,6 +11,7 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/platformsafety"
+	"fugue/internal/testkit"
 )
 
 func availabilityRecoveryFixture(t *testing.T, database, scenario string) reconfigurationFixture {
@@ -31,9 +32,7 @@ func availabilityRecoveryFixture(t *testing.T, database, scenario string) reconf
 	f.next = savePhysicalDNSTestArtifact(t, f.s, model.PlatformArtifactKindPolicySnapshot, platformproducer.Scope, next.Generation, next)
 	f.request.ProducerReconfiguration.Operation = "dns_availability_recovery"
 	parent, original, found, err := f.s.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, "global", "full")
-	if err != nil || !found {
-		t.Fatal("baseline missing", err)
-	}
+	testkit.Require(t, !(err != nil || !found), "baseline missing", err)
 	at := time.Now().UTC().Truncate(time.Microsecond)
 	lane := model.PlatformReleaseLane{LaneKey: original.LaneKey, ArtifactKind: parent.ArtifactKind, ScopeKey: parent.ScopeKey, ReleaseChannel: "full", FencingToken: original.FencingToken + 1}
 	principal := model.Principal{ActorType: model.ActorTypeBootstrap, ActorID: platformproducer.Actor}
@@ -78,9 +77,7 @@ func availabilityRecoveryFixture(t *testing.T, database, scenario string) reconf
 	{
 		ctx := context.Background()
 		tx, e := f.s.db.BeginTx(ctx, nil)
-		if e != nil {
-			t.Fatal(e)
-		}
+		testkit.Require(t, e == nil, e)
 		defer tx.Rollback()
 		if e = pgSupersedePlatformReleases(ctx, tx, parent.ArtifactKind, parent.ScopeKey, "full", at); e != nil {
 			t.Fatal(e)
@@ -127,31 +124,21 @@ func testAvailabilityRecoveryTransaction(t *testing.T, database, scenario string
 	lkgBefore, err := f.s.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, "global")
 	mustNoErr(t, err)
 	released, err := f.release()
-	if (scenario == "success" || scenario == "retained_hold") != (err == nil) {
-		t.Fatalf("%s: unexpected result %v", scenario, err)
-	}
+	testkit.Requiref(t, (scenario == "success" || scenario == "retained_hold") == (err == nil), "%s: unexpected result %v", scenario, err)
 	if scenario == "success" || scenario == "retained_hold" {
 		again, err := f.release()
-		if err != nil || again.ID != released.ID {
-			t.Fatal("non-idempotent recovery", err)
-		}
+		testkit.Require(t, !(err != nil || again.ID != released.ID), "non-idempotent recovery", err)
 	}
 	authority, _, found, err := f.s.GetActivePlatformArtifact(model.PlatformArtifactKindPolicySnapshot, platformproducer.Scope, "shadow")
 	wanted := f.old.ID
 	if scenario == "success" || scenario == "retained_hold" {
 		wanted = f.next.ID
 	}
-	if err != nil || !found || authority.ID != wanted {
-		t.Fatal("producer authority differs", err)
-	}
+	testkit.Require(t, !(err != nil || !found || authority.ID != wanted), "producer authority differs", err)
 	_, fullAfter, _, err := f.s.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, "global", "full")
-	if err != nil || !reflect.DeepEqual(fullBefore, fullAfter) {
-		t.Fatal("configuration changed/verified serving release", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(fullBefore, fullAfter)), "configuration changed/verified serving release", err)
 	lkgAfter, err := f.s.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, "global")
-	if err != nil || !reflect.DeepEqual(lkgBefore, lkgAfter) {
-		t.Fatal("configuration overwrote positive LKG", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(lkgBefore, lkgAfter)), "configuration overwrote positive LKG", err)
 }
 
 func TestAvailabilityRecoveryPostgres(t *testing.T) {

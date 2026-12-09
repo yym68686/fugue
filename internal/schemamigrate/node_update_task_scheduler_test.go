@@ -3,6 +3,7 @@ package schemamigrate
 import (
 	"context"
 	"database/sql"
+	"fugue/internal/testkit"
 	"net/url"
 	"os"
 	"strings"
@@ -16,13 +17,9 @@ func TestNodeUpdateTaskSchedulerIndexPostgres(t *testing.T) {
 		t.Skip("disposable task scheduler index database not configured")
 	}
 	u, err := url.Parse(dsn)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.HasPrefix(u.Path, "/fugue_test_task_index") {
-		t.Fatal("disposable loopback task index database required")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.HasPrefix(u.Path, "/fugue_test_task_index")), "disposable loopback task index database required")
 	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer db.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -34,9 +31,7 @@ func TestNodeUpdateTaskSchedulerIndexPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	writer, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer writer.Rollback()
 	if _, err := writer.ExecContext(ctx, `UPDATE fugue_node_update_tasks SET metadata_json=metadata_json WHERE id='1'`); err != nil {
 		t.Fatal(err)
@@ -48,18 +43,14 @@ func TestNodeUpdateTaskSchedulerIndexPostgres(t *testing.T) {
 	ready := false
 	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
 		var count int
-		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_progress_create_index WHERE relid='fugue_node_update_tasks'::regclass`).Scan(&count); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, db.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_progress_create_index WHERE relid='fugue_node_update_tasks'::regclass`).Scan(&count))
 		if count > 0 {
 			ready = true
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if !ready {
-		t.Fatal("online builder did not start")
-	}
+	testkit.Require(t, ready, "online builder did not start")
 	if _, err := writer.ExecContext(ctx, `UPDATE fugue_node_update_tasks SET metadata_json=metadata_json WHERE id='2'`); err != nil {
 		t.Fatal("online index blocked writer", err)
 	}
@@ -67,50 +58,34 @@ func TestNodeUpdateTaskSchedulerIndexPostgres(t *testing.T) {
 	if err := <-done; err == nil {
 		t.Fatal("canceled builder succeeded")
 	}
-	if err := writer.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	if err := MigrateNodeUpdateTaskScheduler(ctx, dsn); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, writer.Commit())
+	testkit.NoErr(t, MigrateNodeUpdateTaskScheduler(ctx, dsn))
 	oids := func() []int64 {
 		out := []int64{}
 		for _, i := range nodeTaskSchedulerIndexes {
 			var oid int64
-			if err := db.QueryRowContext(ctx, `SELECT to_regclass($1)::oid`, i.name).Scan(&oid); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, db.QueryRowContext(ctx, `SELECT to_regclass($1)::oid`, i.name).Scan(&oid))
 			out = append(out, oid)
 		}
 		return out
 	}
 	before := oids()
-	if err := MigrateNodeUpdateTaskScheduler(ctx, dsn); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, MigrateNodeUpdateTaskScheduler(ctx, dsn))
 	after := oids()
-	if before[0] != after[0] {
-		t.Fatal("idempotent migration rebuilt indexes")
-	}
+	testkit.Require(t, before[0] == after[0], "idempotent migration rebuilt indexes")
 	if _, err := db.ExecContext(ctx, `ANALYZE fugue_node_update_tasks`); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := db.QueryContext(ctx, `EXPLAIN SELECT DISTINCT ON(node_updater_id) id FROM fugue_node_update_tasks WHERE task_type='platform_consumer' ORDER BY node_updater_id,created_at DESC,id DESC`)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	plan := ""
 	for rows.Next() {
 		var line string
-		if err := rows.Scan(&line); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, rows.Scan(&line))
 		plan += line + "\n"
 	}
 	rows.Close()
-	if !strings.Contains(plan, nodeTaskSchedulerIndexes[0].name) {
-		t.Fatal("scheduler index not used", plan)
-	}
+	testkit.Require(t, strings.Contains(plan, nodeTaskSchedulerIndexes[0].name), "scheduler index not used", plan)
 
 	var count int
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM fugue_node_update_tasks`).Scan(&count); err != nil || count != 50000 {

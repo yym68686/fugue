@@ -2,6 +2,7 @@ package agentedge
 
 import (
 	"crypto/ed25519"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
@@ -25,13 +26,9 @@ func selectorFixture(t *testing.T, third bool) (*Selector, Grant, ed25519.Privat
 	}
 	s := &Selector{}
 	raw := encodeGrant(t, g, private)
-	if err := s.Install(raw, keys, g.Audience, g.Origin, now); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.Install(raw, keys, g.Audience, g.Origin, now))
 	v, err := Verify(raw, keys, g.Audience, g.Origin, nil, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	return s, g, private, keys, now, v.Digest()
 }
 
@@ -46,34 +43,24 @@ func measurementRound(g Grant, digest string, at time.Time, latency ...time.Dura
 func TestSelectorRequiresSustainedImprovementAndCooldown(t *testing.T) {
 	s, g, _, keys, now, digest := selectorFixture(t, false)
 	choice, err := s.Observe(measurementRound(g, digest, now, 100*time.Millisecond, 200*time.Millisecond), keys, now)
-	if err != nil || choice.Primary.EdgeID != "edge-a" || len(choice.Standbys) != 1 || choice.Standbys[0].EdgeID != "edge-b" {
-		t.Fatal("initial measured selection failed", choice, err)
-	}
+	testkit.Require(t, !(err != nil || choice.Primary.EdgeID != "edge-a" || len(choice.Standbys) != 1 || choice.Standbys[0].EdgeID != "edge-b"), "initial measured selection failed", choice, err)
 	for second := 10; second <= 80; second += 10 {
 		at := now.Add(time.Duration(second) * time.Second)
 		choice, err = s.Observe(measurementRound(g, digest, at, 100*time.Millisecond, 10*time.Millisecond), keys, at)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		want := "edge-a"
 		if second == 80 {
 			want = "edge-b"
 		}
-		if choice.Primary.EdgeID != want {
-			t.Fatalf("switched without cooldown and independent winning rounds at %d: %+v", second, choice)
-		}
+		testkit.Requiref(t, choice.Primary.EdgeID == want, "switched without cooldown and independent winning rounds at %d: %+v", second, choice)
 		if second == 60 {
 			for i := 0; i < 20; i++ {
 				read, err := s.Current(keys, at)
-				if err != nil || read.Primary.EdgeID != "edge-a" {
-					t.Fatal("read counted as another winning sample", read, err)
-				}
+				testkit.Require(t, !(err != nil || read.Primary.EdgeID != "edge-a"), "read counted as another winning sample", read, err)
 			}
 		}
 	}
-	if choice.Reason != "sustained_latency_improvement" {
-		t.Fatal("missing measured switch explanation")
-	}
+	testkit.Require(t, choice.Reason == "sustained_latency_improvement", "missing measured switch explanation")
 	choice.Primary.RouteDigests[0] = "modified"
 	choice.Standbys[0].FailureDomains["host"] = "modified"
 	if got, err := s.Current(keys, now.Add(81*time.Second)); err != nil || !strings.HasPrefix(got.Primary.RouteDigests[0], "sha256:") || got.Standbys[0].FailureDomains["host"] == "modified" {
@@ -93,18 +80,12 @@ func TestSelectorFailsOverWithinCooldownAndDoesNotImmediatelyFailBack(t *testing
 		if second == 30 {
 			want = "edge-b"
 		}
-		if err != nil || choice.Primary.EdgeID != want {
-			t.Fatal("failure threshold or immediate failover violated", choice, err)
-		}
-		if second == 30 && !choice.Degraded {
-			t.Fatal("missing standby was not reported")
-		}
+		testkit.Require(t, !(err != nil || choice.Primary.EdgeID != want), "failure threshold or immediate failover violated", choice, err)
+		testkit.Require(t, !(second == 30 && !choice.Degraded), "missing standby was not reported")
 	}
 	at := now.Add(40 * time.Second)
 	choice, err := s.Observe(measurementRound(g, digest, at, time.Millisecond, 30*time.Millisecond), keys, at)
-	if err != nil || choice.Primary.EdgeID != "edge-b" {
-		t.Fatal("recovered primary stole traffic immediately", choice, err)
-	}
+	testkit.Require(t, !(err != nil || choice.Primary.EdgeID != "edge-b"), "recovered primary stole traffic immediately", choice, err)
 }
 
 func TestSelectorRejectsReplayMixedGrantAndForeignMeasurementWithoutMutation(t *testing.T) {
@@ -154,31 +135,19 @@ func TestSelectorChoosesIndependentStandbyAndHonorsRemoval(t *testing.T) {
 	raw := encodeGrant(t, g, private)
 	// This is the initial permission in this test, not a same-time mutation.
 	s = &Selector{}
-	if err := s.Install(raw, keys, g.Audience, g.Origin, now); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.Install(raw, keys, g.Audience, g.Origin, now))
 	v, err := Verify(raw, keys, g.Audience, g.Origin, nil, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	digest = v.Digest()
 	choice, err := s.Observe(measurementRound(g, digest, now, 100*time.Millisecond, 300*time.Millisecond, 110*time.Millisecond), keys, now)
-	if err != nil || choice.Standbys[0].EdgeID != "edge-b" || choice.Degraded {
-		t.Fatal("latency defeated backup risk diversity", choice, err)
-	}
+	testkit.Require(t, !(err != nil || choice.Standbys[0].EdgeID != "edge-b" || choice.Degraded), "latency defeated backup risk diversity", choice, err)
 	next := cloneGrant(g)
 	next.IssuedAt = now.Add(10 * time.Second)
 	next.Candidates = next.Candidates[1:]
-	if err := s.Install(encodeGrant(t, next, private), keys, g.Audience, g.Origin, next.IssuedAt); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.Install(encodeGrant(t, next, private), keys, g.Audience, g.Origin, next.IssuedAt))
 	choice, err = s.Current(keys, next.IssuedAt)
-	if err != nil || choice.Primary.EdgeID == "edge-a" {
-		t.Fatal("removed endpoint retained authority during cooldown", choice, err)
-	}
-	if choice.Primary.EdgeID != "edge-c" {
-		t.Fatal("authorized measured failover not selected", choice)
-	}
+	testkit.Require(t, !(err != nil || choice.Primary.EdgeID == "edge-a"), "removed endpoint retained authority during cooldown", choice, err)
+	testkit.Require(t, choice.Primary.EdgeID == "edge-c", "authorized measured failover not selected", choice)
 }
 
 func TestSelectorRejectsExpiredRevokedAndTamperedPermission(t *testing.T) {
@@ -211,30 +180,20 @@ func TestSignedFloorPermitsDegradedSurvivorWithoutPretendingBackupExists(t *test
 	g.Candidates = g.Candidates[1:]
 	raw := encodeGrant(t, g, private)
 	s := &Selector{}
-	if err := s.Install(raw, keys, g.Audience, g.Origin, now); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.Install(raw, keys, g.Audience, g.Origin, now))
 	v, err := Verify(raw, keys, g.Audience, g.Origin, nil, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	choice, err := s.Observe(measurementRound(g, v.Digest(), now, time.Millisecond), keys, now)
-	if err != nil || choice.Primary.EdgeID != "edge-b" || !choice.Degraded || len(choice.Standbys) != 0 {
-		t.Fatal("survivor did not retain explicitly authorized degraded operation", choice, err)
-	}
+	testkit.Require(t, !(err != nil || choice.Primary.EdgeID != "edge-b" || !choice.Degraded || len(choice.Standbys) != 0), "survivor did not retain explicitly authorized degraded operation", choice, err)
 	shadow := cloneGrant(g)
 	shadow.Mode = "shadow"
 	shadow.IssuedAt = now.Add(time.Second)
 	shadow.PolicyReference.PublishedAt = now
 	shadow.PolicyReference.FencingToken++
 	shadow.PolicyReference.ReleaseID = "policy-shadow"
-	if err := s.Install(encodeGrant(t, shadow, private), keys, g.Audience, g.Origin, shadow.IssuedAt); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.Install(encodeGrant(t, shadow, private), keys, g.Audience, g.Origin, shadow.IssuedAt))
 	client, err := NewHTTPClient(s, func() map[string]TrustKey { return keys }, time.Second)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	client.Transport.(*transport).now = func() time.Time { return shadow.IssuedAt }
 	if _, err := client.Get(g.Origin + "/v1/agent/operations"); err == nil || !strings.Contains(err.Error(), "shadow") {
 		t.Fatal("shadow observation granted production transport", err)
@@ -258,13 +217,9 @@ func TestSelectorEnforcesHardFloorsAfterLocalFailure(t *testing.T) {
 			}
 			raw := encodeGrant(t, g, private)
 			s := &Selector{}
-			if err := s.Install(raw, keys, g.Audience, g.Origin, now); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, s.Install(raw, keys, g.Audience, g.Origin, now))
 			v, err := Verify(raw, keys, g.Audience, g.Origin, nil, now)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			if _, err = s.Observe(measurementRound(g, v.Digest(), now, time.Millisecond, 2*time.Millisecond), keys, now); err != nil {
 				t.Fatal(err)
 			}

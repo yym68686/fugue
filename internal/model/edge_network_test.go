@@ -1,6 +1,7 @@
 package model
 
 import (
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
@@ -10,9 +11,7 @@ func TestClientNetworkSampleNeverInventsUnknownRTTOrRawPeerIdentity(t *testing.T
 	now := time.Now().UTC()
 	base := EdgeNetworkSample{ID: "sample-a", EdgeID: "edge-a", EdgeGroupID: "group-a", Hostname: "app.example.test", PathPrefix: "/", TrafficClass: "streaming", RouteDigest: "sha256:" + strings.Repeat("a", 64), BundleVersion: "bundle-a", Source: "public_front_tcp_info_v1", ObservedAt: now,
 		ClientNetwork: &EdgeClientNetworkSample{ConnectionID: "connection-a", Slot: "a", Scope: "tcp_peer:203.0.113.0/24", StartedAt: now.Add(-time.Minute), ObservedAt: now}}
-	if err := ValidateEdgeNetworkSample(base); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, ValidateEdgeNetworkSample(base))
 	for _, edit := range []func(*EdgeNetworkSample){
 		func(sample *EdgeNetworkSample) { sample.ClientNetwork.Scope = "tcp_peer:203.0.113.3/32" },
 		func(sample *EdgeNetworkSample) { sample.ClientNetwork.Scope = "tcp_peer:10.0.0.0/24" },
@@ -27,9 +26,7 @@ func TestClientNetworkSampleNeverInventsUnknownRTTOrRawPeerIdentity(t *testing.T
 		client := *base.ClientNetwork
 		sample.ClientNetwork = &client
 		edit(&sample)
-		if ValidateEdgeNetworkSample(sample) == nil {
-			t.Fatal("invalid network provenance admitted", sample)
-		}
+		testkit.Require(t, ValidateEdgeNetworkSample(sample) != nil, "invalid network provenance admitted", sample)
 	}
 }
 
@@ -40,9 +37,7 @@ func TestServiceProbeOutcomeCannotFabricatePassiveOrFailedRTT(t *testing.T) {
 		TrafficClass: "streaming", RouteDigest: "sha256:" + strings.Repeat("a", 64), BundleVersion: "bundle-a",
 		Source: "service_endpoint_tcp_probe_v1", ServiceTarget: "app.tenant.svc.cluster.local:3000", ServiceConnectFailed: &failed,
 		ServiceRTTMS: &rtt, ObservedAt: time.Now().UTC()}
-	if err := ValidateEdgeNetworkSample(base); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, ValidateEdgeNetworkSample(base))
 	for _, edit := range []func(*EdgeNetworkSample){
 		func(sample *EdgeNetworkSample) { sample.ServiceConnectFailed = nil },
 		func(sample *EdgeNetworkSample) { value := true; sample.ServiceConnectFailed = &value },
@@ -50,9 +45,7 @@ func TestServiceProbeOutcomeCannotFabricatePassiveOrFailedRTT(t *testing.T) {
 	} {
 		sample := base
 		edit(&sample)
-		if ValidateEdgeNetworkSample(sample) == nil {
-			t.Fatal("ambiguous probe provenance accepted", sample)
-		}
+		testkit.Require(t, ValidateEdgeNetworkSample(sample) != nil, "ambiguous probe provenance accepted", sample)
 	}
 	failed = true
 	base.ServiceRTTMS = nil

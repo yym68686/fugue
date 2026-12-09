@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 )
@@ -73,9 +74,7 @@ func TestRotationIncompleteCRIDoesNotMaskBodyTransportFailure(t *testing.T) {
 		}
 		_, err := io.ReadAll(reader)
 		reader.Close()
-		if !errors.Is(err, cause) || errors.Is(err, errIncompleteKubernetesLogRecord) {
-			t.Fatalf("CRI parser masked body transport failure: got=%v want=%v", err, cause)
-		}
+		testkit.Requiref(t, !(!errors.Is(err, cause) || errors.Is(err, errIncompleteKubernetesLogRecord)), "CRI parser masked body transport failure: got=%v want=%v", err, cause)
 	}
 }
 
@@ -119,9 +118,7 @@ func TestCursorRetainedIncompleteCRIRetriesWithoutQuarantiningNode(t *testing.T)
 			if got := rotationMessages(t, c.pipeline); !reflect.DeepEqual(got, []string{"before"}) {
 				t.Fatalf("partial record admitted or safe prefix lost: %v", got)
 			}
-			if observation.ErrorClass != "record_incomplete" || observation.LastErrorRead.BodyReadError || !cur.Time.Equal(at) || !cur.RecoveringRotation || cur.PendingAt.IsZero() || cur.NextAttempt.IsZero() || !cur.DrainedThrough.IsZero() || c.pipeline.kubernetesLogCursorGaps.Load() != 0 || c.pipeline.kubernetesLogErrors.Load() != 1 {
-				t.Fatalf("source retry lost safety/evidence: cursor=%+v observation=%+v", cur, observation)
-			}
+			testkit.Requiref(t, !(observation.ErrorClass != "record_incomplete" || observation.LastErrorRead.BodyReadError || !cur.Time.Equal(at) || !cur.RecoveringRotation || cur.PendingAt.IsZero() || cur.NextAttempt.IsZero() || !cur.DrainedThrough.IsZero() || c.pipeline.kubernetesLogCursorGaps.Load() != 0 || c.pipeline.kubernetesLogErrors.Load() != 1), "source retry lost safety/evidence: cursor=%+v observation=%+v", cur, observation)
 			if _, _, allowed := c.beginLogNodeRead(target.pod.Spec.NodeName, now); !allowed {
 				t.Fatal("a successful transport with an unfinished CRI record quarantined healthy siblings")
 			}
@@ -132,9 +129,7 @@ func TestCursorRetainedIncompleteCRIRetriesWithoutQuarantiningNode(t *testing.T)
 				t.Fatalf("completion lost or duplicated: %v", got)
 			}
 			cur = c.cursors[key]
-			if cur.RecoveringRotation || cur.DrainedThrough.IsZero() || !cur.PendingAt.IsZero() || c.pipeline.kubernetesLogCursorGaps.Load() != 0 || c.nodeRetries[target.pod.Spec.NodeName].Failures != 0 {
-				t.Fatalf("completion failed to recover safely: %+v", cur)
-			}
+			testkit.Requiref(t, !(cur.RecoveringRotation || cur.DrainedThrough.IsZero() || !cur.PendingAt.IsZero() || c.pipeline.kubernetesLogCursorGaps.Load() != 0 || c.nodeRetries[target.pod.Spec.NodeName].Failures != 0), "completion failed to recover safely: %+v", cur)
 		})
 	}
 }

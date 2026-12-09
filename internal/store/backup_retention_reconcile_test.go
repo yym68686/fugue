@@ -2,6 +2,7 @@ package store
 
 import (
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"os"
 	"testing"
 	"time"
@@ -24,16 +25,12 @@ func TestPeriodicRetentionPostgresIntegration(t *testing.T) {
 		ids = append(ids, a.ID)
 	}
 	preview, err := s.PreviewBackupRetention(p.ID)
-	if err != nil || len(preview) != 2 {
-		t.Fatalf("preview %v %v", preview, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(preview) != 2), "preview %v %v", preview, err)
 	mustNoErr(t, s.ReconcileBackupRetention(p.ID))
 	mustNoErr(t, s.ReconcileBackupRetention(p.ID))
 	for i, id := range ids {
 		a, err := s.GetBackupArtifact(id, "", true)
 		mustNoErr(t, err)
-		if (a.Status == "active") != (i == 0) {
-			t.Errorf("artifact %+v", a)
-		}
+		testkit.Checkf(t, (a.Status == "active") == (i == 0), "artifact %+v", a)
 	}
 }

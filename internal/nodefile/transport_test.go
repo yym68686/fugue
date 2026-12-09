@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"errors"
+	"fugue/internal/testkit"
 	"math/big"
 	"net"
 	"sync/atomic"
@@ -18,9 +19,7 @@ import (
 func fileTLSFixture(t *testing.T) (*x509.CertPool, func(int64, string, x509.ExtKeyUsage) tls.Certificate) {
 	t.Helper()
 	caPublic, caKey, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	now := time.Now()
 	ca := &x509.Certificate{
 		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "node file test"},
@@ -28,30 +27,22 @@ func fileTLSFixture(t *testing.T) (*x509.CertPool, func(int64, string, x509.ExtK
 		BasicConstraintsValid: true, IsCA: true, KeyUsage: x509.KeyUsageCertSign,
 	}
 	raw, err := x509.CreateCertificate(rand.Reader, ca, ca, caPublic, caKey)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	certCA, err := x509.ParseCertificate(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	roots := x509.NewCertPool()
 	roots.AddCert(certCA)
 	issue := func(serial int64, name string, use x509.ExtKeyUsage) tls.Certificate {
 		t.Helper()
 		public, key, err := ed25519.GenerateKey(rand.Reader)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		template := &x509.Certificate{
 			SerialNumber: big.NewInt(serial), DNSNames: []string{name},
 			NotBefore: ca.NotBefore, NotAfter: ca.NotAfter,
 			KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{use},
 		}
 		raw, err := x509.CreateCertificate(rand.Reader, template, certCA, public, caKey)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		return tls.Certificate{Certificate: [][]byte{raw}, PrivateKey: key}
 	}
 	return roots, issue
@@ -71,13 +62,9 @@ func TestNodeFileTransportVerifiesBothPeerIdentities(t *testing.T) {
 		ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: roots,
 		Certificates: []tls.Certificate{issue(2, node, x509.ExtKeyUsageServerAuth)},
 	}, api, dispatcher, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	done := make(chan error, 1)
 	go func() { done <- server.ServeTLS(listener, "", "") }()
 	t.Cleanup(func() {
@@ -101,13 +88,9 @@ func TestNodeFileTransportVerifiesBothPeerIdentities(t *testing.T) {
 			client, err := NewFileClient(listener.Addr().String(), tc.target, &tls.Config{
 				RootCAs: roots, Certificates: []tls.Certificate{tc.cert},
 			})
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			got, err := client.Execute(t.Context(), input)
-			if !errors.Is(err, tc.want) || tc.want != nil && len(got) != 0 || tc.want == nil && string(got) != "accepted receipt" {
-				t.Fatalf("unexpected receipt %q or error %v", got, err)
-			}
+			testkit.Requiref(t, !(!errors.Is(err, tc.want) || tc.want != nil && len(got) != 0 || tc.want == nil && string(got) != "accepted receipt"), "unexpected receipt %q or error %v", got, err)
 		})
 	}
 	if calls.Load() != 1 {

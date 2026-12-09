@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -19,33 +20,21 @@ func TestDedicatedAuthorityTrust(t *testing.T) {
 	host := "edge-control-test.fugue-system.svc"
 	now := time.Now()
 	data, err := createTLS(host, now)
-	if err != nil || !verifyTLS(data, host, now) {
-		t.Fatal("generated material not accepted", err)
-	}
-	if verifyTLS(data, "edge-control-other.fugue-system.svc", now) ||
-		verifyTLS(data, host, now.Add(trustValidity)) {
-		t.Fatal("wrong identity or expired trust accepted")
-	}
+	testkit.Require(t, !(err != nil || !verifyTLS(data, host, now)), "generated material not accepted", err)
+	testkit.Require(t, !(verifyTLS(data, "edge-control-other.fugue-system.svc", now) ||
+		verifyTLS(data, host, now.Add(trustValidity))), "wrong identity or expired trust accepted")
 	other, err := createTLS(host, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	data["tls.key"] = other["tls.key"]
-	if verifyTLS(data, host, now) {
-		t.Fatal("wrong key accepted")
-	}
+	testkit.Require(t, !verifyTLS(data, host, now), "wrong key accepted")
 }
 
 func TestDeclarationAcceptsExactCellAuthorityScopes(t *testing.T) {
 	d := declaration{"fugue.origin-vip-trust/v1", "11111111-1111-1111-1111-111111111111",
 		"22222222-2222-2222-2222-222222222222", "r1", []authority{{"edge-control-test", "33333333-3333-3333-3333-333333333333", "10.43.1.1", "cell-test"}}}
-	if !d.valid() {
-		t.Fatal("an exact cell authority must be accepted")
-	}
+	testkit.Require(t, d.valid(), "an exact cell authority must be accepted")
 	d.Authorities[0].GroupID = "test"
-	if d.valid() {
-		t.Fatal("an unscoped authority must be rejected")
-	}
+	testkit.Require(t, !d.valid(), "an unscoped authority must be rejected")
 }
 
 func TestProvisionPreservesImmutableTrust(t *testing.T) {
@@ -69,21 +58,15 @@ func TestProvisionPreservesImmutableTrust(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now()
 	name := svc.Name + "-worker-tls-r1"
-	if err := provision(ctx, f.CoreV1(), d, now, false); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, provision(ctx, f.CoreV1(), d, now, false))
 	if _, err := f.CoreV1().Secrets(namespace).Get(ctx, name, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Fatal("preflight created a secret")
 	}
 	for _, apply := range []bool{true, true, false} {
-		if err := provision(ctx, f.CoreV1(), d, now, apply); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, provision(ctx, f.CoreV1(), d, now, apply))
 	}
 	cm, err := f.CoreV1().ConfigMaps(namespace).Get(ctx, name, metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	replaced := svc.DeepCopy()
 	replaced.UID = "44444444-4444-4444-4444-444444444444"
 	if _, err := f.CoreV1().Services(namespace).Update(ctx, replaced, metav1.UpdateOptions{}); err != nil {
@@ -97,9 +80,7 @@ func TestProvisionPreservesImmutableTrust(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.Authorities[0].UID = string(svc.UID)
-	if err := f.CoreV1().Secrets(namespace).Delete(ctx, name, metav1.DeleteOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, f.CoreV1().Secrets(namespace).Delete(ctx, name, metav1.DeleteOptions{}))
 	if err := provision(ctx, f.CoreV1(), d, now, true); err == nil {
 		t.Fatal("replacement TLS key allowed beneath published trust")
 	}
@@ -109,13 +90,9 @@ func TestProvisionPreservesImmutableTrust(t *testing.T) {
 	// Recreate only a new generation, then validate that mismatched public
 	// material is rejected even if metadata matches.
 	d.Generation = "r2"
-	if err := provision(ctx, f.CoreV1(), d, now, true); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, provision(ctx, f.CoreV1(), d, now, true))
 	cm, err = f.CoreV1().ConfigMaps(namespace).Get(ctx, svc.Name+"-worker-tls-r2", metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	cm.Data["ca.crt"] = "different trust"
 	if _, err := f.CoreV1().ConfigMaps(namespace).Update(ctx, cm, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)

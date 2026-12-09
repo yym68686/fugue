@@ -9,13 +9,12 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestClusterResourcesCommandLimitsAfterSortingAndKeepsFullTotals(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/cluster/resources" || r.URL.Query().Get("node") != "node-a" || r.URL.Query().Get("window_hours") != "24" {
-			t.Errorf("unexpected request: %s", r.URL)
-		}
+		testkit.Checkf(t, !(r.URL.Path != "/v1/cluster/resources" || r.URL.Query().Get("node") != "node-a" || r.URL.Query().Get("window_hours") != "24"), "unexpected request: %s", r.URL)
 		json.NewEncoder(w).Encode(model.ClusterResourceReport{Node: "node-a", TotalServices: 2, TotalPods: 3, CPURequestMilliCores: 300, Services: []model.ClusterServiceResources{{Name: "small", CPURequestMilliCores: 100}, {Name: "large", CPURequestMilliCores: 200}}})
 	}))
 	defer server.Close()
@@ -29,9 +28,7 @@ func TestClusterResourcesCommandLimitsAfterSortingAndKeepsFullTotals(t *testing.
 		if limit == "0" {
 			want = 2
 		}
-		if len(report.Services) != want || report.Services[0].Name != "large" || report.TotalServices != 2 || report.CPURequestMilliCores != 300 {
-			t.Fatalf("unexpected limited report: %+v", report)
-		}
+		testkit.Requiref(t, !(len(report.Services) != want || report.Services[0].Name != "large" || report.TotalServices != 2 || report.CPURequestMilliCores != 300), "unexpected limited report: %+v", report)
 	}
 	for _, flags := range [][]string{{"--limit", "-1"}, {"--sort", "invalid"}, {"--order", "invalid"}, {"--min-samples", "0"}} {
 		var out, stderr bytes.Buffer
@@ -50,13 +47,9 @@ func TestSortClusterServiceResourcesSortsUnknownLastAndUsesStableTieBreaks(t *te
 		{Name: "c", Namespace: "ns", CPURequestMilliCores: 100},
 	}
 	mustNoErr(t, sortClusterServiceResources(rows, "cpu-request", "desc"))
-	if rows[0].Name != "a" || rows[1].Name != "b" || rows[2].Name != "c" {
-		t.Fatalf("unexpected descending order: %+v", rows)
-	}
+	testkit.Requiref(t, !(rows[0].Name != "a" || rows[1].Name != "b" || rows[2].Name != "c"), "unexpected descending order: %+v", rows)
 	mustNoErr(t, sortClusterServiceResources(rows, "cpu-usage", "desc"))
-	if rows[0].Name != "b" || rows[1].Name != "a" || rows[2].Name != "c" {
-		t.Fatalf("unknown metrics should sort last: %+v", rows)
-	}
+	testkit.Requiref(t, !(rows[0].Name != "b" || rows[1].Name != "a" || rows[2].Name != "c"), "unknown metrics should sort last: %+v", rows)
 	if err := sortClusterServiceResources(rows, "missing", "desc"); err == nil {
 		t.Fatal("expected invalid sort field error")
 	}
@@ -85,20 +78,14 @@ func TestClusterResourceTableMarksPartialDimensionsAndKeepsUsageSortable(t *test
 		{Name: "missing", PodCount: 1, ContainerCount: 1, UsageStatus: "unavailable"},
 	}
 	mustNoErr(t, sortClusterServiceResources(rows, "cpu-usage", "desc"))
-	if rows[0].Name != "partial" || rows[2].Name != "missing" {
-		t.Fatalf("partial observations must participate in numeric sorting: %+v", rows)
-	}
+	testkit.Requiref(t, !(rows[0].Name != "partial" || rows[2].Name != "missing"), "partial observations must participate in numeric sorting: %+v", rows)
 	var out bytes.Buffer
 	mustNoErr(t, writeClusterResourceTable(&out, model.ClusterResourceReport{Services: rows}, true))
 	text := out.String()
 	for _, want := range []string{"25.50*", "partial", "1/2", "unavailable", "USAGE", "* = partial observed sum"} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("missing %q: %s", want, text)
-		}
+		testkit.Requiref(t, strings.Contains(text, want), "missing %q: %s", want, text)
 	}
-	if strings.Contains(text, "20.0*") || strings.Contains(text, "10.00*") {
-		t.Fatalf("fully observed dimensions must not be marked partial: %s", text)
-	}
+	testkit.Requiref(t, !(strings.Contains(text, "20.0*") || strings.Contains(text, "10.00*")), "fully observed dimensions must not be marked partial: %s", text)
 	rows[0].MemoryMeasuredContainers = 3
 	out.Reset()
 	mustNoErr(t, writeClusterResourceTable(&out, model.ClusterResourceReport{Services: rows}, true))

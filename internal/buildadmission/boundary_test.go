@@ -2,6 +2,7 @@ package buildadmission
 
 import (
 	"bytes"
+	"fugue/internal/testkit"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -15,14 +16,10 @@ import (
 
 func TestBuildAdmissionDoesNotImportComposition(t *testing.T) {
 	deps, err := exec.Command("go", "list", "-deps", ".").CombinedOutput()
-	if err != nil {
-		t.Fatalf("list dependencies: %v\n%s", err, deps)
-	}
+	testkit.NoErrf(t, err, "list dependencies: %v\n%s", err, deps)
 	for _, name := range strings.Fields(string(deps)) {
 		for _, root := range []string{"fugue/internal/api", "fugue/internal/controller", "fugue/internal/store"} {
-			if name == root || strings.HasPrefix(name, root+"/") {
-				t.Errorf("build admission imports composition package %s", name)
-			}
+			testkit.Checkf(t, !(name == root || strings.HasPrefix(name, root+"/")), "build admission imports composition package %s", name)
 		}
 	}
 }
@@ -66,8 +63,6 @@ func TestOnlyControllerAdapterAcquiresBuilderAdmissionCheckpoints(t *testing.T) 
 			})
 			return nil
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 	}
 }

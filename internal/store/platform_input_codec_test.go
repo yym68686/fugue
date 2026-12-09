@@ -17,6 +17,7 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/store/internal/compilerdnsindex"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -86,14 +87,10 @@ func TestCompilerInputCodecReaderCompatibility(t *testing.T) {
 			mock.ExpectRollback()
 			got, err := state.GetPlatformCompilerInput(requested)
 			valid := mode == "v1" || mode == "v2_raw" || mode == "v2_zlib"
-			if (err == nil) != valid {
-				t.Fatalf("valid=%v err=%v", valid, err)
-			}
+			testkit.Requiref(t, (err == nil) == valid, "valid=%v err=%v", valid, err)
 			if valid {
 				actual, _ := platformconfig.RuntimeSnapshotDigest(got)
-				if actual != digest {
-					t.Fatal("canonical digest changed")
-				}
+				testkit.Require(t, actual == digest, "canonical digest changed")
 			}
 			mustNoErr(t, mock.ExpectationsWereMet())
 		})
@@ -188,9 +185,7 @@ func TestCompilerInputCodecPostgresReadersAndRecheck(t *testing.T) {
 				t.Fatal(err)
 			}
 			got, err := s.GetPlatformCompilerInputDNSSelections(digest, func(f CompilerDNSSelectionSummary) bool { return f.Hostname == "service-0.example.test" })
-			if err == nil || len(got.DNSSelections) != 0 {
-				t.Fatal("corruption authorized partial output")
-			}
+			testkit.Require(t, !(err == nil || len(got.DNSSelections) != 0), "corruption authorized partial output")
 			if err := s.EnsurePlatformCompilerInput(snapshot, digest); err == nil {
 				t.Fatal("existing corrupted input accepted")
 			}
@@ -201,9 +196,7 @@ func TestCompilerInputCodecPostgresReadersAndRecheck(t *testing.T) {
 	mustNoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
 	var format string
 	mustNoErr(t, s.db.QueryRow(`SELECT format FROM fugue_platform_input_manifests WHERE content_hash=$1`, digest).Scan(&format))
-	if format != "runtime-snapshot-json-v1" {
-		t.Fatal("writer activated before policy")
-	}
+	testkit.Require(t, format == "runtime-snapshot-json-v1", "writer activated before policy")
 	// Direct streaming reader checks EOF and decoded digest too.
 	m, err := readInputManifest(context.Background(), s.db, digest)
 	mustNoErr(t, err)

@@ -11,6 +11,7 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 type memoryArtifacts map[string]model.PlatformArtifact
@@ -40,9 +41,7 @@ func TestMaterializerPreservesTrustedAppVersionBinding(t *testing.T) {
 		LKGID:       "lkg", LKGEvidence: digest, ValidUntil: time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC),
 	}
 	encoded, err := want.Encode()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	compiled := platformconfig.CompileResult{
 		InputSnapshot: platformconfig.RuntimeSnapshot{Facts: map[string]any{
 			"configuration_producer":                     map[string]any{"policy_release_id": "policy", "source_digest": digest},
@@ -85,13 +84,9 @@ func TestMaterializerPreservesTrustedAppVersionBinding(t *testing.T) {
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			gotBinding, err := platformconfig.AppVersionPublicationFromArtifact(got.ReleaseArtifact)
-			if err != nil || (gotBinding != nil) != tc.wantBinding || gotBinding != nil && *gotBinding != want {
-				t.Fatalf("unexpected persisted app version binding: %+v (%v)", gotBinding, err)
-			}
+			testkit.Requiref(t, !(err != nil || (gotBinding != nil) != tc.wantBinding || gotBinding != nil && *gotBinding != want), "unexpected persisted app version binding: %+v (%v)", gotBinding, err)
 		})
 	}
 }

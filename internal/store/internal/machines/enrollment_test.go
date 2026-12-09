@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/model/edgecohort"
+	"fugue/internal/testkit"
 )
 
 func TestEdgeAdmissionRequiresExactLiveIntentAndSurvivesRediscovery(t *testing.T) {
@@ -17,20 +18,12 @@ func TestEdgeAdmissionRequiresExactLiveIntentAndSurvivesRediscovery(t *testing.T
 	raw, _ := json.Marshal(intent)
 	m := model.Machine{ClusterNodeName: intent.NodeID, Policy: model.MachinePolicy{AllowEdge: true, AllowAppRuntime: true}, Labels: map[string]string{model.MachineEdgeEnrollmentLabel: string(raw), "fugue.io/edge-group-id": intent.EdgeGroupID, "fugue.io/edge-workload": "dynamic", edgecohort.PhaseLabel: edgecohort.Preparing}}
 	before := m
-	if ApplyEdgeAdmission(&m, "foreign") == nil || !reflect.DeepEqual(before, m) {
-		t.Fatal("foreign intent changed membership")
-	}
-	if err := ApplyEdgeAdmission(&m, intent.ID); err != nil {
-		t.Fatal(err)
-	}
-	if m.Labels[edgecohort.PhaseLabel] != edgecohort.Admitted || !m.Policy.AllowAppRuntime || m.Policy.AllowSharedPool {
-		t.Fatal("admission changed roles")
-	}
+	testkit.Require(t, !(ApplyEdgeAdmission(&m, "foreign") == nil || !reflect.DeepEqual(before, m)), "foreign intent changed membership")
+	testkit.NoErr(t, ApplyEdgeAdmission(&m, intent.ID))
+	testkit.Require(t, !(m.Labels[edgecohort.PhaseLabel] != edgecohort.Admitted || !m.Policy.AllowAppRuntime || m.Policy.AllowSharedPool), "admission changed roles")
 	next := model.Machine{}
 	PreserveEdgeEnrollment(&next, m)
-	if next.Labels[edgecohort.PhaseLabel] != edgecohort.Admitted {
-		t.Fatal("runtime discovery forgot admitted membership")
-	}
+	testkit.Require(t, next.Labels[edgecohort.PhaseLabel] == edgecohort.Admitted, "runtime discovery forgot admitted membership")
 	if err := ApplyEdgeEnrollment(&m, intent.EdgeGroupID); err != nil || m.Labels[edgecohort.PhaseLabel] != edgecohort.Admitted {
 		t.Fatal("retry demoted admitted node")
 	}

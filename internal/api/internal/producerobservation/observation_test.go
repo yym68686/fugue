@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"fugue/internal/platformproducer"
+	"fugue/internal/testkit"
 )
 
 func TestProducerRuntimeCanceledWorkerRemainsUntilReturn(t *testing.T) {
@@ -16,14 +17,10 @@ func TestProducerRuntimeCanceledWorkerRemainsUntilReturn(t *testing.T) {
 	workerReturned := r.Worker(ctx, platformproducer.Scope)
 	inputReturned := r.Input(platformproducer.Scope)
 	before := r.Snapshot(false, false, nil)
-	if before.Workers.Active != 1 || before.NewInput.Active != 1 || len(before.ActiveWorkers) != 1 || before.ActiveWorkers[0].CancellationSeen {
-		t.Fatal("live worker is absent", before)
-	}
+	testkit.Require(t, !(before.Workers.Active != 1 || before.NewInput.Active != 1 || len(before.ActiveWorkers) != 1 || before.ActiveWorkers[0].CancellationSeen), "live worker is absent", before)
 	cancel()
 	during := r.Snapshot(false, false, nil)
-	if during.Workers.Active != 1 || during.NewInput.Active != 1 || !during.ActiveWorkers[0].CancellationSeen {
-		t.Fatal("cancellation was mistaken for exit", during)
-	}
+	testkit.Require(t, !(during.Workers.Active != 1 || during.NewInput.Active != 1 || !during.ActiveWorkers[0].CancellationSeen), "cancellation was mistaken for exit", during)
 	secondReturned := r.Worker(t.Context(), platformproducer.Scope)
 	if got := r.Snapshot(false, false, nil); got.Workers.Active != 2 || len(got.ActiveWorkers) != 2 || got.Scopes[0].Workers.Active != 2 {
 		t.Fatal("overlapping lifetimes collapsed", got)
@@ -34,13 +31,9 @@ func TestProducerRuntimeCanceledWorkerRemainsUntilReturn(t *testing.T) {
 	secondReturned()
 	managerReturned()
 	after := r.Snapshot(false, false, nil)
-	if !after.TrackingComplete || after.Workers.Active != 0 || after.Workers.Returned != 2 || after.NewInput.Returned != 1 || after.Managers.Returned != 1 || len(after.ActiveWorkers) != 0 {
-		t.Fatal("returned lifetimes were not joined", after)
-	}
+	testkit.Require(t, !(!after.TrackingComplete || after.Workers.Active != 0 || after.Workers.Returned != 2 || after.NewInput.Returned != 1 || after.Managers.Returned != 1 || len(after.ActiveWorkers) != 0), "returned lifetimes were not joined", after)
 	after.Scopes[0].Scope = "mutated-copy"
-	if r.Snapshot(false, false, nil).Scopes[0].Scope != platformproducer.Scope {
-		t.Fatal("caller mutated retained observation state")
-	}
+	testkit.Require(t, r.Snapshot(false, false, nil).Scopes[0].Scope == platformproducer.Scope, "caller mutated retained observation state")
 }
 func TestProducerRuntimeBoundedOverflowNeverBecomesCompleteZero(t *testing.T) {
 	r := New()
@@ -52,9 +45,7 @@ func TestProducerRuntimeBoundedOverflowNeverBecomesCompleteZero(t *testing.T) {
 		returns = append(returns, r.Worker(t.Context(), platformproducer.Scope+":cell-0"))
 	}
 	active := r.Snapshot(false, false, nil)
-	if active.TrackingComplete || len(active.Scopes) != 32 || len(active.ActiveWorkers) != 128 || active.Workers.Active != 129 {
-		t.Fatal("observation exceeded bounds or hid omitted work", active)
-	}
+	testkit.Require(t, !(active.TrackingComplete || len(active.Scopes) != 32 || len(active.ActiveWorkers) != 128 || active.Workers.Active != 129), "observation exceeded bounds or hid omitted work", active)
 	for _, returned := range returns {
 		returned()
 	}

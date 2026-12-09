@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/edgetopology"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func declaredCellCompileFixture(t testing.TB) CompileRequest {
@@ -29,9 +30,7 @@ func TestCellConsumerTopologyBindsIntentPolicyAndEveryArtifact(t *testing.T) {
 	parent := compiled.ReleaseArtifact
 	parent.ScopeKey = parent.Scope.Key
 	declared, err := TrafficConsumersFromRelease(parent)
-	if err != nil || declared == nil || !reflect.DeepEqual(declared.EdgeNodeIDs, []string{"node-a"}) || !reflect.DeepEqual(declared.DNSNodeIDs, []string{"dns-a"}) {
-		t.Fatal(declared, err)
-	}
+	testkit.Require(t, !(err != nil || declared == nil || !reflect.DeepEqual(declared.EdgeNodeIDs, []string{"node-a"}) || !reflect.DeepEqual(declared.DNSNodeIDs, []string{"dns-a"})), declared, err)
 	for _, child := range []model.PlatformArtifact{compiled.RouteArtifact, compiled.DNSArtifact, compiled.TLSArtifact} {
 		child.ScopeKey = child.Scope.Key
 		mustNoErr(t, ValidateTrafficCohortProjection(parent, child))
@@ -41,9 +40,7 @@ func TestCellConsumerTopologyBindsIntentPolicyAndEveryArtifact(t *testing.T) {
 			clone.Metadata[k] = v
 		}
 		delete(clone.Metadata, "consumer_topology_digest")
-		if ValidateTrafficConsumerTopologyProjection(parent, clone) == nil {
-			t.Fatal("child lost membership binding")
-		}
+		testkit.Require(t, ValidateTrafficConsumerTopologyProjection(parent, clone) != nil, "child lost membership binding")
 	}
 	rebuilt := BuildReleaseSetArtifact(compiled.ReleaseSet, []string{"route", "dns", "tls"}, time.Now())
 	rebuilt.ScopeKey = rebuilt.Scope.Key
@@ -51,15 +48,11 @@ func TestCellConsumerTopologyBindsIntentPolicyAndEveryArtifact(t *testing.T) {
 		t.Fatal("materialization lost topology binding", err)
 	}
 	after, _ := json.Marshal(req)
-	if string(before) != string(after) {
-		t.Fatal("compiler changed original intent/policy")
-	}
+	testkit.Require(t, string(before) == string(after), "compiler changed original intent/policy")
 	// Runtime observations are not execution enrollment or membership removal.
 	req.RuntimeSnapshot.Facts = map[string]any{"healthy_nodes": []string{"foreign-node"}}
 	other, err := Compile(req)
-	if err != nil || !reflect.DeepEqual(compiled.ReleaseSet.ConsumerTopology, other.ReleaseSet.ConsumerTopology) {
-		t.Fatal("runtime facts altered membership", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(compiled.ReleaseSet.ConsumerTopology, other.ReleaseSet.ConsumerTopology)), "runtime facts altered membership", err)
 }
 
 func TestCellConsumerTopologyRejectsImplicitOrUnapprovedMembership(t *testing.T) {
@@ -107,9 +100,7 @@ func TestCellConsumerTopologyRejectsImplicitOrUnapprovedMembership(t *testing.T)
 				if scenario == "child foreign scope" {
 					child.ScopeKey = AuthorityCellScope("cell-b")
 				}
-				if ValidateTrafficConsumerTopologyProjection(parent, child) == nil {
-					t.Fatal("unbound projection accepted")
-				}
+				testkit.Require(t, ValidateTrafficConsumerTopologyProjection(parent, child) != nil, "unbound projection accepted")
 			} else if err == nil {
 				t.Fatal("invalid declared topology compiled")
 			}

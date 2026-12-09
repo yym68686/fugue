@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fugue/internal/testkit"
 	"reflect"
 	"strings"
 	"testing"
@@ -15,9 +16,7 @@ import (
 func TestPlatformInputReadObservationPreservesValidationError(t *testing.T) {
 	var s *Store
 	detail, err := s.CheckPlatformInputReadObserved(t.Context(), nil)
-	if err != ErrInvalidInput || detail.Phase != "selection_validation" || detail.ErrorClass != "invalid_input" {
-		t.Fatal("observation changed validation error", detail, err)
-	}
+	testkit.Require(t, !(err != ErrInvalidInput || detail.Phase != "selection_validation" || detail.ErrorClass != "invalid_input"), "observation changed validation error", detail, err)
 }
 
 func TestPlatformInputReadObservationPostgresOriginalWitnessFailure(t *testing.T) {
@@ -44,33 +43,19 @@ func TestPlatformInputReadObservationPostgresOriginalWitnessFailure(t *testing.T
 			applied := false
 			err = s.withPreparedCompilerInputActivation(ctx, proof, nil, func(context.Context, *sql.Tx) error { applied = true; return nil })
 			if mode == "success" {
-				if err != nil || !applied || detail.Phase != "" {
-					t.Fatal("observation changed successful admission", err, detail)
-				}
+				testkit.Require(t, !(err != nil || !applied || detail.Phase != ""), "observation changed successful admission", err, detail)
 				return
 			}
-			if !errors.Is(err, ErrConflict) || applied || detail.Phase != "admission" || detail.Relation != "fugue_platform_artifacts" {
-				t.Fatal("original rejection changed or was not observed", err, detail)
-			}
+			testkit.Require(t, !(!errors.Is(err, ErrConflict) || applied || detail.Phase != "admission" || detail.Relation != "fugue_platform_artifacts"), "original rejection changed or was not observed", err, detail)
 			sum := sha256.Sum256([]byte("activation-root"))
-			if detail.KeyHash != "sha256:"+hex.EncodeToString(sum[:]) {
-				t.Fatal("witness identity not independently correlatable", detail)
-			}
-			if mode == "changed" && (detail.Check != "dependency_changed" || !reflect.DeepEqual(detail.ChangedFields, []string{"xmin", "ctid"})) {
-				t.Fatal("physical witness change not retained", detail)
-			}
-			if mode == "locked" && (detail.Check != "dependency_read" || detail.ErrorClass != "database" || detail.SQLState != "55P03") {
-				t.Fatal("original typed SQL cause lost behind existing conflict response", detail)
-			}
+			testkit.Require(t, detail.KeyHash == "sha256:"+hex.EncodeToString(sum[:]), "witness identity not independently correlatable", detail)
+			testkit.Require(t, !(mode == "changed" && (detail.Check != "dependency_changed" || !reflect.DeepEqual(detail.ChangedFields, []string{"xmin", "ctid"}))), "physical witness change not retained", detail)
+			testkit.Require(t, !(mode == "locked" && (detail.Check != "dependency_read" || detail.ErrorClass != "database" || detail.SQLState != "55P03")), "original typed SQL cause lost behind existing conflict response", detail)
 			original := detail
 			observePlatformInputReadFailure(ctx, "prepare", "outer", nil, nil, ErrConflict)
-			if !reflect.DeepEqual(original, detail) {
-				t.Fatal("outer error replaced original failure")
-			}
+			testkit.Require(t, reflect.DeepEqual(original, detail), "outer error replaced original failure")
 			raw, _ := json.Marshal(detail)
-			if strings.Contains(string(raw), "activation-root") || strings.Contains(string(raw), "SELECT") {
-				t.Fatal("raw identity or SQL retained")
-			}
+			testkit.Require(t, !(strings.Contains(string(raw), "activation-root") || strings.Contains(string(raw), "SELECT")), "raw identity or SQL retained")
 		})
 	}
 }

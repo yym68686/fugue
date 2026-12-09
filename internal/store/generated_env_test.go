@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestGeneratedEnvCreatedAndReused(t *testing.T) {
@@ -28,12 +29,8 @@ func TestGeneratedEnvCreatedAndReused(t *testing.T) {
 	})
 	mustNoErr(t, err)
 	first := app.Spec.Env["APP_SECRET"]
-	if first == "" {
-		t.Fatal("expected generated APP_SECRET")
-	}
-	if len(first) != 24 {
-		t.Fatalf("expected 12 random bytes encoded as 24 hex chars, got %q", first)
-	}
+	testkit.Require(t, first != "", "expected generated APP_SECRET")
+	testkit.Requiref(t, len(first) == 24, "expected 12 random bytes encoded as 24 hex chars, got %q", first)
 
 	deploySpec := model.AppSpec{
 		Image:     app.Spec.Image,

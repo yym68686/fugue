@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestDisabledRouteRetainsPolicyAndOriginFactsWithoutServing(t *testing.T) {
@@ -32,29 +33,17 @@ func TestDisabledRouteRetainsPolicyAndOriginFactsWithoutServing(t *testing.T) {
 			}}
 			before, _ := json.Marshal(request)
 			compiled, err := platformconfig.Compile(request)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			projected, err := Project(compiled.RouteArtifact)
-			if err != nil || len(projected.Routes) != 1 {
-				t.Fatal("projection failed", err)
-			}
+			testkit.Require(t, !(err != nil || len(projected.Routes) != 1), "projection failed", err)
 			route := projected.Routes[0]
-			if route.OriginStatus != scenario.wantStatus || route.OriginStatusReason != scenario.wantReason || route.RoutePolicy != scenario.wantPolicy {
-				t.Fatalf("disabled intent/policy/fact semantics lost: %+v", route)
-			}
-			if route.OriginStatus == model.EdgeRouteStatusActive || route.UpstreamURL != "" || len(route.Upstreams) != 0 {
-				t.Fatal("disabled route regained a serving upstream")
-			}
+			testkit.Requiref(t, !(route.OriginStatus != scenario.wantStatus || route.OriginStatusReason != scenario.wantReason || route.RoutePolicy != scenario.wantPolicy), "disabled intent/policy/fact semantics lost: %+v", route)
+			testkit.Require(t, !(route.OriginStatus == model.EdgeRouteStatusActive || route.UpstreamURL != "" || len(route.Upstreams) != 0), "disabled route regained a serving upstream")
 			after, _ := json.Marshal(request)
-			if string(before) != string(after) {
-				t.Fatal("compilation mutated intent or facts")
-			}
+			testkit.Require(t, string(before) == string(after), "compilation mutated intent or facts")
 			request.CreatedAt = now.Add(time.Hour)
 			replay, err := platformconfig.Compile(request)
-			if err != nil || !reflect.DeepEqual(compiled.RouteArtifact.Content, replay.RouteArtifact.Content) {
-				t.Fatal("fixed input replay changed with wall clock", err)
-			}
+			testkit.Require(t, !(err != nil || !reflect.DeepEqual(compiled.RouteArtifact.Content, replay.RouteArtifact.Content)), "fixed input replay changed with wall clock", err)
 		})
 	}
 }

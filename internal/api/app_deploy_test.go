@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestDeployAppWorkspacePatchPreservesCurrentSpec(t *testing.T) {
@@ -40,18 +41,14 @@ func TestDeployAppWorkspacePatchPreservesCurrentSpec(t *testing.T) {
 		Operation model.Operation `json:"operation"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.Operation.ID == "" {
-		t.Fatal("expected deploy response to include operation id")
-	}
+	testkit.Require(t, response.Operation.ID != "", "expected deploy response to include operation id")
 
 	ops, err := s.ListOperations("", true)
 	mustNoErr(t, err)
 	if len(ops) != 1 {
 		t.Fatalf("expected 1 queued operation, got %d", len(ops))
 	}
-	if ops[0].DesiredSpec == nil {
-		t.Fatal("expected desired spec on deploy operation")
-	}
+	testkit.Require(t, ops[0].DesiredSpec != nil, "expected desired spec on deploy operation")
 	if ops[0].DesiredSpec.Workspace == nil || ops[0].DesiredSpec.Workspace.MountPath != "/workspace" {
 		t.Fatalf("expected workspace mount path /workspace, got %+v", ops[0].DesiredSpec.Workspace)
 	}
@@ -85,18 +82,14 @@ func TestDeployAppWorkspacePatchRecoversFailedImportedAppDesiredState(t *testing
 		Operation model.Operation `json:"operation"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.Operation.DesiredSpec == nil {
-		t.Fatal("expected desired spec on deploy response")
-	}
+	testkit.Require(t, response.Operation.DesiredSpec != nil, "expected desired spec on deploy response")
 	if got := response.Operation.DesiredSpec.Image; got != recoveredImage {
 		t.Fatalf("expected recovered image %q, got %q", recoveredImage, got)
 	}
 	if response.Operation.DesiredSpec.Workspace == nil || response.Operation.DesiredSpec.Workspace.MountPath != "/workspace" {
 		t.Fatalf("expected workspace mount path /workspace, got %+v", response.Operation.DesiredSpec.Workspace)
 	}
-	if response.Operation.DesiredSource == nil {
-		t.Fatal("expected desired source on deploy response")
-	}
+	testkit.Require(t, response.Operation.DesiredSource != nil, "expected desired source on deploy response")
 	if got := response.Operation.DesiredSource.ResolvedImageRef; got != recoveredSource.ResolvedImageRef {
 		t.Fatalf("expected resolved image ref %q, got %q", recoveredSource.ResolvedImageRef, got)
 	}
@@ -124,18 +117,14 @@ func TestDeployAppSpecPatchRecoversFailedImportedAppImage(t *testing.T) {
 		Operation model.Operation `json:"operation"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.Operation.DesiredSpec == nil {
-		t.Fatal("expected desired spec on deploy response")
-	}
+	testkit.Require(t, response.Operation.DesiredSpec != nil, "expected desired spec on deploy response")
 	if got := response.Operation.DesiredSpec.Image; got != recoveredImage {
 		t.Fatalf("expected recovered image %q, got %q", recoveredImage, got)
 	}
 	if got := response.Operation.DesiredSpec.Args; len(got) != 1 || got[0] != "serve" {
 		t.Fatalf("expected desired args [serve], got %#v", got)
 	}
-	if response.Operation.DesiredSource == nil {
-		t.Fatal("expected desired source on deploy response")
-	}
+	testkit.Require(t, response.Operation.DesiredSource != nil, "expected desired source on deploy response")
 	if got := response.Operation.DesiredSource.ResolvedImageRef; got != recoveredSource.ResolvedImageRef {
 		t.Fatalf("expected resolved image ref %q, got %q", recoveredSource.ResolvedImageRef, got)
 	}

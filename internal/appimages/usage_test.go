@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestExcessManagedImageRefsDeletesOldestExistingStaleImagesBeyondLimit(t *testing.T) {
@@ -73,17 +74,13 @@ func TestExcessManagedImageRefsDeletesOldestExistingStaleImagesBeyondLimit(t *te
 		pullBase,
 		app.Spec.ImageMirrorLimit,
 	)
-	if err != nil {
-		t.Fatalf("excess managed image refs: %v", err)
-	}
+	testkit.NoErrf(t, err, "excess managed image refs: %v", err)
 
 	want := []string{
 		pushBase + "/fugue-apps/example-demo:git-old",
 		pushBase + "/fugue-apps/example-demo:git-new",
 	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("expected excess refs %v, got %v", want, got)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(got, want), "expected excess refs %v, got %v", want, got)
 }
 
 func TestImageReferenceNormalizationStripsNULBytes(t *testing.T) {
@@ -92,9 +89,7 @@ func TestImageReferenceNormalizationStripsNULBytes(t *testing.T) {
 		"registry.fugue.internal:5000",
 		"registry.fugue.internal:5000",
 	)
-	if got != "registry.fugue.internal:5000/fugue-apps/demo:tag" {
-		t.Fatalf("normalized image ref = %q", got)
-	}
+	testkit.Requiref(t, got == "registry.fugue.internal:5000/fugue-apps/demo:tag", "normalized image ref = %q", got)
 }
 
 func TestExcessManagedImageRefsStopsWhenContextCanceled(t *testing.T) {
@@ -145,12 +140,8 @@ func TestExcessManagedImageRefsStopsWhenContextCanceled(t *testing.T) {
 		pullBase,
 		app.Spec.ImageMirrorLimit,
 	)
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("expected context cancellation, got %v", err)
-	}
-	if inspectCalls != 1 {
-		t.Fatalf("expected one inspect before cancellation, got %d", inspectCalls)
-	}
+	testkit.Requiref(t, errors.Is(err, context.Canceled), "expected context cancellation, got %v", err)
+	testkit.Requiref(t, inspectCalls == 1, "expected one inspect before cancellation, got %d", inspectCalls)
 }
 
 func TestManagedImageRefForSourceGitHubOmitsBlankOptionalSuffix(t *testing.T) {
@@ -162,9 +153,7 @@ func TestManagedImageRefForSourceGitHubOmitsBlankOptionalSuffix(t *testing.T) {
 		CommitSHA: "abcdef1234567890",
 	}, "", "registry.push.example", "registry.pull.example")
 	want := "registry.push.example/fugue-apps/example-demo:git-abcdef123456"
-	if got != want {
-		t.Fatalf("expected github managed image ref %q, got %q", want, got)
-	}
+	testkit.Requiref(t, got == want, "expected github managed image ref %q, got %q", want, got)
 }
 
 func TestManagedImageRefForSourceMapsLegacyFugueAppsRuntimeHost(t *testing.T) {
@@ -178,9 +167,7 @@ func TestManagedImageRefForSourceMapsLegacyFugueAppsRuntimeHost(t *testing.T) {
 		"registry.fugue.internal:5000",
 	)
 	want := "registry.push.example/fugue-apps/example-demo@sha256:abc123"
-	if got != want {
-		t.Fatalf("expected legacy runtime host to map to managed ref %q, got %q", want, got)
-	}
+	testkit.Requiref(t, got == want, "expected legacy runtime host to map to managed ref %q, got %q", want, got)
 }
 
 func TestNormalizeRuntimeImageRefForSourceMapsLegacyFugueAppsRuntimeHost(t *testing.T) {
@@ -196,9 +183,7 @@ func TestNormalizeRuntimeImageRefForSourceMapsLegacyFugueAppsRuntimeHost(t *test
 		"registry.fugue.internal:5000",
 	)
 	want := "registry.fugue.internal:5000/fugue-apps/example-demo@sha256:abc123"
-	if got != want {
-		t.Fatalf("expected normalized runtime image ref %q, got %q", want, got)
-	}
+	testkit.Requiref(t, got == want, "expected normalized runtime image ref %q, got %q", want, got)
 }
 
 func TestNormalizeRuntimeImageRefForSourceMapsPrivateLegacyHostWithoutSource(t *testing.T) {
@@ -211,9 +196,7 @@ func TestNormalizeRuntimeImageRefForSourceMapsPrivateLegacyHostWithoutSource(t *
 		"registry.fugue.internal:5000",
 	)
 	want := "registry.fugue.internal:5000/fugue-apps/example-demo:upload-abcdef123456"
-	if got != want {
-		t.Fatalf("expected private legacy host to normalize to %q, got %q", want, got)
-	}
+	testkit.Requiref(t, got == want, "expected private legacy host to normalize to %q, got %q", want, got)
 }
 
 func TestNormalizeRuntimeImageRefForSourceDoesNotRewriteExternalDockerImage(t *testing.T) {
@@ -229,9 +212,7 @@ func TestNormalizeRuntimeImageRefForSourceDoesNotRewriteExternalDockerImage(t *t
 		"registry.push.example",
 		"registry.fugue.internal:5000",
 	)
-	if got != imageRef {
-		t.Fatalf("expected external docker image to remain %q, got %q", imageRef, got)
-	}
+	testkit.Requiref(t, got == imageRef, "expected external docker image to remain %q, got %q", imageRef, got)
 }
 
 func TestNormalizeRuntimeImageRefForSourceDoesNotRewriteExternalImageWithoutSource(t *testing.T) {
@@ -244,9 +225,7 @@ func TestNormalizeRuntimeImageRefForSourceDoesNotRewriteExternalImageWithoutSour
 		"registry.push.example",
 		"registry.fugue.internal:5000",
 	)
-	if got != imageRef {
-		t.Fatalf("expected external image without source to remain %q, got %q", imageRef, got)
-	}
+	testkit.Requiref(t, got == imageRef, "expected external image without source to remain %q, got %q", imageRef, got)
 }
 
 func TestManagedImageRefForSourceUploadOmitsBlankOptionalSuffix(t *testing.T) {
@@ -257,9 +236,7 @@ func TestManagedImageRefForSourceUploadOmitsBlankOptionalSuffix(t *testing.T) {
 		ArchiveSHA256: "abcdef1234567890",
 	}, "", "registry.push.example", "registry.pull.example")
 	want := "registry.push.example/fugue-apps/demo-app:upload-abcdef123456"
-	if got != want {
-		t.Fatalf("expected upload managed image ref %q, got %q", want, got)
-	}
+	testkit.Requiref(t, got == want, "expected upload managed image ref %q, got %q", want, got)
 }
 
 func TestManagedImageRefForSourceUploadAvoidsDuplicateServiceSuffix(t *testing.T) {
@@ -271,9 +248,7 @@ func TestManagedImageRefForSourceUploadAvoidsDuplicateServiceSuffix(t *testing.T
 		ImageNameSuffix: "runtime",
 	}, "", "registry.push.example", "registry.pull.example")
 	want := "registry.push.example/fugue-apps/argus-runtime:upload-abcdef123456"
-	if got != want {
-		t.Fatalf("expected upload managed image ref %q, got %q", want, got)
-	}
+	testkit.Requiref(t, got == want, "expected upload managed image ref %q, got %q", want, got)
 }
 
 func TestExcessManagedImageRefsIgnoresMissingStaleImages(t *testing.T) {
@@ -358,16 +333,12 @@ func TestExcessManagedImageRefsIgnoresMissingStaleImages(t *testing.T) {
 		pullBase,
 		app.Spec.ImageMirrorLimit,
 	)
-	if err != nil {
-		t.Fatalf("excess managed image refs: %v", err)
-	}
+	testkit.NoErrf(t, err, "excess managed image refs: %v", err)
 
 	want := []string{
 		pushBase + "/fugue-apps/example-demo:git-old",
 	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("expected excess refs %v, got %v", want, got)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(got, want), "expected excess refs %v, got %v", want, got)
 }
 
 func TestDeletableManagedImageRefsOnlyReturnsTargetExclusiveRefs(t *testing.T) {
@@ -461,9 +432,7 @@ func TestDeletableManagedImageRefsOnlyReturnsTargetExclusiveRefs(t *testing.T) {
 	want := []string{
 		pushBase + "/fugue-apps/example-demo:git-target-only",
 	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("expected deletable refs %v, got %v", want, got)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(got, want), "expected deletable refs %v, got %v", want, got)
 }
 
 func TestDeletableManagedImageRefsReturnsAllRefsWhenNoOtherAppsReferenceThem(t *testing.T) {
@@ -511,7 +480,5 @@ func TestDeletableManagedImageRefsReturnsAllRefsWhenNoOtherAppsReferenceThem(t *
 		pushBase + "/fugue-apps/example-demo:git-current",
 		pushBase + "/fugue-apps/example-demo:git-old",
 	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("expected deletable refs %v, got %v", want, got)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(got, want), "expected deletable refs %v, got %v", want, got)
 }

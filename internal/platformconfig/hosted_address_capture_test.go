@@ -2,6 +2,7 @@ package platformconfig
 
 import (
 	"encoding/json"
+	"fugue/internal/testkit"
 	"reflect"
 	"strings"
 	"testing"
@@ -18,9 +19,7 @@ func TestHostedAddressCompileKeepsDefaultAndScopedAdmissionIndependent(t *testin
 		t.Helper()
 		var p DNSArtifactPayload
 		b, e := json.Marshal(c.DNSArtifact.Content)
-		if e != nil {
-			t.Fatal(e)
-		}
+		testkit.Require(t, e == nil, e)
 		if e = json.Unmarshal(b, &p); e != nil {
 			t.Fatal(e)
 		}
@@ -69,17 +68,13 @@ func TestHostedAddressCompileKeepsDefaultAndScopedAdmissionIndependent(t *testin
 			}
 		})
 	}
-	if len(got.InputSnapshot.HostedAddressReservations) != 1 || !reflect.DeepEqual(out.Records, p.Records) || !reflect.DeepEqual(out.QueryViews, eff.QueryViews) || !reflect.DeepEqual(out.ReadinessPlan, eff.ReadinessPlan) {
-		t.Fatal("did not separate physical declaration from the effective selector")
-	}
+	testkit.Require(t, !(len(got.InputSnapshot.HostedAddressReservations) != 1 || !reflect.DeepEqual(out.Records, p.Records) || !reflect.DeepEqual(out.QueryViews, eff.QueryViews) || !reflect.DeepEqual(out.ReadinessPlan, eff.ReadinessPlan)), "did not separate physical declaration from the effective selector")
 	req.RuntimeSnapshot = got.InputSnapshot
 	if _, err = Compile(req); err == nil {
 		t.Fatal("unverified public compiler input was accepted")
 	}
 	replay, err := CompileWithHostedAddressSource(req, source)
-	if err != nil || replay.Lineage != got.Lineage {
-		t.Fatal("exact replay changed lineage", err)
-	}
+	testkit.Require(t, !(err != nil || replay.Lineage != got.Lineage), "exact replay changed lineage", err)
 	req.RuntimeSnapshot.HostedAddressReservations[0].Source.FencingToken++
 	if _, err = CompileWithHostedAddressSource(req, source); err == nil {
 		t.Fatal("foreign predecessor fence accepted")

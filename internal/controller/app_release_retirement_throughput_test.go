@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/testkit"
 	"net/http"
 	"strings"
 	"testing"
@@ -48,12 +49,8 @@ func TestWithdrawnUnreadyRuntimeStillRequiresPositiveStableDrain(t *testing.T) {
 			defer cancel()
 			metrics, err := (kubeSafeRolloutDrainObserver{service: s}).QuerySafeRolloutDrainMetrics(ctx, app, release, time.Now())
 			want := scenario == "unready_idle" || scenario == "waiting_idle"
-			if want && (err != nil || !metrics.Ready || metrics.FinalCount != 2) {
-				t.Fatalf("positive drain unavailable for unhealthy withdrawn runtime: %+v %v", metrics, err)
-			}
-			if !want && (err == nil || metrics.Ready) {
-				t.Fatalf("accepted unsafe %s runtime: %+v %v", scenario, metrics, err)
-			}
+			testkit.Requiref(t, !(want && (err != nil || !metrics.Ready || metrics.FinalCount != 2)), "positive drain unavailable for unhealthy withdrawn runtime: %+v %v", metrics, err)
+			testkit.Requiref(t, !(!want && (err == nil || metrics.Ready)), "accepted unsafe %s runtime: %+v %v", scenario, metrics, err)
 		})
 	}
 }
@@ -81,9 +78,7 @@ func TestReleaseDrainMetadataHydratesOnlyOwnedPodsAndRechecksVersions(t *testing
 					name := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
 					for _, p := range f.pods {
 						if objectStringField(objectMapField(p, "metadata"), "name") == name {
-							if name == "unrelated" {
-								t.Error("hydrated unrelated executable spec")
-							}
+							testkit.Check(t, name != "unrelated", "hydrated unrelated executable spec")
 							ownedReads++
 							full := cloneKubeMap(p)
 							if changed {
@@ -99,12 +94,8 @@ func TestReleaseDrainMetadataHydratesOnlyOwnedPodsAndRechecksVersions(t *testing
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
 			metrics, err := (kubeSafeRolloutDrainObserver{service: s}).QuerySafeRolloutDrainMetrics(ctx, app, release, time.Now())
-			if !changed && (err != nil || !metrics.Ready || metadataLists != 1 || ownedReads != 2) {
-				t.Fatalf("metadata recheck: lists=%d reads=%d err=%v", metadataLists, ownedReads, err)
-			}
-			if changed && (err == nil || metrics.Ready) {
-				t.Fatal("accepted Pod changed after full ownership metadata snapshot")
-			}
+			testkit.Requiref(t, !(!changed && (err != nil || !metrics.Ready || metadataLists != 1 || ownedReads != 2)), "metadata recheck: lists=%d reads=%d err=%v", metadataLists, ownedReads, err)
+			testkit.Require(t, !(changed && (err == nil || metrics.Ready)), "accepted Pod changed after full ownership metadata snapshot")
 		})
 	}
 }

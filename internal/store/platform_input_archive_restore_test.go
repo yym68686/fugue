@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 type restoreTestObjects struct {
@@ -34,9 +35,7 @@ func assertRestoreNotPublished(t *testing.T, s *Store, digest string, wantRows i
 	var location string
 	var count int
 	err := s.db.QueryRow(`SELECT storage_location,(SELECT count(*) FROM fugue_platform_input_hot_chunks WHERE content_hash=$1) FROM fugue_platform_input_manifests WHERE content_hash=$1`, digest).Scan(&location, &count)
-	if err != nil || location != "legacy" || count != wantRows {
-		t.Fatal("failed restore changed the reader route or lost bounded progress", location, count, wantRows, err)
-	}
+	testkit.Require(t, !(err != nil || location != "legacy" || count != wantRows), "failed restore changed the reader route or lost bounded progress", location, count, wantRows, err)
 }
 
 func TestCompilerInputArchiveHotRestoreAfterRetirementPreservesImmutableLedger(t *testing.T) {
@@ -53,15 +52,11 @@ func TestCompilerInputArchiveHotRestoreAfterRetirementPreservesImmutableLedger(t
 			var err error
 			var before string
 			ledger := `SELECT json_build_array((SELECT row_to_json(c) FROM fugue_platform_input_archive_control c WHERE singleton),(SELECT row_to_json(a) FROM fugue_platform_input_archives a WHERE content_hash=$1),(SELECT json_agg(s ORDER BY ordinal) FROM fugue_platform_input_archive_segments s WHERE content_hash=$1),(SELECT row_to_json(l) FROM fugue_platform_input_archive_leases l WHERE content_hash=$1))::text`
-			if err = s.db.QueryRow(ledger, digest).Scan(&before); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, s.db.QueryRow(ledger, digest).Scan(&before))
 			objects.failGet = true
 			hotOptions := CompilerInputArchiveHotOptions{Digest: digest, MaxStoredBytes: hotCopyTestBudget}
 			preview, err := restoreCompilerInputArchiveHot(t.Context(), s.db, nil, backend, hotOptions)
-			if err != nil || preview.Applied || preview.State != "archive-metadata-observed" || preview.StoredBytes != 0 || preview.WorstCaseStoredBytes < preview.RawBytes {
-				t.Fatal("restore preview fetched objects, wrote data or claimed a measured size", preview, err)
-			}
+			testkit.Require(t, !(err != nil || preview.Applied || preview.State != "archive-metadata-observed" || preview.StoredBytes != 0 || preview.WorstCaseStoredBytes < preview.RawBytes), "restore preview fetched objects, wrote data or claimed a measured size", preview, err)
 			assertRestoreNotPublished(t, s, digest, 0)
 			hotOptions.Apply = true
 			if got, err := restoreCompilerInputArchiveHot(t.Context(), s.db, objects, backend, hotOptions); err == nil || got.Applied {
@@ -70,9 +65,7 @@ func TestCompilerInputArchiveHotRestoreAfterRetirementPreservesImmutableLedger(t
 			assertRestoreNotPublished(t, s, digest, 0)
 			objects.failGet = false
 			restored, err := restoreCompilerInputArchiveHot(t.Context(), s.db, objects, backend, hotOptions)
-			if err != nil || !restored.Applied || restored.State != "hot-verified" || restored.Action != "archive-hot-restore" || restored.StoredBytes < 1 {
-				t.Fatal("archive could not restore retired input", restored, err)
-			}
+			testkit.Require(t, !(err != nil || !restored.Applied || restored.State != "hot-verified" || restored.Action != "archive-hot-restore" || restored.StoredBytes < 1), "archive could not restore retired input", restored, err)
 			var remaining int
 			if err = s.db.QueryRow(`SELECT count(*) FROM fugue_platform_input_chunks`).Scan(&remaining); err != nil || remaining != 0 {
 				t.Fatal("restore recreated old-table rows", remaining, err)
@@ -182,14 +175,10 @@ func TestCompilerInputArchiveHotRestoreResumesAcrossCompressionChanges(t *testin
 	if _, err = z.Write(raw); err != nil {
 		t.Fatal(err)
 	}
-	if err = z.Close(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, z.Close())
 	stored := alternate.Bytes()
 	binary.BigEndian.PutUint32(stored[1:5], uint32(len(raw)))
-	if bytes.Equal(stored, original) {
-		t.Fatal("fixture did not produce a different valid compression")
-	}
+	testkit.Require(t, !bytes.Equal(stored, original), "fixture did not produce a different valid compression")
 	if _, err = s.db.Exec(`INSERT INTO fugue_platform_input_hot_chunks(content_hash,ordinal,chunk_hash,data) VALUES($1,0,$2,$3)`, digest, sharedHash(sha256.Sum256(stored)), stored); err != nil {
 		t.Fatal(err)
 	}
@@ -214,18 +203,14 @@ func TestCompilerInputArchiveHotRestoreRequiresOriginalWholeDigest(t *testing.T)
 	mustNoErr(t, err)
 	raw, err := io.ReadAll(z)
 	mustNoErr(t, err)
-	if err = z.Close(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, z.Close())
 	raw[0] ^= 1
 	var compressed bytes.Buffer
 	w := gzip.NewWriter(&compressed)
 	if _, err = w.Write(raw); err != nil {
 		t.Fatal(err)
 	}
-	if err = w.Close(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, w.Close())
 	stored := compressed.Bytes()
 	rawHash, storedHash := sharedHash(sha256.Sum256(raw)), sharedHash(sha256.Sum256(stored))
 	key := archive.Prefix + "/00000-" + strings.TrimPrefix(storedHash, "sha256:") + ".gz"

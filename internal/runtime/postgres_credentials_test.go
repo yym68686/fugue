@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestPostgresCredentialIdentitySeparatesSameNamesAndSurvivesRename(t *testing.T) {
@@ -22,31 +23,21 @@ func TestPostgresCredentialIdentitySeparatesSameNamesAndSurvivesRename(t *testin
 		for _, obj := range objects {
 			if obj["kind"] == "Cluster" {
 				ref := obj["spec"].(map[string]any)["managed"].(map[string]any)["roles"].([]map[string]any)[0]["passwordSecret"].(map[string]any)["name"]
-				if ref != name {
-					t.Fatal("cluster references a different credential identity")
-				}
+				testkit.Require(t, ref == name, "cluster references a different credential identity")
 			}
 		}
 		return name
 	}
 	a, b := build("first"), build("second")
 	x, y := secret(a), secret(b)
-	if x == "" || x == y || len(x) > 63 {
-		t.Fatalf("invalid resource isolation: %q / %q", x, y)
-	}
+	testkit.Requiref(t, !(x == "" || x == y || len(x) > 63), "invalid resource isolation: %q / %q", x, y)
 	a.Name = strings.Repeat("renamed", 30)
 	a.BackingServices[0].Name = "renamed"
-	if secret(a) != x {
-		t.Fatal("display name changed credential identity")
-	}
+	testkit.Require(t, secret(a) == x, "display name changed credential identity")
 	a.BackingServices[0].Spec.Postgres.CredentialSecretName = "retained-legacy-credential"
-	if secret(a) != "retained-legacy-credential" {
-		t.Fatal("persisted reference was ignored")
-	}
+	testkit.Require(t, secret(a) == "retained-legacy-credential", "persisted reference was ignored")
 	a.ID = "consumer"
 	for _, obj := range BuildManagedAppChildObjects(a, SchedulingConstraints{}, nil) {
-		if obj["kind"] == "Cluster" || obj["kind"] == "Secret" {
-			t.Fatal("bound consumer rendered provider credential resources")
-		}
+		testkit.Require(t, !(obj["kind"] == "Cluster" || obj["kind"] == "Secret"), "bound consumer rendered provider credential resources")
 	}
 }

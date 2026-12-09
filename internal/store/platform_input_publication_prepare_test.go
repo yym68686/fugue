@@ -10,6 +10,7 @@ import (
 	"fugue/internal/bundleauth"
 	"fugue/internal/model"
 	"fugue/internal/store/internal/artifacttrust"
+	"fugue/internal/testkit"
 )
 
 func publicationPreparationFixture(t *testing.T, mode string) (*Store, *archiveTestObjects, PublicationInputPreparationPlan, model.PlatformArtifactRelease) {
@@ -91,14 +92,10 @@ func TestPublicationPreparationPostgresColdRestoreConfirmAndFreshBusinessMutatio
 				t.Fatal("cold publication changed business state", err)
 			}
 			r, err := restorePublicationInputs(t.Context(), s.db, plan.Ticket, plan.VerificationKey, objects)
-			if err != nil || r.Prepared || r.PublicationActivated || r.RetirementAuthorized || r.Usage.GetRequests != int64(len(plan.Ticket.Inputs)) || r.Usage.PutRequests != 0 || publicationInputCounts(t, s) != before {
-				t.Fatal("isolated receipt activated publication", r, err)
-			}
+			testkit.Require(t, !(err != nil || r.Prepared || r.PublicationActivated || r.RetirementAuthorized || r.Usage.GetRequests != int64(len(plan.Ticket.Inputs)) || r.Usage.PutRequests != 0 || publicationInputCounts(t, s) != before), "isolated receipt activated publication", r, err)
 			objects.failGet = true
 			confirmed, err := RunPublicationInputPreparationConfirmation(t.Context(), s.databaseURL, s.platformArtifactSigningKeyring(), plan.Ticket)
-			if err != nil || !confirmed.Prepared || confirmed.PublicationActivated || confirmed.RetirementAuthorized || publicationInputCounts(t, s) != before {
-				t.Fatal("trusted confirmation", confirmed, err)
-			}
+			testkit.Require(t, !(err != nil || !confirmed.Prepared || confirmed.PublicationActivated || confirmed.RetirementAuthorized || publicationInputCounts(t, s) != before), "trusted confirmation", confirmed, err)
 			db, err := openPostgresDatabase(s.databaseURL)
 			mustNoErr(t, err)
 			defer db.Close()
@@ -140,14 +137,10 @@ func TestPublicationPreparationPostgresRefusesStaleBeforeGETAndAfterRestore(t *t
 				before := publicationInputCounts(t, s)
 				if afterRestore {
 					r, err := s.confirmPublicationInputPreparation(t.Context(), plan.Ticket)
-					if err == nil || r.Prepared || publicationInputCounts(t, s) != before {
-						t.Fatal("stale confirmation accepted", r, err)
-					}
+					testkit.Require(t, !(err == nil || r.Prepared || publicationInputCounts(t, s) != before), "stale confirmation accepted", r, err)
 				} else {
 					r, err := restorePublicationInputs(t.Context(), s.db, plan.Ticket, plan.VerificationKey, objects)
-					if err == nil || r.Usage.GetRequests != 0 || publicationInputCounts(t, s) != before {
-						t.Fatal("stale ticket spent GET or activated", r, err)
-					}
+					testkit.Require(t, !(err == nil || r.Usage.GetRequests != 0 || publicationInputCounts(t, s) != before), "stale ticket spent GET or activated", r, err)
 				}
 			})
 		}
@@ -178,16 +171,12 @@ func TestPublicationPreparationPostgresTicketBindsRequestPurposeAndBudgets(t *te
 				ticket.Signature = strings.Repeat("A", 88)
 			}
 			r, err := restorePublicationInputs(t.Context(), s.db, ticket, plan.VerificationKey, objects)
-			if err == nil || r.Usage.GetRequests != 0 || r.Prepared {
-				t.Fatal("tampered ticket used", r, err)
-			}
+			testkit.Require(t, !(err == nil || r.Usage.GetRequests != 0 || r.Prepared), "tampered ticket used", r, err)
 		})
 	}
 	signing := s.platformArtifactTrust.Snapshot()
 	taskKey, err := signing.PreparationVerificationKey(artifacttrust.TaskPreparation)
 	mustNoErr(t, err)
 	publicationKey, err := signing.PreparationVerificationKey(artifacttrust.PublicationPreparation)
-	if err != nil || taskKey == publicationKey {
-		t.Fatal("task signing domain reused", err)
-	}
+	testkit.Require(t, !(err != nil || taskKey == publicationKey), "task signing domain reused", err)
 }

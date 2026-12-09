@@ -8,6 +8,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 func TestDNSDependencyEvidenceMatchesIndependentTypedViews(t *testing.T) {
@@ -16,30 +17,18 @@ func TestDNSDependencyEvidenceMatchesIndependentTypedViews(t *testing.T) {
 		artifact := celldns.Compile(t, req).DNSArtifact
 		before, _ := json.Marshal(artifact)
 		evidence, err := platformconfig.DecodeDNSRouteDependencyEvidence(artifact)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		publications, err := platformconfig.DecodeCellRoutePublications(artifact)
-		if err != nil || !reflect.DeepEqual(evidence.Publications, publications) {
-			t.Fatal("shared decoding changed typed publications", err)
-		}
+		testkit.Require(t, !(err != nil || !reflect.DeepEqual(evidence.Publications, publications)), "shared decoding changed typed publications", err)
 		previous, err := platformconfig.DecodePreviousTrafficPublication(artifact)
-		if err != nil || !reflect.DeepEqual(evidence.Previous, previous) {
-			t.Fatal("shared decoding changed retained predecessor", err)
-		}
+		testkit.Require(t, !(err != nil || !reflect.DeepEqual(evidence.Previous, previous)), "shared decoding changed retained predecessor", err)
 		dependencies, err := platformconfig.DNSRouteDependencies(artifact)
-		if err != nil || !reflect.DeepEqual(evidence.Dependencies, dependencies) {
-			t.Fatal("dependency views disagree", err)
-		}
+		testkit.Require(t, !(err != nil || !reflect.DeepEqual(evidence.Dependencies, dependencies)), "dependency views disagree", err)
 		for _, dependency := range evidence.Dependencies {
-			if dependency.ReleaseID == "" || len(dependency.Artifacts) < 3 {
-				t.Fatal("dependency publication composition disappeared")
-			}
+			testkit.Require(t, !(dependency.ReleaseID == "" || len(dependency.Artifacts) < 3), "dependency publication composition disappeared")
 		}
 		after, _ := json.Marshal(artifact)
-		if string(before) != string(after) {
-			t.Fatal("shared decoding mutated the immutable artifact")
-		}
+		testkit.Require(t, string(before) == string(after), "shared decoding mutated the immutable artifact")
 	}
 	for _, content := range []map[string]any{
 		{"policy": 7},
@@ -48,9 +37,7 @@ func TestDNSDependencyEvidenceMatchesIndependentTypedViews(t *testing.T) {
 		{"unencodable": func() {}},
 	} {
 		evidence, err := platformconfig.DecodeDNSRouteDependencyEvidence(model.PlatformArtifact{Content: content})
-		if err == nil || len(evidence.Dependencies) != 0 || len(evidence.Publications) != 0 || evidence.Previous != nil {
-			t.Fatal("invalid evidence returned partial dependency authority", err)
-		}
+		testkit.Require(t, !(err == nil || len(evidence.Dependencies) != 0 || len(evidence.Publications) != 0 || evidence.Previous != nil), "invalid evidence returned partial dependency authority", err)
 	}
 }
 
@@ -58,38 +45,22 @@ func TestDNSAuthorityTransitionCompilesExplicitAlternativesWithoutExtraVotes(t *
 	req := celldns.TransitionRequest(t)
 	before, _ := json.Marshal(req)
 	c := celldns.Compile(t, req)
-	if err := platformconfig.ValidateDNSCellPlan(c.DNSArtifact); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, platformconfig.ValidateDNSCellPlan(c.DNSArtifact))
 	var plan platformconfig.DNSReadinessPlan
 	raw, _ := json.Marshal(c.DNSArtifact.Content["readiness_plan"])
-	if err := json.Unmarshal(raw, &plan); err != nil {
-		t.Fatal(err)
-	}
-	if len(plan.Probes) != 4 || len(plan.Records) != 1 || len(plan.Records[0].Targets) != 2 {
-		t.Fatal("authority alternatives invented physical endpoints", plan)
-	}
+	testkit.NoErr(t, json.Unmarshal(raw, &plan))
+	testkit.Require(t, !(len(plan.Probes) != 4 || len(plan.Records) != 1 || len(plan.Records[0].Targets) != 2), "authority alternatives invented physical endpoints", plan)
 	for _, p := range plan.Probes {
-		if p.PreviousAuthority == nil || p.PreviousAuthority.EdgeGroupID == p.EdgeGroupID || p.PreviousAuthority.RouteDigest == p.RouteDigest {
-			t.Fatal("previous proof lost exact authority binding", p)
-		}
+		testkit.Require(t, !(p.PreviousAuthority == nil || p.PreviousAuthority.EdgeGroupID == p.EdgeGroupID || p.PreviousAuthority.RouteDigest == p.RouteDigest), "previous proof lost exact authority binding", p)
 	}
 	for _, target := range plan.Records[0].Targets {
-		if !target.RequireSinglePublication {
-			t.Fatal("whole-target source coherence missing")
-		}
+		testkit.Require(t, target.RequireSinglePublication, "whole-target source coherence missing")
 	}
-	if platformconfig.DNSReadinessQuorum(plan.Records[0], func(target platformconfig.DNSReadinessTarget) bool { return target.EdgeID == "edge-a" }) {
-		t.Fatal("two authorities counted as two physical members")
-	}
+	testkit.Require(t, !platformconfig.DNSReadinessQuorum(plan.Records[0], func(target platformconfig.DNSReadinessTarget) bool { return target.EdgeID == "edge-a" }), "two authorities counted as two physical members")
 	after, _ := json.Marshal(req)
-	if string(before) != string(after) {
-		t.Fatal("compiler mutated caller's transition")
-	}
+	testkit.Require(t, string(before) == string(after), "compiler mutated caller's transition")
 	p, err := platformconfig.DecodePreviousTrafficPublication(c.DNSArtifact)
-	if err != nil || p == nil || !reflect.DeepEqual(p.Reference, req.PreviousTrafficPublication.Reference) {
-		t.Fatal("lost retained predecessor", err)
-	}
+	testkit.Require(t, !(err != nil || p == nil || !reflect.DeepEqual(p.Reference, req.PreviousTrafficPublication.Reference)), "lost retained predecessor", err)
 }
 
 func TestDNSAuthorityTransitionRejectsChangedSignedBehaviorAndTopology(t *testing.T) {

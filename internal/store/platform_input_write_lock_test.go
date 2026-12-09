@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformsafety"
+	"fugue/internal/testkit"
 )
 
 func TestPlatformInputPostgresLKGWriterLocksExactPresentSelector(t *testing.T) {
@@ -17,9 +18,7 @@ func TestPlatformInputPostgresLKGWriterLocksExactPresentSelector(t *testing.T) {
 	}
 	insertTaskConfigurationLKG(t, s, "activation-root")
 	lkg, err := s.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, "global")
-	if err != nil || lkg == nil {
-		t.Fatal(lkg, err)
-	}
+	testkit.Require(t, !(err != nil || lkg == nil), lkg, err)
 	otherLKG := *lkg
 	artifact, err := s.GetPlatformArtifact("activation-root")
 	mustNoErr(t, err)
@@ -42,9 +41,7 @@ func TestPlatformInputPostgresLKGWriterLocksExactPresentSelector(t *testing.T) {
 	prepare := func(scope string) (*compilerInputActivationProof, []compilerInputPinBinding) {
 		t.Helper()
 		lkg, err := s.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, scope)
-		if err != nil || lkg == nil {
-			t.Fatal(lkg, err)
-		}
+		testkit.Require(t, !(err != nil || lkg == nil), lkg, err)
 		proof, err := s.prepareOrdinaryCompilerInputProof(ctx, nil, nil, nil, nil, []PlatformInputReadSelection{{LKGKind: model.PlatformArtifactKindReleaseSet, LKGScope: scope, LKG: lkg}})
 		mustNoErr(t, err)
 		proof.lkgReadOnly = false // Exercise publication admission, not a reader.
@@ -98,8 +95,6 @@ func TestPlatformInputPostgresLKGWriterLocksExactPresentSelector(t *testing.T) {
 			_, err = tx.ExecContext(ctx, query)
 		}
 		_ = tx.Rollback()
-		if stringSQLState(err) != "55P03" {
-			t.Fatalf("publication did not fence %q: %v", query, err)
-		}
+		testkit.Requiref(t, stringSQLState(err) == "55P03", "publication did not fence %q: %v", query, err)
 	}
 }

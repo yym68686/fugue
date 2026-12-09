@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -96,18 +97,12 @@ func checkpointStore(t *testing.T, api *checkpointLeaseAPI) *logCheckpoint {
 func TestLogCheckpointProgressMetricSeparatesSuccessFromReadiness(t *testing.T) {
 	const metric = "fugue_telemetry_pipeline_kubernetes_log_checkpoint_last_saved_timestamp_seconds "
 	p := NewPipeline(Config{KubernetesLogsEnabled: true, LogCheckpointName: "log-cursors", LogCheckpointNamespace: "system"}, nil)
-	if !strings.Contains(p.PrometheusMetrics(), "\n"+metric+"0\n") {
-		t.Fatal("a running but not yet saving collector must report zero")
-	}
+	testkit.Require(t, strings.Contains(p.PrometheusMetrics(), "\n"+metric+"0\n"), "a running but not yet saving collector must report zero")
 	p.sourceCheckpoint.LastSavedAt = time.Unix(123, 0)
 	p.sourceCheckpoint.State = "unavailable"
-	if !strings.Contains(p.PrometheusMetrics(), "\n"+metric+"123\n") {
-		t.Fatal("a failed cycle must not advance or clear the last success timestamp")
-	}
+	testkit.Require(t, strings.Contains(p.PrometheusMetrics(), "\n"+metric+"123\n"), "a failed cycle must not advance or clear the last success timestamp")
 	p = NewPipeline(Config{}, nil)
-	if strings.Contains(p.PrometheusMetrics(), metric) {
-		t.Fatal("an exporter without a configured log checkpoint must not emit the metric")
-	}
+	testkit.Require(t, !strings.Contains(p.PrometheusMetrics(), metric), "an exporter without a configured log checkpoint must not emit the metric")
 }
 
 func TestLogCheckpointDiscoveryFailureDoesNotReportFreshCoverageOrWriteProgress(t *testing.T) {
@@ -142,19 +137,15 @@ func TestLogCheckpointDiscoveryFailureDoesNotReportFreshCoverageOrWriteProgress(
 	if outcome, err := c.collectCheckpointedCycle(t.Context(), &loaded); err != nil || outcome != "discovery_unavailable" {
 		t.Fatalf("failed discovery: outcome=%s err=%v", outcome, err)
 	}
-	if lease.revision != revision || !p.sourceCheckpoint.LastSavedAt.Equal(previous) ||
-		p.sourceCheckpoint.State != "discovery_unavailable" || p.kubernetesLogDiscoveryComplete.Load() != 0 {
-		t.Fatalf("failed discovery changed coverage proof or committed positions: state=%+v revision=%d", p.sourceCheckpoint, lease.revision)
-	}
+	testkit.Requiref(t, !(lease.revision != revision || !p.sourceCheckpoint.LastSavedAt.Equal(previous) ||
+		p.sourceCheckpoint.State != "discovery_unavailable" || p.kubernetesLogDiscoveryComplete.Load() != 0), "failed discovery changed coverage proof or committed positions: state=%+v revision=%d", p.sourceCheckpoint, lease.revision)
 	// The same outage must not stop time-due ownership renewal. This is one
 	// renewal, not an additional cursor write or evidence of coverage.
 	now = now.Add(30 * time.Second)
 	if outcome, err := c.collectCheckpointedCycle(t.Context(), &loaded); err != nil || outcome != "discovery_unavailable" {
 		t.Fatalf("failed discovery when renewal is due: outcome=%s err=%v", outcome, err)
 	}
-	if lease.revision != revision+1 || !p.sourceCheckpoint.LastSavedAt.Equal(previous) {
-		t.Fatalf("ownership renewal and coverage were conflated: state=%+v revision=%d", p.sourceCheckpoint, lease.revision)
-	}
+	testkit.Requiref(t, !(lease.revision != revision+1 || !p.sourceCheckpoint.LastSavedAt.Equal(previous)), "ownership renewal and coverage were conflated: state=%+v revision=%d", p.sourceCheckpoint, lease.revision)
 	failDiscovery.Store(false)
 	now = now.Add(15 * time.Second)
 	if outcome, err := c.collectCheckpointedCycle(t.Context(), &loaded); err != nil || outcome != "saved" ||
@@ -170,9 +161,7 @@ func TestLogCheckpointReusesLeaseOnlyWithSufficientTimeBeforePreReadSave(t *test
 	now := time.Now().UTC()
 	ctx := t.Context()
 	state, acquired, err := store.acquire(ctx, now)
-	if err != nil || !acquired {
-		t.Fatal(acquired, err)
-	}
+	testkit.Require(t, !(err != nil || !acquired), acquired, err)
 	initial := api.revision
 	if _, acquired, err := store.acquire(ctx, now.Add(15*time.Second)); err != nil || !acquired || api.revision != initial {
 		t.Fatalf("healthy lease should skip the first write: acquired=%v err=%v writes=%d", acquired, err, api.revision)
@@ -199,9 +188,7 @@ func TestLogCheckpointFencesPausedPredecessorAndPreservesStateOnTakeover(t *test
 	a, b := checkpointStore(t, api), checkpointStore(t, api)
 	now := time.Now().UTC()
 	state, acquired, err := a.acquire(t.Context(), now)
-	if err != nil || !acquired {
-		t.Fatal(acquired, err)
-	}
+	testkit.Require(t, !(err != nil || !acquired), acquired, err)
 	key := logCheckpointKey("synthetic-source")
 	state.Sources[key] = logCheckpointPosition{Time: now.Add(-20 * time.Minute).UnixNano(), Visited: now.Unix()}
 	mustNoErr(t, a.save(t.Context(), state, now, false))
@@ -209,9 +196,7 @@ func TestLogCheckpointFencesPausedPredecessorAndPreservesStateOnTakeover(t *test
 		t.Fatal("live owner was replaced", acquired, err)
 	}
 	recovered, acquired, err := b.acquire(t.Context(), now.Add(61*time.Second))
-	if err != nil || !acquired || !reflect.DeepEqual(recovered, state) {
-		t.Fatal("expired owner lost recovery state", recovered, err)
-	}
+	testkit.Require(t, !(err != nil || !acquired || !reflect.DeepEqual(recovered, state)), "expired owner lost recovery state", recovered, err)
 	state.Sources[key] = logCheckpointPosition{Time: now.UnixNano(), Visited: now.Unix()}
 	if err := a.save(t.Context(), state, now.Add(62*time.Second), false); !errors.Is(err, errLogCheckpointOwnership) {
 		t.Fatal("paused predecessor overwrote successor", err)
@@ -231,9 +216,7 @@ func TestLogCheckpointRejectsCorruptionStorageFailureAndOverflowWithoutWriting(t
 	s := checkpointStore(t, api)
 	now := time.Now().UTC()
 	state, ok, err := s.acquire(t.Context(), now)
-	if err != nil || !ok {
-		t.Fatal(err)
-	}
+	testkit.Require(t, !(err != nil || !ok), err)
 	before := api.lease.DeepCopy()
 	for i := 0; i <= logCheckpointSources; i++ {
 		state.Sources[logCheckpointKey(fmt.Sprint(i))] = logCheckpointPosition{Time: now.UnixNano(), Visited: now.Unix()}
@@ -275,9 +258,7 @@ func TestLogCheckpointRestoresBacklogBeyondFiveMinutesFromRetainedFiles(t *testi
 	if got := rotationMessages(t, replacement.pipeline); !reflect.DeepEqual(got, []string{"before", "retained", "after"}) {
 		t.Fatal("restart silently reset to the newest five minutes", got)
 	}
-	if replacement.pipeline.kubernetesLogCursorGaps.Load() != 0 {
-		t.Fatal("retained boundary was incorrectly reported missing")
-	}
+	testkit.Require(t, replacement.pipeline.kubernetesLogCursorGaps.Load() == 0, "retained boundary was incorrectly reported missing")
 	// A missing persisted witness remains a real gap after process replacement.
 	other, otherTarget, otherRotated, _ := rotationFixture(t, 10, "B stdout F retained\n", "C stdout F after\n")
 	reloaded, err := decodeLogCheckpoint(string(persisted))
@@ -285,9 +266,7 @@ func TestLogCheckpointRestoresBacklogBeyondFiveMinutesFromRetainedFiles(t *testi
 	other.restored = reloaded.Sources
 	otherRotated.Store(true)
 	rotationPoll(t, other, otherTarget)
-	if other.pipeline.kubernetesLogCursorGaps.Load() != 1 {
-		t.Fatal("restart erased the missing-boundary evidence")
-	}
+	testkit.Require(t, other.pipeline.kubernetesLogCursorGaps.Load() == 1, "restart erased the missing-boundary evidence")
 }
 
 func TestLogCheckpointReplayKeepsEqualTimestampOccurrencesAcrossBudgets(t *testing.T) {
@@ -308,9 +287,7 @@ func TestLogCheckpointReplayKeepsEqualTimestampOccurrencesAcrossBudgets(t *testi
 	if got := rotationMessages(t, replacement.pipeline); !reflect.DeepEqual(got, []string{"before", "before", "retained", "after"}) {
 		t.Fatal("restart witness was used as a delivery acknowledgement or multiplicity changed", got)
 	}
-	if replacement.pipeline.kubernetesLogCursorGaps.Load() != 0 || replacement.cursors[key].RecoveringRotation {
-		t.Fatal("budgeted recovery fabricated a gap or never completed")
-	}
+	testkit.Require(t, !(replacement.pipeline.kubernetesLogCursorGaps.Load() != 0 || replacement.cursors[key].RecoveringRotation), "budgeted recovery fabricated a gap or never completed")
 }
 
 func TestLogCheckpointKeepsUndiscoveredUnreadFrontierBeyondInactiveCacheTTL(t *testing.T) {
@@ -319,9 +296,7 @@ func TestLogCheckpointKeepsUndiscoveredUnreadFrontierBeyondInactiveCacheTTL(t *t
 	position := logCheckpointPosition{Time: now.Add(-3 * time.Hour).UnixNano(), Visited: now.Add(-2 * time.Hour).Unix()}
 	c := &kubernetesLogCollector{pipeline: NewPipeline(Config{}, nil), clock: func() time.Time { return now }, restored: map[string]logCheckpointPosition{key: position}}
 	state, err := c.checkpointState()
-	if err != nil || state.Sources[key].Time != position.Time {
-		t.Fatal("inactive cache TTL silently discarded a durable unread frontier", state, err)
-	}
+	testkit.Require(t, !(err != nil || state.Sources[key].Time != position.Time), "inactive cache TTL silently discarded a durable unread frontier", state, err)
 }
 
 func TestLogCheckpointCancelledExporterLeavesQueuedFrontierPinned(t *testing.T) {
@@ -339,23 +314,17 @@ func TestLogCheckpointCancelledExporterLeavesQueuedFrontierPinned(t *testing.T) 
 	now := time.Now().UTC()
 	c := &kubernetesLogCollector{pipeline: p, deliveries: &logDeliveryTracker{}, cursors: map[string]kubernetesLogCursor{"source": {Time: now, Visited: now}}}
 	at := now.Add(-20 * time.Minute)
-	if !p.ingestLogLineWithDelivery(ctx, "source", "first", nil, at, true, nil, c.deliveries.begin("source", at)) {
-		t.Fatal("admission failed")
-	}
+	testkit.Require(t, p.ingestLogLineWithDelivery(ctx, "source", "first", nil, at, true, nil, c.deliveries.begin("source", at)), "admission failed")
 	select {
 	case <-entered:
 	case <-time.After(5 * time.Second):
 		t.Fatal("export did not start")
 	}
-	if !p.ingestLogLineWithDelivery(ctx, "source", "queued", nil, at.Add(time.Second), true, nil, c.deliveries.begin("source", at.Add(time.Second))) {
-		t.Fatal("queue admission failed")
-	}
+	testkit.Require(t, p.ingestLogLineWithDelivery(ctx, "source", "queued", nil, at.Add(time.Second), true, nil, c.deliveries.begin("source", at.Add(time.Second))), "queue admission failed")
 	cancel()
 	mustNoErr(t, p.Stop(t.Context()))
 	state, err := c.checkpointState()
-	if err != nil || state.Sources[logCheckpointKey("source")].Time != at.UnixNano() {
-		t.Fatal("cancellation persisted an unacknowledged record as delivered", state, err)
-	}
+	testkit.Require(t, !(err != nil || state.Sources[logCheckpointKey("source")].Time != at.UnixNano()), "cancellation persisted an unacknowledged record as delivered", state, err)
 }
 
 func TestDeliveryFrontierWaitsForEveryExporterAndRetriesFailedCompletedSources(t *testing.T) {
@@ -364,23 +333,15 @@ func TestDeliveryFrontierWaitsForEveryExporterAndRetriesFailedCompletedSources(t
 	first := tracker.begin("source", now)
 	second := tracker.begin("source", now.Add(time.Second))
 	first.finish(false)
-	if !tracker.takeFailure("source").IsZero() {
-		t.Fatal("replayed before other batches finished")
-	}
+	testkit.Require(t, tracker.takeFailure("source").IsZero(), "replayed before other batches finished")
 	second.finish(true)
-	if !tracker.floors()["source"].Equal(now) {
-		t.Fatal("failed export advanced the durable frontier")
-	}
+	testkit.Require(t, tracker.floors()["source"].Equal(now), "failed export advanced the durable frontier")
 	cur := kubernetesLogCursor{Time: now.Add(time.Minute), Complete: true}
 	c := &kubernetesLogCollector{deliveries: tracker}
 	c.retryFailedDelivery("source", &cur)
-	if cur.Complete || !cur.RecoveringRotation || !cur.Time.Equal(now) || len(tracker.floors()) != 0 {
-		t.Fatal("completed source was not reopened at its failed export", cur)
-	}
+	testkit.Require(t, !(cur.Complete || !cur.RecoveringRotation || !cur.Time.Equal(now) || len(tracker.floors()) != 0), "completed source was not reopened at its failed export", cur)
 	first.finish(true) // Duplicate completion must not clear another receipt.
-	if len(tracker.inflight) != 0 || len(tracker.pending) != 0 {
-		t.Fatal("delivery receipts leaked")
-	}
+	testkit.Require(t, !(len(tracker.inflight) != 0 || len(tracker.pending) != 0), "delivery receipts leaked")
 }
 
 func TestCheckpointNeverAcknowledgesQueuedOrFailedPayloads(t *testing.T) {
@@ -390,21 +351,15 @@ func TestCheckpointNeverAcknowledgesQueuedOrFailedPayloads(t *testing.T) {
 	pending := c.deliveries.begin(key, now.Add(-time.Minute))
 	state, _ := c.checkpointState()
 	position := state.Sources[logCheckpointKey(key)]
-	if position.Time != pending.at.UnixNano() || position.Drained != 0 || len(position.Boundary) != 0 {
-		t.Fatal("admission was persisted as delivery", position)
-	}
+	testkit.Require(t, !(position.Time != pending.at.UnixNano() || position.Drained != 0 || len(position.Boundary) != 0), "admission was persisted as delivery", position)
 	pending.finish(false)
 	state, _ = c.checkpointState()
-	if state.Sources[logCheckpointKey(key)].Time != pending.at.UnixNano() {
-		t.Fatal("exhausted export retries lost the frontier")
-	}
+	testkit.Require(t, state.Sources[logCheckpointKey(key)].Time == pending.at.UnixNano(), "exhausted export retries lost the frontier")
 	c.deliveries.takeFailure(key)
 	state, _ = c.checkpointState()
 	position = state.Sources[logCheckpointKey(key)]
 	encoded, _ := json.Marshal(state)
-	if position.Time != now.UnixNano() || len(position.Boundary) != 1 || strings.Contains(string(encoded), key) || strings.Contains(string(encoded), "last") {
-		t.Fatal("acknowledged position or metadata isolation is wrong", position)
-	}
+	testkit.Require(t, !(position.Time != now.UnixNano() || len(position.Boundary) != 1 || strings.Contains(string(encoded), key) || strings.Contains(string(encoded), "last")), "acknowledged position or metadata isolation is wrong", position)
 	for hash := range position.Boundary {
 		if raw, err := base64.RawURLEncoding.DecodeString(hash); err != nil || len(raw) != 32 {
 			t.Fatal("invalid witness")
@@ -434,9 +389,7 @@ func TestLogCheckpointPersistsDiscoveryBeforeOpeningAnySource(t *testing.T) {
 				api.mu.Lock()
 				state, err := decodeLogCheckpoint(api.lease.Annotations[logCheckpointAnnotation])
 				api.mu.Unlock()
-				if err != nil || len(state.Sources) != 1 {
-					t.Error("source was opened before its initial frontier was durable")
-				}
+				testkit.Check(t, !(err != nil || len(state.Sources) != 1), "source was opened before its initial frontier was durable")
 			}))
 			defer server.Close()
 			client, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL})
@@ -477,17 +430,13 @@ func TestLogDeliveryAcknowledgesOnlyAfterAllExportersComplete(t *testing.T) {
 			tracker := &logDeliveryTracker{}
 			at := time.Now().UTC()
 			receipt := tracker.begin("source", at)
-			if !p.ingestLogLineWithDelivery(ctx, "source", "synthetic", nil, at, true, nil, receipt) {
-				t.Fatal("admission failed")
-			}
+			testkit.Require(t, p.ingestLogLineWithDelivery(ctx, "source", "synthetic", nil, at, true, nil, receipt), "admission failed")
 			select {
 			case <-entered:
 			case <-time.After(5 * time.Second):
 				t.Fatal("export did not start")
 			}
-			if !tracker.floors()["source"].Equal(at) {
-				t.Error("partial exporter success acknowledged the record")
-			}
+			testkit.Check(t, tracker.floors()["source"].Equal(at), "partial exporter success acknowledged the record")
 			close(release)
 			deadline := time.Now().Add(5 * time.Second)
 			for {
@@ -497,15 +446,11 @@ func TestLogDeliveryAcknowledgesOnlyAfterAllExportersComplete(t *testing.T) {
 				if pending == 0 {
 					break
 				}
-				if time.Now().After(deadline) {
-					t.Fatal("export did not finish its delivery receipt")
-				}
+				testkit.Require(t, !time.Now().After(deadline), "export did not finish its delivery receipt")
 				time.Sleep(time.Millisecond)
 			}
 			_, pinned := tracker.floors()["source"]
-			if pinned != fails {
-				t.Error("export result did not preserve the correct replay frontier")
-			}
+			testkit.Check(t, pinned == fails, "export result did not preserve the correct replay frontier")
 			mustNoErr(t, p.Stop(t.Context()))
 		})
 	}
@@ -521,9 +466,7 @@ func TestLogCheckpointEnforcesByteBoundAndRetainsUndiscoveredSources(t *testing.
 	}
 	state.Sources[logCheckpointKey("source")] = logCheckpointPosition{Time: now.UnixNano(), Visited: now.Unix(), Boundary: boundary}
 	raw, _ := json.Marshal(state)
-	if len(raw) <= logCheckpointLimit {
-		t.Fatal("fixture did not exceed byte bound")
-	}
+	testkit.Require(t, len(raw) > logCheckpointLimit, "fixture did not exceed byte bound")
 	if _, err := decodeLogCheckpoint(string(raw)); err == nil {
 		t.Fatal("unbounded boundary accepted")
 	}
@@ -533,9 +476,7 @@ func TestLogCheckpointEnforcesByteBoundAndRetainsUndiscoveredSources(t *testing.
 		expired: {Time: now.Add(-2 * time.Hour).UnixNano(), Visited: now.Add(-2 * time.Hour).Unix()},
 	}}
 	saved, err := c.checkpointState()
-	if err != nil || len(saved.Sources) != 2 || saved.Sources[fresh].Time != c.restored[fresh].Time || saved.Sources[expired].Time != c.restored[expired].Time {
-		t.Fatal("discovery failure discarded unread positions", saved, err)
-	}
+	testkit.Require(t, !(err != nil || len(saved.Sources) != 2 || saved.Sources[fresh].Time != c.restored[fresh].Time || saved.Sources[expired].Time != c.restored[expired].Time), "discovery failure discarded unread positions", saved, err)
 }
 
 func TestLogCheckpointCompactionNeverAdvancesUnreadFrontier(t *testing.T) {
@@ -563,9 +504,7 @@ func TestLogCheckpointCompactionNeverAdvancesUnreadFrontier(t *testing.T) {
 			}
 			for key, before := range original {
 				if after, ok := bounded.Sources[key]; ok {
-					if !reflect.DeepEqual(after, before) {
-						t.Fatal("retained frontier changed")
-					}
+					testkit.Require(t, reflect.DeepEqual(after, before), "retained frontier changed")
 				} else if bounded.ReplayFloor > before.Time {
 					t.Fatal("compaction advanced unread frontier")
 				}
@@ -576,9 +515,7 @@ func TestLogCheckpointCompactionNeverAdvancesUnreadFrontier(t *testing.T) {
 			for i := range logCheckpointSources + 100 {
 				identity := fmt.Sprint(i)
 				cur := c.restoreCursor(identity, now)
-				if cur.Time.UnixNano() > original[logCheckpointKey(identity)].Time || !cur.RecoveringRotation {
-					t.Fatal("restart reset compacted source", i, cur)
-				}
+				testkit.Require(t, !(cur.Time.UnixNano() > original[logCheckpointKey(identity)].Time || !cur.RecoveringRotation), "restart reset compacted source", i, cur)
 			}
 		})
 	}
@@ -589,14 +526,10 @@ func TestLogCheckpointCompleteRequiresAllExportAcknowledgements(t *testing.T) {
 	c := &kubernetesLogCollector{deliveries: &logDeliveryTracker{}, cursors: map[string]kubernetesLogCursor{"source": {Time: now, Visited: now, Complete: true}}}
 	receipt := c.deliveries.begin("source", now)
 	state, err := c.checkpointState()
-	if err != nil || state.Sources[logCheckpointKey("source")].Complete {
-		t.Fatal("queue admission marked source complete", state, err)
-	}
+	testkit.Require(t, !(err != nil || state.Sources[logCheckpointKey("source")].Complete), "queue admission marked source complete", state, err)
 	receipt.finish(true)
 	state, err = c.checkpointState()
-	if err != nil || !state.Sources[logCheckpointKey("source")].Complete {
-		t.Fatal("acknowledged EOF was not saved", state, err)
-	}
+	testkit.Require(t, !(err != nil || !state.Sources[logCheckpointKey("source")].Complete), "acknowledged EOF was not saved", state, err)
 	c.restored = state.Sources
 	if cur := c.restoreCursor("source", now); !cur.Complete {
 		t.Fatal("completed source was reopened")
@@ -623,15 +556,9 @@ func TestLogCheckpointPrunesCompleteSourcesBeforeAdmissionSave(t *testing.T) {
 	}
 	mustNoErr(t, c.saveCheckpoint(t.Context(), false))
 	state, err := decodeLogCheckpoint(api.lease.Annotations[logCheckpointAnnotation])
-	if err != nil || len(state.Sources) != 2 || c.pipeline.sourceCheckpoint.Sources != 2 {
-		t.Fatal("admission save lost pending/unread frontier", state, err)
-	}
-	if c.pipeline.sourceCheckpoint.SerializedBytes != len(api.lease.Annotations[logCheckpointAnnotation]) {
-		t.Fatal("checkpoint bytes describe the cache rather than durable state")
-	}
-	if c.cursors["pending"].Time.IsZero() || c.restored[logCheckpointKey("unread")].Time == 0 {
-		t.Fatal("pending identity lost or inactive frontier not retained")
-	}
+	testkit.Require(t, !(err != nil || len(state.Sources) != 2 || c.pipeline.sourceCheckpoint.Sources != 2), "admission save lost pending/unread frontier", state, err)
+	testkit.Require(t, c.pipeline.sourceCheckpoint.SerializedBytes == len(api.lease.Annotations[logCheckpointAnnotation]), "checkpoint bytes describe the cache rather than durable state")
+	testkit.Require(t, !(c.cursors["pending"].Time.IsZero() || c.restored[logCheckpointKey("unread")].Time == 0), "pending identity lost or inactive frontier not retained")
 }
 
 func BenchmarkLogCheckpointCompaction(b *testing.B) {
@@ -661,17 +588,13 @@ func TestLogCheckpointUnprovenReplaySurvivesBudgetsAndAnotherRestart(t *testing.
 		t.Fatal("budget stop erased uncertainty", cur)
 	}
 	state, err := c.checkpointState()
-	if err != nil || !state.Sources[logCheckpointKey(key)].Unproven {
-		t.Fatal("checkpoint erased replay uncertainty", state, err)
-	}
+	testkit.Require(t, !(err != nil || !state.Sources[logCheckpointKey(key)].Unproven), "checkpoint erased replay uncertainty", state, err)
 	replacement := newKubernetesLogCollectorWithClient(NewPipeline(c.pipeline.cfg, nil), c.client)
 	replacement.restored, replacement.replayFloor, replacement.replayFilter = state.Sources, state.ReplayFloor, state.ReplayFilter
 	for range 5 {
 		rotationPoll(t, replacement, target)
 	}
-	if replacement.pipeline.sourceCheckpoint.UnprovenReplays != 1 {
-		t.Fatal("budgeted restart claimed proven recovery", replacement.pipeline.sourceCheckpoint)
-	}
+	testkit.Require(t, replacement.pipeline.sourceCheckpoint.UnprovenReplays == 1, "budgeted restart claimed proven recovery", replacement.pipeline.sourceCheckpoint)
 	if got := rotationMessages(t, replacement.pipeline); !reflect.DeepEqual(got, []string{"retained", "after"}) {
 		t.Fatal("inclusive restart frontier changed", got)
 	}
@@ -688,12 +611,8 @@ func TestLogCheckpointRetentionResetDoesNotKeepObsoleteWitness(t *testing.T) {
 	replacement.clock = func() time.Time { return time.Now().UTC().Add(20 * time.Minute) }
 	rotated.Store(true)
 	rotationPoll(t, replacement, target)
-	if replacement.pipeline.kubernetesLogCursorGaps.Load() != 1 || replacement.pipeline.sourceGapReceipts[0].Reason != "retention_window" {
-		t.Fatal("obsolete witness fabricated a second rotation gap", replacement.pipeline.sourceGapReceipts)
-	}
-	if replacement.pipeline.sourceCheckpoint.UnprovenReplays != 1 {
-		t.Fatal("retention reset claimed proven checkpoint replay")
-	}
+	testkit.Require(t, !(replacement.pipeline.kubernetesLogCursorGaps.Load() != 1 || replacement.pipeline.sourceGapReceipts[0].Reason != "retention_window"), "obsolete witness fabricated a second rotation gap", replacement.pipeline.sourceGapReceipts)
+	testkit.Require(t, replacement.pipeline.sourceCheckpoint.UnprovenReplays == 1, "retention reset claimed proven checkpoint replay")
 }
 
 func TestLogCheckpointCompactedMembershipHasNoFalseNegatives(t *testing.T) {
@@ -704,9 +623,7 @@ func TestLogCheckpointCompactedMembershipHasNoFalseNegatives(t *testing.T) {
 	}
 	for i := range 10000 {
 		cur := c.restoreCursor(fmt.Sprint(i), now)
-		if cur.Time.UnixNano() != c.replayFloor || !cur.RecoveringRotation {
-			t.Fatal("compacted identity lost its recovery floor", i)
-		}
+		testkit.Require(t, !(cur.Time.UnixNano() != c.replayFloor || !cur.RecoveringRotation), "compacted identity lost its recovery floor", i)
 	}
 	// Negative membership permits the ordinary first-discovery lookback. A
 	// false positive only causes conservative replay, never a skipped frontier.
@@ -749,9 +666,7 @@ func TestLogCheckpointCompactionPreservesMembershipAcrossChurnAndSaturation(t *t
 		c := &kubernetesLogCollector{restored: restored, replayFloor: state.ReplayFloor, replayFilter: state.ReplayFilter}
 		for identity, at := range original {
 			cur := c.restoreCursor(identity, now)
-			if cur.Time.UnixNano() > at || !cur.RecoveringRotation {
-				t.Fatal("churn silently advanced a frontier", identity)
-			}
+			testkit.Require(t, !(cur.Time.UnixNano() > at || !cur.RecoveringRotation), "churn silently advanced a frontier", identity)
 		}
 	}
 	for i := range state.ReplayFilter {
@@ -759,9 +674,7 @@ func TestLogCheckpointCompactionPreservesMembershipAcrossChurnAndSaturation(t *t
 	}
 	c := &kubernetesLogCollector{replayFloor: state.ReplayFloor, replayFilter: state.ReplayFilter}
 	cur := c.restoreCursor("previously-unseen-source", now)
-	if cur.Time.UnixNano() != state.ReplayFloor || !cur.RecoveryUnproven {
-		t.Fatal("saturated membership claimed proven recovery", cur)
-	}
+	testkit.Require(t, !(cur.Time.UnixNano() != state.ReplayFloor || !cur.RecoveryUnproven), "saturated membership claimed proven recovery", cur)
 	for _, filter := range [][]byte{nil, make([]byte, 1)} {
 		state.ReplayFilter = filter
 		raw, _ := json.Marshal(state)
@@ -778,9 +691,7 @@ func TestLogCheckpointCompactsAcknowledgedCompleteSourcesWithoutReplayFloor(t *t
 		state.Sources[logCheckpointKey(fmt.Sprint(i))] = logCheckpointPosition{Time: now.UnixNano(), Visited: now.Unix(), Complete: true}
 	}
 	state, err := compactLogCheckpoint(state)
-	if err != nil || len(state.Sources) > logCheckpointSources || state.ReplayFloor != 0 || len(state.ReplayFilter) != 0 {
-		t.Fatal("completed-only churn created unread replay state", err)
-	}
+	testkit.Require(t, !(err != nil || len(state.Sources) > logCheckpointSources || state.ReplayFloor != 0 || len(state.ReplayFilter) != 0), "completed-only churn created unread replay state", err)
 }
 
 func TestLogCheckpointConfigurationRequiresPairAndDelivery(t *testing.T) {
@@ -788,9 +699,7 @@ func TestLogCheckpointConfigurationRequiresPairAndDelivery(t *testing.T) {
 		{LogCheckpointName: "positions"}, {LogCheckpointNamespace: "system"},
 		{KubernetesLogsEnabled: true, LogCheckpointNamespace: "system", LogCheckpointName: "positions"},
 	} {
-		if cfg.Validate() == nil {
-			t.Fatal("invalid durable collection config accepted")
-		}
+		testkit.Require(t, cfg.Validate() != nil, "invalid durable collection config accepted")
 	}
 	mustNoErr(t, (Config{KubernetesLogsEnabled: true, LogCheckpointNamespace: "system", LogCheckpointName: "positions", LokiURL: "http://logs.example.test"}).Validate())
 }
@@ -800,9 +709,7 @@ func TestLogCheckpointRollingSuccessorWaitsAndReleasesPinnedFrontier(t *testing.
 	owner := checkpointStore(t, api)
 	now := time.Now().UTC()
 	state, ok, err := owner.acquire(t.Context(), now)
-	if err != nil || !ok {
-		t.Fatal(ok, err)
-	}
+	testkit.Require(t, !(err != nil || !ok), ok, err)
 	var discoveries atomic.Int64
 	c, p := coverageCollector(t, Config{Enabled: true, KubernetesLogPollInterval: 200 * time.Millisecond, QueueSize: 32}, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/pods" {
@@ -823,9 +730,7 @@ func TestLogCheckpointRollingSuccessorWaitsAndReleasesPinnedFrontier(t *testing.
 		t.Helper()
 		deadline := time.Now().Add(5 * time.Second)
 		for !match() {
-			if time.Now().After(deadline) {
-				t.Fatal("collector condition did not converge")
-			}
+			testkit.Require(t, !time.Now().After(deadline), "collector condition did not converge")
 			time.Sleep(time.Millisecond)
 		}
 	}
@@ -834,9 +739,7 @@ func TestLogCheckpointRollingSuccessorWaitsAndReleasesPinnedFrontier(t *testing.
 		defer p.sourceObservationMu.Unlock()
 		return p.sourceCheckpoint.State == "standby"
 	})
-	if discoveries.Load() != 0 {
-		t.Fatal("standby collector performed source I/O")
-	}
+	testkit.Require(t, discoveries.Load() == 0, "standby collector performed source I/O")
 	mustNoErr(t, owner.save(t.Context(), state, now, true))
 	wait(func() bool { return p.received.Load() > 0 })
 	cancel()
@@ -847,12 +750,8 @@ func TestLogCheckpointRollingSuccessorWaitsAndReleasesPinnedFrontier(t *testing.
 	}
 	api.mu.Lock()
 	defer api.mu.Unlock()
-	if api.lease.Spec.HolderIdentity == nil || *api.lease.Spec.HolderIdentity != "" {
-		t.Fatal("graceful shutdown did not release ownership")
-	}
+	testkit.Require(t, !(api.lease.Spec.HolderIdentity == nil || *api.lease.Spec.HolderIdentity != ""), "graceful shutdown did not release ownership")
 	saved, err := decodeLogCheckpoint(api.lease.Annotations[logCheckpointAnnotation])
 	key := logCheckpointKey(logTargetKey(kubernetesLogTarget{pod: runningLogPod("source"), container: "app"}))
-	if err != nil || saved.Sources[key].Time > now.UnixNano() || saved.Sources[key].Complete {
-		t.Fatal("queued payload was lost on handover", saved, err)
-	}
+	testkit.Require(t, !(err != nil || saved.Sources[key].Time > now.UnixNano() || saved.Sources[key].Complete), "queued payload was lost on handover", saved, err)
 }

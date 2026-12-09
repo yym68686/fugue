@@ -10,6 +10,7 @@ import (
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestDNSPhysicalAliasRankChangeDoesNotVetoSharedRouteProof(t *testing.T) {
@@ -42,16 +43,10 @@ func TestDNSPhysicalAliasRankChangeDoesNotVetoSharedRouteProof(t *testing.T) {
 			old := &dnsServingState{payload: previous, record: dnsServingCheckpoint{Candidate: dnsPlatformCandidate{Release: model.PlatformArtifactRelease{ID: "old", ReleasedAt: now.Add(-time.Minute)}}}}
 			bridge := &dnsReleaseBridge{payload: next, candidate: dnsPlatformCandidate{Release: model.PlatformArtifactRelease{ID: "new", ReleasedAt: now}}}
 			for _, probe := range plan.Probes {
-				if compatibleDNSReleaseProbes(old, bridge)[probe.ID] != (scenario == "ranking") {
-					t.Fatal("shared alias proof compatibility mismatch", scenario)
-				}
+				testkit.Require(t, compatibleDNSReleaseProbes(old, bridge)[probe.ID] == (scenario == "ranking"), "shared alias proof compatibility mismatch", scenario)
 			}
-			if dnsTransitionRecords(old, bridge)[alias.Name] {
-				t.Fatal("old proof path authorized changed alias selection")
-			}
-			if string(mustDNSJSON(t, previous)) != string(raw) {
-				t.Fatal("retained alias selection mutated")
-			}
+			testkit.Require(t, !(dnsTransitionRecords(old, bridge)[alias.Name]), "old proof path authorized changed alias selection")
+			testkit.Require(t, string(mustDNSJSON(t, previous)) == string(raw), "retained alias selection mutated")
 		})
 	}
 }
@@ -116,24 +111,16 @@ func TestDNSUnifiedWeightChangeRetainsOnlyOriginalSelectionAuthority(t *testing.
 			bridge := &dnsReleaseBridge{payload: next, candidate: dnsPlatformCandidate{Release: model.PlatformArtifactRelease{ID: "new", ReleasedAt: now}}}
 			allowed := compatibleDNSReleaseProbes(old, bridge)
 			for _, probe := range plan.Probes {
-				if allowed[probe.ID] != (scenario == "migration" || scenario == "promotion") {
-					t.Fatal("proof compatibility changed authority", scenario, allowed)
-				}
+				testkit.Require(t, allowed[probe.ID] == (scenario == "migration" || scenario == "promotion"), "proof compatibility changed authority", scenario, allowed)
 			}
-			if dnsTransitionRecords(old, bridge)[record.Name] {
-				t.Fatal("proof refresh authorized successor selection")
-			}
-			if string(mustDNSJSON(t, previous)) != string(raw) {
-				t.Fatal("proof comparison altered old weights or lease")
-			}
+			testkit.Require(t, !(dnsTransitionRecords(old, bridge)[record.Name]), "proof refresh authorized successor selection")
+			testkit.Require(t, string(mustDNSJSON(t, previous)) == string(raw), "proof comparison altered old weights or lease")
 			counts := map[string]int{}
 			for bucket := 0; bucket < 10000; bucket++ {
 				ordered, _ := edgeDNSOrderedCandidatesWithDecision(record, businessBucketHint(bucket), now, false)
 				counts[ordered[0].EdgeID]++
 			}
-			if counts["edge-a"] != 50 || counts["edge-b"] != 9950 {
-				t.Fatal("successor changed retained execution", counts)
-			}
+			testkit.Require(t, !(counts["edge-a"] != 50 || counts["edge-b"] != 9950), "successor changed retained execution", counts)
 		})
 	}
 }
@@ -184,18 +171,14 @@ func TestDNSBusinessObservationRenewalPreservesOriginalAuthorization(t *testing.
 			bridge := &dnsReleaseBridge{payload: next, candidate: dnsPlatformCandidate{Release: model.PlatformArtifactRelease{ID: "new", ReleasedAt: now}}}
 			allowed := compatibleDNSReleaseProbes(old, bridge)
 			for _, probe := range plan.Probes {
-				if allowed[probe.ID] != (scenario == "evidence renewal") {
-					t.Fatalf("unexpected proof compatibility for %s: %v", scenario, allowed)
-				}
+				testkit.Requiref(t, allowed[probe.ID] == (scenario == "evidence renewal"), "unexpected proof compatibility for %s: %v", scenario, allowed)
 			}
 			if after, _ := json.Marshal(previous); string(after) != string(raw) {
 				t.Fatal("comparison mutated retained authorization or evidence lease")
 			}
 			original := record.AnswerPolicy.PhysicalSelection.BusinessAllocation
 			ordered, _ := edgeDNSOrderedCandidatesWithDecision(record, businessBucketHint(0), original.ValidUntil, false)
-			if len(ordered) == 0 || ordered[0].EdgeID != original.Policy.BaselineEdgeID {
-				t.Fatal("renewal prolonged expired allocation")
-			}
+			testkit.Require(t, !(len(ordered) == 0 || ordered[0].EdgeID != original.Policy.BaselineEdgeID), "renewal prolonged expired allocation")
 		})
 	}
 }
@@ -210,13 +193,9 @@ func TestDNSBusinessBridgePrivateArtifactReplay(t *testing.T) {
 		raw, err := os.ReadFile(directory + "/" + name + ".json")
 		mustNoErr(t, err)
 		var artifact model.PlatformArtifact
-		if json.Unmarshal(raw, &artifact) != nil {
-			t.Fatal("invalid private artifact")
-		}
+		testkit.Require(t, json.Unmarshal(raw, &artifact) == nil, "invalid private artifact")
 		content, err := json.Marshal(artifact.Content)
-		if err != nil || json.Unmarshal(content, &payloads[index]) != nil {
-			t.Fatal("invalid private payload")
-		}
+		testkit.Require(t, !(err != nil || json.Unmarshal(content, &payloads[index]) != nil), "invalid private payload")
 	}
 	stamp := time.Now()
 	previous := &dnsServingState{payload: payloads[0], record: dnsServingCheckpoint{Candidate: dnsPlatformCandidate{Release: model.PlatformArtifactRelease{ID: "previous", ReleasedAt: stamp.Add(-time.Minute)}}}}
@@ -231,9 +210,7 @@ func TestDNSBusinessBridgePrivateArtifactReplay(t *testing.T) {
 				continue
 			}
 			if os.Getenv("FUGUE_DNS_BRIDGE_PRIVATE_MIGRATION") == "1" {
-				if records[record.Name] {
-					t.Fatal("migration authorized new selection through retained proof path")
-				}
+				testkit.Require(t, !(records[record.Name]), "migration authorized new selection through retained proof path")
 				for _, requirement := range payloads[0].Plan.Records {
 					if requirement.Hostname == record.Name {
 						for _, target := range requirement.Targets {
@@ -261,7 +238,5 @@ func TestDNSBusinessBridgePrivateArtifactReplay(t *testing.T) {
 			checked++
 		}
 	}
-	if checked == 0 || reflect.DeepEqual(dnsBridgeQueries(payloads[0].Queries), dnsBridgeQueries(payloads[1].Queries)) {
-		t.Fatal("private replay did not exercise record-scoped compatibility differences")
-	}
+	testkit.Require(t, !(checked == 0 || reflect.DeepEqual(dnsBridgeQueries(payloads[0].Queries), dnsBridgeQueries(payloads[1].Queries))), "private replay did not exercise record-scoped compatibility differences")
 }

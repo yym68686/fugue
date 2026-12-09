@@ -12,6 +12,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	storagev1 "k8s.io/api/storage/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -177,13 +178,9 @@ func TestStoragePlacementRejectsCSIOnlyNodeAndAllowsDisklessManager(t *testing.T
 	f.pods = []kubePod{pod}
 	svc := &Service{newKubeClient: func(string) (*kubeClient, error) { return f.client, nil }}
 	node, found, err := svc.selectManagedAppNode(context.Background(), app, runtime.SchedulingConstraints{NodeSelector: map[string]string{runtime.SharedPoolLabelKey: runtime.SharedPoolLabelValue}}, plan)
-	if err != nil || !found || node != "storage-ready" {
-		t.Fatalf("selected %q found=%t err=%v", node, found, err)
-	}
+	testkit.Requiref(t, !(err != nil || !found || node != "storage-ready"), "selected %q found=%t err=%v", node, found, err)
 	_, _, err = svc.selectManagedAppNode(context.Background(), app, schedulingPinnedToNode(runtime.SchedulingConstraints{}, "compute-only"), plan)
-	if err == nil {
-		t.Fatal("explicit incompatible pin was silently broadened")
-	}
+	testkit.Require(t, err != nil, "explicit incompatible pin was silently broadened")
 }
 
 func TestStoragePlacementFailsClosedAndHonorsAttachmentOwnership(t *testing.T) {
@@ -230,9 +227,7 @@ func TestStoragePlacementFailsClosedAndHonorsAttachmentOwnership(t *testing.T) {
 			}
 			plan, err := loadStoragePlacement(context.Background(), f.client, "tenant", []storageClaimRequest{{Name: "data", Class: "network-storage"}})
 			if wantError {
-				if err == nil {
-					t.Fatal("missing evidence accepted")
-				}
+				testkit.Require(t, err != nil, "missing evidence accepted")
 				return
 			}
 			mustNoErr(t, err)
@@ -252,21 +247,13 @@ func TestStoragePlacementIntersectsAllPVTermsAndClaims(t *testing.T) {
 		return corev1.NodeSelectorTerm{MatchExpressions: []corev1.NodeSelectorRequirement{{Key: key, Operator: corev1.NodeSelectorOpIn, Values: []string{value}}}}
 	}
 	p := &storagePlacement{claims: []storagePlacementClaim{makeClaim("one", term(kubeHostnameLabelKey, "compute-only"), term(kubeHostnameLabelKey, "storage-ready")), makeClaim("two", term("topology.kubernetes.io/zone", "compute-only"))}}
-	if p.rejection(n) == "" {
-		t.Fatal("two incompatible claims were treated as alternatives")
-	}
+	testkit.Require(t, p.rejection(n) != "", "two incompatible claims were treated as alternatives")
 	p.claims = p.claims[:1]
-	if p.rejection(n) != "" {
-		t.Fatal("OR nodeSelectorTerms were interpreted as AND")
-	}
+	testkit.Require(t, p.rejection(n) == "", "OR nodeSelectorTerms were interpreted as AND")
 	p.claims[0] = makeClaim("one", corev1.NodeSelectorTerm{MatchExpressions: []corev1.NodeSelectorRequirement{{Key: kubeHostnameLabelKey, Operator: corev1.NodeSelectorOpIn, Values: []string{"storage-ready"}}, {Key: "topology.kubernetes.io/zone", Operator: corev1.NodeSelectorOpIn, Values: []string{"compute-only"}}}})
-	if p.rejection(n) == "" {
-		t.Fatal("AND expressions were not all enforced")
-	}
+	testkit.Require(t, p.rejection(n) != "", "AND expressions were not all enforced")
 	p.claims[0] = makeClaim("one", corev1.NodeSelectorTerm{MatchFields: []corev1.NodeSelectorRequirement{{Key: "metadata.name", Operator: corev1.NodeSelectorOpIn, Values: []string{"compute-only"}}}})
-	if p.rejection(n) == "" {
-		t.Fatal("metadata.name node field ignored")
-	}
+	testkit.Require(t, p.rejection(n) != "", "metadata.name node field ignored")
 }
 
 func TestStoragePlacementNewPVCRespectsDelayedBindingAndTopology(t *testing.T) {
@@ -277,12 +264,8 @@ func TestStoragePlacementNewPVCRespectsDelayedBindingAndTopology(t *testing.T) {
 	f.class.AllowedTopologies = []corev1.TopologySelectorTerm{{MatchLabelExpressions: []corev1.TopologySelectorLabelRequirement{{Key: kubeHostnameLabelKey, Values: []string{"compute-only"}}}}}
 	plan, err := loadStoragePlacement(context.Background(), f.client, "tenant", []storageClaimRequest{{Name: "new-data", Class: "network-storage"}})
 	mustNoErr(t, err)
-	if plan.rejection(storageFixtureNode("storage-ready")) == "" {
-		t.Fatal("allowedTopologies ignored")
-	}
-	if f.reads["/apis/storage.k8s.io/v1/volumeattachments"] > 0 {
-		t.Fatal("new delayed-binding PVC incorrectly required an existing attachment")
-	}
+	testkit.Require(t, plan.rejection(storageFixtureNode("storage-ready")) != "", "allowedTopologies ignored")
+	testkit.Require(t, f.reads["/apis/storage.k8s.io/v1/volumeattachments"] <= 0, "new delayed-binding PVC incorrectly required an existing attachment")
 }
 
 func TestStoragePlacementBoundNonCSIVolumeDoesNotRequireCSINode(t *testing.T) {
@@ -334,9 +317,7 @@ func TestManagedStoragePlacementValidatesOwnedRuntimeAndPreservesServingNode(t *
 	app.Spec.RuntimeID = model.DefaultManagedRuntimeID
 	scheduling, err := svc.managedSchedulingConstraintsForApp(context.Background(), app)
 	mustNoErr(t, err)
-	if scheduling.NodeSelector[kubeHostnameLabelKey] != "storage-ready" {
-		t.Fatal(scheduling)
-	}
+	testkit.Require(t, scheduling.NodeSelector[kubeHostnameLabelKey] == "storage-ready", scheduling)
 	var pod kubePod
 	pod.Metadata.Name = runtime.RuntimeAppResourceName(app) + "-ready"
 	pod.Spec.NodeName = "compute-only"

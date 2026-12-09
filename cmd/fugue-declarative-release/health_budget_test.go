@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/declarativerelease"
+	"fugue/internal/testkit"
 )
 
 func TestDeclaredHealthBudgetPreservesDefaultAndOuterCancellation(t *testing.T) {
@@ -46,9 +47,7 @@ func TestReleaseExecutionBudgetIncludesForwardAndRollbackHealth(t *testing.T) {
 				release.Transition = &declarativerelease.Transition{EdgeGroupAB: &declarativerelease.EdgeGroupABTransition{}}
 			}
 			got := releaseExecutionTimeout(release, 120*time.Second)
-			if got != tc.want || got+2*componentLeaseFinalizationTimeout >= time.Duration(componentLeaseDurationSeconds)*time.Second {
-				t.Fatalf("unsafe execution budget %v; want %v and time for lease finalization", got, tc.want)
-			}
+			testkit.Requiref(t, !(got != tc.want || got+2*componentLeaseFinalizationTimeout >= time.Duration(componentLeaseDurationSeconds)*time.Second), "unsafe execution budget %v; want %v and time for lease finalization", got, tc.want)
 		})
 	}
 }

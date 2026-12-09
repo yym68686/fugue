@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestRecoverAppDeployBaselineNormalizesLegacyManagedRuntimeImage(t *testing.T) {
@@ -29,10 +30,6 @@ func TestRecoverAppDeployBaselineNormalizesLegacyManagedRuntimeImage(t *testing.
 	spec, source, err := server.recoverAppDeployBaseline(app)
 	mustNoErr(t, err)
 	want := "registry.fugue.internal:5000/fugue-apps/demo@sha256:abc123"
-	if spec.Image != want {
-		t.Fatalf("expected normalized image %q, got %q", want, spec.Image)
-	}
-	if source == nil || source.ResolvedImageRef != app.Source.ResolvedImageRef {
-		t.Fatalf("expected source to be preserved, got %#v", source)
-	}
+	testkit.Requiref(t, spec.Image == want, "expected normalized image %q, got %q", want, spec.Image)
+	testkit.Requiref(t, !(source == nil || source.ResolvedImageRef != app.Source.ResolvedImageRef), "expected source to be preserved, got %#v", source)
 }

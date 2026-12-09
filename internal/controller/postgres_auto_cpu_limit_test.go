@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestManagedPostgresCPULimitPressure(t *testing.T) {
@@ -112,11 +113,7 @@ func TestManagedPostgresCPULimitBoundAndCooldown(t *testing.T) {
 	now := time.Now()
 	recent := model.Operation{ServiceID: "svc", Type: model.OperationTypeDatabaseResize, RequestedByID: managedPostgresAutoCPULimitActor + "/digest/100", Status: model.OperationStatusCompleted, UpdatedAt: now.Add(-7 * time.Minute)}
 	ops := []model.Operation{recent}
-	if !managedPostgresCPULimitCoolingDown(ops, "svc", now) || managedPostgresCPULimitCoolingDown(ops, "other", now) || managedPostgresCPULimitCoolingDown(ops, "svc", now.Add(6*time.Minute)) {
-		t.Fatal("wrong success cool down")
-	}
+	testkit.Require(t, !(!managedPostgresCPULimitCoolingDown(ops, "svc", now) || managedPostgresCPULimitCoolingDown(ops, "other", now) || managedPostgresCPULimitCoolingDown(ops, "svc", now.Add(6*time.Minute))), "wrong success cool down")
 	ops[0].Status = model.OperationStatusFailed
-	if !managedPostgresCPULimitCoolingDown(ops, "svc", now.Add(6*time.Minute)) || managedPostgresCPULimitCoolingDown(ops, "svc", now.Add(time.Hour)) {
-		t.Fatal("wrong failure backoff")
-	}
+	testkit.Require(t, !(!managedPostgresCPULimitCoolingDown(ops, "svc", now.Add(6*time.Minute)) || managedPostgresCPULimitCoolingDown(ops, "svc", now.Add(time.Hour))), "wrong failure backoff")
 }

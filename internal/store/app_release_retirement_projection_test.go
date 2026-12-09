@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/model"
 	retirement "fugue/internal/releaseretirement/contract"
+	"fugue/internal/testkit"
 )
 
 func TestReleaseRetirementPortRejectsEmptyScope(t *testing.T) {
@@ -74,9 +75,7 @@ func TestReleaseRetirementStatePreservesDrainConfigurationAndAllFacts(t *testing
 			bound = release
 		}
 	}
-	if bound.ID == "" {
-		t.Fatal("retired fixture missing")
-	}
+	testkit.Require(t, bound.ID != "", "retired fixture missing")
 
 	full, err = s.ListAppReleases(filter)
 	mustNoErr(t, err)
@@ -94,9 +93,7 @@ func TestReleaseRetirementStatePreservesDrainConfigurationAndAllFacts(t *testing
 		}
 	}
 	after, err := s.ListAppReleases(filter)
-	if err != nil || !reflect.DeepEqual(after, full) {
-		t.Fatal("retirement read changed retained snapshots", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(after, full)), "retirement read changed retained snapshots", err)
 	if other, err := s.AppReleaseRetirement("other-tenant", app.ID).List(t.Context()); err != nil || len(other) != 0 {
 		t.Fatal("cross-tenant retirement read", err)
 	}

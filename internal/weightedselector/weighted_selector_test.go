@@ -1,6 +1,7 @@
 package weightedselector
 
 import "testing"
+import "fugue/internal/testkit"
 
 func TestSelectIsDeterministicAndSkipsInactiveCandidates(t *testing.T) {
 	t.Parallel()
@@ -11,19 +12,11 @@ func TestSelectIsDeterministicAndSkipsInactiveCandidates(t *testing.T) {
 		{ID: "candidate", Weight: 10, Active: true},
 	}
 	first, ok := Select(candidates, "request-123")
-	if !ok {
-		t.Fatal("expected weighted selection")
-	}
+	testkit.Require(t, ok, "expected weighted selection")
 	second, ok := Select(candidates, "request-123")
-	if !ok || first != second {
-		t.Fatalf("selection must be deterministic: first=%+v second=%+v ok=%t", first, second, ok)
-	}
-	if first.SelectedID == "inactive" || first.TotalWeight != 100 {
-		t.Fatalf("unexpected weighted selection: %+v", first)
-	}
-	if first.SelectedID == "stable" && candidates[first.Index].ID != " stable " {
-		t.Fatalf("selection index no longer references the original candidate: %+v", first)
-	}
+	testkit.Requiref(t, !(!ok || first != second), "selection must be deterministic: first=%+v second=%+v ok=%t", first, second, ok)
+	testkit.Requiref(t, !(first.SelectedID == "inactive" || first.TotalWeight != 100), "unexpected weighted selection: %+v", first)
+	testkit.Requiref(t, !(first.SelectedID == "stable" && candidates[first.Index].ID != " stable "), "selection index no longer references the original candidate: %+v", first)
 }
 
 func TestSelectRejectsCandidatesWithoutPositiveActiveWeight(t *testing.T) {

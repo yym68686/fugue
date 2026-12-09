@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/declarativerelease"
+	"fugue/internal/testkit"
 )
 
 func interruptedCommitSnapshot(t *testing.T, now time.Time) Snapshot {
@@ -33,9 +34,7 @@ func interruptedDeploymentSnapshot(t *testing.T, now time.Time) Snapshot {
 
 func TestInterruptedDeploymentRecoveryIsLimitedToExactFailedRollingSuccessor(t *testing.T) {
 	now := time.Now().UTC()
-	if !CommittedMonitorRecoveryEligible(interruptedDeploymentSnapshot(t, now)) {
-		t.Fatal("exact interrupted rolling Deployment could not enter read-only recovery")
-	}
+	testkit.Require(t, CommittedMonitorRecoveryEligible(interruptedDeploymentSnapshot(t, now)), "exact interrupted rolling Deployment could not enter read-only recovery")
 	for name, change := range map[string]func(*Snapshot){
 		"nonrolling":       func(s *Snapshot) { s.Bundle.Release.Workload.RolloutMode = "recreate" },
 		"first install":    func(s *Snapshot) { s.Bundle.Prepared.LKG.Present = false },
@@ -52,18 +51,14 @@ func TestInterruptedDeploymentRecoveryIsLimitedToExactFailedRollingSuccessor(t *
 		t.Run(name, func(t *testing.T) {
 			s := interruptedDeploymentSnapshot(t, now)
 			change(&s)
-			if CommittedMonitorRecoveryEligible(s) {
-				t.Fatal("unproven Deployment admitted to recovery")
-			}
+			testkit.Require(t, !CommittedMonitorRecoveryEligible(s), "unproven Deployment admitted to recovery")
 		})
 	}
 }
 
 func TestCommittedRecoveryRequiresExactCandidateAndHealthyServingLayers(t *testing.T) {
 	now := time.Now().UTC()
-	if !CommittedMonitorRecoveryEligible(interruptedCommitSnapshot(t, now)) {
-		t.Fatal("interrupted publication cannot be reconciled")
-	}
+	testkit.Require(t, CommittedMonitorRecoveryEligible(interruptedCommitSnapshot(t, now)), "interrupted publication cannot be reconciled")
 	for name, change := range map[string]func(*Snapshot){
 		"unmanaged":               func(s *Snapshot) { s.Managed = false },
 		"missing candidate":       func(s *Snapshot) { s.DesiredRecordMissing = true },
@@ -86,9 +81,7 @@ func TestCommittedRecoveryRequiresExactCandidateAndHealthyServingLayers(t *testi
 		t.Run(name, func(t *testing.T) {
 			s := interruptedCommitSnapshot(t, now)
 			change(&s)
-			if CommittedMonitorRecoveryEligible(s) {
-				t.Fatal("unproven recovery admitted")
-			}
+			testkit.Require(t, !CommittedMonitorRecoveryEligible(s), "unproven recovery admitted")
 		})
 	}
 }
@@ -126,24 +119,14 @@ func TestInterruptedCommitRecoveryNeverRollsOrOverwritesFreshMetadata(t *testing
 			defer controller.queue.ShutDown()
 			controller.now = func() time.Time { return now }
 			err = controller.Reconcile(context.Background(), s.Key)
-			if exec.rollouts != 0 || exec.repairs != 0 || exec.rollbacks != 0 || store.lkgCAS != 0 {
-				t.Fatal("metadata recovery mutated traffic")
-			}
+			testkit.Require(t, !(exec.rollouts != 0 || exec.repairs != 0 || exec.rollbacks != 0 || store.lkgCAS != 0), "metadata recovery mutated traffic")
 			if scenario == "shadow" {
-				if exec.calls != 0 {
-					t.Fatal("shadow attempted recovery")
-				}
+				testkit.Require(t, exec.calls == 0, "shadow attempted recovery")
 				return
 			}
-			if exec.calls != 1 || store.status.State != "" {
-				t.Fatal("recovery overwrote metadata using stale snapshot")
-			}
-			if (err == nil) != (scenario == "verified") {
-				t.Fatalf("wrong recovery result: %v", err)
-			}
-			if scenario == "verified" && controller.queue.Len() != 1 {
-				t.Fatal("did not schedule fresh status read")
-			}
+			testkit.Require(t, !(exec.calls != 1 || store.status.State != ""), "recovery overwrote metadata using stale snapshot")
+			testkit.Requiref(t, (err == nil) == (scenario == "verified"), "wrong recovery result: %v", err)
+			testkit.Require(t, !(scenario == "verified" && controller.queue.Len() != 1), "did not schedule fresh status read")
 		})
 	}
 }
@@ -167,27 +150,19 @@ func TestCommittedRecoveryResumesExactVerifiedMonitorBeforeDesiredCAS(t *testing
 	record, err := NewReleaseRecord(key, bundle.Prepared.ConfigSHA, artifact.TopDigest, bundle.Prepared.Forward.ManifestDigest, otherDigest, canonical.HealthContractDigest)
 	mustNoErr(t, err)
 	s := Snapshot{Key: key, Managed: true, Record: record, Bundle: bundle, CurrentMonitorData: data, CurrentRecordDigest: canonical.RecordDigest, LastSuccessfulLKG: canonical.RecordDigest, Desired: DesiredRelease{Component: key.Component, Group: key.Group, RecordDigest: record.RecordDigest}, Health: testHealth(HealthHealthy, HealthHealthy, HealthHealthy, now)}
-	if !CommittedMonitorRecoveryEligible(s) {
-		t.Fatal("exact persisted monitor cannot finish Desired CAS")
-	}
+	testkit.Require(t, CommittedMonitorRecoveryEligible(s), "exact persisted monitor cannot finish Desired CAS")
 	s.CurrentRecordDigest = record.RecordDigest
 	s.LastSuccessfulLKG = record.RecordDigest
-	if CommittedMonitorRecoveryEligible(s) {
-		t.Fatal("verified published candidate attempted redundant recovery")
-	}
+	testkit.Require(t, !CommittedMonitorRecoveryEligible(s), "verified published candidate attempted redundant recovery")
 	s.Record = canonical
 	s.Desired.RecordDigest = canonical.RecordDigest
 	s.CurrentRecordDigest = canonical.RecordDigest
 	s.LastSuccessfulLKG = canonical.RecordDigest
-	if CommittedMonitorRecoveryEligible(s) {
-		t.Fatal("settled canonical record attempted recovery again")
-	}
+	testkit.Require(t, !CommittedMonitorRecoveryEligible(s), "settled canonical record attempted recovery again")
 	s.Record = record
 	s.Desired.RecordDigest = record.RecordDigest
 	s.CurrentRecordDigest = record.RecordDigest
 	s.LastSuccessfulLKG = record.RecordDigest
 	s.Bundle.Files["forward.json"] = []byte(`{}`)
-	if CommittedMonitorRecoveryEligible(s) {
-		t.Fatal("different execution accepted")
-	}
+	testkit.Require(t, !CommittedMonitorRecoveryEligible(s), "different execution accepted")
 }

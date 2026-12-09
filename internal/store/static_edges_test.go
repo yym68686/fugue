@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestStaticEdgeRegistrationTenantAndProjectBoundaries(t *testing.T) {
@@ -43,14 +44,10 @@ func TestStaticEdgeRegistrationTenantAndProjectBoundaries(t *testing.T) {
 		{TenantID: owner.ID, ProjectID: otherProject.ID, PlatformAdmin: true},
 	} {
 		listed, err := s.ListStaticEdgeRegistrations(filter)
-		if err != nil || listed == nil || len(listed) != 0 {
-			t.Fatalf("filtered list must be an empty array: filter=%+v registrations=%+v err=%v", filter, listed, err)
-		}
+		testkit.Requiref(t, !(err != nil || listed == nil || len(listed) != 0), "filtered list must be an empty array: filter=%+v registrations=%+v err=%v", filter, listed, err)
 	}
 	visible, err := s.ListStaticEdgeRegistrations(StaticEdgeRegistrationFilter{TenantID: owner.ID, PlatformAdmin: true})
-	if err != nil || len(visible) != 1 || visible[0].ID != created.ID {
-		t.Fatalf("owner registration missing: registrations=%+v err=%v", visible, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(visible) != 1 || visible[0].ID != created.ID), "owner registration missing: registrations=%+v err=%v", visible, err)
 	if _, err := s.GetStaticEdgeRegistration(created.ID, other.ID, false); err != ErrNotFound {
 		t.Fatalf("other tenant read must be hidden, got %v", err)
 	}

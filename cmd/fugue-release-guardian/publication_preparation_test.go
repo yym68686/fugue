@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/edgegroupfront"
 	"fugue/internal/releaseguardian"
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -17,9 +18,7 @@ import (
 func TestPreparedWorkerPublicationRequiresAppliedNonCandidate(t *testing.T) {
 	target := releaseguardian.FrontAuthorityTarget{GroupID: "edge-group-fixture", FrontBundleGeneration: "config.p7.r4"}
 	base := authorityWorkerHealth{Status: "ok", Healthy: true, EdgeGroupID: target.GroupID, BundleVersion: target.FrontBundleGeneration, ServingGeneration: "config", PublicationSequence: 7, CaddyAppliedVersion: target.FrontBundleGeneration}
-	if !preparedWorkerPublicationReady(base, target) {
-		t.Fatal("exact applied publication rejected")
-	}
+	testkit.Require(t, preparedWorkerPublicationReady(base, target), "exact applied publication rejected")
 	for name, change := range map[string]func(*authorityWorkerHealth){
 		"candidate":   func(h *authorityWorkerHealth) { h.CandidateBundleLoaded = true },
 		"unapplied":   func(h *authorityWorkerHealth) { h.CaddyAppliedVersion = "" },
@@ -34,9 +33,7 @@ func TestPreparedWorkerPublicationRequiresAppliedNonCandidate(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := base
 			change(&h)
-			if preparedWorkerPublicationReady(h, target) {
-				t.Fatal("unproven target may activate")
-			}
+			testkit.Require(t, !preparedWorkerPublicationReady(h, target), "unproven target may activate")
 		})
 	}
 }

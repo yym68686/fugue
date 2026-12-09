@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestEligibleDiscoveryEdgeNodesFiltersAndSortsWithoutCountrySelection(t *testing.T) {
@@ -18,12 +19,8 @@ func TestEligibleDiscoveryEdgeNodesFiltersAndSortsWithoutCountrySelection(t *tes
 		{ID: "edge-draining", EdgeGroupID: "pool-d", PublicIPv4: "203.0.113.12", Status: model.EdgeHealthHealthy, Healthy: true, Draining: true, RouteBundleVersion: "route-d", CaddyRouteCount: 1, TLSStatus: model.EdgeTLSStatusReady, LastHeartbeatAt: &fresh},
 	}
 	got := eligibleDiscoveryEdgeNodes(nodes, now, nil)
-	if len(got) != 2 || got[0].ID != "edge-a" || got[1].ID != "edge-b" {
-		t.Fatalf("unexpected candidates: %+v", got)
-	}
-	if got[0].Country != "de" || got[1].Country != "us" {
-		t.Fatalf("country must be preserved only as a label: %+v", got)
-	}
+	testkit.Requiref(t, !(len(got) != 2 || got[0].ID != "edge-a" || got[1].ID != "edge-b"), "unexpected candidates: %+v", got)
+	testkit.Requiref(t, !(got[0].Country != "de" || got[1].Country != "us"), "country must be preserved only as a label: %+v", got)
 }
 
 func TestEligibleDiscoveryEdgeNodesRejectsQuarantine(t *testing.T) {

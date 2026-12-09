@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestAutomaticResourceSizingRejectsGenericOperationAdmission(t *testing.T) {
@@ -36,9 +37,7 @@ func TestPGAutomaticResourceSizingUsesHistoricalScanLock(t *testing.T) {
 			t.Error("current writer entered while legacy held the lock")
 			return nil
 		})
-		if acquired || err != nil {
-			t.Errorf("contending current writer acquired=%v err=%v", acquired, err)
-		}
+		testkit.Checkf(t, !(acquired || err != nil), "contending current writer acquired=%v err=%v", acquired, err)
 		return nil
 	}); !got || err != nil {
 		t.Fatalf("legacy lock acquired=%v err=%v", got, err)

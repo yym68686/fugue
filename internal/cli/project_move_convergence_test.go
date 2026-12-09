@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestProjectMovePhysicalNodeLocalizesDatabaseAndRerunsIdempotently(t *testing.T) {
@@ -60,16 +61,12 @@ func TestProjectMovePhysicalNodeLocalizesDatabaseAndRerunsIdempotently(t *testin
 		var out, errOut bytes.Buffer
 		mustNoErr(t, runWithStreams([]string{"--base-url", srv.URL, "--token", "fixture", "project", "move", "sample", "--to", "node-b"}, &out, &errOut))
 	}
-	if localizations != 1 || verifications < 2 {
-		t.Fatalf("localizations=%d verifications=%d", localizations, verifications)
-	}
+	testkit.Requiref(t, !(localizations != 1 || verifications < 2), "localizations=%d verifications=%d", localizations, verifications)
 }
 
 func TestProjectMoveServiceConvergenceRejectsIncompleteCutover(t *testing.T) {
 	service := model.BackingService{Spec: model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{RuntimeID: "destination"}}, RuntimeStatus: &model.BackingServiceRuntimeStatus{Phase: model.ManagedPostgresRuntimePhaseActive, DesiredInstances: 1, ReadyInstances: 1}}
-	if !projectMoveServiceConverged(service, "destination") {
-		t.Fatal("healthy target rejected")
-	}
+	testkit.Require(t, projectMoveServiceConverged(service, "destination"), "healthy target rejected")
 	for _, scenario := range []string{"extra-replica", "no-primary", "wrong-runtime", "resuming", "missing-evidence"} {
 		t.Run(scenario, func(t *testing.T) {
 			copy := service
@@ -87,9 +84,7 @@ func TestProjectMoveServiceConvergenceRejectsIncompleteCutover(t *testing.T) {
 			case "missing-evidence":
 				copy.RuntimeStatus = nil
 			}
-			if projectMoveServiceConverged(copy, "destination") {
-				t.Fatal("incomplete migration reported successful")
-			}
+			testkit.Require(t, !projectMoveServiceConverged(copy, "destination"), "incomplete migration reported successful")
 		})
 	}
 }
@@ -98,12 +93,8 @@ func TestProjectMoveDoesNotSkipUncommittedAppPlacement(t *testing.T) {
 	app := model.App{ID: "app", Spec: model.AppSpec{RuntimeID: "source"}}
 	app.Status.CurrentRuntimeID = "destination"
 	candidates, skipped := planProjectMove([]model.App{app}, "destination")
-	if len(candidates) != 1 || len(skipped) != 0 {
-		t.Fatal("observed placement skipped an uncommitted migration")
-	}
+	testkit.Require(t, !(len(candidates) != 1 || len(skipped) != 0), "observed placement skipped an uncommitted migration")
 	app.Spec.RuntimeID = "destination"
 	candidates, skipped = planProjectMove([]model.App{app}, "destination")
-	if len(candidates) != 0 || len(skipped) != 1 {
-		t.Fatal("committed placement was not idempotent")
-	}
+	testkit.Require(t, !(len(candidates) != 0 || len(skipped) != 1), "committed placement was not idempotent")
 }

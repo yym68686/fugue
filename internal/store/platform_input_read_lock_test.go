@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestPlatformInputReadPostgresConcurrentLKGSelectors(t *testing.T) {
@@ -21,9 +22,7 @@ func TestPlatformInputReadPostgresConcurrentLKGSelectors(t *testing.T) {
 				insertTaskConfigurationLKG(t, s, "activation-root")
 				var err error
 				reads[0].LKG, err = s.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, "global")
-				if err != nil || reads[0].LKG == nil {
-					t.Fatal(reads, err)
-				}
+				testkit.Require(t, !(err != nil || reads[0].LKG == nil), reads, err)
 			}
 			if mode == "mixed" {
 				reads = append(reads, PlatformInputReadSelection{LKGKind: model.PlatformArtifactKindReleaseSet, LKGScope: "neutral-scope"})
@@ -95,12 +94,8 @@ func TestPlatformInputReadPostgresConcurrentLKGSelectors(t *testing.T) {
 				for _, q := range blocked {
 					mustBlock = mustBlock || q == query
 				}
-				if mustBlock && stringSQLState(err) != "55P03" {
-					t.Fatalf("reader did not fence LKG write %q: %v", query, err)
-				}
-				if !mustBlock && err != nil {
-					t.Fatalf("present selector blocked an unrelated scope %q: %v", query, err)
-				}
+				testkit.Requiref(t, !(mustBlock && stringSQLState(err) != "55P03"), "reader did not fence LKG write %q: %v", query, err)
+				testkit.Requiref(t, !(!mustBlock && err != nil), "present selector blocked an unrelated scope %q: %v", query, err)
 			}
 		})
 	}

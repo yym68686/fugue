@@ -18,6 +18,7 @@ import (
 	"fugue/internal/edgegroupfront"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestInitialInventoryBootstrapRequiresExactLeaseAndSignedGrayPublication(t *testing.T) {
@@ -107,28 +108,18 @@ func TestInitialInventoryBootstrapRequiresExactLeaseAndSignedGrayPublication(t *
 				}
 				writes++
 				var h edgecontrol.GroupInventoryHeartbeat
-				if json.NewDecoder(r.Body).Decode(&h) != nil {
-					t.Fatal("heartbeat invalid")
-				}
-				if len(h.Inventory.Instances) != 1 {
-					t.Fatal("membership changed")
-				}
+				testkit.Require(t, json.NewDecoder(r.Body).Decode(&h) == nil, "heartbeat invalid")
+				testkit.Require(t, len(h.Inventory.Instances) == 1, "membership changed")
 				instance := h.Inventory.Instances[0]
-				if instance.BootstrapEligibility == nil || instance.ServingHealthy == nil || *instance.ServingHealthy || instance.EffectiveHealthy || h.Inventory.ActiveEpoch.FenceSequence != 1 || h.ExpiresAtUnix > a.ExpiresAt.Unix() || instance.InstanceUID != cfg.EdgeInstanceUID {
-					t.Fatal("bootstrap claimed serving or changed lease/identity", h)
-				}
+				testkit.Require(t, !(instance.BootstrapEligibility == nil || instance.ServingHealthy == nil || *instance.ServingHealthy || instance.EffectiveHealthy || h.Inventory.ActiveEpoch.FenceSequence != 1 || h.ExpiresAtUnix > a.ExpiresAt.Unix() || instance.InstanceUID != cfg.EdgeInstanceUID), "bootstrap claimed serving or changed lease/identity", h)
 				return inventoryJSONResponse(201, edgecontrol.GroupInventoryHeartbeatReceipt{Schema: edgecontrol.GroupInventoryHeartbeatReceiptSchemaV1, GroupID: cfg.EdgeGroupID, Sequence: h.Inventory.Sequence, Generation: "inventory", Authority: "edge-control", Publication: true, ProducerNodeID: cfg.EdgeID, ProducerGeneration: h.ProducerGeneration}), nil
 			})}
 			err := s.InventoryHeartbeatOnce(context.Background())
 			if scenario != "valid" {
-				if err == nil || writes != 0 {
-					t.Fatal("invalid bootstrap wrote inventory", err, writes)
-				}
+				testkit.Require(t, !(err == nil || writes != 0), "invalid bootstrap wrote inventory", err, writes)
 				return
 			}
-			if err != nil || writes != 1 {
-				t.Fatal("valid initial inventory failed", err, writes)
-			}
+			testkit.Require(t, !(err != nil || writes != 1), "valid initial inventory failed", err, writes)
 			if _, err := os.Stat(activationPath); !os.IsNotExist(err) {
 				t.Fatal("bootstrap invented Front activation")
 			}
@@ -138,9 +129,7 @@ func TestInitialInventoryBootstrapRequiresExactLeaseAndSignedGrayPublication(t *
 			writeInventoryActivationAt(t, activationPath, cfg, now)
 			os.WriteFile(permissionPath, []byte("corrupt"), 0600)
 			selected, err := s.selectInventoryEpoch(context.Background(), cfg)
-			if err != nil || selected.Bootstrap != nil || selected.Activation.BundleGeneration != "real-observed-bundle" {
-				t.Fatal("positive activation depends on bootstrap configuration", err)
-			}
+			testkit.Require(t, !(err != nil || selected.Bootstrap != nil || selected.Activation.BundleGeneration != "real-observed-bundle"), "positive activation depends on bootstrap configuration", err)
 		})
 	}
 }

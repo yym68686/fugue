@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestEqualConsumerArtifactLookupMatchesReflectDeepEqual(t *testing.T) {
@@ -106,9 +107,7 @@ func TestEqualConsumerArtifactLookupMatchesReflectDeepEqual(t *testing.T) {
 	}
 
 	a, b := base(), base()
-	if !equalConsumerArtifactLookup(a, b) {
-		t.Fatal("identical lookups reported unequal")
-	}
+	testkit.Require(t, equalConsumerArtifactLookup(a, b), "identical lookups reported unequal")
 
 	// Ensure every struct field is covered so schema additions do not drift silently.
 	if got := reflect.TypeOf(consumerArtifactLookup{}).NumField(); got != 3 {
@@ -149,12 +148,8 @@ func TestEqualConsumerArtifactLookupMatchesReflectDeepEqual(t *testing.T) {
 			left := base()
 			right := base()
 			mutate(&right)
-			if equalConsumerArtifactLookup(left, right) {
-				t.Fatalf("mutation %s was not detected", name)
-			}
-			if reflect.DeepEqual(left, right) && name != "content-negzero" {
-				t.Fatalf("mutation %s unexpectedly equal under reflect.DeepEqual", name)
-			}
+			testkit.Requiref(t, !equalConsumerArtifactLookup(left, right), "mutation %s was not detected", name)
+			testkit.Requiref(t, !(reflect.DeepEqual(left, right) && name != "content-negzero"), "mutation %s unexpectedly equal under reflect.DeepEqual", name)
 		})
 	}
 }

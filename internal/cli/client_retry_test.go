@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 type retryRoundTripFunc func(*http.Request) (*http.Response, error)
@@ -52,12 +53,8 @@ func TestClientRetriesTransientGetTransportErrors(t *testing.T) {
 
 	app, err := client.GetApp("app_123")
 	mustNoErr(t, err)
-	if attempts != 2 {
-		t.Fatalf("expected one retry, got %d attempts", attempts)
-	}
-	if app.ID != "app_123" || app.Name != "demo" {
-		t.Fatalf("unexpected app %+v", app)
-	}
+	testkit.Requiref(t, attempts == 2, "expected one retry, got %d attempts", attempts)
+	testkit.Requiref(t, !(app.ID != "app_123" || app.Name != "demo"), "unexpected app %+v", app)
 }
 
 func TestDataObjectRequestsUseDedicatedClientWithoutAPITimeout(t *testing.T) {
@@ -71,12 +68,8 @@ func TestDataObjectRequestsUseDedicatedClientWithoutAPITimeout(t *testing.T) {
 	if client.httpClient == nil || client.httpClient.Timeout != time.Nanosecond {
 		t.Fatalf("expected API client timeout to remain configured, got %#v", client.httpClient)
 	}
-	if client.dataObjectHTTPClient == nil {
-		t.Fatal("expected dedicated data object client")
-	}
-	if client.dataObjectHTTPClient.Timeout != 0 {
-		t.Fatalf("data object client must not use a whole-request timeout, got %s", client.dataObjectHTTPClient.Timeout)
-	}
+	testkit.Require(t, client.dataObjectHTTPClient != nil, "expected dedicated data object client")
+	testkit.Requiref(t, client.dataObjectHTTPClient.Timeout == 0, "data object client must not use a whole-request timeout, got %s", client.dataObjectHTTPClient.Timeout)
 
 	apiAttempts := 0
 	objectAttempts := 0
@@ -101,12 +94,8 @@ func TestDataObjectRequestsUseDedicatedClientWithoutAPITimeout(t *testing.T) {
 	req, err := http.NewRequest(http.MethodPut, "https://r2.example.com/bucket/object", strings.NewReader("body"))
 	mustNoErr(t, err)
 	mustNoErr(t, client.doDataObjectRequest(req))
-	if apiAttempts != 0 {
-		t.Fatalf("expected API client to be skipped, got %d attempts", apiAttempts)
-	}
-	if objectAttempts != 1 {
-		t.Fatalf("expected one data object attempt, got %d", objectAttempts)
-	}
+	testkit.Requiref(t, apiAttempts == 0, "expected API client to be skipped, got %d attempts", apiAttempts)
+	testkit.Requiref(t, objectAttempts == 1, "expected one data object attempt, got %d", objectAttempts)
 }
 
 func TestSourceUploadRequestsUseDedicatedTimeout(t *testing.T) {
@@ -133,9 +122,7 @@ func TestSourceUploadRequestsUseDedicatedTimeout(t *testing.T) {
 	if _, err := client.ImportUpload(importUploadRequest{Name: "demo"}, "demo.tgz", []byte("archive")); err != nil {
 		t.Fatalf("import upload: %v", err)
 	}
-	if client.httpClient.Timeout != 10*time.Millisecond {
-		t.Fatalf("source upload must not mutate the base client timeout, got %s", client.httpClient.Timeout)
-	}
+	testkit.Requiref(t, client.httpClient.Timeout == 10*time.Millisecond, "source upload must not mutate the base client timeout, got %s", client.httpClient.Timeout)
 }
 
 func TestSourceUploadChunkUsesConfigurableTimeout(t *testing.T) {
@@ -187,9 +174,7 @@ func TestSourceUploadChunkUsesConfigurableTimeout(t *testing.T) {
 			mustNoErr(t, err)
 			_, err = client.resumeUploadSession(session, archive)
 			if tt.wantTimeout {
-				if !errors.Is(err, context.DeadlineExceeded) {
-					t.Fatalf("expected chunk deadline, got %v", err)
-				}
+				testkit.Requiref(t, errors.Is(err, context.DeadlineExceeded), "expected chunk deadline, got %v", err)
 			} else if err != nil {
 				t.Fatalf("resume upload session: %v", err)
 			}
@@ -199,9 +184,7 @@ func TestSourceUploadChunkUsesConfigurableTimeout(t *testing.T) {
 			if got := chunks.Load(); got > 1 || !tt.wantTimeout && got != 1 {
 				t.Fatalf("expected no chunk retries (one request on success), got %d", got)
 			}
-			if client.httpClient.Timeout != tt.requestTimeout {
-				t.Fatalf("source upload changed base timeout from %s to %s", tt.requestTimeout, client.httpClient.Timeout)
-			}
+			testkit.Requiref(t, client.httpClient.Timeout == tt.requestTimeout, "source upload changed base timeout from %s to %s", tt.requestTimeout, client.httpClient.Timeout)
 		})
 	}
 }

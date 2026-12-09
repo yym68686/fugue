@@ -2,6 +2,7 @@ package schemamigrate
 
 import (
 	"context"
+	"fugue/internal/testkit"
 	"net/url"
 	"os"
 	"strings"
@@ -14,27 +15,17 @@ func TestCompilerInputSeparatedSchemaIdempotenceAndCompatibility(t *testing.T) {
 		t.Skip("requires disposable PostgreSQL")
 	}
 	u, err := url.Parse(dsn)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("disposable loopback only")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "disposable loopback only")
 	for _, migrate := range []func(context.Context, string) error{MigrateBoundedContent, MigrateCompilerInputCodec, MigrateCompilerInputShared, MigrateCompilerInputSeparated, MigrateCompilerInputSeparated, MigrateCompilerInputCodec, MigrateCompilerInputShared, MigrateBoundedContent, MigrateCompilerInputSeparated} {
-		if err := migrate(t.Context(), dsn); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, migrate(t.Context(), dsn))
 	}
 	db, err := openDatabase(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer db.Close()
 	tx, err := db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer tx.Rollback()
-	if err := VerifyCompilerInputSeparated(t.Context(), tx); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, VerifyCompilerInputSeparated(t.Context(), tx))
 	if _, err = tx.Exec(`ALTER TABLE fugue_platform_input_component_refs DROP CONSTRAINT fugue_platform_input_component_refs_pack_id_fkey`); err != nil {
 		t.Fatal(err)
 	}

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestRunAppResourcesApplyEmitsDatabaseNextStepWithoutFanout(t *testing.T) {
@@ -58,16 +59,12 @@ func TestRunAppResourcesApplyEmitsDatabaseNextStepWithoutFanout(t *testing.T) {
 		NextSteps []appResourceApplyNextStep `json:"next_steps"`
 	}
 	mustNoErr(t, json.Unmarshal(jsonOut.Bytes(), &payload))
-	if payload.Operation.ID != "op_deploy" || payload.Operation.DesiredSpec.Postgres.Password != redactedSecretValue || len(payload.NextSteps) != 1 {
-		t.Fatalf("unexpected apply payload: %+v", payload)
-	}
+	testkit.Requiref(t, !(payload.Operation.ID != "op_deploy" || payload.Operation.DesiredSpec.Postgres.Password != redactedSecretValue || len(payload.NextSteps) != 1), "unexpected apply payload: %+v", payload)
 	next := payload.NextSteps[0]
-	if next.Kind != "reapply_after_app_deploy" || next.AfterOperationID != "op_deploy" ||
+	testkit.Requiref(t, !(next.Kind != "reapply_after_app_deploy" || next.AfterOperationID != "op_deploy" ||
 		len(next.PendingDatabases) != 1 || next.PendingDatabases[0].ServiceID != "svc_pg" ||
 		!strings.Contains(next.Command, "fugue app resources apply app_123") ||
-		!strings.Contains(next.Command, "--window-hours 168") || !strings.HasSuffix(next.Command, "--wait=false") {
-		t.Fatalf("unexpected database next step: %+v", next)
-	}
+		!strings.Contains(next.Command, "--window-hours 168") || !strings.HasSuffix(next.Command, "--wait=false")), "unexpected database next step: %+v", next)
 
 	var textOut, textErr bytes.Buffer
 	if err := runWithStreams([]string{

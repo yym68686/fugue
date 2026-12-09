@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
@@ -45,9 +46,7 @@ func TestCursorTerminatedOpenFailureSchedulesRetainedRecovery(t *testing.T) {
 				hash := sha256.Sum256([]byte("before"))
 				c.cursors = map[string]kubernetesLogCursor{key: {Time: at, Boundary: map[[32]byte]int{hash: 1}}}
 				directory, _, eligible := rotationLogDirectory(target)
-				if !eligible {
-					t.Fatal("fixture lacks retained identity")
-				}
+				testkit.Require(t, eligible, "fixture lacks retained identity")
 				podOpens, inventories := 0, 0
 				transport := logStreamTransport(func(r *http.Request) (*http.Response, error) {
 					code, body := http.StatusOK, ""
@@ -82,24 +81,16 @@ func TestCursorTerminatedOpenFailureSchedulesRetainedRecovery(t *testing.T) {
 				c.client = client
 				rotationPoll(t, c, target)
 				cur, row := c.cursors[key], c.pipeline.sourceObservations[key]
-				if !cur.RecoveringRotation || !cur.Time.Equal(at) || !reflect.DeepEqual(cur.Boundary, map[[32]byte]int{hash: 1}) || cur.PendingAt.IsZero() || cur.NextAttempt.IsZero() || cur.Complete || !cur.DrainedThrough.IsZero() || row.Outcome != "open_error" || row.HTTPStatus != 400 || row.Errors != 1 || inventories != 0 {
-					t.Fatalf("terminated open did not preserve failure and schedule bounded recovery: cursor=%+v row=%+v inventories=%d", cur, row, inventories)
-				}
+				testkit.Requiref(t, !(!cur.RecoveringRotation || !cur.Time.Equal(at) || !reflect.DeepEqual(cur.Boundary, map[[32]byte]int{hash: 1}) || cur.PendingAt.IsZero() || cur.NextAttempt.IsZero() || cur.Complete || !cur.DrainedThrough.IsZero() || row.Outcome != "open_error" || row.HTTPStatus != 400 || row.Errors != 1 || inventories != 0), "terminated open did not preserve failure and schedule bounded recovery: cursor=%+v row=%+v inventories=%d", cur, row, inventories)
 				now = cur.NextAttempt.Add(time.Second)
 				rotationPoll(t, c, target)
 				cur, row = c.cursors[key], c.pipeline.sourceObservations[key]
-				if podOpens != 1 {
-					t.Fatal("retried unavailable pod log instead of retained recovery")
-				}
+				testkit.Require(t, podOpens == 1, "retried unavailable pod log instead of retained recovery")
 				if missing {
-					if inventories != 1 || cur.Complete || !cur.RecoveringRotation || !cur.Time.Equal(at) || !cur.DrainedThrough.IsZero() || cur.PendingAt.IsZero() || cur.NextAttempt.IsZero() || row.Outcome != "rotation_recovery_error" || row.HTTPStatus != 404 || row.Errors != 2 || c.pipeline.kubernetesLogLines.Load() != 0 {
-						t.Fatalf("missing retained logs were hidden or marked delivered: cursor=%+v row=%+v", cur, row)
-					}
-					if row.LastErrorTarget.ContainerState != "terminated" ||
+					testkit.Requiref(t, !(inventories != 1 || cur.Complete || !cur.RecoveringRotation || !cur.Time.Equal(at) || !cur.DrainedThrough.IsZero() || cur.PendingAt.IsZero() || cur.NextAttempt.IsZero() || row.Outcome != "rotation_recovery_error" || row.HTTPStatus != 404 || row.Errors != 2 || c.pipeline.kubernetesLogLines.Load() != 0), "missing retained logs were hidden or marked delivered: cursor=%+v row=%+v", cur, row)
+					testkit.Requiref(t, !(row.LastErrorTarget.ContainerState != "terminated" ||
 						row.LastErrorTarget.StatusUnknown != (kind == "unknown finish") ||
-						row.LastErrorTarget.FinishedAtPresent != (kind != "unknown finish") {
-						t.Fatalf("missing inventory lacked exact listed termination evidence: %+v", row.LastErrorTarget)
-					}
+						row.LastErrorTarget.FinishedAtPresent != (kind != "unknown finish")), "missing inventory lacked exact listed termination evidence: %+v", row.LastErrorTarget)
 				} else if got := rotationMessages(t, c.pipeline); !reflect.DeepEqual(got, []string{"retained", "after"}) || inventories != 2 || cur.Complete != (kind != "unknown finish") || cur.RecoveringRotation || !cur.PendingAt.IsZero() || !cur.Time.Equal(at.Add(2*time.Second)) || row.Errors != 1 || c.pipeline.kubernetesLogCursorGaps.Load() != 0 {
 					t.Fatalf("retained recovery lost ordering, coverage or failure evidence: messages=%v cursor=%+v row=%+v", got, cur, row)
 				}
@@ -125,9 +116,7 @@ func TestCursorRetainedRecoveryRequiresTerminalRejectionAndSourceIdentity(t *tes
 				target.pod.UID = ""
 			}
 			transport := logStreamTransport(func(r *http.Request) (*http.Response, error) {
-				if r.URL.Path != "/api/v1/namespaces/ns/pods/pod-a/log" {
-					t.Fatalf("unexpected recovery request: %s", r.URL.Path)
-				}
+				testkit.Requiref(t, r.URL.Path == "/api/v1/namespaces/ns/pods/pod-a/log", "unexpected recovery request: %s", r.URL.Path)
 				raw, _ := json.Marshal(metav1.Status{TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Status"}, Status: "Failure", Code: int32(scenario.code), Message: scenario.message})
 				header := make(http.Header)
 				header.Set("Content-Type", "application/json")
@@ -138,9 +127,7 @@ func TestCursorRetainedRecoveryRequiresTerminalRejectionAndSourceIdentity(t *tes
 			c.client = client
 			rotationPoll(t, c, target)
 			cur, row := c.cursors[logTargetKey(target)], c.pipeline.sourceObservations[logTargetKey(target)]
-			if cur.RecoveringRotation || cur.Complete || !cur.DrainedThrough.IsZero() || cur.NextAttempt.IsZero() || row.Outcome != "open_error" || row.HTTPStatus != scenario.code {
-				t.Fatalf("nonterminal or unfenced request changed recovery behavior: cursor=%+v row=%+v", cur, row)
-			}
+			testkit.Requiref(t, !(cur.RecoveringRotation || cur.Complete || !cur.DrainedThrough.IsZero() || cur.NextAttempt.IsZero() || row.Outcome != "open_error" || row.HTTPStatus != scenario.code), "nonterminal or unfenced request changed recovery behavior: cursor=%+v row=%+v", cur, row)
 		})
 	}
 }

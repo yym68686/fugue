@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 type providerConfigFixture struct {
@@ -32,11 +33,9 @@ func TestObserveBindingUsesOnlyGetAndRejectsStaleResult(t *testing.T) {
 	for _, generation := range []uint64{2, 1} {
 		p.transport = providerReadTransport(func(r *http.Request) (*http.Response, error) {
 			body, err := io.ReadAll(r.Body)
-			if err != nil || len(body) != 0 || r.Method != http.MethodGet ||
+			testkit.Require(t, !(err != nil || len(body) != 0 || r.Method != http.MethodGet ||
 				r.URL.String() != "https://mail.example.test/api/internal/fugue/mail/sample" ||
-				r.Header.Get("Authorization") != "Bearer "+token {
-				t.Fatal("unexpected standby provider request")
-			}
+				r.Header.Get("Authorization") != "Bearer "+token), "unexpected standby provider request")
 			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(fmt.Sprintf(
 				`{"appId":"sample","tenantId":"tenant","projectId":"project","hostname":"sample.apps.example.test","generation":%d,"state":"active"}`, generation,
 			)))}, nil
@@ -62,9 +61,7 @@ func TestProviderReadinessRejectsMismatchedSuffixAndCredentials(t *testing.T) {
 		}},
 	}
 	p := NewProvider(providerConfigFixture{app})
-	if err := p.CheckReconciliationConfig(" APPS.EXAMPLE.TEST. "); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, p.CheckReconciliationConfig(" APPS.EXAMPLE.TEST. "))
 	if err := p.CheckReconciliationConfig("other.example.test"); err == nil {
 		t.Fatal("wrong application suffix admitted")
 	}

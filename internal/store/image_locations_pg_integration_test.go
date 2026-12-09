@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestDemoteLegacyImageLocationPostgresIdentityCollisionIntegration(t *testing.T) {
@@ -16,9 +17,7 @@ func TestDemoteLegacyImageLocationPostgresIdentityCollisionIntegration(t *testin
 	if databaseURL == "" {
 		t.Skip("set FUGUE_TEST_DATABASE_URL to run image location demotion Postgres integration test")
 	}
-	if !strings.Contains(databaseURL, "fugue-pgtest") && !strings.Contains(databaseURL, "fugue_test") {
-		t.Fatalf("refusing to run image location demotion integration test against non-test database URL %q", databaseURL)
-	}
+	testkit.Requiref(t, !(!strings.Contains(databaseURL, "fugue-pgtest") && !strings.Contains(databaseURL, "fugue_test")), "refusing to run image location demotion integration test against non-test database URL %q", databaseURL)
 
 	stateStore := New(databaseURL)
 	mustNoErr(t, stateStore.Init())
@@ -100,15 +99,8 @@ WHERE id = $1
 	); err != nil {
 		t.Fatalf("read concurrently refreshed Postgres location: %v", err)
 	}
-	if refreshedDigest != "" || refreshedStatus != model.ImageLocationStatusPresent ||
-		!observedRefreshedUpdatedAt.Equal(refreshedUpdatedAt) {
-		t.Fatalf(
-			"concurrently refreshed Postgres location changed: digest=%q status=%q updated_at=%v",
-			refreshedDigest,
-			refreshedStatus,
-			observedRefreshedUpdatedAt,
-		)
-	}
+	testkit.Requiref(t, !(refreshedDigest != "" || refreshedStatus != model.ImageLocationStatusPresent ||
+		!observedRefreshedUpdatedAt.Equal(refreshedUpdatedAt)), "concurrently refreshed Postgres location changed: digest=%q status=%q updated_at=%v", refreshedDigest, refreshedStatus, observedRefreshedUpdatedAt)
 
 	demoted, err := stateStore.DemoteLegacyImageLocationIfUnchanged(
 		legacyID,
@@ -117,14 +109,10 @@ WHERE id = $1
 		reason,
 	)
 	mustNoErr(t, err)
-	if demoted.ID != legacyID || demoted.AppID != legacyAppID || demoted.ImageRef != imageRef || demoted.Digest != "" ||
-		demoted.Status != model.ImageLocationStatusMissing || demoted.LastError != reason {
-		t.Fatalf("unexpected Postgres demoted location: %+v", demoted)
-	}
-	if demoted.LastSeenAt == nil || !demoted.LastSeenAt.Equal(observedAt) ||
-		!demoted.UpdatedAt.After(refreshedUpdatedAt) {
-		t.Fatalf("unexpected Postgres demotion timestamps: %+v", demoted)
-	}
+	testkit.Requiref(t, !(demoted.ID != legacyID || demoted.AppID != legacyAppID || demoted.ImageRef != imageRef || demoted.Digest != "" ||
+		demoted.Status != model.ImageLocationStatusMissing || demoted.LastError != reason), "unexpected Postgres demoted location: %+v", demoted)
+	testkit.Requiref(t, !(demoted.LastSeenAt == nil || !demoted.LastSeenAt.Equal(observedAt) ||
+		!demoted.UpdatedAt.After(refreshedUpdatedAt)), "unexpected Postgres demotion timestamps: %+v", demoted)
 	var storedLegacyDigest string
 	if err := stateStore.db.QueryRowContext(context.Background(), `SELECT digest FROM fugue_image_locations WHERE id=$1`, legacyID).Scan(&storedLegacyDigest); err != nil || storedLegacyDigest != "" {
 		t.Fatal("demotion changed stored legacy identity", storedLegacyDigest, err)
@@ -145,16 +133,7 @@ WHERE id = $1
 	); err != nil {
 		t.Fatalf("read canonical Postgres location: %v", err)
 	}
-	if observedCanonicalAppID != canonicalAppID || canonicalDigest != digest ||
+	testkit.Requiref(t, !(observedCanonicalAppID != canonicalAppID || canonicalDigest != digest ||
 		canonicalStatus != model.ImageLocationStatusPresent ||
-		canonicalLastError != "" || !canonicalUpdatedAt.Equal(expectedUpdatedAt) {
-		t.Fatalf(
-			"canonical Postgres location changed: app_id=%q digest=%q status=%q error=%q updated_at=%v",
-			observedCanonicalAppID,
-			canonicalDigest,
-			canonicalStatus,
-			canonicalLastError,
-			canonicalUpdatedAt,
-		)
-	}
+		canonicalLastError != "" || !canonicalUpdatedAt.Equal(expectedUpdatedAt)), "canonical Postgres location changed: app_id=%q digest=%q status=%q error=%q updated_at=%v", observedCanonicalAppID, canonicalDigest, canonicalStatus, canonicalLastError, canonicalUpdatedAt)
 }

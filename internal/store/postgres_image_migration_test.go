@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/pgimage"
+	"fugue/internal/testkit"
 )
 
 func imageMigrationOperation(t *testing.T, f managedPostgresResizeFixture) model.Operation {
@@ -74,18 +75,12 @@ func testPostgresImageMigrationCompletion(t *testing.T, independent, resized boo
 	request := imageMigrationOperation(t, f)
 	local := request
 	mustNoErr(t, preparePostgresImageMigration(before, &local))
-	if PostgresImageMigrationConfigHash(before, serviceBefore, local.DesiredSpec.Postgres.Image) != request.DesiredSpec.Postgres.ImageMigrationConfigHash {
-		t.Fatal("public-read defaults changed the config fingerprint")
-	}
+	testkit.Require(t, PostgresImageMigrationConfigHash(before, serviceBefore, local.DesiredSpec.Postgres.Image) == request.DesiredSpec.Postgres.ImageMigrationConfigHash, "public-read defaults changed the config fingerprint")
 	op, _, err := f.store.CreateOperationWithResult(request)
 	mustNoErr(t, err)
-	if op.ExecutionMode != model.ExecutionModeManaged || op.DesiredSpec.Image != before.Spec.Image || op.DesiredSpec.Replicas != before.Spec.Replicas || op.DesiredSpec.Postgres.Database != serviceBefore.Spec.Postgres.Database {
-		t.Fatalf("untrusted fields accepted: %+v", op)
-	}
+	testkit.Requiref(t, !(op.ExecutionMode != model.ExecutionModeManaged || op.DesiredSpec.Image != before.Spec.Image || op.DesiredSpec.Replicas != before.Spec.Replicas || op.DesiredSpec.Postgres.Database != serviceBefore.Spec.Postgres.Database), "untrusted fields accepted: %+v", op)
 	current, _ := f.store.GetBackingService(f.service.ID)
-	if !reflect.DeepEqual(serviceBefore.Spec, current.Spec) {
-		t.Fatal("image persisted before verification")
-	}
+	testkit.Require(t, reflect.DeepEqual(serviceBefore.Spec, current.Spec), "image persisted before verification")
 	if _, _, err = f.store.CreateOperationWithResult(model.Operation{TenantID: before.TenantID, AppID: before.ID, Type: model.OperationTypeDelete}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("delete not interlocked: %v", err)
 	}
@@ -123,16 +118,10 @@ func testPostgresImageMigrationCompletion(t *testing.T, independent, resized boo
 	if resized {
 		want.Postgres.Resources = model.CloneResourceSpec(want.Postgres.RuntimeResources)
 	}
-	if !reflect.DeepEqual(want, current.Spec) {
-		t.Fatalf("migration changed more than image: %+v", current.Spec)
-	}
-	if current.OwnerAppID != serviceBefore.OwnerAppID {
-		t.Fatal("migration changed service ownership")
-	}
+	testkit.Requiref(t, reflect.DeepEqual(want, current.Spec), "migration changed more than image: %+v", current.Spec)
+	testkit.Require(t, current.OwnerAppID == serviceBefore.OwnerAppID, "migration changed service ownership")
 	after, _ := f.store.GetApp(f.app.ID)
-	if !reflect.DeepEqual(before.Spec, after.Spec) || !reflect.DeepEqual(before.Status, after.Status) || !reflect.DeepEqual(before.Bindings, after.Bindings) || !before.UpdatedAt.Equal(after.UpdatedAt) {
-		t.Fatal("consumer app was modified")
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(before.Spec, after.Spec) || !reflect.DeepEqual(before.Status, after.Status) || !reflect.DeepEqual(before.Bindings, after.Bindings) || !before.UpdatedAt.Equal(after.UpdatedAt)), "consumer app was modified")
 }
 
 func TestImageMigrationCannotPersistUnapprovedRestartResources(t *testing.T) {
@@ -166,9 +155,7 @@ func TestImageMigrationResourceEvidenceMatchesExactEnvelope(t *testing.T) {
 			case "malformed":
 				raw["requests"] = "not resource requirements"
 			}
-			if imageMigrationResourceEvidenceMatches(raw, target) != (scenario == "valid") {
-				t.Fatal("invalid resource proof accepted or equivalent quantity rejected")
-			}
+			testkit.Require(t, imageMigrationResourceEvidenceMatches(raw, target) == (scenario == "valid"), "invalid resource proof accepted or equivalent quantity rejected")
 		})
 	}
 }
@@ -222,7 +209,5 @@ func TestPostgresImageMigrationRejectsStalePlanAndDeduplicates(t *testing.T) {
 	op, _, err := f.store.CreateOperationWithResult(request)
 	mustNoErr(t, err)
 	again, result, err := f.store.CreateOperationWithResult(request)
-	if err != nil || again.ID != op.ID || result.Created {
-		t.Fatalf("duplicate migration: %+v %v", again, err)
-	}
+	testkit.Requiref(t, !(err != nil || again.ID != op.ID || result.Created), "duplicate migration: %+v %v", again, err)
 }

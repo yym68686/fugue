@@ -12,6 +12,7 @@ import (
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestDataBlobTransferRejectsTraversalNonPlanAndCrossTenantAccess(t *testing.T) {
@@ -36,9 +37,7 @@ func TestDataBlobTransferRejectsTraversalNonPlanAndCrossTenantAccess(t *testing.
 	crossTenantResponse := performDataBlobSecurityRequest(t, server, http.MethodPut, digest, transfer.ID, otherTenantKey, "application/octet-stream", strings.NewReader(content), nil)
 	mustStatus(t, crossTenantResponse, http.StatusForbidden)
 
-	if stateStore.DataBlobExists(digest) || stateStore.DataBlobExists(nonPlanDigest) {
-		t.Fatal("rejected data blob request committed content")
-	}
+	testkit.Require(t, !(stateStore.DataBlobExists(digest) || stateStore.DataBlobExists(nonPlanDigest)), "rejected data blob request committed content")
 }
 
 func TestPutDataBlobEnforcesMediaTypeAndExactPlannedSize(t *testing.T) {
@@ -51,9 +50,7 @@ func TestPutDataBlobEnforcesMediaTypeAndExactPlannedSize(t *testing.T) {
 	validTransfer := createDataBlobSecurityTransfer(t, stateStore, workspace, model.DataTransferDirectionUpload, validDigest, int64(len(validContent)))
 	validResponse := performDataBlobSecurityRequest(t, server, http.MethodPut, validDigest, validTransfer.ID, ownerKey, "application/octet-stream", strings.NewReader(validContent), nil)
 	mustStatus(t, validResponse, http.StatusOK)
-	if !stateStore.DataBlobExists(validDigest) {
-		t.Fatal("valid upload did not commit the blob")
-	}
+	testkit.Require(t, stateStore.DataBlobExists(validDigest), "valid upload did not commit the blob")
 
 	wrongMediaContent := "media"
 	wrongMediaDigest := testDataDigestString(wrongMediaContent)
@@ -82,9 +79,7 @@ func TestPutDataBlobEnforcesMediaTypeAndExactPlannedSize(t *testing.T) {
 	mustStatus(t, shortResponse, http.StatusBadRequest)
 
 	for _, rejectedDigest := range []string{wrongMediaDigest, overflowDigest, chunkedDigest, shortDigest} {
-		if stateStore.DataBlobExists(rejectedDigest) {
-			t.Fatalf("rejected blob %s was committed", rejectedDigest)
-		}
+		testkit.Requiref(t, !stateStore.DataBlobExists(rejectedDigest), "rejected blob %s was committed", rejectedDigest)
 	}
 }
 
@@ -120,15 +115,11 @@ func TestDataTransferCheckpointCannotExpandBlobAuthorization(t *testing.T) {
 
 	storedTransfer, err := stateStore.GetDataTransfer(transfer.ID)
 	mustNoErr(t, err)
-	if storedTransfer.Status != model.DataTransferStatusPlanned || storedTransfer.BytesDone != 0 || len(storedTransfer.PlanBlobs) != 1 || storedTransfer.PlanBlobs[0].SHA256 != digest || storedTransfer.PlanBlobs[0].Size != int64(len(content)) {
-		t.Fatalf("rejected checkpoint changed transfer plan: %+v", storedTransfer)
-	}
+	testkit.Requiref(t, !(storedTransfer.Status != model.DataTransferStatusPlanned || storedTransfer.BytesDone != 0 || len(storedTransfer.PlanBlobs) != 1 || storedTransfer.PlanBlobs[0].SHA256 != digest || storedTransfer.PlanBlobs[0].Size != int64(len(content))), "rejected checkpoint changed transfer plan: %+v", storedTransfer)
 
 	unauthorizedUpload := performDataBlobSecurityRequest(t, server, http.MethodPut, injectedDigest, transfer.ID, ownerKey, "application/octet-stream", strings.NewReader(injectedContent), nil)
 	mustStatus(t, unauthorizedUpload, http.StatusNotFound)
-	if stateStore.DataBlobExists(injectedDigest) {
-		t.Fatal("checkpoint-injected blob was committed")
-	}
+	testkit.Require(t, !stateStore.DataBlobExists(injectedDigest), "checkpoint-injected blob was committed")
 }
 
 func TestDataTransferCheckpointCanonicalizesCompactManifestPlan(t *testing.T) {
@@ -167,9 +158,7 @@ func TestDataTransferCheckpointCanonicalizesCompactManifestPlan(t *testing.T) {
 	mustStatus(t, resized, http.StatusBadRequest)
 	unchanged, err := stateStore.GetDataTransfer(transfer.ID)
 	mustNoErr(t, err)
-	if unchanged.Status != model.DataTransferStatusPlanned || len(unchanged.PlanBlobs) != 0 {
-		t.Fatalf("rejected compact checkpoint changed transfer: %+v", unchanged)
-	}
+	testkit.Requiref(t, !(unchanged.Status != model.DataTransferStatusPlanned || len(unchanged.PlanBlobs) != 0), "rejected compact checkpoint changed transfer: %+v", unchanged)
 
 	accepted := performJSONRequest(t, server, http.MethodPost, "/v1/data/transfers/"+transfer.ID+"/checkpoint", ownerKey, map[string]any{
 		"blobs": []map[string]any{{
@@ -188,9 +177,7 @@ func TestDataTransferCheckpointCanonicalizesCompactManifestPlan(t *testing.T) {
 		t.Fatalf("canonical compact checkpoint blobs = %+v", storedTransfer.PlanBlobs)
 	}
 	storedBlob := storedTransfer.PlanBlobs[0]
-	if storedBlob.SHA256 != digest || storedBlob.Size != int64(len(content)) || storedBlob.ObjectKey != model.DataObjectKey(digest) || storedBlob.UploadMode != model.DataBlobUploadModeSingle || !storedBlob.Exists || storedBlob.UploadURL != "" {
-		t.Fatalf("compact checkpoint was not canonicalized: %+v", storedBlob)
-	}
+	testkit.Requiref(t, !(storedBlob.SHA256 != digest || storedBlob.Size != int64(len(content)) || storedBlob.ObjectKey != model.DataObjectKey(digest) || storedBlob.UploadMode != model.DataBlobUploadModeSingle || !storedBlob.Exists || storedBlob.UploadURL != ""), "compact checkpoint was not canonicalized: %+v", storedBlob)
 }
 
 func TestGetDataBlobImplementsConditionalAndSingleRangeContract(t *testing.T) {

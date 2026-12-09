@@ -2,6 +2,7 @@ package declarativerelease
 
 import (
 	"bytes"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 )
@@ -31,9 +32,7 @@ func TestArtifactReceiptRequiresCompleteImmutableVerification(t *testing.T) {
 	}
 	receipt, err := MaterializeArtifactReceipt(plan, "api", verification)
 	mustNoErr(t, err)
-	if !digestPattern.MatchString(receipt.ReceiptDigest) || receipt.ImmutableRef != verification.Image {
-		t.Fatalf("invalid artifact receipt: %+v", receipt)
-	}
+	testkit.Requiref(t, !(!digestPattern.MatchString(receipt.ReceiptDigest) || receipt.ImmutableRef != verification.Image), "invalid artifact receipt: %+v", receipt)
 	encoded, err := CanonicalJSON(receipt)
 	mustNoErr(t, err)
 	if _, err := DecodeArtifactReceipt(bytes.NewReader(encoded)); err != nil {

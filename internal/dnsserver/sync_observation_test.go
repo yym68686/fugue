@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"fugue/internal/platformconsumer"
+	"fugue/internal/testkit"
 )
 
 func TestDNSSyncObservationPreservesContextAndHidesError(t *testing.T) {
@@ -23,16 +24,12 @@ func TestDNSSyncObservationPreservesContextAndHidesError(t *testing.T) {
 	before, _ := parent.Deadline()
 	after, _ := child.Deadline()
 	id, path := dnsSyncTraceIdentity(child)
-	if before != after || child.Done() != parent.Done() || id == "" || path != "serving/source_read" {
-		t.Fatal("diagnostic trace changed the operation context or lost correlation")
-	}
+	testkit.Require(t, !(before != after || child.Done() != parent.Done() || id == "" || path != "serving/source_read"), "diagnostic trace changed the operation context or lost correlation")
 	err := fmt.Errorf("sensitive-diagnostic-fixture: %w", platformconsumer.ErrAssignmentChanged)
 	finishRead(err)
 	finishRead(nil) // A repeated finish cannot invent another successful phase.
 	finish(err)
-	if strings.Contains(output.String(), "sensitive-diagnostic-fixture") || child.Err() != nil {
-		t.Fatal("trace leaked error text or changed cancellation")
-	}
+	testkit.Require(t, !(strings.Contains(output.String(), "sensitive-diagnostic-fixture") || child.Err() != nil), "trace leaked error text or changed cancellation")
 	lines := strings.Split(strings.TrimSpace(output.String()), "\n")
 	if len(lines) != 2 {
 		t.Fatal("missing or duplicate phases", len(lines))
@@ -44,14 +41,10 @@ func TestDNSSyncObservationPreservesContextAndHidesError(t *testing.T) {
 			Started time.Time `json:"started_at"`
 			Ended   time.Time `json:"finished_at"`
 		}
-		if json.Unmarshal([]byte(line), &got) != nil || got.TraceID != id || got.Outcome != "assignment_changed" || got.Started.IsZero() || got.Ended.Before(got.Started) {
-			t.Fatal("phase did not retain its exact result and clock", line)
-		}
+		testkit.Require(t, !(json.Unmarshal([]byte(line), &got) != nil || got.TraceID != id || got.Outcome != "assignment_changed" || got.Started.IsZero() || got.Ended.Before(got.Started)), "phase did not retain its exact result and clock", line)
 	}
 	cancel()
-	if child.Err() != context.Canceled {
-		t.Fatal("diagnostic context hid parent cancellation")
-	}
+	testkit.Require(t, child.Err() == context.Canceled, "diagnostic context hid parent cancellation")
 }
 
 func TestDNSSyncObservationBoundsConcurrentCompletion(t *testing.T) {
@@ -70,7 +63,5 @@ func TestDNSSyncObservationBoundsConcurrentCompletion(t *testing.T) {
 	plain := context.Background()
 	withoutLogger, end := startDNSSyncTrace(plain, nil, "serving")
 	end(nil)
-	if withoutLogger != plain {
-		t.Fatal("disabled diagnostics changed context")
-	}
+	testkit.Require(t, withoutLogger == plain, "disabled diagnostics changed context")
 }

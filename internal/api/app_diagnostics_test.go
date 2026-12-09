@@ -18,6 +18,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestDatabaseDiagnosticsAcceptPoolDSNWithoutForwardingPoolParameters(t *testing.T) {
@@ -40,18 +41,14 @@ func TestDatabaseDiagnosticsAcceptPoolDSNWithoutForwardingPoolParameters(t *test
 	defer cancel()
 	result, err := queryAppDatabase(ctx, db, appDatabaseConnection{}, `select current_setting('application_name') as application_name,current_setting('transaction_read_only') as read_only`, 10)
 	mustNoErr(t, err)
-	if len(result.Rows) != 1 || result.Rows[0]["application_name"] != "diagnostic-pool-parser" || result.Rows[0]["read_only"] != "on" {
-		t.Fatalf("server parameters or read-only safety changed: %+v", result)
-	}
+	testkit.Requiref(t, !(len(result.Rows) != 1 || result.Rows[0]["application_name"] != "diagnostic-pool-parser" || result.Rows[0]["read_only"] != "on"), "server parameters or read-only safety changed: %+v", result)
 	// Exercise NewServer's default opener as well: a helper-only test would
 	// miss initialization still wiring the old sql.Open path in production.
 	_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared", Env: map[string]string{"DATABASE_URL": u.String()}})
 	recorder := mustJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/database/query", apiKey, map[string]any{"sql": `select current_setting('transaction_read_only') as read_only`}, http.StatusOK)
 	var response appDatabaseQueryResponse
 	mustDecodeJSON(t, recorder, &response)
-	if !response.ReadOnly || len(response.Rows) != 1 || response.Rows[0]["read_only"] != "on" {
-		t.Fatalf("HTTP diagnostics did not preserve read-only transaction: %+v", response)
-	}
+	testkit.Requiref(t, !(!response.ReadOnly || len(response.Rows) != 1 || response.Rows[0]["read_only"] != "on"), "HTTP diagnostics did not preserve read-only transaction: %+v", response)
 }
 
 type diagnosticRoundTripFunc func(*http.Request) (*http.Response, error)
@@ -89,12 +86,8 @@ func TestQueryAppDatabaseUsesEffectiveConnection(t *testing.T) {
 	defer db.Close()
 
 	server.openAppDatabase = func(driverName, dsn string) (*sql.DB, error) {
-		if driverName != "pgx" {
-			t.Fatalf("expected pgx driver, got %q", driverName)
-		}
-		if dsn != "postgresql://demo:secret@demo-db."+runtime.NamespaceForTenant(app.TenantID)+".svc.cluster.local:5432/demo" {
-			t.Fatalf("unexpected dsn %q", dsn)
-		}
+		testkit.Requiref(t, driverName == "pgx", "expected pgx driver, got %q", driverName)
+		testkit.Requiref(t, dsn == "postgresql://demo:secret@demo-db."+runtime.NamespaceForTenant(app.TenantID)+".svc.cluster.local:5432/demo", "unexpected dsn %q", dsn)
 		return db, nil
 	}
 
@@ -121,12 +114,8 @@ func TestQueryAppDatabaseUsesEffectiveConnection(t *testing.T) {
 		ReadOnly bool                     `json:"read_only"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.Database != "demo" || response.Host != "demo-db."+runtime.NamespaceForTenant(app.TenantID)+".svc.cluster.local" || response.User != "demo" {
-		t.Fatalf("unexpected query target %+v", response)
-	}
-	if !response.ReadOnly {
-		t.Fatalf("expected read_only=true, got %+v", response)
-	}
+	testkit.Requiref(t, !(response.Database != "demo" || response.Host != "demo-db."+runtime.NamespaceForTenant(app.TenantID)+".svc.cluster.local" || response.User != "demo"), "unexpected query target %+v", response)
+	testkit.Requiref(t, response.ReadOnly, "expected read_only=true, got %+v", response)
 	if len(response.Columns) != 2 || response.Columns[0].Name != "id" || response.Columns[1].Name != "status" {
 		t.Fatalf("unexpected columns %+v", response.Columns)
 	}
@@ -184,9 +173,7 @@ func TestQueryAppDatabaseMapsExecutionErrors(t *testing.T) {
 				Code string `json:"code"`
 			}
 			mustDecodeJSON(t, recorder, &apiError)
-			if apiError.Code != tc.wantCode {
-				t.Fatalf("unexpected error code: got=%q want=%q", apiError.Code, tc.wantCode)
-			}
+			testkit.Requiref(t, apiError.Code == tc.wantCode, "unexpected error code: got=%q want=%q", apiError.Code, tc.wantCode)
 			mustNoErr(t, mock.ExpectationsWereMet())
 		})
 	}
@@ -214,18 +201,12 @@ func TestQueryAppDatabaseQualifiesManagedPostgresHost(t *testing.T) {
 	storedApp, err := stateStore.GetApp(app.ID)
 	mustNoErr(t, err)
 	bound, ok := firstManagedPostgresBinding(storedApp)
-	if !ok || bound.Service.Spec.Postgres == nil {
-		t.Fatalf("expected managed postgres binding, got app=%+v", storedApp)
-	}
+	testkit.Requiref(t, !(!ok || bound.Service.Spec.Postgres == nil), "expected managed postgres binding, got app=%+v", storedApp)
 	expectedHost := bound.Service.Spec.Postgres.ServiceName + "." + runtime.NamespaceForTenant(app.TenantID) + ".svc.cluster.local"
 	expectedDSN := "postgresql://demo:secret@" + expectedHost + ":5432/demo"
 	server.openAppDatabase = func(driverName, dsn string) (*sql.DB, error) {
-		if driverName != "pgx" {
-			t.Fatalf("expected pgx driver, got %q", driverName)
-		}
-		if dsn != expectedDSN {
-			t.Fatalf("expected dsn %q, got %q", expectedDSN, dsn)
-		}
+		testkit.Requiref(t, driverName == "pgx", "expected pgx driver, got %q", driverName)
+		testkit.Requiref(t, dsn == expectedDSN, "expected dsn %q, got %q", expectedDSN, dsn)
 		return db, nil
 	}
 
@@ -242,9 +223,7 @@ func TestQueryAppDatabaseQualifiesManagedPostgresHost(t *testing.T) {
 		Host string `json:"host"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.Host != expectedHost {
-		t.Fatalf("expected host %q, got %q", expectedHost, response.Host)
-	}
+	testkit.Requiref(t, response.Host == expectedHost, "expected host %q, got %q", expectedHost, response.Host)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
@@ -274,12 +253,8 @@ func TestQueryAppDatabaseQualifiesManagedPostgresDatabaseURL(t *testing.T) {
 	expectedHost := "demo-postgres." + runtime.NamespaceForTenant(app.TenantID) + ".svc.cluster.local"
 	expectedDSN := "postgresql://demo:secret@" + expectedHost + ":5432/demo"
 	server.openAppDatabase = func(driverName, dsn string) (*sql.DB, error) {
-		if driverName != "pgx" {
-			t.Fatalf("expected pgx driver, got %q", driverName)
-		}
-		if dsn != expectedDSN {
-			t.Fatalf("expected dsn %q, got %q", expectedDSN, dsn)
-		}
+		testkit.Requiref(t, driverName == "pgx", "expected pgx driver, got %q", driverName)
+		testkit.Requiref(t, dsn == expectedDSN, "expected dsn %q, got %q", expectedDSN, dsn)
 		return db, nil
 	}
 
@@ -296,9 +271,7 @@ func TestQueryAppDatabaseQualifiesManagedPostgresDatabaseURL(t *testing.T) {
 		Host string `json:"host"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.Host != expectedHost {
-		t.Fatalf("expected host %q, got %q", expectedHost, response.Host)
-	}
+	testkit.Requiref(t, response.Host == expectedHost, "expected host %q, got %q", expectedHost, response.Host)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
@@ -328,12 +301,8 @@ func TestQueryAppDatabaseQualifiesManagedPostgresBaseServiceDatabaseURL(t *testi
 	expectedHost := "demo-postgres." + runtime.NamespaceForTenant(app.TenantID) + ".svc.cluster.local"
 	expectedDSN := "postgresql://demo:secret@" + expectedHost + ":5432/demo"
 	server.openAppDatabase = func(driverName, dsn string) (*sql.DB, error) {
-		if driverName != "pgx" {
-			t.Fatalf("expected pgx driver, got %q", driverName)
-		}
-		if dsn != expectedDSN {
-			t.Fatalf("expected dsn %q, got %q", expectedDSN, dsn)
-		}
+		testkit.Requiref(t, driverName == "pgx", "expected pgx driver, got %q", driverName)
+		testkit.Requiref(t, dsn == expectedDSN, "expected dsn %q, got %q", expectedDSN, dsn)
 		return db, nil
 	}
 
@@ -350,9 +319,7 @@ func TestQueryAppDatabaseQualifiesManagedPostgresBaseServiceDatabaseURL(t *testi
 		Host string `json:"host"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.Host != expectedHost {
-		t.Fatalf("expected host %q, got %q", expectedHost, response.Host)
-	}
+	testkit.Requiref(t, response.Host == expectedHost, "expected host %q, got %q", expectedHost, response.Host)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
@@ -370,12 +337,8 @@ func TestRequestAppInternalHTTPUsesEnvBackedHeader(t *testing.T) {
 	})
 
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
-			t.Fatalf("unexpected method %s", r.Method)
-		}
-		if r.URL.Path != "/admin/requests" {
-			t.Fatalf("unexpected path %s", r.URL.Path)
-		}
+		testkit.Requiref(t, r.Method == http.MethodGet, "unexpected method %s", r.Method)
+		testkit.Requiref(t, r.URL.Path == "/admin/requests", "unexpected path %s", r.URL.Path)
 		if got := r.URL.Query().Get("page"); got != "2" {
 			t.Fatalf("expected page=2, got %q", got)
 		}
@@ -417,13 +380,7 @@ func TestRequestAppInternalHTTPUsesEnvBackedHeader(t *testing.T) {
 		Body         string `json:"body"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.StatusCode != http.StatusOK {
-		t.Fatalf("expected upstream status 200, got %+v", response)
-	}
-	if response.ServerTiming != "admin;dur=7" {
-		t.Fatalf("expected server timing, got %+v", response)
-	}
-	if !strings.Contains(response.Body, `"req_123"`) {
-		t.Fatalf("expected response body to include req_123, got %q", response.Body)
-	}
+	testkit.Requiref(t, response.StatusCode == http.StatusOK, "expected upstream status 200, got %+v", response)
+	testkit.Requiref(t, response.ServerTiming == "admin;dur=7", "expected server timing, got %+v", response)
+	testkit.Requiref(t, strings.Contains(response.Body, `"req_123"`), "expected response body to include req_123, got %q", response.Body)
 }

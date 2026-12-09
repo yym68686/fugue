@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -115,9 +116,7 @@ func testHistoricalPhysicalOrderPublishesOverUDPAndRecovers(t *testing.T, kind, 
 		if phase == "failure" {
 			want = "8.8.8.8"
 		}
-		if err != nil || answer.Rcode != dns.RcodeSuccess || len(answer.Answer) != 1 || !strings.Contains(answer.Answer[0].String(), want) {
-			t.Fatalf("%s: %v %v", phase, answer, err)
-		}
+		testkit.Requiref(t, !(err != nil || answer.Rcode != dns.RcodeSuccess || len(answer.Answer) != 1 || !strings.Contains(answer.Answer[0].String(), want)), "%s: %v %v", phase, answer, err)
 		select {
 		case pending := <-journal.queue:
 			journal.append(pending)
@@ -138,31 +137,21 @@ func TestPhysicalDNSOrderIgnoresLegacyScoringAndGeography(t *testing.T) {
 	before, _ := json.Marshal(record)
 	for offset := 0; offset < 100; offset++ {
 		ordered, decision := edgeDNSOrderedCandidatesWithDecision(record, dnsGeoHint{Country: "aa", EdgeGroupID: "other"}, now.Add(time.Duration(offset)*time.Hour), false)
-		if len(ordered) != 2 || ordered[0].EdgeID != "edge-b" || ordered[1].EdgeID != "edge-a" || decision.ExplorationKind != "" {
-			t.Fatal(ordered, decision)
-		}
-		if edgeDNSSelectionResult(decision, ordered[:1], nil) != "physical_selected_primary" {
-			t.Fatal("incorrect physical primary receipt")
-		}
+		testkit.Require(t, !(len(ordered) != 2 || ordered[0].EdgeID != "edge-b" || ordered[1].EdgeID != "edge-a" || decision.ExplorationKind != ""), ordered, decision)
+		testkit.Require(t, edgeDNSSelectionResult(decision, ordered[:1], nil) == "physical_selected_primary", "incorrect physical primary receipt")
 	}
 	after, _ := json.Marshal(record)
-	if string(before) != string(after) {
-		t.Fatal("selection mutated signed input")
-	}
+	testkit.Require(t, string(before) == string(after), "selection mutated signed input")
 }
 
 func TestPhysicalDNSFastFailoverToSameGroupSibling(t *testing.T) {
 	record := physicalSelectionTestRecord(time.Now())
 	record.Candidates[1].RouteReady = false
 	ordered, decision := edgeDNSOrderedCandidatesWithDecision(record, dnsGeoHint{}, time.Now(), false)
-	if len(ordered) != 1 || ordered[0].EdgeID != "edge-a" || edgeDNSSelectionResult(decision, ordered, nil) != "physical_readiness_failover" {
-		t.Fatal(ordered, decision)
-	}
+	testkit.Require(t, !(len(ordered) != 1 || ordered[0].EdgeID != "edge-a" || edgeDNSSelectionResult(decision, ordered, nil) != "physical_readiness_failover"), ordered, decision)
 	record.Candidates[0].RouteReady = false
 	ordered, decision = edgeDNSOrderedCandidatesWithDecision(record, dnsGeoHint{}, time.Now(), false)
-	if len(ordered) != 0 || edgeDNSSelectionResult(decision, ordered, nil) != "physical_no_ready_endpoint" {
-		t.Fatal("fell back to legacy or unranked endpoint", ordered)
-	}
+	testkit.Require(t, !(len(ordered) != 0 || edgeDNSSelectionResult(decision, ordered, nil) != "physical_no_ready_endpoint"), "fell back to legacy or unranked endpoint", ordered)
 }
 
 func TestPhysicalDNSActualReceiptReplays(t *testing.T) {
@@ -182,9 +171,7 @@ func TestPhysicalDNSActualReceiptReplays(t *testing.T) {
 	request.SetQuestion("target.example.test.", dns.TypeA)
 	receipt := captureDecision(t, state, request, "198.51.100.2:1234", now)
 	replayed, err := ReplayDNSDecision(receipt)
-	if err != nil || !replayed.Matched || len(receipt.RRSet) != 1 || !strings.Contains(receipt.RRSet[0], "9.9.9.9") || !reflect.DeepEqual(replayed.RRSet, receipt.RRSet) {
-		t.Fatal(replayed, err)
-	}
+	testkit.Require(t, !(err != nil || !replayed.Matched || len(receipt.RRSet) != 1 || !strings.Contains(receipt.RRSet[0], "9.9.9.9") || !reflect.DeepEqual(replayed.RRSet, receipt.RRSet)), replayed, err)
 }
 
 func TestPhysicalDNSMaterializationRetainsSignedPrimaryWhenRejected(t *testing.T) {
@@ -201,7 +188,5 @@ func TestPhysicalDNSMaterializationRetainsSignedPrimaryWhenRejected(t *testing.T
 	records, err := materializeDNSQueries(view, &plan, &policy, facts, now)
 	mustNoErr(t, err)
 	ordered, decision := edgeDNSOrderedCandidatesWithDecision(records[0], dnsGeoHint{}, now, false)
-	if len(ordered) != 1 || ordered[0].EdgeID != "edge-a" || edgeDNSSelectionResult(decision, ordered, nil) != "physical_readiness_failover" {
-		t.Fatal("materialization changed signed authority", ordered, decision)
-	}
+	testkit.Require(t, !(len(ordered) != 1 || ordered[0].EdgeID != "edge-a" || edgeDNSSelectionResult(decision, ordered, nil) != "physical_readiness_failover"), "materialization changed signed authority", ordered, decision)
 }

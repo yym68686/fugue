@@ -12,6 +12,7 @@ import (
 	"fugue/internal/bundleauth"
 	"fugue/internal/inputarchive"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func taskCreateAdmin() model.Principal {
@@ -64,15 +65,11 @@ func TestTaskCreatePostgresRequiresSignedClosureButQueuesColdInputs(t *testing.T
 				}
 				task, err := s.CreateNodeUpdateTask(taskCreateAdmin(), "create-updater", "", "", taskType, payload)
 				if failure == "artifact" {
-					if !errors.Is(err, ErrConflict) || task.ID != "" {
-						t.Fatal("unprepared dependency accepted", task, err)
-					}
+					testkit.Require(t, !(!errors.Is(err, ErrConflict) || task.ID != ""), "unprepared dependency accepted", task, err)
 					taskCreateAssertEmpty(t, s)
 					return
 				}
-				if err != nil || task.Status != "pending" || task.ClaimedAt != nil {
-					t.Fatal("prepared create failed or activated execution", task, err)
-				}
+				testkit.Require(t, !(err != nil || task.Status != "pending" || task.ClaimedAt != nil), "prepared create failed or activated execution", task, err)
 				// The actual pending task now protects the same complete closure
 				// after operation pins are released. A new claim still requires
 				// fresh readback pins; retention and activation are distinct.
@@ -83,17 +80,13 @@ func TestTaskCreatePostgresRequiresSignedClosureButQueuesColdInputs(t *testing.T
 					t.Fatal(err)
 				}
 				proof, err := s.prepareCompilerInputActivation(t.Context(), nodeTaskActivationRoots(task.ID))
-				if err != nil || len(proof.inputs) != 1 {
-					t.Fatal("new task did not retain its complete input closure", proof, err)
-				}
+				testkit.Require(t, !(err != nil || len(proof.inputs) != 1), "new task did not retain its complete input closure", proof, err)
 				if _, err := s.ClaimNodeUpdateTask(task.ID, task.NodeUpdaterID); err == nil {
 					t.Fatal("pending metadata proof bypassed execution pin requirement")
 				}
 				if mode == "implicit" {
 					again, err := s.CreateNodeUpdateTask(taskCreateAdmin(), "create-updater", "", "", taskType, payload)
-					if err != nil || again.ID != task.ID {
-						t.Fatal("pending task deduplication changed", again, err)
-					}
+					testkit.Require(t, !(err != nil || again.ID != task.ID), "pending task deduplication changed", again, err)
 				}
 			})
 		}
@@ -141,14 +134,10 @@ func TestTaskCreatePostgresRechecksSelectorsInputsAndTargetAtomically(t *testing
 			}
 			created, err := s.pgCreatePreparedNodeUpdateTask(t.Context(), taskCreateAdmin(), proof)
 			if change == "payload-alias" {
-				if err != nil || created.Payload["artifact_id"] != "" || created.Payload["neutral"] != "initial" {
-					t.Fatal("caller mutated validated create intent", created, err)
-				}
+				testkit.Require(t, !(err != nil || created.Payload["artifact_id"] != "" || created.Payload["neutral"] != "initial"), "caller mutated validated create intent", created, err)
 				return
 			}
-			if err == nil || created.ID != "" {
-				t.Fatal("stale proof inserted a retention root", created, err)
-			}
+			testkit.Require(t, !(err == nil || created.ID != ""), "stale proof inserted a retention root", created, err)
 			taskCreateAssertEmpty(t, s)
 		})
 	}
@@ -187,9 +176,7 @@ func TestTaskCreatePostgresColdQueueThenPrepareThenClaim(t *testing.T) {
 		t.Fatal(err)
 	}
 	task, err := s.CreateNodeUpdateTask(taskCreateAdmin(), "admission-updater", "", "", model.NodeUpdateTaskTypeDiagnoseNode, map[string]string{"artifact_id": "activation-root"})
-	if err != nil || task.Status != "pending" {
-		t.Fatal("cold task cannot establish protected pending root", task, err)
-	}
+	testkit.Require(t, !(err != nil || task.Status != "pending"), "cold task cannot establish protected pending root", task, err)
 	if _, err := s.ClaimNodeUpdateTask(task.ID, task.NodeUpdaterID); err == nil {
 		t.Fatal("cold task executed before restoration")
 	}
@@ -198,9 +185,7 @@ func TestTaskCreatePostgresColdQueueThenPrepareThenClaim(t *testing.T) {
 	mustNoErr(t, err)
 	c.ExpectedPlanSHA256 = preview.PlanSHA256
 	report, err := s.prepareNodeTaskInputs(t.Context(), c, true, objects, backend)
-	if err != nil || !report.Prepared || report.TaskActivated || report.Usage.GetRequests != 1 || report.Usage.PutRequests != 0 {
-		t.Fatal("cold create did not integrate with bounded preparation", report, err)
-	}
+	testkit.Require(t, !(err != nil || !report.Prepared || report.TaskActivated || report.Usage.GetRequests != 1 || report.Usage.PutRequests != 0), "cold create did not integrate with bounded preparation", report, err)
 	if task, err := s.ClaimNodeUpdateTask(task.ID, task.NodeUpdaterID); err != nil || task.Status != "running" {
 		t.Fatal("prepared cold task cannot execute", task, err)
 	}
@@ -257,9 +242,7 @@ func TestTaskCreatePostgresConcurrentPreparedCreatesDeduplicate(t *testing.T) {
 	}
 	close(start)
 	first, second := <-results, <-results
-	if first.err != nil || second.err != nil || first.task.ID == "" || first.task.ID != second.task.ID {
-		t.Fatal("dependent creates did not serialize/deduplicate", first, second)
-	}
+	testkit.Require(t, !(first.err != nil || second.err != nil || first.task.ID == "" || first.task.ID != second.task.ID), "dependent creates did not serialize/deduplicate", first, second)
 	var count int
 	if err := s.db.QueryRow(`SELECT count(*) FROM fugue_node_update_tasks`).Scan(&count); err != nil || count != 1 {
 		t.Fatal("duplicate retention roots installed", count, err)
@@ -282,18 +265,14 @@ func TestTaskCreatePostgresSelectorAndRevocationHoldThroughCommit(t *testing.T) 
 			return err
 		}
 		_, err = other.Exec(`INSERT INTO fugue_platform_lkg_snapshots(id,artifact_kind,scope_key) VALUES('phantom','release_set','global')`)
-		if stringSQLState(err) != "55P03" {
-			t.Fatalf("pending creation failed to lock selector absence: %v", err)
-		}
+		testkit.Requiref(t, stringSQLState(err) == "55P03", "pending creation failed to lock selector absence: %v", err)
 		if err := insertNodeUpdateTask(ctx, tx, task); err != nil {
 			return err
 		}
 		s.ConfigurePlatformArtifactSigning(bundleauth.NewKeyring("revoked", "revoked", "", "", nil))
 		return nil
 	})
-	if !errors.Is(err, ErrConflict) {
-		t.Fatal("revocation committed pending root", err)
-	}
+	testkit.Require(t, errors.Is(err, ErrConflict), "revocation committed pending root", err)
 	taskCreateAssertEmpty(t, s)
 }
 
@@ -338,9 +317,7 @@ func TestTaskCreatePostgresOrdinaryRoleAndTenantAuthority(t *testing.T) {
 	taskCreateAssertEmpty(t, s)
 	principal.TenantID = "create-tenant"
 	task, err := ordinary.CreateNodeUpdateTask(principal, "create-updater", "", "", model.NodeUpdateTaskTypeRefreshDesiredState, nil)
-	if err != nil || task.TenantID != principal.TenantID || task.Status != "pending" {
-		t.Fatal("ordinary-role cold pending create failed", task, err)
-	}
+	testkit.Require(t, !(err != nil || task.TenantID != principal.TenantID || task.Status != "pending"), "ordinary-role cold pending create failed", task, err)
 	if _, err := ordinary.ClaimNodeUpdateTask(task.ID, task.NodeUpdaterID); err == nil {
 		t.Fatal("ordinary-role create bypassed pin requirement")
 	}

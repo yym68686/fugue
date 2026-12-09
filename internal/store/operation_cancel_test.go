@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/operationcancel"
+	"fugue/internal/testkit"
 )
 
 func cancelOperationForTest(s *Store, op model.Operation, reason string) (model.Operation, error) {
@@ -35,15 +36,11 @@ func TestCancelOperationOnlyCancelsPendingOperationsOrRunningDeploys(t *testing.
 		t.Fatalf("queue cancellation touched a migration: %v %v", wrote, err)
 	}
 	current, err := s.GetOperation(op.ID)
-	if err != nil || current.Status != model.OperationStatusPending {
-		t.Fatalf("unauthorized call changed the operation: %v %+v", err, current)
-	}
+	testkit.Requiref(t, !(err != nil || current.Status != model.OperationStatusPending), "unauthorized call changed the operation: %v %+v", err, current)
 	owner := model.Principal{TenantID: tenant.ID, ProjectID: project.ID, Scopes: map[string]struct{}{"project.write": {}}}
 	canceled, err := s.OperationCancellation(owner).Cancel(op.ID, "operator canceled before execution")
 	mustNoErr(t, err)
-	if canceled.Status != model.OperationStatusCanceled || canceled.CompletedAt == nil {
-		t.Fatalf("unexpected canceled operation: %+v", canceled)
-	}
+	testkit.Requiref(t, !(canceled.Status != model.OperationStatusCanceled || canceled.CompletedAt == nil), "unexpected canceled operation: %+v", canceled)
 	if _, err := cancelOperationForTest(s, op, "retry"); !errors.Is(err, ErrConflict) {
 		t.Fatalf("expected terminal cancel retry conflict, got %v", err)
 	}

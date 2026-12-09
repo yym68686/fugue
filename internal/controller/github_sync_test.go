@@ -11,6 +11,7 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestSyncGitHubAppsQueuesImportWhenCommitChanges(t *testing.T) {
@@ -59,36 +60,20 @@ func TestSyncGitHubAppsQueuesImportWhenCommitChanges(t *testing.T) {
 		t.Fatalf("expected 1 queued operation, got %d", len(ops))
 	}
 	op := ops[0]
-	if op.Type != model.OperationTypeImport {
-		t.Fatalf("expected import operation, got %q", op.Type)
-	}
-	if op.RequestedByID != model.OperationRequestedByGitHubSyncController {
-		t.Fatalf("expected requested by %q, got %q", model.OperationRequestedByGitHubSyncController, op.RequestedByID)
-	}
-	if op.DesiredSource == nil {
-		t.Fatal("expected desired source on queued operation")
-	}
-	if op.DesiredSource.RepoBranch != "main" {
-		t.Fatalf("expected branch main, got %q", op.DesiredSource.RepoBranch)
-	}
-	if op.DesiredSource.CommitSHA != "newcommit" {
-		t.Fatalf("expected queued source commit newcommit, got %q", op.DesiredSource.CommitSHA)
-	}
-	if op.DesiredSource.ImageNameSuffix != "web" {
-		t.Fatalf("expected queued image suffix web, got %q", op.DesiredSource.ImageNameSuffix)
-	}
-	if op.DesiredSource.ComposeService != "app" {
-		t.Fatalf("expected queued compose service app, got %q", op.DesiredSource.ComposeService)
-	}
+	testkit.Requiref(t, op.Type == model.OperationTypeImport, "expected import operation, got %q", op.Type)
+	testkit.Requiref(t, op.RequestedByID == model.OperationRequestedByGitHubSyncController, "expected requested by %q, got %q", model.OperationRequestedByGitHubSyncController, op.RequestedByID)
+	testkit.Require(t, op.DesiredSource != nil, "expected desired source on queued operation")
+	testkit.Requiref(t, op.DesiredSource.RepoBranch == "main", "expected branch main, got %q", op.DesiredSource.RepoBranch)
+	testkit.Requiref(t, op.DesiredSource.CommitSHA == "newcommit", "expected queued source commit newcommit, got %q", op.DesiredSource.CommitSHA)
+	testkit.Requiref(t, op.DesiredSource.ImageNameSuffix == "web", "expected queued image suffix web, got %q", op.DesiredSource.ImageNameSuffix)
+	testkit.Requiref(t, op.DesiredSource.ComposeService == "app", "expected queued compose service app, got %q", op.DesiredSource.ComposeService)
 	if len(op.DesiredSource.ComposeDependsOn) != 1 || op.DesiredSource.ComposeDependsOn[0] != "redis" {
 		t.Fatalf("expected queued compose dependencies [redis], got %v", op.DesiredSource.ComposeDependsOn)
 	}
 
 	app, err = stateStore.GetApp(app.ID)
 	mustNoErr(t, err)
-	if app.Status.Phase != "importing" {
-		t.Fatalf("expected app phase importing, got %q", app.Status.Phase)
-	}
+	testkit.Requiref(t, app.Status.Phase == "importing", "expected app phase importing, got %q", app.Status.Phase)
 }
 
 func TestSyncGitHubAppsBacksOffAndSuspendsDiscoveryFailures(t *testing.T) {
@@ -137,26 +122,20 @@ func TestSyncGitHubAppsBacksOffAndSuspendsDiscoveryFailures(t *testing.T) {
 	}
 
 	mustNoErr(t, svc.syncGitHubApps(context.Background()))
-	if attempts != 1 {
-		t.Fatalf("expected one upstream check, got %d", attempts)
-	}
+	testkit.Requiref(t, attempts == 1, "expected one upstream check, got %d", attempts)
 	app, err = stateStore.GetApp(app.ID)
 	mustNoErr(t, err)
 	if app.Status.SourceSync == nil || app.Status.SourceSync.Phase != model.AppSourceSyncPhaseDegraded {
 		t.Fatalf("expected degraded source sync status, got %#v", app.Status.SourceSync)
 	}
-	if app.Status.SourceSync.ConsecutiveFailures != 1 || app.Status.SourceSync.LastErrorCode != "auth_required" || !app.Status.SourceSync.NeedsUserAction {
-		t.Fatalf("unexpected first failure status: %#v", app.Status.SourceSync)
-	}
+	testkit.Requiref(t, !(app.Status.SourceSync.ConsecutiveFailures != 1 || app.Status.SourceSync.LastErrorCode != "auth_required" || !app.Status.SourceSync.NeedsUserAction), "unexpected first failure status: %#v", app.Status.SourceSync)
 	firstNextCheck := app.Status.SourceSync.NextCheckAt
 	if firstNextCheck == nil || !firstNextCheck.Equal(now.Add(5*time.Minute)) {
 		t.Fatalf("expected first next check at %s, got %#v", now.Add(5*time.Minute), firstNextCheck)
 	}
 
 	mustNoErr(t, svc.syncGitHubApps(context.Background()))
-	if attempts != 1 {
-		t.Fatalf("expected backoff to skip upstream check, got %d attempts", attempts)
-	}
+	testkit.Requiref(t, attempts == 1, "expected backoff to skip upstream check, got %d attempts", attempts)
 
 	now = firstNextCheck.Add(time.Second)
 	mustNoErr(t, svc.syncGitHubApps(context.Background()))
@@ -183,9 +162,7 @@ func TestSyncGitHubAppsBacksOffAndSuspendsDiscoveryFailures(t *testing.T) {
 
 	now = now.Add(24 * time.Hour)
 	mustNoErr(t, svc.syncGitHubApps(context.Background()))
-	if attempts != 3 {
-		t.Fatalf("expected suspended app to skip upstream checks, got %d attempts", attempts)
-	}
+	testkit.Requiref(t, attempts == 3, "expected suspended app to skip upstream checks, got %d attempts", attempts)
 	ops, err := stateStore.ListOperations("", true)
 	mustNoErr(t, err)
 	if len(ops) != 0 {
@@ -193,9 +170,7 @@ func TestSyncGitHubAppsBacksOffAndSuspendsDiscoveryFailures(t *testing.T) {
 	}
 
 	originSource := model.AppOriginSource(app)
-	if originSource == nil {
-		t.Fatal("expected app origin source")
-	}
+	testkit.Require(t, originSource != nil, "expected app origin source")
 	app, err = stateStore.UpdateAppOriginSource(app.ID, *originSource)
 	mustNoErr(t, err)
 	if app.Status.SourceSync != nil {
@@ -298,9 +273,7 @@ func TestSyncGitHubAppsQueuesImportWhenCurrentRuntimeIsHiddenInternalShared(t *t
 	mustNoErr(t, err)
 	visible, err := stateStore.RuntimeVisibleToTenant(hiddenRuntime.ID, tenant.ID, false)
 	mustNoErr(t, err)
-	if !visible {
-		t.Fatal("expected internal runtime to be visible to every app tenant")
-	}
+	testkit.Require(t, visible, "expected internal runtime to be visible to every app tenant")
 
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "registry.example.com/demo:git-old",
@@ -325,9 +298,7 @@ func TestSyncGitHubAppsQueuesImportWhenCurrentRuntimeIsHiddenInternalShared(t *t
 	liveSpec.RuntimeID = hiddenRuntime.ID
 	app, err = stateStore.SyncObservedManagedAppBaseline(app.ID, liveSpec, app.Source)
 	mustNoErr(t, err)
-	if app.Spec.RuntimeID != hiddenRuntime.ID {
-		t.Fatalf("expected app runtime %q, got %q", hiddenRuntime.ID, app.Spec.RuntimeID)
-	}
+	testkit.Requiref(t, app.Spec.RuntimeID == hiddenRuntime.ID, "expected app runtime %q, got %q", hiddenRuntime.ID, app.Spec.RuntimeID)
 
 	svc := &Service{
 		Store:  stateStore,
@@ -346,12 +317,8 @@ func TestSyncGitHubAppsQueuesImportWhenCurrentRuntimeIsHiddenInternalShared(t *t
 		t.Fatalf("expected 1 queued operation, got %d", len(ops))
 	}
 	op := ops[0]
-	if op.DesiredSpec == nil {
-		t.Fatal("expected desired spec on queued operation")
-	}
-	if op.DesiredSpec.RuntimeID != hiddenRuntime.ID {
-		t.Fatalf("expected queued import to preserve runtime %q, got %q", hiddenRuntime.ID, op.DesiredSpec.RuntimeID)
-	}
+	testkit.Require(t, op.DesiredSpec != nil, "expected desired spec on queued operation")
+	testkit.Requiref(t, op.DesiredSpec.RuntimeID == hiddenRuntime.ID, "expected queued import to preserve runtime %q, got %q", hiddenRuntime.ID, op.DesiredSpec.RuntimeID)
 	if op.DesiredSource == nil || op.DesiredSource.CommitSHA != "newcommit" {
 		t.Fatalf("expected queued source commit newcommit, got %#v", op.DesiredSource)
 	}
@@ -1004,15 +971,11 @@ func TestSyncGitHubAppsManualRebuildResetsAutomaticFailureBudget(t *testing.T) {
 		t.Fatalf("expected manual retry to re-arm automatic retries, got %d operations", len(ops))
 	}
 	retry := ops[4]
-	if retry.RequestedByID != model.OperationRequestedByGitHubSyncController {
-		t.Fatalf("expected re-armed retry to be requested by %q, got %q", model.OperationRequestedByGitHubSyncController, retry.RequestedByID)
-	}
+	testkit.Requiref(t, retry.RequestedByID == model.OperationRequestedByGitHubSyncController, "expected re-armed retry to be requested by %q, got %q", model.OperationRequestedByGitHubSyncController, retry.RequestedByID)
 	if retry.DesiredSource == nil || retry.DesiredSource.CommitSHA != "newcommit" {
 		t.Fatalf("expected re-armed retry for commit newcommit, got %#v", retry.DesiredSource)
 	}
-	if retry.DesiredSpec == nil {
-		t.Fatal("expected retry desired spec")
-	}
+	testkit.Require(t, retry.DesiredSpec != nil, "expected retry desired spec")
 	if retry.DesiredSpec.PersistentStorage != nil {
 		t.Fatalf("expected retry to preserve manual storage removal, got %+v", retry.DesiredSpec.PersistentStorage)
 	}
@@ -1037,12 +1000,8 @@ func TestDeploymentRolloutReadyRequiresOldReplicasToTerminate(t *testing.T) {
 
 	ready, message, err := deploymentRolloutReady(deployment, true, 1, "demo", "", "")
 	mustNoErr(t, err)
-	if ready {
-		t.Fatal("expected rollout to wait while old replicas still exist")
-	}
-	if message == "" {
-		t.Fatal("expected wait message while old replicas terminate")
-	}
+	testkit.Require(t, !ready, "expected rollout to wait while old replicas still exist")
+	testkit.Require(t, message != "", "expected wait message while old replicas terminate")
 }
 
 func TestDeploymentRolloutReadyReportsFailureCondition(t *testing.T) {

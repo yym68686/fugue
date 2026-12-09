@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/releaseguardian"
+	"fugue/internal/testkit"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -60,16 +61,12 @@ func TestCandidateCanaryRetiredPlacementRequiresExactCurrentMembership(t *testin
 			client := fake.NewSimpleClientset(objects...)
 			cohort, err := observeCandidateWorkerCohort(context.Background(), client, "fugue-system", candidate)
 			if scenario == "retired" {
-				if err != nil || len(cohort.Instances) != 1 || cohort.Instances[0].PodUID != string(active.UID) {
-					t.Fatalf("exact retired placement blocked required cohort: %+v %v", cohort, err)
-				}
+				testkit.Requiref(t, !(err != nil || len(cohort.Instances) != 1 || cohort.Instances[0].PodUID != string(active.UID)), "exact retired placement blocked required cohort: %+v %v", cohort, err)
 			} else if err == nil {
 				t.Fatalf("unproven placement was omitted: %+v", cohort)
 			}
 			for _, action := range client.Actions() {
-				if action.GetVerb() != "get" && action.GetVerb() != "list" {
-					t.Fatalf("observation mutated cluster: %v", action)
-				}
+				testkit.Requiref(t, !(action.GetVerb() != "get" && action.GetVerb() != "list"), "observation mutated cluster: %v", action)
 			}
 		})
 	}

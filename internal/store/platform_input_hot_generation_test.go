@@ -12,6 +12,7 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 func TestHotInventoryPostgresProducerGenerationMatchesLedger(t *testing.T) {
@@ -24,9 +25,7 @@ func TestHotInventoryPostgresProducerGenerationMatchesLedger(t *testing.T) {
 			PreviousTopology: req.Intent.RouteAuthorityTransition.PreviousTopology, DNSNodeIDs: []string{"dns-a"}}}
 	raw, err := json.Marshal(p)
 	var content map[string]any
-	if err != nil || json.Unmarshal(raw, &content) != nil {
-		t.Fatal(err)
-	}
+	testkit.Require(t, !(err != nil || json.Unmarshal(raw, &content) != nil), err)
 	scope, err := platformproducer.PolicyScopeForTarget(p.TargetScope)
 	mustNoErr(t, err)
 	policies = append(policies, celldns.Sign(t, model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot,
@@ -47,9 +46,7 @@ func TestHotInventoryPostgresProducerGenerationMatchesLedger(t *testing.T) {
 				// The independent oracle keeps the complete original envelope.
 				// Comparing two truncated SQL read paths would hide this defect.
 				want, wantErr := compilerInputArtifactHotNode(a)
-				if (wantErr == nil) != (mutation == "valid") {
-					t.Fatal("fixture did not exercise the exact generation guard", wantErr)
-				}
+				testkit.Require(t, (wantErr == nil) == (mutation == "valid"), "fixture did not exercise the exact generation guard", wantErr)
 				body, err := json.Marshal(a.Content)
 				mustNoErr(t, err)
 				metadata, err := json.Marshal(a.Metadata)
@@ -66,15 +63,11 @@ func TestHotInventoryPostgresProducerGenerationMatchesLedger(t *testing.T) {
 				}
 				ref := inputarchive.HotReference{Kind: "artifact", ID: a.ID}
 				got, singleErr := resolveCompilerInputHotNode(t.Context(), tx, ref)
-				if (singleErr == nil) != (wantErr == nil) || singleErr == nil && !reflect.DeepEqual(got, want) {
-					t.Errorf("single SQL read changed exact producer generation validation: %v", singleErr)
-				}
+				testkit.Checkf(t, !((singleErr == nil) != (wantErr == nil) || singleErr == nil && !reflect.DeepEqual(got, want)), "single SQL read changed exact producer generation validation: %v", singleErr)
 				for _, indexed := range []bool{false, true} {
 					batch, batchErr := resolveCompilerInputHotBatchWithIndex(t.Context(), tx, []inputarchive.HotReference{ref}, nil, indexed)
 					node, found := batch[ref]
-					if batchErr != nil || found != (wantErr == nil) || found && !reflect.DeepEqual(node, want) {
-						t.Errorf("batch indexed=%t changed exact producer generation validation: found=%t err=%v", indexed, found, batchErr)
-					}
+					testkit.Checkf(t, !(batchErr != nil || found != (wantErr == nil) || found && !reflect.DeepEqual(node, want)), "batch indexed=%t changed exact producer generation validation: found=%t err=%v", indexed, found, batchErr)
 				}
 				if mutation == "valid" {
 					// A concurrent update cannot replace the envelope inside the RR
@@ -83,13 +76,9 @@ func TestHotInventoryPostgresProducerGenerationMatchesLedger(t *testing.T) {
 						t.Fatal(err)
 					}
 					batch, err := resolveCompilerInputHotBatch(t.Context(), tx, []inputarchive.HotReference{ref})
-					if err != nil || !reflect.DeepEqual(batch[ref], want) {
-						t.Error("concurrent generation update escaped the original snapshot", err)
-					}
+					testkit.Check(t, !(err != nil || !reflect.DeepEqual(batch[ref], want)), "concurrent generation update escaped the original snapshot", err)
 					batch, err = resolveCompilerInputHotBatch(t.Context(), db, []inputarchive.HotReference{ref})
-					if err != nil || len(batch) != 0 {
-						t.Error("new snapshot accepted a mismatched ledger generation", err)
-					}
+					testkit.Check(t, !(err != nil || len(batch) != 0), "new snapshot accepted a mismatched ledger generation", err)
 				}
 			})
 		}

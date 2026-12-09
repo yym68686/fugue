@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http/httptest"
 	"testing"
 )
@@ -54,18 +55,12 @@ func TestSourceUploadSessionResumeAndExactOnceSubmission(t *testing.T) {
 	chunk := map[string]any{"sha256": digest, "data": archive}
 	v = decode(call("PUT", base+"/chunks/0", key, chunk))
 	v = decode(call("PUT", base+"/chunks/0", key, chunk))
-	if len(v.Chunks) != 1 {
-		t.Fatal(v)
-	}
+	testkit.Require(t, len(v.Chunks) == 1, v)
 	v = decode(call("POST", base+"/complete", key, nil))
-	if v.State != "ready" || v.UploadID == "" {
-		t.Fatal(v)
-	}
+	testkit.Require(t, !(v.State != "ready" || v.UploadID == ""), v)
 	oldUpload := v.UploadID
 	v = decode(call("POST", base+"/complete", key, nil))
-	if v.UploadID != oldUpload {
-		t.Fatal("complete duplicated archive")
-	}
+	testkit.Require(t, v.UploadID == oldUpload, "complete duplicated archive")
 	req := map[string]any{"name": "session-demo", "build_strategy": model.AppBuildStrategyStaticSite}
 	first := call("POST", base+"/submit", key, req)
 	v = decode(first)
@@ -75,22 +70,16 @@ func TestSourceUploadSessionResumeAndExactOnceSubmission(t *testing.T) {
 	opID := v.OperationIDs[0]
 	second := call("POST", base+"/submit", key, req)
 	v = decode(second)
-	if len(v.OperationIDs) != 1 || v.OperationIDs[0] != opID {
-		t.Fatal("duplicate operation")
-	}
+	testkit.Require(t, !(len(v.OperationIDs) != 1 || v.OperationIDs[0] != opID), "duplicate operation")
 	req["name"] = "changed-intent"
 	if w := call("POST", base+"/submit", key, req); w.Code != 409 {
 		t.Fatal("changed intent accepted")
 	}
 	recovered := decode(call("GET", "/v1/source-upload-requests/request-one", key, nil))
-	if recovered.OperationIDs[0] != opID {
-		t.Fatal("missing durable association")
-	}
+	testkit.Require(t, recovered.OperationIDs[0] == opID, "missing durable association")
 	ops, err := st.ListOperations(tenant.ID, false)
 	if err != nil || len(ops) != 1 {
 		t.Fatalf("operations=%d err=%v", len(ops), err)
 	}
-	if bytes.Contains(first.Body.Bytes(), []byte("download_token")) {
-		t.Fatal("session exposed download capability")
-	}
+	testkit.Require(t, !bytes.Contains(first.Body.Bytes(), []byte("download_token")), "session exposed download capability")
 }

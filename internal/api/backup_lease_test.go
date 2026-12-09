@@ -15,6 +15,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/store"
 
+	"fugue/internal/testkit"
 	coordinationv1 "k8s.io/api/coordination/v1"
 )
 
@@ -113,16 +114,12 @@ func TestKubernetesControlPlaneBackupCoordinationLeaseLifecycle(t *testing.T) {
 	defer coordinationLease.Close()
 	now := time.Date(2026, 7, 14, 12, 0, 0, 0, time.UTC)
 	held, err := coordinationLease.TryAcquireOrRenew(context.Background(), now)
-	if err != nil || !held {
-		t.Fatalf("acquire coordination Lease: held=%v err=%v", held, err)
-	}
+	testkit.Requiref(t, !(err != nil || !held), "acquire coordination Lease: held=%v err=%v", held, err)
 
 	mu.Lock()
 	created := *lease.DeepCopy()
 	mu.Unlock()
-	if created.Name != leaseName || created.Namespace != namespace {
-		t.Fatalf("unexpected Lease identity: %+v", created.ObjectMeta)
-	}
+	testkit.Requiref(t, !(created.Name != leaseName || created.Namespace != namespace), "unexpected Lease identity: %+v", created.ObjectMeta)
 	if created.Spec.HolderIdentity == nil || *created.Spec.HolderIdentity != "backup/"+runID {
 		t.Fatalf("unexpected backup holder: %+v", created.Spec.HolderIdentity)
 	}
@@ -130,18 +127,12 @@ func TestKubernetesControlPlaneBackupCoordinationLeaseLifecycle(t *testing.T) {
 		t.Fatalf("unexpected Lease duration: %+v", created.Spec.LeaseDurationSeconds)
 	}
 	token := created.Annotations[backupworker.CoordinationTokenAnnotation]
-	if len(token) != 32 || strings.Trim(token, "0123456789abcdef") != "" {
-		t.Fatalf("expected a 128-bit lowercase hex fencing token, got %q", token)
-	}
+	testkit.Requiref(t, !(len(token) != 32 || strings.Trim(token, "0123456789abcdef") != ""), "expected a 128-bit lowercase hex fencing token, got %q", token)
 
 	held, err = coordinationLease.TryAcquireOrRenew(context.Background(), now.Add(30*time.Second))
-	if err != nil || !held {
-		t.Fatalf("renew coordination Lease: held=%v err=%v", held, err)
-	}
+	testkit.Requiref(t, !(err != nil || !held), "renew coordination Lease: held=%v err=%v", held, err)
 	released, err := coordinationLease.Release(context.Background(), now.Add(31*time.Second))
-	if err != nil || !released {
-		t.Fatalf("release coordination Lease: released=%v err=%v", released, err)
-	}
+	testkit.Requiref(t, !(err != nil || !released), "release coordination Lease: released=%v err=%v", released, err)
 	mu.Lock()
 	releasedLease := *lease.DeepCopy()
 	mu.Unlock()
@@ -167,48 +158,36 @@ func TestExpiredBackupCoordinationHolderRequiresExactStoreProof(t *testing.T) {
 	t.Run("same pending run allowed", func(t *testing.T) {
 		stateStore, backendID := newBackupCoordinationProofStore(t)
 		pending := createBackupCoordinationProofRun(t, stateStore, backendID, model.BackupRunStatusPending)
-		if !takeOver(stateStore, pending.ID, "backup/"+pending.ID) {
-			t.Fatal("same pending run should recover its expired execution token")
-		}
+		testkit.Require(t, takeOver(stateStore, pending.ID, "backup/"+pending.ID), "same pending run should recover its expired execution token")
 	})
 
 	t.Run("different terminal run allowed", func(t *testing.T) {
 		stateStore, backendID := newBackupCoordinationProofStore(t)
 		terminal := createBackupCoordinationProofRun(t, stateStore, backendID, model.BackupRunStatusSucceeded)
 		requested := createBackupCoordinationProofRun(t, stateStore, backendID, model.BackupRunStatusPending)
-		if !takeOver(stateStore, requested.ID, "backup/"+terminal.ID) {
-			t.Fatal("durably terminal old run should permit expired-holder takeover")
-		}
+		testkit.Require(t, takeOver(stateStore, requested.ID, "backup/"+terminal.ID), "durably terminal old run should permit expired-holder takeover")
 	})
 
 	t.Run("different pending run denied", func(t *testing.T) {
 		stateStore, backendID := newBackupCoordinationProofStore(t)
 		pending := createBackupCoordinationProofRun(t, stateStore, backendID, model.BackupRunStatusPending)
-		if takeOver(stateStore, "backup_run_new", "backup/"+pending.ID) {
-			t.Fatal("a different pending run is not proof that the old execution is finished")
-		}
+		testkit.Require(t, !takeOver(stateStore, "backup_run_new", "backup/"+pending.ID), "a different pending run is not proof that the old execution is finished")
 	})
 
 	t.Run("running run denied", func(t *testing.T) {
 		stateStore, backendID := newBackupCoordinationProofStore(t)
 		running := createBackupCoordinationProofRun(t, stateStore, backendID, model.BackupRunStatusRunning)
-		if takeOver(stateStore, "backup_run_new", "backup/"+running.ID) {
-			t.Fatal("running old run must never be taken over from store status alone")
-		}
+		testkit.Require(t, !takeOver(stateStore, "backup_run_new", "backup/"+running.ID), "running old run must never be taken over from store status alone")
 	})
 
 	t.Run("unknown run denied", func(t *testing.T) {
 		stateStore, _ := newBackupCoordinationProofStore(t)
-		if takeOver(stateStore, "backup_run_new", "backup/missing") {
-			t.Fatal("missing run must fail closed")
-		}
+		testkit.Require(t, !takeOver(stateStore, "backup_run_new", "backup/missing"), "missing run must fail closed")
 	})
 
 	t.Run("release holder denied", func(t *testing.T) {
 		stateStore, _ := newBackupCoordinationProofStore(t)
-		if takeOver(stateStore, "backup_run_new", "release/123-1") {
-			t.Fatal("backup worker must never take over a release holder")
-		}
+		testkit.Require(t, !takeOver(stateStore, "backup_run_new", "release/123-1"), "backup worker must never take over a release holder")
 	})
 }
 

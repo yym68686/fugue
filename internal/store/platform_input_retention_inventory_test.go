@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 )
 
 func retentionInventoryTx(t *testing.T, db *sql.DB, readOnly bool) *sql.Tx {
@@ -38,23 +39,13 @@ func TestRetentionInventoryPostgresDeduplicatesNativeRootsAndUnknownComplement(t
 	}
 	report, err := RunCompilerInputRetentionInventory(t.Context(), address)
 	mustNoErr(t, err)
-	if !report.UniverseComplete || !report.Native.Closure.MetadataComplete || !report.Native.CoherentMetadata || report.ClassificationComplete || report.ExecutionAuthorized || len(report.AuditSHA256) != 64 || len(report.Entries) != 3 || len(report.UncoveredSources) == 0 {
-		t.Fatalf("incorrect audit scope: %+v", report)
-	}
-	if report.Totals["H"].Inputs != 1 || report.Totals["H"].LogicalBytes != 7 || report.Totals["U"].Inputs != 2 || report.Totals["U"].LogicalBytes != 16 || report.Totals["C"].Inputs != 0 || report.Totals["D"].Inputs != 0 {
-		t.Fatal("double counted roots/inline duplicate or inferred deletion", report.Totals)
-	}
+	testkit.Requiref(t, !(!report.UniverseComplete || !report.Native.Closure.MetadataComplete || !report.Native.CoherentMetadata || report.ClassificationComplete || report.ExecutionAuthorized || len(report.AuditSHA256) != 64 || len(report.Entries) != 3 || len(report.UncoveredSources) == 0), "incorrect audit scope: %+v", report)
+	testkit.Require(t, !(report.Totals["H"].Inputs != 1 || report.Totals["H"].LogicalBytes != 7 || report.Totals["U"].Inputs != 2 || report.Totals["U"].LogicalBytes != 16 || report.Totals["C"].Inputs != 0 || report.Totals["D"].Inputs != 0), "double counted roots/inline duplicate or inferred deletion", report.Totals)
 	for _, entry := range report.Entries {
-		if entry.Digest == digest && (entry.Class != "H" || len(entry.NativeRoots) < 2 || !entry.InlineCopyPresent || entry.LocalRepresentation != "legacy-chunks") {
-			t.Fatal("lost retained authorities or representation", entry)
-		}
-		if entry.Digest == inline && (entry.Class != "U" || !entry.InlineCopyPresent || entry.LocalRepresentation != "legacy-inline") {
-			t.Fatal("missed inline-only universe member", entry)
-		}
+		testkit.Require(t, !(entry.Digest == digest && (entry.Class != "H" || len(entry.NativeRoots) < 2 || !entry.InlineCopyPresent || entry.LocalRepresentation != "legacy-chunks")), "lost retained authorities or representation", entry)
+		testkit.Require(t, !(entry.Digest == inline && (entry.Class != "U" || !entry.InlineCopyPresent || entry.LocalRepresentation != "legacy-inline")), "missed inline-only universe member", entry)
 	}
-	if report.Native.BodyVerification || report.Native.Closure.LocalCopiesVerified || report.Native.ReactivationProtected || report.Native.RetirementAuthorized {
-		t.Fatal("metadata audit certified byte verification or retirement")
-	}
+	testkit.Require(t, !(report.Native.BodyVerification || report.Native.Closure.LocalCopiesVerified || report.Native.ReactivationProtected || report.Native.RetirementAuthorized), "metadata audit certified byte verification or retirement")
 }
 
 func TestRetentionInventoryPostgresUniverseAndClosureShareSnapshot(t *testing.T) {
@@ -72,9 +63,7 @@ func TestRetentionInventoryPostgresUniverseAndClosureShareSnapshot(t *testing.T)
 		t.Fatal("audit spliced an independently updated universe", before.AuditSHA256, after.AuditSHA256, err)
 	}
 	fresh, err := RunCompilerInputRetentionInventory(t.Context(), address)
-	if err != nil || len(fresh.Entries) != 2 || fresh.Totals["U"].Inputs != 1 || fresh.AuditSHA256 == before.AuditSHA256 {
-		t.Fatal("fresh audit omitted newly unknown input", fresh, err)
-	}
+	testkit.Require(t, !(err != nil || len(fresh.Entries) != 2 || fresh.Totals["U"].Inputs != 1 || fresh.AuditSHA256 == before.AuditSHA256), "fresh audit omitted newly unknown input", fresh, err)
 }
 
 func TestRetentionInventoryPostgresRefusesPartialClosureAndUniverse(t *testing.T) {
@@ -96,17 +85,13 @@ func TestRetentionInventoryPostgresRefusesPartialClosureAndUniverse(t *testing.T
 			var report CompilerInputRetentionInventory
 			if change == "not-repeatable-read" {
 				tx, e := db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
-				if e != nil {
-					t.Fatal(e)
-				}
+				testkit.Require(t, e == nil, e)
 				defer tx.Rollback()
 				report, err = compilerInputRetentionInventorySnapshot(t.Context(), tx)
 			} else {
 				report, err = RunCompilerInputRetentionInventory(t.Context(), address)
 			}
-			if err == nil || report.UniverseComplete || report.ClassificationComplete || report.ExecutionAuthorized || len(report.Entries) != 0 || len(report.Totals) != 0 || report.AuditSHA256 != "" {
-				t.Fatal("partial audit produced an executable complement or digest", report, err)
-			}
+			testkit.Require(t, !(err == nil || report.UniverseComplete || report.ClassificationComplete || report.ExecutionAuthorized || len(report.Entries) != 0 || len(report.Totals) != 0 || report.AuditSHA256 != ""), "partial audit produced an executable complement or digest", report, err)
 		})
 	}
 }
@@ -125,9 +110,7 @@ func TestRetentionInventoryPostgresV4LegacyLocationDoesNotMeanLegacyChunks(t *te
 	mustNoErr(t, err)
 	for _, entry := range report.Entries {
 		if entry.Digest == digest {
-			if entry.LocalRepresentation != "separated-components" || entry.Location != "legacy" || entry.Class != "U" {
-				t.Fatal("v4 falsely depends on old chunks or became discardable", entry)
-			}
+			testkit.Require(t, !(entry.LocalRepresentation != "separated-components" || entry.Location != "legacy" || entry.Class != "U"), "v4 falsely depends on old chunks or became discardable", entry)
 			return
 		}
 	}

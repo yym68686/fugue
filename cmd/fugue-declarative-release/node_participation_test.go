@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"fugue/internal/declarativerelease"
+	"fugue/internal/testkit"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -33,36 +34,26 @@ func participationFixture() (appsv1.DaemonSet, corev1.PodList, corev1.NodeList, 
 func TestNodeParticipationFreezesOfflineIdentityAcrossForwardRollbackAndRecovery(t *testing.T) {
 	ds, pods, nodes, release := participationFixture()
 	frozen, err := captureNodeParticipation(ds, pods, nodes)
-	if err != nil || len(frozen.Required) != 1 || frozen.Deferred["intermittent"] != "intermittent-uid" {
-		t.Fatal(frozen, err)
-	}
+	testkit.Require(t, !(err != nil || len(frozen.Required) != 1 || frozen.Deferred["intermittent"] != "intermittent-uid"), frozen, err)
 	// Round-trip the receipt across prepare and execute process boundaries.
 	raw, _ := json.Marshal(frozen)
 	var restored declarativerelease.NodeParticipation
-	if err := json.Unmarshal(raw, &restored); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(raw, &restored))
 	for _, stage := range []string{"forward", "rollback", "returned-during-transaction"} {
 		if stage == "returned-during-transaction" {
 			nodes.Items[1].Status.Conditions[0].Status = corev1.ConditionTrue
 		}
 		filtered, err := filterNodeParticipation(restored, ds, pods, nodes)
-		if err != nil {
-			t.Fatal(stage, err)
-		}
+		testkit.Require(t, err == nil, stage, err)
 		w, _ := json.Marshal(ds)
 		p, _ := json.Marshal(filtered)
 		count := int32(len(restored.Required))
 		observation, err := parseObservationWithCohort(w, p, release, &count)
-		if err != nil || observation.Ready != 1 || observation.Desired != 1 {
-			t.Fatal(stage, observation, err)
-		}
+		testkit.Require(t, !(err != nil || observation.Ready != 1 || observation.Desired != 1), stage, observation, err)
 	}
 	// A new operation requires the returning node and its exact current code.
 	next, err := captureNodeParticipation(ds, pods, nodes)
-	if err != nil || len(next.Required) != 2 {
-		t.Fatal(next, err)
-	}
+	testkit.Require(t, !(err != nil || len(next.Required) != 2), next, err)
 	filtered, _ := filterNodeParticipation(next, ds, pods, nodes)
 	w, _ := json.Marshal(ds)
 	p, _ := json.Marshal(filtered)
@@ -75,9 +66,7 @@ func TestNodeParticipationFreezesOfflineIdentityAcrossForwardRollbackAndRecovery
 func TestNodeParticipationNeverConvertsNewFailureIntoAnotherDeferredNode(t *testing.T) {
 	ds, pods, nodes, release := participationFixture()
 	frozen, err := captureNodeParticipation(ds, pods, nodes)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	for _, scenario := range []string{"new-outage", "stale-pod-ready", "new-node-uid", "foreign-owner", "missing-pod", "duplicate-pod", "missing-node", "changed-count", "partial-list"} {
 		t.Run(scenario, func(t *testing.T) {
 			d, p, n := *ds.DeepCopy(), *pods.DeepCopy(), *nodes.DeepCopy()
@@ -109,9 +98,7 @@ func TestNodeParticipationNeverConvertsNewFailureIntoAnotherDeferredNode(t *test
 				count := int32(1)
 				_, err = parseObservationWithCohort(w, raw, release, &count)
 			}
-			if err == nil {
-				t.Fatal("unproven membership accepted")
-			}
+			testkit.Require(t, err != nil, "unproven membership accepted")
 		})
 	}
 	if _, err := captureNodeParticipation(ds, corev1.PodList{Items: pods.Items[:1]}, nodes); err == nil {

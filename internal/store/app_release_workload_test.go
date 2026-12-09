@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 )
 
 func TestAppReleaseWorkloadBinding(t *testing.T) {
@@ -33,9 +34,7 @@ func testAppReleaseWorkloadBinding(t *testing.T, s *Store, app model.App) {
 	op, err := s.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec, ExecutionMode: model.ExecutionModeManaged})
 	mustNoErr(t, err)
 	op, claimed, err := s.TryClaimPendingOperation(op.ID)
-	if err != nil || !claimed {
-		t.Fatalf("claim: %v %t", err, claimed)
-	}
+	testkit.Requiref(t, !(err != nil || !claimed), "claim: %v %t", err, claimed)
 	release, err := s.CreateAppRelease(model.AppRelease{TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusCreating, RuntimeID: "runtime", ResolvedImageRef: app.Spec.Image, DeploymentName: "revision", ServiceName: "revision", SpecSnapshot: &app.Spec})
 	mustNoErr(t, err)
 	workload := model.AppReleaseWorkload{OperationID: op.ID, Namespace: "tenant", DeploymentName: "revision", DeploymentUID: "deployment-uid", DeploymentGeneration: 1, ServiceName: "revision", ServiceUID: "service-uid", ReleaseKey: "key", RuntimeID: "runtime", ImageRef: app.Spec.Image}
@@ -89,13 +88,9 @@ func testAppReleaseWorkloadBinding(t *testing.T, s *Store, app model.App) {
 			t.Fatal(err)
 		}
 	}
-	if wins != 1 || conflicts != 1 {
-		t.Fatalf("concurrent bind: wins=%d conflicts=%d", wins, conflicts)
-	}
+	testkit.Requiref(t, !(wins != 1 || conflicts != 1), "concurrent bind: wins=%d conflicts=%d", wins, conflicts)
 	bound, err := s.GetAppRelease(app.TenantID, false, release.ID)
-	if err != nil || bound.RevisionWorkload == nil {
-		t.Fatal("binding missing", err)
-	}
+	testkit.Require(t, !(err != nil || bound.RevisionWorkload == nil), "binding missing", err)
 	identity := *bound.RevisionWorkload
 	w := identity
 	w.BoundAt = workload.BoundAt
@@ -108,9 +103,7 @@ func testAppReleaseWorkloadBinding(t *testing.T, s *Store, app model.App) {
 	release.Status = model.AppReleaseStatusServing
 	release.Role = model.AppReleaseRoleStable
 	updated, err := s.UpdateAppRelease(release)
-	if err != nil || !reflect.DeepEqual(updated.RevisionWorkload, &identity) {
-		t.Fatal("canonical update lost identity", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(updated.RevisionWorkload, &identity)), "canonical update lost identity", err)
 	bad := updated
 	copy := identity
 	copy.DeploymentUID = "replacement"
@@ -145,16 +138,10 @@ func testAppReleaseWorkloadBinding(t *testing.T, s *Store, app model.App) {
 			t.Fatalf("bound %s mutation must conflict: %v", field, err)
 		}
 		got, err := s.GetAppRelease(app.TenantID, true, updated.ID)
-		if err != nil || !reflect.DeepEqual(got, updated) {
-			t.Fatalf("rejected %s update changed the release: %v", field, err)
-		}
+		testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(got, updated)), "rejected %s update changed the release: %v", field, err)
 	}
 	metadata, err := s.ListAppReleaseMetadata(model.AppReleaseFilter{TenantID: app.TenantID, AppID: app.ID})
-	if err != nil || len(metadata) != 1 || metadata[0].SpecSnapshot != nil || !reflect.DeepEqual(metadata[0].RevisionWorkload, &identity) {
-		t.Fatal("metadata projection lost binding", err)
-	}
+	testkit.Require(t, !(err != nil || len(metadata) != 1 || metadata[0].SpecSnapshot != nil || !reflect.DeepEqual(metadata[0].RevisionWorkload, &identity)), "metadata projection lost binding", err)
 	full, err := s.GetAppRelease(app.TenantID, false, release.ID)
-	if err != nil || full.SpecSnapshot == nil {
-		t.Fatal("metadata read lost executable snapshot", err)
-	}
+	testkit.Require(t, !(err != nil || full.SpecSnapshot == nil), "metadata read lost executable snapshot", err)
 }

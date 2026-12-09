@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"fmt"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -69,12 +70,8 @@ func TestRunAppRuntimeLogsGrepFiltersFollowOutput(t *testing.T) {
 	mustNoErr(t, err)
 
 	out := stdout.String()
-	if !strings.Contains(out, "sample-api") {
-		t.Fatalf("expected grep output to include matching line, got %q", out)
-	}
-	if strings.Contains(out, "uvicorn") {
-		t.Fatalf("expected grep output to omit non-matching line, got %q", out)
-	}
+	testkit.Requiref(t, strings.Contains(out, "sample-api"), "expected grep output to include matching line, got %q", out)
+	testkit.Requiref(t, !strings.Contains(out, "uvicorn"), "expected grep output to omit non-matching line, got %q", out)
 }
 
 func TestRunAppRuntimeLogsGrepUsesStreamingSnapshot(t *testing.T) {
@@ -129,12 +126,8 @@ func TestRunAppRuntimeLogsGrepUsesStreamingSnapshot(t *testing.T) {
 	mustNoErr(t, err)
 
 	out := stdout.String()
-	if !strings.Contains(out, "trace_span request_id=abc") {
-		t.Fatalf("expected grep output to include matching line, got %q", out)
-	}
-	if strings.Contains(out, "uvicorn") {
-		t.Fatalf("expected grep output to omit non-matching line, got %q", out)
-	}
+	testkit.Requiref(t, strings.Contains(out, "trace_span request_id=abc"), "expected grep output to include matching line, got %q", out)
+	testkit.Requiref(t, !strings.Contains(out, "uvicorn"), "expected grep output to omit non-matching line, got %q", out)
 }
 
 func TestRunAppRuntimeLogsFollowHandlesLargeSSELogEvent(t *testing.T) {
@@ -174,9 +167,7 @@ func TestRunAppRuntimeLogsFollowHandlesLargeSSELogEvent(t *testing.T) {
 		"--grep", "large-sentinel",
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
-	if !strings.Contains(stdout.String(), "large-sentinel") {
-		t.Fatalf("expected large log event to be printed")
-	}
+	testkit.Requiref(t, strings.Contains(stdout.String(), "large-sentinel"), "expected large log event to be printed")
 	if strings.Contains(stderr.String(), "token too long") {
 		t.Fatalf("did not expect scanner warning, got stderr=%q", stderr.String())
 	}
@@ -255,15 +246,9 @@ func TestRunAppRuntimeLogsFollowReconnectsWithCursor(t *testing.T) {
 	if streamRequests.Load() != 2 {
 		t.Fatalf("expected 2 stream requests, got %d output=%q", streamRequests.Load(), out)
 	}
-	if !sawResume.Load() {
-		t.Fatal("expected the second stream request to resume with Last-Event-ID")
-	}
-	if strings.Count(out, "first sample-api line") != 1 {
-		t.Fatalf("expected first line exactly once, got %q", out)
-	}
-	if strings.Count(out, "second sample-api line") != 1 {
-		t.Fatalf("expected second line exactly once, got %q", out)
-	}
+	testkit.Require(t, sawResume.Load(), "expected the second stream request to resume with Last-Event-ID")
+	testkit.Requiref(t, strings.Count(out, "first sample-api line") == 1, "expected first line exactly once, got %q", out)
+	testkit.Requiref(t, strings.Count(out, "second sample-api line") == 1, "expected second line exactly once, got %q", out)
 }
 
 func TestRunAppRuntimeLogsFollowDoesNotBlockOnSlowTextOutput(t *testing.T) {
@@ -353,12 +338,8 @@ func TestRunAppStatusRedactsUnmarkedSeedContentByDefault(t *testing.T) {
 	mustNoErr(t, err)
 
 	out := stdout.String()
-	if !strings.Contains(out, `"seed_content": "[redacted]"`) {
-		t.Fatalf("expected seed content to be redacted, got %q", out)
-	}
-	if strings.Contains(out, "seed-secret-123") {
-		t.Fatalf("expected seed content secret to be absent, got %q", out)
-	}
+	testkit.Requiref(t, strings.Contains(out, `"seed_content": "[redacted]"`), "expected seed content to be redacted, got %q", out)
+	testkit.Requiref(t, !strings.Contains(out, "seed-secret-123"), "expected seed content secret to be absent, got %q", out)
 }
 
 type blockingWriter struct {

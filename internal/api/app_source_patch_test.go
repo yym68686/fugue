@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestPatchAppSourceRebindsOriginWithoutChangingBuildSource(t *testing.T) {
@@ -67,9 +68,7 @@ func TestPatchAppSourceRebindsOriginWithoutChangingBuildSource(t *testing.T) {
 		AlreadyCurrent bool      `json:"already_current,omitempty"`
 	}
 	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
-	if response.AlreadyCurrent {
-		t.Fatal("expected origin repair to report already_current=false")
-	}
+	testkit.Require(t, !response.AlreadyCurrent, "expected origin repair to report already_current=false")
 	if got := model.AppBuildSource(response.App); got == nil || got.Type != model.AppSourceTypeUpload {
 		t.Fatalf("expected response build source to remain upload-backed, got %+v", got)
 	}
@@ -85,9 +84,7 @@ func TestPatchAppSourceRebindsOriginWithoutChangingBuildSource(t *testing.T) {
 	if persistedApp.BuildSource == nil || persistedApp.BuildSource.Type != model.AppSourceTypeUpload {
 		t.Fatalf("expected persisted build source to remain upload-backed, got %+v", persistedApp.BuildSource)
 	}
-	if persistedApp.OriginSource == nil {
-		t.Fatal("expected persisted origin source to be recorded")
-	}
+	testkit.Require(t, persistedApp.OriginSource != nil, "expected persisted origin source to be recorded")
 	if got := persistedApp.OriginSource.Type; got != model.AppSourceTypeGitHubPublic {
 		t.Fatalf("expected persisted origin source type %q, got %q", model.AppSourceTypeGitHubPublic, got)
 	}

@@ -10,6 +10,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/routeprobe"
+	"fugue/internal/testkit"
 )
 
 func TestPhysicalCheckpointScanRequiresTwoContiguousExactPasses(t *testing.T) {
@@ -29,9 +30,7 @@ func TestPhysicalCheckpointScanRequiresTwoContiguousExactPasses(t *testing.T) {
 	s := NewService(config.DNSConfig{DNSNodeID: "dns-a", EdgeGroupID: group, Zone: "example.test",
 		BundleSigningKey: "synthetic-dns-serving-secret", BundleSigningKeyID: "key"}, nil)
 	p, routeID, err := s.verifyDNSServingRelease(parent, candidate)
-	if err != nil || len(p.Plan.Probes) != 2 {
-		t.Fatalf("want two independent signed requirements: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || len(p.Plan.Probes) != 2), "want two independent signed requirements: %v", err)
 	epoch := time.Now().UTC()
 	second := epoch.Add(30 * time.Second)
 	base := epoch.Add(-25 * time.Hour)
@@ -58,12 +57,8 @@ func TestPhysicalCheckpointScanRequiresTwoContiguousExactPasses(t *testing.T) {
 	prior := scan.prior(a, parent, routeID, base, p, second)
 	end := second.Add(3 * time.Second)
 	got, ok := completeDNSCheckpointScan(p, parent, candidate, routeID, prior, rawB, second, end)
-	if !ok || !reflect.DeepEqual(got, []dnsReadinessFact{firstFact, secondFact}) {
-		t.Fatalf("exact observation identity/times must be preserved: %v", got)
-	}
-	if !reflect.DeepEqual(rawB[0], missing(firstFact.ProbeID)) {
-		t.Fatal("rewrote scheduler output")
-	}
+	testkit.Requiref(t, !(!ok || !reflect.DeepEqual(got, []dnsReadinessFact{firstFact, secondFact})), "exact observation identity/times must be preserved: %v", got)
+	testkit.Require(t, reflect.DeepEqual(rawB[0], missing(firstFact.ProbeID)), "rewrote scheduler output")
 	changed := a
 	changed.FencingToken++
 	for _, rejected := range []map[string]dnsReadinessFact{
@@ -71,9 +66,7 @@ func TestPhysicalCheckpointScanRequiresTwoContiguousExactPasses(t *testing.T) {
 		scan.prior(a, parent, routeID, base.Add(time.Second), p, second), scan.prior(a, parent, routeID, base, p, epoch.Add(3*time.Minute)),
 		(*dnsCheckpointScan)(nil).prior(a, parent, routeID, base, p, second),
 	} {
-		if len(rejected) != 0 {
-			t.Fatal("crossed a fence, restart, or expired deadline")
-		}
+		testkit.Require(t, len(rejected) == 0, "crossed a fence, restart, or expired deadline")
 	}
 	for _, reason := range []string{"probe_unavailable", "probe_failed", "route_digest_mismatch", "retained_valid_proof"} {
 		b := slices.Clone(rawB)
@@ -96,19 +89,13 @@ func TestPhysicalCheckpointScanRequiresTwoContiguousExactPasses(t *testing.T) {
 	} {
 		b := slices.Clone(rawA)
 		change(&b[0])
-		if remember(b) != nil {
-			t.Fatal("remembered nonphysical or out-of-scope fact")
-		}
+		testkit.Require(t, remember(b) == nil, "remembered nonphysical or out-of-scope fact")
 	}
-	if remember([]dnsReadinessFact{firstFact, firstFact}) != nil {
-		t.Fatal("duplicate ID accepted")
-	}
+	testkit.Require(t, remember([]dnsReadinessFact{firstFact, firstFact}) == nil, "duplicate ID accepted")
 	if _, ok := completeDNSCheckpointScan(p, parent, candidate, routeID, prior, rawB, second, firstFact.Proof.ValidUntil); ok {
 		t.Fatal("old proof expired during second sweep")
 	}
 	// A third pass cannot get the first pass's evidence from the second.
 	next := newDNSCheckpointScan(a, parent, candidate, routeID, p, base, second, end, rawB)
-	if len(next.prior(a, parent, routeID, base, p, end)) != 1 {
-		t.Fatal("second pass carried a previous batch forward")
-	}
+	testkit.Require(t, len(next.prior(a, parent, routeID, base, p, end)) == 1, "second pass carried a previous batch forward")
 }

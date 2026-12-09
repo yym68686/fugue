@@ -2,6 +2,7 @@ package imagecachepolicy
 
 import (
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
@@ -19,18 +20,12 @@ func TestOrphanRetirementRequiresExplicitPolicyIndependentObservationsAndFreshGu
 	for i := 0; i < 5; i++ {
 		d = ObserveOrphan(p, d, m, c, true, now.Add(time.Hour))
 	}
-	if d.Observations != 1 || d.State != "quarantined" {
-		t.Fatalf("same inventory advanced authority: %+v", d)
-	}
+	testkit.Requiref(t, !(d.Observations != 1 || d.State != "quarantined"), "same inventory advanced authority: %+v", d)
 	m.LastSeenAt = now.Add(10 * time.Minute)
 	d = ObserveOrphan(p, d, m, c, true, m.LastSeenAt)
-	if d.State != "retirement_authorized" || d.Ownership != "unknown" {
-		t.Fatalf("missing independent authority: %+v", d)
-	}
+	testkit.Requiref(t, !(d.State != "retirement_authorized" || d.Ownership != "unknown"), "missing independent authority: %+v", d)
 	approved := ApplyOrphanDecision(c, m, p, d, true, m.LastSeenAt)
-	if approved.Reason != "orphan_retirement" || len(approved.RetirementEvidence) != 2 {
-		t.Fatalf("missing receipt %+v", approved)
-	}
+	testkit.Requiref(t, !(approved.Reason != "orphan_retirement" || len(approved.RetirementEvidence) != 2), "missing receipt %+v", approved)
 	for _, tc := range []string{"coverage", "policy", "graph", "pin", "known", "stale"} {
 		t.Run(tc, func(t *testing.T) {
 			q, n, b, complete, at := p, m, c, true, m.LastSeenAt
@@ -54,9 +49,7 @@ func TestOrphanRetirementRequiresExplicitPolicyIndependentObservationsAndFreshGu
 		})
 	}
 	reset := ObserveOrphan(p, d, m, c, false, m.LastSeenAt)
-	if reset.State != "protected" || reset.Observations != 0 {
-		t.Fatalf("incomplete scan retained quarantine credit: %+v", reset)
-	}
+	testkit.Requiref(t, !(reset.State != "protected" || reset.Observations != 0), "incomplete scan retained quarantine credit: %+v", reset)
 }
 func TestOrphanCoverageRequiresAllParticipantsUnlessExplicitlyExcluded(t *testing.T) {
 	p, m, now := orphanFixture()
@@ -74,9 +67,7 @@ func TestOrphanCoverageRequiresAllParticipantsUnlessExplicitlyExcluded(t *testin
 		t.Fatal("partial snapshot accepted")
 	}
 	m.ClusterNodeName = "offline"
-	if OrphanScope(p, m) {
-		t.Fatal("excluded node acquired delete authority")
-	}
+	testkit.Require(t, !OrphanScope(p, m), "excluded node acquired delete authority")
 }
 func TestOrphanRetirementStillProtectsSharedAliasAndGraph(t *testing.T) {
 	p, m, now := orphanFixture()
@@ -91,7 +82,5 @@ func TestOrphanRetirementStillProtectsSharedAliasAndGraph(t *testing.T) {
 	c = ApplyOrphanDecision(c, child, p, d, true, child.LastSeenAt)
 	parent := Evaluate(m, Facts{Pin: true}, now, 24*time.Hour)
 	out := Finalize([]model.ImageCacheManifest{m, child}, []model.ImageCachePruneCandidate{parent, c}, model.ImageCachePruneModeDelete)
-	if !out[1].Protected {
-		t.Fatalf("pinned parent lost child: %+v", out)
-	}
+	testkit.Requiref(t, out[1].Protected, "pinned parent lost child: %+v", out)
 }

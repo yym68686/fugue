@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func isolatedTestBundle() model.EdgeRouteBundle {
@@ -28,20 +29,12 @@ func TestCandidateHTTPConfigIsIsolated(t *testing.T) {
 	var document map[string]any
 	mustNoErr(t, json.Unmarshal(raw, &document))
 	admin := document["admin"].(map[string]any)
-	if admin["disabled"] != true || admin["config"].(map[string]any)["persist"] != false {
-		t.Fatal("candidate admin or config persistence enabled")
-	}
+	testkit.Require(t, !(admin["disabled"] != true || admin["config"].(map[string]any)["persist"] != false), "candidate admin or config persistence enabled")
 	apps := document["apps"].(map[string]any)
-	if apps["tls"] != nil {
-		t.Fatal("candidate attempted TLS or ACME")
-	}
+	testkit.Require(t, apps["tls"] == nil, "candidate attempted TLS or ACME")
 	server := apps["http"].(map[string]any)["servers"].(map[string]any)["fugue_edge"].(map[string]any)
-	if server["listen"].([]any)[0] != "127.0.0.1:12345" || server["automatic_https"].(map[string]any)["disable"] != true {
-		t.Fatal("candidate listener is not isolated HTTP")
-	}
-	if strings.Contains(string(raw), "127.0.0.1:1\"") || strings.Contains(string(raw), "disabled.example.test") {
-		t.Fatal("origin or disabled hostname entered Caddy config")
-	}
+	testkit.Require(t, !(server["listen"].([]any)[0] != "127.0.0.1:12345" || server["automatic_https"].(map[string]any)["disable"] != true), "candidate listener is not isolated HTTP")
+	testkit.Require(t, !(strings.Contains(string(raw), "127.0.0.1:1\"") || strings.Contains(string(raw), "disabled.example.test")), "origin or disabled hostname entered Caddy config")
 }
 
 func TestCandidateHandlerHasNoServingProofOrOriginPath(t *testing.T) {
@@ -73,13 +66,9 @@ func TestRealCaddyIsolatedCandidateApplyAndProbe(t *testing.T) {
 	}
 	dir := t.TempDir()
 	digest, probes, err := runIsolatedCandidate(context.Background(), isolatedTestBundle(), dir, binary)
-	if err != nil || !strings.HasPrefix(digest, "sha256:") || probes != 3 {
-		t.Fatalf("real candidate apply failed: digest=%s probes=%d err=%v", digest, probes, err)
-	}
+	testkit.Requiref(t, !(err != nil || !strings.HasPrefix(digest, "sha256:") || probes != 3), "real candidate apply failed: digest=%s probes=%d err=%v", digest, probes, err)
 	entries, err := os.ReadDir(dir)
-	if err != nil || len(entries) != 0 {
-		t.Fatalf("candidate workspace leaked: %v %v", entries, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(entries) != 0), "candidate workspace leaked: %v %v", entries, err)
 }
 
 func TestCandidateExecutionFailuresAreBoundedAndCleaned(t *testing.T) {
@@ -104,9 +93,7 @@ func TestCandidateExecutionFailuresAreBoundedAndCleaned(t *testing.T) {
 			defer cancel()
 			start := time.Now()
 			digest, count, err := runIsolatedCandidate(ctx, isolatedTestBundle(), dir, binary)
-			if err == nil || digest != "" || count != 0 {
-				t.Fatalf("invalid execution receipt: %s %d %v", digest, count, err)
-			}
+			testkit.Requiref(t, !(err == nil || digest != "" || count != 0), "invalid execution receipt: %s %d %v", digest, count, err)
 			// The executor's contract is a 20-second deadline. Process startup
 			// on a busy CI host is not a three-second SLA. Cancellation still has
 			// its own tighter bound; allow time to reap the child and clean up.
@@ -118,9 +105,7 @@ func TestCandidateExecutionFailuresAreBoundedAndCleaned(t *testing.T) {
 				t.Fatalf("execution exceeded its deadline and cleanup allowance: elapsed=%s bound=%s err=%v", elapsed, bound, err)
 			}
 			entries, err := os.ReadDir(dir)
-			if err != nil || len(entries) != 0 {
-				t.Fatal("candidate leaked workspace", entries, err)
-			}
+			testkit.Require(t, !(err != nil || len(entries) != 0), "candidate leaked workspace", entries, err)
 		})
 	}
 }
@@ -138,9 +123,7 @@ func TestCandidateExecutionReceiptRejectsStaleOrDifferentExecution(t *testing.T)
 		ObservedAt: now, ExpiresAt: now.Add(2 * time.Minute),
 	}
 	receipt.ReceiptDigest, _ = receipt.digest()
-	if !receipt.matches(artifact, assignment, "node", "group", "sha256:index", now) {
-		t.Fatal("fresh bound receipt rejected")
-	}
+	testkit.Require(t, receipt.matches(artifact, assignment, "node", "group", "sha256:index", now), "fresh bound receipt rejected")
 	for name, mutate := range map[string]func(*PlatformCandidateExecution){
 		"node":      func(r *PlatformCandidateExecution) { r.NodeID = "other" },
 		"group":     func(r *PlatformCandidateExecution) { r.EdgeGroupID = "other" },
@@ -160,14 +143,10 @@ func TestCandidateExecutionReceiptRejectsStaleOrDifferentExecution(t *testing.T)
 			changed := receipt
 			mutate(&changed)
 			changed.ReceiptDigest, _ = changed.digest()
-			if changed.matches(artifact, assignment, "node", "group", "sha256:index", now) {
-				t.Fatal("different or invalid execution reused")
-			}
+			testkit.Require(t, !changed.matches(artifact, assignment, "node", "group", "sha256:index", now), "different or invalid execution reused")
 		})
 	}
 	tampered := receipt
 	tampered.ProbeCount++
-	if tampered.matches(artifact, assignment, "node", "group", "sha256:index", now) {
-		t.Fatal("modified receipt with old digest reused")
-	}
+	testkit.Require(t, !tampered.matches(artifact, assignment, "node", "group", "sha256:index", now), "modified receipt with old digest reused")
 }

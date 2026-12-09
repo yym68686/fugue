@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestOfflineIntentSurvivesDateAndHeartbeatRecovery(t *testing.T) {
@@ -13,13 +14,9 @@ func TestOfflineIntentSurvivesDateAndHeartbeatRecovery(t *testing.T) {
 	nodes := []model.EdgeNode{{ID: "edge-a", EdgeGroupID: "edge-group-a", PublicIPv4: "8.8.8.8", Healthy: true, LastHeartbeatAt: &now}, {ID: "edge-b", EdgeGroupID: "edge-group-a", PublicIPv4: "9.9.9.9", Healthy: false}}
 	holds := []OfflineEdge{{EdgeID: "edge-a", EdgeGroupID: "edge-group-a", PublicIPv4: "8.8.8.8", Reason: "quota_exhausted", ExpectedRecoveryDate: "2020-01-01"}}
 	selected, err := SelectDNSCandidateEndpoints(nodes, holds)
-	if err != nil || !reflect.DeepEqual(selected, nodes[1:]) || !nodes[0].Healthy {
-		t.Fatal("configuration must retain hold without falsifying live facts", selected, err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(selected, nodes[1:]) || !nodes[0].Healthy), "configuration must retain hold without falsifying live facts", selected, err)
 	selected, err = SelectDNSCandidateEndpoints(nodes, nil)
-	if err != nil || !reflect.DeepEqual(selected, nodes) || selected[1].Healthy {
-		t.Fatal("explicit resume restores only candidates, not serving health", selected, err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(selected, nodes) || selected[1].Healthy), "explicit resume restores only candidates, not serving health", selected, err)
 	for _, scenario := range []string{"identity", "missing", "duplicate", "all", "date"} {
 		t.Run(scenario, func(t *testing.T) {
 			inventory := append([]model.EdgeNode(nil), nodes...)

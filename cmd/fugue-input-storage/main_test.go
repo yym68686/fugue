@@ -15,35 +15,26 @@ import (
 
 	"fugue/internal/inputarchive"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestRetiredMaintenanceModesRejectBeforeDatabaseAccess(t *testing.T) {
 	for _, mode := range []string{"archive-retirement-plan", "archive-retire", "archive-copy", "archive-batch", "archive-route-batch", "", "inspect, collect"} {
-		if validCompilerInputStorageMode(mode) {
-			t.Fatalf("unsupported maintenance mode accepted: %q", mode)
-		}
+		testkit.Requiref(t, !validCompilerInputStorageMode(mode), "unsupported maintenance mode accepted: %q", mode)
 	}
 	for _, mode := range []string{"inspect", "collect", "archive-hot-restore", "encoded-backup", "release-backup"} {
-		if !validCompilerInputStorageMode(mode) {
-			t.Fatalf("supported maintenance mode removed: %q", mode)
-		}
+		testkit.Requiref(t, validCompilerInputStorageMode(mode), "supported maintenance mode removed: %q", mode)
 	}
 }
 
 func TestRootObligationDiagnosticCannotAuthorizeOrAcceptWriteFlags(t *testing.T) {
 	selected := map[string]bool{"mode": true, "root-obligation-targets": true}
-	if !validRootObligationFlags(selected) {
-		t.Fatal("read-only target invocation rejected")
-	}
+	testkit.Require(t, validRootObligationFlags(selected), "read-only target invocation rejected")
 	selected["apply"] = true
-	if validRootObligationFlags(selected) {
-		t.Fatal("write flag admitted")
-	}
+	testkit.Require(t, !validRootObligationFlags(selected), "write flag admitted")
 	var output bytes.Buffer
-	if err := writeRootObligations(&output, store.CompilerInputHotObligations{AllSourcesComplete: true, BodyVerification: true, RetirementAuthorized: true, PlanSHA256: "must-not-be-proof"}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, writeRootObligations(&output, store.CompilerInputHotObligations{AllSourcesComplete: true, BodyVerification: true, RetirementAuthorized: true, PlanSHA256: "must-not-be-proof"}))
 	var got store.CompilerInputHotObligations
 	if err := json.Unmarshal(output.Bytes(), &got); err != nil || got.AllSourcesComplete || got.BodyVerification || got.RetirementAuthorized || got.PlanSHA256 != "" {
 		t.Fatal("diagnostic became an authority", got, err)
@@ -56,27 +47,15 @@ func TestHotInventoryFailureOutputIsAggregateAndCannotAuthorizeRetirement(t *tes
 		Cost:                 store.CompilerInputHotCost{RootInventoryUS: 11, Artifacts: store.CompilerInputHotReadCost{Queries: 2, Rows: 3, DecodeUS: 17}},
 		RetirementAuthorized: true, Closure: inputarchive.HotClosure{PlanSHA256: "private-proof", MetadataComplete: true}}
 	var output bytes.Buffer
-	if err := writeHotInventoryFailure(&output, report, fmt.Errorf("private SQL URL token: %w", context.DeadlineExceeded)); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(output.String(), "private") {
-		t.Fatal("partial proof or arbitrary error leaked")
-	}
+	testkit.NoErr(t, writeHotInventoryFailure(&output, report, fmt.Errorf("private SQL URL token: %w", context.DeadlineExceeded)))
+	testkit.Require(t, !strings.Contains(output.String(), "private"), "partial proof or arbitrary error leaked")
 	var failure map[string]any
-	if err := json.Unmarshal(output.Bytes(), &failure); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(output.Bytes(), &failure))
 	for _, field := range []string{"inspection_complete", "metadata_complete", "local_copies_verified", "retirement_authorized"} {
-		if failure[field] != false {
-			t.Fatal("incomplete observation granted authority", field)
-		}
+		testkit.Require(t, failure[field] == false, "incomplete observation granted authority", field)
 	}
-	if failure["plan_sha256"] != "" || failure["reason"] != "deadline" || failure["category"] != "deadline" || failure["progress"].(map[string]any)["resolved_nodes"] != float64(7) {
-		t.Fatal("bounded diagnostic category/count missing", failure)
-	}
-	if failure["cost"].(map[string]any)["artifacts"].(map[string]any)["decode_us"] != float64(17) {
-		t.Fatal("failed inspection lost aggregate cost")
-	}
+	testkit.Require(t, !(failure["plan_sha256"] != "" || failure["reason"] != "deadline" || failure["category"] != "deadline" || failure["progress"].(map[string]any)["resolved_nodes"] != float64(7)), "bounded diagnostic category/count missing", failure)
+	testkit.Require(t, failure["cost"].(map[string]any)["artifacts"].(map[string]any)["decode_us"] == float64(17), "failed inspection lost aggregate cost")
 }
 
 func TestMaintenanceErrorCategoryDoesNotExposeErrorDetails(t *testing.T) {
@@ -115,9 +94,7 @@ func TestRetentionInventoryFailurePreservesSafeCategoryAndWithholdsComplement(t 
 			t.Fatal(e)
 		}
 		var got map[string]any
-		if err := json.Unmarshal(output.Bytes(), &got); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, json.Unmarshal(output.Bytes(), &got))
 		want := code
 		if code == "private-invalid-code" {
 			want = "unclassified"
@@ -127,15 +104,11 @@ func TestRetentionInventoryFailurePreservesSafeCategoryAndWithholdsComplement(t 
 			t.Fatal("refusal lost safe diagnosis or exposed a partial complement", output.String())
 		}
 		for _, field := range []string{"universe_complete", "classification_complete", "execution_authorized"} {
-			if got[field] != false {
-				t.Fatal("failed audit retained a complete/authority flag", field)
-			}
+			testkit.Require(t, got[field] == false, "failed audit retained a complete/authority flag", field)
 		}
 	}
 	var success bytes.Buffer
-	if err := writeRetentionInventoryReport(&success, report, nil); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, writeRetentionInventoryReport(&success, report, nil))
 	original, _ := json.Marshal(report)
 	if strings.TrimSpace(success.String()) != string(original) || strings.Contains(success.String(), `"failure"`) {
 		t.Fatal("successful inventory shape changed", success.String())
@@ -145,9 +118,7 @@ func TestRetentionInventoryFailurePreservesSafeCategoryAndWithholdsComplement(t 
 func TestTaskPreparationContractIsStrictAndApplyRequiresExactPlan(t *testing.T) {
 	c := store.NodeTaskInputPreparationContract{Version: 1, TaskID: "neutral-task", UpdaterID: "neutral-updater", OperationKey: "neutral-operation", MaxInputs: 1, MaxRawBytes: 1024, MaxStoredBytes: 1024, MaxGetBytes: 65536, MaxGetRequests: 1, MaxSeconds: 60}
 	raw, err := json.Marshal(c)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	if _, err := decodeTaskInputPreparationContract(bytes.NewReader(raw), false); err != nil {
 		t.Fatal(err)
 	}
@@ -175,9 +146,7 @@ func TestTaskPreparationContractIsStrictAndApplyRequiresExactPlan(t *testing.T) 
 	} {
 		bad := c
 		change(&bad)
-		if bad.Validate(true) == nil {
-			t.Fatal("budget contract accepted", bad)
-		}
+		testkit.Require(t, bad.Validate(true) != nil, "budget contract accepted", bad)
 	}
 }
 
@@ -194,9 +163,7 @@ func TestTaskPreparationPlanDecoderStrictPublicEnvelope(t *testing.T) {
 	}
 	data, _ := json.Marshal(raw)
 	var ticket store.NodeTaskInputPreparationTicket
-	if err := json.Unmarshal(data, &ticket); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(data, &ticket))
 	// Sign the typed canonical payload, not map serialization.
 	data, _ = json.Marshal(ticket)
 	ticket.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(private, data))

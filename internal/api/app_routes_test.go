@@ -8,6 +8,7 @@ import (
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestGetAppRouteAvailabilityReportsCurrentConflictAndInvalid(t *testing.T) {
@@ -20,9 +21,7 @@ func TestGetAppRouteAvailabilityReportsCurrentConflictAndInvalid(t *testing.T) {
 		Availability appRouteAvailability `json:"availability"`
 	}
 	mustDecodeJSON(t, recorder, &currentResponse)
-	if !currentResponse.Availability.Valid || !currentResponse.Availability.Available || !currentResponse.Availability.Current {
-		t.Fatalf("expected current hostname to be valid/current/available, got %+v", currentResponse.Availability)
-	}
+	testkit.Requiref(t, !(!currentResponse.Availability.Valid || !currentResponse.Availability.Available || !currentResponse.Availability.Current), "expected current hostname to be valid/current/available, got %+v", currentResponse.Availability)
 	if got := currentResponse.Availability.Hostname; got != "demo.apps.example.com" {
 		t.Fatalf("expected normalized hostname demo.apps.example.com, got %q", got)
 	}
@@ -32,27 +31,17 @@ func TestGetAppRouteAvailabilityReportsCurrentConflictAndInvalid(t *testing.T) {
 		Availability appRouteAvailability `json:"availability"`
 	}
 	mustDecodeJSON(t, recorder, &occupiedResponse)
-	if !occupiedResponse.Availability.Valid {
-		t.Fatalf("expected occupied hostname to be syntactically valid, got %+v", occupiedResponse.Availability)
-	}
-	if occupiedResponse.Availability.Available || occupiedResponse.Availability.Current {
-		t.Fatalf("expected occupied hostname to be unavailable, got %+v", occupiedResponse.Availability)
-	}
-	if occupiedResponse.Availability.Hostname != occupiedApp.Route.Hostname {
-		t.Fatalf("expected occupied hostname %q, got %q", occupiedApp.Route.Hostname, occupiedResponse.Availability.Hostname)
-	}
+	testkit.Requiref(t, occupiedResponse.Availability.Valid, "expected occupied hostname to be syntactically valid, got %+v", occupiedResponse.Availability)
+	testkit.Requiref(t, !(occupiedResponse.Availability.Available || occupiedResponse.Availability.Current), "expected occupied hostname to be unavailable, got %+v", occupiedResponse.Availability)
+	testkit.Requiref(t, occupiedResponse.Availability.Hostname == occupiedApp.Route.Hostname, "expected occupied hostname %q, got %q", occupiedApp.Route.Hostname, occupiedResponse.Availability.Hostname)
 
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/route/availability?hostname=bad_name", apiKey, nil, http.StatusOK)
 	var invalidResponse struct {
 		Availability appRouteAvailability `json:"availability"`
 	}
 	mustDecodeJSON(t, recorder, &invalidResponse)
-	if invalidResponse.Availability.Valid || invalidResponse.Availability.Available {
-		t.Fatalf("expected invalid hostname to be rejected, got %+v", invalidResponse.Availability)
-	}
-	if invalidResponse.Availability.Reason == "" {
-		t.Fatal("expected invalid hostname reason")
-	}
+	testkit.Requiref(t, !(invalidResponse.Availability.Valid || invalidResponse.Availability.Available), "expected invalid hostname to be rejected, got %+v", invalidResponse.Availability)
+	testkit.Require(t, invalidResponse.Availability.Reason != "", "expected invalid hostname reason")
 }
 
 func TestAppRouteAvailabilityAllowsVerifiedCustomDomainPathSplit(t *testing.T) {
@@ -71,30 +60,20 @@ func TestAppRouteAvailabilityAllowsVerifiedCustomDomainPathSplit(t *testing.T) {
 		RouteTarget: "demo.apps.example.com",
 	})
 	mustNoErr(t, err)
-	if domain.Status != model.AppDomainStatusVerified {
-		t.Fatalf("expected verified custom domain, got %+v", domain)
-	}
+	testkit.Requiref(t, domain.Status == model.AppDomainStatusVerified, "expected verified custom domain, got %+v", domain)
 
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+occupiedApp.ID+"/route/availability?hostname="+domainHostname+"&path_prefix=/v1", apiKey, nil, http.StatusOK)
 	var splitResponse struct {
 		Availability appRouteAvailability `json:"availability"`
 	}
 	mustDecodeJSON(t, recorder, &splitResponse)
-	if !splitResponse.Availability.Valid || !splitResponse.Availability.Available || splitResponse.Availability.Current {
-		t.Fatalf("expected split route to be valid and available, got %+v", splitResponse.Availability)
-	}
-	if splitResponse.Availability.Hostname != domainHostname {
-		t.Fatalf("expected hostname %q, got %q", domainHostname, splitResponse.Availability.Hostname)
-	}
+	testkit.Requiref(t, !(!splitResponse.Availability.Valid || !splitResponse.Availability.Available || splitResponse.Availability.Current), "expected split route to be valid and available, got %+v", splitResponse.Availability)
+	testkit.Requiref(t, splitResponse.Availability.Hostname == domainHostname, "expected hostname %q, got %q", domainHostname, splitResponse.Availability.Hostname)
 
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+occupiedApp.ID+"/route/availability?hostname="+domainHostname+"&path_prefix=/", apiKey, nil, http.StatusOK)
 	mustDecodeJSON(t, recorder, &splitResponse)
-	if splitResponse.Availability.Valid || splitResponse.Availability.Available {
-		t.Fatalf("expected root custom-domain route to be rejected for a different app, got %+v", splitResponse.Availability)
-	}
-	if splitResponse.Availability.Reason == "" {
-		t.Fatal("expected root custom-domain route rejection reason")
-	}
+	testkit.Requiref(t, !(splitResponse.Availability.Valid || splitResponse.Availability.Available), "expected root custom-domain route to be rejected for a different app, got %+v", splitResponse.Availability)
+	testkit.Require(t, splitResponse.Availability.Reason != "", "expected root custom-domain route rejection reason")
 
 	recorder = performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+occupiedApp.ID+"/route", apiKey, map[string]any{
 		"hostname":    domainHostname,
@@ -107,12 +86,8 @@ func TestAppRouteAvailabilityAllowsVerifiedCustomDomainPathSplit(t *testing.T) {
 		AlreadyCurrent bool                 `json:"already_current"`
 	}
 	mustDecodeJSON(t, recorder, &patchResponse)
-	if patchResponse.AlreadyCurrent {
-		t.Fatal("expected first split route patch to change hostname")
-	}
-	if patchResponse.App.Route == nil {
-		t.Fatal("expected app route in patch response")
-	}
+	testkit.Require(t, !patchResponse.AlreadyCurrent, "expected first split route patch to change hostname")
+	testkit.Require(t, patchResponse.App.Route != nil, "expected app route in patch response")
 	if got := patchResponse.App.Route.Hostname; got != domainHostname {
 		t.Fatalf("expected split route hostname %q, got %q", domainHostname, got)
 	}
@@ -122,15 +97,11 @@ func TestAppRouteAvailabilityAllowsVerifiedCustomDomainPathSplit(t *testing.T) {
 
 	found, err := s.GetAppByRoutePrefix(domainHostname, "/v1")
 	mustNoErr(t, err)
-	if found.ID != occupiedApp.ID {
-		t.Fatalf("expected split route to resolve to app %s, got %s", occupiedApp.ID, found.ID)
-	}
+	testkit.Requiref(t, found.ID == occupiedApp.ID, "expected split route to resolve to app %s, got %s", occupiedApp.ID, found.ID)
 
 	persistedDomain, err := s.GetAppDomain(domainHostname)
 	mustNoErr(t, err)
-	if persistedDomain.AppID != app.ID {
-		t.Fatalf("expected custom domain to remain attached to frontend app %s, got %s", app.ID, persistedDomain.AppID)
-	}
+	testkit.Requiref(t, persistedDomain.AppID == app.ID, "expected custom domain to remain attached to frontend app %s, got %s", app.ID, persistedDomain.AppID)
 }
 
 func TestPatchAppRouteUpdatesHostnameAndIsIdempotent(t *testing.T) {
@@ -148,24 +119,16 @@ func TestPatchAppRouteUpdatesHostnameAndIsIdempotent(t *testing.T) {
 		AlreadyCurrent bool                 `json:"already_current"`
 	}
 	mustDecodeJSON(t, recorder, &patchResponse)
-	if patchResponse.AlreadyCurrent {
-		t.Fatal("expected first route patch to change hostname")
-	}
-	if patchResponse.App.Route == nil {
-		t.Fatal("expected app route in patch response")
-	}
+	testkit.Require(t, !patchResponse.AlreadyCurrent, "expected first route patch to change hostname")
+	testkit.Require(t, patchResponse.App.Route != nil, "expected app route in patch response")
 	if got := patchResponse.App.Route.Hostname; got != "fresh-name.apps.example.com" {
 		t.Fatalf("expected updated hostname fresh-name.apps.example.com, got %q", got)
 	}
-	if !patchResponse.Availability.Valid || !patchResponse.Availability.Available {
-		t.Fatalf("expected patched hostname availability to be valid and available, got %+v", patchResponse.Availability)
-	}
+	testkit.Requiref(t, !(!patchResponse.Availability.Valid || !patchResponse.Availability.Available), "expected patched hostname availability to be valid and available, got %+v", patchResponse.Availability)
 
 	found, err := s.GetAppByHostname("fresh-name.apps.example.com")
 	mustNoErr(t, err)
-	if found.ID != app.ID {
-		t.Fatalf("expected patched hostname to resolve to app %s, got %s", app.ID, found.ID)
-	}
+	testkit.Requiref(t, found.ID == app.ID, "expected patched hostname to resolve to app %s, got %s", app.ID, found.ID)
 	if _, err := s.GetAppByHostname("demo.apps.example.com"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("expected previous hostname to be released, got %v", err)
 	}
@@ -175,9 +138,7 @@ func TestPatchAppRouteUpdatesHostnameAndIsIdempotent(t *testing.T) {
 	})
 	mustStatus(t, recorder, http.StatusOK)
 	mustDecodeJSON(t, recorder, &patchResponse)
-	if !patchResponse.AlreadyCurrent {
-		t.Fatal("expected repeated route patch to be idempotent")
-	}
+	testkit.Require(t, patchResponse.AlreadyCurrent, "expected repeated route patch to be idempotent")
 }
 
 func TestAppRouteEndpointsRejectBackgroundApps(t *testing.T) {

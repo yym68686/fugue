@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/declarativerelease"
 	"fugue/internal/model/edgecohort"
+	"fugue/internal/testkit"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -77,33 +78,23 @@ func TestHeldEdgeHealthChecksRequiredPodsInsteadOfWholeDaemonSetCounters(t *test
 			store := &KubeStore{client: client}
 			evidence, handled, err := store.heldEdgeWorkloadHealth(context.Background(), release, target, w)
 			if scenario == "held" || scenario == "held-terminating" {
-				if err != nil || !handled || evidence.Desired != 1 || evidence.Ready != 1 {
-					t.Fatal(evidence, handled, err)
-				}
+				testkit.Require(t, !(err != nil || !handled || evidence.Desired != 1 || evidence.Ready != 1), evidence, handled, err)
 			} else if scenario == "no-hold" {
-				if handled || err != nil {
-					t.Fatal("legacy health changed without explicit intent", handled, err)
-				}
+				testkit.Require(t, !(handled || err != nil), "legacy health changed without explicit intent", handled, err)
 			} else if err == nil {
 				t.Fatal("unproven member health accepted")
 			}
-			if errors.Is(err, errHeldEdgeCoverageUnproven) != (scenario == "missing-pod") {
-				t.Fatalf("only a valid but incomplete inventory is unproven coverage: %v", err)
-			}
+			testkit.Requiref(t, errors.Is(err, errHeldEdgeCoverageUnproven) == (scenario == "missing-pod"), "only a valid but incomplete inventory is unproven coverage: %v", err)
 			if scenario == "missing-pod" {
 				layer := store.localHealth(context.Background(), release, target, nil, time.Now().UTC())
-				if layer.State != HealthUnknown || layer.Reason != errHeldEdgeCoverageUnproven.Error() {
-					t.Fatalf("coverage is not proof of drift: %+v", layer)
-				}
+				testkit.Requiref(t, !(layer.State != HealthUnknown || layer.Reason != errHeldEdgeCoverageUnproven.Error()), "coverage is not proof of drift: %+v", layer)
 				health := HealthSnapshot{Local: layer, Dependency: LayerHealth{State: HealthHealthy}, Route: LayerHealth{State: HealthHealthy}}
 				if decision := Classify(testDigest, testDigest, health); decision.RollbackEligible || decision.State == StateStable {
 					t.Fatalf("incomplete coverage must neither trigger rollback nor report stable: %+v", decision)
 				}
 			}
 			for _, action := range client.Actions() {
-				if action.GetVerb() != "get" && action.GetVerb() != "list" {
-					t.Fatal("health mutated retained workload")
-				}
+				testkit.Require(t, !(action.GetVerb() != "get" && action.GetVerb() != "list"), "health mutated retained workload")
 			}
 		})
 	}

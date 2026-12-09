@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/backupworker"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestQueuedAutomaticBackupRechecksDisabledPolicy(t *testing.T) {
@@ -27,20 +28,14 @@ func TestQueuedAutomaticBackupRechecksDisabledPolicy(t *testing.T) {
 				mustNoErr(t, err)
 				return
 			}
-			if err != backupworker.ErrPolicyDisabled {
-				t.Fatalf("disabled policy accepted: %v", err)
-			}
+			testkit.Requiref(t, err == backupworker.ErrPolicyDisabled, "disabled policy accepted: %v", err)
 			configureTestControlPlaneBackupCoordination(server, nil)
 			called := false
 			server.backupRunner = func(context.Context, model.BackupRun) ([]model.BackupArtifact, error) { called = true; return nil, nil }
 			server.executeBackupRun(context.Background(), run.ID)
-			if called {
-				t.Fatal("disabled queued backup started an export")
-			}
+			testkit.Require(t, !called, "disabled queued backup started an export")
 			stored, err := stateStore.GetBackupRun(run.ID, "", true)
-			if err != nil || stored.Status != model.BackupRunStatusFailed || stored.ErrorCode != "backup_policy_disabled" {
-				t.Fatalf("missing terminal explanation: %+v %v", stored, err)
-			}
+			testkit.Requiref(t, !(err != nil || stored.Status != model.BackupRunStatusFailed || stored.ErrorCode != "backup_policy_disabled"), "missing terminal explanation: %+v %v", stored, err)
 		})
 	}
 }

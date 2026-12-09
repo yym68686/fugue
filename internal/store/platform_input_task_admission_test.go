@@ -10,6 +10,7 @@ import (
 	"fugue/internal/bundleauth"
 	"fugue/internal/inputarchive"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestTaskPreparationClosureOnlyAllowsLocationChange(t *testing.T) {
@@ -39,9 +40,7 @@ func TestTaskPreparationClosureOnlyAllowsLocationChange(t *testing.T) {
 			if name == "missing" {
 				delete(b.inputManifests, digest)
 			}
-			if sameTaskPreparationClosure(a, b) != (name == "same" || name == "restore") {
-				t.Fatal("manifest identity/geometry changed across preparation", name)
-			}
+			testkit.Require(t, sameTaskPreparationClosure(a, b) == (name == "same" || name == "restore"), "manifest identity/geometry changed across preparation", name)
 		})
 	}
 }
@@ -65,19 +64,13 @@ func TestTaskPreparationReaderRoleCannotFallBackToWriter(t *testing.T) {
 			}
 			reader, err := taskPreparationReaderConfig(cfg)
 			if name != "separate" {
-				if !errors.Is(err, ErrConflict) || reader.AccessKeyID != "" || reader.SecretAccessKey != "" {
-					t.Fatal("unsafe reader configuration accepted")
-				}
+				testkit.Require(t, !(!errors.Is(err, ErrConflict) || reader.AccessKeyID != "" || reader.SecretAccessKey != ""), "unsafe reader configuration accepted")
 				return
 			}
-			if err != nil || reader.AccessKeyID != "reader-role" || reader.SecretAccessKey != "synthetic-reader-secret" || reader.SessionToken != "" {
-				t.Fatal("dedicated reader role unavailable")
-			}
+			testkit.Require(t, !(err != nil || reader.AccessKeyID != "reader-role" || reader.SecretAccessKey != "synthetic-reader-secret" || reader.SessionToken != ""), "dedicated reader role unavailable")
 			a, _ := writer.Fingerprint()
 			b, _ := reader.Fingerprint()
-			if a != b {
-				t.Fatal("credential selection changed backend identity")
-			}
+			testkit.Require(t, a == b, "credential selection changed backend identity")
 		})
 	}
 }
@@ -91,26 +84,18 @@ func TestTaskPreparationPostgresSingleConnectionAndPreviewTupleBinding(t *testin
 		t.Fatal(err)
 	}
 	report, err := s.prepareNodeTaskInputs(t.Context(), c, true, objects, backend)
-	if !errors.Is(err, ErrConflict) || report.Prepared || report.Usage.GetRequests != 0 {
-		t.Fatal("stale physical tuple plan accepted", report, err)
-	}
+	testkit.Require(t, !(!errors.Is(err, ErrConflict) || report.Prepared || report.Usage.GetRequests != 0), "stale physical tuple plan accepted", report, err)
 	c.ExpectedPlanSHA256 = ""
 	preview, err := s.prepareNodeTaskInputs(t.Context(), c, false, objects, backend)
-	if err != nil || preview.Prepared || preview.Usage.GetRequests != 0 {
-		t.Fatal(preview, err)
-	}
+	testkit.Require(t, !(err != nil || preview.Prepared || preview.Usage.GetRequests != 0), preview, err)
 	c.ExpectedPlanSHA256 = preview.PlanSHA256
 	report, err = s.prepareNodeTaskInputs(t.Context(), c, true, objects, backend)
 	after := s.db.Stats()
-	if err != nil || !report.Prepared || after.MaxOpenConnections != 1 || after.OpenConnections > 1 || after.WaitCount != before.WaitCount {
-		t.Fatal("preparation did not reuse its single connection", report, err, before, after)
-	}
+	testkit.Require(t, !(err != nil || !report.Prepared || after.MaxOpenConnections != 1 || after.OpenConnections > 1 || after.WaitCount != before.WaitCount), "preparation did not reuse its single connection", report, err, before, after)
 }
 
 func TestTaskPreparationNoPutCannotReachStorage(t *testing.T) {
-	if !errors.Is((taskPreparationNoPut{}).Put(context.Background(), "neutral", []byte("neutral")), ErrConflict) {
-		t.Fatal("task preparation permitted a PUT")
-	}
+	testkit.Require(t, errors.Is((taskPreparationNoPut{}).Put(context.Background(), "neutral", []byte("neutral")), ErrConflict), "task preparation permitted a PUT")
 }
 
 func inputTaskAdmissionFixture(t *testing.T, inputs int) (*Store, []compilerInputPinBinding) {
@@ -168,16 +153,12 @@ func TestTaskClaimPostgresConsumesCompleteSignedClosureWithOldChunksAbsent(t *te
 		t.Fatal(err)
 	}
 	task, err := s.ClaimNodeUpdateTask("admission-task", "admission-updater")
-	if err != nil || task.Status != model.NodeUpdateTaskStatusRunning || task.ClaimedAt == nil {
-		t.Fatal(task, err)
-	}
+	testkit.Require(t, !(err != nil || task.Status != model.NodeUpdateTaskStatusRunning || task.ClaimedAt == nil), task, err)
 	claimed := *task.ClaimedAt
 	// Existing running-task replay remains idempotent, but still verifies
 	// current admission rather than trusting the old claim's process cache.
 	task, err = s.ClaimNodeUpdateTask(task.ID, task.NodeUpdaterID)
-	if err != nil || task.ClaimedAt == nil || !task.ClaimedAt.Equal(claimed) {
-		t.Fatal(task, err)
-	}
+	testkit.Require(t, !(err != nil || task.ClaimedAt == nil || !task.ClaimedAt.Equal(claimed)), task, err)
 	for _, pin := range pins {
 		if _, err := RunCompilerInputLocalPin(t.Context(), s.databaseURL, CompilerInputLocalPinOptions{
 			Key: pin.Key, Digest: pin.Digest, ExpectedToken: pin.Token, Release: true, Apply: true,
@@ -190,9 +171,7 @@ func TestTaskClaimPostgresConsumesCompleteSignedClosureWithOldChunksAbsent(t *te
 	proof, err := s.prepareCompilerInputActivation(t.Context(), []inputarchive.HotRoot{{
 		Source: "test", ID: task.ID, Reference: inputarchive.HotReference{Kind: "task", ID: task.ID},
 	}})
-	if err != nil || len(proof.inputs) != 2 {
-		t.Fatal(proof, err)
-	}
+	testkit.Require(t, !(err != nil || len(proof.inputs) != 2), proof, err)
 }
 
 func TestTaskClaimPostgresRefusesUnpreparedOrChangedDependenciesWithoutClaim(t *testing.T) {
@@ -254,9 +233,7 @@ func TestTaskClaimPostgresUnrelatedMaintenanceDoesNotRequireArchiveAdmission(t *
 	}
 	s.ConfigurePlatformArtifactSigning(bundleauth.Keyring{})
 	task, err := s.ClaimNodeUpdateTask("admission-task", "admission-updater")
-	if err != nil || task.Status != "running" || task.ClaimedAt == nil {
-		t.Fatal("unrelated maintenance coupled to archive admission", task, err)
-	}
+	testkit.Require(t, !(err != nil || task.Status != "running" || task.ClaimedAt == nil), "unrelated maintenance coupled to archive admission", task, err)
 	claimed := *task.ClaimedAt
 	if task, err := s.ClaimNodeUpdateTask("admission-task", "admission-updater"); err != nil || task.ClaimedAt == nil || !task.ClaimedAt.Equal(claimed) {
 		t.Fatal("unrelated running-task replay changed", task, err)
@@ -300,9 +277,7 @@ func coldTaskAdmissionFixture(t *testing.T) (*Store, *archiveTestObjects, string
 	}
 	c := NodeTaskInputPreparationContract{Version: 1, TaskID: "admission-task", UpdaterID: "admission-updater", OperationKey: "neutral-prepare", MaxInputs: 1, MaxRawBytes: 1024, MaxStoredBytes: 1024, MaxGetBytes: 65536, MaxGetRequests: 1, MaxSeconds: 30}
 	preview, err := s.prepareNodeTaskInputs(t.Context(), c, false, nil, "")
-	if err != nil || preview.Prepared || preview.InputCount != 1 || preview.PlanSHA256 == "" || preview.RawBytes < 1 {
-		t.Fatal(preview, err)
-	}
+	testkit.Require(t, !(err != nil || preview.Prepared || preview.InputCount != 1 || preview.PlanSHA256 == "" || preview.RawBytes < 1), preview, err)
 	c.ExpectedPlanSHA256 = preview.PlanSHA256
 	return s, objects, backend, c
 }
@@ -313,9 +288,7 @@ func TestTaskPreparationPostgresColdRestoreFullPinThenFreshClaimWithoutOldTable(
 		t.Fatal("cold task claimed before preparation")
 	}
 	report, err := s.prepareNodeTaskInputs(t.Context(), c, true, objects, backend)
-	if err != nil || !report.Prepared || report.TaskActivated || report.RetirementAuthorized || len(report.Pins) != 1 || !report.Pins[0].Verified || report.Usage.GetRequests != 1 || report.Usage.PutRequests != 0 {
-		t.Fatal(report, err)
-	}
+	testkit.Require(t, !(err != nil || !report.Prepared || report.TaskActivated || report.RetirementAuthorized || len(report.Pins) != 1 || !report.Pins[0].Verified || report.Usage.GetRequests != 1 || report.Usage.PutRequests != 0), report, err)
 	var status string
 	if err := s.db.QueryRow(`SELECT status FROM fugue_node_update_tasks WHERE id=$1`, c.TaskID).Scan(&status); err != nil || status != "pending" {
 		t.Fatal("preparation activated task", status, err)
@@ -329,13 +302,9 @@ func TestTaskPreparationPostgresColdRestoreFullPinThenFreshClaimWithoutOldTable(
 	fresh.ConfigurePlatformArtifactSigning(s.platformArtifactSigningKeyring())
 	objects.failGet = true
 	task, err := fresh.ClaimNodeUpdateTask(c.TaskID, c.UpdaterID)
-	if err != nil || task.Status != "running" {
-		t.Fatal(task, err)
-	}
+	testkit.Require(t, !(err != nil || task.Status != "running"), task, err)
 	readback, err := RunCompilerInputLocalReadback(t.Context(), s.databaseURL, CompilerInputLocalReadbackOptions{Digest: report.Pins[0].Digest, MaxRawBytes: 1024})
-	if err != nil || !readback.Verified {
-		t.Fatal(readback, err)
-	}
+	testkit.Require(t, !(err != nil || !readback.Verified), readback, err)
 }
 
 func TestTaskClaimPostgresSelectsCurrentPinInsteadOfStaleVerifiedPin(t *testing.T) {
@@ -344,9 +313,7 @@ func TestTaskClaimPostgresSelectsCurrentPinInsteadOfStaleVerifiedPin(t *testing.
 		t.Fatal(err)
 	}
 	pin, err := RunCompilerInputLocalPin(t.Context(), s.databaseURL, CompilerInputLocalPinOptions{Key: "new-epoch-pin", Digest: pins[0].Digest, MaxRawBytes: 1024, Apply: true})
-	if err != nil || !pin.Verified {
-		t.Fatal(pin, err)
-	}
+	testkit.Require(t, !(err != nil || !pin.Verified), pin, err)
 	if _, err := s.ClaimNodeUpdateTask("admission-task", "admission-updater"); err != nil {
 		t.Fatal("stale verified pin shadowed the current pin", err)
 	}

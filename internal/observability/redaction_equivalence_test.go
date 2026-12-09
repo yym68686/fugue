@@ -1,6 +1,7 @@
 package observability
 
 import (
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 )
@@ -31,9 +32,7 @@ func FuzzRedactTextPreservesAssignmentRules(f *testing.F) {
 	f.Fuzz(func(t *testing.T, s string) {
 		want, changed := redactTextReference(s)
 		got, gotChanged := RedactText(s)
-		if got != want || gotChanged != changed {
-			t.Fatalf("redaction behavior changed for %q: got %q/%v want %q/%v", s, got, gotChanged, want, changed)
-		}
+		testkit.Requiref(t, !(got != want || gotChanged != changed), "redaction behavior changed for %q: got %q/%v want %q/%v", s, got, gotChanged, want, changed)
 	})
 }
 

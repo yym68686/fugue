@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestResizeBackingServiceQueuesSecretSafeInPlaceOperationWithoutPersistingTargetEarly(t *testing.T) {
@@ -32,18 +33,14 @@ func TestResizeBackingServiceQueuesSecretSafeInPlaceOperationWithoutPersistingTa
 		Operation      model.Operation      `json:"operation"`
 	}
 	mustDecodeJSON(t, response, &payload)
-	if payload.Operation.Type != model.OperationTypeDatabaseResize ||
-		payload.Operation.AppID != app.ID || payload.Operation.ServiceID != service.ID {
-		t.Fatalf("unexpected resize operation: %+v", payload.Operation)
-	}
+	testkit.Requiref(t, !(payload.Operation.Type != model.OperationTypeDatabaseResize ||
+		payload.Operation.AppID != app.ID || payload.Operation.ServiceID != service.ID), "unexpected resize operation: %+v", payload.Operation)
 	if payload.Operation.DesiredSpec == nil || payload.Operation.DesiredSpec.Postgres == nil ||
 		payload.Operation.DesiredSpec.Postgres.RuntimeResources == nil ||
 		*payload.Operation.DesiredSpec.Postgres.RuntimeResources != target {
 		t.Fatalf("unexpected resize target: %+v", payload.Operation.DesiredSpec)
 	}
-	if payload.Operation.DesiredSpec.Postgres.Password != apiRedactedSecretValue {
-		t.Fatalf("resize operation leaked postgres password: %+v", payload.Operation.DesiredSpec.Postgres)
-	}
+	testkit.Requiref(t, payload.Operation.DesiredSpec.Postgres.Password == apiRedactedSecretValue, "resize operation leaked postgres password: %+v", payload.Operation.DesiredSpec.Postgres)
 	if payload.BackingService.Spec.Postgres == nil || payload.BackingService.Spec.Postgres.Password != apiRedactedSecretValue {
 		t.Fatalf("resize response leaked backing service password: %+v", payload.BackingService.Spec.Postgres)
 	}
@@ -83,9 +80,7 @@ func TestResizeBackingServiceRetryReusesExactOperationAndRejectsChangedTarget(t 
 		Operation model.Operation `json:"operation"`
 	}
 	mustDecodeJSON(t, retry, &retryPayload)
-	if retryPayload.Operation.ID == "" || retryPayload.Operation.ID != firstPayload.Operation.ID {
-		t.Fatalf("expected exact retry to reuse %s, got %s", firstPayload.Operation.ID, retryPayload.Operation.ID)
-	}
+	testkit.Requiref(t, !(retryPayload.Operation.ID == "" || retryPayload.Operation.ID != firstPayload.Operation.ID), "expected exact retry to reuse %s, got %s", firstPayload.Operation.ID, retryPayload.Operation.ID)
 	assertBackingServiceLifecycleAudit(t, stateStore, app.TenantID, "backing_service.resize", "reused_existing")
 
 	changed := target
@@ -101,14 +96,10 @@ func TestResizeBackingServiceRetryReusesExactOperationAndRejectsChangedTarget(t 
 	for _, operation := range operations {
 		if operation.Type == model.OperationTypeDatabaseResize {
 			resizeCount++
-			if operation.ID != firstPayload.Operation.ID {
-				t.Fatalf("unexpected second resize operation: %+v", operation)
-			}
+			testkit.Requiref(t, operation.ID == firstPayload.Operation.ID, "unexpected second resize operation: %+v", operation)
 		}
 	}
-	if resizeCount != 1 {
-		t.Fatalf("expected one resize operation, got %d operations=%+v", resizeCount, operations)
-	}
+	testkit.Requiref(t, resizeCount == 1, "expected one resize operation, got %d operations=%+v", resizeCount, operations)
 }
 
 func TestResizeBackingServiceRequiresPlatformAdministrator(t *testing.T) {
@@ -127,9 +118,7 @@ func TestResizeBackingServiceRequiresPlatformAdministrator(t *testing.T) {
 	operations, err := stateStore.ListOperationsByApp(app.TenantID, false, app.ID)
 	mustNoErr(t, err)
 	for _, operation := range operations {
-		if operation.Type == model.OperationTypeDatabaseResize {
-			t.Fatalf("tenant credential queued resize operation: %+v", operation)
-		}
+		testkit.Requiref(t, operation.Type != model.OperationTypeDatabaseResize, "tenant credential queued resize operation: %+v", operation)
 	}
 }
 
@@ -177,9 +166,7 @@ func TestResizeBackingServiceRejectsIncompleteOrInvertedResourceEnvelope(t *test
 			operations, err := stateStore.ListOperationsByApp(app.TenantID, false, app.ID)
 			mustNoErr(t, err)
 			for _, operation := range operations {
-				if operation.Type == model.OperationTypeDatabaseResize {
-					t.Fatalf("invalid request queued resize operation: %+v", operation)
-				}
+				testkit.Requiref(t, operation.Type != model.OperationTypeDatabaseResize, "invalid request queued resize operation: %+v", operation)
 			}
 			assertBackingServiceLifecycleAudit(t, stateStore, app.TenantID, "backing_service.resize", "invalid_resource_envelope")
 		})
@@ -238,7 +225,5 @@ func TestResizeBackingServiceAcceptsExplicitUnlimitedCPU(t *testing.T) {
 		Operation model.Operation `json:"operation"`
 	}
 	mustDecodeJSON(t, response, &payload)
-	if payload.Operation.DesiredSpec.Postgres.RuntimeResources.CPULimitMilliCores != 0 {
-		t.Fatalf("unlimited CPU changed: %+v", payload.Operation.DesiredSpec.Postgres.RuntimeResources)
-	}
+	testkit.Requiref(t, payload.Operation.DesiredSpec.Postgres.RuntimeResources.CPULimitMilliCores == 0, "unlimited CPU changed: %+v", payload.Operation.DesiredSpec.Postgres.RuntimeResources)
 }

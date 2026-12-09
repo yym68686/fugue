@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestOwnedPostgresSpecSelection(t *testing.T) {
@@ -58,17 +59,13 @@ func TestNormalizePostgresSpecDefaultsAndDetachesResources(t *testing.T) {
 	}
 	got := NormalizePostgresSpec("My Example", "primary", input)
 	defaults := model.DefaultManagedPostgresResources()
-	if got.Database != "my-example" || got.ServiceName != "my-example-postgres" || got.User != model.DefaultManagedPostgresUser("My Example") ||
+	testkit.Requiref(t, !(got.Database != "my-example" || got.ServiceName != "my-example-postgres" || got.User != model.DefaultManagedPostgresUser("My Example") ||
 		got.Image != "" || got.StorageSize != model.DefaultManagedPostgresStorageSize || got.RuntimeID != "primary" ||
 		got.FailoverTargetRuntimeID != "standby" || got.Instances != 2 || got.SynchronousReplicas != 1 ||
-		got.Resources == nil || got.Resources.CPUMilliCores != 700 || got.Resources.MemoryMebibytes != defaults.MemoryMebibytes {
-		t.Fatalf("unexpected normalized spec: %#v", got)
-	}
+		got.Resources == nil || got.Resources.CPUMilliCores != 700 || got.Resources.MemoryMebibytes != defaults.MemoryMebibytes), "unexpected normalized spec: %#v", got)
 	got.Resources.CPUMilliCores = 1
 	got.RuntimeResources.CPUMilliCores = 1
-	if input.Resources.CPUMilliCores != 700 || input.Resources.MemoryMebibytes != 0 || input.RuntimeResources.CPUMilliCores != 800 {
-		t.Fatal("normalization shared mutable resources with the source")
-	}
+	testkit.Require(t, !(input.Resources.CPUMilliCores != 700 || input.Resources.MemoryMebibytes != 0 || input.RuntimeResources.CPUMilliCores != 800), "normalization shared mutable resources with the source")
 	invalid := model.ResourceSpec{CPUMilliCores: 700, CPULimitMilliCores: 699}
 	if value, ok := NormalizePostgresResources(&invalid, defaults); ok || value != nil {
 		t.Fatal("accepted a limit below its request")

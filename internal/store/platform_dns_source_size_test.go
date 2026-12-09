@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestDNSRouteSourceContentLengthMatchesWire(t *testing.T) {
@@ -29,9 +30,7 @@ func TestDNSRouteSourceContentLengthMatchesWire(t *testing.T) {
 			t.Fatalf("encoded size %d versus actual %d: %v", n, len(want), err)
 		}
 	}
-	if len(sizes) != 2 {
-		t.Fatal("changed envelope should reuse the content length, changed content must not")
-	}
+	testkit.Require(t, len(sizes) == 2, "changed envelope should reuse the content length, changed content must not")
 	invalid := first
 	invalid.CreatedAt = time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)
 	content, _ := json.Marshal(invalid.Content)

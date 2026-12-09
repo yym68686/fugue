@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestDomainReverificationRestoresOnlyUsableOwnedSharedTLS(t *testing.T) {
@@ -53,15 +54,11 @@ func TestDomainReverificationRestoresOnlyUsableOwnedSharedTLS(t *testing.T) {
 			after, err := state.GetAppDomain(host)
 			mustNoErr(t, err)
 			if mode == "valid" {
-				if after.Status != model.AppDomainStatusVerified || after.TLSStatus != model.AppDomainTLSStatusReady || after.TLSReadyAt == nil {
-					t.Fatalf("reusable certificate still requires a legacy TLS report: %+v", after)
-				}
+				testkit.Requiref(t, !(after.Status != model.AppDomainStatusVerified || after.TLSStatus != model.AppDomainTLSStatusReady || after.TLSReadyAt == nil), "reusable certificate still requires a legacy TLS report: %+v", after)
 				readyAt := *after.TLSReadyAt
 				again := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/domains/verify", key, map[string]any{"hostname": host})
 				after, _ = state.GetAppDomain(host)
-				if again.Code != http.StatusOK || !after.TLSReadyAt.Equal(readyAt) {
-					t.Fatal("idempotent verification rewrote the readiness timestamp")
-				}
+				testkit.Require(t, !(again.Code != http.StatusOK || !after.TLSReadyAt.Equal(readyAt)), "idempotent verification rewrote the readiness timestamp")
 			} else if after.TLSStatus == model.AppDomainTLSStatusReady || after.TLSReadyAt != nil {
 				t.Fatalf("unverified ownership or unusable certificate promoted readiness: %+v", after)
 			}

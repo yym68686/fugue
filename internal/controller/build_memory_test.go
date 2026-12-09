@@ -12,6 +12,7 @@ import (
 
 	"fugue/internal/buildadmission"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestBuildMemoryHistorySurvivesRestartAndConcurrentWrites(t *testing.T) {
@@ -38,9 +39,7 @@ func TestBuildMemoryHistorySurvivesRestartAndConcurrentWrites(t *testing.T) {
 	wg.Wait()
 	s = &Service{Store: newStoreTestDatabase(t, path)}
 	target, err := s.buildAdmission().MemoryTarget(t.Context(), app, profile)
-	if err != nil || target != 139<<20 {
-		t.Fatal(target, err)
-	}
+	testkit.Require(t, !(err != nil || target != 139<<20), target, err)
 	mustNoErr(t, s.buildAdmission().RecordMemoryPeak(t.Context(), app, profile, "7", 1<<20))
 	raw, err := s.Store.ReadObservationCheckpoint(t.Context(), key)
 	mustNoErr(t, err)
@@ -48,23 +47,15 @@ func TestBuildMemoryHistorySurvivesRestartAndConcurrentWrites(t *testing.T) {
 		Profiles map[string][]json.RawMessage
 	}
 	err = json.Unmarshal(raw, &ledger)
-	if err != nil || len(ledger.Profiles[profile]) != 8 {
-		t.Fatal("duplicate UID recorded", ledger, err)
-	}
+	testkit.Require(t, !(err != nil || len(ledger.Profiles[profile]) != 8), "duplicate UID recorded", ledger, err)
 	source.CommitSHA = "new"
 	source.RepoAuthToken = "never-persist"
-	if buildadmission.MemoryScope(source, model.AppSpec{}) != scope {
-		t.Fatal("ordinary release lost history")
-	}
+	testkit.Require(t, buildadmission.MemoryScope(source, model.AppSpec{}) == scope, "ordinary release lost history")
 	for _, other := range []model.App{{TenantID: "other", ID: app.ID}, {TenantID: app.TenantID, ID: "other"}} {
 		if target, err := s.buildAdmission().MemoryTarget(t.Context(), other, profile); target != 0 || err != nil {
 			t.Fatalf("tenant/app history shared: %v %v", target, err)
 		}
 	}
-	if buildadmission.MemoryScope(source, model.AppSpec{Env: map[string]string{"MODE": "changed"}}) == scope {
-		t.Fatal("config change retained history")
-	}
-	if strings.Contains(string(raw), "never-persist") {
-		t.Fatal("credentials persisted")
-	}
+	testkit.Require(t, buildadmission.MemoryScope(source, model.AppSpec{Env: map[string]string{"MODE": "changed"}}) != scope, "config change retained history")
+	testkit.Require(t, !strings.Contains(string(raw), "never-persist"), "credentials persisted")
 }

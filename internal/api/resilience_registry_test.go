@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestResilienceRegistriesWireRunbooksAndReleaseReadiness(t *testing.T) {
@@ -16,18 +17,14 @@ func TestResilienceRegistriesWireRunbooksAndReleaseReadiness(t *testing.T) {
 
 	runbookPaths := map[string]struct{}{}
 	for _, runbook := range resilienceRunbooks() {
-		if strings.TrimSpace(runbook.Name) == "" || strings.TrimSpace(runbook.Path) == "" || strings.TrimSpace(runbook.IncidentClass) == "" {
-			t.Fatalf("runbook reference must include name/path/incident class: %+v", runbook)
-		}
+		testkit.Requiref(t, !(strings.TrimSpace(runbook.Name) == "" || strings.TrimSpace(runbook.Path) == "" || strings.TrimSpace(runbook.IncidentClass) == ""), "runbook reference must include name/path/incident class: %+v", runbook)
 		runbookPaths[runbook.Path] = struct{}{}
 		if _, err := os.Stat(filepath.Join("..", "..", filepath.FromSlash(runbook.Path))); err != nil {
 			t.Fatalf("runbook path %s must exist: %v", runbook.Path, err)
 		}
 	}
 	for _, invariant := range resilienceInvariantRegistry() {
-		if strings.TrimSpace(invariant.ID) == "" || strings.TrimSpace(invariant.Category) == "" || strings.TrimSpace(invariant.Description) == "" {
-			t.Fatalf("invariant must include id/category/description: %+v", invariant)
-		}
+		testkit.Requiref(t, !(strings.TrimSpace(invariant.ID) == "" || strings.TrimSpace(invariant.Category) == "" || strings.TrimSpace(invariant.Description) == ""), "invariant must include id/category/description: %+v", invariant)
 		if invariant.RunbookRef != "" {
 			if _, ok := runbookPaths[invariant.RunbookRef]; !ok {
 				t.Fatalf("invariant %s references unknown runbook %s", invariant.ID, invariant.RunbookRef)
@@ -35,20 +32,14 @@ func TestResilienceRegistriesWireRunbooksAndReleaseReadiness(t *testing.T) {
 		}
 	}
 	for _, alert := range resilienceAlertRules() {
-		if strings.TrimSpace(alert.Name) == "" || strings.TrimSpace(alert.Expression) == "" || strings.TrimSpace(alert.IncidentClass) == "" || strings.TrimSpace(alert.ExplainCommand) == "" {
-			t.Fatalf("alert must include name/expression/incident/explain: %+v", alert)
-		}
+		testkit.Requiref(t, !(strings.TrimSpace(alert.Name) == "" || strings.TrimSpace(alert.Expression) == "" || strings.TrimSpace(alert.IncidentClass) == "" || strings.TrimSpace(alert.ExplainCommand) == ""), "alert must include name/expression/incident/explain: %+v", alert)
 		if _, ok := runbookPaths[alert.RunbookRef]; !ok {
 			t.Fatalf("alert %s references unknown runbook %s", alert.Name, alert.RunbookRef)
 		}
 	}
 	for _, drill := range resilienceChaosDrills() {
-		if strings.TrimSpace(drill.ID) == "" || strings.TrimSpace(drill.Detection) == "" || strings.TrimSpace(drill.Quarantine) == "" || strings.TrimSpace(drill.RepairOrRollback) == "" || strings.TrimSpace(drill.ExplainCommand) == "" {
-			t.Fatalf("drill must verify detection/quarantine/repair-or-rollback/explain: %+v", drill)
-		}
-		if !drill.ReleaseReadiness {
-			t.Fatalf("drill %s must feed release readiness", drill.ID)
-		}
+		testkit.Requiref(t, !(strings.TrimSpace(drill.ID) == "" || strings.TrimSpace(drill.Detection) == "" || strings.TrimSpace(drill.Quarantine) == "" || strings.TrimSpace(drill.RepairOrRollback) == "" || strings.TrimSpace(drill.ExplainCommand) == ""), "drill must verify detection/quarantine/repair-or-rollback/explain: %+v", drill)
+		testkit.Requiref(t, drill.ReleaseReadiness, "drill %s must feed release readiness", drill.ID)
 		if _, ok := runbookPaths[drill.RunbookRef]; !ok {
 			t.Fatalf("drill %s references unknown runbook %s", drill.ID, drill.RunbookRef)
 		}
@@ -59,14 +50,10 @@ func TestPlatformStateConsumerContractsCoverDataPlaneConsumers(t *testing.T) {
 	t.Parallel()
 
 	contracts := platformStateConsumerContracts()
-	if len(contracts) != 6 {
-		t.Fatalf("expected six platform-state consumer contracts, got %+v", contracts)
-	}
+	testkit.Requiref(t, len(contracts) == 6, "expected six platform-state consumer contracts, got %+v", contracts)
 	byComponent := map[string]model.PlatformConsumerContractDefinition{}
 	for _, contract := range contracts {
-		if strings.TrimSpace(contract.Component) == "" || strings.TrimSpace(contract.Scope) == "" || len(contract.ArtifactKinds) == 0 {
-			t.Fatalf("consumer contract must include component/scope/artifact kinds: %+v", contract)
-		}
+		testkit.Requiref(t, !(strings.TrimSpace(contract.Component) == "" || strings.TrimSpace(contract.Scope) == "" || len(contract.ArtifactKinds) == 0), "consumer contract must include component/scope/artifact kinds: %+v", contract)
 		byComponent[contract.Component] = contract
 	}
 	for _, component := range []string{"node-updater", "node-guardian", "edge-worker", "dns-server", "caddy-edge-front", "runtime-agent"} {
@@ -128,12 +115,8 @@ func TestTrafficSafetyHardGateReasonsCoverRouteExclusionAndNodeHealth(t *testing
 	}
 
 	eligible, gated := trafficSafetyEdgeGroups(explain)
-	if !stringSliceContains(gated, "edge-group-drained") || !stringSliceContains(gated, "edge-group-route") || !stringSliceContains(gated, "edge-group-tls") {
-		t.Fatalf("expected unhealthy/route/tls groups to be gated, eligible=%v gated=%v", eligible, gated)
-	}
-	if !stringSliceContains(eligible, "edge-group-active") || stringSliceContains(gated, "edge-group-active") {
-		t.Fatalf("active routes must remain eligible, eligible=%v gated=%v", eligible, gated)
-	}
+	testkit.Requiref(t, !(!stringSliceContains(gated, "edge-group-drained") || !stringSliceContains(gated, "edge-group-route") || !stringSliceContains(gated, "edge-group-tls")), "expected unhealthy/route/tls groups to be gated, eligible=%v gated=%v", eligible, gated)
+	testkit.Requiref(t, !(!stringSliceContains(eligible, "edge-group-active") || stringSliceContains(gated, "edge-group-active")), "active routes must remain eligible, eligible=%v gated=%v", eligible, gated)
 	reasons := trafficSafetyHardGateReasons(explain)
 	for group, want := range map[string]string{
 		"edge-group-drained":   "not healthy",
@@ -146,12 +129,8 @@ func TestTrafficSafetyHardGateReasonsCoverRouteExclusionAndNodeHealth(t *testing
 		}
 	}
 	blockers := trafficSafetyRouteBlockers(explain)
-	if !stringSliceContains(blockers, "route api.fugue.pro status is building") || !stringSliceContains(blockers, "route api.fugue.pro has no route generation") {
-		t.Fatalf("expected route generation blockers, got %+v", blockers)
-	}
-	if stringSliceContains(blockers, "route api.fugue.pro status is active") {
-		t.Fatalf("active routes must not be treated as blockers, got %+v", blockers)
-	}
+	testkit.Requiref(t, !(!stringSliceContains(blockers, "route api.fugue.pro status is building") || !stringSliceContains(blockers, "route api.fugue.pro has no route generation")), "expected route generation blockers, got %+v", blockers)
+	testkit.Requiref(t, !stringSliceContains(blockers, "route api.fugue.pro status is active"), "active routes must not be treated as blockers, got %+v", blockers)
 }
 
 func TestRequestExplainSplitsUpstreamUnavailableAndFailureContracts(t *testing.T) {
@@ -216,15 +195,9 @@ func TestRequestExplainSplitsUpstreamUnavailableAndFailureContracts(t *testing.T
 			attribution := requestAttributionFromSample(tt.sample)
 			contracts := requestFailureContractsFromAttribution(attribution)
 			plane := requestFailurePlane(gotClass, tt.sample)
-			if gotClass != tt.wantClass {
-				t.Fatalf("expected class %s, got %s", tt.wantClass, gotClass)
-			}
-			if plane != "data_plane" {
-				t.Fatalf("expected data plane failure for %s, got %s", gotClass, plane)
-			}
-			if !stringSliceContains(attribution, tt.wantCause) || !stringSliceContains(contracts, tt.wantSystem) {
-				t.Fatalf("expected attribution %q and contract %q, got attribution=%v contracts=%v", tt.wantCause, tt.wantSystem, attribution, contracts)
-			}
+			testkit.Requiref(t, gotClass == tt.wantClass, "expected class %s, got %s", tt.wantClass, gotClass)
+			testkit.Requiref(t, plane == "data_plane", "expected data plane failure for %s, got %s", gotClass, plane)
+			testkit.Requiref(t, !(!stringSliceContains(attribution, tt.wantCause) || !stringSliceContains(contracts, tt.wantSystem)), "expected attribution %q and contract %q, got attribution=%v contracts=%v", tt.wantCause, tt.wantSystem, attribution, contracts)
 		})
 	}
 }
@@ -243,9 +216,7 @@ func TestRuntimeContinuityReportsTenantWorkloadRisksWithoutPlatformHardGate(t *t
 		Blockers:        []string{"runtime node quarantined: pod_dns_failed"},
 		ReplacementPlan: "create replacement pod on non-quarantined runtime node",
 	}})
-	if len(statelessChecks) != 2 || statelessChecks[1].Pass || statelessChecks[1].Severity != model.RobustnessSeverityDegraded {
-		t.Fatalf("expected stateless quarantined runtime to be degraded but not a platform hard gate, got %+v", statelessChecks)
-	}
+	testkit.Requiref(t, !(len(statelessChecks) != 2 || statelessChecks[1].Pass || statelessChecks[1].Severity != model.RobustnessSeverityDegraded), "expected stateless quarantined runtime to be degraded but not a platform hard gate, got %+v", statelessChecks)
 	if statelessChecks[1].Evidence["release_gate_scope"] != "tenant_workload" || statelessChecks[1].Evidence["report_only"] != "true" {
 		t.Fatalf("expected stateless continuity to be tenant workload report-only evidence, got %+v", statelessChecks[1].Evidence)
 	}
@@ -261,9 +232,7 @@ func TestRuntimeContinuityReportsTenantWorkloadRisksWithoutPlatformHardGate(t *t
 		StatefulPreflight: []string{"lease present", "fence evidence present", "fresh backup available", "restore plan available"},
 		ReplacementPlan:   "stateful app requires lease/fence/backup/restore preflight before failover",
 	}})
-	if len(statefulChecks) != 2 || statefulChecks[1].Pass || statefulChecks[1].Severity != model.RobustnessSeverityDegraded {
-		t.Fatalf("expected stateful failover without readiness to be tenant workload risk, got %+v", statefulChecks)
-	}
+	testkit.Requiref(t, !(len(statefulChecks) != 2 || statefulChecks[1].Pass || statefulChecks[1].Severity != model.RobustnessSeverityDegraded), "expected stateful failover without readiness to be tenant workload risk, got %+v", statefulChecks)
 	if statefulChecks[1].Evidence["release_gate_scope"] != "tenant_workload" || statefulChecks[1].Evidence["report_only"] != "true" {
 		t.Fatalf("expected stateful continuity to be tenant workload report-only evidence, got %+v", statefulChecks[1].Evidence)
 	}
@@ -282,9 +251,7 @@ func TestObservedRuntimeInvariantFailuresArePlatformHardGates(t *testing.T) {
 		},
 		Evidence: map[string]string{"cluster_id": "cluster-uid", "fresh": "true"},
 	}})
-	if len(checks) != 1 || checks[0].Pass || checks[0].Severity != model.RobustnessSeverityBlockPublish {
-		t.Fatalf("observed runtime contradiction must block publication: %+v", checks)
-	}
+	testkit.Requiref(t, !(len(checks) != 1 || checks[0].Pass || checks[0].Severity != model.RobustnessSeverityBlockPublish), "observed runtime contradiction must block publication: %+v", checks)
 	if checks[0].Evidence["release_gate_scope"] != model.ReleaseSignalGateScopeControlPlane || checks[0].Evidence["report_only"] != "false" {
 		t.Fatalf("hard observed invariant lost control-plane gate evidence: %+v", checks[0].Evidence)
 	}
@@ -314,13 +281,9 @@ func TestExplicitReleaseSignalPromotesTenantWorkloadContinuityToControlPlaneGate
 		Reason:     "admin opted this workload into control-plane release success",
 	}})
 
-	if len(checks) != 2 || checks[1].Pass || checks[1].Severity != model.RobustnessSeverityBlockPublish {
-		t.Fatalf("expected explicit release signal to promote failing workload to block_publish, got %+v", checks)
-	}
+	testkit.Requiref(t, !(len(checks) != 2 || checks[1].Pass || checks[1].Severity != model.RobustnessSeverityBlockPublish), "expected explicit release signal to promote failing workload to block_publish, got %+v", checks)
 	evidence := checks[1].Evidence
-	if evidence["release_signal_id"] != "sig_signal_app" || evidence["release_gate_scope"] != model.ReleaseSignalGateScopeControlPlane || evidence["report_only"] != "false" {
-		t.Fatalf("expected explicit control-plane release signal evidence, got %+v", evidence)
-	}
+	testkit.Requiref(t, !(evidence["release_signal_id"] != "sig_signal_app" || evidence["release_gate_scope"] != model.ReleaseSignalGateScopeControlPlane || evidence["report_only"] != "false"), "expected explicit control-plane release signal evidence, got %+v", evidence)
 }
 
 func TestExplicitReleaseSignalFailsWhenConfiguredWorkloadSignalIsMissing(t *testing.T) {
@@ -336,7 +299,5 @@ func TestExplicitReleaseSignalFailsWhenConfiguredWorkloadSignalIsMissing(t *test
 		CheckName:  "app_continuity_invariant",
 		Reason:     "admin opted this workload into control-plane release success",
 	}})
-	if len(checks) != 1 || checks[0].Name != "release_signal_observed" || checks[0].Severity != model.RobustnessSeverityBlockPublish {
-		t.Fatalf("expected missing explicit release signal to block rollout, got %+v", checks)
-	}
+	testkit.Requiref(t, !(len(checks) != 1 || checks[0].Name != "release_signal_observed" || checks[0].Severity != model.RobustnessSeverityBlockPublish), "expected missing explicit release signal to block rollout, got %+v", checks)
 }

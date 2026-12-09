@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestColdDirectPrimaryNeverRecopiesAnActivatedOrReplacedDestination(t *testing.T) {
@@ -30,9 +31,7 @@ func TestColdDirectPrimaryNeverRecopiesAnActivatedOrReplacedDestination(t *testi
 					json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": st.TargetName, "uid": uid, "annotations": map[string]string{coldMigrationAnnotation: coldStateName(st.ServiceID)}}})
 					return
 				}
-				if !strings.HasSuffix(r.URL.Path, "/persistentvolumeclaims/destination-1") {
-					t.Errorf("unexpected read: %s", r.URL.Path)
-				}
+				testkit.Checkf(t, strings.HasSuffix(r.URL.Path, "/persistentvolumeclaims/destination-1"), "unexpected read: %s", r.URL.Path)
 				uid, owner := st.PrimaryPVCUID, st.TargetUID
 				if scenario == "claim-replaced" {
 					uid = "foreign"
@@ -49,9 +48,7 @@ func TestColdDirectPrimaryNeverRecopiesAnActivatedOrReplacedDestination(t *testi
 			defer srv.Close()
 			rv := "1"
 			err := (&Service{}).prepareColdPrimaryVolume(context.Background(), &kubeClient{baseURL: srv.URL, client: srv.Client()}, "ns", st, &rv, runtimepkg.SchedulingConstraints{}, "operation")
-			if (err == nil) != (scenario == "prepared") || mutations != 0 {
-				t.Fatalf("target replay guard failed: %v writes=%d", err, mutations)
-			}
+			testkit.Requiref(t, !((err == nil) != (scenario == "prepared") || mutations != 0), "target replay guard failed: %v writes=%d", err, mutations)
 		})
 	}
 }
@@ -64,21 +61,15 @@ func TestColdDirectPrimaryHandoffIsMetadataOnlyAndRequiresDurableReceipt(t *test
 			writes++
 			var patch []map[string]any
 			json.NewDecoder(r.Body).Decode(&patch)
-			if r.Method != http.MethodPatch || r.Header.Get("Content-Type") != "application/json-patch+json" || len(patch) != 4 || patch[0]["path"] != "/metadata/uid" || patch[0]["value"] != st.PrimaryPVCUID || patch[1]["path"] != "/metadata/resourceVersion" || patch[1]["value"] != "42" || patch[2]["path"] != "/metadata/labels" || patch[3]["path"] != "/metadata/annotations" {
-				t.Fatal("lost exact claim CAS or changed nonmetadata fields", patch)
-			}
+			testkit.Require(t, !(r.Method != http.MethodPatch || r.Header.Get("Content-Type") != "application/json-patch+json" || len(patch) != 4 || patch[0]["path"] != "/metadata/uid" || patch[0]["value"] != st.PrimaryPVCUID || patch[1]["path"] != "/metadata/resourceVersion" || patch[1]["value"] != "42" || patch[2]["path"] != "/metadata/labels" || patch[3]["path"] != "/metadata/annotations"), "lost exact claim CAS or changed nonmetadata fields", patch)
 			labels, annotations := normalizeKubeMap(patch[2]["value"]), normalizeKubeMap(patch[3]["value"])
-			if labels["audit"] != "retained" || labels["cnpg.io/cluster"] != st.TargetName || labels["cnpg.io/instanceRole"] != "primary" || annotations["cnpg.io/nodeSerial"] != "1" || annotations["cnpg.io/pvcStatus"] != "ready" {
-				t.Fatal("missing verified CNPG retained-volume metadata", patch)
-			}
+			testkit.Require(t, !(labels["audit"] != "retained" || labels["cnpg.io/cluster"] != st.TargetName || labels["cnpg.io/instanceRole"] != "primary" || annotations["cnpg.io/nodeSerial"] != "1" || annotations["cnpg.io/pvcStatus"] != "ready"), "missing verified CNPG retained-volume metadata", patch)
 			w.Write([]byte(`{}`))
 		}))
 		claim := map[string]any{"metadata": map[string]any{"uid": st.PrimaryPVCUID, "resourceVersion": "42", "labels": map[string]string{"audit": "retained"}}}
 		err := handoffColdPrimaryClaim(context.Background(), &kubeClient{baseURL: srv.URL, client: srv.Client()}, "/claim", claim, st)
 		srv.Close()
-		if (err == nil) != prepared || (writes == 1) != prepared {
-			t.Fatal("unverified claim handed off", err, writes)
-		}
+		testkit.Require(t, !((err == nil) != prepared || (writes == 1) != prepared), "unverified claim handed off", err, writes)
 	}
 }
 
@@ -94,9 +85,7 @@ func TestColdDirectBootstrapHasNoCSICloneDependencyAndBlocksUnpreparedPrimary(t 
 		json.NewDecoder(r.Body).Decode(&obj)
 		spec := normalizeKubeMap(obj["spec"])
 		bootstrap := normalizeKubeMap(spec["bootstrap"])
-		if bootstrap["recovery"] != nil || normalizeKubeMap(bootstrap["initdb"])["database"] != "records" || spec["instances"] != float64(1) {
-			t.Fatal("direct bootstrap depends on clone or changes staged instance count", bootstrap)
-		}
+		testkit.Require(t, !(bootstrap["recovery"] != nil || normalizeKubeMap(bootstrap["initdb"])["database"] != "records" || spec["instances"] != float64(1)), "direct bootstrap depends on clone or changes staged instance count", bootstrap)
 		json.NewEncoder(w).Encode(obj)
 	}))
 	defer srv.Close()

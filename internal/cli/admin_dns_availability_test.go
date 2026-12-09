@@ -16,6 +16,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
+	"fugue/internal/testkit"
 )
 
 func availabilityTestBaseline() (platformStateArtifactEnvelope, model.PlatformPublicationPrecondition, *model.PlatformLKGSnapshot) {
@@ -33,15 +34,11 @@ func TestAvailabilityBaselineDoesNotInventRollbackVerification(t *testing.T) {
 	full.Release.PinnedRollbackGeneration = full.Artifact.Generation
 	full.Release.RollbackTargetGeneration = full.Artifact.Generation
 	lkg.VerifiedByReleaseID = "original-positive-release"
-	if availabilityBaseline(full, authority, lkg) == nil {
-		t.Fatal("accepted rollback without exact ledger")
-	}
+	testkit.Require(t, availabilityBaseline(full, authority, lkg) != nil, "accepted rollback without exact ledger")
 	full.Messages = []model.PlatformReleaseMessage{{MessageType: "rollback", ReleaseID: full.Release.ID, ArtifactID: full.Artifact.ID, ArtifactKind: full.Artifact.ArtifactKind, ScopeKey: "global", ReleaseChannel: "full", Generation: full.Artifact.Generation, CreatedAt: full.Release.ReleasedAt}}
 	mustNoErr(t, availabilityBaseline(full, authority, lkg))
 	lkg.ExpiresAt = time.Now().Add(-time.Second)
-	if availabilityBaseline(full, authority, lkg) == nil {
-		t.Fatal("accepted expired LKG")
-	}
+	testkit.Require(t, availabilityBaseline(full, authority, lkg) != nil, "accepted expired LKG")
 }
 
 func TestAvailabilitySourcePreservesConstraintsAndIsIdempotent(t *testing.T) {
@@ -49,21 +46,13 @@ func TestAvailabilitySourcePreservesConstraintsAndIsIdempotent(t *testing.T) {
 	content := map[string]any{"generation": "source", "offline_edges": []any{map[string]any{"edge_id": "edge-c", "reason": "quota_exhausted"}}, "dns_query_policy": map[string]any{"ordered_projection": map[string]any{"immutable": true}, "availability_routes": []platformconfig.DNSAvailabilityRoute{{Hostname: "other.example.test", Policy: policy}}}}
 	original, _ := cloneAvailabilityContent(content)
 	next, changed, err := availabilitySource(content, "app.example.test", policy)
-	if err != nil || !changed {
-		t.Fatal(changed, err)
-	}
-	if !reflect.DeepEqual(next["offline_edges"], original["offline_edges"]) {
-		t.Fatal("offline holds changed")
-	}
+	testkit.Require(t, !(err != nil || !changed), changed, err)
+	testkit.Require(t, reflect.DeepEqual(next["offline_edges"], original["offline_edges"]), "offline holds changed")
 	normalized, _ := cloneAvailabilityContent(content)
-	if !reflect.DeepEqual(original, normalized) {
-		t.Fatal("original source mutated")
-	}
+	testkit.Require(t, reflect.DeepEqual(original, normalized), "original source mutated")
 	next, _ = cloneAvailabilityContent(next)
 	_, changed, err = availabilitySource(next, "app.example.test", policy)
-	if err != nil || changed {
-		t.Fatal("identical retry changes source", err)
-	}
+	testkit.Require(t, !(err != nil || changed), "identical retry changes source", err)
 }
 
 func TestRedundantAvailabilityCLIIsExplicitAndValidatedBeforeNetwork(t *testing.T) {
@@ -71,21 +60,15 @@ func TestRedundantAvailabilityCLIIsExplicitAndValidatedBeforeNetwork(t *testing.
 	for _, value := range []string{"0", "-1", "9", "3"} {
 		var stdout, stderr bytes.Buffer
 		err := runWithStreams(append(slicesClone(args), "--max-answers", value), &stdout, &stderr)
-		if err == nil || !strings.Contains(err.Error(), "redundant availability requires") {
-			t.Fatal("invalid answer count was not rejected before network access", value, err)
-		}
+		testkit.Require(t, !(err == nil || !strings.Contains(err.Error(), "redundant availability requires")), "invalid answer count was not rejected before network access", value, err)
 	}
 	policy := model.DNSAvailabilityPolicy{Version: model.DNSAvailabilityRedundantVersion, MaxAnswers: 2, OrderedEdgeIDs: []string{"edge-a", "edge-b"}, RecoverySuccesses: 3, RecoveryMinSeconds: 60}
 	content := map[string]any{"generation": "source", "dns_query_policy": map[string]any{"ranking_mode": "active"}}
 	next, changed, err := availabilitySource(content, "mesh.example.test", policy)
-	if err != nil || !changed {
-		t.Fatal(err)
-	}
+	testkit.Require(t, !(err != nil || !changed), err)
 	normalized, _ := cloneAvailabilityContent(next)
 	_, changed, err = availabilitySource(normalized, "mesh.example.test", policy)
-	if err != nil || changed {
-		t.Fatal("redundant retry changed its signed source", err)
-	}
+	testkit.Require(t, !(err != nil || changed), "redundant retry changed its signed source", err)
 }
 
 // Exercise the actual command, signed-input API transaction shape and retry
@@ -178,40 +161,28 @@ func TestAvailabilityCommandTransactionAndRetry(t *testing.T) {
 			args = append(args, "--max-answers", fmt.Sprint(scenario.answers))
 			var stdout, stderr bytes.Buffer
 			mustNoErr(t, runWithStreams(append(slicesClone(args), "--dry-run"), &stdout, &stderr))
-			if creates != 0 || releases != 0 {
-				t.Fatal("dry run performed a write")
-			}
+			testkit.Require(t, !(creates != 0 || releases != 0), "dry run performed a write")
 			stdout.Reset()
 			err := runWithStreams(args, &stdout, &stderr)
 			if mismatch {
-				if err == nil || releases != 0 {
-					t.Fatal("changed preview was activated", err)
-				}
+				testkit.Require(t, !(err == nil || releases != 0), "changed preview was activated", err)
 				return
 			}
 			mustNoErr(t, err)
 			var result dnsAvailabilityResult
 			mustNoErr(t, json.Unmarshal(stdout.Bytes(), &result))
-			if !result.ProducerActivated || result.RoutingAcceptanceComplete || creates != 2 || releases != 1 {
-				t.Fatal("configuration was mislabeled or duplicated", result, creates, releases)
-			}
-			if scenario.answers == 2 && (result.Policy.Version != model.DNSAvailabilityRedundantVersion || result.Policy.MaxAnswers != 2) {
-				t.Fatal("transaction lost explicit redundant policy", result.Policy)
-			}
+			testkit.Require(t, !(!result.ProducerActivated || result.RoutingAcceptanceComplete || creates != 2 || releases != 1), "configuration was mislabeled or duplicated", result, creates, releases)
+			testkit.Require(t, !(scenario.answers == 2 && (result.Policy.Version != model.DNSAvailabilityRedundantVersion || result.Policy.MaxAnswers != 2)), "transaction lost explicit redundant policy", result.Policy)
 			stdout.Reset()
 			mustNoErr(t, runWithStreams(args, &stdout, &stderr))
-			if creates != 2 || releases != 1 {
-				t.Fatal("retry duplicated configuration")
-			}
+			testkit.Require(t, !(creates != 2 || releases != 1), "retry duplicated configuration")
 			client, _ := NewClient(server.URL, "synthetic-key")
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 			defer cancel()
 			client.context = ctx
 			cli := &CLI{stderr: &stderr}
 			_, err = cli.setDNSAvailability(ctx, client, "app.example.test", result.Policy, dnsAvailabilityOptions{Wait: true})
-			if err == nil {
-				t.Fatal("missing serving publication reported success")
-			}
+			testkit.Require(t, err != nil, "missing serving publication reported success")
 		})
 	}
 }
@@ -239,7 +210,5 @@ func TestAvailabilityTransportRetainsTLSVerificationAndRejectsRedirects(t *testi
 	if err := client.doJSON("GET", "/", nil, nil); err == nil || !strings.Contains(err.Error(), "certificate") || received.Load() != 0 {
 		t.Fatal("explicit IP bypassed certificate verification", err)
 	}
-	if configureAvailabilityTransport(client, "not-an-IP") == nil {
-		t.Fatal("accepted non-IP override")
-	}
+	testkit.Require(t, configureAvailabilityTransport(client, "not-an-IP") != nil, "accepted non-IP override")
 }

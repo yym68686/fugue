@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestDomainRouteActivityRequiresIndependentRuntimeEvidence(t *testing.T) {
@@ -38,13 +39,9 @@ func TestDomainRouteActivityRequiresIndependentRuntimeEvidence(t *testing.T) {
 			tc.change(&app)
 			before, _ := json.Marshal(app)
 			check := appDomainRouteActivityCheck(app, tc.configuration, now)
-			if check.Status != tc.want {
-				t.Fatal(check)
-			}
+			testkit.Require(t, check.Status == tc.want, check)
 			after, _ := json.Marshal(app)
-			if !reflect.DeepEqual(before, after) {
-				t.Fatal("diagnosis changed runtime evidence")
-			}
+			testkit.Require(t, reflect.DeepEqual(before, after), "diagnosis changed runtime evidence")
 		})
 	}
 }
@@ -73,13 +70,9 @@ func TestStoppedDomainDiagnosisKeepsTLSReadyWithoutClaimingActiveRoute(t *testin
 	for _, check := range diagnosis.Checks {
 		checks[check.Name] = check.Status
 	}
-	if checks["tls_ready"] != "pass" || checks["shared_tls_certificate"] != "pass" || checks["route_active"] != "fail" {
-		t.Fatal(checks)
-	}
+	testkit.Require(t, !(checks["tls_ready"] != "pass" || checks["shared_tls_certificate"] != "pass" || checks["route_active"] != "fail"), checks)
 	after, err := state.GetAppDomain(host)
 	mustNoErr(t, err)
 	raw, _ := json.Marshal(after)
-	if !reflect.DeepEqual(before, raw) {
-		t.Fatal("route diagnosis modified TLS domain history")
-	}
+	testkit.Require(t, reflect.DeepEqual(before, raw), "route diagnosis modified TLS domain history")
 }

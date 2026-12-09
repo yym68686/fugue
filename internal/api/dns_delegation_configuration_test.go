@@ -14,6 +14,7 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	runtimepkg "fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func seedVerifiedDNSDelegationFixture(t *testing.T, s *Server, zone string, compiledExtras ...platformconfig.RouteIntent) {
@@ -44,9 +45,7 @@ func seedVerifiedDNSDelegationFixture(t *testing.T, s *Server, zone string, comp
 		templates = append(templates, platformproducer.HostedZoneTemplate{NodeID: id, TemplateZone: zone})
 		inventory = append(inventory, clusterNodeSnapshot{node: model.ClusterNode{Name: id}, labels: map[string]string{runtimepkg.DNSRoleLabelKey: runtimepkg.NodeRoleLabelValue}})
 	}
-	if len(consumers) == 0 {
-		t.Fatal("DNS fixture requires nodes")
-	}
+	testkit.Require(t, len(consumers) != 0, "DNS fixture requires nodes")
 	for i, group := range uniqueSortedStrings(groups) {
 		id := fmt.Sprintf("delegation-edge-%d", i)
 		inventory = append(inventory, clusterNodeSnapshot{node: model.ClusterNode{Name: id}, labels: map[string]string{runtimepkg.EdgeRoleLabelKey: runtimepkg.NodeRoleLabelValue}})
@@ -68,13 +67,9 @@ func seedVerifiedDNSDelegationFixture(t *testing.T, s *Server, zone string, comp
 		m := map[string]any{}
 		json.Unmarshal(b, &m)
 		a, e := s.store.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: kind, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: scope}, Generation: gen, Content: m})
-		if e != nil {
-			t.Fatal(e)
-		}
+		testkit.Require(t, e == nil, e)
 		a, e = s.store.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "synthetic baseline", Pass: true}})
-		if e != nil {
-			t.Fatal(e)
-		}
+		testkit.Require(t, e == nil, e)
 		return a
 	}
 	intent := platformconfig.NormalizePlatformIntent(platformconfig.PlatformIntent{Scope: "global", Generation: "delegation-base", DNSConsumers: consumers, Routes: []platformconfig.RouteIntent{{Hostname: "disabled." + zone, UpstreamURL: "http://origin:8080", Enabled: false}}})
@@ -108,22 +103,16 @@ func TestDelegationNeverFallsBackToEnvironmentOrDraft(t *testing.T) {
 		t.Fatal("ambient delegation accepted")
 	}
 	response := s.buildDNSDelegationPreflight(context.Background(), model.Principal{}, dnsDelegationPreflightOptions{Zone: "example.test"})
-	if response.Pass || len(response.DelegationPlan.PlannedNSRecords) != 0 || response.Checks[0].Name != "dns_delegation_configuration" {
-		t.Fatal("missing source produced registrar plan", response)
-	}
+	testkit.Require(t, !(response.Pass || len(response.DelegationPlan.PlannedNSRecords) != 0 || response.Checks[0].Name != "dns_delegation_configuration"), "missing source produced registrar plan", response)
 	old := model.HostedZone{ZoneName: "example.test", ExpectedNameservers: []string{"keep.example.test"}}
 	updated := s.applyHostedDNSZonePreflight(old, response)
-	if !reflect.DeepEqual(old.ExpectedNameservers, updated.ExpectedNameservers) || updated.DelegationStatus != model.HostedZoneDelegationStatusPending {
-		t.Fatal("bad config erased last expectation")
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(old.ExpectedNameservers, updated.ExpectedNameservers) || updated.DelegationStatus != model.HostedZoneDelegationStatusPending), "bad config erased last expectation")
 	r := performJSONRequest(t, s, http.MethodPost, "/v1/dns/zones", admin, map[string]any{"zone_name": "new.example.test", "tenant_id": "synthetic-tenant"})
 	if r.Code != 503 {
 		t.Fatal(r.Code, r.Body.String())
 	}
 	zones, _ := s.store.ListHostedZones("", true)
-	if len(zones) != 0 {
-		t.Fatal("missing verified config created zone")
-	}
+	testkit.Require(t, len(zones) == 0, "missing verified config created zone")
 }
 
 func TestVerifiedDelegationBindsHistoricalSourcesAndRejectsInvalidSource(t *testing.T) {
@@ -139,14 +128,10 @@ func TestVerifiedDelegationBindsHistoricalSourcesAndRejectsInvalidSource(t *test
 	s.dnsStaticRecords = []model.EdgeDNSRecord{{Name: "example.test", Type: "NS", Values: s.dnsNameservers, TTL: 60}}
 	for _, zone := range []string{"example.test", "new.example.test"} {
 		hint, err := s.verifiedDNSDelegationHints(zone)
-		if err != nil || !reflect.DeepEqual(hint.Nameservers, []string{"ns1.example.test", "ns2.example.test"}) {
-			t.Fatal("verified source/template not used", zone, hint, err)
-		}
+		testkit.Require(t, !(err != nil || !reflect.DeepEqual(hint.Nameservers, []string{"ns1.example.test", "ns2.example.test"})), "verified source/template not used", zone, hint, err)
 	}
 	parent, found, err := s.verifiedPlatformArtifactForScope(model.PlatformArtifactKindReleaseSet, "global")
-	if err != nil || !found {
-		t.Fatal(err)
-	}
+	testkit.Require(t, !(err != nil || !found), err)
 	producerRelease, err := state.GetPlatformArtifactRelease(parent.Metadata[platformproducer.PolicyReleaseMetadata])
 	mustNoErr(t, err)
 	source, err := state.GetPlatformArtifact(producerRelease.ArtifactID)
@@ -176,9 +161,7 @@ func TestVerifiedDelegationBindsHistoricalSourcesAndRejectsInvalidSource(t *test
 		t.Fatal("invalid pinned policy fell back to environment")
 	}
 	after, _ := state.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, "global")
-	if !reflect.DeepEqual(original, after) {
-		t.Fatal("delegation read changed recovery baseline")
-	}
+	testkit.Require(t, reflect.DeepEqual(original, after), "delegation read changed recovery baseline")
 }
 
 func TestPinnedDelegationUsesExplicitTemplateAndUnexpiredDeclaredGlue(t *testing.T) {
@@ -194,9 +177,7 @@ func TestPinnedDelegationUsesExplicitTemplateAndUnexpiredDeclaredGlue(t *testing
 	}
 	hint, err := dnsDelegationHintsFromPinned("new.example.test", intent, p, []platformproducer.HostedZoneTemplate{{NodeID: "dns-a", TemplateZone: "example.test"}}, now)
 	mustNoErr(t, err)
-	if !reflect.DeepEqual(hint.Nameservers, []string{"ns.example.test"}) || !reflect.DeepEqual(hint.ARecords["ns.example.test"], []string{"192.0.2.2"}) || len(hint.ARecords) != 1 {
-		t.Fatal("authority/glue mixed with ambient records or expiry", hint)
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(hint.Nameservers, []string{"ns.example.test"}) || !reflect.DeepEqual(hint.ARecords["ns.example.test"], []string{"192.0.2.2"}) || len(hint.ARecords) != 1), "authority/glue mixed with ambient records or expiry", hint)
 	p.Authorities = nil
 	if _, err := dnsDelegationHintsFromPinned("example.test", intent, p, nil, now); err == nil {
 		t.Fatal("missing authority accepted")
@@ -214,20 +195,14 @@ func TestDelegationUsesDeclaredPhysicalMultiZoneFacts(t *testing.T) {
 	original := append([]model.DNSNode(nil), nodes...)
 	for _, input := range [][]model.DNSNode{nodes, {nodes[1], nodes[0], nodes[2], nodes[3]}} {
 		out := dnsNodesForVerifiedDelegation(input, "hosted.example.test", map[string]string{"dns-a": "edge-group-a", "dns-b": "edge-group-b"})
-		if len(out) != 1 || out[0].ID != "dns-a" || out[0].PhysicalNodeID != "dns-a" || out[0].Zone != "hosted.example.test" || out[0].ServingGeneration != "current" || !out[0].Healthy {
-			t.Fatal("legacy alias or foreign node replaced physical facts", out)
-		}
+		testkit.Require(t, !(len(out) != 1 || out[0].ID != "dns-a" || out[0].PhysicalNodeID != "dns-a" || out[0].Zone != "hosted.example.test" || out[0].ServingGeneration != "current" || !out[0].Healthy), "legacy alias or foreign node replaced physical facts", out)
 	}
-	if !reflect.DeepEqual(nodes, original) {
-		t.Fatal("preflight mutated runtime facts")
-	}
+	testkit.Require(t, reflect.DeepEqual(nodes, original), "preflight mutated runtime facts")
 }
 
 func TestDelegationPlanCannotReplaceDeclaredGlueWithInventoryAddress(t *testing.T) {
 	plan := buildDNSDelegationPlan("example.test", []model.DNSDelegationNodeCheck{{DNSNodeID: "dns-a", PublicIP: "192.0.2.1", Pass: true}}, nil, dnsDelegationPlanHint{Nameservers: []string{"ns.example.test"}, ARecords: map[string][]string{"ns.example.test": {"192.0.2.2"}}})
-	if len(plan.PlannedARecords) != 1 || !reflect.DeepEqual(plan.PlannedARecords[0].Values, []string{"192.0.2.2"}) || !reflect.DeepEqual(plan.RollbackDeleteRecords[0].Values, []string{"192.0.2.2"}) {
-		t.Fatal("inventory replaced declared glue", plan)
-	}
+	testkit.Require(t, !(len(plan.PlannedARecords) != 1 || !reflect.DeepEqual(plan.PlannedARecords[0].Values, []string{"192.0.2.2"}) || !reflect.DeepEqual(plan.RollbackDeleteRecords[0].Values, []string{"192.0.2.2"})), "inventory replaced declared glue", plan)
 	p, c, _ := pinnedDNSFixture()
 	now := time.Now().UTC()
 	in := platformproducer.StaticIntentInput{Consumers: c, DNS: []model.EdgeDNSRecord{{Name: "ns.example.test", Type: "A", Values: []string{"192.0.2.1"}, ValueExpirations: map[string]time.Time{"192.0.2.1": now.Add(-time.Second)}}}}
@@ -261,15 +236,11 @@ func TestDelegationPlanReadinessNoteDoesNotMisreportAddressInventory(t *testing.
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			plan := buildDNSDelegationPlan("example.test", tc.nodes, nil, dnsDelegationPlanHint{})
-			if len(plan.PlannedARecords) != tc.ready || len(plan.PlannedNSRecords) != tc.ready || len(plan.RollbackDeleteRecords) != 2*tc.ready {
-				t.Fatal("diagnostic note changed eligible delegation records", plan)
-			}
+			testkit.Require(t, !(len(plan.PlannedARecords) != tc.ready || len(plan.PlannedNSRecords) != tc.ready || len(plan.RollbackDeleteRecords) != 2*tc.ready), "diagnostic note changed eligible delegation records", plan)
 			want := fmt.Sprintf("Only %d DNS nodes passed preflight with a public IPv4; resolve failing checks before production delegation.", tc.ready)
 			found := false
 			for _, note := range plan.Notes {
-				if strings.Contains(note, "have public IPv4") || strings.Contains(note, "add another node") {
-					t.Fatal("readiness failure misrepresented as missing address or capacity", note)
-				}
+				testkit.Require(t, !(strings.Contains(note, "have public IPv4") || strings.Contains(note, "add another node")), "readiness failure misrepresented as missing address or capacity", note)
 				found = found || note == want
 			}
 			if found != (tc.ready < defaultDNSDelegationMinHealthyNodes) {
@@ -300,11 +271,7 @@ func TestHostedZoneCreationUsesVerifiedTemplateWithoutAmbientNS(t *testing.T) {
 		Zone model.HostedZone `json:"zone"`
 	}
 	mustDecodeJSON(t, response, &result)
-	if !reflect.DeepEqual(result.Zone.ExpectedNameservers, []string{"ns1.example.test", "ns2.example.test"}) || result.Zone.DelegationStatus != model.HostedZoneDelegationStatusPending {
-		t.Fatal("new zone did not preserve declared template", result.Zone)
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(result.Zone.ExpectedNameservers, []string{"ns1.example.test", "ns2.example.test"}) || result.Zone.DelegationStatus != model.HostedZoneDelegationStatusPending), "new zone did not preserve declared template", result.Zone)
 	stored, err := state.GetHostedZoneByName(result.Zone.ZoneName)
-	if err != nil || !reflect.DeepEqual(stored.ExpectedNameservers, result.Zone.ExpectedNameservers) {
-		t.Fatal("declaration not persisted", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(stored.ExpectedNameservers, result.Zone.ExpectedNameservers)), "declaration not persisted", err)
 }

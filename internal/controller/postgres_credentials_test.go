@@ -13,6 +13,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 type credentialKubeFixture struct {
@@ -140,18 +141,14 @@ func TestCredentialSecretCreateNoopCASAndForeignOwner(t *testing.T) {
 	if err := c.applyObject(ctx, foreign, nil); err == nil || !strings.Contains(err.Error(), "resource_ownership_conflict") {
 		t.Fatal("foreign write accepted", err)
 	}
-	if len(f.writes) != 1 {
-		t.Fatal("foreign ownership mutated")
-	}
+	testkit.Require(t, len(f.writes) == 1, "foreign ownership mutated")
 	f.conflictOnce = true
 	a["stringData"].(map[string]any)["password"] = "rotated"
 	mustNoErr(t, c.applyObject(ctx, a, nil))
 	if len(f.writes) != 2 {
 		t.Fatal("CAS did not retry one update", f.writes)
 	}
-	if !reflect.DeepEqual(credentialSecretData(f.objects["/api/v1/namespaces/fg-tenant-demo/secrets/credential"]), credentialSecretData(a)) {
-		t.Fatal("rotation lost")
-	}
+	testkit.Require(t, reflect.DeepEqual(credentialSecretData(f.objects["/api/v1/namespaces/fg-tenant-demo/secrets/credential"]), credentialSecretData(a)), "rotation lost")
 }
 
 func TestCredentialSecretDeletionRetainsBootstrapAndForeignRoleReferences(t *testing.T) {
@@ -165,18 +162,14 @@ func TestCredentialSecretDeletionRetainsBootstrapAndForeignRoleReferences(t *tes
 		f.objects[cloudNativePGClusterAPIPath(c.namespace, name)] = cluster
 	}
 	mustNoErr(t, c.deleteSecret(ctx, c.namespace, "legacy"))
-	if len(f.writes) != 1 {
-		t.Fatal("referenced credential deleted")
-	}
+	testkit.Require(t, len(f.writes) == 1, "referenced credential deleted")
 	for path, obj := range f.objects {
 		if cloudNativePGObject(obj) {
 			delete(f.objects, path)
 		}
 	}
 	mustNoErr(t, c.deleteSecret(ctx, c.namespace, "legacy"))
-	if len(f.writes) != 3 || !strings.HasPrefix(f.writes[2], "DELETE") {
-		t.Fatal("unreferenced credential retained")
-	}
+	testkit.Require(t, !(len(f.writes) != 3 || !strings.HasPrefix(f.writes[2], "DELETE")), "unreferenced credential retained")
 }
 
 func TestCredentialMigrationFromSharedSecretPersistsAndKeepsDatabases(t *testing.T) {
@@ -231,39 +224,27 @@ func TestCredentialMigrationFromSharedSecretPersistsAndKeepsDatabases(t *testing
 			beforeServices := cloneControllerBackingServices(app.BackingServices)
 			next, err := svc.reconcileManagedPostgresCredentials(ctx, c, namespace, app)
 			mustNoErr(t, err)
-			if !reflect.DeepEqual(beforeServices, app.BackingServices) {
-				t.Fatal("credential assignment changed the caller's already-applied operation snapshot")
-			}
+			testkit.Require(t, reflect.DeepEqual(beforeServices, app.BackingServices), "credential assignment changed the caller's already-applied operation snapshot")
 			apps[i] = next
 		}
 	}
 	a, b := apps[0].BackingServices[0].Spec.Postgres.CredentialSecretName, apps[1].BackingServices[0].Spec.Postgres.CredentialSecretName
-	if a == "" || b == "" || a == b || a == "shared-legacy" || b == "shared-legacy" {
-		t.Fatal("migration did not isolate identities", a, b)
-	}
+	testkit.Require(t, !(a == "" || b == "" || a == b || a == "shared-legacy" || b == "shared-legacy"), "migration did not isolate identities", a, b)
 	for _, app := range apps {
 		service := app.BackingServices[0]
 		stored, err := s.GetBackingService(service.ID)
-		if err != nil || stored.Spec.Postgres.CredentialSecretName != service.Spec.Postgres.CredentialSecretName {
-			t.Fatal("identity not persisted", err)
-		}
+		testkit.Require(t, !(err != nil || stored.Spec.Postgres.CredentialSecretName != service.Spec.Postgres.CredentialSecretName), "identity not persisted", err)
 		path := cloudNativePGClusterAPIPath(namespace, service.Spec.Postgres.ServiceName)
 		cluster := f.objects[path]
 		expectedBootstrap := normalizeKubeMap(before[path])
 		settings := normalizeKubeMap(expectedBootstrap["initdb"])
 		settings["secret"] = map[string]any{"name": service.Spec.Postgres.CredentialSecretName}
 		expectedBootstrap["initdb"] = settings
-		if !reflect.DeepEqual(expectedBootstrap, normalizeKubeMap(cluster["spec"])["bootstrap"]) {
-			t.Fatal("bootstrap fields other than credential reference changed")
-		}
-		if credentialReferenceName(cloudNativePGManagedRolesFromObject(cluster)[0]) != service.Spec.Postgres.CredentialSecretName {
-			t.Fatal("role reference not migrated")
-		}
+		testkit.Require(t, reflect.DeepEqual(expectedBootstrap, normalizeKubeMap(cluster["spec"])["bootstrap"]), "bootstrap fields other than credential reference changed")
+		testkit.Require(t, credentialReferenceName(cloudNativePGManagedRolesFromObject(cluster)[0]) == service.Spec.Postgres.CredentialSecretName, "role reference not migrated")
 	}
 	for _, write := range f.writes {
-		if strings.Contains(write, "/deployments") || strings.HasPrefix(write, "DELETE") {
-			t.Fatal("migration mutated executable or destroyed resources", write)
-		}
+		testkit.Require(t, !(strings.Contains(write, "/deployments") || strings.HasPrefix(write, "DELETE")), "migration mutated executable or destroyed resources", write)
 	}
 	if len(f.writes) != 5 {
 		t.Fatal("repeated reconcile was not idempotent", f.writes)
@@ -274,18 +255,12 @@ func TestCredentialReadinessRequiresExactRoleReferenceAndAcknowledgement(t *test
 	deployment := runtime.ManagedBackingServiceDeployment{CredentialSecretName: "isolated", CredentialUser: "demo"}
 	var cluster kubeCloudNativePGCluster
 	mustNoErr(t, json.Unmarshal([]byte(`{"spec":{"managed":{"roles":[{"name":"demo","passwordSecret":{"name":"legacy"}}]}},"status":{"managedRolesStatus":{"passwordStatus":{"demo":{"resourceVersion":"10"}}},"secretsResourceVersion":{"managedRoleSecretVersion":{"isolated":"10"}}}}`), &cluster))
-	if managedPostgresCredentialAcknowledged(deployment, cluster) {
-		t.Fatal("foreign role reference accepted")
-	}
+	testkit.Require(t, !managedPostgresCredentialAcknowledged(deployment, cluster), "foreign role reference accepted")
 	cluster.Spec.Managed.Roles[0].PasswordSecret.Name = "isolated"
 	cluster.Status.SecretsResourceVersion.ManagedRoleSecretVersion["isolated"] = "11"
-	if managedPostgresCredentialAcknowledged(deployment, cluster) {
-		t.Fatal("stale password ACK accepted")
-	}
+	testkit.Require(t, !managedPostgresCredentialAcknowledged(deployment, cluster), "stale password ACK accepted")
 	cluster.Status.SecretsResourceVersion.ManagedRoleSecretVersion["isolated"] = "10"
-	if !managedPostgresCredentialAcknowledged(deployment, cluster) {
-		t.Fatal("matching ACK rejected")
-	}
+	testkit.Require(t, managedPostgresCredentialAcknowledged(deployment, cluster), "matching ACK rejected")
 }
 
 func TestCredentialOwnershipAllowsProjectMoveWithinSameTenantAndService(t *testing.T) {
@@ -300,9 +275,7 @@ func TestCredentialOwnershipAllowsProjectMoveWithinSameTenantAndService(t *testi
 	movedSecret["metadata"].(map[string]any)["labels"].(map[string]any)[runtime.FugueLabelProjectID] = "project-moved"
 	movedCluster["metadata"].(map[string]any)["labels"].(map[string]any)[runtime.FugueLabelProjectID] = "project-moved"
 
-	if !postgresCredentialOwnerMatches(cluster, movedCluster) {
-		t.Fatal("expected project move within same tenant/service/owner-app to preserve Cluster ownership")
-	}
+	testkit.Require(t, postgresCredentialOwnerMatches(cluster, movedCluster), "expected project move within same tenant/service/owner-app to preserve Cluster ownership")
 	mustNoErr(t, c.preflightPostgresCredentialSecrets(ctx, []map[string]any{movedSecret}))
 	mustNoErr(t, c.applyObject(ctx, movedSecret, nil))
 	updated := f.objects["/api/v1/namespaces/fg-tenant-demo/secrets/credential"]
@@ -312,13 +285,9 @@ func TestCredentialOwnershipAllowsProjectMoveWithinSameTenantAndService(t *testi
 
 	foreignTenant, _ := credentialTestObjects("one", "credential", "second")
 	foreignTenant["metadata"].(map[string]any)["labels"].(map[string]any)[runtime.FugueLabelTenantID] = "tenant-other"
-	if postgresCredentialOwnerMatches(cluster, foreignTenant) {
-		t.Fatal("different tenant must still be rejected")
-	}
+	testkit.Require(t, !postgresCredentialOwnerMatches(cluster, foreignTenant), "different tenant must still be rejected")
 
 	foreignOwnerApp, _ := credentialTestObjects("one", "credential", "second")
 	foreignOwnerApp["metadata"].(map[string]any)["labels"].(map[string]any)[runtime.FugueLabelOwnerAppID] = "app-other"
-	if postgresCredentialOwnerMatches(cluster, foreignOwnerApp) {
-		t.Fatal("different owner app must still be rejected")
-	}
+	testkit.Require(t, !postgresCredentialOwnerMatches(cluster, foreignOwnerApp), "different owner app must still be rejected")
 }

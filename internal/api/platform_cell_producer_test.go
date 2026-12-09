@@ -17,6 +17,7 @@ import (
 	"fugue/internal/platformcontrol"
 	"fugue/internal/platformproducer"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func cellProducerFixture(t *testing.T, s *Server, cell string) platformproducer.Policy {
@@ -119,13 +120,9 @@ func testCellRouteProducer(t *testing.T, single bool) {
 		t.Fatal(err)
 	}
 	parent, shadow, found, err := st.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, p.TargetScope, "shadow")
-	if err != nil || !found {
-		t.Fatal("cell output absent", err)
-	}
+	testkit.Require(t, !(err != nil || !found), "cell output absent", err)
 	sets, err := st.ListPlatformExpectedConsumerSets(model.PlatformExpectedConsumerSetFilter{ReleaseSetID: parent.ID, ArtifactReleaseID: shadow.ID})
-	if err != nil || len(sets) != 2 {
-		t.Fatal("route/TLS expectations incomplete", sets, err)
-	}
+	testkit.Require(t, !(err != nil || len(sets) != 2), "route/TLS expectations incomplete", sets, err)
 	assertCellCertificateAccess(t, s, app, parent, shadow, false)
 	route, err := s.consumerAssignmentChild(parent, model.PlatformArtifactKindEdgeRouteBundle)
 	mustNoErr(t, err)
@@ -136,27 +133,19 @@ func testCellRouteProducer(t *testing.T, single bool) {
 		foundApp = foundApp || r.AppID == app.ID
 		foundConstraint = foundConstraint || r.Hostname == "api.example.test" && r.MinHealthyEdgeNodes == 2
 	}
-	if !foundApp || !foundConstraint {
-		t.Fatal("live business or cross-cell DNS constraint lost")
-	}
+	testkit.Require(t, !(!foundApp || !foundConstraint), "live business or cross-cell DNS constraint lost")
 	var payload struct {
 		Routes []platformconfig.CompiledRoute `json:"routes"`
 	}
 	raw, _ := json.Marshal(route.Content)
-	if json.Unmarshal(raw, &payload) != nil {
-		t.Fatal("route artifact unreadable")
-	}
+	testkit.Require(t, json.Unmarshal(raw, &payload) == nil, "route artifact unreadable")
 	foundConstraint = false
 	for _, r := range payload.Routes {
 		foundConstraint = foundConstraint || r.Hostname == "api.example.test" && r.DNSPlacementEdgeGroupID == "cell-other"
 	}
-	if !foundConstraint {
-		t.Fatal("DNS constraint lost from signed artifact")
-	}
+	testkit.Require(t, foundConstraint, "DNS constraint lost from signed artifact")
 	dns, err := st.ListPlatformArtifacts(model.PlatformArtifactFilter{ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle, ScopeKey: p.TargetScope})
-	if err != nil || len(dns) != 0 {
-		t.Fatal("route producer created DNS authority", err)
-	}
+	testkit.Require(t, !(err != nil || len(dns) != 0), "route producer created DNS authority", err)
 	request := model.PlatformArtifactReleaseRequest{ReleaseChannel: "gray", CanaryRuleRef: "cohort=complete", Reason: "isolated route publication test"}
 	if _, _, _, _, err := st.ReleasePlatformArtifact(parent.ID, request, platformProducerPrincipal()); err == nil {
 		t.Fatal("old executor capability admitted new role")
@@ -165,14 +154,10 @@ func testCellRouteProducer(t *testing.T, single bool) {
 	report := func(release model.PlatformArtifactRelease, capabilities []string, serving bool) {
 		t.Helper()
 		prepared, err := s.preparePlatformReleaseSetConsumers(context.Background(), platformProducerPrincipal(), parent, release)
-		if err != nil || len(prepared) != 2 {
-			t.Fatal("role preparation", err)
-		}
+		testkit.Require(t, !(err != nil || len(prepared) != 2), "role preparation", err)
 		sequence++
 		for _, set := range prepared {
-			if set.ArtifactKind == model.PlatformArtifactKindDNSAnswerBundle || len(set.Consumers) != 1 {
-				t.Fatal("unexpected consumer", set)
-			}
+			testkit.Require(t, !(set.ArtifactKind == model.PlatformArtifactKindDNSAnswerBundle || len(set.Consumers) != 1), "unexpected consumer", set)
 			member := set.Consumers[0]
 			child, err := s.consumerAssignmentChild(parent, set.ArtifactKind)
 			mustNoErr(t, err)
@@ -207,9 +192,7 @@ func testCellRouteProducer(t *testing.T, single bool) {
 	report(gray, caps, true)
 	assertCellCertificateAccess(t, s, app, parent, gray, true)
 	projection, found, err := s.edgeRouteIntentSnapshotFromTrafficRelease("cell-a")
-	if err != nil || !found || projection.TrafficRelease == nil || projection.TrafficRelease.ReleaseID != gray.ID {
-		t.Fatal("prepared role route source unavailable", err)
-	}
+	testkit.Require(t, !(err != nil || !found || projection.TrafficRelease == nil || projection.TrafficRelease.ReleaseID != gray.ID), "prepared role route source unavailable", err)
 	verify := model.PlatformArtifactVerifyLKGRequest{FencingToken: gray.FencingToken, Reason: "verified route and TLS fixture", AllowInitialLKG: true, Evidence: model.PlatformArtifactVerificationEvidence{ConsumerConvergence: true, LocalProbe: true, PlatformEvidence: true, WatchWindow: true, BaselineMonotonic: true, DatabaseRollbackCompatible: true, EvidenceRefs: []string{"fixture:route-tls"}}}
 	if _, _, _, _, err := st.VerifyPlatformArtifactReleaseLKG(gray.ID, verify, platformProducerPrincipal()); err != nil {
 		t.Fatal("route/TLS verification", err)
@@ -229,9 +212,7 @@ func testCellRouteProducer(t *testing.T, single bool) {
 		t.Fatal("fresh full verification", err)
 	}
 	baseline, err := st.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, p.TargetScope)
-	if err != nil || baseline == nil {
-		t.Fatal("full LKG absent", err)
-	}
+	testkit.Require(t, !(err != nil || baseline == nil), "full LKG absent", err)
 	if single {
 		// Read through the real signed selection, not a diagnostic rendering.
 		// Before accepting a host it must be present with that exact route
@@ -246,13 +227,9 @@ func testCellRouteProducer(t *testing.T, single bool) {
 				rows[r.PathPrefix] = r.AppID
 			}
 		}
-		if len(rows) == 0 {
-			t.Fatal("route fixture must include its custom host")
-		}
+		testkit.Require(t, len(rows) != 0, "route fixture must include its custom host")
 		source, err := s.readHostedDispatchSource(context.Background(), p.TargetScope, h, app.TenantID, app.ID, rows)
-		if err != nil || source.Release != full.ID || source.Fence != full.FencingToken || source.LKG != baseline.ID || !source.ExpiresAt.Equal(baseline.ExpiresAt) || len(source.Host.Routes) != len(rows) {
-			t.Fatalf("scoped projection of current signed full: %v", err)
-		}
+		testkit.Requiref(t, !(err != nil || source.Release != full.ID || source.Fence != full.FencingToken || source.LKG != baseline.ID || !source.ExpiresAt.Equal(baseline.ExpiresAt) || len(source.Host.Routes) != len(rows)), "scoped projection of current signed full: %v", err)
 		pin := source.selection()
 		for _, mutate := range []func(*store.HostedDispatchSelection){
 			func(p *store.HostedDispatchSelection) { p.Full.FencingToken++ },
@@ -291,34 +268,24 @@ func testCellRouteProducer(t *testing.T, single bool) {
 		}
 		reconcile()
 		parent, gray, found, err = st.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, p.TargetScope, "gray")
-		if err != nil || !found || parent.ID == baseline.ArtifactID {
-			t.Fatal("new gray absent", err)
-		}
+		testkit.Require(t, !(err != nil || !found || parent.ID == baseline.ArtifactID), "new gray absent", err)
 		// Exercise actual minimum windows, without changing production clocks.
 		time.Sleep(1100 * time.Millisecond)
 		reconcile()
 		_, still, _, _ := st.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, p.TargetScope, "full")
-		if still.ID != full.ID {
-			t.Fatal("stale baseline facts promoted candidate")
-		}
+		testkit.Require(t, still.ID == full.ID, "stale baseline facts promoted candidate")
 		report(gray, caps, true)
 		reconcile()
 		_, full, found, err = st.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, p.TargetScope, "full")
-		if err != nil || !found || full.ArtifactID != parent.ID {
-			t.Fatal("fresh gray did not promote", err)
-		}
+		testkit.Require(t, !(err != nil || !found || full.ArtifactID != parent.ID), "fresh gray did not promote", err)
 		time.Sleep(1100 * time.Millisecond)
 		reconcile()
 		lkg, err := st.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, p.TargetScope)
-		if err != nil || lkg.ArtifactID != baseline.ArtifactID {
-			t.Fatal("gray facts advanced full LKG", err)
-		}
+		testkit.Require(t, !(err != nil || lkg.ArtifactID != baseline.ArtifactID), "gray facts advanced full LKG", err)
 		report(full, caps, true)
 		reconcile()
 		lkg, err = st.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, p.TargetScope)
-		if err != nil || lkg.ArtifactID != parent.ID {
-			t.Fatal("full was not verified", err)
-		}
+		testkit.Require(t, !(err != nil || lkg.ArtifactID != parent.ID), "full was not verified", err)
 		if done, err := st.HasVerifiedProducerPublication(p.TargetScope, authority.ID); err != nil || !done {
 			t.Fatal("verified publication was not recorded", err)
 		}
@@ -332,9 +299,7 @@ func testCellRouteProducer(t *testing.T, single bool) {
 			t.Fatal(err)
 		}
 		_, held, _, _ := st.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, p.TargetScope, "full")
-		if held.ID != full.ID {
-			t.Fatal("hold changed full")
-		}
+		testkit.Require(t, held.ID == full.ID, "hold changed full")
 		if _, _, _, _, err := st.ReleaseProducedTrafficArtifact(parent.ID, authority.ID, "gray", gray.ID, full.ID, parent.ID, p.Serving.CanaryRuleRef, platformProducerPrincipal()); err == nil {
 			t.Fatal("transaction admitted second gray under completed authority")
 		}
@@ -347,9 +312,7 @@ func testCellRouteProducer(t *testing.T, single bool) {
 	}
 	previousParent := parent
 	parent, shadow, found, err = st.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, p.TargetScope, "shadow")
-	if err != nil || !found || parent.ID == previousParent.ID {
-		t.Fatal("live route update did not create candidate", err)
-	}
+	testkit.Require(t, !(err != nil || !found || parent.ID == previousParent.ID), "live route update did not create candidate", err)
 	report(shadow, caps, false)
 	_, candidateGray, _, _, err := st.ReleasePlatformArtifact(parent.ID, request, platformProducerPrincipal())
 	mustNoErr(t, err)
@@ -358,9 +321,7 @@ func testCellRouteProducer(t *testing.T, single bool) {
 		t.Fatal("unprobed next candidate became full")
 	}
 	retained, err := st.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, p.TargetScope)
-	if err != nil || !reflect.DeepEqual(retained, baseline) {
-		t.Fatal("failed next rollout changed positive LKG", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(retained, baseline)), "failed next rollout changed positive LKG", err)
 }
 
 func TestCellProducerUsesDeclaredMembershipAndCurrentBusinessWithoutLegacyReceipts(t *testing.T) {
@@ -368,9 +329,7 @@ func TestCellProducerUsesDeclaredMembershipAndCurrentBusinessWithoutLegacyReceip
 	p := cellProducerFixture(t, s, "cell-a")
 	missing := false
 	kube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "GET" {
-			t.Error("endpoint capture attempted mutation")
-		}
+		testkit.Check(t, r.Method == "GET", "endpoint capture attempted mutation")
 		name := strings.TrimPrefix(r.URL.Path, "/api/v1/nodes/")
 		if name == "edge-a" || name == "dns-a" {
 			if missing && name == "edge-a" {
@@ -401,27 +360,19 @@ func TestCellProducerUsesDeclaredMembershipAndCurrentBusinessWithoutLegacyReceip
 	oldDNS, _ := st.ListDNSNodes("")
 	projection, err := s.capturePlatformIntentForProducer(context.Background(), platformProducerPrincipal(), p)
 	mustNoErr(t, err)
-	if projection.Intent.Scope != p.TargetScope || projection.Intent.AuthorityCellID != p.AuthorityCellID || projection.Policy.Scope != p.TargetScope || projection.BusinessSnapshotRevision == "" {
-		t.Fatal("cell projection lost authority/business revision")
-	}
+	testkit.Require(t, !(projection.Intent.Scope != p.TargetScope || projection.Intent.AuthorityCellID != p.AuthorityCellID || projection.Policy.Scope != p.TargetScope || projection.BusinessSnapshotRevision == ""), "cell projection lost authority/business revision")
 	foundApp := false
 	for _, r := range projection.Intent.Routes {
 		foundApp = foundApp || r.AppID == app.ID
 	}
-	if !foundApp {
-		t.Fatal("current business routes missing")
-	}
-	if len(projection.RuntimeSnapshot.DNSEdgeEndpoints) != 1 || projection.RuntimeSnapshot.DNSEdgeEndpoints[0].A[0] != "1.1.1.1" || projection.RuntimeSnapshot.DNSConsumers[0].A[0] != "8.8.8.8" {
-		t.Fatal("old inventory supplied cell endpoint")
-	}
+	testkit.Require(t, foundApp, "current business routes missing")
+	testkit.Require(t, !(len(projection.RuntimeSnapshot.DNSEdgeEndpoints) != 1 || projection.RuntimeSnapshot.DNSEdgeEndpoints[0].A[0] != "1.1.1.1" || projection.RuntimeSnapshot.DNSConsumers[0].A[0] != "8.8.8.8"), "old inventory supplied cell endpoint")
 	scope, _ := platformproducer.PolicyScopeForTarget(p.TargetScope)
 	if _, err := s.reconcilePlatformConfigurationScope(context.Background(), scope, nil); err != nil {
 		t.Fatal("cell publish", err)
 	}
 	parent, release, found, err := st.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, p.TargetScope, "shadow")
-	if err != nil || !found || parent.Metadata[platformproducer.PolicyReleaseMetadata] == "" {
-		t.Fatal("cell shadow absent", err)
-	}
+	testkit.Require(t, !(err != nil || !found || parent.Metadata[platformproducer.PolicyReleaseMetadata] == ""), "cell shadow absent", err)
 	if _, _, found, err := st.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, "global", "shadow"); err != nil || found {
 		t.Fatal("cell displaced global")
 	}
@@ -429,9 +380,7 @@ func TestCellProducerUsesDeclaredMembershipAndCurrentBusinessWithoutLegacyReceip
 		t.Fatal("shadow minted LKG")
 	}
 	scopes, err := st.ListPlatformProducerScopes()
-	if err != nil || !reflect.DeepEqual(scopes, []string{scope}) {
-		t.Fatal(scopes, err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(scopes, []string{scope})), scopes, err)
 	// Signed output cannot claim the right static reference while compiling a
 	// different consumer membership. The store checks the output against the
 	// pinned source policy again at publication.
@@ -471,9 +420,7 @@ func TestCellProducerUsesDeclaredMembershipAndCurrentBusinessWithoutLegacyReceip
 	other := cellProducerFixture(t, s, "cell-b")
 	otherScope, _ := platformproducer.PolicyScopeForTarget(other.TargetScope)
 	_, otherAuthority, found, err := st.GetActivePlatformArtifact(model.PlatformArtifactKindPolicySnapshot, otherScope, "shadow")
-	if err != nil || !found {
-		t.Fatal(err)
-	}
+	testkit.Require(t, !(err != nil || !found), err)
 	if _, _, _, _, err := st.ReleaseProducedPlatformArtifact(parent.ID, otherAuthority.ID, release.ID, platformProducerPrincipal()); err == nil {
 		t.Fatal("foreign producer authorized this cell")
 	}
@@ -481,9 +428,7 @@ func TestCellProducerUsesDeclaredMembershipAndCurrentBusinessWithoutLegacyReceip
 		t.Fatal("independent cell publish", err)
 	}
 	otherParent, otherRelease, found, err := st.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, other.TargetScope, "shadow")
-	if err != nil || !found || otherParent.ID == parent.ID {
-		t.Fatal("independent output absent", err)
-	}
+	testkit.Require(t, !(err != nil || !found || otherParent.ID == parent.ID), "independent output absent", err)
 	// Refresh captures live business input instead of copying the first cell
 	// publication or the current global release.
 	added, err := st.CreateAppWithRoute(app.TenantID, app.ProjectID, "second", "", model.AppSpec{Image: "registry.example.test/app:next", Ports: []int{8080}, Replicas: 1, RuntimeID: app.Spec.RuntimeID}, model.AppRoute{Hostname: "second.example.test", BaseDomain: "example.test", PublicURL: "https://second.example.test", ServicePort: 8080})
@@ -492,9 +437,7 @@ func TestCellProducerUsesDeclaredMembershipAndCurrentBusinessWithoutLegacyReceip
 		t.Fatal("live source refresh", err)
 	}
 	refreshed, nextRelease, found, err := st.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, p.TargetScope, "shadow")
-	if err != nil || !found || refreshed.ID == parent.ID || nextRelease.FencingToken <= release.FencingToken {
-		t.Fatal("business update did not publish a new cell revision", err)
-	}
+	testkit.Require(t, !(err != nil || !found || refreshed.ID == parent.ID || nextRelease.FencingToken <= release.FencingToken), "business update did not publish a new cell revision", err)
 	route, err := s.consumerAssignmentChild(refreshed, model.PlatformArtifactKindEdgeRouteBundle)
 	mustNoErr(t, err)
 	projected, err := platformconfig.ProjectRouteArtifact(route)
@@ -503,27 +446,19 @@ func TestCellProducerUsesDeclaredMembershipAndCurrentBusinessWithoutLegacyReceip
 	for _, r := range projected.Routes {
 		gotAdded = gotAdded || r.AppID == added.ID
 	}
-	if !gotAdded {
-		t.Fatal("refreshed artifact omitted new business route")
-	}
+	testkit.Require(t, gotAdded, "refreshed artifact omitted new business route")
 	_, retainedOther, found, err := st.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, other.TargetScope, "shadow")
-	if err != nil || !found || retainedOther.ID != otherRelease.ID {
-		t.Fatal("one cell refresh displaced another")
-	}
+	testkit.Require(t, !(err != nil || !found || retainedOther.ID != otherRelease.ID), "one cell refresh displaced another")
 	parent, release = refreshed, nextRelease
 	missing = true
 	if _, err := s.reconcilePlatformConfigurationScope(context.Background(), scope, nil); err == nil {
 		t.Fatal("missing required node was erased")
 	}
 	retained, rr, found, err := st.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, p.TargetScope, "shadow")
-	if err != nil || !found || retained.ID != parent.ID || rr.ID != release.ID {
-		t.Fatal("failed capture changed publication")
-	}
+	testkit.Require(t, !(err != nil || !found || retained.ID != parent.ID || rr.ID != release.ID), "failed capture changed publication")
 	newEdges, _, _ := st.ListEdgeNodes("")
 	newDNS, _ := st.ListDNSNodes("")
-	if !reflect.DeepEqual(oldEdges, newEdges) || !reflect.DeepEqual(oldDNS, newDNS) {
-		t.Fatal("cell capture relabeled legacy inventory")
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(oldEdges, newEdges) || !reflect.DeepEqual(oldDNS, newDNS)), "cell capture relabeled legacy inventory")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if _, err := s.reconcilePlatformConfigurationScope(ctx, scope, nil); err == nil {

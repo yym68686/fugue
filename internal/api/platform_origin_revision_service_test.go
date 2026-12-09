@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/releaseproof"
 
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -30,9 +31,7 @@ func TestRevisionOriginRequiresExactSliceOwnerEndpointAndPort(t *testing.T) {
 			TargetRef: &corev1.ObjectReference{APIVersion: "v1", Namespace: "fixture", Kind: "Pod", Name: "example-pod", UID: "verified-pod"}}},
 	}
 	vip := netip.MustParseAddr("192.0.2.99")
-	if !revisionOriginEndpointsReady(svc, proof, []discoveryv1.EndpointSlice{exact}, vip) {
-		t.Fatal("expected verified cohort to be usable")
-	}
+	testkit.Require(t, revisionOriginEndpointsReady(svc, proof, []discoveryv1.EndpointSlice{exact}, vip), "expected verified cohort to be usable")
 	for _, tc := range []struct {
 		name   string
 		mutate func(*discoveryv1.EndpointSlice)
@@ -48,9 +47,7 @@ func TestRevisionOriginRequiresExactSliceOwnerEndpointAndPort(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := exact.DeepCopy()
 			tc.mutate(s)
-			if revisionOriginEndpointsReady(svc, proof, []discoveryv1.EndpointSlice{*s}, vip) {
-				t.Fatal("issued lease for an unverified backend")
-			}
+			testkit.Require(t, !revisionOriginEndpointsReady(svc, proof, []discoveryv1.EndpointSlice{*s}, vip), "issued lease for an unverified backend")
 		})
 	}
 }

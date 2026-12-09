@@ -3,6 +3,7 @@ package api
 import (
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
+	"fugue/internal/testkit"
 	"net/http"
 	"testing"
 	"time"
@@ -27,9 +28,7 @@ func TestTrafficCanaryAssignmentsDownloadAndHeartbeatAreGroupBound(t *testing.T)
 	for i, child := range []model.PlatformArtifact{compiled.RouteArtifact, compiled.TLSArtifact, compiled.DNSArtifact} {
 		set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: compiled.ReleaseArtifact.ID, ArtifactReleaseID: released.ID, ArtifactKind: child.ArtifactKind, ScopeKey: "global", Generation: child.Generation, Revision: int64(i + 1), PreparedAt: time.Now().UTC(), Topology: topology})
 		mustNoErr(t, err)
-		if set.RequiredCardinality != 2 {
-			t.Fatal("expected topology shrank")
-		}
+		testkit.Require(t, set.RequiredCardinality == 2, "expected topology shrank")
 		if _, err = state.CreatePlatformExpectedConsumerSet(set); err != nil {
 			t.Fatal(err)
 		}
@@ -57,14 +56,10 @@ func TestTrafficCanaryAssignmentsDownloadAndHeartbeatAreGroupBound(t *testing.T)
 			if selected {
 				var reply consumerArtifactLookup
 				mustDecodeJSON(t, parent, &reply)
-				if reply.Artifact.ID != compiled.ReleaseArtifact.ID || reply.Assignment.ArtifactID != child.ID || reply.Release.ID != released.ID {
-					t.Fatal("parent response lost child authorization")
-				}
+				testkit.Require(t, !(reply.Artifact.ID != compiled.ReleaseArtifact.ID || reply.Assignment.ArtifactID != child.ID || reply.Release.ID != released.ID), "parent response lost child authorization")
 			}
 			foreign := performJSONRequest(t, server, http.MethodGet, "/v1/platform-state/consumers/artifacts/"+compiled.ReleaseArtifact.ID+"?expected_consumer_set_id=foreign", token, nil)
-			if foreign.Code != 404 {
-				t.Fatal("parent accepted foreign expected set", foreign.Code)
-			}
+			testkit.Require(t, foreign.Code == 404, "parent accepted foreign expected set", foreign.Code)
 			if !selected {
 				heartbeat := platformcontrol.PlatformConsumerHeartbeatEnvelope{ConsumerID: expected.ConsumerID, Component: expected.Component, NodeID: expected.NodeID, ArtifactKind: child.ArtifactKind, ScopeKey: "global", ExpectedConsumerSetID: set.ID, ReleaseSetID: compiled.ReleaseArtifact.ID, FencingToken: released.FencingToken, GenerationSequence: child.GenerationSequence}
 				result := performJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", token, heartbeat)
@@ -92,8 +87,6 @@ func TestTrafficCanaryAssignmentsDownloadAndHeartbeatAreGroupBound(t *testing.T)
 			t.Fatal("gray selection removed unselected shadow channel", result.Code, result.Body.String())
 		}
 		stored, err := state.GetPlatformExpectedConsumerSet(set.ID)
-		if err != nil || len(stored.Consumers) != 2 {
-			t.Fatal("assignment changed immutable topology")
-		}
+		testkit.Require(t, !(err != nil || len(stored.Consumers) != 2), "assignment changed immutable topology")
 	}
 }

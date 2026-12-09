@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -24,14 +25,10 @@ func TestServicePostgresImageMigrationDefaultsToReadOnlyPlan(t *testing.T) {
 	defer server.Close()
 	var stdout, stderr bytes.Buffer
 	mustNoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "test", "--json", "service", "postgres", "migrate-image", "main-db"}, &stdout, &stderr))
-	if request.Apply || request.Acknowledge || request.Expected != "" {
-		t.Fatalf("default plan requested mutation: %+v", request)
-	}
+	testkit.Requiref(t, !(request.Apply || request.Acknowledge || request.Expected != ""), "default plan requested mutation: %+v", request)
 	var response postgresImageMigrationResponse
 	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &response))
-	if !response.DryRun || response.Operation != nil || response.Plan.Ownership != "independent" || response.Plan.AppID != "app_123" {
-		t.Fatal("plan returned an operation")
-	}
+	testkit.Require(t, !(!response.DryRun || response.Operation != nil || response.Plan.Ownership != "independent" || response.Plan.AppID != "app_123"), "plan returned an operation")
 }
 
 func TestServicePostgresImageMigrationRejectsUnacknowledgedApplyLocally(t *testing.T) {

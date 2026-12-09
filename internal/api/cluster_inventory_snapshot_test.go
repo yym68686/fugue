@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestClusterInventoryDetachesNestedKubernetesAndAPIViews(t *testing.T) {
@@ -18,23 +19,17 @@ func TestClusterInventoryDetachesNestedKubernetesAndAPIViews(t *testing.T) {
 		labels: map[string]string{"role": "runtime"},
 		taints: []kubeNodeTaint{{Key: "reserved"}},
 	}}
-	if err := json.Unmarshal([]byte(`{
+	testkit.NoErr(t, json.Unmarshal([]byte(`{
 		"name":"sample", "roles":["runtime"],
 		"conditions":{"Ready":{"status":"True","last_transition_at":"2026-01-01T00:00:00Z"}},
 		"cpu":{"used_millicores":120}, "policy":{"allow_builds":true},
 		"workloads":[{"pods":[{"name":"sample-pod"}]}]
-	}`), &input[0].node); err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal([]byte(`[{"metadata":{"labels":{"app":"example"}},
-		"spec":{"containers":[{"resources":{"requests":{"cpu":"25m"}}}]}}]`), &input[0].pods); err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal([]byte(`{"pods":[{"volume":[
+	}`), &input[0].node))
+	testkit.NoErr(t, json.Unmarshal([]byte(`[{"metadata":{"labels":{"app":"example"}},
+		"spec":{"containers":[{"resources":{"requests":{"cpu":"25m"}}}]}}]`), &input[0].pods))
+	testkit.NoErr(t, json.Unmarshal([]byte(`{"pods":[{"volume":[
 		{"pvcRef":{"name":"claim"},"usedBytes":1024}
-	]}]}`), &input[0].summary); err != nil {
-		t.Fatal(err)
-	}
+	]}]}`), &input[0].summary))
 	mutate := func(v clusterNodeSnapshot) {
 		v.node.Roles[0] = "other"
 		*v.node.Conditions["Ready"].LastTransitionAt = time.Time{}
@@ -54,23 +49,17 @@ func TestClusterInventoryDetachesNestedKubernetesAndAPIViews(t *testing.T) {
 	inventory.Set(input)
 	mutate(input[0])
 	copy, ok := inventory.Get()
-	if !ok || len(copy) != 1 {
-		t.Fatal("initial snapshot unavailable")
-	}
+	testkit.Require(t, !(!ok || len(copy) != 1), "initial snapshot unavailable")
 	mutate(copy[0])
 	actual, ok := inventory.Get()
-	if !ok || len(actual) != 1 {
-		t.Fatal("snapshot disappeared")
-	}
+	testkit.Require(t, !(!ok || len(actual) != 1), "snapshot disappeared")
 	record := actual[0]
-	if record.node.Roles[0] != "runtime" || record.node.Conditions["Ready"].LastTransitionAt.IsZero() ||
+	testkit.Requiref(t, !(record.node.Roles[0] != "runtime" || record.node.Conditions["Ready"].LastTransitionAt.IsZero() ||
 		*record.node.CPU.UsedMilliCores != 120 || !record.node.Policy.AllowBuilds ||
 		record.node.Workloads[0].Pods[0].Name != "sample-pod" || record.labels["role"] != "runtime" ||
 		record.taints[0].Key != "reserved" || record.pods[0].Metadata.Labels["app"] != "example" ||
 		record.pods[0].Spec.Containers[0].Resources.Requests["cpu"] != "25m" ||
-		record.summary.Pods[0].Volumes[0].PVCRef.Name != "claim" || *record.summary.Pods[0].Volumes[0].UsedBytes != 1024 {
-		t.Fatalf("mutation reached the owned node inventory: %+v", record)
-	}
+		record.summary.Pods[0].Volumes[0].PVCRef.Name != "claim" || *record.summary.Pods[0].Volumes[0].UsedBytes != 1024), "mutation reached the owned node inventory: %+v", record)
 }
 
 func TestNodeInventoryUsesOnePodSnapshotAndRetainsRestrictedFallback(t *testing.T) {

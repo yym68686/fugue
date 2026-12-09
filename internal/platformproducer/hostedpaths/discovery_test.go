@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestPendingPathsCachesOnlyVerifiedLineageAndReturnsIndependentSlices(t *testing.T) {
@@ -23,24 +24,16 @@ func TestPendingPathsCachesOnlyVerifiedLineageAndReturnsIndependentSlices(t *tes
 	after.Generation = "new-generation"
 	after.Routes = append(slices.Clone(before.Routes), platformconfig.RouteIntent{Hostname: host, PathPrefix: "/docs", AppID: "app", TenantID: "tenant"})
 	digest, err := platformconfig.Digest(before)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	parent := model.PlatformArtifact{ContentHash: "first-full", Metadata: map[string]string{"intent_generation": before.Generation, "intent_digest": digest}}
 	artifact := model.PlatformArtifact{Status: model.PlatformArtifactStatusValidated}
 	raw, err := json.Marshal(before)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal(raw, &artifact.Content); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
+	testkit.NoErr(t, json.Unmarshal(raw, &artifact.Content))
 	var loads, verifications int
 	load := func(generation string) (model.PlatformArtifact, error) {
 		loads++
-		if generation != before.Generation {
-			t.Fatalf("load generation = %s", generation)
-		}
+		testkit.Requiref(t, generation == before.Generation, "load generation = %s", generation)
 		return artifact, nil
 	}
 	verify := func(model.PlatformArtifact) error {
@@ -49,14 +42,10 @@ func TestPendingPathsCachesOnlyVerifiedLineageAndReturnsIndependentSlices(t *tes
 	}
 	var discovery Discovery
 	first, err := discovery.Pending(parent, after, load, verify)
-	if err != nil || !slices.Equal(first.External, []string{host}) || len(first.Managed) != 0 {
-		t.Fatalf("paths = %+v, error = %v", first, err)
-	}
+	testkit.Requiref(t, !(err != nil || !slices.Equal(first.External, []string{host}) || len(first.Managed) != 0), "paths = %+v, error = %v", first, err)
 	first.External[0] = "changed-by-caller"
 	second, err := discovery.Pending(parent, after, load, verify)
-	if err != nil || !slices.Equal(second.External, []string{host}) || loads != 1 || verifications != 1 {
-		t.Fatalf("cached paths = %+v, lookup calls = %d, integrity checks = %d, error = %v", second, loads, verifications, err)
-	}
+	testkit.Requiref(t, !(err != nil || !slices.Equal(second.External, []string{host}) || loads != 1 || verifications != 1), "cached paths = %+v, lookup calls = %d, integrity checks = %d, error = %v", second, loads, verifications, err)
 	parent.ContentHash = "replacement-full"
 	if _, err := discovery.Pending(parent, after, load, func(model.PlatformArtifact) error { return errors.New("invalid signature") }); err == nil {
 		t.Fatal("a new parent reused the old validated hint")

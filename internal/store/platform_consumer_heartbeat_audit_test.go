@@ -11,6 +11,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/platformsafety"
+	"fugue/internal/testkit"
 )
 
 func TestAcceptTrustedPlatformConsumerHeartbeatWithAuditIsAtomicAndChained(t *testing.T) {
@@ -40,18 +41,14 @@ func TestAcceptTrustedPlatformConsumerHeartbeatWithAuditIsAtomicAndChained(t *te
 		claims, set.ID, heartbeat, now.Add(time.Second), platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}, keyring,
 	)
 	mustNoErr(t, err)
-	if first.ID != second.ID || second.Sequence != first.Sequence+1 {
-		t.Fatalf("unexpected audited heartbeat state: first=%+v second=%+v", first, second)
-	}
+	testkit.Requiref(t, !(first.ID != second.ID || second.Sequence != first.Sequence+1), "unexpected audited heartbeat state: first=%+v second=%+v", first, second)
 
 	events, err := s.ListAuditEvents("", true, 100)
 	mustNoErr(t, err)
 	chainID := platformConsumerHeartbeatAuditChainID(second)
 	chain := auditEventsForChain(events, chainID)
-	if len(chain) != 2 || chain[0].ChainSequence != 1 || chain[1].ChainSequence != 2 ||
-		chain[1].PreviousHash != chain[0].EventHash {
-		t.Fatalf("unexpected heartbeat audit chain: %+v", chain)
-	}
+	testkit.Requiref(t, !(len(chain) != 2 || chain[0].ChainSequence != 1 || chain[1].ChainSequence != 2 ||
+		chain[1].PreviousHash != chain[0].EventHash), "unexpected heartbeat audit chain: %+v", chain)
 	mustNoErr(t, platformsafety.VerifyTamperEvidentAuditChain(chain, chainID, keyring))
 	if chain[1].Metadata["heartbeat_sequence"] != "13" ||
 		chain[1].Metadata["evidence_hash"] != second.EvidenceHash ||
@@ -80,23 +77,13 @@ func TestAcceptTrustedPlatformConsumerHeartbeatWithAuditRollsBackWhenSigningFail
 		platformcontrol.PlatformConsumerHeartbeatValidationPolicy{},
 		bundleauth.Keyring{},
 	)
-	if err == nil {
-		t.Fatal("missing heartbeat audit signing key must fail closed")
-	}
+	testkit.Require(t, err != nil, "missing heartbeat audit signing key must fail closed")
 	consumers, listErr := s.ListPlatformConsumers(set.ArtifactKind, set.ScopeKey)
-	if listErr != nil {
-		t.Fatalf("list consumers after failed audit: %v", listErr)
-	}
-	if len(consumers) != 0 {
-		t.Fatalf("failed audit signing must roll back consumer heartbeat: %+v", consumers)
-	}
+	testkit.Requiref(t, listErr == nil, "list consumers after failed audit: %v", listErr)
+	testkit.Requiref(t, len(consumers) == 0, "failed audit signing must roll back consumer heartbeat: %+v", consumers)
 	events, listErr := s.ListAuditEvents("", true, 100)
-	if listErr != nil {
-		t.Fatalf("list audit after failed signing: %v", listErr)
-	}
-	if len(events) != 0 {
-		t.Fatalf("failed audit signing must not persist an audit event: %+v", events)
-	}
+	testkit.Requiref(t, listErr == nil, "list audit after failed signing: %v", listErr)
+	testkit.Requiref(t, len(events) == 0, "failed audit signing must not persist an audit event: %+v", events)
 }
 
 func TestPlatformConsumerHeartbeatAuditSupportsOverlappingKeyRotation(t *testing.T) {
@@ -142,9 +129,7 @@ func TestAcceptTrustedPlatformConsumerHeartbeatWithAuditPostgres(t *testing.T) {
 	if databaseURL == "" {
 		t.Skip("set FUGUE_TEST_DATABASE_URL to run trusted heartbeat audit Postgres integration test")
 	}
-	if !strings.Contains(databaseURL, "fugue-pgtest") && !strings.Contains(databaseURL, "fugue_test") {
-		t.Fatalf("refusing to run trusted heartbeat audit integration test against non-test database URL %q", databaseURL)
-	}
+	testkit.Requiref(t, !(!strings.Contains(databaseURL, "fugue-pgtest") && !strings.Contains(databaseURL, "fugue_test")), "refusing to run trusted heartbeat audit integration test against non-test database URL %q", databaseURL)
 
 	s, _, _ := inputActivationFixture(t, 0)
 	now := time.Now().UTC().Truncate(time.Microsecond)
@@ -229,16 +214,12 @@ func TestAcceptTrustedPlatformConsumerHeartbeatWithAuditPostgres(t *testing.T) {
 			break
 		}
 	}
-	if !foundConsumer {
-		t.Fatalf("postgres trusted consumer was not persisted: %+v", consumers)
-	}
+	testkit.Requiref(t, foundConsumer, "postgres trusted consumer was not persisted: %+v", consumers)
 	events, err := s.ListAuditEvents("", true, 200)
 	mustNoErr(t, err)
 	chainID := platformConsumerHeartbeatAuditChainID(consumer)
 	chain := auditEventsForChain(events, chainID)
-	if len(chain) != 1 || chain[0].TargetID != consumer.ID {
-		t.Fatalf("postgres heartbeat audit was not committed atomically: %+v", chain)
-	}
+	testkit.Requiref(t, !(len(chain) != 1 || chain[0].TargetID != consumer.ID), "postgres heartbeat audit was not committed atomically: %+v", chain)
 	mustNoErr(t, platformsafety.VerifyTamperEvidentAuditChain(chain, chainID, auditKeyring))
 }
 

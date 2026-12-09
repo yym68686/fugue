@@ -3,6 +3,7 @@ package edgequality
 import (
 	"encoding/json"
 	"fmt"
+	"fugue/internal/testkit"
 	"math"
 	"reflect"
 	"testing"
@@ -43,30 +44,20 @@ func fixture() Snapshot {
 func evaluateTest(t *testing.T, snapshot Snapshot) Result {
 	t.Helper()
 	result, err := Evaluate(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !result.DNSUnchanged || result.PromotionReady || result.ProbeExecuted || result.Mode != "shadow" {
-		t.Fatal("shadow acquired serving authority", result)
-	}
+	testkit.NoErr(t, err)
+	testkit.Require(t, !(!result.DNSUnchanged || result.PromotionReady || result.ProbeExecuted || result.Mode != "shadow"), "shadow acquired serving authority", result)
 	return result
 }
 
 func TestPhysicalQualitySustainedPerEdgeAndReplay(t *testing.T) {
 	snapshot := fixture()
 	result := evaluateTest(t, snapshot)
-	if result.Hypothesis != "switch" || result.ProposedEdgeID != "edge-b" || result.SustainedBuckets != 3 {
-		t.Fatal(result)
-	}
+	testkit.Require(t, !(result.Hypothesis != "switch" || result.ProposedEdgeID != "edge-b" || result.SustainedBuckets != 3), result)
 	receipt, err := Capture(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	raw, _ := json.Marshal(receipt)
 	var decoded Receipt
-	if err := json.Unmarshal(raw, &decoded); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(raw, &decoded))
 	if replayed, err := Replay(decoded); err != nil || !reflect.DeepEqual(result, replayed) {
 		t.Fatal(err, replayed)
 	}
@@ -83,18 +74,14 @@ func TestPhysicalQualityNeverScoresApplicationWait(t *testing.T) {
 		snapshot.Observations[index].Diagnostics = map[string]float64{"ttfb_ms": 1e8, "http_5xx_rate": 1, "model_wait_ms": 1e9, "app_queue_ms": 1e9, "total_ms": 1e10}
 	}
 	after := evaluateTest(t, snapshot)
-	if !reflect.DeepEqual(before, after) {
-		t.Fatal("business wait or application failures changed network score")
-	}
+	testkit.Require(t, reflect.DeepEqual(before, after), "business wait or application failures changed network score")
 }
 
 func TestPhysicalQualityReceiptSurvivesEmbeddedJSONReordering(t *testing.T) {
 	snapshot := fixture()
 	snapshot.ActualDNSReceipt = json.RawMessage(`{"schema":"answer-v1","publication":{"fencing_token":9007199254740993,"digest":"expected"},"decision_id":"decision-a"}`)
 	receipt, err := Capture(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	receipt.Snapshot.ActualDNSReceipt = json.RawMessage(`{"decision_id":"decision-a","publication":{"digest":"expected","fencing_token":9007199254740993},"schema":"answer-v1"}`)
 	if _, err := Replay(receipt); err != nil {
 		t.Fatal("JSON presentation changed the evidence identity", err)
@@ -107,14 +94,10 @@ func TestPhysicalQualityReceiptSurvivesEmbeddedJSONReordering(t *testing.T) {
 
 func TestPhysicalQualityLegacyDigestRemainsReplayable(t *testing.T) {
 	receipt, err := Capture(fixture())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	receipt.DigestFormat = ""
 	receipt.Digest, err = receiptDigest(receipt)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	if _, err := Replay(receipt); err != nil {
 		t.Fatal("original receipt stopped replaying", err)
 	}
@@ -128,13 +111,9 @@ func TestPhysicalQualityUnknownBoundedAndProbesRotate(t *testing.T) {
 	snapshot := fixture()
 	snapshot.Observations = nil
 	result := evaluateTest(t, snapshot)
-	if result.Hypothesis != "hold" || len(result.ProbeEdgeIDs) != 1 {
-		t.Fatal(result)
-	}
+	testkit.Require(t, !(result.Hypothesis != "hold" || len(result.ProbeEdgeIDs) != 1), result)
 	for _, candidate := range result.Candidates {
-		if candidate.Ready || candidate.Score != 7*snapshot.Policy.UnknownCostMS || candidate.Metrics["client_failure_rate"].State != "unknown" {
-			t.Fatal(candidate)
-		}
+		testkit.Require(t, !(candidate.Ready || candidate.Score != 7*snapshot.Policy.UnknownCostMS || candidate.Metrics["client_failure_rate"].State != "unknown"), candidate)
 	}
 	first := result.ProbeEdgeIDs[0]
 	snapshot.CapturedAt = snapshot.CapturedAt.Add(time.Duration(snapshot.Policy.ProbeIntervalSeconds) * time.Second)
@@ -229,9 +208,7 @@ func TestPhysicalQualityHardFailureBypassesCooldownButNotProof(t *testing.T) {
 	snapshot.LastSwitchAt = &now
 	snapshot.Candidates[0].HardGates = []string{"unhealthy"}
 	result := evaluateTest(t, snapshot)
-	if result.Hypothesis != "failover" || result.ProposedEdgeID != "edge-b" {
-		t.Fatal(result)
-	}
+	testkit.Require(t, !(result.Hypothesis != "failover" || result.ProposedEdgeID != "edge-b"), result)
 	snapshot.Candidates[1].RouteProofVerified = false
 	if result := evaluateTest(t, snapshot); result.Hypothesis != "hold" {
 		t.Fatal("failed over to unproven hostname", result)
@@ -242,9 +219,7 @@ func TestPhysicalQualityBadInputAndDuplicateSamples(t *testing.T) {
 	snapshot := fixture()
 	snapshot.Observations = append(snapshot.Observations, snapshot.Observations...)
 	result := evaluateTest(t, snapshot)
-	if result.RejectedRecords["duplicate_id"] != 18 || result.Candidates[0].RecordCount != 9 {
-		t.Fatal(result)
-	}
+	testkit.Require(t, !(result.RejectedRecords["duplicate_id"] != 18 || result.Candidates[0].RecordCount != 9), result)
 	for _, value := range []float64{-1, math.NaN(), math.Inf(1)} {
 		snapshot = fixture()
 		snapshot.Observations[0].ClientNetworkMS = &value

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/observationstorage"
+	"fugue/internal/testkit"
 )
 
 func TestProgressMetricsOnlyReportReadbackFromStorage(t *testing.T) {
@@ -24,9 +25,7 @@ func TestProgressMetricsOnlyReportReadbackFromStorage(t *testing.T) {
 			t.Fatalf("missing metric %q in %s", sample, output.String())
 		}
 	}
-	if strings.Contains(output.String(), "unexpected") {
-		t.Fatal("an unknown window would create an unbounded series")
-	}
+	testkit.Require(t, !strings.Contains(output.String(), "unexpected"), "an unknown window would create an unbounded series")
 	output.Reset()
 	writeProgressMetrics(&output, progress, errors.New("synthetic database failure"))
 	if !strings.Contains(output.String(), "fugue_edge_quality_rollup_progress_storage_available 0.000000") ||

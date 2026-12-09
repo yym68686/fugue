@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -64,9 +65,7 @@ func TestPGAppCPUResizeFencesObservedBaselineAndPreservesVerifiedTarget(t *testi
 					updated, err = s.SyncObservedManagedAppBaseline(appID, observed, nil)
 				}
 				if active {
-					if !errors.Is(err, ErrConflict) {
-						t.Fatalf("active resize was not interlocked: %v", err)
-					}
+					testkit.Requiref(t, errors.Is(err, ErrConflict), "active resize was not interlocked: %v", err)
 				} else if err != nil || updated.Spec.Resources.CPUMilliCores != 75 || updated.Spec.CPURequestTemplateMilliCores == nil {
 					t.Fatalf("verified target not preserved: %v", err)
 				}

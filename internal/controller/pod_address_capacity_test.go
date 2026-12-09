@@ -1,6 +1,7 @@
 package controller
 
 import "testing"
+import "fugue/internal/testkit"
 
 func TestPodAddressCapacityIsIndependentOfArtificialPodCountLimit(t *testing.T) {
 	var node kubeNode
@@ -25,7 +26,5 @@ func TestPodAddressCapacityIsIndependentOfArtificialPodCountLimit(t *testing.T) 
 	if n, _ := availablePodAddresses(node, pods); n != 3 {
 		t.Fatalf("host-network/finished/foreign pods consume no addresses: %d", n)
 	}
-	if rolloutCapacityCandidateFits(rolloutCapacityCandidate{remainingMemoryBytes: 1 << 30, podAddressesKnown: true}, managedSharedNodeRequests{memoryBytes: 64 << 20}) {
-		t.Fatal("accepted surge with no Pod IP address")
-	}
+	testkit.Require(t, !rolloutCapacityCandidateFits(rolloutCapacityCandidate{remainingMemoryBytes: 1 << 30, podAddressesKnown: true}, managedSharedNodeRequests{memoryBytes: 64 << 20}), "accepted surge with no Pod IP address")
 }

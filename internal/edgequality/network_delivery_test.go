@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestDeliveryV4ChoosesSustainedFasterDownlinkInSameClientCohort(t *testing.T) {
@@ -44,23 +45,13 @@ func TestDeliveryV4RejectsInventedRatesAndPreservesHistoricalSemantics(t *testin
 	sample := model.EdgeNetworkSample{Source: "public_front_tcp_info_v1", ClientNetwork: client}
 	observation := Observation{ClientSource: "public_tcp_info", ClientNetworkMS: &rtt, ClientCohort: client.Scope, Scope: "global"}
 	observation.DownloadBPS, observation.ClientRetransmissionRate = model.EdgeClientDeliveryMetrics(client)
-	if !networkWitnessMeasurementMatches(observation, sample, DeliveryNetworkPolicyVersion) {
-		t.Fatal("replay lost verified delivery window")
-	}
-	if networkWitnessMeasurementMatches(observation, sample, BoundedNetworkPolicyVersion) {
-		t.Fatal("changed historical V3 measurement authority")
-	}
+	testkit.Require(t, networkWitnessMeasurementMatches(observation, sample, DeliveryNetworkPolicyVersion), "replay lost verified delivery window")
+	testkit.Require(t, !networkWitnessMeasurementMatches(observation, sample, BoundedNetworkPolicyVersion), "changed historical V3 measurement authority")
 	observation.DownloadBPS = number(999999)
-	if networkWitnessMeasurementMatches(observation, sample, DeliveryNetworkPolicyVersion) {
-		t.Fatal("accepted download rate without matching raw counters")
-	}
+	testkit.Require(t, !networkWitnessMeasurementMatches(observation, sample, DeliveryNetworkPolicyVersion), "accepted download rate without matching raw counters")
 	observation.DownloadBPS, observation.ClientRetransmissionRate = nil, nil
-	if !networkWitnessMeasurementMatches(observation, sample, BoundedNetworkPolicyVersion) {
-		t.Fatal("old policy no longer interprets optional counters as unknown")
-	}
+	testkit.Require(t, networkWitnessMeasurementMatches(observation, sample, BoundedNetworkPolicyVersion), "old policy no longer interprets optional counters as unknown")
 	client.Delivery.ApplicationLimited = true
 	observation.DownloadBPS, observation.ClientRetransmissionRate = model.EdgeClientDeliveryMetrics(client)
-	if observation.DownloadBPS != nil || observation.ClientFailureRate != nil || !networkWitnessMeasurementMatches(observation, sample, DeliveryNetworkPolicyVersion) {
-		t.Fatal("application wait became bandwidth or retransmissions became connection failures")
-	}
+	testkit.Require(t, !(observation.DownloadBPS != nil || observation.ClientFailureRate != nil || !networkWitnessMeasurementMatches(observation, sample, DeliveryNetworkPolicyVersion)), "application wait became bandwidth or retransmissions became connection failures")
 }

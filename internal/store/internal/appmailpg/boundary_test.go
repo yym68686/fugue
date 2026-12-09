@@ -1,6 +1,7 @@
 package appmailpg
 
 import (
+	"fugue/internal/testkit"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -41,16 +42,10 @@ func TestMailWritesHaveExplicitOwners(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if write.Match(body) {
-				t.Errorf("%s writes mail data outside the mail repository", relative)
-			}
-			if ext == ".go" && relative != "internal/controller/app_mail.go" && executor.Match(body) {
-				t.Errorf("%s acquires the application mail executor outside Controller assembly", relative)
-			}
+			testkit.Checkf(t, !write.Match(body), "%s writes mail data outside the mail repository", relative)
+			testkit.Checkf(t, !(ext == ".go" && relative != "internal/controller/app_mail.go" && executor.Match(body)), "%s acquires the application mail executor outside Controller assembly", relative)
 			return nil
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 	}
 }

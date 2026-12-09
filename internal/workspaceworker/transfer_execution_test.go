@@ -12,6 +12,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/store/contract"
+	"fugue/internal/testkit"
 )
 
 type transferExpiryFixture struct {
@@ -37,10 +38,8 @@ func TestTransferExpiryPreviewNeverPreparesOrClears(t *testing.T) {
 	run := ExecuteTransferExpiry(transferExpiryFixture{idle: []IdleTransfer{item}})
 	// The fixture has no mutation callbacks; any accidental mutation fails.
 	got, err := run(t.Context(), TransferClaim{})
-	if err != nil || !got.Preview || got.IdleDays != 30 || got.Retired != 0 ||
-		len(got.TransferIDs) != 1 || got.TransferIDs[0] != item.ID {
-		t.Fatalf("preview = %+v, %v", got, err)
-	}
+	testkit.Requiref(t, !(err != nil || !got.Preview || got.IdleDays != 30 || got.Retired != 0 ||
+		len(got.TransferIDs) != 1 || got.TransferIDs[0] != item.ID), "preview = %+v, %v", got, err)
 }
 
 func TestTransferExpiryRetriesOriginalMultipartBeforeClearing(t *testing.T) {
@@ -74,18 +73,14 @@ func TestTransferExpiryRetriesOriginalMultipartBeforeClearing(t *testing.T) {
 	fixture := transferExpiryFixture{
 		idle: []IdleTransfer{old},
 		prepare: func(_ context.Context, item IdleTransfer) (TransferCleanup, error) {
-			if (calls.Load() == 0 && item != old) || (calls.Load() != 0 && item != canceled) {
-				t.Fatalf("unexpected observed transfer: %+v", item)
-			}
+			testkit.Requiref(t, !((calls.Load() == 0 && item != old) || (calls.Load() != 0 && item != canceled)), "unexpected observed transfer: %+v", item)
 			return TransferCleanup{
 				Transfer: canceled, ClearPlan: true, Backend: backend,
 				Multipart: []MultipartHandle{{ObjectKey: "blob", UploadID: "original-upload"}},
 			}, nil
 		},
 		clear: func(_ context.Context, item IdleTransfer) error {
-			if item != canceled || calls.Load() != 2 {
-				t.Fatalf("plan cleared before the exact cancellation and provider result: %+v", item)
-			}
+			testkit.Requiref(t, !(item != canceled || calls.Load() != 2), "plan cleared before the exact cancellation and provider result: %+v", item)
 			clears++
 			return nil
 		},
@@ -126,9 +121,7 @@ func TestTransferExpiryDoesNotClearUnresolvedOrStalePlans(t *testing.T) {
 				},
 			})
 			got, err := run(t.Context(), claim)
-			if !errors.Is(err, tc.want) || got.Retired != 0 {
-				t.Fatalf("run = %+v, %v; want %v", got, err, tc.want)
-			}
+			testkit.Requiref(t, !(!errors.Is(err, tc.want) || got.Retired != 0), "run = %+v, %v; want %v", got, err, tc.want)
 		})
 	}
 }

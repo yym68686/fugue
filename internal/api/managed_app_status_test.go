@@ -18,6 +18,7 @@ import (
 	"fugue/internal/api/internal/appobservation"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestOverlayManagedAppStatusesUsesKubernetesObservedState(t *testing.T) {
@@ -145,9 +146,7 @@ func TestOverlayManagedAppStatusesPublishesCompleteRuntimeEvidence(t *testing.T)
 		},
 	}
 	observed := apiServer.overlayManagedAppStatuses(context.Background(), []model.App{app})[0]
-	if observed.Status.Phase != "deployed" || observed.ObservedStatus == nil || !observed.ObservedStatus.Fresh {
-		t.Fatalf("expected fresh deployed observation, got %#v", observed)
-	}
+	testkit.Requiref(t, !(observed.Status.Phase != "deployed" || observed.ObservedStatus == nil || !observed.ObservedStatus.Fresh), "expected fresh deployed observation, got %#v", observed)
 	status := observed.ObservedStatus
 	for label, value := range map[string]*bool{
 		"namespace": status.NamespacePresent,
@@ -156,17 +155,11 @@ func TestOverlayManagedAppStatusesPublishesCompleteRuntimeEvidence(t *testing.T)
 		"ready":     status.EndpointReady,
 		"image":     status.ImagePresent,
 	} {
-		if value != nil && !*value {
-			t.Fatalf("expected %s evidence to be present, status=%#v", label, status)
-		}
+		testkit.Requiref(t, !(value != nil && !*value), "expected %s evidence to be present, status=%#v", label, status)
 	}
-	if status.PhysicalReplicas == nil || *status.PhysicalReplicas != 1 || status.Generation != 3 || status.ObservedGeneration != 3 {
-		t.Fatalf("missing physical/generation evidence: %#v", status)
-	}
+	testkit.Requiref(t, !(status.PhysicalReplicas == nil || *status.PhysicalReplicas != 1 || status.Generation != 3 || status.ObservedGeneration != 3), "missing physical/generation evidence: %#v", status)
 	cached, ok, _ := apiServer.managedAppStatusCache.GetList()
-	if !ok {
-		t.Fatal("expected successful refresh to populate list cache")
-	}
+	testkit.Require(t, ok, "expected successful refresh to populate list cache")
 	assertManagedAppFullRefreshSequence(t, cached.Sequence)
 }
 
@@ -289,12 +282,8 @@ func testOverlayManagedAppReleaseIdentity(t *testing.T, implicit bool) {
 	if observed.ObservedStatus == nil || observed.ObservedStatus.Phase != "deployed" || !observed.ObservedStatus.Fresh {
 		t.Fatalf("promoted serving release should be observed as deployed: %+v", observed.ObservedStatus)
 	}
-	if observed.ObservedStatus.ImageRef != app.Spec.Image || !strings.Contains(observed.ObservedStatus.Message, release.ID) {
-		t.Fatalf("serving release identity was not projected: %+v", observed.ObservedStatus)
-	}
-	if !slices.Contains(observed.ObservedStatus.EvidenceSources, "app_release_traffic_policy") {
-		t.Fatalf("serving release evidence source missing: %+v", observed.ObservedStatus.EvidenceSources)
-	}
+	testkit.Requiref(t, !(observed.ObservedStatus.ImageRef != app.Spec.Image || !strings.Contains(observed.ObservedStatus.Message, release.ID)), "serving release identity was not projected: %+v", observed.ObservedStatus)
+	testkit.Requiref(t, slices.Contains(observed.ObservedStatus.EvidenceSources, "app_release_traffic_policy"), "serving release evidence source missing: %+v", observed.ObservedStatus.EvidenceSources)
 	if observed.Status.CurrentReleaseStartedAt == nil || !observed.Status.CurrentReleaseStartedAt.Equal(release.CreatedAt) {
 		t.Fatalf("effective release start did not come from %s: %+v", release.ID, observed.Status)
 	}
@@ -307,15 +296,11 @@ func testOverlayManagedAppReleaseIdentity(t *testing.T, implicit bool) {
 	}
 	if implicit {
 		persisted, err := stateStore.GetAppRelease(app.TenantID, true, release.ID)
-		if err != nil || persisted.DeploymentName != "" || persisted.ServiceName != "" {
-			t.Fatal("observation rewrote historical release", err)
-		}
+		testkit.Require(t, !(err != nil || persisted.DeploymentName != "" || persisted.ServiceName != ""), "observation rewrote historical release", err)
 		endpointMissing.Store(true)
 		apiServer.managedAppStatusCache.Invalidate()
 		failed := apiServer.overlayManagedAppStatuses(context.Background(), []model.App{app})[0]
-		if failed.ObservedStatus == nil || failed.ObservedStatus.ServingReleaseID != "" || appobservation.ReadyForServing(failed, time.Now().UTC()) {
-			t.Fatal("implicit identity bypassed independent endpoint readiness")
-		}
+		testkit.Require(t, !(failed.ObservedStatus == nil || failed.ObservedStatus.ServingReleaseID != "" || appobservation.ReadyForServing(failed, time.Now().UTC())), "implicit identity bypassed independent endpoint readiness")
 
 	}
 }
@@ -335,12 +320,8 @@ func TestFetchManagedAppInventorySequenceOmitsUnperformedStages(t *testing.T) {
 	entry, err := apiServer.fetchManagedAppInventory(context.Background())
 	mustNoErr(t, err)
 	sequence := entry.Sequence
-	if !(sequence.RefreshStarted > 0 && sequence.RefreshStarted < sequence.ManagedAppsRead && sequence.ManagedAppsRead < sequence.RefreshCompleted) {
-		t.Fatalf("inventory sequence is not ordered: %+v", sequence)
-	}
-	if sequence.KubeSnapshotRead != 0 || sequence.DurableAppsRead != 0 {
-		t.Fatalf("inventory refresh fabricated unperformed stages: %+v", sequence)
-	}
+	testkit.Requiref(t, sequence.RefreshStarted > 0 && sequence.RefreshStarted < sequence.ManagedAppsRead && sequence.ManagedAppsRead < sequence.RefreshCompleted, "inventory sequence is not ordered: %+v", sequence)
+	testkit.Requiref(t, !(sequence.KubeSnapshotRead != 0 || sequence.DurableAppsRead != 0), "inventory refresh fabricated unperformed stages: %+v", sequence)
 }
 
 func TestFailedManagedAppInventoryRefreshDoesNotFabricateCompletion(t *testing.T) {
@@ -359,30 +340,20 @@ func TestFailedManagedAppInventoryRefreshDoesNotFabricateCompletion(t *testing.T
 		},
 	}
 	entry, err := apiServer.fetchManagedAppInventory(context.Background())
-	if err == nil {
-		t.Fatal("expected inventory refresh failure")
-	}
-	if entry.Sequence != (managedAppObservationSequence{}) {
-		t.Fatalf("failed refresh returned fabricated completion sequence: %+v", entry.Sequence)
-	}
+	testkit.Require(t, err != nil, "expected inventory refresh failure")
+	testkit.Requiref(t, entry.Sequence == (managedAppObservationSequence{}), "failed refresh returned fabricated completion sequence: %+v", entry.Sequence)
 	logOutput := logs.String()
-	if !strings.Contains(logOutput, `"phase":"start"`) || !strings.Contains(logOutput, `"phase":"end"`) || !strings.Contains(logOutput, `"result":"error"`) {
-		t.Fatalf("failed refresh did not record start/error boundary: %s", logOutput)
-	}
-	if strings.Contains(logOutput, `"result":"success"`) {
-		t.Fatalf("failed refresh was logged as completed: %s", logOutput)
-	}
+	testkit.Requiref(t, !(!strings.Contains(logOutput, `"phase":"start"`) || !strings.Contains(logOutput, `"phase":"end"`) || !strings.Contains(logOutput, `"result":"error"`)), "failed refresh did not record start/error boundary: %s", logOutput)
+	testkit.Requiref(t, !strings.Contains(logOutput, `"result":"success"`), "failed refresh was logged as completed: %s", logOutput)
 }
 
 func assertManagedAppFullRefreshSequence(t *testing.T, sequence managedAppObservationSequence) {
 	t.Helper()
-	if !(sequence.RefreshStarted > 0 &&
+	testkit.Requiref(t, sequence.RefreshStarted > 0 &&
 		sequence.RefreshStarted < sequence.ManagedAppsRead &&
 		sequence.ManagedAppsRead < sequence.KubeSnapshotRead &&
 		sequence.KubeSnapshotRead < sequence.DurableAppsRead &&
-		sequence.DurableAppsRead < sequence.RefreshCompleted) {
-		t.Fatalf("managed app refresh sequence is not ordered: %+v", sequence)
-	}
+		sequence.DurableAppsRead < sequence.RefreshCompleted, "managed app refresh sequence is not ordered: %+v", sequence)
 }
 
 func TestOverlayManagedAppStatusesUsesEndpointSlicesWhenLegacyEndpointsAreUnavailable(t *testing.T) {
@@ -436,9 +407,7 @@ func TestOverlayManagedAppStatusesUsesEndpointSlicesWhenLegacyEndpointsAreUnavai
 		return &managedAppStatusClient{client: server.Client(), baseURL: server.URL, bearerToken: "test"}, nil
 	}}
 	updated := apiServer.overlayManagedAppStatus(context.Background(), app)
-	if updated.ObservedStatus == nil || updated.Status.Phase != "deployed" {
-		t.Fatalf("endpoint-slice observation should keep the app deployed: %+v", updated)
-	}
+	testkit.Requiref(t, !(updated.ObservedStatus == nil || updated.Status.Phase != "deployed"), "endpoint-slice observation should keep the app deployed: %+v", updated)
 	if updated.ObservedStatus.EndpointPresent == nil || !*updated.ObservedStatus.EndpointPresent || updated.ObservedStatus.EndpointReady == nil || !*updated.ObservedStatus.EndpointReady {
 		t.Fatalf("endpoint-slice readiness was not recorded: %+v", updated.ObservedStatus)
 	}
@@ -465,9 +434,7 @@ func TestManagedAppEvidenceDoesNotORStaleLegacyEndpointsWithEmptyEndpointSlices(
 		endpointSlicesAvailable: true,
 	})
 	mustNoErr(t, err)
-	if evidence.EndpointReady == nil || *evidence.EndpointReady {
-		t.Fatalf("empty current EndpointSlice inventory must override stale legacy readiness: %+v", evidence)
-	}
+	testkit.Requiref(t, !(evidence.EndpointReady == nil || *evidence.EndpointReady), "empty current EndpointSlice inventory must override stale legacy readiness: %+v", evidence)
 }
 
 func TestManagedAppEvidenceTreatsConfiguredRegistryPushAndPullRefsAsSameImage(t *testing.T) {
@@ -510,9 +477,7 @@ func TestManagedAppEvidenceTreatsConfiguredRegistryPushAndPullRefsAsSameImage(t 
 		},
 	})
 	mustNoErr(t, err)
-	if evidence.ImagePresent == nil || !*evidence.ImagePresent || slices.Contains(evidence.InvariantViolations, "current_image_mismatch") {
-		t.Fatalf("configured registry aliases must identify the same image: %+v", evidence)
-	}
+	testkit.Requiref(t, !(evidence.ImagePresent == nil || !*evidence.ImagePresent || slices.Contains(evidence.InvariantViolations, "current_image_mismatch")), "configured registry aliases must identify the same image: %+v", evidence)
 }
 
 func TestManagedAppEvidenceDoesNotCountReadyReplicasFromPreviousRevision(t *testing.T) {
@@ -556,9 +521,7 @@ func TestManagedAppEvidenceDoesNotCountReadyReplicasFromPreviousRevision(t *test
 		},
 	})
 	mustNoErr(t, err)
-	if evidence.PhysicalReplicas == nil || *evidence.PhysicalReplicas != 0 {
-		t.Fatalf("old-revision ready replicas must not count as current physical evidence: %+v", evidence)
-	}
+	testkit.Requiref(t, !(evidence.PhysicalReplicas == nil || *evidence.PhysicalReplicas != 0), "old-revision ready replicas must not count as current physical evidence: %+v", evidence)
 	status := runtime.CalculateAppObservedStatus(app, runtime.AppRuntimeObservation{
 		ManagedApp: managed, Found: true, Complete: true, Fresh: true,
 		ObservedAt: time.Now().UTC(), ClusterID: "cluster-current",
@@ -566,9 +529,7 @@ func TestManagedAppEvidenceDoesNotCountReadyReplicasFromPreviousRevision(t *test
 		PhysicalDesiredReplicas: evidence.PhysicalDesiredReplicas,
 		ImagePresent:            evidence.ImagePresent, InvariantViolations: evidence.InvariantViolations,
 	})
-	if status.Phase != "unavailable" || !slices.Contains(status.InvariantViolations, "physical_replicas_zero") {
-		t.Fatalf("previous-revision replicas must fail the deployed invariant: %+v", status)
-	}
+	testkit.Requiref(t, !(status.Phase != "unavailable" || !slices.Contains(status.InvariantViolations, "physical_replicas_zero")), "previous-revision replicas must fail the deployed invariant: %+v", status)
 }
 
 func TestManagedAppEvidenceKeepsSourceRuntimeUntilTargetCohortIsReady(t *testing.T) {
@@ -615,9 +576,7 @@ func TestManagedAppEvidenceKeepsSourceRuntimeUntilTargetCohortIsReady(t *testing
 	}
 	evidence, err := (&Server{}).buildManagedAppRuntimeEvidence(app, managed, true, snapshot)
 	mustNoErr(t, err)
-	if evidence.CurrentRuntimeID != "runtime-source" {
-		t.Fatalf("incomplete target cohort must retain source runtime, got %q", evidence.CurrentRuntimeID)
-	}
+	testkit.Requiref(t, evidence.CurrentRuntimeID == "runtime-source", "incomplete target cohort must retain source runtime, got %q", evidence.CurrentRuntimeID)
 
 	deployment.Status.Replicas = 1
 	deployment.Status.UpdatedReplicas = 1
@@ -626,9 +585,7 @@ func TestManagedAppEvidenceKeepsSourceRuntimeUntilTargetCohortIsReady(t *testing
 	snapshot.deployments[kubeNamespacedKey(namespace, runtime.RuntimeAppResourceName(app))] = deployment
 	evidence, err = (&Server{}).buildManagedAppRuntimeEvidence(app, managed, true, snapshot)
 	mustNoErr(t, err)
-	if evidence.CurrentRuntimeID != "runtime-target" {
-		t.Fatalf("complete target cohort must publish target runtime, got %q", evidence.CurrentRuntimeID)
-	}
+	testkit.Requiref(t, evidence.CurrentRuntimeID == "runtime-target", "complete target cohort must publish target runtime, got %q", evidence.CurrentRuntimeID)
 }
 
 func TestManagedAppEvidenceChecksImageOnlyForCompleteCurrentCohort(t *testing.T) {
@@ -692,54 +649,36 @@ func TestManagedAppEvidenceChecksImageOnlyForCompleteCurrentCohort(t *testing.T)
 
 	t.Run("progressing old and new cohorts do not create a mismatch", func(t *testing.T) {
 		app, managed, evidence := buildEvidence(t, runtime.ManagedAppPhaseProgressing, oldImage, 1, 2, 2)
-		if evidence.ImageRef != newImage {
-			t.Fatalf("managed app target must win over lagging durable image, got %q", evidence.ImageRef)
-		}
-		if slices.Contains(evidence.InvariantViolations, "current_image_mismatch") || evidence.ImagePresent != nil {
-			t.Fatalf("progressing mixed cohorts must not claim final image consistency: %+v", evidence)
-		}
+		testkit.Requiref(t, evidence.ImageRef == newImage, "managed app target must win over lagging durable image, got %q", evidence.ImageRef)
+		testkit.Requiref(t, !(slices.Contains(evidence.InvariantViolations, "current_image_mismatch") || evidence.ImagePresent != nil), "progressing mixed cohorts must not claim final image consistency: %+v", evidence)
 		status := runtime.CalculateAppObservedStatus(app, runtime.AppRuntimeObservation{
 			ManagedApp: managed, Found: true, Complete: true, Fresh: true,
 			ObservedAt: time.Now().UTC(), ClusterID: "cluster-rollout",
 			PhysicalReplicas: evidence.PhysicalReplicas, PhysicalDesiredReplicas: evidence.PhysicalDesiredReplicas,
 			ImagePresent: evidence.ImagePresent, InvariantViolations: evidence.InvariantViolations,
 		})
-		if slices.Contains(status.InvariantViolations, "current_image_mismatch") || slices.Contains(status.InvariantViolations, "image_missing") {
-			t.Fatalf("progressing rollout synthesized an image invariant: %+v", status)
-		}
+		testkit.Requiref(t, !(slices.Contains(status.InvariantViolations, "current_image_mismatch") || slices.Contains(status.InvariantViolations, "image_missing")), "progressing rollout synthesized an image invariant: %+v", status)
 	})
 
 	t.Run("complete new cohort ignores lagging durable image", func(t *testing.T) {
 		_, _, evidence := buildEvidence(t, runtime.ManagedAppPhaseReady, newImage, 3, 3, 3)
-		if evidence.ImageRef != newImage || slices.Contains(evidence.InvariantViolations, "current_image_mismatch") {
-			t.Fatalf("complete current cohort must compare to managed target: %+v", evidence)
-		}
-		if evidence.ImagePresent == nil || !*evidence.ImagePresent {
-			t.Fatalf("complete matching deployment must provide positive image evidence: %+v", evidence)
-		}
+		testkit.Requiref(t, !(evidence.ImageRef != newImage || slices.Contains(evidence.InvariantViolations, "current_image_mismatch")), "complete current cohort must compare to managed target: %+v", evidence)
+		testkit.Requiref(t, !(evidence.ImagePresent == nil || !*evidence.ImagePresent), "complete matching deployment must provide positive image evidence: %+v", evidence)
 	})
 
 	t.Run("complete wrong cohort reports mismatch without image missing", func(t *testing.T) {
 		app, managed, evidence := buildEvidence(t, runtime.ManagedAppPhaseReady, oldImage, 3, 3, 3)
 		managed.Status.Message = "deployment ready (1/1 replicas)"
-		if !slices.Contains(evidence.InvariantViolations, "current_image_mismatch") {
-			t.Fatalf("stable wrong cohort must fail closed: %+v", evidence)
-		}
-		if evidence.ImagePresent != nil {
-			t.Fatalf("image mismatch is not image-location absence evidence: %+v", evidence)
-		}
+		testkit.Requiref(t, slices.Contains(evidence.InvariantViolations, "current_image_mismatch"), "stable wrong cohort must fail closed: %+v", evidence)
+		testkit.Requiref(t, evidence.ImagePresent == nil, "image mismatch is not image-location absence evidence: %+v", evidence)
 		status := runtime.CalculateAppObservedStatus(app, runtime.AppRuntimeObservation{
 			ManagedApp: managed, Found: true, Complete: true, Fresh: true,
 			ObservedAt: time.Now().UTC(), ClusterID: "cluster-rollout",
 			PhysicalReplicas: evidence.PhysicalReplicas, PhysicalDesiredReplicas: evidence.PhysicalDesiredReplicas,
 			ImagePresent: evidence.ImagePresent, InvariantViolations: evidence.InvariantViolations,
 		})
-		if !slices.Equal(status.InvariantViolations, []string{"current_image_mismatch"}) {
-			t.Fatalf("stable mismatch must not derive image_missing: %+v", status.InvariantViolations)
-		}
-		if !strings.Contains(status.Message, "current_image_mismatch") || strings.Contains(status.Message, "deployment ready") {
-			t.Fatalf("independent image invariant was hidden by the controller message: %q", status.Message)
-		}
+		testkit.Requiref(t, slices.Equal(status.InvariantViolations, []string{"current_image_mismatch"}), "stable mismatch must not derive image_missing: %+v", status.InvariantViolations)
+		testkit.Requiref(t, !(!strings.Contains(status.Message, "current_image_mismatch") || strings.Contains(status.Message, "deployment ready")), "independent image invariant was hidden by the controller message: %q", status.Message)
 		app = runtime.ApplyAppObservedStatus(app, status)
 		if routeStatus, reason := edgeRouteStatus(app, model.DefaultManagedRuntimeID, true); routeStatus != model.EdgeRouteStatusUnavailable || !strings.Contains(reason, "current_image_mismatch") || strings.Contains(reason, "image_missing") {
 			t.Fatalf("stable mismatch route result changed: status=%q reason=%q", routeStatus, reason)
@@ -782,21 +721,15 @@ func TestManagedAppEvidenceDoesNotOverrideFreshImageLocationFailure(t *testing.T
 		deployments: map[string]kubeDeploymentRuntimeEvidence{kubeNamespacedKey(namespace, runtime.RuntimeAppResourceName(app)): deployment},
 	})
 	mustNoErr(t, err)
-	if evidence.ImagePresent == nil || *evidence.ImagePresent || evidence.ImageLocationStatus != model.ImageLocationStatusFailed {
-		t.Fatalf("matching deployment overwrote fresh negative image-location evidence: %+v", evidence)
-	}
-	if slices.Contains(evidence.InvariantViolations, "current_image_mismatch") {
-		t.Fatalf("matching deployment must not add mismatch: %+v", evidence.InvariantViolations)
-	}
+	testkit.Requiref(t, !(evidence.ImagePresent == nil || *evidence.ImagePresent || evidence.ImageLocationStatus != model.ImageLocationStatusFailed), "matching deployment overwrote fresh negative image-location evidence: %+v", evidence)
+	testkit.Requiref(t, !slices.Contains(evidence.InvariantViolations, "current_image_mismatch"), "matching deployment must not add mismatch: %+v", evidence.InvariantViolations)
 	status := runtime.CalculateAppObservedStatus(app, runtime.AppRuntimeObservation{
 		ManagedApp: managed, Found: true, Complete: true, Fresh: true,
 		ObservedAt: time.Now().UTC(), ClusterID: "cluster-image-location",
 		PhysicalReplicas: evidence.PhysicalReplicas, PhysicalDesiredReplicas: evidence.PhysicalDesiredReplicas,
 		ImagePresent: evidence.ImagePresent, InvariantViolations: evidence.InvariantViolations,
 	})
-	if !slices.Equal(status.InvariantViolations, []string{"image_missing"}) {
-		t.Fatalf("fresh negative evidence must be the only image_missing source: %+v", status.InvariantViolations)
-	}
+	testkit.Requiref(t, slices.Equal(status.InvariantViolations, []string{"image_missing"}), "fresh negative evidence must be the only image_missing source: %+v", status.InvariantViolations)
 }
 
 func TestOverlayManagedAppStatusesTreatsChildQueryFailureAsUnknown(t *testing.T) {
@@ -841,9 +774,7 @@ func TestAppMayUseManagedRuntimeChecksDesiredAndCurrentRuntimeDuringMigration(t 
 		"runtime_source_external": {ID: "runtime_source_external", Type: model.RuntimeTypeExternalOwned},
 		"runtime_target_managed":  {ID: "runtime_target_managed", Type: model.RuntimeTypeManagedOwned},
 	}
-	if !appMayUseManagedRuntime(app, runtimes) {
-		t.Fatal("migration with a managed desired runtime must still receive live status observation")
-	}
+	testkit.Require(t, appMayUseManagedRuntime(app, runtimes), "migration with a managed desired runtime must still receive live status observation")
 }
 
 func TestCurrentManagedImagePresenceRequiresFreshExplicitEvidence(t *testing.T) {
@@ -873,9 +804,7 @@ func TestCurrentManagedImagePresenceRequiresFreshExplicitEvidence(t *testing.T) 
 	}
 	present, err = apiServer.currentManagedImagePresence(app, imageRef, app.Spec.RuntimeID)
 	mustNoErr(t, err)
-	if present == nil || *present {
-		t.Fatalf("fresh explicit missing report must be false, got %v", present)
-	}
+	testkit.Requiref(t, !(present == nil || *present), "fresh explicit missing report must be false, got %v", present)
 
 	if _, err := stateStore.UpsertImageLocation(model.ImageLocation{
 		TenantID:  app.TenantID,
@@ -888,9 +817,7 @@ func TestCurrentManagedImagePresenceRequiresFreshExplicitEvidence(t *testing.T) 
 	}
 	present, err = apiServer.currentManagedImagePresence(app, imageRef, app.Spec.RuntimeID)
 	mustNoErr(t, err)
-	if present == nil || !*present {
-		t.Fatalf("fresh present report must be true, got %v", present)
-	}
+	testkit.Requiref(t, !(present == nil || !*present), "fresh present report must be true, got %v", present)
 }
 
 func TestCurrentManagedImagePresenceDoesNotUseSourceRuntimeEvidence(t *testing.T) {
@@ -961,9 +888,7 @@ func TestManagedAppRuntimeEvidenceRejectsUnobservedDeploymentGeneration(t *testi
 		endpoints:   map[string]kubeEndpointRuntimeEvidence{},
 	})
 	mustNoErr(t, err)
-	if !slices.Contains(evidence.InvariantViolations, "deployment_generation_unobserved") {
-		t.Fatalf("missing deployment generation invariant: %+v", evidence.InvariantViolations)
-	}
+	testkit.Requiref(t, slices.Contains(evidence.InvariantViolations, "deployment_generation_unobserved"), "missing deployment generation invariant: %+v", evidence.InvariantViolations)
 	status := runtime.CalculateAppObservedStatus(app, runtime.AppRuntimeObservation{
 		ManagedApp:              managed,
 		Found:                   true,
@@ -977,9 +902,7 @@ func TestManagedAppRuntimeEvidenceRejectsUnobservedDeploymentGeneration(t *testi
 		ImagePresent:            evidence.ImagePresent,
 		InvariantViolations:     evidence.InvariantViolations,
 	})
-	if status.Phase != "unavailable" {
-		t.Fatalf("unobserved deployment generation must fail closed, got %+v", status)
-	}
+	testkit.Requiref(t, status.Phase == "unavailable", "unobserved deployment generation must fail closed, got %+v", status)
 }
 
 func TestManagedAppRuntimeEvidenceRejectsForeignManagedAppIdentity(t *testing.T) {
@@ -1008,9 +931,7 @@ func TestManagedAppRuntimeEvidenceRejectsForeignManagedAppIdentity(t *testing.T)
 		ObservedAt: time.Now().UTC(), ClusterID: "cluster-identity",
 		InvariantViolations: evidence.InvariantViolations,
 	})
-	if status.Phase != "unavailable" || !slices.Contains(status.InvariantViolations, "managed_app_identity_mismatch") {
-		t.Fatalf("foreign ManagedApp identity must fail closed: %+v", status)
-	}
+	testkit.Requiref(t, !(status.Phase != "unavailable" || !slices.Contains(status.InvariantViolations, "managed_app_identity_mismatch")), "foreign ManagedApp identity must fail closed: %+v", status)
 }
 
 func TestOverlayManagedAppStatusesPublishesAuthoritativeAbsenceAndKeepsStoredState(t *testing.T) {
@@ -1031,9 +952,7 @@ func TestOverlayManagedAppStatusesPublishesAuthoritativeAbsenceAndKeepsStoredSta
 	}
 
 	updated := apiServer.overlayManagedAppStatuses(context.Background(), []model.App{app})[0]
-	if updated.Status.Phase != "unavailable" || updated.Status.CurrentReplicas != 0 {
-		t.Fatalf("authoritative missing object must be unavailable/zero, got %+v", updated.Status)
-	}
+	testkit.Requiref(t, !(updated.Status.Phase != "unavailable" || updated.Status.CurrentReplicas != 0), "authoritative missing object must be unavailable/zero, got %+v", updated.Status)
 	if updated.StoredStatus == nil || updated.StoredStatus.Phase != "deployed" || updated.StoredStatus.CurrentReplicas != 1 {
 		t.Fatalf("stored state was not preserved separately: %+v", updated.StoredStatus)
 	}
@@ -1163,9 +1082,7 @@ func TestOverlayManagedAppStatusesReportsUnknownOnKubernetesQueryFailure(t *test
 	}
 
 	updated := apiServer.overlayManagedAppStatuses(context.Background(), []model.App{app})[0]
-	if updated.Status.Phase != "unknown" || updated.Status.CurrentReplicas != 0 {
-		t.Fatalf("query failure must be unknown/zero projection, got %+v", updated.Status)
-	}
+	testkit.Requiref(t, !(updated.Status.Phase != "unknown" || updated.Status.CurrentReplicas != 0), "query failure must be unknown/zero projection, got %+v", updated.Status)
 	if updated.ObservedStatus == nil || updated.ObservedStatus.Fresh || updated.ObservedStatus.RuntimeObjectPresent != nil {
 		t.Fatalf("query failure was treated as absence: %+v", updated.ObservedStatus)
 	}
@@ -1226,9 +1143,7 @@ func TestOverlayManagedAppStatusesFollowsCompleteKubernetesPagination(t *testing
 	}
 
 	updated := apiServer.overlayManagedAppStatuses(context.Background(), []model.App{app})[0]
-	if updated.ObservedStatus == nil || !updated.ObservedStatus.Fresh || updated.Status.Phase != "deployed" {
-		t.Fatalf("object on final list page was not observed as deployed: %+v", updated)
-	}
+	testkit.Requiref(t, !(updated.ObservedStatus == nil || !updated.ObservedStatus.Fresh || updated.Status.Phase != "deployed"), "object on final list page was not observed as deployed: %+v", updated)
 	if got := listCalls.Load(); got != 2 {
 		t.Fatalf("expected complete pagination before absence decision, got %d list calls", got)
 	}
@@ -1314,15 +1229,9 @@ func TestOverlayManagedAppStatusUsesSingleObjectLookup(t *testing.T) {
 	}
 
 	updated := apiServer.overlayManagedAppStatus(context.Background(), app)
-	if updated.Status.Phase != "deployed" {
-		t.Fatalf("expected phase deployed, got %q", updated.Status.Phase)
-	}
-	if updated.Status.CurrentReplicas != 1 {
-		t.Fatalf("expected one ready replica, got %d", updated.Status.CurrentReplicas)
-	}
-	if updated.Status.LastMessage != "deployment ready" {
-		t.Fatalf("unexpected last message: %q", updated.Status.LastMessage)
-	}
+	testkit.Requiref(t, updated.Status.Phase == "deployed", "expected phase deployed, got %q", updated.Status.Phase)
+	testkit.Requiref(t, updated.Status.CurrentReplicas == 1, "expected one ready replica, got %d", updated.Status.CurrentReplicas)
+	testkit.Requiref(t, updated.Status.LastMessage == "deployment ready", "unexpected last message: %q", updated.Status.LastMessage)
 }
 
 func TestLoadConsoleAppsUsesManagedAppOverlay(t *testing.T) {
@@ -1474,12 +1383,8 @@ func TestFetchManagedAppStatusesClosesIdleKubeConnections(t *testing.T) {
 
 	entry, err := apiServer.fetchManagedAppStatuses(context.Background())
 	mustNoErr(t, err)
-	if !entry.OK || entry.ManagedCount() != 1 {
-		t.Fatalf("expected fetched managed app status entry, got %#v", entry)
-	}
-	if tracker.closeCount.Load() == 0 {
-		t.Fatal("expected managed app status refresh to close idle kubernetes connections")
-	}
+	testkit.Requiref(t, !(!entry.OK || entry.ManagedCount() != 1), "expected fetched managed app status entry, got %#v", entry)
+	testkit.Require(t, tracker.closeCount.Load() != 0, "expected managed app status refresh to close idle kubernetes connections")
 }
 
 func TestOverlayManagedAppStatusFallsBackToStaleCacheOnRefreshError(t *testing.T) {
@@ -1519,15 +1424,11 @@ func TestOverlayManagedAppStatusFallsBackToStaleCacheOnRefreshError(t *testing.T
 	}
 
 	updated := apiServer.overlayManagedAppStatus(context.Background(), app)
-	if updated.Status.Phase != "failed" {
-		t.Fatalf("expected initial cached status to be failed, got %q", updated.Status.Phase)
-	}
+	testkit.Requiref(t, updated.Status.Phase == "failed", "expected initial cached status to be failed, got %q", updated.Status.Phase)
 
 	key := managedAppStatusCacheKey(app)
 	entry, ok, _ := apiServer.managedAppStatusCache.GetApp(key)
-	if !ok {
-		t.Fatal("expected a managed app cache entry after refresh")
-	}
+	testkit.Require(t, ok, "expected a managed app cache entry after refresh")
 	entry.ExpiresAt = time.Now().Add(-time.Second)
 	apiServer.managedAppStatusCache.SetApp(key, entry)
 
@@ -1536,12 +1437,8 @@ func TestOverlayManagedAppStatusFallsBackToStaleCacheOnRefreshError(t *testing.T
 	}
 
 	stale := apiServer.overlayManagedAppStatus(context.Background(), app)
-	if stale.Status.Phase != "unknown" || stale.ObservedStatus == nil || stale.ObservedStatus.Fresh {
-		t.Fatalf("expected failed refresh to make the live status unknown, got %+v", stale)
-	}
-	if stale.ObservedStatus.Reason != runtime.AppObservationReasonObservationStale {
-		t.Fatalf("expected stale observation reason, got %+v", stale.ObservedStatus)
-	}
+	testkit.Requiref(t, !(stale.Status.Phase != "unknown" || stale.ObservedStatus == nil || stale.ObservedStatus.Fresh), "expected failed refresh to make the live status unknown, got %+v", stale)
+	testkit.Requiref(t, stale.ObservedStatus.Reason == runtime.AppObservationReasonObservationStale, "expected stale observation reason, got %+v", stale.ObservedStatus)
 }
 
 func TestOverlayManagedAppStatusUsesSingleflight(t *testing.T) {
@@ -1606,9 +1503,7 @@ func TestOverlayManagedAppStatusUsesSingleflight(t *testing.T) {
 		t.Fatalf("expected singleflight to collapse requests to one kube GET, got %d", got)
 	}
 	for result := range results {
-		if result.Status.LastMessage != "deployment ready" {
-			t.Fatalf("expected overlaid status for every waiter, got %q", result.Status.LastMessage)
-		}
+		testkit.Requiref(t, result.Status.LastMessage == "deployment ready", "expected overlaid status for every waiter, got %q", result.Status.LastMessage)
 	}
 }
 
@@ -1669,9 +1564,7 @@ func TestOverlayManagedAppStatusCachedReturnsImmediatelyAndRefreshesInBackground
 	if elapsed := time.Since(startedAt); elapsed > 75*time.Millisecond {
 		t.Fatalf("expected hot-path read to return immediately, took %s", elapsed)
 	}
-	if first.Status.Phase != "unknown" || first.ObservedStatus == nil || first.ObservedStatus.Fresh {
-		t.Fatalf("expected first hot-path read to report unknown live state, got %+v", first)
-	}
+	testkit.Requiref(t, !(first.Status.Phase != "unknown" || first.ObservedStatus == nil || first.ObservedStatus.Fresh), "expected first hot-path read to report unknown live state, got %+v", first)
 
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
@@ -1694,12 +1587,8 @@ func TestOverlayManagedAppStatusCachedReturnsImmediatelyAndRefreshesInBackground
 	}
 
 	second := apiServer.overlayManagedAppStatusCached(app)
-	if second.Status.Phase != "failed" {
-		t.Fatalf("expected hot-path read to use refreshed cache, got %q", second.Status.Phase)
-	}
-	if second.Status.LastMessage != "background refresh" {
-		t.Fatalf("expected refreshed cache message, got %q", second.Status.LastMessage)
-	}
+	testkit.Requiref(t, second.Status.Phase == "failed", "expected hot-path read to use refreshed cache, got %q", second.Status.Phase)
+	testkit.Requiref(t, second.Status.LastMessage == "background refresh", "expected refreshed cache message, got %q", second.Status.LastMessage)
 }
 
 func TestOverlayManagedAppStatusCachedCoalescesBackgroundListRefresh(t *testing.T) {
@@ -1756,9 +1645,7 @@ func TestOverlayManagedAppStatusCachedCoalescesBackgroundListRefresh(t *testing.
 
 	for _, app := range apps {
 		first := apiServer.overlayManagedAppStatusCached(app)
-		if first.Status.Phase != "unknown" || first.ObservedStatus == nil || first.ObservedStatus.Fresh {
-			t.Fatalf("expected first hot-path read to report unknown live state, got %+v", first)
-		}
+		testkit.Requiref(t, !(first.Status.Phase != "unknown" || first.ObservedStatus == nil || first.ObservedStatus.Fresh), "expected first hot-path read to report unknown live state, got %+v", first)
 	}
 
 	deadline := time.Now().Add(2 * time.Second)
@@ -1789,12 +1676,8 @@ func TestOverlayManagedAppStatusCachedCoalescesBackgroundListRefresh(t *testing.
 		t.Fatalf("expected %d apps, got %d", len(apps), len(updated))
 	}
 	for i, app := range updated {
-		if app.Status.Phase != "deployed" {
-			t.Fatalf("expected app %d phase deployed from managed status, got %q", i, app.Status.Phase)
-		}
-		if app.Status.LastMessage != "ready "+apps[i].ID {
-			t.Fatalf("expected app %d cached message, got %q", i, app.Status.LastMessage)
-		}
+		testkit.Requiref(t, app.Status.Phase == "deployed", "expected app %d phase deployed from managed status, got %q", i, app.Status.Phase)
+		testkit.Requiref(t, app.Status.LastMessage == "ready "+apps[i].ID, "expected app %d cached message, got %q", i, app.Status.LastMessage)
 	}
 	if got := listCalls.Load(); got != 1 {
 		t.Fatalf("expected cached list to be reused, got %d list refreshes", got)
@@ -1991,12 +1874,8 @@ func TestOverlayManagedAppStatusesForEdgeRoutesRejectsEvidenceFromPreviousAppRev
 	}
 	previousEvidence, err := apiServer.buildManagedAppRuntimeEvidence(previous, managed, true, snapshot)
 	mustNoErr(t, err)
-	if slices.Contains(previousEvidence.InvariantViolations, "current_image_mismatch") || previousEvidence.ImagePresent == nil || !*previousEvidence.ImagePresent {
-		t.Fatalf("managed target and complete deployment must stay clean while the durable image lags: %+v", previousEvidence)
-	}
-	if previousEvidence.AppObservationKey == managedAppRuntimeEvidenceObservationKey(current) {
-		t.Fatal("previous and current app revisions unexpectedly share an observation key")
-	}
+	testkit.Requiref(t, !(slices.Contains(previousEvidence.InvariantViolations, "current_image_mismatch") || previousEvidence.ImagePresent == nil || !*previousEvidence.ImagePresent), "managed target and complete deployment must stay clean while the durable image lags: %+v", previousEvidence)
+	testkit.Require(t, previousEvidence.AppObservationKey != managedAppRuntimeEvidenceObservationKey(current), "previous and current app revisions unexpectedly share an observation key")
 	now := time.Now().UTC()
 	apiServer.managedAppStatusCache.SetList(managedAppStatusListData{
 		Items:       map[string]runtime.ManagedAppObject{current.ID: managed},
@@ -2167,9 +2046,7 @@ func TestEdgeRouteDoesNotServeHistoricalReplicasAfterFailedOperation(t *testing.
 		},
 	}
 	status, reason := edgeRouteStatus(app, model.DefaultManagedRuntimeID, true)
-	if status != model.EdgeRouteStatusUnavailable || reason == "" {
-		t.Fatalf("historical replicas after a failed operation must not serve: status=%q reason=%q", status, reason)
-	}
+	testkit.Requiref(t, !(status != model.EdgeRouteStatusUnavailable || reason == ""), "historical replicas after a failed operation must not serve: status=%q reason=%q", status, reason)
 }
 
 func TestEdgeRouteRejectsIncompleteDeployedObservation(t *testing.T) {
@@ -2189,9 +2066,7 @@ func TestEdgeRouteRejectsIncompleteDeployedObservation(t *testing.T) {
 		},
 	}
 	status, reason := edgeRouteStatus(app, model.DefaultManagedRuntimeID, true)
-	if status != model.EdgeRouteStatusUnavailable || reason == "" {
-		t.Fatalf("incomplete deployed observation must not publish an active route: status=%q reason=%q", status, reason)
-	}
+	testkit.Requiref(t, !(status != model.EdgeRouteStatusUnavailable || reason == ""), "incomplete deployed observation must not publish an active route: status=%q reason=%q", status, reason)
 }
 
 func TestEdgeRoutePreservesAuthoritativeAbsenceWhenDesiredReplicasZero(t *testing.T) {
@@ -2208,9 +2083,7 @@ func TestEdgeRoutePreservesAuthoritativeAbsenceWhenDesiredReplicasZero(t *testin
 		},
 	}
 	status, reason := edgeRouteStatus(app, model.DefaultManagedRuntimeID, true)
-	if status != model.EdgeRouteStatusUnavailable || !strings.Contains(reason, "not found") {
-		t.Fatalf("Edge relabeled authoritative absence as desired disabled state: status=%q reason=%q", status, reason)
-	}
+	testkit.Requiref(t, !(status != model.EdgeRouteStatusUnavailable || !strings.Contains(reason, "not found")), "Edge relabeled authoritative absence as desired disabled state: status=%q reason=%q", status, reason)
 }
 
 func TestOverlayManagedAppStatusCachedBacksOffAfterBackgroundListError(t *testing.T) {

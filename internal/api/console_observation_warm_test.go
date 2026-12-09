@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fugue/internal/testkit"
 	"net/http"
 	"sync/atomic"
 	"testing"
@@ -29,15 +30,11 @@ func TestConsoleWarmPublishesCompleteObservationBeforePageRequest(t *testing.T) 
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		if snapshot, ok, expired := s.managedAppStatusCache.GetObservedList(); ok && !expired {
-			if snapshot.ClusterID == "" || !snapshot.OK {
-				t.Fatal("warmer published incomplete observation")
-			}
+			testkit.Require(t, !(snapshot.ClusterID == "" || !snapshot.OK), "warmer published incomplete observation")
 			cancel()
 			before := calls.Load()
 			time.Sleep(30 * time.Millisecond)
-			if calls.Load() != before {
-				t.Fatal("cancelled warmer restarted")
-			}
+			testkit.Require(t, calls.Load() == before, "cancelled warmer restarted")
 			return
 		}
 		time.Sleep(5 * time.Millisecond)

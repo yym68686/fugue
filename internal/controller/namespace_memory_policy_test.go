@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"fugue/internal/config"
+	"fugue/internal/testkit"
 )
 
 func TestNamespaceMemoryPolicyUsesIndependentConfigurationAndPreservesOverrides(t *testing.T) {
@@ -43,9 +44,7 @@ func TestNamespaceMemoryPolicyUsesIndependentConfigurationAndPreservesOverrides(
 			client := &kubeClient{client: server.Client(), baseURL: server.URL}
 			s := &Service{Config: config.ControllerConfig{ControlPlaneNamespace: "system"}}
 			mustNoErr(t, s.ensureNamespaceMemoryPolicy(context.Background(), client, "fg-example"))
-			if (creates == 1) == existing {
-				t.Fatalf("unexpected creates %d", creates)
-			}
+			testkit.Requiref(t, (creates == 1) != existing, "unexpected creates %d", creates)
 		})
 	}
 }

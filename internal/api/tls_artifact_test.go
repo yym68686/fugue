@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestEdgeTLSAskUsesVerifiedTLSArtifact(t *testing.T) {
@@ -26,11 +27,7 @@ func TestEdgeTLSAskUsesVerifiedTLSArtifact(t *testing.T) {
 	mustJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+created.Artifact.ID+"/validate", platformAdminKey, map[string]any{"dry_run": false}, http.StatusOK)
 	seedVerifiedPlatformArtifactAPI(t, server, platformAdminKey, created.Artifact.ID)
 	allowed, found, err := server.edgeTLSAskFromVerifiedArtifact("artifact.fugue.pro")
-	if err != nil || !found || !allowed {
-		t.Fatalf("expected verified TLS artifact allow, allowed=%v found=%v err=%v", allowed, found, err)
-	}
+	testkit.Requiref(t, !(err != nil || !found || !allowed), "expected verified TLS artifact allow, allowed=%v found=%v err=%v", allowed, found, err)
 	allowed, found, err = server.edgeTLSAskFromVerifiedArtifact("missing.fugue.pro")
-	if err != nil || !found || allowed {
-		t.Fatalf("expected verified TLS artifact deny, allowed=%v found=%v err=%v", allowed, found, err)
-	}
+	testkit.Requiref(t, !(err != nil || !found || allowed), "expected verified TLS artifact deny, allowed=%v found=%v err=%v", allowed, found, err)
 }

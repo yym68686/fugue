@@ -5,15 +5,14 @@ import (
 	"strings"
 	"testing"
 
+	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
 )
 
 func TestStoreRequiresPostgreSQL(t *testing.T) {
 	s := New("")
 	for name, err := range map[string]error{"startup": s.Init(), "readiness": s.CheckReadiness(t.Context())} {
-		if err == nil || !strings.Contains(err.Error(), "FUGUE_DATABASE_URL") {
-			t.Errorf("%s without PostgreSQL: %v", name, err)
-		}
+		testkit.Checkf(t, !(err == nil || !strings.Contains(err.Error(), "FUGUE_DATABASE_URL")), "%s without PostgreSQL: %v", name, err)
 	}
 }
 

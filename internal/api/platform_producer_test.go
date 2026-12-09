@@ -15,6 +15,7 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func activateTestProducer(t *testing.T, s *Server, generation, mode string) model.PlatformArtifactRelease {
@@ -36,9 +37,7 @@ func createTestProjectionPolicy(t *testing.T, s *Server, base model.PlatformArti
 	json.Unmarshal(raw, &content)
 	a, err := s.store.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: platformproducer.Scope}, Generation: generation, Content: content})
 	mustNoErr(t, err)
-	if err = validatePlatformPolicyArtifact(a); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, validatePlatformPolicyArtifact(a))
 	a, err = s.store.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "producer-policy", Pass: true}})
 	mustNoErr(t, err)
 	return a
@@ -71,17 +70,11 @@ func TestPlatformProducerPublishesAndReusesShadow(t *testing.T) {
 		t.Fatal(err)
 	}
 	parent, first, found, err := state.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, "global", "shadow")
-	if err != nil || !found || parent.Metadata[platformproducer.PolicyReleaseMetadata] != authority.ID {
-		t.Fatal("no authorized shadow produced", err)
-	}
+	testkit.Require(t, !(err != nil || !found || parent.Metadata[platformproducer.PolicyReleaseMetadata] != authority.ID), "no authorized shadow produced", err)
 	sets, err := state.ListPlatformExpectedConsumerSets(model.PlatformExpectedConsumerSetFilter{ArtifactReleaseID: first.ID})
-	if err != nil || len(sets) != 3 {
-		t.Fatal("consumer preparation missing", err)
-	}
+	testkit.Require(t, !(err != nil || len(sets) != 3), "consumer preparation missing", err)
 	for _, set := range sets {
-		if set.RequiredCardinality != 1 {
-			t.Fatal("consumer ownership not declared", set)
-		}
+		testkit.Require(t, set.RequiredCardinality == 1, "consumer ownership not declared", set)
 	}
 	server = NewServer(state, auth.New(state, ""), nil, ServerConfig{BundleSigningKey: server.bundleSigningKey, BundleSigningKeyID: server.bundleSigningKeyID})
 	server.compilerInputOmitOriginal = false
@@ -89,9 +82,7 @@ func TestPlatformProducerPublishesAndReusesShadow(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, repeated, _, _ := state.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, "global", "shadow")
-	if repeated.ID != first.ID {
-		t.Fatal("timestamp-only recapture advanced shadow")
-	}
+	testkit.Require(t, repeated.ID == first.ID, "timestamp-only recapture advanced shadow")
 	// With unchanged intent, an origin becoming ready must publish before the
 	// five-minute refresh. It must not mutate intent or promote serving/LKG.
 	available = true
@@ -99,31 +90,23 @@ func TestPlatformProducerPublishesAndReusesShadow(t *testing.T) {
 		t.Fatal(err)
 	}
 	readyParent, readyRelease, _, err := state.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, "global", "shadow")
-	if err != nil || readyRelease.ID == first.ID {
-		t.Fatal("runtime recovery waited for periodic refresh", err)
-	}
+	testkit.Require(t, !(err != nil || readyRelease.ID == first.ID), "runtime recovery waited for periodic refresh", err)
 	route, err := server.consumerAssignmentChild(readyParent, model.PlatformArtifactKindEdgeRouteBundle)
 	mustNoErr(t, err)
 	projected, err := projectPlatformRouteArtifact(route)
-	if err != nil || len(projected.Routes) != 1 || projected.Routes[0].OriginStatus != "active" {
-		t.Fatal("recovered route was not active", projected, err)
-	}
+	testkit.Require(t, !(err != nil || len(projected.Routes) != 1 || projected.Routes[0].OriginStatus != "active"), "recovered route was not active", projected, err)
 	if _, err := server.reconcilePlatformConfigurationWithCapture(context.Background(), capture); err != nil {
 		t.Fatal(err)
 	}
 	_, unchangedReady, _, _ := state.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, "global", "shadow")
-	if unchangedReady.ID != readyRelease.ID {
-		t.Fatal("heartbeat-only recapture republished recovered route")
-	}
+	testkit.Require(t, unchangedReady.ID == readyRelease.ID, "heartbeat-only recapture republished recovered route")
 	first = readyRelease
 	desired = "two"
 	if _, err := server.reconcilePlatformConfigurationWithCapture(context.Background(), capture); err != nil {
 		t.Fatal(err)
 	}
 	_, second, _, _ := state.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, "global", "shadow")
-	if second.ID == first.ID || second.FencingToken != first.FencingToken+1 {
-		t.Fatal("business change was not published")
-	}
+	testkit.Require(t, !(second.ID == first.ID || second.FencingToken != first.FencingToken+1), "business change was not published")
 	produced, err := state.GetPlatformArtifact(second.ArtifactID)
 	mustNoErr(t, err)
 	content, err := state.GetPlatformArtifactContent(produced.Metadata["input_snapshot_digest"])
@@ -136,26 +119,20 @@ func TestPlatformProducerPublishesAndReusesShadow(t *testing.T) {
 	mustNoErr(t, err)
 	var desiredIntent platformconfig.PlatformIntent
 	var desiredPolicy platformconfig.PolicySnapshot
-	if decodeCompilerArtifactContent(intent, &desiredIntent) != nil || decodeCompilerArtifactContent(policy, &desiredPolicy) != nil {
-		t.Fatal("cannot decode stored input")
-	}
+	testkit.Require(t, !(decodeCompilerArtifactContent(intent, &desiredIntent) != nil || decodeCompilerArtifactContent(policy, &desiredPolicy) != nil), "cannot decode stored input")
 	compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: desiredIntent, Policy: desiredPolicy, RuntimeSnapshot: snapshot})
 	mustNoErr(t, err)
 	operator := platformProducerPrincipal()
 	operator.ActorID = "operator-replay"
 	replay, err := server.materializePlatformCompilation(context.Background(), compiled, operator, &platformConfigStoredInputs{Intent: intent, Policy: policy})
-	if err != nil || replay.ReleaseArtifact.ID != produced.ID || replay.ReleaseArtifact.CreatedByID != platformproducer.Actor {
-		t.Fatal("operator replay altered producer identity", err)
-	}
+	testkit.Require(t, !(err != nil || replay.ReleaseArtifact.ID != produced.ID || replay.ReleaseArtifact.CreatedByID != platformproducer.Actor), "operator replay altered producer identity", err)
 	if _, err := server.reconcilePlatformConfigurationWithCapture(context.Background(), func(context.Context, model.Principal) (platformIntentProjectionResponse, error) {
 		return platformIntentProjectionResponse{}, errors.New("capture unavailable")
 	}); err == nil {
 		t.Fatal("capture failure hidden")
 	}
 	_, held, _, _ := state.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, "global", "shadow")
-	if held.ID != second.ID {
-		t.Fatal("capture failure replaced shadow")
-	}
+	testkit.Require(t, held.ID == second.ID, "capture failure replaced shadow")
 	activateTestProducer(t, server, "producer-paused", "paused")
 	before := count
 	if _, err := server.reconcilePlatformConfigurationWithCapture(context.Background(), capture); err != nil || count != before {
@@ -184,9 +161,7 @@ func TestProducerPreservesInputAuthorsAndRejectsConflictingContent(t *testing.T)
 	mustNoErr(t, err)
 	inputs, err := state.EnsurePlatformProducerInputs(t.Context(), compiled, platformProducerPrincipal())
 	mustNoErr(t, err)
-	if inputs.Intent.ID != original.IntentArtifact.ID || inputs.Policy.ID != original.PolicyArtifact.ID || inputs.Intent.CreatedByID != creator.ActorID || inputs.Policy.CreatedByID != creator.ActorID {
-		t.Fatal("producer replaced immutable authors")
-	}
+	testkit.Require(t, !(inputs.Intent.ID != original.IntentArtifact.ID || inputs.Policy.ID != original.PolicyArtifact.ID || inputs.Intent.CreatedByID != creator.ActorID || inputs.Policy.CreatedByID != creator.ActorID), "producer replaced immutable authors")
 	request.Intent.Routes[0].UpstreamURL = "http://changed:8080"
 	changed, err := platformconfig.Compile(request)
 	mustNoErr(t, err)
@@ -194,9 +169,7 @@ func TestProducerPreservesInputAuthorsAndRejectsConflictingContent(t *testing.T)
 		t.Fatal("same input generation accepted other content", err)
 	}
 	a, err := state.GetPlatformArtifact(original.IntentArtifact.ID)
-	if err != nil || a.ContentHash != original.IntentArtifact.ContentHash || a.CreatedByID != creator.ActorID {
-		t.Fatal("rejected producer changed input", err)
-	}
+	testkit.Require(t, !(err != nil || a.ContentHash != original.IntentArtifact.ContentHash || a.CreatedByID != creator.ActorID), "rejected producer changed input", err)
 }
 
 func TestPlatformProducerRechecksPolicyAfterCapture(t *testing.T) {
@@ -234,9 +207,7 @@ func TestPlatformProducerRechecksPolicyAfterCapture(t *testing.T) {
 			}
 			a, _, found, _ := state.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, "global", "shadow")
 			if change == "manual target" {
-				if !found || a.Metadata[platformproducer.PolicyReleaseMetadata] != "" {
-					t.Fatal("manual publication overwritten")
-				}
+				testkit.Require(t, !(!found || a.Metadata[platformproducer.PolicyReleaseMetadata] != ""), "manual publication overwritten")
 			} else if found {
 				t.Fatal("rejected producer changed target")
 			}

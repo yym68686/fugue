@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/testkit"
 	"os"
 	"os/exec"
 	"strings"
@@ -37,9 +38,7 @@ func TestColdTransferNumericOwnershipAcrossImages(t *testing.T) {
 		out := run("run", "--rm", "--network", "none", "--read-only", "--user", "26:26", "--entrypoint", "python3", "-v", volume+":/data:ro", pg, "-c", coldProbeProgram, "offline", "/data/pgdata")
 		var ev coldFileEvidence
 		mustNoErr(t, json.Unmarshal(out, &ev))
-		if len(ev.MetadataEntries) < 1 {
-			t.Fatal("missing metadata witnesses")
-		}
+		testkit.Require(t, len(ev.MetadataEntries) >= 1, "missing metadata witnesses")
 		return ev
 	}
 	before := probe(source)
@@ -61,19 +60,13 @@ func TestColdTransferNumericOwnershipAcrossImages(t *testing.T) {
 		return probe(target)
 	}
 	old := transfer(strings.Replace(coldTarCommand, " --numeric-owner", "", 1))
-	if old.ContentDigest != before.ContentDigest || old.MetadataDigest == before.MetadataDigest {
-		t.Fatal("failed to reproduce identical content with changed ownership")
-	}
+	testkit.Require(t, !(old.ContentDigest != before.ContentDigest || old.MetadataDigest == before.MetadataDigest), "failed to reproduce identical content with changed ownership")
 	detail := coldMetadataMismatchDetail(before.MetadataEntries, old.MetadataEntries)
-	if !strings.Contains(detail, "gid=26") || !strings.Contains(detail, "gid=32") {
-		t.Fatal("wrong ownership witness", detail)
-	}
+	testkit.Require(t, !(!strings.Contains(detail, "gid=26") || !strings.Contains(detail, "gid=32")), "wrong ownership witness", detail)
 	fixed := transfer(coldTarCommand)
 	if fixed.FileDigest != before.FileDigest || fixed.ControlDigest != before.ControlDigest {
 		t.Fatal("numeric-owner transfer changed files/ownership", coldMetadataMismatchDetail(before.MetadataEntries, fixed.MetadataEntries))
 	}
-	if probe(source).FileDigest != before.FileDigest {
-		t.Fatal("source modified")
-	}
+	testkit.Require(t, probe(source).FileDigest == before.FileDigest, "source modified")
 	t.Log("old command changed GID 26 to 32; production numeric-owner command preserves full file manifest and source")
 }

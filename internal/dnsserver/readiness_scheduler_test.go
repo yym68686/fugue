@@ -17,6 +17,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/routeprobe"
+	"fugue/internal/testkit"
 )
 
 func TestDNSRefreshQueueProtectsCoverageAndBoundedRenewal(t *testing.T) {
@@ -39,15 +40,11 @@ func TestDNSRefreshQueueProtectsCoverageAndBoundedRenewal(t *testing.T) {
 	indices := []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}
 	priority := map[int]int{0: 1, 1: 2}
 	balanceDNSRefreshQueue(indices, priority, plan, previous, now)
-	if !slices.Equal(indices, []int{0, 1, 5, 6, 2, 7, 8, 3, 9, 4}) {
-		t.Fatalf("lost prefix, coverage, renewal, or stable tail: %v", indices)
-	}
+	testkit.Requiref(t, slices.Equal(indices, []int{0, 1, 5, 6, 2, 7, 8, 3, 9, 4}), "lost prefix, coverage, renewal, or stable tail: %v", indices)
 	before := slices.Clone(indices)
 	for _, cache := range []map[string]dnsReadinessFact{nil, previous} {
 		balanceDNSRefreshQueue(indices, priority, plan, cache, now.Add(time.Hour))
-		if !slices.Equal(indices, before) {
-			t.Fatal("cold or expired evidence changed ordinary ordering")
-		}
+		testkit.Require(t, slices.Equal(indices, before), "cold or expired evidence changed ordinary ordering")
 	}
 }
 
@@ -74,13 +71,9 @@ func TestTruncatedDNSSweepAttemptsUncoveredRoutesAndDoesNotCountOldProofs(t *tes
 		}
 		return routeprobe.Proof{}, errors.New("no authenticated observation")
 	}, nil, prev, false)
-	if !slices.Equal(attempted, []string{"6", "7", "0"}) {
-		t.Fatalf("partial sweep lost uncovered work or starved renewal: %v", attempted)
-	}
+	testkit.Requiref(t, slices.Equal(attempted, []string{"6", "7", "0"}), "partial sweep lost uncovered work or starved renewal: %v", attempted)
 	for _, fact := range results {
-		if fact.Ready || (!slices.Contains(attempted, fact.ProbeID) && fact.Reason != "not_observed") {
-			t.Fatalf("scheduling alone produced evidence for %q", fact.ProbeID)
-		}
+		testkit.Requiref(t, !(fact.Ready || (!slices.Contains(attempted, fact.ProbeID) && fact.Reason != "not_observed")), "scheduling alone produced evidence for %q", fact.ProbeID)
 	}
 }
 
@@ -125,9 +118,7 @@ func TestDNSReadinessBlackholeDoesNotStarveHealthyRoutes(t *testing.T) {
 		t.Fatalf("healthy routes starved: completed=%d peak=%d duration=%s", healthy.Load(), peak.Load(), time.Since(started))
 	}
 	for _, fact := range facts[171:] {
-		if fact.Reason != "probe_failed" || fact.Ready {
-			t.Fatal("route observation missing or fabricated", fact)
-		}
+		testkit.Require(t, !(fact.Reason != "probe_failed" || fact.Ready), "route observation missing or fabricated", fact)
 	}
 }
 
@@ -204,24 +195,16 @@ func TestDNSReadinessRetainsBoundedNonSensitiveFailureObservations(t *testing.T)
 		collectDNSReadinessFacts(context.Background(), &plan, &policy, probe, scheduler)
 	}
 	raw, err := os.ReadFile(path + ".probe-observations.json")
-	if err != nil || strings.Contains(string(raw), "private") {
-		t.Fatal("failure diagnostics missing or containing upstream details", err)
-	}
+	testkit.Require(t, !(err != nil || strings.Contains(string(raw), "private")), "failure diagnostics missing or containing upstream details", err)
 	var observations []map[string]any
-	if json.Unmarshal(raw, &observations) != nil || len(observations) != 8 {
-		t.Fatal("failure history is not bounded")
-	}
+	testkit.Require(t, !(json.Unmarshal(raw, &observations) != nil || len(observations) != 8), "failure history is not bounded")
 	stat, err := os.Stat(path + ".probe-observations.json")
-	if err != nil || stat.Mode().Perm() != 0600 {
-		t.Fatal("failure observation permissions are not private", err)
-	}
+	testkit.Require(t, !(err != nil || stat.Mode().Perm() != 0600), "failure observation permissions are not private", err)
 	scheduler.path = path + "/unwritable/observation.json"
 	mustNoErr(t, os.WriteFile(path, []byte("block directory creation"), 0600))
 	facts := collectDNSReadinessFacts(context.Background(), &plan, &policy, probe, scheduler)
 	for _, fact := range facts {
-		if fact.Ready || fact.Reason != "probe_failed" {
-			t.Fatal("diagnostic persistence failure changed runtime facts", fact)
-		}
+		testkit.Require(t, !(fact.Ready || fact.Reason != "probe_failed"), "diagnostic persistence failure changed runtime facts", fact)
 	}
 }
 
@@ -246,9 +229,7 @@ func TestDNSReadinessProgressSurvivesShortObservationWindows(t *testing.T) {
 		cancel()
 	}
 	for _, requirement := range plan.Probes {
-		if seen[requirement.Hostname] != 1 {
-			t.Fatal("repeated queue head starved another requirement", seen)
-		}
+		testkit.Require(t, seen[requirement.Hostname] == 1, "repeated queue head starved another requirement", seen)
 	}
 }
 
@@ -273,22 +254,16 @@ func TestDNSProbeSweepDeadlineDoesNotEraseLiveRecoveryHistory(t *testing.T) {
 	}
 	previous := scheduler.collect(context.Background(), &plan, &policy, positive)
 	expiry := previous[0].Proof.ValidUntil
-	if !dnsAvailabilityRecovered(availability, previous[0], time.Minute, time.Now()) {
-		t.Fatal("fixture does not have mature recovery history")
-	}
+	testkit.Require(t, dnsAvailabilityRecovered(availability, previous[0], time.Minute, time.Now()), "fixture does not have mature recovery history")
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
 	defer cancel()
 	budget := scheduler.collect(ctx, &plan, &policy, func(ctx context.Context, _, _, _, _ string, _ time.Duration) (routeprobe.Proof, error) {
 		<-ctx.Done()
 		return routeprobe.Proof{}, errors.Join(routeprobe.ErrUnavailable, ctx.Err())
 	})
-	if budget[0].Ready || budget[0].Reason != "not_observed" || !scheduler.expires[requirement.ID].Equal(expiry) {
-		t.Fatal("sweep budget was mistaken for a new proof or an endpoint failure", budget)
-	}
+	testkit.Require(t, !(budget[0].Ready || budget[0].Reason != "not_observed" || !scheduler.expires[requirement.ID].Equal(expiry)), "sweep budget was mistaken for a new proof or an endpoint failure", budget)
 	retained := retainValidDNSReadinessFacts(&plan, &policy, previous, budget, time.Now())
-	if !retained[0].Proof.ValidUntil.Equal(expiry) || !dnsAvailabilityRecovered(availability, retained[0], time.Minute, time.Now()) {
-		t.Fatal("local budget loss displaced valid recovery history", retained)
-	}
+	testkit.Require(t, !(!retained[0].Proof.ValidUntil.Equal(expiry) || !dnsAvailabilityRecovered(availability, retained[0], time.Minute, time.Now())), "local budget loss displaced valid recovery history", retained)
 	if expired := retainValidDNSReadinessFacts(&plan, &policy, previous, budget, expiry); expired[0].Ready {
 		t.Fatal("sweep budget extended a proof beyond its original deadline", expired)
 	}
@@ -298,9 +273,7 @@ func TestDNSProbeSweepDeadlineDoesNotEraseLiveRecoveryHistory(t *testing.T) {
 	failed := scheduler.collect(context.Background(), &plan, &policy, func(context.Context, string, string, string, string, time.Duration) (routeprobe.Proof, error) {
 		return routeprobe.Proof{}, errors.Join(routeprobe.ErrUnavailable, context.DeadlineExceeded)
 	})
-	if failed[0].Reason != "probe_unavailable" {
-		t.Fatal("endpoint timeout was discarded as a local budget loss", failed)
-	}
+	testkit.Require(t, failed[0].Reason == "probe_unavailable", "endpoint timeout was discarded as a local budget loss", failed)
 	if renewed := scheduler.collect(context.Background(), &plan, &policy, positive); dnsAvailabilityRecovered(availability, renewed[0], time.Minute, time.Now()) {
 		t.Fatal("real endpoint timeout did not restart recovery", renewed)
 	}
@@ -359,27 +332,19 @@ func TestDNSReadinessBackoffIsConnectionScopedAndAssignmentBound(t *testing.T) {
 	}
 	collectDNSReadinessFacts(context.Background(), &plan, &policy, probe, scheduler.bind(assignment, nil))
 	first := unavailable.Load()
-	if first < 1 || first > int32(policy.MaxConcurrency) {
-		t.Fatal("failed physical target exceeded bounded in-flight attempts", first)
-	}
+	testkit.Require(t, !(first < 1 || first > int32(policy.MaxConcurrency)), "failed physical target exceeded bounded in-flight attempts", first)
 	facts := collectDNSReadinessFacts(context.Background(), &plan, &policy, probe, scheduler.bind(assignment, nil))
-	if unavailable.Load() != first || facts[2].Reason != "probe_failed" || facts[3].Reason != "probe_failed" {
-		t.Fatal("backoff failed or route rejection disabled a different hostname", facts)
-	}
+	testkit.Require(t, !(unavailable.Load() != first || facts[2].Reason != "probe_failed" || facts[3].Reason != "probe_failed"), "backoff failed or route rejection disabled a different hostname", facts)
 	assignment.FencingToken++
 	collectDNSReadinessFacts(context.Background(), &plan, &policy, probe, scheduler.bind(assignment, nil))
-	if unavailable.Load() <= first || unavailable.Load() > first+int32(policy.MaxConcurrency) {
-		t.Fatal("new assignment inherited old scheduling state")
-	}
+	testkit.Require(t, !(unavailable.Load() <= first || unavailable.Load() > first+int32(policy.MaxConcurrency)), "new assignment inherited old scheduling state")
 	scheduler.targets[plan.Probes[0].Address] = dnsProbeTargetState{retryAt: time.Now().Add(-time.Second), failures: 4}
 	var recovered atomic.Int32
 	collectDNSReadinessFacts(context.Background(), &plan, &policy, func(context.Context, string, string, string, string, time.Duration) (routeprobe.Proof, error) {
 		recovered.Add(1)
 		return routeprobe.Proof{}, errors.New("reachable route rejected")
 	}, scheduler)
-	if recovered.Load() != 4 || scheduler.targets[plan.Probes[0].Address].failures != 0 {
-		t.Fatal("recovered connection did not resume independent route checks")
-	}
+	testkit.Require(t, !(recovered.Load() != 4 || scheduler.targets[plan.Probes[0].Address].failures != 0), "recovered connection did not resume independent route checks")
 }
 
 func TestDNSReadinessRefreshPrioritizesExpiryWithoutStarvingUnobservedOrAgedWork(t *testing.T) {
@@ -420,9 +385,7 @@ func TestDNSReadinessRefreshPrioritizesExpiryWithoutStarvingUnobservedOrAgedWork
 				cancel()
 				return routeprobe.Proof{}, errors.New("synthetic rejection")
 			})
-			if first != want {
-				t.Fatal("expiry scheduling lost bounded fairness", scenario, first, want)
-			}
+			testkit.Require(t, first == want, "expiry scheduling lost bounded fairness", scenario, first, want)
 		})
 	}
 }
@@ -457,9 +420,7 @@ func TestDNSReadinessRefreshesProofNearExpiryBeforeUnobservedRoutes(t *testing.T
 		cancel()
 		return routeprobe.Proof{}, errors.New("synthetic probe")
 	})
-	if first != "primary.example.test" {
-		t.Fatalf("readiness scheduler spent its bounded window before refreshing the expiring primary: got %q", first)
-	}
+	testkit.Requiref(t, first == "primary.example.test", "readiness scheduler spent its bounded window before refreshing the expiring primary: got %q", first)
 }
 
 func TestDNSReadinessReportsBudgetExhaustionAndBindsEveryFactToSweep(t *testing.T) {
@@ -487,8 +448,6 @@ func TestDNSReadinessReportsBudgetExhaustionAndBindsEveryFactToSweep(t *testing.
 		t.Fatal("bounded exhaustion has no explicit causal observation", string(raw))
 	}
 	for _, fact := range facts {
-		if fact.Ready || fact.ObservationID != observations[0].ObservationID {
-			t.Fatal("diagnostic sweep fabricated readiness or lost fact association", fact)
-		}
+		testkit.Require(t, !(fact.Ready || fact.ObservationID != observations[0].ObservationID), "diagnostic sweep fabricated readiness or lost fact association", fact)
 	}
 }

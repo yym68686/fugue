@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"testing"
 )
 
@@ -20,20 +21,12 @@ func TestColdPostgresEndpointSurvivesEveryRender(t *testing.T) {
 		}
 		seen = true
 		selector := obj["spec"].(map[string]any)["selector"].(map[string]string)
-		if selector["cnpg.io/cluster"] != "restored-db" || selector["cnpg.io/instanceRole"] != "primary" {
-			t.Fatal(selector)
-		}
+		testkit.Require(t, !(selector["cnpg.io/cluster"] != "restored-db" || selector["cnpg.io/instanceRole"] != "primary"), selector)
 	}
-	if !seen {
-		t.Fatal("stable Service omitted")
-	}
-	if defaultRuntimePostgresEnv(pg)["DB_HOST"] != "original-db" {
-		t.Fatal("binding hostname changed")
-	}
+	testkit.Require(t, seen, "stable Service omitted")
+	testkit.Require(t, defaultRuntimePostgresEnv(pg)["DB_HOST"] == "original-db", "binding hostname changed")
 	if env := mergedRuntimeEnv(app); env["DATABASE_URL"] != "postgresql://custom:unchanged@original-db:5432/demo?sslmode=require" || env["DB_HOST"] != "original-db" {
 		t.Fatal("rendered consumer environment does not follow the stable endpoint")
 	}
-	if app.Spec.Env["DATABASE_URL"] != "postgresql://custom:unchanged@original-db-rw:5432/demo?sslmode=require" {
-		t.Fatal("rendering changed stored application intent")
-	}
+	testkit.Require(t, app.Spec.Env["DATABASE_URL"] == "postgresql://custom:unchanged@original-db-rw:5432/demo?sslmode=require", "rendering changed stored application intent")
 }

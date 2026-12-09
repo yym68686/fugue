@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -43,7 +44,5 @@ func TestLookupCountryCodeForPublicIPFallsBackAcrossProviders(t *testing.T) {
 
 	country, source, err := lookupCountryCodeForPublicIP(context.Background(), "203.0.113.10")
 	mustNoErr(t, err)
-	if country != "us" || source != "secondary" {
-		t.Fatalf("expected secondary fallback to return us, got country=%q source=%q", country, source)
-	}
+	testkit.Requiref(t, !(country != "us" || source != "secondary"), "expected secondary fallback to return us, got country=%q source=%q", country, source)
 }

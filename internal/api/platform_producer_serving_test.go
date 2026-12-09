@@ -20,6 +20,7 @@ import (
 	"fugue/internal/platformproducer/hostedpaths"
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestServingProducerProgressesRecoversAndDoesNotRetryFailedSource(t *testing.T) {
@@ -80,9 +81,7 @@ func TestImportEraWithdrawalCannotServeOrWaitForGrayTimeout(t *testing.T) {
 	mustNoErr(t, err)
 	parent := stored.ReleaseArtifact
 	withdrawals, err := server.trafficWithdrawals(parent, full)
-	if err != nil || len(withdrawals) != 1 || len(withdrawals[app.ID].paths) != 1 {
-		t.Fatalf("expected only the readiness withdrawal, got %v: %v", withdrawals, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(withdrawals) != 1 || len(withdrawals[app.ID].paths) != 1), "expected only the readiness withdrawal, got %v: %v", withdrawals, err)
 	// With unchanged identity and a real missing workload, withdrawal is still
 	// allowed. The import operation alone must not keep an unavailable route.
 	kube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -120,9 +119,7 @@ func TestImportEraWithdrawalCannotServeOrWaitForGrayTimeout(t *testing.T) {
 		t.Fatal("obsolete gray was not recovered immediately", err)
 	}
 	after, err := server.producedTrafficState("global")
-	if err != nil || after.full.ArtifactID != full.ID || after.full.ID == before.full.ID || after.gray.VerificationState != model.PlatformArtifactVerificationStateFailed || after.lkg.ArtifactID != full.ID {
-		t.Fatal("recovery did not republish the exact verified previous full", err)
-	}
+	testkit.Require(t, !(err != nil || after.full.ArtifactID != full.ID || after.full.ID == before.full.ID || after.gray.VerificationState != model.PlatformArtifactVerificationStateFailed || after.lkg.ArtifactID != full.ID), "recovery did not republish the exact verified previous full", err)
 }
 
 type servingProducerTestOptions struct{ signedInputGate, delayedShadow, legacyRecovery, expiredRecovery bool }
@@ -160,9 +157,7 @@ func TestDNSProducerKeepsShadowOnlyForRetryableAdmission(t *testing.T) {
 			policy := p
 			policy.PublicationRole = tc.role
 			release := model.PlatformArtifactRelease{ReleasedAt: now.Add(-tc.age)}
-			if keepDNSShadowForRetryableAdmission(policy, release, tc.stage, now) != tc.want {
-				t.Fatalf("incorrect shadow capture decision for %s", tc.name)
-			}
+			testkit.Requiref(t, keepDNSShadowForRetryableAdmission(policy, release, tc.stage, now) == tc.want, "incorrect shadow capture decision for %s", tc.name)
 		})
 	}
 }
@@ -182,24 +177,18 @@ func testServingProducerProgressesRecovers(t *testing.T, dynamic, supersede, gat
 	deferNewInput, admissions, completions := false, 0, 0
 	setDeferral := func(value bool) { deferNewInput = value }
 	defer func() {
-		if gated && !signedGate && (admissions == 0 || admissions != completions) {
-			t.Error("capture completion handle did not cover all admitted work", admissions, completions)
-		}
+		testkit.Check(t, !(gated && !signedGate && (admissions == 0 || admissions != completions)), "capture completion handle did not cover all admitted work", admissions, completions)
 	}()
 	seedInventory := func() {
 		if gated && !signedGate {
 			server.testProducerCaptureAdmission = func(ctx context.Context, scope string, policy model.PlatformPublicationPrecondition) (func(context.Context) error, bool, error) {
-				if scope != platformproducer.Scope || policy.ArtifactID == "" || policy.ContentHash == "" || policy.ReleaseID == "" || policy.FencingToken < 1 {
-					t.Fatal("capture gate lost exact signed authority")
-				}
+				testkit.Require(t, !(scope != platformproducer.Scope || policy.ArtifactID == "" || policy.ContentHash == "" || policy.ReleaseID == "" || policy.FencingToken < 1), "capture gate lost exact signed authority")
 				if deferNewInput {
 					return nil, true, nil
 				}
 				admissions++
 				return func(ctx context.Context) error {
-					if ctx.Err() != nil {
-						t.Fatal("capture finish inherited a canceled work context")
-					}
+					testkit.Require(t, ctx.Err() == nil, "capture finish inherited a canceled work context")
 					completions++
 					return nil
 				}, false, nil
@@ -220,9 +209,7 @@ func testServingProducerProgressesRecovers(t *testing.T, dynamic, supersede, gat
 		raw, err := json.Marshal(value)
 		mustNoErr(t, err)
 		var content map[string]any
-		if err = json.Unmarshal(raw, &content); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, json.Unmarshal(raw, &content))
 		a, err := state.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: kind, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: scope}, Generation: gen, Content: content})
 		mustNoErr(t, err)
 		a, err = state.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "test", Pass: true}})
@@ -258,9 +245,7 @@ func testServingProducerProgressesRecovers(t *testing.T, dynamic, supersede, gat
 			}
 			if value {
 				a, r, found, err := state.GetActivePlatformArtifact(model.PlatformArtifactKindPolicySnapshot, platformproducer.Scope, "shadow")
-				if err != nil || !found {
-					t.Fatal(err)
-				}
+				testkit.Require(t, !(err != nil || !found), err)
 				at, id := time.Now().UTC().Add(-time.Second), model.NewID("finite")
 				request := platformproducer.CaptureDeferralRequest{SchemaVersion: platformproducer.CaptureDeferralSchema, OperationID: id, RequestedAt: at, ExpiresAt: at.Add(20 * time.Minute), Authorities: []platformproducer.CaptureDeferralAuthority{{Scope: a.ScopeKey, Policy: model.PlatformPublicationPrecondition{ArtifactID: a.ID, ContentHash: a.ContentHash, ReleaseID: r.ID, FencingToken: r.FencingToken}}}}
 				digest, _ := request.Digest()
@@ -288,25 +273,19 @@ func testServingProducerProgressesRecovers(t *testing.T, dynamic, supersede, gat
 		}
 	}
 	if gated {
-		if server.producerCapture.Admission() != nil {
-			t.Fatal("uninstalled durable bridge admitted work")
-		}
+		testkit.Require(t, server.producerCapture.Admission() == nil, "uninstalled durable bridge admitted work")
 		canceled, cancel := context.WithCancel(ctx)
 		_, err := server.reconcilePlatformConfigurationWithCapture(canceled, func(context.Context, model.Principal) (platformIntentProjectionResponse, error) {
 			cancel()
 			return platformIntentProjectionResponse{}, context.Canceled
 		})
 		cancel()
-		if !errors.Is(err, context.Canceled) || !signedGate && (admissions != 1 || completions != 1) {
-			t.Fatal("canceled capture did not finish through independent bounded exit", admissions, completions, err)
-		}
+		testkit.Require(t, !(!errors.Is(err, context.Canceled) || !signedGate && (admissions != 1 || completions != 1)), "canceled capture did not finish through independent bounded exit", admissions, completions, err)
 	}
 	active := func(channel string) (model.PlatformArtifact, model.PlatformArtifactRelease) {
 		t.Helper()
 		a, r, found, err := state.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, "global", channel)
-		if err != nil || !found {
-			t.Fatal("active", channel, err)
-		}
+		testkit.Require(t, !(err != nil || !found), "active", channel, err)
 		return a, r
 	}
 	verify := func(r model.PlatformArtifactRelease, initial bool) {
@@ -370,17 +349,13 @@ func testServingProducerProgressesRecovers(t *testing.T, dynamic, supersede, gat
 			t.Fatal(err)
 		}
 		_, resumed := active("gray")
-		if resumed.ArtifactID != waiting.ID {
-			t.Fatal("shadow was replaced instead of resumed")
-		}
+		testkit.Require(t, resumed.ArtifactID == waiting.ID, "shadow was replaced instead of resumed")
 	} else {
 		reconcile()
 	}
 	candidate, nextGray := active("gray")
 	_, shadow = active("shadow")
-	if nextGray.ArtifactID == first.ID {
-		t.Fatal("new source not staged")
-	}
+	testkit.Require(t, nextGray.ArtifactID != first.ID, "new source not staged")
 	setDeferral(gated)
 	// Observation refresh must not re-enter the publishable projection's
 	// business readiness gates. Exercise the actual queue, even when its public
@@ -391,31 +366,19 @@ func testServingProducerProgressesRecovers(t *testing.T, dynamic, supersede, gat
 		t.Fatal("pending quality refresh re-entered configuration capture")
 		return platformIntentProjectionResponse{}, errors.New("business publication inputs not ready")
 	}, func(policy platformproducer.Policy, release model.PlatformArtifactRelease) {
-		if release.ID != authority.ID || !hostedpaths.CaptureAllowed(platformproducer.Scope, policy) {
-			t.Fatal("host work borrowed another producer")
-		}
+		testkit.Require(t, !(release.ID != authority.ID || !hostedpaths.CaptureAllowed(platformproducer.Scope, policy)), "host work borrowed another producer")
 		hostWakeups++
 	})
-	if refreshErr != nil {
-		t.Fatal(refreshErr)
-	}
-	if hostWakeups != 1 {
-		t.Fatal("pending gray suppressed the independent host wakeup")
-	}
+	testkit.Require(t, refreshErr == nil, refreshErr)
+	testkit.Require(t, hostWakeups == 1, "pending gray suppressed the independent host wakeup")
 	if dynamic {
-		if len(beforeAttempts) == 0 {
-			t.Fatal("fixture has no dynamic observation job")
-		}
+		testkit.Require(t, len(beforeAttempts) != 0, "fixture has no dynamic observation job")
 		for key, before := range beforeAttempts {
-			if !server.dynamicQuality.Attempt(key).At.After(before) {
-				t.Fatal("pending publication stopped observation refresh", key)
-			}
+			testkit.Require(t, server.dynamicQuality.Attempt(key).At.After(before), "pending publication stopped observation refresh", key)
 		}
 		changed := p
 		changed.DNSPolicyDigest = "sha256:untrusted"
-		if server.refreshPendingProducerQuality(ctx, changed) == nil {
-			t.Fatal("quality refresh accepted a different pinned policy digest")
-		}
+		testkit.Require(t, server.refreshPendingProducerQuality(ctx, changed) != nil, "quality refresh accepted a different pinned policy digest")
 		single := *p.Serving
 		single.SinglePublication = true
 		changed = p
@@ -431,17 +394,13 @@ func testServingProducerProgressesRecovers(t *testing.T, dynamic, supersede, gat
 	_, pendingGray := active("gray")
 	_, pendingFull := active("full")
 	unchangedLKG, err := state.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, "global")
-	if err != nil || pendingShadow.ID != shadow.ID || pendingGray.ID != nextGray.ID || pendingFull.ID != full.ID || unchangedLKG == nil || unchangedLKG.ArtifactID != first.ID {
-		t.Fatal("quality refresh changed publication or LKG", err)
-	}
+	testkit.Require(t, !(err != nil || pendingShadow.ID != shadow.ID || pendingGray.ID != nextGray.ID || pendingFull.ID != full.ID || unchangedLKG == nil || unchangedLKG.ArtifactID != first.ID), "quality refresh changed publication or LKG", err)
 	age(full.ID, 10)
 	age(shadow.ID, 5)
 	age(nextGray.ID, 2)
 	reconcile()
 	_, unchanged := active("full")
-	if unchanged.ID != full.ID {
-		t.Fatal("shadow facts promoted full")
-	}
+	testkit.Require(t, unchanged.ID == full.ID, "shadow facts promoted full")
 	report(candidate, nextGray)
 	server = NewServer(state, auth.New(state, ""), nil, config)
 	if legacyRecovery {
@@ -451,28 +410,20 @@ func testServingProducerProgressesRecovers(t *testing.T, dynamic, supersede, gat
 	assertProducerRejectsRetiredDNSBackend(t, server, path, authority)
 	reconcile()
 	_, nextFull := active("full")
-	if nextFull.ArtifactID != candidate.ID {
-		t.Fatal("restart lost gray cursor")
-	}
+	testkit.Require(t, nextFull.ArtifactID == candidate.ID, "restart lost gray cursor")
 	baselineProjection := platformIntentProjectionResponse{Intent: platformconfig.PlatformIntent{Scope: "global"}}
 	mustNoErr(t, server.preservePublishedDynamicOrder(&baselineProjection, nil))
 	stillPending, pendingErr := state.GetPlatformArtifactRelease(nextFull.ID)
-	if pendingErr != nil || stillPending.VerificationState == model.PlatformArtifactVerificationStateVerified {
-		t.Fatal("quality capture changed pending publication authority", stillPending, pendingErr)
-	}
+	testkit.Require(t, !(pendingErr != nil || stillPending.VerificationState == model.PlatformArtifactVerificationStateVerified), "quality capture changed pending publication authority", stillPending, pendingErr)
 	age(nextFull.ID, 2)
 	reconcile()
 	lkg, err := state.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, "global")
-	if err != nil || lkg.ArtifactID != first.ID {
-		t.Fatal("old gray facts verified full", err)
-	}
+	testkit.Require(t, !(err != nil || lkg.ArtifactID != first.ID), "old gray facts verified full", err)
 	report(candidate, nextFull)
 	assertProducerRejectsRetiredDNSBackend(t, server, path, authority)
 	reconcile()
 	lkg, err = state.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, "global")
-	if err != nil || lkg.ArtifactID != candidate.ID {
-		t.Fatal("full was not verified", err)
-	}
+	testkit.Require(t, !(err != nil || lkg.ArtifactID != candidate.ID), "full was not verified", err)
 	if gated {
 		// With no pending safety work, the same gate now refuses the actual
 		// new-input boundary. Pending progression above crossed a server restart
@@ -486,9 +437,7 @@ func testServingProducerProgressesRecovers(t *testing.T, dynamic, supersede, gat
 		}
 		_, sameShadow := active("shadow")
 		_, sameFull := active("full")
-		if admissions != before || completions != priorCompletions || sameShadow.ID != shadow.ID || sameFull.ID != nextFull.ID {
-			t.Fatal("deferral changed a publication or admitted new input")
-		}
+		testkit.Require(t, !(admissions != before || completions != priorCompletions || sameShadow.ID != shadow.ID || sameFull.ID != nextFull.ID), "deferral changed a publication or admitted new input")
 		setDeferral(false)
 	}
 	// Refresh under the same source creates another candidate. A failed full
@@ -504,9 +453,7 @@ func testServingProducerProgressesRecovers(t *testing.T, dynamic, supersede, gat
 	report(failed, badGray)
 	reconcile()
 	_, badFull := active("full")
-	if badFull.ArtifactID != failed.ID {
-		t.Fatal("refresh did not promote")
-	}
+	testkit.Require(t, badFull.ArtifactID == failed.ID, "refresh did not promote")
 	age(badGray.ID, 120)
 	age(badFull.ID, 61)
 	invalid, err := state.ValidatePlatformArtifact(failed.ID, []model.PlatformArtifactValidationResult{{Name: "failed candidate validation", Pass: false}})
@@ -517,24 +464,16 @@ func testServingProducerProgressesRecovers(t *testing.T, dynamic, supersede, gat
 
 	reconcile()
 	_, recovered := active("full")
-	if recovered.ArtifactID != candidate.ID || recovered.ID == nextFull.ID {
-		t.Fatal("failed full was not recovered")
-	}
+	testkit.Require(t, !(recovered.ArtifactID != candidate.ID || recovered.ID == nextFull.ID), "failed full was not recovered")
 	blocked, err := server.producedSourcePreviouslyFailed("global", authority.ID, failed.Metadata[platformproducer.SourceDigestMetadata])
-	if err != nil || !blocked {
-		t.Fatal("failed source not blocked", err)
-	}
+	testkit.Require(t, !(err != nil || !blocked), "failed source not blocked", err)
 	// Invalid failed shadow should not prevent a later changed policy from
 	// recovering; the same authority/source stays frozen without another rollout.
 	reconcile()
 	_, still := active("gray")
-	if still.ID != badGray.ID {
-		t.Fatal("same source retried")
-	}
+	testkit.Require(t, still.ID == badGray.ID, "same source retried")
 	_, pendingRecovery := active("full")
-	if pendingRecovery.VerificationState != model.PlatformArtifactVerificationStateServingUnverified {
-		t.Fatal("historical baseline facts verified a new recovery fence")
-	}
+	testkit.Require(t, pendingRecovery.VerificationState == model.PlatformArtifactVerificationStateServingUnverified, "historical baseline facts verified a new recovery fence")
 	if expiredRecovery {
 		captureChangedInput := func(ctx context.Context, principal model.Principal) (platformIntentProjectionResponse, error) {
 			projection, err := server.capturePlatformIntentForProducer(ctx, principal, p)
@@ -560,51 +499,37 @@ func testServingProducerProgressesRecovers(t *testing.T, dynamic, supersede, gat
 			}
 		}
 		check()
-		if captureCalls != 0 {
-			t.Fatal("changed input interrupted the recovery verification window")
-		}
+		testkit.Require(t, captureCalls == 0, "changed input interrupted the recovery verification window")
 		age(recovered.ID, 61)
 		reconcile()
 		_, unchanged := active("gray")
-		if unchanged.ID != badGray.ID {
-			t.Fatal("expired recovery allowed the failed source to be retried")
-		}
+		testkit.Require(t, unchanged.ID == badGray.ID, "expired recovery allowed the failed source to be retried")
 		server = NewServer(state, auth.New(state, ""), nil, config)
 		seedInventory()
 		check()
 		repair, fresh := active("gray")
 		_, pending := active("full")
 		verified, err := state.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, "global")
-		if captureCalls != 1 || fresh.ID == badGray.ID ||
+		testkit.Require(t, !(captureCalls != 1 || fresh.ID == badGray.ID ||
 			repair.Metadata[platformproducer.PolicyReleaseMetadata] != authority.ID ||
-			repair.Metadata["compiler_version"] != platformconfig.CompactOnlyInputCompilerVersion {
-			t.Fatal("changed current-compiler input remained blocked on exact same-authority recovery")
-		}
-		if err != nil || pending.ID != recovered.ID || pending.VerificationState != model.PlatformArtifactVerificationStateServingUnverified ||
-			verified == nil || verified.VerifiedByReleaseID != nextFull.ID {
-			t.Fatal("staging changed traffic or fabricated LKG evidence", err)
-		}
+			repair.Metadata["compiler_version"] != platformconfig.CompactOnlyInputCompilerVersion), "changed current-compiler input remained blocked on exact same-authority recovery")
+		testkit.Require(t, !(err != nil || pending.ID != recovered.ID || pending.VerificationState != model.PlatformArtifactVerificationStateServingUnverified ||
+			verified == nil || verified.VerifiedByReleaseID != nextFull.ID), "staging changed traffic or fabricated LKG evidence", err)
 		_, repairShadow := active("shadow")
 		age(repairShadow.ID, 5)
 		age(fresh.ID, 2)
 		reconcile()
 		_, noGrayProof := active("full")
-		if noGrayProof.ID != recovered.ID {
-			t.Fatal("successor bypassed the gray convergence gate")
-		}
+		testkit.Require(t, noGrayProof.ID == recovered.ID, "successor bypassed the gray convergence gate")
 		report(repair, fresh)
 		reconcile()
 		_, promoted := active("full")
-		if promoted.ArtifactID != repair.ID || promoted.VerificationState != model.PlatformArtifactVerificationStateServingUnverified {
-			t.Fatal("fresh gray evidence did not advance the successor")
-		}
+		testkit.Require(t, !(promoted.ArtifactID != repair.ID || promoted.VerificationState != model.PlatformArtifactVerificationStateServingUnverified), "fresh gray evidence did not advance the successor")
 		age(promoted.ID, 2)
 		report(repair, promoted)
 		reconcile()
 		verified, err = state.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, "global")
-		if err != nil || verified == nil || verified.VerifiedByReleaseID != promoted.ID {
-			t.Fatal("successor did not become LKG with fresh full evidence", err)
-		}
+		testkit.Require(t, !(err != nil || verified == nil || verified.VerifiedByReleaseID != promoted.ID), "successor did not become LKG with fresh full evidence", err)
 		return
 	}
 	age(recovered.ID, 61)
@@ -620,27 +545,19 @@ func testServingProducerProgressesRecovers(t *testing.T, dynamic, supersede, gat
 		seedInventory()
 		reconcile()
 		repair, fresh := active("gray")
-		if fresh.ID == badGray.ID || repair.Metadata[platformproducer.PolicyReleaseMetadata] != repairAuthority.ID {
-			t.Fatal("new authority remained blocked on unavailable recovery")
-		}
-		if legacyRecovery && (repair.Metadata["compiler_version"] != platformconfig.CompactOnlyInputCompilerVersion || candidate.Metadata["compiler_version"] == platformconfig.CompactOnlyInputCompilerVersion) {
-			t.Fatal("fixture did not replace a legacy rollback with actual v38 compilation")
-		}
+		testkit.Require(t, !(fresh.ID == badGray.ID || repair.Metadata[platformproducer.PolicyReleaseMetadata] != repairAuthority.ID), "new authority remained blocked on unavailable recovery")
+		testkit.Require(t, !(legacyRecovery && (repair.Metadata["compiler_version"] != platformconfig.CompactOnlyInputCompilerVersion || candidate.Metadata["compiler_version"] == platformconfig.CompactOnlyInputCompilerVersion)), "fixture did not replace a legacy rollback with actual v38 compilation")
 		_, repairShadow := active("shadow")
 		age(repairShadow.ID, 5)
 		age(fresh.ID, 2)
 		reconcile()
 		_, pending := active("full")
 		unchangedLKG, err := state.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, "global")
-		if err != nil || pending.ID != recovered.ID || pending.VerificationState != model.PlatformArtifactVerificationStateServingUnverified || unchangedLKG.VerifiedByReleaseID == recovered.ID {
-			t.Fatal("repair fabricated recovery evidence or promoted without fresh gray ACK", err)
-		}
+		testkit.Require(t, !(err != nil || pending.ID != recovered.ID || pending.VerificationState != model.PlatformArtifactVerificationStateServingUnverified || unchangedLKG.VerifiedByReleaseID == recovered.ID), "repair fabricated recovery evidence or promoted without fresh gray ACK", err)
 		report(repair, fresh)
 		reconcile()
 		_, repairedFull := active("full")
-		if repairedFull.ArtifactID != repair.ID || repairedFull.ID == recovered.ID {
-			t.Fatal("fresh gray evidence did not advance repair")
-		}
+		testkit.Require(t, !(repairedFull.ArtifactID != repair.ID || repairedFull.ID == recovered.ID), "fresh gray evidence did not advance repair")
 		return
 	}
 	report(candidate, recovered)
@@ -650,21 +567,15 @@ func testServingProducerProgressesRecovers(t *testing.T, dynamic, supersede, gat
 	seedInventory()
 	reconcile()
 	_, verifiedRecovery := active("full")
-	if verifiedRecovery.ID != recovered.ID || verifiedRecovery.VerificationState != model.PlatformArtifactVerificationStateVerified {
-		t.Fatal("recovery publication remained unverified", verifiedRecovery.VerificationState)
-	}
+	testkit.Require(t, !(verifiedRecovery.ID != recovered.ID || verifiedRecovery.VerificationState != model.PlatformArtifactVerificationStateVerified), "recovery publication remained unverified", verifiedRecovery.VerificationState)
 	lkg, err = state.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, "global")
-	if err != nil || lkg == nil || lkg.VerifiedByReleaseID != recovered.ID {
-		t.Fatal("recovery LKG was not bound to the new publication", err)
-	}
+	testkit.Require(t, !(err != nil || lkg == nil || lkg.VerifiedByReleaseID != recovered.ID), "recovery LKG was not bound to the new publication", err)
 	p.Generation = "producer-three"
 	activate()
 	setDeferral(false)
 	reconcile()
 	_, fresh := active("gray")
-	if fresh.ID == badGray.ID {
-		t.Fatal("new authority remained blocked")
-	}
+	testkit.Require(t, fresh.ID != badGray.ID, "new authority remained blocked")
 }
 
 func reportServingProducerAPI(t *testing.T, s *Server, parent model.PlatformArtifact, r model.PlatformArtifactRelease) {

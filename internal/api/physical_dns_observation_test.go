@@ -14,6 +14,7 @@ import (
 	"fugue/internal/dnsserver"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -106,9 +107,7 @@ func TestPhysicalDNSObservationBindsExactWireAnswerAndTime(t *testing.T) {
 	match := func(receipt dnsserver.DNSDecisionReceipt) bool {
 		return physicalDNSObservationMatches(receipt, base.NodeID, base.Hostname, base.QueryID, dns.RcodeSuccess, base.RRSet, now, now.Add(time.Second))
 	}
-	if !match(base) {
-		t.Fatal("exact wire response rejected")
-	}
+	testkit.Require(t, match(base), "exact wire response rejected")
 	for _, edit := range []func(*dnsserver.DNSDecisionReceipt){
 		func(value *dnsserver.DNSDecisionReceipt) { value.NodeID = "dns-b" },
 		func(value *dnsserver.DNSDecisionReceipt) { value.Hostname = "other.example.test" },
@@ -125,9 +124,7 @@ func TestPhysicalDNSObservationBindsExactWireAnswerAndTime(t *testing.T) {
 	} {
 		changed := base
 		edit(&changed)
-		if match(changed) {
-			t.Fatal("unrelated or changed answer accepted", changed)
-		}
+		testkit.Require(t, !match(changed), "unrelated or changed answer accepted", changed)
 	}
 }
 
@@ -140,9 +137,7 @@ func TestPhysicalDNSProbeRejectsUnreplayableAndUnavailableAnswers(t *testing.T) 
 			defer cancel()
 			exchange := func(ctx context.Context, query *dns.Msg, address string) (*dns.Msg, time.Duration, error) {
 				calls++
-				if query.RecursionDesired || len(query.Extra) != 0 || query.Question[0].Qtype != dns.TypeA || address != "8.8.4.4:53" {
-					t.Fatal("query changed scope or destination", query, address)
-				}
+				testkit.Require(t, !(query.RecursionDesired || len(query.Extra) != 0 || query.Question[0].Qtype != dns.TypeA || address != "8.8.4.4:53"), "query changed scope or destination", query, address)
 				response := new(dns.Msg)
 				response.SetReply(query)
 				response.Authoritative = true

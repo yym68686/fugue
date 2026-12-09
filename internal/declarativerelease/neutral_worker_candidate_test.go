@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"fugue/internal/edgetopology"
+	"fugue/internal/testkit"
 )
 
 func TestNeutralWorkerCandidateCannotReplaceLegacyIdentityOrTransport(t *testing.T) {
@@ -37,61 +38,43 @@ func TestNeutralWorkerCandidateCannotReplaceLegacyIdentityOrTransport(t *testing
 				continue
 			}
 			checked++
-			if component.Transition != nil || component.Delivery != nil {
-				t.Fatal("isolated worker must not invoke a retained Front transition")
-			}
+			testkit.Require(t, !(component.Transition != nil || component.Delivery != nil), "isolated worker must not invoke a retained Front transition")
 			cell := meta["labels"].(map[string]any)["fugue.io/authority-cell-id"].(string)
 			template := item["spec"].(map[string]any)["template"].(map[string]any)
 			annotations = template["metadata"].(map[string]any)["annotations"].(map[string]any)
 			var identity map[string]any
-			if annotations["fugue.io/edge-heartbeat-fenced"] != "true" || json.Unmarshal([]byte(annotations["fugue.pro/consumer-identity"].(string)), &identity) != nil || identity["authority_id"] != cell || identity["component"] != "edge-worker" {
-				t.Fatal("candidate has no fenced cell identity")
-			}
+			testkit.Require(t, !(annotations["fugue.io/edge-heartbeat-fenced"] != "true" || json.Unmarshal([]byte(annotations["fugue.pro/consumer-identity"].(string)), &identity) != nil || identity["authority_id"] != cell || identity["component"] != "edge-worker"), "candidate has no fenced cell identity")
 			spec := template["spec"].(map[string]any)
 			selector := spec["nodeSelector"].(map[string]any)
-			if len(selector) != 1 || spec["hostNetwork"] == true || spec["automountServiceAccountToken"] != false {
-				t.Fatal("candidate placement or credentials are implicit")
-			}
+			testkit.Require(t, !(len(selector) != 1 || spec["hostNetwork"] == true || spec["automountServiceAccountToken"] != false), "candidate placement or credentials are implicit")
 			member := false
 			for _, edge := range topology.Edges {
 				member = member || selector["kubernetes.io/hostname"] == edge.ID && edge.AuthorityCellID == cell
 			}
-			if !member {
-				t.Fatal("candidate does not belong to its declared cell")
-			}
+			testkit.Require(t, member, "candidate does not belong to its declared cell")
 			for _, raw := range spec["containers"].([]any) {
 				container := raw.(map[string]any)
 				for _, raw := range container["ports"].([]any) {
-					if raw.(map[string]any)["hostPort"] != nil {
-						t.Fatal("candidate owns a public host port")
-					}
+					testkit.Require(t, raw.(map[string]any)["hostPort"] == nil, "candidate owns a public host port")
 				}
 				for _, raw := range container["env"].([]any) {
 					env := raw.(map[string]any)
-					if env["name"] == "FUGUE_EDGE_TOKEN" || env["name"] == "FUGUE_EDGE_DESIRED_STATE_URL" {
-						t.Fatal("candidate has legacy Core identity")
-					}
+					testkit.Require(t, !(env["name"] == "FUGUE_EDGE_TOKEN" || env["name"] == "FUGUE_EDGE_DESIRED_STATE_URL"), "candidate has legacy Core identity")
 				}
 			}
 			state, podIdentity := false, false
 			for _, raw := range spec["volumes"].([]any) {
 				volume := raw.(map[string]any)
-				if volume["hostPath"] != nil {
-					t.Fatal("candidate shares host authority or legacy credentials")
-				}
+				testkit.Require(t, volume["hostPath"] == nil, "candidate shares host authority or legacy credentials")
 				if volume["name"] == "cell-state" {
 					state = volume["persistentVolumeClaim"].(map[string]any)["claimName"] == component.Workload.Name+"-state"
 				}
 				podIdentity = podIdentity || volume["name"] == "platform-consumer-identity" && volume["projected"] != nil
 				if volume["name"] == "route-reader" || volume["name"] == "bundle-verifier" || volume["name"] == "inventory-identity" {
-					if !strings.HasPrefix(volume["secret"].(map[string]any)["secretName"].(string), "fugue-"+cell+"-") {
-						t.Fatal("candidate shares legacy cell credentials")
-					}
+					testkit.Require(t, strings.HasPrefix(volume["secret"].(map[string]any)["secretName"].(string), "fugue-"+cell+"-"), "candidate shares legacy cell credentials")
 				}
 			}
-			if !state || !podIdentity {
-				t.Fatal("candidate state or Pod identity is absent")
-			}
+			testkit.Require(t, !(!state || !podIdentity), "candidate state or Pod identity is absent")
 			for _, r := range items {
 				switch r["kind"] {
 				case "Service":
@@ -122,7 +105,5 @@ func TestNeutralWorkerCandidateCannotReplaceLegacyIdentityOrTransport(t *testing
 			}
 		}
 	}
-	if checked == 0 {
-		t.Fatal("neutral worker candidate declaration is absent")
-	}
+	testkit.Require(t, checked != 0, "neutral worker candidate declaration is absent")
 }

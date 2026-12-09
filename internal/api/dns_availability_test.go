@@ -9,6 +9,7 @@ import (
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestDNSAvailabilityBaselineRetainsIndependentConstraintsAndNoQualityEvidence(t *testing.T) {
@@ -24,28 +25,18 @@ func TestDNSAvailabilityBaselineRetainsIndependentConstraintsAndNoQualityEvidenc
 		if rule.Hostname != "app.example.test" {
 			continue
 		}
-		if rule.PhysicalOrder == nil || !reflect.DeepEqual(rule.PhysicalOrder.OrderedEdgeIDs, []string{"edge-b", "edge-a"}) {
-			t.Fatal("availability added an unauthorized node", rule)
-		}
+		testkit.Require(t, !(rule.PhysicalOrder == nil || !reflect.DeepEqual(rule.PhysicalOrder.OrderedEdgeIDs, []string{"edge-b", "edge-a"})), "availability added an unauthorized node", rule)
 	}
 	for _, fact := range projection.RuntimeSnapshot.DNSSelections {
-		if fact.PhysicalSelection != nil || len(fact.PhysicalEvidence) != 0 || fact.Reason != "availability_only_quality_unavailable" {
-			t.Fatal("manufactured quality success", fact)
-		}
+		testkit.Require(t, !(fact.PhysicalSelection != nil || len(fact.PhysicalEvidence) != 0 || fact.Reason != "availability_only_quality_unavailable"), "manufactured quality success", fact)
 	}
 	after, _ := json.Marshal(projection.Intent)
-	if string(before) != string(after) {
-		t.Fatal("availability changed route, tenant or static DNS intent")
-	}
+	testkit.Require(t, string(before) == string(after), "availability changed route, tenant or static DNS intent")
 	// Unknown or non-owned names are rejected atomically.
 	before, _ = json.Marshal(projection)
-	if applyDNSAvailabilityBaseline(&projection, "foreign.example.test", policy) == nil {
-		t.Fatal("unowned fallback accepted")
-	}
+	testkit.Require(t, applyDNSAvailabilityBaseline(&projection, "foreign.example.test", policy) != nil, "unowned fallback accepted")
 	after, _ = json.Marshal(projection)
-	if string(before) != string(after) {
-		t.Fatal("failed fallback partially changed projection")
-	}
+	testkit.Require(t, string(before) == string(after), "failed fallback partially changed projection")
 }
 
 func TestContinuityAvailabilityRetainsBoundedVerifiedOrderWithoutRenewal(t *testing.T) {

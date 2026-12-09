@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -23,13 +24,9 @@ func TestOperationWatchOnceRendersMonitorSnapshot(t *testing.T) {
 	stdout, _, err := runMonitorCommand(server.URL, "operation", "watch", "op_123", "--once", "--sort", "STATUS")
 	mustNoErr(t, err)
 	for _, want := range []string{"┌ Operation op_123", "operation_id=op_123", "status=running", "timeline", "q quit", "resume=fugue operation watch op_123"} {
-		if !strings.Contains(stdout, want) {
-			t.Fatalf("expected stdout to contain %q, got %q", want, stdout)
-		}
+		testkit.Requiref(t, strings.Contains(stdout, want), "expected stdout to contain %q, got %q", want, stdout)
 	}
-	if strings.Contains(stdout, "\x1b") {
-		t.Fatalf("expected --color never output without ANSI, got %q", stdout)
-	}
+	testkit.Requiref(t, !strings.Contains(stdout, "\x1b"), "expected --color never output without ANSI, got %q", stdout)
 }
 
 func TestProjectWatchOnceRendersMonitorSnapshot(t *testing.T) {
@@ -41,9 +38,7 @@ func TestProjectWatchOnceRendersMonitorSnapshot(t *testing.T) {
 	stdout, _, err := runMonitorCommand(server.URL, "project", "watch", "demo", "--once", "--filter", "web")
 	mustNoErr(t, err)
 	for _, want := range []string{"┌ Project demo", "project=demo", "apps=1", "web", "operations", "resume=fugue project watch demo"} {
-		if !strings.Contains(stdout, want) {
-			t.Fatalf("expected stdout to contain %q, got %q", want, stdout)
-		}
+		testkit.Requiref(t, strings.Contains(stdout, want), "expected stdout to contain %q, got %q", want, stdout)
 	}
 }
 
@@ -56,19 +51,13 @@ func TestAdminClusterTopOnceAndJSON(t *testing.T) {
 	stdout, _, err := runMonitorCommand(server.URL, "admin", "cluster", "top", "--once", "--search", "gcp1")
 	mustNoErr(t, err)
 	for _, want := range []string{"┌ Admin cluster top", "nodes=1 ready=1", "control_plane=ready", "gcp1", "node policy", "deploy_workflow=ci.yml"} {
-		if !strings.Contains(stdout, want) {
-			t.Fatalf("expected stdout to contain %q, got %q", want, stdout)
-		}
+		testkit.Requiref(t, strings.Contains(stdout, want), "expected stdout to contain %q, got %q", want, stdout)
 	}
 
 	stdout, _, err = runMonitorCommand(server.URL, "admin", "cluster", "top", "--once")
 	mustNoErr(t, err)
-	if !strings.Contains(stdout, "deadbeefcafe") {
-		t.Fatalf("expected stdout to contain short control-plane version, got %q", stdout)
-	}
-	if strings.Contains(stdout, "deadbeefcafebabefeed1234567890abcdef1234") {
-		t.Fatalf("expected stdout to hide full control-plane version in human output, got %q", stdout)
-	}
+	testkit.Requiref(t, strings.Contains(stdout, "deadbeefcafe"), "expected stdout to contain short control-plane version, got %q", stdout)
+	testkit.Requiref(t, !strings.Contains(stdout, "deadbeefcafebabefeed1234567890abcdef1234"), "expected stdout to hide full control-plane version in human output, got %q", stdout)
 
 	stdout, _, err = runMonitorCommand(server.URL, "--json", "admin", "cluster", "top")
 	mustNoErr(t, err)
@@ -81,9 +70,7 @@ func TestAdminClusterTopOnceAndJSON(t *testing.T) {
 		} `json:"runtimes"`
 	}
 	mustNoErr(t, json.Unmarshal([]byte(stdout), &payload))
-	if len(payload.ClusterNodes) != 1 || payload.ClusterNodes[0].Name != "gcp1" || len(payload.Runtimes) != 1 {
-		t.Fatalf("unexpected JSON payload: %+v", payload)
-	}
+	testkit.Requiref(t, !(len(payload.ClusterNodes) != 1 || payload.ClusterNodes[0].Name != "gcp1" || len(payload.Runtimes) != 1), "unexpected JSON payload: %+v", payload)
 }
 
 func runMonitorCommand(baseURL string, args ...string) (string, string, error) {

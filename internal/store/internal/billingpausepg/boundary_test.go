@@ -1,6 +1,7 @@
 package billingpausepg
 
 import (
+	"fugue/internal/testkit"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -34,13 +35,9 @@ func TestBillingPauseWritesStayInTheirRepository(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if write.Match(source) {
-				t.Errorf("%s: billing hold episodes must be changed through their transaction repository", relative)
-			}
+			testkit.Checkf(t, !write.Match(source), "%s: billing hold episodes must be changed through their transaction repository", relative)
 			return nil
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 	}
 }

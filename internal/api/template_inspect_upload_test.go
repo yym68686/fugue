@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"fugue/internal/auth"
+	"fugue/internal/testkit"
 )
 
 func TestInspectUploadTemplateReturnsComposeInspection(t *testing.T) {
@@ -73,35 +74,23 @@ services:
 	}
 	mustDecodeJSON(t, recorder, &response)
 
-	if response.Upload.ArchiveFilename != "demo-stack.tgz" {
-		t.Fatalf("expected archive filename demo-stack.tgz, got %+v", response.Upload)
-	}
-	if response.Upload.DefaultAppName != "demo-stack" || response.Upload.SourceKind != "compose" || response.Upload.SourcePath != "docker-compose.yml" {
-		t.Fatalf("unexpected upload metadata: %+v", response.Upload)
-	}
+	testkit.Requiref(t, response.Upload.ArchiveFilename == "demo-stack.tgz", "expected archive filename demo-stack.tgz, got %+v", response.Upload)
+	testkit.Requiref(t, !(response.Upload.DefaultAppName != "demo-stack" || response.Upload.SourceKind != "compose" || response.Upload.SourcePath != "docker-compose.yml"), "unexpected upload metadata: %+v", response.Upload)
 	if response.FugueManifest != nil {
 		t.Fatalf("expected fugue_manifest to be absent, got %+v", response.FugueManifest)
 	}
-	if response.ComposeStack == nil {
-		t.Fatal("expected compose_stack inspection")
-	}
-	if response.ComposeStack.ComposePath != "docker-compose.yml" || response.ComposeStack.PrimaryService != "web" {
-		t.Fatalf("unexpected compose stack metadata: %+v", response.ComposeStack)
-	}
+	testkit.Require(t, response.ComposeStack != nil, "expected compose_stack inspection")
+	testkit.Requiref(t, !(response.ComposeStack.ComposePath != "docker-compose.yml" || response.ComposeStack.PrimaryService != "web"), "unexpected compose stack metadata: %+v", response.ComposeStack)
 	if len(response.ComposeStack.Services) != 1 {
 		t.Fatalf("expected one service, got %+v", response.ComposeStack.Services)
 	}
 	service := response.ComposeStack.Services[0]
-	if service.Service != "web" || service.BuildStrategy != "dockerfile" || service.InternalPort != 3000 || !service.Published {
-		t.Fatalf("unexpected compose service: %+v", service)
-	}
+	testkit.Requiref(t, !(service.Service != "web" || service.BuildStrategy != "dockerfile" || service.InternalPort != 3000 || !service.Published), "unexpected compose service: %+v", service)
 	if len(service.PersistentStorageSeedFiles) != 1 {
 		t.Fatalf("expected one editable persistent storage file, got %+v", service.PersistentStorageSeedFiles)
 	}
 	seedFile := service.PersistentStorageSeedFiles[0]
-	if seedFile.Path != "/workspace/config.yaml" || seedFile.Mode != 0o644 || seedFile.SeedContent != "" {
-		t.Fatalf("unexpected persistent storage seed file: %+v", seedFile)
-	}
+	testkit.Requiref(t, !(seedFile.Path != "/workspace/config.yaml" || seedFile.Mode != 0o644 || seedFile.SeedContent != ""), "unexpected persistent storage seed file: %+v", seedFile)
 }
 
 func TestInspectUploadTemplateReturnsComposeInspectionFromZipArchive(t *testing.T) {
@@ -154,16 +143,8 @@ services:
 	}
 	mustDecodeJSON(t, recorder, &response)
 
-	if response.Upload.ArchiveFilename != "demo-main.zip" {
-		t.Fatalf("expected archive filename demo-main.zip, got %+v", response.Upload)
-	}
-	if response.Upload.DefaultAppName != "demo-main" || response.Upload.SourceKind != "compose" || response.Upload.SourcePath != "docker-compose.yml" {
-		t.Fatalf("unexpected upload metadata: %+v", response.Upload)
-	}
-	if response.ComposeStack == nil {
-		t.Fatal("expected compose_stack inspection")
-	}
-	if response.ComposeStack.ComposePath != "docker-compose.yml" || response.ComposeStack.PrimaryService != "web" {
-		t.Fatalf("unexpected compose stack metadata: %+v", response.ComposeStack)
-	}
+	testkit.Requiref(t, response.Upload.ArchiveFilename == "demo-main.zip", "expected archive filename demo-main.zip, got %+v", response.Upload)
+	testkit.Requiref(t, !(response.Upload.DefaultAppName != "demo-main" || response.Upload.SourceKind != "compose" || response.Upload.SourcePath != "docker-compose.yml"), "unexpected upload metadata: %+v", response.Upload)
+	testkit.Require(t, response.ComposeStack != nil, "expected compose_stack inspection")
+	testkit.Requiref(t, !(response.ComposeStack.ComposePath != "docker-compose.yml" || response.ComposeStack.PrimaryService != "web"), "unexpected compose stack metadata: %+v", response.ComposeStack)
 }

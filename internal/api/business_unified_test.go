@@ -9,6 +9,7 @@ import (
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestUnifiedDNSUsesOneDecisionDespiteDifferentHistoricalBaselines(t *testing.T) {
@@ -23,12 +24,8 @@ func TestUnifiedDNSUsesOneDecisionDespiteDifferentHistoricalBaselines(t *testing
 	compiled, err := captureUnifiedBusinessPublications([]edgequality.Receipt{second, first}, route, first.Snapshot.CapturedAt)
 	mustNoErr(t, err)
 	left, right := compiled["dns-a\x00"+route.Hostname], compiled["dns-b\x00"+route.Hostname]
-	if left.Selection.PrimaryEdgeID != "edge-a" || right.Selection.PrimaryEdgeID != "edge-b" || left.Selection.BusinessAllocation.ReceiptDigest != right.Selection.BusinessAllocation.ReceiptDigest || !reflect.DeepEqual(left.Selection.BusinessAllocation.State, right.Selection.BusinessAllocation.State) || left.Selection.BusinessAllocation.State.Unified.PrimaryEdgeID != "edge-a" {
-		t.Fatal("DNS identity selected independent business decision")
-	}
-	if left.Selection.DNSReceiptID == right.Selection.DNSReceiptID {
-		t.Fatal("execution predecessor identity was discarded")
-	}
+	testkit.Require(t, !(left.Selection.PrimaryEdgeID != "edge-a" || right.Selection.PrimaryEdgeID != "edge-b" || left.Selection.BusinessAllocation.ReceiptDigest != right.Selection.BusinessAllocation.ReceiptDigest || !reflect.DeepEqual(left.Selection.BusinessAllocation.State, right.Selection.BusinessAllocation.State) || left.Selection.BusinessAllocation.State.Unified.PrimaryEdgeID != "edge-a"), "DNS identity selected independent business decision")
+	testkit.Require(t, left.Selection.DNSReceiptID != right.Selection.DNSReceiptID, "execution predecessor identity was discarded")
 	var evidence businessPublicationEvidence
 	mustNoErr(t, json.Unmarshal(left.Evidence, &evidence))
 	if _, err := compileBoundBusinessSelection(evidence, route, first.Snapshot.CapturedAt); err != nil {
@@ -44,9 +41,7 @@ func TestUnifiedDNSUsesOneDecisionDespiteDifferentHistoricalBaselines(t *testing
 	stored, err := platformconfig.DecodeRuntimeSnapshotJSON(encoded.Bytes())
 	mustNoErr(t, err)
 	storedDigest, err := platformconfig.RuntimeSnapshotDigest(stored)
-	if err != nil || storedDigest != digest {
-		t.Fatal("unified coverage changed compiler input identity after storage", err)
-	}
+	testkit.Require(t, !(err != nil || storedDigest != digest), "unified coverage changed compiler input identity after storage", err)
 	evidence.Sources = evidence.Sources[:1]
 	if _, err := compileBoundBusinessSelection(evidence, route, first.Snapshot.CapturedAt); err == nil {
 		t.Fatal("partial DNS predecessor set accepted")

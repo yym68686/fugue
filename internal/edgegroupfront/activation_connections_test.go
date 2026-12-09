@@ -3,6 +3,7 @@ package edgegroupfront
 import (
 	"bufio"
 	"fmt"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"net"
@@ -36,9 +37,7 @@ func testFrontWorkerStreams(t *testing.T, bounded bool) {
 			req.WorkerImageDigest = "sha256:" + strings.Repeat("b", 64)
 		}
 		r, err := ApplyActivationCAS(path, req, now.Add(time.Duration(generation)*time.Second))
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		return r.Current
 	}
 	previous := change(ActivationOperationInit, 0, "a", "a", 0)
@@ -69,9 +68,7 @@ func testFrontWorkerStreams(t *testing.T, bounded bool) {
 	}
 	front := NewService(cfg, log.New(io.Discard, "", 0))
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	var handlers sync.WaitGroup
 	acceptDone := make(chan struct{})
 	go func() {
@@ -92,24 +89,18 @@ func testFrontWorkerStreams(t *testing.T, bounded bool) {
 	dial := func() (net.Conn, *bufio.Reader) {
 		t.Helper()
 		conn, err := net.DialTimeout("tcp", listener.Addr().String(), time.Second)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		t.Cleanup(func() { _ = conn.Close() })
 		return conn, bufio.NewReader(conn)
 	}
 	roundTrip := func(conn net.Conn, reader *bufio.Reader, name, wantSlot string) {
 		t.Helper()
-		if err := conn.SetDeadline(time.Now().Add(time.Second)); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, conn.SetDeadline(time.Now().Add(time.Second)))
 		if _, err := fmt.Fprintf(conn, "GET /%s HTTP/1.1\r\nHost: synthetic.example.test\r\n\r\n", name); err != nil {
 			t.Fatal(err)
 		}
 		response, err := http.ReadResponse(reader, &http.Request{Method: http.MethodGet})
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		body, err := io.ReadAll(response.Body)
 		_ = response.Body.Close()
 		if err != nil || response.StatusCode != http.StatusOK || strings.TrimSpace(string(body)) != wantSlot+":/"+name {
@@ -130,18 +121,12 @@ func testFrontWorkerStreams(t *testing.T, bounded bool) {
 			Deadline: serving.UpdatedAt.Add(WorkerDrainLimit), HealthyAt: serving.UpdatedAt,
 		}
 		writeDrainFixture(t, cfg, g)
-		if err := front.reconcileWorkerDrain(cfg, g.Deadline.Add(-time.Second)); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, front.reconcileWorkerDrain(cfg, g.Deadline.Add(-time.Second)))
 		roundTrip(old, oldReader, "existing-before-deadline", "a")
 		g.HealthyAt = g.Deadline
 		writeDrainFixture(t, cfg, g)
-		if err := front.reconcileWorkerDrain(cfg, g.Deadline); err != nil {
-			t.Fatal(err)
-		}
-		if err := old.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, front.reconcileWorkerDrain(cfg, g.Deadline))
+		testkit.NoErr(t, old.SetReadDeadline(time.Now().Add(time.Second)))
 		if _, err := oldReader.ReadByte(); err != io.EOF {
 			t.Fatalf("old TCP session didn't close: %v", err)
 		}

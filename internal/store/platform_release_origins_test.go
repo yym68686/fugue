@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestReboundOriginGuardPostgresProtectsServingAndRollback(t *testing.T) {
@@ -60,16 +61,12 @@ VALUES ($1,$2,$3,$1,'validated',$1,$4,$5,$5)`, a.ID, a.ArtifactKind, a.ScopeKey,
 		mustNoErr(t, err)
 		defer tx.Rollback()
 		err = pgRejectReboundReleaseOrigins(ctx, tx, parent, &storeProjection{PlatformArtifacts: []model.PlatformArtifact{child}})
-		if (reject && !errors.Is(err, ErrConflict)) || (!reject && err != nil) {
-			t.Fatalf("admission: reject=%t, got %v", reject, err)
-		}
+		testkit.Requiref(t, !((reject && !errors.Is(err, ErrConflict)) || (!reject && err != nil)), "admission: reject=%t, got %v", reject, err)
 	}
 	checkRetire := func(want string) {
 		t.Helper()
 		err := s.CheckAlignedRevisionUnreferenced(ctx, release)
-		if (want == "" && err != nil) || (want != "" && (!errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), want))) {
-			t.Fatalf("retirement: want %q, got %v", want, err)
-		}
+		testkit.Requiref(t, !((want == "" && err != nil) || (want != "" && (!errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), want)))), "retirement: want %q, got %v", want, err)
 	}
 	active := func(root model.PlatformArtifact, channel string, at time.Time) {
 		t.Helper()

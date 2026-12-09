@@ -9,15 +9,14 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/pgretire"
+	"fugue/internal/testkit"
 )
 
 func TestSourceRetirementCLIRequiresExactConfirmation(t *testing.T) {
 	for _, flags := range [][]string{{"--apply"}, {"--apply", "--expected-source-uid", "source"}, {"--apply", "--expected-plan-hash", "hash"}} {
 		var out, stderr bytes.Buffer
 		args := append([]string{"--base-url", "http://127.0.0.1:1", "--token", "test", "service", "postgres", "retire-source", "main-db"}, flags...)
-		if runWithStreams(args, &out, &stderr) == nil {
-			t.Fatal("unsafe confirmation accepted")
-		}
+		testkit.Require(t, runWithStreams(args, &out, &stderr) != nil, "unsafe confirmation accepted")
 	}
 	for _, apply := range []bool{false, true} {
 		p := model.PostgresSourceRetirementPlan{ServiceID: "svc_pg", AppID: "client", SourceUID: "source-uid", TargetUID: "target-uid", PreserveStorage: true}
@@ -35,9 +34,7 @@ func TestSourceRetirementCLIRequiresExactConfirmation(t *testing.T) {
 			}
 			var request map[string]any
 			json.NewDecoder(r.Body).Decode(&request)
-			if request["apply"] != apply || (apply && (request["expected_source_uid"] != p.SourceUID || request["expected_plan_hash"] != p.PlanHash)) {
-				t.Error("CLI confirmation changed", request)
-			}
+			testkit.Check(t, !(request["apply"] != apply || (apply && (request["expected_source_uid"] != p.SourceUID || request["expected_plan_hash"] != p.PlanHash))), "CLI confirmation changed", request)
 			response := map[string]any{"plan": p, "dry_run": !apply}
 			if apply {
 				response["operation"] = model.Operation{ID: "op", Type: pgretire.OperationType, ServiceID: p.ServiceID, Status: model.OperationStatusPending}

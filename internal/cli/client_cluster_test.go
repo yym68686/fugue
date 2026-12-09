@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -13,9 +14,7 @@ func TestExecClusterPodExtendsHTTPTimeoutPastClientDefault(t *testing.T) {
 
 	var gotBody clusterExecRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/v1/cluster/exec" {
-			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
-		}
+		testkit.Requiref(t, !(r.Method != http.MethodPost || r.URL.Path != "/v1/cluster/exec"), "unexpected request %s %s", r.Method, r.URL.Path)
 		mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotBody))
 		time.Sleep(75 * time.Millisecond)
 		w.Header().Set("Content-Type", "application/json")
@@ -36,15 +35,9 @@ func TestExecClusterPodExtendsHTTPTimeoutPastClientDefault(t *testing.T) {
 		Timeout:   200 * time.Millisecond,
 	})
 	mustNoErr(t, err)
-	if result.Output != "ok\n" {
-		t.Fatalf("unexpected output %q", result.Output)
-	}
-	if gotBody.TimeoutMS != 200 {
-		t.Fatalf("expected timeout_ms to be forwarded, got %+v", gotBody)
-	}
-	if client.httpClient.Timeout != 10*time.Millisecond {
-		t.Fatalf("expected base client timeout to remain unchanged, got %s", client.httpClient.Timeout)
-	}
+	testkit.Requiref(t, result.Output == "ok\n", "unexpected output %q", result.Output)
+	testkit.Requiref(t, gotBody.TimeoutMS == 200, "expected timeout_ms to be forwarded, got %+v", gotBody)
+	testkit.Requiref(t, client.httpClient.Timeout == 10*time.Millisecond, "expected base client timeout to remain unchanged, got %s", client.httpClient.Timeout)
 }
 
 func TestClusterExecControlPlaneRequestTimeoutIncludesRetries(t *testing.T) {
@@ -56,7 +49,5 @@ func TestClusterExecControlPlaneRequestTimeoutIncludesRetries(t *testing.T) {
 		Timeout:    2 * time.Minute,
 	})
 	want := 5*2*time.Minute + 4*500*time.Millisecond + clusterExecHTTPTimeoutPadding
-	if got != want {
-		t.Fatalf("expected %s, got %s", want, got)
-	}
+	testkit.Requiref(t, got == want, "expected %s, got %s", want, got)
 }

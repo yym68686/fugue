@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestRecentOOMEvidenceKeepsExistingKeys(t *testing.T) {
@@ -39,14 +40,10 @@ func TestSweepReleasesFailedClaimsAndClosesEachObserver(t *testing.T) {
 		Namespace: func(app model.App) string { return app.TenantID },
 		Open: func(namespace string) (Observer, error) {
 			opened++
-			if namespace != app.TenantID {
-				t.Fatalf("wrong namespace %q", namespace)
-			}
+			testkit.Requiref(t, namespace == app.TenantID, "wrong namespace %q", namespace)
 			return Observer{
 				Terminations: func(_ context.Context, got model.App, target string) ([]Termination, error) {
-					if got.ID != app.ID || target != "postgres" {
-						t.Fatalf("unexpected source %q/%q", got.ID, target)
-					}
+					testkit.Requiref(t, !(got.ID != app.ID || target != "postgres"), "unexpected source %q/%q", got.ID, target)
 					return []Termination{{Pod: "pod", State: "state", Reason: "OOMKilled", FinishedAt: &seen}}, nil
 				},
 				Close: func() { closed++ },
@@ -67,16 +64,12 @@ func TestSweepReleasesFailedClaimsAndClosesEachObserver(t *testing.T) {
 	for range 3 {
 		service.Sweep(t.Context(), ports)
 	}
-	if attempts != 2 || opened != 3 || closed != opened {
-		t.Fatalf("attempts/opened/closed=%d/%d/%d, want 2/3/3", attempts, opened, closed)
-	}
+	testkit.Requiref(t, !(attempts != 2 || opened != 3 || closed != opened), "attempts/opened/closed=%d/%d/%d, want 2/3/3", attempts, opened, closed)
 }
 
 func TestLocalClaimExpiresWithoutExposingState(t *testing.T) {
 	var service Service
 	start := time.Now().UTC()
 	keys := []string{"one"}
-	if !service.claim(keys, start) || service.claim(keys, start.Add(eventTTL)) || !service.claim(keys, start.Add(eventTTL+time.Second)) {
-		t.Fatal("claim TTL did not preserve the existing inclusive boundary")
-	}
+	testkit.Require(t, !(!service.claim(keys, start) || service.claim(keys, start.Add(eventTTL)) || !service.claim(keys, start.Add(eventTTL+time.Second))), "claim TTL did not preserve the existing inclusive boundary")
 }

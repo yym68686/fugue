@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestReadClosedWindowsCapsEachEdgeAndKeepsIntervalsSeparate(t *testing.T) {
@@ -16,10 +17,8 @@ func TestReadClosedWindowsCapsEachEdgeAndKeepsIntervalsSeparate(t *testing.T) {
 	edges := []string{"a", "b"}
 	calls := 0
 	read := func(_ context.Context, got []string, since, end time.Time, limit int) ([]model.EdgeNetworkSample, error) {
-		if calls >= len(ends) || end != ends[calls] || since != ends[calls].Add(-30*time.Minute) ||
-			limit != 1024 || !slices.Equal(got, edges) {
-			t.Fatal("unexpected closed window request")
-		}
+		testkit.Require(t, !(calls >= len(ends) || end != ends[calls] || since != ends[calls].Add(-30*time.Minute) ||
+			limit != 1024 || !slices.Equal(got, edges)), "unexpected closed window request")
 		calls++
 		rows := make([]model.EdgeNetworkSample, 1025)
 		for i := range 1024 {
@@ -47,7 +46,5 @@ func TestReadClosedWindowsDiscardsPartialResults(t *testing.T) {
 			}
 			return []model.EdgeNetworkSample{{EdgeID: "a"}}, nil
 		})
-	if !errors.Is(err, missing) || out.Current != nil || out.Prior != nil || !out.CurrentEnd.IsZero() || !out.PriorEnd.IsZero() {
-		t.Fatal("partial evidence survived a failed window read")
-	}
+	testkit.Require(t, !(!errors.Is(err, missing) || out.Current != nil || out.Prior != nil || !out.CurrentEnd.IsZero() || !out.PriorEnd.IsZero()), "partial evidence survived a failed window read")
 }

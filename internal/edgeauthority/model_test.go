@@ -1,6 +1,7 @@
 package edgeauthority
 
 import (
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
@@ -15,12 +16,8 @@ func TestRouteBundleRecordSealsImmutableIdentity(t *testing.T) {
 		IssuedAt: time.Date(2026, 8, 12, 0, 0, 0, 0, time.UTC).Format(time.RFC3339Nano), KeyID: "edge-signing-v1",
 		Signature: strings.Repeat("A", 43),
 	}).Seal()
-	if err != nil || record.Validate() != nil {
-		t.Fatalf("sealed record is invalid: record=%+v err=%v", record, err)
-	}
+	testkit.Requiref(t, !(err != nil || record.Validate() != nil), "sealed record is invalid: record=%+v err=%v", record, err)
 	drifted := record
 	drifted.ControlImageDigest = "sha256:" + strings.Repeat("7", 64)
-	if drifted.Validate() == nil {
-		t.Fatal("route bundle record digest survived OCI drift")
-	}
+	testkit.Require(t, drifted.Validate() != nil, "route bundle record digest survived OCI drift")
 }

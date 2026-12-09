@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"fugue/internal/observationstorage"
+	"fugue/internal/testkit"
 )
 
 type evidenceRetentionFixture struct {
@@ -46,14 +47,10 @@ func TestEvidenceRetentionMetricsDoNotManufactureProgress(t *testing.T) {
 			evidenceRetentionMetrics(tc.fixture).ServeHTTP(recorder, httptest.NewRequest("GET", "/maintenance/metrics", nil))
 			body := recorder.Body.String()
 			for _, pattern := range tc.in {
-				if !strings.Contains(body, pattern) {
-					t.Fatalf("missing %q in %q", pattern, body)
-				}
+				testkit.Requiref(t, strings.Contains(body, pattern), "missing %q in %q", pattern, body)
 			}
 			for _, pattern := range tc.out {
-				if strings.Contains(body, pattern) {
-					t.Fatalf("unexpected %q in %q", pattern, body)
-				}
+				testkit.Requiref(t, !strings.Contains(body, pattern), "unexpected %q in %q", pattern, body)
 			}
 		})
 	}
@@ -73,8 +70,6 @@ func TestEvidenceRetentionRetryWaitsOutsideTheWriteTransaction(t *testing.T) {
 		{"", 0, errors.New("DB failure"), time.Minute},
 	} {
 		got := evidenceRetentionRetryDelay(observationstorage.QualityEvidenceRetentionPass{State: tc.state, Deleted: tc.count}, tc.err)
-		if got != tc.want {
-			t.Fatalf("state=%q count=%d err=%v: %v != %v", tc.state, tc.count, tc.err, got, tc.want)
-		}
+		testkit.Requiref(t, got == tc.want, "state=%q count=%d err=%v: %v != %v", tc.state, tc.count, tc.err, got, tc.want)
 	}
 }

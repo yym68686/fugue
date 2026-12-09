@@ -3,6 +3,7 @@ package artifactcontent
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"math"
 	"reflect"
 	"strings"
@@ -25,9 +26,7 @@ func TestPlatformSessionComparisonDetectsEveryNativeMutation(t *testing.T) {
 			first := session.Owned(entry)
 			change(first)
 			repaired := session.Owned(entry)
-			if !reflect.DeepEqual(repaired, source) || reflect.ValueOf(first).Pointer() == reflect.ValueOf(repaired).Pointer() {
-				t.Fatal("mutable graph impersonated the actual immutable body")
-			}
+			testkit.Require(t, !(!reflect.DeepEqual(repaired, source) || reflect.ValueOf(first).Pointer() == reflect.ValueOf(repaired).Pointer()), "mutable graph impersonated the actual immutable body")
 		})
 	}
 }
@@ -39,27 +38,17 @@ func TestPlatformReadSessionIsolatesRequestsAndRejectsMutation(t *testing.T) {
 	var session Session
 	first := session.Owned(newPlatformContentEntry(key, source))
 	second := session.Owned(newPlatformContentEntry(key, source))
-	if reflect.ValueOf(first).Pointer() != reflect.ValueOf(second).Pointer() {
-		t.Fatal("unchanged request body copied")
-	}
+	testkit.Require(t, reflect.ValueOf(first).Pointer() == reflect.ValueOf(second).Pointer(), "unchanged request body copied")
 	var other Session
-	if reflect.ValueOf(other.Owned(newPlatformContentEntry(key, source))).Pointer() == reflect.ValueOf(first).Pointer() {
-		t.Fatal("body shared across requests")
-	}
+	testkit.Require(t, reflect.ValueOf(other.Owned(newPlatformContentEntry(key, source))).Pointer() != reflect.ValueOf(first).Pointer(), "body shared across requests")
 	first["nested"].([]any)[0].(map[string]any)["enabled"] = false
 	repaired := session.Owned(newPlatformContentEntry(key, source))
-	if !reflect.DeepEqual(repaired, source) || reflect.ValueOf(repaired).Pointer() == reflect.ValueOf(first).Pointer() {
-		t.Fatal("caller mutation passed fresh byte validation")
-	}
-	if len(session.values) != 1 || session.bytes != 256+platformContentSize(source) {
-		t.Fatal("replacement accounting incorrect")
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(repaired, source) || reflect.ValueOf(repaired).Pointer() == reflect.ValueOf(first).Pointer()), "caller mutation passed fresh byte validation")
+	testkit.Require(t, !(len(session.values) != 1 || session.bytes != 256+platformContentSize(source)), "replacement accounting incorrect")
 	for i := 0; i < 50; i++ {
 		session.Owned(newPlatformContentEntry(sha256.Sum256([]byte{byte(i)}), source))
 	}
-	if len(session.values) > 32 || session.bytes > 32<<20 {
-		t.Fatal("session unbounded")
-	}
+	testkit.Require(t, !(len(session.values) > 32 || session.bytes > 32<<20), "session unbounded")
 }
 
 func BenchmarkPlatformReadSession(b *testing.B) {

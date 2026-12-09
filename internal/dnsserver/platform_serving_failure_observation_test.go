@@ -14,6 +14,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconsumer"
 	"fugue/internal/platformcontrol"
+	"fugue/internal/testkit"
 )
 
 func TestReportDNSAssignmentFailureJoinsOneExactResponse(t *testing.T) {
@@ -54,9 +55,7 @@ func TestReportDNSAssignmentFailureJoinsOneExactResponse(t *testing.T) {
 					_, _ = w.Write([]byte("private failure fixture"))
 					return
 				}
-				if req.URL.Path != prefix+"assignment" {
-					t.Error("unexpected API call", req.URL.Path)
-				}
+				testkit.Check(t, req.URL.Path == prefix+"assignment", "unexpected API call", req.URL.Path)
 				_ = json.NewEncoder(w).Encode(model.PlatformConsumerAssignmentResponse{Assignments: []model.PlatformConsumerAssignment{a}})
 			}))
 			defer server.Close()

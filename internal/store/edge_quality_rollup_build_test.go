@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/qualityrollup/contract"
+	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
 )
 
@@ -56,9 +57,7 @@ INSERT INTO fugue_edge_performance_samples (
 	}); err != nil {
 		t.Fatalf("iterate Postgres sample cursor: %v", err)
 	}
-	if !reflect.DeepEqual(chunkLengths, []int{2, 2}) {
-		t.Fatalf("Postgres sample cursor chunks = %v, want [2 2]", chunkLengths)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(chunkLengths, []int{2, 2}), "Postgres sample cursor chunks = %v, want [2 2]", chunkLengths)
 	session.SetPercentileWindows([]contract.EdgeQualityPercentileWindow{{ID: 0, Window: "5m", StartedAt: now.Add(-5 * time.Minute), EndedAt: now}})
 	got, err := session.Percentiles()
 	mustNoErr(t, err)
@@ -96,9 +95,7 @@ INSERT INTO fugue_edge_performance_samples (
 	}
 	fallbackWatermarks, err := failed.Watermarks()
 	mustNoErr(t, err)
-	if !fallbackWatermarks["5m"].Equal(now) {
-		t.Fatalf("Postgres watermark did not fall back to rollup LKG: %+v", fallbackWatermarks)
-	}
+	testkit.Requiref(t, fallbackWatermarks["5m"].Equal(now), "Postgres watermark did not fall back to rollup LKG: %+v", fallbackWatermarks)
 	newRollup := oldRollup
 	newRollup.Score = 999
 	if err := failed.Commit([]model.EdgeQualityRollup{newRollup}, nil, map[string]time.Time{"5m": now.Add(5 * time.Minute)}); err == nil {
@@ -107,9 +104,7 @@ INSERT INTO fugue_edge_performance_samples (
 	failed.Rollback()
 	rollups, err := stateStore.ListEdgeQualityRollups("service.example.test", "5m", time.Time{})
 	mustNoErr(t, err)
-	if len(rollups) != 1 || rollups[0].Score != 1 {
-		t.Fatalf("failed Postgres build changed rollup LKG: %+v", rollups)
-	}
+	testkit.Requiref(t, !(len(rollups) != 1 || rollups[0].Score != 1), "failed Postgres build changed rollup LKG: %+v", rollups)
 }
 
 func TestPostgresSchemaSeedsWatermarksFromExistingRollupLKG(t *testing.T) {
@@ -130,7 +125,5 @@ func TestPostgresSchemaSeedsWatermarksFromExistingRollupLKG(t *testing.T) {
 			}
 		}
 	}
-	if watermarkTable < 0 || watermarkSeed <= watermarkTable {
-		t.Fatalf("watermark schema ordering invalid: table=%d seed=%d", watermarkTable, watermarkSeed)
-	}
+	testkit.Requiref(t, !(watermarkTable < 0 || watermarkSeed <= watermarkTable), "watermark schema ordering invalid: table=%d seed=%d", watermarkTable, watermarkSeed)
 }

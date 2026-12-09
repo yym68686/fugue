@@ -11,6 +11,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 func TestRetainedProofKeepsNewSourcePlanAndOriginalCheckpointDeadline(t *testing.T) {
@@ -54,9 +55,7 @@ func TestRetainedProofKeepsNewSourcePlanAndOriginalCheckpointDeadline(t *testing
 	}
 	updated.SelectionDigest, _ = dnsroutesource.SelectionDigest(updated)
 	newContext, newPlan := choose(updated)
-	if reflect.DeepEqual(oldPlan, newPlan) {
-		t.Fatal("fixture did not change effective plan")
-	}
+	testkit.Require(t, !reflect.DeepEqual(oldPlan, newPlan), "fixture did not change effective plan")
 	oldCheckpoint := dnsServingCheckpoint{Schema: "fugue.dns.positive-checkpoint/v1", NodeID: "dns-a", GroupID: "cell-dns", Parent: compiled.ReleaseArtifact, Candidate: candidate, AppliedAt: now.Add(-time.Minute), Positive: true, RouteSources: oldContext}
 	old := &dnsServingState{record: oldCheckpoint, payload: payload}
 	old.payload.Plan = oldPlan
@@ -66,15 +65,9 @@ func TestRetainedProofKeepsNewSourcePlanAndOriginalCheckpointDeadline(t *testing
 	retained := preserveDNSCheckpointAge(next, old, []dnsReadinessFact{{Reason: "retained_valid_proof"}})
 	restored, _, err := s.verifiedDNSCheckpointPayload(retained)
 	mustNoErr(t, err)
-	if !reflect.DeepEqual(restored.Plan, newPlan) {
-		t.Fatal("checkpoint replays old source plan while runtime serves new plan")
-	}
-	if !retained.AppliedAt.Equal(oldCheckpoint.AppliedAt) {
-		t.Fatal("retained proof renewed checkpoint deadline")
-	}
-	if !reflect.DeepEqual(retained.RouteSources, newContext) {
-		t.Fatal("current source selection was replaced")
-	}
+	testkit.Require(t, reflect.DeepEqual(restored.Plan, newPlan), "checkpoint replays old source plan while runtime serves new plan")
+	testkit.Require(t, retained.AppliedAt.Equal(oldCheckpoint.AppliedAt), "retained proof renewed checkpoint deadline")
+	testkit.Require(t, reflect.DeepEqual(retained.RouteSources, newContext), "current source selection was replaced")
 	if got := preserveDNSCheckpointAge(next, old, nil); !got.AppliedAt.Equal(now) {
 		t.Fatal("fresh observation failed to advance checkpoint")
 	}

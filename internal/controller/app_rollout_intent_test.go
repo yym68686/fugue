@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestRolloutIntentForManagedOperationAfterCPURequestResize(t *testing.T) {
@@ -43,9 +44,7 @@ func TestRolloutIntentForManagedOperationAfterCPURequestResize(t *testing.T) {
 			if got := rolloutIntentForManagedOperation(op, current, desired); got != tc.want {
 				t.Fatalf("expected %q after CPU resize, got %q", tc.want, got)
 			}
-			if !reflect.DeepEqual(current.Spec, currentBefore) || !reflect.DeepEqual(desired.Spec, desiredBefore) || templateCPU != 400 {
-				t.Fatal("intent classification must preserve serving and desired snapshots")
-			}
+			testkit.Require(t, !(!reflect.DeepEqual(current.Spec, currentBefore) || !reflect.DeepEqual(desired.Spec, desiredBefore) || templateCPU != 400), "intent classification must preserve serving and desired snapshots")
 			if tc.want == "" {
 				return
 			}
@@ -54,9 +53,7 @@ func TestRolloutIntentForManagedOperationAfterCPURequestResize(t *testing.T) {
 				op, current, desired,
 				runtime.SchedulingConstraints{NodeSelector: map[string]string{kubeHostnameLabelKey: "node-a"}},
 			)
-			if decision.Refused || !decision.PodTemplateChanged || decision.Strategy != "RollingUpdate" {
-				t.Fatalf("expected validated rolling deployment after CPU resize: %+v", decision)
-			}
+			testkit.Requiref(t, !(decision.Refused || !decision.PodTemplateChanged || decision.Strategy != "RollingUpdate"), "expected validated rolling deployment after CPU resize: %+v", decision)
 		})
 	}
 }
@@ -316,9 +313,7 @@ func TestRolloutIntentForManagedOperationDoesNotRestartForSafePolicyTuning(t *te
 		desired,
 		runtime.SchedulingConstraints{},
 	)
-	if decision.Refused || decision.PodTemplateChanged {
-		t.Fatalf("expected policy tuning to avoid a pod rollout: %+v", decision)
-	}
+	testkit.Requiref(t, !(decision.Refused || decision.PodTemplateChanged), "expected policy tuning to avoid a pod rollout: %+v", decision)
 }
 
 func TestRolloutIntentForManagedOperationDetectsImageOnlyDeploy(t *testing.T) {
@@ -737,9 +732,7 @@ func TestRolloutIntentForManagedOperationDetectsStatelessRuntimeMigration(t *tes
 	desired.Spec.RuntimeID = "runtime_target"
 	op := model.Operation{Type: model.OperationTypeMigrate, DesiredSpec: &desired.Spec}
 
-	if !managedMigrateOperationIsStatelessRuntimeOnly(op, current, desired) {
-		t.Fatal("stateless managed runtime migration should satisfy the online-plan predicate")
-	}
+	testkit.Require(t, managedMigrateOperationIsStatelessRuntimeOnly(op, current, desired), "stateless managed runtime migration should satisfy the online-plan predicate")
 }
 
 func TestRolloutIntentForManagedOperationIgnoresBuildpacksLauncherWrapper(t *testing.T) {
@@ -765,9 +758,7 @@ func TestRolloutIntentForManagedOperationIgnoresBuildpacksLauncherWrapper(t *tes
 	desired.Spec.Args = []string{"sh", "-lc", "python app.py"}
 	op := model.Operation{Type: model.OperationTypeMigrate, DesiredSpec: &desired.Spec}
 
-	if !managedMigrateOperationIsStatelessRuntimeOnly(op, current, desired) {
-		t.Fatal("buildpacks launcher wrapper must not invalidate a stateless runtime migration")
-	}
+	testkit.Require(t, managedMigrateOperationIsStatelessRuntimeOnly(op, current, desired), "buildpacks launcher wrapper must not invalidate a stateless runtime migration")
 }
 
 func TestRolloutIntentForManagedOperationDetectsBuildpacksImageUpdateWithLauncherWrapper(t *testing.T) {

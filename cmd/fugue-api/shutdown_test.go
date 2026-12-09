@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"fugue/internal/api/httpserver"
+	"fugue/internal/testkit"
 )
 
 func TestServeUntilShutdownCompletesDrainsActiveRequest(t *testing.T) {
@@ -21,9 +22,7 @@ func TestServeUntilShutdownCompletesDrainsActiveRequest(t *testing.T) {
 		_, _ = io.WriteString(w, "completed")
 	}))
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	t.Cleanup(func() { _ = server.Close() })
 	t.Cleanup(func() { close(release) })
 	shutdownDone, serveReturned := make(chan struct{}), make(chan struct{})
@@ -75,9 +74,7 @@ func TestServeUntilShutdownCompletesDrainsActiveRequest(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("active request did not finish")
 	}
-	if err := <-shutdownResult; err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, <-shutdownResult)
 	select {
 	case err := <-runDone:
 		if err != nil {

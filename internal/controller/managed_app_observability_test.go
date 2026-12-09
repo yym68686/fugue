@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestManagedAppOnlineRolloutSnapshotIgnoresBindingAndBackingServiceObservedDrift(t *testing.T) {
@@ -87,9 +88,7 @@ func TestManagedAppOnlineRolloutSnapshotIgnoresBindingAndBackingServiceObservedD
 	changedBinding.Bindings[0].ServiceID = "service_other"
 	got := managedAppOnlineRolloutSnapshotMismatchFields(managedSnapshot, changedBinding)
 	want := []string{"Identity.Bindings[0].ServiceID"}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("unexpected binding mismatch fields: got %v want %v", got, want)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(got, want), "unexpected binding mismatch fields: got %v want %v", got, want)
 	if _, useStored := selectManagedAppDesiredApp(managedSnapshot, changedBinding, false); !useStored {
 		t.Fatal("expected changed service binding to reject the online rollout snapshot")
 	}
@@ -97,9 +96,7 @@ func TestManagedAppOnlineRolloutSnapshotIgnoresBindingAndBackingServiceObservedD
 	changedService := stored
 	changedService.BackingServices = cloneControllerBackingServices(stored.BackingServices)
 	changedService.BackingServices[0].Spec.Postgres.Database = "other"
-	if managedAppRolloutSnapshotIdentityEqual(managedSnapshot, changedService) {
-		t.Fatal("expected changed backing service spec to reject the online rollout snapshot")
-	}
+	testkit.Require(t, !managedAppRolloutSnapshotIdentityEqual(managedSnapshot, changedService), "expected changed backing service spec to reject the online rollout snapshot")
 }
 
 func TestManagedAppRolloutDecisionParsesStringMapAnnotations(t *testing.T) {
@@ -138,16 +135,8 @@ func TestManagedAppRolloutDecisionParsesStringMapAnnotations(t *testing.T) {
 	}
 
 	decision := managedAppRolloutDecisionFromObjects(context.Background(), "namespace", managed, app, objects, runtime.ManagedAppReleaseKey(app, managed.Spec.Scheduling))
-	if decision.Strategy != "Recreate" {
-		t.Fatalf("expected strategy to be parsed, got %q", decision.Strategy)
-	}
-	if decision.DowntimeClass != "downtime-required" {
-		t.Fatalf("expected downtime class to be parsed, got %q", decision.DowntimeClass)
-	}
-	if decision.RolloutMode != "isolated-singleton" {
-		t.Fatalf("expected rollout mode to be parsed, got %q", decision.RolloutMode)
-	}
-	if decision.Reason != "single-writer-storage" {
-		t.Fatalf("expected rollout reason to be parsed, got %q", decision.Reason)
-	}
+	testkit.Requiref(t, decision.Strategy == "Recreate", "expected strategy to be parsed, got %q", decision.Strategy)
+	testkit.Requiref(t, decision.DowntimeClass == "downtime-required", "expected downtime class to be parsed, got %q", decision.DowntimeClass)
+	testkit.Requiref(t, decision.RolloutMode == "isolated-singleton", "expected rollout mode to be parsed, got %q", decision.RolloutMode)
+	testkit.Requiref(t, decision.Reason == "single-writer-storage", "expected rollout reason to be parsed, got %q", decision.Reason)
 }

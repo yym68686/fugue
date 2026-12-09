@@ -14,6 +14,7 @@ import (
 
 	"fugue/internal/platformconfig"
 	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 )
 
 func boundedContentTestStore(t testing.TB) *Store {
@@ -23,18 +24,14 @@ func boundedContentTestStore(t testing.TB) *Store {
 		t.Skip("disposable memory test PostgreSQL not configured")
 	}
 	u, err := url.Parse(dsn)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("requires disposable loopback database")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires disposable loopback database")
 	db, err := openPostgresDatabase(dsn)
 	mustNoErr(t, err)
 	t.Cleanup(func() { db.Close() })
 	if _, err = db.Exec(`CREATE TABLE IF NOT EXISTS fugue_platform_artifact_contents(content_hash TEXT PRIMARY KEY,content_json JSONB NOT NULL,size_bytes BIGINT NOT NULL,created_at TIMESTAMPTZ NOT NULL,updated_at TIMESTAMPTZ NOT NULL);CREATE TABLE IF NOT EXISTS fugue_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL,updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`); err != nil {
 		t.Fatal(err)
 	}
-	if err = schemamigrate.MigrateBoundedContent(t.Context(), dsn); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, schemamigrate.MigrateBoundedContent(t.Context(), dsn))
 	for _, migrate := range []func(context.Context, string) error{schemamigrate.MigrateCompilerInputCodec, schemamigrate.MigrateCompilerInputShared, schemamigrate.MigrateCompilerInputSeparated, schemamigrate.MigrateCompilerInputArchive} {
 		mustNoErr(t, migrate(t.Context(), dsn))
 	}
@@ -61,9 +58,7 @@ func TestChunkedCompilerInputPostgresCompatibilityCorruptionAndRollback(t *testi
 	got, err := s.GetPlatformCompilerInput(digest)
 	mustNoErr(t, err)
 	actual, _ := platformconfig.RuntimeSnapshotDigest(got)
-	if actual != digest {
-		t.Fatal("digest changed")
-	}
+	testkit.Require(t, actual == digest, "digest changed")
 	legacyReader := &Store{databaseURL: s.databaseURL, db: s.db, dbReady: true}
 	if _, err = legacyReader.GetPlatformCompilerInput(digest); err != nil {
 		t.Fatal("reader with writers disabled cannot read new format", err)
@@ -71,17 +66,11 @@ func TestChunkedCompilerInputPostgresCompatibilityCorruptionAndRollback(t *testi
 	content, err := legacyReader.GetPlatformArtifactContent(digest)
 	mustNoErr(t, err)
 	actual, err = platformconfig.RuntimeSnapshotContentDigest(content.Content)
-	if err != nil || actual != digest {
-		t.Fatal("legacy API shape changed", err)
-	}
+	testkit.Require(t, !(err != nil || actual != digest), "legacy API shape changed", err)
 	var maxChunk, count int
 	var created time.Time
-	if err = s.db.QueryRow(`SELECT max(octet_length(data)),count(*) FROM fugue_platform_input_hot_chunks WHERE content_hash=$1`, digest).Scan(&maxChunk, &count); err != nil {
-		t.Fatal(err)
-	}
-	if maxChunk > inputChunkBytes || count < 2 {
-		t.Fatal("not bounded chunks", maxChunk, count)
-	}
+	testkit.NoErr(t, s.db.QueryRow(`SELECT max(octet_length(data)),count(*) FROM fugue_platform_input_hot_chunks WHERE content_hash=$1`, digest).Scan(&maxChunk, &count))
+	testkit.Require(t, !(maxChunk > inputChunkBytes || count < 2), "not bounded chunks", maxChunk, count)
 	s.db.QueryRow(`SELECT created_at FROM fugue_platform_input_manifests WHERE content_hash=$1`, digest).Scan(&created)
 	var wg sync.WaitGroup
 	for i := 0; i < 3; i++ {
@@ -96,9 +85,7 @@ func TestChunkedCompilerInputPostgresCompatibilityCorruptionAndRollback(t *testi
 	wg.Wait()
 	var after time.Time
 	s.db.QueryRow(`SELECT created_at FROM fugue_platform_input_manifests WHERE content_hash=$1`, digest).Scan(&after)
-	if !after.Equal(created) {
-		t.Fatal("retry changed manifest")
-	}
+	testkit.Require(t, after.Equal(created), "retry changed manifest")
 	if _, err = s.db.Exec(`UPDATE fugue_platform_input_hot_chunks SET data=set_byte(data,0,33) WHERE content_hash=$1 AND ordinal=0`, digest); err != nil {
 		t.Fatal(err)
 	}
@@ -115,12 +102,8 @@ func TestChunkedCompilerInputPostgresCompatibilityCorruptionAndRollback(t *testi
 	}
 	var leaked int
 	s.db.QueryRow(`SELECT count(*) FROM fugue_platform_input_hot_chunks WHERE content_hash=$1`, wrong).Scan(&leaked)
-	if leaked != 0 {
-		t.Fatal("failed write leaked chunks")
-	}
-	if err = s.EnsurePlatformCompilerInput(other, otherDigest); err != nil {
-		t.Fatal(err)
-	}
+	testkit.Require(t, leaked == 0, "failed write leaked chunks")
+	testkit.NoErr(t, s.EnsurePlatformCompilerInput(other, otherDigest))
 	if _, err = s.db.Exec(`DELETE FROM fugue_platform_input_hot_chunks WHERE content_hash=$1 AND ordinal=1`, otherDigest); err != nil {
 		t.Fatal(err)
 	}
@@ -140,9 +123,7 @@ func TestChunkedCompilerInputPostgresCompatibilityCorruptionAndRollback(t *testi
 	}
 	var migrated bool
 	s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM fugue_platform_input_manifests WHERE content_hash=$1)`, oldDigest).Scan(&migrated)
-	if migrated {
-		t.Fatal("legacy content rewritten")
-	}
+	testkit.Require(t, !migrated, "legacy content rewritten")
 }
 
 func TestObservationPagesPostgresAtomicCursorAndReplicaLock(t *testing.T) {
@@ -158,22 +139,16 @@ func TestObservationPagesPostgresAtomicCursorAndReplicaLock(t *testing.T) {
 	readCtx, cancelRead := context.WithTimeout(t.Context(), time.Second)
 	_, legacyBefore, err := checkpoint.Read(readCtx, digest)
 	cancelRead()
-	if err != nil || string(legacyBefore) != string(raw) {
-		t.Fatal("legacy fallback blocked or changed", err)
-	}
+	testkit.Require(t, !(err != nil || string(legacyBefore) != string(raw)), "legacy fallback blocked or changed", err)
 	s.db.SetMaxOpenConns(4)
 	legacy := func([]byte) ([]byte, error) { t.Fatal("legacy writer used after activation"); return nil, nil }
 	_, err = checkpoint.Update(t.Context(), digest, func(p ObservationPages, b []byte) (ObservationPages, error) {
-		if string(b) != string(raw) {
-			t.Fatal("legacy checkpoint lost")
-		}
+		testkit.Require(t, string(b) == string(raw), "legacy checkpoint lost")
 		return ObservationPages{Metadata: []byte(`{"cursor":"page2"}`), Pages: map[string][]byte{"a": []byte("page-a"), "b": []byte("page-b")}}, nil
 	}, legacy)
 	mustNoErr(t, err)
 	read, _, err := checkpoint.Read(t.Context(), digest)
-	if err != nil || string(read.Metadata) != `{"cursor":"page2"}` {
-		t.Fatal(err)
-	}
+	testkit.Require(t, !(err != nil || string(read.Metadata) != `{"cursor":"page2"}`), err)
 	var before string
 	s.db.QueryRow(`SELECT xmin::text FROM fugue_observation_checkpoint_entries WHERE checkpoint_key=$1 AND entry_key='b'`, observationCheckpointKey(key)).Scan(&before)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -183,21 +158,15 @@ func TestObservationPagesPostgresAtomicCursorAndReplicaLock(t *testing.T) {
 		cancel()
 		return p, nil
 	}, legacy)
-	if err == nil {
-		t.Fatal("canceled page advanced cursor")
-	}
+	testkit.Require(t, err != nil, "canceled page advanced cursor")
 	read, _, err = checkpoint.Read(t.Context(), digest)
-	if err != nil || string(read.Metadata) != `{"cursor":"page2"}` || string(read.Pages["a"]) != "page-a" {
-		t.Fatal("partial checkpoint committed", err)
-	}
+	testkit.Require(t, !(err != nil || string(read.Metadata) != `{"cursor":"page2"}` || string(read.Pages["a"]) != "page-a"), "partial checkpoint committed", err)
 	_, err = checkpoint.Update(t.Context(), digest, func(p ObservationPages, _ []byte) (ObservationPages, error) {
 		ok, err := checkpoint.Update(t.Context(), digest, func(ObservationPages, []byte) (ObservationPages, error) {
 			t.Fatal("replica entered held checkpoint")
 			return ObservationPages{}, nil
 		}, legacy)
-		if err != nil || ok {
-			t.Fatal("replica lock failed", ok, err)
-		}
+		testkit.Require(t, !(err != nil || ok), "replica lock failed", ok, err)
 		p.Metadata = []byte(`{"cursor":"page3"}`)
 		p.Pages["a"] = []byte("changed")
 		return p, nil
@@ -205,9 +174,7 @@ func TestObservationPagesPostgresAtomicCursorAndReplicaLock(t *testing.T) {
 	mustNoErr(t, err)
 	var unchanged string
 	s.db.QueryRow(`SELECT xmin::text FROM fugue_observation_checkpoint_entries WHERE checkpoint_key=$1 AND entry_key='b'`, observationCheckpointKey(key)).Scan(&unchanged)
-	if before != unchanged {
-		t.Fatal("unchanged page rewritten")
-	}
+	testkit.Require(t, before == unchanged, "unchanged page rewritten")
 	read, _, err = checkpoint.Read(t.Context(), digest)
 	if err != nil || string(read.Pages["a"]) != "changed" {
 		t.Fatalf("callback page replacement was not persisted: %q %v", read.Pages["a"], err)
@@ -227,9 +194,7 @@ func TestObservationPagesPostgresAtomicCursorAndReplicaLock(t *testing.T) {
 	}
 	var legacyValue string
 	s.db.QueryRow(`SELECT value FROM fugue_meta WHERE key=$1`, observationCheckpointKey(key)).Scan(&legacyValue)
-	if legacyValue != string(raw) {
-		t.Fatal("legacy checkpoint overwritten")
-	}
+	testkit.Require(t, legacyValue == string(raw), "legacy checkpoint overwritten")
 }
 
 func TestChunkedCompilerInputDistinctConcurrentWriters(t *testing.T) {

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fugue/internal/testkit"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -64,9 +65,7 @@ func TestRuntimeLogDiscoverySharesWithoutSharingCancellationOrPodSlices(t *testi
 	}
 	for _, scope := range []runtimeLogDiscoveryKey{{"tenant-b", "app=a"}, {"tenant-a", "app=b"}} {
 		others, err := cache.list(ctx, client, scope.namespace, scope.selector, time.Minute)
-		if err != nil || len(others) != 1 || others[0].Metadata.Name != scope.namespace+scope.selector {
-			t.Fatalf("cross-scope result: %+v, %v", others, err)
-		}
+		testkit.Requiref(t, !(err != nil || len(others) != 1 || others[0].Metadata.Name != scope.namespace+scope.selector), "cross-scope result: %+v, %v", others, err)
 	}
 	if client.calls.Load() != 3 {
 		t.Fatalf("want one lookup per distinct scope, got %d", client.calls.Load())
@@ -86,9 +85,7 @@ func TestRuntimeLogDiscoveryExpiresFailureAndRecovers(t *testing.T) {
 	ctx := context.Background()
 	for i := 0; i < 4; i++ {
 		_, err := cache.list(ctx, client, "tenant", "app=a", time.Minute)
-		if !errors.Is(err, unavailable) {
-			t.Fatalf("expected coalesced failure, got %v", err)
-		}
+		testkit.Requiref(t, errors.Is(err, unavailable), "expected coalesced failure, got %v", err)
 	}
 	cache.mu.Lock()
 	cache.byScope[runtimeLogDiscoveryKey{"tenant", "app=a"}].expires = time.Now().Add(-time.Second)

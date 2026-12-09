@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -68,9 +69,7 @@ func TestClusterPodInventoryNegotiationPreservesInventory(t *testing.T) {
 				if call > 1 {
 					expectAccept = kuberuntime.ContentTypeJSON
 				}
-				if r.Method != http.MethodGet || r.URL.RequestURI() != clusterPodInventoryPath || r.Header.Get("Authorization") != "Bearer fixture" || r.Header.Get("Accept") != expectAccept {
-					t.Errorf("request did not preserve current LIST and negotiation")
-				}
+				testkit.Checkf(t, !(r.Method != http.MethodGet || r.URL.RequestURI() != clusterPodInventoryPath || r.Header.Get("Authorization") != "Bearer fixture" || r.Header.Get("Accept") != expectAccept), "request did not preserve current LIST and negotiation")
 				switch scenario {
 				case "protobuf", "corrupt":
 					w.Header().Set("Content-Type", kuberuntime.ContentTypeProtobuf)
@@ -171,9 +170,7 @@ func BenchmarkClusterPodInventoryDecode(b *testing.B) {
 			b.ReportMetric(float64(len(fixture.wire)), "wire-B")
 			for i := 0; i < b.N; i++ {
 				var out clusterNodePodList
-				if err := decodeClusterPodInventory(fixture.wire, fixture.contentType, &out); err != nil {
-					b.Fatal(err)
-				}
+				testkit.NoErr(b, decodeClusterPodInventory(fixture.wire, fixture.contentType, &out))
 			}
 		})
 	}

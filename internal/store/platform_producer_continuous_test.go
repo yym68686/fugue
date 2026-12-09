@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformproducer"
+	"fugue/internal/testkit"
 )
 
 func continuousFixture(t *testing.T, address string) reconfigurationFixture {
@@ -96,14 +97,10 @@ func testProducerContinuousServing(t *testing.T, address string) {
 				t.Fatal("continuous operation changed unrelated serving policy")
 			}
 			lkg, err := f.s.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, p.TargetScope)
-			if err != nil || !reflect.DeepEqual(lkg, &f.lkg) {
-				t.Fatal("configuration changed positive LKG", err)
-			}
+			testkit.Require(t, !(err != nil || !reflect.DeepEqual(lkg, &f.lkg)), "configuration changed positive LKG", err)
 			if !accepted {
 				a, _, found, err := f.s.GetActivePlatformArtifact(f.old.ArtifactKind, f.old.ScopeKey, "shadow")
-				if err != nil || !found || a.ID != f.old.ID {
-					t.Fatal("rejected request changed producer", err)
-				}
+				testkit.Require(t, !(err != nil || !found || a.ID != f.old.ID), "rejected request changed producer", err)
 			}
 		})
 	}
@@ -115,8 +112,6 @@ func TestProducerContinuousServingPostgres(t *testing.T) {
 		t.Skip("disposable PostgreSQL not configured")
 	}
 	u, err := url.Parse(address)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("requires disposable loopback database")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires disposable loopback database")
 	testProducerContinuousServing(t, address)
 }

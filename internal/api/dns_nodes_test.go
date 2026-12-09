@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestDNSHeartbeatRegistersInventoryAndAdminList(t *testing.T) {
@@ -48,16 +49,14 @@ func TestDNSHeartbeatRegistersInventoryAndAdminList(t *testing.T) {
 		Accepted bool          `json:"accepted"`
 	}
 	mustDecodeJSON(t, heartbeat, &heartbeatResponse)
-	if !heartbeatResponse.Accepted ||
+	testkit.Requiref(t, !(!heartbeatResponse.Accepted ||
 		heartbeatResponse.Node.ID != "dns-us-1" ||
 		heartbeatResponse.Node.EdgeGroupID != "edge-group-country-us" ||
 		heartbeatResponse.Node.Zone != "dns.fugue.pro" ||
 		heartbeatResponse.Node.DNSBundleVersion != "dnsgen_first" ||
 		heartbeatResponse.Node.RecordCount != 40 ||
 		heartbeatResponse.Node.QueryCount != 12 ||
-		heartbeatResponse.Node.LastHeartbeatAt == nil {
-		t.Fatalf("unexpected heartbeat response: %+v", heartbeatResponse)
-	}
+		heartbeatResponse.Node.LastHeartbeatAt == nil), "unexpected heartbeat response: %+v", heartbeatResponse)
 
 	list := mustJSONRequest(t, server, http.MethodGet, "/v1/dns/nodes", platformAdminKey, nil, http.StatusOK)
 	var listResponse struct {
@@ -73,9 +72,7 @@ func TestDNSHeartbeatRegistersInventoryAndAdminList(t *testing.T) {
 		Node model.DNSNode `json:"node"`
 	}
 	mustDecodeJSON(t, get, &getResponse)
-	if getResponse.Node.ID != "dns-us-1" || !getResponse.Node.UDPListen || !getResponse.Node.TCPListen {
-		t.Fatalf("unexpected dns node get response: %+v", getResponse)
-	}
+	testkit.Requiref(t, !(getResponse.Node.ID != "dns-us-1" || !getResponse.Node.UDPListen || !getResponse.Node.TCPListen), "unexpected dns node get response: %+v", getResponse)
 }
 
 func TestDNSHeartbeatDiscoversPublicEndpointFromClusterNode(t *testing.T) {
@@ -116,9 +113,7 @@ func TestDNSHeartbeatDiscoversPublicEndpointFromClusterNode(t *testing.T) {
 		Node model.DNSNode `json:"node"`
 	}
 	mustDecodeJSON(t, heartbeat, &heartbeatResponse)
-	if heartbeatResponse.Node.PublicIPv4 != "15.204.94.71" || heartbeatResponse.Node.MeshIP != "100.64.0.10" {
-		t.Fatalf("expected cluster node endpoint discovery, got %+v", heartbeatResponse.Node)
-	}
+	testkit.Requiref(t, !(heartbeatResponse.Node.PublicIPv4 != "15.204.94.71" || heartbeatResponse.Node.MeshIP != "100.64.0.10"), "expected cluster node endpoint discovery, got %+v", heartbeatResponse.Node)
 }
 
 func TestDNSDelegationPreflightPassesWithTwoHealthyNodes(t *testing.T) {
@@ -189,17 +184,13 @@ func TestDNSDelegationPreflightPassesWithTwoHealthyNodes(t *testing.T) {
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/dns/delegation/preflight", platformAdminKey, nil, http.StatusOK)
 	var response model.DNSDelegationPreflightResponse
 	mustDecodeJSON(t, recorder, &response)
-	if !response.Pass || response.HealthyNodeCount != 2 ||
+	testkit.Requiref(t, !(!response.Pass || response.HealthyNodeCount != 2 ||
 		!strings.Contains(response.DNSBundleVersion, "edge-group-country-us=dnsgen_us") ||
-		!strings.Contains(response.DNSBundleVersion, "edge-group-country-de=dnsgen_de") {
-		t.Fatalf("expected passing preflight, got %+v", response)
-	}
+		!strings.Contains(response.DNSBundleVersion, "edge-group-country-de=dnsgen_de")), "expected passing preflight, got %+v", response)
 	if len(response.DelegationPlan.PlannedARecords) != 2 || len(response.DelegationPlan.PlannedNSRecords) != 2 {
 		t.Fatalf("expected ns1/ns2 plan, got %+v", response.DelegationPlan)
 	}
-	if !strings.HasPrefix(response.DelegationPlan.PlannedARecords[0].Name, "ns1.") {
-		t.Fatalf("expected ns1 A record first, got %+v", response.DelegationPlan.PlannedARecords)
-	}
+	testkit.Requiref(t, strings.HasPrefix(response.DelegationPlan.PlannedARecords[0].Name, "ns1."), "expected ns1 A record first, got %+v", response.DelegationPlan.PlannedARecords)
 }
 
 func TestDNSDelegationPreflightUsesPhysicalNodeIDForExtraZoneNodes(t *testing.T) {
@@ -272,13 +263,9 @@ func TestDNSDelegationPreflightUsesPhysicalNodeIDForExtraZoneNodes(t *testing.T)
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/dns/delegation/preflight?zone=oaix.cc", platformAdminKey, nil, http.StatusOK)
 	var response model.DNSDelegationPreflightResponse
 	mustDecodeJSON(t, recorder, &response)
-	if !response.Pass || response.HealthyNodeCount != 2 {
-		t.Fatalf("expected extra zone nodes to pass via physical_node_id, got %+v", response)
-	}
+	testkit.Requiref(t, !(!response.Pass || response.HealthyNodeCount != 2), "expected extra zone nodes to pass via physical_node_id, got %+v", response)
 	for _, node := range response.Nodes {
-		if node.PhysicalNodeID == "" || node.PhysicalNodeID == node.DNSNodeID || !node.KubernetesNodeKnown {
-			t.Fatalf("expected node check to expose physical node identity and known kube node, got %+v", node)
-		}
+		testkit.Requiref(t, !(node.PhysicalNodeID == "" || node.PhysicalNodeID == node.DNSNodeID || !node.KubernetesNodeKnown), "expected node check to expose physical node identity and known kube node, got %+v", node)
 	}
 }
 
@@ -352,13 +339,9 @@ func TestDNSDelegationPreflightAllowsServingDegradedStaleCache(t *testing.T) {
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/dns/delegation/preflight", platformAdminKey, nil, http.StatusOK)
 	var response model.DNSDelegationPreflightResponse
 	mustDecodeJSON(t, recorder, &response)
-	if !response.Pass || response.HealthyNodeCount != 2 {
-		t.Fatalf("expected serving degraded DNS nodes to pass preflight, got %+v", response)
-	}
+	testkit.Requiref(t, !(!response.Pass || response.HealthyNodeCount != 2), "expected serving degraded DNS nodes to pass preflight, got %+v", response)
 	for _, node := range response.Nodes {
-		if !node.Pass || !strings.Contains(node.Message, "degraded") {
-			t.Fatalf("expected degraded serving node to pass with diagnostic message, got %+v", node)
-		}
+		testkit.Requiref(t, !(!node.Pass || !strings.Contains(node.Message, "degraded")), "expected degraded serving node to pass with diagnostic message, got %+v", node)
 	}
 }
 
@@ -398,18 +381,14 @@ func TestDNSDelegationPlanUsesStaticNameserverRecords(t *testing.T) {
 		},
 	}, []string{"current-parent.example"}, hint)
 
-	if len(plan.PlannedARecords) != 2 || len(plan.PlannedNSRecords) != 2 {
-		t.Fatalf("expected two planned A and NS records, got %+v", plan)
-	}
+	testkit.Requiref(t, !(len(plan.PlannedARecords) != 2 || len(plan.PlannedNSRecords) != 2), "expected two planned A and NS records, got %+v", plan)
 	if got := plan.PlannedARecords[0]; got.Name != "ns1.dns.fugue.pro" || len(got.Values) != 1 || got.Values[0] != "203.0.113.10" {
 		t.Fatalf("expected ns1 to keep the static US glue target, got %+v", got)
 	}
 	if got := plan.PlannedARecords[1]; got.Name != "ns2.dns.fugue.pro" || len(got.Values) != 1 || got.Values[0] != "203.0.113.20" {
 		t.Fatalf("expected ns2 to keep the static EU glue target, got %+v", got)
 	}
-	if plan.PlannedNSRecords[0].Values[0] != "ns1.dns.fugue.pro" || plan.PlannedNSRecords[1].Values[0] != "ns2.dns.fugue.pro" {
-		t.Fatalf("expected static NS hostnames in plan, got %+v", plan.PlannedNSRecords)
-	}
+	testkit.Requiref(t, !(plan.PlannedNSRecords[0].Values[0] != "ns1.dns.fugue.pro" || plan.PlannedNSRecords[1].Values[0] != "ns2.dns.fugue.pro"), "expected static NS hostnames in plan, got %+v", plan.PlannedNSRecords)
 }
 
 func TestDNSDelegationPlanUsesPublicNameserversWithoutVanityGlue(t *testing.T) {
@@ -445,9 +424,7 @@ func TestDNSDelegationPlanUsesPublicNameserversWithoutVanityGlue(t *testing.T) {
 	if len(plan.PlannedARecords) != 0 {
 		t.Fatalf("expected no child-zone glue for public nameservers outside oaix.cc, got %+v", plan.PlannedARecords)
 	}
-	if len(plan.PlannedNSRecords) != 2 {
-		t.Fatalf("expected two planned NS records, got %+v", plan)
-	}
+	testkit.Requiref(t, len(plan.PlannedNSRecords) == 2, "expected two planned NS records, got %+v", plan)
 	if got := plan.PlannedNSRecords[0].Values[0]; got != "ns1.dns.fugue.pro" {
 		t.Fatalf("expected first planned NS to use public ns1, got %q", got)
 	}
@@ -529,9 +506,7 @@ func TestDNSDelegationPreflightFailsWhenSameEdgeGroupReportsDifferentBundleVersi
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/dns/delegation/preflight", platformAdminKey, nil, http.StatusOK)
 	var response model.DNSDelegationPreflightResponse
 	mustDecodeJSON(t, recorder, &response)
-	if response.Pass {
-		t.Fatalf("expected preflight to fail on same-group bundle version mismatch, got %+v", response)
-	}
+	testkit.Requiref(t, !response.Pass, "expected preflight to fail on same-group bundle version mismatch, got %+v", response)
 	assertDNSPreflightCheck(t, response.Checks, "dns_bundle_version_stable", false)
 }
 
@@ -603,9 +578,7 @@ func assertDNSPreflightCheck(t *testing.T, checks []model.DNSDelegationPreflight
 	t.Helper()
 	for _, check := range checks {
 		if check.Name == name {
-			if check.Pass != pass {
-				t.Fatalf("expected check %s pass=%v, got %+v", name, pass, check)
-			}
+			testkit.Requiref(t, check.Pass == pass, "expected check %s pass=%v, got %+v", name, pass, check)
 			return
 		}
 	}

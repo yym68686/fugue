@@ -1,6 +1,7 @@
 package managedssh
 
 import (
+	"fugue/internal/testkit"
 	"testing"
 	"time"
 )
@@ -21,17 +22,9 @@ func TestControlTransitionRequiresFreshExactServingEvidence(t *testing.T) {
 	next.Candidate, next.Active = nil, &candidate
 	next.Revision++
 	next.RouteGeneration++
-	if !AllowsControlTransition(4, previous, true, next, now) {
-		t.Fatal("fresh, exact serving evidence must allow activation")
-	}
-	if AllowsControlTransition(3, previous, true, next, now) {
-		t.Fatal("stale revision allowed activation")
-	}
-	if AllowsControlTransition(4, previous, true, next, evidence.ExpiresAt) {
-		t.Fatal("expired evidence allowed activation")
-	}
+	testkit.Require(t, AllowsControlTransition(4, previous, true, next, now), "fresh, exact serving evidence must allow activation")
+	testkit.Require(t, !AllowsControlTransition(3, previous, true, next, now), "stale revision allowed activation")
+	testkit.Require(t, !AllowsControlTransition(4, previous, true, next, evidence.ExpiresAt), "expired evidence allowed activation")
 	next.RouteGeneration++
-	if AllowsControlTransition(4, previous, true, next, now) {
-		t.Fatal("nonconsecutive route generation allowed activation")
-	}
+	testkit.Require(t, !AllowsControlTransition(4, previous, true, next, now), "nonconsecutive route generation allowed activation")
 }

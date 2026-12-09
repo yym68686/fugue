@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"errors"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
@@ -18,9 +19,7 @@ func TestLocalInputReadbackRequiresExactBoundBeforeDatabaseAccess(t *testing.T) 
 		{Digest: digest, MaxRawBytes: -1}, {Digest: digest, MaxRawBytes: inputMaxBytes + 1},
 	} {
 		report, err := RunCompilerInputLocalReadback(t.Context(), "invalid", options)
-		if !errors.Is(err, ErrInvalidInput) || report.Verified || report.RetirementAuthorized || !report.ReadOnly {
-			t.Fatal("invalid local readback intent reached the database or granted authority", report, err)
-		}
+		testkit.Require(t, !(!errors.Is(err, ErrInvalidInput) || report.Verified || report.RetirementAuthorized || !report.ReadOnly), "invalid local readback intent reached the database or granted authority", report, err)
 	}
 	// An old source is not an independent hot copy, even if it still has every
 	// byte locally. A nil queryer proves this refusal precedes any body access.
@@ -61,9 +60,7 @@ func TestLocalInputReadbackPostgresStreamsBeyond128MiBAndRejectsCorruption(t *te
 	}
 	options := CompilerInputLocalReadbackOptions{Digest: digest, MaxRawBytes: size}
 	report, err := RunCompilerInputLocalReadback(t.Context(), address, options)
-	if err != nil || !report.Verified || report.RetirementAuthorized || report.ReadBytes != size || report.RawBytes != size || report.Location != "hot" || report.Snapshot == "" || report.ObservedAt.IsZero() {
-		t.Fatal("bounded >128MiB local readback was not verified", report, err)
-	}
+	testkit.Require(t, !(err != nil || !report.Verified || report.RetirementAuthorized || report.ReadBytes != size || report.RawBytes != size || report.Location != "hot" || report.Snapshot == "" || report.ObservedAt.IsZero()), "bounded >128MiB local readback was not verified", report, err)
 	options.MaxRawBytes--
 	if report, err = RunCompilerInputLocalReadback(t.Context(), address, options); !errors.Is(err, ErrConflict) || report.Verified || report.ReadBytes != 0 {
 		t.Fatal("raw-byte budget failed to reject before body access", report, err)

@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/rollbackpreflight"
+	"fugue/internal/testkit"
 )
 
 func TestRollbackSemanticArtifactGenerationMatchesEdgeDNSAPI(t *testing.T) {
@@ -101,7 +102,5 @@ func TestRollbackSemanticArtifactGenerationMatchesEdgeDNSAPI(t *testing.T) {
 	bundle.Generation = bundle.Version
 	artifact, err := rollbackpreflight.BuildDNSAnswerBundleArtifact(bundle)
 	mustNoErr(t, err)
-	if artifact.Generation != bundle.Generation {
-		t.Fatalf("semantic DNS artifact generation = %s, want %s", artifact.Generation, bundle.Generation)
-	}
+	testkit.Requiref(t, artifact.Generation == bundle.Generation, "semantic DNS artifact generation = %s, want %s", artifact.Generation, bundle.Generation)
 }

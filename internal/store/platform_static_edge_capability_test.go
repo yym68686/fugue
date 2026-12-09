@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestStaticEdgeCapabilityDoesNotEnrollRouteAndTLSWorkers(t *testing.T) {
@@ -23,20 +24,12 @@ func TestStaticEdgeCapabilityDoesNotEnrollRouteAndTLSWorkers(t *testing.T) {
 			// must not enroll route/TLS workers as independent DNS proof consumers.
 			required, err := physicalCapabilitiesRequired(model.PlatformArtifact{ArtifactKind: kind, Content: map[string]any{"policy": policy}})
 			mustNoErr(t, err)
-			if required.staticEdge != (kind == model.PlatformArtifactKindDNSAnswerBundle) {
-				t.Fatalf("static endpoint protocol requirement crosses consumer boundary: kind=%s required=%t", kind, required.staticEdge)
-			}
-			if required.staticEdgePolicy != (kind != model.PlatformArtifactKindDNSAnswerBundle) {
-				t.Fatalf("shared static policy decoding is not required of route/TLS consumers: kind=%s required=%t", kind, required.staticEdgePolicy)
-			}
-			if !required.availability {
-				t.Fatal("independent static proof scoping removed the existing availability requirement")
-			}
+			testkit.Requiref(t, required.staticEdge == (kind == model.PlatformArtifactKindDNSAnswerBundle), "static endpoint protocol requirement crosses consumer boundary: kind=%s required=%t", kind, required.staticEdge)
+			testkit.Requiref(t, required.staticEdgePolicy == (kind != model.PlatformArtifactKindDNSAnswerBundle), "shared static policy decoding is not required of route/TLS consumers: kind=%s required=%t", kind, required.staticEdgePolicy)
+			testkit.Require(t, required.availability, "independent static proof scoping removed the existing availability requirement")
 		})
 	}
 	policy.StaticEdgeRoutes = nil
 	required, err := physicalCapabilitiesRequired(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle, Content: map[string]any{"policy": policy}})
-	if err != nil || required.staticEdge || required.staticEdgePolicy || !required.availability {
-		t.Fatalf("ordinary managed availability requires an unrelated static protocol: %+v %v", required, err)
-	}
+	testkit.Requiref(t, !(err != nil || required.staticEdge || required.staticEdgePolicy || !required.availability), "ordinary managed availability requires an unrelated static protocol: %+v %v", required, err)
 }

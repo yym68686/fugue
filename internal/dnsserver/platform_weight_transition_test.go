@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -94,16 +95,10 @@ func TestDNSCanaryWeightTransitionUsesSuccessorProofWithoutRebindingLKG(t *testi
 			previousRaw := mustDNSJSON(t, previous)
 			nextRaw := mustDNSJSON(t, next)
 			hosts := dnsTransitionRecords(old, bridge)
-			if hosts[plan.Records[0].Hostname] != (scenario == "weight" || scenario == "start" || scenario == "abort" || scenario == "promote" || scenario == "enable" || scenario == "disable" || scenario == "candidate") {
-				t.Fatal("weight transition authorization", scenario, hosts)
-			}
-			if string(previousRaw) != string(mustDNSJSON(t, previous)) || string(nextRaw) != string(mustDNSJSON(t, next)) {
-				t.Fatal("comparison mutated signed policies")
-			}
+			testkit.Require(t, hosts[plan.Records[0].Hostname] == (scenario == "weight" || scenario == "start" || scenario == "abort" || scenario == "promote" || scenario == "enable" || scenario == "disable" || scenario == "candidate"), "weight transition authorization", scenario, hosts)
+			testkit.Require(t, !(string(previousRaw) != string(mustDNSJSON(t, previous)) || string(nextRaw) != string(mustDNSJSON(t, next))), "comparison mutated signed policies")
 			for _, allowed := range compatibleDNSReleaseProbes(old, bridge) {
-				if allowed {
-					t.Fatal("weight transition rebound old-publication proofs")
-				}
+				testkit.Require(t, !allowed, "weight transition rebound old-publication proofs")
 			}
 			if !hosts[plan.Records[0].Hostname] {
 				return
@@ -126,9 +121,7 @@ func TestDNSCanaryWeightTransitionUsesSuccessorProofWithoutRebindingLKG(t *testi
 			if got := old.answer(query, "", now.Add(time.Minute)); got.Rcode != dns.RcodeServerFailure {
 				t.Fatal("expired successor proof was extended")
 			}
-			if !reflect.DeepEqual(old.record, record) || successor.record.Positive {
-				t.Fatal("transition replaced positive checkpoint")
-			}
+			testkit.Require(t, !(!reflect.DeepEqual(old.record, record) || successor.record.Positive), "transition replaced positive checkpoint")
 		})
 	}
 }

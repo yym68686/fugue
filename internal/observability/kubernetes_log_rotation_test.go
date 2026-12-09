@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -78,9 +79,7 @@ func TestCursorRecoversUnreadRotationTail(t *testing.T) {
 		mustNoErr(t, json.Unmarshal((<-p.queue).payload, &event))
 		messages = append(messages, event.Message)
 	}
-	if !reflect.DeepEqual(messages, []string{"before", "retained", "after"}) {
-		t.Fatalf("rotation duplicated or reordered records: %v", messages)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(messages, []string{"before", "retained", "after"}), "rotation duplicated or reordered records: %v", messages)
 }
 
 func TestRotationEmptyRetainedSourceDoesNotClaimCompleteRecovery(t *testing.T) {
@@ -91,18 +90,14 @@ func TestRotationEmptyRetainedSourceDoesNotClaimCompleteRecovery(t *testing.T) {
 	cur.RecoveringRotation = true
 	c.cursors[logTargetKey(target)] = cur
 	rotationPoll(t, c, target)
-	if c.pipeline.kubernetesLogCursorGaps.Load() != 1 || c.pipeline.sourceObservations[logTargetKey(target)].Outcome != "rotation_gap" {
-		t.Fatal("empty retained source claimed recovery")
-	}
+	testkit.Require(t, !(c.pipeline.kubernetesLogCursorGaps.Load() != 1 || c.pipeline.sourceObservations[logTargetKey(target)].Outcome != "rotation_gap"), "empty retained source claimed recovery")
 }
 
 func TestRotationInventoryChangeCannotReturnMixedFiles(t *testing.T) {
 	c, target, _, _ := rotationFixture(t, 10, "", "")
 	var listings atomic.Int64
 	directory, prefix, ok := rotationLogDirectory(target)
-	if !ok {
-		t.Fatal("fixture identity")
-	}
+	testkit.Require(t, ok, "fixture identity")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case directory:
@@ -124,9 +119,7 @@ func TestRotationInventoryChangeCannotReturnMixedFiles(t *testing.T) {
 	if reader != nil {
 		reader.Close()
 	}
-	if err == nil || reader != nil {
-		t.Fatal("mixed rotation inventory accepted")
-	}
+	testkit.Require(t, !(err == nil || reader != nil), "mixed rotation inventory accepted")
 	if got := logReadErrorClass(err); got != "rotation_inventory_changed" {
 		t.Fatalf("inventory change lost its fixed classification: %q", got)
 	}
@@ -182,9 +175,7 @@ func (r rotationErrorReader) Read([]byte) (int, error) { return 0, r.err }
 func TestRotationFailureClassesPreserveUnderlyingError(t *testing.T) {
 	root := errors.New("private cause")
 	err := rotationFailuref("rotation_inventory_changed", "rotation inventory failed: %w", root)
-	if !errors.Is(err, root) {
-		t.Fatal("fixed classification discarded the underlying error")
-	}
+	testkit.Require(t, errors.Is(err, root), "fixed classification discarded the underlying error")
 	if got := logReadErrorClass(err); got != "rotation_inventory_changed" {
 		t.Fatalf("unexpected fixed classification %q", got)
 	}
@@ -210,9 +201,7 @@ func TestRotationCloseReleasesUnconsumedCurrentAndRetainedFiles(t *testing.T) {
 	}
 	r.Close()
 	r.Close()
-	if current.closes != 1 || old.closes != 1 {
-		t.Fatalf("source reader leaked or double-closed: current=%d old=%d", current.closes, old.closes)
-	}
+	testkit.Requiref(t, !(current.closes != 1 || old.closes != 1), "source reader leaked or double-closed: current=%d old=%d", current.closes, old.closes)
 }
 
 func rotationFixture(t *testing.T, tail int64, retained, current string) (*kubernetesLogCollector, kubernetesLogTarget, *atomic.Bool, *atomic.Bool) {
@@ -292,9 +281,7 @@ func TestRotationReplayResumesBudgetedEqualTimestampOccurrences(t *testing.T) {
 	if got := rotationMessages(t, c.pipeline); !reflect.DeepEqual(got, []string{"before", "same", "same", "same", "after"}) {
 		t.Fatalf("budgeted replay lost/duplicated records: %v", got)
 	}
-	if c.cursors[logTargetKey(target)].RecoveringRotation || c.pipeline.kubernetesLogCursorGaps.Load() != 0 {
-		t.Fatal("completed replay retained pending state or reported a gap")
-	}
+	testkit.Require(t, !(c.cursors[logTargetKey(target)].RecoveringRotation || c.pipeline.kubernetesLogCursorGaps.Load() != 0), "completed replay retained pending state or reported a gap")
 }
 func TestRotationReadFailurePreservesCursorAndCanRetry(t *testing.T) {
 	c, target, rotated, denied := rotationFixture(t, 10, "A stdout F before\nB stdout F retained\n", "C stdout F after\n")
@@ -306,9 +293,7 @@ func TestRotationReadFailurePreservesCursorAndCanRetry(t *testing.T) {
 	denied.Store(true)
 	rotationPoll(t, c, target)
 	failed := c.cursors[logTargetKey(target)]
-	if !failed.Time.Equal(before.Time) || !failed.RecoveringRotation || failed.NextAttempt.IsZero() || c.pipeline.kubernetesLogLines.Load() != 1 {
-		t.Fatalf("failed replay advanced or dropped retry state: %+v", failed)
-	}
+	testkit.Requiref(t, !(!failed.Time.Equal(before.Time) || !failed.RecoveringRotation || failed.NextAttempt.IsZero() || c.pipeline.kubernetesLogLines.Load() != 1), "failed replay advanced or dropped retry state: %+v", failed)
 	denied.Store(false)
 	now = failed.NextAttempt.Add(time.Second)
 	rotationPoll(t, c, target)
@@ -321,12 +306,8 @@ func TestRotationMissingRetainedBoundaryIsReported(t *testing.T) {
 	rotationPoll(t, c, target)
 	rotated.Store(true)
 	rotationPoll(t, c, target)
-	if c.pipeline.kubernetesLogCursorGaps.Load() != 1 {
-		t.Fatal("retention loss silently declared recovered")
-	}
-	if c.pipeline.sourceObservations[logTargetKey(target)].Outcome != "rotation_gap" {
-		t.Fatal("missing gap outcome")
-	}
+	testkit.Require(t, c.pipeline.kubernetesLogCursorGaps.Load() == 1, "retention loss silently declared recovered")
+	testkit.Require(t, c.pipeline.sourceObservations[logTargetKey(target)].Outcome == "rotation_gap", "missing gap outcome")
 }
 
 func TestRotationGapRetryDoesNotCountTheSameUnreadBoundaryAgain(t *testing.T) {
@@ -344,9 +325,7 @@ func TestRotationGapRetryDoesNotCountTheSameUnreadBoundaryAgain(t *testing.T) {
 		rotationPoll(t, c, target)
 		cur := c.cursors[key]
 		row := c.pipeline.sourceObservations[key]
-		if !cur.Time.Equal(before) || !cur.RecoveringRotation || row.Outcome != "queue_rejected" || row.Lines != 0 {
-			t.Fatalf("retry moved the cursor or did not exercise admission rejection: cursor=%+v row=%+v", cur, row)
-		}
+		testkit.Requiref(t, !(!cur.Time.Equal(before) || !cur.RecoveringRotation || row.Outcome != "queue_rejected" || row.Lines != 0), "retry moved the cursor or did not exercise admission rejection: cursor=%+v row=%+v", cur, row)
 		if got := c.pipeline.kubernetesLogCursorGaps.Load(); got != 1 || row.GapEvents != 1 {
 			t.Fatalf("same unread boundary counted again on retry %d: counter=%d source=%d", i, got, row.GapEvents)
 		}
@@ -358,9 +337,7 @@ func TestRotationGapRetryDoesNotCountTheSameUnreadBoundaryAgain(t *testing.T) {
 		t.Fatal("retry skipped or duplicated retained records", got)
 	}
 	row := c.pipeline.sourceObservations[key]
-	if row.GapEvents != 1 || row.GapReason != "rotation_boundary_missing" || !row.GapLowerBound.Equal(before) || c.cursors[key].RecoveringRotation {
-		t.Fatal("recovery lost the known gap or remained pending", row)
-	}
+	testkit.Require(t, !(row.GapEvents != 1 || row.GapReason != "rotation_boundary_missing" || !row.GapLowerBound.Equal(before) || c.cursors[key].RecoveringRotation), "recovery lost the known gap or remained pending", row)
 }
 
 func TestRotationGapDeduplicationDoesNotHideANewBoundaryOrWiderInterval(t *testing.T) {
@@ -377,9 +354,7 @@ func TestRotationGapDeduplicationDoesNotHideANewBoundaryOrWiderInterval(t *testi
 		}
 	}
 	row := p.sourceObservations["source"]
-	if row.GapEvents != 1 || !row.GapUpperBound.Equal(lower.Add(2*time.Second)) {
-		t.Fatal("wider gap evidence was erased", row)
-	}
+	testkit.Require(t, !(row.GapEvents != 1 || !row.GapUpperBound.Equal(lower.Add(2*time.Second))), "wider gap evidence was erased", row)
 	nextLower := lower.Add(3 * time.Second)
 	row = logSourceObservation{Identity: "source", Outcome: "rotation_gap"}
 	c.observeRotationGap(&cur, &row, nextLower, nextLower.Add(time.Second), "source")
@@ -396,9 +371,7 @@ func TestRotationDirectoryIgnoresForeignPathsAndRestarts(t *testing.T) {
 		"<a href=\"0.log.20260101-010101\">plain equivalent</a><a href=\"0.log.20260101-010101.tmp\">temporary</a>"
 	got, err := parseRotationLogFiles(strings.NewReader(body), "0.log")
 	want := []rotationLogFile{{"0.log.20260101-010101", "0.log.20260101-010101"}, {"0.log", "0.log"}}
-	if err != nil || !reflect.DeepEqual(got, want) {
-		t.Fatal(got, err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(got, want)), got, err)
 	if _, err = parseRotationLogFiles(strings.NewReader(strings.Repeat("x", 65537)), "0.log"); err == nil {
 		t.Fatal("unbounded directory accepted")
 	}
@@ -416,9 +389,7 @@ func TestRotationDirectoryUsesExactPodAndPreviousContainer(t *testing.T) {
 	target.pod.Status.ContainerStatuses[0].LastTerminationState.Terminated = &corev1.ContainerStateTerminated{ContainerID: "containerd://old"}
 	target.previous = true
 	directory, prefix, ok := rotationLogDirectory(target)
-	if !ok || prefix != "1.log" || directory != "/api/v1/nodes/node-a/proxy/logs/pods/ns_pod-a_uid-a/app/" {
-		t.Fatal(directory, prefix, ok)
-	}
+	testkit.Require(t, !(!ok || prefix != "1.log" || directory != "/api/v1/nodes/node-a/proxy/logs/pods/ns_pod-a_uid-a/app/"), directory, prefix, ok)
 	target.pod.UID = "../foreign"
 	if _, _, ok = rotationLogDirectory(target); ok {
 		t.Fatal("path traversal accepted")
@@ -443,9 +414,7 @@ func TestRotationCRIFragmentsSurviveFilesAndStreamInterleaving(t *testing.T) {
 	at := "2026-01-01T00:00:00Z"
 	r := rawRotationReader(t, at+" stdout P hel\r\n"+at+" stderr F note\n", at+" stdout F lo\n", 128)
 	got, err := io.ReadAll(r)
-	if err != nil || string(got) != at+" hel\rlo\n"+at+" note\n" {
-		t.Fatalf("fragment reconstruction: %q %v", got, err)
-	}
+	testkit.Requiref(t, !(err != nil || string(got) != at+" hel\rlo\n"+at+" note\n"), "fragment reconstruction: %q %v", got, err)
 }
 func TestRotationCRIRejectsTruncatedMalformedAndOversizedSources(t *testing.T) {
 	at := "2026-01-01T00:00:00Z"
@@ -470,7 +439,5 @@ func TestRotationCRIRejectsTruncatedMalformedAndOversizedSources(t *testing.T) {
 	}
 	r = rawRotationReader(t, "", at+" stdout F complete\n"+at+" stdout F cut", 128)
 	got, err := io.ReadAll(r)
-	if !errors.Is(err, errIncompleteKubernetesLogRecord) || string(got) != at+" complete\n" {
-		t.Fatalf("safe prefix/truncation lost: %q %v", got, err)
-	}
+	testkit.Requiref(t, !(!errors.Is(err, errIncompleteKubernetesLogRecord) || string(got) != at+" complete\n"), "safe prefix/truncation lost: %q %v", got, err)
 }

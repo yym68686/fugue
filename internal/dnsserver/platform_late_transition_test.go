@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestDNSLateSuccessorFactsRequireExactFreshObservation(t *testing.T) {
@@ -77,20 +78,14 @@ func TestDNSLateSuccessorFactsRequireExactFreshObservation(t *testing.T) {
 			}
 			before, after := mustDNSJSON(t, old.facts), mustDNSJSON(t, next.facts)
 			result, changed := dnsSupplementTransitionFacts(next, old, now.Add(2*time.Millisecond), nil)
-			if changed != (scenario == "valid") {
-				t.Fatal("late observation changed authority", changed)
-			}
+			testkit.Require(t, changed == (scenario == "valid"), "late observation changed authority", changed)
 			if changed {
 				for index, fact := range result {
-					if !fact.Ready || fact.ObservationID != "late-observation" || !fact.Proof.CheckedAt.Equal(old.facts[index].Proof.CheckedAt) ||
-						fact.Proof.ValidUntil.After(old.facts[index].Proof.ValidUntil) {
-						t.Fatal("late observation was invented or renewed", fact)
-					}
+					testkit.Require(t, !(!fact.Ready || fact.ObservationID != "late-observation" || !fact.Proof.CheckedAt.Equal(old.facts[index].Proof.CheckedAt) ||
+						fact.Proof.ValidUntil.After(old.facts[index].Proof.ValidUntil)), "late observation was invented or renewed", fact)
 				}
 			}
-			if string(before) != string(mustDNSJSON(t, old.facts)) || string(after) != string(mustDNSJSON(t, next.facts)) {
-				t.Fatal("supplement changed either original observation set")
-			}
+			testkit.Require(t, !(string(before) != string(mustDNSJSON(t, old.facts)) || string(after) != string(mustDNSJSON(t, next.facts))), "supplement changed either original observation set")
 		})
 	}
 }
@@ -127,9 +122,7 @@ func TestDNSLateTransitionMustNotEraseEstablishedSuccessorRecovery(t *testing.T)
 		old.facts = append(old.facts, fact)
 	}
 	result, changed := dnsSupplementTransitionFacts(next, old, now.Add(2*time.Millisecond), scheduler)
-	if !changed {
-		t.Fatal("late successor proof not accepted")
-	}
+	testkit.Require(t, changed, "late successor proof not accepted")
 	for _, fact := range result {
 		if !dnsAvailabilityRecovered(policy, fact, time.Duration(bridge.payload.Policy.DNSReadiness.FactFreshnessSeconds)*time.Second, now.Add(2*time.Millisecond)) {
 			t.Fatal("late valid successor proof erased established recovery history", fact.ProbeHistory)
@@ -181,9 +174,7 @@ func TestDNSLateTransitionCannotBorrowOldHistoryOrCrossFailureBarrier(t *testing
 				old.facts = append(old.facts, fact)
 			}
 			result, changed := dnsSupplementTransitionFacts(next, old, now.Add(2*time.Millisecond), scheduler)
-			if !changed {
-				t.Fatal("exact late proof missing")
-			}
+			testkit.Require(t, changed, "exact late proof missing")
 			policy := &model.DNSAvailabilityPolicy{Version: model.DNSAvailabilityVersion, OrderedEdgeIDs: []string{"edge-a", "edge-b"}, RecoverySuccesses: 3, RecoveryMinSeconds: 60}
 			for _, fact := range result {
 				if len(fact.ProbeHistory) != 1 || dnsAvailabilityRecovered(policy, fact, time.Duration(bridge.payload.Policy.DNSReadiness.FactFreshnessSeconds)*time.Second, now.Add(2*time.Millisecond)) {

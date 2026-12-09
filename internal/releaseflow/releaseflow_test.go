@@ -12,6 +12,7 @@ import (
 
 	"fugue/internal/model"
 	storecontract "fugue/internal/store/contract"
+	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
 )
 
@@ -36,9 +37,7 @@ func TestAppReleaseServicePromoteReplacesStable(t *testing.T) {
 	}
 	principal := model.Principal{TenantID: app.TenantID, ActorType: model.ActorTypeSystem, ActorID: "test"}
 	stable, err := service.EnsureStableRelease(context.Background(), app)
-	if err != nil {
-		t.Fatalf("ensure stable: %v", err)
-	}
+	testkit.NoErrf(t, err, "ensure stable: %v", err)
 	if _, err := service.EnsureStableTrafficPolicy(context.Background(), principal, app); err != nil {
 		t.Fatalf("ensure traffic policy: %v", err)
 	}
@@ -47,52 +46,30 @@ func TestAppReleaseServicePromoteReplacesStable(t *testing.T) {
 		UpstreamURL: "http://candidate.internal:8080",
 		Status:      model.AppReleaseStatusReady,
 	})
-	if err != nil {
-		t.Fatalf("create candidate: %v", err)
-	}
+	testkit.NoErrf(t, err, "create candidate: %v", err)
 
 	policy, err := service.PromoteRelease(context.Background(), principal, app, candidate, 100)
-	if err != nil {
-		t.Fatalf("promote candidate: %v", err)
-	}
-	if policy.Mode != model.AppTrafficModeSingle || policy.StableReleaseID != candidate.ID || policy.CandidateReleaseID != "" || policy.StableWeight != 100 || policy.CandidateWeight != 0 {
-		t.Fatalf("unexpected promoted policy: %+v", policy)
-	}
+	testkit.NoErrf(t, err, "promote candidate: %v", err)
+	testkit.Requiref(t, !(policy.Mode != model.AppTrafficModeSingle || policy.StableReleaseID != candidate.ID || policy.CandidateReleaseID != "" || policy.StableWeight != 100 || policy.CandidateWeight != 0), "unexpected promoted policy: %+v", policy)
 	updatedCandidate, err := stateStore.GetAppRelease(app.TenantID, true, candidate.ID)
-	if err != nil {
-		t.Fatalf("get candidate: %v", err)
-	}
-	if updatedCandidate.Role != model.AppReleaseRoleStable || updatedCandidate.Status != model.AppReleaseStatusServing || updatedCandidate.PromotedAt == nil {
-		t.Fatalf("candidate not promoted to serving stable: %+v", updatedCandidate)
-	}
+	testkit.NoErrf(t, err, "get candidate: %v", err)
+	testkit.Requiref(t, !(updatedCandidate.Role != model.AppReleaseRoleStable || updatedCandidate.Status != model.AppReleaseStatusServing || updatedCandidate.PromotedAt == nil), "candidate not promoted to serving stable: %+v", updatedCandidate)
 	updatedStable, err := stateStore.GetAppRelease(app.TenantID, true, stable.ID)
-	if err != nil {
-		t.Fatalf("get old stable: %v", err)
-	}
-	if updatedStable.Role != model.AppReleaseRolePrevious || updatedStable.Status != model.AppReleaseStatusDraining {
-		t.Fatalf("expected old stable previous, got %+v", updatedStable)
-	}
+	testkit.NoErrf(t, err, "get old stable: %v", err)
+	testkit.Requiref(t, !(updatedStable.Role != model.AppReleaseRolePrevious || updatedStable.Status != model.AppReleaseStatusDraining), "expected old stable previous, got %+v", updatedStable)
 	if updatedStable.RetentionUntil == nil || !updatedStable.RetentionUntil.Equal(now.Add(300*time.Second)) {
 		t.Fatalf("expected old stable retention window, got %+v", updatedStable.RetentionUntil)
 	}
-	if updatedCandidate.RollbackTargetID != stable.ID || updatedCandidate.ReleaseMessage == "" {
-		t.Fatalf("expected promoted candidate to remember rollback target, got %+v", updatedCandidate)
-	}
+	testkit.Requiref(t, !(updatedCandidate.RollbackTargetID != stable.ID || updatedCandidate.ReleaseMessage == ""), "expected promoted candidate to remember rollback target, got %+v", updatedCandidate)
 
 	firstPromotedAt := *updatedCandidate.PromotedAt
 	now = now.Add(time.Minute)
 	for _, weight := range []int{100, 25, 100} {
 		next, err := service.PromoteRelease(context.Background(), principal, app, candidate, weight)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if next.Mode != model.AppTrafficModeSingle || next.StableWeight != 100 || next.StableReleaseID != candidate.ID || next.CandidateReleaseID != "" {
-			t.Fatal("stale promotion changed stable traffic")
-		}
+		testkit.NoErr(t, err)
+		testkit.Require(t, !(next.Mode != model.AppTrafficModeSingle || next.StableWeight != 100 || next.StableReleaseID != candidate.ID || next.CandidateReleaseID != ""), "stale promotion changed stable traffic")
 		stored, err := stateStore.GetAppRelease(app.TenantID, true, candidate.ID)
-		if err != nil || stored.RollbackTargetID != stable.ID || stored.PromotedAt == nil || !stored.PromotedAt.Equal(firstPromotedAt) {
-			t.Fatal("repeated promotion rewrote original ancestry")
-		}
+		testkit.Require(t, !(err != nil || stored.RollbackTargetID != stable.ID || stored.PromotedAt == nil || !stored.PromotedAt.Equal(firstPromotedAt)), "repeated promotion rewrote original ancestry")
 	}
 }
 
@@ -116,27 +93,17 @@ func TestAppReleaseServiceAbortRestoresStableTraffic(t *testing.T) {
 		UpstreamURL: "http://candidate.internal:8080",
 		Status:      model.AppReleaseStatusReady,
 	})
-	if err != nil {
-		t.Fatalf("create candidate: %v", err)
-	}
+	testkit.NoErrf(t, err, "create candidate: %v", err)
 	if _, err := service.PromoteRelease(context.Background(), principal, app, candidate, 5); err != nil {
 		t.Fatalf("start candidate canary: %v", err)
 	}
 
 	policy, err := service.AbortRelease(context.Background(), principal, app, candidate, true, "probe failed")
-	if err != nil {
-		t.Fatalf("abort candidate: %v", err)
-	}
-	if policy.Mode != model.AppTrafficModeSingle || policy.CandidateReleaseID != "" || policy.StableWeight != 100 || policy.CandidateWeight != 0 {
-		t.Fatalf("expected stable-only traffic after abort, got %+v", policy)
-	}
+	testkit.NoErrf(t, err, "abort candidate: %v", err)
+	testkit.Requiref(t, !(policy.Mode != model.AppTrafficModeSingle || policy.CandidateReleaseID != "" || policy.StableWeight != 100 || policy.CandidateWeight != 0), "expected stable-only traffic after abort, got %+v", policy)
 	updatedCandidate, err := stateStore.GetAppRelease(app.TenantID, true, candidate.ID)
-	if err != nil {
-		t.Fatalf("get candidate: %v", err)
-	}
-	if updatedCandidate.Status != model.AppReleaseStatusFailed || !strings.Contains(updatedCandidate.StatusReason, "probe failed") {
-		t.Fatalf("expected failed candidate with reason, got %+v", updatedCandidate)
-	}
+	testkit.NoErrf(t, err, "get candidate: %v", err)
+	testkit.Requiref(t, !(updatedCandidate.Status != model.AppReleaseStatusFailed || !strings.Contains(updatedCandidate.StatusReason, "probe failed")), "expected failed candidate with reason, got %+v", updatedCandidate)
 }
 
 func TestAppReleasePromotionRollsBackWhenTrafficWriteFails(t *testing.T) {
@@ -147,19 +114,13 @@ func TestAppReleasePromotionRollsBackWhenTrafficWriteFails(t *testing.T) {
 	service := AppReleaseService{Store: state}
 	actor := model.Principal{TenantID: app.TenantID, ActorType: model.ActorTypeSystem, ActorID: "test"}
 	policy, err := service.EnsureStableTrafficPolicy(t.Context(), actor, app)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	candidate, err := service.CreateRelease(t.Context(), app, CreateReleaseRequest{
 		Role: model.AppReleaseRoleCandidate, UpstreamURL: "http://candidate.example.test", Status: model.AppReleaseStatusReady,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	db, err := sql.Open("pgx", testpostgres.Database(t, fixture))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer db.Close()
 	// Establish a reject-only fixture after the first policy is persisted. The
 	// transition touches both releases before trying the policy write.
@@ -184,17 +145,11 @@ CREATE TRIGGER fail_traffic_update BEFORE UPDATE ON fugue_app_traffic_policies F
 				t.Fatalf("traffic write must fail after release changes: %v", err)
 			}
 			gotPolicy, err := state.GetAppTrafficPolicy(app.TenantID, false, app.ID)
-			if err != nil || gotPolicy.StableReleaseID != policy.StableReleaseID || gotPolicy.CandidateReleaseID != "" {
-				t.Fatalf("traffic policy changed: %+v %v", gotPolicy, err)
-			}
+			testkit.Requiref(t, !(err != nil || gotPolicy.StableReleaseID != policy.StableReleaseID || gotPolicy.CandidateReleaseID != ""), "traffic policy changed: %+v %v", gotPolicy, err)
 			gotCandidate, err := state.GetAppRelease(app.TenantID, false, candidate.ID)
-			if err != nil || gotCandidate.Role != model.AppReleaseRoleCandidate || gotCandidate.Status != model.AppReleaseStatusReady || gotCandidate.PromotedAt != nil || gotCandidate.RollbackTargetID != "" {
-				t.Fatalf("candidate changed after failed transaction: %+v %v", gotCandidate, err)
-			}
+			testkit.Requiref(t, !(err != nil || gotCandidate.Role != model.AppReleaseRoleCandidate || gotCandidate.Status != model.AppReleaseStatusReady || gotCandidate.PromotedAt != nil || gotCandidate.RollbackTargetID != ""), "candidate changed after failed transaction: %+v %v", gotCandidate, err)
 			gotStable, err := state.GetAppRelease(app.TenantID, false, policy.StableReleaseID)
-			if err != nil || gotStable.Role != model.AppReleaseRoleStable {
-				t.Fatalf("stable demotion survived failed transaction: %+v %v", gotStable, err)
-			}
+			testkit.Requiref(t, !(err != nil || gotStable.Role != model.AppReleaseRoleStable), "stable demotion survived failed transaction: %+v %v", gotStable, err)
 		})
 	}
 }
@@ -209,9 +164,7 @@ func TestReleaseAbortRejectsStaleCandidateAndPreservesActiveTraffic(t *testing.T
 		candidate, err := service.CreateRelease(t.Context(), app, CreateReleaseRequest{
 			Role: model.AppReleaseRoleCandidate, UpstreamURL: "http://candidate.example.test", Status: model.AppReleaseStatusReady,
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		return candidate
 	}
 	stale, active := create(), create()
@@ -222,9 +175,7 @@ func TestReleaseAbortRejectsStaleCandidateAndPreservesActiveTraffic(t *testing.T
 		t.Fatalf("unexpected stale abort outcome: %v", err)
 	}
 	got, err := state.GetAppTrafficPolicy(app.TenantID, false, app.ID)
-	if err != nil || got.CandidateReleaseID != active.ID || got.CandidateWeight != 25 {
-		t.Fatalf("stale abort changed active traffic: %+v %v", got, err)
-	}
+	testkit.Requiref(t, !(err != nil || got.CandidateReleaseID != active.ID || got.CandidateWeight != 25), "stale abort changed active traffic: %+v %v", got, err)
 	if _, err := service.PromoteRelease(t.Context(), actor, app, active, 100); err != nil {
 		t.Fatal(err)
 	}
@@ -232,9 +183,7 @@ func TestReleaseAbortRejectsStaleCandidateAndPreservesActiveTraffic(t *testing.T
 		t.Fatalf("unexpected abort outcome after promotion: %v", err)
 	}
 	stable, err := state.GetAppRelease(app.TenantID, false, active.ID)
-	if err != nil || stable.Role != model.AppReleaseRoleStable || stable.Status != model.AppReleaseStatusServing {
-		t.Fatalf("late abort changed stable release: %+v %v", stable, err)
-	}
+	testkit.Requiref(t, !(err != nil || stable.Role != model.AppReleaseRoleStable || stable.Status != model.AppReleaseStatusServing), "late abort changed stable release: %+v %v", stable, err)
 }
 
 func TestReleaseGateEvaluatorFailsOnMetricsAndProbe(t *testing.T) {
@@ -268,13 +217,9 @@ func TestReleaseGateEvaluatorFailsOnMetricsAndProbe(t *testing.T) {
 			ExpectedStatus: http.StatusOK,
 		}},
 	})
-	if gate.Status != model.AppReleaseGateStatusFail {
-		t.Fatalf("expected gate fail, got %+v", gate)
-	}
+	testkit.Requiref(t, gate.Status == model.AppReleaseGateStatusFail, "expected gate fail, got %+v", gate)
 	for _, want := range []string{"below minimum", "5xx rate", "edge upstream error rate", "p95 ttfb", "p99 duration", "probe health failed"} {
-		if !releaseflowStringsContain(gate.Failures, want) {
-			t.Fatalf("expected gate failures to contain %q, got %+v", want, gate.Failures)
-		}
+		testkit.Requiref(t, releaseflowStringsContain(gate.Failures, want), "expected gate failures to contain %q, got %+v", want, gate.Failures)
 	}
 }
 
@@ -303,9 +248,7 @@ func TestReleaseGateComparisonFailsWhenCandidateStatusRatioRegresses(t *testing.
 	)
 	failures := ReleaseGateComparisonFailures(comparison, model.AppReleaseGatePolicy{Max5xxRate: 0.10})
 	for _, want := range []string{"candidate 5xx rate", "candidate 2xx rate"} {
-		if !releaseflowStringsContain(failures, want) {
-			t.Fatalf("expected comparison failure containing %q, got %+v", want, failures)
-		}
+		testkit.Requiref(t, releaseflowStringsContain(failures, want), "expected comparison failure containing %q, got %+v", want, failures)
 	}
 	if evidence := ReleaseGateComparisonEvidence(comparison); len(evidence) != 1 || !strings.Contains(evidence[0], "stable_requests=200") {
 		t.Fatalf("expected comparison evidence, got %+v", evidence)
@@ -357,28 +300,18 @@ func TestClickHouseReleaseGateMetricsQuerierUsesRollupReleaseID(t *testing.T) {
 		},
 	}
 	metrics, err := querier.QueryReleaseGateMetrics(context.Background(), "app_demo", "rel_candidate", model.AppReleaseRoleCandidate, time.Minute)
-	if err != nil {
-		t.Fatalf("query release gate metrics: %v", err)
-	}
-	if FloatMetric(metrics, "request_count") != 4 || FloatMetric(metrics, "error_5xx_rate") != 0.25 {
-		t.Fatalf("unexpected metrics: %+v", metrics)
-	}
-	if metrics["metrics_source"] != "release_gate_rollups_1m" {
-		t.Fatalf("expected rollup metrics source, got %+v", metrics)
-	}
+	testkit.NoErrf(t, err, "query release gate metrics: %v", err)
+	testkit.Requiref(t, !(FloatMetric(metrics, "request_count") != 4 || FloatMetric(metrics, "error_5xx_rate") != 0.25), "unexpected metrics: %+v", metrics)
+	testkit.Requiref(t, metrics["metrics_source"] == "release_gate_rollups_1m", "expected rollup metrics source, got %+v", metrics)
 	for _, want := range []string{
 		"FROM release_gate_rollups_1m",
 		"app_id = 'app_demo'",
 		"release_id = 'rel_candidate'",
 		"toDateTime64('2026-07-07 11:59:00.000', 3, 'UTC')",
 	} {
-		if !strings.Contains(query, want) {
-			t.Fatalf("expected query to contain %q, got %q", want, query)
-		}
+		testkit.Requiref(t, strings.Contains(query, want), "expected query to contain %q, got %q", want, query)
 	}
-	if strings.Contains(query, "release_role") {
-		t.Fatalf("expected release id to take precedence over role, got %q", query)
-	}
+	testkit.Requiref(t, !strings.Contains(query, "release_role"), "expected release id to take precedence over role, got %q", query)
 }
 
 func TestClickHouseReleaseGateMetricsQuerierFallsBackToRawFacts(t *testing.T) {
@@ -403,18 +336,10 @@ func TestClickHouseReleaseGateMetricsQuerierFallsBackToRawFacts(t *testing.T) {
 		},
 	}
 	metrics, err := querier.QueryReleaseGateMetrics(context.Background(), "app_demo", "rel_candidate", model.AppReleaseRoleCandidate, time.Minute)
-	if err != nil {
-		t.Fatalf("query release gate metrics: %v", err)
-	}
-	if FloatMetric(metrics, "request_count") != 4 || FloatMetric(metrics, "error_5xx_rate") != 0.25 {
-		t.Fatalf("unexpected metrics: %+v", metrics)
-	}
-	if metrics["metrics_source"] != "request_facts" {
-		t.Fatalf("expected raw metrics source, got %+v", metrics)
-	}
-	if len(queries) != 2 || !strings.Contains(queries[0], "FROM release_gate_rollups_1m") || !strings.Contains(queries[1], "FROM request_facts") {
-		t.Fatalf("expected rollup query followed by raw fallback, got %+v", queries)
-	}
+	testkit.NoErrf(t, err, "query release gate metrics: %v", err)
+	testkit.Requiref(t, !(FloatMetric(metrics, "request_count") != 4 || FloatMetric(metrics, "error_5xx_rate") != 0.25), "unexpected metrics: %+v", metrics)
+	testkit.Requiref(t, metrics["metrics_source"] == "request_facts", "expected raw metrics source, got %+v", metrics)
+	testkit.Requiref(t, !(len(queries) != 2 || !strings.Contains(queries[0], "FROM release_gate_rollups_1m") || !strings.Contains(queries[1], "FROM request_facts")), "expected rollup query followed by raw fallback, got %+v", queries)
 	for _, want := range []string{
 		"app_id = 'app_demo'",
 		"JSONExtractString(summary_json, 'release_id') = 'rel_candidate'",

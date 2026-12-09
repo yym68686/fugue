@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 )
 
@@ -22,9 +23,7 @@ func TestOperationPersistsExactStoragePlacementMemoryDecision(t *testing.T) {
 	app.Spec.PersistentStorage = &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeDedicatedPVC, StorageClassName: f.class.Name, StorageSize: "1Gi", Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}}}
 	op.DesiredSpec = &app.Spec
 	claims, err := appStorageClaimRequests(svc.Renderer.BuildManagedAppChildObjects(app, runtimepkg.SchedulingConstraints{}, nil))
-	if err != nil || len(claims) != 1 {
-		t.Fatalf("render claims: %v %v", claims, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(claims) != 1), "render claims: %v %v", claims, err)
 	f.pvc.Name, f.pvc.Namespace = claims[0].Name, runtimepkg.NamespaceForTenant(app.TenantID)
 	f.pv.Spec.ClaimRef.Name, f.pv.Spec.ClaimRef.Namespace = f.pvc.Name, f.pvc.Namespace
 	f.pv.Spec.CSI = nil
@@ -39,35 +38,21 @@ func TestOperationPersistsExactStoragePlacementMemoryDecision(t *testing.T) {
 	f.pods = []kubePod{other}
 	ctx := context.WithValue(context.Background(), schedulingOperationKey{}, op.ID)
 	_, err = svc.managedSchedulingConstraintsForApp(ctx, app)
-	if err == nil || !strings.Contains(err.Error(), "memory_request_budget_exceeded") || !strings.Contains(err.Error(), "ratio=0.9") {
-		t.Fatalf("expected precise memory rejection, got %v", err)
-	}
-	if strings.Contains(err.Error(), "storage-ready") || strings.Contains(err.Error(), "compute-only") {
-		t.Fatalf("error leaked physical identity: %v", err)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "memory_request_budget_exceeded") || !strings.Contains(err.Error(), "ratio=0.9")), "expected precise memory rejection, got %v", err)
+	testkit.Requiref(t, !(strings.Contains(err.Error(), "storage-ready") || strings.Contains(err.Error(), "compute-only")), "error leaked physical identity: %v", err)
 	items, err := svc.Store.ListOperationEvidence(model.OperationEvidenceFilter{PlatformAdmin: true, OperationID: op.ID, Types: []string{model.OperationEvidenceTypeSchedulingDecision}})
-	if err != nil || len(items) != 1 {
-		t.Fatalf("missing durable decision: %v %v", items, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(items) != 1), "missing durable decision: %v %v", items, err)
 	b, _ := json.Marshal(items[0].Payload)
 	var payload struct {
 		Decision model.SchedulingDecision `json:"scheduling_decision"`
 	}
 	mustNoErr(t, json.Unmarshal(b, &payload))
 	d := payload.Decision
-	if d.Outcome != "rejected" || d.MemoryRequestRatio != .9 || d.CPUCapacityEnforced || d.Demand.MemoryBytes != 1600*1024*1024 || len(d.Nodes) != 2 || !d.Volumes[0].NodeAffinityRequired {
-		t.Fatalf("wrong snapshot: %+v", d)
-	}
+	testkit.Requiref(t, !(d.Outcome != "rejected" || d.MemoryRequestRatio != .9 || d.CPUCapacityEnforced || d.Demand.MemoryBytes != 1600*1024*1024 || len(d.Nodes) != 2 || !d.Volumes[0].NodeAffinityRequired), "wrong snapshot: %+v", d)
 	n := d.Nodes[1]
-	if n.Requested.MemoryBytes != 32*1024*1024*1024 || n.Budget.MemoryBytes != resourceCapacityWithRatio(n.Allocatable.MemoryBytes, .9) || n.Volumes[0].AffinityMatches == nil || !*n.Volumes[0].AffinityMatches {
-		t.Fatalf("wrong actual capacity/affinity: %+v", n)
-	}
-	if strings.Contains(string(b), other.Metadata.Name) || strings.Contains(string(b), "private/storage-path") {
-		t.Fatalf("recorded forbidden workload/storage fields: %s", b)
-	}
-	if !strings.Contains(string(b), "storage-ready") || !strings.Contains(string(b), "node_affinity") {
-		t.Fatalf("missing administrator identity/affinity evidence: %s", b)
-	}
+	testkit.Requiref(t, !(n.Requested.MemoryBytes != 32*1024*1024*1024 || n.Budget.MemoryBytes != resourceCapacityWithRatio(n.Allocatable.MemoryBytes, .9) || n.Volumes[0].AffinityMatches == nil || !*n.Volumes[0].AffinityMatches), "wrong actual capacity/affinity: %+v", n)
+	testkit.Requiref(t, !(strings.Contains(string(b), other.Metadata.Name) || strings.Contains(string(b), "private/storage-path")), "recorded forbidden workload/storage fields: %s", b)
+	testkit.Requiref(t, !(!strings.Contains(string(b), "storage-ready") || !strings.Contains(string(b), "node_affinity")), "missing administrator identity/affinity evidence: %s", b)
 }
 
 func TestSchedulingNodeRecordsAllGatesWithoutAddingCPUGate(t *testing.T) {
@@ -91,9 +76,7 @@ func TestSchedulingNodeRecordsAllGatesWithoutAddingCPUGate(t *testing.T) {
 			t.Errorf("missing %s: %+v", code, n.Rejections)
 		}
 	}
-	if len(got) != 8 {
-		t.Fatalf("unexpected admission gate: %+v", got)
-	}
+	testkit.Requiref(t, len(got) == 8, "unexpected admission gate: %+v", got)
 }
 
 func TestSchedulingEvidenceChunksAndDoesNotExposeUnrelatedRuntimeCapacity(t *testing.T) {
@@ -114,26 +97,18 @@ func TestSchedulingEvidenceChunksAndDoesNotExposeUnrelatedRuntimeCapacity(t *tes
 	count := 0
 	for _, e := range items {
 		b, _ := json.Marshal(e.Payload)
-		if len(b) >= 128*1024 || e.Payload["payload_truncated"] != nil {
-			t.Fatalf("snapshot was truncated: %s", b)
-		}
+		testkit.Requiref(t, !(len(b) >= 128*1024 || e.Payload["payload_truncated"] != nil), "snapshot was truncated: %s", b)
 		var p struct {
 			Decision model.SchedulingDecision `json:"scheduling_decision"`
 		}
 		_ = json.Unmarshal(b, &p)
 		count += len(p.Decision.Nodes)
 		for _, n := range p.Decision.Nodes {
-			if n.Requested.MemoryBytes != 0 || n.ResourceInventoryObserved {
-				t.Fatalf("unrelated runtime capacity exposed: %+v", n)
-			}
+			testkit.Requiref(t, !(n.Requested.MemoryBytes != 0 || n.ResourceInventoryObserved), "unrelated runtime capacity exposed: %+v", n)
 		}
-		if !strings.Contains(string(b), "1234567") {
-			t.Fatal("administrator snapshot lost actual resource values")
-		}
+		testkit.Require(t, strings.Contains(string(b), "1234567"), "administrator snapshot lost actual resource values")
 	}
-	if count != 49 {
-		t.Fatalf("lost node decisions: %d", count)
-	}
+	testkit.Requiref(t, count == 49, "lost node decisions: %d", count)
 }
 
 func TestSchedulingStopHasNoObservationDependencyAndIdleDoesNotInventOperation(t *testing.T) {
@@ -156,9 +131,7 @@ func TestSchedulingStopHasNoObservationDependencyAndIdleDoesNotInventOperation(t
 	o := newSchedulingObservation(app, "app_placement")
 	svc.recordSchedulingObservation(context.Background(), app, o, nil)
 	after, _ := svc.Store.ListOperationEvidence(model.OperationEvidenceFilter{PlatformAdmin: true, OperationID: op.ID, Types: []string{model.OperationEvidenceTypeSchedulingDecision}})
-	if len(after) != 1 {
-		t.Fatal("idle reconcile invented operation evidence")
-	}
+	testkit.Require(t, len(after) == 1, "idle reconcile invented operation evidence")
 }
 
 func TestSchedulingObservationFailurePreservesCauseAndDoesNotClaimRejection(t *testing.T) {
@@ -168,13 +141,9 @@ func TestSchedulingObservationFailurePreservesCauseAndDoesNotClaimRejection(t *t
 	svc.newKubeClient = func(string) (*kubeClient, error) { return nil, context.Canceled }
 	ctx := context.WithValue(context.Background(), schedulingOperationKey{}, op.ID)
 	_, err := svc.managedSchedulingConstraintsForApp(ctx, app)
-	if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "scheduling observation failed") {
-		t.Fatalf("observation lost cancellation/error identity: %v", err)
-	}
+	testkit.Requiref(t, !(!errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "scheduling observation failed")), "observation lost cancellation/error identity: %v", err)
 	items, err := svc.Store.ListOperationEvidence(model.OperationEvidenceFilter{PlatformAdmin: true, OperationID: op.ID, Types: []string{model.OperationEvidenceTypeSchedulingDecision}})
-	if err != nil || len(items) != 1 || items[0].Confidence != model.OperationEvidenceConfidenceInsufficientEvidence || items[0].Severity != model.OperationEvidenceSeverityWarning {
-		t.Fatalf("invented a capacity rejection from observation failure: %+v %v", items, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(items) != 1 || items[0].Confidence != model.OperationEvidenceConfidenceInsufficientEvidence || items[0].Severity != model.OperationEvidenceSeverityWarning), "invented a capacity rejection from observation failure: %+v %v", items, err)
 }
 
 func TestSurgeDecisionUsesRenderedDemandWithoutSubtractingServingPod(t *testing.T) {
@@ -184,9 +153,7 @@ func TestSurgeDecisionUsesRenderedDemandWithoutSubtractingServingPod(t *testing.
 	app.Spec.Resources = &model.ResourceSpec{MemoryMebibytes: 512}
 	app = svc.Renderer.PrepareApp(app)
 	deployment, found := expectedManagedAppDeployment(app, runtimepkg.SchedulingConstraints{NodeSelector: map[string]string{kubeHostnameLabelKey: "storage-ready"}})
-	if !found {
-		t.Fatal("no rendered deployment")
-	}
+	testkit.Require(t, found, "no rendered deployment")
 	var serving kubePod
 	serving.Metadata.Name, serving.Spec.NodeName = runtimepkg.RuntimeAppResourceName(app)+"-ready", "storage-ready"
 	serving.Spec.Containers = []kubeContainerSpec{{Resources: kubeResourceRequirements{Requests: map[string]string{"memory": "32Gi"}}}}
@@ -194,20 +161,14 @@ func TestSurgeDecisionUsesRenderedDemandWithoutSubtractingServingPod(t *testing.
 	f.pods = []kubePod{serving}
 	ctx := context.WithValue(context.Background(), schedulingOperationKey{}, op.ID)
 	message, err := svc.observeZeroDowntimeCapacity(ctx, app, f.client, deployment)
-	if err != nil || !strings.Contains(message, "memory_request_budget_exceeded") {
-		t.Fatalf("missing surge rejection: %q %v", message, err)
-	}
+	testkit.Requiref(t, !(err != nil || !strings.Contains(message, "memory_request_budget_exceeded")), "missing surge rejection: %q %v", message, err)
 	items, _ := svc.Store.ListOperationEvidence(model.OperationEvidenceFilter{PlatformAdmin: true, OperationID: op.ID, Types: []string{model.OperationEvidenceTypeSchedulingDecision}})
-	if len(items) != 1 {
-		t.Fatalf("missing surge evidence: %+v", items)
-	}
+	testkit.Requiref(t, len(items) == 1, "missing surge evidence: %+v", items)
 	b, _ := json.Marshal(items[0].Payload)
 	var p struct {
 		Decision model.SchedulingDecision `json:"scheduling_decision"`
 	}
 	_ = json.Unmarshal(b, &p)
 	d := p.Decision
-	if d.Stage != "surge_capacity" || d.MemoryRequestRatio != 1 || d.Demand.MemoryBytes != deploymentTemplateRequests(deployment).memoryBytes || d.RequiredPodAddresses != 1 || d.Nodes[1].EffectiveRequested.MemoryBytes != 32<<30 || d.Nodes[1].ExistingApp.MemoryBytes != 0 {
-		t.Fatalf("surge policy/demand drifted: %+v", d)
-	}
+	testkit.Requiref(t, !(d.Stage != "surge_capacity" || d.MemoryRequestRatio != 1 || d.Demand.MemoryBytes != deploymentTemplateRequests(deployment).memoryBytes || d.RequiredPodAddresses != 1 || d.Nodes[1].EffectiveRequested.MemoryBytes != 32<<30 || d.Nodes[1].ExistingApp.MemoryBytes != 0), "surge policy/demand drifted: %+v", d)
 }

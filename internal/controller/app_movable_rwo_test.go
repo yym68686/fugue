@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestBuildMovableRWOCopyPlanConvertsDirectSharedProjectMount(t *testing.T) {
@@ -48,21 +49,15 @@ func TestBuildMovableRWOCopyPlanConvertsDirectSharedProjectMount(t *testing.T) {
 	svc := &Service{}
 	plan, prepared, changed, err := svc.buildMovableRWOCopyPlan(context.Background(), model.Operation{Type: model.OperationTypeDeploy, ID: "op_test"}, current, desired)
 	mustNoErr(t, err)
-	if changed {
-		t.Fatal("shared-project conversion should not need a generated claim name")
-	}
-	if plan == nil {
-		t.Fatal("expected copy plan")
-	}
+	testkit.Require(t, !changed, "shared-project conversion should not need a generated claim name")
+	testkit.Require(t, plan != nil, "expected copy plan")
 	if got := plan.sourceMountSubPath; got != "sessions/demo" {
 		t.Fatalf("expected source shared subpath, got %q", got)
 	}
 	if got := plan.targetCopyPath; got == "" || got == "." {
 		t.Fatalf("expected direct shared content to copy into target mount subpath, got %q", got)
 	}
-	if !plan.sourceSharedProject {
-		t.Fatal("expected shared-project source copy plan")
-	}
+	testkit.Require(t, plan.sourceSharedProject, "expected shared-project source copy plan")
 	if got := prepared.Spec.PersistentStorage.SharedSubPath; got != "" {
 		t.Fatalf("expected movable RWO target spec to clear shared subpath, got %q", got)
 	}
@@ -105,9 +100,7 @@ func TestBuildMovableRWOCopyPlanClearsStaleSharedSubPath(t *testing.T) {
 	svc := &Service{}
 	_, prepared, changed, err := svc.buildMovableRWOCopyPlan(context.Background(), model.Operation{Type: model.OperationTypeDeploy, ID: "op_test"}, current, desired)
 	mustNoErr(t, err)
-	if !changed {
-		t.Fatal("expected stale shared subpath cleanup to mark desired spec changed")
-	}
+	testkit.Require(t, changed, "expected stale shared subpath cleanup to mark desired spec changed")
 	if got := prepared.Spec.PersistentStorage.SharedSubPath; got != "" {
 		t.Fatalf("expected stale shared subpath to be cleared, got %q", got)
 	}
@@ -134,9 +127,7 @@ func TestDesiredPersistentStorageClaimNameMatchesRuntimeForLongExplicitClaim(t *
 
 	got := desiredPersistentStorageClaimName(app, storage)
 	want := runtimepkg.PersistentStoragePVCName(app, storage)
-	if got != want {
-		t.Fatalf("planned claim %q does not match rendered claim %q", got, want)
-	}
+	testkit.Requiref(t, got == want, "planned claim %q does not match rendered claim %q", got, want)
 	if len(got) != runtimepkg.PersistentStorageClaimNameMaxLength {
 		t.Fatalf("expected canonical claim length %d, got %d (%q)", runtimepkg.PersistentStorageClaimNameMaxLength, len(got), got)
 	}
@@ -150,9 +141,7 @@ func TestMovableRWOTargetClaimNamePreservesSuffixWithinRuntimeLimit(t *testing.T
 	if len(claimName) > runtimepkg.PersistentStorageClaimNameMaxLength {
 		t.Fatalf("target claim exceeds runtime limit: len=%d claim=%q", len(claimName), claimName)
 	}
-	if !strings.HasSuffix(claimName, "-mv-1234567890ab") {
-		t.Fatalf("target claim lost operation suffix: %q", claimName)
-	}
+	testkit.Requiref(t, strings.HasSuffix(claimName, "-mv-1234567890ab"), "target claim lost operation suffix: %q", claimName)
 	storage := model.AppPersistentStorageSpec{
 		Mode:      model.AppPersistentStorageModeMovableRWO,
 		ClaimName: claimName,
@@ -203,22 +192,14 @@ func TestBuildMovableRWOCopyPlanGeneratedClaimMatchesRenderedWorkload(t *testing
 
 	plan, prepared, changed, err := svc.buildMovableRWOCopyPlan(context.Background(), op, current, desired)
 	mustNoErr(t, err)
-	if !changed {
-		t.Fatal("expected migration to generate a fresh target claim")
-	}
-	if plan == nil {
-		t.Fatal("expected movable RWO copy plan")
-	}
+	testkit.Require(t, changed, "expected migration to generate a fresh target claim")
+	testkit.Require(t, plan != nil, "expected movable RWO copy plan")
 	want := runtimepkg.PersistentStoragePVCName(prepared, *prepared.Spec.PersistentStorage)
-	if plan.targetClaimName != want {
-		t.Fatalf("copy target %q does not match rendered workload claim %q", plan.targetClaimName, want)
-	}
+	testkit.Requiref(t, plan.targetClaimName == want, "copy target %q does not match rendered workload claim %q", plan.targetClaimName, want)
 	if len(plan.targetClaimName) > runtimepkg.PersistentStorageClaimNameMaxLength {
 		t.Fatalf("generated claim exceeds runtime limit: %q", plan.targetClaimName)
 	}
-	if !strings.HasSuffix(plan.targetClaimName, "-mv-1234567890ab") {
-		t.Fatalf("generated claim lost operation suffix: %q", plan.targetClaimName)
-	}
+	testkit.Requiref(t, strings.HasSuffix(plan.targetClaimName, "-mv-1234567890ab"), "generated claim lost operation suffix: %q", plan.targetClaimName)
 }
 
 func TestBuildMovableRWOCopyPodMountsSharedSourceAndTarget(t *testing.T) {
@@ -264,9 +245,7 @@ func TestBuildMovableRWOSourcePodChecksPipelineAndEmitsDigest(t *testing.T) {
 		`wait "$hash_pid"`,
 		`FUGUE_STREAM_SHA256=`,
 	} {
-		if !strings.Contains(script, want) {
-			t.Fatalf("expected source pod script to contain %q, got:\n%s", want, script)
-		}
+		testkit.Requiref(t, strings.Contains(script, want), "expected source pod script to contain %q, got:\n%s", want, script)
 	}
 	if got := command[len(command)-1]; got != "10.42.6.64" {
 		t.Fatalf("expected target address arg, got %q", got)
@@ -279,9 +258,7 @@ func TestMovableRWOMigrationServiceNameStaysShort(t *testing.T) {
 	if got := len(names.service); got > 40 {
 		t.Fatalf("expected compact service name, got length %d name %q", got, names.service)
 	}
-	if !strings.HasPrefix(names.service, "fugue-rwo-svc-") {
-		t.Fatalf("expected fugue-rwo service prefix, got %q", names.service)
-	}
+	testkit.Requiref(t, strings.HasPrefix(names.service, "fugue-rwo-svc-"), "expected fugue-rwo service prefix, got %q", names.service)
 }
 
 func TestMovableRWOPodFailureMessageIncludesContainerTermination(t *testing.T) {
@@ -300,9 +277,7 @@ func TestMovableRWOPodFailureMessageIncludesContainerTermination(t *testing.T) {
 
 	message := movableRWOPodFailureMessage(pod)
 	for _, want := range []string{"sender terminated", "exit=1", "reason=Error"} {
-		if !strings.Contains(message, want) {
-			t.Fatalf("expected failure message to contain %q, got %q", want, message)
-		}
+		testkit.Requiref(t, strings.Contains(message, want), "expected failure message to contain %q, got %q", want, message)
 	}
 }
 
@@ -314,9 +289,7 @@ func TestSchedulingForPodNodePinsToNFSNode(t *testing.T) {
 	}
 
 	scheduling, ok := schedulingForPodNode(pod)
-	if !ok {
-		t.Fatal("expected scheduling for pod node")
-	}
+	testkit.Require(t, ok, "expected scheduling for pod node")
 	if got := scheduling.NodeSelector[kubeHostnameLabelKey]; got != "gcp1" {
 		t.Fatalf("expected node selector to pin gcp1, got %q", got)
 	}
@@ -335,12 +308,8 @@ func TestMovableRWOTargetSchedulingPinsLonghornTransferToEligibleNode(t *testing
 	base := runtimepkg.SchedulingConstraints{NodeSelector: map[string]string{runtimepkg.SharedPoolLabelKey: runtimepkg.SharedPoolLabelValue}}
 	got, err := movableRWOTargetScheduling(context.Background(), f.client, "tenant", "data", f.class.Name, base)
 	mustNoErr(t, err)
-	if got.NodeSelector[kubeHostnameLabelKey] != "storage-ready" {
-		t.Fatalf("expected transfer pod pinned to the Ready Longhorn node, got %#v", got.NodeSelector)
-	}
-	if got.NodeSelector[runtimepkg.SharedPoolLabelKey] != runtimepkg.SharedPoolLabelValue {
-		t.Fatalf("runtime selector was not preserved: %#v", got.NodeSelector)
-	}
+	testkit.Requiref(t, got.NodeSelector[kubeHostnameLabelKey] == "storage-ready", "expected transfer pod pinned to the Ready Longhorn node, got %#v", got.NodeSelector)
+	testkit.Requiref(t, got.NodeSelector[runtimepkg.SharedPoolLabelKey] == runtimepkg.SharedPoolLabelValue, "runtime selector was not preserved: %#v", got.NodeSelector)
 }
 
 func TestMovableRWOTargetSchedulingRejectsRuntimeSelectorWithoutLonghornNode(t *testing.T) {
@@ -369,13 +338,11 @@ func TestMovableRWONeedsFreshClaimWhenMigratingRuntime(t *testing.T) {
 	desired := current
 	desired.Spec.RuntimeID = "runtime_b"
 
-	if !movableRWONeedsFreshClaim(model.Operation{
+	testkit.Require(t, movableRWONeedsFreshClaim(model.Operation{
 		Type:            model.OperationTypeMigrate,
 		SourceRuntimeID: "runtime_a",
 		TargetRuntimeID: "runtime_b",
-	}, current, desired) {
-		t.Fatal("expected runtime migration to allocate a fresh target claim")
-	}
+	}, current, desired), "expected runtime migration to allocate a fresh target claim")
 }
 
 func TestMigrateDesiredSpecPreservesManagedPostgresRuntime(t *testing.T) {
@@ -409,9 +376,7 @@ func TestMigrateDesiredSpecPreservesManagedPostgresRuntime(t *testing.T) {
 	if got := prepared.RuntimeID; got != "runtime_b" {
 		t.Fatalf("expected app runtime to move to runtime_b, got %q", got)
 	}
-	if prepared.Postgres == nil {
-		t.Fatal("expected managed postgres spec to be preserved")
-	}
+	testkit.Require(t, prepared.Postgres != nil, "expected managed postgres spec to be preserved")
 	if got := prepared.Postgres.RuntimeID; got != "runtime_db_source" {
 		t.Fatalf("expected managed postgres runtime to stay on source until database switchover, got %q", got)
 	}
@@ -440,18 +405,14 @@ func TestMovableRWOSourceQuiescenceChecksActualVolumeConsumers(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method != http.MethodGet {
-					t.Errorf("unexpected mutation: %s", r.Method)
-				}
+				testkit.Checkf(t, r.Method == http.MethodGet, "unexpected mutation: %s", r.Method)
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = w.Write([]byte(tc.body))
 			}))
 			defer server.Close()
 			client := &kubeClient{client: server.Client(), baseURL: server.URL}
 			err := ensureMovableRWOSourceQuiescent(context.Background(), client, "tenant", "source")
-			if (err != nil) != tc.wantErr {
-				t.Fatalf("quiescent err=%v", err)
-			}
+			testkit.Requiref(t, (err != nil) == tc.wantErr, "quiescent err=%v", err)
 		})
 	}
 }
@@ -473,12 +434,8 @@ func TestMovableRWOTransferDigestFailsClosed(t *testing.T) {
 			defer server.Close()
 			client := &kubeClient{client: server.Client(), baseURL: server.URL}
 			digest, err := movableRWOTransferDigest(context.Background(), client, "tenant", "transfer", "sender")
-			if (err != nil) != tc.wantErr {
-				t.Fatalf("digest=%q err=%v", digest, err)
-			}
-			if !tc.wantErr && digest != valid {
-				t.Fatal("wrong digest")
-			}
+			testkit.Requiref(t, (err != nil) == tc.wantErr, "digest=%q err=%v", digest, err)
+			testkit.Require(t, !(!tc.wantErr && digest != valid), "wrong digest")
 		})
 	}
 }
@@ -493,10 +450,6 @@ func TestOfflineMigrateRebaseRetainsCopyIntentAndCurrentConfiguration(t *testing
 	desired.RuntimeID = "target"
 	desired.Image = "image-stale"
 	prepared := migrateDesiredSpecForManagedOperation(current, desired)
-	if prepared.PersistentStorage.Mode != model.AppPersistentStorageModeMovableRWO || prepared.PersistentStorage.StorageClassName != "target-network" || prepared.Image != "image-current" || prepared.Replicas != 0 {
-		t.Fatalf("lost copy intent or current configuration: %+v", prepared)
-	}
-	if current.Spec.PersistentStorage.Mode != model.AppPersistentStorageModeDedicatedPVC {
-		t.Fatal("mutated original volume")
-	}
+	testkit.Requiref(t, !(prepared.PersistentStorage.Mode != model.AppPersistentStorageModeMovableRWO || prepared.PersistentStorage.StorageClassName != "target-network" || prepared.Image != "image-current" || prepared.Replicas != 0), "lost copy intent or current configuration: %+v", prepared)
+	testkit.Require(t, current.Spec.PersistentStorage.Mode == model.AppPersistentStorageModeDedicatedPVC, "mutated original volume")
 }

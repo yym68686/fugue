@@ -12,6 +12,7 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func recoveryFixture(t *testing.T) (*Service, model.App, model.Operation) {
@@ -27,9 +28,7 @@ func recoveryFixture(t *testing.T) (*Service, model.App, model.Operation) {
 	op, err := state.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &desired, DesiredSource: &source, DesiredOriginSource: &source, RequestedByID: model.OperationRequestedByGitHubSyncController})
 	mustNoErr(t, err)
 	op, ok, err := state.TryClaimPendingOperation(op.ID)
-	if err != nil || !ok {
-		t.Fatal(err)
-	}
+	testkit.Require(t, !(err != nil || !ok), err)
 	app, err = state.GetApp(app.ID)
 	mustNoErr(t, err)
 	svc := &Service{Store: state, Config: config.ControllerConfig{KubectlApply: true}, Logger: log.New(io.Discard, "", 0)}
@@ -53,9 +52,7 @@ func TestRecoverReadyDeployWithoutWorkloadWritesOrReplay(t *testing.T) {
 			managed.Status.Phase = runtime.ManagedAppPhaseError
 			managed.Status.Message = "prior control store outage"
 			deployment, found := s.expectedManagedAppDeployment(expected, scheduling)
-			if !found {
-				t.Fatal("missing deployment")
-			}
+			testkit.Require(t, found, "missing deployment")
 			deployment.Metadata.Generation = 1
 			deployment.Status.ObservedGeneration = 1
 			deployment.Status.Replicas = 1
@@ -107,29 +104,19 @@ func TestRecoverReadyDeployWithoutWorkloadWritesOrReplay(t *testing.T) {
 			s.newKubeClient = func(namespace string) (*kubeClient, error) {
 				return &kubeClient{client: server.Client(), baseURL: server.URL, namespace: namespace}, nil
 			}
-			if err = s.recoverCompletedManagedDeploys(context.Background()); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, s.recoverCompletedManagedDeploys(context.Background()))
 			current, err := s.Store.GetOperation(op.ID)
 			mustNoErr(t, err)
 			actual, err := s.Store.GetApp(app.ID)
 			mustNoErr(t, err)
 			if scenario == "ready" {
-				if current.Status != model.OperationStatusCompleted || actual.Spec.Image != expected.Spec.Image || model.AppOriginSource(actual).ImageRef != expected.Spec.Image {
-					t.Fatalf("not recovered: status=%s image=%s", current.Status, actual.Spec.Image)
-				}
-				if actual.Spec.Env["FUGUE_APP_ID"] != "" {
-					t.Fatal("runtime-only injected env persisted as configuration")
-				}
-				if err = s.recoverCompletedManagedDeploys(context.Background()); err != nil {
-					t.Fatal(err)
-				}
+				testkit.Requiref(t, !(current.Status != model.OperationStatusCompleted || actual.Spec.Image != expected.Spec.Image || model.AppOriginSource(actual).ImageRef != expected.Spec.Image), "not recovered: status=%s image=%s", current.Status, actual.Spec.Image)
+				testkit.Require(t, actual.Spec.Env["FUGUE_APP_ID"] == "", "runtime-only injected env persisted as configuration")
+				testkit.NoErr(t, s.recoverCompletedManagedDeploys(context.Background()))
 			} else if current.Status != model.OperationStatusRunning || actual.Spec.Image != app.Spec.Image {
 				t.Fatalf("unproven recovery accepted: %s %s", current.Status, actual.Spec.Image)
 			}
-			if scenario == "live-worker" && reads != 0 {
-				t.Fatal("active worker also reconciled", reads)
-			}
+			testkit.Require(t, !(scenario == "live-worker" && reads != 0), "active worker also reconciled", reads)
 		})
 	}
 }

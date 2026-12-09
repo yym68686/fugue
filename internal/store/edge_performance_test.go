@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestRecordEdgePerformanceSamplesPrunesAndListsByHostname(t *testing.T) {
@@ -85,9 +86,7 @@ func TestRecordEdgePerformanceSamplesPrunesAndListsByHostname(t *testing.T) {
 
 	samples, err := s.ListEdgePerformanceSamples("demo.fugue.pro", time.Time{})
 	mustNoErr(t, err)
-	if len(samples) != 1 {
-		t.Fatalf("expected one recent demo sample, got %+v", samples)
-	}
+	testkit.Requiref(t, len(samples) == 1, "expected one recent demo sample, got %+v", samples)
 	if samples[0].ID != "recent-hk" ||
 		samples[0].Hostname != "demo.fugue.pro" ||
 		samples[0].EdgeGroupID != "edge-group-country-hk" ||
@@ -113,9 +112,7 @@ func TestRecordEdgePerformanceSamplesPrunesAndListsByHostname(t *testing.T) {
 	}
 	edgeSamples, err := s.ListEdgePerformanceSamplesForEdge("edge-hk-1", time.Time{})
 	mustNoErr(t, err)
-	if len(edgeSamples) != 1 || edgeSamples[0].ID != "recent-hk" {
-		t.Fatalf("expected edge-scoped sample list, got %+v", edgeSamples)
-	}
+	testkit.Requiref(t, !(len(edgeSamples) != 1 || edgeSamples[0].ID != "recent-hk"), "expected edge-scoped sample list, got %+v", edgeSamples)
 }
 
 func TestUpsertEdgeQualityRollupsPrunesAndListsByHostname(t *testing.T) {
@@ -172,17 +169,13 @@ func TestUpsertEdgeQualityRollupsPrunesAndListsByHostname(t *testing.T) {
 
 	rollups, err := s.ListEdgeQualityRollups("demo.fugue.pro", "5m", now.Add(-time.Minute))
 	mustNoErr(t, err)
-	if len(rollups) != 1 {
-		t.Fatalf("expected one retained rollup, got %+v", rollups)
-	}
+	testkit.Requiref(t, len(rollups) == 1, "expected one retained rollup, got %+v", rollups)
 	rollup := rollups[0]
-	if rollup.Hostname != "demo.fugue.pro" ||
+	testkit.Requiref(t, !(rollup.Hostname != "demo.fugue.pro" ||
 		rollup.TrafficClass != "static_cacheable" ||
 		rollup.Method != "GET" ||
 		rollup.ClientScopeKind != "asn" ||
 		rollup.ClientScopeValue != "as4134" ||
 		rollup.EdgeID != "edge-us-1" ||
-		rollup.ScoreBreakdown["cache"] != 24 {
-		t.Fatalf("unexpected normalized rollup: %+v", rollup)
-	}
+		rollup.ScoreBreakdown["cache"] != 24), "unexpected normalized rollup: %+v", rollup)
 }

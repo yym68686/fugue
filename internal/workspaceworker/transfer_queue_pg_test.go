@@ -7,25 +7,20 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
 )
 
 func TestTransferExpiryPassRecoversAfterPostgreSQLSessionLoss(t *testing.T) {
 	dsn := testpostgres.Database(t, "")
 	admin, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer admin.Close()
 	old, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer old.Close()
 	replacement, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer replacement.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
@@ -41,9 +36,7 @@ func TestTransferExpiryPassRecoversAfterPostgreSQLSessionLoss(t *testing.T) {
 			t.Error("unexpected transfer expiry dispatch")
 			return TransferExpiryEvidence{}, nil
 		})
-		if ran || err != nil {
-			t.Fatalf("expected an idle pass, ran=%v err=%v", ran, err)
-		}
+		testkit.Requiref(t, !(ran || err != nil), "expected an idle pass, ran=%v err=%v", ran, err)
 	}
 	const (
 		ownerKey = "storage-maintenance-writer/v1"
@@ -57,14 +50,10 @@ func TestTransferExpiryPassRecoversAfterPostgreSQLSessionLoss(t *testing.T) {
 	exec("UPDATE public.fugue_meta SET value='worker' WHERE key=$1", ownerKey)
 	ev := TransferExpiryEvidence{IdleDays: 30, Preview: true}
 	ran, err := RunTransferExpiryPass(ctx, old, func(runCtx context.Context, claim TransferClaim) (TransferExpiryEvidence, error) {
-		if claim.Job.ID != jobID || claim.Job.Attempts != 1 || claim.Job.Execute {
-			t.Fatal("worker did not preserve the durable preview")
-		}
+		testkit.Require(t, !(claim.Job.ID != jobID || claim.Job.Attempts != 1 || claim.Job.Execute), "worker did not preserve the durable preview")
 		expectNoClaim(replacement)
 		var pid int
-		if err := claim.conn.QueryRowContext(runCtx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, claim.conn.QueryRowContext(runCtx, "SELECT pg_backend_pid()").Scan(&pid))
 		var ended bool
 		if err := admin.QueryRowContext(runCtx, "SELECT pg_terminate_backend($1,5000)", pid).Scan(&ended); err != nil || !ended {
 			t.Fatalf("terminate test session: ended=%v err=%v", ended, err)
@@ -79,22 +68,16 @@ func TestTransferExpiryPassRecoversAfterPostgreSQLSessionLoss(t *testing.T) {
 		}
 		return ev, nil
 	})
-	if !ran || !errors.Is(err, ErrClaimLost) {
-		t.Fatalf("former worker completed after disconnect: ran=%v err=%v", ran, err)
-	}
+	testkit.Requiref(t, !(!ran || !errors.Is(err, ErrClaimLost)), "former worker completed after disconnect: ran=%v err=%v", ran, err)
 	expectNoClaim(replacement)
 	exec(`UPDATE public.fugue_storage_maintenance_jobs SET body=jsonb_set(body,'{retry_at}',to_jsonb(now()-interval '1 second')) WHERE id=$1`, jobID)
 	observed := IdleTransfer{ID: "data_transfer_1_aaaaaaaaaaaa", UpdatedAt: time.Now()}
 	preview := ExecuteTransferExpiry(transferExpiryFixture{idle: []IdleTransfer{observed}})
 	ran, err = RunTransferExpiryPass(ctx, replacement, func(ctx context.Context, claim TransferClaim) (TransferExpiryEvidence, error) {
-		if claim.Job.ID != jobID || claim.Job.Execute || claim.Job.Attempts != 2 {
-			t.Fatal("replacement did not resume the same job after its lease")
-		}
+		testkit.Require(t, !(claim.Job.ID != jobID || claim.Job.Execute || claim.Job.Attempts != 2), "replacement did not resume the same job after its lease")
 		return preview(ctx, claim)
 	})
-	if !ran || err != nil {
-		t.Fatalf("replacement failed: ran=%v err=%v", ran, err)
-	}
+	testkit.Requiref(t, !(!ran || err != nil), "replacement failed: ran=%v err=%v", ran, err)
 	var status, previewFlag, candidate string
 	if err := admin.QueryRowContext(ctx, `SELECT status,body#>>'{result,preview}',body#>>'{result,transfer_ids,0}'
 		FROM public.fugue_storage_maintenance_jobs WHERE id=$1`, jobID).Scan(&status, &previewFlag, &candidate); err != nil ||

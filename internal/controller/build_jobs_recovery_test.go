@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"net/http"
@@ -76,12 +77,8 @@ func TestCleanupZombieBuildJobsRecoversReservationsAfterPodsStop(t *testing.T) {
 		return &kubeClient{client: server.Client(), baseURL: server.URL, namespace: "test-system"}, nil
 	}}
 	mustNoErr(t, svc.cleanupZombieBuildJobs(context.Background()))
-	if jobPresent || !leasePresent {
-		t.Fatal("cleanup failed to preserve terminating workload capacity")
-	}
+	testkit.Require(t, !(jobPresent || !leasePresent), "cleanup failed to preserve terminating workload capacity")
 	podRunning = false
 	mustNoErr(t, svc.cleanupZombieBuildJobs(context.Background()))
-	if leasePresent {
-		t.Fatal("orphan reservation survived the next controller recovery sweep")
-	}
+	testkit.Require(t, !leasePresent, "orphan reservation survived the next controller recovery sweep")
 }

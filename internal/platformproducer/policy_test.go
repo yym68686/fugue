@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestPolicyRequiresBoundedTypedShadowControl(t *testing.T) {
@@ -88,9 +89,7 @@ func TestPolicyRequiresBoundedTypedShadowControl(t *testing.T) {
 				a.Content["command"] = "arbitrary action"
 			}
 			_, err := Decode(a)
-			if (scenario == "query" || scenario == "route defaults" || scenario == "domains" || scenario == "valid" || scenario == "paused" || scenario == "static" || scenario == "dns") != (err == nil) {
-				t.Fatal("policy admission differs", err)
-			}
+			testkit.Require(t, (scenario == "query" || scenario == "route defaults" || scenario == "domains" || scenario == "valid" || scenario == "paused" || scenario == "static" || scenario == "dns") == (err == nil), "policy admission differs", err)
 		})
 	}
 }

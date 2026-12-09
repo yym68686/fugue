@@ -1,6 +1,7 @@
 package platformconfig
 
 import (
+	"fugue/internal/testkit"
 	"reflect"
 	"slices"
 	"strings"
@@ -55,50 +56,32 @@ func TestHostedReadinessDeltaIsolatesSharedRequirements(t *testing.T) {
 	}
 	base, want := fixture(before, ""), fixture(after, "foreign-pending")
 	overlay, _, e := ComposeHostedReadinessRequirements(h, base, want, policy, before, after)
-	if e != nil || overlay.Records[2].MinimumHealthyEdges != base.Records[2].MinimumHealthyEdges || overlay.Records[2].MinimumHealthyEdges == want.Records[2].MinimumHealthyEdges {
-		t.Fatal("overlay published an unrelated pending change", e)
-	}
+	testkit.Require(t, !(e != nil || overlay.Records[2].MinimumHealthyEdges != base.Records[2].MinimumHealthyEdges || overlay.Records[2].MinimumHealthyEdges == want.Records[2].MinimumHealthyEdges), "overlay published an unrelated pending change", e)
 	backView, _, e := ComposeHostedReadinessRequirements(h, overlay, base, policy, after, before)
-	if e != nil || len(backView.Probes) != len(base.Probes) {
-		t.Fatal("cannot restore original requirements", e)
-	}
+	testkit.Require(t, !(e != nil || len(backView.Probes) != len(base.Probes)), "cannot restore original requirements", e)
 	for i, rec := range base.Records {
-		if !reflect.DeepEqual(rec.Targets[0].ProbeIDs, backView.Records[i].Targets[0].ProbeIDs) &&
-			!slices.Equal(slices.Sorted(slices.Values(rec.Targets[0].ProbeIDs)), slices.Sorted(slices.Values(backView.Records[i].Targets[0].ProbeIDs))) {
-			t.Fatal("restored a different dependency set")
-		}
+		testkit.Require(t, !(!reflect.DeepEqual(rec.Targets[0].ProbeIDs, backView.Records[i].Targets[0].ProbeIDs) &&
+			!slices.Equal(slices.Sorted(slices.Values(rec.Targets[0].ProbeIDs)), slices.Sorted(slices.Values(backView.Records[i].Targets[0].ProbeIDs)))), "restored a different dependency set")
 	}
 	overlay.Records[2].Targets[0].ProbeIDs[0] = "changed in caller"
-	if base.Records[2].Targets[0].ProbeIDs[0] == "changed in caller" || want.Records[2].Targets[0].ProbeIDs[0] == "changed in caller" {
-		t.Fatal("overlay aliases immutable source storage")
-	}
+	testkit.Require(t, !(base.Records[2].Targets[0].ProbeIDs[0] == "changed in caller" || want.Records[2].Targets[0].ProbeIDs[0] == "changed in caller"), "overlay aliases immutable source storage")
 	original, _ := Digest(base)
 	desired, _ := Digest(want)
 	d, err := PlanHostedReadinessDelta(h, base, want, policy, before, after)
-	if err != nil || len(d.Edits) != 2 || d.Edits[0].Record != alias || d.Edits[1].Record != h || d.BasePlanDigest != original || d.DesiredPlanDigest != desired {
-		t.Fatal(d, err)
-	}
+	testkit.Require(t, !(err != nil || len(d.Edits) != 2 || d.Edits[0].Record != alias || d.Edits[1].Record != h || d.BasePlanDigest != original || d.DesiredPlanDigest != desired), d, err)
 	undo, err := PlanHostedReadinessDelta(h, want, base, policy, after, before)
-	if err != nil || undo.BasePlanDigest != desired || undo.DesiredPlanDigest != original {
-		t.Fatal(undo, err)
-	}
+	testkit.Require(t, !(err != nil || undo.BasePlanDigest != desired || undo.DesiredPlanDigest != original), undo, err)
 	for i, e := range d.Edits {
 		r := undo.Edits[i]
-		if len(e.Before) != 1 || len(e.After) != 2 || r.Record != e.Record || !reflect.DeepEqual(r.Before, e.After) || !reflect.DeepEqual(r.After, e.Before) {
-			t.Fatalf("incomplete scoped inverse: %+v", r)
-		}
+		testkit.Requiref(t, !(len(e.Before) != 1 || len(e.After) != 2 || r.Record != e.Record || !reflect.DeepEqual(r.Before, e.After) || !reflect.DeepEqual(r.After, e.Before)), "incomplete scoped inverse: %+v", r)
 	}
 	b2, _ := Digest(base)
 	w2, _ := Digest(want)
-	if b2 != original || w2 != desired {
-		t.Fatal("modified input")
-	}
+	testkit.Require(t, !(b2 != original || w2 != desired), "modified input")
 	for _, bad := range []string{"removed-alias", "alias-detached", "incomplete-alias", "alias-quorum", "target-identity", "different-foreign-probe", "freshness", "status"} {
 		t.Run(bad, func(t *testing.T) {
 			d, e := PlanHostedReadinessDelta(h, base, fixture(after, bad), policy, before, after)
-			if e == nil || len(d.Edits) != 0 {
-				t.Fatal("accepted non-path change", d, e)
-			}
+			testkit.Require(t, !(e == nil || len(d.Edits) != 0), "accepted non-path change", d, e)
 		})
 	}
 	for _, bad := range [][]string{nil, {"", "/blue"}, {"/blue"}, {"/", "/blue", "/blue"}, {"/"}, {"/", "/wrong"}} {

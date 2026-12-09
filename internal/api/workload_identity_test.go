@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"fugue/internal/workloadidentity"
 )
 
@@ -72,9 +73,7 @@ func TestWorkloadTokenImportsIntoOwnProjectAndFiltersAppList(t *testing.T) {
 		App model.App `json:"app"`
 	}
 	mustDecodeJSON(t, recorder, &importResponse)
-	if importResponse.App.ProjectID != projectA.ID {
-		t.Fatalf("expected imported app to stay in project A, got %q", importResponse.App.ProjectID)
-	}
+	testkit.Requiref(t, importResponse.App.ProjectID == projectA.ID, "expected imported app to stay in project A, got %q", importResponse.App.ProjectID)
 
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/apps", token, nil, http.StatusOK)
 	var listResponse struct {
@@ -85,9 +84,7 @@ func TestWorkloadTokenImportsIntoOwnProjectAndFiltersAppList(t *testing.T) {
 		t.Fatalf("expected 2 visible apps in project A, got %d", len(listResponse.Apps))
 	}
 	for _, app := range listResponse.Apps {
-		if app.ID != gatewayApp.ID && app.ID != importResponse.App.ID {
-			t.Fatalf("unexpected app %s in manager list", app.ID)
-		}
+		testkit.Requiref(t, !(app.ID != gatewayApp.ID && app.ID != importResponse.App.ID), "unexpected app %s in manager list", app.ID)
 	}
 	childToken := setAndIssueWorkloadToken(t, server, importResponse.App, workloadidentity.ModeSelf)
 	for _, target := range []model.App{sibling, gatewayApp} {
@@ -98,13 +95,9 @@ func TestWorkloadTokenImportsIntoOwnProjectAndFiltersAppList(t *testing.T) {
 			response := mustJSONRequest(t, server, tc.method, "/v1/apps/"+target.ID+tc.suffix, childToken, nil, http.StatusForbidden)
 			if tc.suffix == "/filesystem/file" || tc.suffix == "/filesystem/file?path=/work/file" {
 				requestID := response.Header().Get("X-Request-ID")
-				if !validAuditRequestID(requestID) {
-					t.Fatal("authorization denial was not assigned a request ID")
-				}
+				testkit.Require(t, validAuditRequestID(requestID), "authorization denial was not assigned a request ID")
 				events, err := s.ListAuditEventsByRequest(tenant.ID, false, 10, projectA.ID, requestID)
-				if err != nil || len(events) != 1 || events[0].ActorID != importResponse.App.ID || events[0].TargetID != target.ID || events[0].Metadata["outcome"] != "denied" {
-					t.Fatalf("authorization denial was not auditable: %+v, %v", events, err)
-				}
+				testkit.Requiref(t, !(err != nil || len(events) != 1 || events[0].ActorID != importResponse.App.ID || events[0].TargetID != target.ID || events[0].Metadata["outcome"] != "denied"), "authorization denial was not auditable: %+v, %v", events, err)
 			}
 		}
 	}
@@ -140,9 +133,7 @@ UPDATE fugue_apps SET spec_json = jsonb_set(spec_json, '{image}', to_jsonb($2::t
 			Apps []model.App `json:"apps"`
 		}
 		mustDecodeJSON(t, response, &result)
-		if len(result.Apps) != 1 || result.Apps[0].ID != importResponse.App.ID {
-			t.Fatal("paged self list returned another app")
-		}
+		testkit.Require(t, !(len(result.Apps) != 1 || result.Apps[0].ID != importResponse.App.ID), "paged self list returned another app")
 	}
 	if response := performJSONRequest(t, server, http.MethodDelete, "/v1/apps/"+sibling.ID, token, nil); response.Code != http.StatusForbidden {
 		t.Fatalf("manager can delete sibling: %d", response.Code)
@@ -206,9 +197,7 @@ func setAndIssueWorkloadToken(t *testing.T, server *Server, app model.App, mode 
 		t.Fatalf("set identity: %d %s", response.Code, response.Body.String())
 	}
 	response := performJSONRequest(t, server, http.MethodPost, base+"/token", admin, nil)
-	if response.Code != http.StatusCreated || response.Header().Get("Cache-Control") != "no-store" {
-		t.Fatalf("unexpected issuance response status %d", response.Code)
-	}
+	testkit.Requiref(t, !(response.Code != http.StatusCreated || response.Header().Get("Cache-Control") != "no-store"), "unexpected issuance response status %d", response.Code)
 	var result struct {
 		Token string `json:"token"`
 	}

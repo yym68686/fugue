@@ -11,6 +11,7 @@ import (
 	"fugue/internal/localpvsafety"
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestRobustnessStatusRequiresPlatformAdmin(t *testing.T) {
@@ -29,30 +30,22 @@ func TestRobustnessStatusExposesStructuredChecksAndIncidents(t *testing.T) {
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/robustness/status", platformAdminKey, nil, http.StatusOK)
 	var response model.RobustnessStatusResponse
 	mustDecodeJSON(t, recorder, &response)
-	if response.Status.GeneratedAt.IsZero() {
-		t.Fatalf("expected generated_at to be set: %+v", response.Status)
-	}
+	testkit.Requiref(t, !response.Status.GeneratedAt.IsZero(), "expected generated_at to be set: %+v", response.Status)
 	if len(response.Status.Checks) == 0 {
 		t.Fatalf("expected structured robustness checks: %+v", response.Status)
 	}
-	if !hasRobustnessCheck(response.Status.Checks, "dns_preflight") {
-		t.Fatalf("expected dns_preflight check in %+v", response.Status.Checks)
-	}
+	testkit.Requiref(t, hasRobustnessCheck(response.Status.Checks, "dns_preflight"), "expected dns_preflight check in %+v", response.Status.Checks)
 	if len(response.Status.Incidents) == 0 {
 		t.Fatalf("expected incidents from missing DNS nodes in test fixture: %+v", response.Status)
 	}
-	if !response.Status.BlockRollout {
-		t.Fatalf("expected missing DNS nodes to block rollout: %+v", response.Status)
-	}
+	testkit.Requiref(t, response.Status.BlockRollout, "expected missing DNS nodes to block rollout: %+v", response.Status)
 	for _, want := range []string{
 		"generated_artifact_edge_route_intent",
 		"generated_artifact_edge_dns_bundle",
 		"backup_backend_readiness",
 		"operation_inventory",
 	} {
-		if !hasRobustnessCheck(response.Status.Checks, want) {
-			t.Fatalf("expected robustness check %q in %+v", want, response.Status.Checks)
-		}
+		testkit.Requiref(t, hasRobustnessCheck(response.Status.Checks, want), "expected robustness check %q in %+v", want, response.Status.Checks)
 	}
 }
 
@@ -119,9 +112,7 @@ func TestRobustnessStatusIncludesNodeBackupAndOperationEvidence(t *testing.T) {
 		"backup_artifact_integrity",
 		"operation_stuck_detection",
 	} {
-		if !hasRobustnessCheck(response.Status.Checks, want) {
-			t.Fatalf("expected robustness check %q in %+v", want, response.Status.Checks)
-		}
+		testkit.Requiref(t, hasRobustnessCheck(response.Status.Checks, want), "expected robustness check %q in %+v", want, response.Status.Checks)
 	}
 }
 
@@ -178,12 +169,8 @@ func TestRobustnessStatusDetectsManagedPostgresRuntimeNotReady(t *testing.T) {
 	if incident == nil {
 		t.Fatalf("expected managed postgres runtime incident, got %+v", response.Status.Incidents)
 	}
-	if incident.Severity != model.RobustnessSeverityDegraded {
-		t.Fatalf("expected degraded severity, got %+v", incident)
-	}
-	if incident.Evidence["owner_app_id"] != dbApp.ID || incident.Evidence["storage_size"] != "5Gi" {
-		t.Fatalf("expected postgres evidence, got %+v", incident.Evidence)
-	}
+	testkit.Requiref(t, incident.Severity == model.RobustnessSeverityDegraded, "expected degraded severity, got %+v", incident)
+	testkit.Requiref(t, !(incident.Evidence["owner_app_id"] != dbApp.ID || incident.Evidence["storage_size"] != "5Gi"), "expected postgres evidence, got %+v", incident.Evidence)
 	var storageIncident *model.RobustnessIncident
 	for index := range response.Status.Incidents {
 		if response.Status.Incidents[index].CheckName == "managed_postgres_storage_floor" {
@@ -194,9 +181,7 @@ func TestRobustnessStatusDetectsManagedPostgresRuntimeNotReady(t *testing.T) {
 	if storageIncident == nil {
 		t.Fatalf("expected managed postgres storage floor incident, got %+v", response.Status.Incidents)
 	}
-	if storageIncident.Severity != model.RobustnessSeverityWarning || storageIncident.Evidence["storage_floor_gib"] != "20" {
-		t.Fatalf("expected storage warning evidence, got %+v", storageIncident)
-	}
+	testkit.Requiref(t, !(storageIncident.Severity != model.RobustnessSeverityWarning || storageIncident.Evidence["storage_floor_gib"] != "20"), "expected storage warning evidence, got %+v", storageIncident)
 
 	planRecorder := mustJSONRequest(t, server, http.MethodPost, "/v1/admin/robustness/incidents/"+incident.ID+"/repair-plan", platformAdminKey, nil, http.StatusOK)
 	var planResponse model.RobustnessRepairPlanResponse
@@ -269,22 +254,14 @@ func TestRobustnessDefersMountedFilesystemChecksForSuspendedPostgres(t *testing.
 				break
 			}
 		}
-		if matched == nil {
-			t.Fatalf("expected suspended postgres check %q", checkName)
-		}
-		if !matched.Pass || matched.Evidence["filesystem_observation_required"] != "false" {
-			t.Fatalf("suspended postgres check must explicitly defer mounted filesystem observation: %+v", matched)
-		}
-		if checkName == "managed_postgres_storage_headroom" && matched.Severity != model.RobustnessSeverityInfo {
-			t.Fatalf("deferred suspended headroom check must be informational: %+v", matched)
-		}
+		testkit.Requiref(t, matched != nil, "expected suspended postgres check %q", checkName)
+		testkit.Requiref(t, !(!matched.Pass || matched.Evidence["filesystem_observation_required"] != "false"), "suspended postgres check must explicitly defer mounted filesystem observation: %+v", matched)
+		testkit.Requiref(t, !(checkName == "managed_postgres_storage_headroom" && matched.Severity != model.RobustnessSeverityInfo), "deferred suspended headroom check must be informational: %+v", matched)
 	}
 	for _, incident := range response.Status.Incidents {
-		if incident.Evidence["service_id"] == serviceID &&
+		testkit.Requiref(t, !(incident.Evidence["service_id"] == serviceID &&
 			(incident.CheckName == "managed_postgres_storage_floor" ||
-				incident.CheckName == "managed_postgres_storage_headroom") {
-			t.Fatalf("intentional suspension must not create a mounted filesystem incident: %+v", incident)
-		}
+				incident.CheckName == "managed_postgres_storage_headroom")), "intentional suspension must not create a mounted filesystem incident: %+v", incident)
 	}
 }
 
@@ -300,12 +277,8 @@ func TestEvaluateManagedPostgresStorageHealthUsesActualCapacityAndUsage(t *testi
 		CapacityBytes:  &capacity,
 		AvailableBytes: &available,
 	}})
-	if !health.CapacityObserved || health.CapacityConverged {
-		t.Fatalf("expected actual 28Gi capacity not to satisfy configured 40Gi: %+v", health)
-	}
-	if !health.UsageObserved || !health.HeadroomHealthy {
-		t.Fatalf("expected recovered 20/28Gi filesystem to retain short-term headroom: %+v", health)
-	}
+	testkit.Requiref(t, !(!health.CapacityObserved || health.CapacityConverged), "expected actual 28Gi capacity not to satisfy configured 40Gi: %+v", health)
+	testkit.Requiref(t, !(!health.UsageObserved || !health.HeadroomHealthy), "expected recovered 20/28Gi filesystem to retain short-term headroom: %+v", health)
 	firstCapacity := int64(44 << 30)
 	firstUsed := int64(10 << 30)
 	firstAvailable := int64(32 << 30)
@@ -326,13 +299,11 @@ func TestEvaluateManagedPostgresStorageHealthUsesActualCapacityAndUsage(t *testi
 			AvailableBytes: &secondAvailable,
 		},
 	})
-	if health.CapacityConverged ||
+	testkit.Requiref(t, !(health.CapacityConverged ||
 		health.ProvisionedBytes != 80<<30 ||
 		health.RequiredCapacityBytes != 2*localpvsafety.MinimumFilesystemCapacityBytes(40<<30) ||
 		len(health.CapacityUnhealthyClaims) != 1 ||
-		health.CapacityUnhealthyClaims[0] != "tenant/demo-postgres-2" {
-		t.Fatalf("aggregate capacity must not hide one undersized instance volume: %+v", health)
-	}
+		health.CapacityUnhealthyClaims[0] != "tenant/demo-postgres-2"), "aggregate capacity must not hide one undersized instance volume: %+v", health)
 
 	capacity = 40 << 30
 	used = 10 << 30
@@ -343,9 +314,7 @@ func TestEvaluateManagedPostgresStorageHealthUsesActualCapacityAndUsage(t *testi
 		CapacityBytes:  &capacity,
 		AvailableBytes: &available,
 	}})
-	if !health.CapacityConverged || !health.UsageObserved || health.HeadroomHealthy {
-		t.Fatalf("actual one GiB available must fail headroom even at low reported usage: %+v", health)
-	}
+	testkit.Requiref(t, !(!health.CapacityConverged || !health.UsageObserved || health.HeadroomHealthy), "actual one GiB available must fail headroom even at low reported usage: %+v", health)
 
 	capacity = 28 << 30
 	used = capacity
@@ -356,23 +325,17 @@ func TestEvaluateManagedPostgresStorageHealthUsesActualCapacityAndUsage(t *testi
 		CapacityBytes:  &capacity,
 		AvailableBytes: &available,
 	}})
-	if !health.CapacityConverged || health.HeadroomHealthy {
-		t.Fatalf("expected a converged but full filesystem to fail headroom: %+v", health)
-	}
+	testkit.Requiref(t, !(!health.CapacityConverged || health.HeadroomHealthy), "expected a converged but full filesystem to fail headroom: %+v", health)
 
 	health = evaluateManagedPostgresStorageHealth("20Gi", 1, nil)
-	if health.CapacityObserved || health.CapacityConverged || health.HeadroomHealthy {
-		t.Fatalf("unknown actual capacity must fail closed: %+v", health)
-	}
+	testkit.Requiref(t, !(health.CapacityObserved || health.CapacityConverged || health.HeadroomHealthy), "unknown actual capacity must fail closed: %+v", health)
 
 	health = evaluateManagedPostgresStorageHealth("20Gi", 1, []persistentVolumeObservation{{
 		ClaimKey:      "tenant/demo-postgres-1",
 		UsedBytes:     &used,
 		CapacityBytes: &capacity,
 	}})
-	if !health.CapacityConverged || health.UsageObserved || health.HeadroomHealthy {
-		t.Fatalf("missing per-volume available bytes must fail headroom closed: %+v", health)
-	}
+	testkit.Requiref(t, !(!health.CapacityConverged || health.UsageObserved || health.HeadroomHealthy), "missing per-volume available bytes must fail headroom closed: %+v", health)
 }
 
 func TestRobustnessLocalPVChecksFailOnStaleAndLowCapacityInventory(t *testing.T) {
@@ -386,9 +349,7 @@ func TestRobustnessLocalPVChecksFailOnStaleAndLowCapacityInventory(t *testing.T)
 		PVFreeBytes:     1 << 30,
 		ObservedAt:      now.Add(-25 * 24 * time.Hour),
 	}, true, "worker-1", "updater-1")
-	if len(checks) != 2 {
-		t.Fatalf("expected freshness and capacity checks, got %+v", checks)
-	}
+	testkit.Requiref(t, len(checks) == 2, "expected freshness and capacity checks, got %+v", checks)
 	if checks[0].Name != "localpv_inventory_freshness" || checks[0].Pass {
 		t.Fatalf("expected stale inventory failure, got %+v", checks[0])
 	}
@@ -396,11 +357,9 @@ func TestRobustnessLocalPVChecksFailOnStaleAndLowCapacityInventory(t *testing.T)
 		t.Fatalf("expected LocalPV headroom failure, got %+v", checks[1])
 	}
 	incidents := robustnessIncidentsFromChecks(checks, now)
-	if len(incidents) != 2 ||
+	testkit.Requiref(t, !(len(incidents) != 2 ||
 		incidents[0].CheckName == "" ||
-		incidents[1].CheckName == "" {
-		t.Fatalf("expected stale and low-capacity LocalPV incidents, got %+v", incidents)
-	}
+		incidents[1].CheckName == ""), "expected stale and low-capacity LocalPV incidents, got %+v", incidents)
 }
 
 func TestRobustnessLocalPVChecksDoNotInventCapacityForNodeWithoutLocalPV(t *testing.T) {
@@ -415,11 +374,9 @@ func TestRobustnessLocalPVChecksDoNotInventCapacityForNodeWithoutLocalPV(t *test
 		ObservedAt:      now,
 		UnsafeReasons:   []string{"loop_device_missing", "lvm_tools_unavailable_or_vg_missing"},
 	}, true, "edge-without-localpv", "updater-edge")
-	if len(checks) != 1 ||
+	testkit.Requiref(t, !(len(checks) != 1 ||
 		checks[0].Name != "localpv_inventory_freshness" ||
-		!checks[0].Pass {
-		t.Fatalf("an intentional no-LocalPV node should report freshness without a fabricated capacity incident: %+v", checks)
-	}
+		!checks[0].Pass), "an intentional no-LocalPV node should report freshness without a fabricated capacity incident: %+v", checks)
 }
 
 func TestRobustnessMetricsExposeGuardiansGenerationAndRepairEvents(t *testing.T) {
@@ -474,9 +431,7 @@ func TestRobustnessMetricsExposeGuardiansGenerationAndRepairEvents(t *testing.T)
 		`fugue_robustness_repair_events_total{outcome="dry_run"} 1.000000`,
 		`fugue_robustness_backup_last_success_age_seconds`,
 	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("metrics output missing %q:\n%s", want, body)
-		}
+		testkit.Requiref(t, strings.Contains(body, want), "metrics output missing %q:\n%s", want, body)
 	}
 }
 
@@ -487,9 +442,7 @@ func TestRobustnessGenerationDriftIsScopedByEdgeGroupAndDNSZone(t *testing.T) {
 		{ID: "edge-us-1", EdgeGroupID: "edge-group-country-us", RouteBundleVersion: "routegen_us"},
 		{ID: "edge-de-1", EdgeGroupID: "edge-group-country-de", RouteBundleVersion: "routegen_de"},
 	})
-	if edgeExpected["edge-group-country-us"] != "routegen_us" || edgeExpected["edge-group-country-de"] != "routegen_de" {
-		t.Fatalf("expected route generations to be scoped by edge group, got %+v", edgeExpected)
-	}
+	testkit.Requiref(t, !(edgeExpected["edge-group-country-us"] != "routegen_us" || edgeExpected["edge-group-country-de"] != "routegen_de"), "expected route generations to be scoped by edge group, got %+v", edgeExpected)
 	if msg := robustnessGenerationDriftMessage("edge", "edge-de-1", edgeExpected["edge-group-country-de"], "routegen_de"); msg != "" {
 		t.Fatalf("expected no drift for group-local edge generation, got %q", msg)
 	}
@@ -500,11 +453,9 @@ func TestRobustnessGenerationDriftIsScopedByEdgeGroupAndDNSZone(t *testing.T) {
 		{ID: "dns-de-fugue", EdgeGroupID: "edge-group-country-de", Zone: "fugue.pro", DNSBundleVersion: "dnsgen_de_fugue"},
 	}
 	dnsExpected := mostCommonNonEmptyDNSGenerationByScope(dnsNodes)
-	if dnsExpected[dnsGenerationScopeKey(dnsNodes[0])] != "dnsgen_us_fugue" ||
+	testkit.Requiref(t, !(dnsExpected[dnsGenerationScopeKey(dnsNodes[0])] != "dnsgen_us_fugue" ||
 		dnsExpected[dnsGenerationScopeKey(dnsNodes[1])] != "dnsgen_us_oaix" ||
-		dnsExpected[dnsGenerationScopeKey(dnsNodes[2])] != "dnsgen_de_fugue" {
-		t.Fatalf("expected DNS generations to be scoped by edge group and zone, got %+v", dnsExpected)
-	}
+		dnsExpected[dnsGenerationScopeKey(dnsNodes[2])] != "dnsgen_de_fugue"), "expected DNS generations to be scoped by edge group and zone, got %+v", dnsExpected)
 	if msg := robustnessGenerationDriftMessage(
 		"dns",
 		dnsNodes[1].ID,
@@ -542,17 +493,13 @@ func TestRobustnessRepairPlanIsReadOnlyUntilSafeAutomationExists(t *testing.T) {
 	list := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/robustness/incidents", platformAdminKey, nil, http.StatusOK)
 	var listResponse model.RobustnessIncidentListResponse
 	mustDecodeJSON(t, list, &listResponse)
-	if len(listResponse.Incidents) == 0 {
-		t.Fatalf("expected at least one robustness incident")
-	}
+	testkit.Requiref(t, len(listResponse.Incidents) != 0, "expected at least one robustness incident")
 
 	incidentID := listResponse.Incidents[0].ID
 	planRecorder := mustJSONRequest(t, server, http.MethodPost, "/v1/admin/robustness/incidents/"+incidentID+"/repair-plan", platformAdminKey, nil, http.StatusOK)
 	var planResponse model.RobustnessRepairPlanResponse
 	mustDecodeJSON(t, planRecorder, &planResponse)
-	if planResponse.Plan.Safe || planResponse.Plan.Status != model.RobustnessRepairPlanStatusManualActionRequired {
-		t.Fatalf("expected read-only manual repair plan, got %+v", planResponse.Plan)
-	}
+	testkit.Requiref(t, !(planResponse.Plan.Safe || planResponse.Plan.Status != model.RobustnessRepairPlanStatusManualActionRequired), "expected read-only manual repair plan, got %+v", planResponse.Plan)
 
 	runRecorder := mustJSONRequest(t, server, http.MethodPost, "/v1/admin/robustness/incidents/"+incidentID+"/repair", platformAdminKey, model.RobustnessRepairRequest{DryRun: false}, http.StatusConflict)
 	if !strings.Contains(runRecorder.Body.String(), "registered safety contract") {

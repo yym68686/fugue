@@ -12,14 +12,13 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformcontrol"
+	"fugue/internal/testkit"
 	"fugue/internal/trafficbinding"
 )
 
 func TestTrafficRouteEndpointNeverBootstrapsFromBusinessOrStandaloneLKG(t *testing.T) {
 	_, server, _, admin, app, _ := setupAppDomainTestServerWithDomains(t, "example.test")
-	if app.Route == nil || app.Route.Hostname == "" {
-		t.Fatal("fixture must contain a routable business application")
-	}
+	testkit.Require(t, !(app.Route == nil || app.Route.Hostname == ""), "fixture must contain a routable business application")
 	server.platformRoutes = []model.PlatformRoute{{Hostname: "ambient.example.test", UpstreamURL: "http://ambient:8080"}}
 	server.auth.EdgeRouteIntentIdentityKeyring = edgeRouteIntentTestKeyring()
 	token, err := platformcontrol.IssuePlatformComponentIdentity(edgeRouteIntentTestKeyring(), *edgeRouteIntentTestClaims(model.PlatformConsumerComponentEdgeControl, "global", []string{model.PlatformArtifactKindEdgeRouteIntent}), time.Now().UTC(), 5*time.Minute)
@@ -121,13 +120,9 @@ func TestTrafficRouteSourceRequiresPreparedReleaseAndPreservesOtherGroups(t *tes
 			return state.GetPlatformArtifact(id)
 		})
 		observed, found, err := server.edgeRouteIntentSnapshotFromTrafficReleaseWithReader("edge-group-test-a", reader)
-		if err != nil || !found {
-			t.Fatal("route observation unavailable", err)
-		}
+		testkit.Require(t, !(err != nil || !found), "route observation unavailable", err)
 		for _, child := range []model.PlatformArtifact{compiled.RouteArtifact, compiled.DNSArtifact, compiled.TLSArtifact} {
-			if reads[child.ID] != 1 {
-				t.Fatalf("route observation reread child %s: %v", child.ArtifactKind, reads)
-			}
+			testkit.Requiref(t, reads[child.ID] == 1, "route observation reread child %s: %v", child.ArtifactKind, reads)
 		}
 		r := performJSONRequest(t, server, http.MethodGet, "/v1/edge/route-intents?edge_group_id=edge-group-test-a", token, nil)
 		if r.Code != 200 {
@@ -135,22 +130,14 @@ func TestTrafficRouteSourceRequiresPreparedReleaseAndPreservesOtherGroups(t *tes
 		}
 		var snapshot model.EdgeRouteIntentSnapshot
 		mustDecodeJSON(t, r, &snapshot)
-		if !equalJSONProjection(t, observed, snapshot) {
-			t.Fatal("request-scoped artifact reads changed route projection")
-		}
-		if r.Header().Get("X-Fugue-Route-Intent-Source") != "traffic-release" || snapshot.TrafficRelease == nil || snapshot.TrafficRelease.ReleaseID != release.ID || snapshot.Generation != compiled.RouteArtifact.Generation {
-			t.Fatal("wrong release selected")
-		}
+		testkit.Require(t, equalJSONProjection(t, observed, snapshot), "request-scoped artifact reads changed route projection")
+		testkit.Require(t, !(r.Header().Get("X-Fugue-Route-Intent-Source") != "traffic-release" || snapshot.TrafficRelease == nil || snapshot.TrafficRelease.ReleaseID != release.ID || snapshot.Generation != compiled.RouteArtifact.Generation), "wrong release selected")
 		ledger := edgecontrol.NewMemoryGroupShadowLedger()
 		compiler := edgecontrol.GroupShadowCompiler{Inventory: projectionInventory{time.Now().UTC()}, Ledger: ledger}
 		batch, err := compiler.Reconcile(context.Background(), snapshot, []string{"edge-group-test-a"})
-		if err != nil || batch.Succeeded != 1 {
-			t.Fatalf("group execution rejected source: %+v %v", batch, err)
-		}
+		testkit.Requiref(t, !(err != nil || batch.Succeeded != 1), "group execution rejected source: %+v %v", batch, err)
 		head, _, err := ledger.Head(context.Background(), "edge-group-test-a")
-		if err != nil || head.Bundle == nil || trafficbinding.ValidateGroup(head.Bundle.TrafficRelease, "edge-group-test-a", true) != nil {
-			t.Fatal("group lost authorized provenance")
-		}
+		testkit.Require(t, !(err != nil || head.Bundle == nil || trafficbinding.ValidateGroup(head.Bundle.TrafficRelease, "edge-group-test-a", true) != nil), "group lost authorized provenance")
 		keys := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "dns", Keys: map[string]string{"dns": "synthetic-dns-serving-selection"}}
 		server.auth.PlatformComponentIdentityKeyring = keys
 		dnsToken, err := platformcontrol.IssuePlatformComponentIdentity(keys, platformcontrol.PlatformComponentIdentityClaims{CredentialID: "dns-reader", Component: model.PlatformConsumerComponentDNSServer, NodeID: "dns-a", ScopeKey: "global", ArtifactKinds: []string{model.PlatformArtifactKindDNSAnswerBundle}}, time.Now().UTC(), time.Minute)
@@ -193,9 +180,7 @@ func TestTrafficRouteSourceRequiresPreparedReleaseAndPreservesOtherGroups(t *tes
 		}
 		return state.GetPlatformArtifact(id)
 	})
-	if err != nil || !found || observed.TrafficRelease == nil || observed.TrafficRelease.ReleaseID != full.ID || readsDuringPromotion < 6 {
-		t.Fatal("publication change returned stale source or did not revalidate", err, observed, readsDuringPromotion)
-	}
+	testkit.Require(t, !(err != nil || !found || observed.TrafficRelease == nil || observed.TrafficRelease.ReleaseID != full.ID || readsDuringPromotion < 6), "publication change returned stale source or did not revalidate", err, observed, readsDuringPromotion)
 	assertSource(full)
 	compiled = compile("next-candidate", "next.example.test")
 	_, newGray, _, _, err := state.ReleasePlatformArtifact(compiled.ReleaseArtifact.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "gray", CanaryRuleRef: "cohort=first", IdempotencyKey: "new-canary"}, principal)

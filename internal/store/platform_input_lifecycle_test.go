@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/platformconfig"
 	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 )
 
 func TestCompilerInputPairPreservesAuditAndImmutableRegistration(t *testing.T) {
@@ -44,15 +45,9 @@ func TestCompilerInputPairPreservesAuditAndImmutableRegistration(t *testing.T) {
 	for _, days := range []int{0, 1, 30} {
 		plan, err := s.PlanCompilerInputAuditRetention(t.Context(), days)
 		mustNoErr(t, err)
-		if plan.ExecutionAuthorized || len(plan.Entries) != 1 {
-			t.Fatal("preview granted deletion", plan)
-		}
-		if days == 0 && (plan.Entries[0].ExpiresAt != nil || plan.Entries[0].State != "retain-indefinitely") {
-			t.Fatal("zero expires immediately")
-		}
+		testkit.Require(t, !(plan.ExecutionAuthorized || len(plan.Entries) != 1), "preview granted deletion", plan)
+		testkit.Require(t, !(days == 0 && (plan.Entries[0].ExpiresAt != nil || plan.Entries[0].State != "retain-indefinitely")), "zero expires immediately")
 	}
 	got, err := s.GetPlatformCompilerInput(digest)
-	if err != nil || !reflect.DeepEqual(got, original) {
-		t.Fatal("preview removed original", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(got, original)), "preview removed original", err)
 }

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 )
 
 func TestBootstrapBatchPostgresIntegration(t *testing.T) {
@@ -17,9 +18,7 @@ func TestBootstrapBatchPostgresIntegration(t *testing.T) {
 		t.Skip("set FUGUE_TEST_DATABASE_URL for disposable PostgreSQL integration")
 	}
 	u, err := url.Parse(address)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("requires a disposable loopback fugue_test database")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires a disposable loopback fugue_test database")
 	db, err := sql.Open("pgx", address)
 	mustNoErr(t, err)
 	defer db.Close()
@@ -31,20 +30,14 @@ func TestBootstrapBatchPostgresIntegration(t *testing.T) {
 	if _, err = s.applyPostgresSchemaTx(ctx, tx); err != nil {
 		t.Fatal(err)
 	}
-	if err = tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, tx.Commit())
 	for _, migrate := range []func(context.Context, string) error{
 		schemamigrate.MigratePlatformState,
 		schemamigrate.MigrateImageCacheManifestGraph,
 		schemamigrate.MigrateEdgeInstanceFencing,
 		schemamigrate.MigrateSourceUploadSessions,
 	} {
-		if err = migrate(ctx, address); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, migrate(ctx, address))
 	}
-	if err = s.Init(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.Init())
 }

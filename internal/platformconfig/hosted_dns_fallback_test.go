@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestHeldPrimaryFallbackRequiresTheSelectedIndependentOrder(t *testing.T) {
@@ -13,15 +14,11 @@ func TestHeldPrimaryFallbackRequiresTheSelectedIndependentOrder(t *testing.T) {
 	r.Policy.DNSAnswerRules[0].ECSEnabled = false
 	rebindPlacement(&r)
 	built, e := Compile(r)
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	v := compiledQueryViews(t, built)[0]
 	src := v.Records[0]
 	k := hostedQueryKey{v.NodeID, v.EdgeGroupID, v.Zone, src.Name, src.Type}
-	if src.AnswerPolicy.PhysicalSelection == nil {
-		t.Fatal("physical query missing")
-	}
+	testkit.Require(t, src.AnswerPolicy.PhysicalSelection != nil, "physical query missing")
 	rule := r.Policy.DNSAnswerRules[0]
 	policy := r.Policy
 	policy.DNSQueryPolicy = &DNSQueryPolicy{OrderedProjection: &DNSOrderedProjection{DefaultOrder: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a", "edge-b"}}}}
@@ -47,17 +44,13 @@ func TestHeldPrimaryFallbackRequiresTheSelectedIndependentOrder(t *testing.T) {
 	nr.SelectionMode, nr.PhysicalOrder = next.AnswerPolicy.PolicyKind, order
 	d, _ := Digest([]any{src, rule})
 	f := HostedQueryFallback{k.node, k.group, k.zone, d, next, nr}
-	if !validHostedFallback(src, rule, policy, h, f) {
-		t.Fatal("exact independent fallback refused")
-	}
+	testkit.Require(t, validHostedFallback(src, rule, policy, h, f), "exact independent fallback refused")
 	b := DNSArtifactPayload{Policy: policy, QueryViews: []DNSQueryView{{NodeID: k.node, EdgeGroupID: k.group, Zone: k.zone, Records: []model.EdgeDNSRecord{src}}}}
 	s := b
 	s.Policy.DNSAnswerRules = []DNSAnswerRule{nr}
 	s.QueryViews = []DNSQueryView{{NodeID: k.node, EdgeGroupID: k.group, Zone: k.zone, Records: []model.EdgeDNSRecord{next}}}
 	edits, e := captureHostedFallbacks(HostedScopeProposal{Hold: []HostedHoldRequirements{h}}, b, s, s)
-	if e != nil || len(edits) != 1 || edits[0].BaseDigest != f.BaseDigest {
-		t.Fatal("did not capture candidate", e)
-	}
+	testkit.Require(t, !(e != nil || len(edits) != 1 || edits[0].BaseDigest != f.BaseDigest), "did not capture candidate", e)
 	for _, name := range []string{"drift", "ttl", "wrong-order", "epoch", "positive", "held", "unselected", "measurement-only", "status", "canary", "duplicate", "ranking", "cooldown"} {
 		t.Run(name, func(t *testing.T) {
 			x := f
@@ -98,9 +91,7 @@ func TestHeldPrimaryFallbackRequiresTheSelectedIndependentOrder(t *testing.T) {
 			case "cooldown":
 				x.Query.AnswerPolicy.SwitchCooldownSec++
 			}
-			if validHostedFallback(src, rule, p, h, x) {
-				t.Fatal("accepted independent change or manufactured evidence")
-			}
+			testkit.Require(t, !validHostedFallback(src, rule, p, h, x), "accepted independent change or manufactured evidence")
 		})
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	o "fugue/internal/staticedgeobserve"
+	"fugue/internal/testkit"
 )
 
 // Exercise the optional export against Fugue's actual structured receiver.
@@ -38,9 +39,7 @@ func TestStaticEdgeSummaryReachesAuthenticatedStructuredReceiver(t *testing.T) {
 	defer func() { cancel(); <-done }()
 	first := 12.5
 	record := o.Record{RequestID: "request-fixture", ApplicationRequestID: "application-fixture", SpanID: "span-fixture", ParentSpanID: "parent-fixture", NodeID: "edge-fixture", ProcessID: "process-fixture", Build: "build-fixture", ConfigDigest: "sha256:fixture", Hop: "ingress", Protocol: "HTTP/2.0", Finished: true, ElapsedMS: 38, Body: o.Body{Bytes: 4096, ReadBlockMS: 25, MaxReadBlockMS: 20, FirstByteMS: &first}}
-	if !sink.Submit(record) {
-		t.Fatal("summary not admitted")
-	}
+	testkit.Require(t, sink.Submit(record), "summary not admitted")
 	var event Event
 	select {
 	case queued := <-pipeline.queue:
@@ -62,7 +61,5 @@ func TestStaticEdgeSummaryReachesAuthenticatedStructuredReceiver(t *testing.T) {
 	for sink.Status()["sent"].(uint64) != 1 && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
 	}
-	if sink.Status()["sent"].(uint64) != 1 {
-		t.Fatal("receiver response not acknowledged")
-	}
+	testkit.Require(t, sink.Status()["sent"].(uint64) == 1, "receiver response not acknowledged")
 }

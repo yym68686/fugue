@@ -11,6 +11,7 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func migrationArtifactGuardFixture(t *testing.T) (*store.Store, model.App, model.Operation) {
@@ -55,13 +56,9 @@ func TestManagedImageRetentionStopsBeforeMigrationCutover(t *testing.T) {
 		},
 	}
 	mustNoErr(t, svc.pruneExcessManagedAppImagesWithSnapshot(context.Background(), app, ops, apps, ops, nil))
-	if len(deleted) != 0 {
-		t.Fatalf("migration artifacts were deleted before cutover: %v", deleted)
-	}
+	testkit.Requiref(t, len(deleted) == 0, "migration artifacts were deleted before cutover: %v", deleted)
 	blocked, reason, err := s.MigrationArtifactsRetirementBlocked(app.ID)
-	if err != nil || !blocked || reason == "" {
-		t.Fatalf("retirement attempt did not remain blocked: blocked=%v reason=%q err=%v", blocked, reason, err)
-	}
+	testkit.Requiref(t, !(err != nil || !blocked || reason == ""), "retirement attempt did not remain blocked: blocked=%v reason=%q err=%v", blocked, reason, err)
 }
 
 func TestDistributedRetentionStopsBeforeMigrationCutover(t *testing.T) {
@@ -72,9 +69,7 @@ func TestDistributedRetentionStopsBeforeMigrationCutover(t *testing.T) {
 	}
 	plan, err := svc.reconcileDistributedImageRetentionForApp(context.Background(), app, nil, nil)
 	mustNoErr(t, err)
-	if plan.AppID != app.ID || len(plan.DropImageIDs) != 0 {
-		t.Fatalf("unexpected retention plan while migration is pending: %+v", plan)
-	}
+	testkit.Requiref(t, !(plan.AppID != app.ID || len(plan.DropImageIDs) != 0), "unexpected retention plan while migration is pending: %+v", plan)
 }
 
 func TestImageCachePruneProtectsPendingMigrationImage(t *testing.T) {
@@ -104,9 +99,7 @@ func TestImageCachePruneProtectsPendingMigrationImage(t *testing.T) {
 		NodeID: "machine-1", ClusterNodeName: "worker-1", RuntimeID: "runtime-1",
 	}, protected, model.ImageCachePruneModeObserve)
 	mustNoErr(t, err)
-	if len(plan.Candidates) != 0 || len(plan.ProtectedManifests) != 1 || plan.ProtectedManifests[0].SkipReason != "migration_cutover_pending" {
-		t.Fatalf("pending migration image was not protected: %+v", plan)
-	}
+	testkit.Requiref(t, !(len(plan.Candidates) != 0 || len(plan.ProtectedManifests) != 1 || plan.ProtectedManifests[0].SkipReason != "migration_cutover_pending"), "pending migration image was not protected: %+v", plan)
 }
 
 func nowUTCForMigrationGuardTest() time.Time { return time.Now().UTC() }

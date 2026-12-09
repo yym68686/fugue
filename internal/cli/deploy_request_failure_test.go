@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestDeployCommandWritesUploadRejectionResultWithoutOperationLookup(t *testing.T) {
@@ -53,9 +54,7 @@ func TestDeployCommandWritesUploadRejectionResultWithoutOperationLookup(t *testi
 		t.Fatalf("unexpected result: %+v", payload.Result)
 	}
 	mirrored, err := os.ReadFile(output)
-	if err != nil || string(mirrored) != stdout.String() {
-		t.Fatal("failure result was not mirrored exactly")
-	}
+	testkit.Require(t, !(err != nil || string(mirrored) != stdout.String()), "failure result was not mirrored exactly")
 }
 
 func TestUploadHTTPFailurePreservesSafeEvidenceWithoutRetry(t *testing.T) {
@@ -75,9 +74,7 @@ func TestUploadHTTPFailurePreservesSafeEvidenceWithoutRetry(t *testing.T) {
 			requests := 0
 			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				requests++
-				if r.Method != http.MethodPost || r.URL.Path != "/v1/apps/import-upload" {
-					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
-				}
+				testkit.Checkf(t, !(r.Method != http.MethodPost || r.URL.Path != "/v1/apps/import-upload"), "unexpected request %s %s", r.Method, r.URL.Path)
 				w.Header().Set("X-Fugue-Edge-Request-Id", "edge_abcdef_123456")
 				w.Header().Set("X-Fugue-Trace-Id", strings.Repeat("a", 32))
 				w.Header().Set("Set-Cookie", "secret-session")
@@ -88,9 +85,7 @@ func TestUploadHTTPFailurePreservesSafeEvidenceWithoutRetry(t *testing.T) {
 			client, err := newClientWithOptions(backend.URL, "test-token", clientOptions{RequireToken: true})
 			mustNoErr(t, err)
 			_, err = client.ImportUpload(importUploadRequest{AppID: "app_example"}, "source.tgz", []byte("synthetic source"))
-			if err == nil {
-				t.Fatal("expected failure")
-			}
+			testkit.Require(t, err != nil, "expected failure")
 			for _, jsonMode := range []bool{false, true} {
 				var out bytes.Buffer
 				c := newCLI(&out, &bytes.Buffer{})
@@ -98,16 +93,10 @@ func TestUploadHTTPFailurePreservesSafeEvidenceWithoutRetry(t *testing.T) {
 				c.deployment = &deploymentCommandState{requestStarted: true, submissionStage: "upload"}
 				renderedErr := c.renderDeploymentError(err)
 				var resultErr *deploymentResultError
-				if !errors.As(renderedErr, &resultErr) {
-					t.Fatal(renderedErr)
-				}
+				testkit.Require(t, errors.As(renderedErr, &resultErr), renderedErr)
 				result := resultErr.Result
-				if result.Outcome != tc.outcome || result.Request.HTTPStatus != tc.status || result.Request.Stage != "upload" || result.Causes[0].Code != tc.cause {
-					t.Fatalf("unexpected result: %+v", result)
-				}
-				if result.Request.RequestID != "edge_abcdef_123456" || result.Request.TraceID != strings.Repeat("a", 32) {
-					t.Fatalf("lost correlation: %+v", result.Request)
-				}
+				testkit.Requiref(t, !(result.Outcome != tc.outcome || result.Request.HTTPStatus != tc.status || result.Request.Stage != "upload" || result.Causes[0].Code != tc.cause), "unexpected result: %+v", result)
+				testkit.Requiref(t, !(result.Request.RequestID != "edge_abcdef_123456" || result.Request.TraceID != strings.Repeat("a", 32)), "lost correlation: %+v", result.Request)
 				if strings.Contains(out.String(), "private") || strings.Contains(out.String(), "secret-session") || strings.Contains(out.String(), "fugue operation result") || strings.Contains(out.String(), "final_operation_state") {
 					t.Fatalf("unsafe or unusable result: %s", out.String())
 				}
@@ -115,13 +104,9 @@ func TestUploadHTTPFailurePreservesSafeEvidenceWithoutRetry(t *testing.T) {
 				if tc.outcome == "failed" {
 					wantCode = ExitCodeSystemFault
 				}
-				if ExitCodeForError(renderedErr) != wantCode {
-					t.Fatalf("wrong exit code: %v", renderedErr)
-				}
+				testkit.Requiref(t, ExitCodeForError(renderedErr) == wantCode, "wrong exit code: %v", renderedErr)
 			}
-			if requests != 1 {
-				t.Fatalf("deployment was retried %d times", requests)
-			}
+			testkit.Requiref(t, requests == 1, "deployment was retried %d times", requests)
 		})
 	}
 }
@@ -142,15 +127,9 @@ func TestDeploymentTransportFailureAndObservationAreNotRejections(t *testing.T) 
 				}
 			}
 			result, code := c.deploymentRequestFailureResult(err)
-			if result.Outcome != "unknown" || code != ExitCodeIndeterminate {
-				t.Fatalf("claimed terminal state: %+v", result)
-			}
-			if observing && result.Request.Stage != "observation" {
-				t.Fatalf("wrong stage: %+v", result.Request)
-			}
-			if strings.Contains(fmt.Sprint(result), "private.test") {
-				t.Fatal("leaked transport URL")
-			}
+			testkit.Requiref(t, !(result.Outcome != "unknown" || code != ExitCodeIndeterminate), "claimed terminal state: %+v", result)
+			testkit.Requiref(t, !(observing && result.Request.Stage != "observation"), "wrong stage: %+v", result.Request)
+			testkit.Require(t, !strings.Contains(fmt.Sprint(result), "private.test"), "leaked transport URL")
 		}
 	}
 }
@@ -169,20 +148,14 @@ func TestUploadTruncatedResponseRetainsStatusAndCorrelation(t *testing.T) {
 	c := newCLI(&bytes.Buffer{}, &bytes.Buffer{})
 	c.deployment = &deploymentCommandState{requestStarted: true, submissionStage: "upload"}
 	result, _ := c.deploymentRequestFailureResult(err)
-	if result.Outcome != "unknown" || result.Request.HTTPStatus != 202 || result.Request.RequestID != "edge_abcdef_123456" || result.Causes[0].Code != "response_incomplete" {
-		t.Fatalf("lost partial response evidence: %+v", result)
-	}
+	testkit.Requiref(t, !(result.Outcome != "unknown" || result.Request.HTTPStatus != 202 || result.Request.RequestID != "edge_abcdef_123456" || result.Causes[0].Code != "response_incomplete"), "lost partial response evidence: %+v", result)
 	result, _ = c.deploymentRequestFailureResult(&apiServerError{StatusCode: 408, Headers: http.Header{"X-Fugue-Edge-Request-Id": {"edge_secret?token=private"}, "X-Fugue-Trace-Id": {"password=private"}}})
-	if result.Request.RequestID != "" || result.Request.TraceID != "" {
-		t.Fatal("unsafe correlation header escaped the allowlist")
-	}
+	testkit.Require(t, !(result.Request.RequestID != "" || result.Request.TraceID != ""), "unsafe correlation header escaped the allowlist")
 }
 
 func TestDeploymentValidationFailurePreservesRedactedCondition(t *testing.T) {
 	c := newCLI(&bytes.Buffer{}, &bytes.Buffer{})
 	c.deployment = &deploymentCommandState{requestStarted: true}
 	result, code := c.deploymentRequestFailureResult(&apiServerError{StatusCode: 400, Response: apiError{Error: "repository fetch failed: password=test-secret"}})
-	if code != ExitCodeSystemFault || !strings.Contains(result.Causes[0].Message, "repository fetch failed") || strings.Contains(result.Causes[0].Message, "test-secret") {
-		t.Fatalf("lost validation reason or leaked secret: %+v", result)
-	}
+	testkit.Requiref(t, !(code != ExitCodeSystemFault || !strings.Contains(result.Causes[0].Message, "repository fetch failed") || strings.Contains(result.Causes[0].Message, "test-secret")), "lost validation reason or leaked secret: %+v", result)
 }

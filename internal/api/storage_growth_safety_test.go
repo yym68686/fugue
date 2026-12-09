@@ -3,6 +3,7 @@ package api
 import (
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"testing"
 )
@@ -29,9 +30,7 @@ func TestStorageGrowthAPIPreservesHAAndNodePin(t *testing.T) {
 			op, err := s.GetOperation(body.Operation.ID)
 			mustNoErr(t, err)
 			pg := op.DesiredSpec.Postgres
-			if pg == nil || pg.StorageSize != "10Gi" || pg.Instances != 2 || pg.SynchronousReplicas != 1 || pg.PrimaryNodeName != "worker" || pg.FailoverTargetRuntimeID != standby.ID {
-				t.Fatalf("capacity operation altered topology: %+v", pg)
-			}
+			testkit.Requiref(t, !(pg == nil || pg.StorageSize != "10Gi" || pg.Instances != 2 || pg.SynchronousReplicas != 1 || pg.PrimaryNodeName != "worker" || pg.FailoverTargetRuntimeID != standby.ID), "capacity operation altered topology: %+v", pg)
 		})
 	}
 }
@@ -48,12 +47,8 @@ func TestImageCacheDeletePlanExcludesUnsafeCandidatesAndSummaryKeepsTotals(t *te
 			Plan model.ImageCachePrunePlan `json:"plan"`
 		}
 		mustDecodeJSON(t, r, &body)
-		if mode == "observe" && body.Plan.CandidateManifestCount != 1 {
-			t.Fatalf("missing explain candidate: %+v", body.Plan)
-		}
-		if mode == "delete" && (body.Plan.CandidateManifestCount != 0 || body.Plan.ProtectedManifestCount != 1) {
-			t.Fatalf("unsafe delete candidate: %+v", body.Plan)
-		}
+		testkit.Requiref(t, !(mode == "observe" && body.Plan.CandidateManifestCount != 1), "missing explain candidate: %+v", body.Plan)
+		testkit.Requiref(t, !(mode == "delete" && (body.Plan.CandidateManifestCount != 0 || body.Plan.ProtectedManifestCount != 1)), "unsafe delete candidate: %+v", body.Plan)
 	}
 	r := mustJSONRequest(t, server, http.MethodPost, "/v1/admin/image-cache/prune-plan", key, map[string]any{"cluster_node_name": "worker-1", "mode": "dry-run", "summary": true}, http.StatusCreated)
 	var receipt struct {
@@ -61,9 +56,7 @@ func TestImageCacheDeletePlanExcludesUnsafeCandidatesAndSummaryKeepsTotals(t *te
 		Task model.NodeUpdateTask      `json:"task"`
 	}
 	mustDecodeJSON(t, r, &receipt)
-	if receipt.Plan.CandidateManifestCount != 1 || len(receipt.Plan.Candidates) != 0 || receipt.Task.ID == "" {
-		t.Fatalf("invalid compact receipt: %+v", receipt)
-	}
+	testkit.Requiref(t, !(receipt.Plan.CandidateManifestCount != 1 || len(receipt.Plan.Candidates) != 0 || receipt.Task.ID == ""), "invalid compact receipt: %+v", receipt)
 	get := performFormRequest(t, server, http.MethodGet, "/v1/admin/image-cache/inventory?summary=true&cluster_node_name=worker-1", key, nil)
 	var inventory struct {
 		Nodes     []model.ImageCacheNodeInventory `json:"nodes"`

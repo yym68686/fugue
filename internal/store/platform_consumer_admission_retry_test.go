@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/platformcontrol"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -21,9 +22,7 @@ func TestConsumerAdmissionLockRetryDoesNotReplayUnmarkedFailures(t *testing.T) {
 			calls++
 			return original
 		})
-		if calls != 1 || err != original {
-			t.Fatal("unmarked transaction failure was replayed", original, calls, err)
-		}
+		testkit.Require(t, !(calls != 1 || err != original), "unmarked transaction failure was replayed", original, calls, err)
 	}
 	busy := &preApplyAdmissionLockBusy{compilerInputBarrierBusy()}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -71,9 +70,7 @@ func TestConsumerAdmissionLockRetryChecksCurrentWitnessesInFreshTransaction(t *t
 				})
 				if calls == 1 {
 					failure := observe()
-					if failure.Check != "admission_writer_busy" || failure.SQLState != "55P03" || applied != 0 {
-						t.Fatal("first attempt did not fail before apply", failure, err)
-					}
+					testkit.Require(t, !(failure.Check != "admission_writer_busy" || failure.SQLState != "55P03" || applied != 0), "first attempt did not fail before apply", failure, err)
 					if releaseErr := holder.Rollback(); releaseErr != nil {
 						t.Fatal(releaseErr)
 					}
@@ -85,9 +82,7 @@ func TestConsumerAdmissionLockRetryChecksCurrentWitnessesInFreshTransaction(t *t
 				}
 				return err
 			})
-			if calls != 2 {
-				t.Fatal("admission did not retry once", calls, err)
-			}
+			testkit.Require(t, calls == 2, "admission did not retry once", calls, err)
 			if change {
 				if !errors.Is(err, ErrConflict) || applied != 0 || observe().Check != "dependency_changed" {
 					t.Fatal("retry accepted or concealed a stale dependency", err, applied, observe())
@@ -122,21 +117,15 @@ func TestTrustedHeartbeatPublicationLockRetryAfterRollback(t *testing.T) {
 		rollbackScope, lockErr := pgLockConsumerHeartbeatScope(ctx, tx, claims, platformcontrol.PlatformConsumerHeartbeatEnvelope{})
 		if calls == 1 {
 			var busy *preApplyAdmissionLockBusy
-			if !errors.As(lockErr, &busy) || stringSQLState(lockErr) != "55P03" {
-				t.Fatal("scope lock timeout was not classified", lockErr)
-			}
+			testkit.Require(t, !(!errors.As(lockErr, &busy) || stringSQLState(lockErr) != "55P03"), "scope lock timeout was not classified", lockErr)
 			mustNoErr(t, tx.Rollback())
 			mustNoErr(t, holder.Rollback())
 			return lockErr
 		}
-		if rollbackScope || lockErr != nil {
-			t.Fatal("retry did not acquire the ordinary shared scope", rollbackScope, lockErr)
-		}
+		testkit.Require(t, !(rollbackScope || lockErr != nil), "retry did not acquire the ordinary shared scope", rollbackScope, lockErr)
 		return tx.Commit()
 	})
-	if calls != 2 || err != nil {
-		t.Fatal("publication lock did not recover in fresh transaction", calls, err)
-	}
+	testkit.Require(t, !(calls != 2 || err != nil), "publication lock did not recover in fresh transaction", calls, err)
 }
 
 func TestShadowHeartbeatPublicationLockRetryAfterRollback(t *testing.T) {

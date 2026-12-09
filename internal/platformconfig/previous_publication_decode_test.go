@@ -11,6 +11,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 // Keep the original complete-envelope decoder independent of field projection.
@@ -62,9 +63,7 @@ func TestPreviousPublicationDecodeMatchesFullEnvelope(t *testing.T) {
 	for _, transition := range []bool{false, true} {
 		original := previousDecodeFixture(t, transition, 256<<10)
 		encoded, err := json.Marshal(original)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		changes := []func(map[string]any){
 			func(map[string]any) {},
 			func(c map[string]any) { c["ignored"] = math.NaN() },
@@ -86,9 +85,7 @@ func TestPreviousPublicationDecodeMatchesFullEnvelope(t *testing.T) {
 		for i, change := range changes {
 			t.Run(fmt.Sprintf("transition-%t/mutation-%d", transition, i), func(t *testing.T) {
 				var a model.PlatformArtifact
-				if err := json.Unmarshal(encoded, &a); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, json.Unmarshal(encoded, &a))
 				change(a.Content)
 				comparePreviousDecode(t, a)
 			})
@@ -114,9 +111,7 @@ func TestPreviousPublicationDecodeKeepsIgnoredEncoderEffects(t *testing.T) {
 			"padding": strings.Repeat("x", 256<<10),
 		}}
 		_, err := platformconfig.DecodePreviousTrafficPublication(a)
-		if calls != 1 || (err != nil) != (raw == "invalid") {
-			t.Fatalf("ignored custom encoder changed: calls=%d err=%v", calls, err)
-		}
+		testkit.Requiref(t, !(calls != 1 || (err != nil) != (raw == "invalid")), "ignored custom encoder changed: calls=%d err=%v", calls, err)
 	}
 	cycle := map[string]any{}
 	cycle["self"] = cycle
@@ -153,24 +148,16 @@ func FuzzPreviousPublicationDecodeMatchesFullEnvelope(f *testing.F) {
 func TestPreviousPublicationDecodeOwnsReturnedContent(t *testing.T) {
 	a := previousDecodeFixture(t, true, 256<<10)
 	got, err := platformconfig.DecodePreviousTrafficPublication(a)
-	if err != nil || got == nil {
-		t.Fatal("valid transition fixture required", err)
-	}
+	testkit.Require(t, !(err != nil || got == nil), "valid transition fixture required", err)
 	before, err := json.Marshal(got)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	a.Content["previous_traffic_publication"].(map[string]any)["route"].(map[string]any)["content"].(map[string]any)["caller_change"] = true
 	after, _ := json.Marshal(got)
-	if string(before) != string(after) {
-		t.Fatal("caller mutation changed returned predecessor")
-	}
+	testkit.Require(t, string(before) == string(after), "caller mutation changed returned predecessor")
 	before, _ = json.Marshal(a)
 	got.Route.Content["returned_change"] = true
 	after, _ = json.Marshal(a)
-	if string(before) != string(after) {
-		t.Fatal("returned predecessor aliases caller content")
-	}
+	testkit.Require(t, string(before) == string(after), "returned predecessor aliases caller content")
 }
 
 func TestPreviousPublicationDecodeLargeNativeEnvelope(t *testing.T) {

@@ -11,6 +11,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestCanonicalAlignmentPreservesIndependentRevisionUntilRetirement(t *testing.T) {
@@ -56,18 +57,14 @@ func TestCanonicalAlignmentPreservesIndependentRevisionUntilRetirement(t *testin
 			mu.Lock()
 			count := len(deleted)
 			mu.Unlock()
-			if count != 0 {
-				t.Fatal("canonical alignment released an unretired revision to pruning", deleted)
-			}
+			testkit.Require(t, count == 0, "canonical alignment released an unretired revision to pruning", deleted)
 			if _, err := retireFixtureRelease(t.Context(), stateStore, release); err != nil {
 				t.Fatal(err)
 			}
 			mustNoErr(t, svc.pruneManagedAppStaleObjects(context.Background(), client, "tenant-test", app, nil))
 			mu.Lock()
 			defer mu.Unlock()
-			if len(deleted) != 2 {
-				t.Fatalf("explicit retirement did not release the revision: %v", deleted)
-			}
+			testkit.Requiref(t, len(deleted) == 2, "explicit retirement did not release the revision: %v", deleted)
 		})
 	}
 }
@@ -102,9 +99,7 @@ func TestFailedAndStartingReleaseResourcesSurviveOrdinaryPruning(t *testing.T) {
 			mu.Lock()
 			count := len(deleted)
 			mu.Unlock()
-			if count != 0 {
-				t.Fatal("unretired release was deleted before traffic withdrawal", deleted)
-			}
+			testkit.Require(t, count == 0, "unretired release was deleted before traffic withdrawal", deleted)
 			// Only the existing explicit retirement lifecycle releases these
 			// identities to ordinary pruning; a failed health check is insufficient.
 			if _, err = retireFixtureRelease(t.Context(), stateStore, release); err != nil {
@@ -113,9 +108,7 @@ func TestFailedAndStartingReleaseResourcesSurviveOrdinaryPruning(t *testing.T) {
 			mustNoErr(t, svc.pruneManagedAppStaleObjects(context.Background(), client, "tenant-test", app, nil))
 			mu.Lock()
 			defer mu.Unlock()
-			if len(deleted) != 2 {
-				t.Fatalf("retired workload not released for cleanup: %v", deleted)
-			}
+			testkit.Requiref(t, len(deleted) == 2, "retired workload not released for cleanup: %v", deleted)
 		})
 	}
 }

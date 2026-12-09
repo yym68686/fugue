@@ -15,6 +15,7 @@ import (
 
 	"fugue/internal/platformconfig"
 	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 )
 
 func TestSharedInputBlocksAndRecipeBounds(t *testing.T) {
@@ -24,27 +25,19 @@ func TestSharedInputBlocksAndRecipeBounds(t *testing.T) {
 		var refs []sharedRecipeRef
 		var rebuilt []byte
 		if err := sharedBlocks(raw, func(b []byte) error {
-			if len(b) > sharedBlockMax {
-				t.Fatal("unbounded block")
-			}
+			testkit.Require(t, len(b) <= sharedBlockMax, "unbounded block")
 			refs = append(refs, sharedRecipeRef{ID: int64(len(refs) + 1), Size: len(b)})
 			rebuilt = append(rebuilt, b...)
 			return nil
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if !bytes.Equal(raw, rebuilt) {
-			t.Fatal("chunking changed bytes")
-		}
+		testkit.Require(t, bytes.Equal(raw, rebuilt), "chunking changed bytes")
 		recipe, err := encodeSharedRecipe(refs, len(raw))
 		mustNoErr(t, err)
-		if len(recipe) > 49181 {
-			t.Fatal("unbounded recipe")
-		}
+		testkit.Require(t, len(recipe) <= 49181, "unbounded recipe")
 		got, err := decodeSharedRecipe(recipe, len(raw))
-		if err != nil || len(got) != len(refs) {
-			t.Fatal(err)
-		}
+		testkit.Require(t, !(err != nil || len(got) != len(refs)), err)
 		for _, bad := range [][]byte{nil, recipe[:len(recipe)-1], append(append([]byte(nil), recipe...), 0)} {
 			if _, err := decodeSharedRecipe(bad, len(raw)); err == nil {
 				t.Fatal("invalid recipe accepted")
@@ -86,42 +79,26 @@ func TestSharedInputPostgresRoundtripReuseAndCompatibility(t *testing.T) {
 	digest, _ := platformconfig.RuntimeSnapshotDigest(snapshot)
 	mustNoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
 	m, err := readInputManifest(t.Context(), s.db, digest)
-	if err != nil || m.Format != inputFormatSharedV3 {
-		t.Fatal(m, err)
-	}
+	testkit.Require(t, !(err != nil || m.Format != inputFormatSharedV3), m, err)
 	readback, err := RunCompilerInputLocalReadback(t.Context(), s.databaseURL, CompilerInputLocalReadbackOptions{Digest: digest, MaxRawBytes: inputMaxBytes})
-	if err != nil || !readback.Verified || readback.RetirementAuthorized || readback.Format != inputFormatSharedV3 {
-		t.Fatal("shared local full-stream readback did not verify", readback, err)
-	}
+	testkit.Require(t, !(err != nil || !readback.Verified || readback.RetirementAuthorized || readback.Format != inputFormatSharedV3), "shared local full-stream readback did not verify", readback, err)
 	var objects, stored int64
-	if err = s.db.QueryRow(`SELECT (SELECT count(*) FROM fugue_platform_input_shared_objects WHERE pack_id IN(SELECT pack_id FROM fugue_platform_input_shared_refs WHERE content_hash=$1)),sum(octet_length(data)) FROM fugue_platform_input_shared_packs WHERE pack_id IN(SELECT pack_id FROM fugue_platform_input_shared_refs WHERE content_hash=$1)`, digest).Scan(&objects, &stored); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.db.QueryRow(`SELECT (SELECT count(*) FROM fugue_platform_input_shared_objects WHERE pack_id IN(SELECT pack_id FROM fugue_platform_input_shared_refs WHERE content_hash=$1)),sum(octet_length(data)) FROM fugue_platform_input_shared_packs WHERE pack_id IN(SELECT pack_id FROM fugue_platform_input_shared_refs WHERE content_hash=$1)`, digest).Scan(&objects, &stored))
 	t.Logf("logical=%d stored object bytes=%d shared objects=%d", m.Size, stored, objects)
-	if stored >= m.Size/3 {
-		t.Fatal("repeated proof not shared")
-	}
+	testkit.Require(t, stored < m.Size/3, "repeated proof not shared")
 	reader := &Store{databaseURL: s.databaseURL, db: s.db, dbReady: true}
 	got, err := reader.GetPlatformCompilerInput(digest)
 	mustNoErr(t, err)
 	raw, _ := platformconfig.EncodeRuntimeSnapshot(got)
 	want, _ := platformconfig.EncodeRuntimeSnapshot(snapshot)
-	if !bytes.Equal(raw, want) {
-		t.Fatal("canonical bytes changed")
-	}
+	testkit.Require(t, bytes.Equal(raw, want), "canonical bytes changed")
 	content, err := reader.GetPlatformArtifactContent(digest)
 	mustNoErr(t, err)
 	hash, err := platformconfig.RuntimeSnapshotContentDigest(content.Content)
-	if err != nil || hash != digest {
-		t.Fatal("content API changed", err)
-	}
+	testkit.Require(t, !(err != nil || hash != digest), "content API changed", err)
 	selected, err := reader.GetPlatformCompilerInputDNSSelections(digest, func(f CompilerDNSSelectionSummary) bool { return f.NodeID == "dns-2" })
-	if err != nil || len(selected.DNSSelections) != 1 || len(selected.Omitted) != 23 {
-		t.Fatal("selective compatibility", err)
-	}
-	if reader.compilerDNSInputs.Get(digest) == nil {
-		t.Fatal("shared selective index absent")
-	}
+	testkit.Require(t, !(err != nil || len(selected.DNSSelections) != 1 || len(selected.Omitted) != 23), "selective compatibility", err)
+	testkit.Require(t, reader.compilerDNSInputs.Get(digest) != nil, "shared selective index absent")
 	var wg sync.WaitGroup
 	for i := 0; i < 3; i++ {
 		wg.Add(1)
@@ -136,9 +113,7 @@ func TestSharedInputPostgresRoundtripReuseAndCompatibility(t *testing.T) {
 	changed := snapshot
 	changed.IntentGeneration += "-next"
 	next, _ := platformconfig.RuntimeSnapshotDigest(changed)
-	if err = s.EnsurePlatformCompilerInput(changed, next); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.EnsurePlatformCompilerInput(changed, next))
 	var shared int
 	if err = s.db.QueryRow(`SELECT count(*) FROM fugue_platform_input_shared_refs a JOIN fugue_platform_input_shared_refs b USING(pack_id) WHERE a.content_hash=$1 AND b.content_hash=$2`, digest, next).Scan(&shared); err != nil || shared < 1 {
 		t.Fatal("no cross-snapshot reuse", shared, err)
@@ -147,9 +122,7 @@ func TestSharedInputPostgresRoundtripReuseAndCompatibility(t *testing.T) {
 	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
 		settings.Shared.Policy = compilerInputCodecPolicy{}
 	})
-	if err = s.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
 }
 func TestSharedInputPostgresCorruptionAndAtomicRollback(t *testing.T) {
 	s := sharedInputTestStore(t)
@@ -163,9 +136,7 @@ func TestSharedInputPostgresCorruptionAndAtomicRollback(t *testing.T) {
 			defer tx.Rollback()
 			// Use an isolated transaction to restore shared objects after corruption.
 			var key []byte
-			if err = tx.QueryRow(`SELECT object_hash FROM fugue_platform_input_shared_objects WHERE pack_id IN(SELECT pack_id FROM fugue_platform_input_shared_refs WHERE content_hash=$1) LIMIT 1`, digest).Scan(&key); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, tx.QueryRow(`SELECT object_hash FROM fugue_platform_input_shared_objects WHERE pack_id IN(SELECT pack_id FROM fugue_platform_input_shared_refs WHERE content_hash=$1) LIMIT 1`, digest).Scan(&key))
 			sqlText := `UPDATE fugue_platform_input_shared_packs SET data=set_byte(data,5,(get_byte(data,5)+1)%256) WHERE pack_id IN(SELECT pack_id FROM fugue_platform_input_shared_objects WHERE object_hash=$1)`
 			args := []any{key}
 			switch mode {
@@ -201,12 +172,8 @@ func TestSharedInputPostgresCorruptionAndAtomicRollback(t *testing.T) {
 					_, err = io.Copy(io.Discard, r)
 				}
 			}
-			if err == nil {
-				t.Fatal("corruption accepted")
-			}
-			if err = tx.Rollback(); err != nil {
-				t.Fatal(err)
-			}
+			testkit.Require(t, err != nil, "corruption accepted")
+			testkit.NoErr(t, tx.Rollback())
 		})
 	}
 	snapshot := sharedSnapshot(t)
@@ -229,9 +196,7 @@ func TestSharedInputWarmOmissionVerifiesPhysicalBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := s.compilerDNSInputs.Get(digest)
-	if c == nil {
-		t.Fatal("missing cache")
-	}
+	testkit.Require(t, c != nil, "missing cache")
 	for _, mutation := range []string{
 		`UPDATE fugue_platform_input_shared_packs SET data=set_byte(data,5,(get_byte(data,5)+1)%256) WHERE pack_id IN(SELECT pack_id FROM fugue_platform_input_shared_refs WHERE content_hash=$1)`,
 		`UPDATE fugue_platform_input_shared_packs SET data=set_byte(data,5,(get_byte(data,5)+1)%256),stored_hash=sha256(set_byte(data,5,(get_byte(data,5)+1)%256)) WHERE pack_id IN(SELECT pack_id FROM fugue_platform_input_shared_refs WHERE content_hash=$1)`,
@@ -248,9 +213,7 @@ func TestSharedInputWarmOmissionVerifiesPhysicalBytes(t *testing.T) {
 			tx.Rollback()
 			t.Fatal("omitted corruption accepted")
 		}
-		if err = tx.Rollback(); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, tx.Rollback())
 	}
 }
 
@@ -260,19 +223,13 @@ func TestSharedInputSplitterAcrossBoundaries(t *testing.T) {
 		var s sharedSplitter
 		var got []byte
 		for start := 0; start < len(raw); start += step {
-			if err := s.blocks(raw[start:min(start+step, len(raw))], func(b []byte) error { got = append(got, b...); return nil }); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, s.blocks(raw[start:min(start+step, len(raw))], func(b []byte) error { got = append(got, b...); return nil }))
 		}
-		if !bytes.Equal(got, raw) || s.quoted || len(s.stack) != 0 {
-			t.Fatal("splitter state lost")
-		}
+		testkit.Require(t, !(!bytes.Equal(got, raw) || s.quoted || len(s.stack) != 0), "splitter state lost")
 	}
 	for _, raw := range []string{"}", "[}", strings.Repeat("[", 10001)} {
 		var s sharedSplitter
-		if s.blocks([]byte(raw), func([]byte) error { return nil }) == nil {
-			t.Fatal("invalid nesting accepted")
-		}
+		testkit.Require(t, s.blocks([]byte(raw), func([]byte) error { return nil }) != nil, "invalid nesting accepted")
 	}
 }
 
@@ -301,9 +258,7 @@ func TestSharedInputMetadataBudgetAtomicFallback(t *testing.T) {
 	}
 	snapshot := sharedSnapshot(t)
 	digest, _ := platformconfig.RuntimeSnapshotDigest(snapshot)
-	if err = s.pgWriteSharedInput(t.Context(), tx, snapshot, digest); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.pgWriteSharedInput(t.Context(), tx, snapshot, digest))
 	if _, err = tx.Exec(`ROLLBACK TO SAVEPOINT shared_input_budget`); err != nil {
 		t.Fatal(err)
 	}
@@ -311,19 +266,13 @@ func TestSharedInputMetadataBudgetAtomicFallback(t *testing.T) {
 	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM fugue_platform_input_manifests WHERE content_hash=$1)`, digest).Scan(&exists); err != nil || exists {
 		t.Fatal("partial shared input remained", err)
 	}
-	if err = tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, tx.Commit())
 	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
 		settings.Shared.Policy.Enabled = false
 	})
-	if err = s.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
 	m, err := readInputManifest(t.Context(), s.db, digest)
-	if err != nil || m.Format != inputFormatCodecV2 {
-		t.Fatal("established fallback failed", err)
-	}
+	testkit.Require(t, !(err != nil || m.Format != inputFormatCodecV2), "established fallback failed", err)
 }
 
 func BenchmarkSharedInputEncode(b *testing.B) {
@@ -350,9 +299,7 @@ func BenchmarkSharedInputEncode(b *testing.B) {
 				}
 				return nil
 			})
-			if err != nil {
-				b.Fatal(err)
-			}
+			testkit.NoErr(b, err)
 		}
 		b.ReportMetric(float64(stored), "object-bytes/op")
 	}

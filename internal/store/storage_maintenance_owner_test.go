@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 const testBackupMaintenanceOwnerKey = "backup-maintenance-writer/v1"
@@ -55,9 +56,7 @@ func TestPostgresWorkspaceRetirementCannotCommitAfterMaintenanceSessionDies(t *t
 		if err := peer.db.QueryRowContext(ctx, "SELECT pg_terminate_backend($1,5000)", pid).Scan(&ended); err != nil {
 			return err
 		}
-		if !ended {
-			t.Fatal("the fixture did not terminate the election session")
-		}
+		testkit.Require(t, ended, "the fixture did not terminate the election session")
 		if locked, err := peer.WithAdvisoryLock(ctx, storageMaintenanceLock, func() error {
 			if _, err := q.ReleaseDataWorkspaceRetirement(job); err == nil {
 				t.Fatal("stale API released the workspace on another session")
@@ -133,9 +132,7 @@ func TestPostgresWorkspaceIdleCleanupOnlyAdvancesTheObservedTransfer(t *testing.
 			t.Fatalf("plan from a different cancellation was cleared: %v", err)
 		}
 		retired, err := q.CancelIdleDataTransfer(eligible.ID, old, before, now)
-		if err != nil || retired.Status != "canceled" || retired.ErrorCode != "idle_retired" || len(retired.PlanBlobs) != 1 {
-			t.Fatalf("cancellation lost the cleanup handle: %+v, %v", retired, err)
-		}
+		testkit.Requiref(t, !(err != nil || retired.Status != "canceled" || retired.ErrorCode != "idle_retired" || len(retired.PlanBlobs) != 1), "cancellation lost the cleanup handle: %+v, %v", retired, err)
 		var pid int
 		if err := q.conn.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
 			return err
@@ -144,9 +141,7 @@ func TestPostgresWorkspaceIdleCleanupOnlyAdvancesTheObservedTransfer(t *testing.
 		if err := api.db.QueryRowContext(ctx, "SELECT pg_terminate_backend($1,5000)", pid).Scan(&ended); err != nil {
 			return err
 		}
-		if !ended {
-			t.Fatal("the fixture did not terminate the election session")
-		}
+		testkit.Require(t, ended, "the fixture did not terminate the election session")
 		if err := q.ClearIdleDataTransferPlan(retired.ID, retired.UpdatedAt); err == nil {
 			t.Fatalf("stale executor could clear a plan: %v", err)
 		}
@@ -154,11 +149,9 @@ func TestPostgresWorkspaceIdleCleanupOnlyAdvancesTheObservedTransfer(t *testing.
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := api.WithAPIWorkspaceMaintenance(ctx, func(q APIStorageMaintenanceQueue, _ bool) error {
+	testkit.NoErr(t, api.WithAPIWorkspaceMaintenance(ctx, func(q APIStorageMaintenanceQueue, _ bool) error {
 		return q.ClearIdleDataTransferPlan(eligible.ID, now)
-	}); err != nil {
-		t.Fatal(err)
-	}
+	}))
 	if transfer, err := api.GetDataTransfer(eligible.ID); err != nil || len(transfer.PlanBlobs) != 0 || transfer.ErrorCode != "idle_retired" {
 		t.Fatalf("replacement did not finish the original cancellation: %+v, %v", transfer, err)
 	}
@@ -188,9 +181,7 @@ func TestPostgresStorageMaintenanceOwnerPreservesIntents(t *testing.T) {
 	}
 	if err := api.WithAPIStorageMaintenance(ctx, func(queue APIStorageMaintenanceQueue, includeBackup bool) error {
 		held, err := peer.WithAdvisoryLock(ctx, legacyLock, nil)
-		if held || err != nil {
-			t.Errorf("another executor or transfer entered the active pass: held=%v err=%v", held, err)
-		}
+		testkit.Checkf(t, !(held || err != nil), "another executor or transfer entered the active pass: held=%v err=%v", held, err)
 		return run(queue, includeBackup)
 	}); err != nil || runs != 1 || backupRuns != 1 {
 		t.Fatalf("missing owners did not preserve the API executor: runs=%d backup=%d err=%v", runs, backupRuns, err)
@@ -201,9 +192,7 @@ func TestPostgresStorageMaintenanceOwnerPreservesIntents(t *testing.T) {
 			_, err := peer.db.ExecContext(ctx, `INSERT INTO fugue_meta(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`, key, owner)
 			return err
 		})
-		if !held || err != nil {
-			t.Fatalf("could not update fixture owner: held=%v err=%v", held, err)
-		}
+		testkit.Requiref(t, !(!held || err != nil), "could not update fixture owner: held=%v err=%v", held, err)
 	}
 	setOwner(testBackupMaintenanceOwnerKey, "worker")
 	if err := api.WithAPIStorageMaintenance(ctx, run); err != nil || runs != 2 || backupRuns != 1 {
@@ -237,9 +226,7 @@ func TestPostgresAPIStorageMaintenanceCannotWriteAfterLockSessionDies(t *testing
 	job, err := api.CreateStorageMaintenanceJob(model.StorageMaintenanceJob{Kind: "backup-cleanup", Execute: true})
 	mustNoErr(t, err)
 	if err := api.WithAPIStorageMaintenance(ctx, func(queue APIStorageMaintenanceQueue, includeBackup bool) error {
-		if !includeBackup {
-			t.Fatal("API should initially own backup maintenance")
-		}
+		testkit.Require(t, includeBackup, "API should initially own backup maintenance")
 		var pid int
 		if err := queue.conn.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
 			return err
@@ -248,9 +235,7 @@ func TestPostgresAPIStorageMaintenanceCannotWriteAfterLockSessionDies(t *testing
 		if err := peer.db.QueryRowContext(ctx, `SELECT pg_terminate_backend($1,5000)`, pid).Scan(&ended); err != nil {
 			return err
 		}
-		if !ended {
-			t.Fatal("the fixture did not terminate the API lock session")
-		}
+		testkit.Require(t, ended, "the fixture did not terminate the API lock session")
 		if held, err := peer.WithAdvisoryLock(ctx, storageMaintenanceLock, func() error {
 			_, err := peer.db.ExecContext(ctx, `INSERT INTO fugue_meta(key,value) VALUES($1,'worker')`, testBackupMaintenanceOwnerKey)
 			return err
@@ -275,9 +260,7 @@ func TestPostgresAPIStorageMaintenanceCannotWriteAfterLockSessionDies(t *testing
 		t.Fatal(err)
 	}
 	if err := api.WithAPIStorageMaintenance(ctx, func(queue APIStorageMaintenanceQueue, includeBackup bool) error {
-		if includeBackup || !errors.Is(queue.ReconcileBackupRetention("unused"), ErrConflict) {
-			t.Fatal("replacement API acquired the worker-owned lane")
-		}
+		testkit.Require(t, !(includeBackup || !errors.Is(queue.ReconcileBackupRetention("unused"), ErrConflict)), "replacement API acquired the worker-owned lane")
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -292,9 +275,7 @@ func TestPostgresAPIWorkspaceQueueCannotAdvanceBackupMaintenance(t *testing.T) {
 	job, err := api.CreateStorageMaintenanceJob(model.StorageMaintenanceJob{Kind: "retention"})
 	mustNoErr(t, err)
 	if err := api.WithAPIWorkspaceMaintenance(t.Context(), func(queue APIStorageMaintenanceQueue, includeBackup bool) error {
-		if includeBackup {
-			t.Fatal("workspace-only executor was admitted to the backup queue")
-		}
+		testkit.Require(t, !includeBackup, "workspace-only executor was admitted to the backup queue")
 		if _, err := queue.CreateStorageMaintenanceJob(model.StorageMaintenanceJob{Kind: "longhorn-reconcile", Execute: true}); !errors.Is(err, ErrConflict) {
 			t.Fatalf("workspace queue could schedule Longhorn reconciliation: %v", err)
 		}

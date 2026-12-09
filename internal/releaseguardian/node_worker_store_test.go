@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"fugue/internal/edgegroupfront"
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -59,21 +60,15 @@ func TestNodeWorkerFenceRetainsItsOnlyOwnerAcrossGuardianRestart(t *testing.T) {
 		t.Fatalf("unexpected preexisting node fence: %v", err)
 	}
 	fence, err := store.ClaimNodeWorker(ctx, j)
-	if err != nil || fence.UID == "" || fence.Journal.Digest != j.Digest {
-		t.Fatalf("failed to claim the exact node journal: %+v err=%v", fence, err)
-	}
+	testkit.Requiref(t, !(err != nil || fence.UID == "" || fence.Journal.Digest != j.Digest), "failed to claim the exact node journal: %+v err=%v", fence, err)
 	restarted, _ := NewAuthorityStore(client, ns)
 	resumed, found, err := restarted.LoadNodeWorker(ctx, j.Recipient.Group)
-	if err != nil || !found || resumed != fence {
-		t.Fatalf("restart lost the immutable projection: %+v err=%v", resumed, err)
-	}
+	testkit.Requiref(t, !(err != nil || !found || resumed != fence), "restart lost the immutable projection: %+v err=%v", resumed, err)
 	if replay, err := restarted.ClaimNodeWorker(ctx, j); err != nil || replay != resumed {
 		t.Fatalf("create replay did not recover the same owner: %+v, %v", replay, err)
 	}
 	status, err := restarted.ReadNodeWorkerStatus(ctx, j.Recipient.Group, j.Digest)
-	if err != nil || status.Phase != "claimed" || status.Journal == nil || *status.Journal != j || status.Result != nil {
-		t.Fatalf("claimed journal did not survive process restart: %+v %v", status, err)
-	}
+	testkit.Requiref(t, !(err != nil || status.Phase != "claimed" || status.Journal == nil || *status.Journal != j || status.Result != nil), "claimed journal did not survive process restart: %+v %v", status, err)
 	for _, id := range []struct{ group, digest string }{
 		{j.Recipient.Group, "sha256:" + strings.Repeat("9", 64)},
 		{"edge-group-other", "sha256:" + strings.Repeat("9", 64)},
@@ -109,14 +104,10 @@ func TestPlannedNodeWorkerFenceRejectsLostOrReplacedPlan(t *testing.T) {
 		SourceCommit: strings.Repeat("1", 40), DeclarationDigest: "sha256:" + strings.Repeat("2", 64),
 		TransportDigest: "sha256:" + strings.Repeat("3", 64), Scope: NodeWorkerScopeLocal}
 	fence, err := store.ClaimPlannedNodeWorker(ctx, j, plan)
-	if err != nil || fence.PlanDigest == "" {
-		t.Fatalf("claim lacks plan binding: %+v %v", fence, err)
-	}
+	testkit.Requiref(t, !(err != nil || fence.PlanDigest == ""), "claim lacks plan binding: %+v %v", fence, err)
 	restart, _ := NewAuthorityStore(client, ns)
 	status, err := restart.ReadNodeWorkerStatus(ctx, j.Recipient.Group, j.Digest)
-	if err != nil || status.Plan == nil || *status.Plan != plan {
-		t.Fatalf("restart lost the plan: %+v %v", status, err)
-	}
+	testkit.Requiref(t, !(err != nil || status.Plan == nil || *status.Plan != plan), "restart lost the plan: %+v %v", status, err)
 	replaced := plan
 	replaced.DeclarationDigest = "sha256:" + strings.Repeat("4", 64)
 	if _, err := restart.ClaimPlannedNodeWorker(ctx, j, replaced); err == nil {
@@ -184,9 +175,7 @@ func TestNodeWorkerResultRequiresARealHandoffAndSurvivesRestart(t *testing.T) {
 	} {
 		other := w
 		change(&other)
-		if other.Validate(j, arm, activation, now) == nil {
-			t.Fatal("invalid handoff witness was accepted")
-		}
+		testkit.Require(t, other.Validate(j, arm, activation, now) != nil, "invalid handoff witness was accepted")
 	}
 	client := fake.NewSimpleClientset()
 	client.PrependReactor("create", "configmaps", func(action ktesting.Action) (bool, runtime.Object, error) {
@@ -206,16 +195,12 @@ func TestNodeWorkerResultRequiresARealHandoffAndSurvivesRestart(t *testing.T) {
 	mustNoErr(t, store.RecordNodeWorkerResult(ctx, f, activation, "verified", &w))
 	restarted, _ := NewAuthorityStore(client, "fugue-system")
 	got, exists, err := restarted.ReadNodeWorkerResult(ctx, j)
-	if err != nil || !exists || got.Outcome != "verified" || got.Activation != activation || got.Witness == nil || !got.Witness.Fresh.Same(fresh) {
-		t.Fatalf("lost handoff result on restart: %+v %v", got, err)
-	}
+	testkit.Requiref(t, !(err != nil || !exists || got.Outcome != "verified" || got.Activation != activation || got.Witness == nil || !got.Witness.Fresh.Same(fresh)), "lost handoff result on restart: %+v %v", got, err)
 	mustNoErr(t, restarted.EnsureNodeWorkerProjection(ctx, f))
 	name := NodeWorkerProjectionName(j.Recipient.Group, j.Recipient.Node)
 	configs := client.CoreV1().ConfigMaps("fugue-system")
 	projection, err := configs.Get(ctx, name, metav1.GetOptions{})
-	if err != nil || projection.Immutable != nil && *projection.Immutable || projection.Data["journal.json"] == "" {
-		t.Fatalf("live Front could not reload a mutable projection: %+v %v", projection, err)
-	}
+	testkit.Requiref(t, !(err != nil || projection.Immutable != nil && *projection.Immutable || projection.Data["journal.json"] == ""), "live Front could not reload a mutable projection: %+v %v", projection, err)
 	var failOnce = true
 	client.PrependReactor("delete", "configmaps", func(action ktesting.Action) (bool, runtime.Object, error) {
 		del := action.(ktesting.DeleteAction)
@@ -223,9 +208,7 @@ func TestNodeWorkerResultRequiresARealHandoffAndSurvivesRestart(t *testing.T) {
 			t.Fatalf("refusing to delete unexpected object: %s", del.GetName())
 		}
 		p := del.GetDeleteOptions().Preconditions
-		if p == nil || *p.UID != f.UID || *p.ResourceVersion != f.RV {
-			t.Fatal("terminal fence deletion was not bound to the exact object")
-		}
+		testkit.Require(t, !(p == nil || *p.UID != f.UID || *p.ResourceVersion != f.RV), "terminal fence deletion was not bound to the exact object")
 		if failOnce {
 			failOnce = false
 			return true, nil, errors.New("fixture simulates a dropped delete request")
@@ -249,9 +232,7 @@ func TestNodeWorkerResultRequiresARealHandoffAndSurvivesRestart(t *testing.T) {
 		t.Fatalf("completed transaction still owns the group: %v", err)
 	}
 	cleared, err := configs.Get(ctx, name, metav1.GetOptions{})
-	if err != nil || cleared.UID != projection.UID || len(cleared.Data) != 0 {
-		t.Fatalf("retirement did not preserve and empty the volume object: %+v %v", cleared, err)
-	}
+	testkit.Requiref(t, !(err != nil || cleared.UID != projection.UID || len(cleared.Data) != 0), "retirement did not preserve and empty the volume object: %+v %v", cleared, err)
 	if err := RequireNoFrontRepair(ctx, client, "fugue-system", j.Recipient.Group); !errors.Is(err, ErrNodeWorkerGroupMode) {
 		t.Fatalf("legacy writer could touch the mixed group: %v", err)
 	}

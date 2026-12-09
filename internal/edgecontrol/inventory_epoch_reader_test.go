@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"reflect"
 	"testing"
 	"time"
@@ -37,38 +38,26 @@ func TestInventoryEpochReaderPreservesPositivePublicationAcrossRestart(t *testin
 	intent.Routes = intent.Routes[:1]
 	intent.TLSAllowlist = intent.TLSAllowlist[1:]
 	compiled, err := compiler.Reconcile(ctx, intent, []string{group})
-	if err != nil || compiled.Succeeded != 1 {
-		t.Fatal(compiled, err)
-	}
+	testkit.Require(t, !(err != nil || compiled.Succeeded != 1), compiled, err)
 	if published, err := publisher.Publish(ctx, compiled); err != nil || published.Published != 1 {
 		t.Fatal(published, err)
 	}
 	before, err := store.ReadGroupAuthority(ctx, group)
-	if err != nil || !before.PublishedExists {
-		t.Fatal(err)
-	}
-	if err := store.withGroupState(ctx, group, true, func(state *persistentGroupState) error {
+	testkit.Require(t, !(err != nil || !before.PublishedExists), err)
+	testkit.NoErr(t, store.withGroupState(ctx, group, true, func(state *persistentGroupState) error {
 		epoch := h.Inventory.ActiveEpoch
 		state.InventoryProducer.Observations[0].ServingEpoch = &epoch
 		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
+	}))
 	restarted, err := OpenPersistentGroupStore(root)
 	mustNoErr(t, err)
 	after, err := restarted.ReadGroupAuthority(ctx, group)
-	if err != nil || !reflect.DeepEqual(before.Published, after.Published) {
-		t.Fatal("extended inventory prevented positive publication recovery", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(before.Published, after.Published)), "extended inventory prevented positive publication recovery", err)
 	producer, found, err := restarted.ReadGroupInventoryProducerState(ctx, group)
-	if err != nil || !found || !reflect.DeepEqual(producer.Observations[0].ServingEpoch, &h.Inventory.ActiveEpoch) {
-		t.Fatal("original epoch was lost", err)
-	}
+	testkit.Require(t, !(err != nil || !found || !reflect.DeepEqual(producer.Observations[0].ServingEpoch, &h.Inventory.ActiveEpoch)), "original epoch was lost", err)
 	producer.Observations[0].ServingEpoch.FenceSequence++
 	again, _, err := restarted.ReadGroupInventoryProducerState(ctx, group)
-	if err != nil || !reflect.DeepEqual(again.Observations[0].ServingEpoch, &h.Inventory.ActiveEpoch) {
-		t.Fatal("clone mutated cached original epoch", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(again.Observations[0].ServingEpoch, &h.Inventory.ActiveEpoch)), "clone mutated cached original epoch", err)
 	for _, change := range []string{"cell", "slot", "code", "domain", "pool", "future fence", "minimum"} {
 		t.Run(change, func(t *testing.T) {
 			copy := cloneGroupInventoryProducerState(again)

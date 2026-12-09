@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"fugue/internal/model/edgecohort"
+	"fugue/internal/testkit"
 	appsv1 "k8s.io/api/apps/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -19,24 +20,18 @@ func TestManagedEdgeCapabilityRejectsOldOrIncompleteGuardian(t *testing.T) {
 	replicas := int32(1)
 	deployment := appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Generation: 2, Annotations: map[string]string{}}, Spec: appsv1.DeploymentSpec{Replicas: &replicas}, Status: appsv1.DeploymentStatus{ObservedGeneration: 2, ReadyReplicas: 1, UpdatedReplicas: 1}}
 	kube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "GET" {
-			t.Error("preflight performed mutation")
-		}
+		testkit.Check(t, r.Method == "GET", "preflight performed mutation")
 		_ = json.NewEncoder(w).Encode(deployment)
 	}))
 	defer kube.Close()
 	s := &Server{controlPlaneNamespace: "fixture-system", newClusterNodeClient: func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kube.Client(), baseURL: kube.URL}, nil
 	}}
-	if s.validateManagedEdgeCohortCapability(context.Background()) == nil {
-		t.Fatal("old Guardian accepted")
-	}
+	testkit.Require(t, s.validateManagedEdgeCohortCapability(context.Background()) != nil, "old Guardian accepted")
 	deployment.Annotations[edgecohort.CapabilityAnnotation] = edgecohort.CapabilityV1
 	mustNoErr(t, s.validateManagedEdgeCohortCapability(context.Background()))
 	deployment.Status.UpdatedReplicas = 0
-	if s.validateManagedEdgeCohortCapability(context.Background()) == nil {
-		t.Fatal("incomplete rollout accepted")
-	}
+	testkit.Require(t, s.validateManagedEdgeCohortCapability(context.Background()) != nil, "incomplete rollout accepted")
 }
 
 func TestEdgeAdmissionRespectsAndReleasesAuthorityLease(t *testing.T) {
@@ -48,9 +43,7 @@ func TestEdgeAdmissionRespectsAndReleasesAuthorityLease(t *testing.T) {
 	fenceStatus := http.StatusNotFound
 	kube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, "/configmaps/") {
-			if r.Method != http.MethodGet || lease.Spec.HolderIdentity == nil || !strings.HasPrefix(*lease.Spec.HolderIdentity, "edge-admission") {
-				t.Error("journal must be read under the admission lease")
-			}
+			testkit.Check(t, !(r.Method != http.MethodGet || lease.Spec.HolderIdentity == nil || !strings.HasPrefix(*lease.Spec.HolderIdentity, "edge-admission")), "journal must be read under the admission lease")
 			if strings.Contains(r.URL.Path, "transition-prepared-") && fenceStatus == http.StatusOK {
 				_, _ = w.Write([]byte(`{"metadata":{"labels":{"fugue.pro/authority-kind":"front-repair-journal"}}}`))
 				return
@@ -87,17 +80,11 @@ func TestEdgeAdmissionRespectsAndReleasesAuthorityLease(t *testing.T) {
 		if release, err := acquireEdgeEnrollmentLease(context.Background(), c, "fixture-system", "edge-group-fixture"); err == nil || release != nil {
 			t.Fatalf("journal response status %d did not block membership change", status)
 		}
-		if writes-before != 2 || lease.Spec.HolderIdentity == nil || *lease.Spec.HolderIdentity != "" {
-			t.Fatalf("lease leaked after blocking admission: journal status %d", status)
-		}
+		testkit.Requiref(t, !(writes-before != 2 || lease.Spec.HolderIdentity == nil || *lease.Spec.HolderIdentity != ""), "lease leaked after blocking admission: journal status %d", status)
 	}
 	fenceStatus, writes = http.StatusNotFound, 0
 	release, err := acquireEdgeEnrollmentLease(context.Background(), c, "fixture-system", "edge-group-fixture")
 	mustNoErr(t, err)
-	if err = release(); err != nil {
-		t.Fatal(err)
-	}
-	if writes != 2 || lease.Spec.HolderIdentity == nil || *lease.Spec.HolderIdentity != "" {
-		t.Fatal("lease was not released")
-	}
+	testkit.NoErr(t, release())
+	testkit.Require(t, !(writes != 2 || lease.Spec.HolderIdentity == nil || *lease.Spec.HolderIdentity != ""), "lease was not released")
 }

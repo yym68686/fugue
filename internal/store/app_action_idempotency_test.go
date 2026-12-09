@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fugue/internal/model"
 	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 	"os"
 	"sync"
 	"testing"
@@ -16,9 +17,7 @@ func TestAppActionConcurrentRetryCreatesOneOperation(t *testing.T) {
 		s = New(os.Getenv("FUGUE_TEST_ACTION_DATABASE_URL"))
 	}
 	if err := s.Init(); err != nil {
-		if os.Getenv("FUGUE_TEST_ACTION_DATABASE_URL") == "" {
-			t.Fatal(err)
-		}
+		testkit.Require(t, os.Getenv("FUGUE_TEST_ACTION_DATABASE_URL") != "", err)
 		mustNoErr(t, schemamigrate.MigrateEdgeInstanceFencing(context.Background(), os.Getenv("FUGUE_TEST_ACTION_DATABASE_URL")))
 		mustNoErr(t, s.Init())
 	}
@@ -57,13 +56,9 @@ func TestAppActionConcurrentRetryCreatesOneOperation(t *testing.T) {
 		if first == "" {
 			first = id
 		}
-		if id != first {
-			t.Fatal("concurrent retry created duplicate")
-		}
+		testkit.Require(t, id == first, "concurrent retry created duplicate")
 	}
 	replica := 3
 	_, err = s.CreateAppActionOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeScale, DesiredReplicas: &replica}, hash, "scope", "request-a", "different-hash")
-	if !errors.Is(err, ErrIdempotencyMismatch) {
-		t.Fatalf("mismatch = %v", err)
-	}
+	testkit.Requiref(t, errors.Is(err, ErrIdempotencyMismatch), "mismatch = %v", err)
 }

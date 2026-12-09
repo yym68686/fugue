@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func testHostSuccessorInterleaving(t *testing.T, old, edit CompileRequest, src HostedAddressSource, stable func(*testing.T, HostedAddressSource, HostedScopeProposal), fixtures ...func(HostedAddressSource, HostedScopeProposal)) {
@@ -75,9 +76,7 @@ func testHostSuccessorInterleaving(t *testing.T, old, edit CompileRequest, src H
 		src.PriorRoute, src.PriorTLS = &route, &tls
 		read := func(v any, dest any) {
 			raw, e := json.Marshal(v)
-			if e != nil {
-				t.Fatal(e)
-			}
+			testkit.Require(t, e == nil, e)
 			if e = json.Unmarshal(raw, dest); e != nil {
 				t.Fatal(e)
 			}
@@ -90,18 +89,12 @@ func testHostSuccessorInterleaving(t *testing.T, old, edit CompileRequest, src H
 		src.PriorDNSSelections = c.InputSnapshot.DNSSelections
 	}
 	base, e := Compile(old)
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	setBase(base, 1)
 	stage, cap, e := CompileHostedPathWithCapture(edit, src)
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	ps, e := BuildHostedScopeProposals(src, stage, cap)
-	if e != nil || len(ps) != 1 {
-		t.Fatal("offer", e)
-	}
+	testkit.Require(t, !(e != nil || len(ps) != 1), "offer", e)
 	p := ps[0]
 	if len(fixtures) > 0 {
 		for _, c := range fixtures {
@@ -151,63 +144,41 @@ func testHostSuccessorInterleaving(t *testing.T, old, edit CompileRequest, src H
 		stage, capture, err := CompileHostedPathWithCapture(next, src)
 		mustNoErr(t, err)
 		proposals, err := BuildHostedScopeProposals(src, stage, capture)
-		if err != nil || len(proposals) != 1 {
-			t.Fatal("build host offer:", err)
-		}
+		testkit.Require(t, !(err != nil || len(proposals) != 1), "build host offer:", err)
 		_, err = CompileHostedSuccessor(next, src, proposals[0], "prepare")
-		if !errors.Is(err, ErrHostedSuccessorNeedsBaseline) || !strings.Contains(err.Error(), peer) {
-			t.Fatalf("expected foreign selector to defer the scoped successor, got %v", err)
-		}
+		testkit.Requiref(t, !(!errors.Is(err, ErrHostedSuccessorNeedsBaseline) || !strings.Contains(err.Error(), peer)), "expected foreign selector to defer the scoped successor, got %v", err)
 		seen := false
 		for _, view := range compiledQueryViews(t, stage) {
 			for _, record := range view.Records {
 				if record.Name == peer {
 					seen = true
-					if !slices.Equal(record.AnswerPolicy.PhysicalSelection.OrderedEdgeIDs, []string{"edge-a"}) ||
-						len(record.Candidates) != 1 || record.Candidates[0].EdgeID != "edge-a" {
-						t.Fatal("fresh baseline did not use exactly the authorized endpoint")
-					}
+					testkit.Require(t, !(!slices.Equal(record.AnswerPolicy.PhysicalSelection.OrderedEdgeIDs, []string{"edge-a"}) ||
+						len(record.Candidates) != 1 || record.Candidates[0].EdgeID != "edge-a"), "fresh baseline did not use exactly the authorized endpoint")
 				}
 			}
 		}
-		if !seen {
-			t.Fatal("baseline omitted the independently compiled peer")
-		}
-		if ValidateHostedPublicationIsolation(before.DNSArtifact, stage.DNSArtifact) == nil {
-			t.Fatal("a host preparation must still reject the sibling wire change")
-		}
+		testkit.Require(t, seen, "baseline omitted the independently compiled peer")
+		testkit.Require(t, ValidateHostedPublicationIsolation(before.DNSArtifact, stage.DNSArtifact) != nil, "a host preparation must still reject the sibling wire change")
 		refresh, err := CompileHostedBaselineRefresh(stage, src, capture)
-		if err != nil || len(refresh.InputSnapshot.HostedAddressReservations) != 0 {
-			t.Fatal("ordinary DNS refresh issued new reservation or failed", err)
-		}
+		testkit.Require(t, !(err != nil || len(refresh.InputSnapshot.HostedAddressReservations) != 0), "ordinary DNS refresh issued new reservation or failed", err)
 		routes, err := ProjectRouteArtifact(refresh.RouteArtifact)
-		if err != nil || !slices.ContainsFunc(routes.Routes, func(r model.EdgeRouteIntent) bool {
+		testkit.Require(t, !(err != nil || !slices.ContainsFunc(routes.Routes, func(r model.EdgeRouteIntent) bool {
 			return r.Hostname == p.Host && r.PathPrefix == "/" && r.AppID == p.Before.Owner.AppID
 		}) || slices.ContainsFunc(routes.Routes, func(r model.EdgeRouteIntent) bool {
 			return r.Hostname == p.Host && r.PathPrefix != "/"
-		}) {
-			t.Fatal("ordinary DNS refresh changed the active path bindings", err)
-		}
+		})), "ordinary DNS refresh changed the active path bindings", err)
 		setBase(refresh, 2)
 		for _, r := range src.Prior.ReadinessPlan.Records {
 			for _, target := range r.Targets {
-				if (r.Hostname == p.Host || r.Hostname == peer) && target.EdgeID == "edge-b" {
-					t.Fatal("ordinary DNS refresh reoffered the withdrawn endpoint")
-				}
+				testkit.Require(t, !((r.Hostname == p.Host || r.Hostname == peer) && target.EdgeID == "edge-b"), "ordinary DNS refresh reoffered the withdrawn endpoint")
 			}
 		}
 		got, pending, err := CompileHostedPathWithCapture(next, src)
-		if err != nil || pending == nil || len(pending.Hosts) != 0 || !slices.Equal(pending.StableHosts, []string{p.Host}) || len(got.InputSnapshot.HostedAddressReservations) != 0 {
-			t.Fatal("recapture on the refreshed baseline still coupled DNS and paths", err)
-		}
+		testkit.Require(t, !(err != nil || pending == nil || len(pending.Hosts) != 0 || !slices.Equal(pending.StableHosts, []string{p.Host}) || len(got.InputSnapshot.HostedAddressReservations) != 0), "recapture on the refreshed baseline still coupled DNS and paths", err)
 		offers, err := BuildHostedScopeProposals(src, got, pending)
-		if err != nil || len(offers) != 1 {
-			t.Fatal("path-only edit unavailable after global baseline replacement", err)
-		}
+		testkit.Require(t, !(err != nil || len(offers) != 1), "path-only edit unavailable after global baseline replacement", err)
 		q := offers[0]
-		if q.Base != src.Publication || q.Base == p.Base || len(q.After.Routes) != 4 || !slices.Equal(q.Eligible, q.Physical) || !reflect.DeepEqual(q.Before, q.Prepared) {
-			t.Fatal("stale parent, topology or routes")
-		}
+		testkit.Require(t, !(q.Base != src.Publication || q.Base == p.Base || len(q.After.Routes) != 4 || !slices.Equal(q.Eligible, q.Physical) || !reflect.DeepEqual(q.Before, q.Prepared)), "stale parent, topology or routes")
 		if stable != nil {
 			stable(t, src, q)
 		}
@@ -216,26 +187,20 @@ func testHostSuccessorInterleaving(t *testing.T, old, edit CompileRequest, src H
 		view := src.Prior
 		for _, phase := range []string{"prepare", "forward", "withdraw"} {
 			res, e := ComposeHostedDNSPhase(view, q, phase)
-			if e != nil || !reflect.DeepEqual(res.Views, src.Prior.QueryViews) || !reflect.DeepEqual(res.Rules, src.Prior.Policy.DNSAnswerRules) {
-				t.Fatal("ordinary path DNS drift", phase, e)
-			}
+			testkit.Require(t, !(e != nil || !reflect.DeepEqual(res.Views, src.Prior.QueryViews) || !reflect.DeepEqual(res.Rules, src.Prior.Policy.DNSAnswerRules)), "ordinary path DNS drift", phase, e)
 			view.ReadinessPlan = &res.Plan
 		}
-		if !reflect.DeepEqual(view.ReadinessPlan, src.Prior.ReadinessPlan) {
-			t.Fatal("ordinary withdrawal changed readiness outside the new paths")
-		}
+		testkit.Require(t, reflect.DeepEqual(view.ReadinessPlan, src.Prior.ReadinessPlan), "ordinary withdrawal changed readiness outside the new paths")
 		stable, err := IndependentManagedBaselineRequest(src, next, pending)
 		mustNoErr(t, err)
 		ordinary, err := CompileIndependentManagedBaseline(src, stable)
 		mustNoErr(t, err)
 		retained, err := ProjectRouteArtifact(ordinary.RouteArtifact)
-		if err != nil || slices.ContainsFunc(retained.Routes, func(r model.EdgeRouteIntent) bool {
+		testkit.Require(t, !(err != nil || slices.ContainsFunc(retained.Routes, func(r model.EdgeRouteIntent) bool {
 			return r.Hostname == q.Host && (r.PathPrefix != "/" || r.AppID != q.Before.Owner.AppID)
 		}) || !slices.ContainsFunc(retained.Routes, func(r model.EdgeRouteIntent) bool {
 			return r.Hostname == foreign.Hostname && r.DeploymentGeneration == newForeign.DeploymentGeneration
-		}) {
-			t.Fatal("ordinary baseline consumed A or lost B", err)
-		}
+		})), "ordinary baseline consumed A or lost B", err)
 		missing := next
 		missing.RuntimeSnapshot.Origins = nil
 		if _, e := IndependentManagedBaselineRequest(src, missing, pending); e == nil {
@@ -244,12 +209,10 @@ func testHostSuccessorInterleaving(t *testing.T, old, edit CompileRequest, src H
 		dnsArtifact, err := globalProposalArtifact(got.DNSArtifact, model.PlatformArtifactKindDNSAnswerBundle)
 		mustNoErr(t, err)
 		nextDNS, err := DecodeDNSArtifact(dnsArtifact)
-		if err != nil || ValidateHostedPublicationIsolation(refresh.DNSArtifact, got.DNSArtifact) != nil ||
+		testkit.Require(t, !(err != nil || ValidateHostedPublicationIsolation(refresh.DNSArtifact, got.DNSArtifact) != nil ||
 			!slices.ContainsFunc(nextDNS.ReadinessPlan.Probes, func(pr DNSReadinessProbe) bool {
 				return pr.Hostname == p.Host && pr.Path == "/api"
-			}) {
-			t.Fatal("verified DNS refresh did not leave an independent path change", err)
-		}
+			})), "verified DNS refresh did not leave an independent path change", err)
 	})
 	t.Run("unselected dynamic hostname must not enter the scoped DNS compiler", func(t *testing.T) {
 		// A newly enrolled sibling is valid in the complete business capture
@@ -277,16 +240,12 @@ func testHostSuccessorInterleaving(t *testing.T, old, edit CompileRequest, src H
 		scoped, err := CompileHostedSuccessor(next, src, p, "prepare")
 		mustNoErr(t, err)
 		for _, v := range scoped.InputSnapshot.DNSSelections {
-			if v.Hostname == other {
-				t.Fatal("foreign DNS observation entered A's input")
-			}
+			testkit.Require(t, v.Hostname != other, "foreign DNS observation entered A's input")
 		}
 		payload, err := globalProposalArtifact(scoped.DNSArtifact, model.PlatformArtifactKindDNSAnswerBundle)
 		mustNoErr(t, err)
 		dns, err := DecodeDNSArtifact(payload)
-		if err != nil || !reflect.DeepEqual(src.Prior.Records, dns.Records) {
-			t.Fatal("selected wire records not preserved", err)
-		}
+		testkit.Require(t, !(err != nil || !reflect.DeepEqual(src.Prior.Records, dns.Records)), "selected wire records not preserved", err)
 	})
 	check := func(c CompileResult, count, ttl int) {
 		t.Helper()
@@ -294,32 +253,22 @@ func testHostSuccessorInterleaving(t *testing.T, old, edit CompileRequest, src H
 		wantTLS := 1
 		if ttl == 300 {
 			wantTLS = 2
-			if !slices.ContainsFunc(q.TLSAllowlist, func(v model.EdgeTLSAllowlistEntry) bool {
+			testkit.Require(t, slices.ContainsFunc(q.TLSAllowlist, func(v model.EdgeTLSAllowlistEntry) bool {
 				return v.Hostname == b.Hostname && v.AppID == bTLS.AppID && v.TenantID == bTLS.TenantID && v.Status == bFact.Status
-			}) {
-				t.Fatal("A altered B's separately published certificate ownership")
-			}
+			}), "A altered B's separately published certificate ownership")
 		}
-		if e != nil || len(q.Routes) != count+1 || len(q.TLSAllowlist) != wantTLS || !slices.Contains(q.TLSAllowlist, p.Before.Owner) {
-			t.Fatal("dispatch/TLS", e)
-		}
+		testkit.Require(t, !(e != nil || len(q.Routes) != count+1 || len(q.TLSAllowlist) != wantTLS || !slices.Contains(q.TLSAllowlist, p.Before.Owner)), "dispatch/TLS", e)
 		expect := foreign.DeploymentGeneration
 		if ttl == 300 {
 			expect = newForeign.DeploymentGeneration
 		}
-		if !slices.ContainsFunc(q.Routes, func(r model.EdgeRouteIntent) bool {
+		testkit.Require(t, slices.ContainsFunc(q.Routes, func(r model.EdgeRouteIntent) bool {
 			return r.Hostname == b.Hostname && r.DeploymentGeneration == expect
-		}) {
-			t.Fatal("B's independent route was overwritten")
-		}
+		}), "B's independent route was overwritten")
 		a, e := globalProposalArtifact(c.DNSArtifact, c.DNSArtifact.ArtifactKind)
-		if e != nil {
-			t.Fatal(e)
-		}
+		testkit.Require(t, e == nil, e)
 		d, e := DecodeDNSArtifact(a)
-		if e != nil {
-			t.Fatal(e)
-		}
+		testkit.Require(t, e == nil, e)
 		expected := slices.Clone(src.Prior.Records)
 		found := false
 		for i := range expected {
@@ -328,28 +277,20 @@ func testHostSuccessorInterleaving(t *testing.T, old, edit CompileRequest, src H
 				found = true
 			}
 		}
-		if !found || !reflect.DeepEqual(expected, d.Records) {
-			t.Fatal("foreign address/TTL or hosted wire identity changed", d.Records)
-		}
+		testkit.Require(t, !(!found || !reflect.DeepEqual(expected, d.Records)), "foreign address/TTL or hosted wire identity changed", d.Records)
 	}
 	mid, e := CompileHostedSuccessor(edit, src, p, "prepare")
-	if e != nil {
-		t.Fatal("prepare", e)
-	}
+	testkit.Require(t, e == nil, "prepare", e)
 	check(mid, 1, 90)
 	setBase(mid, 2)
 	src.PriorHolds = src.EffectiveHolds
 	active, e := CompileHostedSuccessor(edit, src, p, "forward")
-	if e != nil {
-		t.Fatal("forward", e)
-	}
+	testkit.Require(t, e == nil, "forward", e)
 	check(active, 4, 90)
 	setBase(active, 3)
 	// B's separate ordinary publication changes its real selected TTL.
 	newB, staged, e := CompileHostedPathTransition(edit, src)
-	if e != nil || staged {
-		t.Fatal("independent update", e)
-	}
+	testkit.Require(t, !(e != nil || staged), "independent update", e)
 	check(newB, 4, 300)
 	setBase(newB, 4)
 	// A stale view of B in the inverse request must never replace the newer full.
@@ -363,9 +304,7 @@ func testHostSuccessorInterleaving(t *testing.T, old, edit CompileRequest, src H
 	inverse.RuntimeSnapshot.TLSDomains = newB.InputSnapshot.TLSDomains
 	inverse.RuntimeSnapshot.HostedAddressReservations = nil
 	back, e := CompileHostedSuccessor(inverse, src, p, "withdraw")
-	if e != nil {
-		t.Fatal("withdraw", e)
-	}
+	testkit.Require(t, e == nil, "withdraw", e)
 	check(back, 1, 300)
 	inverse.RuntimeSnapshot.TLSDomains = mid.InputSnapshot.TLSDomains
 	if _, e := CompileHostedSuccessor(inverse, src, p, "withdraw"); e == nil {

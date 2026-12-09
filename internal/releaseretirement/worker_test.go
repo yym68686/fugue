@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/releaseretirement/contract"
+	"fugue/internal/testkit"
 )
 
 func TestWorkerResumesSweepAndChecksTenant(t *testing.T) {
@@ -49,23 +50,17 @@ func TestWorkerResumesSweepAndChecksTenant(t *testing.T) {
 			return nil
 		},
 		ReportError: func(app model.App, err error) {
-			if !errors.Is(err, retireFailure) {
-				t.Errorf("reported error = %v", err)
-			}
+			testkit.Checkf(t, errors.Is(err, retireFailure), "reported error = %v", err)
 			deferred = append(deferred, app.ID)
 		},
 	}
 	stop := worker.Start(func(run func(context.Context) error) func() {
 		sweep = run
 		return func() {
-			if !worker.Active() {
-				t.Error("worker became inactive before scheduled work joined")
-			}
+			testkit.Check(t, worker.Active(), "worker became inactive before scheduled work joined")
 		}
 	}, inputs)
-	if !worker.Active() {
-		t.Fatal("worker inactive after start")
-	}
+	testkit.Require(t, worker.Active(), "worker inactive after start")
 	if err := sweep(context.Background()); !errors.Is(err, readFailure) {
 		t.Fatalf("first sweep error = %v, want %v", err, readFailure)
 	}
@@ -73,9 +68,7 @@ func TestWorkerResumesSweepAndChecksTenant(t *testing.T) {
 		t.Fatalf("second sweep error = %v", err)
 	}
 	stop()
-	if worker.Active() {
-		t.Fatal("worker still active after stop")
-	}
+	testkit.Require(t, !worker.Active(), "worker still active after stop")
 	if want := []string{"alpha", "bravo", "charlie", "delta", "echo", "alpha", "bravo"}; !reflect.DeepEqual(reads, want) {
 		t.Errorf("lookups = %v, want %v", reads, want)
 	}

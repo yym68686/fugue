@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -32,12 +33,8 @@ func TestRuntimeCacheRequiresActualContentDigestAndCleansFailure(t *testing.T) {
 	plan := Plan{TransferID: "transfer_test", Manifest: manifest, ExpiresAt: time.Now().Add(time.Hour), Blobs: []Blob{{SHA256: digest, Size: int64(len(data)), URL: server.URL}}}
 	cache := t.TempDir()
 	var progress Progress
-	if err := Run(context.Background(), plan, cache, func(p Progress) { progress = p }); err != nil {
-		t.Fatal(err)
-	}
-	if calls != 1 || progress.State != "ready" || progress.BytesDone != manifest.TotalBytes || progress.FilesDone != 2 {
-		t.Fatal(calls, progress)
-	}
+	testkit.NoErr(t, Run(context.Background(), plan, cache, func(p Progress) { progress = p }))
+	testkit.Require(t, !(calls != 1 || progress.State != "ready" || progress.BytesDone != manifest.TotalBytes || progress.FilesDone != 2), calls, progress)
 	if _, err := os.Stat(filepath.Join(cache, "ready.json")); err != nil {
 		t.Fatal(err)
 	}

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	sc "fugue/internal/staticedgecontract"
+	"fugue/internal/testkit"
 )
 
 func TestStaticEdgeRegistryObservationRequiresReadyManager(t *testing.T) {
@@ -36,9 +37,7 @@ func TestStaticEdgeRegistryObservationRequiresReadyManager(t *testing.T) {
 	t.Setenv("FUGUE_STATIC_EDGE_CONTEXT_FILE", filepath.Join(t.TempDir(), "contexts.json"))
 	mustNoErr(t, saveStaticEdgeContexts(staticEdgeContextFile{SchemaVersion: 1, Contexts: []staticEdgeContext{cfg}}))
 	observed, digest, err := observeStaticEdgeForRegistry(context.Background(), cfg.Name)
-	if err != nil || observed.EdgeID != cfg.EdgeID || observed.Transport != "mtls" || observed.ManagerURL != server.URL || !strings.HasPrefix(digest, "sha256:") {
-		t.Fatalf("direct possession observation failed: observed=%+v digest=%s err=%v", observed, digest, err)
-	}
+	testkit.Requiref(t, !(err != nil || observed.EdgeID != cfg.EdgeID || observed.Transport != "mtls" || observed.ManagerURL != server.URL || !strings.HasPrefix(digest, "sha256:")), "direct possession observation failed: observed=%+v digest=%s err=%v", observed, digest, err)
 	ready = false
 	if _, _, err := observeStaticEdgeForRegistry(context.Background(), cfg.Name); err == nil {
 		t.Fatal("unready manager accepted as possession observation")

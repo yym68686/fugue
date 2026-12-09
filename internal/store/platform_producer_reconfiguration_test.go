@@ -19,6 +19,7 @@ import (
 	"fugue/internal/platformsafety"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
 )
 
@@ -35,9 +36,7 @@ func (f reconfigurationFixture) save(t *testing.T, p platformproducer.Policy) mo
 	raw, err := json.Marshal(p)
 	mustNoErr(t, err)
 	var content map[string]any
-	if err = json.Unmarshal(raw, &content); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(raw, &content))
 	scope, err := platformproducer.PolicyScopeForTarget(p.TargetScope)
 	mustNoErr(t, err)
 	a, err := f.s.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: scope}, Generation: p.Generation, Content: content})
@@ -64,9 +63,7 @@ func TestProducerReconfigurationPostgres(t *testing.T) {
 		t.Skip("disposable PostgreSQL not configured")
 	}
 	u, err := url.Parse(address)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("requires disposable loopback database")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires disposable loopback database")
 	testProducerReconfiguration(t, address)
 }
 
@@ -76,9 +73,7 @@ func TestProducerReconfigurationQueuedPostgres(t *testing.T) {
 		t.Skip("disposable PostgreSQL not configured")
 	}
 	u, err := url.Parse(address)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("requires disposable loopback database")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires disposable loopback database")
 	f := newReconfigurationFixture(t, address)
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
@@ -95,9 +90,7 @@ func TestProducerReconfigurationQueuedPostgres(t *testing.T) {
 		if waiting > 0 {
 			break
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("release did not wait for target scope before reading preconditions")
-		}
+		testkit.Require(t, !time.Now().After(deadline), "release did not wait for target scope before reading preconditions")
 		time.Sleep(10 * time.Millisecond)
 	}
 	key := platformsafety.ReleaseLaneKey(model.PlatformArtifactKindReleaseSet, f.policy.TargetScope, "full")
@@ -114,9 +107,7 @@ func TestProducerReconfigurationQueuedPostgres(t *testing.T) {
 		t.Fatal("queued release did not complete")
 	}
 	a, _, found, err := f.s.GetActivePlatformArtifact(f.old.ArtifactKind, f.old.ScopeKey, "shadow")
-	if err != nil || !found || a.ID != f.old.ID {
-		t.Fatal("queued stale request replaced previous policy", err)
-	}
+	testkit.Require(t, !(err != nil || !found || a.ID != f.old.ID), "queued stale request replaced previous policy", err)
 }
 
 func testSimultaneousProducerReconfiguration(t *testing.T, address string, fixtures ...func(*testing.T, string) reconfigurationFixture) {
@@ -151,13 +142,9 @@ func testSimultaneousProducerReconfiguration(t *testing.T, address string, fixtu
 			t.Fatal("competing publication did not complete")
 		}
 	}
-	if success != 1 || conflict != 1 {
-		t.Fatalf("success=%d conflicts=%d", success, conflict)
-	}
+	testkit.Requiref(t, !(success != 1 || conflict != 1), "success=%d conflicts=%d", success, conflict)
 	current, _, found, err := f.s.GetActivePlatformArtifact(f.old.ArtifactKind, f.old.ScopeKey, "shadow")
-	if err != nil || !found || (current.ID != f.next.ID && current.ID != other.next.ID) {
-		t.Fatal("winning successor unavailable", err)
-	}
+	testkit.Require(t, !(err != nil || !found || (current.ID != f.next.ID && current.ID != other.next.ID)), "winning successor unavailable", err)
 }
 
 func TestProducerReconfigurationSimultaneousPostgres(t *testing.T) {
@@ -166,9 +153,7 @@ func TestProducerReconfigurationSimultaneousPostgres(t *testing.T) {
 		t.Skip("disposable PostgreSQL not configured")
 	}
 	u, err := url.Parse(address)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("requires disposable loopback database")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires disposable loopback database")
 	testSimultaneousProducerReconfiguration(t, address)
 }
 
@@ -181,9 +166,7 @@ func newReconfigurationFixture(t *testing.T, address string) reconfigurationFixt
 		}
 	}
 	u, err := url.Parse(address)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("requires disposable loopback database")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires disposable loopback database")
 
 	base, err := sql.Open("pgx", address)
 	mustNoErr(t, err)
@@ -212,13 +195,9 @@ func newReconfigurationFixture(t *testing.T, address string) reconfigurationFixt
 		tx.Rollback()
 		t.Fatal(err)
 	}
-	if err = tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, tx.Commit())
 	for _, migrate := range []func(context.Context, string) error{schemamigrate.MigratePlatformState, schemamigrate.MigrateImageCacheManifestGraph, schemamigrate.MigrateEdgeInstanceFencing, schemamigrate.MigrateSourceUploadSessions} {
-		if err = migrate(ctx, address); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, migrate(ctx, address))
 	}
 
 	s.ConfigurePlatformArtifactSigning(celldns.Keys())
@@ -355,25 +334,17 @@ func testProducerReconfiguration(t *testing.T, address string) {
 			mustNoErr(t, err)
 			r, err := f.release()
 			positive := scenario == "success and replay" || scenario == "superseded retry" || scenario == "concurrent successor"
-			if (err == nil) != positive {
-				t.Fatalf("release: %v", err)
-			}
+			testkit.Requiref(t, (err == nil) == positive, "release: %v", err)
 			if !positive {
 				after, e := f.s.ListPlatformReleaseMessages(model.PlatformArtifactKindPolicySnapshot, f.old.ScopeKey, time.Time{}, 100)
-				if e != nil || !reflect.DeepEqual(before, after) {
-					t.Fatal("failed precondition mutated release ledger", e)
-				}
+				testkit.Require(t, !(e != nil || !reflect.DeepEqual(before, after)), "failed precondition mutated release ledger", e)
 				return
 			}
 			if scenario == "success and replay" {
 				replay, err := f.release()
-				if err != nil || replay.ID != r.ID {
-					t.Fatal("lost-response retry did not reuse exact release", err)
-				}
+				testkit.Require(t, !(err != nil || replay.ID != r.ID), "lost-response retry did not reuse exact release", err)
 				lkg, err := f.s.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, f.policy.TargetScope)
-				if err != nil || lkg == nil || lkg.SnapshotProvenance != f.lkg.SnapshotProvenance {
-					t.Fatal("configuration changed LKG", err)
-				}
+				testkit.Require(t, !(err != nil || lkg == nil || lkg.SnapshotProvenance != f.lkg.SnapshotProvenance), "configuration changed LKG", err)
 			}
 			if scenario == "superseded retry" {
 				p := f.policy
@@ -412,9 +383,7 @@ func testProducerReconfiguration(t *testing.T, address string) {
 						t.Fatal(err)
 					}
 				}
-				if success != 1 || conflicts != 1 {
-					t.Fatal("competing predecessor CAS admitted two successors")
-				}
+				testkit.Require(t, !(success != 1 || conflicts != 1), "competing predecessor CAS admitted two successors")
 			}
 		})
 	}

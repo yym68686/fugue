@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -28,9 +29,7 @@ func TestBackupRangeVerificationRetriesOnlyInterruptedSegment(t *testing.T) {
 					w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
 					return
 				}
-				if r.Header.Get("If-Match") != `"object-version"` {
-					t.Error("range request is not bound to the inspected object")
-				}
+				testkit.Check(t, r.Header.Get("If-Match") == `"object-version"`, "range request is not bound to the inspected object")
 				var start, end int
 				if _, err := fmt.Sscanf(r.Header.Get("Range"), "bytes=%d-%d", &start, &end); err != nil || start < 0 || end >= len(payload) {
 					t.Errorf("invalid range: %q", r.Header.Get("Range"))
@@ -107,34 +106,26 @@ func TestBackupVerificationPreservesSmallAndUnknownSizeReads(t *testing.T) {
 				payload = ""
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method != http.MethodGet || r.Header.Get("Range") != "" {
-					t.Error("small read unexpectedly required HEAD/Range")
-				}
+				testkit.Check(t, !(r.Method != http.MethodGet || r.Header.Get("Range") != ""), "small read unexpectedly required HEAD/Range")
 				w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
 				_, _ = w.Write([]byte(payload))
 			}))
 			defer server.Close()
 			err := newVerificationBackend(t, server.URL).VerifySHA256(context.Background(), "backup", expected, fmt.Sprintf("%x", sha256.Sum256([]byte(payload))))
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 		})
 	}
 }
 
 func TestBackupVerificationLargeObjectChecksMetadataBeforeReading(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodHead {
-			t.Error("large backup attempted an unbounded read")
-		}
+		testkit.Check(t, r.Method == http.MethodHead, "large backup attempted an unbounded read")
 		w.Header().Set("Content-Length", "4")
 		w.Header().Set("ETag", `"object-version"`)
 	}))
 	defer server.Close()
 	err := newVerificationBackend(t, server.URL).VerifySHA256(context.Background(), "backup", MultipartPartSize+1, strings.Repeat("0", 64))
-	if err == nil || !strings.Contains(err.Error(), "metadata size mismatch") {
-		t.Fatalf("must reject wrong object size: %v", err)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "metadata size mismatch")), "must reject wrong object size: %v", err)
 }
 
 func TestBackupVerificationTruncatedSmallObjectFallsBackToBoundRanges(t *testing.T) {
@@ -149,18 +140,14 @@ func TestBackupVerificationTruncatedSmallObjectFallsBackToBoundRanges(t *testing
 			_, _ = w.Write([]byte(payload[:3]))
 			return
 		}
-		if r.Header.Get("If-Match") != `"object-version"` {
-			t.Error("missing version constraint")
-		}
+		testkit.Check(t, r.Header.Get("If-Match") == `"object-version"`, "missing version constraint")
 		w.Header().Set("Content-Range", fmt.Sprintf("bytes 0-%d/%d", len(payload)-1, len(payload)))
 		w.WriteHeader(http.StatusPartialContent)
 		_, _ = w.Write([]byte(payload))
 	}))
 	defer server.Close()
 	err := newVerificationBackend(t, server.URL).VerifySHA256(context.Background(), "backup", int64(len(payload)), fmt.Sprintf("%x", sha256.Sum256([]byte(payload))))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 }
 
 func newVerificationBackend(t *testing.T, endpoint string) *S3Backend {
@@ -178,8 +165,6 @@ func newVerificationBackend(t *testing.T, endpoint string) *S3Backend {
 		},
 		Capabilities: model.DataBackendCapabilitiesForProvider(model.DataBackendProviderS3),
 	})
-	if err != nil {
-		t.Fatalf("create backend: %v", err)
-	}
+	testkit.NoErrf(t, err, "create backend: %v", err)
 	return backend
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fugue/internal/model"
 	"fugue/internal/platformproducer"
+	"fugue/internal/testkit"
 	"net/url"
 	"os"
 	"strings"
@@ -17,9 +18,7 @@ func TestProducerPublicationLedgerPostgres(t *testing.T) {
 		t.Skip("disposable PostgreSQL not configured")
 	}
 	u, err := url.Parse(address)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("requires disposable loopback database")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires disposable loopback database")
 	testProducerPublicationLedger(t, address)
 }
 
@@ -55,17 +54,13 @@ func testProducerPublicationLedger(t *testing.T, address string) {
 		want          bool
 	}{{f.policy.TargetScope, r.ID, true}, {f.policy.TargetScope, "other-policy", false}, {"authority-cell:other", r.ID, false}} {
 		done, err := f.s.HasVerifiedProducerPublication(query.scope, query.policy)
-		if err != nil || done != query.want {
-			t.Fatal("durable bound differs", query, done, err)
-		}
+		testkit.Require(t, !(err != nil || done != query.want), "durable bound differs", query, done, err)
 
 		tx, err := f.s.db.BeginTx(context.Background(), nil)
 		mustNoErr(t, err)
 		done, err = pgHasVerifiedProducerPublication(context.Background(), tx, query.scope, query.policy)
 		tx.Rollback()
-		if err != nil || done != query.want {
-			t.Fatal("transaction bound differs", done, err)
-		}
+		testkit.Require(t, !(err != nil || done != query.want), "transaction bound differs", done, err)
 
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformproducer"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -32,9 +33,7 @@ func TestPostgresProducerLocksExactImmutablePolicyScope(t *testing.T) {
 				mock.ExpectExec(`SELECT pg_advisory_xact_lock\(\$1\)`).WithArgs(int64(binary.BigEndian.Uint64(sum[:8]))).WillReturnResult(sqlmock.NewResult(0, 1))
 			}
 			err = pgLockProducerPolicy(context.Background(), tx, &platformProducerReleaseGuard{PolicyReleaseID: "policy-release"})
-			if (err == nil) != (scope != "global") {
-				t.Fatal(scope, err)
-			}
+			testkit.Require(t, (err == nil) == (scope != "global"), scope, err)
 			mock.ExpectRollback()
 			tx.Rollback()
 			mustNoErr(t, mock.ExpectationsWereMet())

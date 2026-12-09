@@ -8,6 +8,7 @@ import (
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestDynamicQualityUnavailablePublishesOnlyExplicitAvailability(t *testing.T) {
@@ -39,9 +40,7 @@ func TestDynamicQualityUnavailablePublishesOnlyExplicitAvailability(t *testing.T
 					jobs = append(jobs, job)
 				}
 			}
-			if len(jobs) != 2 {
-				t.Fatal("fixture must require both DNS nodes", jobs)
-			}
+			testkit.Require(t, len(jobs) == 2, "fixture must require both DNS nodes", jobs)
 			selections := map[string]compiledPhysicalDNSSelection{}
 			if scenario == "partial" || scenario == "invalid receipt" {
 				// An incomplete or invalid cache must not become quality evidence.
@@ -65,44 +64,28 @@ func TestDynamicQualityUnavailablePublishesOnlyExplicitAvailability(t *testing.T
 			}
 			state, err := applyDynamicQualityHost(&projection, policy, jobs, selections, now)
 			if scenario == "no opt in" || scenario == "unavailable pool" {
-				if (err != nil) != (scenario == "unavailable pool") {
-					t.Fatal("missing authority must not silently succeed", err)
-				}
+				testkit.Require(t, (err != nil) == (scenario == "unavailable pool"), "missing authority must not silently succeed", err)
 				after, _ := json.Marshal(projection)
-				if string(before) != string(after) || state == "availability_only_quality_unavailable" {
-					t.Fatal("unavailable authority changed verified learning baseline")
-				}
+				testkit.Require(t, !(string(before) != string(after) || state == "availability_only_quality_unavailable"), "unavailable authority changed verified learning baseline")
 				return
 			}
-			if err != nil || state != "availability_only_quality_unavailable" {
-				t.Fatal("dynamic quality did not use independently declared availability", state, err)
-			}
+			testkit.Require(t, !(err != nil || state != "availability_only_quality_unavailable"), "dynamic quality did not use independently declared availability", state, err)
 			for _, rule := range projection.Policy.DNSAnswerRules {
 				if rule.Hostname != "app.example.test" {
-					if !reflect.DeepEqual(rule, otherRules[rule.NodeID]) {
-						t.Fatal("fallback changed another hostname", rule)
-					}
+					testkit.Require(t, reflect.DeepEqual(rule, otherRules[rule.NodeID]), "fallback changed another hostname", rule)
 					continue
 				}
-				if rule.SelectionMode != model.DNSAnswerPolicyKindPhysicalOrder || rule.PhysicalOrder == nil || !reflect.DeepEqual(rule.PhysicalOrder.OrderedEdgeIDs, []string{"edge-b", "edge-a"}) {
-					t.Fatal("fallback retained stale order or authorized a foreign edge", rule)
-				}
+				testkit.Require(t, !(rule.SelectionMode != model.DNSAnswerPolicyKindPhysicalOrder || rule.PhysicalOrder == nil || !reflect.DeepEqual(rule.PhysicalOrder.OrderedEdgeIDs, []string{"edge-b", "edge-a"})), "fallback retained stale order or authorized a foreign edge", rule)
 			}
 			for _, fact := range projection.RuntimeSnapshot.DNSSelections {
 				if fact.Hostname != "app.example.test" {
-					if !reflect.DeepEqual(fact, otherFacts[fact.NodeID]) {
-						t.Fatal("fallback changed another hostname observation")
-					}
+					testkit.Require(t, reflect.DeepEqual(fact, otherFacts[fact.NodeID]), "fallback changed another hostname observation")
 					continue
 				}
-				if fact.PhysicalSelection != nil || len(fact.PhysicalEvidence) != 0 || fact.Reason != state {
-					t.Fatal("fallback manufactured a quality receipt", fact)
-				}
+				testkit.Require(t, !(fact.PhysicalSelection != nil || len(fact.PhysicalEvidence) != 0 || fact.Reason != state), "fallback manufactured a quality receipt", fact)
 			}
 			intentAfter, _ := json.Marshal(projection.Intent)
-			if string(intentBefore) != string(intentAfter) || projection.RuntimeSnapshot.PolicyGeneration != projection.Policy.Generation {
-				t.Fatal("fallback changed ownership/static intent or broke signed lineage")
-			}
+			testkit.Require(t, !(string(intentBefore) != string(intentAfter) || projection.RuntimeSnapshot.PolicyGeneration != projection.Policy.Generation), "fallback changed ownership/static intent or broke signed lineage")
 		})
 	}
 }
@@ -121,10 +104,6 @@ func TestDynamicQualityAvailabilityStillPrefersRevalidatedQuality(t *testing.T) 
 	projection.Policy.DNSQueryPolicy = &policy
 	job := dynamicQualityJob{NodeID: "dns-a", Key: "dns-a\x00" + route.Hostname, Route: route}
 	state, err := applyDynamicQualityHost(&projection, policy, []dynamicQualityJob{job}, map[string]compiledPhysicalDNSSelection{job.Key: {Selection: selection, Evidence: raw}}, now)
-	if err != nil || state != "measured" && state != "learning_current_ready_primary" {
-		t.Fatal("valid quality evidence was replaced by availability", state, err)
-	}
-	if !reflect.DeepEqual(projection.RuntimeSnapshot.DNSSelections[0].PhysicalSelection, selection) || projection.Policy.DNSAnswerRules[0].SelectionMode != model.DNSAnswerPolicyKindPhysicalQuality {
-		t.Fatal("independent pool overwrote quality preference")
-	}
+	testkit.Require(t, !(err != nil || state != "measured" && state != "learning_current_ready_primary"), "valid quality evidence was replaced by availability", state, err)
+	testkit.Require(t, !(!reflect.DeepEqual(projection.RuntimeSnapshot.DNSSelections[0].PhysicalSelection, selection) || projection.Policy.DNSAnswerRules[0].SelectionMode != model.DNSAnswerPolicyKindPhysicalQuality), "independent pool overwrote quality preference")
 }

@@ -11,6 +11,7 @@ import (
 
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 type periodicLoopStartWriter struct {
@@ -100,9 +101,7 @@ func TestEventDrivenPeriodicTasksHandleChangesAfterStartupWithoutNotifications(t
 				upgrades++
 			}
 		}
-		if activeFailovers > 1 {
-			t.Fatalf("periodic scheduling duplicated in-flight failovers: %d", activeFailovers)
-		}
+		testkit.Requiref(t, activeFailovers <= 1, "periodic scheduling duplicated in-flight failovers: %d", activeFailovers)
 		// Render-only workers may finish (or fail) an attempt before
 		// the independent updater scan runs. Historical attempts can
 		// accumulate while the synthetic source remains offline.
@@ -147,9 +146,7 @@ func TestPeriodicReconcileRetriesFailuresAndStopsSlowTask(t *testing.T) {
 	mu.Lock()
 	gotCalls, gotMax := calls, maxActive
 	mu.Unlock()
-	if gotCalls < 2 || gotMax != 1 {
-		t.Fatalf("periodic task calls=%d maxActive=%d", gotCalls, gotMax)
-	}
+	testkit.Requiref(t, !(gotCalls < 2 || gotMax != 1), "periodic task calls=%d maxActive=%d", gotCalls, gotMax)
 
 	blocked := make(chan struct{})
 	stopSlow := (&Service{}).startPeriodicReconcile(ctx, 5*time.Millisecond, "slow-test", func(taskCtx context.Context) error {
@@ -162,7 +159,5 @@ func TestPeriodicReconcileRetriesFailuresAndStopsSlowTask(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 	begin := time.Now()
 	stopSlow()
-	if time.Since(begin) > time.Second {
-		t.Fatal("slow periodic task did not stop after cancellation")
-	}
+	testkit.Require(t, time.Since(begin) <= time.Second, "slow periodic task did not stop after cancellation")
 }

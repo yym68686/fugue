@@ -2,6 +2,7 @@ package api
 
 import (
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"testing"
 	"time"
@@ -23,17 +24,11 @@ func TestRuntimeFactsQueryFiltersBeforeLimitAndIncludesProducerHistory(t *testin
 		GeneratedAt time.Time          `json:"generated_at"`
 	}
 	mustDecodeJSON(t, r, &out)
-	if len(out.Facts) != 1 || out.Facts[0].ID != e.ID || out.GeneratedAt.IsZero() {
-		t.Fatal(out)
-	}
+	testkit.Require(t, !(len(out.Facts) != 1 || out.Facts[0].ID != e.ID || out.GeneratedAt.IsZero()), out)
 	for _, suffix := range []string{"0", "-1", "1001", "bad", "", "1&limit=2"} {
 		r = performJSONRequest(t, s, http.MethodGet, "/v1/admin/platform-state/runtime-facts?limit="+suffix, admin, nil)
-		if r.Code != 400 {
-			t.Fatal("invalid limit accepted", suffix, r.Code)
-		}
+		testkit.Require(t, r.Code == 400, "invalid limit accepted", suffix, r.Code)
 	}
 	r = performJSONRequest(t, s, http.MethodGet, path, tenant, nil)
-	if r.Code != 403 {
-		t.Fatal("tenant can read global facts", r.Code)
-	}
+	testkit.Require(t, r.Code == 403, "tenant can read global facts", r.Code)
 }

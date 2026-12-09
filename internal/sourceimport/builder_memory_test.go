@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/testkit"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -68,16 +69,12 @@ func TestBuilderMemoryRequiresCompleteSuccessfulCurrentAttempt(t *testing.T) {
 			recorded := 0
 			ctx := WithBuilderMemoryHistory(t.Context(), nil, func(_ context.Context, key, uid string, peak int64) error {
 				recorded++
-				if key != strings.Repeat("a", 64) || uid != "fixture-uid" || peak != 1400<<20 {
-					t.Fatalf("wrong observation: %s %s %d", key, uid, peak)
-				}
+				testkit.Requiref(t, !(key != strings.Repeat("a", 64) || uid != "fixture-uid" || peak != 1400<<20), "wrong observation: %s %s %d", key, uid, peak)
 				return errors.New("optional persistence unavailable")
 			})
 			peak, complete, _ := recordBuilderMemory(ctx, pods, started, succeeded)
 			if change == "none" {
-				if !complete || peak != 1400<<20 || recorded != 1 {
-					t.Fatal(peak, complete, recorded)
-				}
+				testkit.Require(t, !(!complete || peak != 1400<<20 || recorded != 1), peak, complete, recorded)
 			} else if complete || peak != 0 || recorded != 0 {
 				t.Fatal("incomplete observation learned", peak, complete, recorded)
 			}
@@ -95,41 +92,25 @@ func TestBuilderMemoryPredictionObeysCapacityCeilingAndOOM(t *testing.T) {
 	policy := prepareBuilderMemory(ctx, BuilderPodPolicy{}, builderWorkloadProfileHeavy, configuration)
 	policy2 := prepareBuilderMemory(ctx, BuilderPodPolicy{}, builderWorkloadProfileHeavy, configuration)
 	_ = prepareBuilderMemory(ctx, BuilderPodPolicy{}, builderWorkloadProfileHeavy, builderMemoryConfiguration("dockerfile", "different toolchain", "recipe"))
-	if keys[0] != keys[1] || keys[0] == keys[2] || policy2.memoryAllocationSource != "history" {
-		t.Fatal("incompatible history identity", keys)
-	}
+	testkit.Require(t, !(keys[0] != keys[1] || keys[0] == keys[2] || policy2.memoryAllocationSource != "history"), "incompatible history identity", keys)
 	demand, _ := builderDemandForProfile(policy, builderWorkloadProfileHeavy)
-	if demand.MemoryBytes != 1901<<20 {
-		t.Fatal("allocation not rounded", demand)
-	}
+	testkit.Require(t, demand.MemoryBytes == 1901<<20, "allocation not rounded", demand)
 	candidate := builderCandidate{Available: builderResourceDemand{MemoryBytes: 10 << 30}}
 	allocation := builderAllocatedDemand(policy, builderWorkloadProfileHeavy, candidate)
-	if allocation.MemoryBytes != demand.MemoryBytes {
-		t.Fatal("history allocated node maximum", allocation)
-	}
+	testkit.Require(t, allocation.MemoryBytes == demand.MemoryBytes, "history allocated node maximum", allocation)
 	candidate.Available.MemoryBytes = demand.MemoryBytes - 1
-	if builderDemandFits(candidate.Available, allocation) {
-		t.Fatal("underfunded history admitted")
-	}
+	testkit.Require(t, !builderDemandFits(candidate.Available, allocation), "underfunded history admitted")
 	policy.HeavyMemoryLimitCeiling = "1Gi"
 	allocation = builderAllocatedDemand(policy, builderWorkloadProfileHeavy, candidate)
-	if allocation.MemoryBytes != 1<<30 {
-		t.Fatal("ceiling exceeded", allocation)
-	}
+	testkit.Require(t, allocation.MemoryBytes == 1<<30, "ceiling exceeded", allocation)
 	policy.HeavyMemoryLimitCeiling = "16Gi"
 	policy, err := builderPolicyAfterOOM(policy, builderWorkloadProfileHeavy, 2<<30)
-	if err != nil || policy.memoryTargetBytes < 3<<30 || policy.memoryAllocationSource != "oom_retry" {
-		t.Fatal("OOM not escalated", policy, err)
-	}
+	testkit.Require(t, !(err != nil || policy.memoryTargetBytes < 3<<30 || policy.memoryAllocationSource != "oom_retry"), "OOM not escalated", policy, err)
 	policy, err = builderPodPolicyForJobAttempt(policy, builderWorkloadProfileHeavy, builderJobAttempt{Number: 4, OOMRetryCount: 3, MinimumMemoryBytes: 3 << 30})
-	if err != nil || policy.memoryTargetBytes != 0 {
-		t.Fatal("final bounded retry retained stale prediction", err)
-	}
+	testkit.Require(t, !(err != nil || policy.memoryTargetBytes != 0), "final bounded retry retained stale prediction", err)
 	ctx = WithBuilderMemoryHistory(t.Context(), func(context.Context, string) (int64, error) { return 0, errors.New("unavailable") }, nil)
 	policy = prepareBuilderMemory(ctx, BuilderPodPolicy{}, builderWorkloadProfileHeavy, configuration)
-	if policy.memoryTargetBytes != 0 || policy.memoryAllocationSource != "cold_start" {
-		t.Fatal("failed read must use cold start")
-	}
+	testkit.Require(t, !(policy.memoryTargetBytes != 0 || policy.memoryAllocationSource != "cold_start"), "failed read must use cold start")
 }
 
 func TestBuilderMemoryWrapperPreservesArgvAndExitStatus(t *testing.T) {
@@ -138,15 +119,11 @@ func TestBuilderMemoryWrapperPreservesArgvAndExitStatus(t *testing.T) {
 	applyBuilderPodPolicy(pod, BuilderPodPolicy{}, builderWorkloadProfileHeavy)
 	command := container["command"].([]string)
 	args := container["args"].([]string)
-	if !reflect.DeepEqual(args, []string{"sh", "-c", `printf '%s' "$1"; exit 42`, "fixture", "`echo bad` $(echo bad) 'quoted'"}) {
-		t.Fatal("argv changed", args)
-	}
+	testkit.Require(t, reflect.DeepEqual(args, []string{"sh", "-c", `printf '%s' "$1"; exit 42`, "fixture", "`echo bad` $(echo bad) 'quoted'"}), "argv changed", args)
 	cmd := exec.Command(command[0], append(command[1:], args...)...)
 	out, err := cmd.CombinedOutput()
 	var exit *exec.ExitError
-	if !errors.As(err, &exit) || exit.ExitCode() != 42 || string(out) != args[len(args)-1] {
-		t.Fatalf("exit/argv lost: %v %q", err, out)
-	}
+	testkit.Requiref(t, !(!errors.As(err, &exit) || exit.ExitCode() != 42 || string(out) != args[len(args)-1]), "exit/argv lost: %v %q", err, out)
 }
 
 func TestBuilderMemoryWrapperForwardsTerminationAndReapsChild(t *testing.T) {
@@ -179,9 +156,7 @@ func TestBuilderMemoryWrapperForwardsTerminationDuringChildStartup(t *testing.T)
 	defer cancel()
 	t.Setenv("FUGUE_TEST_CHILD_READY", filepath.Join(t.TempDir(), "ready"))
 	launch := "\"$@\" &\n"
-	if !strings.Contains(builderMemoryWrapper, launch) {
-		t.Fatal("could not find child launch to insert startup barrier")
-	}
+	testkit.Require(t, strings.Contains(builderMemoryWrapper, launch), "could not find child launch to insert startup barrier")
 	// Deliver TERM after the child installs its handler and before the
 	// wrapper binds the child PID. This ordering previously killed the wrapper.
 	wrapper := strings.Replace(builderMemoryWrapper, launch, launch+`
@@ -202,9 +177,7 @@ func TestBuilderMemoryAnnotationsPreserveExistingMetadata(t *testing.T) {
 		job := map[string]any{"spec": map[string]any{"template": map[string]any{"metadata": map[string]any{"annotations": annotations}}}}
 		annotateBuilderPod(job, BuilderPodPolicy{memoryAllocationSource: "history", memoryHistoryKey: strings.Repeat("a", 64)}, builderJobPlacement{reservationAttempt: "attempt-a"})
 		got := job["spec"].(map[string]any)["template"].(map[string]any)["metadata"].(map[string]any)["annotations"].(map[string]string)
-		if got["existing"] != "retained" || got[builderMemoryAnnotation] != "history" || got[builderAnnotationAttempt] != "attempt-a" {
-			t.Fatal("existing metadata lost", got)
-		}
+		testkit.Require(t, !(got["existing"] != "retained" || got[builderMemoryAnnotation] != "history" || got[builderAnnotationAttempt] != "attempt-a"), "existing metadata lost", got)
 	}
 }
 
@@ -240,9 +213,7 @@ func TestBuilderMemoryContainerContract(t *testing.T) {
 		var observation struct {
 			Peak int64 `json:"peak_bytes"`
 		}
-		if json.Unmarshal(data, &observation) != nil || observation.Peak <= 0 || observation.Peak > 512<<20 {
-			t.Fatalf("Kaniko build peak missing: %s", data)
-		}
+		testkit.Requiref(t, !(json.Unmarshal(data, &observation) != nil || observation.Peak <= 0 || observation.Peak > 512<<20), "Kaniko build peak missing: %s", data)
 		t.Logf("Kaniko built scratch image; peak=%d bytes", observation.Peak)
 	})
 	for _, tc := range []struct {
@@ -286,14 +257,10 @@ exit "$code"
 			code := 0
 			if err != nil {
 				var exit *exec.ExitError
-				if !errors.As(err, &exit) {
-					t.Fatal(err)
-				}
+				testkit.Require(t, errors.As(err, &exit), err)
 				code = exit.ExitCode()
 			}
-			if code != tc.exit {
-				t.Fatalf("exit %d want %d: %s", code, tc.exit, out)
-			}
+			testkit.Requiref(t, code == tc.exit, "exit %d want %d: %s", code, tc.exit, out)
 			if tc.exit == 137 {
 				// A child-only cgroup OOM can leave PID 1 alive and Docker's
 				// OOMKilled=false. Require positive kernel evidence, not just
@@ -301,9 +268,7 @@ exit "$code"
 				confirmedChildOOM := strings.Contains(string(out), "FUGUE_TEST_OOM_KILL_CONFIRMED")
 				if !confirmedChildOOM {
 					inspection, err := exec.CommandContext(ctx, "docker", "inspect", "--format", "{{.State.OOMKilled}}", name).CombinedOutput()
-					if err != nil || strings.TrimSpace(string(inspection)) != "true" {
-						t.Fatalf("no positive cgroup/container OOM evidence: inspect=%s err=%v output=%s", inspection, err, out)
-					}
+					testkit.Requiref(t, !(err != nil || strings.TrimSpace(string(inspection)) != "true"), "no positive cgroup/container OOM evidence: inspect=%s err=%v output=%s", inspection, err, out)
 					return // PID 1 was killed; a termination report cannot be required.
 				}
 				data, err := os.ReadFile(termination)
@@ -319,12 +284,8 @@ exit "$code"
 			var observation struct {
 				Peak int64 `json:"peak_bytes"`
 			}
-			if err != nil || json.Unmarshal(data, &observation) != nil || observation.Peak <= 0 || observation.Peak > tc.limit {
-				t.Fatalf("missing cgroup peak: %s %v", data, err)
-			}
-			if tc.name == "short peak" && observation.Peak < 32<<20 {
-				t.Fatalf("short spike missed: %d", observation.Peak)
-			}
+			testkit.Requiref(t, !(err != nil || json.Unmarshal(data, &observation) != nil || observation.Peak <= 0 || observation.Peak > tc.limit), "missing cgroup peak: %s %v", data, err)
+			testkit.Requiref(t, !(tc.name == "short peak" && observation.Peak < 32<<20), "short spike missed: %d", observation.Peak)
 			t.Logf("peak=%d bytes exit=%d", observation.Peak, code)
 		})
 	}
@@ -375,8 +336,6 @@ docker run --rm --network none alpine:3.22 awk 'BEGIN{x="0123456789abcdef"; for(
 	var observation struct {
 		Peak int64 `json:"peak_bytes"`
 	}
-	if json.Unmarshal(data, &observation) != nil || observation.Peak < 64<<20 || observation.Peak > 768<<20 {
-		t.Fatalf("nested peak missing: %s", data)
-	}
+	testkit.Requiref(t, !(json.Unmarshal(data, &observation) != nil || observation.Peak < 64<<20 || observation.Peak > 768<<20), "nested peak missing: %s", data)
 	t.Logf("nested Docker cgroups contained; peak=%d bytes", observation.Peak)
 }

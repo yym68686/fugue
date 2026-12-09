@@ -12,6 +12,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 
+	"fugue/internal/testkit"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 )
@@ -91,9 +92,7 @@ func TestCandidateAdmissionRequiresOtherRevisionToReleaseItsSlot(t *testing.T) {
 				deps[0].Metadata.Labels, sets, pods, wantBlock = nil, nil, nil, false
 			}
 			err := candidateAdmissionBlock(app, current, releases, deps, sets, pods)
-			if (err != nil) != wantBlock {
-				t.Fatalf("block=%v want=%v: %v", err != nil, wantBlock, err)
-			}
+			testkit.Requiref(t, (err != nil) == wantBlock, "block=%v want=%v: %v", err != nil, wantBlock, err)
 		})
 	}
 }
@@ -131,9 +130,7 @@ func TestCandidateAdmissionRejectsBeforeCreatingReleaseOrChangingTraffic(t *test
 			}
 			after, _ := s.Store.GetAppTrafficPolicy(app.TenantID, true, app.ID)
 			now, _ := s.Store.ListAppReleaseMetadata(model.AppReleaseFilter{TenantID: app.TenantID, AppID: app.ID, IncludeRetired: true})
-			if !reflect.DeepEqual(before, after) || !reflect.DeepEqual(releases, now) || f.deleteCalls != 0 {
-				t.Fatal("admission changed traffic, releases or workloads")
-			}
+			testkit.Require(t, !(!reflect.DeepEqual(before, after) || !reflect.DeepEqual(releases, now) || f.deleteCalls != 0), "admission changed traffic, releases or workloads")
 			if scenario == "occupied" {
 				// Retirement, not admission, has now removed the Pod/ReplicaSet
 				// and observed the historical Deployment at zero replicas.
@@ -174,7 +171,5 @@ func TestCandidateApplyRechecksAdmissionBeforeKubernetesMutation(t *testing.T) {
 	}
 	state := &safeRolloutState{Enabled: true, CandidateApp: app, Candidate: model.AppRelease{ID: "new-release", AppID: app.ID, TenantID: app.TenantID}}
 	err := s.applySafeZeroDowntimeCandidateRevision(context.Background(), op, state, runtime.SchedulingConstraints{}, nil)
-	if err == nil || !strings.Contains(err.Error(), "candidate admission blocked") || reads != 3 || writes != 0 {
-		t.Fatalf("apply bypassed admission: reads=%d writes=%d err=%v", reads, writes, err)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "candidate admission blocked") || reads != 3 || writes != 0), "apply bypassed admission: reads=%d writes=%d err=%v", reads, writes, err)
 }

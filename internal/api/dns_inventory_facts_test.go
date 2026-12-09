@@ -10,6 +10,7 @@ import (
 	"fugue/internal/dnsfacts"
 	"fugue/internal/model"
 	"fugue/internal/routeprobe"
+	"fugue/internal/testkit"
 )
 
 func TestDNSInventoryServingProjectionPreservesHistoryAndRechecksExpiry(t *testing.T) {
@@ -31,21 +32,13 @@ func TestDNSInventoryServingProjectionPreservesHistoryAndRechecksExpiry(t *testi
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := projectDNSInventoryServingFact(node, facts, tc.unavailable, tc.at)
-			if got.ServingObservation.State != tc.state || got.Healthy != (tc.state == "ready") || got.QueryCount != node.QueryCount || got.QueryErrorCount != node.QueryErrorCount || got.CacheWriteErrors != node.CacheWriteErrors || got.LastHeartbeatAt != node.LastHeartbeatAt {
-				t.Fatalf("unexpected serving/history projection: %+v", got)
-			}
-			if len(freshDNSNodes([]model.DNSNode{got}, now)) != 1 {
-				t.Fatal("enrolled member was removed because legacy inventory was stale")
-			}
+			testkit.Requiref(t, !(got.ServingObservation.State != tc.state || got.Healthy != (tc.state == "ready") || got.QueryCount != node.QueryCount || got.QueryErrorCount != node.QueryErrorCount || got.CacheWriteErrors != node.CacheWriteErrors || got.LastHeartbeatAt != node.LastHeartbeatAt), "unexpected serving/history projection: %+v", got)
+			testkit.Require(t, len(freshDNSNodes([]model.DNSNode{got}, now)) == 1, "enrolled member was removed because legacy inventory was stale")
 			checks := []model.DNSDelegationNodeCheck{{ServingObservation: got.ServingObservation, CacheStatus: got.CacheStatus, DNSBundleVersion: got.DNSBundleVersion, CacheWriteErrors: got.CacheWriteErrors}}
-			if dnsNodeCacheHealthyAll(checks) != (tc.state == "ready") {
-				t.Fatal("historical counters overrode the selected cache readiness")
-			}
+			testkit.Require(t, dnsNodeCacheHealthyAll(checks) == (tc.state == "ready"), "historical counters overrode the selected cache readiness")
 		})
 	}
-	if node.ServingGeneration != "stale" || node.ServingObservation != nil {
-		t.Fatal("source inventory mutated")
-	}
+	testkit.Require(t, !(node.ServingGeneration != "stale" || node.ServingObservation != nil), "source inventory mutated")
 }
 
 func TestDNSInventoryUnenrolledNodesKeepExistingBehavior(t *testing.T) {
@@ -53,9 +46,7 @@ func TestDNSInventoryUnenrolledNodesKeepExistingBehavior(t *testing.T) {
 	s := &Server{store: st}
 	nodes := []model.DNSNode{{ID: "external-a", EdgeGroupID: "group-a", Status: "degraded", Healthy: false, LastError: "external-observation"}}
 	got, err := s.dnsInventoryServingFacts(context.Background(), nodes)
-	if err != nil || !reflect.DeepEqual(got, nodes) {
-		t.Fatal("unenrolled inventory changed", got, err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(got, nodes)), "unenrolled inventory changed", got, err)
 }
 
 func TestDNSPreflightSelectedObservationMessagesDoNotInventCacheErrors(t *testing.T) {
@@ -91,18 +82,10 @@ func TestDNSPreflightSelectedObservationMessagesDoNotInventCacheErrors(t *testin
 				node.ServingObservation = &model.DNSNodeServingObservation{Source: "selected_artifact_consumer", State: tc.state, EvaluatedAt: now}
 			}
 			got := s.buildDNSDelegationNodeCheck(context.Background(), node, dnsDelegationPreflightOptions{}, policies, nil)
-			if got.Pass != tc.pass || !got.ProbePass || !got.NodeReady || got.CacheWriteErrors != tc.writes || got.CacheLoadErrors != tc.loads || got.LastSeenAt != &old {
-				t.Fatalf("diagnostic changed health gates or historical facts: %+v", got)
-			}
-			if tc.want != "" && !strings.Contains(got.Message, tc.want) {
-				t.Fatalf("message %q does not explain %q", got.Message, tc.want)
-			}
-			if tc.selected && (strings.Contains(got.Message, "unrecovered write/load errors") || strings.Contains(got.Message, "DNS heartbeat is not healthy")) {
-				t.Fatalf("selected observation misreported as legacy failure: %q", got.Message)
-			}
-			if tc.pass && got.Message != "" {
-				t.Fatalf("healthy node has failure diagnostic: %q", got.Message)
-			}
+			testkit.Requiref(t, !(got.Pass != tc.pass || !got.ProbePass || !got.NodeReady || got.CacheWriteErrors != tc.writes || got.CacheLoadErrors != tc.loads || got.LastSeenAt != &old), "diagnostic changed health gates or historical facts: %+v", got)
+			testkit.Requiref(t, !(tc.want != "" && !strings.Contains(got.Message, tc.want)), "message %q does not explain %q", got.Message, tc.want)
+			testkit.Requiref(t, !(tc.selected && (strings.Contains(got.Message, "unrecovered write/load errors") || strings.Contains(got.Message, "DNS heartbeat is not healthy"))), "selected observation misreported as legacy failure: %q", got.Message)
+			testkit.Requiref(t, !(tc.pass && got.Message != ""), "healthy node has failure diagnostic: %q", got.Message)
 		})
 	}
 }

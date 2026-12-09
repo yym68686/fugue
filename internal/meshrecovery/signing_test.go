@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"errors"
+	"fugue/internal/testkit"
 	"testing"
 	"time"
 )
@@ -16,12 +17,8 @@ func TestPeerDirectorySignatureRoundTrip(t *testing.T) {
 			{NodeID: "node-a", MeshIP: "100.64.0.10"},
 		},
 	}, "signing-key", "key-1", time.Minute, now)
-	if err != nil {
-		t.Fatalf("sign directory: %v", err)
-	}
-	if directory.Signature == "" {
-		t.Fatalf("expected signature")
-	}
+	testkit.NoErrf(t, err, "sign directory: %v", err)
+	testkit.Requiref(t, directory.Signature != "", "expected signature")
 	if err := VerifyPeerDirectory(directory, "signing-key", "key-1", now.Add(30*time.Second)); err != nil {
 		t.Fatalf("verify directory: %v", err)
 	}
@@ -40,9 +37,7 @@ func TestGenerationManifestSignatureExpiry(t *testing.T) {
 		LoginServer:    "https://mesh.example.test",
 		RejoinRequired: true,
 	}, "signing-key", "key-1", time.Minute, now)
-	if err != nil {
-		t.Fatalf("sign generation: %v", err)
-	}
+	testkit.NoErrf(t, err, "sign generation: %v", err)
 	if err := VerifyGenerationManifest(manifest, "signing-key", "key-1", now.Add(2*time.Minute)); !errors.Is(err, ErrExpiredManifest) {
 		t.Fatalf("expected expired manifest, got %v", err)
 	}
@@ -54,9 +49,7 @@ func TestGenerationManifestSignatureExpiry(t *testing.T) {
 func TestEd25519PeerDirectorySignatureUsesPublicKeyVerification(t *testing.T) {
 	now := time.Date(2026, 5, 25, 12, 0, 0, 0, time.UTC)
 	publicKey, privateKey, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatalf("generate key: %v", err)
-	}
+	testkit.NoErrf(t, err, "generate key: %v", err)
 	privateValue := "ed25519-private:" + base64.RawURLEncoding.EncodeToString(privateKey)
 	publicValue := "ed25519-public:" + base64.RawURLEncoding.EncodeToString(publicKey)
 
@@ -64,9 +57,7 @@ func TestEd25519PeerDirectorySignatureUsesPublicKeyVerification(t *testing.T) {
 		Generation: "meshgen-ed25519",
 		Nodes:      []MeshNode{{NodeID: "node-a"}},
 	}, privateValue, "key-ed25519", time.Minute, now)
-	if err != nil {
-		t.Fatalf("sign directory: %v", err)
-	}
+	testkit.NoErrf(t, err, "sign directory: %v", err)
 	if err := VerifyPeerDirectory(directory, publicValue, "key-ed25519", now); err != nil {
 		t.Fatalf("verify directory with public key: %v", err)
 	}

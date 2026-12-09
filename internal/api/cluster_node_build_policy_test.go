@@ -7,6 +7,7 @@ import (
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestClusterNodePolicyDisablesBuildsWhileKeepingSharedRuntime(t *testing.T) {
@@ -27,11 +28,7 @@ func TestClusterNodePolicyDisablesBuildsWhileKeepingSharedRuntime(t *testing.T) 
 		}
 		mustDecodeJSON(t, read, &result)
 		p := result.NodePolicy
-		if p.Policy == nil || p.Policy.AllowBuilds || p.Policy.EffectiveBuilds || !p.Policy.AllowSharedPool || !p.Policy.EffectiveSharedPool || !p.Policy.AllowAppRuntime || !p.Policy.EffectiveAppRuntime || !p.Reconciled {
-			t.Fatalf("build isolation did not preserve shared serving: %+v", p)
-		}
-		if p.Labels[runtimepkg.BuildNodeLabelKey] != "false" || p.Labels[runtimepkg.BuilderRoleLabelKey] != "false" {
-			t.Fatalf("stale build labels: %v", p.Labels)
-		}
+		testkit.Requiref(t, !(p.Policy == nil || p.Policy.AllowBuilds || p.Policy.EffectiveBuilds || !p.Policy.AllowSharedPool || !p.Policy.EffectiveSharedPool || !p.Policy.AllowAppRuntime || !p.Policy.EffectiveAppRuntime || !p.Reconciled), "build isolation did not preserve shared serving: %+v", p)
+		testkit.Requiref(t, !(p.Labels[runtimepkg.BuildNodeLabelKey] != "false" || p.Labels[runtimepkg.BuilderRoleLabelKey] != "false"), "stale build labels: %v", p.Labels)
 	}
 }

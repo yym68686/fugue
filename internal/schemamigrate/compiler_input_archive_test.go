@@ -3,6 +3,7 @@ package schemamigrate
 import (
 	"context"
 	"fmt"
+	"fugue/internal/testkit"
 	"net/url"
 	"os"
 	"strings"
@@ -16,9 +17,7 @@ func TestCompilerInputArchiveSchemaCompatibilityAndFences(t *testing.T) {
 		t.Skip("requires disposable PostgreSQL")
 	}
 	u, err := url.Parse(dsn)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("disposable loopback only")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "disposable loopback only")
 	ctx := context.Background()
 	for _, migrate := range []func(context.Context, string) error{
 		MigrateBoundedContent,
@@ -28,14 +27,10 @@ func TestCompilerInputArchiveSchemaCompatibilityAndFences(t *testing.T) {
 		MigrateCompilerInputArchive,
 		MigrateCompilerInputArchive,
 	} {
-		if err = migrate(ctx, dsn); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, migrate(ctx, dsn))
 	}
 	db, err := openDatabase(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	var hotTable, locationColumn bool
 	if err = db.QueryRow(`SELECT to_regclass('fugue_platform_input_hot_chunks') IS NOT NULL,EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='fugue_platform_input_manifests' AND column_name='storage_location')`).Scan(&hotTable, &locationColumn); err != nil || !hotTable || !locationColumn {
 		t.Fatal("archive migration did not install the separate hot relation locator", hotTable, locationColumn, err)
@@ -99,13 +94,9 @@ func TestCompilerInputArchiveSchemaCompatibilityAndFences(t *testing.T) {
 		q := isolated.Query()
 		q.Set("search_path", schema)
 		isolated.RawQuery = q.Encode()
-		if err = MigrateBoundedContent(ctx, isolated.String()); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, MigrateBoundedContent(ctx, isolated.String()))
 		bad, err := openDatabase(isolated.String())
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		if _, err = bad.Exec(ddl); err != nil {
 			bad.Close()
 			t.Fatal(err)

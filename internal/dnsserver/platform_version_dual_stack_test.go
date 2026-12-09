@@ -10,6 +10,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/routeprobe"
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -71,9 +72,7 @@ func TestDNSApplicationVersionTransitionRequiresAliasAndBothFamilies(t *testing.
 	old, err := buildDNSServingState(previous, p, "route-before", node, group, nil, now)
 	mustNoErr(t, err)
 	hosts := dnsTransitionRecords(old, &dnsReleaseBridge{payload: next, candidate: successor})
-	if !hosts[host] || !hosts[alias] {
-		t.Fatalf("signed version-only successor did not cover direct and alias records: %v", hosts)
-	}
+	testkit.Requiref(t, !(!hosts[host] || !hosts[alias]), "signed version-only successor did not cover direct and alias records: %v", hosts)
 	for _, missing := range []string{"none", "old-version", "ipv6", "sibling"} {
 		t.Run(missing, func(t *testing.T) {
 			var facts []dnsReadinessFact
@@ -111,9 +110,7 @@ func TestDNSApplicationVersionTransitionRequiresAliasAndBothFamilies(t *testing.
 					}
 				}
 			}
-			if retained.record.Candidate.Release.ID != previous.Candidate.Release.ID || state.record.Positive {
-				t.Fatal("per-record answers promoted whole-release state")
-			}
+			testkit.Require(t, !(retained.record.Candidate.Release.ID != previous.Candidate.Release.ID || state.record.Positive), "per-record answers promoted whole-release state")
 		})
 	}
 }

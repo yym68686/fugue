@@ -11,6 +11,7 @@ import (
 
 	"fugue/internal/platformconfig"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 func TestDNSReferenceObservationFixedStagesAndBounds(t *testing.T) {
@@ -35,9 +36,7 @@ func TestDNSReferenceObservationFixedStagesAndBounds(t *testing.T) {
 	var disabled *platformDNSReferenceTrace
 	disabled.advance(dnsReferenceSourceObservation)
 	disabled.finish()
-	if beginPlatformDNSReferenceTrace(nil) != nil {
-		t.Fatal("disabled admission unexpectedly retained observations")
-	}
+	testkit.Require(t, beginPlatformDNSReferenceTrace(nil) == nil, "disabled admission unexpectedly retained observations")
 }
 
 func TestDNSReferenceObservationPreservesDecisionsAndReadOnlyState(t *testing.T) {
@@ -45,9 +44,7 @@ func TestDNSReferenceObservationPreservesDecisionsAndReadOnlyState(t *testing.T)
 		t.Run(scenario, func(t *testing.T) {
 			state, child := dnsSourceObservationFixture(t, true)
 			previous, err := platformconfig.DecodePreviousTrafficPublication(child)
-			if err != nil || previous == nil {
-				t.Fatal("fixture previous publication unavailable", err)
-			}
+			testkit.Require(t, !(err != nil || previous == nil), "fixture previous publication unavailable", err)
 			state.PlatformArtifacts = append(state.PlatformArtifacts, previous.DNS)
 			last := "dependency_ledger"
 			switch scenario {
@@ -71,25 +68,15 @@ func TestDNSReferenceObservationPreservesDecisionsAndReadOnlyState(t *testing.T)
 			admission := beginPlatformAdmissionTrace(ctx, &state)
 			got := validateCellDNSReferencesInStateWithTrace(&state, child, celldns.Keys(), admission)
 			admission.finish(got)
-			if (want == nil) != (got == nil) || want != nil && (got.Error() != want.Error() || errors.Is(got, ErrConflict) != errors.Is(want, ErrConflict)) {
-				t.Fatal("nested observation changed the original decision/error", want, got)
-			}
-			if (scenario == "valid") != (got == nil) {
-				t.Fatal("scenario did not exercise its expected decision", got)
-			}
+			testkit.Require(t, !((want == nil) != (got == nil) || want != nil && (got.Error() != want.Error() || errors.Is(got, ErrConflict) != errors.Is(want, ErrConflict))), "nested observation changed the original decision/error", want, got)
+			testkit.Require(t, (scenario == "valid") == (got == nil), "scenario did not exercise its expected decision", got)
 			after, err := json.Marshal(state)
-			if err != nil || string(before) != string(after) {
-				t.Fatal("observation mutated coherent authority state", err)
-			}
+			testkit.Require(t, !(err != nil || string(before) != string(after)), "observation mutated coherent authority state", err)
 			receipt := mutation.admissions[0]
 			stages := receipt.DNSReferences
-			if len(stages) == 0 || len(stages) > int(dnsReferencePhaseCount) || stages[len(stages)-1].Stage != last || receipt.Failed != (got != nil) {
-				t.Fatal("wrong reached-stage or failure evidence", receipt)
-			}
+			testkit.Require(t, !(len(stages) == 0 || len(stages) > int(dnsReferencePhaseCount) || stages[len(stages)-1].Stage != last || receipt.Failed != (got != nil)), "wrong reached-stage or failure evidence", receipt)
 			raw, err := json.Marshal(receipt)
-			if err != nil || strings.Contains(string(raw), "private-") || strings.Contains(string(raw), child.ID) {
-				t.Fatal("diagnostic retained authority content or identities", err)
-			}
+			testkit.Require(t, !(err != nil || strings.Contains(string(raw), "private-") || strings.Contains(string(raw), child.ID)), "diagnostic retained authority content or identities", err)
 		})
 	}
 }

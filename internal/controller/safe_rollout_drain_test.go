@@ -17,6 +17,7 @@ import (
 	"fugue/internal/drainprotocol"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 type drainWorkloadFixture struct {
@@ -145,16 +146,12 @@ func newDrainWorkloadFixtureWithTerminalOutcome(t *testing.T, failed, snapshot, 
 			if strings.Contains(r.URL.Path, "/services/") {
 				uid = "service-uid"
 			}
-			if body.Preconditions["uid"] != uid {
-				t.Errorf("unsafe deletion: %+v", body)
-			}
+			testkit.Checkf(t, body.Preconditions["uid"] == uid, "unsafe deletion: %+v", body)
 			version := "1"
 			if strings.Contains(r.URL.Path, "/deployments/") {
 				version = objectStringField(objectMapField(f.deployment, "metadata"), "resourceVersion")
 			}
-			if body.Preconditions["resourceVersion"] != version {
-				t.Error("missing resource version")
-			}
+			testkit.Check(t, body.Preconditions["resourceVersion"] == version, "missing resource version")
 			if f.failDelete {
 				f.failDelete = false
 				http.Error(w, "unavailable", 503)
@@ -254,22 +251,14 @@ func TestFailedCandidateRetiresOnlyAfterVerifiedRollbackAndDrain(t *testing.T) {
 			got, err := s.Store.GetAppRelease(app.TenantID, false, failed.ID)
 			mustNoErr(t, err)
 			if scenario != "idle" {
-				if got.Status == model.AppReleaseStatusRetired || f.deleteCalls != 0 {
-					t.Fatalf("failed release lost without proof: %s, deletes=%d", got.Status, f.deleteCalls)
-				}
+				testkit.Requiref(t, !(got.Status == model.AppReleaseStatusRetired || f.deleteCalls != 0), "failed release lost without proof: %s, deletes=%d", got.Status, f.deleteCalls)
 				return
 			}
-			if got.Status != model.AppReleaseStatusRetired || f.deleteCalls != 2 || f.proxyCalls < 4 {
-				t.Fatalf("failed release did not drain and retire: %s, deletes=%d, observations=%d", got.Status, f.deleteCalls, f.proxyCalls)
-			}
+			testkit.Requiref(t, !(got.Status != model.AppReleaseStatusRetired || f.deleteCalls != 2 || f.proxyCalls < 4), "failed release did not drain and retire: %s, deletes=%d, observations=%d", got.Status, f.deleteCalls, f.proxyCalls)
 			op, err := s.Store.GetOperation(failed.RevisionWorkload.OperationID)
-			if err != nil || op.Status != model.OperationStatusFailed {
-				t.Fatal("cleanup rewrote the failed operation", err)
-			}
+			testkit.Require(t, !(err != nil || op.Status != model.OperationStatusFailed), "cleanup rewrote the failed operation", err)
 			current, err := s.Store.GetAppTrafficPolicy(app.TenantID, false, app.ID)
-			if err != nil || current != policy {
-				t.Fatal("cleanup changed traffic", err)
-			}
+			testkit.Require(t, !(err != nil || current != policy), "cleanup changed traffic", err)
 		})
 	}
 }
@@ -303,31 +292,21 @@ func TestBoundRevisionRetiresAfterCanonicalAlignmentAndRetriesFailedDeletion(t *
 	mustNoErr(t, err)
 	s.safeRolloutDrainMetricsQuerier = kubeSafeRolloutDrainObserver{service: s}
 	f.failDelete = true
-	if err = s.retryDrainingAppReleaseRetirement(context.Background(), app); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.retryDrainingAppReleaseRetirement(context.Background(), app))
 	retired, err := s.Store.GetAppRelease(app.TenantID, false, old.ID)
 	if err != nil || retired.Status != model.AppReleaseStatusRetired {
 		t.Fatal("bound workload did not retire", err, retired.Status)
 	}
-	if f.deleteCalls != 1 {
-		t.Fatalf("unexpected first cleanup %d", f.deleteCalls)
-	}
+	testkit.Requiref(t, f.deleteCalls == 1, "unexpected first cleanup %d", f.deleteCalls)
 	protected := map[string]map[string]struct{}{}
-	if err = s.preserveActiveAppReleaseResources(app, protected); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.preserveActiveAppReleaseResources(app, protected))
 	for kind, name := range map[string]string{"Deployment": old.RevisionWorkload.DeploymentName, "Service": old.RevisionWorkload.ServiceName} {
 		if _, ok := protected[kind][name]; !ok {
 			t.Fatal("ordinary prune bypasses retired UID cleanup", kind)
 		}
 	}
-	if err = s.retryDrainingAppReleaseRetirement(context.Background(), app); err != nil {
-		t.Fatal(err)
-	}
-	if f.deleteCalls != 3 {
-		t.Fatalf("retired entry filtered from retry: %d calls", f.deleteCalls)
-	}
+	testkit.NoErr(t, s.retryDrainingAppReleaseRetirement(context.Background(), app))
+	testkit.Requiref(t, f.deleteCalls == 3, "retired entry filtered from retry: %d calls", f.deleteCalls)
 }
 
 func TestBoundRetirementRetainsResourcesWhenPostDrainStateChanges(t *testing.T) {
@@ -444,9 +423,7 @@ func TestBoundCleanupRejectsReplacementOrChangedIdentity(t *testing.T) {
 			if change == "conflict" {
 				want = 1
 			}
-			if f.deleteCalls != want {
-				t.Fatalf("delete count %d want %d", f.deleteCalls, want)
-			}
+			testkit.Requiref(t, f.deleteCalls == want, "delete count %d want %d", f.deleteCalls, want)
 		})
 	}
 }
@@ -539,9 +516,7 @@ func TestReleaseDrainRequiresCompleteStablePodSet(t *testing.T) {
 			defer cancel()
 			metrics, err := (kubeSafeRolloutDrainObserver{service: s}).QuerySafeRolloutDrainMetrics(ctx, app, previous, time.Now())
 			if tc.ready {
-				if err != nil || !metrics.Ready || metrics.FinalCount != 2 || metrics.SampleCount < 12 {
-					t.Fatalf("incomplete positive observation: %+v, %v", metrics, err)
-				}
+				testkit.Requiref(t, !(err != nil || !metrics.Ready || metrics.FinalCount != 2 || metrics.SampleCount < 12), "incomplete positive observation: %+v, %v", metrics, err)
 			} else if err == nil || metrics.Ready {
 				t.Fatalf("unsafe drain accepted: %+v", metrics)
 			}
@@ -582,9 +557,7 @@ func TestReleaseDrainSnapshotRejectsMissingOrWrongIdentity(t *testing.T) {
 			defer srv.Close()
 			c := &kubeClient{baseURL: srv.URL, client: srv.Client()}
 			_, err := c.observeReleasePodDrain(context.Background(), "tenant", releaseDrainPod{Name: "pod", Port: 19090, AppPorts: []int{8080}})
-			if (err == nil) != (name == "valid") {
-				t.Fatalf("unexpected result: %v", err)
-			}
+			testkit.Requiref(t, (err == nil) == (name == "valid"), "unexpected result: %v", err)
 		})
 	}
 }
@@ -595,11 +568,7 @@ func TestReleaseDrainBusyPodsRemainRetainedAtDeadline(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 350*time.Millisecond)
 	defer cancel()
 	metrics, err := (kubeSafeRolloutDrainObserver{service: s}).QuerySafeRolloutDrainMetrics(ctx, app, previous, time.Now())
-	if err == nil || metrics.Ready || metrics.MaxActiveConnections != 2 || metrics.FinalCount != 0 {
-		t.Fatalf("busy Pod set was not retained: %+v %v", metrics, err)
-	}
+	testkit.Requiref(t, !(err == nil || metrics.Ready || metrics.MaxActiveConnections != 2 || metrics.FinalCount != 0), "busy Pod set was not retained: %+v %v", metrics, err)
 	current, err := s.Store.GetAppRelease(app.TenantID, true, previous.ID)
-	if err != nil || current.Status != model.AppReleaseStatusDraining {
-		t.Fatalf("observation changed release lifecycle: %+v %v", current, err)
-	}
+	testkit.Requiref(t, !(err != nil || current.Status != model.AppReleaseStatusDraining), "observation changed release lifecycle: %+v %v", current, err)
 }

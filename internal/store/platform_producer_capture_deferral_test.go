@@ -20,6 +20,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformproducer"
 	"fugue/internal/platformsafety"
+	"fugue/internal/testkit"
 )
 
 func TestCaptureDeferralRejectsUnprivilegedOrUninstalledControl(t *testing.T) {
@@ -67,9 +68,7 @@ func producerCapturePrivatePostgres(t *testing.T, bin string, minimumVersion int
 	if bin == "" {
 		t.Skip("disposable PostgreSQL tools directory not configured")
 	}
-	if !filepath.IsAbs(bin) {
-		t.Fatal("PostgreSQL tools directory must be absolute")
-	}
+	testkit.Require(t, filepath.IsAbs(bin), "PostgreSQL tools directory must be absolute")
 	root := t.TempDir()
 	data, log := filepath.Join(root, "data"), filepath.Join(root, "postgres.log")
 	run := func(args ...string) {
@@ -196,15 +195,11 @@ func TestCaptureDeferralPrivatePostgresAtomicDrainCrashAndExpiry(t *testing.T) {
 		t.Helper()
 		c := control(request, action)
 		receipt, err := db.UpdateProducerCaptureDeferral(ctx, c, principal)
-		if err == nil && (receipt.Control != c || receipt.Record.RequestDigest != c.RequestDigest || receipt.Record.Request.OperationID != c.OperationID || receipt.Version < 1 || receipt.ActorID != principal.ActorID || receipt.ActorType != principal.ActorType) {
-			t.Fatal("committed control receipt lost its target or caller", receipt)
-		}
+		testkit.Require(t, !(err == nil && (receipt.Control != c || receipt.Record.RequestDigest != c.RequestDigest || receipt.Record.Request.OperationID != c.OperationID || receipt.Version < 1 || receipt.ActorID != principal.ActorID || receipt.ActorType != principal.ActorType)), "committed control receipt lost its target or caller", receipt)
 		return receipt.Record, err
 	}
 	work, deferred, err := s.BeginProducerCapture(ctx, participant.ID, a.ScopeKey, binding, principal)
-	if err != nil || deferred || work.ID == "" {
-		t.Fatal("initial admission", work, deferred, err)
-	}
+	testkit.Require(t, !(err != nil || deferred || work.ID == ""), "initial admission", work, deferred, err)
 	if _, _, err := s.BeginProducerCapture(ctx, "unregistered-boot", a.ScopeKey, binding, principal); err == nil {
 		t.Fatal("unregistered process admitted work")
 	}
@@ -216,9 +211,7 @@ func TestCaptureDeferralPrivatePostgresAtomicDrainCrashAndExpiry(t *testing.T) {
 	}
 	req := request("control-alpha", 90*time.Second)
 	record, err := s.PrepareProducerCaptureDeferral(ctx, req, principal)
-	if err != nil || record.Phase != "draining" {
-		t.Fatal("in-flight work was not retained", record, err)
-	}
+	testkit.Require(t, !(err != nil || record.Phase != "draining"), "in-flight work was not retained", record, err)
 	for _, action := range []string{"observe", "release"} {
 		wrong := control(req, action)
 		wrong.RequestDigest = "sha256:" + strings.Repeat("f", 64)
@@ -227,9 +220,7 @@ func TestCaptureDeferralPrivatePostgresAtomicDrainCrashAndExpiry(t *testing.T) {
 		}
 	}
 	polled, err := s.UpdateProducerCaptureDeferral(ctx, control(req, "observe"), principal)
-	if err != nil || polled.Version != 1 || polled.Changed || polled.Record.Phase != "draining" || !polled.Record.ObservedAt.Equal(record.ObservedAt) {
-		t.Fatal("unchanged poll rewrote or renewed a control", polled, err)
-	}
+	testkit.Require(t, !(err != nil || polled.Version != 1 || polled.Changed || polled.Record.Phase != "draining" || !polled.Record.ObservedAt.Equal(record.ObservedAt)), "unchanged poll rewrote or renewed a control", polled, err)
 	if _, err := s.PrepareProducerCaptureDeferral(ctx, request("overlap", time.Minute), principal); err == nil {
 		t.Fatal("overlapping scope claim was accepted")
 	}
@@ -238,9 +229,7 @@ func TestCaptureDeferralPrivatePostgresAtomicDrainCrashAndExpiry(t *testing.T) {
 	crash()
 	restarted := open()
 	record, err = update(restarted, req, "observe")
-	if err != nil || record.Phase != "draining" || !record.Request.ExpiresAt.Equal(req.ExpiresAt) {
-		t.Fatal("crash lost the drain or reset its deadline", record, err)
-	}
+	testkit.Require(t, !(err != nil || record.Phase != "draining" || !record.Request.ExpiresAt.Equal(req.ExpiresAt)), "crash lost the drain or reset its deadline", record, err)
 	wrong := work
 	wrong.Policy.FencingToken++
 	if err := restarted.FinishProducerCapture(ctx, wrong, principal); err == nil {
@@ -260,33 +249,23 @@ func TestCaptureDeferralPrivatePostgresAtomicDrainCrashAndExpiry(t *testing.T) {
 	for range 8 {
 		wg.Go(func() {
 			w, held, err := restarted.BeginProducerCapture(ctx, participant.ID, a.ScopeKey, binding, principal)
-			if err != nil || !held || w.ID != "" {
-				t.Errorf("concurrent drain admission: %v %t %v", w, held, err)
-			}
+			testkit.Checkf(t, !(err != nil || !held || w.ID != ""), "concurrent drain admission: %v %t %v", w, held, err)
 		})
 	}
 	wg.Wait()
 	mustNoErr(t, restarted.FinishProducerCapture(ctx, work, principal))
 	record, err = update(restarted, req, "observe")
-	if err != nil || record.Phase != "active" || !record.Request.ExpiresAt.Equal(req.ExpiresAt) {
-		t.Fatal("zero-ticket activation", record, err)
-	}
+	testkit.Require(t, !(err != nil || record.Phase != "active" || !record.Request.ExpiresAt.Equal(req.ExpiresAt)), "zero-ticket activation", record, err)
 	released, err := restarted.UpdateProducerCaptureDeferral(ctx, control(req, "release"), principal)
 	record = released.Record
-	if err != nil || record.Phase != "released" {
-		t.Fatal("release", record, err)
-	}
-	if !released.Changed || released.Version != 3 || released.ActorID != principal.ActorID || released.Control != control(req, "release") {
-		t.Fatal("release receipt did not describe its committed CAS", released)
-	}
+	testkit.Require(t, !(err != nil || record.Phase != "released"), "release", record, err)
+	testkit.Require(t, !(!released.Changed || released.Version != 3 || released.ActorID != principal.ActorID || released.Control != control(req, "release")), "release receipt did not describe its committed CAS", released)
 	crash()
 	restarted = open()
 	// A lost release response can be retried using the original request. Read
 	// the persisted terminal record without another write or deadline renewal.
 	replayed, err := restarted.UpdateProducerCaptureDeferral(ctx, control(req, "release"), principal)
-	if err != nil || replayed.Changed || replayed.Version != released.Version || replayed.Record.Phase != "released" || !replayed.Record.EndedAt.Equal(*released.Record.EndedAt) || !replayed.Record.Request.ExpiresAt.Equal(req.ExpiresAt) {
-		t.Fatal("release replay changed the durable terminal receipt", replayed, err)
-	}
+	testkit.Require(t, !(err != nil || replayed.Changed || replayed.Version != released.Version || replayed.Record.Phase != "released" || !replayed.Record.EndedAt.Equal(*released.Record.EndedAt) || !replayed.Record.Request.ExpiresAt.Equal(req.ExpiresAt)), "release replay changed the durable terminal receipt", replayed, err)
 	// A retained terminal control no longer needs its historical policy. Make
 	// the policy relation unavailable, rather than supplying an empty fake
 	// observation, and verify that observe still returns the committed receipt.
@@ -302,9 +281,7 @@ func TestCaptureDeferralPrivatePostgresAtomicDrainCrashAndExpiry(t *testing.T) {
 	}
 	policyOffline(true)
 	terminal, err := restarted.UpdateProducerCaptureDeferral(ctx, control(req, "observe"), principal)
-	if err != nil || terminal.Changed || terminal.Version != released.Version || !terminal.Record.EndedAt.Equal(*released.Record.EndedAt) {
-		t.Fatal("terminal observation depended on historical policy availability", terminal, err)
-	}
+	testkit.Require(t, !(err != nil || terminal.Changed || terminal.Version != released.Version || !terminal.Record.EndedAt.Equal(*released.Record.EndedAt)), "terminal observation depended on historical policy availability", terminal, err)
 	policyOffline(false)
 	if _, err := restarted.PrepareProducerCaptureDeferral(ctx, req, principal); err == nil {
 		t.Fatal("terminal operation replayed after real PG restart")
@@ -314,9 +291,7 @@ func TestCaptureDeferralPrivatePostgresAtomicDrainCrashAndExpiry(t *testing.T) {
 		t.Fatal("overlap rolled back incompletely or tombstone lost", scopes, retained, err)
 	}
 	expiryWork, held, err := restarted.BeginProducerCapture(ctx, participant.ID, a.ScopeKey, binding, principal)
-	if err != nil || held || expiryWork.ID == "" {
-		t.Fatal("admission before finite drain", expiryWork, held, err)
-	}
+	testkit.Require(t, !(err != nil || held || expiryWork.ID == ""), "admission before finite drain", expiryWork, held, err)
 	short := request("control-expiry", 400*time.Millisecond)
 	if record, err = restarted.PrepareProducerCaptureDeferral(ctx, short, principal); err != nil || record.Phase != "draining" {
 		t.Fatal(record, err)
@@ -324,30 +299,22 @@ func TestCaptureDeferralPrivatePostgresAtomicDrainCrashAndExpiry(t *testing.T) {
 	<-time.After(500 * time.Millisecond)
 	policyOffline(true)
 	expired, err := restarted.UpdateProducerCaptureDeferral(ctx, control(short, "observe"), principal)
-	if err != nil || !expired.Changed || expired.Version != 2 || expired.Record.Phase != "expired" || expired.Record.EndedAt == nil || !expired.Record.Request.ExpiresAt.Equal(short.ExpiresAt) {
-		t.Fatal("absolute expiry depended on historical policy availability", expired, err)
-	}
+	testkit.Require(t, !(err != nil || !expired.Changed || expired.Version != 2 || expired.Record.Phase != "expired" || expired.Record.EndedAt == nil || !expired.Record.Request.ExpiresAt.Equal(short.ExpiresAt)), "absolute expiry depended on historical policy availability", expired, err)
 	if _, _, err := restarted.BeginProducerCapture(ctx, participant.ID, a.ScopeKey, binding, principal); err == nil {
 		t.Fatal("expiry bypassed ordinary policy storage validation")
 	}
 	terminal, err = restarted.UpdateProducerCaptureDeferral(ctx, control(short, "observe"), principal)
-	if err != nil || terminal.Changed || terminal.Version != expired.Version || !terminal.Record.EndedAt.Equal(*expired.Record.EndedAt) {
-		t.Fatal("terminal expiry observation rewrote its receipt", terminal, err)
-	}
+	testkit.Require(t, !(err != nil || terminal.Changed || terminal.Version != expired.Version || !terminal.Record.EndedAt.Equal(*expired.Record.EndedAt)), "terminal expiry observation rewrote its receipt", terminal, err)
 	policyOffline(false)
 	if err := restarted.CloseProducerCaptureParticipant(ctx, participant, principal); err == nil {
 		t.Fatal("expiry erased previously admitted work")
 	}
 	work, deferred, err = restarted.BeginProducerCapture(ctx, participant.ID, a.ScopeKey, binding, principal)
-	if err != nil || deferred || work.ID == "" {
-		t.Fatal("absolute expiry remained restrictive", work, deferred, err)
-	}
+	testkit.Require(t, !(err != nil || deferred || work.ID == ""), "absolute expiry remained restrictive", work, deferred, err)
 	mustNoErr(t, restarted.FinishProducerCapture(ctx, work, principal))
 	mustNoErr(t, restarted.FinishProducerCapture(ctx, expiryWork, principal))
 	record, err = update(restarted, short, "observe")
-	if err != nil || record.Phase != "expired" || !record.Request.ExpiresAt.Equal(short.ExpiresAt) {
-		t.Fatal("expiry tombstone", record, err)
-	}
+	testkit.Require(t, !(err != nil || record.Phase != "expired" || !record.Request.ExpiresAt.Equal(short.ExpiresAt)), "expiry tombstone", record, err)
 	authorityRequest := request("control-authority", time.Minute)
 	if _, err := restarted.PrepareProducerCaptureDeferral(ctx, authorityRequest, principal); err != nil {
 		t.Fatal(err)
@@ -356,9 +323,7 @@ func TestCaptureDeferralPrivatePostgresAtomicDrainCrashAndExpiry(t *testing.T) {
 		t.Fatal(err)
 	}
 	record, err = update(restarted, authorityRequest, "observe")
-	if err != nil || record.Phase != "invalidated" {
-		t.Fatal("authority drift was not terminal", record, err)
-	}
+	testkit.Require(t, !(err != nil || record.Phase != "invalidated"), "authority drift was not terminal", record, err)
 	if _, _, err := restarted.BeginProducerCapture(ctx, participant.ID, a.ScopeKey, binding, principal); err == nil {
 		t.Fatal("gate release bypassed ordinary authority validation")
 	}

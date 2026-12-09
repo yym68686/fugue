@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -48,12 +49,8 @@ func TestBackupRunWaitPollsInsteadOfServerWait(t *testing.T) {
 	mustNoErr(t, err)
 	mu.Lock()
 	defer mu.Unlock()
-	if !postSeen {
-		t.Fatal("expected backup run POST")
-	}
-	if getCount == 0 {
-		t.Fatal("expected CLI to poll backup run")
-	}
+	testkit.Require(t, postSeen, "expected backup run POST")
+	testkit.Require(t, getCount != 0, "expected CLI to poll backup run")
 	if !bytes.Contains(stdout.Bytes(), []byte("status: succeeded")) {
 		t.Fatalf("expected succeeded run output, got %s", stdout.String())
 	}

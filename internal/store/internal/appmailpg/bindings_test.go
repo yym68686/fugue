@@ -8,19 +8,16 @@ import (
 
 	"fugue/internal/model"
 	storecontract "fugue/internal/store/contract"
+	"fugue/internal/testkit"
 )
 
 func TestAppMailStoreCASOwnershipAndPlatformInterlock(t *testing.T) {
 	s := newRepositoryFixture(t, "")
 	cfg := model.MailPlatformConfig{MailflareAppID: "provider", Enabled: true}
-	if err := s.SaveMailPlatformConfig(cfg); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.SaveMailPlatformConfig(cfg))
 	b := model.AppMailBinding{AppID: "app", TenantID: "tenant", ProjectID: "project", Hostname: "app.apps.example.test", LocalPart: "support", State: "active"}
 	b, err := s.SaveAppMailBinding(b, 0)
-	if err != nil || b.Generation != 1 || b.CreatedAt.IsZero() {
-		t.Fatal("initial binding", b, err)
-	}
+	testkit.Require(t, !(err != nil || b.Generation != 1 || b.CreatedAt.IsZero()), "initial binding", b, err)
 	changed := b
 	changed.TenantID = "other"
 	if _, err = s.SaveAppMailBinding(changed, 1); !errors.Is(err, storecontract.ErrConflict) {
@@ -54,16 +51,12 @@ func TestAppMailStoreCASOwnershipAndPlatformInterlock(t *testing.T) {
 	}
 	b.State = "revoked"
 	b, err = s.SaveAppMailBinding(b, 2)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	b.State = "active"
 	if _, err = s.SaveAppMailBinding(b, 3); !errors.Is(err, storecontract.ErrConflict) {
 		t.Fatal("tombstone resurrected", err)
 	}
-	if err = s.SaveMailPlatformConfig(model.MailPlatformConfig{MailflareAppID: "provider", Enabled: false}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.SaveMailPlatformConfig(model.MailPlatformConfig{MailflareAppID: "provider", Enabled: false}))
 	b.AppID = "new-app"
 	if _, err = s.SaveAppMailBinding(b, 0); !errors.Is(err, storecontract.ErrConflict) {
 		t.Fatal("disabled platform accepted binding", err)

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestInstallersRenderSharedDiscoveryEnv(t *testing.T) {
@@ -51,13 +52,9 @@ func TestInstallersRenderSharedDiscoveryEnv(t *testing.T) {
 		t.Run(installer.name, func(t *testing.T) {
 			const start = "render_discovery_env() {\n"
 			_, rest, ok := strings.Cut(installer.script, start)
-			if !ok {
-				t.Fatal("renderer missing")
-			}
+			testkit.Require(t, ok, "renderer missing")
 			body, _, ok := strings.Cut(rest, "\n}\n")
-			if !ok || strings.Contains(body, "__FUGUE_DISCOVERY_ENV_PYTHON__") {
-				t.Fatal("renderer not fully embedded")
-			}
+			testkit.Require(t, !(!ok || strings.Contains(body, "__FUGUE_DISCOVERY_ENV_PYTHON__")), "renderer not fully embedded")
 			for _, tc := range []struct {
 				name, key, revoked string
 				bundle             model.DiscoveryBundle
@@ -84,14 +81,10 @@ func TestInstallersRenderSharedDiscoveryEnv(t *testing.T) {
 					}
 					out, err := cmd.CombinedOutput()
 					if !tc.wantOK {
-						if err == nil || !strings.Contains(string(out), "signature verification failed") || strings.Contains(string(out), "FUGUE_DISCOVERY_GENERATION=") {
-							t.Fatalf("expected rejection without emitted state: %v %s", err, out)
-						}
+						testkit.Requiref(t, !(err == nil || !strings.Contains(string(out), "signature verification failed") || strings.Contains(string(out), "FUGUE_DISCOVERY_GENERATION=")), "expected rejection without emitted state: %v %s", err, out)
 						return
 					}
-					if err != nil || !strings.Contains(string(out), "FUGUE_DISCOVERY_GENERATION=test-generation\n") || !strings.Contains(string(out), "FUGUE_DISCOVERY_K3S_SERVER=https://cluster.example.test\n") {
-						t.Fatalf("unexpected renderer output: %v %s", err, out)
-					}
+					testkit.Requiref(t, !(err != nil || !strings.Contains(string(out), "FUGUE_DISCOVERY_GENERATION=test-generation\n") || !strings.Contains(string(out), "FUGUE_DISCOVERY_K3S_SERVER=https://cluster.example.test\n")), "unexpected renderer output: %v %s", err, out)
 					if got := strings.Contains(string(out), "FUGUE_DISCOVERY_K3S_CA_HASH=test-hash\n"); got != installer.updatedFields {
 						t.Fatalf("installer projection changed: %s", out)
 					}

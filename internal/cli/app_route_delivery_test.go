@@ -3,6 +3,7 @@ package cli
 import (
 	"fugue/internal/httpx"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"testing"
 )
 
@@ -26,8 +27,6 @@ func TestPublicDeliveryRequiresMatchingTargetAndReachablePath(t *testing.T) {
 		}
 		r := appRouteShowResult{ConclusionCode: "in_sync", Delivery: &routeDelivery{Workload: "in_sync", Stable: "latest"}}
 		finishPublicDelivery(a, &r, model.RouteExplainResponse{Route: &b}, nil, httpx.PublicRouteObservation{StatusCode: tc.status, Reachable: tc.status == 200})
-		if r.ConclusionCode != tc.want || r.Delivery.HTTP != tc.status {
-			t.Fatalf("%+v: %+v", tc, r)
-		}
+		testkit.Requiref(t, !(r.ConclusionCode != tc.want || r.Delivery.HTTP != tc.status), "%+v: %+v", tc, r)
 	}
 }

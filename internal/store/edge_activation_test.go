@@ -13,6 +13,7 @@ import (
 	"fugue/internal/passiveasn/evidence"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/store/internal/edgeactivationpg"
+	"fugue/internal/testkit"
 )
 
 const (
@@ -32,9 +33,7 @@ func TestEdgeActivationPhasedCutoverAndCrashReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	state, err := s.GetEdgeActivationState()
-	if err != nil || state.Phase != model.EdgeActivationPhaseLegacyAuthoritative || state.RouteAuthority != model.EdgeRouteAuthorityLegacy {
-		t.Fatalf("default activation drifted: state=%+v err=%v", state, err)
-	}
+	testkit.Requiref(t, !(err != nil || state.Phase != model.EdgeActivationPhaseLegacyAuthoritative || state.RouteAuthority != model.EdgeRouteAuthorityLegacy), "default activation drifted: state=%+v err=%v", state, err)
 
 	state = advanceEdgeActivationTest(t, s, state, model.EdgeActivationPhaseShadow, nil, nil, "")
 	candidate := healthyEdgeTestInstance("edge-de-1", "edge-group-country-de", model.EdgeSlotB, "pod-b", "release-b")
@@ -43,9 +42,7 @@ func TestEdgeActivationPhasedCutoverAndCrashReplay(t *testing.T) {
 	epochs := []model.EdgeActiveEpoch{{EdgeGroupID: candidate.EdgeGroupID, Slot: candidate.Slot, ReleaseEpoch: candidate.ReleaseEpoch, FenceSequence: 2, MinHealthyInstances: 1}}
 	state = advanceEdgeActivationTest(t, s, state, model.EdgeActivationPhaseFenced, expected, epochs, "")
 	nodes, _, err := s.ListActiveEdgeNodes(candidate.EdgeGroupID)
-	if err != nil || len(nodes) != 1 || nodes[0].RouteBundleVersion != "legacy" {
-		t.Fatalf("phase2 must leave legacy routing authoritative: nodes=%+v err=%v", nodes, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(nodes) != 1 || nodes[0].RouteBundleVersion != "legacy"), "phase2 must leave legacy routing authoritative: nodes=%+v err=%v", nodes, err)
 	readObserved := func() ([]model.EdgeNode, model.EdgeActivationState, error) {
 		tx, err := s.db.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 		if err != nil {
@@ -61,9 +58,7 @@ func TestEdgeActivationPhasedCutoverAndCrashReplay(t *testing.T) {
 		t.Helper()
 		var raw []byte
 		err := s.db.QueryRowContext(t.Context(), `SELECT nodes FROM fugue_passive_asn.route_inventory_v1()`).Scan(&raw)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			t.Fatal(err)
-		}
+		testkit.Require(t, !(err != nil && !errors.Is(err, sql.ErrNoRows)), err)
 		return raw
 	}
 	if observed, activation, err := readObserved(); err != nil || len(observed) != 1 ||
@@ -92,12 +87,8 @@ func TestEdgeActivationPhasedCutoverAndCrashReplay(t *testing.T) {
 		t.Fatal("fresh legacy inventory in the current generation was still visible under the active epoch")
 	}
 	nodes, _, err = s.ListActiveEdgeNodes(candidate.EdgeGroupID)
-	if err != nil || len(nodes) != 1 || !nodes[0].Healthy || nodes[0].RouteBundleVersion != "routegen-current" {
-		t.Fatalf("phase3 did not atomically select candidate: nodes=%+v err=%v", nodes, err)
-	}
-	if len(state.Receipts) != 3 || state.RouteAuthority != model.EdgeRouteAuthorityActiveEpoch || state.SoakStartedAt == nil {
-		t.Fatalf("cutover receipt state drifted: %+v", state)
-	}
+	testkit.Requiref(t, !(err != nil || len(nodes) != 1 || !nodes[0].Healthy || nodes[0].RouteBundleVersion != "routegen-current"), "phase3 did not atomically select candidate: nodes=%+v err=%v", nodes, err)
+	testkit.Requiref(t, !(len(state.Receipts) != 3 || state.RouteAuthority != model.EdgeRouteAuthorityActiveEpoch || state.SoakStartedAt == nil), "cutover receipt state drifted: %+v", state)
 	if observed, activation, err := readObserved(); err != nil || len(observed) != 1 ||
 		observed[0].ID != candidate.EdgeID || observed[0].RouteBundleVersion != "routegen-current" ||
 		observed[0].TokenHash != "" || activation.Generation != state.Generation || activation.RouteAuthority != model.EdgeRouteAuthorityActiveEpoch {
@@ -122,9 +113,7 @@ func TestEdgeActivationPhasedCutoverAndCrashReplay(t *testing.T) {
 
 	reopened := newStoreTestDatabase(t, path)
 	replayed, err := reopened.GetEdgeActivationState()
-	if err != nil || replayed.Generation != state.Generation || replayed.Phase != state.Phase || len(replayed.Receipts) != len(state.Receipts) {
-		t.Fatalf("durable activation replay drifted: state=%+v err=%v", replayed, err)
-	}
+	testkit.Requiref(t, !(err != nil || replayed.Generation != state.Generation || replayed.Phase != state.Phase || len(replayed.Receipts) != len(state.Receipts)), "durable activation replay drifted: state=%+v err=%v", replayed, err)
 	state = advanceEdgeActivationTest(t, reopened, replayed, model.EdgeActivationPhaseEnforced, expected, nil, "api-generation-7")
 	if raw := readProjected(reopened); raw != nil {
 		t.Fatal("previous activation generation was still visible")
@@ -132,9 +121,7 @@ func TestEdgeActivationPhasedCutoverAndCrashReplay(t *testing.T) {
 	if _, _, err := reopened.UpdateEdgeHeartbeat(legacy); !isEdgeFlatWriteFence(err) {
 		t.Fatalf("phase4 must fence legacy route-health writes, got %v", err)
 	}
-	if state.Phase != model.EdgeActivationPhaseEnforced || len(state.Receipts) != 4 {
-		t.Fatalf("enforced state drifted: %+v", state)
-	}
+	testkit.Requiref(t, !(state.Phase != model.EdgeActivationPhaseEnforced || len(state.Receipts) != 4), "enforced state drifted: %+v", state)
 }
 
 func isEdgeFlatWriteFence(err error) bool {

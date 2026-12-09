@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestComparePlatformRouteSnapshotsReportsSemanticDrift(t *testing.T) {
@@ -28,9 +29,7 @@ func TestComparePlatformRouteSnapshotsReportsSemanticDrift(t *testing.T) {
 	}
 	result, err := comparePlatformRouteSnapshots(source, artifact)
 	mustNoErr(t, err)
-	if result.Equivalent || result.MatchingRouteCount != 0 || len(result.Differences) != 3 {
-		t.Fatalf("unexpected comparison: %+v", result)
-	}
+	testkit.Requiref(t, !(result.Equivalent || result.MatchingRouteCount != 0 || len(result.Differences) != 3), "unexpected comparison: %+v", result)
 	if result.Differences[2].Kind != "changed" || !reflect.DeepEqual(result.Differences[2].Fields, []string{"upstream_url"}) {
 		t.Fatalf("changed route was not reported precisely: %+v", result.Differences[2])
 	}
@@ -43,9 +42,7 @@ func TestComparePlatformRouteSnapshotsIgnoresIdentityTimestamps(t *testing.T) {
 	left.CreatedAt = time.Now().UTC()
 	right.UpdatedAt = left.CreatedAt.Add(time.Hour)
 	result, err := comparePlatformRouteSnapshots(model.EdgeRouteIntentSnapshot{Routes: []model.EdgeRouteIntent{left}}, model.EdgeRouteIntentSnapshot{Routes: []model.EdgeRouteIntent{right}})
-	if err != nil || !result.Equivalent || result.MatchingRouteCount != 1 {
-		t.Fatalf("representation-only changes should compare equal: %+v %v", result, err)
-	}
+	testkit.Requiref(t, !(err != nil || !result.Equivalent || result.MatchingRouteCount != 1), "representation-only changes should compare equal: %+v %v", result, err)
 }
 
 func TestComparePlatformRouteSnapshotsPreservesPathsAndNestedSemantics(t *testing.T) {
@@ -57,16 +54,12 @@ func TestComparePlatformRouteSnapshotsPreservesPathsAndNestedSemantics(t *testin
 	changed.Upstreams = []model.EdgeRouteUpstream{{UpstreamURL: "http://candidate", Weight: 10}}
 	changed.ExcludedEdgeIDs = []string{"edge-test"}
 	result, err := comparePlatformRouteSnapshots(source, model.EdgeRouteIntentSnapshot{Routes: []model.EdgeRouteIntent{changed, base}})
-	if err != nil || result.MatchingRouteCount != 1 || len(result.Differences) != 1 || result.Differences[0].PathPrefix != "/api" ||
-		!reflect.DeepEqual(result.Differences[0].Fields, []string{"excluded_edge_ids", "upstreams"}) {
-		t.Fatalf("path or nested route semantics lost: %+v %v", result, err)
-	}
+	testkit.Requiref(t, !(err != nil || result.MatchingRouteCount != 1 || len(result.Differences) != 1 || result.Differences[0].PathPrefix != "/api" ||
+		!reflect.DeepEqual(result.Differences[0].Fields, []string{"excluded_edge_ids", "upstreams"})), "path or nested route semantics lost: %+v %v", result, err)
 	source.TLSAllowlist = []model.EdgeTLSAllowlistEntry{{Hostname: "route.example"}}
 	source.CachePolicies = []model.CachePolicy{{ID: "test-cache"}}
 	result, err = comparePlatformRouteSnapshots(source, model.EdgeRouteIntentSnapshot{Routes: source.Routes})
-	if err != nil || result.Equivalent || result.MatchingRouteCount != 2 || !reflect.DeepEqual(result.SnapshotDifferences, []string{"tls_allowlist", "cache_policies"}) {
-		t.Fatalf("non-route drift was hidden: %+v %v", result, err)
-	}
+	testkit.Requiref(t, !(err != nil || result.Equivalent || result.MatchingRouteCount != 2 || !reflect.DeepEqual(result.SnapshotDifferences, []string{"tls_allowlist", "cache_policies"})), "non-route drift was hidden: %+v %v", result, err)
 	for _, duplicate := range []model.EdgeRouteIntentSnapshot{
 		{Routes: []model.EdgeRouteIntent{base, base}},
 		{Routes: []model.EdgeRouteIntent{{Hostname: ""}}},
@@ -84,12 +77,8 @@ func TestRouteMigrationCachePolicyIdentityAndNestedSemantics(t *testing.T) {
 	beforeSource := platformconfig.CloneCachePolicies(source.CachePolicies)
 	beforeArtifact := platformconfig.CloneCachePolicies(artifact.CachePolicies)
 	result, err := comparePlatformRouteSnapshots(source, artifact)
-	if err != nil || !result.Equivalent || len(result.SnapshotDifferences) != 0 {
-		t.Fatalf("compiler collection normalization changed cache semantics: %+v %v", result, err)
-	}
-	if !reflect.DeepEqual(source.CachePolicies, beforeSource) || !reflect.DeepEqual(artifact.CachePolicies, beforeArtifact) {
-		t.Fatal("comparison mutated a captured snapshot")
-	}
+	testkit.Requiref(t, !(err != nil || !result.Equivalent || len(result.SnapshotDifferences) != 0), "compiler collection normalization changed cache semantics: %+v %v", result, err)
+	testkit.Require(t, !(!reflect.DeepEqual(source.CachePolicies, beforeSource) || !reflect.DeepEqual(artifact.CachePolicies, beforeArtifact)), "comparison mutated a captured snapshot")
 	for _, scenario := range []string{"ttl", "nested order", "missing policy", "extra policy"} {
 		t.Run(scenario, func(t *testing.T) {
 			changed := model.EdgeRouteIntentSnapshot{CachePolicies: platformconfig.CloneCachePolicies(artifact.CachePolicies)}
@@ -105,9 +94,7 @@ func TestRouteMigrationCachePolicyIdentityAndNestedSemantics(t *testing.T) {
 				changed.CachePolicies = append(changed.CachePolicies, model.CachePolicy{ID: "extra", Kind: model.CachePolicyKindDisabled})
 			}
 			result, err := comparePlatformRouteSnapshots(source, changed)
-			if err != nil || result.Equivalent || !reflect.DeepEqual(result.SnapshotDifferences, []string{"cache_policies"}) {
-				t.Fatalf("cache behavior change hidden: %+v %v", result, err)
-			}
+			testkit.Requiref(t, !(err != nil || result.Equivalent || !reflect.DeepEqual(result.SnapshotDifferences, []string{"cache_policies"})), "cache behavior change hidden: %+v %v", result, err)
 		})
 	}
 	for _, policies := range [][]model.CachePolicy{{{ID: ""}}, {{ID: " a"}}, {{ID: "duplicate"}, {ID: "DUPLICATE"}}} {
@@ -129,9 +116,7 @@ func TestRouteMigrationCachePolicyIdentityAndNestedSemantics(t *testing.T) {
 	second := model.CachePolicy{ID: "html-b", Kind: model.CachePolicyKindHTMLDocuments, TTLSeconds: 60}
 	result, err = comparePlatformRouteSnapshots(model.EdgeRouteIntentSnapshot{CachePolicies: []model.CachePolicy{first, second}},
 		model.EdgeRouteIntentSnapshot{CachePolicies: []model.CachePolicy{second, first}})
-	if err != nil || result.Equivalent || !reflect.DeepEqual(result.SnapshotDifferences, []string{"cache_policies"}) {
-		t.Fatalf("implicit HTML fallback precedence was lost: %+v %v", result, err)
-	}
+	testkit.Requiref(t, !(err != nil || result.Equivalent || !reflect.DeepEqual(result.SnapshotDifferences, []string{"cache_policies"})), "implicit HTML fallback precedence was lost: %+v %v", result, err)
 }
 
 func TestRouteMigrationEmptyExclusionLifecycleEquivalence(t *testing.T) {
@@ -153,12 +138,8 @@ func TestRouteMigrationEmptyExclusionLifecycleEquivalence(t *testing.T) {
 			b := a
 			b.ExclusionLifecycle = scenario.right
 			result, err := comparePlatformRouteSnapshots(model.EdgeRouteIntentSnapshot{Routes: []model.EdgeRouteIntent{a}}, model.EdgeRouteIntentSnapshot{Routes: []model.EdgeRouteIntent{b}})
-			if err != nil || result.Equivalent != scenario.equal {
-				t.Fatalf("unsafe lifecycle comparison: %+v %v", result, err)
-			}
-			if !scenario.equal && (len(result.Differences) != 1 || !reflect.DeepEqual(result.Differences[0].Fields, []string{"exclusion_lifecycle"})) {
-				t.Fatalf("lifecycle difference hidden: %+v", result)
-			}
+			testkit.Requiref(t, !(err != nil || result.Equivalent != scenario.equal), "unsafe lifecycle comparison: %+v %v", result, err)
+			testkit.Requiref(t, !(!scenario.equal && (len(result.Differences) != 1 || !reflect.DeepEqual(result.Differences[0].Fields, []string{"exclusion_lifecycle"}))), "lifecycle difference hidden: %+v", result)
 		})
 	}
 	base := model.EdgeRouteIntent{Hostname: "route.example.test", ExclusionLifecycle: model.EdgeExclusionLifecycleClear}
@@ -176,15 +157,11 @@ func TestRouteMigrationEmptyExclusionLifecycleEquivalence(t *testing.T) {
 			changed.ExclusionExpiresAt = &at
 		}
 		result, err := comparePlatformRouteSnapshots(model.EdgeRouteIntentSnapshot{Routes: []model.EdgeRouteIntent{base}}, model.EdgeRouteIntentSnapshot{Routes: []model.EdgeRouteIntent{changed}})
-		if err != nil || result.Equivalent || len(result.Differences) != 1 {
-			t.Fatalf("exclusion field %s was lost: %+v %v", field, result, err)
-		}
+		testkit.Requiref(t, !(err != nil || result.Equivalent || len(result.Differences) != 1), "exclusion field %s was lost: %+v %v", field, result, err)
 		found := false
 		for _, difference := range result.Differences[0].Fields {
 			found = found || difference == field
 		}
-		if !found {
-			t.Fatalf("missing exclusion field diagnostic %s: %+v", field, result)
-		}
+		testkit.Requiref(t, found, "missing exclusion field diagnostic %s: %+v", field, result)
 	}
 }

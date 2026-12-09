@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/api/internal/dynamicquality"
+	"fugue/internal/testkit"
 )
 
 func TestDynamicQualityCachedReceiptDoesNotOutliveRouteProof(t *testing.T) {
@@ -17,9 +18,7 @@ func TestDynamicQualityCachedReceiptDoesNotOutliveRouteProof(t *testing.T) {
 	selection, deadline, err := compileBoundPhysicalQualitySelectionWithDeadline(receipt, captured)
 	mustNoErr(t, err)
 	wantDeadline := captured.Add(time.Duration(route.Policy.EvidenceMaxAgeSeconds)*time.Second - time.Second)
-	if !deadline.Equal(wantDeadline) {
-		t.Fatalf("quality evidence deadline=%s want=%s; historical route lease must not shorten quality lifetime", deadline, wantDeadline)
-	}
+	testkit.Requiref(t, deadline.Equal(wantDeadline), "quality evidence deadline=%s want=%s; historical route lease must not shorten quality lifetime", deadline, wantDeadline)
 	raw, err := json.Marshal(receipt)
 	mustNoErr(t, err)
 	entry := dynamicQualityEntry{ContextDigest: "same", Compiled: compiledPhysicalDNSSelection{Selection: selection, Evidence: raw, ProofFreshUntil: deadline}}
@@ -30,9 +29,7 @@ func TestDynamicQualityCachedReceiptDoesNotOutliveRouteProof(t *testing.T) {
 			t.Fatalf("still-valid historical quality receipt rejected at %s: %s", at, reason)
 		}
 		verified, err := compileBoundPhysicalQualitySelection(receipt, at)
-		if err != nil || !reflect.DeepEqual(verified, selection) {
-			t.Fatalf("deadline disagrees with unchanged publication semantics at %s: %v", at, err)
-		}
+		testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(verified, selection)), "deadline disagrees with unchanged publication semantics at %s: %v", at, err)
 	}
 	later := deadline.Add(time.Nanosecond)
 	if _, _, reason := state.UsableSelection("query", "same", nil, route.Policy, later); reason != "network_evidence_unavailable" {

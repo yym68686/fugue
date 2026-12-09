@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestPresentImageLocationsFallsBackWhenAppScopedEvidenceIsExpired(t *testing.T) {
@@ -49,7 +50,5 @@ func TestPresentImageLocationsFallsBackWhenAppScopedEvidenceIsExpired(t *testing
 	}
 	locations, err := svc.presentImageLocations(model.App{ID: "app_current", TenantID: "tenant_shared"}, imageRef)
 	mustNoErr(t, err)
-	if len(locations) != 1 || locations[0].ClusterNodeName != "worker-fresh" {
-		t.Fatalf("expected fresh tenant-scoped fallback, got %+v", locations)
-	}
+	testkit.Requiref(t, !(len(locations) != 1 || locations[0].ClusterNodeName != "worker-fresh"), "expected fresh tenant-scoped fallback, got %+v", locations)
 }

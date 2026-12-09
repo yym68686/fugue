@@ -14,6 +14,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
+	"fugue/internal/testkit"
 )
 
 func TestReleaseConvergenceBindsAllMembersAndAdvancesExpectationRevision(t *testing.T) {
@@ -25,9 +26,7 @@ func TestReleaseConvergencePostgresIntegration(t *testing.T) {
 		t.Skip("set FUGUE_TEST_DATABASE_URL for disposable Postgres")
 	}
 	u, err := url.Parse(address)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("requires a disposable loopback fugue_test database")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires a disposable loopback fugue_test database")
 	testReleaseConvergenceBinding(t, address)
 }
 func testReleaseConvergenceBinding(t *testing.T, address string) {
@@ -115,19 +114,13 @@ func testReleaseConvergenceBinding(t *testing.T, address string) {
 			return state.GetPlatformArtifact(id)
 		})
 		binding := server.platformConvergenceBindingWithReader(set, reader)
-		if binding == nil || !reflect.DeepEqual(binding, server.platformConvergenceBinding(set)) {
-			t.Fatal("read reuse changed convergence binding", binding)
-		}
+		testkit.Require(t, !(binding == nil || !reflect.DeepEqual(binding, server.platformConvergenceBinding(set))), "read reuse changed convergence binding", binding)
 		for _, artifact := range []model.PlatformArtifact{compiled.ReleaseArtifact, compiled.RouteArtifact, compiled.DNSArtifact, compiled.TLSArtifact} {
-			if reads[artifact.ID] != 1 {
-				t.Fatalf("convergence reread artifact %s: %v", artifact.ArtifactKind, reads)
-			}
+			testkit.Requiref(t, reads[artifact.ID] == 1, "convergence reread artifact %s: %v", artifact.ArtifactKind, reads)
 		}
 	}
 	again := prepare(shadow)
-	if len(sets) != 3 || !reflect.DeepEqual(sets, again) {
-		t.Fatal("same-release preparation was not idempotent")
-	}
+	testkit.Require(t, !(len(sets) != 3 || !reflect.DeepEqual(sets, again)), "same-release preparation was not idempotent")
 	report := func(set model.PlatformExpectedConsumerSet, r model.PlatformArtifactRelease, sequence int64) {
 		t.Helper()
 		child, err := server.consumerAssignmentChild(compiled.ReleaseArtifact, set.ArtifactKind)
@@ -168,24 +161,16 @@ func testReleaseConvergenceBinding(t *testing.T, address string) {
 		t.Fatal("exact complete shadow evidence rejected", gate)
 	}
 	gray := release("gray")
-	if gray.FencingToken >= shadow.FencingToken {
-		t.Fatal("fixture did not exercise independent lower lane fence")
-	}
-	if gray.ID == shadow.ID || gray.LaneKey == shadow.LaneKey {
-		t.Fatal("release authority did not change")
-	}
+	testkit.Require(t, gray.FencingToken < shadow.FencingToken, "fixture did not exercise independent lower lane fence")
+	testkit.Require(t, !(gray.ID == shadow.ID || gray.LaneKey == shadow.LaneKey), "release authority did not change")
 	if gate := server.validateReleaseSetConvergence(context.Background(), compiled.ReleaseArtifact); gate.Pass {
 		t.Fatal("old shadow expectations authorized new gray release")
 	}
-	if server.platformConvergenceBinding(sets[0]) != nil {
-		t.Fatal("old active channel retained current convergence authority")
-	}
+	testkit.Require(t, server.platformConvergenceBinding(sets[0]) == nil, "old active channel retained current convergence authority")
 	graySets := prepare(gray)
 	for _, set := range graySets {
 		for _, prior := range sets {
-			if set.Revision <= prior.Revision {
-				t.Fatal("new release expectation revision did not advance")
-			}
+			testkit.Require(t, set.Revision > prior.Revision, "new release expectation revision did not advance")
 		}
 	}
 	if gate := server.validateReleaseSetConvergence(context.Background(), compiled.ReleaseArtifact); gate.Pass {
@@ -213,13 +198,9 @@ func testReleaseConvergenceBinding(t *testing.T, address string) {
 	if gate := server.validateReleaseSetConvergence(context.Background(), compiled.ReleaseArtifact); !gate.Pass {
 		t.Fatal("current topology receipts rejected", gate)
 	}
-	if !reflect.DeepEqual(changed, prepare(gray)) {
-		t.Fatal("changed topology preparation not idempotent")
-	}
+	testkit.Require(t, reflect.DeepEqual(changed, prepare(gray)), "changed topology preparation not idempotent")
 	for _, prior := range sets {
 		stored, err := state.GetPlatformExpectedConsumerSet(prior.ID)
-		if err != nil || !equalJSONProjection(t, prior, stored) {
-			t.Fatal("historical expectation mutated", err)
-		}
+		testkit.Require(t, !(err != nil || !equalJSONProjection(t, prior, stored)), "historical expectation mutated", err)
 	}
 }

@@ -16,6 +16,7 @@ import (
 
 	"fugue/internal/platformconfig"
 
+	"fugue/internal/testkit"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 )
@@ -84,9 +85,7 @@ func TestSharedInputProfileStream(t *testing.T) {
 	var source *Store
 	if dsn := os.Getenv("FUGUE_PROFILE_SOURCE_DATABASE_URL"); dsn != "" {
 		u, err := url.Parse(dsn)
-		if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-			t.Fatal("offline loopback source only")
-		}
+		testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "offline loopback source only")
 		db, err := openPostgresDatabase(dsn)
 		mustNoErr(t, err)
 		defer db.Close()
@@ -110,9 +109,7 @@ func TestSharedInputProfileStream(t *testing.T) {
 			n = uint32(len(raw))
 		} else {
 			mustNoErr(t, binary.Read(os.Stdin, binary.BigEndian, &n))
-			if n < 1 || n > 200<<20 {
-				t.Fatal("sample outside bound")
-			}
+			testkit.Require(t, !(n < 1 || n > 200<<20), "sample outside bound")
 			raw = make([]byte, n)
 			if _, err := io.ReadFull(os.Stdin, raw); err != nil {
 				t.Fatal(err)
@@ -155,26 +152,16 @@ func TestSharedInputProfileStream(t *testing.T) {
 		mustNoErr(t, err)
 		readTime := time.Since(start)
 		var rebuilt bytes.Buffer
-		if platformconfig.WriteRuntimeSnapshot(&rebuilt, got) != nil || !bytes.Equal(rebuilt.Bytes(), raw) {
-			t.Fatal("roundtrip bytes differ")
-		}
+		testkit.Require(t, !(platformconfig.WriteRuntimeSnapshot(&rebuilt, got) != nil || !bytes.Equal(rebuilt.Bytes(), raw)), "roundtrip bytes differ")
 		start = time.Now()
 		_, err = s.GetPlatformCompilerInputDNSSelections(digest, func(CompilerDNSSelectionSummary) bool { return false })
 		mustNoErr(t, err)
 		selectTime := time.Since(start)
 		var packs, objects, recipes, relations int64
-		if err = s.db.QueryRow(`SELECT COALESCE(sum(octet_length(data)),0) FROM fugue_platform_input_shared_packs`).Scan(&packs); err != nil {
-			t.Fatal(err)
-		}
-		if err = s.db.QueryRow(`SELECT count(*) FROM fugue_platform_input_shared_objects`).Scan(&objects); err != nil {
-			t.Fatal(err)
-		}
-		if err = s.db.QueryRow(`SELECT COALESCE(sum(octet_length(recipe)),0) FROM fugue_platform_input_shared_recipes`).Scan(&recipes); err != nil {
-			t.Fatal(err)
-		}
-		if err = s.db.QueryRow(`SELECT sum(pg_total_relation_size(t::regclass)) FROM unnest(ARRAY['fugue_platform_input_shared_packs','fugue_platform_input_shared_objects','fugue_platform_input_shared_recipes','fugue_platform_input_shared_refs','fugue_platform_input_chunks','fugue_platform_input_manifests']) t`).Scan(&relations); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, s.db.QueryRow(`SELECT COALESCE(sum(octet_length(data)),0) FROM fugue_platform_input_shared_packs`).Scan(&packs))
+		testkit.NoErr(t, s.db.QueryRow(`SELECT count(*) FROM fugue_platform_input_shared_objects`).Scan(&objects))
+		testkit.NoErr(t, s.db.QueryRow(`SELECT COALESCE(sum(octet_length(recipe)),0) FROM fugue_platform_input_shared_recipes`).Scan(&recipes))
+		testkit.NoErr(t, s.db.QueryRow(`SELECT sum(pg_total_relation_size(t::regclass)) FROM unnest(ARRAY['fugue_platform_input_shared_packs','fugue_platform_input_shared_objects','fugue_platform_input_shared_recipes','fugue_platform_input_shared_refs','fugue_platform_input_chunks','fugue_platform_input_manifests']) t`).Scan(&relations))
 		t.Logf("sample=%d logical=%d v2_envelope_bytes=%d cumulative_pack_bytes=%d cumulative_objects=%d cumulative_recipe_bytes=%d allocated_shared_relations=%d v2_encode=%s v3_write=%s full_read=%s omitted_all_read=%s cache_present=%t", sample, n, v2, packs, objects, recipes, relations, v2Time, writeTime, readTime, selectTime, s.compilerDNSInputs.Get(digest) != nil)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestOrphanBlobGrantFitsCompleteTaskClaimBound(t *testing.T) {
@@ -29,9 +30,7 @@ func TestOrphanBlobGrantFitsCompleteTaskClaimBound(t *testing.T) {
 			if len(digests) >= 1024 {
 				t.Fatalf("entry count alone did not bound a 64 KiB task: %d", len(digests))
 			}
-			if padding < 48*1024 && len(digests) == 0 {
-				t.Fatal("empty grant despite available budget")
-			}
+			testkit.Require(t, !(padding < 48*1024 && len(digests) == 0), "empty grant despite available budget")
 		})
 	}
 }
@@ -136,9 +135,7 @@ func TestOrderCandidatesParentsFirstBeforeApplyingTargetLimit(t *testing.T) {
 	}
 
 	got := OrderCandidatesParentsFirst(candidates)
-	if len(got) != 2 || got[0].Target != "deleted-parent" || got[1].Target != childDigest {
-		t.Fatalf("candidate order = %+v, want parent before larger child", got)
-	}
+	testkit.Requiref(t, !(len(got) != 2 || got[0].Target != "deleted-parent" || got[1].Target != childDigest), "candidate order = %+v, want parent before larger child", got)
 }
 
 func TestSelectCandidatesKeepsImageAliasesTogether(t *testing.T) {
@@ -152,9 +149,7 @@ func TestSelectCandidatesKeepsImageAliasesTogether(t *testing.T) {
 	}
 
 	got := SelectCandidatesWithGraphClosure(candidates, 1)
-	if len(got) != 2 || got[0].Digest != digest || got[1].Digest != digest {
-		t.Fatalf("selected candidates split an image alias group: %+v", got)
-	}
+	testkit.Requiref(t, !(len(got) != 2 || got[0].Digest != digest || got[1].Digest != digest), "selected candidates split an image alias group: %+v", got)
 }
 
 func TestSelectCandidatesWithGraphClosureUsesSoftLimit(t *testing.T) {
@@ -184,7 +179,5 @@ func TestSelectCandidatesWithGraphClosureUsesSoftLimit(t *testing.T) {
 	}
 
 	got := SelectCandidatesWithGraphClosure(candidates, 1)
-	if len(got) != 2 || got[0].Target != "deleted-parent" || got[1].Target != childDigest {
-		t.Fatalf("selected candidates = %+v, want complete parent graph despite limit", got)
-	}
+	testkit.Requiref(t, !(len(got) != 2 || got[0].Target != "deleted-parent" || got[1].Target != childDigest), "selected candidates = %+v, want complete parent graph despite limit", got)
 }

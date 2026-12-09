@@ -2,6 +2,7 @@ package edgequality
 
 import (
 	"encoding/json"
+	"fugue/internal/testkit"
 	"reflect"
 	"strings"
 	"testing"
@@ -13,16 +14,12 @@ func historicalFixture(t *testing.T) (Snapshot, DNSBinding) {
 	old := failureAwareFixture()
 	old.Policy.Version = ComparableDeliveryPolicyVersion
 	receipt, err := Capture(old)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	digest := "sha256:" + strings.Repeat("a", 64)
 	binding := DNSBinding{ReceiptID: "original-answer", LoadedDigest: digest, PolicyDigest: digest, Hostname: old.Hostname,
 		Scope: old.Scope, CurrentEdgeID: old.CurrentEdgeID, ObservedAt: old.CapturedAt, ReplayMatched: true, WriteSucceeded: true}
 	selection, err := CompileSelection(receipt, binding, old.CapturedAt)
-	if err != nil || selection.PrimaryEdgeID != "edge-b" {
-		t.Fatal(selection, err)
-	}
+	testkit.Require(t, !(err != nil || selection.PrimaryEdgeID != "edge-b"), selection, err)
 	snapshot := old
 	snapshot.Policy = DefaultPairedContinuityPolicy()
 	snapshot.CapturedAt = old.CapturedAt.Add(48 * time.Hour)
@@ -42,21 +39,15 @@ func TestHistoricalQualityReplaysOriginalPolicyWithoutNewProbeRounds(t *testing.
 	snapshot, binding := historicalFixture(t)
 	for i := 0; i < 3; i++ {
 		receipt, err := Capture(snapshot)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		if receipt.Result.QualityState != "retained" || receipt.Result.History == nil || receipt.Result.ProposedEdgeID != "edge-b" || len(receipt.Result.Comparisons) != 0 {
 			t.Fatal("old comparison lost or converted to new measurements", receipt.Result)
 		}
 		selection, err := CompileSelection(receipt, binding, snapshot.CapturedAt)
-		if err != nil || selection.History.PolicyVersion != ComparableDeliveryPolicyVersion || !selection.QualityObservedAt.Equal(snapshot.HistoricalEvidence.Selection.CapturedAt) {
-			t.Fatal("history renewed, reinterpreted or publication blocked", selection, err)
-		}
+		testkit.Require(t, !(err != nil || selection.History.PolicyVersion != ComparableDeliveryPolicyVersion || !selection.QualityObservedAt.Equal(snapshot.HistoricalEvidence.Selection.CapturedAt)), "history renewed, reinterpreted or publication blocked", selection, err)
 		raw, _ := json.Marshal(receipt)
 		var replayed Receipt
-		if json.Unmarshal(raw, &replayed) != nil {
-			t.Fatal("round trip")
-		}
+		testkit.Require(t, json.Unmarshal(raw, &replayed) == nil, "round trip")
 		if _, err := Replay(replayed); err != nil {
 			t.Fatal("history not restart replayable", err)
 		}
@@ -87,20 +78,14 @@ func TestHistoricalOrderReadmitsRecoveredUnmeasuredCandidate(t *testing.T) {
 			snapshot.Candidates[1].ServingBlockedReason = "dns_admission_suspended"
 		}
 		receipt, err := Capture(snapshot)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		selection, err := CompileSelection(receipt, binding, snapshot.CapturedAt)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		want := []string{"edge-b", "edge-a", "edge-c"}
 		if suspended {
 			want = []string{"edge-a", "edge-c"}
 		}
-		if !reflect.DeepEqual(selection.OrderedEdgeIDs, want) {
-			t.Fatal("recovery required new measurements or bypassed suspension", selection)
-		}
+		testkit.Require(t, reflect.DeepEqual(selection.OrderedEdgeIDs, want), "recovery required new measurements or bypassed suspension", selection)
 	}
 }
 
@@ -117,9 +102,7 @@ func TestFreshComparableQualityTakesPrecedenceOverHistory(t *testing.T) {
 	// Direct comparator fixture, as in network_continuity_test.go: complete
 	// attested report validation has independent signed-protocol coverage.
 	result := evaluateNetwork(fresh)
-	if result.QualityState != "measured" || result.History != nil || result.ProposedEdgeID != "edge-b" {
-		t.Fatal("old history replaced fresh comparable evidence", result)
-	}
+	testkit.Require(t, !(result.QualityState != "measured" || result.History != nil || result.ProposedEdgeID != "edge-b"), "old history replaced fresh comparable evidence", result)
 }
 
 func TestHistoricalQualityCannotBypassCurrentGatesOrChangeContext(t *testing.T) {
@@ -164,15 +147,11 @@ func TestSharedHistoricalOrderRequiresEveryServiceOwner(t *testing.T) {
 				old.Observations[j].Hostname = host
 			}
 			original, err := Capture(old)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			originalBinding := currentBinding
 			originalBinding.Hostname, originalBinding.ObservedAt = "alias.example.test", old.CapturedAt
 			selection, err := CompileSelection(original, originalBinding, old.CapturedAt)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			snapshot.Hostname, snapshot.DNSHostname = host, "alias.example.test"
 			snapshot.HistoricalEvidence.Receipt, snapshot.HistoricalEvidence.Selection = original, selection
 			snapshot.ActualDNSReceipt = json.RawMessage(`{"shared":"actual-dns"}`)
@@ -180,30 +159,18 @@ func TestSharedHistoricalOrderRequiresEveryServiceOwner(t *testing.T) {
 				snapshot.HistoricalEvidence = nil
 			}
 			child, err := Capture(snapshot)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			children = append(children, child)
 			binding = currentBinding
 			binding.Hostname = "alias.example.test"
 		}
 		root, err := ServiceConsensusSnapshot("alias.example.test", children)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		receipt, err := Capture(root)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		selection, err := CompileSelection(receipt, binding, root.CapturedAt)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if complete && (selection.PrimaryEdgeID != "edge-b" || selection.History == nil) {
-			t.Fatal("shared history lost", selection)
-		}
-		if !complete && (selection.PrimaryEdgeID != "edge-a" || selection.History != nil) {
-			t.Fatal("one owner lent quality evidence to another", selection)
-		}
+		testkit.NoErr(t, err)
+		testkit.Require(t, !(complete && (selection.PrimaryEdgeID != "edge-b" || selection.History == nil)), "shared history lost", selection)
+		testkit.Require(t, !(!complete && (selection.PrimaryEdgeID != "edge-a" || selection.History != nil)), "one owner lent quality evidence to another", selection)
 	}
 }

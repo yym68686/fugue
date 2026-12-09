@@ -9,6 +9,7 @@ import (
 	"fugue/internal/runtime"
 	"fugue/internal/sourceimport"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestRewriteComposeEnvironmentRewritesInternalServiceHosts(t *testing.T) {
@@ -38,12 +39,8 @@ func TestProjectScopedManagedPostgresServiceNameAvoidsReusedProjectCollisions(t 
 	service := sourceimport.ComposeService{Name: "api"}
 	first := projectScopedManagedPostgresServiceName("project_123", service, nil)
 	second := projectScopedManagedPostgresServiceName("project_456", service, nil)
-	if first == "" || second == "" {
-		t.Fatalf("expected generated project-scoped service names, got %q and %q", first, second)
-	}
-	if first == second {
-		t.Fatalf("expected different projects to use different managed postgres services, both were %q", first)
-	}
+	testkit.Requiref(t, !(first == "" || second == ""), "expected generated project-scoped service names, got %q and %q", first, second)
+	testkit.Requiref(t, first != second, "expected different projects to use different managed postgres services, both were %q", first)
 	if got := projectScopedManagedPostgresServiceName("project_123", service, &model.AppPostgresSpec{ServiceName: "custom-db"}); got != "" {
 		t.Fatalf("expected explicit postgres override to be preserved, generated %q", got)
 	}
@@ -117,29 +114,17 @@ func TestBuildQueuedGitHubSourcePreservesComposeMetadata(t *testing.T) {
 		"api",
 	)
 	mustNoErr(t, err)
-	if source.ImageNameSuffix != "api" {
-		t.Fatalf("expected image suffix api, got %q", source.ImageNameSuffix)
-	}
-	if source.ComposeService != "api" {
-		t.Fatalf("expected compose service api, got %q", source.ComposeService)
-	}
+	testkit.Requiref(t, source.ImageNameSuffix == "api", "expected image suffix api, got %q", source.ImageNameSuffix)
+	testkit.Requiref(t, source.ComposeService == "api", "expected compose service api, got %q", source.ComposeService)
 }
 
 func TestBuildQueuedImageSourcePreservesComposeMetadata(t *testing.T) {
 	source, err := buildQueuedImageSource("redis:7-alpine", "redis", "redis")
 	mustNoErr(t, err)
-	if source.Type != model.AppSourceTypeDockerImage {
-		t.Fatalf("expected image source type %q, got %q", model.AppSourceTypeDockerImage, source.Type)
-	}
-	if source.ImageRef != "redis:7-alpine" {
-		t.Fatalf("expected image ref redis:7-alpine, got %q", source.ImageRef)
-	}
-	if source.ImageNameSuffix != "redis" {
-		t.Fatalf("expected image suffix redis, got %q", source.ImageNameSuffix)
-	}
-	if source.ComposeService != "redis" {
-		t.Fatalf("expected compose service redis, got %q", source.ComposeService)
-	}
+	testkit.Requiref(t, source.Type == model.AppSourceTypeDockerImage, "expected image source type %q, got %q", model.AppSourceTypeDockerImage, source.Type)
+	testkit.Requiref(t, source.ImageRef == "redis:7-alpine", "expected image ref redis:7-alpine, got %q", source.ImageRef)
+	testkit.Requiref(t, source.ImageNameSuffix == "redis", "expected image suffix redis, got %q", source.ImageNameSuffix)
+	testkit.Requiref(t, source.ComposeService == "redis", "expected compose service redis, got %q", source.ComposeService)
 }
 
 func TestImportResolvedGitHubTopologyHydratesGitHubRevisionMetadata(t *testing.T) {
@@ -193,15 +178,9 @@ func TestImportResolvedGitHubTopologyHydratesGitHubRevisionMetadata(t *testing.T
 		t.Fatalf("expected one operation, got %d", len(result.Operations))
 	}
 	source := result.Operations[0].DesiredSource
-	if source == nil {
-		t.Fatal("expected operation desired source")
-	}
-	if source.CommitSHA != commitSHA {
-		t.Fatalf("expected desired source commit %q, got %q", commitSHA, source.CommitSHA)
-	}
-	if source.CommitCommittedAt != committedAt {
-		t.Fatalf("expected desired source committed at %q, got %q", committedAt, source.CommitCommittedAt)
-	}
+	testkit.Require(t, source != nil, "expected operation desired source")
+	testkit.Requiref(t, source.CommitSHA == commitSHA, "expected desired source commit %q, got %q", commitSHA, source.CommitSHA)
+	testkit.Requiref(t, source.CommitCommittedAt == committedAt, "expected desired source committed at %q, got %q", committedAt, source.CommitCommittedAt)
 }
 
 func TestBuildImportedAppSpecAllowsGenericStatefulInputs(t *testing.T) {
@@ -240,21 +219,11 @@ func TestBuildImportedAppSpecAllowsGenericStatefulInputs(t *testing.T) {
 		map[string]string{"DATABASE_URL": "postgresql://demo:secret@demo-api-db-postgres:5432/demo"},
 	)
 	mustNoErr(t, err)
-	if spec.Postgres == nil {
-		t.Fatal("expected postgres spec to be preserved")
-	}
-	if spec.Postgres.Image != "" {
-		t.Fatalf("expected official postgres image to be stripped, got %q", spec.Postgres.Image)
-	}
-	if spec.Postgres.ServiceName != "demo-api-postgres" {
-		t.Fatalf("unexpected postgres service name: %q", spec.Postgres.ServiceName)
-	}
-	if spec.Postgres.Password == "" {
-		t.Fatal("expected postgres password to be generated")
-	}
-	if spec.Env["DATABASE_URL"] == "" {
-		t.Fatalf("expected env to be preserved, got %v", spec.Env)
-	}
+	testkit.Require(t, spec.Postgres != nil, "expected postgres spec to be preserved")
+	testkit.Requiref(t, spec.Postgres.Image == "", "expected official postgres image to be stripped, got %q", spec.Postgres.Image)
+	testkit.Requiref(t, spec.Postgres.ServiceName == "demo-api-postgres", "unexpected postgres service name: %q", spec.Postgres.ServiceName)
+	testkit.Require(t, spec.Postgres.Password != "", "expected postgres password to be generated")
+	testkit.Requiref(t, spec.Env["DATABASE_URL"] != "", "expected env to be preserved, got %v", spec.Env)
 	if spec.PersistentStorage == nil || len(spec.PersistentStorage.Mounts) != 2 {
 		t.Fatalf("expected persistent storage mounts, got %+v", spec.PersistentStorage)
 	}
@@ -309,9 +278,7 @@ func TestBuildImportedAppSpecPreservesExplicitDedicatedPersistentStorage(t *test
 		nil,
 	)
 	mustNoErr(t, err)
-	if spec.PersistentStorage == nil {
-		t.Fatal("expected persistent storage")
-	}
+	testkit.Require(t, spec.PersistentStorage != nil, "expected persistent storage")
 	if got := spec.PersistentStorage.Mode; got != model.AppPersistentStorageModeDedicatedPVC {
 		t.Fatalf("expected explicit persistent storage mode %q, got %q", model.AppPersistentStorageModeDedicatedPVC, got)
 	}
@@ -325,9 +292,7 @@ func TestPickPrimaryComposeServicePrefersPublishedWeb(t *testing.T) {
 		{Name: "api", Kind: sourceimport.ComposeServiceKindApp, Published: true, InternalPort: 8000},
 		{Name: "web", Kind: sourceimport.ComposeServiceKindApp, Published: true, InternalPort: 3000},
 	})
-	if primary.Name != "web" {
-		t.Fatalf("expected web to be selected as primary, got %q", primary.Name)
-	}
+	testkit.Requiref(t, primary.Name == "web", "expected web to be selected as primary, got %q", primary.Name)
 }
 
 func TestResolveTopologyPrimaryServiceUsesPreferredService(t *testing.T) {
@@ -336,9 +301,7 @@ func TestResolveTopologyPrimaryServiceUsesPreferredService(t *testing.T) {
 		{Name: "web", Kind: sourceimport.ComposeServiceKindApp, InternalPort: 3000},
 	}, "api")
 	mustNoErr(t, err)
-	if primary.Name != "api" {
-		t.Fatalf("expected api to be selected, got %q", primary.Name)
-	}
+	testkit.Requiref(t, primary.Name == "api", "expected api to be selected, got %q", primary.Name)
 }
 
 func TestResolveTopologyPrimaryServiceFallsBackWhenPreferredIsEmpty(t *testing.T) {
@@ -347,9 +310,7 @@ func TestResolveTopologyPrimaryServiceFallsBackWhenPreferredIsEmpty(t *testing.T
 		{Name: "web", Kind: sourceimport.ComposeServiceKindApp, Published: true, InternalPort: 3000},
 	}, "")
 	mustNoErr(t, err)
-	if primary.Name != "web" {
-		t.Fatalf("expected auto-selected web, got %q", primary.Name)
-	}
+	testkit.Requiref(t, primary.Name == "web", "expected auto-selected web, got %q", primary.Name)
 }
 
 func TestComposeDeployDependenciesIgnoreEnvironmentBindings(t *testing.T) {
@@ -367,9 +328,7 @@ func TestComposeDeployDependenciesIgnoreEnvironmentBindings(t *testing.T) {
 		},
 	}, "gateway")
 
-	if len(deps) != 1 || deps[0] != "cache" {
-		t.Fatalf("expected only explicit or depends_on bindings to become deploy dependencies, got %+v", deps)
-	}
+	testkit.Requiref(t, !(len(deps) != 1 || deps[0] != "cache"), "expected only explicit or depends_on bindings to become deploy dependencies, got %+v", deps)
 }
 
 func TestImportResolvedGitHubTopologySupportsImageBackedComposeServices(t *testing.T) {
@@ -449,18 +408,14 @@ func TestImportResolvedGitHubTopologySupportsImageBackedComposeServices(t *testi
 		}},
 	)
 	mustNoErr(t, err)
-	if result.PrimaryService != "app" {
-		t.Fatalf("expected primary service app, got %q", result.PrimaryService)
-	}
+	testkit.Requiref(t, result.PrimaryService == "app", "expected primary service app, got %q", result.PrimaryService)
 	if len(result.Apps) != 2 {
 		t.Fatalf("expected 2 apps, got %d", len(result.Apps))
 	}
 	if len(result.Operations) != 2 {
 		t.Fatalf("expected 2 operations, got %d", len(result.Operations))
 	}
-	if len(result.InferenceReport) == 0 {
-		t.Fatalf("expected topology inference report, got %+v", result)
-	}
+	testkit.Requiref(t, len(result.InferenceReport) != 0, "expected topology inference report, got %+v", result)
 
 	appsByService := map[string]model.App{}
 	for _, app := range result.Apps {
@@ -471,21 +426,11 @@ func TestImportResolvedGitHubTopologySupportsImageBackedComposeServices(t *testi
 	}
 
 	primaryApp, ok := appsByService["app"]
-	if !ok {
-		t.Fatal("expected primary app compose service metadata")
-	}
-	if primaryApp.Source.Type != model.AppSourceTypeDockerImage {
-		t.Fatalf("expected primary source type %q, got %q", model.AppSourceTypeDockerImage, primaryApp.Source.Type)
-	}
-	if primaryApp.Source.ImageRef != "ghcr.io/ding113/claude-code-hub:latest" {
-		t.Fatalf("unexpected primary image ref: %q", primaryApp.Source.ImageRef)
-	}
-	if !stringsContain(primaryApp.Source.ComposeDependsOn, "redis") {
-		t.Fatalf("expected primary app dependencies to include redis, got %v", primaryApp.Source.ComposeDependsOn)
-	}
-	if stringsContain(primaryApp.Source.ComposeDependsOn, "postgres") {
-		t.Fatalf("expected primary app dependencies to exclude managed postgres backing, got %v", primaryApp.Source.ComposeDependsOn)
-	}
+	testkit.Require(t, ok, "expected primary app compose service metadata")
+	testkit.Requiref(t, primaryApp.Source.Type == model.AppSourceTypeDockerImage, "expected primary source type %q, got %q", model.AppSourceTypeDockerImage, primaryApp.Source.Type)
+	testkit.Requiref(t, primaryApp.Source.ImageRef == "ghcr.io/ding113/claude-code-hub:latest", "unexpected primary image ref: %q", primaryApp.Source.ImageRef)
+	testkit.Requiref(t, stringsContain(primaryApp.Source.ComposeDependsOn, "redis"), "expected primary app dependencies to include redis, got %v", primaryApp.Source.ComposeDependsOn)
+	testkit.Requiref(t, !stringsContain(primaryApp.Source.ComposeDependsOn, "postgres"), "expected primary app dependencies to exclude managed postgres backing, got %v", primaryApp.Source.ComposeDependsOn)
 	if got := primaryApp.Spec.Env["REDIS_URL"]; got != "redis://"+runtime.ComposeServiceAliasName(project.ID, "redis")+":6379" {
 		t.Fatalf("expected REDIS_URL to target mirrored redis app, got %q", got)
 	}
@@ -507,12 +452,8 @@ func TestImportResolvedGitHubTopologySupportsImageBackedComposeServices(t *testi
 	}
 
 	redisApp, ok := appsByService["redis"]
-	if !ok {
-		t.Fatal("expected redis app compose service metadata")
-	}
-	if redisApp.Source.Type != model.AppSourceTypeDockerImage {
-		t.Fatalf("expected redis source type %q, got %q", model.AppSourceTypeDockerImage, redisApp.Source.Type)
-	}
+	testkit.Require(t, ok, "expected redis app compose service metadata")
+	testkit.Requiref(t, redisApp.Source.Type == model.AppSourceTypeDockerImage, "expected redis source type %q, got %q", model.AppSourceTypeDockerImage, redisApp.Source.Type)
 	if redisApp.Route != nil && redisApp.Route.ServicePort != 0 {
 		t.Fatalf("expected published redis backing service to remain internal-only, got %+v", redisApp.Route)
 	}
@@ -596,9 +537,7 @@ func TestImportResolvedGitHubTopologyAppliesManagedPostgresOverridesToBackingSer
 		t.Fatalf("expected web app in topology import result, got %+v", result.Apps)
 	}
 	postgres := store.OwnedManagedPostgresSpec(webApp)
-	if postgres == nil {
-		t.Fatalf("expected managed postgres backing spec on web app, got %+v", webApp)
-	}
+	testkit.Requiref(t, postgres != nil, "expected managed postgres backing spec on web app, got %+v", webApp)
 	if got := postgres.StorageSize; got != "5Gi" {
 		t.Fatalf("expected postgres storage size override 5Gi, got %q", got)
 	}
@@ -675,9 +614,7 @@ func TestImportResolvedGitHubTopologyPreservesBackgroundWorkerNetworkMode(t *tes
 	if worker.ID == "" {
 		t.Fatalf("expected worker app in import result, got %+v", result.Apps)
 	}
-	if worker.Spec.NetworkMode != model.AppNetworkModeBackground {
-		t.Fatalf("expected worker network mode %q, got %q", model.AppNetworkModeBackground, worker.Spec.NetworkMode)
-	}
+	testkit.Requiref(t, worker.Spec.NetworkMode == model.AppNetworkModeBackground, "expected worker network mode %q, got %q", model.AppNetworkModeBackground, worker.Spec.NetworkMode)
 	if len(worker.Spec.Ports) != 0 {
 		t.Fatalf("expected background worker ports to be cleared, got %v", worker.Spec.Ports)
 	}
@@ -776,9 +713,7 @@ func TestImportResolvedGitHubTopologyAssignsRoutesToAllPublishedServices(t *test
 	if botApp.Route == nil || botApp.Route.PublicURL != "https://demo-telegram-bot.apps.example.com" {
 		t.Fatalf("expected secondary public route for telegram-bot, got %+v", botApp.Route)
 	}
-	if botApp.Route.ServicePort != 8080 {
-		t.Fatalf("expected telegram-bot route service port 8080, got %+v", botApp.Route)
-	}
+	testkit.Requiref(t, botApp.Route.ServicePort == 8080, "expected telegram-bot route service port 8080, got %+v", botApp.Route)
 }
 
 func TestImportResolvedGitHubTopologyCompilesDomainsAndEntrypoints(t *testing.T) {
@@ -860,21 +795,11 @@ func TestImportResolvedGitHubTopologyCompilesDomainsAndEntrypoints(t *testing.T)
 	}
 
 	apiApp := appsByService["api"]
-	if apiApp.Route == nil {
-		t.Fatal("expected explicit entrypoint route for api")
-	}
-	if apiApp.Route.Hostname != "api.apps.example.com" || apiApp.Route.PathPrefix != "/api" {
-		t.Fatalf("unexpected api route target: %+v", apiApp.Route)
-	}
-	if apiApp.Route.PublicURL != "https://api.apps.example.com/api" {
-		t.Fatalf("unexpected api public URL: %+v", apiApp.Route)
-	}
-	if apiApp.Route.ServicePort != 8080 {
-		t.Fatalf("expected api route service port 8080, got %+v", apiApp.Route)
-	}
-	if apiApp.Route.DomainName != "api" || apiApp.Route.EntrypointName != "api" {
-		t.Fatalf("expected route provenance from domain/entrypoint, got %+v", apiApp.Route)
-	}
+	testkit.Require(t, apiApp.Route != nil, "expected explicit entrypoint route for api")
+	testkit.Requiref(t, !(apiApp.Route.Hostname != "api.apps.example.com" || apiApp.Route.PathPrefix != "/api"), "unexpected api route target: %+v", apiApp.Route)
+	testkit.Requiref(t, apiApp.Route.PublicURL == "https://api.apps.example.com/api", "unexpected api public URL: %+v", apiApp.Route)
+	testkit.Requiref(t, apiApp.Route.ServicePort == 8080, "expected api route service port 8080, got %+v", apiApp.Route)
+	testkit.Requiref(t, !(apiApp.Route.DomainName != "api" || apiApp.Route.EntrypointName != "api"), "expected route provenance from domain/entrypoint, got %+v", apiApp.Route)
 }
 
 func TestImportResolvedGitHubTopologyAppliesPersistentStorageSeedFileOverrides(t *testing.T) {
@@ -946,9 +871,7 @@ func TestImportResolvedGitHubTopologyAppliesPersistentStorageSeedFileOverrides(t
 	}
 
 	fileMount := result.Apps[0].Spec.PersistentStorage.Mounts[0]
-	if fileMount.Path != "/home/api.yaml" || fileMount.SeedContent != "providers:\n  - openai\n" {
-		t.Fatalf("expected persistent storage seed override to apply, got %+v", fileMount)
-	}
+	testkit.Requiref(t, !(fileMount.Path != "/home/api.yaml" || fileMount.SeedContent != "providers:\n  - openai\n"), "expected persistent storage seed override to apply, got %+v", fileMount)
 }
 
 func TestImportResolvedGitHubTopologyAppliesServiceEnvOverridesPerService(t *testing.T) {
@@ -1013,17 +936,13 @@ func TestImportResolvedGitHubTopologyAppliesServiceEnvOverridesPerService(t *tes
 	}
 
 	gateway := appsByService["gateway"]
-	if gateway.Spec.Env["SHARED_MODE"] != "gateway-only" || gateway.Spec.Env["GATEWAY_FLAG"] != "1" {
-		t.Fatalf("expected gateway-specific env overrides, got %+v", gateway.Spec.Env)
-	}
+	testkit.Requiref(t, !(gateway.Spec.Env["SHARED_MODE"] != "gateway-only" || gateway.Spec.Env["GATEWAY_FLAG"] != "1"), "expected gateway-specific env overrides, got %+v", gateway.Spec.Env)
 	if _, ok := gateway.Spec.Env["RUNTIME_FLAG"]; ok {
 		t.Fatalf("expected runtime override to stay off gateway app, got %+v", gateway.Spec.Env)
 	}
 
 	runtimeApp := appsByService["runtime"]
-	if runtimeApp.Spec.Env["SHARED_MODE"] != "all-services" || runtimeApp.Spec.Env["RUNTIME_FLAG"] != "1" {
-		t.Fatalf("expected runtime app to keep global env plus runtime override, got %+v", runtimeApp.Spec.Env)
-	}
+	testkit.Requiref(t, !(runtimeApp.Spec.Env["SHARED_MODE"] != "all-services" || runtimeApp.Spec.Env["RUNTIME_FLAG"] != "1"), "expected runtime app to keep global env plus runtime override, got %+v", runtimeApp.Spec.Env)
 	if _, ok := runtimeApp.Spec.Env["GATEWAY_FLAG"]; ok {
 		t.Fatalf("expected gateway override to stay off runtime app, got %+v", runtimeApp.Spec.Env)
 	}
@@ -1051,9 +970,7 @@ func TestComposePostgresSpecKeepsExplicitServiceName(t *testing.T) {
 		},
 	}, "demo-api")
 	mustNoErr(t, err)
-	if spec.ServiceName != "custom-db" {
-		t.Fatalf("expected explicit service name to be preserved, got %q", spec.ServiceName)
-	}
+	testkit.Requiref(t, spec.ServiceName == "custom-db", "expected explicit service name to be preserved, got %q", spec.ServiceName)
 }
 
 func TestComposePostgresSpecDefaultsToAppScopedUser(t *testing.T) {
@@ -1063,12 +980,8 @@ func TestComposePostgresSpecDefaultsToAppScopedUser(t *testing.T) {
 		Image: "postgres:17.6-alpine",
 	}, "fugue-web")
 	mustNoErr(t, err)
-	if spec.Image != "" {
-		t.Fatalf("expected official postgres image to be stripped, got %q", spec.Image)
-	}
-	if spec.User != "fugue_web" {
-		t.Fatalf("expected app-scoped user fugue_web, got %q", spec.User)
-	}
+	testkit.Requiref(t, spec.Image == "", "expected official postgres image to be stripped, got %q", spec.Image)
+	testkit.Requiref(t, spec.User == "fugue_web", "expected app-scoped user fugue_web, got %q", spec.User)
 }
 
 func TestComposePostgresSpecKeepsExplicitCNPGImage(t *testing.T) {
@@ -1078,9 +991,7 @@ func TestComposePostgresSpecKeepsExplicitCNPGImage(t *testing.T) {
 		Image: "ghcr.io/cloudnative-pg/postgresql:18.3-system-trixie",
 	}, "fugue-web")
 	mustNoErr(t, err)
-	if spec.Image != "ghcr.io/cloudnative-pg/postgresql:18.3-system-trixie" {
-		t.Fatalf("expected CNPG image to be preserved, got %q", spec.Image)
-	}
+	testkit.Requiref(t, spec.Image == "ghcr.io/cloudnative-pg/postgresql:18.3-system-trixie", "expected CNPG image to be preserved, got %q", spec.Image)
 }
 
 func TestComposePostgresSpecNormalizesReservedComposeEnvUser(t *testing.T) {
@@ -1095,12 +1006,8 @@ func TestComposePostgresSpecNormalizesReservedComposeEnvUser(t *testing.T) {
 		},
 	}, "claude-code-hub")
 	mustNoErr(t, err)
-	if spec.User != "claude_code_hub" {
-		t.Fatalf("expected reserved compose user to normalize to claude_code_hub, got %q", spec.User)
-	}
-	if spec.Password != "postgres" {
-		t.Fatalf("expected compose password to be preserved, got %q", spec.Password)
-	}
+	testkit.Requiref(t, spec.User == "claude_code_hub", "expected reserved compose user to normalize to claude_code_hub, got %q", spec.User)
+	testkit.Requiref(t, spec.Password == "postgres", "expected compose password to be preserved, got %q", spec.Password)
 }
 
 func TestComposePostgresSpecRejectsReservedCNPGUser(t *testing.T) {
@@ -1112,10 +1019,6 @@ func TestComposePostgresSpecRejectsReservedCNPGUser(t *testing.T) {
 			User: "postgres",
 		},
 	}, "fugue-web")
-	if err == nil {
-		t.Fatal("expected reserved user error")
-	}
-	if !strings.Contains(err.Error(), `managed CNPG postgres user "postgres" is reserved`) {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testkit.Require(t, err != nil, "expected reserved user error")
+	testkit.Requiref(t, strings.Contains(err.Error(), `managed CNPG postgres user "postgres" is reserved`), "unexpected error: %v", err)
 }

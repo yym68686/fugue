@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformproducer"
+	"fugue/internal/testkit"
 )
 
 func TestCaptureParticipantPrivatePostgresDynamicRosterAndCrash(t *testing.T) {
@@ -36,9 +37,7 @@ func TestCaptureParticipantPrivatePostgresDynamicRosterAndCrash(t *testing.T) {
 		wg.Go(func() {
 			scope := fmt.Sprintf("%s:zone-%d", platformproducer.Scope, i)
 			got, err := s.AddProducerCaptureParticipantScopes(ctx, ProducerCaptureParticipant{ID: p.ID, Scopes: []string{scope}}, principal)
-			if err != nil || !slices.Contains(got.Scopes, scope) {
-				t.Errorf("concurrent enrollment: %v %v", got, err)
-			}
+			testkit.Checkf(t, !(err != nil || !slices.Contains(got.Scopes, scope)), "concurrent enrollment: %v %v", got, err)
 		})
 	}
 	wg.Wait()
@@ -48,9 +47,7 @@ func TestCaptureParticipantPrivatePostgresDynamicRosterAndCrash(t *testing.T) {
 	// Replay models a caller that cannot tell whether its previous commit
 	// succeeded. It must not duplicate rows or renew the first enrollment.
 	replayed, err := s.AddProducerCaptureParticipantScopes(ctx, ProducerCaptureParticipant{ID: p.ID, Scopes: []string{platformproducer.Scope + ":zone-0"}}, principal)
-	if err != nil || len(replayed.Scopes) != 9 {
-		t.Fatal("idempotent enrollment lost concurrent scopes", replayed, err)
-	}
+	testkit.Require(t, !(err != nil || len(replayed.Scopes) != 9), "idempotent enrollment lost concurrent scopes", replayed, err)
 	var retainedEnrollment time.Time
 	if err := s.db.QueryRowContext(ctx, `SELECT enrolled_at FROM fugue_producer_capture_participants WHERE participant_id=$1 AND scope_key=$2`, p.ID, platformproducer.Scope).Scan(&retainedEnrollment); err != nil || !retainedEnrollment.Equal(originalEnrollment) {
 		t.Fatal("extension renewed the original enrollment", err)
@@ -62,9 +59,7 @@ func TestCaptureParticipantPrivatePostgresDynamicRosterAndCrash(t *testing.T) {
 	crashRestart()
 	restarted := open()
 	current, err := restarted.GetProducerCaptureParticipant(ctx, p.ID, principal)
-	if err != nil || len(current.Scopes) != 9 {
-		t.Fatal("committed roster lost across immediate PG restart", current, err)
-	}
+	testkit.Require(t, !(err != nil || len(current.Scopes) != 9), "committed roster lost across immediate PG restart", current, err)
 	mustNoErr(t, restarted.CloseProducerCaptureParticipant(ctx, current, principal))
 	crashRestart()
 	final := open()
@@ -92,9 +87,7 @@ func TestCaptureParticipantPrivatePostgresScopeAndRetainedRowBounds(t *testing.T
 		addition.Scopes = append(addition.Scopes, fmt.Sprintf("%s:zone-%d", platformproducer.Scope, i))
 	}
 	full, err := s.AddProducerCaptureParticipantScopes(ctx, addition, principal)
-	if err != nil || len(full.Scopes) != 32 {
-		t.Fatal("bounded scope roster refused", full, err)
-	}
+	testkit.Require(t, !(err != nil || len(full.Scopes) != 32), "bounded scope roster refused", full, err)
 	if _, err := s.AddProducerCaptureParticipantScopes(ctx, ProducerCaptureParticipant{ID: p.ID, Scopes: []string{platformproducer.Scope + ":zone-overflow"}}, principal); err == nil {
 		t.Fatal("33rd scope was admitted")
 	}
@@ -112,9 +105,7 @@ func TestCaptureParticipantPrivatePostgresScopeAndRetainedRowBounds(t *testing.T
 		t.Fatal("idempotent read at the full row bound rewrote or refused", err)
 	}
 	got, err := s.GetProducerCaptureParticipant(ctx, other.ID, principal)
-	if err != nil || len(got.Scopes) != 1 {
-		t.Fatal("failed extension left a partial roster", got, err)
-	}
+	testkit.Require(t, !(err != nil || len(got.Scopes) != 1), "failed extension left a partial roster", got, err)
 }
 
 func TestCaptureParticipantPrivatePostgresCloseSerializesWithExtension(t *testing.T) {
@@ -134,9 +125,7 @@ func TestCaptureParticipantPrivatePostgresCloseSerializesWithExtension(t *testin
 	go func() { <-start; result <- s.CloseProducerCaptureParticipant(ctx, p, principal) }()
 	close(start)
 	first, second := <-result, <-result
-	if first == nil && second == nil {
-		t.Fatal("stale close and new scope both committed")
-	}
+	testkit.Require(t, !(first == nil && second == nil), "stale close and new scope both committed")
 	current, err := s.GetProducerCaptureParticipant(ctx, p.ID, principal)
 	mustNoErr(t, err)
 	mustNoErr(t, s.CloseProducerCaptureParticipant(ctx, current, principal))

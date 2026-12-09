@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/inputarchive"
+	"fugue/internal/testkit"
 )
 
 func TestHotObligationsPostgresOriginalExpiryAndStateRootsShareSnapshot(t *testing.T) {
@@ -29,17 +30,13 @@ func TestHotObligationsPostgresOriginalExpiryAndStateRootsShareSnapshot(t *testi
 	defer tx.Rollback()
 	var snapshot string
 	var originalExpiry time.Time
-	if err = tx.QueryRow(`SELECT pg_current_snapshot()::text,expires_at FROM fugue_platform_release_messages WHERE id='message-neutral'`).Scan(&snapshot, &originalExpiry); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, tx.QueryRow(`SELECT pg_current_snapshot()::text,expires_at FROM fugue_platform_release_messages WHERE id='message-neutral'`).Scan(&snapshot, &originalExpiry))
 	if _, err = db.Exec(`UPDATE fugue_platform_release_messages SET expires_at=now()-interval '1 day' WHERE id='message-neutral'`); err != nil {
 		t.Fatal(err)
 	}
 	target := inputarchive.HotReference{Kind: "generation", ID: "missing-generation", ArtifactKind: "edge_route_bundle", ScopeKey: "scope-neutral"}
 	report, err := compilerInputHotObligationsSnapshot(t.Context(), tx, []inputarchive.HotReference{target})
-	if err == nil || report.TraversalComplete || !report.PathsComplete || !report.CoherentMetadata || !report.RootInventoryComplete || report.Snapshot != snapshot || report.AllSourcesComplete || report.BodyVerification || report.RetirementAuthorized || report.PlanSHA256 != "" {
-		t.Fatal("partial metadata granted proof or lost RR", report, err)
-	}
+	testkit.Require(t, !(err == nil || report.TraversalComplete || !report.PathsComplete || !report.CoherentMetadata || !report.RootInventoryComplete || report.Snapshot != snapshot || report.AllSourcesComplete || report.BodyVerification || report.RetirementAuthorized || report.PlanSHA256 != ""), "partial metadata granted proof or lost RR", report, err)
 	foundMessage, foundConsumer, foundLKG := false, false, false
 	for _, item := range report.Roots {
 		switch item.Root.Source {
@@ -51,19 +48,13 @@ func TestHotObligationsPostgresOriginalExpiryAndStateRootsShareSnapshot(t *testi
 			foundLKG = item.ExpiresAt != nil && item.ExpiresAt.After(report.ObservedAt.Add(4*24*time.Hour))
 		}
 	}
-	if !foundMessage || !foundConsumer || !foundLKG || len(report.Paths) != 1 || report.Roots[report.Paths[0].RootIndex].Root.Source != "consumer-lkg" || report.Paths[0].DeclaredHashesMatch || len(report.Obligations) != 1 || !report.Obligations[0].StateRootProtection || report.Obligations[0].StrongestRootKnown || report.Obligations[0].DisposalAuthorized {
-		t.Fatal("original expiry/max duplicate expiry/stale root or unresolved path lost", report)
-	}
+	testkit.Require(t, !(!foundMessage || !foundConsumer || !foundLKG || len(report.Paths) != 1 || report.Roots[report.Paths[0].RootIndex].Root.Source != "consumer-lkg" || report.Paths[0].DeclaredHashesMatch || len(report.Obligations) != 1 || !report.Obligations[0].StateRootProtection || report.Obligations[0].StrongestRootKnown || report.Obligations[0].DisposalAuthorized), "original expiry/max duplicate expiry/stale root or unresolved path lost", report)
 	// A new snapshot sees the expiration, but the stale consumer still retains
 	// its exact missing generation and the report remains incomplete.
 	next, err := RunCompilerInputHotObligations(t.Context(), address, []inputarchive.HotReference{target})
-	if err == nil || next.TraversalComplete || len(next.Paths) != 1 {
-		t.Fatal("incomplete new snapshot accepted", next, err)
-	}
+	testkit.Require(t, !(err == nil || next.TraversalComplete || len(next.Paths) != 1), "incomplete new snapshot accepted", next, err)
 	for _, item := range next.Roots {
-		if item.Root.Source == "active-message" {
-			t.Fatal("expired message predicate crossed snapshots", item)
-		}
+		testkit.Require(t, item.Root.Source != "active-message", "expired message predicate crossed snapshots", item)
 	}
 }
 
@@ -73,7 +64,5 @@ func TestHotObligationsPostgresCannotAcceptOrdinaryIsolation(t *testing.T) {
 	mustNoErr(t, err)
 	defer tx.Rollback()
 	report, err := compilerInputHotObligationsSnapshot(t.Context(), tx, nil)
-	if err == nil || report.CoherentMetadata || report.RootInventoryComplete || len(report.Roots) != 0 {
-		t.Fatal("non RR inventory accepted", report, err)
-	}
+	testkit.Require(t, !(err == nil || report.CoherentMetadata || report.RootInventoryComplete || len(report.Roots) != 0), "non RR inventory accepted", report, err)
 }

@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/api/internal/responsecache"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestPlatformAppListPreservesPaginationAndSubsequentWrites(t *testing.T) {
@@ -54,12 +55,8 @@ func TestBillingReadsChangesWrittenByAnotherProcess(t *testing.T) {
 		Billing model.TenantBillingSummary `json:"billing"`
 	}
 	mustDecodeJSON(t, latest, &response)
-	if response.Billing.BalanceMicroCents != updated.BalanceMicroCents {
-		t.Fatalf("billing reused a process-local stale balance: got %d want %d", response.Billing.BalanceMicroCents, updated.BalanceMicroCents)
-	}
-	if response.Billing.CurrentUsage != nil {
-		t.Fatal("include_current_usage=false unexpectedly returned usage")
-	}
+	testkit.Requiref(t, response.Billing.BalanceMicroCents == updated.BalanceMicroCents, "billing reused a process-local stale balance: got %d want %d", response.Billing.BalanceMicroCents, updated.BalanceMicroCents)
+	testkit.Require(t, response.Billing.CurrentUsage == nil, "include_current_usage=false unexpectedly returned usage")
 }
 
 func TestGalleryDoesNotServeExpiredSummaryIndefinitely(t *testing.T) {
@@ -84,12 +81,8 @@ func TestBillingServerTimingDistinguishesLedgerAndUsage(t *testing.T) {
 	response := mustJSONRequest(t, server, http.MethodGet, "/v1/billing?include_current_usage=true", key, nil, http.StatusOK)
 	header := response.Header().Get("Server-Timing")
 	for _, name := range []string{"billing_summary", "billing_current_usage"} {
-		if !strings.Contains(header, name+";dur=") {
-			t.Fatalf("missing %s timing in %q", name, header)
-		}
+		testkit.Requiref(t, strings.Contains(header, name+";dur="), "missing %s timing in %q", name, header)
 	}
 	response = performJSONRequest(t, server, http.MethodGet, "/v1/billing?include_current_usage=false", key, nil)
-	if strings.Contains(response.Header().Get("Server-Timing"), "billing_current_usage") {
-		t.Fatal("usage timing present when usage was not requested")
-	}
+	testkit.Require(t, !strings.Contains(response.Header().Get("Server-Timing"), "billing_current_usage"), "usage timing present when usage was not requested")
 }

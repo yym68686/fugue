@@ -1,6 +1,7 @@
 package sourceimport
 
 import (
+	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -18,9 +19,7 @@ func TestGitCloneArgsIncludesRecursiveSubmodules(t *testing.T) {
 		"https://github.com/yym68686/Cerebr",
 		"/tmp/repo",
 	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("unexpected clone args:\nwant: %#v\ngot:  %#v", want, got)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(got, want), "unexpected clone args:\nwant: %#v\ngot:  %#v", want, got)
 }
 
 func TestGitCloneArgsIncludesBranch(t *testing.T) {
@@ -34,9 +33,7 @@ func TestGitCloneArgsIncludesBranch(t *testing.T) {
 		"https://github.com/yym68686/Cerebr",
 		"/tmp/repo",
 	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("unexpected clone args:\nwant: %#v\ngot:  %#v", want, got)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(got, want), "unexpected clone args:\nwant: %#v\ngot:  %#v", want, got)
 }
 
 func TestDetectDockerBuildInputs(t *testing.T) {
@@ -46,12 +43,8 @@ func TestDetectDockerBuildInputs(t *testing.T) {
 
 	dockerfilePath, contextDir, err := detectDockerBuildInputs(repoDir, "deploy/Dockerfile.api", ".")
 	mustNoErr(t, err)
-	if dockerfilePath != "deploy/Dockerfile.api" {
-		t.Fatalf("unexpected dockerfile path: %s", dockerfilePath)
-	}
-	if contextDir != "." {
-		t.Fatalf("unexpected context dir: %s", contextDir)
-	}
+	testkit.Requiref(t, dockerfilePath == "deploy/Dockerfile.api", "unexpected dockerfile path: %s", dockerfilePath)
+	testkit.Requiref(t, contextDir == ".", "unexpected context dir: %s", contextDir)
 }
 
 func TestDefaultImportedImageRefOmitsBlankOptionalSuffix(t *testing.T) {
@@ -63,9 +56,7 @@ func TestDefaultImportedImageRefOmitsBlankOptionalSuffix(t *testing.T) {
 		CommitSHA: "abcdef1234567890",
 	}, "", nil)
 	want := "registry.push.example/fugue-apps/example-demo:git-abcdef123456"
-	if got != want {
-		t.Fatalf("unexpected imported image ref:\nwant: %s\ngot:  %s", want, got)
-	}
+	testkit.Requiref(t, got == want, "unexpected imported image ref:\nwant: %s\ngot:  %s", want, got)
 }
 
 func TestDefaultUploadedImageRefOmitsBlankOptionalSuffix(t *testing.T) {
@@ -73,9 +64,7 @@ func TestDefaultUploadedImageRefOmitsBlankOptionalSuffix(t *testing.T) {
 
 	got := defaultUploadedImageRef("registry.push.example", "fugue-apps", "Demo App", "abcdef1234567890", "", nil)
 	want := "registry.push.example/fugue-apps/demo-app:upload-abcdef123456"
-	if got != want {
-		t.Fatalf("unexpected uploaded image ref:\nwant: %s\ngot:  %s", want, got)
-	}
+	testkit.Requiref(t, got == want, "unexpected uploaded image ref:\nwant: %s\ngot:  %s", want, got)
 }
 
 func TestManagedBuildImageRefsAreScopedToTheOperation(t *testing.T) {
@@ -91,9 +80,7 @@ func TestManagedBuildImageRefsAreScopedToTheOperation(t *testing.T) {
 
 	githubA := defaultImportedImageRef("registry.push.example", "fugue-apps", repo, "web", labelsA)
 	githubB := defaultImportedImageRef("registry.push.example", "fugue-apps", repo, "web", labelsB)
-	if githubA == githubB {
-		t.Fatalf("different build operations reused one GitHub image tag: %q", githubA)
-	}
+	testkit.Requiref(t, githubA != githubB, "different build operations reused one GitHub image tag: %q", githubA)
 	if want := "registry.push.example/fugue-apps/example-demo-web:git-abcdef123456-build-op_1784803448_7194c4c59000"; githubA != want {
 		t.Fatalf("unexpected operation-scoped GitHub image ref:\nwant: %s\ngot:  %s", want, githubA)
 	}
@@ -103,9 +90,7 @@ func TestManagedBuildImageRefsAreScopedToTheOperation(t *testing.T) {
 
 	uploadA := defaultUploadedImageRef("registry.push.example", "fugue-apps", "Demo App", "abcdef1234567890", "web", labelsA)
 	uploadB := defaultUploadedImageRef("registry.push.example", "fugue-apps", "Demo App", "abcdef1234567890", "web", labelsB)
-	if uploadA == uploadB {
-		t.Fatalf("different build operations reused one uploaded-source image tag: %q", uploadA)
-	}
+	testkit.Requiref(t, uploadA != uploadB, "different build operations reused one uploaded-source image tag: %q", uploadA)
 	if want := "registry.push.example/fugue-apps/demo-app-web:upload-abcdef123456-build-op_1784803448_7194c4c59000"; uploadA != want {
 		t.Fatalf("unexpected operation-scoped uploaded-source image ref:\nwant: %s\ngot:  %s", want, uploadA)
 	}
@@ -120,17 +105,13 @@ func TestOperationScopedBuildTagBoundsUnexpectedOperationIdentity(t *testing.T) 
 	if len(tag) > maximumImageTagLength {
 		t.Fatalf("operation-scoped tag length = %d, want <= %d: %q", len(tag), maximumImageTagLength, tag)
 	}
-	if !validImageTag(tag) {
-		t.Fatalf("operation-scoped fallback tag is invalid: %q", tag)
-	}
+	testkit.Requiref(t, validImageTag(tag), "operation-scoped fallback tag is invalid: %q", tag)
 }
 
 func TestIsInsecureRegistryHostTreatsClusterServiceAsInsecure(t *testing.T) {
 	t.Parallel()
 
-	if !isInsecureRegistryHost("fugue-fugue-registry.fugue-system.svc.cluster.local") {
-		t.Fatalf("expected cluster-local registry host to be treated as insecure")
-	}
+	testkit.Requiref(t, isInsecureRegistryHost("fugue-fugue-registry.fugue-system.svc.cluster.local"), "expected cluster-local registry host to be treated as insecure")
 }
 
 func TestKanikoDestinationArgsIncludeInsecureFlagsForClusterService(t *testing.T) {
@@ -142,12 +123,8 @@ func TestKanikoDestinationArgsIncludeInsecureFlagsForClusterService(t *testing.T
 		"--dockerfile=/workspace/generated/Dockerfile",
 	)
 	joined := strings.Join(args, " ")
-	if !strings.Contains(joined, "--insecure") {
-		t.Fatalf("expected --insecure in args: %v", args)
-	}
-	if !strings.Contains(joined, "--insecure-registry=fugue-fugue-registry.fugue-system.svc.cluster.local:5000") {
-		t.Fatalf("expected --insecure-registry in args: %v", args)
-	}
+	testkit.Requiref(t, strings.Contains(joined, "--insecure"), "expected --insecure in args: %v", args)
+	testkit.Requiref(t, strings.Contains(joined, "--insecure-registry=fugue-fugue-registry.fugue-system.svc.cluster.local:5000"), "expected --insecure-registry in args: %v", args)
 }
 
 func TestKanikoDestinationArgsIncludeDefaultRegistryMirror(t *testing.T) {
@@ -159,9 +136,7 @@ func TestKanikoDestinationArgsIncludeDefaultRegistryMirror(t *testing.T) {
 		"--dockerfile=/workspace/generated/Dockerfile",
 	)
 	joined := strings.Join(args, " ")
-	if !strings.Contains(joined, "--registry-mirror="+defaultKanikoRegistryMirror) {
-		t.Fatalf("expected default registry mirror in args: %v", args)
-	}
+	testkit.Requiref(t, strings.Contains(joined, "--registry-mirror="+defaultKanikoRegistryMirror), "expected default registry mirror in args: %v", args)
 }
 
 func TestKanikoDestinationArgsUseRedoSnapshotModeByDefault(t *testing.T) {
@@ -174,9 +149,7 @@ func TestKanikoDestinationArgsUseRedoSnapshotModeByDefault(t *testing.T) {
 		"--dockerfile=/workspace/generated/Dockerfile",
 	)
 	joined := strings.Join(args, " ")
-	if !strings.Contains(joined, "--snapshot-mode=redo") {
-		t.Fatalf("expected redo snapshot mode in args: %v", args)
-	}
+	testkit.Requiref(t, strings.Contains(joined, "--snapshot-mode=redo"), "expected redo snapshot mode in args: %v", args)
 }
 
 func TestKanikoDestinationArgsAllowSnapshotModeAndExtraArgsOverrides(t *testing.T) {
@@ -190,9 +163,7 @@ func TestKanikoDestinationArgsAllowSnapshotModeAndExtraArgsOverrides(t *testing.
 	)
 	joined := strings.Join(args, " ")
 	for _, want := range []string{"--snapshot-mode=full", "--cache=true", "--cache-run-layers"} {
-		if !strings.Contains(joined, want) {
-			t.Fatalf("expected %s in args: %v", want, args)
-		}
+		testkit.Requiref(t, strings.Contains(joined, want), "expected %s in args: %v", want, args)
 	}
 }
 
@@ -215,10 +186,6 @@ func TestBuildKanikoJobObjectUsesDockerfileRelativeToContextSubPath(t *testing.T
 	containers := podSpec["containers"].([]map[string]any)
 	args := containers[0]["args"].([]string)
 	joined := strings.Join(args, " ")
-	if !strings.Contains(joined, "--dockerfile=/workspace/repo/apps/api/Dockerfile") {
-		t.Fatalf("expected dockerfile path inside cloned workspace, got args: %v", args)
-	}
-	if !strings.Contains(joined, "--context-sub-path=apps/api") {
-		t.Fatalf("expected context-sub-path to be preserved, got args: %v", args)
-	}
+	testkit.Requiref(t, strings.Contains(joined, "--dockerfile=/workspace/repo/apps/api/Dockerfile"), "expected dockerfile path inside cloned workspace, got args: %v", args)
+	testkit.Requiref(t, strings.Contains(joined, "--context-sub-path=apps/api"), "expected context-sub-path to be preserved, got args: %v", args)
 }

@@ -14,6 +14,7 @@ import (
 	"fugue/internal/platformproducer"
 	"fugue/internal/platformproducer/writerfence"
 	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
 )
 
@@ -73,9 +74,7 @@ func TestPlatformProducerWriterEpochFencesOldSessionAndRollback(t *testing.T) {
 		t.Helper()
 		var got sql.NullInt64
 		err := admin.QueryRowContext(ctx, `SELECT fugue_platform_ownership.transfer_v1($1,$2,$3,$4,$5)`, lane, epoch, from, to, "sha256:"+strings.Repeat(receipt, 64)).Scan(&got)
-		if err != nil || got != want {
-			t.Fatalf("transfer %s %s → %s got %v, want %v: %v", lane, from, to, got, want, err)
-		}
+		testkit.Requiref(t, !(err != nil || got != want), "transfer %s %s → %s got %v, want %v: %v", lane, from, to, got, want, err)
 	}
 	result := func(epoch int64) sql.NullInt64 { return sql.NullInt64{Int64: epoch, Valid: true} }
 	const key = "edge-offline-recovery/fenced-checkpoint"

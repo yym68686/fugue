@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestProjectRuntimeReservationRequiresRuntimeReserveScope(t *testing.T) {
@@ -40,9 +41,7 @@ func TestProjectRuntimeReservationRequiresRuntimeReserveScope(t *testing.T) {
 		RuntimeReservation model.ProjectRuntimeReservation `json:"runtime_reservation"`
 	}
 	mustNoErr(t, json.Unmarshal(reserveRecorder.Body.Bytes(), &reserveResponse))
-	if reserveResponse.RuntimeReservation.RuntimeID != runtimeObj.ID || reserveResponse.RuntimeReservation.ProjectID != project.ID {
-		t.Fatalf("unexpected reserve response: %+v", reserveResponse.RuntimeReservation)
-	}
+	testkit.Requiref(t, !(reserveResponse.RuntimeReservation.RuntimeID != runtimeObj.ID || reserveResponse.RuntimeReservation.ProjectID != project.ID), "unexpected reserve response: %+v", reserveResponse.RuntimeReservation)
 
 	listReq := httptest.NewRequest(http.MethodGet, "/v1/projects/"+project.ID+"/runtime-reservations", nil)
 	listReq.Header.Set("Authorization", "Bearer "+projectWriter)

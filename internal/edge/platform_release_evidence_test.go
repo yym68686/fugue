@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestEdgePlatformErrorClassMatrix(t *testing.T) {
@@ -61,13 +62,9 @@ func TestPlatformReleaseMetricIsLowCardinalityAndTyped(t *testing.T) {
 			break
 		}
 	}
-	if metricLine == "" || !strings.Contains(metricLine, `group="group-de",slot="b",release_epoch="release-1",status_class="5xx",platform_error_class="origin_connected_application_5xx"`) {
-		t.Fatalf("typed platform release metric is missing: %s", metricLine)
-	}
+	testkit.Requiref(t, !(metricLine == "" || !strings.Contains(metricLine, `group="group-de",slot="b",release_epoch="release-1",status_class="5xx",platform_error_class="origin_connected_application_5xx"`)), "typed platform release metric is missing: %s", metricLine)
 	for _, forbidden := range []string{"tenant", "project", "app=", "domain", "hostname", "path", "method", "client", "geo", "asn", "bundle", "reason"} {
-		if strings.Contains(strings.ToLower(metricLine), forbidden) {
-			t.Fatalf("platform release metric contains high-cardinality label %q: %s", forbidden, metricLine)
-		}
+		testkit.Requiref(t, !strings.Contains(strings.ToLower(metricLine), forbidden), "platform release metric contains high-cardinality label %q: %s", forbidden, metricLine)
 	}
 }
 
@@ -83,7 +80,5 @@ func TestEdgeRequestFactFailsClosedWhenDecisionLinkIsMissing(t *testing.T) {
 	if fields["platform_error_class"] != model.PlatformErrorClassDecisionMissing {
 		t.Fatalf("missing decision link class=%v", fields["platform_error_class"])
 	}
-	if fields["status_class"] != "5xx" || fields["edge_group_id"] != "group-de" || fields["slot"] != "b" || fields["release_epoch"] != "release-1" {
-		t.Fatalf("typed low-cardinality fact is incomplete: %+v", fields)
-	}
+	testkit.Requiref(t, !(fields["status_class"] != "5xx" || fields["edge_group_id"] != "group-de" || fields["slot"] != "b" || fields["release_epoch"] != "release-1"), "typed low-cardinality fact is incomplete: %+v", fields)
 }

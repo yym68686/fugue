@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestBillingSummariesRequiresPlatformAdminAndKeepsAllTenants(t *testing.T) {
@@ -22,9 +23,7 @@ func TestBillingSummariesRequiresPlatformAdminAndKeepsAllTenants(t *testing.T) {
 		t.Fatalf("wrong tenant order/count: %+v", body.Billings)
 	}
 	for _, summary := range body.Billings {
-		if summary.CurrentUsage != nil {
-			t.Fatal("usage must be absent when disabled")
-		}
+		testkit.Require(t, summary.CurrentUsage == nil, "usage must be absent when disabled")
 	}
 	missing := mustJSONRequest(t, server, http.MethodGet, "/v1/billing/summaries?tenant_ids="+app.TenantID+",missing&include_current_usage=false", adminKey, nil, http.StatusOK)
 	var absent struct {
@@ -32,7 +31,5 @@ func TestBillingSummariesRequiresPlatformAdminAndKeepsAllTenants(t *testing.T) {
 		Missing  []string                     `json:"missing_tenant_ids"`
 	}
 	mustDecodeJSON(t, missing, &absent)
-	if len(absent.Billings) != 1 || len(absent.Missing) != 1 || absent.Missing[0] != "missing" {
-		t.Fatalf("wrong absent tenant result: %+v", absent)
-	}
+	testkit.Requiref(t, !(len(absent.Billings) != 1 || len(absent.Missing) != 1 || absent.Missing[0] != "missing"), "wrong absent tenant result: %+v", absent)
 }

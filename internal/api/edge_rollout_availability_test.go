@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/api/internal/appobservation"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestUnavailableRoutePreservesIndependentInvariantOverReadyMessage(t *testing.T) {
@@ -19,9 +20,7 @@ func TestUnavailableRoutePreservesIndependentInvariantOverReadyMessage(t *testin
 		if len(violations) > 0 {
 			want = "runtime invariant violation: " + strings.Join(violations, ", ")
 		}
-		if status != model.EdgeRouteStatusUnavailable || reason != want {
-			t.Fatalf("unavailable reason lost independent evidence: status=%q reason=%q want=%q", status, reason, want)
-		}
+		testkit.Requiref(t, !(status != model.EdgeRouteStatusUnavailable || reason != want), "unavailable reason lost independent evidence: status=%q reason=%q want=%q", status, reason, want)
 	}
 }
 
@@ -41,9 +40,7 @@ func TestEdgeRetainsServingEndpointsWithoutDeclaringRolloutComplete(t *testing.T
 	if status, _ := edgeRouteStatus(app, app.Spec.RuntimeID, true); status != model.EdgeRouteStatusActive {
 		t.Fatalf("serving rollout was withdrawn: %s", status)
 	}
-	if appobservation.ReadyForServing(app, now) {
-		t.Fatal("availability was confused with deployment convergence")
-	}
+	testkit.Require(t, !appobservation.ReadyForServing(app, now), "availability was confused with deployment convergence")
 	for name, mutate := range map[string]func(*model.App){
 		"missing serving proof": func(a *model.App) { a.ObservedStatus.ServingReplicas = nil },
 		"no serving pods":       func(a *model.App) { zero := 0; a.ObservedStatus.ServingReplicas = &zero },
@@ -61,9 +58,7 @@ func TestEdgeRetainsServingEndpointsWithoutDeclaringRolloutComplete(t *testing.T
 		t.Run(name, func(t *testing.T) {
 			a := fixture()
 			mutate(&a)
-			if edgeRouteServingDuringRollout(a, now) {
-				t.Fatal("unsafe rollout serving exception")
-			}
+			testkit.Require(t, !edgeRouteServingDuringRollout(a, now), "unsafe rollout serving exception")
 		})
 	}
 }

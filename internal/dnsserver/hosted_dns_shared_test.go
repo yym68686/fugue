@@ -14,6 +14,7 @@ import (
 	pc "fugue/internal/platformconfig"
 	"fugue/internal/routeartifact"
 	"fugue/internal/routeprobe"
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -82,9 +83,7 @@ func testSharedWireDecisions(t *testing.T, hold bool) {
 			projection.DNS.Plan.Records[0].Targets[i].RequireSinglePublication = true
 		}
 		part, err := readSharedDNSProjection(a, projection, true)
-		if (err == nil && part != nil) != (len(peerPaths) == 0) {
-			t.Fatal("single-publication requirement must permit exactly one host")
-		}
+		testkit.Require(t, (err == nil && part != nil) == (len(peerPaths) == 0), "single-publication requirement must permit exactly one host")
 	}
 	base := unit(root, root)
 	// B's decision may see an administrative veto which A's earlier
@@ -220,38 +219,24 @@ func testSharedWireDecisions(t *testing.T, hold bool) {
 	}
 	k := hostedZoneKey{view.Zone, hostedRRKey{name, dns.TypeA}}
 	w := s.hostedDNS.Load().keys[k]
-	if !reflect.DeepEqual(w.rows[0].plan, withHold(unit(root, two)).DNS.Plan) || w.forHost(b).Decision != heads[b].p.Decision {
-		t.Fatal("withdrawal replaced peer's current requirements")
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(w.rows[0].plan, withHold(unit(root, two)).DNS.Plan) || w.forHost(b).Decision != heads[b].p.Decision), "withdrawal replaced peer's current requirements")
 	for _, host := range []string{a, b} {
 		p := heads[host].p
 		obs, e := s.witnessHostedDNSMember(t.Context(), host, p.Fence, p.Decision)
-		if e != nil || len(obs) != 2 {
-			t.Fatal("missing independent listener receipts", host, e)
-		}
+		testkit.Require(t, !(e != nil || len(obs) != 2), "missing independent listener receipts", host, e)
 	}
 	bad := unit(root, two)
-	if sameSharedPredecessor(a, base, bad) {
-		t.Fatal("borrowed peer paths accepted under A")
-	}
+	testkit.Require(t, !sameSharedPredecessor(a, base, bad), "borrowed peer paths accepted under A")
 	if hold {
 		v := withHold(unit(root, two))
-		if !sameSharedPredecessor(b, base, v) {
-			t.Fatal("exact signed policy contraction rejected")
-		}
+		testkit.Require(t, sameSharedPredecessor(b, base, v), "exact signed policy contraction rejected")
 		v.DNS.Withheld = nil
-		if sameSharedPredecessor(b, base, v) {
-			t.Fatal("unexplained target contraction accepted")
-		}
+		testkit.Require(t, !sameSharedPredecessor(b, base, v), "unexplained target contraction accepted")
 		v = withHold(unit(root, two))
 		v.DNS.Withheld[0].EdgeGroupID = "edge-group-unrelated"
-		if sameSharedPredecessor(b, base, v) {
-			t.Fatal("hold for wrong physical group accepted")
-		}
+		testkit.Require(t, !sameSharedPredecessor(b, base, v), "hold for wrong physical group accepted")
 		v = withHold(unit(four, two))
-		if sameSharedPredecessor(b, base, v) {
-			t.Fatal("claimed hold copied an unrelated path edit")
-		}
+		testkit.Require(t, !sameSharedPredecessor(b, base, v), "claimed hold copied an unrelated path edit")
 	}
 	s = NewService(config, nil)
 	if e := s.reserveHostedDNS(); e != nil {
@@ -267,7 +252,5 @@ func testSharedWireDecisions(t *testing.T, hold bool) {
 		t.Fatal(e)
 	}
 	query(dns.RcodeSuccess)
-	if !reflect.DeepEqual(s.hostedDNS.Load().keys[k].rows[0].plan, withHold(unit(root, two)).DNS.Plan) {
-		t.Fatal("restart changed merged path sets")
-	}
+	testkit.Require(t, reflect.DeepEqual(s.hostedDNS.Load().keys[k].rows[0].plan, withHold(unit(root, two)).DNS.Plan), "restart changed merged path sets")
 }

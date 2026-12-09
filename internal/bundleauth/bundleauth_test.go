@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"fugue/internal/trafficbinding"
 )
 
@@ -17,9 +18,7 @@ func TestAppVersionEdgeBundleCannotRenewPastInheritedEvidence(t *testing.T) {
 	binding := &model.TrafficReleaseBinding{Schema: trafficbinding.Schema, ReleaseSetID: "parent", ReleaseSetDigest: d, ReleaseSetGeneration: "parent-gen", RouteArtifactID: "child", RouteArtifactDigest: d, RouteArtifactGeneration: "child-gen", RouteArtifactSequence: 1, ReleaseID: "release", ReleaseChannel: "full", FencingToken: 1, ScopeKey: "global", IntentDigest: d, PolicyDigest: d, InputSnapshotDigest: d, CompilerVersion: "compiler", ProjectionDigest: d, EvidenceExpiresUnixUS: deadline.UnixMicro()}
 	for _, at := range []time.Time{now, deadline.Add(-time.Second)} {
 		bundle := SignEdgeRouteBundle(model.EdgeRouteBundle{GeneratedAt: at, EdgeGroupID: "edge-group-test", TrafficRelease: binding}, "test-key", "current", time.Hour)
-		if !bundle.ValidUntil.Equal(deadline) {
-			t.Fatalf("expected signed hard deadline, got %v", bundle.ValidUntil)
-		}
+		testkit.Requiref(t, bundle.ValidUntil.Equal(deadline), "expected signed hard deadline, got %v", bundle.ValidUntil)
 		if err := VerifyEdgeRouteBundle(bundle, "test-key", "current", at); err != nil {
 			t.Fatalf("verification before expiry: %v", err)
 		}
@@ -65,10 +64,8 @@ func TestEdgeRouteBundleSignsOnlyCurrentKeyringPayloads(t *testing.T) {
 	if len(signed.Signatures) != 2 {
 		t.Fatalf("route signature count = %d, want one current payload per active key: %+v", len(signed.Signatures), signed.Signatures)
 	}
-	if signed.Signatures[0].KeyID != "route-current" || signed.Signatures[0].Signature != signed.Signature ||
-		signed.Signatures[1].KeyID != "route-previous" {
-		t.Fatalf("route keyring signatures are not canonical: %+v", signed.Signatures)
-	}
+	testkit.Requiref(t, !(signed.Signatures[0].KeyID != "route-current" || signed.Signatures[0].Signature != signed.Signature ||
+		signed.Signatures[1].KeyID != "route-previous"), "route keyring signatures are not canonical: %+v", signed.Signatures)
 	if err := VerifyEdgeRouteBundleWithKeyring(signed, keyring, now); err != nil {
 		t.Fatalf("verify current route bundle: %v", err)
 	}
@@ -147,10 +144,8 @@ func TestEdgeDNSBundleSignsOnlyCurrentKeyringPayloads(t *testing.T) {
 	if len(signed.Signatures) != 2 {
 		t.Fatalf("DNS signature count = %d, want one current payload per active key: %+v", len(signed.Signatures), signed.Signatures)
 	}
-	if signed.Signatures[0].KeyID != "dns-current" || signed.Signatures[0].Signature != signed.Signature ||
-		signed.Signatures[1].KeyID != "dns-previous" {
-		t.Fatalf("DNS keyring signatures are not canonical: %+v", signed.Signatures)
-	}
+	testkit.Requiref(t, !(signed.Signatures[0].KeyID != "dns-current" || signed.Signatures[0].Signature != signed.Signature ||
+		signed.Signatures[1].KeyID != "dns-previous"), "DNS keyring signatures are not canonical: %+v", signed.Signatures)
 	if err := VerifyEdgeDNSBundleWithKeyring(signed, keyring, now); err != nil {
 		t.Fatalf("verify current DNS bundle: %v", err)
 	}

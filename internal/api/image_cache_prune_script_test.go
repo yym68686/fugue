@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"fugue/internal/testkit"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,13 +14,9 @@ func TestImageCachePruneScriptForwardsGrantAndPartialReceipt(t *testing.T) {
 	var server Server
 	script := server.nodeUpdaterInstallScript("https://api.invalid")
 	_, tail, found := strings.Cut(script, "\nprune_image_cache() {\n")
-	if !found {
-		t.Fatal("missing prune function")
-	}
+	testkit.Require(t, found, "missing prune function")
 	body, _, found := strings.Cut(tail, "\n}\n")
-	if !found {
-		t.Fatal("missing prune function body")
-	}
+	testkit.Require(t, found, "missing prune function body")
 	requestFile := filepath.Join(t.TempDir(), "request.json")
 	harness := `
 set -eu
@@ -45,8 +42,6 @@ prune_image_cache() {
 		t.Fatalf("lost orphan grant: %s (%v)", raw, err)
 	}
 	for _, field := range []string{"execution_status=partial", "skipped_reason=still_referenced", "skipped_blob_bytes=100", "remaining_unreferenced_bytes=20", "remaining_snapshot_valid=true"} {
-		if !strings.Contains(string(out), field) {
-			t.Fatalf("missing receipt field %s: %s", field, out)
-		}
+		testkit.Requiref(t, strings.Contains(string(out), field), "missing receipt field %s: %s", field, out)
 	}
 }

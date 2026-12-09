@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestProjectPolicySnapshotSeparatesDesiredConstraintsFromFacts(t *testing.T) {
@@ -13,9 +14,7 @@ func TestProjectPolicySnapshotSeparatesDesiredConstraintsFromFacts(t *testing.T)
 	traffic := []model.AppTrafficPolicy{{ID: "traffic-policy", AppID: "app", Mode: model.AppTrafficModeCanary, StableReleaseID: "stable", CandidateReleaseID: "candidate", StableWeight: 90, CandidateWeight: 10, StickyHeader: "X-Release", StickyCookie: "release"}}
 	policy, err := ProjectPolicySnapshot(PolicySnapshot{RequireTLSReady: true, RequireRouteReady: true, MinimumHealthyEdges: 2, MaxStaleSeconds: 90}, routes, traffic, "policy-projected")
 	mustNoErr(t, err)
-	if policy.RouteConstraints[0].Hostname != "app.example" || policy.RouteConstraints[0].MinHealthyEdgeNodes != 2 || policy.TrafficConstraints[0].CandidateWeight != 10 || policy.Generation != "policy-projected" {
-		t.Fatalf("policy projection lost desired fields or leaked facts: %+v", policy)
-	}
+	testkit.Requiref(t, !(policy.RouteConstraints[0].Hostname != "app.example" || policy.RouteConstraints[0].MinHealthyEdgeNodes != 2 || policy.TrafficConstraints[0].CandidateWeight != 10 || policy.Generation != "policy-projected"), "policy projection lost desired fields or leaked facts: %+v", policy)
 	mustNoErr(t, ValidatePolicySnapshot(policy))
 }
 
@@ -48,9 +47,7 @@ func TestApplyRoutePolicyConstraintsChangesArtifactOnly(t *testing.T) {
 	if got[0].Enabled || got[0].UpstreamURL != "http://origin" || got[0].Status != model.EdgeRouteStatusDisabled || got[0].RoutePolicy != model.EdgeRoutePolicyRouteAOnly || got[0].MinHealthyEdgeNodes != 2 || len(got[0].ExcludedEdgeIDs) != 1 || got[0].ExclusionReason != "maintenance" {
 		t.Fatalf("route policy was not applied: %+v", got[0])
 	}
-	if routes[0].Status != "" || routes[0].UpstreamURL != "http://origin" || routes[0].Enabled != true {
-		t.Fatal("policy application mutated caller route")
-	}
+	testkit.Require(t, !(routes[0].Status != "" || routes[0].UpstreamURL != "http://origin" || routes[0].Enabled != true), "policy application mutated caller route")
 }
 
 func TestApplyRoutePolicyConstraintsScopesAppRuleToMatchingPath(t *testing.T) {
@@ -60,9 +57,7 @@ func TestApplyRoutePolicyConstraintsScopesAppRuleToMatchingPath(t *testing.T) {
 	}
 	policy := PolicySnapshot{RouteConstraints: []RoutePolicyConstraint{{ID: "route-b", Hostname: "shared.example", AppID: "app-b", TenantID: "tenant-a", MinHealthyEdgeNodes: 2, RoutePolicy: model.EdgeRoutePolicyEnabled, Enabled: true}}}
 	got, err := ApplyRoutePolicyConstraints(routes, policy, nil)
-	if err != nil || got[0].MinHealthyEdgeNodes != 0 || got[1].MinHealthyEdgeNodes != 2 {
-		t.Fatalf("sibling path policy was not scoped: %+v %v", got, err)
-	}
+	testkit.Requiref(t, !(err != nil || got[0].MinHealthyEdgeNodes != 0 || got[1].MinHealthyEdgeNodes != 2), "sibling path policy was not scoped: %+v %v", got, err)
 	policy.RouteConstraints[0].AppID = "missing-app"
 	if _, err := ApplyRoutePolicyConstraints(routes, policy, nil); err == nil {
 		t.Fatal("unmatched app policy was accepted")
@@ -73,9 +68,7 @@ func TestProjectedHostnamePolicyPreservesSiblingAppConstraints(t *testing.T) {
 	expired := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 	legacy := model.EdgeRoutePolicy{ID: "shared-policy", Hostname: "shared.example", AppID: "app-b", TenantID: "tenant-a", RoutePolicy: model.EdgeRoutePolicyEnabled, Enabled: true, ExcludedEdgeIDs: []string{"excluded-edge"}, ExclusionExpiresAt: &expired}
 	policy, err := ProjectPolicySnapshot(PolicySnapshot{}, []model.EdgeRoutePolicy{legacy}, nil, "projected")
-	if err != nil || policy.RouteConstraints[0].MatchScope != "tenant_hostname" || policy.RouteConstraints[0].AppID != "app-b" {
-		t.Fatalf("legacy scope or source owner lost: %+v %v", policy, err)
-	}
+	testkit.Requiref(t, !(err != nil || policy.RouteConstraints[0].MatchScope != "tenant_hostname" || policy.RouteConstraints[0].AppID != "app-b"), "legacy scope or source owner lost: %+v %v", policy, err)
 	routes := []CompiledRoute{
 		{RouteIntent: RouteIntent{Hostname: legacy.Hostname, PathPrefix: "/", AppID: "app-a", TenantID: "tenant-a", Enabled: true}},
 		{RouteIntent: RouteIntent{Hostname: legacy.Hostname, PathPrefix: "/v1", AppID: "app-b", TenantID: "tenant-a", Enabled: true}},
@@ -83,13 +76,9 @@ func TestProjectedHostnamePolicyPreservesSiblingAppConstraints(t *testing.T) {
 	got, err := ApplyRoutePolicyConstraints(routes, policy, nil)
 	mustNoErr(t, err)
 	for _, route := range got {
-		if len(route.ExcludedEdgeIDs) != 1 || route.ExclusionExpiresAt == nil || !route.ExclusionExpiresAt.Equal(expired) {
-			t.Fatal("hostname constraint or expired exclusion was lost")
-		}
+		testkit.Require(t, !(len(route.ExcludedEdgeIDs) != 1 || route.ExclusionExpiresAt == nil || !route.ExclusionExpiresAt.Equal(expired)), "hostname constraint or expired exclusion was lost")
 	}
-	if len(routes[0].ExcludedEdgeIDs) != 0 {
-		t.Fatal("input intent mutated")
-	}
+	testkit.Require(t, len(routes[0].ExcludedEdgeIDs) == 0, "input intent mutated")
 	routes[0].TenantID = "other-tenant"
 	if _, err := ApplyRoutePolicyConstraints(routes, policy, nil); err == nil {
 		t.Fatal("hostname scope crossed tenant boundary")
@@ -104,9 +93,7 @@ func TestProjectedHostnamePolicyPreservesSiblingAppConstraints(t *testing.T) {
 	}
 	legacy.TenantID = ""
 	policy, err = ProjectPolicySnapshot(PolicySnapshot{}, []model.EdgeRoutePolicy{legacy}, nil, "app-only")
-	if err != nil || policy.RouteConstraints[0].MatchScope != "" {
-		t.Fatal("policy without tenant widened to hostname scope")
-	}
+	testkit.Require(t, !(err != nil || policy.RouteConstraints[0].MatchScope != ""), "policy without tenant widened to hostname scope")
 }
 
 func TestApplyRoutePolicyConstraintsKeepsDNSAndServingScopeSeparate(t *testing.T) {

@@ -9,6 +9,7 @@ import (
 	"fugue/internal/runtime"
 	"fugue/internal/storagerecovery"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -19,9 +20,7 @@ func TestQueryAppDatabaseUsesRestoredStableEndpoint(t *testing.T) {
 		Env:      map[string]string{"DATABASE_URL": "postgresql://owner:fixture@original-db-rw:5432/demo?application_name=a"},
 	})
 	stored, err := s.GetApp(app.ID)
-	if err != nil || len(stored.BackingServices) != 1 {
-		t.Fatal("managed backing service missing", err)
-	}
+	testkit.Require(t, !(err != nil || len(stored.BackingServices) != 1), "managed backing service missing", err)
 	service := stored.BackingServices[0]
 	current := *service.Spec.Postgres
 	next := current
@@ -44,9 +43,7 @@ func TestQueryAppDatabaseUsesRestoredStableEndpoint(t *testing.T) {
 	defer db.Close()
 	host := "original-db." + runtime.NamespaceForTenant(app.TenantID) + ".svc.cluster.local"
 	server.openAppDatabase = func(driver, dsn string) (*sql.DB, error) {
-		if driver != "pgx" || dsn != "postgresql://owner:fixture@"+host+":5432/demo" {
-			t.Fatal("diagnostic connection did not follow the stable endpoint")
-		}
+		testkit.Require(t, !(driver != "pgx" || dsn != "postgresql://owner:fixture@"+host+":5432/demo"), "diagnostic connection did not follow the stable endpoint")
 		return db, nil
 	}
 	mock.ExpectBegin()

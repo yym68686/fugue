@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -68,11 +69,9 @@ func TestAdmitDedicatedVolume(t *testing.T) {
 			}
 			admission, err := AdmitDedicatedVolume(e, p, c, v)
 			if tc.change == nil {
-				if err != nil || admission != (VolumeAdmission{Target: e.Target, PodName: e.PodName,
+				testkit.Requiref(t, !(err != nil || admission != (VolumeAdmission{Target: e.Target, PodName: e.PodName,
 					MountID: e.MountID, ContainerPath: e.ContainerPath, VolumeID: string(e.VolumeUID),
-					VolumeName: e.VolumeName, CSIDriver: e.CSIDriver, VolumeHandle: e.VolumeHandle}) {
-					t.Fatalf("wrong admission: %+v, %v", admission, err)
-				}
+					VolumeName: e.VolumeName, CSIDriver: e.CSIDriver, VolumeHandle: e.VolumeHandle})), "wrong admission: %+v, %v", admission, err)
 			} else if !errors.Is(err, ErrUnauthorized) || admission != (VolumeAdmission{}) {
 				t.Fatalf("unproven volume was admitted: %+v, %v", admission, err)
 			}

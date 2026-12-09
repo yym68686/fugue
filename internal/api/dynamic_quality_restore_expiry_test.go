@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestDynamicQualityRestoreRetainsHistoricalProofLifetime(t *testing.T) {
@@ -28,9 +29,7 @@ func TestDynamicQualityRestoreRetainsHistoricalProofLifetime(t *testing.T) {
 	digest, err := newDynamicQualityContextReader(projection, []dynamicQualityJob{job})(job)
 	mustNoErr(t, err)
 	compiled, _, why := s.dynamicQuality.UsableSelection(job.Key, digest, nil, route.Policy, at.Add(time.Minute))
-	if why != "" {
-		t.Fatal("historical route lease incorrectly limited restored quality evidence", why)
-	}
+	testkit.Require(t, why == "", "historical route lease incorrectly limited restored quality evidence", why)
 	if compiled.Selection == nil || !compiled.ProofFreshUntil.Equal(at.Add(599*time.Second)) {
 		t.Fatal("restored receipt lost its quality proof-age bound", compiled.ProofFreshUntil)
 	}

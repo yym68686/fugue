@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func testExclusionPolicy() model.EdgeRoutePolicy {
@@ -28,9 +29,7 @@ func TestEdgeRoutePolicyExclusionCASAndCrashReopen(t *testing.T) {
 	seedStoreTestIdentity(t, s, input.TenantID, "edge-test", input.AppID)
 	created, err := s.PutEdgeRoutePolicyCAS(input, 0, "")
 	mustNoErr(t, err)
-	if created.ExclusionGeneration != 1 || created.ExclusionFence == "" || created.ExclusionScope != model.EdgeExclusionScopeEdge {
-		t.Fatalf("unexpected created CAS record: %+v", created)
-	}
+	testkit.Requiref(t, !(created.ExclusionGeneration != 1 || created.ExclusionFence == "" || created.ExclusionScope != model.EdgeExclusionScopeEdge), "unexpected created CAS record: %+v", created)
 	if _, err := s.DeleteEdgeRoutePolicy(created.Hostname); !errors.Is(err, ErrConflict) {
 		t.Fatalf("generic delete bypassed exclusion fence: %v", err)
 	}
@@ -64,9 +63,7 @@ func TestEdgeRoutePolicyExclusionCASAndCrashReopen(t *testing.T) {
 	reopened := newStoreTestDatabase(t, path)
 	stored, err := reopened.GetEdgeRoutePolicy(created.Hostname)
 	mustNoErr(t, err)
-	if stored.ExclusionGeneration != 2 || stored.ExclusionFence == created.ExclusionFence || stored.ExclusionReason != "concurrent update" {
-		t.Fatalf("reopened CAS record mismatch: %+v", stored)
-	}
+	testkit.Requiref(t, !(stored.ExclusionGeneration != 2 || stored.ExclusionFence == created.ExclusionFence || stored.ExclusionReason != "concurrent update"), "reopened CAS record mismatch: %+v", stored)
 	if _, err := reopened.DeleteEdgeRoutePolicyCAS(stored.Hostname, created.ExclusionGeneration, created.ExclusionFence); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale delete = %v, want conflict", err)
 	}
@@ -92,18 +89,12 @@ func TestEdgeRoutePolicyExclusionCASRejectsUnsealedOwnerMaterial(t *testing.T) {
 func TestEdgeExclusionTLSClearPredicateRejectsStaleAndUnknown(t *testing.T) {
 	now := time.Now().UTC()
 	instance := model.EdgeNodeInstance{EffectiveHealthy: true, ConsecutiveHealthy: 2, LastHeartbeatAt: now, Node: model.EdgeNode{TLSStatus: model.EdgeTLSStatusReady}}
-	if !edgeExclusionInstanceClearEligible(instance, now) {
-		t.Fatal("fresh exact TLS-ready instance rejected")
-	}
+	testkit.Require(t, edgeExclusionInstanceClearEligible(instance, now), "fresh exact TLS-ready instance rejected")
 	instance.Node.TLSStatus = model.EdgeTLSStatusPending
-	if edgeExclusionInstanceClearEligible(instance, now) {
-		t.Fatal("TLS unknown/pending evidence cleared exclusion")
-	}
+	testkit.Require(t, !edgeExclusionInstanceClearEligible(instance, now), "TLS unknown/pending evidence cleared exclusion")
 	instance.Node.TLSStatus = model.EdgeTLSStatusReady
 	instance.LastHeartbeatAt = now.Add(-time.Minute - time.Nanosecond)
-	if edgeExclusionInstanceClearEligible(instance, now) {
-		t.Fatal("stale TLS evidence cleared exclusion")
-	}
+	testkit.Require(t, !edgeExclusionInstanceClearEligible(instance, now), "stale TLS evidence cleared exclusion")
 }
 
 func TestEdgeExclusionClearMaterialRequiresEnforcedAuthorityAndNoConflict(t *testing.T) {
@@ -153,10 +144,6 @@ func TestLegacyEdgeRoutePolicyExclusionMigratesToHold(t *testing.T) {
 	reopened := newStoreTestDatabase(t, path)
 	stored, err := reopened.GetEdgeRoutePolicy(legacy.Hostname)
 	mustNoErr(t, err)
-	if stored.ExclusionLifecycle != model.EdgeExclusionLifecycleLegacyHold || stored.ExclusionGeneration != 1 || stored.ExclusionFence == "" || stored.ExclusionCreatedAt == nil {
-		t.Fatalf("legacy exclusion did not migrate fail-closed: %+v", stored)
-	}
-	if !model.EdgeRoutePolicyHasExclusions(stored) {
-		t.Fatal("legacy migration silently cleared exclusion")
-	}
+	testkit.Requiref(t, !(stored.ExclusionLifecycle != model.EdgeExclusionLifecycleLegacyHold || stored.ExclusionGeneration != 1 || stored.ExclusionFence == "" || stored.ExclusionCreatedAt == nil), "legacy exclusion did not migrate fail-closed: %+v", stored)
+	testkit.Require(t, model.EdgeRoutePolicyHasExclusions(stored), "legacy migration silently cleared exclusion")
 }

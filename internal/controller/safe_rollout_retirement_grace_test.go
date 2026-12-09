@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestResumedCanonicalHandoffRetiresOnlyExpiredIndependentRevision(t *testing.T) {
@@ -34,9 +35,7 @@ func TestResumedCanonicalHandoffRetiresOnlyExpiredIndependentRevision(t *testing
 				DesiredSpec: &app.Spec, ExecutionMode: model.ExecutionModeManaged})
 			mustNoErr(t, err)
 			op, claimed, err := s.Store.TryClaimPendingOperation(op.ID)
-			if err != nil || !claimed {
-				t.Fatal("claim", err)
-			}
+			testkit.Require(t, !(err != nil || !claimed), "claim", err)
 			current.RevisionWorkload = &model.AppReleaseWorkload{OperationID: op.ID}
 			rollback := model.AppRelease{ID: "rollback", CreatedAt: old.CreatedAt.Add(time.Minute)}
 			marker := safeCanonicalHandoff{ReleaseID: current.ID, SourceReleaseID: "source",
@@ -76,16 +75,12 @@ func TestResumedCanonicalHandoffRetiresOnlyExpiredIndependentRevision(t *testing
 			got, err := s.Store.GetAppRelease(app.TenantID, true, old.ID)
 			mustNoErr(t, err)
 			if scenario == "unrelated" {
-				if got.Status != model.AppReleaseStatusRetired || fixture.deleteCalls != 2 || fixture.proxyCalls < 4 {
-					t.Fatalf("historical retirement stalled: status=%s deletes=%d observations=%d", got.Status, fixture.deleteCalls, fixture.proxyCalls)
-				}
+				testkit.Requiref(t, !(got.Status != model.AppReleaseStatusRetired || fixture.deleteCalls != 2 || fixture.proxyCalls < 4), "historical retirement stalled: status=%s deletes=%d observations=%d", got.Status, fixture.deleteCalls, fixture.proxyCalls)
 			} else if got.Status != model.AppReleaseStatusDraining || fixture.deleteCalls != 0 {
 				t.Fatalf("retirement ignored %s: status=%s deletes=%d", scenario, got.Status, fixture.deleteCalls)
 			}
 			after, err := s.Store.GetAppTrafficPolicy(app.TenantID, true, app.ID)
-			if err != nil || after != policy {
-				t.Fatal("retirement changed serving intent", err)
-			}
+			testkit.Require(t, !(err != nil || after != policy), "retirement changed serving intent", err)
 		})
 	}
 }
@@ -118,9 +113,7 @@ func TestStableTrafficRetriesDoNotStarveRetirement(t *testing.T) {
 		t.Fatalf("no-op retries starved verified retirement: status=%s deletes=%d observations=%d err=%v", retired.Status, fixture.deleteCalls, fixture.proxyCalls, err)
 	}
 	current, err := s.Store.GetAppTrafficPolicy(app.TenantID, true, app.ID)
-	if err != nil || current != policy {
-		t.Fatal("no-op retries or retirement changed serving intent/version", err)
-	}
+	testkit.Require(t, !(err != nil || current != policy), "no-op retries or retirement changed serving intent/version", err)
 }
 
 func TestCanonicalStableBaselineRetriesPreserveTrafficVersion(t *testing.T) {
@@ -137,8 +130,6 @@ func TestCanonicalStableBaselineRetriesPreserveTrafficVersion(t *testing.T) {
 			t.Fatal(err)
 		}
 		current, err := st.GetAppTrafficPolicy(app.TenantID, true, app.ID)
-		if err != nil || current != policy {
-			t.Fatal("baseline retry restarted retirement grace", err)
-		}
+		testkit.Require(t, !(err != nil || current != policy), "baseline retry restarted retirement grace", err)
 	}
 }

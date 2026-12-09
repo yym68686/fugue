@@ -10,6 +10,7 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 type publicationStoreFixture struct {
@@ -68,16 +69,12 @@ func TestPublisherPreservesAuthorityAndPreparationOrder(t *testing.T) {
 						return inputs, step("inputs")
 					},
 					release: func(id, authority, predecessor string, actor model.Principal) (model.PlatformArtifactRelease, error) {
-						if id != parent.ID || authority != publication.Authority.ID || predecessor != publication.Previous.ID || actor.ActorID != principal.ActorID {
-							t.Error("publication dropped the authority or predecessor CAS")
-						}
+						testkit.Check(t, !(id != parent.ID || authority != publication.Authority.ID || predecessor != publication.Previous.ID || actor.ActorID != principal.ActorID), "publication dropped the authority or predecessor CAS")
 						return model.PlatformArtifactRelease{ID: shadowID}, step("release")
 					},
 				},
 				Persist: func(_ context.Context, _ platformconfig.CompileResult, _ model.Principal, bound *store.PlatformProducerInputs, sources ...Source) (Result, error) {
-					if bound == nil || bound.Intent.ID != inputs.Intent.ID || len(sources) != 1 || sources[0] != publication.Source {
-						t.Error("materialization did not receive the verified inputs and provenance")
-					}
+					testkit.Check(t, !(bound == nil || bound.Intent.ID != inputs.Intent.ID || len(sources) != 1 || sources[0] != publication.Source), "materialization did not receive the verified inputs and provenance")
 					return Result{ReleaseArtifact: parent}, step("persist")
 				},
 				Warm: func(_ context.Context, _ platformproducer.Policy, _ model.PlatformArtifact) {
@@ -92,17 +89,13 @@ func TestPublisherPreservesAuthorityAndPreparationOrder(t *testing.T) {
 					return nil, step("prepare")
 				},
 				Audit: func(_ model.Principal, action, target, id, tenant string, fields map[string]string) {
-					if action != "platform_config.shadow_produced" || target != "platform_release_set" || id != parent.ID || tenant != "" ||
+					testkit.Check(t, !(action != "platform_config.shadow_produced" || target != "platform_release_set" || id != parent.ID || tenant != "" ||
 						fields["policy_release_id"] != publication.Authority.ID || fields["source_digest"] != publication.Source.SourceDigest ||
-						fields["business_snapshot_revision"] != publication.BusinessRevision || fields["release_id"] != shadowID {
-						t.Error("existing audit identity or provenance changed")
-					}
+						fields["business_snapshot_revision"] != publication.BusinessRevision || fields["release_id"] != shadowID), "existing audit identity or provenance changed")
 					_ = step("audit")
 				},
 				Stage: func(_ context.Context, _ platformproducer.Policy, authority model.PlatformArtifactRelease, got model.PlatformArtifact) error {
-					if authority.ID != publication.Authority.ID || got.ID != parent.ID {
-						t.Error("serving received a different authority or parent")
-					}
+					testkit.Check(t, !(authority.ID != publication.Authority.ID || got.ID != parent.ID), "serving received a different authority or parent")
 					return step("stage")
 				},
 			}

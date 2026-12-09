@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"fugue/internal/routeproof"
+	"fugue/internal/testkit"
 )
 
 func TestProbeReusesAuthenticatedConnectionButNeverProofOrNonce(t *testing.T) {
@@ -22,9 +23,7 @@ func TestProbeReusesAuthenticatedConnectionButNeverProofOrNonce(t *testing.T) {
 	nonces := make(chan string, 5)
 	expires := time.Now().UTC().Add(time.Minute)
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Host != "example.com" || r.TLS.ServerName != "example.com" || r.Method != http.MethodHead {
-			t.Error("lost HTTP/TLS target identity")
-		}
+		testkit.Check(t, !(r.Host != "example.com" || r.TLS.ServerName != "example.com" || r.Method != http.MethodHead), "lost HTTP/TLS target identity")
 		nonce := r.Header.Get(routeproof.NonceHeader)
 		nonces <- nonce
 		if requests.Add(1) == 3 {
@@ -61,9 +60,7 @@ func TestProbeReusesAuthenticatedConnectionButNeverProofOrNonce(t *testing.T) {
 	}
 	for i := 0; i < 2; i++ {
 		proof, err := probeWithPool(context.Background(), "example.com", "/", "8.8.8.8", "", time.Second, pool)
-		if err != nil || !proof.ValidUntil.Equal(expires) || proof.CheckedAt.IsZero() {
-			t.Fatal("fresh nonce-bound proof failed", proof, err)
-		}
+		testkit.Require(t, !(err != nil || !proof.ValidUntil.Equal(expires) || proof.CheckedAt.IsZero()), "fresh nonce-bound proof failed", proof, err)
 	}
 	if _, err := probeWithPool(context.Background(), "example.com", "/", "8.8.8.8", "", time.Second, pool); err == nil {
 		t.Fatal("reused connection accepted a replayed nonce")
@@ -87,9 +84,7 @@ func TestProbeReusesAuthenticatedConnectionButNeverProofOrNonce(t *testing.T) {
 	seen := map[string]bool{}
 	for i := 0; i < 5; i++ {
 		nonce := <-nonces
-		if !routeproof.ValidNonce(nonce) || seen[nonce] {
-			t.Fatal("nonce reused across observations")
-		}
+		testkit.Require(t, !(!routeproof.ValidNonce(nonce) || seen[nonce]), "nonce reused across observations")
 		seen[nonce] = true
 	}
 }
@@ -97,22 +92,14 @@ func TestProbeReusesAuthenticatedConnectionButNeverProofOrNonce(t *testing.T) {
 func TestProbePoolIsBoundedAndSeparatesAddressAndTLSIdentity(t *testing.T) {
 	pool := &probeTransportPool{limit: 2}
 	first := pool.get("example.com", "8.8.8.8")
-	if first != pool.get("example.com", "8.8.8.8") {
-		t.Fatal("exact target not reused")
-	}
+	testkit.Require(t, first == pool.get("example.com", "8.8.8.8"), "exact target not reused")
 	second := pool.get("example.com", "9.9.9.9")
 	third := pool.get("other.example.com", "9.9.9.9")
-	if first == second || second == third || len(pool.entries) != 2 || pool.lru.Len() != 2 {
-		t.Fatal("pool mixed physical/TLS identities or exceeded bound")
-	}
-	if first == pool.get("example.com", "8.8.8.8") {
-		t.Fatal("evicted target remained retained")
-	}
+	testkit.Require(t, !(first == second || second == third || len(pool.entries) != 2 || pool.lru.Len() != 2), "pool mixed physical/TLS identities or exceeded bound")
+	testkit.Require(t, first != pool.get("example.com", "8.8.8.8"), "evicted target remained retained")
 	for _, transport := range []*http.Transport{first, second, third} {
 		defer transport.CloseIdleConnections()
-		if transport.Proxy != nil || transport.TLSClientConfig.InsecureSkipVerify || transport.TLSClientConfig.MinVersion < tls.VersionTLS12 || transport.IdleConnTimeout <= 0 || transport.MaxResponseHeaderBytes != 16<<10 {
-			t.Fatal("pool relaxed transport security or resource bounds")
-		}
+		testkit.Require(t, !(transport.Proxy != nil || transport.TLSClientConfig.InsecureSkipVerify || transport.TLSClientConfig.MinVersion < tls.VersionTLS12 || transport.IdleConnTimeout <= 0 || transport.MaxResponseHeaderBytes != 16<<10), "pool relaxed transport security or resource bounds")
 	}
 }
 
@@ -122,23 +109,17 @@ func TestFanoutObserverBoundsRetentionPerPhysicalTarget(t *testing.T) {
 	for i := 0; i < 200; i++ {
 		p.get(fmt.Sprintf("host-%d.example", i), "8.8.4.4")
 	}
-	if p.addresses["8.8.4.4"].Len() != 32 || len(p.entries) != 33 || p.get("stable.example", "8.8.8.8") != peer {
-		t.Fatal("one target's name churn displaced other targets or exceeded its own limit")
-	}
+	testkit.Require(t, !(p.addresses["8.8.4.4"].Len() != 32 || len(p.entries) != 33 || p.get("stable.example", "8.8.8.8") != peer), "one target's name churn displaced other targets or exceeded its own limit")
 	hot := p.get("host-168.example", "8.8.4.4")
 	p.get("new.example", "8.8.4.4")
-	if p.get("host-168.example", "8.8.4.4") != hot || p.entries["host-169.example\x008.8.4.4"] != nil {
-		t.Fatal("per-address eviction is not LRU")
-	}
+	testkit.Require(t, !(p.get("host-168.example", "8.8.4.4") != hot || p.entries["host-169.example\x008.8.4.4"] != nil), "per-address eviction is not LRU")
 	for _, limit := range []int{1, 2, 3} {
 		small := &probeTransportPool{limit: limit, perAddress: 1}
 		for i := 0; i < 50; i++ {
 			small.get("first.example", fmt.Sprint(i))
 			small.get("second.example", fmt.Sprint(i))
 		}
-		if len(small.addresses) != limit || len(small.entries) != limit || small.lru.Len() != limit {
-			t.Fatal("per-address index leaked after eviction")
-		}
+		testkit.Require(t, !(len(small.addresses) != limit || len(small.entries) != limit || small.lru.Len() != limit), "per-address index leaked after eviction")
 	}
 }
 
@@ -222,17 +203,11 @@ func TestFanoutObserverRetiresActualIdleSockets(t *testing.T) {
 					return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
 				}
 				req, err := http.NewRequest(http.MethodHead, "http://"+host+"/", nil)
-				if err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, err)
 				resp, err := (&http.Client{Transport: tr, Timeout: 2 * time.Second}).Do(req)
-				if err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, err)
 				resp.Body.Close()
-				if resp.StatusCode != 204 {
-					t.Fatal(resp.StatusCode)
-				}
+				testkit.Require(t, resp.StatusCode == 204, resp.StatusCode)
 			}
 			until := time.Now().Add(2 * time.Second)
 			for opened.Load()-closed.Load() != int32(tc.want) && time.Now().Before(until) {
@@ -255,9 +230,7 @@ func TestProbePoolBoundsConnectionAffinityAcrossBackendHandoff(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			backend := func(version string) *httptest.Server {
 				server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					if (r.ProtoMajor == 2) != http2 {
-						t.Error("fixture did not negotiate the requested HTTP version", r.Proto)
-					}
+					testkit.Check(t, (r.ProtoMajor == 2) == http2, "fixture did not negotiate the requested HTTP version", r.Proto)
 					for key, value := range map[string]string{
 						routeproof.NonceHeader:   r.Header.Get(routeproof.NonceHeader),
 						routeproof.DigestHeader:  "sha256:" + strings.Repeat("a", 64),
@@ -294,9 +267,7 @@ func TestProbePoolBoundsConnectionAffinityAcrossBackendHandoff(t *testing.T) {
 					}
 				}
 				proof, err := probeWithPool(context.Background(), "example.com", "/", "8.8.8.8", "", time.Second, pool)
-				if err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, err)
 				return proof
 			}
 			if proof := observe(); proof.Version != "previous" {
@@ -317,9 +288,7 @@ func TestProbePoolBoundsConnectionAffinityAcrossBackendHandoff(t *testing.T) {
 			if proof := observe(); proof.Version != "current" {
 				t.Fatal("continuously reused connection hid the backend handoff beyond its maximum age", proof)
 			}
-			if len(pool.entries) != 1 || pool.lru.Len() != 1 {
-				t.Fatal("rotation leaked pool entries")
-			}
+			testkit.Require(t, !(len(pool.entries) != 1 || pool.lru.Len() != 1), "rotation leaked pool entries")
 		})
 	}
 }

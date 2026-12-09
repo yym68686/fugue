@@ -10,6 +10,7 @@ import (
 	"fugue/internal/bundleauth"
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
+	"fugue/internal/testkit"
 )
 
 func consumerInputEnvelope(t *testing.T, s *Store, release model.PlatformArtifactRelease) (model.PlatformExpectedConsumerSet, platformcontrol.PlatformComponentIdentityClaims, platformcontrol.PlatformConsumerHeartbeatEnvelope) {
@@ -22,9 +23,7 @@ func consumerInputEnvelope(t *testing.T, s *Store, release model.PlatformArtifac
 		Scope: a.Scope, ScopeKey: a.ScopeKey, Generation: a.Generation, PreparedAt: now,
 		Topology: platformcontrol.ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: "neutral-consumer", EdgeGroupID: "neutral-group"}}},
 	})
-	if err != nil || len(set.Consumers) != 1 {
-		t.Fatal(set, err)
-	}
+	testkit.Require(t, !(err != nil || len(set.Consumers) != 1), set, err)
 	keys := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "neutral", Keys: map[string]string{"neutral": "synthetic-component-secret"}}
 	token, err := platformcontrol.IssuePlatformComponentIdentity(keys, platformcontrol.PlatformComponentIdentityClaims{
 		CredentialID: "neutral-credential", Component: set.Consumers[0].Component, NodeID: set.Consumers[0].NodeID, ScopeKey: a.ScopeKey, ArtifactKinds: []string{a.ArtifactKind},
@@ -61,9 +60,7 @@ func TestConsumerInputPostgresColdRegistrationAndFreshAuditedHeartbeat(t *testin
 	// full-SHA verifies both original inputs after copy/route and DROP chunks.
 	// It is not a consumer-specific preparation contract or its acceptance.
 	r, err := restorePublicationInputs(t.Context(), s.db, plan.Ticket, plan.VerificationKey, objects)
-	if err != nil || r.Usage.GetRequests != 2 || r.Usage.PutRequests != 0 || consumerInputCounts(t, s) != before {
-		t.Fatal(r, err)
-	}
+	testkit.Require(t, !(err != nil || r.Usage.GetRequests != 2 || r.Usage.PutRequests != 0 || consumerInputCounts(t, s) != before), r, err)
 	objects.failGet = true
 	db, err := openPostgresDatabase(s.databaseURL)
 	mustNoErr(t, err)
@@ -96,9 +93,7 @@ func TestConsumerInputPostgresColdRegistrationAndFreshAuditedHeartbeat(t *testin
 		t.Fatal("fresh admitted audited heartbeat", got, err)
 	}
 	accepted := consumerInputCounts(t, fresh)
-	if accepted[1] != before[1]+1 || accepted[3] != before[3]+1 {
-		t.Fatal("cursor/audit not atomic", before, accepted)
-	}
+	testkit.Require(t, !(accepted[1] != before[1]+1 || accepted[3] != before[3]+1), "cursor/audit not atomic", before, accepted)
 	if _, err := fresh.AcceptTrustedPlatformConsumerHeartbeatWithAudit(claims, set.ID, h, time.Now().UTC(), platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}, audit); !errors.Is(err, platformcontrol.ErrPlatformConsumerHeartbeatReplay) || consumerInputCounts(t, fresh) != accepted {
 		t.Fatal("replay changed cursor/audit", err)
 	}
@@ -130,9 +125,7 @@ func TestConsumerInputPostgresEveryReportedGenerationIsIndependent(t *testing.T)
 			}
 			h.EvidenceHash, _ = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(h)
 			proof, _, err := s.prepareCompilerInputConsumer(t.Context(), compilerInputConsumerIntent{expectedID: set.ID, heartbeat: &h})
-			if err != nil || len(proof.inputs) != 2 {
-				t.Fatal("retained generation omitted", err)
-			}
+			testkit.Require(t, !(err != nil || len(proof.inputs) != 2), "retained generation omitted", err)
 			if _, err := s.db.Exec(`UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL WHERE pin_key=$1`, pins[0].Key); err != nil {
 				t.Fatal(err)
 			}
@@ -175,9 +168,7 @@ func TestConsumerInputPostgresRechecksBeforeBusinessAndAudit(t *testing.T) {
 				_, err := pgLockConsumerHeartbeatScope(ctx, tx, claims, h)
 				return err
 			}, func(context.Context, *sql.Tx) error { called = true; return nil })
-			if err == nil || called || consumerInputCounts(t, s) != before {
-				t.Fatal("changed preparation reached business/audit", change, err, called)
-			}
+			testkit.Require(t, !(err == nil || called || consumerInputCounts(t, s) != before), "changed preparation reached business/audit", change, err, called)
 		})
 	}
 }
@@ -206,7 +197,5 @@ func TestConsumerInputPostgresKeyRotationDuringAuditRollsBack(t *testing.T) {
 		s.ConfigurePlatformArtifactSigning(s.platformArtifactSigningKeyring())
 		return nil
 	})
-	if !errors.Is(err, ErrConflict) || consumerInputCounts(t, s) != before {
-		t.Fatal("rotation committed cursor or audit", err)
-	}
+	testkit.Require(t, !(!errors.Is(err, ErrConflict) || consumerInputCounts(t, s) != before), "rotation committed cursor or audit", err)
 }

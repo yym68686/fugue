@@ -3,6 +3,7 @@ package declarativerelease
 import (
 	"bytes"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
 	"slices"
@@ -29,9 +30,7 @@ func TestGuardianCanReadRequiredEdgeSecretMetadata(t *testing.T) {
 		}
 		for _, rule := range item.Rules {
 			if slices.Contains(rule.Resources, "secrets") && slices.Contains(rule.Verbs, "get") {
-				if len(rule.ResourceNames) == 0 {
-					t.Fatal("Guardian secret reads must remain restricted to named resources")
-				}
+				testkit.Require(t, len(rule.ResourceNames) != 0, "Guardian secret reads must remain restricted to named resources")
 				for _, name := range rule.ResourceNames {
 					allowed[name] = true
 				}
@@ -51,9 +50,7 @@ func TestGuardianCanReadRequiredEdgeSecretMetadata(t *testing.T) {
 		names, err := ReferencedRequiredSecrets(raw)
 		mustNoErr(t, err)
 		for _, name := range names {
-			if !allowed[name] {
-				t.Errorf("Guardian cannot read required Secret %q for %s", name, id)
-			}
+			testkit.Checkf(t, allowed[name], "Guardian cannot read required Secret %q for %s", name, id)
 		}
 	}
 	for _, group := range groups.Groups {

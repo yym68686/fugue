@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"os"
 	"reflect"
 	"strings"
@@ -18,26 +19,18 @@ func TestPersistentCompressionPreservesAuthorityAndRollbackReader(t *testing.T) 
 	before, err := store.readGroupState(path, groupID)
 	mustNoErr(t, err)
 	plain, _ := os.ReadFile(path)
-	if !bytes.HasPrefix(plain, []byte("{")) {
-		t.Fatal("read-compatible release enabled compression without configuration")
-	}
+	testkit.Require(t, bytes.HasPrefix(plain, []byte("{")), "read-compatible release enabled compression without configuration")
 	store.compressStateWrites = true
 	mustNoErr(t, store.writeGroupState(path, before))
 	compressed, _ := os.ReadFile(path)
-	if !bytes.HasPrefix(compressed, []byte{0x1f, 0x8b}) || len(compressed) >= len(plain) {
-		t.Fatal("compressed format was not written")
-	}
+	testkit.Require(t, !(!bytes.HasPrefix(compressed, []byte{0x1f, 0x8b}) || len(compressed) >= len(plain)), "compressed format was not written")
 	rollback, err := OpenPersistentGroupStore(store.root)
 	mustNoErr(t, err)
 	after, err := rollback.readGroupState(path, groupID)
-	if err != nil || !reflect.DeepEqual(before, after) {
-		t.Fatal("reader changed authority, ledger, candidate or checksum", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(before, after)), "reader changed authority, ledger, candidate or checksum", err)
 	mustNoErr(t, rollback.writeGroupState(path, after))
 	continued, _ := os.ReadFile(path)
-	if !bytes.HasPrefix(continued, []byte{0x1f, 0x8b}) {
-		t.Fatal("rollback silently reverted a committed compressed format")
-	}
+	testkit.Require(t, bytes.HasPrefix(continued, []byte{0x1f, 0x8b}), "rollback silently reverted a committed compressed format")
 	for name, corrupt := range map[string][]byte{
 		"truncated":    compressed[:len(compressed)-8],
 		"trailing":     append(append([]byte(nil), compressed...), 'x'),
@@ -85,9 +78,7 @@ func TestPersistentCompressionRetainsMetadataBeyondLegacyCeiling(t *testing.T) {
 	mustNoErr(t, store.writeGroupState(path, state))
 	reopened, _ := OpenPersistentGroupStore(store.root)
 	after, err := reopened.readGroupState(path, groupID)
-	if err != nil || len(after.Ledger) != len(state.Ledger) || !reflect.DeepEqual(after.Ledger, state.Ledger) {
-		t.Fatal("compressed continuation lost ledger evidence", err)
-	}
+	testkit.Require(t, !(err != nil || len(after.Ledger) != len(state.Ledger) || !reflect.DeepEqual(after.Ledger, state.Ledger)), "compressed continuation lost ledger evidence", err)
 }
 
 func TestPersistentCompressionPrivateSnapshotReplay(t *testing.T) {
@@ -107,8 +98,6 @@ func TestPersistentCompressionPrivateSnapshotReplay(t *testing.T) {
 	mustNoErr(t, store.writeGroupState(path, before))
 	rollback, _ := OpenPersistentGroupStore(store.root)
 	after, err := rollback.readGroupState(path, groupID)
-	if err != nil || !reflect.DeepEqual(before, after) {
-		t.Fatal("private snapshot changed through compression", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(before, after)), "private snapshot changed through compression", err)
 	t.Logf("validated shadow_entries=%d authority_entries=%d revision=%d", len(after.Ledger), len(after.AuthorityLedger), after.Revision)
 }

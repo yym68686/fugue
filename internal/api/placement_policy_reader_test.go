@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func placementPolicyReaderFixture(hosts, policyRules int) platformIntentProjectionResponse {
@@ -83,9 +84,7 @@ func TestPlacementPolicyReaderMatchesEveryHostnameAndRejection(t *testing.T) {
 				}
 			}
 			after, _ := json.Marshal(projection)
-			if string(before) != string(after) {
-				t.Fatal("projection input mutated")
-			}
+			testkit.Require(t, string(before) == string(after), "projection input mutated")
 		})
 	}
 }

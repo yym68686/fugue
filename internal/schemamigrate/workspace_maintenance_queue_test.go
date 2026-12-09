@@ -11,15 +11,14 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
 )
 
 func TestWorkspaceMaintenanceQueueStandbyFencesClaimsAndRetries(t *testing.T) {
 	dsn := testpostgres.Database(t, "")
 	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer db.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
@@ -38,16 +37,12 @@ func TestWorkspaceMaintenanceQueueStandbyFencesClaimsAndRetries(t *testing.T) {
 	const fixturePassword = "isolated-test-only"
 	exec("CREATE ROLE " + migratorRole + " LOGIN PASSWORD '" + fixturePassword + "'")
 	var databaseName string
-	if err := db.QueryRowContext(ctx, "SELECT quote_ident(current_database())").Scan(&databaseName); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, db.QueryRowContext(ctx, "SELECT quote_ident(current_database())").Scan(&databaseName))
 	exec("GRANT CREATE ON DATABASE " + databaseName + " TO " + migratorRole)
 	exec("GRANT SELECT ON public.fugue_meta TO " + migratorRole)
 	exec("GRANT SELECT, INSERT, UPDATE ON public.fugue_storage_maintenance_jobs TO " + migratorRole)
 	migratorDSN, err := url.Parse(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	migratorDSN.User = url.UserPassword(migratorRole, fixturePassword)
 	t.Cleanup(func() {
 		// Database cleanup owns the cloned schema. Clear this role's objects
@@ -67,9 +62,7 @@ func TestWorkspaceMaintenanceQueueStandbyFencesClaimsAndRetries(t *testing.T) {
 		}
 	})
 	for range 2 {
-		if err := MigrateWorkspaceMaintenanceQueue(ctx, migratorDSN.String()); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, MigrateWorkspaceMaintenanceQueue(ctx, migratorDSN.String()))
 	}
 	const preview, backup, next = "storage_job_1_aaaaaaaaaaaa", "storage_job_1_bbbbbbbbbbbb", "storage_job_1_cccccccccccc"
 	seed := func(id, kind string, execute bool) {
@@ -93,14 +86,10 @@ func TestWorkspaceMaintenanceQueueStandbyFencesClaimsAndRetries(t *testing.T) {
 		if _, err = cleanup.Exec("DROP OWNED BY " + role); err == nil {
 			_, err = cleanup.Exec("DROP ROLE " + role)
 		}
-		if err != nil {
-			t.Error(err)
-		}
+		testkit.Check(t, err == nil, err)
 	})
 	conn, err := db.Conn(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer conn.Close()
 	const claimSQL = "SELECT fugue_workspace_maintenance.next_transfer_expiry_v1($1)"
 	if _, err = conn.ExecContext(ctx, "SET ROLE "+role); err != nil {
@@ -136,19 +125,11 @@ func TestWorkspaceMaintenanceQueueStandbyFencesClaimsAndRetries(t *testing.T) {
 	claim := func() claimResult {
 		t.Helper()
 		var job claimResult
-		if err := conn.QueryRowContext(ctx, claimSQL, next).Scan(&raw); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, conn.QueryRowContext(ctx, claimSQL, next).Scan(&raw))
 		if len(raw) > 0 {
-			if strings.Contains(string(raw), "_workspace_claim") {
-				t.Fatal("claim leaked internal session metadata")
-			}
-			if err := json.Unmarshal(raw, &job); err != nil {
-				t.Fatal(err)
-			}
-			if job.Token == "" {
-				t.Fatal("claim did not carry a completion token")
-			}
+			testkit.Require(t, !strings.Contains(string(raw), "_workspace_claim"), "claim leaked internal session metadata")
+			testkit.NoErr(t, json.Unmarshal(raw, &job))
+			testkit.Require(t, job.Token != "", "claim did not carry a completion token")
 		}
 		return job
 	}
@@ -156,9 +137,7 @@ func TestWorkspaceMaintenanceQueueStandbyFencesClaimsAndRetries(t *testing.T) {
 		t.Fatal("worker without the election claimed a job")
 	}
 	failClosed, err := conn.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer failClosed.Rollback()
 	if _, err = failClosed.ExecContext(ctx, lock); err != nil {
 		t.Fatal(err)
@@ -169,31 +148,23 @@ func TestWorkspaceMaintenanceQueueStandbyFencesClaimsAndRetries(t *testing.T) {
 	if _, err = failClosed.ExecContext(ctx, unlock); err != nil {
 		t.Fatal(err)
 	}
-	if err = failClosed.Rollback(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, failClosed.Rollback())
 	if _, err = conn.ExecContext(ctx, lock); err != nil {
 		t.Fatal(err)
 	}
 	job := claim()
-	if job.ID != preview || job.Execute || job.Attempts != 1 || job.RetryAt == nil {
-		t.Fatalf("first claim changed the foreground request: %+v", job)
-	}
+	testkit.Requiref(t, !(job.ID != preview || job.Execute || job.Attempts != 1 || job.RetryAt == nil), "first claim changed the foreground request: %+v", job)
 	finish := func(id string, version time.Time, token, status, message string) bool {
 		t.Helper()
 		var accepted bool
 		err := conn.QueryRowContext(ctx, "SELECT fugue_workspace_maintenance.finish_transfer_expiry_v1($1,$2,$3,$4,$5,NULL)", id, version, token, status, message).Scan(&accepted)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		return accepted
 	}
-	if finish(job.ID, job.UpdatedAt.Add(-time.Microsecond), job.Token, "succeeded", "") ||
+	testkit.Require(t, !(finish(job.ID, job.UpdatedAt.Add(-time.Microsecond), job.Token, "succeeded", "") ||
 		finish(job.ID, job.UpdatedAt, "00000000-0000-0000-0000-000000000000", "succeeded", "") ||
 		finish(backup, job.UpdatedAt, job.Token, "succeeded", "") ||
-		!finish(job.ID, job.UpdatedAt, job.Token, "retrying", "provider unavailable") {
-		t.Fatal("retry did not honor the exact claim or crossed the workspace boundary")
-	}
+		!finish(job.ID, job.UpdatedAt, job.Token, "retrying", "provider unavailable")), "retry did not honor the exact claim or crossed the workspace boundary")
 	if got := claim(); got.ID != "" {
 		t.Fatal("replacement ignored a live retry deadline")
 	}
@@ -205,13 +176,9 @@ func TestWorkspaceMaintenanceQueueStandbyFencesClaimsAndRetries(t *testing.T) {
 	}
 	expire()
 	inFlight := claim()
-	if inFlight.ID != preview || inFlight.Attempts != 2 || inFlight.Execute {
-		t.Fatalf("worker did not reclaim the original preview: %+v", inFlight)
-	}
+	testkit.Requiref(t, !(inFlight.ID != preview || inFlight.Attempts != 2 || inFlight.Execute), "worker did not reclaim the original preview: %+v", inFlight)
 	var lostPID int
-	if err := conn.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&lostPID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, conn.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&lostPID))
 	var ended bool
 	if err := db.QueryRowContext(ctx, "SELECT pg_terminate_backend($1,5000)", lostPID).Scan(&ended); err != nil || !ended {
 		t.Fatalf("failed to terminate the claimed session: %v, %v", ended, err)
@@ -220,14 +187,10 @@ func TestWorkspaceMaintenanceQueueStandbyFencesClaimsAndRetries(t *testing.T) {
 		t.Fatal("terminated session appeared usable")
 	}
 	replacementDB, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer replacementDB.Close()
 	conn, err = replacementDB.Conn(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer conn.Close()
 	if _, err = conn.ExecContext(ctx, "SET ROLE "+role); err != nil {
 		t.Fatal(err)
@@ -235,33 +198,23 @@ func TestWorkspaceMaintenanceQueueStandbyFencesClaimsAndRetries(t *testing.T) {
 	if _, err = conn.ExecContext(ctx, lock); err != nil {
 		t.Fatal(err)
 	}
-	if finish(inFlight.ID, inFlight.UpdatedAt, inFlight.Token, "succeeded", "") {
-		t.Fatal("replacement completed a claim made by the terminated session")
-	}
+	testkit.Require(t, !finish(inFlight.ID, inFlight.UpdatedAt, inFlight.Token, "succeeded", ""), "replacement completed a claim made by the terminated session")
 	if got := claim(); got.ID != "" {
 		t.Fatal("new session bypassed the persisted running lease")
 	}
 	expire()
 	resumed := claim()
-	if resumed.ID != preview || resumed.Attempts != 3 || resumed.Execute {
-		t.Fatalf("replacement did not resume the same persisted preview: %+v", resumed)
-	}
+	testkit.Requiref(t, !(resumed.ID != preview || resumed.Attempts != 3 || resumed.Execute), "replacement did not resume the same persisted preview: %+v", resumed)
 	if _, err = conn.ExecContext(ctx, unlock); err != nil {
 		t.Fatal(err)
 	}
-	if finish(resumed.ID, resumed.UpdatedAt, resumed.Token, "succeeded", "") {
-		t.Fatal("completion did not require the election")
-	}
+	testkit.Require(t, !finish(resumed.ID, resumed.UpdatedAt, resumed.Token, "succeeded", ""), "completion did not require the election")
 	if _, err = conn.ExecContext(ctx, lock); err != nil {
 		t.Fatal(err)
 	}
-	if !finish(resumed.ID, resumed.UpdatedAt, resumed.Token, "succeeded", "") {
-		t.Fatal("exact claim could not finish")
-	}
+	testkit.Require(t, finish(resumed.ID, resumed.UpdatedAt, resumed.Token, "succeeded", ""), "exact claim could not finish")
 	periodic := claim()
-	if periodic.ID != next || !periodic.Execute {
-		t.Fatalf("completed preview suppressed the periodic execution: %+v", periodic)
-	}
+	testkit.Requiref(t, !(periodic.ID != next || !periodic.Execute), "completed preview suppressed the periodic execution: %+v", periodic)
 	// Simulate a fenced handback while the replacement is not holding the lock.
 	if _, err = conn.ExecContext(ctx, unlock); err != nil {
 		t.Fatal(err)
@@ -270,9 +223,7 @@ func TestWorkspaceMaintenanceQueueStandbyFencesClaimsAndRetries(t *testing.T) {
 	if _, err = conn.ExecContext(ctx, lock); err != nil {
 		t.Fatal(err)
 	}
-	if finish(periodic.ID, periodic.UpdatedAt, periodic.Token, "succeeded", "") || claim().ID != "" {
-		t.Fatal("former worker could still mutate the queue after handback")
-	}
+	testkit.Require(t, !(finish(periodic.ID, periodic.UpdatedAt, periodic.Token, "succeeded", "") || claim().ID != ""), "former worker could still mutate the queue after handback")
 	if _, err = conn.ExecContext(ctx, unlock); err != nil {
 		t.Fatal(err)
 	}

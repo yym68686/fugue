@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestDNSForwardQualityReadmitsOnlySignedCandidatesWithSuccessorProofs(t *testing.T) {
@@ -21,13 +22,9 @@ func TestDNSForwardQualityReadmitsOnlySignedCandidatesWithSuccessorProofs(t *tes
 	before, after := mustDNSJSON(t, old.payload), mustDNSJSON(t, bridge.payload)
 	assertDNSForwardOrderAnswer(t, old, bridge, facts, now, "8.8.8.8")
 	selection.OrderedEdgeIDs = append(selection.OrderedEdgeIDs, "foreign")
-	if dnsTransitionRecords(old, bridge)[old.payload.Plan.Records[0].Hostname] {
-		t.Fatal("selection introduced an endpoint outside the signed inventory")
-	}
+	testkit.Require(t, !(dnsTransitionRecords(old, bridge)[old.payload.Plan.Records[0].Hostname]), "selection introduced an endpoint outside the signed inventory")
 	selection.OrderedEdgeIDs = selection.OrderedEdgeIDs[:2]
-	if !reflect.DeepEqual(before, mustDNSJSON(t, old.payload)) || !reflect.DeepEqual(after, mustDNSJSON(t, bridge.payload)) {
-		t.Fatal("readmission changed signed inputs")
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(before, mustDNSJSON(t, old.payload)) || !reflect.DeepEqual(after, mustDNSJSON(t, bridge.payload))), "readmission changed signed inputs")
 }
 
 func TestDNSForwardPhysicalOrderChecksSharedWildcardRuleBeforeProjection(t *testing.T) {
@@ -39,14 +36,10 @@ func TestDNSForwardPhysicalOrderChecksSharedWildcardRuleBeforeProjection(t *test
 		other.NodeID = "other-dns"
 		payload.Queries = append(payload.Queries, other)
 	}
-	if !dnsTransitionRecords(old, bridge)[old.payload.Plan.Records[0].Hostname] {
-		t.Fatal("projecting one node's shared rule vetoed the second node")
-	}
+	testkit.Require(t, dnsTransitionRecords(old, bridge)[old.payload.Plan.Records[0].Hostname], "projecting one node's shared rule vetoed the second node")
 	bridge.payload.Policy.DNSAnswerRules = append(bridge.payload.Policy.DNSAnswerRules, platformconfig.DNSAnswerRule{
 		NodeID: "other-dns", Hostname: old.payload.Plan.Records[0].Hostname, Type: "A", SelectionMode: model.DNSAnswerPolicyKindPhysicalOrder,
 		PhysicalOrder: &model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"foreign"}},
 	})
-	if dnsTransitionRecords(old, bridge)[old.payload.Plan.Records[0].Hostname] {
-		t.Fatal("node-specific rule disagreement was hidden by wildcard projection")
-	}
+	testkit.Require(t, !(dnsTransitionRecords(old, bridge)[old.payload.Plan.Records[0].Hostname]), "node-specific rule disagreement was hidden by wildcard projection")
 }

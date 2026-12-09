@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestSourceSyncStatusSeparatesAppHistoryFromExactRelease(t *testing.T) {
@@ -57,13 +58,9 @@ func TestSourceSyncStatusSeparatesAppHistoryFromExactRelease(t *testing.T) {
 			Operation *model.Operation           `json:"sync_release_operation"`
 		}
 		mustNoErr(t, json.Unmarshal(stdout.Bytes(), &result))
-		if result.Latest == nil || result.Latest.ID != "op_unrelated" || result.Scope != "application" || result.Check == nil || result.Check.LastCheckedCommitSHA != "new-head" {
-			t.Fatalf("lost compatibility or check facts: %s", &stdout)
-		}
+		testkit.Requiref(t, !(result.Latest == nil || result.Latest.ID != "op_unrelated" || result.Scope != "application" || result.Check == nil || result.Check.LastCheckedCommitSHA != "new-head"), "lost compatibility or check facts: %s", &stdout)
 		if tc.commit == source.CommitSHA {
-			if result.Operation == nil || result.Operation.ID != sync.ID || result.Operation.Status != model.OperationStatusCompleted {
-				t.Fatalf("exact sync release not shown: %s", &stdout)
-			}
+			testkit.Requiref(t, !(result.Operation == nil || result.Operation.ID != sync.ID || result.Operation.Status != model.OperationStatusCompleted), "exact sync release not shown: %s", &stdout)
 		} else if result.Operation != nil {
 			t.Fatalf("wrong commit shown as sync release: %s", &stdout)
 		}
@@ -99,7 +96,5 @@ func TestRollbackSubmitsInventoryDigestAndSpecPreconditions(t *testing.T) {
 	defer srv.Close()
 	var stdout, stderr bytes.Buffer
 	err := runWithStreams([]string{"--base-url", srv.URL, "--token", "test", "app", "rollback", "fixture", image, "--wait=false"}, &stdout, &stderr)
-	if posts != 1 || err == nil || !strings.Contains(err.Error(), "image digest changed") {
-		t.Fatalf("stale rollback must fail with no unguarded retry: posts=%d err=%v", posts, err)
-	}
+	testkit.Requiref(t, !(posts != 1 || err == nil || !strings.Contains(err.Error(), "image digest changed")), "stale rollback must fail with no unguarded retry: posts=%d err=%v", posts, err)
 }

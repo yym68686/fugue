@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func passiveASNFixture() ([]model.EdgeNetworkSample, map[string]PassiveEdgeIdentity, time.Time) {
@@ -56,9 +57,7 @@ func TestPassiveASNReusesOnlyVerifiedTransportAcrossBundles(t *testing.T) {
 	}
 	resolve := func(netip.Prefix) uint32 { return 64496 }
 	results, coverage := ComparePassiveASN(samples, ids, resolve, now)
-	if len(results) != 1 || results[0].Preferred != "edge-b" || coverage.ReusedBundleSamples != 9 {
-		t.Fatal(results, coverage)
-	}
+	testkit.Require(t, !(len(results) != 1 || results[0].Preferred != "edge-b" || coverage.ReusedBundleSamples != 9), results, coverage)
 	variants := []func(*PassiveFrontIdentity){
 		func(f *PassiveFrontIdentity) { f.Backend.PodUID = "new-pod" },
 		func(f *PassiveFrontIdentity) { f.Backend.ServiceVersion = "9" },
@@ -81,16 +80,12 @@ func TestPassiveASNComparesAcrossHostsAndReplaysDeterministically(t *testing.T) 
 	samples, ids, now := passiveASNFixture()
 	resolve := func(netip.Prefix) uint32 { return 64496 }
 	results, coverage := ComparePassiveASN(samples, ids, resolve, now)
-	if len(results) != 1 || results[0].ASN != 64496 || results[0].Family != 4 || results[0].Preferred != "edge-b" ||
+	testkit.Requiref(t, !(len(results) != 1 || results[0].ASN != 64496 || results[0].Family != 4 || results[0].Preferred != "edge-b" ||
 		results[0].RightWinWindows != 3 || !results[0].ObservedAt.Equal(now.Add(-4*time.Minute)) ||
-		coverage.Connections != 18 || coverage.ClassifiedRTT != 18 {
-		t.Fatalf("unexpected passive comparison: %+v %+v", results, coverage)
-	}
+		coverage.Connections != 18 || coverage.ClassifiedRTT != 18), "unexpected passive comparison: %+v %+v", results, coverage)
 	slices.Reverse(samples)
 	replay, replayCoverage := ComparePassiveASN(samples, ids, resolve, now.Add(time.Second))
-	if !reflect.DeepEqual(results, replay) || !reflect.DeepEqual(replayCoverage, coverage) {
-		t.Fatal("reordering input or moving capture clock changed evidence", results, replay)
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(results, replay) || !reflect.DeepEqual(replayCoverage, coverage)), "reordering input or moving capture clock changed evidence", results, replay)
 }
 
 func TestPassiveFleetEstimateNeverAuthorizesDifferentPrefixes(t *testing.T) {
@@ -101,9 +96,7 @@ func TestPassiveFleetEstimateNeverAuthorizesDifferentPrefixes(t *testing.T) {
 		}
 	}
 	pairs, coverage := ComparePassiveASN(samples, ids, func(netip.Prefix) uint32 { return 64496 }, now)
-	if len(pairs) != 0 || len(coverage.FleetEstimates) != 1 || coverage.FleetEstimates[0].Preferred != "edge-b" || len(coverage.FleetEstimates[0].Prefixes) != 2 {
-		t.Fatalf("did not separate estimates from DNS evidence: %+v %+v", pairs, coverage)
-	}
+	testkit.Requiref(t, !(len(pairs) != 0 || len(coverage.FleetEstimates) != 1 || coverage.FleetEstimates[0].Preferred != "edge-b" || len(coverage.FleetEstimates[0].Prefixes) != 2), "did not separate estimates from DNS evidence: %+v %+v", pairs, coverage)
 }
 
 func TestPassiveASNDoesNotInferFromMissingOrNonComparableEvidence(t *testing.T) {
@@ -152,7 +145,5 @@ func TestPassiveASNConflictingPathsDoNotElectWinner(t *testing.T) {
 		}
 	}
 	rows, _ := ComparePassiveASN(samples, ids, func(netip.Prefix) uint32 { return 64496 }, now)
-	if len(rows) != 1 || rows[0].Preferred != "" || rows[0].LeftWinWindows != 1 || rows[0].RightWinWindows != 2 {
-		t.Fatalf("unexpected conflict result: %+v", rows)
-	}
+	testkit.Requiref(t, !(len(rows) != 1 || rows[0].Preferred != "" || rows[0].LeftWinWindows != 1 || rows[0].RightWinWindows != 2), "unexpected conflict result: %+v", rows)
 }

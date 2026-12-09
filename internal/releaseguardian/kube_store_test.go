@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"fugue/internal/declarativerelease"
+	"fugue/internal/testkit"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -60,13 +61,9 @@ func TestLoadStableLKGIgnoresBrokenCandidateStateAndRejectsIdentityDrift(t *test
 		return false, nil, nil
 	})
 	lkg, err := store.LoadStableLKG(context.Background(), key, release)
-	if err != nil || len(failures) != 0 || !bytes.Equal(lkg, bytes.TrimSpace([]byte(data["forward.json"]))) {
-		t.Fatalf("positive LKG was blocked by candidate state: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || len(failures) != 0 || !bytes.Equal(lkg, bytes.TrimSpace([]byte(data["forward.json"])))), "positive LKG was blocked by candidate state: %v", err)
 	for _, action := range client.Actions() {
-		if action.GetVerb() != "get" {
-			t.Fatalf("read-only LKG validation mutated the cluster: %v", action)
-		}
+		testkit.Requiref(t, action.GetVerb() == "get", "read-only LKG validation mutated the cluster: %v", action)
 	}
 	for _, test := range []struct {
 		name string
@@ -82,9 +79,7 @@ func TestLoadStableLKGIgnoresBrokenCandidateStateAndRejectsIdentityDrift(t *test
 			drifted := release
 			test.edit(&drifted)
 			_, err := store.LoadStableLKG(context.Background(), key, drifted)
-			if err == nil || !strings.Contains(err.Error(), test.name) || !strings.Contains(err.Error(), monitor.RecordDigest) {
-				t.Fatalf("identity drift lacks a record-bound error: %v", err)
-			}
+			testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), test.name) || !strings.Contains(err.Error(), monitor.RecordDigest)), "identity drift lacks a record-bound error: %v", err)
 		})
 	}
 	wrongName := monitorRecordNameFromDigest(key.Component, otherDigest)
@@ -106,9 +101,7 @@ func TestStableLKGReadTransportClassification(t *testing.T) {
 	resource := schema.GroupResource{Resource: "configmaps"}
 	for _, err := range []error{apierrors.NewForbidden(resource, "release", fmt.Errorf("denied")),
 		apierrors.NewNotFound(resource, "release"), fmt.Errorf("monitor pointer is invalid")} {
-		if retryableKubernetesRead(fmt.Errorf("prepare: %w", err)) {
-			t.Fatalf("permanent error was classified as retryable: %v", err)
-		}
+		testkit.Requiref(t, !retryableKubernetesRead(fmt.Errorf("prepare: %w", err)), "permanent error was classified as retryable: %v", err)
 	}
 }
 
@@ -132,9 +125,7 @@ func TestCanaryResultIsImmutableRecordBoundAndFresh(t *testing.T) {
 func TestObjectNamesRemainComponentAndGroupScoped(t *testing.T) {
 	de := Key{Component: "edge-control", Group: "edge-pool-a"}
 	us := Key{Component: "edge-control", Group: "edge-pool-b"}
-	if statusName(de) == statusName(us) || canaryName(de) == canaryName(us) {
-		t.Fatal("group-scoped objects collided")
-	}
+	testkit.Require(t, !(statusName(de) == statusName(us) || canaryName(de) == canaryName(us)), "group-scoped objects collided")
 }
 
 func TestGuardianWriterResourcesKeepIndependentProberAndComponentScopedRBAC(t *testing.T) {
@@ -147,9 +138,7 @@ func TestGuardianWriterResourcesKeepIndependentProberAndComponentScopedRBAC(t *t
 	}
 	encoded, _ := json.Marshal(set)
 	source := string(encoded)
-	if strings.Contains(source, `"name":"FUGUE_RELEASE_GUARDIAN_AUTHORITY_BASELINES"`) {
-		t.Fatal("one-time authority baseline importer configuration is still present")
-	}
+	testkit.Require(t, !strings.Contains(source, `"name":"FUGUE_RELEASE_GUARDIAN_AUTHORITY_BASELINES"`), "one-time authority baseline importer configuration is still present")
 	for _, required := range []string{
 		`"name":"fugue-release-guardian"`, `"name":"fugue-release-canary-prober"`,
 		`"value":"write"`, `"value":"guardian"`, `"value":"canary-prober"`,
@@ -197,13 +186,9 @@ func TestGuardianWriterResourcesKeepIndependentProberAndComponentScopedRBAC(t *t
 		`"resources":["deployments"],"verbs":["create","delete","get","list","patch","update","watch"]`,
 		`"resources":["daemonsets"],"verbs":["create","delete","get","list","patch","update","watch"]`,
 	} {
-		if !strings.Contains(source, required) {
-			t.Fatalf("Guardian resources lack %s", required)
-		}
+		testkit.Requiref(t, strings.Contains(source, required), "Guardian resources lack %s", required)
 	}
-	if strings.Count(source, `"resources":["secrets"]`) != 1 {
-		t.Fatal("Guardian Secret metadata access is not one exact resourceNames-scoped rule")
-	}
+	testkit.Require(t, strings.Count(source, `"resources":["secrets"]`) == 1, "Guardian Secret metadata access is not one exact resourceNames-scoped rule")
 	guardianConfigMapRules := 0
 	memberReader := false
 	placementReader := false
@@ -214,16 +199,12 @@ func TestGuardianWriterResourcesKeepIndependentProberAndComponentScopedRBAC(t *t
 		name, _ := metadata["name"].(string)
 		if item["kind"] == "ClusterRole" && name == "fugue-release-guardian-edge-membership" {
 			rawRules, _ := json.Marshal(item["rules"])
-			if name != "fugue-release-guardian-edge-membership" || string(rawRules) != `[{"apiGroups":[""],"resources":["nodes"],"verbs":["get","list"]}]` {
-				t.Fatal("managed membership must only add read-only Node access")
-			}
+			testkit.Require(t, !(name != "fugue-release-guardian-edge-membership" || string(rawRules) != `[{"apiGroups":[""],"resources":["nodes"],"verbs":["get","list"]}]`), "managed membership must only add read-only Node access")
 			memberReader = true
 		}
 		if item["kind"] == "ClusterRole" && name != "fugue-release-guardian-edge-membership" {
 			rawRules, _ := json.Marshal(item["rules"])
-			if name != "fugue-release-canary-placement-reader" || string(rawRules) != `[{"apiGroups":[""],"resources":["nodes"],"verbs":["get","list"]}]` {
-				t.Fatal("placement inspection must only grant exact Node reads")
-			}
+			testkit.Require(t, !(name != "fugue-release-canary-placement-reader" || string(rawRules) != `[{"apiGroups":[""],"resources":["nodes"],"verbs":["get","list"]}]`), "placement inspection must only grant exact Node reads")
 			placementReader = true
 		}
 		if item["kind"] != "Role" || name != "fugue-release-guardian" {
@@ -252,13 +233,9 @@ func TestGuardianWriterResourcesKeepIndependentProberAndComponentScopedRBAC(t *t
 			}
 		}
 	}
-	if guardianConfigMapRules != 2 || !guardianGeneralDelete || !guardianTransitionDelete || !memberReader || !placementReader {
-		t.Fatal("Guardian ConfigMap permissions do not preserve the transition bridge and retention writer")
-	}
+	testkit.Require(t, !(guardianConfigMapRules != 2 || !guardianGeneralDelete || !guardianTransitionDelete || !memberReader || !placementReader), "Guardian ConfigMap permissions do not preserve the transition bridge and retention writer")
 	for _, forbidden := range []string{`"resources":["events","pods"]`, `"resources":["pods"],"verbs":["*"]`, `"resources":["pods/exec"],"verbs":["*"]`, `"daemonsets/status"`, `"deployments/status"`, `"clusterroles"`, `"clusterrolebindings"`} {
-		if strings.Contains(source, forbidden) {
-			t.Fatalf("shadow Guardian resources grant forbidden capability %s", forbidden)
-		}
+		testkit.Requiref(t, !strings.Contains(source, forbidden), "shadow Guardian resources grant forbidden capability %s", forbidden)
 	}
 }
 
@@ -323,9 +300,7 @@ func TestLocalHealthCoversEveryDeclaredDaemonSetArtifact(t *testing.T) {
 		t.Fatal(err)
 	}
 	health := store.localHealth(context.Background(), release, target, nil, now)
-	if health.State != HealthDegraded || !strings.Contains(health.Reason, "worker-b") {
-		t.Fatalf("unhealthy auxiliary worker was not attributed: %+v", health)
-	}
+	testkit.Requiref(t, !(health.State != HealthDegraded || !strings.Contains(health.Reason, "worker-b")), "unhealthy auxiliary worker was not attributed: %+v", health)
 }
 
 func TestLocalHealthUsesPodTemplateLabelsForBroadDeploymentSelector(t *testing.T) {
@@ -404,9 +379,7 @@ func TestLocalHealthUsesPodTemplateLabelsForBroadDeploymentSelector(t *testing.T
 		t.Fatal(err)
 	}
 	health := store.localHealth(context.Background(), release, target, nil, now)
-	if health.State != HealthDegraded || !strings.Contains(health.Reason, "lacks immutable image identity") {
-		t.Fatalf("missing runtime image identity was accepted: %+v", health)
-	}
+	testkit.Requiref(t, !(health.State != HealthDegraded || !strings.Contains(health.Reason, "lacks immutable image identity")), "missing runtime image identity was accepted: %+v", health)
 	pod.Status.ContainerStatuses[0].ImageID = image
 	if _, err := client.CoreV1().Pods("fugue-system").UpdateStatus(context.Background(), pod, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
@@ -415,7 +388,5 @@ func TestLocalHealthUsesPodTemplateLabelsForBroadDeploymentSelector(t *testing.T
 		t.Fatal(err)
 	}
 	health = store.localHealth(context.Background(), release, target, nil, now)
-	if health.State != HealthDegraded || !strings.Contains(health.Reason, "inventory") {
-		t.Fatalf("same-template label collision was not rejected: %+v", health)
-	}
+	testkit.Requiref(t, !(health.State != HealthDegraded || !strings.Contains(health.Reason, "inventory")), "same-template label collision was not rejected: %+v", health)
 }

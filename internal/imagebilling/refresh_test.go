@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 type billingFixture struct {
@@ -39,12 +40,8 @@ func TestRefreshDeduplicatesLayersAndCommitsExactlyOnce(t *testing.T) {
 	inspect := func(_ context.Context, ref string) (bool, map[string]int64, error) {
 		return true, map[string]int64{"shared": 1 << 30, ref: 1}, nil
 	}
-	if err := Refresh(context.Background(), r, inspect, "registry.example", "registry.example"); err != nil {
-		t.Fatal(err)
-	}
-	if r.reads != 2 || r.writes != 1 || r.last != 2 {
-		t.Fatalf("want two reads and a single rounded 2 GiB write, got reads=%d writes=%d size=%d", r.reads, r.writes, r.last)
-	}
+	testkit.NoErr(t, Refresh(context.Background(), r, inspect, "registry.example", "registry.example"))
+	testkit.Requiref(t, !(r.reads != 2 || r.writes != 1 || r.last != 2), "want two reads and a single rounded 2 GiB write, got reads=%d writes=%d size=%d", r.reads, r.writes, r.last)
 }
 
 func TestRefreshLeavesBillingUntouchedWhenInventoryIsIncomplete(t *testing.T) {
@@ -56,15 +53,11 @@ func TestRefreshLeavesBillingUntouchedWhenInventoryIsIncomplete(t *testing.T) {
 				r.readErr = failure
 			}
 			inspect := func(context.Context, string) (bool, map[string]int64, error) {
-				if stage == "retention" {
-					t.Fatal("registry called after incomplete operation inventory")
-				}
+				testkit.Require(t, stage != "retention", "registry called after incomplete operation inventory")
 				return false, nil, failure
 			}
 			err := Refresh(context.Background(), r, inspect, "registry.example", "registry.example")
-			if !errors.Is(err, failure) || r.writes != 0 || r.last != 11 {
-				t.Fatalf("refresh used partial inventory: err=%v writes=%d size=%d", err, r.writes, r.last)
-			}
+			testkit.Requiref(t, !(!errors.Is(err, failure) || r.writes != 0 || r.last != 11), "refresh used partial inventory: err=%v writes=%d size=%d", err, r.writes, r.last)
 		})
 	}
 }

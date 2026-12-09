@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/tls"
 	"crypto/x509"
+	"fugue/internal/testkit"
 	"io"
 	"net"
 	"net/http"
@@ -22,18 +23,12 @@ func TestDisposableK3sKubeletMetricsAuthorization(t *testing.T) {
 		t.Skip("run scripts/rehearse_kubelet_direct_metrics.sh")
 	}
 	mode := os.Getenv("FUGUE_TEST_FIXTURE_KUBELET_AUTH")
-	if mode != "mtls" && mode != "token" {
-		t.Fatal("requires a fixture authentication mode")
-	}
+	testkit.Require(t, !(mode != "mtls" && mode != "token"), "requires a fixture authentication mode")
 	ip, err := netip.ParseAddr(os.Getenv("FUGUE_TEST_FIXTURE_KUBELET_IP"))
-	if err != nil || !ip.IsPrivate() || !ip.Is4() {
-		t.Fatal("requires a private IPv4 fixture address")
-	}
+	testkit.Require(t, !(err != nil || !ip.IsPrivate() || !ip.Is4()), "requires a private IPv4 fixture address")
 	root, err := os.ReadFile("/fixture/server-ca.crt")
 	roots := x509.NewCertPool()
-	if err != nil || !roots.AppendCertsFromPEM(root) {
-		t.Fatal("fixture server trust unavailable")
-	}
+	testkit.Require(t, !(err != nil || !roots.AppendCertsFromPEM(root)), "fixture server trust unavailable")
 	type probe struct {
 		client *http.Client
 		token  string
@@ -44,17 +39,13 @@ func TestDisposableK3sKubeletMetricsAuthorization(t *testing.T) {
 		var token string
 		if identity != "" && mode == "mtls" {
 			pair, err := tls.LoadX509KeyPair("/fixture/"+identity+".crt", "/fixture/"+identity+".key")
-			if err != nil {
-				t.Fatal("fixture leaf unavailable")
-			}
+			testkit.Require(t, err == nil, "fixture leaf unavailable")
 			config.Certificates = []tls.Certificate{pair}
 		}
 		if identity != "" && mode == "token" {
 			raw, err := os.ReadFile("/fixture/" + identity + ".token")
 			token = strings.TrimSpace(string(raw))
-			if err != nil || token == "" {
-				t.Fatal("fixture token unavailable")
-			}
+			testkit.Require(t, !(err != nil || token == ""), "fixture token unavailable")
 		}
 		transport := &http.Transport{TLSClientConfig: config, DisableKeepAlives: true}
 		t.Cleanup(transport.CloseIdleConnections)
@@ -83,18 +74,14 @@ func TestDisposableK3sKubeletMetricsAuthorization(t *testing.T) {
 		}
 		const sizeLimit = 8 << 20
 		body, err := io.ReadAll(io.LimitReader(resp.Body, sizeLimit+1))
-		if err == nil && len(body) > sizeLimit {
-			t.Fatalf("oversize metric response for %s", path)
-		}
+		testkit.Requiref(t, !(err == nil && len(body) > sizeLimit), "oversize metric response for %s", path)
 		return resp.StatusCode, string(body), err
 	}
 	checkMetrics := func(client probe) {
 		t.Helper()
 		for path, family := range map[string]string{"/metrics": "kubelet_", "/metrics/cadvisor": "container_"} {
 			code, body, err := get(client, path)
-			if err != nil || code != http.StatusOK || !strings.Contains(body, "\n# TYPE "+family) {
-				t.Fatalf("%s did not deliver the expected metric family: HTTP=%d err=%v", path, code, err)
-			}
+			testkit.Requiref(t, !(err != nil || code != http.StatusOK || !strings.Contains(body, "\n# TYPE "+family)), "%s did not deliver the expected metric family: HTTP=%d err=%v", path, code, err)
 		}
 	}
 	checkRelay := func() {
@@ -105,9 +92,7 @@ func TestDisposableK3sKubeletMetricsAuthorization(t *testing.T) {
 		} {
 			response := httptest.NewRecorder()
 			handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
-			if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "\n# TYPE "+family) {
-				t.Fatalf("direct relay %s did not deliver the expected metrics: HTTP=%d", path, response.Code)
-			}
+			testkit.Requiref(t, !(response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "\n# TYPE "+family)), "direct relay %s did not deliver the expected metrics: HTTP=%d", path, response.Code)
 		}
 	}
 	switch phase {

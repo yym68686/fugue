@@ -12,6 +12,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 func testShadowObservationIsolation(t *testing.T, s *Store, parent model.PlatformArtifact, release model.PlatformArtifactRelease) func() {
@@ -26,22 +27,16 @@ func testShadowObservationIsolation(t *testing.T, s *Store, parent model.Platfor
 	set, err = s.CreatePlatformExpectedConsumerSet(set)
 	mustNoErr(t, err)
 	before, err := s.ListPlatformConsumers(child.ArtifactKind, parent.ScopeKey)
-	if err != nil || len(before) != 1 {
-		t.Fatal("missing real serving baseline", err)
-	}
+	testkit.Require(t, !(err != nil || len(before) != 1), "missing real serving baseline", err)
 	lkg, err := s.GetPlatformLKG(parent.ArtifactKind, parent.ScopeKey)
 	mustNoErr(t, err)
 	member := set.Consumers[0]
 	claims := platformcontrol.PlatformComponentIdentityClaims{CredentialID: before[0].CredentialID, TokenID: "isolated-shadow-token", Component: member.Component, NodeID: member.NodeID, AuthorityID: member.AuthorityID, ScopeKey: parent.ScopeKey, ArtifactKinds: []string{child.ArtifactKind}, IssuedAtUnix: time.Now().Add(-time.Minute).Unix(), ExpiresAtUnix: time.Now().Add(time.Hour).Unix()}
 	ring := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "identity", Keys: map[string]string{"identity": "synthetic-shadow-identity"}}
 	token, e := platformcontrol.IssuePlatformComponentIdentity(ring, claims, time.Now().Add(-time.Second), time.Minute)
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	claims, e = platformcontrol.ParsePlatformComponentIdentity(ring, token, time.Now())
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	h := platformcontrol.PlatformConsumerHeartbeatEnvelope{ConsumerID: member.ConsumerID, Component: member.Component, NodeID: member.NodeID, ArtifactKind: child.ArtifactKind, ScopeKey: parent.ScopeKey, ReleaseSetID: parent.ID, ExpectedConsumerSetID: set.ID, FencingToken: release.FencingToken, ProtocolVersion: "v1", SchemaVersion: "v1", Sequence: 1, IssuedAt: time.Now().UTC(), Nonce: model.NewID("nonce"), GenerationSequence: child.GenerationSequence, DesiredGeneration: child.Generation, CandidateGeneration: child.Generation, CompatibilityCapabilities: before[0].CompatibilityCapabilities, ApplyStatus: "staged", ProbeStatus: "shadow_validated"}
 	seal := func(h *platformcontrol.PlatformConsumerHeartbeatEnvelope) {
 		h.EvidenceHash, err = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(*h)
@@ -50,13 +45,9 @@ func testShadowObservationIsolation(t *testing.T, s *Store, parent model.Platfor
 	preserve := func() {
 		t.Helper()
 		current, e := s.ListPlatformConsumers(child.ArtifactKind, parent.ScopeKey)
-		if e != nil || !reflect.DeepEqual(before, current) {
-			t.Fatal("shadow changed serving observations", e)
-		}
+		testkit.Require(t, !(e != nil || !reflect.DeepEqual(before, current)), "shadow changed serving observations", e)
 		currentLKG, e := s.GetPlatformLKG(parent.ArtifactKind, parent.ScopeKey)
-		if e != nil || !reflect.DeepEqual(lkg, currentLKG) {
-			t.Fatal("shadow changed positive LKG", e)
-		}
+		testkit.Require(t, !(e != nil || !reflect.DeepEqual(lkg, currentLKG)), "shadow changed positive LKG", e)
 	}
 	for _, mode := range []string{"serving", "wrong-fence", "wrong-generation", "wrong-set", "foreign-node", "stale", "tampered-evidence"} {
 		bad := h
@@ -87,9 +78,7 @@ func testShadowObservationIsolation(t *testing.T, s *Store, parent model.Platfor
 	seal(&h)
 
 	proof, _, err := s.prepareCompilerInputConsumer(t.Context(), compilerInputConsumerIntent{expectedID: set.ID, heartbeat: &h})
-	if err != nil || len(proof.inputs) == 0 {
-		t.Fatal("shadow input closure unavailable", err)
-	}
+	testkit.Require(t, !(err != nil || len(proof.inputs) == 0), "shadow input closure unavailable", err)
 	digest := proof.inputs[0]
 	counts := consumerInputCounts(t, s)
 	if _, err := s.db.Exec(`UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL WHERE content_hash=$1 AND state='verified'`, digest); err != nil {
@@ -121,9 +110,7 @@ func testShadowObservationIsolation(t *testing.T, s *Store, parent model.Platfor
 		t.Fatal("shadow committed without signed audit")
 	}
 	empty, e := s.ListPlatformShadowConsumers(child.ArtifactKind, parent.ScopeKey)
-	if e != nil || len(empty) != 0 {
-		t.Fatal("failed audit left shadow state", e)
-	}
+	testkit.Require(t, !(e != nil || len(empty) != 0), "failed audit left shadow state", e)
 	preserve()
 	if _, err = s.AcceptPlatformShadowConsumerHeartbeat(claims, h, time.Now().UTC(), celldns.Keys()); err != nil {
 		t.Fatal("valid independent observation rejected", err)
@@ -146,20 +133,14 @@ func testShadowObservationIsolation(t *testing.T, s *Store, parent model.Platfor
 		}(i)
 	}
 	wg.Wait()
-	if (failures[0] == nil) == (failures[1] == nil) {
-		t.Fatal("concurrent duplicate shadow did not have exactly one winner", failures)
-	}
+	testkit.Require(t, (failures[0] == nil) != (failures[1] == nil), "concurrent duplicate shadow did not have exactly one winner", failures)
 	preserve()
 	shadow, err := s.ListPlatformShadowConsumers(child.ArtifactKind, parent.ScopeKey)
-	if err != nil || len(shadow) != 1 || shadow[0].Sequence != h.Sequence || shadow[0].ID == before[0].ID {
-		t.Fatal("isolated bounded slot invalid", shadow, err)
-	}
+	testkit.Require(t, !(err != nil || len(shadow) != 1 || shadow[0].Sequence != h.Sequence || shadow[0].ID == before[0].ID), "isolated bounded slot invalid", shadow, err)
 	// Older serving generation keeps advancing in its own replay domain.
 	raw, _ := json.Marshal(before[0])
 	var old platformcontrol.PlatformConsumerHeartbeatEnvelope
-	if json.Unmarshal(raw, &old) != nil {
-		t.Fatal("invalid serving fixture")
-	}
+	testkit.Require(t, json.Unmarshal(raw, &old) == nil, "invalid serving fixture")
 	old.Sequence++
 	old.Nonce = model.NewID("nonce")
 	old.IssuedAt = time.Now().UTC()
@@ -180,9 +161,7 @@ func testShadowObservationIsolation(t *testing.T, s *Store, parent model.Platfor
 		_, results[1] = s.AcceptPlatformShadowConsumerHeartbeat(claims, h, time.Now().UTC(), celldns.Keys())
 	}()
 	concurrent.Wait()
-	if results[0] != nil || results[1] != nil {
-		t.Fatal("shadow and serving could not advance independently", results)
-	}
+	testkit.Require(t, !(results[0] != nil || results[1] != nil), "shadow and serving could not advance independently", results)
 	before, err = s.ListPlatformConsumers(child.ArtifactKind, parent.ScopeKey)
 	mustNoErr(t, err)
 	preserve()
@@ -194,16 +173,12 @@ func testShadowObservationIsolation(t *testing.T, s *Store, parent model.Platfor
 		h.IssuedAt = time.Now().UTC()
 		seal(&h)
 		previous, e := s.ListPlatformShadowConsumers(child.ArtifactKind, parent.ScopeKey)
-		if e != nil {
-			t.Fatal(e)
-		}
+		testkit.Require(t, e == nil, e)
 		if _, e = s.AcceptPlatformShadowConsumerHeartbeat(claims, h, time.Now().UTC(), celldns.Keys()); e == nil {
 			t.Fatal("superseded shadow observation accepted")
 		}
 		after, e := s.ListPlatformShadowConsumers(child.ArtifactKind, parent.ScopeKey)
-		if e != nil || !reflect.DeepEqual(previous, after) {
-			t.Fatal("rejected superseded shadow changed cursor", e)
-		}
+		testkit.Require(t, !(e != nil || !reflect.DeepEqual(previous, after)), "rejected superseded shadow changed cursor", e)
 		preserve()
 	}
 

@@ -23,6 +23,7 @@ import (
 	"fugue/internal/httpx"
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestPutAppDomainVerifiesWithCNAMEOnly(t *testing.T) {
@@ -42,30 +43,20 @@ func TestPutAppDomainVerifiesWithCNAMEOnly(t *testing.T) {
 		AlreadyCurrent bool                  `json:"already_current"`
 	}
 	mustDecodeJSON(t, recorder, &putResponse)
-	if putResponse.AlreadyCurrent {
-		t.Fatal("expected new app domain to be created")
-	}
+	testkit.Require(t, !putResponse.AlreadyCurrent, "expected new app domain to be created")
 	if got := putResponse.Domain.RouteTarget; got != expectedTarget {
 		t.Fatalf("expected route target %q, got %q", expectedTarget, got)
 	}
-	if putResponse.Domain.VerificationTXTName != "" || putResponse.Domain.VerificationTXTValue != "" {
-		t.Fatalf("expected CNAME-only verification, got %+v", putResponse.Domain)
-	}
-	if putResponse.Domain.Status != model.AppDomainStatusVerified {
-		t.Fatalf("expected verified domain status, got %+v", putResponse.Domain)
-	}
-	if putResponse.Domain.TLSStatus != model.AppDomainTLSStatusPending {
-		t.Fatalf("expected pending TLS status after verification, got %+v", putResponse.Domain)
-	}
+	testkit.Requiref(t, !(putResponse.Domain.VerificationTXTName != "" || putResponse.Domain.VerificationTXTValue != ""), "expected CNAME-only verification, got %+v", putResponse.Domain)
+	testkit.Requiref(t, putResponse.Domain.Status == model.AppDomainStatusVerified, "expected verified domain status, got %+v", putResponse.Domain)
+	testkit.Requiref(t, putResponse.Domain.TLSStatus == model.AppDomainTLSStatusPending, "expected pending TLS status after verification, got %+v", putResponse.Domain)
 	if putResponse.Domain.TLSReadyAt != nil {
 		t.Fatalf("expected TLS ready timestamp to be empty before edge report, got %+v", putResponse.Domain)
 	}
 
 	found, err := s.GetAppByHostname("www.example.com")
 	mustNoErr(t, err)
-	if found.ID != app.ID {
-		t.Fatalf("expected app %s, got %s", app.ID, found.ID)
-	}
+	testkit.Requiref(t, found.ID == app.ID, "expected app %s, got %s", app.ID, found.ID)
 }
 
 func TestPutAppDomainManagedDNSCreatesHostedRecord(t *testing.T) {
@@ -83,24 +74,20 @@ func TestPutAppDomainManagedDNSCreatesHostedRecord(t *testing.T) {
 		Domain model.AppDomain `json:"domain"`
 	}
 	mustDecodeJSON(t, recorder, &putResponse)
-	if putResponse.Domain.DNSMode != model.AppDomainDNSModeManaged ||
+	testkit.Requiref(t, !(putResponse.Domain.DNSMode != model.AppDomainDNSModeManaged ||
 		putResponse.Domain.DNSStatus != model.AppDomainDNSStatusReady ||
 		putResponse.Domain.Status != model.AppDomainStatusVerified ||
 		putResponse.Domain.DNSZoneID != zone.ID ||
-		putResponse.Domain.DNSRecordID == "" {
-		t.Fatalf("expected managed DNS verified domain, got %+v", putResponse.Domain)
-	}
+		putResponse.Domain.DNSRecordID == ""), "expected managed DNS verified domain, got %+v", putResponse.Domain)
 
 	record, err := s.GetDNSRecord(zone.ID, putResponse.Domain.DNSRecordID)
 	mustNoErr(t, err)
-	if record.Type != model.DNSRecordTypeFUGUEAPP ||
+	testkit.Requiref(t, !(record.Type != model.DNSRecordTypeFUGUEAPP ||
 		record.Name != "@" ||
 		record.Source != model.DNSRecordSourceAppDomain ||
 		record.SourceRefType != model.DNSRecordSourceRefTypeAppDomain ||
 		record.SourceRefID != "example.com" ||
-		strings.Join(record.Values, ",") != app.ID {
-		t.Fatalf("unexpected managed DNS record: %+v", record)
-	}
+		strings.Join(record.Values, ",") != app.ID), "unexpected managed DNS record: %+v", record)
 }
 
 func TestGetAppDomainDiagnosisPassesManagedDNS(t *testing.T) {
@@ -120,11 +107,9 @@ func TestGetAppDomainDiagnosisPassesManagedDNS(t *testing.T) {
 		Diagnosis appDomainDiagnosis `json:"diagnosis"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.Diagnosis.Domain.DNSMode != model.AppDomainDNSModeManaged ||
+	testkit.Requiref(t, !(response.Diagnosis.Domain.DNSMode != model.AppDomainDNSModeManaged ||
 		!response.Diagnosis.DNSObservation.Verified ||
-		response.Diagnosis.DNSObservation.RecordKind != model.AppDomainDNSRecordKindFlattened {
-		t.Fatalf("expected managed DNS diagnosis to pass, got %+v", response.Diagnosis)
-	}
+		response.Diagnosis.DNSObservation.RecordKind != model.AppDomainDNSRecordKindFlattened), "expected managed DNS diagnosis to pass, got %+v", response.Diagnosis)
 	for _, check := range response.Diagnosis.Checks {
 		if check.Name == "dns_record" && check.Status != "pass" {
 			t.Fatalf("expected dns_record check to pass for managed DNS, got %+v", response.Diagnosis.Checks)
@@ -181,13 +166,11 @@ func TestVerifyAppDomainRestoresManagedDNSFromOwnedRecord(t *testing.T) {
 		Verified bool            `json:"verified"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if !response.Verified ||
+	testkit.Requiref(t, !(!response.Verified ||
 		response.Domain.DNSMode != model.AppDomainDNSModeManaged ||
 		response.Domain.DNSZoneID != zone.ID ||
 		response.Domain.DNSRecordID != record.ID ||
-		response.Domain.DNSRecordSource != model.DNSRecordSourceAppDomain {
-		t.Fatalf("expected verify to restore managed DNS relationship, got %+v", response.Domain)
-	}
+		response.Domain.DNSRecordSource != model.DNSRecordSourceAppDomain), "expected verify to restore managed DNS relationship, got %+v", response.Domain)
 }
 
 func TestPutAppDomainManagedDNSDoesNotOverwriteUserRecord(t *testing.T) {
@@ -214,9 +197,7 @@ func TestPutAppDomainManagedDNSDoesNotOverwriteUserRecord(t *testing.T) {
 	records, err := s.ListDNSRecords(zone.ID)
 	mustNoErr(t, err)
 	for _, record := range records {
-		if record.Source == model.DNSRecordSourceAppDomain {
-			t.Fatalf("managed app domain must not create app_domain record on conflict: %+v", records)
-		}
+		testkit.Requiref(t, record.Source != model.DNSRecordSourceAppDomain, "managed app domain must not create app_domain record on conflict: %+v", records)
 	}
 }
 
@@ -253,17 +234,11 @@ func TestListAppDomainsRefreshesStalePendingDomain(t *testing.T) {
 		t.Fatalf("expected one domain, got %+v", response.Domains)
 	}
 	domain := response.Domains[0]
-	if domain.Status != model.AppDomainStatusVerified || domain.DNSStatus != model.AppDomainDNSStatusReady || domain.DNSRecordKind != model.AppDomainDNSRecordKindCNAME {
-		t.Fatalf("expected stale pending domain to refresh to verified, got %+v", domain)
-	}
-	if domain.VerifiedAt == nil || domain.LastMessage != "" || domain.DNSLastMessage != "" {
-		t.Fatalf("expected verification metadata to be refreshed, got %+v", domain)
-	}
+	testkit.Requiref(t, !(domain.Status != model.AppDomainStatusVerified || domain.DNSStatus != model.AppDomainDNSStatusReady || domain.DNSRecordKind != model.AppDomainDNSRecordKindCNAME), "expected stale pending domain to refresh to verified, got %+v", domain)
+	testkit.Requiref(t, !(domain.VerifiedAt == nil || domain.LastMessage != "" || domain.DNSLastMessage != ""), "expected verification metadata to be refreshed, got %+v", domain)
 	persisted, err := s.GetAppDomain("www.example.com")
 	mustNoErr(t, err)
-	if persisted.Status != model.AppDomainStatusVerified || persisted.DNSStatus != model.AppDomainDNSStatusReady {
-		t.Fatalf("expected refreshed domain to persist, got %+v", persisted)
-	}
+	testkit.Requiref(t, !(persisted.Status != model.AppDomainStatusVerified || persisted.DNSStatus != model.AppDomainDNSStatusReady), "expected refreshed domain to persist, got %+v", persisted)
 }
 
 func TestGetAppDomainDiagnosisRefreshesStalePendingDomain(t *testing.T) {
@@ -299,9 +274,7 @@ func TestGetAppDomainDiagnosisRefreshesStalePendingDomain(t *testing.T) {
 	if domain.Status != model.AppDomainStatusVerified || domain.DNSStatus != model.AppDomainDNSStatusReady || domain.DNSRecordKind != model.AppDomainDNSRecordKindCNAME {
 		t.Fatalf("expected stale pending domain diagnosis to refresh to verified, got %+v", response.Diagnosis)
 	}
-	if response.Diagnosis.DNSObservation.Verified != true {
-		t.Fatalf("expected refreshed diagnosis DNS observation to verify, got %+v", response.Diagnosis)
-	}
+	testkit.Requiref(t, response.Diagnosis.DNSObservation.Verified == true, "expected refreshed diagnosis DNS observation to verify, got %+v", response.Diagnosis)
 	for _, check := range response.Diagnosis.Checks {
 		if check.Name == "domain_verified" && check.Status != "pass" {
 			t.Fatalf("expected domain_verified check to pass after read refresh, got %+v", response.Diagnosis.Checks)
@@ -309,9 +282,7 @@ func TestGetAppDomainDiagnosisRefreshesStalePendingDomain(t *testing.T) {
 	}
 	persisted, err := s.GetAppDomain("www.example.com")
 	mustNoErr(t, err)
-	if persisted.Status != model.AppDomainStatusVerified || persisted.DNSStatus != model.AppDomainDNSStatusReady {
-		t.Fatalf("expected refreshed diagnosis domain to persist, got %+v", persisted)
-	}
+	testkit.Requiref(t, !(persisted.Status != model.AppDomainStatusVerified || persisted.DNSStatus != model.AppDomainDNSStatusReady), "expected refreshed diagnosis domain to persist, got %+v", persisted)
 }
 
 func TestPutAppDomainVerifiesWithFlattenedTargetIPs(t *testing.T) {
@@ -334,12 +305,8 @@ func TestPutAppDomainVerifiesWithFlattenedTargetIPs(t *testing.T) {
 	if got := putResponse.Domain.RouteTarget; got != expectedTarget {
 		t.Fatalf("expected route target %q, got %q", expectedTarget, got)
 	}
-	if putResponse.Domain.Status != model.AppDomainStatusVerified {
-		t.Fatalf("expected verified domain status, got %+v", putResponse.Domain)
-	}
-	if putResponse.Domain.TLSStatus != model.AppDomainTLSStatusPending {
-		t.Fatalf("expected pending TLS status after verification, got %+v", putResponse.Domain)
-	}
+	testkit.Requiref(t, putResponse.Domain.Status == model.AppDomainStatusVerified, "expected verified domain status, got %+v", putResponse.Domain)
+	testkit.Requiref(t, putResponse.Domain.TLSStatus == model.AppDomainTLSStatusPending, "expected pending TLS status after verification, got %+v", putResponse.Domain)
 }
 
 func TestPutAppDomainCreatesPendingClaimBeforeDNSIsConfigured(t *testing.T) {
@@ -357,24 +324,14 @@ func TestPutAppDomainCreatesPendingClaimBeforeDNSIsConfigured(t *testing.T) {
 		Availability appDomainAvailability `json:"availability"`
 	}
 	mustDecodeJSON(t, recorder, &putResponse)
-	if putResponse.Availability.Current {
-		t.Fatalf("expected pending hostname to stay non-current, got %+v", putResponse.Availability)
-	}
-	if putResponse.Domain.Status != model.AppDomainStatusPending {
-		t.Fatalf("expected pending domain status, got %+v", putResponse.Domain)
-	}
-	if putResponse.Domain.RouteTarget != expectedTarget {
-		t.Fatalf("expected route target %q, got %+v", expectedTarget, putResponse.Domain)
-	}
-	if !strings.Contains(putResponse.Domain.LastMessage, "CNAME") || !strings.Contains(putResponse.Domain.LastMessage, expectedTarget) {
-		t.Fatalf("expected CNAME guidance in pending domain message, got %+v", putResponse.Domain)
-	}
+	testkit.Requiref(t, !putResponse.Availability.Current, "expected pending hostname to stay non-current, got %+v", putResponse.Availability)
+	testkit.Requiref(t, putResponse.Domain.Status == model.AppDomainStatusPending, "expected pending domain status, got %+v", putResponse.Domain)
+	testkit.Requiref(t, putResponse.Domain.RouteTarget == expectedTarget, "expected route target %q, got %+v", expectedTarget, putResponse.Domain)
+	testkit.Requiref(t, !(!strings.Contains(putResponse.Domain.LastMessage, "CNAME") || !strings.Contains(putResponse.Domain.LastMessage, expectedTarget)), "expected CNAME guidance in pending domain message, got %+v", putResponse.Domain)
 
 	found, err := s.GetAppDomain("www.example.com")
 	mustNoErr(t, err)
-	if found.Status != model.AppDomainStatusPending {
-		t.Fatalf("expected stored domain to stay pending, got %+v", found)
-	}
+	testkit.Requiref(t, found.Status == model.AppDomainStatusPending, "expected stored domain to stay pending, got %+v", found)
 }
 
 func TestCustomDomainTargetStaysStableWhenAppRouteChanges(t *testing.T) {
@@ -435,9 +392,7 @@ func TestEdgeTLSAskAutoVerifiesPendingDomain(t *testing.T) {
 
 	domain, err := s.GetAppDomain("www.example.com")
 	mustNoErr(t, err)
-	if domain.Status != model.AppDomainStatusVerified {
-		t.Fatalf("expected app domain to be auto-verified, got %+v", domain)
-	}
+	testkit.Requiref(t, domain.Status == model.AppDomainStatusVerified, "expected app domain to be auto-verified, got %+v", domain)
 }
 
 func TestEdgeAuthorizationErrorsUseJSONContract(t *testing.T) {
@@ -501,9 +456,7 @@ func TestEdgeAuthorizationErrorsUseJSONContract(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			recorder := httptest.NewRecorder()
 			request := httptest.NewRequest(http.MethodGet, tc.target, nil)
-			if tc.authorize(tc.server, recorder, request) {
-				t.Fatal("expected authorization to fail")
-			}
+			testkit.Require(t, !tc.authorize(tc.server, recorder, request), "expected authorization to fail")
 			assertHTTPXErrorResponse(t, recorder, tc.status, tc.message, tc.code, tc.category)
 		})
 	}
@@ -575,9 +528,7 @@ func assertHTTPXErrorResponse(t *testing.T, recorder *httptest.ResponseRecorder,
 	}
 	var response httpx.ErrorResponse
 	mustDecodeJSON(t, recorder, &response)
-	if response.Error != message || response.Code != code || response.Category != category {
-		t.Fatalf("unexpected error response: %+v", response)
-	}
+	testkit.Requiref(t, !(response.Error != message || response.Code != code || response.Category != category), "unexpected error response: %+v", response)
 }
 
 func TestPutAppDomainAllowsPlatformAdminToClaimPlatformRoot(t *testing.T) {
@@ -602,9 +553,7 @@ func TestPutAppDomainAllowsPlatformAdminToClaimPlatformRoot(t *testing.T) {
 	if got := putResponse.Domain.RouteTarget; got != expectedTarget {
 		t.Fatalf("expected route target %q, got %q", expectedTarget, got)
 	}
-	if putResponse.Domain.Status != model.AppDomainStatusVerified {
-		t.Fatalf("expected verified domain status, got %+v", putResponse.Domain)
-	}
+	testkit.Requiref(t, putResponse.Domain.Status == model.AppDomainStatusVerified, "expected verified domain status, got %+v", putResponse.Domain)
 }
 
 func TestPutAppDomainRejectsPlatformRootForTenantAdmin(t *testing.T) {
@@ -634,24 +583,16 @@ func TestGetAppDomainAvailabilityAllowsOnlyPlatformAdminForPlatformRoot(t *testi
 		Availability appDomainAvailability `json:"availability"`
 	}
 	mustDecodeJSON(t, tenantRecorder, &tenantResponse)
-	if tenantResponse.Availability.Valid {
-		t.Fatalf("expected tenant availability to be invalid, got %+v", tenantResponse.Availability)
-	}
-	if !strings.Contains(tenantResponse.Availability.Reason, "platform-managed hostnames") {
-		t.Fatalf("expected platform-managed hostname error, got %+v", tenantResponse.Availability)
-	}
+	testkit.Requiref(t, !tenantResponse.Availability.Valid, "expected tenant availability to be invalid, got %+v", tenantResponse.Availability)
+	testkit.Requiref(t, strings.Contains(tenantResponse.Availability.Reason, "platform-managed hostnames"), "expected platform-managed hostname error, got %+v", tenantResponse.Availability)
 
 	adminRecorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/domains/availability?hostname=fugue.pro", platformAdminKey, nil, http.StatusOK)
 	var adminResponse struct {
 		Availability appDomainAvailability `json:"availability"`
 	}
 	mustDecodeJSON(t, adminRecorder, &adminResponse)
-	if !adminResponse.Availability.Valid || !adminResponse.Availability.Available {
-		t.Fatalf("expected platform admin availability to be valid and available, got %+v", adminResponse.Availability)
-	}
-	if adminResponse.Availability.Hostname != "fugue.pro" {
-		t.Fatalf("expected hostname %q, got %+v", "fugue.pro", adminResponse.Availability)
-	}
+	testkit.Requiref(t, !(!adminResponse.Availability.Valid || !adminResponse.Availability.Available), "expected platform admin availability to be valid and available, got %+v", adminResponse.Availability)
+	testkit.Requiref(t, adminResponse.Availability.Hostname == "fugue.pro", "expected hostname %q, got %+v", "fugue.pro", adminResponse.Availability)
 }
 
 func TestEdgeDomainsListsOnlyManagedVerifiedCustomDomains(t *testing.T) {
@@ -720,9 +661,7 @@ func TestEdgeDomainsListsOnlyManagedVerifiedCustomDomains(t *testing.T) {
 	}
 	sort.Strings(got)
 	want := []string{"fugue.pro", "www.example.com"}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("expected managed custom domains %v, got %v", want, got)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(got, want), "expected managed custom domains %v, got %v", want, got)
 }
 
 func TestEdgeDomainTLSReportUpdatesVerifiedDomainStatus(t *testing.T) {
@@ -746,18 +685,10 @@ func TestEdgeDomainTLSReportUpdatesVerifiedDomainStatus(t *testing.T) {
 
 	domain, err := s.GetAppDomain("www.example.com")
 	mustNoErr(t, err)
-	if domain.TLSStatus != model.AppDomainTLSStatusError {
-		t.Fatalf("expected error TLS status, got %+v", domain)
-	}
-	if domain.TLSLastMessage != "certificate issuance failed" {
-		t.Fatalf("expected TLS error message to be stored, got %+v", domain)
-	}
-	if domain.TLSLastCheckedAt == nil {
-		t.Fatalf("expected TLS last checked timestamp to be set, got %+v", domain)
-	}
-	if domain.TLSReadyAt != nil {
-		t.Fatalf("expected TLS ready timestamp to stay empty on error, got %+v", domain)
-	}
+	testkit.Requiref(t, domain.TLSStatus == model.AppDomainTLSStatusError, "expected error TLS status, got %+v", domain)
+	testkit.Requiref(t, domain.TLSLastMessage == "certificate issuance failed", "expected TLS error message to be stored, got %+v", domain)
+	testkit.Requiref(t, domain.TLSLastCheckedAt != nil, "expected TLS last checked timestamp to be set, got %+v", domain)
+	testkit.Requiref(t, domain.TLSReadyAt == nil, "expected TLS ready timestamp to stay empty on error, got %+v", domain)
 
 	certPEM, keyPEM, metadataJSON := generateTestTLSCertificateBundle(t, "www.example.com")
 	readyReport := performJSONRequest(t, server, http.MethodPost, "/v1/edge/domains/tls-report?token=edge-secret", "", map[string]any{
@@ -769,15 +700,9 @@ func TestEdgeDomainTLSReportUpdatesVerifiedDomainStatus(t *testing.T) {
 
 	domain, err = s.GetAppDomain("www.example.com")
 	mustNoErr(t, err)
-	if domain.TLSStatus != model.AppDomainTLSStatusPending {
-		t.Fatalf("expected pending TLS status without a shared certificate, got %+v", domain)
-	}
-	if domain.TLSLastMessage != "ignored" {
-		t.Fatalf("expected pending report to keep the TLS last message, got %+v", domain)
-	}
-	if domain.TLSLastCheckedAt == nil || domain.TLSReadyAt != nil {
-		t.Fatalf("expected pending report timestamps to reflect the missing certificate, got %+v", domain)
-	}
+	testkit.Requiref(t, domain.TLSStatus == model.AppDomainTLSStatusPending, "expected pending TLS status without a shared certificate, got %+v", domain)
+	testkit.Requiref(t, domain.TLSLastMessage == "ignored", "expected pending report to keep the TLS last message, got %+v", domain)
+	testkit.Requiref(t, !(domain.TLSLastCheckedAt == nil || domain.TLSReadyAt != nil), "expected pending report timestamps to reflect the missing certificate, got %+v", domain)
 
 	readyWithCert := performJSONRequest(t, server, http.MethodPost, "/v1/edge/domains/tls-report?token=edge-secret", "", map[string]any{
 		"hostname":        "www.example.com",
@@ -791,15 +716,9 @@ func TestEdgeDomainTLSReportUpdatesVerifiedDomainStatus(t *testing.T) {
 
 	domain, err = s.GetAppDomain("www.example.com")
 	mustNoErr(t, err)
-	if domain.TLSStatus != model.AppDomainTLSStatusReady {
-		t.Fatalf("expected ready TLS status after shared certificate upload, got %+v", domain)
-	}
-	if domain.TLSLastMessage != "" {
-		t.Fatalf("expected ready report to clear TLS last message, got %+v", domain)
-	}
-	if domain.TLSLastCheckedAt == nil || domain.TLSReadyAt == nil {
-		t.Fatalf("expected ready report timestamps to be set, got %+v", domain)
-	}
+	testkit.Requiref(t, domain.TLSStatus == model.AppDomainTLSStatusReady, "expected ready TLS status after shared certificate upload, got %+v", domain)
+	testkit.Requiref(t, domain.TLSLastMessage == "", "expected ready report to clear TLS last message, got %+v", domain)
+	testkit.Requiref(t, !(domain.TLSLastCheckedAt == nil || domain.TLSReadyAt == nil), "expected ready report timestamps to be set, got %+v", domain)
 
 	pendingAfterCert := performJSONRequest(t, server, http.MethodPost, "/v1/edge/domains/tls-report?token=edge-secret", "", map[string]any{
 		"hostname":         "www.example.com",
@@ -810,12 +729,8 @@ func TestEdgeDomainTLSReportUpdatesVerifiedDomainStatus(t *testing.T) {
 
 	domain, err = s.GetAppDomain("www.example.com")
 	mustNoErr(t, err)
-	if domain.TLSStatus != model.AppDomainTLSStatusReady {
-		t.Fatalf("expected shared certificate to prevent TLS downgrade, got %+v", domain)
-	}
-	if domain.TLSLastMessage != "" || domain.TLSReadyAt == nil {
-		t.Fatalf("expected pending report with shared cert to preserve ready state, got %+v", domain)
-	}
+	testkit.Requiref(t, domain.TLSStatus == model.AppDomainTLSStatusReady, "expected shared certificate to prevent TLS downgrade, got %+v", domain)
+	testkit.Requiref(t, !(domain.TLSLastMessage != "" || domain.TLSReadyAt == nil), "expected pending report with shared cert to preserve ready state, got %+v", domain)
 }
 
 func TestEdgeDomainTLSReportAllowsSubpathRouteOnSameHostname(t *testing.T) {
@@ -852,9 +767,7 @@ func TestEdgeDomainTLSReportAllowsSubpathRouteOnSameHostname(t *testing.T) {
 	mustStatus(t, report, http.StatusOK)
 	domain, err := s.GetAppDomain("www.example.com")
 	mustNoErr(t, err)
-	if domain.TLSStatus != model.AppDomainTLSStatusPending || domain.TLSLastMessage != "warmup check" {
-		t.Fatalf("expected TLS report to update the custom domain, got %+v", domain)
-	}
+	testkit.Requiref(t, !(domain.TLSStatus != model.AppDomainTLSStatusPending || domain.TLSLastMessage != "warmup check"), "expected TLS report to update the custom domain, got %+v", domain)
 }
 
 func TestEdgeDomainTLSReportAcceptsPlatformRootCustomDomain(t *testing.T) {
@@ -882,12 +795,8 @@ func TestEdgeDomainTLSReportAcceptsPlatformRootCustomDomain(t *testing.T) {
 
 	domain, err := s.GetAppDomain("fugue.pro")
 	mustNoErr(t, err)
-	if domain.TLSStatus != model.AppDomainTLSStatusReady {
-		t.Fatalf("expected ready TLS status, got %+v", domain)
-	}
-	if domain.TLSReadyAt == nil || domain.TLSLastCheckedAt == nil {
-		t.Fatalf("expected ready timestamps to be set, got %+v", domain)
-	}
+	testkit.Requiref(t, domain.TLSStatus == model.AppDomainTLSStatusReady, "expected ready TLS status, got %+v", domain)
+	testkit.Requiref(t, !(domain.TLSReadyAt == nil || domain.TLSLastCheckedAt == nil), "expected ready timestamps to be set, got %+v", domain)
 }
 
 func TestAppDomainDiagnosisAndRepairUseSharedTLSCertificate(t *testing.T) {
@@ -907,12 +816,8 @@ func TestAppDomainDiagnosisAndRepairUseSharedTLSCertificate(t *testing.T) {
 		Diagnosis appDomainDiagnosis `json:"diagnosis"`
 	}
 	mustDecodeJSON(t, diagnosisResponse, &diagnosisEnvelope)
-	if diagnosisEnvelope.Diagnosis.DNSObservation.Verified != true {
-		t.Fatalf("expected DNS to verify, got %+v", diagnosisEnvelope.Diagnosis)
-	}
-	if diagnosisEnvelope.Diagnosis.SharedTLSCertificate.Present {
-		t.Fatalf("expected no shared certificate before upload, got %+v", diagnosisEnvelope.Diagnosis)
-	}
+	testkit.Requiref(t, diagnosisEnvelope.Diagnosis.DNSObservation.Verified == true, "expected DNS to verify, got %+v", diagnosisEnvelope.Diagnosis)
+	testkit.Requiref(t, !diagnosisEnvelope.Diagnosis.SharedTLSCertificate.Present, "expected no shared certificate before upload, got %+v", diagnosisEnvelope.Diagnosis)
 
 	certPEM, keyPEM, metadataJSON := generateTestTLSCertificateBundle(t, "www.example.com")
 	putBundle := performJSONRequest(t, server, http.MethodPut, "/v1/edge/domains/www.example.com/tls-bundle?token=edge-secret", "", map[string]any{
@@ -927,18 +832,14 @@ func TestAppDomainDiagnosisAndRepairUseSharedTLSCertificate(t *testing.T) {
 		Domain      model.AppDomain          `json:"domain"`
 	}
 	mustDecodeJSON(t, putBundle, &putBundleEnvelope)
-	if putBundleEnvelope.Domain.TLSStatus != model.AppDomainTLSStatusReady {
-		t.Fatalf("expected shared bundle upload to mark TLS ready, got %+v", putBundleEnvelope.Domain)
-	}
+	testkit.Requiref(t, putBundleEnvelope.Domain.TLSStatus == model.AppDomainTLSStatusReady, "expected shared bundle upload to mark TLS ready, got %+v", putBundleEnvelope.Domain)
 
 	getBundle := mustJSONRequest(t, server, http.MethodGet, "/v1/edge/domains/www.example.com/tls-bundle?token=edge-secret", "", nil, http.StatusOK)
 	var getBundleEnvelope struct {
 		Certificate model.EdgeTLSCertificate `json:"certificate"`
 	}
 	mustDecodeJSON(t, getBundle, &getBundleEnvelope)
-	if getBundleEnvelope.Certificate.CertificateSHA256 == "" {
-		t.Fatalf("expected stored certificate sha, got %+v", getBundleEnvelope.Certificate)
-	}
+	testkit.Requiref(t, getBundleEnvelope.Certificate.CertificateSHA256 != "", "expected stored certificate sha, got %+v", getBundleEnvelope.Certificate)
 
 	domain, err := s.GetAppDomain("www.example.com")
 	mustNoErr(t, err)
@@ -959,12 +860,8 @@ func TestAppDomainDiagnosisAndRepairUseSharedTLSCertificate(t *testing.T) {
 		Diagnosis appDomainDiagnosis `json:"diagnosis"`
 	}
 	mustDecodeJSON(t, repairResponse, &repairEnvelope)
-	if repairEnvelope.Domain.TLSStatus != model.AppDomainTLSStatusReady {
-		t.Fatalf("expected repair to restore TLS ready, got %+v", repairEnvelope.Domain)
-	}
-	if !repairEnvelope.Diagnosis.SharedTLSCertificate.Present {
-		t.Fatalf("expected repair diagnosis to report shared certificate, got %+v", repairEnvelope.Diagnosis)
-	}
+	testkit.Requiref(t, repairEnvelope.Domain.TLSStatus == model.AppDomainTLSStatusReady, "expected repair to restore TLS ready, got %+v", repairEnvelope.Domain)
+	testkit.Requiref(t, repairEnvelope.Diagnosis.SharedTLSCertificate.Present, "expected repair diagnosis to report shared certificate, got %+v", repairEnvelope.Diagnosis)
 }
 
 func TestPrimaryCustomDomainTargetDefaultsToDNSNamespace(t *testing.T) {

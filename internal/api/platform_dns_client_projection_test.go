@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"reflect"
@@ -17,19 +18,13 @@ func TestDNSClientMigrationCapturesExplicitRulesAndEmptyMapping(t *testing.T) {
 	workload := dnsClientWorkload()
 	values, err := dnsClientRulesFromWorkloads([]appsv1.DaemonSet{workload})
 	mustNoErr(t, err)
-	if len(values["group-a"]) != 2 || values["group-a"][0].CIDR != "192.0.2.0/24" || values["group-a"][0].Country != "aa" {
-		t.Fatal("precedence or normalization lost", values)
-	}
+	testkit.Require(t, !(len(values["group-a"]) != 2 || values["group-a"][0].CIDR != "192.0.2.0/24" || values["group-a"][0].Country != "aa"), "precedence or normalization lost", values)
 	result := platformIntentProjectionResponse{Intent: platformconfig.PlatformIntent{Generation: "intent", DNSConsumers: []platformconfig.DNSConsumerIntent{{NodeID: "dns-b", EdgeGroupID: "group-a"}, {NodeID: "dns-a", EdgeGroupID: "group-a"}}}, Policy: platformconfig.PolicySnapshot{Generation: "old"}}
 	intent := result.Intent
 	mustNoErr(t, projectDNSClientPolicies(&result, values))
-	if !reflect.DeepEqual(result.Intent, intent) || result.Policy.Generation == "old" || result.RuntimeSnapshot.PolicyGeneration != result.Policy.Generation || len(result.Policy.DNSClientPolicies) != 2 {
-		t.Fatal("policy capture altered intent or lost lineage")
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(result.Intent, intent) || result.Policy.Generation == "old" || result.RuntimeSnapshot.PolicyGeneration != result.Policy.Generation || len(result.Policy.DNSClientPolicies) != 2), "policy capture altered intent or lost lineage")
 	values["group-a"][0].Country = "zz"
-	if result.Policy.DNSClientPolicies[0].Rules[0].Country != "aa" {
-		t.Fatal("capture aliases mutable input")
-	}
+	testkit.Require(t, result.Policy.DNSClientPolicies[0].Rules[0].Country == "aa", "capture aliases mutable input")
 	workload.Spec.Template.Spec.Containers[0].Env = workload.Spec.Template.Spec.Containers[0].Env[:2]
 	values, err = dnsClientRulesFromWorkloads([]appsv1.DaemonSet{workload})
 	mustNoErr(t, err)
@@ -73,7 +68,5 @@ func TestDNSClientMigrationRejectsUnresolvedConflictingOrInvalidDeclarations(t *
 		t.Fatal("missing consumer mapping accepted")
 	}
 	after, _ := json.Marshal(result)
-	if string(before) != string(after) {
-		t.Fatal("failed capture partially changed configuration")
-	}
+	testkit.Require(t, string(before) == string(after), "failed capture partially changed configuration")
 }

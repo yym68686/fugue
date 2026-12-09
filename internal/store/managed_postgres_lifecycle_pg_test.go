@@ -11,6 +11,7 @@ import (
 
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -96,12 +97,8 @@ FOR UPDATE SKIP LOCKED`,
 
 			claimed, found, err := test.claim(s, "op_lifecycle")
 			mustNoErr(t, err)
-			if !found {
-				t.Fatal("expected lifecycle operation to be claimed")
-			}
-			if claimed.Status != model.OperationStatusRunning || claimed.ExecutionMode != model.ExecutionModeManaged || claimed.AssignedRuntimeID != "" {
-				t.Fatalf("postgres lifecycle operation escaped managed controller: %+v", claimed)
-			}
+			testkit.Require(t, found, "expected lifecycle operation to be claimed")
+			testkit.Requiref(t, !(claimed.Status != model.OperationStatusRunning || claimed.ExecutionMode != model.ExecutionModeManaged || claimed.AssignedRuntimeID != ""), "postgres lifecycle operation escaped managed controller: %+v", claimed)
 			mustNoErr(t, mock.ExpectationsWereMet())
 		})
 	}
@@ -203,12 +200,8 @@ func TestPGCreateManagedPostgresSuspendLocksExactLifecycleTarget(t *testing.T) {
 		ServiceID: serviceID,
 	})
 	mustNoErr(t, err)
-	if op.Status != model.OperationStatusPending || op.ExecutionMode != model.ExecutionModeManaged {
-		t.Fatalf("expected queued managed lifecycle operation, got %+v", op)
-	}
-	if op.ServiceID != serviceID || op.DesiredSpec == nil || op.DesiredSpec.Postgres == nil || !op.DesiredSpec.Postgres.Suspended {
-		t.Fatalf("operation lost exact suspended service intent: %+v", op)
-	}
+	testkit.Requiref(t, !(op.Status != model.OperationStatusPending || op.ExecutionMode != model.ExecutionModeManaged), "expected queued managed lifecycle operation, got %+v", op)
+	testkit.Requiref(t, !(op.ServiceID != serviceID || op.DesiredSpec == nil || op.DesiredSpec.Postgres == nil || !op.DesiredSpec.Postgres.Suspended), "operation lost exact suspended service intent: %+v", op)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
@@ -357,17 +350,11 @@ func TestPGCreateManagedPostgresLifecycleRetryRequiresExactUniqueActiveOperation
 				ServiceID: serviceID,
 			})
 			if test.wantErr != nil {
-				if !errors.Is(err, test.wantErr) {
-					t.Fatalf("expected %v, got %v", test.wantErr, err)
-				}
-				if returned.ID != "" || returned.DesiredSpec != nil || result.Created {
-					t.Fatalf("conflicting retry leaked existing operation: op=%+v result=%+v", returned, result)
-				}
+				testkit.Requiref(t, errors.Is(err, test.wantErr), "expected %v, got %v", test.wantErr, err)
+				testkit.Requiref(t, !(returned.ID != "" || returned.DesiredSpec != nil || result.Created), "conflicting retry leaked existing operation: op=%+v result=%+v", returned, result)
 			} else {
 				mustNoErr(t, err)
-				if !test.wantReuse || result.Created || returned.ID != opID {
-					t.Fatalf("exact retry was not reused: op=%+v result=%+v", returned, result)
-				}
+				testkit.Requiref(t, !(!test.wantReuse || result.Created || returned.ID != opID), "exact retry was not reused: op=%+v result=%+v", returned, result)
 			}
 			mustNoErr(t, mock.ExpectationsWereMet())
 		})
@@ -420,9 +407,7 @@ func TestPGGetActiveManagedPostgresLifecycleOperationValidatesTopologyAndDirecti
 
 			op, found, err := s.GetActiveManagedPostgresLifecycleOperation(tenantID, appID, serviceID, test.operationType)
 			if test.wantErr != nil {
-				if !errors.Is(err, test.wantErr) || found || op.ID != "" || op.DesiredSpec != nil {
-					t.Fatalf("lookup conflict leaked operation: op=%+v found=%t err=%v", op, found, err)
-				}
+				testkit.Requiref(t, !(!errors.Is(err, test.wantErr) || found || op.ID != "" || op.DesiredSpec != nil), "lookup conflict leaked operation: op=%+v found=%t err=%v", op, found, err)
 			} else if err != nil || found != test.wantFound || op.ID != opID {
 				t.Fatalf("lookup exact lifecycle operation: op=%+v found=%t err=%v", op, found, err)
 			}
@@ -467,9 +452,7 @@ func TestPGCreateManagedPostgresSuspendRejectsMultipleBindings(t *testing.T) {
 		AppID:     appID,
 		ServiceID: serviceID,
 	})
-	if !errors.Is(err, ErrConflict) {
-		t.Fatalf("expected multiple binding conflict, got %v", err)
-	}
+	testkit.Requiref(t, errors.Is(err, ErrConflict), "expected multiple binding conflict, got %v", err)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
@@ -554,9 +537,7 @@ func TestPGCompleteManagedPostgresLifecycleUpdatesOnlyExactService(t *testing.T)
 		&model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "attacker/image"},
 	)
 	mustNoErr(t, err)
-	if completed.Status != model.OperationStatusCompleted || completed.ServiceID != targetService {
-		t.Fatalf("unexpected completed operation: %+v", completed)
-	}
+	testkit.Requiref(t, !(completed.Status != model.OperationStatusCompleted || completed.ServiceID != targetService), "unexpected completed operation: %+v", completed)
 	if completed.DesiredSpec == nil || completed.DesiredSpec.Image != "ghcr.io/example/original:1" || completed.DesiredSpec.Postgres != nil {
 		t.Fatalf("completion accepted caller-controlled app spec or lost normalized service intent: %+v", completed.DesiredSpec)
 	}
@@ -600,9 +581,7 @@ func TestPGActiveManagedPostgresLifecycleBlocksLaterOperation(t *testing.T) {
 		AppID:           appID,
 		DesiredReplicas: &one,
 	})
-	if !errors.Is(err, ErrConflict) {
-		t.Fatalf("expected active lifecycle to block later scale, got %v", err)
-	}
+	testkit.Requiref(t, errors.Is(err, ErrConflict), "expected active lifecycle to block later scale, got %v", err)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
@@ -732,9 +711,7 @@ func TestPGActiveManagedPostgresLifecycleBlocksUnbind(t *testing.T) {
 	mock.ExpectRollback()
 
 	_, err = s.UnbindBackingService(bindingID)
-	if !errors.Is(err, ErrConflict) {
-		t.Fatalf("expected active lifecycle to block unbind, got %v", err)
-	}
+	testkit.Requiref(t, errors.Is(err, ErrConflict), "expected active lifecycle to block unbind, got %v", err)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 

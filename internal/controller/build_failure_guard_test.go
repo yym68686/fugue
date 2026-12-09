@@ -10,6 +10,7 @@ import (
 	"fugue/internal/buildadmission"
 	"fugue/internal/model"
 	"fugue/internal/sourceimport"
+	"fugue/internal/testkit"
 )
 
 func TestPermanentBuildFailureSurvivesRestartAndChangedInputsResume(t *testing.T) {
@@ -28,9 +29,7 @@ func TestPermanentBuildFailureSurvivesRestartAndChangedInputsResume(t *testing.T
 	ledger, err := s.buildAdmission().ReadFailureLedger(ctx, app)
 	mustNoErr(t, err)
 	var rejected *sourceimport.BuilderResourceFailure
-	if !errors.As(buildadmission.CachedRejection(ledger, fingerprint), &rejected) || !rejected.Preflight {
-		t.Fatal("identical inputs were not rejected", ledger)
-	}
+	testkit.Require(t, !(!errors.As(buildadmission.CachedRejection(ledger, fingerprint), &rejected) || !rejected.Preflight), "identical inputs were not rejected", ledger)
 	for _, change := range []string{"commit", "configuration", "quota", "policy"} {
 		src, config, nextPolicy := source, spec, policy
 		switch change {
@@ -44,12 +43,8 @@ func TestPermanentBuildFailureSurvivesRestartAndChangedInputsResume(t *testing.T
 			nextPolicy.HeavyEphemeralLimitCeiling = "32Gi"
 		}
 		next := buildadmission.InputFingerprint(src, config, nextPolicy)
-		if next == fingerprint || buildadmission.CachedRejection(ledger, next) != nil || !buildadmission.PolicyChangedSinceFailure(ledger, model.Operation{ID: "operation-fixture"}, next) {
-			t.Fatal("changed inputs could not resume", change)
-		}
+		testkit.Require(t, !(next == fingerprint || buildadmission.CachedRejection(ledger, next) != nil || !buildadmission.PolicyChangedSinceFailure(ledger, model.Operation{ID: "operation-fixture"}, next)), "changed inputs could not resume", change)
 	}
 	other, err := s.buildAdmission().ReadFailureLedger(ctx, model.App{ID: app.ID, TenantID: "different-tenant"})
-	if err != nil || len(other.Failures) != 0 {
-		t.Fatal("failure history crossed tenant scope", other, err)
-	}
+	testkit.Require(t, !(err != nil || len(other.Failures) != 0), "failure history crossed tenant scope", other, err)
 }

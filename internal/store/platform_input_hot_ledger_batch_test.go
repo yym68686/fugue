@@ -11,6 +11,7 @@ import (
 
 	"fugue/internal/inputarchive"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 type hotInventoryQueryCounter struct {
@@ -37,9 +38,7 @@ func TestHotInventoryPostgresReleasePolicyScopeSurvivesAllReadPaths(t *testing.T
 	defer tx.Rollback()
 	for _, indexed := range []bool{false, true} {
 		batch, err := resolveCompilerInputHotBatchWithIndex(t.Context(), tx, refs, nil, indexed)
-		if err != nil || len(batch) != 2 {
-			t.Fatal("policy parent transport failed", indexed, batch, err)
-		}
+		testkit.Require(t, !(err != nil || len(batch) != 2), "policy parent transport failed", indexed, batch, err)
 		for i, ref := range refs {
 			single, err := resolveCompilerInputHotNode(t.Context(), tx, ref)
 			if err != nil || !reflect.DeepEqual(single, batch[ref]) {
@@ -51,9 +50,7 @@ func TestHotInventoryPostgresReleasePolicyScopeSurvivesAllReadPaths(t *testing.T
 			for _, dependency := range single.References {
 				found = found || dependency == want
 			}
-			if !found {
-				t.Fatal("policy generation lost its exact original scope", indexed, want, single)
-			}
+			testkit.Require(t, found, "policy generation lost its exact original scope", indexed, want, single)
 		}
 	}
 }
@@ -113,28 +110,18 @@ func TestHotInventoryPostgresLedgerBatchPreservesScopesRollbackAndSnapshot(t *te
 	start = time.Now()
 	for i, ref := range refs {
 		single, err := resolveCompilerInputHotNode(t.Context(), singleQueries, ref)
-		if err != nil || !reflect.DeepEqual(single, batch[ref]) {
-			t.Fatal("ledger batch changed single-identity semantics", ref, err)
-		}
+		testkit.Require(t, !(err != nil || !reflect.DeepEqual(single, batch[ref])), "ledger batch changed single-identity semantics", ref, err)
 		if ref.Kind == "generation" {
-			if single.ContentHash != "sha256:"+strings.Repeat("a", 64) || len(single.References) != 1 || single.References[0].ID != fmt.Sprintf("artifact-ledger-%d", i/2) {
-				t.Fatal("generation crossed a scope or RR snapshot", single)
-			}
+			testkit.Require(t, !(single.ContentHash != "sha256:"+strings.Repeat("a", 64) || len(single.References) != 1 || single.References[0].ID != fmt.Sprintf("artifact-ledger-%d", i/2)), "generation crossed a scope or RR snapshot", single)
 		} else {
-			if len(single.References) != 7 {
-				t.Fatal("release lost a declared dependency", single)
-			}
+			testkit.Require(t, len(single.References) == 7, "release lost a declared dependency", single)
 			for slot, generation := range []string{"shared-generation", "shared-generation", "serving", "lkg", "pinned", "rollback"} {
 				child := single.References[slot+1]
-				if child.Kind != "generation" || child.ID != generation || child.ScopeKey != fmt.Sprintf("scope-ledger-%d", i/2) || child.ArtifactKind != refs[i-1].ArtifactKind {
-					t.Fatal("release dependency slot or scope changed", slot, child)
-				}
+				testkit.Require(t, !(child.Kind != "generation" || child.ID != generation || child.ScopeKey != fmt.Sprintf("scope-ledger-%d", i/2) || child.ArtifactKind != refs[i-1].ArtifactKind), "release dependency slot or scope changed", slot, child)
 			}
 		}
 	}
-	if singleQueries.queries != 32 {
-		t.Fatal("single-identity measurement did not execute all original lookups", singleQueries.queries)
-	}
+	testkit.Require(t, singleQueries.queries == 32, "single-identity measurement did not execute all original lookups", singleQueries.queries)
 	t.Logf("actual PostgreSQL metadata reads: single=%d/%s, batched=%d/%s", singleQueries.queries, time.Since(start), batchQueries.queries, batchDuration)
 	missing := []inputarchive.HotReference{
 		{Kind: "generation", ID: "shared-generation", ArtifactKind: "caddy_route_config", ScopeKey: "scope-ledger-0"},

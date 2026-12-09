@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestConsumerArtifactReadsAreRequestScopedAndDoNotCacheFailures(t *testing.T) {
@@ -25,22 +26,16 @@ func TestConsumerArtifactReadsAreRequestScopedAndDoNotCacheFailures(t *testing.T
 	first, err := read(" child ")
 	mustNoErr(t, err)
 	second, err := read("child")
-	if err != nil || !reflect.DeepEqual(first, second) || calls != 1 {
-		t.Fatal("duplicate read not eliminated", calls, err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(first, second) || calls != 1), "duplicate read not eliminated", calls, err)
 	for i := 0; i < 2; i++ {
 		if _, err := read("absent"); !errors.Is(err, store.ErrNotFound) {
 			t.Fatal(err)
 		}
 	}
-	if calls != 3 {
-		t.Fatal("failed lookup was cached")
-	}
+	testkit.Require(t, calls == 3, "failed lookup was cached")
 	value.Status = model.PlatformArtifactStatusDraft
 	next, err := newConsumerArtifactReader(load)("child")
-	if err != nil || next.Status != model.PlatformArtifactStatusDraft || calls != 4 {
-		t.Fatal("request reused a previous validation observation")
-	}
+	testkit.Require(t, !(err != nil || next.Status != model.PlatformArtifactStatusDraft || calls != 4), "request reused a previous validation observation")
 }
 
 func TestConsumerArtifactReadReusePreservesReferenceValidation(t *testing.T) {
@@ -50,13 +45,9 @@ func TestConsumerArtifactReadReusePreservesReferenceValidation(t *testing.T) {
 	load := func(string) (model.PlatformArtifact, error) { calls++; return child, nil }
 	read := newConsumerArtifactReader(load)
 	result := validateReleaseSetReferences(parent, read)
-	if !result.Pass {
-		t.Fatal(result)
-	}
+	testkit.Require(t, result.Pass, result)
 	selected, err := consumerAssignmentChild(parent, child.ArtifactKind, read)
-	if err != nil || !reflect.DeepEqual(selected, child) {
-		t.Fatal(selected, err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(selected, child)), selected, err)
 	if again := validateReleaseSetReferences(parent, read); !reflect.DeepEqual(result, again) || calls != 1 {
 		t.Fatal("reference validation changed or reread child", again, calls)
 	}
@@ -122,9 +113,7 @@ func BenchmarkConsumerArtifactRepeatedReads(b *testing.B) {
 		b.Run(name, func(b *testing.B) {
 			b.ReportAllocs()
 			raw, err := json.Marshal(model.PlatformArtifact{ID: "child", Content: map[string]any{"payload": strings.Repeat("x", 1<<20)}})
-			if err != nil {
-				b.Fatal(err)
-			}
+			testkit.NoErr(b, err)
 			load := func(id string) (model.PlatformArtifact, error) {
 				var artifact model.PlatformArtifact
 				err := json.Unmarshal(raw, &artifact)

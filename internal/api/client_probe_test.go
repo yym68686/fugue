@@ -14,6 +14,7 @@ import (
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/routeprobe"
+	"fugue/internal/testkit"
 )
 
 func clientReportFixture(t *testing.T, server *Server) model.EdgeClientProbeReport {
@@ -58,9 +59,7 @@ func TestClientProbeReportAuthenticatesCompleteRoundAndKeepsLegacyCollectionSepa
 		t.Fatal(response.Code)
 	}
 	response := mustJSONRequest(t, server, http.MethodPost, path, "synthetic-admin", report, http.StatusOK)
-	if !strings.Contains(response.Body.String(), `"routing_authorized":false`) {
-		t.Fatal("measurement retention claimed serving authority")
-	}
+	testkit.Require(t, strings.Contains(response.Body.String(), `"routing_authorized":false`), "measurement retention claimed serving authority")
 	if response := performJSONRequest(t, server, http.MethodPost, path, "synthetic-admin", report); response.Code != http.StatusOK {
 		t.Fatal("identical report retry failed", response.Body.String())
 	}
@@ -69,13 +68,9 @@ func TestClientProbeReportAuthenticatesCompleteRoundAndKeepsLegacyCollectionSepa
 		t.Fatal("immutable measurement changed on retry")
 	}
 	reports, err := state.ListEdgeClientProbeReports(context.Background(), "app.example.test", time.Now().Add(-time.Hour), 256)
-	if err != nil || len(reports) != 1 || reports[0].Outcomes[0].BodySeconds != 2 {
-		t.Fatal(reports, err)
-	}
+	testkit.Require(t, !(err != nil || len(reports) != 1 || reports[0].Outcomes[0].BodySeconds != 2), reports, err)
 	samples, err := state.ListEdgeNetworkSamples(context.Background(), "app.example.test", time.Now().Add(-time.Hour), 256)
-	if err != nil || len(samples) != 0 {
-		t.Fatal("new report polluted older socket sample collection", samples, err)
-	}
+	testkit.Require(t, !(err != nil || len(samples) != 0), "new report polluted older socket sample collection", samples, err)
 }
 
 func TestClientProbePublicationReconstructsNetworkMetricsAndRejectsOmission(t *testing.T) {
@@ -92,9 +87,7 @@ func TestClientProbePublicationReconstructsNetworkMetricsAndRejectsOmission(t *t
 	}
 	bindPhysicalQualityEvidence(&snapshot, evidence)
 	observations, err := edgequality.ClientProbeObservations(snapshot)
-	if err != nil || len(observations) != 2 || *observations[0].DownloadBPS != float64(clientmeasurement.BodyBytes)/2 || *observations[0].ClientNetworkMS != 50 {
-		t.Fatal(observations, err)
-	}
+	testkit.Require(t, !(err != nil || len(observations) != 2 || *observations[0].DownloadBPS != float64(clientmeasurement.BodyBytes)/2 || *observations[0].ClientNetworkMS != 50), observations, err)
 	snapshot.Observations = observations
 	mustNoErr(t, validateBoundPhysicalQualitySnapshot(snapshot, evidence))
 	receipt, err := edgequality.Capture(snapshot)
@@ -104,9 +97,7 @@ func TestClientProbePublicationReconstructsNetworkMetricsAndRejectsOmission(t *t
 	}
 	changed := snapshot
 	changed.Observations = changed.Observations[:1]
-	if validateBoundPhysicalQualitySnapshot(changed, evidence) == nil {
-		t.Fatal("publication omitted a complete client attempt")
-	}
+	testkit.Require(t, validateBoundPhysicalQualitySnapshot(changed, evidence) != nil, "publication omitted a complete client attempt")
 	changed = snapshot
 	changed.ClientProbeReports = nil
 	if _, err := edgequality.Capture(changed); err == nil {
@@ -115,13 +106,9 @@ func TestClientProbePublicationReconstructsNetworkMetricsAndRejectsOmission(t *t
 	report.Outcomes[0].Failure, report.Outcomes[0].BytesReceived, report.Outcomes[0].BodySeconds, report.Outcomes[0].BodySHA256, report.Outcomes[0].Attestation = "connect", 0, 0, "", nil
 	snapshot.ClientProbeReports = []model.EdgeClientProbeReport{report}
 	observations, err = edgequality.ClientProbeObservations(snapshot)
-	if err != nil || len(observations) != 2 || *observations[0].ClientFailureRate != 1 || observations[0].ClientNetworkMS != nil || observations[0].DownloadBPS != nil {
-		t.Fatal("failed client attempt invented timing or disappeared from denominator", observations, err)
-	}
+	testkit.Require(t, !(err != nil || len(observations) != 2 || *observations[0].ClientFailureRate != 1 || observations[0].ClientNetworkMS != nil || observations[0].DownloadBPS != nil), "failed client attempt invented timing or disappeared from denominator", observations, err)
 	report.Outcomes[0].Failure = "response"
 	snapshot.ClientProbeReports = []model.EdgeClientProbeReport{report}
 	observations, err = edgequality.ClientProbeObservations(snapshot)
-	if err != nil || len(observations) != 1 {
-		t.Fatal("server telemetry rejection was misclassified as network failure", observations, err)
-	}
+	testkit.Require(t, !(err != nil || len(observations) != 1), "server telemetry rejection was misclassified as network failure", observations, err)
 }

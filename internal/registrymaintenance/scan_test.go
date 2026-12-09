@@ -1,6 +1,7 @@
 package registrymaintenance
 
 import (
+	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
 	"testing"
@@ -27,12 +28,8 @@ func TestScanCountsManifestReachableAndUnreferencedBlobs(t *testing.T) {
 	}
 
 	result, err := Scan(root, nil)
-	if err != nil {
-		t.Fatalf("scan: %v", err)
-	}
-	if result.BlobCount != 4 || result.ReferencedBlobCount != 3 || result.UnreferencedBlobCount != 1 {
-		t.Fatalf("unexpected scan result: %+v", result)
-	}
+	testkit.NoErrf(t, err, "scan: %v", err)
+	testkit.Requiref(t, !(result.BlobCount != 4 || result.ReferencedBlobCount != 3 || result.UnreferencedBlobCount != 1), "unexpected scan result: %+v", result)
 	if result.UnreferencedBlobBytes != int64(len("orphan")) {
 		t.Fatalf("expected orphan bytes %d, got %+v", len("orphan"), result)
 	}
@@ -46,12 +43,8 @@ func TestScanAddsWorkloadDigestToKeepSet(t *testing.T) {
 	writeBlob(t, root, manifestDigest, []byte(`{"layers":[{"digest":"`+layerDigest+`"}]}`))
 
 	result, err := Scan(root, []string{manifestDigest})
-	if err != nil {
-		t.Fatalf("scan: %v", err)
-	}
-	if result.KeepDigestCount != 1 || result.MissingKeepDigestCount != 0 || result.UnreferencedBlobCount != 0 {
-		t.Fatalf("unexpected keep-set result: %+v", result)
-	}
+	testkit.NoErrf(t, err, "scan: %v", err)
+	testkit.Requiref(t, !(result.KeepDigestCount != 1 || result.MissingKeepDigestCount != 0 || result.UnreferencedBlobCount != 0), "unexpected keep-set result: %+v", result)
 }
 
 func TestScanDoesNotTraverseLayerBlobsAsManifests(t *testing.T) {
@@ -75,12 +68,8 @@ func TestScanDoesNotTraverseLayerBlobsAsManifests(t *testing.T) {
 	}
 
 	result, err := Scan(root, nil)
-	if err != nil {
-		t.Fatalf("scan: %v", err)
-	}
-	if result.ReferencedBlobCount != 3 || result.UnreferencedBlobCount != 1 {
-		t.Fatalf("scan should not traverse layer JSON as a manifest: %+v", result)
-	}
+	testkit.NoErrf(t, err, "scan: %v", err)
+	testkit.Requiref(t, !(result.ReferencedBlobCount != 3 || result.UnreferencedBlobCount != 1), "scan should not traverse layer JSON as a manifest: %+v", result)
 	if result.UnreferencedBlobBytes != int64(len("orphan")) {
 		t.Fatalf("expected orphan bytes %d, got %+v", len("orphan"), result)
 	}
@@ -91,15 +80,9 @@ func TestScanTreatsMissingDistributionRootAsEmptyRegistry(t *testing.T) {
 	root := filepath.Join(storageRoot, "docker", "registry", "v2")
 
 	result, err := Scan(root, nil)
-	if err != nil {
-		t.Fatalf("scan missing distribution root: %v", err)
-	}
-	if result.BlobCount != 0 || result.ManifestRevisionCount != 0 || result.UnreferencedBlobCount != 0 {
-		t.Fatalf("expected empty registry result, got %+v", result)
-	}
-	if result.StorageCapacityBytes == 0 {
-		t.Fatalf("expected filesystem usage to be populated: %+v", result)
-	}
+	testkit.NoErrf(t, err, "scan missing distribution root: %v", err)
+	testkit.Requiref(t, !(result.BlobCount != 0 || result.ManifestRevisionCount != 0 || result.UnreferencedBlobCount != 0), "expected empty registry result, got %+v", result)
+	testkit.Requiref(t, result.StorageCapacityBytes != 0, "expected filesystem usage to be populated: %+v", result)
 }
 
 func TestScanFailsForMissingNonDistributionRoot(t *testing.T) {

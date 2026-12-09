@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestAppDatabaseRecoveryPlanUsesOwnedDatabasePlacement(t *testing.T) {
@@ -13,16 +14,10 @@ func TestAppDatabaseRecoveryPlanUsesOwnedDatabasePlacement(t *testing.T) {
 		Instances: 2, SynchronousReplicas: 1, StorageSize: "30Gi",
 	}
 	desired, plan, err := PrepareRecovery(app, &database, RecoveryRequest{TargetNodeName: " target "})
-	if err != nil || plan.TargetRuntimeID != "owned-runtime" || plan.TargetNodeName != "target" || !plan.LivePreflightPending {
-		t.Fatalf("unexpected recovery plan: %#v, %v", plan, err)
-	}
+	testkit.Requiref(t, !(err != nil || plan.TargetRuntimeID != "owned-runtime" || plan.TargetNodeName != "target" || !plan.LivePreflightPending), "unexpected recovery plan: %#v, %v", plan, err)
 	pg := desired.Postgres
-	if pg == nil || pg.PrimaryNodeName != "target" || pg.FailoverTargetRuntimeID != "" || pg.Instances != 2 || pg.SynchronousReplicas != 1 || pg.StorageSize != "30Gi" {
-		t.Fatalf("unexpected desired database: %#v", pg)
-	}
-	if database.PrimaryNodeName != "source" || database.FailoverTargetRuntimeID != "replica-runtime" {
-		t.Fatalf("recovery plan changed the source database: %#v", database)
-	}
+	testkit.Requiref(t, !(pg == nil || pg.PrimaryNodeName != "target" || pg.FailoverTargetRuntimeID != "" || pg.Instances != 2 || pg.SynchronousReplicas != 1 || pg.StorageSize != "30Gi"), "unexpected desired database: %#v", pg)
+	testkit.Requiref(t, !(database.PrimaryNodeName != "source" || database.FailoverTargetRuntimeID != "replica-runtime"), "recovery plan changed the source database: %#v", database)
 }
 
 func TestManagedPostgresStorageGrowthKeepsExistingPlacement(t *testing.T) {

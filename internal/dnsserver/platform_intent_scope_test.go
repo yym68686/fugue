@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestDNSRecordRecoveryScopesIntentToTheAffectedHostname(t *testing.T) {
@@ -58,17 +59,11 @@ func TestDNSRecordRecoveryScopesIntentToTheAffectedHostname(t *testing.T) {
 			allowed := compatibleDNSReleaseProbes(old, bridge)
 			for _, target := range plan.Records[0].Targets {
 				for _, id := range target.ProbeIDs {
-					if allowed[id] != want {
-						t.Fatal("unrelated record intent vetoed recovery or target authority changed", scenario, allowed)
-					}
+					testkit.Require(t, allowed[id] == want, "unrelated record intent vetoed recovery or target authority changed", scenario, allowed)
 				}
 			}
-			if dnsTransitionRecords(old, bridge)[hostname] != want {
-				t.Fatal("per-record transition scope", scenario)
-			}
-			if !reflect.DeepEqual(raw, mustDNSJSON(t, previous)) || !reflect.DeepEqual(nextRaw, mustDNSJSON(t, next)) {
-				t.Fatal("intent comparison mutated signed records")
-			}
+			testkit.Require(t, dnsTransitionRecords(old, bridge)[hostname] == want, "per-record transition scope", scenario)
+			testkit.Require(t, !(!reflect.DeepEqual(raw, mustDNSJSON(t, previous)) || !reflect.DeepEqual(nextRaw, mustDNSJSON(t, next))), "intent comparison mutated signed records")
 		})
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"fugue/internal/auth"
+	"fugue/internal/testkit"
 )
 
 func TestGetClusterNodeDiagnosisCollectsHostEvidenceWithoutSSH(t *testing.T) {
@@ -131,9 +132,7 @@ func TestGetClusterNodeDiagnosisCollectsHostEvidenceWithoutSSH(t *testing.T) {
 		Diagnosis clusterNodeDiagnosis `json:"diagnosis"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.Diagnosis.JanitorPod != "fugue-fugue-node-janitor-abc12" {
-		t.Fatalf("expected janitor pod, got %+v", response.Diagnosis)
-	}
+	testkit.Requiref(t, response.Diagnosis.JanitorPod == "fugue-fugue-node-janitor-abc12", "expected janitor pod, got %+v", response.Diagnosis)
 	if len(response.Diagnosis.Filesystems) != 1 || response.Diagnosis.Filesystems[0].MountPath != "/var/lib" {
 		t.Fatalf("expected filesystem usage, got %+v", response.Diagnosis.Filesystems)
 	}
@@ -149,15 +148,9 @@ func TestGetClusterNodeDiagnosisCollectsHostEvidenceWithoutSSH(t *testing.T) {
 	if len(response.Diagnosis.Events) != 1 || response.Diagnosis.Events[0].Reason != "NodeHasDiskPressure" {
 		t.Fatalf("expected node event evidence, got %+v", response.Diagnosis.Events)
 	}
-	if response.Diagnosis.ControlPlaneIncident == nil {
-		t.Fatal("expected control-plane incident summary")
-	}
-	if response.Diagnosis.ControlPlaneIncident.PrimaryFailureSignal != "leader_election_lost_after_apiserver_or_etcd_timeouts" {
-		t.Fatalf("expected incident failure signal, got %+v", response.Diagnosis.ControlPlaneIncident)
-	}
-	if response.Diagnosis.ControlPlaneIncident.EvidenceCounts["etcd_slow_or_timeout"] != 3 {
-		t.Fatalf("expected incident evidence counts, got %+v", response.Diagnosis.ControlPlaneIncident.EvidenceCounts)
-	}
+	testkit.Require(t, response.Diagnosis.ControlPlaneIncident != nil, "expected control-plane incident summary")
+	testkit.Requiref(t, response.Diagnosis.ControlPlaneIncident.PrimaryFailureSignal == "leader_election_lost_after_apiserver_or_etcd_timeouts", "expected incident failure signal, got %+v", response.Diagnosis.ControlPlaneIncident)
+	testkit.Requiref(t, response.Diagnosis.ControlPlaneIncident.EvidenceCounts["etcd_slow_or_timeout"] == 3, "expected incident evidence counts, got %+v", response.Diagnosis.ControlPlaneIncident.EvidenceCounts)
 
 	runner := &fakeFilesystemExecRunner{outputs: [][]byte{[]byte("2026-04-16T00:00:00Z metrics-server scrape failed\n")}}
 	server.filesystemExecRunner = runner
@@ -244,10 +237,6 @@ func TestFindNodeJanitorPodIgnoresPendingPods(t *testing.T) {
 	}
 
 	namespace, podName, err := server.findNodeJanitorPod(t.Context(), client, "gcp1")
-	if err == nil {
-		t.Fatalf("expected pending janitor pod to be rejected, got namespace=%q pod=%q", namespace, podName)
-	}
-	if !strings.Contains(err.Error(), "is not ready") || !strings.Contains(err.Error(), "ContainerCreating") {
-		t.Fatalf("expected readiness error to explain pending pod, got %v", err)
-	}
+	testkit.Requiref(t, err != nil, "expected pending janitor pod to be rejected, got namespace=%q pod=%q", namespace, podName)
+	testkit.Requiref(t, !(!strings.Contains(err.Error(), "is not ready") || !strings.Contains(err.Error(), "ContainerCreating")), "expected readiness error to explain pending pod, got %v", err)
 }

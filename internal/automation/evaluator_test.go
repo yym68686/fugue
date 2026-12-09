@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestEvaluatePolicyCreatesDeterministicObserveOnlyIntent(t *testing.T) {
@@ -15,9 +16,7 @@ func TestEvaluatePolicyCreatesDeterministicObserveOnlyIntent(t *testing.T) {
 	now := time.Date(2026, 7, 29, 1, 0, 0, 0, time.UTC)
 	input := evaluationFixture(now)
 	result, err := EvaluatePolicy(input)
-	if err != nil {
-		t.Fatalf("evaluate policy: %v", err)
-	}
+	testkit.NoErrf(t, err, "evaluate policy: %v", err)
 	if !result.Decision.Matched ||
 		!result.Decision.WouldAction ||
 		result.Decision.ProductionMutationAllowed ||
@@ -26,32 +25,22 @@ func TestEvaluatePolicyCreatesDeterministicObserveOnlyIntent(t *testing.T) {
 		len(result.Decision.ReasonCodes) != 0 {
 		t.Fatalf("unexpected shadow decision: %+v", result.Decision)
 	}
-	if len(result.Evidence.RequestOutcomes) != 3 ||
+	testkit.Requiref(t, !(len(result.Evidence.RequestOutcomes) != 3 ||
 		result.Evidence.RequestOutcomes[0].StatusCode != 200 ||
-		result.Decision.EvidenceHash == "" {
-		t.Fatalf("evidence was not normalized and hashed: %+v", result)
-	}
+		result.Decision.EvidenceHash == ""), "evidence was not normalized and hashed: %+v", result)
 
 	intent, err := NewObservedActionIntent(input.Policy, result)
-	if err != nil {
-		t.Fatalf("build observed intent: %v", err)
-	}
-	if intent.Status != model.AutomationIntentStatusObserved ||
+	testkit.NoErrf(t, err, "build observed intent: %v", err)
+	testkit.Requiref(t, !(intent.Status != model.AutomationIntentStatusObserved ||
 		intent.Source != model.AutomationIntentSourceAdminReplay ||
 		intent.Mode != model.GatePolicyModeShadow ||
 		intent.ProductionMutationAllowed ||
 		intent.IdempotencyKey == "" ||
 		intent.RollbackTarget != "app-spec:sha256:revision" ||
-		!intent.ExpiresAt.Equal(now.Add(5*time.Minute)) {
-		t.Fatalf("unexpected observed intent: %+v", intent)
-	}
+		!intent.ExpiresAt.Equal(now.Add(5*time.Minute))), "unexpected observed intent: %+v", intent)
 	repeated, err := NewObservedActionIntent(input.Policy, result)
-	if err != nil {
-		t.Fatalf("rebuild observed intent: %v", err)
-	}
-	if repeated.IdempotencyKey != intent.IdempotencyKey {
-		t.Fatalf("same immutable evaluation changed idempotency key: first=%s second=%s", intent.IdempotencyKey, repeated.IdempotencyKey)
-	}
+	testkit.NoErrf(t, err, "rebuild observed intent: %v", err)
+	testkit.Requiref(t, repeated.IdempotencyKey == intent.IdempotencyKey, "same immutable evaluation changed idempotency key: first=%s second=%s", intent.IdempotencyKey, repeated.IdempotencyKey)
 }
 
 func TestEvaluatePolicyCanonicalizesIntentTimestampForPostgres(t *testing.T) {
@@ -59,9 +48,7 @@ func TestEvaluatePolicyCanonicalizesIntentTimestampForPostgres(t *testing.T) {
 
 	now := time.Date(2026, 7, 29, 1, 0, 0, 123456789, time.UTC)
 	result, err := EvaluatePolicy(evaluationFixture(now))
-	if err != nil {
-		t.Fatalf("evaluate policy: %v", err)
-	}
+	testkit.NoErrf(t, err, "evaluate policy: %v", err)
 	expectedEvaluatedAt := now.Truncate(time.Microsecond)
 	if !result.Decision.EvaluatedAt.Equal(expectedEvaluatedAt) {
 		t.Fatalf(
@@ -72,9 +59,7 @@ func TestEvaluatePolicyCanonicalizesIntentTimestampForPostgres(t *testing.T) {
 	}
 
 	intent, err := NewObservedActionIntent(evaluationFixture(now).Policy, result)
-	if err != nil {
-		t.Fatalf("build observed intent: %v", err)
-	}
+	testkit.NoErrf(t, err, "build observed intent: %v", err)
 	persisted := intent
 	// PostgreSQL TIMESTAMPTZ has microsecond precision. The decision remains
 	// inside JSONB while expires_at is returned from a timestamp column.
@@ -91,13 +76,9 @@ func TestEvaluatePolicyDisabledAndInsufficientEvidenceDoNotCreateIntent(t *testi
 	disabled := evaluationFixture(now)
 	disabled.Policy.Mode = model.GatePolicyModeDisabled
 	result, err := EvaluatePolicy(disabled)
-	if err != nil {
-		t.Fatalf("evaluate disabled policy: %v", err)
-	}
-	if result.Decision.Matched || result.Decision.WouldAction ||
-		!reflect.DeepEqual(result.Decision.ReasonCodes, []string{"policy.disabled"}) {
-		t.Fatalf("disabled policy unexpectedly matched: %+v", result.Decision)
-	}
+	testkit.NoErrf(t, err, "evaluate disabled policy: %v", err)
+	testkit.Requiref(t, !(result.Decision.Matched || result.Decision.WouldAction ||
+		!reflect.DeepEqual(result.Decision.ReasonCodes, []string{"policy.disabled"})), "disabled policy unexpectedly matched: %+v", result.Decision)
 	if _, err := NewObservedActionIntent(disabled.Policy, result); !errors.Is(err, ErrInvalidEvaluation) {
 		t.Fatalf("disabled policy created intent: %v", err)
 	}
@@ -106,16 +87,12 @@ func TestEvaluatePolicyDisabledAndInsufficientEvidenceDoNotCreateIntent(t *testi
 	insufficient.Policy.Rules[0].Trigger.MinimumSamples = 4
 	insufficient.Policy.Rules[0].Trigger.MinimumFailureDomains = 2
 	result, err = EvaluatePolicy(insufficient)
-	if err != nil {
-		t.Fatalf("evaluate insufficient evidence: %v", err)
-	}
-	if result.Decision.Matched || result.Decision.WouldAction ||
+	testkit.NoErrf(t, err, "evaluate insufficient evidence: %v", err)
+	testkit.Requiref(t, !(result.Decision.Matched || result.Decision.WouldAction ||
 		!reflect.DeepEqual(result.Decision.ReasonCodes, []string{
 			"trigger.minimum_failure_domains",
 			"trigger.minimum_samples",
-		}) {
-		t.Fatalf("insufficient evidence unexpectedly matched: %+v", result.Decision)
-	}
+		})), "insufficient evidence unexpectedly matched: %+v", result.Decision)
 }
 
 func TestEvaluatePolicyAcceptsTrustedControlLoopNoDataAndRejectsTrustConfusion(t *testing.T) {
@@ -127,18 +104,14 @@ func TestEvaluatePolicyAcceptsTrustedControlLoopNoDataAndRejectsTrustConfusion(t
 	controlLoop.Evidence.Trusted = true
 	controlLoop.Evidence.RequestOutcomes = nil
 	result, err := EvaluatePolicy(controlLoop)
-	if err != nil {
-		t.Fatalf("evaluate trusted empty control-loop evidence: %v", err)
-	}
-	if result.Decision.Matched ||
+	testkit.NoErrf(t, err, "evaluate trusted empty control-loop evidence: %v", err)
+	testkit.Requiref(t, !(result.Decision.Matched ||
 		result.Decision.WouldAction ||
 		result.Decision.MatchingSamples != 0 ||
 		!reflect.DeepEqual(result.Decision.ReasonCodes, []string{
 			"trigger.minimum_failure_domains",
 			"trigger.minimum_samples",
-		}) {
-		t.Fatalf("empty trusted evidence did not fail closed: %+v", result.Decision)
-	}
+		})), "empty trusted evidence did not fail closed: %+v", result.Decision)
 
 	untrustedControlLoop := controlLoop
 	untrustedControlLoop.Evidence.Trusted = false
@@ -172,17 +145,11 @@ func TestEvaluationEvidenceHashIsOrderAndAggregationStable(t *testing.T) {
 		{StatusCode: 503, Count: 1, FailureDomain: "edge-us"},
 	}
 	firstResult, err := EvaluatePolicy(first)
-	if err != nil {
-		t.Fatalf("evaluate first evidence: %v", err)
-	}
+	testkit.NoErrf(t, err, "evaluate first evidence: %v", err)
 	secondResult, err := EvaluatePolicy(second)
-	if err != nil {
-		t.Fatalf("evaluate second evidence: %v", err)
-	}
-	if firstResult.Decision.EvidenceHash != secondResult.Decision.EvidenceHash ||
-		firstResult.Decision.MatchingSamples != secondResult.Decision.MatchingSamples {
-		t.Fatalf("equivalent evidence changed result: first=%+v second=%+v", firstResult.Decision, secondResult.Decision)
-	}
+	testkit.NoErrf(t, err, "evaluate second evidence: %v", err)
+	testkit.Requiref(t, !(firstResult.Decision.EvidenceHash != secondResult.Decision.EvidenceHash ||
+		firstResult.Decision.MatchingSamples != secondResult.Decision.MatchingSamples), "equivalent evidence changed result: first=%+v second=%+v", firstResult.Decision, secondResult.Decision)
 }
 
 func TestEvaluatePolicyRejectsMalformedOrFutureEvidence(t *testing.T) {
@@ -237,13 +204,9 @@ func TestNormalizeObservedIntentRejectsTrustMutationAndIdentityTampering(t *test
 	now := time.Date(2026, 7, 29, 1, 0, 0, 0, time.UTC)
 	input := evaluationFixture(now)
 	result, err := EvaluatePolicy(input)
-	if err != nil {
-		t.Fatalf("evaluate policy: %v", err)
-	}
+	testkit.NoErrf(t, err, "evaluate policy: %v", err)
 	intent, err := NewObservedActionIntent(input.Policy, result)
-	if err != nil {
-		t.Fatalf("build intent: %v", err)
-	}
+	testkit.NoErrf(t, err, "build intent: %v", err)
 
 	cases := []struct {
 		name   string

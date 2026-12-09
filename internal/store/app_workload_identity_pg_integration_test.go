@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestAppWorkloadIdentityPostgresPreservesAttributionAndTombstones(t *testing.T) {
@@ -46,17 +47,11 @@ func TestAppWorkloadIdentityPostgresPreservesAttributionAndTombstones(t *testing
 			}
 			return result
 		}
-		if !reflect.DeepEqual(project(full), project(identities)) {
-			t.Fatalf("workload attribution changed for %+v", test)
-		}
+		testkit.Requiref(t, reflect.DeepEqual(project(full), project(identities)), "workload attribution changed for %+v", test)
 		for _, a := range identities {
-			if len(a.Spec.Env) > 0 || len(a.Spec.Files) > 0 || a.Source != nil || len(a.BackingServices) > 0 {
-				t.Fatal("identity included unrelated configuration")
-			}
+			testkit.Require(t, !(len(a.Spec.Env) > 0 || len(a.Spec.Files) > 0 || a.Source != nil || len(a.BackingServices) > 0), "identity included unrelated configuration")
 		}
 	}
 	foreign, _, err := s.ListAppWorkloadIdentitiesWithTiming("foreign", false)
-	if err != nil || len(foreign) != 0 {
-		t.Fatal("identity lookup crossed tenant boundary")
-	}
+	testkit.Require(t, !(err != nil || len(foreign) != 0), "identity lookup crossed tenant boundary")
 }

@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 type placementStore struct {
@@ -42,9 +43,7 @@ func TestRuntimeForNodeEnsuresOnlyTheObservedLocationAndUsesMostSpecificSelector
 	}
 	var ensureErr error
 	id, err := RuntimeForNode(state, "node-us", labels, func(err error) { ensureErr = err })
-	if err != nil || id != "location-us" || !errors.Is(ensureErr, state.ensureErr) {
-		t.Fatalf("runtime=%q list error=%v ensure error=%v", id, err, ensureErr)
-	}
+	testkit.Requiref(t, !(err != nil || id != "location-us" || !errors.Is(ensureErr, state.ensureErr)), "runtime=%q list error=%v ensure error=%v", id, err, ensureErr)
 	if location := state.ensured[0]; len(location) != 1 || location[runtimepkg.LocationCountryCodeLabelKey] != "us" {
 		t.Fatalf("ensured unexpected location %v", location)
 	}

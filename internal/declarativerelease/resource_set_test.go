@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"fugue/internal/testkit"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 )
@@ -53,13 +54,9 @@ func TestResourceDesiredSubsetAllowsServerDefaultsButRejectsDesiredDrift(t *test
 	liveSpec := live["spec"].(map[string]any)
 	liveSpec["clusterIP"] = "10.43.0.1"
 	delete(liveSpec, "publishNotReadyAddresses")
-	if !ResourceDesiredSubset(desired, live) {
-		t.Fatal("server-populated fields made desired subset fail")
-	}
+	testkit.Require(t, ResourceDesiredSubset(desired, live), "server-populated fields made desired subset fail")
 	live["spec"].(map[string]any)["ports"].([]any)[0].(map[string]any)["port"] = 9443.0
-	if ResourceDesiredSubset(desired, live) {
-		t.Fatal("desired port drift was accepted")
-	}
+	testkit.Require(t, !ResourceDesiredSubset(desired, live), "desired port drift was accepted")
 }
 
 func TestResourceDesiredSubsetComparesKubernetesMapListsBySchemaKey(t *testing.T) {
@@ -89,22 +86,16 @@ func TestResourceDesiredSubsetComparesKubernetesMapListsBySchemaKey(t *testing.T
 		map[string]any{"name": "recovery", "mountPath": "/var/run/recovery", "readOnly": true},
 		map[string]any{"name": "tmp", "mountPath": "/tmp"},
 	}
-	if !ResourceDesiredSubset(desired, live) {
-		t.Fatal("Kubernetes map-list reordering was treated as resource drift")
-	}
+	testkit.Require(t, ResourceDesiredSubset(desired, live), "Kubernetes map-list reordering was treated as resource drift")
 
 	drifted := deepCopyMap(live)
 	driftedSpec := drifted["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	driftedSpec["volumes"].([]any)[0].(map[string]any)["secret"].(map[string]any)["secretName"] = "other-key"
-	if ResourceDesiredSubset(desired, drifted) {
-		t.Fatal("Kubernetes map-list value drift was accepted")
-	}
+	testkit.Require(t, !ResourceDesiredSubset(desired, drifted), "Kubernetes map-list value drift was accepted")
 
 	positionalDesired := map[string]any{"items": []any{map[string]any{"name": "first"}, map[string]any{"name": "second"}}}
 	positionalLive := map[string]any{"items": []any{map[string]any{"name": "second"}, map[string]any{"name": "first"}}}
-	if ResourceDesiredSubset(positionalDesired, positionalLive) {
-		t.Fatal("an undeclared positional list was treated as a Kubernetes map list")
-	}
+	testkit.Require(t, !ResourceDesiredSubset(positionalDesired, positionalLive), "an undeclared positional list was treated as a Kubernetes map list")
 }
 
 func TestResourceDesiredSubsetComparesServicePortsByName(t *testing.T) {
@@ -118,13 +109,9 @@ func TestResourceDesiredSubsetComparesServicePortsByName(t *testing.T) {
 	live := deepCopyMap(desired)
 	ports := live["spec"].(map[string]any)["ports"].([]any)
 	ports[0], ports[1] = ports[1], ports[0]
-	if !ResourceDesiredSubset(desired, live) {
-		t.Fatal("Service port reordering was treated as resource drift")
-	}
+	testkit.Require(t, ResourceDesiredSubset(desired, live), "Service port reordering was treated as resource drift")
 	live["spec"].(map[string]any)["ports"].([]any)[0].(map[string]any)["protocol"] = "SCTP"
-	if ResourceDesiredSubset(desired, live) {
-		t.Fatal("Service port protocol drift was accepted")
-	}
+	testkit.Require(t, !ResourceDesiredSubset(desired, live), "Service port protocol drift was accepted")
 }
 
 func TestServiceDefaultConvergenceUsesKubernetesEncodingAndExactSchema(t *testing.T) {
@@ -174,9 +161,7 @@ func TestServiceDefaultConvergenceUsesKubernetesEncodingAndExactSchema(t *testin
 			case "other false field":
 				d["unknownDefault"] = false
 			}
-			if ResourceDesiredMismatch(want, got) == "" || ResourceDesiredSubset(want, got) {
-				t.Fatal("schema or desired-field drift was accepted")
-			}
+			testkit.Require(t, !(ResourceDesiredMismatch(want, got) == "" || ResourceDesiredSubset(want, got)), "schema or desired-field drift was accepted")
 		})
 	}
 	// A normalized default must not mask another field's genuine drift.
@@ -254,9 +239,7 @@ func TestResourceDesiredMismatchSharesComparisonWithoutLeakingValues(t *testing.
 		{{"spec": map[string]any{"containers": []any{map[string]any{"env": []any{map[string]any{"value": "private expected"}}}}}}, {"spec": map[string]any{"containers": []any{map[string]any{"env": []any{map[string]any{"value": "private observed"}}}}}}},
 	} {
 		got := ResourceDesiredMismatch(objects[0], objects[1])
-		if got == "" || strings.Contains(got, "private") || ResourceDesiredSubset(objects[0], objects[1]) {
-			t.Fatalf("diagnostic disclosed values or accepted drift: %q", got)
-		}
+		testkit.Requiref(t, !(got == "" || strings.Contains(got, "private") || ResourceDesiredSubset(objects[0], objects[1])), "diagnostic disclosed values or accepted drift: %q", got)
 	}
 }
 
@@ -268,9 +251,7 @@ func TestBindManifestCASBindsPresentResourcesAndAllowsDeclaredCreate(t *testing.
 	})
 	bound, err := BindManifestCAS(manifest, observation)
 	mustNoErr(t, err)
-	if bytes.Count(bound, []byte(`"uid":"api-uid"`)) != 1 || bytes.Contains(bound, []byte(`"uid":""`)) {
-		t.Fatalf("resource-set CAS did not preserve create semantics: %s", bound)
-	}
+	testkit.Requiref(t, !(bytes.Count(bound, []byte(`"uid":"api-uid"`)) != 1 || bytes.Contains(bound, []byte(`"uid":""`))), "resource-set CAS did not preserve create semantics: %s", bound)
 }
 
 func TestRetainOnRollbackIsRestrictedToPVC(t *testing.T) {
@@ -291,9 +272,7 @@ func TestPredecessorConvergenceManifestOnlyDropsReleaseOwnershipMetadata(t *test
 		[]byte(`fugue.pro/production-config-sha`),
 		[]byte(`fugue.pro/release-plan-digest`),
 	} {
-		if bytes.Contains(witness, removed) {
-			t.Fatalf("release-only metadata %q remains in predecessor witness: %s", removed, witness)
-		}
+		testkit.Requiref(t, !bytes.Contains(witness, removed), "release-only metadata %q remains in predecessor witness: %s", removed, witness)
 	}
 	for _, retained := range [][]byte{
 		[]byte(`stable.example/key`),
@@ -301,9 +280,7 @@ func TestPredecessorConvergenceManifestOnlyDropsReleaseOwnershipMetadata(t *test
 		[]byte(`"replicas":2`),
 		[]byte(`ghcr.io/example/fugue-api@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc`),
 	} {
-		if !bytes.Contains(witness, retained) {
-			t.Fatalf("operational predecessor field %q was dropped: %s", retained, witness)
-		}
+		testkit.Requiref(t, bytes.Contains(witness, retained), "operational predecessor field %q was dropped: %s", retained, witness)
 	}
 }
 
@@ -312,9 +289,7 @@ func TestRuntimeResourcesRollbackWitnessDropsOnlyBoundContainerResources(t *test
 	target := RuntimeResourceTarget{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "edge-control-de", Container: "edge-control", ContainerType: "container"}
 	witness, err := RuntimeResourcesRollbackWitness(manifest, []RuntimeResourceTarget{target})
 	mustNoErr(t, err)
-	if bytes.Contains(witness, []byte(`"memory":"1Gi"`)) || !bytes.Contains(witness, []byte(`"memory":"64Mi"`)) || !bytes.Contains(witness, []byte(`"command":["keep"]`)) {
-		t.Fatalf("runtime rollback witness changed more than the bound resources object: %s", witness)
-	}
+	testkit.Requiref(t, !(bytes.Contains(witness, []byte(`"memory":"1Gi"`)) || !bytes.Contains(witness, []byte(`"memory":"64Mi"`)) || !bytes.Contains(witness, []byte(`"command":["keep"]`))), "runtime rollback witness changed more than the bound resources object: %s", witness)
 	if _, err := RuntimeResourcesRollbackWitness(manifest, []RuntimeResourceTarget{{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "edge-control-de", Container: "missing", ContainerType: "container"}}); err == nil {
 		t.Fatal("missing runtime resource container was accepted")
 	}
@@ -328,15 +303,9 @@ func TestBootstrapPredecessorAllowsOnlyAbsentForwardInitContainer(t *testing.T) 
 	}}
 	witness, err := BootstrapPredecessorConvergenceManifest(manifest, release)
 	mustNoErr(t, err)
-	if bytes.Contains(witness, []byte("ghcr.io/example/fugue-edge")) {
-		t.Fatal("bootstrap convergence witness retained primary image identity")
-	}
-	if bytes.Contains(witness, []byte("docker.io/library/caddy")) {
-		t.Fatal("bootstrap convergence witness retained sidecar image identity")
-	}
-	if bytes.Contains(witness, []byte("fugue.pro/source-commit")) || !bytes.Contains(witness, []byte("stable.example/key")) {
-		t.Fatalf("bootstrap convergence witness did not isolate renderer source identity: %s", witness)
-	}
+	testkit.Require(t, !bytes.Contains(witness, []byte("ghcr.io/example/fugue-edge")), "bootstrap convergence witness retained primary image identity")
+	testkit.Require(t, !bytes.Contains(witness, []byte("docker.io/library/caddy")), "bootstrap convergence witness retained sidecar image identity")
+	testkit.Requiref(t, !(bytes.Contains(witness, []byte("fugue.pro/source-commit")) || !bytes.Contains(witness, []byte("stable.example/key"))), "bootstrap convergence witness did not isolate renderer source identity: %s", witness)
 	invalid := bytes.Replace(manifest, []byte(`"containers":[`), []byte(`"containers":"invalid","ignored":[`), 1)
 	if _, err := BootstrapPredecessorConvergenceManifest(invalid, release); err == nil {
 		t.Fatal("invalid primary container list was accepted")
@@ -351,14 +320,10 @@ func TestRetryPredecessorConvergenceManifestDropsOnlyRenderedTargetIdentity(t *t
 	witnessRaw, err := RetryPredecessorConvergenceManifest(manifest, release)
 	mustNoErr(t, err)
 	for _, removed := range []string{"fugue.pro/artifact-image", "fugue.pro/artifact-receipt-digest", "fugue.pro/production-config-sha", "fugue.pro/release-plan-digest", "fugue.pro/oci-revision", "fugue.pro/source-commit", "ghcr.io/example/telemetry@"} {
-		if bytes.Contains(witnessRaw, []byte(removed)) {
-			t.Fatalf("rendered identity %q remains in retry witness: %s", removed, witnessRaw)
-		}
+		testkit.Requiref(t, !bytes.Contains(witnessRaw, []byte(removed)), "rendered identity %q remains in retry witness: %s", removed, witnessRaw)
 	}
 	for _, retained := range []string{"app.kubernetes.io/managed-by", "fugue-telemetry-declarative", "stable.example/key", "stable.example/template-key", `"name":"LIMIT"`, `"value":"16"`, `"replicas":1`} {
-		if !bytes.Contains(witnessRaw, []byte(retained)) {
-			t.Fatalf("operational field %q was dropped: %s", retained, witnessRaw)
-		}
+		testkit.Requiref(t, bytes.Contains(witnessRaw, []byte(retained)), "operational field %q was dropped: %s", retained, witnessRaw)
 	}
 
 	witness, err := DecodeResourceSet(bytes.NewReader(witnessRaw))
@@ -373,9 +338,7 @@ func TestRetryPredecessorConvergenceManifestDropsOnlyRenderedTargetIdentity(t *t
 		"fugue.pro/source-commit":           strings.Repeat("9", 40),
 		"stable.example/template-key":       "keep",
 	}
-	if !ResourceDesiredSubset(witness.Items[0], live) {
-		t.Fatal("exact operational predecessor with different rendered identity was rejected")
-	}
+	testkit.Require(t, ResourceDesiredSubset(witness.Items[0], live), "exact operational predecessor with different rendered identity was rejected")
 	for name, mutate := range map[string]func(map[string]any){
 		"manager": func(value map[string]any) {
 			value["metadata"].(map[string]any)["labels"].(map[string]any)["app.kubernetes.io/managed-by"] = "other"
@@ -387,9 +350,7 @@ func TestRetryPredecessorConvergenceManifestDropsOnlyRenderedTargetIdentity(t *t
 	} {
 		drifted := deepCopyMap(live)
 		mutate(drifted)
-		if ResourceDesiredSubset(witness.Items[0], drifted) {
-			t.Fatalf("%s drift was accepted", name)
-		}
+		testkit.Requiref(t, !ResourceDesiredSubset(witness.Items[0], drifted), "%s drift was accepted", name)
 	}
 }
 
@@ -424,14 +385,10 @@ func TestPredecessorConvergenceAcceptsLegacyTelemetryWithoutRendererAnnotations(
 	witnessSet, err := DecodeResourceSet(bytes.NewReader(witnessRaw))
 	mustNoErr(t, err)
 	witness := witnessSet.Items[0]
-	if !ResourceDesiredSubset(witness, live) {
-		t.Fatal("real legacy Telemetry LKG did not satisfy the normalized predecessor witness")
-	}
+	testkit.Require(t, ResourceDesiredSubset(witness, live), "real legacy Telemetry LKG did not satisfy the normalized predecessor witness")
 	withRendererAnnotation := deepCopyMap(witness)
 	withRendererAnnotation["spec"].(map[string]any)["template"].(map[string]any)["metadata"].(map[string]any)["annotations"].(map[string]any)["fugue.pro/oci-revision"] = source
-	if ResourceDesiredSubset(withRendererAnnotation, live) {
-		t.Fatal("gen7 renderer-owned OCI annotation unexpectedly matched the legacy LKG")
-	}
+	testkit.Require(t, !ResourceDesiredSubset(withRendererAnnotation, live), "gen7 renderer-owned OCI annotation unexpectedly matched the legacy LKG")
 	for name, mutate := range map[string]func(map[string]any){
 		"image": func(value map[string]any) {
 			value["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)["containers"].([]any)[0].(map[string]any)["image"] = "ghcr.io/yym68686/fugue-telemetry-agent@sha256:" + string(bytes.Repeat([]byte{'0'}, 64))
@@ -446,9 +403,7 @@ func TestPredecessorConvergenceAcceptsLegacyTelemetryWithoutRendererAnnotations(
 	} {
 		drifted := deepCopyMap(live)
 		mutate(drifted)
-		if ResourceDesiredSubset(witness, drifted) {
-			t.Fatalf("%s drift was accepted by predecessor convergence", name)
-		}
+		testkit.Requiref(t, !ResourceDesiredSubset(witness, drifted), "%s drift was accepted by predecessor convergence", name)
 	}
 }
 
@@ -457,12 +412,8 @@ func TestReferencedRequiredSecretsReturnsNamesOnlyAndSkipsOptionalRefs(t *testin
 	names, err := ReferencedRequiredSecrets(manifest)
 	mustNoErr(t, err)
 	want := []string{"edge-api", "edge-env", "edge-reader", "registry-auth"}
-	if !reflect.DeepEqual(names, want) {
-		t.Fatalf("required Secret names=%v want=%v", names, want)
-	}
-	if bytes.Contains([]byte(strings.Join(names, "\n")), []byte("token")) {
-		t.Fatal("Secret key/value material escaped the name-only inventory")
-	}
+	testkit.Requiref(t, reflect.DeepEqual(names, want), "required Secret names=%v want=%v", names, want)
+	testkit.Require(t, !bytes.Contains([]byte(strings.Join(names, "\n")), []byte("token")), "Secret key/value material escaped the name-only inventory")
 }
 
 func TestClusterRBACResourceScopeIsExplicit(t *testing.T) {

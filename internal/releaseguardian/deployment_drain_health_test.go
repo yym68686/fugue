@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fugue/internal/declarativerelease"
+	"fugue/internal/testkit"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -77,16 +78,12 @@ func TestDeploymentHealthSeparatesDrainingPredecessorWithoutHidingFailures(t *te
 			health := store.localHealth(context.Background(), release, target, nil, now)
 			evidence, err := store.oneWorkloadHealth(context.Background(), release, target, "deployment", "service")
 			if scenario == "draining predecessor" {
-				if health.State != HealthHealthy || err != nil || len(evidence.RetiredPods) != 1 || evidence.RetiredPods[0].ReplicaSetUID != "predecessor-uid" || evidence.RetiredPods[0].DeploymentUID != "deployment-uid" {
-					t.Fatalf("normal drain was not attributed: health=%+v evidence=%+v err=%v", health, evidence, err)
-				}
+				testkit.Requiref(t, !(health.State != HealthHealthy || err != nil || len(evidence.RetiredPods) != 1 || evidence.RetiredPods[0].ReplicaSetUID != "predecessor-uid" || evidence.RetiredPods[0].DeploymentUID != "deployment-uid"), "normal drain was not attributed: health=%+v evidence=%+v err=%v", health, evidence, err)
 			} else if health.State != HealthDegraded || err == nil {
 				t.Fatalf("required health constraint was bypassed: health=%+v err=%v", health, err)
 			}
 			for _, action := range client.Actions() {
-				if action.GetVerb() != "get" && action.GetVerb() != "list" {
-					t.Fatalf("health inspection modified cluster: %v", action)
-				}
+				testkit.Requiref(t, !(action.GetVerb() != "get" && action.GetVerb() != "list"), "health inspection modified cluster: %v", action)
 			}
 		})
 	}

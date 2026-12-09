@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"fugue/internal/testkit"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -23,24 +24,16 @@ import (
 func fixtureCertificate(t *testing.T, host string, lifetime time.Duration) (string, string, *x509.Certificate) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	leaf := &x509.Certificate{SerialNumber: big.NewInt(time.Now().UnixNano()), Subject: pkix.Name{CommonName: host},
 		DNSNames: []string{host}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(lifetime),
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
 	der, err := x509.CreateCertificate(rand.Reader, leaf, leaf, &key.PublicKey, key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	parsed, err := x509.ParseCertificate(der)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	privateDER, err := x509.MarshalECPrivateKey(key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})),
 		string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: privateDER})), parsed
 }
@@ -49,19 +42,13 @@ func TestSynchronizerImportsOnlyValidatedNewerCertificate(t *testing.T) {
 	host, appID := "customer.external.test", "app-test"
 	root := t.TempDir()
 	dir := filepath.Join(root, "certificates", "acme-v02.api.letsencrypt.org-directory", host)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.MkdirAll(dir, 0o700))
 	certPEM, keyPEM, leaf := fixtureCertificate(t, host, 30*24*time.Hour)
 	for suffix, value := range map[string]string{"crt": certPEM, "key": keyPEM} {
-		if err := os.WriteFile(filepath.Join(dir, host+"."+suffix), []byte(value), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, os.WriteFile(filepath.Join(dir, host+"."+suffix), []byte(value), 0o600))
 	}
 	tokenPath := filepath.Join(root, "api-token")
-	if err := os.WriteFile(tokenPath, []byte("test-token\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(tokenPath, []byte("test-token\n"), 0o600))
 	sum := sha256.Sum256(leaf.Raw)
 	fingerprint := hex.EncodeToString(sum[:])
 	var stored metadata
@@ -108,9 +95,7 @@ func TestSynchronizerImportsOnlyValidatedNewerCertificate(t *testing.T) {
 			certPEM, keyPEM, leaf = fixtureCertificate(t, host, 60*24*time.Hour)
 			roots.AddCert(leaf)
 			for suffix, value := range map[string]string{"crt": certPEM, "key": keyPEM} {
-				if err := os.WriteFile(filepath.Join(dir, host+"."+suffix), []byte(value), 0o600); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, os.WriteFile(filepath.Join(dir, host+"."+suffix), []byte(value), 0o600))
 			}
 			sum = sha256.Sum256(leaf.Raw)
 			fingerprint = hex.EncodeToString(sum[:])
@@ -120,40 +105,28 @@ func TestSynchronizerImportsOnlyValidatedNewerCertificate(t *testing.T) {
 			stored = metadata{Hostname: host, AppID: appID, Present: true, CertificateSHA256: strings.Repeat("a", 64), NotAfter: &expires}
 		}
 		results, err := s.Run(t.Context())
-		if err != nil || len(results) != 1 || results[0].Action != want || results[0].CertificateSHA256 != fingerprint {
-			t.Fatalf("sync %d: results=%+v err=%v", index, results, err)
-		}
+		testkit.Requiref(t, !(err != nil || len(results) != 1 || results[0].Action != want || results[0].CertificateSHA256 != fingerprint), "sync %d: results=%+v err=%v", index, results, err)
 	}
-	if puts != 2 {
-		t.Fatalf("expected initial and renewed certificate imports, got %d", puts)
-	}
+	testkit.Requiref(t, puts == 2, "expected initial and renewed certificate imports, got %d", puts)
 }
 
 func TestSynchronizerRejectsUntrustedAndPrivateTokenFile(t *testing.T) {
 	host := "customer.external.test"
 	root := t.TempDir()
 	dir := filepath.Join(root, "certificates", "issuer", host)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.MkdirAll(dir, 0o700))
 	cert, key, _ := fixtureCertificate(t, host, 30*24*time.Hour)
 	for suffix, value := range map[string]string{"crt": cert, "key": key} {
-		if err := os.WriteFile(filepath.Join(dir, host+"."+suffix), []byte(value), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, os.WriteFile(filepath.Join(dir, host+"."+suffix), []byte(value), 0o600))
 	}
 	token := filepath.Join(root, "token")
-	if err := os.WriteFile(token, []byte("test-token"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(token, []byte("test-token"), 0o644))
 	s := Synchronizer{Config: Config{APIURL: "https://api.example.test", APITokenFile: token, AppID: "app-test",
 		Hostnames: []string{host}, CaddyDataDir: root, MinimumDaysLeft: 21}}
 	if _, err := s.Run(t.Context()); err == nil {
 		t.Fatal("world-readable API token accepted")
 	}
-	if err := os.Chmod(token, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.Chmod(token, 0o600))
 	if _, err := s.Run(t.Context()); err == nil || !strings.Contains(err.Error(), "trusted") {
 		t.Fatalf("untrusted source accepted: %v", err)
 	}

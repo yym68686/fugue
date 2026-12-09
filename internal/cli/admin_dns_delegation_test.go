@@ -13,15 +13,14 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestAdminDNSDelegationPlanCommandDryRun(t *testing.T) {
 	t.Parallel()
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/dns/delegation/preflight" {
-			t.Fatalf("unexpected path %s", r.URL.Path)
-		}
+		testkit.Requiref(t, r.URL.Path == "/v1/dns/delegation/preflight", "unexpected path %s", r.URL.Path)
 		if got := r.URL.Query().Get("min_healthy_nodes"); got != "2" {
 			t.Fatalf("unexpected min_healthy_nodes %q", got)
 		}
@@ -58,9 +57,7 @@ func TestAdminDNSDelegationPlanCommandDryRun(t *testing.T) {
 		"dns.fugue.pro",
 		"dry-run",
 	} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("expected output to contain %q, got %q", want, out)
-		}
+		testkit.Requiref(t, strings.Contains(out, want), "expected output to contain %q, got %q", want, out)
 	}
 }
 
@@ -114,9 +111,7 @@ func TestResolveCloudflareTokenFromEnvFile(t *testing.T) {
 
 	token, err := resolveCloudflareToken(dnsDelegationCommandOptions{CloudflareEnvFile: envPath})
 	mustNoErr(t, err)
-	if token != "test-token" {
-		t.Fatalf("unexpected token %q", token)
-	}
+	testkit.Requiref(t, token == "test-token", "unexpected token %q", token)
 }
 
 func TestCloudflareDelegationApplyAndRollback(t *testing.T) {
@@ -143,9 +138,7 @@ func TestCloudflareDelegationApplyAndRollback(t *testing.T) {
 
 	actions, err := client.applyDNSDelegationPlan(context.Background(), "fugue.pro", plan)
 	mustNoErr(t, err)
-	if !hasDNSDelegationAction(actions, "delete", "ns1.dns.fugue.pro", "A", "198.51.100.99", "deleted-extra") {
-		t.Fatalf("expected apply to delete stale glue record, got %#v", actions)
-	}
+	testkit.Requiref(t, hasDNSDelegationAction(actions, "delete", "ns1.dns.fugue.pro", "A", "198.51.100.99", "deleted-extra"), "expected apply to delete stale glue record, got %#v", actions)
 	for _, want := range []cloudflareDNSRecord{
 		{Name: "ns1.dns.fugue.pro", Type: "A", Content: "203.0.113.10"},
 		{Name: "ns2.dns.fugue.pro", Type: "A", Content: "203.0.113.20"},
@@ -156,15 +149,11 @@ func TestCloudflareDelegationApplyAndRollback(t *testing.T) {
 			t.Fatalf("missing applied record %#v in %#v", want, fake.snapshot())
 		}
 	}
-	if fake.hasRecord("ns1.dns.fugue.pro", "A", "198.51.100.99") {
-		t.Fatal("stale glue record was not removed")
-	}
+	testkit.Require(t, !fake.hasRecord("ns1.dns.fugue.pro", "A", "198.51.100.99"), "stale glue record was not removed")
 
 	actions, err = client.rollbackDNSDelegationPlan(context.Background(), "fugue.pro", plan)
 	mustNoErr(t, err)
-	if !hasDNSDelegationAction(actions, "delete", "dns.fugue.pro", "NS", "ns1.dns.fugue.pro", "deleted") {
-		t.Fatalf("expected rollback to delete delegated NS records, got %#v", actions)
-	}
+	testkit.Requiref(t, hasDNSDelegationAction(actions, "delete", "dns.fugue.pro", "NS", "ns1.dns.fugue.pro", "deleted"), "expected rollback to delete delegated NS records, got %#v", actions)
 	if got := fake.recordCount(); got != 0 {
 		t.Fatalf("expected rollback to leave no records, got %d: %#v", got, fake.snapshot())
 	}
@@ -209,9 +198,7 @@ func TestCloudflareDelegationApplyMergesSplitRecordSets(t *testing.T) {
 		t.Fatalf("expected both NS records to remain, got %#v", fake.snapshot())
 	}
 	for _, action := range actions {
-		if action.Operation == "delete" && action.Name == "dns.fugue.pro" && action.Type == "NS" {
-			t.Fatalf("split NS records should not delete sibling values, got %#v", actions)
-		}
+		testkit.Requiref(t, !(action.Operation == "delete" && action.Name == "dns.fugue.pro" && action.Type == "NS"), "split NS records should not delete sibling values, got %#v", actions)
 	}
 }
 

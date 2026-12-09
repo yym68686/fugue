@@ -2,6 +2,7 @@ package bodycache
 
 import (
 	"fmt"
+	"fugue/internal/testkit"
 	"sync"
 	"testing"
 )
@@ -12,14 +13,10 @@ func TestObservationPageCacheOwnsBuffersAndEnforcesBounds(t *testing.T) {
 	c.Put("a", "hash-a", raw)
 	raw[0] = 'X'
 	got, ok := c.Get("a", "hash-a")
-	if !ok || string(got) != "original" {
-		t.Fatal("cache retained caller-owned buffer")
-	}
+	testkit.Require(t, !(!ok || string(got) != "original"), "cache retained caller-owned buffer")
 	got[0] = 'Y'
 	got, _ = c.Get("a", "hash-a")
-	if string(got) != "original" {
-		t.Fatal("read mutated cached buffer")
-	}
+	testkit.Require(t, string(got) == "original", "read mutated cached buffer")
 	if _, ok := c.Get("a", "different"); ok {
 		t.Fatal("stale hash accepted")
 	}
@@ -35,9 +32,7 @@ func TestObservationPageCacheOwnsBuffersAndEnforcesBounds(t *testing.T) {
 	}
 	disabled := New(0, 0)
 	disabled.Put("empty", "hash", []byte{})
-	if len(disabled.entries) != 0 {
-		t.Fatal("disabled cache retained data")
-	}
+	testkit.Require(t, len(disabled.entries) == 0, "disabled cache retained data")
 	var wg sync.WaitGroup
 	for worker := 0; worker < 8; worker++ {
 		wg.Add(1)
@@ -51,7 +46,5 @@ func TestObservationPageCacheOwnsBuffersAndEnforcesBounds(t *testing.T) {
 		}(worker)
 	}
 	wg.Wait()
-	if len(c.entries) > c.maxEntries || c.bytes > c.maxBytes {
-		t.Fatal("concurrent writes exceed bounds")
-	}
+	testkit.Require(t, !(len(c.entries) > c.maxEntries || c.bytes > c.maxBytes), "concurrent writes exceed bounds")
 }

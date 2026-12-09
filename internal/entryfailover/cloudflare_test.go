@@ -3,6 +3,7 @@ package entryfailover
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -44,9 +45,7 @@ func TestCloudflareBatchChangesOnlyAllowlistedAddressRecords(t *testing.T) {
 			t.Errorf("patches=%d", len(body.Patches))
 		}
 		for _, p := range body.Patches {
-			if len(p) != 3 || p["type"] != "CNAME" || p["content"] != "d-canonical.dns.fugue.test" {
-				t.Errorf("unsafe patch: %v", p)
-			}
+			testkit.Checkf(t, !(len(p) != 3 || p["type"] != "CNAME" || p["content"] != "d-canonical.dns.fugue.test"), "unsafe patch: %v", p)
 			id := p["id"].(string)
 			for h, old := range records {
 				if old.ID == id {
@@ -60,29 +59,17 @@ func TestCloudflareBatchChangesOnlyAllowlistedAddressRecords(t *testing.T) {
 	}))
 	defer srv.Close()
 	cf, err := NewCloudflare(srv.URL, "zone", "test-token", 2*time.Second)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	hosts := []string{"example.test", "api.example.test"}
 	before, err := cf.Snapshot(context.Background(), hosts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = cf.Batch(context.Background(), before, testPolicy().Targets[1]); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
+	testkit.NoErr(t, cf.Batch(context.Background(), before, testPolicy().Targets[1]))
 	after, err := cf.Snapshot(context.Background(), hosts)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	for _, host := range hosts {
-		if !recordMatches(after[host], targetRecord(before[host], testPolicy().Targets[1])) {
-			t.Errorf("record drift: %s", host)
-		}
+		testkit.Checkf(t, recordMatches(after[host], targetRecord(before[host], testPolicy().Targets[1])), "record drift: %s", host)
 	}
-	if records["other.example.test"].Content != "192.0.2.99" || writes != 1 {
-		t.Fatalf("scope violated: %v writes=%d", records, writes)
-	}
+	testkit.Requiref(t, !(records["other.example.test"].Content != "192.0.2.99" || writes != 1), "scope violated: %v writes=%d", records, writes)
 }
 
 func TestRecordComparisonCatchesSettingsDrift(t *testing.T) {
@@ -90,13 +77,9 @@ func TestRecordComparisonCatchesSettingsDrift(t *testing.T) {
 		Settings: json.RawMessage(`{"flatten_cname":true,"ipv4_only":false}`)}
 	b := a
 	b.Settings = json.RawMessage(`{"ipv4_only":false,"flatten_cname":true}`)
-	if !recordMatches(a, b) {
-		t.Fatal("equivalent structured settings should match")
-	}
+	testkit.Require(t, recordMatches(a, b), "equivalent structured settings should match")
 	b.Settings = json.RawMessage(`{"flatten_cname":false,"ipv4_only":false}`)
-	if recordMatches(a, b) {
-		t.Fatal("flattening drift accepted")
-	}
+	testkit.Require(t, !recordMatches(a, b), "flattening drift accepted")
 }
 
 func TestOnlyApexTypeSpecificFlatteningIsAllowed(t *testing.T) {
@@ -104,15 +87,9 @@ func TestOnlyApexTypeSpecificFlatteningIsAllowed(t *testing.T) {
 		Settings: json.RawMessage(`{}`)}
 	current := targetRecord(baseline, Target{Kind: "fugue-domain", Address: "d-canonical.dns.fugue.test"})
 	current.Settings = json.RawMessage(`{"flatten_cname":true,"ipv4_only":false}`)
-	if !allowedSettings(current, baseline, "example.test") {
-		t.Fatal("mandatory apex flattening rejected")
-	}
+	testkit.Require(t, allowedSettings(current, baseline, "example.test"), "mandatory apex flattening rejected")
 	current.Name, baseline.Name = "api.example.test", "api.example.test"
-	if allowedSettings(current, baseline, "example.test") {
-		t.Fatal("unexpected subdomain flattening accepted")
-	}
+	testkit.Require(t, !allowedSettings(current, baseline, "example.test"), "unexpected subdomain flattening accepted")
 	current.Settings = json.RawMessage(`{"ipv4_only":false,"private_routing":true}`)
-	if allowedSettings(current, baseline, "example.test") {
-		t.Fatal("unexpected settings expansion accepted")
-	}
+	testkit.Require(t, !allowedSettings(current, baseline, "example.test"), "unexpected settings expansion accepted")
 }

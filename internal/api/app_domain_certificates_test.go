@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"fugue/internal/tlscertificate"
 )
 
@@ -26,9 +27,7 @@ func TestAppDomainCertificateImportScopeCASAndExpiry(t *testing.T) {
 	path := "/v1/apps/" + app.ID + "/domains/" + host + "/certificate"
 	certPEM, privatePEM, _ := generateTestTLSCertificateBundleAt(t, host, time.Now().Add(-time.Hour), time.Now().Add(30*24*time.Hour))
 	block, _ := pem.Decode([]byte(certPEM))
-	if block == nil {
-		t.Fatal("missing leaf")
-	}
+	testkit.Require(t, block != nil, "missing leaf")
 	roots := x509.NewCertPool()
 	roots.AddCert(mustParseCertificate(t, block.Bytes))
 	server.certificateImportRoots = roots
@@ -42,9 +41,7 @@ func TestAppDomainCertificateImportScopeCASAndExpiry(t *testing.T) {
 	initial := performJSONRequest(t, server, http.MethodGet, path, tlsKey, nil)
 	var initialMeta appDomainCertificateMetadata
 	mustDecodeJSON(t, initial, &initialMeta)
-	if initial.Code != http.StatusOK || initialMeta.Present {
-		t.Fatalf("unexpected initial metadata: %d %+v", initial.Code, initialMeta)
-	}
+	testkit.Requiref(t, !(initial.Code != http.StatusOK || initialMeta.Present), "unexpected initial metadata: %d %+v", initial.Code, initialMeta)
 	imported := performJSONRequest(t, server, http.MethodPut, path, tlsKey, request)
 	var importedMeta appDomainCertificateMetadata
 	mustDecodeJSON(t, imported, &importedMeta)
@@ -53,13 +50,9 @@ func TestAppDomainCertificateImportScopeCASAndExpiry(t *testing.T) {
 		t.Fatalf("invalid import response: %d %s", imported.Code, imported.Body.String())
 	}
 	stored, err := state.GetEdgeTLSCertificate(host)
-	if err != nil || stored.IssuerStorage != tlscertificate.ImportedIssuerStorage || stored.CertificateSHA256 != importedMeta.CertificateSHA256 {
-		t.Fatalf("incorrect stored material: %+v %v", stored, err)
-	}
+	testkit.Requiref(t, !(err != nil || stored.IssuerStorage != tlscertificate.ImportedIssuerStorage || stored.CertificateSHA256 != importedMeta.CertificateSHA256), "incorrect stored material: %+v %v", stored, err)
 	domain, err := state.GetAppDomain(host)
-	if err != nil || domain.TLSStatus != model.AppDomainTLSStatusPending {
-		t.Fatalf("import asserted TLS readiness: %+v %v", domain, err)
-	}
+	testkit.Requiref(t, !(err != nil || domain.TLSStatus != model.AppDomainTLSStatusPending), "import asserted TLS readiness: %+v %v", domain, err)
 	if r := performJSONRequest(t, server, http.MethodPut, path, tlsKey, request); r.Code != http.StatusOK {
 		t.Fatalf("identical retry is not idempotent: %d %s", r.Code, r.Body.String())
 	}
@@ -75,16 +68,12 @@ func TestAppDomainCertificateImportScopeCASAndExpiry(t *testing.T) {
 		t.Fatalf("valid renewal rejected: %d %s", r.Code, r.Body.String())
 	}
 	newStored, err := state.GetEdgeTLSCertificate(host)
-	if err != nil || newStored.CertificateSHA256 == stored.CertificateSHA256 {
-		t.Fatalf("renewal did not replace material: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || newStored.CertificateSHA256 == stored.CertificateSHA256), "renewal did not replace material: %v", err)
 	if _, err := state.PutEdgeTLSCertificate(stored); err != nil {
 		t.Fatal(err)
 	}
 	current, err := state.GetEdgeTLSCertificate(host)
-	if err != nil || current.CertificateSHA256 != newStored.CertificateSHA256 {
-		t.Fatalf("older edge report replaced a newer import: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || current.CertificateSHA256 != newStored.CertificateSHA256), "older edge report replaced a newer import: %v", err)
 	metadata := performJSONRequest(t, server, http.MethodGet, path, tlsKey, nil)
 	if metadata.Code != http.StatusOK || strings.Contains(metadata.Body.String(), "PRIVATE KEY") || strings.Contains(metadata.Body.String(), "certificate_pem") {
 		t.Fatalf("metadata leaked certificate material: %d %s", metadata.Code, metadata.Body.String())
@@ -120,9 +109,7 @@ func TestAppDomainCertificateImportRejectsUntrustedAndWrongName(t *testing.T) {
 		server.certificateImportRoots = trust
 		request["certificate_pem"], request["private_key_pem"] = cert, key
 		response := performJSONRequest(t, server, http.MethodPut, path, tlsKey, request)
-		if response.Code != http.StatusForbidden && response.Code != http.StatusBadRequest {
-			t.Fatalf("certificate with unowned or wildcard SAN accepted: names=%v status=%d", names, response.Code)
-		}
+		testkit.Requiref(t, !(response.Code != http.StatusForbidden && response.Code != http.StatusBadRequest), "certificate with unowned or wildcard SAN accepted: names=%v status=%d", names, response.Code)
 	}
 }
 

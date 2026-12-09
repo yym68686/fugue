@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestManagedAppServingIdentityRequiresHealthyCurrentCohort(t *testing.T) {
@@ -73,9 +74,7 @@ func TestManagedAppServingIdentityRequiresHealthyCurrentCohort(t *testing.T) {
 			evidence, err := server.buildManagedAppRuntimeEvidenceWithStoreSnapshot(app, managed, true, snapshot, frozen)
 			mustNoErr(t, err)
 			observed := server.applyManagedAppObservation(app, managedAppStatusCacheEntry{Managed: managed, Found: true, OK: test.complete, ClusterID: "cluster-a", Evidence: evidence, RefreshedAt: time.Now().UTC()}, nil, test.fresh, "")
-			if observed.ObservedStatus == nil {
-				t.Fatal("observation missing")
-			}
+			testkit.Require(t, observed.ObservedStatus != nil, "observation missing")
 			got := observed.ObservedStatus.ServingReleaseID
 			if (got == release.ID) != test.wantIdentity || (!test.wantIdentity && got != "") {
 				t.Fatalf("serving identity=%q, want identity=%t; evidence=%+v status=%+v", got, test.wantIdentity, evidence, observed.ObservedStatus)

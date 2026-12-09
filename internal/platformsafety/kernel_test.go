@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/bundleauth"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func testPlatformSafetyKeyring() bundleauth.Keyring {
@@ -31,22 +32,16 @@ func testSignedPlatformArtifact(t *testing.T, content map[string]any) model.Plat
 	}
 	artifact.ContentHash = artifactContentHash(artifact.Content)
 	signed, err := SignPlatformArtifact(artifact, testPlatformSafetyKeyring())
-	if err != nil {
-		t.Fatalf("sign artifact: %v", err)
-	}
+	testkit.NoErrf(t, err, "sign artifact: %v", err)
 	return signed
 }
 
 func TestImmutableInvariantsCannotBeRemovedByCallerMutation(t *testing.T) {
 	first := ImmutableInvariantIDs()
-	if len(first) == 0 {
-		t.Fatal("expected immutable invariants")
-	}
+	testkit.Require(t, len(first) != 0, "expected immutable invariants")
 	first[0] = "mutated"
 	second := ImmutableInvariantIDs()
-	if second[0] == "mutated" {
-		t.Fatal("immutable invariant registry leaked mutable backing storage")
-	}
+	testkit.Require(t, second[0] != "mutated", "immutable invariant registry leaked mutable backing storage")
 }
 
 func TestFullReleaseRequiresValidatedArtifactHashAndPinnedRollback(t *testing.T) {
@@ -116,11 +111,9 @@ func TestPublicationOverridesCannotBypassImmutableIntegrityOrCanaryScope(t *test
 		model.PlatformArtifactOverrideModeSoft,
 		testPlatformSafetyKeyring(),
 	)
-	if !soft.Pass ||
+	testkit.Requiref(t, !(!soft.Pass ||
 		!decisionHasBypassedInvariant(soft, InvariantArtifactValidated) ||
-		len(soft.Violations) != 0 {
-		t.Fatalf("soft override must bypass only ordinary validation status: %+v", soft)
-	}
+		len(soft.Violations) != 0), "soft override must bypass only ordinary validation status: %+v", soft)
 
 	tampered := artifact
 	tampered.Content = map[string]any{"version": "tampered"}
@@ -133,11 +126,9 @@ func TestPublicationOverridesCannotBypassImmutableIntegrityOrCanaryScope(t *test
 		model.PlatformArtifactOverrideModeSoft,
 		testPlatformSafetyKeyring(),
 	)
-	if soft.Pass ||
+	testkit.Requiref(t, !(soft.Pass ||
 		!decisionHasInvariant(soft, InvariantArtifactContentHash) ||
-		decisionHasBypassedInvariant(soft, InvariantArtifactContentHash) {
-		t.Fatalf("soft override must not bypass content integrity: %+v", soft)
-	}
+		decisionHasBypassedInvariant(soft, InvariantArtifactContentHash)), "soft override must not bypass content integrity: %+v", soft)
 
 	kernel := EvaluateArtifactReleaseWithOverride(
 		artifact,
@@ -148,12 +139,10 @@ func TestPublicationOverridesCannotBypassImmutableIntegrityOrCanaryScope(t *test
 		model.PlatformArtifactOverrideModeKernelBreakGlass,
 		testPlatformSafetyKeyring(),
 	)
-	if !kernel.Pass ||
+	testkit.Requiref(t, !(!kernel.Pass ||
 		!decisionHasBypassedInvariant(kernel, InvariantArtifactValidated) ||
 		!decisionHasBypassedInvariant(kernel, InvariantGenerationMonotonic) ||
-		!decisionHasBypassedInvariant(kernel, InvariantFullPinnedRollback) {
-		t.Fatalf("kernel break-glass must bypass only its explicit recovery allowlist: %+v", kernel)
-	}
+		!decisionHasBypassedInvariant(kernel, InvariantFullPinnedRollback)), "kernel break-glass must bypass only its explicit recovery allowlist: %+v", kernel)
 
 	kernel = EvaluateArtifactReleaseWithOverride(
 		artifact,
@@ -164,11 +153,9 @@ func TestPublicationOverridesCannotBypassImmutableIntegrityOrCanaryScope(t *test
 		model.PlatformArtifactOverrideModeKernelBreakGlass,
 		testPlatformSafetyKeyring(),
 	)
-	if kernel.Pass ||
+	testkit.Requiref(t, !(kernel.Pass ||
 		!decisionHasInvariant(kernel, InvariantCanaryScopeIsolation) ||
-		decisionHasBypassedInvariant(kernel, InvariantCanaryScopeIsolation) {
-		t.Fatalf("kernel break-glass must not bypass canary isolation: %+v", kernel)
-	}
+		decisionHasBypassedInvariant(kernel, InvariantCanaryScopeIsolation)), "kernel break-glass must not bypass canary isolation: %+v", kernel)
 }
 
 func TestKernelBreakGlassAuthorizationRequiresBoundedTTLAndDualConfirmation(t *testing.T) {
@@ -232,9 +219,7 @@ func TestTamperEvidentAuditChainRejectsMutationAndBrokenLinks(t *testing.T) {
 		ChainSequence: 1,
 		CreatedAt:     now,
 	}, testPlatformSafetyKeyring())
-	if err != nil {
-		t.Fatalf("sign first audit event: %v", err)
-	}
+	testkit.NoErrf(t, err, "sign first audit event: %v", err)
 	second, err := SignTamperEvidentAuditEvent(model.AuditEvent{
 		ID:            "audit-2",
 		ActorType:     model.ActorTypeAPIKey,
@@ -248,9 +233,7 @@ func TestTamperEvidentAuditChainRejectsMutationAndBrokenLinks(t *testing.T) {
 		PreviousHash:  first.EventHash,
 		CreatedAt:     now.Add(time.Second),
 	}, testPlatformSafetyKeyring())
-	if err != nil {
-		t.Fatalf("sign second audit event: %v", err)
-	}
+	testkit.NoErrf(t, err, "sign second audit event: %v", err)
 	chain := []model.AuditEvent{first, second}
 	if err := VerifyTamperEvidentAuditChain(chain, PlatformSafetyAuditChainID, testPlatformSafetyKeyring()); err != nil {
 		t.Fatalf("valid audit chain was rejected: %v", err)
@@ -341,9 +324,7 @@ func TestLKGSnapshotRejectsExpiredCorruptAndSignatureInvalidState(t *testing.T) 
 		CreatedAt:                now,
 		UpdatedAt:                now,
 	}, testPlatformSafetyKeyring())
-	if err != nil {
-		t.Fatalf("sign LKG snapshot: %v", err)
-	}
+	testkit.NoErrf(t, err, "sign LKG snapshot: %v", err)
 	if decision := EvaluatePlatformLKGSnapshot(snapshot, artifact, testPlatformSafetyKeyring(), now); !decision.Pass {
 		t.Fatalf("expected signed fresh LKG snapshot to pass: %+v", decision)
 	}
@@ -383,14 +364,10 @@ func TestPlatformSignaturesCanonicalizePostgresTimestampPrecision(t *testing.T) 
 	artifact.CreatedAt = rawTime
 	artifact.UpdatedAt = rawTime
 	artifact, err := SignPlatformArtifact(artifact, testPlatformSafetyKeyring())
-	if err != nil {
-		t.Fatalf("sign artifact with nanosecond timestamp: %v", err)
-	}
-	if artifact.CreatedAt.Location() != time.UTC ||
+	testkit.NoErrf(t, err, "sign artifact with nanosecond timestamp: %v", err)
+	testkit.Requiref(t, !(artifact.CreatedAt.Location() != time.UTC ||
 		artifact.CreatedAt.Nanosecond()%int(time.Microsecond) != 0 ||
-		artifact.Provenance.SignedAt != artifact.CreatedAt {
-		t.Fatalf("artifact signature time was not canonicalized to PostgreSQL precision: %+v", artifact)
-	}
+		artifact.Provenance.SignedAt != artifact.CreatedAt), "artifact signature time was not canonicalized to PostgreSQL precision: %+v", artifact)
 
 	snapshot, err := SignPlatformLKGSnapshot(model.PlatformLKGSnapshot{
 		ID:                       "lkg-timestamp-precision",
@@ -409,18 +386,14 @@ func TestPlatformSignaturesCanonicalizePostgresTimestampPrecision(t *testing.T) 
 		CreatedAt:                rawTime,
 		UpdatedAt:                rawTime,
 	}, testPlatformSafetyKeyring())
-	if err != nil {
-		t.Fatalf("sign LKG with nanosecond timestamp: %v", err)
-	}
+	testkit.NoErrf(t, err, "sign LKG with nanosecond timestamp: %v", err)
 	for name, value := range map[string]time.Time{
 		"created_at": snapshot.CreatedAt,
 		"updated_at": snapshot.UpdatedAt,
 		"expires_at": snapshot.ExpiresAt,
 		"signed_at":  snapshot.SnapshotProvenance.SignedAt,
 	} {
-		if value.Location() != time.UTC || value.Nanosecond()%int(time.Microsecond) != 0 {
-			t.Fatalf("%s was not canonicalized to PostgreSQL precision: %s", name, value)
-		}
+		testkit.Requiref(t, !(value.Location() != time.UTC || value.Nanosecond()%int(time.Microsecond) != 0), "%s was not canonicalized to PostgreSQL precision: %s", name, value)
 	}
 	if decision := EvaluatePlatformLKGSnapshot(
 		snapshot,

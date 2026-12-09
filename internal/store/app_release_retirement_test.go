@@ -13,6 +13,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/store/internal/apprelease"
+	"fugue/internal/testkit"
 )
 
 func TestAppReleaseRetirementFence(t *testing.T) {
@@ -58,9 +59,7 @@ func testAppReleaseRetirementFence(t *testing.T, s *Store, app model.App) {
 	if _, err = s.UpdateAppRelease(previous); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale writer reactivated release: %v", err)
 	}
-	if apprelease.MatchesCurrentStable(retired, retired) {
-		t.Fatal("automatic deploy sync can resurrect retired release")
-	}
+	testkit.Require(t, !apprelease.MatchesCurrentStable(retired, retired), "automatic deploy sync can resurrect retired release")
 	for _, candidate := range []bool{false, true} {
 		patch := policy
 		if candidate {
@@ -73,9 +72,7 @@ func testAppReleaseRetirementFence(t *testing.T, s *Store, app model.App) {
 		}
 	}
 	got, err := s.GetAppTrafficPolicy(app.TenantID, false, app.ID)
-	if err != nil || !reflect.DeepEqual(got, policy) {
-		t.Fatal("rejected reference changed serving policy", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(got, policy)), "rejected reference changed serving policy", err)
 	// The prior binary's direct SQL and the serving policy write still have
 	// to serialize safely in PostgreSQL.
 	for i := 0; i < 8; i++ {
@@ -108,9 +105,7 @@ func testAppReleaseRetirementFence(t *testing.T, s *Store, app model.App) {
 				wins++
 			}
 		}
-		if wins != 1 {
-			t.Fatalf("competing writes committed %d times", wins)
-		}
+		testkit.Requiref(t, wins == 1, "competing writes committed %d times", wins)
 		if _, err = s.UpsertAppTrafficPolicy(policy); err != nil {
 			t.Fatal(err)
 		}
@@ -171,18 +166,12 @@ func testAppReleaseRetirementFence(t *testing.T, s *Store, app model.App) {
 				}
 				result, err := s.AppReleaseRetirement(tenantID, appID).RetireDrained(ctx, r, stableNow, p)
 				if change == "none" || change == "same_policy" {
-					if err != nil || !AppReleaseIsRetired(result) {
-						t.Fatal("verified retirement failed", err)
-					}
+					testkit.Require(t, !(err != nil || !AppReleaseIsRetired(result)), "verified retirement failed", err)
 					return
 				}
-				if err == nil {
-					t.Fatalf("retirement accepted changed %s", change)
-				}
+				testkit.Requiref(t, err != nil, "retirement accepted changed %s", change)
 				kept, err := s.GetAppRelease(app.TenantID, false, r.ID)
-				if err != nil || AppReleaseIsRetired(kept) {
-					t.Fatal("conflict lost retained release", err)
-				}
+				testkit.Require(t, !(err != nil || AppReleaseIsRetired(kept)), "conflict lost retained release", err)
 			})
 		}
 	}

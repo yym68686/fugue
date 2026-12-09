@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestMetricsHandlerReportsControllerConfiguration(t *testing.T) {
@@ -56,9 +57,7 @@ func TestMetricsHandlerReportsControllerConfiguration(t *testing.T) {
 		`fugue_managed_postgres_in_place_resize_capability_enabled{capability="memory_request_downscale"} 0.000000`,
 		`fugue_managed_postgres_in_place_resize_capability_enabled{capability="recovery"} 1.000000`,
 	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("metrics output missing %q:\n%s", want, body)
-		}
+		testkit.Requiref(t, strings.Contains(body, want), "metrics output missing %q:\n%s", want, body)
 	}
 }
 
@@ -112,15 +111,11 @@ func TestMetricsHandlerDeduplicatesImageCachePrunePlanSamples(t *testing.T) {
 		if got := strings.Count(body, prefix); got != 1 {
 			t.Fatalf("expected one sample for %s, got %d:\n%s", metric, got, body)
 		}
-		if !strings.Contains(body, prefix+" "+want) {
-			t.Fatalf("expected latest sample %s %s in:\n%s", prefix, want, body)
-		}
+		testkit.Requiref(t, strings.Contains(body, prefix+" "+want), "expected latest sample %s %s in:\n%s", prefix, want, body)
 	}
-	if strings.Contains(body, "fugue_image_cache_candidate_manifest_count"+labels+" 3.000000") ||
+	testkit.Requiref(t, !(strings.Contains(body, "fugue_image_cache_candidate_manifest_count"+labels+" 3.000000") ||
 		strings.Contains(body, "fugue_image_cache_prune_planned_bytes"+labels+" 300.000000") ||
-		strings.Contains(body, "fugue_image_cache_prune_skipped_count"+labels+" 1.000000") {
-		t.Fatalf("expected older duplicate prune plan samples to be suppressed:\n%s", body)
-	}
+		strings.Contains(body, "fugue_image_cache_prune_skipped_count"+labels+" 1.000000")), "expected older duplicate prune plan samples to be suppressed:\n%s", body)
 }
 
 func TestMetricsHandlerReportsRegistryMaintenanceStatus(t *testing.T) {
@@ -156,8 +151,6 @@ func TestMetricsHandlerReportsRegistryMaintenanceStatus(t *testing.T) {
 		`fugue_registry_unreferenced_blob_bytes 30.000000`,
 		`fugue_registry_protected_workload_digests 5.000000`,
 	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("metrics output missing %q:\n%s", want, body)
-		}
+		testkit.Requiref(t, strings.Contains(body, want), "metrics output missing %q:\n%s", want, body)
 	}
 }

@@ -3,6 +3,7 @@ package objectstorage
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -11,9 +12,7 @@ import (
 func TestBucketInventoryPaginationIsReadOnly(t *testing.T) {
 	calls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "GET" {
-			t.Fatal("inventory mutated provider")
-		}
+		testkit.Require(t, r.Method == "GET", "inventory mutated provider")
 		calls++
 		result := map[string]any{"buckets": []map[string]string{{"name": "bucket-two"}}}
 		if r.URL.Query().Get("cursor") == "" {
@@ -26,7 +25,5 @@ func TestBucketInventoryPaginationIsReadOnly(t *testing.T) {
 	c.BaseURL = server.URL
 	c.HTTP = server.Client()
 	names, err := c.ListBuckets(context.Background())
-	if err != nil || len(names) != 2 || calls != 2 {
-		t.Fatalf("names %v calls %d err %v", names, calls, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(names) != 2 || calls != 2), "names %v calls %d err %v", names, calls, err)
 }

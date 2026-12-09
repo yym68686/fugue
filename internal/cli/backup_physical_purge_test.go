@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
@@ -74,15 +75,11 @@ func mustPhysicalHistoryJSON(value map[string]any) string {
 func TestPhysicalHistoryDefaultsToPreviewAndBindsReceiptToJob(t *testing.T) {
 	f, opts := physicalHistoryFixture(t)
 	out, err := startPhysicalHistory(context.Background(), f.kube, opts, physicalHistoryOptions{wait: true})
-	if err != nil || out["dry_run"] != true || out["completed"] != true {
-		t.Fatalf("preview: %+v %v", out, err)
-	}
+	testkit.Requiref(t, !(err != nil || out["dry_run"] != true || out["completed"] != true), "preview: %+v %v", out, err)
 	spec := physicalMap(f.job, "spec")
 	pod := physicalMap(physicalMap(spec, "template"), "spec")
 	container := pod["containers"].([]any)[0].(map[string]any)
-	if fmt.Sprint(container["command"]) != "[python3 /retention/history.py]" || container["args"] != nil {
-		t.Fatalf("wrong worker command: %+v", container)
-	}
+	testkit.Requiref(t, !(fmt.Sprint(container["command"]) != "[python3 /retention/history.py]" || container["args"] != nil), "wrong worker command: %+v", container)
 	env := map[string]map[string]any{}
 	for _, item := range container["env"].([]any) {
 		e := item.(map[string]any)
@@ -92,9 +89,7 @@ func TestPhysicalHistoryDefaultsToPreviewAndBindsReceiptToJob(t *testing.T) {
 		}
 		env[name] = e
 	}
-	if env["HISTORY_EXECUTE"]["value"] != "false" || env["POLICY_NAME"]["value"] != opts.policy || env["AWS_ACCESS_KEY_ID"]["valueFrom"] == nil || env["HISTORY_JOB_UID"]["valueFrom"] == nil {
-		t.Fatalf("unsafe Job environment: %+v", env)
-	}
+	testkit.Requiref(t, !(env["HISTORY_EXECUTE"]["value"] != "false" || env["POLICY_NAME"]["value"] != opts.policy || env["AWS_ACCESS_KEY_ID"]["valueFrom"] == nil || env["HISTORY_JOB_UID"]["valueFrom"] == nil), "unsafe Job environment: %+v", env)
 	f, opts = physicalHistoryFixture(t)
 	f.stale = true
 	if _, err := startPhysicalHistory(context.Background(), f.kube, opts, physicalHistoryOptions{wait: true}); err == nil || !strings.Contains(err.Error(), "matching receipt") {
@@ -137,9 +132,7 @@ func TestPhysicalHistoryAcknowledgementsCheckedBeforeKubernetes(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 		args := append([]string{"--base-url", "http://127.0.0.1:1", "admin", "backup", "physical", "purge"}, flags...)
 		err := runWithStreams(args, &stdout, &stderr)
-		if err == nil || strings.Contains(err.Error(), "Kubernetes") {
-			t.Fatalf("expected local flag validation: %v", err)
-		}
+		testkit.Requiref(t, !(err == nil || strings.Contains(err.Error(), "Kubernetes")), "expected local flag validation: %v", err)
 	}
 	f, opts := physicalHistoryFixture(t)
 	if _, err := startPhysicalHistory(context.Background(), f.kube, opts, physicalHistoryOptions{status: true}); err != nil || f.job != nil {

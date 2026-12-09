@@ -8,15 +8,14 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
 )
 
 func testRepository(t *testing.T) Repository {
 	t.Helper()
 	db, err := sql.Open("pgx", testpostgres.Database(t, ""))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	return NewPostgres(db)
 }
@@ -38,9 +37,7 @@ func TestLocalPVInventoryUpsertReplacesNodeSnapshot(t *testing.T) {
 		UnsafeReasons:      []string{"active_lvs_present"},
 		ObservedAt:         time.Now().UTC().Add(-time.Minute),
 	})
-	if err != nil {
-		t.Fatalf("upsert first inventory: %v", err)
-	}
+	testkit.NoErrf(t, err, "upsert first inventory: %v", err)
 	second, err := repo.Upsert(model.LocalPVInventory{
 		NodeID:             "machine-1",
 		ClusterNodeName:    "worker-1",
@@ -55,19 +52,11 @@ func TestLocalPVInventoryUpsertReplacesNodeSnapshot(t *testing.T) {
 		SafeToDecommission: true,
 		ObservedAt:         time.Now().UTC(),
 	})
-	if err != nil {
-		t.Fatalf("upsert second inventory: %v", err)
-	}
-	if first.ID != second.ID || !first.CreatedAt.Equal(second.CreatedAt) {
-		t.Fatalf("expected inventory row replacement, got first=%s second=%s", first.ID, second.ID)
-	}
+	testkit.NoErrf(t, err, "upsert second inventory: %v", err)
+	testkit.Requiref(t, !(first.ID != second.ID || !first.CreatedAt.Equal(second.CreatedAt)), "expected inventory row replacement, got first=%s second=%s", first.ID, second.ID)
 	inventories, err := repo.List(model.LocalPVInventoryFilter{ClusterNodeName: " worker-1 "})
-	if err != nil {
-		t.Fatalf("list inventories: %v", err)
-	}
-	if len(inventories) != 1 || !inventories[0].SafeToDecommission || inventories[0].LVCount != 0 {
-		t.Fatalf("unexpected inventories: %+v", inventories)
-	}
+	testkit.NoErrf(t, err, "list inventories: %v", err)
+	testkit.Requiref(t, !(len(inventories) != 1 || !inventories[0].SafeToDecommission || inventories[0].LVCount != 0), "unexpected inventories: %+v", inventories)
 }
 
 func TestLocalPVInventoryUnknownBindingsRoundTripAndFilters(t *testing.T) {
@@ -77,30 +66,20 @@ func TestLocalPVInventoryUnknownBindingsRoundTripAndFilters(t *testing.T) {
 		ClusterNodeName: "worker", RuntimeID: "old-runtime", ObservedAt: at.Add(-time.Hour),
 		BoundPVCount: -1,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	newer, err := repo.Upsert(model.LocalPVInventory{
 		NodeID: " machine ", ClusterNodeName: "worker", RuntimeID: "runtime", ObservedAt: at,
 		BoundPVCount: 0, NodeRoles: []string{" worker ", "control", "worker"},
 		UnsafeReasons: []string{"kubectl_pv_unavailable"},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	rows, err := repo.List(model.LocalPVInventoryFilter{ClusterNodeName: "worker"})
-	if err != nil || len(rows) != 2 || rows[0].ID != newer.ID || rows[1].ID != older.ID {
-		t.Fatalf("latest observation should be first: %+v, %v", rows, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(rows) != 2 || rows[0].ID != newer.ID || rows[1].ID != older.ID), "latest observation should be first: %+v, %v", rows, err)
 	for _, row := range rows {
-		if row.BoundPVCount != -1 || row.BoundPVCountKnown {
-			t.Fatalf("unknown binding became a known zero: %+v", row)
-		}
+		testkit.Requiref(t, !(row.BoundPVCount != -1 || row.BoundPVCountKnown), "unknown binding became a known zero: %+v", row)
 	}
 	rows, err = repo.List(model.LocalPVInventoryFilter{NodeID: " machine ", RuntimeID: "runtime", StaleAfter: at})
-	if err != nil || len(rows) != 1 || rows[0].ID != newer.ID || !slices.Equal(rows[0].NodeRoles, []string{"control", "worker"}) {
-		t.Fatalf("filtered inventory or normalized roles changed: %+v, %v", rows, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(rows) != 1 || rows[0].ID != newer.ID || !slices.Equal(rows[0].NodeRoles, []string{"control", "worker"})), "filtered inventory or normalized roles changed: %+v, %v", rows, err)
 }
 
 func TestLocalPVInventoryRejectsMissingIdentityWithoutDatabase(t *testing.T) {

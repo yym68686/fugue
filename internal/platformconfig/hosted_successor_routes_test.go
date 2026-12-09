@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func testHostedSuccessorWire(t *testing.T, start, stage, desired model.PlatformArtifact, p HostedScopeProposal) {
@@ -21,19 +22,13 @@ func testHostedSuccessorWire(t *testing.T, start, stage, desired model.PlatformA
 		return model.PlatformArtifact{ArtifactKind: a.ArtifactKind, Scope: a.Scope, ScopeKey: a.ScopeKey, Content: c}
 	}
 	x, e := ComposeHostedSuccessorRoutes(start, stage, p, "prepare")
-	if e != nil {
-		t.Fatal("prepare ordinary route encoding", e)
-	}
+	testkit.Require(t, e == nil, "prepare ordinary route encoding", e)
 	prepared := withRows(start, x)
 	y, e := ComposeHostedSuccessorRoutes(prepared, desired, p, "forward")
-	if e != nil {
-		t.Fatal("forward ordinary route encoding", e)
-	}
+	testkit.Require(t, e == nil, "forward ordinary route encoding", e)
 	active := withRows(prepared, y)
 	z, e := ComposeHostedSuccessorRoutes(active, stage, p, "withdraw")
-	if e != nil || !reflect.DeepEqual(x, z) {
-		t.Fatal("withdraw did not restore exact prepared wire form", e)
-	}
+	testkit.Require(t, !(e != nil || !reflect.DeepEqual(x, z)), "withdraw did not restore exact prepared wire form", e)
 	broken := active
 	broken.Content = maps.Clone(active.Content)
 	delete(broken.Content, managedHostDNSBindingsField)
@@ -56,7 +51,5 @@ func testHostedSuccessorWire(t *testing.T, start, stage, desired model.PlatformA
 	newer := y
 	newer.Rows = append([]json.RawMessage{b}, y.Rows...)
 	retained, e := ComposeHostedSuccessorRoutes(withRows(active, newer), stage, p, "withdraw")
-	if e != nil || len(retained.Rows) != len(x.Rows)+1 || string(retained.Rows[0]) != string(b) {
-		t.Fatal("rewound an unrelated route", e)
-	}
+	testkit.Require(t, !(e != nil || len(retained.Rows) != len(x.Rows)+1 || string(retained.Rows[0]) != string(b)), "rewound an unrelated route", e)
 }

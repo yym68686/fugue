@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"fugue/internal/testkit"
 	"golang.org/x/sys/unix"
 )
 
@@ -18,9 +19,7 @@ const csiFixtureMetadata = `{"specVolID":"volume","volumeHandle":"fixture/handle
 func csiMetadataFixture(t *testing.T) (string, CRIMountWitness, string) {
 	t.Helper()
 	root, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	parent := filepath.Join(root, "pods", "pod-uid", "volumes", "kubernetes.io~csi", "volume")
 	witness := CRIMountWitness{VolumeAdmission: VolumeAdmission{
 		Target: Target{TenantID: "tenant", AppID: "app", Node: "node", Namespace: "ns", PodUID: "pod-uid",
@@ -35,9 +34,7 @@ func TestCSIEvidenceComparesDerivedPathAndOpaqueIdentity(t *testing.T) {
 	if _, err := csiPodVolumeParent(root, w); err != nil {
 		t.Fatal(err)
 	}
-	if err := matchKubeletCSIMetadata([]byte(csiFixtureMetadata), w); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, matchKubeletCSIMetadata([]byte(csiFixtureMetadata), w))
 	for _, alter := range []func(*CRIMountWitness){
 		func(q *CRIMountWitness) { q.RuntimeSource = root + "/elsewhere" },
 		func(q *CRIMountWitness) { q.RuntimeSource += "/subdir" },
@@ -69,9 +66,7 @@ func TestCSIEvidenceComparesDerivedPathAndOpaqueIdentity(t *testing.T) {
 
 func TestCSIEvidenceReadsOnlyPinnedRootOwnedMetadata(t *testing.T) {
 	root, w, parent := csiMetadataFixture(t)
-	if err := os.MkdirAll(parent, 0700); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.MkdirAll(parent, 0700))
 	meta := filepath.Join(parent, "vol_data.json")
 	check := func(want error) {
 		t.Helper()
@@ -80,37 +75,23 @@ func TestCSIEvidenceReadsOnlyPinnedRootOwnedMetadata(t *testing.T) {
 		}
 	}
 	check(ErrUnauthorized)
-	if err := unix.Mkfifo(meta, 0600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, unix.Mkfifo(meta, 0600))
 	check(ErrUnauthorized)
-	if err := os.Remove(meta); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.Remove(meta))
 	other := filepath.Join(root, "other.json")
-	if err := os.WriteFile(other, []byte(csiFixtureMetadata), 0600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(other, []byte(csiFixtureMetadata), 0600))
 	for _, link := range []func(string, string) error{os.Symlink, os.Link} {
-		if err := link(other, meta); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, link(other, meta))
 		check(ErrUnauthorized)
-		if err := os.Remove(meta); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, os.Remove(meta))
 	}
-	if err := os.Rename(other, meta); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.Rename(other, meta))
 	if os.Geteuid() == 0 {
 		check(nil)
 	} else {
 		check(ErrUnauthorized)
 	}
-	if err := os.Chmod(meta, 0666); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.Chmod(meta, 0666))
 	check(ErrUnauthorized)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()

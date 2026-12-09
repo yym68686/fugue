@@ -8,6 +8,7 @@ import (
 	"fugue/internal/edgetopology"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestCellProducerPolicyCannotCrossAuthorityOrUseImplicitInputs(t *testing.T) {
@@ -43,9 +44,7 @@ func TestCellProducerPolicyCannotCrossAuthorityOrUseImplicitInputs(t *testing.T)
 			a := model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, ScopeKey: scope, Generation: p.Generation}
 			json.Unmarshal(raw, &a.Content)
 			_, err := Decode(a)
-			if (err == nil) != (scenario == "valid") {
-				t.Fatal(scenario, err)
-			}
+			testkit.Require(t, (err == nil) == (scenario == "valid"), scenario, err)
 		})
 	}
 }
@@ -55,17 +54,13 @@ func TestPinnedCellInputsRequireSameAuthorityAndExactMembership(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			intent := platformconfig.PlatformIntent{SchemaVersion: platformconfig.SchemaVersion, Generation: "intent", Scope: "authority-cell:cell-a", AuthorityCellID: "cell-a", EdgeTopology: &edgetopology.Intent{SchemaVersion: edgetopology.SchemaVersion, Cells: []edgetopology.AuthorityCell{{ID: "cell-a"}}, Pools: []edgetopology.ServingPool{{ID: "pool-public"}}, Edges: []edgetopology.Edge{{ID: "node-a", AuthorityCellID: "cell-a", ServingPoolIDs: []string{"pool-public"}, Capabilities: []string{"http", "tls"}, FailureDomains: map[string]string{"host": "node-a"}}}}, DNSConsumers: []platformconfig.DNSConsumerIntent{{NodeID: "dns-a", EdgeGroupID: "cell-a", Zones: []string{"example.test"}, ProbeLabel: "probe", ProbeTTL: 60}}}
 			topology, err := platformconfig.TrafficConsumerTopologyFromIntent(intent)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			digest, _ := platformconfig.Digest(topology)
 			raw, _ := json.Marshal(intent)
 			a := model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPlatformIntent, ScopeKey: intent.Scope, Generation: intent.Generation}
 			json.Unmarshal(raw, &a.Content)
 			static, err := DecodeStaticIntent(a)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			policy := Policy{AuthorityCellID: "cell-a", TargetScope: intent.Scope}
 			dns := ProjectionPolicyInput{Scope: intent.Scope, AuthorityCellID: "cell-a", ConsumerTopologyDigest: digest, DNSPlacementMode: platformconfig.DNSPlacementConsumerReadiness, DNSQueryPolicy: &platformconfig.DNSQueryPolicy{RankingMode: "disabled", PreferenceMode: "runtime_locality", MinimumTTLSeconds: 60, MaximumTTLSeconds: 120}}
 			switch scenario {

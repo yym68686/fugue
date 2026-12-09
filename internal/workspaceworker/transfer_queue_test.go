@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -16,9 +17,7 @@ func TestAPIandContendedWorkerDoNotClaim(t *testing.T) {
 	for _, owner := range []string{"api", "worker", "invalid"} {
 		t.Run(owner, func(t *testing.T) {
 			db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual))
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			defer db.Close()
 			mock.ExpectQuery(ownerQuery).WillReturnRows(sqlmock.NewRows([]string{"owner"}).AddRow(owner))
 			if owner == "worker" {
@@ -29,12 +28,8 @@ func TestAPIandContendedWorkerDoNotClaim(t *testing.T) {
 				t.Fatal("callback ran without owner and fence")
 				return TransferExpiryEvidence{}, nil
 			})
-			if ran || (err != nil) != (owner == "invalid") {
-				t.Fatalf("ran=%v err=%v", ran, err)
-			}
-			if err := mock.ExpectationsWereMet(); err != nil {
-				t.Fatal(err)
-			}
+			testkit.Requiref(t, !(ran || (err != nil) != (owner == "invalid")), "ran=%v err=%v", ran, err)
+			testkit.NoErr(t, mock.ExpectationsWereMet())
 		})
 	}
 }
@@ -49,9 +44,7 @@ func TestTransferExpiryCompletesOnlyExactClaim(t *testing.T) {
 		Status: "running", Attempts: 1,
 	}
 	raw, err := json.Marshal(map[string]any{"job": job, "claim_token": token})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	for _, tc := range []struct {
 		name     string
 		status   string
@@ -66,9 +59,7 @@ func TestTransferExpiryCompletesOnlyExactClaim(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual))
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			defer db.Close()
 			mock.ExpectQuery(ownerQuery).WillReturnRows(sqlmock.NewRows([]string{"owner"}).AddRow("worker"))
 			mock.ExpectQuery(lockQuery).WithArgs(maintenanceLock).
@@ -86,21 +77,15 @@ func TestTransferExpiryCompletesOnlyExactClaim(t *testing.T) {
 				}
 				return TransferExpiryEvidence{IdleDays: 30, Preview: true}, tc.provider
 			})
-			if !ran || !errors.Is(err, tc.want) {
-				t.Fatalf("ran=%v err=%v", ran, err)
-			}
-			if err := mock.ExpectationsWereMet(); err != nil {
-				t.Fatal(err)
-			}
+			testkit.Requiref(t, !(!ran || !errors.Is(err, tc.want)), "ran=%v err=%v", ran, err)
+			testkit.NoErr(t, mock.ExpectationsWereMet())
 		})
 	}
 }
 
 func TestTransferExpiryCanceledCallbackDoesNotComplete(t *testing.T) {
 	db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer db.Close()
 	now := time.Now().UTC()
 	lease := now.Add(5 * time.Minute)
@@ -110,9 +95,7 @@ func TestTransferExpiryCanceledCallbackDoesNotComplete(t *testing.T) {
 		},
 		"claim_token": "12345678-0000-4000-8000-123456789012",
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	mock.ExpectQuery(ownerQuery).WillReturnRows(sqlmock.NewRows([]string{"owner"}).AddRow("worker"))
 	mock.ExpectQuery(lockQuery).WithArgs(maintenanceLock).WillReturnRows(sqlmock.NewRows([]string{"held"}).AddRow(true))
 	mock.ExpectQuery(claimQuery).WithArgs(sqlmock.AnyArg()).WillReturnRows(sqlmock.NewRows([]string{"claim"}).AddRow(raw))
@@ -123,10 +106,6 @@ func TestTransferExpiryCanceledCallbackDoesNotComplete(t *testing.T) {
 		cancel()
 		return TransferExpiryEvidence{IdleDays: 30, Preview: true}, nil
 	})
-	if !ran || !errors.Is(err, context.Canceled) {
-		t.Fatalf("ran=%v err=%v", ran, err)
-	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.Requiref(t, !(!ran || !errors.Is(err, context.Canceled)), "ran=%v err=%v", ran, err)
+	testkit.NoErr(t, mock.ExpectationsWereMet())
 }

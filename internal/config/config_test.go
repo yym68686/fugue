@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fugue/internal/testkit"
 	"testing"
 	"time"
 )
@@ -10,52 +11,34 @@ func TestAPIDatabaseIdlePoolConfiguration(t *testing.T) {
 	t.Setenv("FUGUE_DATABASE_CONNECTION_MAX_IDLE_TIME", "")
 	t.Setenv("FUGUE_DATABASE_BILLING_WARM_CONNECTIONS", "")
 	defaults := APIFromEnv()
-	if defaults.DatabaseMaxIdleConnections != 16 || defaults.DatabaseConnectionMaxIdleTime != 5*time.Minute {
-		t.Fatal("unexpected database idle pool defaults")
-	}
-	if defaults.DatabaseBillingWarmConnections != 4 {
-		t.Fatal("unexpected statement preparation default")
-	}
+	testkit.Require(t, !(defaults.DatabaseMaxIdleConnections != 16 || defaults.DatabaseConnectionMaxIdleTime != 5*time.Minute), "unexpected database idle pool defaults")
+	testkit.Require(t, defaults.DatabaseBillingWarmConnections == 4, "unexpected statement preparation default")
 	t.Setenv("FUGUE_DATABASE_MAX_IDLE_CONNECTIONS", "2")
 	t.Setenv("FUGUE_DATABASE_CONNECTION_MAX_IDLE_TIME", "30s")
 	t.Setenv("FUGUE_DATABASE_BILLING_WARM_CONNECTIONS", "0")
 	override := APIFromEnv()
-	if override.DatabaseMaxIdleConnections != 2 || override.DatabaseConnectionMaxIdleTime != 30*time.Second {
-		t.Fatal("database idle pool overrides were ignored")
-	}
-	if override.DatabaseBillingWarmConnections != 0 {
-		t.Fatal("statement preparation cannot be disabled independently")
-	}
+	testkit.Require(t, !(override.DatabaseMaxIdleConnections != 2 || override.DatabaseConnectionMaxIdleTime != 30*time.Second), "database idle pool overrides were ignored")
+	testkit.Require(t, override.DatabaseBillingWarmConnections == 0, "statement preparation cannot be disabled independently")
 }
 
 func TestAPIFromEnvEmbeddedBackupExecution(t *testing.T) {
 	t.Setenv("FUGUE_EMBEDDED_BACKUP_EXECUTION", "")
-	if !APIFromEnv().EmbeddedBackupExecution {
-		t.Fatal("installations without an external worker must retain the embedded executor")
-	}
+	testkit.Require(t, APIFromEnv().EmbeddedBackupExecution, "installations without an external worker must retain the embedded executor")
 	t.Setenv("FUGUE_EMBEDDED_BACKUP_EXECUTION", "false")
-	if APIFromEnv().EmbeddedBackupExecution {
-		t.Fatal("an explicit false must disable the embedded executor")
-	}
+	testkit.Require(t, !APIFromEnv().EmbeddedBackupExecution, "an explicit false must disable the embedded executor")
 }
 
 func TestAPIFromEnvExternalBackupMaintenance(t *testing.T) {
 	t.Setenv("FUGUE_EXTERNAL_BACKUP_MAINTENANCE", "")
-	if APIFromEnv().ExternalBackupMaintenance {
-		t.Fatal("standalone installations must retain embedded maintenance by default")
-	}
+	testkit.Require(t, !APIFromEnv().ExternalBackupMaintenance, "standalone installations must retain embedded maintenance by default")
 	t.Setenv("FUGUE_EXTERNAL_BACKUP_MAINTENANCE", "true")
-	if !APIFromEnv().ExternalBackupMaintenance {
-		t.Fatal("an external maintenance worker must be selectable independently")
-	}
+	testkit.Require(t, APIFromEnv().ExternalBackupMaintenance, "an external maintenance worker must be selectable independently")
 }
 
 func TestAPIFromEnvObjectStorageUsageTimeout(t *testing.T) {
 	t.Setenv("FUGUE_OBJECT_STORAGE_USAGE_TIMEOUT", "3m")
 	cfg := APIFromEnv()
-	if cfg.ObjectStorageUsageTimeout != 3*time.Minute {
-		t.Fatalf("expected object storage usage timeout 3m, got %s", cfg.ObjectStorageUsageTimeout)
-	}
+	testkit.Requiref(t, cfg.ObjectStorageUsageTimeout == 3*time.Minute, "expected object storage usage timeout 3m, got %s", cfg.ObjectStorageUsageTimeout)
 }
 
 func TestEdgeWorkloadIdentityCannotBeInjectedThroughEnvironment(t *testing.T) {
@@ -65,9 +48,7 @@ func TestEdgeWorkloadIdentityCannotBeInjectedThroughEnvironment(t *testing.T) {
 	t.Setenv("FUGUE_EDGE_INSTANCE_UID", "forged-uid")
 	t.Setenv("FUGUE_EDGE_RELEASE_EPOCH", "forged-epoch")
 	cfg := EdgeFromEnv()
-	if cfg.EdgeID == "forged-edge" || cfg.EdgeGroupID == "forged-group" || cfg.EdgeSlot == "forged-slot" || cfg.EdgeInstanceUID == "forged-uid" || cfg.EdgeReleaseEpoch == "forged-epoch" {
-		t.Fatalf("edge workload identity must come only from the read-only Downward API volume: %+v", cfg)
-	}
+	testkit.Requiref(t, !(cfg.EdgeID == "forged-edge" || cfg.EdgeGroupID == "forged-group" || cfg.EdgeSlot == "forged-slot" || cfg.EdgeInstanceUID == "forged-uid" || cfg.EdgeReleaseEpoch == "forged-epoch"), "edge workload identity must come only from the read-only Downward API volume: %+v", cfg)
 }
 
 func TestDNSFromEnvDefaultsEdgeHealthProbeEnabled(t *testing.T) {
@@ -75,21 +56,15 @@ func TestDNSFromEnvDefaultsEdgeHealthProbeEnabled(t *testing.T) {
 	t.Setenv("FUGUE_DNS_EDGE_HEALTH_PROBE_PATHS_JSON", "")
 
 	cfg := DNSFromEnv()
-	if !cfg.EdgeHealthProbeEnabled {
-		t.Fatal("expected DNS edge health probe to default enabled")
-	}
-	if cfg.EdgeHealthProbePathsJSON != "" {
-		t.Fatalf("expected edge health probes to default to TCP-only mode, got path %q", cfg.EdgeHealthProbePathsJSON)
-	}
+	testkit.Require(t, cfg.EdgeHealthProbeEnabled, "expected DNS edge health probe to default enabled")
+	testkit.Requiref(t, cfg.EdgeHealthProbePathsJSON == "", "expected edge health probes to default to TCP-only mode, got path %q", cfg.EdgeHealthProbePathsJSON)
 }
 
 func TestDNSFromEnvAllowsDisablingEdgeHealthProbe(t *testing.T) {
 	t.Setenv("FUGUE_DNS_EDGE_HEALTH_PROBE_ENABLED", "false")
 
 	cfg := DNSFromEnv()
-	if cfg.EdgeHealthProbeEnabled {
-		t.Fatal("expected explicit env value to disable DNS edge health probe")
-	}
+	testkit.Require(t, !cfg.EdgeHealthProbeEnabled, "expected explicit env value to disable DNS edge health probe")
 }
 
 func TestObservabilityFromEnvDefaultsToDisabledTwentyFourHourRetention(t *testing.T) {
@@ -114,12 +89,8 @@ func TestObservabilityFromEnvDefaultsToDisabledTwentyFourHourRetention(t *testin
 	}
 
 	cfg := ObservabilityFromEnv()
-	if cfg.Enabled {
-		t.Fatal("expected observability to be disabled by default")
-	}
-	if cfg.Retention != 24*time.Hour {
-		t.Fatalf("expected 24h retention, got %s", cfg.Retention)
-	}
+	testkit.Require(t, !cfg.Enabled, "expected observability to be disabled by default")
+	testkit.Requiref(t, cfg.Retention == 24*time.Hour, "expected 24h retention, got %s", cfg.Retention)
 	if cfg.HasExporters() {
 		t.Fatalf("expected no exporters by default, got %+v", cfg.Exporters())
 	}
@@ -161,43 +132,23 @@ func TestObservabilityFromEnvReadsExporterConfiguration(t *testing.T) {
 	t.Setenv("FUGUE_OBSERVABILITY_COMPONENT", "runtime")
 
 	cfg := ObservabilityFromEnv()
-	if !cfg.Enabled {
-		t.Fatal("expected observability to be enabled")
-	}
-	if cfg.Retention != 2*time.Hour {
-		t.Fatalf("expected configured retention, got %s", cfg.Retention)
-	}
+	testkit.Require(t, cfg.Enabled, "expected observability to be enabled")
+	testkit.Requiref(t, cfg.Retention == 2*time.Hour, "expected configured retention, got %s", cfg.Retention)
 	status := cfg.Status()
-	if !status.MetricsConfigured || !status.MetricsQueryConfigured || !status.LogsConfigured || !status.AnalyticsConfigured || !status.OTLPConfigured {
-		t.Fatalf("expected all exporters configured, got %+v", status)
-	}
-	if !status.RuntimeLogPipelineConfigured || !status.PrometheusScrapeConfigured || !status.IdentityConfigured {
-		t.Fatalf("expected pipeline inputs and identity configured, got %+v", status)
-	}
-	if !status.KubernetesLogsConfigured {
-		t.Fatalf("expected Kubernetes logs configured, got %+v", status)
-	}
+	testkit.Requiref(t, !(!status.MetricsConfigured || !status.MetricsQueryConfigured || !status.LogsConfigured || !status.AnalyticsConfigured || !status.OTLPConfigured), "expected all exporters configured, got %+v", status)
+	testkit.Requiref(t, !(!status.RuntimeLogPipelineConfigured || !status.PrometheusScrapeConfigured || !status.IdentityConfigured), "expected pipeline inputs and identity configured, got %+v", status)
+	testkit.Requiref(t, status.KubernetesLogsConfigured, "expected Kubernetes logs configured, got %+v", status)
 	if len(cfg.RuntimeLogPaths) != 1 || cfg.RuntimeLogPaths[0] != "/var/log/pods/app.log" {
 		t.Fatalf("expected runtime log paths to be normalized, got %+v", cfg.RuntimeLogPaths)
 	}
 	if len(cfg.KubernetesLogNamespaces) != 2 || cfg.KubernetesLogNamespaces[0] != "fugue-system" || cfg.KubernetesLogNamespaces[1] != "fg-tenant" {
 		t.Fatalf("expected Kubernetes log namespaces to be parsed, got %+v", cfg.KubernetesLogNamespaces)
 	}
-	if cfg.KubernetesLogLabelSelector != "app.kubernetes.io/managed-by=fugue" || cfg.KubernetesLogPollInterval != 7*time.Second || cfg.KubernetesLogQPS != 12.5 || cfg.KubernetesLogBurst != 25 || cfg.KubernetesLogTailLines != 33 || cfg.KubernetesLogMaxLineBytes != 2097152 || cfg.KubernetesLogMaxPods != 44 || cfg.KubernetesLogMaxLinesPerCycle != 55 {
-		t.Fatalf("expected Kubernetes log settings from env, got %+v", cfg)
-	}
-	if cfg.QueueSize != 66 || cfg.BatchSize != 11 || cfg.ClickHouseQueryMaxPayloadBytes != 888 || cfg.MemoryLimitBytes != 777 {
-		t.Fatalf("expected telemetry pipeline sizing from env, got %+v", cfg)
-	}
-	if cfg.TenantEventQuotaPerMinute != 1000 || cfg.AppEventQuotaPerMinute != 100 {
-		t.Fatalf("expected quota settings from env, got %+v", cfg)
-	}
-	if cfg.TenantEventQuotaFor("tenant_hot") != 2000 || cfg.TenantEventQuotaFor("tenant_123") != 1000 {
-		t.Fatalf("expected tenant quota overrides from env, got %+v", cfg.TenantEventQuotaOverrides)
-	}
-	if cfg.RetentionForApp("app_hot") != 6*time.Hour || cfg.RetentionForApp("app_123") != 2*time.Hour {
-		t.Fatalf("expected app retention overrides from env, got %+v", cfg.AppRetentionOverrides)
-	}
+	testkit.Requiref(t, !(cfg.KubernetesLogLabelSelector != "app.kubernetes.io/managed-by=fugue" || cfg.KubernetesLogPollInterval != 7*time.Second || cfg.KubernetesLogQPS != 12.5 || cfg.KubernetesLogBurst != 25 || cfg.KubernetesLogTailLines != 33 || cfg.KubernetesLogMaxLineBytes != 2097152 || cfg.KubernetesLogMaxPods != 44 || cfg.KubernetesLogMaxLinesPerCycle != 55), "expected Kubernetes log settings from env, got %+v", cfg)
+	testkit.Requiref(t, !(cfg.QueueSize != 66 || cfg.BatchSize != 11 || cfg.ClickHouseQueryMaxPayloadBytes != 888 || cfg.MemoryLimitBytes != 777), "expected telemetry pipeline sizing from env, got %+v", cfg)
+	testkit.Requiref(t, !(cfg.TenantEventQuotaPerMinute != 1000 || cfg.AppEventQuotaPerMinute != 100), "expected quota settings from env, got %+v", cfg)
+	testkit.Requiref(t, !(cfg.TenantEventQuotaFor("tenant_hot") != 2000 || cfg.TenantEventQuotaFor("tenant_123") != 1000), "expected tenant quota overrides from env, got %+v", cfg.TenantEventQuotaOverrides)
+	testkit.Requiref(t, !(cfg.RetentionForApp("app_hot") != 6*time.Hour || cfg.RetentionForApp("app_123") != 2*time.Hour), "expected app retention overrides from env, got %+v", cfg.AppRetentionOverrides)
 }
 
 func TestControlPlaneMetricsBindAddrFromEnv(t *testing.T) {
@@ -205,22 +156,16 @@ func TestControlPlaneMetricsBindAddrFromEnv(t *testing.T) {
 	t.Setenv("FUGUE_CONTROLLER_METRICS_BIND_ADDR", ":19091")
 
 	apiCfg := APIFromEnv()
-	if apiCfg.MetricsBindAddr != ":19090" {
-		t.Fatalf("expected API metrics bind addr from env, got %q", apiCfg.MetricsBindAddr)
-	}
+	testkit.Requiref(t, apiCfg.MetricsBindAddr == ":19090", "expected API metrics bind addr from env, got %q", apiCfg.MetricsBindAddr)
 	controllerCfg := ControllerFromEnv()
-	if controllerCfg.MetricsBindAddr != ":19091" {
-		t.Fatalf("expected controller metrics bind addr from env, got %q", controllerCfg.MetricsBindAddr)
-	}
+	testkit.Requiref(t, controllerCfg.MetricsBindAddr == ":19091", "expected controller metrics bind addr from env, got %q", controllerCfg.MetricsBindAddr)
 }
 
 func TestAPIFromEnvReadsDefaultManagedPostgresStorageClass(t *testing.T) {
 	t.Setenv("FUGUE_DEFAULT_MANAGED_POSTGRES_STORAGE_CLASS_NAME", "fugue-postgres-rwo")
 
 	cfg := APIFromEnv()
-	if cfg.ManagedPostgresStorageClass != "fugue-postgres-rwo" {
-		t.Fatalf("expected managed postgres storage class from env, got %q", cfg.ManagedPostgresStorageClass)
-	}
+	testkit.Requiref(t, cfg.ManagedPostgresStorageClass == "fugue-postgres-rwo", "expected managed postgres storage class from env, got %q", cfg.ManagedPostgresStorageClass)
 }
 
 func TestAPIFromEnvReadsDNSNameservers(t *testing.T) {
@@ -234,85 +179,55 @@ func TestAPIFromEnvReadsDNSNameservers(t *testing.T) {
 
 func TestAPIFromEnvReadsSafeZeroDowntimePublicFlag(t *testing.T) {
 	t.Setenv("FUGUE_APP_SAFE_ZERO_DOWNTIME_PUBLIC_ENABLED", "")
-	if !APIFromEnv().AppSafeZeroDowntimePublicEnabled {
-		t.Fatal("expected safe zero downtime public enablement to default true")
-	}
+	testkit.Require(t, APIFromEnv().AppSafeZeroDowntimePublicEnabled, "expected safe zero downtime public enablement to default true")
 
 	t.Setenv("FUGUE_APP_SAFE_ZERO_DOWNTIME_PUBLIC_ENABLED", "false")
-	if APIFromEnv().AppSafeZeroDowntimePublicEnabled {
-		t.Fatal("expected safe zero downtime public enablement to support env disable")
-	}
+	testkit.Require(t, !APIFromEnv().AppSafeZeroDowntimePublicEnabled, "expected safe zero downtime public enablement to support env disable")
 
 	t.Setenv("FUGUE_APP_SAFE_ZERO_DOWNTIME_PUBLIC_ENABLED", "true")
-	if !APIFromEnv().AppSafeZeroDowntimePublicEnabled {
-		t.Fatal("expected safe zero downtime public enablement from env")
-	}
+	testkit.Require(t, APIFromEnv().AppSafeZeroDowntimePublicEnabled, "expected safe zero downtime public enablement from env")
 }
 
 func TestControllerAppMemoryRequestResizeDefaultAndDisable(t *testing.T) {
 	t.Setenv("FUGUE_APP_MEMORY_REQUEST_RESIZE_ENABLED", "")
-	if !ControllerFromEnv().AppMemoryRequestResizeEnabled {
-		t.Fatal("app memory request resize must default enabled")
-	}
+	testkit.Require(t, ControllerFromEnv().AppMemoryRequestResizeEnabled, "app memory request resize must default enabled")
 	t.Setenv("FUGUE_APP_MEMORY_REQUEST_RESIZE_ENABLED", "false")
-	if ControllerFromEnv().AppMemoryRequestResizeEnabled {
-		t.Fatal("explicit disable ignored")
-	}
+	testkit.Require(t, !ControllerFromEnv().AppMemoryRequestResizeEnabled, "explicit disable ignored")
 }
 
 func TestAPIFromEnvReadsAutomationShadowLoopConfiguration(t *testing.T) {
 	t.Setenv("FUGUE_AUTOMATION_SHADOW_LOOP_ENABLED", "")
 	t.Setenv("FUGUE_AUTOMATION_SHADOW_LOOP_INTERVAL", "")
 	defaults := APIFromEnv()
-	if !defaults.AutomationShadowLoopEnabled ||
-		defaults.AutomationShadowLoopInterval != 30*time.Second {
-		t.Fatalf(
-			"unexpected automation shadow-loop defaults: enabled=%t interval=%s",
-			defaults.AutomationShadowLoopEnabled,
-			defaults.AutomationShadowLoopInterval,
-		)
-	}
+	testkit.Requiref(t, !(!defaults.AutomationShadowLoopEnabled ||
+		defaults.AutomationShadowLoopInterval != 30*time.Second), "unexpected automation shadow-loop defaults: enabled=%t interval=%s", defaults.AutomationShadowLoopEnabled, defaults.AutomationShadowLoopInterval)
 
 	t.Setenv("FUGUE_AUTOMATION_SHADOW_LOOP_ENABLED", "false")
 	t.Setenv("FUGUE_AUTOMATION_SHADOW_LOOP_INTERVAL", "7s")
 	configured := APIFromEnv()
-	if configured.AutomationShadowLoopEnabled ||
-		configured.AutomationShadowLoopInterval != 7*time.Second {
-		t.Fatalf(
-			"unexpected automation shadow-loop configuration: enabled=%t interval=%s",
-			configured.AutomationShadowLoopEnabled,
-			configured.AutomationShadowLoopInterval,
-		)
-	}
+	testkit.Requiref(t, !(configured.AutomationShadowLoopEnabled ||
+		configured.AutomationShadowLoopInterval != 7*time.Second), "unexpected automation shadow-loop configuration: enabled=%t interval=%s", configured.AutomationShadowLoopEnabled, configured.AutomationShadowLoopInterval)
 }
 
 func TestControllerColdDirectTransportIsOptIn(t *testing.T) {
 	t.Setenv("FUGUE_CONTROLLER_POSTGRES_COLD_DIRECT", "")
-	if ControllerFromEnv().PostgresColdDirectEnabled {
-		t.Fatal("cold copy transport changed without an explicit release")
-	}
+	testkit.Require(t, !ControllerFromEnv().PostgresColdDirectEnabled, "cold copy transport changed without an explicit release")
 	t.Setenv("FUGUE_CONTROLLER_POSTGRES_COLD_DIRECT", "true")
-	if !ControllerFromEnv().PostgresColdDirectEnabled {
-		t.Fatal("direct cold copy could not be selected")
-	}
+	testkit.Require(t, ControllerFromEnv().PostgresColdDirectEnabled, "direct cold copy could not be selected")
 }
 
 func TestControllerFromEnvReadsAppObservabilityEndpoint(t *testing.T) {
 	t.Setenv("FUGUE_APP_OBSERVABILITY_ENDPOINT", "http://telemetry-agent.fugue-system.svc.cluster.local:7834")
 
 	cfg := ControllerFromEnv()
-	if cfg.AppObservabilityEndpoint != "http://telemetry-agent.fugue-system.svc.cluster.local:7834" {
-		t.Fatalf("expected app observability endpoint from env, got %q", cfg.AppObservabilityEndpoint)
-	}
+	testkit.Requiref(t, cfg.AppObservabilityEndpoint == "http://telemetry-agent.fugue-system.svc.cluster.local:7834", "expected app observability endpoint from env, got %q", cfg.AppObservabilityEndpoint)
 }
 
 func TestControllerFromEnvReadsManagedAppReconcileFallbackInterval(t *testing.T) {
 	t.Setenv("FUGUE_CONTROLLER_MANAGED_APP_RECONCILE_FALLBACK_INTERVAL", "7m")
 
 	cfg := ControllerFromEnv()
-	if cfg.ManagedAppReconcileFallbackInterval != 7*time.Minute {
-		t.Fatalf("expected managed app reconcile fallback interval 7m, got %s", cfg.ManagedAppReconcileFallbackInterval)
-	}
+	testkit.Requiref(t, cfg.ManagedAppReconcileFallbackInterval == 7*time.Minute, "expected managed app reconcile fallback interval 7m, got %s", cfg.ManagedAppReconcileFallbackInterval)
 }
 
 func TestControllerFromEnvDefaultsManagedPostgresInPlaceResizeClosed(t *testing.T) {
@@ -332,35 +247,25 @@ func TestControllerFromEnvDefaultsManagedPostgresInPlaceResizeClosed(t *testing.
 	}
 	cfg := ControllerFromEnv()
 	resize := cfg.ManagedPostgresInPlaceResize
-	if resize.Enabled || resize.CPURequestUpscaleEnabled || resize.CPURequestDownscaleEnabled ||
+	testkit.Requiref(t, !(resize.Enabled || resize.CPURequestUpscaleEnabled || resize.CPURequestDownscaleEnabled ||
 		resize.MemoryRequestUpscaleEnabled || resize.MemoryRequestDownscaleEnabled || resize.CPULimitUpscaleEnabled ||
 		resize.CPULimitDownscaleEnabled || resize.MemoryLimitUpscaleEnabled || resize.MemoryLimitDownscaleEnabled ||
-		resize.RecoveryEnabled {
-		t.Fatalf("managed postgres in-place resize must be closed by default: %+v", cfg)
-	}
+		resize.RecoveryEnabled), "managed postgres in-place resize must be closed by default: %+v", cfg)
 }
 
 func TestManagedPostgresAutoCPURequestDefaultsOnAndCanBeDisabled(t *testing.T) {
 	key := "FUGUE_MANAGED_POSTGRES_AUTO_CPU_REQUEST_RESIZE_ENABLED"
 	t.Setenv(key, "")
-	if !ControllerFromEnv().ManagedPostgresInPlaceResize.AutoCPURequestResizeEnabled {
-		t.Fatal("automatic database CPU request resize must default on")
-	}
+	testkit.Require(t, ControllerFromEnv().ManagedPostgresInPlaceResize.AutoCPURequestResizeEnabled, "automatic database CPU request resize must default on")
 	t.Setenv(key, "false")
-	if ControllerFromEnv().ManagedPostgresInPlaceResize.AutoCPURequestResizeEnabled {
-		t.Fatal("explicit CPU request policy switch was ignored")
-	}
+	testkit.Require(t, !ControllerFromEnv().ManagedPostgresInPlaceResize.AutoCPURequestResizeEnabled, "explicit CPU request policy switch was ignored")
 }
 
 func TestManagedPostgresAutoMemoryRequestDefaultsOnAndCanBeDisabled(t *testing.T) {
 	t.Setenv("FUGUE_MANAGED_POSTGRES_AUTO_MEMORY_REQUEST_RESIZE_ENABLED", "")
-	if !ControllerFromEnv().ManagedPostgresInPlaceResize.AutoMemoryRequestResizeEnabled {
-		t.Fatal("database memory request policy should default on independently of app/CPU policy")
-	}
+	testkit.Require(t, ControllerFromEnv().ManagedPostgresInPlaceResize.AutoMemoryRequestResizeEnabled, "database memory request policy should default on independently of app/CPU policy")
 	t.Setenv("FUGUE_MANAGED_POSTGRES_AUTO_MEMORY_REQUEST_RESIZE_ENABLED", "false")
-	if ControllerFromEnv().ManagedPostgresInPlaceResize.AutoMemoryRequestResizeEnabled {
-		t.Fatal("explicit memory auto-resize kill switch was ignored")
-	}
+	testkit.Require(t, !ControllerFromEnv().ManagedPostgresInPlaceResize.AutoMemoryRequestResizeEnabled, "explicit memory auto-resize kill switch was ignored")
 }
 
 func TestControllerFromEnvReadsManagedPostgresInPlaceResizeGates(t *testing.T) {
@@ -376,12 +281,10 @@ func TestControllerFromEnvReadsManagedPostgresInPlaceResizeGates(t *testing.T) {
 	t.Setenv("FUGUE_MANAGED_POSTGRES_IN_PLACE_RECOVERY_ENABLED", "true")
 	cfg := ControllerFromEnv()
 	resize := cfg.ManagedPostgresInPlaceResize
-	if !resize.Enabled || !resize.CPURequestUpscaleEnabled || !resize.CPURequestDownscaleEnabled ||
+	testkit.Requiref(t, !(!resize.Enabled || !resize.CPURequestUpscaleEnabled || !resize.CPURequestDownscaleEnabled ||
 		!resize.MemoryRequestUpscaleEnabled || !resize.MemoryRequestDownscaleEnabled || !resize.CPULimitUpscaleEnabled ||
 		!resize.CPULimitDownscaleEnabled || !resize.MemoryLimitUpscaleEnabled || !resize.MemoryLimitDownscaleEnabled ||
-		!resize.RecoveryEnabled {
-		t.Fatalf("expected managed postgres in-place resize gates from env: %+v", cfg)
-	}
+		!resize.RecoveryEnabled), "expected managed postgres in-place resize gates from env: %+v", cfg)
 }
 
 func TestControllerFromEnvReadsStrictDrainConfiguration(t *testing.T) {
@@ -399,7 +302,7 @@ func TestControllerFromEnvReadsStrictDrainConfiguration(t *testing.T) {
 	t.Setenv("FUGUE_DRAIN_AGENT_IMAGE_PULL_POLICY", "Always")
 
 	cfg := ControllerFromEnv()
-	if cfg.StrictDrainMode != "fixed-sleep" ||
+	testkit.Requiref(t, !(cfg.StrictDrainMode != "fixed-sleep" ||
 		cfg.StrictDrainTimeoutSeconds != 321 ||
 		cfg.StrictDrainTerminationGraceBufferSeconds != 33 ||
 		cfg.StrictDrainMinReadySeconds != 11 ||
@@ -410,9 +313,7 @@ func TestControllerFromEnvReadsStrictDrainConfiguration(t *testing.T) {
 		cfg.StrictDrainAgentImageRepository != "ghcr.io/example/drain" ||
 		cfg.StrictDrainAgentImageTag != "sha-test" ||
 		cfg.StrictDrainAgentImageDigest != "sha256:abc" ||
-		cfg.StrictDrainAgentImagePullPolicy != "Always" {
-		t.Fatalf("unexpected strict drain config: %+v", cfg)
-	}
+		cfg.StrictDrainAgentImagePullPolicy != "Always"), "unexpected strict drain config: %+v", cfg)
 }
 
 func TestControllerFromEnvDefaultsImageCacheOrphanPruneToLimitedDelete(t *testing.T) {
@@ -420,12 +321,8 @@ func TestControllerFromEnvDefaultsImageCacheOrphanPruneToLimitedDelete(t *testin
 	t.Setenv("FUGUE_IMAGE_STORE_ORPHAN_PRUNE_MAX_DELETE_BYTES_PER_NODE", "")
 
 	cfg := ControllerFromEnv()
-	if cfg.ImageStoreOrphanPruneMode != "delete" {
-		t.Fatalf("expected image-cache orphan prune to default to delete, got %q", cfg.ImageStoreOrphanPruneMode)
-	}
-	if cfg.ImageStoreOrphanPruneMaxDeleteBytesPerNode != "10Gi" {
-		t.Fatalf("expected image-cache orphan prune budget to default to 10Gi, got %q", cfg.ImageStoreOrphanPruneMaxDeleteBytesPerNode)
-	}
+	testkit.Requiref(t, cfg.ImageStoreOrphanPruneMode == "delete", "expected image-cache orphan prune to default to delete, got %q", cfg.ImageStoreOrphanPruneMode)
+	testkit.Requiref(t, cfg.ImageStoreOrphanPruneMaxDeleteBytesPerNode == "10Gi", "expected image-cache orphan prune budget to default to 10Gi, got %q", cfg.ImageStoreOrphanPruneMaxDeleteBytesPerNode)
 }
 
 func TestControllerFromEnvLocalPVInventorySchedule(t *testing.T) {
@@ -433,25 +330,19 @@ func TestControllerFromEnvLocalPVInventorySchedule(t *testing.T) {
 	t.Setenv("FUGUE_LOCALPV_INVENTORY_INTERVAL", "")
 
 	cfg := ControllerFromEnv()
-	if !cfg.LocalPVInventoryEnabled || cfg.LocalPVInventoryInterval != 15*time.Minute {
-		t.Fatalf("expected LocalPV inventory to default to enabled every 15m, got enabled=%t interval=%s", cfg.LocalPVInventoryEnabled, cfg.LocalPVInventoryInterval)
-	}
+	testkit.Requiref(t, !(!cfg.LocalPVInventoryEnabled || cfg.LocalPVInventoryInterval != 15*time.Minute), "expected LocalPV inventory to default to enabled every 15m, got enabled=%t interval=%s", cfg.LocalPVInventoryEnabled, cfg.LocalPVInventoryInterval)
 
 	t.Setenv("FUGUE_LOCALPV_INVENTORY_ENABLED", "false")
 	t.Setenv("FUGUE_LOCALPV_INVENTORY_INTERVAL", "5m")
 	cfg = ControllerFromEnv()
-	if cfg.LocalPVInventoryEnabled || cfg.LocalPVInventoryInterval != 5*time.Minute {
-		t.Fatalf("expected LocalPV inventory env override, got enabled=%t interval=%s", cfg.LocalPVInventoryEnabled, cfg.LocalPVInventoryInterval)
-	}
+	testkit.Requiref(t, !(cfg.LocalPVInventoryEnabled || cfg.LocalPVInventoryInterval != 5*time.Minute), "expected LocalPV inventory env override, got enabled=%t interval=%s", cfg.LocalPVInventoryEnabled, cfg.LocalPVInventoryInterval)
 }
 
 func TestOriginNetworkProbeRequiresExplicitConfiguration(t *testing.T) {
 	t.Setenv("FUGUE_EDGE_ORIGIN_NETWORK_PROBE_INTERVAL", "")
 	t.Setenv("FUGUE_EDGE_ORIGIN_NETWORK_PROBE_HOSTNAMES", "")
 	defaults := EdgeFromEnv()
-	if defaults.OriginNetworkProbeInterval != 0 || len(defaults.OriginNetworkProbeHostnames) != 0 {
-		t.Fatal("origin probes enabled implicitly")
-	}
+	testkit.Require(t, !(defaults.OriginNetworkProbeInterval != 0 || len(defaults.OriginNetworkProbeHostnames) != 0), "origin probes enabled implicitly")
 	t.Setenv("FUGUE_EDGE_ORIGIN_NETWORK_PROBE_INTERVAL", "30s")
 	t.Setenv("FUGUE_EDGE_ORIGIN_NETWORK_PROBE_HOSTNAMES", "app.example.test,other.example.test")
 	configured := EdgeFromEnv()
@@ -464,15 +355,11 @@ func TestControllerFromEnvManagedAppRolloutTimeout(t *testing.T) {
 	t.Setenv("FUGUE_CONTROLLER_MANAGED_APP_ROLLOUT_TIMEOUT", "")
 
 	cfg := ControllerFromEnv()
-	if cfg.ManagedAppRolloutTimeout != time.Hour {
-		t.Fatalf("expected default managed app rollout timeout 1h, got %s", cfg.ManagedAppRolloutTimeout)
-	}
+	testkit.Requiref(t, cfg.ManagedAppRolloutTimeout == time.Hour, "expected default managed app rollout timeout 1h, got %s", cfg.ManagedAppRolloutTimeout)
 
 	t.Setenv("FUGUE_CONTROLLER_MANAGED_APP_ROLLOUT_TIMEOUT", "45m")
 	cfg = ControllerFromEnv()
-	if cfg.ManagedAppRolloutTimeout != 45*time.Minute {
-		t.Fatalf("expected configured managed app rollout timeout 45m, got %s", cfg.ManagedAppRolloutTimeout)
-	}
+	testkit.Requiref(t, cfg.ManagedAppRolloutTimeout == 45*time.Minute, "expected configured managed app rollout timeout 45m, got %s", cfg.ManagedAppRolloutTimeout)
 }
 
 func TestControllerFromEnvReadsRegistryMaintenanceNames(t *testing.T) {
@@ -481,20 +368,16 @@ func TestControllerFromEnvReadsRegistryMaintenanceNames(t *testing.T) {
 	t.Setenv("FUGUE_CONTROLLER_REGISTRY_GC_CRONJOB_NAME", "registry-gc")
 
 	cfg := ControllerFromEnv()
-	if cfg.RegistryGCLeaseName != "registry-gc-state" ||
+	testkit.Requiref(t, !(cfg.RegistryGCLeaseName != "registry-gc-state" ||
 		cfg.RegistryJanitorCronJobName != "registry-retention" ||
-		cfg.RegistryGCCronJobName != "registry-gc" {
-		t.Fatalf("unexpected registry maintenance names: %+v", cfg)
-	}
+		cfg.RegistryGCCronJobName != "registry-gc"), "unexpected registry maintenance names: %+v", cfg)
 }
 
 func TestAPIFromEnvReadsRegistryGCLeaseName(t *testing.T) {
 	t.Setenv("FUGUE_REGISTRY_GC_LEASE_NAME", "registry-gc-state")
 
 	cfg := APIFromEnv()
-	if cfg.RegistryGCLeaseName != "registry-gc-state" {
-		t.Fatalf("expected registry GC lease name from env, got %q", cfg.RegistryGCLeaseName)
-	}
+	testkit.Requiref(t, cfg.RegistryGCLeaseName == "registry-gc-state", "expected registry GC lease name from env, got %q", cfg.RegistryGCLeaseName)
 }
 
 func TestAPIFromEnvReadsControlPlaneBackupCoordinationLease(t *testing.T) {
@@ -504,12 +387,10 @@ func TestAPIFromEnvReadsControlPlaneBackupCoordinationLease(t *testing.T) {
 	t.Setenv("FUGUE_CONTROL_PLANE_BACKUP_COORDINATION_LEASE_RENEW_SECONDS", "30")
 
 	cfg := APIFromEnv()
-	if cfg.BackupCoordination.LeaseName != "fugue-fugue-control-plane-db-backup" ||
+	testkit.Requiref(t, !(cfg.BackupCoordination.LeaseName != "fugue-fugue-control-plane-db-backup" ||
 		cfg.BackupCoordination.LeaseNamespace != "fugue-system" ||
 		cfg.BackupCoordination.LeaseDuration != 120*time.Second ||
-		cfg.BackupCoordination.RenewPeriod != 30*time.Second {
-		t.Fatalf("unexpected backup coordination Lease config: %+v", cfg)
-	}
+		cfg.BackupCoordination.RenewPeriod != 30*time.Second), "unexpected backup coordination Lease config: %+v", cfg)
 }
 
 func TestAPIFromEnvDerivesBackupCoordinationLeaseForBootstrapRollout(t *testing.T) {
@@ -520,12 +401,8 @@ func TestAPIFromEnvDerivesBackupCoordinationLeaseForBootstrapRollout(t *testing.
 	t.Setenv("FUGUE_REGISTRY_GC_LEASE_NAME", "custom-fullname-registry-gc")
 
 	cfg := APIFromEnv()
-	if cfg.BackupCoordination.LeaseName != "custom-fullname-control-plane-db-backup" {
-		t.Fatalf("unexpected derived backup coordination Lease name: %q", cfg.BackupCoordination.LeaseName)
-	}
-	if cfg.BackupCoordination.LeaseNamespace != "fugue-system" {
-		t.Fatalf("unexpected derived backup coordination Lease namespace: %q", cfg.BackupCoordination.LeaseNamespace)
-	}
+	testkit.Requiref(t, cfg.BackupCoordination.LeaseName == "custom-fullname-control-plane-db-backup", "unexpected derived backup coordination Lease name: %q", cfg.BackupCoordination.LeaseName)
+	testkit.Requiref(t, cfg.BackupCoordination.LeaseNamespace == "fugue-system", "unexpected derived backup coordination Lease namespace: %q", cfg.BackupCoordination.LeaseNamespace)
 }
 
 func TestControllerFromEnvLoadsArtifactVerificationKeys(t *testing.T) {
@@ -535,18 +412,12 @@ func TestControllerFromEnvLoadsArtifactVerificationKeys(t *testing.T) {
 	t.Setenv("FUGUE_BUNDLE_SIGNING_PREVIOUS_KEY_ID", "previous-id")
 	t.Setenv("FUGUE_BUNDLE_REVOKED_KEY_IDS", "revoked-id")
 	cfg := ControllerFromEnv()
-	if cfg.BundleSigningKey != "current-key" || cfg.BundleSigningKeyID != "current-id" || cfg.BundleSigningPreviousKey != "previous-key" || cfg.BundleSigningPreviousKeyID != "previous-id" || len(cfg.BundleRevokedKeyIDs) != 1 || cfg.BundleRevokedKeyIDs[0] != "revoked-id" {
-		t.Fatal("controller artifact verification key configuration incomplete")
-	}
+	testkit.Require(t, !(cfg.BundleSigningKey != "current-key" || cfg.BundleSigningKeyID != "current-id" || cfg.BundleSigningPreviousKey != "previous-key" || cfg.BundleSigningPreviousKeyID != "previous-id" || len(cfg.BundleRevokedKeyIDs) != 1 || cfg.BundleRevokedKeyIDs[0] != "revoked-id"), "controller artifact verification key configuration incomplete")
 }
 
 func TestControllerFromEnvPassiveASNInputPublisherIsOptIn(t *testing.T) {
 	t.Setenv("FUGUE_CONTROLLER_PASSIVE_ASN_INPUT_PUBLISHER", "")
-	if ControllerFromEnv().PassiveASNInputPublisherEnabled {
-		t.Fatal("publisher started by default")
-	}
+	testkit.Require(t, !ControllerFromEnv().PassiveASNInputPublisherEnabled, "publisher started by default")
 	t.Setenv("FUGUE_CONTROLLER_PASSIVE_ASN_INPUT_PUBLISHER", "true")
-	if !ControllerFromEnv().PassiveASNInputPublisherEnabled {
-		t.Fatal("publisher opt-in was ignored")
-	}
+	testkit.Require(t, ControllerFromEnv().PassiveASNInputPublisherEnabled, "publisher opt-in was ignored")
 }

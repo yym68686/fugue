@@ -8,14 +8,13 @@ import (
 
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
 func TestPlatformArtifactScanDoesNotCacheAuthorityOrClaimedHash(t *testing.T) {
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer db.Close()
 	repository := NewRepository(func(err error) error { return err }, nil)
 	artifact := model.PlatformArtifact{ID: "artifact-a", ScopeKey: "global", Status: model.PlatformArtifactStatusValidated, ContentHash: "same-claimed-hash", Content: map[string]any{"payload": strings.Repeat("a", 2048)}, Metadata: map[string]string{"policy_digest": "original"}}
@@ -28,13 +27,9 @@ func TestPlatformArtifactScanDoesNotCacheAuthorityOrClaimedHash(t *testing.T) {
 			artifact.Content["payload"] = strings.Repeat("b", 2048)
 		}
 		body, err := json.Marshal(artifact.Content)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		metadata, err := json.Marshal(artifact.Metadata)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		row := sqlmock.NewRows([]string{
 			"id", "artifact_kind", "scope_key", "scope_json", "schema_version", "generation", "generation_sequence", "status", "content_hash",
 			"content_json", "validation_results_json", "compatibility_floor", "metadata_json",
@@ -43,12 +38,8 @@ func TestPlatformArtifactScanDoesNotCacheAuthorityOrClaimedHash(t *testing.T) {
 			body, []byte("[]"), "", metadata, "", "", []byte("{}"), artifact.CreatedAt, artifact.UpdatedAt)
 		mock.ExpectQuery("SELECT artifact").WillReturnRows(row)
 		got, err := repository.ScanArtifact(db.QueryRow("SELECT artifact"), Decode)
-		if err != nil || got.Status != artifact.Status || !reflect.DeepEqual(got.Metadata, artifact.Metadata) || !reflect.DeepEqual(got.Content, artifact.Content) {
-			t.Fatal("database observation replaced by stale cached authority/content", err)
-		}
+		testkit.Require(t, !(err != nil || got.Status != artifact.Status || !reflect.DeepEqual(got.Metadata, artifact.Metadata) || !reflect.DeepEqual(got.Content, artifact.Content)), "database observation replaced by stale cached authority/content", err)
 		got.Content["payload"] = "caller mutation"
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, mock.ExpectationsWereMet())
 }

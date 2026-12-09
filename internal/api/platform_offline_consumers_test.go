@@ -10,6 +10,7 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/platformproducer"
+	"fugue/internal/testkit"
 )
 
 func TestGlobalOfflineMembershipUsesPinnedInputAndPreservesRequiredSurvivors(t *testing.T) {
@@ -38,9 +39,7 @@ func TestGlobalOfflineMembershipUsesPinnedInputAndPreservesRequiredSurvivors(t *
 	_, release, _, _, err := server.store.ReleasePlatformArtifact(authority.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, platformProducerPrincipal())
 	mustNoErr(t, err)
 	observedIntent, observedHolds := server.observeGlobalDNSAdmission(time.Now().UTC())
-	if observedIntent.State != "allowed" || observedIntent.ProducerPolicyID != authority.ID || observedIntent.ProducerReleaseID != release.ID || observedIntent.InputArtifactID != input.ID || observedIntent.ServingEvidence != "not_evaluated" || !reflect.DeepEqual(observedHolds, policy.OfflineEdges) {
-		t.Fatal("observed offline intent lost its exact signed configuration source", observedIntent, observedHolds)
-	}
+	testkit.Require(t, !(observedIntent.State != "allowed" || observedIntent.ProducerPolicyID != authority.ID || observedIntent.ProducerReleaseID != release.ID || observedIntent.InputArtifactID != input.ID || observedIntent.ServingEvidence != "not_evaluated" || !reflect.DeepEqual(observedHolds, policy.OfflineEdges)), "observed offline intent lost its exact signed configuration source", observedIntent, observedHolds)
 	plan := platformconfig.DNSReadinessPlan{Probes: []platformconfig.DNSReadinessProbe{{EdgeID: "edge-b", Address: "9.9.9.9:443"}}, Records: []platformconfig.DNSReadinessRecord{{Hostname: "app.example.test", Targets: []platformconfig.DNSReadinessTarget{{EdgeID: "edge-b", Address: "9.9.9.9"}}}}}
 	child := create(model.PlatformArtifactKindDNSAnswerBundle, "global", "candidate-dns", map[string]any{"readiness_plan": plan})
 	parent := model.PlatformArtifact{ID: "parent", ArtifactKind: model.PlatformArtifactKindReleaseSet, ScopeKey: "global", CreatedByType: model.ActorTypeBootstrap, CreatedByID: platformproducer.Actor,
@@ -73,19 +72,13 @@ func TestGlobalOfflineMembershipUsesPinnedInputAndPreservesRequiredSurvivors(t *
 				inventory.EdgeNodes[0].PublicIPv4 = "8.8.4.4"
 			}
 			selected, err := server.applyGlobalOfflineConsumerIntent(candidate, inventory)
-			if (err == nil) != (scenario == "valid") {
-				t.Fatal("unexpected offline consumer outcome", scenario, err)
-			}
+			testkit.Require(t, (err == nil) == (scenario == "valid"), "unexpected offline consumer outcome", scenario, err)
 			if err != nil {
 				return
 			}
-			if !reflect.DeepEqual(selected.EdgeNodes, topology.EdgeNodes[1:]) || !reflect.DeepEqual(selected.DNSNodes, topology.DNSNodes) {
-				t.Fatal("unrelated membership changed")
-			}
+			testkit.Require(t, !(!reflect.DeepEqual(selected.EdgeNodes, topology.EdgeNodes[1:]) || !reflect.DeepEqual(selected.DNSNodes, topology.DNSNodes)), "unrelated membership changed")
 			set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: "parent", ArtifactReleaseID: "candidate", ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle, ScopeKey: "global", Generation: "generation", Revision: 1, PreparedAt: time.Now(), Topology: selected})
-			if err != nil || set.RequiredCardinality != 1 || set.OptionalCardinality != 0 || len(set.Consumers) != 1 || !set.Consumers[0].Required || set.Consumers[0].NodeID != "edge-b" {
-				t.Fatal("survivor ceased to require exact convergence", set, err)
-			}
+			testkit.Require(t, !(err != nil || set.RequiredCardinality != 1 || set.OptionalCardinality != 0 || len(set.Consumers) != 1 || !set.Consumers[0].Required || set.Consumers[0].NodeID != "edge-b"), "survivor ceased to require exact convergence", set, err)
 		})
 	}
 	without := policy
@@ -93,9 +86,7 @@ func TestGlobalOfflineMembershipUsesPinnedInputAndPreservesRequiredSurvivors(t *
 	previous := create(model.PlatformArtifactKindPolicySnapshot, "global", without.Generation, without)
 	parent.Metadata[platformproducer.DNSPolicyIDMetadata], parent.Metadata[platformproducer.DNSPolicyDigestMetadata] = previous.ID, previous.ContentHash
 	selected, err := server.applyGlobalOfflineConsumerIntent(parent, topology)
-	if err != nil || !reflect.DeepEqual(selected, topology) {
-		t.Fatal("current hold changed a parent pinned to the previous input", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(selected, topology)), "current hold changed a parent pinned to the previous input", err)
 	t.Run("retained held Worker never enters DNS or ordinary quorum", func(t *testing.T) {
 		at := time.Now().UTC()
 		hold := policy.OfflineEdges[0]
@@ -115,17 +106,13 @@ func TestGlobalOfflineMembershipUsesPinnedInputAndPreservesRequiredSurvivors(t *
 		inventory := topology
 		inventory.EdgeNodes = append(append([]model.EdgeNode(nil), topology.EdgeNodes...), model.EdgeNode{ID: "edge-c", EdgeGroupID: "edge-group-a", PublicIPv4: "8.8.4.4"})
 		unbound, err := server.applyGlobalOfflineConsumerIntent(candidate, inventory)
-		if err != nil || len(unbound.HostedRouteTLSOnly) != 0 || !reflect.DeepEqual(unbound.EdgeNodes, inventory.EdgeNodes[1:]) {
-			t.Fatalf("retained a credential-only Worker or added it to ordinary membership: %+v, %v", unbound, err)
-		}
+		testkit.Requiref(t, !(err != nil || len(unbound.HostedRouteTLSOnly) != 0 || !reflect.DeepEqual(unbound.EdgeNodes, inventory.EdgeNodes[1:])), "retained a credential-only Worker or added it to ordinary membership: %+v, %v", unbound, err)
 		prior := server.workerFrontBindings
 		t.Cleanup(func() { server.workerFrontBindings = prior })
 		server.workerFrontBindings, err = ParseWorkerFrontBindings(`[{"node":"edge-a","service_uid":"11111111-1111-1111-1111-111111111111"}]`)
 		mustNoErr(t, err)
 		selected, err := server.applyGlobalOfflineConsumerIntent(candidate, inventory)
-		if err != nil || !reflect.DeepEqual(selected.EdgeNodes, inventory.EdgeNodes[1:]) || !reflect.DeepEqual(selected.HostedRouteTLSOnly, inventory.EdgeNodes[:1]) || !reflect.DeepEqual(selected.DNSNodes, inventory.DNSNodes) {
-			t.Fatalf("hosted-only registration changed DNS or ordinary Worker membership: %+v, %v", selected, err)
-		}
+		testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(selected.EdgeNodes, inventory.EdgeNodes[1:]) || !reflect.DeepEqual(selected.HostedRouteTLSOnly, inventory.EdgeNodes[:1]) || !reflect.DeepEqual(selected.DNSNodes, inventory.DNSNodes)), "hosted-only registration changed DNS or ordinary Worker membership: %+v, %v", selected, err)
 		for _, kind := range []string{model.PlatformArtifactKindEdgeRouteBundle, model.PlatformArtifactKindCaddyRouteConfig, model.PlatformArtifactKindDNSAnswerBundle, model.PlatformArtifactKindEdgeRankingPolicy} {
 			set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: "parent", ArtifactReleaseID: "full", ArtifactKind: kind, ScopeKey: "global", Generation: "generation", Revision: 1, PreparedAt: at, Topology: selected})
 			mustNoErr(t, err)
@@ -133,20 +120,14 @@ func TestGlobalOfflineMembershipUsesPinnedInputAndPreservesRequiredSurvivors(t *
 			for _, member := range set.Consumers {
 				if member.HostedRouteTLSOnly {
 					marked++
-					if !platformcontrol.AllowsHostedRouteTLSOnly(member) || member.NodeID != hold.EdgeID {
-						t.Fatal(member)
-					}
+					testkit.Require(t, !(!platformcontrol.AllowsHostedRouteTLSOnly(member) || member.NodeID != hold.EdgeID), member)
 				}
 			}
 			if kind != model.PlatformArtifactKindEdgeRouteBundle && kind != model.PlatformArtifactKindCaddyRouteConfig {
-				if marked != 0 {
-					t.Fatalf("%s gained a hosted-only Worker", kind)
-				}
+				testkit.Requiref(t, marked == 0, "%s gained a hosted-only Worker", kind)
 				continue
 			}
-			if marked != 1 || set.RequiredCardinality != 2 || set.OptionalCardinality != 1 {
-				t.Fatalf("%s changed the required Worker quorum: %+v", kind, set)
-			}
+			testkit.Requiref(t, !(marked != 1 || set.RequiredCardinality != 2 || set.OptionalCardinality != 1), "%s changed the required Worker quorum: %+v", kind, set)
 			if current := platformcontrol.ProjectExpectedConsumerSetToTopology(set, selected); !reflect.DeepEqual(current.Consumers, set.Consumers) {
 				t.Fatalf("%s projection lost the signed hosted-only role", kind)
 			}
@@ -192,17 +173,13 @@ func TestGlobalOfflineMembershipUsesPinnedInputAndPreservesRequiredSurvivors(t *
 		raw, _ := json.Marshal(map[string]any{"captured_at": at, "observations": []platformproducer.OfflineRecoveryObservation{proof}})
 		newParent.Metadata[platformproducer.OfflineRecoveryMetadata] = string(raw)
 		selected, err := server.applyGlobalOfflineConsumerIntent(newParent, topology)
-		if err != nil || len(selected.EdgeNodes) != 2 || len(selected.WorkerEnrollments) != 1 || selected.WorkerEnrollments[hold.EdgeID] != hold.WorkerEnrollment.ID {
-			t.Fatal("published topology lost exact replacement identity", selected, err)
-		}
+		testkit.Require(t, !(err != nil || len(selected.EdgeNodes) != 2 || len(selected.WorkerEnrollments) != 1 || selected.WorkerEnrollments[hold.EdgeID] != hold.WorkerEnrollment.ID), "published topology lost exact replacement identity", selected, err)
 		for _, kind := range []string{model.PlatformArtifactKindEdgeRouteBundle, model.PlatformArtifactKindCaddyRouteConfig} {
 			set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: "parent", ArtifactReleaseID: "full", ArtifactKind: kind, ScopeKey: "global", Generation: "generation", PreparedAt: at, Topology: selected})
 			mustNoErr(t, err)
 			legacy := platformcontrol.ProjectExpectedConsumerSetToTopology(set, topology)
 			current := platformcontrol.ProjectExpectedConsumerSetToTopology(set, selected)
-			if legacy.RequiredCardinality != 1 || current.RequiredCardinality != 2 || !reflect.DeepEqual(current.Consumers, platformcontrol.ProjectExpectedConsumerOwners(set).Consumers) {
-				t.Fatal("convergence projection must retain the pinned Worker enrollment", kind, legacy.Consumers, current.Consumers)
-			}
+			testkit.Require(t, !(legacy.RequiredCardinality != 1 || current.RequiredCardinality != 2 || !reflect.DeepEqual(current.Consumers, platformcontrol.ProjectExpectedConsumerOwners(set).Consumers)), "convergence projection must retain the pinned Worker enrollment", kind, legacy.Consumers, current.Consumers)
 		}
 	})
 }

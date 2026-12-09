@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestCombinedPhysicalCapabilitiesPreserveIndependentResults(t *testing.T) {
@@ -26,9 +27,7 @@ func TestCombinedPhysicalCapabilitiesPreserveIndependentResults(t *testing.T) {
 				old    func(model.PlatformArtifact) (bool, error)
 			}{{got.network, physicalNetworkCapabilityRequired}, {got.delivery, physicalDeliveryCapabilityRequired}, {got.failureAware, physicalFailureAwareCapabilityRequired}, {got.comparableDelivery, physicalComparableDeliveryCapabilityRequired}, {got.order, physicalOrderCapabilityRequired}, {got.projection, physicalOrderProjectionCapabilityRequired}} {
 				want, err := pair.old(a)
-				if err != nil || pair.actual != want {
-					t.Fatal("capability behavior changed", version, dynamic, err)
-				}
+				testkit.Require(t, !(err != nil || pair.actual != want), "capability behavior changed", version, dynamic, err)
 			}
 		}
 	}

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 // Explicitly opt-in: synthetic data, disposable loopback database and a local
@@ -22,9 +23,7 @@ func TestBoundedCompilerInputMemoryExperiment(t *testing.T) {
 	if container == "" {
 		t.Skip("local memory experiment not enabled")
 	}
-	if !strings.HasPrefix(container, "fugue-memory-") {
-		t.Fatal("requires named disposable memory container")
-	}
+	testkit.Require(t, strings.HasPrefix(container, "fugue-memory-"), "requires named disposable memory container")
 	for _, mib := range []int{26, 60, 100, 150} {
 		for _, chunks := range []bool{false, true} {
 			s := boundedContentTestStore(t)
@@ -46,9 +45,7 @@ func TestBoundedCompilerInputMemoryExperiment(t *testing.T) {
 			command := exec.Command("docker", "exec", container, "sh", "-c", fmt.Sprintf("while test -r /proc/%d/status; do awk '/^VmRSS:/{rss=$2} /^RssAnon:/{print rss,$2}' /proc/%d/status; sleep 0.02; done", pid, pid))
 			stdout, err := command.StdoutPipe()
 			mustNoErr(t, err)
-			if err = command.Start(); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, command.Start())
 			var mu sync.Mutex
 			var samples [][2]int64
 			done := make(chan struct{})

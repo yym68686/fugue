@@ -19,26 +19,19 @@ import (
 	"fugue/internal/platformconsumer"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/routeartifact"
+	"fugue/internal/testkit"
 )
 
 func TestHostedDeliveryUsesExactCurrentMemberWithoutTransferringGlobalProof(t *testing.T) {
 	pc.HostedFourPathFixtureForTest(t, func(source pc.HostedAddressSource, p pc.HostedScopeProposal) {
 		draft, err := pc.Digest(p)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		img, err := routeartifact.FreezeHostedProgram(source, p, draft)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		_, stage, err := routeartifact.BuildHostedProgramUnits(source, p)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		members, err := routeartifact.HostedRecipientInputs(p, stage)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		seen := map[routeartifact.HostedRecipient]bool{}
 		partPins := map[string]bool{}
 		coverage := map[string]int{}
@@ -55,9 +48,7 @@ func TestHostedDeliveryUsesExactCurrentMemberWithoutTransferringGlobalProof(t *t
 			if r.Kind == model.PlatformArtifactKindCaddyRouteConfig {
 				m.Component = model.PlatformConsumerComponentCaddyEdgeFront
 				m.ConsumerID, err = platformcontrol.EnrolledPlatformConsumerID(m.Component, m.NodeID, "", "global", claims.WorkerEnrollmentID)
-				if err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, err)
 			}
 			set := model.PlatformExpectedConsumerSet{ID: "set-" + r.Kind, Revision: 13, ScopeKey: "global", ArtifactKind: r.Kind, ReleaseSetID: p.Base.ReleaseSetID, ArtifactReleaseID: p.Base.ReleaseID, ExpectedGeneration: "current", Consumers: []model.PlatformExpectedConsumer{m}}
 			a := model.PlatformConsumerAssignment{ExpectedConsumerSetID: set.ID, ReleaseSetID: set.ReleaseSetID, ArtifactReleaseID: set.ArtifactReleaseID, ArtifactKind: r.Kind, ScopeKey: "global", ExpectedGeneration: "current", Revision: 13, FencingToken: p.Base.FencingToken, ReleaseChannel: "full"}
@@ -94,28 +85,20 @@ func TestHostedDeliveryUsesExactCurrentMemberWithoutTransferringGlobalProof(t *t
 				return routeartifact.AddressHostedPreparation(p, draft, img.Digest, img.Wire, phase, c, x, s)
 			}
 			out, pin, err := send(claims, a, set, "forward")
-			if err != nil || pin == "" || len(out.Parts) == 0 || out.Member != claims.ConsumerID() {
-				t.Fatal("legitimate recipient lost", r, err)
-			}
+			testkit.Require(t, !(err != nil || pin == "" || len(out.Parts) == 0 || out.Member != claims.ConsumerID()), "legitimate recipient lost", r, err)
 			now := time.Now().UTC().Truncate(time.Microsecond)
 			packet := routeartifact.HostedSelectedPacket{Scope: "hosted-" + p.Host, Project: "project", Draft: "original-draft", Offer: 1, Fence: 3, Decision: pin, Authority: draft, Business: img.Digest, Parent: a.ReleaseSetID, Child: a.ArtifactID, ChildDigest: a.ContentHash, SelectedAt: now.Add(-time.Second), ValidUntil: now.Add(time.Minute), Delivery: out}
 			keys := bundleauth.NewKeyring("local-test-only-host-selection-key", "host-test", "", "", nil)
 			prepared, _, err := send(claims, a, set, "prepare")
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			packet.Previous, packet.PriorParts = draft, map[string]string{}
 			for _, part := range prepared.Parts {
 				k, err := prepared.PartKey(part)
-				if err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, err)
 				packet.PriorParts[k] = part.ContentDigest
 			}
 			signed, e := routeartifact.SignHostedPacket(packet, keys, now)
-			if e != nil {
-				t.Fatal("cannot sign physical command", e)
-			}
+			testkit.Require(t, e == nil, "cannot sign physical command", e)
 			// Three real, signed commands for the same member. At withdraw
 			// the node may still be at prepare or may have applied forward.
 			// A split local zone snapshot must not produce a partial result.
@@ -128,15 +111,11 @@ func TestHostedDeliveryUsesExactCurrentMemberWithoutTransferringGlobalProof(t *t
 			for _, part := range out.Parts {
 				current[part.Recipient] = part.Content
 				k, err := out.PartKey(part)
-				if err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, err)
 				forwardPins[k] = part.ContentDigest
 			}
 			back, _, err := send(claims, a, set, "withdraw")
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			p0, pf, pw := packet, packet, packet
 			p0.Fence, p0.Decision, p0.Previous, p0.PriorParts, p0.Delivery = 1, draft, "", nil, prepared
 			pf.Fence = 2
@@ -150,21 +129,13 @@ func TestHostedDeliveryUsesExactCurrentMemberWithoutTransferringGlobalProof(t *t
 			}
 			z := routeartifact.HostedMemberCursor{}
 			preparedCursor, e := run(p0, z, baseline)
-			if e != nil || preparedCursor.Next.Fence != 1 {
-				t.Fatal("initial choice", e)
-			}
+			testkit.Require(t, !(e != nil || preparedCursor.Next.Fence != 1), "initial choice", e)
 			forwardCursor, e := run(pf, preparedCursor.Next, baseline)
-			if e != nil {
-				t.Fatal("forward choice", e)
-			}
+			testkit.Require(t, e == nil, "forward choice", e)
 			applied, e := run(pw, forwardCursor.Next, current)
-			if e != nil {
-				t.Fatal("ordinary withdrawal", e)
-			}
+			testkit.Require(t, e == nil, "ordinary withdrawal", e)
 			skipped, e := run(pw, preparedCursor.Next, baseline)
-			if e != nil || len(skipped.Needed) != 0 || applied.Next != skipped.Next || applied.Next.Fence != 3 {
-				t.Fatal("partial forward withdrawal", e)
-			}
+			testkit.Require(t, !(e != nil || len(skipped.Needed) != 0 || applied.Next != skipped.Next || applied.Next.Fence != 3), "partial forward withdrawal", e)
 			if _, e = run(pf, skipped.Next, baseline); e == nil {
 				t.Fatal("replayed forward after withdraw")
 			}
@@ -219,9 +190,7 @@ func TestHostedDeliveryUsesExactCurrentMemberWithoutTransferringGlobalProof(t *t
 				t.Fatal("foreign member predecessor leaked")
 			}
 			raw, e := json.Marshal(signed)
-			if e != nil {
-				t.Fatal(e)
-			}
+			testkit.Require(t, e == nil, e)
 			var wire model.PlatformArtifact
 			dec := json.NewDecoder(bytes.NewReader(raw))
 			dec.UseNumber()
@@ -339,35 +308,23 @@ func TestHostedDeliveryUsesExactCurrentMemberWithoutTransferringGlobalProof(t *t
 			peer.NodeID += "-new"
 			retired := a
 			retired.FencingToken++
-			if verify(wire, p.Host, claims, a, 4, pin, now) == nil || verify(wire, p.Host, claims, a, 3, img.Digest, now) == nil ||
+			testkit.Require(t, !(verify(wire, p.Host, claims, a, 4, pin, now) == nil || verify(wire, p.Host, claims, a, 3, img.Digest, now) == nil ||
 				verify(wire, p.Host, peer, a, 0, "", now) == nil || verify(wire, "another.example.test", claims, a, 0, "", now) == nil ||
-				verify(wire, p.Host, claims, retired, 0, "", now) == nil || verify(wire, p.Host, claims, a, 0, "", packet.ValidUntil) == nil {
-				t.Fatal("stale or foreign command accepted")
-			}
+				verify(wire, p.Host, claims, retired, 0, "", now) == nil || verify(wire, p.Host, claims, a, 0, "", packet.ValidUntil) == nil), "stale or foreign command accepted")
 			wire.Content["host_decision"] = draft
-			if verify(wire, p.Host, claims, a, 0, "", now) == nil {
-				t.Fatal("modified signed command accepted")
-			}
+			testkit.Require(t, verify(wire, p.Host, claims, a, 0, "", now) != nil, "modified signed command accepted")
 			for _, part := range out.Parts {
 				rec := part.Recipient
-				if part.ContentDigest == "" || partPins[part.ContentDigest] || seen[rec] || rec.Kind != r.Kind || rec.Node != r.Node || rec.Group != r.Group || !reflect.DeepEqual(part.Content, members[rec]) {
-					t.Fatal("foreign or incomplete contents", rec)
-				}
+				testkit.Require(t, !(part.ContentDigest == "" || partPins[part.ContentDigest] || seen[rec] || rec.Kind != r.Kind || rec.Node != r.Node || rec.Group != r.Group || !reflect.DeepEqual(part.Content, members[rec])), "foreign or incomplete contents", rec)
 				partPins[part.ContentDigest] = true
 				seen[rec] = true
 			}
 			_, retry, err := send(claims, a, set, "forward")
-			if err != nil || retry != pin {
-				t.Fatal("unstable recipient content", err)
-			}
+			testkit.Require(t, !(err != nil || retry != pin), "unstable recipient content", err)
 			pre, preparePin, err := send(claims, a, set, "prepare")
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			back, withdrawPin, err := send(claims, a, set, "withdraw")
-			if err != nil || preparePin == withdrawPin || preparePin == pin || withdrawPin == pin || !reflect.DeepEqual(pre.Parts, back.Parts) {
-				t.Fatal("withdraw reuses old phase decision or changes prepared content", err)
-			}
+			testkit.Require(t, !(err != nil || preparePin == withdrawPin || preparePin == pin || withdrawPin == pin || !reflect.DeepEqual(pre.Parts, back.Parts)), "withdraw reuses old phase decision or changes prepared content", err)
 			for _, change := range []func(*platformcontrol.PlatformComponentIdentityClaims, *model.PlatformConsumerAssignment, *model.PlatformExpectedConsumerSet){
 				func(c *platformcontrol.PlatformComponentIdentityClaims, _ *model.PlatformConsumerAssignment, _ *model.PlatformExpectedConsumerSet) {
 					c.NodeID += "-new"
@@ -408,8 +365,6 @@ func TestHostedDeliveryUsesExactCurrentMemberWithoutTransferringGlobalProof(t *t
 				}
 			}
 		}
-		if len(seen) != len(members) || len(coverage) != 3 {
-			t.Fatal("missing physical or DNS participant")
-		}
+		testkit.Require(t, !(len(seen) != len(members) || len(coverage) != 3), "missing physical or DNS participant")
 	})
 }

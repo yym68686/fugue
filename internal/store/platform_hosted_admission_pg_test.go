@@ -10,6 +10,7 @@ import (
 	pc "fugue/internal/platformconfig"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/routeartifact"
+	"fugue/internal/testkit"
 	"slices"
 	"strings"
 	"testing"
@@ -40,9 +41,7 @@ func qualifyHostedProducerAdmission(t *testing.T, db *sql.DB) {
 			Conflict: &pc.ExternalTargetConflict{Target: "shared.example.test", RecordType: "A", Field: "addresses", ExpectedAddresses: 3, CandidateAddresses: 2},
 			Cause:    errors.New("fixture refusal")}
 		refs := hostedExternalRefusals(errors.Join(fmt.Errorf("compiled host: %w", refused), errors.New("other")))
-		if len(refs) != 1 || refs[0] != refused {
-			t.Fatalf("wrong structured refusals: %+v", refs)
-		}
+		testkit.Requiref(t, !(len(refs) != 1 || refs[0] != refused), "wrong structured refusals: %+v", refs)
 		at := time.Now().UTC().Truncate(time.Microsecond).Add(-time.Second)
 		mustNoErr(t, s.rememberHostedExternalRefusals(t.Context(), source, at, refs))
 		read := func() (string, time.Time) {
@@ -57,11 +56,9 @@ func qualifyHostedProducerAdmission(t *testing.T, db *sql.DB) {
 		mustNoErr(t, json.Unmarshal([]byte(raw), &report))
 		_, scope := NormalizePlatformArtifactScope(model.PlatformArtifactScope{ScopeType: "hosted-path", Hostname: host, TenantID: "tenant", AppID: "app"})
 		got := matchingHostedCompileDiagnostic(report, scope, d, observed)
-		if got == nil || got.CandidateAddresses != 2 || got.ExpectedAddresses != 3 ||
+		testkit.Requiref(t, !(got == nil || got.CandidateAddresses != 2 || got.ExpectedAddresses != 3 ||
 			matchingHostedCompileDiagnostic(report, scope, digest("new paths"), observed) != nil ||
-			matchingHostedCompileDiagnostic(report, "other hostname", d, observed) != nil {
-			t.Fatalf("refusal escaped its exact domain intent: %+v", got)
-		}
+			matchingHostedCompileDiagnostic(report, "other hostname", d, observed) != nil), "refusal escaped its exact domain intent: %+v", got)
 		mustNoErr(t, s.rememberHostedExternalRefusals(t.Context(), source, at.Add(time.Millisecond), nil))
 		mustNoErr(t, s.rememberHostedExternalRefusals(t.Context(), source, at, refs))
 		if raw, _ := read(); raw != "" {
@@ -89,9 +86,7 @@ func qualifyHostedProducerAdmission(t *testing.T, db *sql.DB) {
 	}
 	c := HostedSuccessorClaim{Scope: "host:qual", Host: host, Project: "project", Owner: d, Paths: d, Draft: "selected-qual", DraftDigest: d, Prepared: d, Forward: digest("fwd"), Phase: "prepare", Sequence: 1}
 	wire, e := json.Marshal(map[string]any{"schema": "fugue.hosted-program/v1", "host": host, "base": base, "records": p.Records, "prepared": stage, "forward": stage, "draft_digest": d})
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	im := routeartifact.CompiledHostedProgram{Wire: wire, Digest: digest(string(wire)), Prepared: c.Prepared, Forward: c.Forward}
 	in := ProjectHostRouteInputs{Project: model.Project{ID: c.Project, TenantID: "tenant"}, Domain: model.AppDomain{Hostname: host, AppID: "app", TenantID: "tenant"}}
 	exec := func(q string, args ...any) {
@@ -134,9 +129,7 @@ func qualifyHostedProducerAdmission(t *testing.T, db *sql.DB) {
 	check := func(count, dirs int) {
 		t.Helper()
 		tx, e := db.BeginTx(t.Context(), nil)
-		if e != nil {
-			t.Fatal(e)
-		}
+		testkit.Require(t, e == nil, e)
 		defer tx.Rollback()
 		if e = (&Store{db: db}).pgAdmitHostedOffer(t.Context(), tx, model.PlatformArtifact{ID: "parent", ScopeKey: "global"}, p, in, c, im, []pc.HostedAddressHold{held}); e != nil {
 			t.Fatal(e)
@@ -158,9 +151,7 @@ func qualifyHostedProducerAdmission(t *testing.T, db *sql.DB) {
 		unit, err := routeartifact.OpenHostedPhase(p, c.DraftDigest, im.Digest, wire, "prepare")
 		mustNoErr(t, err)
 		blockers, err := pgHostedPreparationBlockers(t.Context(), tx, model.PlatformArtifact{ID: "parent", ScopeKey: "global"}, p, unit, time.Now().UTC())
-		if err != nil || !slices.Equal(blockers, want) {
-			t.Fatalf("incorrect read-only admission evidence: %+v %v; want %v", blockers, err, want)
-		}
+		testkit.Requiref(t, !(err != nil || !slices.Equal(blockers, want)), "incorrect read-only admission evidence: %+v %v; want %v", blockers, err, want)
 	}
 	incapable := func(kind string) model.ProjectHostPreparationBlocker {
 		return model.ProjectHostPreparationBlocker{Code: "member_capability_missing", NodeID: held.EdgeID, ArtifactKind: kind, Capability: hostedMemberProtocol}
@@ -202,9 +193,7 @@ func qualifyHostedProducerAdmission(t *testing.T, db *sql.DB) {
 		want := func(expected string) {
 			t.Helper()
 			got, e := pgHostedNewDraftEncoding(t.Context(), tx, model.PlatformArtifact{ID: "parent", ScopeKey: "global"}, p, unit, time.Now().UTC())
-			if e != nil || got != expected {
-				t.Fatalf("draft: got %s, want %s: %v", got, expected, e)
-			}
+			testkit.Requiref(t, !(e != nil || got != expected), "draft: got %s, want %s: %v", got, expected, e)
 		}
 		want(pc.HostedProposalSchema)
 		if _, err := tx.Exec(`UPDATE fugue_platform_consumer_instances SET compatibility_capabilities_json=compatibility_capabilities_json::jsonb || jsonb_build_array($1::text) WHERE node_id<>$2`, routeartifact.HostedContinuationCapability, held.EdgeID); err != nil {
@@ -229,14 +218,10 @@ func qualifyHostedProducerAdmission(t *testing.T, db *sql.DB) {
 		expect := func(ok bool) {
 			t.Helper()
 			tx, e := db.BeginTx(t.Context(), nil)
-			if e != nil {
-				t.Fatal(e)
-			}
+			testkit.Require(t, e == nil, e)
 			defer tx.Rollback()
 			v, e := pgHostedMemberWithoutVeto(t.Context(), tx, p, m, a)
-			if e != nil || v != ok {
-				t.Fatalf("veto-free=%v want %v, err=%v", v, ok, e)
-			}
+			testkit.Requiref(t, !(e != nil || v != ok), "veto-free=%v want %v, err=%v", v, ok, e)
 		}
 		expect(false) // same parent, known legacy executor
 		newCaps, _ := json.Marshal([]string{platformcontrol.TrafficReleaseCapabilityV1, hostedMemberProtocol, routeartifact.HostedContinuationCapability})
@@ -276,14 +261,10 @@ func qualifyHostedProducerAdmission(t *testing.T, db *sql.DB) {
 		mustNoErr(t, tx.QueryRow("SELECT members FROM fugue_hosted_selections WHERE hostname=$1", host).Scan(&manifest))
 		out, err := pgHostedPublishedParts(t.Context(), tx, model.PlatformArtifact{ID: base.ReleaseSetID, ScopeKey: "global"}, p, unit, manifest, c, phase, until)
 		if drift {
-			if !errors.Is(err, ErrConflict) {
-				t.Fatal("stale set/child passed", err, out)
-			}
+			testkit.Require(t, errors.Is(err, ErrConflict), "stale set/child passed", err, out)
 			return
 		}
-		if err != nil || out.State != state || out.HostSelection == nil || out.HostSelection.Passing != count || out.HostSelection.Required != required || out.HostSelection.Phase != phase {
-			t.Fatal("incorrect publication status", err, out)
-		}
+		testkit.Require(t, !(err != nil || out.State != state || out.HostSelection == nil || out.HostSelection.Passing != count || out.HostSelection.Required != required || out.HostSelection.Phase != phase), "incorrect publication status", err, out)
 		seenPassing := 0
 		for _, member := range out.HostSelection.Members {
 			if member.State == "passed" {
@@ -291,9 +272,7 @@ func qualifyHostedProducerAdmission(t *testing.T, db *sql.DB) {
 			} else if member.State != "waiting" {
 				t.Fatalf("unexpected test receipt state: %+v", member)
 			}
-			if member.NodeID == "" || member.ArtifactKind == "" || (member.ArtifactKind == model.PlatformArtifactKindDNSAnswerBundle) != (member.Zone != "") {
-				t.Fatalf("receipt lost physical identity: %+v", member)
-			}
+			testkit.Requiref(t, !(member.NodeID == "" || member.ArtifactKind == "" || (member.ArtifactKind == model.PlatformArtifactKindDNSAnswerBundle) != (member.Zone != "")), "receipt lost physical identity: %+v", member)
 		}
 		if len(out.HostSelection.Members) != required || seenPassing != count {
 			t.Fatalf("receipt membership differs from aggregate: %+v", out.HostSelection)
@@ -316,9 +295,7 @@ func qualifyHostedProducerAdmission(t *testing.T, db *sql.DB) {
 	recordPart := func(slot, content string) {
 		t.Helper()
 		tx, e := db.BeginTx(t.Context(), nil)
-		if e != nil {
-			t.Fatal(e)
-		}
+		testkit.Require(t, e == nil, e)
 		r := hostedPartReceipt{Host: host, Fence: 1, Decision: decision, Part: slot, Content: content, Evidence: digest("local-observation-" + slot), Passing: true, ObservedAt: time.Now().UTC(), ValidUntil: until}
 		if e = pgRecordHostedPart(t.Context(), tx, r); e != nil {
 			tx.Rollback()
@@ -376,9 +353,7 @@ func qualifyHostedProducerAdmission(t *testing.T, db *sql.DB) {
 			tx.Rollback()
 			t.Fatal(err)
 		}
-		if err = tx.Commit(); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, tx.Commit())
 	}
 	verifyParts("forward", required, "published", false)
 	exec("UPDATE fugue_hosted_member_directory SET child_id='wrong' WHERE hostname=$1 AND kind=$2", host, kind)
@@ -396,17 +371,13 @@ func qualifyHostedProducerAdmission(t *testing.T, db *sql.DB) {
 	project := model.Project{ID: c.Project, TenantID: "other-tenant"}
 	plan := model.ProjectHostRoutePlan{HostnameOwnerAppID: "other-owner", Edit: model.ProjectHostRouteEdit{Hostname: host}}
 	v, owned, err := s.ReadHostedRouteStatus(t.Context(), project, plan, bind)
-	if err != nil || !owned || v.State != "pending" || v.HostSelection != nil {
-		t.Fatal("foreign head exposed or ignored", v, owned, err)
-	}
+	testkit.Require(t, !(err != nil || !owned || v.State != "pending" || v.HostSelection != nil), "foreign head exposed or ignored", v, owned, err)
 	plan.Edit.Hostname = "no-head.example.test"
 	if _, owned, err = s.ReadHostedRouteStatus(t.Context(), project, plan, bind); err != nil || owned {
 		t.Fatal("other host inherited selection", owned, err)
 	}
 	targets, _, e := s.HostedWithdrawalHints(t.Context(), intent, "")
-	if e != nil || len(targets) != 1 || targets[0] != host {
-		t.Fatal("reversion to global baseline not discovered", targets, e)
-	}
+	testkit.Require(t, !(e != nil || len(targets) != 1 || targets[0] != host), "reversion to global baseline not discovered", targets, e)
 	intent.Routes = append(intent.Routes, pc.RouteIntent{Hostname: host, PathPrefix: "/other", AppID: "changed"})
 	if targets, _, e := s.HostedWithdrawalHints(t.Context(), intent, ""); e != nil || len(targets) != 0 {
 		t.Fatal("unrelated change dispatched withdrawal", targets, e)

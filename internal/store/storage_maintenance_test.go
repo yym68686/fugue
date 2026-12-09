@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
 	"testing"
@@ -22,16 +23,12 @@ func TestStorageMaintenanceDurabilityCASAndDedup(t *testing.T) {
 		t.Fatal(e)
 	}
 	jobs, e := fresh.ListStorageMaintenanceJobs()
-	if e != nil || len(jobs) != 1 || jobs[0].Status != "succeeded" {
-		t.Fatalf("restart lost evidence: %+v %v", jobs, e)
-	}
+	testkit.Requiref(t, !(e != nil || len(jobs) != 1 || jobs[0].Status != "succeeded"), "restart lost evidence: %+v %v", jobs, e)
 }
 func testMaintenanceStore(t *testing.T, s *Store) {
 	t.Helper()
 	j, e := s.CreateStorageMaintenanceJob(model.StorageMaintenanceJob{Kind: "retention"})
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	if _, e = s.CreateStorageMaintenanceJob(model.StorageMaintenanceJob{Kind: "retention"}); !errors.Is(e, ErrConflict) {
 		t.Fatalf("duplicate actionable job: %v", e)
 	}
@@ -56,25 +53,17 @@ func TestStorageMaintenancePostgresIntegration(t *testing.T) {
 	defer s.db.Close()
 	testMaintenanceStore(t, s)
 	tenant, e := s.CreateTenant(model.NewID("tenant"))
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	w, e := s.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "data"})
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	manifest := model.DataManifest{Entries: []model.DataManifestEntry{{Kind: "file", SHA256: "abcd", Size: 1, AssetName: "asset", RelativePath: "file"}}}
 	transfer, e := s.CreateDataTransfer(model.DataTransfer{WorkspaceID: w.ID, Direction: "upload", Status: "running", Manifest: manifest})
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	if _, e := s.CreateDataSnapshot(model.DataSnapshot{WorkspaceID: w.ID, Version: "v1", Manifest: manifest}); e != nil {
 		t.Fatal(e)
 	}
 	refs, e := s.ListDataGCReferences(context.Background())
-	if e != nil || len(refs) == 0 {
-		t.Fatalf("references: %+v %v", refs, e)
-	}
+	testkit.Requiref(t, !(e != nil || len(refs) == 0), "references: %+v %v", refs, e)
 	stale := transfer
 	transfer.Status = "canceled"
 	if _, e = s.UpdateDataTransfer(transfer); e != nil {

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestSweepOnlyBacksOffAttemptsWithoutProgress(t *testing.T) {
@@ -21,9 +22,7 @@ func TestSweepOnlyBacksOffAttemptsWithoutProgress(t *testing.T) {
 	unavailable := progressed
 	unavailable.ID = "unavailable"
 	sweep, ok := s.Begin(app)
-	if !ok {
-		t.Fatal("could not acquire scan")
-	}
+	testkit.Require(t, ok, "could not acquire scan")
 	if _, err := sweep.Run(t.Context(), intent, []model.AppRelease{progressed, unavailable}, nil, func() time.Time { return at }, func(ctx context.Context, release model.AppRelease) {
 		if release.ID == progressed.ID {
 			NoteProgress(ctx)
@@ -33,21 +32,13 @@ func TestSweepOnlyBacksOffAttemptsWithoutProgress(t *testing.T) {
 	}
 	sweep.Close()
 	sweep, ok = s.Begin(app)
-	if !ok {
-		t.Fatal("could not reacquire scan")
-	}
+	testkit.Require(t, ok, "could not reacquire scan")
 	defer sweep.Close()
-	if !sweep.Due(intent, progressed, at) || sweep.Due(intent, unavailable, at) {
-		t.Fatal("retry delay did not distinguish positive progress from an unavailable release")
-	}
+	testkit.Require(t, !(!sweep.Due(intent, progressed, at) || sweep.Due(intent, unavailable, at)), "retry delay did not distinguish positive progress from an unavailable release")
 	other, ok := s.Begin(model.App{TenantID: "other-tenant", ID: app.ID})
-	if !ok {
-		t.Fatal("could not acquire unrelated scan")
-	}
+	testkit.Require(t, ok, "could not acquire unrelated scan")
 	defer other.Close()
-	if !other.Due(intent, unavailable, at) {
-		t.Fatal("backoff crossed tenant boundary")
-	}
+	testkit.Require(t, other.Due(intent, unavailable, at), "backoff crossed tenant boundary")
 }
 
 func TestAppReleaseRetirementScanOrderResumesAcrossQueueChanges(t *testing.T) {
@@ -87,18 +78,14 @@ func TestAppReleaseRetirementScanOrderResumesAcrossQueueChanges(t *testing.T) {
 	if got := ids(order([]model.AppRelease{previous, failed}, positionOf(failed))); !reflect.DeepEqual(got, []string{"previous", "failed"}) {
 		t.Fatal("equal-time cursor did not progress", got)
 	}
-	if queue[0].ID != failed.ID || queue[1].ID != stable.ID {
-		t.Fatal("ordering mutated the Store projection")
-	}
+	testkit.Require(t, !(queue[0].ID != failed.ID || queue[1].ID != stable.ID), "ordering mutated the Store projection")
 }
 
 func TestAppReleaseRetirementScansSerializePerTenantAppAndBoundMemory(t *testing.T) {
 	var scans Scheduler
 	app := model.App{TenantID: "tenant-a", ID: "app-a"}
 	sweep, acquired := scans.Begin(app)
-	if !acquired {
-		t.Fatal("initial scan not acquired")
-	}
+	testkit.Require(t, acquired, "initial scan not acquired")
 	var wg sync.WaitGroup
 	for i := 0; i < 20; i++ {
 		wg.Add(1)
@@ -113,23 +100,17 @@ func TestAppReleaseRetirementScansSerializePerTenantAppAndBoundMemory(t *testing
 	wg.Wait()
 	for _, other := range []model.App{{TenantID: "tenant-b", ID: app.ID}, {TenantID: app.TenantID, ID: "app-b"}} {
 		otherSweep, ok := scans.Begin(other)
-		if !ok || otherSweep.positions[0].releaseID != "" {
-			t.Fatal("unrelated tenant/app scan interfered")
-		}
+		testkit.Require(t, !(!ok || otherSweep.positions[0].releaseID != ""), "unrelated tenant/app scan interfered")
 		otherSweep.Close()
 	}
 	last := position{time.Now(), "last-attempted"}
 	sweep.positions[0] = last
 	sweep.Close()
 	sweep, acquired = scans.Begin(app)
-	if !acquired || sweep.positions[0] != last {
-		t.Fatal("scan lost progress")
-	}
+	testkit.Require(t, !(!acquired || sweep.positions[0] != last), "scan lost progress")
 	for i := 0; i < 2*maxScans; i++ {
 		other, ok := scans.Begin(model.App{TenantID: app.TenantID, ID: fmt.Sprintf("other-%d", i)})
-		if !ok {
-			t.Fatal("idle progress entries prevented scheduling")
-		}
+		testkit.Require(t, ok, "idle progress entries prevented scheduling")
 		other.Close()
 	}
 	if len(scans.apps) != maxScans {
@@ -141,9 +122,7 @@ func TestAppReleaseRetirementScansSerializePerTenantAppAndBoundMemory(t *testing
 	}
 	sweep.Close()
 	sweep, acquired = scans.Begin(app)
-	if !acquired || sweep.positions[0] != last {
-		t.Fatal("bounded cache lost active scan progress")
-	}
+	testkit.Require(t, !(!acquired || sweep.positions[0] != last), "bounded cache lost active scan progress")
 	sweep.Close()
 }
 
@@ -155,9 +134,7 @@ func TestRetirementPriorityKeepsIndependentFairResumePositions(t *testing.T) {
 	}
 	scheduled := func(r model.AppRelease) bool { return len(r.ID) == 1 && r.ID[0] < '8' }
 	queue := prioritize(releases, [3]position{}, scheduled)
-	if len(queue) != 12 {
-		t.Fatal("lost retirement candidates")
-	}
+	testkit.Require(t, len(queue) == 12, "lost retirement candidates")
 	for i, want := range []string{"0", "1", "2", "3", "8", "4", "5", "6", "7", "9", "10", "11"} {
 		if queue[i].release.ID != want {
 			t.Fatalf("position %d: %s want %s", i, queue[i].release.ID, want)
@@ -166,9 +143,7 @@ func TestRetirementPriorityKeepsIndependentFairResumePositions(t *testing.T) {
 	var progress [3]position
 	progress[0], progress[1] = positionOf(releases[3]), positionOf(releases[8])
 	next := prioritize(releases, progress, scheduled)
-	if next[0].release.ID != "4" || next[4].release.ID != "9" {
-		t.Fatal("one priority class reset another class's progress")
-	}
+	testkit.Require(t, !(next[0].release.ID != "4" || next[4].release.ID != "9"), "one priority class reset another class's progress")
 }
 
 func TestRetirementQueueRunsOneHundredAttemptsAndJoinsOnCancellation(t *testing.T) {
@@ -224,9 +199,7 @@ func TestRetirementQueueRunsOneHundredAttemptsAndJoinsOnCancellation(t *testing.
 			case <-time.After(3 * time.Second):
 				t.Fatal("worker did not join outstanding attempts")
 			}
-			if active.Load() != 0 || peak.Load() > 100 || !cancelEarly && completed.Load() != 130 {
-				t.Fatal("leaked or dropped retirement attempts")
-			}
+			testkit.Require(t, !(active.Load() != 0 || peak.Load() > 100 || !cancelEarly && completed.Load() != 130), "leaked or dropped retirement attempts")
 		})
 	}
 }
@@ -239,41 +212,29 @@ func TestRetirementBackoffBoundsAndStateChange(t *testing.T) {
 	release := model.AppRelease{ID: "release", UpdatedAt: now}
 	intent := IntentVersion(app, model.AppRelease{}, model.AppTrafficPolicy{})
 	version := releaseVersion(intent, release)
-	if !retries.ready(key, version, now) {
-		t.Fatal("new work suppressed")
-	}
+	testkit.Require(t, retries.ready(key, version, now), "new work suppressed")
 	for _, bound := range []bool{false, true} {
 		retries = retirementRetries{}
 		for i := 0; i < 10; i++ {
 			retries.attempted(key, version, now, bound)
 			next := retries.entries[key].next
-			if retries.ready(key, version, now) || !retries.ready(key, version, next) {
-				t.Fatal("retry deadline ignored")
-			}
+			testkit.Require(t, !(retries.ready(key, version, now) || !retries.ready(key, version, next)), "retry deadline ignored")
 			now = next
 		}
 		want := 15 * time.Minute
 		if bound {
 			want = 5 * time.Minute
 		}
-		if retries.entries[key].delay != want {
-			t.Fatal("unbounded or incorrect retry interval")
-		}
+		testkit.Require(t, retries.entries[key].delay == want, "unbounded or incorrect retry interval")
 		changed := release
 		changed.UpdatedAt = now.Add(time.Second)
-		if !retries.ready(key, releaseVersion(intent, changed), now) {
-			t.Fatal("release progress hidden")
-		}
+		testkit.Require(t, retries.ready(key, releaseVersion(intent, changed), now), "release progress hidden")
 		app.Spec.Image = "image:new"
 		changedIntent := IntentVersion(app, model.AppRelease{}, model.AppTrafficPolicy{})
-		if !retries.ready(key, releaseVersion(changedIntent, release), now) {
-			t.Fatal("new intent hidden")
-		}
+		testkit.Require(t, retries.ready(key, releaseVersion(changedIntent, release), now), "new intent hidden")
 	}
 	for i := 0; i < maxRetirementRetries+10; i++ {
 		retries.attempted(retirementRetryKey{"tenant", "app", fmt.Sprint(i)}, version, now, false)
 	}
-	if len(retries.entries) != maxRetirementRetries {
-		t.Fatal("retry memory is unbounded")
-	}
+	testkit.Require(t, len(retries.entries) == maxRetirementRetries, "retry memory is unbounded")
 }

@@ -13,6 +13,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/releaseflow"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestRecoveryCapturePinsObservedImageAndSeparatesActualClaimNames(t *testing.T) {
@@ -28,9 +29,7 @@ func TestRecoveryCapturePinsObservedImageAndSeparatesActualClaimNames(t *testing
 	labels := map[string]any{runtime.FugueLabelAppID: app.ID}
 	owner := map[string]any{"kind": "ReplicaSet", "name": "original-rs", "uid": "original-rs-uid", "controller": true}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
-			t.Error("capture mutated runtime")
-		}
+		testkit.Check(t, r.Method == http.MethodGet, "capture mutated runtime")
 		var response any
 		switch r.URL.Path {
 		case recoveryObjectPath(ns, "deployments", deployment):
@@ -62,15 +61,9 @@ func TestRecoveryCapturePinsObservedImageAndSeparatesActualClaimNames(t *testing
 	mustNoErr(t, s.captureRecoverySource(context.Background(), &kubeClient{baseURL: server.URL, client: server.Client()}, app, &r))
 	replacement := app
 	replacement.Spec = *r.ReplacementSpec
-	if r.ImageRef != "registry.example/worker@"+digest || r.SourcePods[0].Containers[0].ID != "containerd://original" {
-		t.Fatal("capture used mutable tag or lost evidence identity")
-	}
-	if r.SourcePVC == r.ReplacementPVC || runtime.PersistentStoragePVCName(replacement, *replacement.Spec.PersistentStorage) != r.ReplacementPVC {
-		t.Fatal("actual rendered claim differs from isolated recorded identity")
-	}
-	if app.Spec.PersistentStorage.ClaimName != "" {
-		t.Fatal("capture mutated original storage")
-	}
+	testkit.Require(t, !(r.ImageRef != "registry.example/worker@"+digest || r.SourcePods[0].Containers[0].ID != "containerd://original"), "capture used mutable tag or lost evidence identity")
+	testkit.Require(t, !(r.SourcePVC == r.ReplacementPVC || runtime.PersistentStoragePVCName(replacement, *replacement.Spec.PersistentStorage) != r.ReplacementPVC), "actual rendered claim differs from isolated recorded identity")
+	testkit.Require(t, app.Spec.PersistentStorage.ClaimName == "", "capture mutated original storage")
 }
 
 func TestRecoveryFreezesControllerWithoutDeletingEvidencePod(t *testing.T) {
@@ -94,9 +87,7 @@ func TestRecoveryFreezesControllerWithoutDeletingEvidencePod(t *testing.T) {
 				paused = value
 			}
 			if value, ok := spec["replicas"].(float64); ok {
-				if !orphaned {
-					t.Error("scaled source before orphaning original Pod")
-				}
+				testkit.Check(t, orphaned, "scaled source before orphaning original Pod")
 				replicas = int(value)
 			}
 			json.NewEncoder(w).Encode(map[string]any{})
@@ -131,16 +122,10 @@ func TestRecoveryFreezesControllerWithoutDeletingEvidencePod(t *testing.T) {
 	c := &kubeClient{baseURL: server.URL, client: server.Client()}
 	for n := 0; n < 3; n++ {
 		err := freezeRecoverySource(context.Background(), c, r)
-		if n < 2 && !errors.Is(err, errRecoveryWaiting) {
-			t.Fatalf("step %d error=%v", n, err)
-		}
-		if n == 2 && err != nil {
-			t.Fatal(err)
-		}
+		testkit.Requiref(t, !(n < 2 && !errors.Is(err, errRecoveryWaiting)), "step %d error=%v", n, err)
+		testkit.Require(t, !(n == 2 && err != nil), err)
 	}
-	if !paused || !orphaned || replicas != 0 || writes != 3 {
-		t.Fatal("source was not safely frozen", paused, orphaned, replicas, writes)
-	}
+	testkit.Require(t, !(!paused || !orphaned || replicas != 0 || writes != 3), "source was not safely frozen", paused, orphaned, replicas, writes)
 }
 
 func TestRecoveryFilterNeverMutatesBackingServicesOrAliasesBeforeProbe(t *testing.T) {
@@ -152,9 +137,7 @@ func TestRecoveryFilterNeverMutatesBackingServicesOrAliasesBeforeProbe(t *testin
 	}
 	got, err := recoveryReplacementObjects(objects, r)
 	mustNoErr(t, err)
-	if len(got) != 1 || nestedObjectString(got[0], "metadata", "labels", runtime.FugueLabelAppID) != "app_fixture" || nestedObjectString(got[0], "metadata", "labels", recoveryLabel) != r.ID {
-		t.Fatal("lost ownership labels or included unrelated resources", got)
-	}
+	testkit.Require(t, !(len(got) != 1 || nestedObjectString(got[0], "metadata", "labels", runtime.FugueLabelAppID) != "app_fixture" || nestedObjectString(got[0], "metadata", "labels", recoveryLabel) != r.ID), "lost ownership labels or included unrelated resources", got)
 }
 
 func TestRecoveryDetectsContainerRestartAndPodReplacement(t *testing.T) {
@@ -169,9 +152,7 @@ func TestRecoveryDetectsContainerRestartAndPodReplacement(t *testing.T) {
 	s := &Service{}
 	for _, want := range []string{"intact", "changed", "lost"} {
 		state, err := s.observeRecoveryEvidence(context.Background(), c, r)
-		if err != nil || state != want {
-			t.Fatal(want, state, err)
-		}
+		testkit.Require(t, !(err != nil || state != want), want, state, err)
 		if want == "intact" {
 			id = "containerd://restarted"
 			count++
@@ -195,9 +176,7 @@ func TestRecoveryBusinessFailureCannotSatisfyCutover(t *testing.T) {
 	for _, p := range []string{"/business", "/redirect"} {
 		evaluator := releaseflow.ReleaseGateEvaluator{HTTPClient: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 		result := evaluator.RunProbe(context.Background(), model.AppRelease{UpstreamURL: server.URL}, model.AppReleaseProbe{Path: p, ExpectedBodyContains: "transaction-complete"})
-		if result.Status == model.AppReleaseGateStatusPass {
-			t.Fatal("non-business response passed gate")
-		}
+		testkit.Require(t, result.Status != model.AppReleaseGateStatusPass, "non-business response passed gate")
 	}
 }
 
@@ -259,9 +238,7 @@ func TestRecoveryObjectsNeverAdoptCollidingNames(t *testing.T) {
 	}
 	owner = "recovery_fixture"
 	mustNoErr(t, createRecoveryObjects(context.Background(), c, "fixture", owner, objects))
-	if created != 0 {
-		t.Fatal("colliding object changed")
-	}
+	testkit.Require(t, created == 0, "colliding object changed")
 }
 
 func TestRecoveryExpiredIntentKeepsHoldAndCanCancelWithoutRuntimeWrites(t *testing.T) {
@@ -287,9 +264,7 @@ func TestRecoveryExpiredIntentKeepsHoldAndCanCancelWithoutRuntimeWrites(t *testi
 		t.Fatal(handled, err)
 	}
 	records, err := st.ListAppRecoveries(app.ID)
-	if err != nil || len(records) != 1 || records[0].Phase != "failed" || !records[0].Active {
-		t.Fatal("expired request lost hold", err)
-	}
+	testkit.Require(t, !(err != nil || len(records) != 1 || records[0].Phase != "failed" || !records[0].Active), "expired request lost hold", err)
 	if _, err := st.ReleaseAppRecovery(app.ID, r.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -297,7 +272,5 @@ func TestRecoveryExpiredIntentKeepsHoldAndCanCancelWithoutRuntimeWrites(t *testi
 		t.Fatal(handled, err)
 	}
 	records, err = st.ListAppRecoveries(app.ID)
-	if err != nil || records[0].Phase != "released" || records[0].Active {
-		t.Fatal("pending cancellation did not finish", err)
-	}
+	testkit.Require(t, !(err != nil || records[0].Phase != "released" || records[0].Active), "pending cancellation did not finish", err)
 }

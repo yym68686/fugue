@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestDataWorkspaceTenantAccessGrantExposesGlobalWorkspace(t *testing.T) {
@@ -67,9 +68,7 @@ func TestDataWorkspaceTenantAccessGrantExposesGlobalWorkspace(t *testing.T) {
 		Transfer model.DataTransfer `json:"transfer"`
 	}
 	mustDecodeJSON(t, recorder, &plan)
-	if plan.Transfer.TenantID != grantee.ID {
-		t.Fatalf("expected shared download transfer to belong to grantee tenant %q, got %q", grantee.ID, plan.Transfer.TenantID)
-	}
+	testkit.Requiref(t, plan.Transfer.TenantID == grantee.ID, "expected shared download transfer to belong to grantee tenant %q, got %q", grantee.ID, plan.Transfer.TenantID)
 }
 
 func TestDataWorkspaceAPIKeyAccessGrantIsTokenScoped(t *testing.T) {

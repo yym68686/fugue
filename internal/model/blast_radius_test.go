@@ -1,6 +1,7 @@
 package model
 
 import "testing"
+import "fugue/internal/testkit"
 
 func TestEvaluateBlastRadiusEnforcesMaximumRemovalCaps(t *testing.T) {
 	before := map[string]int{"api.example": 4, "admin.example": 2}
@@ -9,9 +10,7 @@ func TestEvaluateBlastRadiusEnforcesMaximumRemovalCaps(t *testing.T) {
 		PreserveMinEligibleEdgesPerHost: 1,
 		MaxRemovedEdgesPerHost:          1,
 	})
-	if eval.Pass {
-		t.Fatalf("expected per-host removal cap to fail: %+v", eval)
-	}
+	testkit.Requiref(t, !eval.Pass, "expected per-host removal cap to fail: %+v", eval)
 	if _, ok := eval.Violations["api.example"]; !ok {
 		t.Fatalf("expected api.example removal violation: %+v", eval)
 	}
@@ -25,9 +24,7 @@ func TestEvaluateBlastRadiusEnforcesMaximumRemovalCaps(t *testing.T) {
 			MaxRemovedEdgeGroups:         1,
 		},
 	)
-	if eval.Pass || eval.Violations["_aggregate"] == "" {
-		t.Fatalf("expected aggregate edge-group removal cap to fail: %+v", eval)
-	}
+	testkit.Requiref(t, !(eval.Pass || eval.Violations["_aggregate"] == ""), "expected aggregate edge-group removal cap to fail: %+v", eval)
 }
 
 func TestEvaluateBlastRadiusAllowsChangeWithinCaps(t *testing.T) {
@@ -40,7 +37,5 @@ func TestEvaluateBlastRadiusAllowsChangeWithinCaps(t *testing.T) {
 			MaxRemovedEdgesPerHost:          1,
 		},
 	)
-	if !eval.Pass {
-		t.Fatalf("expected bounded removal to pass: %+v", eval)
-	}
+	testkit.Requiref(t, eval.Pass, "expected bounded removal to pass: %+v", eval)
 }

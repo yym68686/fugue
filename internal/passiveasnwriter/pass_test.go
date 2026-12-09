@@ -18,6 +18,7 @@ import (
 	"fugue/internal/passiveasn/checkpoint"
 	"fugue/internal/passiveasn/evidence"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 type passTestInputs struct {
@@ -70,9 +71,7 @@ func TestRunPassDoesNotReadBackendsOrWriteWithoutWorkerOwnershipAndMapping(t *te
 			// The zero test ports panic if any backend or writer is called.
 			got, err := RunPass(t.Context(), time.Now(), passTestInputs{value: observationstorage.PassiveASNInputs{Owner: test.owner},
 				ready: test.ready, err: test.inputErr}, passTestBackends{}, passTestCommitter(nil), nil)
-			if got != test.want || !errors.Is(err, test.inputErr) {
-				t.Fatalf("RunPass = %q, %v; want %q, %v", got, err, test.want, test.inputErr)
-			}
+			testkit.Requiref(t, !(got != test.want || !errors.Is(err, test.inputErr)), "RunPass = %q, %v; want %q, %v", got, err, test.want, test.inputErr)
 		})
 	}
 }
@@ -96,9 +95,7 @@ func TestRunPassCommitsClosedSamplesAndCarriesOnlyCurrentDNSIdentity(t *testing.
 	verified.Verified = true
 	previous, err := json.Marshal(checkpoint.State{ObservedAt: at.Add(-time.Minute), DNSProofs: map[string]checkpoint.DNSProof{
 		"dns-a": verified, "dns-b": verified, "dns-c": verified}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	backends := passTestBackends{
 		front: func(n model.EdgeNode) (backendreader.FrontResult, error) {
 			if n.ID != "edge-a" {
@@ -109,9 +106,7 @@ func TestRunPassCommitsClosedSamplesAndCarriesOnlyCurrentDNSIdentity(t *testing.
 				Samples: []model.EdgeNetworkSample{closed, open}}, nil
 		},
 		dns: func(node string, atRead time.Time) (backendproof.DNSObservation, error) {
-			if !atRead.Equal(at) {
-				t.Error("DNS proof did not use the observation reference time")
-			}
+			testkit.Check(t, atRead.Equal(at), "DNS proof did not use the observation reference time")
 			got := proof
 			switch node {
 			case "dns-b":
@@ -135,9 +130,7 @@ func TestRunPassCommitsClosedSamplesAndCarriesOnlyCurrentDNSIdentity(t *testing.
 		if err := json.Unmarshal(raw, &next); err != nil {
 			return false, err
 		}
-		if !reflect.DeepEqual(next.ExplorationHolds, []edgequality.PassiveEndpoint{{EdgeID: "edge-b", GroupID: "group-edge-b", Address: "192.0.2.2"}}) {
-			t.Fatalf("wrong exploration holds: %v", next.ExplorationHolds)
-		}
+		testkit.Requiref(t, reflect.DeepEqual(next.ExplorationHolds, []edgequality.PassiveEndpoint{{EdgeID: "edge-b", GroupID: "group-edge-b", Address: "192.0.2.2"}}), "wrong exploration holds: %v", next.ExplorationHolds)
 		if len(next.DNSProofs) != 2 || !next.DNSProofs["dns-a"].Verified || !next.DNSProofs["dns-a"].WireVerified ||
 			next.DNSProofs["dns-b"].Process != "new" || next.DNSProofs["dns-b"].Verified || next.DNSProofs["dns-b"].WireVerified {
 			t.Fatalf("DNS proof leaked across a process change or read failure: %+v", next.DNSProofs)

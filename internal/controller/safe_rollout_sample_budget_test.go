@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestCanarySmallSampleRemainsInconclusiveUnlessAbsoluteGateFails(t *testing.T) {
@@ -20,9 +21,7 @@ func TestCanarySmallSampleRemainsInconclusiveUnlessAbsoluteGateFails(t *testing.
 		}}}
 		state := &safeRolloutState{Candidate: model.AppRelease{ID: "candidate"}, StableRelease: model.AppRelease{ID: "stable"}}
 		gate := svc.evaluateSafeRolloutCandidateCanaryGate(context.Background(), state, policy)
-		if gate.Status != model.AppReleaseGateStatusFail || safeRolloutCanaryGateOnlySampleDeficit(gate, policy) == hardFailure {
-			t.Fatalf("hardFailure=%v: wrong canary classification: %+v", hardFailure, gate)
-		}
+		testkit.Requiref(t, !(gate.Status != model.AppReleaseGateStatusFail || safeRolloutCanaryGateOnlySampleDeficit(gate, policy) == hardFailure), "hardFailure=%v: wrong canary classification: %+v", hardFailure, gate)
 	}
 }
 
@@ -50,12 +49,8 @@ func TestMatchedSampleDeficitNeverBypassesFailuresOrFinalPromotion(t *testing.T)
 				cohorts["matched_candidate_requests"] = 20.0
 			}
 			inconclusive := safeRolloutCanaryGateOnlySampleDeficit(gate, policy)
-			if inconclusive != (scenario == "deficit") {
-				t.Fatalf("incorrect sample classification: %+v", gate)
-			}
-			if inconclusive && (!safeRolloutHasLaterCanaryStep([]int{1, 5, 25, 50, 100}, 2) || safeRolloutHasLaterCanaryStep([]int{1, 5, 25, 50, 100}, 3)) {
-				t.Fatal("sample deficit must allow 25->50, never 50->100")
-			}
+			testkit.Requiref(t, inconclusive == (scenario == "deficit"), "incorrect sample classification: %+v", gate)
+			testkit.Require(t, !(inconclusive && (!safeRolloutHasLaterCanaryStep([]int{1, 5, 25, 50, 100}, 2) || safeRolloutHasLaterCanaryStep([]int{1, 5, 25, 50, 100}, 3))), "sample deficit must allow 25->50, never 50->100")
 		})
 	}
 }

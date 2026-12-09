@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"fugue/internal/livediagnostics"
+	"fugue/internal/testkit"
 )
 
 func TestReportTokenWrappingPreservesLargeStructuredEvidence(t *testing.T) {
@@ -16,23 +17,15 @@ func TestReportTokenWrappingPreservesLargeStructuredEvidence(t *testing.T) {
 	data, _ := json.Marshal(rows)
 	r := livediagnostics.ProbeReport{Evidence: []livediagnostics.Evidence{{Name: "sample", Data: data}}}
 	var result bytes.Buffer
-	if err := writeReport(&result, r); err != nil {
-		t.Fatal(err)
-	}
-	if result.Len() <= 1<<20 {
-		t.Fatal("fixture does not exercise long reports")
-	}
+	testkit.NoErr(t, writeReport(&result, r))
+	testkit.Require(t, result.Len() > 1<<20, "fixture does not exercise long reports")
 	for _, line := range bytes.Split(result.Bytes(), []byte{'\n'}) {
 		if len(line) > 33<<10 {
 			t.Fatalf("report line exceeds bound: %d", len(line))
 		}
 	}
 	var compact bytes.Buffer
-	if err := json.Compact(&compact, result.Bytes()); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Compact(&compact, result.Bytes()))
 	want, _ := json.Marshal(r)
-	if !bytes.Equal(compact.Bytes(), want) {
-		t.Fatal("line wrapping changed report values")
-	}
+	testkit.Require(t, bytes.Equal(compact.Bytes(), want), "line wrapping changed report values")
 }

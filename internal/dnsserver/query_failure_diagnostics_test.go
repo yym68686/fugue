@@ -12,6 +12,7 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestQueryFailureReplayKeepsV1ClassificationAndV2Boundary(t *testing.T) {
@@ -25,13 +26,9 @@ func TestQueryFailureReplayKeepsV1ClassificationAndV2Boundary(t *testing.T) {
 				view.Records[0].Values = nil
 			}
 			records, err := materializeDNSQueriesVersion(view, &plan, &policy, nil, now, false)
-			if err != nil || len(records) != 1 {
-				t.Fatal("historical materialization failed", err)
-			}
+			testkit.Require(t, !(err != nil || len(records) != 1), "historical materialization failed", err)
 			_, cause := executeDNSQueryRecordVersion(records[0], dnsGeoHint{}, now, false)
-			if cause == nil || cause.Error() != "invalid DNS availability authorization" {
-				t.Fatal("v1 error semantics changed", cause)
-			}
+			testkit.Require(t, !(cause == nil || cause.Error() != "invalid DNS availability authorization"), "v1 error semantics changed", cause)
 			w := dnsQueryFailureWitness{Schema: "fugue.dns-query-failure/v1", ObservedAt: now, View: view, Plan: plan, Policy: policy, Materialized: records[0], Error: cause.Error()}
 			encode := func() []byte {
 				w.Digest = ""
@@ -78,13 +75,9 @@ func TestQueryFailureWitnessReplaysMissingRecoveryWithoutAuthorizingServing(t *t
 			}
 			before, _ := json.Marshal(view)
 			records, err := materializeDNSQueries(view, &plan, &policy, facts, now)
-			if err != nil || len(records) != 1 || len(records[0].Candidates) != 0 {
-				t.Fatal("invalid failure fixture", err)
-			}
+			testkit.Require(t, !(err != nil || len(records) != 1 || len(records[0].Candidates) != 0), "invalid failure fixture", err)
 			_, cause := executeDNSQueryRecord(records[0], dnsGeoHint{}, now)
-			if cause == nil {
-				t.Fatal("missing readiness accepted")
-			}
+			testkit.Require(t, cause != nil, "missing readiness accepted")
 			s := &Service{Config: config.DNSConfig{CachePath: filepath.Join(t.TempDir(), "dns")}, Logger: log.New(io.Discard, "", 0)}
 			s.retainDNSQueryFailure(dnsPlatformCandidate{Artifact: model.PlatformArtifact{ID: "artifact", ContentHash: "digest"}}, model.PlatformConsumerAssignment{ExpectedConsumerSetID: "expected", FencingToken: 4}, view, records[0], &plan, &policy, facts, now, dnsGeoHint{}, cause)
 			raw, err := os.ReadFile(s.Config.CachePath + ".query-failure.json")
@@ -93,14 +86,10 @@ func TestQueryFailureWitnessReplaysMissingRecoveryWithoutAuthorizingServing(t *t
 				t.Fatal("exact original failure did not replay", matched, err)
 			}
 			after, _ := json.Marshal(view)
-			if string(before) != string(after) || s.platformServing.Load() != nil {
-				t.Fatal("capture altered authorization or serving")
-			}
+			testkit.Require(t, !(string(before) != string(after) || s.platformServing.Load() != nil), "capture altered authorization or serving")
 			var changed dnsQueryFailureWitness
 			json.Unmarshal(raw, &changed)
-			if changed.Schema != dnsQueryFailureSchema {
-				t.Fatal("current failure written under historical semantics")
-			}
+			testkit.Require(t, changed.Schema == dnsQueryFailureSchema, "current failure written under historical semantics")
 			changed.Facts[0].Ready = !changed.Facts[0].Ready
 			raw, _ = json.Marshal(changed)
 			if _, err := ReplayDNSQueryFailure(raw); err == nil {

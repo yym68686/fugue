@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestReconcileNodeUpdaterVersionsSchedulesUpgradeOnce(t *testing.T) {
@@ -31,16 +32,10 @@ func TestReconcileNodeUpdaterVersionsSchedulesUpgradeOnce(t *testing.T) {
 	mustNoErr(t, svc.reconcileNodeUpdaterVersions(context.Background()))
 	tasks, err := stateStore.ListNodeUpdateTasks("", true, "", model.NodeUpdateTaskStatusPending)
 	mustNoErr(t, err)
-	if len(tasks) != 1 {
-		t.Fatalf("expected one upgrade task, got %+v", tasks)
-	}
+	testkit.Requiref(t, len(tasks) == 1, "expected one upgrade task, got %+v", tasks)
 	task := tasks[0]
-	if task.Type != model.NodeUpdateTaskTypeUpgradeUpdater || task.ClusterNodeName != "worker-old" {
-		t.Fatalf("unexpected upgrade task: %+v", task)
-	}
-	if task.Payload["target_version"] != model.NodeUpdaterCurrentVersion || task.RequestedByID != "fugue-controller/node-updater-upgrade" {
-		t.Fatalf("unexpected upgrade payload/requester: %+v", task)
-	}
+	testkit.Requiref(t, !(task.Type != model.NodeUpdateTaskTypeUpgradeUpdater || task.ClusterNodeName != "worker-old"), "unexpected upgrade task: %+v", task)
+	testkit.Requiref(t, !(task.Payload["target_version"] != model.NodeUpdaterCurrentVersion || task.RequestedByID != "fugue-controller/node-updater-upgrade"), "unexpected upgrade payload/requester: %+v", task)
 }
 
 func TestControllerNodeUpdaterNeedsUpgrade(t *testing.T) {

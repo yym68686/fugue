@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"fugue/internal/testkit"
 	"testing"
 )
 
@@ -31,18 +32,14 @@ func TestCompilerInputWriteFenceRejectsAlteredCatalog(t *testing.T) {
 				t.Fatal(err)
 			}
 			state, err := compilerInputArchiveWriteFenceState(t.Context(), s.db)
-			if err != nil || !state.Present || state.installed() {
-				t.Fatal("altered trigger reported as installed", state, err)
-			}
+			testkit.Require(t, !(err != nil || !state.Present || state.installed()), "altered trigger reported as installed", state, err)
 			var nameOnly bool
 			if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid='fugue_platform_input_chunks'::regclass AND tgname='fugue_platform_input_chunks_archive_write_fence' AND NOT tgisinternal)`).Scan(&nameOnly); err != nil || !nameOnly {
 				t.Fatal("fixture did not exercise the former false-positive check", err)
 			}
 			for _, disarm := range []bool{false, true} {
 				report, err := RunCompilerInputArchiveWriteFence(t.Context(), s.databaseURL, true, disarm)
-				if !errors.Is(err, ErrConflict) || report.Applied || report.TriggerInstalled {
-					t.Fatal("altered fence was silently accepted or replaced", disarm, report, err)
-				}
+				testkit.Require(t, !(!errors.Is(err, ErrConflict) || report.Applied || report.TriggerInstalled), "altered fence was silently accepted or replaced", disarm, report, err)
 			}
 			var fenced bool
 			if err := s.db.QueryRow(`SELECT writes_fenced FROM fugue_platform_input_archive_control WHERE singleton`).Scan(&fenced); err != nil || !fenced {
@@ -62,17 +59,11 @@ func TestCompilerInputWriteFenceExplicitlyUpgradesOriginTriggerAndRejectsReplica
 		t.Fatal(err)
 	}
 	state, err := compilerInputArchiveWriteFenceState(t.Context(), s.db)
-	if err != nil || !state.Compatible || state.installed() {
-		t.Fatal("origin-only fence was not distinguished", state, err)
-	}
+	testkit.Require(t, !(err != nil || !state.Compatible || state.installed()), "origin-only fence was not distinguished", state, err)
 	upgraded, err := RunCompilerInputArchiveWriteFence(t.Context(), s.databaseURL, true, false)
-	if err != nil || !upgraded.Applied || !upgraded.WritesFenced || !upgraded.TriggerInstalled {
-		t.Fatal("explicit arm did not upgrade the exact original trigger", upgraded, err)
-	}
+	testkit.Require(t, !(err != nil || !upgraded.Applied || !upgraded.WritesFenced || !upgraded.TriggerInstalled), "explicit arm did not upgrade the exact original trigger", upgraded, err)
 	again, err := RunCompilerInputArchiveWriteFence(t.Context(), s.databaseURL, true, false)
-	if err != nil || again.Applied || !again.TriggerInstalled {
-		t.Fatal("validated arm was not idempotent", again, err)
-	}
+	testkit.Require(t, !(err != nil || again.Applied || !again.TriggerInstalled), "validated arm was not idempotent", again, err)
 	// A fresh connection models an old/reconnecting SQL writer. Even replica
 	// sessions must reject each DML statement, including a zero-row mutation.
 	conn, err := s.db.Conn(t.Context())
@@ -93,8 +84,6 @@ func TestCompilerInputWriteFenceExplicitlyUpgradesOriginTriggerAndRejectsReplica
 	} {
 		_, err := conn.ExecContext(t.Context(), statement)
 		var pgerr interface{ SQLState() string }
-		if !errors.As(err, &pgerr) || pgerr.SQLState() != "55000" {
-			t.Fatal("replica writer bypassed the unconditional fence", statement, err)
-		}
+		testkit.Require(t, !(!errors.As(err, &pgerr) || pgerr.SQLState() != "55000"), "replica writer bypassed the unconditional fence", statement, err)
 	}
 }

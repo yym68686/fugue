@@ -1,6 +1,7 @@
 package model
 
 import (
+	"fugue/internal/testkit"
 	"reflect"
 	"testing"
 )
@@ -22,12 +23,8 @@ func TestRebindPostgresEndpointEnvironmentPreservesConnectionContract(t *testing
 		t.Run(tc.name, func(t *testing.T) {
 			env := map[string]string{"DATABASE_URL": tc.value, "KEEP": "unchanged"}
 			got := RebindPostgresEndpointEnvironment(env, pg, "tenant-demo")
-			if got["DATABASE_URL"] != tc.want || got["KEEP"] != "unchanged" {
-				t.Fatal("connection host rebinding changed more than the managed host")
-			}
-			if env["DATABASE_URL"] != tc.value {
-				t.Fatal("persisted environment was mutated")
-			}
+			testkit.Require(t, !(got["DATABASE_URL"] != tc.want || got["KEEP"] != "unchanged"), "connection host rebinding changed more than the managed host")
+			testkit.Require(t, env["DATABASE_URL"] == tc.value, "persisted environment was mutated")
 			if again := RebindPostgresEndpointEnvironment(got, pg, "tenant-demo"); !reflect.DeepEqual(again, got) {
 				t.Fatal("rebinding is not idempotent")
 			}
@@ -35,9 +32,7 @@ func TestRebindPostgresEndpointEnvironmentPreservesConnectionContract(t *testing
 	}
 	env := map[string]string{"PGHOST": "original-db-rw.tenant-demo", "DB_HOST": "restored-db:6543", "DB_URL": "postgres://owner@restored-db/db", "DATABASE_HOST": "external.example"}
 	got := RebindPostgresEndpointEnvironment(env, pg, "tenant-demo")
-	if got["PGHOST"] != "original-db.tenant-demo" || got["DB_HOST"] != "original-db:6543" || got["DB_URL"] != "postgres://owner@original-db/db" || got["DATABASE_HOST"] != env["DATABASE_HOST"] {
-		t.Fatal("host env or alternate URL not rebound safely")
-	}
+	testkit.Require(t, !(got["PGHOST"] != "original-db.tenant-demo" || got["DB_HOST"] != "original-db:6543" || got["DB_URL"] != "postgres://owner@original-db/db" || got["DATABASE_HOST"] != env["DATABASE_HOST"]), "host env or alternate URL not rebound safely")
 	pg.EndpointServiceName = ""
 	if got := RebindPostgresEndpointEnvironment(env, pg, "tenant-demo"); !reflect.DeepEqual(got, env) {
 		t.Fatal("ordinary managed cluster environment changed")

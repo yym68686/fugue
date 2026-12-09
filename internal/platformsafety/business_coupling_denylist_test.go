@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"fugue/internal/prewarmconfig"
+	"fugue/internal/testkit"
 )
 
 func TestTrackedPlatformSourcesContainNoBusinessCoupling(t *testing.T) {
@@ -22,9 +23,7 @@ func TestTrackedPlatformSourcesContainNoBusinessCoupling(t *testing.T) {
 	command := exec.Command("git", "ls-files", "-z")
 	command.Dir = root
 	output, err := command.Output()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	zeroApp := strings.Join([]string{"0", "-", "0"}, "")
 	legacyResponsePath := "/v1/" + strings.Join([]string{"res", "ponses"}, "")
 	legacySynthetic := strings.Join([]string{"responses", "synthetic"}, "_")
@@ -44,20 +43,14 @@ func TestTrackedPlatformSourcesContainNoBusinessCoupling(t *testing.T) {
 			continue
 		}
 		body, err := os.ReadFile(filepath.Join(root, rawPath))
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		text := strings.ToLower(string(businessCouplingSource(rawPath, body)))
 		for _, term := range terms {
 			for _, variant := range businessCouplingVariants(term) {
-				if strings.Contains(text, strings.ToLower(variant)) {
-					t.Fatalf("tracked source %s contains forbidden business coupling variant for %q", rawPath, term)
-				}
+				testkit.Requiref(t, !strings.Contains(text, strings.ToLower(variant)), "tracked source %s contains forbidden business coupling variant for %q", rawPath, term)
 			}
 		}
-		if err := rejectBusinessAppToken(rawPath, text, zeroApp); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, rejectBusinessAppToken(rawPath, text, zeroApp))
 	}
 }
 
@@ -229,10 +222,8 @@ func TestWildcardRenewalExceptionOnlyCoversValidatedProbeHosts(t *testing.T) {
 	const path = "deploy/environments/production/platform-wildcard/renewal.json"
 	const valid = `{"schema":"fugue.platform-wildcard-renewal/v1","domain":"example.test","probe_host":"api.example.test","additional_probes":[{"host":"console.example.test","path":"/console"}],"other":"console.example.test"}`
 	masked := string(businessCouplingSource(path, []byte(valid)))
-	if !strings.Contains(masked, `"host":"configuration-hostname","path":"/console"`) ||
-		!strings.Contains(masked, `"other":"console.example.test"`) {
-		t.Fatal("wildcard renewal exception must preserve paths and surrounding values")
-	}
+	testkit.Require(t, !(!strings.Contains(masked, `"host":"configuration-hostname","path":"/console"`) ||
+		!strings.Contains(masked, `"other":"console.example.test"`)), "wildcard renewal exception must preserve paths and surrounding values")
 	for _, invalid := range []string{
 		strings.Replace(valid, "fugue.platform-wildcard-renewal/v1", "unknown/v1", 1),
 		strings.Replace(valid, `"host":"console.example.test"`, `"host":"console.other.test"`, 1),
@@ -241,31 +232,21 @@ func TestWildcardRenewalExceptionOnlyCoversValidatedProbeHosts(t *testing.T) {
 		strings.Replace(valid, `"path":"/console"`, `"path":"/with?query=value"`, 1),
 		strings.Replace(valid, `"path":"/console"`, `"path":"/console","command":"console.example.test"`, 1),
 	} {
-		if string(businessCouplingSource(path, []byte(invalid))) != invalid {
-			t.Fatal("invalid wildcard probe declaration escaped the scan")
-		}
+		testkit.Require(t, string(businessCouplingSource(path, []byte(invalid))) == invalid, "invalid wildcard probe declaration escaped the scan")
 	}
-	if string(businessCouplingSource(path+".bak", []byte(valid))) != valid {
-		t.Fatal("wildcard probe exception escaped its declaration")
-	}
+	testkit.Require(t, string(businessCouplingSource(path+".bak", []byte(valid))) == valid, "wildcard probe exception escaped its declaration")
 }
 
 func TestTLSIssuanceExceptionOnlyCoversTypedDomainNames(t *testing.T) {
 	const path = "deploy/environments/production/tls-issuance/policy.json"
 	const body = `{"schema":"fugue.tls-issuance-policy/v1","domains":[{"hostname":"tenant.example.test","dns_zone":"example.test","command":"branch on tenant.example.test"}]}`
 	masked := string(businessCouplingSource(path, []byte(body)))
-	if strings.Count(masked, "configuration-hostname") != 2 || !strings.Contains(masked, "branch on tenant.example.test") {
-		t.Fatal("TLS policy exception hid executable fields")
-	}
+	testkit.Require(t, !(strings.Count(masked, "configuration-hostname") != 2 || !strings.Contains(masked, "branch on tenant.example.test")), "TLS policy exception hid executable fields")
 	for _, other := range []string{"internal/api/tls_issuance.go", path + ".go", strings.Replace(path, "/policy", "/nested/policy", 1)} {
-		if string(businessCouplingSource(other, []byte(body))) != body {
-			t.Fatal("TLS exception escaped typed declaration")
-		}
+		testkit.Require(t, string(businessCouplingSource(other, []byte(body))) == body, "TLS exception escaped typed declaration")
 	}
 	unknown := strings.Replace(body, "fugue.tls-issuance-policy/v1", "unknown/v1", 1)
-	if string(businessCouplingSource(path, []byte(unknown))) != unknown {
-		t.Fatal("unknown TLS schema exempted")
-	}
+	testkit.Require(t, string(businessCouplingSource(path, []byte(unknown))) == unknown, "unknown TLS schema exempted")
 }
 
 func retirementHostnameSource(body []byte) []byte {
@@ -305,72 +286,48 @@ func TestDynamicQualityExceptionOnlyCoversPreservedHostnameConstraints(t *testin
 	const path = "deploy/environments/production/routing-dynamic-quality/universal.json"
 	const body = `{"schema":"fugue.dynamic-quality-reconfiguration/v1","projection_policy":{"dns_query_policy":{"ordered_projection":{"overrides":[{"hostname":"tenant.example.test","command":"branch on tenant.example.test"}]},"dynamic_quality":{"mode":"all_dynamic","command":"branch on tenant.example.test"}}}}`
 	masked := string(businessCouplingSource(path, []byte(body)))
-	if !strings.Contains(masked, `"hostname":"configuration-hostname"`) || strings.Count(masked, "branch on tenant.example.test") != 2 {
-		t.Fatal("typed constraint exception hid executable content")
-	}
+	testkit.Require(t, !(!strings.Contains(masked, `"hostname":"configuration-hostname"`) || strings.Count(masked, "branch on tenant.example.test") != 2), "typed constraint exception hid executable content")
 	for _, other := range []string{"internal/api/routing.go", path + ".go", strings.Replace(path, "/universal", "/nested/universal", 1)} {
-		if string(businessCouplingSource(other, []byte(body))) != body {
-			t.Fatal("typed constraint exception escaped declaration scope")
-		}
+		testkit.Require(t, string(businessCouplingSource(other, []byte(body))) == body, "typed constraint exception escaped declaration scope")
 	}
 	unknown := strings.Replace(body, "fugue.dynamic-quality-reconfiguration/v1", "unknown/v1", 1)
-	if string(businessCouplingSource(path, []byte(unknown))) != unknown {
-		t.Fatal("unknown schema exempted")
-	}
+	testkit.Require(t, string(businessCouplingSource(path, []byte(unknown))) == unknown, "unknown schema exempted")
 }
 
 func TestOfflineConfigurationExceptionDoesNotHideExecutableFields(t *testing.T) {
 	const path = "deploy/environments/production/edge-offline/global.json"
 	const body = `{"schema":"fugue.edge-offline-reconfiguration/v1","projection_policy":{"dns_query_policy":{"ordered_projection":{"overrides":[{"hostname":"tenant.example.test","command":"branch on tenant.example.test"}]}},"offline_edges":[{"edge_id":"edge-a","command":"branch on tenant.example.test"}]}}`
 	masked := string(businessCouplingSource(path, []byte(body)))
-	if !strings.Contains(masked, `"hostname":"configuration-hostname"`) || strings.Count(masked, "branch on tenant.example.test") != 2 {
-		t.Fatal("offline data exemption hid executable content")
-	}
+	testkit.Require(t, !(!strings.Contains(masked, `"hostname":"configuration-hostname"`) || strings.Count(masked, "branch on tenant.example.test") != 2), "offline data exemption hid executable content")
 	for _, other := range []string{"internal/api/routing.go", path + ".go", strings.Replace(path, "/global", "/nested/global", 1)} {
-		if string(businessCouplingSource(other, []byte(body))) != body {
-			t.Fatal("offline data exemption escaped its declaration")
-		}
+		testkit.Require(t, string(businessCouplingSource(other, []byte(body))) == body, "offline data exemption escaped its declaration")
 	}
 	unknown := strings.Replace(body, "fugue.edge-offline-reconfiguration/v1", "unknown/v1", 1)
-	if string(businessCouplingSource(path, []byte(unknown))) != unknown {
-		t.Fatal("unknown offline schema exempted")
-	}
+	testkit.Require(t, string(businessCouplingSource(path, []byte(unknown))) == unknown, "unknown offline schema exempted")
 }
 
 func TestPhysicalQualityExceptionOnlyCoversPreservedHostnameConstraints(t *testing.T) {
 	const path = "deploy/environments/production/routing-physical-dns/quality-canary.json"
 	const body = `{"schema":"fugue.physical-dns-reconfiguration/v1","projection_policy":{"dns_query_policy":{"ordered_projection":{"overrides":[{"hostname":"tenant.example.test","command":"branch on tenant.example.test"}]},"command":"branch on tenant.example.test"}}}`
 	masked := string(businessCouplingSource(path, []byte(body)))
-	if !strings.Contains(masked, `"hostname":"configuration-hostname"`) || strings.Count(masked, "branch on tenant.example.test") != 2 {
-		t.Fatal("physical configuration exception hid executable content")
-	}
+	testkit.Require(t, !(!strings.Contains(masked, `"hostname":"configuration-hostname"`) || strings.Count(masked, "branch on tenant.example.test") != 2), "physical configuration exception hid executable content")
 	for _, other := range []string{"internal/api/routing.go", path + ".go", strings.Replace(path, "/quality-canary", "/nested/quality-canary", 1)} {
-		if string(businessCouplingSource(other, []byte(body))) != body {
-			t.Fatal("physical configuration exception escaped declaration scope")
-		}
+		testkit.Require(t, string(businessCouplingSource(other, []byte(body))) == body, "physical configuration exception escaped declaration scope")
 	}
 	unknown := strings.Replace(body, "fugue.physical-dns-reconfiguration/v1", "unknown/v1", 1)
-	if string(businessCouplingSource(path, []byte(unknown))) != unknown {
-		t.Fatal("unknown physical configuration schema exempted")
-	}
+	testkit.Require(t, string(businessCouplingSource(path, []byte(unknown))) == unknown, "unknown physical configuration schema exempted")
 }
 
 func TestRetirementConfigExceptionOnlyCoversTypedHostnameValues(t *testing.T) {
 	const path = "deploy/environments/production/routing-dns-retirement/physical-order.json"
 	const body = `{"schema":"fugue.dns-selector-retirement/v1","projection_policy":{"dns_query_policy":{"ordered_projection":{"overrides":[{"hostname":"tenant.example.test","command":"branch on tenant.example.test"}]}}}}`
 	masked := string(businessCouplingSource(path, []byte(body)))
-	if !strings.Contains(masked, `"hostname":"configuration-hostname"`) || !strings.Contains(masked, `"command":"branch on tenant.example.test"`) {
-		t.Fatal("retirement exception hid executable data")
-	}
+	testkit.Require(t, !(!strings.Contains(masked, `"hostname":"configuration-hostname"`) || !strings.Contains(masked, `"command":"branch on tenant.example.test"`)), "retirement exception hid executable data")
 	for _, other := range []string{"internal/api/routing.go", path + ".go", strings.Replace(path, "/physical-order", "/nested/physical-order", 1)} {
-		if string(businessCouplingSource(other, []byte(body))) != body {
-			t.Fatal("exception escaped typed declaration")
-		}
+		testkit.Require(t, string(businessCouplingSource(other, []byte(body))) == body, "exception escaped typed declaration")
 	}
 	unknown := strings.Replace(body, "fugue.dns-selector-retirement/v1", "unknown/v1", 1)
-	if string(businessCouplingSource(path, []byte(unknown))) != unknown {
-		t.Fatal("unknown schema exempted")
-	}
+	testkit.Require(t, string(businessCouplingSource(path, []byte(unknown))) == unknown, "unknown schema exempted")
 }
 
 func TestBusinessCouplingConfigExceptionOnlyCoversHostnameData(t *testing.T) {
@@ -378,23 +335,15 @@ func TestBusinessCouplingConfigExceptionOnlyCoversHostnameData(t *testing.T) {
 	const hostname = "tenant.example.test"
 	const body = `{"schema":"fugue.cell-producer-reconfiguration/v1","policy":{"route_placement_transition":{"constraints":[{"source":{"hostname":"` + hostname + `","command":"branch on tenant.example.test"}}]}}}`
 	masked := string(businessCouplingSource(path, []byte(body)))
-	if !strings.Contains(masked, `"hostname":"configuration-hostname"`) || !strings.Contains(masked, `"command":"branch on tenant.example.test"`) {
-		t.Fatal("configuration exception hid executable field")
-	}
+	testkit.Require(t, !(!strings.Contains(masked, `"hostname":"configuration-hostname"`) || !strings.Contains(masked, `"command":"branch on tenant.example.test"`)), "configuration exception hid executable field")
 	refresh := strings.Replace(body, "fugue.cell-producer-reconfiguration/v1", "fugue.producer-dependency-refresh/v1", 1)
 	maskedRefresh := string(businessCouplingSource(path, []byte(refresh)))
-	if !strings.Contains(maskedRefresh, `"hostname":"configuration-hostname"`) || !strings.Contains(maskedRefresh, `"command":"branch on tenant.example.test"`) {
-		t.Fatal("dependency refresh must mask only typed hostname configuration")
-	}
+	testkit.Require(t, !(!strings.Contains(maskedRefresh, `"hostname":"configuration-hostname"`) || !strings.Contains(maskedRefresh, `"command":"branch on tenant.example.test"`)), "dependency refresh must mask only typed hostname configuration")
 	for _, other := range []string{"internal/api/routing.go", path + ".go", strings.Replace(path, "/cell-example", "/nested/cell-example", 1)} {
-		if string(businessCouplingSource(other, []byte(body))) != body {
-			t.Fatal("exception applied outside typed declaration")
-		}
+		testkit.Require(t, string(businessCouplingSource(other, []byte(body))) == body, "exception applied outside typed declaration")
 	}
 	unknown := strings.Replace(body, "fugue.cell-producer-reconfiguration/v1", "arbitrary/v1", 1)
-	if string(businessCouplingSource(path, []byte(unknown))) != unknown {
-		t.Fatal("unknown schema exempted")
-	}
+	testkit.Require(t, string(businessCouplingSource(path, []byte(unknown))) == unknown, "unknown schema exempted")
 }
 
 func businessCouplingVariants(value string) []string {

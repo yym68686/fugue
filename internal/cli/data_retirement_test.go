@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -27,12 +28,8 @@ func TestWorkspaceRetireCLIPreviewsBeforeConfirmation(t *testing.T) {
 				execute, _ := body["execute"].(bool)
 				if execute {
 					executed = true
-					if calls != 2 {
-						t.Error("did not preview first")
-					}
-					if body["cancel_planned_transfers"] != true {
-						t.Error("explicit option lost")
-					}
+					testkit.Check(t, calls == 2, "did not preview first")
+					testkit.Check(t, body["cancel_planned_transfers"] == true, "explicit option lost")
 					w.WriteHeader(202)
 					w.Write([]byte(`{"id":"job-fixture","status":"queued","workspace_retirement":{"phase":"evicting"}}`))
 					return
@@ -51,15 +48,11 @@ func TestWorkspaceRetireCLIPreviewsBeforeConfirmation(t *testing.T) {
 			var out, stderr bytes.Buffer
 			err := runWithStreams(args, &out, &stderr)
 			if mode == "blocked" {
-				if err == nil || executed {
-					t.Fatal("blockers bypassed", err)
-				}
+				testkit.Require(t, !(err == nil || executed), "blockers bypassed", err)
 			} else if err != nil {
 				t.Fatal(err, stderr.String())
 			}
-			if executed != (mode == "confirm") {
-				t.Fatal("unexpected execution", executed)
-			}
+			testkit.Require(t, executed == (mode == "confirm"), "unexpected execution", executed)
 			if mode == "preview" && !strings.Contains(out.String(), "estimated_unique_bytes") {
 				t.Fatal(out.String())
 			}

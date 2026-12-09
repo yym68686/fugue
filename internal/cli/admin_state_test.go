@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -33,20 +34,14 @@ func TestArtifactStateDoesNotTreatPublishedAsVerified(t *testing.T) {
 	c := newCLI(&bytes.Buffer{}, &bytes.Buffer{})
 	view, err := c.loadArtifactState(client, artifact.ID, "full")
 	mustNoErr(t, err)
-	if view.VerifiedLKG || view.ConsumersConverged {
-		t.Fatalf("publication is not verification: %+v", view)
-	}
-	if len(view.MissingEvidence) == 0 {
-		t.Fatal("missing expected consumers must be visible")
-	}
+	testkit.Requiref(t, !(view.VerifiedLKG || view.ConsumersConverged), "publication is not verification: %+v", view)
+	testkit.Require(t, len(view.MissingEvidence) != 0, "missing expected consumers must be visible")
 }
 func TestArtifactWaitDeadlineNeverPublishesOrVerifies(t *testing.T) {
 	var calls atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
-		if r.Method != "GET" {
-			t.Errorf("unexpected mutation %s", r.Method)
-		}
+		testkit.Checkf(t, r.Method == "GET", "unexpected mutation %s", r.Method)
 		switch r.URL.Path {
 		case "/v1/admin/artifacts/artifact_test":
 			fmt.Fprint(w, `{"artifact":{"id":"artifact_test","artifact_kind":"edge_route_bundle","scope_key":"global","generation":"generation_test"}}`)
@@ -67,17 +62,13 @@ func TestArtifactWaitDeadlineNeverPublishesOrVerifies(t *testing.T) {
 	}
 	var result artifactStateView
 	mustNoErr(t, json.Unmarshal(out.Bytes(), &result))
-	if result.VerifiedLKG {
-		t.Fatal("false verification")
-	}
+	testkit.Require(t, !result.VerifiedLKG, "false verification")
 }
 
 func TestCLIUsesAuthoritativeConvergenceAndRequiresAllReleaseMembers(t *testing.T) {
 	artifact := model.PlatformArtifact{ID: "release-set", ArtifactKind: model.PlatformArtifactKindReleaseSet, ScopeKey: "global", Generation: "generation", Content: map[string]any{"artifact_kinds": []any{model.PlatformArtifactKindEdgeRouteBundle, model.PlatformArtifactKindDNSAnswerBundle, model.PlatformArtifactKindCaddyRouteConfig}}}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
-			t.Fatal("state inspection mutated")
-		}
+		testkit.Require(t, r.Method == http.MethodGet, "state inspection mutated")
 		switch r.URL.Path {
 		case "/v1/admin/artifacts/release-set":
 			json.NewEncoder(w).Encode(map[string]any{"artifact": artifact})
@@ -102,9 +93,7 @@ func TestCLIUsesAuthoritativeConvergenceAndRequiresAllReleaseMembers(t *testing.
 	c := newCLI(&bytes.Buffer{}, &bytes.Buffer{})
 	view, err := c.loadArtifactState(client, artifact.ID, "shadow")
 	mustNoErr(t, err)
-	if view.ConsumersConverged || len(view.Convergence) != 1 || len(view.MissingEvidence) == 0 {
-		t.Fatal("partial authoritative assessments became full convergence", view)
-	}
+	testkit.Require(t, !(view.ConsumersConverged || len(view.Convergence) != 1 || len(view.MissingEvidence) == 0), "partial authoritative assessments became full convergence", view)
 }
 
 func TestCLIStateRetriesWhenServingArtifactChangesDuringRead(t *testing.T) {
@@ -113,9 +102,7 @@ func TestCLIStateRetriesWhenServingArtifactChangesDuringRead(t *testing.T) {
 	releaseB := model.PlatformArtifactRelease{ID: "release-b", ArtifactID: artifactB.ID, Status: model.PlatformArtifactReleaseStatusActive, FencingToken: 2}
 	currentReads := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
-			t.Fatalf("state inspection mutated: %s", r.Method)
-		}
+		testkit.Requiref(t, r.Method == http.MethodGet, "state inspection mutated: %s", r.Method)
 		switch r.URL.Path {
 		case "/v1/admin/artifacts/artifact-a":
 			json.NewEncoder(w).Encode(map[string]any{"artifact": artifactA})
@@ -155,9 +142,7 @@ func TestCLIStateRetriesWhenServingArtifactChangesDuringRead(t *testing.T) {
 	c := newCLI(&bytes.Buffer{}, &bytes.Buffer{})
 	view, err := c.loadCurrentArtifactState(client, artifactA.ID, "full")
 	mustNoErr(t, err)
-	if view.Artifact.ID != artifactB.ID || view.Current.Artifact == nil || view.Current.Artifact.ID != artifactB.ID || !view.ConsumersConverged || currentReads < 3 {
-		t.Fatalf("state read did not retry to one serving snapshot: reads=%d view=%+v", currentReads, view)
-	}
+	testkit.Requiref(t, !(view.Artifact.ID != artifactB.ID || view.Current.Artifact == nil || view.Current.Artifact.ID != artifactB.ID || !view.ConsumersConverged || currentReads < 3), "state read did not retry to one serving snapshot: reads=%d view=%+v", currentReads, view)
 }
 
 func TestCLIExplicitArtifactNeverRetargetsDuringServingChurn(t *testing.T) {
@@ -165,9 +150,7 @@ func TestCLIExplicitArtifactNeverRetargetsDuringServingChurn(t *testing.T) {
 	current := model.PlatformArtifact{ID: "artifact-current", ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle, ScopeKey: "global", Generation: "generation-current", ContentHash: "hash-current"}
 	reads := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
-			t.Errorf("unexpected mutation %s", r.Method)
-		}
+		testkit.Checkf(t, r.Method == http.MethodGet, "unexpected mutation %s", r.Method)
 		switch r.URL.Path {
 		case "/v1/admin/artifacts/artifact-pinned":
 			json.NewEncoder(w).Encode(map[string]any{"artifact": pinned})
@@ -192,9 +175,7 @@ func TestCLIExplicitArtifactNeverRetargetsDuringServingChurn(t *testing.T) {
 	c := newCLI(&bytes.Buffer{}, &bytes.Buffer{})
 	view, err := c.loadArtifactState(client, pinned.ID, "full")
 	mustNoErr(t, err)
-	if view.Artifact.ID != pinned.ID || view.ConsumersConverged || view.VerifiedLKG || reads < 4 {
-		t.Fatalf("explicit target lost or false-positive after retry: reads=%d view=%+v", reads, view)
-	}
+	testkit.Requiref(t, !(view.Artifact.ID != pinned.ID || view.ConsumersConverged || view.VerifiedLKG || reads < 4), "explicit target lost or false-positive after retry: reads=%d view=%+v", reads, view)
 }
 
 func TestCLIPinnedReleaseSetDoesNotUseUnrelatedCurrentRelease(t *testing.T) {
@@ -221,7 +202,5 @@ func TestCLIPinnedReleaseSetDoesNotUseUnrelatedCurrentRelease(t *testing.T) {
 	client, _ := newClientWithOptions(srv.URL, "test", clientOptions{RequireToken: true})
 	c := newCLI(&bytes.Buffer{}, &bytes.Buffer{})
 	view, err := c.loadArtifactState(client, artifact.ID, "full")
-	if err != nil || view.Artifact.ID != artifact.ID || view.ConsumersConverged || view.VerifiedLKG {
-		t.Fatalf("pinned release set inspection changed its target/evidence: err=%v view=%+v", err, view)
-	}
+	testkit.Requiref(t, !(err != nil || view.Artifact.ID != artifact.ID || view.ConsumersConverged || view.VerifiedLKG), "pinned release set inspection changed its target/evidence: err=%v view=%+v", err, view)
 }

@@ -4,6 +4,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/pgimage"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"net/http"
 	"reflect"
 	"testing"
@@ -62,18 +63,12 @@ func testPostgresImageMigrationAdmission(t *testing.T, independent bool) {
 	if independent {
 		wantOwnership = "independent"
 	}
-	if plan.Plan.Ownership != wantOwnership || plan.Plan.AppID != app.ID {
-		t.Fatalf("wrong ownership/anchor: %+v", plan.Plan)
-	}
+	testkit.Requiref(t, !(plan.Plan.Ownership != wantOwnership || plan.Plan.AppID != app.ID), "wrong ownership/anchor: %+v", plan.Plan)
 	ops, _ := s.ListOperationsByApp(app.TenantID, false, app.ID)
-	if !plan.DryRun || len(ops) != len(opsBefore) || !plan.Plan.LivePreflightPending || !plan.Plan.RequiresDowntime {
-		t.Fatalf("plan mutated state or hid preflight: %+v", plan)
-	}
+	testkit.Requiref(t, !(!plan.DryRun || len(ops) != len(opsBefore) || !plan.Plan.LivePreflightPending || !plan.Plan.RequiresDowntime), "plan mutated state or hid preflight: %+v", plan)
 	for _, request := range []map[string]any{{"apply": true}, {"apply": true, "acknowledge_downtime": true, "expected_config_hash": "stale"}} {
 		res := performJSONRequest(t, server, http.MethodPost, url, key, request)
-		if res.Code != 400 && res.Code != 409 {
-			t.Fatalf("unsafe apply accepted: %d", res.Code)
-		}
+		testkit.Requiref(t, !(res.Code != 400 && res.Code != 409), "unsafe apply accepted: %d", res.Code)
 	}
 	request := map[string]any{"apply": true, "acknowledge_downtime": true, "expected_config_hash": plan.Plan.ConfigHash}
 	var first model.Operation
@@ -94,12 +89,8 @@ func testPostgresImageMigrationAdmission(t *testing.T, independent bool) {
 		}
 	}
 	after, _ := s.GetBackingService(svc.ID)
-	if !reflect.DeepEqual(before.Spec, after.Spec) {
-		t.Fatal("target image persisted before execution")
-	}
-	if after.OwnerAppID != before.OwnerAppID {
-		t.Fatal("independent service was adopted")
-	}
+	testkit.Require(t, reflect.DeepEqual(before.Spec, after.Spec), "target image persisted before execution")
+	testkit.Require(t, after.OwnerAppID == before.OwnerAppID, "independent service was adopted")
 	if _, err := s.UnbindBackingService(app.Bindings[0].ID); err != store.ErrConflict {
 		t.Fatalf("unbind bypassed migration lease: %v", err)
 	}
@@ -166,9 +157,7 @@ func TestPostgresImageFastDrainBindsBudgetToPlanAndRequiresAcknowledgement(t *te
 		return result.Plan
 	}
 	standard, fast := plan(map[string]any{}), plan(map[string]any{"drain_budget_seconds": 15})
-	if standard.Drain != nil || fast.Drain == nil || fast.DrainBudgetSeconds != 15 || standard.ConfigHash == fast.ConfigHash {
-		t.Fatalf("invalid fast drain plan: %+v", fast)
-	}
+	testkit.Requiref(t, !(standard.Drain != nil || fast.Drain == nil || fast.DrainBudgetSeconds != 15 || standard.ConfigHash == fast.ConfigHash), "invalid fast drain plan: %+v", fast)
 	var acceptedID string
 	for _, tc := range []struct {
 		budget       int
@@ -202,7 +191,5 @@ func TestPostgresImageFastDrainBindsBudgetToPlanAndRequiresAcknowledgement(t *te
 		t.Fatalf("rejected requests created operations: before=%d after=%d error=%v", len(before), len(ops), err)
 	}
 	op, err := state.GetOperation(acceptedID)
-	if err != nil || op.DesiredSpec == nil || op.DesiredSpec.Postgres == nil || op.DesiredSpec.Postgres.ImageMigrationDrainBudgetSeconds != 15 {
-		t.Fatalf("budget not recorded in accepted operation: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || op.DesiredSpec == nil || op.DesiredSpec.Postgres == nil || op.DesiredSpec.Postgres.ImageMigrationDrainBudgetSeconds != 15), "budget not recorded in accepted operation: %v", err)
 }

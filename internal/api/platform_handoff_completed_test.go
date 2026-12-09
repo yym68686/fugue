@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestCompletedManagedHandoffDuringDNSChange(t *testing.T) {
@@ -87,23 +88,15 @@ func TestCompletedManagedHandoffDuringDNSChange(t *testing.T) {
 			source, err := s.readRetainedTrafficSource(ctx, p.Intent.Scope)
 			mustNoErr(t, err)
 			part := parts[0]
-			if !reflect.DeepEqual(part.Routes, source.routes["tenant-a\x00app-a"]) || !part.ExpiresAt.Equal(source.expiry("tenant-a", "app-a")) {
-				t.Fatal("retention changed the signed route or renewed the original expiry")
-			}
+			testkit.Require(t, !(!reflect.DeepEqual(part.Routes, source.routes["tenant-a\x00app-a"]) || !part.ExpiresAt.Equal(source.expiry("tenant-a", "app-a"))), "retention changed the signed route or renewed the original expiry")
 			compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: p.Intent, Policy: p.Policy, RuntimeSnapshot: p.RuntimeSnapshot})
 			mustNoErr(t, err)
 			var routes []platformconfig.CompiledRoute
 			raw, _ := json.Marshal(compiled.RouteArtifact.Content["routes"])
-			if err = json.Unmarshal(raw, &routes); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, json.Unmarshal(raw, &routes))
 			for _, r := range routes {
-				if r.AppID == "app-a" && (r.Status == model.EdgeRouteStatusUnavailable || len(r.Upstreams) != 1 || r.Upstreams[0].ReleaseID != "release-a" || r.CacheNamespace != "app-a_deploy-old") {
-					t.Fatal("verified route was replaced or mislabeled", r)
-				}
-				if r.AppID == "app-b" && r.Enabled {
-					t.Fatal("independent peer disable was lost")
-				}
+				testkit.Require(t, !(r.AppID == "app-a" && (r.Status == model.EdgeRouteStatusUnavailable || len(r.Upstreams) != 1 || r.Upstreams[0].ReleaseID != "release-a" || r.CacheNamespace != "app-a_deploy-old")), "verified route was replaced or mislabeled", r)
+				testkit.Require(t, !(r.AppID == "app-b" && r.Enabled), "independent peer disable was lost")
 			}
 			if err = s.validateRetainedTrafficCompilation(ctx, compiled); err != nil {
 				t.Fatal("exact automatic handoff failed admission", err)

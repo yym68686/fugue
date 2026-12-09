@@ -9,6 +9,7 @@ import (
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func startBackupQueueForWaitingRequest(t *testing.T, server *Server) {
@@ -72,9 +73,7 @@ func waitPendingBackupStatus(t *testing.T, stateStore *store.Store, id, status s
 		if run.Status == status {
 			return run
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("backup did not reach %s: %+v", status, run)
-		}
+		testkit.Requiref(t, !time.Now().After(deadline), "backup did not reach %s: %+v", status, run)
 		time.Sleep(10 * time.Millisecond)
 	}
 }
@@ -89,17 +88,13 @@ func TestPendingLonghornBackupResumesSameRunAfterCoordinationContention(t *testi
 			var calls atomic.Int32
 			runner := func(_ context.Context, claimed model.BackupRun) ([]model.BackupArtifact, error) {
 				calls.Add(1)
-				if claimed.ID != run.ID || claimed.Status != model.BackupRunStatusRunning || claimed.LeaseOwner == "" {
-					t.Errorf("resumed a different or unclaimed run: %+v", claimed)
-				}
+				testkit.Checkf(t, !(claimed.ID != run.ID || claimed.Status != model.BackupRunStatusRunning || claimed.LeaseOwner == ""), "resumed a different or unclaimed run: %+v", claimed)
 				return nil, nil
 			}
 			first.backupRunner = runner
 			first.executeBackupRun(context.Background(), run.ID)
 			pending, err := stateStore.GetBackupRun(run.ID, "", true)
-			if err != nil || pending.Status != model.BackupRunStatusPending || pending.StartedAt != nil || pending.LeaseOwner != "" || calls.Load() != 0 {
-				t.Fatalf("contended backup must stay pending without side effects: %+v %v", pending, err)
-			}
+			testkit.Requiref(t, !(err != nil || pending.Status != model.BackupRunStatusPending || pending.StartedAt != nil || pending.LeaseOwner != "" || calls.Load() != 0), "contended backup must stay pending without side effects: %+v %v", pending, err)
 			// A task older than the stale-worker deadline must not be failed or
 			// replaced while it is still waiting to acquire coordination.
 			old := time.Now().UTC().Add(-24 * time.Hour)
@@ -108,9 +103,7 @@ func TestPendingLonghornBackupResumesSameRunAfterCoordinationContention(t *testi
 			}
 			first.backupScheduler().RecoverStaleRuns(context.Background())
 			pending, err = stateStore.GetBackupRun(run.ID, "", true)
-			if err != nil || pending.Status != model.BackupRunStatusPending || pending.Attempt != run.Attempt {
-				t.Fatalf("waiting task was incorrectly recovered as a lost worker: %+v %v", pending, err)
-			}
+			testkit.Requiref(t, !(err != nil || pending.Status != model.BackupRunStatusPending || pending.Attempt != run.Attempt), "waiting task was incorrectly recovered as a lost worker: %+v %v", pending, err)
 
 			// Simulate a restart/second API replica. Normal scheduler ticks must
 			// resume the original durable task, with the same fencing and claim.
@@ -125,9 +118,7 @@ func TestPendingLonghornBackupResumesSameRunAfterCoordinationContention(t *testi
 				t.Fatalf("duplicate execution or invented retry: calls=%d run=%+v", calls.Load(), finished)
 			}
 			runs, err := stateStore.ListBackupRuns(store.BackupRunFilter{PolicyID: run.PolicyID, PlatformAdmin: true})
-			if err != nil || len(runs) != 1 || runs[0].ID != run.ID {
-				t.Fatalf("scheduler replaced the pending run: %+v %v", runs, err)
-			}
+			testkit.Requiref(t, !(err != nil || len(runs) != 1 || runs[0].ID != run.ID), "scheduler replaced the pending run: %+v %v", runs, err)
 		})
 	}
 }
@@ -161,13 +152,9 @@ func TestPendingLonghornBackupScannerResumesRecoveredScheduledWorker(t *testing.
 	configureTestControlPlaneBackupCoordination(server, nil)
 	server.backupScheduler().RecoverStaleRuns(context.Background())
 	recovered, err := stateStore.GetBackupRun(run.ID, "", true)
-	if err != nil || recovered.Status != model.BackupRunStatusPending || recovered.StartedAt == nil || recovered.NextRetryAt == nil {
-		t.Fatalf("Longhorn worker not requeued for observation: %+v %v", recovered, err)
-	}
+	testkit.Requiref(t, !(err != nil || recovered.Status != model.BackupRunStatusPending || recovered.StartedAt == nil || recovered.NextRetryAt == nil), "Longhorn worker not requeued for observation: %+v %v", recovered, err)
 	server.backupRunner = func(_ context.Context, observed model.BackupRun) ([]model.BackupArtifact, error) {
-		if observed.ID != run.ID {
-			t.Errorf("must observe the existing run's Longhorn objects: %+v", observed)
-		}
+		testkit.Checkf(t, observed.ID == run.ID, "must observe the existing run's Longhorn objects: %+v", observed)
 		return nil, nil
 	}
 	server.backupScheduler().EnqueuePendingCoordinatedRuns(context.Background())
@@ -194,9 +181,7 @@ func TestAcceptedOrdinaryBackupResumesWithoutRepeatingEffects(t *testing.T) {
 	replacement := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	first.backupScheduler().RecoverStaleRuns(t.Context())
 	pending := waitPendingBackupStatus(t, stateStore, run.ID, model.BackupRunStatusPending)
-	if pending.StartedAt != nil || pending.Attempt != run.Attempt {
-		t.Fatalf("accepted backup was treated as an expired execution: %+v", pending)
-	}
+	testkit.Requiref(t, !(pending.StartedAt != nil || pending.Attempt != run.Attempt), "accepted backup was treated as an expired execution: %+v", pending)
 	var calls atomic.Int32
 	release := make(chan struct{})
 	released := false
@@ -207,9 +192,7 @@ func TestAcceptedOrdinaryBackupResumesWithoutRepeatingEffects(t *testing.T) {
 	}()
 	runner := func(ctx context.Context, claimed model.BackupRun) ([]model.BackupArtifact, error) {
 		calls.Add(1)
-		if claimed.ID != run.ID || claimed.LeaseOwner == "" || claimed.Status != model.BackupRunStatusRunning {
-			t.Errorf("executor did not claim the original intent: %+v", claimed)
-		}
+		testkit.Checkf(t, !(claimed.ID != run.ID || claimed.LeaseOwner == "" || claimed.Status != model.BackupRunStatusRunning), "executor did not claim the original intent: %+v", claimed)
 		select {
 		case <-release:
 			return nil, nil

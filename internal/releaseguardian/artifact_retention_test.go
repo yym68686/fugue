@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/declarativerelease"
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -35,9 +36,7 @@ func TestArtifactPrunerDefersDuringNodeWorkerHandoff(t *testing.T) {
 	pruner, err := NewArtifactPruner(client, ns, ArtifactRetentionPolicy{MinimumAge: time.Hour, MinimumHistory: 8, MaximumDeletes: 2})
 	mustNoErr(t, err)
 	result, err := pruner.Prune(context.Background(), now.UTC())
-	if err != nil || !result.Deferred || result.Candidates != 1 || result.Deleted != 0 {
-		t.Fatalf("active node Worker should defer artifact deletion: result=%+v err=%v", result, err)
-	}
+	testkit.Requiref(t, !(err != nil || !result.Deferred || result.Candidates != 1 || result.Deleted != 0), "active node Worker should defer artifact deletion: result=%+v err=%v", result, err)
 }
 
 func TestArtifactPrunerRetainsCurrentRouteAndBoundedHistory(t *testing.T) {
@@ -65,9 +64,7 @@ func TestArtifactPrunerRetainsCurrentRouteAndBoundedHistory(t *testing.T) {
 	pruner, err := NewArtifactPruner(client, "fugue-system", ArtifactRetentionPolicy{MinimumAge: time.Hour, MinimumHistory: 8, MaximumDeletes: 2})
 	mustNoErr(t, err)
 	result, err := pruner.Prune(ctx, now)
-	if err != nil || result.Candidates != 1 || result.Deleted != 1 || result.Remaining != 0 {
-		t.Fatalf("result=%+v err=%v", result, err)
-	}
+	testkit.Requiref(t, !(err != nil || result.Candidates != 1 || result.Deleted != 1 || result.Remaining != 0), "result=%+v err=%v", result, err)
 	if _, err := client.CoreV1().ConfigMaps("fugue-system").Get(ctx, routeBundleRecordName(group, oldest.RecordDigest), metav1.GetOptions{}); err != nil {
 		t.Fatalf("current route record was pruned: %v", err)
 	}
@@ -112,9 +109,7 @@ func TestArtifactPrunerKeepsMonitorReferencedByRetainedGuardianRecord(t *testing
 	pruner, err := NewArtifactPruner(client, "fugue-system", ArtifactRetentionPolicy{MinimumAge: time.Hour, MinimumHistory: 8, MaximumDeletes: 10})
 	mustNoErr(t, err)
 	result, err := pruner.Prune(ctx, now)
-	if err != nil || result.Candidates != 1 || result.Deleted != 1 {
-		t.Fatalf("result=%+v err=%v", result, err)
-	}
+	testkit.Requiref(t, !(err != nil || result.Candidates != 1 || result.Deleted != 1), "result=%+v err=%v", result, err)
 	for _, protected := range []string{monitorNames[0], monitorNames[9], releaseRecordName(key, guardian.RecordDigest)} {
 		if _, err := client.CoreV1().ConfigMaps("fugue-system").Get(ctx, protected, metav1.GetOptions{}); err != nil {
 			t.Fatalf("protected artifact %s was pruned: %v", protected, err)
@@ -182,13 +177,9 @@ func TestArtifactRetentionReferenceClosureIsOrderIndependent(t *testing.T) {
 	}
 	protectArtifactClosure(keep, refs)
 	for _, name := range []string{"candidate", "rollback", "monitor", "ancestor", "old-monitor"} {
-		if !keep[name] {
-			t.Fatalf("lost transitive recovery dependency %s", name)
-		}
+		testkit.Requiref(t, keep[name], "lost transitive recovery dependency %s", name)
 	}
-	if keep["unreachable"] || keep["unreachable-monitor"] {
-		t.Fatal("unreferenced history was retained")
-	}
+	testkit.Require(t, !(keep["unreachable"] || keep["unreachable-monitor"]), "unreferenced history was retained")
 }
 
 func TestArtifactPrunerDefersWhenPublicationChangesDuringInventory(t *testing.T) {
@@ -212,13 +203,9 @@ func TestArtifactPrunerDefersWhenPublicationChangesDuringInventory(t *testing.T)
 	})
 	pruner, _ := NewArtifactPruner(client, "fugue-system", ArtifactRetentionPolicy{MinimumAge: time.Hour, MinimumHistory: 8, MaximumDeletes: 2})
 	result, err := pruner.Prune(context.Background(), now)
-	if err != nil || !result.Deferred || result.Deleted != 0 {
-		t.Fatalf("published reference changed during prune: %+v %v", result, err)
-	}
+	testkit.Requiref(t, !(err != nil || !result.Deferred || result.Deleted != 0), "published reference changed during prune: %+v %v", result, err)
 	for _, action := range client.Actions() {
-		if action.GetVerb() == "delete" {
-			t.Fatal("deleted after a concurrent publication")
-		}
+		testkit.Require(t, action.GetVerb() != "delete", "deleted after a concurrent publication")
 	}
 }
 
@@ -272,9 +259,7 @@ func TestArtifactPrunerAllowsHealthRefreshButFencesReferenceChanges(t *testing.T
 			})
 			pruner, _ := NewArtifactPruner(client, "fugue-system", ArtifactRetentionPolicy{MinimumAge: time.Hour, MinimumHistory: 8, MaximumDeletes: 2})
 			result, err := pruner.Prune(context.Background(), now)
-			if err != nil || result.Deferred != changeReference || (!changeReference && result.Deleted != 2) || (changeReference && result.Deleted != 0) {
-				t.Fatalf("result=%+v err=%v", result, err)
-			}
+			testkit.Requiref(t, !(err != nil || result.Deferred != changeReference || (!changeReference && result.Deleted != 2) || (changeReference && result.Deleted != 0)), "result=%+v err=%v", result, err)
 		})
 	}
 }

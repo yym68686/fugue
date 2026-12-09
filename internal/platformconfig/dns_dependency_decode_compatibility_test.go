@@ -11,6 +11,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 // Preserve the independent typed views as an oracle for the shared canonical
@@ -66,30 +67,20 @@ func TestDNSDependencyEvidenceOwnsDecodedViews(t *testing.T) {
 	a := celldns.Compile(t, req).DNSArtifact
 	a.Content["policy"].(map[string]any)["unknown_padding"] = strings.Repeat("x", 256<<10)
 	evidence, err := platformconfig.DecodeDNSRouteDependencyEvidence(a)
-	if err != nil || evidence.Previous == nil || len(evidence.Publications) == 0 {
-		t.Fatal("missing complete publication evidence", err)
-	}
+	testkit.Require(t, !(err != nil || evidence.Previous == nil || len(evidence.Publications) == 0), "missing complete publication evidence", err)
 	before, err := json.Marshal(evidence)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	previous := a.Content["previous_traffic_publication"].(map[string]any)
 	previous["route"].(map[string]any)["content"].(map[string]any)["caller_mutation"] = true
 	a.Content["cell_route_publications"].([]any)[0].(map[string]any)["parent"].(map[string]any)["content"].(map[string]any)["caller_mutation"] = true
 	after, err := json.Marshal(evidence)
-	if err != nil || string(before) != string(after) {
-		t.Fatal("source mutation changed decoded evidence", err)
-	}
+	testkit.Require(t, !(err != nil || string(before) != string(after)), "source mutation changed decoded evidence", err)
 	source, err := json.Marshal(a)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	evidence.Previous.Route.Content["returned_mutation"] = true
 	evidence.Publications[0].Parent.Content["returned_mutation"] = true
 	unchanged, err := json.Marshal(a)
-	if err != nil || string(source) != string(unchanged) {
-		t.Fatal("decoded evidence mutation changed source", err)
-	}
+	testkit.Require(t, !(err != nil || string(source) != string(unchanged)), "decoded evidence mutation changed source", err)
 }
 
 func TestDNSDependencyDecodePreservesTypedViewsAndErrors(t *testing.T) {
@@ -107,30 +98,20 @@ func TestDNSDependencyDecodePreservesTypedViewsAndErrors(t *testing.T) {
 			}
 			var cost platformconfig.DNSDependencyDecodeCost
 			observed, observedErr := platformconfig.DecodeDNSRouteDependencyEvidenceObserved(a, &cost)
-			if fmt.Sprint(oldErr) != fmt.Sprint(observedErr) || !reflect.DeepEqual(want, observed) || cost.Attempts != 1 || (cost.Rejected == 1) != (oldErr != nil) {
-				t.Fatalf("observed decoder changed results or rejection: cost=%+v old=%v observed=%v", cost, oldErr, observedErr)
-			}
+			testkit.Requiref(t, !(fmt.Sprint(oldErr) != fmt.Sprint(observedErr) || !reflect.DeepEqual(want, observed) || cost.Attempts != 1 || (cost.Rejected == 1) != (oldErr != nil)), "observed decoder changed results or rejection: cost=%+v old=%v observed=%v", cost, oldErr, observedErr)
 			for _, us := range []int64{cost.EnvelopeEncodeUS, cost.EnvelopeDecodeUS, cost.CellPublicationsUS, cost.PreviousDecodeUS, cost.PreviousValidationUS, cost.SourceDependenciesUS, cost.AliasFallbackUS} {
-				if us < 0 {
-					t.Fatal("negative stage duration", cost)
-				}
+				testkit.Require(t, us >= 0, "negative stage duration", cost)
 			}
 			// Alias compatibility keeps its entire original path. Its time
 			// must not be misreported as canonical typed-stage work.
-			if cost.AliasFallbacks != 0 && (cost.AliasFallbacks != 1 || cost.EnvelopeDecodeUS != 0 || cost.CellPublicationsUS != 0 || cost.PreviousDecodeUS != 0 || cost.PreviousValidationUS != 0 || cost.SourceDependenciesUS != 0) {
-				t.Fatal("alias work mixed with canonical stages", cost)
-			}
+			testkit.Require(t, !(cost.AliasFallbacks != 0 && (cost.AliasFallbacks != 1 || cost.EnvelopeDecodeUS != 0 || cost.CellPublicationsUS != 0 || cost.PreviousDecodeUS != 0 || cost.PreviousValidationUS != 0 || cost.SourceDependenciesUS != 0)), "alias work mixed with canonical stages", cost)
 			after, _ := json.Marshal(a)
-			if string(before) != string(after) {
-				t.Fatal("immutable input was mutated")
-			}
+			testkit.Require(t, string(before) == string(after), "immutable input was mutated")
 		}
 		clone := func(t *testing.T) model.PlatformArtifact {
 			t.Helper()
 			var a model.PlatformArtifact
-			if err := json.Unmarshal(encoded, &a); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, json.Unmarshal(encoded, &a))
 			return a
 		}
 		t.Run(fmt.Sprintf("transition-%t/valid", transition), func(t *testing.T) { check(t, clone(t)) })
@@ -175,8 +156,6 @@ func TestDNSDependencyDecodePreservesTypedViewsAndErrors(t *testing.T) {
 		a := model.PlatformArtifact{Content: content}
 		want, oldErr := independentDNSDependencyEvidence(a)
 		got, newErr := platformconfig.DecodeDNSRouteDependencyEvidence(a)
-		if fmt.Sprint(oldErr) != fmt.Sprint(newErr) || !reflect.DeepEqual(want, got) {
-			t.Fatalf("ordinary envelope changed: old=%v new=%v", oldErr, newErr)
-		}
+		testkit.Requiref(t, !(fmt.Sprint(oldErr) != fmt.Sprint(newErr) || !reflect.DeepEqual(want, got)), "ordinary envelope changed: old=%v new=%v", oldErr, newErr)
 	}
 }

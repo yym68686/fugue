@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestAppMemoryResizeFencesMutationsAndPreservesVerifiedTarget(t *testing.T) {
@@ -17,9 +18,7 @@ func TestAppMemoryResizeFencesMutationsAndPreservesVerifiedTarget(t *testing.T) 
 	desired.Image = "registry.example/unrelated:other"
 	op, err := s.CreateAppRequestResizeOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeAppMemoryResize, DesiredSpec: &desired}, app.Spec)
 	mustNoErr(t, err)
-	if op.DesiredSpec.Resources.CPUMilliCores != 100 || op.DesiredSpec.Resources.MemoryLimitMebibytes != 256 || op.DesiredSpec.Image != app.Spec.Image {
-		t.Fatal("accepted unrelated mutation")
-	}
+	testkit.Require(t, !(op.DesiredSpec.Resources.CPUMilliCores != 100 || op.DesiredSpec.Resources.MemoryLimitMebibytes != 256 || op.DesiredSpec.Image != app.Spec.Image), "accepted unrelated mutation")
 	if _, err := s.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec}); !errors.Is(err, ErrConflict) {
 		t.Fatal("concurrent deploy", err)
 	}
@@ -35,15 +34,9 @@ func TestAppMemoryResizeFencesMutationsAndPreservesVerifiedTarget(t *testing.T) 
 		t.Fatal(err)
 	}
 	actual, _ := s.GetApp(app.ID)
-	if actual.Spec.Resources.MemoryMebibytes != 96 || actual.Spec.MemoryRequestTemplateMebibytes == nil || *actual.Spec.MemoryRequestTemplateMebibytes != 128 || !reflect.DeepEqual(actual.Status, app.Status) {
-		t.Fatal("verified target/status lost")
-	}
+	testkit.Require(t, !(actual.Spec.Resources.MemoryMebibytes != 96 || actual.Spec.MemoryRequestTemplateMebibytes == nil || *actual.Spec.MemoryRequestTemplateMebibytes != 128 || !reflect.DeepEqual(actual.Status, app.Status)), "verified target/status lost")
 	observed, err := s.SyncObservedManagedAppBaseline(app.ID, app.Spec, nil)
-	if err != nil || observed.Spec.Resources.MemoryMebibytes != 96 || observed.Spec.MemoryRequestTemplateMebibytes == nil {
-		t.Fatal("stale observation reverted verified request", err)
-	}
+	testkit.Require(t, !(err != nil || observed.Spec.Resources.MemoryMebibytes != 96 || observed.Spec.MemoryRequestTemplateMebibytes == nil), "stale observation reverted verified request", err)
 	deploy, err := s.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &observed.Spec})
-	if err != nil || deploy.DesiredSpec.MemoryRequestTemplateMebibytes != nil || deploy.DesiredSpec.Resources.MemoryMebibytes != 96 {
-		t.Fatal("normal release did not fold verified memory", err)
-	}
+	testkit.Require(t, !(err != nil || deploy.DesiredSpec.MemoryRequestTemplateMebibytes != nil || deploy.DesiredSpec.Resources.MemoryMebibytes != 96), "normal release did not fold verified memory", err)
 }

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestReleaseGuardStatusDetectsPlatformConsumerDrift(t *testing.T) {
@@ -42,12 +43,8 @@ func TestReleaseGuardStatusDetectsPlatformConsumerDrift(t *testing.T) {
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/release-guard/status", platformAdminKey, nil, http.StatusOK)
 	var response model.ReleaseGuardStatusResponse
 	mustDecodeJSON(t, recorder, &response)
-	if response.Status.PlatformConsumerDrift != 1 || !response.Status.BlockRollout {
-		t.Fatalf("expected consumer drift to block rollout, got %+v", response.Status)
-	}
-	if !stringSliceContains(response.Status.BlockedReasons, "platform consumer generation drift: 1") {
-		t.Fatalf("expected drift blocked reason, got %+v", response.Status.BlockedReasons)
-	}
+	testkit.Requiref(t, !(response.Status.PlatformConsumerDrift != 1 || !response.Status.BlockRollout), "expected consumer drift to block rollout, got %+v", response.Status)
+	testkit.Requiref(t, stringSliceContains(response.Status.BlockedReasons, "platform consumer generation drift: 1"), "expected drift blocked reason, got %+v", response.Status.BlockedReasons)
 }
 
 func TestReleaseGuardAutonomyBlockedReasonsExposeHardFailures(t *testing.T) {
@@ -62,22 +59,14 @@ func TestReleaseGuardAutonomyBlockedReasonsExposeHardFailures(t *testing.T) {
 		},
 	}
 	reasons := releaseGuardAutonomyBlockedReasons(autonomy)
-	if !stringSliceContains(reasons, "platform autonomy registry failed: error_class=connection_refused") {
-		t.Fatalf("expected registry blocker, got %+v", reasons)
-	}
-	if !stringSliceContains(reasons, "platform autonomy headscale failed: error_class=timeout") {
-		t.Fatalf("expected headscale blocker, got %+v", reasons)
-	}
+	testkit.Requiref(t, stringSliceContains(reasons, "platform autonomy registry failed: error_class=connection_refused"), "expected registry blocker, got %+v", reasons)
+	testkit.Requiref(t, stringSliceContains(reasons, "platform autonomy headscale failed: error_class=timeout"), "expected headscale blocker, got %+v", reasons)
 	for _, reason := range reasons {
-		if strings.Contains(reason, "node_policy") {
-			t.Fatalf("soft autonomy failures must not be reported as rollout blockers: %+v", reasons)
-		}
+		testkit.Requiref(t, !strings.Contains(reason, "node_policy"), "soft autonomy failures must not be reported as rollout blockers: %+v", reasons)
 	}
 	steps := releaseGuardRecommendedSteps(true, reasons)
 	for _, step := range steps {
-		if strings.Contains(step, "release guard passed") {
-			t.Fatalf("blocked release guard must not recommend continuing rollout: %+v", steps)
-		}
+		testkit.Requiref(t, !strings.Contains(step, "release guard passed"), "blocked release guard must not recommend continuing rollout: %+v", steps)
 	}
 }
 
@@ -96,25 +85,17 @@ func TestReleaseGuardAutonomyBlockedReasonsClassifyStoreInvariants(t *testing.T)
 		},
 	}
 	reasons := releaseGuardAutonomyBlockedReasons(autonomy)
-	if !stringSliceContains(reasons, "control plane store blocked rollout: failed_invariants=permission_verification") {
-		t.Fatalf("expected exact failed store invariant, got %+v", reasons)
-	}
-	if strings.Contains(strings.Join(reasons, " "), "secret-value") {
-		t.Fatalf("blocked reasons must not copy raw store messages: %+v", reasons)
-	}
+	testkit.Requiref(t, stringSliceContains(reasons, "control plane store blocked rollout: failed_invariants=permission_verification"), "expected exact failed store invariant, got %+v", reasons)
+	testkit.Requiref(t, !strings.Contains(strings.Join(reasons, " "), "secret-value"), "blocked reasons must not copy raw store messages: %+v", reasons)
 }
 
 func TestReleaseGuardAutonomyBlockedReasonsFailClosedOnInconsistentStatus(t *testing.T) {
 	t.Parallel()
 
 	reasons := releaseGuardAutonomyBlockedReasons(&model.PlatformAutonomyStatus{BlockRollout: true})
-	if !stringSliceContains(reasons, "platform autonomy reported block_rollout=true without a failing blocking check") {
-		t.Fatalf("expected classified invariant failure, got %+v", reasons)
-	}
+	testkit.Requiref(t, stringSliceContains(reasons, "platform autonomy reported block_rollout=true without a failing blocking check"), "expected classified invariant failure, got %+v", reasons)
 	steps := releaseGuardRecommendedSteps(true, reasons)
-	if len(steps) == 0 || strings.Contains(strings.Join(steps, " "), "continue normal rollout") {
-		t.Fatalf("inconsistent blocked status must remain fail closed, got %+v", steps)
-	}
+	testkit.Requiref(t, !(len(steps) == 0 || strings.Contains(strings.Join(steps, " "), "continue normal rollout")), "inconsistent blocked status must remain fail closed, got %+v", steps)
 }
 
 func TestPlatformSafetyKernelTreatsForcePublishAsBoundedSoftOverride(t *testing.T) {
@@ -185,9 +166,7 @@ func TestReleaseGuardStatusIncludesExplicitReleaseSignals(t *testing.T) {
 	validate := mustJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+created.Artifact.ID+"/validate", platformAdminKey, model.PlatformArtifactValidateRequest{DryRun: false}, http.StatusOK)
 	var validation model.PlatformArtifactValidationResponse
 	mustDecodeJSON(t, validate, &validation)
-	if !validation.Pass {
-		t.Fatalf("expected release guard policy validation to pass, got %+v", validation.Results)
-	}
+	testkit.Requiref(t, validation.Pass, "expected release guard policy validation to pass, got %+v", validation.Results)
 
 	seedVerifiedPlatformArtifactAPI(t, server, platformAdminKey, created.Artifact.ID)
 	releaseAndVerifyFullPlatformArtifactAPI(t, server, platformAdminKey, created.Artifact.ID)
@@ -198,12 +177,8 @@ func TestReleaseGuardStatusIncludesExplicitReleaseSignals(t *testing.T) {
 	if len(response.Status.ReleaseSignals) != 1 || response.Status.ReleaseSignals[0].ID != "sig_missing_app" {
 		t.Fatalf("expected release guard status to include active signal, got %+v", response.Status.ReleaseSignals)
 	}
-	if !response.Status.BlockRollout {
-		t.Fatalf("expected missing hard-gated release signal to block rollout, got %+v", response.Status)
-	}
-	if !stringSliceContains(response.Status.BlockedReasons, "release_signal_observed: release signal sig_missing_app did not match any current robustness check") {
-		t.Fatalf("expected release signal blocked reason, got %+v", response.Status.BlockedReasons)
-	}
+	testkit.Requiref(t, response.Status.BlockRollout, "expected missing hard-gated release signal to block rollout, got %+v", response.Status)
+	testkit.Requiref(t, stringSliceContains(response.Status.BlockedReasons, "release_signal_observed: release signal sig_missing_app did not match any current robustness check"), "expected release signal blocked reason, got %+v", response.Status.BlockedReasons)
 }
 
 func TestGatePolicyRegistryPromotionAndReleaseGuard(t *testing.T) {
@@ -231,26 +206,18 @@ func TestGatePolicyRegistryPromotionAndReleaseGuard(t *testing.T) {
 	mustStatus(t, promoted, http.StatusOK)
 	var promotion model.GatePolicyPromotionResponse
 	mustDecodeJSON(t, promoted, &promotion)
-	if promotion.Policy.Mode != model.GatePolicyModeCanary || promotion.Artifact.ArtifactKind != model.PlatformArtifactKindGatePolicyRegistry || promotion.Release.ID == "" {
-		t.Fatalf("unexpected gate promotion response: %+v", promotion)
-	}
-	if promotion.Release.ReleaseChannel != model.PlatformArtifactReleaseChannelShadow {
-		t.Fatalf("first gate policy artifact must bootstrap through shadow, got %+v", promotion.Release)
-	}
+	testkit.Requiref(t, !(promotion.Policy.Mode != model.GatePolicyModeCanary || promotion.Artifact.ArtifactKind != model.PlatformArtifactKindGatePolicyRegistry || promotion.Release.ID == ""), "unexpected gate promotion response: %+v", promotion)
+	testkit.Requiref(t, promotion.Release.ReleaseChannel == model.PlatformArtifactReleaseChannelShadow, "first gate policy artifact must bootstrap through shadow, got %+v", promotion.Release)
 	verifyPlatformArtifactReleaseAPI(t, server, platformAdminKey, promotion.Release, true)
 	activeGate := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/gates/node.kube_proxy_rules", platformAdminKey, nil, http.StatusOK)
 	var activeGateResponse model.GatePolicyResponse
 	mustDecodeJSON(t, activeGate, &activeGateResponse)
-	if activeGateResponse.Policy.Mode != model.GatePolicyModeCanary {
-		t.Fatalf("verified gate policy did not become active: %+v", activeGateResponse.Policy)
-	}
+	testkit.Requiref(t, activeGateResponse.Policy.Mode == model.GatePolicyModeCanary, "verified gate policy did not become active: %+v", activeGateResponse.Policy)
 
 	statusRecorder := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/release-guard/status", platformAdminKey, nil, http.StatusOK)
 	var status model.ReleaseGuardStatusResponse
 	mustDecodeJSON(t, statusRecorder, &status)
-	if status.Status.GatePolicyCount == 0 || status.Status.EnforcedGateCount == 0 {
-		t.Fatalf("expected release guard to include gate policy counts, got %+v", status.Status)
-	}
+	testkit.Requiref(t, !(status.Status.GatePolicyCount == 0 || status.Status.EnforcedGateCount == 0), "expected release guard to include gate policy counts, got %+v", status.Status)
 	if len(status.Status.GatePolicyViolations) != 0 {
 		t.Fatalf("expected valid gate policy registry, got violations %+v", status.Status.GatePolicyViolations)
 	}
@@ -274,12 +241,8 @@ func TestEdgeRouteInventoryBlastRadiusKeepsLastHealthyGroups(t *testing.T) {
 	afterIDs := map[string][]string{}
 
 	healthy, ids := applyEdgeRouteInventoryBlastRadiusCap(beforeHealthy, beforeIDs, afterHealthy, afterIDs)
-	if !healthy["edge-group-country-us"] || !healthy["edge-group-country-jp"] {
-		t.Fatalf("blast-radius cap must preserve previously healthy edge groups, got healthy=%v ids=%v", healthy, ids)
-	}
-	if !stringSliceContains(ids["edge-group-country-us"], "edge-us-1") || !stringSliceContains(ids["edge-group-country-jp"], "edge-jp-1") {
-		t.Fatalf("blast-radius cap must preserve previous healthy edge ids, got %+v", ids)
-	}
+	testkit.Requiref(t, !(!healthy["edge-group-country-us"] || !healthy["edge-group-country-jp"]), "blast-radius cap must preserve previously healthy edge groups, got healthy=%v ids=%v", healthy, ids)
+	testkit.Requiref(t, !(!stringSliceContains(ids["edge-group-country-us"], "edge-us-1") || !stringSliceContains(ids["edge-group-country-jp"], "edge-jp-1")), "blast-radius cap must preserve previous healthy edge ids, got %+v", ids)
 }
 
 func TestTrafficSafetyExplainReportsUnroutedHostname(t *testing.T) {
@@ -290,13 +253,7 @@ func TestTrafficSafetyExplainReportsUnroutedHostname(t *testing.T) {
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/traffic-safety/explain/missing.fugue.pro", platformAdminKey, nil, http.StatusOK)
 	var response model.TrafficSafetyExplainResponse
 	mustDecodeJSON(t, recorder, &response)
-	if response.State.Pass || response.State.RouteExplain.ServingMode != "unrouted" {
-		t.Fatalf("expected unrouted traffic safety failure, got %+v", response.State)
-	}
-	if response.State.EvaluationScope != "inventory_and_route_policy" || response.State.PublicDNSVerification != "not_evaluated" || response.State.ConsumerProofVerification != "see_route_explain" {
-		t.Fatal("traffic safety hid its evidence scope", response.State)
-	}
-	if !stringSliceContains(response.State.Blockers, "hostname has no generated edge route") {
-		t.Fatalf("expected unrouted blocker, got %+v", response.State.Blockers)
-	}
+	testkit.Requiref(t, !(response.State.Pass || response.State.RouteExplain.ServingMode != "unrouted"), "expected unrouted traffic safety failure, got %+v", response.State)
+	testkit.Require(t, !(response.State.EvaluationScope != "inventory_and_route_policy" || response.State.PublicDNSVerification != "not_evaluated" || response.State.ConsumerProofVerification != "see_route_explain"), "traffic safety hid its evidence scope", response.State)
+	testkit.Requiref(t, stringSliceContains(response.State.Blockers, "hostname has no generated edge route"), "expected unrouted blocker, got %+v", response.State.Blockers)
 }

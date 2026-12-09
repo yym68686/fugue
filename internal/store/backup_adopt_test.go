@@ -11,6 +11,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 )
 
 func adoptionTestBackend(t *testing.T, s *Store) model.BackupBackend {
@@ -26,9 +27,7 @@ func TestAdoptBackupArtifactPostgresIntegration(t *testing.T) {
 		t.Skip("set FUGUE_TEST_DATABASE_URL for disposable Postgres integration")
 	}
 	u, err := url.Parse(address)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("requires disposable loopback fugue_test database")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires disposable loopback fugue_test database")
 	s := New(address)
 	if err := s.Init(); err != nil {
 		mustNoErr(t, schemamigrate.MigrateEdgeInstanceFencing(context.Background(), address))
@@ -49,14 +48,10 @@ func TestAdoptBackupArtifactPostgresIntegration(t *testing.T) {
 	created, err := s.AdoptBackupArtifact(artifact, run)
 	mustNoErr(t, err)
 	defer s.db.Exec(`DELETE FROM fugue_backup_artifacts WHERE id=$1`, created.ID)
-	if !created.Protected || created.AppID != "" {
-		t.Fatalf("invalid platform artifact %+v", created)
-	}
+	testkit.Requiref(t, !(!created.Protected || created.AppID != ""), "invalid platform artifact %+v", created)
 	if _, err := s.AdoptBackupArtifact(artifact, run); !errors.Is(err, ErrConflict) {
 		t.Fatalf("duplicate accepted: %v", err)
 	}
 	updated, err := s.GetBackupRun(run.ID, "", true)
-	if err != nil || updated.Status != model.BackupRunStatusFailed || updated.ErrorMessage != run.ErrorMessage || updated.ArtifactCount != 1 || updated.BytesWritten != 1000 || updated.LogicalBytes != 4096 {
-		t.Fatalf("run=%+v error=%v", updated, err)
-	}
+	testkit.Requiref(t, !(err != nil || updated.Status != model.BackupRunStatusFailed || updated.ErrorMessage != run.ErrorMessage || updated.ArtifactCount != 1 || updated.BytesWritten != 1000 || updated.LogicalBytes != 4096), "run=%+v error=%v", updated, err)
 }

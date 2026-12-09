@@ -1,6 +1,7 @@
 package runtime
 
 import "testing"
+import "fugue/internal/testkit"
 
 func TestObjectAPIPathSupportsNetworkPolicy(t *testing.T) {
 	path, err := ObjectAPIPath("tenant-demo", map[string]any{
@@ -13,9 +14,7 @@ func TestObjectAPIPathSupportsNetworkPolicy(t *testing.T) {
 	mustNoErr(t, err)
 
 	want := "/apis/networking.k8s.io/v1/namespaces/tenant-demo/networkpolicies/app-demo-net"
-	if path != want {
-		t.Fatalf("unexpected network policy API path %q, want %q", path, want)
-	}
+	testkit.Requiref(t, path == want, "unexpected network policy API path %q, want %q", path, want)
 }
 
 func TestObjectAPIPathSupportsRoleAndRoleBinding(t *testing.T) {

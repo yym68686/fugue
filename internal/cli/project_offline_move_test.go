@@ -12,14 +12,13 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestOfflineMoveWaitsForDelayedReadModelConvergence(t *testing.T) {
 	reads := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
-			t.Fatal("convergence wait mutated state")
-		}
+		testkit.Require(t, r.Method == http.MethodGet, "convergence wait mutated state")
 		reads++
 		app := model.App{ID: "app_fixture", Spec: model.AppSpec{RuntimeID: "target", Replicas: 1}, Status: model.AppStatus{CurrentRuntimeID: "source", CurrentReplicas: 0}}
 		if reads >= 3 {
@@ -32,9 +31,7 @@ func TestOfflineMoveWaitsForDelayedReadModelConvergence(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	mustNoErr(t, waitOfflineProjectAppConvergence(ctx, &Client{baseURL: server.URL, httpClient: server.Client()}, "app_fixture", "target", 1, time.Millisecond))
-	if reads != 3 {
-		t.Fatal("did not wait for the observed replica", reads)
-	}
+	testkit.Require(t, reads == 3, "did not wait for the observed replica", reads)
 }
 
 func TestProjectOfflineMovePreflightsThenWaitsForDatabaseAndCopiesStoppedApp(t *testing.T) {
@@ -106,24 +103,16 @@ func TestProjectOfflineMovePreflightsThenWaitsForDatabaseAndCopiesStoppedApp(t *
 			project := model.Project{ID: app.ProjectID, TenantID: app.TenantID, Name: "demo"}
 			err := cli.moveProjectWithOfflineRecovery(client, project, []model.App{app}, []model.BackingService{service}, "target", opts)
 			if blocked {
-				if err == nil {
-					t.Fatal("blocked preflight was accepted")
-				}
-				if !reflect.DeepEqual(calls, []string{"service-preflight", "app-preflight"}) {
-					t.Fatalf("mutation after failed preflight: %v", calls)
-				}
+				testkit.Require(t, err != nil, "blocked preflight was accepted")
+				testkit.Requiref(t, reflect.DeepEqual(calls, []string{"service-preflight", "app-preflight"}), "mutation after failed preflight: %v", calls)
 				return
 			}
 			mustNoErr(t, err)
 			want := []string{"service-preflight", "app-preflight", "service-apply", "service-wait", "app-preflight", "app-apply", "app-wait"}
-			if !reflect.DeepEqual(calls, want) {
-				t.Fatalf("got calls=%v want=%v", calls, want)
-			}
+			testkit.Requiref(t, reflect.DeepEqual(calls, want), "got calls=%v want=%v", calls, want)
 			calls = nil
 			mustNoErr(t, cli.moveProjectWithOfflineRecovery(client, project, []model.App{app}, []model.BackingService{service}, "target", opts))
-			if len(calls) != 0 {
-				t.Fatalf("successful rerun performed operations: %v", calls)
-			}
+			testkit.Requiref(t, len(calls) == 0, "successful rerun performed operations: %v", calls)
 		})
 	}
 }
@@ -158,9 +147,7 @@ func TestOfflineMoveResumesColdEndpointAfterTargetWasPersisted(t *testing.T) {
 	c := &CLI{stdout: &out, stderr: &errout, root: rootOptions{JSONOutput: true}}
 	client := &Client{baseURL: server.URL, httpClient: server.Client()}
 	mustNoErr(t, c.moveProjectWithOfflineRecovery(client, model.Project{ID: "project_test", Name: "demo"}, nil, []model.BackingService{service}, "target", projectMoveCommandOptions{Wait: true, RecoverOffline: true, StorageClass: "cloneable"}))
-	if !reflect.DeepEqual(calls, []string{"preflight", "resume", "verify"}) {
-		t.Fatalf("skipped incomplete cutover: %v", calls)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(calls, []string{"preflight", "resume", "verify"}), "skipped incomplete cutover: %v", calls)
 }
 
 func TestOfflineMoveDoesNotSkipObservedTargetWithUncommittedIntent(t *testing.T) {
@@ -174,9 +161,7 @@ func TestOfflineMoveDoesNotSkipObservedTargetWithUncommittedIntent(t *testing.T)
 		}
 		var body map[string]any
 		json.NewDecoder(r.Body).Decode(&body)
-		if body["dry_run"] != true {
-			t.Fatal("dry-run queued a mutation")
-		}
+		testkit.Require(t, body["dry_run"] == true, "dry-run queued a mutation")
 		preflights++
 		json.NewEncoder(w).Encode(map[string]any{"impact": model.AppMoveImpact{AppID: app.ID, Pass: true}})
 	}))

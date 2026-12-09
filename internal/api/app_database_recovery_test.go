@@ -9,6 +9,7 @@ import (
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/storagerecovery"
+	"fugue/internal/testkit"
 )
 
 func TestDatabaseRecoveryAuthorizationDryRunAndIdempotency(t *testing.T) {
@@ -25,9 +26,7 @@ func TestDatabaseRecoveryAuthorizationDryRunAndIdempotency(t *testing.T) {
 	mustJSONRequest(t, server, http.MethodPost, path, key, map[string]any{"dry_run": false}, http.StatusForbidden)
 	mustJSONRequest(t, server, http.MethodPost, path, "bootstrap-test", map[string]any{}, http.StatusOK)
 	ops, err := s.ListOperationsByApp(tenant.ID, true, app.ID)
-	if err != nil || len(ops) != 0 {
-		t.Fatalf("dry run mutated state: %v %v", ops, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(ops) != 0), "dry run mutated state: %v %v", ops, err)
 	type result struct {
 		code int
 		body []byte
@@ -49,32 +48,22 @@ func TestDatabaseRecoveryAuthorizationDryRunAndIdempotency(t *testing.T) {
 	var operationID string
 	accepted := 0
 	for result := range responses {
-		if result.code != http.StatusAccepted {
-			t.Fatalf("apply: %d %s", result.code, result.body)
-		}
+		testkit.Requiref(t, result.code == http.StatusAccepted, "apply: %d %s", result.code, result.body)
 		var response struct {
 			Operation model.Operation `json:"operation"`
 			Resumed   bool            `json:"resumed"`
 		}
 		mustNoErr(t, json.Unmarshal(result.body, &response))
-		if response.Operation.ID == "" || response.Operation.Type != storagerecovery.OperationType {
-			t.Fatalf("unexpected operation type %s", response.Operation.Type)
-		}
-		if operationID != "" && response.Operation.ID != operationID {
-			t.Fatal("retry created a second recovery")
-		}
+		testkit.Requiref(t, !(response.Operation.ID == "" || response.Operation.Type != storagerecovery.OperationType), "unexpected operation type %s", response.Operation.Type)
+		testkit.Require(t, !(operationID != "" && response.Operation.ID != operationID), "retry created a second recovery")
 		operationID = response.Operation.ID
 		if !response.Resumed {
 			accepted++
 		}
 	}
-	if accepted != 1 {
-		t.Fatalf("expected one initial acceptance, got %d", accepted)
-	}
+	testkit.Requiref(t, accepted == 1, "expected one initial acceptance, got %d", accepted)
 	ops, err = s.ListOperationsByApp(tenant.ID, true, app.ID)
-	if err != nil || len(ops) != 1 || ops[0].ID != operationID {
-		t.Fatalf("recovery operation was not unique: %v %v", ops, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(ops) != 1 || ops[0].ID != operationID), "recovery operation was not unique: %v %v", ops, err)
 	events, err := s.ListAuditEvents(tenant.ID, false, 100)
 	mustNoErr(t, err)
 	recoveryAudits := 0
@@ -83,8 +72,6 @@ func TestDatabaseRecoveryAuthorizationDryRunAndIdempotency(t *testing.T) {
 			recoveryAudits++
 		}
 	}
-	if recoveryAudits != 1 {
-		t.Fatalf("expected one recovery acceptance audit, got %d", recoveryAudits)
-	}
+	testkit.Requiref(t, recoveryAudits == 1, "expected one recovery acceptance audit, got %d", recoveryAudits)
 	mustJSONRequest(t, server, http.MethodPost, path, "bootstrap-test", map[string]any{"dry_run": false, "target_node_name": "different-node"}, http.StatusConflict)
 }

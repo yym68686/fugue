@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -30,9 +31,7 @@ func TestOutputCompatibilityAppStatusJSONBaseline(t *testing.T) {
 
 	stdout, stderr := runOutputCompatibilityCommand(t, "--base-url", server.URL, "--token", "token", "--json", "app", "status", "demo")
 	assertNoANSI(t, "app status --json stdout", stdout)
-	if stderr != "" {
-		t.Fatalf("expected app status --json stderr to stay quiet, got %q", stderr)
-	}
+	testkit.Requiref(t, stderr == "", "expected app status --json stderr to stay quiet, got %q", stderr)
 	var payload struct {
 		App struct {
 			ID     string `json:"id"`
@@ -48,9 +47,7 @@ func TestOutputCompatibilityAppStatusJSONBaseline(t *testing.T) {
 		} `json:"active_operations"`
 	}
 	decodeJSONOutput(t, stdout, &payload)
-	if payload.App.ID != "app_123" || payload.App.Name != "demo" || payload.App.Status.Phase != "ready" || payload.App.Status.CurrentReplicas != 2 {
-		t.Fatalf("unexpected app status payload %+v", payload.App)
-	}
+	testkit.Requiref(t, !(payload.App.ID != "app_123" || payload.App.Name != "demo" || payload.App.Status.Phase != "ready" || payload.App.Status.CurrentReplicas != 2), "unexpected app status payload %+v", payload.App)
 	if len(payload.ActiveOperations) != 1 || payload.ActiveOperations[0].ID != "op_running" || payload.ActiveOperations[0].Status != "running" {
 		t.Fatalf("unexpected active operations %+v", payload.ActiveOperations)
 	}
@@ -64,9 +61,7 @@ func TestOutputCompatibilityAppOverviewJSONBaseline(t *testing.T) {
 
 	stdout, stderr := runOutputCompatibilityCommand(t, "--base-url", server.URL, "--token", "token", "--json", "app", "overview", "demo")
 	assertNoANSI(t, "app overview --json stdout", stdout)
-	if stderr != "" {
-		t.Fatalf("expected app overview --json stderr to stay quiet, got %q", stderr)
-	}
+	testkit.Requiref(t, stderr == "", "expected app overview --json stderr to stay quiet, got %q", stderr)
 	var payload map[string]any
 	decodeJSONOutput(t, stdout, &payload)
 	for _, key := range []string{"app", "bindings", "backing_services", "operations"} {
@@ -75,9 +70,7 @@ func TestOutputCompatibilityAppOverviewJSONBaseline(t *testing.T) {
 		}
 	}
 	for _, leaked := range []string{"repo-token-123", "db-secret-123", "operation-secret-123", "binding-secret-123"} {
-		if strings.Contains(stdout, leaked) {
-			t.Fatalf("expected app overview JSON to redact %q, got %q", leaked, stdout)
-		}
+		testkit.Requiref(t, !strings.Contains(stdout, leaked), "expected app overview JSON to redact %q, got %q", leaked, stdout)
 	}
 }
 
@@ -98,9 +91,7 @@ func TestOutputCompatibilityAppDiagnoseJSONBaseline(t *testing.T) {
 
 	stdout, stderr := runOutputCompatibilityCommand(t, "--base-url", server.URL, "--token", "token", "--json", "app", "diagnose", "demo")
 	assertNoANSI(t, "app diagnose --json stdout", stdout)
-	if stderr != "" {
-		t.Fatalf("expected app diagnose --json stderr to stay quiet, got %q", stderr)
-	}
+	testkit.Requiref(t, stderr == "", "expected app diagnose --json stderr to stay quiet, got %q", stderr)
 	var payload struct {
 		Diagnosis struct {
 			Category       string   `json:"category"`
@@ -132,9 +123,7 @@ func TestOutputCompatibilityOperationExplainJSONBaseline(t *testing.T) {
 
 	stdout, stderr := runOutputCompatibilityCommand(t, "--base-url", server.URL, "--token", "token", "--json", "operation", "explain", "op_123")
 	assertNoANSI(t, "operation explain --json stdout", stdout)
-	if stderr != "" {
-		t.Fatalf("expected operation explain --json stderr to stay quiet, got %q", stderr)
-	}
+	testkit.Requiref(t, stderr == "", "expected operation explain --json stderr to stay quiet, got %q", stderr)
 	var payload struct {
 		Operation struct {
 			ID     string `json:"id"`
@@ -146,9 +135,7 @@ func TestOutputCompatibilityOperationExplainJSONBaseline(t *testing.T) {
 		} `json:"diagnosis"`
 	}
 	decodeJSONOutput(t, stdout, &payload)
-	if payload.Operation.ID != "op_123" || payload.Operation.Type != "import" || payload.Operation.Status != "failed" || payload.Diagnosis.Category != "builder-no-eligible-nodes" {
-		t.Fatalf("unexpected operation explain JSON %+v", payload)
-	}
+	testkit.Requiref(t, !(payload.Operation.ID != "op_123" || payload.Operation.Type != "import" || payload.Operation.Status != "failed" || payload.Diagnosis.Category != "builder-no-eligible-nodes"), "unexpected operation explain JSON %+v", payload)
 }
 
 func TestOutputCompatibilityProjectOverviewJSONBaseline(t *testing.T) {
@@ -176,9 +163,7 @@ func TestOutputCompatibilityProjectOverviewJSONBaseline(t *testing.T) {
 
 	stdout, stderr := runOutputCompatibilityCommand(t, "--base-url", server.URL, "--token", "token", "--json", "project", "overview", "demo")
 	assertNoANSI(t, "project overview --json stdout", stdout)
-	if stderr != "" {
-		t.Fatalf("expected project overview --json stderr to stay quiet, got %q", stderr)
-	}
+	testkit.Requiref(t, stderr == "", "expected project overview --json stderr to stay quiet, got %q", stderr)
 	var payload map[string]any
 	decodeJSONOutput(t, stdout, &payload)
 	for _, key := range []string{"project", "summary", "status", "services", "domains", "databases"} {
@@ -243,9 +228,7 @@ func TestOutputCompatibilityCopySensitiveTextStaysPlainAndRawWhereExpected(t *te
 			stdout, _ := runOutputCompatibilityCommand(t, tc.args...)
 			assertNoANSI(t, tc.name+" stdout", stdout)
 			for _, want := range tc.wantStdout {
-				if !strings.Contains(stdout, want) {
-					t.Fatalf("expected stdout to contain %q, got %q", want, stdout)
-				}
+				testkit.Requiref(t, strings.Contains(stdout, want), "expected stdout to contain %q, got %q", want, stdout)
 			}
 		})
 	}
@@ -261,18 +244,12 @@ func TestOutputCompatibilityDiagnosticBundleRedactsByDefault(t *testing.T) {
 	stdout, _ := runOutputCompatibilityCommand(t, "--base-url", server.URL, "--token", "token", "--json", "debug", "bundle", "demo", "--request-id", "req-123", "--archive", archivePath)
 	assertNoANSI(t, "debug bundle --json stdout", stdout)
 	for _, want := range []string{`"schema_version": "fugue.debug-bundle.v1"`, `"redacted": true`} {
-		if !strings.Contains(stdout, want) {
-			t.Fatalf("expected debug bundle stdout to contain %q, got %q", want, stdout)
-		}
+		testkit.Requiref(t, strings.Contains(stdout, want), "expected debug bundle stdout to contain %q, got %q", want, stdout)
 	}
 	backupStatus := readZipEntryForTest(t, archivePath, "backup-status.json")
-	if !strings.Contains(backupStatus, redactedSecretValue) {
-		t.Fatalf("expected backup status to contain redacted markers, got %s", backupStatus)
-	}
+	testkit.Requiref(t, strings.Contains(backupStatus, redactedSecretValue), "expected backup status to contain redacted markers, got %s", backupStatus)
 	for _, leaked := range []string{"fugue-backups/private", "secret-sha256", "secret-manifest-digest", "backup_backend_private"} {
-		if strings.Contains(backupStatus, leaked) {
-			t.Fatalf("expected backup status to redact %q, got %s", leaked, backupStatus)
-		}
+		testkit.Requiref(t, !strings.Contains(backupStatus, leaked), "expected backup status to redact %q, got %s", leaked, backupStatus)
 	}
 }
 
@@ -301,19 +278,13 @@ func TestTerminalModeFlagsValidate(t *testing.T) {
 
 	stdout, stderr := runOutputCompatibilityCommand(t, "--color", "never", "--interactive", "never", "--json", "version")
 	assertNoANSI(t, "version --json stdout", stdout)
-	if stderr != "" {
-		t.Fatalf("expected valid terminal modes to keep stderr quiet, got %q", stderr)
-	}
+	testkit.Requiref(t, stderr == "", "expected valid terminal modes to keep stderr quiet, got %q", stderr)
 
 	var invalidStdout bytes.Buffer
 	var invalidStderr bytes.Buffer
 	err := runWithStreams([]string{"--color", "sometimes", "version"}, &invalidStdout, &invalidStderr)
-	if err == nil {
-		t.Fatal("expected invalid --color to fail")
-	}
-	if !strings.Contains(err.Error(), "unsupported terminal mode") {
-		t.Fatalf("expected terminal mode validation error, got %v", err)
-	}
+	testkit.Require(t, err != nil, "expected invalid --color to fail")
+	testkit.Requiref(t, strings.Contains(err.Error(), "unsupported terminal mode"), "expected terminal mode validation error, got %v", err)
 }
 
 func runOutputCompatibilityCommand(t *testing.T, args ...string) (string, string) {
@@ -328,9 +299,7 @@ func runOutputCompatibilityCommand(t *testing.T, args ...string) (string, string
 func assertNoANSI(t *testing.T, name string, value string) {
 	t.Helper()
 
-	if strings.Contains(value, "\x1b") {
-		t.Fatalf("expected %s to contain no ANSI/control escape bytes, got %q", name, value)
-	}
+	testkit.Requiref(t, !strings.Contains(value, "\x1b"), "expected %s to contain no ANSI/control escape bytes, got %q", name, value)
 }
 
 func decodeJSONOutput(t *testing.T, raw string, target any) {

@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestAppMemoryResizeAutoBypassesFullNodeSurgeWithoutChangingLimits(t *testing.T) {
@@ -47,21 +48,13 @@ func TestAppMemoryResizeAutoBypassesFullNodeSurgeWithoutChangingLimits(t *testin
 			rec, op, skipped, err := server.applyAutoAppRightSizingRecommendation(app, 24, 3)
 			mustNoErr(t, err)
 			if scenario != "full-node" {
-				if !skipped || op != nil {
-					t.Fatal("OOM/backoff guard bypassed", op, skipped)
-				}
+				testkit.Require(t, !(!skipped || op != nil), "OOM/backoff guard bypassed", op, skipped)
 				return
 			}
-			if skipped || op == nil || op.Type != model.OperationTypeAppMemoryResize {
-				t.Fatal("memory downscale required surge capacity", op, skipped)
-			}
-			if op.DesiredSpec.Resources.MemoryMebibytes != 768 || op.DesiredSpec.Resources.MemoryLimitMebibytes != 2048 || op.DesiredSpec.Resources.CPUMilliCores != 5 || op.DesiredSpec.Image != app.Spec.Image || rec.App.RequestTarget.MemoryMebibytes >= 768 {
-				t.Fatal("in-place resize swallowed unrelated dimensions", op.DesiredSpec.Resources)
-			}
+			testkit.Require(t, !(skipped || op == nil || op.Type != model.OperationTypeAppMemoryResize), "memory downscale required surge capacity", op, skipped)
+			testkit.Require(t, !(op.DesiredSpec.Resources.MemoryMebibytes != 768 || op.DesiredSpec.Resources.MemoryLimitMebibytes != 2048 || op.DesiredSpec.Resources.CPUMilliCores != 5 || op.DesiredSpec.Image != app.Spec.Image || rec.App.RequestTarget.MemoryMebibytes >= 768), "in-place resize swallowed unrelated dimensions", op.DesiredSpec.Resources)
 			_, duplicate, skipped, err := server.applyAutoAppRightSizingRecommendation(app, 24, 3)
-			if err != nil || !skipped || duplicate != nil {
-				t.Fatal("parallel scan created a duplicate", duplicate, skipped, err)
-			}
+			testkit.Require(t, !(err != nil || !skipped || duplicate != nil), "parallel scan created a duplicate", duplicate, skipped, err)
 		})
 	}
 }

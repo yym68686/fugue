@@ -18,6 +18,7 @@ import (
 	"fugue/internal/platformcontrol"
 	"fugue/internal/runtimeobservation"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -46,9 +47,7 @@ func TestConsumerUnavailableCorrelatesOnlyFinalAuthenticatedDNSFailure(t *testin
 	} {
 		w = httptest.NewRecorder()
 		writeTrustedPlatformConsumerHeartbeatError(w, test.err, test.ctx)
-		if w.Header().Get(platformconsumer.FailureIDHeader) != "" {
-			t.Fatal("correlation exposed for a non-target response")
-		}
+		testkit.Require(t, w.Header().Get(platformconsumer.FailureIDHeader) == "", "correlation exposed for a non-target response")
 	}
 }
 
@@ -64,27 +63,19 @@ func TestConsumerInputSelectionFailureKeepsOnlyAllowedFieldNames(t *testing.T) {
 	)
 	observeConsumerInputReadFailure(ctx, "serving_not_selected", store.PlatformInputReadFailure{}, nil, nil)
 	detail := consumerInputReadFailureFromContext(ctx)
-	if detail == nil || !reflect.DeepEqual(detail.ChangedFields, []string{
+	testkit.Require(t, !(detail == nil || !reflect.DeepEqual(detail.ChangedFields, []string{
 		"selection.release_id", "selection.fencing_token", "selection.projection_missing",
-	}) {
-		t.Fatal("selection diagnostics were not bounded and deduplicated", detail)
-	}
-	if !reflect.DeepEqual(detail.Selection, &comparison) {
-		t.Fatal("comparison missing from retained observation", detail)
-	}
+	})), "selection diagnostics were not bounded and deduplicated", detail)
+	testkit.Require(t, reflect.DeepEqual(detail.Selection, &comparison), "comparison missing from retained observation", detail)
 	detail.Selection.Expected.FencingToken = 999
 	detail.Selection.Observed.FencingToken = 999
 	comparison.Observed.FencingToken = 998
 	observeConsumerInputSelectionFailure(ctx, &comparison, "selection.parent_id")
 	detail = consumerInputReadFailureFromContext(ctx)
-	if detail == nil || !reflect.DeepEqual(detail.ChangedFields, []string{
+	testkit.Require(t, !(detail == nil || !reflect.DeepEqual(detail.ChangedFields, []string{
 		"selection.release_id", "selection.fencing_token", "selection.projection_missing",
-	}) {
-		t.Fatal("selection diagnostics changed after the terminal stage", detail)
-	}
-	if !reflect.DeepEqual(detail.Selection, &capturePublicationPair{Expected: expected, Observed: &observed}) {
-		t.Fatal("comparison changed after the terminal stage", detail)
-	}
+	})), "selection diagnostics changed after the terminal stage", detail)
+	testkit.Require(t, reflect.DeepEqual(detail.Selection, &capturePublicationPair{Expected: expected, Observed: &observed}), "comparison changed after the terminal stage", detail)
 	raw, err := json.Marshal(detail)
 	if err != nil || strings.Contains(string(raw), "private") || !strings.Contains(string(raw), captureIdentityHash("private-release")) {
 		t.Fatal("comparison exported private input or lost the fingerprint", string(raw), err)
@@ -125,9 +116,7 @@ func TestConsumerSelectionReadWitnessJoinsExactAssignmentAndBoundsRetention(t *t
 	row.SelectionReads.Initial.CohortHash = "mutated"
 	row = consumerInputReadFailureFromContext(ctx)
 	raw, err := json.Marshal(row)
-	if err != nil || row.SelectionReads.Initial.CohortHash != initial.CohortHash || strings.Contains(string(raw), "private-") {
-		t.Fatal("read witness shared mutable data or retained raw input", err)
-	}
+	testkit.Require(t, !(err != nil || row.SelectionReads.Initial.CohortHash != initial.CohortHash || strings.Contains(string(raw), "private-")), "read witness shared mutable data or retained raw input", err)
 }
 
 func TestConsumerFailurePreservesTypedCauseAndIndependentRetention(t *testing.T) {
@@ -142,23 +131,15 @@ func TestConsumerFailurePreservesTypedCauseAndIndependentRetention(t *testing.T)
 	}
 	v := s.captureSnapshot().(map[string]any)["consumer_failures"].(map[string]any)
 	rows := v["receipts"].([]consumerRequestFailure)
-	if len(rows) != 1 || !rows[0].Conflict || rows[0].SQLState != "55P03" || rows[0].DatabaseOperation != runtimeobservation.DatabaseOperationFromContext(ctx) || v["total"] != uint64(1) {
-		t.Fatal("original cause/lineage lost or successful reads evicted failure", v)
-	}
+	testkit.Require(t, !(len(rows) != 1 || !rows[0].Conflict || rows[0].SQLState != "55P03" || rows[0].DatabaseOperation != runtimeobservation.DatabaseOperationFromContext(ctx) || v["total"] != uint64(1)), "original cause/lineage lost or successful reads evicted failure", v)
 	for range consumerFailureLimit + 1 {
 		s.retainConsumerRequestFailure(ctx, time.Now(), "private-operation", "private-stage", &pgconn.PgError{Code: "private-state", Message: "private-error"})
 	}
-	if rows[0].Sequence != 1 {
-		t.Fatal("snapshot shared eviction backing array")
-	}
+	testkit.Require(t, rows[0].Sequence == 1, "snapshot shared eviction backing array")
 	v = s.captureSnapshot().(map[string]any)["consumer_failures"].(map[string]any)
-	if len(v["receipts"].([]consumerRequestFailure)) != consumerFailureLimit || v["evicted"] != uint64(2) {
-		t.Fatal("unbounded or unaccounted failures", v)
-	}
+	testkit.Require(t, !(len(v["receipts"].([]consumerRequestFailure)) != consumerFailureLimit || v["evicted"] != uint64(2)), "unbounded or unaccounted failures", v)
 	raw, _ := json.Marshal(v)
-	if strings.Contains(string(raw), "private") {
-		t.Fatal("arbitrary failure input retained")
-	}
+	testkit.Require(t, !strings.Contains(string(raw), "private"), "arbitrary failure input retained")
 }
 
 func TestConsumerFailureHeartbeatHandlerRetainsOriginalFailure(t *testing.T) {
@@ -193,9 +174,7 @@ func TestConsumerFailureHeartbeatHandlerRetainsOriginalFailure(t *testing.T) {
 		if shadow {
 			wantOperation = "shadow_heartbeat"
 		}
-		if len(rows) != 1 || rows[0].Operation != wantOperation || rows[0].Stage != "expected_set" || rows[0].DatabaseOperation.ID == 0 {
-			t.Fatal("actual heartbeat failure was not observed", v)
-		}
+		testkit.Require(t, !(len(rows) != 1 || rows[0].Operation != wantOperation || rows[0].Stage != "expected_set" || rows[0].DatabaseOperation.ID == 0), "actual heartbeat failure was not observed", v)
 	}
 }
 
@@ -212,9 +191,7 @@ func TestConsumerFailureConcurrentSnapshots(t *testing.T) {
 	}
 	wg.Wait()
 	v := s.captureSnapshot().(map[string]any)["consumer_failures"].(map[string]any)
-	if v["total"] != uint64(160) || v["evicted"] != uint64(160-consumerFailureLimit) {
-		t.Fatal("concurrent counts lost", v)
-	}
+	testkit.Require(t, !(v["total"] != uint64(160) || v["evicted"] != uint64(160-consumerFailureLimit)), "concurrent counts lost", v)
 }
 
 func TestConsumerInputReadFailureCopiesOnlyFixedFieldNames(t *testing.T) {
@@ -227,9 +204,7 @@ func TestConsumerInputReadFailureCopiesOnlyFixedFieldNames(t *testing.T) {
 	observeConsumerInputReadFailure(ctx, "assignment_changed", store.PlatformInputReadFailure{}, &before, &after)
 	s.retainConsumerRequestFailure(ctx, time.Now(), "assignment", "input_recheck", store.ErrConflict)
 	retained := s.captureSnapshot().(map[string]any)["consumer_failures"].(map[string]any)["receipts"].([]consumerRequestFailure)[0]
-	if retained.InputRead == nil || len(retained.InputRead.ChangedFields) != 2 {
-		t.Fatal("comparison fields missing", retained)
-	}
+	testkit.Require(t, !(retained.InputRead == nil || len(retained.InputRead.ChangedFields) != 2), "comparison fields missing", retained)
 	ctx.Value(consumerInputReadObservationKey{}).(*consumerInputReadFailure).ChangedFields[0] = "private-mutation"
 	raw, _ := json.Marshal(retained)
 	if strings.Contains(string(raw), "private") || !strings.Contains(string(raw), "artifact.content") || !strings.Contains(string(raw), "artifact.id") {

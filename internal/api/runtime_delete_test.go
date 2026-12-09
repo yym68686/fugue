@@ -9,6 +9,7 @@ import (
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestDeleteRuntimeRemovesOwnedOfflineRuntime(t *testing.T) {
@@ -33,21 +34,15 @@ func TestDeleteRuntimeRemovesOwnedOfflineRuntime(t *testing.T) {
 		Runtime model.Runtime `json:"runtime"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if !response.Deleted {
-		t.Fatal("expected runtime delete response to be marked deleted")
-	}
-	if response.Runtime.ID != runtimeObj.ID {
-		t.Fatalf("expected deleted runtime %q, got %q", runtimeObj.ID, response.Runtime.ID)
-	}
+	testkit.Require(t, response.Deleted, "expected runtime delete response to be marked deleted")
+	testkit.Requiref(t, response.Runtime.ID == runtimeObj.ID, "expected deleted runtime %q, got %q", runtimeObj.ID, response.Runtime.ID)
 	if _, err := s.GetRuntime(runtimeObj.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("expected runtime to be deleted, got %v", err)
 	}
 
 	events, err := s.ListAuditEvents(tenant.ID, false, 0)
 	mustNoErr(t, err)
-	if len(events) != 1 {
-		t.Fatalf("expected one audit event, got %+v", events)
-	}
+	testkit.Requiref(t, len(events) == 1, "expected one audit event, got %+v", events)
 	if events[0].Action != "runtime.delete" {
 		t.Fatalf("expected runtime.delete audit event, got %q", events[0].Action)
 	}

@@ -3,6 +3,7 @@ package edge
 import (
 	"encoding/json"
 	"fugue/internal/config"
+	"fugue/internal/testkit"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,9 +17,7 @@ func TestAllConsumersForwardSameChallengeAndFailClosedOffline(t *testing.T) {
 	calls := 0
 	authority := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
-		if r.Header.Get("Authorization") != "" || r.URL.RawQuery != "" {
-			t.Error("challenge forwarding leaked credentials")
-		}
+		testkit.Check(t, !(r.Header.Get("Authorization") != "" || r.URL.RawQuery != ""), "challenge forwarding leaked credentials")
 		if r.URL.Path != "/v1/acme/http-01/site.example.test/"+token {
 			http.NotFound(w, r)
 			return
@@ -36,17 +35,13 @@ func TestAllConsumersForwardSameChallengeAndFailClosedOffline(t *testing.T) {
 			t.Fatal("wrong edge did not serve shared challenge", output.Code, output.Body.String())
 		}
 	}
-	if calls != 6 {
-		t.Fatal(calls)
-	}
+	testkit.Require(t, calls == 6, calls)
 	service := NewService(config.EdgeConfig{APIURL: authority.URL, CaddyTLSMode: caddyTLSModeSharedOnly, CaddyHTTPListenAddr: ":18080"}, nil)
 	service.HTTPClient = authority.Client()
 	authority.Close()
 	out := httptest.NewRecorder()
 	service.handleProxy(out, httptest.NewRequest(http.MethodGet, "http://site.example.test/.well-known/acme-challenge/"+token, nil))
-	if out.Code != 503 {
-		t.Fatal("control outage returned stale success", out.Code)
-	}
+	testkit.Require(t, out.Code == 503, "control outage returned stale success", out.Code)
 }
 
 func TestChallengeForwardingRejectsRedirectsAndWrongProof(t *testing.T) {
@@ -68,9 +63,7 @@ func TestChallengeForwardingRejectsRedirectsAndWrongProof(t *testing.T) {
 			service.HTTPClient = backend.Client()
 			out := httptest.NewRecorder()
 			service.handleSharedHTTP01Challenge(out, httptest.NewRequest(http.MethodGet, "http://site.example.test/.well-known/acme-challenge/"+token, nil))
-			if out.Code != 503 && out.Code != 404 {
-				t.Fatal("untrusted challenge response passed", out.Code)
-			}
+			testkit.Require(t, !(out.Code != 503 && out.Code != 404), "untrusted challenge response passed", out.Code)
 		})
 	}
 }
@@ -82,9 +75,7 @@ func TestSharedOnlyCaddyHasExplicitHTTPChallengeListener(t *testing.T) {
 	raw, _, err := service.buildCaddyConfig(bundle)
 	mustNoErr(t, err)
 	var document map[string]any
-	if err = json.Unmarshal(raw, &document); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(raw, &document))
 	servers := document["apps"].(map[string]any)["http"].(map[string]any)["servers"].(map[string]any)
 	if servers["fugue_http_challenges"] == nil || !strings.Contains(string(raw), "/.well-known/acme-challenge/*") || strings.Contains(string(raw), "on_demand") {
 		t.Fatal("consumer has no challenge listener or can issue", string(raw))
@@ -93,7 +84,5 @@ func TestSharedOnlyCaddyHasExplicitHTTPChallengeListener(t *testing.T) {
 	before, _ := service.caddyConfigSignature(bundle)
 	service.Config.CaddyHTTPListenAddr = "127.0.0.1:28080"
 	after, _ := service.caddyConfigSignature(bundle)
-	if before == after {
-		t.Fatal("HTTP policy did not invalidate config")
-	}
+	testkit.Require(t, before != after, "HTTP policy did not invalidate config")
 }

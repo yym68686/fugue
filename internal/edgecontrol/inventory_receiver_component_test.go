@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"fugue/internal/declarativerelease"
+	"fugue/internal/testkit"
 )
 
 const inventoryReceiverReceiptPath = "component/inventory-receiver-receipt.json"
@@ -159,7 +160,7 @@ func TestInventoryReceiverCandidateSelectsOneControlArtifactAndPhysicallyIsolate
 	mustNoErr(t, err)
 	var receipt inventoryReceiverCandidateReceipt
 	mustNoErr(t, decodeStrictInventoryReceiverJSON(receiptRaw, &receipt))
-	if receipt.Schema != "edge-control-inventory-receiver-candidate/v1" || receipt.BaseCommit != "b9b75596bb84ba701c843b1bafa961cadc74d223" ||
+	testkit.Requiref(t, !(receipt.Schema != "edge-control-inventory-receiver-candidate/v1" || receipt.BaseCommit != "b9b75596bb84ba701c843b1bafa961cadc74d223" ||
 		!receipt.ProductionMutationAllowed || receipt.AuthorityCutoverAllowedWithoutWorker ||
 		receipt.Artifact.Role != "fugue-artifact://edge-control" || receipt.Artifact.Repository != "ghcr.io/yym68686/fugue-edge-control" ||
 		receipt.Artifact.Dockerfile != "Dockerfile.edge-control" || receipt.Artifact.BuildPackage != "./cmd/fugue-edge-control" ||
@@ -170,9 +171,7 @@ func TestInventoryReceiverCandidateSelectsOneControlArtifactAndPhysicallyIsolate
 		receipt.FaultDomain.StaleGroupBehavior != "preserve only that group last-known-good publication" ||
 		receipt.GroupRegistry != "deploy/releases/edge-groups.json" || receipt.Rollout.ArtifactBatches != 1 ||
 		receipt.Rollout.GroupSource != "edge_group_registry" || !receipt.Rollout.GroupsAreSequential ||
-		receipt.Rollback.AutomaticCrossGroupAction {
-		t.Fatalf("unsafe inventory receiver receipt: %+v", receipt)
-	}
+		receipt.Rollback.AutomaticCrossGroupAction), "unsafe inventory receiver receipt: %+v", receipt)
 
 	registryFile, err := os.Open(filepath.Join("../..", receipt.GroupRegistry))
 	mustNoErr(t, err)
@@ -198,15 +197,11 @@ func TestInventoryReceiverCandidateSelectsOneControlArtifactAndPhysicallyIsolate
 
 func validateInventoryReceiverResourceSet(t *testing.T, raw []byte, groupID, country string) {
 	t.Helper()
-	if bytes.Contains(raw, []byte("fugue-artifact://edge-worker")) || bytes.Contains(raw, []byte("registry.invalid")) ||
-		bytes.Contains(raw, []byte("@@")) {
-		t.Fatalf("%s resource set crosses its control artifact/group boundary", groupID)
-	}
+	testkit.Requiref(t, !(bytes.Contains(raw, []byte("fugue-artifact://edge-worker")) || bytes.Contains(raw, []byte("registry.invalid")) ||
+		bytes.Contains(raw, []byte("@@"))), "%s resource set crosses its control artifact/group boundary", groupID)
 	var set inventoryReceiverResourceSet
 	mustNoErr(t, json.Unmarshal(raw, &set))
-	if set.APIVersion != "release.fugue.dev/v2" || set.Kind != "ComponentResourceSet" || len(set.Items) != 6 {
-		t.Fatalf("%s resource set header/items=%+v", groupID, set)
-	}
+	testkit.Requiref(t, !(set.APIVersion != "release.fugue.dev/v2" || set.Kind != "ComponentResourceSet" || len(set.Items) != 6), "%s resource set header/items=%+v", groupID, set)
 	expectedNames := map[string]bool{
 		"Deployment/edge-control-" + country:                       false,
 		"NetworkPolicy/edge-control-" + country:                    false,
@@ -226,7 +221,7 @@ func validateInventoryReceiverResourceSet(t *testing.T, raw []byte, groupID, cou
 		}
 		var deployment inventoryReceiverDeploymentSpec
 		mustNoErr(t, json.Unmarshal(object.Spec, &deployment))
-		if deployment.Replicas != 1 || deployment.Strategy.Type != "Recreate" || deployment.Template.Spec.AutomountServiceAccountToken ||
+		testkit.Requiref(t, !(deployment.Replicas != 1 || deployment.Strategy.Type != "Recreate" || deployment.Template.Spec.AutomountServiceAccountToken ||
 			deployment.Template.Spec.ServiceAccountName != "edge-control-"+country ||
 			deployment.Template.Spec.NodeSelector["fugue.io/location-country-code"] != country ||
 			deployment.Template.Metadata.Labels["fugue.io/edge-group-id"] != groupID ||
@@ -234,13 +229,9 @@ func validateInventoryReceiverResourceSet(t *testing.T, raw []byte, groupID, cou
 			deployment.Template.Metadata.Annotations["fugue.pro/edge-control-publication"] != "group-cas" || len(deployment.Template.Spec.Containers) != 1 ||
 			len(deployment.Template.Spec.Tolerations) != 1 || deployment.Template.Spec.Tolerations[0].Key != "fugue.io/tenant" ||
 			deployment.Template.Spec.Tolerations[0].Operator != "Exists" || deployment.Template.Spec.Tolerations[0].Effect != "NoSchedule" ||
-			deployment.Template.Spec.Tolerations[0].Value != "" {
-			t.Fatalf("%s deployment is not a group-local authority: %+v", groupID, deployment)
-		}
+			deployment.Template.Spec.Tolerations[0].Value != ""), "%s deployment is not a group-local authority: %+v", groupID, deployment)
 		inits := deployment.Template.Spec.InitContainers
-		if len(inits) == 0 {
-			t.Fatalf("%s state permission initializer is missing", groupID)
-		}
+		testkit.Requiref(t, len(inits) != 0, "%s state permission initializer is missing", groupID)
 		initializer := inits[0]
 		const statePermissions = "chmod 0770 /var/lib/fugue-edge-control && chown 65532:65532 /var/lib/fugue-edge-control"
 		container := deployment.Template.Spec.Containers[0]
@@ -248,7 +239,7 @@ func validateInventoryReceiverResourceSet(t *testing.T, raw []byte, groupID, cou
 		for _, variable := range container.Env {
 			environment[variable.Name] = variable.Value
 		}
-		if initializer.Name != "state-permissions" || initializer.Image != "fugue-artifact://edge-control" ||
+		testkit.Requiref(t, !(initializer.Name != "state-permissions" || initializer.Image != "fugue-artifact://edge-control" ||
 			len(initializer.Command) != 3 || initializer.Command[0] != "/bin/sh" || initializer.Command[1] != "-ceu" ||
 			initializer.Command[2] != statePermissions ||
 			initializer.SecurityContext.AllowPrivilegeEscalation || !initializer.SecurityContext.ReadOnlyRootFilesystem ||
@@ -256,46 +247,32 @@ func validateInventoryReceiverResourceSet(t *testing.T, raw []byte, groupID, cou
 			len(initializer.SecurityContext.Capabilities.Drop) != 1 || initializer.SecurityContext.Capabilities.Drop[0] != "ALL" ||
 			len(initializer.SecurityContext.Capabilities.Add) != 2 || initializer.SecurityContext.Capabilities.Add[0] != "CHOWN" || initializer.SecurityContext.Capabilities.Add[1] != "FOWNER" ||
 			len(initializer.VolumeMounts) != 1 || initializer.VolumeMounts[0].Name != "authority-state" ||
-			initializer.VolumeMounts[0].MountPath != "/var/lib/fugue-edge-control" || initializer.VolumeMounts[0].ReadOnly {
-			t.Fatalf("%s state permission initializer drifted: %+v", groupID, initializer)
-		}
+			initializer.VolumeMounts[0].MountPath != "/var/lib/fugue-edge-control" || initializer.VolumeMounts[0].ReadOnly), "%s state permission initializer drifted: %+v", groupID, initializer)
 		if tlsDir := environment["FUGUE_EDGE_CONTROL_WORKER_TLS_PROJECTION_DIR"]; tlsDir != "" {
 			// The TLS-specific manifest test checks the projection in detail.
 			// Here, keep checking the common group/volume boundary for both forms.
 			const source = "worker-authority-tls-input"
 			const target = "worker-authority-tls"
-			if len(inits) != 2 || inits[1].Name != "worker-tls-projection" {
-				t.Fatalf("%s Worker TLS must not extend the authority state initializer", groupID)
-			}
+			testkit.Requiref(t, !(len(inits) != 2 || inits[1].Name != "worker-tls-projection"), "%s Worker TLS must not extend the authority state initializer", groupID)
 			mounts := inits[1].VolumeMounts
-			if len(mounts) != 2 || mounts[0].Name != source || !mounts[0].ReadOnly ||
+			testkit.Requiref(t, !(len(mounts) != 2 || mounts[0].Name != source || !mounts[0].ReadOnly ||
 				mounts[1].Name != target || mounts[1].MountPath != tlsDir || mounts[1].ReadOnly ||
-				mounts[0].MountPath == "" || mounts[0].MountPath == tlsDir {
-				t.Fatalf("%s Worker TLS initializer crossed its declared volume boundary", groupID)
-			}
+				mounts[0].MountPath == "" || mounts[0].MountPath == tlsDir), "%s Worker TLS initializer crossed its declared volume boundary", groupID)
 			projected := 0
 			for _, mount := range container.VolumeMounts {
-				if mount.Name == source {
-					t.Fatalf("%s Worker TLS source was mounted into the server", groupID)
-				}
+				testkit.Requiref(t, mount.Name != source, "%s Worker TLS source was mounted into the server", groupID)
 				if mount.Name == target && mount.MountPath == tlsDir && mount.ReadOnly {
 					projected++
 				}
 			}
-			if projected != 1 {
-				t.Fatalf("%s Worker TLS server must mount the prepared projection once, read-only", groupID)
-			}
+			testkit.Requiref(t, projected == 1, "%s Worker TLS server must mount the prepared projection once, read-only", groupID)
 		} else if len(inits) != 1 {
 			t.Fatalf("%s unconfigured Pod acquired an extra initializer", groupID)
 		}
-		if container.Name != "edge-control" || container.Image != "fugue-artifact://edge-control" {
-			t.Fatalf("%s deployment artifact drift: %+v", groupID, container)
-		}
-		if environment["FUGUE_EDGE_CONTROL_AUTHORITY_RUNTIME_ENABLED"] != "true" || environment["FUGUE_EDGE_CONTROL_AUTHORITY_GROUP_IDS"] != groupID ||
+		testkit.Requiref(t, !(container.Name != "edge-control" || container.Image != "fugue-artifact://edge-control"), "%s deployment artifact drift: %+v", groupID, container)
+		testkit.Requiref(t, !(environment["FUGUE_EDGE_CONTROL_AUTHORITY_RUNTIME_ENABLED"] != "true" || environment["FUGUE_EDGE_CONTROL_AUTHORITY_GROUP_IDS"] != groupID ||
 			environment["FUGUE_EDGE_CONTROL_AUTHORITY_STATE_DIR"] != "/var/lib/fugue-edge-control" ||
-			environment["FUGUE_EDGE_CONTROL_INVENTORY_WRITER_KEYRING_DIR"] != "/var/run/secrets/fugue-edge-control/inventory-writer" {
-			t.Fatalf("%s authority environment drift: %+v", groupID, environment)
-		}
+			environment["FUGUE_EDGE_CONTROL_INVENTORY_WRITER_KEYRING_DIR"] != "/var/run/secrets/fugue-edge-control/inventory-writer"), "%s authority environment drift: %+v", groupID, environment)
 		stateBound := false
 		writerBound := false
 		for _, volume := range deployment.Template.Spec.Volumes {
@@ -307,14 +284,10 @@ func validateInventoryReceiverResourceSet(t *testing.T, raw []byte, groupID, cou
 				writerBound = true
 			}
 		}
-		if !stateBound || !writerBound {
-			t.Fatalf("%s authority state/identity projection is not group-local", groupID)
-		}
+		testkit.Requiref(t, !(!stateBound || !writerBound), "%s authority state/identity projection is not group-local", groupID)
 	}
 	for identity, found := range expectedNames {
-		if !found {
-			t.Fatalf("%s resource set is missing %s", groupID, identity)
-		}
+		testkit.Requiref(t, found, "%s resource set is missing %s", groupID, identity)
 	}
 }
 

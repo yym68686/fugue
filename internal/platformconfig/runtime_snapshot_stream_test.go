@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fugue/internal/testkit"
 	"io"
 	"strings"
 	"testing"
@@ -30,22 +31,16 @@ func TestRuntimeSnapshotStreamPreservesV1BytesAndDigest(t *testing.T) {
 		}
 		h := sha256.Sum256(want)
 		digest, err := RuntimeSnapshotDigest(snapshot)
-		if err != nil || digest != "sha256:"+hex.EncodeToString(h[:]) {
-			t.Fatal("v1 digest changed", digest, err)
-		}
+		testkit.Require(t, !(err != nil || digest != "sha256:"+hex.EncodeToString(h[:])), "v1 digest changed", digest, err)
 		// Canonicalizing raw evidence must not mutate the caller's snapshot.
 		after, _ := EncodeRuntimeSnapshot(snapshot)
-		if !bytes.Equal(want, after) {
-			t.Fatal("input mutated")
-		}
+		testkit.Require(t, bytes.Equal(want, after), "input mutated")
 		decoded, err := DecodeRuntimeSnapshotReader(bytes.NewReader(want))
 		mustNoErr(t, err)
 		actual, err := RuntimeSnapshotDigest(decoded)
 		legacyDecoded, legacyErr := DecodeRuntimeSnapshotJSON(want)
 		legacyDigest, legacyDigestErr := RuntimeSnapshotDigest(legacyDecoded)
-		if err != nil || legacyErr != nil || legacyDigestErr != nil || actual != legacyDigest {
-			t.Fatal("streaming decode changed canonical digest", err)
-		}
+		testkit.Require(t, !(err != nil || legacyErr != nil || legacyDigestErr != nil || actual != legacyDigest), "streaming decode changed canonical digest", err)
 	}
 }
 
@@ -79,9 +74,7 @@ func FuzzRuntimeSnapshotStreamMatchesV1(f *testing.F) {
 		want, wantErr := EncodeRuntimeSnapshot(s)
 		var got bytes.Buffer
 		err := WriteRuntimeSnapshot(&got, s)
-		if (err == nil) != (wantErr == nil) || err == nil && !bytes.Equal(want, got.Bytes()) {
-			t.Fatalf("v1 encoding differs: %v / %v", err, wantErr)
-		}
+		testkit.Requiref(t, !((err == nil) != (wantErr == nil) || err == nil && !bytes.Equal(want, got.Bytes())), "v1 encoding differs: %v / %v", err, wantErr)
 	})
 }
 
@@ -104,9 +97,7 @@ func BenchmarkRuntimeSnapshotDigestStreaming(b *testing.B) {
 					}
 				} else {
 					raw, err := EncodeRuntimeSnapshot(s)
-					if err != nil {
-						b.Fatal(err)
-					}
+					testkit.NoErr(b, err)
 					_ = sha256.Sum256(raw)
 				}
 			}

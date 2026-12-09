@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"fugue/internal/testkit"
 	"io"
 	"net/http"
 	"net/http/httptrace"
@@ -39,9 +40,7 @@ func TestExportHTTPObservationPreservesRequestResponseAndExistingTrace(t *testin
 	client := &http.Client{Transport: exportHTTPTestTransport(func(got *http.Request) (*http.Response, error) {
 		deadline, ok := got.Context().Deadline()
 		originalDeadline, _ := ctx.Deadline()
-		if !ok || !deadline.Equal(originalDeadline) || got.Body != req.Body || got.URL != req.URL || got.Header.Get("Authorization") != "private credential" || got.GetBody == nil {
-			t.Fatal("HTTP observation changed request or deadline")
-		}
+		testkit.Require(t, !(!ok || !deadline.Equal(originalDeadline) || got.Body != req.Body || got.URL != req.URL || got.Header.Get("Authorization") != "private credential" || got.GetBody == nil), "HTTP observation changed request or deadline")
 		trace := httptrace.ContextClientTrace(got.Context())
 		late = trace
 		trace.GetConn("private.invalid")
@@ -60,21 +59,13 @@ func TestExportHTTPObservationPreservesRequestResponseAndExistingTrace(t *testin
 	if err != nil || got != response || got.Body != body || body.reads != 0 || body.closes != 0 || existing.Load() != 1 {
 		t.Fatal("instrumentation changed response, body lifecycle or existing trace", err, body, existing.Load())
 	}
-	if req.Context() != ctx || httptrace.ContextClientTrace(ctx).GetConn != nil {
-		t.Fatal("instrumentation mutated caller context/trace")
-	}
+	testkit.Require(t, !(req.Context() != ctx || httptrace.ContextClientTrace(ctx).GetConn != nil), "instrumentation mutated caller context/trace")
 	row := o.httpSnapshot()[exportHTTPLogs]
-	if row.Started != 1 || row.Completed != 1 || row.Success != 1 || row.Failed != 0 || row.Inflight != 0 || row.TotalNanos != row.MaxNanos || row.LatestFailed != nil {
-		t.Fatal(row)
-	}
+	testkit.Require(t, !(row.Started != 1 || row.Completed != 1 || row.Success != 1 || row.Failed != 0 || row.Inflight != 0 || row.TotalNanos != row.MaxNanos || row.LatestFailed != nil), row)
 	r := row.Latest
-	if r == nil || r.StatusCode != 204 || r.Outcome != "http_success" || r.ConnectionAttempts != 1 || r.Connections != 1 || r.ReusedConnections != 1 || r.WriteError || len(r.Milestones) != len(exportHTTPMilestoneNames) || r.DurationNS <= 0 {
-		t.Fatal(r)
-	}
+	testkit.Require(t, !(r == nil || r.StatusCode != 204 || r.Outcome != "http_success" || r.ConnectionAttempts != 1 || r.Connections != 1 || r.ReusedConnections != 1 || r.WriteError || len(r.Milestones) != len(exportHTTPMilestoneNames) || r.DurationNS <= 0), r)
 	for i, milestone := range r.Milestones {
-		if milestone.Name != exportHTTPMilestoneNames[i] || milestone.AfterStartNS < 0 || milestone.AfterStartNS > r.DurationNS {
-			t.Fatal("invalid milestone", milestone)
-		}
+		testkit.Require(t, !(milestone.Name != exportHTTPMilestoneNames[i] || milestone.AfterStartNS < 0 || milestone.AfterStartNS > r.DurationNS), "invalid milestone", milestone)
 	}
 	before, _ := json.Marshal(o.httpSnapshot())
 	// Late callbacks may race with observation snapshots, but cannot rewrite
@@ -82,19 +73,13 @@ func TestExportHTTPObservationPreservesRequestResponseAndExistingTrace(t *testin
 	late.WroteRequest(httptrace.WroteRequestInfo{Err: errors.New("private late error")})
 	late.GetConn("private late host")
 	after, _ := json.Marshal(o.httpSnapshot())
-	if string(before) != string(after) || strings.Contains(string(after), "private") {
-		t.Fatal("late callbacks rewrote a receipt or private material leaked")
-	}
+	testkit.Require(t, !(string(before) != string(after) || strings.Contains(string(after), "private")), "late callbacks rewrote a receipt or private material leaked")
 	row.Latest.Milestones[0].Name = "private replacement"
 	row.Latest.Outcome = "private replacement"
 	own, _ := json.Marshal(o.httpSnapshot())
-	if string(own) != string(after) {
-		t.Fatal("snapshot mutation changed recorder")
-	}
+	testkit.Require(t, string(own) == string(after), "snapshot mutation changed recorder")
 	_ = got.Body.Close()
-	if body.closes != 1 {
-		t.Fatal("body close changed")
-	}
+	testkit.Require(t, body.closes == 1, "body close changed")
 }
 
 func TestExportHTTPObservationFailureRetentionNilAndMissingMilestones(t *testing.T) {
@@ -120,31 +105,19 @@ func TestExportHTTPObservationFailureRetentionNilAndMissingMilestones(t *testing
 		t.Fatal("transport error changed", err)
 	}
 	row := o.httpSnapshot()[exportHTTPOther]
-	if row.Latest.Outcome != "transport_error" || row.Latest.StatusCode != 0 || !row.Latest.WriteError || len(row.Latest.Milestones) != 2 {
-		t.Fatal("failure milestones fabricated", row)
-	}
+	testkit.Require(t, !(row.Latest.Outcome != "transport_error" || row.Latest.StatusCode != 0 || !row.Latest.WriteError || len(row.Latest.Milestones) != 2), "failure milestones fabricated", row)
 	response, err := observedExportHTTP(client, req, &o, exportHTTPStageCount)
-	if err != nil || response.StatusCode != 503 {
-		t.Fatal("HTTP error response changed", response, err)
-	}
+	testkit.Require(t, !(err != nil || response.StatusCode != 503), "HTTP error response changed", response, err)
 	row = o.httpSnapshot()[exportHTTPOther]
 	failed, _ := json.Marshal(row.LatestFailed)
-	if row.Failed != 2 || row.Latest.Outcome != "http_error" || row.Latest.Milestones != nil {
-		t.Fatal(row)
-	}
+	testkit.Require(t, !(row.Failed != 2 || row.Latest.Outcome != "http_error" || row.Latest.Milestones != nil), row)
 	response, err = observedExportHTTP(client, req, &o, exportHTTPOther)
-	if err != nil || response.StatusCode != 204 {
-		t.Fatal(response, err)
-	}
+	testkit.Require(t, !(err != nil || response.StatusCode != 204), response, err)
 	row = o.httpSnapshot()[exportHTTPOther]
 	retained, _ := json.Marshal(row.LatestFailed)
-	if row.Success != 1 || row.Completed != 3 || string(failed) != string(retained) {
-		t.Fatal("success erased failure evidence", row)
-	}
+	testkit.Require(t, !(row.Success != 1 || row.Completed != 3 || string(failed) != string(retained)), "success erased failure evidence", row)
 	client.Transport = exportHTTPTestTransport(func(got *http.Request) (*http.Response, error) {
-		if got != req {
-			t.Fatal("nil observation changed request identity")
-		}
+		testkit.Require(t, got == req, "nil observation changed request identity")
 		return response, nil
 	})
 	if got, err := observedExportHTTP(client, req, nil, exportHTTPLogs); got != response || err != nil {
@@ -157,9 +130,7 @@ func TestExportHTTPObservationConfiguredExportersAndQueriesAreSeparate(t *testin
 	var calls int
 	client := &http.Client{Transport: exportHTTPTestTransport(func(req *http.Request) (*http.Response, error) {
 		calls++
-		if req.Method != http.MethodPost {
-			t.Fatal("method changed")
-		}
+		testkit.Require(t, req.Method == http.MethodPost, "method changed")
 		if req.Body != nil {
 			_, _ = io.Copy(io.Discard, req.Body)
 			_ = req.Body.Close()
@@ -175,9 +146,7 @@ func TestExportHTTPObservationConfiguredExportersAndQueriesAreSeparate(t *testin
 			t.Fatal("configured exporter not observed", row)
 		}
 	}
-	if calls != 4 {
-		t.Fatal("request count changed", calls)
-	}
+	testkit.Require(t, calls == 4, "request count changed", calls)
 	ch := NewClickHouseExporter(cfg.ClickHouseDSN, client)
 	ch.observations = &o
 	before, _ := json.Marshal(o.httpSnapshot())
@@ -185,9 +154,7 @@ func TestExportHTTPObservationConfiguredExportersAndQueriesAreSeparate(t *testin
 		t.Fatal(err)
 	}
 	after, _ := json.Marshal(o.httpSnapshot())
-	if calls != 5 || string(before) != string(after) {
-		t.Fatal("query contaminated export observation")
-	}
+	testkit.Require(t, !(calls != 5 || string(before) != string(after)), "query contaminated export observation")
 	for i, table := range []string{"request_facts", "request_spans", "app_events", "edge_route_decisions", "edge_route_decision_missing_links", "private custom table"} {
 		if got := exportHTTPTableIndex(table); got != exportHTTPRequestFacts+i {
 			t.Fatal("wrong fixed table purpose", got)
@@ -244,13 +211,9 @@ func TestExportHTTPObservationConcurrentCallbacksInflightAndFixedBound(t *testin
 	row := o.httpSnapshot()[exportHTTPLogs]
 	close(release)
 	mustNoErr(t, <-done)
-	if row.Inflight != 1 || row.Completed != 0 || row.Latest != nil {
-		t.Fatal("inflight request hidden", row)
-	}
+	testkit.Require(t, !(row.Inflight != 1 || row.Completed != 0 || row.Latest != nil), "inflight request hidden", row)
 	row = o.httpSnapshot()[exportHTTPLogs]
-	if row.Completed != 1 || row.Inflight != 0 || row.Latest.Connections != 800 || row.Latest.ReusedConnections != 800 || len(row.Latest.Milestones) != 4 {
-		t.Fatal(row)
-	}
+	testkit.Require(t, !(row.Completed != 1 || row.Inflight != 0 || row.Latest.Connections != 800 || row.Latest.ReusedConnections != 800 || len(row.Latest.Milestones) != 4), row)
 	p := NewPipeline(Config{}, nil)
 	// This maximum includes every stage populated with its largest receipt.
 	maximum := *row.Latest

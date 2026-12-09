@@ -8,6 +8,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/platformsafety"
+	"fugue/internal/testkit"
 )
 
 func TestConsumerLaneTransitionRetainsGlobalReplayCursor(t *testing.T) {
@@ -24,9 +25,7 @@ func TestConsumerLaneTransitionRetainsGlobalReplayCursor(t *testing.T) {
 	previous := model.PlatformConsumerInstance{IdentityVerified: true, ExpectedConsumerSetID: oldSet.ID, ReleaseSetID: oldSet.ReleaseSetID, FencingToken: old.FencingToken}
 	cursor := &platformcontrol.PlatformConsumerHeartbeatCursor{Sequence: 40, GenerationSequence: 12, FencingToken: 9, IssuedAt: now.Add(-time.Second), RecentNonces: []string{"retained"}}
 	got, err := consumerCursorForLaneTransition(previous, cursor, oldSet, nextSet, old, next, lane, 1)
-	if err != nil || got.FencingToken != 1 || got.Sequence != 40 || got.GenerationSequence != 12 || !got.IssuedAt.Equal(cursor.IssuedAt) || !reflect.DeepEqual(got.RecentNonces, cursor.RecentNonces) || cursor.FencingToken != 9 {
-		t.Fatal("lane transition reset global replay evidence", got, err)
-	}
+	testkit.Require(t, !(err != nil || got.FencingToken != 1 || got.Sequence != 40 || got.GenerationSequence != 12 || !got.IssuedAt.Equal(cursor.IssuedAt) || !reflect.DeepEqual(got.RecentNonces, cursor.RecentNonces) || cursor.FencingToken != 9), "lane transition reset global replay evidence", got, err)
 	// Different channels can legitimately have the same numeric fence.
 	equalOld, equalPrevious, equalCursor := old, previous, *cursor
 	equalOld.FencingToken, equalPrevious.FencingToken, equalCursor.FencingToken = 1, 1, 1

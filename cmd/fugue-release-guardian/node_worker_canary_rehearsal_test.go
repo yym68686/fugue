@@ -26,6 +26,7 @@ import (
 	"fugue/internal/releaseguardian"
 	"fugue/internal/routeprobe"
 	"fugue/internal/routeproof"
+	"fugue/internal/testkit"
 	"fugue/internal/trafficbinding"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -46,22 +47,16 @@ func TestNodeWorkerRehearsalSubmitter(t *testing.T) {
 	}
 	host := strings.TrimPrefix(raw, "http://")
 	addr, err := netip.ParseAddrPort(host)
-	if err != nil || raw != "http://"+host || !addr.Addr().IsLoopback() {
-		t.Fatal("refusing a non-loopback rehearsal")
-	}
+	testkit.Require(t, !(err != nil || raw != "http://"+host || !addr.Addr().IsLoopback()), "refusing a non-loopback rehearsal")
 	client := http.Client{
 		Timeout:       25 * time.Second,
 		Transport:     &http.Transport{},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	r, err := client.Post(raw+"/submit", "application/json", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	r.Body.Close()
-	if r.StatusCode != http.StatusAccepted {
-		t.Fatalf("submission: %d", r.StatusCode)
-	}
+	testkit.Requiref(t, r.StatusCode == http.StatusAccepted, "submission: %d", r.StatusCode)
 	r, err = client.Get(raw + "/wait")
 	if err == nil {
 		r.Body.Close()
@@ -89,13 +84,9 @@ func TestIndependentNodeWorkerWitnessSurvivesRunnerTermination(t *testing.T) {
 func freeRehearsalAddress(t *testing.T) string {
 	t.Helper()
 	l, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	addr := l.Addr().String()
-	if err := l.Close(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, l.Close())
 	return addr
 }
 
@@ -129,27 +120,17 @@ func nodeWorkerRehearsalStore(t *testing.T, ctx context.Context, fallbackNamespa
 			return strings.TrimSpace(string(out))
 		}
 		metadata := docker("inspect", "--format", `{{index .Config.Labels "fugue.test.node-worker"}} {{.Config.Image}}`, container)
-		if !strings.HasPrefix(metadata, "disposable rancher/k3s:") {
-			t.Fatal("refusing an unlabeled or non-K3s container")
-		}
+		testkit.Require(t, strings.HasPrefix(metadata, "disposable rancher/k3s:"), "refusing an unlabeled or non-K3s container")
 		address, err := netip.ParseAddrPort(docker("port", container, "6443/tcp"))
-		if err != nil || address.Addr() != netip.MustParseAddr("127.0.0.1") {
-			t.Fatal("disposable Kubernetes must be published only on loopback")
-		}
+		testkit.Require(t, !(err != nil || address.Addr() != netip.MustParseAddr("127.0.0.1")), "disposable Kubernetes must be published only on loopback")
 		cfg, err := clientcmd.RESTConfigFromKubeConfig([]byte(docker("exec", container, "cat", "/etc/rancher/k3s/k3s.yaml")))
-		if err != nil {
-			t.Fatal("cannot parse isolated Kubernetes credentials")
-		}
+		testkit.Require(t, err == nil, "cannot parse isolated Kubernetes credentials")
 		cfg.Host = "https://" + address.String()
 		client, err = kubernetes.NewForConfig(cfg)
-		if err != nil {
-			t.Fatal("cannot open isolated Kubernetes credentials")
-		}
+		testkit.Require(t, err == nil, "cannot open isolated Kubernetes credentials")
 		namespaces := client.CoreV1().Namespaces()
 		created, err := namespaces.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: "node-worker-test-"}}, metav1.CreateOptions{})
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		ns = created.Name
 		t.Cleanup(func() {
 			cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -169,9 +150,7 @@ func nodeWorkerRehearsalStore(t *testing.T, ctx context.Context, fallbackNamespa
 	}
 	open := func() *releaseguardian.AuthorityStore {
 		store, err := releaseguardian.NewAuthorityStore(client, ns)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		return store
 	}
 	return open(), open
@@ -192,9 +171,7 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string, overlap b
 		InitialGeneration: 6, BundleGeneration: "prior", WorkerSourceCommit: strings.Repeat("b", 40),
 		WorkerImageDigest: digest("b"), Reason: "initialize disposable Front",
 	}, time.Now().UTC())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	j, err := (edgegroupfront.NodeWorkerJournal{
 		Schema: edgegroupfront.NodeWorkerJournalSchema, Recipient: edgegroupfront.NativeRecipient{
 			PodUID: uid(1), Group: group, Node: node, Incarnation: digest("1"),
@@ -207,9 +184,7 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string, overlap b
 		},
 		ReleaseDigest: digest("4"), CreatedAt: time.Now().UTC(),
 	}).Seal()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	slot := func(s string) edgegroupfront.SlotTargets {
 		if s == "a" {
 			return edgegroupfront.SlotTargets{HTTPAddress: host + ":18080", HTTPSAddress: host + ":18443"}
@@ -284,9 +259,7 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string, overlap b
 	defer runner.Close()
 	child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestNodeWorkerRehearsalSubmitter$")
 	child.Env = append(os.Environ(), "FUGUE_TEST_NODE_WORKER_SUBMITTER_URL="+runner.URL)
-	if err := child.Start(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, child.Start())
 	defer func() {
 		if child.ProcessState == nil {
 			_ = child.Process.Kill()
@@ -350,9 +323,7 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string, overlap b
 		if realFront {
 			_ = s.Listener.Close()
 			l, err := net.Listen("tcp4", address)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			s.Listener = l
 		}
 		s.Config.ConnContext = func(c context.Context, socket net.Conn) context.Context {
@@ -462,9 +433,7 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string, overlap b
 		KeyID: "test-key", SigningMaterial: []byte(strings.Repeat("k", 32)),
 	}
 	key, err := releaseguardian.CandidateCanaryPublicKey(probe.SigningMaterial)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	verifier := releaseguardian.CandidateCanaryVerifier{KeyID: probe.KeyID, Key: key}
 	finished := make(chan error, 1)
 	go func() {
@@ -476,9 +445,7 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string, overlap b
 		t.Helper()
 		for {
 			e, found, err := reader.ReadNodeWorkerCanaryEvidence(ctx, fence, verifier, armed)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			if found {
 				return e
 			}
@@ -492,24 +459,16 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string, overlap b
 		}
 	}
 	arm := waitForEvidence(store, true)
-	if arm.RoutePublicationProofDigest == "" {
-		t.Fatal("arm did not sign the exact observed route publication")
-	}
-	if err := child.Process.Kill(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.Require(t, arm.RoutePublicationProofDigest != "", "arm did not sign the exact observed route publication")
+	testkit.NoErr(t, child.Process.Kill())
 	if err := child.Wait(); err == nil {
 		t.Fatal("the disposable runner unexpectedly exited normally")
 	}
 	reader := openStore()
 	attempt, err := reader.ReadNodeWorkerSubmissionStatus(ctx, group, plan.SourceCommit, plan.DeclarationDigest)
-	if err != nil || attempt.JournalDigest != j.Digest || attempt.Phase != "claimed" {
-		t.Fatalf("runner loss changed the original operation: %+v %v", attempt, err)
-	}
+	testkit.Requiref(t, !(err != nil || attempt.JournalDigest != j.Digest || attempt.Phase != "claimed"), "runner loss changed the original operation: %+v %v", attempt, err)
 	raw, err := json.Marshal(j)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	write := func(op string) {
 		t.Helper()
 		if _, err := edgegroupfront.ExecuteNodeWorkerWrite(cfg, j.Recipient, raw, edgegroupfront.NodeWorkerWrite{
@@ -537,58 +496,34 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string, overlap b
 		mu.Lock()
 		opened := count
 		mu.Unlock()
-		if err != nil || witnessed || outcome == "lost_socket" && opened != 1 {
-			t.Fatalf("%s produced a witness or replaced the retained socket: opened=%d witness=%t err=%v", outcome, opened, witnessed, err)
-		}
+		testkit.Requiref(t, !(err != nil || witnessed || outcome == "lost_socket" && opened != 1), "%s produced a witness or replaced the retained socket: opened=%d witness=%t err=%v", outcome, opened, witnessed, err)
 		write("rollback")
 		state, err := current()
-		if err != nil || j.Progress(state) != edgegroupfront.NodeWorkerReverted {
-			t.Fatalf("retained Worker selection was not recoverable: %+v %v", state, err)
-		}
-		if err := reader.RecordNodeWorkerResult(ctx, fence, state, "reverted", nil); err != nil {
-			t.Fatal(err)
-		}
+		testkit.Requiref(t, !(err != nil || j.Progress(state) != edgegroupfront.NodeWorkerReverted), "retained Worker selection was not recoverable: %+v %v", state, err)
+		testkit.NoErr(t, reader.RecordNodeWorkerResult(ctx, fence, state, "reverted", nil))
 		retry, err := reader.ReadNodeWorkerSubmissionStatus(ctx, group, plan.SourceCommit, plan.DeclarationDigest)
-		if err != nil || retry.JournalDigest != j.Digest || retry.Result == nil || retry.Result.Outcome != "reverted" {
-			t.Fatalf("%s did not retain the non-successful outcome: %+v %v", outcome, retry, err)
-		}
+		testkit.Requiref(t, !(err != nil || retry.JournalDigest != j.Digest || retry.Result == nil || retry.Result.Outcome != "reverted"), "%s did not retain the non-successful outcome: %+v %v", outcome, retry, err)
 		return
 	}
 	w := waitForEvidence(reader, false)
 	a, err := current()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := w.ValidateCutover(fence, arm, a, time.Now().UTC()); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
+	testkit.NoErr(t, w.ValidateCutover(fence, arm, a, time.Now().UTC()))
 	all, err := inventory()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	inv, err := json.Marshal(map[string]any{"count": len(all), "active": all})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(all) != 3 || !nodeWorkerConnectionInventoryMatches(inv, j.Recipient.PodUID,
+	testkit.NoErr(t, err)
+	testkit.Require(t, !(len(all) != 3 || !nodeWorkerConnectionInventoryMatches(inv, j.Recipient.PodUID,
 		[]releaseguardian.NodeWorkerConnection{w.Witness.Held, w.Witness.Fresh, *w.Witness.ProbeFresh}) ||
-		!realFront && (!strings.HasPrefix(w.Witness.Fresh.ID, "public-") || !strings.HasPrefix(w.Witness.ProbeFresh.ID, "probe-")) {
-		t.Fatal("the original public TLS connection and both new ingress sockets were not live together")
-	}
-	if err := reader.RecordNodeWorkerDrainStart(ctx, fence, a, *w.Witness, time.Now().UTC()); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-finished; err != nil {
-		t.Fatal(err)
-	}
+		!realFront && (!strings.HasPrefix(w.Witness.Fresh.ID, "public-") || !strings.HasPrefix(w.Witness.ProbeFresh.ID, "probe-"))), "the original public TLS connection and both new ingress sockets were not live together")
+	testkit.NoErr(t, reader.RecordNodeWorkerDrainStart(ctx, fence, a, *w.Witness, time.Now().UTC()))
+	testkit.NoErr(t, <-finished)
 	if realFront {
 		rehearseNodeWorkerDrain(t, ctx, cfg, reader, fence)
 	}
 	receipt, err := reader.ReadNodeWorkerSubmissionStatus(ctx, group, plan.SourceCommit, plan.DeclarationDigest)
-	if err != nil || receipt.JournalDigest != j.Digest || receipt.Result == nil || receipt.Result.Outcome != "verified" ||
-		receipt.Result.DrainStart == nil || receipt.Result.Activation.Generation != j.Expected.Generation+1 {
-		t.Fatalf("retry did not read the one acknowledged activation: %+v %v", receipt, err)
-	}
+	testkit.Requiref(t, !(err != nil || receipt.JournalDigest != j.Digest || receipt.Result == nil || receipt.Result.Outcome != "verified" ||
+		receipt.Result.DrainStart == nil || receipt.Result.Activation.Generation != j.Expected.Generation+1), "retry did not read the one acknowledged activation: %+v %v", receipt, err)
 	if err := reader.ReserveNodeWorkerSubmission(ctx, j, plan.SourceCommit, digest("9")); err == nil {
 		t.Fatal("changed declaration could reuse the original submission")
 	}
@@ -597,33 +532,19 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string, overlap b
 func rehearseNodeWorkerDrain(t *testing.T, ctx context.Context, cfg edgegroupfront.Config, store *releaseguardian.AuthorityStore, fence releaseguardian.NodeWorkerFence) {
 	t.Helper()
 	grant, err := store.ProjectNodeWorkerDrain(ctx, fence, time.Now().UTC())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	raw, err := json.Marshal(grant)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(cfg.WorkerDrainGrantPath, raw, 0600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
+	testkit.NoErr(t, os.WriteFile(cfg.WorkerDrainGrantPath, raw, 0600))
 	var forced uint64
 	waitRehearsal(t, ctx, "Front natural drain", func() bool {
 		var done bool
 		forced, done, err = observeNodeWorkerDrain(ctx, "http://"+cfg.HealthAddr+"/metrics", grant)
 		return err == nil && done
 	})
-	if forced != 0 {
-		t.Fatalf("expected a natural drain; forced=%d", forced)
-	}
-	if err := store.RecordNodeWorkerFrontDrain(ctx, fence, grant, forced, time.Now().UTC()); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.FinalizeNodeWorker(ctx, fence); err != nil {
-		t.Fatal(err)
-	}
+	testkit.Requiref(t, forced == 0, "expected a natural drain; forced=%d", forced)
+	testkit.NoErr(t, store.RecordNodeWorkerFrontDrain(ctx, fence, grant, forced, time.Now().UTC()))
+	testkit.NoErr(t, store.FinalizeNodeWorker(ctx, fence))
 	got, err := store.ReadNodeWorkerStatus(ctx, fence.Journal.Recipient.Group, fence.Journal.Digest)
-	if err != nil || got.Phase != "archived" || got.FrontDrain == nil || got.FrontDrain.Forced != 0 {
-		t.Fatalf("archived operation does not contain the natural drain: %+v %v", got, err)
-	}
+	testkit.Requiref(t, !(err != nil || got.Phase != "archived" || got.FrontDrain == nil || got.FrontDrain.Forced != 0), "archived operation does not contain the natural drain: %+v %v", got, err)
 }

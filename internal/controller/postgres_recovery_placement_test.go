@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestRecoverySelectsReadyStorageNodeWithinRuntime(t *testing.T) {
@@ -41,9 +42,7 @@ func TestRecoverySelectsReadyStorageNodeWithinRuntime(t *testing.T) {
 	client := &kubeClient{baseURL: server.URL, client: server.Client()}
 	rt := model.Runtime{ID: "shared", Type: model.RuntimeTypeManagedShared}
 	got, err := recoveryStorageTargetNode(context.Background(), client, rt, "network-storage", "")
-	if err != nil || got != "eligible" {
-		t.Fatalf("selection=%q error=%v", got, err)
-	}
+	testkit.Requiref(t, !(err != nil || got != "eligible"), "selection=%q error=%v", got, err)
 	for _, requested := range []string{"csi-only", "foreign", "unready"} {
 		if _, err := recoveryStorageTargetNode(context.Background(), client, rt, "network-storage", requested); err == nil {
 			t.Fatalf("accepted unsupported requested node %s", requested)
@@ -100,9 +99,7 @@ func TestRecoveryReschedulesOnlyUnstartedJoinAndPreservesPVC(t *testing.T) {
 			}))
 			defer server.Close()
 			err := rescheduleUnstartedRecoveryJoins(context.Background(), &kubeClient{baseURL: server.URL, client: server.Client()}, "tenant", "db", "eligible", managedPostgresStorageTarget{StorageClassName: "network-storage"})
-			if err != nil || deleted != (scenario == "unstarted") {
-				t.Fatalf("deleted=%v error=%v", deleted, err)
-			}
+			testkit.Requiref(t, !(err != nil || deleted != (scenario == "unstarted")), "deleted=%v error=%v", deleted, err)
 		})
 	}
 }
@@ -125,9 +122,7 @@ func TestRecoverySourceResizeDoesNotWaitForUnstartedDestination(t *testing.T) {
 	}))
 	defer server.Close()
 	converged, detail, err := inspectManagedPostgresStorageExpansion(context.Background(), &kubeClient{baseURL: server.URL, client: server.Client()}, "tenant", "db", managedPostgresStorageTarget{StorageSize: "22Gi"}, "db-1")
-	if err != nil || !converged {
-		t.Fatalf("source blocked by destination: %v %s %v", converged, detail, err)
-	}
+	testkit.Requiref(t, !(err != nil || !converged), "source blocked by destination: %v %s %v", converged, detail, err)
 }
 
 func TestRecoveryPreservesUnspecifiedCNPGResizePolicy(t *testing.T) {
@@ -135,14 +130,10 @@ func TestRecoveryPreservesUnspecifiedCNPGResizePolicy(t *testing.T) {
 	desired := map[string]any{"apiVersion": "postgresql.cnpg.io/v1", "kind": "Cluster", "spec": map[string]any{"storage": map[string]any{"size": "40Gi"}}}
 	preserveCloudNativePGResizePolicy(current, desired)
 	storage := desired["spec"].(map[string]any)["storage"].(map[string]any)
-	if storage["resizeInUseVolumes"] != false {
-		t.Fatal("spec replacement unfreezes source expansion")
-	}
+	testkit.Require(t, storage["resizeInUseVolumes"] == false, "spec replacement unfreezes source expansion")
 	storage["resizeInUseVolumes"] = true
 	preserveCloudNativePGResizePolicy(current, desired)
-	if storage["resizeInUseVolumes"] != true {
-		t.Fatal("explicit configuration was overwritten")
-	}
+	testkit.Require(t, storage["resizeInUseVolumes"] == true, "explicit configuration was overwritten")
 }
 
 func TestRecoveryRetainsOnlyAbandonedInitializingReplicaClaims(t *testing.T) {
@@ -204,9 +195,7 @@ func TestRecoveryRetainsOnlyAbandonedInitializingReplicaClaims(t *testing.T) {
 			}))
 			defer server.Close()
 			err := retainAbandonedRecoveryClaims(context.Background(), &kubeClient{baseURL: server.URL, client: server.Client()}, "tenant", "db", managedPostgresStorageTarget{StorageClassName: "network-storage"})
-			if err != nil || patched != (scenario == "abandoned") {
-				t.Fatalf("patched=%v error=%v", patched, err)
-			}
+			testkit.Requiref(t, !(err != nil || patched != (scenario == "abandoned")), "patched=%v error=%v", patched, err)
 		})
 	}
 }

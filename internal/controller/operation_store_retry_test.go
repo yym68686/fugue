@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"github.com/jackc/pgx/v5/pgconn"
 	"net"
 	"syscall"
@@ -16,16 +17,12 @@ func TestOperationStoreRetryStopsOnFenceAndLeadershipLoss(t *testing.T) {
 	for _, err := range []error{store.ErrConflict, store.ErrNotFound, store.ErrInvalidInput, &pgconn.PgError{Code: "23505"}} {
 		calls := 0
 		got := retryOperationStore(context.Background(), time.Millisecond, nil, func() error { calls++; return err })
-		if !errors.Is(got, err) || calls != 1 {
-			t.Fatalf("non-transient write retried: %v", got)
-		}
+		testkit.Requiref(t, !(!errors.Is(got, err) || calls != 1), "non-transient write retried: %v", got)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	calls := 0
 	err := retryOperationStore(ctx, time.Millisecond, func(int) { cancel() }, func() error { calls++; return &pgconn.PgError{Code: "57P01"} })
-	if !errors.Is(err, context.Canceled) || calls != 1 {
-		t.Fatal(err, calls)
-	}
+	testkit.Require(t, !(!errors.Is(err, context.Canceled) || calls != 1), err, calls)
 }
 func TestFinalizationRetriesLostCommitResponseWithoutReplayingOperation(t *testing.T) {
 	s, _, op := recoveryFixture(t)
@@ -57,7 +54,5 @@ func TestFinalizationCannotResurrectCancelledTaskAfterOutage(t *testing.T) {
 		return s.Store.FailManagedOperationGuarded(op, "late failure")
 	})
 	current, _ := s.Store.GetOperation(op.ID)
-	if !errors.Is(err, errOperationNoLongerActive) || calls != 2 || current.Status != model.OperationStatusCanceled {
-		t.Fatal(err, calls, current.Status)
-	}
+	testkit.Require(t, !(!errors.Is(err, errOperationNoLongerActive) || calls != 2 || current.Status != model.OperationStatusCanceled), err, calls, current.Status)
 }

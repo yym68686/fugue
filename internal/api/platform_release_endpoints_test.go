@@ -15,6 +15,7 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/runtime"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestReleaseEndpointReadinessValidatesPodOwnershipAndCoverage(t *testing.T) {
@@ -145,28 +146,18 @@ func TestReleaseEndpointReadinessValidatesPodOwnershipAndCoverage(t *testing.T) 
 				fact, proof := (&Server{}).observeReleaseRuntimeReadiness(app, release, !candidate, snapshot, time.Now().UTC())
 				valid := name == "ready" || name == "dual stack" || name == "duplicate slices" || name == "bound newer generation"
 				if !valid {
-					if proof.Ready || fact.Status == model.EdgeRouteStatusActive || proof.Reason == "" {
-						t.Fatalf("unsafe endpoints accepted: %+v", proof)
-					}
+					testkit.Requiref(t, !(proof.Ready || fact.Status == model.EdgeRouteStatusActive || proof.Reason == ""), "unsafe endpoints accepted: %+v", proof)
 					field := map[string]string{"foreign Deployment": "deployment_uid", "old Pod release key": "pod_release_key", "old ReplicaSet release key": "replica_set_release_key"}[name]
 					if field != "" {
 						for _, expected := range []string{"field=" + field, "expected=", "observed=", "pod_rv=pod-rv-17", "replica_set_rv=rs-rv-23", "deployment_rv=deployment-rv-31"} {
-							if !strings.Contains(proof.Reason, expected) {
-								t.Fatalf("missing bounded identity diagnostic %q: %s", expected, proof.Reason)
-							}
+							testkit.Requiref(t, strings.Contains(proof.Reason, expected), "missing bounded identity diagnostic %q: %s", expected, proof.Reason)
 						}
 					}
 					return
 				}
-				if !proof.Ready || fact.Status != model.EdgeRouteStatusActive || proof.ReadyEndpoints != 2 || len(proof.EndpointPods) != 2 {
-					t.Fatalf("valid endpoint owners rejected: %+v", proof)
-				}
-				if proof.EndpointPods[0].PodUID >= proof.EndpointPods[1].PodUID {
-					t.Fatal("unstable identity ordering")
-				}
-				if name == "dual stack" && len(proof.EndpointPods[0].Addresses) != 2 {
-					t.Fatal("dual-stack addresses lost")
-				}
+				testkit.Requiref(t, !(!proof.Ready || fact.Status != model.EdgeRouteStatusActive || proof.ReadyEndpoints != 2 || len(proof.EndpointPods) != 2), "valid endpoint owners rejected: %+v", proof)
+				testkit.Require(t, proof.EndpointPods[0].PodUID < proof.EndpointPods[1].PodUID, "unstable identity ordering")
+				testkit.Require(t, !(name == "dual stack" && len(proof.EndpointPods[0].Addresses) != 2), "dual-stack addresses lost")
 			})
 		}
 	}
@@ -249,7 +240,5 @@ func TestStableReadinessRejectsCandidateEndpointsEvenWithForgedLabels(t *testing
 		snapshot.releaseReplicaSets[key] = rs
 	}
 	_, proof := (&Server{}).observeReleaseRuntimeReadiness(app, stable, true, snapshot, time.Now().UTC())
-	if proof.Ready || !strings.Contains(proof.Reason, "field=deployment_name") {
-		t.Fatalf("candidate origin accepted for stable: %+v", proof)
-	}
+	testkit.Requiref(t, !(proof.Ready || !strings.Contains(proof.Reason, "field=deployment_name")), "candidate origin accepted for stable: %+v", proof)
 }

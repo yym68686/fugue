@@ -2,6 +2,7 @@ package tcpproxy
 
 import (
 	"errors"
+	"fugue/internal/testkit"
 	"io"
 	"net"
 	"os"
@@ -17,9 +18,7 @@ func TestAbortOnErrorUnblocksSiblingCopy(t *testing.T) {
 	defer server.Close()
 	defer a.Close()
 	defer b.Close()
-	if err := a.SetReadDeadline(time.Now().Add(25 * time.Millisecond)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, a.SetReadDeadline(time.Now().Add(25*time.Millisecond)))
 	done := make(chan string, 1)
 	go func() {
 		ab, ba, first := CopyBidirectionalAbortOnError(a, b, "ab", "ba")
@@ -43,15 +42,11 @@ func TestAbortOnErrorUnblocksSiblingCopy(t *testing.T) {
 // sent after the peer's request reaches EOF.
 func TestAbortOnErrorRetainsCleanHalfClose(t *testing.T) {
 	listener, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer listener.Close()
 	pair := func() (*net.TCPConn, *net.TCPConn) {
 		client, err := net.DialTCP("tcp", nil, listener.Addr().(*net.TCPAddr))
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		peer, err := listener.AcceptTCP()
 		if err != nil {
 			client.Close()
@@ -59,9 +54,7 @@ func TestAbortOnErrorRetainsCleanHalfClose(t *testing.T) {
 		}
 		for _, c := range []*net.TCPConn{client, peer} {
 			t.Cleanup(func() { c.Close() })
-			if err := c.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, c.SetDeadline(time.Now().Add(2*time.Second)))
 		}
 		return client, peer
 	}
@@ -79,18 +72,14 @@ func TestAbortOnErrorRetainsCleanHalfClose(t *testing.T) {
 	if _, err := client.Write([]byte("request")); err != nil {
 		t.Fatal(err)
 	}
-	if err := client.CloseWrite(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, client.CloseWrite())
 	if body, err := io.ReadAll(server); err != nil || string(body) != "request" {
 		t.Fatalf("request did not reach EOF: %q %v", body, err)
 	}
 	if _, err := server.Write([]byte("response")); err != nil {
 		t.Fatal(err)
 	}
-	if err := server.CloseWrite(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, server.CloseWrite())
 	if body, err := io.ReadAll(client); err != nil || string(body) != "response" {
 		t.Fatalf("response did not survive half-close: %q %v", body, err)
 	}

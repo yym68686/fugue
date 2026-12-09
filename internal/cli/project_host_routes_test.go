@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestProjectHostRouteCLIPlanAndApplyWait(t *testing.T) {
@@ -68,11 +69,7 @@ func TestProjectHostRouteCLIPlanAndApplyWait(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "plan.json")
 	mustNoErr(t, os.WriteFile(path, run("plan", "demo", "--host", "customer.example.net", "--route", "/=web", "--route", "/api=api"), 0600))
 	preflight := run("status", "demo", "--plan", path, "--preflight")
-	if !bytes.Contains(preflight, []byte("DNS not converged")) || !reflect.DeepEqual(operations, []string{"plan", "preflight"}) {
-		t.Fatalf("preflight did not report the gate without applying: %s, operations %v", preflight, operations)
-	}
+	testkit.Requiref(t, !(!bytes.Contains(preflight, []byte("DNS not converged")) || !reflect.DeepEqual(operations, []string{"plan", "preflight"})), "preflight did not report the gate without applying: %s, operations %v", preflight, operations)
 	got := run("apply", "demo", "--plan", path, "--wait")
-	if !bytes.Contains(got, []byte("full-release")) || !reflect.DeepEqual(operations, []string{"plan", "preflight", "status", "apply", "status"}) {
-		t.Fatalf("unexpected wait result %s, operations %v", got, operations)
-	}
+	testkit.Requiref(t, !(!bytes.Contains(got, []byte("full-release")) || !reflect.DeepEqual(operations, []string{"plan", "preflight", "status", "apply", "status"})), "unexpected wait result %s, operations %v", got, operations)
 }

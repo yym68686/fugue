@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
@@ -50,16 +51,12 @@ func TestSweepProtectsContainersRollbackAliasesAndPinned(t *testing.T) {
 	images[2].Pinned = true
 	images[3].RepoDigests = append(images[3].RepoDigests, "another.example/tenant@"+images[3].ID)
 	e := Evidence{Images: images, Protected: map[string]bool{}}
-	if err := ProtectJSON([]byte(fmt.Sprintf(`{"containers":[{"imageRef":%q}],"data":{"record.json":%q}}`, images[0].ID, `{"rollback":{"image":"`+images[1].RepoDigests[0]+`"}}`)), e.Protected); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, ProtectJSON([]byte(fmt.Sprintf(`{"containers":[{"imageRef":%q}],"data":{"record.json":%q}}`, images[0].ID, `{"rollback":{"image":"`+images[1].RepoDigests[0]+`"}}`)), e.Protected))
 	f := &fakeRuntime{evidence: []Evidence{e}}
 	now := time.Now()
 	state := matureState(now, images...)
 	result, err := Sweep(context.Background(), f, testPolicy(), &state, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	if result.Protected != 4 || len(f.removed) != 1 || f.removed[0] != images[4].ID {
 		t.Fatalf("unsafe plan: %+v removed=%v", result, f.removed)
 	}
@@ -72,12 +69,8 @@ func TestSweepRechecksReferencesAndFailsClosed(t *testing.T) {
 	now := time.Now()
 	state := matureState(now, im)
 	result, err := Sweep(context.Background(), f, testPolicy(), &state, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(f.removed) != 0 || len(result.Deferred) != 1 {
-		t.Fatal("newly protected image deleted")
-	}
+	testkit.NoErr(t, err)
+	testkit.Require(t, !(len(f.removed) != 0 || len(result.Deferred) != 1), "newly protected image deleted")
 	f.err = errors.New("API unavailable")
 	if _, err := Sweep(context.Background(), f, testPolicy(), &state, now); err == nil || len(f.removed) != 0 {
 		t.Fatal("failed-open inventory")
@@ -90,36 +83,24 @@ func TestSweepAgeGapDryRunAndBatchBound(t *testing.T) {
 	policy := testPolicy()
 	state := State{}
 	result, err := Sweep(context.Background(), f, policy, &state, now)
-	if err != nil || result.Waiting != 5 || len(f.removed) != 0 {
-		t.Fatalf("new images not aged: %+v %v", result, err)
-	}
+	testkit.Requiref(t, !(err != nil || result.Waiting != 5 || len(f.removed) != 0), "new images not aged: %+v %v", result, err)
 	state = matureState(now, images...)
 	state.LastObservedAt = now.Add(-3 * time.Hour)
 	result, err = Sweep(context.Background(), f, policy, &state, now)
-	if err != nil || result.Waiting != 5 {
-		t.Fatal("unobserved time counted")
-	}
+	testkit.Require(t, !(err != nil || result.Waiting != 5), "unobserved time counted")
 	state = matureState(now, images...)
 	policy.Apply = false
 	result, err = Sweep(context.Background(), f, policy, &state, now)
-	if err != nil || len(result.Candidates) != 5 || len(f.removed) != 0 {
-		t.Fatal("dry run mutated runtime")
-	}
+	testkit.Require(t, !(err != nil || len(result.Candidates) != 5 || len(f.removed) != 0), "dry run mutated runtime")
 	policy.Apply = true
 	result, err = Sweep(context.Background(), f, policy, &state, now)
-	if err != nil || len(f.removed) != 4 {
-		t.Fatal("batch limit violated")
-	}
+	testkit.Require(t, !(err != nil || len(f.removed) != 4), "batch limit violated")
 }
 func TestGCStateRoundTripAndCorruption(t *testing.T) {
 	p := t.TempDir() + "/state.json"
 	now := time.Now().UTC()
 	s := matureState(now, testImage("a"))
-	if err := SaveState(p, s); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, SaveState(p, s))
 	got, err := LoadState(p)
-	if err != nil || len(got.UnusedSince) != 1 || !got.LastObservedAt.Equal(s.LastObservedAt) {
-		t.Fatalf("lost state: %+v %v", got, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(got.UnusedSince) != 1 || !got.LastObservedAt.Equal(s.LastObservedAt)), "lost state: %+v %v", got, err)
 }

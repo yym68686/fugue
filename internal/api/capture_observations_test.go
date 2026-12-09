@@ -16,6 +16,7 @@ import (
 	"fugue/internal/dnsfacts"
 	"fugue/internal/model"
 	"fugue/internal/routeprobe"
+	"fugue/internal/testkit"
 )
 
 func captureReceipts(t *testing.T, s *Server) []captureReceipt {
@@ -38,10 +39,8 @@ func TestAgentPublicationRecheckDoesNotFabricateObservedBinding(t *testing.T) {
 		{false, nil, "selection_missing", ""},
 	} {
 		event := agentPublicationRecheckFailure("edge-a", source, source.parent, source.release, tc.found, tc.err)
-		if event.Stage != "cell_publication_changed" || event.Rejection != tc.rejection || event.ErrorClass != tc.errorClass ||
-			event.Publication == nil || event.Publication.Observed != nil || event.Publication.Expected.FencingToken != 9 {
-			t.Fatal("incorrect unsuccessful selection receipt", event)
-		}
+		testkit.Require(t, !(event.Stage != "cell_publication_changed" || event.Rejection != tc.rejection || event.ErrorClass != tc.errorClass ||
+			event.Publication == nil || event.Publication.Observed != nil || event.Publication.Expected.FencingToken != 9), "incorrect unsuccessful selection receipt", event)
 		raw, err := json.Marshal(event)
 		if err != nil || strings.Contains(string(raw), "private") || !strings.Contains(string(raw), captureIdentityHash(source.parent.ContentHash)) {
 			t.Fatal("selection receipt leaked raw input or lost the exact digest fingerprint", string(raw), err)
@@ -83,20 +82,14 @@ func TestDNSCaptureFailuresSurviveSuccessfulReadsWithDetachedBoundedEvidence(t *
 	snapshot := s.captureSnapshot().(map[string]any)
 	failures := snapshot["dns_failures"].(map[string]any)
 	rows := failures["receipts"].([]captureReceipt)
-	if failures["total"] != uint64(4*dnsCaptureFailureLimit) || failures["evicted"] != uint64(3*dnsCaptureFailureLimit) || len(rows) != dnsCaptureFailureLimit {
-		t.Fatal("DNS failure retention lost accounting or bounds", failures)
-	}
+	testkit.Require(t, !(failures["total"] != uint64(4*dnsCaptureFailureLimit) || failures["evicted"] != uint64(3*dnsCaptureFailureLimit) || len(rows) != dnsCaptureFailureLimit), "DNS failure retention lost accounting or bounds", failures)
 	for _, row := range rows {
 		pair := row.Events[0].DNSAuthority
-		if pair.Expected != captureDNSAssignmentReference(a) || pair.Heartbeat.ExpectedSetHash != captureIdentityHash(fact.ExpectedConsumerSetID) ||
-			pair.Heartbeat.FencingToken != 6 || !pair.Heartbeat.LastHeartbeatAt.Equal(now) || pair.Snapshot == nil || pair.Snapshot.FencingToken != 6 {
-			t.Fatal("failed comparison evidence changed after capture", pair)
-		}
+		testkit.Require(t, !(pair.Expected != captureDNSAssignmentReference(a) || pair.Heartbeat.ExpectedSetHash != captureIdentityHash(fact.ExpectedConsumerSetID) ||
+			pair.Heartbeat.FencingToken != 6 || !pair.Heartbeat.LastHeartbeatAt.Equal(now) || pair.Snapshot == nil || pair.Snapshot.FencingToken != 6), "failed comparison evidence changed after capture", pair)
 	}
 	for _, row := range snapshot["receipts"].([]captureReceipt) {
-		if row.ErrorClass != "" {
-			t.Fatal("successful reads failed to exercise ordinary-ring eviction")
-		}
+		testkit.Require(t, row.ErrorClass == "", "successful reads failed to exercise ordinary-ring eviction")
 	}
 	raw, _ := json.Marshal(snapshot)
 	if len(raw) > 128<<10 || strings.Contains(string(raw), "private-") {
@@ -105,9 +98,7 @@ func TestDNSCaptureFailuresSurviveSuccessfulReadsWithDetachedBoundedEvidence(t *
 	sequence := rows[0].Sequence
 	_, trace := s.beginCaptureTrace(context.Background(), "dns-runtime-facts")
 	s.finishCaptureTrace(trace, "source", errDNSRuntimeFacts, 0, 0)
-	if rows[0].Sequence != sequence {
-		t.Fatal("DNS snapshot shares eviction backing array")
-	}
+	testkit.Require(t, rows[0].Sequence == sequence, "DNS snapshot shares eviction backing array")
 }
 
 func TestCaptureReceiptsBoundedDetachedAndConcurrent(t *testing.T) {
@@ -139,16 +130,10 @@ func TestCaptureReceiptsBoundedDetachedAndConcurrent(t *testing.T) {
 		t.Fatal("unbounded or unaccounted retention", len(rows), snapshot["started"], snapshot["evicted"])
 	}
 	failures := snapshot["agent_failures"].(map[string]any)
-	if len(failures["receipts"].([]captureReceipt)) != captureReceiptLimit || failures["total"] != uint64(128) || failures["evicted"] != uint64(128-captureReceiptLimit) {
-		t.Fatal("concurrent failure retention is unbounded or unaccounted", failures)
-	}
+	testkit.Require(t, !(len(failures["receipts"].([]captureReceipt)) != captureReceiptLimit || failures["total"] != uint64(128) || failures["evicted"] != uint64(128-captureReceiptLimit)), "concurrent failure retention is unbounded or unaccounted", failures)
 	for _, row := range rows {
-		if len(row.Events) != captureEventLimit || row.Dropped != 2 || row.Events[0].Capacity.CPUNanoCores != 123 || row.ErrorClass != "unavailable" {
-			t.Fatal("event copy or budget lost", row)
-		}
-		if row.Events[0].Publication.Expected.FencingToken != 9 || row.Events[0].Publication.Observed.FencingToken != 8 {
-			t.Fatal("publication pair shares mutable input")
-		}
+		testkit.Require(t, !(len(row.Events) != captureEventLimit || row.Dropped != 2 || row.Events[0].Capacity.CPUNanoCores != 123 || row.ErrorClass != "unavailable"), "event copy or budget lost", row)
+		testkit.Require(t, !(row.Events[0].Publication.Expected.FencingToken != 9 || row.Events[0].Publication.Observed.FencingToken != 8), "publication pair shares mutable input")
 	}
 	raw, _ := json.Marshal(snapshot)
 	if len(raw) > 1<<20 || strings.Contains(string(raw), "private-secret") || strings.Contains(string(raw), strings.Repeat("x", 129)) {
@@ -157,9 +142,7 @@ func TestCaptureReceiptsBoundedDetachedAndConcurrent(t *testing.T) {
 	oldSequence := rows[0].Sequence
 	_, trace := s.beginCaptureTrace(context.Background(), "synthetic")
 	s.finishCaptureTrace(trace, "ok", nil, 1, 1)
-	if rows[0].Sequence != oldSequence {
-		t.Fatal("snapshot shares eviction backing array")
-	}
+	testkit.Require(t, rows[0].Sequence == oldSequence, "snapshot shares eviction backing array")
 }
 
 func TestAgentRejectedProofRetainsSameReadPublicationPairWithoutChangingDecision(t *testing.T) {
@@ -200,9 +183,7 @@ func TestAgentRejectedProofRetainsSameReadPublicationPairWithoutChangingDecision
 					continue
 				}
 				rejected++
-				if event.Publication == nil {
-					t.Fatal("same-read publication evidence missing")
-				}
+				testkit.Require(t, event.Publication != nil, "same-read publication evidence missing")
 				cell := f.topology.Cells[0]
 				if event.Node == f.topology.Edges[1].ID {
 					cell = f.topology.Cells[1]
@@ -210,30 +191,20 @@ func TestAgentRejectedProofRetainsSameReadPublicationPairWithoutChangingDecision
 				source, err := f.s.agentCellAuthorization(f.policy, f.topology, cell)
 				mustNoErr(t, err)
 				want := capturePublicationReference(source.parent.ID, source.route.ID, source.release.ID, source.release.ReleaseChannel, source.release.FencingToken)
-				if event.Publication.Expected != want {
-					t.Fatal("expected evidence is not the captured publication", event.Publication.Expected, want)
-				}
+				testkit.Require(t, event.Publication.Expected == want, "expected evidence is not the captured publication", event.Publication.Expected, want)
 				if scenario != "different_publication" {
-					if event.Publication.Observed != nil {
-						t.Fatal("unavailable proof labeled as observed")
-					}
+					testkit.Require(t, event.Publication.Observed == nil, "unavailable proof labeled as observed")
 					continue
 				}
 				observed := event.Publication.Observed
-				if observed == nil || observed.ReleaseSetHash != captureIdentityHash("private-set-identity") ||
+				testkit.Require(t, !(observed == nil || observed.ReleaseSetHash != captureIdentityHash("private-set-identity") ||
 					observed.RouteArtifactHash != captureIdentityHash("private-route-identity") || observed.ReleaseHash != captureIdentityHash("private-release-identity") ||
-					observed.Channel != "full" || observed.FencingToken != 123 {
-					t.Fatal("observed evidence is not the rejected proof", observed)
-				}
+					observed.Channel != "full" || observed.FencingToken != 123), "observed evidence is not the rejected proof", observed)
 			}
-			if scenario == "ok" && rejected != 0 || scenario != "ok" && rejected == 0 {
-				t.Fatal("rejection evidence coverage changed", rejected)
-			}
+			testkit.Require(t, !(scenario == "ok" && rejected != 0 || scenario != "ok" && rejected == 0), "rejection evidence coverage changed", rejected)
 			raw, _ := json.Marshal(rows)
 			for _, secret := range []string{"private-set-identity", "private-route-identity", "private-release-identity", "private-transport-error", f.runtimeKey, "api.example.test"} {
-				if strings.Contains(string(raw), secret) {
-					t.Fatal("publication receipt retained private input")
-				}
+				testkit.Require(t, !strings.Contains(string(raw), secret), "publication receipt retained private input")
 			}
 		})
 	}
@@ -243,16 +214,12 @@ func TestPublicationEvidenceHashesAndBoundsUntrustedValues(t *testing.T) {
 	if got := captureIdentityHash("abc"); got != "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" {
 		t.Fatal("identity hash contract changed", got)
 	}
-	if captureIdentityHash("") != "" || captureIdentityHash(strings.Repeat("x", 257)) != "identity_exceeds_budget" || len(captureIdentityHash(strings.Repeat("x", 256))) != 71 {
-		t.Fatal("identity hash bounds changed")
-	}
+	testkit.Require(t, !(captureIdentityHash("") != "" || captureIdentityHash(strings.Repeat("x", 257)) != "identity_exceeds_budget" || len(captureIdentityHash(strings.Repeat("x", 256))) != 71), "identity hash bounds changed")
 	source := agentCellSource{parent: model.PlatformArtifact{ID: "expected-set"}, route: model.PlatformArtifact{ID: "expected-route"},
 		release: model.PlatformArtifactRelease{ID: "expected-release", ReleaseChannel: "gray", FencingToken: 10}}
 	proof := &model.TrafficReleaseBinding{ReleaseSetID: strings.Repeat("private", 100), RouteArtifactID: "private-route", ReleaseID: "private-release", ReleaseChannel: "private-channel", FencingToken: 11}
 	pair := agentPublicationEvidence(source, proof, true)
-	if pair.Observed.ReleaseSetHash != "identity_exceeds_budget" || pair.Observed.Channel != "unrecognized" {
-		t.Fatal("wire values exceeded diagnostic bounds", pair.Observed)
-	}
+	testkit.Require(t, !(pair.Observed.ReleaseSetHash != "identity_exceeds_budget" || pair.Observed.Channel != "unrecognized"), "wire values exceeded diagnostic bounds", pair.Observed)
 	raw, _ := json.Marshal(pair)
 	if len(raw) > 1024 || strings.Contains(string(raw), "private") {
 		t.Fatal("untrusted publication metadata leaked or exceeded bounds", len(raw))
@@ -277,12 +244,8 @@ func TestAgentCaptureReceiptsPreserveActualRequestFailures(t *testing.T) {
 			t.Fatal("decision or diagnostic attribution changed", response.Code, rows)
 		}
 		raw, _ := json.Marshal(rows)
-		if strings.Contains(string(raw), "private-credential-and-path") || strings.Contains(string(raw), f.runtimeKey) {
-			t.Fatal("private response diagnostics leaked")
-		}
-		if failure && !strings.Contains(string(raw), "route_proof_rejected") {
-			t.Fatal("capture discarded candidate failure")
-		}
+		testkit.Require(t, !(strings.Contains(string(raw), "private-credential-and-path") || strings.Contains(string(raw), f.runtimeKey)), "private response diagnostics leaked")
+		testkit.Require(t, !(failure && !strings.Contains(string(raw), "route_proof_rejected")), "capture discarded candidate failure")
 	}
 }
 
@@ -305,10 +268,8 @@ func TestCapacityReceiptIncludesOriginalSampleAndUnchangedRejection(t *testing.T
 	s.finishCaptureTrace(trace, "capacity", err, 0, 1)
 	rows := captureReceipts(t, s)
 	event := rows[0].Events[0]
-	if err == nil || event.Stage != "agent-capacity-pressure" || event.Node != "edge-a" || event.Capacity.CPUNanoCores != 1_900_000_000 ||
-		event.Capacity.CPUMilliCores != 2000 || event.Capacity.MaxCPUPercent != 85 || !event.Capacity.CPUTime.Equal(now.Add(-2*time.Second)) || !event.Capacity.ValidUntil.Equal(now.Add(115*time.Second)) {
-		t.Fatal("rejection lost authenticated original capacity", err, event)
-	}
+	testkit.Require(t, !(err == nil || event.Stage != "agent-capacity-pressure" || event.Node != "edge-a" || event.Capacity.CPUNanoCores != 1_900_000_000 ||
+		event.Capacity.CPUMilliCores != 2000 || event.Capacity.MaxCPUPercent != 85 || !event.Capacity.CPUTime.Equal(now.Add(-2*time.Second)) || !event.Capacity.ValidUntil.Equal(now.Add(115*time.Second))), "rejection lost authenticated original capacity", err, event)
 }
 
 func TestDNSObservationReadFailurePreservesSafeStageWithoutBody(t *testing.T) {
@@ -344,12 +305,8 @@ func TestDNSObservationReadFailurePreservesSafeStageWithoutBody(t *testing.T) {
 			if !errors.Is(err, errDNSRuntimeFacts) || captureErrorClass(err) != wantClass || strings.Contains(err.Error(), "private-password") {
 				t.Fatal("unsafe or imprecise read failure", err, captureErrorClass(err))
 			}
-			if scenario == "status" && captureHTTPStatus(err) != 502 {
-				t.Fatal("HTTP status disappeared")
-			}
-			if scenario == "status" && captureDNSRejection(err) != "state_replaced" || scenario == "unsafe_header" && captureDNSRejection(err) != "unrecognized" {
-				t.Fatal("DNS rejection allowlist failed")
-			}
+			testkit.Require(t, !(scenario == "status" && captureHTTPStatus(err) != 502), "HTTP status disappeared")
+			testkit.Require(t, !(scenario == "status" && captureDNSRejection(err) != "state_replaced" || scenario == "unsafe_header" && captureDNSRejection(err) != "unrecognized"), "DNS rejection allowlist failed")
 		})
 	}
 }
@@ -382,15 +339,11 @@ func TestDNSObservationReplacementMetadataIsBoundedAndOptional(t *testing.T) {
 			defer server.Close()
 			var snapshot dnsfacts.Snapshot
 			err := readDNSPodSnapshot(context.Background(), &clusterNodeClient{baseURL: server.URL, client: server.Client()}, "/", &snapshot)
-			if !errors.Is(err, errDNSRuntimeFacts) || err.Error() != errDNSRuntimeFacts.Error() || captureErrorClass(err) != "http_status" {
-				t.Fatal("diagnostics changed the original rejection", err)
-			}
+			testkit.Require(t, !(!errors.Is(err, errDNSRuntimeFacts) || err.Error() != errDNSRuntimeFacts.Error() || captureErrorClass(err) != "http_status"), "diagnostics changed the original rejection", err)
 			got := captureDNSStateReplacement(err)
 			if scenario == "valid" {
 				want := captureDNSReplacement{Base: dnsfacts.ReplacementRetainedFallback, Selection: dnsfacts.ReplacementRenewalToBase, Renewal: dnsfacts.ReplacementChanged}
-				if got == nil || *got != want || captureDNSRejection(err) != "state_replaced" {
-					t.Fatal("lost the original replacement observation", got)
-				}
+				testkit.Require(t, !(got == nil || *got != want || captureDNSRejection(err) != "state_replaced"), "lost the original replacement observation", got)
 			} else if got != nil {
 				t.Fatal("retained malformed or unrelated replacement details", got)
 			}

@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestOperationReadReportsFirstExecutionAndCurrentSafeRolloutWait(t *testing.T) {
@@ -20,13 +21,9 @@ func TestOperationReadReportsFirstExecutionAndCurrentSafeRolloutWait(t *testing.
 				Type: model.OperationTypeDeploy, ExecutionMode: model.ExecutionModeManaged, DesiredSpec: &app.Spec})
 			mustNoErr(t, err)
 			first, claimed, err := st.TryClaimPendingOperation(op.ID)
-			if err != nil || !claimed || first.StartedAt == nil {
-				t.Fatal("first claim", claimed, err)
-			}
+			testkit.Require(t, !(err != nil || !claimed || first.StartedAt == nil), "first claim", claimed, err)
 			persistedFirst, err := st.GetOperation(op.ID)
-			if err != nil || persistedFirst.StartedAt == nil {
-				t.Fatal("first claim was not persisted", err)
-			}
+			testkit.Require(t, !(err != nil || persistedFirst.StartedAt == nil), "first claim was not persisted", err)
 			attempt, err := st.CreateReleaseAttempt(model.ReleaseAttempt{TenantID: app.TenantID, AppID: app.ID,
 				TriggerType: model.ReleaseAttemptTriggerImageTrackingAuto, RootOperationID: op.ID})
 			mustNoErr(t, err)
@@ -39,9 +36,7 @@ func TestOperationReadReportsFirstExecutionAndCurrentSafeRolloutWait(t *testing.
 				t.Fatal(err)
 			}
 			latest, claimed, err := st.TryClaimPendingOperation(op.ID)
-			if err != nil || !claimed || latest.StartedAt == nil || !latest.StartedAt.After(*first.StartedAt) {
-				t.Fatal("second claim did not advance the fence", latest, err)
-			}
+			testkit.Require(t, !(err != nil || !claimed || latest.StartedAt == nil || !latest.StartedAt.After(*first.StartedAt)), "second claim did not advance the fence", latest, err)
 			if _, err := st.RequeueManagedOperationGuarded(first, tc.wait); !errors.Is(err, store.ErrConflict) {
 				t.Fatalf("stale claim could change operation: %v", err)
 			}
@@ -58,9 +53,7 @@ func TestOperationReadReportsFirstExecutionAndCurrentSafeRolloutWait(t *testing.
 			rec = performJSONRequest(t, server, http.MethodGet, "/v1/operations?status=pending&app_id="+app.ID, key, nil)
 			var list struct{ Operations []model.Operation }
 			mustDecodeJSON(t, rec, &list)
-			if len(list.Operations) != 1 || list.Operations[0].StartedAt == nil || !list.Operations[0].StartedAt.Equal(*persistedFirst.StartedAt) {
-				t.Fatal("summary lost first execution time", list)
-			}
+			testkit.Require(t, !(len(list.Operations) != 1 || list.Operations[0].StartedAt == nil || !list.Operations[0].StartedAt.Equal(*persistedFirst.StartedAt)), "summary lost first execution time", list)
 			rec = performJSONRequest(t, server, http.MethodGet, path+"/diagnosis", key, nil)
 			var diagnosis struct{ Diagnosis model.OperationDiagnosis }
 			mustDecodeJSON(t, rec, &diagnosis)

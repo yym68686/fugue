@@ -8,6 +8,7 @@ import (
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestAgentHeartbeatPersistsCellSnapshotLabels(t *testing.T) {
@@ -46,22 +47,10 @@ func TestAgentHeartbeatPersistsCellSnapshotLabels(t *testing.T) {
 
 	updated, err := stateStore.GetRuntime(runtimeObj.ID)
 	mustNoErr(t, err)
-	if updated.Endpoint != "100.64.0.10" {
-		t.Fatalf("expected endpoint to follow cell snapshot, got %q", updated.Endpoint)
-	}
-	if updated.Labels["user"] != "kept" {
-		t.Fatalf("expected user label to be preserved, got %+v", updated.Labels)
-	}
-	if updated.Labels[runtime.CellRuntimeLabelMeshIP] != "100.64.0.10" {
-		t.Fatalf("expected mesh ip label, got %+v", updated.Labels)
-	}
-	if updated.Labels[runtime.CellRuntimeLabelPeerCount] != "1" {
-		t.Fatalf("expected peer count label, got %+v", updated.Labels)
-	}
-	if updated.Labels[runtime.CellRuntimeLabelObservedPeers] != "1" {
-		t.Fatalf("expected observed peer count label, got %+v", updated.Labels)
-	}
-	if updated.Labels[runtime.CellRuntimeLabelOutboxPending] != "2" {
-		t.Fatalf("expected outbox label, got %+v", updated.Labels)
-	}
+	testkit.Requiref(t, updated.Endpoint == "100.64.0.10", "expected endpoint to follow cell snapshot, got %q", updated.Endpoint)
+	testkit.Requiref(t, updated.Labels["user"] == "kept", "expected user label to be preserved, got %+v", updated.Labels)
+	testkit.Requiref(t, updated.Labels[runtime.CellRuntimeLabelMeshIP] == "100.64.0.10", "expected mesh ip label, got %+v", updated.Labels)
+	testkit.Requiref(t, updated.Labels[runtime.CellRuntimeLabelPeerCount] == "1", "expected peer count label, got %+v", updated.Labels)
+	testkit.Requiref(t, updated.Labels[runtime.CellRuntimeLabelObservedPeers] == "1", "expected observed peer count label, got %+v", updated.Labels)
+	testkit.Requiref(t, updated.Labels[runtime.CellRuntimeLabelOutboxPending] == "2", "expected outbox label, got %+v", updated.Labels)
 }

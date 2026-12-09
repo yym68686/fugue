@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestRecoveryCLIInspectAndReleaseUseCapturedIdentity(t *testing.T) {
@@ -16,9 +17,7 @@ func TestRecoveryCLIInspectAndReleaseUseCapturedIdentity(t *testing.T) {
 	app := model.App{ID: "app_fixture", Name: "gateway", Spec: model.AppSpec{Replicas: 1}}
 	record := model.AppRecovery{ID: "recovery_fixture", AppID: app.ID, Phase: "retained", Namespace: "tenant-fixture", EvidenceStatus: "intact", SourcePods: []model.AppRecoveryPod{{Name: "original-pod", UID: "original-uid", Node: "worker", Containers: []model.AppRecoveryContainer{{Name: "business-worker", ID: "containerd://original", RestartCount: 0}}}}}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer fixture-token" {
-			t.Error("missing API authorization")
-		}
+		testkit.Check(t, r.Header.Get("Authorization") == "Bearer fixture-token", "missing API authorization")
 		switch r.URL.Path {
 		case "/v1/apps":
 			json.NewEncoder(w).Encode(map[string]any{"apps": []model.App{app}})
@@ -47,7 +46,5 @@ func TestRecoveryCLIInspectAndReleaseUseCapturedIdentity(t *testing.T) {
 			t.Fatal("investigation command lost container identity", out.String())
 		}
 	}
-	if post != 1 {
-		t.Fatal("release intent not submitted exactly once", post)
-	}
+	testkit.Require(t, post == 1, "release intent not submitted exactly once", post)
 }

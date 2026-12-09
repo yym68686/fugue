@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	c "fugue/internal/staticedgecontract"
 	"fugue/internal/staticedgemanager"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 )
@@ -22,9 +23,7 @@ func TestStaticGenerationRejectsUnsafeDestinationAndUnpinnedArtifacts(t *testing
 	for _, change := range []func(*staticGenerationPlan){func(p *staticGenerationPlan) { p.ID = "../current" }, func(p *staticGenerationPlan) { p.SSHHost = "-oProxyCommand=bad" }, func(p *staticGenerationPlan) { p.Listeners = []string{":443"} }, func(p *staticGenerationPlan) { p.Assets["../caddy"] = "/tmp/fixture" }, func(p *staticGenerationPlan) { p.Preserve[0].PID = 0 }} {
 		p = sampleGeneration()
 		change(&p)
-		if p.validate() == nil {
-			t.Fatal("unsafe generation accepted")
-		}
+		testkit.Require(t, p.validate() != nil, "unsafe generation accepted")
 	}
 	p = sampleGeneration()
 	files := map[string][]byte{"caddy": []byte("fixture-caddy"), "fugue-static-edge-manager": []byte("fixture-manager"), "fugue-static-edge-observer": []byte("fixture-observer")}

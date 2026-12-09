@@ -2,6 +2,7 @@ package platformconfig
 
 import (
 	"encoding/json"
+	"fugue/internal/testkit"
 	"reflect"
 	"testing"
 	"time"
@@ -17,9 +18,7 @@ func flattenCompileFixture() CompileRequest {
 func flattenedRecords(t *testing.T, r CompileResult) []DNSIntent {
 	t.Helper()
 	b, e := json.Marshal(r.DNSArtifact.Content["records"])
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	var records []DNSIntent
 	if e = json.Unmarshal(b, &records); e != nil {
 		t.Fatal(e)
@@ -33,24 +32,16 @@ func TestFlattenCompileUsesOnlyFixedFacts(t *testing.T) {
 	a, err := Compile(r)
 	mustNoErr(t, err)
 	records := flattenedRecords(t, a)
-	if len(records) != 2 || records[0].Type != "A" || records[1].Type != "AAAA" || records[0].TTL != 60 || records[0].Flatten != nil {
-		t.Fatalf("bad compiled DNS: %+v", records)
-	}
+	testkit.Requiref(t, !(len(records) != 2 || records[0].Type != "A" || records[1].Type != "AAAA" || records[0].TTL != 60 || records[0].Flatten != nil), "bad compiled DNS: %+v", records)
 	after, _ := json.Marshal(r)
-	if string(before) != string(after) {
-		t.Fatal("compiler mutated inputs")
-	}
+	testkit.Require(t, string(before) == string(after), "compiler mutated inputs")
 	r.CreatedAt = time.Now().Add(48 * time.Hour)
 	b, err := Compile(r)
-	if err != nil || !reflect.DeepEqual(a.DNSArtifact.Content, b.DNSArtifact.Content) {
-		t.Fatal("wall clock changed compilation", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(a.DNSArtifact.Content, b.DNSArtifact.Content)), "wall clock changed compilation", err)
 	r.RuntimeSnapshot.DNSFlatten[0].A = []string{"93.184.216.35"}
 	b, err = Compile(r)
 	mustNoErr(t, err)
-	if a.Lineage.IntentDigest != b.Lineage.IntentDigest || a.Lineage.PolicyDigest != b.Lineage.PolicyDigest || a.Lineage.InputSnapshotDigest == b.Lineage.InputSnapshotDigest || reflect.DeepEqual(a.DNSArtifact.Content, b.DNSArtifact.Content) {
-		t.Fatal("facts and intent were not separated")
-	}
+	testkit.Require(t, !(a.Lineage.IntentDigest != b.Lineage.IntentDigest || a.Lineage.PolicyDigest != b.Lineage.PolicyDigest || a.Lineage.InputSnapshotDigest == b.Lineage.InputSnapshotDigest || reflect.DeepEqual(a.DNSArtifact.Content, b.DNSArtifact.Content)), "facts and intent were not separated")
 }
 
 func TestFlattenRejectsUnboundStaleOrUnsafeInputs(t *testing.T) {
@@ -134,16 +125,12 @@ func TestFlattenPolicyControlsFallbackFamiliesAndTTL(t *testing.T) {
 			r.RuntimeSnapshot.DNSFlatten[0].InputDigest, _ = DNSFlattenInputDigest(r.Intent.DNS[0])
 			result, err := Compile(r)
 			if test.wantError {
-				if err == nil {
-					t.Fatal("invalid policy accepted")
-				}
+				testkit.Require(t, err != nil, "invalid policy accepted")
 				return
 			}
 			mustNoErr(t, err)
 			records := flattenedRecords(t, result)
-			if len(records) != test.wantRecords || records[0].TTL != test.wantTTL {
-				t.Fatalf("unexpected output: %+v", records)
-			}
+			testkit.Requiref(t, !(len(records) != test.wantRecords || records[0].TTL != test.wantTTL), "unexpected output: %+v", records)
 		})
 	}
 }
@@ -153,9 +140,7 @@ func TestFlattenApexCanCoexistWithMXAndTXT(t *testing.T) {
 	r.Intent.DNS = append(r.Intent.DNS, DNSIntent{Hostname: "alias.example", Type: "MX", Values: []string{"10 mail.example."}, TTL: 60}, DNSIntent{Hostname: "alias.example", Type: "TXT", Values: []string{"verification"}, TTL: 60})
 	result, err := Compile(r)
 	mustNoErr(t, err)
-	if len(flattenedRecords(t, result)) != 4 {
-		t.Fatal("flatten lost non-address apex RRsets")
-	}
+	testkit.Require(t, len(flattenedRecords(t, result)) == 4, "flatten lost non-address apex RRsets")
 	r.Intent.DNS = append(r.Intent.DNS, DNSIntent{Hostname: "alias.example", Type: "A", Values: []string{"93.184.216.35"}, TTL: 60})
 	if _, err := Compile(r); err == nil {
 		t.Fatal("flatten result overwrote an existing A RRset")

@@ -8,6 +8,7 @@ import (
 	"fugue/internal/dnsserver"
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestQualityCandidateOutsideDNSObtainsIndependentProofAndCapacityTarget(t *testing.T) {
@@ -24,9 +25,7 @@ func TestQualityCandidateOutsideDNSObtainsIndependentProofAndCapacityTarget(t *t
 	snapshot.Candidates[0].ServingBlockedReason = "dns_admission_suspended"
 	augmented := independentQualityEvidence(snapshot, evidence)
 	targets := qualityCapacityTargets([]model.EdgeNode{{ID: "edge-b", EdgeGroupID: "group-b", PublicIPv4: "8.8.8.8"}}, augmented)
-	if len(targets) != 1 || targets[0].edgeID != "edge-b" || len(evidence.Candidates) != 0 {
-		t.Fatal("measurement eligibility changed DNS evidence or lost independent capacity target", targets)
-	}
+	testkit.Require(t, !(len(targets) != 1 || targets[0].edgeID != "edge-b" || len(evidence.Candidates) != 0), "measurement eligibility changed DNS evidence or lost independent capacity target", targets)
 	mustNoErr(t, validateBoundPhysicalQualitySnapshot(snapshot, evidence))
 	snapshot.Candidates[0].RouteGeneration = "sha256:" + strings.Repeat("b", 64)
 	if err := validateBoundPhysicalQualitySnapshot(snapshot, evidence); err == nil {
@@ -59,8 +58,6 @@ func TestIndependentQualityProofRejectsExpiredForeignOrAmbiguousWitness(t *testi
 			snapshot.NetworkSamples = append(snapshot.NetworkSamples, base)
 		}
 		evidence := independentQualityEvidence(snapshot, dnsserver.QualityAnswerEvidence{})
-		if len(evidence.Proofs) != 0 || len(evidence.Candidates) != 0 {
-			t.Fatal("unusable independent evidence accepted", scenario, evidence)
-		}
+		testkit.Require(t, !(len(evidence.Proofs) != 0 || len(evidence.Candidates) != 0), "unusable independent evidence accepted", scenario, evidence)
 	}
 }

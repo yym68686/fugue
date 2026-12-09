@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestTenantSharedNodeMergesWorkloadsWithoutChangingSnapshots(t *testing.T) {
@@ -23,10 +24,8 @@ func TestTenantSharedNodeMergesWorkloadsWithoutChangingSnapshots(t *testing.T) {
 		}}},
 	}
 	view, ok := TenantSharedNode(snapshots, model.Runtime{}, "default")
-	if !ok || view.Name != SharedNodeName || view.RuntimeID != SharedRuntimeID || view.Status != "ready" ||
-		view.Region != SharedNodeRegion || view.CreatedAt == nil || !view.CreatedAt.Equal(earliest) {
-		t.Fatalf("unexpected shared node %#v", view)
-	}
+	testkit.Requiref(t, !(!ok || view.Name != SharedNodeName || view.RuntimeID != SharedRuntimeID || view.Status != "ready" ||
+		view.Region != SharedNodeRegion || view.CreatedAt == nil || !view.CreatedAt.Equal(earliest)), "unexpected shared node %#v", view)
 	if len(view.Workloads) != 1 || view.Workloads[0].PodCount != 3 || len(view.Workloads[0].Pods) != 3 || view.Workloads[0].Pods[0].Name != "pod-a" {
 		t.Fatalf("unexpected merged workloads %#v", view.Workloads)
 	}
@@ -34,8 +33,6 @@ func TestTenantSharedNodeMergesWorkloadsWithoutChangingSnapshots(t *testing.T) {
 		t.Fatalf("projection changed the source Pod summaries %#v", pods[:3])
 	}
 	merged := view.Workloads[0]
-	if merged.RequestedCPUMilliCores == nil || *merged.RequestedCPUMilliCores != 300 ||
-		merged.UsedMemoryBytes != nil || *workload.RequestedCPUMilliCores != 200 {
-		t.Fatalf("unexpected merged resource metrics %#v", merged)
-	}
+	testkit.Requiref(t, !(merged.RequestedCPUMilliCores == nil || *merged.RequestedCPUMilliCores != 300 ||
+		merged.UsedMemoryBytes != nil || *workload.RequestedCPUMilliCores != 200), "unexpected merged resource metrics %#v", merged)
 }

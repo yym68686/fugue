@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestAppSummaryPostgresPreservesReadFieldsAndFullConfiguration(t *testing.T) {
@@ -25,30 +26,16 @@ func TestAppSummaryPostgresPreservesReadFieldsAndFullConfiguration(t *testing.T)
 		t.Fatal(err)
 	}
 	full, err := s.ListApps(tenant.ID, false)
-	if err != nil || len(full) != 1 {
-		t.Fatal(err)
-	}
+	testkit.Require(t, !(err != nil || len(full) != 1), err)
 	summary, err := s.ListAppSummaries(tenant.ID, false, true)
-	if err != nil || len(summary) != 1 {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(summary[0], AppReadSummary(full[0])) {
-		t.Fatal("summary changed retained app fields")
-	}
+	testkit.Require(t, !(err != nil || len(summary) != 1), err)
+	testkit.Require(t, reflect.DeepEqual(summary[0], AppReadSummary(full[0])), "summary changed retained app fields")
 	measured, timing, err := s.ListAppSummariesWithTiming(tenant.ID, false, true)
-	if err != nil || !reflect.DeepEqual(measured, summary) {
-		t.Fatalf("measured read changed response: %v", err)
-	}
-	if timing.Query <= 0 || timing.Rows <= 0 || timing.Decode <= 0 || timing.Services <= 0 {
-		t.Fatalf("missing read stages: %+v", timing)
-	}
-	if full[0].Spec.Env["TOKEN"] != "private" || len(full[0].Spec.Files[0].Content) != 50000 {
-		t.Fatal("summary mutated full configuration")
-	}
+	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(measured, summary)), "measured read changed response: %v", err)
+	testkit.Requiref(t, !(timing.Query <= 0 || timing.Rows <= 0 || timing.Decode <= 0 || timing.Services <= 0), "missing read stages: %+v", timing)
+	testkit.Require(t, !(full[0].Spec.Env["TOKEN"] != "private" || len(full[0].Spec.Files[0].Content) != 50000), "summary mutated full configuration")
 	foreign, err := s.ListAppSummaries("foreign", false, true)
-	if err != nil || len(foreign) != 0 {
-		t.Fatal("summary crossed tenant boundary")
-	}
+	testkit.Require(t, !(err != nil || len(foreign) != 0), "summary crossed tenant boundary")
 	deleted, err := s.CreateApp(tenant.ID, project.ID, "retired-worker", "", app.Spec)
 	mustNoErr(t, err)
 	deletedStatus, _ := json.Marshal(model.AppStatus{Phase: "deleted"})
@@ -56,13 +43,9 @@ func TestAppSummaryPostgresPreservesReadFieldsAndFullConfiguration(t *testing.T)
 		t.Fatal(err)
 	}
 	visible, visibleTiming, err := s.ListAppSummariesWithTiming(tenant.ID, false, false)
-	if err != nil || len(visible) != 1 || visible[0].ID != app.ID || visibleTiming.Rows <= 0 {
-		t.Fatalf("deleted tombstone entered visible summary: apps=%+v timing=%+v err=%v", visible, visibleTiming, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(visible) != 1 || visible[0].ID != app.ID || visibleTiming.Rows <= 0), "deleted tombstone entered visible summary: apps=%+v timing=%+v err=%v", visible, visibleTiming, err)
 	deletedMetadata, err := s.pgListDeletedAppsMetadata(tenant.ID, false)
-	if err != nil || len(deletedMetadata) != 1 || deletedMetadata[0].ID != deleted.ID {
-		t.Fatalf("visible filter removed deleted-app metadata: apps=%+v err=%v", deletedMetadata, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(deletedMetadata) != 1 || deletedMetadata[0].ID != deleted.ID), "visible filter removed deleted-app metadata: apps=%+v err=%v", deletedMetadata, err)
 	if _, err := s.db.Exec(`UPDATE fugue_apps SET spec_json='null'::jsonb WHERE id=$1`, app.ID); err != nil {
 		t.Fatal(err)
 	}

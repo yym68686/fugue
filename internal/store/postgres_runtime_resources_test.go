@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestReconcileManagedPostgresRuntimeResourcesIsServerOwned(t *testing.T) {
@@ -18,9 +19,7 @@ func TestReconcileManagedPostgresRuntimeResourcesIsServerOwned(t *testing.T) {
 	if omitted.RuntimeResources == nil || *omitted.RuntimeResources != *current.RuntimeResources {
 		t.Fatalf("runtime target was not preserved: %+v", omitted.RuntimeResources)
 	}
-	if omitted.RuntimeResources == current.RuntimeResources {
-		t.Fatal("preserved runtime target aliases persisted state")
-	}
+	testkit.Require(t, omitted.RuntimeResources != current.RuntimeResources, "preserved runtime target aliases persisted state")
 
 	roundTrip := &model.AppPostgresSpec{RuntimeResources: model.CloneResourceSpec(current.RuntimeResources)}
 	mustNoErr(t, reconcileManagedPostgresRuntimeResources(roundTrip, current))
@@ -51,15 +50,9 @@ func TestNormalizePostgresSpecResourcesKeepsBootstrapAndRuntimeTargetsSeparate(t
 		},
 	}
 	mustNoErr(t, normalizePostgresSpecResources(spec))
-	if spec.Resources.CPUMilliCores != 100 || spec.Resources.MemoryMebibytes != 512 {
-		t.Fatalf("bootstrap resources drifted: %+v", spec.Resources)
-	}
-	if spec.RuntimeResources.CPUMilliCores != 250 || spec.RuntimeResources.MemoryMebibytes != 768 {
-		t.Fatalf("runtime resources drifted: %+v", spec.RuntimeResources)
-	}
-	if spec.Resources == spec.RuntimeResources {
-		t.Fatal("bootstrap and runtime resources must not alias")
-	}
+	testkit.Requiref(t, !(spec.Resources.CPUMilliCores != 100 || spec.Resources.MemoryMebibytes != 512), "bootstrap resources drifted: %+v", spec.Resources)
+	testkit.Requiref(t, !(spec.RuntimeResources.CPUMilliCores != 250 || spec.RuntimeResources.MemoryMebibytes != 768), "runtime resources drifted: %+v", spec.RuntimeResources)
+	testkit.Require(t, spec.Resources != spec.RuntimeResources, "bootstrap and runtime resources must not alias")
 }
 
 func TestNormalizePostgresSpecResourcesRejectsInvalidRuntimeTarget(t *testing.T) {
@@ -88,9 +81,7 @@ func TestPostgresEffectiveResourcesUsesRuntimeTarget(t *testing.T) {
 		RuntimeResources: &runtimeTarget,
 		StorageSize:      "20Gi",
 	})
-	if got.CPUMilliCores != 150 || got.MemoryMebibytes != 640 || got.StorageGibibytes != 20 {
-		t.Fatalf("expected runtime target to drive effective resources, got %+v", got)
-	}
+	testkit.Requiref(t, !(got.CPUMilliCores != 150 || got.MemoryMebibytes != 640 || got.StorageGibibytes != 20), "expected runtime target to drive effective resources, got %+v", got)
 }
 
 func TestCloneBackingServiceDetachesRuntimeResources(t *testing.T) {
@@ -102,9 +93,7 @@ func TestCloneBackingServiceDetachesRuntimeResources(t *testing.T) {
 	}}}
 	cloned := cloneBackingService(service)
 	cloned.Spec.Postgres.RuntimeResources.CPUMilliCores = 500
-	if service.Spec.Postgres.RuntimeResources.CPUMilliCores != 250 {
-		t.Fatalf("cloned runtime resources alias original: original=%+v clone=%+v", service, cloned)
-	}
+	testkit.Requiref(t, service.Spec.Postgres.RuntimeResources.CPUMilliCores == 250, "cloned runtime resources alias original: original=%+v clone=%+v", service, cloned)
 }
 
 func TestCreateManagedPostgresRejectsClientRuntimeResources(t *testing.T) {

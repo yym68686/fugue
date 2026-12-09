@@ -13,6 +13,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
+	"fugue/internal/testkit"
 )
 
 func TestReleaseSetPostgresCommitWitness(t *testing.T) {
@@ -38,10 +39,8 @@ func TestReleaseSetPostgresCommitWitness(t *testing.T) {
 		}
 		p := rows[0]
 		wantSet := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(r.ArtifactID)))
-		if p.ReleaseSetHash != wantSet || p.Channel != r.ReleaseChannel || p.FencingToken != r.FencingToken ||
-			p.CommitStarted.Before(r.ReleasedAt) || p.CommitReturned.Before(p.CommitStarted) || p.CommitReturned.After(returned) {
-			t.Fatal("wrong committed publication receipt", p)
-		}
+		testkit.Require(t, !(p.ReleaseSetHash != wantSet || p.Channel != r.ReleaseChannel || p.FencingToken != r.FencingToken ||
+			p.CommitStarted.Before(r.ReleasedAt) || p.CommitReturned.Before(p.CommitStarted) || p.CommitReturned.After(returned)), "wrong committed publication receipt", p)
 		return p
 	}
 	check(f.release, time.Now()) // The later LKG verification must not count as a second commit witness.
@@ -51,13 +50,9 @@ func TestReleaseSetPostgresCommitWitness(t *testing.T) {
 	returned := time.Now()
 	original := check(r, returned)
 	_, active, found, err := s.GetActivePlatformArtifact(r.ArtifactKind, r.ScopeKey, full)
-	if err != nil || !found || active.ID != r.ID {
-		t.Fatal("observed commit does not bind the visible lane", err)
-	}
+	testkit.Require(t, !(err != nil || !found || active.ID != r.ID), "observed commit does not bind the visible lane", err)
 	_, replay, _, _, err := s.ReleasePlatformArtifact(f.parent.ID, req, testPlatformPrincipal())
-	if err != nil || replay.ID != r.ID {
-		t.Fatal("idempotent release did not return original publication", err)
-	}
+	testkit.Require(t, !(err != nil || replay.ID != r.ID), "idempotent release did not return original publication", err)
 	if retained := check(replay, returned); retained != original {
 		t.Fatal("replay changed original commit witness", retained)
 	}
@@ -68,9 +63,7 @@ func TestFullReleaseSetPostgresAtomicPromotion(t *testing.T) {
 	if address == "" {
 		t.Skip("set FUGUE_TEST_DATABASE_URL")
 	}
-	if !strings.Contains(address, "fugue_test") && !strings.Contains(address, "fugue-pgtest") {
-		t.Fatal("requires disposable test database")
-	}
+	testkit.Require(t, !(!strings.Contains(address, "fugue_test") && !strings.Contains(address, "fugue-pgtest")), "requires disposable test database")
 	s := platformStatePostgresFixture(t)
 	waitBlocked := func(t *testing.T) {
 		t.Helper()
@@ -139,22 +132,16 @@ func TestFullReleaseSetPostgresAtomicPromotion(t *testing.T) {
 			_, _, found, err := s.GetActivePlatformArtifact(f.parent.ArtifactKind, scope, "full")
 			mustNoErr(t, err)
 			if scenario == "complete" {
-				if !found || afterReleases != beforeReleases+1 || afterMessages != beforeMessages+1 {
-					t.Fatal("successful publish not atomic")
-				}
+				testkit.Require(t, !(!found || afterReleases != beforeReleases+1 || afterMessages != beforeMessages+1), "successful publish not atomic")
 			} else {
-				if found || afterReleases != beforeReleases || afterMessages != beforeMessages {
-					t.Fatal("failed convergence changed release ledger")
-				}
+				testkit.Require(t, !(found || afterReleases != beforeReleases || afterMessages != beforeMessages), "failed convergence changed release ledger")
 				var lanes int
 				if err := s.db.QueryRow(`SELECT count(*) FROM fugue_platform_release_lanes WHERE artifact_kind=$1 AND scope_key=$2 AND release_channel='full'`, f.parent.ArtifactKind, scope).Scan(&lanes); err != nil || lanes != 0 {
 					t.Fatal("failed publication advanced lane", err)
 				}
 			}
 			lkgAfter, err := s.GetPlatformLKG(f.parent.ArtifactKind, scope)
-			if err != nil || !reflect.DeepEqual(lkgBefore, lkgAfter) {
-				t.Fatal("publication changed verified LKG", err)
-			}
+			testkit.Require(t, !(err != nil || !reflect.DeepEqual(lkgBefore, lkgAfter)), "publication changed verified LKG", err)
 		})
 	}
 	t.Run("expected revision waits for publication scope", func(t *testing.T) {

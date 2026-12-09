@@ -8,27 +8,20 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestDecisionDedupSeparatesRouteAndIntentAndNormalizesRouteKeys(t *testing.T) {
 	var decisions Decisions
 	route := model.EdgeRouteBinding{Hostname: " EXAMPLE.TEST. ", PathPrefix: "/", RouteKind: " http ", EdgeGroupID: " edge ", DecisionID: " decision "}
-	if !decisions.RouteChanged(route) {
-		t.Fatal("first route decision suppressed")
-	}
+	testkit.Require(t, decisions.RouteChanged(route), "first route decision suppressed")
 	route.Hostname, route.RouteKind, route.EdgeGroupID, route.DecisionID = "example.test", "http", "edge", "decision"
-	if decisions.RouteChanged(route) {
-		t.Fatal("equivalent route key not deduplicated")
-	}
-	if !decisions.IntentChanged("app-1", route.Hostname, "/", "http", route.DecisionID) ||
+	testkit.Require(t, !decisions.RouteChanged(route), "equivalent route key not deduplicated")
+	testkit.Require(t, !(!decisions.IntentChanged("app-1", route.Hostname, "/", "http", route.DecisionID) ||
 		decisions.IntentChanged("app-1", "EXAMPLE.TEST.", "/", "http", route.DecisionID) ||
-		!decisions.IntentChanged("app-2", route.Hostname, "/", "http", route.DecisionID) {
-		t.Fatal("intent identity must normalize the host without merging distinct apps or routes")
-	}
+		!decisions.IntentChanged("app-2", route.Hostname, "/", "http", route.DecisionID)), "intent identity must normalize the host without merging distinct apps or routes")
 	route.DecisionID = "decision-2"
-	if !decisions.RouteChanged(route) || decisions.RouteChanged(route) {
-		t.Fatal("changed decision must emit exactly once")
-	}
+	testkit.Require(t, !(!decisions.RouteChanged(route) || decisions.RouteChanged(route)), "changed decision must emit exactly once")
 }
 
 func TestDecisionDedupRemainsBoundedAndAtomic(t *testing.T) {
@@ -49,13 +42,9 @@ func TestDecisionDedupRemainsBoundedAndAtomic(t *testing.T) {
 	for i := 1; i < maxRememberedObservations; i++ {
 		decisions.IntentChanged(fmt.Sprint(i), "example.test", "/", "http", "unique")
 	}
-	if decisions.IntentChanged("first", "example.test", "/", "http", "same") {
-		t.Fatal("a duplicate at capacity must not clear the cache")
-	}
+	testkit.Require(t, !decisions.IntentChanged("first", "example.test", "/", "http", "same"), "a duplicate at capacity must not clear the cache")
 	decisions.IntentChanged("overflow", "example.test", "/", "http", "next")
-	if len(decisions.last) != 1 || !decisions.IntentChanged("first", "example.test", "/", "http", "same") {
-		t.Fatal("new decisions beyond the limit must clear the previous batch")
-	}
+	testkit.Require(t, !(len(decisions.last) != 1 || !decisions.IntentChanged("first", "example.test", "/", "http", "same")), "new decisions beyond the limit must clear the previous batch")
 }
 
 func TestMetricsContractKeepsOnlyExistingSeries(t *testing.T) {

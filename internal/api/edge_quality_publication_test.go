@@ -8,6 +8,7 @@ import (
 	"fugue/internal/dnsserver"
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestPhysicalPublicationReconstructsMeasuredEvidenceRatherThanTrustingScores(t *testing.T) {
@@ -18,9 +19,7 @@ func TestPhysicalPublicationReconstructsMeasuredEvidenceRatherThanTrustingScores
 	snapshot := edgequality.Snapshot{Schema: edgequality.Schema, CapturedAt: now, Hostname: sample.Hostname, TrafficClass: sample.TrafficClass, Scope: "global",
 		Policy: edgequality.DefaultNetworkPolicy(), Candidates: []edgequality.Candidate{{EdgeID: sample.EdgeID, EdgeGroupID: sample.EdgeGroupID}}, NetworkSamples: []model.EdgeNetworkSample{sample}}
 	bindPhysicalQualityEvidence(&snapshot, evidence)
-	if len(snapshot.Observations) != 1 || validateBoundPhysicalQualitySnapshot(snapshot, evidence) != nil {
-		t.Fatal("valid raw observation was not reconstructed", snapshot)
-	}
+	testkit.Require(t, !(len(snapshot.Observations) != 1 || validateBoundPhysicalQualitySnapshot(snapshot, evidence) != nil), "valid raw observation was not reconstructed", snapshot)
 	for _, test := range []struct {
 		name string
 		edit func(*edgequality.Snapshot)
@@ -46,9 +45,7 @@ func TestPhysicalPublicationReconstructsMeasuredEvidenceRatherThanTrustingScores
 			var changed edgequality.Snapshot
 			mustNoErr(t, json.Unmarshal(raw, &changed))
 			test.edit(&changed)
-			if validateBoundPhysicalQualitySnapshot(changed, evidence) == nil {
-				t.Fatal("accepted reconstructed-evidence mismatch")
-			}
+			testkit.Require(t, validateBoundPhysicalQualitySnapshot(changed, evidence) != nil, "accepted reconstructed-evidence mismatch")
 		})
 	}
 	snapshot.Observations = append(snapshot.Observations, edgequality.Observation{ID: "diagnostic", ClientSource: "legacy_unverified", ServiceSource: "legacy_unverified", Diagnostics: map[string]float64{"ttfb_ms": 90000}})
@@ -62,23 +59,17 @@ func TestPhysicalAliasKeepsActualQuerySeparateFromMeasuredService(t *testing.T) 
 	snapshot := edgequality.Snapshot{Schema: edgequality.Schema, CapturedAt: now, Hostname: sample.Hostname, DNSHostname: evidence.Hostname, TrafficClass: sample.TrafficClass, Scope: "global",
 		Policy: edgequality.DefaultDeliveryNetworkPolicy(), Candidates: []edgequality.Candidate{{EdgeID: sample.EdgeID, EdgeGroupID: sample.EdgeGroupID}}, NetworkSamples: []model.EdgeNetworkSample{sample}}
 	bindPhysicalQualityEvidence(&snapshot, evidence)
-	if len(snapshot.Observations) != 1 || validateBoundPhysicalQualitySnapshot(snapshot, evidence) != nil || snapshot.NetworkSamples[0].Hostname != sample.Hostname {
-		t.Fatal("alias discarded or relabeled its declared service evidence", snapshot)
-	}
+	testkit.Require(t, !(len(snapshot.Observations) != 1 || validateBoundPhysicalQualitySnapshot(snapshot, evidence) != nil || snapshot.NetworkSamples[0].Hostname != sample.Hostname), "alias discarded or relabeled its declared service evidence", snapshot)
 	receipt, err := edgequality.Capture(snapshot)
 	mustNoErr(t, err)
 	if _, err := edgequality.Replay(receipt); err != nil {
 		t.Fatal(err)
 	}
 	snapshot.DNSHostname = "foreign.example.test"
-	if validateBoundPhysicalQualitySnapshot(snapshot, evidence) == nil {
-		t.Fatal("service measurements rebound to an unrelated DNS query")
-	}
+	testkit.Require(t, validateBoundPhysicalQualitySnapshot(snapshot, evidence) != nil, "service measurements rebound to an unrelated DNS query")
 	snapshot.DNSHostname = evidence.Hostname
 	snapshot.Hostname = "foreign-service.example.test"
-	if validateBoundPhysicalQualitySnapshot(snapshot, evidence) == nil {
-		t.Fatal("alias admitted an undeclared service")
-	}
+	testkit.Require(t, validateBoundPhysicalQualitySnapshot(snapshot, evidence) != nil, "alias admitted an undeclared service")
 }
 
 func TestPhysicalPublicationRejectsAbsentActualDNSReceipt(t *testing.T) {

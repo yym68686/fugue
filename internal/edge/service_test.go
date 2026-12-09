@@ -33,6 +33,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/tcpdiag"
 
+	"fugue/internal/testkit"
 	"github.com/gorilla/websocket"
 )
 
@@ -87,9 +88,7 @@ func isolateParallelTestHTTPClient(t *testing.T, service *Service, server *httpt
 	t.Helper()
 
 	client := server.Client()
-	if client.Transport == nil || client.Transport == http.DefaultTransport {
-		t.Fatal("httptest server did not provide an isolated HTTP transport")
-	}
+	testkit.Require(t, !(client.Transport == nil || client.Transport == http.DefaultTransport), "httptest server did not provide an isolated HTTP transport")
 	client.Timeout = service.HTTPClient.Timeout
 	service.HTTPClient = client
 }
@@ -172,41 +171,23 @@ func TestEdgeProxyObservationRequestFactFieldsAreRedactedAndRouted(t *testing.T)
 	}
 
 	fields := edgeProxyObservationRequestFactFields(observed, config.EdgeConfig{EdgeID: "edge_123"}, "lkg_123")
-	if fields["event_type"] != "request_fact" || fields["app_id"] != "app_123" || fields["status_class"] != "5xx" {
-		t.Fatalf("unexpected request fact fields: %+v", fields)
-	}
-	if fields["path_template"] != "/v1" || fields["trace_id"] == "" || fields["request_id"] != "req_123" {
-		t.Fatalf("missing route or trace fields: %+v", fields)
-	}
-	if fields["lkg_generation"] != "lkg_123" {
-		t.Fatalf("missing LKG generation: %+v", fields)
-	}
-	if fields["decision_id"] != "decision_123" || fields["bundle_version"] != "routegen_bundle_123" || fields["status_reason"] != "runtime invariant violation: image_missing" {
-		t.Fatalf("missing route decision binding: %+v", fields)
-	}
-	if fields["route_generation"] != "routegen_123" || fields["correlation_key"] != `["decision_123","routegen_bundle_123","routegen_123"]` {
-		t.Fatalf("missing canonical route decision correlation key: %+v", fields)
-	}
+	testkit.Requiref(t, !(fields["event_type"] != "request_fact" || fields["app_id"] != "app_123" || fields["status_class"] != "5xx"), "unexpected request fact fields: %+v", fields)
+	testkit.Requiref(t, !(fields["path_template"] != "/v1" || fields["trace_id"] == "" || fields["request_id"] != "req_123"), "missing route or trace fields: %+v", fields)
+	testkit.Requiref(t, fields["lkg_generation"] == "lkg_123", "missing LKG generation: %+v", fields)
+	testkit.Requiref(t, !(fields["decision_id"] != "decision_123" || fields["bundle_version"] != "routegen_bundle_123" || fields["status_reason"] != "runtime invariant violation: image_missing"), "missing route decision binding: %+v", fields)
+	testkit.Requiref(t, !(fields["route_generation"] != "routegen_123" || fields["correlation_key"] != `["decision_123","routegen_bundle_123","routegen_123"]`), "missing canonical route decision correlation key: %+v", fields)
 	summary := fmt.Sprint(fields["summary_json"])
-	if strings.Contains(summary, "token=") || strings.Contains(summary, "Authorization") || strings.Contains(summary, "upstream_url") {
-		t.Fatalf("summary leaked sensitive data: %s", summary)
-	}
-	if !strings.Contains(summary, `"path":"/v1/chat?..."`) || !strings.Contains(summary, `"upload":true`) {
-		t.Fatalf("summary missing expected safe details: %s", summary)
-	}
-	if !strings.Contains(summary, `"origin_wrote_request":true`) || !strings.Contains(summary, `"origin_response_wait_ms":180`) || !strings.Contains(summary, `"origin_remote_addr":"10.42.5.112:8000"`) {
-		t.Fatalf("summary missing origin phase details: %s", summary)
-	}
-	if !strings.Contains(summary, `"route_generation":"routegen_123"`) ||
+	testkit.Requiref(t, !(strings.Contains(summary, "token=") || strings.Contains(summary, "Authorization") || strings.Contains(summary, "upstream_url")), "summary leaked sensitive data: %s", summary)
+	testkit.Requiref(t, !(!strings.Contains(summary, `"path":"/v1/chat?..."`) || !strings.Contains(summary, `"upload":true`)), "summary missing expected safe details: %s", summary)
+	testkit.Requiref(t, !(!strings.Contains(summary, `"origin_wrote_request":true`) || !strings.Contains(summary, `"origin_response_wait_ms":180`) || !strings.Contains(summary, `"origin_remote_addr":"10.42.5.112:8000"`)), "summary missing origin phase details: %s", summary)
+	testkit.Requiref(t, !(!strings.Contains(summary, `"route_generation":"routegen_123"`) ||
 		!strings.Contains(summary, `"decision_id":"decision_123"`) ||
 		!strings.Contains(summary, `"bundle_version":"routegen_bundle_123"`) ||
 		!strings.Contains(summary, `"correlation_key":"[\"decision_123\",\"routegen_bundle_123\",\"routegen_123\"]"`) ||
 		!strings.Contains(summary, `"status_reason":"runtime invariant violation: image_missing"`) ||
 		!strings.Contains(summary, `"lkg_generation":"lkg_123"`) ||
-		!strings.Contains(summary, `"origin_resolution_mode":"cluster_service"`) {
-		t.Fatalf("summary missing route/LKG observability details: %s", summary)
-	}
-	if !strings.Contains(summary, `"edge_request_id":"edge_req_123"`) ||
+		!strings.Contains(summary, `"origin_resolution_mode":"cluster_service"`)), "summary missing route/LKG observability details: %s", summary)
+	testkit.Requiref(t, !(!strings.Contains(summary, `"edge_request_id":"edge_req_123"`) ||
 		!strings.Contains(summary, `"request_body_read_bytes":100`) ||
 		!strings.Contains(summary, `"request_body_missing_bytes":23`) ||
 		!strings.Contains(summary, `"request_body_complete":false`) ||
@@ -218,9 +199,7 @@ func TestEdgeProxyObservationRequestFactFieldsAreRedactedAndRouted(t *testing.T)
 		!strings.Contains(summary, `"max_read_gap_ms":40`) ||
 		!strings.Contains(summary, `"read_calls":4`) ||
 		!strings.Contains(summary, `"avg_bps":1024`) ||
-		!strings.Contains(summary, `"min_window_bps":128`) {
-		t.Fatalf("summary missing request body observability details: %s", summary)
-	}
+		!strings.Contains(summary, `"min_window_bps":128`)), "summary missing request body observability details: %s", summary)
 }
 
 func TestEdgeProxyObservationBackfillsRequestIDFromOriginResponse(t *testing.T) {
@@ -245,9 +224,7 @@ func TestEdgeProxyObservationBackfillsRequestIDFromOriginResponse(t *testing.T) 
 	recorder := httptest.NewRecorder()
 	proxy.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "http://demo.fugue.pro/v1", nil))
 
-	if observed.RequestID != "origin_req_123" {
-		t.Fatalf("expected origin response request id to be backfilled, got %q", observed.RequestID)
-	}
+	testkit.Requiref(t, observed.RequestID == "origin_req_123", "expected origin response request id to be backfilled, got %q", observed.RequestID)
 }
 
 func TestEdgeProxyObservationKeepsInboundRequestID(t *testing.T) {
@@ -272,9 +249,7 @@ func TestEdgeProxyObservationKeepsInboundRequestID(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	proxy.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "http://demo.fugue.pro/v1", nil))
 
-	if observed.RequestID != "inbound_req_456" {
-		t.Fatalf("expected inbound request id to be preserved, got %q", observed.RequestID)
-	}
+	testkit.Requiref(t, observed.RequestID == "inbound_req_456", "expected inbound request id to be preserved, got %q", observed.RequestID)
 }
 
 func TestProxyHandlerEmitsAndForwardsEdgeRequestID(t *testing.T) {
@@ -310,25 +285,13 @@ func TestProxyHandlerEmitsAndForwardsEdgeRequestID(t *testing.T) {
 	service.ProxyHandler().ServeHTTP(recorder, req)
 
 	edgeRequestID := recorder.Header().Get(edgeRequestIDHeader)
-	if edgeRequestID == "" {
-		t.Fatalf("expected edge request id response header")
-	}
-	if originEdgeRequestID != edgeRequestID {
-		t.Fatalf("expected origin edge request id %q, got %q", edgeRequestID, originEdgeRequestID)
-	}
+	testkit.Requiref(t, edgeRequestID != "", "expected edge request id response header")
+	testkit.Requiref(t, originEdgeRequestID == edgeRequestID, "expected origin edge request id %q, got %q", edgeRequestID, originEdgeRequestID)
 	traceID := recorder.Header().Get(edgeTraceIDHeader)
-	if len(traceID) != 32 {
-		t.Fatalf("expected generated trace id response header, got %q", traceID)
-	}
-	if originTraceID != traceID {
-		t.Fatalf("expected origin trace id %q, got %q", traceID, originTraceID)
-	}
-	if !strings.Contains(originTraceparent, traceID) {
-		t.Fatalf("expected traceparent to contain trace id %q, got %q", traceID, originTraceparent)
-	}
-	if originClientRemoteAddr != "" {
-		t.Fatalf("expected internal client remote addr header not to reach origin, got %q", originClientRemoteAddr)
-	}
+	testkit.Requiref(t, len(traceID) == 32, "expected generated trace id response header, got %q", traceID)
+	testkit.Requiref(t, originTraceID == traceID, "expected origin trace id %q, got %q", traceID, originTraceID)
+	testkit.Requiref(t, strings.Contains(originTraceparent, traceID), "expected traceparent to contain trace id %q, got %q", traceID, originTraceparent)
+	testkit.Requiref(t, originClientRemoteAddr == "", "expected internal client remote addr header not to reach origin, got %q", originClientRemoteAddr)
 }
 
 func TestCandidateProxyResponseAttestsExactLoadedPublicationEvenWhenRouteIsMissing(t *testing.T) {
@@ -421,9 +384,7 @@ func TestProxyHandlerBuffersJSONSSERequestBodyBeforeOrigin(t *testing.T) {
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("expected status 200, got %d body=%q", recorder.Code, recorder.Body.String())
 	}
-	if originBody != `{"prompt":"hello"}` {
-		t.Fatalf("unexpected origin body %q", originBody)
-	}
+	testkit.Requiref(t, originBody == `{"prompt":"hello"}`, "unexpected origin body %q", originBody)
 	if used := service.edgeRequestBodyBufferManager().usedBytes(); used != 0 {
 		t.Fatalf("expected buffer reservation to be released, used=%d", used)
 	}
@@ -484,9 +445,7 @@ func TestRequestBodyBuffersEndpointReportsActiveReads(t *testing.T) {
 
 	recorder := httptest.NewRecorder()
 	service.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/edge/request-body-buffers", nil))
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d", recorder.Code)
-	}
+	testkit.Requiref(t, recorder.Code == http.StatusOK, "expected status 200, got %d", recorder.Code)
 	body := recorder.Body.String()
 	for _, want := range []string{
 		`"edge_request_id":"edge_req_123"`,
@@ -499,9 +458,7 @@ func TestRequestBodyBuffersEndpointReportsActiveReads(t *testing.T) {
 		`"tcp_rtt_us":1234`,
 		`"tcp_total_retrans":2`,
 	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("debug endpoint missing %q in %s", want, body)
-		}
+		testkit.Requiref(t, strings.Contains(body, want), "debug endpoint missing %q in %s", want, body)
 	}
 }
 
@@ -543,13 +500,11 @@ func TestRequestBodyBufferSlowEventLogsStructuredFact(t *testing.T) {
 
 	service.logRequestBodyBufferSlowIfNeeded(observed, activeID)
 	output := logs.String()
-	if !strings.Contains(output, `"event_type":"edge_request_body_buffer_slow"`) ||
+	testkit.Requiref(t, !(!strings.Contains(output, `"event_type":"edge_request_body_buffer_slow"`) ||
 		!strings.Contains(output, `"edge_request_id":"edge_req_123"`) ||
 		!strings.Contains(output, `"client_remote_addr":"203.0.113.10:45678"`) ||
 		!strings.Contains(output, `"edge_proxy_tcp_info_available"`) ||
-		!strings.Contains(output, `"last_read_age_ms"`) {
-		t.Fatalf("missing slow event fields in %s", output)
-	}
+		!strings.Contains(output, `"last_read_age_ms"`)), "missing slow event fields in %s", output)
 }
 
 func TestProxyHandlerDoesNotReachOriginWhenBufferedBodyShortReads(t *testing.T) {
@@ -666,9 +621,7 @@ func TestProxyHandlerRaisesBufferedBodyLimitFromBudget(t *testing.T) {
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("expected status 200, got %d body=%q", recorder.Code, recorder.Body.String())
 	}
-	if originBody != "abcd" {
-		t.Fatalf("unexpected origin body %q", originBody)
-	}
+	testkit.Requiref(t, originBody == "abcd", "unexpected origin body %q", originBody)
 	if used := service.edgeRequestBodyBufferManager().usedBytes(); used != 0 {
 		t.Fatalf("expected buffer reservation to be released, used=%d", used)
 	}
@@ -713,9 +666,7 @@ func TestProxyHandlerRaisesUnknownLengthBufferedBodyLimitFromBudget(t *testing.T
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("expected status 200, got %d body=%q", recorder.Code, recorder.Body.String())
 	}
-	if originBody != "abcd" {
-		t.Fatalf("unexpected origin body %q", originBody)
-	}
+	testkit.Requiref(t, originBody == "abcd", "unexpected origin body %q", originBody)
 	if used := service.edgeRequestBodyBufferManager().usedBytes(); used != 0 {
 		t.Fatalf("expected buffer reservation to be released, used=%d", used)
 	}
@@ -736,9 +687,7 @@ func TestEdgeProxyObservedRequestBodyRecordsShortRead(t *testing.T) {
 	if string(data) != "abc" || observed.RequestBodyReadBytes != 3 {
 		t.Fatalf("unexpected body observation data=%q read=%d", string(data), observed.RequestBodyReadBytes)
 	}
-	if observed.RequestBodyReadError != io.ErrUnexpectedEOF.Error() || observed.RequestBodyEOF {
-		t.Fatalf("unexpected body error observation error=%q eof=%t", observed.RequestBodyReadError, observed.RequestBodyEOF)
-	}
+	testkit.Requiref(t, !(observed.RequestBodyReadError != io.ErrUnexpectedEOF.Error() || observed.RequestBodyEOF), "unexpected body error observation error=%q eof=%t", observed.RequestBodyReadError, observed.RequestBodyEOF)
 }
 
 func TestEdgeProxyTransportRecordsOriginRequestPhases(t *testing.T) {
@@ -776,15 +725,9 @@ func TestEdgeProxyTransportRecordsOriginRequestPhases(t *testing.T) {
 		t.Fatalf("unexpected response body=%q err=%v", string(body), err)
 	}
 
-	if !observed.OriginGotConn || !observed.OriginWroteHeaders || !observed.OriginWroteRequest {
-		t.Fatalf("origin phases not recorded: %+v", observed)
-	}
-	if observed.OriginRemoteAddr == "" || observed.OriginLocalAddr == "" {
-		t.Fatalf("origin addresses not recorded: remote=%q local=%q", observed.OriginRemoteAddr, observed.OriginLocalAddr)
-	}
-	if observed.OriginRequestWrite <= 0 || observed.OriginTTFB <= 0 || observed.OriginTotal <= 0 {
-		t.Fatalf("origin durations not recorded: write=%s ttfb=%s total=%s", observed.OriginRequestWrite, observed.OriginTTFB, observed.OriginTotal)
-	}
+	testkit.Requiref(t, !(!observed.OriginGotConn || !observed.OriginWroteHeaders || !observed.OriginWroteRequest), "origin phases not recorded: %+v", observed)
+	testkit.Requiref(t, !(observed.OriginRemoteAddr == "" || observed.OriginLocalAddr == ""), "origin addresses not recorded: remote=%q local=%q", observed.OriginRemoteAddr, observed.OriginLocalAddr)
+	testkit.Requiref(t, !(observed.OriginRequestWrite <= 0 || observed.OriginTTFB <= 0 || observed.OriginTotal <= 0), "origin durations not recorded: write=%s ttfb=%s total=%s", observed.OriginRequestWrite, observed.OriginTTFB, observed.OriginTotal)
 	if wait := originResponseHeaderWait(observed); wait <= 0 {
 		t.Fatalf("expected positive response wait after request write, got %s from %+v", wait, observed)
 	}
@@ -869,9 +812,7 @@ func TestEdgeOriginDialContextRootsOnlyServiceAddresses(t *testing.T) {
 	if _, err := dial(context.Background(), "tcp", originalAddress); !errors.Is(err, sentinel) {
 		t.Fatalf("expected wrapped dial error, got %v", err)
 	}
-	if gotNetwork != "tcp" || gotAddress != rootedAddress {
-		t.Fatalf("unexpected dial call network=%q address=%q", gotNetwork, gotAddress)
-	}
+	testkit.Requiref(t, !(gotNetwork != "tcp" || gotAddress != rootedAddress), "unexpected dial call network=%q address=%q", gotNetwork, gotAddress)
 }
 
 func TestRootedKubernetesServiceDialKeepsUpstreamHostUnchanged(t *testing.T) {
@@ -896,12 +837,8 @@ func TestRootedKubernetesServiceDialKeepsUpstreamHostUnchanged(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	proxy.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "http://demo.fugue.pro/v1/models", nil))
 
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected successful proxy response, got %d", recorder.Code)
-	}
-	if gotHost != upstreamHost {
-		t.Fatalf("expected upstream Host %q to remain unchanged, got %q", upstreamHost, gotHost)
-	}
+	testkit.Requiref(t, recorder.Code == http.StatusOK, "expected successful proxy response, got %d", recorder.Code)
+	testkit.Requiref(t, gotHost == upstreamHost, "expected upstream Host %q to remain unchanged, got %q", upstreamHost, gotHost)
 }
 
 func TestSyncOnceWritesRouteBundleCache(t *testing.T) {
@@ -912,9 +849,7 @@ func TestSyncOnceWritesRouteBundleCache(t *testing.T) {
 	var gotAuthorization string
 	var gotEdgeGroupID string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/edge/routes" {
-			t.Fatalf("unexpected path %s", r.URL.Path)
-		}
+		testkit.Requiref(t, r.URL.Path == "/v1/edge/routes", "unexpected path %s", r.URL.Path)
 		gotAuthorization = r.Header.Get("Authorization")
 		gotEdgeGroupID = r.URL.Query().Get("edge_group_id")
 		if got := r.Header.Get("If-None-Match"); got != "" {
@@ -937,24 +872,16 @@ func TestSyncOnceWritesRouteBundleCache(t *testing.T) {
 	service = NewServiceWithRouteBundleSource(service.Config, newTestEdgeControlRouteSource(t, server.URL, groupID), service.Logger)
 
 	mustNoErr(t, service.SyncOnce(context.Background()))
-	if gotAuthorization != "Bearer test-edge-control-reader-token-0123456789" {
-		t.Fatalf("expected Edge Control bearer credential, got %q", gotAuthorization)
-	}
-	if gotEdgeGroupID != "edge-group-country-hk" {
-		t.Fatalf("expected edge group filter, got %q", gotEdgeGroupID)
-	}
+	testkit.Requiref(t, gotAuthorization == "Bearer test-edge-control-reader-token-0123456789", "expected Edge Control bearer credential, got %q", gotAuthorization)
+	testkit.Requiref(t, gotEdgeGroupID == "edge-group-country-hk", "expected edge group filter, got %q", gotEdgeGroupID)
 
 	data, err := os.ReadFile(cachePath)
 	mustNoErr(t, err)
 	var cached cacheFile
 	mustNoErr(t, json.Unmarshal(data, &cached))
-	if cached.Bundle.Version != bundle.Version || cached.ETag != strconv.Quote(bundle.Version) {
-		t.Fatalf("unexpected cached bundle: %+v", cached)
-	}
+	testkit.Requiref(t, !(cached.Bundle.Version != bundle.Version || cached.ETag != strconv.Quote(bundle.Version)), "unexpected cached bundle: %+v", cached)
 	status := service.Status()
-	if !status.Healthy || status.Status != "ok" || status.BundleVersion != bundle.Version || status.RouteCount != 1 {
-		t.Fatalf("unexpected status after sync: %+v", status)
-	}
+	testkit.Requiref(t, !(!status.Healthy || status.Status != "ok" || status.BundleVersion != bundle.Version || status.RouteCount != 1), "unexpected status after sync: %+v", status)
 	metrics := renderMetrics(t, service)
 	for _, want := range []string{
 		`fugue_edge_info{component="worker",group="edge-group-country-hk",slot="",release_epoch=""} 1`,
@@ -966,28 +893,18 @@ func TestSyncOnceWritesRouteBundleCache(t *testing.T) {
 		`fugue_edge_bundle_sync_duration_seconds`,
 		`fugue_edge_bundle_age_seconds`,
 	} {
-		if !strings.Contains(metrics, want) {
-			t.Fatalf("metrics missing %q:\n%s", want, metrics)
-		}
+		testkit.Requiref(t, strings.Contains(metrics, want), "metrics missing %q:\n%s", want, metrics)
 	}
 	if !strings.Contains(logs.String(), "edge route bundle sync success; version="+bundle.Version+" routes=1 tls_allowlist=1") {
 		t.Fatalf("expected sync success log, got %s", logs.String())
 	}
 	records, err := localwal.ReadAll(walPath)
 	mustNoErr(t, err)
-	if len(records) != 1 {
-		t.Fatalf("expected one edge LKG write WAL record, got %+v", records)
-	}
+	testkit.Requiref(t, len(records) == 1, "expected one edge LKG write WAL record, got %+v", records)
 	record := records[0]
-	if record.Component != "edge-worker" || record.Action != "lkg_write" || record.SafetyClass != "L0_observe_only" {
-		t.Fatalf("unexpected edge WAL record: %+v", record)
-	}
-	if record.Generation != bundle.Generation || record.Subject != bundle.Generation {
-		t.Fatalf("unexpected edge WAL generation/subject: %+v", record)
-	}
-	if record.ExpiresAt == nil {
-		t.Fatalf("expected WAL expiry for edge LKG write, got %+v", record)
-	}
+	testkit.Requiref(t, !(record.Component != "edge-worker" || record.Action != "lkg_write" || record.SafetyClass != "L0_observe_only"), "unexpected edge WAL record: %+v", record)
+	testkit.Requiref(t, !(record.Generation != bundle.Generation || record.Subject != bundle.Generation), "unexpected edge WAL generation/subject: %+v", record)
+	testkit.Requiref(t, record.ExpiresAt != nil, "expected WAL expiry for edge LKG write, got %+v", record)
 	for key, want := range map[string]string{
 		"edge_group_id":       "edge-group-country-hk",
 		"route_count":         "1",
@@ -1045,9 +962,7 @@ func TestSyncOnceActivatesBundleBeforeAsynchronousWarmupCompletes(t *testing.T) 
 		t.Fatalf("route sync blocked on warmup for %s", elapsed)
 	}
 	status := service.Status()
-	if status.BundleVersion != bundle.Version || status.CaddyAppliedVersion != bundle.Version || !status.Healthy {
-		t.Fatalf("bundle was not active before warmup: %+v", status)
-	}
+	testkit.Requiref(t, !(status.BundleVersion != bundle.Version || status.CaddyAppliedVersion != bundle.Version || !status.Healthy), "bundle was not active before warmup: %+v", status)
 	select {
 	case <-warmupStarted:
 	case <-time.After(2 * time.Second):
@@ -1140,9 +1055,7 @@ func TestSyncOnceDoesNotCancelEquivalentWarmupOnNotModified(t *testing.T) {
 	for service.needsCaddyWarmup(tlsWarmupSignature) && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
-	if service.needsCaddyWarmup(tlsWarmupSignature) {
-		t.Fatal("completed warmup was not recorded")
-	}
+	testkit.Require(t, !service.needsCaddyWarmup(tlsWarmupSignature), "completed warmup was not recorded")
 	mustNoErr(t, service.SyncOnce(context.Background()))
 	if got := warmupStarts.Load(); got != 1 {
 		t.Fatalf("completed equivalent warmup was redundantly scheduled; starts=%d", got)
@@ -1193,19 +1106,13 @@ func TestSyncOnceDoesNotPromoteBundleToLKGWhenCaddyApplyFails(t *testing.T) {
 	mustNoErr(t, err)
 	var cached cacheFile
 	mustNoErr(t, json.Unmarshal(data, &cached))
-	if cached.Bundle.Version != oldCached.Bundle.Version {
-		t.Fatalf("failed Caddy apply must not promote new LKG, got %+v", cached.Bundle.Version)
-	}
+	testkit.Requiref(t, cached.Bundle.Version == oldCached.Bundle.Version, "failed Caddy apply must not promote new LKG, got %+v", cached.Bundle.Version)
 	status := service.Status()
-	if status.BundleVersion != oldCached.Bundle.Version || !status.StaleCache || status.Healthy || status.Status != "caddy-error" {
-		t.Fatalf("expected old LKG to remain stale with Caddy error, got %+v", status)
-	}
+	testkit.Requiref(t, !(status.BundleVersion != oldCached.Bundle.Version || !status.StaleCache || status.Healthy || status.Status != "caddy-error"), "expected old LKG to remain stale with Caddy error, got %+v", status)
 	records, err := localwal.ReadAll(walPath)
 	mustNoErr(t, err)
 	for _, record := range records {
-		if record.Action == "lkg_write" && record.Generation == newCached.Bundle.Generation {
-			t.Fatalf("new bundle should not be written as LKG after failed Caddy apply: %+v", records)
-		}
+		testkit.Requiref(t, !(record.Action == "lkg_write" && record.Generation == newCached.Bundle.Generation), "new bundle should not be written as LKG after failed Caddy apply: %+v", records)
 	}
 	if !strings.Contains(logs.String(), "edge route bundle sync failed; error=apply caddy config") ||
 		!strings.Contains(logs.String(), "edge caddy cached config reapply failed; reason=route sync failed") {
@@ -1261,15 +1168,9 @@ func TestSyncOnceRefreshesDynamicDesiredStateBeforeRoutes(t *testing.T) {
 	service = NewServiceWithRouteBundleSource(service.Config, newTestEdgeControlRouteSource(t, server.URL, groupID), service.Logger)
 
 	mustNoErr(t, service.SyncOnce(context.Background()))
-	if gotDesiredToken != "edge-secret" {
-		t.Fatalf("expected desired-state token, got %q", gotDesiredToken)
-	}
-	if gotRoutesToken != "Bearer test-edge-control-reader-token-0123456789" || gotRoutesEdgeID != "dynamic-edge-1" || gotRoutesEdgeGroupID != "edge-group-country-jp" {
-		t.Fatalf("unexpected route query token=%q edge_id=%q edge_group_id=%q", gotRoutesToken, gotRoutesEdgeID, gotRoutesEdgeGroupID)
-	}
-	if service.Config.EdgeGroupID != "edge-group-country-jp" || service.Config.WorkloadMode != model.EdgeWorkloadModeDynamic {
-		t.Fatalf("desired state was not applied to config: %+v", service.Config)
-	}
+	testkit.Requiref(t, gotDesiredToken == "edge-secret", "expected desired-state token, got %q", gotDesiredToken)
+	testkit.Requiref(t, !(gotRoutesToken != "Bearer test-edge-control-reader-token-0123456789" || gotRoutesEdgeID != "dynamic-edge-1" || gotRoutesEdgeGroupID != "edge-group-country-jp"), "unexpected route query token=%q edge_id=%q edge_group_id=%q", gotRoutesToken, gotRoutesEdgeID, gotRoutesEdgeGroupID)
+	testkit.Requiref(t, !(service.Config.EdgeGroupID != "edge-group-country-jp" || service.Config.WorkloadMode != model.EdgeWorkloadModeDynamic), "desired state was not applied to config: %+v", service.Config)
 }
 
 func TestLoadCacheFallsBackToPreviousVerifiedGeneration(t *testing.T) {
@@ -1289,9 +1190,7 @@ func TestLoadCacheFallsBackToPreviousVerifiedGeneration(t *testing.T) {
 
 	mustNoErr(t, service.LoadCache())
 	status := service.Status()
-	if status.ServingGeneration != oldCached.Bundle.Generation || status.CacheCorruptGeneration != "unknown" {
-		t.Fatalf("expected previous LKG after corrupt current cache, got %+v", status)
-	}
+	testkit.Requiref(t, !(status.ServingGeneration != oldCached.Bundle.Generation || status.CacheCorruptGeneration != "unknown"), "expected previous LKG after corrupt current cache, got %+v", status)
 }
 
 func TestLoadCacheRejectsEmptyPublicationSource(t *testing.T) {
@@ -1315,9 +1214,7 @@ func TestHeartbeatOnceReportsEdgeInventory(t *testing.T) {
 	var gotServingActive string
 	var gotBody map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/edge/heartbeat" {
-			t.Fatalf("unexpected path %s", r.URL.Path)
-		}
+		testkit.Requiref(t, r.URL.Path == "/v1/edge/heartbeat", "unexpected path %s", r.URL.Path)
 		gotToken = r.URL.Query().Get("token")
 		gotServingActive = r.Header.Get(edgeServingActiveHeader)
 		mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotBody))
@@ -1346,12 +1243,8 @@ func TestHeartbeatOnceReportsEdgeInventory(t *testing.T) {
 	service.recordCaddyApply("routegen_heartbeat", 1, "routegen_heartbeat", nil)
 
 	mustNoErr(t, service.HeartbeatOnce(context.Background()))
-	if gotToken != "edge-secret" {
-		t.Fatalf("expected edge token, got %q", gotToken)
-	}
-	if gotServingActive != "true" {
-		t.Fatalf("expected direct worker to report serving-active, got %q", gotServingActive)
-	}
+	testkit.Requiref(t, gotToken == "edge-secret", "expected edge token, got %q", gotToken)
+	testkit.Requiref(t, gotServingActive == "true", "expected direct worker to report serving-active, got %q", gotServingActive)
 	for key, want := range map[string]any{
 		"edge_id":               "edge-us-1",
 		"edge_group_id":         "edge-group-country-us",
@@ -1396,9 +1289,7 @@ func TestHeartbeatClassifiesBundleSignatureFailure(t *testing.T) {
 	mustNoErr(t, err)
 	var body map[string]any
 	mustNoErr(t, json.NewDecoder(req.Body).Decode(&body))
-	if body["failure_class"] != model.EdgeInstanceFailureSignatureInvalid {
-		t.Fatalf("signature failure must be a hard-failure heartbeat class: %#v", body)
-	}
+	testkit.Requiref(t, body["failure_class"] == model.EdgeInstanceFailureSignatureInvalid, "signature failure must be a hard-failure heartbeat class: %#v", body)
 }
 
 func TestPublicOnDemandTLSHeartbeatReportsServingReady(t *testing.T) {
@@ -1407,9 +1298,7 @@ func TestPublicOnDemandTLSHeartbeatReportsServingReady(t *testing.T) {
 		CaddyTLSMode: caddyTLSModePublicOnDemand,
 	}, log.New(ioDiscard{}, "", 0))
 	status, message, readyAt := service.edgeTLSHeartbeatStatus(Status{CaddyEnabled: true})
-	if status != model.EdgeTLSStatusReady || readyAt == nil || message != "public on-demand TLS serving is configured" {
-		t.Fatalf("unexpected public on-demand TLS heartbeat: status=%q message=%q ready_at=%v", status, message, readyAt)
-	}
+	testkit.Requiref(t, !(status != model.EdgeTLSStatusReady || readyAt == nil || message != "public on-demand TLS serving is configured"), "unexpected public on-demand TLS heartbeat: status=%q message=%q ready_at=%v", status, message, readyAt)
 }
 
 func TestHeartbeatOnceReportsPerformanceSamples(t *testing.T) {
@@ -1419,9 +1308,7 @@ func TestHeartbeatOnceReportsPerformanceSamples(t *testing.T) {
 		PerformanceSamples []model.EdgePerformanceSample `json:"performance_samples"`
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/edge/heartbeat" {
-			t.Fatalf("unexpected path %s", r.URL.Path)
-		}
+		testkit.Requiref(t, r.URL.Path == "/v1/edge/heartbeat", "unexpected path %s", r.URL.Path)
 		mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotBody))
 		_ = json.NewEncoder(w).Encode(map[string]any{"accepted": true})
 	}))
@@ -1495,7 +1382,7 @@ func TestHeartbeatOnceReportsPerformanceSamples(t *testing.T) {
 		t.Fatalf("expected one performance sample, got %+v", gotBody.PerformanceSamples)
 	}
 	sample := gotBody.PerformanceSamples[0]
-	if sample.EdgeID != "edge-us-1" ||
+	testkit.Requiref(t, !(sample.EdgeID != "edge-us-1" ||
 		sample.EdgeGroupID != "edge-group-country-us" ||
 		sample.Hostname != "demo.fugue.pro" ||
 		sample.Method != http.MethodPost ||
@@ -1531,9 +1418,7 @@ func TestHeartbeatOnceReportsPerformanceSamples(t *testing.T) {
 		sample.ResponseBytes != 4096 ||
 		sample.ResponseEgressBPS != 2048000 ||
 		sample.GoroutineCount <= 0 ||
-		sample.MemoryAllocBytes <= 0 {
-		t.Fatalf("unexpected performance sample: %+v", sample)
-	}
+		sample.MemoryAllocBytes <= 0), "unexpected performance sample: %+v", sample)
 }
 
 func TestSyncOnceNotModifiedKeepsExistingCacheFile(t *testing.T) {
@@ -1577,13 +1462,9 @@ func TestSyncOnceNotModifiedKeepsExistingCacheFile(t *testing.T) {
 	mustNoErr(t, service.SyncOnce(context.Background()))
 	after, err := os.ReadFile(cachePath)
 	mustNoErr(t, err)
-	if !bytes.Equal(before, after) {
-		t.Fatalf("expected 304 sync to leave cache unchanged")
-	}
+	testkit.Requiref(t, bytes.Equal(before, after), "expected 304 sync to leave cache unchanged")
 	status := service.Status()
-	if !status.Healthy || status.Status != "ok" || status.StaleCache {
-		t.Fatalf("unexpected status after 304: %+v", status)
-	}
+	testkit.Requiref(t, !(!status.Healthy || status.Status != "ok" || status.StaleCache), "unexpected status after 304: %+v", status)
 	metrics := renderMetrics(t, service)
 	for _, want := range []string{
 		`fugue_edge_bundle_sync_total{result="success"} 1`,
@@ -1591,9 +1472,7 @@ func TestSyncOnceNotModifiedKeepsExistingCacheFile(t *testing.T) {
 		`fugue_edge_bundle_sync_total{result="error"} 0`,
 		`fugue_edge_cache_write_total{result="success"} 1`,
 	} {
-		if !strings.Contains(metrics, want) {
-			t.Fatalf("metrics missing %q:\n%s", want, metrics)
-		}
+		testkit.Requiref(t, strings.Contains(metrics, want), "metrics missing %q:\n%s", want, metrics)
 	}
 }
 
@@ -1620,13 +1499,9 @@ func TestSyncOnceUsesStaleCacheWhenAPIUnavailable(t *testing.T) {
 		t.Fatal("expected sync error")
 	}
 	status := service.Status()
-	if !status.Healthy || status.Status != "stale" || !status.StaleCache || status.BundleVersion != cached.Bundle.Version {
-		t.Fatalf("expected stale but healthy status, got %+v", status)
-	}
+	testkit.Requiref(t, !(!status.Healthy || status.Status != "stale" || !status.StaleCache || status.BundleVersion != cached.Bundle.Version), "expected stale but healthy status, got %+v", status)
 	bundle, ok := service.Bundle()
-	if !ok || bundle.Version != cached.Bundle.Version {
-		t.Fatalf("expected cached bundle to remain available, got ok=%v bundle=%+v", ok, bundle)
-	}
+	testkit.Requiref(t, !(!ok || bundle.Version != cached.Bundle.Version), "expected cached bundle to remain available, got ok=%v bundle=%+v", ok, bundle)
 	recorder := httptest.NewRecorder()
 	service.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	if recorder.Code != http.StatusOK {
@@ -1644,23 +1519,15 @@ func TestSyncOnceUsesStaleCacheWhenAPIUnavailable(t *testing.T) {
 		t.Fatalf("expected stale cache metrics, got %s", metrics.Body.String())
 	}
 	logOutput := logs.String()
-	if !strings.Contains(logOutput, "edge route cache loaded; version="+cached.Bundle.Version) ||
-		!strings.Contains(logOutput, "edge route bundle sync failed; using stale cache; version="+cached.Bundle.Version) {
-		t.Fatalf("expected cache loaded and stale fallback logs, got %s", logOutput)
-	}
+	testkit.Requiref(t, !(!strings.Contains(logOutput, "edge route cache loaded; version="+cached.Bundle.Version) ||
+		!strings.Contains(logOutput, "edge route bundle sync failed; using stale cache; version="+cached.Bundle.Version)), "expected cache loaded and stale fallback logs, got %s", logOutput)
 	records, err := localwal.ReadAll(walPath)
 	mustNoErr(t, err)
-	if len(records) != 2 {
-		t.Fatalf("expected load_cache and control_plane_sync_failed serve_lkg WAL records, got %+v", records)
-	}
+	testkit.Requiref(t, len(records) == 2, "expected load_cache and control_plane_sync_failed serve_lkg WAL records, got %+v", records)
 	byReason := map[string]localwal.Record{}
 	for _, record := range records {
-		if record.Component != "edge-worker" || record.Action != "serve_lkg" || record.SafetyClass != "L0_observe_only" {
-			t.Fatalf("unexpected stale LKG WAL record: %+v", record)
-		}
-		if record.Generation != cached.Bundle.Generation || record.Subject != cached.Bundle.Generation {
-			t.Fatalf("unexpected stale WAL generation/subject: %+v", record)
-		}
+		testkit.Requiref(t, !(record.Component != "edge-worker" || record.Action != "serve_lkg" || record.SafetyClass != "L0_observe_only"), "unexpected stale LKG WAL record: %+v", record)
+		testkit.Requiref(t, !(record.Generation != cached.Bundle.Generation || record.Subject != cached.Bundle.Generation), "unexpected stale WAL generation/subject: %+v", record)
 		byReason[record.Evidence["reason"]] = record
 	}
 	for _, reason := range []string{"load_cache", "control_plane_sync_failed"} {
@@ -1669,9 +1536,7 @@ func TestSyncOnceUsesStaleCacheWhenAPIUnavailable(t *testing.T) {
 		}
 	}
 	for _, record := range byReason {
-		if record.Evidence["stale_cache"] != "true" || record.Evidence["route_count"] != "1" {
-			t.Fatalf("unexpected stale WAL evidence: %+v", record.Evidence)
-		}
+		testkit.Requiref(t, !(record.Evidence["stale_cache"] != "true" || record.Evidence["route_count"] != "1"), "unexpected stale WAL evidence: %+v", record.Evidence)
 	}
 }
 
@@ -1691,9 +1556,7 @@ func TestSyncOnceWithoutCacheIsUnhealthyWhenAPIUnavailable(t *testing.T) {
 		t.Fatal("expected sync error")
 	}
 	status := service.Status()
-	if status.Healthy || status.Status != "unhealthy" || status.BundleVersion != "" {
-		t.Fatalf("expected unhealthy status without cache, got %+v", status)
-	}
+	testkit.Requiref(t, !(status.Healthy || status.Status != "unhealthy" || status.BundleVersion != ""), "expected unhealthy status without cache, got %+v", status)
 	recorder := httptest.NewRecorder()
 	service.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	if recorder.Code != http.StatusServiceUnavailable {
@@ -1710,9 +1573,7 @@ func TestSyncOnceWithoutCacheIsUnhealthyWhenAPIUnavailable(t *testing.T) {
 		t.Fatalf("expected liveness status 200 without a bundle, got %d body=%s", live.Code, live.Body.String())
 	}
 	metrics := renderMetrics(t, service)
-	if !strings.Contains(metrics, `fugue_edge_bundle_sync_total{result="error"} 1`) {
-		t.Fatalf("expected sync error metric, got %s", metrics)
-	}
+	testkit.Requiref(t, strings.Contains(metrics, `fugue_edge_bundle_sync_total{result="error"} 1`), "expected sync error metric, got %s", metrics)
 }
 
 func TestLivenessStaysUpWhenMaxStaleExceedsServingReadiness(t *testing.T) {
@@ -1725,9 +1586,7 @@ func TestLivenessStaysUpWhenMaxStaleExceedsServingReadiness(t *testing.T) {
 	service.recordSyncSuccess(bundle, `"routegen_expired"`, now, true)
 
 	status := service.Status()
-	if status.Healthy || !status.MaxStaleExceeded || status.BundleVersion != bundle.Version {
-		t.Fatalf("expected max-stale bundle to remain loaded but not serving-ready, got %+v", status)
-	}
+	testkit.Requiref(t, !(status.Healthy || !status.MaxStaleExceeded || status.BundleVersion != bundle.Version), "expected max-stale bundle to remain loaded but not serving-ready, got %+v", status)
 	ready := httptest.NewRecorder()
 	service.Handler().ServeHTTP(ready, httptest.NewRequest(http.MethodGet, "/readyz", nil))
 	if ready.Code != http.StatusServiceUnavailable {
@@ -1750,9 +1609,7 @@ func TestLoadCacheServesSignedLKGAfterMaxStaleWhileUnhealthy(t *testing.T) {
 	service := newTestEdgeControlCacheService(t, config.EdgeConfig{APIURL: "https://api.example.invalid", EdgeToken: "edge-secret", CachePath: cachePath, MaxStale: time.Hour}, log.New(ioDiscard{}, "", 0))
 	mustNoErr(t, service.LoadCache())
 	status := service.Status()
-	if status.BundleVersion != cached.Bundle.Version || status.Healthy || !status.MaxStaleExceeded || status.Status != "unhealthy" {
-		t.Fatalf("expired LKG must remain available but unhealthy: %+v", status)
-	}
+	testkit.Requiref(t, !(status.BundleVersion != cached.Bundle.Version || status.Healthy || !status.MaxStaleExceeded || status.Status != "unhealthy"), "expired LKG must remain available but unhealthy: %+v", status)
 }
 
 func TestExpiredLKGServingRequiresValidSignatureAndBoundedAge(t *testing.T) {
@@ -1785,16 +1642,12 @@ func TestLoadCacheKeepsRouteAvailableDuringProlongedControlPlaneOutage(t *testin
 	}, log.New(ioDiscard{}, "", 0))
 	mustNoErr(t, service.LoadCache())
 	got, ok := service.Bundle()
-	if !ok || got.Version != cached.Bundle.Version {
-		t.Fatalf("expected the signed LKG to remain routable, ok=%v bundle=%+v", ok, got)
-	}
+	testkit.Requiref(t, !(!ok || got.Version != cached.Bundle.Version), "expected the signed LKG to remain routable, ok=%v bundle=%+v", ok, got)
 	if status := service.Status(); status.Healthy || !status.MaxStaleExceeded || status.RouteCount != 1 {
 		t.Fatalf("prolonged-outage LKG must remain unhealthy but loaded: %+v", status)
 	}
 	route, ok, _ := service.routeForHost("demo.fugue.pro")
-	if !ok || route.UpstreamURL == "" {
-		t.Fatalf("expected loaded LKG route to be selectable, ok=%v route=%+v", ok, route)
-	}
+	testkit.Requiref(t, !(!ok || route.UpstreamURL == ""), "expected loaded LKG route to be selectable, ok=%v route=%+v", ok, route)
 }
 
 func TestSyncErrorsAndLogsRedactEdgeToken(t *testing.T) {
@@ -1813,16 +1666,10 @@ func TestSyncErrorsAndLogsRedactEdgeToken(t *testing.T) {
 		CachePath: filepath.Join(t.TempDir(), "routes-cache.json"),
 	}, log.New(&logs, "", 0))
 	err := service.SyncOnce(context.Background())
-	if err == nil {
-		t.Fatal("expected sync error")
-	}
-	if strings.Contains(err.Error(), secret) {
-		t.Fatalf("sync error leaked token: %v", err)
-	}
+	testkit.Require(t, err != nil, "expected sync error")
+	testkit.Requiref(t, !strings.Contains(err.Error(), secret), "sync error leaked token: %v", err)
 	status := service.Status()
-	if strings.Contains(status.LastError, secret) {
-		t.Fatalf("status leaked token: %+v", status)
-	}
+	testkit.Requiref(t, !strings.Contains(status.LastError, secret), "status leaked token: %+v", status)
 	service.logSyncFailure(err)
 	if strings.Contains(logs.String(), secret) {
 		t.Fatalf("log leaked token: %s", logs.String())
@@ -1841,18 +1688,14 @@ func TestLoadCacheMissAndErrorMetrics(t *testing.T) {
 
 	mustNoErr(t, service.LoadCache())
 	metrics := renderMetrics(t, service)
-	if !strings.Contains(metrics, `fugue_edge_cache_load_total{result="miss"} 1`) {
-		t.Fatalf("expected cache miss metric, got %s", metrics)
-	}
+	testkit.Requiref(t, strings.Contains(metrics, `fugue_edge_cache_load_total{result="miss"} 1`), "expected cache miss metric, got %s", metrics)
 
 	mustNoErr(t, os.WriteFile(cachePath, []byte("{"), 0o600))
 	if err := service.LoadCache(); err == nil {
 		t.Fatal("expected invalid cache to fail")
 	}
 	metrics = renderMetrics(t, service)
-	if !strings.Contains(metrics, `fugue_edge_cache_load_total{result="error"} 1`) {
-		t.Fatalf("expected cache error metric, got %s", metrics)
-	}
+	testkit.Requiref(t, strings.Contains(metrics, `fugue_edge_cache_load_total{result="error"} 1`), "expected cache error metric, got %s", metrics)
 }
 
 func TestApplyCaddyConfigBuildsHostRoutesForBundle(t *testing.T) {
@@ -1860,9 +1703,7 @@ func TestApplyCaddyConfigBuildsHostRoutesForBundle(t *testing.T) {
 
 	var loads []string
 	admin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/load" {
-			t.Fatalf("unexpected caddy admin request %s %s", r.Method, r.URL.Path)
-		}
+		testkit.Requiref(t, !(r.Method != http.MethodPost || r.URL.Path != "/load"), "unexpected caddy admin request %s %s", r.Method, r.URL.Path)
 		body, err := io.ReadAll(r.Body)
 		mustNoErr(t, err)
 		loads = append(loads, string(body))
@@ -1917,14 +1758,10 @@ func TestApplyCaddyConfigBuildsHostRoutesForBundle(t *testing.T) {
 		}
 	}
 	status := service.Status()
-	if status.CaddyAppliedVersion != "routegen_caddy_equivalent" || status.CaddyTLSMode != caddyTLSModeOff || status.CaddyLastError != "" {
-		t.Fatalf("unexpected caddy status: %+v", status)
-	}
+	testkit.Requiref(t, !(status.CaddyAppliedVersion != "routegen_caddy_equivalent" || status.CaddyTLSMode != caddyTLSModeOff || status.CaddyLastError != ""), "unexpected caddy status: %+v", status)
 	metrics := renderMetrics(t, service)
-	if !strings.Contains(metrics, `fugue_edge_caddy_config_apply_total{result="success"} 1`) ||
-		!strings.Contains(metrics, `fugue_edge_caddy_routes 2`) {
-		t.Fatalf("expected caddy apply metrics, got %s", metrics)
-	}
+	testkit.Requiref(t, !(!strings.Contains(metrics, `fugue_edge_caddy_config_apply_total{result="success"} 1`) ||
+		!strings.Contains(metrics, `fugue_edge_caddy_routes 2`)), "expected caddy apply metrics, got %s", metrics)
 }
 
 func TestCaddyConfigSignatureTracksHostsNotRouteGeneration(t *testing.T) {
@@ -1944,18 +1781,14 @@ func TestCaddyConfigSignatureTracksHostsNotRouteGeneration(t *testing.T) {
 	bundle.Routes[0].RouteGeneration = "routegen_route_two"
 	second, err := service.caddyConfigSignature(bundle)
 	mustNoErr(t, err)
-	if first != second {
-		t.Fatalf("route-only generation change altered caddy signature: first=%s second=%s", first, second)
-	}
+	testkit.Requiref(t, first == second, "route-only generation change altered caddy signature: first=%s second=%s", first, second)
 
 	additional := bundle.Routes[0]
 	additional.Hostname = "second.example.com"
 	bundle.Routes = append(bundle.Routes, additional)
 	third, err := service.caddyConfigSignature(bundle)
 	mustNoErr(t, err)
-	if third == second {
-		t.Fatal("host set change did not alter caddy signature")
-	}
+	testkit.Require(t, third != second, "host set change did not alter caddy signature")
 }
 
 func TestBuildCaddyConfigRedactsSensitiveAccessLogHeaders(t *testing.T) {
@@ -1979,9 +1812,7 @@ func TestBuildCaddyConfigRedactsSensitiveAccessLogHeaders(t *testing.T) {
 	logs := logging["logs"].(map[string]any)
 	access := logs["fugue_edge_access"].(map[string]any)
 	encoder := access["encoder"].(map[string]any)
-	if encoder["format"] != "filter" {
-		t.Fatalf("expected filter encoder, got %#v", encoder)
-	}
+	testkit.Requiref(t, encoder["format"] == "filter", "expected filter encoder, got %#v", encoder)
 	fields := encoder["fields"].(map[string]any)
 	for _, header := range []string{
 		"request>headers>Authorization",
@@ -2001,9 +1832,7 @@ func TestApplyCaddyConfigWarmsPlatformHost(t *testing.T) {
 
 	var loads int
 	admin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/load" {
-			t.Fatalf("unexpected caddy admin request %s %s", r.Method, r.URL.Path)
-		}
+		testkit.Requiref(t, !(r.Method != http.MethodPost || r.URL.Path != "/load"), "unexpected caddy admin request %s %s", r.Method, r.URL.Path)
 		loads++
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -2040,21 +1869,15 @@ func TestApplyCaddyConfigWarmsPlatformHost(t *testing.T) {
 	}
 
 	mustNoErr(t, service.applyCaddyConfig(context.Background(), bundle))
-	if loads != 1 {
-		t.Fatalf("expected one caddy config load, got %d", loads)
-	}
+	testkit.Requiref(t, loads == 1, "expected one caddy config load, got %d", loads)
 	if got, want := fmt.Sprint(warmups), "[127.0.0.1:18443|demo.fugue.pro 127.0.0.1:18443|www.customer.com 127.0.0.1:18443|www.fugue.pro]"; got != want {
 		t.Fatalf("unexpected warmups: got %s want %s", got, want)
 	}
 	mustNoErr(t, service.applyCaddyConfig(context.Background(), bundle))
-	if loads != 1 || len(warmups) != 3 {
-		t.Fatalf("expected unchanged config not to reload or rewarm, got loads=%d warmups=%v", loads, warmups)
-	}
+	testkit.Requiref(t, !(loads != 1 || len(warmups) != 3), "expected unchanged config not to reload or rewarm, got loads=%d warmups=%v", loads, warmups)
 	metrics := renderMetrics(t, service)
-	if !strings.Contains(metrics, `fugue_edge_caddy_tls_warmup_total{result="success"} 1`) ||
-		!strings.Contains(metrics, `fugue_edge_caddy_tls_warmup_total{result="error"} 0`) {
-		t.Fatalf("expected caddy warmup metrics, got %s", metrics)
-	}
+	testkit.Requiref(t, !(!strings.Contains(metrics, `fugue_edge_caddy_tls_warmup_total{result="success"} 1`) ||
+		!strings.Contains(metrics, `fugue_edge_caddy_tls_warmup_total{result="error"} 0`)), "expected caddy warmup metrics, got %s", metrics)
 }
 
 func TestCaddyWarmupOnlyTargetsCurrentEdgeGroup(t *testing.T) {
@@ -2086,9 +1909,7 @@ func TestApplyCaddyConfigMaintainsVerifiedDisabledCustomDomainTLS(t *testing.T) 
 	t.Parallel()
 
 	admin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/load" {
-			t.Fatalf("unexpected caddy admin request %s %s", r.Method, r.URL.Path)
-		}
+		testkit.Requiref(t, !(r.Method != http.MethodPost || r.URL.Path != "/load"), "unexpected caddy admin request %s %s", r.Method, r.URL.Path)
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer admin.Close()
@@ -2147,20 +1968,14 @@ func TestApplyCaddyConfigMaintainsVerifiedDisabledCustomDomainTLS(t *testing.T) 
 	cert, key := testCaddyTLSKeyPair(t, custom.Hostname)
 	service.caddyWarmup = func(_ context.Context, _ string, host string) error {
 		warmups++
-		if host != custom.Hostname {
-			t.Fatal("wrong renewal hostname")
-		}
+		testkit.Require(t, host == custom.Hostname, "wrong renewal hostname")
 		writeLocalCaddyTLSBundle(t, service.Config.CaddyDataDir, host, cert, key, `{}`)
 		return nil
 	}
 
 	mustNoErr(t, service.applyCaddyConfig(context.Background(), bundle))
-	if warmups != 1 || apiCalls != 2 {
-		t.Fatalf("verified stopped domain must renew/report TLS, got warmups=%d api_calls=%d", warmups, apiCalls)
-	}
-	if bundle.Routes[0].Status != model.EdgeRouteStatusDisabled || bundle.Routes[0].UpstreamURL != "" {
-		t.Fatal("TLS renewal re-enabled origin")
-	}
+	testkit.Requiref(t, !(warmups != 1 || apiCalls != 2), "verified stopped domain must renew/report TLS, got warmups=%d api_calls=%d", warmups, apiCalls)
+	testkit.Require(t, !(bundle.Routes[0].Status != model.EdgeRouteStatusDisabled || bundle.Routes[0].UpstreamURL != ""), "TLS renewal re-enabled origin")
 }
 
 func TestApplyCaddyConfigDoesNotRepeatSharedTLSSyncForUnchangedBundle(t *testing.T) {
@@ -2203,18 +2018,14 @@ func TestApplyCaddyConfigDoesNotRepeatSharedTLSSyncForUnchangedBundle(t *testing
 
 	mustNoErr(t, service.applyCaddyConfig(context.Background(), bundle))
 	mustNoErr(t, service.applyCaddyConfig(context.Background(), bundle))
-	if bundleFetches != 1 {
-		t.Fatalf("expected one shared TLS fetch for unchanged bundle, got %d", bundleFetches)
-	}
+	testkit.Requiref(t, bundleFetches == 1, "expected one shared TLS fetch for unchanged bundle, got %d", bundleFetches)
 }
 
 func TestApplyCaddyConfigWarmsPendingCustomDomainAndReportsReady(t *testing.T) {
 	t.Parallel()
 
 	admin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/load" {
-			t.Fatalf("unexpected caddy admin request %s %s", r.Method, r.URL.Path)
-		}
+		testkit.Requiref(t, !(r.Method != http.MethodPost || r.URL.Path != "/load"), "unexpected caddy admin request %s %s", r.Method, r.URL.Path)
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer admin.Close()
@@ -2305,9 +2116,7 @@ func TestApplyCaddyConfigBackfillsSharedCertificateForReadyCustomDomain(t *testi
 	t.Parallel()
 
 	admin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/load" {
-			t.Fatalf("unexpected caddy admin request %s %s", r.Method, r.URL.Path)
-		}
+		testkit.Requiref(t, !(r.Method != http.MethodPost || r.URL.Path != "/load"), "unexpected caddy admin request %s %s", r.Method, r.URL.Path)
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer admin.Close()
@@ -2392,18 +2201,14 @@ func TestApplyCaddyConfigDoesNotDowngradeReadyCustomDomainOnWarmupFailure(t *tes
 	t.Parallel()
 
 	admin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/load" {
-			t.Fatalf("unexpected caddy admin request %s %s", r.Method, r.URL.Path)
-		}
+		testkit.Requiref(t, !(r.Method != http.MethodPost || r.URL.Path != "/load"), "unexpected caddy admin request %s %s", r.Method, r.URL.Path)
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer admin.Close()
 
 	var reports []map[string]string
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/v1/edge/domains/tls-report" {
-			t.Fatalf("unexpected API request %s %s", r.Method, r.URL.Path)
-		}
+		testkit.Requiref(t, !(r.Method != http.MethodPost || r.URL.Path != "/v1/edge/domains/tls-report"), "unexpected API request %s %s", r.Method, r.URL.Path)
 		var report map[string]string
 		mustNoErr(t, json.NewDecoder(r.Body).Decode(&report))
 		reports = append(reports, report)
@@ -2445,9 +2250,7 @@ func TestApplyCaddyConfigDoesNotDowngradeReadyCustomDomainOnWarmupFailure(t *tes
 	}
 
 	mustNoErr(t, service.applyCaddyConfig(context.Background(), bundle))
-	if len(reports) != 0 {
-		t.Fatalf("expected ready custom domain not to be downgraded on warmup failure, got reports=%v", reports)
-	}
+	testkit.Requiref(t, len(reports) == 0, "expected ready custom domain not to be downgraded on warmup failure, got reports=%v", reports)
 }
 
 func TestApplyCaddyConfigInstallsSharedCustomDomainCertificate(t *testing.T) {
@@ -2455,17 +2258,13 @@ func TestApplyCaddyConfigInstallsSharedCustomDomainCertificate(t *testing.T) {
 	certPEM, keyPEM := testCaddyTLSKeyPair(t, "www.customer.com")
 
 	admin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/load" {
-			t.Fatalf("unexpected caddy admin request %s %s", r.Method, r.URL.Path)
-		}
+		testkit.Requiref(t, !(r.Method != http.MethodPost || r.URL.Path != "/load"), "unexpected caddy admin request %s %s", r.Method, r.URL.Path)
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer admin.Close()
 
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/v1/edge/domains/www.customer.com/tls-bundle" {
-			t.Fatalf("unexpected API request %s %s", r.Method, r.URL.Path)
-		}
+		testkit.Requiref(t, !(r.Method != http.MethodGet || r.URL.Path != "/v1/edge/domains/www.customer.com/tls-bundle"), "unexpected API request %s %s", r.Method, r.URL.Path)
 		if got := r.URL.Query().Get("token"); got != "edge-secret" {
 			t.Fatalf("unexpected edge token %q", got)
 		}
@@ -2540,9 +2339,7 @@ func TestSyncSharedCaddyTLSCertificatesSkipsUnchangedInstall(t *testing.T) {
 	var apiCalls int
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		apiCalls++
-		if r.Method != http.MethodGet || r.URL.Path != "/v1/edge/domains/www.customer.com/tls-bundle" {
-			t.Fatalf("unexpected API request %s %s", r.Method, r.URL.Path)
-		}
+		testkit.Requiref(t, !(r.Method != http.MethodGet || r.URL.Path != "/v1/edge/domains/www.customer.com/tls-bundle"), "unexpected API request %s %s", r.Method, r.URL.Path)
 		if err := json.NewEncoder(w).Encode(map[string]any{
 			"certificate": caddyTLSCertificateBundle{
 				CertificatePEM: certPEM,
@@ -2567,9 +2364,7 @@ func TestSyncSharedCaddyTLSCertificatesSkipsUnchangedInstall(t *testing.T) {
 	for range 2 {
 		mustNoErr(t, service.syncSharedCaddyTLSCertificates(context.Background(), []string{"www.customer.com"}))
 	}
-	if apiCalls != 2 {
-		t.Fatalf("expected shared TLS certificate to be fetched twice, got %d", apiCalls)
-	}
+	testkit.Requiref(t, apiCalls == 2, "expected shared TLS certificate to be fetched twice, got %d", apiCalls)
 	if installs := strings.Count(logs.String(), "shared TLS certificate installed"); installs != 1 {
 		t.Fatalf("expected unchanged shared TLS certificate to be installed once, got %d logs=%q", installs, logs.String())
 	}
@@ -2588,18 +2383,12 @@ func TestInstallSharedCaddyTLSCertificateAtomicallyReplacesDirectory(t *testing.
 		MetadataJSON:   `{"issuer":"new"}`,
 		IssuerStorage:  defaultCaddyIssuerStorage,
 	})
-	if err != nil || !installed {
-		t.Fatalf("atomic shared TLS install: installed=%t err=%v", installed, err)
-	}
+	testkit.Requiref(t, !(err != nil || !installed), "atomic shared TLS install: installed=%t err=%v", installed, err)
 	got, err := service.readLocalCaddyTLSCertificate("www.customer.com")
 	mustNoErr(t, err)
-	if got.CertificatePEM != certPEM || got.PrivateKeyPEM != keyPEM || got.MetadataJSON != `{"issuer":"new"}` {
-		t.Fatalf("atomic shared TLS install exposed mixed content: %+v", got)
-	}
+	testkit.Requiref(t, !(got.CertificatePEM != certPEM || got.PrivateKeyPEM != keyPEM || got.MetadataJSON != `{"issuer":"new"}`), "atomic shared TLS install exposed mixed content: %+v", got)
 	matches, err := filepath.Glob(filepath.Join(dataDir, "certificates", defaultCaddyIssuerStorage, ".fugue-tls-www.customer.com-*"))
-	if err != nil || len(matches) != 0 {
-		t.Fatalf("atomic shared TLS install left staging directories: matches=%v err=%v", matches, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(matches) != 0), "atomic shared TLS install left staging directories: matches=%v err=%v", matches, err)
 }
 
 func TestInstallSharedCaddyTLSCertificateRejectsIssuerPathTraversal(t *testing.T) {
@@ -2612,9 +2401,7 @@ func TestInstallSharedCaddyTLSCertificateRejectsIssuerPathTraversal(t *testing.T
 		MetadataJSON:   `{}`,
 		IssuerStorage:  "../escape",
 	})
-	if err == nil || installed {
-		t.Fatalf("issuer path traversal was accepted: installed=%t err=%v", installed, err)
-	}
+	testkit.Requiref(t, !(err == nil || installed), "issuer path traversal was accepted: installed=%t err=%v", installed, err)
 }
 
 func TestInstallSharedCaddyTLSCertificateRejectsHostnamePathTraversal(t *testing.T) {
@@ -2624,9 +2411,7 @@ func TestInstallSharedCaddyTLSCertificateRejectsHostnamePathTraversal(t *testing
 	installed, err := service.installSharedCaddyTLSCertificate("../escape", caddyTLSCertificateBundle{
 		CertificatePEM: "cert", PrivateKeyPEM: "key", MetadataJSON: `{}`, IssuerStorage: defaultCaddyIssuerStorage,
 	})
-	if err == nil || installed {
-		t.Fatalf("hostname path traversal reached Caddy storage: installed=%t err=%v", installed, err)
-	}
+	testkit.Requiref(t, !(err == nil || installed), "hostname path traversal reached Caddy storage: installed=%t err=%v", installed, err)
 }
 
 func TestWarmupReleasesItsOwnIdleConnection(t *testing.T) {
@@ -2646,9 +2431,7 @@ func TestWarmupReleasesItsOwnIdleConnection(t *testing.T) {
 	defer origin.Close()
 	s := NewService(config.EdgeConfig{CacheWarmupTimeout: time.Second}, log.New(io.Discard, "", 0))
 	report, err := s.warmupEdgeCacheHost(context.Background(), origin.Listener.Addr().String(), "http", "warmup.fixture.test")
-	if err != nil || report.DiscoveryRequests == 0 {
-		t.Fatalf("host warmup = %+v, %v", report, err)
-	}
+	testkit.Requiref(t, !(err != nil || report.DiscoveryRequests == 0), "host warmup = %+v, %v", report, err)
 	select {
 	case <-closed:
 	case <-time.After(2 * time.Second):
@@ -2660,9 +2443,7 @@ func TestApplyCaddyConfigWarmsHTTPAssetCache(t *testing.T) {
 	t.Parallel()
 
 	admin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/load" {
-			t.Fatalf("unexpected caddy admin request %s %s", r.Method, r.URL.Path)
-		}
+		testkit.Requiref(t, !(r.Method != http.MethodPost || r.URL.Path != "/load"), "unexpected caddy admin request %s %s", r.Method, r.URL.Path)
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer admin.Close()
@@ -2729,9 +2510,7 @@ func TestApplyCaddyConfigWarmsHTTPAssetCache(t *testing.T) {
 		"/_next/static/media/font2.woff2|br, gzip|",
 	}
 	for _, want := range wantRequests {
-		if countString(requests, want) == 0 {
-			t.Fatalf("expected warmup request %q in %v", want, requests)
-		}
+		testkit.Requiref(t, countString(requests, want) != 0, "expected warmup request %q in %v", want, requests)
 	}
 
 	mustNoErr(t, service.applyCaddyConfig(context.Background(), bundle))
@@ -2749,10 +2528,8 @@ func TestApplyCaddyConfigWarmsHTTPAssetCache(t *testing.T) {
 	}
 
 	metrics := renderMetrics(t, service)
-	if !strings.Contains(metrics, `fugue_edge_http_cache_warmup_total{result="success"} 2`) ||
-		!strings.Contains(metrics, `fugue_edge_http_cache_warmup_total{result="error"} 0`) {
-		t.Fatalf("expected cache warmup metrics, got %s", metrics)
-	}
+	testkit.Requiref(t, !(!strings.Contains(metrics, `fugue_edge_http_cache_warmup_total{result="success"} 2`) ||
+		!strings.Contains(metrics, `fugue_edge_http_cache_warmup_total{result="error"} 0`)), "expected cache warmup metrics, got %s", metrics)
 }
 
 func TestInternalCacheWarmupDoesNotEnterBusinessQualityMetrics(t *testing.T) {
@@ -2785,12 +2562,8 @@ func TestInternalCacheWarmupDoesNotEnterBusinessQualityMetrics(t *testing.T) {
 		t.Fatalf("internal warmup status=%d body=%q", internalResponse.Code, internalResponse.Body.String())
 	}
 	internalLogs := logs.String()
-	if !strings.Contains(internalLogs, "request_source=cache_warmup") {
-		t.Fatalf("plain warmup request log is not explicitly sourced: %s", internalLogs)
-	}
-	if strings.Contains(internalLogs, `"event_type":"request_fact"`) {
-		t.Fatalf("internal warmup emitted a request_fact consumed by quality/release gates: %s", internalLogs)
-	}
+	testkit.Requiref(t, strings.Contains(internalLogs, "request_source=cache_warmup"), "plain warmup request log is not explicitly sourced: %s", internalLogs)
+	testkit.Requiref(t, !strings.Contains(internalLogs, `"event_type":"request_fact"`), "internal warmup emitted a request_fact consumed by quality/release gates: %s", internalLogs)
 	logs.Reset()
 
 	forged := httptest.NewRequest(http.MethodGet, "http://demo.fugue.pro/", nil)
@@ -2803,14 +2576,10 @@ func TestInternalCacheWarmupDoesNotEnterBusinessQualityMetrics(t *testing.T) {
 		t.Fatalf("forged warmup status=%d body=%q", forgedResponse.Code, forgedResponse.Body.String())
 	}
 
-	if originWarmupHeader != "" {
-		t.Fatalf("internal warmup marker leaked to origin: %q", originWarmupHeader)
-	}
+	testkit.Requiref(t, originWarmupHeader == "", "internal warmup marker leaked to origin: %q", originWarmupHeader)
 	metrics := renderMetrics(t, service)
 	want := `fugue_edge_route_requests_total 1`
-	if !strings.Contains(metrics, want) {
-		t.Fatalf("expected only the non-loopback forged request in business metrics; missing %q:\n%s", want, metrics)
-	}
+	testkit.Requiref(t, strings.Contains(metrics, want), "expected only the non-loopback forged request in business metrics; missing %q:\n%s", want, metrics)
 }
 
 func TestApplyCaddyConfigReappliesWhenStaticTLSFilesChange(t *testing.T) {
@@ -2818,9 +2587,7 @@ func TestApplyCaddyConfigReappliesWhenStaticTLSFilesChange(t *testing.T) {
 
 	var loads int
 	admin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/load" {
-			t.Fatalf("unexpected caddy admin request %s %s", r.Method, r.URL.Path)
-		}
+		testkit.Requiref(t, !(r.Method != http.MethodPost || r.URL.Path != "/load"), "unexpected caddy admin request %s %s", r.Method, r.URL.Path)
 		loads++
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -2855,14 +2622,10 @@ func TestApplyCaddyConfigReappliesWhenStaticTLSFilesChange(t *testing.T) {
 	bundle := testBundle("routegen_caddy_static_tls_reload")
 	mustNoErr(t, service.applyCaddyConfig(context.Background(), bundle))
 	mustNoErr(t, service.applyCaddyConfig(context.Background(), bundle))
-	if loads != 1 || warmups != 1 {
-		t.Fatalf("expected unchanged static TLS files not to reload or rewarm, got loads=%d warmups=%d", loads, warmups)
-	}
+	testkit.Requiref(t, !(loads != 1 || warmups != 1), "expected unchanged static TLS files not to reload or rewarm, got loads=%d warmups=%d", loads, warmups)
 	mustNoErr(t, os.WriteFile(certFile, []byte("cert-two"), 0o600))
 	mustNoErr(t, service.applyCaddyConfig(context.Background(), bundle))
-	if loads != 2 || warmups != 2 {
-		t.Fatalf("expected static TLS file change to reload and rewarm, got loads=%d warmups=%d", loads, warmups)
-	}
+	testkit.Requiref(t, !(loads != 2 || warmups != 2), "expected static TLS file change to reload and rewarm, got loads=%d warmups=%d", loads, warmups)
 }
 
 func TestSyncFailureReappliesCachedCaddyConfig(t *testing.T) {
@@ -2870,9 +2633,7 @@ func TestSyncFailureReappliesCachedCaddyConfig(t *testing.T) {
 
 	var loads int
 	admin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/load" {
-			t.Fatalf("unexpected caddy admin request %s %s", r.Method, r.URL.Path)
-		}
+		testkit.Requiref(t, !(r.Method != http.MethodPost || r.URL.Path != "/load"), "unexpected caddy admin request %s %s", r.Method, r.URL.Path)
 		loads++
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -2900,13 +2661,9 @@ func TestSyncFailureReappliesCachedCaddyConfig(t *testing.T) {
 	if err := service.SyncOnce(context.Background()); err == nil {
 		t.Fatal("expected route sync failure")
 	}
-	if loads != 1 {
-		t.Fatalf("expected cached Caddy config to be replayed once, got %d loads", loads)
-	}
+	testkit.Requiref(t, loads == 1, "expected cached Caddy config to be replayed once, got %d loads", loads)
 	status := service.Status()
-	if status.CaddyLastError != "" || status.CaddyAppliedVersion != bundle.Version {
-		t.Fatalf("expected Caddy config to recover from cached bundle, got %+v", status)
-	}
+	testkit.Requiref(t, !(status.CaddyLastError != "" || status.CaddyAppliedVersion != bundle.Version), "expected Caddy config to recover from cached bundle, got %+v", status)
 }
 
 func TestBuildCaddyConfigSupportsInternalTLSCanary(t *testing.T) {
@@ -2932,12 +2689,8 @@ func TestBuildCaddyConfigSupportsInternalTLSCanary(t *testing.T) {
 
 	configBody, routeCount, err := service.buildCaddyConfig(bundle)
 	mustNoErr(t, err)
-	if routeCount != 2 {
-		t.Fatalf("expected 2 caddy routes, got %d", routeCount)
-	}
-	if strings.Contains(string(configBody), `"automatic_https":{"disable":true}`) {
-		t.Fatalf("internal tls config should not disable automatic https:\n%s", configBody)
-	}
+	testkit.Requiref(t, routeCount == 2, "expected 2 caddy routes, got %d", routeCount)
+	testkit.Requiref(t, !strings.Contains(string(configBody), `"automatic_https":{"disable":true}`), "internal tls config should not disable automatic https:\n%s", configBody)
 
 	var parsed map[string]any
 	mustNoErr(t, json.Unmarshal(configBody, &parsed))
@@ -2946,15 +2699,11 @@ func TestBuildCaddyConfigSupportsInternalTLSCanary(t *testing.T) {
 	servers := httpApp["servers"].(map[string]any)
 	server := servers["fugue_edge"].(map[string]any)
 	policies := server["tls_connection_policies"].([]any)
-	if len(policies) != 1 {
-		t.Fatalf("expected one TLS connection policy, got %#v", policies)
-	}
+	testkit.Requiref(t, len(policies) == 1, "expected one TLS connection policy, got %#v", policies)
 	tlsApp := apps["tls"].(map[string]any)
 	automation := tlsApp["automation"].(map[string]any)
 	automationPolicies := automation["policies"].([]any)
-	if len(automationPolicies) != 1 {
-		t.Fatalf("expected one TLS automation policy, got %#v", automationPolicies)
-	}
+	testkit.Requiref(t, len(automationPolicies) == 1, "expected one TLS automation policy, got %#v", automationPolicies)
 	policy := automationPolicies[0].(map[string]any)
 	subjects := policy["subjects"].([]any)
 	if got := fmt.Sprint(subjects); got != "[demo.fugue.pro www.customer.com]" {
@@ -2962,9 +2711,7 @@ func TestBuildCaddyConfigSupportsInternalTLSCanary(t *testing.T) {
 	}
 	issuers := policy["issuers"].([]any)
 	issuer := issuers[0].(map[string]any)
-	if issuer["module"] != caddyTLSModeInternal {
-		t.Fatalf("unexpected TLS issuer: %#v", issuer)
-	}
+	testkit.Requiref(t, issuer["module"] == caddyTLSModeInternal, "unexpected TLS issuer: %#v", issuer)
 }
 
 func TestBuildCaddyConfigEnablesProxyProtocolBeforeTLS(t *testing.T) {
@@ -2993,20 +2740,14 @@ func TestBuildCaddyConfigEnablesProxyProtocolBeforeTLS(t *testing.T) {
 	servers := httpApp["servers"].(map[string]any)
 	server := servers["fugue_edge"].(map[string]any)
 	wrappers := server["listener_wrappers"].([]any)
-	if len(wrappers) != 2 {
-		t.Fatalf("expected proxy_protocol and tls listener wrappers, got %#v", wrappers)
-	}
+	testkit.Requiref(t, len(wrappers) == 2, "expected proxy_protocol and tls listener wrappers, got %#v", wrappers)
 	proxyWrapper := wrappers[0].(map[string]any)
-	if proxyWrapper["wrapper"] != "proxy_protocol" || proxyWrapper["fallback_policy"] != "USE" {
-		t.Fatalf("unexpected proxy protocol wrapper: %#v", proxyWrapper)
-	}
+	testkit.Requiref(t, !(proxyWrapper["wrapper"] != "proxy_protocol" || proxyWrapper["fallback_policy"] != "USE"), "unexpected proxy protocol wrapper: %#v", proxyWrapper)
 	if fmt.Sprint(proxyWrapper["allow"]) != "[127.0.0.1/32 10.0.0.0/8]" {
 		t.Fatalf("unexpected proxy protocol allow list: %#v", proxyWrapper["allow"])
 	}
 	tlsWrapper := wrappers[1].(map[string]any)
-	if tlsWrapper["wrapper"] != "tls" {
-		t.Fatalf("expected tls wrapper after proxy_protocol, got %#v", tlsWrapper)
-	}
+	testkit.Requiref(t, tlsWrapper["wrapper"] == "tls", "expected tls wrapper after proxy_protocol, got %#v", tlsWrapper)
 }
 
 func TestBuildCaddyConfigSkipsRouteAOnlyHosts(t *testing.T) {
@@ -3031,16 +2772,10 @@ func TestBuildCaddyConfigSkipsRouteAOnlyHosts(t *testing.T) {
 
 	configBody, routeCount, err := service.buildCaddyConfig(bundle)
 	mustNoErr(t, err)
-	if routeCount != 1 {
-		t.Fatalf("expected only the opt-in route to be emitted, got %d", routeCount)
-	}
+	testkit.Requiref(t, routeCount == 1, "expected only the opt-in route to be emitted, got %d", routeCount)
 	configText := string(configBody)
-	if !strings.Contains(configText, `"host":["demo.fugue.pro"]`) {
-		t.Fatalf("expected canary host in caddy config:\n%s", configText)
-	}
-	if strings.Contains(configText, "legacy.fugue.pro") {
-		t.Fatalf("Route A-only host must not be emitted to caddy config:\n%s", configText)
-	}
+	testkit.Requiref(t, strings.Contains(configText, `"host":["demo.fugue.pro"]`), "expected canary host in caddy config:\n%s", configText)
+	testkit.Requiref(t, !strings.Contains(configText, "legacy.fugue.pro"), "Route A-only host must not be emitted to caddy config:\n%s", configText)
 }
 
 func TestBuildCaddyConfigIncludesDifferentEdgeGroupRoutes(t *testing.T) {
@@ -3075,19 +2810,11 @@ func TestBuildCaddyConfigIncludesDifferentEdgeGroupRoutes(t *testing.T) {
 
 	configBody, routeCount, err := service.buildCaddyConfig(bundle)
 	mustNoErr(t, err)
-	if routeCount != 3 {
-		t.Fatalf("expected all active host routes to be emitted, got %d", routeCount)
-	}
+	testkit.Requiref(t, routeCount == 3, "expected all active host routes to be emitted, got %d", routeCount)
 	configText := string(configBody)
-	if !strings.Contains(configText, `"host":["demo.fugue.pro"]`) {
-		t.Fatalf("expected local edge group host in caddy config:\n%s", configText)
-	}
-	if !strings.Contains(configText, "hk.fugue.pro") {
-		t.Fatalf("expected different edge group host in caddy config:\n%s", configText)
-	}
-	if !strings.Contains(configText, `"host":["remote-runtime.fugue.pro"]`) {
-		t.Fatalf("expected nearest-edge fallback route to be emitted by serving edge group:\n%s", configText)
-	}
+	testkit.Requiref(t, strings.Contains(configText, `"host":["demo.fugue.pro"]`), "expected local edge group host in caddy config:\n%s", configText)
+	testkit.Requiref(t, strings.Contains(configText, "hk.fugue.pro"), "expected different edge group host in caddy config:\n%s", configText)
+	testkit.Requiref(t, strings.Contains(configText, `"host":["remote-runtime.fugue.pro"]`), "expected nearest-edge fallback route to be emitted by serving edge group:\n%s", configText)
 }
 
 func TestBuildCaddyConfigAddsNotFoundFallbackForUnmatchedHosts(t *testing.T) {
@@ -3106,15 +2833,11 @@ func TestBuildCaddyConfigAddsNotFoundFallbackForUnmatchedHosts(t *testing.T) {
 
 	configBody, routeCount, err := service.buildCaddyConfig(bundle)
 	mustNoErr(t, err)
-	if routeCount != 1 {
-		t.Fatalf("expected one emitted host route, got %d", routeCount)
-	}
+	testkit.Requiref(t, routeCount == 1, "expected one emitted host route, got %d", routeCount)
 	configText := string(configBody)
-	if !strings.Contains(configText, `"handler":"static_response"`) ||
+	testkit.Requiref(t, !(!strings.Contains(configText, `"handler":"static_response"`) ||
 		!strings.Contains(configText, `"status_code":404`) ||
-		!strings.Contains(configText, "fugue route not found") {
-		t.Fatalf("expected 404 fallback route in caddy config:\n%s", configText)
-	}
+		!strings.Contains(configText, "fugue route not found")), "expected 404 fallback route in caddy config:\n%s", configText)
 }
 
 func TestRouteForRequestPrefersLongestPathPrefix(t *testing.T) {
@@ -3134,20 +2857,12 @@ func TestRouteForRequestPrefersLongestPathPrefix(t *testing.T) {
 	service.recordSyncSuccess(bundle, `"routegen_path_prefix"`, time.Now().UTC(), false)
 
 	route, ok, fallbackHit := service.routeForRequest("demo.fugue.pro", "/api/users")
-	if !ok || fallbackHit {
-		t.Fatalf("expected path-prefixed route without fallback, ok=%t fallback=%t route=%+v", ok, fallbackHit, route)
-	}
-	if route.AppID != "app_api" || route.PathPrefix != "/api" {
-		t.Fatalf("expected /api route, got %+v", route)
-	}
+	testkit.Requiref(t, !(!ok || fallbackHit), "expected path-prefixed route without fallback, ok=%t fallback=%t route=%+v", ok, fallbackHit, route)
+	testkit.Requiref(t, !(route.AppID != "app_api" || route.PathPrefix != "/api"), "expected /api route, got %+v", route)
 
 	rootRoute, ok, fallbackHit := service.routeForRequest("demo.fugue.pro", "/")
-	if !ok || fallbackHit {
-		t.Fatalf("expected root route without fallback, ok=%t fallback=%t route=%+v", ok, fallbackHit, rootRoute)
-	}
-	if rootRoute.AppID != "app_demo" || model.NormalizeAppRoutePathPrefix(rootRoute.PathPrefix) != "/" {
-		t.Fatalf("expected root route, got %+v", rootRoute)
-	}
+	testkit.Requiref(t, !(!ok || fallbackHit), "expected root route without fallback, ok=%t fallback=%t route=%+v", ok, fallbackHit, rootRoute)
+	testkit.Requiref(t, !(rootRoute.AppID != "app_demo" || model.NormalizeAppRoutePathPrefix(rootRoute.PathPrefix) != "/"), "expected root route, got %+v", rootRoute)
 }
 
 func TestBuildCaddyConfigSupportsPublicOnDemandTLSCanary(t *testing.T) {
@@ -3170,12 +2885,8 @@ func TestBuildCaddyConfigSupportsPublicOnDemandTLSCanary(t *testing.T) {
 
 	configBody, routeCount, err := service.buildCaddyConfig(bundle)
 	mustNoErr(t, err)
-	if routeCount != 1 {
-		t.Fatalf("expected 1 caddy route, got %d", routeCount)
-	}
-	if strings.Contains(string(configBody), "edge-secret") {
-		t.Fatalf("public on-demand caddy config must not contain edge token:\n%s", configBody)
-	}
+	testkit.Requiref(t, routeCount == 1, "expected 1 caddy route, got %d", routeCount)
+	testkit.Requiref(t, !strings.Contains(string(configBody), "edge-secret"), "public on-demand caddy config must not contain edge token:\n%s", configBody)
 
 	var parsed map[string]any
 	mustNoErr(t, json.Unmarshal(configBody, &parsed))
@@ -3192,23 +2903,15 @@ func TestBuildCaddyConfigSupportsPublicOnDemandTLSCanary(t *testing.T) {
 	tlsApp := apps["tls"].(map[string]any)
 	automation := tlsApp["automation"].(map[string]any)
 	automationPolicies := automation["policies"].([]any)
-	if len(automationPolicies) != 1 || automationPolicies[0].(map[string]any)["on_demand"] != true {
-		t.Fatalf("expected on-demand TLS automation policy, got %#v", automationPolicies)
-	}
+	testkit.Requiref(t, !(len(automationPolicies) != 1 || automationPolicies[0].(map[string]any)["on_demand"] != true), "expected on-demand TLS automation policy, got %#v", automationPolicies)
 	onDemand := automation["on_demand"].(map[string]any)
 	permission := onDemand["permission"].(map[string]any)
-	if permission["module"] != "http" || permission["endpoint"] != "http://127.0.0.1:7832/edge/tls/ask" {
-		t.Fatalf("unexpected on-demand permission: %#v", permission)
-	}
+	testkit.Requiref(t, !(permission["module"] != "http" || permission["endpoint"] != "http://127.0.0.1:7832/edge/tls/ask"), "unexpected on-demand permission: %#v", permission)
 	certificates := tlsApp["certificates"].(map[string]any)
 	loadFiles := certificates["load_files"].([]any)
-	if len(loadFiles) != 1 {
-		t.Fatalf("expected one static certificate load file entry, got %#v", loadFiles)
-	}
+	testkit.Requiref(t, len(loadFiles) == 1, "expected one static certificate load file entry, got %#v", loadFiles)
 	staticCert := loadFiles[0].(map[string]any)
-	if staticCert["certificate"] != "/etc/caddy/static-tls/tls.crt" || staticCert["key"] != "/etc/caddy/static-tls/tls.key" {
-		t.Fatalf("unexpected static certificate config: %#v", staticCert)
-	}
+	testkit.Requiref(t, !(staticCert["certificate"] != "/etc/caddy/static-tls/tls.crt" || staticCert["key"] != "/etc/caddy/static-tls/tls.key"), "unexpected static certificate config: %#v", staticCert)
 }
 
 func TestCaddyAdminURLMustBeLoopback(t *testing.T) {
@@ -3225,9 +2928,7 @@ func TestCaddyAdminURLMustBeLoopback(t *testing.T) {
 	}, log.New(ioDiscard{}, "", 0))
 
 	err := service.validateConfig()
-	if err == nil || !strings.Contains(err.Error(), "localhost") {
-		t.Fatalf("expected non-loopback caddy admin URL to be rejected, got %v", err)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "localhost")), "expected non-loopback caddy admin URL to be rejected, got %v", err)
 }
 
 func TestCaddyModeRequiresEdgeGroupID(t *testing.T) {
@@ -3243,9 +2944,7 @@ func TestCaddyModeRequiresEdgeGroupID(t *testing.T) {
 	}, log.New(ioDiscard{}, "", 0))
 
 	err := service.validateConfig()
-	if err == nil || !strings.Contains(err.Error(), "FUGUE_EDGE_GROUP_ID") {
-		t.Fatalf("expected caddy mode without edge group to be rejected, got %v", err)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "FUGUE_EDGE_GROUP_ID")), "expected caddy mode without edge group to be rejected, got %v", err)
 }
 
 func TestTLSAskOnlyAllowsActiveBundleHosts(t *testing.T) {
@@ -3311,9 +3010,7 @@ func TestCaddyTLSModeMustBeKnown(t *testing.T) {
 	}, log.New(ioDiscard{}, "", 0))
 
 	err := service.validateConfig()
-	if err == nil || !strings.Contains(err.Error(), "FUGUE_EDGE_CADDY_TLS_MODE") {
-		t.Fatalf("expected unknown caddy tls mode to be rejected, got %v", err)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "FUGUE_EDGE_CADDY_TLS_MODE")), "expected unknown caddy tls mode to be rejected, got %v", err)
 }
 
 func TestCaddyStaticTLSFilesMustBePairedAndRequireTLS(t *testing.T) {
@@ -3413,9 +3110,7 @@ func TestProxyHandlerRoutesPlatformAndCustomDomainsWithStreamingMetrics(t *testi
 		`fugue_edge_route_streaming_total 1`,
 		`fugue_edge_route_upstream_latency_seconds_count 2`,
 	} {
-		if !strings.Contains(metrics, want) {
-			t.Fatalf("metrics missing %q:\n%s", want, metrics)
-		}
+		testkit.Requiref(t, strings.Contains(metrics, want), "metrics missing %q:\n%s", want, metrics)
 	}
 }
 
@@ -3424,9 +3119,7 @@ func TestProxyHandlerPreservesCaddyForwardedFor(t *testing.T) {
 
 	var gotForwardedFor string
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/whoami" {
-			t.Fatalf("unexpected path %s", r.URL.Path)
-		}
+		testkit.Requiref(t, r.URL.Path == "/whoami", "unexpected path %s", r.URL.Path)
 		gotForwardedFor = r.Header.Get("X-Forwarded-For")
 		w.WriteHeader(http.StatusNoContent)
 	}))
@@ -3461,9 +3154,7 @@ func TestProxyHandlerCachesStaticAssets(t *testing.T) {
 	var upstreamHits atomic.Int64
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upstreamHits.Add(1)
-		if r.URL.Path != "/_next/static/chunks/app.js" {
-			t.Fatalf("unexpected path %s", r.URL.Path)
-		}
+		testkit.Requiref(t, r.URL.Path == "/_next/static/chunks/app.js", "unexpected path %s", r.URL.Path)
 		w.Header().Set("Content-Type", "application/javascript")
 		time.Sleep(10 * time.Millisecond)
 		_, _ = fmt.Fprintf(w, "console.log(%d)", upstreamHits.Load())
@@ -3533,9 +3224,7 @@ func TestProxyHandlerCachesStaticAssets(t *testing.T) {
 		`fugue_edge_route_origin_total_duration_seconds_count 1`,
 		`fugue_edge_route_response_write_duration_seconds_count 2`,
 	} {
-		if !strings.Contains(metrics, want) {
-			t.Fatalf("metrics missing %q:\n%s", want, metrics)
-		}
+		testkit.Requiref(t, strings.Contains(metrics, want), "metrics missing %q:\n%s", want, metrics)
 	}
 }
 
@@ -3590,9 +3279,7 @@ func TestProxyHandlerReusesMeshOriginConnections(t *testing.T) {
 		`fugue_edge_route_origin_ttfb_seconds_count 2`,
 		`fugue_edge_route_origin_total_duration_seconds_count 2`,
 	} {
-		if !strings.Contains(metrics, want) {
-			t.Fatalf("metrics missing %q:\n%s", want, metrics)
-		}
+		testkit.Requiref(t, strings.Contains(metrics, want), "metrics missing %q:\n%s", want, metrics)
 	}
 }
 
@@ -3600,16 +3287,10 @@ func TestDefaultEdgeProxyTransportKeepsConcurrentOriginConnectionsIdle(t *testin
 	t.Parallel()
 
 	transport, ok := newDefaultEdgeProxyTransport().(*http.Transport)
-	if !ok {
-		t.Fatalf("expected *http.Transport, got %T", transport)
-	}
+	testkit.Requiref(t, ok, "expected *http.Transport, got %T", transport)
 	defer transport.CloseIdleConnections()
-	if transport.DisableKeepAlives {
-		t.Fatal("edge origin transport must keep deployment-scoped connections reusable")
-	}
-	if transport.MaxIdleConns != edgeOriginMaxIdleConns || transport.MaxIdleConnsPerHost != edgeOriginMaxIdleConnsPerHost {
-		t.Fatalf("unexpected origin idle pool bounds: total=%d per_host=%d", transport.MaxIdleConns, transport.MaxIdleConnsPerHost)
-	}
+	testkit.Require(t, !transport.DisableKeepAlives, "edge origin transport must keep deployment-scoped connections reusable")
+	testkit.Requiref(t, !(transport.MaxIdleConns != edgeOriginMaxIdleConns || transport.MaxIdleConnsPerHost != edgeOriginMaxIdleConnsPerHost), "unexpected origin idle pool bounds: total=%d per_host=%d", transport.MaxIdleConns, transport.MaxIdleConnsPerHost)
 }
 
 func TestObservationWriterCapturesBodyOnlyWhenCacheCandidate(t *testing.T) {
@@ -3747,9 +3428,7 @@ func TestProxyHandlerDoesNotReuseMeshOriginConnectionAcrossDeploymentGenerations
 	second := proxyRequest()
 	firstOriginConnection := strings.TrimSpace(first.Body.String())
 	secondOriginConnection := strings.TrimSpace(second.Body.String())
-	if firstOriginConnection == "" || firstOriginConnection != secondOriginConnection {
-		t.Fatalf("expected same-generation requests to reuse one origin connection, got first=%q second=%q", firstOriginConnection, secondOriginConnection)
-	}
+	testkit.Requiref(t, !(firstOriginConnection == "" || firstOriginConnection != secondOriginConnection), "expected same-generation requests to reuse one origin connection, got first=%q second=%q", firstOriginConnection, secondOriginConnection)
 	if timing := strings.Join(second.Header().Values("Server-Timing"), ","); strings.Contains(timing, "fugue_origin_connect") {
 		t.Fatalf("expected same-generation request to reuse its origin connection, got %q", timing)
 	}
@@ -3757,9 +3436,7 @@ func TestProxyHandlerDoesNotReuseMeshOriginConnectionAcrossDeploymentGenerations
 	service.proxyTransportMu.Lock()
 	poolCount := len(service.proxyTransports)
 	service.proxyTransportMu.Unlock()
-	if poolCount != 1 {
-		t.Fatalf("expected one active origin pool before rollout, got %d", poolCount)
-	}
+	testkit.Requiref(t, poolCount == 1, "expected one active origin pool before rollout, got %d", poolCount)
 
 	bundle.Version = "routegen_origin_generation_2"
 	bundle.Routes[0].DeploymentGeneration = "deploygen_origin_2"
@@ -3768,15 +3445,11 @@ func TestProxyHandlerDoesNotReuseMeshOriginConnectionAcrossDeploymentGenerations
 	service.proxyTransportMu.Lock()
 	poolCount = len(service.proxyTransports)
 	service.proxyTransportMu.Unlock()
-	if poolCount != 0 {
-		t.Fatalf("expected rollout to retire the old generation pool, got %d pools", poolCount)
-	}
+	testkit.Requiref(t, poolCount == 0, "expected rollout to retire the old generation pool, got %d pools", poolCount)
 
 	third := proxyRequest()
 	thirdOriginConnection := strings.TrimSpace(third.Body.String())
-	if thirdOriginConnection == "" || thirdOriginConnection == secondOriginConnection {
-		t.Fatalf("expected new deployment generation to dial a new origin connection, got old=%q new=%q", secondOriginConnection, thirdOriginConnection)
-	}
+	testkit.Requiref(t, !(thirdOriginConnection == "" || thirdOriginConnection == secondOriginConnection), "expected new deployment generation to dial a new origin connection, got old=%q new=%q", secondOriginConnection, thirdOriginConnection)
 	if timing := strings.Join(third.Header().Values("Server-Timing"), ","); !strings.Contains(timing, "fugue_origin_connect") {
 		t.Fatalf("expected first request in new generation to include origin connect timing, got %q", timing)
 	}
@@ -3787,9 +3460,7 @@ func TestProxyHandlerCachesHTMLDocumentsWithShortTTL(t *testing.T) {
 
 	var upstreamHits atomic.Int64
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/" && r.URL.Path != "/zh-CN" {
-			t.Fatalf("unexpected path %s", r.URL.Path)
-		}
+		testkit.Requiref(t, !(r.URL.Path != "/" && r.URL.Path != "/zh-CN"), "unexpected path %s", r.URL.Path)
 		if r.Header.Get("RSC") != "" {
 			w.Header().Set("Content-Type", "text/x-component")
 			_, _ = fmt.Fprintf(w, "rsc shell %d", upstreamHits.Add(1))
@@ -3865,9 +3536,7 @@ func TestProxyHandlerCachesHTMLDocumentsWithShortTTL(t *testing.T) {
 
 	decision := service.edgeCacheDecision(secondReq, bundle.Routes[0])
 	entry, ok := service.edgeCacheLoad(decision)
-	if !ok {
-		t.Fatal("expected cached HTML entry")
-	}
+	testkit.Require(t, ok, "expected cached HTML entry")
 	entry.ExpiresAt = time.Now().Add(-time.Second)
 	mustNoErr(t, service.edgeCacheStore(decision, entry))
 	stale := httptest.NewRecorder()
@@ -3951,19 +3620,13 @@ func TestProxyHandlerCachesHTMLDocumentsWithShortTTL(t *testing.T) {
 	}
 
 	apiDecision := service.edgeCacheDecision(httptest.NewRequest(http.MethodGet, "http://demo.fugue.pro/api/status", nil), bundle.Routes[0])
-	if apiDecision.Enabled || apiDecision.AssetClass == "html_document" {
-		t.Fatalf("expected common API path to stay outside HTML document cache, enabled=%v asset=%q reason=%q", apiDecision.Enabled, apiDecision.AssetClass, apiDecision.Reason)
-	}
+	testkit.Requiref(t, !(apiDecision.Enabled || apiDecision.AssetClass == "html_document"), "expected common API path to stay outside HTML document cache, enabled=%v asset=%q reason=%q", apiDecision.Enabled, apiDecision.AssetClass, apiDecision.Reason)
 	v1Decision := service.edgeCacheDecision(httptest.NewRequest(http.MethodGet, "http://demo.fugue.pro/v1/chat/completions", nil), bundle.Routes[0])
-	if v1Decision.Enabled || v1Decision.AssetClass == "html_document" {
-		t.Fatalf("expected common versioned API path to stay outside HTML document cache, enabled=%v asset=%q reason=%q", v1Decision.Enabled, v1Decision.AssetClass, v1Decision.Reason)
-	}
+	testkit.Requiref(t, !(v1Decision.Enabled || v1Decision.AssetClass == "html_document"), "expected common versioned API path to stay outside HTML document cache, enabled=%v asset=%q reason=%q", v1Decision.Enabled, v1Decision.AssetClass, v1Decision.Reason)
 
 	metrics := renderMetrics(t, service)
 	for _, want := range []string{`fugue_edge_route_cache_total 8`} {
-		if !strings.Contains(metrics, want) {
-			t.Fatalf("metrics missing %q:\n%s", want, metrics)
-		}
+		testkit.Requiref(t, strings.Contains(metrics, want), "metrics missing %q:\n%s", want, metrics)
 	}
 }
 
@@ -4163,9 +3826,7 @@ func TestProxyHandlerReturnsUnavailableForInactiveRoute(t *testing.T) {
 		`status_class="5xx",platform_error_class="route_unavailable"} 1`,
 		`fugue_edge_route_fallback_hits_total 1`,
 	} {
-		if !strings.Contains(metrics, want) {
-			t.Fatalf("metrics missing %q:\n%s", want, metrics)
-		}
+		testkit.Requiref(t, strings.Contains(metrics, want), "metrics missing %q:\n%s", want, metrics)
 	}
 }
 
@@ -4197,9 +3858,7 @@ func TestProxyHandlerRecordsUpstreamErrors(t *testing.T) {
 		`status_class="5xx",platform_error_class="origin_connect"} 1`,
 		`fugue_edge_route_upstream_errors_total 1`,
 	} {
-		if !strings.Contains(metrics, want) {
-			t.Fatalf("metrics missing %q:\n%s", want, metrics)
-		}
+		testkit.Requiref(t, strings.Contains(metrics, want), "metrics missing %q:\n%s", want, metrics)
 	}
 }
 
@@ -4230,13 +3889,9 @@ func TestProxyHandlerClassifiesClientCanceledOriginAs499(t *testing.T) {
 		`status_class="4xx",platform_error_class=""} 1`,
 		`fugue_edge_route_upload_requests_total 1`,
 	} {
-		if !strings.Contains(metrics, want) {
-			t.Fatalf("metrics missing %q:\n%s", want, metrics)
-		}
+		testkit.Requiref(t, strings.Contains(metrics, want), "metrics missing %q:\n%s", want, metrics)
 	}
-	if !strings.Contains(metrics, `fugue_edge_route_upstream_errors_total 0`) {
-		t.Fatalf("client cancellation should not increment upstream error metrics:\n%s", metrics)
-	}
+	testkit.Requiref(t, strings.Contains(metrics, `fugue_edge_route_upstream_errors_total 0`), "client cancellation should not increment upstream error metrics:\n%s", metrics)
 }
 
 func TestProxyHandlerSupportsWebSocket(t *testing.T) {
@@ -4331,9 +3986,7 @@ func TestProxyHandlerSupportsWebSocket(t *testing.T) {
 		if strings.Contains(metrics, wantMetric) {
 			return
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("expected websocket 101 metric, got %s", metrics)
-		}
+		testkit.Requiref(t, !time.Now().After(deadline), "expected websocket 101 metric, got %s", metrics)
 		time.Sleep(10 * time.Millisecond)
 	}
 }
@@ -4508,9 +4161,7 @@ func TestPreferNodeScopedEdgeTokenKeepsStaticCredential(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "edge-node.env")
 			mustNoErr(t, os.WriteFile(path, []byte("FUGUE_EDGE_TOKEN='stale-node-token'\nFUGUE_EDGE_WORKLOAD_MODE="+mode+"\n"), 0600))
 			service := NewService(config.EdgeConfig{EdgeNodeEnvFile: path, EdgeToken: "declarative-secret"}, log.New(io.Discard, "", 0))
-			if service.Config.EdgeToken != "declarative-secret" {
-				t.Fatal("non-dynamic workload replaced its declarative credential")
-			}
+			testkit.Require(t, service.Config.EdgeToken == "declarative-secret", "non-dynamic workload replaced its declarative credential")
 		})
 	}
 }

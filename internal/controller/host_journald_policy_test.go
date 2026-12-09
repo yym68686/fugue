@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestScheduleHostJournaldPolicyIsSequentialAndIdempotent(t *testing.T) {
@@ -42,9 +43,7 @@ func TestScheduleHostJournaldPolicyIsSequentialAndIdempotent(t *testing.T) {
 	mustNoErr(t, svc.scheduleHostJournaldPolicyReconciliation(context.Background()))
 	tasks, err := stateStore.ListNodeUpdateTasks("", true, "", model.NodeUpdateTaskStatusPending)
 	mustNoErr(t, err)
-	if len(tasks) != 1 || tasks[0].ClusterNodeName != "worker-a" {
-		t.Fatalf("expected one sequential task for worker-a, got %+v", tasks)
-	}
+	testkit.Requiref(t, !(len(tasks) != 1 || tasks[0].ClusterNodeName != "worker-a"), "expected one sequential task for worker-a, got %+v", tasks)
 	if tasks[0].Payload["dry_run"] != "false" || tasks[0].Payload["allow_delete"] != "true" || tasks[0].Payload["allow_restart"] != "true" || tasks[0].Payload["max_retention_sec"] != "30day" || tasks[0].Payload["system_max_use"] != "1G" {
 		t.Fatalf("unexpected task payload: %+v", tasks[0].Payload)
 	}
@@ -58,9 +57,7 @@ func TestScheduleHostJournaldPolicyIsSequentialAndIdempotent(t *testing.T) {
 	mustNoErr(t, svc.scheduleHostJournaldPolicyReconciliation(context.Background()))
 	tasks, err = stateStore.ListNodeUpdateTasks("", true, "", model.NodeUpdateTaskStatusPending)
 	mustNoErr(t, err)
-	if len(tasks) != 1 || tasks[0].ClusterNodeName != "worker-b" {
-		t.Fatalf("expected one sequential task for worker-b, got %+v", tasks)
-	}
+	testkit.Requiref(t, !(len(tasks) != 1 || tasks[0].ClusterNodeName != "worker-b"), "expected one sequential task for worker-b, got %+v", tasks)
 }
 
 func TestScheduleHostJournaldPolicySkipsUnsupportedAndInvalidConfig(t *testing.T) {
@@ -92,9 +89,7 @@ func TestScheduleHostJournaldPolicySkipsUnsupportedAndInvalidConfig(t *testing.T
 	mustNoErr(t, svc.scheduleHostJournaldPolicyReconciliation(context.Background()))
 	tasks, err := stateStore.ListNodeUpdateTasks("", true, "", "")
 	mustNoErr(t, err)
-	if len(tasks) != 0 {
-		t.Fatalf("unsupported updater received a task: %+v", tasks)
-	}
+	testkit.Requiref(t, len(tasks) == 0, "unsupported updater received a task: %+v", tasks)
 }
 
 func TestScheduleHostJournaldPolicyRetriesFailedNodeAfterCooldown(t *testing.T) {
@@ -121,9 +116,7 @@ func TestScheduleHostJournaldPolicyRetriesFailedNodeAfterCooldown(t *testing.T) 
 	}}
 	mustNoErr(t, svc.scheduleHostJournaldPolicyReconciliation(context.Background()))
 	tasks, err := stateStore.ListNodeUpdateTasks("", true, "", model.NodeUpdateTaskStatusPending)
-	if err != nil || len(tasks) != 1 {
-		t.Fatalf("unexpected pending tasks: %v %+v", err, tasks)
-	}
+	testkit.Requiref(t, !(err != nil || len(tasks) != 1), "unexpected pending tasks: %v %+v", err, tasks)
 	if _, err := stateStore.ClaimNodeUpdateTask(tasks[0].ID, updater.ID); err != nil {
 		t.Fatalf("claim task: %v", err)
 	}
@@ -132,9 +125,7 @@ func TestScheduleHostJournaldPolicyRetriesFailedNodeAfterCooldown(t *testing.T) 
 	}
 	mustNoErr(t, svc.scheduleHostJournaldPolicyReconciliation(context.Background()))
 	failedTasks, err := stateStore.ListNodeUpdateTasks("", true, "", model.NodeUpdateTaskStatusFailed)
-	if err != nil || len(failedTasks) != 1 {
-		t.Fatalf("unexpected failed task history: %v %+v", err, failedTasks)
-	}
+	testkit.Requiref(t, !(err != nil || len(failedTasks) != 1), "unexpected failed task history: %v %+v", err, failedTasks)
 }
 
 func TestControllerHostJournaldPolicyPayloadIsStable(t *testing.T) {
@@ -144,9 +135,7 @@ func TestControllerHostJournaldPolicyPayloadIsStable(t *testing.T) {
 	mustNoErr(t, err)
 	second, err := controllerHostJournaldPolicyPayload("30day", "1G")
 	mustNoErr(t, err)
-	if first["policy_hash"] == "" || first["policy_hash"] != second["policy_hash"] {
-		t.Fatalf("policy hash is not stable: %v %v", first, second)
-	}
+	testkit.Requiref(t, !(first["policy_hash"] == "" || first["policy_hash"] != second["policy_hash"]), "policy hash is not stable: %v %v", first, second)
 	if _, err := controllerHostJournaldPolicyPayload("0day", "1G"); err == nil {
 		t.Fatal("expected zero retention to be rejected")
 	}

@@ -10,14 +10,13 @@ import (
 
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
 func TestEdgePerformanceScannerReusePreservesValuesAndNulls(t *testing.T) {
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer db.Close()
 	columns := make([]string, 64)
 	values := make([]driver.Value, 64)
@@ -43,31 +42,21 @@ func TestEdgePerformanceScannerReusePreservesValuesAndNulls(t *testing.T) {
 	}
 	read := func(query string, scan func(sqlScanner) (model.EdgePerformanceSample, error)) []model.EdgePerformanceSample {
 		rows, err := db.Query(query)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		defer rows.Close()
 		var out []model.EdgePerformanceSample
 		for rows.Next() {
 			x, err := scan(rows)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			out = append(out, x)
 		}
-		if err := rows.Err(); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, rows.Err())
 		return out
 	}
 	want := read("legacy", legacyEdgePerformanceSampleScan)
 	got := read("reuse", newEdgePerformanceSampleScanner().scan)
-	if !reflect.DeepEqual(want, got) {
-		t.Fatalf("cursor changed field values or retained rows: want=%+v got=%+v", want, got)
-	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(want, got), "cursor changed field values or retained rows: want=%+v got=%+v", want, got)
+	testkit.NoErr(t, mock.ExpectationsWereMet())
 }
 
 // Frozen decoder is an independent oracle for persisted metrics and nulls.
@@ -80,9 +69,7 @@ func BenchmarkEdgeSampleScanDestinations(b *testing.B) {
 		b.ReportAllocs()
 		for i := 0; i < b.N; i++ {
 			_, err := legacyEdgePerformanceSampleScan(emptyEdgeSampleRow{})
-			if err != nil {
-				b.Fatal(err)
-			}
+			testkit.NoErr(b, err)
 		}
 	})
 	b.Run("per-cursor", func(b *testing.B) {
@@ -91,9 +78,7 @@ func BenchmarkEdgeSampleScanDestinations(b *testing.B) {
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
 			_, err := scanner.scan(emptyEdgeSampleRow{})
-			if err != nil {
-				b.Fatal(err)
-			}
+			testkit.NoErr(b, err)
 		}
 	})
 }

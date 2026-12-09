@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestRouteIndexPublishesRouteAndAttestationTogether(t *testing.T) {
@@ -18,17 +19,13 @@ func TestRouteIndexPublishesRouteAndAttestationTogether(t *testing.T) {
 	publicationA := routePublicationMetadata{CandidateRecord: testEdgeRouteDigestA, ReleaseRecord: testEdgeRouteDigestB, WorkerSlot: model.EdgeSlotA}
 	service.recordSyncSuccessWithPublication(bundle, "a", bundle.GeneratedAt, false, publicationA)
 	route, ok, _, version, gotPublication := service.routeForRequestWithBundle("demo.fugue.pro", "/")
-	if !ok || route.Hostname != "demo.fugue.pro" || version != "publication-a" || gotPublication != publicationA {
-		t.Fatalf("first atomic route snapshot mismatch: route=%+v ok=%t version=%q publication=%+v", route, ok, version, gotPublication)
-	}
+	testkit.Requiref(t, !(!ok || route.Hostname != "demo.fugue.pro" || version != "publication-a" || gotPublication != publicationA), "first atomic route snapshot mismatch: route=%+v ok=%t version=%q publication=%+v", route, ok, version, gotPublication)
 
 	bundle.Version = "publication-b"
 	publicationB := routePublicationMetadata{CandidateRecord: testEdgeRouteDigestB, ReleaseRecord: testEdgeRouteDigestA, WorkerSlot: model.EdgeSlotB}
 	service.recordSyncSuccessWithPublication(bundle, "b", bundle.GeneratedAt, false, publicationB)
 	_, ok, _, version, gotPublication = service.routeForRequestWithBundle("demo.fugue.pro", "/")
-	if !ok || version != "publication-b" || gotPublication != publicationB {
-		t.Fatalf("second atomic route snapshot mismatch: ok=%t version=%q publication=%+v", ok, version, gotPublication)
-	}
+	testkit.Requiref(t, !(!ok || version != "publication-b" || gotPublication != publicationB), "second atomic route snapshot mismatch: ok=%t version=%q publication=%+v", ok, version, gotPublication)
 }
 
 func BenchmarkRouteForRequest(b *testing.B) {

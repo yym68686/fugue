@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestProjectRouteArtifactCacheOwnsResultAndRevalidatesMutation(t *testing.T) {
@@ -31,9 +32,7 @@ func TestProjectRouteArtifactCacheOwnsResultAndRevalidatesMutation(t *testing.T)
 	mustNoErr(t, err)
 	second, err := ProjectRouteArtifact(artifact)
 	mustNoErr(t, err)
-	if !reflect.DeepEqual(first, second) {
-		t.Fatal("cached route projection differed from uncached result")
-	}
+	testkit.Require(t, reflect.DeepEqual(first, second), "cached route projection differed from uncached result")
 
 	// Mutating the returned snapshot must not poison the cache.
 	first.Routes[0].Hostname = "mutated.example.test"
@@ -48,9 +47,7 @@ func TestProjectRouteArtifactCacheOwnsResultAndRevalidatesMutation(t *testing.T)
 	routes[0].(map[string]any)["hostname"] = "changed.example.test"
 	fourth, err := ProjectRouteArtifact(artifact)
 	mustNoErr(t, err)
-	if fourth.Routes[0].Hostname != "b.example.test" || fourth.Routes[1].Hostname != "changed.example.test" {
-		t.Fatalf("input mutation returned stale projection: %+v", fourth.Routes)
-	}
+	testkit.Requiref(t, !(fourth.Routes[0].Hostname != "b.example.test" || fourth.Routes[1].Hostname != "changed.example.test"), "input mutation returned stale projection: %+v", fourth.Routes)
 }
 
 func TestRouteProjectionCacheSkipsUnsupportedContent(t *testing.T) {

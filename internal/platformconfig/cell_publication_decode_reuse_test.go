@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/testkit"
 	"reflect"
 	"testing"
 )
@@ -25,13 +26,9 @@ func checkCellPublicationDecode(t testing.TB, raw []byte) {
 	t.Helper()
 	want, wantPolicy, wantErr := copyingCellRoutePublications(raw)
 	got, gotPolicy, gotErr := decodeCellRoutePublications(raw)
-	if fmt.Sprint(gotErr) != fmt.Sprint(wantErr) || !reflect.DeepEqual(got, want) || !reflect.DeepEqual(gotPolicy, wantPolicy) {
-		t.Fatalf("borrowed envelope changed typed views or rejection: old=%v new=%v", wantErr, gotErr)
-	}
+	testkit.Requiref(t, !(fmt.Sprint(gotErr) != fmt.Sprint(wantErr) || !reflect.DeepEqual(got, want) || !reflect.DeepEqual(gotPolicy, wantPolicy)), "borrowed envelope changed typed views or rejection: old=%v new=%v", wantErr, gotErr)
 	var oldType, newType *json.UnmarshalTypeError
-	if errors.As(wantErr, &oldType) != errors.As(gotErr, &newType) || !reflect.DeepEqual(oldType, newType) {
-		t.Fatal("borrowed envelope changed the wrapped type error")
-	}
+	testkit.Require(t, !(errors.As(wantErr, &oldType) != errors.As(gotErr, &newType) || !reflect.DeepEqual(oldType, newType)), "borrowed envelope changed the wrapped type error")
 }
 
 func TestCellPublicationBorrowedEnvelopePreservesDecoder(t *testing.T) {
@@ -52,19 +49,13 @@ func TestCellPublicationBorrowedEnvelopePreservesDecoder(t *testing.T) {
 	mustNoErr(t, err)
 	checkCellPublicationDecode(t, raw)
 	pubs, _, err := decodeCellRoutePublications(raw)
-	if err != nil || len(pubs) != 1 {
-		t.Fatal("invalid publication fixture", err)
-	}
+	testkit.Require(t, !(err != nil || len(pubs) != 1), "invalid publication fixture", err)
 	before, _ := json.Marshal(pubs)
 	clear(raw)
 	after, _ := json.Marshal(pubs)
-	if string(before) != string(after) {
-		t.Fatal("returned publications retained borrowed JSON bytes")
-	}
+	testkit.Require(t, string(before) == string(after), "returned publications retained borrowed JSON bytes")
 	pubs[0].Route.Content["padding"] = "changed"
-	if p.Route.Content["padding"] == "changed" {
-		t.Fatal("returned publications alias the source tree")
-	}
+	testkit.Require(t, p.Route.Content["padding"] != "changed", "returned publications alias the source tree")
 }
 
 func FuzzCellPublicationBorrowedEnvelope(f *testing.F) {
@@ -82,9 +73,7 @@ func BenchmarkCellPublicationEnvelope(b *testing.B) {
 	for _, padding := range []int{0, 256 << 10} {
 		p := cachedCellPublicationFixture(b, padding)
 		raw, err := json.Marshal(map[string]any{"policy": map[string]any{"publication_role": PublicationRoleCellDNS, "authority_cell_id": "dns-authority"}, "cell_route_publications": []CellRoutePublicationInput{p}})
-		if err != nil {
-			b.Fatal(err)
-		}
+		testkit.NoErr(b, err)
 		for _, trial := range []struct {
 			name string
 			run  func([]byte) ([]CellRoutePublicationInput, PolicySnapshot, error)

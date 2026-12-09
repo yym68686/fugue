@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	"google.golang.org/grpc"
 	cri "k8s.io/cri-api/pkg/apis/runtime/v1"
 )
@@ -63,16 +64,12 @@ func TestObserveCRIMountRejectsUnprovenRuntimeMount(t *testing.T) {
 			}
 			runtime := containerStatusFunc(func(ctx context.Context, req *cri.ContainerStatusRequest) (*cri.ContainerStatusResponse, error) {
 				deadline, ok := ctx.Deadline()
-				if !ok || time.Until(deadline) > criStatusTimeout || req.ContainerId != id || req.Verbose {
-					t.Fatal("expected a bounded, exact CRI status call")
-				}
+				testkit.Require(t, !(!ok || time.Until(deadline) > criStatusTimeout || req.ContainerId != id || req.Verbose), "expected a bounded, exact CRI status call")
 				return &cri.ContainerStatusResponse{Status: status}, nil
 			})
 			witness, err := ObserveCRIMount(t.Context(), runtime, admission)
 			if tc.change == nil {
-				if err != nil || witness.VolumeAdmission != admission || witness.RuntimeSource != "/volumes/data" {
-					t.Fatalf("expected the exact mount witness: %+v, %v", witness, err)
-				}
+				testkit.Requiref(t, !(err != nil || witness.VolumeAdmission != admission || witness.RuntimeSource != "/volumes/data"), "expected the exact mount witness: %+v, %v", witness, err)
 			} else if !errors.Is(err, ErrUnauthorized) || witness != (CRIMountWitness{}) {
 				t.Fatalf("unexpected evidence returned for a mismatched mount: %+v, %v", witness, err)
 			}

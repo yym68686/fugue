@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/edgegroupfront"
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -57,9 +58,7 @@ func TestIndependentNodeWorkerEvidenceCannotBeReplayedOrDowngraded(t *testing.T)
 	plan.ProbeProtocol, plan.JournalDigest = NodeWorkerProbeIndependent, j.Digest
 	mustNoErr(t, store.ReserveNodeWorkerSubmission(ctx, j, plan.SourceCommit, plan.DeclarationDigest))
 	status, err := store.ReadNodeWorkerSubmissionStatus(ctx, j.Recipient.Group, plan.SourceCommit, plan.DeclarationDigest)
-	if err != nil || status.Phase != "reserved" || status.JournalDigest != j.Digest || status.Result != nil {
-		t.Fatalf("reservation did not bind exactly one operation before claim: %+v %v", status, err)
-	}
+	testkit.Requiref(t, !(err != nil || status.Phase != "reserved" || status.JournalDigest != j.Digest || status.Result != nil), "reservation did not bind exactly one operation before claim: %+v %v", status, err)
 	changed := j
 	changed.CreatedAt = j.CreatedAt.Add(time.Second)
 	changed, err = changed.Seal()
@@ -78,13 +77,9 @@ func TestIndependentNodeWorkerEvidenceCannotBeReplayedOrDowngraded(t *testing.T)
 	mustNoErr(t, store.CreateNodeWorkerCanaryEvidence(ctx, fence, arm))
 	restarted, _ := NewAuthorityStore(client, "test-system")
 	status, err = restarted.ReadNodeWorkerSubmissionStatus(ctx, j.Recipient.Group, plan.SourceCommit, plan.DeclarationDigest)
-	if err != nil || status.Phase != "claimed" || status.JournalDigest != j.Digest || status.Plan == nil {
-		t.Fatalf("claim readback after restart did not match the reservation: %+v %v", status, err)
-	}
+	testkit.Requiref(t, !(err != nil || status.Phase != "claimed" || status.JournalDigest != j.Digest || status.Plan == nil), "claim readback after restart did not match the reservation: %+v %v", status, err)
 	loaded, found, err := restarted.ReadNodeWorkerCanaryEvidence(ctx, fence, verifier, true)
-	if err != nil || !found || loaded.Signature != arm.Signature {
-		t.Fatalf("lost independent arm on restart: %+v, %t, %v", loaded, found, err)
-	}
+	testkit.Requiref(t, !(err != nil || !found || loaded.Signature != arm.Signature), "lost independent arm on restart: %+v, %t, %v", loaded, found, err)
 	if _, found, err := restarted.ReadNodeWorkerArm(ctx, j, j.CreatedAt); err != nil || found {
 		t.Fatalf("independent evidence leaked into an old reader: found=%t err=%v", found, err)
 	}

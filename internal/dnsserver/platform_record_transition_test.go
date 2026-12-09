@@ -21,6 +21,7 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/routeprobe"
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -97,16 +98,12 @@ func TestHostedDNSPathTransitionRequiresEverySuccessorPath(t *testing.T) {
 			original := mustDNSJSON(t, newPayload)
 			hosts := dnsTransitionRecords(old, bridge)
 			want := scenario == "split" || scenario == "split after losing ranking" || scenario == "join"
-			if hosts[host] != want || !slices.Equal(original, mustDNSJSON(t, newPayload)) {
-				t.Fatalf("unexpected eligibility or mutation: hosts=%v want=%t", hosts, want)
-			}
+			testkit.Requiref(t, !(hosts[host] != want || !slices.Equal(original, mustDNSJSON(t, newPayload))), "unexpected eligibility or mutation: hosts=%v want=%t", hosts, want)
 			if !want {
 				return
 			}
 			_, retained := dnsReleaseCompatibilityForProof(old, bridge, true)
-			if retained[host] {
-				t.Fatal("path changes also authorized old-proof rebinding")
-			}
+			testkit.Require(t, !(retained[host]), "path changes also authorized old-proof rebinding")
 			base, err := buildDNSServingState(old.record, oldPayload, "route", view.NodeID, view.EdgeGroupID, nil, now)
 			mustNoErr(t, err)
 			s := NewService(config.DNSConfig{Zone: view.Zone, DNSNodeID: view.NodeID, EdgeGroupID: view.EdgeGroupID}, nil)
@@ -152,10 +149,8 @@ func TestHostedDNSPathTransitionRequiresEverySuccessorPath(t *testing.T) {
 				s.platformServing.Store(&active)
 				for network, address := range map[string]string{"udp": udp.LocalAddr().String(), "tcp": tcp.Addr().String()} {
 					response, _, err := (&dns.Client{Net: network, Timeout: time.Second}).Exchange(q, address)
-					if err != nil || !response.Authoritative || (incomplete && response.Rcode != dns.RcodeServerFailure) ||
-						(!incomplete && (response.Rcode != dns.RcodeSuccess || len(response.Answer) != 1 || response.Answer[0].Header().Ttl > 30)) {
-						t.Fatalf("unexpected %s successor response with incomplete=%t: %v %v", network, incomplete, response, err)
-					}
+					testkit.Requiref(t, !(err != nil || !response.Authoritative || (incomplete && response.Rcode != dns.RcodeServerFailure) ||
+						(!incomplete && (response.Rcode != dns.RcodeSuccess || len(response.Answer) != 1 || response.Answer[0].Header().Ttl > 30))), "unexpected %s successor response with incomplete=%t: %v %v", network, incomplete, response, err)
 				}
 			}
 		})
@@ -224,12 +219,8 @@ func TestDNSRecordTransitionPreservesAuthorizationAndCompleteQuorum(t *testing.T
 				bridge.candidate.Release.ReleasedAt = old.record.Candidate.Release.ReleasedAt
 			}
 			allowed := dnsTransitionRecords(old, bridge)
-			if allowed[plan.Records[0].Hostname] != (scenario == "deployment") {
-				t.Fatal("transition changed authorization", scenario, allowed)
-			}
-			if string(mustDNSJSON(t, before)) != string(raw) {
-				t.Fatal("comparison mutated signed plan")
-			}
+			testkit.Require(t, allowed[plan.Records[0].Hostname] == (scenario == "deployment"), "transition changed authorization", scenario, allowed)
+			testkit.Require(t, string(mustDNSJSON(t, before)) == string(raw), "comparison mutated signed plan")
 			if scenario != "deployment" {
 				return
 			}
@@ -305,14 +296,10 @@ func TestDNSRecordTransitionIsolatesChangedAliasSharingRouteProofs(t *testing.T)
 	old := &dnsServingState{payload: previous, record: record}
 	bridge := &dnsReleaseBridge{payload: next, candidate: dnsPlatformCandidate{Release: model.PlatformArtifactRelease{ID: "next", ReleasedAt: now}}}
 	for _, allowed := range compatibleDNSReleaseProbes(old, bridge) {
-		if allowed {
-			t.Fatal("shared proof must not bypass the changed alias policy")
-		}
+		testkit.Require(t, !allowed, "shared proof must not bypass the changed alias policy")
 	}
 	hosts := dnsTransitionRecords(old, bridge)
-	if !hosts[hostname] || hosts[alias.Name] {
-		t.Fatal("changed alias incorrectly disabled its unchanged shared-route sibling", hosts)
-	}
+	testkit.Require(t, !(!hosts[hostname] || hosts[alias.Name]), "changed alias incorrectly disabled its unchanged shared-route sibling", hosts)
 	old, err := buildDNSServingState(record, previous, "route", view.NodeID, view.EdgeGroupID, nil, now)
 	mustNoErr(t, err)
 	transition, err := buildDNSServingState(dnsServingCheckpoint{AppliedAt: record.AppliedAt}, next, "route", view.NodeID, view.EdgeGroupID, facts, now)
@@ -322,16 +309,12 @@ func TestDNSRecordTransitionIsolatesChangedAliasSharingRouteProofs(t *testing.T)
 		question := new(dns.Msg)
 		question.SetQuestion(dns.Fqdn(candidate), dns.TypeA)
 		answer := old.answer(question, "", now)
-		if (answer.Rcode == dns.RcodeSuccess) != (candidate == hostname) {
-			t.Fatal("per-record authorization was changed", candidate, answer)
-		}
+		testkit.Require(t, (answer.Rcode == dns.RcodeSuccess) == (candidate == hostname), "per-record authorization was changed", candidate, answer)
 		if expired := old.answer(question, "", now.Add(time.Minute)); expired.Rcode != dns.RcodeServerFailure {
 			t.Fatal("transition extended original proof deadline")
 		}
 	}
-	if !reflect.DeepEqual(old.record, record) || transition.record.Positive || string(mustDNSJSON(t, previous)) != string(raw) {
-		t.Fatal("record transition modified original positive identity or promoted the candidate")
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(old.record, record) || transition.record.Positive || string(mustDNSJSON(t, previous)) != string(raw)), "record transition modified original positive identity or promoted the candidate")
 }
 
 // Two hostnames move independently. The changed deployment is already serving
@@ -530,9 +513,7 @@ func testDNSDeploymentTransition(t *testing.T, phase string) {
 	mustNoErr(t, os.WriteFile(cfg.CachePath+".platform-serving.json", saved, 0600))
 	facts := collectDNSReadinessFacts(context.Background(), oldPayload.Plan, oldPayload.Policy.DNSReadiness, probe)
 	old, err := buildDNSServingState(checkpoint, oldPayload, oldRoute, cfg.DNSNodeID, cfg.EdgeGroupID, facts, stamp)
-	if err != nil || !dnsServingReady(old, stamp) {
-		t.Fatal("baseline not ready", err)
-	}
+	testkit.Require(t, !(err != nil || !dnsServingReady(old, stamp)), "baseline not ready", err)
 	s.platformServing.Store(old)
 	s.platformServingBound.Store(true)
 	udp, err := net.ListenPacket("udp", "127.0.0.1:0")
@@ -555,16 +536,12 @@ func testDNSDeploymentTransition(t *testing.T, phase string) {
 			}
 		}
 		candidateState, err := buildDNSServingState(dnsServingCheckpoint{Positive: true, AppliedAt: stamp, Candidate: candidate}, nextPayload, nextRoute, cfg.DNSNodeID, cfg.EdgeGroupID, candidateFacts, stamp)
-		if err != nil || !dnsServingReady(candidateState, stamp) || probeDNSServingSnapshot(candidateState) == nil {
-			t.Fatal("fixture must pass route quorum but fail signed wire selection", err)
-		}
+		testkit.Require(t, !(err != nil || !dnsServingReady(candidateState, stamp) || probeDNSServingSnapshot(candidateState) == nil), "fixture must pass route quorum but fail signed wire selection", err)
 		raceAssignment.Store(true)
 		if err := s.syncPlatformDNSServingOnce(context.Background(), probe, s.probeDNSServingListener); err == nil || s.platformServing.Load() != old || reports.Load() != 0 {
 			t.Fatal("superseded wire-failed candidate changed serving authority", err)
 		}
-		if len(s.servingDNSProbes.blockers) != 0 {
-			t.Fatal("superseded assignment changed probe priorities")
-		}
+		testkit.Require(t, len(s.servingDNSProbes.blockers) == 0, "superseded assignment changed probe priorities")
 		raceAssignment.Store(false)
 		if err := s.syncPlatformDNSServingOnce(context.Background(), probe, s.probeDNSServingListener); err == nil {
 			t.Fatal("wire-incomplete candidate promoted")
@@ -575,9 +552,7 @@ func testDNSDeploymentTransition(t *testing.T, phase string) {
 			t.Fatal("global DNS lost exact wire blocker for the next sweep", err, s.servingDNSProbes.blockers)
 		}
 		active := s.platformServing.Load()
-		if !reflect.DeepEqual(active.record, checkpoint) || reports.Load() != 0 {
-			t.Fatal("wire rejection changed positive checkpoint or emitted success")
-		}
+		testkit.Require(t, !(!reflect.DeepEqual(active.record, checkpoint) || reports.Load() != 0), "wire rejection changed positive checkpoint or emitted success")
 		for _, network := range []string{"udp", "tcp"} {
 			address := s.Config.UDPAddr
 			if network == "tcp" {
@@ -587,9 +562,7 @@ func testDNSDeploymentTransition(t *testing.T, phase string) {
 				q := new(dns.Msg)
 				q.SetQuestion(dns.Fqdn(host), dns.TypeA)
 				answer, _, err := (&dns.Client{Net: network, Timeout: time.Second}).Exchange(q, address)
-				if err != nil || answer.Rcode != dns.RcodeSuccess || len(answer.Answer) != 1 {
-					t.Fatalf("wire rejection discarded a usable per-record publication (%s %s): %v %v", network, host, answer, err)
-				}
+				testkit.Requiref(t, !(err != nil || answer.Rcode != dns.RcodeSuccess || len(answer.Answer) != 1), "wire rejection discarded a usable per-record publication (%s %s): %v %v", network, host, answer, err)
 				receipt := captureDecision(t, active, q, "", time.Now())
 				if replay, err := ReplayDNSDecision(receipt); err != nil || !replay.Matched {
 					t.Fatal("transition did not preserve exact replay evidence", replay, err)
@@ -597,9 +570,7 @@ func testDNSDeploymentTransition(t *testing.T, phase string) {
 			}
 		}
 		after, err := os.ReadFile(cfg.CachePath + ".platform-serving.json")
-		if err != nil || string(after) != string(saved) {
-			t.Fatal("wire rejection overwrote positive LKG", err)
-		}
+		testkit.Require(t, !(err != nil || string(after) != string(saved)), "wire rejection overwrote positive LKG", err)
 		q := new(dns.Msg)
 		q.SetQuestion("app.example.test.", dns.TypeA)
 		if got := active.answer(q, "", stamp.Add(2*time.Minute)); got.Rcode != dns.RcodeServerFailure {
@@ -609,9 +580,7 @@ func testDNSDeploymentTransition(t *testing.T, phase string) {
 		if err := s.syncPlatformDNSServingOnce(context.Background(), probe, s.probeDNSServingListener); err != nil || reports.Load() != 1 {
 			t.Fatal("complete successor did not activate normally", err)
 		}
-		if len(s.servingDNSProbes.blockers) != 0 {
-			t.Fatal("successful global publication did not clear recovered blocker")
-		}
+		testkit.Require(t, len(s.servingDNSProbes.blockers) == 0, "successful global publication did not clear recovered blocker")
 		return
 	}
 	raceAssignment.Store(true)
@@ -645,9 +614,7 @@ func testDNSDeploymentTransition(t *testing.T, phase string) {
 			t.Fatal("partial candidate reported whole-artifact success")
 		}
 		if race {
-			if s.platformServing.Load() != old || reports.Load() != 0 || s.pendingDNSProbeWindow != nil {
-				t.Fatal("late successor evidence bypassed the final assignment check")
-			}
+			testkit.Require(t, !(s.platformServing.Load() != old || reports.Load() != 0 || s.pendingDNSProbeWindow != nil), "late successor evidence bypassed the final assignment check")
 			continue
 		}
 		q := new(dns.Msg)
@@ -657,18 +624,12 @@ func testDNSDeploymentTransition(t *testing.T, phase string) {
 			t.Fatal("new successor proof from the retained scan was lost", got)
 		}
 		window := s.pendingDNSProbeWindow
-		if !window.matches(candidate.Assignment, parent, nextRoute) || len(window.facts) != 1 {
-			t.Fatal("authenticated successor proof from the retained scan was lost before the next sweep")
-		}
+		testkit.Require(t, !(!window.matches(candidate.Assignment, parent, nextRoute) || len(window.facts) != 1), "authenticated successor proof from the retained scan was lost before the next sweep")
 		pending := validDNSReadinessFacts(nextPayload.Plan, nextPayload.Policy.DNSReadiness, active.transition.state.facts, time.Now())
-		if !reflect.DeepEqual(window.facts[0], pending[window.facts[0].ProbeID]) {
-			t.Fatal("the next sweep changed late successor proof timestamps, identity or recovery history")
-		}
+		testkit.Require(t, reflect.DeepEqual(window.facts[0], pending[window.facts[0].ProbeID]), "the next sweep changed late successor proof timestamps, identity or recovery history")
 		receipt := captureDecision(t, active, q, "", time.Now())
 		replayed, err := ReplayDNSDecision(receipt)
-		if err != nil || !replayed.Matched || !reflect.DeepEqual(active.record, checkpoint) || reports.Load() != 0 {
-			t.Fatal("late proof changed publication authority or replay", replayed, err)
-		}
+		testkit.Require(t, !(err != nil || !replayed.Matched || !reflect.DeepEqual(active.record, checkpoint) || reports.Load() != 0), "late proof changed publication authority or replay", replayed, err)
 	}
 	lateProof.Store(false)
 	s.platformServing.Store(old)
@@ -684,28 +645,18 @@ func testDNSDeploymentTransition(t *testing.T, phase string) {
 			q := new(dns.Msg)
 			q.SetQuestion(dns.Fqdn(host), dns.TypeA)
 			answer, _, err := (&dns.Client{Net: network, Timeout: time.Second}).Exchange(q, address)
-			if err != nil || answer.Rcode != dns.RcodeSuccess || len(answer.Answer) != 1 {
-				t.Fatalf("healthy record lost during deployment transition (%s %s): %v %v", network, host, answer, err)
-			}
+			testkit.Requiref(t, !(err != nil || answer.Rcode != dns.RcodeSuccess || len(answer.Answer) != 1), "healthy record lost during deployment transition (%s %s): %v %v", network, host, answer, err)
 		}
 	}
 	actual := s.platformServing.Load()
-	if !reflect.DeepEqual(actual.record, checkpoint) || reports.Load() != 0 || dnsServingReady(actual, time.Now()) {
-		t.Fatal("partial serving advanced checkpoint or whole-release readiness")
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(actual.record, checkpoint) || reports.Load() != 0 || dnsServingReady(actual, time.Now())), "partial serving advanced checkpoint or whole-release readiness")
 	runtime, err := dnsRuntimeFacts(actual, time.Now())
-	if err != nil || runtime.Ready || !reflect.DeepEqual(runtime.Assignment, previous.Assignment) {
-		t.Fatal("partial serving fabricated runtime readiness", err)
-	}
+	testkit.Require(t, !(err != nil || runtime.Ready || !reflect.DeepEqual(runtime.Assignment, previous.Assignment)), "partial serving fabricated runtime readiness", err)
 	for _, fact := range runtime.Facts {
-		if fact.Ready && fact.Proof.TrafficRelease.ReleaseID != previous.Release.ID {
-			t.Fatal("successor proof relabeled as predecessor")
-		}
+		testkit.Require(t, !(fact.Ready && fact.Proof.TrafficRelease.ReleaseID != previous.Release.ID), "successor proof relabeled as predecessor")
 	}
 	after, err := os.ReadFile(cfg.CachePath + ".platform-serving.json")
-	if err != nil || string(after) != string(saved) {
-		t.Fatal("partial serving overwrote positive LKG", err)
-	}
+	testkit.Require(t, !(err != nil || string(after) != string(saved)), "partial serving overwrote positive LKG", err)
 	q := new(dns.Msg)
 	q.SetQuestion("app.example.test.", dns.TypeA)
 	if got := actual.answer(q, "", stamp.Add(2*time.Minute)); got.Rcode != dns.RcodeServerFailure {
@@ -731,7 +682,5 @@ func testDNSDeploymentTransition(t *testing.T, phase string) {
 	offline.Store(false)
 	complete.Store(true)
 	mustNoErr(t, s.syncPlatformDNSServingOnce(context.Background(), probe, s.probeDNSServingListener))
-	if reports.Load() != 1 || !dnsServingReady(s.platformServing.Load(), time.Now()) || !reflect.DeepEqual(s.platformServing.Load().record.Candidate.Assignment, candidate.Assignment) {
-		t.Fatal("complete candidate failed normal positive activation")
-	}
+	testkit.Require(t, !(reports.Load() != 1 || !dnsServingReady(s.platformServing.Load(), time.Now()) || !reflect.DeepEqual(s.platformServing.Load().record.Candidate.Assignment, candidate.Assignment)), "complete candidate failed normal positive activation")
 }

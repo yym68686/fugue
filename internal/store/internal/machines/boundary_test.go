@@ -2,6 +2,7 @@ package machines
 
 import (
 	"bytes"
+	"fugue/internal/testkit"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -41,13 +42,9 @@ func TestMachineWritesStayOnDomainPorts(t *testing.T) {
 					break
 				}
 			}
-			if relative != "internal/store/machines_pg.go" && relative != "internal/store/machine_edge_admission.go" && bytes.Contains(body, []byte("machines.Upsert(")) {
-				t.Errorf("%s: use a specific machine transaction port to write a machine", relative)
-			}
+			testkit.Checkf(t, !(relative != "internal/store/machines_pg.go" && relative != "internal/store/machine_edge_admission.go" && bytes.Contains(body, []byte("machines.Upsert("))), "%s: use a specific machine transaction port to write a machine", relative)
 			return nil
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 	}
 }

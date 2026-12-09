@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestReleaseAttemptTracksImportDeployRolloutLifecycle(t *testing.T) {
@@ -23,9 +24,7 @@ func TestReleaseAttemptTracksImportDeployRolloutLifecycle(t *testing.T) {
 	mustNoErr(t, err)
 	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0)}
 	attempt := svc.createImageTrackingReleaseAttemptBestEffort(app, model.AppImageTracking{ID: "track_1", TenantID: tenant.ID, AppID: app.ID, ImageRef: importSource.ImageRef, LastDeployedDigest: "sha256:old"}, importOp, "sha256:new", model.ReleaseAttemptTriggerImageTrackingAuto, "image tracking queued import")
-	if attempt == nil {
-		t.Fatal("expected release attempt")
-	}
+	testkit.Require(t, attempt != nil, "expected release attempt")
 	deploySpec := app.Spec
 	deploySpec.Image = "registry.fugue.internal/fugue-apps/api@sha256:new"
 	deploySource := importSource
@@ -41,9 +40,7 @@ func TestReleaseAttemptTracksImportDeployRolloutLifecycle(t *testing.T) {
 
 	updated, err := stateStore.GetReleaseAttempt(attempt.ID)
 	mustNoErr(t, err)
-	if updated.Status != model.ReleaseAttemptStatusCompleted || updated.Confidence != model.OperationEvidenceConfidenceConfirmed || updated.FinishedAt == nil {
-		t.Fatalf("expected completed release attempt, got %+v", updated)
-	}
+	testkit.Requiref(t, !(updated.Status != model.ReleaseAttemptStatusCompleted || updated.Confidence != model.OperationEvidenceConfidenceConfirmed || updated.FinishedAt == nil), "expected completed release attempt, got %+v", updated)
 	timeline, err := stateStore.ListReleaseTimeline(tenant.ID, false, attempt.ID)
 	mustNoErr(t, err)
 	joined := releaseTimelineTypes(timeline)
@@ -57,9 +54,7 @@ func TestReleaseAttemptTracksImportDeployRolloutLifecycle(t *testing.T) {
 		model.ReleaseStepTypeMarkDeployedDigest,
 		model.ReleaseStepTypeFinalize,
 	} {
-		if !strings.Contains(joined, want) {
-			t.Fatalf("expected timeline to contain %s, got %s", want, joined)
-		}
+		testkit.Requiref(t, strings.Contains(joined, want), "expected timeline to contain %s, got %s", want, joined)
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformproducer"
+	"fugue/internal/testkit"
 )
 
 // The fake models durable occupancy and disconnected clients, not the SQL CAS.
@@ -93,9 +94,7 @@ func (db *captureParticipantTestStore) BeginProducerCapture(_ context.Context, i
 func TestCaptureParticipantCloseDoesNotWaitBehindAdmissionIO(t *testing.T) {
 	db := &captureParticipantTestStore{admissionEntered: make(chan struct{}), admissionRelease: make(chan struct{})}
 	p, err := newCaptureParticipant(t.Context(), db, "producer-boot-test", []string{platformproducer.Scope})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	type admission struct {
 		finish func(context.Context) error
 		err    error
@@ -126,12 +125,8 @@ func TestCaptureParticipantCloseDoesNotWaitBehindAdmissionIO(t *testing.T) {
 	if admitted.err != nil || admitted.finish == nil {
 		t.Fatal("already reserved attempt was canceled by close", admitted.err)
 	}
-	if err := admitted.finish(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if err := p.close(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, admitted.finish(t.Context()))
+	testkit.NoErr(t, p.close(t.Context()))
 }
 
 func (db *captureParticipantTestStore) FinishProducerCapture(_ context.Context, w platformproducer.CaptureWork, _ model.Principal) error {
@@ -172,25 +167,15 @@ func TestCaptureParticipantDynamicScopesAndUncertainEnrollmentExit(t *testing.T)
 				db.extensionError = fmt.Errorf("commit reply lost")
 			}
 			p, err := newCaptureParticipant(t.Context(), db, "producer-boot-test", []string{platformproducer.Scope})
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			const scope = platformproducer.Scope + ":zone-alpha"
 			finish, deferred, err := p.admit(t.Context(), scope, model.PlatformPublicationPrecondition{})
-			if deferred || (err != nil) != uncertain || (finish == nil) != uncertain {
-				t.Fatal("uncertain registration admitted work or known scope refused", deferred, err)
-			}
+			testkit.Require(t, !(deferred || (err != nil) != uncertain || (finish == nil) != uncertain), "uncertain registration admitted work or known scope refused", deferred, err)
 			if uncertain {
-				if len(db.works) != 0 || slices.Contains(p.identity.Scopes, scope) {
-					t.Fatal("uncertain reply was treated as acknowledged enrollment")
-				}
+				testkit.Require(t, !(len(db.works) != 0 || slices.Contains(p.identity.Scopes, scope)), "uncertain reply was treated as acknowledged enrollment")
 			} else {
-				if len(db.works) != 1 || !slices.Contains(p.identity.Scopes, scope) {
-					t.Fatal("capture bypassed scope enrollment")
-				}
-				if err := finish(t.Context()); err != nil {
-					t.Fatal(err)
-				}
+				testkit.Require(t, !(len(db.works) != 1 || !slices.Contains(p.identity.Scopes, scope)), "capture bypassed scope enrollment")
+				testkit.NoErr(t, finish(t.Context()))
 			}
 			if err := p.close(t.Context()); err != nil || !p.closed || !slices.Contains(db.exitScopes, scope) {
 				t.Fatal("exit did not read the entire committed roster", err)
@@ -202,9 +187,7 @@ func TestCaptureParticipantDynamicScopesAndUncertainEnrollmentExit(t *testing.T)
 func TestCaptureParticipantCloseJoinsPendingScopeEnrollment(t *testing.T) {
 	db := &captureParticipantTestStore{extensionEntered: make(chan struct{}), extensionRelease: make(chan struct{})}
 	p, err := newCaptureParticipant(t.Context(), db, "producer-boot-test", []string{platformproducer.Scope})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	result := make(chan error, 1)
 	go func() {
 		finish, _, err := p.admit(t.Context(), platformproducer.Scope+":zone-beta", model.PlatformPublicationPrecondition{})
@@ -228,9 +211,7 @@ func TestCaptureParticipantCloseJoinsPendingScopeEnrollment(t *testing.T) {
 		<-result
 		t.Fatal("close blocked behind enrollment I/O")
 	}
-	if db.closeCalls != 0 {
-		t.Fatal("durable close ran before scope enrollment joined")
-	}
+	testkit.Require(t, db.closeCalls == 0, "durable close ran before scope enrollment joined")
 	close(db.extensionRelease)
 	if err := <-result; err != nil {
 		t.Fatal("closing canceled an already reserved attempt", err)
@@ -243,9 +224,7 @@ func TestCaptureParticipantCloseJoinsPendingScopeEnrollment(t *testing.T) {
 func TestCaptureParticipantConcurrentDynamicScopes(t *testing.T) {
 	db := &captureParticipantTestStore{}
 	p, err := newCaptureParticipant(t.Context(), db, "producer-boot-test", []string{platformproducer.Scope})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	var wg sync.WaitGroup
 	for i := range 12 {
 		wg.Go(func() {
@@ -260,12 +239,8 @@ func TestCaptureParticipantConcurrentDynamicScopes(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if len(p.identity.Scopes) != 13 || len(db.scopes) != 13 {
-		t.Fatal("an older enrollment reply erased a new scope")
-	}
-	if err := p.close(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	testkit.Require(t, !(len(p.identity.Scopes) != 13 || len(db.scopes) != 13), "an older enrollment reply erased a new scope")
+	testkit.NoErr(t, p.close(t.Context()))
 }
 
 func TestCaptureParticipantJoinPreservesOccupiedWorkAndNoCancellation(t *testing.T) {
@@ -273,9 +248,7 @@ func TestCaptureParticipantJoinPreservesOccupiedWorkAndNoCancellation(t *testing
 		t.Run(fmt.Sprint(failedFinish), func(t *testing.T) {
 			db := &captureParticipantTestStore{failedFinish: failedFinish}
 			p, err := newCaptureParticipant(t.Context(), db, "producer-boot-test", []string{platformproducer.Scope})
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			finishes := make(chan func(context.Context) error, 12)
 			var wg sync.WaitGroup
 			for range cap(finishes) {
@@ -295,9 +268,7 @@ func TestCaptureParticipantJoinPreservesOccupiedWorkAndNoCancellation(t *testing
 			if err := p.close(ctx); err == nil {
 				t.Fatal("close silently completed occupied work")
 			}
-			if db.closeCalls != 0 || len(db.works) != cap(finishes) {
-				t.Fatal("close reached durable exit before local work joined")
-			}
+			testkit.Require(t, !(db.closeCalls != 0 || len(db.works) != cap(finishes)), "close reached durable exit before local work joined")
 			if _, _, err := p.admit(t.Context(), platformproducer.Scope, model.PlatformPublicationPrecondition{}); err == nil {
 				t.Fatal("closing process admitted later work")
 			}
@@ -315,9 +286,7 @@ func TestCaptureParticipantJoinPreservesOccupiedWorkAndNoCancellation(t *testing
 			if err := p.close(t.Context()); (err != nil) != failedFinish {
 				t.Fatal("close did not preserve durable result", err)
 			}
-			if db.finishes != cap(finishes) || p.closed == failedFinish {
-				t.Fatal("duplicate completion or fabricated participant close")
-			}
+			testkit.Require(t, !(db.finishes != cap(finishes) || p.closed == failedFinish), "duplicate completion or fabricated participant close")
 		})
 	}
 }
@@ -340,9 +309,7 @@ func TestCaptureParticipantRefusesUncertainRegistrationAndLateInstall(t *testing
 func captureSnapshot(t *testing.T, capture *Capture) Observation {
 	t.Helper()
 	value, err := capture.Observe(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	return value.(Observation)
 }
 
@@ -350,21 +317,13 @@ func TestProducerRuntimeConcurrentSnapshotsAndEnrollmentBinding(t *testing.T) {
 	var s Capture
 	r := s.Runtime()
 	db := &captureParticipantTestStore{}
-	if err := s.Configure(t.Context(), db, []string{platformproducer.Scope}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.Configure(t.Context(), db, []string{platformproducer.Scope}))
 	finish, _, err := s.Admission()(t.Context(), platformproducer.Scope, model.PlatformPublicationPrecondition{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	observed := captureSnapshot(t, &s)
-	if observed.Participant.ID != observed.BootID || observed.Participant.LocalAttempts != 1 || observed.Participant.Closed || !observed.AdmissionInstalled {
-		t.Fatal("enrollment is not bound to the observed boot", observed)
-	}
+	testkit.Require(t, !(observed.Participant.ID != observed.BootID || observed.Participant.LocalAttempts != 1 || observed.Participant.Closed || !observed.AdmissionInstalled), "enrollment is not bound to the observed boot", observed)
 	observed.Participant.Scopes[0] = "mutated-copy"
-	if captureSnapshot(t, &s).Participant.Scopes[0] != platformproducer.Scope {
-		t.Fatal("caller mutated participant scopes")
-	}
+	testkit.Require(t, captureSnapshot(t, &s).Participant.Scopes[0] == platformproducer.Scope, "caller mutated participant scopes")
 	var wg sync.WaitGroup
 	for range 24 {
 		wg.Go(func() {
@@ -376,20 +335,12 @@ func TestProducerRuntimeConcurrentSnapshotsAndEnrollmentBinding(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if err := finish(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Close(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, finish(t.Context()))
+	testkit.NoErr(t, s.Close(t.Context()))
 	closed := captureSnapshot(t, &s)
-	if closed.NewInput != (Calls{Started: 24, Returned: 24}) || !closed.Participant.Closed || closed.Participant.LocalAttempts != 0 {
-		t.Fatal("concurrent lifetimes or close observation differ", closed)
-	}
+	testkit.Require(t, !(closed.NewInput != (Calls{Started: 24, Returned: 24}) || !closed.Participant.Closed || closed.Participant.LocalAttempts != 0), "concurrent lifetimes or close observation differ", closed)
 	s.setup.Lock()
 	_, err = s.Observe(t.Context())
 	s.setup.Unlock()
-	if err == nil {
-		t.Fatal("observation waited through private setup contention")
-	}
+	testkit.Require(t, err != nil, "observation waited through private setup contention")
 }

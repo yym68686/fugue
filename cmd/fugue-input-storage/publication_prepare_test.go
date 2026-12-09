@@ -14,6 +14,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func publicationTestContract() store.PublicationInputPreparationContract {
@@ -58,13 +59,9 @@ func TestPublicationPreparationContractStrictIdentityAndEnvelope(t *testing.T) {
 		} else {
 			c.ArtifactID, c.ReleaseID = "", "neutral-release"
 		}
-		if c.Validate(false) != nil {
-			t.Fatal("valid exact purpose rejected", mode)
-		}
+		testkit.Require(t, c.Validate(false) == nil, "valid exact purpose rejected", mode)
 		c.Request.ReleaseChannel = "full"
-		if c.Validate(false) == nil {
-			t.Fatal("ambiguous cross-purpose request accepted")
-		}
+		testkit.Require(t, c.Validate(false) != nil, "ambiguous cross-purpose request accepted")
 	}
 }
 
@@ -95,9 +92,7 @@ func TestPublicationPreparationProducerOriginalArgumentsStrictDecoder(t *testing
 			}
 			for _, mutation := range []string{"guard", "business-authority", "wrong-purpose"} {
 				var bad map[string]any
-				if err := json.Unmarshal(raw, &bad); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, json.Unmarshal(raw, &bad))
 				args := bad["producer"].(map[string]any)
 				switch mutation {
 				case "guard":
@@ -132,9 +127,7 @@ func TestPublicationPreparationPublicPlanStrictDecoderAndPinnedKey(t *testing.T)
 		"epoch": 0, "horizon": 1, "issued_at": now, "expires_at": now.Add(10 * time.Minute), "inputs": []any{},
 		"tuples": []any{map[string]any{"table": "fugue_platform_artifacts", "key": c.ArtifactID, "xmin": "1", "ctid": "(1,1)", "relation": 1, "filenode": 1}}, "signature": ""})
 	var ticket store.PublicationInputPreparationTicket
-	if err := json.Unmarshal(raw, &ticket); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(raw, &ticket))
 	raw, _ = json.Marshal(ticket)
 	ticket.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(private, raw))
 	plan := store.PublicationInputPreparationPlan{Ticket: ticket, VerificationKey: key}
@@ -154,9 +147,7 @@ func TestPublicationPreparationPublicPlanStrictDecoderAndPinnedKey(t *testing.T)
 	// anchor. This path must refuse before opening a DB or an object reader.
 	t.Setenv("FUGUE_PUBLICATION_INPUT_PREPARATION_VERIFICATION_KEY", "")
 	path := filepath.Join(t.TempDir(), "public-plan.json")
-	if err := os.WriteFile(path, raw, 0600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(path, raw, 0600))
 	if _, err := runPublicationPreparation(t.Context(), "publication-input-restore", "", path, ""); !errors.Is(err, store.ErrConflict) {
 		t.Fatal("unconfigured worker accepted")
 	}

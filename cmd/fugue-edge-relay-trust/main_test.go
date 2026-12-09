@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
 	"slices"
@@ -25,9 +26,7 @@ func pilot() declaration {
 
 func TestTrustPrivatePackagesAreSeparatedAndExact(t *testing.T) {
 	d, out, now := pilot(), filepath.Join(t.TempDir(), "trust"), time.Now().UTC().Truncate(time.Second)
-	if err := createTrust(d, out, now, 3*time.Hour); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, createTrust(d, out, now, 3*time.Hour))
 	file := func(dir, name string) []byte {
 		t.Helper()
 		if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0700 {
@@ -38,9 +37,7 @@ func TestTrustPrivatePackagesAreSeparatedAndExact(t *testing.T) {
 			t.Fatalf("not a private file: %v", err)
 		}
 		raw, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		return raw
 	}
 	var r trustReceipt
@@ -51,58 +48,38 @@ func TestTrustPrivatePackagesAreSeparatedAndExact(t *testing.T) {
 	readKey := func(name string) ed25519.PrivateKey {
 		t.Helper()
 		block, _ := pem.Decode(file(issuer, name))
-		if block == nil || block.Type != "PRIVATE KEY" {
-			t.Fatal("missing expected private key")
-		}
+		testkit.Require(t, !(block == nil || block.Type != "PRIVATE KEY"), "missing expected private key")
 		parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		return parsed.(ed25519.PrivateKey)
 	}
 	caKey, signer := readKey("ca-key.pem"), readKey("policy-signer.pem")
-	if bytes.Equal(caKey, signer) || hex.EncodeToString(signer.Public().(ed25519.PublicKey)) != r.PolicyVerify {
-		t.Fatal("policy signer is not independent from the TLS CA")
-	}
+	testkit.Require(t, !(bytes.Equal(caKey, signer) || hex.EncodeToString(signer.Public().(ed25519.PublicKey)) != r.PolicyVerify), "policy signer is not independent from the TLS CA")
 	rootPEM := file(issuer, "ca.pem")
 	block, _ := pem.Decode(rootPEM)
-	if block == nil || certDigest(block.Bytes) != r.Root {
-		t.Fatal("root fingerprint mismatch")
-	}
+	testkit.Require(t, !(block == nil || certDigest(block.Bytes) != r.Root), "root fingerprint mismatch")
 	root, err := x509.ParseCertificate(block.Bytes)
-	if err != nil || !root.IsCA || !root.MaxPathLenZero || !root.PublicKey.(ed25519.PublicKey).Equal(caKey.Public()) {
-		t.Fatal("expected independent constrained CA")
-	}
+	testkit.Require(t, !(err != nil || !root.IsCA || !root.MaxPathLenZero || !root.PublicKey.(ed25519.PublicKey).Equal(caKey.Public())), "expected independent constrained CA")
 	pool := x509.NewCertPool()
 	pool.AddCert(root)
 	keys := [][]byte{caKey, signer}
 	for i, entry := range r.Leaves {
-		if entry.peerIdentity != d.Peers[i] {
-			t.Fatal("public receipt does not bind the exact slot and identity")
-		}
+		testkit.Require(t, entry.peerIdentity == d.Peers[i], "public receipt does not bind the exact slot and identity")
 		dir := filepath.Join(out, entry.Directory)
 		leaf, err := tls.X509KeyPair(file(dir, "leaf.pem"), file(dir, "key.pem"))
-		if err != nil || certDigest(leaf.Certificate[0]) != entry.Leaf || !slices.Equal(leaf.Leaf.DNSNames, []string{entry.TLSName}) || leaf.Leaf.IsCA {
-			t.Fatalf("incorrect leaf identity: %v", err)
-		}
+		testkit.Requiref(t, !(err != nil || certDigest(leaf.Certificate[0]) != entry.Leaf || !slices.Equal(leaf.Leaf.DNSNames, []string{entry.TLSName}) || leaf.Leaf.IsCA), "incorrect leaf identity: %v", err)
 		for _, usage := range []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth} {
 			if _, err := leaf.Leaf.Verify(x509.VerifyOptions{DNSName: entry.TLSName, Roots: pool, CurrentTime: now, KeyUsages: []x509.ExtKeyUsage{usage}}); err != nil {
 				t.Fatal(err)
 			}
 		}
 		for _, prior := range keys {
-			if bytes.Equal(prior, leaf.PrivateKey.(ed25519.PrivateKey)) {
-				t.Fatal("private key reused across roles or slots")
-			}
+			testkit.Require(t, !bytes.Equal(prior, leaf.PrivateKey.(ed25519.PrivateKey)), "private key reused across roles or slots")
 		}
 		keys = append(keys, leaf.PrivateKey.(ed25519.PrivateKey))
-		if string(file(dir, "policy-verify-key")) != r.PolicyVerify+"\n" || !bytes.Equal(file(dir, "ca.pem"), rootPEM) {
-			t.Fatal("mismatched public trust projection")
-		}
+		testkit.Require(t, !(string(file(dir, "policy-verify-key")) != r.PolicyVerify+"\n" || !bytes.Equal(file(dir, "ca.pem"), rootPEM)), "mismatched public trust projection")
 		entries, err := os.ReadDir(dir)
-		if err != nil || len(entries) != 4 {
-			t.Fatal("slot package contains unexpected or issuer material")
-		}
+		testkit.Require(t, !(err != nil || len(entries) != 4), "slot package contains unexpected or issuer material")
 	}
 	if err := createTrust(d, out, now, time.Hour); err == nil {
 		t.Fatal("an existing generation's private material was overwritten")

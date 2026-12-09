@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestDeliveryLearningPreservesOnlyProvenCurrentEndpoint(t *testing.T) {
@@ -13,18 +14,12 @@ func TestDeliveryLearningPreservesOnlyProvenCurrentEndpoint(t *testing.T) {
 	snapshot.Policy.Version = DeliveryNetworkPolicyVersion
 	snapshot.Observations = nil
 	receipt, err := Capture(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	selection, err := CompileSelection(receipt, binding, snapshot.CapturedAt)
-	if err != nil || selection.QualityState != "learning" || selection.PrimaryEdgeID != snapshot.CurrentEdgeID || selection.PrimarySince == nil {
-		t.Fatal(selection, err)
-	}
+	testkit.Require(t, !(err != nil || selection.QualityState != "learning" || selection.PrimaryEdgeID != snapshot.CurrentEdgeID || selection.PrimarySince == nil), selection, err)
 	snapshot.Policy.Version = model.PhysicalBoundedNetworkPolicyVersion
 	receipt, err = Capture(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	if _, err := CompileSelection(receipt, binding, snapshot.CapturedAt); err == nil {
 		t.Fatal("learning changed historical policy authority")
 	}
@@ -35,9 +30,7 @@ func TestDeliveryLearningPreservesOnlyProvenCurrentEndpoint(t *testing.T) {
 		}
 	}
 	receipt, err = Capture(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	if _, err := CompileSelection(receipt, binding, snapshot.CapturedAt); err == nil {
 		t.Fatal("learning bypassed current route proof")
 	}

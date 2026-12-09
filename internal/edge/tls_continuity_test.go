@@ -11,6 +11,7 @@ import (
 
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestStoppedCustomDomainTLSRequiresSameBundleVerifiedOwner(t *testing.T) {
@@ -39,28 +40,20 @@ func TestStoppedCustomDomainTLSRequiresSameBundleVerifiedOwner(t *testing.T) {
 			if name == "verified" {
 				want = http.StatusOK
 			}
-			if w.Code != want {
-				t.Fatalf("permission=%d want=%d", w.Code, want)
-			}
-			if len(s.customDomainTLSHosts(b)) != map[bool]int{true: 1, false: 0}[name == "verified"] {
-				t.Fatal("warmup and ask permissions disagree")
-			}
+			testkit.Requiref(t, w.Code == want, "permission=%d want=%d", w.Code, want)
+			testkit.Require(t, len(s.customDomainTLSHosts(b)) == map[bool]int{true: 1, false: 0}[name == "verified"], "warmup and ask permissions disagree")
 			if name == "verified" {
 				// Changing the caller's bundle after publication cannot alter the
 				// immutable permission view or authorize a different tenant.
 				b.TLSAllowlist[0].TenantID = "mutated"
 				again := httptest.NewRecorder()
 				s.Handler().ServeHTTP(again, r)
-				if again.Code != 200 {
-					t.Fatal("permission index retained mutable allowlist")
-				}
+				testkit.Require(t, again.Code == 200, "permission index retained mutable allowlist")
 				b.TLSAllowlist = nil
 				s.recordSyncSuccess(b, "next", time.Now(), false)
 				again = httptest.NewRecorder()
 				s.Handler().ServeHTTP(again, r)
-				if again.Code != 403 {
-					t.Fatal("new bundle inherited old authorization")
-				}
+				testkit.Require(t, again.Code == 403, "new bundle inherited old authorization")
 			}
 		})
 	}
@@ -83,8 +76,6 @@ func TestExpiredSharedTLSCannotOverwriteUsableLocalCertificate(t *testing.T) {
 			t.Fatal("invalid dated certificate installed")
 		}
 		local, err := s.readLocalCaddyTLSCertificate(host)
-		if err != nil || !reflect.DeepEqual(normalizeCaddyTLSCertificateBundle(local), normalizeCaddyTLSCertificateBundle(good)) {
-			t.Fatal("positive local certificate changed", err)
-		}
+		testkit.Require(t, !(err != nil || !reflect.DeepEqual(normalizeCaddyTLSCertificateBundle(local), normalizeCaddyTLSCertificateBundle(good))), "positive local certificate changed", err)
 	}
 }

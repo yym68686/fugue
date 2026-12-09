@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -69,9 +70,7 @@ func TestPostgresAutomationActionDispatchCreateClaimAndFence(t *testing.T) {
 
 	created, wasCreated, err := stateStore.CreateAutomationActionDispatch(dispatch)
 	mustNoErr(t, err)
-	if !wasCreated || created.ID != dispatch.ID || created.FencingToken != 1 {
-		t.Fatalf("unexpected created dispatch: %+v created=%t", created, wasCreated)
-	}
+	testkit.Requiref(t, !(!wasCreated || created.ID != dispatch.ID || created.FencingToken != 1), "unexpected created dispatch: %+v created=%t", created, wasCreated)
 
 	// A replay is serialized on the idempotency key and the intent row, so it
 	// cannot consume another fencing token.
@@ -90,9 +89,7 @@ func TestPostgresAutomationActionDispatchCreateClaimAndFence(t *testing.T) {
 	replay.SafetyDecision.GeneratedAt = replay.SafetyDecision.GeneratedAt.Add(time.Second)
 	reused, wasCreated, err := stateStore.CreateAutomationActionDispatch(replay)
 	mustNoErr(t, err)
-	if wasCreated || reused.ID != dispatch.ID || reused.FencingToken != 1 {
-		t.Fatalf("unexpected replay dispatch: %+v created=%t", reused, wasCreated)
-	}
+	testkit.Requiref(t, !(wasCreated || reused.ID != dispatch.ID || reused.FencingToken != 1), "unexpected replay dispatch: %+v created=%t", reused, wasCreated)
 
 	claimedAt := now.Add(2 * time.Second)
 	leaseExpires := claimedAt.Add(10 * time.Second)
@@ -131,9 +128,7 @@ func TestPostgresAutomationActionDispatchCreateClaimAndFence(t *testing.T) {
 		dispatch.ID, "executor-a", claimedAt, 10*time.Second,
 	)
 	mustNoErr(t, err)
-	if !didClaim || gotClaim.FencingToken != 2 || gotClaim.Version != 2 {
-		t.Fatalf("unexpected claim: %+v claimed=%t", gotClaim, didClaim)
-	}
+	testkit.Requiref(t, !(!didClaim || gotClaim.FencingToken != 2 || gotClaim.Version != 2), "unexpected claim: %+v claimed=%t", gotClaim, didClaim)
 
 	mock.ExpectQuery(`(?s)SELECT d\.tenant_id .*FROM fugue_automation_action_dispatches d\s+WHERE d\.id = \$1`).
 		WithArgs(dispatch.ID).

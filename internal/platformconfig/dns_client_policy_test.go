@@ -2,6 +2,7 @@ package platformconfig
 
 import (
 	"encoding/json"
+	"fugue/internal/testkit"
 	"reflect"
 	"slices"
 	"strings"
@@ -16,23 +17,15 @@ func TestDNSClientPolicyPreservesPrecedenceAndVersionsCompiler(t *testing.T) {
 	result, err := Compile(req)
 	mustNoErr(t, err)
 	after, _ := json.Marshal(req)
-	if string(before) != string(after) {
-		t.Fatal("compiler mutated input")
-	}
+	testkit.Require(t, string(before) == string(after), "compiler mutated input")
 	again, err := Compile(req)
-	if err != nil || !reflect.DeepEqual(result.DNSArtifact.Content, again.DNSArtifact.Content) {
-		t.Fatal("replay differs", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(result.DNSArtifact.Content, again.DNSArtifact.Content)), "replay differs", err)
 	matcher, err := NewDNSClientMatcher(req.Policy.DNSClientPolicies[0].Rules)
 	mustNoErr(t, err)
 	rule, ok := matcher.Lookup("192.0.2.200")
-	if !ok || rule.Country != "aa" {
-		t.Fatal("ordered precedence changed")
-	}
+	testkit.Require(t, !(!ok || rule.Country != "aa"), "ordered precedence changed")
 	rule, ok = matcher.Lookup("2001:db8::1")
-	if !ok || rule.ASN != "64500" {
-		t.Fatal("IPv6 mapping missing")
-	}
+	testkit.Require(t, !(!ok || rule.ASN != "64500"), "IPv6 mapping missing")
 	if _, ok := matcher.Lookup("198.51.100.1"); ok {
 		t.Fatal("outside CIDR matched")
 	}
@@ -40,9 +33,7 @@ func TestDNSClientPolicyPreservesPrecedenceAndVersionsCompiler(t *testing.T) {
 	rebindPlacement(&req)
 	changed, err := Compile(req)
 	mustNoErr(t, err)
-	if changed.Lineage.PolicyDigest == result.Lineage.PolicyDigest || changed.DNSArtifact.Generation == result.DNSArtifact.Generation || changed.Lineage.IntentDigest != result.Lineage.IntentDigest {
-		t.Fatal("precedence not versioned solely in policy")
-	}
+	testkit.Require(t, !(changed.Lineage.PolicyDigest == result.Lineage.PolicyDigest || changed.DNSArtifact.Generation == result.DNSArtifact.Generation || changed.Lineage.IntentDigest != result.Lineage.IntentDigest), "precedence not versioned solely in policy")
 }
 
 func TestDNSClientPolicyRejectsMalformedUnownedOrUnbounded(t *testing.T) {
@@ -79,12 +70,8 @@ func TestDNSClientNormalizationCopiesWithoutReorderingRules(t *testing.T) {
 	in := PolicySnapshot{DNSClientPolicies: []DNSClientPolicy{{NodeID: "dns-b", Rules: []DNSClientRule{{CIDR: "192.0.2.99/24", Country: " AA "}, {CIDR: "192.0.2.128/25", Country: "bb"}}}, {NodeID: "dns-a", Rules: []DNSClientRule{}}}}
 	raw, _ := json.Marshal(in)
 	out := NormalizePolicySnapshot(in)
-	if out.DNSClientPolicies[0].NodeID != "dns-a" || out.DNSClientPolicies[0].Rules == nil || out.DNSClientPolicies[1].Rules[0].Country != "aa" || out.DNSClientPolicies[1].Rules[0].CIDR != "192.0.2.0/24" {
-		t.Fatal("normalization lost canonical precedence")
-	}
+	testkit.Require(t, !(out.DNSClientPolicies[0].NodeID != "dns-a" || out.DNSClientPolicies[0].Rules == nil || out.DNSClientPolicies[1].Rules[0].Country != "aa" || out.DNSClientPolicies[1].Rules[0].CIDR != "192.0.2.0/24"), "normalization lost canonical precedence")
 	out.DNSClientPolicies[1].Rules[0].Country = "zz"
 	after, _ := json.Marshal(in)
-	if string(raw) != string(after) {
-		t.Fatal("normalization changed caller")
-	}
+	testkit.Require(t, string(raw) == string(after), "normalization changed caller")
 }

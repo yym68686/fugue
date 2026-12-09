@@ -12,6 +12,7 @@ import (
 
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestMarkRuntimeOfflineStaleSyncsManagedOwnedClusterRuntimeStatuses(t *testing.T) {
@@ -43,9 +44,7 @@ func TestMarkRuntimeOfflineStaleSyncsManagedOwnedClusterRuntimeStatuses(t *testi
 	}
 	beforeSeenAt := readyRuntime.LastSeenAt
 	beforeHeartbeatAt := readyRuntime.LastHeartbeatAt
-	if beforeSeenAt == nil || beforeHeartbeatAt == nil {
-		t.Fatal("expected bootstrap runtime timestamps to be set")
-	}
+	testkit.Require(t, !(beforeSeenAt == nil || beforeHeartbeatAt == nil), "expected bootstrap runtime timestamps to be set")
 
 	time.Sleep(10 * time.Millisecond)
 
@@ -97,9 +96,7 @@ func TestMarkRuntimeOfflineStaleSyncsManagedOwnedClusterRuntimeStatuses(t *testi
 
 	readyRuntime, err = stateStore.GetRuntime(readyRuntime.ID)
 	mustNoErr(t, err)
-	if readyRuntime.Status != model.RuntimeStatusActive {
-		t.Fatalf("expected ready runtime active, got %q", readyRuntime.Status)
-	}
+	testkit.Requiref(t, readyRuntime.Status == model.RuntimeStatusActive, "expected ready runtime active, got %q", readyRuntime.Status)
 	if readyRuntime.LastSeenAt == nil || !readyRuntime.LastSeenAt.After(*beforeSeenAt) {
 		t.Fatalf("expected ready runtime last_seen_at to advance, got %v <= %v", readyRuntime.LastSeenAt, beforeSeenAt)
 	}
@@ -108,22 +105,14 @@ func TestMarkRuntimeOfflineStaleSyncsManagedOwnedClusterRuntimeStatuses(t *testi
 	}
 	notReadyRuntime, err = stateStore.GetRuntime(notReadyRuntime.ID)
 	mustNoErr(t, err)
-	if notReadyRuntime.Status != model.RuntimeStatusOffline {
-		t.Fatalf("expected not-ready runtime offline, got %q", notReadyRuntime.Status)
-	}
+	testkit.Requiref(t, notReadyRuntime.Status == model.RuntimeStatusOffline, "expected not-ready runtime offline, got %q", notReadyRuntime.Status)
 	notReadyMachine, err := stateStore.GetMachineByClusterNodeName(notReadyNodeName)
 	mustNoErr(t, err)
-	if notReadyMachine.Status != model.RuntimeStatusOffline {
-		t.Fatalf("expected not-ready machine offline, got %q", notReadyMachine.Status)
-	}
+	testkit.Requiref(t, notReadyMachine.Status == model.RuntimeStatusOffline, "expected not-ready machine offline, got %q", notReadyMachine.Status)
 	missingRuntime, err = stateStore.GetRuntime(missingRuntime.ID)
 	mustNoErr(t, err)
-	if missingRuntime.Status != model.RuntimeStatusOffline {
-		t.Fatalf("expected missing runtime offline, got %q", missingRuntime.Status)
-	}
+	testkit.Requiref(t, missingRuntime.Status == model.RuntimeStatusOffline, "expected missing runtime offline, got %q", missingRuntime.Status)
 	missingMachine, err := stateStore.GetMachineByClusterNodeName(missingRuntime.ClusterNodeName)
 	mustNoErr(t, err)
-	if missingMachine.Status != model.RuntimeStatusOffline {
-		t.Fatalf("expected missing machine offline, got %q", missingMachine.Status)
-	}
+	testkit.Requiref(t, missingMachine.Status == model.RuntimeStatusOffline, "expected missing machine offline, got %q", missingMachine.Status)
 }

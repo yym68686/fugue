@@ -8,6 +8,7 @@ import (
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestCancelOperationRequiresConfirmationAtAPIAndCancelsPending(t *testing.T) {
@@ -27,9 +28,7 @@ func TestCancelOperationRequiresConfirmationAtAPIAndCancelsPending(t *testing.T)
 		Operation model.Operation `json:"operation"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.Operation.Status != model.OperationStatusCanceled {
-		t.Fatalf("expected canceled status, got %+v", response.Operation)
-	}
+	testkit.Requiref(t, response.Operation.Status == model.OperationStatusCanceled, "expected canceled status, got %+v", response.Operation)
 	if stored, getErr := s.GetOperation(op.ID); getErr != nil || stored.Status != model.OperationStatusCanceled {
 		t.Fatalf("expected canceled operation in store, got %+v err=%v", stored, getErr)
 	}

@@ -6,37 +6,28 @@ import (
 	"unicode/utf8"
 
 	"fugue/internal/cli/terminal"
+	"fugue/internal/testkit"
 )
 
 func TestKeyboardNavigationAndCommandPalette(t *testing.T) {
 	model := NewModel(sampleView())
 	model = model.UpdateKey("tab")
-	if model.View.ActivePage != PageApps {
-		t.Fatalf("expected tab to move to apps, got %s", model.View.ActivePage)
-	}
+	testkit.Requiref(t, model.View.ActivePage == PageApps, "expected tab to move to apps, got %s", model.View.ActivePage)
 	model = model.UpdateKey("down").UpdateKey("/")
-	if model.View.FocusIndex != 1 || !model.View.PaletteOpen {
-		t.Fatalf("expected focus and palette update, got focus=%d palette=%t", model.View.FocusIndex, model.View.PaletteOpen)
-	}
+	testkit.Requiref(t, !(model.View.FocusIndex != 1 || !model.View.PaletteOpen), "expected focus and palette update, got focus=%d palette=%t", model.View.FocusIndex, model.View.PaletteOpen)
 	model = model.UpdateKey("esc").UpdateKey("shift+tab")
-	if model.View.PaletteOpen || model.View.ActivePage != PageProjects {
-		t.Fatalf("expected escape and reverse tab, got page=%s palette=%t", model.View.ActivePage, model.View.PaletteOpen)
-	}
+	testkit.Requiref(t, !(model.View.PaletteOpen || model.View.ActivePage != PageProjects), "expected escape and reverse tab, got page=%s palette=%t", model.View.ActivePage, model.View.PaletteOpen)
 }
 
 func TestRendererWideNarrowStatesAndMouseOptional(t *testing.T) {
 	model := NewModel(sampleView()).UpdateKey("mouse:on").UpdateKey("/")
 	wide := NewRenderer(100, terminal.Palette{}).Render(model)
 	for _, want := range []string{"Fugue console", "preview=true", "[Projects]", "mouse=optional", "command palette", "tab next"} {
-		if !strings.Contains(wide, want) {
-			t.Fatalf("expected wide render to contain %q, got %q", want, wide)
-		}
+		testkit.Requiref(t, strings.Contains(wide, want), "expected wide render to contain %q, got %q", want, wide)
 	}
 	narrow := NewRenderer(42, terminal.Palette{}).Render(model)
 	for _, want := range []string{"nav=Projects", "7 pages", "command palette"} {
-		if !strings.Contains(narrow, want) {
-			t.Fatalf("expected narrow render to contain %q, got %q", want, narrow)
-		}
+		testkit.Requiref(t, strings.Contains(narrow, want), "expected narrow render to contain %q, got %q", want, narrow)
 	}
 	for _, line := range strings.Split(strings.TrimRight(narrow, "\n"), "\n") {
 		if utf8.RuneCountInString(line) > 42 {
@@ -56,9 +47,7 @@ func TestEmptyErrorPermissionOfflineStatesRender(t *testing.T) {
 		view := sampleView()
 		view.State = state
 		out := NewRenderer(80, terminal.Palette{}).Render(NewModel(view))
-		if !strings.Contains(out, string(state.Kind)) || !strings.Contains(out, state.Message) {
-			t.Fatalf("expected state %s to render, got %q", state.Kind, out)
-		}
+		testkit.Requiref(t, !(!strings.Contains(out, string(state.Kind)) || !strings.Contains(out, state.Message)), "expected state %s to render, got %q", state.Kind, out)
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/projectrouting"
+	"fugue/internal/testkit"
 )
 
 func TestImportGitHubV2GeneratedEntrypointPersistsRoutes(t *testing.T) {
@@ -55,14 +56,10 @@ services:
 	mustNoErr(t, err)
 	bindings, err := projectrouting.CompileBindings(table, response.Apps)
 	mustNoErr(t, err)
-	if len(bindings) != 1 || bindings[0].Hostname == "" {
-		t.Fatalf("missing generated entrypoint: %+v", bindings)
-	}
+	testkit.Requiref(t, !(len(bindings) != 1 || bindings[0].Hostname == ""), "missing generated entrypoint: %+v", bindings)
 	for _, queued := range response.Operations {
 		op, err := s.GetOperation(queued.ID)
 		mustNoErr(t, err)
-		if op.DesiredSource.ComposeService == "api" && (op.DesiredSpec.Env["PASSKEY_RP_ID"] != bindings[0].Hostname || op.DesiredSpec.Env["APP_PUBLIC_URL"] != "https://"+bindings[0].Hostname) {
-			t.Fatalf("route table and application origin diverge")
-		}
+		testkit.Requiref(t, !(op.DesiredSource.ComposeService == "api" && (op.DesiredSpec.Env["PASSKEY_RP_ID"] != bindings[0].Hostname || op.DesiredSpec.Env["APP_PUBLIC_URL"] != "https://"+bindings[0].Hostname)), "route table and application origin diverge")
 	}
 }

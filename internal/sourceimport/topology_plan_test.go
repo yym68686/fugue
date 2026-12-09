@@ -1,6 +1,7 @@
 package sourceimport
 
 import "testing"
+import "fugue/internal/testkit"
 
 func TestAnalyzeNormalizedTopologyIgnoresComposeServiceSelectorEnvBindings(t *testing.T) {
 	t.Parallel()
@@ -31,7 +32,5 @@ func TestAnalyzeNormalizedTopologyIgnoresComposeServiceSelectorEnvBindings(t *te
 		t.Fatalf("expected compose service selector env to be ignored, got %+v", got)
 	}
 	got := plan.BindingsBySource["runtime"]
-	if len(got) != 1 || got[0].Service != "gateway" || got[0].Source != BindingSourceEnv {
-		t.Fatalf("expected runtime env binding to gateway, got %+v", got)
-	}
+	testkit.Requiref(t, !(len(got) != 1 || got[0].Service != "gateway" || got[0].Source != BindingSourceEnv), "expected runtime env binding to gateway, got %+v", got)
 }

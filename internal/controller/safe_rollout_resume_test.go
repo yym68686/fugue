@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 type resumeEdgeObserver struct {
@@ -86,14 +87,10 @@ func TestSafeRolloutResumeKeepsCandidateAndPublishedProgress(t *testing.T) {
 			restarted.safeRolloutEdgeBundleObserver = observer
 			resumed, err := restarted.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
 			mustNoErr(t, err)
-			if resumed == nil || !resumed.Resumed || resumed.Candidate.ID != state.Candidate.ID || resumed.StableRelease.ID != state.StableRelease.ID {
-				t.Fatalf("identity lost: %+v", resumed)
-			}
+			testkit.Requiref(t, !(resumed == nil || !resumed.Resumed || resumed.Candidate.ID != state.Candidate.ID || resumed.StableRelease.ID != state.StableRelease.ID), "identity lost: %+v", resumed)
 			after, _ := st.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID)
 			afterReleases, _ := st.ListAppReleases(model.AppReleaseFilter{AppID: candidate.ID, PlatformAdmin: true})
-			if !reflect.DeepEqual(after, policy) || !reflect.DeepEqual(afterReleases, releases) {
-				t.Fatal("resume preparation mutated traffic or releases")
-			}
+			testkit.Require(t, !(!reflect.DeepEqual(after, policy) || !reflect.DeepEqual(afterReleases, releases)), "resume preparation mutated traffic or releases")
 			if phase == "created" || phase == "receipt_missing" {
 				return
 			}
@@ -103,18 +100,12 @@ func TestSafeRolloutResumeKeepsCandidateAndPublishedProgress(t *testing.T) {
 					t.Fatal("canary weight reset", observer.weights)
 				}
 			}
-			if (phase == "promoted" || phase == "canonical" || phase == "promotion_pending") && !reflect.DeepEqual(observer.weights, []int{0}) {
-				t.Fatal("promoted release reentered canary", observer.weights)
-			}
+			testkit.Require(t, !((phase == "promoted" || phase == "canonical" || phase == "promotion_pending") && !reflect.DeepEqual(observer.weights, []int{0})), "promoted release reentered canary", observer.weights)
 			final, _ := st.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID)
-			if final.StableReleaseID != state.Candidate.ID || final.StableWeight != 100 || !resumed.StableAlignmentAllowed {
-				t.Fatal("resume did not reach alignment", final)
-			}
+			testkit.Require(t, !(final.StableReleaseID != state.Candidate.ID || final.StableWeight != 100 || !resumed.StableAlignmentAllowed), "resume did not reach alignment", final)
 			if phase == "canonical" {
 				r, _ := st.GetAppRelease(candidate.TenantID, true, state.Candidate.ID)
-				if r.DeploymentName != resumed.Candidate.DeploymentName {
-					t.Fatal("canonical target rewritten")
-				}
+				testkit.Require(t, r.DeploymentName == resumed.Candidate.DeploymentName, "canonical target rewritten")
 			}
 		})
 	}
@@ -161,9 +152,7 @@ func TestSafeRolloutResumeRejectsChangedIntentWithoutMutation(t *testing.T) {
 			}
 			after, _ := st.ListAppReleases(model.AppReleaseFilter{PlatformAdmin: true, IncludeRetired: true})
 			next, _ := st.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID)
-			if !reflect.DeepEqual(before, after) || !reflect.DeepEqual(policy, next) {
-				t.Fatal("rejected recovery changed state")
-			}
+			testkit.Require(t, !(!reflect.DeepEqual(before, after) || !reflect.DeepEqual(policy, next)), "rejected recovery changed state")
 		})
 	}
 }
@@ -184,37 +173,27 @@ func TestSafeRolloutControllerCancellationPreservesCanary(t *testing.T) {
 	}
 	p, _ := st.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID)
 	r, _ := st.GetAppRelease(candidate.TenantID, true, state.Candidate.ID)
-	if p.CandidateReleaseID != r.ID || p.CandidateWeight != 50 || r.Status == model.AppReleaseStatusFailed {
-		t.Fatal("shutdown aborted canary", p, r)
-	}
+	testkit.Require(t, !(p.CandidateReleaseID != r.ID || p.CandidateWeight != 50 || r.Status == model.AppReleaseStatusFailed), "shutdown aborted canary", p, r)
 	if err := s.abortSafeZeroDowntimeRollout(ctx, op, state, "stopping"); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 	after, _ := st.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID)
-	if !reflect.DeepEqual(p, after) {
-		t.Fatal("cancelled abort mutated traffic")
-	}
+	testkit.Require(t, reflect.DeepEqual(p, after), "cancelled abort mutated traffic")
 }
 
 func TestSafeRolloutOperationReleaseIDIsLabelSafeAndScoped(t *testing.T) {
 	op := model.Operation{ID: "operation", TenantID: "tenant", AppID: "app"}
 	id := safeRolloutOperationReleaseID(op)
-	if len(id) > 63 || id != safeRolloutOperationReleaseID(op) {
-		t.Fatal("invalid deterministic release id", id)
-	}
+	testkit.Require(t, !(len(id) > 63 || id != safeRolloutOperationReleaseID(op)), "invalid deterministic release id", id)
 	for _, changed := range []model.Operation{{ID: "other", TenantID: op.TenantID, AppID: op.AppID}, {ID: op.ID, TenantID: "other", AppID: op.AppID}, {ID: op.ID, TenantID: op.TenantID, AppID: "other"}} {
-		if safeRolloutOperationReleaseID(changed) == id {
-			t.Fatal("release identity is not scoped")
-		}
+		testkit.Require(t, safeRolloutOperationReleaseID(changed) != id, "release identity is not scoped")
 	}
 }
 
 func TestSafeRolloutRequeuedOperationKeepsOriginalCandidate(t *testing.T) {
 	st, previous, candidate, op := newSafeRolloutTestState(t)
 	op, claimed, err := st.TryClaimPendingOperation(op.ID)
-	if err != nil || !claimed {
-		t.Fatal("claim", err)
-	}
+	testkit.Require(t, !(err != nil || !claimed), "claim", err)
 	s := &Service{Store: st}
 	first, err := s.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
 	mustNoErr(t, err)
@@ -222,15 +201,11 @@ func TestSafeRolloutRequeuedOperationKeepsOriginalCandidate(t *testing.T) {
 		t.Fatal(err)
 	}
 	op, claimed, err = st.TryClaimPendingOperation(op.ID)
-	if err != nil || !claimed {
-		t.Fatal("reclaim", err)
-	}
+	testkit.Require(t, !(err != nil || !claimed), "reclaim", err)
 	restarted := &Service{Store: st}
 	second, err := restarted.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
 	mustNoErr(t, err)
-	if first.Candidate.ID != second.Candidate.ID || !second.Resumed {
-		t.Fatal("requeued operation created another revision")
-	}
+	testkit.Require(t, !(first.Candidate.ID != second.Candidate.ID || !second.Resumed), "requeued operation created another revision")
 	releases, err := st.ListAppReleases(model.AppReleaseFilter{AppID: candidate.ID, PlatformAdmin: true, IncludeRetired: true})
 	if err != nil || len(releases) != 2 {
 		t.Fatalf("duplicate release: count=%d err=%v", len(releases), err)
@@ -268,23 +243,13 @@ func TestSafeRolloutManualPromotionDuringCanaryWait(t *testing.T) {
 	s.safeRolloutEdgeBundleObserver = observer
 	state, err := s.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
 	mustNoErr(t, err)
-	if err = s.completeSafeZeroDowntimeRollout(context.Background(), op, state); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.completeSafeZeroDowntimeRollout(context.Background(), op, state))
 	current, err := st.GetAppRelease(candidate.TenantID, true, state.Candidate.ID)
-	if err != nil || current.Status != model.AppReleaseStatusServing || current.RollbackTargetID != state.StableRelease.ID {
-		t.Fatal("manual promotion lost verified lineage", err)
-	}
+	testkit.Require(t, !(err != nil || current.Status != model.AppReleaseStatusServing || current.RollbackTargetID != state.StableRelease.ID), "manual promotion lost verified lineage", err)
 	policy, err := st.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID)
-	if err != nil || policy.StableReleaseID != current.ID || policy.StableWeight != 100 || policy.CandidateWeight != 0 {
-		t.Fatal("manual promotion overwritten", err)
-	}
+	testkit.Require(t, !(err != nil || policy.StableReleaseID != current.ID || policy.StableWeight != 100 || policy.CandidateWeight != 0), "manual promotion overwritten", err)
 	for _, weight := range observer.weights {
-		if weight == 50 {
-			t.Fatal("continued obsolete canary steps")
-		}
+		testkit.Require(t, weight != 50, "continued obsolete canary steps")
 	}
-	if !state.StableAlignmentAllowed {
-		t.Fatal("did not continue through normal canonical readiness gates")
-	}
+	testkit.Require(t, state.StableAlignmentAllowed, "did not continue through normal canonical readiness gates")
 }

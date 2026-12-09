@@ -14,13 +14,12 @@ import (
 	"testing"
 
 	"fugue/internal/observationdiagnostics"
+	"fugue/internal/testkit"
 )
 
 func TestDenyAllHasTLSReadinessButNoSigningCapability(t *testing.T) {
 	i := NewDenyAll()
-	if i.cluster != nil || i.ca != nil || i.key != nil {
-		t.Fatal("standby has a signing capability")
-	}
+	testkit.Require(t, !(i.cluster != nil || i.ca != nil || i.key != nil), "standby has a signing capability")
 	cfg := i.Server("")
 	server := httptest.NewUnstartedServer(cfg.Handler)
 	server.TLS = cfg.TLSConfig.Clone()
@@ -37,15 +36,11 @@ func TestDenyAllHasTLSReadinessButNoSigningCapability(t *testing.T) {
 		{http.MethodPost, observationdiagnostics.EnrollmentPath, 403, "credential request denied\n"},
 	} {
 		req, err := http.NewRequestWithContext(t.Context(), tc.method, server.URL+tc.path, bytes.NewReader(body))
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		req.Header.Set("Content-Type", observationdiagnostics.EnrollmentCSRType)
 		req.Header.Set("Authorization", "Bearer "+token(`["`+Audience+`"]`))
 		response, err := server.Client().Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		data, readErr := io.ReadAll(response.Body)
 		_ = response.Body.Close()
 		if readErr != nil || response.StatusCode != tc.status || string(data) != tc.response {
@@ -65,25 +60,17 @@ func TestEnrollmentOverTLSBootstrapsAndReusesCredential(t *testing.T) {
 	tlsCA := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
 	dir := t.TempDir()
 	leafCA := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: i.ca.Raw})
-	if err := os.WriteFile(filepath.Join(dir, "ca.crt"), leafCA, 0600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(filepath.Join(dir, "ca.crt"), leafCA, 0600))
 	var tokenReads atomic.Int32
 	fetch, err := observationdiagnostics.HTTPSCertificateFetcher(server.URL, tlsCA, func() ([]byte, error) {
 		tokenReads.Add(1)
 		return []byte(token(`["`+Audience+`"]`) + "\n"), nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	renewal, err := observationdiagnostics.NewWorkerRenewal(dir, fetch)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	expires, err := renewal.Refresh(t.Context())
-	if err != nil || expires.IsZero() {
-		t.Fatalf("first enrollment failed: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || expires.IsZero()), "first enrollment failed: %v", err)
 	if _, err := observationdiagnostics.NewClient(dir); err != nil {
 		t.Fatalf("enrolled keypair is unusable: %v", err)
 	}
@@ -97,9 +84,7 @@ func TestEnrollmentOverTLSBootstrapsAndReusesCredential(t *testing.T) {
 	untrustedFetch, err := observationdiagnostics.HTTPSCertificateFetcher(server.URL, leafCA, func() ([]byte, error) {
 		return []byte(token(`["` + Audience + `"]`)), nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	if out, err := untrustedFetch(t.Context(), csrFor(t, newKey(t), &x509.CertificateRequest{})); err == nil || len(out) != 0 || cluster.reviews != 1 {
 		t.Fatal("untrusted enrollment TLS must fail before token review")
 	}
@@ -133,12 +118,8 @@ func TestEnrollmentRejectsOutOfScopeRequestsBeforeReview(t *testing.T) {
 			request.Header["Authorization"] = tc.auth
 			out := httptest.NewRecorder()
 			handler.ServeHTTP(out, request)
-			if out.Code != tc.want || out.Header().Get("Cache-Control") != "no-store" {
-				t.Fatalf("got status %d, want %d", out.Code, tc.want)
-			}
+			testkit.Requiref(t, !(out.Code != tc.want || out.Header().Get("Cache-Control") != "no-store"), "got status %d, want %d", out.Code, tc.want)
 		})
 	}
-	if cluster.reviews != 0 {
-		t.Fatal("invalid enrollment traffic reached Kubernetes")
-	}
+	testkit.Require(t, cluster.reviews == 0, "invalid enrollment traffic reached Kubernetes")
 }

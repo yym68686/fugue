@@ -11,6 +11,7 @@ import (
 
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -22,17 +23,11 @@ func TestPerformanceWritesBindEveryColumn(t *testing.T) {
 	} {
 		t.Run(tc.table, func(t *testing.T) {
 			_, definition, ok := strings.Cut(tc.query, "INSERT INTO "+tc.table+" (")
-			if !ok {
-				t.Fatal("missing INSERT definition")
-			}
+			testkit.Require(t, ok, "missing INSERT definition")
 			columns, values, ok := strings.Cut(definition, ") VALUES (")
-			if !ok {
-				t.Fatal("missing VALUES definition")
-			}
+			testkit.Require(t, ok, "missing VALUES definition")
 			values, _, ok = strings.Cut(values, ")\nON CONFLICT")
-			if !ok {
-				t.Fatal("missing ON CONFLICT clause")
-			}
+			testkit.Require(t, ok, "missing ON CONFLICT clause")
 			count := len(strings.Split(columns, ","))
 			matches := regexp.MustCompile(`\$(\d+)`).FindAllStringSubmatch(values, -1)
 			if count != len(matches) {
@@ -47,9 +42,7 @@ func TestPerformanceWritesBindEveryColumn(t *testing.T) {
 				seen[value] = true
 			}
 			for index := 1; index <= count; index++ {
-				if !seen[index] {
-					t.Errorf("missing placeholder $%d", index)
-				}
+				testkit.Checkf(t, seen[index], "missing placeholder $%d", index)
 			}
 		})
 	}
@@ -71,9 +64,7 @@ func TestRollupUpsertBatches(t *testing.T) {
 				rollups = append(rollups, model.EdgeQualityRollup{Window: "5m", WindowStartedAt: now, Hostname: fmt.Sprintf("h-%d.example", i), EdgeGroupID: "edge"})
 			}
 			db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual))
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			defer db.Close()
 			mock.ExpectBegin()
 			for _, rows := range tc.want {
@@ -81,19 +72,11 @@ func TestRollupUpsertBatches(t *testing.T) {
 			}
 			mock.ExpectCommit()
 			tx, err := db.BeginTx(t.Context(), nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			defer tx.Rollback()
-			if err := pgApplyEdgeQualityRollups(t.Context(), tx, rollups, nil, now); err != nil {
-				t.Fatal(err)
-			}
-			if err := tx.Commit(); err != nil {
-				t.Fatal(err)
-			}
-			if err := mock.ExpectationsWereMet(); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, pgApplyEdgeQualityRollups(t.Context(), tx, rollups, nil, now))
+			testkit.NoErr(t, tx.Commit())
+			testkit.NoErr(t, mock.ExpectationsWereMet())
 		})
 	}
 }
@@ -101,9 +84,7 @@ func TestRollupUpsertBatches(t *testing.T) {
 func TestRollupUpsertDuplicatesAndWriteError(t *testing.T) {
 	t.Parallel()
 	db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer db.Close()
 	writeErr := errors.New("write rejected")
 	mock.ExpectBegin()
@@ -111,9 +92,7 @@ func TestRollupUpsertDuplicatesAndWriteError(t *testing.T) {
 	mock.ExpectExec(rollupUpsertSQL(2)).WillReturnError(writeErr)
 	mock.ExpectRollback()
 	tx, err := db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer tx.Rollback()
 	now := time.Date(2026, 12, 1, 0, 0, 0, 123000, time.UTC)
 	first := model.EdgeQualityRollup{Window: "5m", WindowStartedAt: now, Hostname: "example.com", EdgeGroupID: "edge"}
@@ -125,10 +104,6 @@ func TestRollupUpsertDuplicatesAndWriteError(t *testing.T) {
 	if err := pgApplyEdgeQualityRollups(t.Context(), tx, []model.EdgeQualityRollup{first, duplicate, distinct}, nil, now); !errors.Is(err, writeErr) {
 		t.Fatalf("upsert error = %v, want %v", err, writeErr)
 	}
-	if err := tx.Rollback(); err != nil {
-		t.Fatal(err)
-	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, tx.Rollback())
+	testkit.NoErr(t, mock.ExpectationsWereMet())
 }

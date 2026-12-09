@@ -17,6 +17,7 @@ import (
 
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func sharedOnlyTLSFixture(t *testing.T) (*Service, model.EdgeRouteBundle, string) {
@@ -41,9 +42,7 @@ func TestSharedOnlyRenewalRetainsPreviousConfigurationMaterial(t *testing.T) {
 		t.Fatal(err)
 	}
 	oldCertPath, oldKeyPath, _, ok := s.loadedCaddyTLSFiles(host)
-	if !ok {
-		t.Fatal("old certificate not loadable")
-	}
+	testkit.Require(t, ok, "old certificate not loadable")
 	oldCertificate, _ := os.ReadFile(oldCertPath)
 	oldPrivate, _ := os.ReadFile(oldKeyPath)
 	newCert, newKey := testCaddyTLSKeyPairAt(t, host, now.Add(-time.Hour), now.Add(60*24*time.Hour))
@@ -51,17 +50,11 @@ func TestSharedOnlyRenewalRetainsPreviousConfigurationMaterial(t *testing.T) {
 		t.Fatal(err)
 	}
 	newCertPath, newKeyPath, _, ok := s.loadedCaddyTLSFiles(host)
-	if !ok || newCertPath == oldCertPath || newKeyPath == oldKeyPath {
-		t.Fatal("renewal reused mutable configuration paths")
-	}
+	testkit.Require(t, !(!ok || newCertPath == oldCertPath || newKeyPath == oldKeyPath), "renewal reused mutable configuration paths")
 	retainedCert, err := os.ReadFile(oldCertPath)
-	if err != nil || string(retainedCert) != string(oldCertificate) {
-		t.Fatal("previous certificate lost", err)
-	}
+	testkit.Require(t, !(err != nil || string(retainedCert) != string(oldCertificate)), "previous certificate lost", err)
 	retainedKey, err := os.ReadFile(oldKeyPath)
-	if err != nil || string(retainedKey) != string(oldPrivate) {
-		t.Fatal("previous private key lost", err)
-	}
+	testkit.Require(t, !(err != nil || string(retainedKey) != string(oldPrivate)), "previous private key lost", err)
 	if _, err := s.installSharedCaddyTLSCertificate(host, caddyTLSCertificateBundle{CertificatePEM: oldCert, PrivateKeyPEM: oldKey, IssuerStorage: defaultCaddyIssuerStorage}); err == nil {
 		t.Fatal("older certificate replaced renewal")
 	}
@@ -71,9 +64,7 @@ func TestSharedOnlyTLSValidatesAndReloadsSharedCertificate(t *testing.T) {
 	s, bundle, host := sharedOnlyTLSFixture(t)
 	loads := 0
 	admin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/load" || r.Header.Get("Cache-Control") != "must-revalidate" {
-			t.Error("certificate update requires a real Caddy reload")
-		}
+		testkit.Check(t, !(r.URL.Path != "/load" || r.Header.Get("Cache-Control") != "must-revalidate"), "certificate update requires a real Caddy reload")
 		loads++
 	}))
 	defer admin.Close()
@@ -91,9 +82,7 @@ func TestSharedOnlyTLSValidatesAndReloadsSharedCertificate(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if loads != 2 {
-		t.Fatal("shared certificate replacement did not reload Caddy", loads)
-	}
+	testkit.Require(t, loads == 2, "shared certificate replacement did not reload Caddy", loads)
 	if _, err := s.applyCaddyConfigOnly(context.Background(), bundle); err != nil || loads != 2 {
 		t.Fatal("unchanged shared certificate caused reload", err, loads)
 	}
@@ -103,18 +92,12 @@ func TestSharedOnlyTLSValidatesAndReloadsSharedCertificate(t *testing.T) {
 		t.Fatal("corrupt shared material accepted")
 	}
 	raw, _, err := s.buildCaddyConfig(bundle)
-	if err != nil || strings.Contains(string(raw), "load_files") || strings.Contains(string(raw), "on_demand") {
-		t.Fatal("missing shared certificate enabled issuance", err)
-	}
+	testkit.Require(t, !(err != nil || strings.Contains(string(raw), "load_files") || strings.Contains(string(raw), "on_demand")), "missing shared certificate enabled issuance", err)
 	w := httptest.NewRecorder()
 	s.handleTLSAsk(w, httptest.NewRequest("GET", "/edge/tls/ask?domain="+host, nil))
-	if w.Code != http.StatusForbidden {
-		t.Fatal("shared-only worker granted ACME permission")
-	}
+	testkit.Require(t, w.Code == http.StatusForbidden, "shared-only worker granted ACME permission")
 	s.Config.CaddySharedTLSEnabled = false
-	if s.validateConfig() == nil {
-		t.Fatal("shared-only mode accepted disabled synchronization")
-	}
+	testkit.Require(t, s.validateConfig() != nil, "shared-only mode accepted disabled synchronization")
 }
 
 func TestRealCaddySharedOnlyServesAndReloadsWithoutIssuance(t *testing.T) {
@@ -191,13 +174,9 @@ func TestRealCaddySharedOnlyServesAndReloadsWithoutIssuance(t *testing.T) {
 		t.Fatal(err)
 	}
 	after, err := certificate(host)
-	if err != nil || after == before {
-		t.Fatal("real Caddy failed to reload shared certificate", err)
-	}
+	testkit.Require(t, !(err != nil || after == before), "real Caddy failed to reload shared certificate", err)
 	logs, _ := os.ReadFile(logFile.Name())
 	for _, unexpected := range []string{"obtaining certificate", "renewing certificate", "renewal info", "registering account"} {
-		if strings.Contains(string(logs), unexpected) {
-			t.Fatalf("certificate consumer started issuance: %s", unexpected)
-		}
+		testkit.Requiref(t, !strings.Contains(string(logs), unexpected), "certificate consumer started issuance: %s", unexpected)
 	}
 }

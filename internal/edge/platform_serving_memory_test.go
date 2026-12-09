@@ -12,6 +12,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/routeartifact"
+	"fugue/internal/testkit"
 )
 
 func servingMemoryFixture(tb testing.TB) (*Service, model.EdgeRouteBundle, model.EdgeRouteIntentSnapshot) {
@@ -27,29 +28,19 @@ func servingMemoryFixture(tb testing.TB) (*Service, model.EdgeRouteBundle, model
 		})
 	}
 	compiled, err := platformconfig.Compile(req)
-	if err != nil {
-		tb.Fatal(err)
-	}
+	testkit.NoErr(tb, err)
 	projection, err := routeartifact.Project(compiled.RouteArtifact)
-	if err != nil {
-		tb.Fatal(err)
-	}
+	testkit.NoErr(tb, err)
 	bundle, err := routeartifact.MaterializeSnapshotForGroup(projection, "edge-group-test")
-	if err != nil {
-		tb.Fatal(err)
-	}
+	testkit.NoErr(tb, err)
 	now := time.Now().UTC()
 	bundle.GeneratedAt, bundle.ValidUntil = now, now.Add(time.Hour)
 	s := NewService(config.EdgeConfig{EdgeGroupID: "edge-group-test", CachePath: filepath.Join(tb.TempDir(), "routes.json"), CaddyEnabled: true}, nil)
 	s.recordSyncSuccess(bundle, "", now, false)
 	s.recordCaddyApply(bundle.Version, len(bundle.Routes), "config", nil)
 	raw, err := json.Marshal(cacheFile{Version: cacheFileVersion, Bundle: bundle})
-	if err != nil {
-		tb.Fatal(err)
-	}
-	if err = os.WriteFile(s.Config.CachePath, raw, 0600); err != nil {
-		tb.Fatal(err)
-	}
+	testkit.NoErr(tb, err)
+	testkit.NoErr(tb, os.WriteFile(s.Config.CachePath, raw, 0600))
 	return s, bundle, projection
 }
 
@@ -61,13 +52,9 @@ func BenchmarkServingValidationCycle(b *testing.B) {
 	b.ResetTimer()
 	for range b.N {
 		verified, err := preparePlatformServingProjection(projection, s.Config.EdgeGroupID)
-		if err != nil {
-			b.Fatal(err)
-		}
+		testkit.NoErr(b, err)
 		for range 4 {
-			if err := s.validatePlatformServingBundle(bundle, verified); err != nil {
-				b.Fatal(err)
-			}
+			testkit.NoErr(b, s.validatePlatformServingBundle(bundle, verified))
 		}
 	}
 }
@@ -78,9 +65,7 @@ func TestServingProjectionReuseRechecksLiveState(t *testing.T) {
 			s, bundle, projection := servingMemoryFixture(t)
 			verified, err := preparePlatformServingProjection(projection, s.Config.EdgeGroupID)
 			mustNoErr(t, err)
-			if err = s.validatePlatformServingBundle(bundle, verified); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, s.validatePlatformServingBundle(bundle, verified))
 			switch change {
 			case "bundle":
 				s.bundle.Routes[0].UpstreamURL = "http://changed:8080"

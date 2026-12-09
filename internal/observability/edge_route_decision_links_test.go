@@ -3,6 +3,7 @@ package observability
 import (
 	"context"
 	"fmt"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,9 +13,7 @@ import (
 
 func TestEdgeRouteDecisionMissingLinkQueryIsBoundedAndOrderIndependent(t *testing.T) {
 	t.Parallel()
-	if EdgeRouteDecisionRetention < 7*24*time.Hour || EdgeRouteDecisionRetention > 30*24*time.Hour {
-		t.Fatalf("decision evidence retention is outside the required bound: %s", EdgeRouteDecisionRetention)
-	}
+	testkit.Requiref(t, !(EdgeRouteDecisionRetention < 7*24*time.Hour || EdgeRouteDecisionRetention > 30*24*time.Hour), "decision evidence retention is outside the required bound: %s", EdgeRouteDecisionRetention)
 	query := edgeRouteDecisionMissingLinkQuery("fugue_observability")
 	for _, want := range []string{
 		"LEFT ANTI JOIN (SELECT tenant_id, app_id, decision_id, bundle_version, route_generation FROM fugue_observability.edge_route_decisions FINAL)",
@@ -28,14 +27,10 @@ func TestEdgeRouteDecisionMissingLinkQueryIsBoundedAndOrderIndependent(t *testin
 		"rf.request_id != ''",
 		"LIMIT 100",
 	} {
-		if !strings.Contains(query, want) {
-			t.Fatalf("missing bounded/out-of-order-safe query clause %q:\n%s", want, query)
-		}
+		testkit.Requiref(t, strings.Contains(query, want), "missing bounded/out-of-order-safe query clause %q:\n%s", want, query)
 	}
 	for _, forbidden := range []string{"origin_dns", "origin_connect", "origin_unavailable", "evidence_unknown", "latency_regression", "origin_connected_application_5xx"} {
-		if strings.Contains(query, "'"+forbidden+"'") {
-			t.Fatalf("non-decision platform class %q entered the missing-decision join:\n%s", forbidden, query)
-		}
+		testkit.Requiref(t, !strings.Contains(query, "'"+forbidden+"'"), "non-decision platform class %q entered the missing-decision join:\n%s", forbidden, query)
 	}
 }
 
@@ -49,17 +44,11 @@ func TestPipelineMissingDecisionLinkCheckEmitsTypedAlert(t *testing.T) {
 	defer server.Close()
 	pipeline := NewPipeline(Config{Enabled: true, ClickHouseDSN: server.URL, QueueSize: 4, MemoryLimitBytes: 4096, ExportTimeout: time.Second}, nil)
 	pipeline.checkEdgeRouteDecisionLinks(context.Background())
-	if !strings.Contains(query, "edge_route_decisions FINAL") {
-		t.Fatalf("link check did not query persistent decision material: %s", query)
-	}
+	testkit.Requiref(t, strings.Contains(query, "edge_route_decisions FINAL"), "link check did not query persistent decision material: %s", query)
 	event := mustReadQueuedEvent(t, pipeline)
-	if event.Attributes["event_type"] != "edge_route_decision_material_missing" || event.Attributes["correlation_key"] == "" || event.Attributes["platform_error_class"] != "decision_missing" {
-		t.Fatalf("unexpected missing-link event: %+v", event)
-	}
+	testkit.Requiref(t, !(event.Attributes["event_type"] != "edge_route_decision_material_missing" || event.Attributes["correlation_key"] == "" || event.Attributes["platform_error_class"] != "decision_missing"), "unexpected missing-link event: %+v", event)
 	snapshot := pipeline.Snapshot()
-	if snapshot.EdgeRouteMissingLinks != 1 || snapshot.EdgeRouteLinkChecks != 1 || snapshot.EdgeRouteLinkAlerts != 1 || snapshot.EdgeRouteLinkErrors != 0 {
-		t.Fatalf("unexpected link-check metrics: %+v", snapshot)
-	}
+	testkit.Requiref(t, !(snapshot.EdgeRouteMissingLinks != 1 || snapshot.EdgeRouteLinkChecks != 1 || snapshot.EdgeRouteLinkAlerts != 1 || snapshot.EdgeRouteLinkErrors != 0), "unexpected link-check metrics: %+v", snapshot)
 }
 
 func TestPipelineMissingDecisionLinkStorageFailureIsObservableNotFatal(t *testing.T) {
@@ -71,10 +60,6 @@ func TestPipelineMissingDecisionLinkStorageFailureIsObservableNotFatal(t *testin
 	pipeline := NewPipeline(Config{Enabled: true, ClickHouseDSN: server.URL, QueueSize: 1, MemoryLimitBytes: 4096, ExportTimeout: time.Second}, nil)
 	pipeline.checkEdgeRouteDecisionLinks(context.Background())
 	snapshot := pipeline.Snapshot()
-	if snapshot.EdgeRouteLinkChecks != 1 || snapshot.EdgeRouteLinkErrors != 1 || snapshot.EdgeRouteLinkAlerts != 0 {
-		t.Fatalf("storage failure was not fail-observable: %+v", snapshot)
-	}
-	if pipeline.Ingest(context.Background(), Event{Kind: EventKindLog, Message: "serving remains independent"}) != true {
-		t.Fatal("link-check storage failure affected the serving-independent ingest path")
-	}
+	testkit.Requiref(t, !(snapshot.EdgeRouteLinkChecks != 1 || snapshot.EdgeRouteLinkErrors != 1 || snapshot.EdgeRouteLinkAlerts != 0), "storage failure was not fail-observable: %+v", snapshot)
+	testkit.Require(t, pipeline.Ingest(context.Background(), Event{Kind: EventKindLog, Message: "serving remains independent"}) == true, "link-check storage failure affected the serving-independent ingest path")
 }

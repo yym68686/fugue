@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"errors"
+	"fugue/internal/testkit"
 	"io"
 	"math/big"
 	"net"
@@ -24,21 +25,15 @@ import (
 func edgeTLSServer(t *testing.T, hostname string, handler http.Handler) (*httptest.Server, *x509.CertPool) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	now := time.Now()
 	cert := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: hostname}, DNSNames: []string{hostname},
 		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour), KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, BasicConstraintsValid: true, IsCA: true}
 	der, err := x509.CreateCertificate(rand.Reader, cert, cert, &key.PublicKey, key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	parsed, err := x509.ParseCertificate(der)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	roots := x509.NewCertPool()
 	roots.AddCert(parsed)
 	s := httptest.NewUnstartedServer(handler)
@@ -67,20 +62,14 @@ func selectedClient(t *testing.T, server *httptest.Server, roots *x509.CertPool,
 	keys["key-one"] = anchor
 	raw := encodeGrant(t, g, private)
 	s := &Selector{}
-	if err := s.Install(raw, keys, g.Audience, g.Origin, now); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.Install(raw, keys, g.Audience, g.Origin, now))
 	v, err := Verify(raw, keys, g.Audience, g.Origin, nil, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	if _, err = s.Observe(measurementRound(g, v.Digest(), now, time.Millisecond, 2*time.Millisecond), keys, now); err != nil {
 		t.Fatal(err)
 	}
 	client, err := NewHTTPClient(s, func() map[string]TrustKey { return keys }, 2*time.Second)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	t.Cleanup(client.CloseIdleConnections)
 	target := strings.TrimPrefix(server.URL, "https://")
 	dials := &atomic.Int32{}
@@ -88,9 +77,7 @@ func selectedClient(t *testing.T, server *httptest.Server, roots *x509.CertPool,
 	rt.roots = roots
 	rt.dial = func(ctx context.Context, network, address string) (net.Conn, error) {
 		dials.Add(1)
-		if address != "8.8.8.8:443" {
-			t.Errorf("request escaped selected endpoint: %s", address)
-		}
+		testkit.Checkf(t, address == "8.8.8.8:443", "request escaped selected endpoint: %s", address)
 		return (&net.Dialer{}).DialContext(ctx, network, target)
 	}
 	return client, dials
@@ -100,29 +87,19 @@ func TestSelectedTransportPreservesHostnameTLSAndCredentials(t *testing.T) {
 	var calls atomic.Int32
 	s, roots := edgeTLSServer(t, "api.example.test", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
-		if r.Host != "api.example.test" || r.TLS.ServerName != "api.example.test" || r.URL.RequestURI() != "/v1/agent/heartbeat?probe=false" || r.Header.Get("Authorization") != "Bearer fixture-token" {
-			t.Error("selected transport changed logical API identity or authentication")
-		}
+		testkit.Check(t, !(r.Host != "api.example.test" || r.TLS.ServerName != "api.example.test" || r.URL.RequestURI() != "/v1/agent/heartbeat?probe=false" || r.Header.Get("Authorization") != "Bearer fixture-token"), "selected transport changed logical API identity or authentication")
 		body, _ := io.ReadAll(r.Body)
-		if string(body) != `{"status":"ready"}` {
-			t.Error("request body changed")
-		}
+		testkit.Check(t, string(body) == `{"status":"ready"}`, "request body changed")
 		w.Write([]byte("ok"))
 	}))
 	client, dials := selectedClient(t, s, roots, 30*time.Second)
 	req, err := http.NewRequest(http.MethodPost, "https://api.example.test/v1/agent/heartbeat?probe=false", bytes.NewBufferString(`{"status":"ready"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	req.Header.Set("Authorization", "Bearer fixture-token")
 	resp, err := client.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	resp.Body.Close()
-	if calls.Load() != 1 || dials.Load() != 1 || req.URL.Host != "api.example.test" || req.GetBody == nil {
-		t.Fatal("request was replayed or caller request was mutated")
-	}
+	testkit.Require(t, !(calls.Load() != 1 || dials.Load() != 1 || req.URL.Host != "api.example.test" || req.GetBody == nil), "request was replayed or caller request was mutated")
 }
 
 func TestSelectedTransportNeverReplaysMutationOrFollowsRedirect(t *testing.T) {
@@ -151,12 +128,8 @@ func TestSelectedTransportNeverReplaysMutationOrFollowsRedirect(t *testing.T) {
 			if response != nil {
 				response.Body.Close()
 			}
-			if scenario == "response lost" && err == nil {
-				t.Fatal("lost mutation response was hidden")
-			}
-			if scenario == "redirect" && (err != nil || response.StatusCode != 307) {
-				t.Fatal("redirect was not returned without replay", err)
-			}
+			testkit.Require(t, !(scenario == "response lost" && err == nil), "lost mutation response was hidden")
+			testkit.Require(t, !(scenario == "redirect" && (err != nil || response.StatusCode != 307)), "redirect was not returned without replay", err)
 			if calls.Load() != 1 || dials.Load() != 1 {
 				t.Fatal("mutating request was replayed", calls.Load(), dials.Load())
 			}
@@ -173,13 +146,9 @@ func TestSelectedTransportRejectsOtherOriginAndTLSIdentity(t *testing.T) {
 		if response != nil {
 			response.Body.Close()
 		}
-		if err == nil {
-			t.Fatal("foreign origin accepted")
-		}
+		testkit.Require(t, err != nil, "foreign origin accepted")
 	}
-	if dials.Load() != 0 {
-		t.Fatal("unauthorized origin was dialed")
-	}
+	testkit.Require(t, dials.Load() == 0, "unauthorized origin was dialed")
 	response, err := client.Get("https://api.example.test/v1/agent/operations")
 	if response != nil {
 		response.Body.Close()
@@ -198,9 +167,7 @@ func TestSelectedTransportResponseCannotOutliveGrant(t *testing.T) {
 	client, _ := selectedClient(t, s, roots, time.Second)
 	started := time.Now()
 	response, err := client.Get("https://api.example.test/v1/agent/operations")
-	if err != nil {
-		t.Fatal("grant expired before response headers", err)
-	}
+	testkit.Require(t, err == nil, "grant expired before response headers", err)
 	_, err = io.ReadAll(response.Body)
 	response.Body.Close()
 	if err == nil || time.Since(started) > 1700*time.Millisecond {
@@ -242,15 +209,11 @@ func TestSelectedTransportJoinsInFlightGrantBeforeSending(t *testing.T) {
 			negativeProof := strings.HasPrefix(scenario, "negative-proof/")
 			scenario = strings.TrimPrefix(scenario, "negative-proof/")
 			m, g, private, _, now := controlFixture(t)
-			if err := m.Step(context.Background()); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, m.Step(context.Background()))
 			g = activateControl(t, m, g, private, now)
 			*now = now.Add(time.Duration(g.Policy.ProbeIntervalSeconds) * time.Second)
 			v, err := m.selector.permission(m.currentKeys(), *now)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			round := measurementRound(g, v.Digest(), *now, time.Millisecond, time.Millisecond)
 			for i := range round.Measurements {
 				round.Measurements[i].Success = false
@@ -319,9 +282,7 @@ func TestSelectedTransportJoinsInFlightGrantBeforeSending(t *testing.T) {
 			server, roots := edgeTLSServer(t, "api.example.test", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls.Add(1)
 				body, _ := io.ReadAll(r.Body)
-				if r.Method != http.MethodPost || string(body) != `{"status":"ready"}` || r.Header.Get("Authorization") != "Bearer synthetic-runtime-token" {
-					t.Error("queued request changed")
-				}
+				testkit.Check(t, !(r.Method != http.MethodPost || string(body) != `{"status":"ready"}` || r.Header.Get("Authorization") != "Bearer synthetic-runtime-token"), "queued request changed")
 				w.WriteHeader(http.StatusOK)
 			}))
 			rt := m.selected.Transport.(*transport)
@@ -408,9 +369,7 @@ func TestSelectedTransportDoesNotWaitWithoutRefreshOrDuringAcquisition(t *testin
 	for _, acquisition := range []bool{false, true} {
 		selector := &Selector{}
 		client, err := NewHTTPClient(selector, func() map[string]TrustKey { return nil }, time.Second)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		rt := client.Transport.(*transport)
 		if acquisition {
 			rt.refreshDone = func() <-chan struct{} { return make(chan struct{}) }
@@ -422,9 +381,7 @@ func TestSelectedTransportDoesNotWaitWithoutRefreshOrDuringAcquisition(t *testin
 		}
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.example.test/v1/agent/edge-candidates", nil)
 		_, err = client.Do(req)
-		if err == nil || errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
-			t.Fatal("unavailable authority waited without a usable refresh or deadlocked its own acquisition", acquisition, err)
-		}
+		testkit.Require(t, !(err == nil || errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil), "unavailable authority waited without a usable refresh or deadlocked its own acquisition", acquisition, err)
 	}
 }
 
@@ -437,9 +394,7 @@ func TestSelectedTransportKeepsPositiveFastPathDuringRefresh(t *testing.T) {
 		return make(chan struct{})
 	}
 	response, err := client.Get("https://api.example.test/v1/agent/operations")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	response.Body.Close()
 	if calls.Load() != 1 || dials.Load() != 1 {
 		t.Fatal("healthy request did not send once", calls.Load(), dials.Load())
@@ -449,9 +404,7 @@ func TestSelectedTransportKeepsPositiveFastPathDuringRefresh(t *testing.T) {
 func TestSelectedTransportRefreshWaitRespectsExistingClientTimeout(t *testing.T) {
 	var dials atomic.Int32
 	client, err := NewHTTPClient(&Selector{}, func() map[string]TrustKey { return nil }, time.Second)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	client.Timeout = 50 * time.Millisecond
 	rt := client.Transport.(*transport)
 	rt.refreshDone = func() <-chan struct{} { return make(chan struct{}) }

@@ -9,6 +9,7 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestNodeEligibleForAppImageReplicationSkipsEdgeDNSOfflineAndPressure(t *testing.T) {
@@ -69,14 +70,10 @@ func TestNodeEligibleForAppImageReplicationSkipsEdgeDNSOfflineAndPressure(t *tes
 		t.Run(tc.name, func(t *testing.T) {
 			ok, reason := svc.nodeEligibleForAppImageReplication(tc.updater, tc.priority, deployImageTarget{}, eligibility)
 			if tc.want == "" {
-				if !ok || reason != "" {
-					t.Fatalf("expected eligible, got ok=%t reason=%q", ok, reason)
-				}
+				testkit.Requiref(t, !(!ok || reason != ""), "expected eligible, got ok=%t reason=%q", ok, reason)
 				return
 			}
-			if ok || reason != tc.want {
-				t.Fatalf("expected ineligible reason %q, got ok=%t reason=%q", tc.want, ok, reason)
-			}
+			testkit.Requiref(t, !(ok || reason != tc.want), "expected ineligible reason %q, got ok=%t reason=%q", tc.want, ok, reason)
 		})
 	}
 }
@@ -301,14 +298,10 @@ func TestLostImageRepairWaitsForVerifiedSource(t *testing.T) {
 			}
 			restored, err := stateStore.GetImage(image.ID, "", true)
 			mustNoErr(t, err)
-			if restored.LifecycleState != model.ImageLifecycleAvailable {
-				t.Fatalf("verified source did not restore image: %s", restored.LifecycleState)
-			}
+			testkit.Requiref(t, restored.LifecycleState == model.ImageLifecycleAvailable, "verified source did not restore image: %s", restored.LifecycleState)
 			tasks, err = stateStore.ListNodeUpdateTasks("", true, "", "")
 			mustNoErr(t, err)
-			if len(tasks) != 1 || tasks[0].Status != model.NodeUpdateTaskStatusPending || tasks[0].NodeUpdaterID != updater.ID || tasks[0].Payload["source_replica_id"] != source.ID {
-				t.Fatalf("expected one stable pending repair with verified source, got %+v", tasks)
-			}
+			testkit.Requiref(t, !(len(tasks) != 1 || tasks[0].Status != model.NodeUpdateTaskStatusPending || tasks[0].NodeUpdaterID != updater.ID || tasks[0].Payload["source_replica_id"] != source.ID), "expected one stable pending repair with verified source, got %+v", tasks)
 		})
 	}
 }

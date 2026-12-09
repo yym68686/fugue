@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"fugue/internal/declarativerelease"
+	"fugue/internal/testkit"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
@@ -45,16 +46,10 @@ func TestDNSCodeReplacementRequiresTransportHandoff(t *testing.T) {
 			cluster := backendGuardTestCluster(t, objects, list, identity.Namespace, scenario == "transport unavailable")
 			err := cluster.requireUnselectedDNSBackend(context.Background(), identity, workload)
 			blocked := scenario == "selected" || scenario == "transport unavailable" || scenario == "truncated services"
-			if (err != nil) != blocked {
-				t.Fatalf("blocked=%v: %v", blocked, err)
-			}
-			if scenario == "selected" && !strings.Contains(err.Error(), "handoff") {
-				t.Fatal("missing concrete recovery instruction", err)
-			}
+			testkit.Requiref(t, (err != nil) == blocked, "blocked=%v: %v", blocked, err)
+			testkit.Require(t, !(scenario == "selected" && !strings.Contains(err.Error(), "handoff")), "missing concrete recovery instruction", err)
 			for _, action := range cluster.resources.(*dynamicfake.FakeDynamicClient).Actions() {
-				if action.GetVerb() != "get" {
-					t.Fatal("preflight wrote cluster state", action)
-				}
+				testkit.Require(t, action.GetVerb() == "get", "preflight wrote cluster state", action)
 			}
 		})
 	}
@@ -91,16 +86,10 @@ func TestIndependentFrontReplacementRequiresPublicTransportHandoff(t *testing.T)
 			cluster := backendGuardTestCluster(t, objects, list, identity.Namespace, scenario == "transport unavailable")
 			err := cluster.requireUnselectedDNSBackend(context.Background(), identity, workload)
 			blocked := scenario == "selected" || scenario == "transport unavailable" || scenario == "truncated services"
-			if (err != nil) != blocked {
-				t.Fatalf("blocked=%v: %v", blocked, err)
-			}
-			if scenario == "selected" && !strings.Contains(err.Error(), "handoff") {
-				t.Fatal("missing concrete recovery instruction", err)
-			}
+			testkit.Requiref(t, (err != nil) == blocked, "blocked=%v: %v", blocked, err)
+			testkit.Require(t, !(scenario == "selected" && !strings.Contains(err.Error(), "handoff")), "missing concrete recovery instruction", err)
 			for _, action := range cluster.resources.(*dynamicfake.FakeDynamicClient).Actions() {
-				if action.GetVerb() != "get" {
-					t.Fatal("preflight wrote cluster state", action)
-				}
+				testkit.Require(t, action.GetVerb() == "get", "preflight wrote cluster state", action)
 			}
 		})
 	}
@@ -109,15 +98,11 @@ func TestIndependentFrontReplacementRequiresPublicTransportHandoff(t *testing.T)
 func backendGuardTestCluster(t *testing.T, objects []runtime.Object, services map[string]any, namespace string, unavailable bool) *kubectlCluster {
 	t.Helper()
 	raw, err := json.Marshal(services)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	return &kubectlCluster{
 		kubectl: "kubectl", resources: dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), objects...), readAttempts: 1,
 		readCommand: func(_ context.Context, input []byte, binary string, args ...string) ([]byte, error) {
-			if binary != "kubectl" || len(input) != 0 || !slices.Equal(args, []string{"get", "services", "-n", namespace, "-o", "json"}) {
-				t.Fatalf("unexpected transport guard command: %s %q", binary, args)
-			}
+			testkit.Requiref(t, !(binary != "kubectl" || len(input) != 0 || !slices.Equal(args, []string{"get", "services", "-n", namespace, "-o", "json"})), "unexpected transport guard command: %s %q", binary, args)
 			if unavailable {
 				return nil, errors.New("service list unavailable")
 			}

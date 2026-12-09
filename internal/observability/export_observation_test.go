@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/testkit"
 	"net"
 	"reflect"
 	"strings"
@@ -34,9 +35,7 @@ func exportObservationRows(t *testing.T, p *Pipeline) map[string]exportAttemptSn
 	value, err := p.DiagnosticExports(t.Context())
 	mustNoErr(t, err)
 	snapshot := value.(exportObservationSnapshot)
-	if snapshot.Schema != "fugue.telemetry-export-observation/v1" || len(snapshot.Exporters) != 5 || snapshot.ObservedAt.IsZero() {
-		t.Fatal("invalid bounded snapshot", snapshot)
-	}
+	testkit.Require(t, !(snapshot.Schema != "fugue.telemetry-export-observation/v1" || len(snapshot.Exporters) != 5 || snapshot.ObservedAt.IsZero()), "invalid bounded snapshot", snapshot)
 	rows := map[string]exportAttemptSnapshot{}
 	for _, row := range snapshot.Exporters {
 		rows[row.Exporter] = row
@@ -62,30 +61,22 @@ func TestExportObservationsClassifyWithoutChangingResultsOrInputs(t *testing.T) 
 			events := []Event{{Kind: EventKindLog, Message: "private payload", Attributes: map[string]string{"private": "private value"}}}
 			before, _ := json.Marshal(events)
 			exporter := exportObservationTestExporter{name: "private dynamic name", run: func(received context.Context, receivedEvents []Event) error {
-				if received != ctx || &receivedEvents[0] != &events[0] {
-					t.Fatal("observation changed the context or batch identity")
-				}
+				testkit.Require(t, !(received != ctx || &receivedEvents[0] != &events[0]), "observation changed the context or batch identity")
 				return tc.err
 			}}
 			if got := p.exportObservations.export(ctx, exporter, events, 2); got != tc.err {
 				t.Fatal("observation changed the returned error")
 			}
 			row := exportObservationRows(t, p)["other"]
-			if row.Started != 1 || row.Completed != 1 || row.Retries != 1 || row.Inflight != 0 || row.AttemptEvents != 1 || row.LastStartedAt == nil || row.LastFinishedAt == nil || row.LastFinishedAt.Before(*row.LastStartedAt) || row.TotalNanos != row.MaxNanos {
-				t.Fatal("incorrect attempt counters", row)
-			}
+			testkit.Require(t, !(row.Started != 1 || row.Completed != 1 || row.Retries != 1 || row.Inflight != 0 || row.AttemptEvents != 1 || row.LastStartedAt == nil || row.LastFinishedAt == nil || row.LastFinishedAt.Before(*row.LastStartedAt) || row.TotalNanos != row.MaxNanos), "incorrect attempt counters", row)
 			outcomes := map[string]uint64{"success": row.Success, "failed": row.Failed, "deadline": row.Deadline, "canceled": row.Canceled, "timeout": row.Timeout}
 			for name, count := range outcomes {
-				if (name == tc.name && count != 1) || (name != tc.name && count != 0) {
-					t.Fatal("incorrect fixed error classification", outcomes)
-				}
+				testkit.Require(t, !((name == tc.name && count != 1) || (name != tc.name && count != 0)), "incorrect fixed error classification", outcomes)
 			}
 			after, _ := json.Marshal(events)
 			value, _ := p.DiagnosticExports(ctx)
 			raw, _ := json.Marshal(value)
-			if string(before) != string(after) || strings.Contains(string(raw), "private") || len(raw) > 4096 {
-				t.Fatal("diagnostic mutated inputs, leaked private material or exceeded fixed bound")
-			}
+			testkit.Require(t, !(string(before) != string(after) || strings.Contains(string(raw), "private") || len(raw) > 4096), "diagnostic mutated inputs, leaked private material or exceeded fixed bound")
 		})
 	}
 	var disabled *exportObservations
@@ -111,13 +102,9 @@ func TestExportObservationsExposeInflightAndRespectSnapshotCancellation(t *testi
 	row := exportObservationRows(t, p)["logs"]
 	close(release)
 	mustNoErr(t, <-done)
-	if row.Started != 1 || row.Completed != 0 || row.Inflight != 1 || row.AttemptEvents != 2 || row.LastStartedAt == nil || row.LastFinishedAt != nil {
-		t.Fatal("unfinished attempt was hidden", row)
-	}
+	testkit.Require(t, !(row.Started != 1 || row.Completed != 0 || row.Inflight != 1 || row.AttemptEvents != 2 || row.LastStartedAt == nil || row.LastFinishedAt != nil), "unfinished attempt was hidden", row)
 	row = exportObservationRows(t, p)["logs"]
-	if row.Completed != 1 || row.Inflight != 0 || row.Success != 1 || row.LastFinishedAt == nil {
-		t.Fatal("completion was not observed", row)
-	}
+	testkit.Require(t, !(row.Completed != 1 || row.Inflight != 0 || row.Success != 1 || row.LastFinishedAt == nil), "completion was not observed", row)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if value, err := p.DiagnosticExports(ctx); !errors.Is(err, context.Canceled) || value != nil {
@@ -142,9 +129,7 @@ func TestExportObservationsPreserveMultiRetryAndSinglePipelineSemantics(t *testi
 			}
 			rows := exportObservationRows(t, p)
 			row := rows["analytics"]
-			if row.Started != 2 || row.Completed != 2 || row.AttemptEvents != 2 || row.Retries != 1 || row.Failed != 1 || row.Success != 1 {
-				t.Fatal("retry evidence missing", row)
-			}
+			testkit.Require(t, !(row.Started != 2 || row.Completed != 2 || row.AttemptEvents != 2 || row.Retries != 1 || row.Failed != 1 || row.Success != 1), "retry evidence missing", row)
 			if multi && (rows["metrics"].Started != 1 || rows["metrics"].Retries != 0) {
 				t.Fatal("successful exporter was retried", rows["metrics"])
 			}
@@ -160,9 +145,7 @@ func TestExportObservationsPreservePerExporterTimeoutAndDirectExport(t *testing.
 		t.Fatal("per-exporter timeout changed", err, fast.lastErr)
 	}
 	rows := exportObservationRows(t, p)
-	if rows["metrics"].Deadline != 1 || rows["analytics"].Success != 1 {
-		t.Fatal(rows)
-	}
+	testkit.Require(t, !(rows["metrics"].Deadline != 1 || rows["analytics"].Success != 1), rows)
 	privateErr := errors.New("private export error")
 	direct := MultiExporter{exporters: []Exporter{exportObservationTestExporter{name: "noop", run: func(context.Context, []Event) error { return privateErr }}}, observations: &p.exportObservations}
 	if err := direct.Export(t.Context(), nil); !errors.Is(err, privateErr) {
@@ -189,15 +172,11 @@ func TestExportObservationsBoundedConcurrentSnapshotsOwnTheirValues(t *testing.T
 	}
 	wg.Wait()
 	row := exportObservationRows(t, p)["other"]
-	if row.Started != 800 || row.Completed != 800 || row.Success != 800 || row.Inflight != 0 || row.MaxNanos > row.TotalNanos {
-		t.Fatal(row)
-	}
+	testkit.Require(t, !(row.Started != 800 || row.Completed != 800 || row.Success != 800 || row.Inflight != 0 || row.MaxNanos > row.TotalNanos), row)
 	before, _ := p.DiagnosticExports(t.Context())
 	changed := before.(exportObservationSnapshot)
 	changed.Exporters[4].Exporter = "private replacement"
 	*changed.Exporters[4].LastStartedAt = time.Time{}
 	after, _ := p.DiagnosticExports(t.Context())
-	if reflect.DeepEqual(changed, after) || exportObservationRows(t, p)["other"].LastStartedAt.IsZero() {
-		t.Fatal("snapshot mutation contaminated recorder")
-	}
+	testkit.Require(t, !(reflect.DeepEqual(changed, after) || exportObservationRows(t, p)["other"].LastStartedAt.IsZero()), "snapshot mutation contaminated recorder")
 }

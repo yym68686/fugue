@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func autoMemoryBackoffFixture() (time.Time, []model.Operation, []string, map[string]ManagedPostgresAutoMemoryBackoff) {
@@ -53,9 +54,7 @@ func autoMemoryBackoffFixture() (time.Time, []model.Operation, []string, map[str
 func assertAutoMemoryBackoffs(t *testing.T, s *Store, now time.Time, ids []string, want map[string]ManagedPostgresAutoMemoryBackoff) {
 	t.Helper()
 	got, err := s.ManagedPostgresAutoMemoryBackoffs(context.Background(), "tenant-a", "app-a", ids, now)
-	if err != nil || !reflect.DeepEqual(want, got) {
-		t.Fatalf("backoffs = %#v, %v; want %#v", got, err, want)
-	}
+	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(want, got)), "backoffs = %#v, %v; want %#v", got, err, want)
 }
 
 func TestManagedPostgresAutoMemoryBackoffsPostgres(t *testing.T) {
@@ -64,9 +63,7 @@ func TestManagedPostgresAutoMemoryBackoffsPostgres(t *testing.T) {
 		t.Skip("requires a disposable PostgreSQL database")
 	}
 	u, err := url.Parse(address)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("requires a disposable loopback fugue_test database")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires a disposable loopback fugue_test database")
 	db, err := sql.Open("pgx", address)
 	mustNoErr(t, err)
 	defer db.Close()

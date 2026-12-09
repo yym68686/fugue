@@ -12,6 +12,7 @@ import (
 	"fugue/internal/declarativerelease"
 	"fugue/internal/edgegroupfront"
 	"fugue/internal/releaseguardian"
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -32,16 +33,12 @@ func TestNodeLocalCapacityRecoveryUsesExactCompletedRollback(t *testing.T) {
 		Expected: previous, Candidate: edgegroupfront.ActivationRepairRelease{Slot: "b", BundleGeneration: "test.p2.r1", WorkerSourceCommit: strings.Repeat("f", 40), WorkerImageDigest: digest("f")},
 		CreatedAt: start.Add(time.Second),
 	}).Seal()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	state := previous
 	state.Generation, state.PreviousSlot, state.Operation, state.RollbackOfGeneration = 13, "b", edgegroupfront.ActivationOperationRollback, 12
 	state.Reason, state.UpdatedAt = "restore node Worker using journal "+j.Digest, start.Add(2*time.Second)
 	receipt := releaseguardian.NodeWorkerResult{Schema: "edge-node-worker-result/v1", JournalDigest: j.Digest, Outcome: "reverted", Activation: state}
-	if !receipt.MatchesJournal(j) {
-		t.Fatal("synthetic rollback must be a real Guardian outcome")
-	}
+	testkit.Require(t, receipt.MatchesJournal(j), "synthetic rollback must be a real Guardian outcome")
 	promoted := previous
 	promoted.Generation, promoted.ActiveSlot, promoted.PreviousSlot = 12, "b", "a"
 	promoted.Operation, promoted.Reason, promoted.UpdatedAt = edgegroupfront.ActivationOperationPromote, "advance node Worker using journal "+j.Digest, start.Add(2*time.Second)
@@ -51,14 +48,10 @@ func TestNodeLocalCapacityRecoveryUsesExactCompletedRollback(t *testing.T) {
 			Held:  releaseguardian.NodeWorkerConnection{FrontUID: j.Recipient.PodUID, ID: "retained", StartedAt: j.CreatedAt, Slot: "a", Target: "192.0.2.1:18443"},
 			Fresh: releaseguardian.NodeWorkerConnection{FrontUID: j.Recipient.PodUID, ID: "fresh", StartedAt: promoted.UpdatedAt, Slot: "b", Target: "192.0.2.1:38443"},
 		}}
-	if !promotion.MatchesJournal(j) {
-		t.Fatal("synthetic cutover must be a real Guardian outcome")
-	}
+	testkit.Require(t, promotion.MatchesJournal(j), "synthetic cutover must be a real Guardian outcome")
 	record := func(name, kind, key string, data any) corev1.ConfigMap {
 		raw, err := declarativerelease.CanonicalJSON(data)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		immutable := true
 		return corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: name, UID: "fixture-uid", ResourceVersion: "1", Labels: map[string]string{
 			"app.kubernetes.io/managed-by": "fugue-release-guardian", "fugue.pro/authority-store": "true", "fugue.pro/group": group,
@@ -71,9 +64,7 @@ func TestNodeLocalCapacityRecoveryUsesExactCompletedRollback(t *testing.T) {
 		name := releaseguardian.FrontRepairFenceName(group)
 		cm := record(name, "node-worker-journal", "journal.json", j)
 		journal, err := json.Marshal(j)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		cm.Data["journal.json"] = string(journal)
 		kube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			if req.URL.Path != base+"/configmaps/"+name {

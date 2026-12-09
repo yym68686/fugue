@@ -12,6 +12,7 @@ import (
 
 	"fugue/internal/runtime"
 
+	"fugue/internal/testkit"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 )
@@ -25,15 +26,11 @@ func TestManagedAppChildAuditLiveKubernetes(t *testing.T) {
 	}
 	raw, err := clientcmd.LoadFromFile(path)
 	mustNoErr(t, err)
-	if !strings.HasPrefix(raw.CurrentContext, "kind-fugue-audit-") {
-		t.Fatal("refusing non-test Kubernetes context")
-	}
+	testkit.Require(t, strings.HasPrefix(raw.CurrentContext, "kind-fugue-audit-"), "refusing non-test Kubernetes context")
 	config, err := clientcmd.NewDefaultClientConfig(*raw, &clientcmd.ConfigOverrides{}).ClientConfig()
 	mustNoErr(t, err)
 	endpoint, err := url.Parse(config.Host)
-	if err != nil || endpoint.Hostname() != "127.0.0.1" {
-		t.Fatal("refusing non-loopback test Kubernetes endpoint")
-	}
+	testkit.Require(t, !(err != nil || endpoint.Hostname() != "127.0.0.1"), "refusing non-loopback test Kubernetes endpoint")
 	httpClient, err := rest.HTTPClientFor(config)
 	mustNoErr(t, err)
 	c := &kubeClient{baseURL: config.Host, client: httpClient, bearerToken: config.BearerToken}
@@ -91,12 +88,8 @@ func TestManagedAppChildAuditLiveKubernetes(t *testing.T) {
 		t.Fatalf("external drift was not repaired: %s", got)
 	}
 	currentDeploy, _, err := c.getRawObject(ctx, deploymentPath)
-	if err != nil || !managedAppChildSpecEqual(currentDeploy, deploy) {
-		t.Fatalf("deployment did not converge: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || !managedAppChildSpecEqual(currentDeploy, deploy)), "deployment did not converge: %v", err)
 	currentService, _, err := c.getRawObject(ctx, servicePath)
-	if err != nil || !managedAppChildSpecEqual(currentService, service) ||
-		nestedObjectValue(before, "spec", "clusterIP") != nestedObjectValue(currentService, "spec", "clusterIP") {
-		t.Fatalf("service did not converge with original allocation: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || !managedAppChildSpecEqual(currentService, service) ||
+		nestedObjectValue(before, "spec", "clusterIP") != nestedObjectValue(currentService, "spec", "clusterIP")), "service did not converge with original allocation: %v", err)
 }

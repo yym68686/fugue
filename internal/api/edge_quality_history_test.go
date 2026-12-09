@@ -12,6 +12,7 @@ import (
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 // Exercise the real verified compiler-input storage/read boundary. A missing
@@ -30,9 +31,7 @@ func TestHistoricalQualityDoesNotUpgradeLearningToMeasured(t *testing.T) {
 	current.Policy = edgequality.DefaultPairedContinuityPolicy()
 	current.CapturedAt = current.CapturedAt.Add(48 * time.Hour)
 	s.bindHistoricalQualityEvidence(context.Background(), &current, "dns-a")
-	if current.HistoricalEvidence != nil {
-		t.Fatal("learning was upgraded to historical measurement")
-	}
+	testkit.Require(t, current.HistoricalEvidence == nil, "learning was upgraded to historical measurement")
 }
 
 func historicalBoundReceiptFixture(t *testing.T) edgequality.Receipt {
@@ -62,17 +61,13 @@ func historicalBoundReceiptFixture(t *testing.T) edgequality.Receipt {
 		}
 	}
 	var actual dnsserver.DNSDecisionReceipt
-	if json.Unmarshal(snapshot.ActualDNSReceipt, &actual) != nil {
-		t.Fatal("actual DNS")
-	}
+	testkit.Require(t, json.Unmarshal(snapshot.ActualDNSReceipt, &actual) == nil, "actual DNS")
 	snapshot.Observations = nil
 	mustNoErr(t, bindPhysicalQualityDNS(&snapshot, actual))
 	receipt, err := edgequality.Capture(snapshot)
 	mustNoErr(t, err)
 	selection, err := compileBoundPhysicalQualitySelection(receipt, now)
-	if err != nil || selection.QualityState != "measured" {
-		t.Fatal("historical fixture not measured", selection, err)
-	}
+	testkit.Require(t, !(err != nil || selection.QualityState != "measured"), "historical fixture not measured", selection, err)
 	return receipt
 }
 
@@ -89,12 +84,8 @@ func TestHistoricalQualityLoadsVerifiedOriginalAcrossPolicyMigration(t *testing.
 		current.Policy = edgequality.DefaultPairedContinuityPolicy()
 		current.CapturedAt = current.CapturedAt.Add(48 * time.Hour)
 		s.bindHistoricalQualityEvidence(context.Background(), &current, "dns-a")
-		if (current.HistoricalEvidence != nil) != (scope == "global") {
-			t.Fatal("history lost on policy migration or crossed scope", scope)
-		}
-		if current.HistoricalEvidence != nil && (current.HistoricalEvidence.Receipt.Digest != receipt.Digest || !current.HistoricalEvidence.Selection.CapturedAt.Equal(selection.CapturedAt)) {
-			t.Fatal("original evidence renewed")
-		}
+		testkit.Require(t, (current.HistoricalEvidence != nil) == (scope == "global"), "history lost on policy migration or crossed scope", scope)
+		testkit.Require(t, !(current.HistoricalEvidence != nil && (current.HistoricalEvidence.Receipt.Digest != receipt.Digest || !current.HistoricalEvidence.Selection.CapturedAt.Equal(selection.CapturedAt))), "original evidence renewed")
 	}
 }
 
@@ -127,9 +118,7 @@ func TestHistoricalQualityRequestAdmissionDoesNotRepeatColdReadInLiveWindow(t *t
 			runtimeErr := s.checkQualityInputSource(ctx, selected)
 			originalErr := s.checkOriginalQualityInputSource(ctx, selected)
 			wantRuntime := scenario == "admitted" || scenario == "original unavailable"
-			if (runtimeErr == nil) != wantRuntime || (originalErr == nil) != (scenario == "admitted") {
-				t.Fatal("request admission repeated cold reads or widened authority", runtimeErr, originalErr)
-			}
+			testkit.Require(t, !((runtimeErr == nil) != wantRuntime || (originalErr == nil) != (scenario == "admitted")), "request admission repeated cold reads or widened authority", runtimeErr, originalErr)
 		})
 	}
 }

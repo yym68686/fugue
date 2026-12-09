@@ -18,6 +18,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/remotecommand"
 )
@@ -104,12 +105,8 @@ func TestAppFilesystemFailsClosedWithoutIsolationCapability(t *testing.T) {
 				t.Fatalf("unsafe filesystem request was not rejected: %d %s", response.Code, response.Body.String())
 			}
 			requestID := response.Header().Get("X-Request-ID")
-			if !validAuditRequestID(requestID) {
-				t.Fatal("rejected request did not include a valid audit request ID")
-			}
-			if strings.Contains(response.Body.String(), "private-request-content") {
-				t.Fatal("filesystem response disclosed request file content")
-			}
+			testkit.Require(t, validAuditRequestID(requestID), "rejected request did not include a valid audit request ID")
+			testkit.Require(t, !strings.Contains(response.Body.String(), "private-request-content"), "filesystem response disclosed request file content")
 			lookup := mustJSONRequest(t, server, http.MethodGet, "/v1/audit-events?request_id="+url.QueryEscape(requestID), apiKey, nil, http.StatusOK)
 			var result struct {
 				Events []model.AuditEvent `json:"audit_events"`
@@ -121,9 +118,7 @@ func TestAppFilesystemFailsClosedWithoutIsolationCapability(t *testing.T) {
 				result.Events[0].Metadata["http_status"] != strconv.Itoa(http.StatusServiceUnavailable) {
 				t.Fatalf("rejected request was not completely audited: %+v", result.Events)
 			}
-			if strings.Contains(lookup.Body.String(), "private-request-content") {
-				t.Fatal("filesystem request content was written to audit")
-			}
+			testkit.Require(t, !strings.Contains(lookup.Body.String(), "private-request-content"), "filesystem request content was written to audit")
 		})
 	}
 }
@@ -139,9 +134,7 @@ func TestAppFilesystemTreeAndReadUseWorkspaceSidecar(t *testing.T) {
 	pod.Status.Phase = "Running"
 
 	server.newFilesystemPodLister = func(namespace string) (filesystemPodLister, error) {
-		if namespace == "" {
-			t.Fatal("expected namespace")
-		}
+		testkit.Require(t, namespace != "", "expected namespace")
 		return fakeFilesystemPodLister{pods: []kubePodInfo{pod}}, nil
 	}
 
@@ -165,12 +158,8 @@ func TestAppFilesystemTreeAndReadUseWorkspaceSidecar(t *testing.T) {
 		Entries []appFilesystemEntry `json:"entries"`
 	}
 	mustDecodeJSON(t, recorder, &treeResponse)
-	if treeResponse.Pod != "demo-pod" {
-		t.Fatalf("expected pod demo-pod, got %q", treeResponse.Pod)
-	}
-	if treeResponse.Path != "/workspace" {
-		t.Fatalf("expected workspace root path, got %q", treeResponse.Path)
-	}
+	testkit.Requiref(t, treeResponse.Pod == "demo-pod", "expected pod demo-pod, got %q", treeResponse.Pod)
+	testkit.Requiref(t, treeResponse.Path == "/workspace", "expected workspace root path, got %q", treeResponse.Path)
 	if len(treeResponse.Entries) != 2 {
 		t.Fatalf("expected 2 filesystem entries, got %d", len(treeResponse.Entries))
 	}
@@ -191,18 +180,10 @@ func TestAppFilesystemTreeAndReadUseWorkspaceSidecar(t *testing.T) {
 		Mode     int32  `json:"mode"`
 	}
 	mustDecodeJSON(t, recorder, &fileResponse)
-	if fileResponse.Content != "hello" {
-		t.Fatalf("expected file content hello, got %q", fileResponse.Content)
-	}
-	if fileResponse.Encoding != "utf-8" {
-		t.Fatalf("expected utf-8 encoding, got %q", fileResponse.Encoding)
-	}
-	if fileResponse.Size != 5 {
-		t.Fatalf("expected file size 5, got %d", fileResponse.Size)
-	}
-	if fileResponse.Mode != 0o644 {
-		t.Fatalf("expected file mode 0644, got %o", fileResponse.Mode)
-	}
+	testkit.Requiref(t, fileResponse.Content == "hello", "expected file content hello, got %q", fileResponse.Content)
+	testkit.Requiref(t, fileResponse.Encoding == "utf-8", "expected utf-8 encoding, got %q", fileResponse.Encoding)
+	testkit.Requiref(t, fileResponse.Size == 5, "expected file size 5, got %d", fileResponse.Size)
+	testkit.Requiref(t, fileResponse.Mode == 0o644, "expected file mode 0644, got %o", fileResponse.Mode)
 	if len(runner.calls) != 2 {
 		t.Fatalf("expected 2 filesystem exec calls, got %d", len(runner.calls))
 	}
@@ -276,12 +257,8 @@ func TestAppFilesystemWriteDirectoryAndDelete(t *testing.T) {
 		Mode int32  `json:"mode"`
 	}
 	mustDecodeJSON(t, recorder, &writeResponse)
-	if writeResponse.Path != "/workspace/notes/hello.txt" {
-		t.Fatalf("unexpected written path %q", writeResponse.Path)
-	}
-	if writeResponse.Mode != 0o640 {
-		t.Fatalf("expected written file mode 0640, got %o", writeResponse.Mode)
-	}
+	testkit.Requiref(t, writeResponse.Path == "/workspace/notes/hello.txt", "unexpected written path %q", writeResponse.Path)
+	testkit.Requiref(t, writeResponse.Mode == 0o640, "expected written file mode 0640, got %o", writeResponse.Mode)
 
 	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/filesystem/directory", apiKey, map[string]any{
 		"path":    "/workspace/assets",
@@ -323,21 +300,15 @@ func TestAppFilesystemMutationAuditLookupAndFailure(t *testing.T) {
 	lookup := func(response *httptest.ResponseRecorder) []model.AuditEvent {
 		t.Helper()
 		id := response.Header().Get("X-Request-ID")
-		if !validAuditRequestID(id) {
-			t.Fatal("response did not include a valid audit request ID")
-		}
+		testkit.Require(t, validAuditRequestID(id), "response did not include a valid audit request ID")
 		result := mustJSONRequest(t, server, http.MethodGet, "/v1/audit-events?request_id="+url.QueryEscape(id), apiKey, nil, http.StatusOK)
-		if strings.Contains(result.Body.String(), body["content"]) || strings.Contains(result.Body.String(), apiKey) {
-			t.Fatal("sensitive content written to audit")
-		}
+		testkit.Require(t, !(strings.Contains(result.Body.String(), body["content"]) || strings.Contains(result.Body.String(), apiKey)), "sensitive content written to audit")
 		var found struct {
 			Events []model.AuditEvent `json:"audit_events"`
 		}
 		mustDecodeJSON(t, result, &found)
 		for _, event := range found.Events {
-			if event.TargetID != app.ID || event.ActorID == "" || event.Metadata["authorization"] != "tenant_scope:app.write" || event.Metadata["request_id"] != id {
-				t.Fatalf("incorrect audit context: %+v", event)
-			}
+			testkit.Requiref(t, !(event.TargetID != app.ID || event.ActorID == "" || event.Metadata["authorization"] != "tenant_scope:app.write" || event.Metadata["request_id"] != id), "incorrect audit context: %+v", event)
 		}
 		return found.Events
 	}
@@ -345,9 +316,7 @@ func TestAppFilesystemMutationAuditLookupAndFailure(t *testing.T) {
 	runner := &fakeFilesystemExecRunner{outputs: [][]byte{[]byte("1\t644\t1700000000")}}
 	server.filesystemExecRunner = runner
 	server.filesystemAuditAppend = func(event model.AuditEvent) error {
-		if len(runner.calls) != 0 {
-			t.Fatal("dispatch began before audit start was persisted")
-		}
+		testkit.Require(t, len(runner.calls) == 0, "dispatch began before audit start was persisted")
 		return storeDown
 	}
 	response := performJSONRequest(t, server, http.MethodPut, endpoint, apiKey, body)
@@ -356,9 +325,7 @@ func TestAppFilesystemMutationAuditLookupAndFailure(t *testing.T) {
 	}
 	server.filesystemAuditAppend = func(event model.AuditEvent) error {
 		if strings.HasSuffix(event.Action, ".started") {
-			if len(runner.calls) != 0 {
-				t.Fatal("dispatch began before audit start was persisted")
-			}
+			testkit.Require(t, len(runner.calls) == 0, "dispatch began before audit start was persisted")
 			return st.AppendAuditEvent(event)
 		}
 		return storeDown
@@ -408,15 +375,9 @@ func TestAppFilesystemUsesAppContainerOutsideWorkspace(t *testing.T) {
 		WorkspaceRoot string `json:"workspace_root"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.Path != "/etc/passwd" {
-		t.Fatalf("unexpected path %q", response.Path)
-	}
-	if response.WorkspaceRoot != "/" {
-		t.Fatalf("expected filesystem root /, got %q", response.WorkspaceRoot)
-	}
-	if response.Content != "root-entry" {
-		t.Fatalf("unexpected file content %q", response.Content)
-	}
+	testkit.Requiref(t, response.Path == "/etc/passwd", "unexpected path %q", response.Path)
+	testkit.Requiref(t, response.WorkspaceRoot == "/", "expected filesystem root /, got %q", response.WorkspaceRoot)
+	testkit.Requiref(t, response.Content == "root-entry", "unexpected file content %q", response.Content)
 	if len(runner.calls) != 1 {
 		t.Fatalf("expected 1 filesystem exec call, got %d", len(runner.calls))
 	}
@@ -455,12 +416,8 @@ func TestAppFilesystemSupportsAppsWithoutPersistentWorkspace(t *testing.T) {
 		Entries       []appFilesystemEntry `json:"entries"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.Path != "/" {
-		t.Fatalf("expected root path /, got %q", response.Path)
-	}
-	if response.WorkspaceRoot != "/" {
-		t.Fatalf("expected filesystem root /, got %q", response.WorkspaceRoot)
-	}
+	testkit.Requiref(t, response.Path == "/", "expected root path /, got %q", response.Path)
+	testkit.Requiref(t, response.WorkspaceRoot == "/", "expected filesystem root /, got %q", response.WorkspaceRoot)
 	if len(response.Entries) != 1 || response.Entries[0].Path != "/app" {
 		t.Fatalf("unexpected filesystem entries %#v", response.Entries)
 	}
@@ -519,9 +476,7 @@ func TestAppFilesystemExecUnavailableReturnsServiceUnavailable(t *testing.T) {
 		Error string `json:"error"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.Error != "filesystem access is not available in the api runtime" {
-		t.Fatalf("unexpected error message %q", response.Error)
-	}
+	testkit.Requiref(t, response.Error == "filesystem access is not available in the api runtime", "unexpected error message %q", response.Error)
 }
 
 func TestAppFilesystemPrefersReadyFilesystemContainer(t *testing.T) {
@@ -594,9 +549,7 @@ func TestAppFilesystemReturnsConflictWhenFilesystemContainerIsNotReady(t *testin
 		Error string `json:"error"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if !strings.Contains(strings.ToLower(response.Error), "not ready") {
-		t.Fatalf("expected not ready error, got %q", response.Error)
-	}
+	testkit.Requiref(t, strings.Contains(strings.ToLower(response.Error), "not ready"), "expected not ready error, got %q", response.Error)
 }
 
 func TestRunAppFilesystemMutationDoesNotReplay(t *testing.T) {
@@ -615,9 +568,7 @@ func TestRunAppFilesystemMutationDoesNotReplay(t *testing.T) {
 			server := &Server{filesystemExecRunner: runner}
 			_, err := server.runAppFilesystemMutation(context.Background(), appFilesystemTarget{}, tc.data, tc.name)
 			var apiError *filesystemAPIError
-			if !errors.As(err, &apiError) || !strings.Contains(apiError.Message, "outcome is unknown") {
-				t.Fatalf("want explicit unknown outcome, got %v", err)
-			}
+			testkit.Requiref(t, !(!errors.As(err, &apiError) || !strings.Contains(apiError.Message, "outcome is unknown")), "want explicit unknown outcome, got %v", err)
 			if len(runner.calls) != 1 || !runner.calls[0].mutation {
 				t.Fatalf("want one mutation dispatch, got %+v", runner.calls)
 			}
@@ -625,9 +576,7 @@ func TestRunAppFilesystemMutationDoesNotReplay(t *testing.T) {
 			writeFilesystemError(response, err)
 			var body httpx.ErrorResponse
 			mustDecodeJSON(t, response, &body)
-			if response.Code != http.StatusConflict || body.Code != "filesystem_outcome_unknown" || body.Retryable {
-				t.Fatalf("must not advertise the unknown operation as retryable: %d %+v", response.Code, body)
-			}
+			testkit.Requiref(t, !(response.Code != http.StatusConflict || body.Code != "filesystem_outcome_unknown" || body.Retryable), "must not advertise the unknown operation as retryable: %d %+v", response.Code, body)
 		})
 	}
 }
@@ -718,12 +667,8 @@ func TestMapFilesystemExecErrorClassifiesTransientFailures(t *testing.T) {
 			t.Parallel()
 			err := mapFilesystemExecError(errors.New(tc.message))
 			var apiErr *filesystemAPIError
-			if !errors.As(err, &apiErr) {
-				t.Fatalf("expected filesystemAPIError, got %T", err)
-			}
-			if apiErr.StatusCode != tc.statusCode {
-				t.Fatalf("expected status %d, got %d", tc.statusCode, apiErr.StatusCode)
-			}
+			testkit.Requiref(t, errors.As(err, &apiErr), "expected filesystemAPIError, got %T", err)
+			testkit.Requiref(t, apiErr.StatusCode == tc.statusCode, "expected status %d, got %d", tc.statusCode, apiErr.StatusCode)
 		})
 	}
 }
@@ -756,15 +701,9 @@ func TestAppFilesystemReadsPersistentStorageFileMountViaSidecar(t *testing.T) {
 		Content       string `json:"content"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.Path != "/home/api.yaml" {
-		t.Fatalf("unexpected file path %q", response.Path)
-	}
-	if response.WorkspaceRoot != "/home/api.yaml" {
-		t.Fatalf("expected persistent storage root /home/api.yaml, got %q", response.WorkspaceRoot)
-	}
-	if response.Content != "providers: []" {
-		t.Fatalf("unexpected file content %q", response.Content)
-	}
+	testkit.Requiref(t, response.Path == "/home/api.yaml", "unexpected file path %q", response.Path)
+	testkit.Requiref(t, response.WorkspaceRoot == "/home/api.yaml", "expected persistent storage root /home/api.yaml, got %q", response.WorkspaceRoot)
+	testkit.Requiref(t, response.Content == "providers: []", "unexpected file content %q", response.Content)
 	if len(runner.calls) != 1 {
 		t.Fatalf("expected 1 filesystem exec call, got %d", len(runner.calls))
 	}
@@ -800,9 +739,7 @@ func TestCreateAppRejectsDirectSharedPersistentStorage(t *testing.T) {
 			},
 		},
 	})
-	if !errors.Is(err, store.ErrInvalidInput) {
-		t.Fatalf("expected invalid input for disabled shared_project_rwx, got %v", err)
-	}
+	testkit.Requiref(t, errors.Is(err, store.ErrInvalidInput), "expected invalid input for disabled shared_project_rwx, got %v", err)
 }
 
 func setupAppFilesystemTestServer(t *testing.T, withWorkspace bool) (*store.Store, *Server, string, model.App) {

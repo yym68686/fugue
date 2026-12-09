@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestMoveAppProjectMovesOwnedBackingServiceAtomically(t *testing.T) {
@@ -53,9 +54,7 @@ func TestMoveAppProjectMovesOwnedBackingServiceAtomically(t *testing.T) {
 
 	movedApp, err := s.GetApp(app.ID)
 	mustNoErr(t, err)
-	if movedApp.ProjectID == sourceProject.ID {
-		t.Fatalf("expected app to move out of source project, got %s", movedApp.ProjectID)
-	}
+	testkit.Requiref(t, movedApp.ProjectID != sourceProject.ID, "expected app to move out of source project, got %s", movedApp.ProjectID)
 	if len(movedApp.BackingServices) != 1 || movedApp.BackingServices[0].ID != ownedServiceID {
 		t.Fatalf("expected owned service to follow app, got %+v", movedApp.BackingServices)
 	}

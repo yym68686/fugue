@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"fugue/internal/testkit"
 	"net/url"
 	"os"
 	"strings"
@@ -18,13 +19,9 @@ func TestAppReleaseWorkloadMigrationPostgres(t *testing.T) {
 		t.Skip("set FUGUE_TEST_DATABASE_URL for disposable PostgreSQL integration")
 	}
 	u, err := url.Parse(address)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("requires a disposable loopback fugue_test database")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires a disposable loopback fugue_test database")
 	db, err := sql.Open("pgx", address)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer db.Close()
 	schema := fmt.Sprintf("revision_workload_%d", time.Now().UnixNano())
 	if _, err = db.Exec(`CREATE SCHEMA ` + schema); err != nil {
@@ -35,9 +32,7 @@ func TestAppReleaseWorkloadMigrationPostgres(t *testing.T) {
 	q.Set("search_path", schema)
 	u.RawQuery = q.Encode()
 	isolated, err := sql.Open("pgx", u.String())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer isolated.Close()
 	if _, err = isolated.Exec(`CREATE TABLE fugue_app_releases(id text PRIMARY KEY,app_id text NOT NULL,tenant_id text NOT NULL,deployment_name text NOT NULL,status text NOT NULL,
 source_ref text NOT NULL DEFAULT '',resolved_image_ref text NOT NULL DEFAULT '',runtime_id text NOT NULL DEFAULT '',spec_snapshot_json jsonb);
@@ -46,18 +41,14 @@ INSERT INTO fugue_app_releases(id,app_id,tenant_id,deployment_name,status,spec_s
 	}
 	ctx := context.Background()
 	for i := 0; i < 2; i++ {
-		if err := MigrateAppReleaseWorkload(ctx, u.String()); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, MigrateAppReleaseWorkload(ctx, u.String()))
 	}
 	// Old writers omit the new column. Their canonical-target and status
 	// updates remain valid, while the binding survives repeated migrations.
 	if _, err = isolated.Exec(`UPDATE fugue_app_releases SET revision_workload_json='{"deployment_uid":"original","service_uid":"service","operation_id":"operation"}'`); err != nil {
 		t.Fatal(err)
 	}
-	if err := MigrateAppReleaseWorkload(ctx, u.String()); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, MigrateAppReleaseWorkload(ctx, u.String()))
 	// Reapplying the older migration replaces the identity function but
 	// cannot remove the independently added executable-intent guard.
 	legacy := strings.Split(appReleaseWorkloadSQL, "-- A separate additive guard")[0]
@@ -115,7 +106,5 @@ INSERT INTO fugue_app_releases(id,app_id,tenant_id,deployment_name,status,spec_s
 	for n := range results {
 		writes += n
 	}
-	if writes != 1 {
-		t.Fatalf("expected exactly one immutable binding, got %d", writes)
-	}
+	testkit.Requiref(t, writes == 1, "expected exactly one immutable binding, got %d", writes)
 }

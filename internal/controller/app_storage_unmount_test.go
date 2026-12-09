@@ -12,6 +12,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 
+	"fugue/internal/testkit"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
@@ -55,9 +56,7 @@ func TestStorageUnmountPreservesLiveServiceFence(t *testing.T) {
 				mustNoErr(t, err)
 				mustNoErr(t, json.Unmarshal(data, out))
 			}
-			if service.Name == "" || live.Name != name {
-				t.Fatalf("missing canonical workload: %q, %q", live.Name, service.Name)
-			}
+			testkit.Requiref(t, !(service.Name == "" || live.Name != name), "missing canonical workload: %q, %q", live.Name, service.Name)
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/api/v1/namespaces/" + ns + "/services":
@@ -77,15 +76,11 @@ func TestStorageUnmountPreservesLiveServiceFence(t *testing.T) {
 			ctx := context.Background()
 			client := &kubeClient{baseURL: srv.URL, client: srv.Client()}
 			got, err := s.storageUnmountFenceEpoch(ctx, client, app, live)
-			if err != nil || got != epoch {
-				t.Fatalf("expected current fence %q, got %q: %v", epoch, got, err)
-			}
+			testkit.Requiref(t, !(err != nil || got != epoch), "expected current fence %q, got %q: %v", epoch, got, err)
 			desired, err := s.renderStorageUnmountDeployment(candidate, scheduling, live, got)
 			mustNoErr(t, err)
 			podLabels := objectStringMapValue(nestedObjectValue(desired, "spec", "template", "metadata", "labels"))
-			if podLabels[runtime.FugueLabelFenceEpoch] != epoch {
-				t.Fatalf("Pod fence label did not match the lease")
-			}
+			testkit.Requiref(t, podLabels[runtime.FugueLabelFenceEpoch] == epoch, "Pod fence label did not match the lease")
 			mustNoErr(t, verifyStorageUnmountServices(ctx, client, ns, service.Name, podLabels))
 			if epoch != "" {
 				if _, err := s.renderStorageUnmountDeployment(candidate, scheduling, live, ""); err == nil {
@@ -132,9 +127,7 @@ func TestStorageUnmountTrafficProofRequiresExactReadyIdentities(t *testing.T) {
 				endpoints = append(endpoints, endpoint(makePod("unrelated", "10.0.0.3")))
 			}
 			err := matchStorageUnmountEndpoints([]discoveryv1.EndpointSlice{{Endpoints: endpoints}}, ns, []*corev1.Pod{old, candidate})
-			if (err == nil) != (scenario == "ready") {
-				t.Fatalf("unexpected endpoint proof: %v", err)
-			}
+			testkit.Requiref(t, (err == nil) == (scenario == "ready"), "unexpected endpoint proof: %v", err)
 		})
 	}
 }
@@ -149,9 +142,7 @@ func TestStorageUnmountCandidateMustActuallyExcludeTheRemovedMount(t *testing.T)
 		Containers: []corev1.Container{{Name: "app", VolumeMounts: []corev1.VolumeMount{{Name: "persistent",
 			MountPath: mount.Path, SubPath: model.AppPersistentStorageMountSubPath(mount)}}}},
 	}}
-	if !storageUnmountPodMountsMatch(pod, "original", spec, "/config") {
-		t.Fatal("correct mount layout was rejected")
-	}
+	testkit.Require(t, storageUnmountPodMountsMatch(pod, "original", spec, "/config"), "correct mount layout was rejected")
 	wrongPath := pod.DeepCopy()
 	wrongPath.Spec.Containers = append(wrongPath.Spec.Containers, corev1.Container{Name: "unexpected-sidecar",
 		VolumeMounts: []corev1.VolumeMount{{Name: "different-volume", MountPath: "/config"}}})
@@ -160,9 +151,7 @@ func TestStorageUnmountCandidateMustActuallyExcludeTheRemovedMount(t *testing.T)
 	wrongSubpath := pod.DeepCopy()
 	wrongSubpath.Spec.Containers[0].VolumeMounts[0].SubPath = "wrong"
 	for _, p := range []*corev1.Pod{wrongPath, wrongVolume, wrongSubpath} {
-		if storageUnmountPodMountsMatch(p, "original", spec, "/config") {
-			t.Fatal("accepted an unverified live mount layout")
-		}
+		testkit.Require(t, !storageUnmountPodMountsMatch(p, "original", spec, "/config"), "accepted an unverified live mount layout")
 	}
 }
 
@@ -186,17 +175,13 @@ func TestStorageUnmountProbeValidatesOnlyBusinessResponse(t *testing.T) {
 			calls := 0
 			c := &http.Client{Transport: storageUnmountProbeTransport(func(r *http.Request) (*http.Response, error) {
 				calls++
-				if r.URL.String() != "http://10.0.0.8:8080/v1/catalog" || r.Header.Get("Authorization") != "Bearer test-key" {
-					t.Fatalf("probe was not targeted to the expected authenticated candidate")
-				}
+				testkit.Requiref(t, !(r.URL.String() != "http://10.0.0.8:8080/v1/catalog" || r.Header.Get("Authorization") != "Bearer test-key"), "probe was not targeted to the expected authenticated candidate")
 				return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
 			})}
 			err := runStorageUnmountProbeWithClient(context.Background(), c, "10.0.0.8", 8080,
 				model.AppStorageUnmountProbe{Path: "/v1/catalog", BearerEnv: "PROBE_KEY", ExpectedBodyContains: "catalog_version"},
 				map[string]string{"PROBE_KEY": "test-key"})
-			if (err == nil) != tc.pass || calls != 1 {
-				t.Fatalf("unexpected probe outcome: calls=%d err=%v", calls, err)
-			}
+			testkit.Requiref(t, !((err == nil) != tc.pass || calls != 1), "unexpected probe outcome: calls=%d err=%v", calls, err)
 		})
 	}
 }
@@ -222,15 +207,11 @@ func TestStorageUnmountHoldAndRetirementAreFencedWrites(t *testing.T) {
 		intent := storageUnmountTransition{OperationID: "exact-op", RetireAllowed: !tc.paused}
 		mustNoErr(t, setStorageUnmountDeploymentPaused(context.Background(), c, "/deployment", dep, intent, tc.paused))
 		patch := <-patches
-		if len(patch) != 6 || patch[0]["op"] != "test" || patch[0]["value"] != "dep-uid" ||
+		testkit.Requiref(t, !(len(patch) != 6 || patch[0]["op"] != "test" || patch[0]["value"] != "dep-uid" ||
 			patch[1]["op"] != "test" || patch[1]["value"] != "7" || patch[3]["path"] != "/spec/paused" || patch[3]["value"] != tc.paused ||
-			patch[4]["path"] != "/spec/replicas" || patch[4]["value"] != tc.replicas || patch[5]["path"] != "/spec/strategy" {
-			t.Fatalf("unexpected Deployment hold or resume patch: %+v", patch)
-		}
+			patch[4]["path"] != "/spec/replicas" || patch[4]["value"] != tc.replicas || patch[5]["path"] != "/spec/strategy"), "unexpected Deployment hold or resume patch: %+v", patch)
 		rolling := patch[5]["value"].(map[string]any)["rollingUpdate"].(map[string]any)
-		if rolling["maxSurge"] != tc.surge || rolling["maxUnavailable"] != tc.unavailable {
-			t.Fatalf("unsafe state-specific surge envelope: %+v", rolling)
-		}
+		testkit.Requiref(t, !(rolling["maxSurge"] != tc.surge || rolling["maxUnavailable"] != tc.unavailable), "unsafe state-specific surge envelope: %+v", rolling)
 		var marker storageUnmountTransition
 		if err := json.Unmarshal([]byte(patch[2]["value"].(string)), &marker); err != nil || marker.OperationID != "exact-op" || marker.RetireAllowed != intent.RetireAllowed {
 			t.Fatalf("traffic state was not recorded with the same write: %v", err)

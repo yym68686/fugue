@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestDNSReleaseBridgeSeparatesRankingFactsFromRecordAuthority(t *testing.T) {
@@ -28,9 +29,7 @@ func TestDNSReleaseBridgeSeparatesRankingFactsFromRecordAuthority(t *testing.T) 
 	for _, change := range []string{"score", "ranking order", "scoped ranking order", "ranking order changed weight", "scoped ranking changed address", "unrelated rule", "unrelated proof", "proof digest", "record rule", "address", "edge", "tenant", "weight", "quorum", "release replay"} {
 		t.Run(change, func(t *testing.T) {
 			var previous, next dnsServingPayload
-			if json.Unmarshal(raw, &previous) != nil || json.Unmarshal(raw, &next) != nil {
-				t.Fatal("invalid fixture")
-			}
+			testkit.Require(t, !(json.Unmarshal(raw, &previous) != nil || json.Unmarshal(raw, &next) != nil), "invalid fixture")
 			old := &dnsServingState{payload: previous, record: dnsServingCheckpoint{Candidate: dnsPlatformCandidate{Release: model.PlatformArtifactRelease{ID: "old", ReleasedAt: now.Add(-time.Minute)}}}}
 			bridge := &dnsReleaseBridge{payload: next, candidate: dnsPlatformCandidate{Release: model.PlatformArtifactRelease{ID: "new", ReleasedAt: now}}}
 			index := -1
@@ -40,9 +39,7 @@ func TestDNSReleaseBridgeSeparatesRankingFactsFromRecordAuthority(t *testing.T) 
 					break
 				}
 			}
-			if index < 0 {
-				t.Fatal("missing dynamic fixture record")
-			}
+			testkit.Require(t, index >= 0, "missing dynamic fixture record")
 			record := &bridge.payload.Queries[0].Records[index]
 			want := false
 			switch change {
@@ -144,9 +141,7 @@ func TestDNSBridgeScopesApplicationRolloutConstraintsToOwnedRecords(t *testing.T
 			allowed := compatibleDNSReleaseProbes(old, bridge)
 			want := scenario == "unrelated application"
 			for _, requirement := range plan.Probes {
-				if allowed[requirement.ID] != want {
-					t.Fatal("application rollout crossed record ownership or lost a hard check", scenario, allowed)
-				}
+				testkit.Require(t, allowed[requirement.ID] == want, "application rollout crossed record ownership or lost a hard check", scenario, allowed)
 			}
 			if after, _ := json.Marshal(previous); string(after) != string(raw) {
 				t.Fatal("compatibility projection mutated retained authority")

@@ -3,6 +3,7 @@ package api
 import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 	"testing"
 )
 
@@ -96,9 +97,7 @@ func TestProjectDefaultAppDNSRequiresFrozenDefaultHostnameAndOwner(t *testing.T)
 			if len(r.Intent.DNS) != want {
 				t.Fatal("default DNS publication exceeded frozen owner intent", r.Intent.DNS)
 			}
-			if scenario == "explicit_alias" && (r.Intent.DNS[0].Type != "A" || r.Intent.DNS[0].Values[0] != "192.0.2.8") {
-				t.Fatal("explicit alias DNS changed")
-			}
+			testkit.Require(t, !(scenario == "explicit_alias" && (r.Intent.DNS[0].Type != "A" || r.Intent.DNS[0].Values[0] != "192.0.2.8")), "explicit alias DNS changed")
 		})
 	}
 }

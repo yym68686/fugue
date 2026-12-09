@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/routeprobe"
+	"fugue/internal/testkit"
 )
 
 func networkWitnessFixture(now time.Time) (model.EdgeNetworkSample, routeprobe.Proof) {
@@ -46,14 +47,10 @@ func TestNetworkWitnessBatchBoundsAndRotatesUniversalRoutes(t *testing.T) {
 	}
 	for _, value := range []string{"", "invalid", "0", "129"} {
 		t.Setenv("FUGUE_EDGE_NETWORK_WITNESS_BATCH_SIZE", value)
-		if networkWitnessBatchSize() != 1 {
-			t.Fatal("invalid explicit budget enabled universal probes")
-		}
+		testkit.Require(t, networkWitnessBatchSize() == 1, "invalid explicit budget enabled universal probes")
 	}
 	t.Setenv("FUGUE_EDGE_NETWORK_WITNESS_BATCH_SIZE", "96")
-	if networkWitnessBatchSize() != 96 {
-		t.Fatal("explicit batch budget ignored")
-	}
+	testkit.Require(t, networkWitnessBatchSize() == 96, "explicit batch budget ignored")
 }
 
 func TestNetworkWitnessBatchRejectsForeignAndStaleSamples(t *testing.T) {
@@ -77,17 +74,11 @@ func TestNetworkWitnessBatchRejectsForeignAndStaleSamples(t *testing.T) {
 	for index := 0; index < 4; index++ {
 		changed := sample
 		changed.EdgeID = fmt.Sprintf("edge-%d", index)
-		if len(state.selectBatch(model.EdgeNode{ID: changed.EdgeID, EdgeGroupID: changed.EdgeGroupID}, []model.EdgeNetworkSample{changed}, now, 96)) != 1 {
-			t.Fatal("available batch slot rejected")
-		}
+		testkit.Require(t, len(state.selectBatch(model.EdgeNode{ID: changed.EdgeID, EdgeGroupID: changed.EdgeGroupID}, []model.EdgeNetworkSample{changed}, now, 96)) == 1, "available batch slot rejected")
 	}
-	if len(state.selectBatch(node, []model.EdgeNetworkSample{sample}, now, 96)) != 0 {
-		t.Fatal("global batch concurrency exceeded")
-	}
+	testkit.Require(t, len(state.selectBatch(node, []model.EdgeNetworkSample{sample}, now, 96)) == 0, "global batch concurrency exceeded")
 	state.release()
-	if len(state.selectBatch(node, []model.EdgeNetworkSample{sample}, now, 96)) != 1 {
-		t.Fatal("batch slot leaked")
-	}
+	testkit.Require(t, len(state.selectBatch(node, []model.EdgeNetworkSample{sample}, now, 96)) == 1, "batch slot leaked")
 }
 
 func TestNetworkWitnessRequiresExactPublicTLSProof(t *testing.T) {
@@ -122,9 +113,7 @@ func TestNetworkWitnessRequiresExactPublicTLSProof(t *testing.T) {
 	}
 	sample, proof := networkWitnessFixture(now)
 	witness, err := FromProof(sample, "203.0.113.5", proof, now)
-	if err != nil || witness.ServiceRTTMS != nil || witness.ClientNetwork != nil || !model.EdgeNetworkWitnessMatches(sample, witness) {
-		t.Fatal("witness fabricated a metric or lost identity", witness, err)
-	}
+	testkit.Require(t, !(err != nil || witness.ServiceRTTMS != nil || witness.ClientNetwork != nil || !model.EdgeNetworkWitnessMatches(sample, witness)), "witness fabricated a metric or lost identity", witness, err)
 }
 
 func TestNetworkWitnessRenewalRecordsActualVersionWithoutRebindingOldSample(t *testing.T) {
@@ -132,14 +121,10 @@ func TestNetworkWitnessRenewalRecordsActualVersionWithoutRebindingOldSample(t *t
 	sample, proof := networkWitnessFixture(now)
 	proof.Version = "renewed-bundle"
 	witness, err := FromProof(sample, "203.0.113.5", proof, now)
-	if err != nil || witness.BundleVersion != proof.Version || witness.BundleVersion == sample.BundleVersion || model.EdgeNetworkWitnessMatches(sample, witness) {
-		t.Fatal("bundle renewal relabeled an old measurement", witness, err)
-	}
+	testkit.Require(t, !(err != nil || witness.BundleVersion != proof.Version || witness.BundleVersion == sample.BundleVersion || model.EdgeNetworkWitnessMatches(sample, witness)), "bundle renewal relabeled an old measurement", witness, err)
 	next := sample
 	next.ID, next.BundleVersion, next.ObservedAt = "subsequent-real-sample", proof.Version, now.Add(time.Second)
-	if !model.EdgeNetworkWitnessMatches(next, witness) {
-		t.Fatal("actual renewed-bundle witness cannot bind a subsequent matching measurement")
-	}
+	testkit.Require(t, model.EdgeNetworkWitnessMatches(next, witness), "actual renewed-bundle witness cannot bind a subsequent matching measurement")
 }
 
 func TestNetworkWitnessBudgetBoundedAndRecovers(t *testing.T) {
@@ -152,21 +137,13 @@ func TestNetworkWitnessBudgetBoundedAndRecovers(t *testing.T) {
 		return ok
 	}
 	for _, edgeID := range []string{"a", "b", "c", "d"} {
-		if !reserve(edgeID, now) {
-			t.Fatal("initial reservation rejected")
-		}
+		testkit.Require(t, reserve(edgeID, now), "initial reservation rejected")
 	}
-	if reserve("e", now) || reserve("a", now.Add(30*time.Second)) {
-		t.Fatal("probe budget exceeded")
-	}
+	testkit.Require(t, !(reserve("e", now) || reserve("a", now.Add(30*time.Second))), "probe budget exceeded")
 	state.release()
-	if !reserve("e", now) {
-		t.Fatal("probe slot leaked")
-	}
+	testkit.Require(t, reserve("e", now), "probe slot leaked")
 	state.release()
-	if !reserve("a", now.Add(time.Minute)) {
-		t.Fatal("probe cooldown never recovered")
-	}
+	testkit.Require(t, reserve("a", now.Add(time.Minute)), "probe cooldown never recovered")
 }
 
 func TestNetworkWitnessSelectionKeepsFreshExactSamplesAndBounds(t *testing.T) {
@@ -198,9 +175,7 @@ func TestNetworkWitnessSelectionKeepsFreshExactSamplesAndBounds(t *testing.T) {
 	older := sample
 	older.ID, older.BundleVersion, older.ObservedAt = "sample-older", "old-bundle", now.Add(-time.Minute)
 	selected, ok := state.selectSample(node, []model.EdgeNetworkSample{older, sample}, now)
-	if !ok || selected.ID != sample.ID || selected.BundleVersion != sample.BundleVersion {
-		t.Fatal("rotation replaced the newest actual route sample")
-	}
+	testkit.Require(t, !(!ok || selected.ID != sample.ID || selected.BundleVersion != sample.BundleVersion), "rotation replaced the newest actual route sample")
 	state.release()
 	state.mu.Lock()
 	if _, ok := state.selectSample(node, []model.EdgeNetworkSample{sample}, now); ok {
@@ -231,15 +206,11 @@ func TestNetworkWitnessRotationDoesNotStarveLessRecentRoutes(t *testing.T) {
 		quiet := hot
 		quiet.Hostname, quiet.ObservedAt = "quiet.example.test", at.Add(-30*time.Second)
 		sample, ok := state.selectSample(model.EdgeNode{ID: hot.EdgeID, EdgeGroupID: hot.EdgeGroupID}, []model.EdgeNetworkSample{quiet, hot}, at)
-		if !ok {
-			t.Fatal("eligible sample not scheduled")
-		}
+		testkit.Require(t, ok, "eligible sample not scheduled")
 		counts[sample.Hostname]++
 		state.release()
 	}
-	if counts["hot.example.test"] != 3 || counts["quiet.example.test"] != 3 {
-		t.Fatalf("freshest route starves an eligible lower-traffic route: %v", counts)
-	}
+	testkit.Requiref(t, !(counts["hot.example.test"] != 3 || counts["quiet.example.test"] != 3), "freshest route starves an eligible lower-traffic route: %v", counts)
 }
 
 func TestNetworkWitnessReservesControlledProbeShareWithoutIncreasingBudget(t *testing.T) {
@@ -260,16 +231,12 @@ func TestNetworkWitnessReservesControlledProbeShareWithoutIncreasingBudget(t *te
 		}
 		node := model.EdgeNode{ID: sample.EdgeID, EdgeGroupID: sample.EdgeGroupID}
 		selected, ok := state.selectSample(node, samples, at)
-		if !ok || interval%2 == 0 && selected.Source != "service_endpoint_tcp_probe_v1" || interval%2 == 1 && selected.Source == "service_endpoint_tcp_probe_v1" {
-			t.Fatal("controlled probe or passive rotation starved", interval, selected)
-		}
+		testkit.Require(t, !(!ok || interval%2 == 0 && selected.Source != "service_endpoint_tcp_probe_v1" || interval%2 == 1 && selected.Source == "service_endpoint_tcp_probe_v1"), "controlled probe or passive rotation starved", interval, selected)
 		counts[selected.Hostname]++
 		state.release()
 		if _, ok := state.selectSample(node, samples, at.Add(30*time.Second)); ok {
 			t.Fatal("reserved share increased the per-node probe budget")
 		}
 	}
-	if counts["probe.example.test"] != 6 || len(counts) != 7 {
-		t.Fatal("two queues did not retain independent progress", counts)
-	}
+	testkit.Require(t, !(counts["probe.example.test"] != 6 || len(counts) != 7), "two queues did not retain independent progress", counts)
 }

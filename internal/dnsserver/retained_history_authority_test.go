@@ -18,6 +18,7 @@ import (
 	"fugue/internal/platformconsumer"
 	"fugue/internal/routeprobe"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -73,9 +74,7 @@ func testRetainedSourceHistory(t *testing.T, scenario string) {
 		mustNoErr(t, err)
 	}
 	for _, f := range facts {
-		if !dnsAvailabilityRecovered(recovery, f, time.Minute, now) {
-			t.Fatal("baseline history not recovered")
-		}
+		testkit.Require(t, dnsAvailabilityRecovered(recovery, f, time.Minute, now), "baseline history not recovered")
 	}
 	// Advance only the source release: semantic DNS authority is unchanged, but
 	// all publication-specific probe IDs become new.
@@ -141,9 +140,7 @@ func testRetainedSourceHistory(t *testing.T, scenario string) {
 	if scenario == "assignment-race" {
 		local := collectDNSReadinessFacts(context.Background(), old.payload.Plan, old.payload.Policy.DNSReadiness, activeProbe, service.retainedDNSProbes.shareHistory(&service.dnsProbeHistories))
 		refreshed = service.refreshRetainedDNSFactsFromObservations(old, old.payload.Plan, local, time.Now())
-		if refreshed == nil {
-			t.Fatal("fresh exact retained proof was not incorporated")
-		}
+		testkit.Require(t, refreshed != nil, "fresh exact retained proof was not incorporated")
 	} else if scenario == "assignment-race-delayed-observation" {
 		local := collectDNSReadinessFacts(context.Background(), old.payload.Plan, old.payload.Policy.DNSReadiness, activeProbe, service.retainedDNSProbes.shareHistory(&service.dnsProbeHistories))
 		refreshAt := time.Now().UTC()
@@ -170,9 +167,7 @@ func testRetainedSourceHistory(t *testing.T, scenario string) {
 		}
 		service.dnsProbeHistories.mu.Unlock()
 		refreshed = service.refreshRetainedDNSFactsFromObservations(old, old.payload.Plan, local, refreshAt)
-		if refreshed == nil {
-			t.Fatal("fresh exact delayed retained proof was not incorporated")
-		}
+		testkit.Require(t, refreshed != nil, "fresh exact delayed retained proof was not incorporated")
 		query := new(dns.Msg)
 		query.SetQuestion("app.example.test.", dns.TypeA)
 		if answer := refreshed.answer(query, "", refreshAt); answer.Rcode != dns.RcodeSuccess || len(answer.Answer) == 0 {
@@ -185,9 +180,7 @@ func testRetainedSourceHistory(t *testing.T, scenario string) {
 			service.retainedDNSProbes.shareHistory(&service.dnsProbeHistories).observeProbeHistoryKey(old.payload.sourceRecoveryKeys[failed.ProbeID], &failed, old.payload.Policy.DNSReadiness, failed.Proof.CheckedAt)
 		}
 		afterFailure := service.refreshRetainedDNSFactsFromObservations(old, old.payload.Plan, local, refreshAt.Add(time.Second))
-		if afterFailure == nil || afterFailure.answer(query, "", refreshAt.Add(time.Second)).Rcode != dns.RcodeServerFailure {
-			t.Fatal("delayed retained success crossed an intervening negative observation")
-		}
+		testkit.Require(t, !(afterFailure == nil || afterFailure.answer(query, "", refreshAt.Add(time.Second)).Rcode != dns.RcodeServerFailure), "delayed retained success crossed an intervening negative observation")
 		return
 	} else {
 		refreshed, err = service.refreshedDNSServingFacts(context.Background(), old, activeProbe, "control_plane_unavailable", nil, nil)
@@ -210,10 +203,6 @@ func testRetainedSourceHistory(t *testing.T, scenario string) {
 	// New internal history keys are not trusted from checkpoints: replay derives
 	// them from the signed DNS inputs and snapshot, independently of the cache.
 	restored, _, restoreErr := service.verifiedDNSCheckpointPayload(old.record)
-	if restoreErr != nil || !reflect.DeepEqual(restored.sourceRecoveryKeys, old.payload.sourceRecoveryKeys) {
-		t.Fatal("restart did not rederive exact history identities", restoreErr)
-	}
-	if !refreshed.record.AppliedAt.Equal(old.record.AppliedAt) {
-		t.Fatal("retained recovery renewed checkpoint")
-	}
+	testkit.Require(t, !(restoreErr != nil || !reflect.DeepEqual(restored.sourceRecoveryKeys, old.payload.sourceRecoveryKeys)), "restart did not rederive exact history identities", restoreErr)
+	testkit.Require(t, refreshed.record.AppliedAt.Equal(old.record.AppliedAt), "retained recovery renewed checkpoint")
 }

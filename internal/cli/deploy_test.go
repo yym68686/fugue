@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -33,14 +34,10 @@ func TestEffectiveBaseURLUsesCloudDefaultAndEnvAliases(t *testing.T) {
 
 func TestNewClientMissingTokenErrorExplainsHowToConfigureAuth(t *testing.T) {
 	_, err := NewClient(defaultCloudBaseURL, "")
-	if err == nil {
-		t.Fatalf("expected error")
-	}
+	testkit.Requiref(t, err != nil, "expected error")
 	message := err.Error()
 	for _, want := range []string{"API key is required", "FUGUE_API_KEY", "FUGUE_BOOTSTRAP_KEY"} {
-		if !strings.Contains(message, want) {
-			t.Fatalf("expected error %q to contain %q", message, want)
-		}
+		testkit.Requiref(t, strings.Contains(message, want), "expected error %q to contain %q", message, want)
 	}
 }
 
@@ -48,9 +45,7 @@ func TestResolveTenantSelectionAutoSelectsSingleVisibleTenant(t *testing.T) {
 	t.Parallel()
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/tenants" {
-			t.Fatalf("unexpected path %q", r.URL.Path)
-		}
+		testkit.Requiref(t, r.URL.Path == "/v1/tenants", "unexpected path %q", r.URL.Path)
 		_, _ = w.Write([]byte(`{"tenants":[{"id":"tenant_123","name":"Acme","slug":"acme"}]}`))
 	}))
 	defer server.Close()
@@ -60,18 +55,14 @@ func TestResolveTenantSelectionAutoSelectsSingleVisibleTenant(t *testing.T) {
 
 	tenantID, err := resolveTenantSelection(client, "", "")
 	mustNoErr(t, err)
-	if tenantID != "tenant_123" {
-		t.Fatalf("unexpected tenant id %q", tenantID)
-	}
+	testkit.Requiref(t, tenantID == "tenant_123", "unexpected tenant id %q", tenantID)
 }
 
 func TestResolveTenantSelectionMultipleTenantsSuggestsAccount(t *testing.T) {
 	t.Parallel()
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/tenants" {
-			t.Fatalf("unexpected path %q", r.URL.Path)
-		}
+		testkit.Requiref(t, r.URL.Path == "/v1/tenants", "unexpected path %q", r.URL.Path)
 		_, _ = w.Write([]byte(`{"tenants":[{"id":"tenant_a","name":"Acme","slug":"acme"},{"id":"tenant_b","name":"Beta","slug":"beta"}]}`))
 	}))
 	defer server.Close()
@@ -80,9 +71,7 @@ func TestResolveTenantSelectionMultipleTenantsSuggestsAccount(t *testing.T) {
 	mustNoErr(t, err)
 
 	_, err = resolveTenantSelection(client, "", "")
-	if err == nil {
-		t.Fatalf("expected multiple tenant error")
-	}
+	testkit.Requiref(t, err != nil, "expected multiple tenant error")
 	for _, want := range []string{"multiple tenants are visible", "--account <email>", "--tenant <name>", "--tenant-id <id>"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("expected error %q to contain %q", err.Error(), want)
@@ -125,9 +114,7 @@ func TestResolveAppReferenceFallsBackToSingleAppInMatchedProject(t *testing.T) {
 	mustNoErr(t, err)
 	app, err := resolveAppReference(client, "sample-api-web", "", "")
 	mustNoErr(t, err)
-	if app.ID != "app_123" {
-		t.Fatalf("expected app_123, got %+v", app)
-	}
+	testkit.Requiref(t, app.ID == "app_123", "expected app_123, got %+v", app)
 }
 
 func TestResolveAppReferenceUsesSlugQueryFallback(t *testing.T) {
@@ -163,9 +150,7 @@ func TestResolveAppReferenceUsesSlugQueryFallback(t *testing.T) {
 	mustNoErr(t, err)
 	app, err := resolveAppReference(client, "My App", "", "")
 	mustNoErr(t, err)
-	if app.ID != "app_123" {
-		t.Fatalf("expected app_123, got %+v", app)
-	}
+	testkit.Requiref(t, app.ID == "app_123", "expected app_123, got %+v", app)
 	if got := strings.Join(appListQueries, ","); got != "My App,my-app" {
 		t.Fatalf("expected ref and slug queries, got %q", got)
 	}
@@ -184,12 +169,8 @@ func TestResolveProjectSelectionSkipsLookupForDefaultProject(t *testing.T) {
 
 	projectID, projectRequest, err := resolveProjectSelection(client, "tenant_123", "", "default")
 	mustNoErr(t, err)
-	if projectID != "" {
-		t.Fatalf("expected empty project id, got %q", projectID)
-	}
-	if projectRequest != nil {
-		t.Fatalf("expected no project creation request, got %+v", projectRequest)
-	}
+	testkit.Requiref(t, projectID == "", "expected empty project id, got %q", projectID)
+	testkit.Requiref(t, projectRequest == nil, "expected no project creation request, got %+v", projectRequest)
 }
 
 func TestRunDeployLocalWithAccountResolvesWorkspaceThroughWeb(t *testing.T) {
@@ -254,18 +235,12 @@ func TestRunDeployLocalWithAccountResolvesWorkspaceThroughWeb(t *testing.T) {
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
 
-	if importRequest.TenantID != "tenant_acct" {
-		t.Fatalf("expected tenant from workspace resolver, got %+v", importRequest)
-	}
-	if importRequest.ProjectID != "project_target" {
-		t.Fatalf("expected resolved project id, got %+v", importRequest)
-	}
+	testkit.Requiref(t, importRequest.TenantID == "tenant_acct", "expected tenant from workspace resolver, got %+v", importRequest)
+	testkit.Requiref(t, importRequest.ProjectID == "project_target", "expected resolved project id, got %+v", importRequest)
 	if importRequest.Project != nil {
 		t.Fatalf("expected no project creation request, got %+v", importRequest.Project)
 	}
-	if strings.Contains(string(mustMarshalJSON(t, importRequest)), "user@example.com") {
-		t.Fatalf("account email leaked into control-plane request: %+v", importRequest)
-	}
+	testkit.Requiref(t, !strings.Contains(string(mustMarshalJSON(t, importRequest)), "user@example.com"), "account email leaked into control-plane request: %+v", importRequest)
 }
 
 func TestRunDeployLocalWithAccountRequiresAdminKey(t *testing.T) {
@@ -299,12 +274,8 @@ func TestRunDeployLocalWithAccountRequiresAdminKey(t *testing.T) {
 		"--dir", dir,
 		"--wait=false",
 	}, &stdout, &stderr)
-	if err == nil {
-		t.Fatalf("expected non-admin account error")
-	}
-	if !strings.Contains(err.Error(), "--account requires a platform-admin or bootstrap key") {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testkit.Requiref(t, err != nil, "expected non-admin account error")
+	testkit.Requiref(t, strings.Contains(err.Error(), "--account requires a platform-admin or bootstrap key"), "unexpected error: %v", err)
 }
 
 func TestRunDeployLocalOrdinaryUserAutoSelectsSingleWorkspace(t *testing.T) {
@@ -345,9 +316,7 @@ func TestRunDeployLocalOrdinaryUserAutoSelectsSingleWorkspace(t *testing.T) {
 		"--wait=false",
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
-	if importRequest.TenantID != "tenant_user" {
-		t.Fatalf("expected auto-selected tenant_user, got %+v", importRequest)
-	}
+	testkit.Requiref(t, importRequest.TenantID == "tenant_user", "expected auto-selected tenant_user, got %+v", importRequest)
 }
 
 func TestRunDeployJSONRedactsImportBundleSecretsByDefault(t *testing.T) {
@@ -428,13 +397,9 @@ func TestRunDeployJSONRedactsImportBundleSecretsByDefault(t *testing.T) {
 		"list-secret-raw",
 		"list-operation-secret-raw",
 	} {
-		if strings.Contains(out, leaked) {
-			t.Fatalf("expected deploy JSON output to redact %q, got %s", leaked, out)
-		}
+		testkit.Requiref(t, !strings.Contains(out, leaked), "expected deploy JSON output to redact %q, got %s", leaked, out)
 	}
-	if !strings.Contains(out, redactedSecretValue) {
-		t.Fatalf("expected deploy JSON output to contain redacted marker, got %s", out)
-	}
+	testkit.Requiref(t, strings.Contains(out, redactedSecretValue), "expected deploy JSON output to contain redacted marker, got %s", out)
 }
 
 func TestValidateLocalDeployPreflightRejectsIgnoredDockerfile(t *testing.T) {
@@ -445,9 +410,7 @@ func TestValidateLocalDeployPreflightRejectsIgnoredDockerfile(t *testing.T) {
 	writeTestFile(t, filepath.Join(dir, ".dockerignore"), "Dockerfile\n")
 
 	err := validateLocalDeployPreflight(dir, deployCommonOptions{BuildStrategy: "dockerfile"})
-	if err == nil {
-		t.Fatalf("expected preflight error")
-	}
+	testkit.Requiref(t, err != nil, "expected preflight error")
 	for _, want := range []string{"deploy preflight failed", "dockerfile_path", "excluded from the upload archive"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("expected error %q to contain %q", err.Error(), want)
@@ -509,18 +472,10 @@ func TestRunDeployWithRepoURLImportsGitHubAndLoadsEnv(t *testing.T) {
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
 
-	if gotRequest.RepoURL != "https://github.com/example/demo" {
-		t.Fatalf("expected repo_url to be forwarded, got %q", gotRequest.RepoURL)
-	}
-	if gotRequest.Branch != "main" {
-		t.Fatalf("expected branch main, got %q", gotRequest.Branch)
-	}
-	if gotRequest.Name != "demo" {
-		t.Fatalf("expected default app name demo, got %q", gotRequest.Name)
-	}
-	if gotRequest.DockerfilePath != "Dockerfile" {
-		t.Fatalf("expected dockerfile path to be forwarded, got %q", gotRequest.DockerfilePath)
-	}
+	testkit.Requiref(t, gotRequest.RepoURL == "https://github.com/example/demo", "expected repo_url to be forwarded, got %q", gotRequest.RepoURL)
+	testkit.Requiref(t, gotRequest.Branch == "main", "expected branch main, got %q", gotRequest.Branch)
+	testkit.Requiref(t, gotRequest.Name == "demo", "expected default app name demo, got %q", gotRequest.Name)
+	testkit.Requiref(t, gotRequest.DockerfilePath == "Dockerfile", "expected dockerfile path to be forwarded, got %q", gotRequest.DockerfilePath)
 	if gotRequest.Env["OPENAI_API_KEY"] != "sk-demo" {
 		t.Fatalf("expected OPENAI_API_KEY to be loaded, got %q", gotRequest.Env["OPENAI_API_KEY"])
 	}
@@ -623,12 +578,8 @@ func TestRunDeployExistingAppCanClearFiles(t *testing.T) {
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
 
-	if gotRequest.AppID != "app_123" {
-		t.Fatalf("expected app_id app_123, got %+v", gotRequest)
-	}
-	if !gotRequest.ClearFiles {
-		t.Fatalf("expected clear_files to be forwarded, got %+v", gotRequest)
-	}
+	testkit.Requiref(t, gotRequest.AppID == "app_123", "expected app_id app_123, got %+v", gotRequest)
+	testkit.Requiref(t, gotRequest.ClearFiles, "expected clear_files to be forwarded, got %+v", gotRequest)
 }
 
 func TestRunDeployImageCanUpdateExistingApp(t *testing.T) {
@@ -662,9 +613,7 @@ func TestRunDeployImageCanUpdateExistingApp(t *testing.T) {
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
 
-	if gotBody.ImageRef != "ghcr.io/example/demo:new" {
-		t.Fatalf("expected image override to be forwarded, got %+v", gotBody)
-	}
+	testkit.Requiref(t, gotBody.ImageRef == "ghcr.io/example/demo:new", "expected image override to be forwarded, got %+v", gotBody)
 	for _, want := range []string{"app_id=app_123", "operation_id=op_123", "image_ref=ghcr.io/example/demo:new"} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Fatalf("expected stdout to contain %q, got %q", want, stdout.String())
@@ -720,17 +669,13 @@ func TestRunDeployImageExistingAppWaitsForDerivedDeploy(t *testing.T) {
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
 
-	if gotBody.ImageRef != "ghcr.io/example/demo:new" {
-		t.Fatalf("expected image override to be forwarded, got %+v", gotBody)
-	}
+	testkit.Requiref(t, gotBody.ImageRef == "ghcr.io/example/demo:new", "expected image override to be forwarded, got %+v", gotBody)
 	for _, want := range []string{"app_id=app_123", "operation_id=op_deploy", "image_ref=ghcr.io/example/demo:new"} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Fatalf("expected stdout to contain %q, got %q", want, stdout.String())
 		}
 	}
-	if listOperationCalls != 0 {
-		t.Fatalf("must follow explicit deployment link without scanning unrelated operations, got %d", listOperationCalls)
-	}
+	testkit.Requiref(t, listOperationCalls == 0, "must follow explicit deployment link without scanning unrelated operations, got %d", listOperationCalls)
 }
 
 func TestRunDeployLocalDryRunKeepsTopologyModeWhenDefaultNameCollidesWithExistingApp(t *testing.T) {
@@ -796,15 +741,9 @@ services:
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
 
-	if strings.TrimSpace(importRequest.AppID) != "" {
-		t.Fatalf("expected topology dry-run to avoid app_id pinning, got %q", importRequest.AppID)
-	}
-	if !importRequest.UpdateExisting {
-		t.Fatalf("expected update_existing to be preserved")
-	}
-	if !importRequest.DryRun {
-		t.Fatalf("expected dry_run to be preserved")
-	}
+	testkit.Requiref(t, strings.TrimSpace(importRequest.AppID) == "", "expected topology dry-run to avoid app_id pinning, got %q", importRequest.AppID)
+	testkit.Requiref(t, importRequest.UpdateExisting, "expected update_existing to be preserved")
+	testkit.Requiref(t, importRequest.DryRun, "expected dry_run to be preserved")
 
 	var payload importBundleJSON
 	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &payload))
@@ -845,10 +784,6 @@ func TestRunDeployExistingAppResumableUsesResolvedTenant(t *testing.T) {
 	defer server.Close()
 	var stdout, stderr bytes.Buffer
 	err := runWithStreams([]string{"--base-url", server.URL, "--token", "token", "deploy", dir, "--app", "demo", "--request-id", "test-existing-app", "--wait=false"}, &stdout, &stderr)
-	if err == nil {
-		t.Fatal("expected intentional session failure")
-	}
-	if tenant != "tenant_123" {
-		t.Fatalf("session tenant=%q, want resolved app owner", tenant)
-	}
+	testkit.Require(t, err != nil, "expected intentional session failure")
+	testkit.Requiref(t, tenant == "tenant_123", "session tenant=%q, want resolved app owner", tenant)
 }

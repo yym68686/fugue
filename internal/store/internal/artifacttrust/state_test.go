@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/bundleauth"
 	"fugue/internal/store/contract"
+	"fugue/internal/testkit"
 )
 
 func TestPreparationSigningPreservesExistingSignatures(t *testing.T) {
@@ -24,13 +25,9 @@ func TestPreparationSigningPreservesExistingSignatures(t *testing.T) {
 		t.Run(string(fixture.purpose), func(t *testing.T) {
 			signing := state.Snapshot()
 			key, signature, err := signing.SignPreparation(fixture.purpose, []byte("fixture payload"))
-			if key != fixture.key || signature != fixture.signature || err != nil {
-				t.Fatalf("signature or public verification key changed: %v", err)
-			}
+			testkit.Requiref(t, !(key != fixture.key || signature != fixture.signature || err != nil), "signature or public verification key changed: %v", err)
 			verifiedKey, err := signing.PreparationVerificationKey(fixture.purpose)
-			if verifiedKey != fixture.key || err != nil {
-				t.Fatalf("public verification key changed: %v", err)
-			}
+			testkit.Requiref(t, !(verifiedKey != fixture.key || err != nil), "public verification key changed: %v", err)
 		})
 	}
 }

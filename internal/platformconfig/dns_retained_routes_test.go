@@ -8,6 +8,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 func retainedDNSRequest(t *testing.T) platformconfig.CompileRequest {
@@ -23,9 +24,7 @@ func TestDNSRetainedRoutesCompileWithoutWorkerPublications(t *testing.T) {
 	r := retainedDNSRequest(t)
 	before, _ := platformconfig.Digest(r.PreviousTrafficPublication)
 	c := celldns.Compile(t, r)
-	if !reflect.DeepEqual(c.ReleaseSet.ArtifactKinds, []string{model.PlatformArtifactKindDNSAnswerBundle}) || len(c.ReleaseSet.ConsumerTopology.EdgeNodeIDs) != 0 {
-		t.Fatal("DNS-only configuration acquired Worker membership")
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(c.ReleaseSet.ArtifactKinds, []string{model.PlatformArtifactKindDNSAnswerBundle}) || len(c.ReleaseSet.ConsumerTopology.EdgeNodeIDs) != 0), "DNS-only configuration acquired Worker membership")
 	if _, err := cellpublication.VerifyDNSArtifact(c.DNSArtifact, celldns.Keys()); err != nil {
 		t.Fatal(err)
 	}
@@ -33,17 +32,11 @@ func TestDNSRetainedRoutesCompileWithoutWorkerPublications(t *testing.T) {
 		t.Fatal("independent publication changed existing DNS behavior", err)
 	}
 	after, _ := platformconfig.Digest(r.PreviousTrafficPublication)
-	if before != after {
-		t.Fatal("compilation mutated retained route/TLS authority")
-	}
+	testkit.Require(t, before == after, "compilation mutated retained route/TLS authority")
 	deps, err := platformconfig.DNSRouteDependencies(c.DNSArtifact)
-	if err != nil || len(deps) != 2 {
-		t.Fatal("missing exact original authority dependencies", deps, err)
-	}
+	testkit.Require(t, !(err != nil || len(deps) != 2), "missing exact original authority dependencies", deps, err)
 	for _, d := range deps {
-		if d.Parent.ID != r.PreviousTrafficPublication.Parent.ID || !d.RequireVerified || d.FencingToken != r.PreviousTrafficPublication.Reference.FencingToken {
-			t.Fatal("DNS detached from verified routing authority")
-		}
+		testkit.Require(t, !(d.Parent.ID != r.PreviousTrafficPublication.Parent.ID || !d.RequireVerified || d.FencingToken != r.PreviousTrafficPublication.Reference.FencingToken), "DNS detached from verified routing authority")
 	}
 }
 

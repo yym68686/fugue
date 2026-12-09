@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func BenchmarkReleaseGateEvaluator(b *testing.B) {
@@ -43,9 +44,7 @@ func BenchmarkReleaseGateEvaluator(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		result := evaluator.Evaluate(context.Background(), app, release, policy)
-		if result.Status != model.AppReleaseGateStatusPass {
-			b.Fatalf("expected pass, got %+v", result)
-		}
+		testkit.Requiref(b, result.Status == model.AppReleaseGateStatusPass, "expected pass, got %+v", result)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestComparisonDefersBelowConfiguredSampleFloor(t *testing.T) {
@@ -28,8 +29,6 @@ func TestSampleDeficitDoesNotSuppressAbsoluteFailures(t *testing.T) {
 	metrics := map[string]any{"request_count": 3, "error_5xx_rate": 1.0 / 3, "edge_upstream_error_rate": 1.0 / 3, "p95_ttfb_ms": 3000}
 	got := ReleaseGateMetricFailures(metrics, policy)
 	for _, want := range []string{"below minimum", "5xx rate", "upstream error rate", "p95 ttfb"} {
-		if !releaseflowStringsContain(got, want) {
-			t.Fatalf("absolute failure %q was not preserved: %v", want, got)
-		}
+		testkit.Requiref(t, releaseflowStringsContain(got, want), "absolute failure %q was not preserved: %v", want, got)
 	}
 }

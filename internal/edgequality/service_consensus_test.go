@@ -2,6 +2,7 @@ package edgequality
 
 import (
 	"encoding/json"
+	"fugue/internal/testkit"
 	"testing"
 )
 
@@ -23,15 +24,11 @@ func consensusFixture(t *testing.T, secondWinner bool) Snapshot {
 			}
 		}
 		receipt, err := Capture(snapshot)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		receipts = append(receipts, receipt)
 	}
 	root, err := ServiceConsensusSnapshot("alias.example.test", receipts)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	return root
 }
 
@@ -39,12 +36,8 @@ func TestSharedServiceAliasRequiresUnanimousSustainedWinner(t *testing.T) {
 	for _, unanimous := range []bool{false, true} {
 		snapshot := consensusFixture(t, unanimous)
 		receipt, err := Capture(snapshot)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if unanimous && (receipt.Result.Hypothesis != "switch" || receipt.Result.ProposedEdgeID != "edge-b") || !unanimous && receipt.Result.Hypothesis != "hold" {
-			t.Fatal("shared alias changed before all owners approved", receipt.Result)
-		}
+		testkit.NoErr(t, err)
+		testkit.Require(t, !(unanimous && (receipt.Result.Hypothesis != "switch" || receipt.Result.ProposedEdgeID != "edge-b") || !unanimous && receipt.Result.Hypothesis != "hold"), "shared alias changed before all owners approved", receipt.Result)
 		if _, err := Replay(receipt); err != nil {
 			t.Fatal(err)
 		}
@@ -99,15 +92,11 @@ func TestSharedServiceConsensusKeepsDistinctPathsAndTrafficClasses(t *testing.T)
 			snapshot.Observations[position].Hostname, snapshot.Observations[position].TrafficClass = snapshot.Hostname, snapshot.TrafficClass
 		}
 		receipt, err := Capture(snapshot)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		receipts = append(receipts, receipt)
 	}
 	root, err := ServiceConsensusSnapshot("app.example.test", receipts)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	receipt, err := Capture(root)
 	if err != nil || receipt.Result.Hypothesis != "switch" || receipt.Result.ProposedEdgeID != "edge-b" {
 		t.Fatal("complete route consensus did not preserve independent classes", receipt.Result, err)
@@ -115,7 +104,5 @@ func TestSharedServiceConsensusKeepsDistinctPathsAndTrafficClasses(t *testing.T)
 	if _, err := Replay(receipt); err != nil {
 		t.Fatal(err)
 	}
-	if len(receipt.Result.Candidates[0].Metrics) != len(receipts[0].Result.Candidates[0].Metrics)+len(receipts[1].Result.Candidates[0].Metrics) {
-		t.Fatal("same-host path metrics overwrote each other")
-	}
+	testkit.Require(t, len(receipt.Result.Candidates[0].Metrics) == len(receipts[0].Result.Candidates[0].Metrics)+len(receipts[1].Result.Candidates[0].Metrics), "same-host path metrics overwrote each other")
 }

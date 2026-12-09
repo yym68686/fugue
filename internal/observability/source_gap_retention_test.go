@@ -2,6 +2,7 @@ package observability
 
 import (
 	"fmt"
+	"fugue/internal/testkit"
 	"sync"
 	"testing"
 	"time"
@@ -26,13 +27,9 @@ func TestGapHistoryConcurrentProjection(t *testing.T) {
 	mustNoErr(t, err)
 	history := value.(map[string]any)["gap_history"].(map[string]any)
 	rows := history["receipts"].([]logGapObservation)
-	if len(rows) != logGapReceiptLimit || history["total"] != uint64(400) || history["evicted"] != uint64(400-logGapReceiptLimit) {
-		t.Fatal("concurrent gaps lost or unbounded", history)
-	}
+	testkit.Require(t, !(len(rows) != logGapReceiptLimit || history["total"] != uint64(400) || history["evicted"] != uint64(400-logGapReceiptLimit)), "concurrent gaps lost or unbounded", history)
 	for i, row := range rows {
-		if row.Sequence != uint64(400-logGapReceiptLimit+i+1) || row.Events != 1 {
-			t.Fatal("gap sequence or delta changed", row)
-		}
+		testkit.Require(t, !(row.Sequence != uint64(400-logGapReceiptLimit+i+1) || row.Events != 1), "gap sequence or delta changed", row)
 	}
 }
 
@@ -48,28 +45,18 @@ func TestGapHistorySurvivesDetailTruncationAndSourceEviction(t *testing.T) {
 	value, err := p.DiagnosticSources(t.Context())
 	mustNoErr(t, err)
 	snapshot := value.(map[string]any)
-	if snapshot["truncated"] != true || snapshot["evicted_sources"] == uint64(0) {
-		t.Fatal("fixture did not exercise both detail truncation and source eviction")
-	}
+	testkit.Require(t, !(snapshot["truncated"] != true || snapshot["evicted_sources"] == uint64(0)), "fixture did not exercise both detail truncation and source eviction")
 	history, ok := snapshot["gap_history"].(map[string]any)
-	if !ok {
-		t.Fatal("new gap evidence disappeared with the source detail")
-	}
+	testkit.Require(t, ok, "new gap evidence disappeared with the source detail")
 	rows := history["receipts"].([]logGapObservation)
-	if len(rows) != 1 || rows[0].Identity != "gap-source" || rows[0].Events != 1 || rows[0].Reason != "rotation_boundary_missing" || !rows[0].ObservedAt.Equal(now) || !rows[0].Target.StatusUnknown || rows[0].Target.ContainerState != "terminated" || history["total"] != uint64(1) {
-		t.Fatal("gap evidence was lost or misattributed", history)
-	}
+	testkit.Require(t, !(len(rows) != 1 || rows[0].Identity != "gap-source" || rows[0].Events != 1 || rows[0].Reason != "rotation_boundary_missing" || !rows[0].ObservedAt.Equal(now) || !rows[0].Target.StatusUnknown || rows[0].Target.ContainerState != "terminated" || history["total"] != uint64(1)), "gap evidence was lost or misattributed", history)
 	for range logGapReceiptLimit + 1 {
 		p.observeLogSource(logSourceObservation{Identity: "new-gap", ObservedAt: now, Outcome: "rotation_gap", GapEvents: 1, GapReason: "rotation_boundary_missing"})
 	}
-	if rows[0].Identity != "gap-source" {
-		t.Fatal("returned gap history shares eviction backing array")
-	}
+	testkit.Require(t, rows[0].Identity == "gap-source", "returned gap history shares eviction backing array")
 	value, _ = p.DiagnosticSources(t.Context())
 	history = value.(map[string]any)["gap_history"].(map[string]any)
-	if len(history["receipts"].([]logGapObservation)) != logGapReceiptLimit || history["total"] != uint64(logGapReceiptLimit+2) || history["evicted"] != uint64(2) {
-		t.Fatal("gap retention is unbounded or unaccounted", history)
-	}
+	testkit.Require(t, !(len(history["receipts"].([]logGapObservation)) != logGapReceiptLimit || history["total"] != uint64(logGapReceiptLimit+2) || history["evicted"] != uint64(2)), "gap retention is unbounded or unaccounted", history)
 }
 
 func TestGapHistoryRecordsNewEventsNotRetainedCountsOrWidening(t *testing.T) {
@@ -84,10 +71,6 @@ func TestGapHistoryRecordsNewEventsNotRetainedCountsOrWidening(t *testing.T) {
 	value, _ := p.DiagnosticSources(t.Context())
 	history := value.(map[string]any)["gap_history"].(map[string]any)
 	rows := history["receipts"].([]logGapObservation)
-	if len(rows) != 1 || rows[0].Events != 2 || !rows[0].ObservedAt.Equal(now) || !rows[0].UpperBound.Equal(now) || history["total"] != uint64(1) {
-		t.Fatal("cumulative counts, recovery or widening fabricated a new gap event", history)
-	}
-	if p.sourceObservations["source"].GapEvents != 2 {
-		t.Fatal("diagnostics changed existing gap accounting")
-	}
+	testkit.Require(t, !(len(rows) != 1 || rows[0].Events != 2 || !rows[0].ObservedAt.Equal(now) || !rows[0].UpperBound.Equal(now) || history["total"] != uint64(1)), "cumulative counts, recovery or widening fabricated a new gap event", history)
+	testkit.Require(t, p.sourceObservations["source"].GapEvents == 2, "diagnostics changed existing gap accounting")
 }

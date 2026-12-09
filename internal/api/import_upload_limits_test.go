@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"fugue/internal/testkit"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -18,9 +19,7 @@ func TestSourceUploadConcurrencyLimitReturns429WithRetryAfter(t *testing.T) {
 	firstRequest := httptest.NewRequest(http.MethodPost, "/v1/apps/import-upload", http.NoBody)
 	firstRecorder := httptest.NewRecorder()
 	finish, ok := server.beginSourceUploadRequest(firstRecorder, firstRequest)
-	if !ok {
-		t.Fatal("expected the first source upload to acquire the slot")
-	}
+	testkit.Require(t, ok, "expected the first source upload to acquire the slot")
 	defer finish()
 
 	secondRequest := httptest.NewRequest(http.MethodPost, "/v1/apps/import-upload", http.NoBody)
@@ -119,9 +118,7 @@ func TestDecodeImportUploadMultipartRejectsUnsupportedArchiveAs415(t *testing.T)
 
 func assertImportUploadErrorResponse(t *testing.T, recorder *httptest.ResponseRecorder, err error, wantStatus int) {
 	t.Helper()
-	if err == nil {
-		t.Fatalf("expected upload request error with status %d", wantStatus)
-	}
+	testkit.Requiref(t, err != nil, "expected upload request error with status %d", wantStatus)
 	writeImportUploadError(recorder, err)
 	if recorder.Code != wantStatus {
 		t.Fatalf("expected status %d, got %d body=%s", wantStatus, recorder.Code, recorder.Body.String())

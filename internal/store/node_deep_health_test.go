@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestRecordNodeDeepHealthObserveOnlyHardFailDegradesWithoutQuarantine(t *testing.T) {
@@ -21,24 +22,16 @@ func TestRecordNodeDeepHealthObserveOnlyHardFailDegradesWithoutQuarantine(t *tes
 		}},
 	})
 	mustNoErr(t, err)
-	if !failed.ObservedOnly {
-		t.Fatalf("node deep health must be observe-only before repair automation is enabled")
-	}
-	if failed.QuarantineState != model.NodeQuarantineStateDegraded || failed.QuarantineReason != "warning_or_soft_fail" || failed.QuarantineExpiresAt != nil {
-		t.Fatalf("expected observed-only DNS hard fail to degrade without quarantine, got %+v", failed)
-	}
+	testkit.Requiref(t, failed.ObservedOnly, "node deep health must be observe-only before repair automation is enabled")
+	testkit.Requiref(t, !(failed.QuarantineState != model.NodeQuarantineStateDegraded || failed.QuarantineReason != "warning_or_soft_fail" || failed.QuarantineExpiresAt != nil), "expected observed-only DNS hard fail to degrade without quarantine, got %+v", failed)
 	if got := failed.Checks[0].GateID; got != "node.kubernetes_service_dns" {
 		t.Fatalf("expected DNS check to be tagged with gate id, got %q", got)
 	}
 	if got := failed.Checks[0].GateMode; got != model.GatePolicyModeShadow {
 		t.Fatalf("expected new deep health checks to default to shadow, got %q", got)
 	}
-	if failed.Checks[0].HardFail {
-		t.Fatalf("shadow gate must not keep hard_fail=true")
-	}
-	if len(failed.RecoveryConditions) == 0 {
-		t.Fatalf("expected recovery conditions for degraded result")
-	}
+	testkit.Requiref(t, !failed.Checks[0].HardFail, "shadow gate must not keep hard_fail=true")
+	testkit.Requiref(t, len(failed.RecoveryConditions) != 0, "expected recovery conditions for degraded result")
 
 	recovered, err := s.RecordNodeDeepHealthResult(model.NodeDeepHealthResult{
 		NodeUpdaterID:   "nodeupdater_dns",
@@ -49,9 +42,7 @@ func TestRecordNodeDeepHealthObserveOnlyHardFailDegradesWithoutQuarantine(t *tes
 		}},
 	})
 	mustNoErr(t, err)
-	if recovered.QuarantineState != model.NodeQuarantineStateClear || recovered.QuarantineReason != "" || recovered.QuarantineExpiresAt != nil {
-		t.Fatalf("expected clear quarantine after passing hard check, got %+v", recovered)
-	}
+	testkit.Requiref(t, !(recovered.QuarantineState != model.NodeQuarantineStateClear || recovered.QuarantineReason != "" || recovered.QuarantineExpiresAt != nil), "expected clear quarantine after passing hard check, got %+v", recovered)
 }
 
 func TestRecordNodeDeepHealthUnknownGateCannotEnforce(t *testing.T) {
@@ -71,16 +62,10 @@ func TestRecordNodeDeepHealthUnknownGateCannotEnforce(t *testing.T) {
 		}},
 	})
 	mustNoErr(t, err)
-	if result.QuarantineState != model.NodeQuarantineStateDegraded || result.QuarantineExpiresAt != nil {
-		t.Fatalf("unknown enforced gate must degrade without quarantine, got %+v", result)
-	}
+	testkit.Requiref(t, !(result.QuarantineState != model.NodeQuarantineStateDegraded || result.QuarantineExpiresAt != nil), "unknown enforced gate must degrade without quarantine, got %+v", result)
 	check := result.Checks[0]
-	if check.GateMode != model.GatePolicyModeShadow || check.HardFail {
-		t.Fatalf("unknown enforced gate must be downgraded to shadow and clear hard_fail, got %+v", check)
-	}
-	if check.Evidence["gate_policy"] != "unknown_gate_downgraded_to_shadow" {
-		t.Fatalf("expected downgrade evidence, got %+v", check.Evidence)
-	}
+	testkit.Requiref(t, !(check.GateMode != model.GatePolicyModeShadow || check.HardFail), "unknown enforced gate must be downgraded to shadow and clear hard_fail, got %+v", check)
+	testkit.Requiref(t, check.Evidence["gate_policy"] == "unknown_gate_downgraded_to_shadow", "expected downgrade evidence, got %+v", check.Evidence)
 }
 
 func TestNodeDeepHealthDecisionQuarantinesOnlyWhenEnforced(t *testing.T) {
@@ -93,13 +78,9 @@ func TestNodeDeepHealthDecisionQuarantinesOnlyWhenEnforced(t *testing.T) {
 		Observed: "lookup timeout",
 	}}
 	_, observedState, observedReason := nodeDeepHealthDecision(checks, true)
-	if observedState != model.NodeQuarantineStateDegraded || observedReason != "warning_or_soft_fail" {
-		t.Fatalf("expected observed-only hard fail to degrade, got state=%s reason=%s", observedState, observedReason)
-	}
+	testkit.Requiref(t, !(observedState != model.NodeQuarantineStateDegraded || observedReason != "warning_or_soft_fail"), "expected observed-only hard fail to degrade, got state=%s reason=%s", observedState, observedReason)
 	_, enforcedState, enforcedReason := nodeDeepHealthDecision(checks, false)
-	if enforcedState != model.NodeQuarantineStateQuarantined || enforcedReason != model.NodeQuarantineReasonDNSHardFail {
-		t.Fatalf("expected enforced hard fail to quarantine, got state=%s reason=%s", enforcedState, enforcedReason)
-	}
+	testkit.Requiref(t, !(enforcedState != model.NodeQuarantineStateQuarantined || enforcedReason != model.NodeQuarantineReasonDNSHardFail), "expected enforced hard fail to quarantine, got state=%s reason=%s", enforcedState, enforcedReason)
 }
 
 func TestRecordNodeDeepHealthDetectsStaleManagedIptablesIncidentShape(t *testing.T) {
@@ -120,7 +101,5 @@ func TestRecordNodeDeepHealthDetectsStaleManagedIptablesIncidentShape(t *testing
 		}},
 	})
 	mustNoErr(t, err)
-	if result.QuarantineState != model.NodeQuarantineStateDegraded || result.QuarantineReason != "warning_or_soft_fail" || result.QuarantineExpiresAt != nil {
-		t.Fatalf("expected observed-only iptables hard fail to degrade without quarantine, got %+v", result)
-	}
+	testkit.Requiref(t, !(result.QuarantineState != model.NodeQuarantineStateDegraded || result.QuarantineReason != "warning_or_soft_fail" || result.QuarantineExpiresAt != nil), "expected observed-only iptables hard fail to degrade without quarantine, got %+v", result)
 }

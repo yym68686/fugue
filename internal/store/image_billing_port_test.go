@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestImageStorageBillingCommitIsTenantBound(t *testing.T) {
@@ -30,9 +31,7 @@ func TestImageStorageBillingCommitIsTenantBound(t *testing.T) {
 	}
 	apps, err := repo.Apps()
 	mustNoErr(t, err)
-	if len(apps) != 1 || apps[0].ID != ownerAppID {
-		t.Fatalf("expected only the billed tenant's app, got %#v", apps)
-	}
+	testkit.Requiref(t, !(len(apps) != 1 || apps[0].ID != ownerAppID), "expected only the billed tenant's app, got %#v", apps)
 	mustNoErr(t, repo.CommitStorage(3))
 	for tenant, want := range map[string]int64{owner.ID: 3, other.ID: 0} {
 		summary, err := s.GetTenantBillingSummary(tenant)
@@ -49,8 +48,6 @@ func TestImageStorageBillingRefusesBlankTenantWithoutDatabase(t *testing.T) {
 	_, operationsErr := repo.RetentionOperations()
 	commitErr := repo.CommitStorage(0)
 	for action, err := range map[string]error{"apps": appsErr, "operations": operationsErr, "commit": commitErr} {
-		if !errors.Is(err, ErrInvalidInput) {
-			t.Errorf("%s with a blank tenant: got %v, want ErrInvalidInput", action, err)
-		}
+		testkit.Checkf(t, errors.Is(err, ErrInvalidInput), "%s with a blank tenant: got %v, want ErrInvalidInput", action, err)
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformcontrol"
+	"fugue/internal/testkit"
 )
 
 func TestAutomaticHostedPathChangeRequiresTheRollbackDNSCheck(t *testing.T) {
@@ -41,9 +42,7 @@ func TestAutomaticHostedPathChangeRequiresTheRollbackDNSCheck(t *testing.T) {
 				}
 				return nil
 			})
-			if (calls == 1) != tc.checked || (err != nil) != (tc.checked && tc.fail) || err != nil && !errors.Is(err, unavailable) {
-				t.Fatalf("checks=%d err=%v", calls, err)
-			}
+			testkit.Requiref(t, !((calls == 1) != tc.checked || (err != nil) != (tc.checked && tc.fail) || err != nil && !errors.Is(err, unavailable)), "checks=%d err=%v", calls, err)
 		})
 	}
 }
@@ -120,9 +119,7 @@ func TestProducedHostedDNSDeclarationRestoreReachesLockedAdmission(t *testing.T)
 				t.Fatal("a declaration-only restore must not run the path continuity gate")
 				return nil
 			})
-			if (err == nil) != (name == "exact restore") {
-				t.Fatalf("unexpected prewrite result: %v", err)
-			}
+			testkit.Requiref(t, (err == nil) == (name == "exact restore"), "unexpected prewrite result: %v", err)
 		})
 	}
 }
@@ -150,18 +147,12 @@ func TestProjectHostDNSContinuityRequiresAllLiveConsumers(t *testing.T) {
 			if ready := projectHostConsumersReady(status, platformconfig.DNSManagedHostContinuityCapabilityV1); ready != (name == "both_ready" || name == "legacy_continuity") {
 				t.Fatalf("ready=%t for %s", ready, name)
 			}
-			if projectHostConsumersReady(status, platformconfig.DNSHostedPathTransitionCapabilityV1) {
-				t.Fatal("standby or legacy continuity was mistaken for global path-transition support")
-			}
+			testkit.Require(t, !projectHostConsumersReady(status, platformconfig.DNSHostedPathTransitionCapabilityV1), "standby or legacy continuity was mistaken for global path-transition support")
 			if name == "both_ready" {
 				fact.CompatibilityCapabilities = append(fact.CompatibilityCapabilities, platformconfig.DNSHostedPathTransitionCapabilityV1)
-				if !projectHostConsumersReady(status, platformconfig.DNSHostedPathTransitionCapabilityV1) {
-					t.Fatal("two fresh required witnesses did not admit global path-transition support")
-				}
+				testkit.Require(t, projectHostConsumersReady(status, platformconfig.DNSHostedPathTransitionCapabilityV1), "two fresh required witnesses did not admit global path-transition support")
 			}
-			if projectHostConsumersReady(status, platformcontrol.SharedCustomHostTLSCapabilityV1) {
-				t.Fatal("DNS continuity cannot substitute for the Worker TLS capability")
-			}
+			testkit.Require(t, !projectHostConsumersReady(status, platformcontrol.SharedCustomHostTLSCapabilityV1), "DNS continuity cannot substitute for the Worker TLS capability")
 			fact.CompatibilityCapabilities = append(fact.CompatibilityCapabilities, platformcontrol.SharedCustomHostTLSCapabilityV1)
 			if ready := projectHostConsumersReady(status, platformcontrol.SharedCustomHostTLSCapabilityV1); ready != (name == "both_ready" || name == "legacy_continuity") {
 				t.Fatalf("worker ready=%t for %s", ready, name)

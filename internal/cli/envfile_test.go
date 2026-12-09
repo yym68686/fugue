@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,12 +18,8 @@ func TestLoadDeploymentEnvWithManifestDefaultUsesTopLevelEnvFile(t *testing.T) {
 
 	env, path, err := loadDeploymentEnvWithManifestDefault(dir, "", false)
 	mustNoErr(t, err)
-	if path != filepath.Join(dir, ".env.fugue") {
-		t.Fatalf("expected .env.fugue path, got %q", path)
-	}
-	if env["APP_ENV"] != "fugue" || env["FUGUE_ONLY"] != "true" {
-		t.Fatalf("expected manifest env file values, got %#v", env)
-	}
+	testkit.Requiref(t, path == filepath.Join(dir, ".env.fugue"), "expected .env.fugue path, got %q", path)
+	testkit.Requiref(t, !(env["APP_ENV"] != "fugue" || env["FUGUE_ONLY"] != "true"), "expected manifest env file values, got %#v", env)
 }
 
 func TestLoadDeploymentEnvWithManifestDefaultPrefersExplicitEnvFile(t *testing.T) {
@@ -35,12 +32,8 @@ func TestLoadDeploymentEnvWithManifestDefaultPrefersExplicitEnvFile(t *testing.T
 
 	env, path, err := loadDeploymentEnvWithManifestDefault(dir, "custom.env", true)
 	mustNoErr(t, err)
-	if path != filepath.Join(dir, "custom.env") {
-		t.Fatalf("expected explicit env path, got %q", path)
-	}
-	if env["APP_ENV"] != "custom" {
-		t.Fatalf("expected explicit env file to win, got %#v", env)
-	}
+	testkit.Requiref(t, path == filepath.Join(dir, "custom.env"), "expected explicit env path, got %q", path)
+	testkit.Requiref(t, env["APP_ENV"] == "custom", "expected explicit env file to win, got %#v", env)
 }
 
 func TestLoadDeploymentEnvWithManifestDefaultRejectsNonStringEnvFile(t *testing.T) {
@@ -50,12 +43,8 @@ func TestLoadDeploymentEnvWithManifestDefaultRejectsNonStringEnvFile(t *testing.
 	writeTestFile(t, filepath.Join(dir, "fugue.yaml"), "version: 1\nenv_file:\n  - .env.fugue\nservices: {}\n")
 
 	_, _, err := loadDeploymentEnvWithManifestDefault(dir, "", false)
-	if err == nil {
-		t.Fatalf("expected error")
-	}
-	if !strings.Contains(err.Error(), "top-level env_file") {
-		t.Fatalf("expected top-level env_file error, got %v", err)
-	}
+	testkit.Requiref(t, err != nil, "expected error")
+	testkit.Requiref(t, strings.Contains(err.Error(), "top-level env_file"), "expected top-level env_file error, got %v", err)
 }
 
 func writeTestFile(t *testing.T, path string, content string) {

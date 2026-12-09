@@ -2,6 +2,7 @@ package backupworker
 
 import (
 	"context"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 )
@@ -20,7 +21,5 @@ func (completedLonghornBackup) GetJSON(_ context.Context, _ string, out any) err
 
 func TestLonghornBackupStatusRejectsWrongTarget(t *testing.T) {
 	_, err := waitForLonghornBackup(t.Context(), completedLonghornBackup{}, "storage", "backup", "default")
-	if err == nil || !strings.Contains(err.Error(), "Longhorn backup target mismatch") {
-		t.Fatalf("completed backup from wrong target: %v", err)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "Longhorn backup target mismatch")), "completed backup from wrong target: %v", err)
 }

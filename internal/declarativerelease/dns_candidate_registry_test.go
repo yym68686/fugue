@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
 	"testing"
@@ -60,9 +61,7 @@ func TestProductionDNSCandidateHasIsolatedExecutionAndRelease(t *testing.T) {
 				}
 				if candidate {
 					found++
-					if component.Workload.RolloutMode != "rolling" || podSpec["hostNetwork"] == true {
-						t.Fatal("candidate can replace the live listener or couples unrelated executors", component.ID)
-					}
+					testkit.Require(t, !(component.Workload.RolloutMode != "rolling" || podSpec["hostNetwork"] == true), "candidate can replace the live listener or couples unrelated executors", component.ID)
 					strategy, _ := objectField(spec, "updateStrategy")
 					rolling, _ := objectField(strategy, "rollingUpdate")
 					surge, surgeOK := integerField(rolling["maxSurge"])
@@ -123,9 +122,7 @@ func TestProductionDNSCandidateHasIsolatedExecutionAndRelease(t *testing.T) {
 						t.Fatal("candidate lacks explicit inventory identity", component.ID)
 					}
 					plan, err := BuildPlan(registry, testSHA1, testSHA2, []string{"internal/dnsserver/service.go", component.IntentPath, component.ManifestPath, component.Artifact.Dockerfile})
-					if err != nil || len(plan.Releases) != 1 || plan.Releases[0].ComponentID != component.ID {
-						t.Fatal("candidate code change activates another runtime lane", err)
-					}
+					testkit.Require(t, !(err != nil || len(plan.Releases) != 1 || plan.Releases[0].ComponentID != component.ID), "candidate code change activates another runtime lane", err)
 				}
 				volumes, _ := podSpec["volumes"].([]any)
 				for _, raw := range volumes {
@@ -141,9 +138,7 @@ func TestProductionDNSCandidateHasIsolatedExecutionAndRelease(t *testing.T) {
 						t.Fatal("overlapping DNS slots share durable state", path)
 					}
 					if candidate {
-						if path == "" {
-							t.Fatal("candidate has no durable cache")
-						}
+						testkit.Require(t, path != "", "candidate has no durable cache")
 						cacheOwners[path] = "candidate"
 					} else {
 						cacheOwners[path] = component.ID
@@ -152,9 +147,7 @@ func TestProductionDNSCandidateHasIsolatedExecutionAndRelease(t *testing.T) {
 			}
 		}
 	}
-	if found == 0 {
-		t.Fatal("no independently releasable DNS candidate")
-	}
+	testkit.Require(t, found != 0, "no independently releasable DNS candidate")
 }
 
 func verifyUnselectedDNSACMEStage(t *testing.T, component Component, rawGuard []byte, podSpec, container map[string]any) {

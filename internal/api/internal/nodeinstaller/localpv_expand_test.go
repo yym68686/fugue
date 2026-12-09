@@ -1,6 +1,7 @@
 package nodeinstaller
 
 import (
+	"fugue/internal/testkit"
 	"os/exec"
 	"testing"
 )
@@ -45,7 +46,5 @@ with m.patch('builtins.open',m.mock_open()), m.patch.object(fcntl,'flock'), m.pa
 `
 	code := "__name__='test'\n" + localPVExpandPython + "\n" + test
 	out, err := exec.Command("python3", "-c", code).CombinedOutput()
-	if err != nil {
-		t.Fatalf("host growth test: %v\n%s", err, out)
-	}
+	testkit.NoErrf(t, err, "host growth test: %v\n%s", err, out)
 }

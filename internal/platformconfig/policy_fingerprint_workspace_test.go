@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/testkit"
 	"hash"
 	"math"
 	"sort"
@@ -37,9 +38,7 @@ func TestPolicyFingerprintWorkspaceMatchesLegacy(t *testing.T) {
 		for i, v := range cases {
 			want, ws, wo := legacyPolicyTreeFingerprint(v)
 			got, gs, goOK := policyTreeFingerprint(v)
-			if got != want || gs != ws || goOK != wo {
-				t.Fatalf("pass=%d case=%d fingerprint differs", pass, i)
-			}
+			testkit.Requiref(t, !(got != want || gs != ws || goOK != wo), "pass=%d case=%d fingerprint differs", pass, i)
 		}
 	}
 	content := policyFingerprintWorkspaceFixture(8, 8)
@@ -51,9 +50,7 @@ func TestPolicyFingerprintWorkspaceMatchesLegacy(t *testing.T) {
 			defer wg.Done()
 			for n := 0; n < 20; n++ {
 				got, gs, goOK := policyTreeFingerprint(content)
-				if got != want || gs != ws || goOK != wo {
-					t.Error("concurrent fingerprint differs")
-				}
+				testkit.Check(t, !(got != want || gs != ws || goOK != wo), "concurrent fingerprint differs")
 			}
 		}()
 	}
@@ -72,9 +69,7 @@ func FuzzPolicyFingerprintWorkspaceMatchesLegacy(f *testing.F) {
 		}
 		want, ws, wo := legacyPolicyTreeFingerprint(value)
 		got, gs, goOK := policyTreeFingerprint(value)
-		if got != want || gs != ws || goOK != wo {
-			t.Fatal("fingerprint differs from existing encoding")
-		}
+		testkit.Require(t, !(got != want || gs != ws || goOK != wo), "fingerprint differs from existing encoding")
 	})
 }
 func BenchmarkPolicyFingerprintWorkspace(b *testing.B) {
@@ -203,17 +198,11 @@ func TestPolicyFingerprintWorkspaceReleasesKeys(t *testing.T) {
 	cyclic["cycle"] = cyclic
 	for _, value := range []any{policyFingerprintWorkspaceFixture(64, 8), policyFingerprintWorkspaceFixture(6000, 2), map[string]any{"a": make(chan int), "z": "unvisited"}, cyclic} {
 		w.tree(value, 0)
-		if w.keyUsed != 0 {
-			t.Fatal("recursive workspace offset leaked")
-		}
+		testkit.Require(t, w.keyUsed == 0, "recursive workspace offset leaked")
 		for _, key := range w.keys {
-			if key != "" {
-				t.Fatal("workspace retained caller key")
-			}
+			testkit.Require(t, key == "", "workspace retained caller key")
 		}
-		if cap(w.buffer) != 32<<10 {
-			t.Fatal("pooled byte buffer grew")
-		}
+		testkit.Require(t, cap(w.buffer) == 32<<10, "pooled byte buffer grew")
 	}
 }
 func BenchmarkPolicyFingerprintStructured(b *testing.B) {

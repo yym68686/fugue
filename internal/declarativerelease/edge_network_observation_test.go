@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"fugue/internal/testkit"
 	appsv1 "k8s.io/api/apps/v1"
 )
 
@@ -31,9 +32,7 @@ func TestPublicFrontObservationMountsDoNotGrantWorkerActivationAuthority(t *test
 				paths[stringField(volume, "name")] = stringField(host, "path")
 			}
 		}
-		if paths["network-observations"] != "/var/lib/fugue/edge-owned/"+group.GroupID+"/network-observations" || paths["activation-state"] == paths["network-observations"] {
-			t.Fatal("observation mount must be separate from activation authority", paths)
-		}
+		testkit.Require(t, !(paths["network-observations"] != "/var/lib/fugue/edge-owned/"+group.GroupID+"/network-observations" || paths["activation-state"] == paths["network-observations"]), "observation mount must be separate from activation authority", paths)
 		for _, rawContainer := range pod["containers"].([]any) {
 			container := rawContainer.(map[string]any)
 			name := stringField(container, "name")
@@ -54,15 +53,11 @@ func TestPublicFrontObservationMountsDoNotGrantWorkerActivationAuthority(t *test
 					mounted = stringField(mount, "mountPath") == "/var/run/fugue-network" && readOnly == (name == "edge")
 				}
 			}
-			if !enabled || !mounted {
-				t.Fatal("Front must own observation directory, worker may only connect", name)
-			}
+			testkit.Require(t, !(!enabled || !mounted), "Front must own observation directory, worker may only connect", name)
 			checked++
 		}
 	}
-	if checked != 3 {
-		t.Fatal("incomplete Front and worker-slot coverage", checked)
-	}
+	testkit.Require(t, checked == 3, "incomplete Front and worker-slot coverage", checked)
 }
 
 func TestPublicFrontObservationManifestSurvivesKubernetesSerialization(t *testing.T) {

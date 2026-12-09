@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/appimages"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestSweepManagedAppImageRetentionBlocksWhenLiveScanIncomplete(t *testing.T) {
@@ -100,9 +101,7 @@ func TestSweepManagedAppImageRetentionBlocksWhenLiveScanIncomplete(t *testing.T)
 
 	mustNoErr(t, svc.sweepManagedAppImageRetention(context.Background()))
 
-	if len(deletedRefs) != 0 || gcRequests != 0 {
-		t.Fatalf("deleted or GC'd images despite incomplete live reference scan: refs=%v gc=%d", deletedRefs, gcRequests)
-	}
+	testkit.Requiref(t, !(len(deletedRefs) != 0 || gcRequests != 0), "deleted or GC'd images despite incomplete live reference scan: refs=%v gc=%d", deletedRefs, gcRequests)
 }
 
 func TestSweepManagedAppImageRetentionStopsAfterContextCancellation(t *testing.T) {
@@ -182,7 +181,5 @@ func TestSweepManagedAppImageRetentionStopsAfterContextCancellation(t *testing.T
 
 	err := svc.sweepManagedAppImageRetention(ctx)
 	mustNoErr(t, err)
-	if inspectCalls != 0 {
-		t.Fatalf("expected scan gate before registry inspect, got %d", inspectCalls)
-	}
+	testkit.Requiref(t, inspectCalls == 0, "expected scan gate before registry inspect, got %d", inspectCalls)
 }

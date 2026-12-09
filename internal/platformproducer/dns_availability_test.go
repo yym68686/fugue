@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestAvailabilityConfigurationChangesOnlyOneExplicitHost(t *testing.T) {
@@ -14,13 +15,9 @@ func TestAvailabilityConfigurationChangesOnlyOneExplicitHost(t *testing.T) {
 	next.Generation = "next"
 	next.DNSQueryPolicy.AvailabilityRoutes = []platformconfig.DNSAvailabilityRoute{{Hostname: "app.example.test", Policy: model.DNSAvailabilityPolicy{Version: model.DNSAvailabilityVersion, OrderedEdgeIDs: []string{"edge-a", "edge-b"}, RecoverySuccesses: 3, RecoveryMinSeconds: 60}}}
 	original, _ := json.Marshal(next)
-	if err := validateDNSAvailabilityDelta(before, next); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, validateDNSAvailabilityDelta(before, next))
 	after, _ := json.Marshal(next)
-	if string(original) != string(after) {
-		t.Fatal("validation changed signed policy")
-	}
+	testkit.Require(t, string(original) == string(after), "validation changed signed policy")
 	for _, scenario := range []string{"unchanged", "two_hosts", "constraint", "generation", "nil"} {
 		t.Run(scenario, func(t *testing.T) {
 			candidate := cloneBusinessProjectionPolicy(next)
@@ -39,9 +36,7 @@ func TestAvailabilityConfigurationChangesOnlyOneExplicitHost(t *testing.T) {
 			case "nil":
 				candidate.DNSQueryPolicy = nil
 			}
-			if validateDNSAvailabilityDelta(before, candidate) == nil {
-				t.Fatal("broad or unfenced configuration accepted")
-			}
+			testkit.Require(t, validateDNSAvailabilityDelta(before, candidate) != nil, "broad or unfenced configuration accepted")
 		})
 	}
 	for _, mode := range []string{"change", "remove"} {
@@ -94,13 +89,9 @@ func TestAvailabilityRecoveryPreservesConstraintsAndExplicitReadmissionPolicy(t 
 			}
 			original, _ := json.Marshal(next)
 			err := validateDNSAvailabilityRecoveryDelta(before, next)
-			if (scenario == "success" || scenario == "without_hold" || scenario == "no_recovery") != (err == nil) {
-				t.Fatalf("unexpected result: %v", err)
-			}
+			testkit.Requiref(t, (scenario == "success" || scenario == "without_hold" || scenario == "no_recovery") == (err == nil), "unexpected result: %v", err)
 			after, _ := json.Marshal(next)
-			if string(original) != string(after) {
-				t.Fatal("validation mutated immutable input")
-			}
+			testkit.Require(t, string(original) == string(after), "validation mutated immutable input")
 		})
 	}
 }

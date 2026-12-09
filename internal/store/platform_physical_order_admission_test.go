@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestPhysicalOrderCapabilityFollowsExactSignedChildPolicy(t *testing.T) {
@@ -21,9 +22,7 @@ func TestPhysicalOrderCapabilityFollowsExactSignedChildPolicy(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			required, err := physicalOrderCapabilityRequired(model.PlatformArtifact{Content: map[string]any{"policy": test.policy}})
-			if required != test.required || (err != nil) != test.invalid {
-				t.Fatal(required, err)
-			}
+			testkit.Require(t, !(required != test.required || (err != nil) != test.invalid), required, err)
 		})
 	}
 }

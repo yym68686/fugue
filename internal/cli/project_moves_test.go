@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -44,9 +45,7 @@ func TestProjectSplitAppsToShorthandBuildsStructuredTargets(t *testing.T) {
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
 
-	if len(splitRequest.Targets) != 2 {
-		t.Fatalf("expected two split targets, got %+v", splitRequest)
-	}
+	testkit.Requiref(t, len(splitRequest.Targets) == 2, "expected two split targets, got %+v", splitRequest)
 	for _, target := range splitRequest.Targets {
 		if target.TargetProjectID != "project_backend" {
 			t.Fatalf("expected target project id, got %+v", splitRequest.Targets)
@@ -55,10 +54,6 @@ func TestProjectSplitAppsToShorthandBuildsStructuredTargets(t *testing.T) {
 			t.Fatalf("expected resolved project id without name, got %+v", splitRequest.Targets)
 		}
 	}
-	if splitRequest.Targets[0].AppName != "api" || splitRequest.Targets[1].AppName != "worker" {
-		t.Fatalf("unexpected app targets %+v", splitRequest.Targets)
-	}
-	if !splitRequest.IncludeOwnedServices {
-		t.Fatalf("expected include_owned_services default true")
-	}
+	testkit.Requiref(t, !(splitRequest.Targets[0].AppName != "api" || splitRequest.Targets[1].AppName != "worker"), "unexpected app targets %+v", splitRequest.Targets)
+	testkit.Requiref(t, splitRequest.IncludeOwnedServices, "expected include_owned_services default true")
 }

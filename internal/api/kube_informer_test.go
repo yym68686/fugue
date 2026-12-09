@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
@@ -112,21 +113,13 @@ func TestBuildManagedAppKubeSnapshotFromCore(t *testing.T) {
 	}
 	key := kubeNamespacedKey("fg-tenant-a", "app-a")
 	dep, ok := snap.deployments[key]
-	if !ok || dep.Metadata.Generation != 3 || dep.Status.ReadyReplicas != 2 || dep.Spec.Template.Metadata.Annotations.ReleaseKey != "rel-1" {
-		t.Fatalf("unexpected deployment conversion: ok=%t dep=%+v", ok, dep)
-	}
+	testkit.Requiref(t, !(!ok || dep.Metadata.Generation != 3 || dep.Status.ReadyReplicas != 2 || dep.Spec.Template.Metadata.Annotations.ReleaseKey != "rel-1"), "unexpected deployment conversion: ok=%t dep=%+v", ok, dep)
 	svc, ok := snap.serviceDetails[key]
-	if !ok || svc.Spec.ClusterIP != "10.43.0.10" || svc.Spec.InternalTrafficPolicy != "Local" || len(svc.Spec.Ports) != 1 || svc.Spec.Ports[0].Port != 8080 {
-		t.Fatalf("unexpected service conversion: ok=%t svc=%+v", ok, svc)
-	}
+	testkit.Requiref(t, !(!ok || svc.Spec.ClusterIP != "10.43.0.10" || svc.Spec.InternalTrafficPolicy != "Local" || len(svc.Spec.Ports) != 1 || svc.Spec.Ports[0].Port != 8080), "unexpected service conversion: ok=%t svc=%+v", ok, svc)
 	ep := snap.endpoints[key]
-	if !ep.Present || ep.ReadyAddresses != 2 || ep.NotReadyAddresses != 1 {
-		t.Fatalf("unexpected endpoints conversion: %+v", ep)
-	}
+	testkit.Requiref(t, !(!ep.Present || ep.ReadyAddresses != 2 || ep.NotReadyAddresses != 1), "unexpected endpoints conversion: %+v", ep)
 	es := snap.endpointSlices[key]
-	if !es.Present || es.ReadyAddresses != 1 || es.NotReadyAddresses != 1 || len(snap.releaseEndpointSlices[key]) != 1 {
-		t.Fatalf("unexpected endpointSlices conversion: %+v", es)
-	}
+	testkit.Requiref(t, !(!es.Present || es.ReadyAddresses != 1 || es.NotReadyAddresses != 1 || len(snap.releaseEndpointSlices[key]) != 1), "unexpected endpointSlices conversion: %+v", es)
 }
 
 func TestBuildClusterInventoryFromCore(t *testing.T) {
@@ -181,13 +174,9 @@ func TestBuildClusterInventoryFromCore(t *testing.T) {
 	}
 
 	nodeList, activePods := buildClusterInventoryFromCore(nodes, pods)
-	if len(nodeList.Items) != 1 || nodeList.Items[0].Metadata.Name != "worker-1" || nodeList.Items[0].Status.Allocatable["cpu"] != "3800m" {
-		t.Fatalf("unexpected nodeList: %+v", nodeList)
-	}
+	testkit.Requiref(t, !(len(nodeList.Items) != 1 || nodeList.Items[0].Metadata.Name != "worker-1" || nodeList.Items[0].Status.Allocatable["cpu"] != "3800m"), "unexpected nodeList: %+v", nodeList)
 	workerPods := activePods["worker-1"]
-	if len(workerPods) != 1 || workerPods[0].Metadata.Name != "running-1" || workerPods[0].Spec.Containers[0].Resources.Requests["cpu"] != "250m" {
-		t.Fatalf("unexpected activePods: %+v", activePods)
-	}
+	testkit.Requiref(t, !(len(workerPods) != 1 || workerPods[0].Metadata.Name != "running-1" || workerPods[0].Spec.Containers[0].Resources.Requests["cpu"] != "250m"), "unexpected activePods: %+v", activePods)
 }
 
 func TestUsesDefaultInClusterKubeClients(t *testing.T) {
@@ -198,30 +187,22 @@ func TestUsesDefaultInClusterKubeClients(t *testing.T) {
 		newClusterNodeClient:      newClusterNodeClient,
 		newManagedAppStatusClient: newManagedAppStatusClient,
 	}
-	if !defaultSrv.usesDefaultInClusterKubeClients() {
-		t.Fatal("expected default NewServer factories to qualify for shared kube informer")
-	}
+	testkit.Require(t, defaultSrv.usesDefaultInClusterKubeClients(), "expected default NewServer factories to qualify for shared kube informer")
 
 	nilSrv := &Server{}
-	if !nilSrv.usesDefaultInClusterKubeClients() {
-		t.Fatal("expected nil factories to qualify for shared kube informer")
-	}
+	testkit.Require(t, nilSrv.usesDefaultInClusterKubeClients(), "expected nil factories to qualify for shared kube informer")
 
 	customCluster := &Server{
 		newClusterNodeClient:      func() (*clusterNodeClient, error) { return nil, nil },
 		newManagedAppStatusClient: newManagedAppStatusClient,
 	}
-	if customCluster.usesDefaultInClusterKubeClients() {
-		t.Fatal("expected test-injected clusterNodeClient factory to bypass shared kube informer")
-	}
+	testkit.Require(t, !customCluster.usesDefaultInClusterKubeClients(), "expected test-injected clusterNodeClient factory to bypass shared kube informer")
 
 	customStatus := &Server{
 		newClusterNodeClient:      newClusterNodeClient,
 		newManagedAppStatusClient: func() (*managedAppStatusClient, error) { return nil, nil },
 	}
-	if customStatus.usesDefaultInClusterKubeClients() {
-		t.Fatal("expected test-injected managedAppStatusClient factory to bypass shared kube informer")
-	}
+	testkit.Require(t, !customStatus.usesDefaultInClusterKubeClients(), "expected test-injected managedAppStatusClient factory to bypass shared kube informer")
 }
 
 func TestConvertCorePodAndReplicaSetToReleaseEvidence(t *testing.T) {
@@ -253,9 +234,7 @@ func TestConvertCorePodAndReplicaSetToReleaseEvidence(t *testing.T) {
 		},
 	}
 	evPod := convertCorePodToReleaseEvidence(pod)
-	if evPod.Metadata.UID != "pod-uid-1" || evPod.Metadata.Annotations.ReleaseKey != "rk-1" || evPod.Status.PodIP != "10.42.0.9" || len(evPod.Metadata.OwnerReferences) != 1 || evPod.Metadata.OwnerReferences[0].Name != "web-abc" {
-		t.Fatalf("unexpected release pod conversion: %+v", evPod)
-	}
+	testkit.Requiref(t, !(evPod.Metadata.UID != "pod-uid-1" || evPod.Metadata.Annotations.ReleaseKey != "rk-1" || evPod.Status.PodIP != "10.42.0.9" || len(evPod.Metadata.OwnerReferences) != 1 || evPod.Metadata.OwnerReferences[0].Name != "web-abc"), "unexpected release pod conversion: %+v", evPod)
 
 	rs := &appsv1.ReplicaSet{
 		ObjectMeta: metav1.ObjectMeta{
@@ -276,9 +255,7 @@ func TestConvertCorePodAndReplicaSetToReleaseEvidence(t *testing.T) {
 		},
 	}
 	evRS := convertCoreReplicaSetToReleaseEvidence(rs)
-	if evRS.Metadata.UID != "rs-uid-1" || evRS.Spec.Template.Metadata.Annotations.ReleaseKey != "rk-1" {
-		t.Fatalf("unexpected release replicaset conversion: %+v", evRS)
-	}
+	testkit.Requiref(t, !(evRS.Metadata.UID != "rs-uid-1" || evRS.Spec.Template.Metadata.Annotations.ReleaseKey != "rk-1"), "unexpected release replicaset conversion: %+v", evRS)
 }
 
 func TestConvertCorePodToKubePodInfoPreservesOOMTermination(t *testing.T) {
@@ -316,13 +293,9 @@ func TestConvertCorePodToKubePodInfoPreservesOOMTermination(t *testing.T) {
 		},
 	}
 	info := convertCorePodToKubePodInfo(pod)
-	if info.Metadata.UID != "pod-oom-uid" || info.Spec.NodeName != "node-a" || len(info.Status.ContainerStatuses) != 1 {
-		t.Fatalf("unexpected kubePodInfo conversion: %+v", info)
-	}
+	testkit.Requiref(t, !(info.Metadata.UID != "pod-oom-uid" || info.Spec.NodeName != "node-a" || len(info.Status.ContainerStatuses) != 1), "unexpected kubePodInfo conversion: %+v", info)
 	cs := info.Status.ContainerStatuses[0]
-	if !cs.Ready || cs.RestartCount != 2 || cs.State.Running == nil || cs.LastState.Terminated == nil || cs.LastState.Terminated.Reason != "OOMKilled" || cs.LastState.Terminated.ExitCode != 137 || cs.LastState.Terminated.FinishedAt == nil || !cs.LastState.Terminated.FinishedAt.Equal(finishedAt.Time) {
-		t.Fatalf("unexpected container status conversion: %+v", cs)
-	}
+	testkit.Requiref(t, !(!cs.Ready || cs.RestartCount != 2 || cs.State.Running == nil || cs.LastState.Terminated == nil || cs.LastState.Terminated.Reason != "OOMKilled" || cs.LastState.Terminated.ExitCode != 137 || cs.LastState.Terminated.FinishedAt == nil || !cs.LastState.Terminated.FinishedAt.Equal(finishedAt.Time)), "unexpected container status conversion: %+v", cs)
 }
 
 func TestConvertEndpointSliceToRuntimeEvidencePreservesServiceControllerOwner(t *testing.T) {
@@ -360,7 +333,5 @@ func TestConvertEndpointSliceToRuntimeEvidencePreservesServiceControllerOwner(t 
 		t.Fatalf("expected 1 owner reference on converted EndpointSlice, got %+v", got.Metadata.OwnerReferences)
 	}
 	ref := got.Metadata.OwnerReferences[0]
-	if ref.APIVersion != "v1" || ref.Kind != "Service" || ref.Name != "web-svc" || ref.UID != "svc-uid-1" || ref.Controller == nil || !*ref.Controller {
-		t.Fatalf("unexpected converted EndpointSlice owner reference: %+v", ref)
-	}
+	testkit.Requiref(t, !(ref.APIVersion != "v1" || ref.Kind != "Service" || ref.Name != "web-svc" || ref.UID != "svc-uid-1" || ref.Controller == nil || !*ref.Controller), "unexpected converted EndpointSlice owner reference: %+v", ref)
 }

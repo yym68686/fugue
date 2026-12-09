@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestImportDeployPreservesInterveningConfiguration(t *testing.T) {
@@ -24,9 +25,7 @@ func TestImportDeployPreservesInterveningConfiguration(t *testing.T) {
 		DesiredSource: &model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "registry.example/site:new"},
 	})
 	mustNoErr(t, err)
-	if parent.ConfigBaseSpec == nil || !reflect.DeepEqual(*parent.ConfigBaseSpec, app.Spec) {
-		t.Fatal("import did not capture its acceptance-time config")
-	}
+	testkit.Require(t, !(parent.ConfigBaseSpec == nil || !reflect.DeepEqual(*parent.ConfigBaseSpec, app.Spec)), "import did not capture its acceptance-time config")
 	changed := *cloneAppSpec(&app.Spec)
 	changed.Env["EDIT"] = "after"
 	changed.Env["NEW"] = "after"
@@ -46,9 +45,7 @@ func TestImportDeployPreservesInterveningConfiguration(t *testing.T) {
 	})
 	mustNoErr(t, err)
 	wantEnv := map[string]string{"EDIT": "after", "NEW": "after", "KEEP": "before", "BUILD_SETTING": "requested"}
-	if !reflect.DeepEqual(deploy.DesiredSpec.Env, wantEnv) || deploy.DesiredSpec.Replicas != 2 || deploy.DesiredSpec.Image != built.Image || deploy.DesiredSpec.RestartToken != "restart_new" {
-		t.Fatalf("build reverted current configuration: %+v", deploy.DesiredSpec)
-	}
+	testkit.Requiref(t, !(!reflect.DeepEqual(deploy.DesiredSpec.Env, wantEnv) || deploy.DesiredSpec.Replicas != 2 || deploy.DesiredSpec.Image != built.Image || deploy.DesiredSpec.RestartToken != "restart_new"), "build reverted current configuration: %+v", deploy.DesiredSpec)
 	if _, err := s.CompleteManagedOperation(deploy.ID, "", "built artifact activated"); err != nil {
 		t.Fatal(err)
 	}
@@ -57,9 +54,7 @@ func TestImportDeployPreservesInterveningConfiguration(t *testing.T) {
 		t.Fatalf("wrong persisted configuration: %+v %v", current.Spec.Env, err)
 	}
 	storedParent, err := s.GetOperation(parent.ID)
-	if err != nil || storedParent.ConfigBaseSpec.Env["EDIT"] != "before" {
-		t.Fatal("rebase mutated the immutable baseline")
-	}
+	testkit.Require(t, !(err != nil || storedParent.ConfigBaseSpec.Env["EDIT"] != "before"), "rebase mutated the immutable baseline")
 }
 
 func TestImportConfigRebaseNestedDeletionAndImmutableInputs(t *testing.T) {
@@ -76,9 +71,7 @@ func TestImportConfigRebaseNestedDeletionAndImmutableInputs(t *testing.T) {
 	if op.DesiredSpec.Env != nil || op.DesiredSpec.Resources.CPUMilliCores != 200 || op.DesiredSpec.Resources.MemoryMebibytes != 256 || op.DesiredSpec.Image != "new" {
 		t.Fatalf("wrong nested rebase: %+v", op.DesiredSpec)
 	}
-	if base.Resources.CPUMilliCores != 100 || desired.Env["B"] != "build" || desired.Resources.CPUMilliCores != 100 {
-		t.Fatal("rebase mutated inputs")
-	}
+	testkit.Require(t, !(base.Resources.CPUMilliCores != 100 || desired.Env["B"] != "build" || desired.Resources.CPUMilliCores != 100), "rebase mutated inputs")
 }
 
 func TestImportConfigurationBaselinePostgres(t *testing.T) {
@@ -90,9 +83,7 @@ func TestImportConfigurationBaselinePostgres(t *testing.T) {
 	parent, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeImport, DesiredSpec: cloneAppSpec(&app.Spec), DesiredSource: &model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "registry.example/config:new"}})
 	mustNoErr(t, err)
 	parent, err = s.GetOperation(parent.ID)
-	if err != nil || parent.ConfigBaseSpec == nil || parent.ConfigBaseSpec.Env["CONFIG"] != "old" {
-		t.Fatalf("missing persisted acceptance baseline: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || parent.ConfigBaseSpec == nil || parent.ConfigBaseSpec.Env["CONFIG"] != "old"), "missing persisted acceptance baseline: %v", err)
 	changed := *cloneAppSpec(&app.Spec)
 	changed.Env["CONFIG"] = "recovered"
 	raw, _ := json.Marshal(changed)
@@ -117,9 +108,7 @@ func TestImportConfigurationBaselinePostgres(t *testing.T) {
 		t.Fatalf("image history failed with JSON-null source: %d %v", len(images[app.ID]), err)
 	}
 	for _, operation := range images[app.ID] {
-		if operation.ConfigBaseSpec != nil {
-			t.Fatal("image history retained configuration baseline")
-		}
+		testkit.Require(t, operation.ConfigBaseSpec == nil, "image history retained configuration baseline")
 	}
 }
 
@@ -144,9 +133,7 @@ func testQueuedBuildRebase(t *testing.T, s *Store) {
 	built.Image = "registry.example/app:new"
 	deploy, err := s.CreateDeployOperationAfterImport(parent.ID, model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: built, DesiredSource: parent.DesiredSource})
 	mustNoErr(t, err)
-	if deploy.ConfigBaseSpec == nil {
-		t.Fatal("queued deployment lost configuration baseline")
-	}
+	testkit.Require(t, deploy.ConfigBaseSpec != nil, "queued deployment lost configuration baseline")
 	replicas := 2
 	scale, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeScale, DesiredReplicas: &replicas})
 	mustNoErr(t, err)
@@ -165,20 +152,14 @@ func testQueuedBuildRebase(t *testing.T, s *Store) {
 	}
 	merged, err := s.RebaseDeployOperationForExecution(deploy.ID)
 	mustNoErr(t, err)
-	if merged.DesiredSpec.Replicas != 2 || merged.DesiredSpec.Env["EDIT"] != "new" || merged.DesiredSpec.Env["REMOVE"] != "" || merged.DesiredSpec.Image != built.Image {
-		t.Fatalf("queued artifact reverted config: %+v", merged.DesiredSpec)
-	}
+	testkit.Requiref(t, !(merged.DesiredSpec.Replicas != 2 || merged.DesiredSpec.Env["EDIT"] != "new" || merged.DesiredSpec.Env["REMOVE"] != "" || merged.DesiredSpec.Image != built.Image), "queued artifact reverted config: %+v", merged.DesiredSpec)
 	again, err := s.RebaseDeployOperationForExecution(deploy.ID)
-	if err != nil || !reflect.DeepEqual(again.DesiredSpec, merged.DesiredSpec) {
-		t.Fatal("rebase is not idempotent", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(again.DesiredSpec, merged.DesiredSpec)), "rebase is not idempotent", err)
 	if _, err = s.CompleteManagedOperation(deploy.ID, "", "activated"); err != nil {
 		t.Fatal(err)
 	}
 	final, err := s.GetApp(app.ID)
-	if err != nil || final.Spec.Replicas != 2 || final.Spec.Env["EDIT"] != "new" || final.Spec.Image != built.Image {
-		t.Fatal("completion lost merged intent", err)
-	}
+	testkit.Require(t, !(err != nil || final.Spec.Replicas != 2 || final.Spec.Env["EDIT"] != "new" || final.Spec.Image != built.Image), "completion lost merged intent", err)
 	if _, err = s.RebaseDeployOperationForExecution(deploy.ID); err != ErrConflict {
 		t.Fatal("completed operation was reopened", err)
 	}
@@ -192,9 +173,7 @@ func TestQueuedConfigurationKeepsCurrentArtifactAndConflictsOnCompetingImage(t *
 	if e := rebaseImportDeployConfiguration(&op, current, &base); e != nil {
 		t.Fatal(e)
 	}
-	if op.DesiredSpec.Image != "current" || op.DesiredSpec.Env["EDIT"] != "new" || op.DesiredSource.ImageRef != "current" {
-		t.Fatalf("wrong artifact merge: %+v", op)
-	}
+	testkit.Requiref(t, !(op.DesiredSpec.Image != "current" || op.DesiredSpec.Env["EDIT"] != "new" || op.DesiredSource.ImageRef != "current"), "wrong artifact merge: %+v", op)
 	competing := model.AppSpec{Image: "competing"}
 	op.DesiredSpec = &competing
 	if e := rebaseImportDeployConfiguration(&op, current, &base); e != ErrConflict {

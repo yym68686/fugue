@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestStreamEndClassOmitsRawTransportErrors(t *testing.T) {
@@ -43,13 +44,9 @@ func TestReconcileAddsProxiesAndRemovesListeners(t *testing.T) {
 	defer stopTarget()
 	publicPort := freeTCPPort(t)
 	targetHost, targetPortText, err := net.SplitHostPort(targetAddr)
-	if err != nil {
-		t.Fatalf("split target addr: %v", err)
-	}
+	testkit.NoErrf(t, err, "split target addr: %v", err)
 	targetPort, err := strconv.Atoi(targetPortText)
-	if err != nil {
-		t.Fatalf("parse target port: %v", err)
-	}
+	testkit.NoErrf(t, err, "parse target port: %v", err)
 
 	service := NewService(Config{}, log.New(io.Discard, "", 0))
 	cfg := Config{
@@ -88,13 +85,9 @@ func TestLoadCachedBundleReconcilesLastKnownGoodRoutes(t *testing.T) {
 	defer stopTarget()
 	publicPort := freeTCPPort(t)
 	targetHost, targetPortText, err := net.SplitHostPort(targetAddr)
-	if err != nil {
-		t.Fatalf("split target addr: %v", err)
-	}
+	testkit.NoErrf(t, err, "split target addr: %v", err)
 	targetPort, err := strconv.Atoi(targetPortText)
-	if err != nil {
-		t.Fatalf("parse target port: %v", err)
-	}
+	testkit.NoErrf(t, err, "parse target port: %v", err)
 	cachePath := filepath.Join(t.TempDir(), "ssh-routes.json")
 	bundle := model.EdgeSSHRouteBundle{
 		Version:     "test",
@@ -185,9 +178,7 @@ func TestDialFailureIncrementsMetricAndClosesConnection(t *testing.T) {
 	defer service.closeAllListeners()
 
 	conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(publicPort)), time.Second)
-	if err != nil {
-		t.Fatalf("dial proxy: %v", err)
-	}
+	testkit.NoErrf(t, err, "dial proxy: %v", err)
 	_ = conn.Close()
 
 	deadline := time.Now().Add(time.Second)
@@ -215,9 +206,7 @@ func TestAcquireConnectionAppliesPerIPRateLimit(t *testing.T) {
 	remote := &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 12345}
 
 	release, ok := service.acquireConnection(cfg, route, remote)
-	if !ok {
-		t.Fatal("expected first connection attempt to be accepted")
-	}
+	testkit.Require(t, ok, "expected first connection attempt to be accepted")
 	release()
 
 	if _, ok := service.acquireConnection(cfg, route, remote); ok {
@@ -225,9 +214,7 @@ func TestAcquireConnectionAppliesPerIPRateLimit(t *testing.T) {
 	}
 	service.mu.Lock()
 	defer service.mu.Unlock()
-	if service.limitRejects != 1 {
-		t.Fatalf("expected one limit rejection, got %d", service.limitRejects)
-	}
+	testkit.Requiref(t, service.limitRejects == 1, "expected one limit rejection, got %d", service.limitRejects)
 }
 
 func TestFetchBundleKeepsTokenOutOfError(t *testing.T) {
@@ -245,17 +232,13 @@ func TestFetchBundleKeepsTokenOutOfError(t *testing.T) {
 	service.syncAndLog(context.Background(), cfg)
 	service.mu.Lock()
 	defer service.mu.Unlock()
-	if strings.Contains(service.lastError, cfg.EdgeToken) {
-		t.Fatalf("sync error leaked token: %s", service.lastError)
-	}
+	testkit.Requiref(t, !strings.Contains(service.lastError, cfg.EdgeToken), "sync error leaked token: %s", service.lastError)
 }
 
 func startEchoTarget(t *testing.T) (string, func()) {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen target: %v", err)
-	}
+	testkit.NoErrf(t, err, "listen target: %v", err)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -279,29 +262,21 @@ func startEchoTarget(t *testing.T) (string, func()) {
 func assertProxyEcho(t *testing.T, publicPort int, message string) {
 	t.Helper()
 	conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(publicPort)), time.Second)
-	if err != nil {
-		t.Fatalf("dial proxy: %v", err)
-	}
+	testkit.NoErrf(t, err, "dial proxy: %v", err)
 	defer conn.Close()
 	if _, err := conn.Write([]byte(message + "\n")); err != nil {
 		t.Fatalf("write proxy: %v", err)
 	}
 	_ = conn.SetReadDeadline(time.Now().Add(time.Second))
 	line, err := bufio.NewReader(conn).ReadString('\n')
-	if err != nil {
-		t.Fatalf("read proxy echo: %v", err)
-	}
-	if strings.TrimSpace(line) != message {
-		t.Fatalf("expected echo %q, got %q", message, line)
-	}
+	testkit.NoErrf(t, err, "read proxy echo: %v", err)
+	testkit.Requiref(t, strings.TrimSpace(line) == message, "expected echo %q, got %q", message, line)
 }
 
 func freeTCPPort(t *testing.T) int {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen free port: %v", err)
-	}
+	testkit.NoErrf(t, err, "listen free port: %v", err)
 	defer listener.Close()
 	return listener.Addr().(*net.TCPAddr).Port
 }

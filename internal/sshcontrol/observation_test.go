@@ -12,6 +12,7 @@ import (
 
 	"fugue/internal/managedssh"
 	"fugue/internal/sshidentity"
+	"fugue/internal/testkit"
 	"golang.org/x/crypto/ssh"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
@@ -133,7 +134,5 @@ func TestReadinessRecaptureCanObserveRecoveryAfterRuntimeCooldown(t *testing.T) 
 		elapsed += delay
 		return nil
 	})
-	if err != nil || evidence.ServerPodUID != "ready-fixture" || calls != 2 {
-		t.Fatalf("failed to recapture after runtime cooldown: evidence=%+v calls=%d err=%v", evidence, calls, err)
-	}
+	testkit.Requiref(t, !(err != nil || evidence.ServerPodUID != "ready-fixture" || calls != 2), "failed to recapture after runtime cooldown: evidence=%+v calls=%d err=%v", evidence, calls, err)
 }

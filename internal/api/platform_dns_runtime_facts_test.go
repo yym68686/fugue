@@ -22,6 +22,7 @@ import (
 	"fugue/internal/platformcontrol"
 	"fugue/internal/routeprobe"
 
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -74,9 +75,7 @@ func TestReadPodObservationAppliesBudgetAfterGzip(t *testing.T) {
 	}
 	mustNoErr(t, writer.Close())
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Accept-Encoding") != "gzip" {
-			t.Error("transport did not negotiate gzip")
-		}
+		testkit.Check(t, r.Header.Get("Accept-Encoding") == "gzip", "transport did not negotiate gzip")
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Content-Encoding", "gzip")
 		_, _ = w.Write(compressed.Bytes())
@@ -91,9 +90,7 @@ func TestReadPodObservationAppliesBudgetAfterGzip(t *testing.T) {
 	}
 	err := readPodObservation(t.Context(), c, "/", &out, int64(len(payload)-1), nil)
 	var failure *dnsObservationReadFailure
-	if !errors.As(err, &failure) || failure.class != "response_budget" {
-		t.Fatalf("decoded limit did not reject gzip response: %v", err)
-	}
+	testkit.Requiref(t, !(!errors.As(err, &failure) || failure.class != "response_budget"), "decoded limit did not reject gzip response: %v", err)
 }
 
 func BenchmarkDecodePodObservationBody(b *testing.B) {
@@ -111,9 +108,7 @@ func BenchmarkDecodePodObservationBody(b *testing.B) {
 		b.SetBytes(int64(len(payload)))
 		for b.Loop() {
 			raw, err := io.ReadAll(io.LimitReader(strings.NewReader(payload), budget+1))
-			if err != nil || len(raw) > budget {
-				b.Fatal(err)
-			}
+			testkit.Require(b, !(err != nil || len(raw) > budget), err)
 			var out response
 			decoder := json.NewDecoder(bytes.NewReader(raw))
 			decoder.DisallowUnknownFields()
@@ -154,9 +149,7 @@ func TestDNSRuntimeFactsChoosePublicBackendAcrossRetainedAuthorities(t *testing.
 				seedScopedDNSFactsFixture(t, s, f.claims.NodeID, selectedGroup)
 			}
 			parent, release, found, err := st.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, tc.scope, "gray")
-			if err != nil || !found {
-				t.Fatal("missing publication", err)
-			}
+			testkit.Require(t, !(err != nil || !found), "missing publication", err)
 			sets, err := s.currentReleaseSetExpectations(parent)
 			mustNoErr(t, err)
 			var selectedSet model.PlatformExpectedConsumerSet
@@ -235,9 +228,7 @@ func TestDNSRuntimeFactsChoosePublicBackendAcrossRetainedAuthorities(t *testing.
 			}
 			inventory := []model.DNSNode{{ID: f.claims.NodeID, EdgeGroupID: selectedGroup, Healthy: true, ServingGeneration: "legacy"}}
 			projected, err := s.dnsInventoryServingFacts(context.Background(), inventory)
-			if err != nil || len(projected) != 1 || !projected[0].Healthy || projected[0].ServingObservation == nil || projected[0].ServingObservation.BackendPodUID != string(f.pod.UID) || reads != 2 {
-				t.Fatal("inventory missed the selected scoped consumer", projected, err)
-			}
+			testkit.Require(t, !(err != nil || len(projected) != 1 || !projected[0].Healthy || projected[0].ServingObservation == nil || projected[0].ServingObservation.BackendPodUID != string(f.pod.UID) || reads != 2), "inventory missed the selected scoped consumer", projected, err)
 			f.pod.Labels["app"] = "unselected"
 			if status := s.evaluateLiveConsumerConvergence(context.Background(), selectedSet, consumers, binding); status.Pass || status.RequiredPassing != 0 {
 				t.Fatal("unselected authority retained convergence", status)
@@ -260,16 +251,10 @@ func TestDNSRuntimeFactsChoosePublicBackendAcrossRetainedAuthorities(t *testing.
 				t.Fatal("source selection failure lost its bounded rejection sample", rows[len(rows)-1].Events)
 			}
 			projected, err = s.dnsInventoryServingFacts(context.Background(), inventory)
-			if err != nil || len(projected) != 1 || projected[0].Healthy || projected[0].ServingGeneration != "" || projected[0].ServingObservation == nil || projected[0].ServingObservation.State != "unknown" {
-				t.Fatal("unavailable scoped consumer fell back to legacy health", projected, err)
-			}
-			if reads != 2 {
-				t.Fatal("unselected Pod was proxied")
-			}
+			testkit.Require(t, !(err != nil || len(projected) != 1 || projected[0].Healthy || projected[0].ServingGeneration != "" || projected[0].ServingObservation == nil || projected[0].ServingObservation.State != "unknown"), "unavailable scoped consumer fell back to legacy health", projected, err)
+			testkit.Require(t, reads == 2, "unselected Pod was proxied")
 			after := convergenceStoreFacts(t, db)
-			if !reflect.DeepEqual(before, after) {
-				t.Fatal("read changed persistent facts or cursors")
-			}
+			testkit.Require(t, reflect.DeepEqual(before, after), "read changed persistent facts or cursors")
 		})
 	}
 }
@@ -332,9 +317,7 @@ func TestDNSAssignmentMismatchFieldsCoverEveryFieldWithoutValues(t *testing.T) {
 			initial := dnsFactSource{lookup: consumerArtifactLookup{Assignment: expected}}
 			current := dnsFactSource{lookup: consumerArtifactLookup{Assignment: observed}}
 			event := dnsAuthorityRecheckRejection(context.Background(), initial, current, nil)
-			if event.Rejection != "assignment" || !reflect.DeepEqual(event.Mismatches, []string{name}) {
-				t.Fatal("authority recheck lost an exact assignment difference", event)
-			}
+			testkit.Require(t, !(event.Rejection != "assignment" || !reflect.DeepEqual(event.Mismatches, []string{name})), "authority recheck lost an exact assignment difference", event)
 		})
 	}
 }
@@ -457,23 +440,17 @@ func TestDNSRuntimeSnapshotValidatesProofsWithoutRenewingThem(t *testing.T) {
 			var reasons []string
 			observedIDs, observedReady, observedErr := evaluateDNSRuntimeSnapshotWithRejection(snapshot, input, now, func(reason string) { reasons = append(reasons, reason) })
 			after, _ := json.Marshal(snapshot)
-			if !reflect.DeepEqual(ids, observedIDs) || ready != observedReady || err != observedErr || !reflect.DeepEqual(before, after) {
-				t.Fatal("rejection diagnostics changed validation or evidence")
-			}
+			testkit.Require(t, !(!reflect.DeepEqual(ids, observedIDs) || ready != observedReady || err != observedErr || !reflect.DeepEqual(before, after)), "rejection diagnostics changed validation or evidence")
 			if wantErr {
 				wantReason := map[string]string{"duplicate": "duplicate_probe", "unknown probe": "probe_not_in_plan", "wrong digest": "proof_requirement", "wrong edge": "proof_requirement", "wrong group": "proof_requirement", "wrong state": "proof_state", "foreign release": "proof_publication_binding", "future": "proof_observed_after_evaluation", "renewed validity": "proof_deadline_exceeds_policy", "checkpoint extended": "checkpoint_deadline_exceeds_policy"}[scenario]
 				if wantReason == "" {
 					wantReason = scenario
 				}
-				if !reflect.DeepEqual(reasons, []string{wantReason}) {
-					t.Fatalf("imprecise or unsafe rejection: got %v, want %s", reasons, wantReason)
-				}
+				testkit.Requiref(t, reflect.DeepEqual(reasons, []string{wantReason}), "imprecise or unsafe rejection: got %v, want %s", reasons, wantReason)
 			} else if len(reasons) != 0 {
 				t.Fatal("valid, negative or expired evidence invented a validation rejection", reasons)
 			}
-			if (err != nil) != wantErr || ready != wantReady {
-				t.Fatal(ids, ready, err)
-			}
+			testkit.Require(t, !((err != nil) != wantErr || ready != wantReady), ids, ready, err)
 		})
 	}
 }

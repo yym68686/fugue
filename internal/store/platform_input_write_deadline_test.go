@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestCompilerInputWriterQueueRespectsCallerDeadline(t *testing.T) {
@@ -65,9 +66,7 @@ func TestCompilerInputWriterSurvivesQueueBeyondLegacyDeadline(t *testing.T) {
 		t.Fatal("writer stopped before the valid queue was released", err)
 	case <-time.After(31 * time.Second):
 	}
-	if err = locker.Rollback(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, locker.Rollback())
 	if err = <-done; err != nil {
 		t.Fatal("bounded queued write failed", err)
 	}
@@ -101,9 +100,7 @@ func TestCompilerInputWriterDiagnosticComponentDeadline(t *testing.T) {
 		t.Fatal("actual component work ignored the inherited deadline", err)
 	}
 	failure := compilerInputWriterStats.diagnosticSnapshot()["last_failure"].(compilerInputWriterFailure)
-	if failure.Phase != "persist_verify" || failure.DeadlineSource != "parent_deadline_observed" || failure.WriterBudgetAfterBarrierMS < 0 || failure.PhaseMS["persist_verify"] == 0 || failure.PhaseMS["commit"] != 0 {
-		t.Fatal("component SQL deadline was confused with queue or commit", failure)
-	}
+	testkit.Require(t, !(failure.Phase != "persist_verify" || failure.DeadlineSource != "parent_deadline_observed" || failure.WriterBudgetAfterBarrierMS < 0 || failure.PhaseMS["persist_verify"] == 0 || failure.PhaseMS["commit"] != 0), "component SQL deadline was confused with queue or commit", failure)
 	var count int
 	if err = s.db.QueryRowContext(t.Context(), `SELECT count(*) FROM fugue_platform_input_manifests WHERE content_hash=$1`, digest).Scan(&count); err != nil || count != 0 {
 		t.Fatal("failed component transaction persisted a manifest", count, err)

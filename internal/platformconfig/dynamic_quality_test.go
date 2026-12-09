@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestDynamicQualityPolicyRequiresExplicitBudgetsAndCompleteCosts(t *testing.T) {
@@ -20,13 +21,9 @@ func TestDynamicQualityPolicyRequiresExplicitBudgetsAndCompleteCosts(t *testing.
 		json.Unmarshal(raw, &fields)
 		delete(fields["dynamic_quality"].(map[string]any), field)
 		invalid, _ := json.Marshal(fields)
-		if json.Unmarshal(invalid, &decoded) == nil {
-			t.Fatal("accepted incomplete dynamic quality policy", field)
-		}
+		testkit.Require(t, json.Unmarshal(invalid, &decoded) != nil, "accepted incomplete dynamic quality policy", field)
 	}
 	cloned := NormalizePolicySnapshot(PolicySnapshot{DNSQueryPolicy: &policy})
 	cloned.DNSQueryPolicy.DynamicQuality.RefreshConcurrency = 1
-	if policy.DynamicQuality.RefreshConcurrency != 4 {
-		t.Fatal("dynamic policy aliases input")
-	}
+	testkit.Require(t, policy.DynamicQuality.RefreshConcurrency == 4, "dynamic policy aliases input")
 }

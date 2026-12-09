@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func replicaProtectionFixture(tb testing.TB, count int) (*Server, []model.Image, []model.ImageReplica) {
@@ -40,9 +41,7 @@ func replicaProtectionFixture(tb testing.TB, count int) (*Server, []model.Image,
 	state := newStoreTestDatabase(tb, fixture)
 	db := openStoreTestSQL(tb, fixture)
 	tx, err := db.BeginTx(tb.Context(), nil)
-	if err != nil {
-		tb.Fatal(err)
-	}
+	testkit.NoErr(tb, err)
 	defer tx.Rollback()
 	for i := 0; i < 2; i++ {
 		id := fmt.Sprintf("tenant-%d", i)
@@ -68,9 +67,7 @@ func replicaProtectionFixture(tb testing.TB, count int) (*Server, []model.Image,
 			tb.Fatal(err)
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		tb.Fatal(err)
-	}
+	testkit.NoErr(tb, tx.Commit())
 	return &Server{store: state}, images, replicas
 }
 
@@ -97,15 +94,11 @@ func TestImageCacheReplicaProtectionKeepsEligibilityAndNodeBindings(t *testing.T
 			if image.LifecycleState != model.ImageLifecycleDeleted {
 				want = append(want, imageCacheReplicaCandidate{NodeID: "node-1", RuntimeID: "runtime-1", ClusterNodeName: "worker-1", Reason: "excess_replica", ReplicaID: fmt.Sprintf("replica-%d-1", i)})
 				keeper := protected.minReplicaKeeperRefs[key]
-				if len(keeper) != 1 || keeper[0].ReplicaID != fmt.Sprintf("replica-%d-0", i) || keeper[0].NodeID != "node-0" {
-					t.Errorf("keeper changed: %+v", keeper)
-				}
+				testkit.Checkf(t, !(len(keeper) != 1 || keeper[0].ReplicaID != fmt.Sprintf("replica-%d-0", i) || keeper[0].NodeID != "node-0"), "keeper changed: %+v", keeper)
 			} else if len(protected.minReplicaKeeperRefs[key]) != 0 {
 				t.Error("deleted image gained minimum keeper")
 			}
-			if !reflect.DeepEqual(got, want) {
-				t.Fatalf("candidate identity/order changed for %s: got %+v want %+v", key, got, want)
-			}
+			testkit.Requiref(t, reflect.DeepEqual(got, want), "candidate identity/order changed for %s: got %+v want %+v", key, got, want)
 		}
 	}
 	// The minimum-replica pass must fetch current state again, not reuse the
@@ -115,9 +108,7 @@ func TestImageCacheReplicaProtectionKeepsEligibilityAndNodeBindings(t *testing.T
 	}
 	fresh := newReplicaProtectionSet()
 	mustNoErr(t, server.populateImageCacheMinimumReplicaRefs(&fresh, images))
-	if !keySetContainsAny(fresh.minReplicaRefs, exactImageReferenceKeys(images[0].ImageRef, images[0].CanonicalDigest)...) {
-		t.Fatal("minimum-replica check reused stale replicas")
-	}
+	testkit.Require(t, keySetContainsAny(fresh.minReplicaRefs, exactImageReferenceKeys(images[0].ImageRef, images[0].CanonicalDigest)...), "minimum-replica check reused stale replicas")
 }
 
 func TestImageCacheReplicaProtectionPropagatesReadErrors(t *testing.T) {
@@ -142,12 +133,8 @@ func BenchmarkImageCacheReplicaProtection(b *testing.B) {
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				protected := newReplicaProtectionSet()
-				if err := server.populateImageCacheReplicaCandidateRefs(&protected, images); err != nil {
-					b.Fatal(err)
-				}
-				if err := server.populateImageCacheMinimumReplicaRefs(&protected, images); err != nil {
-					b.Fatal(err)
-				}
+				testkit.NoErr(b, server.populateImageCacheReplicaCandidateRefs(&protected, images))
+				testkit.NoErr(b, server.populateImageCacheMinimumReplicaRefs(&protected, images))
 			}
 		})
 	}

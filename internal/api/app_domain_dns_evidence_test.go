@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestManualDomainDiagnosisUsesCurrentDNSEvidenceAfterRecordReplacement(t *testing.T) {
@@ -21,9 +22,7 @@ func TestManualDomainDiagnosisUsesCurrentDNSEvidenceAfterRecordReplacement(t *te
 		map[string]any{"hostname": host, "dns_mode": "manual"})
 	mustStatus(t, created, http.StatusOK)
 	before, err := state.GetAppDomain(host)
-	if err != nil || before.DNSRecordID != record.ID {
-		t.Fatalf("initial manual association: %+v %v", before, err)
-	}
+	testkit.Requiref(t, !(err != nil || before.DNSRecordID != record.ID), "initial manual association: %+v %v", before, err)
 	if _, err := state.DeleteDNSRecord(zone.ID, record.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -35,14 +34,10 @@ func TestManualDomainDiagnosisUsesCurrentDNSEvidenceAfterRecordReplacement(t *te
 	resolver.ip[host] = []net.IPAddr{{IP: net.ParseIP("192.0.2.25")}}
 	resolver.ip[target] = resolver.ip[host]
 	diagnosis := server.buildAppDomainDiagnosis(context.Background(), app, before)
-	if !diagnosis.DNSObservation.Verified || diagnosis.DNSObservation.MatchedTarget != target ||
-		!reflect.DeepEqual(diagnosis.DNSObservation.HostIPs, []string{"192.0.2.25"}) || diagnosis.Domain.DNSRecordID != "" {
-		t.Fatalf("diagnosis reported historical record instead of current DNS: %+v", diagnosis)
-	}
+	testkit.Requiref(t, !(!diagnosis.DNSObservation.Verified || diagnosis.DNSObservation.MatchedTarget != target ||
+		!reflect.DeepEqual(diagnosis.DNSObservation.HostIPs, []string{"192.0.2.25"}) || diagnosis.Domain.DNSRecordID != ""), "diagnosis reported historical record instead of current DNS: %+v", diagnosis)
 	unchanged, _ := state.GetAppDomain(host)
-	if unchanged.DNSRecordID != before.DNSRecordID {
-		t.Fatal("diagnosis mutated persisted intent")
-	}
+	testkit.Require(t, unchanged.DNSRecordID == before.DNSRecordID, "diagnosis mutated persisted intent")
 	verified := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/domains/verify", key, map[string]any{"hostname": host})
 	after, _ := state.GetAppDomain(host)
 	if verified.Code != http.StatusOK || after.DNSRecordID != "" || after.Status != model.AppDomainStatusVerified {
@@ -50,7 +45,5 @@ func TestManualDomainDiagnosisUsesCurrentDNSEvidenceAfterRecordReplacement(t *te
 	}
 	delete(resolver.ip, host)
 	diagnosis = server.buildAppDomainDiagnosis(context.Background(), app, before)
-	if diagnosis.DNSObservation.Verified || diagnosis.DNSObservation.MatchedTarget == record.ID || diagnosis.Domain.DNSRecordID != "" {
-		t.Fatalf("failed verification retained stale evidence: %+v", diagnosis)
-	}
+	testkit.Requiref(t, !(diagnosis.DNSObservation.Verified || diagnosis.DNSObservation.MatchedTarget == record.ID || diagnosis.Domain.DNSRecordID != ""), "failed verification retained stale evidence: %+v", diagnosis)
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"math"
 	"reflect"
 	"testing"
@@ -58,18 +59,14 @@ func TestDNSArtifactDecodeMatchesPriorValidation(t *testing.T) {
 		raw, err := json.Marshal(baseline)
 		mustNoErr(t, err)
 		var a model.PlatformArtifact
-		if err = json.Unmarshal(raw, &a); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, json.Unmarshal(raw, &a))
 		return a
 	}
 	check := func(t *testing.T, a model.PlatformArtifact) {
 		t.Helper()
 		want, oldErr := previousDNSArtifactDecode(a)
 		got, newErr := DecodeDNSArtifact(a)
-		if fmt.Sprint(oldErr) != fmt.Sprint(newErr) || !reflect.DeepEqual(want, got) {
-			t.Fatalf("decode behavior changed: old=%v new=%v", oldErr, newErr)
-		}
+		testkit.Requiref(t, !(fmt.Sprint(oldErr) != fmt.Sprint(newErr) || !reflect.DeepEqual(want, got)), "decode behavior changed: old=%v new=%v", oldErr, newErr)
 	}
 	check(t, baseline)
 	for _, field := range []string{"schema_version", "generation", "records", "consumer_views", "readiness_plan", "query_views", "policy", "lineage", "cell_route_publications", "cell_dns_source", "previous_traffic_publication", "unrelated"} {
@@ -105,18 +102,12 @@ func TestDNSArtifactDecodeRereadsInputAndIsolatesResults(t *testing.T) {
 	before, _ := json.Marshal(a)
 	first, err := DecodeDNSArtifact(a)
 	mustNoErr(t, err)
-	if len(first.ReadinessPlan.Probes) == 0 {
-		t.Fatal("fixture has no proofs")
-	}
+	testkit.Require(t, len(first.ReadinessPlan.Probes) != 0, "fixture has no proofs")
 	first.ReadinessPlan.Probes[0].RouteDigest = "changed"
 	next, err := DecodeDNSArtifact(a)
-	if err != nil || next.ReadinessPlan.Probes[0].RouteDigest == "changed" {
-		t.Fatal("decoded result shared caller mutation", err)
-	}
+	testkit.Require(t, !(err != nil || next.ReadinessPlan.Probes[0].RouteDigest == "changed"), "decoded result shared caller mutation", err)
 	after, _ := json.Marshal(a)
-	if !bytes.Equal(before, after) {
-		t.Fatal("decode mutated artifact")
-	}
+	testkit.Require(t, bytes.Equal(before, after), "decode mutated artifact")
 	a.Content["foreign"] = true
 	if _, err = DecodeDNSArtifact(a); err == nil {
 		t.Fatal("subsequent read reused prior validation")

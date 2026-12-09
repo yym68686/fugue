@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestRetiredMigrationEndpointsNeverReadOrPublishLegacyConfiguration(t *testing.T) {
@@ -26,18 +27,12 @@ func TestRetiredMigrationEndpointsNeverReadOrPublishLegacyConfiguration(t *testi
 			}
 		}
 		r := performJSONRequest(t, s, http.MethodGet, path, admin, nil)
-		if r.Code != 410 {
-			t.Fatal("retired endpoint still reads comparison input", path, r.Code)
-		}
+		testkit.Require(t, r.Code == 410, "retired endpoint still reads comparison input", path, r.Code)
 	}
 	after, err := state.ListPlatformArtifacts(model.PlatformArtifactFilter{})
-	if err != nil || !reflect.DeepEqual(before, after) {
-		t.Fatal("retired comparison mutated artifact store", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(before, after)), "retired comparison mutated artifact store", err)
 	for _, kind := range []string{model.PlatformArtifactKindReleaseSet, model.PlatformArtifactKindEdgeRouteBundle, model.PlatformArtifactKindDNSAnswerBundle} {
 		lkg, err := state.GetPlatformLKG(kind, "global")
-		if err != nil || lkg != nil {
-			t.Fatal("retired comparison created LKG", err)
-		}
+		testkit.Require(t, !(err != nil || lkg != nil), "retired comparison created LKG", err)
 	}
 }

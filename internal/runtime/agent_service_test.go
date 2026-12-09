@@ -20,6 +20,7 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/localwal"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestAgentRestartUsesPersistedIdentityWithoutEnrollment(t *testing.T) {
@@ -58,9 +59,7 @@ func TestAgentRestartUsesPersistedIdentityWithoutEnrollment(t *testing.T) {
 	if err := service.Run(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("restart did not reach the authenticated poll: %v", err)
 	}
-	if service.Config.RuntimeID != runtimeID || service.Config.RuntimeKey != runtimeKey || !heartbeat || !poll {
-		t.Fatal("agent did not restore its runtime identity before sending requests")
-	}
+	testkit.Require(t, !(service.Config.RuntimeID != runtimeID || service.Config.RuntimeKey != runtimeKey || !heartbeat || !poll), "agent did not restore its runtime identity before sending requests")
 	if _, err := os.Stat(cellPath); err != nil {
 		t.Fatalf("agent did not persist its separate cell store: %v", err)
 	}
@@ -98,9 +97,7 @@ func TestAgentPollFailureWritesRuntimeAutonomyWAL(t *testing.T) {
 	}
 	records, err := localwal.ReadAll(walPath)
 	mustNoErr(t, err)
-	if len(records) != 1 || records[0].Component != "runtime-agent" || records[0].Action != "control_plane_poll_failed" {
-		t.Fatalf("unexpected wal records: %+v", records)
-	}
+	testkit.Requiref(t, !(len(records) != 1 || records[0].Component != "runtime-agent" || records[0].Action != "control_plane_poll_failed"), "unexpected wal records: %+v", records)
 }
 
 func TestAgentCompletionOutboxReplaysAfterControlPlaneRecovery(t *testing.T) {
@@ -178,14 +175,10 @@ func TestAgentCompletionOutboxReplaysAfterControlPlaneRecovery(t *testing.T) {
 	service.CellStore = cellStore
 
 	mustNoErr(t, service.pollAndProcess(context.Background()))
-	if completeCalls != 1 {
-		t.Fatalf("expected first completion attempt, got %d", completeCalls)
-	}
+	testkit.Requiref(t, completeCalls == 1, "expected first completion attempt, got %d", completeCalls)
 	pending, err := cellStore.CountPendingCompletions()
 	mustNoErr(t, err)
-	if pending != 1 {
-		t.Fatalf("expected one pending completion, got %d", pending)
-	}
+	testkit.Requiref(t, pending == 1, "expected one pending completion, got %d", pending)
 	cellStoreData, err := os.ReadFile(filepath.Join(tempDir, "cell-store.json"))
 	mustNoErr(t, err)
 	if strings.Contains(string(cellStoreData), "nginx:1.27") || strings.Contains(string(cellStoreData), "desired_spec") {
@@ -193,9 +186,7 @@ func TestAgentCompletionOutboxReplaysAfterControlPlaneRecovery(t *testing.T) {
 	}
 
 	mustNoErr(t, service.pollAndProcess(context.Background()))
-	if completeCalls != 1 {
-		t.Fatalf("expected pending completion to avoid duplicate local apply before backoff, got %d calls", completeCalls)
-	}
+	testkit.Requiref(t, completeCalls == 1, "expected pending completion to avoid duplicate local apply before backoff, got %d calls", completeCalls)
 
 	cellStore.mu.Lock()
 	if len(cellStore.state.Outbox) != 1 {
@@ -205,14 +196,10 @@ func TestAgentCompletionOutboxReplaysAfterControlPlaneRecovery(t *testing.T) {
 	cellStore.mu.Unlock()
 
 	mustNoErr(t, service.pollAndProcess(context.Background()))
-	if completeCalls != 2 {
-		t.Fatalf("expected replayed completion after control plane recovery, got %d calls", completeCalls)
-	}
+	testkit.Requiref(t, completeCalls == 2, "expected replayed completion after control plane recovery, got %d calls", completeCalls)
 	pending, err = cellStore.CountPendingCompletions()
 	mustNoErr(t, err)
-	if pending != 0 {
-		t.Fatalf("expected completion outbox to drain, got %d", pending)
-	}
+	testkit.Requiref(t, pending == 0, "expected completion outbox to drain, got %d", pending)
 }
 
 func TestAgentCellSnapshotCachesMeshAndRoutes(t *testing.T) {
@@ -287,20 +274,14 @@ func TestAgentCellSnapshotCachesMeshAndRoutes(t *testing.T) {
 
 	snapshot, err := service.RefreshCellSnapshot(context.Background())
 	mustNoErr(t, err)
-	if snapshot.Mesh.Provider != "tailscale" || snapshot.Mesh.IP != "100.64.0.10" {
-		t.Fatalf("expected tailscale mesh snapshot, got %+v", snapshot.Mesh)
-	}
+	testkit.Requiref(t, !(snapshot.Mesh.Provider != "tailscale" || snapshot.Mesh.IP != "100.64.0.10"), "expected tailscale mesh snapshot, got %+v", snapshot.Mesh)
 	if len(snapshot.Peers) != 1 || snapshot.Peers[0].IP != "100.64.0.11" {
 		t.Fatalf("expected one mesh peer, got %+v", snapshot.Peers)
 	}
-	if snapshot.RouteCount != 1 {
-		t.Fatalf("expected one cached route, got %d", snapshot.RouteCount)
-	}
+	testkit.Requiref(t, snapshot.RouteCount == 1, "expected one cached route, got %d", snapshot.RouteCount)
 	routes, err := cellStore.ListRoutes()
 	mustNoErr(t, err)
-	if len(routes) != 1 || routes[0].Hostname != "demo.apps.example.com" {
-		t.Fatalf("expected cached app route, got %+v", routes)
-	}
+	testkit.Requiref(t, !(len(routes) != 1 || routes[0].Hostname != "demo.apps.example.com"), "expected cached app route, got %+v", routes)
 }
 
 func TestCellHTTPHandlerExposesSystemState(t *testing.T) {
@@ -380,9 +361,7 @@ func TestCellHTTPHandlerExposesSystemState(t *testing.T) {
 		Routes   []CellRoute  `json:"routes"`
 	}
 	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &payload))
-	if payload.Snapshot.Mesh.IP != "100.64.0.10" {
-		t.Fatalf("expected mesh ip in snapshot, got %+v", payload.Snapshot.Mesh)
-	}
+	testkit.Requiref(t, payload.Snapshot.Mesh.IP == "100.64.0.10", "expected mesh ip in snapshot, got %+v", payload.Snapshot.Mesh)
 	if len(payload.Routes) != 1 || payload.Routes[0].Hostname != "demo.apps.example.com" {
 		t.Fatalf("expected cached route, got %+v", payload.Routes)
 	}
@@ -445,15 +424,11 @@ func TestRefreshCellPeersStoresPeerSnapshot(t *testing.T) {
 	mustNoErr(t, err)
 	observations, err := cellStore.ListPeerObservations()
 	mustNoErr(t, err)
-	if len(observations) != 1 {
-		t.Fatalf("expected one peer observation, got %+v", observations)
-	}
+	testkit.Requiref(t, len(observations) == 1, "expected one peer observation, got %+v", observations)
 	if observations[0].Snapshot == nil || observations[0].Snapshot.RuntimeID != "runtime_peer" {
 		t.Fatalf("expected stored peer snapshot, got %+v", observations[0])
 	}
 	count, err := cellStore.CountPeerObservations()
 	mustNoErr(t, err)
-	if count != 1 {
-		t.Fatalf("expected one observed peer, got %d", count)
-	}
+	testkit.Requiref(t, count == 1, "expected one observed peer, got %d", count)
 }

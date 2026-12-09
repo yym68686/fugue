@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fugue/internal/testkit"
 	"io"
 	"net"
 	"net/http"
@@ -15,34 +16,24 @@ func TestRunIsFixedZeroArgumentAndUsesExactDatabaseURL(t *testing.T) {
 	called := 0
 	migrate := func(_ context.Context, databaseURL string) error {
 		called++
-		if databaseURL != "postgres://schema.example/fugue" {
-			t.Fatalf("database URL = %q", databaseURL)
-		}
+		testkit.Requiref(t, databaseURL == "postgres://schema.example/fugue", "database URL = %q", databaseURL)
 		return nil
 	}
 	getenv := func(key string) string {
-		if key != "FUGUE_DATABASE_URL" {
-			t.Fatalf("unexpected environment key %q", key)
-		}
+		testkit.Requiref(t, key == "FUGUE_DATABASE_URL", "unexpected environment key %q", key)
 		return "  postgres://schema.example/fugue  "
 	}
 	served := 0
 	serve := func(_ context.Context, address string) error {
 		served++
-		if address != healthListenAddress {
-			t.Fatalf("health address = %q", address)
-		}
-		if called != 1 {
-			t.Fatal("health became available before migration completed")
-		}
+		testkit.Requiref(t, address == healthListenAddress, "health address = %q", address)
+		testkit.Require(t, called == 1, "health became available before migration completed")
 		return nil
 	}
 	if err := run(context.Background(), []string{"fugue-schema-migrate"}, getenv, migrate, serve); err != nil {
 		t.Fatalf("run: %v", err)
 	}
-	if called != 1 || served != 1 {
-		t.Fatalf("migration calls = %d, health calls = %d", called, served)
-	}
+	testkit.Requiref(t, !(called != 1 || served != 1), "migration calls = %d, health calls = %d", called, served)
 	for _, args := range [][]string{
 		{},
 		{"fugue-schema-migrate", "up"},
@@ -52,9 +43,7 @@ func TestRunIsFixedZeroArgumentAndUsesExactDatabaseURL(t *testing.T) {
 			t.Fatalf("arguments %q were accepted", args)
 		}
 	}
-	if called != 1 || served != 1 {
-		t.Fatalf("rejected arguments invoked dependencies; migration=%d health=%d", called, served)
-	}
+	testkit.Requiref(t, !(called != 1 || served != 1), "rejected arguments invoked dependencies; migration=%d health=%d", called, served)
 }
 
 func TestRunFailsClosedBeforeMigration(t *testing.T) {
@@ -94,9 +83,7 @@ func TestRunReturnsMigrationFailureWithoutRetry(t *testing.T) {
 		served++
 		return nil
 	})
-	if !errors.Is(err, want) || calls != 1 || served != 0 {
-		t.Fatalf("run error = %v, migration calls = %d, health calls = %d", err, calls, served)
-	}
+	testkit.Requiref(t, !(!errors.Is(err, want) || calls != 1 || served != 0), "run error = %v, migration calls = %d, health calls = %d", err, calls, served)
 }
 
 func TestSchemaHealthEndpointIsExactAndBounded(t *testing.T) {
@@ -119,18 +106,14 @@ func TestSchemaHealthEndpointIsExactAndBounded(t *testing.T) {
 		}
 	}
 	server := newHealthServer(healthListenAddress)
-	if server.ReadHeaderTimeout != 2*time.Second || server.ReadTimeout != 3*time.Second ||
+	testkit.Requiref(t, !(server.ReadHeaderTimeout != 2*time.Second || server.ReadTimeout != 3*time.Second ||
 		server.WriteTimeout != 3*time.Second || server.IdleTimeout != 15*time.Second ||
-		server.MaxHeaderBytes != 8<<10 {
-		t.Fatalf("health server limits drifted: %+v", server)
-	}
+		server.MaxHeaderBytes != 8<<10), "health server limits drifted: %+v", server)
 }
 
 func TestSchemaHealthServerRunsUntilBoundedShutdown(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	result := make(chan error, 1)
 	go func() {

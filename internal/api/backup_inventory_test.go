@@ -14,6 +14,7 @@ import (
 	"fugue/internal/backupusage/inventoryscan"
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func newBackupInventoryTestWriter(db *store.Store, cfg BackupInventoryConfig) *inventoryscan.Service {
@@ -71,31 +72,21 @@ func TestBackupInventoryResumesAcrossReplicasAndPreservesComplete(t *testing.T) 
 	mustNoErr(t, newBackupInventoryTestWriter(state, BackupInventoryConfig{}).Advance(t.Context()))
 	usage, err := a.loadBackupUsage(t.Context(), "", true)
 	mustNoErr(t, err)
-	if usage.PhysicalBytes != nil || !usage.Reconciliation.Refreshing {
-		t.Fatalf("partial scan became complete: %+v", usage)
-	}
+	testkit.Requiref(t, !(usage.PhysicalBytes != nil || !usage.Reconciliation.Refreshing), "partial scan became complete: %+v", usage)
 	cfg := BackupInventoryConfig{RefreshInterval: time.Nanosecond}
 	b := &Server{store: state, backupUsage: newBackupUsageService(state, newBackupInventoryReader(state, cfg), 0)}
 	writer := newBackupInventoryTestWriter(state, cfg)
-	if err = writer.Advance(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, writer.Advance(t.Context()))
 	usage, err = b.loadBackupUsage(t.Context(), "tenant_a", false)
-	if err != nil || usage.PhysicalBytes == nil || *usage.PhysicalBytes != 10 {
-		t.Fatalf("tenant boundary: %+v %v", usage, err)
-	}
+	testkit.Requiref(t, !(err != nil || usage.PhysicalBytes == nil || *usage.PhysicalBytes != 10), "tenant boundary: %+v %v", usage, err)
 	if requests.Load() != 2 {
 		t.Fatalf("restarted first page: %d", requests.Load())
 	}
 	before := *usage.Reconciliation.LastSuccessAt
 	fail = true
-	if err = writer.Advance(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, writer.Advance(t.Context()))
 	usage, err = b.loadBackupUsage(t.Context(), "tenant_a", false)
-	if err != nil || usage.PhysicalBytes == nil || *usage.PhysicalBytes != 10 || !usage.Reconciliation.Stale || !usage.Reconciliation.LastSuccessAt.Equal(before) {
-		t.Fatalf("failed scan replaced success: %+v %v", usage, err)
-	}
+	testkit.Requiref(t, !(err != nil || usage.PhysicalBytes == nil || *usage.PhysicalBytes != 10 || !usage.Reconciliation.Stale || !usage.Reconciliation.LastSuccessAt.Equal(before)), "failed scan replaced success: %+v %v", usage, err)
 }
 func TestMetricsReadCannotStartR2Work(t *testing.T) {
 	fake := newBackupUsageS3(t)
@@ -131,9 +122,7 @@ func TestInventorySeparatesDeclaredRepositoryBlocksFromArtifactObjects(t *testin
 	usage, err := s.loadBackupUsage(t.Context(), "", true)
 	mustNoErr(t, err)
 	r := usage.Reconciliation
-	if usage.PhysicalBytes == nil || *usage.PhysicalBytes != 586 || r.RepositoryManagedBytes != 456 || r.RepositoryManagedObjectCount != 1 || r.OrphanedObjectCount != 1 || r.OrphanedBytes != 7 || r.SizeMismatchCount != 0 || r.InvalidReferenceCount != 0 {
-		t.Fatalf("repository blocks or snapshot upload size misclassified: %+v", usage)
-	}
+	testkit.Requiref(t, !(usage.PhysicalBytes == nil || *usage.PhysicalBytes != 586 || r.RepositoryManagedBytes != 456 || r.RepositoryManagedObjectCount != 1 || r.OrphanedObjectCount != 1 || r.OrphanedBytes != 7 || r.SizeMismatchCount != 0 || r.InvalidReferenceCount != 0), "repository blocks or snapshot upload size misclassified: %+v", usage)
 	for _, raw := range []string{"s3://foreign@auto/backup-root/shared", "s3://bucket@auto/other", "s3://bucket@auto/backup-root", "s3://bucket@auto/backup-root/a/../b"} {
 		artifact.Manifest.Metadata["backup_target_url"] = raw
 		if prefix := backupRepositoryPrefix(artifact, model.BackupBackendAsDataBackend(backend)); prefix != "" {
@@ -141,7 +130,5 @@ func TestInventorySeparatesDeclaredRepositoryBlocksFromArtifactObjects(t *testin
 		}
 	}
 	tenant, err := s.loadBackupUsage(t.Context(), "tenant_a", false)
-	if err != nil || tenant.Reconciliation.RepositoryManagedBytes != 0 {
-		t.Fatalf("shared blocks attributed to tenant: %+v %v", tenant, err)
-	}
+	testkit.Requiref(t, !(err != nil || tenant.Reconciliation.RepositoryManagedBytes != 0), "shared blocks attributed to tenant: %+v %v", tenant, err)
 }

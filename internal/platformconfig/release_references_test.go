@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestReleaseSetReferencesPreserveValidationBoundary(t *testing.T) {
@@ -67,9 +68,7 @@ func TestReleaseSetReferencesPreserveValidationBoundary(t *testing.T) {
 				}
 				return child, nil
 			})
-			if result.Pass != tc.wantPass || result.Name != tc.wantCheck || result.Severity != model.RobustnessSeverityBlockPublish || !reflect.DeepEqual(reads, tc.wantReads) {
-				t.Fatalf("validation = %+v, child reads = %v", result, reads)
-			}
+			testkit.Requiref(t, !(result.Pass != tc.wantPass || result.Name != tc.wantCheck || result.Severity != model.RobustnessSeverityBlockPublish || !reflect.DeepEqual(reads, tc.wantReads)), "validation = %+v, child reads = %v", result, reads)
 		})
 	}
 }

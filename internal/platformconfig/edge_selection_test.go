@@ -11,6 +11,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/routebinding"
 	"fugue/internal/routeproof"
+	"fugue/internal/testkit"
 )
 
 func TestNeutralCellCompilationRequiresExactSignedScope(t *testing.T) {
@@ -26,9 +27,7 @@ func TestNeutralCellCompilationRequiresExactSignedScope(t *testing.T) {
 	result, err := Compile(r)
 	mustNoErr(t, err)
 	groups, err := ResolveTrafficCanary(result.ReleaseArtifact, "cohort=first")
-	if err != nil || !slices.Equal(groups, []string{"cell-a"}) {
-		t.Fatal("neutral cohort lost exact authority", groups, err)
-	}
+	testkit.Require(t, !(err != nil || !slices.Equal(groups, []string{"cell-a"})), "neutral cohort lost exact authority", groups, err)
 	projected, err := ProjectRouteArtifact(result.RouteArtifact)
 	mustNoErr(t, err)
 	var payload struct {
@@ -38,14 +37,10 @@ func TestNeutralCellCompilationRequiresExactSignedScope(t *testing.T) {
 	raw, _ = json.Marshal(result.RouteArtifact.Content)
 	json.Unmarshal(raw, &payload)
 	grants, err := CompileEdgeSelectionGrants(r.Intent, payload.Policy, payload.Routes, projected)
-	if err != nil || len(grants) != 1 || len(grants[0].RequiredRouteDigestsByCell["cell-a"]) != 2 {
-		t.Fatal("neutral cell lost route proof requirements", grants, err)
-	}
+	testkit.Require(t, !(err != nil || len(grants) != 1 || len(grants[0].RequiredRouteDigestsByCell["cell-a"]) != 2), "neutral cell lost route proof requirements", grants, err)
 	for _, route := range projected.Routes {
 		d, e := routeproof.Digest(routebinding.FromIntent(route, "cell-a"))
-		if e != nil || !slices.Contains(grants[0].RequiredRouteDigestsByCell["cell-a"], d) {
-			t.Fatal("neutral compiler differs from exact serving proof", e)
-		}
+		testkit.Require(t, !(e != nil || !slices.Contains(grants[0].RequiredRouteDigestsByCell["cell-a"], d)), "neutral compiler differs from exact serving proof", e)
 	}
 }
 
@@ -71,22 +66,14 @@ func TestAgentControlAvailabilityDoesNotRewritePublicDNSQuorum(t *testing.T) {
 		t.Fatal("public DNS minimum was weakened")
 	}
 	grants, err := CompileAgentControlGrants(r.Intent, payload.Policy, payload.Routes, projected)
-	if err != nil || len(grants) != 1 || grants[0].MinCandidates != 1 {
-		t.Fatal("Agent inherited DNS publication quorum", grants, err)
-	}
+	testkit.Require(t, !(err != nil || len(grants) != 1 || grants[0].MinCandidates != 1), "Agent inherited DNS publication quorum", grants, err)
 	after, _ := json.Marshal(payload.Policy)
-	if string(before) != string(after) || payload.Policy.MinimumHealthyEdges != 2 {
-		t.Fatal("Agent grant rewrote shared traffic configuration")
-	}
+	testkit.Require(t, !(string(before) != string(after) || payload.Policy.MinimumHealthyEdges != 2), "Agent grant rewrote shared traffic configuration")
 	constraint.MinCandidates = 2
 	payload.Policy.EdgeSelectionConstraints = []EdgeSelectionConstraint{constraint}
 	strict, err := CompileAgentControlGrants(r.Intent, payload.Policy, payload.Routes, projected)
-	if err != nil || strict[0].MinCandidates != 2 {
-		t.Fatal("explicit Agent floor weakened", err)
-	}
-	if !reflect.DeepEqual(grants[0].RequiredRouteDigestsByCell, strict[0].RequiredRouteDigestsByCell) {
-		t.Fatal("separating availability changed route authorization")
-	}
+	testkit.Require(t, !(err != nil || strict[0].MinCandidates != 2), "explicit Agent floor weakened", err)
+	testkit.Require(t, reflect.DeepEqual(grants[0].RequiredRouteDigestsByCell, strict[0].RequiredRouteDigestsByCell), "separating availability changed route authorization")
 	projected.Routes[0].RoutePolicy = model.EdgeRoutePolicyRouteAOnly
 	if _, err = CompileAgentControlGrants(r.Intent, payload.Policy, payload.Routes, projected); err == nil {
 		t.Fatal("independent availability bypassed a disabled route")
@@ -128,9 +115,7 @@ func TestEdgeSelectionGrantsBindEveryPathToEachCell(t *testing.T) {
 	mustNoErr(t, err)
 	var grants []edgetopology.RouteGrant
 	mustNoErr(t, json.Unmarshal(raw, &grants))
-	if len(grants) != 1 || grants[0].TenantID != "tenant-a" || len(grants[0].RequiredRouteDigestsByCell) != 2 {
-		t.Fatalf("missing signed Edge grants: %+v", grants)
-	}
+	testkit.Requiref(t, !(len(grants) != 1 || grants[0].TenantID != "tenant-a" || len(grants[0].RequiredRouteDigestsByCell) != 2), "missing signed Edge grants: %+v", grants)
 	projected, err := ProjectRouteArtifact(compiled.RouteArtifact)
 	mustNoErr(t, err)
 	for _, cell := range r.Intent.EdgeTopology.Cells {
@@ -145,12 +130,8 @@ func TestEdgeSelectionGrantsBindEveryPathToEachCell(t *testing.T) {
 			}
 		}
 	}
-	if slices.Equal(grants[0].RequiredRouteDigestsByCell["cell-a"], grants[0].RequiredRouteDigestsByCell["cell-b"]) {
-		t.Fatal("serving group was omitted from route proofs")
-	}
-	if compiled.PolicyArtifact.Content["edge_selection_constraints"] == nil {
-		t.Fatal("signed policy lost selection constraints")
-	}
+	testkit.Require(t, !slices.Equal(grants[0].RequiredRouteDigestsByCell["cell-a"], grants[0].RequiredRouteDigestsByCell["cell-b"]), "serving group was omitted from route proofs")
+	testkit.Require(t, compiled.PolicyArtifact.Content["edge_selection_constraints"] != nil, "signed policy lost selection constraints")
 	baseline := dnsReadinessFixture()
 	rebindPlacement(&baseline)
 	old, err := Compile(baseline)
@@ -205,9 +186,7 @@ func TestEdgeSelectionGrantRespectsExistingDNSGroupPin(t *testing.T) {
 	mustNoErr(t, err)
 	var grants []edgetopology.RouteGrant
 	mustNoErr(t, json.Unmarshal(raw, &grants))
-	if len(grants) != 1 || len(grants[0].RequiredRouteDigestsByCell) != 1 || len(grants[0].RequiredRouteDigestsByCell["cell-a"]) != 2 || !slices.Equal(grants[0].ExcludedEdgeIDs, []string{"edge-b"}) {
-		t.Fatalf("DNS group pin was widened by Edge selection: %+v", grants)
-	}
+	testkit.Requiref(t, !(len(grants) != 1 || len(grants[0].RequiredRouteDigestsByCell) != 1 || len(grants[0].RequiredRouteDigestsByCell["cell-a"]) != 2 || !slices.Equal(grants[0].ExcludedEdgeIDs, []string{"edge-b"})), "DNS group pin was widened by Edge selection: %+v", grants)
 }
 
 func TestEdgeSelectionPolicyNormalizationDoesNotAliasCaller(t *testing.T) {
@@ -216,9 +195,7 @@ func TestEdgeSelectionPolicyNormalizationDoesNotAliasCaller(t *testing.T) {
 	normalized := NormalizePolicySnapshot(r.Policy)
 	normalized.EdgeSelectionConstraints[0].AllowedPoolIDs[0] = "pool-changed"
 	normalized.EdgeSelectionConstraints[0].MinDistinctDomains["host"] = 3
-	if original.AllowedPoolIDs[0] != "pool-public" || original.MinDistinctDomains["host"] != 2 {
-		t.Fatal("normalizing Edge selection policy mutated caller")
-	}
+	testkit.Require(t, !(original.AllowedPoolIDs[0] != "pool-public" || original.MinDistinctDomains["host"] != 2), "normalizing Edge selection policy mutated caller")
 }
 
 func TestPlatformServiceGrantCannotAuthorizeTenantOrAppRoutes(t *testing.T) {
@@ -245,9 +222,7 @@ func TestPlatformServiceGrantCannotAuthorizeTenantOrAppRoutes(t *testing.T) {
 	mustNoErr(t, err)
 	raw, _ := json.Marshal(compiled.RouteArtifact.Content["edge_selection_grants"])
 	var grants []edgetopology.RouteGrant
-	if json.Unmarshal(raw, &grants) != nil || len(grants) != 1 || grants[0].OwnerKind != "platform" || grants[0].TenantID != "" {
-		t.Fatal("platform service owner was not preserved")
-	}
+	testkit.Require(t, !(json.Unmarshal(raw, &grants) != nil || len(grants) != 1 || grants[0].OwnerKind != "platform" || grants[0].TenantID != ""), "platform service owner was not preserved")
 	for _, kind := range []string{model.EdgeRouteKindPlatformRoute, model.EdgeRouteKindControlPlaneAPI, "control-plane-mesh"} {
 		t.Run(kind, func(t *testing.T) {
 			r := fixture()

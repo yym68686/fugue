@@ -11,22 +11,19 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestCompactOnlyCompileNeverStoresFullInputAndReportsNotRetained(t *testing.T) {
 	st, server, tenant, admin, _, _ := setupAppDomainTestServerWithDomains(t, "example.test")
-	if !server.compilerInputOmitOriginal {
-		t.Fatal("production server did not default to compact-only compilation")
-	}
+	testkit.Require(t, server.compilerInputOmitOriginal, "production server did not default to compact-only compilation")
 	at := time.Now().UTC().Add(-time.Minute)
 	req := platformConfigCompileRequest{Intent: platformconfig.PlatformIntent{Generation: "compact-intent"}, Policy: platformconfig.PolicySnapshot{Generation: "compact-policy"},
 		RuntimeSnapshot: platformconfig.RuntimeSnapshot{CapturedAt: &at, Facts: map[string]any{"raw": "never persist this full snapshot"}}}
 	r := mustJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/compile", admin, req, http.StatusCreated)
 	var compiled platformConfigCompileResponse
 	mustDecodeJSON(t, r, &compiled)
-	if compiled.Lineage.CompilerVersion != platformconfig.CompactOnlyInputCompilerVersion {
-		t.Fatal("wrong contract")
-	}
+	testkit.Require(t, compiled.Lineage.CompilerVersion == platformconfig.CompactOnlyInputCompilerVersion, "wrong contract")
 	if _, err := st.GetPlatformCompilerInput(compiled.Lineage.InputSnapshotDigest); !errors.Is(err, store.ErrNotFound) {
 		t.Fatal("full original persisted", err)
 	}
@@ -73,9 +70,7 @@ func TestCompilerInputIsFrozenReplayableAndAdminOnly(t *testing.T) {
 		Snapshot platformconfig.RuntimeSnapshot `json:"runtime_snapshot"`
 	}
 	mustDecodeJSON(t, r, &input)
-	if input.Digest != first.Lineage.InputSnapshotDigest || input.Snapshot.CapturedAt == nil || !input.Snapshot.CapturedAt.Equal(now) || input.Snapshot.Facts["source_revision"] != "original" {
-		t.Fatal("frozen input differs")
-	}
+	testkit.Require(t, !(input.Digest != first.Lineage.InputSnapshotDigest || input.Snapshot.CapturedAt == nil || !input.Snapshot.CapturedAt.Equal(now) || input.Snapshot.Facts["source_revision"] != "original"), "frozen input differs")
 	r = performJSONRequest(t, server, http.MethodGet, path+"?view=dns_configuration", admin, nil)
 	if r.Code != 200 {
 		t.Fatal(r.Body.String())
@@ -88,9 +83,7 @@ func TestCompilerInputIsFrozenReplayableAndAdminOnly(t *testing.T) {
 	}
 	mustDecodeJSON(t, r, &projected)
 	wantDigest, _ := platformconfig.RuntimeSnapshotDigest(projected.Snapshot)
-	if projected.Original != input.Digest || projected.Projection != "dns_configuration" || projected.Digest != wantDigest || projected.Digest == input.Digest || projected.Snapshot.Facts != nil || projected.Snapshot.CapturedAt == nil || !projected.Snapshot.CapturedAt.Equal(now) {
-		t.Fatal("projection renewed observations or misrepresented original bytes")
-	}
+	testkit.Require(t, !(projected.Original != input.Digest || projected.Projection != "dns_configuration" || projected.Digest != wantDigest || projected.Digest == input.Digest || projected.Snapshot.Facts != nil || projected.Snapshot.CapturedAt == nil || !projected.Snapshot.CapturedAt.Equal(now)), "projection renewed observations or misrepresented original bytes")
 	for _, query := range []string{"?view=future", "?view=full&view=dns_configuration"} {
 		if r := performJSONRequest(t, server, http.MethodGet, path+query, admin, nil); r.Code != 400 {
 			t.Fatal("ambiguous projection accepted", r.Code)
@@ -105,9 +98,7 @@ func TestCompilerInputIsFrozenReplayableAndAdminOnly(t *testing.T) {
 	}
 	var replay platformConfigCompileResponse
 	mustDecodeJSON(t, r, &replay)
-	if replay.ReleaseArtifact.ID != first.ReleaseArtifact.ID || replay.RouteArtifact.ContentHash != first.RouteArtifact.ContentHash {
-		t.Fatal("retained input produced different output")
-	}
+	testkit.Require(t, !(replay.ReleaseArtifact.ID != first.ReleaseArtifact.ID || replay.RouteArtifact.ContentHash != first.RouteArtifact.ContentHash), "retained input produced different output")
 	// A malformed normalized snapshot must not be persisted under another digest.
 	bad := input.Snapshot
 	bad.PolicyGeneration = "different"
@@ -131,9 +122,7 @@ func TestDNSConfigurationProjectionRetainsSelectionAndDoesNotMutateReplay(t *tes
 		Facts:         map[string]any{"bulky_replay": "kept in full snapshot"},
 		DNSSelections: []platformconfig.DNSSelectionObservation{{NodeID: "dns-a", ObservedAt: now, PhysicalSelection: selection, PhysicalEvidence: []byte(`{"replay":"retained"}`)}}}
 	projected := dnsConfigurationInput(original)
-	if len(original.DNSSelections[0].PhysicalEvidence) == 0 || len(projected.DNSSelections[0].PhysicalEvidence) != 0 || projected.Facts != nil || projected.DNSSelections[0].PhysicalSelection != selection || !projected.DNSSelections[0].ObservedAt.Equal(now) {
-		t.Fatal("projection changed authority, observation time or stored replay")
-	}
+	testkit.Require(t, !(len(original.DNSSelections[0].PhysicalEvidence) == 0 || len(projected.DNSSelections[0].PhysicalEvidence) != 0 || projected.Facts != nil || projected.DNSSelections[0].PhysicalSelection != selection || !projected.DNSSelections[0].ObservedAt.Equal(now)), "projection changed authority, observation time or stored replay")
 }
 
 func TestCompilerInputViewUsesExplicitSignedRuntimeContract(t *testing.T) {
@@ -156,13 +145,9 @@ func TestCompilerInputViewUsesExplicitSignedRuntimeContract(t *testing.T) {
 			Snapshot platformconfig.RuntimeSnapshot `json:"runtime_snapshot"`
 		}
 		mustDecodeJSON(t, r, &body)
-		if body.Original != compiled.Lineage.InputSnapshotDigest || body.Snapshot.CapturedAt == nil || !body.Snapshot.CapturedAt.Equal(at) {
-			t.Fatal("view changed provenance or original time")
-		}
+		testkit.Require(t, !(body.Original != compiled.Lineage.InputSnapshotDigest || body.Snapshot.CapturedAt == nil || !body.Snapshot.CapturedAt.Equal(at)), "view changed provenance or original time")
 		if view == "full" {
-			if body.Runtime != "" || body.Snapshot.Facts["audit"] != "full-only" {
-				t.Fatal("full view stopped reading original")
-			}
+			testkit.Require(t, !(body.Runtime != "" || body.Snapshot.Facts["audit"] != "full-only"), "full view stopped reading original")
 		} else if body.Runtime != compiled.Lineage.RuntimeInputDigest || body.Runtime == body.Original || body.Snapshot.Facts != nil {
 			t.Fatal("DNS view did not disclose its distinct signed input")
 		}

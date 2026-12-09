@@ -14,6 +14,7 @@ import (
 	"fugue/internal/inputarchive"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 func installHotIndexTest(t *testing.T, db *sql.DB, address string) {
@@ -58,17 +59,13 @@ func TestHotIndexPostgresDerivesGuardsAndInvalidatesEverySourceUpdate(t *testing
 		t.Fatal("missing cache changed dependencies")
 	}
 	preview, err := RunCompilerInputHotIndex(t.Context(), address, CompilerInputHotIndexOptions{Limit: 1})
-	if err != nil || preview.Applied || preview.Selected != 1 || preview.SourceBytes < 2<<20 {
-		t.Fatal(preview, err)
-	}
+	testkit.Require(t, !(err != nil || preview.Applied || preview.Selected != 1 || preview.SourceBytes < 2<<20), preview, err)
 	var count int
 	if err = db.QueryRow(`SELECT count(*) FROM fugue_platform_input_hot_dependency_index_v1`).Scan(&count); err != nil || count != 0 {
 		t.Fatal("preview persisted an entry", count, err)
 	}
 	applied, err := RunCompilerInputHotIndex(t.Context(), address, CompilerInputHotIndexOptions{Limit: 1, Apply: true})
-	if err != nil || !applied.Applied || applied.RetirementAuthorized || applied.NextAfterID != ref.ID {
-		t.Fatal(applied, err)
-	}
+	testkit.Require(t, !(err != nil || !applied.Applied || applied.RetirementAuthorized || applied.NextAfterID != ref.ID), applied, err)
 	if got := readHotIndexTest(t, db, []inputarchive.HotReference{ref}, true); !reflect.DeepEqual(got, want) {
 		t.Fatal("derived projection changed dependencies")
 	}
@@ -152,9 +149,7 @@ func TestHotIndexPostgresOrdinaryRoleUsesFixedZeroTempGuard(t *testing.T) {
 	mustNoErr(t, err)
 	u.User = url.UserPassword(role, password)
 	report, err := RunCompilerInputHotIndex(t.Context(), u.String(), CompilerInputHotIndexOptions{Limit: 1, Apply: true})
-	if err != nil || !report.Applied || report.Selected != 1 || report.NextAfterID != ref.ID || report.RetirementAuthorized {
-		t.Fatal("ordinary-role bounded index", report, err)
-	}
+	testkit.Require(t, !(err != nil || !report.Applied || report.Selected != 1 || report.NextAfterID != ref.ID || report.RetirementAuthorized), "ordinary-role bounded index", report, err)
 }
 
 func TestHotIndexPostgresPreservesNullMissingAndSourceByteBounds(t *testing.T) {
@@ -176,9 +171,7 @@ func TestHotIndexPostgresPreservesNullMissingAndSourceByteBounds(t *testing.T) {
 				t.Fatal(err)
 			}
 			got, source := readHotIndexTest(t, tx, []inputarchive.HotReference{ref}, true), readHotIndexTest(t, tx, []inputarchive.HotReference{ref}, false)
-			if !reflect.DeepEqual(got, source) {
-				t.Fatal("missing/null behavior changed", field, null)
-			}
+			testkit.Require(t, reflect.DeepEqual(got, source), "missing/null behavior changed", field, null)
 			_ = tx.Rollback()
 		}
 	}
@@ -215,9 +208,7 @@ func TestHotIndexPostgresMeasuresProjectionReadsAndBatchRefusal(t *testing.T) {
 	start = time.Now()
 	got := readHotIndexTest(t, tx, refs, true)
 	indexedDuration := time.Since(start)
-	if !reflect.DeepEqual(got, want) || len(got) != 8 {
-		t.Fatal("indexed read changed measured graph")
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(got, want) || len(got) != 8), "indexed read changed measured graph")
 	t.Logf("8x2MiB DNS sources: original=%s indexed=%s; same dependencies, original size cap, temp0", originalDuration, indexedDuration)
 	_ = tx.Rollback()
 	// Above 32MiB, a whole page refuses; it cannot commit its earlier entries.

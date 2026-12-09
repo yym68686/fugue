@@ -17,6 +17,7 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformsafety"
 	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
 )
 
@@ -47,9 +48,7 @@ func TestPostgresPeriodicQualityEvidenceFencePreservesForegroundAdmission(t *tes
 		t.Helper()
 		var exists bool
 		err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM fugue_platform_quality_evidence WHERE content_hash=$1)`, key).Scan(&exists)
-		if err != nil || exists != want {
-			t.Fatalf("evidence present=%t, want %t: %v", exists, want, err)
-		}
+		testkit.Requiref(t, !(err != nil || exists != want), "evidence present=%t, want %t: %v", exists, want, err)
 	}
 	seedExpired(digest("a"))
 	empty := platformconfig.RuntimeSnapshot{}
@@ -96,9 +95,7 @@ GRANT EXECUTE ON FUNCTION fugue_observation_maintenance.prune_quality_evidence_v
 		t.Fatal("retention role could forge durable progress")
 	}
 	report, err := observationstorage.ReadQualityEvidenceRetentionProgress(ctx, worker)
-	if err != nil || report.Owner != "api" || report.CompletedPasses != 0 || !report.CompletedAt.IsZero() {
-		t.Fatalf("standby report: %+v, %v", report, err)
-	}
+	testkit.Requiref(t, !(err != nil || report.Owner != "api" || report.CompletedPasses != 0 || !report.CompletedAt.IsZero()), "standby report: %+v, %v", report, err)
 	queryPass := func(db interface {
 		QueryRowContext(context.Context, string, ...any) *sql.Row
 	}, wantState string, wantDeleted int64) {
@@ -107,9 +104,7 @@ GRANT EXECUTE ON FUNCTION fugue_observation_maintenance.prune_quality_evidence_v
 		var deleted int64
 		var at sql.NullTime
 		err := db.QueryRowContext(ctx, `SELECT * FROM fugue_observation_maintenance.prune_quality_evidence_v1()`).Scan(&state, &deleted, &at)
-		if err != nil || state != wantState || deleted != wantDeleted || at.Valid != (wantState == "completed") {
-			t.Fatalf("unexpected expiry pass: state=%q deleted=%d timestamp=%v err=%v", state, deleted, at, err)
-		}
+		testkit.Requiref(t, !(err != nil || state != wantState || deleted != wantDeleted || at.Valid != (wantState == "completed")), "unexpected expiry pass: state=%q deleted=%d timestamp=%v err=%v", state, deleted, at, err)
 	}
 	queryPass(worker, "standby", 0)
 	assertPresent(digest("a"), true)
@@ -195,9 +190,7 @@ SET ROLE %[1]s;`, legacyRole)); err != nil {
 	}
 	defer reopened.ExecContext(ctx, `RESET ROLE`)
 	report, err = observationstorage.ReadQualityEvidenceRetentionProgress(ctx, reopened)
-	if err != nil || report.Owner != "worker" || report.CompletedPasses != 2 || report.TotalDeleted != 257 || report.CompletedAt.Before(now) {
-		t.Fatalf("reopened worker must see committed progress: %+v, %v", report, err)
-	}
+	testkit.Requiref(t, !(err != nil || report.Owner != "worker" || report.CompletedPasses != 2 || report.TotalDeleted != 257 || report.CompletedAt.Before(now)), "reopened worker must see committed progress: %+v, %v", report, err)
 }
 
 func compactOnlyStoreFixture(t *testing.T, s *Store) (platformconfig.CompileResult, model.PlatformArtifact) {
@@ -243,9 +236,7 @@ func TestCompactOnlyColdFileReadsAndRetentionNeedNoOriginal(t *testing.T) {
 	node, err := compilerInputArtifactHotNode(parent)
 	mustNoErr(t, err)
 	for _, ref := range node.References {
-		if ref.Kind == "input" && ref.ID == c.Lineage.InputSnapshotDigest {
-			t.Fatal("new retention closure promised full original")
-		}
+		testkit.Require(t, !(ref.Kind == "input" && ref.ID == c.Lineage.InputSnapshotDigest), "new retention closure promised full original")
 	}
 	if _, err := s.GetPlatformArtifactQualityInputContext(t.Context(), parent, nil); !errors.Is(err, ErrNotFound) {
 		t.Fatal("empty quality history was fabricated", err)
@@ -310,7 +301,5 @@ SET created_at=NOW()-interval '15 days', expires_at=NOW()-interval '1 day' WHERE
 	mustNoErr(t, s.EnsurePlatformCompilationInputsContext(t.Context(), c))
 	var metrics strings.Builder
 	s.WritePlatformQualityEvidenceMetrics(&metrics)
-	if !strings.Contains(metrics.String(), "\nfugue_platform_quality_evidence_last_run_failed 1.000000\n") {
-		t.Fatal("optional failure hidden from metrics")
-	}
+	testkit.Require(t, strings.Contains(metrics.String(), "\nfugue_platform_quality_evidence_last_run_failed 1.000000\n"), "optional failure hidden from metrics")
 }

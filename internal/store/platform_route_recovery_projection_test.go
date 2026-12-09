@@ -18,6 +18,7 @@ import (
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testpostgres"
 
+	"fugue/internal/testkit"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -130,17 +131,13 @@ func TestPlatformRouteRecoveryProjectionExposesOnlyActiveInputs(t *testing.T) {
 		mustNoErr(t, err)
 		defer tx.Rollback()
 		projection, err := checkpointpg.ReadProjection(ctx, tx, public, at)
-		if err != nil || projection.Binding != binding {
-			t.Fatalf("signed release was not verified: %v", err)
-		}
+		testkit.Requiref(t, !(err != nil || projection.Binding != binding), "signed release was not verified: %v", err)
 		const replace = `UPDATE public.fugue_meta SET value=$2 WHERE key=` + storageKey
 		exec(replace, namedKey, `{"last_attempt":"2030-01-02T03:09:04Z"}`)
 		schedule, err := offlinerecovery.PreviewVerifiedRoutes(ctx, at, projection.RouteHolds, func(ctx context.Context, key string) (time.Time, error) {
 			return checkpointpg.PreviewLastAttempt(ctx, tx, key)
 		})
-		if err != nil || schedule.Declarations != 1 || schedule.Due != 1 {
-			t.Fatalf("preview did not retain the original snapshot: %+v, %v", schedule, err)
-		}
+		testkit.Requiref(t, !(err != nil || schedule.Declarations != 1 || schedule.Due != 1), "preview did not retain the original snapshot: %+v, %v", schedule, err)
 		mustNoErr(t, tx.Commit())
 		if got, err := preview(namedKey); err != nil || got.Format(time.RFC3339) != "2030-01-02T03:09:04Z" {
 			t.Fatalf("new snapshot did not see the concurrent attempt: %v, %v", got, err)
@@ -168,9 +165,7 @@ func TestPlatformRouteRecoveryProjectionExposesOnlyActiveInputs(t *testing.T) {
 		t.Helper()
 		var id string
 		err := guardian.QueryRowContext(ctx, read).Scan(&id)
-		if active && (err != nil || id != "active") || !active && !errors.Is(err, sql.ErrNoRows) {
-			t.Fatalf("active=%t projection release=%q, err=%v", active, id, err)
-		}
+		testkit.Requiref(t, !(active && (err != nil || id != "active") || !active && !errors.Is(err, sql.ErrNoRows)), "active=%t projection release=%q, err=%v", active, id, err)
 	}
 	verifyCurrent(true)
 	if n, err := checkpointpg.ReadNode(ctx, guardian, "named"); err != nil || n.ID != "named" || n.TokenHash != "" || n.CaddyLastError != "error" || n.LastHeartbeatAt == nil {

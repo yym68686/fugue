@@ -3,6 +3,7 @@ package edgegroupfront
 import (
 	"context"
 	"errors"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"net"
@@ -26,14 +27,10 @@ func TestFrontTCPShutdownStopsAcceptButCompletesTheSameStream(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			ln, err := net.Listen("tcp4", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			defer ln.Close()
 			up, err := net.Listen("tcp4", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			defer up.Close()
 			proxy := closeWitnessListener{ln, make(chan struct{})}
 			cfg := Config{DefaultSlot: "a", Slots: map[string]SlotTargets{"a": {HTTPSAddress: up.Addr().String()}}, DialTimeout: time.Second}
@@ -41,16 +38,12 @@ func TestFrontTCPShutdownStopsAcceptButCompletesTheSameStream(t *testing.T) {
 			var wg sync.WaitGroup
 			stop := s.serveTCPProxy(cfg, ProtocolHTTPS, proxy, &wg)
 			client, err := net.DialTimeout("tcp4", ln.Addr().String(), time.Second)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			defer client.Close()
 			client.SetDeadline(time.Now().Add(5 * time.Second))
 			up.(*net.TCPListener).SetDeadline(time.Now().Add(time.Second))
 			worker, err := up.Accept()
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			defer worker.Close()
 			worker.SetDeadline(time.Now().Add(5 * time.Second))
 			check := func(w io.Writer, r io.Reader, letter string) {

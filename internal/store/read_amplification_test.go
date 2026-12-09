@@ -12,6 +12,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/store/internal/artifactcontent"
+	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
 )
 
@@ -39,34 +40,24 @@ func TestConditionalArtifactReadPostgresPreservesFreshAuthority(t *testing.T) {
 	for _, alias := range []string{"artifact", "generation"} {
 		for i := 0; i < 2; i++ {
 			got, err := s.pgGetPlatformArtifact(t.Context(), alias)
-			if err != nil || got.Content["payload"] != payload {
-				t.Fatalf("read %s: %v", alias, err)
-			}
+			testkit.Requiref(t, !(err != nil || got.Content["payload"] != payload), "read %s: %v", alias, err)
 			got.Content["payload"] = "caller mutation"
 		}
 	}
-	if s.readMetrics[artifactReadMetric].bodyElisions.Load() != 2 {
-		t.Fatal("warm bodies were transferred")
-	}
+	testkit.Require(t, s.readMetrics[artifactReadMetric].bodyElisions.Load() == 2, "warm bodies were transferred")
 	before := s.readMetrics[artifactReadMetric].bodyBytes.Load()
 	if _, err := s.db.Exec(`UPDATE fugue_platform_artifacts SET status='draft', metadata_json='{"policy_digest":"changed"}', provenance_json='{"signature":"revoked"}' WHERE id='artifact'`); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.pgGetPlatformArtifact(t.Context(), "artifact")
-	if err != nil || got.Status != "draft" || got.Metadata["policy_digest"] != "changed" || got.Provenance.Signature != "revoked" || got.Content["payload"] != payload {
-		t.Fatalf("stale authority: %+v %v", got, err)
-	}
-	if s.readMetrics[artifactReadMetric].bodyBytes.Load() != before {
-		t.Fatal("metadata change retransmitted identical content")
-	}
+	testkit.Requiref(t, !(err != nil || got.Status != "draft" || got.Metadata["policy_digest"] != "changed" || got.Provenance.Signature != "revoked" || got.Content["payload"] != payload), "stale authority: %+v %v", got, err)
+	testkit.Require(t, s.readMetrics[artifactReadMetric].bodyBytes.Load() == before, "metadata change retransmitted identical content")
 	changed, _ := json.Marshal(map[string]any{"payload": strings.Repeat("new", 1024)})
 	if _, err := s.db.Exec(`UPDATE fugue_platform_artifacts SET content_json=$1 WHERE id='artifact'`, changed); err != nil {
 		t.Fatal(err)
 	}
 	got, err = s.pgGetPlatformArtifact(t.Context(), "artifact")
-	if err != nil || got.Content["payload"] != strings.Repeat("new", 1024) || got.ContentHash != "unchanged-claimed-hash" {
-		t.Fatal("actual content change hidden by claimed hash", err)
-	}
+	testkit.Require(t, !(err != nil || got.Content["payload"] != strings.Repeat("new", 1024) || got.ContentHash != "unchanged-claimed-hash"), "actual content change hidden by claimed hash", err)
 	// Eviction of all decoded content must trigger a complete read.
 	for i := 0; i < 70; i++ {
 		raw, _ := json.Marshal(map[string]any{"payload": strings.Repeat(fmt.Sprint(i), 2048)})
@@ -99,9 +90,7 @@ func TestConditionalArtifactReadPostgresTransferReduction(t *testing.T) {
 		}
 	}
 	bodyBytes := s.readMetrics[artifactReadMetric].bodyBytes.Load()
-	if bodyBytes > uint64(len(raw)+100) || s.readMetrics[artifactReadMetric].bodyElisions.Load() != 29 {
-		t.Fatalf("unexpected body bytes=%d", bodyBytes)
-	}
+	testkit.Requiref(t, !(bodyBytes > uint64(len(raw)+100) || s.readMetrics[artifactReadMetric].bodyElisions.Load() != 29), "unexpected body bytes=%d", bodyBytes)
 	t.Logf("30 reads: body=%d bytes vs ~%d baseline; duration=%s", bodyBytes, 30*len(raw), time.Since(started))
 }
 
@@ -119,9 +108,7 @@ func TestHostJournaldStatePostgresIgnoresUnrelatedHistory(t *testing.T) {
 	mustNoErr(t, err)
 	started := time.Now()
 	latest, busy, err := s.ReadHostJournaldPolicyTaskState(context.Background())
-	if err != nil || !busy || len(latest) != 2 || latest["worker"].ID != "tie-z" || latest["removed-worker"].ID != "latest" || len(latest["removed-worker"].Payload) != 1 {
-		t.Fatalf("scheduler guard/projection changed: %+v %t %v", latest, busy, err)
-	}
+	testkit.Requiref(t, !(err != nil || !busy || len(latest) != 2 || latest["worker"].ID != "tie-z" || latest["removed-worker"].ID != "latest" || len(latest["removed-worker"].Payload) != 1), "scheduler guard/projection changed: %+v %t %v", latest, busy, err)
 	t.Logf("200004 tasks -> %d projected rows in %s", len(latest), time.Since(started))
 	// Updating task metadata must not renew the scheduler's terminal-time
 	// interval. Keep both same-updater creation times tied to also preserve
@@ -135,9 +122,7 @@ WHERE id IN ('tie-a','tie-z')`, terminal); err != nil {
 	}
 	latest, busy, err = s.ReadHostJournaldPolicyTaskState(context.Background())
 	task := latest["worker"]
-	if err != nil || !busy || task.ID != "tie-z" || task.CompletedAt == nil || !task.CompletedAt.Equal(terminal) || !task.UpdatedAt.After(terminal) || task.RequestedByID != "scheduler" || task.Payload["policy_hash"] != "new" {
-		t.Fatalf("terminal time or scheduler ownership lost in projection: %+v busy=%t error=%v", task, busy, err)
-	}
+	testkit.Requiref(t, !(err != nil || !busy || task.ID != "tie-z" || task.CompletedAt == nil || !task.CompletedAt.Equal(terminal) || !task.UpdatedAt.After(terminal) || task.RequestedByID != "scheduler" || task.Payload["policy_hash"] != "new"), "terminal time or scheduler ownership lost in projection: %+v busy=%t error=%v", task, busy, err)
 }
 
 func TestConditionalArtifactReadPostgresConcurrentReaders(t *testing.T) {
@@ -157,9 +142,7 @@ func TestConditionalArtifactReadPostgresConcurrentReaders(t *testing.T) {
 					t.Error(err)
 					return
 				}
-				if got.Content["payload"] != strings.Repeat("你好", 2048) {
-					t.Error("caller mutation leaked")
-				}
+				testkit.Check(t, got.Content["payload"] == strings.Repeat("你好", 2048), "caller mutation leaked")
 				got.Content["payload"] = "mutation"
 			}
 		}()
@@ -174,20 +157,14 @@ func TestHostnameLineagePostgresBoundsAndProjectsContent(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := s.ListPlatformHostnameArtifacts(context.Background(), "dns-answer-bundle", "target.example", 20, false)
-	if err != nil || len(got) != 1 || got[0].ID != "match" || got[0].Content != nil {
-		t.Fatalf("projection: %+v %v", got, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(got) != 1 || got[0].ID != "match" || got[0].Content != nil), "projection: %+v %v", got, err)
 	got, err = s.ListPlatformHostnameArtifacts(context.Background(), "dns-answer-bundle", "target.example", 5, true)
-	if err != nil || len(got) != 1 || len(got[0].Content) == 0 {
-		t.Fatal("explicit content unavailable", err)
-	}
+	testkit.Require(t, !(err != nil || len(got) != 1 || len(got[0].Content) == 0), "explicit content unavailable", err)
 	if _, err := s.db.Exec(`UPDATE fugue_platform_artifacts SET updated_at=now()+interval '1 minute' WHERE id='miss'`); err != nil {
 		t.Fatal(err)
 	}
 	got, err = s.ListPlatformHostnameArtifacts(context.Background(), "dns-answer-bundle", "target.example", 1, false)
-	if err != nil || len(got) != 0 {
-		t.Fatal("candidate boundary was applied after matching", err)
-	}
+	testkit.Require(t, !(err != nil || len(got) != 0), "candidate boundary was applied after matching", err)
 	if _, err = s.ListPlatformHostnameArtifacts(context.Background(), "dns-answer-bundle", "target.example", 6, true); err != ErrInvalidInput {
 		t.Fatal("unbounded body option", err)
 	}

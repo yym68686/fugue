@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -91,9 +92,7 @@ func TestOfflineNodeBackoffBoundsAllSourcesAndPreservesRecoveryCursors(t *testin
 		t.Fatalf("half-open probe multiplied by pod count: %d", offlineReads.Load()-first)
 	}
 	for key, want := range cursors {
-		if !c.cursors[key].Time.Equal(want) {
-			t.Fatal("backoff advanced an unacknowledged cursor")
-		}
+		testkit.Require(t, c.cursors[key].Time.Equal(want), "backoff advanced an unacknowledged cursor")
 	}
 	unavailable.Store(false)
 	now = now.Add(6 * time.Minute)
@@ -104,9 +103,7 @@ func TestOfflineNodeBackoffBoundsAllSourcesAndPreservesRecoveryCursors(t *testin
 	}
 	for _, since := range recoveredSince {
 		got, err := time.Parse(time.RFC3339Nano, since)
-		if err != nil || !got.Equal(now.Add(-17*time.Minute)) {
-			t.Fatalf("recovery skipped outage: %q", since)
-		}
+		testkit.Requiref(t, !(err != nil || !got.Equal(now.Add(-17*time.Minute))), "recovery skipped outage: %q", since)
 	}
 }
 
@@ -124,17 +121,13 @@ func TestLogNodeProbeFencingAndSourceErrors(t *testing.T) {
 	for n := 1; n <= 12; n++ {
 		next := c.nodeRetries["node"].NextAttempt
 		probe, _, ok := c.beginLogNodeRead("node", next)
-		if !ok {
-			t.Fatal("probe never admitted")
-		}
+		testkit.Require(t, ok, "probe never admitted")
 		if _, _, ok := c.beginLogNodeRead("node", next); ok {
 			t.Fatal("multiple half-open probes")
 		}
 		c.finishLogNodeRead(probe, apierrors.NewServiceUnavailable("backend unavailable"), next, nil)
 		delay := c.nodeRetries["node"].NextAttempt.Sub(next)
-		if delay <= 0 || delay > 5*time.Minute {
-			t.Fatalf("unbounded retry delay: %s", delay)
-		}
+		testkit.Requiref(t, !(delay <= 0 || delay > 5*time.Minute), "unbounded retry delay: %s", delay)
 	}
 	next := c.nodeRetries["node"].NextAttempt
 	probe, _, _ := c.beginLogNodeRead("node", next)
@@ -143,9 +136,7 @@ func TestLogNodeProbeFencingAndSourceErrors(t *testing.T) {
 		t.Fatal("container error quarantined reachable node")
 	}
 	for _, err := range []error{apierrors.NewBadRequest("container"), apierrors.NewInternalError(fmt.Errorf("container log decoder failed")), apierrors.NewTooManyRequests("busy", 10), context.Canceled} {
-		if logNodeUnavailable(err) {
-			t.Fatalf("source or cancellation classified as node fault: %v", err)
-		}
+		testkit.Requiref(t, !logNodeUnavailable(err), "source or cancellation classified as node fault: %v", err)
 	}
 }
 
@@ -166,27 +157,19 @@ func TestLogNodeBackoffRetainsOnlyTriggerForActiveEpoch(t *testing.T) {
 	c.finishLogNodeRead(first, apierrors.NewServiceUnavailable("backend"), now, trigger("api_unavailable"))
 	c.finishLogNodeRead(late, context.DeadlineExceeded, now, unused)
 	skip, next, ok := c.beginLogNodeRead("node", now)
-	if ok || skip.Backoff.Epoch != 1 || skip.Backoff.ErrorClass != "api_unavailable" || skip.Backoff.TriggeredAt != now || skip.Backoff.HalfOpenProbe {
-		t.Fatalf("missing original cause: %+v", skip)
-	}
+	testkit.Requiref(t, !(ok || skip.Backoff.Epoch != 1 || skip.Backoff.ErrorClass != "api_unavailable" || skip.Backoff.TriggeredAt != now || skip.Backoff.HalfOpenProbe), "missing original cause: %+v", skip)
 	probe, _, _ := c.beginLogNodeRead("node", next)
 	skip, _, ok = c.beginLogNodeRead("node", next)
-	if ok || !skip.Backoff.HalfOpenProbe || skip.Backoff.Epoch != 1 {
-		t.Fatalf("in-flight half-open probe misreported: %+v", skip)
-	}
+	testkit.Requiref(t, !(ok || !skip.Backoff.HalfOpenProbe || skip.Backoff.Epoch != 1), "in-flight half-open probe misreported: %+v", skip)
 	c.finishLogNodeRead(probe, context.Canceled, next, unused)
 	probe, _, _ = c.beginLogNodeRead("node", next)
 	c.finishLogNodeRead(probe, context.DeadlineExceeded, next, trigger("deadline"))
 	skip, nextProbe, ok := c.beginLogNodeRead("node", next)
-	if ok || skip.Backoff.Epoch != 2 || skip.Backoff.ErrorClass != "deadline" || skip.Backoff.TriggeredAt != next || skip.Backoff.HalfOpenProbe {
-		t.Fatalf("active epoch not updated: %+v", skip)
-	}
+	testkit.Requiref(t, !(ok || skip.Backoff.Epoch != 2 || skip.Backoff.ErrorClass != "deadline" || skip.Backoff.TriggeredAt != next || skip.Backoff.HalfOpenProbe), "active epoch not updated: %+v", skip)
 	probe, _, _ = c.beginLogNodeRead("node", nextProbe)
 	c.finishLogNodeRead(probe, nil, nextProbe, unused)
 	recovered, _, ok := c.beginLogNodeRead("node", nextProbe)
-	if !ok || recovered.Backoff.Epoch != 0 || c.nodeRetries["node"].Trigger.Epoch != 0 {
-		t.Fatalf("recovered node kept a stale trigger: %+v", recovered)
-	}
+	testkit.Requiref(t, !(!ok || recovered.Backoff.Epoch != 0 || c.nodeRetries["node"].Trigger.Epoch != 0), "recovered node kept a stale trigger: %+v", recovered)
 }
 
 func TestLogNodeUnavailableExcludesErrnoAndCoversHTTP2Disconnects(t *testing.T) {
@@ -194,12 +177,8 @@ func TestLogNodeUnavailableExcludesErrnoAndCoversHTTP2Disconnects(t *testing.T) 
 		syscall.ENOENT,
 		&os.PathError{Op: "openat2", Path: "/var/log/pods/a/0.log", Err: syscall.ENOENT},
 	} {
-		if logNodeUnavailable(err) {
-			t.Fatalf("local filesystem errno falsely classified as node fault: %v", err)
-		}
-		if !isBenignKubernetesLogReadError(err) {
-			t.Fatalf("ENOENT should be benign: %v", err)
-		}
+		testkit.Requiref(t, !logNodeUnavailable(err), "local filesystem errno falsely classified as node fault: %v", err)
+		testkit.Requiref(t, isBenignKubernetesLogReadError(err), "ENOENT should be benign: %v", err)
 	}
 	for _, err := range []error{
 		&net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED},
@@ -207,9 +186,7 @@ func TestLogNodeUnavailableExcludesErrnoAndCoversHTTP2Disconnects(t *testing.T) 
 		errors.New("http2: server sent GOAWAY and closed the connection"),
 		errors.New("http2: response body closed"),
 	} {
-		if !logNodeUnavailable(err) {
-			t.Fatalf("transport disconnect missed by node circuit: %v", err)
-		}
+		testkit.Requiref(t, logNodeUnavailable(err), "transport disconnect missed by node circuit: %v", err)
 	}
 }
 
@@ -219,29 +196,19 @@ func TestLogNodeWarningSuppressionAndFlapDamping(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 
 	ticket, _, _ := c.beginLogNodeRead("node", now)
-	if !c.finishLogNodeRead(ticket, apierrors.NewGenericServerResponse(502, "GET", corev1.Resource("pods").WithVersion("v1").GroupResource(), "p", "proxy error", 0, false), now, nil) {
-		t.Fatal("initial unavailability should emit warning")
-	}
+	testkit.Require(t, c.finishLogNodeRead(ticket, apierrors.NewGenericServerResponse(502, "GET", corev1.Resource("pods").WithVersion("v1").GroupResource(), "p", "proxy error", 0, false), now, nil), "initial unavailability should emit warning")
 	next := c.nodeRetries["node"].NextAttempt
 	probe, _, ok := c.beginLogNodeRead("node", next)
-	if !ok {
-		t.Fatal("expected half-open probe")
-	}
-	if c.finishLogNodeRead(probe, apierrors.NewGenericServerResponse(502, "GET", corev1.Resource("pods").WithVersion("v1").GroupResource(), "p", "proxy error", 0, false), next, nil) {
-		t.Fatal("sustained identical failure should suppress repeated warning")
-	}
+	testkit.Require(t, ok, "expected half-open probe")
+	testkit.Require(t, !c.finishLogNodeRead(probe, apierrors.NewGenericServerResponse(502, "GET", corev1.Resource("pods").WithVersion("v1").GroupResource(), "p", "proxy error", 0, false), next, nil), "sustained identical failure should suppress repeated warning")
 	later := next.Add(kubernetesLogWarningRepeatInterval)
 	probe, _, _ = c.beginLogNodeRead("node", later)
-	if !c.finishLogNodeRead(probe, apierrors.NewGenericServerResponse(502, "GET", corev1.Resource("pods").WithVersion("v1").GroupResource(), "p", "proxy error", 0, false), later, nil) {
-		t.Fatal("sustained failure past repeat interval should emit reminder warning")
-	}
+	testkit.Require(t, c.finishLogNodeRead(probe, apierrors.NewGenericServerResponse(502, "GET", corev1.Resource("pods").WithVersion("v1").GroupResource(), "p", "proxy error", 0, false), later, nil), "sustained failure past repeat interval should emit reminder warning")
 
 	recTime := c.nodeRetries["node"].NextAttempt
 	probe, _, _ = c.beginLogNodeRead("node", recTime)
 	c.finishLogNodeRead(probe, nil, recTime, nil)
-	if c.nodeRetries["node"].Failures != 0 {
-		t.Fatal("expected recovery to clear failures")
-	}
+	testkit.Require(t, c.nodeRetries["node"].Failures == 0, "expected recovery to clear failures")
 	relapseTime := recTime.Add(2 * time.Minute)
 	ticket, _, _ = c.beginLogNodeRead("node", relapseTime)
 	c.finishLogNodeRead(ticket, context.DeadlineExceeded, relapseTime, nil)

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestManagedPostgresResizeBlocksLaterAppAndServiceMutations(t *testing.T) {
@@ -94,16 +95,11 @@ func TestManagedPostgresResizeBlocksLaterAppAndServiceMutations(t *testing.T) {
 	mustNoErr(t, err)
 	afterService, err := f.store.GetBackingService(f.service.ID)
 	mustNoErr(t, err)
-	if !reflect.DeepEqual(afterApp.Spec, baselineApp.Spec) || !reflect.DeepEqual(afterService.Spec, baselineService.Spec) {
-		t.Fatalf("rejected mutation changed desired state: app_before=%+v app_after=%+v service_before=%+v service_after=%+v",
-			baselineApp.Spec, afterApp.Spec, baselineService.Spec, afterService.Spec)
-	}
+	testkit.Requiref(t, !(!reflect.DeepEqual(afterApp.Spec, baselineApp.Spec) || !reflect.DeepEqual(afterService.Spec, baselineService.Spec)), "rejected mutation changed desired state: app_before=%+v app_after=%+v service_before=%+v service_after=%+v", baselineApp.Spec, afterApp.Spec, baselineService.Spec, afterService.Spec)
 	operations, err := f.store.ListOperationsByApp(f.tenant.ID, false, f.app.ID)
 	mustNoErr(t, err)
-	if len(operations) != 1 || operations[0].Type != model.OperationTypeDatabaseResize ||
-		!isActiveOperationStatus(operations[0].Status) {
-		t.Fatalf("rejected mutations changed active operation set: %+v", operations)
-	}
+	testkit.Requiref(t, !(len(operations) != 1 || operations[0].Type != model.OperationTypeDatabaseResize ||
+		!isActiveOperationStatus(operations[0].Status)), "rejected mutations changed active operation set: %+v", operations)
 }
 
 func TestManagedPostgresResizeAndDatabaseRestoreAreMutuallyExclusive(t *testing.T) {
@@ -120,22 +116,16 @@ func TestManagedPostgresResizeAndDatabaseRestoreAreMutuallyExclusive(t *testing.
 		}
 		stored, err := f.store.GetBackupRestorePlan(plan.ID, f.tenant.ID, false)
 		mustNoErr(t, err)
-		if stored.Status != model.BackupRestoreStatusPlanned {
-			t.Fatalf("rejected restore mutated plan: %+v", stored)
-		}
+		testkit.Requiref(t, stored.Status == model.BackupRestoreStatusPlanned, "rejected restore mutated plan: %+v", stored)
 		runs, err := f.store.ListBackupRestoreRuns(f.tenant.ID, false, 100)
-		if err != nil || len(runs) != 0 {
-			t.Fatalf("rejected restore leaked run: runs=%+v err=%v", runs, err)
-		}
+		testkit.Requiref(t, !(err != nil || len(runs) != 0), "rejected restore leaked run: runs=%+v err=%v", runs, err)
 	})
 
 	t.Run("restore first rejects resize with exact reason", func(t *testing.T) {
 		f := newManagedPostgresResizeFixture(t)
 		plan := seedResizeRestorePlan(t, f)
 		run, err := f.store.CreateBackupRestoreRun(model.BackupRestoreRun{PlanID: plan.ID})
-		if err != nil || run.Status != model.BackupRestoreStatusPlanned {
-			t.Fatalf("create active restore run: run=%+v err=%v", run, err)
-		}
+		testkit.Requiref(t, !(err != nil || run.Status != model.BackupRestoreStatusPlanned), "create active restore run: run=%+v err=%v", run, err)
 		if _, err := f.store.CreateOperation(managedPostgresResizeOperation(f, managedPostgresResizeTarget())); !errors.Is(err, ErrManagedPostgresRestoreInProgressConflict) {
 			t.Fatalf("resize during restore error = %v, want exact restore conflict", err)
 		}
@@ -248,13 +238,9 @@ func TestManagedPostgresResizeDependencyCreationRacesAdmitExactlyOneSide(t *test
 					succeeded++
 					continue
 				}
-				if !errors.Is(err, ErrConflict) {
-					t.Fatalf("unexpected race error: %v", err)
-				}
+				testkit.Requiref(t, errors.Is(err, ErrConflict), "unexpected race error: %v", err)
 			}
-			if succeeded != 1 {
-				t.Fatalf("race admitted %d successful sides, want exactly one: first=%v second=%v", succeeded, first, second)
-			}
+			testkit.Requiref(t, succeeded == 1, "race admitted %d successful sides, want exactly one: first=%v second=%v", succeeded, first, second)
 			operations, err := f.store.ListOperationsByApp(f.tenant.ID, false, f.app.ID)
 			mustNoErr(t, err)
 			resizeActive := false

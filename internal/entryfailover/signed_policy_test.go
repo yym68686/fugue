@@ -3,26 +3,19 @@ package entryfailover
 import (
 	"crypto/ed25519"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"testing"
 )
 
 func TestSignedPolicyRejectsScopeAndModeTampering(t *testing.T) {
 	pub, priv, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	s, err := Sign(testPolicy(), "operator", priv)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	keys := map[string]ed25519.PublicKey{"operator": pub}
-	if err := s.Verify(keys); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.Verify(keys))
 	raw, err := json.Marshal(s)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	if _, err = ParseSignedPolicy(raw, keys); err != nil {
 		t.Fatal(err)
 	}

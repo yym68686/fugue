@@ -13,6 +13,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
 
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -47,21 +48,13 @@ func TestDNSBackendMetadataFailurePreservesExactReadAndRejection(t *testing.T) {
 			standby := false
 			status := s.inspectDNSBackendTransport(ctx, f.claims, platformcontrol.PlatformConsumerHeartbeatEnvelope{}, nil, false, &standby, nil)
 			s.finishCaptureTrace(trace, "backend_selection", errDNSRuntimeFacts, 0, 0)
-			if status != http.StatusServiceUnavailable || standby {
-				t.Fatalf("read failure changed rejection: status=%d standby=%t", status, standby)
-			}
+			testkit.Requiref(t, !(status != http.StatusServiceUnavailable || standby), "read failure changed rejection: status=%d standby=%t", status, standby)
 			rows := captureReceipts(t, s)
-			if len(rows) != 1 || len(rows[0].Events) != 1 {
-				t.Fatalf("exact failed read missing: %+v", rows)
-			}
+			testkit.Requiref(t, !(len(rows) != 1 || len(rows[0].Events) != 1), "exact failed read missing: %+v", rows)
 			event := rows[0].Events[0]
-			if event.Stage != "backend_metadata_"+tc.stage || event.Node != f.claims.NodeID || event.HTTPStatus != 500 || event.ErrorClass != "unavailable" || event.DurationMS < 0 {
-				t.Fatal("failed metadata read misclassified", event)
-			}
+			testkit.Require(t, !(event.Stage != "backend_metadata_"+tc.stage || event.Node != f.claims.NodeID || event.HTTPStatus != 500 || event.ErrorClass != "unavailable" || event.DurationMS < 0), "failed metadata read misclassified", event)
 			raw, err := json.Marshal(rows)
-			if err != nil || strings.Contains(string(raw), "sensitive-kubernetes-error") || strings.Contains(string(raw), "metadata-only-reader") || strings.Contains(string(raw), f.claims.CredentialID) || strings.Contains(string(raw), tc.path) {
-				t.Fatal("metadata receipt retained path, credential or body")
-			}
+			testkit.Require(t, !(err != nil || strings.Contains(string(raw), "sensitive-kubernetes-error") || strings.Contains(string(raw), "metadata-only-reader") || strings.Contains(string(raw), f.claims.CredentialID) || strings.Contains(string(raw), tc.path)), "metadata receipt retained path, credential or body")
 		})
 	}
 }
@@ -103,9 +96,7 @@ func (f *dnsBackendFixture) install(t *testing.T, server *Server) {
 	sliceReads := 0
 	failureMatches := 0
 	kube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.Header.Get("Authorization") != "Bearer metadata-only-reader" {
-			t.Error("backend validation must only read metadata with its own credential")
-		}
+		testkit.Check(t, !(r.Method != http.MethodGet || r.Header.Get("Authorization") != "Bearer metadata-only-reader"), "backend validation must only read metadata with its own credential")
 		if strings.HasSuffix(r.URL.Path, f.failPath) && f.failPath != "" {
 			failureMatches++
 			if f.failMatch == 0 || failureMatches == f.failMatch {
@@ -209,9 +200,7 @@ func TestDNSBackendSelectionReportsFixedRejectionWithoutChangingStatus(t *testin
 			f.install(t, s)
 			var reason string
 			got := s.inspectDNSBackendTransport(t.Context(), f.claims, platformcontrol.PlatformConsumerHeartbeatEnvelope{}, nil, false, nil, &reason)
-			if got != tc.status || reason != tc.name {
-				t.Fatalf("unexpected status or diagnostic: status=%d reason=%q", got, reason)
-			}
+			testkit.Requiref(t, !(got != tc.status || reason != tc.name), "unexpected status or diagnostic: status=%d reason=%q", got, reason)
 		})
 	}
 }
@@ -405,9 +394,7 @@ func TestDNSBackendRejectionDoesNotAdvanceFactsOrAudit(t *testing.T) {
 	}
 	after, _ := state.ListPlatformConsumers(set.ArtifactKind, set.ScopeKey)
 	auditAfter, _ := state.ListAuditEvents("", true, 100)
-	if !reflect.DeepEqual(before, after) || !reflect.DeepEqual(auditBefore, auditAfter) {
-		t.Fatal("rejected backend modified existing facts/cursor/audit")
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(before, after) || !reflect.DeepEqual(auditBefore, auditAfter)), "rejected backend modified existing facts/cursor/audit")
 	f.slices.Items[0].Endpoints[0].TargetRef.UID = f.pod.UID
 	response = performJSONRequest(t, server, "POST", "/v1/platform-state/consumers/trusted-heartbeat", token, h)
 	if response.Code != 200 {
@@ -441,9 +428,7 @@ func TestDNSStandbyClassificationRequiresVerifiedUnselectedTransport(t *testing.
 			f.install(t, server)
 			standby := false
 			status := server.inspectDNSBackendTransport(context.Background(), f.claims, platformcontrol.PlatformConsumerHeartbeatEnvelope{ApplyStatus: "applied", ProbeStatus: "passed"}, nil, false, &standby, nil)
-			if standby != (scenario == "standby") || standby && status != http.StatusConflict || scenario == "selected" && status != http.StatusOK {
-				t.Fatalf("status=%d standby=%t", status, standby)
-			}
+			testkit.Requiref(t, !(standby != (scenario == "standby") || standby && status != http.StatusConflict || scenario == "selected" && status != http.StatusOK), "status=%d standby=%t", status, standby)
 		})
 	}
 }

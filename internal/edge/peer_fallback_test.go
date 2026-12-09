@@ -20,6 +20,7 @@ import (
 
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 const peerTestHost = "example.com" // included in the httptest certificate
@@ -48,12 +49,8 @@ func TestEdgePeerFallbackUsesPinnedHTTP1AndIndependentTelemetry(t *testing.T) {
 			var peerRequests, peerDials, lookups atomic.Int32
 			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				peerRequests.Add(1)
-				if r.Proto != "HTTP/1.1" || r.TLS.NegotiatedProtocol != "http/1.1" || r.Host != peerTestHost || r.TLS.ServerName != peerTestHost {
-					t.Errorf("unexpected peer request: protocol=%s alpn=%s host=%s sni=%s", r.Proto, r.TLS.NegotiatedProtocol, r.Host, r.TLS.ServerName)
-				}
-				if r.Header.Get(edgePeerFallbackHeader) != "1" || r.Header.Get(edgeTraceIDHeader) == "" || r.URL.RequestURI() != "/status?check=1" {
-					t.Errorf("peer request lost loop protection, correlation or URL: %v %v", r.Header, r.URL)
-				}
+				testkit.Checkf(t, !(r.Proto != "HTTP/1.1" || r.TLS.NegotiatedProtocol != "http/1.1" || r.Host != peerTestHost || r.TLS.ServerName != peerTestHost), "unexpected peer request: protocol=%s alpn=%s host=%s sni=%s", r.Proto, r.TLS.NegotiatedProtocol, r.Host, r.TLS.ServerName)
+				testkit.Checkf(t, !(r.Header.Get(edgePeerFallbackHeader) != "1" || r.Header.Get(edgeTraceIDHeader) == "" || r.URL.RequestURI() != "/status?check=1"), "peer request lost loop protection, correlation or URL: %v %v", r.Header, r.URL)
 				w.WriteHeader(tc.peerStatus)
 				_, _ = io.WriteString(w, "peer response")
 			}))
@@ -89,13 +86,9 @@ func TestEdgePeerFallbackUsesPinnedHTTP1AndIndependentTelemetry(t *testing.T) {
 			}
 			service.peerLookupIP = func(ctx context.Context, network, host string) ([]netip.Addr, error) {
 				lookups.Add(1)
-				if network != "ip" || host != peerTestHost+"." {
-					t.Errorf("unexpected lookup: %s %s", network, host)
-				}
+				testkit.Checkf(t, !(network != "ip" || host != peerTestHost+"."), "unexpected lookup: %s %s", network, host)
 				deadline, ok := ctx.Deadline()
-				if !ok || time.Until(deadline) > edgePeerDNSBudget {
-					t.Errorf("missing DNS budget: %s", deadline)
-				}
+				testkit.Checkf(t, !(!ok || time.Until(deadline) > edgePeerDNSBudget), "missing DNS budget: %s", deadline)
 				var answers []netip.Addr
 				for _, answer := range tc.dnsAnswers {
 					answers = append(answers, netip.MustParseAddr(answer))
@@ -142,27 +135,19 @@ func TestEdgePeerFallbackUsesPinnedHTTP1AndIndependentTelemetry(t *testing.T) {
 					mustNoErr(t, json.Unmarshal([]byte(fact.Summary), &summary))
 				}
 			}
-			if summary.Skip != tc.wantSkip || summary.ErrorClass != tc.wantClass {
-				t.Fatalf("unexpected summary: %+v", summary)
-			}
+			testkit.Requiref(t, !(summary.Skip != tc.wantSkip || summary.ErrorClass != tc.wantClass), "unexpected summary: %+v", summary)
 			if tc.wantDials == 0 {
-				if len(summary.Attempts) != 0 || summary.Mode != "cluster_service" || summary.DNSError == "" {
-					t.Fatalf("primary diagnostics were lost: %+v", summary)
-				}
+				testkit.Requiref(t, !(len(summary.Attempts) != 0 || summary.Mode != "cluster_service" || summary.DNSError == ""), "primary diagnostics were lost: %+v", summary)
 				return
 			}
-			if len(summary.Attempts) != 2 || summary.Mode != "peer_https" || summary.DNSError != "" {
-				t.Fatalf("attempts not isolated: %+v", summary)
-			}
+			testkit.Requiref(t, !(len(summary.Attempts) != 2 || summary.Mode != "peer_https" || summary.DNSError != ""), "attempts not isolated: %+v", summary)
 			primary, alternate := summary.Attempts[0], summary.Attempts[1]
 			if primary.Kind != "primary" || !primary.DNSFailed || primary.Connected || primary.HTTPStatus != 0 || primary.TransportError != "dns_not_found" ||
 				alternate.Kind != "peer" || alternate.PeerIP != peer || alternate.DNSFailed || alternate.HTTPStatus != tc.peerStatus {
 				t.Fatalf("incorrect attempt details: %+v", summary.Attempts)
 			}
 			if tc.untrusted {
-				if alternate.Connected || alternate.TLSErrorKind != "tls_certificate" {
-					t.Fatalf("expected TLS verification failure: %+v", alternate)
-				}
+				testkit.Requiref(t, !(alternate.Connected || alternate.TLSErrorKind != "tls_certificate"), "expected TLS verification failure: %+v", alternate)
 			} else if !alternate.Connected || alternate.TLSProtocol != "http/1.1" {
 				t.Fatalf("expected connected HTTP/1.1 peer: %+v", alternate)
 			}
@@ -175,7 +160,5 @@ func TestEdgeHTTP1ConfigurationReplacesInheritedALPN(t *testing.T) {
 	transport := &http.Transport{ForceAttemptHTTP2: true, TLSClientConfig: &tls.Config{NextProtos: []string{"h2", "http/1.1"}}}
 	transport = transport.Clone()
 	configureEdgeHTTP1(transport)
-	if transport.Protocols.HTTP2() || !transport.Protocols.HTTP1() || transport.ForceAttemptHTTP2 || strings.Join(transport.TLSClientConfig.NextProtos, ",") != "http/1.1" {
-		t.Fatalf("unexpected wire protocol configuration: %s %v", transport.Protocols, transport.TLSClientConfig.NextProtos)
-	}
+	testkit.Requiref(t, !(transport.Protocols.HTTP2() || !transport.Protocols.HTTP1() || transport.ForceAttemptHTTP2 || strings.Join(transport.TLSClientConfig.NextProtos, ",") != "http/1.1"), "unexpected wire protocol configuration: %s %v", transport.Protocols, transport.TLSClientConfig.NextProtos)
 }

@@ -17,6 +17,7 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	miekgdns "github.com/miekg/dns"
 )
 
@@ -62,9 +63,7 @@ func TestRejectedDNSCandidatePreservesServingLKG(t *testing.T) {
 				t.Fatalf("rejection changed serving LKG: status=%+v answer=%+v", s.Status(), answer)
 			}
 			after, err := os.ReadFile(cfg.CachePath)
-			if err != nil || !bytes.Equal(before, after) {
-				t.Fatalf("rejection changed durable LKG: %v", err)
-			}
+			testkit.Requiref(t, !(err != nil || !bytes.Equal(before, after)), "rejection changed durable LKG: %v", err)
 			restarted := newService()
 			if err := restarted.LoadCache(); err != nil || restarted.Status().ServingGeneration != "current" {
 				t.Fatalf("restart lost current LKG: %v %+v", err, restarted.Status())

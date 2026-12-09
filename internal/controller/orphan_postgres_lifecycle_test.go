@@ -13,6 +13,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func orphanLifecycleHTTPResponse(status int, body string) *http.Response {
@@ -103,13 +104,9 @@ func TestOrphanPostgresDefaultsToHibernateAndRepairsUniqueOwnedCluster(t *testin
 			if _, err := s.reconcileOrphanManagedPostgresLifecycle(context.Background(), client, managed.Metadata.Namespace, managed, runtime.AppFromManagedApp(managed)); err != nil {
 				t.Fatal(err)
 			}
-			if len(changes) < 4 || changes[0]["path"] != "/metadata/uid" || changes[0]["value"] != "managed-uid" || changes[1]["path"] != "/metadata/resourceVersion" || changes[1]["value"] != "10" {
-				t.Fatalf("missing identity/CAS fence: %+v", changes)
-			}
+			testkit.Requiref(t, !(len(changes) < 4 || changes[0]["path"] != "/metadata/uid" || changes[0]["value"] != "managed-uid" || changes[1]["path"] != "/metadata/resourceVersion" || changes[1]["value"] != "10"), "missing identity/CAS fence: %+v", changes)
 			annotations := changes[2]["value"].(map[string]any)
-			if annotations[runtime.FugueAnnotationOrphanPostgresLifecycle] != runtime.OrphanPostgresLifecycleAutomatic || annotations["unrelated.example/annotation"] != "preserved" {
-				t.Fatalf("wrong annotations: %+v", annotations)
-			}
+			testkit.Requiref(t, !(annotations[runtime.FugueAnnotationOrphanPostgresLifecycle] != runtime.OrphanPostgresLifecycleAutomatic || annotations["unrelated.example/annotation"] != "preserved"), "wrong annotations: %+v", annotations)
 			seenName := false
 			for _, op := range changes[3:] {
 				switch op["path"] {
@@ -123,12 +120,8 @@ func TestOrphanPostgresDefaultsToHibernateAndRepairsUniqueOwnedCluster(t *testin
 					t.Fatalf("unexpected spec change: %+v", op)
 				}
 			}
-			if seenName != staleName {
-				t.Fatalf("name repair=%v, stale=%v", seenName, staleName)
-			}
-			if original.Suspended || original.Password != "retained-secret" || original.StorageSize != "20Gi" {
-				t.Fatal("mutated retained snapshot")
-			}
+			testkit.Requiref(t, seenName == staleName, "name repair=%v, stale=%v", seenName, staleName)
+			testkit.Require(t, !(original.Suspended || original.Password != "retained-secret" || original.StorageSize != "20Gi"), "mutated retained snapshot")
 		})
 	}
 }
@@ -153,9 +146,7 @@ func TestOrphanPostgresExplicitResumeSurvivesAutomaticReconcile(t *testing.T) {
 	var hibernation string
 	reads := 0
 	client := &kubeClient{baseURL: "http://kube.test", client: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		if !strings.HasSuffix(req.URL.Path, "/retained-postgres") {
-			t.Fatalf("unexpected path %s", req.URL)
-		}
+		testkit.Requiref(t, strings.HasSuffix(req.URL.Path, "/retained-postgres"), "unexpected path %s", req.URL)
 		switch req.Method {
 		case http.MethodGet:
 			reads++
@@ -190,9 +181,7 @@ func TestOrphanPostgresExplicitResumeSurvivesAutomaticReconcile(t *testing.T) {
 	})}}
 	statuses, err := s.reconcileOrphanManagedPostgresLifecycle(context.Background(), client, managed.Metadata.Namespace, managed, runtime.AppFromManagedApp(managed))
 	mustNoErr(t, err)
-	if hibernation != "off" || len(statuses) != 1 || statuses[0].ReadyInstances != 1 {
-		t.Fatalf("explicit resume was not respected: %q %+v", hibernation, statuses)
-	}
+	testkit.Requiref(t, !(hibernation != "off" || len(statuses) != 1 || statuses[0].ReadyInstances != 1), "explicit resume was not respected: %q %+v", hibernation, statuses)
 }
 
 func TestOrphanPostgresAutomaticIntentReachesObservedHibernate(t *testing.T) {
@@ -203,39 +192,27 @@ func TestOrphanPostgresAutomaticIntentReachesObservedHibernate(t *testing.T) {
 	state := "off"
 	writes := 0
 	client := &kubeClient{baseURL: "http://kube.test", client: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		if !strings.HasSuffix(req.URL.Path, "/retained-postgres") {
-			t.Fatalf("unexpected resource %s", req.URL)
-		}
+		testkit.Requiref(t, strings.HasSuffix(req.URL.Path, "/retained-postgres"), "unexpected resource %s", req.URL)
 		if req.Method == http.MethodGet {
 			return okJSONResponse(orphanClusterJSON(managed, "retained-postgres", state)), nil
 		}
-		if req.Method != http.MethodPatch {
-			t.Fatalf("unexpected method %s", req.Method)
-		}
+		testkit.Requiref(t, req.Method == http.MethodPatch, "unexpected method %s", req.Method)
 		var patch map[string]any
 		mustNoErr(t, json.NewDecoder(req.Body).Decode(&patch))
-		if len(patch) != 1 {
-			t.Fatalf("hibernation must only patch metadata: %+v", patch)
-		}
+		testkit.Requiref(t, len(patch) == 1, "hibernation must only patch metadata: %+v", patch)
 		metadata := patch["metadata"].(map[string]any)
-		if metadata["uid"] != "cluster-uid-retained-postgres" || metadata["resourceVersion"] != "20" {
-			t.Fatalf("missing CNPG identity fence: %+v", metadata)
-		}
+		testkit.Requiref(t, !(metadata["uid"] != "cluster-uid-retained-postgres" || metadata["resourceVersion"] != "20"), "missing CNPG identity fence: %+v", metadata)
 		state, _ = metadata["annotations"].(map[string]any)[runtime.CloudNativePGHibernationAnno].(string)
 		writes++
 		return okJSONResponse(`{}`), nil
 	})}}
 	statuses, err := s.reconcileOrphanManagedPostgresLifecycle(context.Background(), client, managed.Metadata.Namespace, managed, runtime.AppFromManagedApp(managed))
 	mustNoErr(t, err)
-	if writes != 1 || state != "on" || len(statuses) != 1 || statuses[0].Phase != model.ManagedPostgresRuntimePhaseSuspended || statuses[0].ReadyInstances != 0 {
-		t.Fatalf("automatic intent did not converge: writes=%d state=%q status=%+v", writes, state, statuses)
-	}
+	testkit.Requiref(t, !(writes != 1 || state != "on" || len(statuses) != 1 || statuses[0].Phase != model.ManagedPostgresRuntimePhaseSuspended || statuses[0].ReadyInstances != 0), "automatic intent did not converge: writes=%d state=%q status=%+v", writes, state, statuses)
 	if _, err := s.reconcileOrphanManagedPostgresLifecycle(context.Background(), client, managed.Metadata.Namespace, managed, runtime.AppFromManagedApp(managed)); err != nil {
 		t.Fatal(err)
 	}
-	if writes != 1 {
-		t.Fatal("already hibernated cluster must not be rewritten")
-	}
+	testkit.Require(t, writes == 1, "already hibernated cluster must not be rewritten")
 }
 
 func TestOrphanPostgresClusterRecoveryRejectsAmbiguityAndForeignOwnership(t *testing.T) {
@@ -246,9 +223,7 @@ func TestOrphanPostgresClusterRecoveryRejectsAmbiguityAndForeignOwnership(t *tes
 			deployment := runtime.ManagedBackingServiceDeployments(runtime.AppFromManagedApp(managed), managed.Spec.Scheduling)[0]
 			deployment.ResourceName = "missing"
 			client := &kubeClient{baseURL: "http://kube.test", client: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-				if req.Method != http.MethodGet {
-					t.Fatalf("unexpected write %s", req.Method)
-				}
+				testkit.Requiref(t, req.Method == http.MethodGet, "unexpected write %s", req.Method)
 				if strings.HasSuffix(req.URL.Path, "/missing") {
 					return orphanLifecycleHTTPResponse(http.StatusNotFound, `{}`), nil
 				}
@@ -262,12 +237,8 @@ func TestOrphanPostgresClusterRecoveryRejectsAmbiguityAndForeignOwnership(t *tes
 				return okJSONResponse(body), nil
 			})}}
 			name, err := resolveOrphanPostgresCluster(context.Background(), client, managed.Metadata.Namespace, managed, deployment)
-			if foreign && (err != nil || name != "") {
-				t.Fatalf("foreign owner must not resolve: %q %v", name, err)
-			}
-			if !foreign && (err == nil || !strings.Contains(err.Error(), "multiple")) {
-				t.Fatalf("ambiguous cluster must fail closed: %q %v", name, err)
-			}
+			testkit.Requiref(t, !(foreign && (err != nil || name != "")), "foreign owner must not resolve: %q %v", name, err)
+			testkit.Requiref(t, !(!foreign && (err == nil || !strings.Contains(err.Error(), "multiple"))), "ambiguous cluster must fail closed: %q %v", name, err)
 		})
 	}
 }
@@ -277,9 +248,7 @@ func TestOrphanPostgresClusterRecoveryDoesNotRedirectSameNamedForeignCluster(t *
 	_, managed := orphanLifecycleFixture(t)
 	deployment := runtime.ManagedBackingServiceDeployments(runtime.AppFromManagedApp(managed), managed.Spec.Scheduling)[0]
 	client := &kubeClient{baseURL: "http://kube.test", client: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		if req.Method != http.MethodGet {
-			t.Fatalf("unexpected write %s", req.Method)
-		}
+		testkit.Requiref(t, req.Method == http.MethodGet, "unexpected write %s", req.Method)
 		body := orphanClusterJSON(managed, deployment.ResourceName, "off")
 		body = strings.ReplaceAll(body, "managed-uid", "foreign-uid")
 		return okJSONResponse(body), nil
@@ -313,9 +282,7 @@ func TestOrphanPostgresStoreEvidenceFailsClosed(t *testing.T) {
 	restored.Metadata.Annotations = map[string]string{runtime.FugueAnnotationOrphanPostgresLifecycle: runtime.OrphanPostgresLifecycleExplicit, "unrelated.example/annotation": "preserved"}
 	cleared := false
 	client := &kubeClient{baseURL: "http://kube.test", client: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		if req.Method != http.MethodPatch || req.URL.Path != managedAppAPIPath(restored.Metadata.Namespace, restored.Metadata.Name) {
-			t.Fatalf("unexpected adoption side effect: %s %s", req.Method, req.URL)
-		}
+		testkit.Requiref(t, !(req.Method != http.MethodPatch || req.URL.Path != managedAppAPIPath(restored.Metadata.Namespace, restored.Metadata.Name)), "unexpected adoption side effect: %s %s", req.Method, req.URL)
 		var ops []map[string]any
 		mustNoErr(t, json.NewDecoder(req.Body).Decode(&ops))
 		annotations := ops[2]["value"].(map[string]any)
@@ -326,9 +293,7 @@ func TestOrphanPostgresStoreEvidenceFailsClosed(t *testing.T) {
 		return okJSONResponse(`{}`), nil
 	})}}
 	mustNoErr(t, s.reconcileManagedAppObject(context.Background(), client, restored))
-	if !cleared {
-		t.Fatal("adoption must reset the orphan lifecycle episode")
-	}
+	testkit.Require(t, cleared, "adoption must reset the orphan lifecycle episode")
 	service, err := s.Store.CreateBackingService(tenant.ID, project.ID, "shared", "", model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{RuntimeID: model.DefaultManagedRuntimeID, StorageSize: "1Gi"}})
 	mustNoErr(t, err)
 	app.TenantID, deployments[0].ServiceID = tenant.ID, service.ID

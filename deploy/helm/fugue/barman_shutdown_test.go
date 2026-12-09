@@ -3,6 +3,7 @@ package fuguechart_test
 import (
 	"bytes"
 	"fmt"
+	"fugue/internal/testkit"
 	"os"
 	"strings"
 	"testing"
@@ -13,13 +14,9 @@ import (
 // The remaining chart rendering is covered by TestControlPlanePostgres*.
 func TestOnlineChartCannotReenableExplicitlyDisabledBarman(t *testing.T) {
 	source, err := os.ReadFile("templates/control-plane-postgres-cluster.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	guard, _, ok := strings.Cut(string(source), "{{- if lt")
-	if !ok {
-		t.Fatal("cannot locate database validation boundary")
-	}
+	testkit.Require(t, ok, "cannot locate database validation boundary")
 	for _, disabled := range []bool{false, true} {
 		for _, backupEnabled := range []bool{false, true} {
 			live := map[string]any{}
@@ -46,18 +43,12 @@ func TestOnlineChartCannotReenableExplicitlyDisabledBarman(t *testing.T) {
 				"fail": func(message string) (string, error) { return "", fmt.Errorf("%s", message) },
 			}
 			tmpl, err := template.New("guard").Funcs(funcs).Parse(guard + "{{- end }}")
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			data := map[string]any{"Release": map[string]any{"Namespace": "platform-test"}, "Values": map[string]any{"controlPlanePostgres": map[string]any{"enabled": true, "backup": map[string]any{"enabled": backupEnabled}}}}
 			var output bytes.Buffer
 			err = tmpl.Execute(&output, data)
-			if (err != nil) != (disabled && backupEnabled) {
-				t.Fatalf("disabled=%v backupEnabled=%v: unexpected guard result: %v", disabled, backupEnabled, err)
-			}
-			if err != nil && !strings.Contains(err.Error(), "explicitly disabled") {
-				t.Fatal(err)
-			}
+			testkit.Requiref(t, (err != nil) == (disabled && backupEnabled), "disabled=%v backupEnabled=%v: unexpected guard result: %v", disabled, backupEnabled, err)
+			testkit.Require(t, !(err != nil && !strings.Contains(err.Error(), "explicitly disabled")), err)
 		}
 	}
 }

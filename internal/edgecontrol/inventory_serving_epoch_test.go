@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/testkit"
 	"reflect"
 	"strings"
 	"testing"
@@ -70,25 +71,19 @@ func TestInventoryMissingPersistedEpochWaitsForFreshProducersAndPreservesLKG(t *
 	intent.Routes = intent.Routes[:1]
 	intent.TLSAllowlist = intent.TLSAllowlist[1:]
 	compiled, err := compiler.Reconcile(ctx, intent, []string{group})
-	if err != nil || compiled.Succeeded != 1 {
-		t.Fatal("initial compilation failed", compiled, err)
-	}
+	testkit.Require(t, !(err != nil || compiled.Succeeded != 1), "initial compilation failed", compiled, err)
 	if result, err := publisher.Publish(ctx, compiled); err != nil || result.Published != 1 {
 		t.Fatal("initial publication failed", result, err)
 	}
 	before, err := store.ReadGroupAuthority(ctx, group)
-	if err != nil || !before.PublishedExists {
-		t.Fatal(err)
-	}
+	testkit.Require(t, !(err != nil || !before.PublishedExists), err)
 	// This is the old on-disk schema: the optional original epoch is absent.
-	if err := store.withGroupState(ctx, group, true, func(state *persistentGroupState) error {
+	testkit.NoErr(t, store.withGroupState(ctx, group, true, func(state *persistentGroupState) error {
 		for i := range state.InventoryProducer.Observations {
 			state.InventoryProducer.Observations[i].ServingEpoch = nil
 		}
 		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
+	}))
 	store, err = OpenPersistentGroupStore(root)
 	mustNoErr(t, err)
 	compiler.Inventory, compiler.Ledger, publisher.Store = store, store, store
@@ -97,22 +92,16 @@ func TestInventoryMissingPersistedEpochWaitsForFreshProducersAndPreservesLKG(t *
 			storeInventoryEpoch(t, store, group, "node-a", codeA, 7, 2, now)
 		}
 		compiled, err = compiler.Reconcile(ctx, intent, []string{group})
-		if err != nil || compiled.Failed != 1 {
-			t.Fatal("missing original epoch inferred from latest writer", compiled, err)
-		}
+		testkit.Require(t, !(err != nil || compiled.Failed != 1), "missing original epoch inferred from latest writer", compiled, err)
 		if result, err := publisher.Publish(ctx, compiled); err != nil || result.Published != 0 || result.Failed != 1 {
 			t.Fatal("incomplete inventory published", result, err)
 		}
 		after, err := store.ReadGroupAuthority(ctx, group)
-		if err != nil || !reflect.DeepEqual(after.Published, before.Published) {
-			t.Fatal("waiting for fresh producers changed positive LKG", err)
-		}
+		testkit.Require(t, !(err != nil || !reflect.DeepEqual(after.Published, before.Published)), "waiting for fresh producers changed positive LKG", err)
 	}
 	storeInventoryEpoch(t, store, group, "node-b", codeB, 7, 2, now)
 	compiled, err = compiler.Reconcile(ctx, intent, []string{group})
-	if err != nil || compiled.Succeeded != 1 {
-		t.Fatal("fresh evidence failed recovery", compiled, err)
-	}
+	testkit.Require(t, !(err != nil || compiled.Succeeded != 1), "fresh evidence failed recovery", compiled, err)
 	if result, err := publisher.Publish(ctx, compiled); err != nil || result.Failed != 0 {
 		t.Fatal("fresh publication did not recover", result, err)
 	}
@@ -142,9 +131,7 @@ func storeInventoryEpoch(t *testing.T, store *PersistentGroupStore, group, node,
 	mustNoErr(t, err)
 	snapshot, err := store.ReadGroupInventory(ctx, group)
 	mustNoErr(t, err)
-	if groupInventorySemanticDigest(stored) != groupInventorySemanticDigest(snapshot) {
-		t.Fatal("heartbeat receipt and compiler disagree about authenticated inventory")
-	}
+	testkit.Require(t, groupInventorySemanticDigest(stored) == groupInventorySemanticDigest(snapshot), "heartbeat receipt and compiler disagree about authenticated inventory")
 	return snapshot
 }
 
@@ -157,18 +144,14 @@ func TestInventoryServingEpochCountsMixedCodeWithoutHeartbeatOrderChurn(t *testi
 	storeInventoryEpoch(t, store, group, "node-a", codeA, 7, 2, now)
 	snapshot := storeInventoryEpoch(t, store, group, "node-b", codeB, 7, 2, now)
 	view, err := validateGroupInventory(group, snapshot, false, now)
-	if err != nil || !reflect.DeepEqual(view.servingEdgeIDs, []string{"node-a", "node-b"}) {
-		t.Fatal("mixed code lost physical quorum", view, err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(view.servingEdgeIDs, []string{"node-a", "node-b"})), "mixed code lost physical quorum", view, err)
 	digest := groupInventorySemanticDigest(snapshot)
 	compiler := GroupShadowCompiler{Inventory: store, Ledger: store, Now: func() time.Time { return now.Add(time.Second) }}
 	intent := routeIntentFixture()
 	intent.Routes = intent.Routes[:1]
 	intent.TLSAllowlist = intent.TLSAllowlist[1:]
 	initial, err := compiler.Reconcile(ctx, intent, []string{group})
-	if err != nil || initial.Succeeded != 1 {
-		t.Fatal("initial mixed-code compilation failed", initial, err)
-	}
+	testkit.Require(t, !(err != nil || initial.Succeeded != 1), "initial mixed-code compilation failed", initial, err)
 	for _, node := range []string{"node-a", "node-b", "node-a"} {
 		code := codeA
 		if node == "node-b" {
@@ -179,9 +162,7 @@ func TestInventoryServingEpochCountsMixedCodeWithoutHeartbeatOrderChurn(t *testi
 			t.Fatal("latest envelope changed semantic identity", node, digest, got)
 		}
 		compiled, err := compiler.Reconcile(ctx, intent, []string{group})
-		if err != nil || compiled.Succeeded != 1 || compiled.Results[0].BundleGeneration != initial.Results[0].BundleGeneration || compiled.Results[0].LedgerSequence != initial.Results[0].LedgerSequence {
-			t.Fatal("heartbeat order changed immutable route candidate", compiled, err)
-		}
+		testkit.Require(t, !(err != nil || compiled.Succeeded != 1 || compiled.Results[0].BundleGeneration != initial.Results[0].BundleGeneration || compiled.Results[0].LedgerSequence != initial.Results[0].LedgerSequence), "heartbeat order changed immutable route candidate", compiled, err)
 	}
 	restarted, err := OpenPersistentGroupStore(root)
 	mustNoErr(t, err)
@@ -191,13 +172,9 @@ func TestInventoryServingEpochCountsMixedCodeWithoutHeartbeatOrderChurn(t *testi
 		t.Fatal("restart lost authenticated original epochs", view, err)
 	}
 	status, err := restarted.ReadGroupAuthorityStatus(ctx, group)
-	if err != nil || groupInventorySemanticDigest(status.Inventory) != digest {
-		t.Fatal("cached status lost original producer provenance", err)
-	}
+	testkit.Require(t, !(err != nil || groupInventorySemanticDigest(status.Inventory) != digest), "cached status lost original producer provenance", err)
 	stage, err := restarted.ReadGroupCandidateStage(ctx, group)
-	if err != nil || groupInventorySemanticDigest(stage.Inventory) != digest {
-		t.Fatal("candidate stage lost original producer provenance", err)
-	}
+	testkit.Require(t, !(err != nil || groupInventorySemanticDigest(stage.Inventory) != digest), "candidate stage lost original producer provenance", err)
 	raw, _ := json.Marshal(snapshot)
 	var network GroupInventorySnapshot
 	mustNoErr(t, json.Unmarshal(raw, &network))

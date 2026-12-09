@@ -12,6 +12,7 @@ import (
 	"fugue/internal/platformconsumer"
 	"fugue/internal/routeartifact"
 	"fugue/internal/routeprobe"
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -25,9 +26,7 @@ func TestHostedDNSWireIndependentForwardWithdrawalAndRestart(t *testing.T) {
 	at = at.Truncate(time.Microsecond).Add(317 * time.Nanosecond)
 	digest := func(x any) string {
 		d, e := pc.Digest(x)
-		if e != nil {
-			t.Fatal(e)
-		}
+		testkit.Require(t, e == nil, e)
 		return d
 	}
 	const A, B = "alpha.example.test", "beta.example.test"
@@ -46,9 +45,7 @@ func TestHostedDNSWireIndependentForwardWithdrawalAndRestart(t *testing.T) {
 	}
 	makeHost := func(host string) *fixture {
 		cp, e := s.dnsHostCheckpoint(host)
-		if e != nil {
-			t.Fatal(e)
-		}
+		testkit.Require(t, e == nil, e)
 		cp.Serving = a
 		f := &fixture{cp: cp, base: map[routeartifact.HostedRecipient]routeartifact.HostedRecipientInput{}}
 		for _, zone := range parent.zoneOrder {
@@ -129,22 +126,16 @@ func TestHostedDNSWireIndependentForwardWithdrawalAndRestart(t *testing.T) {
 			p.Delivery.Parts = append(p.Delivery.Parts, routeartifact.HostedDeliveryPart{Recipient: r, Content: content, ContentDigest: digest([]any{"fugue.hosted-recipient-part/v1", f.cp.Host, r, content})})
 		}
 		sig, e := routeartifact.SignHostedPacket(p, s.platformDNSKeys(), at)
-		if e != nil {
-			t.Fatal(e)
-		}
+		testkit.Require(t, e == nil, e)
 		return sig, p, facts
 	}
 	start := func(s *Service) func(string, int) {
 		s.platformServing.Store(parent)
 		s.platformServingBound.Store(true)
 		udp, e := net.ListenPacket("udp", "127.0.0.1:0")
-		if e != nil {
-			t.Fatal(e)
-		}
+		testkit.Require(t, e == nil, e)
 		tcp, e := net.Listen("tcp", "127.0.0.1:0")
-		if e != nil {
-			t.Fatal(e)
-		}
+		testkit.Require(t, e == nil, e)
 		s.Config.UDPAddr, s.Config.TCPAddr = udp.LocalAddr().String(), tcp.Addr().String()
 		for _, srv := range []*dns.Server{{PacketConn: udp, Handler: s}, {Listener: tcp, Handler: s}} {
 			ready := make(chan struct{})
@@ -160,12 +151,8 @@ func TestHostedDNSWireIndependentForwardWithdrawalAndRestart(t *testing.T) {
 				if e != nil || resp.Rcode != rcode {
 					t.Fatalf("%s %s response=%v err=%v", v.n, name, resp, e)
 				}
-				if rcode == dns.RcodeSuccess && (len(resp.Answer) != 1 || resp.Answer[0].Header().Ttl != 20 || resp.Answer[0].(*dns.A).A.String() != "8.8.8.8") {
-					t.Fatal("address or TTL changed", resp)
-				}
-				if rcode != dns.RcodeSuccess && len(resp.Answer) > 0 {
-					t.Fatal("failed query leaked global answer", resp)
-				}
+				testkit.Require(t, !(rcode == dns.RcodeSuccess && (len(resp.Answer) != 1 || resp.Answer[0].Header().Ttl != 20 || resp.Answer[0].(*dns.A).A.String() != "8.8.8.8")), "address or TTL changed", resp)
+				testkit.Require(t, !(rcode != dns.RcodeSuccess && len(resp.Answer) > 0), "failed query leaked global answer", resp)
 			}
 		}
 	}
@@ -192,19 +179,13 @@ func TestHostedDNSWireIndependentForwardWithdrawalAndRestart(t *testing.T) {
 		return s.witnessHostedDNSQuery(t.Context(), p, part, hostedZoneKey{part.Recipient.Zone, hostedRRKey{q.Name, dns.TypeA}}, network)
 	}
 	udpProof, e := witness(s, fa.head, "udp")
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	started := time.Now().UTC()
 	all, e := s.witnessHostedDNSMember(t.Context(), A, fa.head.Fence, fa.head.Decision)
-	if e != nil || len(all) != 4 {
-		t.Fatal("incomplete two-zone dual-transport evidence", e)
-	}
+	testkit.Require(t, !(e != nil || len(all) != 4), "incomplete two-zone dual-transport evidence", e)
 	o := routeartifact.HostedObservation{Host: A, Member: fa.head.Delivery.Member, Fence: fa.head.Fence, Decision: fa.head.Decision, StartedAt: started, Samples: all}
 	rows, e := o.Evaluate(fa.head, time.Now().UTC())
-	if e != nil || len(rows) != 2 || !rows[0].Passing || rows[0].Evidence != rows[1].Evidence {
-		t.Fatal("listener receipts did not satisfy the whole signed member", e, rows)
-	}
+	testkit.Require(t, !(e != nil || len(rows) != 2 || !rows[0].Passing || rows[0].Evidence != rows[1].Evidence), "listener receipts did not satisfy the whole signed member", e, rows)
 	for _, edit := range []func(*routeartifact.HostedObservation){
 		func(o *routeartifact.HostedObservation) { o.Samples = o.Samples[1:] }, func(o *routeartifact.HostedObservation) { o.Samples[0].Nonce = o.Samples[1].Nonce },
 		func(o *routeartifact.HostedObservation) {
@@ -231,9 +212,7 @@ func TestHostedDNSWireIndependentForwardWithdrawalAndRestart(t *testing.T) {
 		}
 	}
 	tcpProof, e := witness(s, fa.head, "tcp")
-	if e != nil || tcpProof.Part != udpProof.Part || tcpProof.Nonce == udpProof.Nonce || tcpProof.Decision != fa.head.Decision || len(tcpProof.RRSet) != 1 {
-		t.Fatal("wire did not identify both transports & host", e)
-	}
+	testkit.Require(t, !(e != nil || tcpProof.Part != udpProof.Part || tcpProof.Nonce == udpProof.Nonce || tcpProof.Decision != fa.head.Decision || len(tcpProof.RRSet) != 1), "wire did not identify both transports & host", e)
 	// This other process serves the exact same signed bytes and answers,
 	// but its listener never saw the first process's private challenge.
 	impostor := NewService(meta, nil)
@@ -269,12 +248,8 @@ func TestHostedDNSWireIndependentForwardWithdrawalAndRestart(t *testing.T) {
 	replaced.record.Candidate.Assignment.FencingToken++
 	checkReplay(idx, &replaced, B, fb.head.Decision, at, dns.RcodeServerFailure)
 	qOther := new(dns.Msg).SetQuestion(dns.Fqdn(A), dns.TypeTXT)
-	if idx.forQuery(parent, qOther, at) != parent {
-		t.Fatal("address decision claimed unrelated TXT")
-	}
-	if idx.forQuery(parent, new(dns.Msg).SetQuestion(dns.Fqdn(B), dns.TypeA), at).hostedWire.publication.HostedDecision != fb.head.Decision {
-		t.Fatal("B attributed to wrong head")
-	}
+	testkit.Require(t, idx.forQuery(parent, qOther, at) == parent, "address decision claimed unrelated TXT")
+	testkit.Require(t, idx.forQuery(parent, new(dns.Msg).SetQuestion(dns.Fqdn(B), dns.TypeA), at).hostedWire.publication.HostedDecision == fb.head.Decision, "B attributed to wrong head")
 	s = NewService(meta, nil)
 	if e := s.reserveHostedDNS(); e != nil {
 		t.Fatal(e)
@@ -309,7 +284,5 @@ func TestHostedDNSWireIndependentForwardWithdrawalAndRestart(t *testing.T) {
 	read(A, dns.RcodeServerFailure)
 	read(B, dns.RcodeSuccess)
 	read("alpha.delegated.example.test", dns.RcodeServerFailure)
-	if s.hostedDNS.Load().keys[hostedZoneKey{view.Zone, hostedRRKey{B, dns.TypeA}}] != bWire {
-		t.Fatal("A changed B's wire or proof")
-	}
+	testkit.Require(t, s.hostedDNS.Load().keys[hostedZoneKey{view.Zone, hostedRRKey{B, dns.TypeA}}] == bWire, "A changed B's wire or proof")
 }

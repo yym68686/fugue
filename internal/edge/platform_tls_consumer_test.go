@@ -23,6 +23,7 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/platformsafety"
+	"fugue/internal/testkit"
 )
 
 func tlsShadowFixtures(t *testing.T, roles ...string) (edgePlatformCandidate, edgePlatformCandidate) {
@@ -165,9 +166,7 @@ func testTLSShadowConsumer(t *testing.T, role string) {
 	var onDownload func()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/platform-state/consumers/identity" {
-			if r.Header.Get("Authorization") != "Bearer pod-token" {
-				t.Error("missing Pod credential")
-			}
+			testkit.Check(t, r.Header.Get("Authorization") == "Bearer pod-token", "missing Pod credential")
 			identity := map[string]any{"token": "component-token", "expires_at": time.Now().Add(time.Minute), "component": "edge-worker", "node_id": "node-a", "scope_key": scope, "artifact_kinds": []string{tls.Artifact.ArtifactKind, route.Artifact.ArtifactKind}}
 			if role != "" {
 				identity["authority_id"], identity["consumer_id"] = group, "edge-worker:"+group+":node-a"
@@ -175,9 +174,7 @@ func testTLSShadowConsumer(t *testing.T, role string) {
 			json.NewEncoder(w).Encode(identity)
 			return
 		}
-		if r.Header.Get("Authorization") != "Bearer component-token" {
-			t.Error("missing component credential")
-		}
+		testkit.Check(t, r.Header.Get("Authorization") == "Bearer component-token", "missing component credential")
 		switch r.URL.Path {
 		case "/v1/platform-state/consumers/assignment":
 			json.NewEncoder(w).Encode(model.PlatformConsumerAssignmentResponse{Assignments: []model.PlatformConsumerAssignment{tls.Assignment, route.Assignment}})
@@ -234,22 +231,16 @@ func testTLSShadowConsumer(t *testing.T, role string) {
 		b, _ := os.ReadFile(cache)
 		routeCursor, _ := os.ReadFile(cache + ".platform-shadow.json")
 		bundle, _ := s.Bundle()
-		if string(b) != "serving-cache" || string(routeCursor) != "independent-route-cursor" || (role == "" && bundle.Version != "legacy-serving" || role != "" && bundle.Version != "") || index != s.currentRouteIndex() {
-			t.Fatal("TLS shadow altered serving or route cursor")
-		}
+		testkit.Require(t, !(string(b) != "serving-cache" || string(routeCursor) != "independent-route-cursor" || (role == "" && bundle.Version != "legacy-serving" || role != "" && bundle.Version != "") || index != s.currentRouteIndex()), "TLS shadow altered serving or route cursor")
 	}
 	mustNoErr(t, s.SyncPlatformTLSShadowOnce(ctx))
 	status := s.Status().PlatformTLSCandidate
-	if status.State != "shadow_verified" || status.TLSVerified || status.Serving || status.CertificateCount != 1 || status.AllowlistCount != 1 || status.RouteDigest != route.Artifact.ContentHash {
-		t.Fatal(status)
-	}
+	testkit.Require(t, !(status.State != "shadow_verified" || status.TLSVerified || status.Serving || status.CertificateCount != 1 || status.AllowlistCount != 1 || status.RouteDigest != route.Artifact.ContentHash), status)
 	path := cache + ".platform-tls-shadow.json"
 	staged, _ := os.ReadFile(path)
 	if role != "" {
 		var saved edgePlatformCandidate
-		if json.Unmarshal(staged, &saved) != nil || saved.ReleaseSet == nil || saved.TrafficRelease == nil || saved.TLSReadiness != nil || saved.TrafficRelease.ReleaseChannel != "shadow" {
-			t.Fatal("capability bootstrap fabricated readiness or omitted signed parent")
-		}
+		testkit.Require(t, !(json.Unmarshal(staged, &saved) != nil || saved.ReleaseSet == nil || saved.TrafficRelease == nil || saved.TLSReadiness != nil || saved.TrafficRelease.ReleaseChannel != "shadow"), "capability bootstrap fabricated readiness or omitted signed parent")
 		parent := *route.ReleaseSet
 		for _, scenario := range []string{"untrusted parent", "foreign TLS member", "serving without bundle"} {
 			original, _ := json.Marshal(parent)
@@ -271,9 +262,7 @@ func testTLSShadowConsumer(t *testing.T, role string) {
 				t.Fatal("invalid bootstrap accepted", scenario)
 			}
 			after, _ := os.ReadFile(path)
-			if !bytes.Equal(staged, after) || reports != 1 {
-				t.Fatal("failed validation advanced evidence", scenario)
-			}
+			testkit.Require(t, !(!bytes.Equal(staged, after) || reports != 1), "failed validation advanced evidence", scenario)
 			tls.Assignment.ReleaseChannel, tls.Release.ReleaseChannel = "shadow", "shadow"
 			route.Assignment.ReleaseChannel, route.Release.ReleaseChannel = "shadow", "shadow"
 			route.ReleaseSet = &parent
@@ -285,9 +274,7 @@ func testTLSShadowConsumer(t *testing.T, role string) {
 		t.Fatal("invalid signature accepted")
 	}
 	after, _ := os.ReadFile(path)
-	if !bytes.Equal(staged, after) || reports != 1 {
-		t.Fatal("invalid candidate persisted or reported")
-	}
+	testkit.Require(t, !(!bytes.Equal(staged, after) || reports != 1), "invalid candidate persisted or reported")
 	check()
 	tls.Artifact.Provenance.Signature = originalSignature
 	loseReceipt = true
@@ -299,9 +286,7 @@ func testTLSShadowConsumer(t *testing.T, role string) {
 	s = create()
 	index = s.currentRouteIndex()
 	mustNoErr(t, s.SyncPlatformTLSShadowOnce(ctx))
-	if lastSequence <= prior || reports != 3 {
-		t.Fatal("restart replayed cursor")
-	}
+	testkit.Require(t, !(lastSequence <= prior || reports != 3), "restart replayed cursor")
 	check()
 	var cursor edgePlatformCandidate
 	raw, _ := os.ReadFile(path)
@@ -322,17 +307,13 @@ func testTLSShadowConsumer(t *testing.T, role string) {
 	_, err := edgegroupfront.ApplyActivationCAS(activation, edgegroupfront.ActivationCASRequest{Operation: edgegroupfront.ActivationOperationInit, GroupID: group, ExpectedSlot: "b", TargetSlot: "b", Reason: "TLS shadow test", BundleGeneration: "legacy-serving", WorkerSourceCommit: strings.Repeat("1", 40), WorkerImageDigest: "sha256:" + strings.Repeat("a", 64)}, time.Now())
 	mustNoErr(t, err)
 	mustNoErr(t, s.SyncPlatformTLSShadowOnce(ctx))
-	if reports != 3 {
-		t.Fatal("inactive worker reported")
-	}
+	testkit.Require(t, reports == 3, "inactive worker reported")
 	s.Config.EdgeSlot = "b"
 	onDownload = func() { os.WriteFile(activation, []byte("corrupt"), 0600) }
 	if err := s.SyncPlatformTLSShadowOnce(ctx); err == nil {
 		t.Fatal("changed activation accepted")
 	}
-	if reports != 3 {
-		t.Fatal("displaced worker reported")
-	}
+	testkit.Require(t, reports == 3, "displaced worker reported")
 	onDownload = nil
 	s.RouteBundleSource = RouteBundleSourceConfig{}
 	os.WriteFile(path, []byte("corrupt"), 0600)

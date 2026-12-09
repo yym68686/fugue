@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestManagedPostgresSuspendResumePersistsOnlyAfterCompletion(t *testing.T) {
@@ -65,15 +66,11 @@ func TestManagedPostgresSuspendResumePersistsOnlyAfterCompletion(t *testing.T) {
 	if suspend.DesiredSpec == nil || suspend.DesiredSpec.Postgres == nil || !suspend.DesiredSpec.Postgres.Suspended {
 		t.Fatalf("expected suspended desired postgres spec, got %+v", suspend.DesiredSpec)
 	}
-	if suspend.ServiceID != serviceID || suspend.TargetRuntimeID != model.DefaultManagedRuntimeID {
-		t.Fatalf("unexpected lifecycle target: %+v", suspend)
-	}
+	testkit.Requiref(t, !(suspend.ServiceID != serviceID || suspend.TargetRuntimeID != model.DefaultManagedRuntimeID), "unexpected lifecycle target: %+v", suspend)
 	assertPostgresSuspended(t, s, serviceID, false)
 	queuedApp, err := s.GetApp(app.ID)
 	mustNoErr(t, err)
-	if queuedApp.Status.Phase != baseline.Status.Phase || queuedApp.Status.LastOperationID != baseline.Status.LastOperationID {
-		t.Fatalf("database lifecycle must preserve app status while pending: before=%+v after=%+v", baseline.Status, queuedApp.Status)
-	}
+	testkit.Requiref(t, !(queuedApp.Status.Phase != baseline.Status.Phase || queuedApp.Status.LastOperationID != baseline.Status.LastOperationID), "database lifecycle must preserve app status while pending: before=%+v after=%+v", baseline.Status, queuedApp.Status)
 	if _, err := s.FailOperation(suspend.ID, "runtime did not confirm hibernation"); err != nil {
 		t.Fatalf("fail suspend operation: %v", err)
 	}
@@ -97,18 +94,14 @@ func TestManagedPostgresSuspendResumePersistsOnlyAfterCompletion(t *testing.T) {
 	assertPostgresSuspended(t, s, serviceID, true)
 	afterSuspend, err := s.GetApp(app.ID)
 	mustNoErr(t, err)
-	if !reflect.DeepEqual(afterSuspend.Spec, baseline.Spec) {
-		t.Fatalf("lifecycle completion changed app spec: before=%+v after=%+v", baseline.Spec, afterSuspend.Spec)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(afterSuspend.Spec, baseline.Spec), "lifecycle completion changed app spec: before=%+v after=%+v", baseline.Spec, afterSuspend.Spec)
 	if afterSuspend.Source != nil || afterSuspend.BuildSource != nil || afterSuspend.OriginSource != nil {
 		t.Fatalf("lifecycle completion changed app source state: %+v", afterSuspend.Source)
 	}
 
 	commitment, err := s.GetTenantResourceCommitment(tenant.ID)
 	mustNoErr(t, err)
-	if commitment.CPUMilliCores != 0 || commitment.MemoryMebibytes != 0 {
-		t.Fatalf("suspended database must not reserve compute, got %+v", commitment)
-	}
+	testkit.Requiref(t, !(commitment.CPUMilliCores != 0 || commitment.MemoryMebibytes != 0), "suspended database must not reserve compute, got %+v", commitment)
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{StorageGibibytes: 1}); err != nil {
 		t.Fatalf("lower cap to retained storage: %v", err)
 	}
@@ -224,12 +217,8 @@ func TestAdoptOrphanManagedAppRestoresExactResourceIDsDisabledAndIdempotent(t *t
 
 	adopted, already, err := s.AdoptOrphanManagedApp(snapshot)
 	mustNoErr(t, err)
-	if already {
-		t.Fatal("first adoption must not report already adopted")
-	}
-	if adopted.ID != original.ID || adopted.Name != original.Name || adopted.Spec.Replicas != 0 {
-		t.Fatalf("unexpected adopted app identity/state: %+v", adopted)
-	}
+	testkit.Require(t, !already, "first adoption must not report already adopted")
+	testkit.Requiref(t, !(adopted.ID != original.ID || adopted.Name != original.Name || adopted.Spec.Replicas != 0), "unexpected adopted app identity/state: %+v", adopted)
 	if adopted.Route != nil || adopted.Status.Phase != "disabled" || adopted.Status.CurrentReplicas != 0 {
 		t.Fatalf("adopted app must remain non-serving: route=%+v status=%+v", adopted.Route, adopted.Status)
 	}
@@ -237,29 +226,19 @@ func TestAdoptOrphanManagedAppRestoresExactResourceIDsDisabledAndIdempotent(t *t
 		t.Fatalf("backing service ID was not restored: %+v", adopted.BackingServices)
 	}
 	service := adopted.BackingServices[0]
-	if service.OwnerAppID != original.ID || service.RuntimeStatus != nil || service.CurrentRuntimeStartedAt != nil || service.CurrentRuntimeReadyAt != nil {
-		t.Fatalf("expected ownership restored and observed fields cleared: %+v", service)
-	}
-	if service.Spec.Postgres == nil || service.Spec.Postgres.Password != "preserved-secret" {
-		t.Fatal("managed postgres credential was not preserved")
-	}
+	testkit.Requiref(t, !(service.OwnerAppID != original.ID || service.RuntimeStatus != nil || service.CurrentRuntimeStartedAt != nil || service.CurrentRuntimeReadyAt != nil), "expected ownership restored and observed fields cleared: %+v", service)
+	testkit.Require(t, !(service.Spec.Postgres == nil || service.Spec.Postgres.Password != "preserved-secret"), "managed postgres credential was not preserved")
 	if len(adopted.Bindings) != 1 || adopted.Bindings[0].ID != original.Bindings[0].ID {
 		t.Fatalf("binding ID was not restored: %+v", adopted.Bindings)
 	}
-	if adopted.Bindings[0].Env["DB_PASSWORD"] != "preserved-secret" {
-		t.Fatal("binding was not rebuilt from the retained postgres credential")
-	}
+	testkit.Require(t, adopted.Bindings[0].Env["DB_PASSWORD"] == "preserved-secret", "binding was not rebuilt from the retained postgres credential")
 
 	repeated, already, err := s.AdoptOrphanManagedApp(snapshot)
 	mustNoErr(t, err)
-	if !already || repeated.ID != adopted.ID {
-		t.Fatalf("expected exact repeat to be idempotent, already=%v app=%+v", already, repeated)
-	}
+	testkit.Requiref(t, !(!already || repeated.ID != adopted.ID), "expected exact repeat to be idempotent, already=%v app=%+v", already, repeated)
 	verified, err := s.VerifyAdoptedOrphanManagedApp(snapshot)
 	mustNoErr(t, err)
-	if verified.ID != adopted.ID || len(verified.BackingServices) != 1 || len(verified.Bindings) != 1 {
-		t.Fatalf("unexpected verified orphan state: %+v", verified)
-	}
+	testkit.Requiref(t, !(verified.ID != adopted.ID || len(verified.BackingServices) != 1 || len(verified.Bindings) != 1), "unexpected verified orphan state: %+v", verified)
 
 	conflicting := cloneOrphanAdoptedApp(snapshot)
 	conflicting.BackingServices[0].Spec.Postgres.Password = "different-secret"

@@ -8,16 +8,13 @@ import (
 	"testing"
 
 	"fugue/internal/declarativerelease"
+	"fugue/internal/testkit"
 )
 
 func TestPlanRecoveryRequiresExplicitFailedAtomAndLivePredecessor(t *testing.T) {
 	previousDirectory, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chdir(t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
+	testkit.NoErr(t, os.Chdir(t.TempDir()))
 	t.Cleanup(func() { _ = os.Chdir(previousDirectory) })
 	runGit(t, "init", "--initial-branch=main")
 	runGit(t, "config", "user.email", "release@example.test")
@@ -72,18 +69,12 @@ func TestPlanRecoveryRequiresExplicitFailedAtomAndLivePredecessor(t *testing.T) 
 			var output bytes.Buffer
 			err := run([]string{"plan", "deploy/releases/components.json", failed, head, "changed.txt"}, &output)
 			if !test.pass {
-				if err == nil {
-					t.Fatal("older ancestor was treated as an ordinary predecessor")
-				}
+				testkit.Require(t, err != nil, "older ancestor was treated as an ordinary predecessor")
 				return
 			}
-			if err != nil {
-				t.Fatal("explicit failed preflight recovery rejected", err)
-			}
+			testkit.Require(t, err == nil, "explicit failed preflight recovery rejected", err)
 			var plan declarativerelease.Plan
-			if err := json.Unmarshal(output.Bytes(), &plan); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, json.Unmarshal(output.Bytes(), &plan))
 			if len(plan.Releases) != 1 || plan.Releases[0].ExpectedPreviousConfigSHA != live || plan.Releases[0].SupersedesFailedConfigSHA != failed || plan.Releases[0].RetrySameLKG {
 				t.Fatalf("recovery binding changed: %+v", plan.Releases)
 			}

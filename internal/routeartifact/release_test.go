@@ -12,6 +12,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformsafety"
+	"fugue/internal/testkit"
 	"fugue/internal/trafficbinding"
 )
 
@@ -21,21 +22,15 @@ func releaseFixture(t *testing.T) (model.PlatformArtifact, model.PlatformArtifac
 		Intent: platformconfig.PlatformIntent{Generation: "intent", Scope: "global", Routes: []platformconfig.RouteIntent{{Hostname: "app.example.test", UpstreamURL: "http://origin:8080", Enabled: true, CachePolicyID: "assets", CacheNamespace: "v1"}}, CachePolicies: []model.CachePolicy{{ID: "assets", Kind: model.CachePolicyKindStaticAssets, HostnameScope: "app.example.test", TTLSeconds: 60}}},
 		Policy: platformconfig.PolicySnapshot{Generation: "policy", Scope: "global", TrafficRolloutCohorts: []platformconfig.TrafficRolloutCohort{{ID: "first", EdgeGroupIDs: []string{"edge-group-test-a"}}}},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	keys := bundleauth.NewKeyring("synthetic-release-key", "key", "", "", nil)
 	sign := func(a model.PlatformArtifact, id string) model.PlatformArtifact {
 		a.ID, a.Status, a.GenerationSequence = id, model.PlatformArtifactStatusValidated, 1
 		a.ScopeKey = a.Scope.Key
 		a.ContentHash, err = platformconfig.Digest(a.Content)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		a, err = platformsafety.SignPlatformArtifact(a, keys)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		return a
 	}
 	child := sign(compiled.RouteArtifact, "route")
@@ -76,18 +71,12 @@ func TestReleaseProjectionRequiresSignedParentAndExactBinding(t *testing.T) {
 			before, _ := json.Marshal([]any{p, c, a, r})
 			snapshot, err := ProjectRelease(p, c, a, r, keys)
 			if mode != "valid" {
-				if err == nil {
-					t.Fatal("unbound projection accepted")
-				}
+				testkit.Require(t, err != nil, "unbound projection accepted")
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			b := snapshot.TrafficRelease
-			if b.ReleaseSetDigest != p.ContentHash || b.RouteArtifactDigest != c.ContentHash || b.FencingToken != r.FencingToken || b.CanaryRuleRef != r.CanaryRuleRef {
-				t.Fatal("provenance lost")
-			}
+			testkit.Require(t, !(b.ReleaseSetDigest != p.ContentHash || b.RouteArtifactDigest != c.ContentHash || b.FencingToken != r.FencingToken || b.CanaryRuleRef != r.CanaryRuleRef), "provenance lost")
 			if _, err := MaterializeSnapshotForGroup(snapshot, "edge-group-test-a"); err != nil {
 				t.Fatal(err)
 			}
@@ -95,9 +84,7 @@ func TestReleaseProjectionRequiresSignedParentAndExactBinding(t *testing.T) {
 				t.Fatal("canary escaped group")
 			}
 			after, _ := json.Marshal([]any{p, c, a, r})
-			if string(before) != string(after) {
-				t.Fatal("projection changed immutable inputs")
-			}
+			testkit.Require(t, string(before) == string(after), "projection changed immutable inputs")
 			snapshot.Routes[0].Hostname = "other.example.test"
 			if _, err := MaterializeSnapshotForGroup(snapshot, "edge-group-test-a"); err == nil {
 				t.Fatal("mutated projection accepted")
@@ -119,23 +106,13 @@ func TestGroupCompilerPreservesReleaseProvenanceAndSeparatesRollouts(t *testing.
 			r.CanaryRuleRef = "cohort=first"
 		}
 		snapshot, err := ProjectRelease(p, c, a, r, keys)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		batch, err := compiler.Reconcile(context.Background(), snapshot, []string{"edge-group-test-a"})
-		if err != nil || batch.Succeeded != 1 {
-			t.Fatalf("compile failed: %+v %v", batch, err)
-		}
+		testkit.Requiref(t, !(err != nil || batch.Succeeded != 1), "compile failed: %+v %v", batch, err)
 		head, found, err := ledger.Head(context.Background(), "edge-group-test-a")
-		if err != nil || !found || head.Bundle == nil {
-			t.Fatal("missing bundle", err)
-		}
-		if !reflect.DeepEqual(head.Bundle.TrafficRelease, snapshot.TrafficRelease) {
-			t.Fatal("group compiler lost provenance")
-		}
-		if head.Bundle.Generation == previousGeneration {
-			t.Fatal("channel change reused previous bundle generation")
-		}
+		testkit.Require(t, !(err != nil || !found || head.Bundle == nil), "missing bundle", err)
+		testkit.Require(t, reflect.DeepEqual(head.Bundle.TrafficRelease, snapshot.TrafficRelease), "group compiler lost provenance")
+		testkit.Require(t, head.Bundle.Generation != previousGeneration, "channel change reused previous bundle generation")
 		previousGeneration = head.Bundle.Generation
 		if err := trafficbinding.ValidateGroup(head.Bundle.TrafficRelease, "edge-group-test-a", true); (err != nil) != (channel == "shadow") {
 			t.Fatalf("serving authorization mismatch: %s %v", channel, err)

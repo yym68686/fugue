@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/frontnetwork"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestPassiveFrontExplorationHold(t *testing.T) {
@@ -32,14 +33,10 @@ func TestPassiveASNMappingNeedsAgreementAcrossDNSAuthorities(t *testing.T) {
 	}
 	prefix := netip.MustParsePrefix("198.51.100.0/24")
 	resolve, rules, err := BuildResolver(policies)
-	if err != nil || rules != 2 || resolve(prefix) != 64496 {
-		t.Fatal("shared signed mapping was not used", err)
-	}
+	testkit.Require(t, !(err != nil || rules != 2 || resolve(prefix) != 64496), "shared signed mapping was not used", err)
 	for _, asn := range []string{"64497", ""} {
 		policies[1].Rules[0].ASN = asn
 		resolve, _, err := BuildResolver(policies)
-		if err != nil || resolve(prefix) != 0 {
-			t.Fatal("conflicting or missing ASN was used", err)
-		}
+		testkit.Require(t, !(err != nil || resolve(prefix) != 0), "conflicting or missing ASN was used", err)
 	}
 }

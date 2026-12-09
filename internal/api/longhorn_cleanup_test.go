@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestLonghornCleanupWaitsForEngineAndRejectsForeignBackups(t *testing.T) {
@@ -54,9 +55,7 @@ func TestLonghornCleanupWaitsForEngineAndRejectsForeignBackups(t *testing.T) {
 						Preconditions map[string]string `json:"preconditions"`
 					}
 					json.NewDecoder(r.Body).Decode(&options)
-					if options.Preconditions["uid"] != "uid-one" || options.Preconditions["resourceVersion"] != "7" {
-						t.Error("missing exact deletion preconditions")
-					}
+					testkit.Check(t, !(options.Preconditions["uid"] != "uid-one" || options.Preconditions["resourceVersion"] != "7"), "missing exact deletion preconditions")
 					json.NewEncoder(w).Encode(map[string]string{"status": "Success"})
 					return
 				}
@@ -78,21 +77,15 @@ func TestLonghornCleanupWaitsForEngineAndRejectsForeignBackups(t *testing.T) {
 				mustNoErr(t, err)
 				return
 			}
-			if err == nil {
-				t.Fatal("cleanup completed before engine confirmation")
-			}
+			testkit.Require(t, err != nil, "cleanup completed before engine confirmation")
 			if scenario == "completed" || scenario == "deleting" || scenario == "queued-volume" {
-				if !errors.Is(err, errLonghornCleanupPending) {
-					t.Fatal(err)
-				}
+				testkit.Require(t, errors.Is(err, errLonghornCleanupPending), err)
 			}
 			want := 0
 			if scenario == "completed" {
 				want = 1
 			}
-			if deletes != want {
-				t.Fatalf("DELETE calls %d want %d", deletes, want)
-			}
+			testkit.Requiref(t, deletes == want, "DELETE calls %d want %d", deletes, want)
 		})
 	}
 }

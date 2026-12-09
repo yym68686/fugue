@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
@@ -52,24 +53,18 @@ func TestUnstartedPodsDoNotConsumeBudgetAndEmptyDiscoveryResetsCoverage(t *testi
 			return
 		}
 		reads++
-		if !strings.Contains(r.URL.Path, "/z-running/") {
-			t.Errorf("read unstarted pod: %s", r.URL.Path)
-		}
+		testkit.Checkf(t, strings.Contains(r.URL.Path, "/z-running/"), "read unstarted pod: %s", r.URL.Path)
 	})
 	c.collectOnce(t.Context())
 	if reads != 1 || p.kubernetesLogPods.Load() != 1201 || p.kubernetesLogUnstartedPods.Load() != 1200 || p.kubernetesLogEligibleTargets.Load() != 1 || p.kubernetesLogErrors.Load() != 0 {
 		t.Fatalf("incorrect coverage: %s", p.PrometheusMetrics())
 	}
 	for _, sample := range []string{"log_pods 1201\n", "log_unstarted_pods 1200\n", "log_eligible_pods 1\n", "log_selected_targets 1\n", "log_pod_budget 1\n", "log_discovery_complete 1\n"} {
-		if !strings.Contains(p.PrometheusMetrics(), sample) {
-			t.Errorf("missing coverage metric %q", sample)
-		}
+		testkit.Checkf(t, strings.Contains(p.PrometheusMetrics(), sample), "missing coverage metric %q", sample)
 	}
 	pods = nil
 	c.collectOnce(t.Context())
-	if p.kubernetesLogPods.Load() != 0 || p.kubernetesLogEligibleTargets.Load() != 0 || p.kubernetesLogSelectedPods.Load() != 0 || p.kubernetesLogReads.Load() != 0 || p.kubernetesLogDeferredTargets.Load() != 0 {
-		t.Fatal("empty inventory retained stale coverage")
-	}
+	testkit.Require(t, !(p.kubernetesLogPods.Load() != 0 || p.kubernetesLogEligibleTargets.Load() != 0 || p.kubernetesLogSelectedPods.Load() != 0 || p.kubernetesLogReads.Load() != 0 || p.kubernetesLogDeferredTargets.Load() != 0), "empty inventory retained stale coverage")
 }
 
 func TestPodBudgetRotatesAcrossFullPaginatedInventoryAndChurn(t *testing.T) {
@@ -83,9 +78,7 @@ func TestPodBudgetRotatesAcrossFullPaginatedInventoryAndChurn(t *testing.T) {
 	c, p := coverageCollector(t, Config{Enabled: true, KubernetesLogMaxPods: 500, KubernetesLogPollInterval: 10 * time.Second}, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/pods" {
 			pages++
-			if r.URL.Query().Get("limit") != "500" {
-				t.Error("discovery must be paginated")
-			}
+			testkit.Check(t, r.URL.Query().Get("limit") == "500", "discovery must be paginated")
 			start := 0
 			fmt.Sscanf(r.URL.Query().Get("continue"), "%d", &start)
 			end := min(start+500, len(pods))
@@ -112,20 +105,14 @@ func TestPodBudgetRotatesAcrossFullPaginatedInventoryAndChurn(t *testing.T) {
 	pods = append(append([]corev1.Pod{runningLogPod("a-new")}, pods[:500]...), pods[501:]...)
 	now = now.Add(10 * time.Minute)
 	c.collectOnce(t.Context())
-	if reads["/api/v1/namespaces/ns/pods/pod-1000/log"] != 1 {
-		t.Fatal("churn moved the resume point backwards")
-	}
+	testkit.Require(t, reads["/api/v1/namespaces/ns/pods/pod-1000/log"] == 1, "churn moved the resume point backwards")
 	key := logTargetKey(kubernetesLogTarget{pod: runningLogPod("pod-1000"), container: "app"})
-	if !c.cursors[key].Time.Equal(now.Add(-15 * time.Minute)) {
-		t.Fatal("deferred first turn reset the original lookback")
-	}
+	testkit.Require(t, c.cursors[key].Time.Equal(now.Add(-15*time.Minute)), "deferred first turn reset the original lookback")
 	c.collectOnce(t.Context())
 	if len(reads) != 1200 || pages != 9 || p.kubernetesLogErrors.Load() != 0 {
 		t.Fatalf("full pool starved: read=%d pages=%d", len(reads), pages)
 	}
-	if p.kubernetesLogMaxWaitMillis.Load() <= 0 {
-		t.Fatal("unread source wait was hidden")
-	}
+	testkit.Require(t, p.kubernetesLogMaxWaitMillis.Load() > 0, "unread source wait was hidden")
 }
 
 func TestPendingInitAndEphemeralCurrentAndPreviousSourcesRemainEligible(t *testing.T) {
@@ -141,12 +128,8 @@ func TestPendingInitAndEphemeralCurrentAndPreviousSourcesRemainEligible(t *testi
 		json.NewEncoder(w).Encode(corev1.PodList{Items: []corev1.Pod{pod}})
 	})
 	targets, _, ok := c.kubernetesLogTargets(t.Context(), "")
-	if !ok || len(targets) != 2 {
-		t.Fatalf("lost Pending init/ephemeral history: %+v", targets)
-	}
-	if targets[0].container != "debug" || !targets[0].previous || targets[1].container != "init" || targets[1].previous {
-		t.Fatal("incorrect current/previous sources")
-	}
+	testkit.Requiref(t, !(!ok || len(targets) != 2), "lost Pending init/ephemeral history: %+v", targets)
+	testkit.Require(t, !(targets[0].container != "debug" || !targets[0].previous || targets[1].container != "init" || targets[1].previous), "incorrect current/previous sources")
 }
 
 func TestCycleDeadlineBoundsSweepWithoutNodeFaultOrCursorLoss(t *testing.T) {
@@ -166,27 +149,17 @@ func TestCycleDeadlineBoundsSweepWithoutNodeFaultOrCursorLoss(t *testing.T) {
 	deadlineCtx, stop := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer stop()
 	c.collectOnce(deadlineCtx)
-	if time.Since(start) > time.Second {
-		t.Fatal("cycle deadline did not bound the whole sweep")
-	}
-	if p.kubernetesLogErrors.Load() != 0 || p.kubernetesLogBackoffNodes.Load() != 0 {
-		t.Fatal("cycle expiration classified as node failure")
-	}
-	if p.kubernetesLogDeferredTargets.Load() < 12 {
-		t.Fatal("deadline deferral was hidden")
-	}
+	testkit.Require(t, time.Since(start) <= time.Second, "cycle deadline did not bound the whole sweep")
+	testkit.Require(t, !(p.kubernetesLogErrors.Load() != 0 || p.kubernetesLogBackoffNodes.Load() != 0), "cycle expiration classified as node failure")
+	testkit.Require(t, p.kubernetesLogDeferredTargets.Load() >= 12, "deadline deferral was hidden")
 	for _, cur := range c.cursors {
-		if cur.Complete || !cur.DrainedThrough.IsZero() {
-			t.Fatal("canceled stream declared drained")
-		}
+		testkit.Require(t, !(cur.Complete || !cur.DrainedThrough.IsZero()), "canceled stream declared drained")
 	}
 	// A canceled caller must not make discovery appear complete.
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	c.collectOnce(ctx)
-	if p.kubernetesLogDiscoveryComplete.Load() != 0 {
-		t.Fatal("failed discovery reported complete")
-	}
+	testkit.Require(t, p.kubernetesLogDiscoveryComplete.Load() == 0, "failed discovery reported complete")
 }
 
 func TestPodBudgetIncludesAllContainersAndCompletedSourcesStopConsumingTurns(t *testing.T) {
@@ -212,9 +185,7 @@ func TestPodBudgetIncludesAllContainersAndCompletedSourcesStopConsumingTurns(t *
 		t.Fatalf("container sources incorrectly spent distinct pod budget: reads=%d", len(reads))
 	}
 	c.collectOnce(t.Context())
-	if len(reads) != 4 || p.kubernetesLogEligibleTargets.Load() != 2 || p.kubernetesLogReads.Load() != 1 {
-		t.Fatal("completed processes consumed turns or next pod starved")
-	}
+	testkit.Require(t, !(len(reads) != 4 || p.kubernetesLogEligibleTargets.Load() != 2 || p.kubernetesLogReads.Load() != 1), "completed processes consumed turns or next pod starved")
 }
 
 func TestSlowSourcesCannotKeepHealthySuccessorFromItsNextTurn(t *testing.T) {
@@ -240,11 +211,7 @@ func TestSlowSourcesCannotKeepHealthySuccessorFromItsNextTurn(t *testing.T) {
 	})
 	c.collectOnce(t.Context())
 	first := slowReads.Load()
-	if p.kubernetesLogLines.Load() != 1 || first < 1 || first > 8 {
-		t.Fatal("hung node blocked the healthy source's first turn or multiplied requests")
-	}
+	testkit.Require(t, !(p.kubernetesLogLines.Load() != 1 || first < 1 || first > 8), "hung node blocked the healthy source's first turn or multiplied requests")
 	c.collectOnce(t.Context())
-	if p.kubernetesLogLines.Load() != 2 || p.kubernetesLogBackoffNodes.Load() != 1 || p.kubernetesLogErrors.Load() == 0 || slowReads.Load() != first {
-		t.Fatal("slow node did not back off independently of the healthy successor")
-	}
+	testkit.Require(t, !(p.kubernetesLogLines.Load() != 2 || p.kubernetesLogBackoffNodes.Load() != 1 || p.kubernetesLogErrors.Load() == 0 || slowReads.Load() != first), "slow node did not back off independently of the healthy successor")
 }

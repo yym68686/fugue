@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"fugue/internal/dnsfacts"
+	"fugue/internal/testkit"
 )
 
 func TestRuntimeFactsEncodingNegotiation(t *testing.T) {
@@ -114,23 +115,17 @@ func TestDNSRuntimeFactsGzipThroughHTTPProxyRetainsFreshVerification(t *testing.
 		}
 		var snapshot dnsfacts.Snapshot
 		if wantStatus == http.StatusOK {
-			if response.Header.Get("Content-Type") != "application/json" || response.Header.Get("Cache-Control") != "private, no-store" || response.Header.Get("Vary") != "Accept-Encoding" {
-				t.Fatal("encoding changed response metadata", response.Header)
-			}
+			testkit.Require(t, !(response.Header.Get("Content-Type") != "application/json" || response.Header.Get("Cache-Control") != "private, no-store" || response.Header.Get("Vary") != "Accept-Encoding"), "encoding changed response metadata", response.Header)
 			mustNoErr(t, json.Unmarshal(raw, &snapshot))
 		}
 		return snapshot
 	}
 	compressed := read("", http.StatusOK, true) // Go negotiates and decodes gzip.
 	identity := read("identity", http.StatusOK, false)
-	if !compressed.Ready || !reflect.DeepEqual(identity.Facts, compressed.Facts) || !reflect.DeepEqual(identity.Assignment, compressed.Assignment) || identity.ObservedAt != compressed.ObservedAt || identity.CheckpointValidUntil != compressed.CheckpointValidUntil {
-		t.Fatal("compression renewed or changed observation authority")
-	}
+	testkit.Require(t, !(!compressed.Ready || !reflect.DeepEqual(identity.Facts, compressed.Facts) || !reflect.DeepEqual(identity.Assignment, compressed.Assignment) || identity.ObservedAt != compressed.ObservedAt || identity.CheckpointValidUntil != compressed.CheckpointValidUntil), "compression renewed or changed observation authority")
 	read("gzip;q=0", http.StatusOK, false)
 	s.listenerFailed.Store(true)
-	if read("", http.StatusOK, true).Ready {
-		t.Fatal("compression hid a failed listener")
-	}
+	testkit.Require(t, !read("", http.StatusOK, true).Ready, "compression hid a failed listener")
 	s.listenerFailed.Store(false)
 	expired := *state
 	expired.facts = append([]dnsReadinessFact(nil), state.facts...)
@@ -138,9 +133,7 @@ func TestDNSRuntimeFactsGzipThroughHTTPProxyRetainsFreshVerification(t *testing.
 		expired.facts[i].Proof.ValidUntil = time.Now().Add(-time.Second)
 	}
 	s.platformServing.Store(&expired)
-	if read("", http.StatusOK, true).Ready {
-		t.Fatal("compression renewed expired evidence")
-	}
+	testkit.Require(t, !read("", http.StatusOK, true).Ready, "compression renewed expired evidence")
 	s.platformServing.Store(state)
 	s.Config.BundleRevokedKeyIDs = []string{"key"}
 	read("", http.StatusServiceUnavailable, false)

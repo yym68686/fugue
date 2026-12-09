@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"testing"
 	"time"
 )
@@ -28,9 +29,7 @@ func TestWorkspaceRetirementWaitsForObservedCacheCleanupAndReleaseClock(t *testi
 	if _, err = releaseWorkspaceRetirementForTest(t, s, j); !errors.Is(err, ErrConflict) {
 		t.Fatalf("cache cleanup not awaited: %v", err)
 	}
-	if j.WorkspaceRetirement.Phase != "evicting" || j.WorkspaceRetirement.ReclaimAfter != nil {
-		t.Fatal("failed release changed caller's durable phase")
-	}
+	testkit.Require(t, !(j.WorkspaceRetirement.Phase != "evicting" || j.WorkspaceRetirement.ReclaimAfter != nil), "failed release changed caller's durable phase")
 	tr, err = s.GetDataTransfer(tr.ID)
 	mustNoErr(t, err)
 	tr.Cache.State = "removed"
@@ -40,20 +39,14 @@ func TestWorkspaceRetirementWaitsForObservedCacheCleanupAndReleaseClock(t *testi
 	start := time.Now()
 	j, err = releaseWorkspaceRetirementForTest(t, s, j)
 	mustNoErr(t, err)
-	if j.WorkspaceRetirement.ReclaimAfter == nil || j.WorkspaceRetirement.ReclaimAfter.Before(start.Add(DataRetirementGrace)) {
-		t.Fatal("grace did not start at reference release")
-	}
+	testkit.Require(t, !(j.WorkspaceRetirement.ReclaimAfter == nil || j.WorkspaceRetirement.ReclaimAfter.Before(start.Add(DataRetirementGrace))), "grace did not start at reference release")
 	if err = finalizeWorkspaceRetirementForTest(t, s, j); !errors.Is(err, ErrConflict) {
 		t.Fatalf("early finalization: %v", err)
 	}
 	snaps, err := s.ListDataSnapshots(w.ID, false)
-	if err != nil || len(snaps) != 0 {
-		t.Fatal(snaps, err)
-	}
+	testkit.Require(t, !(err != nil || len(snaps) != 0), snaps, err)
 	stored, err := s.GetStorageMaintenanceJob(j.ID)
-	if err != nil || stored.WorkspaceRetirement.ReleasedAt == nil {
-		t.Fatal("release and clock not durable", stored, err)
-	}
+	testkit.Require(t, !(err != nil || stored.WorkspaceRetirement.ReleasedAt == nil), "release and clock not durable", stored, err)
 }
 
 func TestWorkspaceRetirementRunningTransfersRemainBlockers(t *testing.T) {
@@ -61,9 +54,7 @@ func TestWorkspaceRetirementRunningTransfersRemainBlockers(t *testing.T) {
 	_, err := s.CreateDataTransfer(model.DataTransfer{WorkspaceID: w.ID, Direction: "upload", Status: "running"})
 	mustNoErr(t, err)
 	_, err = s.BeginDataWorkspaceRetirement(w, model.DataWorkspaceRetirementOptions{CancelPlannedTransfers: true, RevokeGrants: true, EvictCaches: true}, "api-key", "fixture")
-	if !errors.Is(err, ErrConflict) {
-		t.Fatalf("running upload canceled implicitly: %v", err)
-	}
+	testkit.Requiref(t, errors.Is(err, ErrConflict), "running upload canceled implicitly: %v", err)
 }
 
 func TestWorkspaceRetirementPreservesReferencesDuringGrace(t *testing.T) {
@@ -76,7 +67,5 @@ func TestWorkspaceRetirementPreservesReferencesDuringGrace(t *testing.T) {
 	j, err = releaseWorkspaceRetirementForTest(t, s, j)
 	mustNoErr(t, err)
 	refs, err := s.ListDataGCReferences(context.Background())
-	if err != nil || len(refs) == 0 {
-		t.Fatal("global GC lost retiring tombstone", refs, err)
-	}
+	testkit.Require(t, !(err != nil || len(refs) == 0), "global GC lost retiring tombstone", refs, err)
 }

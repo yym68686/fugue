@@ -16,6 +16,7 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestRecordImportedDistributedImageStrictVerifiesExactDestinationCacheGraph(t *testing.T) {
@@ -38,9 +39,7 @@ func TestRecordImportedDistributedImageStrictVerifiesExactDestinationCacheGraph(
 		Config: config.ControllerConfig{ImageStoreMode: "distributed"},
 		verifyDestinationImageCache: func(_ context.Context, endpoint, imageRef string) (destinationImageCacheVerification, error) {
 			verifyCalls++
-			if endpoint != cacheEndpoint || imageRef != managedRef {
-				t.Fatalf("local graph verification target = %q %q, want %q %q", endpoint, imageRef, cacheEndpoint, managedRef)
-			}
+			testkit.Requiref(t, !(endpoint != cacheEndpoint || imageRef != managedRef), "local graph verification target = %q %q, want %q %q", endpoint, imageRef, cacheEndpoint, managedRef)
 			return destinationImageCacheVerification{
 				Repo:                "fugue-apps/demo",
 				Target:              "image-abc123",
@@ -61,19 +60,13 @@ func TestRecordImportedDistributedImageStrictVerifiesExactDestinationCacheGraph(
 		},
 	})
 	mustNoErr(t, err)
-	if verifyCalls != 1 {
-		t.Fatalf("expected one exact destination local-graph verification, got %d", verifyCalls)
-	}
+	testkit.Requiref(t, verifyCalls == 1, "expected one exact destination local-graph verification, got %d", verifyCalls)
 	images, err := stateStore.ListImages(model.ImageFilter{AppID: app.ID, PlatformAdmin: true})
 	mustNoErr(t, err)
-	if len(images) != 1 || images[0].CanonicalDigest != canonicalDigest || images[0].LifecycleState != model.ImageLifecycleAvailable {
-		t.Fatalf("unexpected recorded image: %+v", images)
-	}
+	testkit.Requiref(t, !(len(images) != 1 || images[0].CanonicalDigest != canonicalDigest || images[0].LifecycleState != model.ImageLifecycleAvailable), "unexpected recorded image: %+v", images)
 	replicas, err := stateStore.ListImageReplicas(model.ImageReplicaFilter{ImageID: images[0].ID, PlatformAdmin: true})
 	mustNoErr(t, err)
-	if len(replicas) != 1 || replicas[0].Digest != canonicalDigest || replicas[0].Status != model.ImageReplicaStatusPresent || replicas[0].CacheEndpoint != cacheEndpoint {
-		t.Fatalf("unexpected first replica: %+v", replicas)
-	}
+	testkit.Requiref(t, !(len(replicas) != 1 || replicas[0].Digest != canonicalDigest || replicas[0].Status != model.ImageReplicaStatusPresent || replicas[0].CacheEndpoint != cacheEndpoint), "unexpected first replica: %+v", replicas)
 }
 
 func TestRecordImportedDistributedImageStrictRejectsIncompleteDestinationCacheGraph(t *testing.T) {
@@ -102,9 +95,7 @@ func TestRecordImportedDistributedImageStrictRejectsIncompleteDestinationCacheGr
 				Logger: log.New(io.Discard, "", 0),
 				Config: config.ControllerConfig{ImageStoreMode: "distributed"},
 				verifyDestinationImageCache: func(_ context.Context, endpoint, imageRef string) (destinationImageCacheVerification, error) {
-					if endpoint != cacheEndpoint || imageRef != managedRef {
-						t.Fatalf("unexpected local graph verification target %q %q", endpoint, imageRef)
-					}
+					testkit.Requiref(t, !(endpoint != cacheEndpoint || imageRef != managedRef), "unexpected local graph verification target %q %q", endpoint, imageRef)
 					return tt.verification, nil
 				},
 			}
@@ -117,16 +108,10 @@ func TestRecordImportedDistributedImageStrictRejectsIncompleteDestinationCacheGr
 				managedRef,
 				importImageDestination{CacheEndpoint: cacheEndpoint},
 			)
-			if err == nil || !strings.Contains(err.Error(), "destination image-cache") {
-				t.Fatalf("expected incomplete graph rejection, got %v", err)
-			}
+			testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "destination image-cache")), "expected incomplete graph rejection, got %v", err)
 			images, listErr := stateStore.ListImages(model.ImageFilter{PlatformAdmin: true})
-			if listErr != nil {
-				t.Fatalf("list images: %v", listErr)
-			}
-			if len(images) != 0 {
-				t.Fatalf("failed verification must not publish an image record: %+v", images)
-			}
+			testkit.Requiref(t, listErr == nil, "list images: %v", listErr)
+			testkit.Requiref(t, len(images) == 0, "failed verification must not publish an image record: %+v", images)
 		})
 	}
 }
@@ -168,9 +153,7 @@ func TestHandleClaimedOperationFailsDeployWhenManagedImageIsMissingFromRegistry(
 	mustNoErr(t, err)
 	claimed, found, err := stateStore.ClaimNextPendingOperation()
 	mustNoErr(t, err)
-	if !found {
-		t.Fatal("expected deploy operation to be claimable")
-	}
+	testkit.Require(t, found, "expected deploy operation to be claimable")
 
 	svc := &Service{
 		Store:            stateStore,
@@ -178,9 +161,7 @@ func TestHandleClaimedOperationFailsDeployWhenManagedImageIsMissingFromRegistry(
 		registryPushBase: "registry.push.example",
 		registryPullBase: "registry.pull.example",
 		inspectManagedImage: func(_ context.Context, imageRef string) (bool, map[string]int64, error) {
-			if imageRef != desiredSource.ResolvedImageRef {
-				t.Fatalf("unexpected managed image ref %q", imageRef)
-			}
+			testkit.Requiref(t, imageRef == desiredSource.ResolvedImageRef, "unexpected managed image ref %q", imageRef)
 			return false, nil, nil
 		},
 	}
@@ -189,12 +170,8 @@ func TestHandleClaimedOperationFailsDeployWhenManagedImageIsMissingFromRegistry(
 
 	failedOp, err := stateStore.GetOperation(op.ID)
 	mustNoErr(t, err)
-	if failedOp.Status != model.OperationStatusFailed {
-		t.Fatalf("expected failed deploy status, got %q", failedOp.Status)
-	}
-	if !strings.Contains(failedOp.ErrorMessage, "queued image rebuild") {
-		t.Fatalf("expected queued rebuild message, got %q", failedOp.ErrorMessage)
-	}
+	testkit.Requiref(t, failedOp.Status == model.OperationStatusFailed, "expected failed deploy status, got %q", failedOp.Status)
+	testkit.Requiref(t, strings.Contains(failedOp.ErrorMessage, "queued image rebuild"), "expected queued rebuild message, got %q", failedOp.ErrorMessage)
 	ops, err := stateStore.ListOperationsByApp(tenant.ID, false, app.ID)
 	mustNoErr(t, err)
 	foundRebuild := false
@@ -204,9 +181,7 @@ func TestHandleClaimedOperationFailsDeployWhenManagedImageIsMissingFromRegistry(
 			break
 		}
 	}
-	if !foundRebuild {
-		t.Fatal("expected missing image to queue an import rebuild")
-	}
+	testkit.Require(t, foundRebuild, "expected missing image to queue an import rebuild")
 }
 
 func TestMissingImageRebuildUsesFailureBackoff(t *testing.T) {
@@ -246,13 +221,9 @@ func TestMissingImageRebuildUsesFailureBackoff(t *testing.T) {
 			rebuilds++
 		}
 	}
-	if rebuilds != 1 {
-		t.Fatalf("failure backoff queued another rebuild: %+v", ops)
-	}
+	testkit.Requiref(t, rebuilds == 1, "failure backoff queued another rebuild: %+v", ops)
 	failedDeploy, err := stateStore.GetOperation(deploy.ID)
-	if err != nil || !strings.Contains(failedDeploy.ErrorMessage, "image rebuild deferred until") {
-		t.Fatalf("expected explicit rebuild backoff on deploy, op=%+v err=%v", failedDeploy, err)
-	}
+	testkit.Requiref(t, !(err != nil || !strings.Contains(failedDeploy.ErrorMessage, "image rebuild deferred until")), "expected explicit rebuild backoff on deploy, op=%+v err=%v", failedDeploy, err)
 }
 
 func TestBackgroundReconcileQueuesSingleMissingImageRebuild(t *testing.T) {
@@ -268,13 +239,9 @@ func TestBackgroundReconcileQueuesSingleMissingImageRebuild(t *testing.T) {
 	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0)}
 
 	err = svc.handleMissingDeployImage(context.Background(), model.Operation{}, app, deployImageTarget{RuntimeID: app.Spec.RuntimeID}, app.Spec.Image, "managed image")
-	if err == nil || !strings.Contains(err.Error(), "queued image rebuild operation") {
-		t.Fatalf("background reconcile must queue a rebuild, got %v", err)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "queued image rebuild operation")), "background reconcile must queue a rebuild, got %v", err)
 	err = svc.handleMissingDeployImage(context.Background(), model.Operation{}, app, deployImageTarget{RuntimeID: app.Spec.RuntimeID}, app.Spec.Image, "managed image")
-	if err == nil || !strings.Contains(err.Error(), "rebuild operation") || !strings.Contains(err.Error(), "already active") {
-		t.Fatalf("repeated background reconcile must reuse the active rebuild, got %v", err)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "rebuild operation") || !strings.Contains(err.Error(), "already active")), "repeated background reconcile must reuse the active rebuild, got %v", err)
 
 	ops, err := stateStore.ListOperationsByApp(app.TenantID, false, app.ID)
 	mustNoErr(t, err)
@@ -284,9 +251,7 @@ func TestBackgroundReconcileQueuesSingleMissingImageRebuild(t *testing.T) {
 			rebuilds++
 		}
 	}
-	if rebuilds != 1 {
-		t.Fatalf("expected exactly one background image rebuild, got %d: %+v", rebuilds, ops)
-	}
+	testkit.Requiref(t, rebuilds == 1, "expected exactly one background image rebuild, got %d: %+v", rebuilds, ops)
 }
 
 func TestMissingInternalImageDoesNotQueueUnrebuildableImport(t *testing.T) {
@@ -298,15 +263,11 @@ func TestMissingInternalImageDoesNotQueueUnrebuildableImport(t *testing.T) {
 	mustNoErr(t, err)
 	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0), registryPushBase: "registry.fugue.internal:5000", registryPullBase: "registry.fugue.internal:5000"}
 	err = svc.handleMissingDeployImage(context.Background(), model.Operation{}, app, deployImageTarget{RuntimeID: app.Spec.RuntimeID}, ref, "managed image")
-	if err == nil || !strings.Contains(err.Error(), "no rebuildable source") {
-		t.Fatalf("expected unrebuildable source rejection, got %v", err)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "no rebuildable source")), "expected unrebuildable source rejection, got %v", err)
 	ops, err := stateStore.ListOperationsByApp(tenant.ID, false, app.ID)
 	mustNoErr(t, err)
 	for _, op := range ops {
-		if op.Type == model.OperationTypeImport {
-			t.Fatalf("unexpected rebuild operation: %+v", op)
-		}
+		testkit.Requiref(t, op.Type != model.OperationTypeImport, "unexpected rebuild operation: %+v", op)
 	}
 }
 
@@ -347,9 +308,7 @@ func TestHandleClaimedOperationFailsDeployWhenRuntimeImageIsMissingFromRegistry(
 	mustNoErr(t, err)
 	claimed, found, err := stateStore.ClaimNextPendingOperation()
 	mustNoErr(t, err)
-	if !found {
-		t.Fatal("expected deploy operation to be claimable")
-	}
+	testkit.Require(t, found, "expected deploy operation to be claimable")
 
 	svc := &Service{
 		Store:            stateStore,
@@ -373,12 +332,8 @@ func TestHandleClaimedOperationFailsDeployWhenRuntimeImageIsMissingFromRegistry(
 
 	failedOp, err := stateStore.GetOperation(op.ID)
 	mustNoErr(t, err)
-	if failedOp.Status != model.OperationStatusFailed {
-		t.Fatalf("expected failed deploy status, got %q", failedOp.Status)
-	}
-	if !strings.Contains(failedOp.ErrorMessage, "runtime image") {
-		t.Fatalf("expected runtime image error, got %q", failedOp.ErrorMessage)
-	}
+	testkit.Requiref(t, failedOp.Status == model.OperationStatusFailed, "expected failed deploy status, got %q", failedOp.Status)
+	testkit.Requiref(t, strings.Contains(failedOp.ErrorMessage, "runtime image"), "expected runtime image error, got %q", failedOp.ErrorMessage)
 }
 
 func TestHandleClaimedOperationFailsMigrateWhenManagedImageIsMissingFromRegistry(t *testing.T) {
@@ -420,9 +375,7 @@ func TestHandleClaimedOperationFailsMigrateWhenManagedImageIsMissingFromRegistry
 	mustNoErr(t, err)
 	claimed, found, err := stateStore.ClaimNextPendingOperation()
 	mustNoErr(t, err)
-	if !found {
-		t.Fatal("expected migrate operation to be claimable")
-	}
+	testkit.Require(t, found, "expected migrate operation to be claimable")
 
 	svc := &Service{
 		Store:            stateStore,
@@ -430,9 +383,7 @@ func TestHandleClaimedOperationFailsMigrateWhenManagedImageIsMissingFromRegistry
 		registryPushBase: "registry.push.example",
 		registryPullBase: "registry.pull.example",
 		inspectManagedImage: func(_ context.Context, imageRef string) (bool, map[string]int64, error) {
-			if imageRef != desiredSource.ResolvedImageRef {
-				t.Fatalf("unexpected managed image ref %q", imageRef)
-			}
+			testkit.Requiref(t, imageRef == desiredSource.ResolvedImageRef, "unexpected managed image ref %q", imageRef)
 			return false, nil, nil
 		},
 	}
@@ -441,12 +392,8 @@ func TestHandleClaimedOperationFailsMigrateWhenManagedImageIsMissingFromRegistry
 
 	failedOp, err := stateStore.GetOperation(op.ID)
 	mustNoErr(t, err)
-	if failedOp.Status != model.OperationStatusFailed {
-		t.Fatalf("expected failed migrate status, got %q", failedOp.Status)
-	}
-	if !strings.Contains(failedOp.ErrorMessage, "queued image rebuild") {
-		t.Fatalf("expected queued rebuild message, got %q", failedOp.ErrorMessage)
-	}
+	testkit.Requiref(t, failedOp.Status == model.OperationStatusFailed, "expected failed migrate status, got %q", failedOp.Status)
+	testkit.Requiref(t, strings.Contains(failedOp.ErrorMessage, "queued image rebuild"), "expected queued rebuild message, got %q", failedOp.ErrorMessage)
 	ops, err := stateStore.ListOperationsByApp(tenant.ID, false, app.ID)
 	mustNoErr(t, err)
 	foundRebuild := false
@@ -456,14 +403,10 @@ func TestHandleClaimedOperationFailsMigrateWhenManagedImageIsMissingFromRegistry
 			break
 		}
 	}
-	if !foundRebuild {
-		t.Fatal("expected missing image to queue an import rebuild")
-	}
+	testkit.Require(t, foundRebuild, "expected missing image to queue an import rebuild")
 	gotApp, err := stateStore.GetApp(app.ID)
 	mustNoErr(t, err)
-	if gotApp.Spec.RuntimeID != app.Spec.RuntimeID {
-		t.Fatalf("expected app runtime to remain %q, got %q", app.Spec.RuntimeID, gotApp.Spec.RuntimeID)
-	}
+	testkit.Requiref(t, gotApp.Spec.RuntimeID == app.Spec.RuntimeID, "expected app runtime to remain %q, got %q", app.Spec.RuntimeID, gotApp.Spec.RuntimeID)
 }
 
 func TestEnsureManagedDeployImageReadyInspectsPullBaseRuntimeViaPushBase(t *testing.T) {
@@ -501,9 +444,7 @@ func TestEnsureManagedDeployImageReadyInspectsPullBaseRuntimeViaPushBase(t *test
 	}
 
 	mustNoErr(t, svc.ensureManagedDeployImageReady(context.Background(), app, runtimepkg.SchedulingConstraints{}))
-	if len(inspected) != 2 || inspected[0] != managedRef || inspected[1] != runtimePushRef {
-		t.Fatalf("expected inspect refs [%q %q], got %v", managedRef, runtimePushRef, inspected)
-	}
+	testkit.Requiref(t, !(len(inspected) != 2 || inspected[0] != managedRef || inspected[1] != runtimePushRef), "expected inspect refs [%q %q], got %v", managedRef, runtimePushRef, inspected)
 }
 
 func TestEnsureManagedDeployImageReadyDoesNotInspectPullBaseAliasAfterPushRefMiss(t *testing.T) {
@@ -562,9 +503,7 @@ func TestEnsureManagedDeployImageReadyDoesNotInspectPullBaseAliasAfterPushRefMis
 	}
 
 	mustNoErr(t, svc.ensureManagedDeployImageReady(context.Background(), app, runtimepkg.SchedulingConstraints{}))
-	if len(inspected) != 2 || inspected[0] != managedRef || inspected[1] != runtimePushRef {
-		t.Fatalf("expected inspect refs [%q %q], got %v", managedRef, runtimePushRef, inspected)
-	}
+	testkit.Requiref(t, !(len(inspected) != 2 || inspected[0] != managedRef || inspected[1] != runtimePushRef), "expected inspect refs [%q %q], got %v", managedRef, runtimePushRef, inspected)
 }
 
 func TestEnsureManagedDeployImageReadyAllowsRuntimeDigestWhenManagedSourceTagIsStale(t *testing.T) {
@@ -624,9 +563,7 @@ func TestEnsureManagedDeployImageReadyAllowsRuntimeDigestWhenManagedSourceTagIsS
 	}
 
 	mustNoErr(t, svc.ensureManagedDeployImageReady(context.Background(), app, runtimepkg.SchedulingConstraints{}))
-	if len(inspected) != 2 || inspected[0] != managedRef || inspected[1] != runtimePushRef {
-		t.Fatalf("expected inspect refs [%q %q], got %v", managedRef, runtimePushRef, inspected)
-	}
+	testkit.Requiref(t, !(len(inspected) != 2 || inspected[0] != managedRef || inspected[1] != runtimePushRef), "expected inspect refs [%q %q], got %v", managedRef, runtimePushRef, inspected)
 }
 
 func TestManagedReconcileImageGuardTrustsMatchingServingDeployment(t *testing.T) {
@@ -661,9 +598,7 @@ func TestManagedReconcileImageGuardTrustsMatchingServingDeployment(t *testing.T)
 	client := &kubeClient{
 		baseURL: "https://kubernetes.example",
 		client: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-			if req.Method != http.MethodGet || req.URL.Path != "/apis/apps/v1/namespaces/tenant-demo/deployments/app-demo" {
-				t.Fatalf("unexpected request %s %s", req.Method, req.URL.Path)
-			}
+			testkit.Requiref(t, !(req.Method != http.MethodGet || req.URL.Path != "/apis/apps/v1/namespaces/tenant-demo/deployments/app-demo"), "unexpected request %s %s", req.Method, req.URL.Path)
 			return okJSONResponse(string(payload)), nil
 		})},
 	}
@@ -699,9 +634,7 @@ func TestManagedReconcileImageGuardChecksChangedRelease(t *testing.T) {
 	}
 
 	err = svc.ensureManagedReconcileDeployImageReady(context.Background(), client, "tenant-demo", app, runtimepkg.SchedulingConstraints{})
-	if err == nil || !strings.Contains(err.Error(), "missing") {
-		t.Fatalf("changed release must still require image evidence, got %v", err)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "missing")), "changed release must still require image evidence, got %v", err)
 }
 
 func TestDeployImageRefAvailableUsesLocationEvidenceWhenNodeLocalBuilderRegistryEnabled(t *testing.T) {
@@ -737,18 +670,14 @@ func TestDeployImageRefAvailableUsesLocationEvidenceWhenNodeLocalBuilderRegistry
 		builderRegistryPushBase:       "127.0.0.1:5000",
 		importImageInspectMaxAttempts: 1,
 		inspectManagedImage: func(_ context.Context, imageRef string) (bool, map[string]int64, error) {
-			if imageRef != managedRef {
-				t.Fatalf("unexpected image ref %q", imageRef)
-			}
+			testkit.Requiref(t, imageRef == managedRef, "unexpected image ref %q", imageRef)
 			return false, nil, errors.New("central registry unavailable")
 		},
 	}
 
 	exists, err := svc.deployImageRefAvailable(context.Background(), app, deployImageTarget{}, managedRef)
 	mustNoErr(t, err)
-	if !exists {
-		t.Fatal("expected location evidence to make deploy image available")
-	}
+	testkit.Require(t, exists, "expected location evidence to make deploy image available")
 }
 
 func TestStrictDistributedDeploySchedulesTargetReplicaInsteadOfRegistryFallback(t *testing.T) {
@@ -809,19 +738,13 @@ func TestStrictDistributedDeploySchedulesTargetReplicaInsteadOfRegistryFallback(
 		RuntimeID:       targetUpdater.RuntimeID,
 		ClusterNodeName: targetUpdater.ClusterNodeName,
 	}, image.ImageRef)
-	if !errors.Is(err, errDeployImageReplicationPending) {
-		t.Fatalf("expected pending deploy image replication, got available=%v err=%v", available, err)
-	}
+	testkit.Requiref(t, errors.Is(err, errDeployImageReplicationPending), "expected pending deploy image replication, got available=%v err=%v", available, err)
 	tasks, err := stateStore.ListImageReplicationTasks(model.ImageReplicationTaskFilter{ImageID: image.ID, PlatformAdmin: true, Status: model.ImageReplicationTaskStatusPending})
 	mustNoErr(t, err)
-	if len(tasks) != 1 || tasks[0].Priority != model.ImageReplicationPriorityDeployBlocking || tasks[0].TargetClusterNodeName != targetUpdater.ClusterNodeName {
-		t.Fatalf("expected deploy-blocking target replication task, got %+v", tasks)
-	}
+	testkit.Requiref(t, !(len(tasks) != 1 || tasks[0].Priority != model.ImageReplicationPriorityDeployBlocking || tasks[0].TargetClusterNodeName != targetUpdater.ClusterNodeName), "expected deploy-blocking target replication task, got %+v", tasks)
 	nodeTasks, err := stateStore.ListNodeUpdateTasks(tenant.ID, false, targetUpdater.ID, model.NodeUpdateTaskStatusPending)
 	mustNoErr(t, err)
-	if len(nodeTasks) != 1 || nodeTasks[0].Type != model.NodeUpdateTaskTypeReplicateAppImage {
-		t.Fatalf("expected replicate-app-image node task, got %+v", nodeTasks)
-	}
+	testkit.Requiref(t, !(len(nodeTasks) != 1 || nodeTasks[0].Type != model.NodeUpdateTaskTypeReplicateAppImage), "expected replicate-app-image node task, got %+v", nodeTasks)
 }
 
 func TestStrictDistributedDeployUsesTargetLocationWhenReplicaLeaseExpired(t *testing.T) {
@@ -912,19 +835,13 @@ func TestStrictDistributedDeployUsesTargetLocationWhenReplicaLeaseExpired(t *tes
 		ClusterNodeName: targetUpdater.ClusterNodeName,
 	}, image.ImageRef)
 	mustNoErr(t, err)
-	if !available {
-		t.Fatal("expected target image location evidence to make deploy image available")
-	}
+	testkit.Require(t, available, "expected target image location evidence to make deploy image available")
 	tasks, err := stateStore.ListImageReplicationTasks(model.ImageReplicationTaskFilter{ImageID: image.ID, PlatformAdmin: true, Status: model.ImageReplicationTaskStatusPending})
 	mustNoErr(t, err)
-	if len(tasks) != 0 {
-		t.Fatalf("expected no target replication task when location is present, got %+v", tasks)
-	}
+	testkit.Requiref(t, len(tasks) == 0, "expected no target replication task when location is present, got %+v", tasks)
 	nodeTasks, err := stateStore.ListNodeUpdateTasks(tenant.ID, false, targetUpdater.ID, "")
 	mustNoErr(t, err)
-	if len(nodeTasks) != 0 {
-		t.Fatalf("expected no node update task when location is present, got %+v", nodeTasks)
-	}
+	testkit.Requiref(t, len(nodeTasks) == 0, "expected no node update task when location is present, got %+v", nodeTasks)
 }
 
 func TestStrictDistributedDeployReportsStaleInventoryInsteadOfRebuildWhenLocationExists(t *testing.T) {
@@ -995,9 +912,7 @@ func TestStrictDistributedDeployReportsStaleInventoryInsteadOfRebuildWhenLocatio
 	}
 
 	err = svc.ensureManagedDeployImageReady(context.Background(), app, runtimepkg.SchedulingConstraints{})
-	if err == nil {
-		t.Fatal("expected stale inventory error")
-	}
+	testkit.Require(t, err != nil, "expected stale inventory error")
 	if !strings.Contains(err.Error(), "image-cache inventory is stale/incomplete") {
 		t.Fatalf("expected stale inventory evidence, got %q", err.Error())
 	}
@@ -1006,9 +921,7 @@ func TestStrictDistributedDeployReportsStaleInventoryInsteadOfRebuildWhenLocatio
 	}
 	refreshedImage, err := stateStore.GetImage(image.ID, tenant.ID, false)
 	mustNoErr(t, err)
-	if refreshedImage.LifecycleState != model.ImageLifecycleAvailable {
-		t.Fatalf("expected location evidence to restore lost image, got %q", refreshedImage.LifecycleState)
-	}
+	testkit.Requiref(t, refreshedImage.LifecycleState == model.ImageLifecycleAvailable, "expected location evidence to restore lost image, got %q", refreshedImage.LifecycleState)
 }
 
 func TestImageReplicaPolicyRestoresLostImageWhenLocationEvidenceExists(t *testing.T) {
@@ -1060,9 +973,7 @@ func TestImageReplicaPolicyRestoresLostImageWhenLocationEvidenceExists(t *testin
 	mustNoErr(t, svc.ensureImageReplicaPolicy(context.Background(), image))
 	refreshedImage, err := stateStore.GetImage(image.ID, tenant.ID, false)
 	mustNoErr(t, err)
-	if refreshedImage.LifecycleState != model.ImageLifecycleAvailable {
-		t.Fatalf("expected location evidence to restore lost image, got %q", refreshedImage.LifecycleState)
-	}
+	testkit.Requiref(t, refreshedImage.LifecycleState == model.ImageLifecycleAvailable, "expected location evidence to restore lost image, got %q", refreshedImage.LifecycleState)
 }
 
 func TestStrictDistributedDeployPinnedManagedSharedTargetUsesClusterNode(t *testing.T) {
@@ -1122,18 +1033,12 @@ func TestStrictDistributedDeployPinnedManagedSharedTargetUsesClusterNode(t *test
 	target := svc.deployImageTarget(app, runtimepkg.SchedulingConstraints{
 		NodeSelector: map[string]string{kubeHostnameLabelKey: targetUpdater.ClusterNodeName},
 	})
-	if target.RuntimeID != "" || target.ClusterNodeName != targetUpdater.ClusterNodeName {
-		t.Fatalf("expected pinned deploy target to use only cluster node, got %+v", target)
-	}
+	testkit.Requiref(t, !(target.RuntimeID != "" || target.ClusterNodeName != targetUpdater.ClusterNodeName), "expected pinned deploy target to use only cluster node, got %+v", target)
 	available, err := svc.deployImageRefAvailable(context.Background(), app, target, image.ImageRef)
-	if !errors.Is(err, errDeployImageReplicationPending) {
-		t.Fatalf("expected pending deploy image replication, got available=%v err=%v", available, err)
-	}
+	testkit.Requiref(t, errors.Is(err, errDeployImageReplicationPending), "expected pending deploy image replication, got available=%v err=%v", available, err)
 	tasks, err := stateStore.ListImageReplicationTasks(model.ImageReplicationTaskFilter{ImageID: image.ID, PlatformAdmin: true, Status: model.ImageReplicationTaskStatusPending})
 	mustNoErr(t, err)
-	if len(tasks) != 1 || tasks[0].Priority != model.ImageReplicationPriorityDeployBlocking || tasks[0].TargetClusterNodeName != targetUpdater.ClusterNodeName {
-		t.Fatalf("expected deploy-blocking target replication task, got %+v", tasks)
-	}
+	testkit.Requiref(t, !(len(tasks) != 1 || tasks[0].Priority != model.ImageReplicationPriorityDeployBlocking || tasks[0].TargetClusterNodeName != targetUpdater.ClusterNodeName), "expected deploy-blocking target replication task, got %+v", tasks)
 }
 
 func TestStrictDistributedDeployAllowsAbstractManagedSharedTargetWithHealthyReplica(t *testing.T) {
@@ -1194,14 +1099,10 @@ func TestStrictDistributedDeployAllowsAbstractManagedSharedTargetWithHealthyRepl
 		RuntimeID: sharedRuntime.ID,
 	}, image.ImageRef)
 	mustNoErr(t, err)
-	if !available {
-		t.Fatal("expected healthy replica to allow abstract managed-shared deploy target")
-	}
+	testkit.Require(t, available, "expected healthy replica to allow abstract managed-shared deploy target")
 	tasks, err := stateStore.ListImageReplicationTasks(model.ImageReplicationTaskFilter{ImageID: image.ID, PlatformAdmin: true, Status: model.ImageReplicationTaskStatusPending})
 	mustNoErr(t, err)
-	if len(tasks) != 0 {
-		t.Fatalf("expected no deploy-blocking replication task for abstract target, got %+v", tasks)
-	}
+	testkit.Requiref(t, len(tasks) == 0, "expected no deploy-blocking replication task for abstract target, got %+v", tasks)
 }
 
 func TestStrictDistributedDeployWithoutImageIndexDoesNotInspectRegistry(t *testing.T) {
@@ -1232,9 +1133,7 @@ func TestStrictDistributedDeployWithoutImageIndexDoesNotInspectRegistry(t *testi
 
 	available, err := svc.deployImageRefAvailable(context.Background(), app, deployImageTarget{}, imageRef)
 	mustNoErr(t, err)
-	if available {
-		t.Fatal("expected missing registryless image without index or location evidence to be unavailable")
-	}
+	testkit.Require(t, !available, "expected missing registryless image without index or location evidence to be unavailable")
 }
 
 func TestStrictDistributedDeployUsesLegacyLocationEvidenceWithoutRegistryFallback(t *testing.T) {
@@ -1282,9 +1181,7 @@ func TestStrictDistributedDeployUsesLegacyLocationEvidenceWithoutRegistryFallbac
 		ClusterNodeName: "worker-1",
 	}, imageRef)
 	mustNoErr(t, err)
-	if !available {
-		t.Fatal("expected node-local location evidence to make strict distributed deploy available")
-	}
+	testkit.Require(t, available, "expected node-local location evidence to make strict distributed deploy available")
 }
 
 func TestStrictDistributedDeployIgnoresExpiredLegacyLocationEvidence(t *testing.T) {
@@ -1329,9 +1226,7 @@ func TestStrictDistributedDeployIgnoresExpiredLegacyLocationEvidence(t *testing.
 		ClusterNodeName: "worker-1",
 	}, imageRef)
 	mustNoErr(t, err)
-	if available {
-		t.Fatal("expired image-location evidence must not make a missing image deployable")
-	}
+	testkit.Require(t, !available, "expired image-location evidence must not make a missing image deployable")
 }
 
 func TestScheduleImageHydrationSkipsLegacyUpdaterWithoutWarning(t *testing.T) {
@@ -1366,9 +1261,7 @@ func TestScheduleImageHydrationSkipsLegacyUpdaterWithoutWarning(t *testing.T) {
 
 	tasks, err := stateStore.ListNodeUpdateTasks(tenant.ID, false, updater.ID, "")
 	mustNoErr(t, err)
-	if len(tasks) != 0 {
-		t.Fatalf("expected no hydrate task for legacy updater, got %+v", tasks)
-	}
+	testkit.Requiref(t, len(tasks) == 0, "expected no hydrate task for legacy updater, got %+v", tasks)
 	if logs.Len() != 0 {
 		t.Fatalf("expected no warning log for unsupported optional hydrate task, got %q", logs.String())
 	}
@@ -1405,9 +1298,7 @@ func TestScheduleImageHydrationCreatesTaskForCapableUpdater(t *testing.T) {
 
 	tasks, err := stateStore.ListNodeUpdateTasks(tenant.ID, false, updater.ID, "")
 	mustNoErr(t, err)
-	if len(tasks) != 1 {
-		t.Fatalf("expected one hydrate task, got %+v", tasks)
-	}
+	testkit.Requiref(t, len(tasks) == 1, "expected one hydrate task, got %+v", tasks)
 	if tasks[0].Type != model.NodeUpdateTaskTypePrepullAppImages || tasks[0].Payload["images"] != imageRef {
 		t.Fatalf("unexpected hydrate task: %+v", tasks[0])
 	}
@@ -1454,9 +1345,7 @@ func TestScheduleImageHydrationSkipsFilesystemPressureTarget(t *testing.T) {
 
 	tasks, err := stateStore.ListNodeUpdateTasks(tenant.ID, false, updater.ID, "")
 	mustNoErr(t, err)
-	if len(tasks) != 0 {
-		t.Fatalf("expected pressure target to skip hydrate task, got %+v", tasks)
-	}
+	testkit.Requiref(t, len(tasks) == 0, "expected pressure target to skip hydrate task, got %+v", tasks)
 	if !strings.Contains(logs.String(), "filesystem_pressure") {
 		t.Fatalf("expected filesystem_pressure skip log, got %q", logs.String())
 	}
@@ -1507,9 +1396,7 @@ func TestScheduleImageHydrationSkipsRecentlyMissingImageLocation(t *testing.T) {
 
 	tasks, err := stateStore.ListNodeUpdateTasks(tenant.ID, false, updater.ID, "")
 	mustNoErr(t, err)
-	if len(tasks) != 0 {
-		t.Fatalf("expected recent missing location to suppress hydrate task, got %+v", tasks)
-	}
+	testkit.Requiref(t, len(tasks) == 0, "expected recent missing location to suppress hydrate task, got %+v", tasks)
 }
 
 func TestScheduleImageHydrationRetriesOldMissingImageLocation(t *testing.T) {
@@ -1560,9 +1447,7 @@ func TestScheduleImageHydrationRetriesOldMissingImageLocation(t *testing.T) {
 
 	tasks, err := stateStore.ListNodeUpdateTasks(tenant.ID, false, updater.ID, "")
 	mustNoErr(t, err)
-	if len(tasks) != 1 {
-		t.Fatalf("expected old missing location to allow hydrate retry, got %+v", tasks)
-	}
+	testkit.Requiref(t, len(tasks) == 1, "expected old missing location to allow hydrate retry, got %+v", tasks)
 	if tasks[0].Type != model.NodeUpdateTaskTypePrepullAppImages || tasks[0].Payload["images"] != imageRef {
 		t.Fatalf("unexpected hydrate retry task: %+v", tasks[0])
 	}
@@ -1602,9 +1487,7 @@ func TestScheduleImageHydrationNormalizesLegacyManagedRegistryRef(t *testing.T) 
 
 	tasks, err := stateStore.ListNodeUpdateTasks(tenant.ID, false, updater.ID, "")
 	mustNoErr(t, err)
-	if len(tasks) != 1 {
-		t.Fatalf("expected one hydrate task, got %+v", tasks)
-	}
+	testkit.Requiref(t, len(tasks) == 1, "expected one hydrate task, got %+v", tasks)
 	if tasks[0].Payload["images"] != wantRef || tasks[0].Payload["image_ref"] != wantRef {
 		t.Fatalf("expected normalized hydrate image %q, got %+v", wantRef, tasks[0].Payload)
 	}
@@ -1627,9 +1510,7 @@ func TestDeployImageRebuildSourceDistinguishesOriginAndCachedOutput(t *testing.T
 		t.Run(tc.name, func(t *testing.T) {
 			got := svc.deployImageRebuildSource(model.App{BuildSource: tc.build, OriginSource: tc.origin})
 			if tc.want == "" {
-				if got != nil {
-					t.Fatalf("unexpected rebuild source: %+v", got)
-				}
+				testkit.Requiref(t, got == nil, "unexpected rebuild source: %+v", got)
 			} else if got == nil || got.Type != tc.want {
 				t.Fatalf("source=%+v want type=%s", got, tc.want)
 			}

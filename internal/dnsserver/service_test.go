@@ -21,6 +21,7 @@ import (
 	"fugue/internal/lkgcache"
 	"fugue/internal/localwal"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestServiceAnswersAuthoritativelyAndRefusesOutsideZone(t *testing.T) {
@@ -62,9 +63,7 @@ func TestServiceAnswersAuthoritativelyAndRefusesOutsideZone(t *testing.T) {
 	if missing.Rcode != miekgdns.RcodeNameError || missing.RecursionAvailable {
 		t.Fatalf("expected in-zone missing name to be NXDOMAIN without recursion, got rcode=%s ra=%t", miekgdns.RcodeToString[missing.Rcode], missing.RecursionAvailable)
 	}
-	if len(missing.Ns) == 0 {
-		t.Fatalf("expected NXDOMAIN response to include SOA authority: %+v", missing)
-	}
+	testkit.Requiref(t, len(missing.Ns) != 0, "expected NXDOMAIN response to include SOA authority: %+v", missing)
 
 	refused := dnsQuery(t, service, "example.com.", miekgdns.TypeA)
 	if refused.Rcode != miekgdns.RcodeRefused || !refused.Authoritative || refused.RecursionAvailable {
@@ -102,15 +101,9 @@ func TestServiceRoutesConfiguredExtraZones(t *testing.T) {
 	}, `"dnsgen_fugue"`, false, "")
 
 	child := service.zoneServices["oaix.cc"]
-	if child == nil {
-		t.Fatalf("expected oaix.cc child zone service")
-	}
-	if child.Config.DNSNodeID != "vps-591f4447--zone-oaix-cc" || child.Config.PhysicalNodeID != "vps-591f4447" {
-		t.Fatalf("unexpected child identity: dns_node_id=%q physical_node_id=%q", child.Config.DNSNodeID, child.Config.PhysicalNodeID)
-	}
-	if child.Config.CachePath != "/var/lib/fugue/dns/dns-cache.oaix-cc.json" {
-		t.Fatalf("unexpected child cache path %q", child.Config.CachePath)
-	}
+	testkit.Requiref(t, child != nil, "expected oaix.cc child zone service")
+	testkit.Requiref(t, !(child.Config.DNSNodeID != "vps-591f4447--zone-oaix-cc" || child.Config.PhysicalNodeID != "vps-591f4447"), "unexpected child identity: dns_node_id=%q physical_node_id=%q", child.Config.DNSNodeID, child.Config.PhysicalNodeID)
+	testkit.Requiref(t, child.Config.CachePath == "/var/lib/fugue/dns/dns-cache.oaix-cc.json", "unexpected child cache path %q", child.Config.CachePath)
 	child.setBundle(model.EdgeDNSBundle{
 		Version:   "dnsgen_oaix",
 		DNSNodeID: "vps-591f4447--zone-oaix-cc",
@@ -185,9 +178,7 @@ func TestServiceReconcilesDynamicHostedZonesAndPreservesStaticZones(t *testing.T
 		HTTPTimeout:  time.Second,
 	}, log.New(ioDiscard{}, "", 0))
 	staticChild := service.zoneServices["static.example"]
-	if staticChild == nil {
-		t.Fatal("expected configured static zone service")
-	}
+	testkit.Require(t, staticChild != nil, "expected configured static zone service")
 	staticChild.setBundle(model.EdgeDNSBundle{
 		Version: "dnsgen_static",
 		Zone:    "static.example",
@@ -208,12 +199,8 @@ func TestServiceReconcilesDynamicHostedZonesAndPreservesStaticZones(t *testing.T
 
 	service.reconcileHostedZoneServices(context.Background(), false)
 	dynamicChild := service.zoneServices["dynamic.example"]
-	if dynamicChild == nil {
-		t.Fatal("expected hosted zone inventory to create a dynamic zone service")
-	}
-	if dynamicChild.Config.DNSNodeID != "dns-node-1--zone-dynamic-example" {
-		t.Fatalf("unexpected dynamic zone node identity %q", dynamicChild.Config.DNSNodeID)
-	}
+	testkit.Require(t, dynamicChild != nil, "expected hosted zone inventory to create a dynamic zone service")
+	testkit.Requiref(t, dynamicChild.Config.DNSNodeID == "dns-node-1--zone-dynamic-example", "unexpected dynamic zone node identity %q", dynamicChild.Config.DNSNodeID)
 	dynamicAnswer := dnsQuery(t, service, "www.dynamic.example.", miekgdns.TypeA)
 	if dynamicAnswer.Rcode != miekgdns.RcodeSuccess || len(dynamicAnswer.Answer) != 1 {
 		t.Fatalf("expected dynamic zone answer, got rcode=%s answer=%+v", miekgdns.RcodeToString[dynamicAnswer.Rcode], dynamicAnswer.Answer)
@@ -346,19 +333,13 @@ func TestEdgeHealthEvidenceIsFreshAndHostSpecific(t *testing.T) {
 	service.edgeHealth[key] = edgeHealthObservation{Healthy: true, CheckedAt: time.Now().UTC()}
 	service.edgeHealthMu.Unlock()
 
-	if !service.edgeTargetHealthy("app.dns.fugue.pro", "203.0.113.10") {
-		t.Fatal("expected fresh evidence for the exact Host and IP to pass")
-	}
-	if service.edgeTargetHealthy("other.dns.fugue.pro", "203.0.113.10") {
-		t.Fatal("expected the same IP under a different Host to require independent evidence")
-	}
+	testkit.Require(t, service.edgeTargetHealthy("app.dns.fugue.pro", "203.0.113.10"), "expected fresh evidence for the exact Host and IP to pass")
+	testkit.Require(t, !service.edgeTargetHealthy("other.dns.fugue.pro", "203.0.113.10"), "expected the same IP under a different Host to require independent evidence")
 
 	service.edgeHealthMu.Lock()
 	service.edgeHealth[key] = edgeHealthObservation{Healthy: true, CheckedAt: time.Now().Add(-edgeHealthObservationTTL - time.Second)}
 	service.edgeHealthMu.Unlock()
-	if service.edgeTargetHealthy("app.dns.fugue.pro", "203.0.113.10") {
-		t.Fatal("expected stale Host and IP evidence to fail closed")
-	}
+	testkit.Require(t, !service.edgeTargetHealthy("app.dns.fugue.pro", "203.0.113.10"), "expected stale Host and IP evidence to fail closed")
 }
 
 func TestEdgeHealthProbeTargetsIncludeScopedCandidatesAndNormalizeWildcards(t *testing.T) {
@@ -414,9 +395,7 @@ func TestProbeEdgeTargetDefaultsToTCPWithoutHTTP(t *testing.T) {
 	port, _ := strconv.Atoi(strings.Split(ln.Addr().String(), ":")[1])
 	s := NewService(config.DNSConfig{EdgeHealthProbePort: port}, nil)
 	obs := s.probeEdgeTargetObservation(context.Background(), "app.example.test", "127.0.0.1")
-	if !obs.Healthy || obs.HTTP || obs.Path != "" {
-		t.Fatalf("expected TCP-only probe, got %+v", obs)
-	}
+	testkit.Requiref(t, !(!obs.Healthy || obs.HTTP || obs.Path != ""), "expected TCP-only probe, got %+v", obs)
 }
 
 func TestProbeEdgeTargetRejectsRootHTTPPath(t *testing.T) {
@@ -424,9 +403,7 @@ func TestProbeEdgeTargetRejectsRootHTTPPath(t *testing.T) {
 	s := NewService(config.DNSConfig{}, nil)
 	s.edgeProbePaths["app.example.test"] = "/"
 	obs := s.probeEdgeTargetObservation(context.Background(), "app.example.test", "127.0.0.1")
-	if obs.Healthy || obs.HTTP != true {
-		t.Fatalf("expected root path to be rejected, got %+v", obs)
-	}
+	testkit.Requiref(t, !(obs.Healthy || obs.HTTP != true), "expected root path to be rejected, got %+v", obs)
 }
 
 func TestServiceFallsBackToNextLiveHealthyCandidateBeforeLimiting(t *testing.T) {
@@ -501,9 +478,7 @@ func TestHistoricalSelectedEdgeGroupOnlyYieldsToExplicitCrossGroupExploration(t 
 	}
 	for bucket := int64(0); bucket < 100; bucket++ {
 		ordered, decision := replayLegacyDNSCandidateOrder(record, dnsGeoHint{}, time.Unix(bucket*int64((10*time.Minute).Seconds()), 0).UTC(), false)
-		if len(ordered) == 0 || ordered[0].EdgeGroupID != "edge-group-country-us" || decision.ExplorationKind != "" {
-			t.Fatalf("selection must be stable when exploration is disabled, got decision=%+v candidates=%+v", decision, ordered)
-		}
+		testkit.Requiref(t, !(len(ordered) == 0 || ordered[0].EdgeGroupID != "edge-group-country-us" || decision.ExplorationKind != ""), "selection must be stable when exploration is disabled, got decision=%+v candidates=%+v", decision, ordered)
 	}
 
 	record.AnswerPolicy.ExplorationPercent = 50
@@ -511,16 +486,12 @@ func TestHistoricalSelectedEdgeGroupOnlyYieldsToExplicitCrossGroupExploration(t 
 	for bucket := int64(0); bucket < 100; bucket++ {
 		ordered, decision := replayLegacyDNSCandidateOrder(record, dnsGeoHint{}, time.Unix(bucket*int64((10*time.Minute).Seconds()), 0).UTC(), false)
 		if len(ordered) > 0 && ordered[0].EdgeGroupID == "edge-group-country-de" {
-			if decision.ExplorationKind != "cross_group" {
-				t.Fatalf("selected group may change only through explicit cross-group exploration, got %+v", decision)
-			}
+			testkit.Requiref(t, decision.ExplorationKind == "cross_group", "selected group may change only through explicit cross-group exploration, got %+v", decision)
 			foundCrossGroupExploration = true
 			break
 		}
 	}
-	if !foundCrossGroupExploration {
-		t.Fatal("expected configured exploration to produce a deterministic cross-group sample")
-	}
+	testkit.Require(t, foundCrossGroupExploration, "expected configured exploration to produce a deterministic cross-group sample")
 }
 
 func TestHistoricalSelectionAuditAttributesOnlyTheExactExplorationCandidate(t *testing.T) {
@@ -552,9 +523,7 @@ func TestHistoricalSelectionAuditAttributesOnlyTheExactExplorationCandidate(t *t
 			break
 		}
 	}
-	if exploredAt.IsZero() {
-		t.Fatal("expected a deterministic bucket that explores the DE candidate")
-	}
+	testkit.Require(t, !exploredAt.IsZero(), "expected a deterministic bucket that explores the DE candidate")
 
 	answered, filtered, decision := historicalDNSAnswerCandidatesForTest(record, dnsGeoHint{}, exploredAt, func(_ string, ip string) bool {
 		return ip != "5.102.124.125"
@@ -600,9 +569,7 @@ func TestHistoricalSelectionAuditAttributesExactSameGroupExplorationCandidate(t 
 			break
 		}
 	}
-	if exploredAt.IsZero() {
-		t.Fatal("expected a deterministic bucket that explores the same-group sibling")
-	}
+	testkit.Require(t, !exploredAt.IsZero(), "expected a deterministic bucket that explores the same-group sibling")
 
 	answered, filtered, decision := historicalDNSAnswerCandidatesForTest(record, dnsGeoHint{}, exploredAt, func(_ string, ip string) bool {
 		return ip != "51.38.126.103"
@@ -641,20 +608,14 @@ func TestHistoricalEdgeDNSExplorationPromotesHealthyAlternativeDeterministically
 	foundExploration := false
 	for bucket := int64(0); bucket < 2000; bucket++ {
 		ordered := historicalDNSCandidatesForTest(record, hint, time.Unix(bucket*int64((10*time.Minute).Seconds()), 0).UTC())
-		if len(ordered) == 0 {
-			t.Fatal("expected eligible candidates")
-		}
+		testkit.Require(t, len(ordered) != 0, "expected eligible candidates")
 		if ordered[0].IP == "15.204.94.71" {
 			foundExploration = true
 			break
 		}
-		if ordered[0].IP == "5.102.124.125" {
-			t.Fatalf("exploration must never promote unhealthy candidates: %+v", ordered)
-		}
+		testkit.Requiref(t, ordered[0].IP != "5.102.124.125", "exploration must never promote unhealthy candidates: %+v", ordered)
 	}
-	if !foundExploration {
-		t.Fatal("expected 5% exploration to promote a healthy non-top candidate in at least one deterministic bucket")
-	}
+	testkit.Require(t, foundExploration, "expected 5% exploration to promote a healthy non-top candidate in at least one deterministic bucket")
 }
 
 func TestHistoricalEdgeDNSExplorationPromotesSameGroupNodeBeforeCrossGroup(t *testing.T) {
@@ -679,9 +640,7 @@ func TestHistoricalEdgeDNSExplorationPromotesSameGroupNodeBeforeCrossGroup(t *te
 	foundNodeExploration := false
 	for bucket := int64(0); bucket < 2000; bucket++ {
 		ordered := historicalDNSCandidatesForTest(record, hint, time.Unix(bucket*int64((10*time.Minute).Seconds()), 0).UTC())
-		if len(ordered) == 0 {
-			t.Fatal("expected eligible candidates")
-		}
+		testkit.Require(t, len(ordered) != 0, "expected eligible candidates")
 		switch ordered[0].IP {
 		case "95.169.10.156":
 			foundNodeExploration = true
@@ -693,9 +652,7 @@ func TestHistoricalEdgeDNSExplorationPromotesSameGroupNodeBeforeCrossGroup(t *te
 			break
 		}
 	}
-	if !foundNodeExploration {
-		t.Fatal("expected exploration to promote a same-group edge node in at least one deterministic bucket")
-	}
+	testkit.Require(t, foundNodeExploration, "expected exploration to promote a same-group edge node in at least one deterministic bucket")
 }
 
 func TestPhysicalCandidateEligibilityRequiresTLSReady(t *testing.T) {
@@ -720,9 +677,7 @@ func TestPhysicalCandidateEligibilityRequiresTLSReady(t *testing.T) {
 	}
 	record = physicalRecordForTest(record)
 	ordered := edgeDNSOrderedCandidates(record, dnsGeoHint{}, time.Date(2026, 6, 17, 0, 0, 0, 0, time.UTC))
-	if len(ordered) != 1 || ordered[0].IP != "51.38.126.103" {
-		t.Fatalf("expected only healthy route-ready TLS-ready candidate, got %+v", ordered)
-	}
+	testkit.Requiref(t, !(len(ordered) != 1 || ordered[0].IP != "51.38.126.103"), "expected only healthy route-ready TLS-ready candidate, got %+v", ordered)
 }
 
 func TestEdgeDNSLiveTLSProbeSupersedesNodeTLSReadiness(t *testing.T) {
@@ -744,23 +699,17 @@ func TestEdgeDNSLiveTLSProbeSupersedesNodeTLSReadiness(t *testing.T) {
 	now := time.Date(2026, 8, 26, 0, 0, 0, 0, time.UTC)
 
 	withoutProbe, _, _ := edgeDNSAnswerCandidateDecision(record, dnsGeoHint{}, now, nil, nil)
-	if len(withoutProbe) != 0 {
-		t.Fatalf("expected node TLS readiness to remain fail-closed without a live probe, got %+v", withoutProbe)
-	}
+	testkit.Requiref(t, len(withoutProbe) == 0, "expected node TLS readiness to remain fail-closed without a live probe, got %+v", withoutProbe)
 
 	withHealthyProbe, filtered, _ := edgeDNSAnswerCandidateDecision(record, dnsGeoHint{}, now, func(hostname, ip string) bool {
 		return hostname == "app.dns.fugue.pro" && ip == "15.204.94.71"
 	}, nil)
-	if len(withHealthyProbe) != 1 || withHealthyProbe[0].IP != "15.204.94.71" || len(filtered) != 0 {
-		t.Fatalf("expected healthy hostname probe to supersede pending node TLS readiness, got answers=%+v filtered=%+v", withHealthyProbe, filtered)
-	}
+	testkit.Requiref(t, !(len(withHealthyProbe) != 1 || withHealthyProbe[0].IP != "15.204.94.71" || len(filtered) != 0), "expected healthy hostname probe to supersede pending node TLS readiness, got answers=%+v filtered=%+v", withHealthyProbe, filtered)
 
 	withFailedProbe, filtered, _ := edgeDNSAnswerCandidateDecision(record, dnsGeoHint{}, now, func(string, string) bool {
 		return false
 	}, nil)
-	if len(withFailedProbe) != 0 || len(filtered) != 1 || filtered[0].Reason != "local_edge_probe_unhealthy" {
-		t.Fatalf("expected failed hostname probe to remain fail-closed, got answers=%+v filtered=%+v", withFailedProbe, filtered)
-	}
+	testkit.Requiref(t, !(len(withFailedProbe) != 0 || len(filtered) != 1 || filtered[0].Reason != "local_edge_probe_unhealthy"), "expected failed hostname probe to remain fail-closed, got answers=%+v filtered=%+v", withFailedProbe, filtered)
 }
 
 func TestServiceFiltersUnhealthyLiveCandidateAndLogsDNSAnswerAudit(t *testing.T) {
@@ -829,23 +778,15 @@ func TestServiceFiltersUnhealthyLiveCandidateAndLogsDNSAnswerAudit(t *testing.T)
 		`"selection_result":"physical_order_readiness_failover"`,
 		`"lkg_generation":"dnsgen_live"`,
 	} {
-		if !strings.Contains(logText, want) {
-			t.Fatalf("expected audit log to contain %s, got %s", want, logText)
-		}
+		testkit.Requiref(t, strings.Contains(logText, want), "expected audit log to contain %s, got %s", want, logText)
 	}
 
 	records, err := localwal.ReadAll(walPath)
 	mustNoErr(t, err)
-	if len(records) != 1 {
-		t.Fatalf("expected one temporary filter WAL record, got %+v", records)
-	}
+	testkit.Requiref(t, len(records) == 1, "expected one temporary filter WAL record, got %+v", records)
 	record := records[0]
-	if record.Component != "dns-server" || record.Action != "temporary_filter" || record.SafetyClass != "L1_temporary_filter" {
-		t.Fatalf("unexpected WAL record identity: %+v", record)
-	}
-	if record.Generation != "dnsgen_live" || record.Subject != "edge-us" {
-		t.Fatalf("unexpected WAL generation/subject: %+v", record)
-	}
+	testkit.Requiref(t, !(record.Component != "dns-server" || record.Action != "temporary_filter" || record.SafetyClass != "L1_temporary_filter"), "unexpected WAL record identity: %+v", record)
+	testkit.Requiref(t, !(record.Generation != "dnsgen_live" || record.Subject != "edge-us"), "unexpected WAL generation/subject: %+v", record)
 	if record.ExpiresAt == nil || record.ExpiresAt.Before(time.Now().UTC()) {
 		t.Fatalf("expected future WAL expiry, got %+v", record.ExpiresAt)
 	}
@@ -870,9 +811,7 @@ func TestServiceFiltersUnhealthyLiveCandidateAndLogsDNSAnswerAudit(t *testing.T)
 	_ = dnsQuery(t, service, "app.dns.fugue.pro.", miekgdns.TypeA)
 	records, err = localwal.ReadAll(walPath)
 	mustNoErr(t, err)
-	if len(records) != 1 {
-		t.Fatalf("expected duplicate temporary filter to be WAL-deduped, got %+v", records)
-	}
+	testkit.Requiref(t, len(records) == 1, "expected duplicate temporary filter to be WAL-deduped, got %+v", records)
 }
 
 func TestServiceFiltersPeerHealthTemporaryFilteredCandidatesAtAnswerTime(t *testing.T) {
@@ -932,15 +871,11 @@ func TestServiceFiltersPeerHealthTemporaryFilteredCandidatesAtAnswerTime(t *test
 		`"filtered_edge_ids":["edge-us"]`,
 		`"filter_reasons":{"edge-us":"peer_health_temporary_filter"}`,
 	} {
-		if !strings.Contains(logText, want) {
-			t.Fatalf("expected audit log to contain %s, got %s", want, logText)
-		}
+		testkit.Requiref(t, strings.Contains(logText, want), "expected audit log to contain %s, got %s", want, logText)
 	}
 	records, err := localwal.ReadAll(walPath)
 	mustNoErr(t, err)
-	if len(records) != 1 || records[0].Evidence["reason"] != "peer_health_temporary_filter" {
-		t.Fatalf("expected peer health temporary filter WAL, got %+v", records)
-	}
+	testkit.Requiref(t, !(len(records) != 1 || records[0].Evidence["reason"] != "peer_health_temporary_filter"), "expected peer health temporary filter WAL, got %+v", records)
 }
 
 func TestLoadCacheFallsBackToPreviousVerifiedDNSGeneration(t *testing.T) {
@@ -968,9 +903,7 @@ func TestLoadCacheFallsBackToPreviousVerifiedDNSGeneration(t *testing.T) {
 
 	mustNoErr(t, service.LoadCache())
 	status := service.Status()
-	if status.ServingGeneration != "dnsgen_old" || status.CacheCorruptGeneration != "unknown" {
-		t.Fatalf("expected previous DNS LKG after corrupt current cache, got %+v", status)
-	}
+	testkit.Requiref(t, !(status.ServingGeneration != "dnsgen_old" || status.CacheCorruptGeneration != "unknown"), "expected previous DNS LKG after corrupt current cache, got %+v", status)
 }
 
 func TestServiceAnswersFullZoneRecordTypesAndWildcard(t *testing.T) {
@@ -1059,9 +992,7 @@ func TestServiceSyncWritesCacheLoadsCacheAndUsesNotModified(t *testing.T) {
 	requests := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests++
-		if r.URL.Path != "/v1/edge/dns" {
-			t.Fatalf("unexpected request path %s", r.URL.Path)
-		}
+		testkit.Requiref(t, r.URL.Path == "/v1/edge/dns", "unexpected request path %s", r.URL.Path)
 		query := r.URL.Query()
 		if query.Get("token") != "edge-secret" {
 			t.Fatalf("unexpected token %q", query.Get("token"))
@@ -1131,14 +1062,10 @@ func TestServiceSyncWritesCacheLoadsCacheAndUsesNotModified(t *testing.T) {
 		ExpectedKind: dnsCacheEnvelopeKind,
 	})
 	mustNoErr(t, err)
-	if envelope.Kind != dnsCacheEnvelopeKind || envelope.Generation != "dnsgen_test" || envelope.ContentHash == "" || envelope.ExpiresAt.IsZero() {
-		t.Fatalf("unexpected dns cache envelope: %+v", envelope)
-	}
+	testkit.Requiref(t, !(envelope.Kind != dnsCacheEnvelopeKind || envelope.Generation != "dnsgen_test" || envelope.ContentHash == "" || envelope.ExpiresAt.IsZero()), "unexpected dns cache envelope: %+v", envelope)
 	var cached cacheFile
 	mustNoErr(t, json.Unmarshal(envelope.Payload, &cached))
-	if cached.Version != cacheFileVersion || cached.Bundle.Version != "dnsgen_test" {
-		t.Fatalf("unexpected envelope payload: %+v", cached)
-	}
+	testkit.Requiref(t, !(cached.Version != cacheFileVersion || cached.Bundle.Version != "dnsgen_test"), "unexpected envelope payload: %+v", cached)
 
 	reloaded := NewService(cfg, log.New(ioDiscard{}, "", 0))
 	mustNoErr(t, reloaded.LoadCache())
@@ -1147,9 +1074,7 @@ func TestServiceSyncWritesCacheLoadsCacheAndUsesNotModified(t *testing.T) {
 	}
 	mustNoErr(t, service.SyncOnce(context.Background()))
 	snapshot := service.metricSnapshot()
-	if snapshot.Metrics.BundleSyncSuccess != 1 || snapshot.Metrics.BundleSyncNotModified != 1 || snapshot.Metrics.CacheWriteSuccess != 1 {
-		t.Fatalf("unexpected sync/cache metrics: %+v", snapshot.Metrics)
-	}
+	testkit.Requiref(t, !(snapshot.Metrics.BundleSyncSuccess != 1 || snapshot.Metrics.BundleSyncNotModified != 1 || snapshot.Metrics.CacheWriteSuccess != 1), "unexpected sync/cache metrics: %+v", snapshot.Metrics)
 }
 
 func TestServiceSyncUnavailableArtifactRetainsVerifiedLKG(t *testing.T) {
@@ -1202,9 +1127,7 @@ func TestServiceSyncUnavailableArtifactRetainsVerifiedLKG(t *testing.T) {
 		t.Fatal("expected unavailable artifact sync to fail")
 	}
 	status := service.Status()
-	if !status.Healthy || status.ServingGeneration != "dnsgen_verified_lkg" || status.BundleVersion != "dnsgen_verified_lkg" {
-		t.Fatalf("unavailable artifact replaced the verified LKG: %+v", status)
-	}
+	testkit.Requiref(t, !(!status.Healthy || status.ServingGeneration != "dnsgen_verified_lkg" || status.BundleVersion != "dnsgen_verified_lkg"), "unavailable artifact replaced the verified LKG: %+v", status)
 	answer := dnsQuery(t, service, "app.fugue.pro.", miekgdns.TypeA)
 	if len(answer.Answer) != 1 {
 		t.Fatalf("expected verified LKG answer after artifact failure, got %+v", answer.Answer)
@@ -1240,17 +1163,11 @@ func TestLoadCacheRejectsLegacyRawDNSCacheFile(t *testing.T) {
 	mustNoErr(t, os.WriteFile(cachePath, body, 0o600))
 
 	err = service.LoadCache()
-	if err == nil || !strings.Contains(err.Error(), "unsupported lkg envelope schema_version") {
-		t.Fatalf("load legacy raw dns cache error=%v, want unsupported envelope", err)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "unsupported lkg envelope schema_version")), "load legacy raw dns cache error=%v, want unsupported envelope", err)
 	status := service.Status()
-	if status.ServingGeneration != "" || status.BundleVersion != "" || status.StaleCache {
-		t.Fatalf("legacy raw cache activated serving state: %+v", status)
-	}
+	testkit.Requiref(t, !(status.ServingGeneration != "" || status.BundleVersion != "" || status.StaleCache), "legacy raw cache activated serving state: %+v", status)
 	loadMetrics := service.metricSnapshot().Metrics
-	if loadMetrics.CacheLoadSuccess != 0 || loadMetrics.CacheLoadError != 1 || loadMetrics.CacheLoadMiss != 1 {
-		t.Fatalf("unexpected rejected raw cache load metrics: %+v", loadMetrics)
-	}
+	testkit.Requiref(t, !(loadMetrics.CacheLoadSuccess != 0 || loadMetrics.CacheLoadError != 1 || loadMetrics.CacheLoadMiss != 1), "unexpected rejected raw cache load metrics: %+v", loadMetrics)
 }
 
 func TestHeartbeatOnceReportsDNSInventory(t *testing.T) {
@@ -1259,9 +1176,7 @@ func TestHeartbeatOnceReportsDNSInventory(t *testing.T) {
 	var gotToken string
 	var gotBody map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/dns/heartbeat" {
-			t.Fatalf("unexpected path %s", r.URL.Path)
-		}
+		testkit.Requiref(t, r.URL.Path == "/v1/dns/heartbeat", "unexpected path %s", r.URL.Path)
 		gotToken = r.URL.Query().Get("token")
 		mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotBody))
 		_ = json.NewEncoder(w).Encode(map[string]any{"accepted": true, "node": gotBody})
@@ -1303,9 +1218,7 @@ func TestHeartbeatOnceReportsDNSInventory(t *testing.T) {
 	service.recordCacheWrite(false)
 
 	mustNoErr(t, service.HeartbeatOnce(context.Background()))
-	if gotToken != "edge-secret" {
-		t.Fatalf("expected edge token, got %q", gotToken)
-	}
+	testkit.Requiref(t, gotToken == "edge-secret", "expected edge token, got %q", gotToken)
 	for key, want := range map[string]any{
 		"dns_node_id":        "dns-us-1",
 		"edge_group_id":      "edge-group-country-us",
@@ -1349,9 +1262,7 @@ func dnsQueryMsg(t *testing.T, service *Service, req *miekgdns.Msg) *miekgdns.Ms
 	t.Helper()
 	writer := &captureDNSResponseWriter{}
 	service.ServeDNS(writer, req)
-	if writer.msg == nil {
-		t.Fatal("expected DNS response")
-	}
+	testkit.Require(t, writer.msg != nil, "expected DNS response")
 	return writer.msg
 }
 
@@ -1409,9 +1320,7 @@ func TestDNSImmutableRecordIndexPreservesExactAndWildcardProtocolOrder(t *testin
 	for _, name := range []string{"api.example.test", "other.example.test", "none.test"} {
 		linear, linearOwner := edgeDNSMatchingRecords(bundle, name)
 		indexed, indexedOwner := edgeDNSMatchingRecordsIndexed(bundle, name, index)
-		if linearOwner != indexedOwner || len(linear) != len(indexed) {
-			t.Fatalf("name %q mismatch linear=%+v/%q indexed=%+v/%q", name, linear, linearOwner, indexed, indexedOwner)
-		}
+		testkit.Requiref(t, !(linearOwner != indexedOwner || len(linear) != len(indexed)), "name %q mismatch linear=%+v/%q indexed=%+v/%q", name, linear, linearOwner, indexed, indexedOwner)
 		for i := range linear {
 			if linear[i].Name != indexed[i].Name || linear[i].Type != indexed[i].Type || strings.Join(linear[i].Values, "\x00") != strings.Join(indexed[i].Values, "\x00") {
 				t.Fatalf("name %q record %d changed: linear=%+v indexed=%+v", name, i, linear[i], indexed[i])

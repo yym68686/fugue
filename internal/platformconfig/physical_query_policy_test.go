@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func physicalPolicyFixture() DNSQueryPolicy {
@@ -44,9 +45,7 @@ func TestPhysicalDNSQueryPolicyRequiresCompleteExplicitOptIn(t *testing.T) {
 				values["probe_budget_per_interval"] = nil
 			}
 			changed, _ := json.Marshal(fields)
-			if json.Unmarshal(changed, &decoded) == nil {
-				t.Fatal("accepted partial physical publication intent")
-			}
+			testkit.Require(t, json.Unmarshal(changed, &decoded) != nil, "accepted partial physical publication intent")
 		})
 	}
 	for _, edit := range []func(*DNSQueryPolicy){
@@ -61,9 +60,7 @@ func TestPhysicalDNSQueryPolicyRequiresCompleteExplicitOptIn(t *testing.T) {
 	} {
 		changed := physicalPolicyFixture()
 		edit(&changed)
-		if ValidateDNSQueryPolicy(&changed) == nil {
-			t.Fatal("accepted invalid physical publication strategy", changed)
-		}
+		testkit.Require(t, ValidateDNSQueryPolicy(&changed) != nil, "accepted invalid physical publication strategy", changed)
 	}
 }
 
@@ -71,7 +68,5 @@ func TestPhysicalDNSQueryPolicyNormalizationDoesNotAliasIntent(t *testing.T) {
 	policy := physicalPolicyFixture()
 	copy := NormalizePolicySnapshot(PolicySnapshot{DNSQueryPolicy: &policy})
 	copy.DNSQueryPolicy.PhysicalRoutes[0].Hostname = "other.example.test"
-	if policy.PhysicalRoutes[0].Hostname != "app.example.test" {
-		t.Fatal("normalized policy mutated original intent")
-	}
+	testkit.Require(t, policy.PhysicalRoutes[0].Hostname == "app.example.test", "normalized policy mutated original intent")
 }

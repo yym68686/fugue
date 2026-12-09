@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -15,10 +16,8 @@ func TestServiceLeaseSurvivesDeletionAndRejectsReissuance(t *testing.T) {
 		Annotations: map[string]string{"fixture.test/note": "preserved"},
 	}}
 	issued, until, change, err := Reserve(service, now)
-	if err != nil || change == nil || change.UID != "original" || change.ResourceVersion != "2" ||
-		change.Annotations["fixture.test/note"] != "preserved" || until.Sub(issued) != MaxLifetime {
-		t.Fatalf("reserve: %v, %+v", err, change)
-	}
+	testkit.Requiref(t, !(err != nil || change == nil || change.UID != "original" || change.ResourceVersion != "2" ||
+		change.Annotations["fixture.test/note"] != "preserved" || until.Sub(issued) != MaxLifetime), "reserve: %v, %+v", err, change)
 	service.Finalizers = change.Finalizers
 	service.Annotations[ServiceLeaseUntil] = until.Format(time.RFC3339Nano)
 	service.ResourceVersion = "3"
@@ -26,9 +25,7 @@ func TestServiceLeaseSurvivesDeletionAndRejectsReissuance(t *testing.T) {
 		t.Fatalf("same renewal bucket wrote again: %+v, %v", next, err)
 	}
 	_, renewed, next, err := Reserve(service, issued.Add(RenewalStep))
-	if err != nil || next == nil || !renewed.After(until) {
-		t.Fatalf("renewal: %+v, %v", next, err)
-	}
+	testkit.Requiref(t, !(err != nil || next == nil || !renewed.After(until)), "renewal: %+v, %v", next, err)
 	service.Annotations[ServiceLeaseUntil] = renewed.Format(time.RFC3339Nano)
 	deleted := metav1.NewTime(now.Add(time.Minute))
 	service.DeletionTimestamp = &deleted
@@ -40,10 +37,8 @@ func TestServiceLeaseSurvivesDeletionAndRejectsReissuance(t *testing.T) {
 		t.Fatalf("released before the last issued lease drained: %+v, %v", removal, err)
 	}
 	removal, err := Release(service, renewed.Add(ClockMargin))
-	if err != nil || removal == nil || removal.UID != "original" || removal.ResourceVersion != "4" || removal.Until != nil ||
-		len(removal.Finalizers) != 1 || removal.Finalizers[0] != "fixture.test/unrelated" {
-		t.Fatalf("release after all leases expired: %+v, %v", removal, err)
-	}
+	testkit.Requiref(t, !(err != nil || removal == nil || removal.UID != "original" || removal.ResourceVersion != "4" || removal.Until != nil ||
+		len(removal.Finalizers) != 1 || removal.Finalizers[0] != "fixture.test/unrelated"), "release after all leases expired: %+v, %v", removal, err)
 	delete(service.Annotations, ServiceLeaseUntil)
 	if removal, err := Release(service, renewed.Add(time.Hour)); err == nil || removal != nil {
 		t.Fatal("lost lease history allowed allocator release")

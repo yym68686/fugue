@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"fugue/internal/testkit"
 	"testing"
 	"time"
 )
@@ -21,16 +22,12 @@ func TestPhysicalSelectionChangeTriggersProducerWithoutEvidenceOnlyChurn(t *test
 	selection := changed.RuntimeSnapshot.DNSSelections[0].PhysicalSelection
 	selection.PrimaryEdgeID, selection.OrderedEdgeIDs = "edge-a", []string{"edge-a", "edge-b"}
 	after, err := platformProducerSourceDigest(changed, "authority-a")
-	if err != nil || before == after {
-		t.Fatal("new physical primary does not trigger a producer publication", err)
-	}
+	testkit.Require(t, !(err != nil || before == after), "new physical primary does not trigger a producer publication", err)
 	refreshed := clone()
 	selection = refreshed.RuntimeSnapshot.DNSSelections[0].PhysicalSelection
 	selection.CapturedAt = now.Add(time.Minute)
 	selection.DNSReceiptID = "new-real-answer"
 	refreshed.RuntimeSnapshot.DNSSelections[0].PhysicalEvidence = json.RawMessage(`{"new":"network-observations"}`)
 	after, err = platformProducerSourceDigest(refreshed, "authority-a")
-	if err != nil || before != after {
-		t.Fatal("fresh evidence with unchanged order causes producer churn", err)
-	}
+	testkit.Require(t, !(err != nil || before != after), "fresh evidence with unchanged order causes producer churn", err)
 }

@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/releaseflow"
+	"fugue/internal/testkit"
 )
 
 type modelLatencyTestQuerier struct {
@@ -56,12 +57,8 @@ func TestSafeRolloutModelLatencyKeepsRecentAndAbsoluteGuards(t *testing.T) {
 			s := &Service{releaseGateMetricsQuerier: querier}
 			state := &safeRolloutState{CandidateApp: model.App{ID: "app"}, Candidate: model.AppRelease{ID: "new"}, StableRelease: model.AppRelease{ID: "old"}}
 			gate := s.evaluateSafeRolloutCandidateCanaryGate(context.Background(), state, policy)
-			if wantFailure == "" && gate.Status != model.AppReleaseGateStatusPass || wantFailure != "" && (gate.Status != model.AppReleaseGateStatusFail || !strings.Contains(strings.Join(gate.Failures, ";"), wantFailure)) {
-				t.Fatal("model evidence weakened a gate", gate)
-			}
-			if q.rawCalls != 2 || scenario == "recent_same_model_regression" && q.modelCalls != 1 || scenario == "different_models_use_history" && q.modelCalls != 2 {
-				t.Fatal("wrong metrics source or history fallback", q.rawCalls, q.modelCalls)
-			}
+			testkit.Require(t, !(wantFailure == "" && gate.Status != model.AppReleaseGateStatusPass || wantFailure != "" && (gate.Status != model.AppReleaseGateStatusFail || !strings.Contains(strings.Join(gate.Failures, ";"), wantFailure))), "model evidence weakened a gate", gate)
+			testkit.Require(t, !(q.rawCalls != 2 || scenario == "recent_same_model_regression" && q.modelCalls != 1 || scenario == "different_models_use_history" && q.modelCalls != 2), "wrong metrics source or history fallback", q.rawCalls, q.modelCalls)
 		})
 	}
 }

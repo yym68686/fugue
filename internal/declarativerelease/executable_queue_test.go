@@ -4,6 +4,7 @@ import (
 	"os"
 	"testing"
 
+	"fugue/internal/testkit"
 	"gopkg.in/yaml.v3"
 )
 
@@ -21,11 +22,9 @@ func TestAPIAndDNSReleaseQueuesRetainPendingPredecessors(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			job := yamlMappingValue(t, jobs, name)
 			concurrency := yamlMappingValue(t, job, "concurrency")
-			if yamlMappingValue(t, concurrency, "group").Value != group ||
+			testkit.Require(t, !(yamlMappingValue(t, concurrency, "group").Value != group ||
 				yamlMappingValue(t, concurrency, "cancel-in-progress").Value != "false" ||
-				yamlMappingValue(t, concurrency, "queue").Value != "max" {
-				t.Fatal("a successor must not replace a pending immutable predecessor")
-			}
+				yamlMappingValue(t, concurrency, "queue").Value != "max"), "a successor must not replace a pending immutable predecessor")
 		})
 	}
 }

@@ -6,19 +6,16 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestCredentialEnvelopeIsBoundToStorageIdentity(t *testing.T) {
 	envelope, err := New(base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{1}, 32)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	binding := Binding{SecretID: "secret", TenantID: "tenant", BackendID: "backend", Revision: "first"}
 	credentials := model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret-access", Token: "session"}
 	sealed, err := envelope.Seal(binding, credentials)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	if got, err := envelope.Open(binding, sealed); err != nil || got != credentials {
 		t.Fatalf("credential round trip failed: %v", err)
 	}
@@ -33,9 +30,7 @@ func TestCredentialEnvelopeIsBoundToStorageIdentity(t *testing.T) {
 		}
 	}
 	wrongKey, err := New(base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{2}, 32)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	if _, err := wrongKey.Open(binding, sealed); err == nil {
 		t.Fatal("accepted a different key")
 	}

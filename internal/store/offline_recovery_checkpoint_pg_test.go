@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"fugue/internal/platformproducer"
+	"fugue/internal/testkit"
 )
 
 func TestCapacityRecoveryCheckpointPostgresReplicaIsolation(t *testing.T) {
@@ -63,15 +64,11 @@ func TestCapacityRecoveryCheckpointPostgresReplicaIsolation(t *testing.T) {
 	}
 	raw, err := second.ReadObservationCheckpoint(ctx, key)
 	var loaded platformproducer.OfflineRecoveryObservation
-	if err != nil || json.Unmarshal(raw, &loaded) != nil || !loaded.Ready(hold, time.Now().UTC()) {
-		t.Fatal("JSON/replica roundtrip lost admitted evidence", loaded, err)
-	}
+	testkit.Require(t, !(err != nil || json.Unmarshal(raw, &loaded) != nil || !loaded.Ready(hold, time.Now().UTC())), "JSON/replica roundtrip lost admitted evidence", loaded, err)
 	canceled, cancel := context.WithCancel(ctx)
 	if _, err := first.UpdateObservationCheckpoint(canceled, key, func([]byte) ([]byte, error) { cancel(); return []byte(`{"admitted":false}`), nil }); !errors.Is(err, context.Canceled) {
 		t.Fatal("canceled checkpoint committed", err)
 	}
 	retained, err := second.ReadObservationCheckpoint(ctx, key)
-	if err != nil || string(retained) != string(raw) {
-		t.Fatal("failed write destroyed positive observation", err)
-	}
+	testkit.Require(t, !(err != nil || string(retained) != string(raw)), "failed write destroyed positive observation", err)
 }

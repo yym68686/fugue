@@ -2,6 +2,7 @@ package platformconfig
 
 import (
 	"fmt"
+	"fugue/internal/testkit"
 	"reflect"
 	"sync"
 	"testing"
@@ -26,9 +27,7 @@ func TestDNSPayloadCacheBoundedConcurrentAndPreservesPartialErrors(t *testing.T)
 			t.Fatal(err)
 		}
 	}
-	if len(cache.entries) != 16 || len(cache.order) != 16 || cache.bytes > 32<<20 {
-		t.Fatal("typed payload budget exceeded")
-	}
+	testkit.Require(t, !(len(cache.entries) != 16 || len(cache.order) != 16 || cache.bytes > 32<<20), "typed payload budget exceeded")
 	want, err := decodeDNSArtifactUncached(a)
 	mustNoErr(t, err)
 	var wg sync.WaitGroup
@@ -50,7 +49,5 @@ func TestDNSPayloadCacheBoundedConcurrentAndPreservesPartialErrors(t *testing.T)
 	a.Metadata["intent_digest"] = "changed"
 	want, wantErr := decodeDNSArtifactUncached(a)
 	got, gotErr := cache.decode(a)
-	if wantErr == nil || fmt.Sprint(wantErr) != fmt.Sprint(gotErr) || !reflect.DeepEqual(want, got) || len(cache.entries) != 16 {
-		t.Fatal("partial error semantics changed", wantErr, gotErr)
-	}
+	testkit.Require(t, !(wantErr == nil || fmt.Sprint(wantErr) != fmt.Sprint(gotErr) || !reflect.DeepEqual(want, got) || len(cache.entries) != 16), "partial error semantics changed", wantErr, gotErr)
 }

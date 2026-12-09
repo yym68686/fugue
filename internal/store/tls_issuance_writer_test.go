@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
 	"fugue/internal/tlsissuance"
 )
@@ -30,24 +31,20 @@ func TestPostgresTLSIssuanceWriterRequiresDurableDrain(t *testing.T) {
 	if err := worker.UpdateTLSIssuanceStateForWriter(ctx, TLSIssuanceWorkerWriter, issuer, ca, host, reject); !errors.Is(err, tlsissuance.ErrDeferred) {
 		t.Fatalf("standby returned %v", err)
 	}
-	if err := api.UpdateTLSIssuanceState(ctx, issuer, ca, host, func(s *tlsissuance.State) error {
+	testkit.NoErr(t, api.UpdateTLSIssuanceState(ctx, issuer, ca, host, func(s *tlsissuance.State) error {
 		s.Owner = "api-instance"
 		s.LeaseUntil = time.Now().Add(30 * time.Minute)
 		s.LastError = "ca_rate_limited"
 		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
+	}))
 	if changed, err := worker.TransferTLSIssuanceToWorker(ctx); changed || err != nil {
 		t.Fatalf("in-flight takeover changed=%t err=%v", changed, err)
 	}
-	if err := api.UpdateTLSIssuanceState(ctx, issuer, ca, host, func(s *tlsissuance.State) error {
+	testkit.NoErr(t, api.UpdateTLSIssuanceState(ctx, issuer, ca, host, func(s *tlsissuance.State) error {
 		s.Owner, s.LeaseUntil = "", time.Time{}
 		s.NextAttempt = time.Now().UTC().Add(time.Hour)
 		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
+	}))
 	for i := 0; i < 2; i++ {
 		if changed, err := worker.TransferTLSIssuanceToWorker(ctx); !changed || err != nil {
 			t.Fatalf("handoff %d changed=%t err=%v", i, changed, err)
@@ -59,9 +56,7 @@ func TestPostgresTLSIssuanceWriterRequiresDurableDrain(t *testing.T) {
 	}
 	replacement := open()
 	err := replacement.UpdateTLSIssuanceStateForWriter(ctx, TLSIssuanceWorkerWriter, issuer, ca, host, func(s *tlsissuance.State) error {
-		if s.LastError != "ca_rate_limited" || !s.NextAttempt.After(time.Now()) {
-			t.Errorf("the retry deadline or last result was lost during handoff")
-		}
+		testkit.Checkf(t, !(s.LastError != "ca_rate_limited" || !s.NextAttempt.After(time.Now())), "the retry deadline or last result was lost during handoff")
 		return nil
 	})
 	mustNoErr(t, err)
@@ -90,12 +85,10 @@ func TestPostgresTLSIssuanceSideEffectsRequireCurrentWriterAndLease(t *testing.T
 	now := time.Now().UTC()
 	lease := func(writer TLSIssuanceWriter, owner string, until time.Time) {
 		t.Helper()
-		if err := s.UpdateTLSIssuanceStateForWriter(ctx, writer, policy.IssuerID, policy.DirectoryURL, host, func(state *tlsissuance.State) error {
+		testkit.NoErr(t, s.UpdateTLSIssuanceStateForWriter(ctx, writer, policy.IssuerID, policy.DirectoryURL, host, func(state *tlsissuance.State) error {
 			state.Owner, state.LeaseUntil = owner, until
 			return nil
-		}); err != nil {
-			t.Fatal(err)
-		}
+		}))
 	}
 	lease(TLSIssuanceAPIWriter, "old-api", now.Add(time.Hour))
 	api := TLSIssuanceEffect{Writer: TLSIssuanceAPIWriter, Attempt: "old-api", Policy: policy, Domain: domain}
@@ -147,9 +140,7 @@ func TestPostgresTLSIssuanceSideEffectsRequireCurrentWriterAndLease(t *testing.T
 		t.Fatal(err)
 	}
 	policy.Generation++
-	if err = s.PutTLSIssuancePolicy(ctx, policy); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.PutTLSIssuancePolicy(ctx, policy))
 	if _, err = s.PresentIssuerDNSChallenge(ctx, challenge, worker); !errors.Is(err, tlsissuance.ErrLeaseLost) {
 		t.Fatalf("superseded policy presented proof: %v", err)
 	}

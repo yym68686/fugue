@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -29,13 +30,9 @@ func TestStorageObservationReportsCommittedWorkerHeartbeatProgress(t *testing.T)
 			observation, err := s.StorageObservation(t.Context(), filepath.Join(path, "storage-policy.json"))
 			mustNoErr(t, err)
 			status := observation.(map[string]any)["observation_retention"].(map[string]any)
-			if status["policy"] != policy || status["policy_read_failed"] != false || len(status["process_deleted_rows"].(map[string]int64)) != 0 {
-				t.Fatalf("diagnostic compatibility or API attribution changed: %v", status)
-			}
+			testkit.Requiref(t, !(status["policy"] != policy || status["policy_read_failed"] != false || len(status["process_deleted_rows"].(map[string]int64)) != 0), "diagnostic compatibility or API attribution changed: %v", status)
 			if owner == "worker" {
-				if status["projected_status_available"] != true || status["last_run_at"] != at || status["worker_total_deleted_rows"] != int64(3) || status["worker_integrity_failures"] != int64(1) {
-					t.Fatalf("committed worker projection not present: %v", status)
-				}
+				testkit.Requiref(t, !(status["projected_status_available"] != true || status["last_run_at"] != at || status["worker_total_deleted_rows"] != int64(3) || status["worker_integrity_failures"] != int64(1)), "committed worker projection not present: %v", status)
 			} else if status["projected_status_available"] != false || status["last_run_failed"] != true || status["writer_owner"] != nil {
 				t.Fatalf("an unexpected owner was presented as the worker: %v", status)
 			}

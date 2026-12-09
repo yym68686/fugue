@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestEdgePodLiveServingStateSuppressesRecentCaddyRestart(t *testing.T) {
@@ -35,9 +36,7 @@ func TestEdgePodLiveServingStateSuppressesRecentCaddyRestart(t *testing.T) {
 	}}
 
 	state := edgePodLiveServingState(pod, now)
-	if state.Serving || !strings.Contains(state.Reason, "restarted recently") {
-		t.Fatalf("expected recent caddy restart to suppress serving, got %+v", state)
-	}
+	testkit.Requiref(t, !(state.Serving || !strings.Contains(state.Reason, "restarted recently")), "expected recent caddy restart to suppress serving, got %+v", state)
 }
 
 func TestEdgePodLiveServingStateRequiresExpectedCaddyStatus(t *testing.T) {
@@ -57,9 +56,7 @@ func TestEdgePodLiveServingStateRequiresExpectedCaddyStatus(t *testing.T) {
 	}}
 
 	state := edgePodLiveServingState(pod, now)
-	if state.Serving || !strings.Contains(state.Reason, "status is missing") {
-		t.Fatalf("expected missing caddy status to suppress serving, got %+v", state)
-	}
+	testkit.Requiref(t, !(state.Serving || !strings.Contains(state.Reason, "status is missing")), "expected missing caddy status to suppress serving, got %+v", state)
 }
 
 func TestEdgeNodeRouteServingCapableUsesLiveCaddyState(t *testing.T) {
@@ -77,18 +74,12 @@ func TestEdgeNodeRouteServingCapableUsesLiveCaddyState(t *testing.T) {
 		"edge-node-a": {Serving: false, Reason: "caddy container restarted recently"},
 	}}
 
-	if edgeNodeRouteServingCapableWithLive(node, now, live) {
-		t.Fatal("expected live caddy state to make the edge node non-serving")
-	}
+	testkit.Require(t, !edgeNodeRouteServingCapableWithLive(node, now, live), "expected live caddy state to make the edge node non-serving")
 
 	unknown := edgeLiveServingEvidence{State: edgeLiveServingEvidenceUnknown}
-	if !edgeNodeRouteServingCapableWithLive(node, now, unknown) {
-		t.Fatal("expected unknown live evidence to preserve heartbeat-derived serving state")
-	}
+	testkit.Require(t, edgeNodeRouteServingCapableWithLive(node, now, unknown), "expected unknown live evidence to preserve heartbeat-derived serving state")
 	observedEmpty := edgeLiveServingEvidence{State: edgeLiveServingEvidenceObserved, ByNode: map[string]edgeLiveServingState{}}
-	if !edgeNodeRouteServingCapableWithLive(node, now, observedEmpty) {
-		t.Fatal("expected an observed inventory without this node to preserve heartbeat-derived serving state")
-	}
+	testkit.Require(t, edgeNodeRouteServingCapableWithLive(node, now, observedEmpty), "expected an observed inventory without this node to preserve heartbeat-derived serving state")
 }
 
 func TestEdgeLiveServingInventoryPropagatesCancellation(t *testing.T) {
@@ -135,18 +126,14 @@ func TestDerivedEdgeGroupIDForRuntimeRequiresExplicitIdentity(t *testing.T) {
 	edgeGroupID := derivedEdgeGroupIDForRuntime(runtimeObj, true, map[string]string{
 		runtimepkg.LocationCountryCodeLabelKey: "US",
 	})
-	if edgeGroupID != defaultEdgeGroupID {
-		t.Fatalf("country label must not become edge identity, got %q", edgeGroupID)
-	}
+	testkit.Requiref(t, edgeGroupID == defaultEdgeGroupID, "country label must not become edge identity, got %q", edgeGroupID)
 
 	runtimeObj.Labels = map[string]string{runtimepkg.LocationCountryCodeLabelKey: "HK", runtimepkg.EdgeGroupIDLabelKey: "edge-group-public-b"}
 	edgeGroupID = derivedEdgeGroupIDForRuntime(runtimeObj, true, map[string]string{
 		runtimepkg.LocationCountryCodeLabelKey: "US",
 		runtimepkg.EdgeGroupIDLabelKey:         "edge-group-public-a",
 	})
-	if edgeGroupID != "edge-group-public-b" {
-		t.Fatalf("expected explicit runtime group to take precedence over node labels, got %q", edgeGroupID)
-	}
+	testkit.Requiref(t, edgeGroupID == "edge-group-public-b", "expected explicit runtime group to take precedence over node labels, got %q", edgeGroupID)
 }
 
 func TestEdgeRouteBindingDerivesNonActiveStatuses(t *testing.T) {
@@ -172,9 +159,7 @@ func TestEdgeRouteBindingDerivesNonActiveStatuses(t *testing.T) {
 		},
 	}
 	disabled := server.compileTrafficEpochRouteBinding(ctx, disabledApp, "disabled.fugue.pro", model.EdgeRouteKindPlatform, model.EdgeRouteTLSPolicyPlatform, time.Time{}, time.Time{}, runtimes, nil)
-	if disabled.Status != model.EdgeRouteStatusDisabled || disabled.UpstreamURL != "" {
-		t.Fatalf("expected disabled route without upstream, got %+v", disabled)
-	}
+	testkit.Requiref(t, !(disabled.Status != model.EdgeRouteStatusDisabled || disabled.UpstreamURL != ""), "expected disabled route without upstream, got %+v", disabled)
 
 	missingRuntimeApp := model.App{
 		ID:       "app_missing_runtime",
@@ -188,9 +173,7 @@ func TestEdgeRouteBindingDerivesNonActiveStatuses(t *testing.T) {
 		Status: model.AppStatus{CurrentReplicas: 1},
 	}
 	missingRuntime := server.compileTrafficEpochRouteBinding(ctx, missingRuntimeApp, "missing-runtime.fugue.pro", model.EdgeRouteKindPlatform, model.EdgeRouteTLSPolicyPlatform, time.Time{}, time.Time{}, runtimes, nil)
-	if missingRuntime.Status != model.EdgeRouteStatusRuntimeMissing || missingRuntime.UpstreamURL != "" {
-		t.Fatalf("expected runtime-missing route without upstream, got %+v", missingRuntime)
-	}
+	testkit.Requiref(t, !(missingRuntime.Status != model.EdgeRouteStatusRuntimeMissing || missingRuntime.UpstreamURL != ""), "expected runtime-missing route without upstream, got %+v", missingRuntime)
 
 	unavailableApp := model.App{
 		ID:       "app_unavailable",
@@ -204,9 +187,7 @@ func TestEdgeRouteBindingDerivesNonActiveStatuses(t *testing.T) {
 		Status: model.AppStatus{CurrentReplicas: 0},
 	}
 	unavailable := server.compileTrafficEpochRouteBinding(ctx, unavailableApp, "unavailable.fugue.pro", model.EdgeRouteKindPlatform, model.EdgeRouteTLSPolicyPlatform, time.Time{}, time.Time{}, runtimes, nil)
-	if unavailable.Status != model.EdgeRouteStatusUnavailable || unavailable.UpstreamURL != "" {
-		t.Fatalf("expected unavailable route without upstream, got %+v", unavailable)
-	}
+	testkit.Requiref(t, !(unavailable.Status != model.EdgeRouteStatusUnavailable || unavailable.UpstreamURL != ""), "expected unavailable route without upstream, got %+v", unavailable)
 
 	nonHTTPApp := model.App{
 		ID:       "app_redis",
@@ -221,9 +202,7 @@ func TestEdgeRouteBindingDerivesNonActiveStatuses(t *testing.T) {
 		Status: model.AppStatus{CurrentReplicas: 1},
 	}
 	nonHTTP := server.compileTrafficEpochRouteBinding(ctx, nonHTTPApp, "redis.fugue.pro", model.EdgeRouteKindPlatform, model.EdgeRouteTLSPolicyPlatform, time.Time{}, time.Time{}, runtimes, nil)
-	if nonHTTP.Status != model.EdgeRouteStatusUnavailable || nonHTTP.UpstreamURL != "" || !strings.Contains(nonHTTP.StatusReason, "non-HTTP") {
-		t.Fatalf("expected known non-HTTP app route to be unavailable, got %+v", nonHTTP)
-	}
+	testkit.Requiref(t, !(nonHTTP.Status != model.EdgeRouteStatusUnavailable || nonHTTP.UpstreamURL != "" || !strings.Contains(nonHTTP.StatusReason, "non-HTTP")), "expected known non-HTTP app route to be unavailable, got %+v", nonHTTP)
 }
 
 func deployAppForEdgeRouteTest(t *testing.T, storeState edgeRouteTestStore, app model.App) model.App {

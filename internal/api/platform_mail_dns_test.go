@@ -9,6 +9,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func mailDNSFixture() store.RouteBusinessSnapshot {
@@ -26,9 +27,7 @@ func TestAppMailDNSCoexistsWithWebAndPreservesManualRecords(t *testing.T) {
 		t.Fatal("mail/Web merge", r.Intent.DNS, r.Issues)
 	}
 	for _, v := range r.Intent.DNS {
-		if v.Type == "TXT" && v.Hostname == b.AppMailBindings[0].Hostname && (!slices.Contains(v.Values, "manual-verification=keep") || !slices.Contains(v.Values, "v=spf1 -all") || v.TTL != 900) {
-			t.Fatal("manual TXT replaced", v)
-		}
+		testkit.Require(t, !(v.Type == "TXT" && v.Hostname == b.AppMailBindings[0].Hostname && (!slices.Contains(v.Values, "manual-verification=keep") || !slices.Contains(v.Values, "v=spf1 -all") || v.TTL != 900)), "manual TXT replaced", v)
 	}
 	mustNoErr(t, platformconfig.ValidateDNSIntents(r.Intent.DNS))
 	if err := projectAppMailDNS(&r, b, "apps.example.test"); err != nil || len(r.Intent.DNS) != 4 {
@@ -66,9 +65,7 @@ func TestAppMailDNSDoesNotReplaceManualMXOrSPF(t *testing.T) {
 		t.Fatal("conflicts unreported", r.Issues)
 	}
 	for _, v := range r.Intent.DNS {
-		if v.Hostname == host && (len(v.Values) != 1 || v.TTL != 900) {
-			t.Fatal("manual mail policy changed", v)
-		}
+		testkit.Require(t, !(v.Hostname == host && (len(v.Values) != 1 || v.TTL != 900)), "manual mail policy changed", v)
 	}
 }
 func TestAppMailDNSRequiresFrozenApplicationIdentityAndActiveLifecycle(t *testing.T) {
@@ -129,9 +126,7 @@ func TestMailRelayDNSIsSpecificToExactActiveApplication(t *testing.T) {
 			count++
 			validAppRecord := record.AppID == "app" && record.Hostname == "relay._domainkey.app.apps.example.test"
 			validPeerRecord := record.AppID == "other" && record.Hostname == "relay._domainkey.other.apps.example.test"
-			if !validAppRecord && !validPeerRecord {
-				t.Fatal("domain-specific relay key leaked to another app", record)
-			}
+			testkit.Require(t, !(!validAppRecord && !validPeerRecord), "domain-specific relay key leaked to another app", record)
 		}
 	}
 	if count != 2 {
@@ -155,9 +150,7 @@ func TestMailRelayDNSIsSpecificToExactActiveApplication(t *testing.T) {
 			r := platformIntentProjectionResponse{}
 			mustNoErr(t, projectAppMailDNS(&r, changed, "apps.example.test"))
 			for _, record := range r.Intent.DNS {
-				if record.AppID != "other" || record.TenantID != "peer-tenant" {
-					t.Fatal("ineligible application retained mail DNS", record)
-				}
+				testkit.Require(t, !(record.AppID != "other" || record.TenantID != "peer-tenant"), "ineligible application retained mail DNS", record)
 			}
 			peerDKIM := slices.ContainsFunc(r.Intent.DNS, func(record platformconfig.DNSIntent) bool {
 				return record.Hostname == "relay._domainkey.other.apps.example.test" && slices.Equal(record.Values, []string{"v=DKIM1; p=other-domain-public-key"})

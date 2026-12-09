@@ -12,6 +12,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/model/edgecohort"
 	runtimepkg "fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func readyEnrollmentPods() []model.ClusterPod {
@@ -36,9 +37,7 @@ func TestEdgeEnrollmentRejectsUnreadyOrForeignPods(t *testing.T) {
 			case "foreign-group":
 				pods[0].Labels[runtimepkg.EdgeGroupIDLabelKey] = "edge-group-other"
 			}
-			if edgeEnrollmentPodReason(pods, "node-new", "edge-group-fixture") == "" {
-				t.Fatal("incomplete or foreign workload accepted")
-			}
+			testkit.Require(t, edgeEnrollmentPodReason(pods, "node-new", "edge-group-fixture") != "", "incomplete or foreign workload accepted")
 		})
 	}
 }
@@ -66,9 +65,7 @@ func TestEdgeEnrollmentCommandWaitsForRuntimeAndRetriesWithoutTokenRotation(t *t
 				t.Error(err)
 			}
 			if body.EdgeAdmissionID != nil {
-				if *body.EdgeAdmissionID != "fixture-admission" || body.AllowEdge != nil || body.EdgeGroupID != nil {
-					t.Error("admission changed unrelated policy")
-				}
+				testkit.Check(t, !(*body.EdgeAdmissionID != "fixture-admission" || body.AllowEdge != nil || body.EdgeGroupID != nil), "admission changed unrelated policy")
 				admissions++
 				phase = edgecohort.Admitted
 				_ = json.NewEncoder(w).Encode(setClusterNodePolicyResponse{NodeReconciled: true})
@@ -107,15 +104,11 @@ func TestEdgeEnrollmentCommandWaitsForRuntimeAndRetriesWithoutTokenRotation(t *t
 			t.Fatalf("runtime verification missing: %s", stdout.String())
 		}
 	}
-	if patches != 2 || tasks != 2 || admissions != 1 {
-		t.Fatalf("retry did not reuse enrollment: patches=%d tasks=%d", patches, tasks)
-	}
+	testkit.Requiref(t, !(patches != 2 || tasks != 2 || admissions != 1), "retry did not reuse enrollment: patches=%d tasks=%d", patches, tasks)
 	stale = true
 	client, _ := NewClient(server.URL, "bootstrap-fixture")
 	reason, probe, err := observeEdgeEnrollment(client, "node-new", "edge-group-fixture", now)
-	if err != nil || probe || !strings.Contains(reason, "fresh") {
-		t.Fatalf("stale runtime accepted: %q %v %v", reason, probe, err)
-	}
+	testkit.Requiref(t, !(err != nil || probe || !strings.Contains(reason, "fresh")), "stale runtime accepted: %q %v %v", reason, probe, err)
 }
 
 func TestEdgeEnrollmentMissingAuthorityDoesNotMutatePolicy(t *testing.T) {
@@ -137,9 +130,7 @@ func TestEdgeEnrollmentMissingAuthorityDoesNotMutatePolicy(t *testing.T) {
 	client, _ := NewClient(server.URL, "fixture")
 	on := true
 	_, _, err := prepareEdgePolicyEnrollment(client, "node-new", "", setClusterNodePolicyRequest{AllowEdge: &on})
-	if err == nil || !strings.Contains(err.Error(), "--edge-group") || mutated {
-		t.Fatalf("missing explicit authority not rejected safely: %v", err)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "--edge-group") || mutated), "missing explicit authority not rejected safely: %v", err)
 }
 
 func TestEdgeEnrollmentActivationRequiresProofsAndPreservesExistingState(t *testing.T) {
@@ -176,9 +167,7 @@ func TestEdgeEnrollmentActivationRequiresProofsAndPreservesExistingState(t *test
 				var request clusterExecRequest
 				mustNoErr(t, json.NewDecoder(r.Body).Decode(&request))
 				execs++
-				if request.Namespace != pods[0].Namespace || request.Pod != pods[0].Name || request.Container != "edge" {
-					t.Errorf("exec escaped exact worker: %+v", request)
-				}
+				testkit.Checkf(t, !(request.Namespace != pods[0].Namespace || request.Pod != pods[0].Name || request.Container != "edge"), "exec escaped exact worker: %+v", request)
 				output := ""
 				switch {
 				case len(request.Command) == 3 && request.Command[0] == "sh" && strings.Contains(request.Command[2], "test -e"):
@@ -221,15 +210,11 @@ func TestEdgeEnrollmentActivationRequiresProofsAndPreservesExistingState(t *test
 			client, _ := NewClient(server.URL, "fixture")
 			_, err := prepareEdgeEnrollmentActivation(client, pods, intent.NodeID, intent.EdgeGroupID, now)
 			if scenario == "verified" {
-				if err != nil || activations != 1 {
-					t.Fatalf("verified enrollment failed: activations=%d error=%v", activations, err)
-				}
+				testkit.Requiref(t, !(err != nil || activations != 1), "verified enrollment failed: activations=%d error=%v", activations, err)
 			} else if activations != 0 {
 				t.Fatalf("unsafe state created activation: %s", scenario)
 			}
-			if scenario == "existing" && execs != 1 {
-				t.Fatalf("existing activation modified: %d exec calls", execs)
-			}
+			testkit.Requiref(t, !(scenario == "existing" && execs != 1), "existing activation modified: %d exec calls", execs)
 		})
 	}
 }

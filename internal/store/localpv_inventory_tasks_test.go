@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestGenericNodeTaskWriterCannotActForLocalPVInventoryScheduler(t *testing.T) {
@@ -13,7 +14,5 @@ func TestGenericNodeTaskWriterCannotActForLocalPVInventoryScheduler(t *testing.T
 		ActorType: model.ActorTypeSystem,
 		ActorID:   localPVInventorySchedulerActor,
 	}, "updater", "node", "runtime", model.NodeUpdateTaskTypeReportLocalPV, nil)
-	if !errors.Is(err, ErrInvalidInput) {
-		t.Fatalf("generic task writer accepted a scoped scheduler actor: %v", err)
-	}
+	testkit.Requiref(t, errors.Is(err, ErrInvalidInput), "generic task writer accepted a scoped scheduler actor: %v", err)
 }

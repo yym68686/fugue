@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestFinalizeAppRequestCompareResultDetectsStaticFallback(t *testing.T) {
@@ -66,24 +67,16 @@ func TestFinalizeAppRequestCompareResultDetectsStaticFallback(t *testing.T) {
 
 	finalizeAppRequestCompareResult(&result, app, nil)
 
-	if result.Category != "static-fallback" {
-		t.Fatalf("expected static-fallback category, got %q", result.Category)
-	}
-	if !strings.Contains(result.Summary, "static-site rule likely consumed this path") {
-		t.Fatalf("expected static fallback summary, got %q", result.Summary)
-	}
-	if !containsString(result.Evidence, "app build strategy is static-site") {
-		t.Fatalf("expected evidence to mention static-site build strategy, got %+v", result.Evidence)
-	}
+	testkit.Requiref(t, result.Category == "static-fallback", "expected static-fallback category, got %q", result.Category)
+	testkit.Requiref(t, strings.Contains(result.Summary, "static-site rule likely consumed this path"), "expected static fallback summary, got %q", result.Summary)
+	testkit.Requiref(t, containsString(result.Evidence, "app build strategy is static-site"), "expected evidence to mention static-site build strategy, got %+v", result.Evidence)
 }
 
 func TestRunAppRequestCompareExplainsPublicRouteMismatch(t *testing.T) {
 	t.Parallel()
 
 	publicServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/admin" {
-			t.Fatalf("unexpected public request %s %s", r.Method, r.URL.Path)
-		}
+		testkit.Requiref(t, !(r.Method != http.MethodGet || r.URL.Path != "/admin"), "unexpected public request %s %s", r.Method, r.URL.Path)
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = w.Write([]byte("route not found"))
@@ -129,9 +122,7 @@ func TestRunAppRequestCompareExplainsPublicRouteMismatch(t *testing.T) {
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
 
-	if gotInternalBody.Method != http.MethodGet || gotInternalBody.Path != "/admin" {
-		t.Fatalf("unexpected internal compare request %+v", gotInternalBody)
-	}
+	testkit.Requiref(t, !(gotInternalBody.Method != http.MethodGet || gotInternalBody.Path != "/admin"), "unexpected internal compare request %+v", gotInternalBody)
 	out := stdout.String()
 	for _, want := range []string{
 		"category=public-route-not-forwarding",
@@ -145,9 +136,7 @@ func TestRunAppRequestCompareExplainsPublicRouteMismatch(t *testing.T) {
 		"internal_service",
 		"status=200 OK",
 	} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("expected stdout to contain %q, got %q", want, out)
-		}
+		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
 	}
 }
 
@@ -207,9 +196,7 @@ func TestRunAppRequestCompareBlocksOnMissingEnvPreflight(t *testing.T) {
 		"next_action=fugue app env set demo PUBLIC_BASE_URL=<value>",
 		"error=probe skipped because required app env is missing",
 	} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("expected stdout to contain %q, got %q", want, out)
-		}
+		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
 	}
 }
 

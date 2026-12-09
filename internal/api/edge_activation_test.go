@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestAdminEdgeActivationIsPlatformOnlyCASAndHeartbeatCannotPromote(t *testing.T) {
@@ -54,9 +55,7 @@ func TestAdminEdgeActivationIsPlatformOnlyCASAndHeartbeatCannotPromote(t *testin
 	for status := range results {
 		counts[status]++
 	}
-	if counts[http.StatusOK] != 1 || counts[http.StatusConflict] != 1 {
-		t.Fatalf("two replica CAS must have one commit and one conflict: %v", counts)
-	}
+	testkit.Requiref(t, !(counts[http.StatusOK] != 1 || counts[http.StatusConflict] != 1), "two replica CAS must have one commit and one conflict: %v", counts)
 	state, _ = storeState.GetEdgeActivationState()
 	expected := []model.EdgeExpectedInstance{{EdgeID: instance.EdgeID, EdgeGroupID: instance.EdgeGroupID, Slot: instance.Slot, InstanceUID: instance.InstanceUID, ReleaseEpoch: instance.ReleaseEpoch}}
 	epochs := []model.EdgeActiveEpoch{{EdgeGroupID: instance.EdgeGroupID, Slot: instance.Slot, ReleaseEpoch: instance.ReleaseEpoch, FenceSequence: 1, MinHealthyInstances: 1}}
@@ -66,9 +65,7 @@ func TestAdminEdgeActivationIsPlatformOnlyCASAndHeartbeatCannotPromote(t *testin
 	before, _ := storeState.GetEdgeActivationState()
 	mustJSONRequest(t, server, http.MethodPost, "/v1/edge/heartbeat?token=edge-secret", "", map[string]any{"edge_id": instance.EdgeID, "edge_group_id": instance.EdgeGroupID, "slot": instance.Slot, "instance_uid": instance.InstanceUID, "release_epoch": instance.ReleaseEpoch, "status": model.EdgeHealthHealthy, "healthy": true, "tls_status": model.EdgeTLSStatusReady}, http.StatusOK)
 	after, _ := storeState.GetEdgeActivationState()
-	if after.Generation != before.Generation || after.Phase != before.Phase {
-		t.Fatalf("heartbeat promoted activation: before=%+v after=%+v", before, after)
-	}
+	testkit.Requiref(t, !(after.Generation != before.Generation || after.Phase != before.Phase), "heartbeat promoted activation: before=%+v after=%+v", before, after)
 }
 
 func activationAPIRequest(generation uint64, phase string, expected []model.EdgeExpectedInstance, epochs []model.EdgeActiveEpoch, apiGeneration string) model.EdgeActivationAdvance {

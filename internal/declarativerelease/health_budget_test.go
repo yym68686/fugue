@@ -3,6 +3,7 @@ package declarativerelease
 import (
 	"bytes"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"testing"
 )
 
@@ -30,12 +31,8 @@ func TestHealthBudgetIsBoundedAndCoveredByReleasePlan(t *testing.T) {
 	decoded, err := DecodeRegistry(bytes.NewReader(raw))
 	mustNoErr(t, err)
 	plan, err := boundPlan(decoded)
-	if err != nil || len(plan.Releases) != 1 || plan.Releases[0].Workload.HealthTimeoutSeconds != 240 || plan.PlanDigest == baseline.PlanDigest {
-		t.Fatal("health budget was lost or was not sealed by the plan", plan, err)
-	}
+	testkit.Require(t, !(err != nil || len(plan.Releases) != 1 || plan.Releases[0].Workload.HealthTimeoutSeconds != 240 || plan.PlanDigest == baseline.PlanDigest), "health budget was lost or was not sealed by the plan", plan, err)
 	registry.Components[0].Workload.HealthTimeoutSeconds = 0
 	raw, _ = json.Marshal(registry.Components[0].Workload)
-	if bytes.Contains(raw, []byte("healthTimeoutSeconds")) {
-		t.Fatal("omitted default changed historical workload serialization")
-	}
+	testkit.Require(t, !bytes.Contains(raw, []byte("healthTimeoutSeconds")), "omitted default changed historical workload serialization")
 }

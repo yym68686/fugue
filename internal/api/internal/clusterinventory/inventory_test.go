@@ -3,6 +3,7 @@ package clusterinventory
 import (
 	"context"
 	"errors"
+	"fugue/internal/testkit"
 	"maps"
 	"sync"
 	"testing"
@@ -14,20 +15,14 @@ func TestInventoryOwnsBothPublicationAndReadValues(t *testing.T) {
 	input := map[string]string{"node": "ready"}
 	supplied := func(context.Context) (map[string]string, error) { return input, nil }
 	loaded, err := inventory.Load(t.Context(), supplied)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	input["node"] = "changed by fetch consumer"
 	loaded["node"] = "changed by load consumer"
 	byGet, ok := inventory.Get()
-	if !ok || byGet["node"] != "ready" {
-		t.Fatalf("cache changed through a result or input alias: %v", byGet)
-	}
+	testkit.Requiref(t, !(!ok || byGet["node"] != "ready"), "cache changed through a result or input alias: %v", byGet)
 	byGet["node"] = "changed by get consumer"
 	byRead, err := inventory.Read(t.Context(), Source[map[string]string]{Fetch: supplied})
-	if err != nil || byRead["node"] != "ready" {
-		t.Fatalf("cache changed through Get: %v %v", byRead, err)
-	}
+	testkit.Requiref(t, !(err != nil || byRead["node"] != "ready"), "cache changed through Get: %v %v", byRead, err)
 	byRead["node"] = "changed by reader"
 	if current, _ := inventory.Get(); current["node"] != "ready" {
 		t.Fatalf("cache changed through Read: %v", current)
@@ -115,7 +110,5 @@ func TestWarmLoopWaitsForFirstRefreshToReportCancellation(t *testing.T) {
 	default:
 		t.Fatal("warm loop stopped before reporting the refresh error")
 	}
-	if inventory.HasSnapshot() {
-		t.Fatal("canceled refresh published a snapshot")
-	}
+	testkit.Require(t, !inventory.HasSnapshot(), "canceled refresh published a snapshot")
 }

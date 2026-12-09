@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestDeployBillingPreviewPostgresReadOnly(t *testing.T) {
@@ -32,9 +33,7 @@ func TestDeployBillingPreviewPostgresReadOnly(t *testing.T) {
 	if err := s.CheckDeployBilling(context.Background(), app.ID, spec); !errors.Is(err, ErrBillingBalanceDepleted) {
 		t.Fatal("read-only preview admitted unpaid resources", err)
 	}
-	if snapshot() != before {
-		t.Fatal("preview changed billing or operations")
-	}
+	testkit.Require(t, snapshot() == before, "preview changed billing or operations")
 	if _, err := s.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &spec}); !errors.Is(err, ErrBillingBalanceDepleted) {
 		t.Fatal("preview differs from admission", err)
 	}
@@ -43,9 +42,7 @@ func TestDeployBillingPreviewPostgresReadOnly(t *testing.T) {
 	}
 	before = snapshot()
 	mustNoErr(t, s.CheckDeployBilling(context.Background(), app.ID, spec))
-	if snapshot() != before {
-		t.Fatal("funded preview wrote billing")
-	}
+	testkit.Require(t, snapshot() == before, "funded preview wrote billing")
 	if _, err := s.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &spec}); err != nil {
 		t.Fatal(err)
 	}

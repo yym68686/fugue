@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestImageCandidateOperationsPostgresPreservesRepresentativesAndNull(t *testing.T) {
@@ -48,16 +49,10 @@ FROM fugue_operations o WHERE id=$1`, parent.ID, duplicate.ID, duplicate.Created
 		t.Fatalf("wrong SQL candidate projection: got=%+v want=%+v", got[app.ID], want)
 	}
 	foreign, err := s.ListImageCandidateOperationsByApps("foreign", false, []string{app.ID})
-	if err != nil || len(foreign) != 0 {
-		t.Fatal("tenant isolation failed")
-	}
+	testkit.Require(t, !(err != nil || len(foreign) != 0), "tenant isolation failed")
 	measured, stages, err := s.ListImageCandidateOperationsByAppsWithTiming(tenant.ID, false, []string{app.ID})
-	if err != nil || !reflect.DeepEqual(measured, got) {
-		t.Fatalf("timed projection changed candidates: %v", err)
-	}
-	if stages.Acquire <= 0 || stages.Query <= 0 || stages.Rows <= 0 || stages.Decode <= 0 {
-		t.Fatalf("missing disjoint timing stages: %+v", stages)
-	}
+	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(measured, got)), "timed projection changed candidates: %v", err)
+	testkit.Requiref(t, !(stages.Acquire <= 0 || stages.Query <= 0 || stages.Rows <= 0 || stages.Decode <= 0), "missing disjoint timing stages: %+v", stages)
 
 	// Both SQL-null removal and a legacy writer's subsequent update must remain
 	// transactional with the authoritative operation.

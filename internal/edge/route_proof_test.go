@@ -13,6 +13,7 @@ import (
 	"fugue/internal/originbinding"
 	"fugue/internal/routeprobe"
 	"fugue/internal/routeproof"
+	"fugue/internal/testkit"
 )
 
 func TestDirectOriginProofCannotOutliveSelectedGrants(t *testing.T) {
@@ -44,18 +45,14 @@ func TestDirectOriginProofCannotOutliveSelectedGrants(t *testing.T) {
 			res := httptest.NewRecorder()
 			service.ProxyHandler().ServeHTTP(res, req)
 			if scenario == "missing" || scenario == "expired" {
-				if res.Code != http.StatusServiceUnavailable || res.Header().Get(routeproof.AppTrafficHeader) != "" {
-					t.Fatal("an unusable direct grant attested serving", res)
-				}
+				testkit.Require(t, !(res.Code != http.StatusServiceUnavailable || res.Header().Get(routeproof.AppTrafficHeader) != ""), "an unusable direct grant attested serving", res)
 				return
 			}
 			want := bundle.ValidUntil
 			if scenario == "valid" {
 				want = route.Upstreams[0].OriginBinding.ValidUntil.Add(-originbinding.ClockMargin)
 			}
-			if res.Code != http.StatusNoContent || res.Header().Get(routeproof.ExpiryHeader) != want.Format(time.RFC3339Nano) {
-				t.Fatalf("incorrect proof status or lifetime, want expiry %s: %v", want, res)
-			}
+			testkit.Requiref(t, !(res.Code != http.StatusNoContent || res.Header().Get(routeproof.ExpiryHeader) != want.Format(time.RFC3339Nano)), "incorrect proof status or lifetime, want expiry %s: %v", want, res)
 		})
 	}
 }
@@ -99,15 +96,11 @@ func TestExcludedRouteProofCannotAuthorizeServingOrContactOrigin(t *testing.T) {
 			if scenario == "edge" || scenario == "group" {
 				proof, err := routeprobe.ParseResponse(w.Result(), r.Header.Get(routeproof.NonceHeader), time.Now())
 				digest, _ := routeproof.Digest(route)
-				if err != nil || proof.State != routeproof.StateExcluded || proof.Digest != digest || proof.AppTrafficDigest != "" {
-					t.Fatal("excluded proof differs", proof, err)
-				}
+				testkit.Require(t, !(err != nil || proof.State != routeproof.StateExcluded || proof.Digest != digest || proof.AppTrafficDigest != ""), "excluded proof differs", proof, err)
 			} else if w.Code != http.StatusServiceUnavailable || w.Header().Get(routeproof.DigestHeader) != "" {
 				t.Fatal("invalid exclusion obtained evidence", w)
 			}
-			if calls.Load() != 0 {
-				t.Fatal("exclusion proof reached origin")
-			}
+			testkit.Require(t, calls.Load() == 0, "exclusion proof reached origin")
 		})
 	}
 }
@@ -139,13 +132,9 @@ func TestRouteProofUsesLoadedPathAndNeverContactsOrigin(t *testing.T) {
 				t.Fatalf("%s=%s want %s", key, got, want)
 			}
 		}
-		if rec.Code != 204 || rec.Body.Len() != 0 || strings.Contains(rec.Header().Get(routeproof.DigestHeader), "credential") {
-			t.Fatal(rec)
-		}
+		testkit.Require(t, !(rec.Code != 204 || rec.Body.Len() != 0 || strings.Contains(rec.Header().Get(routeproof.DigestHeader), "credential")), rec)
 	}
-	if calls.Load() != 0 {
-		t.Fatal("proof reached origin")
-	}
+	testkit.Require(t, calls.Load() == 0, "proof reached origin")
 	rec := httptest.NewRecorder()
 	service.ProxyHandler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "https://app.example.test/", nil))
 	if calls.Load() != 1 || rec.Code != 200 || rec.Header().Get(routeproof.DigestHeader) != "" {
@@ -192,9 +181,7 @@ func TestRouteProofRejectsUnusableRoutesAndInvalidRequests(t *testing.T) {
 			service.recordSyncSuccess(bundle, "loaded", time.Now(), false)
 			rec := httptest.NewRecorder()
 			service.ProxyHandler().ServeHTTP(rec, req)
-			if rec.Code < 400 || rec.Header().Get(routeproof.DigestHeader) != "" || rec.Header().Get(routeproof.NonceHeader) != "" || rec.Header().Get(routeproof.ExpiryHeader) != "" {
-				t.Fatal("invalid request obtained evidence", rec)
-			}
+			testkit.Require(t, !(rec.Code < 400 || rec.Header().Get(routeproof.DigestHeader) != "" || rec.Header().Get(routeproof.NonceHeader) != "" || rec.Header().Get(routeproof.ExpiryHeader) != ""), "invalid request obtained evidence", rec)
 		})
 	}
 }
@@ -223,9 +210,7 @@ func TestRouteProofRejectsCandidateAndKeepsBundleExpiry(t *testing.T) {
 		}
 	}
 	loaded, _ := service.Bundle()
-	if loaded.Version != bundle.Version || !loaded.ValidUntil.Equal(expires) {
-		t.Fatal("probe changed serving bundle")
-	}
+	testkit.Require(t, !(loaded.Version != bundle.Version || !loaded.ValidUntil.Equal(expires)), "probe changed serving bundle")
 }
 
 func TestInactiveRouteProofRequiresExactLocalNonOriginState(t *testing.T) {
@@ -256,9 +241,7 @@ func TestInactiveRouteProofRequiresExactLocalNonOriginState(t *testing.T) {
 				s.ProxyHandler().ServeHTTP(w, r)
 				if name == "valid" {
 					want, _ := routeproof.Digest(b.Routes[0])
-					if w.Code != 204 || w.Header().Get(routeproof.StateHeader) != state || w.Header().Get(routeproof.DigestHeader) != want || w.Header().Get(routeproof.ExpiryHeader) != b.ValidUntil.UTC().Format(time.RFC3339Nano) {
-						t.Fatal(w)
-					}
+					testkit.Require(t, !(w.Code != 204 || w.Header().Get(routeproof.StateHeader) != state || w.Header().Get(routeproof.DigestHeader) != want || w.Header().Get(routeproof.ExpiryHeader) != b.ValidUntil.UTC().Format(time.RFC3339Nano)), w)
 				} else if w.Code < 400 || w.Header().Get(routeproof.DigestHeader) != "" || w.Header().Get(routeproof.StateHeader) != "" {
 					t.Fatal("invalid inactive proof accepted", w)
 				}

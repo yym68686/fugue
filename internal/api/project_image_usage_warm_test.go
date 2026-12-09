@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/appimages"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestSharedImageWarmPreservesTenantSnapshotsAndObservationTimes(t *testing.T) {
@@ -48,9 +49,7 @@ func TestSharedImageWarmPreservesTenantSnapshotsAndObservationTimes(t *testing.T
 	mustNoErr(t, server.refreshDistributedProjectImageUsageSnapshots(context.Background()))
 	for key, want := range baseline {
 		got, ok := server.projectImageUsageCache.Fresh(key)
-		if !ok || !reflect.DeepEqual(got, want) {
-			t.Fatalf("scope %v changed complete evidence: got=%+v want=%+v", key, got, want)
-		}
+		testkit.Requiref(t, !(!ok || !reflect.DeepEqual(got, want)), "scope %v changed complete evidence: got=%+v want=%+v", key, got, want)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -61,9 +60,7 @@ func TestSharedImageWarmPreservesTenantSnapshotsAndObservationTimes(t *testing.T
 		t.Fatalf("cancelled refresh continued: %v", err)
 	}
 	after, _ := server.projectImageUsageCache.Fresh(key)
-	if !reflect.DeepEqual(before, after) {
-		t.Fatal("cancelled refresh replaced data")
-	}
+	testkit.Require(t, reflect.DeepEqual(before, after), "cancelled refresh replaced data")
 	clock.Add(int64(31 * time.Second))
 	if _, ok := server.projectImageUsageCache.Fresh(key); ok {
 		t.Fatal("cancelled refresh extended freshness")

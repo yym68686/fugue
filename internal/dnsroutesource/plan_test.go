@@ -14,6 +14,7 @@ import (
 	"fugue/internal/platformsafety"
 	"fugue/internal/routeprobe"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 func TestSourcePlansPreserveDNSOwnershipAndFollowAuthorizedReleases(t *testing.T) {
@@ -29,21 +30,13 @@ func TestSourcePlansPreserveDNSOwnershipAndFollowAuthorizedReleases(t *testing.T
 			snapshot := celldns.SourceSnapshot(t, req, compiled.DNSArtifact, policies, activations, now)
 			original, _ := json.Marshal(snapshot)
 			plans, err := dnsroutesource.Build(compiled.DNSArtifact, snapshot, celldns.Keys(), now)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			after, _ := json.Marshal(snapshot)
-			if string(original) != string(after) {
-				t.Fatal("projection mutated signed source")
-			}
+			testkit.Require(t, string(original) == string(after), "projection mutated signed source")
 			chosen := plans.Choose(func(string) bool { return true })
 			plan, err := plans.Replay(chosen)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(plan.Records) == 0 || len(plan.Probes) == 0 {
-				t.Fatal("lost requirements")
-			}
+			testkit.NoErr(t, err)
+			testkit.Require(t, !(len(plan.Records) == 0 || len(plan.Probes) == 0), "lost requirements")
 			var hosts []string
 			for _, record := range plan.Records {
 				hosts = append(hosts, record.Hostname)
@@ -52,29 +45,21 @@ func TestSourcePlansPreserveDNSOwnershipAndFollowAuthorizedReleases(t *testing.T
 			for _, r := range plan.Records {
 				for _, target := range r.Targets {
 					for _, id := range target.ProbeIDs {
-						if !slices.Contains(dependencies[r.Hostname], id) {
-							t.Fatalf("record %s lost probe %s in scheduling dependencies", r.Hostname, id)
-						}
+						testkit.Requiref(t, slices.Contains(dependencies[r.Hostname], id), "record %s lost probe %s in scheduling dependencies", r.Hostname, id)
 					}
 				}
 			}
 			for _, r := range plan.Records {
-				if r.MinimumHealthyEdges < 2 || r.MinDistinctCells < 2 || len(r.Targets) != 2 {
-					t.Fatal("DNS ownership/quorum broadened", r)
-				}
+				testkit.Require(t, !(r.MinimumHealthyEdges < 2 || r.MinDistinctCells < 2 || len(r.Targets) != 2), "DNS ownership/quorum broadened", r)
 			}
 			for _, p := range plan.Probes {
 				proof := routeprobe.Proof{EdgeID: p.EdgeID, GroupID: p.EdgeGroupID, Digest: p.RouteDigest, TrafficRelease: plans.Bindings[p.CellPublicationDigest]}
 				if p.PreviousAuthority != nil {
 					proof.GroupID, proof.Digest = p.PreviousAuthority.EdgeGroupID, p.PreviousAuthority.RouteDigest
 				}
-				if !plans.Matches(p, proof) {
-					t.Fatal("exact authorized proof rejected")
-				}
+				testkit.Require(t, plans.Matches(p, proof), "exact authorized proof rejected")
 				proof.EdgeID = "foreign"
-				if plans.Matches(p, proof) {
-					t.Fatal("foreign edge admitted")
-				}
+				testkit.Require(t, !plans.Matches(p, proof), "foreign edge admitted")
 			}
 			// A new full fence from the same approved producer requires neither a DNS
 			// config edit nor a DNS code release, but the old fence no longer matches.
@@ -90,15 +75,9 @@ func TestSourcePlansPreserveDNSOwnershipAndFollowAuthorizedReleases(t *testing.T
 			}
 			next.SelectionDigest, _ = dnsroutesource.SelectionDigest(next)
 			newer, err := dnsroutesource.Build(compiled.DNSArtifact, next, celldns.Keys(), now)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !dnsroutesource.Monotonic(snapshot, next) || dnsroutesource.Monotonic(next, snapshot) {
-				t.Fatal("fence monotonicity violated")
-			}
-			if reflect.DeepEqual(plans.Bindings, newer.Bindings) {
-				t.Fatal("new release not bound")
-			}
+			testkit.NoErr(t, err)
+			testkit.Require(t, !(!dnsroutesource.Monotonic(snapshot, next) || dnsroutesource.Monotonic(next, snapshot)), "fence monotonicity violated")
+			testkit.Require(t, !reflect.DeepEqual(plans.Bindings, newer.Bindings), "new release not bound")
 			forged := clone(next)
 			forged.Scopes[0].Publications[0].ProducerPolicy.Provenance.Signature = "forged"
 			forged.SelectionDigest, _ = dnsroutesource.SelectionDigest(forged)
@@ -111,9 +90,7 @@ func TestSourcePlansPreserveDNSOwnershipAndFollowAuthorizedReleases(t *testing.T
 				t.Fatal("unapproved target selected")
 			}
 			for _, r := range plan.Records {
-				if !platformconfig.DNSReadinessQuorum(r, func(platformconfig.DNSReadinessTarget) bool { return true }) {
-					t.Fatal("physical quorum not preserved")
-				}
+				testkit.Require(t, platformconfig.DNSReadinessQuorum(r, func(platformconfig.DNSReadinessTarget) bool { return true }), "physical quorum not preserved")
 			}
 		})
 	}
@@ -138,9 +115,7 @@ func TestSourceLKGRequiresVerifiedUnexpiredFullAndCoherentTarget(t *testing.T) {
 	old.Release.VerificationState = model.PlatformArtifactVerificationStateVerified
 	old.Release.VerifiedLKGGeneration = a.Generation
 	lkg, err := platformsafety.SignPlatformLKGSnapshot(model.PlatformLKGSnapshot{ID: "source-lkg", ArtifactID: a.ID, ArtifactKind: a.ArtifactKind, Scope: a.Scope, ScopeKey: a.ScopeKey, SchemaVersion: a.SchemaVersion, Generation: a.Generation, GenerationSequence: a.GenerationSequence, ContentHash: a.ContentHash, ArtifactProvenance: a.Provenance, VerifiedByReleaseID: old.Release.ID, VerificationEvidenceHash: "sha256:" + strings.Repeat("a", 64), ExpiresAt: now.Add(time.Minute), CreatedAt: now, UpdatedAt: now}, celldns.Keys())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	old.LKG = &lkg
 	next := scope.Publications[0]
 	next.Release.ID += "-next"
@@ -151,21 +126,15 @@ func TestSourceLKGRequiresVerifiedUnexpiredFullAndCoherentTarget(t *testing.T) {
 	scope.Lanes[0].Version++
 	snapshot.SelectionDigest, _ = dnsroutesource.SelectionDigest(snapshot)
 	plans, err := dnsroutesource.Build(compiled.DNSArtifact, snapshot, celldns.Keys(), now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	chosen := plans.Choose(func(id string) bool {
 		p := plans.Probes[id]
 		return plans.Bindings[p.CellPublicationDigest].ReleaseID != next.Release.ID
 	})
 	plan, err := plans.Replay(chosen)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	for _, p := range plan.Probes {
-		if p.EdgeID == "edge-a" && plans.Bindings[p.CellPublicationDigest].ReleaseID != old.Release.ID {
-			t.Fatal("verified LKG not retained while candidate applies")
-		}
+		testkit.Require(t, !(p.EdgeID == "edge-a" && plans.Bindings[p.CellPublicationDigest].ReleaseID != old.Release.ID), "verified LKG not retained while candidate applies")
 	}
 	if _, err := dnsroutesource.Build(compiled.DNSArtifact, snapshot, celldns.Keys(), now.Add(2*time.Minute)); err == nil {
 		t.Fatal("expired LKG revived")
@@ -191,9 +160,7 @@ func TestApplicationGenerationChangeUsesNewAuthorizedRouteDigest(t *testing.T) {
 	now := time.Now().UTC()
 	snapshot := celldns.SourceSnapshot(t, req, compiled.DNSArtifact, policies, activations, now)
 	before, err := dnsroutesource.Build(compiled.DNSArtifact, snapshot, celldns.Keys(), now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	next := clone(snapshot)
 	pub := &next.Scopes[0].Publications[0]
 	var routes []platformconfig.CompiledRoute
@@ -219,9 +186,7 @@ func TestApplicationGenerationChangeUsesNewAuthorizedRouteDigest(t *testing.T) {
 	next.Scopes[0].Lanes[0].ActiveReleaseID = pub.Release.ID
 	next.SelectionDigest, _ = dnsroutesource.SelectionDigest(next)
 	after, err := dnsroutesource.Build(compiled.DNSArtifact, next, celldns.Keys(), now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	changed := false
 	for _, p := range before.Probes {
 		if p.EdgeID != "edge-a" {
@@ -231,13 +196,9 @@ func TestApplicationGenerationChangeUsesNewAuthorizedRouteDigest(t *testing.T) {
 			if n.EdgeID == p.EdgeID && n.Hostname == p.Hostname && n.Path == p.Path {
 				changed = changed || n.RouteDigest != p.RouteDigest
 				old := routeprobe.Proof{EdgeID: p.EdgeID, GroupID: p.EdgeGroupID, Digest: p.RouteDigest, TrafficRelease: before.Bindings[p.CellPublicationDigest]}
-				if after.Matches(n, old) {
-					t.Fatal("old deployment proof accepted for new generation")
-				}
+				testkit.Require(t, !after.Matches(n, old), "old deployment proof accepted for new generation")
 			}
 		}
 	}
-	if !changed {
-		t.Fatal("application deployment generation did not change required digest")
-	}
+	testkit.Require(t, changed, "application deployment generation did not change required digest")
 }

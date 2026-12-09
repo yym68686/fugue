@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestPlatformArtifactMetadataPreservesFullListing(t *testing.T) {
@@ -25,9 +26,7 @@ func verifyPlatformArtifactMetadata(t *testing.T, s *Store) {
 		input.Scope = model.PlatformArtifactScope{ScopeType: "global", Key: scope}
 		input.Content["diagnostic_payload"] = strings.Repeat("complete payload ", 10000)
 		artifact, created, err := s.EnsurePlatformArtifact(input)
-		if err != nil || !created {
-			t.Fatalf("create artifact: created=%v error=%v", created, err)
-		}
+		testkit.Requiref(t, !(err != nil || !created), "create artifact: created=%v error=%v", created, err)
 		t.Cleanup(func() {
 			if _, err := s.db.Exec(`DELETE FROM fugue_platform_artifacts WHERE id=$1`, artifact.ID); err != nil {
 				t.Error(err)
@@ -45,17 +44,11 @@ func verifyPlatformArtifactMetadata(t *testing.T, s *Store) {
 			t.Fatalf("full=%d metadata=%d", len(full), len(metadata))
 		}
 		for i, original := range full {
-			if original.Content["diagnostic_payload"] == nil {
-				t.Fatal("full listing lost content")
-			}
+			testkit.Require(t, original.Content["diagnostic_payload"] != nil, "full listing lost content")
 			original.Content = nil
-			if !reflect.DeepEqual(original, metadata[i]) {
-				t.Fatalf("metadata changed fields or ordering at row %d", i)
-			}
+			testkit.Requiref(t, reflect.DeepEqual(original, metadata[i]), "metadata changed fields or ordering at row %d", i)
 			detail, err := s.GetPlatformArtifact(original.ID)
-			if err != nil || detail.Content["diagnostic_payload"] == nil {
-				t.Fatalf("metadata read changed durable content: %v", err)
-			}
+			testkit.Requiref(t, !(err != nil || detail.Content["diagnostic_payload"] == nil), "metadata read changed durable content: %v", err)
 		}
 	}
 }

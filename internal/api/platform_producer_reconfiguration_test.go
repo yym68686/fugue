@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestProducerReconfigurationAPIRejectsNullAndForeignArtifactWithoutWrites(t *testing.T) {
@@ -25,7 +26,5 @@ func TestProducerReconfigurationAPIRejectsNullAndForeignArtifactWithoutWrites(t 
 	mustJSONRequest(t, s, http.MethodPost, path, tenant, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow", ProducerReconfiguration: &model.PlatformProducerReconfiguration{}}, http.StatusForbidden)
 	mustJSONRequest(t, s, http.MethodPost, path, tenant, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow", DNSPublicationPrecondition: &model.PlatformDNSPublicationPrecondition{}}, http.StatusForbidden)
 	ledger, err := st.ListPlatformReleaseMessages(artifact.ArtifactKind, artifact.ScopeKey, time.Time{}, 100)
-	if err != nil || len(ledger) != 0 {
-		t.Fatal("rejected requests wrote release messages", err)
-	}
+	testkit.Require(t, !(err != nil || len(ledger) != 0), "rejected requests wrote release messages", err)
 }

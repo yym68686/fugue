@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestExecutorReportsCleanupWithoutTakingOwnership(t *testing.T) {
@@ -38,9 +39,7 @@ func TestExecutorReportsCleanupWithoutTakingOwnership(t *testing.T) {
 			if (tc.pending && !errors.Is(err, ErrLonghornCleanupPending)) || (!tc.pending && err != nil) || sweeps != tc.wantSweep {
 				t.Fatalf("error=%v sweeps=%d, want pending=%t sweeps=%d", err, sweeps, tc.pending, tc.wantSweep)
 			}
-			if got["remaining_candidates"] != tc.count || got["truncated"] != (tc.count == 501) || countedAt.Before(start) || countedAt.After(time.Now().UTC()) {
-				t.Fatalf("unexpected report or selection: report=%+v countedAt=%v", got, countedAt)
-			}
+			testkit.Requiref(t, !(got["remaining_candidates"] != tc.count || got["truncated"] != (tc.count == 501) || countedAt.Before(start) || countedAt.After(time.Now().UTC())), "unexpected report or selection: report=%+v countedAt=%v", got, countedAt)
 		})
 	}
 }

@@ -1,18 +1,15 @@
 package observability
 
 import (
+	"fugue/internal/testkit"
 	"testing"
 	"time"
 )
 
 func TestConfigNormalizeKeepsObservabilityDisabledByDefault(t *testing.T) {
 	cfg := (Config{}).Normalize()
-	if cfg.Enabled {
-		t.Fatal("expected observability to be disabled by default")
-	}
-	if cfg.Retention != 24*time.Hour {
-		t.Fatalf("expected default retention to be 24h, got %s", cfg.Retention)
-	}
+	testkit.Require(t, !cfg.Enabled, "expected observability to be disabled by default")
+	testkit.Requiref(t, cfg.Retention == 24*time.Hour, "expected default retention to be 24h, got %s", cfg.Retention)
 	if cfg.Mode() != "disabled" {
 		t.Fatalf("expected disabled mode, got %s", cfg.Mode())
 	}
@@ -32,9 +29,7 @@ func TestLogLineLimitIsIndependentAndBounded(t *testing.T) {
 			want = 4 << 20
 		}
 		want = min(want, 8<<20)
-		if cfg.MaxPayloadBytes != 1024 || cfg.KubernetesLogMaxLineBytes != want {
-			t.Fatalf("unbounded/coupled limits: %+v", cfg)
-		}
+		testkit.Requiref(t, !(cfg.MaxPayloadBytes != 1024 || cfg.KubernetesLogMaxLineBytes != want), "unbounded/coupled limits: %+v", cfg)
 	}
 }
 
@@ -130,28 +125,16 @@ func TestConfigStatusDoesNotExposeBackendSecrets(t *testing.T) {
 		Identity:                       Identity{TenantID: "tenant_123", Component: "runtime"},
 	}.Normalize()
 	status := cfg.Status()
-	if !status.Enabled || !status.MetricsConfigured || !status.MetricsQueryConfigured || !status.LogsConfigured || !status.AnalyticsConfigured || !status.OTLPConfigured {
-		t.Fatalf("expected all exporters to be marked configured, got %+v", status)
-	}
-	if !status.RuntimeLogPipelineConfigured || !status.PrometheusScrapeConfigured || !status.IdentityConfigured {
-		t.Fatalf("expected input pipelines and identity to be marked configured, got %+v", status)
-	}
-	if !status.KubernetesLogsConfigured {
-		t.Fatalf("expected Kubernetes log pipeline to be marked configured, got %+v", status)
-	}
-	if status.Retention != "24h0m0s" {
-		t.Fatalf("expected normalized retention, got %s", status.Retention)
-	}
+	testkit.Requiref(t, !(!status.Enabled || !status.MetricsConfigured || !status.MetricsQueryConfigured || !status.LogsConfigured || !status.AnalyticsConfigured || !status.OTLPConfigured), "expected all exporters to be marked configured, got %+v", status)
+	testkit.Requiref(t, !(!status.RuntimeLogPipelineConfigured || !status.PrometheusScrapeConfigured || !status.IdentityConfigured), "expected input pipelines and identity to be marked configured, got %+v", status)
+	testkit.Requiref(t, status.KubernetesLogsConfigured, "expected Kubernetes log pipeline to be marked configured, got %+v", status)
+	testkit.Requiref(t, status.Retention == "24h0m0s", "expected normalized retention, got %s", status.Retention)
 	if len(status.Exporters) != 3 {
 		t.Fatalf("expected implemented exporter names only, got %+v", status.Exporters)
 	}
-	if status.Exporters[0] != "analytics" || status.Exporters[1] != "logs" || status.Exporters[2] != "metrics" {
-		t.Fatalf("unexpected implemented exporters: %+v", status.Exporters)
-	}
+	testkit.Requiref(t, !(status.Exporters[0] != "analytics" || status.Exporters[1] != "logs" || status.Exporters[2] != "metrics"), "unexpected implemented exporters: %+v", status.Exporters)
 	backends := cfg.Backends()
-	if len(backends) != 4 || backends[0] != "analytics" || backends[1] != "logs" || backends[2] != "metrics" || backends[3] != "otlp" {
-		t.Fatalf("unexpected configured backends: %+v", backends)
-	}
+	testkit.Requiref(t, !(len(backends) != 4 || backends[0] != "analytics" || backends[1] != "logs" || backends[2] != "metrics" || backends[3] != "otlp"), "unexpected configured backends: %+v", backends)
 }
 
 func TestConfigBackendsIncludeMetricsQueryWithoutExporter(t *testing.T) {
@@ -163,9 +146,7 @@ func TestConfigBackendsIncludeMetricsQueryWithoutExporter(t *testing.T) {
 		t.Fatalf("metrics query URL should not be treated as a write exporter: %+v", cfg.Exporters())
 	}
 	backends := cfg.Backends()
-	if len(backends) != 1 || backends[0] != "metrics" {
-		t.Fatalf("expected metrics backend from query URL, got %+v", backends)
-	}
+	testkit.Requiref(t, !(len(backends) != 1 || backends[0] != "metrics"), "expected metrics backend from query URL, got %+v", backends)
 }
 
 func TestConfigNormalizesQuotaAndRetentionPolicies(t *testing.T) {
@@ -184,12 +165,8 @@ func TestConfigNormalizesQuotaAndRetentionPolicies(t *testing.T) {
 		},
 	}.Normalize()
 
-	if cfg.TenantEventQuotaPerMinute != 0 {
-		t.Fatalf("expected negative tenant quota to be disabled, got %d", cfg.TenantEventQuotaPerMinute)
-	}
-	if cfg.AppEventQuotaPerMinute != 50 {
-		t.Fatalf("expected app quota to be retained, got %d", cfg.AppEventQuotaPerMinute)
-	}
+	testkit.Requiref(t, cfg.TenantEventQuotaPerMinute == 0, "expected negative tenant quota to be disabled, got %d", cfg.TenantEventQuotaPerMinute)
+	testkit.Requiref(t, cfg.AppEventQuotaPerMinute == 50, "expected app quota to be retained, got %d", cfg.AppEventQuotaPerMinute)
 	if got := cfg.TenantEventQuotaFor("tenant_a"); got != 10 {
 		t.Fatalf("expected tenant override quota, got %d", got)
 	}
@@ -203,9 +180,7 @@ func TestConfigNormalizesQuotaAndRetentionPolicies(t *testing.T) {
 		t.Fatalf("expected invalid app retention override to fall back, got %s", got)
 	}
 	status := cfg.Status()
-	if status.TenantEventQuotaOverrideCount != 1 || status.AppRetentionOverrideCount != 1 {
-		t.Fatalf("expected policy override counts in status, got %+v", status)
-	}
+	testkit.Requiref(t, !(status.TenantEventQuotaOverrideCount != 1 || status.AppRetentionOverrideCount != 1), "expected policy override counts in status, got %+v", status)
 }
 
 func TestConfigModeTreatsMetricsAsBaselineExporter(t *testing.T) {

@@ -1,6 +1,7 @@
 package model
 
 import "testing"
+import "fugue/internal/testkit"
 
 func TestRolloutConstraintPolicyRejectsMixedExecutableChanges(t *testing.T) {
 	for _, scenario := range []string{"gate", "canary", "retention", "image", "env", "replicas", "source", "origin", "mode", "disable", "unchanged", "invalid"} {
@@ -40,9 +41,7 @@ func TestRolloutConstraintPolicyRejectsMixedExecutableChanges(t *testing.T) {
 			if got := RolloutConstraintPolicyOnlyChange(current, op); got != want {
 				t.Fatalf("classification=%v want=%v", got, want)
 			}
-			if current.Continuity.ZeroDowntime.Gate != nil {
-				t.Fatal("changed source policy")
-			}
+			testkit.Require(t, current.Continuity.ZeroDowntime.Gate == nil, "changed source policy")
 		})
 	}
 }

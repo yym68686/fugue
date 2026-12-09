@@ -14,6 +14,7 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/servingidentity"
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -132,9 +133,7 @@ func newFixture(t *testing.T, dns bool) *fixture {
 		svc.Annotations["transport.fugue.dev/phase"] = "serving"
 	}
 	digest, err := platformconfig.Digest(projection)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	svc.Annotations["transport.fugue.dev/digest"] = digest
 	node := corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: nodeName, UID: "node-uid", ResourceVersion: "14"},
 		Status: corev1.NodeStatus{Addresses: []corev1.NodeAddress{{Type: corev1.NodeExternalIP, Address: publicIP}}}}
@@ -193,9 +192,7 @@ func TestReadFrontBindsToTheSelectedServingPod(t *testing.T) {
 			calls := 0
 			r := f.reader(diagnosticStub{front: func(ep observationdiagnostics.Endpoint, batch *frontnetwork.PassiveBatch) error {
 				calls++
-				if ep != expectedTarget(observationdiagnostics.Front) {
-					t.Errorf("read not bound to serving Pod: %+v", ep)
-				}
+				testkit.Checkf(t, ep == expectedTarget(observationdiagnostics.Front), "read not bound to serving Pod: %+v", ep)
 				*batch = frontnetwork.PassiveBatch{Schema: frontnetwork.PassiveSchema, EdgeID: nodeName, GroupID: "group-a", Samples: []model.EdgeClientNetworkSample{}}
 				if tt.next != nil {
 					tt.next(f)
@@ -206,9 +203,7 @@ func TestReadFrontBindsToTheSelectedServingPod(t *testing.T) {
 			if !errors.Is(err, tt.want) || tt.before != nil && calls != 0 || tt.before == nil && calls != 1 {
 				t.Fatalf("read error = %v, calls = %d; want error %v", err, calls, tt.want)
 			}
-			if tt.want == nil && (got.Status != "ready" || got.Identity.Backend.PodUID != "pod-uid" || got.Identity.Backend.EndpointsDigest == "") {
-				t.Fatalf("missing bound result: %+v", got)
-			}
+			testkit.Requiref(t, !(tt.want == nil && (got.Status != "ready" || got.Identity.Backend.PodUID != "pod-uid" || got.Identity.Backend.EndpointsDigest == "")), "missing bound result: %+v", got)
 		})
 	}
 }
@@ -257,9 +252,7 @@ func TestReadDNSRequiresFreshConsumerAndStableServingMetadata(t *testing.T) {
 			calls := 0
 			r := f.reader(diagnosticStub{dns: func(ep observationdiagnostics.Endpoint, s *dnsserver.DNSDecisionSnapshot) error {
 				calls++
-				if ep != expectedTarget(observationdiagnostics.DNS) {
-					t.Errorf("read not bound to serving Pod: %+v", ep)
-				}
+				testkit.Checkf(t, ep == expectedTarget(observationdiagnostics.DNS), "read not bound to serving Pod: %+v", ep)
 				*s = dnsserver.DNSDecisionSnapshot{NodeID: nodeName, ProcessID: "process-1"}
 				if tt.during != nil {
 					tt.during(f, s)

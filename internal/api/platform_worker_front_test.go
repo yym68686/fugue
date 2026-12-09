@@ -17,6 +17,7 @@ import (
 	"fugue/internal/schemamigrate"
 	"fugue/internal/store"
 
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -24,15 +25,11 @@ import (
 func TestParseWorkerFrontBindings(t *testing.T) {
 	valid := `[{"node":"node-a","service_uid":"12345678-1234-4234-8234-123456789abc"}]`
 	got, err := ParseWorkerFrontBindings(valid)
-	if err != nil || got["node-a"].uid == "" || got["node-a"].staged {
-		t.Fatal(got, err)
-	}
+	testkit.Require(t, !(err != nil || got["node-a"].uid == "" || got["node-a"].staged), got, err)
 	withMode := func(mode string) string { return strings.TrimSuffix(valid, "}]") + `,"mode":` + mode + "}]" }
 	for _, mode := range []string{"staged", "active"} {
 		got, err := ParseWorkerFrontBindings(withMode(`"` + mode + `"`))
-		if err != nil || got["node-a"].uid == "" || got["node-a"].staged != (mode == "staged") {
-			t.Fatalf("explicit %s was not preserved: %v, %v", mode, got, err)
-		}
+		testkit.Requiref(t, !(err != nil || got["node-a"].uid == "" || got["node-a"].staged != (mode == "staged")), "explicit %s was not preserved: %v, %v", mode, got, err)
 	}
 	for _, raw := range []string{
 		`[{"node":"node-a","service_uid":"12345678-1234-4234-8234-123456789abc"},{"node":"node-a","service_uid":"22345678-1234-4234-8234-123456789abc"}]`,
@@ -104,9 +101,7 @@ func TestPhysicalWorkerReporterRequiresSelectedLiveOwner(t *testing.T) {
 				want = http.StatusConflict
 			}
 			_, status := physicalWorkerOwner(front, h, pods, claims, positive)
-			if status != want {
-				t.Fatalf("status %d, want %d", status, want)
-			}
+			testkit.Requiref(t, status == want, "status %d, want %d", status, want)
 		})
 	}
 }
@@ -125,9 +120,7 @@ func TestStagedWorkerFrontCanResumeAfterFirstFence(t *testing.T) {
 		t.Skip("requires disposable PostgreSQL")
 	}
 	u, err := url.Parse(dsn)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.HasPrefix(u.Path, "/fugue_test") {
-		t.Fatal("requires a disposable loopback database")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.HasPrefix(u.Path, "/fugue_test")), "requires a disposable loopback database")
 	testPhysicalWorkerTransport(t, "staged", dsn)
 }
 
@@ -194,9 +187,7 @@ func testPhysicalWorkerTransport(t *testing.T, scenario, dsn string) {
 			http.NotFound(w, r)
 			return
 		}
-		if r.Method != "GET" {
-			t.Errorf("mutation %s", r.Method)
-		}
+		testkit.Checkf(t, r.Method == "GET", "mutation %s", r.Method)
 		if err := json.NewEncoder(w).Encode(reply); err != nil {
 			t.Error(err)
 		}

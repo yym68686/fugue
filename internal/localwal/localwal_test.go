@@ -1,6 +1,7 @@
 package localwal
 
 import (
+	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,18 +16,14 @@ func TestAppendAndReadAll(t *testing.T) {
 		"route_generation": "routegen_1",
 		"reason":           "control_plane_read_failed",
 	}, "routegen_1", &expires, now)
-	if err != nil {
-		t.Fatalf("new record: %v", err)
-	}
+	testkit.NoErrf(t, err, "new record: %v", err)
 	record.SafetyClass = "observe_only"
 	path := filepath.Join(t.TempDir(), "autonomy.wal")
 	if err := Append(path, record); err != nil {
 		t.Fatalf("append record: %v", err)
 	}
 	records, err := ReadAll(path)
-	if err != nil {
-		t.Fatalf("read wal: %v", err)
-	}
+	testkit.NoErrf(t, err, "read wal: %v", err)
 	if len(records) != 1 {
 		t.Fatalf("expected 1 record, got %d", len(records))
 	}
@@ -41,9 +38,7 @@ func TestAppendAndReadAll(t *testing.T) {
 func TestReadAllRejectsEvidenceHashMismatch(t *testing.T) {
 	now := time.Date(2026, 7, 9, 10, 0, 0, 0, time.UTC)
 	record, err := NewRecord("dns-server", "dns-1", "temporary_filter", map[string]string{"edge_id": "edge-a"}, "dnsgen_1", nil, now)
-	if err != nil {
-		t.Fatalf("new record: %v", err)
-	}
+	testkit.NoErrf(t, err, "new record: %v", err)
 	path := filepath.Join(t.TempDir(), "autonomy.wal")
 	if err := Append(path, record); err != nil {
 		t.Fatalf("append record: %v", err)
@@ -61,16 +56,10 @@ func TestReadAllRejectsEvidenceHashMismatch(t *testing.T) {
 func TestSignAndVerifyRecord(t *testing.T) {
 	now := time.Date(2026, 7, 9, 10, 0, 0, 0, time.UTC)
 	record, err := NewRecord("edge-worker", "edge-1", "serve_lkg", map[string]string{"generation": "routegen_1"}, "routegen_1", nil, now)
-	if err != nil {
-		t.Fatalf("new record: %v", err)
-	}
+	testkit.NoErrf(t, err, "new record: %v", err)
 	signed, err := SignRecord(record, "node-identity:edge-1", []byte("secret"))
-	if err != nil {
-		t.Fatalf("sign record: %v", err)
-	}
-	if signed.Signer == "" || signed.Signature == "" {
-		t.Fatalf("expected signer and signature, got %+v", signed)
-	}
+	testkit.NoErrf(t, err, "sign record: %v", err)
+	testkit.Requiref(t, !(signed.Signer == "" || signed.Signature == ""), "expected signer and signature, got %+v", signed)
 	if err := VerifyRecord(signed, []byte("secret")); err != nil {
 		t.Fatalf("verify record: %v", err)
 	}
@@ -83,9 +72,7 @@ func TestSignAndVerifyRecord(t *testing.T) {
 func mustReadFile(t *testing.T, path string) string {
 	t.Helper()
 	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read file: %v", err)
-	}
+	testkit.NoErrf(t, err, "read file: %v", err)
 	return string(data)
 }
 

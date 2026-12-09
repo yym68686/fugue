@@ -2,6 +2,7 @@ package api
 
 import (
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"testing"
 )
@@ -16,8 +17,6 @@ func TestPlatformArtifactListAcceptsExactGenerationFilter(t *testing.T) {
 	response := mustJSONRequest(t, server, http.MethodGet, path, admin, nil, http.StatusOK)
 	var result model.PlatformArtifactListResponse
 	mustDecodeJSON(t, response, &result)
-	if len(result.Artifacts) != 1 || result.Artifacts[0].Generation != "target-generation" || result.Artifacts[0].Content["fixture"] != "target-generation" {
-		t.Fatal("generation query was ignored or full content lost")
-	}
+	testkit.Require(t, !(len(result.Artifacts) != 1 || result.Artifacts[0].Generation != "target-generation" || result.Artifacts[0].Content["fixture"] != "target-generation"), "generation query was ignored or full content lost")
 	response = mustJSONRequest(t, server, http.MethodGet, path, tenant, nil, http.StatusForbidden)
 }

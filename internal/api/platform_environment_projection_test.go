@@ -12,6 +12,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
+	"fugue/internal/testkit"
 )
 
 func TestImportedEnvironmentMatchesLegacyRouteAndDNSProjection(t *testing.T) {
@@ -42,9 +43,7 @@ func TestImportedEnvironmentMatchesLegacyRouteAndDNSProjection(t *testing.T) {
 	mustNoErr(t, err)
 	pinnedCapture, err := server.capturePlatformIntentWithStatic(context.Background(), platformProducerPrincipal(), static)
 	mustNoErr(t, err)
-	if !reflect.DeepEqual(legacyCapture.Intent, pinnedCapture.Intent) || !reflect.DeepEqual(legacyCapture.Policy, pinnedCapture.Policy) || !reflect.DeepEqual(legacyCapture.DNSExclusions, pinnedCapture.DNSExclusions) {
-		t.Fatal("pinned import changed legacy desired semantics")
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(legacyCapture.Intent, pinnedCapture.Intent) || !reflect.DeepEqual(legacyCapture.Policy, pinnedCapture.Policy) || !reflect.DeepEqual(legacyCapture.DNSExclusions, pinnedCapture.DNSExclusions)), "pinned import changed legacy desired semantics")
 	response := performJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/compile", admin, platformConfigCompileRequest{
 		Intent: imported.Intent, Policy: platformconfig.PolicySnapshot{Generation: "migration-policy", MinimumHealthyEdges: 2},
 	})
@@ -53,17 +52,13 @@ func TestImportedEnvironmentMatchesLegacyRouteAndDNSProjection(t *testing.T) {
 	mustDecodeJSON(t, response, &compiled)
 	seedVerifiedPlatformArtifactAPI(t, server, admin, compiled.RouteArtifact.ID)
 	snapshot, found, err := server.edgeRouteIntentSnapshotFromVerifiedArtifact()
-	if err != nil || !found {
-		t.Fatalf("verified projection: found=%v err=%v", found, err)
-	}
+	testkit.Requiref(t, !(err != nil || !found), "verified projection: found=%v err=%v", found, err)
 	byHost := map[string]model.EdgeRouteIntent{}
 	for _, route := range snapshot.Routes {
 		byHost[route.Hostname] = route
 	}
 	legacy := parsePlatformRoutes(routesJSON, nil)
-	if len(legacy) != len(snapshot.Routes) {
-		t.Fatal("route inventory changed")
-	}
+	testkit.Require(t, len(legacy) == len(snapshot.Routes), "route inventory changed")
 	for _, route := range legacy {
 		want := edgeRouteIntentFromPlatformRoute(route)
 		want.MinHealthyEdgeNodes = 2 // Explicit changeable policy applies to both paths.
@@ -76,39 +71,29 @@ func TestImportedEnvironmentMatchesLegacyRouteAndDNSProjection(t *testing.T) {
 		}
 	}
 	for _, route := range imported.Intent.Routes {
-		if route.Hostname == "api.example" && (route.Kind != "control-plane-api" || route.EdgeGroupMode != "region_aware" || route.TTL != 60) {
-			t.Fatalf("lost platform metadata: %+v", route)
-		}
+		testkit.Requiref(t, !(route.Hostname == "api.example" && (route.Kind != "control-plane-api" || route.EdgeGroupMode != "region_aware" || route.TTL != 60)), "lost platform metadata: %+v", route)
 	}
 	legacyDNS := parseEdgeDNSStaticRecords(dnsJSON, nil)
 	raw, err := json.Marshal(compiled.DNSArtifact.Content["records"])
 	mustNoErr(t, err)
 	var records []platformconfig.DNSIntent
 	mustNoErr(t, json.Unmarshal(raw, &records))
-	if len(records) != len(legacyDNS) {
-		t.Fatal("DNS inventory changed")
-	}
+	testkit.Require(t, len(records) == len(legacyDNS), "DNS inventory changed")
 	for _, expected := range legacyDNS {
 		found := false
 		for _, got := range records {
 			if got.Hostname == expected.Name && got.Type == expected.Type {
 				found = true
-				if !reflect.DeepEqual(got.Values, expected.Values) || got.TTL != expected.TTL || got.RecordKind != expected.RecordKind || got.Status != expected.Status {
-					t.Fatalf("DNS semantics changed: %+v != %+v", got, expected)
-				}
+				testkit.Requiref(t, !(!reflect.DeepEqual(got.Values, expected.Values) || got.TTL != expected.TTL || got.RecordKind != expected.RecordKind || got.Status != expected.Status), "DNS semantics changed: %+v != %+v", got, expected)
 			}
 		}
-		if !found {
-			t.Fatalf("lost DNS record: %+v", expected)
-		}
+		testkit.Requiref(t, found, "lost DNS record: %+v", expected)
 	}
 	// Compiler lineage must remain replayable with the imported snapshot.
 	first, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: imported.Intent, Policy: platformconfig.PolicySnapshot{Generation: "policy"}, CreatedAt: time.Now()})
 	mustNoErr(t, err)
 	second, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: imported.Intent, Policy: platformconfig.PolicySnapshot{Generation: "policy"}, CreatedAt: time.Now().Add(time.Hour)})
-	if err != nil || !reflect.DeepEqual(first.RouteArtifact.Content, second.RouteArtifact.Content) {
-		t.Fatal("compiler replay changed imported route content")
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(first.RouteArtifact.Content, second.RouteArtifact.Content)), "compiler replay changed imported route content")
 }
 
 func TestStaticTopologySurvivesProducerProjection(t *testing.T) {

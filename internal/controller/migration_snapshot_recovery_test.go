@@ -4,6 +4,7 @@ import (
 	"context"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 	"testing"
 	"time"
 )
@@ -26,9 +27,7 @@ func TestMigrationSnapshotRecoveryIncludesRunningRollbackAndFailedRetry(t *testi
 			op, err := st.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeMigrate, SourceRuntimeID: source.ID, TargetRuntimeID: target.ID, DesiredSpec: &next.Spec})
 			mustNoErr(t, err)
 			op, claimed, err := st.TryClaimPendingOperation(op.ID)
-			if err != nil || !claimed {
-				t.Fatal(err, claimed)
-			}
+			testkit.Require(t, !(err != nil || !claimed), err, claimed)
 			started := op.CreatedAt
 			if op.StartedAt != nil {
 				started = *op.StartedAt
@@ -74,9 +73,7 @@ func TestMigrationSnapshotRecoveryIncludesRunningRollbackAndFailedRetry(t *testi
 				oldPod := readyTemplatePod("old-ready", previous, kubeResourceRequirements{})
 				client := managedAppLiveGuardClientWithPods(t, managed, live, true, true, []kubePod{oldPod}, nil)
 				got, err := svc.prepareManagedAppReconcileRolloutWithEvidence(ctx, client, managed.Metadata.Namespace, managed, app, model.OperationTypeMigrate, runtime.SchedulingForRuntime(source))
-				if err != nil || got.Spec.RuntimeID != source.ID {
-					t.Fatal("active migration rollback cannot reuse the exact ready old cohort", err)
-				}
+				testkit.Require(t, !(err != nil || got.Spec.RuntimeID != source.ID), "active migration rollback cannot reuse the exact ready old cohort", err)
 			}
 			managed.Status.PendingReleaseStartedAt = started.Add(-time.Hour).Format(time.RFC3339Nano)
 			if _, ok, err := svc.recoverManagedAppPendingDeploySnapshot(ctx, managed, app, key); err != nil || ok {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"testing"
 	"time"
 )
@@ -18,17 +19,11 @@ func TestDataGCReferencesFenceWritersAndPreserveExpiredAuthorization(t *testing.
 	_, err = s.CreateDataTransfer(model.DataTransfer{WorkspaceID: w.ID, Direction: "upload", Status: "running", Manifest: manifest, ExpiresAt: &expired})
 	mustNoErr(t, err)
 	refs, err := s.ListDataGCReferences(context.Background())
-	if err != nil || len(refs) == 0 {
-		t.Fatalf("expired authorization lost live references: %+v %v", refs, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(refs) == 0), "expired authorization lost live references: %+v %v", refs, err)
 	acquired, err := s.WithAdvisoryLock(context.Background(), DataReferenceLock, func() error {
 		_, e := s.CreateDataSnapshot(model.DataSnapshot{WorkspaceID: w.ID, Version: "one", Manifest: manifest})
-		if !errors.Is(e, ErrConflict) {
-			t.Fatalf("writer bypassed GC fence: %v", e)
-		}
+		testkit.Requiref(t, errors.Is(e, ErrConflict), "writer bypassed GC fence: %v", e)
 		return nil
 	})
-	if !acquired || err != nil {
-		t.Fatal(acquired, err)
-	}
+	testkit.Require(t, !(!acquired || err != nil), acquired, err)
 }

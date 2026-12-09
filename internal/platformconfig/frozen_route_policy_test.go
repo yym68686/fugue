@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func frozenRouteFixture() (model.PlatformArtifact, PolicySnapshot) {
@@ -31,9 +32,7 @@ func TestFrozenRoutePolicyDecodesOnceAcrossConcurrentHostnames(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			out, err := project(artifact)
-			if err != nil || len(out.Routes) != 1 {
-				t.Error("valid route rejected", err)
-			}
+			testkit.Check(t, !(err != nil || len(out.Routes) != 1), "valid route rejected", err)
 		}()
 	}
 	wg.Wait()
@@ -81,9 +80,7 @@ func TestFrozenRoutePolicyMatchesOrdinaryValidationAndErrorOrder(t *testing.T) {
 			project := NewFrozenPolicyRouteProjector(policy)
 			for range 2 {
 				got, err := project(artifact)
-				if !reflect.DeepEqual(got, want) || fmt.Sprint(err) != fmt.Sprint(wantErr) {
-					t.Fatal("frozen policy changed validation", got, err, want, wantErr)
-				}
+				testkit.Require(t, !(!reflect.DeepEqual(got, want) || fmt.Sprint(err) != fmt.Sprint(wantErr)), "frozen policy changed validation", got, err, want, wantErr)
 			}
 		})
 	}
@@ -97,17 +94,13 @@ func TestFrozenRoutePolicyOwnsSnapshotAndRejectsMixedPolicy(t *testing.T) {
 	policy.CanaryWeights[0] = 101
 	policy.MinimumHealthyEdges = 3
 	first, err := project(artifact)
-	if err != nil || first.Routes[0].MinHealthyEdgeNodes != 2 {
-		t.Fatal("original policy was not detached", first, err)
-	}
+	testkit.Require(t, !(err != nil || first.Routes[0].MinHealthyEdgeNodes != 2), "original policy was not detached", first, err)
 	if _, err := NewFrozenPolicyRouteProjector(policy)(artifact); err == nil {
 		t.Fatal("new invalid policy reused prior validation")
 	}
 	first.Routes[0].Hostname = "changed.example.test"
 	second, err := project(artifact)
-	if err != nil || second.Routes[0].Hostname != "app.example.test" {
-		t.Fatal("returned route aliases subsequent result", second, err)
-	}
+	testkit.Require(t, !(err != nil || second.Routes[0].Hostname != "app.example.test"), "returned route aliases subsequent result", second, err)
 	artifact.Content["policy"] = nil
 	if _, err := project(artifact); err == nil {
 		t.Fatal("artifact policy silently overridden")
@@ -158,9 +151,7 @@ func TestOrdinaryRouteProjectionPreservesPolicyLookupAfterRouteEncoding(t *testi
 			}
 			artifact.Content["routes"] = policyChangingRouteJSON{content: artifact.Content, policy: invalid, remove: mode == "remove", raw: raw}
 			_, err = ProjectRouteArtifact(artifact)
-			if (err == nil) != (mode == "remove") {
-				t.Fatal("ordinary entry point read policy before route encoding", mode, err)
-			}
+			testkit.Require(t, (err == nil) == (mode == "remove"), "ordinary entry point read policy before route encoding", mode, err)
 		})
 	}
 }

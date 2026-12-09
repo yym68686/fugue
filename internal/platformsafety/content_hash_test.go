@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/bundleauth"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestContentHashCachePreservesJSONEncoding(t *testing.T) {
@@ -24,21 +25,15 @@ func TestContentHashCachePreservesJSONEncoding(t *testing.T) {
 			}
 		}
 	}
-	if cache.digest(nil) != "" {
-		t.Fatal("nil artifact content accepted")
-	}
+	testkit.Require(t, cache.digest(nil) == "", "nil artifact content accepted")
 	cyclic := map[string]any{}
 	cyclic["self"] = cyclic
-	if cache.digest(cyclic) != "" {
-		t.Fatal("cycle accepted")
-	}
+	testkit.Require(t, cache.digest(cyclic) == "", "cycle accepted")
 	deep := map[string]any{"leaf": strings.Repeat("x", 4096)}
 	for i := 0; i < 150; i++ {
 		deep = map[string]any{"nested": deep}
 	}
-	if cache.digest(deep) != canonicalArtifactContentHash(deep) {
-		t.Fatal("deep valid JSON did not use compatible fallback")
-	}
+	testkit.Require(t, cache.digest(deep) == canonicalArtifactContentHash(deep), "deep valid JSON did not use compatible fallback")
 }
 
 func TestContentFingerprintIsUnambiguousAndOrderIndependent(t *testing.T) {
@@ -46,16 +41,12 @@ func TestContentFingerprintIsUnambiguousAndOrderIndependent(t *testing.T) {
 	seen := map[[32]byte]bool{}
 	for _, value := range values {
 		key, _, ok := fingerprintContent(map[string]any{"v": value})
-		if !ok || seen[key] {
-			t.Fatalf("ambiguous fingerprint for %#v", value)
-		}
+		testkit.Requiref(t, !(!ok || seen[key]), "ambiguous fingerprint for %#v", value)
 		seen[key] = true
 	}
 	a, _, _ := fingerprintContent(map[string]any{"a": float64(1), "b": []any{true, "x"}})
 	b, _, _ := fingerprintContent(map[string]any{"b": []any{true, "x"}, "a": float64(1)})
-	if a != b {
-		t.Fatal("map insertion order changed the fingerprint")
-	}
+	testkit.Require(t, a == b, "map insertion order changed the fingerprint")
 }
 
 func TestContentHashCacheDoesNotCacheIntegrityAuthority(t *testing.T) {
@@ -64,9 +55,7 @@ func TestContentHashCacheDoesNotCacheIntegrityAuthority(t *testing.T) {
 			artifact := testSignedPlatformArtifact(t, map[string]any{"payload": strings.Repeat("x", 4096), "nested": map[string]any{"enabled": true}, "array": []any{"a", "b"}})
 			keys := testPlatformSafetyKeyring()
 			for i := 0; i < 2; i++ {
-				if !EvaluateArtifactIntegrity(artifact, keys).Pass {
-					t.Fatal("valid artifact rejected")
-				}
+				testkit.Require(t, EvaluateArtifactIntegrity(artifact, keys).Pass, "valid artifact rejected")
 			}
 			switch change {
 			case "nested content":
@@ -88,9 +77,7 @@ func TestContentHashCacheDoesNotCacheIntegrityAuthority(t *testing.T) {
 				}
 				return
 			}
-			if EvaluateArtifactIntegrity(artifact, keys).Pass {
-				t.Fatal("cached content bypassed fresh integrity/trust checks")
-			}
+			testkit.Require(t, !EvaluateArtifactIntegrity(artifact, keys).Pass, "cached content bypassed fresh integrity/trust checks")
 		})
 	}
 }
@@ -104,24 +91,18 @@ func TestContentHashCacheBoundedAndConcurrent(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if cache.digest(content) != want {
-				t.Error("concurrent hash differs")
-			}
+			testkit.Check(t, cache.digest(content) == want, "concurrent hash differs")
 		}()
 	}
 	wg.Wait()
 	for i := 0; i < 10; i++ {
 		content["generation"] = float64(i)
-		if cache.digest(content) != canonicalArtifactContentHash(content) || len(cache.values) > 2 || len(cache.keys) > 2 {
-			t.Fatal("hash or cache bound differs after eviction")
-		}
+		testkit.Require(t, !(cache.digest(content) != canonicalArtifactContentHash(content) || len(cache.values) > 2 || len(cache.keys) > 2), "hash or cache bound differs after eviction")
 	}
 	cache = newContentHashCache(2)
 	content["invalid"] = math.NaN()
 	for i := 0; i < 2; i++ {
-		if cache.digest(content) != "" || len(cache.values) != 0 {
-			t.Fatal("failed canonical encoding cached")
-		}
+		testkit.Require(t, !(cache.digest(content) != "" || len(cache.values) != 0), "failed canonical encoding cached")
 	}
 }
 
@@ -139,9 +120,7 @@ func FuzzContentHashCacheMatchesJSON(f *testing.F) {
 		content["padding"] = strings.Repeat("x", 4096)
 		cache := newContentHashCache(2)
 		want := canonicalArtifactContentHash(content)
-		if cache.digest(content) != want || cache.digest(content) != want {
-			t.Fatal("memoized hash differs from canonical JSON")
-		}
+		testkit.Require(t, !(cache.digest(content) != want || cache.digest(content) != want), "memoized hash differs from canonical JSON")
 	})
 }
 

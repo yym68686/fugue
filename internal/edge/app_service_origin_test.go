@@ -15,6 +15,7 @@ import (
 
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestAppServiceOriginFollowsEndpointHandoffWithinSameRoute(t *testing.T) {
@@ -42,9 +43,7 @@ func TestAppServiceOriginFollowsEndpointHandoffWithinSameRoute(t *testing.T) {
 		if r.Method == http.MethodPost {
 			posts.Add(1)
 			payload, err := io.ReadAll(r.Body)
-			if err != nil || string(payload) != "payload" {
-				t.Errorf("unexpected POST body: %q, %v", payload, err)
-			}
+			testkit.Checkf(t, !(err != nil || string(payload) != "payload"), "unexpected POST body: %q, %v", payload, err)
 		}
 		_, _ = io.WriteString(w, "new pod")
 	}))
@@ -83,12 +82,8 @@ func TestAppServiceOriginFollowsEndpointHandoffWithinSameRoute(t *testing.T) {
 		response, observed := request(method, "/", body)
 		defer response.Body.Close()
 		got, err := io.ReadAll(response.Body)
-		if err != nil || string(got) != want {
-			t.Fatalf("response body=%q err=%v; want %q", got, err, want)
-		}
-		if observed.originTraceSnapshot().OriginConnectionReused {
-			t.Fatal("app request reused a Service connection")
-		}
+		testkit.Requiref(t, !(err != nil || string(got) != want), "response body=%q err=%v; want %q", got, err, want)
+		testkit.Require(t, !observed.originTraceSnapshot().OriginConnectionReused, "app request reused a Service connection")
 	}
 
 	stream, _ := request(http.MethodGet, "/stream", nil)
@@ -121,9 +116,7 @@ func TestAppServiceOriginTransportScope(t *testing.T) {
 	local := service.edgeProxyBaseForObservation(&edgeProxyObservation{Route: route}).(*http.Transport)
 	route.UpstreamScope = model.EdgeRouteUpstreamScopeCluster // Also covers a release-owned Service.
 	cluster := service.edgeProxyBaseForObservation(&edgeProxyObservation{Route: route}).(*http.Transport)
-	if local != cluster || local.MaxIdleConnsPerHost >= 0 || local.DisableKeepAlives {
-		t.Fatal("managed Services must share the transport that dials for each request")
-	}
+	testkit.Require(t, !(local != cluster || local.MaxIdleConnsPerHost >= 0 || local.DisableKeepAlives), "managed Services must share the transport that dials for each request")
 	peer := service.edgeProxyBaseForObservation(&edgeProxyObservation{Route: route, PeerFallback: true}).(*http.Transport)
 	route.AppID = ""
 	route.RouteKind = model.EdgeRouteKindControlPlaneAPI
@@ -134,8 +127,6 @@ func TestAppServiceOriginTransportScope(t *testing.T) {
 	route.UpstreamKind = model.EdgeRouteUpstreamKindMesh
 	mesh := service.edgeProxyBaseForObservation(&edgeProxyObservation{Route: route}).(*http.Transport)
 	for name, transport := range map[string]*http.Transport{"peer": peer, "api": api, "platform": platform, "mesh": mesh} {
-		if transport.DisableKeepAlives || transport.MaxIdleConnsPerHost < 0 {
-			t.Errorf("%s transport lost connection reuse", name)
-		}
+		testkit.Checkf(t, !(transport.DisableKeepAlives || transport.MaxIdleConnsPerHost < 0), "%s transport lost connection reuse", name)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
@@ -53,9 +54,7 @@ func TestCatchupUsesOnlyUnusedCycleBudgetAfterEverySourceGetsATurn(t *testing.T)
 	cancel()
 	var remaining atomic.Int64
 	remaining.Store(10)
-	if c.catchupCursorTargets(ctx, nil, &remaining) != 0 || remaining.Load() != 10 {
-		t.Fatal("catchup ignored cancellation")
-	}
+	testkit.Require(t, !(c.catchupCursorTargets(ctx, nil, &remaining) != 0 || remaining.Load() != 10), "catchup ignored cancellation")
 }
 
 func TestCollectionResumesAtFirstUnscheduledSourceAndReturnsUnusedBudget(t *testing.T) {
@@ -114,18 +113,14 @@ func TestCollectionReservesBudgetForSlowerInFlightSource(t *testing.T) {
 	c.collectOnce(t.Context())
 	v, _ := p.DiagnosticSources(t.Context())
 	rows := v.(map[string]any)["sources"].([]logSourceObservation)
-	if len(rows) != 2 || rows[0].Lines != 2 || rows[1].Lines != 2 || p.kubernetesLogLines.Load() != 4 || p.dropped.Load() != 0 {
-		t.Fatalf("fast source consumed slower source budget: %+v", rows)
-	}
+	testkit.Requiref(t, !(len(rows) != 2 || rows[0].Lines != 2 || rows[1].Lines != 2 || p.kubernetesLogLines.Load() != 4 || p.dropped.Load() != 0), "fast source consumed slower source budget: %+v", rows)
 }
 
 func TestCursorReadsFrontOfBacklogAndEqualTimestampOccurrences(t *testing.T) {
 	ts := time.Now().UTC().Add(-time.Minute).Truncate(time.Second)
 	line := ts.Format(time.RFC3339Nano) + " repeated\n"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Has("tailLines") || !r.URL.Query().Has("sinceTime") {
-			t.Error("expected inclusive cursor, not newest tail", r.URL)
-		}
+		testkit.Check(t, !(r.URL.Query().Has("tailLines") || !r.URL.Query().Has("sinceTime")), "expected inclusive cursor, not newest tail", r.URL)
 		fmt.Fprint(w, strings.Repeat(line, 5))
 	}))
 	defer server.Close()
@@ -156,9 +151,7 @@ func TestCursorDoesNotAdvanceOverQueueRejection(t *testing.T) {
 	var budget atomic.Int64
 	budget.Store(10)
 	c.collectCursorTarget(t.Context(), target, &budget)
-	if !c.cursors[logTargetKey(target)].Time.Equal(ts) {
-		t.Fatal("cursor skipped rejected record")
-	}
+	testkit.Require(t, c.cursors[logTargetKey(target)].Time.Equal(ts), "cursor skipped rejected record")
 }
 
 func TestCursorOpenFailurePreservesStartAndRecoveryEvidence(t *testing.T) {
@@ -188,9 +181,7 @@ func TestCursorOpenFailurePreservesStartAndRecoveryEvidence(t *testing.T) {
 	if !exists || cur.Time.IsZero() || !cur.PendingAt.Equal(cur.Time) || cur.NextAttempt.IsZero() || budget.Load() != 10 {
 		t.Fatalf("failed first read lost its coverage boundary: exists=%v cursor=%+v budget=%d", exists, cur, budget.Load())
 	}
-	if c.catchupCursorTargets(t.Context(), []kubernetesLogTarget{target}, &budget) != 0 {
-		t.Fatal("failed source consumed catch-up requests")
-	}
+	testkit.Require(t, c.catchupCursorTargets(t.Context(), []kubernetesLogTarget{target}, &budget) == 0, "failed source consumed catch-up requests")
 	cur.NextAttempt = time.Time{}
 	c.cursors[key] = cur
 	unavailable.Store(false)
@@ -234,9 +225,7 @@ func TestCursorOpenFailurePreservesExistingProgressAndPendingBoundary(t *testing
 				if !pending && code == http.StatusBadGateway {
 					wantPending = cur.DrainedThrough
 				}
-				if !got.Time.Equal(cur.Time) || !got.DrainedThrough.Equal(cur.DrainedThrough) || !got.PendingAt.Equal(wantPending) || budget.Load() != 10 {
-					t.Fatalf("failure changed read boundary: before=%+v after=%+v", cur, got)
-				}
+				testkit.Requiref(t, !(!got.Time.Equal(cur.Time) || !got.DrainedThrough.Equal(cur.DrainedThrough) || !got.PendingAt.Equal(wantPending) || budget.Load() != 10), "failure changed read boundary: before=%+v after=%+v", cur, got)
 			})
 		}
 	}
@@ -258,15 +247,11 @@ func TestCursorDoesNotRepollFinishedContainersOrCountOldUnavailableLogs(t *testi
 	budget.Store(20)
 	c.collectCursorTarget(t.Context(), target, &budget)
 	c.collectCursorTarget(t.Context(), target, &budget)
-	if calls.Load() != 1 || p.Snapshot().KubernetesLogLines != 1 {
-		t.Fatal("drained terminated container was reread")
-	}
+	testkit.Require(t, !(calls.Load() != 1 || p.Snapshot().KubernetesLogLines != 1), "drained terminated container was reread")
 	target.pod.Status.ContainerStatuses[0].ContainerID = "old-instance"
 	target.pod.Status.ContainerStatuses[0].State.Terminated.FinishedAt = metav1.NewTime(ts.Add(-time.Hour))
 	c.collectCursorTarget(t.Context(), target, &budget)
-	if calls.Load() != 1 {
-		t.Fatal("queried terminated instance outside bootstrap window")
-	}
+	testkit.Require(t, calls.Load() == 1, "queried terminated instance outside bootstrap window")
 }
 
 func TestCursorUnavailableLogBodyIsCountedOnceAndBacksOff(t *testing.T) {
@@ -284,9 +269,7 @@ func TestCursorUnavailableLogBodyIsCountedOnceAndBacksOff(t *testing.T) {
 	budget.Store(20)
 	c.collectCursorTarget(t.Context(), target, &budget)
 	c.collectCursorTarget(t.Context(), target, &budget)
-	if calls.Load() != 1 || p.kubernetesLogCursorGaps.Load() != 1 || p.kubernetesLogLines.Load() != 0 {
-		t.Fatal("unavailable body replayed or ingested")
-	}
+	testkit.Require(t, !(calls.Load() != 1 || p.kubernetesLogCursorGaps.Load() != 1 || p.kubernetesLogLines.Load() != 0), "unavailable body replayed or ingested")
 }
 
 func TestCollectionBackpressureDefersReadsUntilQueueDrains(t *testing.T) {
@@ -307,15 +290,11 @@ func TestCollectionBackpressureDefersReadsUntilQueueDrains(t *testing.T) {
 	client, _ := kubernetes.NewForConfig(&rest.Config{Host: server.URL})
 	p := NewPipeline(Config{Enabled: true, QueueSize: 8, BatchSize: 2}, nil)
 	for i := 0; i < 7; i++ {
-		if !p.IngestLogLine(t.Context(), "test", "queued") {
-			t.Fatal("fixture queue admission failed")
-		}
+		testkit.Require(t, p.IngestLogLine(t.Context(), "test", "queued"), "fixture queue admission failed")
 	}
 	c := newKubernetesLogCollectorWithClient(p, client)
 	c.collectOnce(t.Context())
-	if logReads.Load() != 0 || p.dropped.Load() != 0 {
-		t.Fatal("full queue caused speculative reads/drops")
-	}
+	testkit.Require(t, !(logReads.Load() != 0 || p.dropped.Load() != 0), "full queue caused speculative reads/drops")
 	for len(p.queue) > 0 {
 		q := <-p.queue
 		p.ordinaryQueuedSlots.Add(-1)
@@ -323,9 +302,7 @@ func TestCollectionBackpressureDefersReadsUntilQueueDrains(t *testing.T) {
 		p.queuedBytes.Add(-int64(len(q.payload)))
 	}
 	c.collectOnce(t.Context())
-	if logReads.Load() != 1 || p.kubernetesLogLines.Load() != 4 || p.dropped.Load() != 0 {
-		t.Fatal("deferred source did not resume without loss")
-	}
+	testkit.Require(t, !(logReads.Load() != 1 || p.kubernetesLogLines.Load() != 4 || p.dropped.Load() != 0), "deferred source did not resume without loss")
 }
 
 func TestMovingRetentionFloorReportsOneContinuousGapUntilRecovery(t *testing.T) {
@@ -361,13 +338,9 @@ func TestMovingRetentionFloorReportsOneContinuousGapUntilRecovery(t *testing.T) 
 		now = now.Add(5 * time.Minute)
 	}
 	row := p.sourceObservations[key]
-	if p.kubernetesLogCursorGaps.Load() != 1 || row.GapEvents != 1 || row.GapReason != "retention_window" ||
-		!row.GapLowerBound.Equal(first) || !row.GapUpperBound.Equal(now.Add(-65*time.Minute)) {
-		t.Fatalf("continuous outage lost its interval or counted again: %+v", row)
-	}
-	if p.kubernetesLogLines.Load() != 0 {
-		t.Fatal("an unavailable source produced log records")
-	}
+	testkit.Requiref(t, !(p.kubernetesLogCursorGaps.Load() != 1 || row.GapEvents != 1 || row.GapReason != "retention_window" ||
+		!row.GapLowerBound.Equal(first) || !row.GapUpperBound.Equal(now.Add(-65*time.Minute))), "continuous outage lost its interval or counted again: %+v", row)
+	testkit.Require(t, p.kubernetesLogLines.Load() == 0, "an unavailable source produced log records")
 	now = now.Add(5 * time.Minute)
 	availableAt.Store(now.Add(-time.Second).Unix())
 	reachable.Store(true)
@@ -401,9 +374,7 @@ func TestBacklogUsesUnreadRecordTimeInsteadOfIdleCursor(t *testing.T) {
 	c.cursors = map[string]kubernetesLogCursor{logTargetKey(target): {Time: old, Boundary: map[[32]byte]int{}}}
 	c.collectCursorTarget(t.Context(), target, &budget)
 	cur := c.cursors[logTargetKey(target)]
-	if !cur.Time.Equal(old) || !cur.PendingAt.Equal(ts) {
-		t.Fatalf("idle period reported as backlog or cursor advanced: %+v", cur)
-	}
+	testkit.Requiref(t, !(!cur.Time.Equal(old) || !cur.PendingAt.Equal(ts)), "idle period reported as backlog or cursor advanced: %+v", cur)
 }
 
 func TestCursorCapacityDeferralRetainsRecordAndBoundsCatchup(t *testing.T) {
@@ -417,9 +388,7 @@ func TestCursorCapacityDeferralRetainsRecordAndBoundsCatchup(t *testing.T) {
 	client, _ := kubernetes.NewForConfig(&rest.Config{Host: server.URL})
 	p := NewPipeline(Config{Enabled: true, QueueSize: 8, KubernetesLogPollInterval: time.Second}, nil)
 	for i := 0; i < 8; i++ {
-		if !p.IngestLogLine(t.Context(), "test", "occupied") {
-			t.Fatal("fixture admission failed")
-		}
+		testkit.Require(t, p.IngestLogLine(t.Context(), "test", "occupied"), "fixture admission failed")
 	}
 	c := newKubernetesLogCollectorWithClient(p, client)
 	target := kubernetesLogTarget{pod: corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "pod"}}, container: "app"}
@@ -427,18 +396,12 @@ func TestCursorCapacityDeferralRetainsRecordAndBoundsCatchup(t *testing.T) {
 	budget.Store(10)
 	c.collectCursorTarget(t.Context(), target, &budget)
 	cur := c.cursors[logTargetKey(target)]
-	if !cur.PendingAt.Equal(ts) || !cur.Time.Before(ts) || cur.NextAttempt.IsZero() || p.dropped.Load() != 0 || p.kubernetesLogAdmissionDeferred.Load() != 1 {
-		t.Fatalf("invalid deferral: %+v", cur)
-	}
+	testkit.Requiref(t, !(!cur.PendingAt.Equal(ts) || !cur.Time.Before(ts) || cur.NextAttempt.IsZero() || p.dropped.Load() != 0 || p.kubernetesLogAdmissionDeferred.Load() != 1), "invalid deferral: %+v", cur)
 	row := p.sourceObservations[logTargetKey(target)]
-	if row.Outcome != "queue_rejected" || row.LastAdmission == nil || row.LastAdmission.Reason != "ordinary_slots" || row.LastAdmission.ComparedValue != 9 || row.LastAdmission.ComparedLimit != 7 {
-		t.Fatalf("cursor lost exact admission rejection: %+v", row)
-	}
+	testkit.Requiref(t, !(row.Outcome != "queue_rejected" || row.LastAdmission == nil || row.LastAdmission.Reason != "ordinary_slots" || row.LastAdmission.ComparedValue != 9 || row.LastAdmission.ComparedLimit != 7), "cursor lost exact admission rejection: %+v", row)
 	rejectedAt := row.LastAdmission.ObservedAt
 	c.catchupCursorTargets(t.Context(), []kubernetesLogTarget{target}, &budget)
-	if reads.Load() != 1 || budget.Load() != 10 {
-		t.Fatal("catchup retried saturated source")
-	}
+	testkit.Require(t, !(reads.Load() != 1 || budget.Load() != 10), "catchup retried saturated source")
 	for len(p.queue) > 0 {
 		q := <-p.queue
 		p.queuedBytes.Add(-int64(len(q.payload)))
@@ -448,11 +411,7 @@ func TestCursorCapacityDeferralRetainsRecordAndBoundsCatchup(t *testing.T) {
 	cur.NextAttempt = time.Time{}
 	c.cursors[logTargetKey(target)] = cur
 	c.collectCursorTarget(t.Context(), target, &budget)
-	if reads.Load() != 2 || p.kubernetesLogLines.Load() != 1 || p.dropped.Load() != 0 || !c.cursors[logTargetKey(target)].PendingAt.IsZero() {
-		t.Fatal("retained record failed to resume")
-	}
+	testkit.Require(t, !(reads.Load() != 2 || p.kubernetesLogLines.Load() != 1 || p.dropped.Load() != 0 || !c.cursors[logTargetKey(target)].PendingAt.IsZero()), "retained record failed to resume")
 	row = p.sourceObservations[logTargetKey(target)]
-	if row.Outcome != "drained" || row.LastAdmission == nil || !row.LastAdmission.ObservedAt.Equal(rejectedAt) {
-		t.Fatal("successful cursor read erased or renewed admission evidence")
-	}
+	testkit.Require(t, !(row.Outcome != "drained" || row.LastAdmission == nil || !row.LastAdmission.ObservedAt.Equal(rejectedAt)), "successful cursor read erased or renewed admission evidence")
 }

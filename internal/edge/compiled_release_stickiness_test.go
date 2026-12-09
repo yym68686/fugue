@@ -15,6 +15,7 @@ import (
 	"fugue/internal/routeartifact"
 	"fugue/internal/routeprobe"
 	"fugue/internal/routeproof"
+	"fugue/internal/testkit"
 )
 
 func TestCompiledDefaultCookieMatchesLegacyWeightedExecution(t *testing.T) {
@@ -38,20 +39,14 @@ func TestCompiledDefaultCookieMatchesLegacyWeightedExecution(t *testing.T) {
 	compiled, err := platformconfig.Compile(request)
 	mustNoErr(t, err)
 	replayed, err := platformconfig.Compile(request)
-	if err != nil || !reflect.DeepEqual(compiled.RouteArtifact.Content, replayed.RouteArtifact.Content) {
-		t.Fatal("default cookie replay changed", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(compiled.RouteArtifact.Content, replayed.RouteArtifact.Content)), "default cookie replay changed", err)
 	bundle, err := routeartifact.MaterializeForGroup(compiled.RouteArtifact, group)
-	if err != nil || len(bundle.Routes) != 1 {
-		t.Fatal("materialize", err)
-	}
+	testkit.Require(t, !(err != nil || len(bundle.Routes) != 1), "materialize", err)
 	route := bundle.Routes[0]
 	legacy := route
 	legacy.Upstreams = nil
 	legacy = releasetraffic.ApplyAppReleaseTraffic(legacy, map[string]model.AppTrafficPolicy{"app": {AppID: "app", Mode: model.AppTrafficModeCanary, StableReleaseID: stable.ID, CandidateReleaseID: candidate.ID, StableWeight: 80, CandidateWeight: 20, StickyCookie: "Fugue-Release-Stickiness"}}, map[string]model.AppRelease{stable.ID: stable, candidate.ID: candidate})
-	if !reflect.DeepEqual(route.Upstreams, legacy.Upstreams) {
-		t.Fatal("compiled release targets differ from legacy execution")
-	}
+	testkit.Require(t, reflect.DeepEqual(route.Upstreams, legacy.Upstreams), "compiled release targets differ from legacy execution")
 	counts := map[string]int{}
 	for i := range 1000 {
 		value := "session-" + strconv.Itoa(i)
@@ -72,30 +67,22 @@ func TestCompiledDefaultCookieMatchesLegacyWeightedExecution(t *testing.T) {
 			}
 			_, want := selectWeightedEdgeRouteUpstream(req, legacy, route.Hostname, value, value)
 			_, got := selectWeightedEdgeRouteUpstream(req, route, route.Hostname, value, value)
-			if got.ReleaseID != want.ReleaseID {
-				t.Fatal("compiled sticky partition differs", source)
-			}
+			testkit.Require(t, got.ReleaseID == want.ReleaseID, "compiled sticky partition differs", source)
 			if source != "anonymous" {
 				_, repeated := selectWeightedEdgeRouteUpstream(req, route, route.Hostname, "another-trace", "another-request")
-				if repeated.ReleaseID != got.ReleaseID {
-					t.Fatal("sticky release changed across requests", source)
-				}
+				testkit.Require(t, repeated.ReleaseID == got.ReleaseID, "sticky release changed across requests", source)
 			}
 			if source == "cookie" {
 				counts[got.ReleaseID]++
 			}
 		}
 	}
-	if counts[candidate.ID] < 140 || counts[candidate.ID] > 260 {
-		t.Fatalf("unexpected 80/20 distribution: %v", counts)
-	}
+	testkit.Requiref(t, !(counts[candidate.ID] < 140 || counts[candidate.ID] > 260), "unexpected 80/20 distribution: %v", counts)
 	// Policy spelling is still part of lineage even where executor behavior is
 	// identical to its built-in default. It is never copied into runtime facts.
 	request.Policy.TrafficConstraints[0].StickyCookie = ""
 	implicit, err := platformconfig.Compile(request)
-	if err != nil || implicit.Lineage.PolicyDigest == compiled.Lineage.PolicyDigest || implicit.Lineage.IntentDigest != compiled.Lineage.IntentDigest || implicit.Lineage.InputSnapshotDigest != compiled.Lineage.InputSnapshotDigest {
-		t.Fatal("sticky policy leaked out of policy lineage", err)
-	}
+	testkit.Require(t, !(err != nil || implicit.Lineage.PolicyDigest == compiled.Lineage.PolicyDigest || implicit.Lineage.IntentDigest != compiled.Lineage.IntentDigest || implicit.Lineage.InputSnapshotDigest != compiled.Lineage.InputSnapshotDigest), "sticky policy leaked out of policy lineage", err)
 	for _, weight := range []int{20, 50, 100, 0} {
 		rule := &request.Policy.TrafficConstraints[0]
 		rule.StickyCookie = "Fugue-Release-Stickiness"
@@ -121,9 +108,7 @@ func TestCompiledDefaultCookieMatchesLegacyWeightedExecution(t *testing.T) {
 		w := httptest.NewRecorder()
 		service.ProxyHandler().ServeHTTP(w, req)
 		proof, err := routeprobe.ParseResponse(w.Result(), nonce, now)
-		if err != nil || proof.AppTrafficDigest != digest {
-			t.Fatalf("compiled %d%% route not proved: %+v %v", weight, proof, err)
-		}
+		testkit.Requiref(t, !(err != nil || proof.AppTrafficDigest != digest), "compiled %d%% route not proved: %+v %v", weight, proof, err)
 		for session := range 50 {
 			r := httptest.NewRequest(http.MethodGet, "https://sticky.example.test/api/items", nil)
 			r.AddCookie(&http.Cookie{Name: "Fugue-Release-Stickiness", Value: "live-session-" + strconv.Itoa(session)})

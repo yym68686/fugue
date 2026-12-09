@@ -14,6 +14,7 @@ import (
 	"fugue/internal/controller/internal/githubsync"
 	"fugue/internal/model"
 	"fugue/internal/sourceimport"
+	"fugue/internal/testkit"
 )
 
 func TestGitHubSyncReusesVerifiedBuildAfterDeployAdmissionFailure(t *testing.T) {
@@ -30,9 +31,7 @@ func TestGitHubSyncReusesVerifiedBuildAfterDeployAdmissionFailure(t *testing.T) 
 			digest := "sha256:" + strings.Repeat("a", 64)
 			verified := func(_ context.Context, endpoint, ref string) (destinationImageCacheVerification, error) {
 				repo, target, ok := managedImageRepoTarget(ref)
-				if !ok {
-					t.Fatal("invalid ref", ref)
-				}
+				testkit.Require(t, ok, "invalid ref", ref)
 				return destinationImageCacheVerification{Repo: repo, Target: target, Available: true, CanonicalDigest: digest, ReferencedBlobs: []string{"sha256:" + strings.Repeat("b", 64)}, ReferencedBlobBytes: 128}, nil
 			}
 			svc.verifyDestinationImageCache = verified
@@ -104,14 +103,10 @@ func TestGitHubSyncReusesVerifiedBuildAfterDeployAdmissionFailure(t *testing.T) 
 				t.Fatal("saved build did not resume", len(ops))
 			}
 			queued := ops[3]
-			if queued.Type != model.OperationTypeDeploy || !strings.HasSuffix(queued.DesiredSpec.Image, "@"+digest) || queued.DesiredOriginSource.CommitSHA != "next" {
-				t.Fatal("rebuild or wrong release queued", queued)
-			}
+			testkit.Require(t, !(queued.Type != model.OperationTypeDeploy || !strings.HasSuffix(queued.DesiredSpec.Image, "@"+digest) || queued.DesiredOriginSource.CommitSHA != "next"), "rebuild or wrong release queued", queued)
 			mustNoErr(t, svc.syncGitHubApps(ctx))
 			ops, _ = state.ListOperations("", true)
-			if len(ops) != 4 {
-				t.Fatal("duplicate actionable release")
-			}
+			testkit.Require(t, len(ops) == 4, "duplicate actionable release")
 			evidence, err := state.ListOperationEvidence(model.OperationEvidenceFilter{OperationID: saved.ID, PlatformAdmin: true, Types: []string{"build_storage_footprint"}})
 			if err != nil || len(evidence) != 1 {
 				t.Fatal("missing graph footprint", len(evidence), err)
@@ -136,13 +131,9 @@ func TestBuildReuseFingerprintIncludesBuildSelection(t *testing.T) {
 		case "environment":
 			config.Env["SECRET"] = "changed"
 		}
-		if importBuildReuseFingerprint(*next, config, policy) == first {
-			t.Fatal("changed build selection reused", change)
-		}
+		testkit.Require(t, importBuildReuseFingerprint(*next, config, policy) != first, "changed build selection reused", change)
 	}
-	if strings.Contains(first, "private") {
-		t.Fatal("secret escaped hash")
-	}
+	testkit.Require(t, !strings.Contains(first, "private"), "secret escaped hash")
 }
 
 func TestBuildResultHashBindsConfigurationAndIgnoresProgress(t *testing.T) {
@@ -152,15 +143,11 @@ func TestBuildResultHashBindsConfigurationAndIgnoresProgress(t *testing.T) {
 	op.Status = model.OperationStatusFailed
 	op.ResultMessage = "billing blocked"
 	op.UpdatedAt = time.Now()
-	if importBuildResultHash(op) != first {
-		t.Fatal("operation progress invalidated saved build")
-	}
+	testkit.Require(t, importBuildResultHash(op) == first, "operation progress invalidated saved build")
 	changed := cloneImportSpec(spec)
 	changed.Env["MODE"] = "debug"
 	op.DesiredSpec = &changed
-	if importBuildResultHash(op) == first {
-		t.Fatal("different saved configuration reused old digest")
-	}
+	testkit.Require(t, importBuildResultHash(op) != first, "different saved configuration reused old digest")
 }
 
 func TestGitHubReleaseDecisionDeduplicatesPolling(t *testing.T) {

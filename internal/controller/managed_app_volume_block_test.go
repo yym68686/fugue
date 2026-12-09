@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -47,9 +48,7 @@ func TestVolumeBlockRequiresCurrentUnstartedPodAndRecentEvidence(t *testing.T) {
 			pod, event := volumeBlockFixture(now)
 			tc.modify(&pod, &event)
 			got := podVolumeMountFailureMessage(pod, []kubeEvent{event}, now)
-			if (got != "") != tc.want {
-				t.Fatalf("message=%q, want evidence=%v", got, tc.want)
-			}
+			testkit.Requiref(t, (got != "") == tc.want, "message=%q, want evidence=%v", got, tc.want)
 		})
 	}
 }
@@ -74,20 +73,14 @@ func TestDeploymentVolumeBlockReadsEventsOnlyForCurrentPendingPods(t *testing.T)
 	reads := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reads++
-		if r.URL.Query().Get("fieldSelector") != "involvedObject.name=sample-pod,involvedObject.kind=Pod" {
-			t.Errorf("unexpected selector %s", r.URL.RawQuery)
-		}
+		testkit.Checkf(t, r.URL.Query().Get("fieldSelector") == "involvedObject.name=sample-pod,involvedObject.kind=Pod", "unexpected selector %s", r.URL.RawQuery)
 		_ = json.NewEncoder(w).Encode(kubeEventList{Items: []kubeEvent{event}})
 	}))
 	defer server.Close()
 	client := &kubeClient{client: server.Client(), baseURL: server.URL}
 	identity, message := deploymentVolumeBlockMessage(context.Background(), client, "tenant-demo", []kubePod{pod}, kubeDeployment{}, now)
-	if identity != "sample-pod/current-pod" || message == "" || reads != 1 {
-		t.Fatalf("identity=%q message=%q reads=%d", identity, message, reads)
-	}
+	testkit.Requiref(t, !(identity != "sample-pod/current-pod" || message == "" || reads != 1), "identity=%q message=%q reads=%d", identity, message, reads)
 	pod.Status.Phase = "Running"
 	identity, _ = deploymentVolumeBlockMessage(context.Background(), client, "tenant-demo", []kubePod{pod}, kubeDeployment{}, now)
-	if identity != "" || reads != 1 {
-		t.Fatal("recovered pod caused event reads")
-	}
+	testkit.Require(t, !(identity != "" || reads != 1), "recovered pod caused event reads")
 }

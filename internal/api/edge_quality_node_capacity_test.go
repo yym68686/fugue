@@ -12,6 +12,7 @@ import (
 	"fugue/internal/dnsserver"
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func qualityCapacityFixture(now time.Time) model.EdgeNetworkNodeCapacity {
@@ -46,9 +47,7 @@ func TestQualityCapacityTargetsRequireExactPhysicalDNSAndInventory(t *testing.T)
 			}
 			targets := qualityCapacityTargets(nodes, evidence)
 			if scenario == "matching" || scenario == "duplicate_address" {
-				if len(targets) != 1 || targets[0].edgeID != sample.EdgeID || targets[0].address != "203.0.113.5" {
-					t.Fatal(targets)
-				}
+				testkit.Require(t, !(len(targets) != 1 || targets[0].edgeID != sample.EdgeID || targets[0].address != "203.0.113.5"), targets)
 			} else if len(targets) != 0 {
 				t.Fatal("unbound node was selected for observation", targets)
 			}
@@ -74,9 +73,7 @@ func TestQualityCapacityCollectionIsBoundedReadOnlyAndKeepsTimes(t *testing.T) {
 			}
 		}
 		deadline, present := ctx.Deadline()
-		if !present || time.Until(deadline) > 2*time.Second {
-			t.Error("capacity read lacks total deadline")
-		}
+		testkit.Check(t, !(!present || time.Until(deadline) > 2*time.Second), "capacity read lacks total deadline")
 		time.Sleep(5 * time.Millisecond)
 		if edgeID == "edge-0" {
 			return nil, errors.New("unavailable")
@@ -89,9 +86,7 @@ func TestQualityCapacityCollectionIsBoundedReadOnlyAndKeepsTimes(t *testing.T) {
 		t.Fatal("capacity read exceeded budget or invented missing facts", len(samples), calls.Load(), maximum.Load())
 	}
 	for index, sample := range samples {
-		if sample.EdgeID != targets[index+1].edgeID || sample.Address != targets[index+1].address || !reflect.DeepEqual(sample.Capacity, qualityCapacityFixture(now)) {
-			t.Fatal("node identity, order, original metric timestamp or denominator changed", sample)
-		}
+		testkit.Require(t, !(sample.EdgeID != targets[index+1].edgeID || sample.Address != targets[index+1].address || !reflect.DeepEqual(sample.Capacity, qualityCapacityFixture(now))), "node identity, order, original metric timestamp or denominator changed", sample)
 	}
 	calls.Store(0)
 	if samples := captureQualityNodeCapacity(context.Background(), append(targets, targets[0]), read); len(samples) != 0 || calls.Load() != 0 {
@@ -111,9 +106,7 @@ func TestQualityCapacityDoesNotReadWithoutActualDNSAuthority(t *testing.T) {
 	}}
 	snapshot := edgequality.Snapshot{Hostname: "app.example.test", Scope: "global", Policy: edgequality.DefaultNetworkPolicy()}
 	server.captureQualityCapacity(context.Background(), &snapshot, dnsserver.DNSDecisionReceipt{}, []model.EdgeNode{{ID: "edge-a", EdgeGroupID: "group-a", PublicIPv4: "203.0.113.5"}})
-	if len(snapshot.NodeCapacitySamples) != 0 {
-		t.Fatal("unbound capture fabricated node capacity")
-	}
+	testkit.Require(t, len(snapshot.NodeCapacitySamples) == 0, "unbound capture fabricated node capacity")
 }
 
 func TestQualityCapacityCancelsBlockedReads(t *testing.T) {
@@ -124,9 +117,7 @@ func TestQualityCapacityCancelsBlockedReads(t *testing.T) {
 		<-ctx.Done()
 		return nil, ctx.Err()
 	})
-	if len(samples) != 0 || time.Since(started) > time.Second {
-		t.Fatal("failed node read blocked capture or invented capacity")
-	}
+	testkit.Require(t, !(len(samples) != 0 || time.Since(started) > time.Second), "failed node read blocked capture or invented capacity")
 }
 
 func TestQualityCapacityPublicationReconstructsExactFacts(t *testing.T) {
@@ -148,14 +139,10 @@ func TestQualityCapacityPublicationReconstructsExactFacts(t *testing.T) {
 	changed := snapshot
 	changed.NodeCapacitySamples = append([]edgequality.NodeCapacitySample(nil), snapshot.NodeCapacitySamples...)
 	changed.NodeCapacitySamples[0].Address = "203.0.113.6"
-	if validateBoundPhysicalQualitySnapshot(changed, evidence) == nil {
-		t.Fatal("capacity from another public identity authorized selection")
-	}
+	testkit.Require(t, validateBoundPhysicalQualitySnapshot(changed, evidence) != nil, "capacity from another public identity authorized selection")
 	changed = snapshot
 	changed.Observations = nil
-	if validateBoundPhysicalQualitySnapshot(changed, evidence) == nil {
-		t.Fatal("compiler allowed discarding captured capacity facts")
-	}
+	testkit.Require(t, validateBoundPhysicalQualitySnapshot(changed, evidence) != nil, "compiler allowed discarding captured capacity facts")
 }
 
 func TestPhysicalQualityBatchSnapshotReusesFreshNodeCapacity(t *testing.T) {

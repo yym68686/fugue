@@ -11,6 +11,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/routeproof"
+	"fugue/internal/testkit"
 )
 
 func TestMaterializedCandidateMatchesRealGroupCompiler(t *testing.T) {
@@ -38,39 +39,25 @@ func TestMaterializedCandidateMatchesRealGroupCompiler(t *testing.T) {
 				{ID: "candidate", AppID: "app-weighted", TenantID: "tenant", RuntimeID: "runtime-canary", UpstreamURL: "http://canary", Status: model.EdgeRouteStatusActive, ObservedAt: now},
 			}},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	before, _ := json.Marshal(compiled.RouteArtifact)
 	snapshot, err := Project(compiled.RouteArtifact)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	ledger := edgecontrol.NewMemoryGroupShadowLedger()
 	compiler := edgecontrol.GroupShadowCompiler{Inventory: candidateInventory{now}, Ledger: ledger, Now: func() time.Time { return now }}
 	groups := []string{"edge-group-test-a", "edge-group-test-b"}
 	batch, err := compiler.Reconcile(context.Background(), snapshot, groups)
-	if err != nil || batch.Succeeded != len(groups) {
-		t.Fatalf("group compiler rejected the fixture: %+v %v", batch, err)
-	}
+	testkit.Requiref(t, !(err != nil || batch.Succeeded != len(groups)), "group compiler rejected the fixture: %+v %v", batch, err)
 	for _, group := range groups {
 		bundle, err := MaterializeForGroup(compiled.RouteArtifact, group)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		head, found, err := ledger.Head(context.Background(), group)
-		if err != nil || !found || head.Bundle == nil || len(bundle.Routes) != len(head.Bundle.Routes) {
-			t.Fatalf("group route cardinality differs: %s %v", group, err)
-		}
-		if !reflect.DeepEqual(bundle.CachePolicies, head.Bundle.CachePolicies) {
-			t.Fatalf("cache policies differ for %s", group)
-		}
+		testkit.Requiref(t, !(err != nil || !found || head.Bundle == nil || len(bundle.Routes) != len(head.Bundle.Routes)), "group route cardinality differs: %s %v", group, err)
+		testkit.Requiref(t, reflect.DeepEqual(bundle.CachePolicies, head.Bundle.CachePolicies), "cache policies differ for %s", group)
 		want := map[string]string{}
 		for _, route := range head.Bundle.Routes {
 			want[route.Hostname+route.PathPrefix], err = routeproof.Digest(route)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 		}
 		for _, route := range bundle.Routes {
 			got, err := routeproof.Digest(route)
@@ -91,28 +78,18 @@ func TestMaterializedCandidateMatchesRealGroupCompiler(t *testing.T) {
 					t.Fatal("default streaming changed")
 				}
 			}
-			if route.Hostname == "weighted.example.test" && (len(route.Upstreams) != 2 || route.Upstreams[0].Status != model.EdgeRouteStatusActive || route.Upstreams[0].Weight != 80 || route.Upstreams[1].Weight != 20) {
-				t.Fatal("weighted eligibility lost")
-			}
-			if route.Hostname == "nocache.example.test" && route.CachePolicyID != "" {
-				t.Fatal("disabled cache remained active")
-			}
-			if route.EdgeGroupID != group || route.HealthyEdgeNodeCount != 0 {
-				t.Fatal("candidate fabricated runtime facts")
-			}
+			testkit.Require(t, !(route.Hostname == "weighted.example.test" && (len(route.Upstreams) != 2 || route.Upstreams[0].Status != model.EdgeRouteStatusActive || route.Upstreams[0].Weight != 80 || route.Upstreams[1].Weight != 20)), "weighted eligibility lost")
+			testkit.Require(t, !(route.Hostname == "nocache.example.test" && route.CachePolicyID != ""), "disabled cache remained active")
+			testkit.Require(t, !(route.EdgeGroupID != group || route.HealthyEdgeNodeCount != 0), "candidate fabricated runtime facts")
 		}
-		if !bundle.ValidUntil.IsZero() || bundle.Signature != "" {
-			t.Fatal("candidate fabricated a lease or signature")
-		}
+		testkit.Require(t, !(!bundle.ValidUntil.IsZero() || bundle.Signature != ""), "candidate fabricated a lease or signature")
 		bundle.Routes[0].UpstreamURL = "http://mutated"
 		if len(bundle.CachePolicies) > 0 {
 			bundle.CachePolicies[0].ID = "mutated"
 		}
 	}
 	after, _ := json.Marshal(compiled.RouteArtifact)
-	if string(before) != string(after) {
-		t.Fatal("materialization mutated the immutable artifact")
-	}
+	testkit.Require(t, string(before) == string(after), "materialization mutated the immutable artifact")
 }
 
 type candidateInventory struct{ now time.Time }

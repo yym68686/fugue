@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func nodeCapacityFixture(now time.Time) NodeCapacitySample {
@@ -21,27 +22,17 @@ func TestIndependentNodeCapacityCannotInventNetworkEvidence(t *testing.T) {
 	sample := nodeCapacityFixture(snapshot.CapturedAt)
 	snapshot.NodeCapacitySamples = []NodeCapacitySample{sample}
 	observation, ok := NodeCapacityObservation(snapshot, snapshot.Candidates[0], sample)
-	if !ok || !observation.ObservedAt.Equal(sample.Capacity.ObservedAt) || observation.ClientNetworkMS != nil || observation.ServiceNetworkMS != nil {
-		t.Fatal("capacity disguised as network evidence", observation)
-	}
+	testkit.Require(t, !(!ok || !observation.ObservedAt.Equal(sample.Capacity.ObservedAt) || observation.ClientNetworkMS != nil || observation.ServiceNetworkMS != nil), "capacity disguised as network evidence", observation)
 	snapshot.Observations = []Observation{observation}
 	receipt, err := Capture(snapshot)
-	if err != nil || receipt.Result.Hypothesis != "hold" || receipt.Result.PromotionReady {
-		t.Fatal("capacity alone authorized routing", err, receipt)
-	}
+	testkit.Require(t, !(err != nil || receipt.Result.Hypothesis != "hold" || receipt.Result.PromotionReady), "capacity alone authorized routing", err, receipt)
 	for _, candidate := range receipt.Result.Candidates {
-		if candidate.Ready {
-			t.Fatal("missing network evidence became ready")
-		}
-		if candidate.EdgeID == "edge-a" && (candidate.Metrics["capacity_utilization"].State != "observed" || candidate.Metrics["capacity_utilization"].Value != 0.1) {
-			t.Fatal("observed capacity denominator lost", candidate)
-		}
+		testkit.Require(t, !candidate.Ready, "missing network evidence became ready")
+		testkit.Require(t, !(candidate.EdgeID == "edge-a" && (candidate.Metrics["capacity_utilization"].State != "observed" || candidate.Metrics["capacity_utilization"].Value != 0.1)), "observed capacity denominator lost", candidate)
 	}
 	encoded, _ := json.Marshal(receipt)
 	var decoded Receipt
-	if err := json.Unmarshal(encoded, &decoded); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(encoded, &decoded))
 	if _, err := Replay(decoded); err != nil {
 		t.Fatal("independent facts did not replay", err)
 	}
@@ -103,13 +94,9 @@ func TestIndependentCapacityExpiryAndPressureRemainObservable(t *testing.T) {
 	sample := nodeCapacityFixture(snapshot.CapturedAt)
 	sample.Capacity.Pressure = []string{"MemoryPressure"}
 	observation, ok := NodeCapacityObservation(snapshot, snapshot.Candidates[0], sample)
-	if !ok || *observation.CapacityUtilization != 1 {
-		t.Fatal("pressure hidden as missing or zero")
-	}
+	testkit.Require(t, !(!ok || *observation.CapacityUtilization != 1), "pressure hidden as missing or zero")
 	sample = nodeCapacityFixture(snapshot.CapturedAt.Add(-3 * time.Minute))
-	if ValidateNodeCapacitySample(sample, snapshot.CapturedAt) != nil {
-		t.Fatal("historical raw timestamp should remain readable")
-	}
+	testkit.Require(t, ValidateNodeCapacitySample(sample, snapshot.CapturedAt) == nil, "historical raw timestamp should remain readable")
 	if _, ok := NodeCapacityObservation(snapshot, snapshot.Candidates[0], sample); ok {
 		t.Fatal("expired capacity became a fresh observation")
 	}

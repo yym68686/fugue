@@ -1,6 +1,7 @@
 package platformcontrol
 
 import "testing"
+import "fugue/internal/testkit"
 
 func TestConsumerScopeRequiresExplicitExactCell(t *testing.T) {
 	for _, tc := range []struct {
@@ -12,11 +13,7 @@ func TestConsumerScopeRequiresExplicitExactCell(t *testing.T) {
 		{"authority-cell:cell-a", "edge-group-old", false}, {"authority-cell:cell-a", "", false},
 		{"tenant:other", "cell-a", false}, {" global", "cell-a", false},
 	} {
-		if (ValidateConsumerScope(tc.scope, tc.group) == nil) != tc.valid {
-			t.Fatal(tc)
-		}
+		testkit.Require(t, (ValidateConsumerScope(tc.scope, tc.group) == nil) == tc.valid, tc)
 	}
-	if ConfiguredConsumerScope("") != "global" {
-		t.Fatal("compatibility scope changed implicitly")
-	}
+	testkit.Require(t, ConfiguredConsumerScope("") == "global", "compatibility scope changed implicitly")
 }

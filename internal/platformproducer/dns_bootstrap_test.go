@@ -5,6 +5,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestDNSBootstrapOnlyDelta(t *testing.T) {
@@ -47,9 +48,7 @@ func TestDNSBootstrapOnlyDelta(t *testing.T) {
 			if got := dnsBootstrapOnlyDelta(before, after); got != tc.want {
 				t.Fatalf("authorized = %v, want %v", got, tc.want)
 			}
-			if !after.DNSQueryPolicy.OrderedProjection.Overrides[0].BootstrapOnly {
-				t.Fatal("mutated decoded successor")
-			}
+			testkit.Require(t, after.DNSQueryPolicy.OrderedProjection.Overrides[0].BootstrapOnly, "mutated decoded successor")
 		})
 	}
 }

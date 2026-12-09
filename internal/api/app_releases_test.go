@@ -12,6 +12,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/observability"
 	releasevalues "fugue/internal/releaseflow/contract"
+	"fugue/internal/testkit"
 )
 
 func TestPromotedTargetNeedsVersionBoundEdgeEvidence(t *testing.T) {
@@ -21,9 +22,7 @@ func TestPromotedTargetNeedsVersionBoundEdgeEvidence(t *testing.T) {
 	op, err := st.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec})
 	mustNoErr(t, err)
 	op, ok, err := st.TryClaimPendingOperation(op.ID)
-	if err != nil || !ok {
-		t.Fatalf("claim release operation: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || !ok), "claim release operation: %v", err)
 	r, err := st.CreateAppRelease(model.AppRelease{TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRoleCandidate,
 		Status: model.AppReleaseStatusCreating, RuntimeID: model.DefaultManagedRuntimeID, DeploymentName: "candidate", ServiceName: "candidate", ResolvedImageRef: app.Spec.Image})
 	mustNoErr(t, err)
@@ -63,9 +62,7 @@ func TestPromotedTargetNeedsVersionBoundEdgeEvidence(t *testing.T) {
 				found = true
 				break
 			}
-			if !found {
-				t.Fatalf("missing release in %s response", path)
-			}
+			testkit.Requiref(t, found, "missing release in %s response", path)
 		}
 	}
 	check(false)
@@ -92,9 +89,7 @@ func TestRetiredAppReleaseCannotChangeServingTraffic(t *testing.T) {
 	var before appTrafficResponse
 	mustDecodeJSON(t, get, &before)
 	policy, err := s.store.GetAppTrafficPolicy(app.TenantID, false, app.ID)
-	if err != nil || policy.StableReleaseID != before.Traffic.StableReleaseID {
-		t.Fatal("initial stable policy was not persisted", err)
-	}
+	testkit.Require(t, !(err != nil || policy.StableReleaseID != before.Traffic.StableReleaseID), "initial stable policy was not persisted", err)
 	stable, err := s.store.GetAppRelease(app.TenantID, false, before.Traffic.StableReleaseID)
 	mustNoErr(t, err)
 	imported := performJSONRequest(t, s, http.MethodPost, "/v1/apps/"+app.ID+"/releases", key, appReleaseCreateRequest{
@@ -109,13 +104,9 @@ func TestRetiredAppReleaseCannotChangeServingTraffic(t *testing.T) {
 	}
 	mustJSONRequest(t, s, http.MethodPatch, "/v1/apps/"+app.ID+"/traffic", key, appTrafficPatchRequest{StableReleaseID: id}, http.StatusConflict)
 	after, err := s.store.GetAppTrafficPolicy(app.TenantID, false, app.ID)
-	if err != nil || !reflect.DeepEqual(policy, after) {
-		t.Fatal("rejected retirement changed policy", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(policy, after)), "rejected retirement changed policy", err)
 	afterStable, err := s.store.GetAppRelease(app.TenantID, false, stable.ID)
-	if err != nil || !reflect.DeepEqual(stable, afterStable) {
-		t.Fatal("rejected promotion changed current stable", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(stable, afterStable)), "rejected promotion changed current stable", err)
 }
 
 func TestAppReleaseTrafficAPI(t *testing.T) {
@@ -126,12 +117,8 @@ func TestAppReleaseTrafficAPI(t *testing.T) {
 	getTraffic := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/traffic", apiKey, nil, http.StatusOK)
 	var trafficResponse appTrafficResponse
 	mustDecodeJSON(t, getTraffic, &trafficResponse)
-	if trafficResponse.Traffic.StableWeight != 100 || trafficResponse.Traffic.CandidateWeight != 0 {
-		t.Fatalf("expected stable-only default traffic, got %+v", trafficResponse.Traffic)
-	}
-	if trafficResponse.Traffic.StableReleaseID == "" {
-		t.Fatalf("expected stable release id: %+v", trafficResponse.Traffic)
-	}
+	testkit.Requiref(t, !(trafficResponse.Traffic.StableWeight != 100 || trafficResponse.Traffic.CandidateWeight != 0), "expected stable-only default traffic, got %+v", trafficResponse.Traffic)
+	testkit.Requiref(t, trafficResponse.Traffic.StableReleaseID != "", "expected stable release id: %+v", trafficResponse.Traffic)
 
 	createCandidate := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/releases", apiKey, appReleaseCreateRequest{
 		Role:        model.AppReleaseRoleCandidate,
@@ -152,12 +139,8 @@ func TestAppReleaseTrafficAPI(t *testing.T) {
 	})
 	mustStatus(t, patchTraffic, http.StatusOK)
 	mustDecodeJSON(t, patchTraffic, &trafficResponse)
-	if trafficResponse.Traffic.StableWeight != 90 || trafficResponse.Traffic.CandidateWeight != 10 {
-		t.Fatalf("unexpected patched traffic: %+v", trafficResponse.Traffic)
-	}
-	if trafficResponse.Traffic.CandidateReleaseID != releaseResponse.Release.ID {
-		t.Fatalf("expected candidate release %q, got %+v", releaseResponse.Release.ID, trafficResponse.Traffic)
-	}
+	testkit.Requiref(t, !(trafficResponse.Traffic.StableWeight != 90 || trafficResponse.Traffic.CandidateWeight != 10), "unexpected patched traffic: %+v", trafficResponse.Traffic)
+	testkit.Requiref(t, trafficResponse.Traffic.CandidateReleaseID == releaseResponse.Release.ID, "expected candidate release %q, got %+v", releaseResponse.Release.ID, trafficResponse.Traffic)
 }
 
 func TestAppTrafficPatchPreservesVersionForIdenticalIntent(t *testing.T) {
@@ -169,14 +152,10 @@ func TestAppTrafficPatchPreservesVersionForIdenticalIntent(t *testing.T) {
 	response = mustJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/traffic", apiKey, appTrafficPatchRequest{}, http.StatusOK)
 	var after appTrafficResponse
 	mustDecodeJSON(t, response, &after)
-	if !reflect.DeepEqual(after.Traffic, before.Traffic) {
-		t.Fatal("identical traffic PATCH restarted retirement grace")
-	}
+	testkit.Require(t, reflect.DeepEqual(after.Traffic, before.Traffic), "identical traffic PATCH restarted retirement grace")
 	response = mustJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/traffic", apiKey, appTrafficPatchRequest{StickyHeader: "X-Release"}, http.StatusOK)
 	mustDecodeJSON(t, response, &after)
-	if after.Traffic.StickyHeader != "X-Release" || !after.Traffic.UpdatedAt.After(before.Traffic.UpdatedAt) {
-		t.Fatal("real traffic PATCH did not advance routing version")
-	}
+	testkit.Require(t, !(after.Traffic.StickyHeader != "X-Release" || !after.Traffic.UpdatedAt.After(before.Traffic.UpdatedAt)), "real traffic PATCH did not advance routing version")
 }
 
 func TestAppReleaseGateMetricsUseReleaseID(t *testing.T) {
@@ -184,9 +163,7 @@ func TestAppReleaseGateMetricsUseReleaseID(t *testing.T) {
 
 	_, server, apiKey, _, _, app, _, _, _, _ := setupAppImagesTestServer(t)
 	candidateUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/health" {
-			t.Fatalf("expected candidate health probe, got %q", r.URL.Path)
-		}
+		testkit.Requiref(t, r.URL.Path == "/v1/health", "expected candidate health probe, got %q", r.URL.Path)
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	}))
 	t.Cleanup(candidateUpstream.Close)
@@ -220,9 +197,7 @@ func TestAppReleaseGateMetricsUseReleaseID(t *testing.T) {
 	mustStatus(t, gateRecorder, http.StatusOK)
 	var gateResponse appReleaseGateResponse
 	mustDecodeJSON(t, gateRecorder, &gateResponse)
-	if gateResponse.Gate.Status != model.AppReleaseGateStatusPass {
-		t.Fatalf("expected gate pass, got %+v", gateResponse.Gate)
-	}
+	testkit.Requiref(t, gateResponse.Gate.Status == model.AppReleaseGateStatusPass, "expected gate pass, got %+v", gateResponse.Gate)
 	for _, want := range []string{
 		"FROM request_facts",
 		"app_id = '" + app.ID + "'",
@@ -230,13 +205,9 @@ func TestAppReleaseGateMetricsUseReleaseID(t *testing.T) {
 		"quantileTDigestIf(0.99)(toFloat64(duration_ms), NOT (JSONExtractBool(summary_json, 'sse') OR JSONExtractBool(summary_json, 'stream') OR JSONExtractBool(summary_json, 'streaming'))) AS p99_duration_ms",
 		"FORMAT JSONEachRow",
 	} {
-		if !strings.Contains(clickHouseQuery, want) {
-			t.Fatalf("expected ClickHouse query to contain %q, got %q", want, clickHouseQuery)
-		}
+		testkit.Requiref(t, strings.Contains(clickHouseQuery, want), "expected ClickHouse query to contain %q, got %q", want, clickHouseQuery)
 	}
-	if strings.Contains(clickHouseQuery, "JSONExtractString(summary_json, 'release_role')") {
-		t.Fatalf("expected release gate query to avoid role-only filtering, got %q", clickHouseQuery)
-	}
+	testkit.Requiref(t, !strings.Contains(clickHouseQuery, "JSONExtractString(summary_json, 'release_role')"), "expected release gate query to avoid role-only filtering, got %q", clickHouseQuery)
 }
 
 func TestAppReleaseGateFailsDefaultWhenCandidateHasNoObservedRequests(t *testing.T) {
@@ -272,12 +243,8 @@ func TestAppReleaseGateFailsDefaultWhenCandidateHasNoObservedRequests(t *testing
 	mustStatus(t, gateRecorder, http.StatusOK)
 	var gateResponse appReleaseGateResponse
 	mustDecodeJSON(t, gateRecorder, &gateResponse)
-	if gateResponse.Policy.MinCandidateRequests != 1 {
-		t.Fatalf("expected the default minimum of one candidate request, got %+v", gateResponse.Policy)
-	}
-	if gateResponse.Gate.Status != model.AppReleaseGateStatusFail {
-		t.Fatalf("expected gate fail with zero observed requests, got %+v", gateResponse.Gate)
-	}
+	testkit.Requiref(t, gateResponse.Policy.MinCandidateRequests == 1, "expected the default minimum of one candidate request, got %+v", gateResponse.Policy)
+	testkit.Requiref(t, gateResponse.Gate.Status == model.AppReleaseGateStatusFail, "expected gate fail with zero observed requests, got %+v", gateResponse.Gate)
 	if len(gateResponse.Gate.Failures) == 0 || !strings.Contains(gateResponse.Gate.Failures[0], "below minimum") {
 		t.Fatalf("expected below-minimum failure, got %+v", gateResponse.Gate.Failures)
 	}

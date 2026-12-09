@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func partitionCompileFixture(t *testing.T) (CompileRequest, CompiledRoute) {
@@ -44,31 +45,19 @@ func TestTrafficPartitionKeepsExactVerifiedBindingWhilePeerAdvances(t *testing.T
 	got, err := Compile(r)
 	mustNoErr(t, err)
 	for _, route := range compiledReleaseRoutes(t, got) {
-		if route.AppID == "app" && !reflect.DeepEqual(route, previous) {
-			t.Fatal("retained partition rewritten", route)
-		}
-		if route.AppID == "peer" && (len(route.Upstreams) != 1 || route.Upstreams[0].UpstreamURL != "http://peer-new:8080") {
-			t.Fatal("healthy peer blocked", route)
-		}
+		testkit.Require(t, !(route.AppID == "app" && !reflect.DeepEqual(route, previous)), "retained partition rewritten", route)
+		testkit.Require(t, !(route.AppID == "peer" && (len(route.Upstreams) != 1 || route.Upstreams[0].UpstreamURL != "http://peer-new:8080")), "healthy peer blocked", route)
 	}
 	after, _ := json.Marshal(r)
-	if string(before) != string(after) {
-		t.Fatal("compiler mutated pinned input")
-	}
-	if got.RouteArtifact.Metadata[RetainedTrafficPartitionsMetadata] == "" {
-		t.Fatal("partition provenance missing from signed artifact")
-	}
+	testkit.Require(t, string(before) == string(after), "compiler mutated pinned input")
+	testkit.Require(t, got.RouteArtifact.Metadata[RetainedTrafficPartitionsMetadata] != "", "partition provenance missing from signed artifact")
 	// Without an authorized old binding only the failed partition closes.
 	r.RuntimeSnapshot.RetainedTrafficPartitions = nil
 	got, err = Compile(r)
 	mustNoErr(t, err)
 	for _, route := range compiledReleaseRoutes(t, got) {
-		if route.AppID == "app" && (route.Status != model.EdgeRouteStatusUnavailable || len(route.Upstreams) > 0) {
-			t.Fatal("unproven target received traffic", route)
-		}
-		if route.AppID == "peer" && len(route.Upstreams) != 1 {
-			t.Fatal("peer lost route", route)
-		}
+		testkit.Require(t, !(route.AppID == "app" && (route.Status != model.EdgeRouteStatusUnavailable || len(route.Upstreams) > 0)), "unproven target received traffic", route)
+		testkit.Require(t, !(route.AppID == "peer" && len(route.Upstreams) != 1), "peer lost route", route)
 	}
 	r.RuntimeSnapshot.IsolateTrafficAvailability = false
 	if _, err = Compile(r); err == nil {
@@ -135,9 +124,7 @@ func TestTrafficPartitionRetentionCannotOverrideNegativeOrigin(t *testing.T) {
 			got, err := Compile(r)
 			mustNoErr(t, err)
 			for _, route := range compiledReleaseRoutes(t, got) {
-				if route.Status != status || route.StatusReason != "origin independently unavailable" || len(route.Upstreams) != 0 {
-					t.Fatal("retention bypassed the current origin gate", route)
-				}
+				testkit.Require(t, !(route.Status != status || route.StatusReason != "origin independently unavailable" || len(route.Upstreams) != 0), "retention bypassed the current origin gate", route)
 			}
 		})
 	}

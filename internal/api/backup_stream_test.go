@@ -17,6 +17,7 @@ import (
 	"fugue/internal/backupworker"
 	"fugue/internal/model"
 	"fugue/internal/objectstorage"
+	"fugue/internal/testkit"
 )
 
 type backupBrokenReader struct{ err error }
@@ -85,12 +86,8 @@ func TestBackupStreamPublishesOnlyCompleteProducerOutput(t *testing.T) {
 			}
 			err := backend.PutObjectStream(context.Background(), "backup", reader, objectstorage.MultipartMinPartSize)
 			if test.broken {
-				if !errors.Is(err, failure) || published {
-					t.Fatalf("incomplete backup published=%v err=%v", published, err)
-				}
-				if test.size >= int(objectstorage.MultipartMinPartSize) && !aborted {
-					t.Fatal("partial multipart upload was not aborted")
-				}
+				testkit.Requiref(t, !(!errors.Is(err, failure) || published), "incomplete backup published=%v err=%v", published, err)
+				testkit.Require(t, !(test.size >= int(objectstorage.MultipartMinPartSize) && !aborted), "partial multipart upload was not aborted")
 			} else if err != nil || !published || !bytes.Equal(received.Bytes(), data) {
 				t.Fatalf("backup did not preserve all output: published=%v size=%d err=%v", published, received.Len(), err)
 			}
@@ -111,9 +108,7 @@ func TestControlPlaneBackupDoesNotRequireTemporaryDisk(t *testing.T) {
 	mustNoErr(t, err)
 	artifacts, err := server.backupDatabaseEngines().RunControlPlane(context.Background(), run)
 	mustNoErr(t, err)
-	if len(artifacts) == 0 {
-		t.Fatal("missing backup artifacts")
-	}
+	testkit.Require(t, len(artifacts) != 0, "missing backup artifacts")
 }
 
 func TestPGDumpFailureAfterOutputDoesNotPublishBackup(t *testing.T) {
@@ -124,12 +119,8 @@ func TestPGDumpFailureAfterOutputDoesNotPublishBackup(t *testing.T) {
 	run := model.BackupRun{ID: "backup_run_producer_error", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}}
 	tx := newBackupObjectUploadTransaction(nil, run, backend)
 	_, _, err := tx.StreamPGDump(context.Background(), script, "postgres://example.invalid/database", "control-plane/2026/01/01/00/backup_run_producer_error/control-plane.dump")
-	if err == nil || !strings.Contains(err.Error(), "source connection failed") {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if fake.objectCount() != 0 {
-		t.Fatal("failed producer published a backup")
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "source connection failed")), "unexpected error: %v", err)
+	testkit.Require(t, fake.objectCount() == 0, "failed producer published a backup")
 }
 
 func TestBackupUploadFailureStopsStreamingProducer(t *testing.T) {
@@ -143,12 +134,8 @@ func TestBackupUploadFailureStopsStreamingProducer(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	_, _, err := tx.StreamPGDump(ctx, script, "postgres://example.invalid/database", "control-plane/2026/01/01/00/backup_run_upload_error/control-plane.dump")
-	if !errors.Is(err, uploadErr) {
-		t.Fatalf("unexpected upload result: %v", err)
-	}
-	if ctx.Err() != nil {
-		t.Fatal("upload failure did not promptly stop the producer")
-	}
+	testkit.Requiref(t, errors.Is(err, uploadErr), "unexpected upload result: %v", err)
+	testkit.Require(t, ctx.Err() == nil, "upload failure did not promptly stop the producer")
 }
 
 func TestBackupRunTimeoutIsConfigurable(t *testing.T) {
@@ -174,10 +161,6 @@ func TestBackupProducerPreservesDeadlineCause(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	_, _, err := tx.StreamPGDump(ctx, script, "postgres://example.invalid/database", "control-plane/2026/01/01/00/backup_run_deadline/control-plane.dump")
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("deadline was hidden behind process termination: %v", err)
-	}
-	if fake.objectCount() != 0 {
-		t.Fatal("timed-out producer published a backup")
-	}
+	testkit.Requiref(t, errors.Is(err, context.DeadlineExceeded), "deadline was hidden behind process termination: %v", err)
+	testkit.Require(t, fake.objectCount() == 0, "timed-out producer published a backup")
 }

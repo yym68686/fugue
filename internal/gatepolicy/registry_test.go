@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestGatePolicyOverrideCannotLoosenCompiledSafetyFloor(t *testing.T) {
@@ -41,21 +42,11 @@ func TestGatePolicyOverrideCannotLoosenCompiledSafetyFloor(t *testing.T) {
 		KillSwitchEnv: "ATTACKER_CONTROLLED_ENV",
 		RunbookRef:    "unsafe.md",
 	})
-	if merged.Mode != model.GatePolicyModeEnforced {
-		t.Fatalf("override loosened enforced mode: %+v", merged)
-	}
-	if merged.Scope != base.Scope || merged.KillSwitchEnv != base.KillSwitchEnv || merged.RunbookRef != base.RunbookRef {
-		t.Fatalf("override changed immutable safety binding: %+v", merged)
-	}
-	if merged.SoakMinDuration != "10m" || merged.MinimumSamples != 3 || merged.MinimumFailureDomains != 2 {
-		t.Fatalf("override lowered evidence floor: %+v", merged)
-	}
-	if merged.BlastRadius.MaxNodes != 1 || merged.BlastRadius.PreserveMinHealthyEdgeGroups != 2 {
-		t.Fatalf("override enlarged blast radius: %+v", merged.BlastRadius)
-	}
-	if !slices.Contains(merged.RollbackOn, "release_guard_block_rollout") || !slices.Contains(merged.RollbackOn, "new_signal") {
-		t.Fatalf("rollback signals must be additive: %+v", merged.RollbackOn)
-	}
+	testkit.Requiref(t, merged.Mode == model.GatePolicyModeEnforced, "override loosened enforced mode: %+v", merged)
+	testkit.Requiref(t, !(merged.Scope != base.Scope || merged.KillSwitchEnv != base.KillSwitchEnv || merged.RunbookRef != base.RunbookRef), "override changed immutable safety binding: %+v", merged)
+	testkit.Requiref(t, !(merged.SoakMinDuration != "10m" || merged.MinimumSamples != 3 || merged.MinimumFailureDomains != 2), "override lowered evidence floor: %+v", merged)
+	testkit.Requiref(t, !(merged.BlastRadius.MaxNodes != 1 || merged.BlastRadius.PreserveMinHealthyEdgeGroups != 2), "override enlarged blast radius: %+v", merged.BlastRadius)
+	testkit.Requiref(t, !(!slices.Contains(merged.RollbackOn, "release_guard_block_rollout") || !slices.Contains(merged.RollbackOn, "new_signal")), "rollback signals must be additive: %+v", merged.RollbackOn)
 }
 
 func TestGatePolicyOverrideCanTightenCompiledSafetyFloor(t *testing.T) {
@@ -76,12 +67,10 @@ func TestGatePolicyOverrideCanTightenCompiledSafetyFloor(t *testing.T) {
 		MinimumFailureDomains: 3,
 		CanaryFailureDomains:  []string{"node:c", "node:a", "node:b"},
 	})
-	if merged.Mode != model.GatePolicyModeCanary ||
+	testkit.Requiref(t, !(merged.Mode != model.GatePolicyModeCanary ||
 		merged.SoakMinDuration != "10m" ||
 		merged.MinimumSamples != 10 ||
-		merged.MinimumFailureDomains != 3 {
-		t.Fatalf("expected stricter policy to be retained: %+v", merged)
-	}
+		merged.MinimumFailureDomains != 3), "expected stricter policy to be retained: %+v", merged)
 	if len(merged.CanaryFailureDomains) != 1 || merged.CanaryFailureDomains[0] != "node:a" {
 		t.Fatalf("compiled one-node blast cap must bound canary cohort: %+v", merged.CanaryFailureDomains)
 	}
@@ -89,13 +78,9 @@ func TestGatePolicyOverrideCanTightenCompiledSafetyFloor(t *testing.T) {
 
 func TestGatePolicyObservationDurationIsBoundedAtTenMinutes(t *testing.T) {
 	merged := mergePolicy(model.GatePolicy{ID: "node.health", SoakMinDuration: "1m"}, model.GatePolicy{SoakMinDuration: "24h"})
-	if merged.SoakMinDuration != "10m" {
-		t.Fatalf("observation duration exceeded ten-minute production cap: %+v", merged)
-	}
+	testkit.Requiref(t, merged.SoakMinDuration == "10m", "observation duration exceeded ten-minute production cap: %+v", merged)
 	unknown := merge(nil, []model.GatePolicy{{ID: "extension.health", Scope: model.GatePolicyScopeNode, SoakMinDuration: "24h"}})
-	if len(unknown) != 1 || unknown[0].SoakMinDuration != "10m" {
-		t.Fatalf("unknown gate observation duration exceeded ten-minute production cap: %+v", unknown)
-	}
+	testkit.Requiref(t, !(len(unknown) != 1 || unknown[0].SoakMinDuration != "10m"), "unknown gate observation duration exceeded ten-minute production cap: %+v", unknown)
 }
 
 func TestUnknownGatePolicyIsForcedToShadow(t *testing.T) {
@@ -105,16 +90,10 @@ func TestUnknownGatePolicyIsForcedToShadow(t *testing.T) {
 		Scope:      model.GatePolicyScopeNode,
 		RunbookRef: "docs/runbooks/extension.md",
 	}})
-	if len(policies) != 1 {
-		t.Fatalf("expected one policy, got %+v", policies)
-	}
+	testkit.Requiref(t, len(policies) == 1, "expected one policy, got %+v", policies)
 	policy := policies[0]
-	if policy.Mode != model.GatePolicyModeShadow || policy.DefaultMode != model.GatePolicyModeShadow {
-		t.Fatalf("new uncompiled gate must start in shadow: %+v", policy)
-	}
-	if policy.BlastRadius.MaxNodes != 1 {
-		t.Fatalf("new node gate must receive the compiled one-node cap: %+v", policy)
-	}
+	testkit.Requiref(t, !(policy.Mode != model.GatePolicyModeShadow || policy.DefaultMode != model.GatePolicyModeShadow), "new uncompiled gate must start in shadow: %+v", policy)
+	testkit.Requiref(t, policy.BlastRadius.MaxNodes == 1, "new node gate must receive the compiled one-node cap: %+v", policy)
 }
 
 func TestAppGatePolicyReceivesOneAppCompiledBlastCap(t *testing.T) {
@@ -124,9 +103,7 @@ func TestAppGatePolicyReceivesOneAppCompiledBlastCap(t *testing.T) {
 		Scope:      model.GatePolicyScopeApp,
 		RunbookRef: "docs/runbooks/app-automation-restart.md",
 	}})
-	if len(policies) != 1 {
-		t.Fatalf("expected one policy, got %+v", policies)
-	}
+	testkit.Requiref(t, len(policies) == 1, "expected one policy, got %+v", policies)
 	if policies[0].Mode != model.GatePolicyModeShadow ||
 		policies[0].Scope != model.GatePolicyScopeApp ||
 		policies[0].BlastRadius.MaxApps != 1 {

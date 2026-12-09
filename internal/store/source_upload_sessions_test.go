@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"sync"
 	"testing"
 )
@@ -22,13 +23,9 @@ func TestSourceSessionChunksPersistAndSubmissionReservationIsAtomic(t *testing.T
 	_, err = s.PutSourceUploadChunk(v.ID, 0, fmt.Sprintf("%x", sha256.Sum256(first)), first)
 	mustNoErr(t, err)
 	s = newStoreTestDatabase(t, fixture)
-	if err = s.Init(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.Init())
 	v, err = s.GetSourceUploadSession(v.ID)
-	if err != nil || len(v.Chunks) != 1 {
-		t.Fatal(v, err)
-	}
+	testkit.Require(t, !(err != nil || len(v.Chunks) != 1), v, err)
 	if _, err = s.PutSourceUploadChunk(v.ID, 1, hash, []byte("changed")); !errors.Is(err, ErrInvalidInput) {
 		t.Fatal("wrong chunk accepted", err)
 	}
@@ -45,9 +42,7 @@ func TestSourceSessionChunksPersistAndSubmissionReservationIsAtomic(t *testing.T
 		go func() {
 			defer wg.Done()
 			_, ok, err := s.BeginSourceUploadSubmission(v.ID, hash)
-			if err != nil {
-				t.Error(err)
-			}
+			testkit.Check(t, err == nil, err)
 			started <- ok
 		}()
 	}
@@ -59,12 +54,8 @@ func TestSourceSessionChunksPersistAndSubmissionReservationIsAtomic(t *testing.T
 			count++
 		}
 	}
-	if count != 1 {
-		t.Fatalf("started %d submissions", count)
-	}
+	testkit.Requiref(t, count == 1, "started %d submissions", count)
 	// A lost handler after reservation remains explicitly uncertain and cannot be retried.
 	recovered, ok, err := s.BeginSourceUploadSubmission(v.ID, hash)
-	if err != nil || ok || recovered.State != "submitting" {
-		t.Fatal(recovered, ok, err)
-	}
+	testkit.Require(t, !(err != nil || ok || recovered.State != "submitting"), recovered, ok, err)
 }

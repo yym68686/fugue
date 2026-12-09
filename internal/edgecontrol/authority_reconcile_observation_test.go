@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func reconcileSnapshot(t *testing.T, runtime *AuthorityRuntime) map[string]any {
@@ -36,24 +37,16 @@ func TestAuthorityReconcileObservationBoundsPrivacyAndCopies(t *testing.T) {
 	}
 	runtime.observations.begin().finish(AuthorityRuntimeBatch{Published: GroupAuthorityBatch{Published: 1}}, false, nil)
 	got := reconcileSnapshot(t, runtime)
-	if got["completed"] != uint64(authorityReconcileLimit+6) || got["failed"] != uint64(authorityReconcileLimit+5) || got["evicted"] != uint64(6) || got["failures_evicted"] != uint64(5) {
-		t.Fatal(got)
-	}
+	testkit.Require(t, !(got["completed"] != uint64(authorityReconcileLimit+6) || got["failed"] != uint64(authorityReconcileLimit+5) || got["evicted"] != uint64(6) || got["failures_evicted"] != uint64(5)), got)
 	rows := got["failures"].([]authorityReconcileReceipt)
-	if len(rows) != authorityReconcileLimit || len(rows[0].Phases) != 2 || rows[0].Source.Parent != authorityReconcileHash("private-parent") || rows[0].Source.Channel != "unrecognized" || rows[0].Source.Fence != 7 {
-		t.Fatal(rows)
-	}
+	testkit.Require(t, !(len(rows) != authorityReconcileLimit || len(rows[0].Phases) != 2 || rows[0].Source.Parent != authorityReconcileHash("private-parent") || rows[0].Source.Channel != "unrecognized" || rows[0].Source.Fence != 7), rows)
 	raw, _ := json.Marshal(got)
 	if len(raw) > 128<<10 || strings.Contains(string(raw), "private-") {
 		t.Fatal("unbounded or private observation", len(raw))
 	}
 	rows[0].Phases[0].Name = "mutated-snapshot"
-	if reconcileSnapshot(t, runtime)["failures"].([]authorityReconcileReceipt)[0].Phases[0].Name != "route_fetch" {
-		t.Fatal("snapshot aliases retained phases")
-	}
-	if authorityReconcileHash(strings.Repeat("x", 4097)) != "identity_exceeds_budget" {
-		t.Fatal("unbounded identity hashing")
-	}
+	testkit.Require(t, reconcileSnapshot(t, runtime)["failures"].([]authorityReconcileReceipt)[0].Phases[0].Name == "route_fetch", "snapshot aliases retained phases")
+	testkit.Require(t, authorityReconcileHash(strings.Repeat("x", 4097)) == "identity_exceeds_budget", "unbounded identity hashing")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if _, err := runtime.ReconcileObservationSnapshot(ctx); !errors.Is(err, context.Canceled) {
@@ -79,9 +72,7 @@ func TestAuthorityReconcileObservationActiveBudgetAndRace(t *testing.T) {
 	dropped.inputChanged()
 	dropped.finish(AuthorityRuntimeBatch{}, false, nil)
 	got := reconcileSnapshot(t, runtime)
-	if got["dropped"] != uint64(1) || len(got["active"].([]authorityReconcileReceipt)) != authorityReconcileActiveLimit {
-		t.Fatal(got)
-	}
+	testkit.Require(t, !(got["dropped"] != uint64(1) || len(got["active"].([]authorityReconcileReceipt)) != authorityReconcileActiveLimit), got)
 	var wg sync.WaitGroup
 	for _, trace := range traces {
 		wg.Go(func() {
@@ -100,13 +91,9 @@ func TestAuthorityReconcileObservationActiveBudgetAndRace(t *testing.T) {
 	})
 	wg.Wait()
 	got = reconcileSnapshot(t, runtime)
-	if got["completed"] != uint64(authorityReconcileActiveLimit) || len(got["active"].([]authorityReconcileReceipt)) != 0 {
-		t.Fatal(got)
-	}
+	testkit.Require(t, !(got["completed"] != uint64(authorityReconcileActiveLimit) || len(got["active"].([]authorityReconcileReceipt)) != 0), got)
 	for _, r := range got["receipts"].([]authorityReconcileReceipt) {
-		if len(r.Phases) != 7 || r.Outcome != "failed" || r.ErrorClass != "canceled" || r.FinishedAt.Before(r.StartedAt) {
-			t.Fatal(r)
-		}
+		testkit.Require(t, !(len(r.Phases) != 7 || r.Outcome != "failed" || r.ErrorClass != "canceled" || r.FinishedAt.Before(r.StartedAt)), r)
 	}
 }
 
@@ -125,9 +112,7 @@ func TestAuthorityReconcileObservationOriginalErrorsAndCache(t *testing.T) {
 		t.Fatal("observation changed original failure", err, skipped)
 	}
 	r := reconcileSnapshot(t, runtime)["receipts"].([]authorityReconcileReceipt)[0]
-	if r.Outcome != "failed" || len(r.Phases) != 1 || r.Phases[0].Name != "route_fetch" || r.ErrorClass != "runtime_failed" {
-		t.Fatal(r)
-	}
+	testkit.Require(t, !(r.Outcome != "failed" || len(r.Phases) != 1 || r.Phases[0].Name != "route_fetch" || r.ErrorClass != "runtime_failed"), r)
 	now := time.Now().UTC()
 	state, err := OpenPersistentGroupStore(privateStateDir(t))
 	mustNoErr(t, err)
@@ -145,7 +130,5 @@ func TestAuthorityReconcileObservationOriginalErrorsAndCache(t *testing.T) {
 		t.Fatal("cache decision changed", got, skipped, err)
 	}
 	r = reconcileSnapshot(t, runtime)["receipts"].([]authorityReconcileReceipt)[0]
-	if r.Outcome != "cached" || len(r.Phases) != 3 || r.Published != 2 {
-		t.Fatal(r)
-	}
+	testkit.Require(t, !(r.Outcome != "cached" || len(r.Phases) != 3 || r.Published != 2), r)
 }

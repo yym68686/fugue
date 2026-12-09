@@ -3,6 +3,7 @@ package platformconfig
 import (
 	"bytes"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"reflect"
 	"strings"
 	"testing"
@@ -33,18 +34,14 @@ func TestHostedPhysicalRosterSurvivesRepeatedCaptureButCannotGrantAdmission(t *t
 	var buf bytes.Buffer
 	err = WriteRuntimeSnapshot(&buf, out)
 	raw, encErr := json.Marshal(out)
-	if err != nil || encErr != nil || !bytes.Equal(raw, buf.Bytes()) {
-		t.Fatal("runtime stream differs from original representation", err, encErr)
-	}
+	testkit.Require(t, !(err != nil || encErr != nil || !bytes.Equal(raw, buf.Bytes())), "runtime stream differs from original representation", err, encErr)
 	var retained RuntimeSnapshot
 	if err = json.Unmarshal(raw, &retained); err != nil || len(retained.HostedAddressReservations) != 1 {
 		t.Fatal("compact snapshot lost declaration", err)
 	}
 	old := retained.HostedAddressReservations[0]
 	second, err := CaptureHostedAddressReservation(pin("two", 11), first.Record, active, holds, &old, selected, active, holds)
-	if err != nil || !reflect.DeepEqual(first.Physical, second.Physical) || !reflect.DeepEqual(first.Record, second.Record) || second.Source.ReleaseID != "full-two" {
-		t.Fatal("recapture lost its roster or source", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(first.Physical, second.Physical) || !reflect.DeepEqual(first.Record, second.Record) || second.Source.ReleaseID != "full-two"), "recapture lost its roster or source", err)
 	for _, tc := range []string{"missing_custody", "stale_fence", "same_release", "old_hold_missing", "new_hold_missing", "different_member", "changed_record", "reused_probe", "foreign_tenant", "legacy_snapshot_missing_member"} {
 		t.Run(tc, func(t *testing.T) {
 			var saved HostedAddressReservation
@@ -82,9 +79,7 @@ func TestHostedPhysicalRosterSurvivesRepeatedCaptureButCannotGrantAdmission(t *t
 		})
 	}
 	second.Physical.Targets[0].FailureDomains["rack"] = "modified"
-	if reflect.DeepEqual(first.Physical, second.Physical) || all.Targets[0].FailureDomains["rack"] != "first" || len(first.Physical.Targets[0].ProbeIDs) != 0 || len(active.Targets) != 1 {
-		t.Fatal("retention aliased source state or changed traffic eligibility")
-	}
+	testkit.Require(t, !(reflect.DeepEqual(first.Physical, second.Physical) || all.Targets[0].FailureDomains["rack"] != "first" || len(first.Physical.Targets[0].ProbeIDs) != 0 || len(active.Targets) != 1), "retention aliased source state or changed traffic eligibility")
 }
 
 func TestRetainHostedAddressRecordOnlyForExactEffectiveHold(t *testing.T) {
@@ -132,18 +127,12 @@ func TestRetainHostedAddressRecordOnlyForExactEffectiveHold(t *testing.T) {
 			}
 			got, err := RetainHostedAddressRecord(prior, next, before, after, holds)
 			if scenario != "valid" {
-				if err == nil || len(got.Values) != 0 {
-					t.Fatal("accepted a change outside the exact hold", got)
-				}
+				testkit.Require(t, !(err == nil || len(got.Values) != 0), "accepted a change outside the exact hold", got)
 				return
 			}
-			if err != nil || !reflect.DeepEqual(got, prior) || len(next.Values) != 2 || len(after.Targets) != 2 || after.Targets[0].ProbeIDs[0] != "fresh-path" {
-				t.Fatal("address declaration or effective readiness was overwritten", got, err)
-			}
+			testkit.Require(t, !(err != nil || !reflect.DeepEqual(got, prior) || len(next.Values) != 2 || len(after.Targets) != 2 || after.Targets[0].ProbeIDs[0] != "fresh-path"), "address declaration or effective readiness was overwritten", got, err)
 			got.Values[0] = "changed"
-			if prior.Values[0] == "changed" {
-				t.Fatal("retained declaration aliased predecessor's address slice")
-			}
+			testkit.Require(t, prior.Values[0] != "changed", "retained declaration aliased predecessor's address slice")
 		})
 	}
 }

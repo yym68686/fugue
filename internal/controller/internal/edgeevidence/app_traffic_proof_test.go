@@ -13,6 +13,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/routeprobe"
 	"fugue/internal/routeproof"
+	"fugue/internal/testkit"
 )
 
 type safeRolloutTrafficStoreFixture struct {
@@ -45,9 +46,7 @@ func appTrafficObserverFixture(t *testing.T, now time.Time) (Observer, model.App
 		{Role: model.AppReleaseRoleCandidate, ReleaseID: candidate.ID, Weight: 20, UpstreamKind: model.EdgeRouteUpstreamKindKubernetesService, UpstreamScope: model.EdgeRouteUpstreamScopeLocalService, UpstreamURL: candidate.UpstreamURL, ServicePort: 8080, RuntimeID: candidate.RuntimeID, DeploymentGeneration: candidate.ResolvedImageRef},
 	}}
 	digest, err := routeproof.AppTrafficDigest(route)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	base := model.EdgeNode{ID: "edge-1", EdgeGroupID: "group-1", Healthy: true, Status: model.EdgeHealthHealthy, CaddyRouteCount: 10, RouteBundleVersion: "bundle-1", CaddyAppliedVersion: "bundle-1", PublicIPv4: "203.0.113.9", LastHeartbeatAt: &heartbeat}
 	proof := routeprobe.Proof{Digest: "sha256:" + strings.Repeat("b", 64), AppTrafficDigest: digest, Version: base.RouteBundleVersion, EdgeID: base.ID, GroupID: base.EdgeGroupID, CheckedAt: now, ValidUntil: now.Add(time.Minute)}
 	observer := Observer{Nodes: staticEdgeNodeLister{nodes: []model.EdgeNode{base}}, Traffic: &fixture, Now: func() time.Time { return now }, Probe: func(context.Context, string, string, string, string, time.Duration) (routeprobe.Proof, error) {
@@ -77,12 +76,8 @@ func TestSafeRolloutEdgeObserverRequiresExactApplicationTrafficProof(t *testing.
 				return proof, nil
 			}
 			observation, err := observer.ObserveOnce(context.Background(), app, release, 20, now.Add(-time.Minute))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if observation.Ready != (name == "matching proof") {
-				t.Fatalf("observation=%+v", observation)
-			}
+			testkit.NoErr(t, err)
+			testkit.Requiref(t, observation.Ready == (name == "matching proof"), "observation=%+v", observation)
 		})
 	}
 }
@@ -117,9 +112,7 @@ func TestOriginVIPRetirementRequiresCurrentDispatchAcrossAllServingEdges(t *test
 			o.Nodes = staticEdgeNodeLister{nodes: []model.EdgeNode{node, second}}
 			var err error
 			proof.AppTrafficDigest, err = o.ExpectedAppTrafficDigest(app, release, 0)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			o.Probe = func(_ context.Context, _, _, address, _ string, _ time.Duration) (routeprobe.Proof, error) {
 				p := proof
 				p.OriginDispatch = &routeproof.OriginDispatch{ObservedAt: now.Add(-time.Second), Identity: "sha256:" + strings.Repeat("a", 64)}
@@ -146,9 +139,7 @@ func TestOriginVIPRetirementRequiresCurrentDispatchAcrossAllServingEdges(t *test
 				return p, nil
 			}
 			got, err := o.ObserveOnce(context.Background(), app, release, 0, now.Add(-time.Minute))
-			if got.Ready != (mode == "valid" || mode == "valid separate cells") || (err != nil) != (mode == "new policy") {
-				t.Fatalf("retirement gate: %+v err=%v", got, err)
-			}
+			testkit.Requiref(t, !(got.Ready != (mode == "valid" || mode == "valid separate cells") || (err != nil) != (mode == "new policy")), "retirement gate: %+v err=%v", got, err)
 		})
 	}
 }
@@ -166,13 +157,9 @@ func TestOriginVIPRetirementThroughLiveCaddy(t *testing.T) {
 		NotBefore                time.Time
 		Ready                    bool
 	}
-	if err := json.Unmarshal([]byte(raw), &fixture); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal([]byte(raw), &fixture))
 	route := fixture.Route
-	if len(route.Upstreams) != 1 || fixture.NotBefore.IsZero() || route.Hostname != "app.example.test" {
-		t.Fatal("invalid isolated VIP fixture")
-	}
+	testkit.Require(t, !(len(route.Upstreams) != 1 || fixture.NotBefore.IsZero() || route.Hostname != "app.example.test"), "invalid isolated VIP fixture")
 	upstream := route.Upstreams[0]
 	app := model.App{ID: route.AppID, TenantID: route.TenantID, Route: &model.AppRoute{
 		Hostname: route.Hostname, PathPrefix: route.PathPrefix, ServicePort: upstream.ServicePort,
@@ -183,9 +170,7 @@ func TestOriginVIPRetirementThroughLiveCaddy(t *testing.T) {
 	}
 	heartbeat := time.Now().UTC()
 	identity := routeproof.OriginDispatchIdentity(route, upstream)
-	if identity == "" {
-		t.Fatal("verified publication does not include a physical address")
-	}
+	testkit.Require(t, identity != "", "verified publication does not include a physical address")
 	o := Observer{
 		Nodes: staticEdgeNodeLister{nodes: []model.EdgeNode{{
 			ID: fixture.EdgeID, EdgeGroupID: fixture.GroupID, Healthy: true, Status: model.EdgeHealthHealthy,
@@ -208,12 +193,8 @@ func TestOriginVIPRetirementThroughLiveCaddy(t *testing.T) {
 	// Use Observer's actual TLS probe and nonce/authorization, not an injected
 	// probe response. Claimed health or a matching logical route is insufficient.
 	got, err := o.ObserveOnce(t.Context(), app, release, 0, fixture.NotBefore)
-	if err != nil || got.RequiredNodes != 1 || got.Ready != fixture.Ready {
-		t.Fatalf("Controller did not enforce live dispatch: %+v, %v", got, err)
-	}
-	if !fixture.Ready && (len(got.WaitingNodes) != 1 || got.WaitingNodes[0] != fixture.EdgeID+":origin_vip_dispatch_unconfirmed") {
-		t.Fatalf("retirement blocked for the wrong reason: %+v", got)
-	}
+	testkit.Requiref(t, !(err != nil || got.RequiredNodes != 1 || got.Ready != fixture.Ready), "Controller did not enforce live dispatch: %+v, %v", got, err)
+	testkit.Requiref(t, !(!fixture.Ready && (len(got.WaitingNodes) != 1 || got.WaitingNodes[0] != fixture.EdgeID+":origin_vip_dispatch_unconfirmed")), "retirement blocked for the wrong reason: %+v", got)
 }
 
 func TestSafeRolloutEdgeObserverDoesNotDropUnhealthyMembers(t *testing.T) {
@@ -233,17 +214,13 @@ func TestSafeRolloutEdgeObserverDoesNotDropUnhealthyMembers(t *testing.T) {
 			mutate(&node)
 			o.Nodes = staticEdgeNodeLister{nodes: []model.EdgeNode{node}}
 			got, err := o.ObserveOnce(context.Background(), a, r, 20, now.Add(-time.Minute))
-			if err != nil || got.Ready || got.RequiredNodes != 1 || got.ReadyNodes != 0 || len(got.WaitingNodes) != 1 {
-				t.Fatalf("missing failure: %+v %v", got, err)
-			}
+			testkit.Requiref(t, !(err != nil || got.Ready || got.RequiredNodes != 1 || got.ReadyNodes != 0 || len(got.WaitingNodes) != 1), "missing failure: %+v %v", got, err)
 		})
 	}
 	o, a, r, _, _ := appTrafficObserverFixture(t, now)
 	o.Nodes = staticEdgeNodeLister{}
 	got, err := o.ObserveOnce(context.Background(), a, r, 20, now.Add(-time.Minute))
-	if err != nil || got.Ready {
-		t.Fatalf("empty inventory passed: %+v %v", got, err)
-	}
+	testkit.Requiref(t, !(err != nil || got.Ready), "empty inventory passed: %+v %v", got, err)
 	o.Traffic = nil
 	if got, err = o.ObserveOnce(context.Background(), a, r, 20, now); err == nil || got.Ready {
 		t.Fatal("missing traffic source passed")
@@ -288,9 +265,7 @@ func TestSafeRolloutWaitRetainsMissingAndReassignedNodes(t *testing.T) {
 				return nil
 			}
 			got, err := o.WaitForSafeRolloutEdgeRouteBundle(context.Background(), a, r, 20, now.Add(-time.Minute))
-			if err != nil || got.RequiredNodes != 1 || got.Ready != (mode == "recovered") {
-				t.Fatalf("lost member expectation: %+v %v", got, err)
-			}
+			testkit.Requiref(t, !(err != nil || got.RequiredNodes != 1 || got.Ready != (mode == "recovered")), "lost member expectation: %+v %v", got, err)
 		})
 	}
 }
@@ -316,9 +291,7 @@ func TestSafeRolloutWaitRejectsMovingTrafficTarget(t *testing.T) {
 			}
 			o.Sleep = func(context.Context, time.Duration) error { mutate(); return nil }
 			got, err := o.WaitForSafeRolloutEdgeRouteBundle(context.Background(), a, r, 20, now.Add(-time.Minute))
-			if err == nil || got.Ready {
-				t.Fatalf("moving target passed: %+v %v", got, err)
-			}
+			testkit.Requiref(t, !(err == nil || got.Ready), "moving target passed: %+v %v", got, err)
 		})
 	}
 }
@@ -342,9 +315,7 @@ func TestSafeRolloutProbeExpiryRecheckedAfterAllNodes(t *testing.T) {
 		return p, nil
 	}
 	got, err := o.ObserveOnce(context.Background(), a, r, 20, now.Add(-time.Minute))
-	if err != nil || got.Ready || got.ReadyNodes != 1 || len(got.WaitingNodes) != 1 {
-		t.Fatalf("expired earlier proof accepted: %+v %v", got, err)
-	}
+	testkit.Requiref(t, !(err != nil || got.Ready || got.ReadyNodes != 1 || len(got.WaitingNodes) != 1), "expired earlier proof accepted: %+v %v", got, err)
 }
 
 func TestSafeRolloutTopologyChangeDuringProbesBlocksSuccess(t *testing.T) {
@@ -370,9 +341,7 @@ func TestSafeRolloutTopologyChangeDuringProbesBlocksSuccess(t *testing.T) {
 				return proof, nil
 			}
 			got, err := o.ObserveOnce(context.Background(), a, r, 20, now.Add(-time.Minute))
-			if err != nil || got.Ready || len(got.WaitingNodes) != 1 {
-				t.Fatalf("topology change ignored: %+v %v", got, err)
-			}
+			testkit.Requiref(t, !(err != nil || got.Ready || len(got.WaitingNodes) != 1), "topology change ignored: %+v %v", got, err)
 		})
 	}
 }
@@ -387,9 +356,7 @@ func TestSafeRolloutEdgeWaitHonorsCancellation(t *testing.T) {
 	}
 	started := time.Now()
 	got, err := o.WaitForSafeRolloutEdgeRouteBundle(context.Background(), a, r, 20, now.Add(-time.Minute))
-	if err == nil || got.Ready || time.Since(started) > time.Second {
-		t.Fatalf("wait did not honor deadline: %+v %v", got, err)
-	}
+	testkit.Requiref(t, !(err == nil || got.Ready || time.Since(started) > time.Second), "wait did not honor deadline: %+v %v", got, err)
 }
 
 // This opt-in test observes the real HTTPS protocol without changing a release.
@@ -401,9 +368,7 @@ func TestSafeRolloutLiveAppTrafficProof(t *testing.T) {
 		t.Skip("set FUGUE_APP_TRAFFIC_PROOF_INPUT to a fresh metadata-only snapshot")
 	}
 	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	var input struct {
 		App      model.App              `json:"app"`
 		Policy   model.AppTrafficPolicy `json:"policy"`
@@ -412,9 +377,7 @@ func TestSafeRolloutLiveAppTrafficProof(t *testing.T) {
 		Weight   int                    `json:"candidate_weight"`
 		Machines []model.Machine        `json:"machines,omitempty"`
 	}
-	if err = json.Unmarshal(raw, &input); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(raw, &input))
 	targetID := input.Policy.StableReleaseID
 	if input.Weight > 0 {
 		targetID = input.Policy.CandidateReleaseID
@@ -430,14 +393,10 @@ func TestSafeRolloutLiveAppTrafficProof(t *testing.T) {
 		observer.Membership = &rolloutMembershipFixture{machines: input.Machines}
 	}
 	got, err := observer.ObserveOnce(context.Background(), input.App, target, input.Weight, time.Time{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	result, _ := json.Marshal(got.Summary)
 	t.Log(string(result))
-	if !got.Ready || got.RequiredNodes == 0 || got.ReadyNodes != got.RequiredNodes {
-		t.Fatal("live Edge app traffic proof did not match release metadata")
-	}
+	testkit.Require(t, !(!got.Ready || got.RequiredNodes == 0 || got.ReadyNodes != got.RequiredNodes), "live Edge app traffic proof did not match release metadata")
 }
 
 type rolloutMembershipFixture struct {
@@ -481,9 +440,7 @@ func TestSafeRolloutMembershipUsesExplicitPolicyNotHeartbeatHistory(t *testing.T
 			}
 			got, err := o.ObserveOnce(context.Background(), a, r, 20, now.Add(-time.Minute))
 			if scenario == "disabled history" {
-				if err != nil || !got.Ready || got.RequiredNodes != 1 {
-					t.Fatalf("revoked Edge history blocked current membership: %+v %v", got, err)
-				}
+				testkit.Requiref(t, !(err != nil || !got.Ready || got.RequiredNodes != 1), "revoked Edge history blocked current membership: %+v %v", got, err)
 			} else if got.Ready {
 				t.Fatalf("missing/invalid membership proved serving: %+v %v", got, err)
 			}
@@ -514,14 +471,10 @@ func TestSafeRolloutMembershipFollowsServingOfflineIntent(t *testing.T) {
 	serving := &rolloutServingEdgesFixture{exclude: old.ID}
 	o.ServingEdges = serving
 	got, err := o.ObserveOnce(context.Background(), a, r, 20, now.Add(-time.Minute))
-	if err != nil || !got.Ready || got.RequiredNodes != 1 {
-		t.Fatalf("verified offline intent ignored: %+v %v", got, err)
-	}
+	testkit.Requiref(t, !(err != nil || !got.Ready || got.RequiredNodes != 1), "verified offline intent ignored: %+v %v", got, err)
 	serving.exclude = ""
 	got, err = o.ObserveOnce(context.Background(), a, r, 20, now.Add(-time.Minute))
-	if err != nil || got.Ready || got.RequiredNodes != 2 {
-		t.Fatalf("removed hold did not restore required proof: %+v %v", got, err)
-	}
+	testkit.Requiref(t, !(err != nil || got.Ready || got.RequiredNodes != 2), "removed hold did not restore required proof: %+v %v", got, err)
 }
 
 func TestSafeRolloutHostnameExclusionRequiresAppliedAuthenticatedProofAndServingCapacity(t *testing.T) {
@@ -535,18 +488,14 @@ func TestSafeRolloutHostnameExclusionRequiresAppliedAuthenticatedProofAndServing
 			o.Nodes = staticEdgeNodeLister{nodes: []model.EdgeNode{node, other}}
 			excludedCalls := 0
 			o.Probe = func(_ context.Context, host, path, ip, state string, _ time.Duration) (routeprobe.Proof, error) {
-				if host != a.Route.Hostname || path != a.Route.PathPrefix {
-					t.Fatal("probe target changed")
-				}
+				testkit.Require(t, !(host != a.Route.Hostname || path != a.Route.PathPrefix), "probe target changed")
 				if ip == node.PublicIPv4 && mode != "all excluded" {
 					return proof, nil
 				}
 				if state == "" {
 					return routeprobe.Proof{}, fmt.Errorf("not a serving route")
 				}
-				if state != routeproof.StateExcluded {
-					t.Fatal("incorrect exclusion protocol")
-				}
+				testkit.Require(t, state == routeproof.StateExcluded, "incorrect exclusion protocol")
 				excludedCalls++
 				p := proof
 				p.State = routeproof.StateExcluded
@@ -572,15 +521,9 @@ func TestSafeRolloutHostnameExclusionRequiresAppliedAuthenticatedProofAndServing
 				return p, nil
 			}
 			got, err := o.ObserveOnce(context.Background(), a, r, 20, now.Add(-time.Minute))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if excludedCalls == 0 || got.Ready != (mode == "excluded and serving") {
-				t.Fatalf("mode=%s observation=%+v calls=%d", mode, got, excludedCalls)
-			}
-			if got.Ready && (got.Summary["serving_nodes"] != 1 || got.Summary["excluded_nodes"] != 1) {
-				t.Fatalf("capacity and exclusions conflated: %+v", got)
-			}
+			testkit.NoErr(t, err)
+			testkit.Requiref(t, !(excludedCalls == 0 || got.Ready != (mode == "excluded and serving")), "mode=%s observation=%+v calls=%d", mode, got, excludedCalls)
+			testkit.Requiref(t, !(got.Ready && (got.Summary["serving_nodes"] != 1 || got.Summary["excluded_nodes"] != 1)), "capacity and exclusions conflated: %+v", got)
 		})
 	}
 }
@@ -660,12 +603,8 @@ func TestSafeRolloutEdgeObserverRejectsServingLKGAndStaleHeartbeat(t *testing.T)
 		return proof, nil
 	}
 	observation, err := observer.ObserveOnce(context.Background(), app, release, 20, now)
-	if err != nil {
-		t.Fatalf("wait edge bundle: %v", err)
-	}
-	if observation.Ready || observation.RequiredNodes != 2 || observation.ReadyNodes != 1 {
-		t.Fatalf("expected one waiting LKG node, got %+v", observation)
-	}
+	testkit.NoErrf(t, err, "wait edge bundle: %v", err)
+	testkit.Requiref(t, !(observation.Ready || observation.RequiredNodes != 2 || observation.ReadyNodes != 1), "expected one waiting LKG node, got %+v", observation)
 	if len(observation.WaitingNodes) != 1 || !strings.Contains(observation.WaitingNodes[0], "serving_lkg") {
 		t.Fatalf("expected serving_lkg waiting reason, got %+v", observation.WaitingNodes)
 	}

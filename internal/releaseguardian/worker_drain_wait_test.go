@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fugue/internal/declarativerelease"
+	"fugue/internal/testkit"
 )
 
 func TestPersistedWorkerDrainResumesOnlySameCandidate(t *testing.T) {
@@ -21,9 +22,7 @@ func TestPersistedWorkerDrainResumesOnlySameCandidate(t *testing.T) {
 	mustNoErr(t, c.Reconcile(context.Background(), s.Key))
 	wait := store.status
 	s.PreviousStatus = &wait
-	if !WaitingForWorkerDrain(s) || store.status.State != StateRolloutPending || exec.rollouts != 1 || exec.rollbacks != 0 {
-		t.Fatalf("wait=%+v", wait)
-	}
+	testkit.Requiref(t, !(!WaitingForWorkerDrain(s) || store.status.State != StateRolloutPending || exec.rollouts != 1 || exec.rollbacks != 0), "wait=%+v", wait)
 	store.snapshot = s
 	// A new controller process must recover the wait from stored state.
 	c, err = NewController(ModeWrite, store, exec)
@@ -34,9 +33,7 @@ func TestPersistedWorkerDrainResumesOnlySameCandidate(t *testing.T) {
 	}
 	stale := s
 	stale.Bundle.Prepared.PlanDigest = otherDigest
-	if WaitingForWorkerDrain(stale) {
-		t.Fatal("wait was reused for a changed plan")
-	}
+	testkit.Require(t, !WaitingForWorkerDrain(stale), "wait was reused for a changed plan")
 	now = now.Add(time.Minute)
 	store.snapshot.Health = testHealth(HealthHealthy, HealthHealthy, HealthHealthy, now)
 	exec.rollout = &ExecutionReceipt{Status: "verified", RecordDigest: s.Record.RecordDigest, ReceiptDigest: otherDigest}
@@ -70,9 +67,7 @@ func TestWorkerDrainReceiptMustProveNoWritesAndExactPlan(t *testing.T) {
 			executor, err := NewProcessExecutor(binary, "pod-uid")
 			mustNoErr(t, err)
 			received, err := executor.Rollout(context.Background(), s)
-			if (err != nil) != (tc.change != nil) || err == nil && received.WorkerDrainPlanDigest != testDigest {
-				t.Fatalf("receipt=%+v error=%v", received, err)
-			}
+			testkit.Requiref(t, !((err != nil) != (tc.change != nil) || err == nil && received.WorkerDrainPlanDigest != testDigest), "receipt=%+v error=%v", received, err)
 		})
 	}
 }

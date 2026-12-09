@@ -8,6 +8,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/routeproof"
+	"fugue/internal/testkit"
 )
 
 func TestExpectedSafeRolloutOriginInRoutes(t *testing.T) {
@@ -46,9 +47,7 @@ func TestExpectedSafeRolloutOriginInRoutes(t *testing.T) {
 			var rows []any
 			mustNoErr(t, json.Unmarshal(raw, &rows))
 			got, err := expectedSafeRolloutOriginInRoutes(rows, app, release, digest, now)
-			if name == "valid" && (err != nil || got != want) || name != "valid" && got != "" {
-				t.Fatalf("identity=%q, error=%v", got, err)
-			}
+			testkit.Requiref(t, !(name == "valid" && (err != nil || got != want) || name != "valid" && got != ""), "identity=%q, error=%v", got, err)
 		})
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/routeprobe"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -48,9 +49,7 @@ func testCellDNSServingUsesExactIndependentProofs(t *testing.T, transition bool,
 	a := model.PlatformConsumerAssignment{ExpectedConsumerSetID: "dns-set", Revision: 1, ArtifactReleaseID: r.ID, ReleaseSetID: c.ReleaseArtifact.ID, ArtifactID: c.DNSArtifact.ID, ArtifactKind: c.DNSArtifact.ArtifactKind, ScopeKey: c.DNSArtifact.ScopeKey, ExpectedGeneration: c.DNSArtifact.Generation, GenerationSequence: c.DNSArtifact.GenerationSequence, ContentHash: c.DNSArtifact.ContentHash, FencingToken: r.FencingToken, ReleaseChannel: r.ReleaseChannel}
 	candidate := dnsPlatformCandidate{Artifact: c.DNSArtifact, Assignment: a, Release: r}
 	p, routeID, err := s.verifyDNSServingRelease(c.ReleaseArtifact, candidate)
-	if err != nil || routeID != "" {
-		t.Fatal("independent DNS rejected or acquired route authority", err)
-	}
+	testkit.Require(t, !(err != nil || routeID != ""), "independent DNS rejected or acquired route authority", err)
 	facts := []dnsReadinessFact{}
 	for _, req := range p.Plan.Probes {
 		proof := routeprobe.Proof{Digest: req.RouteDigest, Version: "observed-bundle", EdgeID: req.EdgeID, GroupID: req.EdgeGroupID, CheckedAt: now, ValidUntil: now.Add(20 * time.Second), TrafficRelease: p.cellBindings[req.EdgeGroupID]}
@@ -59,9 +58,7 @@ func testCellDNSServingUsesExactIndependentProofs(t *testing.T, transition bool,
 			proof.GroupID, proof.Digest, proof.TrafficRelease = old.EdgeGroupID, old.RouteDigest, p.previousBindings[old.EdgeGroupID]
 		}
 
-		if !dnsProofMatchesRelease(proof, c.ReleaseArtifact, candidate, routeID, p) {
-			t.Fatal("exact Cell proof rejected")
-		}
+		testkit.Require(t, dnsProofMatchesRelease(proof, c.ReleaseArtifact, candidate, routeID, p), "exact Cell proof rejected")
 		facts = append(facts, dnsReadinessFact{ProbeID: req.ID, Ready: true, Proof: proof})
 		if retained {
 			facts[len(facts)-1].ProbeHistory = []time.Time{now.Add(-10 * time.Second), now}
@@ -84,9 +81,7 @@ func testCellDNSServingUsesExactIndependentProofs(t *testing.T, transition bool,
 			case "group":
 				bad.GroupID = "cell-foreign"
 			}
-			if dnsProofMatchesRelease(bad, c.ReleaseArtifact, candidate, routeID, p) {
-				t.Fatalf("accepted substituted %s", field)
-			}
+			testkit.Requiref(t, !dnsProofMatchesRelease(bad, c.ReleaseArtifact, candidate, routeID, p), "accepted substituted %s", field)
 		}
 	}
 	checkpoint := dnsServingCheckpoint{Schema: "fugue.dns.positive-checkpoint/v1", NodeID: "dns-a", GroupID: "cell-dns", Parent: c.ReleaseArtifact, Candidate: candidate, AppliedAt: now, Positive: true}
@@ -99,9 +94,7 @@ func testCellDNSServingUsesExactIndependentProofs(t *testing.T, transition bool,
 	question := new(dns.Msg)
 	question.SetQuestion("app.example.test.", dns.TypeA)
 	answer := st.answer(question, "", now)
-	if answer.Rcode != dns.RcodeSuccess || len(answer.Answer) == 0 || answer.Answer[0].Header().Ttl > 20 {
-		t.Fatal("fresh referenced routes did not authorize bounded answer", answer)
-	}
+	testkit.Require(t, !(answer.Rcode != dns.RcodeSuccess || len(answer.Answer) == 0 || answer.Answer[0].Header().Ttl > 20), "fresh referenced routes did not authorize bounded answer", answer)
 	if retained {
 		offline := append([]dnsReadinessFact(nil), facts...)
 		for i := range offline {
@@ -112,9 +105,7 @@ func testCellDNSServingUsesExactIndependentProofs(t *testing.T, transition bool,
 		failover, err := buildDNSServingState(recovered, p, routeID, "dns-a", "cell-dns", offline, now)
 		mustNoErr(t, err)
 		response := failover.answer(question, "", now)
-		if response.Rcode != dns.RcodeSuccess || len(response.Answer) != 1 || response.Answer[0].(*dns.A).A.String() != "93.184.216.35" {
-			t.Fatal("offline primary blocked independently authorized backup", response)
-		}
+		testkit.Require(t, !(response.Rcode != dns.RcodeSuccess || len(response.Answer) != 1 || response.Answer[0].(*dns.A).A.String() != "93.184.216.35"), "offline primary blocked independently authorized backup", response)
 		receipt := captureDecision(t, failover, question, "", now)
 		if replay, err := ReplayDNSDecision(receipt); err != nil || !replay.Matched {
 			t.Fatal("independent authority failover cannot be replayed", err)
@@ -129,9 +120,7 @@ func testCellDNSServingUsesExactIndependentProofs(t *testing.T, transition bool,
 		t.Fatal("checkpoint fabricated readiness after restart")
 	}
 	snapshot, err := dnsRuntimeFacts(st, now)
-	if err != nil || !snapshot.Ready || snapshot.RouteArtifactID != "" || len(snapshot.Facts) != len(p.Plan.Probes) {
-		t.Fatal("independent runtime observations invalid", err)
-	}
+	testkit.Require(t, !(err != nil || !snapshot.Ready || snapshot.RouteArtifactID != "" || len(snapshot.Facts) != len(p.Plan.Probes)), "independent runtime observations invalid", err)
 	if retained {
 		mustNoErr(t, VerifyServingObservation(s.Config, raw, snapshot, now))
 		// Transport delay may consume one endpoint's lease while the other
@@ -141,9 +130,7 @@ func testCellDNSServingUsesExactIndependentProofs(t *testing.T, transition bool,
 			t.Run(scenario, func(t *testing.T) {
 				encoded, _ := json.Marshal(snapshot)
 				var delayed dnsfacts.Snapshot
-				if json.Unmarshal(encoded, &delayed) != nil {
-					t.Fatal("snapshot copy failed")
-				}
+				testkit.Require(t, json.Unmarshal(encoded, &delayed) == nil, "snapshot copy failed")
 				for i := range delayed.Facts {
 					f := &delayed.Facts[i]
 					if f.Proof.EdgeID == "edge-a" || scenario == "all expire in transit" {
@@ -157,24 +144,16 @@ func testCellDNSServingUsesExactIndependentProofs(t *testing.T, transition bool,
 					}
 				}
 				err := VerifyServingObservation(s.Config, raw, delayed, now.Add(time.Second))
-				if scenario == "one endpoint expires in transit" && err != nil {
-					t.Fatal("expiring redundant endpoint blocked still-proven DNS answers", err)
-				}
-				if scenario != "one endpoint expires in transit" && err == nil {
-					t.Fatal("expired or untrusted observation authorized serving")
-				}
+				testkit.Require(t, !(scenario == "one endpoint expires in transit" && err != nil), "expiring redundant endpoint blocked still-proven DNS answers", err)
+				testkit.Require(t, !(scenario != "one endpoint expires in transit" && err == nil), "expired or untrusted observation authorized serving")
 			})
 		}
 		declared := request.Policy.DNSQueryPolicy.AvailabilityRoutes[0]
 		mustNoErr(t, VerifyServingAuthorityHandoff(s.Config, raw, snapshot, request.PreviousTrafficPublication.DNS, &declared, now))
-		if VerifyServingAuthorityHandoff(s.Config, raw, snapshot, request.PreviousTrafficPublication.DNS, nil, now) == nil {
-			t.Fatal("undeclared availability change authorized transport")
-		}
+		testkit.Require(t, VerifyServingAuthorityHandoff(s.Config, raw, snapshot, request.PreviousTrafficPublication.DNS, nil, now) != nil, "undeclared availability change authorized transport")
 		forged := request.PreviousTrafficPublication.DNS
 		forged.Provenance.Signature = "forged"
-		if VerifyServingAuthorityHandoff(s.Config, raw, snapshot, forged, &declared, now) == nil {
-			t.Fatal("forged predecessor authorized transport")
-		}
+		testkit.Require(t, VerifyServingAuthorityHandoff(s.Config, raw, snapshot, forged, &declared, now) != nil, "forged predecessor authorized transport")
 		for _, bad := range []string{"missing", "duplicate", "future", "too many", "short span"} {
 			t.Run("recovery observation "+bad, func(t *testing.T) {
 				encoded, _ := json.Marshal(snapshot)
@@ -195,9 +174,7 @@ func testCellDNSServingUsesExactIndependentProofs(t *testing.T, transition bool,
 						changed.Facts[i].ProbeHistory = []time.Time{at.Add(-time.Second), at}
 					}
 				}
-				if VerifyServingObservation(s.Config, raw, changed, now) == nil {
-					t.Fatal("incomplete recovery observation authorized transport")
-				}
+				testkit.Require(t, VerifyServingObservation(s.Config, raw, changed, now) != nil, "incomplete recovery observation authorized transport")
 			})
 		}
 	}
@@ -223,9 +200,7 @@ func testCellDNSServingUsesExactIndependentProofs(t *testing.T, transition bool,
 			t.Fatal("mixed authority paths satisfied physical quorum", answer)
 		}
 		facts, err := dnsRuntimeFacts(incoherent, now)
-		if err != nil || facts.Ready {
-			t.Fatal("mixed authority runtime facts claimed readiness", err)
-		}
+		testkit.Require(t, !(err != nil || facts.Ready), "mixed authority runtime facts claimed readiness", err)
 	}
 	// A re-signed DNS envelope cannot conceal an untrusted embedded Cell.
 	// It also cannot classify an active route as an omitted inactive route:
@@ -302,9 +277,7 @@ func TestCellDNSOmittedInactiveRouteStaysAbsentAfterOfflineRecovery(t *testing.T
 	}
 	question.SetQuestion("static.example.test.", dns.TypeTXT)
 	answer := st.answer(question, "", now)
-	if answer.Rcode != dns.RcodeSuccess || len(answer.Answer) != 1 {
-		t.Fatal("inactive route blocked unrelated DNS", answer)
-	}
+	testkit.Require(t, !(answer.Rcode != dns.RcodeSuccess || len(answer.Answer) != 1), "inactive route blocked unrelated DNS", answer)
 	if txt, ok := answer.Answer[0].(*dns.TXT); !ok || len(txt.Txt) != 1 || txt.Txt[0] != "retained" {
 		t.Fatal("static answer changed", answer)
 	}

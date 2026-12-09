@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"fugue/internal/declarativerelease"
+	"fugue/internal/testkit"
 )
 
 func TestStableFrontRepairWorkerProofBindsGroupPlanAndCommittedCode(t *testing.T) {
@@ -26,10 +27,8 @@ func TestStableFrontRepairWorkerProofBindsGroupPlanAndCommittedCode(t *testing.T
 		OCIRevision: testSHA, ImageRef: artifact.ImmutableRef}}
 	monitor := declarativerelease.MonitorRecord{Component: release.ComponentID, RecordDigest: testDigest}
 	proof, err := bindFrontRepairWorkerRelease(target, current, plan, artifact, prepared, monitor)
-	if err != nil || proof.Release.ComponentID != release.ComponentID || proof.PlanDigest != plan.PlanDigest ||
-		proof.ArtifactDigest != artifact.ReceiptDigest || proof.WorkerSourceSHA != testSHA || proof.WorkerImageDigest != testDigest {
-		t.Fatalf("did not bind the immutable current Worker release: %+v, err=%v", proof, err)
-	}
+	testkit.Requiref(t, !(err != nil || proof.Release.ComponentID != release.ComponentID || proof.PlanDigest != plan.PlanDigest ||
+		proof.ArtifactDigest != artifact.ReceiptDigest || proof.WorkerSourceSHA != testSHA || proof.WorkerImageDigest != testDigest), "did not bind the immutable current Worker release: %+v, err=%v", proof, err)
 	for _, tc := range []struct {
 		name   string
 		change func(*CurrentAuthority, *declarativerelease.PlanRelease, *declarativerelease.ArtifactReceipt, *declarativerelease.MonitorRecord)

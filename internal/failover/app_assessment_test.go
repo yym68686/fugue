@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestAssessAppBlockedByManagedState(t *testing.T) {
@@ -42,9 +43,7 @@ func TestAssessAppBlockedByManagedState(t *testing.T) {
 		Status: model.RuntimeStatusActive,
 	})
 
-	if assessment.Classification != AppClassificationBlocked {
-		t.Fatalf("expected classification %q, got %q", AppClassificationBlocked, assessment.Classification)
-	}
+	testkit.Requiref(t, assessment.Classification == AppClassificationBlocked, "expected classification %q, got %q", AppClassificationBlocked, assessment.Classification)
 	if got, want := assessment.Summary, "blocked by persistent storage"; got != want {
 		t.Fatalf("expected summary %q, got %q", want, got)
 	}
@@ -78,9 +77,7 @@ func TestAssessAppReadyForLiveTransfer(t *testing.T) {
 		Status: model.RuntimeStatusActive,
 	})
 
-	if assessment.Classification != AppClassificationReady {
-		t.Fatalf("expected classification %q, got %q", AppClassificationReady, assessment.Classification)
-	}
+	testkit.Requiref(t, assessment.Classification == AppClassificationReady, "expected classification %q, got %q", AppClassificationReady, assessment.Classification)
 	if got, want := assessment.Summary, "eligible for live transfer"; got != want {
 		t.Fatalf("expected summary %q, got %q", want, got)
 	}
@@ -104,9 +101,7 @@ func TestAssessAppDoesNotUseHistoricalReplicasWhenObservedRuntimeIsUnavailable(t
 		},
 	}
 	assessment := AssessApp(app, &model.Runtime{ID: app.Spec.RuntimeID, Type: model.RuntimeTypeManagedShared, Status: model.RuntimeStatusActive})
-	if assessment.Classification != AppClassificationCaution {
-		t.Fatalf("historical replicas must not keep unavailable app ready, got %+v", assessment)
-	}
+	testkit.Requiref(t, assessment.Classification == AppClassificationCaution, "historical replicas must not keep unavailable app ready, got %+v", assessment)
 }
 
 func TestAssessAppRejectsObservedDesiredReplicaMismatch(t *testing.T) {
@@ -123,9 +118,7 @@ func TestAssessAppRejectsObservedDesiredReplicaMismatch(t *testing.T) {
 		},
 	}
 	assessment := AssessApp(app, &model.Runtime{ID: app.Spec.RuntimeID, Type: model.RuntimeTypeManagedShared, Status: model.RuntimeStatusActive})
-	if assessment.Classification == AppClassificationReady {
-		t.Fatalf("mismatched desired replica evidence must not be ready: %+v", assessment)
-	}
+	testkit.Requiref(t, assessment.Classification != AppClassificationReady, "mismatched desired replica evidence must not be ready: %+v", assessment)
 }
 
 func boolPtr(value bool) *bool { return &value }
@@ -167,9 +160,7 @@ func TestAssessAppReadyWithManagedPostgresAndNoPersistentStorage(t *testing.T) {
 		Status: model.RuntimeStatusActive,
 	})
 
-	if assessment.Classification != AppClassificationReady {
-		t.Fatalf("expected classification %q, got %q", AppClassificationReady, assessment.Classification)
-	}
+	testkit.Requiref(t, assessment.Classification == AppClassificationReady, "expected classification %q, got %q", AppClassificationReady, assessment.Classification)
 	if got, want := assessment.Summary, "eligible for live transfer"; got != want {
 		t.Fatalf("expected summary %q, got %q", want, got)
 	}
@@ -203,9 +194,7 @@ func TestAssessAppCautionsForDedicatedRuntime(t *testing.T) {
 		Status: model.RuntimeStatusOffline,
 	})
 
-	if assessment.Classification != AppClassificationCaution {
-		t.Fatalf("expected classification %q, got %q", AppClassificationCaution, assessment.Classification)
-	}
+	testkit.Requiref(t, assessment.Classification == AppClassificationCaution, "expected classification %q, got %q", AppClassificationCaution, assessment.Classification)
 	for _, want := range []string{
 		"desired replicas are below 2",
 		"runtime status is offline",

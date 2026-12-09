@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 )
 
 func TestPostgresCredentialAssignmentPersistsAndRejectsStaleIntent(t *testing.T) {
@@ -16,9 +17,7 @@ func TestPostgresCredentialAssignmentPersistsAndRejectsStaleIntent(t *testing.T)
 	original := f.service
 	next, err := f.store.AssignManagedPostgresCredentialSecret(original, "stable-credential")
 	mustNoErr(t, err)
-	if next.Spec.Postgres.Password != original.Spec.Postgres.Password || next.Spec.Postgres.ServiceName != original.Spec.Postgres.ServiceName {
-		t.Fatal("assignment changed database configuration")
-	}
+	testkit.Require(t, !(next.Spec.Postgres.Password != original.Spec.Postgres.Password || next.Spec.Postgres.ServiceName != original.Spec.Postgres.ServiceName), "assignment changed database configuration")
 	if _, err = f.store.AssignManagedPostgresCredentialSecret(original, "stable-credential"); err != nil {
 		t.Fatal("idempotent assignment", err)
 	}
@@ -28,9 +27,7 @@ func TestPostgresCredentialAssignmentPersistsAndRejectsStaleIntent(t *testing.T)
 	omitted := *model.CloneAppPostgresSpec(next.Spec.Postgres)
 	omitted.CredentialSecretName = ""
 	updated, err := f.store.UpdateBackingServiceSpec(next.ID, model.BackingServiceSpec{Postgres: &omitted})
-	if err != nil || updated.Spec.Postgres.CredentialSecretName != "stable-credential" {
-		t.Fatal("ordinary update erased persisted identity", err)
-	}
+	testkit.Require(t, !(err != nil || updated.Spec.Postgres.CredentialSecretName != "stable-credential"), "ordinary update erased persisted identity", err)
 	stale := cloneBackingService(original)
 	stale.Spec.Postgres.Password = "different"
 	if _, err = f.store.AssignManagedPostgresCredentialSecret(stale, "stable-credential"); !errors.Is(err, ErrConflict) {
@@ -52,9 +49,7 @@ func TestPostgresCredentialAssignmentLiveStore(t *testing.T) {
 		t.Skip("requires disposable local credential-test database")
 	}
 	parsed, err := url.Parse(address)
-	if err != nil || (parsed.Hostname() != "127.0.0.1" && parsed.Hostname() != "localhost") || parsed.Path != "/fugue_credential_test" {
-		t.Fatal("requires exact local test database")
-	}
+	testkit.Require(t, !(err != nil || (parsed.Hostname() != "127.0.0.1" && parsed.Hostname() != "localhost") || parsed.Path != "/fugue_credential_test"), "requires exact local test database")
 	s := New(address)
 	mustNoErr(t, s.ensureDatabaseReady())
 	mustNoErr(t, schemamigrate.MigrateEdgeInstanceFencing(context.Background(), address))
@@ -67,9 +62,7 @@ func TestPostgresCredentialAssignmentLiveStore(t *testing.T) {
 	mustNoErr(t, err)
 	stored, err := s.GetBackingService(service.ID)
 	mustNoErr(t, err)
-	if stored.Spec.Postgres.CredentialSecretName != next.Spec.Postgres.CredentialSecretName || stored.Spec.Postgres.Password != service.Spec.Postgres.Password {
-		t.Fatal("database intent was not preserved")
-	}
+	testkit.Require(t, !(stored.Spec.Postgres.CredentialSecretName != next.Spec.Postgres.CredentialSecretName || stored.Spec.Postgres.Password != service.Spec.Postgres.Password), "database intent was not preserved")
 	stale := cloneBackingService(service)
 	stale.Spec.Postgres.Password = "stale-password"
 	if _, err = s.AssignManagedPostgresCredentialSecret(stale, "persisted-credential"); !errors.Is(err, ErrConflict) {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fugue/internal/testkit"
 	"log"
 	"strings"
 	"sync"
@@ -50,9 +51,7 @@ func TestPreserveSize(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var s Stabilizer
 			size, err := s.PreserveSize(context.Background(), tc.reader, nil, "tenant", "db", tc.desired)
-			if size != tc.expected || !errors.Is(err, tc.err) {
-				t.Fatalf("preserve size = %q, %v; want %q, %v", size, err, tc.expected, tc.err)
-			}
+			testkit.Requiref(t, !(size != tc.expected || !errors.Is(err, tc.err)), "preserve size = %q, %v; want %q, %v", size, err, tc.expected, tc.err)
 		})
 	}
 }

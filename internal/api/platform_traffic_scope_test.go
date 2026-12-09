@@ -9,6 +9,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformcontrol"
+	"fugue/internal/testkit"
 )
 
 func TestTrafficReleaseScopeSeparatesGlobalAndDeclaredCells(t *testing.T) {
@@ -62,13 +63,9 @@ func TestTrafficReleaseScopeSeparatesGlobalAndDeclaredCells(t *testing.T) {
 	check := func() {
 		t.Helper()
 		parent, _, found, err := s.selectTrafficRouteRelease("cell-a")
-		if err != nil || !found || parent.ID != cell.ReleaseArtifact.ID {
-			t.Fatal("cell selection changed", err)
-		}
+		testkit.Require(t, !(err != nil || !found || parent.ID != cell.ReleaseArtifact.ID), "cell selection changed", err)
 		parent, _, found, err = s.selectTrafficRouteRelease("edge-group-old")
-		if err != nil || !found || parent.ID != legacy.ReleaseArtifact.ID {
-			t.Fatal("legacy selection changed", err)
-		}
+		testkit.Require(t, !(err != nil || !found || parent.ID != legacy.ReleaseArtifact.ID), "legacy selection changed", err)
 		claims := platformcontrol.PlatformComponentIdentityClaims{CredentialID: "kubernetes:test-system:worker:pod-a", Component: model.PlatformConsumerComponentEdgeWorker, NodeID: "node-a", AuthorityID: "cell-a", ScopeKey: platformconfig.AuthorityCellScope("cell-a"), ArtifactKinds: []string{model.PlatformArtifactKindEdgeRouteBundle}}
 		token, err := platformcontrol.IssuePlatformComponentIdentity(edgeRouteIntentTestKeyring(), claims, time.Now().UTC(), time.Minute)
 		mustNoErr(t, err)
@@ -78,9 +75,7 @@ func TestTrafficReleaseScopeSeparatesGlobalAndDeclaredCells(t *testing.T) {
 		}
 		var assignments model.PlatformConsumerAssignmentResponse
 		mustDecodeJSON(t, r, &assignments)
-		if len(assignments.Assignments) != 1 || assignments.Assignments[0].ReleaseSetID != cell.ReleaseArtifact.ID || assignments.Assignments[0].ScopeKey != claims.ScopeKey {
-			t.Fatal("serving assignment crossed publication scopes")
-		}
+		testkit.Require(t, !(len(assignments.Assignments) != 1 || assignments.Assignments[0].ReleaseSetID != cell.ReleaseArtifact.ID || assignments.Assignments[0].ScopeKey != claims.ScopeKey), "serving assignment crossed publication scopes")
 		for _, tc := range []struct {
 			scope, authority, group string
 			status                  int
@@ -102,9 +97,7 @@ func TestTrafficReleaseScopeSeparatesGlobalAndDeclaredCells(t *testing.T) {
 			if r.Code == 200 {
 				var snapshot model.EdgeRouteIntentSnapshot
 				mustDecodeJSON(t, r, &snapshot)
-				if snapshot.TrafficRelease == nil || snapshot.TrafficRelease.ScopeKey != tc.scope || snapshot.TrafficRelease.ReleaseSetID != cell.ReleaseArtifact.ID {
-					t.Fatal("scoped response lost release binding")
-				}
+				testkit.Require(t, !(snapshot.TrafficRelease == nil || snapshot.TrafficRelease.ScopeKey != tc.scope || snapshot.TrafficRelease.ReleaseSetID != cell.ReleaseArtifact.ID), "scoped response lost release binding")
 			}
 		}
 	}

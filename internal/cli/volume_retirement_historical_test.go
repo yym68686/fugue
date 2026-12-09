@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 )
@@ -36,27 +37,17 @@ func TestHistoricalVolumeRetirementCompletesAndResumes(t *testing.T) {
 				f.failHost, f.failCompletion = failure == "node", failure == "completion"
 				originalPVC := retirementClone(f.pvc)
 				_, err := executeVolumeRetirement(context.Background(), f.kube, f.host, p, "authorized historical data retirement")
-				if failure != "" && (err == nil || len(f.cm) == 0) {
-					t.Fatalf("failure was not durable: %v", err)
-				}
-				if failure == "" && err != nil {
-					t.Fatal(err)
-				}
+				testkit.Requiref(t, !(failure != "" && (err == nil || len(f.cm) == 0)), "failure was not durable: %v", err)
+				testkit.Require(t, !(failure == "" && err != nil), err)
 				f.failHost, f.failCompletion = false, false
 				r, err := executeVolumeRetirement(context.Background(), f.kube, f.host, p, "resume same plan")
-				if err != nil || r["phase"] != "completed" || len(f.pv) != 0 || len(f.pvc) != len(originalPVC) {
-					t.Fatalf("result=%v err=%v", r, err)
-				}
+				testkit.Requiref(t, !(err != nil || r["phase"] != "completed" || len(f.pv) != 0 || len(f.pvc) != len(originalPVC)), "result=%v err=%v", r, err)
 				for _, write := range f.writes {
-					if strings.Contains(write, "/persistentvolumeclaims/") {
-						t.Fatal("historical cleanup deleted a PVC")
-					}
+					testkit.Require(t, !strings.Contains(write, "/persistentvolumeclaims/"), "historical cleanup deleted a PVC")
 				}
 				calls := f.hostCalls
 				_, err = executeVolumeRetirement(context.Background(), f.kube, f.host, p, "repeat")
-				if err != nil || calls != f.hostCalls {
-					t.Fatalf("repeat was not idempotent: %v", err)
-				}
+				testkit.Requiref(t, !(err != nil || calls != f.hostCalls), "repeat was not idempotent: %v", err)
 			})
 		}
 	}
@@ -85,13 +76,9 @@ func TestHistoricalVolumeRetirementBlocksNewOwners(t *testing.T) {
 					}
 				}
 				_, err := executeVolumeRetirement(context.Background(), f.kube, f.host, p, "test")
-				if err == nil || f.hostCalls != 0 {
-					t.Fatalf("unsafe historical deletion: %v", err)
-				}
+				testkit.Requiref(t, !(err == nil || f.hostCalls != 0), "unsafe historical deletion: %v", err)
 				for _, write := range f.writes {
-					if strings.HasPrefix(write, "delete ") {
-						t.Fatal("blocked target deleted Kubernetes ownership")
-					}
+					testkit.Require(t, !strings.HasPrefix(write, "delete "), "blocked target deleted Kubernetes ownership")
 				}
 			})
 		}
@@ -110,7 +97,5 @@ func TestHistoricalVolumeRetirementSelectors(t *testing.T) {
 			t.Fatalf("ambiguous selectors accepted: %+v", opts)
 		}
 	}
-	if retirementHasReference(map[string]any{"unrelated": ""}, "", "/var/lib/storage/archive") {
-		t.Fatal("empty orphan claim matched unrelated objects")
-	}
+	testkit.Require(t, !retirementHasReference(map[string]any{"unrelated": ""}, "", "/var/lib/storage/archive"), "empty orphan claim matched unrelated objects")
 }

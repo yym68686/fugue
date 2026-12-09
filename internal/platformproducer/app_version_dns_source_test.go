@@ -9,6 +9,7 @@ import (
 	pc "fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 // Exercise the independent DNS producer too: it must consume the new exact
@@ -71,9 +72,7 @@ func TestDNSProducerRebindsVersionProofForAliasAndDualStack(t *testing.T) {
 		src.Intent, src.Policy = pc.NormalizePlatformIntent(src.Intent), pc.NormalizePolicySnapshot(src.Policy)
 		src.RuntimeSnapshot.IntentGeneration, src.RuntimeSnapshot.PolicyGeneration = src.Intent.Generation, gen
 		c, err := pc.Compile(src)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		source := *req.PreviousTrafficPublication
 		source.Route = celldns.Sign(t, c.RouteArtifact, gen+"-route", fence)
 		source.TLS = celldns.Sign(t, c.TLSArtifact, gen+"-tls", fence)
@@ -88,23 +87,15 @@ func TestDNSProducerRebindsVersionProofForAliasAndDualStack(t *testing.T) {
 			DNSArtifactID: source.DNS.ID, DNSArtifactDigest: source.DNS.ContentHash,
 		}
 		projected, err := platformproducer.ComposeDNSProjection(p, source, src.Intent, src.Policy, c.InputSnapshot)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		cell := celldns.Compile(t, projected)
-		if err := platformproducer.ValidateDNSProducerOutput(p, cell.DNSArtifact); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, platformproducer.ValidateDNSProducerOutput(p, cell.DNSArtifact))
 		payload, err := pc.DecodeDNSArtifact(cell.DNSArtifact)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		return payload
 	}
 	before, after := compile("before", 2, 5), compile("after", 3, 25)
-	if !reflect.DeepEqual(before.Records, after.Records) || !reflect.DeepEqual(before.QueryViews, after.QueryViews) {
-		t.Fatal("a weight change changed DNS records, TTLs or selection")
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(before.Records, after.Records) || !reflect.DeepEqual(before.QueryViews, after.QueryViews)), "a weight change changed DNS records, TTLs or selection")
 	old := map[string]pc.DNSReadinessProbe{}
 	key := func(p pc.DNSReadinessProbe) string {
 		return p.EdgeID + "\x00" + p.Address + "\x00" + p.Hostname + "\x00" + p.Path
@@ -115,19 +106,15 @@ func TestDNSProducerRebindsVersionProofForAliasAndDualStack(t *testing.T) {
 	newIDs := map[string]bool{}
 	for _, p := range after.ReadinessPlan.Probes {
 		prev, ok := old[key(p)]
-		if !ok || prev.ID == p.ID || prev.RouteDigest == p.RouteDigest ||
+		testkit.Requiref(t, !(!ok || prev.ID == p.ID || prev.RouteDigest == p.RouteDigest ||
 			p.PreviousAuthority == nil || prev.PreviousAuthority == nil ||
 			prev.PreviousAuthority.PublicationDigest == p.PreviousAuthority.PublicationDigest ||
-			prev.PreviousAuthority.RouteDigest == p.PreviousAuthority.RouteDigest {
-			t.Fatalf("Cell did not rebind the exact old and new route requirements: %+v", p)
-		}
+			prev.PreviousAuthority.RouteDigest == p.PreviousAuthority.RouteDigest), "Cell did not rebind the exact old and new route requirements: %+v", p)
 		newIDs[p.ID] = true
 	}
 	for _, hostname := range []string{record.Hostname, alias} {
 		idx := slices.IndexFunc(after.ReadinessPlan.Records, func(r pc.DNSReadinessRecord) bool { return r.Hostname == hostname })
-		if idx < 0 {
-			t.Fatalf("missing route dependency for %s", hostname)
-		}
+		testkit.Requiref(t, idx >= 0, "missing route dependency for %s", hostname)
 		r := after.ReadinessPlan.Records[idx]
 		families := map[string]bool{}
 		for _, target := range r.Targets {
@@ -138,8 +125,6 @@ func TestDNSProducerRebindsVersionProofForAliasAndDualStack(t *testing.T) {
 				}
 			}
 		}
-		if !r.RequireDualStack || !families["A"] || !families["AAAA"] {
-			t.Fatalf("%s lost dual-stack requirements: %+v", hostname, r)
-		}
+		testkit.Requiref(t, !(!r.RequireDualStack || !families["A"] || !families["AAAA"]), "%s lost dual-stack requirements: %+v", hostname, r)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestServiceMigrationWaitReportsFinalOperation(t *testing.T) {
@@ -48,13 +49,9 @@ func TestServiceMigrationWaitReportsFinalOperation(t *testing.T) {
 				}
 				var stdout, stderr bytes.Buffer
 				err := runWithStreams(args, &stdout, &stderr)
-				if mutations != 1 {
-					t.Fatalf("expected exactly one request, got %d", mutations)
-				}
+				testkit.Requiref(t, mutations == 1, "expected exactly one request, got %d", mutations)
 				if outcome == "failed" {
-					if err == nil || !strings.Contains(err.Error(), "resize failed") {
-						t.Fatalf("failed operation not propagated: %v", err)
-					}
+					testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "resize failed")), "failed operation not propagated: %v", err)
 					return
 				}
 				mustNoErr(t, err)
@@ -67,12 +64,8 @@ func TestServiceMigrationWaitReportsFinalOperation(t *testing.T) {
 				if outcome == "no-wait" {
 					wantStatus, wantSize, wantPolls = "pending", "4Gi", 0
 				}
-				if result.Operation.Status != wantStatus || result.BackingService.Spec.Postgres.StorageSize != wantSize || polls != wantPolls {
-					t.Fatalf("stale or unwanted wait result: %+v polls=%d", result, polls)
-				}
-				if strings.Contains(stdout.String(), "sensitive-operation-value") {
-					t.Fatal("operation secret leaked")
-				}
+				testkit.Requiref(t, !(result.Operation.Status != wantStatus || result.BackingService.Spec.Postgres.StorageSize != wantSize || polls != wantPolls), "stale or unwanted wait result: %+v polls=%d", result, polls)
+				testkit.Require(t, !strings.Contains(stdout.String(), "sensitive-operation-value"), "operation secret leaked")
 			})
 		}
 	}
@@ -110,9 +103,7 @@ func TestAppDatabaseLocalizeWaitReportsFinalOperation(t *testing.T) {
 		App       model.App       `json:"app"`
 	}
 	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &result))
-	if !polled || result.Operation.Status != model.OperationStatusCompleted || result.App.Spec.Postgres.StorageSize != "10Gi" {
-		t.Fatalf("stale localization result: %+v", result)
-	}
+	testkit.Requiref(t, !(!polled || result.Operation.Status != model.OperationStatusCompleted || result.App.Spec.Postgres.StorageSize != "10Gi"), "stale localization result: %+v", result)
 }
 
 func TestRunServiceLocalizeUsesBackingServiceLocalizeEndpoint(t *testing.T) {
@@ -152,12 +143,8 @@ func TestRunServiceLocalizeUsesBackingServiceLocalizeEndpoint(t *testing.T) {
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
 
-	if gotBody["target_runtime_id"] != "runtime_b" || gotBody["target_node_name"] != "ns101351" {
-		t.Fatalf("expected localize target runtime/node, got %+v", gotBody)
-	}
-	if gotBody["storage_size"] != "5Gi" || gotBody["storage_class_name"] != "fugue-postgres-rwo" {
-		t.Fatalf("expected localize storage target, got %+v", gotBody)
-	}
+	testkit.Requiref(t, !(gotBody["target_runtime_id"] != "runtime_b" || gotBody["target_node_name"] != "ns101351"), "expected localize target runtime/node, got %+v", gotBody)
+	testkit.Requiref(t, !(gotBody["storage_size"] != "5Gi" || gotBody["storage_class_name"] != "fugue-postgres-rwo"), "expected localize storage target, got %+v", gotBody)
 	var response struct {
 		Operation struct {
 			ID              string `json:"id"`
@@ -170,15 +157,9 @@ func TestRunServiceLocalizeUsesBackingServiceLocalizeEndpoint(t *testing.T) {
 		StorageClass   string `json:"storage_class"`
 	}
 	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &response))
-	if response.Operation.ID != "op_localize" || response.Operation.Type != "database-localize" || response.Operation.ServiceID != "svc_pg" {
-		t.Fatalf("unexpected operation response: %+v", response.Operation)
-	}
-	if response.Operation.TargetRuntimeID != "runtime_b" || response.TargetNodeName != "ns101351" {
-		t.Fatalf("unexpected localize response target: %+v", response)
-	}
-	if response.StorageSize != "5Gi" || response.StorageClass != "fugue-postgres-rwo" {
-		t.Fatalf("unexpected localize storage response target: %+v", response)
-	}
+	testkit.Requiref(t, !(response.Operation.ID != "op_localize" || response.Operation.Type != "database-localize" || response.Operation.ServiceID != "svc_pg"), "unexpected operation response: %+v", response.Operation)
+	testkit.Requiref(t, !(response.Operation.TargetRuntimeID != "runtime_b" || response.TargetNodeName != "ns101351"), "unexpected localize response target: %+v", response)
+	testkit.Requiref(t, !(response.StorageSize != "5Gi" || response.StorageClass != "fugue-postgres-rwo"), "unexpected localize storage response target: %+v", response)
 }
 
 func TestRunServiceMigrateStorageDefaultsToCurrentRuntime(t *testing.T) {
@@ -217,7 +198,5 @@ func TestRunServiceMigrateStorageDefaultsToCurrentRuntime(t *testing.T) {
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
 
-	if gotBody["target_runtime_id"] != "runtime_a" || gotBody["storage_class_name"] != "fugue-postgres-rwo" || gotBody["storage_size"] != "5Gi" {
-		t.Fatalf("expected current runtime storage migration body, got %+v", gotBody)
-	}
+	testkit.Requiref(t, !(gotBody["target_runtime_id"] != "runtime_a" || gotBody["storage_class_name"] != "fugue-postgres-rwo" || gotBody["storage_size"] != "5Gi"), "expected current runtime storage migration body, got %+v", gotBody)
 }

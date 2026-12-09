@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestOOMExpandedResourceSpecGrowsRequestAndLimitWithoutChangingCPU(t *testing.T) {
@@ -16,10 +17,6 @@ func TestOOMExpandedResourceSpecGrowsRequestAndLimitWithoutChangingCPU(t *testin
 		MemoryLimitMebibytes: 1024,
 	}, model.BackingServiceTypePostgres)
 
-	if got.CPUMilliCores != 500 || got.CPULimitMilliCores != 750 {
-		t.Fatalf("expected CPU resources to remain unchanged, got %+v", got)
-	}
-	if got.MemoryMebibytes != 1536 || got.MemoryLimitMebibytes != 1664 {
-		t.Fatalf("expected OOM growth to 1536Mi request and 1664Mi limit, got %+v", got)
-	}
+	testkit.Requiref(t, !(got.CPUMilliCores != 500 || got.CPULimitMilliCores != 750), "expected CPU resources to remain unchanged, got %+v", got)
+	testkit.Requiref(t, !(got.MemoryMebibytes != 1536 || got.MemoryLimitMebibytes != 1664), "expected OOM growth to 1536Mi request and 1664Mi limit, got %+v", got)
 }

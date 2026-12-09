@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestPromotedReleaseWithFailedOperationRetiresOnlyAfterDrainProof(t *testing.T) {
@@ -23,9 +24,7 @@ func testPromotedTerminalReleaseRetirement(t *testing.T, terminalStatus string) 
 			t.Parallel()
 			s, app, previous, fixture := newDrainWorkloadFixtureWithTerminalOutcome(t, true, false, terminalStatus == model.OperationStatusCanceled)
 			op, err := s.Store.GetOperation(previous.RevisionWorkload.OperationID)
-			if err != nil || op.CompletedAt == nil {
-				t.Fatal("terminal operation must have finished", err)
-			}
+			testkit.Require(t, !(err != nil || op.CompletedAt == nil), "terminal operation must have finished", err)
 			// Promotion succeeded before a later canonical-alignment failure.
 			// A subsequent release has superseded this serving revision.
 			promoted := op.CompletedAt.Add(-time.Microsecond)
@@ -88,20 +87,14 @@ func testPromotedTerminalReleaseRetirement(t *testing.T, terminalStatus string) 
 			got, err := s.Store.GetAppRelease(app.TenantID, true, previous.ID)
 			mustNoErr(t, err)
 			if scenario == "idle" {
-				if got.Status != model.AppReleaseStatusRetired || fixture.deleteCalls != 2 || fixture.proxyCalls < 4 {
-					t.Fatalf("promoted revision from %s operation was not retired: status=%s deletes=%d observations=%d", terminalStatus, got.Status, fixture.deleteCalls, fixture.proxyCalls)
-				}
+				testkit.Requiref(t, !(got.Status != model.AppReleaseStatusRetired || fixture.deleteCalls != 2 || fixture.proxyCalls < 4), "promoted revision from %s operation was not retired: status=%s deletes=%d observations=%d", terminalStatus, got.Status, fixture.deleteCalls, fixture.proxyCalls)
 			} else if got.Status == model.AppReleaseStatusRetired || fixture.deleteCalls != 0 {
 				t.Fatalf("revision retired without complete proof: status=%s deletes=%d", got.Status, fixture.deleteCalls)
 			}
 			currentOperation, err := s.Store.GetOperation(op.ID)
-			if err != nil || currentOperation.Status != terminalStatus {
-				t.Fatal("retirement must preserve terminal operation history", err)
-			}
+			testkit.Require(t, !(err != nil || currentOperation.Status != terminalStatus), "retirement must preserve terminal operation history", err)
 			currentPolicy, err := s.Store.GetAppTrafficPolicy(app.TenantID, true, app.ID)
-			if err != nil || currentPolicy != policy {
-				t.Fatal("retirement changed serving traffic", err)
-			}
+			testkit.Require(t, !(err != nil || currentPolicy != policy), "retirement changed serving traffic", err)
 		})
 	}
 }

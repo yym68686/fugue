@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func cachedCellPublicationFixture(t testing.TB, padding int) CellRoutePublicationInput {
@@ -43,9 +44,7 @@ func TestCellPublicationCacheRechecksCompleteInput(t *testing.T) {
 	raw, _ := json.Marshal(p)
 	mustNoErr(t, validateDNSCellRoutePublication(p, len(raw)))
 	key, ok := dnsCellPublicationValidationKey(p)
-	if !ok || !dnsCellPublicationValidations.contains(key) {
-		t.Fatal("valid large publication not remembered")
-	}
+	testkit.Require(t, !(!ok || !dnsCellPublicationValidations.contains(key)), "valid large publication not remembered")
 	for _, member := range []string{"parent", "route", "tls"} {
 		for _, change := range []string{"content", "digest", "id", "kind", "scope", "scope object", "status", "schema", "sequence", "generation", "lineage", "release metadata"} {
 			t.Run(member+"/"+change, func(t *testing.T) {
@@ -80,20 +79,12 @@ func TestCellPublicationCacheRechecksCompleteInput(t *testing.T) {
 				}
 				before, _ := json.Marshal(v)
 				got, want := validateDNSCellRoutePublication(v, len(raw)), ValidateCellRoutePublication(v)
-				if fmt.Sprint(got) != fmt.Sprint(want) {
-					t.Fatalf("cache changed rejection: got=%v want=%v", got, want)
-				}
+				testkit.Requiref(t, fmt.Sprint(got) == fmt.Sprint(want), "cache changed rejection: got=%v want=%v", got, want)
 				next, ok := dnsCellPublicationValidationKey(v)
-				if ok && next == key {
-					t.Fatal("mutation reused original identity")
-				}
-				if want != nil && ok && dnsCellPublicationValidations.contains(next) {
-					t.Fatal("rejected publication was cached")
-				}
+				testkit.Require(t, !(ok && next == key), "mutation reused original identity")
+				testkit.Require(t, !(want != nil && ok && dnsCellPublicationValidations.contains(next)), "rejected publication was cached")
 				after, _ := json.Marshal(v)
-				if string(before) != string(after) {
-					t.Fatal("validation mutated input")
-				}
+				testkit.Require(t, string(before) == string(after), "validation mutated input")
 			})
 		}
 	}
@@ -108,9 +99,7 @@ func TestCellPublicationCacheRechecksCompleteInput(t *testing.T) {
 		mustNoErr(t, json.Unmarshal(raw, &v))
 		change(&v)
 		got, want := validateDNSCellRoutePublication(v, len(raw)), ValidateCellRoutePublication(v)
-		if fmt.Sprint(got) != fmt.Sprint(want) {
-			t.Fatalf("reference validation changed: %v %v", got, want)
-		}
+		testkit.Requiref(t, fmt.Sprint(got) == fmt.Sprint(want), "reference validation changed: %v %v", got, want)
 		if next, ok := dnsCellPublicationValidationKey(v); ok && next == key {
 			t.Fatal("reference or producer policy omitted")
 		}
@@ -132,13 +121,9 @@ func TestCellPublicationCacheSmallAndThresholdBoundary(t *testing.T) {
 	for _, size := range []int{0, (64 << 10) - 1, 64 << 10} {
 		p.Reference.ReleaseID = fmt.Sprintf("boundary-%d", size)
 		key, ok := dnsCellPublicationValidationKey(p)
-		if !ok || dnsCellPublicationValidations.contains(key) {
-			t.Fatal("test identity already remembered")
-		}
+		testkit.Require(t, !(!ok || dnsCellPublicationValidations.contains(key)), "test identity already remembered")
 		mustNoErr(t, validateDNSCellRoutePublication(p, size))
-		if dnsCellPublicationValidations.contains(key) != (size >= 64<<10) {
-			t.Fatal("small envelope entered cache")
-		}
+		testkit.Require(t, dnsCellPublicationValidations.contains(key) == (size >= 64<<10), "small envelope entered cache")
 	}
 	// The full actual tree is always re-keyed even if its claimed hash and ID
 	// are unchanged; a coherent changed tree may pass its own ordinary checks.
@@ -155,9 +140,7 @@ func BenchmarkCellPublicationValidationReuse(b *testing.B) {
 		for _, mode := range []string{"baseline", "cold", "warm"} {
 			b.Run(fmt.Sprintf("padding-%d/%s", padding, mode), func(b *testing.B) {
 				v := p
-				if err := validateDNSCellRoutePublication(v, len(raw)); err != nil {
-					b.Fatal(err)
-				}
+				testkit.NoErr(b, validateDNSCellRoutePublication(v, len(raw)))
 				b.ReportAllocs()
 				b.ResetTimer()
 				for i := 0; i < b.N; i++ {
@@ -170,9 +153,7 @@ func BenchmarkCellPublicationValidationReuse(b *testing.B) {
 					} else {
 						err = validateDNSCellRoutePublication(v, len(raw))
 					}
-					if err != nil {
-						b.Fatal(err)
-					}
+					testkit.NoErr(b, err)
 				}
 			})
 		}

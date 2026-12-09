@@ -2,6 +2,7 @@ package releasesourceaudit
 
 import (
 	"bytes"
+	"fugue/internal/testkit"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,21 +40,15 @@ func TestRetiredReleaseModesHaveZeroRepositoryHits(t *testing.T) {
 	command := exec.Command("git", "ls-files", "-z")
 	command.Dir = "../.."
 	raw, err := command.Output()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	for _, name := range bytes.Split(raw, []byte{0}) {
 		if len(name) == 0 {
 			continue
 		}
 		content, err := os.ReadFile(filepath.Join("../..", string(name)))
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		for _, token := range banned {
-			if bytes.Contains(content, []byte(token)) {
-				t.Fatalf("retired release token %q remains in %s", token, name)
-			}
+			testkit.Requiref(t, !bytes.Contains(content, []byte(token)), "retired release token %q remains in %s", token, name)
 		}
 	}
 }

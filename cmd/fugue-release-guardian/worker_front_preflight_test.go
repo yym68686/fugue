@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	dr "fugue/internal/declarativerelease"
+	"fugue/internal/testkit"
 )
 
 type observationTestReader struct{ calls int }
@@ -33,9 +34,7 @@ func TestWorkerObservationOnlyReadsOneDeclaredFile(t *testing.T) {
 			t.Fatal("observer allowed unrelated command")
 		}
 	}
-	if d.calls != 0 {
-		t.Fatal("observer passed a rejected command to Kubernetes")
-	}
+	testkit.Require(t, d.calls == 0, "observer passed a rejected command to Kubernetes")
 	if data, err := r.Exec(context.Background(), r.namespace, "fixture-worker", "edge", "cat", frontActivationStatePath); err != nil || string(data) != "record" || d.calls != 1 {
 		t.Fatal("exact read failed", err)
 	}
@@ -44,9 +43,7 @@ func TestWorkerObservationOnlyReadsOneDeclaredFile(t *testing.T) {
 func TestWorkerFrontPreflightBindsCandidateWithoutGrantingTraffic(t *testing.T) {
 	b, n, w := partialFrontRollbackFixture()
 	p, err := planPartialFrontRollbackRepair(b, "authority-uid", "23", n, w)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	digest := func(s string) string { return "sha256:" + strings.Repeat(s, 64) }
 	component := dr.Component{ID: "edge-worker-fixture", IntentPath: "worker/intent.json", ManifestPath: "worker/resources.json", Concurrency: "fugue-production-edge-worker-fixture",
 		Workload: dr.Workload{Namespace: "fixture-system"}, Artifact: dr.Artifact{Repository: "ghcr.io/example/worker"},
@@ -54,9 +51,7 @@ func TestWorkerFrontPreflightBindsCandidateWithoutGrantingTraffic(t *testing.T) 
 	sel := frontRepairSelection{worker: component, runtime: frontAuthorityConfig{GroupID: b.GroupID}}
 	h := frontRepairPreview{Schema: frontRepairPreviewSchema, Plan: p, Release: frontRepairReleaseBinding{Component: component.ID, Namespace: component.Workload.Namespace, GroupID: b.GroupID, PlanDigest: digest("1"), MonitorDigest: digest("2"), ArtifactDigest: digest("3"), WorkerSourceSHA: b.CurrentWorkerSourceSHA, WorkerImageDigest: b.CurrentWorkerImageDigest}}
 	h.Digest, err = h.validatedDigest()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	r := dr.PlanRelease{ComponentID: component.ID, IntentPath: component.IntentPath, ManifestPath: component.ManifestPath, Concurrency: component.Concurrency, Workload: component.Workload, Transition: component.Transition, Delivery: component.Delivery, Artifact: component.Artifact, ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: b.CurrentWorkerSourceSHA, ExpectedPreviousManifestSHA: b.CurrentWorkerSourceSHA, ExpectedPreviousOCIRevision: b.CurrentWorkerSourceSHA, ExpectedPreviousImageDigest: b.CurrentWorkerImageDigest, IntentGeneration: 3, IntentDigest: digest("4")}
 	base := dr.Plan{HeadSHA: strings.Repeat("9", 40), PlanDigest: digest("5")}
 	a := dr.ArtifactReceipt{Component: r.ComponentID, ConfigSHA: base.HeadSHA, OCIRevision: base.HeadSHA, Repository: r.Artifact.Repository, TopDigest: digest("8"), ReceiptDigest: digest("6"), PlanDigest: base.PlanDigest, IntentDigest: r.IntentDigest}
@@ -97,20 +92,14 @@ func TestWorkerFrontPreflightBindsCandidateWithoutGrantingTraffic(t *testing.T) 
 			}
 			result, err := bindWorkerFrontPreflight(sel, x, y, prev)
 			if mode != "exact" {
-				if err == nil {
-					t.Fatal("accepted", mode)
-				}
+				testkit.Require(t, err != nil, "accepted", mode)
 				return
 			}
-			if err != nil || result.AuthorizesTraffic || result.RequirePreparation < 1 || result.Members != len(n) || result.ProposedGeneration != b.CurrentFrontGeneration+2 || result.TargetReceipt != y.ReceiptDigest {
-				t.Fatalf("unexpected diagnostic: %+v %v", result, err)
-			}
+			testkit.Requiref(t, !(err != nil || result.AuthorizesTraffic || result.RequirePreparation < 1 || result.Members != len(n) || result.ProposedGeneration != b.CurrentFrontGeneration+2 || result.TargetReceipt != y.ReceiptDigest), "unexpected diagnostic: %+v %v", result, err)
 		})
 	}
 	for _, args := range [][]string{nil, {"--apply"}, {"--plan", "foo"}, {"--receipt", "bar"}} {
 		var out bytes.Buffer
-		if runWorkerFrontPreflight(args, &out) == nil || out.Len() != 0 {
-			t.Fatalf("accepted incomplete/mutating flags %v", args)
-		}
+		testkit.Requiref(t, !(runWorkerFrontPreflight(args, &out) == nil || out.Len() != 0), "accepted incomplete/mutating flags %v", args)
 	}
 }

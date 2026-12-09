@@ -1,6 +1,7 @@
 package model
 
 import (
+	"fugue/internal/testkit"
 	"testing"
 	"time"
 )
@@ -26,9 +27,7 @@ func TestEdgeRoutePolicyExclusionLifecycleNeverAutoClears(t *testing.T) {
 		if got := EdgeRoutePolicyExclusionLifecycleAt(policy, tc.at); got != tc.want {
 			t.Fatalf("lifecycle at %s = %q, want %q", tc.at, got, tc.want)
 		}
-		if !EdgeRoutePolicyHasExclusions(policy) {
-			t.Fatal("time passage must not clear exclusion material")
-		}
+		testkit.Require(t, EdgeRoutePolicyHasExclusions(policy), "time passage must not clear exclusion material")
 	}
 	policy.ExclusionOwnerDigest = ""
 	if got := EdgeRoutePolicyExclusionLifecycleAt(policy, now); got != EdgeExclusionLifecycleLegacyHold {

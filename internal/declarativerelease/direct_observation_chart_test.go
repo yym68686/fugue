@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"fugue/internal/testkit"
 	"gopkg.in/yaml.v3"
 )
 
@@ -24,9 +25,7 @@ func TestDirectObservationChart(t *testing.T) {
 		return exec.CommandContext(t.Context(), helm, append([]string{"template", "metrics-test", "../../deploy/helm/fugue-direct-observation", "--namespace", "test-observability"}, extra...)...).CombinedOutput()
 	}
 	disabled, err := render()
-	if err != nil || len(bytes.TrimSpace(disabled)) != 0 {
-		t.Fatalf("default render enabled direct collection: %s: %v", disabled, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(bytes.TrimSpace(disabled)) != 0), "default render enabled direct collection: %s: %v", disabled, err)
 	fixture := []string{"--set", "enabled=true,relay.port=19443",
 		"--set-string", "relay.node=test-etcd,relay.address=100.64.10.10,relay.serverName=relay.fixture.invalid,relay.secret=test-relay-tls",
 		"--set-string", "scraper.node=test-scraper,scraper.clientName=scraper.fixture.invalid,scraper.secret=test-scraper-tls,scraper.receiverAddress=10.43.1.9",
@@ -39,9 +38,7 @@ func TestDirectObservationChart(t *testing.T) {
 	} {
 		t.Run(invalid, func(t *testing.T) {
 			out, err := render(append(append([]string(nil), fixture...), "--set-string", invalid)...)
-			if err == nil || !bytes.Contains(out, []byte("direct observation")) && !bytes.Contains(out, []byte("bind the relay")) && !bytes.Contains(out, []byte("pinned by digest")) {
-				t.Fatalf("unsafe value was not rejected by the chart: %s: %v", out, err)
-			}
+			testkit.Requiref(t, !(err == nil || !bytes.Contains(out, []byte("direct observation")) && !bytes.Contains(out, []byte("bind the relay")) && !bytes.Contains(out, []byte("pinned by digest"))), "unsafe value was not rejected by the chart: %s: %v", out, err)
 		})
 	}
 	out, err := render(fixture...)
@@ -122,11 +119,9 @@ func TestDirectObservationChart(t *testing.T) {
 			t.Fatalf("unexpected resource kind, including Service, Secret, and RBAC: %s", object.Kind)
 		}
 	}
-	if len(deployments) != 2 || !deployments["relay"] || !deployments["scraper"] ||
+	testkit.Require(t, !(len(deployments) != 2 || !deployments["relay"] || !deployments["scraper"] ||
 		len(config.Jobs) != 2 || config.Jobs[0].Path != "/metrics" || config.Jobs[1].Path != "/host-metrics" ||
-		len(config.RemoteWrite) != 1 || config.RemoteWrite[0].URL != "http://10.43.1.9:9090/api/v1/write" {
-		t.Fatal("expected two independent static scrapes and one existing private destination")
-	}
+		len(config.RemoteWrite) != 1 || config.RemoteWrite[0].URL != "http://10.43.1.9:9090/api/v1/write"), "expected two independent static scrapes and one existing private destination")
 	for _, job := range config.Jobs {
 		if len(job.Discovery) != 0 || len(job.Static) != 1 || job.Redirects == nil || *job.Redirects || job.SampleLimit <= 0 ||
 			job.TLS["server_name"] != "relay.fixture.invalid" || job.TLS["min_version"] != "TLS13" ||
@@ -138,25 +133,17 @@ func TestDirectObservationChart(t *testing.T) {
 		t.Fatal("direct etcd must preserve the legacy etcd metric scope")
 	}
 	withoutUID, err := render(append(append([]string(nil), fixture...), "--set", "relay.kubeletMetrics=true")...)
-	if err == nil || !bytes.Contains(withoutUID, []byte("exact relay node UID")) {
-		t.Fatal("a kubelet canary can be enabled without a node incarnation")
-	}
+	testkit.Require(t, !(err == nil || !bytes.Contains(withoutUID, []byte("exact relay node UID"))), "a kubelet canary can be enabled without a node incarnation")
 	withoutCredentials, err := render(append(append([]string(nil), fixture...), "--set", "relay.kubeletOnly=true")...)
-	if err == nil || !bytes.Contains(withoutCredentials, []byte("requires enabled kubelet metrics")) {
-		t.Fatal("a kubelet-only relay can be enabled without its scoped credential")
-	}
+	testkit.Require(t, !(err == nil || !bytes.Contains(withoutCredentials, []byte("requires enabled kubelet metrics"))), "a kubelet-only relay can be enabled without its scoped credential")
 	worker, err := render(append(append([]string(nil), fixture...), "--set", "relay.kubeletOnly=true,relay.kubeletMetrics=true",
 		"--set-string", "relay.node=test-worker,relay.kubeletNodeUID=00000000-0000-0000-0000-000000000002")...)
 	mustNoErr(t, err)
 	for _, want := range []string{"--kubelet-only", "fugue-kubernetes-nodes-direct-canary", "fugue-kubernetes-cadvisor-direct-canary", "body_size_limit: 16MB", "sample_limit: 36000", `kubernetes.io/hostname: "test-worker"`} {
-		if !bytes.Contains(worker, []byte(want)) {
-			t.Errorf("kubelet-only release not restricted to the worker: missing %s", want)
-		}
+		testkit.Checkf(t, bytes.Contains(worker, []byte(want)), "kubelet-only release not restricted to the worker: missing %s", want)
 	}
 	for _, forbidden := range []string{"node-role.kubernetes.io/etcd", "fugue-etcd-direct-canary", "fugue-control-node-pressure-direct-canary"} {
-		if bytes.Contains(worker, []byte(forbidden)) {
-			t.Errorf("kubelet-only release rendered %s", forbidden)
-		}
+		testkit.Checkf(t, !bytes.Contains(worker, []byte(forbidden)), "kubelet-only release rendered %s", forbidden)
 	}
 	out, err = render(append(append([]string(nil), fixture...), "--set", "relay.kubeletMetrics=true",
 		"--set-string", "relay.kubeletNodeUID=00000000-0000-0000-0000-000000000001")...)
@@ -193,9 +180,7 @@ func TestDirectObservationChart(t *testing.T) {
 			}
 		}
 	}
-	if !reflect.DeepEqual(seen, map[string]int{"Deployment": 2, "ConfigMap": 1, "ServiceAccount": 1, "ClusterRole": 1, "ClusterRoleBinding": 1}) {
-		t.Fatalf("unexpected canary resources: %v", seen)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(seen, map[string]int{"Deployment": 2, "ConfigMap": 1, "ServiceAccount": 1, "ClusterRole": 1, "ClusterRoleBinding": 1}), "unexpected canary resources: %v", seen)
 }
 
 func TestProductionDirectObservationManifestMatchesChart(t *testing.T) {
@@ -225,9 +210,7 @@ func TestProductionDirectObservationManifestMatchesChart(t *testing.T) {
 	sort.Slice(rendered, func(i, j int) bool {
 		a, errA := resourceIdentity(rendered[i])
 		b, errB := resourceIdentity(rendered[j])
-		if errA != nil || errB != nil {
-			t.Fatalf("invalid rendered identities: %v %v", errA, errB)
-		}
+		testkit.Requiref(t, !(errA != nil || errB != nil), "invalid rendered identities: %v %v", errA, errB)
 		return a.key() < b.key()
 	})
 	manifest, err := os.Open(release + "resources.json")
@@ -242,7 +225,5 @@ func TestProductionDirectObservationManifestMatchesChart(t *testing.T) {
 	var a, b []any
 	mustNoErr(t, json.Unmarshal(want, &a))
 	mustNoErr(t, json.Unmarshal(got, &b))
-	if !reflect.DeepEqual(a, b) {
-		t.Fatal("the immutable production input no longer matches the chart")
-	}
+	testkit.Require(t, reflect.DeepEqual(a, b), "the immutable production input no longer matches the chart")
 }

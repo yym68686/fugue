@@ -2,6 +2,7 @@ package resourcesizing
 
 import (
 	"bytes"
+	"fugue/internal/testkit"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -15,14 +16,10 @@ import (
 
 func TestResourceSizingDoesNotImportComposition(t *testing.T) {
 	deps, err := exec.Command("go", "list", "-deps", ".").CombinedOutput()
-	if err != nil {
-		t.Fatalf("list dependencies: %v\n%s", err, deps)
-	}
+	testkit.NoErrf(t, err, "list dependencies: %v\n%s", err, deps)
 	for _, dep := range strings.Fields(string(deps)) {
 		for _, root := range []string{"fugue/internal/api", "fugue/internal/controller", "fugue/internal/store"} {
-			if dep == root || strings.HasPrefix(dep, root+"/") {
-				t.Errorf("resource sizing imports composition package %s", dep)
-			}
+			testkit.Checkf(t, !(dep == root || strings.HasPrefix(dep, root+"/")), "resource sizing imports composition package %s", dep)
 		}
 	}
 }
@@ -70,8 +67,6 @@ func TestOnlyAPIResourceSizingAdapterAcquiresAutomaticSizingPorts(t *testing.T) 
 			}
 			return nil
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 	}
 }

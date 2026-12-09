@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestDataWorkspaceAccessRoleForTenantAndAPIKeyGrants(t *testing.T) {
@@ -22,9 +23,7 @@ func TestDataWorkspaceAccessRoleForTenantAndAPIKeyGrants(t *testing.T) {
 	}
 	grants, err := s.ListDataWorkspaceAccessGrants(tenantWorkspace.ID)
 	mustNoErr(t, err)
-	if len(grants) != 1 {
-		t.Fatalf("expected one tenant grant, got %+v", grants)
-	}
+	testkit.Requiref(t, len(grants) == 1, "expected one tenant grant, got %+v", grants)
 	role, ok, err := s.DataWorkspaceAccessRole(tenantWorkspace.ID, tenant.ID, model.ActorTypeAPIKey, apiKey.ID, false)
 	mustNoErr(t, err)
 	if !ok || role != model.DataWorkspaceAccessRoleReader {
@@ -36,7 +35,5 @@ func TestDataWorkspaceAccessRoleForTenantAndAPIKeyGrants(t *testing.T) {
 	}
 	role, ok, err = s.DataWorkspaceAccessRole(apiKeyWorkspace.ID, tenant.ID, model.ActorTypeAPIKey, apiKey.ID, false)
 	mustNoErr(t, err)
-	if !ok || role != model.DataWorkspaceAccessRoleWriter {
-		t.Fatalf("expected api key writer role, got role=%q ok=%t", role, ok)
-	}
+	testkit.Requiref(t, !(!ok || role != model.DataWorkspaceAccessRoleWriter), "expected api key writer role, got role=%q ok=%t", role, ok)
 }

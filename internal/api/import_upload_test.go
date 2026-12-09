@@ -17,6 +17,7 @@ import (
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestImportUploadAppQueuesPendingImportWithPersistentStorage(t *testing.T) {
@@ -68,36 +69,20 @@ func TestImportUploadAppQueuesPendingImportWithPersistentStorage(t *testing.T) {
 		Operation model.Operation `json:"operation"`
 	}
 	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
-	if response.App.ID == "" {
-		t.Fatal("expected app id in response")
-	}
-	if response.Operation.ID == "" {
-		t.Fatal("expected operation id in response")
-	}
-	if response.Operation.Type != model.OperationTypeImport {
-		t.Fatalf("expected import operation, got %q", response.Operation.Type)
-	}
+	testkit.Require(t, response.App.ID != "", "expected app id in response")
+	testkit.Require(t, response.Operation.ID != "", "expected operation id in response")
+	testkit.Requiref(t, response.Operation.Type == model.OperationTypeImport, "expected import operation, got %q", response.Operation.Type)
 
 	op, err := s.GetOperation(response.Operation.ID)
 	mustNoErr(t, err)
-	if op.DesiredSource == nil {
-		t.Fatal("expected desired source on queued operation")
-	}
-	if op.DesiredSource.Type != model.AppSourceTypeUpload {
-		t.Fatalf("expected upload source type, got %q", op.DesiredSource.Type)
-	}
-	if op.DesiredSource.UploadID == "" {
-		t.Fatal("expected upload id on queued source")
-	}
+	testkit.Require(t, op.DesiredSource != nil, "expected desired source on queued operation")
+	testkit.Requiref(t, op.DesiredSource.Type == model.AppSourceTypeUpload, "expected upload source type, got %q", op.DesiredSource.Type)
+	testkit.Require(t, op.DesiredSource.UploadID != "", "expected upload id on queued source")
 
 	upload, archiveData, err := s.GetSourceUploadArchive(op.DesiredSource.UploadID)
 	mustNoErr(t, err)
-	if upload.TenantID != tenant.ID {
-		t.Fatalf("expected upload tenant %q, got %q", tenant.ID, upload.TenantID)
-	}
-	if len(archiveData) == 0 {
-		t.Fatal("expected stored archive bytes")
-	}
+	testkit.Requiref(t, upload.TenantID == tenant.ID, "expected upload tenant %q, got %q", tenant.ID, upload.TenantID)
+	testkit.Require(t, len(archiveData) != 0, "expected stored archive bytes")
 
 	app, err := s.GetApp(response.App.ID)
 	mustNoErr(t, err)
@@ -119,9 +104,7 @@ func TestImportUploadAppQueuesPendingImportWithPersistentStorage(t *testing.T) {
 	if got := app.Spec.PersistentStorage.Mounts[1].Mode; got != 0o644 {
 		t.Fatalf("expected file mount mode 0644, got %o", got)
 	}
-	if op.DesiredSpec == nil {
-		t.Fatal("expected desired spec on queued operation")
-	}
+	testkit.Require(t, op.DesiredSpec != nil, "expected desired spec on queued operation")
 	if len(op.DesiredSpec.Command) != 3 || op.DesiredSpec.Command[0] != "sh" || op.DesiredSpec.Command[1] != "-lc" || op.DesiredSpec.Command[2] != startupCommand {
 		t.Fatalf("expected desired spec command to wrap startup command, got %#v", op.DesiredSpec.Command)
 	}
@@ -180,9 +163,7 @@ func TestImportUploadAppPreservesManagedPostgresStorageOverride(t *testing.T) {
 	app, err := s.GetApp(response.App.ID)
 	mustNoErr(t, err)
 	postgres := store.OwnedManagedPostgresSpec(app)
-	if postgres == nil {
-		t.Fatalf("expected owned managed postgres spec, got %+v", app)
-	}
+	testkit.Requiref(t, postgres != nil, "expected owned managed postgres spec, got %+v", app)
 	if got := postgres.StorageSize; got != "5Gi" {
 		t.Fatalf("expected postgres storage size 5Gi, got %q", got)
 	}
@@ -224,12 +205,8 @@ func TestImportUploadAppDerivesNameFromArchiveWhenRequestNameBlank(t *testing.T)
 		Operation model.Operation `json:"operation"`
 	}
 	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
-	if response.App.Name != "demo-main" {
-		t.Fatalf("expected derived app name demo-main, got %q", response.App.Name)
-	}
-	if response.Operation.ID == "" {
-		t.Fatal("expected operation id in response")
-	}
+	testkit.Requiref(t, response.App.Name == "demo-main", "expected derived app name demo-main, got %q", response.App.Name)
+	testkit.Require(t, response.Operation.ID != "", "expected operation id in response")
 }
 
 func TestImportUploadAppAcceptsZipArchive(t *testing.T) {
@@ -265,30 +242,18 @@ func TestImportUploadAppAcceptsZipArchive(t *testing.T) {
 		Operation model.Operation `json:"operation"`
 	}
 	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
-	if response.App.Name != "demo-main" {
-		t.Fatalf("expected derived app name demo-main, got %q", response.App.Name)
-	}
-	if response.Operation.ID == "" {
-		t.Fatal("expected operation id in response")
-	}
+	testkit.Requiref(t, response.App.Name == "demo-main", "expected derived app name demo-main, got %q", response.App.Name)
+	testkit.Require(t, response.Operation.ID != "", "expected operation id in response")
 
 	op, err := s.GetOperation(response.Operation.ID)
 	mustNoErr(t, err)
-	if op.DesiredSource == nil {
-		t.Fatal("expected desired source on queued operation")
-	}
-	if op.DesiredSource.UploadID == "" {
-		t.Fatal("expected upload id on queued source")
-	}
+	testkit.Require(t, op.DesiredSource != nil, "expected desired source on queued operation")
+	testkit.Require(t, op.DesiredSource.UploadID != "", "expected upload id on queued source")
 
 	upload, archiveData, err := s.GetSourceUploadArchive(op.DesiredSource.UploadID)
 	mustNoErr(t, err)
-	if upload.Filename != "demo-main.zip" {
-		t.Fatalf("expected stored upload filename demo-main.zip, got %q", upload.Filename)
-	}
-	if len(archiveData) == 0 {
-		t.Fatal("expected stored archive bytes")
-	}
+	testkit.Requiref(t, upload.Filename == "demo-main.zip", "expected stored upload filename demo-main.zip, got %q", upload.Filename)
+	testkit.Require(t, len(archiveData) != 0, "expected stored archive bytes")
 }
 
 func TestImportUploadBackgroundModeSkipsRouteAndServicePort(t *testing.T) {
@@ -331,9 +296,7 @@ func TestImportUploadBackgroundModeSkipsRouteAndServicePort(t *testing.T) {
 
 	app, err := s.GetApp(response.App.ID)
 	mustNoErr(t, err)
-	if app.Spec.NetworkMode != model.AppNetworkModeBackground {
-		t.Fatalf("expected app network mode %q, got %q", model.AppNetworkModeBackground, app.Spec.NetworkMode)
-	}
+	testkit.Requiref(t, app.Spec.NetworkMode == model.AppNetworkModeBackground, "expected app network mode %q, got %q", model.AppNetworkModeBackground, app.Spec.NetworkMode)
 	if len(app.Spec.Ports) != 0 {
 		t.Fatalf("expected background app to clear service ports, got %v", app.Spec.Ports)
 	}
@@ -343,12 +306,8 @@ func TestImportUploadBackgroundModeSkipsRouteAndServicePort(t *testing.T) {
 
 	op, err := s.GetOperation(response.Operation.ID)
 	mustNoErr(t, err)
-	if op.DesiredSpec == nil {
-		t.Fatal("expected desired spec on queued operation")
-	}
-	if op.DesiredSpec.NetworkMode != model.AppNetworkModeBackground {
-		t.Fatalf("expected desired spec network mode %q, got %q", model.AppNetworkModeBackground, op.DesiredSpec.NetworkMode)
-	}
+	testkit.Require(t, op.DesiredSpec != nil, "expected desired spec on queued operation")
+	testkit.Requiref(t, op.DesiredSpec.NetworkMode == model.AppNetworkModeBackground, "expected desired spec network mode %q, got %q", model.AppNetworkModeBackground, op.DesiredSpec.NetworkMode)
 	if len(op.DesiredSpec.Ports) != 0 {
 		t.Fatalf("expected background desired spec to clear service ports, got %v", op.DesiredSpec.Ports)
 	}
@@ -399,9 +358,7 @@ func TestImportUploadInternalModeSkipsRouteButExposesInternalService(t *testing.
 
 	app, err := s.GetApp(response.App.ID)
 	mustNoErr(t, err)
-	if app.Spec.NetworkMode != model.AppNetworkModeInternal {
-		t.Fatalf("expected app network mode %q, got %q", model.AppNetworkModeInternal, app.Spec.NetworkMode)
-	}
+	testkit.Requiref(t, app.Spec.NetworkMode == model.AppNetworkModeInternal, "expected app network mode %q, got %q", model.AppNetworkModeInternal, app.Spec.NetworkMode)
 	if len(app.Spec.Ports) != 1 || app.Spec.Ports[0] != 7777 {
 		t.Fatalf("expected internal app to preserve service port 7777, got %v", app.Spec.Ports)
 	}
@@ -411,12 +368,8 @@ func TestImportUploadInternalModeSkipsRouteButExposesInternalService(t *testing.
 
 	op, err := s.GetOperation(response.Operation.ID)
 	mustNoErr(t, err)
-	if op.DesiredSpec == nil {
-		t.Fatal("expected desired spec on queued operation")
-	}
-	if op.DesiredSpec.NetworkMode != model.AppNetworkModeInternal {
-		t.Fatalf("expected desired spec network mode %q, got %q", model.AppNetworkModeInternal, op.DesiredSpec.NetworkMode)
-	}
+	testkit.Require(t, op.DesiredSpec != nil, "expected desired spec on queued operation")
+	testkit.Requiref(t, op.DesiredSpec.NetworkMode == model.AppNetworkModeInternal, "expected desired spec network mode %q, got %q", model.AppNetworkModeInternal, op.DesiredSpec.NetworkMode)
 	if len(op.DesiredSpec.Ports) != 1 || op.DesiredSpec.Ports[0] != 7777 {
 		t.Fatalf("expected internal desired spec to preserve service port 7777, got %v", op.DesiredSpec.Ports)
 	}
@@ -507,12 +460,8 @@ services:
 		} `json:"compose_stack"`
 	}
 	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
-	if response.Compose.ComposePath != "docker-compose.yml" {
-		t.Fatalf("expected compose path docker-compose.yml, got %q", response.Compose.ComposePath)
-	}
-	if response.Compose.PrimaryService != "web" {
-		t.Fatalf("expected primary service web, got %q", response.Compose.PrimaryService)
-	}
+	testkit.Requiref(t, response.Compose.ComposePath == "docker-compose.yml", "expected compose path docker-compose.yml, got %q", response.Compose.ComposePath)
+	testkit.Requiref(t, response.Compose.PrimaryService == "web", "expected primary service web, got %q", response.Compose.PrimaryService)
 	if len(response.Apps) != 2 {
 		t.Fatalf("expected 2 apps, got %d", len(response.Apps))
 	}
@@ -532,24 +481,12 @@ services:
 	}
 
 	webApp, ok := appsByService["web"]
-	if !ok {
-		t.Fatal("expected web app in compose response")
-	}
-	if webApp.Source.Type != model.AppSourceTypeUpload {
-		t.Fatalf("expected web source type %q, got %q", model.AppSourceTypeUpload, webApp.Source.Type)
-	}
-	if webApp.Source.UploadID == "" {
-		t.Fatal("expected upload-backed web source to keep upload id")
-	}
-	if webApp.Source.DockerfilePath != "web/Dockerfile" {
-		t.Fatalf("expected dockerfile path web/Dockerfile, got %q", webApp.Source.DockerfilePath)
-	}
-	if webApp.Source.BuildContextDir != "web" {
-		t.Fatalf("expected build context web, got %q", webApp.Source.BuildContextDir)
-	}
-	if stringsContain(webApp.Source.ComposeDependsOn, "db") {
-		t.Fatalf("expected managed postgres backing to be removed from dependencies, got %v", webApp.Source.ComposeDependsOn)
-	}
+	testkit.Require(t, ok, "expected web app in compose response")
+	testkit.Requiref(t, webApp.Source.Type == model.AppSourceTypeUpload, "expected web source type %q, got %q", model.AppSourceTypeUpload, webApp.Source.Type)
+	testkit.Require(t, webApp.Source.UploadID != "", "expected upload-backed web source to keep upload id")
+	testkit.Requiref(t, webApp.Source.DockerfilePath == "web/Dockerfile", "expected dockerfile path web/Dockerfile, got %q", webApp.Source.DockerfilePath)
+	testkit.Requiref(t, webApp.Source.BuildContextDir == "web", "expected build context web, got %q", webApp.Source.BuildContextDir)
+	testkit.Requiref(t, !stringsContain(webApp.Source.ComposeDependsOn, "db"), "expected managed postgres backing to be removed from dependencies, got %v", webApp.Source.ComposeDependsOn)
 	if webApp.Route == nil || webApp.Route.ServicePort != 3000 {
 		t.Fatalf("expected web route service port 3000, got %+v", webApp.Route)
 	}
@@ -563,9 +500,7 @@ services:
 		t.Fatalf("expected web service env override, got %+v", webApp.Spec.Env)
 	}
 	postgres := store.OwnedManagedPostgresSpec(webApp)
-	if postgres == nil {
-		t.Fatalf("expected web app to own managed postgres backing service, got %+v", webApp)
-	}
+	testkit.Requiref(t, postgres != nil, "expected web app to own managed postgres backing service, got %+v", webApp)
 	if got := postgres.StorageSize; got != "5Gi" {
 		t.Fatalf("expected postgres storage size override 5Gi, got %q", got)
 	}
@@ -574,15 +509,9 @@ services:
 	}
 
 	workerApp, ok := appsByService["worker"]
-	if !ok {
-		t.Fatal("expected worker app in compose response")
-	}
-	if workerApp.Source.Type != model.AppSourceTypeDockerImage {
-		t.Fatalf("expected worker source type %q, got %q", model.AppSourceTypeDockerImage, workerApp.Source.Type)
-	}
-	if workerApp.Source.ImageRef != "ghcr.io/example/worker:latest" {
-		t.Fatalf("expected worker image ref ghcr.io/example/worker:latest, got %q", workerApp.Source.ImageRef)
-	}
+	testkit.Require(t, ok, "expected worker app in compose response")
+	testkit.Requiref(t, workerApp.Source.Type == model.AppSourceTypeDockerImage, "expected worker source type %q, got %q", model.AppSourceTypeDockerImage, workerApp.Source.Type)
+	testkit.Requiref(t, workerApp.Source.ImageRef == "ghcr.io/example/worker:latest", "expected worker image ref ghcr.io/example/worker:latest, got %q", workerApp.Source.ImageRef)
 	if got := workerApp.Spec.Env["WORKER_ONLY"]; got != "1" {
 		t.Fatalf("expected worker-only override on worker app, got %+v", workerApp.Spec.Env)
 	}
@@ -637,9 +566,7 @@ services:
 		Error string `json:"error"`
 	}
 	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
-	if response.Error != "startup_command is only supported for single-app imports" {
-		t.Fatalf("expected startup command topology error, got %q", response.Error)
-	}
+	testkit.Requiref(t, response.Error == "startup_command is only supported for single-app imports", "expected startup command topology error, got %q", response.Error)
 }
 
 func TestImportUploadAppRejectsPersistentStorageForTopologyImport(t *testing.T) {
@@ -688,9 +615,7 @@ services:
 		Error string `json:"error"`
 	}
 	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
-	if response.Error != "persistent_storage is only supported for single-app imports" {
-		t.Fatalf("expected persistent storage topology error, got %q", response.Error)
-	}
+	testkit.Requiref(t, response.Error == "persistent_storage is only supported for single-app imports", "expected persistent storage topology error, got %q", response.Error)
 }
 
 func TestGetSourceUploadArchiveRequiresDownloadToken(t *testing.T) {
@@ -735,9 +660,7 @@ func TestGetSourceUploadArchiveRequiresDownloadToken(t *testing.T) {
 	}
 	disposition, params, err := mime.ParseMediaType(validTokenRecorder.Header().Get("Content-Disposition"))
 	mustNoErr(t, err)
-	if disposition != "attachment" || params["filename"] != "site.tgz" {
-		t.Fatalf("unexpected Content-Disposition %q params=%v", disposition, params)
-	}
+	testkit.Requiref(t, !(disposition != "attachment" || params["filename"] != "site.tgz"), "unexpected Content-Disposition %q params=%v", disposition, params)
 }
 
 func TestImportUploadExistingAppOriginOwnershipModes(t *testing.T) {
@@ -833,15 +756,11 @@ func TestImportUploadExistingAppOriginOwnershipModes(t *testing.T) {
 				t.Fatalf("expected compose dependencies to be preserved on upload build source, got %+v", op.DesiredSource.ComposeDependsOn)
 			}
 
-			if op.DesiredOriginSource == nil {
-				t.Fatal("expected override operation to record origin ownership")
-			}
+			testkit.Require(t, op.DesiredOriginSource != nil, "expected override operation to record origin ownership")
 			if got := op.DesiredOriginSource.Type; got != tc.expectedOriginType {
 				t.Fatalf("expected origin source type %q, got %q", tc.expectedOriginType, got)
 			}
-			if tc.expectedOriginRepoURL != "" && op.DesiredOriginSource.RepoURL != tc.expectedOriginRepoURL {
-				t.Fatalf("expected origin repo url %q, got %q", tc.expectedOriginRepoURL, op.DesiredOriginSource.RepoURL)
-			}
+			testkit.Requiref(t, !(tc.expectedOriginRepoURL != "" && op.DesiredOriginSource.RepoURL != tc.expectedOriginRepoURL), "expected origin repo url %q, got %q", tc.expectedOriginRepoURL, op.DesiredOriginSource.RepoURL)
 			if tc.replaceSource {
 				if got := op.DesiredOriginSource.UploadID; got != op.DesiredSource.UploadID {
 					t.Fatalf("expected replace_source to adopt upload ownership, got %q want %q", got, op.DesiredSource.UploadID)
@@ -953,12 +872,8 @@ func TestImportUploadExistingAppCanReplaceDeclarativeFiles(t *testing.T) {
 			mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
 			op, err := s.GetOperation(response.Operation.ID)
 			mustNoErr(t, err)
-			if op.DesiredSpec == nil {
-				t.Fatal("expected desired spec on operation")
-			}
-			if !appFilesEqual(op.DesiredSpec.Files, tc.wantFiles) {
-				t.Fatalf("expected desired files %+v, got %+v", tc.wantFiles, op.DesiredSpec.Files)
-			}
+			testkit.Require(t, op.DesiredSpec != nil, "expected desired spec on operation")
+			testkit.Requiref(t, appFilesEqual(op.DesiredSpec.Files, tc.wantFiles), "expected desired files %+v, got %+v", tc.wantFiles, op.DesiredSpec.Files)
 		})
 	}
 }

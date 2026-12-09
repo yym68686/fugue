@@ -12,6 +12,7 @@ import (
 
 	"fugue/internal/platformconfig"
 	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 )
 
 // Offline, isolated PostgreSQL only. Report actual heap+TOAST, indexes, recipe
@@ -63,9 +64,7 @@ func TestCompilerInputBlockTotalCost(t *testing.T) {
 					logical += len(encoded)
 					digest, err := platformconfig.RuntimeSnapshotDigest(snapshot)
 					mustNoErr(t, err)
-					if err = s.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
-						t.Fatal(err)
-					}
+					testkit.NoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
 					assertSeparatedEquivalent(t, s, snapshot, digest)
 				}
 				var heap, indexes, payload, objects, walBytes int64
@@ -79,9 +78,7 @@ func TestCompilerInputBlockTotalCost(t *testing.T) {
 				mustNoErr(t, err)
 				for rows.Next() {
 					var raw []byte
-					if err = rows.Scan(&raw); err != nil {
-						t.Fatal(err)
-					}
+					testkit.NoErr(t, rows.Scan(&raw))
 					fixed += len(raw)
 					compact += 5
 					refs, err := decodeSharedRecipe(raw, int(binary.BigEndian.Uint32(raw[1:5])))
@@ -90,9 +87,7 @@ func TestCompilerInputBlockTotalCost(t *testing.T) {
 						compact += len(binary.AppendUvarint(nil, uint64(ref.ID))) + len(binary.AppendUvarint(nil, uint64(ref.Size)))
 					}
 				}
-				if err = rows.Err(); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, rows.Err())
 				rows.Close()
 				t.Logf("logical=%d payload=%d heap_toast=%d indexes=%d relation_total=%d WAL=%d relation_plus_WAL=%d objects=%d fixed_recipe=%d estimated_varint_recipe=%d", logical, payload, heap, indexes, heap+indexes, walBytes, heap+indexes+walBytes, objects, fixed, compact)
 			})

@@ -10,6 +10,7 @@ import (
 
 	backupusagecontract "fugue/internal/backupusage/contract"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestGetBackupUsageDecodesWireContract(t *testing.T) {
@@ -28,12 +29,10 @@ func TestGetBackupUsageDecodesWireContract(t *testing.T) {
 	mustNoErr(t, err)
 	usage, err := client.GetBackupUsage()
 	mustNoErr(t, err)
-	if usage.BillableBytes != 19 || usage.PhysicalBytes == nil || *usage.PhysicalBytes != 0 ||
+	testkit.Requiref(t, !(usage.BillableBytes != 19 || usage.PhysicalBytes == nil || *usage.PhysicalBytes != 0 ||
 		usage.PhysicalObjectCount == nil || *usage.PhysicalObjectCount != 0 ||
 		usage.Reconciliation == nil || usage.Reconciliation.Status != backupusagecontract.ReconciliationStatusComplete ||
-		usage.Reconciliation.BackendCount != 1 {
-		t.Fatalf("unexpected decoded usage: %+v", usage)
-	}
+		usage.Reconciliation.BackendCount != 1), "unexpected decoded usage: %+v", usage)
 }
 
 func TestRenderBackupUsageSeparatesBillableAndPhysicalBytes(t *testing.T) {

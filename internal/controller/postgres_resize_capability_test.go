@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -47,12 +48,8 @@ func TestInspectManagedPostgresResizeCapabilityProvesDiscoveryAndAuthorization(t
 	client := &kubeClient{client: server.Client(), baseURL: server.URL, bearerToken: "test", namespace: "controller-system"}
 	capability, err := client.inspectManagedPostgresResizeCapability(context.Background(), "tenant-a")
 	mustNoErr(t, err)
-	if !capability.Available() || capability.Namespace != "tenant-a" || capability.Reason != "available" {
-		t.Fatalf("unexpected resize capability: %+v", capability)
-	}
-	if requests != 2 {
-		t.Fatalf("expected exact discovery and authorization requests, got %d", requests)
-	}
+	testkit.Requiref(t, !(!capability.Available() || capability.Namespace != "tenant-a" || capability.Reason != "available"), "unexpected resize capability: %+v", capability)
+	testkit.Requiref(t, requests == 2, "expected exact discovery and authorization requests, got %d", requests)
 }
 
 func TestInspectManagedPostgresResizeCapabilityDoesNotReviewUnavailableResource(t *testing.T) {
@@ -79,9 +76,7 @@ func TestInspectManagedPostgresResizeCapabilityDoesNotReviewUnavailableResource(
 			requests := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				requests++
-				if r.Method != http.MethodGet || r.URL.Path != kubeCoreV1DiscoveryPath {
-					t.Fatalf("unexpected Kubernetes request %s %s", r.Method, r.URL.Path)
-				}
+				testkit.Requiref(t, !(r.Method != http.MethodGet || r.URL.Path != kubeCoreV1DiscoveryPath), "unexpected Kubernetes request %s %s", r.Method, r.URL.Path)
 				_, _ = w.Write([]byte(tt.resource))
 			}))
 			t.Cleanup(server.Close)
@@ -89,12 +84,8 @@ func TestInspectManagedPostgresResizeCapabilityDoesNotReviewUnavailableResource(
 			client := &kubeClient{client: server.Client(), baseURL: server.URL, bearerToken: "test", namespace: "tenant-a"}
 			capability, err := client.inspectManagedPostgresResizeCapability(context.Background(), "")
 			mustNoErr(t, err)
-			if capability.Available() || capability.Reason != tt.wantReason || capability.ResizeSubresourceDiscovered != tt.wantFound {
-				t.Fatalf("unexpected unavailable capability: %+v", capability)
-			}
-			if requests != 1 {
-				t.Fatalf("authorization review must not run for unavailable discovery; requests=%d", requests)
-			}
+			testkit.Requiref(t, !(capability.Available() || capability.Reason != tt.wantReason || capability.ResizeSubresourceDiscovered != tt.wantFound), "unexpected unavailable capability: %+v", capability)
+			testkit.Requiref(t, requests == 1, "authorization review must not run for unavailable discovery; requests=%d", requests)
 		})
 	}
 }
@@ -114,9 +105,7 @@ func TestInspectManagedPostgresResizeCapabilityReportsAuthorizationDenial(t *tes
 	client := &kubeClient{client: server.Client(), baseURL: server.URL, bearerToken: "test", namespace: "tenant-a"}
 	capability, err := client.inspectManagedPostgresResizeCapability(context.Background(), "tenant-a")
 	mustNoErr(t, err)
-	if capability.Available() || capability.PatchAuthorized || capability.Reason != "resize_patch_authorization_denied" || capability.Message != "RBAC denied" {
-		t.Fatalf("unexpected denied capability: %+v", capability)
-	}
+	testkit.Requiref(t, !(capability.Available() || capability.PatchAuthorized || capability.Reason != "resize_patch_authorization_denied" || capability.Message != "RBAC denied"), "unexpected denied capability: %+v", capability)
 }
 
 func TestInspectManagedPostgresResizeCapabilityRejectsMalformedEvidence(t *testing.T) {

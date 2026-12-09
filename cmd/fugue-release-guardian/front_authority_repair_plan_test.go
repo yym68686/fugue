@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/edgegroupfront"
 	"fugue/internal/releaseguardian"
+	"fugue/internal/testkit"
 )
 
 func partialFrontRollbackFixture() (releaseguardian.CurrentAuthority, []frontRepairNode, []frontRepairWitness) {
@@ -57,18 +58,12 @@ func liveFrontRepairFixture(state edgegroupfront.ActivationState) observedFront 
 func TestPartialFrontRollbackRepairPlanBindsBothCodeAndPublication(t *testing.T) {
 	before, cohort, observed := partialFrontRollbackFixture()
 	plan, err := planPartialFrontRollbackRepair(before, "pointer-uid", "101", cohort, observed)
-	if err != nil || plan.Before != before || plan.TargetGeneration != before.CurrentFrontGeneration+2 ||
-		len(plan.Members) != len(cohort) || plan.Members[0].Node.Name != "edge-a" || !exactSHA256Digest(plan.Digest) {
-		t.Fatalf("unexpected plan: %+v, error=%v", plan, err)
-	}
-	if observed[0].Node.Name != "edge-c" || before.CurrentBundleGeneration == before.PreviousBundleGeneration {
-		t.Fatal("invalid test fixture or plan modified its input")
-	}
+	testkit.Requiref(t, !(err != nil || plan.Before != before || plan.TargetGeneration != before.CurrentFrontGeneration+2 ||
+		len(plan.Members) != len(cohort) || plan.Members[0].Node.Name != "edge-a" || !exactSHA256Digest(plan.Digest)), "unexpected plan: %+v, error=%v", plan, err)
+	testkit.Require(t, !(observed[0].Node.Name != "edge-c" || before.CurrentBundleGeneration == before.PreviousBundleGeneration), "invalid test fixture or plan modified its input")
 	reordered := []frontRepairWitness{observed[2], observed[0], observed[1]}
 	replayed, err := planPartialFrontRollbackRepair(before, "pointer-uid", "101", cohort, reordered)
-	if err != nil || !reflect.DeepEqual(replayed, plan) {
-		t.Fatalf("evidence reordering changed the plan: %+v, error=%v", replayed, err)
-	}
+	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(replayed, plan)), "evidence reordering changed the plan: %+v, error=%v", replayed, err)
 	newRV, err := planPartialFrontRollbackRepair(before, "pointer-uid", "102", cohort, observed)
 	if err != nil || newRV.Digest == plan.Digest {
 		t.Fatalf("authority resourceVersion is not bound: %q, error=%v", newRV.Digest, err)
@@ -139,9 +134,7 @@ func TestPartialFrontRollbackRepairPlanRejectsUnprovenState(t *testing.T) {
 				observed[i].LiveFront = liveFrontRepairFixture(observed[i].Activation)
 			}
 			plan, err := planPartialFrontRollbackRepair(before, "pointer-uid", "101", cohort, observed)
-			if err == nil || plan.Digest != "" {
-				t.Fatalf("unproven state yielded a plan: %+v, error=%v", plan, err)
-			}
+			testkit.Requiref(t, !(err == nil || plan.Digest != ""), "unproven state yielded a plan: %+v, error=%v", plan, err)
 		})
 	}
 	before, cohort, observed := partialFrontRollbackFixture()
@@ -159,9 +152,7 @@ func TestPartialFrontRollbackRepairPlanRequiresPreparedWorkerBeforeSwitch(t *tes
 	currentHealth := observed[0].TargetWorkerHealth
 	observed[0].TargetWorkerHealth.Status = "degraded" // inactive LKG, not ready to switch
 	plan, err := planPartialFrontRollbackRepair(before, "pointer-uid", "101", cohort, observed)
-	if err != nil {
-		t.Fatalf("inactive LKG prevented sealing the predecessor: %v", err)
-	}
+	testkit.NoErrf(t, err, "inactive LKG prevented sealing the predecessor: %v", err)
 	now := observed[0].Activation.UpdatedAt.Add(time.Minute)
 	for i := range observed {
 		observed[i].ObservedAt = now
@@ -243,32 +234,20 @@ func TestPartialFrontRollbackRepairOnlyPreparesDivergedMemberWithoutSwitch(t *te
 	rollback.ExpectedSlot, rollback.BundleGeneration = string(before.CurrentWorkerSlot), before.CurrentBundleGeneration
 	rollback.Operation, rollback.RollbackOfGeneration, rollback.Reason = edgegroupfront.ActivationOperationRollback, before.CurrentFrontGeneration, "simulate partial rollback for repair"
 	old, err := edgegroupfront.ApplyActivationCAS(path, rollback, timebase.Add(2*time.Second))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	observed[0].Activation, observed[0].LiveFront = old.Current, liveFrontRepairFixture(old.Current)
 	plan, err := planPartialFrontRollbackRepair(before, "pointer-uid", "101", cohort, observed)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	requests, err := frontRepairPublicationRequests(plan)
 	request, found := requests[observed[0].Node.Name]
-	if err != nil || len(requests) != 1 || !found {
-		t.Fatalf("only the divergent member should be prepared: %+v, error=%v", requests, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(requests) != 1 || !found), "only the divergent member should be prepared: %+v, error=%v", requests, err)
 	now := timebase.Add(3 * time.Second)
 	prepared, err := edgegroupfront.PreparePublication(path, request.request, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	preparedAgain, err := edgegroupfront.PreparePublication(path, request.request, now.Add(time.Second))
-	if err != nil || preparedAgain != prepared {
-		t.Fatalf("preparation replay extended or changed the grant: error=%v", err)
-	}
+	testkit.Requiref(t, !(err != nil || preparedAgain != prepared), "preparation replay extended or changed the grant: error=%v", err)
 	stored, exists, err := edgegroupfront.ReadActivationState(path)
-	if err != nil || !exists || stored != old.Current {
-		t.Fatalf("preparation changed the serving pointer: %+v, error=%v", stored, err)
-	}
+	testkit.Requiref(t, !(err != nil || !exists || stored != old.Current), "preparation changed the serving pointer: %+v, error=%v", stored, err)
 	for i := range observed {
 		observed[i].ObservedAt = now
 	}

@@ -10,6 +10,7 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformsafety"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 func dnsSourceVerificationFixture(t testing.TB) model.PlatformArtifact {
@@ -28,14 +29,10 @@ func TestDNSRouteSourceCheckReusesOnlyUnchangedContent(t *testing.T) {
 	original := celldns.Keys()
 	keys := bundleauth.NewKeyring("synthetic-replacement-key", "rotated", original.PrimaryKey, original.PrimaryKeyID, nil)
 	a, err := platformsafety.SignPlatformArtifact(a, keys)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	var cache dnsSourceVerificationCache
 	for i := 0; i < 2; i++ {
-		if err := cache.check(a, keys); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, cache.check(a, keys))
 	}
 	if len(cache.entries) != 1 {
 		t.Fatalf("expected one reusable verification plan, got %d", len(cache.entries))
@@ -75,9 +72,7 @@ func BenchmarkDNSRouteSourceArtifactCheck(b *testing.B) {
 	b.Run("full", func(b *testing.B) {
 		b.ReportAllocs()
 		for i := 0; i < b.N; i++ {
-			if !platformsafety.EvaluateArtifactIntegrity(a, keys).Pass {
-				b.Fatal("outer artifact rejected")
-			}
+			testkit.Require(b, platformsafety.EvaluateArtifactIntegrity(a, keys).Pass, "outer artifact rejected")
 			if _, err := VerifyDNSArtifact(a, keys); err != nil {
 				b.Fatal(err)
 			}
@@ -85,15 +80,11 @@ func BenchmarkDNSRouteSourceArtifactCheck(b *testing.B) {
 	})
 	b.Run("same-content-and-envelope", func(b *testing.B) {
 		var cache dnsSourceVerificationCache
-		if err := cache.check(a, keys); err != nil {
-			b.Fatal(err)
-		}
+		testkit.NoErr(b, cache.check(a, keys))
 		b.ReportAllocs()
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
-			if err := cache.check(a, keys); err != nil {
-				b.Fatal(err)
-			}
+			testkit.NoErr(b, cache.check(a, keys))
 		}
 	})
 }

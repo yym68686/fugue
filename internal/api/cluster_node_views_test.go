@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestBuildClusterNodePolicyViewFallsBackToLiveStateForSyntheticRuntimeMachine(t *testing.T) {
@@ -30,23 +31,13 @@ func TestBuildClusterNodePolicyViewFallsBackToLiveStateForSyntheticRuntimeMachin
 	}
 	syntheticMachine := buildRuntimeSnapshotMachine(runtimeObj)
 
-	if syntheticMachine.ID != "" {
-		t.Fatalf("expected synthetic runtime machine to have no persisted id, got %q", syntheticMachine.ID)
-	}
+	testkit.Requiref(t, syntheticMachine.ID == "", "expected synthetic runtime machine to have no persisted id, got %q", syntheticMachine.ID)
 
 	policy := buildClusterNodePolicyView(snapshot, &syntheticMachine, &runtimeObj)
-	if policy == nil {
-		t.Fatal("expected cluster node policy")
-	}
-	if !policy.AllowBuilds {
-		t.Fatalf("expected desired builds to fall back to live state, got %#v", policy)
-	}
-	if !policy.AllowSharedPool {
-		t.Fatalf("expected desired shared-pool to follow runtime pool mode, got %#v", policy)
-	}
-	if policy.DesiredControlPlaneRole != model.MachineControlPlaneRoleCandidate {
-		t.Fatalf("expected desired control-plane role %q, got %q", model.MachineControlPlaneRoleCandidate, policy.DesiredControlPlaneRole)
-	}
+	testkit.Require(t, policy != nil, "expected cluster node policy")
+	testkit.Requiref(t, policy.AllowBuilds, "expected desired builds to fall back to live state, got %#v", policy)
+	testkit.Requiref(t, policy.AllowSharedPool, "expected desired shared-pool to follow runtime pool mode, got %#v", policy)
+	testkit.Requiref(t, policy.DesiredControlPlaneRole == model.MachineControlPlaneRoleCandidate, "expected desired control-plane role %q, got %q", model.MachineControlPlaneRoleCandidate, policy.DesiredControlPlaneRole)
 }
 
 func TestBuildClusterNodePolicyViewReportsDedicatedModeDrift(t *testing.T) {
@@ -80,15 +71,9 @@ func TestBuildClusterNodePolicyViewReportsDedicatedModeDrift(t *testing.T) {
 	}
 
 	policy := buildClusterNodePolicyView(snapshot, &machine, nil)
-	if policy == nil {
-		t.Fatal("expected cluster node policy")
-	}
-	if policy.DedicatedMode != model.MachineDedicatedModeNone {
-		t.Fatalf("expected mixed desired policy to be non-dedicated, got %#v", policy)
-	}
-	if policy.EffectiveDedicatedMode != model.MachineDedicatedModeEdge {
-		t.Fatalf("expected live taint to report dedicated edge drift, got %#v", policy)
-	}
+	testkit.Require(t, policy != nil, "expected cluster node policy")
+	testkit.Requiref(t, policy.DedicatedMode == model.MachineDedicatedModeNone, "expected mixed desired policy to be non-dedicated, got %#v", policy)
+	testkit.Requiref(t, policy.EffectiveDedicatedMode == model.MachineDedicatedModeEdge, "expected live taint to report dedicated edge drift, got %#v", policy)
 }
 
 func TestBuildClusterNodePolicyViewSavedEdgePolicyOverridesRuntimeIdentityFallback(t *testing.T) {
@@ -120,16 +105,8 @@ func TestBuildClusterNodePolicyViewSavedEdgePolicyOverridesRuntimeIdentityFallba
 	}
 
 	policy := buildClusterNodePolicyView(snapshot, &machine, &runtimeObj)
-	if policy == nil {
-		t.Fatal("expected cluster node policy")
-	}
-	if policy.EffectiveAppRuntime {
-		t.Fatalf("expected saved edge-only policy to suppress runtime identity app fallback, got %#v", policy)
-	}
-	if !policy.EffectiveEdge {
-		t.Fatalf("expected live edge role to remain effective, got %#v", policy)
-	}
-	if policy.AllowAppRuntime {
-		t.Fatalf("expected desired app runtime disabled, got %#v", policy)
-	}
+	testkit.Require(t, policy != nil, "expected cluster node policy")
+	testkit.Requiref(t, !policy.EffectiveAppRuntime, "expected saved edge-only policy to suppress runtime identity app fallback, got %#v", policy)
+	testkit.Requiref(t, policy.EffectiveEdge, "expected live edge role to remain effective, got %#v", policy)
+	testkit.Requiref(t, !policy.AllowAppRuntime, "expected desired app runtime disabled, got %#v", policy)
 }

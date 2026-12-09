@@ -8,6 +8,7 @@ import (
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func setupOperationEvidenceAPITest(t *testing.T) (*store.Store, *Server, string, model.App, model.Operation) {
@@ -190,13 +191,9 @@ func assertDebugBundleSecretsRedacted(t *testing.T, body string) {
 		"debug-bundle-operation-env-secret",
 		"debug-bundle-operation-restart-secret",
 	} {
-		if strings.Contains(body, leaked) {
-			t.Fatalf("debug bundle leaked secret sentinel %q in body=%s", leaked, body)
-		}
+		testkit.Requiref(t, !strings.Contains(body, leaked), "debug bundle leaked secret sentinel %q in body=%s", leaked, body)
 	}
-	if !strings.Contains(body, apiRedactedSecretValue) {
-		t.Fatalf("expected debug bundle to contain redacted markers, got %s", body)
-	}
+	testkit.Requiref(t, strings.Contains(body, apiRedactedSecretValue), "expected debug bundle to contain redacted markers, got %s", body)
 }
 
 func TestOperationDiagnosisConfidenceUsesEvidenceAndMissingEvidence(t *testing.T) {
@@ -210,12 +207,8 @@ func TestOperationDiagnosisConfidenceUsesEvidenceAndMissingEvidence(t *testing.T
 		Diagnosis model.OperationDiagnosis `json:"diagnosis"`
 	}
 	mustDecodeJSON(t, recorder, &diagnosisResponse)
-	if diagnosisResponse.Diagnosis.Confidence != model.OperationEvidenceConfidenceInsufficientEvidence {
-		t.Fatalf("expected insufficient evidence diagnosis, got %+v", diagnosisResponse.Diagnosis)
-	}
-	if !containsString(diagnosisResponse.Diagnosis.MissingEvidence, "previous_container_logs") {
-		t.Fatalf("expected previous logs missing evidence, got %+v", diagnosisResponse.Diagnosis.MissingEvidence)
-	}
+	testkit.Requiref(t, diagnosisResponse.Diagnosis.Confidence == model.OperationEvidenceConfidenceInsufficientEvidence, "expected insufficient evidence diagnosis, got %+v", diagnosisResponse.Diagnosis)
+	testkit.Requiref(t, containsString(diagnosisResponse.Diagnosis.MissingEvidence, "previous_container_logs"), "expected previous logs missing evidence, got %+v", diagnosisResponse.Diagnosis.MissingEvidence)
 
 	secondSpec := app.Spec
 	secondOp, err := stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &secondSpec})
@@ -242,9 +235,7 @@ func TestOperationDiagnosisConfidenceUsesEvidenceAndMissingEvidence(t *testing.T
 	}{}
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+failed.ID+"/diagnosis", apiKey, nil, http.StatusOK)
 	mustDecodeJSON(t, recorder, &diagnosisResponse)
-	if diagnosisResponse.Diagnosis.Confidence != model.OperationEvidenceConfidenceConfirmed || diagnosisResponse.Diagnosis.PrimaryEvidenceID != evidence.ID {
-		t.Fatalf("expected confirmed diagnosis with primary evidence, got %+v", diagnosisResponse.Diagnosis)
-	}
+	testkit.Requiref(t, !(diagnosisResponse.Diagnosis.Confidence != model.OperationEvidenceConfidenceConfirmed || diagnosisResponse.Diagnosis.PrimaryEvidenceID != evidence.ID), "expected confirmed diagnosis with primary evidence, got %+v", diagnosisResponse.Diagnosis)
 	if diagnosisResponse.Diagnosis.ConfirmedCause == nil || diagnosisResponse.Diagnosis.ConfirmedCause.Category != "application_startup_failure" {
 		t.Fatalf("expected confirmed application startup cause, got %+v", diagnosisResponse.Diagnosis.ConfirmedCause)
 	}
@@ -288,9 +279,7 @@ func TestOperationDiagnosisConfidenceUsesEvidenceAndMissingEvidence(t *testing.T
 	}{}
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+failed.ID+"/diagnosis", apiKey, nil, http.StatusOK)
 	mustDecodeJSON(t, recorder, &diagnosisResponse)
-	if diagnosisResponse.Diagnosis.PrimaryEvidenceID != currentLogEvidence.ID {
-		t.Fatalf("expected current log evidence to beat container termination, got %+v", diagnosisResponse.Diagnosis)
-	}
+	testkit.Requiref(t, diagnosisResponse.Diagnosis.PrimaryEvidenceID == currentLogEvidence.ID, "expected current log evidence to beat container termination, got %+v", diagnosisResponse.Diagnosis)
 	if diagnosisResponse.Diagnosis.ConfirmedCause == nil || diagnosisResponse.Diagnosis.ConfirmedCause.Source != "current_container_logs" {
 		t.Fatalf("expected current container log cause, got %+v", diagnosisResponse.Diagnosis.ConfirmedCause)
 	}
@@ -331,9 +320,7 @@ func TestOperationDiagnosisConfidenceUsesKubernetesEventAndProbableEvidence(t *t
 		Diagnosis model.OperationDiagnosis `json:"diagnosis"`
 	}
 	mustDecodeJSON(t, recorder, &diagnosisResponse)
-	if diagnosisResponse.Diagnosis.Confidence != model.OperationEvidenceConfidenceConfirmed || diagnosisResponse.Diagnosis.PrimaryEvidenceID != evidence.ID {
-		t.Fatalf("expected confirmed event diagnosis, got %+v", diagnosisResponse.Diagnosis)
-	}
+	testkit.Requiref(t, !(diagnosisResponse.Diagnosis.Confidence != model.OperationEvidenceConfidenceConfirmed || diagnosisResponse.Diagnosis.PrimaryEvidenceID != evidence.ID), "expected confirmed event diagnosis, got %+v", diagnosisResponse.Diagnosis)
 	if diagnosisResponse.Diagnosis.ConfirmedCause == nil || diagnosisResponse.Diagnosis.ConfirmedCause.Category != "image_pull_failure" {
 		t.Fatalf("expected image pull confirmed cause, got %+v", diagnosisResponse.Diagnosis.ConfirmedCause)
 	}
@@ -361,9 +348,7 @@ func TestOperationDiagnosisConfidenceUsesKubernetesEventAndProbableEvidence(t *t
 	}{}
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+failed.ID+"/diagnosis", apiKey, nil, http.StatusOK)
 	mustDecodeJSON(t, recorder, &diagnosisResponse)
-	if diagnosisResponse.Diagnosis.Confidence != model.OperationEvidenceConfidenceEvidenceBacked || diagnosisResponse.Diagnosis.PrimaryEvidenceID != evidence.ID {
-		t.Fatalf("expected evidence-backed diagnosis, got %+v", diagnosisResponse.Diagnosis)
-	}
+	testkit.Requiref(t, !(diagnosisResponse.Diagnosis.Confidence != model.OperationEvidenceConfidenceEvidenceBacked || diagnosisResponse.Diagnosis.PrimaryEvidenceID != evidence.ID), "expected evidence-backed diagnosis, got %+v", diagnosisResponse.Diagnosis)
 	if diagnosisResponse.Diagnosis.ProbableCause == nil || diagnosisResponse.Diagnosis.ConfirmedCause != nil {
 		t.Fatalf("expected probable cause only, got confirmed=%+v probable=%+v", diagnosisResponse.Diagnosis.ConfirmedCause, diagnosisResponse.Diagnosis.ProbableCause)
 	}

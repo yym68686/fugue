@@ -2,6 +2,7 @@ package model
 
 import (
 	"encoding/json"
+	"fugue/internal/testkit"
 	"math"
 	"testing"
 	"time"
@@ -30,26 +31,20 @@ func TestBusinessDNSBaselinesAreExplicitIndependentAndBounded(t *testing.T) {
 		resolved.CandidateEdgeIDs[0] = "changed"
 		delete(resolved.InitialDNSPublications, "dns-a")
 	}
-	if policy.BaselineEdgeID != "edge-a" || policy.CandidateEdgeIDs[0] != "edge-a" || len(policy.InitialDNSPublications) != 2 {
-		t.Fatal("resolution mutated explicit intent")
-	}
+	testkit.Require(t, !(policy.BaselineEdgeID != "edge-a" || policy.CandidateEdgeIDs[0] != "edge-a" || len(policy.InitialDNSPublications) != 2), "resolution mutated explicit intent")
 	if _, err := BusinessExplorationPolicyForDNS(policy, "unknown"); err == nil {
 		t.Fatal("undeclared DNS node inherited another node's anchor")
 	}
 	anchor.BaselineEdgeID = "undeclared"
 	policy.InitialDNSPublications["dns-b"] = anchor
-	if ValidateBusinessEdgeExplorationPolicy(policy) == nil {
-		t.Fatal("undeclared baseline accepted")
-	}
+	testkit.Require(t, ValidateBusinessEdgeExplorationPolicy(policy) != nil, "undeclared baseline accepted")
 	for _, raw := range []string{
 		`{"digest":"value","fencing_token":1,"baseline_edge_id":null}`,
 		`{"digest":"value","fencing_token":1,"baseline_edge_id":""}`,
 		`{"digest":"value","fencing_token":1,"unknown":true}`,
 		`{"digest":"value","fencing_token":null}`,
 	} {
-		if json.Unmarshal([]byte(raw), &anchor) == nil {
-			t.Fatal("accepted invalid anchor shape", raw)
-		}
+		testkit.Require(t, json.Unmarshal([]byte(raw), &anchor) != nil, "accepted invalid anchor shape", raw)
 	}
 }
 
@@ -64,15 +59,11 @@ func TestUnifiedBusinessDNSIdentityCannotChooseQualityBaseline(t *testing.T) {
 	policy.InitialDNSPublications["dns-b"] = anchor
 	for _, nodeID := range []string{"dns-a", "dns-b"} {
 		resolved, err := BusinessExplorationPolicyForDNS(policy, nodeID)
-		if err != nil || resolved.BaselineEdgeID != "edge-a" {
-			t.Fatal("DNS identity changed business baseline", nodeID, err)
-		}
+		testkit.Require(t, !(err != nil || resolved.BaselineEdgeID != "edge-a"), "DNS identity changed business baseline", nodeID, err)
 	}
 	raw, _ := json.Marshal(policy)
 	var decoded BusinessEdgeExplorationPolicy
-	if err := json.Unmarshal(raw, &decoded); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(raw, &decoded))
 	for _, mutate := range []func(*BusinessEdgeExplorationPolicy){
 		func(value *BusinessEdgeExplorationPolicy) { value.Unified = nil },
 		func(value *BusinessEdgeExplorationPolicy) { value.MaximumCandidateBasisPoints = 1000 },
@@ -81,38 +72,26 @@ func TestUnifiedBusinessDNSIdentityCannotChooseQualityBaseline(t *testing.T) {
 	} {
 		copy := CloneBusinessEdgeExplorationPolicy(policy)
 		mutate(&copy)
-		if ValidateBusinessEdgeExplorationPolicy(copy) == nil {
-			t.Fatal("accepted invalid unified controls")
-		}
+		testkit.Require(t, ValidateBusinessEdgeExplorationPolicy(copy) != nil, "accepted invalid unified controls")
 	}
 }
 
 func TestBusinessExplorationRequiresExplicitBoundedIntent(t *testing.T) {
 	valid := businessPolicyFixture()
 	raw, err := json.Marshal(valid)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	var decoded BusinessEdgeExplorationPolicy
-	if err := json.Unmarshal(raw, &decoded); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(raw, &decoded))
 	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(raw, &fields))
 	for key := range fields {
 		saved := fields[key]
 		delete(fields, key)
 		partial, _ := json.Marshal(fields)
-		if json.Unmarshal(partial, &decoded) == nil {
-			t.Errorf("accepted omitted field %s", key)
-		}
+		testkit.Checkf(t, json.Unmarshal(partial, &decoded) != nil, "accepted omitted field %s", key)
 		fields[key] = json.RawMessage("null")
 		nullable, _ := json.Marshal(fields)
-		if json.Unmarshal(nullable, &decoded) == nil {
-			t.Errorf("accepted null field %s", key)
-		}
+		testkit.Checkf(t, json.Unmarshal(nullable, &decoded) != nil, "accepted null field %s", key)
 		fields[key] = saved
 	}
 	for name, change := range map[string]func(*BusinessEdgeExplorationPolicy){
@@ -139,9 +118,7 @@ func TestBusinessExplorationRequiresExplicitBoundedIntent(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			policy := businessPolicyFixture()
 			change(&policy)
-			if ValidateBusinessEdgeExplorationPolicy(policy) == nil {
-				t.Fatal("accepted unsafe intent")
-			}
+			testkit.Require(t, ValidateBusinessEdgeExplorationPolicy(policy) != nil, "accepted unsafe intent")
 		})
 	}
 }
@@ -151,7 +128,5 @@ func TestBusinessExplorationPolicyCloneOwnsAnchors(t *testing.T) {
 	cloned := CloneBusinessEdgeExplorationPolicy(original)
 	cloned.CandidateEdgeIDs[0] = "different-edge"
 	delete(cloned.InitialDNSPublications, "dns-a")
-	if original.CandidateEdgeIDs[0] != "edge-a" || len(original.InitialDNSPublications) != 1 {
-		t.Fatal("clone shares mutable intent with original")
-	}
+	testkit.Require(t, !(original.CandidateEdgeIDs[0] != "edge-a" || len(original.InitialDNSPublications) != 1), "clone shares mutable intent with original")
 }

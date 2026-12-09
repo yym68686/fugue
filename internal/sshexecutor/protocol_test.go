@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"fugue/internal/managedssh"
+	"fugue/internal/testkit"
 )
 
 func TestExecutionProtocolBackpressureAndExit(test *testing.T) {
@@ -77,18 +78,14 @@ func TestPreparedHelperBindsTargetAndDispatchesAtMostOnce(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- ServeBoundHelper(ctx, helper, &target) }()
 	capabilities, err := PrepareHelper(client, target)
-	if err != nil || !capabilities.Exec {
-		t.Fatalf("prepare=%+v: %v", capabilities, err)
-	}
+	testkit.Requiref(t, !(err != nil || !capabilities.Exec), "prepare=%+v: %v", capabilities, err)
 	invocation := Invocation{Schema: "fugue.ssh-execution/v1", Target: target, Kind: "exec", Command: "printf started"}
 	var output strings.Builder
 	streams := managedssh.SessionIO{Stdin: strings.NewReader(""), Stdout: &output, Stderr: io.Discard}
 	if exit, err := ExecuteHelper(ctx, client, invocation, managedssh.SessionRequest{Kind: "exec"}, streams); err != nil || exit.Code != 0 || output.String() != "started" {
 		t.Fatalf("execution=%+v %v output=%q", exit, err, output.String())
 	}
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, <-done)
 	if _, err := ExecuteHelper(ctx, client, invocation, managedssh.SessionRequest{Kind: "exec"}, streams); err == nil || output.String() != "started" {
 		t.Fatal("a prepared stream accepted a second command")
 	}

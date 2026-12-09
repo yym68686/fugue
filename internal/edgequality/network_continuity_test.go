@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 // Exercise the comparator directly here; complete report/signature validation
@@ -31,13 +32,9 @@ func pairedAlgorithmFixture() Snapshot {
 func TestPairedComparisonCountsConnectionFailuresAndThreeCompletedWindows(t *testing.T) {
 	snapshot := pairedAlgorithmFixture()
 	result := evaluateNetwork(snapshot)
-	if result.Hypothesis != "switch" || result.ProposedEdgeID != "edge-b" || result.SustainedBuckets != 3 || result.QualityState != "measured" {
-		t.Fatal("connection failures without RTT froze a complete-transfer winner", result)
-	}
+	testkit.Require(t, !(result.Hypothesis != "switch" || result.ProposedEdgeID != "edge-b" || result.SustainedBuckets != 3 || result.QualityState != "measured"), "connection failures without RTT froze a complete-transfer winner", result)
 	for _, assessment := range result.Candidates {
-		if assessment.Metrics["client_network_ms"].State != "unknown" || assessment.Metrics["service_network_ms"].ScoreCostMS == nil {
-			t.Fatal("global assessment fabricated client latency or omitted score explanation", assessment)
-		}
+		testkit.Require(t, !(assessment.Metrics["client_network_ms"].State != "unknown" || assessment.Metrics["service_network_ms"].ScoreCostMS == nil), "global assessment fabricated client latency or omitted score explanation", assessment)
 	}
 	originalTime := *result.QualityObservedAt
 	snapshot.CapturedAt = snapshot.CapturedAt.Add(time.Minute)
@@ -86,13 +83,9 @@ func TestContinuitySeparatesMeasurementEligibilityFromServingAdmission(t *testin
 	snapshot := pairedAlgorithmFixture()
 	snapshot.Candidates[1].ServingBlockedReason = "dns_admission_suspended"
 	result := evaluateNetwork(snapshot)
-	if result.Hypothesis != "hold" {
-		t.Fatal("measurement eligibility bypassed serving admission", result)
-	}
+	testkit.Require(t, result.Hypothesis == "hold", "measurement eligibility bypassed serving admission", result)
 	for _, candidate := range result.Candidates {
-		if candidate.EdgeID == "edge-b" && (candidate.Ready || len(candidate.HardGates) != 1 || candidate.Metrics["service_network_ms"].State != "observed") {
-			t.Fatal("serving blocker erased measurements or allowed publication", candidate)
-		}
+		testkit.Require(t, !(candidate.EdgeID == "edge-b" && (candidate.Ready || len(candidate.HardGates) != 1 || candidate.Metrics["service_network_ms"].State != "observed")), "serving blocker erased measurements or allowed publication", candidate)
 	}
 	snapshot.Candidates[1].ServingBlockedReason = ""
 	if result := evaluateNetwork(snapshot); result.Hypothesis != "switch" {
@@ -118,14 +111,10 @@ func TestContinuityRetainsOriginalOrderTimeAcrossSerializationAndFreshCaptures(t
 		}
 		binding := DNSBinding{ReceiptID: "current-dns-answer", LoadedDigest: digest, PolicyDigest: digest, Hostname: snapshot.Hostname, Scope: snapshot.Scope, CurrentEdgeID: "edge-a", ObservedAt: snapshot.CapturedAt, ReplayMatched: true, WriteSucceeded: true}
 		compiled, err := CompileSelection(receipt, binding, snapshot.CapturedAt)
-		if err != nil || !reflect.DeepEqual(compiled.OrderedEdgeIDs, selection.OrderedEdgeIDs) {
-			t.Fatal("fresh route proof did not preserve historical order", compiled, err)
-		}
+		testkit.Require(t, !(err != nil || !reflect.DeepEqual(compiled.OrderedEdgeIDs, selection.OrderedEdgeIDs)), "fresh route proof did not preserve historical order", compiled, err)
 		raw, _ := json.Marshal(compiled)
 		var restarted model.DNSPhysicalSelection
-		if err := json.Unmarshal(raw, &restarted); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, json.Unmarshal(raw, &restarted))
 		snapshot.PreviousSelection = &restarted
 	}
 	snapshot.PreviousSelection.QualityObservedAt = timePointer(snapshot.CapturedAt.Add(-25 * time.Hour))
@@ -137,9 +126,7 @@ func TestContinuityRetainsOriginalOrderTimeAcrossSerializationAndFreshCaptures(t
 	snapshot.PreviousSelection = selection
 	snapshot.Candidates[0].RouteProofVerified = false
 	receipt, err := Capture(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	binding := DNSBinding{ReceiptID: "current-dns-answer", LoadedDigest: digest, PolicyDigest: digest, Hostname: snapshot.Hostname, Scope: snapshot.Scope, CurrentEdgeID: "edge-a", ObservedAt: snapshot.CapturedAt, ReplayMatched: true, WriteSucceeded: true}
 	if _, err := CompileSelection(receipt, binding, snapshot.CapturedAt); err == nil {
 		t.Fatal("retention bypassed a missing current route/TLS proof")

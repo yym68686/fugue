@@ -1,6 +1,7 @@
 package platformconfig
 
 import (
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 )
@@ -23,9 +24,7 @@ func TestApplicationDNSIntentCanBeVersionedButNotServedUnresolved(t *testing.T) 
 	normalized := NormalizePlatformIntent(intent)
 	normalized.DNS[0].Application.IPv4Policy = "ipv4_only"
 	second, err := PlatformIntentGeneration(normalized)
-	if err != nil || first == second || intent.DNS[0].Application.IPv4Policy != "auto" {
-		t.Fatal("policy mutation changed original or failed to version intent", err)
-	}
+	testkit.Require(t, !(err != nil || first == second || intent.DNS[0].Application.IPv4Policy != "auto"), "policy mutation changed original or failed to version intent", err)
 }
 
 func TestApplicationDNSIntentRejectsIncompleteConflictingAndForeignBindings(t *testing.T) {

@@ -3,6 +3,7 @@ package sourceimport
 import (
 	"context"
 	"errors"
+	"fugue/internal/testkit"
 	"reflect"
 	"strings"
 	"testing"
@@ -20,9 +21,7 @@ func TestRunBuilderJobWithRetryRetriesTransientFailures(t *testing.T) {
 		return nil
 	})
 	mustNoErr(t, err)
-	if attempts != 2 {
-		t.Fatalf("expected two attempts, got %d", attempts)
-	}
+	testkit.Requiref(t, attempts == 2, "expected two attempts, got %d", attempts)
 }
 
 func TestRunBuilderJobWithRetryEscalatesEphemeralFailures(t *testing.T) {
@@ -62,15 +61,11 @@ func TestRunBuilderJobWithRetryRecoversHeapFailureAfterTraceback(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil || len(attempts) != 2 {
-		t.Fatalf("heap failure did not recover: attempts=%+v err=%v", attempts, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(attempts) != 2), "heap failure did not recover: attempts=%+v err=%v", attempts, err)
 	if attempts[1].OOMRetryCount != 1 || attempts[1].MinimumMemoryBytes <= 1<<30 {
 		t.Fatalf("retry did not use the existing memory escalation policy: %+v", attempts[1])
 	}
-	if len(recordedOOM) != 0 {
-		t.Fatalf("process heap exhaustion was recorded as a confirmed Kubernetes OOM: %+v", recordedOOM)
-	}
+	testkit.Requiref(t, len(recordedOOM) == 0, "process heap exhaustion was recorded as a confirmed Kubernetes OOM: %+v", recordedOOM)
 }
 
 func TestRunBuilderJobWithRetryDoesNotRetryPermanentFailures(t *testing.T) {
@@ -82,12 +77,8 @@ func TestRunBuilderJobWithRetryDoesNotRetryPermanentFailures(t *testing.T) {
 		attempts++
 		return wantErr
 	})
-	if !errors.Is(err, wantErr) {
-		t.Fatalf("expected permanent error to be returned unchanged, got %v", err)
-	}
-	if attempts != 1 {
-		t.Fatalf("expected permanent error to avoid retry, got %d attempts", attempts)
-	}
+	testkit.Requiref(t, errors.Is(err, wantErr), "expected permanent error to be returned unchanged, got %v", err)
+	testkit.Requiref(t, attempts == 1, "expected permanent error to avoid retry, got %d attempts", attempts)
 }
 
 func TestShouldRetryBuilderJobFailureSignals(t *testing.T) {
@@ -138,9 +129,7 @@ func TestShouldRetryBuilderJobFailureSignals(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			retriable, _ := shouldRetryBuilderJobFailure(errors.New(tc.message))
-			if retriable != tc.retriable {
-				t.Fatalf("unexpected retry decision for %q: got %t want %t", tc.message, retriable, tc.retriable)
-			}
+			testkit.Requiref(t, retriable == tc.retriable, "unexpected retry decision for %q: got %t want %t", tc.message, retriable, tc.retriable)
 		})
 	}
 }
@@ -149,16 +138,12 @@ func TestIsBuilderOOMFailure(t *testing.T) {
 	t.Parallel()
 
 	err := errors.New("pod build-demo-abc container executor failed: OOMKilled: exit_code=137")
-	if !isBuilderOOMFailure(err, "oomkilled") {
-		t.Fatal("expected OOMKilled builder failure to trigger memory escalation")
-	}
+	testkit.Require(t, isBuilderOOMFailure(err, "oomkilled"), "expected OOMKilled builder failure to trigger memory escalation")
 }
 
 func TestIsBuilderEphemeralStorageFailure(t *testing.T) {
 	t.Parallel()
 
 	err := errors.New("pod build-demo-abc failed: Evicted: Pod ephemeral local storage usage exceeds the total limit of containers 8Gi")
-	if !isBuilderEphemeralStorageFailure(err, "evicted") {
-		t.Fatal("expected ephemeral local storage eviction to trigger storage escalation")
-	}
+	testkit.Require(t, isBuilderEphemeralStorageFailure(err, "evicted"), "expected ephemeral local storage eviction to trigger storage escalation")
 }

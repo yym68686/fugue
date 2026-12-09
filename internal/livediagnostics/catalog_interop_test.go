@@ -3,6 +3,7 @@ package livediagnostics
 import (
 	"bytes"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"os"
 	"os/exec"
 	"strings"
@@ -25,41 +26,25 @@ print(json.dumps({'envelope':{'key_id':kid,'payload':base64.b64encode(payload).d
 	cmd := exec.Command("python3", "-c", script)
 	cmd.Dir = "../.."
 	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("independent publisher failed: %v %s", err, out)
-	}
+	testkit.NoErrf(t, err, "independent publisher failed: %v %s", err, out)
 	var fixture struct {
 		Envelope json.RawMessage   `json:"envelope"`
 		Keys     map[string]string `json:"keys"`
 	}
-	if err := json.Unmarshal(out, &fixture); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(out, &fixture))
 	catalog, err := VerifyCatalog(fixture.Envelope, fixture.Keys)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(catalog.Probes) != 1 || catalog.Probes[0].ID != "sample-test" {
-		t.Fatalf("unexpected verified catalog %+v", catalog)
-	}
+	testkit.NoErr(t, err)
+	testkit.Requiref(t, !(len(catalog.Probes) != 1 || catalog.Probes[0].ID != "sample-test"), "unexpected verified catalog %+v", catalog)
 }
 func TestEnvironmentCatalogMatchesRunnerProtocol(t *testing.T) {
 	raw, err := os.ReadFile("../../deploy/environments/production/diagnostics/catalog.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	var envelope struct {
 		Catalog json.RawMessage `json:"catalog"`
 	}
-	if err := json.Unmarshal(raw, &envelope); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(raw, &envelope))
 	resolved := bytes.ReplaceAll(envelope.Catalog, []byte(`"$runner"`), []byte(`"registry.example/diagnostics@sha256:`+strings.Repeat("a", 64)+`"`))
 	var catalog Catalog
-	if err := DecodeStrict(resolved, &catalog); err != nil {
-		t.Fatal(err)
-	}
-	if err := catalog.Validate(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, DecodeStrict(resolved, &catalog))
+	testkit.NoErr(t, catalog.Validate())
 }

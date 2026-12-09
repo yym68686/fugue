@@ -2,6 +2,7 @@ package declarativerelease
 
 import (
 	"bytes"
+	"fugue/internal/testkit"
 	"os"
 	"reflect"
 	"sort"
@@ -26,9 +27,7 @@ func TestDeclarativeAPIManifestOwnsTrustedRouteIntentTLS(t *testing.T) {
 		"app.kubernetes.io/name":                 "fugue",
 		"fugue.io/edge-control-route-intent-tls": "true",
 	}
-	if !reflect.DeepEqual(selector, wantSelector) {
-		t.Fatalf("route-intent TLS selector drifted: %#v", selector)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(selector, wantSelector), "route-intent TLS selector drifted: %#v", selector)
 	servicePort := apiTLSNamedObject(t, apiTLSArray(t, serviceSpec, "ports"), "name", "https-route-intent")
 	if port, ok := integerField(servicePort["port"]); !ok || port != 8443 ||
 		stringField(servicePort, "targetPort") != "route-intent" || stringField(servicePort, "protocol") != "TCP" {
@@ -49,32 +48,24 @@ func TestDeclarativeAPIManifestOwnsTrustedRouteIntentTLS(t *testing.T) {
 		"FUGUE_EDGE_CONTROL_ROUTE_INTENT_TLS_SERVER_NAME":    "fugue-api-tls.fugue-system.svc",
 	} {
 		entry := apiTLSNamedObject(t, env, "name", name)
-		if stringField(entry, "value") != value || len(entry) != 2 {
-			t.Fatalf("route-intent TLS env %s drifted: %#v", name, entry)
-		}
+		testkit.Requiref(t, !(stringField(entry, "value") != value || len(entry) != 2), "route-intent TLS env %s drifted: %#v", name, entry)
 	}
 	containerPort := apiTLSNamedObject(t, apiTLSArray(t, api, "ports"), "name", "route-intent")
 	if port, ok := integerField(containerPort["containerPort"]); !ok || port != 8443 || stringField(containerPort, "protocol") != "TCP" {
 		t.Fatalf("route-intent TLS container port drifted: %#v", containerPort)
 	}
 	mount := apiTLSNamedObject(t, apiTLSArray(t, api, "volumeMounts"), "name", "edge-control-route-intent-tls")
-	if stringField(mount, "mountPath") != "/var/run/secrets/fugue-api-tls" || mount["readOnly"] != true {
-		t.Fatalf("route-intent TLS mount drifted: %#v", mount)
-	}
+	testkit.Requiref(t, !(stringField(mount, "mountPath") != "/var/run/secrets/fugue-api-tls" || mount["readOnly"] != true), "route-intent TLS mount drifted: %#v", mount)
 	volume := apiTLSNamedObject(t, apiTLSArray(t, podSpec, "volumes"), "name", "edge-control-route-intent-tls")
 	secret := apiTLSObject(t, volume, "secret")
-	if stringField(secret, "secretName") != "fugue-api-tls" {
-		t.Fatalf("route-intent TLS Secret identity drifted: %#v", secret)
-	}
+	testkit.Requiref(t, stringField(secret, "secretName") == "fugue-api-tls", "route-intent TLS Secret identity drifted: %#v", secret)
 	if mode, ok := integerField(secret["defaultMode"]); !ok || mode != 256 {
 		t.Fatalf("route-intent TLS Secret mode drifted: %#v", secret["defaultMode"])
 	}
 	keys := make([]string, 0, 3)
 	for _, rawItem := range apiTLSArray(t, secret, "items") {
 		item, ok := rawItem.(map[string]any)
-		if !ok || stringField(item, "key") != stringField(item, "path") {
-			t.Fatalf("route-intent TLS Secret projection drifted: %#v", rawItem)
-		}
+		testkit.Requiref(t, !(!ok || stringField(item, "key") != stringField(item, "path")), "route-intent TLS Secret projection drifted: %#v", rawItem)
 		keys = append(keys, stringField(item, "key"))
 	}
 	sort.Strings(keys)
@@ -106,19 +97,13 @@ func apiTLSNamedObject(t *testing.T, values []any, key, name string) map[string]
 	var found map[string]any
 	for _, raw := range values {
 		value, ok := raw.(map[string]any)
-		if !ok {
-			t.Fatalf("array member is not an object: %#v", raw)
-		}
+		testkit.Requiref(t, ok, "array member is not an object: %#v", raw)
 		if stringField(value, key) != name {
 			continue
 		}
-		if found != nil {
-			t.Fatalf("%s=%q is ambiguous", key, name)
-		}
+		testkit.Requiref(t, found == nil, "%s=%q is ambiguous", key, name)
 		found = value
 	}
-	if found == nil {
-		t.Fatalf("%s=%q is absent", key, name)
-	}
+	testkit.Requiref(t, found != nil, "%s=%q is absent", key, name)
 	return found
 }

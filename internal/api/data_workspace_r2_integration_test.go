@@ -15,6 +15,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/objectstorage"
+	"fugue/internal/testkit"
 )
 
 func TestCloudflareR2MultipartResumeIntegration(t *testing.T) {
@@ -66,16 +67,12 @@ func TestCloudflareR2MultipartResumeIntegration(t *testing.T) {
 	}()
 	parts, err := (&Server{}).presignDataUploadParts(ctx, backend, objectKey, uploadID, objectstorage.MultipartPartSize+1024, objectstorage.MultipartPartSize)
 	mustNoErr(t, err)
-	if len(parts) != 2 {
-		t.Fatalf("expected two multipart parts, got %+v", parts)
-	}
+	testkit.Requiref(t, len(parts) == 2, "expected two multipart parts, got %+v", parts)
 	firstETag, err := uploadR2IntegrationPart(parts[0].UploadURL, sourcePath, parts[0].Offset, parts[0].Size)
 	mustNoErr(t, err)
 	listed, err := backend.ListMultipartParts(ctx, objectKey, uploadID)
 	mustNoErr(t, err)
-	if len(listed) != 1 || listed[0].PartNumber != 1 || listed[0].ETag == "" {
-		t.Fatalf("expected only first uploaded part, got %+v", listed)
-	}
+	testkit.Requiref(t, !(len(listed) != 1 || listed[0].PartNumber != 1 || listed[0].ETag == ""), "expected only first uploaded part, got %+v", listed)
 	parts[0].ETag = firstETag
 	parts[0].Completed = true
 	secondETag, err := uploadR2IntegrationPart(parts[1].UploadURL, sourcePath, parts[1].Offset, parts[1].Size)
@@ -85,9 +82,7 @@ func TestCloudflareR2MultipartResumeIntegration(t *testing.T) {
 	mustNoErr(t, backend.CompleteMultipartUpload(ctx, objectKey, uploadID, parts))
 	exists, err := backend.HeadObject(ctx, objectKey)
 	mustNoErr(t, err)
-	if !exists {
-		t.Fatal("completed object does not exist")
-	}
+	testkit.Require(t, exists, "completed object does not exist")
 	body, _, err := backend.GetObject(ctx, objectKey)
 	mustNoErr(t, err)
 	defer body.Close()

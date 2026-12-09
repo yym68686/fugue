@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func dnsGroupCompileFixture(t *testing.T) platformconfig.CompileRequest {
@@ -19,17 +20,11 @@ func dnsGroupCompileFixture(t *testing.T) platformconfig.CompileRequest {
 		RuntimeSnapshot: platformconfig.RuntimeSnapshot{CapturedAt: &now},
 	}
 	routes, err := platformconfig.ResolveRouteOrigins(r.Intent.Routes, r.RuntimeSnapshot, r.Policy)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	routes, err = platformconfig.ApplyRoutePolicyConstraints(routes, r.Policy, r.RuntimeSnapshot.CapturedAt)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	digest, err := platformconfig.DNSPlacementInputDigest(r.Intent.DNS[0], routes, r.Policy)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	candidates := []platformconfig.DNSPlacementCandidate{}
 	for i, id := range []string{"allowed", "excluded", "other-group"} {
 		group := "edge-group-a"
@@ -46,36 +41,22 @@ func TestDNSPolicyRestrictsAnswersWithoutRemovingHostRoutes(t *testing.T) {
 	r := dnsGroupCompileFixture(t)
 	before, _ := json.Marshal(r)
 	compiled, err := platformconfig.Compile(r)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	var records []platformconfig.DNSIntent
 	raw, _ := json.Marshal(compiled.DNSArtifact.Content["records"])
-	if err := json.Unmarshal(raw, &records); err != nil {
-		t.Fatal(err)
-	}
-	if len(records) != 1 || !reflect.DeepEqual(records[0].Values, []string{"93.184.216.34"}) || records[0].TTL != 30 {
-		t.Fatalf("DNS constraint or lease lost: %+v", records)
-	}
+	testkit.NoErr(t, json.Unmarshal(raw, &records))
+	testkit.Requiref(t, !(len(records) != 1 || !reflect.DeepEqual(records[0].Values, []string{"93.184.216.34"}) || records[0].TTL != 30), "DNS constraint or lease lost: %+v", records)
 	for _, group := range []string{"edge-group-a", "edge-group-b"} {
 		bundle, err := MaterializeForGroup(compiled.RouteArtifact, group)
-		if err != nil || len(bundle.Routes) != 1 || bundle.Routes[0].Status != model.EdgeRouteStatusActive {
-			t.Fatalf("DNS restriction removed Host route from %s: %+v %v", group, bundle, err)
-		}
+		testkit.Requiref(t, !(err != nil || len(bundle.Routes) != 1 || bundle.Routes[0].Status != model.EdgeRouteStatusActive), "DNS restriction removed Host route from %s: %+v %v", group, bundle, err)
 	}
 	active, err := platformconfig.DNSRecordsAt(records, r.RuntimeSnapshot.CapturedAt.Add(30*time.Second))
-	if err != nil || len(active) != 0 {
-		t.Fatal("DNS lease survived expiration", err)
-	}
+	testkit.Require(t, !(err != nil || len(active) != 0), "DNS lease survived expiration", err)
 	after, _ := json.Marshal(r)
-	if string(before) != string(after) {
-		t.Fatal("compiler mutated input")
-	}
+	testkit.Require(t, string(before) == string(after), "compiler mutated input")
 	r.CreatedAt = time.Now().Add(24 * time.Hour)
 	replay, err := platformconfig.Compile(r)
-	if err != nil || !reflect.DeepEqual(compiled.RouteArtifact.Content, replay.RouteArtifact.Content) || !reflect.DeepEqual(compiled.DNSArtifact.Content, replay.DNSArtifact.Content) {
-		t.Fatal("fixed snapshot replay changed artifact", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(compiled.RouteArtifact.Content, replay.RouteArtifact.Content) || !reflect.DeepEqual(compiled.DNSArtifact.Content, replay.DNSArtifact.Content)), "fixed snapshot replay changed artifact", err)
 }
 
 func TestDNSGroupCompilationStillRequiresBoundPositiveEvidence(t *testing.T) {

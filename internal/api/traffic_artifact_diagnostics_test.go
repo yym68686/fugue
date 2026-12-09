@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestPublishedTrafficDiagnosticsRejectLegacySourcesAndMissingConsumers(t *testing.T) {
@@ -17,12 +18,8 @@ func TestPublishedTrafficDiagnosticsRejectLegacySourcesAndMissingConsumers(t *te
 		t.Fatal("legacy configuration supplied passing invariant")
 	}
 	checks, err := s.robustnessGeneratedArtifactChecks(httptest.NewRequest("GET", "/", nil), opts)
-	if err != nil || len(checks) != 2 {
-		t.Fatal(checks, err)
-	}
+	testkit.Require(t, !(err != nil || len(checks) != 2), checks, err)
 	for _, c := range checks {
-		if c.Pass || c.Severity != model.RobustnessSeverityBlockPublish {
-			t.Fatal("missing source became passing diagnostics", c)
-		}
+		testkit.Require(t, !(c.Pass || c.Severity != model.RobustnessSeverityBlockPublish), "missing source became passing diagnostics", c)
 	}
 }

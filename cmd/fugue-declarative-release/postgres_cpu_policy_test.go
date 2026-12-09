@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"fugue/internal/declarativerelease"
+	"fugue/internal/testkit"
 )
 
 func cpuPolicyFixture(t *testing.T) (declarativerelease.PlanRelease, declarativerelease.RenderedManifests, []byte) {
@@ -22,33 +23,21 @@ func TestIndependentCPUPolicySurvivesCodeForwardAndRollback(t *testing.T) {
 	release, rendered, config := cpuPolicyFixture(t)
 	original := append([]byte(nil), rendered.LKG...)
 	result, err := bindPostgresCPUPolicyBytes(release, rendered, config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(original, rendered.LKG) {
-		t.Fatal("modified caller's immutable LKG bytes")
-	}
+	testkit.NoErr(t, err)
+	testkit.Require(t, bytes.Equal(original, rendered.LKG), "modified caller's immutable LKG bytes")
 	var policy map[string]any
-	if err := json.Unmarshal(config, &policy); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(config, &policy))
 	canonical, _ := declarativerelease.CanonicalJSON(policy)
 	for _, tc := range []struct {
 		raw          []byte
 		digest, code string
 	}{{result.Forward, result.ForwardDigest, "new"}, {result.LKG, result.LKGDigest, "old"}} {
 		var set declarativerelease.ResourceSet
-		if err := json.Unmarshal(tc.raw, &set); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, json.Unmarshal(tc.raw, &set))
 		meta := mapField(set.Items[0], "metadata")
 		annotations := mapField(meta, "annotations")
-		if annotations["code"] != tc.code || annotations[postgresCPUPolicyAnnotation] != fmt.Sprintf("%x", sha256.Sum256(canonical)) {
-			t.Fatal("code identity or policy receipt changed")
-		}
-		if tc.digest != fmt.Sprintf("sha256:%x", sha256.Sum256(tc.raw)) {
-			t.Fatal("rendered digest not rebound")
-		}
+		testkit.Require(t, !(annotations["code"] != tc.code || annotations[postgresCPUPolicyAnnotation] != fmt.Sprintf("%x", sha256.Sum256(canonical))), "code identity or policy receipt changed")
+		testkit.Require(t, tc.digest == fmt.Sprintf("sha256:%x", sha256.Sum256(tc.raw)), "rendered digest not rebound")
 		c := anySlice(mapField(mapField(mapField(set.Items[0], "spec"), "template"), "spec")["containers"])[0].(map[string]any)
 		for _, name := range []string{"FUGUE_MANAGED_POSTGRES_IN_PLACE_CPU_REQUEST_UPSCALE_ENABLED", "FUGUE_MANAGED_POSTGRES_IN_PLACE_CPU_LIMIT_UPSCALE_ENABLED"} {
 			if v, _ := declaredEnvValue(c, name); v != "true" {
@@ -58,9 +47,7 @@ func TestIndependentCPUPolicySurvivesCodeForwardAndRollback(t *testing.T) {
 		if v, _ := declaredEnvValue(c, "OTHER_GATE"); v != "false" {
 			t.Fatal("unrelated policy changed")
 		}
-		if c["image"] != "example/controller@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" {
-			t.Fatal("code image changed")
-		}
+		testkit.Require(t, c["image"] == "example/controller@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "code image changed")
 	}
 }
 

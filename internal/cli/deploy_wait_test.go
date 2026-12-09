@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestWaitForOperationsToleratesTransientGatewayError(t *testing.T) {
@@ -43,12 +44,8 @@ func TestWaitForOperationsToleratesTransientGatewayError(t *testing.T) {
 	cli := newCLI(&stdout, &stderr)
 	final, err := cli.waitForOperations(client, []model.Operation{{ID: "op_123", Status: model.OperationStatusPending}})
 	mustNoErr(t, err)
-	if attempts != 2 {
-		t.Fatalf("expected retry after transient gateway error, got %d attempts", attempts)
-	}
-	if len(final) != 1 || final[0].ID != "op_123" || final[0].Status != model.OperationStatusCompleted {
-		t.Fatalf("unexpected final operations %+v", final)
-	}
+	testkit.Requiref(t, attempts == 2, "expected retry after transient gateway error, got %d attempts", attempts)
+	testkit.Requiref(t, !(len(final) != 1 || final[0].ID != "op_123" || final[0].Status != model.OperationStatusCompleted), "unexpected final operations %+v", final)
 	if !bytes.Contains(stderr.Bytes(), []byte("temporarily unavailable; continuing to poll")) {
 		t.Fatalf("expected transient warning, got stderr=%q", stderr.String())
 	}

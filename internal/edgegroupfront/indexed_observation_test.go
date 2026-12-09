@@ -14,6 +14,7 @@ import (
 
 	"fugue/internal/frontnetwork"
 	"fugue/internal/tcpdiag"
+	"fugue/internal/testkit"
 )
 
 type indexedObservationConn struct {
@@ -89,9 +90,7 @@ func TestIndexedFrontObservationBoundedQueriesAndRate(t *testing.T) {
 			service, _, _, _ := indexedObservationFixture(t)
 			writer := httptest.NewRecorder()
 			service.handleTCPConnections(writer, httptest.NewRequest(http.MethodGet, "/edge/tcp-connections"+suffix, nil))
-			if writer.Code != http.StatusBadRequest || writer.Header().Get("Cache-Control") != "no-store" {
-				t.Fatal(writer.Code)
-			}
+			testkit.Require(t, !(writer.Code != http.StatusBadRequest || writer.Header().Get("Cache-Control") != "no-store"), writer.Code)
 		})
 	}
 	for _, edit := range []func(*http.Request){
@@ -104,9 +103,7 @@ func TestIndexedFrontObservationBoundedQueriesAndRate(t *testing.T) {
 		edit(r)
 		writer := httptest.NewRecorder()
 		service.handleTCPConnections(writer, r)
-		if writer.Code != http.StatusBadRequest {
-			t.Fatal(writer.Code)
-		}
+		testkit.Require(t, writer.Code == http.StatusBadRequest, writer.Code)
 	}
 	service, query, _, _ := indexedObservationFixture(t)
 	for _, status := range []int{http.StatusOK, http.StatusTooManyRequests} {
@@ -121,9 +118,7 @@ func TestIndexedFrontObservationBoundedQueriesAndRate(t *testing.T) {
 	writer := httptest.NewRecorder()
 	service.handleTCPConnections(writer, indexedObservationRequest(query))
 	service.mu.Unlock()
-	if writer.Code != http.StatusServiceUnavailable {
-		t.Fatal(writer.Code)
-	}
+	testkit.Require(t, writer.Code == http.StatusServiceUnavailable, writer.Code)
 }
 
 func TestIndexedFrontObservationLifecycleAndEstablishedState(t *testing.T) {
@@ -138,9 +133,7 @@ func TestIndexedFrontObservationLifecycleAndEstablishedState(t *testing.T) {
 			reads := 0
 			service.handleIndexedTCPConnection(writer, indexedObservationRequest(query), func(c net.Conn) tcpdiag.Snapshot {
 				reads++
-				if c != connection.Downstream {
-					t.Fatal("unrelated kernel socket sampled")
-				}
+				testkit.Require(t, c == connection.Downstream, "unrelated kernel socket sampled")
 				switch scenario {
 				case "closing":
 					return tcpdiag.Snapshot{Available: true, State: 5}
@@ -169,9 +162,7 @@ func TestIndexedFrontObservationLifecycleAndEstablishedState(t *testing.T) {
 				if json.Unmarshal(writer.Body.Bytes(), &result) != nil {
 					t.Fatal(writer.Body.String())
 				}
-				if scenario == "unavailable" && (result.Sample.TCPInfoAvailable || result.Sample.RTTMS != nil) {
-					t.Fatal("fabricated TCP_INFO")
-				}
+				testkit.Require(t, !(scenario == "unavailable" && (result.Sample.TCPInfoAvailable || result.Sample.RTTMS != nil)), "fabricated TCP_INFO")
 				if scenario == "established" && (result.Sample.RTTMS == nil || *result.Sample.RTTMS != 15) {
 					t.Fatal(result.Sample)
 				}
@@ -179,9 +170,7 @@ func TestIndexedFrontObservationLifecycleAndEstablishedState(t *testing.T) {
 			for id := range service.active {
 				service.finishTCPConnection(id)
 			}
-			if len(service.connectionIndex) != 0 || len(service.active) != 0 {
-				t.Fatal("lifecycle index leaked")
-			}
+			testkit.Require(t, !(len(service.connectionIndex) != 0 || len(service.active) != 0), "lifecycle index leaked")
 		})
 	}
 }
@@ -197,9 +186,7 @@ func TestIndexedFrontObservationIPv6AndDuplicateCleanup(t *testing.T) {
 	query.RemoteAddr = "[2001:0db8:0000:0000:0000:0000:0000:0005]:41000"
 	writer := httptest.NewRecorder()
 	service.handleTCPConnections(writer, indexedObservationRequest(query))
-	if writer.Code != http.StatusNotFound {
-		t.Fatal(writer.Code)
-	}
+	testkit.Require(t, writer.Code == http.StatusNotFound, writer.Code)
 	service.finishTCPConnection(two)
 	service.networkLast = time.Time{}
 	writer = httptest.NewRecorder()
@@ -208,9 +195,7 @@ func TestIndexedFrontObservationIPv6AndDuplicateCleanup(t *testing.T) {
 		t.Fatal(writer.Code, writer.Body.String())
 	}
 	service.finishTCPConnection(one)
-	if len(service.connectionIndex) != 0 {
-		t.Fatal("duplicate key not removed")
-	}
+	testkit.Require(t, len(service.connectionIndex) == 0, "duplicate key not removed")
 }
 
 func TestIndexedFrontObservationConcurrentLifecycle(t *testing.T) {
@@ -225,17 +210,13 @@ func TestIndexedFrontObservationConcurrentLifecycle(t *testing.T) {
 				id := service.startTCPConnection(ProtocolHTTPS, "a", "worker", private, b, time.Now().Add(-time.Second), true)
 				writer := httptest.NewRecorder()
 				service.handleTCPConnections(writer, indexedObservationRequest(query))
-				if writer.Code != http.StatusOK && writer.Code != http.StatusTooManyRequests && writer.Code != http.StatusServiceUnavailable {
-					t.Error(writer.Code)
-				}
+				testkit.Check(t, !(writer.Code != http.StatusOK && writer.Code != http.StatusTooManyRequests && writer.Code != http.StatusServiceUnavailable), writer.Code)
 				service.finishTCPConnection(id)
 			}
 		}()
 	}
 	wg.Wait()
-	if len(service.active) != 1 || len(service.connectionIndex) != 1 {
-		t.Fatal("concurrent lifecycle leak")
-	}
+	testkit.Require(t, !(len(service.active) != 1 || len(service.connectionIndex) != 1), "concurrent lifecycle leak")
 }
 
 func BenchmarkFrontIndexedVersusInventory(b *testing.B) {
@@ -259,9 +240,7 @@ func BenchmarkFrontIndexedVersusInventory(b *testing.B) {
 			b.Run("legacy_inventory", func(b *testing.B) {
 				b.ReportAllocs()
 				for i := 0; i < b.N; i++ {
-					if len(service.activeTCPConnections()) != n+1 {
-						b.Fatal("inventory changed")
-					}
+					testkit.Require(b, len(service.activeTCPConnections()) == n+1, "inventory changed")
 				}
 			})
 		})
@@ -285,7 +264,5 @@ func TestIndexedFrontObservationUnaffectedByUnrelatedConnections(t *testing.T) {
 	if writer.Code != http.StatusOK || json.Unmarshal(writer.Body.Bytes(), &result) != nil || result.Schema != query.Schema || result.Nonce != query.Nonce || result.EdgeID != query.EdgeID || result.GroupID != query.GroupID || result.Sample.Slot != query.Slot || result.Sample.ConnectionID == "" {
 		t.Fatalf("exact observation must not depend on unrelated inventory size: status=%d bytes=%d schema=%q", writer.Code, writer.Body.Len(), result.Schema)
 	}
-	if writer.Body.Len() > 4096 || strings.Contains(writer.Body.String(), query.RemoteAddr) || strings.Contains(writer.Body.String(), "10.0.0.5") {
-		t.Fatal("unbounded or raw peer inventory returned")
-	}
+	testkit.Require(t, !(writer.Body.Len() > 4096 || strings.Contains(writer.Body.String(), query.RemoteAddr) || strings.Contains(writer.Body.String(), "10.0.0.5")), "unbounded or raw peer inventory returned")
 }

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fugue/internal/testkit"
 	"testing"
 	"time"
 )
@@ -31,9 +32,7 @@ func TestCancelledWarmersDoNotStartNewWork(t *testing.T) {
 	cancel()
 	started := false
 	<-startWarmerTask(ctx, func() { started = true })
-	if started {
-		t.Fatal("cancelled task started")
-	}
+	testkit.Require(t, !started, "cancelled task started")
 	var server *Server
 	select {
 	case <-server.StartBackgroundWarmers(ctx):

@@ -14,6 +14,7 @@ import (
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/objectstorage"
+	"fugue/internal/testkit"
 )
 
 func TestDataWorkspaceS3MultipartPlanRefreshAndComplete(t *testing.T) {
@@ -86,9 +87,7 @@ func TestDataWorkspaceS3MultipartPlanRefreshAndComplete(t *testing.T) {
 	resp, err := http.DefaultClient.Do(req)
 	mustNoErr(t, err)
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("plan upload status %d", resp.StatusCode)
-	}
+	testkit.Requiref(t, resp.StatusCode == http.StatusOK, "plan upload status %d", resp.StatusCode)
 	planRaw, err := io.ReadAll(resp.Body)
 	mustNoErr(t, err)
 	if bytes.Contains(planRaw, []byte(`"manifest"`)) || bytes.Contains(planRaw, []byte(`"plan_blobs"`)) ||
@@ -100,9 +99,7 @@ func TestDataWorkspaceS3MultipartPlanRefreshAndComplete(t *testing.T) {
 	if createMultipartCalls != 1 || len(plan.Blobs) != 1 || plan.Blobs[0].UploadMode != model.DataBlobUploadModeMultipart || len(plan.Blobs[0].Parts) != 2 {
 		t.Fatalf("unexpected multipart plan calls=%d blobs=%+v", createMultipartCalls, plan.Blobs)
 	}
-	if headCalls != 0 {
-		t.Fatalf("upload plan should not issue object HEAD requests, got %d", headCalls)
-	}
+	testkit.Requiref(t, headCalls == 0, "upload plan should not issue object HEAD requests, got %d", headCalls)
 	storedTransfer, err := stateStore.GetDataTransfer(plan.Transfer.ID)
 	mustNoErr(t, err)
 	if len(storedTransfer.PlanBlobs) != 1 || storedTransfer.PlanBlobs[0].UploadID != "upload-1" || storedTransfer.PlanBlobs[0].Parts[0].UploadURL != "" {
@@ -113,29 +110,21 @@ func TestDataWorkspaceS3MultipartPlanRefreshAndComplete(t *testing.T) {
 	readOrigin := func() (string, string) {
 		t.Helper()
 		var placement, version string
-		if err := db.QueryRowContext(t.Context(), `
+		testkit.NoErr(t, db.QueryRowContext(t.Context(), `
 SELECT placement_sha256,xmin::text FROM fugue_workspace_upload_origin.uploads
-WHERE transfer_id=$1 AND object_key=$2 AND upload_id=$3`, storedTransfer.ID, manifest.Entries[0].ObjectKey, "upload-1").Scan(&placement, &version); err != nil {
-			t.Fatal(err)
-		}
+WHERE transfer_id=$1 AND object_key=$2 AND upload_id=$3`, storedTransfer.ID, manifest.Entries[0].ObjectKey, "upload-1").Scan(&placement, &version))
 		return placement, version
 	}
 	firstPlacement, firstOriginVersion := readOrigin()
-	if firstPlacement != expected {
-		t.Fatal("the origin must describe the backend that created the upload")
-	}
-	if listPartsCalls != 1 || !plan.Blobs[0].Parts[0].Completed || plan.Blobs[0].Parts[0].ETag != "etag-1" {
-		t.Fatalf("unexpected initial refreshed parts calls=%d blobs=%+v", listPartsCalls, plan.Blobs)
-	}
+	testkit.Require(t, firstPlacement == expected, "the origin must describe the backend that created the upload")
+	testkit.Requiref(t, !(listPartsCalls != 1 || !plan.Blobs[0].Parts[0].Completed || plan.Blobs[0].Parts[0].ETag != "etag-1"), "unexpected initial refreshed parts calls=%d blobs=%+v", listPartsCalls, plan.Blobs)
 
 	refreshReq, _ := http.NewRequest(http.MethodPost, httpServer.URL+"/v1/data/transfers/"+plan.Transfer.ID+"/refresh", nil)
 	refreshReq.Header.Set("Authorization", "Bearer "+secret)
 	refreshResp, err := http.DefaultClient.Do(refreshReq)
 	mustNoErr(t, err)
 	defer refreshResp.Body.Close()
-	if refreshResp.StatusCode != http.StatusOK {
-		t.Fatalf("refresh status %d", refreshResp.StatusCode)
-	}
+	testkit.Requiref(t, refreshResp.StatusCode == http.StatusOK, "refresh status %d", refreshResp.StatusCode)
 	refreshRaw, err := io.ReadAll(refreshResp.Body)
 	mustNoErr(t, err)
 	if bytes.Contains(refreshRaw, []byte(`"manifest"`)) || bytes.Contains(refreshRaw, []byte(`"plan_blobs"`)) ||
@@ -148,9 +137,7 @@ WHERE transfer_id=$1 AND object_key=$2 AND upload_id=$3`, storedTransfer.ID, man
 		Blobs     []dataTransferPlanBlob `json:"blobs"`
 	}
 	mustNoErr(t, json.Unmarshal(refreshRaw, &refresh))
-	if listPartsCalls != 2 || !refresh.Blobs[0].Parts[0].Completed || refresh.Blobs[0].Parts[0].ETag != "etag-1" {
-		t.Fatalf("unexpected refreshed parts calls=%d blobs=%+v", listPartsCalls, refresh.Blobs)
-	}
+	testkit.Requiref(t, !(listPartsCalls != 2 || !refresh.Blobs[0].Parts[0].Completed || refresh.Blobs[0].Parts[0].ETag != "etag-1"), "unexpected refreshed parts calls=%d blobs=%+v", listPartsCalls, refresh.Blobs)
 	if placement, version := readOrigin(); placement != expected || version != firstOriginVersion || createMultipartCalls != 1 {
 		t.Fatal("refresh must not recreate or rewrite the origin of an existing upload")
 	}
@@ -162,12 +149,8 @@ WHERE transfer_id=$1 AND object_key=$2 AND upload_id=$3`, storedTransfer.ID, man
 	completeResp, err := http.DefaultClient.Do(completeReq)
 	mustNoErr(t, err)
 	defer completeResp.Body.Close()
-	if completeResp.StatusCode != http.StatusOK {
-		t.Fatalf("complete status %d", completeResp.StatusCode)
-	}
-	if completeCalls != 1 {
-		t.Fatalf("expected complete multipart call, got %d", completeCalls)
-	}
+	testkit.Requiref(t, completeResp.StatusCode == http.StatusOK, "complete status %d", completeResp.StatusCode)
+	testkit.Requiref(t, completeCalls == 1, "expected complete multipart call, got %d", completeCalls)
 
 	// A previous plan request can stop after saving the intent but before
 	// persisting its handles. A later refresh creates, and must record, a new
@@ -186,9 +169,7 @@ WHERE transfer_id=$1 AND object_key=$2 AND upload_id=$3`, storedTransfer.ID, man
 	recoverResp, err := http.DefaultClient.Do(recoverReq)
 	mustNoErr(t, err)
 	defer recoverResp.Body.Close()
-	if recoverResp.StatusCode != http.StatusOK || createMultipartCalls != 2 {
-		t.Fatalf("refresh did not resume the interrupted plan: status=%d, creates=%d", recoverResp.StatusCode, createMultipartCalls)
-	}
+	testkit.Requiref(t, !(recoverResp.StatusCode != http.StatusOK || createMultipartCalls != 2), "refresh did not resume the interrupted plan: status=%d, creates=%d", recoverResp.StatusCode, createMultipartCalls)
 	var recovered string
 	recoverKey := recoverManifest.Entries[0].ObjectKey
 	expectRecovered, err := objectstorage.MultipartPlacementCommitment(backend, recoverKey)
@@ -258,18 +239,12 @@ func TestDataWorkspaceS3DownloadPlanPaginatesAuthorization(t *testing.T) {
 	resp, err := http.DefaultClient.Do(req)
 	mustNoErr(t, err)
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("plan download status %d", resp.StatusCode)
-	}
+	testkit.Requiref(t, resp.StatusCode == http.StatusOK, "plan download status %d", resp.StatusCode)
 	var plan dataDownloadPlanResponse
 	mustNoErr(t, json.NewDecoder(resp.Body).Decode(&plan))
-	if plan.Snapshot.ID != snapshot.ID || len(plan.Blobs) != 2 || plan.BlobsTotal != 3 || plan.BlobsLimit != 2 || plan.BlobsNextOffset == nil || *plan.BlobsNextOffset != 2 {
-		t.Fatalf("unexpected first page: %+v", plan)
-	}
+	testkit.Requiref(t, !(plan.Snapshot.ID != snapshot.ID || len(plan.Blobs) != 2 || plan.BlobsTotal != 3 || plan.BlobsLimit != 2 || plan.BlobsNextOffset == nil || *plan.BlobsNextOffset != 2), "unexpected first page: %+v", plan)
 	for _, blob := range plan.Blobs {
-		if !blob.Exists || blob.DownloadURL == "" {
-			t.Fatalf("expected authorized download blob, got %+v", blob)
-		}
+		testkit.Requiref(t, !(!blob.Exists || blob.DownloadURL == ""), "expected authorized download blob, got %+v", blob)
 	}
 	storedTransfer, err := stateStore.GetDataTransfer(plan.Transfer.ID)
 	mustNoErr(t, err)
@@ -282,9 +257,7 @@ func TestDataWorkspaceS3DownloadPlanPaginatesAuthorization(t *testing.T) {
 	refreshResp, err := http.DefaultClient.Do(refreshReq)
 	mustNoErr(t, err)
 	defer refreshResp.Body.Close()
-	if refreshResp.StatusCode != http.StatusOK {
-		t.Fatalf("refresh status %d", refreshResp.StatusCode)
-	}
+	testkit.Requiref(t, refreshResp.StatusCode == http.StatusOK, "refresh status %d", refreshResp.StatusCode)
 	var refresh struct {
 		Blobs           []dataTransferPlanBlob `json:"blobs"`
 		BlobsTotal      int                    `json:"blobs_total"`
@@ -292,15 +265,11 @@ func TestDataWorkspaceS3DownloadPlanPaginatesAuthorization(t *testing.T) {
 		BlobsNextOffset *int                   `json:"blobs_next_offset"`
 	}
 	mustNoErr(t, json.NewDecoder(refreshResp.Body).Decode(&refresh))
-	if len(refresh.Blobs) != 1 || refresh.BlobsTotal != 3 || refresh.BlobsOffset != 2 || refresh.BlobsNextOffset != nil {
-		t.Fatalf("unexpected second page: %+v", refresh)
-	}
+	testkit.Requiref(t, !(len(refresh.Blobs) != 1 || refresh.BlobsTotal != 3 || refresh.BlobsOffset != 2 || refresh.BlobsNextOffset != nil), "unexpected second page: %+v", refresh)
 	if !refresh.Blobs[0].Exists || refresh.Blobs[0].DownloadURL == "" {
 		t.Fatalf("expected authorized refreshed blob, got %+v", refresh.Blobs[0])
 	}
-	if s3Calls != 0 {
-		t.Fatalf("expected no fake s3 requests, got %d", s3Calls)
-	}
+	testkit.Requiref(t, s3Calls == 0, "expected no fake s3 requests, got %d", s3Calls)
 }
 
 func TestDataWorkspaceIncompleteDirectBackendDoesNotFallbackToManagedBlobAPI(t *testing.T) {
@@ -329,12 +298,8 @@ func TestDataWorkspaceIncompleteDirectBackendDoesNotFallbackToManagedBlobAPI(t *
 	}}})
 	recorder := mustJSONRequest(t, server, http.MethodPost, "/v1/data/workspaces/"+workspace.ID+"/transfers/plan-upload", secret, map[string]any{"manifest": manifest}, http.StatusConflict)
 	body := recorder.Body.String()
-	if !strings.Contains(body, "data backend configuration error") || !strings.Contains(body, "no bucket configured") {
-		t.Fatalf("expected precise backend configuration error, got %s", body)
-	}
-	if strings.Contains(body, "/v1/data/blobs") {
-		t.Fatalf("incomplete direct backend should not fall back to managed blob API, got %s", body)
-	}
+	testkit.Requiref(t, !(!strings.Contains(body, "data backend configuration error") || !strings.Contains(body, "no bucket configured")), "expected precise backend configuration error, got %s", body)
+	testkit.Requiref(t, !strings.Contains(body, "/v1/data/blobs"), "incomplete direct backend should not fall back to managed blob API, got %s", body)
 }
 
 func TestRefreshDataTransferAuthorizationRejectsFinishedTransfers(t *testing.T) {
@@ -360,9 +325,7 @@ func TestRefreshDataTransferAuthorizationRejectsFinishedTransfers(t *testing.T) 
 	mustJSONRequest(t, server, http.MethodPost, "/v1/data/transfers/"+transfer.ID+"/refresh", secret, nil, http.StatusConflict)
 	stored, err := stateStore.GetDataTransfer(transfer.ID)
 	mustNoErr(t, err)
-	if stored.Status != model.DataTransferStatusFailed {
-		t.Fatalf("refresh should not revive failed transfer, got %s", stored.Status)
-	}
+	testkit.Requiref(t, stored.Status == model.DataTransferStatusFailed, "refresh should not revive failed transfer, got %s", stored.Status)
 }
 
 func TestDataWorkspaceS3UploadPlanUsesSnapshotIndexWithoutHEAD(t *testing.T) {
@@ -427,17 +390,13 @@ func TestDataWorkspaceS3UploadPlanUsesSnapshotIndexWithoutHEAD(t *testing.T) {
 	resp, err := http.DefaultClient.Do(req)
 	mustNoErr(t, err)
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("plan upload status %d", resp.StatusCode)
-	}
+	testkit.Requiref(t, resp.StatusCode == http.StatusOK, "plan upload status %d", resp.StatusCode)
 	var plan dataUploadPlanResponse
 	mustNoErr(t, json.NewDecoder(resp.Body).Decode(&plan))
 	if len(plan.Blobs) != 1 || !plan.Blobs[0].Exists || plan.Blobs[0].UploadURL != "" || plan.Blobs[0].UploadID != "" {
 		t.Fatalf("expected snapshot-backed blob to be skipped, got %+v", plan.Blobs)
 	}
-	if headCalls != 0 || createMultipartCalls != 0 {
-		t.Fatalf("expected no s3 calls for snapshot-backed blob, head=%d multipart=%d", headCalls, createMultipartCalls)
-	}
+	testkit.Requiref(t, !(headCalls != 0 || createMultipartCalls != 0), "expected no s3 calls for snapshot-backed blob, head=%d multipart=%d", headCalls, createMultipartCalls)
 }
 
 func TestDataWorkspaceS3UploadPlanPagesBlobs(t *testing.T) {
@@ -487,14 +446,10 @@ func TestDataWorkspaceS3UploadPlanPagesBlobs(t *testing.T) {
 	resp, err := http.DefaultClient.Do(req)
 	mustNoErr(t, err)
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("plan upload status %d", resp.StatusCode)
-	}
+	testkit.Requiref(t, resp.StatusCode == http.StatusOK, "plan upload status %d", resp.StatusCode)
 	var plan dataUploadPlanResponse
 	mustNoErr(t, json.NewDecoder(resp.Body).Decode(&plan))
-	if len(plan.Blobs) != 2 || plan.BlobsTotal != 3 || plan.BlobsLimit != 2 || plan.BlobsNextOffset == nil || *plan.BlobsNextOffset != 2 {
-		t.Fatalf("unexpected first page: %+v", plan)
-	}
+	testkit.Requiref(t, !(len(plan.Blobs) != 2 || plan.BlobsTotal != 3 || plan.BlobsLimit != 2 || plan.BlobsNextOffset == nil || *plan.BlobsNextOffset != 2), "unexpected first page: %+v", plan)
 	storedTransfer, err := stateStore.GetDataTransfer(plan.Transfer.ID)
 	mustNoErr(t, err)
 	if len(storedTransfer.PlanBlobs) != 0 {
@@ -505,9 +460,7 @@ func TestDataWorkspaceS3UploadPlanPagesBlobs(t *testing.T) {
 	refreshResp, err := http.DefaultClient.Do(refreshReq)
 	mustNoErr(t, err)
 	defer refreshResp.Body.Close()
-	if refreshResp.StatusCode != http.StatusOK {
-		t.Fatalf("refresh status %d", refreshResp.StatusCode)
-	}
+	testkit.Requiref(t, refreshResp.StatusCode == http.StatusOK, "refresh status %d", refreshResp.StatusCode)
 	var refresh struct {
 		Blobs           []dataTransferPlanBlob `json:"blobs"`
 		BlobsTotal      int                    `json:"blobs_total"`
@@ -515,17 +468,13 @@ func TestDataWorkspaceS3UploadPlanPagesBlobs(t *testing.T) {
 		BlobsNextOffset *int                   `json:"blobs_next_offset"`
 	}
 	mustNoErr(t, json.NewDecoder(refreshResp.Body).Decode(&refresh))
-	if len(refresh.Blobs) != 1 || refresh.BlobsTotal != 3 || refresh.BlobsOffset != 2 || refresh.BlobsNextOffset != nil {
-		t.Fatalf("unexpected second page: %+v", refresh)
-	}
+	testkit.Requiref(t, !(len(refresh.Blobs) != 1 || refresh.BlobsTotal != 3 || refresh.BlobsOffset != 2 || refresh.BlobsNextOffset != nil), "unexpected second page: %+v", refresh)
 	storedTransfer, err = stateStore.GetDataTransfer(plan.Transfer.ID)
 	mustNoErr(t, err)
 	if len(storedTransfer.PlanBlobs) != 0 {
 		t.Fatalf("expected refreshed single-part direct upload state to stay compact, got %+v", storedTransfer.PlanBlobs)
 	}
-	if s3Calls != 0 {
-		t.Fatalf("expected no fake s3 requests, got %d", s3Calls)
-	}
+	testkit.Requiref(t, s3Calls == 0, "expected no fake s3 requests, got %d", s3Calls)
 }
 
 func TestDataWorkspaceS3MultipartAbort(t *testing.T) {
@@ -593,20 +542,14 @@ func TestDataWorkspaceS3MultipartAbort(t *testing.T) {
 	resp, err := http.DefaultClient.Do(req)
 	mustNoErr(t, err)
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("plan upload status %d", resp.StatusCode)
-	}
+	testkit.Requiref(t, resp.StatusCode == http.StatusOK, "plan upload status %d", resp.StatusCode)
 	var plan dataUploadPlanResponse
 	mustNoErr(t, json.NewDecoder(resp.Body).Decode(&plan))
 	if createMultipartCalls != 1 || len(plan.Blobs) != 1 || plan.Blobs[0].UploadID != "upload-1" {
 		t.Fatalf("unexpected multipart plan calls=%d blobs=%+v", createMultipartCalls, plan.Blobs)
 	}
-	if headCalls != 0 {
-		t.Fatalf("upload plan should not issue object HEAD requests, got %d", headCalls)
-	}
-	if listPartsCalls != 1 {
-		t.Fatalf("expected initial list parts call, got %d", listPartsCalls)
-	}
+	testkit.Requiref(t, headCalls == 0, "upload plan should not issue object HEAD requests, got %d", headCalls)
+	testkit.Requiref(t, listPartsCalls == 1, "expected initial list parts call, got %d", listPartsCalls)
 	abortBody, _ := json.Marshal(map[string]any{"sha256": manifest.Entries[0].SHA256, "upload_id": "upload-1"})
 	abortReq, _ := http.NewRequest(http.MethodPost, httpServer.URL+"/v1/data/transfers/"+plan.Transfer.ID+"/multipart/abort", bytes.NewReader(abortBody))
 	abortReq.Header.Set("Authorization", "Bearer "+secret)
@@ -614,12 +557,8 @@ func TestDataWorkspaceS3MultipartAbort(t *testing.T) {
 	abortResp, err := http.DefaultClient.Do(abortReq)
 	mustNoErr(t, err)
 	defer abortResp.Body.Close()
-	if abortResp.StatusCode != http.StatusOK {
-		t.Fatalf("abort status %d", abortResp.StatusCode)
-	}
-	if abortCalls != 1 {
-		t.Fatalf("expected one abort call, got %d", abortCalls)
-	}
+	testkit.Requiref(t, abortResp.StatusCode == http.StatusOK, "abort status %d", abortResp.StatusCode)
+	testkit.Requiref(t, abortCalls == 1, "expected one abort call, got %d", abortCalls)
 }
 
 func TestMigrateDataWorkspaceBackendCopiesAndCutsOver(t *testing.T) {
@@ -680,25 +619,15 @@ func TestMigrateDataWorkspaceBackendCopiesAndCutsOver(t *testing.T) {
 	server := NewServer(stateStore, nil, nil, ServerConfig{})
 	transfer, err := server.migrateDataWorkspaceBackend(nil, workspace, targetBackend.ID, false, true)
 	mustNoErr(t, err)
-	if transfer.Status != model.DataTransferStatusCompleted || transfer.FilesDone != 1 || transfer.BytesDone != int64(len(content)) {
-		t.Fatalf("unexpected migration transfer: %+v", transfer)
-	}
-	if putObjectCalls != 1 {
-		t.Fatalf("expected one target put, got %d", putObjectCalls)
-	}
+	testkit.Requiref(t, !(transfer.Status != model.DataTransferStatusCompleted || transfer.FilesDone != 1 || transfer.BytesDone != int64(len(content))), "unexpected migration transfer: %+v", transfer)
+	testkit.Requiref(t, putObjectCalls == 1, "expected one target put, got %d", putObjectCalls)
 	updated, err := stateStore.GetDataWorkspace(workspace.ID, tenant.ID, false)
 	mustNoErr(t, err)
-	if updated.StorageBackendID != targetBackend.ID {
-		t.Fatalf("expected cutover to target backend, got %s", updated.StorageBackendID)
-	}
+	testkit.Requiref(t, updated.StorageBackendID == targetBackend.ID, "expected cutover to target backend, got %s", updated.StorageBackendID)
 	rolledBack, rollbackTransfer, err := server.rollbackDataWorkspaceBackendMigration(nil, updated, transfer.ID)
 	mustNoErr(t, err)
-	if rolledBack.StorageBackendID != sourceBackend.ID {
-		t.Fatalf("expected rollback to source backend, got %s", rolledBack.StorageBackendID)
-	}
-	if rollbackTransfer.Status != model.DataTransferStatusCompleted || rollbackTransfer.Source != targetBackend.ID || rollbackTransfer.Target != sourceBackend.ID {
-		t.Fatalf("unexpected rollback transfer: %+v", rollbackTransfer)
-	}
+	testkit.Requiref(t, rolledBack.StorageBackendID == sourceBackend.ID, "expected rollback to source backend, got %s", rolledBack.StorageBackendID)
+	testkit.Requiref(t, !(rollbackTransfer.Status != model.DataTransferStatusCompleted || rollbackTransfer.Source != targetBackend.ID || rollbackTransfer.Target != sourceBackend.ID), "unexpected rollback transfer: %+v", rollbackTransfer)
 }
 
 func hasQueryKey(r *http.Request, key string) bool {
@@ -710,9 +639,7 @@ func TestDataBlobURLAddsSchemeToPublicDomain(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPut, "http://internal.example", nil)
 	server := &Server{apiPublicDomain: "api.fugue.pro"}
 	got := server.dataBlobURL(req, "transfer-1", strings.Repeat("a", 64))
-	if !strings.HasPrefix(got, "https://api.fugue.pro/v1/data/blobs/") {
-		t.Fatalf("expected https public data blob URL, got %q", got)
-	}
+	testkit.Requiref(t, strings.HasPrefix(got, "https://api.fugue.pro/v1/data/blobs/"), "expected https public data blob URL, got %q", got)
 }
 
 func testDataDigestString(value string) string {

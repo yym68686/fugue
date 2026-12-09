@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/store/contract"
+	"fugue/internal/testkit"
 )
 
 type addressResolver map[string][]net.IPAddr
@@ -29,10 +30,8 @@ func TestDomainDNSObservationIPsBelongToMatchedTarget(t *testing.T) {
 		"second.example.test": {{IP: net.ParseIP("192.0.2.25")}},
 	}}
 	observation, err := service.InspectExternal(t.Context(), "customer.test", []string{"first.example.test", "second.example.test"})
-	if err != nil || !observation.Verified || observation.MatchedTarget != "second.example.test" ||
-		!reflect.DeepEqual(observation.TargetIPs, []string{"192.0.2.25"}) {
-		t.Fatalf("matched target and IP evidence disagree: %+v %v", observation, err)
-	}
+	testkit.Requiref(t, !(err != nil || !observation.Verified || observation.MatchedTarget != "second.example.test" ||
+		!reflect.DeepEqual(observation.TargetIPs, []string{"192.0.2.25"})), "matched target and IP evidence disagree: %+v %v", observation, err)
 }
 
 type zoneRecords struct {
@@ -61,9 +60,7 @@ func TestExplicitZoneMustContainHostnameWithinAppTenant(t *testing.T) {
 	if _, err := service.EnsureRelationship("actor-a", app, domain, true); !errors.Is(err, contract.ErrNotFound) {
 		t.Fatalf("foreign zone admitted: %v", err)
 	}
-	if !reflect.DeepEqual(records.reads, []string{"tenant-a", "tenant-a"}) {
-		t.Fatalf("unexpected zone reads: %v", records.reads)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(records.reads, []string{"tenant-a", "tenant-a"}), "unexpected zone reads: %v", records.reads)
 }
 
 func TestPendingDomainRefreshUsesMostRecentDNSEvidence(t *testing.T) {
@@ -71,15 +68,9 @@ func TestPendingDomainRefreshUsesMostRecentDNSEvidence(t *testing.T) {
 	oldCheck := now.Add(-time.Minute)
 	recentCheck := now.Add(-time.Second)
 	domain := model.AppDomain{Status: model.AppDomainStatusPending, LastCheckedAt: &oldCheck, DNSLastCheckedAt: &recentCheck}
-	if ShouldRefreshOnRead(domain, now) {
-		t.Fatal("recent DNS evidence should delay another lookup")
-	}
+	testkit.Require(t, !ShouldRefreshOnRead(domain, now), "recent DNS evidence should delay another lookup")
 	domain.DNSLastCheckedAt = nil
-	if !ShouldRefreshOnRead(domain, now) {
-		t.Fatal("stale pending verification should be retried")
-	}
+	testkit.Require(t, ShouldRefreshOnRead(domain, now), "stale pending verification should be retried")
 	domain.Status = model.AppDomainStatusVerified
-	if ShouldRefreshOnRead(domain, now) {
-		t.Fatal("reading a verified domain should not trigger a DNS write")
-	}
+	testkit.Require(t, !ShouldRefreshOnRead(domain, now), "reading a verified domain should not trigger a DNS write")
 }

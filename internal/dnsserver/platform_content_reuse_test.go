@@ -12,6 +12,7 @@ import (
 	"fugue/internal/dnsroutesource"
 	"fugue/internal/model"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 func TestDNSJSONEqualityMatchesDeepEqual(t *testing.T) {
@@ -31,19 +32,13 @@ func TestDNSJSONEqualityMatchesDeepEqual(t *testing.T) {
 		for i := 0; i < 140; i++ {
 			a, b = map[string]any{"nested": []any{a}}, map[string]any{"nested": []any{b}}
 		}
-		if equalDNSJSON(a, b, 0) != reflect.DeepEqual(a, b) {
-			t.Fatal("deep fallback differs", change)
-		}
+		testkit.Require(t, equalDNSJSON(a, b, 0) == reflect.DeepEqual(a, b), "deep fallback differs", change)
 	}
 	a, b := map[string]any{}, map[string]any{}
 	a["cycle"], b["cycle"] = a, b
-	if !equalDNSJSON(a, b, 0) {
-		t.Fatal("cyclic non-JSON fallback differs")
-	}
+	testkit.Require(t, equalDNSJSON(a, b, 0), "cyclic non-JSON fallback differs")
 	delete(b, "cycle")
-	if equalDNSJSON(a, b, 0) {
-		t.Fatal("cyclic content mismatch reused")
-	}
+	testkit.Require(t, !equalDNSJSON(a, b, 0), "cyclic content mismatch reused")
 }
 
 func FuzzDNSJSONEquality(f *testing.F) {
@@ -58,13 +53,9 @@ func FuzzDNSJSONEquality(f *testing.F) {
 		if json.Unmarshal(first, &a) != nil || json.Unmarshal(second, &b) != nil {
 			return
 		}
-		if equalDNSJSON(a, b, 0) != reflect.DeepEqual(a, b) {
-			t.Fatal("native JSON equality differs")
-		}
+		testkit.Require(t, equalDNSJSON(a, b, 0) == reflect.DeepEqual(a, b), "native JSON equality differs")
 		var clone any
-		if json.Unmarshal(first, &clone) != nil || !equalDNSJSON(a, clone, 0) {
-			t.Fatal("equal native JSON not reused")
-		}
+		testkit.Require(t, !(json.Unmarshal(first, &clone) != nil || !equalDNSJSON(a, clone, 0)), "equal native JSON not reused")
 	})
 }
 
@@ -89,13 +80,9 @@ func TestDNSArtifactStorageReuseRequiresExactContentAndRetainsEnvelope(t *testin
 		before, _ := json.Marshal(next)
 		reuseDNSArtifactContent(&next, original)
 		after, _ := json.Marshal(next)
-		if string(before) != string(after) {
-			t.Fatal("reuse changed fresh response", change)
-		}
+		testkit.Require(t, string(before) == string(after), "reuse changed fresh response", change)
 		shared := reflect.ValueOf(next.Content).Pointer() == reflect.ValueOf(original.Content).Pointer()
-		if shared != (change == "same" || change == "envelope") {
-			t.Fatal("incorrect content reuse", change)
-		}
+		testkit.Require(t, shared == (change == "same" || change == "envelope"), "incorrect content reuse", change)
 	}
 }
 
@@ -113,12 +100,8 @@ func TestDNSRouteSourceStorageReusePreservesFreshAuthorityAndProofs(t *testing.T
 	before, _ := json.Marshal(next)
 	reuseDNSRouteSourceContent(&next, &dnsroutesource.Context{Snapshot: previous})
 	after, _ := json.Marshal(next)
-	if string(before) != string(after) {
-		t.Fatal("reuse changed current release or trust input")
-	}
-	if reflect.ValueOf(next.Scopes[0].Publications[0].Route.Content).Pointer() != reflect.ValueOf(previous.Scopes[0].Publications[0].Route.Content).Pointer() {
-		t.Fatal("identical source graph retained twice")
-	}
+	testkit.Require(t, string(before) == string(after), "reuse changed current release or trust input")
+	testkit.Require(t, reflect.ValueOf(next.Scopes[0].Publications[0].Route.Content).Pointer() == reflect.ValueOf(previous.Scopes[0].Publications[0].Route.Content).Pointer(), "identical source graph retained twice")
 	if err := dnsroutesource.VerifySnapshot(next, c.DNSArtifact, celldns.Keys(), now.Add(time.Second)); err == nil {
 		t.Fatal("storage reuse bypassed fresh authority checks")
 	}
@@ -135,17 +118,13 @@ func BenchmarkDNSArtifactStorageReuseRetainedHeap(b *testing.B) {
 	}
 	previous.Content["records"] = rows
 	raw, err := json.Marshal(previous)
-	if err != nil {
-		b.Fatal(err)
-	}
+	testkit.NoErr(b, err)
 	measure := func(reuse bool) uint64 {
 		runtime.GC()
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
 		var next model.PlatformArtifact
-		if err := json.Unmarshal(raw, &next); err != nil {
-			b.Fatal(err)
-		}
+		testkit.NoErr(b, json.Unmarshal(raw, &next))
 		if reuse {
 			reuseDNSArtifactContent(&next, previous)
 		}
@@ -179,20 +158,14 @@ func BenchmarkDNSArtifactContentEquality(b *testing.B) {
 	}
 	previous.Content["records"] = rows
 	raw, err := json.Marshal(previous)
-	if err != nil {
-		b.Fatal(err)
-	}
+	testkit.NoErr(b, err)
 	var next model.PlatformArtifact
-	if err := json.Unmarshal(raw, &next); err != nil {
-		b.Fatal(err)
-	}
+	testkit.NoErr(b, json.Unmarshal(raw, &next))
 	content := next.Content
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		next.Content = content
-		if !reuseDNSArtifactContent(&next, previous) {
-			b.Fatal("identical native JSON not reused")
-		}
+		testkit.Require(b, reuseDNSArtifactContent(&next, previous), "identical native JSON not reused")
 	}
 }

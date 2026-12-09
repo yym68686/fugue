@@ -12,6 +12,7 @@ import (
 	"fugue/internal/edgequality"
 	"fugue/internal/passiveasn"
 	"fugue/internal/passiveasn/evidence"
+	"fugue/internal/testkit"
 )
 
 func TestObservationApplyKeepsOnlySameProcessDNSProof(t *testing.T) {
@@ -23,9 +24,7 @@ func TestObservationApplyKeepsOnlySameProcessDNSProof(t *testing.T) {
 	raw, err := json.Marshal(State{Mapping: "signed", Comparisons: map[string]edgequality.PassiveASNComparison{},
 		ObservedAt: now.Add(-time.Minute), Cohorts: cohorts,
 		DNSProofs: map[string]DNSProof{"same": previous, "replaced": previous, "missing": previous}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	same := previous
 	same.Verified, same.WireVerified = false, false
 	replaced := same
@@ -35,27 +34,17 @@ func TestObservationApplyKeepsOnlySameProcessDNSProof(t *testing.T) {
 		Holds:       []edgequality.PassiveEndpoint{{EdgeID: "test-edge", Address: "192.0.2.1"}},
 		DNSProofs:   map[string]DNSProof{"same": same, "replaced": replaced}}
 	encoded, result, err := pass.Apply(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	var next State
-	if err := json.Unmarshal(encoded, &next); err != nil {
-		t.Fatal(err)
-	}
-	if len(next.DNSProofs) != 2 || next.DNSProofs["same"] != previous || next.DNSProofs["replaced"] != replaced ||
+	testkit.NoErr(t, json.Unmarshal(encoded, &next))
+	testkit.Requiref(t, !(len(next.DNSProofs) != 2 || next.DNSProofs["same"] != previous || next.DNSProofs["replaced"] != replaced ||
 		result.DNSWireVerified != 1 || result.DNSVerified != 1 ||
 		!next.ObservedAt.Equal(now) || !next.CohortExploration ||
-		!reflect.DeepEqual(next.Cohorts, cohorts) || !reflect.DeepEqual(next.ExplorationHolds, pass.Holds) {
-		t.Fatalf("checkpoint transition dropped or reused the wrong evidence: %+v %+v", next, result)
-	}
+		!reflect.DeepEqual(next.Cohorts, cohorts) || !reflect.DeepEqual(next.ExplorationHolds, pass.Holds)), "checkpoint transition dropped or reused the wrong evidence: %+v %+v", next, result)
 	replay, _, err := pass.Apply(raw)
-	if err != nil || !bytes.Equal(replay, encoded) || pass.DNSProofs["same"] != same {
-		t.Fatalf("the same checkpoint and pass must replay independently: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || !bytes.Equal(replay, encoded) || pass.DNSProofs["same"] != same), "the same checkpoint and pass must replay independently: %v", err)
 	replay, _, err = pass.Apply(encoded)
-	if err != nil || replay != nil {
-		t.Fatalf("same-timestamp pass without new comparisons must not rewrite: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || replay != nil), "same-timestamp pass without new comparisons must not rewrite: %v", err)
 }
 
 func TestObservationApplyIgnoresOptionalWitnessAtSizeLimit(t *testing.T) {
@@ -67,9 +56,7 @@ func TestObservationApplyIgnoresOptionalWitnessAtSizeLimit(t *testing.T) {
 		},
 	}
 	encoded, _, err := pass.Apply(nil)
-	if err != nil || len(encoded) == 0 || bytes.Contains(encoded, []byte("classification_witness")) {
-		t.Fatalf("oversized optional witness blocked the checkpoint: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || len(encoded) == 0 || bytes.Contains(encoded, []byte("classification_witness"))), "oversized optional witness blocked the checkpoint: %v", err)
 	for _, input := range [][]byte{[]byte("not-json"), bytes.Repeat([]byte(" "), maxCheckpointBytes+1)} {
 		if next, _, err := pass.Apply(input); err == nil || next != nil {
 			t.Fatal("read an invalid or oversized incumbent checkpoint")
@@ -94,9 +81,7 @@ func TestObservationApplyDoesNotPromoteOneLiveWindowToBootstrap(t *testing.T) {
 		pairs = append(pairs, row)
 	}
 	legacy := CaptureFleet(now, passiveasn.RankFleet(4, []edgequality.PassiveEndpoint{a, b}, pairs), pairs)
-	if legacy.At.IsZero() {
-		t.Fatal("fixture must contain a usable historical fleet")
-	}
+	testkit.Require(t, !legacy.At.IsZero(), "fixture must contain a usable historical fleet")
 	pass := Observation{At: now.Add(time.Minute), Windows: evidence.ClosedWindows{CurrentEnd: now},
 		Classification: evidence.ClosedClassification{Current: pairs},
 		Identities: map[string]edgequality.PassiveEdgeIdentity{
@@ -116,14 +101,10 @@ func TestObservationApplyDoesNotPromoteOneLiveWindowToBootstrap(t *testing.T) {
 			tc.last.Mapping = "signed"
 			tc.last.Comparisons = map[string]edgequality.PassiveASNComparison{pair.Key(): pair}
 			raw, err := json.Marshal(tc.last)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			next, result, err := pass.Apply(raw)
 			var state State
-			if err != nil || json.Unmarshal(next, &state) != nil {
-				t.Fatalf("could not advance the retained state: %v", err)
-			}
+			testkit.Requiref(t, !(err != nil || json.Unmarshal(next, &state) != nil), "could not advance the retained state: %v", err)
 			if !state.FleetBootstrap[4].At.Equal(tc.want) || !state.FleetLive[4][0].At.Equal(now) ||
 				!state.FleetLive[4][1].At.IsZero() || result.Retained != len(pairs) || result.Preferring != len(pairs) {
 				t.Fatalf("unexpected snapshot transition: bootstrap=%+v live=%+v result=%+v", state.FleetBootstrap, state.FleetLive, result)
@@ -149,11 +130,7 @@ func TestPassiveASNBulkMappingRefreshCannotReinterpretHistoricalEvidence(t *test
 	obs := edgequality.PassiveASNComparison{ASN: 64496, Prefixes: []netip.Prefix{first, second}}
 	signedSource := map[netip.Prefix]uint32{first: 64496, second: 64496}
 	lookup := func(p netip.Prefix) uint32 { return signedSource[p] }
-	if !MatchesMapping(obs, lookup) {
-		t.Fatal("stable mapping did not retain evidence")
-	}
+	testkit.Require(t, MatchesMapping(obs, lookup), "stable mapping did not retain evidence")
 	signedSource[second] = 64497
-	if MatchesMapping(obs, lookup) || MatchesMapping(edgequality.PassiveASNComparison{ASN: 64496}, lookup) {
-		t.Fatal("changed or unbound mapping retained old evidence")
-	}
+	testkit.Require(t, !(MatchesMapping(obs, lookup) || MatchesMapping(edgequality.PassiveASNComparison{ASN: 64496}, lookup)), "changed or unbound mapping retained old evidence")
 }

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	"golang.org/x/sys/unix"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -64,9 +65,7 @@ func TestNodeCRICollectorKeepsReceiptFrontierAcrossRotationWithoutAPILogRequests
 			return
 		}
 		discovery.Add(1)
-		if r.URL.Query().Get("fieldSelector") != "spec.nodeName="+target.pod.Spec.NodeName {
-			t.Error("discovery is not scoped to one node")
-		}
+		testkit.Check(t, r.URL.Query().Get("fieldSelector") == "spec.nodeName="+target.pod.Spec.NodeName, "discovery is not scoped to one node")
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Query().Get("watch") == "true" {
 			w.WriteHeader(http.StatusOK)
@@ -89,9 +88,7 @@ func TestNodeCRICollectorKeepsReceiptFrontierAcrossRotationWithoutAPILogRequests
 		if _, err := c.podInventory[0].snapshot(); err == nil {
 			break
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("node-scoped LIST/WATCH did not synchronize")
-		}
+		testkit.Require(t, !time.Now().After(deadline), "node-scoped LIST/WATCH did not synchronize")
 		time.Sleep(5 * time.Millisecond)
 	}
 	// This fixture tests rotation and receipts, not the Lease write. The
@@ -152,9 +149,7 @@ func TestNodeLogReadsLocalCurrentPreviousAndGzipOrder(t *testing.T) {
 	mustNoErr(t, err)
 	z := gzip.NewWriter(file)
 	_, err = io.WriteString(z, "2026-01-01T00:00:00Z stderr P rotated-\n")
-	if err != nil || z.Close() != nil || file.Close() != nil {
-		t.Fatal("failed to write fixture archive")
-	}
+	testkit.Require(t, !(err != nil || z.Close() != nil || file.Close() != nil), "failed to write fixture archive")
 	read := func(target kubernetesLogTarget) string {
 		t.Helper()
 		stream, err := reader.open(t.Context(), target, 1024)
@@ -188,9 +183,7 @@ func TestHybridNodeCollectorPreservesRemoteSourcesWithoutLocalAPIFallback(t *tes
 		KubernetesLogNamespaces: []string{local.pod.Namespace}, QueueSize: 32,
 	}, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/pods" {
-			if r.URL.Query().Get("fieldSelector") != "" {
-				t.Error("hybrid discovery excluded remote nodes")
-			}
+			testkit.Check(t, r.URL.Query().Get("fieldSelector") == "", "hybrid discovery excluded remote nodes")
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(corev1.PodList{Items: []corev1.Pod{local.pod, remote}})
 			return
@@ -206,12 +199,8 @@ func TestHybridNodeCollectorPreservesRemoteSourcesWithoutLocalAPIFallback(t *tes
 	c.nodeReader = reader
 	c.collectOnce(t.Context())
 	got := rotationMessages(t, p)
-	if len(got) != 2 || !strings.Contains(strings.Join(got, "\n"), "local") || !strings.Contains(strings.Join(got, "\n"), "remote") {
-		t.Fatalf("hybrid collection lost a source: %q", got)
-	}
-	if p.kubernetesLogLocalLines.Load() != 1 || p.kubernetesLogAPILines.Load() != 1 {
-		t.Fatal("transport counters do not distinguish local and remote admissions")
-	}
+	testkit.Requiref(t, !(len(got) != 2 || !strings.Contains(strings.Join(got, "\n"), "local") || !strings.Contains(strings.Join(got, "\n"), "remote")), "hybrid collection lost a source: %q", got)
+	testkit.Require(t, !(p.kubernetesLogLocalLines.Load() != 1 || p.kubernetesLogAPILines.Load() != 1), "transport counters do not distinguish local and remote admissions")
 	mustNoErr(t, os.Remove(filepath.Join(dir, "1.log")))
 	c.collectOnce(t.Context())
 	if unexpectedReads.Load() != 0 || remoteReads.Load() < 1 || p.kubernetesLogSelectedTargets.Load() != 2 {

@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/store/contract"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -24,15 +25,11 @@ func TestRecoveryRequiresBothFencesInTheCallerTransaction(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual))
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			defer db.Close()
 			mock.ExpectBegin()
 			tx, err := db.BeginTx(t.Context(), nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			defer tx.Rollback()
 			mock.ExpectQuery(`SELECT pg_try_advisory_xact_lock_shared(hashtextextended($1,0))`).
 				WithArgs("backup-execution/owner/v1").WillReturnRows(sqlmock.NewRows([]string{"held"}).AddRow(test.handoffHeld))
@@ -52,12 +49,8 @@ func TestRecoveryRequiresBothFencesInTheCallerTransaction(t *testing.T) {
 			if err := AdmitRecovery(t.Context(), tx, "run-a"); !errors.Is(err, test.want) {
 				t.Fatalf("admit recovery: got %v, want %v", err, test.want)
 			}
-			if err := tx.Rollback(); err != nil {
-				t.Fatal(err)
-			}
-			if err := mock.ExpectationsWereMet(); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, tx.Rollback())
+			testkit.NoErr(t, mock.ExpectationsWereMet())
 		})
 	}
 }

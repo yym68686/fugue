@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	cri "k8s.io/cri-api/pkg/apis/runtime/v1"
@@ -28,13 +29,9 @@ func (f volumeSourceFunc) ObserveNodeFileVolume(ctx context.Context, target Targ
 func TestReadServiceChecksCurrentEnrollmentAndOnlyAdmitsReads(t *testing.T) {
 	e, pod, claim, volume := nodeFileVolumeFixture()
 	key, private, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	doc, err := json.Marshal(csiEnrollmentDocument{Schema: csiEnrollmentVersion, Claim: claim.Name, Volume: e})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	policy := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{Name: "enrollment", Namespace: "control", UID: "incarnation", ResourceVersion: "1"},
 		Data:       map[string]string{csiEnrollmentDataKey: string(doc)},
@@ -65,21 +62,15 @@ func TestReadServiceChecksCurrentEnrollmentAndOnlyAdmitsReads(t *testing.T) {
 		},
 	}
 	server, err := s.HTTPServer(&tls.Config{ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: x509.NewCertPool()})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	peer := &x509.Certificate{DNSNames: []string{s.ClientIdentity}}
 	do := func(req Request, wantPolicyReads, wantSourceReads int) {
 		t.Helper()
 		b := Binding{Target: e.Target, MountID: e.MountID, Request: req}
 		grant, err := SignGrant(private, s.SigningKeyID, s.Identity, b, time.Now().Add(-time.Second), 10*time.Second)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		raw, err := json.Marshal(FileEnvelope{Request: req, Grant: grant})
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		policyReads, sourceReads = 0, 0
 		r := httptest.NewRequest(http.MethodPost, FileRoute, bytes.NewReader(raw))
 		r.Header.Set("Content-Type", "application/json")

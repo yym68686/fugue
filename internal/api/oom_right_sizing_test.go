@@ -9,6 +9,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/oomrightsizing"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestOOMTerminationAdapterPreservesKubernetesEvidence(t *testing.T) {
@@ -42,10 +43,8 @@ func TestOOMTerminationAdapterPreservesKubernetesEvidence(t *testing.T) {
 	}
 
 	got := oomTerminations([]kubePodInfo{pod})
-	if len(got) != 3 || got[0].Pod != "demo-abc" || got[0].Container != "demo" || got[0].State != "last-state" ||
-		got[0].Reason != "OOMKilled" || got[0].Restarts != 1 || !recent.Equal(*got[0].FinishedAt) {
-		t.Fatalf("termination evidence changed: %+v", got)
-	}
+	testkit.Requiref(t, !(len(got) != 3 || got[0].Pod != "demo-abc" || got[0].Container != "demo" || got[0].State != "last-state" ||
+		got[0].Reason != "OOMKilled" || got[0].Restarts != 1 || !recent.Equal(*got[0].FinishedAt)), "termination evidence changed: %+v", got)
 }
 
 func TestQueueOOMRightSizingDeployHonorsTenantEnvelopeOnOwnedRuntime(t *testing.T) {
@@ -86,9 +85,7 @@ func TestQueueOOMRightSizingDeployHonorsTenantEnvelopeOnOwnedRuntime(t *testing.
 			"demo-postgres-1/postgres/last-state/1/2026-06-10T11:58:00Z",
 		},
 	}})
-	if !errors.Is(err, store.ErrBillingCapExceeded) {
-		t.Fatalf("expected tenant envelope to reject owned-runtime growth, got %v", err)
-	}
+	testkit.Requiref(t, errors.Is(err, store.ErrBillingCapExceeded), "expected tenant envelope to reject owned-runtime growth, got %v", err)
 }
 
 func TestQueueOOMRightSizingDeployGrowsOnlyPostgres(t *testing.T) {
@@ -145,9 +142,7 @@ func TestQueueOOMRightSizingDeployGrowsOnlyPostgres(t *testing.T) {
 
 	operations, err := stateStore.ListOperationsByApp(tenant.ID, false, app.ID)
 	mustNoErr(t, err)
-	if len(operations) != 1 || operations[0].DesiredSpec == nil {
-		t.Fatalf("expected one deploy operation, got %+v", operations)
-	}
+	testkit.Requiref(t, !(len(operations) != 1 || operations[0].DesiredSpec == nil), "expected one deploy operation, got %+v", operations)
 	desired := operations[0].DesiredSpec
 	if desired.Resources == nil || *desired.Resources != *app.Spec.Resources {
 		t.Fatalf("PostgreSQL OOM changed application resources: %+v", desired.Resources)
@@ -202,15 +197,11 @@ func TestQueueOOMAppMemoryLimitResizeDeduplicatesEventAcrossServers(t *testing.T
 
 	operations, err := stateStore.ListOperationsByApp(tenant.ID, false, app.ID)
 	mustNoErr(t, err)
-	if len(operations) != 1 {
-		t.Fatalf("expected one operation for the shared event, got %+v", operations)
-	}
+	testkit.Requiref(t, len(operations) == 1, "expected one operation for the shared event, got %+v", operations)
 	duplicate := operations[0]
 	desired := *duplicate.DesiredSpec.Resources
-	if duplicate.Type != model.OperationTypeAppMemoryLimitResize || desired.MemoryLimitMebibytes != 768 ||
-		desired.MemoryMebibytes != 512 || desired.CPUMilliCores != 500 {
-		t.Fatalf("operation changed more than the limit: %s %+v", duplicate.Type, desired)
-	}
+	testkit.Requiref(t, !(duplicate.Type != model.OperationTypeAppMemoryLimitResize || desired.MemoryLimitMebibytes != 768 ||
+		desired.MemoryMebibytes != 512 || desired.CPUMilliCores != 500), "operation changed more than the limit: %s %+v", duplicate.Type, desired)
 	if _, err := stateStore.CreateOperation(duplicate); !errors.Is(err, store.ErrInvalidInput) {
 		t.Fatalf("generic operation writer accepted OOM actor, got %v", err)
 	}

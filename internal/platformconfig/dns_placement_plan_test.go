@@ -2,6 +2,7 @@ package platformconfig
 
 import (
 	"encoding/json"
+	"fugue/internal/testkit"
 	"reflect"
 	"testing"
 	"time"
@@ -25,29 +26,19 @@ func TestDNSConsumerPlacementCompilesNewRouteWithoutServingAndReplays(t *testing
 	first, err := Compile(r)
 	mustNoErr(t, err)
 	before, _ := json.Marshal(r)
-	if len(flattenedRecords(t, first)) != 1 || len(compiledQueryViews(t, first)) != 1 {
-		t.Fatal("candidate not complete")
-	}
+	testkit.Require(t, !(len(flattenedRecords(t, first)) != 1 || len(compiledQueryViews(t, first)) != 1), "candidate not complete")
 	for _, record := range compiledQueryViews(t, first)[0].Records {
 		for _, c := range record.Candidates {
-			if c.Healthy || c.RouteReady || c.TLSReady || c.ServingGeneration != "" {
-				t.Fatal("planning fabricated readiness")
-			}
+			testkit.Require(t, !(c.Healthy || c.RouteReady || c.TLSReady || c.ServingGeneration != ""), "planning fabricated readiness")
 		}
 	}
-	if !DNSArtifactRequiresTrafficRelease(first.DNSArtifact) {
-		t.Fatal("unleased plan escaped traffic-only admission")
-	}
+	testkit.Require(t, DNSArtifactRequiresTrafficRelease(first.DNSArtifact), "unleased plan escaped traffic-only admission")
 	r.CreatedAt = time.Now().Add(time.Hour)
 	second, err := Compile(r)
-	if err != nil || !reflect.DeepEqual(first.DNSArtifact.Content, second.DNSArtifact.Content) {
-		t.Fatal("replay depended on live state", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(first.DNSArtifact.Content, second.DNSArtifact.Content)), "replay depended on live state", err)
 	r.CreatedAt = time.Time{}
 	after, _ := json.Marshal(r)
-	if string(before) != string(after) {
-		t.Fatal("planning mutated input")
-	}
+	testkit.Require(t, string(before) == string(after), "planning mutated input")
 }
 
 func TestDNSConsumerPlacementRequiresCompleteExecutionBindings(t *testing.T) {

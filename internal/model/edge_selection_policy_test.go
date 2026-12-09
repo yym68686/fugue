@@ -1,18 +1,15 @@
 package model
 
 import "testing"
+import "fugue/internal/testkit"
 
 func TestDefaultEdgeSelectionPolicyIsStickyAndValidated(t *testing.T) {
 	policy := DefaultEdgeSelectionPolicy()
-	if policy == nil {
-		t.Fatal("default policy is nil")
-	}
+	testkit.Require(t, policy != nil, "default policy is nil")
 	if err := policy.Validate(); err != nil {
 		t.Fatalf("default policy must validate: %v", err)
 	}
-	if policy.Mode != EdgeSelectionModeStickyLatency || !policy.Sticky || policy.StandbyCount != 1 {
-		t.Fatalf("unexpected sticky policy: %+v", policy)
-	}
+	testkit.Requiref(t, !(policy.Mode != EdgeSelectionModeStickyLatency || !policy.Sticky || policy.StandbyCount != 1), "unexpected sticky policy: %+v", policy)
 }
 
 func TestEdgeSelectionPolicyRejectsUnsafeValues(t *testing.T) {

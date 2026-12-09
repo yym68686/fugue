@@ -2,6 +2,7 @@ package kubesession
 
 import (
 	"errors"
+	"fugue/internal/testkit"
 	"sync"
 	"testing"
 	"time"
@@ -22,17 +23,11 @@ func TestNamespaceCacheRetriesFailuresAndSeparatesClients(t *testing.T) {
 		t.Fatalf("expected construction error, got %v", err)
 	}
 	a, err := clients.ForNamespace("tenant-a", create)
-	if err != nil || a == nil || *a != "tenant-a" {
-		t.Fatalf("retry did not produce the namespaced client: %v, %v", a, err)
-	}
+	testkit.Requiref(t, !(err != nil || a == nil || *a != "tenant-a"), "retry did not produce the namespaced client: %v, %v", a, err)
 	same, err := clients.ForNamespace("tenant-a ", create)
-	if err != nil || same != a || calls["tenant-a"] != 2 {
-		t.Fatalf("normalized namespace missed a successful cache entry: %v, %v", same, err)
-	}
+	testkit.Requiref(t, !(err != nil || same != a || calls["tenant-a"] != 2), "normalized namespace missed a successful cache entry: %v, %v", same, err)
 	b, err := clients.ForNamespace("tenant-b", create)
-	if err != nil || b == nil || b == a || *b != "tenant-b" {
-		t.Fatalf("another namespace received the wrong client: %v, %v", b, err)
-	}
+	testkit.Requiref(t, !(err != nil || b == nil || b == a || *b != "tenant-b"), "another namespace received the wrong client: %v, %v", b, err)
 }
 
 func TestConcurrentConstructionReturnsTheFirstPublishedClient(t *testing.T) {

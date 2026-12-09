@@ -13,6 +13,7 @@ import (
 
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -91,19 +92,13 @@ func replicaBatchPostgresStore(tb testing.TB) *Store {
 		tb.Skip("requires disposable local PostgreSQL")
 	}
 	u, err := url.Parse(address)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		tb.Fatal("requires disposable loopback fugue_test database")
-	}
+	testkit.Require(tb, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires disposable loopback fugue_test database")
 	db, err := sql.Open("pgx", address)
-	if err != nil {
-		tb.Fatal(err)
-	}
+	testkit.NoErr(tb, err)
 	db.SetMaxOpenConns(1)
 	tb.Cleanup(func() { db.Close() })
 	_, err = db.Exec(`CREATE TEMPORARY TABLE fugue_image_replicas(id text,image_id text,tenant_id text,app_id text,digest text,node_id text,runtime_id text,cluster_node_name text,cache_endpoint text,failure_domain text,status text,source_replica_id text,last_verified_at timestamptz,lease_expires_at timestamptz,size_bytes bigint,last_error text,created_at timestamptz,updated_at timestamptz)`)
-	if err != nil {
-		tb.Fatal(err)
-	}
+	testkit.NoErr(tb, err)
 	if _, err := db.Exec(`CREATE INDEX ON fugue_image_replicas(image_id)`); err != nil {
 		tb.Fatal(err)
 	}
@@ -142,9 +137,7 @@ func TestImageReplicaBatchMatchesPostgresReads(t *testing.T) {
 func BenchmarkImageReplicaBatchPostgres(b *testing.B) {
 	s := replicaBatchPostgresStore(b)
 	_, err := s.db.Exec(`INSERT INTO fugue_image_replicas SELECT 'replica-'||i,'image-'||(i/2),'tenant','app','sha256:'||repeat('a',64),'node','runtime','worker','','','present','',NULL,NULL,128,'',now(),now() FROM generate_series(0,2047) i`)
-	if err != nil {
-		b.Fatal(err)
-	}
+	testkit.NoErr(b, err)
 	ids := make([]string, 1024)
 	for i := range ids {
 		ids[i] = fmt.Sprintf("image-%d", i)
@@ -161,24 +154,18 @@ func BenchmarkImageReplicaBatchPostgres(b *testing.B) {
 				count := 0
 				if batch {
 					rows, err := s.ListImageReplicasByImageIDs(model.ImageReplicaFilter{PlatformAdmin: true}, ids)
-					if err != nil {
-						b.Fatal(err)
-					}
+					testkit.NoErr(b, err)
 					for _, v := range rows {
 						count += len(v)
 					}
 				} else {
 					for _, id := range ids {
 						rows, err := s.ListImageReplicas(model.ImageReplicaFilter{PlatformAdmin: true, ImageID: id})
-						if err != nil {
-							b.Fatal(err)
-						}
+						testkit.NoErr(b, err)
 						count += len(rows)
 					}
 				}
-				if count != 2048 {
-					b.Fatalf("row set changed: %d", count)
-				}
+				testkit.Requiref(b, count == 2048, "row set changed: %d", count)
 			}
 		})
 	}

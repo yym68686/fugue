@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/dnsroutesource"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestDNSRenewalFactsCannotOutlivePublicationOrHideNewerObservations(t *testing.T) {
@@ -51,9 +52,7 @@ func TestDNSRenewalFactsCannotOutlivePublicationOrHideNewerObservations(t *testi
 			}
 			// Clearing serving configuration never falls back to an observation.
 			s.platformServing.Store(nil)
-			if s.currentDNSServingState() != nil {
-				t.Fatal("volatile facts became configuration authority")
-			}
+			testkit.Require(t, s.currentDNSServingState() == nil, "volatile facts became configuration authority")
 		})
 	}
 }

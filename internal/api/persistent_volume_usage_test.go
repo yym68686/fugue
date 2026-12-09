@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestLocalPathPersistentVolumeUsesDirectoryUsageWithoutCapacity(t *testing.T) {
@@ -45,9 +46,7 @@ func TestLocalPathPersistentVolumeUsesDirectoryUsageWithoutCapacity(t *testing.T
 
 	overlay := buildCurrentResourceUsageOverlayWithPolicies([]clusterNodeSnapshot{snapshot}, []model.App{app}, nil, policies)
 	usage, ok := overlay.apps[app.ID]
-	if !ok {
-		t.Fatal("expected app resource usage")
-	}
+	testkit.Require(t, ok, "expected app resource usage")
 	if usage.PersistentStorageUsedBytes == nil || *usage.PersistentStorageUsedBytes != directoryBytes {
 		t.Fatalf("expected directory usage %d, got %#v", directoryBytes, usage.PersistentStorageUsedBytes)
 	}
@@ -81,9 +80,7 @@ func TestStrictPersistentVolumePoliciesSuppressUnclassifiedKubeletValues(t *test
 		fixtureVolumePolicies{strict: true, byClaim: map[string]fixtureVolumePolicy{}},
 	)
 	usage := overlay.apps[app.ID]
-	if usage.PersistentStorageUsedBytes != nil || usage.PersistentStorageCapacityBytes != nil {
-		t.Fatalf("expected unclassified persistent values to be omitted, got %#v", usage)
-	}
+	testkit.Requiref(t, !(usage.PersistentStorageUsedBytes != nil || usage.PersistentStorageCapacityBytes != nil), "expected unclassified persistent values to be omitted, got %#v", usage)
 }
 
 func TestDedicatedPersistentVolumeKeepsKubeletUsageAndCapacity(t *testing.T) {
@@ -121,12 +118,10 @@ func TestDedicatedPersistentVolumeKeepsKubeletUsageAndCapacity(t *testing.T) {
 		t.Fatalf("expected kubelet capacity %d, got %#v", capacityBytes, usage.PersistentStorageCapacityBytes)
 	}
 	volumes := overlay.appPersistentVolumes[app.ID]
-	if len(volumes) != 1 ||
+	testkit.Requiref(t, !(len(volumes) != 1 ||
 		volumes[0].ClaimKey != "tenant/demo-data" ||
 		volumes[0].AvailableBytes == nil ||
-		*volumes[0].AvailableBytes != int64(availableBytes) {
-		t.Fatalf("expected per-PVC kubelet available bytes %d, got %+v", availableBytes, volumes)
-	}
+		*volumes[0].AvailableBytes != int64(availableBytes)), "expected per-PVC kubelet available bytes %d, got %+v", availableBytes, volumes)
 }
 
 func TestPersistentVolumeIsCountedOnceAcrossWorkloads(t *testing.T) {
@@ -208,13 +203,11 @@ func TestPersistentVolumeObservationUsesConservativeDuplicatePodCapacity(t *test
 
 	overlay := buildCurrentResourceUsageOverlayWithPolicies(snapshots, nil, []model.BackingService{service}, policies)
 	volumes := overlay.servicePersistentVolumes[service.ID]
-	if len(volumes) != 1 ||
+	testkit.Requiref(t, !(len(volumes) != 1 ||
 		volumes[0].CapacityBytes == nil ||
 		*volumes[0].CapacityBytes != int64(oldCapacity) ||
 		volumes[0].AvailableBytes == nil ||
-		*volumes[0].AvailableBytes != int64(oldAvailable) {
-		t.Fatalf("duplicate pod observations must retain the minimum capacity and available bytes: %+v", volumes)
-	}
+		*volumes[0].AvailableBytes != int64(oldAvailable)), "duplicate pod observations must retain the minimum capacity and available bytes: %+v", volumes)
 }
 
 type fixtureVolumePolicy struct {
@@ -278,16 +271,12 @@ func TestPersistentVolumeProbeUsesReadyNodeJanitor(t *testing.T) {
 	const script = "chroot /host /bin/sh -lc example"
 	usage, err := source.RunDirectoryProbe(context.Background(), "node-a", script)
 	mustNoErr(t, err)
-	if string(usage) != "0\t26900922368\n" {
-		t.Fatalf("unexpected probe result: %q", usage)
-	}
+	testkit.Requiref(t, string(usage) == "0\t26900922368\n", "unexpected probe result: %q", usage)
 	if len(runner.calls) != 1 {
 		t.Fatalf("expected one node-janitor exec, got %d", len(runner.calls))
 	}
 	call := runner.calls[0]
-	if call.namespace != "fugue-system" || call.podName != "node-janitor-a" || call.container != clusterNodeJanitorContainer {
-		t.Fatalf("unexpected node-janitor exec target: %#v", call)
-	}
+	testkit.Requiref(t, !(call.namespace != "fugue-system" || call.podName != "node-janitor-a" || call.container != clusterNodeJanitorContainer), "unexpected node-janitor exec target: %#v", call)
 	if len(call.command) != 3 || call.command[0] != "/bin/bash" || call.command[1] != "-lc" || call.command[2] != script {
 		t.Fatalf("unexpected node-janitor command: %#v", call.command)
 	}

@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"fugue/internal/testkit"
 	"testing"
 )
 
@@ -16,9 +17,7 @@ func TestMarkRegistryGCNeededUsesConfiguredRecorder(t *testing.T) {
 		},
 	}
 	service.markRegistryGCNeeded(context.Background(), "stale manifest deleted")
-	if got != "stale manifest deleted" {
-		t.Fatalf("expected GC request reason to be recorded, got %q", got)
-	}
+	testkit.Requiref(t, got == "stale manifest deleted", "expected GC request reason to be recorded, got %q", got)
 }
 
 func TestLiveManagedImageRefsFromWorkloadProtectsContainerAndEnvDigests(t *testing.T) {
@@ -81,7 +80,5 @@ func TestManagedImageDigestInUseMatchesTagCandidateToWorkloadDigest(t *testing.T
 		},
 	)
 	mustNoErr(t, err)
-	if !inUse {
-		t.Fatal("expected tag candidate resolving to current workload digest to be protected")
-	}
+	testkit.Require(t, inUse, "expected tag candidate resolving to current workload digest to be protected")
 }

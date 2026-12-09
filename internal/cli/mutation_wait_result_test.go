@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestMutationWaitReturnsCompletedOperation(t *testing.T) {
@@ -61,9 +62,7 @@ func TestMutationWaitReturnsCompletedOperation(t *testing.T) {
 				Operation model.Operation `json:"operation"`
 			}
 			mustNoErr(t, json.Unmarshal(stdout.Bytes(), &result))
-			if result.Operation.Status != "completed" || result.Operation.ResultMessage != "runtime verified" || polls != 2 {
-				t.Fatalf("stale result: %+v; polls=%d", result.Operation, polls)
-			}
+			testkit.Requiref(t, !(result.Operation.Status != "completed" || result.Operation.ResultMessage != "runtime verified" || polls != 2), "stale result: %+v; polls=%d", result.Operation, polls)
 		})
 	}
 }

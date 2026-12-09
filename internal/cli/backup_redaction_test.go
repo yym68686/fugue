@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestAppBackupStatusJSONRedactsAppSecretsFromOlderServers(t *testing.T) {
@@ -41,13 +42,9 @@ func TestAppBackupStatusJSONRedactsAppSecretsFromOlderServers(t *testing.T) {
 	mustNoErr(t, err)
 	output := stdout.String()
 	for _, leaked := range []string{envSecret, postgresSecret} {
-		if strings.Contains(output, leaked) {
-			t.Fatalf("default JSON output leaked %q: %s", leaked, output)
-		}
+		testkit.Requiref(t, !strings.Contains(output, leaked), "default JSON output leaked %q: %s", leaked, output)
 	}
-	if strings.Count(output, redactedSecretValue) < 2 {
-		t.Fatalf("expected env and postgres secrets to be redacted, got %s", output)
-	}
+	testkit.Requiref(t, strings.Count(output, redactedSecretValue) >= 2, "expected env and postgres secrets to be redacted, got %s", output)
 }
 
 func TestAppBackupStatusJSONRedactsDiagnosticAndReceiptSecrets(t *testing.T) {
@@ -211,13 +208,9 @@ func TestAppBackupStatusJSONRedactsDiagnosticAndReceiptSecrets(t *testing.T) {
 		workspaceResetSecret,
 		storageResetSecret,
 	} {
-		if strings.Contains(output, leaked) {
-			t.Fatalf("default backup status JSON leaked %q: %s", leaked, output)
-		}
+		testkit.Requiref(t, !strings.Contains(output, leaked), "default backup status JSON leaked %q: %s", leaked, output)
 	}
-	if strings.Count(output, redactedSecretValue) < 10 {
-		t.Fatalf("expected explicit redaction markers across structured and diagnostic fields: %s", output)
-	}
+	testkit.Requiref(t, strings.Count(output, redactedSecretValue) >= 10, "expected explicit redaction markers across structured and diagnostic fields: %s", output)
 	for _, preserved := range []string{
 		"app_public_123",
 		"runtime_public_123",
@@ -236,9 +229,7 @@ func TestAppBackupStatusJSONRedactsDiagnosticAndReceiptSecrets(t *testing.T) {
 		"credential_record_123",
 		"https://status.example/receipts/receipt_public_123",
 	} {
-		if !strings.Contains(output, preserved) {
-			t.Fatalf("backup status redaction removed non-secret identifier %q: %s", preserved, output)
-		}
+		testkit.Requiref(t, strings.Contains(output, preserved), "backup status redaction removed non-secret identifier %q: %s", preserved, output)
 	}
 }
 
@@ -261,20 +252,14 @@ func TestBackupStatusDiagnosticRedactionCoversCredentialVariantsWithoutRedacting
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			redacted := redactDiagnosticString(test.input)
-			if strings.Contains(redacted, test.secret) {
-				t.Fatalf("credential variant leaked %q in %q", test.secret, redacted)
-			}
-			if !strings.Contains(redacted, redactedSecretValue) {
-				t.Fatalf("credential variant has no redaction marker: %q", redacted)
-			}
+			testkit.Requiref(t, !strings.Contains(redacted, test.secret), "credential variant leaked %q in %q", test.secret, redacted)
+			testkit.Requiref(t, strings.Contains(redacted, redactedSecretValue), "credential variant has no redaction marker: %q", redacted)
 		})
 	}
 
 	structured := `{"receipt_id":"receipt_public_123","token_id":"token_record_123","token_prefix":"tok_public","api_key_id":"api_key_record_123","access_key_id":"access_key_record_123","secret_id":"secret_record_123","credential_id":"credential_record_123","event":"backup.completed","callback_url":"https://status.example/receipts/receipt_public_123","token":"raw-token-secret"}`
 	redacted := redactDiagnosticString(structured)
-	if strings.Contains(redacted, "raw-token-secret") {
-		t.Fatalf("structured token leaked: %s", redacted)
-	}
+	testkit.Requiref(t, !strings.Contains(redacted, "raw-token-secret"), "structured token leaked: %s", redacted)
 	for _, preserved := range []string{
 		"receipt_public_123",
 		"token_record_123",
@@ -286,8 +271,6 @@ func TestBackupStatusDiagnosticRedactionCoversCredentialVariantsWithoutRedacting
 		"backup.completed",
 		"https://status.example/receipts/receipt_public_123",
 	} {
-		if !strings.Contains(redacted, preserved) {
-			t.Fatalf("structured redaction removed non-secret value %q: %s", preserved, redacted)
-		}
+		testkit.Requiref(t, strings.Contains(redacted, preserved), "structured redaction removed non-secret value %q: %s", preserved, redacted)
 	}
 }

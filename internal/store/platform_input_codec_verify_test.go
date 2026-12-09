@@ -10,6 +10,7 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/store/internal/compilerdnsindex"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -45,12 +46,8 @@ func TestExistingCodecInputRechecksPhysicalBytesWithoutBody(t *testing.T) {
 				mock.ExpectCommit()
 			}
 			err = s.EnsurePlatformCompilerInput(snapshot, digest)
-			if (err != nil) != corrupt {
-				t.Fatal("integrity decision", err)
-			}
-			if err = mock.ExpectationsWereMet(); err != nil {
-				t.Fatal(err)
-			}
+			testkit.Require(t, (err != nil) == corrupt, "integrity decision", err)
+			testkit.NoErr(t, mock.ExpectationsWereMet())
 		})
 	}
 }

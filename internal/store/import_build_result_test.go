@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 )
 
 func importBuildFixture(t *testing.T, s *Store) (model.App, model.Operation) {
@@ -29,9 +30,7 @@ func importBuildFixture(t *testing.T, s *Store) (model.App, model.Operation) {
 	op, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeImport, DesiredSpec: &app.Spec, DesiredSource: &source})
 	mustNoErr(t, err)
 	op, claimed, err := s.TryClaimPendingOperation(op.ID)
-	if err != nil || !claimed {
-		t.Fatal(err)
-	}
+	testkit.Require(t, !(err != nil || !claimed), err)
 	return app, op
 }
 
@@ -48,13 +47,9 @@ func testImportBuildResult(t *testing.T, s *Store) {
 	}
 	persisted, err := s.GetOperation(op.ID)
 	mustNoErr(t, err)
-	if persisted.DesiredSpec.Image != spec.Image || persisted.DesiredSource.ResolvedImageRef != source.ResolvedImageRef || persisted.DesiredOriginSource.CommitSHA != source.CommitSHA || persisted.ConfigBaseSpec == nil {
-		t.Fatal("build identity lost after admission failure", persisted)
-	}
+	testkit.Require(t, !(persisted.DesiredSpec.Image != spec.Image || persisted.DesiredSource.ResolvedImageRef != source.ResolvedImageRef || persisted.DesiredOriginSource.CommitSHA != source.CommitSHA || persisted.ConfigBaseSpec == nil), "build identity lost after admission failure", persisted)
 	after, _ := s.GetApp(app.ID)
-	if !reflect.DeepEqual(before.Spec, after.Spec) || !reflect.DeepEqual(before.Source, after.Source) {
-		t.Fatal("saving build changed serving intent")
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(before.Spec, after.Spec) || !reflect.DeepEqual(before.Source, after.Source)), "saving build changed serving intent")
 	if _, err := s.RecordImportBuildResult(op, spec, source, &source); !errors.Is(err, ErrConflict) {
 		t.Fatal("stale worker rewrote terminal result", err)
 	}

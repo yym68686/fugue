@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"reflect"
 	"testing"
 )
@@ -16,13 +17,9 @@ func TestAppCPUResizeLeavesTheDeploymentTemplateUnchanged(t *testing.T) {
 	app.Spec.CPURequestTemplateMilliCores = &cpu
 	app.Spec.Resources.CPUMilliCores = 75
 	after := buildAppDeploymentObject("tenant_example", app, nil, SchedulingConstraints{}, nil)
-	if !reflect.DeepEqual(before, after) {
-		t.Fatal("verified resize changed the Deployment/release template")
-	}
+	testkit.Require(t, reflect.DeepEqual(before, after), "verified resize changed the Deployment/release template")
 	app.Spec.CPURequestTemplateMilliCores = nil
-	if reflect.DeepEqual(before, buildAppDeploymentObject("tenant_example", app, nil, SchedulingConstraints{}, nil)) {
-		t.Fatal("a new release did not fold the effective target")
-	}
+	testkit.Require(t, !reflect.DeepEqual(before, buildAppDeploymentObject("tenant_example", app, nil, SchedulingConstraints{}, nil)), "a new release did not fold the effective target")
 }
 
 func TestAppMemoryResizeLeavesImplicitLimitAndTemplateUnchanged(t *testing.T) {
@@ -33,13 +30,9 @@ func TestAppMemoryResizeLeavesImplicitLimitAndTemplateUnchanged(t *testing.T) {
 		app.Spec.MemoryRequestTemplateMebibytes = &memory
 		app.Spec.Resources.MemoryMebibytes = 96
 		after := buildAppDeploymentObject("tenant_example", app, nil, SchedulingConstraints{}, nil)
-		if !reflect.DeepEqual(before, after) {
-			t.Fatal("memory resize changed release template or implicit limit")
-		}
+		testkit.Require(t, reflect.DeepEqual(before, after), "memory resize changed release template or implicit limit")
 		app.Spec.MemoryRequestTemplateMebibytes = nil
-		if reflect.DeepEqual(before, buildAppDeploymentObject("tenant_example", app, nil, SchedulingConstraints{}, nil)) {
-			t.Fatal("new release did not fold verified memory")
-		}
+		testkit.Require(t, !reflect.DeepEqual(before, buildAppDeploymentObject("tenant_example", app, nil, SchedulingConstraints{}, nil)), "new release did not fold verified memory")
 	}
 }
 
@@ -54,12 +47,8 @@ func TestAppMemoryLimitResizePreservesTheDeploymentTemplate(t *testing.T) {
 		app.Spec.MemoryLimitTemplateMebibytes = &template
 		app.Spec.Resources.MemoryLimitMebibytes = 384
 		after := buildAppDeploymentObject("tenant_example", app, nil, SchedulingConstraints{}, nil)
-		if !reflect.DeepEqual(before, after) {
-			t.Fatal("verified memory limit resize mutated the Deployment template")
-		}
+		testkit.Require(t, reflect.DeepEqual(before, after), "verified memory limit resize mutated the Deployment template")
 		app.Spec.MemoryLimitTemplateMebibytes = nil
-		if reflect.DeepEqual(before, buildAppDeploymentObject("tenant_example", app, nil, SchedulingConstraints{}, nil)) {
-			t.Fatal("new release did not fold the verified memory limit into the template")
-		}
+		testkit.Require(t, !reflect.DeepEqual(before, buildAppDeploymentObject("tenant_example", app, nil, SchedulingConstraints{}, nil)), "new release did not fold the verified memory limit into the template")
 	}
 }

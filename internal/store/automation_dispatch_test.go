@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestAutomationActionDispatchPostgresIsIdempotentAndFenced(t *testing.T) {
@@ -21,17 +22,13 @@ func TestAutomationActionDispatchPostgresIsIdempotentAndFenced(t *testing.T) {
 	dispatch := testAutomationActionDispatch(intent, now)
 	created, wasCreated, err := stateStore.CreateAutomationActionDispatch(dispatch)
 	mustNoErr(t, err)
-	if !wasCreated || created.FencingToken != 1 ||
+	testkit.Requiref(t, !(!wasCreated || created.FencingToken != 1 ||
 		created.Version != 1 ||
-		created.Status != model.AutomationActionDispatchStatusReady {
-		t.Fatalf("unexpected dispatch create: %+v created=%t", created, wasCreated)
-	}
+		created.Status != model.AutomationActionDispatchStatusReady), "unexpected dispatch create: %+v created=%t", created, wasCreated)
 
 	reused, wasCreated, err := stateStore.CreateAutomationActionDispatch(dispatch)
 	mustNoErr(t, err)
-	if wasCreated || reused.ID != created.ID || reused.FencingToken != created.FencingToken {
-		t.Fatalf("dispatch was not idempotently reused: first=%+v second=%+v created=%t", created, reused, wasCreated)
-	}
+	testkit.Requiref(t, !(wasCreated || reused.ID != created.ID || reused.FencingToken != created.FencingToken), "dispatch was not idempotently reused: first=%+v second=%+v created=%t", created, reused, wasCreated)
 
 	// Database provisioning and test scheduling take real time. Anchor the
 	// simulated execution clock on the created record, not the input fixture.
@@ -43,10 +40,8 @@ func TestAutomationActionDispatchPostgresIsIdempotentAndFenced(t *testing.T) {
 		10*time.Second,
 	)
 	mustNoErr(t, err)
-	if !didClaim || claimed.Status != model.AutomationActionDispatchStatusClaimed ||
-		claimed.FencingToken != 2 || claimed.Version != 2 {
-		t.Fatalf("unexpected claimed dispatch: %+v claimed=%t", claimed, didClaim)
-	}
+	testkit.Requiref(t, !(!didClaim || claimed.Status != model.AutomationActionDispatchStatusClaimed ||
+		claimed.FencingToken != 2 || claimed.Version != 2), "unexpected claimed dispatch: %+v claimed=%t", claimed, didClaim)
 	if _, didClaim, err := stateStore.ClaimAutomationActionDispatch(
 		created.ID,
 		"executor-b",
@@ -73,9 +68,7 @@ func TestAutomationActionDispatchPostgresIsIdempotentAndFenced(t *testing.T) {
 		10*time.Second,
 	)
 	mustNoErr(t, err)
-	if !didClaim || reclaimed.FencingToken != 3 || reclaimed.Version != 3 {
-		t.Fatalf("unexpected reclaimed dispatch: %+v claimed=%t", reclaimed, didClaim)
-	}
+	testkit.Requiref(t, !(!didClaim || reclaimed.FencingToken != 3 || reclaimed.Version != 3), "unexpected reclaimed dispatch: %+v claimed=%t", reclaimed, didClaim)
 	if err := stateStore.ValidateAutomationActionDispatchFence(
 		claimed.ID,
 		claimed.FencingToken,
@@ -95,9 +88,7 @@ func TestAutomationActionDispatchPostgresIsIdempotentAndFenced(t *testing.T) {
 
 	got, err := stateStore.GetAutomationActionDispatch(created.ID, tenant.ID, false)
 	mustNoErr(t, err)
-	if got.LeaseOwner != "executor-b" || got.ProjectID != project.ID || got.Scope.ID != app.ID {
-		t.Fatalf("dispatch identity changed: %+v", got)
-	}
+	testkit.Requiref(t, !(got.LeaseOwner != "executor-b" || got.ProjectID != project.ID || got.Scope.ID != app.ID), "dispatch identity changed: %+v", got)
 	listed, err := stateStore.ListAutomationActionDispatches(AutomationActionDispatchFilter{
 		TenantID:  tenant.ID,
 		ProjectID: project.ID,
@@ -105,9 +96,7 @@ func TestAutomationActionDispatchPostgresIsIdempotentAndFenced(t *testing.T) {
 		Limit:     10,
 	})
 	mustNoErr(t, err)
-	if len(listed) != 1 || listed[0].ID != created.ID {
-		t.Fatalf("unexpected dispatch list: %+v", listed)
-	}
+	testkit.Requiref(t, !(len(listed) != 1 || listed[0].ID != created.ID), "unexpected dispatch list: %+v", listed)
 }
 
 func TestAutomationActionDispatchPostgresRejectsStaleIntentAndExpires(t *testing.T) {
@@ -142,11 +131,9 @@ func TestAutomationActionDispatchPostgresRejectsStaleIntentAndExpires(t *testing
 	}
 	got, err := stateStore.GetAutomationActionDispatch(created.ID, intent.TenantID, false)
 	mustNoErr(t, err)
-	if got.Status != model.AutomationActionDispatchStatusExpired ||
+	testkit.Requiref(t, !(got.Status != model.AutomationActionDispatchStatusExpired ||
 		got.CompletedAt == nil ||
-		!got.CompletedAt.Equal(expiryCheck) {
-		t.Fatalf("expired dispatch state=%+v, want terminal timestamp", got)
-	}
+		!got.CompletedAt.Equal(expiryCheck)), "expired dispatch state=%+v, want terminal timestamp", got)
 }
 
 func TestAutomationActionDispatchCreateRejectsUnsafeReadyOverrideAndKeepsFirstDecision(t *testing.T) {
@@ -170,18 +157,14 @@ func TestAutomationActionDispatchCreateRejectsUnsafeReadyOverrideAndKeepsFirstDe
 	first := testAutomationActionDispatch(intent, now)
 	first.SafetyDecision.GeneratedAt = now
 	created, createdNew, err := stateStore.CreateAutomationActionDispatch(first)
-	if err != nil || !createdNew {
-		t.Fatalf("create first decision: created=%t err=%v", createdNew, err)
-	}
+	testkit.Requiref(t, !(err != nil || !createdNew), "create first decision: created=%t err=%v", createdNew, err)
 	replay := first
 	replay.SafetyDecision.GeneratedAt = now.Add(time.Second)
 	replay.SafetyDecision.ExpiresAt = automationDispatchTestTimePtr(now.Add(2 * time.Minute))
 	reused, reusedNew, err := stateStore.CreateAutomationActionDispatch(replay)
 	mustNoErr(t, err)
-	if reusedNew || reused.ID != created.ID ||
-		!reused.SafetyDecision.GeneratedAt.Equal(created.SafetyDecision.GeneratedAt) {
-		t.Fatalf("first durable decision was not retained: created=%+v reused=%+v new=%t", created, reused, reusedNew)
-	}
+	testkit.Requiref(t, !(reusedNew || reused.ID != created.ID ||
+		!reused.SafetyDecision.GeneratedAt.Equal(created.SafetyDecision.GeneratedAt)), "first durable decision was not retained: created=%+v reused=%+v new=%t", created, reused, reusedNew)
 }
 
 func TestAutomationActionDispatchCreateRejectsUnknownStateAndUnboundedSafetyTTL(t *testing.T) {
@@ -225,23 +208,19 @@ func TestCloneActionSafetyDecisionPreservesIndependentMaps(t *testing.T) {
 		},
 	}
 	cloned := cloneActionSafetyDecision(original)
-	if cloned.EvidenceStates["app_readiness"] != model.InvariantEvidenceStatePass ||
+	testkit.Requiref(t, !(cloned.EvidenceStates["app_readiness"] != model.InvariantEvidenceStatePass ||
 		cloned.BlastRadius.Before["app-a"] != 2 ||
 		cloned.BlastRadius.After["app-a"] != 1 ||
-		cloned.BlastRadius.Violations["app-a"] != "preserve one healthy replica" {
-		t.Fatalf("cloned safety decision lost map content: %+v", cloned)
-	}
+		cloned.BlastRadius.Violations["app-a"] != "preserve one healthy replica"), "cloned safety decision lost map content: %+v", cloned)
 
 	cloned.EvidenceStates["app_readiness"] = model.InvariantEvidenceStateFail
 	cloned.BlastRadius.Before["app-a"] = 99
 	cloned.BlastRadius.After["app-a"] = 98
 	cloned.BlastRadius.Violations["app-a"] = "changed"
-	if original.EvidenceStates["app_readiness"] != model.InvariantEvidenceStatePass ||
+	testkit.Requiref(t, !(original.EvidenceStates["app_readiness"] != model.InvariantEvidenceStatePass ||
 		original.BlastRadius.Before["app-a"] != 2 ||
 		original.BlastRadius.After["app-a"] != 1 ||
-		original.BlastRadius.Violations["app-a"] != "preserve one healthy replica" {
-		t.Fatalf("mutating cloned safety decision changed the source: %+v", original)
-	}
+		original.BlastRadius.Violations["app-a"] != "preserve one healthy replica"), "mutating cloned safety decision changed the source: %+v", original)
 }
 
 func testAutomationActionDispatch(

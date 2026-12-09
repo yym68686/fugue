@@ -12,6 +12,7 @@ import (
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestManagedPostgresPlacementRequestUsesRuntimeTarget(t *testing.T) {
@@ -21,9 +22,7 @@ func TestManagedPostgresPlacementRequestUsesRuntimeTarget(t *testing.T) {
 		Resources:        &model.ResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 1024},
 		RuntimeResources: &model.ResourceSpec{CPUMilliCores: 150, MemoryMebibytes: 640},
 	})
-	if request.cpuMilli != 150 || request.memoryBytes != 640*1024*1024 {
-		t.Fatalf("expected runtime target placement request, got %+v", request)
-	}
+	testkit.Requiref(t, !(request.cpuMilli != 150 || request.memoryBytes != 640*1024*1024), "expected runtime target placement request, got %+v", request)
 }
 
 func TestManagedPostgresPlacementUsesCPUOnlyAsRankingWeight(t *testing.T) {
@@ -35,9 +34,7 @@ func TestManagedPostgresPlacementUsesCPUOnlyAsRankingWeight(t *testing.T) {
 		allocatableMemoryBytes: 4 * 1024 * 1024 * 1024,
 	}
 	request := managedSharedNodeRequests{cpuMilli: 500, memoryBytes: 512 * 1024 * 1024}
-	if !candidate.fits(request) {
-		t.Fatal("expected CPU request pressure not to eliminate an otherwise safe postgres placement candidate")
-	}
+	testkit.Require(t, candidate.fits(request), "expected CPU request pressure not to eliminate an otherwise safe postgres placement candidate")
 }
 
 func TestKubePodRequestsMatchesRestartableInitSchedulingSemantics(t *testing.T) {
@@ -69,15 +66,9 @@ func TestKubePodRequestsMatchesRestartableInitSchedulingSemantics(t *testing.T) 
 	}
 
 	request := kubePodRequests(pod)
-	if request.cpuMilli != 325 {
-		t.Fatalf("expected init-stage CPU peak of 325m, got %dm", request.cpuMilli)
-	}
-	if request.memoryBytes != 800*1024*1024 {
-		t.Fatalf("expected init-stage memory peak of 800Mi, got %d", request.memoryBytes)
-	}
-	if request.ephemeralBytes != 107*1024*1024 {
-		t.Fatalf("expected later init-stage ephemeral peak of 107Mi, got %d", request.ephemeralBytes)
-	}
+	testkit.Requiref(t, request.cpuMilli == 325, "expected init-stage CPU peak of 325m, got %dm", request.cpuMilli)
+	testkit.Requiref(t, request.memoryBytes == 800*1024*1024, "expected init-stage memory peak of 800Mi, got %d", request.memoryBytes)
+	testkit.Requiref(t, request.ephemeralBytes == 107*1024*1024, "expected later init-stage ephemeral peak of 107Mi, got %d", request.ephemeralBytes)
 
 	deployment := kubeDeployment{}
 	deployment.Spec.Template.Spec.Containers = pod.Spec.Containers
@@ -107,9 +98,7 @@ func TestManagedReadyAppNodesByNodeKeepsOnlyServingPods(t *testing.T) {
 	other.Metadata.Name = "other-app-abc"
 
 	got := managedReadyAppNodesByNode(app, []kubePod{ready, pending, deleted, other})
-	if len(got) != 1 {
-		t.Fatalf("expected one serving app node, got %#v", got)
-	}
+	testkit.Requiref(t, len(got) == 1, "expected one serving app node, got %#v", got)
 	if _, ok := got["node-a"]; !ok {
 		t.Fatalf("expected node-a serving app pin, got %#v", got)
 	}

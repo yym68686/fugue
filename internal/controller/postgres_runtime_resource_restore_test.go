@@ -11,6 +11,7 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestPostgresRuntimeRestoreSourceEvidence(t *testing.T) {
@@ -160,9 +161,7 @@ func TestReconcilePostgresRuntimeRestoreQueuesOnlySafeVerifiedTarget(t *testing.
 			probeCalls := 0
 			s.managedPostgresResizePreflightProbe = func(_ context.Context, _ *kubeClient, probeNS string, _ model.AppPostgresSpec, live managedPostgresResizeSnapshot) error {
 				probeCalls++
-				if probeNS != ns || live.Cluster.Metadata.UID != f.snapshot.Cluster.Metadata.UID || live.Observation.PodUID != o.PodUID {
-					t.Fatalf("preflight did not probe the expected primary: namespace=%q cluster=%q pod=%q", probeNS, live.Cluster.Metadata.UID, live.Observation.PodUID)
-				}
+				testkit.Requiref(t, !(probeNS != ns || live.Cluster.Metadata.UID != f.snapshot.Cluster.Metadata.UID || live.Observation.PodUID != o.PodUID), "preflight did not probe the expected primary: namespace=%q cluster=%q pod=%q", probeNS, live.Cluster.Metadata.UID, live.Observation.PodUID)
 				if name == "probe blocked" {
 					return errors.New("connection refused")
 				}
@@ -186,10 +185,8 @@ func TestReconcilePostgresRuntimeRestoreQueuesOnlySafeVerifiedTarget(t *testing.
 					t.Fatal("duplicate restoration queued")
 				}
 				ops, err := state.ListActiveOperations()
-				if err != nil || probeCalls != 1 || len(ops) != 1 || ops[0].RequestedByID != postgresRuntimeRestoreActor(f.snapshot, resize.ID) ||
-					*ops[0].DesiredSpec.Postgres.RuntimeResources != target {
-					t.Fatalf("unexpected active restore: %+v, probe calls=%d, err=%v", ops, probeCalls, err)
-				}
+				testkit.Requiref(t, !(err != nil || probeCalls != 1 || len(ops) != 1 || ops[0].RequestedByID != postgresRuntimeRestoreActor(f.snapshot, resize.ID) ||
+					*ops[0].DesiredSpec.Postgres.RuntimeResources != target), "unexpected active restore: %+v, probe calls=%d, err=%v", ops, probeCalls, err)
 			}
 		})
 	}
@@ -219,9 +216,7 @@ func TestPostgresRuntimeRestoreLostResponseRequiresExactIntent(t *testing.T) {
 				o.DesiredResources.Requests["cpu"] = "30m"
 			}
 			err = validatePostgresResizeAcceptedIntent(&base, ev, f.snapshot, target)
-			if (err == nil) != (change == "none") {
-				t.Fatalf("unexpected lost-response recovery: %v", err)
-			}
+			testkit.Requiref(t, (err == nil) == (change == "none"), "unexpected lost-response recovery: %v", err)
 		})
 	}
 }

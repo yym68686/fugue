@@ -23,6 +23,7 @@ import (
 	"fugue/internal/routeartifact"
 	"fugue/internal/routeprobe"
 	"fugue/internal/routeproof"
+	"fugue/internal/testkit"
 	"fugue/internal/trafficbinding"
 )
 
@@ -34,9 +35,7 @@ func TestHostedWorkerIndependentSelectionOnWireAndRestart(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	digest := func(v any) string {
 		d, e := pc.Digest(v)
-		if e != nil {
-			t.Fatal(e)
-		}
+		testkit.Require(t, e == nil, e)
 		return d
 	}
 	d := digest("base")
@@ -94,18 +93,14 @@ func TestHostedWorkerIndependentSelectionOnWireAndRestart(t *testing.T) {
 				prepare = p.Decision
 			} else {
 				k, e := v.PartKey(part)
-				if e != nil {
-					t.Fatal(e)
-				}
+				testkit.Require(t, e == nil, e)
 				p.PriorParts = map[string]string{k: oldPart}
 			}
 			if i == 2 {
 				p.SkippedForwardFrom = prepare
 			}
 			wire, e := routeartifact.SignHostedPacket(p, keys, now)
-			if e != nil {
-				t.Fatal(e)
-			}
+			testkit.Require(t, e == nil, e)
 			out = append(out, wire)
 			prev, oldPart = p.Decision, part.ContentDigest
 		}
@@ -121,9 +116,7 @@ func TestHostedWorkerIndependentSelectionOnWireAndRestart(t *testing.T) {
 	}
 	pem, key := testCaddyTLSKeyPair(t, "*.fixture.test")
 	cert, e := tls.X509KeyPair([]byte(pem), []byte(key))
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	roots := x509.NewCertPool()
 	roots.AppendCertsFromPEM([]byte(pem))
 	var live http.Handler = s.ProxyHandler()
@@ -146,9 +139,7 @@ func TestHostedWorkerIndependentSelectionOnWireAndRestart(t *testing.T) {
 	get := func(host, path, want string, code int) {
 		t.Helper()
 		resp, e := cl.Get("https://" + host + path)
-		if e != nil {
-			t.Fatal(e)
-		}
+		testkit.Require(t, e == nil, e)
 		defer resp.Body.Close()
 		body, _ := io.ReadAll(resp.Body)
 		if resp.StatusCode != code || (code == 200 && string(body) != want+" "+path) || len(resp.TLS.VerifiedChains) == 0 || !reflect.DeepEqual(resp.TLS.PeerCertificates[0].Raw, cert.Certificate[0]) {
@@ -188,9 +179,7 @@ func TestHostedWorkerIndependentSelectionOnWireAndRestart(t *testing.T) {
 			req.Header.Set(routeproof.HostedDecisionHeader, decision)
 		}
 		resp, e := cl.Do(req)
-		if e != nil {
-			t.Fatal(e)
-		}
+		testkit.Require(t, e == nil, e)
 		resp.Body.Close()
 		return resp
 	}
@@ -205,9 +194,7 @@ func TestHostedWorkerIndependentSelectionOnWireAndRestart(t *testing.T) {
 	}
 	rp, e := routeprobe.ParseHostedResponse(resp, strings.Repeat("b", 32), phasesA[1].Generation, time.Now())
 	want, _ := routeproof.Digest(route(a, "/one", oldB))
-	if e != nil || rp.Digest != want || rp.TrafficRelease != nil || rp.Kind != "hosted-route" {
-		t.Fatal("scoped proof", e, rp)
-	}
+	testkit.Require(t, !(e != nil || rp.Digest != want || rp.TrafficRelease != nil || rp.Kind != "hosted-route"), "scoped proof", e, rp)
 	s.Config.CaddyListenAddr = endpoint.Listener.Addr().String()
 	payload := platformTLSCandidatePayload{Certificates: []pc.TLSIntent{{Hostname: a, AppID: "shared", TenantID: firstA.TenantID, Policy: model.EdgeRouteTLSPolicyCustomDomain}}, Policy: pc.PolicySnapshot{TLSReadiness: &pc.ReadinessProbePolicy{ProbeIntervalSeconds: 30, ProbeTimeoutSeconds: 2, FactFreshnessSeconds: 60, MaxProbes: 16, MaxConcurrency: 2}}}
 	p := s.hostedRoutes[a].packet
@@ -257,7 +244,5 @@ func TestHostedWorkerIndependentSelectionOnWireAndRestart(t *testing.T) {
 	}
 	check("old-a", "old-a", "shared-v2")
 	got, _ := s.Bundle()
-	if digest(got) != original {
-		t.Fatal("rewrote signed group or TLS ownership")
-	}
+	testkit.Require(t, digest(got) == original, "rewrote signed group or TLS ownership")
 }

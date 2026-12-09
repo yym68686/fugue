@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestManagedAppLiveGuardRecoversVerifiedServingScheduling(t *testing.T) {
@@ -35,9 +36,7 @@ func TestManagedAppLiveGuardRecoversVerifiedServingScheduling(t *testing.T) {
 			managed := managedAppLiveGuardObject(t, current, storedScheduling)
 			svc := &Service{Renderer: runtime.Renderer{}}
 			live, found := svc.expectedManagedAppDeployment(svc.Renderer.PrepareApp(current), liveScheduling)
-			if !found {
-				t.Fatal("expected live deployment")
-			}
+			testkit.Require(t, found, "expected live deployment")
 			managedAppLiveGuardMarkReady(&live, 1)
 			managed.Status = runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseError, ReadyReplicas: 1, CurrentReleaseKey: live.Metadata.Annotations[runtime.FugueAnnotationReleaseKey]}
 			if tc.alter != nil {
@@ -54,13 +53,9 @@ func TestManagedAppLiveGuardRecoversVerifiedServingScheduling(t *testing.T) {
 				}
 			} else {
 				mustNoErr(t, err)
-				if prepared.Spec.Image != desired.Spec.Image || prepared.Spec.RolloutIntent != model.AppRolloutIntentOnlineImageUpdate {
-					t.Fatalf("unexpected prepared rollout: image=%s intent=%s", prepared.Spec.Image, prepared.Spec.RolloutIntent)
-				}
+				testkit.Requiref(t, !(prepared.Spec.Image != desired.Spec.Image || prepared.Spec.RolloutIntent != model.AppRolloutIntentOnlineImageUpdate), "unexpected prepared rollout: image=%s intent=%s", prepared.Spec.Image, prepared.Spec.RolloutIntent)
 			}
-			if writes != 0 {
-				t.Fatalf("preflight must remain read-only: %d writes", writes)
-			}
+			testkit.Requiref(t, writes == 0, "preflight must remain read-only: %d writes", writes)
 		})
 	}
 }
@@ -73,9 +68,7 @@ func TestManagedAppLiveGuardRecoversCommittedSpecAfterPreApplyFailure(t *testing
 	mustNoErr(t, err)
 	svc := &Service{Store: state, Renderer: runtime.Renderer{}}
 	live, found := svc.expectedManagedAppDeployment(svc.Renderer.PrepareApp(app), runtime.SchedulingConstraints{})
-	if !found {
-		t.Fatal("expected live deployment")
-	}
+	testkit.Require(t, found, "expected live deployment")
 	managedAppLiveGuardMarkReady(&live, 1)
 	failed := app
 	failed.Spec.Image = "registry.example/live-guard:failed"
@@ -87,9 +80,7 @@ func TestManagedAppLiveGuardRecoversCommittedSpecAfterPreApplyFailure(t *testing
 	client := managedAppLiveGuardClient(t, managed, live, true, true, nil)
 	prepared, err := svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), client, managed.Metadata.Namespace, managed, desired, model.OperationTypeDeploy, managed.Spec.Scheduling)
 	mustNoErr(t, err)
-	if prepared.Spec.Image != desired.Spec.Image {
-		t.Fatal("desired repair was not retained")
-	}
+	testkit.Require(t, prepared.Spec.Image == desired.Spec.Image, "desired repair was not retained")
 	// A durable spec that cannot reproduce the serving key is not proof.
 	live.Metadata.Annotations[runtime.FugueAnnotationReleaseKey] = "unknown"
 	live.Spec.Template.Metadata.Annotations[runtime.FugueAnnotationReleaseKey] = "unknown"

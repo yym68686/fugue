@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestGetSourceUploadReturnsMetadataAndReferences(t *testing.T) {
@@ -64,9 +65,7 @@ func TestGetSourceUploadReturnsMetadataAndReferences(t *testing.T) {
 		SourceUpload model.SourceUploadInspection `json:"source_upload"`
 	}
 	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
-	if response.SourceUpload.Upload.ID != upload.ID {
-		t.Fatalf("expected upload id %q, got %q", upload.ID, response.SourceUpload.Upload.ID)
-	}
+	testkit.Requiref(t, response.SourceUpload.Upload.ID == upload.ID, "expected upload id %q, got %q", upload.ID, response.SourceUpload.Upload.ID)
 	if len(response.SourceUpload.References) != 1 {
 		t.Fatalf("expected 1 upload reference, got %+v", response.SourceUpload.References)
 	}

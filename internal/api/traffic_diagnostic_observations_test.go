@@ -11,6 +11,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
+	"fugue/internal/testkit"
 )
 
 func TestTrafficFailureReceiptsBoundedPrivateAndIndependent(t *testing.T) {
@@ -28,13 +29,9 @@ func TestTrafficFailureReceiptsBoundedPrivateAndIndependent(t *testing.T) {
 	}
 	r := trafficConvergenceObservation(set, binding, status)
 	r.Stage = "required consumers have not converged for edge_route_bundle"
-	if len(r.Assessments) != trafficAssessmentLimit || r.Omitted != 3 || r.Unexpected != 1 || r.Publication.FencingToken != 9 || r.Revision != 8 {
-		t.Fatal("same-read assessment bounds lost", r)
-	}
+	testkit.Require(t, !(len(r.Assessments) != trafficAssessmentLimit || r.Omitted != 3 || r.Unexpected != 1 || r.Publication.FencingToken != 9 || r.Revision != 8), "same-read assessment bounds lost", r)
 	row := r.Assessments[0]
-	if len(row.Reasons) != 4 || row.Reasons[0] != "heartbeat_stale" || row.Reasons[1] != "publication_mismatch" || row.Fence != 7 || row.Generation != 42 || row.FreshUntil != now || !row.Observed {
-		t.Fatal("assessment evidence lost", row)
-	}
+	testkit.Require(t, !(len(row.Reasons) != 4 || row.Reasons[0] != "heartbeat_stale" || row.Reasons[1] != "publication_mismatch" || row.Fence != 7 || row.Generation != 42 || row.FreshUntil != now || !row.Observed), "assessment evidence lost", row)
 	// Returned evidence cannot retain mutable consumer facts or bindings.
 	status.Assessments[0].Observed.FencingToken = 100
 	status.Assessments[0].Reasons[0] = "changed"
@@ -46,9 +43,7 @@ func TestTrafficFailureReceiptsBoundedPrivateAndIndependent(t *testing.T) {
 	}
 	first := s.captureSnapshot().(map[string]any)["traffic_failures"].(map[string]any)
 	rows := first["receipts"].([]trafficDiagnosticFailure)
-	if len(rows) != 1 || rows[0].Assessments[0].Fence != 7 || rows[0].Publication.FencingToken != 9 || first["total"] != uint64(1) {
-		t.Fatal("unrelated captures displaced or mutated traffic evidence", first)
-	}
+	testkit.Require(t, !(len(rows) != 1 || rows[0].Assessments[0].Fence != 7 || rows[0].Publication.FencingToken != 9 || first["total"] != uint64(1)), "unrelated captures displaced or mutated traffic evidence", first)
 	var wg sync.WaitGroup
 	for range 4 {
 		wg.Go(func() {
@@ -60,23 +55,17 @@ func TestTrafficFailureReceiptsBoundedPrivateAndIndependent(t *testing.T) {
 	}
 	wg.Wait()
 	last := s.captureSnapshot().(map[string]any)["traffic_failures"].(map[string]any)
-	if len(last["receipts"].([]trafficDiagnosticFailure)) != trafficFailureLimit || last["total"] != uint64(33) || last["evicted"] != uint64(33-trafficFailureLimit) || rows[0].Sequence != 1 {
-		t.Fatal("retention budget, accounting or detached snapshot violated", last)
-	}
+	testkit.Require(t, !(len(last["receipts"].([]trafficDiagnosticFailure)) != trafficFailureLimit || last["total"] != uint64(33) || last["evicted"] != uint64(33-trafficFailureLimit) || rows[0].Sequence != 1), "retention budget, accounting or detached snapshot violated", last)
 	raw, err := json.Marshal(last)
 	if err != nil || len(raw) > 128<<10 || strings.Contains(string(raw), "private-") {
 		t.Fatal("private values or oversized receipts", len(raw), err)
 	}
-	if trafficDiagnosticState("private-state") != "unrecognized" || trafficDiagnosticReason("private-reason") != "unrecognized" {
-		t.Fatal("unrecognized values were retained")
-	}
+	testkit.Require(t, !(trafficDiagnosticState("private-state") != "unrecognized" || trafficDiagnosticReason("private-reason") != "unrecognized"), "unrecognized values were retained")
 }
 
 func TestTrafficFailureReceiptsPreserveMissingEvidenceAndEmptyRequiredSet(t *testing.T) {
 	r := trafficConvergenceObservation(model.PlatformExpectedConsumerSet{}, nil, model.PlatformConsumerConvergenceStatus{
 		Assessments: []model.PlatformConsumerEvidenceAssessment{{ConsumerID: "missing", State: model.InvariantEvidenceStateUnknown, Reasons: []string{"consumer heartbeat is missing"}}},
 	})
-	if r.Publication != nil || len(r.Assessments) != 1 || r.Assessments[0].Observed || r.Required != 0 || r.Passing != 0 || !r.Assessments[0].HeartbeatAt.IsZero() || r.Assessments[0].Reasons[0] != "heartbeat_missing" {
-		t.Fatal("missing evidence was fabricated", r)
-	}
+	testkit.Require(t, !(r.Publication != nil || len(r.Assessments) != 1 || r.Assessments[0].Observed || r.Required != 0 || r.Passing != 0 || !r.Assessments[0].HeartbeatAt.IsZero() || r.Assessments[0].Reasons[0] != "heartbeat_missing"), "missing evidence was fabricated", r)
 }

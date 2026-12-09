@@ -14,6 +14,7 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestDisabledMigrationCutoverRequiresQuiescentTarget(t *testing.T) {
@@ -85,9 +86,7 @@ func TestDisabledMigrationCutoverRequiresQuiescentTarget(t *testing.T) {
 			}
 			namespace := runtime.NamespaceForTenant(app.TenantID)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method != http.MethodGet {
-					t.Errorf("cutover verification mutated Kubernetes: %s", r.Method)
-				}
+				testkit.Checkf(t, r.Method == http.MethodGet, "cutover verification mutated Kubernetes: %s", r.Method)
 				w.Header().Set("Content-Type", "application/json")
 				switch r.URL.Path {
 				case "/api/v1/namespaces/kube-system":
@@ -134,13 +133,9 @@ func TestDisabledMigrationCutoverRequiresQuiescentTarget(t *testing.T) {
 				return
 			}
 			mustNoErr(t, err)
-			if ledger.EndpointRequired || ledger.EndpointStatus != model.AppMigrationEvidenceNotApplicable || ledger.PhysicalReplicas == nil || *ledger.PhysicalReplicas != 0 || !ledger.OldArtifactsProtected {
-				t.Fatalf("unsafe disabled cutover: %+v", ledger)
-			}
+			testkit.Requiref(t, !(ledger.EndpointRequired || ledger.EndpointStatus != model.AppMigrationEvidenceNotApplicable || ledger.PhysicalReplicas == nil || *ledger.PhysicalReplicas != 0 || !ledger.OldArtifactsProtected), "unsafe disabled cutover: %+v", ledger)
 			persisted, found, err := state.LatestAppMigrationLedger(op.ID)
-			if err != nil || !found || persisted.CutoverStatus != model.AppMigrationCutoverVerified {
-				t.Fatalf("cutover proof not persisted: %+v %v", persisted, err)
-			}
+			testkit.Requiref(t, !(err != nil || !found || persisted.CutoverStatus != model.AppMigrationCutoverVerified), "cutover proof not persisted: %+v %v", persisted, err)
 		})
 	}
 }
@@ -176,9 +171,7 @@ func TestMigrationTargetImageReplicationRequiresTargetScopedEvidence(t *testing.
 	t.Parallel()
 	svc, app, op, imageRef := migrationImageEvidenceFixture(t, true)
 	verified, reason, err := svc.verifyMigrationTargetImageReplication(context.Background(), app, op, imageRef, "", true)
-	if err != nil || verified || reason == "" {
-		t.Fatalf("source image evidence must not verify target replication: verified=%v reason=%q err=%v", verified, reason, err)
-	}
+	testkit.Requiref(t, !(err != nil || verified || reason == ""), "source image evidence must not verify target replication: verified=%v reason=%q err=%v", verified, reason, err)
 
 	now := time.Now().UTC()
 	if _, err := svc.Store.UpsertImageLocation(model.ImageLocation{
@@ -188,22 +181,16 @@ func TestMigrationTargetImageReplicationRequiresTargetScopedEvidence(t *testing.
 		t.Fatalf("record target image location: %v", err)
 	}
 	verified, reason, err = svc.verifyMigrationTargetImageReplication(context.Background(), app, op, imageRef, "", true)
-	if err != nil || !verified || reason == "" {
-		t.Fatalf("fresh target image evidence must verify replication: verified=%v reason=%q err=%v", verified, reason, err)
-	}
+	testkit.Requiref(t, !(err != nil || !verified || reason == ""), "fresh target image evidence must verify replication: verified=%v reason=%q err=%v", verified, reason, err)
 }
 
 func TestMigrationTargetImageReplicationRequiresPreflightOutsideStrictStore(t *testing.T) {
 	t.Parallel()
 	svc, app, op, imageRef := migrationImageEvidenceFixture(t, false)
 	verified, reason, err := svc.verifyMigrationTargetImageReplication(context.Background(), app, op, imageRef, "", false)
-	if err != nil || verified || reason == "" {
-		t.Fatalf("missing target preflight must block fallback cutover: verified=%v reason=%q err=%v", verified, reason, err)
-	}
+	testkit.Requiref(t, !(err != nil || verified || reason == ""), "missing target preflight must block fallback cutover: verified=%v reason=%q err=%v", verified, reason, err)
 	verified, reason, err = svc.verifyMigrationTargetImageReplication(context.Background(), app, op, imageRef, "", true)
-	if err != nil || !verified || reason == "" {
-		t.Fatalf("successful target preflight must permit fallback cutover: verified=%v reason=%q err=%v", verified, reason, err)
-	}
+	testkit.Requiref(t, !(err != nil || !verified || reason == ""), "successful target preflight must permit fallback cutover: verified=%v reason=%q err=%v", verified, reason, err)
 }
 
 func TestMigrationTargetImageReplicationUsesAppliedSchedulingNode(t *testing.T) {
@@ -221,9 +208,7 @@ func TestMigrationTargetImageReplicationUsesAppliedSchedulingNode(t *testing.T) 
 	verified, reason, err := svc.verifyMigrationTargetImageReplication(
 		context.Background(), app, op, imageRef, "node-de", true,
 	)
-	if err != nil || !verified || reason == "" {
-		t.Fatalf("applied target scheduling node must verify replication: verified=%v reason=%q err=%v", verified, reason, err)
-	}
+	testkit.Requiref(t, !(err != nil || !verified || reason == ""), "applied target scheduling node must verify replication: verified=%v reason=%q err=%v", verified, reason, err)
 }
 
 func TestMigrationReplicaCountExcludesPreviousRevision(t *testing.T) {
@@ -248,13 +233,9 @@ func TestSourceClusterIDForMigrationRequiresAuthoritativeRuntimeIdentity(t *test
 
 	op.SourceRuntimeID = model.DefaultManagedRuntimeID
 	clusterID, err := svc.sourceClusterIDForMigration(op, "managed-cluster")
-	if err != nil || clusterID != "managed-cluster" {
-		t.Fatalf("managed source should use the controller's live Kubernetes identity: cluster=%q err=%v", clusterID, err)
-	}
+	testkit.Requiref(t, !(err != nil || clusterID != "managed-cluster"), "managed source should use the controller's live Kubernetes identity: cluster=%q err=%v", clusterID, err)
 
 	op.SourceRuntimeID = op.TargetRuntimeID
 	clusterID, err = svc.sourceClusterIDForMigration(op, "target-cluster")
-	if err != nil || clusterID != "target-cluster" {
-		t.Fatalf("same-runtime migration should use the observed target identity: cluster=%q err=%v", clusterID, err)
-	}
+	testkit.Requiref(t, !(err != nil || clusterID != "target-cluster"), "same-runtime migration should use the observed target identity: cluster=%q err=%v", clusterID, err)
 }

@@ -9,6 +9,7 @@ import (
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestSyncAppImageReturnsActiveOperationWhenTrackedDigestMatchesDesiredSource(t *testing.T) {
@@ -30,21 +31,13 @@ func TestSyncAppImageReturnsActiveOperationWhenTrackedDigestMatchesDesiredSource
 
 	var response appImageSyncResponse
 	mustDecodeJSON(t, recorder, &response)
-	if !response.AlreadyCurrent {
-		t.Fatal("expected sync response to remain already_current")
-	}
-	if !response.RolloutPending {
-		t.Fatal("expected sync response to mark rollout pending")
-	}
+	testkit.Require(t, response.AlreadyCurrent, "expected sync response to remain already_current")
+	testkit.Require(t, response.RolloutPending, "expected sync response to mark rollout pending")
 	if response.Operation == nil || response.Operation.ID != deployOp.ID {
 		t.Fatalf("expected active deploy operation %s, got %+v", deployOp.ID, response.Operation)
 	}
-	if response.Digest != digest {
-		t.Fatalf("expected digest %q, got %q", digest, response.Digest)
-	}
-	if strings.Contains(strings.ToLower(response.Message), "already deployed") {
-		t.Fatalf("message must not claim deployment completed, got %q", response.Message)
-	}
+	testkit.Requiref(t, response.Digest == digest, "expected digest %q, got %q", digest, response.Digest)
+	testkit.Requiref(t, !strings.Contains(strings.ToLower(response.Message), "already deployed"), "message must not claim deployment completed, got %q", response.Message)
 }
 
 func TestGetAppImageTrackingHistoryReturnsRecordedChecks(t *testing.T) {
@@ -86,9 +79,7 @@ func TestGetAppImageTrackingDiagnosisResolvesRemoteDigest(t *testing.T) {
 	if response.Diagnosis.Tracking == nil {
 		t.Fatalf("expected tracking diagnosis, got %+v", response.Diagnosis)
 	}
-	if response.Diagnosis.RemoteDigest != digest {
-		t.Fatalf("expected remote digest %q, got %+v", digest, response.Diagnosis)
-	}
+	testkit.Requiref(t, response.Diagnosis.RemoteDigest == digest, "expected remote digest %q, got %+v", digest, response.Diagnosis)
 }
 
 func setupAppImageSyncTestServer(t *testing.T) (*store.Store, *Server, string, model.App, string) {

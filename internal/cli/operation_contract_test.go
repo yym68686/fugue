@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -46,9 +47,7 @@ func TestOperationWaitUsesTerminalStateInTextAndJSON(t *testing.T) {
 				if jsonMode {
 					var payload map[string]any
 					mustNoErr(t, json.Unmarshal(out.Bytes(), &payload))
-					if payload["operation"].(map[string]any)["status"] != status {
-						t.Fatal(payload)
-					}
+					testkit.Require(t, payload["operation"].(map[string]any)["status"] == status, payload)
 				}
 			})
 		}
@@ -62,9 +61,7 @@ func TestOperationWaitCancelsInflightReadAtDeadline(t *testing.T) {
 	defer cancel()
 	start := time.Now()
 	last, err := waitOperation(ctx, client, "op_test", time.Millisecond)
-	if time.Since(start) > time.Second || last.ID != "op_test" || ExitCodeForError(err) != 6 || !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("last=%+v err=%v", last, err)
-	}
+	testkit.Requiref(t, !(time.Since(start) > time.Second || last.ID != "op_test" || ExitCodeForError(err) != 6 || !errors.Is(err, context.DeadlineExceeded)), "last=%+v err=%v", last, err)
 }
 func TestHTTPErrorClassificationIgnoresMessage(t *testing.T) {
 	for status, want := range map[int]int{400: 2, 401: 3, 403: 3, 404: 4, 409: 2, 412: 2, 422: 2, 429: 5, 500: 5, 502: 5, 503: 5, 504: 5} {
@@ -77,9 +74,7 @@ func TestHTTPErrorClassificationIgnoresMessage(t *testing.T) {
 func TestUnknownFlagEmitsSingleJSONFailure(t *testing.T) {
 	var out, stderr bytes.Buffer
 	err := runWithStreams([]string{"operation", "show", "op_test", "--typo", "--json"}, &out, &stderr)
-	if ExitCodeForError(err) != 2 {
-		t.Fatalf("%v", err)
-	}
+	testkit.Requiref(t, ExitCodeForError(err) == 2, "%v", err)
 	var payload map[string]any
 	if e := json.Unmarshal(out.Bytes(), &payload); e != nil {
 		t.Fatalf("%v %s", e, out.String())
@@ -90,9 +85,7 @@ func TestRemovedLeafDoesNotMakeBusinessRequests(t *testing.T) {
 	defer srv.Close()
 	var out, stderr bytes.Buffer
 	err := runWithStreams([]string{"--base-url", srv.URL, "--token", "synthetic-private-token", "env", "ls", "demo", "--json"}, &out, &stderr)
-	if ExitCodeForError(err) != ExitCodeUserInput {
-		t.Fatal(err)
-	}
+	testkit.Require(t, ExitCodeForError(err) == ExitCodeUserInput, err)
 	var payload map[string]any
 	if json.Unmarshal(out.Bytes(), &payload) != nil {
 		t.Fatal(out.String())
@@ -120,9 +113,7 @@ func TestOverviewRecordsMissingEvidenceAndPolicyRedactsSpec(t *testing.T) {
 		var out, stderr bytes.Buffer
 		command := append([]string{"--base-url", srv.URL, "--token", "test", "--json"}, args...)
 		err := runWithStreams(command, &out, &stderr)
-		if strings.Contains(out.String(), "synthetic-secret") {
-			t.Fatal("unredacted embedded app")
-		}
+		testkit.Require(t, !strings.Contains(out.String(), "synthetic-secret"), "unredacted embedded app")
 		var payload map[string]any
 		if decodeErr := json.Unmarshal(out.Bytes(), &payload); decodeErr != nil {
 			t.Fatal(decodeErr)

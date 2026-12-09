@@ -13,6 +13,7 @@ import (
 	"fugue/internal/platformsafety"
 	"fugue/internal/store/internal/artifactcontent"
 
+	"fugue/internal/testkit"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -47,9 +48,7 @@ func TestCompilerOriginalSourcesAuthenticateExactTypedSources(t *testing.T) {
 		})
 	}
 	got, err := verify(parent, sources, keys)
-	if err != nil || len(got) != 2 || got[0].ArtifactID != sources[0].ID || got[1].ArtifactID != sources[1].ID || got[0].TypedDigest == got[0].ContentHash {
-		t.Fatal("original typed hashes or exact sources not verified", got, err)
-	}
+	testkit.Require(t, !(err != nil || len(got) != 2 || got[0].ArtifactID != sources[0].ID || got[1].ArtifactID != sources[1].ID || got[0].TypedDigest == got[0].ContentHash), "original typed hashes or exact sources not verified", got, err)
 	clone := func(a model.PlatformArtifact) model.PlatformArtifact {
 		raw, _ := json.Marshal(a)
 		var b model.PlatformArtifact
@@ -102,9 +101,7 @@ func TestCompilerOriginalSourcesAuthenticateExactTypedSources(t *testing.T) {
 				p = resign(p)
 			}
 			out, err := verify(p, a, k)
-			if err == nil || out != nil {
-				t.Fatal("untrusted or unbound source accepted", out, err)
-			}
+			testkit.Require(t, !(err == nil || out != nil), "untrusted or unbound source accepted", out, err)
 		})
 	}
 }
@@ -146,32 +143,24 @@ func TestCompilerSourceVerificationPostgresReadOnlyAndMissingSource(t *testing.T
 	}
 	readerDB.Close()
 	report, err := RunCompilerInputSourceVerification(t.Context(), u.String(), s.platformArtifactSigningKeyring(), c)
-	if err != nil || !report.Verified || !report.ReadOnly || report.Snapshot == "" || len(report.Sources) != 2 || report.ClosureComplete || report.RetirementAuthorized || report.OriginalExternalAuthorityVerified {
-		t.Fatal("bounded read-only proof incomplete", report, err)
-	}
+	testkit.Require(t, !(err != nil || !report.Verified || !report.ReadOnly || report.Snapshot == "" || len(report.Sources) != 2 || report.ClosureComplete || report.RetirementAuthorized || report.OriginalExternalAuthorityVerified), "bounded read-only proof incomplete", report, err)
 	before, err := s.GetPlatformArtifact(parent.ID)
 	mustNoErr(t, err)
 	if _, err = s.db.Exec(`UPDATE fugue_platform_artifacts SET metadata_json=jsonb_build_object('oversized',$2::text) WHERE id=$1`, sources[0].ID, strings.Repeat("x", 8<<20)); err != nil {
 		t.Fatal(err)
 	}
 	report, err = runCompilerInputSourceVerification(t.Context(), s.db, s.platformArtifactSigningKeyring(), c)
-	if err == nil || report.Verified || len(report.Sources) != 0 {
-		t.Fatal("oversized source supplied partial success", report, err)
-	}
+	testkit.Require(t, !(err == nil || report.Verified || len(report.Sources) != 0), "oversized source supplied partial success", report, err)
 	if _, err = s.db.Exec(`DELETE FROM fugue_platform_artifacts WHERE id=$1`, sources[0].ID); err != nil {
 		t.Fatal(err)
 	}
 	report, err = runCompilerInputSourceVerification(t.Context(), s.db, s.platformArtifactSigningKeyring(), c)
-	if err == nil || report.Verified || len(report.Sources) != 0 {
-		t.Fatal("missing source supplied partial success", report, err)
-	}
+	testkit.Require(t, !(err == nil || report.Verified || len(report.Sources) != 0), "missing source supplied partial success", report, err)
 	after, err := s.GetPlatformArtifact(parent.ID)
 	mustNoErr(t, err)
 	b, _ := json.Marshal(before)
 	a, _ := json.Marshal(after)
-	if string(a) != string(b) {
-		t.Fatal("verification altered retained parent")
-	}
+	testkit.Require(t, string(a) == string(b), "verification altered retained parent")
 	c.ExpectedContentHash = "invalid"
 	if r, err := runCompilerInputSourceVerification(t.Context(), nil, bundleauth.Keyring{}, c); !errors.Is(err, ErrInvalidInput) || r.Verified {
 		t.Fatal("invalid contract opened database", r, err)

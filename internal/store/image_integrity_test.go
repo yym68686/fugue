@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 const testCanonicalImageDigest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -27,9 +28,7 @@ func TestImageStoreDoesNotAdvertiseAvailableWithoutCanonicalDigest(t *testing.T)
 		ImageRef: "registry.example/app:tag",
 	})
 	mustNoErr(t, err)
-	if image.LifecycleState != model.ImageLifecycleImporting {
-		t.Fatalf("expected digest-less image to remain importing, got %+v", image)
-	}
+	testkit.Requiref(t, image.LifecycleState == model.ImageLifecycleImporting, "expected digest-less image to remain importing, got %+v", image)
 }
 
 func TestImageStorePresentReplicaRequiresCanonicalDigest(t *testing.T) {
@@ -60,7 +59,5 @@ func TestImageStorePresentReplicaRequiresCanonicalDigest(t *testing.T) {
 		Status:   model.ImageReplicaStatusPresent,
 	})
 	mustNoErr(t, err)
-	if replica.Digest != testCanonicalImageDigest {
-		t.Fatalf("expected canonical replica digest, got %+v", replica)
-	}
+	testkit.Requiref(t, replica.Digest == testCanonicalImageDigest, "expected canonical replica digest, got %+v", replica)
 }

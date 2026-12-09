@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestClusterWorkloadResourcesAreNodeLocalAndPreserveMissingMetrics(t *testing.T) {
@@ -28,9 +29,7 @@ func TestClusterWorkloadResourcesAreNodeLocalAndPreserveMissingMetrics(t *testin
 	check := func(samples []kubeNodeSummaryPod, cpu, memory *int64) {
 		t.Helper()
 		rows := resolver.resolve(clusterNodeSnapshot{pods: []clusterNodePod{podA, podB}, summary: &kubeNodeSummary{Pods: samples}})
-		if len(rows) != 1 || rows[0].PodCount != 2 {
-			t.Fatalf("expected the two local Pods, got %#v", rows)
-		}
+		testkit.Requiref(t, !(len(rows) != 1 || rows[0].PodCount != 2), "expected the two local Pods, got %#v", rows)
 		w := rows[0]
 		requireWorkloadMetric(t, w.RequestedCPUMilliCores, int64Ptr(150))
 		requireWorkloadMetric(t, w.RequestedMemoryBytes, int64Ptr(256<<20))

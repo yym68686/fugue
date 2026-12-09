@@ -3,6 +3,7 @@ package tlsissuance
 import (
 	"context"
 	"errors"
+	"fugue/internal/testkit"
 	"golang.org/x/crypto/acme"
 	"net/http"
 	"sync"
@@ -121,22 +122,14 @@ func TestConcurrentIssuersDoOneJobAndKeepServingCertificate(t *testing.T) {
 		go func(owner string) {
 			defer wg.Done()
 			err := (&Engine{Backend: b, Owner: owner, Issue: issue}).Reconcile(context.Background())
-			if err != nil && !errors.Is(err, ErrDeferred) {
-				t.Error(err)
-			}
+			testkit.Check(t, !(err != nil && !errors.Is(err, ErrDeferred)), err)
 		}(owner)
 	}
 	wg.Wait()
-	if b.cert.SHA256 != "old-valid" || calls.Load() != 1 {
-		t.Fatal("old certificate replaced before issuance or duplicate work")
-	}
+	testkit.Require(t, !(b.cert.SHA256 != "old-valid" || calls.Load() != 1), "old certificate replaced before issuance or duplicate work")
 	close(release)
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	if b.publishes != 1 || b.cert.SHA256 != "renewed" {
-		t.Fatal("not published exactly once")
-	}
+	testkit.NoErr(t, <-done)
+	testkit.Require(t, !(b.publishes != 1 || b.cert.SHA256 != "renewed"), "not published exactly once")
 }
 
 func TestRateLimitSurvivesRestartAndDoesNotDeleteCertificate(t *testing.T) {
@@ -152,16 +145,10 @@ func TestRateLimitSurvivesRestartAndDoesNotDeleteCertificate(t *testing.T) {
 		t.Fatal("expected CA error")
 	}
 	state := b.states["site.example.test"]
-	if state.NextAttempt.Before(now.Add(24*time.Hour)) || state.Owner != "" {
-		t.Fatal("backoff not retained", state)
-	}
+	testkit.Require(t, !(state.NextAttempt.Before(now.Add(24*time.Hour)) || state.Owner != ""), "backoff not retained", state)
 	next := &Engine{Backend: b, Owner: "replacement", Now: func() time.Time { return now.Add(23 * time.Hour) }, Issue: limited}
-	if err := next.Reconcile(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if calls != 1 || b.cert.SHA256 != "old-valid" || b.publishes != 0 {
-		t.Fatal("restart retried early or lost valid certificate")
-	}
+	testkit.NoErr(t, next.Reconcile(context.Background()))
+	testkit.Require(t, !(calls != 1 || b.cert.SHA256 != "old-valid" || b.publishes != 0), "restart retried early or lost valid certificate")
 }
 
 func TestLeaseCrashAndControlPlaneOutagePreserveCertificate(t *testing.T) {
@@ -174,12 +161,8 @@ func TestLeaseCrashAndControlPlaneOutagePreserveCertificate(t *testing.T) {
 		return Certificate{SHA256: "renewed", NotAfter: now.Add(90 * 24 * time.Hour)}, nil
 	}
 	engine := &Engine{Backend: b, Owner: "replacement", Now: func() time.Time { return now.Add(20 * time.Minute) }, Issue: issue}
-	if err := engine.Reconcile(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if calls != 0 {
-		t.Fatal("crash reset retry barrier")
-	}
+	testkit.NoErr(t, engine.Reconcile(context.Background()))
+	testkit.Require(t, calls == 0, "crash reset retry barrier")
 	engine.Now = func() time.Time { return now.Add(2 * time.Hour) }
 	engine.Issue = func(context.Context, Policy, DomainPolicy, string) (Certificate, error) {
 		b.mu.Lock()
@@ -190,18 +173,12 @@ func TestLeaseCrashAndControlPlaneOutagePreserveCertificate(t *testing.T) {
 	if err := engine.Reconcile(context.Background()); err == nil {
 		t.Fatal("outage accepted publication")
 	}
-	if b.cert.SHA256 != "old-valid" {
-		t.Fatal("outage invalidated existing certificate")
-	}
+	testkit.Require(t, b.cert.SHA256 == "old-valid", "outage invalidated existing certificate")
 	b.offline = false
 	engine.Now = func() time.Time { return now.Add(4 * time.Hour) }
 	engine.Issue = issue
-	if err := engine.Reconcile(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if b.cert.SHA256 != "renewed" {
-		t.Fatal("issuer did not recover")
-	}
+	testkit.NoErr(t, engine.Reconcile(context.Background()))
+	testkit.Require(t, b.cert.SHA256 == "renewed", "issuer did not recover")
 }
 
 func TestPolicyChangeFencesOldIssuer(t *testing.T) {
@@ -215,9 +192,7 @@ func TestPolicyChangeFencesOldIssuer(t *testing.T) {
 	if err := e.Reconcile(context.Background()); !errors.Is(err, ErrLeaseLost) {
 		t.Fatal(err)
 	}
-	if b.publishes != 0 {
-		t.Fatal("stale issuer published")
-	}
+	testkit.Require(t, b.publishes == 0, "stale issuer published")
 }
 
 func TestRetryAfterHTTPDateIsNotCapped(t *testing.T) {

@@ -3,6 +3,7 @@ package schemamigrate
 import (
 	"context"
 	"database/sql"
+	"fugue/internal/testkit"
 	"net/url"
 	"os"
 	"strings"
@@ -16,13 +17,9 @@ func TestPlatformRuntimeFactIndexesPostgres(t *testing.T) {
 		t.Skip("disposable runtime fact index database not configured")
 	}
 	u, err := url.Parse(dsn)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.HasPrefix(u.Path, "/fugue_test_runtime_fact_index") {
-		t.Fatal("disposable loopback fact index database required")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.HasPrefix(u.Path, "/fugue_test_runtime_fact_index")), "disposable loopback fact index database required")
 	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer db.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -38,9 +35,7 @@ func TestPlatformRuntimeFactIndexesPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	writer, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer writer.Rollback()
 	if _, err := writer.ExecContext(ctx, `UPDATE fugue_audit_events SET metadata_json=metadata_json WHERE id='1'`); err != nil {
 		t.Fatal(err)
@@ -52,18 +47,14 @@ func TestPlatformRuntimeFactIndexesPostgres(t *testing.T) {
 	ready := false
 	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
 		var count int
-		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_progress_create_index WHERE relid='fugue_audit_events'::regclass`).Scan(&count); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, db.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_progress_create_index WHERE relid='fugue_audit_events'::regclass`).Scan(&count))
 		if count > 0 {
 			ready = true
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if !ready {
-		t.Fatal("online builder did not start")
-	}
+	testkit.Require(t, ready, "online builder did not start")
 	if _, err := writer.ExecContext(ctx, `UPDATE fugue_audit_events SET metadata_json=metadata_json WHERE id='2'`); err != nil {
 		t.Fatal("online index blocked writer", err)
 	}
@@ -71,32 +62,22 @@ func TestPlatformRuntimeFactIndexesPostgres(t *testing.T) {
 	if err := <-done; err == nil {
 		t.Fatal("canceled builder succeeded")
 	}
-	if err := writer.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	if err := MigratePlatformRuntimeFactIndexes(ctx, dsn); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, writer.Commit())
+	testkit.NoErr(t, MigratePlatformRuntimeFactIndexes(ctx, dsn))
 	oids := func() []int64 {
 		out := []int64{}
 		for _, i := range runtimeFactIndexes {
 			var oid int64
-			if err := db.QueryRowContext(ctx, `SELECT to_regclass($1)::oid`, i.name).Scan(&oid); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, db.QueryRowContext(ctx, `SELECT to_regclass($1)::oid`, i.name).Scan(&oid))
 			out = append(out, oid)
 		}
 		return out
 	}
 	before := oids()
-	if err := MigratePlatformRuntimeFactIndexes(ctx, dsn); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, MigratePlatformRuntimeFactIndexes(ctx, dsn))
 	after := oids()
 	for i := range before {
-		if before[i] != after[i] {
-			t.Fatal("idempotent migration rebuilt indexes")
-		}
+		testkit.Require(t, before[i] == after[i], "idempotent migration rebuilt indexes")
 	}
 	if _, err := db.ExecContext(ctx, `ANALYZE fugue_audit_events`); err != nil {
 		t.Fatal(err)
@@ -106,9 +87,7 @@ func TestPlatformRuntimeFactIndexesPostgres(t *testing.T) {
 		{`EXPLAIN SELECT id FROM fugue_audit_events WHERE metadata_json @> '{"release_set_id":"release-1"}' ORDER BY created_at DESC,id DESC LIMIT 1`, runtimeFactIndexes[1].name},
 	} {
 		rows, err := db.QueryContext(ctx, q.query)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		plan := ""
 		for rows.Next() {
 			var line string
@@ -116,9 +95,7 @@ func TestPlatformRuntimeFactIndexesPostgres(t *testing.T) {
 			plan += line + "\n"
 		}
 		rows.Close()
-		if !strings.Contains(plan, q.index) {
-			t.Fatal("identity index not used", plan)
-		}
+		testkit.Require(t, strings.Contains(plan, q.index), "identity index not used", plan)
 	}
 	var count int
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM fugue_audit_events`).Scan(&count); err != nil || count != 50000 {

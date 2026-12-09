@@ -2,6 +2,7 @@ package main
 
 import (
 	"compress/gzip"
+	"fugue/internal/testkit"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -24,9 +25,7 @@ func TestKubeletMetricsRelayFixedRoutesAndTokenRotation(t *testing.T) {
 	handler := kubeletMetricsHandler(up.Client(), up.URL, token, controlCADvisorLimit, false)
 	writeToken := func(value string) {
 		t.Helper()
-		if err := os.WriteFile(token, []byte(value), 0600); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, os.WriteFile(token, []byte(value), 0600))
 	}
 	check := func(method, path string, code int) {
 		t.Helper()
@@ -34,9 +33,7 @@ func TestKubeletMetricsRelayFixedRoutesAndTokenRotation(t *testing.T) {
 		r.Header.Set("Authorization", "Bearer ignored")
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
-		if w.Code != code || (code != 200 && strings.Contains(w.Body.String(), "Bearer")) {
-			t.Fatalf("%s %s: got %d, expected %d", method, path, w.Code, code)
-		}
+		testkit.Requiref(t, !(w.Code != code || (code != 200 && strings.Contains(w.Body.String(), "Bearer"))), "%s %s: got %d, expected %d", method, path, w.Code, code)
 	}
 	check("GET", "/kubelet-metrics", 502)
 	writeToken("old.projection\n")
@@ -49,17 +46,13 @@ func TestKubeletMetricsRelayFixedRoutesAndTokenRotation(t *testing.T) {
 	check("GET", "/kubelet-cadvisor", 200)
 	writeToken(strings.Repeat("x", 8193))
 	check("GET", "/kubelet-cadvisor", 502)
-	if strings.Join(paths, ",") != "GET /metrics,GET /metrics/cadvisor" ||
-		strings.Join(authorities, ",") != "Bearer old.projection,Bearer fresh.projection" {
-		t.Fatal("the relay did not use exactly the allowed upstream paths and current per-scrape credentials")
-	}
+	testkit.Require(t, !(strings.Join(paths, ",") != "GET /metrics,GET /metrics/cadvisor" ||
+		strings.Join(authorities, ",") != "Bearer old.projection,Bearer fresh.projection"), "the relay did not use exactly the allowed upstream paths and current per-scrape credentials")
 }
 
 func TestWorkerCADvisorPreservesLargeScrapeWithoutRemovingBounds(t *testing.T) {
 	token := filepath.Join(t.TempDir(), "token")
-	if err := os.WriteFile(token, []byte("projected-fixture-token"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(token, []byte("projected-fixture-token"), 0600))
 	for _, test := range []struct {
 		name   string
 		limit  int64
@@ -72,9 +65,7 @@ func TestWorkerCADvisorPreservesLargeScrapeWithoutRemovingBounds(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != "/metrics/cadvisor" {
-					t.Error("unexpected upstream path")
-				}
+				testkit.Check(t, r.URL.Path == "/metrics/cadvisor", "unexpected upstream path")
 				w.Header().Set("Content-Type", "text/plain;version=0.0.4")
 				w.WriteHeader(http.StatusOK)
 				w.(http.Flusher).Flush() // exercise the limit without Content-Length
@@ -92,9 +83,7 @@ func TestWorkerCADvisorPreservesLargeScrapeWithoutRemovingBounds(t *testing.T) {
 
 func TestWorkerMetricsCompressionIsNegotiatedWithoutChangingSamples(t *testing.T) {
 	token := filepath.Join(t.TempDir(), "token")
-	if err := os.WriteFile(token, []byte("fixture-token"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(token, []byte("fixture-token"), 0600))
 	body := strings.Repeat("container_cpu_usage_seconds_total{container=\"fixture\"} 1\n", 12000)
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain;version=0.0.4")
@@ -119,18 +108,12 @@ func TestWorkerMetricsCompressionIsNegotiatedWithoutChangingSamples(t *testing.T
 			t.Fatalf("worker=%v accept=%q code=%d headers=%v", c.worker, c.accept, w.Code, w.Header())
 		}
 		if c.want {
-			if w.Body.Len() >= len(body)/10 {
-				t.Fatal("fixture did not materially reduce wire bytes")
-			}
+			testkit.Require(t, w.Body.Len() < len(body)/10, "fixture did not materially reduce wire bytes")
 			z, err := gzip.NewReader(w.Body)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			decoded, err := io.ReadAll(z)
 			_ = z.Close()
-			if err != nil || string(decoded) != body {
-				t.Fatalf("decoded response changed: %v", err)
-			}
+			testkit.Requiref(t, !(err != nil || string(decoded) != body), "decoded response changed: %v", err)
 		} else if w.Body.String() != body {
 			t.Fatal("identity response changed")
 		}

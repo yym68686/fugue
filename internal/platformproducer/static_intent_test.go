@@ -5,6 +5,7 @@ import (
 	"fugue/internal/edgetopology"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 	"testing"
 	"time"
 )
@@ -43,12 +44,8 @@ func TestStaticIntentRejectsLossyOrDynamicMigration(t *testing.T) {
 			}
 			out, err := DecodeStaticIntent(a)
 			if scenario == "valid" || scenario == "disabled" {
-				if err != nil || len(out.Routes) != 1 || len(out.DNS) != 1 || len(out.DNS[0].ValueExpirations) != 1 {
-					t.Fatal("supported input rejected/lost", err)
-				}
-				if scenario == "disabled" && out.Routes[0].Status != model.EdgeRouteStatusDisabled {
-					t.Fatal("disabled intent reenabled")
-				}
+				testkit.Require(t, !(err != nil || len(out.Routes) != 1 || len(out.DNS) != 1 || len(out.DNS[0].ValueExpirations) != 1), "supported input rejected/lost", err)
+				testkit.Require(t, !(scenario == "disabled" && out.Routes[0].Status != model.EdgeRouteStatusDisabled), "disabled intent reenabled")
 			} else if err == nil {
 				t.Fatal("lossy static input accepted")
 			}
@@ -64,19 +61,11 @@ func TestStaticIntentPreservesEdgeTopology(t *testing.T) {
 	}
 	intent := platformconfig.PlatformIntent{SchemaVersion: platformconfig.SchemaVersion, Generation: "static", Scope: "global", EdgeTopology: &topology}
 	raw, err := json.Marshal(intent)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	artifact := model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPlatformIntent, ScopeKey: "global", Generation: intent.Generation}
-	if err := json.Unmarshal(raw, &artifact.Content); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(raw, &artifact.Content))
 	out, err := DecodeStaticIntent(artifact)
-	if err != nil || out.EdgeTopology == nil || out.EdgeTopology.Edges[0].ID != "edge-a" {
-		t.Fatalf("signed static topology was lost: %+v, %v", out, err)
-	}
+	testkit.Requiref(t, !(err != nil || out.EdgeTopology == nil || out.EdgeTopology.Edges[0].ID != "edge-a"), "signed static topology was lost: %+v, %v", out, err)
 	out.EdgeTopology.Edges[0].FailureDomains["host"] = "changed"
-	if topology.Edges[0].FailureDomains["host"] != "host-a" {
-		t.Fatal("static topology aliased caller input")
-	}
+	testkit.Require(t, topology.Edges[0].FailureDomains["host"] == "host-a", "static topology aliased caller input")
 }

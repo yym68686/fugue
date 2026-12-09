@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestIncidentRecoveryAuthorizationAndPrivateProbeInput(t *testing.T) {
@@ -21,15 +22,11 @@ func TestIncidentRecoveryAuthorizationAndPrivateProbeInput(t *testing.T) {
 	mustNoErr(t, json.Unmarshal(created.Body.Bytes(), &record))
 	for _, response := range []string{created.Body.String(), performJSONRequest(t, server, http.MethodGet, endpoint, key, nil).Body.String(), performJSONRequest(t, server, http.MethodGet, endpoint+"/"+record.ID, key, nil).Body.String()} {
 		for _, secret := range []string{"private-probe-credential", "private-business-payload", "source_spec", "replacement_spec"} {
-			if strings.Contains(response, secret) {
-				t.Fatalf("private input leaked: %s", secret)
-			}
+			testkit.Requiref(t, !strings.Contains(response, secret), "private input leaked: %s", secret)
 		}
 	}
 	records, err := st.ListAppRecoveries(app.ID)
-	if err != nil || len(records) != 1 || records[0].Request.Probes[0].Headers["Authorization"] != "Bearer private-probe-credential" {
-		t.Fatal("execution input was not durably retained", err)
-	}
+	testkit.Require(t, !(err != nil || len(records) != 1 || records[0].Request.Probes[0].Headers["Authorization"] != "Bearer private-probe-credential"), "execution input was not durably retained", err)
 	mustJSONRequest(t, server, http.MethodPost, endpoint, key, req, http.StatusConflict)
 	mustJSONRequest(t, server, http.MethodPost, endpoint+"/"+record.ID+"/release", key, nil, http.StatusAccepted)
 }

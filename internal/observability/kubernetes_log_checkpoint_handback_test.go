@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -70,9 +71,7 @@ func TestLogHandbackFencesReceiverBeforeRestoringSelection(t *testing.T) {
 		mustNoErr(t, step())
 	}
 	state, ok, err := receiver.acquire(ctx, now)
-	if err != nil || !ok {
-		t.Fatalf("receiver not selected: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || !ok), "receiver not selected: %v", err)
 	newKey := logCheckpointKey("new receiver source")
 	state.Sources[newKey] = logCheckpointPosition{Time: now.Add(time.Second).UnixNano(), Visited: now.Unix()}
 	mustNoErr(t, receiver.save(ctx, state, now, true))
@@ -80,9 +79,7 @@ func TestLogHandbackFencesReceiverBeforeRestoringSelection(t *testing.T) {
 	mustNoErr(t, err)
 	restarted.directory = parent.directory
 	parentState, ok, err := restarted.acquire(ctx, now)
-	if err != nil || !ok {
-		t.Fatalf("incumbent not selected for other cohorts: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || !ok), "incumbent not selected for other cohorts: %v", err)
 	otherKey := logCheckpointKey("incumbent source")
 	parentState.Sources[otherKey] = logCheckpointPosition{Time: now.UnixNano(), Visited: now.Unix()}
 	mustNoErr(t, restarted.save(ctx, parentState, now, true))
@@ -109,9 +106,7 @@ func TestLogHandbackFencesReceiverBeforeRestoringSelection(t *testing.T) {
 		t.Fatalf("did not open only the authorized journal: %q, %v", outcome, err)
 	}
 	mustNoErr(t, draining.saveCheckpoint(ctx, true))
-	if receiverAPI.lease.Annotations[logCheckpointPointerAnnotation] != lastReceiver.Annotations[logCheckpointPointerAnnotation] {
-		t.Fatal("journal-only shutdown changed the data frontier")
-	}
+	testkit.Require(t, receiverAPI.lease.Annotations[logCheckpointPointerAnnotation] == lastReceiver.Annotations[logCheckpointPointerAnnotation], "journal-only shutdown changed the data frontier")
 	mustNoErr(t, p.releaseLogSpool())
 	lastReceiver = receiverAPI.lease
 	returning := handbackBinding(string(uid), lastReceiver.ResourceVersion, lastReceiver.Annotations[logCheckpointPointerAnnotation], b.NodeName, string(b.NodeUID))
@@ -150,10 +145,8 @@ func TestLogHandbackFencesReceiverBeforeRestoringSelection(t *testing.T) {
 	parentAPI.updateErr = nil
 	mustNoErr(t, restore())
 	got, err := parent.readCommittedCheckpoint(parentAPI.lease)
-	if err != nil || len(got.Cohorts) != 0 || got.Sources[newKey].Time != state.Sources[newKey].Time ||
-		got.Sources[otherKey].Time != parentState.Sources[otherKey].Time {
-		t.Fatalf("handback did not preserve both frontiers: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || len(got.Cohorts) != 0 || got.Sources[newKey].Time != state.Sources[newKey].Time ||
+		got.Sources[otherKey].Time != parentState.Sources[otherKey].Time), "handback did not preserve both frontiers: %v", err)
 	parentRev, receiverRev := parentAPI.revision, receiverAPI.revision
 	if err := errors.Join(retire(), restore()); err != nil || parentAPI.revision != parentRev || receiverAPI.revision != receiverRev {
 		t.Fatalf("exact handback retry was not read-only: %v", err)
@@ -173,10 +166,8 @@ func TestLogHandbackMergePreservesCompactedRecoveryFloor(t *testing.T) {
 	}, ReplayFloor: 10, ReplayFilter: make([]byte, logCheckpointFilterBytes)}
 	logCheckpointMembership(final.ReplayFilter, compacted, true)
 	got, err := mergeHandbackCheckpoint(parent, final)
-	if err != nil || got.ReplayFloor != 10 || got.Sources[contested].Time != 30 || got.Sources[contested].Complete ||
+	testkit.Requiref(t, !(err != nil || got.ReplayFloor != 10 || got.Sources[contested].Time != 30 || got.Sources[contested].Complete ||
 		got.Sources[compacted].Time != 10 || !got.Sources[compacted].Unproven ||
 		!got.Sources[identical].Complete || got.Sources[identical].Visited != 4 ||
-		parent.Sources[compacted].Time != 40 {
-		t.Fatalf("handback lost a conservative frontier: %v", err)
-	}
+		parent.Sources[compacted].Time != 40), "handback lost a conservative frontier: %v", err)
 }

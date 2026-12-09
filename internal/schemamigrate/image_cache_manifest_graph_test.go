@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"testing"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -25,9 +26,7 @@ func TestApplyImageCacheManifestGraphIsLockedAndIdempotent(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			database, mock, err := sqlmock.New()
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			defer database.Close()
 			mock.ExpectBegin()
 			mock.ExpectExec(regexp.QuoteMeta(`SELECT set_config('lock_timeout', $1, true)`)).
@@ -43,9 +42,7 @@ func TestApplyImageCacheManifestGraphIsLockedAndIdempotent(t *testing.T) {
 			if err := applyImageCacheManifestGraph(context.Background(), database); err != nil {
 				t.Fatalf("apply image-cache manifest graph: %v", err)
 			}
-			if err := mock.ExpectationsWereMet(); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, mock.ExpectationsWereMet())
 		})
 	}
 }

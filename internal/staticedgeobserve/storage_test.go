@@ -1,6 +1,7 @@
 package staticedgeobserve
 
 import (
+	"fugue/internal/testkit"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,9 +14,7 @@ func TestRestartAppendsAndDiskRecoversEvictedRequest(t *testing.T) {
 	os.Chmod(dir, 0700)
 	cfg := StoreConfig{NodeID: "edge-a", Directory: dir, MaxRecords: 1}
 	s, e := NewStore(cfg)
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	first := New(example(), nil)
 	first.Finish(200, false, "")
 	r, _ := first.Snapshot()
@@ -29,26 +28,20 @@ func TestRestartAppendsAndDiskRecoversEvictedRequest(t *testing.T) {
 	}
 	s.Close()
 	s, e = NewStore(cfg)
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	defer s.Close()
 	third := New(example(), nil)
 	third.Finish(200, false, "")
 	r3, _ := third.Snapshot()
 	s.write(r3)
 	result, e := s.Query(Query{RequestID: r.RequestID, Since: time.Now().Add(-time.Hour), Until: time.Now(), Limit: 5})
-	if e != nil || len(result.Records) != 1 || !result.DiskScanComplete {
-		t.Fatalf("old request lost at restart %+v %v", result, e)
-	}
+	testkit.Requiref(t, !(e != nil || len(result.Records) != 1 || !result.DiskScanComplete), "old request lost at restart %+v %v", result, e)
 }
 func TestFailedDiskPreservesServingAndReportsDegradation(t *testing.T) {
 	dir := t.TempDir()
 	os.Chmod(dir, 0700)
 	s, e := NewStore(StoreConfig{NodeID: "edge-a", Directory: dir})
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	defer s.Close()
 	os.Mkdir(filepath.Join(dir, "observations-00.jsonl"), 0700)
 	obs := New(example(), nil)
@@ -58,9 +51,7 @@ func TestFailedDiskPreservesServingAndReportsDegradation(t *testing.T) {
 	r, _ := obs.Snapshot()
 	s.write(r)
 	result, e := s.Query(Query{Since: time.Now().Add(-time.Hour), Until: time.Now(), Limit: 5})
-	if e != nil || result.Status != "storage_degraded" || result.DiskErrors == 0 || len(result.Records) != 1 {
-		t.Fatal(result, e)
-	}
+	testkit.Require(t, !(e != nil || result.Status != "storage_degraded" || result.DiskErrors == 0 || len(result.Records) != 1), result, e)
 }
 
 type repeatReader struct{ remaining int }
@@ -111,7 +102,5 @@ func TestRemoteFailureHasNoEffectOnLocalEvidence(t *testing.T) {
 	for i := 0; i < 100; i++ {
 		s.Submit(r)
 	}
-	if s.dropped.Load() != 99 {
-		t.Fatal("unbounded queue")
-	}
+	testkit.Require(t, s.dropped.Load() == 99, "unbounded queue")
 }

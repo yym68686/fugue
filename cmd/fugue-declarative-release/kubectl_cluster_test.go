@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"fugue/internal/declarativerelease"
+	"fugue/internal/testkit"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -42,9 +43,7 @@ if sys.argv[1:] != expected:
     raise SystemExit(2)
 print(json.dumps({"image": image, "index_digest": "sha256:" + "b" * 64, "manifest_digest": "sha256:" + "c" * 64, "config_digest": "sha256:" + "d" * 64, "oci_revision": revision, "platform": "linux/amd64", "verification": "registry_manifest_config_get", "blob_count": 0, "layer_get_probe_count": 0, "request_count": 3, "total_layer_bytes": 0}, separators=(",", ":")))
 `
-	if err := os.WriteFile(script, []byte(program), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(script, []byte(program), 0o600))
 	cluster := &kubectlCluster{verifier: script, timeout: time.Second}
 	if err := cluster.VerifyTarget(context.Background(), declarativerelease.TargetIdentity{Present: true, ImageRef: image, OCIRevision: revision}); err != nil {
 		t.Fatalf("verify exact immutable predecessor: %v", err)
@@ -64,30 +63,20 @@ func TestTrustedCurrentArtifactBypassesRegistryOnlyForExactIdentity(t *testing.T
 	}
 	artifact.ImmutableRef = repository + "@" + artifact.TopDigest
 	unsigned, err := declarativerelease.CanonicalJSON(artifact)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	artifact.ReceiptDigest = fmt.Sprintf("sha256:%x", sha256.Sum256(unsigned))
 	raw, err := declarativerelease.CanonicalJSON(artifact)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	t.Setenv(trustedCurrentArtifactEnv, string(raw))
 	trusted, err := trustedCurrentArtifactFromEnv()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	marker := filepath.Join(t.TempDir(), "registry-called")
 	verifier := filepath.Join(t.TempDir(), "verify.py")
-	if err := os.WriteFile(verifier, []byte("import os\nopen(os.environ['MARKER'], 'w').close()\nraise SystemExit(19)\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(verifier, []byte("import os\nopen(os.environ['MARKER'], 'w').close()\nraise SystemExit(19)\n"), 0o600))
 	t.Setenv("MARKER", marker)
 	cluster := &kubectlCluster{verifier: verifier, trustedCurrent: trusted}
 	verification, err := cluster.verifyRuntimeArtifact(context.Background(), artifact.ImmutableRef, revision)
-	if err != nil || verification.ManifestDigest != artifact.PlatformManifestDigest || verification.Verification != "sealed_current_artifact_receipt" {
-		t.Fatalf("trusted verification=%+v err=%v", verification, err)
-	}
+	testkit.Requiref(t, !(err != nil || verification.ManifestDigest != artifact.PlatformManifestDigest || verification.Verification != "sealed_current_artifact_receipt"), "trusted verification=%+v err=%v", verification, err)
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("exact trusted identity called registry verifier: %v", err)
 	}
@@ -102,12 +91,8 @@ func TestTrustedCurrentArtifactBypassesRegistryOnlyForExactIdentity(t *testing.T
 func TestSelectorFromWorkloadNarrowsSharedSelectorWithPodComponent(t *testing.T) {
 	raw := []byte(`{"spec":{"selector":{"matchLabels":{"app.kubernetes.io/instance":"fugue","app.kubernetes.io/name":"fugue"}},"template":{"metadata":{"labels":{"app.kubernetes.io/instance":"fugue","app.kubernetes.io/name":"fugue","app.kubernetes.io/component":"api"}}}}}`)
 	selector, err := selectorFromWorkload(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if selector != "app.kubernetes.io/component=api,app.kubernetes.io/instance=fugue,app.kubernetes.io/name=fugue" {
-		t.Fatalf("selector = %q", selector)
-	}
+	testkit.NoErr(t, err)
+	testkit.Requiref(t, selector == "app.kubernetes.io/component=api,app.kubernetes.io/instance=fugue,app.kubernetes.io/name=fugue", "selector = %q", selector)
 
 	conflicting := []byte(`{"spec":{"selector":{"matchLabels":{"app.kubernetes.io/component":"controller"}},"template":{"metadata":{"labels":{"app.kubernetes.io/component":"api"}}}}}`)
 	if _, err := selectorFromWorkload(conflicting); err == nil {
@@ -126,9 +111,7 @@ if test -f "$WRITE_COUNT"; then read -r count <"$WRITE_COUNT"; fi
 printf '%s\n' "$((count + 1))" >"$WRITE_COUNT"
 exit 41
 `
-	if err := os.WriteFile(kubectl, []byte(program), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(kubectl, []byte(program), 0o700))
 	t.Setenv("WRITE_COUNT", writeCount)
 	reads := 0
 	cluster := &kubectlCluster{
@@ -136,9 +119,7 @@ exit 41
 		// Simulate the first read failing without depending on a child
 		// process starting before its deadline. The timeout test uses exec.
 		readCommand: func(_ context.Context, input []byte, binary string, args ...string) ([]byte, error) {
-			if binary != kubectl || input != nil || !reflect.DeepEqual(args, []string{"get", "pods", "--output", "json"}) {
-				t.Fatalf("unexpected read command %q %q (input %q)", binary, args, input)
-			}
+			testkit.Requiref(t, !(binary != kubectl || input != nil || !reflect.DeepEqual(args, []string{"get", "pods", "--output", "json"})), "unexpected read command %q %q (input %q)", binary, args, input)
 			reads++
 			if reads == 1 {
 				return nil, errors.New("transient read failure")
@@ -147,12 +128,8 @@ exit 41
 		},
 	}
 	output, err := cluster.kubectlRun(context.Background(), nil, "get", "pods", "--output", "json")
-	if err != nil || string(output) != "{\"items\":[]}\n" {
-		t.Fatalf("read retry output=%q err=%v", output, err)
-	}
-	if reads != 2 {
-		t.Fatalf("read attempts=%d; want 2", reads)
-	}
+	testkit.Requiref(t, !(err != nil || string(output) != "{\"items\":[]}\n"), "read retry output=%q err=%v", output, err)
+	testkit.Requiref(t, reads == 2, "read attempts=%d; want 2", reads)
 	if _, err := cluster.kubectlRun(context.Background(), nil, "delete", "pod", "example"); err == nil {
 		t.Fatal("failed mutating kubectl command was accepted")
 	}
@@ -170,9 +147,7 @@ exit 41
 func TestKubectlGetTimeoutIsBounded(t *testing.T) {
 	directory := t.TempDir()
 	kubectl := filepath.Join(directory, "kubectl")
-	if err := os.WriteFile(kubectl, []byte("#!/bin/sh\nexec sleep 30\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(kubectl, []byte("#!/bin/sh\nexec sleep 30\n"), 0o700))
 	cluster := &kubectlCluster{kubectl: kubectl, readTimeout: 250 * time.Millisecond, readAttempts: 1}
 	started := time.Now()
 	_, err := cluster.kubectlRun(context.Background(), nil, "get", "pods", "--output", "json")
@@ -203,20 +178,14 @@ func TestGetResourceUsesRetriedNativeKubernetesRead(t *testing.T) {
 	raw, err := cluster.getResource(context.Background(), declarativerelease.ResourceIdentity{
 		APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "edge-worker",
 	})
-	if err != nil || reads != 2 {
-		t.Fatalf("native read raw=%s reads=%d err=%v", raw, reads, err)
-	}
+	testkit.Requiref(t, !(err != nil || reads != 2), "native read raw=%s reads=%d err=%v", raw, reads, err)
 	value, err := decodeJSONObject(raw)
-	if err != nil || stringValue(mapField(value, "metadata")["resourceVersion"]) != "42" || len(anySlice(mapField(value, "metadata")["managedFields"])) != 1 {
-		t.Fatalf("native read lost resource evidence: value=%+v err=%v", value, err)
-	}
+	testkit.Requiref(t, !(err != nil || stringValue(mapField(value, "metadata")["resourceVersion"]) != "42" || len(anySlice(mapField(value, "metadata")["managedFields"])) != 1), "native read lost resource evidence: value=%+v err=%v", value, err)
 
 	missing, err := cluster.getResource(context.Background(), declarativerelease.ResourceIdentity{
 		APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "missing",
 	})
-	if err != nil || string(missing) != "null" {
-		t.Fatalf("native not-found raw=%q err=%v", missing, err)
-	}
+	testkit.Requiref(t, !(err != nil || string(missing) != "null"), "native not-found raw=%q err=%v", missing, err)
 }
 
 func TestApplyReconcilesCommittedResponseLossButRejectsUnprovenState(t *testing.T) {
@@ -237,9 +206,7 @@ case "${1:-}" in
     ;;
 esac
 `
-	if err := os.WriteFile(kubectl, []byte(program), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(kubectl, []byte(program), 0o700))
 	revision := strings.Repeat("a", 40)
 	image := "ghcr.io/example/edge@sha256:" + strings.Repeat("b", 64)
 	manager := "fugue-edge-worker-de-declarative"
@@ -286,14 +253,10 @@ esac
 		},
 	}}
 	liveRaw, err := declarativerelease.CanonicalJSON(live)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	t.Setenv("LIVE_RESOURCE", string(liveRaw))
 	encoded, err := declarativerelease.CanonicalJSON(desired)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	cluster := &kubectlCluster{kubectl: kubectl, timeout: time.Second}
 	identity := declarativerelease.ResourceIdentity{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "edge-front"}
 	if err := cluster.applyResourceWithOwnershipConvergence(context.Background(), release, identity, desired, encoded, false); err != nil {
@@ -303,9 +266,7 @@ esac
 	drifted := deepCopyJSONMap(t, live)
 	mapField(mapField(mapField(drifted, "spec"), "template"), "spec")["containers"] = []any{map[string]any{"name": "edge-front", "image": "ghcr.io/example/edge@sha256:" + strings.Repeat("c", 64)}}
 	driftedRaw, err := declarativerelease.CanonicalJSON(drifted)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	t.Setenv("LIVE_RESOURCE", string(driftedRaw))
 	if err := cluster.applyResourceWithOwnershipConvergence(context.Background(), release, identity, desired, encoded, false); err == nil {
 		t.Fatal("response loss with live image drift was accepted")
@@ -314,9 +275,7 @@ esac
 
 func TestObserveTreatsKubectlJSONNullAsAbsentFirstInstall(t *testing.T) {
 	kubectl := filepath.Join(t.TempDir(), "kubectl")
-	if err := os.WriteFile(kubectl, []byte("#!/bin/sh\nprintf 'null\\n'\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(kubectl, []byte("#!/bin/sh\nprintf 'null\\n'\n"), 0o700))
 	release := declarativerelease.PlanRelease{
 		ComponentID: "edge-control-us",
 		Workload: declarativerelease.Workload{
@@ -327,19 +286,11 @@ func TestObserveTreatsKubectlJSONNullAsAbsentFirstInstall(t *testing.T) {
 	manifest := []byte(`{"apiVersion":"release.fugue.dev/v2","kind":"ComponentResourceSet","items":[{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"edge-control-us","namespace":"fugue-system"}},{"apiVersion":"v1","kind":"PersistentVolumeClaim","metadata":{"annotations":{"fugue.pro/release-retain-on-rollback":"true"},"name":"edge-control-us-state","namespace":"fugue-system"}}]}`)
 	cluster := &kubectlCluster{kubectl: kubectl, timeout: time.Second}
 	observation, err := cluster.Observe(context.Background(), release, declarativerelease.TargetIdentity{Present: false}, manifest)
-	if err != nil || observation.Present || observation.Primary.Name != "edge-control-us" || len(observation.Resources) != 2 {
-		t.Fatalf("JSON null was not treated as absent: observation=%+v err=%v", observation, err)
-	}
-	if observation.Resources[0].Present || observation.Resources[1].Present || observation.Resources[0].Identity == observation.Resources[1].Identity {
-		t.Fatalf("absent first-install resources were not fully witnessed: %+v", observation.Resources)
-	}
-	if !observation.Resources[1].RetainOnRollback {
-		t.Fatalf("absent retain-on-rollback marker was lost: %+v", observation.Resources)
-	}
+	testkit.Requiref(t, !(err != nil || observation.Present || observation.Primary.Name != "edge-control-us" || len(observation.Resources) != 2), "JSON null was not treated as absent: observation=%+v err=%v", observation, err)
+	testkit.Requiref(t, !(observation.Resources[0].Present || observation.Resources[1].Present || observation.Resources[0].Identity == observation.Resources[1].Identity), "absent first-install resources were not fully witnessed: %+v", observation.Resources)
+	testkit.Requiref(t, observation.Resources[1].RetainOnRollback, "absent retain-on-rollback marker was lost: %+v", observation.Resources)
 	cas, err := cluster.ObserveCAS(context.Background(), release, manifest)
-	if err != nil || !cas.SameResourceCAS(observation) {
-		t.Fatalf("JSON null changed between full and CAS observations: observation=%+v cas=%+v err=%v", observation, cas, err)
-	}
+	testkit.Requiref(t, !(err != nil || !cas.SameResourceCAS(observation)), "JSON null changed between full and CAS observations: observation=%+v cas=%+v err=%v", observation, cas, err)
 }
 
 func TestAbsentPrimaryCapturesRetainedPVCForPrewriteCAS(t *testing.T) {
@@ -349,28 +300,20 @@ func TestAbsentPrimaryCapturesRetainedPVCForPrewriteCAS(t *testing.T) {
 	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), pvc)
 	cluster := &kubectlCluster{resources: client}
 	observation, err := cluster.Observe(context.Background(), release, declarativerelease.TargetIdentity{Present: false}, manifest)
-	if err != nil || observation.Present || len(observation.Resources) != 2 || !observation.Resources[1].Present || observation.Resources[1].UID != "retained-uid" || !observation.Resources[1].RetainOnRollback {
-		t.Fatal("retained state fabricated as absent", observation, err)
-	}
+	testkit.Require(t, !(err != nil || observation.Present || len(observation.Resources) != 2 || !observation.Resources[1].Present || observation.Resources[1].UID != "retained-uid" || !observation.Resources[1].RetainOnRollback), "retained state fabricated as absent", observation, err)
 	cas, err := cluster.ObserveCAS(context.Background(), release, manifest)
-	if err != nil || !cas.SameResourceCAS(observation) {
-		t.Fatal("prepare and execute disagree about retained state", cas, err)
-	}
+	testkit.Require(t, !(err != nil || !cas.SameResourceCAS(observation)), "prepare and execute disagree about retained state", cas, err)
 	pvc.SetResourceVersion("13")
 	if _, err = client.Resource(schema.GroupVersionResource{Version: "v1", Resource: "persistentvolumeclaims"}).Namespace("test-system").Update(context.Background(), pvc, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	changed, err := cluster.ObserveCAS(context.Background(), release, manifest)
-	if err != nil || changed.SameResourceCAS(observation) {
-		t.Fatal("retained PVC mutation escaped CAS", err)
-	}
+	testkit.Require(t, !(err != nil || changed.SameResourceCAS(observation)), "retained PVC mutation escaped CAS", err)
 }
 
 func TestPublicRouteCanaryDialsExactEdgeWithTLSHostAndExpectedBody(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
-		if request.Host != "example.com" || request.URL.Path != "/healthz" {
-			t.Fatalf("unexpected canary request: host=%q path=%q", request.Host, request.URL.Path)
-		}
+		testkit.Requiref(t, !(request.Host != "example.com" || request.URL.Path != "/healthz"), "unexpected canary request: host=%q path=%q", request.Host, request.URL.Path)
 		_, _ = w.Write([]byte("ok"))
 	}))
 	defer server.Close()
@@ -381,9 +324,7 @@ func TestPublicRouteCanaryDialsExactEdgeWithTLSHostAndExpectedBody(t *testing.T)
 		Host: "example.com", Path: "/healthz", Expected: "ok",
 	}
 	body, err := readPublicRouteCanaryWithRoots(context.Background(), probe, roots)
-	if err != nil || string(body) != "ok" {
-		t.Fatalf("public route canary failed: body=%q err=%v", body, err)
-	}
+	testkit.Requiref(t, !(err != nil || string(body) != "ok"), "public route canary failed: body=%q err=%v", body, err)
 	probe.Expected = "different"
 	if _, err := readPublicRouteCanaryWithRoots(context.Background(), probe, roots); err == nil {
 		t.Fatal("public route canary accepted the wrong response")
@@ -412,18 +353,12 @@ func TestMonitorConvergenceIgnoresOnlyRendererEvidenceAnnotations(t *testing.T) 
 
 	stripMonitorReleaseEvidence(desired)
 	stripMonitorReleaseEvidence(live)
-	if !declarativerelease.ResourceDesiredSubset(desired, live) {
-		t.Fatal("renderer evidence annotations caused false monitor drift")
-	}
+	testkit.Require(t, declarativerelease.ResourceDesiredSubset(desired, live), "renderer evidence annotations caused false monitor drift")
 	annotations["fugue.pro/ownership"] = "legacy"
-	if declarativerelease.ResourceDesiredSubset(desired, live) {
-		t.Fatal("non-evidence annotation drift was ignored")
-	}
+	testkit.Require(t, !declarativerelease.ResourceDesiredSubset(desired, live), "non-evidence annotation drift was ignored")
 	annotations["fugue.pro/ownership"] = "declarative"
 	mapField(live, "spec")["selector"] = map[string]any{"app": "controller"}
-	if declarativerelease.ResourceDesiredSubset(desired, live) {
-		t.Fatal("runtime spec drift was ignored")
-	}
+	testkit.Require(t, !declarativerelease.ResourceDesiredSubset(desired, live), "runtime spec drift was ignored")
 }
 
 func TestWorkloadOriginatedServiceProbeUsesEveryReadySourcePod(t *testing.T) {
@@ -452,9 +387,7 @@ case "$*" in
     ;;
 esac
 `
-	if err := os.WriteFile(kubectl, []byte(program), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(kubectl, []byte(program), 0o700))
 	t.Setenv("KUBECTL_LOG", logPath)
 	cluster := &kubectlCluster{kubectl: kubectl, timeout: time.Second}
 	probe := declarativerelease.HealthProbe{
@@ -463,20 +396,12 @@ esac
 		SourceWorkload: "fugue-fugue-api", SourceContainer: "api",
 	}
 	evidence, err := cluster.readServiceHTTPViaWorkload(context.Background(), "fugue-system", probe)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	lines := strings.Split(string(evidence), "\n")
-	if len(lines) != 2 || !strings.HasPrefix(lines[0], "api-a:sha256:") || !strings.HasPrefix(lines[1], "api-b:sha256:") {
-		t.Fatalf("unexpected workload-originated evidence: %q", evidence)
-	}
+	testkit.Requiref(t, !(len(lines) != 2 || !strings.HasPrefix(lines[0], "api-a:sha256:") || !strings.HasPrefix(lines[1], "api-b:sha256:")), "unexpected workload-originated evidence: %q", evidence)
 	logRaw, err := os.ReadFile(logPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Count(string(logRaw), "wget -qO- -T 5 http://edge-control-de:8092/v1/authority/groups/edge-pool-a/readyz") != 2 {
-		t.Fatalf("probe did not execute from every ready source Pod: %s", logRaw)
-	}
+	testkit.NoErr(t, err)
+	testkit.Requiref(t, strings.Count(string(logRaw), "wget -qO- -T 5 http://edge-control-de:8092/v1/authority/groups/edge-pool-a/readyz") == 2, "probe did not execute from every ready source Pod: %s", logRaw)
 }
 
 func TestServiceHTTPProbeUsesInClusterDataPlaneAndKeepsExternalPrepareProxy(t *testing.T) {
@@ -496,32 +421,22 @@ case "$*" in
   *) exit 41 ;;
 esac
 `
-	if err := os.WriteFile(kubectl, []byte(program), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(kubectl, []byte(program), 0o700))
 	t.Setenv("KUBECTL_LOG", logPath)
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if request.URL.Path != "/healthz" {
-			t.Fatalf("path = %q", request.URL.Path)
-		}
+		testkit.Requiref(t, request.URL.Path == "/healthz", "path = %q", request.URL.Path)
 		_, _ = writer.Write([]byte(`{"status":"direct-ok"}`))
 	}))
 	defer server.Close()
 	probe := declarativerelease.HealthProbe{Type: "service-http", Name: "fugue-fugue", Port: "http", Path: "/healthz", Expected: "ok"}
 	cluster := &kubectlCluster{kubectl: kubectl, timeout: time.Second, serviceHTTPURL: func(namespace, name string, port int) string {
-		if namespace != "fugue-system" || name != "fugue-fugue" || port != 80 {
-			t.Fatalf("service identity = %s/%s:%d", namespace, name, port)
-		}
+		testkit.Requiref(t, !(namespace != "fugue-system" || name != "fugue-fugue" || port != 80), "service identity = %s/%s:%d", namespace, name, port)
 		return server.URL
 	}}
 	body, err := cluster.readServiceHTTP(context.Background(), "fugue-system", probe)
-	if err != nil || string(body) != `{"status":"direct-ok"}` {
-		t.Fatalf("direct body=%q err=%v", body, err)
-	}
+	testkit.Requiref(t, !(err != nil || string(body) != `{"status":"direct-ok"}`), "direct body=%q err=%v", body, err)
 	logRaw, err := os.ReadFile(logPath)
-	if err != nil || strings.Contains(string(logRaw), "get --raw") {
-		t.Fatalf("in-cluster probe used API proxy: %q err=%v", logRaw, err)
-	}
+	testkit.Requiref(t, !(err != nil || strings.Contains(string(logRaw), "get --raw")), "in-cluster probe used API proxy: %q err=%v", logRaw, err)
 	cluster.serviceHTTPURL = nil
 	t.Setenv("KUBERNETES_SERVICE_HOST", "10.43.0.1")
 	if got := cluster.serviceHTTPDataPlaneURL("fugue-system", "fugue-fugue", 80); got != "http://fugue-fugue.fugue-system.svc:80" {
@@ -530,9 +445,7 @@ esac
 
 	t.Setenv("KUBERNETES_SERVICE_HOST", "")
 	body, err = cluster.readServiceHTTP(context.Background(), "fugue-system", probe)
-	if err != nil || string(body) != "{\"status\":\"proxy-ok\"}\n" {
-		t.Fatalf("prepare proxy body=%q err=%v", body, err)
-	}
+	testkit.Requiref(t, !(err != nil || string(body) != "{\"status\":\"proxy-ok\"}\n"), "prepare proxy body=%q err=%v", body, err)
 }
 
 func TestWorkloadOriginatedServiceProbeParsersAreExact(t *testing.T) {
@@ -545,9 +458,7 @@ func TestWorkloadOriginatedServiceProbeParsersAreExact(t *testing.T) {
 	}
 	pods := []byte(`{"items":[{"metadata":{"name":"api-b"},"spec":{"containers":[{"name":"api"}]},"status":{"conditions":[{"type":"Ready","status":"True"}]}},{"metadata":{"name":"api-a"},"spec":{"containers":[{"name":"api"}]},"status":{"conditions":[{"type":"Ready","status":"True"}]}},{"metadata":{"name":"ignored"},"spec":{"containers":[{"name":"api"}]},"status":{"conditions":[{"type":"Ready","status":"False"}]}}]}`)
 	ready, err := readyWorkloadPods(pods, "api")
-	if err != nil || strings.Join(ready, ",") != "api-a,api-b" {
-		t.Fatalf("ready pods=%v err=%v", ready, err)
-	}
+	testkit.Requiref(t, !(err != nil || strings.Join(ready, ",") != "api-a,api-b"), "ready pods=%v err=%v", ready, err)
 	if _, err := readyWorkloadPods(pods, "controller"); err == nil {
 		t.Fatal("missing source container was accepted")
 	}
@@ -619,9 +530,7 @@ func TestEmergencyOwnershipAllowlistIncludesPrimaryWorkloadImageWithoutArtifactT
 	}
 	identity := declarativerelease.ResourceIdentity{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api"}
 	allowed := emergencyOwnershipPointers(release, identity, desired)
-	if !stringSubset([]string{"/spec/template/spec/containers[name=api]/image"}, allowed) {
-		t.Fatalf("primary workload image is absent from emergency ownership allowlist: %v", allowed)
-	}
+	testkit.Requiref(t, stringSubset([]string{"/spec/template/spec/containers[name=api]/image"}, allowed), "primary workload image is absent from emergency ownership allowlist: %v", allowed)
 	other := identity
 	other.Name = "fugue-fugue-controller"
 	if got := emergencyOwnershipPointers(release, other, desired); stringSubset([]string{"/spec/template/spec/containers[name=api]/image"}, got) {
@@ -665,9 +574,7 @@ func TestOwnershipConvergenceAllowlistIncludesOnlyReviewedRuntimeScalars(t *test
 	}
 	allowed := ownershipConvergencePointers(release, identity, desired)
 	envPointer := "/spec/template/spec/containers[name=edge]/env[name=FUGUE_DNS_EDGE_HEALTH_PROBE_ENABLED]/value"
-	if stringSubset([]string{envPointer}, emergencyOwnershipPointers(release, identity, desired)) {
-		t.Fatalf("environment value entered the emergency rollback allowlist: %s", envPointer)
-	}
+	testkit.Requiref(t, !stringSubset([]string{envPointer}, emergencyOwnershipPointers(release, identity, desired)), "environment value entered the emergency rollback allowlist: %s", envPointer)
 	want := []string{
 		"/spec/template/spec/containers[name=edge]/image",
 		"/spec/template/spec/containers[name=edge]/resources/limits/cpu",
@@ -681,34 +588,26 @@ func TestOwnershipConvergenceAllowlistIncludesOnlyReviewedRuntimeScalars(t *test
 		"/spec/template/spec/containers[name=edge]/startupProbe/httpGet/path",
 		envPointer,
 	}
-	if !stringSubset(want, allowed) {
-		t.Fatalf("reviewed runtime scalars missing from ownership convergence allowlist: allowed=%v want=%v", allowed, want)
-	}
+	testkit.Requiref(t, stringSubset(want, allowed), "reviewed runtime scalars missing from ownership convergence allowlist: allowed=%v want=%v", allowed, want)
 	for _, pointer := range []string{
 		"/spec/template/spec/containers[name=edge]/resources/limits/memory",
 		"/spec/template/spec/containers[name=edge]/resources/limits/ephemeral-storage",
 	} {
-		if stringSubset([]string{pointer}, emergencyOwnershipPointers(release, identity, desired)) {
-			t.Fatalf("ownership-only resource quantity entered the emergency rollback allowlist: %s", pointer)
-		}
+		testkit.Requiref(t, !stringSubset([]string{pointer}, emergencyOwnershipPointers(release, identity, desired)), "ownership-only resource quantity entered the emergency rollback allowlist: %s", pointer)
 	}
 	cleanupAllowed := ownershipCleanupPointers(allowed)
 	for _, structural := range []string{
 		"/spec/template/spec/containers[name=edge]/name",
 		"/spec/template/spec/containers[name=edge]/env[name=FUGUE_DNS_EDGE_HEALTH_PROBE_ENABLED]/name",
 	} {
-		if !stringSubset([]string{structural}, cleanupAllowed) {
-			t.Fatalf("associative-list identity leaf missing from cleanup allowlist: %s in %v", structural, cleanupAllowed)
-		}
+		testkit.Requiref(t, stringSubset([]string{structural}, cleanupAllowed), "associative-list identity leaf missing from cleanup allowlist: %s in %v", structural, cleanupAllowed)
 	}
 	for _, forbidden := range []string{
 		"/spec/template/spec/containers[name=edge]/env[name=FUGUE_DNS_TOKEN]/name",
 		"/spec/template/spec/containers[name=other]/name",
 		"/spec/template/spec/containers[name=edge]/env[name=FUGUE_DNS_EDGE_HEALTH_PROBE_ENABLED]/valueFrom",
 	} {
-		if stringSubset([]string{forbidden}, cleanupAllowed) {
-			t.Fatalf("unreviewed structural field entered ownership cleanup allowlist: %s in %v", forbidden, cleanupAllowed)
-		}
+		testkit.Requiref(t, !stringSubset([]string{forbidden}, cleanupAllowed), "unreviewed structural field entered ownership cleanup allowlist: %s in %v", forbidden, cleanupAllowed)
 	}
 	for _, forbidden := range []string{
 		"/spec/template/spec/containers[name=edge]/livenessProbe/periodSeconds",
@@ -720,17 +619,13 @@ func TestOwnershipConvergenceAllowlistIncludesOnlyReviewedRuntimeScalars(t *test
 		"/spec/template/spec/containers[name=edge]/env[name=INVALID-NAME]/value",
 		"/spec/template/spec/containers[name=edge]/env[name=DUPLICATE]/value",
 	} {
-		if stringSubset([]string{forbidden}, allowed) {
-			t.Fatalf("unreviewed workload field entered ownership convergence allowlist: %s in %v", forbidden, allowed)
-		}
+		testkit.Requiref(t, !stringSubset([]string{forbidden}, allowed), "unreviewed workload field entered ownership convergence allowlist: %s in %v", forbidden, allowed)
 	}
 	live := deepCopyJSONMap(t, desired)
 	if value, ok := emergencyRuntimePointerValue(live, "/spec/template/spec/containers[name=edge]/readinessProbe/httpGet/path"); !ok || value != "/readyz" {
 		t.Fatalf("probe path pointer read failed: value=%q ok=%v", value, ok)
 	}
-	if !setEmergencyRuntimePointerValue(live, "/spec/template/spec/containers[name=edge]/readinessProbe/httpGet/path", "/livez") {
-		t.Fatal("probe path pointer write failed")
-	}
+	testkit.Require(t, setEmergencyRuntimePointerValue(live, "/spec/template/spec/containers[name=edge]/readinessProbe/httpGet/path", "/livez"), "probe path pointer write failed")
 	if value, ok := emergencyRuntimePointerValue(live, "/spec/template/spec/containers[name=edge]/readinessProbe/httpGet/path"); !ok || value != "/livez" {
 		t.Fatalf("probe path pointer write was not observable: value=%q ok=%v", value, ok)
 	}
@@ -738,9 +633,7 @@ func TestOwnershipConvergenceAllowlistIncludesOnlyReviewedRuntimeScalars(t *test
 	if value, ok := emergencyRuntimePointerValue(live, cpuPointer); !ok || value != "2" {
 		t.Fatalf("CPU resource pointer read failed: value=%q ok=%v", value, ok)
 	}
-	if !setEmergencyRuntimePointerValue(live, cpuPointer, "1500m") {
-		t.Fatal("CPU resource pointer write failed")
-	}
+	testkit.Require(t, setEmergencyRuntimePointerValue(live, cpuPointer, "1500m"), "CPU resource pointer write failed")
 	if value, ok := emergencyRuntimePointerValue(live, cpuPointer); !ok || value != "1500m" {
 		t.Fatalf("CPU resource pointer write was not observable: value=%q ok=%v", value, ok)
 	}
@@ -748,26 +641,20 @@ func TestOwnershipConvergenceAllowlistIncludesOnlyReviewedRuntimeScalars(t *test
 	if value, ok := emergencyRuntimePointerValue(live, memoryPointer); !ok || value != "512Mi" {
 		t.Fatalf("memory resource pointer read failed: value=%q ok=%v", value, ok)
 	}
-	if !setEmergencyRuntimePointerValue(live, memoryPointer, "768Mi") {
-		t.Fatal("memory resource pointer write failed")
-	}
+	testkit.Require(t, setEmergencyRuntimePointerValue(live, memoryPointer, "768Mi"), "memory resource pointer write failed")
 	if value, ok := emergencyRuntimePointerValue(live, memoryPointer); !ok || value != "768Mi" {
 		t.Fatalf("memory resource pointer write was not observable: value=%q ok=%v", value, ok)
 	}
 	if value, ok := emergencyRuntimePointerValue(live, envPointer); !ok || value != "true" {
 		t.Fatalf("environment value pointer read failed: value=%q ok=%v", value, ok)
 	}
-	if !setEmergencyRuntimePointerValue(live, envPointer, "false") {
-		t.Fatal("environment value pointer write failed")
-	}
+	testkit.Require(t, setEmergencyRuntimePointerValue(live, envPointer, "false"), "environment value pointer write failed")
 	if value, ok := emergencyRuntimePointerValue(live, envPointer); !ok || value != "false" {
 		t.Fatalf("environment value pointer write was not observable: value=%q ok=%v", value, ok)
 	}
 	missingResources := deepCopyJSONMap(t, live)
 	delete(anySlice(mapField(mapField(mapField(missingResources, "spec"), "template"), "spec")["containers"])[0].(map[string]any), "resources")
-	if setEmergencyRuntimePointerValue(missingResources, cpuPointer, "1") {
-		t.Fatal("CPU resource pointer write created an undeclared resource map")
-	}
+	testkit.Require(t, !setEmergencyRuntimePointerValue(missingResources, cpuPointer, "1"), "CPU resource pointer write created an undeclared resource map")
 }
 
 func TestOwnershipTransferPatchMovesOnlyExactProbePaths(t *testing.T) {
@@ -806,27 +693,19 @@ func TestOwnershipTransferPatchMovesOnlyExactProbePaths(t *testing.T) {
 		t.Fatalf("exact legacy probe conflicts were rejected: %v", err)
 	}
 	patch, found, err := nextOwnershipTransferPatch(desired, live, allowed, "", applyErr)
-	if err != nil || !found {
-		t.Fatalf("legacy probe value patch was not produced: patch=%v found=%v err=%v", patch, found, err)
-	}
-	if len(patch) != 7 || patch[0]["path"] != "/metadata/uid" || patch[1]["path"] != "/metadata/resourceVersion" ||
-		patch[2]["path"] != "/spec/template/spec/containers/0/name" {
-		t.Fatalf("legacy probe value patch lacks exact CAS tests: %v", patch)
-	}
+	testkit.Requiref(t, !(err != nil || !found), "legacy probe value patch was not produced: patch=%v found=%v err=%v", patch, found, err)
+	testkit.Requiref(t, !(len(patch) != 7 || patch[0]["path"] != "/metadata/uid" || patch[1]["path"] != "/metadata/resourceVersion" ||
+		patch[2]["path"] != "/spec/template/spec/containers/0/name"), "legacy probe value patch lacks exact CAS tests: %v", patch)
 	replacements := make(map[string]any)
 	for _, operation := range patch {
 		path := fmt.Sprint(operation["path"])
-		if strings.Contains(path, "/managedFields/") {
-			t.Fatalf("legacy probe patch mutates managedFields internals: %v", patch)
-		}
+		testkit.Requiref(t, !strings.Contains(path, "/managedFields/"), "legacy probe patch mutates managedFields internals: %v", patch)
 		if operation["op"] == "replace" {
 			replacements[path] = operation["value"]
 		}
 	}
-	if replacements["/spec/template/spec/containers/0/livenessProbe/httpGet/path"] != "/livez" ||
-		replacements["/spec/template/spec/containers/0/readinessProbe/httpGet/path"] != "/readyz" {
-		t.Fatalf("legacy probe patch moved unexpected values: %v", patch)
-	}
+	testkit.Requiref(t, !(replacements["/spec/template/spec/containers/0/livenessProbe/httpGet/path"] != "/livez" ||
+		replacements["/spec/template/spec/containers/0/readinessProbe/httpGet/path"] != "/readyz"), "legacy probe patch moved unexpected values: %v", patch)
 	mixed := errors.New(strings.Join([]string{
 		"Apply failed with 2 conflicts:",
 		`conflict with "kubectl-patch" using apps/v1: ` + ssaFieldForPointer(liveness),
@@ -860,9 +739,7 @@ func TestEmergencyOwnershipWitnessAcceptsStatusOnlyResourceVersionAdvance(t *tes
 		t.Fatalf("status-only resourceVersion advance was rejected: %v", err)
 	}
 	patch, found, err := nextOwnershipTransferPatch(desired, live, []string{pointer}, "declarative", applyErr)
-	if err != nil || !found || len(patch) < 2 || patch[1]["path"] != "/metadata/resourceVersion" || patch[1]["value"] != "57" {
-		t.Fatalf("ownership transfer was not bound to the latest live RV: patch=%v found=%v err=%v", patch, found, err)
-	}
+	testkit.Requiref(t, !(err != nil || !found || len(patch) < 2 || patch[1]["path"] != "/metadata/resourceVersion" || patch[1]["value"] != "57"), "ownership transfer was not bound to the latest live RV: patch=%v found=%v err=%v", patch, found, err)
 
 	wrongUID := deepCopyJSONMap(t, live)
 	mapField(wrongUID, "metadata")["uid"] = "replacement-uid"
@@ -898,13 +775,9 @@ func TestExistingBridgeOwnershipTransfersOnlyReviewedAssociativeValue(t *testing
 		t.Fatalf("reviewed associative identity conflict was rejected: %v", err)
 	}
 	patch, found, err := nextOwnershipTransferPatch(desired, live, []string{enabled}, "", applyErr)
-	if err != nil || !found {
-		t.Fatalf("reviewed associative value transfer failed: patch=%v found=%v err=%v", patch, found, err)
-	}
+	testkit.Requiref(t, !(err != nil || !found), "reviewed associative value transfer failed: patch=%v found=%v err=%v", patch, found, err)
 	encoded := string(mustJSON(t, patch))
-	if strings.Contains(encoded, "/managedFields/") || !strings.Contains(encoded, `"path":"/spec/template/spec/containers/0/env/0/value"`) {
-		t.Fatalf("associative transfer was not an exact value patch: %s", encoded)
-	}
+	testkit.Requiref(t, !(strings.Contains(encoded, "/managedFields/") || !strings.Contains(encoded, `"path":"/spec/template/spec/containers/0/env/0/value"`)), "associative transfer was not an exact value patch: %s", encoded)
 
 	expanded := deepCopyJSONMap(t, live)
 	entry := anySlice(mapField(expanded, "metadata")["managedFields"])[0].(map[string]any)
@@ -944,9 +817,7 @@ func TestProbeOwnershipTransferAcceptsAlreadyDesiredBroadEmergencyManager(t *tes
 		t.Fatalf("broad emergency probe witness was rejected before exact transfer: %v", err)
 	}
 	patch, found, err := nextOwnershipTransferPatch(desired, live, allowed, "", applyErr)
-	if err != nil || !found {
-		t.Fatalf("already-desired probe transfer patch=%v found=%v err=%v", patch, found, err)
-	}
+	testkit.Requiref(t, !(err != nil || !found), "already-desired probe transfer patch=%v found=%v err=%v", patch, found, err)
 	replaces := 0
 	for _, operation := range patch {
 		if operation["op"] == "replace" {
@@ -956,19 +827,13 @@ func TestProbeOwnershipTransferAcceptsAlreadyDesiredBroadEmergencyManager(t *tes
 			}
 		}
 	}
-	if replaces != 2 {
-		t.Fatalf("already-desired transfer did not rewrite both exact paths: %v", patch)
-	}
+	testkit.Requiref(t, replaces == 2, "already-desired transfer did not rewrite both exact paths: %v", patch)
 }
 
 func TestExistingProbeBridgeManagerNamesRemainRecognized(t *testing.T) {
-	if !emergencyOwnershipManager(probeBridgeManagerPrefix + "0123456789abcdef") {
-		t.Fatal("existing transaction bridge manager was not recognized for migration")
-	}
+	testkit.Require(t, emergencyOwnershipManager(probeBridgeManagerPrefix+"0123456789abcdef"), "existing transaction bridge manager was not recognized for migration")
 	for _, invalid := range []string{probeBridgeManagerPrefix + "1234", probeBridgeManagerPrefix + "0123456789abcdeg", probeBridgeManagerPrefix + "0123456789ABCDEf"} {
-		if emergencyOwnershipManager(invalid) {
-			t.Fatalf("invalid probe bridge manager was accepted: %q", invalid)
-		}
+		testkit.Requiref(t, !emergencyOwnershipManager(invalid), "invalid probe bridge manager was accepted: %q", invalid)
 	}
 }
 
@@ -1017,12 +882,8 @@ func TestProbeOwnershipConvergenceUsesCASBoundValueMove(t *testing.T) {
 		map[string]any{"manager": release.Workload.FieldManager, "operation": "Apply", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, allowed)},
 		map[string]any{"manager": release.Workload.FieldManager, "operation": "Update", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, []string{liveness, readiness})},
 	}
-	if err := os.WriteFile(livePath, mustJSON(t, live), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(transferredPath, mustJSON(t, transferred), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(livePath, mustJSON(t, live), 0o600))
+	testkit.NoErr(t, os.WriteFile(transferredPath, mustJSON(t, transferred), 0o600))
 	program := `#!/bin/sh
 set -eu
 case "$1" in
@@ -1051,9 +912,7 @@ case "$1" in
   *) exit 52 ;;
 esac
 `
-	if err := os.WriteFile(kubectl, []byte(program), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(kubectl, []byte(program), 0o700))
 	t.Setenv("LIVE_JSON", livePath)
 	t.Setenv("TRANSFERRED_JSON", transferredPath)
 	t.Setenv("TRANSFERRED", transferredMarker)
@@ -1066,35 +925,21 @@ esac
 		t.Fatalf("exact legacy probe ownership transfer failed: %v", err)
 	}
 	arguments, err := os.ReadFile(argumentsPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	lines := strings.Split(strings.TrimSpace(string(arguments)), "\n")
-	if len(lines) != 2 {
-		t.Fatalf("unexpected apply sequence: %q", arguments)
-	}
+	testkit.Requiref(t, len(lines) == 2, "unexpected apply sequence: %q", arguments)
 	patches, err := os.ReadFile(patchesPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	patchLines := strings.Split(strings.TrimSpace(string(patches)), "\n")
-	if len(patchLines) != 1 || !strings.Contains(patchLines[0], "--field-manager "+release.Workload.FieldManager) ||
+	testkit.Requiref(t, !(len(patchLines) != 1 || !strings.Contains(patchLines[0], "--field-manager "+release.Workload.FieldManager) ||
 		!strings.Contains(patchLines[0], `"path":"/metadata/uid"`) ||
-		!strings.Contains(patchLines[0], `"op":"replace"`) || strings.Contains(patchLines[0], "/managedFields/") {
-		t.Fatalf("unexpected same-manager scalar transfer patch: %q", patches)
-	}
+		!strings.Contains(patchLines[0], `"op":"replace"`) || strings.Contains(patchLines[0], "/managedFields/")), "unexpected same-manager scalar transfer patch: %q", patches)
 	applyInput, err := os.ReadFile(applyInputPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	var rebound map[string]any
-	if err := json.Unmarshal(applyInput, &rebound); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(applyInput, &rebound))
 	metadata := mapField(rebound, "metadata")
-	if stringValue(metadata["uid"]) != "worker-uid" || stringValue(metadata["resourceVersion"]) != "43" {
-		t.Fatalf("ordinary apply was not rebound to the exact post-transfer CAS: %s", applyInput)
-	}
+	testkit.Requiref(t, !(stringValue(metadata["uid"]) != "worker-uid" || stringValue(metadata["resourceVersion"]) != "43"), "ordinary apply was not rebound to the exact post-transfer CAS: %s", applyInput)
 }
 
 func TestScalarOwnershipApplyRetriesStatusOnlyResourceVersionConflict(t *testing.T) {
@@ -1143,9 +988,7 @@ func TestScalarOwnershipApplyRetriesStatusOnlyResourceVersionConflict(t *testing
 		"manager": release.Workload.FieldManager, "operation": "Update", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, []string{image}),
 	}}
 	for filename, value := range map[string]map[string]any{livePath: live, transferredPath: transferred, racedPath: raced} {
-		if err := os.WriteFile(filename, mustJSON(t, value), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, os.WriteFile(filename, mustJSON(t, value), 0o600))
 	}
 	program := `#!/bin/sh
 set -eu
@@ -1179,9 +1022,7 @@ case "$1" in
   *) exit 52 ;;
 esac
 `
-	if err := os.WriteFile(kubectl, []byte(program), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(kubectl, []byte(program), 0o700))
 	transferredMarker := filepath.Join(directory, "transferred")
 	t.Setenv("LIVE_JSON", livePath)
 	t.Setenv("TRANSFERRED_JSON", transferredPath)
@@ -1196,20 +1037,12 @@ esac
 		t.Fatalf("status-only resourceVersion conflict was not retried: %v", err)
 	}
 	firstRetry, err := os.ReadFile(applyInputPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	secondRetry, err := os.ReadFile(secondApplyInputPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	var first, second map[string]any
-	if err := json.Unmarshal(firstRetry, &first); err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal(secondRetry, &second); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(firstRetry, &first))
+	testkit.NoErr(t, json.Unmarshal(secondRetry, &second))
 	if got := stringValue(mapField(first, "metadata")["resourceVersion"]); got != "43" {
 		t.Fatalf("first retry resourceVersion=%q, want 43", got)
 	}
@@ -1228,13 +1061,9 @@ func TestManagedFieldsOwnershipMaySpanDeclarativeApplyAndUpdateEntries(t *testin
 		map[string]any{"manager": manager, "operation": "Apply", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, pointers[:1])},
 		map[string]any{"manager": manager, "operation": "Update", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, pointers[1:])},
 	}}
-	if !managedFieldsOwnPointers(metadata, manager, pointers) {
-		t.Fatalf("same declarative manager ownership was not aggregated across Apply and Update entries: %v", pointers)
-	}
+	testkit.Requiref(t, managedFieldsOwnPointers(metadata, manager, pointers), "same declarative manager ownership was not aggregated across Apply and Update entries: %v", pointers)
 	metadata["managedFields"].([]any)[1].(map[string]any)["manager"] = "kubectl-patch"
-	if managedFieldsOwnPointers(metadata, manager, pointers) {
-		t.Fatal("legacy manager ownership was incorrectly accepted as declarative")
-	}
+	testkit.Require(t, !managedFieldsOwnPointers(metadata, manager, pointers), "legacy manager ownership was incorrectly accepted as declarative")
 }
 
 func TestDeclarativeUpdateOwnershipTransfersOnlyExactEnvironmentValue(t *testing.T) {
@@ -1261,14 +1090,10 @@ func TestDeclarativeUpdateOwnershipTransfersOnlyExactEnvironmentValue(t *testing
 		t.Fatalf("exact declarative Update ownership was rejected: %v", err)
 	}
 	patch, found, err := nextOwnershipTransferPatch(desired, live, []string{enabled}, manager, applyErr)
-	if err != nil || !found {
-		t.Fatalf("exact declarative Update ownership did not produce a scalar transfer: patch=%v found=%v err=%v", patch, found, err)
-	}
+	testkit.Requiref(t, !(err != nil || !found), "exact declarative Update ownership did not produce a scalar transfer: patch=%v found=%v err=%v", patch, found, err)
 	encoded := string(mustJSON(t, patch))
-	if !strings.Contains(encoded, `"path":"/spec/template/spec/containers/0/env/0/value"`) ||
-		!strings.Contains(encoded, `"value":"true"`) || strings.Contains(encoded, "/managedFields/") {
-		t.Fatalf("declarative Update ownership transfer was not an exact value patch: %s", encoded)
-	}
+	testkit.Requiref(t, !(!strings.Contains(encoded, `"path":"/spec/template/spec/containers/0/env/0/value"`) ||
+		!strings.Contains(encoded, `"value":"true"`) || strings.Contains(encoded, "/managedFields/")), "declarative Update ownership transfer was not an exact value patch: %s", encoded)
 
 	expanded := deepCopyJSONMap(t, live)
 	entry := anySlice(mapField(expanded, "metadata")["managedFields"])[0].(map[string]any)
@@ -1324,9 +1149,7 @@ func TestProbeOwnershipConvergenceRecoversBroadKubectlPatchIntermediate(t *testi
 		map[string]any{"manager": release.Workload.FieldManager, "operation": "Update", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, []string{liveness, readiness})},
 	}
 	for filename, value := range map[string]map[string]any{livePath: live, transferredPath: transferred} {
-		if err := os.WriteFile(filename, mustJSON(t, value), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, os.WriteFile(filename, mustJSON(t, value), 0o600))
 	}
 	program := `#!/bin/sh
 set -eu
@@ -1355,9 +1178,7 @@ case "$1" in
   *) exit 52 ;;
 esac
 `
-	if err := os.WriteFile(kubectl, []byte(program), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(kubectl, []byte(program), 0o700))
 	t.Setenv("LIVE_JSON", livePath)
 	t.Setenv("TRANSFERRED_JSON", transferredPath)
 	t.Setenv("TRANSFERRED", transferredMarker)
@@ -1368,27 +1189,17 @@ esac
 		t.Fatalf("broad kubectl-patch intermediate was not recovered: %v", err)
 	}
 	patches, err := os.ReadFile(patchesPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	patchLines := strings.Split(strings.TrimSpace(string(patches)), "\n")
-	if len(patchLines) != 1 || !strings.Contains(patchLines[0], "--field-manager "+release.Workload.FieldManager) ||
-		strings.Contains(patchLines[0], "/managedFields/") {
-		t.Fatalf("unexpected broad-manager scalar transfer patch: %q", patches)
-	}
+	testkit.Requiref(t, !(len(patchLines) != 1 || !strings.Contains(patchLines[0], "--field-manager "+release.Workload.FieldManager) ||
+		strings.Contains(patchLines[0], "/managedFields/")), "unexpected broad-manager scalar transfer patch: %q", patches)
 	applyInput, err := os.ReadFile(applyInputPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	var rebound map[string]any
-	if err := json.Unmarshal(applyInput, &rebound); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(applyInput, &rebound))
 	metadata := mapField(rebound, "metadata")
-	if stringValue(metadata["uid"]) != "worker-uid" || stringValue(metadata["resourceVersion"]) != "44" ||
-		int64Value(metadata["generation"]) != 0 {
-		t.Fatalf("ordinary apply was not rebound to the exact recovered CAS: %s", applyInput)
-	}
+	testkit.Requiref(t, !(stringValue(metadata["uid"]) != "worker-uid" || stringValue(metadata["resourceVersion"]) != "44" ||
+		int64Value(metadata["generation"]) != 0), "ordinary apply was not rebound to the exact recovered CAS: %s", applyInput)
 }
 
 func TestValidateEmergencyRollbackDriftAllowsOnlyExactOwnedRuntimePointer(t *testing.T) {
@@ -1450,14 +1261,10 @@ func TestValidateEmergencyRollbackDriftAllowsOnlyExactOwnedRuntimePointer(t *tes
 		"manager": release.Workload.FieldManager, "operation": "Apply", "fieldsType": "FieldsV1",
 		"fieldsV1": managedFieldsTree(t, []string{"/metadata/name"}),
 	}}
-	if err := os.WriteFile(serviceAccountPath, mustJSON(t, liveServiceAccount), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(serviceAccountPath, mustJSON(t, liveServiceAccount), 0o600))
 	writeLive := func(value map[string]any) declarativerelease.Observation {
 		t.Helper()
-		if err := os.WriteFile(livePath, mustJSON(t, value), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, os.WriteFile(livePath, mustJSON(t, value), 0o600))
 		resource := declarativerelease.ResourceObservation{
 			Identity: identity, Present: true, UID: "edge-uid", ResourceVersion: "44", Generation: 9,
 			ObjectDigest: digestJSON(sanitizeObservedResource(value)),
@@ -1468,9 +1275,7 @@ func TestValidateEmergencyRollbackDriftAllowsOnlyExactOwnedRuntimePointer(t *tes
 		}
 		return declarativerelease.Observation{Present: true, Primary: identity, UID: "edge-uid", ResourceVersion: "44", Generation: 9, Resources: []declarativerelease.ResourceObservation{resource, serviceAccountResource}}
 	}
-	if err := os.WriteFile(kubectl, []byte("#!/bin/sh\nset -eu\ntest \"$1\" = get\ncase \"$2/$3\" in\n  deployment/edge-control-de) cat \"$LIVE_JSON\" ;;\n  serviceaccount/edge-control-de) cat \"$LIVE_SERVICE_ACCOUNT_JSON\" ;;\n  *) exit 51 ;;\nesac\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(kubectl, []byte("#!/bin/sh\nset -eu\ntest \"$1\" = get\ncase \"$2/$3\" in\n  deployment/edge-control-de) cat \"$LIVE_JSON\" ;;\n  serviceaccount/edge-control-de) cat \"$LIVE_SERVICE_ACCOUNT_JSON\" ;;\n  *) exit 51 ;;\nesac\n"), 0o700))
 	t.Setenv("LIVE_JSON", livePath)
 	t.Setenv("LIVE_SERVICE_ACCOUNT_JSON", serviceAccountPath)
 	manifest := mustJSON(t, map[string]any{"apiVersion": "release.fugue.dev/v2", "kind": "ComponentResourceSet", "items": []any{desired, desiredServiceAccount}})
@@ -1479,12 +1284,8 @@ func TestValidateEmergencyRollbackDriftAllowsOnlyExactOwnedRuntimePointer(t *tes
 	observation.ResourceVersion = "43"
 	observation.Resources[0].ResourceVersion = "43"
 	validated, err := cluster.ValidateEmergencyRollbackDrift(context.Background(), release, manifest, observation)
-	if err != nil {
-		t.Fatalf("exact emergency image drift was rejected: %v", err)
-	}
-	if validated.ResourceVersion != "44" || validated.Resources[0].ResourceVersion != "44" || validated.Resources[1].Generation != 0 || validated.Resources[1].ResourceVersion != "20" {
-		t.Fatalf("status-only RV movement was not freshly rebound: %+v", validated)
-	}
+	testkit.NoErrf(t, err, "exact emergency image drift was rejected: %v", err)
+	testkit.Requiref(t, !(validated.ResourceVersion != "44" || validated.Resources[0].ResourceVersion != "44" || validated.Resources[1].Generation != 0 || validated.Resources[1].ResourceVersion != "20"), "status-only RV movement was not freshly rebound: %+v", validated)
 
 	drifted := deepCopyJSONMap(t, live)
 	driftedContainer := anySlice(mapField(mapField(mapField(drifted, "spec"), "template"), "spec")["containers"])[0].(map[string]any)
@@ -1509,9 +1310,7 @@ func TestSanitizeObservedResourceDropsDaemonSetControllerGenerationAnnotation(t 
 	if _, ok := annotations["deprecated.daemonset.template.generation"]; ok {
 		t.Fatal("controller-owned generation annotation remained in CAS digest")
 	}
-	if annotations["fugue.pro/source-commit"] != strings.Repeat("a", 40) {
-		t.Fatal("declarative source identity was removed")
-	}
+	testkit.Require(t, annotations["fugue.pro/source-commit"] == strings.Repeat("a", 40), "declarative source identity was removed")
 	if _, ok := clean["status"]; ok {
 		t.Fatal("status remained in CAS digest")
 	}
@@ -1530,9 +1329,7 @@ func TestSanitizeObservedResourceDropsDeploymentControllerRevisionAnnotation(t *
 	if _, ok := annotations["deployment.kubernetes.io/revision"]; ok {
 		t.Fatal("deployment controller revision annotation remained in CAS digest")
 	}
-	if annotations["fugue.pro/source-commit"] != strings.Repeat("a", 40) {
-		t.Fatal("declarative source identity was removed")
-	}
+	testkit.Require(t, annotations["fugue.pro/source-commit"] == strings.Repeat("a", 40), "declarative source identity was removed")
 }
 
 func TestParseObservationRequiresOneStableImmutableCohort(t *testing.T) {
@@ -1565,15 +1362,11 @@ func TestParseObservationRequiresOneStableImmutableCohort(t *testing.T) {
 		podFixture("api-2", "uid-2", strings.Repeat("1", 40), strings.Repeat("b", 64)),
 	}}
 	observation, err := parseObservation(mustJSON(t, workload), mustJSON(t, pods), release)
-	if err != nil {
-		t.Fatalf("parse observation: %v", err)
-	}
-	if observation.UID != "api-uid" || observation.ResourceVersion != "42" || observation.Desired != 2 || observation.Ready != 2 ||
+	testkit.NoErrf(t, err, "parse observation: %v", err)
+	testkit.Requiref(t, !(observation.UID != "api-uid" || observation.ResourceVersion != "42" || observation.Desired != 2 || observation.Ready != 2 ||
 		observation.ImageID != "sha256:"+strings.Repeat("b", 64) || observation.ConfigSHA != strings.Repeat("1", 40) ||
 		observation.OCIRevision != strings.Repeat("1", 40) ||
-		len(observation.FieldManagers) != 1 || observation.FieldManagers[0] != "fugue-api-declarative" {
-		t.Fatalf("unexpected observation: %+v", observation)
-	}
+		len(observation.FieldManagers) != 1 || observation.FieldManagers[0] != "fugue-api-declarative"), "unexpected observation: %+v", observation)
 	pods["items"].([]any)[1] = podFixture("api-2", "uid-2", strings.Repeat("1", 40), strings.Repeat("c", 64))
 	if _, err := parseObservation(mustJSON(t, workload), mustJSON(t, pods), release); err == nil || !strings.Contains(err.Error(), "mixed image IDs") || errors.Is(err, declarativerelease.ErrDegradedPredecessorHealth) {
 		t.Fatalf("mixed cohort was accepted: %v", err)
@@ -1671,13 +1464,9 @@ func TestParseDegradedObservationKeepsOwnedIdentityWithoutPodHealth(t *testing.T
 		"status": map[string]any{"observedGeneration": 7, "updatedReplicas": 1, "readyReplicas": 0, "availableReplicas": 0, "unavailableReplicas": 1},
 	}
 	observation, err := parseDegradedObservation(mustJSON(t, workload), release)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if observation.ConfigSHA != revision || observation.ManifestSHA != revision || observation.OCIRevision != revision ||
-		observation.Ready != 0 || observation.HealthDigest != "" || len(observation.FieldManagers) != 1 {
-		t.Fatalf("unexpected degraded observation: %+v", observation)
-	}
+	testkit.NoErr(t, err)
+	testkit.Requiref(t, !(observation.ConfigSHA != revision || observation.ManifestSHA != revision || observation.OCIRevision != revision ||
+		observation.Ready != 0 || observation.HealthDigest != "" || len(observation.FieldManagers) != 1), "unexpected degraded observation: %+v", observation)
 }
 
 func TestApplyResourceSetConsumesDependentCASBeforeStartingTheWorkload(t *testing.T) {
@@ -1689,9 +1478,7 @@ set -eu
 python3 -c 'import json,os,sys; value=json.load(sys.stdin); open(os.environ["ORDER_LOG"], "a").write(value["kind"]+"/"+value["metadata"]["name"]+"\n")'
 printf '{}\n'
 `
-	if err := os.WriteFile(kubectl, []byte(program), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(kubectl, []byte(program), 0o700))
 	t.Setenv("ORDER_LOG", logPath)
 	release := declarativerelease.PlanRelease{Workload: declarativerelease.Workload{
 		APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "edge-control-de",
@@ -1705,13 +1492,9 @@ printf '{}\n'
 		},
 	})
 	cluster := &kubectlCluster{kubectl: kubectl, timeout: time.Second}
-	if err := cluster.applyResourceSet(context.Background(), release, manifest, false); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, cluster.applyResourceSet(context.Background(), release, manifest, false))
 	raw, err := os.ReadFile(logPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	if got, want := string(raw), "PodDisruptionBudget/edge-control-de\nService/edge-control-de\nDeployment/edge-control-de\n"; got != want {
 		t.Fatalf("apply order=%q want=%q", got, want)
 	}
@@ -1749,9 +1532,7 @@ func TestEmergencyOwnershipConvergenceIsExactAndCASBound(t *testing.T) {
 		}},
 	}
 	allowed := emergencyOwnershipPointers(release, identity, desired)
-	if len(allowed) != 8 {
-		t.Fatalf("allowlist=%v", allowed)
-	}
+	testkit.Requiref(t, len(allowed) == 8, "allowlist=%v", allowed)
 	live := deepCopyJSONMap(t, desired)
 	metadata := mapField(live, "metadata")
 	metadata["managedFields"] = []any{
@@ -1768,10 +1549,8 @@ func TestEmergencyOwnershipConvergenceIsExactAndCASBound(t *testing.T) {
 		t.Fatalf("exact emergency conflict rejected: %v", err)
 	}
 	patch, found, err := nextOwnershipTransferPatch(desired, live, allowed, "", applyErr)
-	if err != nil || !found || patch[0]["path"] != "/metadata/uid" || patch[1]["path"] != "/metadata/resourceVersion" ||
-		strings.Contains(string(mustJSON(t, patch)), "/managedFields/") {
-		t.Fatalf("unexpected exact scalar transfer patch: patch=%v found=%v err=%v", patch, found, err)
-	}
+	testkit.Requiref(t, !(err != nil || !found || patch[0]["path"] != "/metadata/uid" || patch[1]["path"] != "/metadata/resourceVersion" ||
+		strings.Contains(string(mustJSON(t, patch)), "/managedFields/")), "unexpected exact scalar transfer patch: patch=%v found=%v err=%v", patch, found, err)
 
 	extra := append(append([]string(nil), allowed...), "/spec/replicas")
 	metadata["managedFields"].([]any)[1].(map[string]any)["fieldsV1"] = managedFieldsTree(t, extra)
@@ -1802,13 +1581,9 @@ func TestScalarTransferRebindsOnlyFreshResourceVersion(t *testing.T) {
 	mapField(fresh, "status")["readyReplicas"] = 0
 
 	reboundRaw, err := rebindDesiredResourceVersionAfterScalarTransfer(desired, before, fresh)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	rebound, err := decodeJSONObject(reboundRaw)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	if got := stringValue(mapField(rebound, "metadata")["resourceVersion"]); got != "43" {
 		t.Fatalf("rebound resourceVersion=%q", got)
 	}
@@ -1853,12 +1628,8 @@ func TestOwnershipConvergenceTransfersOnlyDeclaredCaddyDataHostPath(t *testing.T
 		}}},
 	}
 	allowed := ownershipConvergencePointers(release, identity, desired)
-	if !stringSubset([]string{caddyDataHostPathPointer}, allowed) {
-		t.Fatalf("declared caddy-data hostPath is absent from ownership allowlist: %v", allowed)
-	}
-	if stringSubset([]string{caddyDataHostPathPointer}, emergencyOwnershipPointers(release, identity, desired)) {
-		t.Fatal("caddy-data hostPath entered emergency rollback allowlist")
-	}
+	testkit.Requiref(t, stringSubset([]string{caddyDataHostPathPointer}, allowed), "declared caddy-data hostPath is absent from ownership allowlist: %v", allowed)
+	testkit.Require(t, !stringSubset([]string{caddyDataHostPathPointer}, emergencyOwnershipPointers(release, identity, desired)), "caddy-data hostPath entered emergency rollback allowlist")
 	unownedIdentity := identity
 	unownedIdentity.Name = "unowned-worker"
 	if unowned := ownershipConvergencePointers(release, unownedIdentity, desired); stringSubset([]string{caddyDataHostPathPointer}, unowned) {
@@ -1868,9 +1639,7 @@ func TestOwnershipConvergenceTransfersOnlyDeclaredCaddyDataHostPath(t *testing.T
 		"/spec/template/spec/volumes[name=worker-state]/hostPath/path",
 		"/spec/template/spec/volumes[name=caddy-data]/hostPath/type",
 	} {
-		if stringSubset([]string{forbidden}, allowed) {
-			t.Fatalf("unreviewed volume field entered ownership allowlist: %s", forbidden)
-		}
+		testkit.Requiref(t, !stringSubset([]string{forbidden}, allowed), "unreviewed volume field entered ownership allowlist: %s", forbidden)
 	}
 	duplicate := deepCopyJSONMap(t, desired)
 	duplicateSpec := mapField(mapField(mapField(duplicate, "spec"), "template"), "spec")
@@ -1896,9 +1665,7 @@ func TestOwnershipConvergenceTransfersOnlyDeclaredCaddyDataHostPath(t *testing.T
 		t.Fatalf("unreviewed worker-state hostPath conflict was accepted: %v", err)
 	}
 	patch, found, err := nextOwnershipTransferPatch(desired, live, allowed, release.Workload.FieldManager, applyErr)
-	if err != nil || !found || len(patch) != 5 || patch[2]["path"] != "/spec/template/spec/volumes/0/name" || patch[4]["path"] != "/spec/template/spec/volumes/0/hostPath/path" {
-		t.Fatalf("caddy-data ownership transfer patch=%v found=%v err=%v", patch, found, err)
-	}
+	testkit.Requiref(t, !(err != nil || !found || len(patch) != 5 || patch[2]["path"] != "/spec/template/spec/volumes/0/name" || patch[4]["path"] != "/spec/template/spec/volumes/0/hostPath/path"), "caddy-data ownership transfer patch=%v found=%v err=%v", patch, found, err)
 }
 
 func TestEmergencyOwnershipRejectsUnknownManagerAndField(t *testing.T) {
@@ -1969,14 +1736,10 @@ func TestLegacyOwnershipTransferAllowsOnlyDeclaredEnvironmentScalar(t *testing.T
 				{"op": "test", "path": "/spec/template/spec/containers/0/env/0/value", "value": "30s"},
 				{"op": "replace", "path": "/spec/template/spec/containers/0/env/0/value", "value": "10s"},
 			}
-			if err != nil || !found || !reflect.DeepEqual(patch, expected) {
-				t.Fatalf("declared legacy environment scalar transfer patch=%v found=%v err=%v", patch, found, err)
-			}
+			testkit.Requiref(t, !(err != nil || !found || !reflect.DeepEqual(patch, expected)), "declared legacy environment scalar transfer patch=%v found=%v err=%v", patch, found, err)
 			for _, operation := range patch {
 				path := fmt.Sprint(operation["path"])
-				if strings.Contains(path, "managedFields") || path == "/spec/replicas" {
-					t.Fatalf("broad legacy witness expanded the exact environment write: %v", patch)
-				}
+				testkit.Requiref(t, !(strings.Contains(path, "managedFields") || path == "/spec/replicas"), "broad legacy witness expanded the exact environment write: %v", patch)
 			}
 			outside := errors.New(`Apply failed with 1 conflict: conflict with "` + manager + `" using apps/v1: .spec.template.spec.containers[name="controller"].image`)
 			if err := validateEmergencyOwnershipConflictEvidence(desired, live, []string{pointer, "/spec/template/spec/containers[name=controller]/image"}, "fugue-controller-declarative", outside); err == nil || !strings.Contains(err.Error(), "legacy scalar ownership") {
@@ -2044,9 +1807,7 @@ func TestHelmCPUOwnershipTransferKeepsExactScalarAndCASBoundary(t *testing.T) {
 		{"op": "test", "path": "/spec/template/spec/containers/0/resources/limits/cpu", "value": "1"},
 		{"op": "replace", "path": "/spec/template/spec/containers/0/resources/limits/cpu", "value": "2"},
 	}
-	if err != nil || !found || !reflect.DeepEqual(patch, expected) {
-		t.Fatalf("CPU transfer escaped exact CAS boundary: patch=%v found=%v err=%v", patch, found, err)
-	}
+	testkit.Requiref(t, !(err != nil || !found || !reflect.DeepEqual(patch, expected)), "CPU transfer escaped exact CAS boundary: patch=%v found=%v err=%v", patch, found, err)
 	for _, field := range []string{"resources/limits/ephemeral-storage", "resources", "image", "resources/limits/vendor.example~1device"} {
 		outside := "/spec/template/spec/containers[name=worker]/" + field
 		failure := errors.New(`Apply failed with 1 conflict: conflict with "helm" using apps/v1: ` + ssaFieldForPointer(outside))
@@ -2077,9 +1838,7 @@ func TestHelmMemoryOwnershipTransferKeepsExactScalarAndCASBoundary(t *testing.T)
 			container := anySlice(mapField(mapField(mapField(live, "spec"), "template"), "spec")["containers"])[0].(map[string]any)
 			mapField(mapField(container, "resources"), class)["memory"] = "256Mi"
 			applyErr := errors.New(`Apply failed with 1 conflict: conflict with "helm" using apps/v1: ` + ssaFieldForPointer(pointer))
-			if err := validateEmergencyOwnershipConflictEvidence(desired, live, []string{pointer}, "workload-declarative", applyErr); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, validateEmergencyOwnershipConflictEvidence(desired, live, []string{pointer}, "workload-declarative", applyErr))
 			patch, found, err := nextOwnershipTransferPatch(desired, live, []string{pointer}, "workload-declarative", applyErr)
 			expected := []map[string]any{
 				{"op": "test", "path": "/metadata/uid", "value": "workload-uid"},
@@ -2088,9 +1847,7 @@ func TestHelmMemoryOwnershipTransferKeepsExactScalarAndCASBoundary(t *testing.T)
 				{"op": "test", "path": "/spec/template/spec/containers/0/resources/" + class + "/memory", "value": "256Mi"},
 				{"op": "replace", "path": "/spec/template/spec/containers/0/resources/" + class + "/memory", "value": "512Mi"},
 			}
-			if err != nil || !found || !reflect.DeepEqual(patch, expected) {
-				t.Fatalf("memory transfer escaped exact CAS boundary: patch=%v found=%v err=%v", patch, found, err)
-			}
+			testkit.Requiref(t, !(err != nil || !found || !reflect.DeepEqual(patch, expected)), "memory transfer escaped exact CAS boundary: patch=%v found=%v err=%v", patch, found, err)
 			if err := validateEmergencyOwnershipConflictEvidence(desired, live, nil, "workload-declarative", applyErr); err == nil {
 				t.Fatal("undeclared memory quantity was admitted")
 			}
@@ -2115,9 +1872,7 @@ func TestDeclaredSecondaryWorkloadResourceOwnershipIncludesPinnedSidecar(t *test
 	allowed := ownershipConvergencePointers(release, identity, desired)
 	for _, name := range []string{"worker", "proxy"} {
 		pointer := "/spec/template/spec/containers[name=" + name + "]/resources/requests/memory"
-		if !stringSubset([]string{pointer}, allowed) {
-			t.Fatalf("reviewed secondary resource omitted: %s", pointer)
-		}
+		testkit.Requiref(t, stringSubset([]string{pointer}, allowed), "reviewed secondary resource omitted: %s", pointer)
 		live := deepCopyJSONMap(t, desired)
 		containers := anySlice(mapField(mapField(mapField(live, "spec"), "template"), "spec")["containers"])
 		for _, raw := range containers {
@@ -2129,12 +1884,8 @@ func TestDeclaredSecondaryWorkloadResourceOwnershipIncludesPinnedSidecar(t *test
 		mapField(live, "metadata")["managedFields"] = []any{map[string]any{"manager": "helm", "operation": "Update", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, []string{pointer, "/spec/template/spec/nodeSelector"})}}
 		failure := errors.New(`Apply failed with 1 conflict: conflict with "helm" using apps/v1: ` + ssaFieldForPointer(pointer))
 		patch, found, err := nextOwnershipTransferPatch(desired, live, allowed, release.Workload.FieldManager, failure)
-		if err != nil || !found || len(patch) != 5 || patch[0]["path"] != "/metadata/uid" || patch[1]["path"] != "/metadata/resourceVersion" || patch[3]["value"] != "128Mi" || patch[4]["value"] != "64Mi" {
-			t.Fatalf("secondary scalar transfer lost CAS boundary: %v %v %v", patch, found, err)
-		}
-		if stringSubset([]string{pointer}, emergencyOwnershipPointers(release, identity, desired)) {
-			t.Fatal("normal convergence widened emergency rollback")
-		}
+		testkit.Requiref(t, !(err != nil || !found || len(patch) != 5 || patch[0]["path"] != "/metadata/uid" || patch[1]["path"] != "/metadata/resourceVersion" || patch[3]["value"] != "128Mi" || patch[4]["value"] != "64Mi"), "secondary scalar transfer lost CAS boundary: %v %v %v", patch, found, err)
+		testkit.Require(t, !stringSubset([]string{pointer}, emergencyOwnershipPointers(release, identity, desired)), "normal convergence widened emergency rollback")
 	}
 	for _, pointer := range []string{
 		"/spec/template/spec/containers[name=proxy]/image",
@@ -2143,9 +1894,7 @@ func TestDeclaredSecondaryWorkloadResourceOwnershipIncludesPinnedSidecar(t *test
 		"/spec/template/spec/containers[name=unlisted]/resources/requests/memory",
 		"/spec/template/spec/nodeSelector",
 	} {
-		if stringSubset([]string{pointer}, allowed) {
-			t.Fatalf("resource convergence broadened unrelated field: %s", pointer)
-		}
+		testkit.Requiref(t, !stringSubset([]string{pointer}, allowed), "resource convergence broadened unrelated field: %s", pointer)
 	}
 	other := identity
 	other.Name = "unreviewed-worker"
@@ -2185,9 +1934,7 @@ func TestArtifactIdentityOwnershipTransfersFromBroadKubectlPatch(t *testing.T) {
 	identity := declarativerelease.ResourceIdentity{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "worker-a"}
 	allowed := ownershipConvergencePointers(release, identity, desired)
 	pointer := "/spec/template/metadata/annotations/fugue.pro~1artifact-image"
-	if !stringSubset([]string{pointer}, allowed) {
-		t.Fatalf("artifact image annotation missing from ownership allowlist: %v", allowed)
-	}
+	testkit.Requiref(t, stringSubset([]string{pointer}, allowed), "artifact image annotation missing from ownership allowlist: %v", allowed)
 	live := deepCopyJSONMap(t, desired)
 	liveAnnotations := mapField(mapField(mapField(live, "spec"), "template"), "metadata")
 	liveAnnotations = mapField(liveAnnotations, "annotations")
@@ -2201,9 +1948,7 @@ func TestArtifactIdentityOwnershipTransfersFromBroadKubectlPatch(t *testing.T) {
 		t.Fatalf("exact artifact identity transfer was blocked by unrelated kubectl-patch ownership: %v", err)
 	}
 	patch, found, err := nextOwnershipTransferPatch(desired, live, allowed, release.Workload.FieldManager, applyErr)
-	if err != nil || !found || len(patch) != 4 || patch[3]["path"] != pointer {
-		t.Fatalf("artifact identity transfer patch=%v found=%v err=%v", patch, found, err)
-	}
+	testkit.Requiref(t, !(err != nil || !found || len(patch) != 4 || patch[3]["path"] != pointer), "artifact identity transfer patch=%v found=%v err=%v", patch, found, err)
 	imagePointer := "/spec/template/spec/containers[name=edge]/image"
 	mapField(live, "metadata")["managedFields"] = []any{map[string]any{
 		"manager": "kubectl-patch", "operation": "Update", "fieldsType": "FieldsV1",
@@ -2232,17 +1977,13 @@ func TestGuardianRoleRulesOwnershipTransfersByExactCAS(t *testing.T) {
 	}}
 	identity := declarativerelease.ResourceIdentity{APIVersion: "rbac.authorization.k8s.io/v1", Kind: "Role", Namespace: "fugue-system", Name: "fugue-release-guardian"}
 	allowed := ownershipConvergencePointers(declarativerelease.PlanRelease{}, identity, desired)
-	if len(allowed) != 1 || allowed[0] != "/rules" {
-		t.Fatalf("Role rules ownership allowlist=%v", allowed)
-	}
+	testkit.Requiref(t, !(len(allowed) != 1 || allowed[0] != "/rules"), "Role rules ownership allowlist=%v", allowed)
 	applyErr := errors.New(`Apply failed with 1 conflict: conflict with "kubectl-patch" using rbac.authorization.k8s.io/v1: .rules`)
 	if err := validateEmergencyOwnershipConflictEvidence(desired, live, allowed, "fugue-release-guardian-declarative", applyErr); err != nil {
 		t.Fatalf("exact Role rules conflict rejected: %v", err)
 	}
 	patch, found, err := nextOwnershipTransferPatch(desired, live, allowed, "fugue-release-guardian-declarative", applyErr)
-	if err != nil || !found || len(patch) != 4 || patch[2]["path"] != "/rules" || patch[3]["path"] != "/rules" {
-		t.Fatalf("Role rules transfer patch=%v found=%v err=%v", patch, found, err)
-	}
+	testkit.Requiref(t, !(err != nil || !found || len(patch) != 4 || patch[2]["path"] != "/rules" || patch[3]["path"] != "/rules"), "Role rules transfer patch=%v found=%v err=%v", patch, found, err)
 
 	fresh := deepCopyJSONMap(t, desired)
 	mapField(fresh, "metadata")["resourceVersion"] = "43"
@@ -2251,17 +1992,11 @@ func TestGuardianRoleRulesOwnershipTransfersByExactCAS(t *testing.T) {
 		"fieldsV1": managedFieldsTree(t, []string{"/rules"}),
 	}}
 	expected, err := expectedStateAfterOwnershipTransfer(desired, live, fresh, allowed, "fugue-release-guardian-declarative", applyErr)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	rebound, err := rebindDesiredResourceVersionAfterScalarTransfer(desired, expected, fresh)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	reboundObject, err := decodeJSONObject(rebound)
-	if err != nil || stringValue(mapField(reboundObject, "metadata")["resourceVersion"]) != "43" {
-		t.Fatalf("Role rules transfer did not bind fresh RV: object=%v err=%v", reboundObject, err)
-	}
+	testkit.Requiref(t, !(err != nil || stringValue(mapField(reboundObject, "metadata")["resourceVersion"]) != "43"), "Role rules transfer did not bind fresh RV: object=%v err=%v", reboundObject, err)
 	sameManagerErr := errors.New(`Apply failed with 1 conflict: conflict with "fugue-release-guardian-declarative" using rbac.authorization.k8s.io/v1: .rules`)
 	if _, err := expectedStateAfterOwnershipTransfer(desired, live, fresh, allowed, "fugue-release-guardian-declarative", sameManagerErr); err != nil {
 		t.Fatalf("same-manager Role rules transfer did not use the structural expected-state path: %v", err)
@@ -2294,9 +2029,7 @@ func TestEmergencyOwnershipVerificationAcceptsOpaqueKubernetesListSelectors(t *t
 		}},
 	}}
 	pointers, err := managedFieldsEntryPointers(mapField(metadata["managedFields"].([]any)[1].(map[string]any), "fieldsV1"))
-	if err != nil || len(pointers) != 1 || !strings.Contains(pointers[0], "/ports[selector=") || !strings.HasSuffix(pointers[0], "]/name") {
-		t.Fatalf("opaque associative selector was not preserved safely: pointers=%v err=%v", pointers, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(pointers) != 1 || !strings.Contains(pointers[0], "/ports[selector=") || !strings.HasSuffix(pointers[0], "]/name")), "opaque associative selector was not preserved safely: pointers=%v err=%v", pointers, err)
 	release := declarativerelease.PlanRelease{Workload: declarativerelease.Workload{FieldManager: "fugue-edge-worker-de-declarative"}, ArtifactTargets: []declarativerelease.ArtifactTarget{{
 		APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "worker-a", Container: "edge", ContainerType: "container",
 	}}}
@@ -2312,9 +2045,7 @@ func deepCopyJSONMap(t *testing.T, value map[string]any) map[string]any {
 	t.Helper()
 	raw := mustJSON(t, value)
 	var copy map[string]any
-	if err := json.Unmarshal(raw, &copy); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(raw, &copy))
 	return copy
 }
 
@@ -2353,9 +2084,7 @@ func managedFieldsTree(t *testing.T, pointers []string) map[string]any {
 func TestParseLeaderLeaseRequiresTypedRenewTime(t *testing.T) {
 	raw := []byte(`{"spec":{"holderIdentity":"controller-1","renewTime":"2026-08-05T01:02:03.123456Z"}}`)
 	holder, renew, err := parseLeaderLease(raw)
-	if err != nil || holder != "controller-1" || renew.IsZero() {
-		t.Fatalf("parse lease: holder=%q renew=%s err=%v", holder, renew, err)
-	}
+	testkit.Requiref(t, !(err != nil || holder != "controller-1" || renew.IsZero()), "parse lease: holder=%q renew=%s err=%v", holder, renew, err)
 	if _, _, err := parseLeaderLease([]byte(`{"spec":{"holderIdentity":"","renewTime":"bad"}}`)); err == nil {
 		t.Fatal("invalid leader lease was accepted")
 	}
@@ -2393,9 +2122,7 @@ func TestCreatedResourceDeletionsSelectOnlyAbsentToPresentNonRetainedObjects(t *
 		{Identity: service, Present: true, UID: "service-uid", ResourceVersion: "12"},
 	}}
 	deletions, err := createdResourceDeletions(identities, before, after)
-	if err != nil || len(deletions) != 1 || deletions[0].Identity != service || deletions[0].UID != "service-uid" {
-		t.Fatalf("created-resource deletions=%+v err=%v", deletions, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(deletions) != 1 || deletions[0].Identity != service || deletions[0].UID != "service-uid"), "created-resource deletions=%+v err=%v", deletions, err)
 	after.Resources = after.Resources[:2]
 	if _, err := createdResourceDeletions(identities, before, after); err == nil {
 		t.Fatal("missing rollback identity was accepted")
@@ -2415,16 +2142,12 @@ func TestFreshDeletionPreconditionsRefreshStatusOnlyResourceVersion(t *testing.T
 		Present:  true, UID: "pdb-uid", ResourceVersion: "10", Generation: 1,
 	}
 	uid, rv, present, err := freshDeletionPreconditions(context.Background(), resource, expected)
-	if err != nil || !present || uid != types.UID("pdb-uid") || rv != "22" {
-		t.Fatalf("fresh delete preconditions: uid=%q rv=%q present=%t err=%v", uid, rv, present, err)
-	}
+	testkit.Requiref(t, !(err != nil || !present || uid != types.UID("pdb-uid") || rv != "22"), "fresh delete preconditions: uid=%q rv=%q present=%t err=%v", uid, rv, present, err)
 	expected.UID = "replacement-uid"
 	if _, _, _, err := freshDeletionPreconditions(context.Background(), resource, expected); err == nil {
 		t.Fatal("replacement object entered created-resource rollback")
 	}
-	if err := client.Resource(gvr).Namespace("fugue-system").Delete(context.Background(), "edge-control-de", metav1.DeleteOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, client.Resource(gvr).Namespace("fugue-system").Delete(context.Background(), "edge-control-de", metav1.DeleteOptions{}))
 	expected.UID = "pdb-uid"
 	if _, _, present, err := freshDeletionPreconditions(context.Background(), resource, expected); err != nil || present {
 		t.Fatalf("already absent object did not reconcile: present=%t err=%v", present, err)
@@ -2483,13 +2206,9 @@ func TestTerminalJobFailureIsScopedToTheExactImmutableTarget(t *testing.T) {
 			}
 			var failure *terminalJobFailure
 			err := observeTerminalJobFailure(mustJSON(t, job), release)
-			if errors.As(err, &failure) != tc.terminal {
-				t.Fatalf("terminal Job error = %v, want terminal=%v", err, tc.terminal)
-			}
+			testkit.Requiref(t, errors.As(err, &failure) == tc.terminal, "terminal Job error = %v, want terminal=%v", err, tc.terminal)
 			typed := typedPrewritePredecessorHealth(prewrite, release, target, err)
-			if errors.Is(typed, declarativerelease.ErrDegradedPredecessorHealth) != tc.degraded {
-				t.Fatalf("prewrite Job error = %v, want degraded=%v", typed, tc.degraded)
-			}
+			testkit.Requiref(t, errors.Is(typed, declarativerelease.ErrDegradedPredecessorHealth) == tc.degraded, "prewrite Job error = %v, want degraded=%v", typed, tc.degraded)
 			if typed := typedPrewritePredecessorHealth(context.Background(), release, target, err); typed != nil {
 				t.Fatalf("ordinary health check gained degraded recovery: %v", typed)
 			}
@@ -2519,9 +2238,7 @@ func TestParseSucceededJobPodRequiresOneZeroExitImmutableExecution(t *testing.T)
 		}}},
 	}}}
 	imageID, health, err := parseSucceededJobPod(mustJSON(t, pods), release, source)
-	if err != nil || imageID != "sha256:"+digest || !strings.HasPrefix(health, "sha256:") {
-		t.Fatalf("parse succeeded Job pod: image=%q health=%q err=%v", imageID, health, err)
-	}
+	testkit.Requiref(t, !(err != nil || imageID != "sha256:"+digest || !strings.HasPrefix(health, "sha256:")), "parse succeeded Job pod: image=%q health=%q err=%v", imageID, health, err)
 	pods["items"].([]any)[0].(map[string]any)["status"].(map[string]any)["containerStatuses"].([]any)[0].(map[string]any)["state"].(map[string]any)["terminated"].(map[string]any)["exitCode"] = 1
 	if _, _, err := parseSucceededJobPod(mustJSON(t, pods), release, source); err == nil {
 		t.Fatal("failed migration Job was accepted")
@@ -2607,12 +2324,8 @@ func TestWorkloadFromDeclaredResourceDerivesOnlyTypedRolloutShapes(t *testing.T)
 	}
 	desired := map[string]any{"spec": map[string]any{"updateStrategy": map[string]any{"type": "OnDelete"}}}
 	workload, err := workloadFromDeclaredResource(desired, identity, "edge", "fugue-edge-worker-de-declarative")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if workload.Kind != "DaemonSet" || workload.RolloutMode != "on-delete" || workload.Container != "edge" || workload.Replicas != 0 {
-		t.Fatalf("unexpected derived workload: %+v", workload)
-	}
+	testkit.NoErr(t, err)
+	testkit.Requiref(t, !(workload.Kind != "DaemonSet" || workload.RolloutMode != "on-delete" || workload.Container != "edge" || workload.Replicas != 0), "unexpected derived workload: %+v", workload)
 
 	desired["spec"].(map[string]any)["updateStrategy"] = map[string]any{"type": "Unknown"}
 	if _, err := workloadFromDeclaredResource(desired, identity, "edge", "fugue-edge-worker-de-declarative"); err == nil {
@@ -2623,43 +2336,29 @@ func TestWorkloadFromDeclaredResourceDerivesOnlyTypedRolloutShapes(t *testing.T)
 func TestHealthSoakTrackerRequiresOneContinuousWindow(t *testing.T) {
 	start := time.Date(2026, 8, 5, 0, 0, 0, 0, time.UTC)
 	tracker := healthSoakTracker{required: 180 * time.Second}
-	if tracker.observe(start, true) || tracker.observe(start.Add(179*time.Second), true) {
-		t.Fatal("health soak completed before its continuous window")
-	}
-	if tracker.observe(start.Add(179*time.Second), false) {
-		t.Fatal("unhealthy observation completed health soak")
-	}
-	if tracker.observe(start.Add(200*time.Second), true) || !tracker.observe(start.Add(380*time.Second), true) {
-		t.Fatal("health soak did not reset and complete after a new continuous window")
-	}
+	testkit.Require(t, !(tracker.observe(start, true) || tracker.observe(start.Add(179*time.Second), true)), "health soak completed before its continuous window")
+	testkit.Require(t, !tracker.observe(start.Add(179*time.Second), false), "unhealthy observation completed health soak")
+	testkit.Require(t, !(tracker.observe(start.Add(200*time.Second), true) || !tracker.observe(start.Add(380*time.Second), true)), "health soak did not reset and complete after a new continuous window")
 }
 
 func TestHealthSoakTrackerBoundsInventoryHeartbeatGap(t *testing.T) {
 	start := time.Date(2026, 8, 25, 0, 0, 0, 0, time.UTC)
 	tracker := healthSoakTracker{required: 180 * time.Second}
-	if tracker.observe(start, true) {
-		t.Fatal("health soak completed at its first observation")
-	}
+	testkit.Require(t, !tracker.observe(start, true), "health soak completed at its first observation")
 	tracker.observeTransient(start.Add(170*time.Second), 30*time.Second)
-	if !tracker.observe(start.Add(180*time.Second), true) {
-		t.Fatal("bounded inventory heartbeat gap cleared verified soak history")
-	}
+	testkit.Require(t, tracker.observe(start.Add(180*time.Second), true), "bounded inventory heartbeat gap cleared verified soak history")
 
 	tracker = healthSoakTracker{required: 180 * time.Second}
 	tracker.observe(start, true)
 	tracker.observeTransient(start.Add(100*time.Second), 30*time.Second)
 	tracker.observeTransient(start.Add(131*time.Second), 30*time.Second)
-	if tracker.observe(start.Add(180*time.Second), true) || !tracker.observe(start.Add(360*time.Second), true) {
-		t.Fatal("inventory heartbeat gap beyond the grace budget did not reset the soak")
-	}
+	testkit.Require(t, !(tracker.observe(start.Add(180*time.Second), true) || !tracker.observe(start.Add(360*time.Second), true)), "inventory heartbeat gap beyond the grace budget did not reset the soak")
 }
 
 func TestWaitHealthyTerminalErrorPreservesLastObservation(t *testing.T) {
 	lastFailure := errors.New("live registry identity mismatch")
 	err := waitHealthyTerminalError(context.DeadlineExceeded, lastFailure)
-	if !errors.Is(err, lastFailure) || !strings.Contains(err.Error(), "context deadline exceeded; last health observation: live registry identity mismatch") {
-		t.Fatalf("terminal health error lost its concrete observation: %v", err)
-	}
+	testkit.Requiref(t, !(!errors.Is(err, lastFailure) || !strings.Contains(err.Error(), "context deadline exceeded; last health observation: live registry identity mismatch")), "terminal health error lost its concrete observation: %v", err)
 	if err := waitHealthyTerminalError(context.DeadlineExceeded, nil); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("empty last observation changed the context error: %v", err)
 	}
@@ -2667,31 +2366,21 @@ func TestWaitHealthyTerminalErrorPreservesLastObservation(t *testing.T) {
 
 func TestPodHTTPUsesBoundReadyPodIPAndNamedPort(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
-		if request.URL.Path != "/readyz" {
-			t.Fatalf("unexpected health path: %s", request.URL.Path)
-		}
+		testkit.Requiref(t, request.URL.Path == "/readyz", "unexpected health path: %s", request.URL.Path)
 		_, _ = response.Write([]byte(`{"status":"ok"}`))
 	}))
 	defer server.Close()
 	host, portRaw, err := net.SplitHostPort(strings.TrimPrefix(server.URL, "http://"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	port, err := strconv.Atoi(portRaw)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	pod := podFixture("edge-front-1", "pod-uid", strings.Repeat("1", 40), strings.Repeat("a", 64))
 	pod["spec"] = map[string]any{"containers": []any{map[string]any{"name": "edge-front", "ports": []any{map[string]any{"name": "health", "containerPort": port}}}}}
 	pod["status"].(map[string]any)["podIP"] = host
 	endpoints, err := podHTTPEndpointsFromJSON(mustJSON(t, map[string]any{"items": []any{pod}}), "edge-front", "health")
-	if err != nil || len(endpoints) != 1 || endpoints[0].Name != "edge-front-1" || endpoints[0].UID != "pod-uid" || endpoints[0].IP != host || endpoints[0].Port != port {
-		t.Fatalf("parse bound pod endpoint: endpoints=%+v err=%v", endpoints, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(endpoints) != 1 || endpoints[0].Name != "edge-front-1" || endpoints[0].UID != "pod-uid" || endpoints[0].IP != host || endpoints[0].Port != port), "parse bound pod endpoint: endpoints=%+v err=%v", endpoints, err)
 	body, err := readPodHTTP(context.Background(), endpoints[0], "/readyz")
-	if err != nil || string(body) != `{"status":"ok"}` {
-		t.Fatalf("direct pod health: body=%q err=%v", body, err)
-	}
+	testkit.Requiref(t, !(err != nil || string(body) != `{"status":"ok"}`), "direct pod health: body=%q err=%v", body, err)
 	pod["status"].(map[string]any)["podIP"] = "not-an-ip"
 	if _, err := podHTTPEndpointsFromJSON(mustJSON(t, map[string]any{"items": []any{pod}}), "edge-front", "health"); err == nil {
 		t.Fatal("invalid pod IP was accepted")
@@ -2711,9 +2400,7 @@ func TestPodHTTPSnapshotUsesUnreadyPodIdentityAndNamedPort(t *testing.T) {
 		t.Fatal("strict endpoint parsing accepted an unready Front")
 	}
 	endpoints, err := podHTTPEndpointsFromJSONWithReadiness(raw, "edge-front", "health", false)
-	if err != nil || len(endpoints) != 1 || endpoints[0].Name != "edge-front-1" || endpoints[0].IP != "10.42.0.17" || endpoints[0].Port != 7835 {
-		t.Fatalf("snapshot endpoint parsing lost unready Front identity: endpoints=%+v err=%v", endpoints, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(endpoints) != 1 || endpoints[0].Name != "edge-front-1" || endpoints[0].IP != "10.42.0.17" || endpoints[0].Port != 7835), "snapshot endpoint parsing lost unready Front identity: endpoints=%+v err=%v", endpoints, err)
 }
 
 func TestEdgeWorkerHealthUsesCanonicalNamedPort(t *testing.T) {
@@ -2744,9 +2431,7 @@ func TestHealthWorkloadContainerUsesTransitionBoundEdgeWorker(t *testing.T) {
 		},
 	}
 	container, err := healthWorkloadContainer(release, "apps/v1", "DaemonSet", "edge-gamma-worker-a")
-	if err != nil || container != "edge" {
-		t.Fatalf("select transition-bound worker: container=%q err=%v", container, err)
-	}
+	testkit.Requiref(t, !(err != nil || container != "edge"), "select transition-bound worker: container=%q err=%v", container, err)
 	release.Transition.EdgeGroupAB.WorkerContainer = "missing"
 	if _, err := healthWorkloadContainer(release, "apps/v1", "DaemonSet", "edge-gamma-worker-a"); err == nil {
 		t.Fatal("missing transition-bound worker container was accepted")
@@ -2799,23 +2484,17 @@ func TestParseReadyPodsAcceptsStableHistoricalRestarts(t *testing.T) {
 	raw := mustJSON(t, map[string]any{"items": []any{first, second}})
 
 	imageID, before, err := parseReadyPods(raw, release, 2, source)
-	if err != nil || imageID != "sha256:"+imageDigest || before == "" {
-		t.Fatalf("stable ready pods with historical restarts were rejected: image=%q health=%q err=%v", imageID, before, err)
-	}
+	testkit.Requiref(t, !(err != nil || imageID != "sha256:"+imageDigest || before == ""), "stable ready pods with historical restarts were rejected: image=%q health=%q err=%v", imageID, before, err)
 
 	second["status"].(map[string]any)["containerStatuses"].([]any)[0].(map[string]any)["restartCount"] = 42
 	_, after, err := parseReadyPods(mustJSON(t, map[string]any{"items": []any{first, second}}), release, 2, source)
-	if err != nil || after == before {
-		t.Fatalf("a new restart did not change the health witness: before=%q after=%q err=%v", before, after, err)
-	}
+	testkit.Requiref(t, !(err != nil || after == before), "a new restart did not change the health witness: before=%q after=%q err=%v", before, after, err)
 }
 
 func mustJSON(t *testing.T, value any) []byte {
 	t.Helper()
 	encoded, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	return encoded
 }
 
@@ -2835,18 +2514,14 @@ func TestArtifactImageProofIgnoresHistoricalPodsButKeepsLiveAndJobChecks(t *test
 		return mustJSON(t, map[string]any{"items": items})
 	}
 	good := pod("Running", image)
-	if err := verifyArtifactPodImageIDs(raw(pod("Failed", ""), pod("Succeeded", "sha256:"+strings.Repeat("c", 64)), good), expected, image, platform, "Deployment", ""); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, verifyArtifactPodImageIDs(raw(pod("Failed", ""), pod("Succeeded", "sha256:"+strings.Repeat("c", 64)), good), expected, image, platform, "Deployment", ""))
 	if err := verifyArtifactPodImageIDs(raw(pod("Failed", "")), expected, image, platform, "Deployment", ""); err == nil {
 		t.Fatal("history alone established a live workload")
 	}
 	if err := verifyArtifactPodImageIDs(raw(good, pod("Running", "")), expected, image, platform, "Deployment", ""); err == nil {
 		t.Fatal("unverified live replica was ignored")
 	}
-	if err := verifyArtifactPodImageIDs(raw(pod("Succeeded", image)), expected, image, platform, "Job", ""); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, verifyArtifactPodImageIDs(raw(pod("Succeeded", image)), expected, image, platform, "Job", ""))
 	if err := verifyArtifactPodImageIDs(raw(pod("Succeeded", "sha256:"+strings.Repeat("c", 64))), expected, image, platform, "Job", ""); err == nil {
 		t.Fatal("successful Job with a wrong image was accepted")
 	}
@@ -2876,18 +2551,12 @@ func TestArtifactImageProofDiagnosesLiveWrongSourceWithoutExemptingIt(t *testing
 			status["containerStatuses"].([]any)[0].(map[string]any)["imageID"] = test.imageID
 			pods := mustJSON(t, map[string]any{"items": []any{good, bad}})
 			err := verifyArtifactPodImageIDs(pods, expected, image, platform, "Deployment", source)
-			if err == nil {
-				t.Fatal("live Pod with wrong image was ignored")
-			}
+			testkit.Require(t, err != nil, "live Pod with wrong image was ignored")
 			for _, field := range []string{"phase=Running ready=true source=" + test.wantSource, "controller_kind=ReplicaSet", "observed=" + test.wantImage, "expected_top=" + top, "expected_platform=" + platform} {
-				if !strings.Contains(err.Error(), field) {
-					t.Errorf("missing %q in %v", field, err)
-				}
+				testkit.Checkf(t, strings.Contains(err.Error(), field), "missing %q in %v", field, err)
 			}
 			for _, private := range []string{"protected-", "private.test", "sensitive-unparsed"} {
-				if strings.Contains(err.Error(), private) {
-					t.Errorf("leaked %q in %v", private, err)
-				}
+				testkit.Checkf(t, !strings.Contains(err.Error(), private), "leaked %q in %v", private, err)
 			}
 		})
 	}
@@ -2896,22 +2565,16 @@ func TestArtifactImageProofDiagnosesLiveWrongSourceWithoutExemptingIt(t *testing
 func TestRBACResourcesSupportExactRollbackDeletion(t *testing.T) {
 	for _, kind := range []string{"Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding"} {
 		gvr, err := resourceGVR(declarativerelease.ResourceIdentity{APIVersion: "rbac.authorization.k8s.io/v1", Kind: kind})
-		if err != nil || gvr.Group != "rbac.authorization.k8s.io" || gvr.Resource == "" {
-			t.Fatalf("%s rollback mapping: %+v %v", kind, gvr, err)
-		}
+		testkit.Requiref(t, !(err != nil || gvr.Group != "rbac.authorization.k8s.io" || gvr.Resource == ""), "%s rollback mapping: %+v %v", kind, gvr, err)
 	}
 }
 
 func TestObservationIssuerBindingReadAndConditionalRollbackAreScoped(t *testing.T) {
 	ctx := t.Context()
 	resources, err := os.ReadFile("../../deploy/releases/observation-identity/resources.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	identities, err := declarativerelease.ResourceSetIdentities(resources)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	bindings := make([]declarativerelease.ResourceIdentity, 0, 3)
 	want := schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}
 	for _, identity := range identities {
@@ -2922,9 +2585,7 @@ func TestObservationIssuerBindingReadAndConditionalRollbackAreScoped(t *testing.
 	binding := declarativerelease.ResourceIdentity{
 		APIVersion: "v1", Kind: "ConfigMap", Namespace: "fugue-system", Name: "fugue-observation-identity-bindings-r1-worker-v2-standby-5",
 	}
-	if !slices.Contains(bindings, binding) {
-		t.Fatal("production backend admission no longer exercises the new immutable binding")
-	}
+	testkit.Require(t, slices.Contains(bindings, binding), "production backend admission no longer exercises the new immutable binding")
 	for _, name := range []string{
 		"fugue-observation-identity-bindings-r1-worker-v2-standby-1",
 		"fugue-observation-identity-bindings-r1-worker-v2-standby-2",

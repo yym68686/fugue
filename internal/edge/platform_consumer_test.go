@@ -24,6 +24,7 @@ import (
 	"fugue/internal/platformcontrol"
 	"fugue/internal/platformsafety"
 	"fugue/internal/routeartifact"
+	"fugue/internal/testkit"
 )
 
 func TestEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T) {
@@ -43,9 +44,7 @@ func TestValidatePlatformCandidateIndexIsDeterministicAndRejectsEmpty(t *testing
 	first, err := validatePlatformCandidateIndex(compiled.RouteArtifact, "edge-group-test")
 	mustNoErr(t, err)
 	second, err := validatePlatformCandidateIndex(compiled.RouteArtifact, "edge-group-test")
-	if err != nil || first != second {
-		t.Fatalf("non-deterministic index: %s %s %v", first, second, err)
-	}
+	testkit.Requiref(t, !(err != nil || first != second), "non-deterministic index: %s %s %v", first, second, err)
 	compiled.RouteArtifact.Content["routes"] = []platformconfig.CompiledRoute{}
 	if _, err := validatePlatformCandidateIndex(compiled.RouteArtifact, "edge-group-test"); err == nil {
 		t.Fatal("empty candidate index accepted")
@@ -69,9 +68,7 @@ func TestShadowEdgeGrantsMatchSignedPolicyAndRouteOwner(t *testing.T) {
 			Routes:              []platformconfig.CompiledRoute{{RouteIntent: platformconfig.RouteIntent{Hostname: constraint.Hostname, TenantID: constraint.TenantID}}},
 		}
 	}
-	if !shadowEdgeGrantsMatchPolicy(fixture()) {
-		t.Fatal("matching signed grant was rejected")
-	}
+	testkit.Require(t, shadowEdgeGrantsMatchPolicy(fixture()), "matching signed grant was rejected")
 	for name, mutate := range map[string]func(*platformRouteCandidatePayload){
 		"missing grant": func(p *platformRouteCandidatePayload) { p.EdgeSelectionGrants = nil },
 		"wrong tenant":  func(p *platformRouteCandidatePayload) { p.Routes[0].TenantID = "tenant-b" },
@@ -87,9 +84,7 @@ func TestShadowEdgeGrantsMatchSignedPolicyAndRouteOwner(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			payload := fixture()
 			mutate(&payload)
-			if shadowEdgeGrantsMatchPolicy(payload) {
-				t.Fatal("inconsistent shadow grant accepted")
-			}
+			testkit.Require(t, !shadowEdgeGrantsMatchPolicy(payload), "inconsistent shadow grant accepted")
 		})
 	}
 	platform := fixture()
@@ -99,19 +94,13 @@ func TestShadowEdgeGrantsMatchSignedPolicyAndRouteOwner(t *testing.T) {
 	platform.EdgeSelectionGrants[0].TenantID = ""
 	platform.Routes[0].TenantID = ""
 	platform.Routes[0].Kind = model.EdgeRouteKindPlatform
-	if !shadowEdgeGrantsMatchPolicy(platform) {
-		t.Fatal("explicit platform service grant rejected")
-	}
+	testkit.Require(t, shadowEdgeGrantsMatchPolicy(platform), "explicit platform service grant rejected")
 	for _, kind := range []string{model.EdgeRouteKindPlatformRoute, model.EdgeRouteKindControlPlaneAPI, "control-plane-mesh"} {
 		platform.Routes[0].Kind = kind
-		if !shadowEdgeGrantsMatchPolicy(platform) {
-			t.Fatalf("platform service subtype %q rejected", kind)
-		}
+		testkit.Requiref(t, shadowEdgeGrantsMatchPolicy(platform), "platform service subtype %q rejected", kind)
 	}
 	platform.Routes[0].AppID = "app-a"
-	if shadowEdgeGrantsMatchPolicy(platform) {
-		t.Fatal("platform grant authorized an application route")
-	}
+	testkit.Require(t, !shadowEdgeGrantsMatchPolicy(platform), "platform grant authorized an application route")
 }
 
 func testEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T, scenario string) {
@@ -300,15 +289,9 @@ func testEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T, scena
 		if scenario == "serving unavailable" {
 			want = 0
 		}
-		if reports != want {
-			t.Fatalf("consumer enrollment reports=%d want=%d", reports, want)
-		}
-		if scenario == "unassigned member" && s.Status().PlatformCandidate.State != "shadow_verified" {
-			t.Fatal("new member stopped capability enrollment after loading another member's group bundle")
-		}
-		if s.currentRouteIndex() != index {
-			t.Fatal("capability observation changed serving route index")
-		}
+		testkit.Requiref(t, reports == want, "consumer enrollment reports=%d want=%d", reports, want)
+		testkit.Require(t, !(scenario == "unassigned member" && s.Status().PlatformCandidate.State != "shadow_verified"), "new member stopped capability enrollment after loading another member's group bundle")
+		testkit.Require(t, s.currentRouteIndex() == index, "capability observation changed serving route index")
 		if got, err := os.ReadFile(cache); err != nil || !bytes.Equal(got, servingBytes) {
 			t.Fatal("capability observation changed positive cache")
 		}
@@ -320,17 +303,13 @@ func testEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T, scena
 	if s.Status().PlatformCandidate.State != "shadow_verified" {
 		t.Fatal(s.Status().PlatformCandidate)
 	}
-	if s.Status().PlatformCandidate.RouteIndexDigest == "" {
-		t.Fatal("candidate route index digest was not recorded")
-	}
+	testkit.Require(t, s.Status().PlatformCandidate.RouteIndexDigest != "", "candidate route index digest was not recorded")
 	staged, _ := os.ReadFile(cache + ".platform-shadow.json")
 	var persisted edgePlatformCandidate
 	mustNoErr(t, json.Unmarshal(staged, &persisted))
 	gotContent, _ := json.Marshal(persisted.Artifact.Content)
 	wantContent, _ := json.Marshal(candidate.Artifact.Content)
-	if !bytes.Equal(gotContent, wantContent) {
-		t.Fatal("candidate persistence lost compiled fields or cache policy")
-	}
+	testkit.Require(t, bytes.Equal(gotContent, wantContent), "candidate persistence lost compiled fields or cache policy")
 	if persisted.RouteIndexDigest != s.Status().PlatformCandidate.RouteIndexDigest {
 		t.Fatalf("candidate route index digest was not persisted: file=%q status=%q", persisted.RouteIndexDigest, s.Status().PlatformCandidate.RouteIndexDigest)
 	}
@@ -348,9 +327,7 @@ func testEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T, scena
 		t.Helper()
 		raw, _ := os.ReadFile(cache)
 		b, _ := s.Bundle()
-		if !bytes.Equal(raw, servingBytes) || b.Version != "legacy-serving" || s.currentRouteIndex() != servingIndex {
-			t.Fatal("shadow changed serving cache or routes")
-		}
+		testkit.Require(t, !(!bytes.Equal(raw, servingBytes) || b.Version != "legacy-serving" || s.currentRouteIndex() != servingIndex), "shadow changed serving cache or routes")
 	}
 	for _, tc := range []struct {
 		name   string
@@ -399,9 +376,7 @@ func testEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T, scena
 				t.Fatal("invalid candidate accepted")
 			}
 			after, _ := os.ReadFile(cache + ".platform-shadow.json")
-			if reports != 1 || !bytes.Equal(staged, after) {
-				t.Fatal("invalid candidate overwrote staged state or reported")
-			}
+			testkit.Require(t, !(reports != 1 || !bytes.Equal(staged, after)), "invalid candidate overwrote staged state or reported")
 			checkServing()
 			assignment = original.Assignment
 		})
@@ -416,9 +391,7 @@ func testEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T, scena
 	s = create()
 	servingIndex = s.currentRouteIndex()
 	mustNoErr(t, s.SyncPlatformShadowOnce(ctx))
-	if lastSequence <= first || reports != 3 {
-		t.Fatal("restart replayed cursor")
-	}
+	testkit.Require(t, !(lastSequence <= first || reports != 3), "restart replayed cursor")
 	checkServing()
 	// Unknown activation must stop before any request; inactive slots must not
 	// report node-wide facts. Recheck the CAS generation after downloading too.
@@ -432,9 +405,7 @@ func testEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T, scena
 	_, err = edgegroupfront.ApplyActivationCAS(activation, edgegroupfront.ActivationCASRequest{Operation: edgegroupfront.ActivationOperationInit, GroupID: "edge-group-test", ExpectedSlot: "b", TargetSlot: "b", Reason: "platform shadow activation test", BundleGeneration: "legacy-serving", WorkerSourceCommit: strings.Repeat("1", 40), WorkerImageDigest: "sha256:" + strings.Repeat("a", 64)}, time.Now())
 	mustNoErr(t, err)
 	mustNoErr(t, s.SyncPlatformShadowOnce(ctx))
-	if reports != 3 {
-		t.Fatal("inactive worker reported")
-	}
+	testkit.Require(t, reports == 3, "inactive worker reported")
 	s.Config.EdgeSlot = "b"
 	onDownload = func() {
 		if err := os.WriteFile(activation, []byte("corrupt"), 0600); err != nil {
@@ -444,9 +415,7 @@ func testEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T, scena
 	if err := s.SyncPlatformShadowOnce(ctx); err == nil {
 		t.Fatal("activation changed during download accepted")
 	}
-	if reports != 3 {
-		t.Fatal("displaced worker reported")
-	}
+	testkit.Require(t, reports == 3, "displaced worker reported")
 	onDownload = nil
 	s.RouteBundleSource = RouteBundleSourceConfig{}
 	mustNoErr(t, os.WriteFile(cache+".platform-shadow.json", []byte("corrupt"), 0600))

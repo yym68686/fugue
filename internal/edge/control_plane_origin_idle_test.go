@@ -17,6 +17,7 @@ import (
 	"fugue/internal/api/httpserver"
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 // An unused speculative dial can sit in the transport's idle pool even though
@@ -72,9 +73,7 @@ func TestControlPlaneOriginReusesUnusedDialBeyondHeaderBudget(t *testing.T) {
 		if r.Method == http.MethodPost {
 			posts.Add(1)
 			body, err := io.ReadAll(r.Body)
-			if err != nil || string(body) != "payload" {
-				t.Errorf("POST body=%q err=%v", body, err)
-			}
+			testkit.Checkf(t, !(err != nil || string(body) != "payload"), "POST body=%q err=%v", body, err)
 		}
 		if r.URL.Path == "/warm" {
 			close(warmEntered)
@@ -206,12 +205,8 @@ func TestControlPlaneOriginIdlePolicyKeepsActiveRequestsAndReuse(t *testing.T) {
 		mustNoErr(t, err)
 		body, err := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
-		if err != nil || len(body) == 0 {
-			t.Fatalf("response %d body=%q err=%v", i, body, err)
-		}
-		if i > 0 && string(body) != previous {
-			t.Fatalf("active connection lost reuse: %q -> %q", previous, body)
-		}
+		testkit.Requiref(t, !(err != nil || len(body) == 0), "response %d body=%q err=%v", i, body, err)
+		testkit.Requiref(t, !(i > 0 && string(body) != previous), "active connection lost reuse: %q -> %q", previous, body)
 		previous = string(body)
 	}
 }
@@ -225,15 +220,11 @@ func TestControlPlaneOriginIdlePolicySeparatesRouteKinds(t *testing.T) {
 	app := service.edgeProxyBaseForObservation(&edgeProxyObservation{Route: route}).(*http.Transport)
 	route.RouteKind = model.EdgeRouteKindControlPlaneAPI
 	api := service.edgeProxyBaseForObservation(&edgeProxyObservation{Route: route}).(*http.Transport)
-	if api == app || api.IdleConnTimeout != 90*time.Second || api.IdleConnTimeout >= 2*time.Minute || app.IdleConnTimeout != prototype.IdleConnTimeout {
-		t.Fatalf("origin policy mixed: app=%s API=%s prototype=%s", app.IdleConnTimeout, api.IdleConnTimeout, prototype.IdleConnTimeout)
-	}
+	testkit.Requiref(t, !(api == app || api.IdleConnTimeout != 90*time.Second || api.IdleConnTimeout >= 2*time.Minute || app.IdleConnTimeout != prototype.IdleConnTimeout), "origin policy mixed: app=%s API=%s prototype=%s", app.IdleConnTimeout, api.IdleConnTimeout, prototype.IdleConnTimeout)
 	// Retiring an artifact still closes the obsolete route pool. The API pool
 	// remains scoped to the new artifact even when it uses the same origin.
 	service.reconcileEdgeProxyTransports(model.EdgeRouteBundle{Routes: []model.EdgeRouteBinding{route}})
 	service.proxyTransportMu.Lock()
 	defer service.proxyTransportMu.Unlock()
-	if len(service.proxyTransports) != 1 || service.proxyTransports[edgeOriginTransportKeyForRoute(route, "")] != api {
-		t.Fatal("artifact reconciliation did not preserve exactly its active API pool")
-	}
+	testkit.Require(t, !(len(service.proxyTransports) != 1 || service.proxyTransports[edgeOriginTransportKeyForRoute(route, "")] != api), "artifact reconciliation did not preserve exactly its active API pool")
 }

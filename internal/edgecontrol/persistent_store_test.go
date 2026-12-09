@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestPersistentGroupStoreRejectsLegacyCandidateSequenceAfterMigrationWindow(t *testing.T) {
@@ -50,9 +51,7 @@ func TestPersistentGroupStoreCompactsCandidateBundlesWithoutLosingSequence(t *te
 			RecordedAt: time.Date(2026, 8, 7, 0, index, 0, 0, time.UTC), Bundle: &bundle,
 		}
 		appended, appendErr := prepareGroupShadowLedgerAppend(groupID, uint64(index), state.Ledger, entry)
-		if appendErr != nil {
-			t.Fatalf("append candidate %d: %v", index+1, appendErr)
-		}
+		testkit.Requiref(t, appendErr == nil, "append candidate %d: %v", index+1, appendErr)
 		state.Ledger = append(state.Ledger, appended)
 	}
 	compactPersistentGroupState(&state)
@@ -60,22 +59,16 @@ func TestPersistentGroupStoreCompactsCandidateBundlesWithoutLosingSequence(t *te
 	for index, entry := range state.Ledger {
 		if entry.Bundle != nil {
 			retained++
-			if index < 4 {
-				t.Fatalf("old candidate %d retained its full bundle", index+1)
-			}
+			testkit.Requiref(t, index >= 4, "old candidate %d retained its full bundle", index+1)
 		} else if !entry.BundleArchived {
 			t.Fatalf("candidate %d lost its bundle without an archive marker", index+1)
 		}
 	}
-	if retained != retainedGroupCandidateBundles {
-		t.Fatalf("retained bundles=%d want=%d", retained, retainedGroupCandidateBundles)
-	}
+	testkit.Requiref(t, retained == retainedGroupCandidateBundles, "retained bundles=%d want=%d", retained, retainedGroupCandidateBundles)
 	state.Revision++
 	mustNoErr(t, store.writeGroupState(store.groupStatePath(groupID), state))
 	head, exists, err := store.Head(context.Background(), groupID)
-	if err != nil || !exists || head.Sequence != uint64(len(state.Ledger)) || head.Bundle == nil || head.BundleArchived {
-		t.Fatalf("compacted head=%+v exists=%v err=%v", head, exists, err)
-	}
+	testkit.Requiref(t, !(err != nil || !exists || head.Sequence != uint64(len(state.Ledger)) || head.Bundle == nil || head.BundleArchived), "compacted head=%+v exists=%v err=%v", head, exists, err)
 	history, err := store.History(context.Background(), groupID)
 	if err != nil || len(history) != len(state.Ledger) || !history[0].BundleArchived || history[0].Bundle != nil {
 		t.Fatalf("compacted history did not preserve archived identity: len=%d err=%v first=%+v", len(history), err, history[0])
@@ -126,13 +119,9 @@ func TestPersistentGroupStoreRehydratesArchivedPublishedRecoveryTarget(t *testin
 	mustNoErr(t, err)
 	exactVersion := groupPublicationVersion(published.Published.Bundle.Generation, published.Published.PublicationSequence, published.Published.RecoveryEpoch)
 	_, exactRecovered, _, err := restarted.ReadGroupRecoveryTarget(ctx, groupID, exactVersion)
-	if err != nil || exactRecovered.Sequence != recovered.Sequence {
-		t.Fatalf("exact archived publication recovery target rejected: candidate=%+v err=%v", exactRecovered, err)
-	}
-	if recovered.Bundle == nil || recovered.Bundle.Generation != published.Published.Bundle.Generation ||
-		!recovered.BundleArchived || authority.Published.Bundle.Generation != recovered.Bundle.Generation {
-		t.Fatalf("archived published recovery target was not rehydrated exactly: authority=%+v candidate=%+v", authority, recovered)
-	}
+	testkit.Requiref(t, !(err != nil || exactRecovered.Sequence != recovered.Sequence), "exact archived publication recovery target rejected: candidate=%+v err=%v", exactRecovered, err)
+	testkit.Requiref(t, !(recovered.Bundle == nil || recovered.Bundle.Generation != published.Published.Bundle.Generation ||
+		!recovered.BundleArchived || authority.Published.Bundle.Generation != recovered.Bundle.Generation), "archived published recovery target was not rehydrated exactly: authority=%+v candidate=%+v", authority, recovered)
 	refreshedAt := published.Published.Bundle.ValidUntil.Add(time.Second)
 	bundle := cloneEdgeRouteBundle(*recovered.Bundle)
 	bundle.Issuer = groupAuthorityIssuer
@@ -159,14 +148,10 @@ func TestPersistentGroupStoreRehydratesArchivedPublishedRecoveryTarget(t *testin
 	refreshedAt = signed.ValidUntil.Add(time.Second)
 	publisher := GroupAuthorityPublisher{Store: restarted, Signer: signer, Now: func() time.Time { return refreshedAt }}
 	result, err := publisher.RefreshPublishedLKG(ctx, groupID, refreshedAt)
-	if err != nil || result.Status != GroupAuthorityStatusPublished {
-		t.Fatalf("refresh archived published recovery target: result=%+v err=%v", result, err)
-	}
+	testkit.Requiref(t, !(err != nil || result.Status != GroupAuthorityStatusPublished), "refresh archived published recovery target: result=%+v err=%v", result, err)
 	after, err := restarted.ReadGroupAuthority(ctx, groupID)
-	if err != nil || after.Published.Bundle.Generation != published.Published.Bundle.Generation ||
-		after.Published.RecoveryEpoch != published.Published.RecoveryEpoch+2 || !after.Published.Bundle.ValidUntil.After(refreshedAt) {
-		t.Fatalf("archived published recovery target did not advance exactly: after=%+v err=%v", after, err)
-	}
+	testkit.Requiref(t, !(err != nil || after.Published.Bundle.Generation != published.Published.Bundle.Generation ||
+		after.Published.RecoveryEpoch != published.Published.RecoveryEpoch+2 || !after.Published.Bundle.ValidUntil.After(refreshedAt)), "archived published recovery target did not advance exactly: after=%+v err=%v", after, err)
 }
 
 func TestPersistentGroupStoreCompactsLargeRecoveryWindowBelowDurableLimit(t *testing.T) {
@@ -208,12 +193,8 @@ func TestPersistentGroupStoreCompactsLargeRecoveryWindowBelowDurableLimit(t *tes
 			retained++
 		}
 	}
-	if retained >= retainedGroupCandidateBundles {
-		t.Fatalf("large recovery window retained %d full bundles", retained)
-	}
-	if state.Ledger[len(state.Ledger)-1].Bundle == nil {
-		t.Fatal("newest candidate bundle was archived")
-	}
+	testkit.Requiref(t, retained < retainedGroupCandidateBundles, "large recovery window retained %d full bundles", retained)
+	testkit.Require(t, state.Ledger[len(state.Ledger)-1].Bundle != nil, "newest candidate bundle was archived")
 }
 
 func TestPersistentGroupStoreCachesOnlyValidatedCurrentSummary(t *testing.T) {
@@ -228,23 +209,17 @@ func TestPersistentGroupStoreCachesOnlyValidatedCurrentSummary(t *testing.T) {
 		Generation: "inventory-1", ObservedAt: time.Date(2026, 8, 14, 0, 0, 0, 0, time.UTC)}
 	mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, 0, first))
 	status, err := store.ReadGroupAuthorityStatus(ctx, groupID)
-	if err != nil || !status.InventoryExists || status.Inventory.Sequence != 1 {
-		t.Fatalf("initial summary=%+v err=%v", status, err)
-	}
+	testkit.Requiref(t, !(err != nil || !status.InventoryExists || status.Inventory.Sequence != 1), "initial summary=%+v err=%v", status, err)
 	store.summaryMu.RLock()
 	summary := store.summaries[groupID]
 	store.summaryMu.RUnlock()
-	if summary.stage.Inventory.Sequence != 1 || summary.status.Inventory.Sequence != 1 {
-		t.Fatalf("validated current projection was not cached: %+v", summary)
-	}
+	testkit.Requiref(t, !(summary.stage.Inventory.Sequence != 1 || summary.status.Inventory.Sequence != 1), "validated current projection was not cached: %+v", summary)
 
 	second := cloneGroupInventorySnapshot(first)
 	second.Sequence, second.Generation = 2, "inventory-2"
 	mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, 1, second))
 	status, err = store.ReadGroupAuthorityStatus(ctx, groupID)
-	if err != nil || status.Inventory.Sequence != 2 || status.Inventory.Generation != second.Generation {
-		t.Fatalf("write-refreshed summary=%+v err=%v", status, err)
-	}
+	testkit.Requiref(t, !(err != nil || status.Inventory.Sequence != 2 || status.Inventory.Generation != second.Generation), "write-refreshed summary=%+v err=%v", status, err)
 
 	// Serving reads must use the validated projection. Re-reading and
 	// re-validating a large append-only ledger under the file lock makes the
@@ -252,13 +227,9 @@ func TestPersistentGroupStoreCachesOnlyValidatedCurrentSummary(t *testing.T) {
 	statePath := store.groupStatePath(groupID)
 	mustNoErr(t, os.Rename(statePath, statePath+".offline"))
 	authority, err := store.ReadGroupServingAuthority(ctx, groupID)
-	if err != nil || authority.LedgerExists || authority.PublishedExists {
-		t.Fatalf("cached authority=%+v err=%v", authority, err)
-	}
+	testkit.Requiref(t, !(err != nil || authority.LedgerExists || authority.PublishedExists), "cached authority=%+v err=%v", authority, err)
 	candidate, exists, err := store.ReadGroupServingCandidate(ctx, groupID)
-	if err != nil || exists || candidate.GroupID != "" {
-		t.Fatalf("cached candidate=%+v exists=%v err=%v", candidate, exists, err)
-	}
+	testkit.Requiref(t, !(err != nil || exists || candidate.GroupID != ""), "cached candidate=%+v exists=%v err=%v", candidate, exists, err)
 }
 
 func TestPersistentGroupStoreAcceptsFirstProducerInventoryAfterMissingInventoryLedger(t *testing.T) {
@@ -272,16 +243,12 @@ func TestPersistentGroupStoreAcceptsFirstProducerInventoryAfterMissingInventoryL
 	mustNoErr(t, err)
 	compiler := GroupShadowCompiler{Inventory: store, Ledger: store, Now: func() time.Time { return now }}
 	failed, err := compiler.Reconcile(ctx, routeIntentFixture(), []string{groupID})
-	if err != nil || failed.Failed != 1 || failed.Results[0].FailureCode != GroupShadowFailureInventoryRead {
-		t.Fatalf("missing-inventory reconcile = %+v, %v", failed, err)
-	}
+	testkit.Requiref(t, !(err != nil || failed.Failed != 1 || failed.Results[0].FailureCode != GroupShadowFailureInventoryRead), "missing-inventory reconcile = %+v, %v", failed, err)
 	published, err := (GroupAuthorityPublisher{
 		Store: store, Signer: &fixtureGroupSigner{keys: map[string][]byte{groupID: []byte("0123456789abcdef0123456789abcdef")}},
 		Now: func() time.Time { return now },
 	}).Publish(ctx, failed)
-	if err != nil || published.Failed != 1 || published.Results[0].FailureCode != GroupShadowFailureInventoryRead {
-		t.Fatalf("missing-inventory authority publication = %+v, %v", published, err)
-	}
+	testkit.Requiref(t, !(err != nil || published.Failed != 1 || published.Results[0].FailureCode != GroupShadowFailureInventoryRead), "missing-inventory authority publication = %+v, %v", published, err)
 	for _, path := range []string{store.groupStatePath(groupID), store.groupStatePath(groupID) + ".lock"} {
 		mustNoErr(t, os.Chmod(path, 0o660))
 	}
@@ -293,9 +260,7 @@ func TestPersistentGroupStoreAcceptsFirstProducerInventoryAfterMissingInventoryL
 	identity := GroupInventoryProducerIdentity{CredentialID: "edge-inventory-producer", TokenID: "token-de-1", NodeID: nodeID, GroupID: groupID}
 	stored, err := store.StoreGroupInventoryProducerHeartbeat(ctx, identity, heartbeat, now)
 	mustNoErr(t, err)
-	if stored.Sequence != 1 || stored.Generation == "" || len(stored.Instances) != 1 {
-		t.Fatalf("stored first producer inventory = %+v", stored)
-	}
+	testkit.Requiref(t, !(stored.Sequence != 1 || stored.Generation == "" || len(stored.Instances) != 1), "stored first producer inventory = %+v", stored)
 }
 
 func TestPersistentGroupStoreSurvivesRestartAndPreservesLKG(t *testing.T) {
@@ -311,26 +276,18 @@ func TestPersistentGroupStoreSurvivesRestartAndPreservesLKG(t *testing.T) {
 	persisted, err := os.ReadFile(store.groupStatePath(groupID))
 	mustNoErr(t, err)
 	for _, forbidden := range []string{"token_hash", "token_prefix", "public_ipv4", "last_error", "caddy_"} {
-		if strings.Contains(string(persisted), forbidden) {
-			t.Fatalf("persistent Edge Control inventory leaked Core field %q", forbidden)
-		}
+		testkit.Requiref(t, !strings.Contains(string(persisted), forbidden), "persistent Edge Control inventory leaked Core field %q", forbidden)
 	}
 	first, err := reconcileRouteIntents(ctx, staticRouteIntentSource{snapshot: routeIntentFixture()}, GroupShadowCompiler{Inventory: store, Ledger: store}, []string{groupID})
-	if err != nil || first.Succeeded != 1 || first.Results[0].BundleGeneration == "" {
-		t.Fatalf("initial RunOnce() = %+v, %v", first, err)
-	}
+	testkit.Requiref(t, !(err != nil || first.Succeeded != 1 || first.Results[0].BundleGeneration == ""), "initial RunOnce() = %+v, %v", first, err)
 	lastSuccess := first.Results[0].BundleGeneration
 
 	restarted, err := OpenPersistentGroupStore(root)
 	mustNoErr(t, err)
 	restoredInventory, err := restarted.ReadGroupInventory(ctx, groupID)
-	if err != nil || restoredInventory.Sequence != 1 || restoredInventory.Generation != inventory.Generation {
-		t.Fatalf("restored inventory = %+v, %v", restoredInventory, err)
-	}
+	testkit.Requiref(t, !(err != nil || restoredInventory.Sequence != 1 || restoredInventory.Generation != inventory.Generation), "restored inventory = %+v, %v", restoredInventory, err)
 	restoredHead, exists, err := restarted.Head(ctx, groupID)
-	if err != nil || !exists || restoredHead.Sequence != 1 || restoredHead.Bundle == nil || restoredHead.BundleGeneration != lastSuccess {
-		t.Fatalf("restored ledger head = %+v, exists=%v, err=%v", restoredHead, exists, err)
-	}
+	testkit.Requiref(t, !(err != nil || !exists || restoredHead.Sequence != 1 || restoredHead.Bundle == nil || restoredHead.BundleGeneration != lastSuccess), "restored ledger head = %+v, exists=%v, err=%v", restoredHead, exists, err)
 
 	badInventory := inventory
 	badInventory.Sequence = 2
@@ -340,20 +297,14 @@ func TestPersistentGroupStoreSurvivesRestartAndPreservesLKG(t *testing.T) {
 	mustNoErr(t, restarted.StoreGroupInventoryCAS(ctx, groupID, 1, badInventory))
 	second, err := reconcileRouteIntents(ctx, staticRouteIntentSource{snapshot: routeIntentFixture()}, GroupShadowCompiler{Inventory: restarted, Ledger: restarted}, []string{groupID})
 	mustNoErr(t, err)
-	if second.Failed != 1 || second.Results[0].FailureCode != GroupShadowFailureInventoryInvalid || second.Results[0].LastSuccessfulBundleGeneration != lastSuccess {
-		t.Fatalf("failed group lost persisted LKG: %+v", second)
-	}
+	testkit.Requiref(t, !(second.Failed != 1 || second.Results[0].FailureCode != GroupShadowFailureInventoryInvalid || second.Results[0].LastSuccessfulBundleGeneration != lastSuccess), "failed group lost persisted LKG: %+v", second)
 
 	secondRestart, err := OpenPersistentGroupStore(root)
 	mustNoErr(t, err)
 	finalHead, exists, err := secondRestart.Head(ctx, groupID)
-	if err != nil || !exists || finalHead.Sequence != 2 || finalHead.Status != GroupShadowStatusFailed || finalHead.LastSuccessfulBundleGeneration != lastSuccess {
-		t.Fatalf("second restart ledger head = %+v, exists=%v, err=%v", finalHead, exists, err)
-	}
+	testkit.Requiref(t, !(err != nil || !exists || finalHead.Sequence != 2 || finalHead.Status != GroupShadowStatusFailed || finalHead.LastSuccessfulBundleGeneration != lastSuccess), "second restart ledger head = %+v, exists=%v, err=%v", finalHead, exists, err)
 	history, err := secondRestart.History(ctx, groupID)
-	if err != nil || len(history) != 2 || history[0].Bundle == nil || history[1].Bundle != nil {
-		t.Fatalf("persistent history = %+v, %v", history, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(history) != 2 || history[0].Bundle == nil || history[1].Bundle != nil), "persistent history = %+v, %v", history, err)
 }
 
 func TestPersistentGroupStoreCorruptionIsGroupScoped(t *testing.T) {
@@ -369,17 +320,13 @@ func TestPersistentGroupStoreCorruptionIsGroupScoped(t *testing.T) {
 		mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory))
 	}
 	first, err := reconcileRouteIntents(ctx, staticRouteIntentSource{snapshot: routeIntentFixture()}, GroupShadowCompiler{Inventory: store, Ledger: store}, groups)
-	if err != nil || first.Succeeded != 2 {
-		t.Fatalf("initial RunOnce() = %+v, %v", first, err)
-	}
+	testkit.Requiref(t, !(err != nil || first.Succeeded != 2), "initial RunOnce() = %+v, %v", first, err)
 	mustNoErr(t, os.WriteFile(store.groupStatePath("edge-group-country-de"), []byte("{corrupt"), 0o600))
 
 	second, err := reconcileRouteIntents(ctx, staticRouteIntentSource{snapshot: routeIntentFixture()}, GroupShadowCompiler{Inventory: store, Ledger: store}, groups)
 	mustNoErr(t, err)
 	byGroup := shadowResultsByGroup(second.Results)
-	if byGroup["edge-group-country-us"].Status != GroupShadowStatusCompiled || byGroup["edge-group-country-us"].LedgerSequence != 1 {
-		t.Fatalf("US was contaminated by DE state corruption: %+v", byGroup)
-	}
+	testkit.Requiref(t, !(byGroup["edge-group-country-us"].Status != GroupShadowStatusCompiled || byGroup["edge-group-country-us"].LedgerSequence != 1), "US was contaminated by DE state corruption: %+v", byGroup)
 	if byGroup["edge-group-country-de"].FailureCode != GroupShadowFailureLedgerRead {
 		t.Fatalf("DE corruption classification = %+v", byGroup["edge-group-country-de"])
 	}
@@ -401,9 +348,7 @@ func TestPersistentGroupStoreKeysAndRevisionsAreGroupScoped(t *testing.T) {
 		mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory))
 		path := store.groupStatePath(groupID)
 		for existingGroup, existingPath := range paths {
-			if path == existingPath {
-				t.Fatalf("groups %s and %s share state key %s", groupID, existingGroup, path)
-			}
+			testkit.Requiref(t, path != existingPath, "groups %s and %s share state key %s", groupID, existingGroup, path)
 		}
 		paths[groupID] = path
 	}
@@ -422,9 +367,7 @@ func TestPersistentGroupStoreKeysAndRevisionsAreGroupScoped(t *testing.T) {
 		if groupID == usGroup {
 			wantRevision = 2
 		}
-		if state.Revision != wantRevision {
-			t.Fatalf("%s revision = %d, want %d", groupID, state.Revision, wantRevision)
-		}
+		testkit.Requiref(t, state.Revision == wantRevision, "%s revision = %d, want %d", groupID, state.Revision, wantRevision)
 	}
 }
 
@@ -439,15 +382,11 @@ func TestPersistentGroupStoreAuthorityStatusSnapshotIsDefensive(t *testing.T) {
 	mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory))
 
 	first, err := store.ReadGroupAuthorityStatus(ctx, groupID)
-	if err != nil || !first.InventoryExists || first.Inventory.Generation != inventory.Generation || first.ProducerExists || first.Authority.LedgerExists || first.Authority.PublishedExists {
-		t.Fatalf("first authority status snapshot = %+v, %v", first, err)
-	}
+	testkit.Requiref(t, !(err != nil || !first.InventoryExists || first.Inventory.Generation != inventory.Generation || first.ProducerExists || first.Authority.LedgerExists || first.Authority.PublishedExists), "first authority status snapshot = %+v, %v", first, err)
 	first.Inventory.Generation = "forged"
 	first.Inventory.Instances[0].EdgeID = "forged"
 	second, err := store.ReadGroupAuthorityStatus(ctx, groupID)
-	if err != nil || second.Inventory.Generation != inventory.Generation || second.Inventory.Instances[0].EdgeID != inventory.Instances[0].EdgeID {
-		t.Fatalf("authority status snapshot exposed mutable state: %+v, %v", second, err)
-	}
+	testkit.Requiref(t, !(err != nil || second.Inventory.Generation != inventory.Generation || second.Inventory.Instances[0].EdgeID != inventory.Instances[0].EdgeID), "authority status snapshot exposed mutable state: %+v, %v", second, err)
 }
 
 func TestPersistentGroupStoreRejectsInventoryCASRollback(t *testing.T) {
@@ -525,9 +464,7 @@ func TestPersistentGroupStoreRevalidatesChangedStateBytesAfterWarmRead(t *testin
 	info, err := os.Stat(path)
 	mustNoErr(t, err)
 	tampered := bytes.Replace(raw, []byte("inventory-de-1"), []byte("inventory-de-2"), 1)
-	if bytes.Equal(tampered, raw) || len(tampered) != len(raw) {
-		t.Fatal("fixture must alter content without changing file size")
-	}
+	testkit.Require(t, !(bytes.Equal(tampered, raw) || len(tampered) != len(raw)), "fixture must alter content without changing file size")
 	mustNoErr(t, os.WriteFile(path, tampered, 0o600))
 	mustNoErr(t, os.Chtimes(path, info.ModTime(), info.ModTime()))
 	if _, err := store.ReadGroupInventory(ctx, groupID); err == nil {
@@ -552,14 +489,10 @@ func TestPersistentGroupStoreCacheObservesOtherWriterAndDoesNotLeakFailedMutatio
 		state.Candidate.Bundle.Routes[0].Hostname = "mutated.example.test"
 		return failure
 	})
-	if !errors.Is(err, failure) {
-		t.Fatal(err)
-	}
+	testkit.Require(t, errors.Is(err, failure), err)
 	after, err := store.readGroupState(path, group)
 	actual, _ := json.Marshal(after)
-	if err != nil || !bytes.Equal(expected, actual) {
-		t.Fatalf("failed transaction mutated cached state: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || !bytes.Equal(expected, actual)), "failed transaction mutated cached state: %v", err)
 	other, err := OpenPersistentGroupStore(store.root)
 	mustNoErr(t, err)
 	next := cloneGroupInventorySnapshot(*before.Inventory)
@@ -573,9 +506,7 @@ func TestPersistentGroupStoreCacheObservesOtherWriterAndDoesNotLeakFailedMutatio
 	// Returned slices must also be isolated from the validated cache.
 	observed.Instances[0].InstanceUID = "caller-mutation"
 	again, err := store.ReadGroupInventory(ctx, group)
-	if err != nil || again.Instances[0].InstanceUID == "caller-mutation" {
-		t.Fatalf("caller mutated cached inventory: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || again.Instances[0].InstanceUID == "caller-mutation"), "caller mutated cached inventory: %v", err)
 }
 
 func TestPersistentGroupStoreRejectsCandidateFromStaleInventory(t *testing.T) {
@@ -594,16 +525,12 @@ func TestPersistentGroupStoreRejectsCandidateFromStaleInventory(t *testing.T) {
 	compiler := GroupShadowCompiler{Inventory: reader, Ledger: store}
 	batch, err := compiler.Reconcile(ctx, routeIntentFixture(), []string{groupID})
 	mustNoErr(t, err)
-	if batch.Failed != 1 || batch.Results[0].FailureCode != GroupShadowFailureLedgerCAS {
-		t.Fatalf("stale inventory candidate result = %+v", batch)
-	}
+	testkit.Requiref(t, !(batch.Failed != 1 || batch.Results[0].FailureCode != GroupShadowFailureLedgerCAS), "stale inventory candidate result = %+v", batch)
 	if history, err := store.History(ctx, groupID); err != nil || len(history) != 0 {
 		t.Fatalf("stale inventory candidate entered ledger: %+v, %v", history, err)
 	}
 	current, err := store.ReadGroupInventory(ctx, groupID)
-	if err != nil || current.Sequence != 2 || current.Generation != second.Generation {
-		t.Fatalf("advanced inventory = %+v, %v", current, err)
-	}
+	testkit.Requiref(t, !(err != nil || current.Sequence != 2 || current.Generation != second.Generation), "advanced inventory = %+v, %v", current, err)
 }
 
 type staticRouteIntentSource struct {
@@ -653,20 +580,14 @@ func TestPersistentGroupCacheFingerprintReadsSameSizeMutation(t *testing.T) {
 	// Preserve size and mtime: metadata-only cache validation would miss this.
 	needle := []byte(`"revision":`)
 	index := bytes.Index(raw, needle) + len(needle)
-	if index < len(needle) || raw[index] < '0' || raw[index] > '9' {
-		t.Fatal("revision not found")
-	}
+	testkit.Require(t, !(index < len(needle) || raw[index] < '0' || raw[index] > '9'), "revision not found")
 	if raw[index] == '9' {
 		raw[index] = '8'
 	} else {
 		raw[index]++
 	}
-	if err = os.WriteFile(path, raw, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err = os.Chtimes(path, before.ModTime(), before.ModTime()); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(path, raw, 0600))
+	testkit.NoErr(t, os.Chtimes(path, before.ModTime(), before.ModTime()))
 	if err = store.withGroupState(ctx, group, false, func(*persistentGroupState) error { return nil }); err == nil {
 		t.Fatal("same-size durable corruption bypassed validation")
 	}
@@ -675,20 +596,14 @@ func TestPersistentGroupCacheFingerprintReadsSameSizeMutation(t *testing.T) {
 func BenchmarkPersistentGroupReadFingerprint(b *testing.B) {
 	// Exercise bounded bytes hashing directly, independently of route count.
 	root := b.TempDir()
-	if err := os.Chmod(root, 0700); err != nil {
-		b.Fatal(err)
-	}
+	testkit.NoErr(b, os.Chmod(root, 0700))
 	path := filepath.Join(root, "state")
 	raw := bytes.Repeat([]byte(" "), 8<<20)
 	raw[0] = '{'
 	raw[len(raw)-1] = '}'
-	if err := os.WriteFile(path, raw, 0600); err != nil {
-		b.Fatal(err)
-	}
+	testkit.NoErr(b, os.WriteFile(path, raw, 0600))
 	store, err := OpenPersistentGroupStore(root)
-	if err != nil {
-		b.Fatal(err)
-	}
+	testkit.NoErr(b, err)
 	store.cacheValidatedGroupState("group", sha256.Sum256(raw), persistentGroupState{GroupID: "group"})
 	b.ReportAllocs()
 	b.SetBytes(int64(len(raw)))

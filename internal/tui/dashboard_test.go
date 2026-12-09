@@ -7,6 +7,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"fugue/internal/testkit"
 )
 
 func clusterFixture(now time.Time) Snapshot {
@@ -59,24 +60,18 @@ func TestSelectionLinksChartsWithoutRequests(t *testing.T) {
 		t.Fatal(m.chartScope())
 	}
 	m.move(1)
-	if m.chartScope() != "Selected · worker-02" || *m.chartSeries()[2].Points[0].Value == *first.Points[0].Value {
-		t.Fatal("selection did not switch the series")
-	}
+	testkit.Require(t, !(m.chartScope() != "Selected · worker-02" || *m.chartSeries()[2].Points[0].Value == *first.Points[0].Value), "selection did not switch the series")
 	if cmd := press(m, "o"); cmd != nil {
 		t.Fatal("chart scope started a request")
 	}
-	if m.chartScope() != "Cluster · per-node peaks" || m.chartSeries()[2].Subject != "worker-08" {
-		t.Fatal("overview scope lost peak attribution")
-	}
+	testkit.Require(t, !(m.chartScope() != "Cluster · per-node peaks" || m.chartSeries()[2].Subject != "worker-08"), "overview scope lost peak attribution")
 	press(m, "o")
 	r := m.layout().table
 	m.click(tea.MouseClickMsg{X: r.Min.X + 3, Y: r.Min.Y + 4, Button: tea.MouseLeft})
 	if m.chartScope() != "Selected · worker-03" {
 		t.Fatalf("mouse selected %s", m.chartScope())
 	}
-	if len(m.fetches) != 0 {
-		t.Fatal("selection created background requests")
-	}
+	testkit.Require(t, len(m.fetches) == 0, "selection created background requests")
 }
 
 func TestResourceHistoriesKeepIdentityAndSanitize(t *testing.T) {
@@ -94,12 +89,8 @@ func TestResourceHistoriesKeepIdentityAndSanitize(t *testing.T) {
 	next.Tables[0].Rows[0], next.Tables[0].Rows[1] = next.Tables[0].Rows[1], next.Tables[0].Rows[0]
 	next.Tables[0].Rows[0].Detail.Fields[0].Value = "region\x1b]52;c;YWJj\a"
 	m.accept("overview", next)
-	if m.selectedRow().ID != "worker-01" || len(m.chartSeries()[0].Points) != 21 {
-		t.Fatal("refresh/reorder lost selection or history")
-	}
-	if strings.Contains(m.snapshot.Tables[0].Rows[0].Detail.Fields[0].Value, "\x1b") {
-		t.Fatal("detail control sequence survived")
-	}
+	testkit.Require(t, !(m.selectedRow().ID != "worker-01" || len(m.chartSeries()[0].Points) != 21), "refresh/reorder lost selection or history")
+	testkit.Require(t, !strings.Contains(m.snapshot.Tables[0].Rows[0].Detail.Fields[0].Value, "\x1b"), "detail control sequence survived")
 }
 
 func TestDenseDashboardGeometryAndPercentageScale(t *testing.T) {
@@ -107,22 +98,14 @@ func TestDenseDashboardGeometryAndPercentageScale(t *testing.T) {
 	m.accept("overview", clusterFixture(m.now))
 	m.width, m.height = 200, 60
 	l := m.layout()
-	if len(l.charts) != 3 || l.capacity.Empty() || l.inspector.Empty() || l.summary.Empty() {
-		t.Fatal("dense dashboard panels missing")
-	}
-	if l.table.Dy() > len(m.rows())+3 {
-		t.Fatal("sparse table occupies unused vertical space")
-	}
+	testkit.Require(t, !(len(l.charts) != 3 || l.capacity.Empty() || l.inspector.Empty() || l.summary.Empty()), "dense dashboard panels missing")
+	testkit.Require(t, l.table.Dy() <= len(m.rows())+3, "sparse table occupies unused vertical space")
 	view := m.renderChart(m.chartSeries()[0], 60, 12, 0)
-	if !strings.Contains(view, "100%") || !strings.Contains(view, "50%") {
-		t.Fatal("percentage graph is not on a 0–100 axis")
-	}
+	testkit.Require(t, !(!strings.Contains(view, "100%") || !strings.Contains(view, "50%")), "percentage graph is not on a 0–100 axis")
 	for _, size := range [][2]int{{60, 18}, {80, 30}, {100, 30}, {140, 40}, {200, 50}, {250, 72}} {
 		m.width, m.height = size[0], size[1]
 		for _, line := range strings.Split(m.View().Content, "\n") {
-			if displayWidth(line) > m.width {
-				t.Fatalf("%v overflow", size)
-			}
+			testkit.Requiref(t, displayWidth(line) <= m.width, "%v overflow", size)
 		}
 	}
 }
@@ -136,13 +119,9 @@ func TestPausedChartsFreezePendingResultsAndTime(t *testing.T) {
 	m.Update(tickMsg(m.now.Add(2 * time.Minute)))
 	m.Update(fetchedMsg{epoch: m.epoch, section: "overview", value: clusterFixture(m.now)})
 	after := m.renderChart(m.chartSeries()[0], 80, 15, 0)
-	if before != after {
-		t.Fatal("paused chart moved or accepted an in-flight result")
-	}
+	testkit.Require(t, before == after, "paused chart moved or accepted an in-flight result")
 	press(m, "p")
-	if m.renderChart(m.chartSeries()[0], 80, 15, 0) == before {
-		t.Fatal("resuming did not restore wall time")
-	}
+	testkit.Require(t, m.renderChart(m.chartSeries()[0], 80, 15, 0) != before, "resuming did not restore wall time")
 }
 
 func TestFreshResponseRendersBeforeNextTick(t *testing.T) {
@@ -150,9 +129,7 @@ func TestFreshResponseRendersBeforeNextTick(t *testing.T) {
 	m.now = m.now.Add(-time.Minute)
 	now := time.Now()
 	m.Update(fetchedMsg{epoch: m.epoch, section: "overview", value: clusterFixture(now)})
-	if m.now.Before(now) || !strings.Contains(m.renderChart(m.chartSeries()[0], 80, 12, 0), "20.0%") {
-		t.Fatal("newly received data was hidden until the next tick")
-	}
+	testkit.Require(t, !(m.now.Before(now) || !strings.Contains(m.renderChart(m.chartSeries()[0], 80, 12, 0), "20.0%")), "newly received data was hidden until the next tick")
 }
 
 func BenchmarkDashboardColor(b *testing.B) {

@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 // Exercise the full reconciliation entrypoint: the selection helper alone does
@@ -25,9 +26,7 @@ func TestReconcileManagedAppRecoveryUsesPersistedCredentialIdentity(t *testing.T
 		Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "fixture", ServiceName: "demo-database", StorageSize: "1Gi"},
 	})
 	mustNoErr(t, err)
-	if !managedAppBaselineNeedsRecovery(app) || len(app.BackingServices) != 1 {
-		t.Fatal("fixture must retain a runtime snapshot with an incomplete stored build baseline")
-	}
+	testkit.Require(t, !(!managedAppBaselineNeedsRecovery(app) || len(app.BackingServices) != 1), "fixture must retain a runtime snapshot with an incomplete stored build baseline")
 	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{}))
 	mustNoErr(t, err)
 	service := app.BackingServices[0]
@@ -52,14 +51,8 @@ func TestReconcileManagedAppRecoveryUsesPersistedCredentialIdentity(t *testing.T
 		return notFoundJSONResponse(), nil
 	})}}
 	err = (&Service{Store: s}).reconcileManagedAppObject(context.Background(), client, managed)
-	if !readCluster || err == nil || !strings.Contains(err.Error(), stop.Error()) {
-		t.Fatalf("persisted credential should pass reconciliation before the later transport failure, got %v", err)
-	}
-	if managed.Spec.BackingServices[0].Spec.Postgres.CredentialSecretName != "" {
-		t.Fatal("recovery mutated the caller's old snapshot")
-	}
+	testkit.Requiref(t, !(!readCluster || err == nil || !strings.Contains(err.Error(), stop.Error())), "persisted credential should pass reconciliation before the later transport failure, got %v", err)
+	testkit.Require(t, managed.Spec.BackingServices[0].Spec.Postgres.CredentialSecretName == "", "recovery mutated the caller's old snapshot")
 	current, err := s.GetBackingService(service.ID)
-	if err != nil || current.Spec.Postgres.CredentialSecretName != "persisted-credential" {
-		t.Fatal("recovery changed the persisted credential identity", err)
-	}
+	testkit.Require(t, !(err != nil || current.Spec.Postgres.CredentialSecretName != "persisted-credential"), "recovery changed the persisted credential identity", err)
 }

@@ -17,6 +17,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/routeprobe"
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -48,26 +49,16 @@ func TestDNSRuntimeFactsNeverRenewEvidenceOrMutateServingState(t *testing.T) {
 	before, err := json.Marshal([]any{st.record, st.payload, st.facts, st.checkedAt})
 	mustNoErr(t, err)
 	first, err := dnsRuntimeFacts(st, now)
-	if err != nil || !first.Ready || len(first.Facts) == 0 {
-		t.Fatal(first, err)
-	}
+	testkit.Require(t, !(err != nil || !first.Ready || len(first.Facts) == 0), first, err)
 	for _, f := range first.Facts {
-		if !f.Ready {
-			t.Fatal(f)
-		}
+		testkit.Require(t, f.Ready, f)
 	}
 	later, err := dnsRuntimeFacts(st, now.Add(time.Second))
-	if err != nil || !reflect.DeepEqual(first.Facts, later.Facts) || first.ObservedAt != later.ObservedAt || first.CheckpointValidUntil != later.CheckpointValidUntil {
-		t.Fatal("read renewed original facts", later, err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(first.Facts, later.Facts) || first.ObservedAt != later.ObservedAt || first.CheckpointValidUntil != later.CheckpointValidUntil), "read renewed original facts", later, err)
 	expired, err := dnsRuntimeFacts(st, now.Add(time.Minute))
-	if err != nil || expired.Ready {
-		t.Fatal("expired proofs remained ready", expired, err)
-	}
+	testkit.Require(t, !(err != nil || expired.Ready), "expired proofs remained ready", expired, err)
 	for i, f := range expired.Facts {
-		if f.Ready || !reflect.DeepEqual(f.Proof, first.Facts[i].Proof) {
-			t.Fatal("expired proof was renewed or erased", f)
-		}
+		testkit.Require(t, !(f.Ready || !reflect.DeepEqual(f.Proof, first.Facts[i].Proof)), "expired proof was renewed or erased", f)
 	}
 	for _, scenario := range []string{"checkpoint expired", "foreign release", "future proof", "wrong digest", "duplicate", "negative"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -90,15 +81,11 @@ func TestDNSRuntimeFactsNeverRenewEvidenceOrMutateServingState(t *testing.T) {
 				copy.facts[0].Ready = false
 			}
 			facts, err := dnsRuntimeFacts(&copy, now)
-			if err != nil || facts.Ready {
-				t.Fatal(scenario, facts, err)
-			}
+			testkit.Require(t, !(err != nil || facts.Ready), scenario, facts, err)
 		})
 	}
 	after, _ := json.Marshal([]any{st.record, st.payload, st.facts, st.checkedAt})
-	if !reflect.DeepEqual(before, after) {
-		t.Fatal("observation modified serving, policy or proof cache")
-	}
+	testkit.Require(t, reflect.DeepEqual(before, after), "observation modified serving, policy or proof cache")
 }
 
 func TestDNSRuntimeFactsHTTPReadsOnlyTheCurrentVerifiedSnapshot(t *testing.T) {
@@ -117,14 +104,10 @@ func TestDNSRuntimeFactsHTTPReadsOnlyTheCurrentVerifiedSnapshot(t *testing.T) {
 		t.Fatal(r.Code, r.Body.String())
 	}
 	for _, secret := range []string{"private.example.test", "private-token", "origin:8080", "app.example.test", "unpublished-candidate"} {
-		if strings.Contains(r.Body.String(), secret) {
-			t.Fatal("runtime facts leaked configuration or raw errors", secret)
-		}
+		testkit.Require(t, !strings.Contains(r.Body.String(), secret), "runtime facts leaked configuration or raw errors", secret)
 	}
 	entries, err := os.ReadDir(filepath.Dir(s.Config.CachePath))
-	if err != nil || len(entries) != 0 || requests != 0 || s.platformServing.Load() != st {
-		t.Fatal("read changed cache, publication, or contacted control plane", err)
-	}
+	testkit.Require(t, !(err != nil || len(entries) != 0 || requests != 0 || s.platformServing.Load() != st), "read changed cache, publication, or contacted control plane", err)
 	s.listenerFailed.Store(true)
 	r = httptest.NewRecorder()
 	s.Handler().ServeHTTP(r, httptest.NewRequest(http.MethodGet, "/runtime-facts", nil))
@@ -136,9 +119,7 @@ func TestDNSRuntimeFactsHTTPReadsOnlyTheCurrentVerifiedSnapshot(t *testing.T) {
 	s.Config.BundleRevokedKeyIDs = []string{"key"}
 	r = httptest.NewRecorder()
 	s.Handler().ServeHTTP(r, httptest.NewRequest(http.MethodGet, "/runtime-facts", nil))
-	if r.Code != 503 || r.Header().Get("X-Fugue-DNS-Observation-Rejection") != "checkpoint_validation" {
-		t.Fatal("revoked artifact returned observations", r.Code)
-	}
+	testkit.Require(t, !(r.Code != 503 || r.Header().Get("X-Fugue-DNS-Observation-Rejection") != "checkpoint_validation"), "revoked artifact returned observations", r.Code)
 	s.Config.BundleRevokedKeyIDs = nil
 	s.platformServing.Store(nil)
 	r = httptest.NewRecorder()
@@ -171,17 +152,13 @@ func TestDNSRuntimeFactsRequireAnAnswerFromTheExactSignedSelector(t *testing.T) 
 		return st
 	}
 	blocked := build(payload)
-	if !dnsServingReady(blocked, now) {
-		t.Fatal("the fallback's fresh proof must still satisfy the generic route quorum")
-	}
+	testkit.Require(t, dnsServingReady(blocked, now), "the fallback's fresh proof must still satisfy the generic route quorum")
 	snapshot, err := dnsRuntimeFacts(blocked, now)
 	if err != nil || snapshot.Ready {
 		t.Fatalf("unranked proof appeared as an answer from the checkpoint: ready=%v err=%v", snapshot.Ready, err)
 	}
 	for _, fact := range snapshot.Facts {
-		if fact.Ready != (fact.Proof.EdgeID == "edge-b") {
-			t.Fatal("the transport verdict must not erase individual route evidence")
-		}
+		testkit.Require(t, fact.Ready == (fact.Proof.EdgeID == "edge-b"), "the transport verdict must not erase individual route evidence")
 	}
 
 	// An independently proved successor can legitimately serve a query. It
@@ -199,9 +176,7 @@ func TestDNSRuntimeFactsRequireAnAnswerFromTheExactSignedSelector(t *testing.T) 
 	if reply := blocked.answer(request, "", now); reply.Rcode != dns.RcodeSuccess || len(reply.Answer) != 1 {
 		t.Fatal("the authorized successor did not preserve live traffic", reply)
 	}
-	if checkDNSServingSnapshot(blocked, now, false) == nil || probeDNSServingSnapshot(blocked) == nil {
-		t.Fatal("the old checkpoint borrowed a successor answer")
-	}
+	testkit.Require(t, !(checkDNSServingSnapshot(blocked, now, false) == nil || probeDNSServingSnapshot(blocked) == nil), "the old checkpoint borrowed a successor answer")
 	if got, err := dnsRuntimeFacts(ready, now); err != nil || !got.Ready {
 		t.Fatalf("the ranked, fresh fallback did not satisfy the checkpoint: ready=%v err=%v", got.Ready, err)
 	}
@@ -217,9 +192,7 @@ func TestDNSRuntimeFactsRequireAnAnswerFromTheExactSignedSelector(t *testing.T) 
 	}
 	expiring := build(payload)
 	horizon := now.Add(12 * time.Second)
-	if checkDNSServingSnapshot(expiring, now, false) != nil || !dnsServingReady(expiring, horizon) || checkDNSServingSnapshot(expiring, horizon, false) == nil {
-		t.Fatal("future materialization did not detect loss of the only ranked route")
-	}
+	testkit.Require(t, !(checkDNSServingSnapshot(expiring, now, false) != nil || !dnsServingReady(expiring, horizon) || checkDNSServingSnapshot(expiring, horizon, false) == nil), "future materialization did not detect loss of the only ranked route")
 }
 
 func TestDNSRuntimeFactsRejectionClassificationPreservesFailClosed(t *testing.T) {
@@ -291,9 +264,7 @@ func TestDNSRuntimeFactsReplacementDiagnosticsDoNotChangeVerdict(t *testing.T) {
 			response := httptest.NewRecorder()
 			s.handleRuntimeFacts(response, httptest.NewRequest(http.MethodGet, "/runtime-facts", nil).WithContext(observed))
 			header := response.Header()
-			if observed.checks != 2 || header.Get("Cache-Control") != "private, no-store" {
-				t.Fatalf("did not exercise the final comparison: checks=%d headers=%v", observed.checks, header)
-			}
+			testkit.Requiref(t, !(observed.checks != 2 || header.Get("Cache-Control") != "private, no-store"), "did not exercise the final comparison: checks=%d headers=%v", observed.checks, header)
 			if scenario == "replacement" {
 				if response.Code != http.StatusServiceUnavailable || header.Get("X-Fugue-DNS-Observation-Rejection") != "state_replaced" ||
 					header.Get(dnsfacts.ReplacementBaseHeader) != dnsfacts.ReplacementCandidate ||
@@ -304,12 +275,8 @@ func TestDNSRuntimeFactsReplacementDiagnosticsDoNotChangeVerdict(t *testing.T) {
 				}
 				return
 			}
-			if header.Get(dnsfacts.ReplacementBaseHeader) != "" || header.Get(dnsfacts.ReplacementSelectionHeader) != "" || header.Get(dnsfacts.ReplacementRenewalHeader) != "" {
-				t.Fatal("replacement metadata was emitted without a state_replaced verdict", header)
-			}
-			if scenario == "same_pointer" && response.Code != http.StatusOK || scenario == "cancelled" && (response.Code != http.StatusServiceUnavailable || header.Get("X-Fugue-DNS-Observation-Rejection") != "request_cancelled") {
-				t.Fatal("diagnostics changed existing precedence or pointer comparison", response.Code, header)
-			}
+			testkit.Require(t, !(header.Get(dnsfacts.ReplacementBaseHeader) != "" || header.Get(dnsfacts.ReplacementSelectionHeader) != "" || header.Get(dnsfacts.ReplacementRenewalHeader) != ""), "replacement metadata was emitted without a state_replaced verdict", header)
+			testkit.Require(t, !(scenario == "same_pointer" && response.Code != http.StatusOK || scenario == "cancelled" && (response.Code != http.StatusServiceUnavailable || header.Get("X-Fugue-DNS-Observation-Rejection") != "request_cancelled")), "diagnostics changed existing precedence or pointer comparison", response.Code, header)
 		})
 	}
 }

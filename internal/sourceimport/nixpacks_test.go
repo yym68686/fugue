@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestDetectAutoImportInputsPrefersDockerfile(t *testing.T) {
@@ -14,18 +15,10 @@ func TestDetectAutoImportInputsPrefersDockerfile(t *testing.T) {
 
 	buildStrategy, sourceDir, dockerfilePath, buildContextDir, err := detectAutoImportInputs(repoDir, "", "", "")
 	mustNoErr(t, err)
-	if buildStrategy != model.AppBuildStrategyDockerfile {
-		t.Fatalf("expected dockerfile strategy, got %q", buildStrategy)
-	}
-	if sourceDir != "" {
-		t.Fatalf("expected empty source dir for dockerfile, got %q", sourceDir)
-	}
-	if dockerfilePath != "Dockerfile" {
-		t.Fatalf("expected Dockerfile path, got %q", dockerfilePath)
-	}
-	if buildContextDir != "." {
-		t.Fatalf("expected build context ., got %q", buildContextDir)
-	}
+	testkit.Requiref(t, buildStrategy == model.AppBuildStrategyDockerfile, "expected dockerfile strategy, got %q", buildStrategy)
+	testkit.Requiref(t, sourceDir == "", "expected empty source dir for dockerfile, got %q", sourceDir)
+	testkit.Requiref(t, dockerfilePath == "Dockerfile", "expected Dockerfile path, got %q", dockerfilePath)
+	testkit.Requiref(t, buildContextDir == ".", "expected build context ., got %q", buildContextDir)
 }
 
 func TestDetectAutoImportInputsUsesReadyStaticSite(t *testing.T) {
@@ -35,15 +28,9 @@ func TestDetectAutoImportInputsUsesReadyStaticSite(t *testing.T) {
 
 	buildStrategy, sourceDir, dockerfilePath, buildContextDir, err := detectAutoImportInputs(repoDir, "", "", "")
 	mustNoErr(t, err)
-	if buildStrategy != model.AppBuildStrategyStaticSite {
-		t.Fatalf("expected static-site strategy, got %q", buildStrategy)
-	}
-	if sourceDir != "dist" {
-		t.Fatalf("expected source dir dist, got %q", sourceDir)
-	}
-	if dockerfilePath != "" || buildContextDir != "" {
-		t.Fatalf("expected no dockerfile inputs, got dockerfile=%q context=%q", dockerfilePath, buildContextDir)
-	}
+	testkit.Requiref(t, buildStrategy == model.AppBuildStrategyStaticSite, "expected static-site strategy, got %q", buildStrategy)
+	testkit.Requiref(t, sourceDir == "dist", "expected source dir dist, got %q", sourceDir)
+	testkit.Requiref(t, !(dockerfilePath != "" || buildContextDir != ""), "expected no dockerfile inputs, got dockerfile=%q context=%q", dockerfilePath, buildContextDir)
 }
 
 func TestDetectAutoImportInputsPrefersBuildpacksForSupportedApps(t *testing.T) {
@@ -52,15 +39,9 @@ func TestDetectAutoImportInputsPrefersBuildpacksForSupportedApps(t *testing.T) {
 
 	buildStrategy, sourceDir, dockerfilePath, buildContextDir, err := detectAutoImportInputs(repoDir, "", "", "")
 	mustNoErr(t, err)
-	if buildStrategy != model.AppBuildStrategyBuildpacks {
-		t.Fatalf("expected buildpacks strategy, got %q", buildStrategy)
-	}
-	if sourceDir != "." {
-		t.Fatalf("expected source dir ., got %q", sourceDir)
-	}
-	if dockerfilePath != "" || buildContextDir != "" {
-		t.Fatalf("expected no dockerfile inputs, got dockerfile=%q context=%q", dockerfilePath, buildContextDir)
-	}
+	testkit.Requiref(t, buildStrategy == model.AppBuildStrategyBuildpacks, "expected buildpacks strategy, got %q", buildStrategy)
+	testkit.Requiref(t, sourceDir == ".", "expected source dir ., got %q", sourceDir)
+	testkit.Requiref(t, !(dockerfilePath != "" || buildContextDir != ""), "expected no dockerfile inputs, got dockerfile=%q context=%q", dockerfilePath, buildContextDir)
 }
 
 func TestDetectAutoImportInputsPrefersBuildpacksForPythonSourceWithoutManifest(t *testing.T) {
@@ -75,15 +56,9 @@ uvicorn.run(app, port=4684)
 
 	buildStrategy, sourceDir, dockerfilePath, buildContextDir, err := detectAutoImportInputs(repoDir, "", "", "")
 	mustNoErr(t, err)
-	if buildStrategy != model.AppBuildStrategyBuildpacks {
-		t.Fatalf("expected buildpacks strategy, got %q", buildStrategy)
-	}
-	if sourceDir != "." {
-		t.Fatalf("expected source dir ., got %q", sourceDir)
-	}
-	if dockerfilePath != "" || buildContextDir != "" {
-		t.Fatalf("expected no dockerfile inputs, got dockerfile=%q context=%q", dockerfilePath, buildContextDir)
-	}
+	testkit.Requiref(t, buildStrategy == model.AppBuildStrategyBuildpacks, "expected buildpacks strategy, got %q", buildStrategy)
+	testkit.Requiref(t, sourceDir == ".", "expected source dir ., got %q", sourceDir)
+	testkit.Requiref(t, !(dockerfilePath != "" || buildContextDir != ""), "expected no dockerfile inputs, got dockerfile=%q context=%q", dockerfilePath, buildContextDir)
 }
 
 func TestDetectAutoImportInputsFallsBackToNixpacksForUnsupportedBuildpacksProvider(t *testing.T) {
@@ -97,15 +72,9 @@ version = "0.1.0"
 
 	buildStrategy, sourceDir, dockerfilePath, buildContextDir, err := detectAutoImportInputs(repoDir, "", "", "")
 	mustNoErr(t, err)
-	if buildStrategy != model.AppBuildStrategyNixpacks {
-		t.Fatalf("expected nixpacks strategy, got %q", buildStrategy)
-	}
-	if sourceDir != "." {
-		t.Fatalf("expected source dir ., got %q", sourceDir)
-	}
-	if dockerfilePath != "" || buildContextDir != "" {
-		t.Fatalf("expected no dockerfile inputs, got dockerfile=%q context=%q", dockerfilePath, buildContextDir)
-	}
+	testkit.Requiref(t, buildStrategy == model.AppBuildStrategyNixpacks, "expected nixpacks strategy, got %q", buildStrategy)
+	testkit.Requiref(t, sourceDir == ".", "expected source dir ., got %q", sourceDir)
+	testkit.Requiref(t, !(dockerfilePath != "" || buildContextDir != ""), "expected no dockerfile inputs, got dockerfile=%q context=%q", dockerfilePath, buildContextDir)
 }
 
 func TestDetectNixpacksProviderAndPort(t *testing.T) {
@@ -203,9 +172,7 @@ else:
 				mustNoErr(t, os.WriteFile(fullPath, []byte(content), 0o644))
 			}
 			gotProv, gotPort, gotPublic := detectZeroConfigProviderAndPortSignal(repoDir, ".")
-			if gotProv != tt.wantProv || gotPort != tt.wantPort || gotPublic != tt.wantPublic {
-				t.Fatalf("unexpected provider/port/public: got %s/%d/%t want %s/%d/%t", gotProv, gotPort, gotPublic, tt.wantProv, tt.wantPort, tt.wantPublic)
-			}
+			testkit.Requiref(t, !(gotProv != tt.wantProv || gotPort != tt.wantPort || gotPublic != tt.wantPublic), "unexpected provider/port/public: got %s/%d/%t want %s/%d/%t", gotProv, gotPort, gotPublic, tt.wantProv, tt.wantPort, tt.wantPublic)
 		})
 	}
 }

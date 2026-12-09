@@ -3,6 +3,7 @@ package diagnosticprobe
 import (
 	"encoding/json"
 	"fugue/internal/livediagnostics"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
@@ -20,24 +21,16 @@ func TestMemoryConsistencyDoesNotTreatZeroAsProofOfNoOOM(t *testing.T) {
 			metrics, _ := json.Marshal(map[string]any{"oom_events_6h": map[string]any{"result": []any{map[string]any{"metric": map[string]string{"namespace": "system", "pod": "db-1", "container": "postgres", "id": "/unique-cgroup"}, "value": []any{at.Unix(), tc.count}}}}})
 			r := livediagnostics.ProbeReport{FinishedAt: at, Quality: livediagnostics.EvidenceQuality{Status: "complete"}, Evidence: []livediagnostics.Evidence{{Source: "kubernetes-objects", Data: pods}, {Source: "prometheus", Data: metrics}}}
 			appendMemoryConsistency(&r)
-			if (r.Quality.Status == "degraded") != tc.want {
-				t.Fatalf("unexpected consistency %+v", r.Quality)
-			}
-			if string(r.Evidence[1].Data) != string(metrics) {
-				t.Fatal("raw metrics were changed")
-			}
+			testkit.Requiref(t, (r.Quality.Status == "degraded") == tc.want, "unexpected consistency %+v", r.Quality)
+			testkit.Require(t, string(r.Evidence[1].Data) == string(metrics), "raw metrics were changed")
 		})
 	}
 }
 func TestDatabaseCommandNeverExportsUnrecognizedText(t *testing.T) {
 	secret := "select\ncredential-value"
-	if databaseQueryCommand(secret) != nil {
-		t.Fatal("non-command exported")
-	}
+	testkit.Require(t, databaseQueryCommand(secret) == nil, "non-command exported")
 	if got := databaseQueryCommand("INSERT"); got == nil || *got != "INSERT" {
 		t.Fatal("command missing")
 	}
-	if strings.Contains(postgresObservationSQL, " AS query ") {
-		t.Fatal("raw SQL output")
-	}
+	testkit.Require(t, !strings.Contains(postgresObservationSQL, " AS query "), "raw SQL output")
 }

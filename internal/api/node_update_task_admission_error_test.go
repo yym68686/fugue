@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestNodeUpdateTaskAdmissionHTTPErrorContract(t *testing.T) {
@@ -30,9 +31,7 @@ func TestNodeUpdateTaskAdmissionHTTPErrorContract(t *testing.T) {
 				Error string `json:"error"`
 			}
 			mustNoErr(t, json.Unmarshal(response.Body.Bytes(), &body))
-			if response.Code != test.status || body.Error != test.message {
-				t.Fatalf("status=%d error=%q", response.Code, body.Error)
-			}
+			testkit.Requiref(t, !(response.Code != test.status || body.Error != test.message), "status=%d error=%q", response.Code, body.Error)
 		})
 	}
 }

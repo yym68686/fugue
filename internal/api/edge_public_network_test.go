@@ -16,6 +16,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -54,9 +55,7 @@ func TestPublicFrontObservationSelectsRuntimeTransportNotLegacyName(t *testing.T
 			query := frontnetwork.Request{Schema: frontnetwork.Schema, Nonce: strings.Repeat("b", 32), EdgeID: node.ID, GroupID: node.EdgeGroupID, Slot: "b", RemoteAddr: "198.51.100.1:40000"}
 			serviceReads, sliceReads := 0, 0
 			kube := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-				if request.Header.Get("Authorization") != "Bearer metadata-reader" {
-					t.Error("missing Kubernetes credential")
-				}
+				testkit.Check(t, request.Header.Get("Authorization") == "Bearer metadata-reader", "missing Kubernetes credential")
 				var response any
 				switch request.URL.Path {
 				case "/api/v1/namespaces/system/services":
@@ -144,15 +143,9 @@ func TestPublicFrontObservationSelectsRuntimeTransportNotLegacyName(t *testing.T
 			}}
 			response, err := server.readPublicFrontNetwork(context.Background(), node, query)
 			wantMissing := scenario == "connection_missing" || scenario == "connection_changed"
-			if (err == errPublicFrontConnectionMissing) != wantMissing {
-				t.Fatal("incorrect classification of indexed socket or proxy failure", err)
-			}
-			if (err == nil) != (scenario == "valid" || scenario == "empty_selector_value") {
-				t.Fatal(scenario, response, err)
-			}
-			if err == nil && (response.Sample.Backend == nil || response.Sample.Backend.PodUID != "pod-a" || response.Sample.RTTMS != nil) {
-				t.Fatal("transport witness missing or RTT fabricated", response)
-			}
+			testkit.Require(t, (err == errPublicFrontConnectionMissing) == wantMissing, "incorrect classification of indexed socket or proxy failure", err)
+			testkit.Require(t, (err == nil) == (scenario == "valid" || scenario == "empty_selector_value"), scenario, response, err)
+			testkit.Require(t, !(err == nil && (response.Sample.Backend == nil || response.Sample.Backend.PodUID != "pod-a" || response.Sample.RTTMS != nil)), "transport witness missing or RTT fabricated", response)
 		})
 	}
 }
@@ -185,9 +178,7 @@ func TestPassiveFrontBindsOnlyToCurrentServingRuntime(t *testing.T) {
 			batch.Samples = []model.EdgeClientNetworkSample{sample}
 			serviceReads := 0
 			kube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Header.Get("Authorization") != "Bearer metadata-reader" {
-					t.Error("missing Kubernetes credential")
-				}
+				testkit.Check(t, r.Header.Get("Authorization") == "Bearer metadata-reader", "missing Kubernetes credential")
 				var v any
 				switch r.URL.Path {
 				case "/api/v1/namespaces/system/services":

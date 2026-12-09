@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -20,9 +21,7 @@ func (f filePolicyGetFunc) Get(ctx context.Context, name string, opts metav1.Get
 func TestExactCSIVolumeEnrollmentFencesReplacementAndReadsWithdrawal(t *testing.T) {
 	e, _, _, _ := nodeFileVolumeFixture()
 	encoded, err := json.Marshal(csiEnrollmentDocument{Schema: csiEnrollmentVersion, Claim: "claim", Volume: e})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	policy := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "control", Name: "file-volume", UID: "original", ResourceVersion: "12"},
 		Data:       map[string]string{csiEnrollmentDataKey: string(encoded)},
@@ -78,7 +77,5 @@ func TestExactCSIVolumeEnrollmentFencesReplacementAndReadsWithdrawal(t *testing.
 	deny(e.Target, "other-mount")
 	getErr = errors.New("control API unavailable")
 	deny(e.Target, e.MountID)
-	if calls != 11 {
-		t.Fatalf("expected each authorization to re-read policy, got %d GETs", calls)
-	}
+	testkit.Requiref(t, calls == 11, "expected each authorization to re-read policy, got %d GETs", calls)
 }

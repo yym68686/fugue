@@ -2,6 +2,7 @@ package store
 
 import (
 	"encoding/json"
+	"fugue/internal/testkit"
 	"reflect"
 	"strings"
 	"testing"
@@ -21,28 +22,20 @@ func TestPlatformReadSessionPostgresFreshAuthorityAndActualBody(t *testing.T) {
 	mustNoErr(t, err)
 	second, err := read("session-artifact")
 	mustNoErr(t, err)
-	if reflect.ValueOf(first.Content).Pointer() != reflect.ValueOf(second.Content).Pointer() {
-		t.Fatal("body not reused")
-	}
+	testkit.Require(t, reflect.ValueOf(first.Content).Pointer() == reflect.ValueOf(second.Content).Pointer(), "body not reused")
 	if _, err := s.db.Exec(`UPDATE fugue_platform_artifacts SET status='draft',metadata_json='{"binding":"changed"}',provenance_json='{"signature":"revoked"}' WHERE id='session-artifact'`); err != nil {
 		t.Fatal(err)
 	}
 	fresh, err := read("session-artifact")
-	if err != nil || fresh.Status != "draft" || fresh.Metadata["binding"] != "changed" || fresh.Provenance.Signature != "revoked" {
-		t.Fatal("authority cached", err)
-	}
+	testkit.Require(t, !(err != nil || fresh.Status != "draft" || fresh.Metadata["binding"] != "changed" || fresh.Provenance.Signature != "revoked"), "authority cached", err)
 	first.Content["payload"] = "caller mutation"
 	fresh, err = read("session-artifact")
-	if err != nil || fresh.Content["payload"] == "caller mutation" {
-		t.Fatal("mutation accepted", err)
-	}
+	testkit.Require(t, !(err != nil || fresh.Content["payload"] == "caller mutation"), "mutation accepted", err)
 	if _, err := s.db.Exec(`UPDATE fugue_platform_artifacts SET content_json='{"payload":"changed"}' WHERE id='session-artifact'`); err != nil {
 		t.Fatal(err)
 	}
 	fresh, err = read("session-artifact")
-	if err != nil || fresh.Content["payload"] != "changed" || fresh.ContentHash != first.ContentHash {
-		t.Fatal("claimed hash hid actual content change", err)
-	}
+	testkit.Require(t, !(err != nil || fresh.Content["payload"] != "changed" || fresh.ContentHash != first.ContentHash), "claimed hash hid actual content change", err)
 	if _, err := s.db.Exec(`DELETE FROM fugue_platform_artifacts WHERE id='session-artifact'`); err != nil {
 		t.Fatal(err)
 	}

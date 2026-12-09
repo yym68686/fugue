@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"fugue/internal/edgecontrol"
+	"fugue/internal/testkit"
 )
 
 func TestWorkerTLSConfigValidatesServiceIdentityNotGroupID(t *testing.T) {
@@ -19,9 +20,7 @@ func TestWorkerTLSConfigValidatesServiceIdentityNotGroupID(t *testing.T) {
 	}
 	for _, host := range []string{"edge-group-fixture..svc", "edge-group-fixture.-platform.svc", "*.platform.svc", "edge-group-fixture.platform.svc.evil", "Edge-Control.platform.svc", "edge-group-fixture.platform.svc:8443"} {
 		cfg.name = host
-		if cfg.validate() == nil {
-			t.Errorf("invalid TLS Service accepted: %q", host)
-		}
+		testkit.Checkf(t, cfg.validate() != nil, "invalid TLS Service accepted: %q", host)
 	}
 }
 
@@ -29,9 +28,7 @@ func TestWorkerTLSListenerPassesOnlyBundleReads(t *testing.T) {
 	const name = "edge-control.fixture.svc"
 	const query = "edge_group_id=fixture&edge_id=fixture"
 	h := workerTLSHandler(name, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.RawQuery != query {
-			t.Fatal("Worker identity query was not forwarded")
-		}
+		testkit.Require(t, r.URL.RawQuery == query, "Worker identity query was not forwarded")
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	for _, c := range []struct {
@@ -50,8 +47,6 @@ func TestWorkerTLSListenerPassesOnlyBundleReads(t *testing.T) {
 		req.TLS = &tls.ConnectionState{ServerName: c.sni}
 		res := httptest.NewRecorder()
 		h.ServeHTTP(res, req)
-		if res.Code != c.status {
-			t.Errorf("%s %s, Host=%s, SNI=%s: status %d, want %d", c.method, c.path, c.host, c.sni, res.Code, c.status)
-		}
+		testkit.Checkf(t, res.Code == c.status, "%s %s, Host=%s, SNI=%s: status %d, want %d", c.method, c.path, c.host, c.sni, res.Code, c.status)
 	}
 }

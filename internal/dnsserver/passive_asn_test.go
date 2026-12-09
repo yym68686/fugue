@@ -13,6 +13,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/passiveasn"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -77,9 +78,7 @@ func TestPassiveASNWireSelectionAndReceipt(t *testing.T) {
 			req := passiveASNTestQuery(test.subnet, test.bits)
 			capture := &dnsDecisionCapture{input: dnsDecisionReplay{Version: DNSDecisionSchema}}
 			ans := st.answerObserved(req, test.remote, now, capture, runtime)
-			if ans.Rcode != dns.RcodeSuccess || len(ans.Answer) != 1 || ans.Answer[0].(*dns.A).A.String() != test.answer {
-				t.Fatal("unexpected answer", ans)
-			}
+			testkit.Require(t, !(ans.Rcode != dns.RcodeSuccess || len(ans.Answer) != 1 || ans.Answer[0].(*dns.A).A.String() != test.answer), "unexpected answer", ans)
 			if opt := ans.IsEdns0(); opt != nil && opt.Option[0].(*dns.EDNS0_SUBNET).SourceScope != test.scope {
 				t.Fatal("incorrect cache scope", opt)
 			}
@@ -92,18 +91,12 @@ func TestPassiveASNWireSelectionAndReceipt(t *testing.T) {
 				t.Fatal("receipt dropped")
 			}
 			receipts := *journal.records.Load()
-			if len(receipts) != 1 || len(receipts[0].Records) != 1 || receipts[0].Records[0].PassiveASN == nil || receipts[0].Records[0].PassiveASN.Reason != test.reason {
-				t.Fatal("missing passive reason", receipts)
-			}
+			testkit.Require(t, !(len(receipts) != 1 || len(receipts[0].Records) != 1 || receipts[0].Records[0].PassiveASN == nil || receipts[0].Records[0].PassiveASN.Reason != test.reason), "missing passive reason", receipts)
 			if test.reason == "passive_asn_preferred" {
 				got := receipts[0].Records[0].PassiveASN
-				if got.EvidenceKind != "historical" || got.SharedWindows != 3 || got.ComparedChoice != "edge-b" {
-					t.Fatal("missing historical provenance", got)
-				}
+				testkit.Require(t, !(got.EvidenceKind != "historical" || got.SharedWindows != 3 || got.ComparedChoice != "edge-b"), "missing historical provenance", got)
 			}
-			if strings.Contains(string(receipts[0].ReplayInput), "198.51.100.") || strings.Contains(string(receipts[0].ReplayInput), "203.0.113.") {
-				t.Fatal("receipt contains client or resolver prefix")
-			}
+			testkit.Require(t, !(strings.Contains(string(receipts[0].ReplayInput), "198.51.100.") || strings.Contains(string(receipts[0].ReplayInput), "203.0.113.")), "receipt contains client or resolver prefix")
 			if replay, err := ReplayDNSDecision(receipts[0]); err != nil || !replay.Matched {
 				t.Fatal("wire decision not replayable", err)
 			}
@@ -114,27 +107,21 @@ func TestPassiveASNWireSelectionAndReceipt(t *testing.T) {
 func TestPassiveASNRefreshFollowsBindingWithoutUsingStaleEvidence(t *testing.T) {
 	st, rt, now := passiveASNTestRuntime(t, "active", true)
 	binding := st.passiveASNBinding()
-	if !binding.refreshDue(binding, time.Time{}, now, nil) ||
+	testkit.Require(t, !(!binding.refreshDue(binding, time.Time{}, now, nil) ||
 		binding.refreshDue(binding, now.Add(-5*time.Second), now, nil) ||
 		!binding.refreshDue(binding, now.Add(-15*time.Second), now, nil) ||
 		binding.refreshDue(binding, now.Add(-30*time.Second), now, rt.view) ||
-		!binding.refreshDue(binding, now.Add(-time.Minute), now, rt.view) {
-		t.Fatal("refresh budget should distinguish active and pending observations")
-	}
+		!binding.refreshDue(binding, now.Add(-time.Minute), now, rt.view)), "refresh budget should distinguish active and pending observations")
 	shadow := *rt.view
 	shadow.Mode = "shadow"
-	if !binding.refreshDue(binding, now.Add(-15*time.Second), now, &shadow) {
-		t.Fatal("shadow should be polled for promotion")
-	}
+	testkit.Require(t, binding.refreshDue(binding, now.Add(-15*time.Second), now, &shadow), "shadow should be polled for promotion")
 	st.record.Candidate.Assignment.FencingToken++
 	if updated := st.passiveASNBinding(); updated.matchesView(rt.view, now) || !updated.refreshDue(binding, now, now, rt.view) {
 		t.Fatal("a new publication requires immediate refresh and cannot use the old observation")
 	}
 	req := passiveASNTestQuery("203.0.113.0", 24)
 	resp := st.answerObserved(req, "198.51.100.2:53", now, nil, rt)
-	if len(resp.Answer) != 1 || resp.Answer[0].(*dns.A).A.String() != "8.8.8.8" {
-		t.Fatal("stale publication must keep signed baseline", resp)
-	}
+	testkit.Require(t, !(len(resp.Answer) != 1 || resp.Answer[0].(*dns.A).A.String() != "8.8.8.8"), "stale publication must keep signed baseline", resp)
 }
 
 func TestPassiveASNCanSupersedeHealthyAvailabilityBaseline(t *testing.T) {
@@ -189,9 +176,7 @@ func TestPassiveASNCanSupersedeHealthyAvailabilityBaseline(t *testing.T) {
 				req := passiveASNTestQuery("203.0.113.0", 24)
 				capture := &dnsDecisionCapture{input: dnsDecisionReplay{Version: DNSDecisionSchema}}
 				answer := st.answerObserved(req, "198.51.100.2:53", now, capture, runtime)
-				if answer.Rcode != dns.RcodeSuccess || len(answer.Answer) != 1 {
-					t.Fatalf("unexpected answer: %s", answer)
-				}
+				testkit.Requiref(t, !(answer.Rcode != dns.RcodeSuccess || len(answer.Answer) != 1), "unexpected answer: %s", answer)
 				journal := decisionTestJournal(t)
 				journal.enqueue(req, answer, capture, decisionPublicationState(st, nil), transport, now, true)
 				select {
@@ -227,9 +212,7 @@ func TestPassiveASNRejoinsOnlyAfterRouteProofRecovers(t *testing.T) {
 		res := st.answerObserved(req, "198.51.100.2:53", at, nil, runtime)
 		wire, err := res.Pack()
 		var decoded dns.Msg
-		if err != nil || decoded.Unpack(wire) != nil || len(decoded.Answer) != 1 || decoded.Answer[0].(*dns.A).A.String() != answer {
-			t.Fatalf("want %s, got %v", answer, &decoded)
-		}
+		testkit.Requiref(t, !(err != nil || decoded.Unpack(wire) != nil || len(decoded.Answer) != 1 || decoded.Answer[0].(*dns.A).A.String() != answer), "want %s, got %v", answer, &decoded)
 	}
 	wantAnswer(now, "8.8.8.8")
 	entry.facts = ready
@@ -244,16 +227,12 @@ func TestPassiveASNBoundedExploration(t *testing.T) {
 	count := 0
 	for range 20 {
 		res := st.answerObserved(req, "198.51.100.2:53", now, nil, runtime)
-		if len(res.Answer) != 1 {
-			t.Fatal(res)
-		}
+		testkit.Require(t, len(res.Answer) == 1, res)
 		if res.Answer[0].(*dns.A).A.String() == "9.9.9.9" {
 			count++
 		}
 	}
-	if count != 20 {
-		t.Fatalf("stable exploration split one cohort: %d answers", count)
-	}
+	testkit.Requiref(t, count == 20, "stable exploration split one cohort: %d answers", count)
 	count = 0
 	for i := 0; i < 4096; i++ {
 		ip := netip.AddrFrom4([4]byte{11, byte(i >> 8), byte(i), 0})
@@ -261,9 +240,7 @@ func TestPassiveASNBoundedExploration(t *testing.T) {
 			count++
 		}
 	}
-	if count < 140 || count > 280 {
-		t.Fatalf("exploration exceeds expected cohort budget: %d", count)
-	}
+	testkit.Requiref(t, !(count < 140 || count > 280), "exploration exceeds expected cohort budget: %d", count)
 }
 
 func exploredPrefix(t *testing.T, now time.Time) string {
@@ -317,9 +294,7 @@ func TestPassiveASNAggregateFallbackOnWire(t *testing.T) {
 			res := st.answerObserved(req, test.remote, now, capture, rt)
 			wire, err := res.Pack()
 			var decoded dns.Msg
-			if err != nil || decoded.Unpack(wire) != nil || len(decoded.Answer) != 1 || decoded.Answer[0].(*dns.A).A.String() != test.answer {
-				t.Fatalf("unexpected wire response %v, %v", res, err)
-			}
+			testkit.Requiref(t, !(err != nil || decoded.Unpack(wire) != nil || len(decoded.Answer) != 1 || decoded.Answer[0].(*dns.A).A.String() != test.answer), "unexpected wire response %v, %v", res, err)
 			journal := decisionTestJournal(t)
 			journal.enqueue(req, res, capture, decisionPublicationState(st, nil), "tcp", now, true)
 			select {
@@ -330,16 +305,12 @@ func TestPassiveASNAggregateFallbackOnWire(t *testing.T) {
 			}
 			receipt := (*journal.records.Load())[0]
 			decision := receipt.Records[0].PassiveASN
-			if decision == nil || decision.Reason != test.why {
-				t.Fatal("wrong decision", decision)
-			}
+			testkit.Require(t, !(decision == nil || decision.Reason != test.why), "wrong decision", decision)
 			if test.why == "passive_aggregate_preferred" {
 				opt := decoded.IsEdns0()
-				if decision.AggregateASNs != 4 || decision.AggregateSupportingASNs != 3 || decision.ASN != 0 ||
+				testkit.Require(t, !(decision.AggregateASNs != 4 || decision.AggregateSupportingASNs != 3 || decision.ASN != 0 ||
 					decision.EvidenceKind != "historical" || test.subnet == "" && opt != nil ||
-					test.subnet != "" && (opt == nil || opt.Option[0].(*dns.EDNS0_SUBNET).SourceScope != 24) {
-					t.Fatal("lost aggregate evidence or unsafe scope", decision, opt)
-				}
+					test.subnet != "" && (opt == nil || opt.Option[0].(*dns.EDNS0_SUBNET).SourceScope != 24)), "lost aggregate evidence or unsafe scope", decision, opt)
 			}
 			if replay, err := ReplayDNSDecision(receipt); err != nil || !replay.Matched {
 				t.Fatal("receipt did not replay", err)
@@ -358,9 +329,7 @@ func TestPassiveASNExploresTrustedColdPrefixesWithoutOverridingFixedRecords(t *t
 		if fixed {
 			expect = "8.8.8.8"
 		}
-		if len(got.Answer) != 1 || got.Answer[0].(*dns.A).A.String() != expect {
-			t.Fatal("cold exploration violated the policy", got)
-		}
+		testkit.Require(t, !(len(got.Answer) != 1 || got.Answer[0].(*dns.A).A.String() != expect), "cold exploration violated the policy", got)
 	}
 }
 
@@ -378,7 +347,5 @@ func TestPassiveASNDoesNotExploreAFrontWithAnActiveHold(t *testing.T) {
 	query := passiveASNTestQuery(exploredPrefix(t, now), 24)
 	capture := &dnsDecisionCapture{input: dnsDecisionReplay{Version: DNSDecisionSchema}}
 	resp := st.answerObserved(query, "198.51.100.2:53", now, capture, rt)
-	if len(resp.Answer) != 1 || resp.Answer[0].(*dns.A).A.String() != "8.8.8.8" {
-		t.Fatal("held Front received exploration", resp)
-	}
+	testkit.Require(t, !(len(resp.Answer) != 1 || resp.Answer[0].(*dns.A).A.String() != "8.8.8.8"), "held Front received exploration", resp)
 }

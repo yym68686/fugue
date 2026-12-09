@@ -18,6 +18,7 @@ import (
 	"fugue/internal/passiveasn/checkpoint"
 	"fugue/internal/passiveasn/evidence"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 type shadowStoreStub struct {
@@ -98,9 +99,7 @@ func TestPassiveASNShadowEnrollmentStatusDoesNotRequireDataGrants(t *testing.T) 
 		},
 	}
 	state := shadow.collectWithCredentialStatus(t.Context(), now)
-	if checks != 1 || state.status != "input_unavailable" || !state.credentialUsable || state.credentialCheckedAt != now.Unix() {
-		t.Fatalf("missing data privilege obscured independent enrollment: %+v", state)
-	}
+	testkit.Requiref(t, !(checks != 1 || state.status != "input_unavailable" || !state.credentialUsable || state.credentialCheckedAt != now.Unix()), "missing data privilege obscured independent enrollment: %+v", state)
 	var out strings.Builder
 	writePassiveShadowMetrics(&out, &state)
 	if !strings.Contains(out.String(), "fugue_passive_asn_shadow_credential_usable 1.000000\n") ||
@@ -114,9 +113,7 @@ func TestPassiveASNEnrollmentOnlyDoesNotRequireAnyDataPorts(t *testing.T) {
 	now := time.Now().UTC()
 	shadow := &passiveASNShadow{enrollmentOnly: true, credentialUsable: func() bool { return true }}
 	state := shadow.collectWithCredentialStatus(t.Context(), now)
-	if state != (passiveShadowResult{status: "enrollment_only", credentialUsable: true, credentialCheckedAt: now.Unix()}) {
-		t.Fatalf("enrollment check must not produce any collection evidence: %+v", state)
-	}
+	testkit.Requiref(t, state == (passiveShadowResult{status: "enrollment_only", credentialUsable: true, credentialCheckedAt: now.Unix()}), "enrollment check must not produce any collection evidence: %+v", state)
 }
 
 func shadowRoute(now time.Time, id string) evidence.RouteNode {
@@ -151,9 +148,7 @@ func TestPassiveASNShadowCountsReadsAndProofSeparately(t *testing.T) {
 			}
 		},
 		dns: func(_ context.Context, id string) (backendproof.DNSObservation, error) {
-			if id == "private-dns-denied" {
-				t.Error("a missing DNS admission reached the backend")
-			}
+			testkit.Check(t, id != "private-dns-denied", "a missing DNS admission reached the backend")
 			return backendproof.DNSObservation{Proof: checkpoint.DNSProof{
 				WireVerified: id == "private-dns-asn" || id == "private-dns-wire", Verified: id == "private-dns-asn",
 			}}, nil
@@ -169,12 +164,10 @@ func TestPassiveASNShadowCountsReadsAndProofSeparately(t *testing.T) {
 	w := httptest.NewRecorder()
 	shadow.metrics(w, httptest.NewRequest("GET", "/passive-asn-shadow/metrics", nil))
 	body := w.Body.String()
-	if strings.Contains(body, "private") ||
+	testkit.Requiref(t, !(strings.Contains(body, "private") ||
 		!strings.Contains(body, `fugue_passive_asn_shadow_status{status="incomplete"} 1`) ||
 		!strings.Contains(body, `fugue_passive_asn_shadow_backends{role="dns",state="wire_verified"} 2`) ||
-		!strings.Contains(body, `fugue_passive_asn_shadow_backends{role="dns",state="asn_verified"} 1`) {
-		t.Fatalf("metrics confused collection with proof or disclosed a target: %s", body)
-	}
+		!strings.Contains(body, `fugue_passive_asn_shadow_backends{role="dns",state="asn_verified"} 1`)), "metrics confused collection with proof or disclosed a target: %s", body)
 }
 
 func TestPassiveASNShadowBoundsConcurrentReads(t *testing.T) {
@@ -247,9 +240,7 @@ func TestPassiveASNShadowClassifiesAlignedClosedWindowsWithoutWriting(t *testing
 		}
 	}
 	attribution, err := evidence.SelectAttribution(inputs.Mappings, observed, nil, time.Time{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	baseline := evidence.ClassifyClosedWindows(windows, identities, attribution, "", observed)
 	if baseline.Witness == nil || !baseline.Witness.Meaningful || len(baseline.Current) != 1 || baseline.Current[0].Preferred != inputs.Nodes[1].ID {
 		t.Fatalf("test must exercise a real classification: %+v", baseline.Current)
@@ -291,9 +282,7 @@ func TestPassiveASNShadowClassifiesAlignedClosedWindowsWithoutWriting(t *testing
 			}}
 			shadow := &passiveASNShadow{store: store, connect: func() passiveShadowBackends { return backend }}
 			got := shadow.collect(t.Context(), observed.Add(5*time.Minute))
-			if got.status != "incomplete" || got.classification != tc.status || got.referenceAt != observed.Unix() {
-				t.Fatalf("did not separate transport and classification: %+v", got)
-			}
+			testkit.Requiref(t, !(got.status != "incomplete" || got.classification != tc.status || got.referenceAt != observed.Unix()), "did not separate transport and classification: %+v", got)
 		})
 	}
 }

@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -26,9 +27,7 @@ func TestPostgresImageOperationProjectionUsesOneScopedQuery(t *testing.T) {
 	got, err := s.ListImageOperationsByApps("tenant", false, []string{" app-b ", "app-a", "app-b"})
 	mustNoErr(t, err)
 	op := got["app-a"][0]
-	if op.DesiredSpec.Image != "registry.example/demo:v0" || !reflect.DeepEqual(op.DesiredSource, source) || op.StartedAt == nil || op.CompletedAt != nil {
-		t.Fatalf("projection lost runtime alias, source or timestamp: %+v", op)
-	}
+	testkit.Requiref(t, !(op.DesiredSpec.Image != "registry.example/demo:v0" || !reflect.DeepEqual(op.DesiredSource, source) || op.StartedAt == nil || op.CompletedAt != nil), "projection lost runtime alias, source or timestamp: %+v", op)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 

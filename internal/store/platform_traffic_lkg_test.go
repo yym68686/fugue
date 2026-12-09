@@ -14,6 +14,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/platformsafety"
+	"fugue/internal/testkit"
 )
 
 func TestTrafficLKGAtomicRecovery(t *testing.T) { testTrafficLKGAtomicRecovery(t, "") }
@@ -24,9 +25,7 @@ func TestTrafficLKGPostgresAtomicRecovery(t *testing.T) {
 		t.Skip("set disposable test database")
 	}
 	u, err := url.Parse(address)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("requires disposable loopback database")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires disposable loopback database")
 	testTrafficLKGAtomicRecovery(t, address)
 }
 
@@ -166,9 +165,7 @@ func testTrafficLKGAtomicRecovery(t *testing.T, address string) {
 			var err error
 			if scenario == "queued probe failure" {
 				tx, txErr := s.db.BeginTx(context.Background(), nil)
-				if txErr != nil {
-					t.Fatal(txErr)
-				}
+				testkit.Require(t, txErr == nil, txErr)
 				defer tx.Rollback()
 				mustNoErr(t, pgLockPromotionScope(context.Background(), tx, scope, false))
 				done := make(chan error, 1)
@@ -180,9 +177,7 @@ func testTrafficLKGAtomicRecovery(t *testing.T, address string) {
 					if count > 0 {
 						break
 					}
-					if time.Now().After(deadline) {
-						t.Fatal("verification failed to wait for evidence transaction")
-					}
+					testkit.Require(t, !time.Now().After(deadline), "verification failed to wait for evidence transaction")
 					time.Sleep(10 * time.Millisecond)
 				}
 				if _, err := tx.Exec(`UPDATE fugue_platform_consumer_instances SET probe_status='failed' WHERE scope_key=$1`, scope); err != nil {
@@ -198,33 +193,21 @@ func testTrafficLKGAtomicRecovery(t *testing.T, address string) {
 				err = verify()
 			}
 			if scenario != "complete" && scenario != "full complete" {
-				if !errors.Is(err, ErrConflict) {
-					t.Fatal("invalid recovery evidence accepted", err)
-				}
-				if !reflect.DeepEqual(before, trafficLKGState(t, s, scope)) {
-					t.Fatal("failed verification changed a recovery pointer")
-				}
+				testkit.Require(t, errors.Is(err, ErrConflict), "invalid recovery evidence accepted", err)
+				testkit.Require(t, reflect.DeepEqual(before, trafficLKGState(t, s, scope)), "failed verification changed a recovery pointer")
 				r, readErr := s.GetPlatformArtifactRelease(f.release.ID)
-				if readErr != nil || r.VerificationState == model.PlatformArtifactVerificationStateVerified {
-					t.Fatal("failed verification changed release state", readErr)
-				}
+				testkit.Require(t, !(readErr != nil || r.VerificationState == model.PlatformArtifactVerificationStateVerified), "failed verification changed release state", readErr)
 				return
 			}
 			mustNoErr(t, err)
 			after := trafficLKGState(t, s, scope)
 			for _, lkg := range after {
-				if lkg == nil || lkg.VerifiedByReleaseID != f.release.ID || lkg.VerificationEvidenceHash != platformsafety.VerificationEvidenceHash(request) {
-					t.Fatal("incomplete or mixed recovery result")
-				}
+				testkit.Require(t, !(lkg == nil || lkg.VerifiedByReleaseID != f.release.ID || lkg.VerificationEvidenceHash != platformsafety.VerificationEvidenceHash(request)), "incomplete or mixed recovery result")
 				artifact, err := s.GetPlatformArtifact(lkg.ArtifactID)
-				if err != nil || !platformsafety.EvaluatePlatformLKGSnapshot(*lkg, artifact, s.platformArtifactSigningKeyring(), time.Now()).Pass {
-					t.Fatal("recovery snapshot is not independently verifiable", err)
-				}
+				testkit.Require(t, !(err != nil || !platformsafety.EvaluatePlatformLKGSnapshot(*lkg, artifact, s.platformArtifactSigningKeyring(), time.Now()).Pass), "recovery snapshot is not independently verifiable", err)
 			}
 			standalone, err := s.GetStandalonePlatformLKG(model.PlatformArtifactKindEdgeRouteBundle, scope)
-			if err != nil || scenario == "complete" && !reflect.DeepEqual(standalone, before[1]) || scenario == "full complete" && standalone != nil {
-				t.Fatal("member verification replaced standalone serving", err)
-			}
+			testkit.Require(t, !(err != nil || scenario == "complete" && !reflect.DeepEqual(standalone, before[1]) || scenario == "full complete" && standalone != nil), "member verification replaced standalone serving", err)
 			if err := verify(); err != nil || !reflect.DeepEqual(after, trafficLKGState(t, s, scope)) {
 				t.Fatal("retry rewrote recovery evidence", err)
 			}

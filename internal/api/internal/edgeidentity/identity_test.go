@@ -3,6 +3,7 @@ package edgeidentity
 import (
 	"bytes"
 	"errors"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 )
@@ -22,9 +23,7 @@ func TestAuthorizationScopeAndMetrics(t *testing.T) {
 		return "", "", false, nil
 	}
 	scope, allowed, err := observations.Authenticate("saved", "saved", lookup)
-	if err != nil || !allowed || !scope.IsScoped() || scope.EdgeID() != "node-one" || scope.GroupID() != "group-one" {
-		t.Fatalf("scoped credentials must take precedence: %+v, %t, %v", scope, allowed, err)
-	}
+	testkit.Requiref(t, !(err != nil || !allowed || !scope.IsScoped() || scope.EdgeID() != "node-one" || scope.GroupID() != "group-one"), "scoped credentials must take precedence: %+v, %t, %v", scope, allowed, err)
 	edge, group := "", ""
 	if err := scope.Constrain(&edge, &group); err != nil || edge != "node-one" || group != "group-one" {
 		t.Fatalf("expected authenticated defaults: %q, %q, %v", edge, group, err)
@@ -38,9 +37,7 @@ func TestAuthorizationScopeAndMetrics(t *testing.T) {
 		t.Fatal("accepted a foreign group")
 	}
 	scope, allowed, err = observations.Authenticate("legacy", " legacy ", lookup)
-	if err != nil || !allowed || scope.IsScoped() {
-		t.Fatalf("legacy fixture must be accepted without a scope: %+v, %t, %v", scope, allowed, err)
-	}
+	testkit.Requiref(t, !(err != nil || !allowed || scope.IsScoped()), "legacy fixture must be accepted without a scope: %+v, %t, %v", scope, allowed, err)
 	for _, token := range []string{"", "unknown"} {
 		if _, allowed, err := observations.Authenticate(token, "legacy", lookup); err != nil || allowed {
 			t.Fatalf("unexpected authorization decision: %t, %v", allowed, err)

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func routeBusinessExecutionFixture() model.App {
@@ -22,17 +23,11 @@ func routeBusinessExecutionFixture() model.App {
 
 func assertRouteExecutionProjection(t *testing.T, got, full model.App) {
 	t.Helper()
-	if len(got.Spec.Files) != 0 || len(got.Spec.GeneratedEnv) != 0 || len(got.Spec.Command) != 0 || len(got.Spec.Args) != 0 {
-		t.Fatal("compiler app view kept execution payload")
-	}
+	testkit.Require(t, !(len(got.Spec.Files) != 0 || len(got.Spec.GeneratedEnv) != 0 || len(got.Spec.Command) != 0 || len(got.Spec.Args) != 0), "compiler app view kept execution payload")
 	want := full
 	want.Spec.Files, want.Spec.GeneratedEnv, want.Spec.Command, want.Spec.Args = nil, nil, nil, nil
-	if !reflect.DeepEqual(got.Spec, want.Spec) {
-		t.Fatal("compiler app view changed retained fields")
-	}
-	if got.Spec.Env[model.AppEdgeRequestBodyPoliciesEnv] != full.Spec.Env[model.AppEdgeRequestBodyPoliciesEnv] {
-		t.Fatal("route request-body constraint was omitted")
-	}
+	testkit.Require(t, reflect.DeepEqual(got.Spec, want.Spec), "compiler app view changed retained fields")
+	testkit.Require(t, got.Spec.Env[model.AppEdgeRequestBodyPoliciesEnv] == full.Spec.Env[model.AppEdgeRequestBodyPoliciesEnv], "route request-body constraint was omitted")
 }
 
 func TestRouteBusinessSnapshotPostgresOmitsExecutionPayloadAndRetainsRouteEnvironment(t *testing.T) {
@@ -57,9 +52,7 @@ func TestRouteBusinessSnapshotPostgresOmitsExecutionPayloadAndRetainsRouteEnviro
 			got = &snapshot.Apps[i]
 		}
 	}
-	if got == nil {
-		t.Fatal("app missing")
-	}
+	testkit.Require(t, got != nil, "app missing")
 	assertRouteExecutionProjection(t, *got, full)
 	// Read the actual SQL projection, before scanApp or normalize can discard
 	// fields, so this also guards the database-to-API transfer reduction.
@@ -95,13 +88,9 @@ func TestRouteBusinessSnapshotPostgresOmitsExecutionPayloadAndRetainsRouteEnviro
 			}
 			full, fullErr := s.GetApp(app.ID)
 			snapshot, snapshotErr := s.CaptureRouteBusinessSnapshot(context.Background())
-			if (fullErr == nil) != tc.valid || (snapshotErr == nil) != tc.valid {
-				t.Fatalf("decoder behavior changed: full=%v snapshot=%v", fullErr, snapshotErr)
-			}
+			testkit.Requiref(t, !((fullErr == nil) != tc.valid || (snapshotErr == nil) != tc.valid), "decoder behavior changed: full=%v snapshot=%v", fullErr, snapshotErr)
 			if !tc.valid {
-				if snapshot.Revision != "" || len(snapshot.Apps) != 0 {
-					t.Fatal("failed capture returned a partial snapshot")
-				}
+				testkit.Require(t, !(snapshot.Revision != "" || len(snapshot.Apps) != 0), "failed capture returned a partial snapshot")
 				return
 			}
 			for _, projected := range snapshot.Apps {

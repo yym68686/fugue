@@ -15,6 +15,7 @@ import (
 	"fugue/internal/pgretire"
 	"fugue/internal/runtime"
 
+	"fugue/internal/testkit"
 	jsonpatch "gopkg.in/evanphx/json-patch.v4"
 )
 
@@ -129,9 +130,7 @@ func TestOrphanPostgresNeverInitializedPausesOnlyExactUnscheduledInitDB(t *testi
 					writes++
 					return okJSONResponse("{}"), nil
 				}
-				if req.Method != http.MethodGet {
-					t.Fatalf("unexpected write: %s %s", req.Method, req.URL)
-				}
+				testkit.Requiref(t, req.Method == http.MethodGet, "unexpected write: %s %s", req.Method, req.URL)
 				switch req.URL.Path {
 				case cloudNativePGClusterAPIPath(ns, f.cluster):
 					return okJSONResponse(bootstrapJSON(t, cluster)), nil
@@ -168,9 +167,7 @@ func TestOrphanPostgresNeverInitializedPausesOnlyExactUnscheduledInitDB(t *testi
 				f.settle(t)
 				for i := 0; i < 2; i++ {
 					status, err = reconcile()
-					if err != nil || writes != 1 || status[0].Phase != model.ManagedPostgresRuntimePhaseSuspended || !strings.Contains(status[0].Message, "unbound storage claim retained") {
-						t.Fatalf("pause did not settle idempotently: writes=%d status=%+v err=%v", writes, status, err)
-					}
+					testkit.Requiref(t, !(err != nil || writes != 1 || status[0].Phase != model.ManagedPostgresRuntimePhaseSuspended || !strings.Contains(status[0].Message, "unbound storage claim retained")), "pause did not settle idempotently: writes=%d status=%+v err=%v", writes, status, err)
 				}
 			case "resumed":
 				if err != nil || writes != 1 || pgretire.Object(f.job["spec"])["suspend"] != false {
@@ -317,16 +314,12 @@ func TestPostgresPlacementRollbackSettlesJoinBeforeReportingSuccess(t *testing.T
 				"other job":           {"cluster", "pause job"},
 			}[scenario]
 			success := scenario == "safe" || scenario == "journal replay" || scenario == "job already removed" || scenario == "unallocated"
-			if (err == nil) != success || !reflect.DeepEqual(want, actions) {
-				t.Fatalf("rollback outcome mismatch: got actions %v err=%v, want %v (success=%v)", actions, err, want, success)
-			}
+			testkit.Requiref(t, !((err == nil) != success || !reflect.DeepEqual(want, actions)), "rollback outcome mismatch: got actions %v err=%v, want %v (success=%v)", actions, err, want, success)
 			if f.claim != nil && !reflect.DeepEqual(f.claim["spec"], before["spec"]) && scenario != "bound" {
 				t.Fatalf("claim storage config changed: %+v", f.claim)
 			}
-			if success && (pgretire.Object(cluster["spec"])["instances"] != float64(1) ||
-				pgretire.Object(pgretire.Meta(cluster)["annotations"])[postgresStageWitnessAnnotation] != nil || f.job != nil) {
-				t.Fatalf("roll back returned before topology, stage marker and job settled: %+v", cluster)
-			}
+			testkit.Requiref(t, !(success && (pgretire.Object(cluster["spec"])["instances"] != float64(1) ||
+				pgretire.Object(pgretire.Meta(cluster)["annotations"])[postgresStageWitnessAnnotation] != nil || f.job != nil)), "roll back returned before topology, stage marker and job settled: %+v", cluster)
 		})
 	}
 }
@@ -354,13 +347,9 @@ func TestOrdinaryApplyCannotForgetUnsettledPostgresPlacement(t *testing.T) {
 	cluster := bootstrapObject(t, `{"apiVersion":"postgresql.cnpg.io/v1","kind":"Cluster","metadata":{"name":"sample","uid":"cluster-uid","annotations":{"fugue.pro/postgres-placement-stage":"unsettled","cnpg.io/reconcilePodSpec":"disabled"}},"spec":{"instances":2}}`)
 	desired := bootstrapObject(t, `{"apiVersion":"postgresql.cnpg.io/v1","kind":"Cluster","spec":{"instances":1}}`)
 	c := &kubeClient{baseURL: "http://kube.test", client: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		if req.Method != http.MethodGet {
-			t.Fatalf("ordinary apply tried to restore placement before staged resources settled: %s", req.Method)
-		}
+		testkit.Requiref(t, req.Method == http.MethodGet, "ordinary apply tried to restore placement before staged resources settled: %s", req.Method)
 		return okJSONResponse(bootstrapJSON(t, cluster)), nil
 	})}}
 	why, skip, err := c.shouldSkipApply(context.Background(), cloudNativePGClusterAPIPath("test", "sample"), desired)
-	if err != nil || !skip || why != "apply_skipped_postgres_placement_unsettled" {
-		t.Fatalf("unexpected approval for a normal apply: %q skip=%v err=%v", why, skip, err)
-	}
+	testkit.Requiref(t, !(err != nil || !skip || why != "apply_skipped_postgres_placement_unsettled"), "unexpected approval for a normal apply: %q skip=%v err=%v", why, skip, err)
 }

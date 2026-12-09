@@ -8,6 +8,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
+	"fugue/internal/testkit"
 )
 
 func TestMappingPolicyAndClientsBindExactTrustedInput(t *testing.T) {
@@ -25,12 +26,8 @@ func TestMappingPolicyAndClientsBindExactTrustedInput(t *testing.T) {
 	setPolicy := func() {
 		t.Helper()
 		raw, err := json.Marshal(policy)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := json.Unmarshal(raw, &gate.Content); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
+		testkit.NoErr(t, json.Unmarshal(raw, &gate.Content))
 	}
 	setPolicy()
 	trusted := func(model.PlatformArtifact) bool { return true }
@@ -39,9 +36,7 @@ func TestMappingPolicyAndClientsBindExactTrustedInput(t *testing.T) {
 		t.Fatal("untrusted gate was accepted")
 	}
 	pinned, err := MappingPolicy(gate, trusted)
-	if err != nil || pinned.DNSPolicyArtifactID != sourceID {
-		t.Fatalf("valid gate: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || pinned.DNSPolicyArtifactID != sourceID), "valid gate: %v", err)
 	source := model.PlatformArtifact{
 		ID: sourceID, ArtifactKind: model.PlatformArtifactKindPolicySnapshot, ScopeKey: "global",
 		ContentHash: digest, Status: model.PlatformArtifactStatusValidated,

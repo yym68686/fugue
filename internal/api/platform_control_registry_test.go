@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestPlatformControlRegistryRequiresPlatformAdmin(t *testing.T) {
@@ -34,43 +35,33 @@ func TestPlatformControlRegistryExposesInvariantActionAndInventory(t *testing.T)
 	list := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/invariants", platformAdminKey, nil, http.StatusOK)
 	var invariantList model.InvariantDefinitionListResponse
 	mustDecodeJSON(t, list, &invariantList)
-	if len(invariantList.Invariants) < 30 || invariantList.GeneratedAt.IsZero() {
-		t.Fatalf("unexpected invariant registry response: %+v", invariantList)
-	}
+	testkit.Requiref(t, !(len(invariantList.Invariants) < 30 || invariantList.GeneratedAt.IsZero()), "unexpected invariant registry response: %+v", invariantList)
 
 	show := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/invariants/release.no_new_block_publish", platformAdminKey, nil, http.StatusOK)
 	var invariantResponse model.InvariantDefinitionResponse
 	mustDecodeJSON(t, show, &invariantResponse)
-	if invariantResponse.Invariant.ID != "release.no_new_block_publish" ||
+	testkit.Requiref(t, !(invariantResponse.Invariant.ID != "release.no_new_block_publish" ||
 		invariantResponse.Invariant.GatePolicyID == "" ||
-		invariantResponse.Invariant.RunbookRef == "" {
-		t.Fatalf("invariant binding is incomplete: %+v", invariantResponse.Invariant)
-	}
+		invariantResponse.Invariant.RunbookRef == ""), "invariant binding is incomplete: %+v", invariantResponse.Invariant)
 
 	contracts := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/action-contracts", platformAdminKey, nil, http.StatusOK)
 	var contractList model.AutomaticActionContractListResponse
 	mustDecodeJSON(t, contracts, &contractList)
-	if len(contractList.Contracts) < 10 || contractList.GeneratedAt.IsZero() {
-		t.Fatalf("unexpected action contract response: %+v", contractList)
-	}
+	testkit.Requiref(t, !(len(contractList.Contracts) < 10 || contractList.GeneratedAt.IsZero()), "unexpected action contract response: %+v", contractList)
 
 	inventory := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/invariants/inventory", platformAdminKey, nil, http.StatusOK)
 	var inventoryResponse model.PlatformControlInventoryResponse
 	mustDecodeJSON(t, inventory, &inventoryResponse)
 	got := inventoryResponse.Inventory
-	if got.GeneratedAt.IsZero() ||
+	testkit.Requiref(t, !(got.GeneratedAt.IsZero() ||
 		len(got.ArtifactKinds) == 0 ||
 		len(got.Consumers) == 0 ||
 		len(got.GatePolicies) == 0 ||
 		len(got.AutomaticActions) == 0 ||
 		len(got.SyntheticProbes) == 0 ||
 		len(got.LKGPolicies) == 0 ||
-		len(got.Mechanisms) == 0 {
-		t.Fatalf("platform control inventory is incomplete: %+v", got)
-	}
-	if !hasPlatformControlMechanism(got.Mechanisms, "action_safety_evaluator", model.PlatformControlMechanismShadow) {
-		t.Fatalf("action safety evaluator must be explicitly reported as shadow: %+v", got.Mechanisms)
-	}
+		len(got.Mechanisms) == 0), "platform control inventory is incomplete: %+v", got)
+	testkit.Requiref(t, hasPlatformControlMechanism(got.Mechanisms, "action_safety_evaluator", model.PlatformControlMechanismShadow), "action safety evaluator must be explicitly reported as shadow: %+v", got.Mechanisms)
 }
 
 func TestActionSafetyEndpointIsEvaluationOnlyAndFailsClosed(t *testing.T) {
@@ -103,12 +94,8 @@ func TestActionSafetyEndpointIsEvaluationOnlyAndFailsClosed(t *testing.T) {
 	mustStatus(t, recorder, http.StatusOK)
 	var response model.ActionSafetyDecisionResponse
 	mustDecodeJSON(t, recorder, &response)
-	if response.Decision.ProductionMutationAllowed || response.Decision.Allowed {
-		t.Fatalf("read-only evaluation must not allow a disabled action: %+v", response.Decision)
-	}
-	if response.Decision.EffectiveMode != model.GatePolicyModeDisabled {
-		t.Fatalf("missing action enable switch must fail closed, got %+v", response.Decision)
-	}
+	testkit.Requiref(t, !(response.Decision.ProductionMutationAllowed || response.Decision.Allowed), "read-only evaluation must not allow a disabled action: %+v", response.Decision)
+	testkit.Requiref(t, response.Decision.EffectiveMode == model.GatePolicyModeDisabled, "missing action enable switch must fail closed, got %+v", response.Decision)
 }
 
 func hasPlatformControlMechanism(mechanisms []model.PlatformControlMechanism, id, status string) bool {

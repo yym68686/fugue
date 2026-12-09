@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fugue/internal/testkit"
 	"io"
 	"net"
 	"net/http"
@@ -32,9 +33,7 @@ func initialIdleTestServer(t *testing.T, handler http.Handler) *httptest.Server 
 func idleTestDial(t *testing.T, server *httptest.Server) net.Conn {
 	t.Helper()
 	conn, err := net.DialTimeout("tcp", server.Listener.Addr().String(), time.Second)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
 	_ = conn.SetDeadline(time.Now().Add(4 * time.Second))
 	return conn
@@ -43,9 +42,7 @@ func idleTestDial(t *testing.T, server *httptest.Server) net.Conn {
 func readIdleTestResponse(t *testing.T, reader *bufio.Reader) string {
 	t.Helper()
 	response, err := http.ReadResponse(reader, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer response.Body.Close()
 	body, err := io.ReadAll(response.Body)
 	if err != nil || response.StatusCode != http.StatusOK {
@@ -70,9 +67,7 @@ func TestInitialIdleAllowsUnusedConnectionAndSubsequentReuse(t *testing.T) {
 		// First wait is on a never-used connection; second is keep-alive.
 		time.Sleep(2 * testHeaderTimeout)
 		_, err := io.WriteString(conn, "POST / HTTP/1.1\r\nHost: fixture\r\nContent-Length: 7\r\n\r\npayload")
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		if got := readIdleTestResponse(t, reader); got != conn.LocalAddr().String()+":payload" {
 			t.Fatalf("unexpected response %q", got)
 		}
@@ -181,9 +176,7 @@ func TestInitialIdleSpeculativeTransportDialRemainsUsable(t *testing.T) {
 		if r.Method == http.MethodPost {
 			posts.Add(1)
 			body, _ := io.ReadAll(r.Body)
-			if string(body) != "payload" {
-				t.Errorf("body=%q", body)
-			}
+			testkit.Checkf(t, string(body) == "payload", "body=%q", body)
 		}
 		_, _ = io.WriteString(w, "ok")
 	}))
@@ -237,17 +230,13 @@ func TestInitialIdleSpeculativeTransportDialRemainsUsable(t *testing.T) {
 	wait(dialStarted)
 	close(warmRelease)
 	for _, done := range []chan error{warmDone, nextDone} {
-		if err := <-done; err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, <-done)
 	}
 	unused := <-second
 	close(returnDial)
 	time.Sleep(2 * testHeaderTimeout)
 	var used net.Conn
-	if err := do(http.MethodPost, "/mutation", &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) { used = info.Conn }}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, do(http.MethodPost, "/mutation", &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) { used = info.Conn }}))
 	if used != unused || posts.Load() != 1 || dials.Load() != 2 {
 		t.Fatalf("unused connection reused=%t posts=%d dials=%d", used == unused, posts.Load(), dials.Load())
 	}
@@ -261,9 +250,7 @@ func TestInitialIdleShutdownStillClosesUnusedConnections(t *testing.T) {
 	time.Sleep(30 * time.Millisecond)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	if err := server.Config.Shutdown(ctx); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, server.Config.Shutdown(ctx))
 	if _, err := conn.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
 		t.Fatalf("unused connection after shutdown: %v", err)
 	}
@@ -274,32 +261,22 @@ func TestInitialIdleExplicitDeadlineOverridesWaiting(t *testing.T) {
 		t.Run(map[bool]string{false: "read", true: "whole_connection"}[wholeConnection], func(t *testing.T) {
 			t.Parallel()
 			listener, err := net.Listen("tcp", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			defer listener.Close()
 			client, err := net.Dial("tcp", listener.Addr().String())
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			defer client.Close()
 			conn, err := WithInitialIdleTimeout(listener, testIdleTimeout).Accept()
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			defer conn.Close()
-			if err := conn.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, conn.SetReadDeadline(time.Now().Add(time.Second)))
 			deadline := time.Now().Add(250 * time.Millisecond)
 			if wholeConnection {
 				err = conn.SetDeadline(deadline)
 			} else {
 				err = conn.SetReadDeadline(deadline)
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			// Receiving the first byte must not reinstate the deferred header
 			// budget after a newer explicit deadline has replaced it.
 			_, _ = client.Write([]byte("x"))

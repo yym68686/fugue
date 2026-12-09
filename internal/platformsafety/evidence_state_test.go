@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestResolveInvariantEvidenceState(t *testing.T) {
@@ -34,17 +35,11 @@ func TestResolveInvariantEvidenceState(t *testing.T) {
 			t.Parallel()
 			got, err := ResolveInvariantEvidenceState(test.explicitState, test.legacyPass)
 			if test.wantError {
-				if err == nil {
-					t.Fatalf("expected fail-closed conflict, got state %q", got)
-				}
+				testkit.Requiref(t, err != nil, "expected fail-closed conflict, got state %q", got)
 				return
 			}
-			if err != nil {
-				t.Fatalf("resolve evidence state: %v", err)
-			}
-			if got != test.want {
-				t.Fatalf("state = %q, want %q", got, test.want)
-			}
+			testkit.NoErrf(t, err, "resolve evidence state: %v", err)
+			testkit.Requiref(t, got == test.want, "state = %q, want %q", got, test.want)
 		})
 	}
 }

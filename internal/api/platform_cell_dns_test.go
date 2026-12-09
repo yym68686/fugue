@@ -11,6 +11,7 @@ import (
 	"fugue/internal/platformcontrol"
 	"fugue/internal/routeprobe"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 func TestCellDNSRuntimeFactsKeepEachRouteAuthority(t *testing.T) {
@@ -56,9 +57,7 @@ func testCellDNSRuntimeFactsKeepEachRouteAuthority(t *testing.T, transition bool
 		snapshot.Facts = append(snapshot.Facts, dnsfacts.Probe{ProbeID: req.ID, Ready: true, Proof: proof})
 	}
 	ids, ready, err := evaluateDNSRuntimeSnapshot(snapshot, source, now)
-	if err != nil || !ready || len(ids) != len(payload.ReadinessPlan.Probes) {
-		t.Fatal("exact referenced facts rejected", err)
-	}
+	testkit.Require(t, !(err != nil || !ready || len(ids) != len(payload.ReadinessPlan.Probes)), "exact referenced facts rejected", err)
 	if transition {
 		raw, _ := json.Marshal(snapshot)
 		var mixed dnsfacts.Snapshot
@@ -102,9 +101,7 @@ func testCellDNSRuntimeFactsKeepEachRouteAuthority(t *testing.T, transition bool
 				changed.Facts = changed.Facts[:1]
 			}
 			_, ready, err := evaluateDNSRuntimeSnapshot(changed, source, now)
-			if ready || err == nil && scenario != "expired" && scenario != "missing Edge" {
-				t.Fatal("invalid cross-Cell evidence accepted", err)
-			}
+			testkit.Require(t, !(ready || err == nil && scenario != "expired" && scenario != "missing Edge"), "invalid cross-Cell evidence accepted", err)
 		})
 	}
 }

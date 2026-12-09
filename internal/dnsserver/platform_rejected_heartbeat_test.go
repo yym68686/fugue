@@ -21,6 +21,7 @@ import (
 	"fugue/internal/platformconsumer"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/routeprobe"
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -108,9 +109,7 @@ func TestDNSRejectedSuccessorReportsFailureWithoutReplacingLKG(t *testing.T) {
 			facts := collectDNSReadinessFacts(context.Background(), payload.Plan, payload.Policy.DNSReadiness, oldProof)
 			now = time.Now().UTC()
 			old, err := buildDNSServingState(checkpoint, payload, routeID, cfg.DNSNodeID, cfg.EdgeGroupID, facts, now)
-			if err != nil || !dnsServingReady(old, now) {
-				t.Fatal("positive baseline missing", err)
-			}
+			testkit.Require(t, !(err != nil || !dnsServingReady(old, now)), "positive baseline missing", err)
 			s.platformServing.Store(old)
 			s.platformServingBound.Store(true)
 			for attempt := 0; attempt < 2; attempt++ {
@@ -121,16 +120,10 @@ func TestDNSRejectedSuccessorReportsFailureWithoutReplacingLKG(t *testing.T) {
 					t.Error("rejected successor reached activation")
 					return nil
 				})
-				if err == nil || assignmentChanges && !errors.Is(err, platformconsumer.ErrAssignmentChanged) {
-					t.Fatal("successor was not rejected for the expected reason", err)
-				}
-				if !reflect.DeepEqual(s.platformServing.Load().record, checkpoint) {
-					t.Fatal("failed candidate changed positive serving identity")
-				}
+				testkit.Require(t, !(err == nil || assignmentChanges && !errors.Is(err, platformconsumer.ErrAssignmentChanged)), "successor was not rejected for the expected reason", err)
+				testkit.Require(t, reflect.DeepEqual(s.platformServing.Load().record, checkpoint), "failed candidate changed positive serving identity")
 				raw, err := os.ReadFile(cfg.CachePath + ".platform-serving.json")
-				if err != nil || !bytes.Equal(raw, saved) {
-					t.Fatal("failed candidate changed durable LKG", err)
-				}
+				testkit.Require(t, !(err != nil || !bytes.Equal(raw, saved)), "failed candidate changed durable LKG", err)
 				query := new(dns.Msg)
 				query.SetQuestion("app.example.test.", dns.TypeA)
 				if answer := s.platformServing.Load().answer(query, "", time.Now()); answer.Rcode != dns.RcodeSuccess || len(answer.Answer) != 1 {
@@ -143,9 +136,7 @@ func TestDNSRejectedSuccessorReportsFailureWithoutReplacingLKG(t *testing.T) {
 			mu.Lock()
 			defer mu.Unlock()
 			if assignmentChanges {
-				if len(reports) != 0 {
-					t.Fatal("superseded assignment reported current evidence")
-				}
+				testkit.Require(t, len(reports) == 0, "superseded assignment reported current evidence")
 				return
 			}
 			if len(reports) != 2 {
@@ -153,13 +144,9 @@ func TestDNSRejectedSuccessorReportsFailureWithoutReplacingLKG(t *testing.T) {
 			}
 			for _, h := range reports {
 				digest, err := platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(h)
-				if err != nil || digest != h.EvidenceHash || h.ExpectedConsumerSetID != candidate.Assignment.ExpectedConsumerSetID || h.FencingToken != candidate.Assignment.FencingToken || h.DesiredGeneration != candidate.Assignment.ExpectedGeneration || h.ActualGeneration != previous.Assignment.ExpectedGeneration || h.LKGGeneration != previous.Assignment.ExpectedGeneration || h.ApplyStatus != "failed" || h.ProbeStatus != "failed" || !h.ServingLKG || h.LastError == "" {
-					t.Fatal("failure heartbeat misrepresented candidate or retained serving state", h, err)
-				}
+				testkit.Require(t, !(err != nil || digest != h.EvidenceHash || h.ExpectedConsumerSetID != candidate.Assignment.ExpectedConsumerSetID || h.FencingToken != candidate.Assignment.FencingToken || h.DesiredGeneration != candidate.Assignment.ExpectedGeneration || h.ActualGeneration != previous.Assignment.ExpectedGeneration || h.LKGGeneration != previous.Assignment.ExpectedGeneration || h.ApplyStatus != "failed" || h.ProbeStatus != "failed" || !h.ServingLKG || h.LastError == ""), "failure heartbeat misrepresented candidate or retained serving state", h, err)
 			}
-			if reports[1].Sequence <= reports[0].Sequence || reports[1].Nonce == reports[0].Nonce {
-				t.Fatal("failure reports reused heartbeat replay identity")
-			}
+			testkit.Require(t, !(reports[1].Sequence <= reports[0].Sequence || reports[1].Nonce == reports[0].Nonce), "failure reports reused heartbeat replay identity")
 		})
 	}
 }

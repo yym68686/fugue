@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"fugue/internal/cli/terminal"
+	"fugue/internal/testkit"
 )
 
 func TestSessionSkipsUnchangedSnapshotsAndPause(t *testing.T) {
@@ -18,18 +19,12 @@ func TestSessionSkipsUnchangedSnapshotsAndPause(t *testing.T) {
 		Summary:    []string{"operation_id=op_123", "status=running"},
 	}
 	var session Session
-	if !session.Accept(snapshot) {
-		t.Fatal("expected first snapshot to render")
-	}
-	if session.Accept(snapshot) {
-		t.Fatal("expected unchanged snapshot to be skipped")
-	}
+	testkit.Require(t, session.Accept(snapshot), "expected first snapshot to render")
+	testkit.Require(t, !session.Accept(snapshot), "expected unchanged snapshot to be skipped")
 	session.ApplyKey("space")
 	changed := snapshot
 	changed.Summary = []string{"operation_id=op_123", "status=completed"}
-	if session.Accept(changed) {
-		t.Fatal("expected paused session to skip changed snapshot")
-	}
+	testkit.Require(t, !session.Accept(changed), "expected paused session to skip changed snapshot")
 }
 
 func TestRendererFilterSortResizeAndHelp(t *testing.T) {
@@ -51,13 +46,9 @@ func TestRendererFilterSortResizeAndHelp(t *testing.T) {
 	}
 	out := NewRenderer(64, terminal.Palette{}).Render(snapshot)
 	for _, want := range []string{"Cluster top", "filter=ready", "sort=NODE", "a-node", "q quit", "space pause"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("expected output to contain %q, got %q", want, out)
-		}
+		testkit.Requiref(t, strings.Contains(out, want), "expected output to contain %q, got %q", want, out)
 	}
-	if strings.Contains(out, "z-node") {
-		t.Fatalf("expected filter to hide z-node, got %q", out)
-	}
+	testkit.Requiref(t, !strings.Contains(out, "z-node"), "expected filter to hide z-node, got %q", out)
 	narrow := NewRenderer(34, terminal.Palette{}).Render(snapshot)
 	for _, line := range strings.Split(strings.TrimRight(narrow, "\n"), "\n") {
 		if utf8.RuneCountInString(line) > 34 {
@@ -82,9 +73,7 @@ func TestSnapshotWithErrorPreservesLastScreen(t *testing.T) {
 	snapshot := session.SnapshotWithError(errors.New("temporary 502"), now.Add(time.Second))
 	out := NewRenderer(80, terminal.Palette{}).Render(snapshot)
 	for _, want := range []string{"transient_error=temporary 502", "web", "ready"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("expected error overlay to preserve %q, got %q", want, out)
-		}
+		testkit.Requiref(t, strings.Contains(out, want), "expected error overlay to preserve %q, got %q", want, out)
 	}
 }
 
@@ -98,8 +87,6 @@ func TestCtrlCSummaryIncludesResumeHint(t *testing.T) {
 	})
 	joined := strings.Join(lines, "\n")
 	for _, want := range []string{"last_view=Operation op_123", "operation_id=op_123", "resume=fugue operation watch op_123"} {
-		if !strings.Contains(joined, want) {
-			t.Fatalf("expected summary to contain %q, got %q", want, joined)
-		}
+		testkit.Requiref(t, strings.Contains(joined, want), "expected summary to contain %q, got %q", want, joined)
 	}
 }

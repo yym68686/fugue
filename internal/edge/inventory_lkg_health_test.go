@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestInventoryPreservesVerifiedServingLKGAfterCandidateRejection(t *testing.T) {
@@ -17,12 +18,8 @@ func TestInventoryPreservesVerifiedServingLKGAfterCandidateRejection(t *testing.
 		LastError: "new candidate rejected by route preservation gate"}
 	cfg := config.EdgeConfig{CaddyEnabled: true}
 	state, healthy, serving, bootstrap := inventoryProducerHealth(base, cfg)
-	if state != model.EdgeHealthHealthy || !healthy || !serving || bootstrap {
-		t.Fatalf("valid serving LKG cannot keep recovery alive: %s healthy=%t serving=%t bootstrap=%t", state, healthy, serving, bootstrap)
-	}
-	if !base.StaleCache || base.LastError == "" || base.BundleVersion != "old.p7.r1" {
-		t.Fatal("reporting health changed candidate diagnostics or serving identity")
-	}
+	testkit.Requiref(t, !(state != model.EdgeHealthHealthy || !healthy || !serving || bootstrap), "valid serving LKG cannot keep recovery alive: %s healthy=%t serving=%t bootstrap=%t", state, healthy, serving, bootstrap)
+	testkit.Require(t, !(!base.StaleCache || base.LastError == "" || base.BundleVersion != "old.p7.r1"), "reporting health changed candidate diagnostics or serving identity")
 	for name, change := range map[string]func(*Status, *config.EdgeConfig){
 		"expired":         func(s *Status, _ *config.EdgeConfig) { s.BundleValidUntil = &loaded },
 		"missing lease":   func(s *Status, _ *config.EdgeConfig) { s.BundleValidUntil = nil },
@@ -44,9 +41,7 @@ func TestInventoryPreservesVerifiedServingLKGAfterCandidateRejection(t *testing.
 			s, c := base, cfg
 			change(&s, &c)
 			_, _, serving, bootstrap := inventoryProducerHealth(s, c)
-			if serving || bootstrap {
-				t.Fatal("unverified or non-serving cache authorized recovery")
-			}
+			testkit.Require(t, !(serving || bootstrap), "unverified or non-serving cache authorized recovery")
 		})
 	}
 }

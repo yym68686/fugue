@@ -15,6 +15,7 @@ import (
 
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	"github.com/gorilla/websocket"
 )
 
@@ -28,12 +29,8 @@ func TestBuildDeployManagedPostgresGeneratesPasswordWhenOmitted(t *testing.T) {
 		PostgresUser:     "app",
 	})
 	mustNoErr(t, err)
-	if spec == nil {
-		t.Fatal("expected managed postgres spec")
-	}
-	if strings.TrimSpace(spec.Password) == "" {
-		t.Fatal("expected generated managed postgres password")
-	}
+	testkit.Require(t, spec != nil, "expected managed postgres spec")
+	testkit.Require(t, strings.TrimSpace(spec.Password) != "", "expected generated managed postgres password")
 	if len(spec.Password) != 48 {
 		t.Fatalf("expected 48-char hex password, got %q", spec.Password)
 	}
@@ -78,23 +75,15 @@ func TestRunAppDatabaseConfigureGeneratesPasswordAndRedactsJSONByDefault(t *test
 	mustNoErr(t, err)
 
 	password := strings.TrimSpace(gotDeploy.Spec.Postgres.Password)
-	if password == "" {
-		t.Fatal("expected configure request to include generated password")
-	}
-	if len(password) != 48 {
-		t.Fatalf("expected 48-char hex password, got %q", password)
-	}
+	testkit.Require(t, password != "", "expected configure request to include generated password")
+	testkit.Requiref(t, len(password) == 48, "expected 48-char hex password, got %q", password)
 	if _, err := hex.DecodeString(password); err != nil {
 		t.Fatalf("expected hex password, got %q: %v", password, err)
 	}
 
 	out := stdout.String()
-	if !strings.Contains(out, `"password": "[redacted]"`) {
-		t.Fatalf("expected redacted password in JSON output, got %q", out)
-	}
-	if strings.Contains(out, password) {
-		t.Fatalf("expected JSON output to redact generated password %q, got %q", password, out)
-	}
+	testkit.Requiref(t, strings.Contains(out, `"password": "[redacted]"`), "expected redacted password in JSON output, got %q", out)
+	testkit.Requiref(t, !strings.Contains(out, password), "expected JSON output to redact generated password %q, got %q", password, out)
 }
 
 func TestRunAppDatabaseConfigureAppliesPostgresResourceLimits(t *testing.T) {
@@ -136,9 +125,7 @@ func TestRunAppDatabaseConfigureAppliesPostgresResourceLimits(t *testing.T) {
 		t.Fatalf("expected deploy postgres resources, got %+v", gotDeploy.Spec.Postgres)
 	}
 	resources := gotDeploy.Spec.Postgres.Resources
-	if resources.MemoryMebibytes != 768 || resources.MemoryLimitMebibytes != 1024 || resources.CPULimitMilliCores != 500 {
-		t.Fatalf("unexpected postgres resources %+v", resources)
-	}
+	testkit.Requiref(t, !(resources.MemoryMebibytes != 768 || resources.MemoryLimitMebibytes != 1024 || resources.CPULimitMilliCores != 500), "unexpected postgres resources %+v", resources)
 }
 
 func TestRunAppDatabaseImportUploadsDumpField(t *testing.T) {
@@ -212,13 +199,9 @@ func TestIsExpectedAppDatabaseTunnelCloseClassifiesConnectionTeardown(t *testing
 		errors.New("write tcp 127.0.0.1:15432->127.0.0.1:53122: broken pipe"),
 		errors.New("read tcp 127.0.0.1:15432->127.0.0.1:53122: connection reset by peer"),
 	} {
-		if !isExpectedAppDatabaseTunnelClose(err) {
-			t.Fatalf("expected %v to be treated as normal tunnel connection teardown", err)
-		}
+		testkit.Requiref(t, isExpectedAppDatabaseTunnelClose(err), "expected %v to be treated as normal tunnel connection teardown", err)
 	}
-	if isExpectedAppDatabaseTunnelClose(errors.New("websocket: bad handshake")) {
-		t.Fatal("expected bad handshake to remain a connection failure")
-	}
+	testkit.Require(t, !isExpectedAppDatabaseTunnelClose(errors.New("websocket: bad handshake")), "expected bad handshake to remain a connection failure")
 }
 
 func TestRunAppDatabaseAccessJSONRedactsAppSecrets(t *testing.T) {
@@ -252,14 +235,10 @@ func TestRunAppDatabaseAccessJSONRedactsAppSecrets(t *testing.T) {
 		mustNoErr(t, runWithStreams(commandArgs, &stdout, &stderr))
 		out := stdout.String()
 		for _, want := range []string{`"DB_PASSWORD": "[redacted]"`, `"password": "[redacted]"`} {
-			if !strings.Contains(out, want) {
-				t.Fatalf("expected output for %v to contain %q, got %q", args, want, out)
-			}
+			testkit.Requiref(t, strings.Contains(out, want), "expected output for %v to contain %q, got %q", args, want, out)
 		}
 		for _, secret := range []string{"db-secret-123", "service-password-123"} {
-			if strings.Contains(out, secret) {
-				t.Fatalf("expected output for %v to redact %q, got %q", args, secret, out)
-			}
+			testkit.Requiref(t, !strings.Contains(out, secret), "expected output for %v to redact %q, got %q", args, secret, out)
 		}
 	}
 }
@@ -291,12 +270,8 @@ func TestRunAppDatabaseShowShowSecretsOptIn(t *testing.T) {
 	}, &redactedStdout, &redactedStderr)
 	mustNoErr(t, err)
 	redactedOut := redactedStdout.String()
-	if !strings.Contains(redactedOut, `"password": "[redacted]"`) {
-		t.Fatalf("expected redacted password in default output, got %q", redactedOut)
-	}
-	if strings.Contains(redactedOut, "service-password-123") {
-		t.Fatalf("expected default output to redact password, got %q", redactedOut)
-	}
+	testkit.Requiref(t, strings.Contains(redactedOut, `"password": "[redacted]"`), "expected redacted password in default output, got %q", redactedOut)
+	testkit.Requiref(t, !strings.Contains(redactedOut, "service-password-123"), "expected default output to redact password, got %q", redactedOut)
 
 	var showSecretsStdout bytes.Buffer
 	var showSecretsStderr bytes.Buffer
@@ -309,9 +284,7 @@ func TestRunAppDatabaseShowShowSecretsOptIn(t *testing.T) {
 	}, &showSecretsStdout, &showSecretsStderr)
 	mustNoErr(t, err)
 	showSecretsOut := showSecretsStdout.String()
-	if !strings.Contains(showSecretsOut, `"password": "service-password-123"`) {
-		t.Fatalf("expected show-secrets output to contain password, got %q", showSecretsOut)
-	}
+	testkit.Requiref(t, strings.Contains(showSecretsOut, `"password": "service-password-123"`), "expected show-secrets output to contain password, got %q", showSecretsOut)
 }
 
 func TestRunAppDatabaseShowUsesOwnedBackingService(t *testing.T) {
@@ -348,13 +321,9 @@ func TestRunAppDatabaseShowUsesOwnedBackingService(t *testing.T) {
 		`"failover_target_runtime_id": "runtime_b"`,
 		`"password": "[redacted]"`,
 	} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("expected output to contain %q, got %q", want, out)
-		}
+		testkit.Requiref(t, strings.Contains(out, want), "expected output to contain %q, got %q", want, out)
 	}
-	if strings.Contains(out, "service-password-123") {
-		t.Fatalf("expected backing service password to be redacted, got %q", out)
-	}
+	testkit.Requiref(t, !strings.Contains(out, "service-password-123"), "expected backing service password to be redacted, got %q", out)
 }
 
 func TestRunAppDatabaseRestorePlanOutputsGuardedPlan(t *testing.T) {
@@ -399,9 +368,7 @@ func TestRunAppDatabaseRestorePlanOutputsGuardedPlan(t *testing.T) {
 		`"table": "users"`,
 		`"current_probe"`,
 	} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("expected output to contain %q, got %q", want, out)
-		}
+		testkit.Requiref(t, strings.Contains(out, want), "expected output to contain %q, got %q", want, out)
 	}
 }
 
@@ -445,14 +412,10 @@ func TestRunAppDatabaseRestoreVerifyRunsReadOnlyChecks(t *testing.T) {
 		"--table-min-rows", "users=1",
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
-	if !tableQuerySeen {
-		t.Fatal("expected restore verify to query table row count")
-	}
+	testkit.Require(t, tableQuerySeen, "expected restore verify to query table row count")
 	out := stdout.String()
 	for _, want := range []string{"checks_passed=true", "check=database_name status=pass", "check=table_min_rows:users status=pass"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("expected stdout to contain %q, got %q", want, out)
-		}
+		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
 	}
 }
 
@@ -496,9 +459,7 @@ func TestRunAppDatabaseRestoreVerifyUsesBoundManagedPostgresWithoutOwner(t *test
 		"--table-min-rows", "users=1",
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
-	if !tableQuerySeen {
-		t.Fatal("expected restore verify to query table row count")
-	}
+	testkit.Require(t, tableQuerySeen, "expected restore verify to query table row count")
 }
 
 func TestRunAppDatabaseConfigureUsesOwnedBackingServiceAsBaseline(t *testing.T) {
@@ -536,19 +497,11 @@ func TestRunAppDatabaseConfigureUsesOwnedBackingServiceAsBaseline(t *testing.T) 
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
 
-	if gotDeploy.Spec.Postgres == nil {
-		t.Fatalf("expected deploy postgres spec")
-	}
+	testkit.Requiref(t, gotDeploy.Spec.Postgres != nil, "expected deploy postgres spec")
 	postgres := gotDeploy.Spec.Postgres
-	if postgres.Database != "app" || postgres.User != "app" || postgres.Password != "service-password-123" || postgres.ServiceName != "demo-postgres" {
-		t.Fatalf("expected backing service fields to be preserved, got %+v", postgres)
-	}
-	if postgres.FailoverTargetRuntimeID != "" {
-		t.Fatalf("expected failover target to be cleared, got %+v", postgres)
-	}
-	if postgres.Instances != 1 || postgres.SynchronousReplicas != 0 {
-		t.Fatalf("expected single async postgres, got %+v", postgres)
-	}
+	testkit.Requiref(t, !(postgres.Database != "app" || postgres.User != "app" || postgres.Password != "service-password-123" || postgres.ServiceName != "demo-postgres"), "expected backing service fields to be preserved, got %+v", postgres)
+	testkit.Requiref(t, postgres.FailoverTargetRuntimeID == "", "expected failover target to be cleared, got %+v", postgres)
+	testkit.Requiref(t, !(postgres.Instances != 1 || postgres.SynchronousReplicas != 0), "expected single async postgres, got %+v", postgres)
 }
 
 func TestRunAppDatabaseConfigureStorageOnlyUsesLocalizeEndpoint(t *testing.T) {
@@ -584,15 +537,9 @@ func TestRunAppDatabaseConfigureStorageOnlyUsesLocalizeEndpoint(t *testing.T) {
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
 
-	if gotBody["target_runtime_id"] != "runtime_db" {
-		t.Fatalf("expected current database runtime target, got %+v", gotBody)
-	}
-	if gotBody["target_node_name"] != "node-a" {
-		t.Fatalf("expected current primary node target, got %+v", gotBody)
-	}
-	if gotBody["storage_size"] != "20Gi" || gotBody["storage_class_name"] != "fugue-postgres-rwo" {
-		t.Fatalf("expected storage resize request, got %+v", gotBody)
-	}
+	testkit.Requiref(t, gotBody["target_runtime_id"] == "runtime_db", "expected current database runtime target, got %+v", gotBody)
+	testkit.Requiref(t, gotBody["target_node_name"] == "node-a", "expected current primary node target, got %+v", gotBody)
+	testkit.Requiref(t, !(gotBody["storage_size"] != "20Gi" || gotBody["storage_class_name"] != "fugue-postgres-rwo"), "expected storage resize request, got %+v", gotBody)
 	if !strings.Contains(stdout.String(), "operation_id=op_123") {
 		t.Fatalf("expected operation in stdout, got %q", stdout.String())
 	}
@@ -628,14 +575,10 @@ func TestRunAppDatabaseSwitchoverUsesOwnedBackingService(t *testing.T) {
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
 
-	if gotBody["target_runtime_id"] != "runtime_b" {
-		t.Fatalf("expected target_runtime_id runtime_b, got %+v", gotBody)
-	}
+	testkit.Requiref(t, gotBody["target_runtime_id"] == "runtime_b", "expected target_runtime_id runtime_b, got %+v", gotBody)
 	out := stdout.String()
 	for _, want := range []string{"app_id=app_123", "operation_id=op_123", "target_runtime_id=runtime_b"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("expected stdout to contain %q, got %q", want, out)
-		}
+		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
 	}
 }
 
@@ -672,16 +615,10 @@ func TestRunAppDatabaseLocalizeUsesDatabaseEndpoint(t *testing.T) {
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
 
-	if gotBody["target_node_name"] != "instance-us-1" {
-		t.Fatalf("expected target_node_name instance-us-1, got %+v", gotBody)
-	}
-	if gotBody["storage_size"] != "5Gi" || gotBody["storage_class_name"] != "fugue-postgres-rwo" {
-		t.Fatalf("expected storage migration target, got %+v", gotBody)
-	}
+	testkit.Requiref(t, gotBody["target_node_name"] == "instance-us-1", "expected target_node_name instance-us-1, got %+v", gotBody)
+	testkit.Requiref(t, !(gotBody["storage_size"] != "5Gi" || gotBody["storage_class_name"] != "fugue-postgres-rwo"), "expected storage migration target, got %+v", gotBody)
 	out := stdout.String()
 	for _, want := range []string{"app_id=app_123", "operation_id=op_123", "target_runtime_id=runtime_app", "target_node_name=instance-us-1", "storage_size=5Gi", "storage_class=fugue-postgres-rwo"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("expected stdout to contain %q, got %q", want, out)
-		}
+		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
 	}
 }

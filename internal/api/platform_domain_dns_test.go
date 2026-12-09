@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func platformDomainDNSFixture(t *testing.T) (*Server, platformIntentProjectionResponse, []model.AppDomain) {
@@ -46,29 +47,19 @@ func TestPlatformDomainDNSReplacesExactStaticAddressesWithOwnedRouteReferences(t
 		if record.Type != "FUGUE_ROUTE" {
 			continue
 		}
-		if len(record.Values) != 0 || record.TTL != 90 || record.AppID != "root" || record.TenantID != "tenant" || record.RecordKind != model.EdgeDNSRecordKindPlatformDomain || record.Route == nil {
-			t.Fatal("selected addresses or old static TTL leaked into desired platform domain", record)
-		}
+		testkit.Require(t, !(len(record.Values) != 0 || record.TTL != 90 || record.AppID != "root" || record.TenantID != "tenant" || record.RecordKind != model.EdgeDNSRecordKindPlatformDomain || record.Route == nil), "selected addresses or old static TTL leaked into desired platform domain", record)
 		if record.Hostname == "example.test" && (len(record.Route.Bindings) != 2 || record.Route.Bindings[1].AppID != "child") {
 			t.Fatal("shared path owner missing from DNS dependency graph", record.Route)
 		}
 	}
 	for _, key := range []string{"example.test:FUGUE_ROUTE", "www.example.test:FUGUE_ROUTE", "example.test:TXT", "api.example.test:A", "pending.example.test:A", "name.dns.example.test:A"} {
-		if counts[key] != 1 {
-			t.Fatal("record priority or protected scope changed", key, counts)
-		}
+		testkit.Require(t, counts[key] == 1, "record priority or protected scope changed", key, counts)
 	}
-	if counts["example.test:A"] != 0 || counts["example.test:AAAA"] != 0 || counts["www.example.test:CNAME"] != 0 || len(counts) != 6 {
-		t.Fatal("old static address survived desired override", counts)
-	}
-	if result.Intent.Generation == "before" || result.Intent.Generation != result.RuntimeSnapshot.IntentGeneration || platformconfig.ValidatePlatformIntent(result.Intent) != nil {
-		t.Fatal("intent generation or graph validation missing")
-	}
+	testkit.Require(t, !(counts["example.test:A"] != 0 || counts["example.test:AAAA"] != 0 || counts["www.example.test:CNAME"] != 0 || len(counts) != 6), "old static address survived desired override", counts)
+	testkit.Require(t, !(result.Intent.Generation == "before" || result.Intent.Generation != result.RuntimeSnapshot.IntentGeneration || platformconfig.ValidatePlatformIntent(result.Intent) != nil), "intent generation or graph validation missing")
 	staticAfter, _ := json.Marshal(s.dnsStaticRecords)
 	domainAfter, _ := json.Marshal(domains)
-	if string(staticBefore) != string(staticAfter) || string(domainBefore) != string(domainAfter) {
-		t.Fatal("projection mutated its frozen sources")
-	}
+	testkit.Require(t, !(string(staticBefore) != string(staticAfter) || string(domainBefore) != string(domainAfter)), "projection mutated its frozen sources")
 	_, again, reordered := platformDomainDNSFixture(t)
 	for i, j := 0, len(reordered)-1; i < j; i, j = i+1, j-1 {
 		reordered[i], reordered[j] = reordered[j], reordered[i]

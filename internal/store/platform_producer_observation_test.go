@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"fugue/internal/platformproducer"
+	"fugue/internal/testkit"
 )
 
 func TestProducerGuardObservationAggregatesIntoFixedSlots(t *testing.T) {
@@ -26,31 +27,21 @@ func TestProducerGuardObservationAggregatesIntoFixedSlots(t *testing.T) {
 	}
 	observation := mutation.producerGuardObservation()
 	want := []platformMutationStage{{"read_lanes", 500}, {"parent_integrity", 700}, {"dns_output", 1100}}
-	if observation.FinalPhase != "dns_output" || !reflect.DeepEqual(observation.Stages, want) {
-		t.Fatal("guard samples did not aggregate into fixed slots", observation)
-	}
+	testkit.Require(t, !(observation.FinalPhase != "dns_output" || !reflect.DeepEqual(observation.Stages, want)), "guard samples did not aggregate into fixed slots", observation)
 	recorder := &platformMutationRecorder{}
 	recorder.record(mutation, ErrConflict)
 	receipt := recorder.snapshot()["receipts"].([]platformMutationReceipt)[0]
-	if !receipt.Failed || receipt.Failure.ErrorClass != "conflict" || !reflect.DeepEqual(receipt.ProducerGuard, observation) {
-		t.Fatal("guard timing lost original operation result", receipt)
-	}
+	testkit.Require(t, !(!receipt.Failed || receipt.Failure.ErrorClass != "conflict" || !reflect.DeepEqual(receipt.ProducerGuard, observation)), "guard timing lost original operation result", receipt)
 	// A retained receipt owns its projection, even if a trace were reused.
 	observation.Stages[0].Milliseconds++
-	if reflect.DeepEqual(receipt.ProducerGuard, observation) {
-		t.Fatal("retained guard observation aliases another projection")
-	}
+	testkit.Require(t, !reflect.DeepEqual(receipt.ProducerGuard, observation), "retained guard observation aliases another projection")
 	var disabled *platformProducerGuardTrace
 	disabled.advance(producerGuardParent)
 	disabled.finish()
-	if beginPlatformProducerGuardTrace(context.Background()) != nil {
-		t.Fatal("unobserved context unexpectedly enabled a trace")
-	}
+	testkit.Require(t, beginPlatformProducerGuardTrace(context.Background()) == nil, "unobserved context unexpectedly enabled a trace")
 	_, empty := startPlatformMutationTrace(context.Background(), "platform-release")
 	raw, err := json.Marshal(platformMutationReceipt{ProducerGuard: empty.producerGuardObservation()})
-	if err != nil || strings.Contains(string(raw), "producer_guard") || empty.producerGuardObservation() != nil {
-		t.Fatal("empty guard observation was fabricated", err)
-	}
+	testkit.Require(t, !(err != nil || strings.Contains(string(raw), "producer_guard") || empty.producerGuardObservation() != nil), "empty guard observation was fabricated", err)
 }
 
 func TestProducerGuardObservationDNSOutputIsBoundedAndOwned(t *testing.T) {
@@ -76,11 +67,7 @@ func TestProducerGuardObservationDNSOutputIsBoundedAndOwned(t *testing.T) {
 		t.Fatal("unexpected cache results", *receipt.DNSCache)
 	}
 	observe(platformproducer.DNSOutputFingerprint, time.Millisecond, platformproducer.DNSOutputCacheNotApplicable)
-	if receipt.DNSOutput[0].Calls != 100 || receipt.DNSCache.NotApplicable != 100 {
-		t.Fatal("observation changed after projection")
-	}
+	testkit.Require(t, !(receipt.DNSOutput[0].Calls != 100 || receipt.DNSCache.NotApplicable != 100), "observation changed after projection")
 	var disabled *platformProducerGuardTrace
-	if disabled.dnsOutputObserver() != nil {
-		t.Fatal("disabled trace installed an observer")
-	}
+	testkit.Require(t, disabled.dnsOutputObserver() == nil, "disabled trace installed an observer")
 }

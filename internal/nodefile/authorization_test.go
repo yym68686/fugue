@@ -3,6 +3,7 @@ package nodefile
 import (
 	"context"
 	"errors"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
@@ -72,12 +73,8 @@ func TestRejectUnknownOpcodesAndInvalidPaths(t *testing.T) {
 		{Operation: Read, Path: strings.Repeat("x", MaxPathBytes+1)}, {Operation: Remove, Path: "."},
 		{Operation: Operation("shell"), Path: "valid/file"},
 	} {
-		if validRequest(request, []string{".fugue"}) {
-			t.Errorf("accepted unsafe file request %#v", request)
-		}
+		testkit.Checkf(t, !validRequest(request, []string{".fugue"}), "accepted unsafe file request %#v", request)
 	}
-	if !validRequest(Request{Operation: List, Path: "."}, []string{".fugue"}) ||
-		!validRequest(Request{Operation: Read, Path: "dir/文件"}, []string{".fugue"}) {
-		t.Fatal("rejected a valid scoped read")
-	}
+	testkit.Require(t, !(!validRequest(Request{Operation: List, Path: "."}, []string{".fugue"}) ||
+		!validRequest(Request{Operation: Read, Path: "dir/文件"}, []string{".fugue"})), "rejected a valid scoped read")
 }

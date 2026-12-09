@@ -3,6 +3,7 @@ package declarativerelease
 import (
 	"bytes"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -46,9 +47,7 @@ func TestProductionRegistryNamesEveryRuntimeLane(t *testing.T) {
 	want = append(want, "edge-image-gc", "hosted-dns-worker", "image-cache", "observation-identity", "observation-worker", "release-guardian", "runtime-agent-canary", "schema", "ssh-control", "storage-audit-worker", "telemetry", "tls-issuer")
 	want = append(want, "direct-observation")
 	sort.Strings(want)
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("runtime lane inventory mismatch: got=%v want=%v", got, want)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(got, want), "runtime lane inventory mismatch: got=%v want=%v", got, want)
 	byID := make(map[string]Component, len(registry.Components))
 	for _, component := range registry.Components {
 		byID[component.ID] = component
@@ -63,14 +62,10 @@ func TestProductionRegistryNamesEveryRuntimeLane(t *testing.T) {
 		t.Run(entry.id, func(t *testing.T) { assertParkedWorker(t, byID[entry.id], entry.authority) })
 	}
 	schema := byID["schema"]
-	if schema.ManifestPath != "deploy/releases/schema/deployment.json" || schema.Workload.Kind != "Deployment" ||
-		schema.Workload.Name != "fugue-schema-migrator" || schema.Workload.Replicas != 1 || schema.Workload.RolloutMode != "rolling" {
-		t.Fatalf("schema lane is not a repeatable declarative Deployment: %+v", schema)
-	}
+	testkit.Requiref(t, !(schema.ManifestPath != "deploy/releases/schema/deployment.json" || schema.Workload.Kind != "Deployment" ||
+		schema.Workload.Name != "fugue-schema-migrator" || schema.Workload.Replicas != 1 || schema.Workload.RolloutMode != "rolling"), "schema lane is not a repeatable declarative Deployment: %+v", schema)
 	imageCache := byID["image-cache"]
-	if imageCache.Workload.PreservedUnavailable != 0 {
-		t.Fatalf("image-cache lane still preserves an unavailable node after the cluster returned to full readiness: %+v", imageCache)
-	}
+	testkit.Requiref(t, imageCache.Workload.PreservedUnavailable == 0, "image-cache lane still preserves an unavailable node after the cluster returned to full readiness: %+v", imageCache)
 	for filename, contract := range map[string]struct {
 		strategy    string
 		unavailable int64
@@ -91,9 +86,7 @@ func TestProductionRegistryNamesEveryRuntimeLane(t *testing.T) {
 		spec, err := objectField(primary, "spec")
 		mustNoErr(t, err)
 		updateStrategy, err := objectField(spec, "updateStrategy")
-		if err != nil || stringField(updateStrategy, "type") != contract.strategy {
-			t.Fatalf("image-cache strategy in %s = %+v, %v", filename, updateStrategy, err)
-		}
+		testkit.Requiref(t, !(err != nil || stringField(updateStrategy, "type") != contract.strategy), "image-cache strategy in %s = %+v, %v", filename, updateStrategy, err)
 		if contract.unavailable == 0 {
 			if _, present := updateStrategy["rollingUpdate"]; present {
 				t.Fatalf("bootstrap LKG must retain the observed OnDelete strategy: %+v", updateStrategy)
@@ -121,9 +114,7 @@ func TestProductionRegistryNamesEveryRuntimeLane(t *testing.T) {
 			mustNoErr(t, err)
 			annotations := ensureReadStringMap(templateMetadata, "annotations")
 			wantSource := "e8f3781e3c9282e9daf24842c10cef3eab9f5497"
-			if annotations["fugue.pro/source-commit"] != wantSource || annotations["fugue.pro/oci-revision"] != wantSource {
-				t.Fatalf("bootstrap LKG source identity is not the declared predecessor: %+v", annotations)
-			}
+			testkit.Requiref(t, !(annotations["fugue.pro/source-commit"] != wantSource || annotations["fugue.pro/oci-revision"] != wantSource), "bootstrap LKG source identity is not the declared predecessor: %+v", annotations)
 			for _, field := range []string{"livenessProbe", "readinessProbe", "startupProbe"} {
 				if _, present := container[field]; present {
 					t.Fatalf("bootstrap LKG invented %s absent from the live predecessor", field)
@@ -133,15 +124,11 @@ func TestProductionRegistryNamesEveryRuntimeLane(t *testing.T) {
 		}
 		rollingUpdate, err := objectField(updateStrategy, "rollingUpdate")
 		gotUnavailable, ok := integerField(rollingUpdate["maxUnavailable"])
-		if err != nil || !ok || gotUnavailable != contract.unavailable {
-			t.Fatalf("forward image-cache rollout does not reserve one offline plus one active slot: %+v", updateStrategy)
-		}
+		testkit.Requiref(t, !(err != nil || !ok || gotUnavailable != contract.unavailable), "forward image-cache rollout does not reserve one offline plus one active slot: %+v", updateStrategy)
 	}
 	for _, group := range edgeRegistry.Groups {
 		for _, component := range []Component{byID[group.Control.ID], byID[group.Worker.ID]} {
-			if !strings.HasPrefix(component.ManifestPath, "internal/edge") {
-				t.Fatalf("%s still depends on a legacy manifest path: %s", component.ID, component.ManifestPath)
-			}
+			testkit.Requiref(t, strings.HasPrefix(component.ManifestPath, "internal/edge"), "%s still depends on a legacy manifest path: %s", component.ID, component.ManifestPath)
 			for _, root := range component.SourceRoots {
 				if strings.HasPrefix(root, "deploy/helm/") {
 					t.Fatalf("%s still depends on a legacy Chart source root: %s", component.ID, root)
@@ -151,9 +138,7 @@ func TestProductionRegistryNamesEveryRuntimeLane(t *testing.T) {
 	}
 	for _, group := range edgeRegistry.Groups {
 		component := byID[group.Worker.ID]
-		if !containsString(component.SourceRoots, "internal/observability/config.go") || containsString(component.SourceRoots, "internal/observability") {
-			t.Fatalf("%s does not isolate its exact observability config dependency: %v", component.ID, component.SourceRoots)
-		}
+		testkit.Requiref(t, !(!containsString(component.SourceRoots, "internal/observability/config.go") || containsString(component.SourceRoots, "internal/observability")), "%s does not isolate its exact observability config dependency: %v", component.ID, component.SourceRoots)
 	}
 	for _, group := range edgeRegistry.Groups {
 		componentID := group.Worker.ID
@@ -163,9 +148,7 @@ func TestProductionRegistryNamesEveryRuntimeLane(t *testing.T) {
 				caddyTargets++
 			}
 		}
-		if caddyTargets != 0 {
-			t.Fatalf("%s incorrectly binds external Caddy containers to its Edge artifact", componentID)
-		}
+		testkit.Requiref(t, caddyTargets == 0, "%s incorrectly binds external Caddy containers to its Edge artifact", componentID)
 	}
 	baseFile, err := os.Open(filename)
 	mustNoErr(t, err)
@@ -174,31 +157,23 @@ func TestProductionRegistryNamesEveryRuntimeLane(t *testing.T) {
 	mustNoErr(t, err)
 	canonical, err := CanonicalJSON(baseRegistry)
 	mustNoErr(t, err)
-	if !bytes.Equal(raw, append(canonical, '\n')) {
-		t.Fatal("production component registry is not canonical JSON")
-	}
+	testkit.Require(t, bytes.Equal(raw, append(canonical, '\n')), "production component registry is not canonical JSON")
 	edgeCanonical, err := CanonicalJSON(edgeRegistry)
-	if err != nil || !bytes.Equal(edgeRaw, append(edgeCanonical, '\n')) {
-		t.Fatal("edge group registry is not canonical JSON")
-	}
+	testkit.Require(t, !(err != nil || !bytes.Equal(edgeRaw, append(edgeCanonical, '\n'))), "edge group registry is not canonical JSON")
 	toolingPlan, err := BuildPlan(
 		registry,
 		"1111111111111111111111111111111111111111",
 		"2222222222222222222222222222222222222222",
 		[]string{".github/workflows/ci.yml"},
 	)
-	if err != nil || len(toolingPlan.Releases) != 0 {
-		t.Fatalf("registry activated a tooling-only migration commit: plan=%+v err=%v", toolingPlan, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(toolingPlan.Releases) != 0), "registry activated a tooling-only migration commit: plan=%+v err=%v", toolingPlan, err)
 	guardianPlan, err := BuildPlan(
 		registry,
 		"1111111111111111111111111111111111111111",
 		"2222222222222222222222222222222222222222",
 		[]string{"cmd/fugue-declarative-release/main.go", "internal/declarativerelease/spec.go", "deploy/releases/guardian/intent.json"},
 	)
-	if err != nil || len(guardianPlan.Releases) != 1 || guardianPlan.Releases[0].ComponentID != "release-guardian" {
-		t.Fatalf("Guardian runtime dependencies are not release-bound: plan=%+v err=%v", guardianPlan, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(guardianPlan.Releases) != 1 || guardianPlan.Releases[0].ComponentID != "release-guardian"), "Guardian runtime dependencies are not release-bound: plan=%+v err=%v", guardianPlan, err)
 	for _, component := range registry.Components {
 		manifestRaw, err := os.ReadFile(filepath.Join("../..", component.ManifestPath))
 		mustNoErr(t, err)
@@ -224,15 +199,11 @@ func TestProductionRegistryNamesEveryRuntimeLane(t *testing.T) {
 
 func assertParkedWorker(t *testing.T, parked Component, authority string) {
 	t.Helper()
-	if parked.Workload.Kind != "Deployment" || parked.Transition != nil ||
-		len(parked.Health) != 1 || parked.Health[0].Type != "deployment" || parked.Health[0].Name != parked.Workload.Name {
-		t.Fatalf("parked Worker release must only verify its Deployment: %+v", parked)
-	}
+	testkit.Requiref(t, !(parked.Workload.Kind != "Deployment" || parked.Transition != nil ||
+		len(parked.Health) != 1 || parked.Health[0].Type != "deployment" || parked.Health[0].Name != parked.Workload.Name), "parked Worker release must only verify its Deployment: %+v", parked)
 	probeExists, preparationRequired := false, false
 	for _, item := range materializedResourceSetItems(t, parked.ManifestPath, parked.ManifestVariables) {
-		if item["kind"] == "Service" {
-			t.Fatal("parked Worker must not create a serving Service")
-		}
+		testkit.Require(t, item["kind"] != "Service", "parked Worker must not create a serving Service")
 		if item["kind"] != parked.Workload.Kind {
 			continue
 		}
@@ -256,9 +227,7 @@ func assertParkedWorker(t *testing.T, parked Component, authority string) {
 				delete(wantSecrets, name)
 			}
 		}
-		if len(wantSecrets) != 0 {
-			t.Errorf("missing parked Worker authority credentials: %v", wantSecrets)
-		}
+		testkit.Checkf(t, len(wantSecrets) == 0, "missing parked Worker authority credentials: %v", wantSecrets)
 		authorityURL := "https://edge-control-" + authority + ".fugue-system.svc:8443/v1/edge/"
 		wantSources := map[string]string{
 			"FUGUE_EDGE_ROUTE_BUNDLE_URL":           authorityURL + "routes",
@@ -293,16 +262,10 @@ func assertParkedWorker(t *testing.T, parked Component, authority string) {
 				}
 			}
 		}
-		if len(wantSources) != 0 {
-			t.Errorf("missing parked Worker route authority sources: %v", wantSources)
-		}
+		testkit.Checkf(t, len(wantSources) == 0, "missing parked Worker route authority sources: %v", wantSources)
 	}
-	if !probeExists {
-		t.Fatal("parked Worker requires a kubelet readiness probe on the liveness endpoint")
-	}
-	if !preparationRequired {
-		t.Fatal("parked Worker must require activation-bound listener preparation")
-	}
+	testkit.Require(t, probeExists, "parked Worker requires a kubelet readiness probe on the liveness endpoint")
+	testkit.Require(t, preparationRequired, "parked Worker must require activation-bound listener preparation")
 }
 
 func TestIndependentFrontBootstrapCannotAcquirePublicPortsOrWriteActivation(t *testing.T) {
@@ -317,50 +280,34 @@ func TestIndependentFrontBootstrapCannotAcquirePublicPortsOrWriteActivation(t *t
 				t.Fatal("independent Front bootstrap must contain only its executor", err)
 			}
 			workload := set.Items[0]
-			if workload["kind"] != "DaemonSet" {
-				t.Fatal("independent Front created public transport")
-			}
+			testkit.Require(t, workload["kind"] == "DaemonSet", "independent Front created public transport")
 			spec, _ := objectField(workload, "spec")
 			template, _ := objectField(spec, "template")
 			pod, _ := objectField(template, "spec")
-			if pod["hostNetwork"] == true || pod["automountServiceAccountToken"] != false {
-				t.Fatal("shadow Front acquired node network or API mutation credentials")
-			}
+			testkit.Require(t, !(pod["hostNetwork"] == true || pod["automountServiceAccountToken"] != false), "shadow Front acquired node network or API mutation credentials")
 			selector, _ := objectField(pod, "nodeSelector")
 			metadata, _ := objectField(template, "metadata")
 			labels, _ := objectField(metadata, "labels")
 			if node, ok := labels["fugue.io/edge-node"].(string); ok {
 				workloadSelector, _ := objectField(spec, "selector")
 				matchLabels, _ := objectField(workloadSelector, "matchLabels")
-				if node == "" || selector["kubernetes.io/hostname"] != node || matchLabels["fugue.io/edge-node"] != node {
-					t.Fatal("address-specific Front selector must be bound to its exact scheduling node")
-				}
+				testkit.Require(t, !(node == "" || selector["kubernetes.io/hostname"] != node || matchLabels["fugue.io/edge-node"] != node), "address-specific Front selector must be bound to its exact scheduling node")
 			}
-			if selector["fugue.io/location-country-code"] != nil {
-				t.Fatal("shadow Front placement still infers identity from country")
-			}
+			testkit.Require(t, selector["fugue.io/location-country-code"] == nil, "shadow Front placement still infers identity from country")
 			if selector["kubernetes.io/hostname"] == nil {
 				affinity, _ := objectField(pod, "affinity")
 				node, _ := objectField(affinity, "nodeAffinity")
 				required, _ := objectField(node, "requiredDuringSchedulingIgnoredDuringExecution")
 				terms, ok := required["nodeSelectorTerms"].([]any)
-				if !ok || len(terms) != 1 {
-					t.Fatal("explicit bounded node placement required")
-				}
+				testkit.Require(t, !(!ok || len(terms) != 1), "explicit bounded node placement required")
 				expressions, ok := terms[0].(map[string]any)["matchExpressions"].([]any)
-				if !ok || len(expressions) != 1 {
-					t.Fatal("explicit node identity selector required")
-				}
+				testkit.Require(t, !(!ok || len(expressions) != 1), "explicit node identity selector required")
 				e := expressions[0].(map[string]any)
 				values, ok := e["values"].([]any)
-				if e["key"] != "kubernetes.io/hostname" || e["operator"] != "In" || !ok || len(values) == 0 || len(values) > 16 {
-					t.Fatal("Front placement is not explicit node identity")
-				}
+				testkit.Require(t, !(e["key"] != "kubernetes.io/hostname" || e["operator"] != "In" || !ok || len(values) == 0 || len(values) > 16), "Front placement is not explicit node identity")
 			}
 			containers := pod["containers"].([]any)
-			if len(containers) != 1 {
-				t.Fatal("unexpected Front bootstrap containers")
-			}
+			testkit.Require(t, len(containers) == 1, "unexpected Front bootstrap containers")
 			container := containers[0].(map[string]any)
 			for _, raw := range container["ports"].([]any) {
 				if _, present := raw.(map[string]any)["hostPort"]; present {
@@ -387,15 +334,11 @@ func requireIndependentFrontMounts(t *testing.T, pod, container, labels, selecto
 	volumes := pod["volumes"].([]any)
 	if !bounded {
 		for _, raw := range mounts {
-			if raw.(map[string]any)["readOnly"] != true {
-				t.Fatal("unqualified Front has a writable activation mount")
-			}
+			testkit.Require(t, raw.(map[string]any)["readOnly"] == true, "unqualified Front has a writable activation mount")
 		}
 		for _, raw := range volumes {
 			host, _ := objectField(raw.(map[string]any), "hostPath")
-			if host["type"] != "Directory" {
-				t.Fatal("Front can manufacture an empty activation directory")
-			}
+			testkit.Require(t, host["type"] == "Directory", "Front can manufacture an empty activation directory")
 		}
 		return
 	}
@@ -405,13 +348,11 @@ func requireIndependentFrontMounts(t *testing.T, pod, container, labels, selecto
 	caps, _ := objectField(sec, "capabilities")
 	byUID, _ := objectField(env["FUGUE_EDGE_FRONT_WORKER_DRAIN_FRONT_UID"], "valueFrom")
 	field, _ := objectField(byUID, "fieldRef")
-	if node == "" || group == "" || selector["kubernetes.io/hostname"] != node || field["fieldPath"] != "metadata.uid" ||
+	testkit.Require(t, !(node == "" || group == "" || selector["kubernetes.io/hostname"] != node || field["fieldPath"] != "metadata.uid" ||
 		env["FUGUE_EDGE_FRONT_REQUIRE_ACTIVATION_STATE"]["value"] != "true" ||
 		env["FUGUE_EDGE_FRONT_ACTIVE_SLOT_FILE"]["value"] != activation+"/activation.json" ||
 		sec["allowPrivilegeEscalation"] != false || sec["readOnlyRootFilesystem"] != true || sec["privileged"] == true ||
-		caps["add"] != nil || !reflect.DeepEqual(caps["drop"], []any{"ALL"}) || len(mounts) != 3 || len(volumes) != 3 {
-		t.Fatal("bounded Front is not a confined, single-node activation participant")
-	}
+		caps["add"] != nil || !reflect.DeepEqual(caps["drop"], []any{"ALL"}) || len(mounts) != 3 || len(volumes) != 3), "bounded Front is not a confined, single-node activation participant")
 	volumeByName := map[any]map[string]any{}
 	for _, raw := range volumes {
 		v := raw.(map[string]any)
@@ -427,24 +368,18 @@ func requireIndependentFrontMounts(t *testing.T, pod, container, labels, selecto
 		m := raw.(map[string]any)
 		path, _ := m["mountPath"].(string)
 		v := volumeByName[m["name"]]
-		if seen[path] || len(v) != 2 || m["subPath"] != nil || m["subPathExpr"] != nil || m["mountPropagation"] != nil {
-			t.Fatal("ambiguous bounded Front volume")
-		}
+		testkit.Require(t, !(seen[path] || len(v) != 2 || m["subPath"] != nil || m["subPathExpr"] != nil || m["mountPropagation"] != nil), "ambiguous bounded Front volume")
 		seen[path] = true
 		if path == activation {
 			host, _ := objectField(v, "hostPath")
-			if host["type"] != "Directory" || host["path"] != "/var/lib/fugue/edge-owned/"+group+"/front" || m["readOnly"] == true {
-				t.Fatal("bounded Front must access only its existing node activation directory")
-			}
+			testkit.Require(t, !(host["type"] != "Directory" || host["path"] != "/var/lib/fugue/edge-owned/"+group+"/front" || m["readOnly"] == true), "bounded Front must access only its existing node activation directory")
 			continue
 		}
 		expected, ok := want[path]
 		cm, _ := objectField(v, "configMap")
 		items, _ := cm["items"].([]any)
-		if !ok || m["readOnly"] != true || cm["name"] != expected[0] || cm["optional"] != true ||
-			len(items) != 1 || !reflect.DeepEqual(items[0], map[string]any{"key": expected[1], "path": expected[1]}) {
-			t.Fatal("Front may only read the exact Guardian journal and grant ConfigMaps")
-		}
+		testkit.Require(t, !(!ok || m["readOnly"] != true || cm["name"] != expected[0] || cm["optional"] != true ||
+			len(items) != 1 || !reflect.DeepEqual(items[0], map[string]any{"key": expected[1], "path": expected[1]})), "Front may only read the exact Guardian journal and grant ConfigMaps")
 	}
 }
 
@@ -497,27 +432,19 @@ func TestProductionTrafficEpochCompilerOwnersAreExplicit(t *testing.T) {
 	mustNoErr(t, err)
 	registry, decodeErr := DecodeRegistry(file)
 	closeErr := file.Close()
-	if decodeErr != nil || closeErr != nil {
-		t.Fatalf("decode production registry: %v close: %v", decodeErr, closeErr)
-	}
+	testkit.Requiref(t, !(decodeErr != nil || closeErr != nil), "decode production registry: %v close: %v", decodeErr, closeErr)
 	owners := map[string]Component{}
 	for _, component := range registry.Components {
 		owners[component.ID] = component
 	}
 	for _, componentID := range []string{"api", "controller"} {
 		component, ok := owners[componentID]
-		if !ok {
-			t.Fatalf("production component %s is absent", componentID)
-		}
+		testkit.Requiref(t, ok, "production component %s is absent", componentID)
 		for _, root := range []string{"internal/releaseflow", "internal/trafficepoch", "internal/runtime"} {
-			if !containsString(component.SourceRoots, root) {
-				t.Fatalf("%s does not own compiled traffic dependency %s: %v", componentID, root, component.SourceRoots)
-			}
+			testkit.Requiref(t, containsString(component.SourceRoots, root), "%s does not own compiled traffic dependency %s: %v", componentID, root, component.SourceRoots)
 		}
 	}
-	if !containsString(owners["api"].SourceRoots, "internal/releasetraffic") {
-		t.Fatal("API must declare the production release traffic planner")
-	}
+	testkit.Require(t, containsString(owners["api"].SourceRoots, "internal/releasetraffic"), "API must declare the production release traffic planner")
 }
 
 func containsString(values []string, want string) bool {

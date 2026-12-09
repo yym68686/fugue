@@ -1,6 +1,7 @@
 package platformconfig
 
 import (
+	"fugue/internal/testkit"
 	"reflect"
 	"testing"
 )
@@ -15,13 +16,9 @@ func TestDNSAuthorityPolicyIsVersionedBoundAndDeterministic(t *testing.T) {
 	rebindPlacement(&r)
 	changed, err := Compile(r)
 	mustNoErr(t, err)
-	if first.Lineage.PolicyDigest == changed.Lineage.PolicyDigest || first.Lineage.IntentDigest != changed.Lineage.IntentDigest {
-		t.Fatal("authority policy not separately versioned")
-	}
+	testkit.Require(t, !(first.Lineage.PolicyDigest == changed.Lineage.PolicyDigest || first.Lineage.IntentDigest != changed.Lineage.IntentDigest), "authority policy not separately versioned")
 	replay, err := Compile(r)
-	if err != nil || !reflect.DeepEqual(changed.DNSArtifact.Content, replay.DNSArtifact.Content) {
-		t.Fatal("authority replay differs", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(changed.DNSArtifact.Content, replay.DNSArtifact.Content)), "authority replay differs", err)
 	for _, mode := range []string{"missing-zone", "foreign-node", "duplicate", "bad-nameserver", "ttl", "expire"} {
 		t.Run(mode, func(t *testing.T) {
 			copy := r

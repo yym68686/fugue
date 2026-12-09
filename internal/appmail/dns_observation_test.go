@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -38,15 +39,11 @@ func TestAppMailDNSAnswersJoinTXTChunksAndIgnoreCNAMEChainTargets(t *testing.T) 
 		"_key.app.apps.example.test. 60 IN CNAME foreign.example.test.",
 	} {
 		rr, err := dns.NewRR(text)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		response.Answer = append(response.Answer, rr)
 	}
 	values, err := dnsAnswerValues(response, "_key.app.apps.example.test", "TXT")
-	if err != nil || len(values) != 1 || values[0] != "v=DKIM1; p=CaseSensitive" {
-		t.Fatal(values, err)
-	}
+	testkit.Require(t, !(err != nil || len(values) != 1 || values[0] != "v=DKIM1; p=CaseSensitive"), values, err)
 	for len(response.Answer) < 40 {
 		response.Answer = append(response.Answer, response.Answer[0])
 	}
@@ -63,15 +60,11 @@ func TestAppMailDNSObservationIsBoundedAndNeverTreatsResolverFailureAsReady(t *t
 		if kind == "MX" {
 			return []string{"10 mx.example.test."}, nil
 		}
-		if name != "_key.app.apps.example.test" {
-			t.Error(name)
-		}
+		testkit.Check(t, name == "_key.app.apps.example.test", name)
 		<-ctx.Done()
 		return nil, ctx.Err()
 	})
-	if state != "pending" || records[0].Status != "match" || records[1].Status != "unknown" {
-		t.Fatal(records, state)
-	}
+	testkit.Require(t, !(state != "pending" || records[0].Status != "match" || records[1].Status != "unknown"), records, state)
 	if records, state := ObserveDNS(ctx, "app.apps.example.test", nil, nil); state != "unconfigured" || len(records) != 0 {
 		t.Fatal(state)
 	}

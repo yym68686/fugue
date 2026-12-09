@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestDefaultDataBackendWithoutEnvUsesManagedBlobAPI(t *testing.T) {
@@ -12,12 +13,8 @@ func TestDefaultDataBackendWithoutEnvUsesManagedBlobAPI(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
 	backend, err := stateStore.GetDataBackend(stateStore.DefaultDataBackendID(), "", true)
 	mustNoErr(t, err)
-	if backend.Provider != model.DataBackendProviderFugueManaged {
-		t.Fatalf("expected unmanaged local default to be fugue-managed, got %+v", backend)
-	}
-	if !backend.Capabilities.FugueManagedBlobAPI || backend.Capabilities.S3Compatible {
-		t.Fatalf("expected managed blob API capabilities, got %+v", backend.Capabilities)
-	}
+	testkit.Requiref(t, backend.Provider == model.DataBackendProviderFugueManaged, "expected unmanaged local default to be fugue-managed, got %+v", backend)
+	testkit.Requiref(t, !(!backend.Capabilities.FugueManagedBlobAPI || backend.Capabilities.S3Compatible), "expected managed blob API capabilities, got %+v", backend.Capabilities)
 }
 
 func TestSeedDefaultDataBackendFromEnvStoresEncryptedCredentials(t *testing.T) {
@@ -32,36 +29,20 @@ func TestSeedDefaultDataBackendFromEnvStoresEncryptedCredentials(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
 	backend, err := stateStore.GetDataBackend(stateStore.DefaultDataBackendID(), "", true)
 	mustNoErr(t, err)
-	if backend.Provider != model.DataBackendProviderCloudflareR2 || backend.Bucket != "fugue-data" || backend.Prefix != "prod" {
-		t.Fatalf("unexpected seeded backend: %+v", backend)
-	}
-	if backend.Endpoint != "https://acct123.r2.cloudflarestorage.com" {
-		t.Fatalf("unexpected R2 endpoint %q", backend.Endpoint)
-	}
-	if backend.Credentials.AccessKeyID != "access-key" {
-		t.Fatalf("expected redacted backend to keep access key id, got %+v", backend.Credentials)
-	}
-	if backend.Credentials.SecretAccessKey != "" {
-		t.Fatalf("expected secret access key to be redacted from metadata, got %+v", backend.Credentials)
-	}
+	testkit.Requiref(t, !(backend.Provider != model.DataBackendProviderCloudflareR2 || backend.Bucket != "fugue-data" || backend.Prefix != "prod"), "unexpected seeded backend: %+v", backend)
+	testkit.Requiref(t, backend.Endpoint == "https://acct123.r2.cloudflarestorage.com", "unexpected R2 endpoint %q", backend.Endpoint)
+	testkit.Requiref(t, backend.Credentials.AccessKeyID == "access-key", "expected redacted backend to keep access key id, got %+v", backend.Credentials)
+	testkit.Requiref(t, backend.Credentials.SecretAccessKey == "", "expected secret access key to be redacted from metadata, got %+v", backend.Credentials)
 	forUse, err := stateStore.GetDataBackendForUse(stateStore.DefaultDataBackendID(), "", true)
 	mustNoErr(t, err)
-	if forUse.Credentials.AccessKeyID != "access-key" || forUse.Credentials.SecretAccessKey != "secret-key" {
-		t.Fatalf("expected unredacted credentials for backend use, got %+v", forUse.Credentials)
-	}
-	if forUse.CredentialSecretID == "" {
-		t.Fatal("expected encrypted credential secret id")
-	}
+	testkit.Requiref(t, !(forUse.Credentials.AccessKeyID != "access-key" || forUse.Credentials.SecretAccessKey != "secret-key"), "expected unredacted credentials for backend use, got %+v", forUse.Credentials)
+	testkit.Require(t, forUse.CredentialSecretID != "", "expected encrypted credential secret id")
 	rotated, err := stateStore.RotateDataBackendCredentials(stateStore.DefaultDataBackendID(), "", true, model.DataBackendCredentials{AccessKeyID: "rotated-access", SecretAccessKey: "rotated-secret"})
 	mustNoErr(t, err)
-	if rotated.Credentials.AccessKeyID != "rotated-access" || rotated.Credentials.SecretAccessKey != "" {
-		t.Fatalf("expected rotated backend credentials to be redacted, got %+v", rotated.Credentials)
-	}
+	testkit.Requiref(t, !(rotated.Credentials.AccessKeyID != "rotated-access" || rotated.Credentials.SecretAccessKey != ""), "expected rotated backend credentials to be redacted, got %+v", rotated.Credentials)
 	rotatedForUse, err := stateStore.GetDataBackendForUse(stateStore.DefaultDataBackendID(), "", true)
 	mustNoErr(t, err)
-	if rotatedForUse.Credentials.AccessKeyID != "rotated-access" || rotatedForUse.Credentials.SecretAccessKey != "rotated-secret" {
-		t.Fatalf("expected rotated unredacted credentials for backend use, got %+v", rotatedForUse.Credentials)
-	}
+	testkit.Requiref(t, !(rotatedForUse.Credentials.AccessKeyID != "rotated-access" || rotatedForUse.Credentials.SecretAccessKey != "rotated-secret"), "expected rotated unredacted credentials for backend use, got %+v", rotatedForUse.Credentials)
 }
 
 func clearDefaultDataBackendEnv(t *testing.T) {

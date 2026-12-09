@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestDefaultPrefersOccupiedSharedLocation(t *testing.T) {
@@ -20,13 +21,9 @@ func TestDefaultPrefersOccupiedSharedLocation(t *testing.T) {
 		{Name: "older", SharedPool: true, RuntimeID: "runtime_other", CountryCode: "us", Region: " east ", HasPods: true, StatusRank: 3, CreatedAt: older},
 	}
 	labels, region, found := Default(nodes)
-	if !found || region != "east" || !reflect.DeepEqual(labels, map[string]string{runtime.LocationCountryCodeLabelKey: "us"}) {
-		t.Fatalf("default location = %v, %q, %v", labels, region, found)
-	}
+	testkit.Requiref(t, !(!found || region != "east" || !reflect.DeepEqual(labels, map[string]string{runtime.LocationCountryCodeLabelKey: "us"})), "default location = %v, %q, %v", labels, region, found)
 	labels, _, found = Default(nodes[:2])
-	if !found || labels[runtime.LocationCountryCodeLabelKey] != "ca" {
-		t.Fatalf("fallback location = %v, %v", labels, found)
-	}
+	testkit.Requiref(t, !(!found || labels[runtime.LocationCountryCodeLabelKey] != "ca"), "fallback location = %v, %v", labels, found)
 	if labels, region, found := Default(nodes[:1]); labels != nil || region != "" || found {
 		t.Fatalf("dedicated location selected: %v, %q, %v", labels, region, found)
 	}
@@ -66,13 +63,9 @@ func TestSyncRetriesFailedWritesAndDeduplicatesConcurrentInventory(t *testing.T)
 		})
 	}
 	pending.Wait()
-	if calls != 2 {
-		t.Fatalf("writer invoked %d times", calls)
-	}
+	testkit.Requiref(t, calls == 2, "writer invoked %d times", calls)
 	if err := syncer.Apply(nil, testWriter(func(locations []map[string]string) error {
-		if len(locations) != 0 {
-			t.Errorf("expected empty inventory, got %v", locations)
-		}
+		testkit.Checkf(t, len(locations) == 0, "expected empty inventory, got %v", locations)
 		calls++
 		return nil
 	})); err != nil || calls != 3 {

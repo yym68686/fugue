@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	c "fugue/internal/staticedgecontract"
 	o "fugue/internal/staticedgeobserve"
+	"fugue/internal/testkit"
 	"net"
 	"net/http"
 	"os"
@@ -15,15 +16,11 @@ import (
 func blockedObservationCollector(t *testing.T, f *fixture) (<-chan struct{}, func()) {
 	t.Helper()
 	dir, err := os.MkdirTemp("/tmp", "fso-blocked-")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	socket := filepath.Join(dir, "query.sock")
 	ln, err := net.Listen("unix", socket)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	entered, release := make(chan struct{}, 4), make(chan struct{})
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		entered <- struct{}{}
@@ -71,9 +68,7 @@ func TestObservationQueryDoesNotHoldServingTransactionLock(t *testing.T) {
 	if result := f.call("stage", "stage-during-query", &bundle, ""); !result.OK || result.Receipt.Outcome != "staged" {
 		t.Fatalf("observation wait blocked signed configuration staging: %+v", result)
 	}
-	if f.r.writes != 0 {
-		t.Fatal("observation/staging changed serving runtime")
-	}
+	testkit.Require(t, f.r.writes == 0, "observation/staging changed serving runtime")
 }
 
 func TestObservationQueriesHaveIndependentBoundedCapacity(t *testing.T) {
@@ -125,15 +120,11 @@ func TestObservationQueriesHaveIndependentBoundedCapacity(t *testing.T) {
 func TestReadGrantQueriesIndependentCollectorWithoutRuntimeWrites(t *testing.T) {
 	f := setup(t)
 	dir, e := os.MkdirTemp("/tmp", "fso-manager-")
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	defer os.RemoveAll(dir)
 	socket := filepath.Join(dir, "query.sock")
 	ln, e := net.Listen("unix", socket)
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/status" {
 			json.NewEncoder(w).Encode(map[string]any{"node_id": "test-edge", "ready": true})
@@ -146,21 +137,13 @@ func TestReadGrantQueriesIndependentCollectorWithoutRuntimeWrites(t *testing.T) 
 	f.m.cfg.ObservationSocket = socket
 	req := f.request("observability-status", "status", nil, "")
 	result := f.m.Execute(req, "reader", "read")
-	if !result.OK || result.ObservationStatus["ready"] != true {
-		t.Fatal(result)
-	}
+	testkit.Require(t, !(!result.OK || result.ObservationStatus["ready"] != true), result)
 	req = f.request("request-query", "query", nil, "")
 	req.ObservationQuery = &o.Query{Since: time.Now().Add(-time.Minute), Until: time.Now(), Limit: 1}
 	result = f.m.Execute(req, "reader", "read")
-	if !result.OK || result.Observations == nil {
-		t.Fatal(result)
-	}
+	testkit.Require(t, !(!result.OK || result.Observations == nil), result)
 	srv.Close()
 	result = f.m.Execute(req, "reader", "read")
-	if result.Status != 503 {
-		t.Fatal(result)
-	}
-	if f.r.writes != 0 {
-		t.Fatal("observation query changed serving runtime")
-	}
+	testkit.Require(t, result.Status == 503, result)
+	testkit.Require(t, f.r.writes == 0, "observation query changed serving runtime")
 }

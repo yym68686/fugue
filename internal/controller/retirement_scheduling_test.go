@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestRetirementUnboundMissingWorkloadBacksOffWithoutRetiring(t *testing.T) {
@@ -43,25 +44,17 @@ func TestRetirementUnboundMissingWorkloadBacksOffWithoutRetiring(t *testing.T) {
 	}
 	before := lists.Load()
 	run()
-	if missing.Load() != 1 || lists.Load() != before {
-		t.Fatal("no-progress retry repeated expensive discovery")
-	}
+	testkit.Require(t, !(missing.Load() != 1 || lists.Load() != before), "no-progress retry repeated expensive discovery")
 	now = now.Add(11 * time.Second)
 	run()
-	if missing.Load() != 2 {
-		t.Fatal("retry did not resume after deadline")
-	}
+	testkit.Require(t, missing.Load() == 2, "retry did not resume after deadline")
 	// A changed durable release bypasses the scheduling hint immediately.
 	release.StatusReason = "updated lifecycle evidence"
 	if _, err := s.Store.UpdateAppRelease(release); err != nil {
 		t.Fatal(err)
 	}
 	run()
-	if missing.Load() != 3 {
-		t.Fatal("state change did not bypass backoff")
-	}
+	testkit.Require(t, missing.Load() == 3, "state change did not bypass backoff")
 	got, err := s.Store.GetAppRelease(app.TenantID, true, release.ID)
-	if err != nil || got.Status == model.AppReleaseStatusRetired || fixture.deleteCalls != 0 {
-		t.Fatal("missing evidence authorized retirement/deletion", err)
-	}
+	testkit.Require(t, !(err != nil || got.Status == model.AppReleaseStatusRetired || fixture.deleteCalls != 0), "missing evidence authorized retirement/deletion", err)
 }

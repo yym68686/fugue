@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestCompletionProofPreservesDurableWitness(t *testing.T) {
@@ -28,33 +29,23 @@ func TestCompletionProofPreservesDurableWitness(t *testing.T) {
 			}
 			baseline := maps.Clone(intent)
 			proofs := map[string]map[string]any{BaselineEvidence: baseline, IntentEvidence: intent, VerifiedEvidence: verified}
-			if !ValidCompletionProof(op, proofs) {
-				t.Fatal("compatible durable witness did not verify")
-			}
+			testkit.Require(t, ValidCompletionProof(op, proofs), "compatible durable witness did not verify")
 			if got := verified["verified_pod_uid"]; got != "new" {
 				t.Fatalf("verification mutated the supplied evidence: %v", got)
 			}
 			delete(verified, "future_field")
-			if ValidCompletionProof(op, proofs) {
-				t.Fatal("dropped witness field allowed completion")
-			}
+			testkit.Require(t, !ValidCompletionProof(op, proofs), "dropped witness field allowed completion")
 			verified["future_field"] = "original"
 			verified["verified_pod_uid"] = "old"
-			if ValidCompletionProof(op, proofs) {
-				t.Fatal("original primary allowed completion")
-			}
+			testkit.Require(t, !ValidCompletionProof(op, proofs), "original primary allowed completion")
 			verified["verified_pod_uid"] = "new"
 			if budget != 0 {
 				delete(verified, "drain_restored")
-				if ValidCompletionProof(op, proofs) {
-					t.Fatal("fast drain completed without restoration evidence")
-				}
+				testkit.Require(t, !ValidCompletionProof(op, proofs), "fast drain completed without restoration evidence")
 				verified["drain_restored"] = true
 			}
 			baseline["system_id"] = "foreign"
-			if ValidCompletionProof(op, proofs) {
-				t.Fatal("different intent and baseline allowed completion")
-			}
+			testkit.Require(t, !ValidCompletionProof(op, proofs), "different intent and baseline allowed completion")
 		})
 	}
 }

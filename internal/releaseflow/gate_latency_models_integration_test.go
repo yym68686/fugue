@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"fugue/internal/observability"
+	"fugue/internal/testkit"
 )
 
 // Uses only an inline VALUES relation, never creates tables or inserts request
@@ -84,16 +85,12 @@ func TestModelLatencyClickHouseIntegration(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
 			result, err := observability.NewClickHouseExporter(dsn, http.DefaultClient).QueryJSONEachRow(ctx, query, 1<<20)
-			if err != nil || len(result) != 1 {
-				t.Fatalf("model correlation SQL failed: %v rows=%+v", err, result)
-			}
+			testkit.Requiref(t, !(err != nil || len(result) != 1), "model correlation SQL failed: %v rows=%+v", err, result)
 			wantModel := ""
 			if scenario == "unique" || scenario == "legacy_empty_tenant" || scenario == "boundary_metadata" {
 				wantModel = "reasoning"
 			}
-			if result[0]["model_name"] != wantModel || cohortNumber(result[0], "request_count") != 1 || FloatMetric(result[0], "p95_ttfb_ms") != 40000 {
-				t.Fatal("wrong identity correlation or application timing replaced edge timing", result)
-			}
+			testkit.Require(t, !(result[0]["model_name"] != wantModel || cohortNumber(result[0], "request_count") != 1 || FloatMetric(result[0], "p95_ttfb_ms") != 40000), "wrong identity correlation or application timing replaced edge timing", result)
 		})
 	}
 }

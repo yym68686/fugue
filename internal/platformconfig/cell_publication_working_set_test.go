@@ -3,6 +3,7 @@ package platformconfig
 import (
 	"encoding/json"
 	"fmt"
+	"fugue/internal/testkit"
 	"testing"
 )
 
@@ -21,16 +22,12 @@ func BenchmarkCellPublicationWorkingSet(b *testing.B) {
 					return validateDNSCellRoutePublicationCached(p, len(raw), nil, &cache)
 				}
 				for i := 0; i < count; i++ {
-					if err := validate(i); err != nil {
-						b.Fatal(err)
-					}
+					testkit.NoErr(b, validate(i))
 				}
 				b.ReportAllocs()
 				b.ResetTimer()
 				for i := 0; i < b.N; i++ {
-					if err := validate(i % count); err != nil {
-						b.Fatal(err)
-					}
+					testkit.NoErr(b, validate(i%count))
 				}
 			})
 		}
@@ -48,20 +45,14 @@ func TestCellPublicationWorkingSetKeepsExactValidation(t *testing.T) {
 			mustNoErr(t, validateDNSCellRoutePublicationCached(p, len(raw), &cost, &cache))
 		}
 	}
-	if cost.CellValidationChecks != 768 || cost.CellValidationMisses != 384 || cost.CellValidationHits != 384 || cost.CellValidationUncached != 0 {
-		t.Fatal("working set was not reused with bounded fingerprints", cost)
-	}
+	testkit.Require(t, !(cost.CellValidationChecks != 768 || cost.CellValidationMisses != 384 || cost.CellValidationHits != 384 || cost.CellValidationUncached != 0), "working set was not reused with bounded fingerprints", cost)
 	// Preserve a claimed digest while changing actual content: a warm entry
 	// must not hide rejection. Failed checks must not become cache entries.
 	p.Route.Content["padding"] = "changed"
 	for i := 0; i < 2; i++ {
 		got := validateDNSCellRoutePublicationCached(p, len(raw), &cost, &cache)
 		want := ValidateCellRoutePublication(p)
-		if want == nil || fmt.Sprint(got) != fmt.Sprint(want) {
-			t.Fatalf("warm mutation changed rejection: got=%v want=%v", got, want)
-		}
+		testkit.Requiref(t, !(want == nil || fmt.Sprint(got) != fmt.Sprint(want)), "warm mutation changed rejection: got=%v want=%v", got, want)
 	}
-	if cost.CellValidationHits != 384 || cost.CellValidationMisses != 386 {
-		t.Fatal("invalid mutation was remembered", cost)
-	}
+	testkit.Require(t, !(cost.CellValidationHits != 384 || cost.CellValidationMisses != 386), "invalid mutation was remembered", cost)
 }

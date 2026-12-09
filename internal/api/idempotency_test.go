@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestResolveIdempotencyKeyPrefersHeader(t *testing.T) {
@@ -13,9 +14,7 @@ func TestResolveIdempotencyKeyPrefersHeader(t *testing.T) {
 
 	key, err := resolveIdempotencyKey(req, "")
 	mustNoErr(t, err)
-	if key != "header-key" {
-		t.Fatalf("expected header-key, got %s", key)
-	}
+	testkit.Requiref(t, key == "header-key", "expected header-key, got %s", key)
 }
 
 func TestResolveIdempotencyKeyRejectsMismatch(t *testing.T) {
@@ -41,9 +40,7 @@ func TestHashImportGitHubRequestChangesWhenRequestChanges(t *testing.T) {
 	hashB, err := hashImportGitHubRequest("tenant_1", req, "runtime_managed_shared", 1)
 	mustNoErr(t, err)
 
-	if hashA == hashB {
-		t.Fatal("expected different hashes for different requests")
-	}
+	testkit.Require(t, hashA != hashB, "expected different hashes for different requests")
 }
 
 func TestHashImportGitHubRequestChangesWhenEnvChanges(t *testing.T) {
@@ -63,9 +60,7 @@ func TestHashImportGitHubRequestChangesWhenEnvChanges(t *testing.T) {
 	hashB, err := hashImportGitHubRequest("tenant_1", req, "runtime_managed_shared", 1)
 	mustNoErr(t, err)
 
-	if hashA == hashB {
-		t.Fatal("expected different hashes when env changes")
-	}
+	testkit.Require(t, hashA != hashB, "expected different hashes when env changes")
 }
 
 func TestHashImportGitHubRequestChangesWhenPersistentStorageSeedFilesChange(t *testing.T) {
@@ -89,9 +84,7 @@ func TestHashImportGitHubRequestChangesWhenPersistentStorageSeedFilesChange(t *t
 	hashB, err := hashImportGitHubRequest("tenant_1", req, "runtime_managed_shared", 1)
 	mustNoErr(t, err)
 
-	if hashA == hashB {
-		t.Fatal("expected different hashes when persistent storage seed files change")
-	}
+	testkit.Require(t, hashA != hashB, "expected different hashes when persistent storage seed files change")
 }
 
 func TestHashImportGitHubRequestChangesWhenPersistentStorageChanges(t *testing.T) {
@@ -121,9 +114,7 @@ func TestHashImportGitHubRequestChangesWhenPersistentStorageChanges(t *testing.T
 	hashB, err := hashImportGitHubRequest("tenant_1", req, "runtime_managed_shared", 1)
 	mustNoErr(t, err)
 
-	if hashA == hashB {
-		t.Fatal("expected different hashes when persistent storage changes")
-	}
+	testkit.Require(t, hashA != hashB, "expected different hashes when persistent storage changes")
 }
 
 func TestHashImportGitHubRequestChangesWhenStartupCommandChanges(t *testing.T) {
@@ -142,9 +133,7 @@ func TestHashImportGitHubRequestChangesWhenStartupCommandChanges(t *testing.T) {
 	hashB, err := hashImportGitHubRequest("tenant_1", req, "runtime_managed_shared", 1)
 	mustNoErr(t, err)
 
-	if hashA == hashB {
-		t.Fatal("expected different hashes when startup command changes")
-	}
+	testkit.Require(t, hashA != hashB, "expected different hashes when startup command changes")
 }
 
 func TestHashImportGitHubRequestChangesWhenNetworkModeChanges(t *testing.T) {
@@ -161,7 +150,5 @@ func TestHashImportGitHubRequestChangesWhenNetworkModeChanges(t *testing.T) {
 	hashB, err := hashImportGitHubRequest("tenant_1", req, "runtime_managed_shared", 1)
 	mustNoErr(t, err)
 
-	if hashA == hashB {
-		t.Fatal("expected different hashes when network mode changes")
-	}
+	testkit.Require(t, hashA != hashB, "expected different hashes when network mode changes")
 }

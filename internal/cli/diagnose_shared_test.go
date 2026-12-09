@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -25,9 +26,7 @@ func TestSharedEvidencePreservesPartialSourcesAndDefiniteRelations(t *testing.T)
 	defer server.Close()
 	var out, stderr bytes.Buffer
 	err := runWithStreams([]string{"--base-url", server.URL, "--token", "test", "--json", "diagnose", "operation", "op_example", "--require-complete"}, &out, &stderr)
-	if ExitCodeForError(err) != 6 {
-		t.Fatal(err)
-	}
+	testkit.Require(t, ExitCodeForError(err) == 6, err)
 	var report objectEvidenceReport
 	if json.Unmarshal(out.Bytes(), &report) != nil {
 		t.Fatal(out.String())

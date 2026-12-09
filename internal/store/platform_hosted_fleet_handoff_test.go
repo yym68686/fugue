@@ -9,6 +9,7 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 func TestHostedCapacityHandoffChecksSignedDNSChild(t *testing.T) {
@@ -34,9 +35,7 @@ func TestHostedCapacityHandoffChecksSignedDNSChild(t *testing.T) {
 			mustNoErr(t, err)
 			child := model.PlatformArtifact{ArtifactKind: kind, SchemaVersion: model.PlatformArtifactSchemaVersionV1,
 				Scope: model.PlatformArtifactScope{ScopeType: "global", Key: "global"}, Generation: "fixture-dns"}
-			if err = json.Unmarshal(raw, &child.Content); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, json.Unmarshal(raw, &child.Content))
 			child = celldns.Sign(t, child, "dns", 1)
 			if scenario == "unsigned child" {
 				child.Content["unexpected"] = true
@@ -45,9 +44,7 @@ func TestHostedCapacityHandoffChecksSignedDNSChild(t *testing.T) {
 				child.ID = "different-dns"
 			}
 			read := dnsRouteSourceReader{artifact: func(id string) (model.PlatformArtifact, error) {
-				if id != "dns" {
-					t.Fatalf("unexpected artifact lookup: %s", id)
-				}
+				testkit.Requiref(t, id == "dns", "unexpected artifact lookup: %s", id)
 				return child, nil
 			}}
 			if err = requireHostedHandoffDNSExclusion(read, parent, held, celldns.Keys()); (err == nil) != (scenario == "valid") {
@@ -73,14 +70,10 @@ func TestHostedCustodyHandoffRequiresExactActivationBinding(t *testing.T) {
 			mustNoErr(t, err)
 			got, err := hostedFleetHandoffOperation(artifact, pre, key)
 			if operation == "physical_dns" {
-				if err == nil {
-					t.Fatal("unrelated DNS activation authorized a custody transfer")
-				}
+				testkit.Require(t, err != nil, "unrelated DNS activation authorized a custody transfer")
 				return
 			}
-			if err != nil || got != operation {
-				t.Fatalf("wrong operation: %q %v", got, err)
-			}
+			testkit.Requiref(t, !(err != nil || got != operation), "wrong operation: %q %v", got, err)
 			for _, edit := range []func(*model.PlatformProducerReconfiguration){
 				func(p *model.PlatformProducerReconfiguration) { p.PreviousPolicy.FencingToken++ },
 				func(p *model.PlatformProducerReconfiguration) { p.ServingFull.ReleaseID = "different-full" },

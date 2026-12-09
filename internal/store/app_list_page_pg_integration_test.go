@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fugue/internal/testkit"
 	"os"
 	"strings"
 	"testing"
@@ -51,7 +52,5 @@ LIMIT 51
 	}
 	mustNoErr(t, rows.Err())
 	plan := strings.Join(planLines, "\n")
-	if !strings.Contains(plan, "idx_fugue_apps_created_id_desc") {
-		t.Fatalf("expected created/id pagination index, plan:\n%s", plan)
-	}
+	testkit.Requiref(t, strings.Contains(plan, "idx_fugue_apps_created_id_desc"), "expected created/id pagination index, plan:\n%s", plan)
 }

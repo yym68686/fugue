@@ -11,6 +11,7 @@ import (
 
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestLonghornErrorGCPaginatesAndPreservesArtifactsAndActiveRuns(t *testing.T) {
@@ -59,9 +60,7 @@ func TestLonghornErrorGCPaginatesAndPreservesArtifactsAndActiveRuns(t *testing.T
 			if err := json.NewDecoder(r.Body).Decode(&options); err != nil {
 				t.Error(err)
 			}
-			if options.Preconditions.UID != "error-uid" || options.Preconditions.ResourceVersion != "12" {
-				t.Errorf("missing identity fence: %+v", options)
-			}
+			testkit.Checkf(t, !(options.Preconditions.UID != "error-uid" || options.Preconditions.ResourceVersion != "12"), "missing identity fence: %+v", options)
 			deletes++
 			deleted = true
 			w.WriteHeader(http.StatusAccepted)
@@ -77,26 +76,18 @@ func TestLonghornErrorGCPaginatesAndPreservesArtifactsAndActiveRuns(t *testing.T
 		mustNoErr(t, s.reconcileLonghornErrorBackups(context.Background(), client, now))
 	}
 	reconcile()
-	if deletes != 1 || pages != 2 {
-		t.Fatalf("pagination or eligible metadata deletion failed: deletes=%d pages=%d", deletes, pages)
-	}
+	testkit.Requiref(t, !(deletes != 1 || pages != 2), "pagination or eligible metadata deletion failed: deletes=%d pages=%d", deletes, pages)
 	deleted = false
 	snapshotPresent = true
 	reconcile()
-	if deletes != 1 {
-		t.Fatal("source snapshot still present but Error CR was deleted")
-	}
+	testkit.Require(t, deletes == 1, "source snapshot still present but Error CR was deleted")
 	deleted = false
 	snapshotPresent = false
 	if _, err := db.CreateBackupArtifact(model.BackupArtifact{RunID: run.ID, Target: run.Target, Kind: model.BackupArtifactKindLonghornSnapshot}); err != nil {
 		t.Fatal(err)
 	}
 	reconcile()
-	if deletes != 1 {
-		t.Fatal("artifact reference did not block Error CR deletion")
-	}
+	testkit.Require(t, deletes == 1, "artifact reference did not block Error CR deletion")
 	stored, err := db.GetBackupRun(run.ID, "", true)
-	if err != nil || stored.Status != model.BackupRunStatusFailed || stored.ErrorMessage != message {
-		t.Fatalf("failed audit history changed: %+v %v", stored, err)
-	}
+	testkit.Requiref(t, !(err != nil || stored.Status != model.BackupRunStatusFailed || stored.ErrorMessage != message), "failed audit history changed: %+v %v", stored, err)
 }

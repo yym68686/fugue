@@ -8,14 +8,13 @@ import (
 	"fugue/internal/model"
 	storecontract "fugue/internal/store/contract"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
 func TestCompleteRejectsStaleTransferBeforeChangingWorkspace(t *testing.T) {
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer db.Close()
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	workspace := model.DataWorkspace{ID: "workspace", TenantID: "tenant", StorageBackendID: "source"}
@@ -30,7 +29,5 @@ func TestCompleteRejectsStaleTransferBeforeChangingWorkspace(t *testing.T) {
 	if _, err := Complete(db, workspace, transfer, true, nil); !errors.Is(err, storecontract.ErrConflict) {
 		t.Fatalf("stale transfer returned %v", err)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, mock.ExpectationsWereMet())
 }

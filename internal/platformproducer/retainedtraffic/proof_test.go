@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestReadBoundRechecksPredecessorAfterCompleteProof(t *testing.T) {
@@ -69,25 +70,17 @@ func TestReadBoundRechecksPredecessorAfterCompleteProof(t *testing.T) {
 					{ArtifactID: "intent", ContentHash: "intent-hash"},
 					{ArtifactID: "policy", ContentHash: "policy-hash"},
 				}
-				if !reflect.DeepEqual(got, want) {
-					t.Fatalf("input selection = %+v, want %+v", got, want)
-				}
+				testkit.Requiref(t, reflect.DeepEqual(got, want), "input selection = %+v, want %+v", got, want)
 				return tc.proofErr
 			}
 			source, err := ReadBound(ctx, "global", observe, check)
-			if !reflect.DeepEqual(steps, tc.wantSteps) || !reflect.DeepEqual(source, first) {
-				t.Fatalf("unexpected steps or changed predecessor: %v, %+v", steps, source)
-			}
+			testkit.Requiref(t, !(!reflect.DeepEqual(steps, tc.wantSteps) || !reflect.DeepEqual(source, first)), "unexpected steps or changed predecessor: %v, %+v", steps, source)
 			if tc.want == "" {
-				if err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, err)
 			} else if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("error = %v, want %q", err, tc.want)
 			}
-			if tc.proofErr != nil && !errors.Is(err, tc.proofErr) {
-				t.Fatalf("lost original proof error: %v", err)
-			}
+			testkit.Requiref(t, !(tc.proofErr != nil && !errors.Is(err, tc.proofErr)), "lost original proof error: %v", err)
 		})
 	}
 }

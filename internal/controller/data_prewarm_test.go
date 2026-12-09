@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"fugue/internal/dataprewarm"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -25,9 +26,7 @@ func TestPrewarmCompletionRequiresOwnedSuccessfulPodAndExactReceipt(t *testing.T
 	mustNoErr(t, err)
 	correctNode := false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "GET" {
-			t.Fatalf("unexpected mutation before completion: %s", r.Method)
-		}
+		testkit.Requiref(t, r.Method == "GET", "unexpected mutation before completion: %s", r.Method)
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/jobs/prewarm-job"):
 			json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"uid": "job-uid", "labels": map[string]string{prewarmLabel: tr.ID}}, "status": map[string]int{"succeeded": 1}})
@@ -46,21 +45,13 @@ func TestPrewarmCompletionRequiresOwnedSuccessfulPodAndExactReceipt(t *testing.T
 	defer server.Close()
 	service := &Service{Store: st}
 	client := &kubeClient{baseURL: server.URL, client: server.Client()}
-	if err = service.reconcileDataPrewarm(context.Background(), client, tr); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, service.reconcileDataPrewarm(context.Background(), client, tr))
 	tr, _ = st.GetDataTransfer(tr.ID)
-	if tr.Status == "completed" {
-		t.Fatal("different runtime pod counted as success")
-	}
+	testkit.Require(t, tr.Status != "completed", "different runtime pod counted as success")
 	correctNode = true
-	if err = service.reconcileDataPrewarm(context.Background(), client, tr); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, service.reconcileDataPrewarm(context.Background(), client, tr))
 	tr, _ = st.GetDataTransfer(tr.ID)
-	if tr.Status != "completed" || tr.Cache.State != "ready" || tr.Cache.JobUID != "job-uid" {
-		t.Fatal(tr)
-	}
+	testkit.Require(t, !(tr.Status != "completed" || tr.Cache.State != "ready" || tr.Cache.JobUID != "job-uid"), tr)
 }
 func TestPrewarmCleanupRefusesUnrelatedResources(t *testing.T) {
 	mutations := 0
@@ -72,9 +63,7 @@ func TestPrewarmCleanupRefusesUnrelatedResources(t *testing.T) {
 	}))
 	defer server.Close()
 	_, err := cleanupPrewarm(context.Background(), &kubeClient{baseURL: server.URL, client: server.Client()}, model.DataPrewarmCache{Namespace: "system", Job: "example", Claim: "example"}, "transfer_expected", true)
-	if err == nil || mutations != 0 {
-		t.Fatalf("unsafe cleanup: %d %v", mutations, err)
-	}
+	testkit.Requiref(t, !(err == nil || mutations != 0), "unsafe cleanup: %d %v", mutations, err)
 }
 
 func TestCanceledPrewarmCanCleanUpAfterRuntimeDisappears(t *testing.T) {
@@ -85,19 +74,13 @@ func TestCanceledPrewarmCanCleanUpAfterRuntimeDisappears(t *testing.T) {
 	tr, err := st.CreateDataTransfer(model.DataTransfer{TenantID: tenant.ID, WorkspaceID: ws.ID, Direction: "prewarm", Status: "canceled", Target: "runtime_no_longer_exists", Cache: &model.DataPrewarmCache{Node: "former-node", State: "planned"}})
 	mustNoErr(t, err)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "GET" {
-			t.Errorf("unexpected mutation %s", r.Method)
-		}
+		testkit.Checkf(t, r.Method == "GET", "unexpected mutation %s", r.Method)
 		w.WriteHeader(404)
 	}))
 	defer server.Close()
 	service := &Service{Store: st}
 	client := &kubeClient{baseURL: server.URL, client: server.Client(), namespace: "system"}
-	if err = service.reconcileDataPrewarm(context.Background(), client, tr); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, service.reconcileDataPrewarm(context.Background(), client, tr))
 	tr, _ = st.GetDataTransfer(tr.ID)
-	if tr.Status != "canceled" || tr.Cache.State != "removed" {
-		t.Fatal(tr)
-	}
+	testkit.Require(t, !(tr.Status != "canceled" || tr.Cache.State != "removed"), tr)
 }

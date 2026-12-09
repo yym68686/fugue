@@ -3,6 +3,7 @@ package main
 import (
 	"testing"
 
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -18,9 +19,7 @@ func TestServingFrontCohortUsesTransportSelectors(t *testing.T) {
 		front("legacy-b", "node-b", "legacy", 443)}
 	services := []corev1.Service{{Spec: corev1.ServiceSpec{ExternalIPs: []string{"192.0.2.1"}, Selector: map[string]string{"role": "selected"}}}}
 	selected, err := selectServingFrontPods(pods, services, "192.0.2.1:443", 2)
-	if err != nil || len(selected) != 2 || selected[0].Name != "selected-a" || selected[1].Name != "selected-b" {
-		t.Fatalf("serving transport did not isolate current executors: %+v %v", selected, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(selected) != 2 || selected[0].Name != "selected-a" || selected[1].Name != "selected-b"), "serving transport did not isolate current executors: %+v %v", selected, err)
 	withMember := append(append([]corev1.Pod(nil), pods...), front("new-member", "node-new", "legacy", 443))
 	if selected, err := selectServingFrontPodsWithMembers(withMember, services, "192.0.2.1:443", 3, map[string]bool{"node-new": true}); err != nil || len(selected) != 3 || selected[2].Name != "new-member" {
 		t.Fatal("explicit admitted Front was not observed alongside selected transport", err)
@@ -40,7 +39,5 @@ func TestServingFrontCohortUsesTransportSelectors(t *testing.T) {
 		})
 	}
 	selected, err = selectServingFrontPods(pods, nil, "192.0.2.1:443", 2)
-	if err != nil || selected[0].Name != "legacy-a" || selected[1].Name != "legacy-b" {
-		t.Fatalf("host port transport was not preserved: %+v %v", selected, err)
-	}
+	testkit.Requiref(t, !(err != nil || selected[0].Name != "legacy-a" || selected[1].Name != "legacy-b"), "host port transport was not preserved: %+v %v", selected, err)
 }

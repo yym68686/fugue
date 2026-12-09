@@ -11,6 +11,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	storecontract "fugue/internal/store/contract"
+	"fugue/internal/testkit"
 )
 
 func TestQualityEvidenceBudgetFIFOAndImmutableAge(t *testing.T) {
@@ -22,9 +23,7 @@ func TestQualityEvidenceBudgetFIFOAndImmutableAge(t *testing.T) {
 	rows[16].ExpiresAt = now
 	newest := model.PlatformQualityEvidence{ContentHash: "incoming", SizeBytes: 64 << 20}
 	victims := qualityEvidenceVictims(rows, &newest, now)
-	if !slices.Equal(victims, []string{"16", "0"}) {
-		t.Fatal("not expired-first then FIFO", victims)
-	}
+	testkit.Require(t, slices.Equal(victims, []string{"16", "0"}), "not expired-first then FIFO", victims)
 	rows = make([]model.PlatformQualityEvidence, QualityEvidenceMaxObjects)
 	for i := range rows {
 		rows[i] = model.PlatformQualityEvidence{ContentHash: fmt.Sprintf("%04d", i), SizeBytes: 1, CreatedAt: now, ExpiresAt: now.Add(time.Hour)}
@@ -81,25 +80,15 @@ func TestVerifyQualityEvidenceDigestFastAndFallbackPaths(t *testing.T) {
 		},
 	}
 	digest, err := platformconfig.RuntimeSnapshotDigest(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	canonicalRaw, err := platformconfig.EncodeRuntimeSnapshot(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !verifyQualityEvidenceDigest(canonicalRaw, snapshot, digest) {
-		t.Fatal("expected canonical raw bytes to pass digest verification")
-	}
+	testkit.NoErr(t, err)
+	testkit.Require(t, verifyQualityEvidenceDigest(canonicalRaw, snapshot, digest), "expected canonical raw bytes to pass digest verification")
 	// Non-canonical whitespace formatting should fall back to RuntimeSnapshotDigest and still pass.
 	paddedRaw := append([]byte("  "), canonicalRaw...)
-	if !verifyQualityEvidenceDigest(paddedRaw, snapshot, digest) {
-		t.Fatal("expected non-canonical raw bytes with matching snapshot to pass fallback verification")
-	}
+	testkit.Require(t, verifyQualityEvidenceDigest(paddedRaw, snapshot, digest), "expected non-canonical raw bytes with matching snapshot to pass fallback verification")
 	// Tampered snapshot must fail even if digest does not match.
 	tampered := snapshot
 	tampered.IntentGeneration = "intent-tampered"
-	if verifyQualityEvidenceDigest(paddedRaw, tampered, digest) {
-		t.Fatal("expected tampered snapshot to fail verification")
-	}
+	testkit.Require(t, !verifyQualityEvidenceDigest(paddedRaw, tampered, digest), "expected tampered snapshot to fail verification")
 }

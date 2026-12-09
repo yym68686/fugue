@@ -6,15 +6,14 @@ import (
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/store/internal/runtimepg"
+	"fugue/internal/testkit"
 )
 
 func TestNeutralAuthorityLabelsSurviveManagedAndSSHProjection(t *testing.T) {
 	for _, authority := range []string{"cell-a", "edge-group-a"} {
 		labels := map[string]string{runtimepkg.EdgeGroupIDLabelKey: authority, runtimepkg.LocationCountryCodeLabelKey: "US"}
 		retained := runtimepg.NormalizeManagedSharedLocationLabels(labels)
-		if retained[runtimepkg.EdgeGroupIDLabelKey] != authority || retained[runtimepkg.LocationCountryCodeLabelKey] != "us" {
-			t.Fatalf("managed runtime lost authority or locality: %+v", retained)
-		}
+		testkit.Requiref(t, !(retained[runtimepkg.EdgeGroupIDLabelKey] != authority || retained[runtimepkg.LocationCountryCodeLabelKey] != "us"), "managed runtime lost authority or locality: %+v", retained)
 		if got := edgeGroupIDForRuntime(model.Runtime{Labels: retained}); got != authority {
 			t.Fatalf("SSH projection lost managed authority: %q", got)
 		}

@@ -27,6 +27,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
+	"fugue/internal/testkit"
 )
 
 const routeIntentTestServerName = "route-intent.test"
@@ -72,12 +73,10 @@ func TestRouteIntentClientAuthenticatesAndBindsVersion(t *testing.T) {
 	mustNoErr(t, err)
 	bindRouteIntentTestDialer(t, client, dialAddress)
 	transport, ok := client.client.Transport.(*http.Transport)
-	if !ok || transport.Proxy != nil || transport.ForceAttemptHTTP2 || transport.TLSNextProto == nil || len(transport.TLSNextProto) != 0 ||
+	testkit.Requiref(t, !(!ok || transport.Proxy != nil || transport.ForceAttemptHTTP2 || transport.TLSNextProto == nil || len(transport.TLSNextProto) != 0 ||
 		transport.TLSClientConfig == nil || transport.TLSClientConfig.RootCAs == nil || transport.TLSClientConfig.ServerName != serverName ||
 		transport.TLSClientConfig.MinVersion != tls.VersionTLS13 || transport.TLSClientConfig.InsecureSkipVerify ||
-		len(transport.TLSClientConfig.NextProtos) != 1 || transport.TLSClientConfig.NextProtos[0] != "http/1.1" {
-		t.Fatalf("unsafe RouteIntent transport: %+v", transport)
-	}
+		len(transport.TLSClientConfig.NextProtos) != 1 || transport.TLSClientConfig.NextProtos[0] != "http/1.1"), "unsafe RouteIntent transport: %+v", transport)
 	got, err := client.FetchRouteIntents(context.Background())
 	mustNoErr(t, err)
 	if got.Generation != snapshot.Generation || got.SchemaVersion != model.EdgeRouteIntentSchemaVersionV1 || requests.Load() != 1 {
@@ -99,9 +98,7 @@ func TestRouteIntentBootstrapBindsLiteralAddressWithoutChangingAuthority(t *test
 	client, err := NewRouteIntentClient(base)
 	mustNoErr(t, err)
 	transport := client.client.Transport.(*http.Transport)
-	if transport.TLSClientConfig.InsecureSkipVerify || transport.TLSClientConfig.ServerName != serverName {
-		t.Fatal("literal address changed trusted authority identity")
-	}
+	testkit.Require(t, !(transport.TLSClientConfig.InsecureSkipVerify || transport.TLSClientConfig.ServerName != serverName), "literal address changed trusted authority identity")
 	if conn, err := transport.DialContext(context.Background(), "tcp", "other.invalid:443"); err == nil {
 		_ = conn.Close()
 		t.Fatal("bootstrap accepted a different authority")
@@ -403,9 +400,7 @@ func newRouteIntentTLSServer(t *testing.T, now time.Time, handler http.Handler) 
 func serverPort(t *testing.T, rawURL string) string {
 	t.Helper()
 	parsed, err := url.Parse(rawURL)
-	if err != nil || parsed.Port() == "" {
-		t.Fatalf("test TLS server URL is invalid: %q", rawURL)
-	}
+	testkit.Requiref(t, !(err != nil || parsed.Port() == ""), "test TLS server URL is invalid: %q", rawURL)
 	return parsed.Port()
 }
 

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"fugue/internal/tlsissuance"
 	"net/http"
 	"strings"
@@ -31,15 +32,13 @@ func TestTLSIssuancePolicyAndPublicChallengeIsolation(t *testing.T) {
 	policy.Generation = 1
 	token := strings.Repeat("a", 32)
 	proof := token + "." + strings.Repeat("b", 43)
-	if err := state.UpdateTLSIssuanceState(context.Background(), policy.IssuerID, policy.DirectoryURL, host, func(s *tlsissuance.State) error {
+	testkit.NoErr(t, state.UpdateTLSIssuanceState(context.Background(), policy.IssuerID, policy.DirectoryURL, host, func(s *tlsissuance.State) error {
 		s.Token = token
 		s.KeyAuthorization = proof
 		s.ChallengeExpires = time.Now().Add(time.Minute)
 		s.AccountKeyPEM = "private-account-fixture"
 		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
+	}))
 	challengePath := "/v1/acme/http-01/" + host + "/" + token
 	if r := performJSONRequest(t, server, http.MethodGet, challengePath, "", nil); r.Code != 200 || r.Body.String() != proof || r.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal("public proof incorrect", r.Code, r.Body.String())

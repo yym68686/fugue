@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func mustReadQueuedEvent(t *testing.T, pipeline *Pipeline) Event {
@@ -36,7 +37,7 @@ func TestPipelineInjectsIdentityAndDropsMetricSecrets(t *testing.T) {
 		},
 	}, nil)
 
-	if !pipeline.Ingest(context.Background(), Event{
+	testkit.Require(t, pipeline.Ingest(context.Background(), Event{
 		Kind:    EventKindMetric,
 		Source:  "unit",
 		Message: "authorization=secret",
@@ -46,13 +47,9 @@ func TestPipelineInjectsIdentityAndDropsMetricSecrets(t *testing.T) {
 			"access_token":  "secret",
 			"custom_metric": "value",
 		},
-	}) {
-		t.Fatal("expected event to be queued")
-	}
+	}), "expected event to be queued")
 	event := mustReadQueuedEvent(t, pipeline)
-	if event.Message != "authorization=[REDACTED]" {
-		t.Fatalf("message was not redacted: %q", event.Message)
-	}
+	testkit.Requiref(t, event.Message == "authorization=[REDACTED]", "message was not redacted: %q", event.Message)
 	for _, key := range []string{"trace_id", "access_token"} {
 		if _, ok := event.Attributes[key]; ok {
 			t.Fatalf("expected metric attribute %q to be dropped: %+v", key, event.Attributes)
@@ -70,9 +67,7 @@ func TestPipelineInjectsIdentityAndDropsMetricSecrets(t *testing.T) {
 			t.Fatalf("expected %s=%q, got %q in %+v", key, want, got, event.Attributes)
 		}
 	}
-	if pipeline.Snapshot().Redacted == 0 {
-		t.Fatal("expected redaction counter to increase")
-	}
+	testkit.Require(t, pipeline.Snapshot().Redacted != 0, "expected redaction counter to increase")
 }
 
 func TestPipelineIdentityDoesNotOverrideEventResourceAttributes(t *testing.T) {
@@ -89,7 +84,7 @@ func TestPipelineIdentityDoesNotOverrideEventResourceAttributes(t *testing.T) {
 		},
 	}, nil)
 
-	if !pipeline.Ingest(context.Background(), Event{
+	testkit.Require(t, pipeline.Ingest(context.Background(), Event{
 		Kind:   EventKindLog,
 		Source: "kubernetes://fg-tenant/app-pod/app",
 		Attributes: map[string]string{
@@ -99,9 +94,7 @@ func TestPipelineIdentityDoesNotOverrideEventResourceAttributes(t *testing.T) {
 			"runtime_id": "runtime_app",
 			"component":  "app-container",
 		},
-	}) {
-		t.Fatal("expected event to be queued")
-	}
+	}), "expected event to be queued")
 
 	event := mustReadQueuedEvent(t, pipeline)
 	for key, want := range map[string]string{
@@ -124,17 +117,11 @@ func TestPipelineQueueAndMemoryLimitDropsWithoutBlocking(t *testing.T) {
 		MemoryLimitBytes: 512,
 	}, nil)
 	ok := pipeline.Ingest(context.Background(), Event{Kind: EventKindLog, Source: "unit", Message: strings.Repeat("a", 20)})
-	if !ok {
-		t.Fatal("expected first event to be queued")
-	}
+	testkit.Require(t, ok, "expected first event to be queued")
 	ok = pipeline.Ingest(context.Background(), Event{Kind: EventKindLog, Source: "unit", Message: strings.Repeat("b", 1000)})
-	if ok {
-		t.Fatal("expected oversized event to be dropped")
-	}
+	testkit.Require(t, !ok, "expected oversized event to be dropped")
 	snap := pipeline.Snapshot()
-	if snap.Dropped == 0 || snap.QueueDepth != 1 {
-		t.Fatalf("unexpected snapshot: %+v", snap)
-	}
+	testkit.Requiref(t, !(snap.Dropped == 0 || snap.QueueDepth != 1), "unexpected snapshot: %+v", snap)
 }
 
 func TestPipelineQueueBudgetUsesOwnedBytesAndReservesCriticalEvidence(t *testing.T) {
@@ -144,9 +131,7 @@ func TestPipelineQueueBudgetUsesOwnedBytesAndReservesCriticalEvidence(t *testing
 	for pipeline.Ingest(context.Background(), ordinary) {
 		accepted++
 	}
-	if accepted == 0 {
-		t.Fatal("ordinary queue budget rejected every event")
-	}
+	testkit.Require(t, accepted != 0, "ordinary queue budget rejected every event")
 	ordinaryLimit := int64(4096 - 4096/telemetryCriticalQueueReserveDivisor)
 	if got := pipeline.Snapshot().QueuedBytes; got > ordinaryLimit {
 		t.Fatalf("ordinary events consumed the critical reserve: queued=%d limit=%d", got, ordinaryLimit)
@@ -154,13 +139,9 @@ func TestPipelineQueueBudgetUsesOwnedBytesAndReservesCriticalEvidence(t *testing
 	critical := Event{Kind: EventKindLog, Source: "unit", Attributes: map[string]string{
 		"event_type": "edge_route_decision", "decision_id": "decision_123", "bundle_version": "bundle_123", "route_generation": "42",
 	}}
-	if !pipeline.Ingest(context.Background(), critical) {
-		t.Fatal("critical evidence could not consume its reserved bounded capacity")
-	}
+	testkit.Require(t, pipeline.Ingest(context.Background(), critical), "critical evidence could not consume its reserved bounded capacity")
 	snapshot := pipeline.Snapshot()
-	if snapshot.QueuedBytes > 4096 {
-		t.Fatalf("exact serialized queue bytes exceeded the global budget: %+v", snapshot)
-	}
+	testkit.Requiref(t, snapshot.QueuedBytes <= 4096, "exact serialized queue bytes exceeded the global budget: %+v", snapshot)
 	var retained int64
 	queuedCount := len(pipeline.queue)
 	for range queuedCount {
@@ -168,22 +149,14 @@ func TestPipelineQueueBudgetUsesOwnedBytesAndReservesCriticalEvidence(t *testing
 		retained += int64(len(queued.payload))
 		pipeline.queue <- queued
 	}
-	if retained != snapshot.QueuedBytes {
-		t.Fatalf("queue accounting is not byte-exact: retained=%d snapshot=%d", retained, snapshot.QueuedBytes)
-	}
+	testkit.Requiref(t, retained == snapshot.QueuedBytes, "queue accounting is not byte-exact: retained=%d snapshot=%d", retained, snapshot.QueuedBytes)
 
 	slotPipeline := NewPipeline(Config{Enabled: true, QueueSize: 10, MemoryLimitBytes: 1 << 20}, nil)
 	for index := 0; index < 9; index++ {
-		if !slotPipeline.Ingest(context.Background(), Event{Kind: EventKindLog, Source: "ordinary"}) {
-			t.Fatalf("ordinary slot %d was rejected before the reserved capacity", index)
-		}
+		testkit.Requiref(t, slotPipeline.Ingest(context.Background(), Event{Kind: EventKindLog, Source: "ordinary"}), "ordinary slot %d was rejected before the reserved capacity", index)
 	}
-	if slotPipeline.Ingest(context.Background(), Event{Kind: EventKindLog, Source: "ordinary"}) {
-		t.Fatal("ordinary event consumed the reserved queue slot")
-	}
-	if !slotPipeline.Ingest(context.Background(), critical) {
-		t.Fatal("critical evidence could not consume the reserved queue slot")
-	}
+	testkit.Require(t, !slotPipeline.Ingest(context.Background(), Event{Kind: EventKindLog, Source: "ordinary"}), "ordinary event consumed the reserved queue slot")
+	testkit.Require(t, slotPipeline.Ingest(context.Background(), critical), "critical evidence could not consume the reserved queue slot")
 }
 
 func TestPipelineEnforcesTenantTelemetryQuota(t *testing.T) {
@@ -201,16 +174,10 @@ func TestPipelineEnforcesTenantTelemetryQuota(t *testing.T) {
 			"app_id":    "app_123",
 		},
 	}
-	if !pipeline.Ingest(context.Background(), event) {
-		t.Fatal("expected first tenant event to be queued")
-	}
-	if pipeline.Ingest(context.Background(), event) {
-		t.Fatal("expected second tenant event to be quota dropped")
-	}
+	testkit.Require(t, pipeline.Ingest(context.Background(), event), "expected first tenant event to be queued")
+	testkit.Require(t, !pipeline.Ingest(context.Background(), event), "expected second tenant event to be quota dropped")
 	snap := pipeline.Snapshot()
-	if snap.QueueDepth != 1 || snap.QuotaDropped != 1 || snap.Dropped != 1 {
-		t.Fatalf("unexpected quota snapshot: %+v", snap)
-	}
+	testkit.Requiref(t, !(snap.QueueDepth != 1 || snap.QuotaDropped != 1 || snap.Dropped != 1), "unexpected quota snapshot: %+v", snap)
 }
 
 func TestPipelineEnforcesAppTelemetryQuota(t *testing.T) {
@@ -228,12 +195,8 @@ func TestPipelineEnforcesAppTelemetryQuota(t *testing.T) {
 			"app_id":    "app_123",
 		},
 	}
-	if !pipeline.Ingest(context.Background(), event) {
-		t.Fatal("expected first app event to be queued")
-	}
-	if pipeline.Ingest(context.Background(), event) {
-		t.Fatal("expected second app event to be quota dropped")
-	}
+	testkit.Require(t, pipeline.Ingest(context.Background(), event), "expected first app event to be queued")
+	testkit.Require(t, !pipeline.Ingest(context.Background(), event), "expected second app event to be quota dropped")
 	metrics := pipeline.PrometheusMetrics()
 	for _, want := range []string{
 		`fugue_telemetry_pipeline_events_total{outcome="quota_dropped"} 1`,
@@ -241,13 +204,9 @@ func TestPipelineEnforcesAppTelemetryQuota(t *testing.T) {
 		`fugue_telemetry_tenant_events_total{outcome="dropped"} 1`,
 		`fugue_telemetry_tenant_events_total{outcome="quota_dropped"} 1`,
 	} {
-		if !strings.Contains(metrics, want) {
-			t.Fatalf("expected quota meter %q, got:\n%s", want, metrics)
-		}
+		testkit.Requiref(t, strings.Contains(metrics, want), "expected quota meter %q, got:\n%s", want, metrics)
 	}
-	if strings.Contains(metrics, `tenant_id=`) {
-		t.Fatalf("Prometheus tenant meter leaked a high-cardinality tenant label:\n%s", metrics)
-	}
+	testkit.Requiref(t, !strings.Contains(metrics, `tenant_id=`), "Prometheus tenant meter leaked a high-cardinality tenant label:\n%s", metrics)
 }
 
 func TestPipelinePriorityDecisionEvidenceBypassesQuota(t *testing.T) {
@@ -260,34 +219,24 @@ func TestPipelinePriorityDecisionEvidenceBypassesQuota(t *testing.T) {
 		TenantEventQuotaPerMinute: 1,
 	}, nil)
 	ordinary := Event{Kind: EventKindLog, Attributes: map[string]string{"event_type": "app_event", "tenant_id": "tenant_123"}}
-	if !pipeline.Ingest(context.Background(), ordinary) {
-		t.Fatal("expected first ordinary event to consume quota")
-	}
+	testkit.Require(t, pipeline.Ingest(context.Background(), ordinary), "expected first ordinary event to consume quota")
 	decision := Event{Kind: EventKindLog, Attributes: map[string]string{
 		"event_type": "edge_route_decision", "tenant_id": "tenant_123", "app_id": "app_123",
 		"decision_id": "decision_123", "bundle_version": "bundle_123", "route_generation": "route_123",
 	}}
-	if !pipeline.Ingest(context.Background(), decision) {
-		t.Fatal("priority decision evidence must bypass quota")
-	}
+	testkit.Require(t, pipeline.Ingest(context.Background(), decision), "priority decision evidence must bypass quota")
 	invariant := Event{Kind: EventKindLog, Attributes: map[string]string{
 		"event_type": "request_fact", "tenant_id": "tenant_123", "status_code": "503",
 		"status_reason": "runtime invariant violation: image_missing",
 	}}
-	if !pipeline.Ingest(context.Background(), invariant) {
-		t.Fatal("invariant request evidence must bypass quota")
-	}
+	testkit.Require(t, pipeline.Ingest(context.Background(), invariant), "invariant request evidence must bypass quota")
 	application5xx := Event{Kind: EventKindLog, Attributes: map[string]string{
 		"event_type": "request_fact", "tenant_id": "tenant_123", "status_code": "500",
 		"origin_connected": "true",
 	}}
-	if pipeline.Ingest(context.Background(), application5xx) {
-		t.Fatal("untyped origin-connected application 5xx must not bypass quota or become platform evidence")
-	}
+	testkit.Require(t, !pipeline.Ingest(context.Background(), application5xx), "untyped origin-connected application 5xx must not bypass quota or become platform evidence")
 	snapshot := pipeline.Snapshot()
-	if snapshot.EdgeRouteDecisionEvents != 2 || snapshot.EdgeRouteDecisionDrops != 0 {
-		t.Fatalf("unexpected priority evidence counters: %+v", snapshot)
-	}
+	testkit.Requiref(t, !(snapshot.EdgeRouteDecisionEvents != 2 || snapshot.EdgeRouteDecisionDrops != 0), "unexpected priority evidence counters: %+v", snapshot)
 }
 
 func TestClassifyPlatformRequestFactNMinusOneCompatibility(t *testing.T) {
@@ -394,30 +343,20 @@ func TestEveryBlockingPlatformClassBypassesSamplingAndQuota(t *testing.T) {
 		t.Run(class, func(t *testing.T) {
 			pipeline := NewPipeline(Config{Enabled: true, QueueSize: 2, MemoryLimitBytes: 4096, SampleRate: 1, TenantEventQuotaPerMinute: 1}, nil)
 			ordinary := Event{Kind: EventKindLog, Attributes: map[string]string{"event_type": "app_event", "tenant_id": "tenant-1"}}
-			if !pipeline.Ingest(context.Background(), ordinary) {
-				t.Fatal("ordinary event did not establish the quota boundary")
-			}
+			testkit.Require(t, pipeline.Ingest(context.Background(), ordinary), "ordinary event did not establish the quota boundary")
 			evidence := Event{Kind: EventKindLog, Attributes: map[string]string{"event_type": "request_fact", "tenant_id": "tenant-1", "status_code": "503", "platform_error_class": class}}
-			if !pipeline.Ingest(context.Background(), evidence) {
-				t.Fatalf("blocking class %q did not bypass quota", class)
-			}
+			testkit.Requiref(t, pipeline.Ingest(context.Background(), evidence), "blocking class %q did not bypass quota", class)
 			sampled := NewPipeline(Config{Enabled: true, QueueSize: 1, MemoryLimitBytes: 4096, SampleRate: 0}, nil)
-			if !sampled.Ingest(context.Background(), evidence) {
-				t.Fatalf("blocking class %q did not bypass sampling", class)
-			}
+			testkit.Requiref(t, sampled.Ingest(context.Background(), evidence), "blocking class %q did not bypass sampling", class)
 		})
 	}
 
 	for _, class := range []string{model.PlatformErrorClassOriginConnectedApp5xx} {
 		pipeline := NewPipeline(Config{Enabled: true, QueueSize: 2, MemoryLimitBytes: 4096, SampleRate: 1, TenantEventQuotaPerMinute: 1}, nil)
 		ordinary := Event{Kind: EventKindLog, Attributes: map[string]string{"event_type": "app_event", "tenant_id": "tenant-1"}}
-		if !pipeline.Ingest(context.Background(), ordinary) {
-			t.Fatal("ordinary event did not establish the quota boundary")
-		}
+		testkit.Require(t, pipeline.Ingest(context.Background(), ordinary), "ordinary event did not establish the quota boundary")
 		evidence := Event{Kind: EventKindLog, Attributes: map[string]string{"event_type": "request_fact", "tenant_id": "tenant-1", "status_code": "500", "platform_error_class": class}}
-		if pipeline.Ingest(context.Background(), evidence) {
-			t.Fatalf("non-platform class %q incorrectly bypassed quota", class)
-		}
+		testkit.Requiref(t, !pipeline.Ingest(context.Background(), evidence), "non-platform class %q incorrectly bypassed quota", class)
 	}
 }
 
@@ -431,15 +370,11 @@ func TestPipelinePriorityDecisionEvidenceConvergesAcrossReplayAndOutOfOrder(t *t
 	decision := Event{Kind: EventKindLog, Attributes: map[string]string{
 		"event_type": "edge_route_decision", "decision_id": "decision-1", "bundle_version": "bundle-1", "route_generation": "route-1",
 	}}
-	if !pipeline.Ingest(context.Background(), request) || !pipeline.Ingest(context.Background(), request) || !pipeline.Ingest(context.Background(), decision) {
-		t.Fatal("out-of-order request, replay, and later decision must all enter the persistence queue")
-	}
+	testkit.Require(t, !(!pipeline.Ingest(context.Background(), request) || !pipeline.Ingest(context.Background(), request) || !pipeline.Ingest(context.Background(), decision)), "out-of-order request, replay, and later decision must all enter the persistence queue")
 	first := mustReadQueuedEvent(t, pipeline)
 	second := mustReadQueuedEvent(t, pipeline)
 	third := mustReadQueuedEvent(t, pipeline)
-	if first.Attributes["platform_error_class"] != model.PlatformErrorClassInvariant || second.Attributes["platform_error_class"] != model.PlatformErrorClassInvariant || third.Attributes["event_type"] != "edge_route_decision" {
-		t.Fatalf("priority evidence order or N-1 projection drifted: first=%+v second=%+v third=%+v", first.Attributes, second.Attributes, third.Attributes)
-	}
+	testkit.Requiref(t, !(first.Attributes["platform_error_class"] != model.PlatformErrorClassInvariant || second.Attributes["platform_error_class"] != model.PlatformErrorClassInvariant || third.Attributes["event_type"] != "edge_route_decision"), "priority evidence order or N-1 projection drifted: first=%+v second=%+v third=%+v", first.Attributes, second.Attributes, third.Attributes)
 	if got := pipeline.Snapshot().EdgeRouteDecisionEvents; got != 3 {
 		t.Fatalf("priority replay accounting=%d want=3", got)
 	}
@@ -449,24 +384,16 @@ func TestPipelinePriorityDecisionDropIsObservableWithoutBlocking(t *testing.T) {
 	t.Parallel()
 	pipeline := NewPipeline(Config{Enabled: true, QueueSize: 1, MemoryLimitBytes: 4096}, nil)
 	event := Event{Kind: EventKindLog, Attributes: map[string]string{"event_type": "edge_route_decision"}}
-	if !pipeline.Ingest(context.Background(), event) {
-		t.Fatal("expected first decision event to enter queue")
-	}
-	if pipeline.Ingest(context.Background(), event) {
-		t.Fatal("expected bounded queue to reject duplicate while full")
-	}
+	testkit.Require(t, pipeline.Ingest(context.Background(), event), "expected first decision event to enter queue")
+	testkit.Require(t, !pipeline.Ingest(context.Background(), event), "expected bounded queue to reject duplicate while full")
 	snapshot := pipeline.Snapshot()
-	if snapshot.EdgeRouteDecisionEvents != 2 || snapshot.EdgeRouteDecisionDrops != 1 || snapshot.Dropped != 1 {
-		t.Fatalf("critical persistence backpressure was not observable: %+v", snapshot)
-	}
+	testkit.Requiref(t, !(snapshot.EdgeRouteDecisionEvents != 2 || snapshot.EdgeRouteDecisionDrops != 1 || snapshot.Dropped != 1), "critical persistence backpressure was not observable: %+v", snapshot)
 	metrics := pipeline.PrometheusMetrics()
 	for _, want := range []string{
 		"fugue_telemetry_edge_route_decision_events_total 2",
 		"fugue_telemetry_edge_route_decision_drops_total 1",
 	} {
-		if !strings.Contains(metrics, want) {
-			t.Fatalf("missing fail-observable metric %q:\n%s", want, metrics)
-		}
+		testkit.Requiref(t, strings.Contains(metrics, want), "missing fail-observable metric %q:\n%s", want, metrics)
 	}
 }
 
@@ -477,9 +404,7 @@ func TestPipelineDecisionPersistenceFailureIsObservable(t *testing.T) {
 	pipeline.exporter = &recordingExporter{name: "failed-analytics", failures: 1}
 	pipeline.exportBatch([]Event{{Kind: EventKindLog, Attributes: map[string]string{"event_type": "edge_route_decision"}}})
 	snapshot := pipeline.Snapshot()
-	if snapshot.ExportErrors != 1 || snapshot.EdgeRoutePersistenceErrors != 1 {
-		t.Fatalf("terminal persistence failure was not observable: %+v", snapshot)
-	}
+	testkit.Requiref(t, !(snapshot.ExportErrors != 1 || snapshot.EdgeRoutePersistenceErrors != 1), "terminal persistence failure was not observable: %+v", snapshot)
 	if !strings.Contains(pipeline.PrometheusMetrics(), "fugue_telemetry_edge_route_decision_persistence_errors_total 1") {
 		t.Fatalf("missing persistence failure metric:\n%s", pipeline.PrometheusMetrics())
 	}
@@ -502,12 +427,8 @@ func TestOTLPHTTPReceiverAcceptsJSONWithoutStoringPayload(t *testing.T) {
 		t.Fatalf("expected 202, got %d body=%s", rec.Code, rec.Body.String())
 	}
 	event := mustReadQueuedEvent(t, pipeline)
-	if strings.Contains(event.Message, "should-not-be-stored") {
-		t.Fatalf("raw OTLP payload leaked into event: %+v", event)
-	}
-	if event.Kind != EventKindSpan || event.Attributes["path"] != "/v1/traces" {
-		t.Fatalf("unexpected OTLP event: %+v", event)
-	}
+	testkit.Requiref(t, !strings.Contains(event.Message, "should-not-be-stored"), "raw OTLP payload leaked into event: %+v", event)
+	testkit.Requiref(t, !(event.Kind != EventKindSpan || event.Attributes["path"] != "/v1/traces"), "unexpected OTLP event: %+v", event)
 }
 
 func TestOTLPHTTPReceiverParsesJSONSpans(t *testing.T) {
@@ -574,9 +495,7 @@ func TestOTLPHTTPReceiverParsesJSONSpans(t *testing.T) {
 	if _, ok := event.Attributes["Authorization"]; ok {
 		t.Fatalf("secret-like OTLP attribute was retained: %+v", event.Attributes)
 	}
-	if event.Kind != EventKindSpan || event.Message != "otlp span accepted" {
-		t.Fatalf("unexpected event: %+v", event)
-	}
+	testkit.Requiref(t, !(event.Kind != EventKindSpan || event.Message != "otlp span accepted"), "unexpected event: %+v", event)
 }
 
 func TestOTLPHTTPReceiverParsesStructuredJSONRequestSummary(t *testing.T) {
@@ -616,9 +535,7 @@ func TestOTLPHTTPReceiverParsesStructuredJSONRequestSummary(t *testing.T) {
 		t.Fatalf("expected 202, got %d body=%s", rec.Code, rec.Body.String())
 	}
 	event := mustReadQueuedEvent(t, pipeline)
-	if event.Kind != EventKindLog {
-		t.Fatalf("expected log event, got %+v", event)
-	}
+	testkit.Requiref(t, event.Kind == EventKindLog, "expected log event, got %+v", event)
 	for key, want := range map[string]string{
 		"event_type":       "request_summary",
 		"tenant_id":        "tenant_123",
@@ -639,9 +556,7 @@ func TestOTLPHTTPReceiverParsesStructuredJSONRequestSummary(t *testing.T) {
 	if _, ok := event.Attributes["Authorization"]; ok {
 		t.Fatalf("secret-like structured attribute was retained: %+v", event.Attributes)
 	}
-	if event.Message != "request finished token=[REDACTED]" {
-		t.Fatalf("message was not redacted: %q", event.Message)
-	}
+	testkit.Requiref(t, event.Message == "request finished token=[REDACTED]", "message was not redacted: %q", event.Message)
 }
 
 func TestOTLPHTTPReceiverExportsRequestAndAdmissionContractsToClickHouse(t *testing.T) {
@@ -800,19 +715,13 @@ func TestOTLPHTTPReceiverExportsRequestAndAdmissionContractsToClickHouse(t *test
 	if insert.err != nil {
 		t.Fatalf("read ClickHouse insert: %v", insert.err)
 	}
-	if insert.method != http.MethodPost || insert.contentType != "application/json" {
-		t.Fatalf("unexpected ClickHouse request method=%q content_type=%q", insert.method, insert.contentType)
-	}
+	testkit.Requiref(t, !(insert.method != http.MethodPost || insert.contentType != "application/json"), "unexpected ClickHouse request method=%q content_type=%q", insert.method, insert.contentType)
 	const wantQuery = "INSERT INTO fugue_observability.request_facts FORMAT JSONEachRow"
-	if insert.query != wantQuery {
-		t.Fatalf("ClickHouse query=%q, want %q; body=%s", insert.query, wantQuery, insert.body)
-	}
-	if strings.Contains(string(insert.body), "request_fact_incomplete") {
-		t.Fatalf("complete request summary was rerouted as incomplete: %s", insert.body)
-	}
+	testkit.Requiref(t, insert.query == wantQuery, "ClickHouse query=%q, want %q; body=%s", insert.query, wantQuery, insert.body)
+	testkit.Requiref(t, !strings.Contains(string(insert.body), "request_fact_incomplete"), "complete request summary was rerouted as incomplete: %s", insert.body)
 	var row requestFactRow
 	mustNoErr(t, json.Unmarshal(bytes.TrimSpace(insert.body), &row))
-	if row.AppID != "app_zero_zero_contract" ||
+	testkit.Requiref(t, !(row.AppID != "app_zero_zero_contract" ||
 		row.PathTemplate != "/v1/tasks" ||
 		row.StatusCode != http.StatusServiceUnavailable ||
 		row.StatusClass != "5xx" ||
@@ -820,22 +729,16 @@ func TestOTLPHTTPReceiverExportsRequestAndAdmissionContractsToClickHouse(t *test
 		row.RouteID != "/v1/tasks" ||
 		row.DurationMS != 6627 ||
 		row.TTFBMS != 0 ||
-		!row.Streaming {
-		t.Fatalf("sample-app request summary fields were not preserved in request_facts: %+v", row)
-	}
-	if !strings.Contains(row.SummaryJSON, `"ttftMs":240`) {
-		t.Fatalf("sample-app TTFT was not preserved with its real semantics: %s", row.SummaryJSON)
-	}
+		!row.Streaming), "sample-app request summary fields were not preserved in request_facts: %+v", row)
+	testkit.Requiref(t, strings.Contains(row.SummaryJSON, `"ttftMs":240`), "sample-app TTFT was not preserved with its real semantics: %s", row.SummaryJSON)
 	if appInsert.err != nil {
 		t.Fatalf("read admission app_events insert: %v", appInsert.err)
 	}
 	var appRow appEventRow
 	mustNoErr(t, json.Unmarshal(bytes.TrimSpace(appInsert.body), &appRow))
-	if appRow.EventType != "large_body_admission_decision" ||
+	testkit.Requiref(t, !(appRow.EventType != "large_body_admission_decision" ||
 		appRow.AppID != "app_ember_contract" ||
-		appRow.Severity != "warning" {
-		t.Fatalf("admission decision was not preserved in app_events: %+v", appRow)
-	}
+		appRow.Severity != "warning"), "admission decision was not preserved in app_events: %+v", appRow)
 	for _, value := range []string{
 		"claim_contract",
 		"lease_contract",
@@ -846,9 +749,7 @@ func TestOTLPHTTPReceiverExportsRequestAndAdmissionContractsToClickHouse(t *test
 		"trace_holder_contract",
 		"large_body_capacity_exhausted",
 	} {
-		if !strings.Contains(appRow.AttributesJSON, value) {
-			t.Fatalf("admission app_events row lost %q: %s", value, appRow.AttributesJSON)
-		}
+		testkit.Requiref(t, strings.Contains(appRow.AttributesJSON, value), "admission app_events row lost %q: %s", value, appRow.AttributesJSON)
 	}
 }
 
@@ -880,9 +781,7 @@ func TestOTLPHTTPReceiverParsesStructuredJSONMetrics(t *testing.T) {
 		t.Fatalf("expected 202, got %d body=%s", rec.Code, rec.Body.String())
 	}
 	event := mustReadQueuedEvent(t, pipeline)
-	if event.Kind != EventKindMetric {
-		t.Fatalf("expected metric event, got %+v", event)
-	}
+	testkit.Requiref(t, event.Kind == EventKindMetric, "expected metric event, got %+v", event)
 	for key, want := range map[string]string{
 		"metric":     "app_inflight_requests",
 		"value":      "7",
@@ -913,12 +812,8 @@ func TestOTLPHTTPReceiverRejectsLargePayload(t *testing.T) {
 	rec := httptest.NewRecorder()
 
 	pipeline.HandleOTLPHTTP(rec, req)
-	if rec.Code != http.StatusRequestEntityTooLarge {
-		t.Fatalf("expected 413, got %d", rec.Code)
-	}
-	if pipeline.Snapshot().Dropped == 0 {
-		t.Fatal("expected dropped counter to increase")
-	}
+	testkit.Requiref(t, rec.Code == http.StatusRequestEntityTooLarge, "expected 413, got %d", rec.Code)
+	testkit.Require(t, pipeline.Snapshot().Dropped != 0, "expected dropped counter to increase")
 }
 
 func TestPrometheusScrapeCreatesMetricEvent(t *testing.T) {
@@ -939,9 +834,7 @@ func TestPrometheusScrapeCreatesMetricEvent(t *testing.T) {
 	pipeline.scrapePrometheusOnce(server.URL)
 
 	event := mustReadQueuedEvent(t, pipeline)
-	if event.Kind != EventKindMetric || event.Attributes["sample_count"] != "2" {
-		t.Fatalf("unexpected scrape event: %+v", event)
-	}
+	testkit.Requiref(t, !(event.Kind != EventKindMetric || event.Attributes["sample_count"] != "2"), "unexpected scrape event: %+v", event)
 	if pipeline.Snapshot().PrometheusScrapes != 1 {
 		t.Fatalf("expected scrape counter to increase: %+v", pipeline.Snapshot())
 	}
@@ -955,18 +848,12 @@ func TestEventFromLogLineDropsStructuredSecrets(t *testing.T) {
 	})
 	mustNoErr(t, err)
 	event, redacted := EventFromLogLine("unit", string(line))
-	if redacted == 0 {
-		t.Fatal("expected redaction")
-	}
+	testkit.Require(t, redacted != 0, "expected redaction")
 	if _, ok := event.Attributes["Authorization"]; ok {
 		t.Fatalf("secret field was retained: %+v", event.Attributes)
 	}
-	if event.Attributes["level"] != "info" {
-		t.Fatalf("expected level attr to remain: %+v", event.Attributes)
-	}
-	if strings.Contains(event.Message, "secret") {
-		t.Fatalf("message was not redacted: %q", event.Message)
-	}
+	testkit.Requiref(t, event.Attributes["level"] == "info", "expected level attr to remain: %+v", event.Attributes)
+	testkit.Requiref(t, !strings.Contains(event.Message, "secret"), "message was not redacted: %q", event.Message)
 }
 
 type byteBoundTestExporter struct{ batches chan []Event }
@@ -983,9 +870,7 @@ func TestBatchExporterFlushesByBytesBeforeRecordLimit(t *testing.T) {
 	mustNoErr(t, p.Start(t.Context()))
 	defer p.Stop(context.Background())
 	for i := 0; i < 8; i++ {
-		if !p.Ingest(t.Context(), Event{Kind: EventKindLog, Message: strings.Repeat("x", 2100)}) {
-			t.Fatal("fixture rejected")
-		}
+		testkit.Require(t, p.Ingest(t.Context(), Event{Kind: EventKindLog, Message: strings.Repeat("x", 2100)}), "fixture rejected")
 	}
 	received := 0
 	for received < 8 {
@@ -1019,30 +904,20 @@ func TestReplayableAdmissionPreservesCapacityAndDoesNotReportLoss(t *testing.T) 
 			event := Event{Kind: EventKindLog, Source: "cursor", Message: strings.Repeat("pending", 60)}
 			for i := 0; i < 1000 && p.ingest(t.Context(), event, true); i++ {
 			}
-			if p.kubernetesLogAdmissionDeferred.Load() != 1 || p.dropped.Load() != 0 || p.lastErrorString() != "" {
-				t.Fatal("replayable admission reported a loss")
-			}
+			testkit.Require(t, !(p.kubernetesLogAdmissionDeferred.Load() != 1 || p.dropped.Load() != 0 || p.lastErrorString() != ""), "replayable admission reported a loss")
 			beforeBytes, beforeSlots := p.queuedBytes.Load(), p.ordinaryQueuedSlots.Load()
-			if p.ingest(t.Context(), event, true) || p.queuedBytes.Load() != beforeBytes || p.ordinaryQueuedSlots.Load() != beforeSlots {
-				t.Fatal("deferral leaked reservations")
-			}
-			if !p.Ingest(t.Context(), event) || p.dropped.Load() != 0 {
-				t.Fatal("cursor catch-up consumed the live-input headroom")
-			}
+			testkit.Require(t, !(p.ingest(t.Context(), event, true) || p.queuedBytes.Load() != beforeBytes || p.ordinaryQueuedSlots.Load() != beforeSlots), "deferral leaked reservations")
+			testkit.Require(t, !(!p.Ingest(t.Context(), event) || p.dropped.Load() != 0), "cursor catch-up consumed the live-input headroom")
 			for i := 0; i < 1000 && p.Ingest(t.Context(), event); i++ {
 			}
-			if p.dropped.Load() != 1 {
-				t.Fatal("live admission no longer reports actual loss")
-			}
+			testkit.Require(t, p.dropped.Load() == 1, "live admission no longer reports actual loss")
 			for len(p.queue) > 0 {
 				q := <-p.queue
 				p.queuedBytes.Add(-int64(len(q.payload)))
 				p.ordinaryQueuedSlots.Add(-1)
 				p.queueDepth.Add(-1)
 			}
-			if !p.ingest(t.Context(), event, true) || p.dropped.Load() != 1 {
-				t.Fatal("record did not resume after capacity returned")
-			}
+			testkit.Require(t, !(!p.ingest(t.Context(), event, true) || p.dropped.Load() != 1), "record did not resume after capacity returned")
 		})
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"fugue/internal/tui"
 )
 
@@ -22,20 +23,12 @@ func TestTUINodePreviewAndPeakAttribution(t *testing.T) {
 	a := model.ClusterNode{Name: "worker-a", ObservedAt: &now, CPU: &model.ClusterNodeCPUStats{UsagePercent: &high}, EphemeralStorage: &model.ClusterNodeStorageStats{UsagePercent: &low, CapacityBytes: &capacity, UsedBytes: &used}}
 	b := model.ClusterNode{Name: "worker-b", ObservedAt: &older, CPU: &model.ClusterNodeCPUStats{UsagePercent: &low}, EphemeralStorage: &model.ClusterNodeStorageStats{UsagePercent: &high}}
 	detail := tuiNodePreview(a)
-	if *detail.Series[2].Points[0].Value != 12 || detail.Capacity[1].Value != "60.0 GiB / 500.0 GiB" {
-		t.Fatalf("wrong node preview: %+v", detail)
-	}
-	if detail.Capacity[0].Value != "-- / --" {
-		t.Fatal("missing capacity became zero")
-	}
+	testkit.Requiref(t, !(*detail.Series[2].Points[0].Value != 12 || detail.Capacity[1].Value != "60.0 GiB / 500.0 GiB"), "wrong node preview: %+v", detail)
+	testkit.Require(t, detail.Capacity[0].Value == "-- / --", "missing capacity became zero")
 	s := tui.Snapshot{}
 	appendTUIClusterSeries(&s, []model.ClusterNode{a, b})
-	if s.Series[0].Subject != "worker-a" || !s.Series[0].Points[0].At.Equal(now) {
-		t.Fatal("CPU peak lost its owning node/time")
-	}
-	if s.Series[2].Subject != "worker-b" || !s.Series[2].Points[0].At.Equal(older) {
-		t.Fatal("disk peak lost its owning node/time")
-	}
+	testkit.Require(t, !(s.Series[0].Subject != "worker-a" || !s.Series[0].Points[0].At.Equal(now)), "CPU peak lost its owning node/time")
+	testkit.Require(t, !(s.Series[2].Subject != "worker-b" || !s.Series[2].Points[0].At.Equal(older)), "disk peak lost its owning node/time")
 }
 
 func TestTUIEntrypointsExposeSharedFlags(t *testing.T) {
@@ -44,9 +37,7 @@ func TestTUIEntrypointsExposeSharedFlags(t *testing.T) {
 		cmd, _, err := root.Find(path)
 		mustNoErr(t, err)
 		for _, name := range []string{"mouse", "theme", "graph", "window", "screen-mode", "interval", "once", "plain"} {
-			if cmd.Flags().Lookup(name) == nil {
-				t.Fatalf("%v lacks --%s", path, name)
-			}
+			testkit.Requiref(t, cmd.Flags().Lookup(name) != nil, "%v lacks --%s", path, name)
 		}
 	}
 }
@@ -55,13 +46,9 @@ func TestAdminTUIAppearanceParsingAndSnapshotCompatibility(t *testing.T) {
 	defer server.Close()
 	out, _, err := runMonitorCommand(server.URL, "admin", "cluster", "top", "--mouse=false", "--theme", "carbon", "--window", "5m", "--once")
 	mustNoErr(t, err)
-	if strings.Contains(out, "\x1b") || !strings.Contains(out, "Admin cluster top") {
-		t.Fatal("snapshot contract changed")
-	}
+	testkit.Require(t, !(strings.Contains(out, "\x1b") || !strings.Contains(out, "Admin cluster top")), "snapshot contract changed")
 	_, _, err = runMonitorCommand(server.URL, "admin", "cluster", "top", "--theme", "invalid", "--once")
-	if err == nil {
-		t.Fatal("invalid theme accepted")
-	}
+	testkit.Require(t, err != nil, "invalid theme accepted")
 }
 func TestClusterComponentScopeAndPodDrilldown(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -86,11 +73,7 @@ func TestClusterComponentScopeAndPodDrilldown(t *testing.T) {
 			pod = table.Rows[0].Target
 		}
 	}
-	if pod == nil || pod.Kind != "component-pod" {
-		t.Fatal("missing pod route")
-	}
+	testkit.Require(t, !(pod == nil || pod.Kind != "component-pod"), "missing pod route")
 	detail, err := p.Load(context.Background(), tui.Request{Target: *pod, Section: "overview"})
-	if err != nil || detail.Title != "api-pod-a" {
-		t.Fatalf("pod detail: %+v %v", detail, err)
-	}
+	testkit.Requiref(t, !(err != nil || detail.Title != "api-pod-a"), "pod detail: %+v %v", detail, err)
 }

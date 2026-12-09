@@ -15,6 +15,7 @@ import (
 	"fugue/internal/platformproducer"
 	"fugue/internal/platformproducer/offlinerecovery/edgecode"
 	"fugue/internal/routeprobe"
+	"fugue/internal/testkit"
 )
 
 func capacityRecoveryFixture(t *testing.T) (*Server, platformproducer.Policy, platformproducer.OfflineEdge, platformproducer.ProjectionPolicyInput) {
@@ -138,21 +139,15 @@ func TestCapacityRecoveryRoundRequiresBothSignaturesFullElapsedAndPhysicalIdenti
 				report.Outcomes[1].BytesReceived = 0
 			}
 			e, reason := s.evaluateCapacityRound(h, "edge-b", report, code, time.Now().UTC())
-			if (e != nil && reason == "capacity_verified") != (scenario == "valid" || scenario == "bounded_clock_skew") {
-				t.Fatal(scenario, e, reason)
-			}
-			if e != nil && e.ElapsedMilliseconds != 2000 {
-				t.Fatal("used body-only time for capacity", e)
-			}
+			testkit.Require(t, (e != nil && reason == "capacity_verified") == (scenario == "valid" || scenario == "bounded_clock_skew"), scenario, e, reason)
+			testkit.Require(t, !(e != nil && e.ElapsedMilliseconds != 2000), "used body-only time for capacity", e)
 			want := map[string]string{
 				"valid": "capacity_verified", "held_slow_headers": "capacity_below_policy",
 				"reference_slow_headers": "reference_unavailable", "reference_failed": "reference_unavailable",
 				"subject_failed": "capacity_unavailable", "subject_rejected": "capacity_unavailable",
 				"subject_slow_reference_rejected": "reference_unavailable",
 			}[scenario]
-			if want != "" && reason != want {
-				t.Fatalf("capacity classification: got %s, want %s", reason, want)
-			}
+			testkit.Requiref(t, !(want != "" && reason != want), "capacity classification: got %s, want %s", reason, want)
 		})
 	}
 }
@@ -184,9 +179,7 @@ func TestCapacityRecoveryPersistsSignedRoundBeforeAdmittingAndRejectsCodeChange(
 			s.offlineCapacityMeasure = func(ctx context.Context, plan model.EdgeClientProbePlan) (model.EdgeClientProbeReport, error) {
 				measureCalls++
 				deadline, ok := ctx.Deadline()
-				if !ok || time.Until(deadline) > 5*time.Second {
-					t.Error("missing bounded transfer deadline")
-				}
+				testkit.Check(t, !(!ok || time.Until(deadline) > 5*time.Second), "missing bounded transfer deadline")
 				if scenario == "deadline" {
 					return model.EdgeClientProbeReport{}, context.DeadlineExceeded
 				}
@@ -210,22 +203,14 @@ func TestCapacityRecoveryPersistsSignedRoundBeforeAdmittingAndRejectsCodeChange(
 			mustNoErr(t, s.reconcileOfflineEdgeRecovery(context.Background(), p))
 			observed, err := s.readOfflineRecovery(context.Background(), h)
 			mustNoErr(t, err)
-			if observed.Ready(h, time.Now().UTC()) != (scenario == "valid") {
-				t.Fatal("incorrect readmission", scenario, observed)
-			}
-			if scenario == "code_missing" && measureCalls != 0 {
-				t.Fatal("spent network budget without current code")
-			}
+			testkit.Require(t, observed.Ready(h, time.Now().UTC()) == (scenario == "valid"), "incorrect readmission", scenario, observed)
+			testkit.Require(t, !(scenario == "code_missing" && measureCalls != 0), "spent network budget without current code")
 			if scenario == "valid" {
 				raw, err := s.store.ReadObservationCheckpoint(context.Background(), platformproducer.OfflineRecoveryKey(h)+"/capacity-rounds")
 				var rounds []retainedCapacityRound
-				if err != nil || json.Unmarshal(raw, &rounds) != nil || len(rounds) != 1 {
-					t.Fatal("missing durable evidence", err)
-				}
+				testkit.Require(t, !(err != nil || json.Unmarshal(raw, &rounds) != nil || len(rounds) != 1), "missing durable evidence", err)
 				encoded, _ := json.Marshal(rounds[0].Report)
-				if clientmeasurement.Digest(encoded) != observed.Capacity.ReportDigest {
-					t.Fatal("observation not bound to retained signed round")
-				}
+				testkit.Require(t, clientmeasurement.Digest(encoded) == observed.Capacity.ReportDigest, "observation not bound to retained signed round")
 			} else if observed.Admitted || observed.Successes != 0 {
 				t.Fatal("failure retained old progress", observed)
 			}
@@ -235,14 +220,10 @@ func TestCapacityRecoveryPersistsSignedRoundBeforeAdmittingAndRejectsCodeChange(
 				if scenario == "reference_failed" {
 					want, index = "reference_unavailable", 1
 				}
-				if observed.LastResult != want || observed.Capacity != nil {
-					t.Fatal("inconclusive round claimed a capacity measurement", observed)
-				}
+				testkit.Require(t, !(observed.LastResult != want || observed.Capacity != nil), "inconclusive round claimed a capacity measurement", observed)
 				raw, err := s.store.ReadObservationCheckpoint(context.Background(), platformproducer.OfflineRecoveryKey(h)+"/capacity-rounds")
 				var rounds []retainedCapacityRound
-				if err != nil || json.Unmarshal(raw, &rounds) != nil || len(rounds) != 1 || rounds[0].Report.Outcomes[index].Failure == "" {
-					t.Fatal("failed measurement was not retained for diagnosis", err)
-				}
+				testkit.Require(t, !(err != nil || json.Unmarshal(raw, &rounds) != nil || len(rounds) != 1 || rounds[0].Report.Outcomes[index].Failure == ""), "failed measurement was not retained for diagnosis", err)
 			}
 			// A second replica/restart cannot immediately reuse the round.
 			before := measureCalls
@@ -303,9 +284,7 @@ func TestOfflineRecoveryWorkerDoesNotOwnConfigurationProducerLock(t *testing.T) 
 		})
 		return err
 	})
-	if !acquired || !errors.Is(err, sentinel) || probes.Load() != 1 {
-		t.Fatal("offline member blocked configuration producer", acquired, err)
-	}
+	testkit.Require(t, !(!acquired || !errors.Is(err, sentinel) || probes.Load() != 1), "offline member blocked configuration producer", acquired, err)
 	cancel()
 	select {
 	case <-done:
@@ -313,9 +292,7 @@ func TestOfflineRecoveryWorkerDoesNotOwnConfigurationProducerLock(t *testing.T) 
 		t.Fatal("recovery worker ignored cancellation")
 	}
 	o, err := s.readOfflineRecovery(context.Background(), h)
-	if err != nil || o.Admitted {
-		t.Fatal("canceled recovery admitted subject", o, err)
-	}
+	testkit.Require(t, !(err != nil || o.Admitted), "canceled recovery admitted subject", o, err)
 }
 
 func TestCapacityCodeFailuresCannotInventOrRetainACatchupPlan(t *testing.T) {
@@ -343,27 +320,15 @@ func TestCapacityCodeFailuresCannotInventOrRetainACatchupPlan(t *testing.T) {
 				return platformproducer.CapacityCodeIdentity{}, context.DeadlineExceeded
 			}
 			s.offlineCapacityMeasure = func(context.Context, model.EdgeClientProbePlan) (model.EdgeClientProbeReport, error) {
-				if scenario != "recovered-observation" {
-					t.Error("network transfer began without verified current code")
-				}
+				testkit.Check(t, scenario == "recovered-observation", "network transfer began without verified current code")
 				return model.EdgeClientProbeReport{}, context.DeadlineExceeded
 			}
-			if err = s.reconcileOfflineEdgeRecovery(context.Background(), policy); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, s.reconcileOfflineEdgeRecovery(context.Background(), policy))
 			result, err := s.readOfflineRecovery(context.Background(), hold)
-			if err != nil || result.Admitted {
-				t.Fatal(result, err)
-			}
-			if (result.CodePlan != nil) != (scenario == "code-old") {
-				t.Fatal("stale or speculative code plan retained", result)
-			}
-			if scenario == "timeout" && result.LastResult != "code_observation_unavailable" {
-				t.Fatal("timeout claimed obsolete code", result)
-			}
-			if scenario == "recovered-observation" && (result.CodeDetail != "" || result.LastResult != "capacity_unavailable") {
-				t.Fatal("code plan contaminated later capacity failure", result)
-			}
+			testkit.Require(t, !(err != nil || result.Admitted), result, err)
+			testkit.Require(t, (result.CodePlan != nil) == (scenario == "code-old"), "stale or speculative code plan retained", result)
+			testkit.Require(t, !(scenario == "timeout" && result.LastResult != "code_observation_unavailable"), "timeout claimed obsolete code", result)
+			testkit.Require(t, !(scenario == "recovered-observation" && (result.CodeDetail != "" || result.LastResult != "capacity_unavailable")), "code plan contaminated later capacity failure", result)
 		})
 	}
 }

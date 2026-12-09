@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"fugue/internal/testkit"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,9 +34,7 @@ awk 'BEGIN {
 }'
 `,
 	})
-	if err != nil {
-		t.Fatalf("inventory failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "inventory failed: %v\n%s", err, output)
 	lines := strings.Split(strings.TrimSpace(string(output)), "\n")
 	if len(lines) != clusterNodeDiagnosisHotPathLimit {
 		t.Fatalf("got %d rows, want %d", len(lines), clusterNodeDiagnosisHotPathLimit)
@@ -48,9 +47,7 @@ awk 'BEGIN {
 			value, path = value+1, path+1
 		}
 		want := fmt.Sprintf("%d\t/var/lib/fixture/%08d", value, path)
-		if line != want {
-			t.Fatalf("row %d: got %q, want %q", i, line, want)
-		}
+		testkit.Requiref(t, line == want, "row %d: got %q, want %q", i, line, want)
 	}
 }
 
@@ -75,16 +72,12 @@ exit %d
 `, tc.lock, tc.status),
 			})
 			if tc.wantExit == 0 {
-				if err != nil || string(output) != "123\t/var/lib/fixture\n"+hotPathTimeoutMarker+"\n" {
-					t.Fatalf("expected framed partial inventory, got exit=%v output=%q", err, output)
-				}
+				testkit.Requiref(t, !(err != nil || string(output) != "123\t/var/lib/fixture\n"+hotPathTimeoutMarker+"\n"), "expected framed partial inventory, got exit=%v output=%q", err, output)
 				return
 			}
 			var exit *exec.ExitError
-			if !errors.As(err, &exit) || exit.ExitCode() != tc.wantExit || strings.Contains(string(output), "/var/lib/fixture") ||
-				(tc.lock != 0 && !strings.Contains(string(output), "another disk scan is already running")) {
-				t.Fatalf("got exit=%v output=%q, want status %d and no path rows", err, output, tc.wantExit)
-			}
+			testkit.Requiref(t, !(!errors.As(err, &exit) || exit.ExitCode() != tc.wantExit || strings.Contains(string(output), "/var/lib/fixture") ||
+				(tc.lock != 0 && !strings.Contains(string(output), "another disk scan is already running"))), "got exit=%v output=%q, want status %d and no path rows", err, output, tc.wantExit)
 		})
 	}
 }
@@ -105,9 +98,7 @@ func TestCaptureReportsTimedOutInventory(t *testing.T) {
 				}
 				return nil, nil
 			})
-			if len(ev.HotPaths) != tt.wantPaths || len(ev.Warnings) != 1 || !strings.Contains(ev.Warnings[0], tt.warning) {
-				t.Fatalf("unexpected disk evidence: %+v", ev)
-			}
+			testkit.Requiref(t, !(len(ev.HotPaths) != tt.wantPaths || len(ev.Warnings) != 1 || !strings.Contains(ev.Warnings[0], tt.warning)), "unexpected disk evidence: %+v", ev)
 			if tt.wantPaths == 1 && ev.HotPaths[0] != (PathUsage{Path: "/var/lib/fixture", Bytes: 123}) {
 				t.Fatalf("incorrect partial path: %+v", ev.HotPaths[0])
 			}
@@ -130,9 +121,7 @@ func TestCaptureIsolatesCollectors(t *testing.T) {
 			var calls []string
 			var previous context.Context
 			ev := Capture(t.Context(), tt.scope, func(ctx context.Context, script string) ([]byte, error) {
-				if previous != nil && previous.Err() == nil {
-					t.Fatal("previous collector context was not closed")
-				}
+				testkit.Require(t, !(previous != nil && previous.Err() == nil), "previous collector context was not closed")
 				previous = ctx
 				calls = append(calls, script)
 				deadline, ok := ctx.Deadline()
@@ -140,9 +129,7 @@ func TestCaptureIsolatesCollectors(t *testing.T) {
 				if script == clusterNodeDiagnosisHotPathsScript {
 					budget = hotPathCollectorBudget
 				}
-				if !ok || time.Until(deadline) <= 0 || time.Until(deadline) > budget {
-					t.Fatalf("invalid collector deadline %v", deadline)
-				}
+				testkit.Requiref(t, !(!ok || time.Until(deadline) <= 0 || time.Until(deadline) > budget), "invalid collector deadline %v", deadline)
 				switch script {
 				case clusterNodeDiagnosisJournalScript:
 					return []byte("2026-04-16T00:00:00Z eviction manager: attempting to reclaim ephemeral-storage\n"), nil
@@ -154,14 +141,10 @@ func TestCaptureIsolatesCollectors(t *testing.T) {
 					return []byte("123\t/var/lib/partial\n"), context.DeadlineExceeded
 				}
 			})
-			if !reflect.DeepEqual(calls, tt.want) {
-				t.Fatalf("incorrect collectors or execution order for %s", tt.scope)
-			}
+			testkit.Requiref(t, reflect.DeepEqual(calls, tt.want), "incorrect collectors or execution order for %s", tt.scope)
 			wantJournal := tt.scope != ScopeDisk
 			wantDisk := tt.scope == ScopeDisk || tt.scope == ScopeAll
-			if (len(ev.Journal) > 0) != wantJournal || (len(ev.Filesystems) > 0) != wantDisk || len(ev.HotPaths) != 0 {
-				t.Fatalf("unexpected evidence: %+v", ev)
-			}
+			testkit.Requiref(t, !((len(ev.Journal) > 0) != wantJournal || (len(ev.Filesystems) > 0) != wantDisk || len(ev.HotPaths) != 0), "unexpected evidence: %+v", ev)
 			if (len(ev.Warnings) > 0) != wantDisk || (wantDisk && !strings.Contains(ev.Warnings[0], "bounded hot-path inventory unavailable")) {
 				t.Fatalf("unexpected warnings: %v", ev.Warnings)
 			}
@@ -198,13 +181,9 @@ cat <<'LOG' | grep -Ei "$pattern" | tail -n "$limit"
 ` + strings.Repeat("2026-01-01T00:01:00Z ordinary unrelated message\n", 500) + `LOG
 `,
 	})
-	if err != nil {
-		t.Fatalf("journal collection failed: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "journal collection failed: %v\n%s", err, output)
 	lines := strings.Split(strings.TrimSpace(string(output)), "\n")
-	if len(lines) != 6 || strings.Contains(string(output), "ordinary unrelated") {
-		t.Fatalf("unexpected filtered journal: %s", output)
-	}
+	testkit.Requiref(t, !(len(lines) != 6 || strings.Contains(string(output), "ordinary unrelated")), "unexpected filtered journal: %s", output)
 }
 
 func TestClusterNodeJournalScriptDistinguishesEmptyAndUnavailable(t *testing.T) {
@@ -221,9 +200,7 @@ func TestClusterNodeJournalScriptDistinguishesEmptyAndUnavailable(t *testing.T) 
 				"chroot":     "#!/bin/sh\nexec /bin/sh -c \"$4\"\n",
 				"journalctl": "#!/bin/sh\n" + tc.body + "\n",
 			})
-			if (err != nil) != tc.wantError {
-				t.Fatalf("got err=%v, output=%q", err, output)
-			}
+			testkit.Requiref(t, (err != nil) == tc.wantError, "got err=%v, output=%q", err, output)
 		})
 	}
 }
@@ -236,9 +213,7 @@ func runNodeDiagnosisScriptFixture(t *testing.T, script string, programs map[str
 	}
 	dir := t.TempDir()
 	for name, contents := range programs {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(contents), 0o700); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, os.WriteFile(filepath.Join(dir, name), []byte(contents), 0o700))
 	}
 	// This is a fixture process/startup deadline, not the production collection
 	// timeout. Loaded development hosts can spend >10s starting its shell tools.

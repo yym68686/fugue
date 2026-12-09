@@ -2,6 +2,7 @@ package edgequality
 
 import (
 	"bytes"
+	"fugue/internal/testkit"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -47,19 +48,13 @@ func TestEdgeQualityWritesStayOnTheirDomainPorts(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if bytes.Contains(content, []byte(`"fugue/internal/observationstorage/internal/edgequality"`)) {
-				t.Errorf("%s: only the observation storage facade may open the edge quality repository", relative)
-			}
+			testkit.Checkf(t, !bytes.Contains(content, []byte(`"fugue/internal/observationstorage/internal/edgequality"`)), "%s: only the observation storage facade may open the edge quality repository", relative)
 			aggregation := strings.HasPrefix(relative, "internal/qualityrollup/") && !strings.HasPrefix(relative, "internal/qualityrollup/rolluptest/")
 			worker := strings.HasPrefix(relative, "cmd/fugue-observation-worker/") || strings.HasPrefix(relative, "internal/observationstorage/")
-			if (aggregation || worker) && bytes.Contains(content, []byte(`"fugue/internal/store"`)) {
-				t.Errorf("%s: observation code must use its own ports and transaction contract", relative)
-			}
+			testkit.Checkf(t, !((aggregation || worker) && bytes.Contains(content, []byte(`"fugue/internal/store"`))), "%s: observation code must use its own ports and transaction contract", relative)
 			if !strings.HasPrefix(relative, "internal/schemamigrate/") && relative != "internal/store/postgres.go" {
 				for _, table := range []string{"fugue_edge_performance_samples", "fugue_edge_quality_rollups", "fugue_edge_quality_rollup_watermarks"} {
-					if bytes.Contains(bytes.ToLower(content), []byte(table)) {
-						t.Errorf("%s: access %s through the edge quality repository", relative, table)
-					}
+					testkit.Checkf(t, !bytes.Contains(bytes.ToLower(content), []byte(table)), "%s: access %s through the edge quality repository", relative, table)
 				}
 			}
 			usesPort := false
@@ -84,8 +79,6 @@ func TestEdgeQualityWritesStayOnTheirDomainPorts(t *testing.T) {
 			})
 			return nil
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 	}
 }

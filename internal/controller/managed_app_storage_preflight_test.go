@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -25,9 +26,7 @@ func TestValidatePersistentStorageClassMutationRejectsBoundClassChange(t *testin
 	service := &Service{}
 	objects := []map[string]any{{"apiVersion": "v1", "kind": "PersistentVolumeClaim", "metadata": map[string]any{"name": "app-data"}, "spec": map[string]any{"storageClassName": "fugue-workspace-rwo"}}}
 	err := service.validatePersistentStorageClassMutation(context.Background(), client, "tenant-a", objects)
-	if err == nil || !strings.Contains(err.Error(), "cannot be changed") {
-		t.Fatalf("expected immutable storage class error, got %v", err)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "cannot be changed")), "expected immutable storage class error, got %v", err)
 }
 
 func TestPersistentStoragePreflightPreservesAllocation(t *testing.T) {
@@ -42,9 +41,7 @@ func TestPersistentStoragePreflightPreservesAllocation(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method != http.MethodGet {
-					t.Errorf("storage preflight wrote %s", r.Method)
-				}
+				testkit.Checkf(t, r.Method == http.MethodGet, "storage preflight wrote %s", r.Method)
 				_ = json.NewEncoder(w).Encode(map[string]any{
 					"metadata": map[string]any{"name": "app-data"},
 					"spec":     map[string]any{"volumeName": tc.volume, "resources": map[string]any{"requests": map[string]any{"storage": tc.request}}},

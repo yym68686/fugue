@@ -10,6 +10,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/routeprobe"
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -19,13 +20,9 @@ func TestDNSQueryDistinguishesRecoveringCandidatesFromInvalidOriginalAuthorizati
 	// Fresh positive proofs without the declared sustained recovery history do
 	// not authorize an answer or a positive execution receipt.
 	records, err := materializeDNSQueries(view, &plan, &policy, facts, now)
-	if err != nil || len(records[0].Candidates) != 0 {
-		t.Fatal("recovering candidates were accepted or mistaken for malformed source", err)
-	}
+	testkit.Require(t, !(err != nil || len(records[0].Candidates) != 0), "recovering candidates were accepted or mistaken for malformed source", err)
 	answers, err := executeDNSQueryRecord(records[0], dnsGeoHint{}, now)
-	if len(answers) != 0 || err == nil || !strings.Contains(err.Error(), "no eligible availability candidate") {
-		t.Fatal("recovering execution did not remain a correctly classified rejection", err)
-	}
+	testkit.Require(t, !(len(answers) != 0 || err == nil || !strings.Contains(err.Error(), "no eligible availability candidate")), "recovering execution did not remain a correctly classified rejection", err)
 	view.Records[0].Candidates = nil
 	view.Records[0].Values = nil
 	if _, err := materializeDNSQueries(view, &plan, &policy, facts, now); err == nil || !strings.Contains(err.Error(), "invalid DNS availability authorization") {
@@ -52,38 +49,24 @@ func TestDNSQueryExecutionRequiresFreshAllPathFactsAndPreservesStaticExpiry(t *t
 	before, _ := json.Marshal(view)
 	records, err := materializeDNSQueries(view, &plan, &policy, facts, now)
 	mustNoErr(t, err)
-	if records[0].TTL != 30 || len(records[0].Candidates) != 2 || len(records[1].Values) != 0 {
-		t.Fatal("fresh lease bound or ACME expiry lost")
-	}
+	testkit.Require(t, !(records[0].TTL != 30 || len(records[0].Candidates) != 2 || len(records[1].Values) != 0), "fresh lease bound or ACME expiry lost")
 	answers, err := executeDNSQueryRecord(records[0], dnsGeoHint{Country: "bb", Source: "ecs"}, now)
-	if err != nil || len(answers) != 1 || answers[0].(*dns.A).A.String() != "8.8.8.8" {
-		t.Fatal("client geography overrode declared physical order", err)
-	}
+	testkit.Require(t, !(err != nil || len(answers) != 1 || answers[0].(*dns.A).A.String() != "8.8.8.8"), "client geography overrode declared physical order", err)
 	records[0].AnswerPolicy.ECSEnabled = false
 	answers, err = executeDNSQueryRecord(records[0], dnsGeoHint{Country: "bb", Source: "ecs"}, now)
-	if err != nil || answers[0].(*dns.A).A.String() != "8.8.8.8" {
-		t.Fatal("disabled ECS affected selection", err)
-	}
+	testkit.Require(t, !(err != nil || answers[0].(*dns.A).A.String() != "8.8.8.8"), "disabled ECS affected selection", err)
 	shortQuorum := append([]dnsReadinessFact(nil), facts...)
 	shortQuorum[2].Proof.ValidUntil = now.Add(5 * time.Second)
 	bounded, err := materializeDNSQueries(view, &plan, &policy, shortQuorum, now)
-	if err != nil || bounded[0].TTL != 5 {
-		t.Fatal("answer TTL outlives required peer proof", err)
-	}
+	testkit.Require(t, !(err != nil || bounded[0].TTL != 5), "answer TTL outlives required peer proof", err)
 	partial := append([]dnsReadinessFact(nil), facts...)
 	partial[0].Ready = false
 	records, err = materializeDNSQueries(view, &plan, &policy, partial, now)
-	if err != nil || len(records[0].Values) != 0 {
-		t.Fatal("one failed dependency satisfied quorum", err)
-	}
+	testkit.Require(t, !(err != nil || len(records[0].Values) != 0), "one failed dependency satisfied quorum", err)
 	records, err = materializeDNSQueries(view, &plan, &policy, facts, now.Add(time.Minute))
-	if err != nil || len(records[0].Values) != 0 {
-		t.Fatal("expired facts renewed by query", err)
-	}
+	testkit.Require(t, !(err != nil || len(records[0].Values) != 0), "expired facts renewed by query", err)
 	after, _ := json.Marshal(view)
-	if string(before) != string(after) {
-		t.Fatal("query mutated signed authorization")
-	}
+	testkit.Require(t, string(before) == string(after), "query mutated signed authorization")
 }
 
 func TestDNSQueryReceiptBindsExactReleaseAndConsumer(t *testing.T) {
@@ -93,9 +76,7 @@ func TestDNSQueryReceiptBindsExactReleaseAndConsumer(t *testing.T) {
 	assignment := model.PlatformConsumerAssignment{ReleaseSetID: "release", ExpectedConsumerSetID: "expected", FencingToken: 7}
 	factsReceipt := dnsReadinessReceipt{ArtifactID: "artifact", ArtifactDigest: "digest", ReleaseSetID: "release", ExpectedConsumerSetID: "expected", FencingToken: 7, NodeID: view.NodeID, Facts: facts, Status: DNSReadinessStatus{CheckedAt: now}}
 	receipt, err := service.evaluatePlatformDNSQueries(candidate, assignment, &factsReceipt)
-	if err != nil || receipt.Status.Serving || receipt.Status.Questions < 2 || receipt.Status.Answers < 1 || receipt.Status.ViewDigest == "" || len(receipt.Zones) != 1 || len(receipt.Zones[0].Records[1].Values) != 0 {
-		t.Fatalf("invalid query receipt: %+v %v", receipt, err)
-	}
+	testkit.Requiref(t, !(err != nil || receipt.Status.Serving || receipt.Status.Questions < 2 || receipt.Status.Answers < 1 || receipt.Status.ViewDigest == "" || len(receipt.Zones) != 1 || len(receipt.Zones[0].Records[1].Values) != 0), "invalid query receipt: %+v %v", receipt, err)
 	for name, mutate := range map[string]func(*dnsReadinessReceipt){
 		"artifact": func(r *dnsReadinessReceipt) { r.ArtifactID = "other" },
 		"digest":   func(r *dnsReadinessReceipt) { r.ArtifactDigest = "other" },
@@ -121,9 +102,7 @@ func TestDNSQueryMaterializationPreservesPartialTXTExpiryAcrossRepeatedReads(t *
 	records, err := materializeDNSQueries(view, &plan, &policy, facts, now)
 	mustNoErr(t, err)
 	answers, err := executeDNSQueryRecord(records[1], dnsGeoHint{}, now.Add(time.Second))
-	if err != nil || len(answers) != 1 || answers[0].(*dns.TXT).Txt[0] != "surviving" || answers[0].Header().Ttl != 19 {
-		t.Fatalf("partial expiry lost live TXT value: %v %v", answers, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(answers) != 1 || answers[0].(*dns.TXT).Txt[0] != "surviving" || answers[0].Header().Ttl != 19), "partial expiry lost live TXT value: %v %v", answers, err)
 	if _, exists := records[1].ValueExpirations["expired"]; exists {
 		t.Fatal("expired value retained stale lease reference")
 	}
@@ -141,15 +120,9 @@ func TestDNSQueryShadowReportsBoundedReadinessFailuresWithoutServing(t *testing.
 	r := dnsReadinessReceipt{ArtifactID: c.Artifact.ID, ArtifactDigest: c.Artifact.ContentHash, ReleaseSetID: a.ReleaseSetID, ExpectedConsumerSetID: a.ExpectedConsumerSetID, FencingToken: a.FencingToken, NodeID: view.NodeID, Facts: append([]dnsReadinessFact(nil), facts...)}
 	r.Facts[0].Ready, r.Facts[0].Reason = false, "not_observed"
 	receipt, err := s.evaluatePlatformDNSQueries(c, a, &r)
-	if receipt != nil || err == nil || !strings.Contains(err.Error(), "DNS artifact wire probe failed") || !strings.Contains(err.Error(), "not_observed=1") || !strings.Contains(err.Error(), "ready_records=0/1") {
-		t.Fatalf("wire rejection lost readiness diagnostics: %+v %v", receipt, err)
-	}
-	if strings.Contains(err.Error(), view.Records[0].Name) || s.platformServing.Load() != nil {
-		t.Fatal("failed shadow exposed record identity or acquired serving state")
-	}
+	testkit.Requiref(t, !(receipt != nil || err == nil || !strings.Contains(err.Error(), "DNS artifact wire probe failed") || !strings.Contains(err.Error(), "not_observed=1") || !strings.Contains(err.Error(), "ready_records=0/1")), "wire rejection lost readiness diagnostics: %+v %v", receipt, err)
+	testkit.Require(t, !(strings.Contains(err.Error(), view.Records[0].Name) || s.platformServing.Load() != nil), "failed shadow exposed record identity or acquired serving state")
 	r.Facts = facts
 	receipt, err = s.evaluatePlatformDNSQueries(c, a, &r)
-	if err != nil || receipt == nil || receipt.Status.Serving || receipt.Status.WireSnapshotProbes == 0 || s.platformServing.Load() != nil {
-		t.Fatalf("recovered shadow changed serving behavior: %+v %v", receipt, err)
-	}
+	testkit.Requiref(t, !(err != nil || receipt == nil || receipt.Status.Serving || receipt.Status.WireSnapshotProbes == 0 || s.platformServing.Load() != nil), "recovered shadow changed serving behavior: %+v %v", receipt, err)
 }

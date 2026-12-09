@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/bundleauth"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func reportFixture(t *testing.T) (model.EdgeClientProbeReport, bundleauth.Keyring) {
@@ -21,17 +22,13 @@ func reportFixture(t *testing.T) (model.EdgeClientProbeReport, bundleauth.Keyrin
 			EdgeID: edge, EdgeGroupID: "group-a", Address: "8.8.8.8", RouteDigest: "sha256:" + strings.Repeat("a", 64), BundleVersion: "bundle-a", IssuedAt: now, ExpiresAt: now.Add(2 * time.Minute),
 			BodyBytes: BodyBytes, BodySeed: seed, BodySHA256: Digest(Payload(seed)), TargetEdgeIDs: []string{"edge-a", "edge-b"}}
 		permit, err := SignPermit(permit, keys)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		rtt := 50.0
 		network := model.EdgeClientNetworkSample{ConnectionID: "connection-" + edge, Slot: "a", Scope: "tcp_peer:203.0.113.0/24", StartedAt: now.Add(time.Second), ObservedAt: now.Add(2 * time.Second), TCPInfoAvailable: true, RTTMS: &rtt,
 			Backend: &model.EdgeClientNetworkBackend{Namespace: "system", PodName: "front", PodUID: "pod-a", PodVersion: "10", ServiceName: "public", ServiceUID: "service-a", ServiceVersion: "20", EndpointsDigest: "sha256:" + strings.Repeat("b", 64)}}
 		attestation, err := SignAttestation(model.EdgeClientProbeAttestation{Schema: "fugue.client-probe-attestation/v1", AttemptID: permit.AttemptID, EdgeID: edge, EdgeGroupID: permit.EdgeGroupID,
 			RouteDigest: permit.RouteDigest, BundleVersion: permit.BundleVersion, ObservedAt: network.ObservedAt, ClientNetwork: network}, keys)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		report.Plan.Permits = append(report.Plan.Permits, permit)
 		report.Outcomes = append(report.Outcomes, model.EdgeClientProbeOutcome{AttemptID: permit.AttemptID, StartedAt: now.Add(time.Second), CompletedAt: now.Add(4 * time.Second), BytesReceived: BodyBytes, BodySHA256: permit.BodySHA256, BodySeconds: 2, Attestation: &attestation})
 	}
@@ -41,13 +38,9 @@ func reportFixture(t *testing.T) (model.EdgeClientProbeReport, bundleauth.Keyrin
 func TestProbeSignaturesBindTargetsAndExactPublicSocket(t *testing.T) {
 	report, keys := reportFixture(t)
 	permit := report.Plan.Permits[0]
-	if err := VerifyPermit(permit, keys, permit.IssuedAt.Add(time.Second)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, VerifyPermit(permit, keys, permit.IssuedAt.Add(time.Second)))
 	attestation := *report.Outcomes[0].Attestation
-	if err := VerifyAttestation(attestation, permit, keys); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, VerifyAttestation(attestation, permit, keys))
 	for _, edit := range []func(*model.EdgeClientProbePermit){
 		func(value *model.EdgeClientProbePermit) { value.Address = "9.9.9.9" },
 		func(value *model.EdgeClientProbePermit) { value.Hostname = "other.example.test" },
@@ -57,23 +50,15 @@ func TestProbeSignaturesBindTargetsAndExactPublicSocket(t *testing.T) {
 	} {
 		changed := permit
 		edit(&changed)
-		if VerifyPermit(changed, keys, permit.IssuedAt.Add(time.Second)) == nil {
-			t.Fatal("tampered permit accepted")
-		}
+		testkit.Require(t, VerifyPermit(changed, keys, permit.IssuedAt.Add(time.Second)) != nil, "tampered permit accepted")
 	}
-	if VerifyPermit(permit, keys, permit.ExpiresAt) == nil || VerifyPermit(permit, keys, permit.IssuedAt.Add(-time.Second)) == nil {
-		t.Fatal("permit lifetime not enforced")
-	}
+	testkit.Require(t, !(VerifyPermit(permit, keys, permit.ExpiresAt) == nil || VerifyPermit(permit, keys, permit.IssuedAt.Add(-time.Second)) == nil), "permit lifetime not enforced")
 	rtt := 1.0
 	attestation.ClientNetwork.RTTMS = &rtt
-	if VerifyAttestation(attestation, permit, keys) == nil {
-		t.Fatal("forged public RTT accepted")
-	}
+	testkit.Require(t, VerifyAttestation(attestation, permit, keys) != nil, "forged public RTT accepted")
 	revoked := keys
 	revoked.RevokedKeyIDs = map[string]struct{}{"key-a": {}}
-	if VerifyPermit(permit, revoked, permit.IssuedAt.Add(time.Second)) == nil {
-		t.Fatal("revoked signer admitted")
-	}
+	testkit.Require(t, VerifyPermit(permit, revoked, permit.IssuedAt.Add(time.Second)) != nil, "revoked signer admitted")
 }
 
 func TestProbeReportRequiresCompleteSameContentAndSameNetwork(t *testing.T) {
@@ -117,9 +102,7 @@ func TestProbeReportRequiresCompleteSameContentAndSameNetwork(t *testing.T) {
 
 func TestPayloadIsFixedSizeReproducibleAndSeedBound(t *testing.T) {
 	first := Payload(strings.Repeat("ab", 32))
-	if len(first) != BodyBytes || Digest(first) != Digest(Payload(strings.Repeat("ab", 32))) || Digest(first) == Digest(Payload(strings.Repeat("cd", 32))) {
-		t.Fatal("fixed-content probe is not reproducible")
-	}
+	testkit.Require(t, !(len(first) != BodyBytes || Digest(first) != Digest(Payload(strings.Repeat("ab", 32))) || Digest(first) == Digest(Payload(strings.Repeat("cd", 32)))), "fixed-content probe is not reproducible")
 }
 
 func TestClientWallClockSkewDoesNotAlterTransferDurationOrPermitLifetime(t *testing.T) {
@@ -131,13 +114,9 @@ func TestClientWallClockSkewDoesNotAlterTransferDurationOrPermitLifetime(t *test
 			report.Outcomes[index].HTTPStatus = 200
 		}
 		_, err := ValidateReport(report)
-		if (err != nil) != (offset < -ClientClockSkew || offset > ClientClockSkew) {
-			t.Fatalf("clock offset %s validation: %v", offset, err)
-		}
+		testkit.Requiref(t, (err != nil) == (offset < -ClientClockSkew || offset > ClientClockSkew), "clock offset %s validation: %v", offset, err)
 		permit := report.Plan.Permits[0]
-		if VerifyPermit(permit, keys, permit.ExpiresAt) == nil {
-			t.Fatal("client clock allowance extended a signed server permit")
-		}
+		testkit.Require(t, VerifyPermit(permit, keys, permit.ExpiresAt) != nil, "client clock allowance extended a signed server permit")
 		report.Outcomes[0].BodySeconds = 4
 		if _, err := ValidateReport(report); err == nil {
 			t.Fatal("wall clock allowance admitted impossible transfer duration")

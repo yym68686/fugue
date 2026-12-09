@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/testpostgres"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -52,9 +53,7 @@ func TestApplyPostgresSchemaTxSkipsDDLWhenFingerprintMatches(t *testing.T) {
 
 	applied, err := s.applyPostgresSchemaTx(context.Background(), tx)
 	mustNoErr(t, err)
-	if applied {
-		t.Fatal("expected schema bootstrap to skip DDL when fingerprint matches")
-	}
+	testkit.Require(t, !applied, "expected schema bootstrap to skip DDL when fingerprint matches")
 
 	mock.ExpectRollback()
 	mustNoErr(t, tx.Rollback())
@@ -117,9 +116,7 @@ SET value = EXCLUDED.value, updated_at = NOW()
 
 	applied, err := s.applyPostgresSchemaTx(context.Background(), tx)
 	mustNoErr(t, err)
-	if !applied {
-		t.Fatal("expected schema bootstrap to apply DDL when fingerprint is missing")
-	}
+	testkit.Require(t, applied, "expected schema bootstrap to apply DDL when fingerprint is missing")
 
 	mock.ExpectRollback()
 	mustNoErr(t, tx.Rollback())
@@ -137,9 +134,7 @@ func TestPostgresSchemaIncludesOperationLookupIndexes(t *testing.T) {
 		"idx_fugue_operations_tenant_app_status",
 		"idx_fugue_operations_oom_right_sizing_event",
 	} {
-		if !strings.Contains(schema, indexName) {
-			t.Fatalf("postgres schema is missing %s", indexName)
-		}
+		testkit.Requiref(t, strings.Contains(schema, indexName), "postgres schema is missing %s", indexName)
 	}
 }
 
@@ -147,9 +142,7 @@ func TestPostgresSchemaDoesNotRecreateRetiredEdgeDNSCompatibilityStore(t *testin
 	t.Parallel()
 
 	schema := strings.Join(postgresSchemaStatements, "\n")
-	if strings.Contains(schema, "fugue_edge_dns_bundle_artifacts") {
-		t.Fatal("PostgreSQL bootstrap must not recreate the retired mutable Edge DNS artifact store")
-	}
+	testkit.Require(t, !strings.Contains(schema, "fugue_edge_dns_bundle_artifacts"), "PostgreSQL bootstrap must not recreate the retired mutable Edge DNS artifact store")
 }
 
 func TestPostgresSchemaIncludesBoundedAppPaginationIndexes(t *testing.T) {
@@ -164,9 +157,7 @@ func TestPostgresSchemaIncludesBoundedAppPaginationIndexes(t *testing.T) {
 		"idx_fugue_apps_phase_created_id_desc",
 		"idx_fugue_app_domains_verified_app_hostname_ci",
 	} {
-		if !strings.Contains(schema, indexName) {
-			t.Fatalf("postgres schema is missing pagination index %s", indexName)
-		}
+		testkit.Requiref(t, strings.Contains(schema, indexName), "postgres schema is missing pagination index %s", indexName)
 	}
 }
 
@@ -180,9 +171,7 @@ func TestPostgresSchemaIncludesExpectedConsumerSetPersistence(t *testing.T) {
 		"idx_fugue_platform_expected_consumers_artifact_release",
 		"idx_fugue_platform_expected_consumers_kind_scope",
 	} {
-		if !strings.Contains(schema, required) {
-			t.Fatalf("postgres schema is missing %s", required)
-		}
+		testkit.Requiref(t, strings.Contains(schema, required), "postgres schema is missing %s", required)
 	}
 }
 
@@ -205,9 +194,7 @@ func TestPostgresSchemaIncludesPlatformConsumerHeartbeatEnvelope(t *testing.T) {
 		"ALTER TABLE fugue_platform_consumer_instances ADD COLUMN IF NOT EXISTS identity_verified",
 		"idx_fugue_platform_consumers_release_set",
 	} {
-		if !strings.Contains(schema, required) {
-			t.Fatalf("postgres schema is missing %s", required)
-		}
+		testkit.Requiref(t, strings.Contains(schema, required), "postgres schema is missing %s", required)
 	}
 }
 
@@ -223,13 +210,9 @@ func TestPostgresSchemaIncludesPlatformLKGHistoryRetention(t *testing.T) {
 		"FROM fugue_platform_lkg_snapshots",
 		"ON CONFLICT (id) DO NOTHING",
 	} {
-		if !strings.Contains(schema, required) {
-			t.Fatalf("postgres schema is missing %s", required)
-		}
+		testkit.Requiref(t, strings.Contains(schema, required), "postgres schema is missing %s", required)
 	}
-	if strings.Contains(schema, "UNIQUE (artifact_kind, scope_key, generation)") {
-		t.Fatal("PostgreSQL LKG history must allow a rollback generation to be re-verified as a new immutable event")
-	}
+	testkit.Require(t, !strings.Contains(schema, "UNIQUE (artifact_kind, scope_key, generation)"), "PostgreSQL LKG history must allow a rollback generation to be re-verified as a new immutable event")
 }
 
 func TestPostgresSchemaAppliesToLiveTestDatabase(t *testing.T) {

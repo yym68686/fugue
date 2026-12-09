@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestAgentFailOperationClosesReleaseAttemptAndIsIdempotent(t *testing.T) {
@@ -68,15 +69,11 @@ func TestAgentFailOperationClosesReleaseAttemptAndIsIdempotent(t *testing.T) {
 		Claimed bool `json:"claimed"`
 	}
 	mustNoErr(t, json.NewDecoder(duplicate.Body).Decode(&duplicateResponse))
-	if duplicateResponse.Claimed {
-		t.Fatal("duplicate refusal must not win the operation CAS")
-	}
+	testkit.Require(t, !duplicateResponse.Claimed, "duplicate refusal must not win the operation CAS")
 
 	updated, err := s.GetReleaseAttempt(attempt.ID)
 	mustNoErr(t, err)
-	if updated.Status != model.ReleaseAttemptStatusFailed || updated.FailureEvidenceID == "" {
-		t.Fatalf("expected failed release attempt with evidence, got %+v", updated)
-	}
+	testkit.Requiref(t, !(updated.Status != model.ReleaseAttemptStatusFailed || updated.FailureEvidenceID == ""), "expected failed release attempt with evidence, got %+v", updated)
 	evidence, err := s.ListOperationEvidence(model.OperationEvidenceFilter{TenantID: tenant.ID, PlatformAdmin: true, OperationID: op.ID, Limit: 10})
 	if err != nil || len(evidence) != 1 {
 		t.Fatalf("expected one failure evidence record, got %d err=%v", len(evidence), err)

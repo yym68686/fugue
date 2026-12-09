@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fugue/internal/model"
 	"fugue/internal/storagerecovery"
+	"fugue/internal/testkit"
 	"testing"
 )
 
@@ -29,9 +30,7 @@ func TestColdTargetCommitLeaseCASAndStableEndpoint(t *testing.T) {
 		t.Fatalf("pending operation committed: %v", err)
 	}
 	op, claimed, err := f.store.TryClaimPendingOperation(op.ID)
-	if err != nil || !claimed {
-		t.Fatalf("claim: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || !claimed), "claim: %v", err)
 	if _, err := f.store.UpdateBackingServiceSpec(f.service.ID, f.service.Spec); !errors.Is(err, ErrConflict) {
 		t.Fatalf("concurrent change permitted: %v", err)
 	}
@@ -55,17 +54,13 @@ func TestColdTargetCommitLeaseCASAndStableEndpoint(t *testing.T) {
 	}
 	app, err := f.store.GetApp(f.app.ID)
 	mustNoErr(t, err)
-	if app.Spec.RuntimeID != f.app.Spec.RuntimeID || app.Spec.Replicas != f.app.Spec.Replicas {
-		t.Fatal("database commit overwrote application placement")
-	}
+	testkit.Require(t, !(app.Spec.RuntimeID != f.app.Spec.RuntimeID || app.Spec.Replicas != f.app.Spec.Replicas), "database commit overwrote application placement")
 	if _, err := f.store.CompleteManagedOperationWithResult(op.ID, "", "verified", &app.Spec, nil); err != nil {
 		t.Fatal(err)
 	}
 	service, err := f.store.GetBackingService(f.service.ID)
 	mustNoErr(t, err)
-	if service.Spec.Postgres.ServiceName != next.ServiceName || service.Spec.Postgres.EndpointServiceName != current.ServiceName {
-		t.Fatal("completion reverted target")
-	}
+	testkit.Require(t, !(service.Spec.Postgres.ServiceName != next.ServiceName || service.Spec.Postgres.EndpointServiceName != current.ServiceName), "completion reverted target")
 	if _, err := f.store.CommitColdPostgresTarget(op.ID, hash, next); !errors.Is(err, ErrConflict) {
 		t.Fatalf("completed lease reused: %v", err)
 	}

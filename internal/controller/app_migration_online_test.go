@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestManagedClusterRuntimeForOnlineMigration(t *testing.T) {
@@ -60,9 +61,7 @@ func TestApplyManagedMigrationOnlineRolloutIntentRequiresManagedRuntimes(t *test
 	op := model.Operation{Type: model.OperationTypeMigrate, SourceRuntimeID: source.ID, TargetRuntimeID: target.ID, DesiredSpec: &desired.Spec}
 	svc := &Service{Store: stateStore}
 	mustNoErr(t, svc.applyManagedMigrationOnlineRolloutIntent(op, current, &desired))
-	if desired.Spec.RolloutIntent != model.AppRolloutIntentOnlineRestart {
-		t.Fatalf("expected managed stateless migration intent, got %q", desired.Spec.RolloutIntent)
-	}
+	testkit.Requiref(t, desired.Spec.RolloutIntent == model.AppRolloutIntentOnlineRestart, "expected managed stateless migration intent, got %q", desired.Spec.RolloutIntent)
 
 	external, _, err := stateStore.CreateRuntime("", "external", model.RuntimeTypeExternalOwned, "", nil)
 	mustNoErr(t, err)
@@ -70,7 +69,5 @@ func TestApplyManagedMigrationOnlineRolloutIntentRequiresManagedRuntimes(t *test
 	externalDesired.Spec.RuntimeID = external.ID
 	externalOp := model.Operation{Type: model.OperationTypeMigrate, SourceRuntimeID: source.ID, TargetRuntimeID: external.ID, DesiredSpec: &externalDesired.Spec}
 	mustNoErr(t, svc.applyManagedMigrationOnlineRolloutIntent(externalOp, current, &externalDesired))
-	if externalDesired.Spec.RolloutIntent != "" {
-		t.Fatalf("external migration must not receive managed online intent, got %q", externalDesired.Spec.RolloutIntent)
-	}
+	testkit.Requiref(t, externalDesired.Spec.RolloutIntent == "", "external migration must not receive managed online intent, got %q", externalDesired.Spec.RolloutIntent)
 }

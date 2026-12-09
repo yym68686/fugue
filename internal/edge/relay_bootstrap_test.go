@@ -15,6 +15,7 @@ import (
 
 	"fugue/internal/config"
 	"fugue/internal/edge/relayroute"
+	"fugue/internal/testkit"
 )
 
 func TestRelayPrivateListenerCanStartBeforePolicy(t *testing.T) {
@@ -48,21 +49,15 @@ func TestRelayPrivateListenerCanStartBeforePolicy(t *testing.T) {
 	}
 	s := &Service{Config: config.EdgeConfig{EdgeID: endpoint.Edge, EdgeSlot: endpoint.Slot}}
 	srv, listener, err := s.initOriginRelayWithListen(func(network, address string) (net.Listener, error) {
-		if network != "tcp" || address != endpoint.Address {
-			t.Fatalf("listener attempted to bind %s %s", network, address)
-		}
+		testkit.Requiref(t, !(network != "tcp" || address != endpoint.Address), "listener attempted to bind %s %s", network, address)
 		return net.Listen("tcp", "127.0.0.1:0") // local fixture for the unavailable Pod IP
 	})
 	mustNoErr(t, err)
 	defer listener.Close()
 	e := s.originRelay
-	if e.local != endpoint || srv.Handler != e {
-		t.Fatal("private listener did not pin the declared local identity")
-	}
+	testkit.Require(t, !(e.local != endpoint || srv.Handler != e), "private listener did not pin the declared local identity")
 	e.refresh(now)
-	if e.current(now) != nil {
-		t.Fatal("listener came up with relay authority before a signed policy")
-	}
+	testkit.Require(t, e.current(now) == nil, "listener came up with relay authority before a signed policy")
 	publish := func(generation uint64, mode string, ep relayroute.Endpoint) {
 		t.Helper()
 		payload, err := json.Marshal(relayroute.Policy{Schema: relayroute.Schema, Generation: generation, Mode: mode, MaxConcurrent: 1,
@@ -78,9 +73,7 @@ func TestRelayPrivateListenerCanStartBeforePolicy(t *testing.T) {
 	other.Address = "10.42.1.3:8443"
 	publish(2, "shadow", other)
 	e.refresh(now)
-	if e.current(now) != nil {
-		t.Fatal("listener accepted a lease for another Pod address")
-	}
+	testkit.Require(t, e.current(now) == nil, "listener accepted a lease for another Pod address")
 	publish(2, "shadow", endpoint)
 	e.refresh(now)
 	if p := e.current(now); p == nil || p.Mode != "shadow" {
@@ -99,8 +92,6 @@ func TestRelayPrivateListenerCanStartBeforePolicy(t *testing.T) {
 func TestRelayCertificateRejectsAliasedDNSIdentity(t *testing.T) {
 	const want = "worker-a.example.test"
 	for _, dns := range [][]string{{"*.example.test"}, {want, "worker-b.example.test"}} {
-		if relayCertificateName(&x509.Certificate{DNSNames: dns}, want) {
-			t.Fatalf("accepted non-exact certificate DNS identity %v", dns)
-		}
+		testkit.Requiref(t, !relayCertificateName(&x509.Certificate{DNSNames: dns}, want), "accepted non-exact certificate DNS identity %v", dns)
 	}
 }

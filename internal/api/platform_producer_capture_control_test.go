@@ -15,6 +15,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformproducer"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestCaptureSetupCannotInstallAdmissionWithoutDurableStore(t *testing.T) {
@@ -108,9 +109,7 @@ func TestCaptureControlHTTPAuthenticatesExactCallerAndTerminalReceipt(t *testing
 	handler := authn.RequireAPI(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		serveProducerCaptureControl(w, r, func(ctx context.Context, got platformproducer.CaptureDeferralControlRequest, p model.Principal) (store.ProducerCaptureDeferralReceipt, error) {
 			calls++
-			if got != control || p.ActorType == "" || p.ActorID == "" || ctx != r.Context() {
-				t.Fatal("transport changed the authenticated caller or original target")
-			}
+			testkit.Require(t, !(got != control || p.ActorType == "" || p.ActorID == "" || ctx != r.Context()), "transport changed the authenticated caller or original target")
 			record, err := platformproducer.ReleaseCaptureDeferral(original, time.Now().UTC())
 			return store.ProducerCaptureDeferralReceipt{Control: got, Record: record, Version: 2, Changed: true, ActorType: p.ActorType, ActorID: p.ActorID}, err
 		})

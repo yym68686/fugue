@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"fugue/internal/testkit"
 	"fugue/internal/tui"
 	"net/http"
 	"net/http/httptest"
@@ -30,9 +31,7 @@ func TestTUILogStreamResumesAndCancelsAtServer(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		done <- p.Watch(ctx, tui.Target{Kind: "pod", ID: "pod-a", ProjectID: "app-a"}, "cursor-before", func(n tui.Notice) {
-			if n.Cursor != "cursor-after" || len(n.Logs) != 1 || n.Logs[0] != "repeat" {
-				t.Error("log payload lost")
-			}
+			testkit.Check(t, !(n.Cursor != "cursor-after" || len(n.Logs) != 1 || n.Logs[0] != "repeat"), "log payload lost")
 			cancel()
 		})
 	}()

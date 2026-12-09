@@ -16,6 +16,7 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func newSourceSyncFixture(t *testing.T) (*store.Store, model.App) {
@@ -36,9 +37,7 @@ func TestGitHubChecksAdvanceHealthyFactsAndRejectLateRebind(t *testing.T) {
 		mustNoErr(t, svc.syncGitHubApps(context.Background()))
 		got, err := st.GetApp(app.ID)
 		mustNoErr(t, err)
-		if got.Status.SourceSync == nil || !got.Status.SourceSync.LastCheckedAt.Equal(now) || !got.Status.SourceSync.LastSuccessAt.Equal(now) {
-			t.Fatal("successful healthy check did not advance fact")
-		}
+		testkit.Require(t, !(got.Status.SourceSync == nil || !got.Status.SourceSync.LastCheckedAt.Equal(now) || !got.Status.SourceSync.LastSuccessAt.Equal(now)), "successful healthy check did not advance fact")
 		now = now.Add(time.Minute)
 	}
 	svc.latestGitHubCommit = func(context.Context, string, string, string) (string, string, error) {
@@ -52,14 +51,10 @@ func TestGitHubChecksAdvanceHealthyFactsAndRejectLateRebind(t *testing.T) {
 	mustNoErr(t, svc.syncGitHubApps(context.Background()))
 	ops, err := st.ListOperationsByApp(app.TenantID, true, app.ID)
 	mustNoErr(t, err)
-	if len(ops) != 0 {
-		t.Fatal("late source check queued a build after rebind")
-	}
+	testkit.Require(t, len(ops) == 0, "late source check queued a build after rebind")
 	got, err := st.GetApp(app.ID)
 	mustNoErr(t, err)
-	if got.Status.SourceSync != nil || model.AppOriginSource(got).RepoBranch != "replacement" {
-		t.Fatal("late check changed rebound state")
-	}
+	testkit.Require(t, !(got.Status.SourceSync != nil || model.AppOriginSource(got).RepoBranch != "replacement"), "late check changed rebound state")
 }
 
 func TestGitHubChecksContinueDuringBlockedFullReconcile(t *testing.T) {
@@ -105,9 +100,7 @@ func TestGitHubChecksContinueDuringBlockedFullReconcile(t *testing.T) {
 	for checks.Load() < 2 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if checks.Load() < 2 {
-		t.Fatal("full reconcile blocked source checks")
-	}
+	testkit.Require(t, checks.Load() >= 2, "full reconcile blocked source checks")
 }
 
 func TestGitHubCheckWorkerDoesNotOverlapOrRecordCancellationAsFailure(t *testing.T) {
@@ -128,14 +121,10 @@ func TestGitHubCheckWorkerDoesNotOverlapOrRecordCancellationAsFailure(t *testing
 	}
 	time.Sleep(20 * time.Millisecond)
 	stop()
-	if calls.Load() != 1 {
-		t.Fatal("overlapping checks")
-	}
+	testkit.Require(t, calls.Load() == 1, "overlapping checks")
 	got, err := st.GetApp(app.ID)
 	mustNoErr(t, err)
-	if got.Status.SourceSync != nil {
-		t.Fatal("leadership cancellation became a repository failure")
-	}
+	testkit.Require(t, got.Status.SourceSync == nil, "leadership cancellation became a repository failure")
 }
 
 func TestCompletedDeployReadRetriesOnlyTransientErrors(t *testing.T) {
@@ -147,20 +136,14 @@ func TestCompletedDeployReadRetriesOnlyTransientErrors(t *testing.T) {
 		}
 		return nil, nil
 	})
-	if err != nil || transientCalls != 2 {
-		t.Fatalf("transient calls=%d err=%v", transientCalls, err)
-	}
+	testkit.Requiref(t, !(err != nil || transientCalls != 2), "transient calls=%d err=%v", transientCalls, err)
 	terminalCalls := 0
 	invalid := errors.New("invalid query")
 	_, err = retryCompletedDeployRead(context.Background(), func() ([]model.Operation, error) { terminalCalls++; return nil, invalid })
-	if !errors.Is(err, invalid) || terminalCalls != 1 {
-		t.Fatal("permanent failure retried or hidden")
-	}
+	testkit.Require(t, !(!errors.Is(err, invalid) || terminalCalls != 1), "permanent failure retried or hidden")
 	ctx, cancel := context.WithCancel(context.Background())
 	_, err = retryCompletedDeployRead(ctx, func() ([]model.Operation, error) { cancel(); return nil, context.DeadlineExceeded })
-	if err == nil {
-		t.Fatal("canceled guard succeeded")
-	}
+	testkit.Require(t, err != nil, "canceled guard succeeded")
 }
 
 func TestStaleDeployGuardFindsMatchingCandidateBeyondFirstPage(t *testing.T) {

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 const resizeServiceListJSON = `{"backing_services":[{"id":"svc_pg","tenant_id":"tenant_123","project_id":"project_123","owner_app_id":"app_123","name":"main-db","type":"postgres","provisioner":"managed","status":"active","spec":{"postgres":{"runtime_id":"runtime_a","database":"demo","user":"demo","service_name":"demo-postgres","resources":{"cpu_millicores":100,"memory_mebibytes":512,"cpu_limit_millicores":200,"memory_limit_mebibytes":768},"runtime_resources":{"cpu_millicores":150,"memory_mebibytes":640,"cpu_limit_millicores":300,"memory_limit_mebibytes":1024}}},"created_at":"2026-08-01T00:00:00Z","updated_at":"2026-08-01T00:00:00Z"}]}`
@@ -48,9 +49,7 @@ func TestRunServicePostgresResizeValidatesAndRedactsJSON(t *testing.T) {
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
 	want := model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 768, CPULimitMilliCores: 500, MemoryLimitMebibytes: 1280}
-	if request.RuntimeResources != want {
-		t.Fatalf("resize request=%+v want=%+v", request.RuntimeResources, want)
-	}
+	testkit.Requiref(t, request.RuntimeResources == want, "resize request=%+v want=%+v", request.RuntimeResources, want)
 	if strings.Contains(stdout.String(), "service-password-123") || strings.Contains(stdout.String(), "operation-password-456") {
 		t.Fatalf("resize JSON leaked a secret: %s", stdout.String())
 	}
@@ -66,16 +65,12 @@ func TestRunServicePostgresResizeValidatesAndRedactsJSON(t *testing.T) {
 		} `json:"postgres_resources"`
 	}
 	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &payload))
-	if payload.Requested != want || payload.Operation.ID != "op_resize" || payload.NextStep != "fugue operation watch op_resize" {
-		t.Fatalf("unexpected resize output: %+v", payload)
-	}
+	testkit.Requiref(t, !(payload.Requested != want || payload.Operation.ID != "op_resize" || payload.NextStep != "fugue operation watch op_resize"), "unexpected resize output: %+v", payload)
 	if payload.BackingService.Spec.Postgres == nil || payload.BackingService.Spec.Postgres.Password != redactedSecretValue ||
 		payload.Operation.DesiredSpec == nil || payload.Operation.DesiredSpec.Postgres == nil || payload.Operation.DesiredSpec.Postgres.Password != redactedSecretValue {
 		t.Fatalf("response was not structurally redacted: service=%+v operation=%+v", payload.BackingService, payload.Operation)
 	}
-	if payload.Resources.Bootstrap.Status != "complete" || payload.Resources.Runtime.Status != "complete" || payload.Resources.Live.Status != "unknown" {
-		t.Fatalf("unexpected resource semantics: %+v", payload.Resources)
-	}
+	testkit.Requiref(t, !(payload.Resources.Bootstrap.Status != "complete" || payload.Resources.Runtime.Status != "complete" || payload.Resources.Live.Status != "unknown"), "unexpected resource semantics: %+v", payload.Resources)
 }
 
 func TestRunServicePostgresResizeRejectsIncompleteEnvelopeBeforeHTTP(t *testing.T) {
@@ -134,15 +129,11 @@ func TestRunServicePostgresResizeSanitizes409Body(t *testing.T) {
 		"--cpu-millicores", "250", "--memory-mebibytes", "768",
 		"--cpu-limit-millicores", "500", "--memory-limit-mebibytes", "1280",
 	}, &stdout, &stderr)
-	if err == nil || strings.Contains(err.Error(), "service-password-123") ||
+	testkit.Requiref(t, !(err == nil || strings.Contains(err.Error(), "service-password-123") ||
 		strings.Contains(err.Error(), "resize_disabled") || strings.Contains(err.Error(), "conflict") ||
-		!strings.Contains(err.Error(), "status=409") {
-		t.Fatalf("unsafe or incomplete 409 error: %v", err)
-	}
+		!strings.Contains(err.Error(), "status=409")), "unsafe or incomplete 409 error: %v", err)
 	var resizeErr *backingServiceResizeClientError
-	if !errors.As(err, &resizeErr) || resizeErr.StatusCode != http.StatusConflict || !resizeErr.Retryable {
-		t.Fatalf("409 classification was not retained safely: %#v", err)
-	}
+	testkit.Requiref(t, !(!errors.As(err, &resizeErr) || resizeErr.StatusCode != http.StatusConflict || !resizeErr.Retryable), "409 classification was not retained safely: %#v", err)
 }
 
 func TestRunServicePostgresResizeWaitsThroughDeferredAndInfeasibleUntilCompleted(t *testing.T) {
@@ -229,10 +220,8 @@ func TestRunServicePostgresResizeTerminalFailureDoesNotLeakEvidence(t *testing.T
 		"--cpu-millicores", "250", "--memory-mebibytes", "768",
 		"--cpu-limit-millicores", "500", "--memory-limit-mebibytes", "1280", "--wait",
 	}, &stdout, &stderr)
-	if err == nil || strings.Contains(err.Error(), "controller-secret-789") || strings.Contains(err.Error(), "build-log-secret-987") ||
-		!strings.Contains(err.Error(), "fugue operation show op_resize") {
-		t.Fatalf("unsafe terminal error: %v", err)
-	}
+	testkit.Requiref(t, !(err == nil || strings.Contains(err.Error(), "controller-secret-789") || strings.Contains(err.Error(), "build-log-secret-987") ||
+		!strings.Contains(err.Error(), "fugue operation show op_resize")), "unsafe terminal error: %v", err)
 }
 
 func TestWaitForOperationsTreatsCanceledAsTerminal(t *testing.T) {
@@ -256,9 +245,7 @@ func TestWaitForOperationsTreatsCanceledAsTerminal(t *testing.T) {
 	mustNoErr(t, err)
 	cli := newCLI(&bytes.Buffer{}, &bytes.Buffer{})
 	_, err = cli.waitForOperations(client, []model.Operation{{ID: "op_canceled", Status: model.OperationStatusRunning}})
-	if err == nil || !strings.Contains(err.Error(), "operation op_canceled was canceled") {
-		t.Fatalf("canceled operation was not terminal: %v", err)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "operation op_canceled was canceled")), "canceled operation was not terminal: %v", err)
 }
 
 func TestRunServiceShowLabelsPartialRuntimeAndUnknownLiveResources(t *testing.T) {
@@ -289,11 +276,9 @@ func TestRunServiceShowLabelsPartialRuntimeAndUnknownLiveResources(t *testing.T)
 		Resources backingServicePostgresResourcesOutput `json:"postgres_resources"`
 	}
 	mustNoErr(t, json.Unmarshal(jsonOut.Bytes(), &payload))
-	if payload.Resources.Bootstrap.Status != "partial" ||
+	testkit.Requiref(t, !(payload.Resources.Bootstrap.Status != "partial" ||
 		strings.Join(payload.Resources.Bootstrap.MissingFields, ",") != "cpu_limit_millicores" ||
-		payload.Resources.Runtime.Status != "unknown" || payload.Resources.Live.Status != "unknown" {
-		t.Fatalf("unexpected JSON resource state: %+v", payload.Resources)
-	}
+		payload.Resources.Runtime.Status != "unknown" || payload.Resources.Live.Status != "unknown"), "unexpected JSON resource state: %+v", payload.Resources)
 
 	var textOut, textErr bytes.Buffer
 	mustNoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "service", "status", "main-db"}, &textOut, &textErr))

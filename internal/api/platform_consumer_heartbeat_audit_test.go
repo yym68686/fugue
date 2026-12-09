@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"fugue/internal/bundleauth"
+	"fugue/internal/testkit"
 )
 
 func TestNewServerCopiesPlatformConsumerHeartbeatAuditKeyring(t *testing.T) {
@@ -23,12 +24,8 @@ func TestNewServerCopiesPlatformConsumerHeartbeatAuditKeyring(t *testing.T) {
 	delete(configured.RevokedKeyIDs, "heartbeat-audit:revoked")
 
 	got := server.heartbeatAuditKeyring
-	if got.PrimaryKey != "audit-current-key" || got.PrimaryKeyID != "heartbeat-audit:current" {
-		t.Fatalf("current audit key was not copied: %+v", got)
-	}
-	if got.PreviousKey != "audit-previous-key" || got.PreviousKeyID != "heartbeat-audit:previous" {
-		t.Fatalf("previous audit key was not copied: %+v", got)
-	}
+	testkit.Requiref(t, !(got.PrimaryKey != "audit-current-key" || got.PrimaryKeyID != "heartbeat-audit:current"), "current audit key was not copied: %+v", got)
+	testkit.Requiref(t, !(got.PreviousKey != "audit-previous-key" || got.PreviousKeyID != "heartbeat-audit:previous"), "previous audit key was not copied: %+v", got)
 	if _, ok := got.RevokedKeyIDs["heartbeat-audit:revoked"]; !ok {
 		t.Fatalf("copied audit keyring lost revoked key: %+v", got.RevokedKeyIDs)
 	}

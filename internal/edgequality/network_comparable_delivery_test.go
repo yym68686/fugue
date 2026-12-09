@@ -1,6 +1,7 @@
 package edgequality
 
 import (
+	"fugue/internal/testkit"
 	"math"
 	"testing"
 )
@@ -22,9 +23,7 @@ func TestComparableDeliveryUsesCompletedTransfersWithoutInventingRetransmissions
 	}
 	snapshot.Policy.Version = ComparableDeliveryPolicyVersion
 	result := evaluateTest(t, snapshot)
-	if result.Hypothesis != "switch" || result.ProposedEdgeID != "edge-b" || result.SustainedBuckets != snapshot.Policy.RequiredBuckets {
-		t.Fatal("missing optional packet counters vetoed measured successful transfers", result)
-	}
+	testkit.Require(t, !(result.Hypothesis != "switch" || result.ProposedEdgeID != "edge-b" || result.SustainedBuckets != snapshot.Policy.RequiredBuckets), "missing optional packet counters vetoed measured successful transfers", result)
 	if len(result.Comparisons) != 1 || len(result.Comparisons[0].ExcludedMetricCosts) != 1 || result.Comparisons[0].ExcludedMetricCosts[0] != "client_retransmission_rate" || result.Comparisons[0].ComparisonUncertaintyMS != snapshot.Policy.UnknownCostMS {
 		t.Fatal("comparison failed to explain its omitted metric and uncertainty", result.Comparisons)
 	}
@@ -55,7 +54,5 @@ func TestComparableDeliveryDoesNotUseAnUnsharedRetransmissionPenaltyToWin(t *tes
 	challenger := Assessment{Upper: 60, Metrics: map[string]Metric{"download_bps": {State: "observed"}}}
 	current := Assessment{Lower: 140, Metrics: map[string]Metric{"download_bps": {State: "observed"}, "client_retransmission_rate": {State: "observed", Value: 0.1}}}
 	adjustedChallenger, adjustedCurrent := comparableRetransmissionAssessments(challenger, current, policy)
-	if math.Abs(adjustedCurrent.Lower-40) > 1e-9 || adjustedChallenger.Upper != 60+policy.UnknownCostMS || current.Lower != 140 || challenger.Upper != 60 {
-		t.Fatal("comparison omitted its bounded uncertainty or changed original evidence", adjustedChallenger, adjustedCurrent)
-	}
+	testkit.Require(t, !(math.Abs(adjustedCurrent.Lower-40) > 1e-9 || adjustedChallenger.Upper != 60+policy.UnknownCostMS || current.Lower != 140 || challenger.Upper != 60), "comparison omitted its bounded uncertainty or changed original evidence", adjustedChallenger, adjustedCurrent)
 }

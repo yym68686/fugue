@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model/edgecohort"
 	"fugue/internal/releaseguardian"
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
@@ -38,16 +39,12 @@ func TestCandidateCanaryHonorsExplicitHoldWithoutClaimingNodeRecovery(t *testing
 			client := fake.NewSimpleClientset(good, old, node)
 			cohort, err := observeCandidateWorkerCohort(context.Background(), client, "fugue-system", candidate)
 			if scenario == "held" || scenario == "held-terminating" {
-				if err != nil || len(cohort.Instances) != 1 || cohort.Instances[0].PodUID != "pod-good" {
-					t.Fatal("held process still blocks the healthy canary", cohort, err)
-				}
+				testkit.Require(t, !(err != nil || len(cohort.Instances) != 1 || cohort.Instances[0].PodUID != "pod-good"), "held process still blocks the healthy canary", cohort, err)
 			} else if err == nil {
 				t.Fatal("candidate ignored a required or unidentified member")
 			}
 			for _, action := range client.Actions() {
-				if action.GetVerb() != "get" && action.GetVerb() != "list" {
-					t.Fatal("observation mutated the retained node")
-				}
+				testkit.Require(t, !(action.GetVerb() != "get" && action.GetVerb() != "list"), "observation mutated the retained node")
 			}
 		})
 	}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"fugue/internal/declarativerelease"
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -57,9 +58,7 @@ func TestWaitForTerminalSurvivesTransportLossAfterPublication(t *testing.T) {
 				t.Fatalf("reads=%d, status=%s, err=%v", reads, got.State, err)
 			}
 			for _, action := range client.Actions() {
-				if action.GetVerb() != "get" {
-					t.Fatalf("terminal observation modified cluster: %v", action)
-				}
+				testkit.Requiref(t, action.GetVerb() == "get", "terminal observation modified cluster: %v", action)
 			}
 		})
 	}
@@ -170,16 +169,12 @@ func TestWaitForTerminalRecognizesLKGAfterRollbackReceiptIsReplaced(t *testing.T
 			defer cancel()
 			_, err = store.WaitForTerminal(ctx, key, expected, time.Second)
 			if scenario == "stable LKG" || scenario == "rollback LKG" {
-				if err == nil || !strings.Contains(err.Error(), "Guardian release restored its LKG") {
-					t.Fatalf("proven rollback was lost after status replacement: %v", err)
-				}
+				testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "Guardian release restored its LKG")), "proven rollback was lost after status replacement: %v", err)
 			} else if !errors.Is(err, context.DeadlineExceeded) {
 				t.Fatalf("unproven rollback was attributed to candidate: %v", err)
 			}
 			for _, action := range client.Actions() {
-				if action.GetVerb() != "get" {
-					t.Fatalf("terminal observation modified cluster: %v", action)
-				}
+				testkit.Requiref(t, action.GetVerb() == "get", "terminal observation modified cluster: %v", action)
 			}
 		})
 	}

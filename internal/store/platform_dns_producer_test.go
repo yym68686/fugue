@@ -7,6 +7,7 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 	"net/url"
 	"os"
 	"reflect"
@@ -20,9 +21,7 @@ func TestDNSProducerPublicationGuardPostgres(t *testing.T) {
 		t.Skip("disposable PostgreSQL required")
 	}
 	u, err := url.Parse(dsn)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("requires disposable loopback PostgreSQL")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires disposable loopback PostgreSQL")
 	testDNSProducerPublicationGuard(t, dsn)
 }
 
@@ -34,9 +33,7 @@ func testDNSProducerPublicationGuard(t *testing.T, dsn string) {
 			f := newReconfigurationFixture(t, dsn)
 			s := f.s
 			beforeLKG, err := s.GetPlatformLKG(f.lkg.ArtifactKind, f.lkg.ScopeKey)
-			if err != nil || beforeLKG == nil {
-				t.Fatal("fixture LKG unavailable", err)
-			}
+			testkit.Require(t, !(err != nil || beforeLKG == nil), "fixture LKG unavailable", err)
 			req, policies, releases := prepareAuthorizedCellDNSPublication(t, s, true)
 			celldns.RetainGlobalOnly(&req)
 			for i, a := range policies {
@@ -113,9 +110,7 @@ func testDNSProducerPublicationGuard(t *testing.T, dsn string) {
 					observation = receipt.ProducerGuard
 				}
 			}
-			if observation == nil {
-				t.Fatal("actual PostgreSQL producer guard omitted its phase receipt")
-			}
+			testkit.Require(t, observation != nil, "actual PostgreSQL producer guard omitted its phase receipt")
 			seen := map[string]bool{}
 			for _, stage := range observation.Stages {
 				seen[stage.Stage] = true
@@ -125,15 +120,11 @@ func testDNSProducerPublicationGuard(t *testing.T, dsn string) {
 				phases = append(phases, "policy_authority")
 			}
 			for _, phase := range phases {
-				if !seen[phase] {
-					t.Fatal("actual PostgreSQL guard omitted a reached phase", phase, observation)
-				}
+				testkit.Require(t, seen[phase], "actual PostgreSQL guard omitted a reached phase", phase, observation)
 			}
 
 			if scenario != "complete" && scenario != "retry" {
-				if !errors.Is(err, ErrConflict) {
-					t.Fatal("unsafe DNS publication accepted", err)
-				}
+				testkit.Require(t, errors.Is(err, ErrConflict), "unsafe DNS publication accepted", err)
 				if _, _, found, _ := s.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, p.TargetScope, "shadow"); found {
 					t.Fatal("failed publication wrote a lane")
 				}
@@ -141,15 +132,11 @@ func testDNSProducerPublicationGuard(t *testing.T, dsn string) {
 				mustNoErr(t, err)
 				if scenario == "retry" {
 					_, again, _, _, err := s.ReleaseProducedPlatformArtifact(parent.ID, authority.ID, "", actor)
-					if err != nil || again.ID != r.ID {
-						t.Fatal("retry advanced publication", err)
-					}
+					testkit.Require(t, !(err != nil || again.ID != r.ID), "retry advanced publication", err)
 				}
 			}
 			lkg, err := s.GetPlatformLKG(f.lkg.ArtifactKind, f.lkg.ScopeKey)
-			if err != nil || lkg == nil || !reflect.DeepEqual(lkg, beforeLKG) {
-				t.Fatal("DNS publication changed unrelated LKG", err)
-			}
+			testkit.Require(t, !(err != nil || lkg == nil || !reflect.DeepEqual(lkg, beforeLKG)), "DNS publication changed unrelated LKG", err)
 		})
 	}
 }

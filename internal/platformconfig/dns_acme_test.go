@@ -2,6 +2,7 @@ package platformconfig
 
 import (
 	"encoding/json"
+	"fugue/internal/testkit"
 	"reflect"
 	"testing"
 	"time"
@@ -14,9 +15,7 @@ func TestACMECompileAndExpiryKeepIntentImmutable(t *testing.T) {
 	first, err := Compile(request)
 	mustNoErr(t, err)
 	after, _ := json.Marshal(request)
-	if string(before) != string(after) {
-		t.Fatal("mutated intent")
-	}
+	testkit.Require(t, string(before) == string(after), "mutated intent")
 	decode := func(result CompileResult) []DNSIntent {
 		raw, _ := json.Marshal(result.DNSArtifact.Content["records"])
 		var out []DNSIntent
@@ -24,29 +23,19 @@ func TestACMECompileAndExpiryKeepIntentImmutable(t *testing.T) {
 		return out
 	}
 	records := decode(first)
-	if len(records) != 1 || len(records[0].Values) != 2 || records[0].TTL != 30 || len(records[0].ValueExpirations) != 2 {
-		t.Fatalf("lost expiry: %+v", records)
-	}
+	testkit.Requiref(t, !(len(records) != 1 || len(records[0].Values) != 2 || records[0].TTL != 30 || len(records[0].ValueExpirations) != 2), "lost expiry: %+v", records)
 	request.CreatedAt = now.Add(time.Hour)
 	same, err := Compile(request)
-	if err != nil || !reflect.DeepEqual(first.DNSArtifact.Content, same.DNSArtifact.Content) {
-		t.Fatal("wall clock changed ACME output", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(first.DNSArtifact.Content, same.DNSArtifact.Content)), "wall clock changed ACME output", err)
 	later := now.Add(30 * time.Second)
 	request.RuntimeSnapshot.CapturedAt = &later
 	second, err := Compile(request)
 	mustNoErr(t, err)
 	records = decode(second)
-	if len(records) != 1 || len(records[0].Values) != 1 || records[0].Values[0] != "second" {
-		t.Fatal("expired challenge retained")
-	}
-	if first.Lineage.IntentDigest != second.Lineage.IntentDigest || first.Lineage.PolicyDigest != second.Lineage.PolicyDigest || first.Lineage.InputSnapshotDigest == second.Lineage.InputSnapshotDigest {
-		t.Fatal("expiry changed configuration")
-	}
+	testkit.Require(t, !(len(records) != 1 || len(records[0].Values) != 1 || records[0].Values[0] != "second"), "expired challenge retained")
+	testkit.Require(t, !(first.Lineage.IntentDigest != second.Lineage.IntentDigest || first.Lineage.PolicyDigest != second.Lineage.PolicyDigest || first.Lineage.InputSnapshotDigest == second.Lineage.InputSnapshotDigest), "expiry changed configuration")
 	last, err := DNSRecordsAt(records, now.Add(time.Minute))
-	if err != nil || len(last) != 0 {
-		t.Fatal("query-time expiry extended challenge", err)
-	}
+	testkit.Require(t, !(err != nil || len(last) != 0), "query-time expiry extended challenge", err)
 }
 
 func TestACMEPermanentTXTAndMultipleOwners(t *testing.T) {
@@ -58,13 +47,9 @@ func TestACMEPermanentTXTAndMultipleOwners(t *testing.T) {
 	if _, expires := got[0].ValueExpirations["permanent"]; expires {
 		t.Fatal("permanent TXT acquired expiration")
 	}
-	if !got[0].ValueExpirations["shared"].Equal(now.Add(20 * time.Second)) {
-		t.Fatal("shared challenge lost active owner")
-	}
+	testkit.Require(t, got[0].ValueExpirations["shared"].Equal(now.Add(20*time.Second)), "shared challenge lost active owner")
 	got, err = DNSRecordsAt(got, now.Add(21*time.Second))
-	if err != nil || len(got) != 1 || !reflect.DeepEqual(got[0].Values, []string{"permanent"}) {
-		t.Fatal("expired token deleted permanent TXT", err)
-	}
+	testkit.Require(t, !(err != nil || len(got) != 1 || !reflect.DeepEqual(got[0].Values, []string{"permanent"})), "expired token deleted permanent TXT", err)
 }
 
 func TestACMERejectsInvalidExpiryAndZone(t *testing.T) {

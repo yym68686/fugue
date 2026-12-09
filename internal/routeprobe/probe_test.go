@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"fugue/internal/routeproof"
+	"fugue/internal/testkit"
 )
 
 func TestOnlyTransportTimeoutsAllowBoundedProofRetention(t *testing.T) {
@@ -31,9 +32,7 @@ func TestOnlyTransportTimeoutsAllowBoundedProofRetention(t *testing.T) {
 				t.Fatalf("transient=%v, want %v", got, tc.transient)
 			}
 			for _, cause := range []error{context.DeadlineExceeded, context.Canceled} {
-				if errors.Is(tc.err, cause) != errors.Is(classifyTransportError(tc.err), cause) {
-					t.Fatalf("classification lost context cause %v", cause)
-				}
+				testkit.Requiref(t, errors.Is(tc.err, cause) == errors.Is(classifyTransportError(tc.err), cause), "classification lost context cause %v", cause)
 			}
 		})
 	}
@@ -57,15 +56,9 @@ func TestParseResponseAppTrafficProofIsOptionalButStrict(t *testing.T) {
 			}
 			proof, err := ParseResponse(&http.Response{StatusCode: 204, Header: h}, nonce, now)
 			valid := name == "valid" || name == "legacy"
-			if (err == nil) != valid {
-				t.Fatalf("unexpected acceptance: %v", err)
-			}
-			if name == "valid" && proof.AppTrafficDigest != digest {
-				t.Fatal("missing application digest")
-			}
-			if name == "legacy" && proof.AppTrafficDigest != "" {
-				t.Fatal("legacy response invented application evidence")
-			}
+			testkit.Requiref(t, (err == nil) == valid, "unexpected acceptance: %v", err)
+			testkit.Require(t, !(name == "valid" && proof.AppTrafficDigest != digest), "missing application digest")
+			testkit.Require(t, !(name == "legacy" && proof.AppTrafficDigest != ""), "legacy response invented application evidence")
 		})
 	}
 }

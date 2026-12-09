@@ -12,6 +12,7 @@ import (
 	"fugue/internal/platformcontrol"
 	"fugue/internal/platformproducer"
 	"fugue/internal/routeprobe"
+	"fugue/internal/testkit"
 )
 
 func TestOfflineContractionDoesNotChangeUnrelatedConsumers(t *testing.T) {
@@ -21,28 +22,18 @@ func TestOfflineContractionDoesNotChangeUnrelatedConsumers(t *testing.T) {
 	survivor := model.PlatformConsumerEvidenceAssessment{Required: true, State: model.InvariantEvidenceStatePass,
 		Expected: model.PlatformExpectedConsumer{NodeID: "healthy", Component: model.PlatformConsumerComponentEdgeWorker}}
 	st := model.PlatformConsumerConvergenceStatus{RequiredExpected: 2, Assessments: []model.PlatformConsumerEvidenceAssessment{assessment, survivor}}
-	if checkOfflineContractionSurvivors(st, offline, nil) != nil {
-		t.Fatal("stale receipts from the withdrawn Worker blocked its own withdrawal")
-	}
+	testkit.Require(t, checkOfflineContractionSurvivors(st, offline, nil) == nil, "stale receipts from the withdrawn Worker blocked its own withdrawal")
 	st.Assessments[0].Expected.Component = model.PlatformConsumerComponentDNSServer
-	if checkOfflineContractionSurvivors(st, offline, nil) == nil {
-		t.Fatal("removed a DNS dependency at the same node")
-	}
+	testkit.Require(t, checkOfflineContractionSurvivors(st, offline, nil) != nil, "removed a DNS dependency at the same node")
 	st.Assessments[0] = assessment
 	st.Assessments[0].Expected.Cohort = "unrelated"
-	if checkOfflineContractionSurvivors(st, offline, nil) == nil {
-		t.Fatal("omitted a Worker from another cohort")
-	}
+	testkit.Require(t, checkOfflineContractionSurvivors(st, offline, nil) != nil, "omitted a Worker from another cohort")
 	st.Assessments[0] = assessment
 	st.Assessments[1].State = model.InvariantEvidenceStateUnknown
-	if checkOfflineContractionSurvivors(st, offline, nil) == nil {
-		t.Fatal("admitted a stale surviving Worker")
-	}
+	testkit.Require(t, checkOfflineContractionSurvivors(st, offline, nil) != nil, "admitted a stale surviving Worker")
 	st.Assessments = st.Assessments[:1]
 	st.RequiredExpected = 1
-	if checkOfflineContractionSurvivors(st, offline, nil) == nil {
-		t.Fatal("removed the last required member")
-	}
+	testkit.Require(t, checkOfflineContractionSurvivors(st, offline, nil) != nil, "removed the last required member")
 }
 
 func TestOfflineContractionOnlyProjectsDNSProbeFailure(t *testing.T) {
@@ -84,14 +75,10 @@ func TestOfflineContractionOnlyProjectsDNSProbeFailure(t *testing.T) {
 			calls := 0
 			err := checkOfflineContractionSurvivors(test, map[string]string{"offline": "pool"}, func(a model.PlatformConsumerEvidenceAssessment) error {
 				calls++
-				if a.Expected.NodeID != node {
-					t.Fatal("resolved the wrong DNS listener")
-				}
+				testkit.Require(t, a.Expected.NodeID == node, "resolved the wrong DNS listener")
 				return tt.proofErr
 			})
-			if (err == nil) != tt.pass || calls != tt.calls {
-				t.Fatalf("projection calls = %d, err = %v", calls, err)
-			}
+			testkit.Requiref(t, !((err == nil) != tt.pass || calls != tt.calls), "projection calls = %d, err = %v", calls, err)
 		})
 	}
 }
@@ -178,10 +165,8 @@ func TestOfflineContractionDefersConcurrentReadmission(t *testing.T) {
 	lost := platformproducer.OfflineEdge{EdgeID: "new-hold"}
 	ready := []platformproducer.OfflineRecoveryObservation{{EdgeID: old.EdgeID}, {EdgeID: "already-serving"}}
 	holds, evidence := offlineContractionHolds([]platformproducer.OfflineEdge{old}, []platformproducer.OfflineEdge{lost}, ready)
-	if len(holds) != 2 || holds[0].EdgeID != old.EdgeID || holds[1].EdgeID != lost.EdgeID ||
-		len(evidence) != 1 || evidence[0].EdgeID != "already-serving" || len(ready) != 2 || ready[0].EdgeID != old.EdgeID {
-		t.Fatalf("contraction must preserve existing holds without changing observation history: %v, %v", holds, evidence)
-	}
+	testkit.Requiref(t, !(len(holds) != 2 || holds[0].EdgeID != old.EdgeID || holds[1].EdgeID != lost.EdgeID ||
+		len(evidence) != 1 || evidence[0].EdgeID != "already-serving" || len(ready) != 2 || ready[0].EdgeID != old.EdgeID), "contraction must preserve existing holds without changing observation history: %v, %v", holds, evidence)
 }
 
 func TestOfflineContractionPreservesDNSDeclarationsExceptProvenAddressWithdrawal(t *testing.T) {
@@ -220,12 +205,8 @@ func TestOfflineContractionReadsSameProgramAcrossCompilerGenerations(t *testing.
 				"policy": map[string]any{"generation": generation, "scope": "global"}}}
 	}
 	prior := art("old", "unchanged")
-	if !sameTrafficProgram(&prior, art("new", "unchanged")) {
-		t.Fatal("compiler lineage must not change the comparison of serving programs")
-	}
-	if sameTrafficProgram(&prior, art("new", "different")) {
-		t.Fatal("membership-only publication changed the route")
-	}
+	testkit.Require(t, sameTrafficProgram(&prior, art("new", "unchanged")), "compiler lineage must not change the comparison of serving programs")
+	testkit.Require(t, !sameTrafficProgram(&prior, art("new", "different")), "membership-only publication changed the route")
 }
 
 func TestOfflineContractionPreservesDNSReadinessAndQuorum(t *testing.T) {
@@ -241,18 +222,12 @@ func TestOfflineContractionPreservesDNSReadinessAndQuorum(t *testing.T) {
 	before := &platformconfig.DNSReadinessPlan{Probes: []platformconfig.DNSReadinessProbe{probe(a), probe(b)}, Records: []platformconfig.DNSReadinessRecord{record}}
 	record.Targets = []platformconfig.DNSReadinessTarget{a}
 	after := &platformconfig.DNSReadinessPlan{Probes: []platformconfig.DNSReadinessProbe{probe(a)}, Records: []platformconfig.DNSReadinessRecord{record}}
-	if !offlineDNSPlanContracts(before, after, held) {
-		t.Fatal("verified withdrawal with sufficient survivors blocked")
-	}
+	testkit.Require(t, offlineDNSPlanContracts(before, after, held), "verified withdrawal with sufficient survivors blocked")
 	before.Records[0].MinimumHealthyEdges = 2
-	if offlineDNSPlanContracts(before, after, held) {
-		t.Fatal("withdrawal silently lowered quorum")
-	}
+	testkit.Require(t, !offlineDNSPlanContracts(before, after, held), "withdrawal silently lowered quorum")
 	before.Records[0].MinimumHealthyEdges = 1
 	after.Probes[0].Path = "/other"
-	if offlineDNSPlanContracts(before, after, held) {
-		t.Fatal("withdrawal changed unrelated route proof")
-	}
+	testkit.Require(t, !offlineDNSPlanContracts(before, after, held), "withdrawal changed unrelated route proof")
 }
 
 func TestOfflineContractionCompilesOnlyWithdrawalFromVerifiedInputs(t *testing.T) {
@@ -292,9 +267,7 @@ func TestOfflineContractionCompilesOnlyWithdrawalFromVerifiedInputs(t *testing.T
 	for _, rr := range next.QueryViews[0].Records {
 		if rr.Name == p.DNSAnswerRules[0].Hostname && rr.Type == "A" {
 			a := rr.AnswerPolicy
-			if a.PhysicalSelection != nil || a.PhysicalOrder == nil || a.PhysicalOrder.QualityObservedAt != nil || !slices.Equal(a.PhysicalOrder.OrderedEdgeIDs, []string{nodes[1].ID}) {
-				t.Fatalf("invalid survivor fallback: %+v", a)
-			}
+			testkit.Requiref(t, !(a.PhysicalSelection != nil || a.PhysicalOrder == nil || a.PhysicalOrder.QualityObservedAt != nil || !slices.Equal(a.PhysicalOrder.OrderedEdgeIDs, []string{nodes[1].ID})), "invalid survivor fallback: %+v", a)
 			return
 		}
 	}

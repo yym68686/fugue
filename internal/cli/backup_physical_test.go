@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 )
@@ -90,19 +91,11 @@ func TestPhysicalConfigureCountNotDaysPreservesOtherFields(t *testing.T) {
 	f, opts := physicalFixture()
 	out, err := configurePhysicalBackup(context.Background(), f.kube, opts, 3)
 	mustNoErr(t, err)
-	if out["configured"] != true || out["cleanup_blocked"] != false || !physicalBackupActivated(f.cm, f.cluster) {
-		t.Fatalf("not activated: %+v", out)
-	}
-	if strings.Join(f.writes, ",") != "intent,activation" {
-		t.Fatalf("unsafe write order: %v", f.writes)
-	}
-	if physicalString(physicalMap(physicalMap(f.cluster, "spec"), "storage"), "size") != "100Gi" || physicalString(physicalMap(physicalMap(f.cluster, "spec"), "backup"), "target") != "prefer-standby" {
-		t.Fatal("changed unrelated database settings")
-	}
+	testkit.Requiref(t, !(out["configured"] != true || out["cleanup_blocked"] != false || !physicalBackupActivated(f.cm, f.cluster)), "not activated: %+v", out)
+	testkit.Requiref(t, strings.Join(f.writes, ",") == "intent,activation", "unsafe write order: %v", f.writes)
+	testkit.Require(t, !(physicalString(physicalMap(physicalMap(f.cluster, "spec"), "storage"), "size") != "100Gi" || physicalString(physicalMap(physicalMap(f.cluster, "spec"), "backup"), "target") != "prefer-standby"), "changed unrelated database settings")
 	_, _, p, err := loadPhysicalBackup(context.Background(), f.kube, opts)
-	if err != nil || p.RetainCount != 3 || !p.Enabled {
-		t.Fatalf("policy not saved: %+v %v", p, err)
-	}
+	testkit.Requiref(t, !(err != nil || p.RetainCount != 3 || !p.Enabled), "policy not saved: %+v %v", p, err)
 }
 
 func TestPhysicalRefusesIdentityAndOwnershipBeforeWritingIntent(t *testing.T) {
@@ -133,9 +126,7 @@ func TestPhysicalCanSaveIntentWhileUnhealthyButCannotClaimCleanup(t *testing.T) 
 	f, opts := physicalFixture()
 	physicalMap(f.cluster, "status")["phase"] = "Not enough disk space"
 	out, err := configurePhysicalBackup(context.Background(), f.kube, opts, 3)
-	if err != nil || out["cleanup_blocked"] != true {
-		t.Fatalf("expected saved intent with cleanup blocked: %+v %v", out, err)
-	}
+	testkit.Requiref(t, !(err != nil || out["cleanup_blocked"] != true), "expected saved intent with cleanup blocked: %+v %v", out, err)
 }
 
 func TestPhysicalActivationConflictDoesNotReportSuccessAndRetryWorks(t *testing.T) {
@@ -144,9 +135,7 @@ func TestPhysicalActivationConflictDoesNotReportSuccessAndRetryWorks(t *testing.
 	if _, err := configurePhysicalBackup(context.Background(), f.kube, opts, 3); err == nil || !strings.Contains(err.Error(), "intent saved but activation failed") {
 		t.Fatalf("expected explicit partial configuration result: %v", err)
 	}
-	if physicalBackupActivated(f.cm, f.cluster) {
-		t.Fatal("failed activation reported active")
-	}
+	testkit.Require(t, !physicalBackupActivated(f.cm, f.cluster), "failed activation reported active")
 	f.failPatch = false
 	if _, err := configurePhysicalBackup(context.Background(), f.kube, opts, 3); err != nil {
 		t.Fatal(err)
@@ -172,7 +161,5 @@ func TestPhysicalInvalidCountsAndSSHArguments(t *testing.T) {
 func TestPhysicalConfigureRequiresExplicitAcknowledgementWithoutAPI(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	err := runWithStreams([]string{"--base-url", "http://127.0.0.1:1", "admin", "backup", "physical", "configure", "--retain-count", "3"}, &stdout, &stderr)
-	if err == nil || !strings.Contains(err.Error(), "--ack-reduced-recovery") {
-		t.Fatalf("expected recovery acknowledgement, not an API request: %v", err)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "--ack-reduced-recovery")), "expected recovery acknowledgement, not an API request: %v", err)
 }

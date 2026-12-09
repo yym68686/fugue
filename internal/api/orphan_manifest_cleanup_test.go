@@ -12,6 +12,7 @@ import (
 
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestOrphanManifestLogicalKeyAllowed(t *testing.T) {
@@ -141,9 +142,7 @@ func TestOrphanManifestCleanupSafetyFlow(t *testing.T) {
 			preview, err := s.inspectOrphanManifest(context.Background(), request)
 			mustNoErr(t, err)
 			wantDelete := mode == "safe" || mode == "changed-etag" || mode == "changed-before-delete"
-			if preview.CanDelete != wantDelete || deleted != 0 {
-				t.Fatalf("preview=%+v deletions=%d", preview, deleted)
-			}
+			testkit.Requiref(t, !(preview.CanDelete != wantDelete || deleted != 0), "preview=%+v deletions=%d", preview, deleted)
 			request.Execute, request.ExpectedETag = true, preview.ETag
 			if mode == "changed-etag" {
 				request.ExpectedETag = "outdated-etag"
@@ -154,9 +153,7 @@ func TestOrphanManifestCleanupSafetyFlow(t *testing.T) {
 			rec := httptest.NewRecorder()
 			s.Handler().ServeHTTP(rec, req)
 			if mode == "safe" {
-				if rec.Code != http.StatusOK || deleted != 1 || !strings.Contains(rec.Body.String(), `"executed":true`) {
-					t.Fatalf("safe execute status=%d deleted=%d body=%s", rec.Code, deleted, rec.Body)
-				}
+				testkit.Requiref(t, !(rec.Code != http.StatusOK || deleted != 1 || !strings.Contains(rec.Body.String(), `"executed":true`)), "safe execute status=%d deleted=%d body=%s", rec.Code, deleted, rec.Body)
 			} else if rec.Code != http.StatusConflict || deleted != 0 {
 				t.Fatalf("unsafe execute status=%d deleted=%d body=%s", rec.Code, deleted, rec.Body)
 			}
@@ -178,17 +175,13 @@ func TestOrphanManifestCleanupRequiresPlatformAdmin(t *testing.T) {
 
 func TestInspectOrphanLonghornRemoteBlocksCompletedBackup(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || !strings.Contains(r.URL.Path, "/backups") {
-			t.Fatalf("unexpected Longhorn inventory request: %s %s", r.Method, r.URL)
-		}
+		testkit.Requiref(t, !(r.Method != http.MethodGet || !strings.Contains(r.URL.Path, "/backups")), "unexpected Longhorn inventory request: %s %s", r.Method, r.URL)
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"items":[{"metadata":{"name":"backup-completed","labels":{"fugue.pro/backup-run":"backup_run_1"}},"status":{"state":"Completed"}}]}`))
 	}))
 	defer server.Close()
 	state, exists, err := inspectOrphanLonghornRemoteWithClient(context.Background(), &kubeLogsClient{baseURL: server.URL, client: server.Client()}, "longhorn-system", "backup_run_1")
-	if err != nil || !exists || state != "Completed" {
-		t.Fatalf("Longhorn remote check state=%q exists=%t err=%v", state, exists, err)
-	}
+	testkit.Requiref(t, !(err != nil || !exists || state != "Completed"), "Longhorn remote check state=%q exists=%t err=%v", state, exists, err)
 }
 
 func TestInspectOrphanLonghornRemoteRequiresCompleteInventory(t *testing.T) {
@@ -208,12 +201,8 @@ func TestInspectOrphanLonghornRemoteRequiresCompleteInventory(t *testing.T) {
 			}))
 			defer server.Close()
 			state, exists, err := inspectOrphanLonghornRemoteWithClient(context.Background(), &kubeLogsClient{baseURL: server.URL, client: server.Client()}, "longhorn-system", "backup_run_1")
-			if err == nil || exists || state != "" {
-				t.Fatalf("incomplete Longhorn inventory was trusted state=%q exists=%t err=%v", state, exists, err)
-			}
-			if test.name == "truncated forever" && calls < 2 {
-				t.Fatalf("pagination continuation was not followed, calls=%d", calls)
-			}
+			testkit.Requiref(t, !(err == nil || exists || state != ""), "incomplete Longhorn inventory was trusted state=%q exists=%t err=%v", state, exists, err)
+			testkit.Requiref(t, !(test.name == "truncated forever" && calls < 2), "pagination continuation was not followed, calls=%d", calls)
 		})
 	}
 }
@@ -224,9 +213,7 @@ func TestOrphanLonghornRepositoryRequiresVerifiedAbsence(t *testing.T) {
 			requests := 0
 			fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				requests++
-				if r.Method != http.MethodHead {
-					t.Errorf("repository check attempted a mutation: %s", r.Method)
-				}
+				testkit.Checkf(t, r.Method == http.MethodHead, "repository check attempted a mutation: %s", r.Method)
 				const base = "/bucket/backup-root/longhorn/backupstore/volumes/b2/a3/volume-test/"
 				switch r.URL.Path {
 				case base + "volume.cfg":
@@ -256,12 +243,8 @@ func TestOrphanLonghornRepositoryRequiresVerifiedAbsence(t *testing.T) {
 				manifest.Metadata["longhorn_backup_url"] = "s3://bucket@auto/elsewhere?backup=backup-test&volume=volume-test"
 			}
 			err = verifyOrphanLonghornRepositoryAbsent(context.Background(), backend, manifest)
-			if (err == nil) != (mode == "absent") {
-				t.Fatalf("mode=%s err=%v", mode, err)
-			}
-			if mode == "wrong-repository" && requests != 0 {
-				t.Fatalf("invalid repository identity triggered %d provider requests", requests)
-			}
+			testkit.Requiref(t, (err == nil) == (mode == "absent"), "mode=%s err=%v", mode, err)
+			testkit.Requiref(t, !(mode == "wrong-repository" && requests != 0), "invalid repository identity triggered %d provider requests", requests)
 		})
 	}
 }

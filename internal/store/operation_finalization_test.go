@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"testing"
 	"time"
 )
@@ -18,9 +19,7 @@ func TestManagedOperationStageDoesNotChangeAppStateOrSupersedeCancellation(t *te
 		t.Fatalf("running stage not visible: %s %s %v", current.Status, current.ResultMessage, err)
 	}
 	latest, err := s.GetApp(app.ID)
-	if err != nil || !app.UpdatedAt.Equal(latest.UpdatedAt) || app.Status.LastMessage != latest.Status.LastMessage {
-		t.Fatal("operation stage rewrote app status", err)
-	}
+	testkit.Require(t, !(err != nil || !app.UpdatedAt.Equal(latest.UpdatedAt) || app.Status.LastMessage != latest.Status.LastMessage), "operation stage rewrote app status", err)
 	if _, err := cancelOperationForTest(s, current, "user cancelled"); err != nil {
 		t.Fatal(err)
 	}
@@ -41,9 +40,7 @@ func finalizationFixture(t *testing.T) (*Store, model.App, model.Operation) {
 	op, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &desired})
 	mustNoErr(t, err)
 	op, ok, err := s.TryClaimPendingOperation(op.ID)
-	if err != nil || !ok {
-		t.Fatal(err)
-	}
+	testkit.Require(t, !(err != nil || !ok), err)
 	app, err = s.GetApp(app.ID)
 	mustNoErr(t, err)
 	return s, app, op
@@ -58,16 +55,10 @@ func TestGuardedFinalizationCompletesAndNeverOverwritesCancellation(t *testing.T
 				}
 			}
 			_, err := s.CompleteManagedOperationGuarded(op, &app, "", "observed ready", op.DesiredSpec, nil, nil)
-			if cancel && !errors.Is(err, ErrConflict) {
-				t.Fatal("cancelled task overwritten", err)
-			}
-			if !cancel && err != nil {
-				t.Fatal(err)
-			}
+			testkit.Require(t, !(cancel && !errors.Is(err, ErrConflict)), "cancelled task overwritten", err)
+			testkit.Require(t, !(!cancel && err != nil), err)
 			current, _ := s.GetOperation(op.ID)
-			if cancel && current.Status != model.OperationStatusCanceled {
-				t.Fatal(current.Status)
-			}
+			testkit.Require(t, !(cancel && current.Status != model.OperationStatusCanceled), current.Status)
 			if _, err = s.FailManagedOperationGuarded(op, "late failure"); !errors.Is(err, ErrConflict) {
 				t.Fatal("late failure overwrote terminal", err)
 			}
@@ -94,13 +85,9 @@ func TestFinalizationGuardIgnoresProgressAndObservationButPreservesBackingIntent
 func TestOperationStartedAtDurablePrecision(t *testing.T) {
 	a := time.Date(2026, 1, 1, 0, 0, 0, 123456789, time.UTC)
 	b := a.Truncate(time.Microsecond).In(time.FixedZone("offset", 3600))
-	if !sameOperationStartedAt(&a, &b) {
-		t.Fatal("PostgreSQL precision incorrectly fenced current worker")
-	}
+	testkit.Require(t, sameOperationStartedAt(&a, &b), "PostgreSQL precision incorrectly fenced current worker")
 	b = b.Add(time.Microsecond)
-	if sameOperationStartedAt(&a, &b) {
-		t.Fatal("different attempt accepted")
-	}
+	testkit.Require(t, !sameOperationStartedAt(&a, &b), "different attempt accepted")
 }
 
 func TestGuardedFinalizationPostgres(t *testing.T) {
@@ -114,9 +101,7 @@ func TestGuardedFinalizationPostgres(t *testing.T) {
 	op, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &next})
 	mustNoErr(t, err)
 	op, claimed, err := s.TryClaimPendingOperation(op.ID)
-	if err != nil || !claimed {
-		t.Fatal(err)
-	}
+	testkit.Require(t, !(err != nil || !claimed), err)
 	baseline, err := s.GetApp(app.ID)
 	mustNoErr(t, err)
 	if _, err = s.CompleteManagedOperationGuarded(op, &baseline, "", "runtime verified", &next, nil, nil); err != nil {
@@ -133,9 +118,7 @@ func TestGuardedFinalizationPostgres(t *testing.T) {
 	op, err = s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &next})
 	mustNoErr(t, err)
 	op, claimed, err = s.TryClaimPendingOperation(op.ID)
-	if err != nil || !claimed {
-		t.Fatal(err)
-	}
+	testkit.Require(t, !(err != nil || !claimed), err)
 	baseline, err = s.GetApp(app.ID)
 	mustNoErr(t, err)
 	if _, err = s.db.Exec(`UPDATE fugue_apps SET spec_json=jsonb_set(spec_json,'{env,CONFIG}','"changed"') WHERE id=$1`, app.ID); err != nil {

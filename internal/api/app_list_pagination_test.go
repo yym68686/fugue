@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestListAppsOptInPaginationIsStableAndLegacyCompatible(t *testing.T) {
@@ -50,9 +51,7 @@ func TestListAppsOptInPaginationIsStableAndLegacyCompatible(t *testing.T) {
 		if len(payload.Apps) > 2 {
 			t.Fatalf("page exceeded limit: %d", len(payload.Apps))
 		}
-		if payload.Page.TotalItems != 6 {
-			t.Fatalf("unexpected total %d", payload.Page.TotalItems)
-		}
+		testkit.Requiref(t, payload.Page.TotalItems == 6, "unexpected total %d", payload.Page.TotalItems)
 		for _, app := range payload.Apps {
 			if _, duplicate := seen[app.ID]; duplicate {
 				t.Fatalf("duplicate app %s", app.ID)
@@ -67,9 +66,7 @@ func TestListAppsOptInPaginationIsStableAndLegacyCompatible(t *testing.T) {
 		if !payload.Page.HasNextPage {
 			break
 		}
-		if payload.Page.NextCursor == "" {
-			t.Fatal("has_next_page without next_cursor")
-		}
+		testkit.Require(t, payload.Page.NextCursor != "", "has_next_page without next_cursor")
 		if firstNextCursor == "" {
 			firstNextCursor = payload.Page.NextCursor
 		}
@@ -81,9 +78,7 @@ func TestListAppsOptInPaginationIsStableAndLegacyCompatible(t *testing.T) {
 	secondRecorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps?include_resource_usage=false&limit=2&sort=name_asc&cursor="+url.QueryEscape(firstNextCursor), apiKey, nil, http.StatusOK)
 	var secondPage response
 	mustNoErr(t, json.Unmarshal(secondRecorder.Body.Bytes(), &secondPage))
-	if secondPage.Page.PreviousCursor == "" {
-		t.Fatal("second page is missing previous_cursor")
-	}
+	testkit.Require(t, secondPage.Page.PreviousCursor != "", "second page is missing previous_cursor")
 	previousRecorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps?include_resource_usage=false&limit=2&sort=name_asc&cursor="+url.QueryEscape(secondPage.Page.PreviousCursor), apiKey, nil, http.StatusOK)
 	var previousPage response
 	mustNoErr(t, json.Unmarshal(previousRecorder.Body.Bytes(), &previousPage))
@@ -91,9 +86,7 @@ func TestListAppsOptInPaginationIsStableAndLegacyCompatible(t *testing.T) {
 	for _, app := range previousPage.Apps {
 		previousIDs = append(previousIDs, app.ID)
 	}
-	if !slices.Equal(previousIDs, firstPageIDs) {
-		t.Fatalf("previous page changed: got %v want %v", previousIDs, firstPageIDs)
-	}
+	testkit.Requiref(t, slices.Equal(previousIDs, firstPageIDs), "previous page changed: got %v want %v", previousIDs, firstPageIDs)
 
 	mustJSONRequest(t, server, http.MethodGet, "/v1/apps?include_resource_usage=false&limit=2&sort=name_asc&q=changed&cursor="+url.QueryEscape(cursor), apiKey, nil, http.StatusBadRequest)
 }

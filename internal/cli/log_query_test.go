@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"fmt"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -73,9 +74,7 @@ func TestRunLogsQueryEmitsStructuredEntriesAndCorrelations(t *testing.T) {
 		`"first_body_at": "2026-04-20T00:00:01Z"`,
 		`"end_at": "2026-04-20T00:00:02Z"`,
 	} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("expected logs query output to contain %q, got %q", want, out)
-		}
+		testkit.Requiref(t, strings.Contains(out, want), "expected logs query output to contain %q, got %q", want, out)
 	}
 }
 
@@ -113,9 +112,7 @@ func TestRunLogsQueryDistinguishesEmptyResults(t *testing.T) {
 		`"result_status": "empty"`,
 		`"summary": "no runtime log entries matched because no live pods were available"`,
 	} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("expected empty logs query output to contain %q, got %q", want, out)
-		}
+		testkit.Requiref(t, strings.Contains(out, want), "expected empty logs query output to contain %q, got %q", want, out)
 	}
 }
 
@@ -146,18 +143,14 @@ func TestRunLogsQueryDistinguishesBackendUnavailable(t *testing.T) {
 		"--json",
 		"logs", "query", "demo",
 	}, &stdout, &stderr)
-	if err == nil {
-		t.Fatal("expected logs query to fail when backend is unavailable")
-	}
+	testkit.Require(t, err != nil, "expected logs query to fail when backend is unavailable")
 	out := stdout.String()
 	for _, want := range []string{
 		`"backend_status": "unavailable"`,
 		`"result_status": "backend_unavailable"`,
 		`"summary": "the runtime log backend is unavailable"`,
 	} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("expected backend-unavailable logs query output to contain %q, got %q", want, out)
-		}
+		testkit.Requiref(t, strings.Contains(out, want), "expected backend-unavailable logs query output to contain %q, got %q", want, out)
 	}
 }
 
@@ -172,12 +165,8 @@ func TestFilterRawLogTextForTimeWindow(t *testing.T) {
 		"2026-04-20T00:00:02Z request end",
 		"2026-04-20T00:00:03Z later noise",
 	}, "\n"), logsQueryTimeWindow{Since: &since, Until: &until})
-	if strings.Contains(filtered, "request start") || strings.Contains(filtered, "later noise") {
-		t.Fatalf("expected out-of-window lines to be removed, got %q", filtered)
-	}
+	testkit.Requiref(t, !(strings.Contains(filtered, "request start") || strings.Contains(filtered, "later noise")), "expected out-of-window lines to be removed, got %q", filtered)
 	for _, want := range []string{"first body", "request end"} {
-		if !strings.Contains(filtered, want) {
-			t.Fatalf("expected filtered output to contain %q, got %q", want, filtered)
-		}
+		testkit.Requiref(t, strings.Contains(filtered, want), "expected filtered output to contain %q, got %q", want, filtered)
 	}
 }

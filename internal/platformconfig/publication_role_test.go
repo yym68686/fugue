@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func cellRouteCompileFixture(t *testing.T) CompileRequest {
@@ -30,30 +31,20 @@ func TestCellRoutePublicationOwnsOnlyRouteTLSAndPreservesDNSConstraints(t *testi
 	parent := BuildReleaseSetArtifact(compiled.ReleaseSet, []string{"route", "tls"}, time.Now())
 	parent.ScopeKey = parent.Scope.Key
 	kinds, err := ValidateReleaseComposition(parent)
-	if err != nil || !reflect.DeepEqual(kinds, []string{model.PlatformArtifactKindEdgeRouteBundle, model.PlatformArtifactKindCaddyRouteConfig}) || compiled.DNSArtifact.ID != "" {
-		t.Fatal("route-only publication invented DNS authority", kinds, err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(kinds, []string{model.PlatformArtifactKindEdgeRouteBundle, model.PlatformArtifactKindCaddyRouteConfig}) || compiled.DNSArtifact.ID != ""), "route-only publication invented DNS authority", kinds, err)
 	for _, child := range []model.PlatformArtifact{compiled.RouteArtifact, compiled.TLSArtifact} {
 		child.ScopeKey = child.Scope.Key
-		if ValidateTrafficConsumerTopologyProjection(parent, child) != nil {
-			t.Fatal("child lost exact route membership")
-		}
+		testkit.Require(t, ValidateTrafficConsumerTopologyProjection(parent, child) == nil, "child lost exact route membership")
 	}
 	projection, err := ProjectRouteArtifact(compiled.RouteArtifact)
 	var payload struct {
 		Routes []CompiledRoute `json:"routes"`
 	}
 	raw, _ := json.Marshal(compiled.RouteArtifact.Content)
-	if json.Unmarshal(raw, &payload) != nil || len(payload.Routes) != 1 || payload.Routes[0].DNSPlacementEdgeGroupID != "cell-other" {
-		t.Fatal("DNS constraint lost from signed route artifact")
-	}
-	if err != nil || len(projection.Routes) != 1 || projection.Routes[0].MinHealthyEdgeNodes != 2 {
-		t.Fatal("independent route compilation erased cross-cell DNS constraints", projection, err)
-	}
+	testkit.Require(t, !(json.Unmarshal(raw, &payload) != nil || len(payload.Routes) != 1 || payload.Routes[0].DNSPlacementEdgeGroupID != "cell-other"), "DNS constraint lost from signed route artifact")
+	testkit.Require(t, !(err != nil || len(projection.Routes) != 1 || projection.Routes[0].MinHealthyEdgeNodes != 2), "independent route compilation erased cross-cell DNS constraints", projection, err)
 	after, _ := json.Marshal(r)
-	if string(before) != string(after) {
-		t.Fatal("compiler mutated configuration")
-	}
+	testkit.Require(t, string(before) == string(after), "compiler mutated configuration")
 }
 
 func TestCellRoutePublicationRejectsImplicitRolesAndDNSOwnership(t *testing.T) {
@@ -74,9 +65,7 @@ func TestCellRoutePublicationRejectsImplicitRolesAndDNSOwnership(t *testing.T) {
 			}
 			compiled, err := Compile(r)
 			if scenario == "global" || scenario == "DNS intent" || scenario == "DNS consumer" || scenario == "DNS policy" || scenario == "DNS facts" {
-				if err == nil {
-					t.Fatal("invalid role input compiled")
-				}
+				testkit.Require(t, err != nil, "invalid role input compiled")
 				return
 			}
 			mustNoErr(t, err)

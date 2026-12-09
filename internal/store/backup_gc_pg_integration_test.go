@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestBackupArtifactRestoreDeleteInterlockPostgres(t *testing.T) {
@@ -18,9 +19,7 @@ func TestBackupArtifactRestoreDeleteInterlockPostgres(t *testing.T) {
 	if databaseURL == "" {
 		t.Skip("set FUGUE_TEST_DATABASE_URL to run backup artifact restore/delete interlock integration test")
 	}
-	if !strings.Contains(databaseURL, "fugue-pgtest") && !strings.Contains(databaseURL, "fugue_test") {
-		t.Fatalf("refusing to run backup artifact interlock test against non-test database URL %q", databaseURL)
-	}
+	testkit.Requiref(t, !(!strings.Contains(databaseURL, "fugue-pgtest") && !strings.Contains(databaseURL, "fugue_test")), "refusing to run backup artifact interlock test against non-test database URL %q", databaseURL)
 
 	parsedURL, err := url.Parse(databaseURL)
 	mustNoErr(t, err)
@@ -83,9 +82,7 @@ VALUES ($1, $2, $3, $4, $5, $6, '[]'::jsonb, '[]'::jsonb, $7, $7)`,
 		}
 		persisted, err := stateStore.GetBackupArtifact(artifact.ID, "", true)
 		mustNoErr(t, err)
-		if persisted.Status != model.BackupArtifactStatusActive || persisted.DeletedAt != nil {
-			t.Fatalf("restore-protected artifact changed: %+v", persisted)
-		}
+		testkit.Requiref(t, !(persisted.Status != model.BackupArtifactStatusActive || persisted.DeletedAt != nil), "restore-protected artifact changed: %+v", persisted)
 	})
 
 	t.Run("committed delete makes waiting restore plan conflict", func(t *testing.T) {
@@ -119,9 +116,7 @@ WHERE id = $1`, artifact.ID, deletedAt); err != nil {
 		}
 		var planCount int
 		mustNoErr(t, stateStore.db.QueryRow(`SELECT COUNT(*) FROM fugue_backup_restore_plans WHERE artifact_id = $1`, artifact.ID).Scan(&planCount))
-		if planCount != 0 {
-			t.Fatalf("deleted artifact gained %d restore plans", planCount)
-		}
+		testkit.Requiref(t, planCount == 0, "deleted artifact gained %d restore plans", planCount)
 	})
 }
 

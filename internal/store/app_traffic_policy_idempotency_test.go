@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 )
 
 func TestAppTrafficPolicyIdempotency(t *testing.T) {
@@ -45,9 +46,7 @@ func testAppTrafficPolicyIdempotency(t *testing.T, s *Store, app model.App) {
 		retry.StableReleaseID = " " + stable.ID + " "
 		retry.UpdatedByType, retry.UpdatedByID = "user", "different-retry-actor"
 		got, err := s.UpsertAppTrafficPolicy(retry)
-		if err != nil || !reflect.DeepEqual(got, policy) {
-			t.Fatalf("identical normalized intent renewed traffic version or actor: got=%+v want=%+v err=%v", got, policy, err)
-		}
+		testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(got, policy)), "identical normalized intent renewed traffic version or actor: got=%+v want=%+v err=%v", got, policy, err)
 	}
 	changes := map[string]func(*model.AppTrafficPolicy){
 		"mode":      func(p *model.AppTrafficPolicy) { p.Mode = model.AppTrafficModePaused },
@@ -67,13 +66,9 @@ func testAppTrafficPolicyIdempotency(t *testing.T, s *Store, app model.App) {
 			change(&updated)
 			updated.UpdatedByType, updated.UpdatedByID = "user", "intent-changing-actor"
 			got, err := s.UpsertAppTrafficPolicy(updated)
-			if err != nil || !got.UpdatedAt.After(before.UpdatedAt) || got.UpdatedByID != updated.UpdatedByID || got.ID != before.ID || !got.CreatedAt.Equal(before.CreatedAt) {
-				t.Fatalf("real routing change did not advance its version and actor: got=%+v before=%+v err=%v", got, before, err)
-			}
+			testkit.Requiref(t, !(err != nil || !got.UpdatedAt.After(before.UpdatedAt) || got.UpdatedByID != updated.UpdatedByID || got.ID != before.ID || !got.CreatedAt.Equal(before.CreatedAt)), "real routing change did not advance its version and actor: got=%+v before=%+v err=%v", got, before, err)
 			stored, err := s.GetAppTrafficPolicy(app.TenantID, false, app.ID)
-			if err != nil || !reflect.DeepEqual(stored, got) {
-				t.Fatal("returned policy differs from persisted intent", err)
-			}
+			testkit.Require(t, !(err != nil || !reflect.DeepEqual(stored, got)), "returned policy differs from persisted intent", err)
 		})
 	}
 }

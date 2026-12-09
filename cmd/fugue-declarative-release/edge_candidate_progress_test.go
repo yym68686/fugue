@@ -12,6 +12,7 @@ import (
 
 	"fugue/internal/declarativerelease"
 	"fugue/internal/releaseguardian"
+	"fugue/internal/testkit"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
@@ -21,9 +22,7 @@ import (
 func TestCandidateSupersessionRequiresPositiveConfigurationEvidence(t *testing.T) {
 	stage := edgeCandidateStageReceipt{GroupID: "edge-group-test", AuthoritySequence: 12, CurrentPublicationSequence: 10, CandidateEpoch: 13, CurrentRecoveryEpoch: 2, CandidateBundleGeneration: "old-config"}
 	status := edgeCandidateStageStatus{GroupID: stage.GroupID, Ready: true, ServingHealthy: true, LKGState: "current", PublicationDecision: "published", AuthoritySequence: 14, CurrentPublicationSequence: 14, RecoveryEpoch: 2, BundleGeneration: "new-config", PublishedBundleDigest: "sha256:" + strings.Repeat("a", 64)}
-	if !edgeCandidateSupersededByPublication(status, stage) {
-		t.Fatal("proven supersession not recognized")
-	}
+	testkit.Require(t, edgeCandidateSupersededByPublication(status, stage), "proven supersession not recognized")
 	for name, mutate := range map[string]func(*edgeCandidateStageStatus){
 		"missing candidate alone": func(s *edgeCandidateStageStatus) { s.BundleGeneration = stage.CandidateBundleGeneration },
 		"other group":             func(s *edgeCandidateStageStatus) { s.GroupID = "edge-group-other" },
@@ -39,9 +38,7 @@ func TestCandidateSupersessionRequiresPositiveConfigurationEvidence(t *testing.T
 		t.Run(name, func(t *testing.T) {
 			changed := status
 			mutate(&changed)
-			if edgeCandidateSupersededByPublication(changed, stage) {
-				t.Fatal("unproven supersession accepted")
-			}
+			testkit.Require(t, !edgeCandidateSupersededByPublication(changed, stage), "unproven supersession accepted")
 		})
 	}
 }
@@ -55,9 +52,7 @@ func TestCommittedCandidateAcceptsNewConfigurationWithExactCodeAndFreshFacts(t *
 	check := func(p edgeGroupPod, c releaseguardian.CurrentAuthority) bool {
 		return edgeCommittedCandidateCohortReady(map[string]edgeGroupPod{"node": p}, target, stage, c, 1, now)
 	}
-	if !check(pod, current) {
-		t.Fatal("exact committed code rejected after independent config change")
-	}
+	testkit.Require(t, check(pod, current), "exact committed code rejected after independent config change")
 	for name, mutate := range map[string]func(*edgeGroupPod){
 		"wrong code":  func(p *edgeGroupPod) { p.SourceCommit = strings.Repeat("7", 40) },
 		"wrong image": func(p *edgeGroupPod) { p.ImageRef = "registry/image@sha256:" + strings.Repeat("7", 64) },
@@ -76,15 +71,11 @@ func TestCommittedCandidateAcceptsNewConfigurationWithExactCodeAndFreshFacts(t *
 		t.Run(name, func(t *testing.T) {
 			p := pod
 			mutate(&p)
-			if check(p, current) {
-				t.Fatal("unbound committed fact accepted")
-			}
+			testkit.Require(t, !check(p, current), "unbound committed fact accepted")
 		})
 	}
 	current.CurrentRecordDigest = "sha256:" + strings.Repeat("8", 64)
-	if check(pod, current) {
-		t.Fatal("unrelated committed release accepted")
-	}
+	testkit.Require(t, !check(pod, current), "unrelated committed release accepted")
 }
 
 func restagingFixture(t *testing.T) (*fakeEdgeGroupRuntime, declarativerelease.PlanRelease, declarativerelease.EdgeGroupABTransition, declarativerelease.TargetIdentity, edgeGroupABPlan) {
@@ -167,9 +158,7 @@ func TestCodeReleaseRestagingIsBoundedAndRejectsChangedAuthority(t *testing.T) {
 				if call == "stage:b" {
 					stages++
 				}
-				if call == "wait-front:b" {
-					t.Fatal("failed restaging reached traffic switch")
-				}
+				testkit.Require(t, call != "wait-front:b", "failed restaging reached traffic switch")
 			}
 			if stages != wantStages || len(r.requests) != 0 {
 				t.Fatal("unbounded or unsafe restaging", r.calls)
@@ -181,17 +170,13 @@ func TestCodeReleaseRestagingIsBoundedAndRejectsChangedAuthority(t *testing.T) {
 func TestWaitCurrentAuthorityReadsSupersessionWithoutWritingTraffic(t *testing.T) {
 	old := edgeTargetFixture("1", "a")
 	current := releaseguardian.CurrentAuthority{APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.CurrentAuthorityKind, GroupID: "edge-group-test", CurrentRecordDigest: "sha256:" + strings.Repeat("a", 64), CurrentWorkerSlot: releaseguardian.AuthoritySlotA, AuthorityEpoch: 1, CurrentFrontGeneration: 1, CurrentBundleGeneration: "old-config.p10.r2", CurrentWorkerSourceSHA: old.ConfigSHA, CurrentWorkerImageDigest: digestFromTarget(t, old)}
-	if err := current.Validate(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, current.Validate())
 	raw, _ := json.Marshal(current)
 	object := &unstructured.Unstructured{Object: map[string]interface{}{"apiVersion": "v1", "kind": "ConfigMap", "metadata": map[string]interface{}{"name": "fugue-current-authority-edge-group-test", "namespace": "test-system", "uid": "current-uid", "resourceVersion": "1"}, "data": map[string]interface{}{"authority.json": string(raw)}}}
 	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), object)
 	status := edgeCandidateStageStatus{GroupID: current.GroupID, Ready: true, ServingHealthy: true, AuthoritySequence: 14, CurrentPublicationSequence: 14, RecoveryEpoch: 2, LKGState: "current", PublicationDecision: "published", BundleGeneration: "new-config", PublishedBundleDigest: "sha256:" + strings.Repeat("b", 64)}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
-			t.Error("progress observation attempted a mutation")
-		}
+		testkit.Check(t, r.Method == http.MethodGet, "progress observation attempted a mutation")
 		json.NewEncoder(w).Encode(status)
 	}))
 	defer server.Close()
@@ -224,9 +209,7 @@ func TestWaitCurrentAuthorityReadsSupersessionWithoutWritingTraffic(t *testing.T
 			})
 			observer := r
 			observer.client = c
-			if observer.candidateConfigurationAdvanced(context.Background(), stage) {
-				t.Fatal("configuration advancement retired an in-flight or committed code transaction")
-			}
+			testkit.Require(t, !observer.candidateConfigurationAdvanced(context.Background(), stage), "configuration advancement retired an in-flight or committed code transaction")
 			for _, action := range c.Actions() {
 				if action.GetVerb() != "get" {
 					t.Fatal("transaction observation mutated authority", action.GetVerb())
@@ -247,9 +230,7 @@ func TestWaitCurrentAuthorityReadsSupersessionWithoutWritingTraffic(t *testing.T
 		committed.CurrentWorkerSourceSHA, committed.CurrentWorkerImageDigest = staged.WorkerSourceSHA, staged.WorkerImageDigest
 		committed.CurrentFrontGeneration, committed.CurrentBundleGeneration = 2, "old-config.p13.r2"
 		committed.AuthorityEpoch++
-		if err := committed.Validate(); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, committed.Validate())
 		currentReads := 0
 		c := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), object.DeepCopy())
 		c.PrependReactor("get", "configmaps", func(action ktesting.Action) (bool, runtime.Object, error) {
@@ -273,9 +254,7 @@ func TestWaitCurrentAuthorityReadsSupersessionWithoutWritingTraffic(t *testing.T
 		if err := observer.WaitCurrentAuthority(context.Background(), staged); err != nil {
 			t.Fatalf("in-flight exact commit became a restage/rollback error: %v", err)
 		}
-		if currentReads != 2 {
-			t.Fatalf("expected fresh observation of exact commit, got %d reads", currentReads)
-		}
+		testkit.Requiref(t, currentReads == 2, "expected fresh observation of exact commit, got %d reads", currentReads)
 		for _, action := range c.Actions() {
 			if action.GetVerb() != "get" {
 				t.Fatal("commit observation mutated authority", action.GetVerb())

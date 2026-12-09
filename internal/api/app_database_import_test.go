@@ -15,6 +15,7 @@ import (
 	"fugue/internal/appdbimport"
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestImportAppDatabaseCreatesPendingJob(t *testing.T) {
@@ -45,12 +46,8 @@ func TestImportAppDatabaseCreatesPendingJob(t *testing.T) {
 	mustStatus(t, recorder, http.StatusAccepted)
 	var response model.AppDatabaseImportResponse
 	mustDecodeJSON(t, recorder, &response)
-	if response.Job == nil || response.Job.Status != model.OperationStatusPending || response.Job.Format != model.AppDatabaseImportFormatSQL {
-		t.Fatalf("unexpected import response: %+v", response)
-	}
-	if !response.Job.Clean || response.Job.Label != "legacy-vps" {
-		t.Fatalf("expected clean import label, got %+v", response.Job)
-	}
+	testkit.Requiref(t, !(response.Job == nil || response.Job.Status != model.OperationStatusPending || response.Job.Format != model.AppDatabaseImportFormatSQL), "unexpected import response: %+v", response)
+	testkit.Requiref(t, !(!response.Job.Clean || response.Job.Label != "legacy-vps"), "expected clean import label, got %+v", response.Job)
 	upload, dumpBytes, err := stateStore.GetSourceUploadArchive(response.Job.SourceUploadID)
 	mustNoErr(t, err)
 	if upload.Filename != "dump.sql" || string(dumpBytes) != "select 1;" {
@@ -105,9 +102,7 @@ func TestImportAppDatabaseReturnsStableConflictBeforeReadingDumpWhenManagedPostg
 			}
 			jobs, err := stateStore.ListAppDatabaseImportJobs(app.ID)
 			mustNoErr(t, err)
-			if len(jobs) != 0 {
-				t.Fatalf("blocked request created jobs: %+v", jobs)
-			}
+			testkit.Requiref(t, len(jobs) == 0, "blocked request created jobs: %+v", jobs)
 		})
 	}
 }
@@ -140,9 +135,7 @@ func TestRetryAppDatabaseImportReturnsStableConflictWhenManagedPostgresSuspended
 	}
 	jobs, err := stateStore.ListAppDatabaseImportJobs(app.ID)
 	mustNoErr(t, err)
-	if len(jobs) != 1 {
-		t.Fatalf("blocked retry created another job: %+v", jobs)
-	}
+	testkit.Requiref(t, len(jobs) == 1, "blocked retry created another job: %+v", jobs)
 }
 
 func TestValidateAppDatabaseImportRunnableRejectsSuspendedManagedPostgres(t *testing.T) {
@@ -150,9 +143,7 @@ func TestValidateAppDatabaseImportRunnableRejectsSuspendedManagedPostgres(t *tes
 	completeManagedPostgresLifecycleForTest(t, stateStore, app, service, model.OperationTypeDatabaseSuspend)
 
 	err := stateStore.ValidateAppDatabaseImportRunnable(app.ID)
-	if !errors.Is(err, store.ErrManagedPostgresDatabaseImportConflict) {
-		t.Fatalf("validate database import: %v, want managed postgres import conflict", err)
-	}
+	testkit.Requiref(t, errors.Is(err, store.ErrManagedPostgresDatabaseImportConflict), "validate database import: %v, want managed postgres import conflict", err)
 }
 
 func TestCreateAppDatabaseImportJobRaceDiscardsUnpublishedUpload(t *testing.T) {
@@ -177,17 +168,13 @@ func TestCreateAppDatabaseImportJobRaceDiscardsUnpublishedUpload(t *testing.T) {
 		Format:               model.AppDatabaseImportFormatSQL,
 		Status:               model.OperationStatusPending,
 	})
-	if !errors.Is(err, store.ErrManagedPostgresDatabaseImportConflict) {
-		t.Fatalf("create job race error = %v, want managed postgres import conflict", err)
-	}
+	testkit.Requiref(t, errors.Is(err, store.ErrManagedPostgresDatabaseImportConflict), "create job race error = %v, want managed postgres import conflict", err)
 	if _, _, err := stateStore.GetSourceUploadArchive(upload.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("unpublished race upload was not discarded: %v", err)
 	}
 	jobs, err := stateStore.ListAppDatabaseImportJobs(app.ID)
 	mustNoErr(t, err)
-	if len(jobs) != 0 {
-		t.Fatalf("failed create race published a job: %+v", jobs)
-	}
+	testkit.Requiref(t, len(jobs) == 0, "failed create race published a job: %+v", jobs)
 }
 
 func TestBackingServiceLifecycleBusyConflictsReturnDirectionSpecificMessages(t *testing.T) {
@@ -220,9 +207,7 @@ func TestBackingServiceLifecycleBusyConflictsReturnDirectionSpecificMessages(t *
 				Error string `json:"error"`
 			}
 			mustDecodeJSON(t, recorder, &response)
-			if response.Error != testCase.wantMessage {
-				t.Fatalf("error = %q, want %q", response.Error, testCase.wantMessage)
-			}
+			testkit.Requiref(t, response.Error == testCase.wantMessage, "error = %q, want %q", response.Error, testCase.wantMessage)
 			if got := lifecycleStoreErrorResult(testCase.err); got != testCase.wantAudit {
 				t.Fatalf("audit result = %q, want %q", got, testCase.wantAudit)
 			}
@@ -395,9 +380,7 @@ func TestImportAppDatabaseRejectsInvalidMediaTypeAndMultipartInventory(t *testin
 
 	jobs, err := stateStore.ListAppDatabaseImportJobs(app.ID)
 	mustNoErr(t, err)
-	if len(jobs) != 0 {
-		t.Fatalf("invalid requests created import jobs: %+v", jobs)
-	}
+	testkit.Requiref(t, len(jobs) == 0, "invalid requests created import jobs: %+v", jobs)
 }
 
 func TestImportAppDatabaseEnforcesRequestAndEnvelopeLimits(t *testing.T) {
@@ -456,9 +439,7 @@ func TestDatabaseImportDumpAndGzipHelpersEnforceHardLimits(t *testing.T) {
 		t.Fatalf("gzip expansion error = %v", err)
 	}
 	expanded, err := appdbimport.ExpandDump(compressed.Bytes(), "dump.sql.gz", 10)
-	if err != nil || string(expanded) != "0123456789" {
-		t.Fatalf("bounded gzip expansion = %q err=%v", expanded, err)
-	}
+	testkit.Requiref(t, !(err != nil || string(expanded) != "0123456789"), "bounded gzip expansion = %q err=%v", expanded, err)
 }
 
 func TestAppDatabaseAccessGrantCanBeCreatedAndRevoked(t *testing.T) {
@@ -482,9 +463,7 @@ func TestAppDatabaseAccessGrantCanBeCreatedAndRevoked(t *testing.T) {
 	mustStatus(t, create, http.StatusCreated)
 	var createResponse model.AppDatabaseAccessGrantCreateResponse
 	mustDecodeJSON(t, create, &createResponse)
-	if createResponse.Secret == "" || createResponse.Grant.ID == "" || createResponse.Grant.TokenHash != "" {
-		t.Fatalf("unexpected create response: %+v", createResponse)
-	}
+	testkit.Requiref(t, !(createResponse.Secret == "" || createResponse.Grant.ID == "" || createResponse.Grant.TokenHash != ""), "unexpected create response: %+v", createResponse)
 	if _, err := stateStore.AuthenticateAppDatabaseAccessGrant(app.ID, createResponse.Grant.ID, createResponse.Secret); err != nil {
 		t.Fatalf("authenticate access grant: %v", err)
 	}

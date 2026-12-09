@@ -3,6 +3,7 @@ package inputarchive
 import (
 	"context"
 	"errors"
+	"fugue/internal/testkit"
 	"reflect"
 	"testing"
 )
@@ -32,14 +33,10 @@ func TestHotObligationPathsKeepSharedCyclicAndUnresolvedParents(t *testing.T) {
 	var paths []HotObligationPath
 	emit := func(path HotObligationPath) error { paths = append(paths, path); return nil }
 	complete, err := TraceHotObligationPaths(t.Context(), roots, nodes, []HotReference{missing}, 8, emit)
-	if err != nil || !complete || len(paths) != 2 || paths[0].RootIndex != 0 || paths[1].RootIndex != 1 || paths[0].DeclaredHashesMatch || len(paths[0].References) != 3 || len(paths[1].References) != 2 {
-		t.Fatal("known missing-target parents lost or mistaken for verification", paths, complete, err)
-	}
+	testkit.Require(t, !(err != nil || !complete || len(paths) != 2 || paths[0].RootIndex != 0 || paths[1].RootIndex != 1 || paths[0].DeclaredHashesMatch || len(paths[0].References) != 3 || len(paths[1].References) != 2), "known missing-target parents lost or mistaken for verification", paths, complete, err)
 	paths = nil
 	complete, err = TraceHotObligationPaths(t.Context(), roots, nodes, []HotReference{missing}, 1, emit)
-	if err == nil || complete {
-		t.Fatal("binding bound produced a complete diagnostic")
-	}
+	testkit.Require(t, !(err == nil || complete), "binding bound produced a complete diagnostic")
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if complete, err = TraceHotObligationPaths(ctx, roots, nodes, []HotReference{missing}, 8, emit); complete || !errors.Is(err, context.Canceled) {
@@ -63,9 +60,7 @@ func TestHotClosureDiagnosticPreservesFailedEdgesWithoutChangingProof(t *testing
 		return out, nil
 	}
 	plain, err := PlanHotClosureBatched(t.Context(), roots, hotFixtureBudget(), resolve)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	var observed []HotNode
 	withDiagnostics, err := PlanHotClosureBatchedDiagnostic(t.Context(), roots, hotFixtureBudget(), resolve, nil, func(node HotNode) error {
 		observed = append(observed, node)
@@ -74,9 +69,7 @@ func TestHotClosureDiagnosticPreservesFailedEdgesWithoutChangingProof(t *testing
 		}
 		return nil
 	})
-	if err != nil || !reflect.DeepEqual(plain, withDiagnostics) || len(observed) != 2 {
-		t.Fatal("observer changed proof", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(plain, withDiagnostics) || len(observed) != 2), "observer changed proof", err)
 	failing := func(ctx context.Context, refs []HotReference) (map[HotReference]HotNode, error) {
 		if refs[0] == child {
 			return nil, errors.New("private resolver details")
@@ -85,7 +78,5 @@ func TestHotClosureDiagnosticPreservesFailedEdgesWithoutChangingProof(t *testing
 	}
 	observed = nil
 	refused, err := PlanHotClosureBatchedDiagnostic(t.Context(), roots, hotFixtureBudget(), failing, nil, func(node HotNode) error { observed = append(observed, node); return nil })
-	if err == nil || refused.MetadataComplete || refused.PlanSHA256 != "" || len(observed) != 1 || observed[0].References[0] != child {
-		t.Fatal("refusal lost known edge or yielded proof", refused, observed, err)
-	}
+	testkit.Require(t, !(err == nil || refused.MetadataComplete || refused.PlanSHA256 != "" || len(observed) != 1 || observed[0].References[0] != child), "refusal lost known edge or yielded proof", refused, observed, err)
 }

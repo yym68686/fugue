@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/cli/viewmodel"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestBuildAppOverviewViewModels(t *testing.T) {
@@ -28,13 +29,9 @@ func TestBuildAppOverviewViewModels(t *testing.T) {
 	}
 
 	health := buildAppOverviewHealthView(snapshot)
-	if health.State.Kind != viewmodel.StateReady || health.Name != "web" || health.Operations.ActiveCount != 1 {
-		t.Fatalf("unexpected health view %+v", health)
-	}
+	testkit.Requiref(t, !(health.State.Kind != viewmodel.StateReady || health.Name != "web" || health.Operations.ActiveCount != 1), "unexpected health view %+v", health)
 	diagnosis := buildAppOverviewDiagnosisEvidenceView(snapshot.Diagnosis)
-	if diagnosis.State.Kind != viewmodel.StateReady || diagnosis.Category != "deploy-runtime-failed" || diagnosis.Tone != viewmodel.ToneDanger {
-		t.Fatalf("unexpected diagnosis view %+v", diagnosis)
-	}
+	testkit.Requiref(t, !(diagnosis.State.Kind != viewmodel.StateReady || diagnosis.Category != "deploy-runtime-failed" || diagnosis.Tone != viewmodel.ToneDanger), "unexpected diagnosis view %+v", diagnosis)
 }
 
 func TestBuildAppDiagnosisEvidenceView(t *testing.T) {
@@ -50,9 +47,7 @@ func TestBuildAppDiagnosisEvidenceView(t *testing.T) {
 		ImplicatedNode: "node-a",
 		Evidence:       []string{"node affinity conflict"},
 	})
-	if view.State.Kind != viewmodel.StateReady || view.Component != "app" || view.Scope != "tenant-123" || len(view.Evidence) != 1 {
-		t.Fatalf("unexpected app diagnosis evidence view %+v", view)
-	}
+	testkit.Requiref(t, !(view.State.Kind != viewmodel.StateReady || view.Component != "app" || view.Scope != "tenant-123" || len(view.Evidence) != 1), "unexpected app diagnosis evidence view %+v", view)
 }
 
 func TestBuildProjectStatusViewModels(t *testing.T) {
@@ -75,13 +70,9 @@ func TestBuildProjectStatusViewModels(t *testing.T) {
 		Deletes: []projectDeleteStatus{{AppID: "app_old", AppName: "old", OperationID: "op_delete", Status: model.OperationStatusPending, Summary: "delete queued"}},
 	}
 	stages := buildProjectStatusServiceStageViews(status)
-	if len(stages) != 1 || stages[0].Name != "web" || stages[0].Tone != viewmodel.ToneDanger {
-		t.Fatalf("unexpected service stage views %+v", stages)
-	}
+	testkit.Requiref(t, !(len(stages) != 1 || stages[0].Name != "web" || stages[0].Tone != viewmodel.ToneDanger), "unexpected service stage views %+v", stages)
 	evidence := buildProjectStatusDiagnosisEvidenceViews(status)
-	if len(evidence) != 2 || evidence[0].Scope != "web" || evidence[1].Scope != "old" {
-		t.Fatalf("unexpected project diagnosis evidence %+v", evidence)
-	}
+	testkit.Requiref(t, !(len(evidence) != 2 || evidence[0].Scope != "web" || evidence[1].Scope != "old"), "unexpected project diagnosis evidence %+v", evidence)
 }
 
 func TestBuildProjectOverviewWorkbenchView(t *testing.T) {
@@ -93,9 +84,7 @@ func TestBuildProjectOverviewWorkbenchView(t *testing.T) {
 		Operations: []model.Operation{{ID: "op_deploy", AppID: "app_123", Type: model.OperationTypeDeploy, Status: model.OperationStatusCompleted, CreatedAt: time.Now()}},
 	}
 	view := buildProjectOverviewWorkbenchView(detail, []model.BackingService{{ID: "svc_123", ProjectID: "project_123", Name: "web-db", Type: "postgres", Status: "ready"}})
-	if view.State.Kind != viewmodel.StateReady || view.Name != "production" || view.AppCount != 1 || view.ServiceCount != 1 || view.OperationCount != 1 {
-		t.Fatalf("unexpected project workbench view %+v", view)
-	}
+	testkit.Requiref(t, !(view.State.Kind != viewmodel.StateReady || view.Name != "production" || view.AppCount != 1 || view.ServiceCount != 1 || view.OperationCount != 1), "unexpected project workbench view %+v", view)
 }
 
 func TestViewModelForError(t *testing.T) {

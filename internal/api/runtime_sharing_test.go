@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestRuntimeSharingGrantExposesRuntimeAndNodeToGrantee(t *testing.T) {
@@ -34,9 +35,7 @@ func TestRuntimeSharingGrantExposesRuntimeAndNodeToGrantee(t *testing.T) {
 		Grant model.RuntimeAccessGrant `json:"grant"`
 	}
 	mustDecodeJSON(t, recorder, &grantResponse)
-	if grantResponse.Grant.RuntimeID != runtimeObj.ID || grantResponse.Grant.TenantID != grantee.ID {
-		t.Fatalf("unexpected grant response: %+v", grantResponse.Grant)
-	}
+	testkit.Requiref(t, !(grantResponse.Grant.RuntimeID != runtimeObj.ID || grantResponse.Grant.TenantID != grantee.ID), "unexpected grant response: %+v", grantResponse.Grant)
 
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/runtimes/"+runtimeObj.ID+"/sharing", ownerKey, nil, http.StatusOK)
 	var sharingResponse struct {
@@ -44,9 +43,7 @@ func TestRuntimeSharingGrantExposesRuntimeAndNodeToGrantee(t *testing.T) {
 		Grants  []model.RuntimeAccessGrant `json:"grants"`
 	}
 	mustDecodeJSON(t, recorder, &sharingResponse)
-	if sharingResponse.Runtime.ID != runtimeObj.ID || len(sharingResponse.Grants) != 1 {
-		t.Fatalf("unexpected sharing response: %+v", sharingResponse)
-	}
+	testkit.Requiref(t, !(sharingResponse.Runtime.ID != runtimeObj.ID || len(sharingResponse.Grants) != 1), "unexpected sharing response: %+v", sharingResponse)
 
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/runtimes/"+runtimeObj.ID+"/sharing", granteeKey, nil, http.StatusForbidden)
 
@@ -58,9 +55,7 @@ func TestRuntimeSharingGrantExposesRuntimeAndNodeToGrantee(t *testing.T) {
 		Removed bool `json:"removed"`
 	}
 	mustDecodeJSON(t, recorder, &revokeResponse)
-	if !revokeResponse.Removed {
-		t.Fatal("expected revoke response to remove grant")
-	}
+	testkit.Require(t, revokeResponse.Removed, "expected revoke response to remove grant")
 
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/runtimes/"+runtimeObj.ID, granteeKey, nil, http.StatusForbidden)
 }
@@ -149,9 +144,7 @@ func TestSetRuntimeAccessModeRequiresPlatformAdmin(t *testing.T) {
 		Runtime model.Runtime `json:"runtime"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.Runtime.AccessMode != model.RuntimeAccessModePlatformShared {
-		t.Fatalf("expected platform-shared access mode, got %q", response.Runtime.AccessMode)
-	}
+	testkit.Requiref(t, response.Runtime.AccessMode == model.RuntimeAccessModePlatformShared, "expected platform-shared access mode, got %q", response.Runtime.AccessMode)
 
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/runtimes/"+runtimeObj.ID, consumerKey, nil, http.StatusOK)
 }
@@ -180,9 +173,7 @@ func TestRuntimeOwnerCanSetPublicAccessAndOffer(t *testing.T) {
 		Runtime model.Runtime `json:"runtime"`
 	}
 	mustDecodeJSON(t, recorder, &accessModeResponse)
-	if accessModeResponse.Runtime.AccessMode != model.RuntimeAccessModePublic {
-		t.Fatalf("expected public access mode, got %q", accessModeResponse.Runtime.AccessMode)
-	}
+	testkit.Requiref(t, accessModeResponse.Runtime.AccessMode == model.RuntimeAccessModePublic, "expected public access mode, got %q", accessModeResponse.Runtime.AccessMode)
 
 	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/runtimes/"+runtimeObj.ID+"/public-offer", ownerKey, map[string]any{
 		"reference_bundle": map[string]any{
@@ -197,12 +188,8 @@ func TestRuntimeOwnerCanSetPublicAccessAndOffer(t *testing.T) {
 		Runtime model.Runtime `json:"runtime"`
 	}
 	mustDecodeJSON(t, recorder, &offerResponse)
-	if offerResponse.Runtime.PublicOffer == nil {
-		t.Fatal("expected runtime public offer in response")
-	}
-	if offerResponse.Runtime.PublicOffer.ReferenceMonthlyPriceMicroCents != 400*int64(1_000_000) {
-		t.Fatalf("unexpected public offer monthly price: %+v", offerResponse.Runtime.PublicOffer)
-	}
+	testkit.Require(t, offerResponse.Runtime.PublicOffer != nil, "expected runtime public offer in response")
+	testkit.Requiref(t, offerResponse.Runtime.PublicOffer.ReferenceMonthlyPriceMicroCents == 400*int64(1_000_000), "unexpected public offer monthly price: %+v", offerResponse.Runtime.PublicOffer)
 
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/runtimes/"+runtimeObj.ID, consumerKey, nil, http.StatusOK)
 }

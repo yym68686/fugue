@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"strings"
 	"sync"
 	"testing"
@@ -32,31 +33,23 @@ func TestDNSValidationCacheBoundedAndConcurrent(t *testing.T) {
 }
 
 func TestDNSCellPublicationCacheCapacityAndEviction(t *testing.T) {
-	if dnsCellPublicationValidations.capacity != 0 || dnsCellPublicationInspectionValidations.capacity != dnsCellPublicationValidationLimit {
-		t.Fatal("inspection capacity changed the ordinary serving cache")
-	}
+	testkit.Require(t, !(dnsCellPublicationValidations.capacity != 0 || dnsCellPublicationInspectionValidations.capacity != dnsCellPublicationValidationLimit), "inspection capacity changed the ordinary serving cache")
 	var keys [2048][32]byte
 	cache := dnsValidationCache{capacity: dnsCellPublicationValidationLimit}
 	for i := range keys {
 		keys[i] = sha256.Sum256([]byte(fmt.Sprint(i)))
 		cache.remember(keys[i])
 	}
-	if len(cache.keys) != dnsCellPublicationValidationLimit || len(cache.ring) != dnsCellPublicationValidationLimit {
-		t.Fatal("publication fingerprint cache exceeded its bound")
-	}
+	testkit.Require(t, !(len(cache.keys) != dnsCellPublicationValidationLimit || len(cache.ring) != dnsCellPublicationValidationLimit), "publication fingerprint cache exceeded its bound")
 	for i, key := range keys {
-		if cache.contains(key) != (i >= len(keys)-dnsCellPublicationValidationLimit) {
-			t.Fatal("FIFO eviction changed", i)
-		}
+		testkit.Require(t, cache.contains(key) == (i >= len(keys)-dnsCellPublicationValidationLimit), "FIFO eviction changed", i)
 	}
 	for _, capacity := range []int{-1, 0, dnsCellPublicationValidationLimit + 1} {
 		cache := dnsValidationCache{capacity: capacity}
 		for _, key := range keys[:128] {
 			cache.remember(key)
 		}
-		if len(cache.keys) != 64 || len(cache.ring) != 64 {
-			t.Fatal("invalid capacity exceeded the default bound", capacity)
-		}
+		testkit.Require(t, !(len(cache.keys) != 64 || len(cache.ring) != 64), "invalid capacity exceeded the default bound", capacity)
 	}
 }
 
@@ -77,20 +70,14 @@ func TestDNSFingerprintDoesNotInvokeCustomMarshalers(t *testing.T) {
 func TestExportedDNSConfigurationFingerprintKeepsFullInputBoundary(t *testing.T) {
 	a := model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle, ID: "artifact", ContentHash: "claimed", Content: map[string]any{"padding": strings.Repeat("x", 20<<10)}}
 	first, ok := DNSConfigurationValidationFingerprint(a)
-	if !ok {
-		t.Fatal("native large input not fingerprinted")
-	}
+	testkit.Require(t, ok, "native large input not fingerprinted")
 	a.Content["padding"] = strings.Repeat("y", 20<<10)
 	second, ok := DNSConfigurationValidationFingerprint(a)
-	if !ok || first == second {
-		t.Fatal("claimed digest hid actual content change")
-	}
+	testkit.Require(t, !(!ok || first == second), "claimed digest hid actual content change")
 	a.Content["padding"] = strings.Repeat("x", 20<<10)
 	a.Metadata = map[string]string{"intent_digest": "changed"}
 	third, ok := DNSConfigurationValidationFingerprint(a)
-	if !ok || first == third {
-		t.Fatal("envelope omitted from input fingerprint")
-	}
+	testkit.Require(t, !(!ok || first == third), "envelope omitted from input fingerprint")
 	calls := 0
 	a.Content["custom"] = countedDNSPlanJSON{raw: []byte(`{}`), calls: &calls}
 	if _, ok := DNSConfigurationValidationFingerprint(a); ok || calls != 0 {

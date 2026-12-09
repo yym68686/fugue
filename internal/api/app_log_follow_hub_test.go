@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"fugue/internal/testkit"
 	"io"
 	"slices"
 	"testing"
@@ -186,9 +187,7 @@ func TestRuntimeLogFollowSlowViewerDrainsBeforeResume(t *testing.T) {
 	for i := range want {
 		want[i] = fmt.Sprint(i)
 	}
-	if !slices.Equal(received, want) {
-		t.Fatalf("wrong last delivered position before warning: %v", received)
-	}
+	testkit.Requiref(t, slices.Equal(received, want), "wrong last delivered position before warning: %v", received)
 }
 
 func TestRuntimeLogFollowDoesNotJoinWithIncompletePrefix(t *testing.T) {

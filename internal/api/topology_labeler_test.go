@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,9 +12,7 @@ import (
 func repoRoot(t *testing.T) string {
 	t.Helper()
 	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("resolve test file path")
-	}
+	testkit.Require(t, ok, "resolve test file path")
 	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", ".."))
 }
 
@@ -22,7 +21,5 @@ func TestTopologyLabelerTemplateDoesNotManageSharedPoolMembership(t *testing.T) 
 	path := filepath.Join(repoRoot(t), "deploy", "helm", "fugue", "templates", "topology-labeler-daemonset.yaml")
 	data, err := os.ReadFile(path)
 	mustNoErr(t, err)
-	if strings.Contains(string(data), "fugue.io/shared-pool") {
-		t.Fatalf("expected topology labeler template to leave shared-pool membership to policy/runtime reconciliation: %s", path)
-	}
+	testkit.Requiref(t, !strings.Contains(string(data), "fugue.io/shared-pool"), "expected topology labeler template to leave shared-pool membership to policy/runtime reconciliation: %s", path)
 }

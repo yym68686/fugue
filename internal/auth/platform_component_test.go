@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
+	"fugue/internal/testkit"
 )
 
 func TestRequirePlatformComponentBindsVerifiedClaims(t *testing.T) {
@@ -23,22 +24,16 @@ func TestRequirePlatformComponentBindsVerifiedClaims(t *testing.T) {
 		ScopeKey:      "global",
 		ArtifactKinds: []string{model.PlatformArtifactKindEdgeRouteBundle},
 	}, now, time.Minute)
-	if err != nil {
-		t.Fatalf("issue platform component identity: %v", err)
-	}
+	testkit.NoErrf(t, err, "issue platform component identity: %v", err)
 
 	authenticator := &Authenticator{PlatformComponentIdentityKeyring: keyring}
 	handler := authenticator.RequirePlatformComponent(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		claims, ok := PlatformComponentIdentityFromContext(r.Context())
-		if !ok {
-			t.Fatal("verified platform component claims are missing from context")
-		}
-		if claims.CredentialID != "edge-credential-1" ||
+		testkit.Require(t, ok, "verified platform component claims are missing from context")
+		testkit.Requiref(t, !(claims.CredentialID != "edge-credential-1" ||
 			claims.Component != model.PlatformConsumerComponentEdgeWorker ||
 			claims.NodeID != "edge-node-1" ||
-			claims.ScopeKey != "global" {
-			t.Fatalf("unexpected platform component claims: %+v", claims)
-		}
+			claims.ScopeKey != "global"), "unexpected platform component claims: %+v", claims)
 		w.WriteHeader(http.StatusNoContent)
 	}))
 
@@ -66,9 +61,7 @@ func TestRequirePlatformComponentRejectsOtherBearerCredentials(t *testing.T) {
 		}
 		recorder := httptest.NewRecorder()
 		handler.ServeHTTP(recorder, req)
-		if recorder.Code != http.StatusUnauthorized {
-			t.Fatalf("token %q: expected status %d, got %d", token, http.StatusUnauthorized, recorder.Code)
-		}
+		testkit.Requiref(t, recorder.Code == http.StatusUnauthorized, "token %q: expected status %d, got %d", token, http.StatusUnauthorized, recorder.Code)
 		if contentType := recorder.Header().Get("Content-Type"); contentType != "application/json" {
 			t.Fatalf("token %q: expected JSON error response, got content type %q", token, contentType)
 		}
@@ -79,9 +72,7 @@ func TestRequirePlatformComponentRejectsOtherBearerCredentials(t *testing.T) {
 		if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
 			t.Fatalf("token %q: decode JSON error response: %v", token, err)
 		}
-		if response.Error != "unauthorized" || response.Code != "auth_required" {
-			t.Fatalf("token %q: unexpected JSON error response: %+v", token, response)
-		}
+		testkit.Requiref(t, !(response.Error != "unauthorized" || response.Code != "auth_required"), "token %q: unexpected JSON error response: %+v", token, response)
 	}
 }
 
@@ -95,9 +86,7 @@ func TestRequirePlatformComponentIsFailClosedWithoutKeyring(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer fugue_pc_v1.invalid.invalid.invalid")
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, req)
-	if recorder.Code != http.StatusUnauthorized {
-		t.Fatalf("expected status %d, got %d", http.StatusUnauthorized, recorder.Code)
-	}
+	testkit.Requiref(t, recorder.Code == http.StatusUnauthorized, "expected status %d, got %d", http.StatusUnauthorized, recorder.Code)
 }
 
 func TestEdgeRouteIntentKeyringCannotAuthenticateTheGeneralComponentSurface(t *testing.T) {
@@ -110,9 +99,7 @@ func TestEdgeRouteIntentKeyringCannotAuthenticateTheGeneralComponentSurface(t *t
 		CredentialID: "edge-control-route-intent-reader", Component: model.PlatformConsumerComponentEdgeControl,
 		NodeID: "edge-group-test", ScopeKey: "global", ArtifactKinds: []string{model.PlatformArtifactKindEdgeRouteIntent},
 	}, now, time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	authenticator := &Authenticator{PlatformComponentIdentityKeyring: generalKeyring, EdgeRouteIntentIdentityKeyring: routeKeyring}
 	request := func(handler http.Handler) int {
 		req := httptest.NewRequest(http.MethodGet, "/", nil)

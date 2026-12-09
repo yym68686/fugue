@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"fugue/internal/livediagnostics"
+	"fugue/internal/testkit"
 )
 
 func TestSchedulerPairsExcludeBlockedTimeAndSortCrossCPUCaptures(t *testing.T) {
@@ -27,28 +28,18 @@ func TestSchedulerPairsExcludeBlockedTimeAndSortCrossCPUCaptures(t *testing.T) {
 		t.Fatalf("capture decode: %d %d %d %v", len(events), lost, invalid, cut)
 	}
 	out := schedulerLatencies(events, map[int]schedulerThread{42: {PID: 40, Start: "1"}})
-	if out["completed_pairs"] != 2 || out["sum_thread_wait_ns"] != int64(8000000) || out["max_wait_ns"] != int64(5000000) || out["p50_wait_ns"] != int64(3000000) || out["p95_wait_ns"] != int64(5000000) || out["conflicting_transitions"] != 0 {
-		t.Fatalf("blocked time or another thread entered runqueue time: %+v", out)
-	}
+	testkit.Requiref(t, !(out["completed_pairs"] != 2 || out["sum_thread_wait_ns"] != int64(8000000) || out["max_wait_ns"] != int64(5000000) || out["p50_wait_ns"] != int64(3000000) || out["p95_wait_ns"] != int64(5000000) || out["conflicting_transitions"] != 0), "blocked time or another thread entered runqueue time: %+v", out)
 	pairs := out["longest_pairs"].([]schedulerPair)
-	if pairs[0].Reason != "preemption" || pairs[1].Reason != "wakeup" || pairs[0].PID != 40 {
-		t.Fatalf("lost provenance: %+v", pairs)
-	}
+	testkit.Requiref(t, !(pairs[0].Reason != "preemption" || pairs[1].Reason != "wakeup" || pairs[0].PID != 40), "lost provenance: %+v", pairs)
 }
 
 func TestSchedulerUnpairedAndConflictingTransitionsAreExplicit(t *testing.T) {
 	out := schedulerLatencies([]schedulerEvent{{At: 1, Kind: "sched_switch", Next: 42}, {At: 2, Kind: "sched_wakeup", PID: 42}, {At: 3, Kind: "sched_wakeup", PID: 42}, {At: 4, Kind: "sched_switch", Next: 42}, {At: 5, Kind: "sched_wakeup", PID: 42}}, map[int]schedulerThread{42: {PID: 42, Start: "1"}})
-	if out["completed_pairs"] != 1 || out["max_wait_ns"] != int64(2) || out["unpaired_switch_ins"] != 1 || out["conflicting_transitions"] != 0 || out["stale_wakeup_transitions"] != 1 || out["pending_at_end"] != 1 {
-		t.Fatalf("duplicate wakeup did not retain the conservative pair: %+v", out)
-	}
+	testkit.Requiref(t, !(out["completed_pairs"] != 1 || out["max_wait_ns"] != int64(2) || out["unpaired_switch_ins"] != 1 || out["conflicting_transitions"] != 0 || out["stale_wakeup_transitions"] != 1 || out["pending_at_end"] != 1), "duplicate wakeup did not retain the conservative pair: %+v", out)
 	examples := out["conflict_examples"].([]map[string]any)
-	if len(examples) != 0 {
-		t.Fatalf("stale duplicate was reported as a conflict: %+v", examples)
-	}
+	testkit.Requiref(t, len(examples) == 0, "stale duplicate was reported as a conflict: %+v", examples)
 	conflict := schedulerLatencies([]schedulerEvent{{At: 1, Kind: "sched_switch", Prev: 42, Runnable: true}, {At: 2, Kind: "sched_wakeup", PID: 42}}, map[int]schedulerThread{42: {PID: 42, Start: "1"}})
-	if conflict["conflicting_transitions"] != 1 || len(conflict["conflict_examples"].([]map[string]any)) != 1 {
-		t.Fatalf("true preemption/wakeup conflict was not retained: %+v", conflict)
-	}
+	testkit.Requiref(t, !(conflict["conflicting_transitions"] != 1 || len(conflict["conflict_examples"].([]map[string]any)) != 1), "true preemption/wakeup conflict was not retained: %+v", conflict)
 }
 
 func TestSchedulerStaleWakeupDoesNotHideCompletedLatencyPairs(t *testing.T) {
@@ -59,9 +50,7 @@ func TestSchedulerStaleWakeupDoesNotHideCompletedLatencyPairs(t *testing.T) {
 		{At: 7, Kind: "sched_switch", Prev: 42, Runnable: false},
 	}
 	out := schedulerLatencies(events, map[int]schedulerThread{42: {PID: 42, Start: "1"}})
-	if out["completed_pairs"] != 1 || out["max_wait_ns"] != int64(4) || out["conflicting_transitions"] != 0 || out["stale_wakeup_transitions"] != 1 {
-		t.Fatalf("stale wakeup hid a valid wait pair: %+v", out)
-	}
+	testkit.Requiref(t, !(out["completed_pairs"] != 1 || out["max_wait_ns"] != int64(4) || out["conflicting_transitions"] != 0 || out["stale_wakeup_transitions"] != 1), "stale wakeup hid a valid wait pair: %+v", out)
 }
 
 func TestSchedulerEventLimitsAndMalformedLossCannotDisappear(t *testing.T) {
@@ -71,21 +60,15 @@ func TestSchedulerEventLimitsAndMalformedLossCannotDisappear(t *testing.T) {
 		t.Fatalf("loss hidden %d %d %d %v", len(events), lost, invalid, cut)
 	}
 	_, _, _, cut = parseSchedulerEvents([]byte(strings.Repeat(valid, 32769)))
-	if !cut {
-		t.Fatal("unbounded scheduler events")
-	}
+	testkit.Require(t, cut, "unbounded scheduler events")
 }
 
 func TestSchedulerFiltersIncludeExternalWakersAndNoGlobalSettingChange(t *testing.T) {
 	args := schedulerPerfArgs(map[int]schedulerThread{42: {}, 41: {}}, 10, "/tmp/data")
 	want := []string{"record", "-a", "-e", "sched:sched_switch", "--filter", "prev_pid == 41 || next_pid == 41 || prev_pid == 42 || next_pid == 42", "-e", "sched:sched_wakeup", "--filter", "pid == 41 || pid == 42"}
-	if !reflect.DeepEqual(args[:len(want)], want) {
-		t.Fatalf("incorrect target filters %v", args)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(args[:len(want)], want), "incorrect target filters %v", args)
 	for _, arg := range args {
-		if arg == "-G" || arg == "-p" {
-			t.Fatal("external waker events would be lost")
-		}
+		testkit.Require(t, !(arg == "-G" || arg == "-p"), "external waker events would be lost")
 	}
 	if _, err := processRunqueueLatency(context.Background(), livediagnostics.ProbeRequest{DurationSeconds: 60}, Collector{CaptureSeconds: 20, IntervalSeconds: 120}); err == nil {
 		t.Fatal("capture without target permitted")
@@ -98,18 +81,12 @@ func TestSchedulerFiltersIncludeExternalWakersAndNoGlobalSettingChange(t *testin
 func TestSchedulerThreadsRejectReusedProcessAndBoundThreadSet(t *testing.T) {
 	root := t.TempDir()
 	stat := "42 (worker) S 1 2 3 4 5 6 7 8 9 10 111 222 13 14 15 16 7 18 9000 20\n"
-	if err := os.MkdirAll(filepath.Join(root, "42/task/42"), 0700); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.MkdirAll(filepath.Join(root, "42/task/42"), 0700))
 	for _, name := range []string{"42/stat", "42/task/42/stat"} {
-		if err := os.WriteFile(filepath.Join(root, name), []byte(stat), 0600); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, os.WriteFile(filepath.Join(root, name), []byte(stat), 0600))
 	}
 	threads, err := schedulerThreads(root, map[int]string{42: "9000"})
-	if err != nil || threads[42].Start != "9000" {
-		t.Fatalf("thread identity: %+v %v", threads, err)
-	}
+	testkit.Requiref(t, !(err != nil || threads[42].Start != "9000"), "thread identity: %+v %v", threads, err)
 	if _, err = schedulerThreads(root, map[int]string{42: "99"}); err == nil {
 		t.Fatal("reused PID accepted")
 	}
@@ -118,29 +95,15 @@ func TestSchedulerThreadsRejectReusedProcessAndBoundThreadSet(t *testing.T) {
 func TestSchedulerFailedRecordingStillReportsTruncation(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "perf.data")
 	f, err := os.Create(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Truncate(schedulerCaptureLimit + 1024); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Close(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
+	testkit.NoErr(t, f.Truncate(schedulerCaptureLimit+1024))
+	testkit.NoErr(t, f.Close())
 	result := map[string]any{}
 	cut, gaps := schedulerRecordingQuality(result, file, false, errors.New("signal: terminated"))
-	if !cut || result["capture_bytes"] != int64(schedulerCaptureLimit+1024) || len(gaps) != 2 {
-		t.Fatalf("failed capture hid its bound: %+v %v %v", result, cut, gaps)
-	}
-	if err := os.Truncate(file, 100); err != nil {
-		t.Fatal(err)
-	}
+	testkit.Requiref(t, !(!cut || result["capture_bytes"] != int64(schedulerCaptureLimit+1024) || len(gaps) != 2), "failed capture hid its bound: %+v %v %v", result, cut, gaps)
+	testkit.NoErr(t, os.Truncate(file, 100))
 	cut, gaps = schedulerRecordingQuality(result, file, false, nil)
-	if cut || len(gaps) != 0 {
-		t.Fatalf("complete capture degraded: %v %v", cut, gaps)
-	}
+	testkit.Requiref(t, !(cut || len(gaps) != 0), "complete capture degraded: %v %v", cut, gaps)
 	cut, gaps = schedulerRecordingQuality(result, file, true, nil)
-	if !cut || len(gaps) != 1 {
-		t.Fatal("output truncation ignored")
-	}
+	testkit.Require(t, !(!cut || len(gaps) != 1), "output truncation ignored")
 }

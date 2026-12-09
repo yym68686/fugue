@@ -12,6 +12,7 @@ import (
 	"fugue/internal/localpvsafety"
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestImageCacheInventoryAndDryRunPrunePlanAPI(t *testing.T) {
@@ -60,9 +61,7 @@ func TestImageCacheInventoryAndDryRunPrunePlanAPI(t *testing.T) {
 		Manifests []model.ImageCacheManifest      `json:"manifests"`
 	}
 	mustDecodeJSON(t, inventory, &inventoryResponse)
-	if len(inventoryResponse.Nodes) != 1 || inventoryResponse.Nodes[0].ManifestCount != 1 || len(inventoryResponse.Manifests) != 1 {
-		t.Fatalf("unexpected inventory response: %+v", inventoryResponse)
-	}
+	testkit.Requiref(t, !(len(inventoryResponse.Nodes) != 1 || inventoryResponse.Nodes[0].ManifestCount != 1 || len(inventoryResponse.Manifests) != 1), "unexpected inventory response: %+v", inventoryResponse)
 	if len(inventoryResponse.Manifests[0].ReferencedManifests) != 1 ||
 		inventoryResponse.Manifests[0].ReferencedManifests[0] != "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc" {
 		t.Fatalf("manifest graph edges were not persisted: %+v", inventoryResponse.Manifests[0])
@@ -79,18 +78,12 @@ func TestImageCacheInventoryAndDryRunPrunePlanAPI(t *testing.T) {
 		Task model.NodeUpdateTask      `json:"task"`
 	}
 	mustDecodeJSON(t, planRequest, &planResponse)
-	if planResponse.Plan.CandidateManifestCount != 1 {
-		t.Fatalf("candidate count = %d, want 1: %+v", planResponse.Plan.CandidateManifestCount, planResponse.Plan)
-	}
-	if planResponse.Task.Type != model.NodeUpdateTaskTypePruneImageCache || planResponse.Task.Payload["allow_delete"] != "false" || planResponse.Task.Payload["dry_run"] != "true" {
-		t.Fatalf("unexpected prune task: %+v", planResponse.Task)
-	}
+	testkit.Requiref(t, planResponse.Plan.CandidateManifestCount == 1, "candidate count = %d, want 1: %+v", planResponse.Plan.CandidateManifestCount, planResponse.Plan)
+	testkit.Requiref(t, !(planResponse.Task.Type != model.NodeUpdateTaskTypePruneImageCache || planResponse.Task.Payload["allow_delete"] != "false" || planResponse.Task.Payload["dry_run"] != "true"), "unexpected prune task: %+v", planResponse.Task)
 	if got, want := planResponse.Task.Payload["min_manifest_age"], planResponse.Plan.MinManifestAge; got != want || got != defaultImageCacheOrphanGracePeriod.String() {
 		t.Fatalf("prune task min_manifest_age = %q, want plan value %q", got, want)
 	}
-	if planResponse.Plan.MaxDeleteBytes != 100 || planResponse.Plan.PlannedDeleteBytes != 100 || !planResponse.Plan.BudgetExhausted || planResponse.Task.Payload["max_delete_bytes"] != "100" {
-		t.Fatalf("prune task byte-budget override was not applied consistently: plan=%+v task=%+v", planResponse.Plan, planResponse.Task)
-	}
+	testkit.Requiref(t, !(planResponse.Plan.MaxDeleteBytes != 100 || planResponse.Plan.PlannedDeleteBytes != 100 || !planResponse.Plan.BudgetExhausted || planResponse.Task.Payload["max_delete_bytes"] != "100"), "prune task byte-budget override was not applied consistently: plan=%+v task=%+v", planResponse.Plan, planResponse.Task)
 }
 
 func TestImageCacheInventoryPreservesBoundedGraphFailureEvidenceWithoutPruneCandidates(t *testing.T) {
@@ -125,13 +118,9 @@ func TestImageCacheInventoryPreservesBoundedGraphFailureEvidenceWithoutPruneCand
 		Manifests []map[string]any                `json:"manifests"`
 	}
 	mustDecodeJSON(t, inventory, &response)
-	if len(response.Nodes) != 1 || response.Nodes[0].ManifestCount != 1 || len(response.Manifests) != 1 {
-		t.Fatalf("unexpected incomplete inventory response: %+v", response)
-	}
+	testkit.Requiref(t, !(len(response.Nodes) != 1 || response.Nodes[0].ManifestCount != 1 || len(response.Manifests) != 1), "unexpected incomplete inventory response: %+v", response)
 	manifest := response.Manifests[0]
-	if manifest["graph_status"] != "incomplete" || manifest["graph_failure_reason"] != "missing_blob" {
-		t.Fatalf("graph failure evidence not preserved: %+v", manifest)
-	}
+	testkit.Requiref(t, !(manifest["graph_status"] != "incomplete" || manifest["graph_failure_reason"] != "missing_blob"), "graph failure evidence not preserved: %+v", manifest)
 	for _, field := range []string{"manifest_size_bytes", "total_blob_bytes"} {
 		if value, ok := manifest[field]; ok && value != float64(0) {
 			t.Fatalf("incomplete graph retained countable %s: %+v", field, manifest)
@@ -153,9 +142,7 @@ func TestImageCacheInventoryPreservesBoundedGraphFailureEvidenceWithoutPruneCand
 		Plan model.ImageCachePrunePlan `json:"plan"`
 	}
 	mustDecodeJSON(t, planRequest, &planResponse)
-	if planResponse.Plan.CandidateManifestCount != 0 || planResponse.Plan.PlannedDeleteBytes != 0 {
-		t.Fatalf("incomplete evidence changed prune candidates: %+v", planResponse.Plan)
-	}
+	testkit.Requiref(t, !(planResponse.Plan.CandidateManifestCount != 0 || planResponse.Plan.PlannedDeleteBytes != 0), "incomplete evidence changed prune candidates: %+v", planResponse.Plan)
 }
 
 func TestImageCacheInventoryUnreferencedBlobsUseBlobListTotals(t *testing.T) {
@@ -203,9 +190,7 @@ func TestImageCacheInventoryUnreferencedBlobsUseBlobListTotals(t *testing.T) {
 		t.Fatalf("expected one node, got %+v", inventoryResponse.Nodes)
 	}
 	node := inventoryResponse.Nodes[0]
-	if node.UnreferencedBlobCount != 2 || node.UnreferencedBlobBytes != 579 || len(node.UnreferencedBlobs) != 2 {
-		t.Fatalf("unreferenced blob totals should come from blob list once, got %+v", node)
-	}
+	testkit.Requiref(t, !(node.UnreferencedBlobCount != 2 || node.UnreferencedBlobBytes != 579 || len(node.UnreferencedBlobs) != 2), "unreferenced blob totals should come from blob list once, got %+v", node)
 
 	planRequest := performFormRequest(t, server, http.MethodGet, "/v1/admin/image-cache/prune-plan?cluster_node_name=worker-1", adminSecret, nil)
 	mustStatus(t, planRequest, http.StatusOK)
@@ -213,9 +198,7 @@ func TestImageCacheInventoryUnreferencedBlobsUseBlobListTotals(t *testing.T) {
 		Plan model.ImageCachePrunePlan `json:"plan"`
 	}
 	mustDecodeJSON(t, planRequest, &planResponse)
-	if planResponse.Plan.CandidateBlobCount != 2 || planResponse.Plan.CandidateBlobBytes != 579 {
-		t.Fatalf("expected prune plan candidate blobs to match inventory blob list, got %+v", planResponse.Plan)
-	}
+	testkit.Requiref(t, !(planResponse.Plan.CandidateBlobCount != 2 || planResponse.Plan.CandidateBlobBytes != 579), "expected prune plan candidate blobs to match inventory blob list, got %+v", planResponse.Plan)
 }
 
 func TestImageCacheInventoryCorrectsUnderreportedFilesystemPressure(t *testing.T) {
@@ -249,9 +232,7 @@ func TestImageCacheInventoryCorrectsUnderreportedFilesystemPressure(t *testing.T
 		Plan model.ImageCachePrunePlan `json:"plan"`
 	}
 	mustDecodeJSON(t, plan, &planResponse)
-	if !planResponse.Plan.NodePressure {
-		t.Fatalf("expected corrected capacity evidence to set node pressure: %+v", planResponse.Plan)
-	}
+	testkit.Requiref(t, planResponse.Plan.NodePressure, "expected corrected capacity evidence to set node pressure: %+v", planResponse.Plan)
 }
 
 func TestImageCacheInventoryAndLocalPVAdminListsReturnEmptyArrays(t *testing.T) {
@@ -269,9 +250,7 @@ func TestImageCacheInventoryAndLocalPVAdminListsReturnEmptyArrays(t *testing.T) 
 		Manifests []model.ImageCacheManifest      `json:"manifests"`
 	}
 	mustDecodeJSON(t, imageInventory, &imageResponse)
-	if imageResponse.Nodes == nil || imageResponse.Manifests == nil || len(imageResponse.Nodes) != 0 || len(imageResponse.Manifests) != 0 {
-		t.Fatalf("expected empty arrays, got %+v", imageResponse)
-	}
+	testkit.Requiref(t, !(imageResponse.Nodes == nil || imageResponse.Manifests == nil || len(imageResponse.Nodes) != 0 || len(imageResponse.Manifests) != 0), "expected empty arrays, got %+v", imageResponse)
 
 	localPVInventory := performFormRequest(t, server, http.MethodGet, "/v1/admin/localpv/inventory?cluster_node_name=missing-node", adminSecret, nil)
 	mustStatus(t, localPVInventory, http.StatusOK)
@@ -279,9 +258,7 @@ func TestImageCacheInventoryAndLocalPVAdminListsReturnEmptyArrays(t *testing.T) 
 		Inventories []model.LocalPVInventory `json:"inventories"`
 	}
 	mustDecodeJSON(t, localPVInventory, &localPVResponse)
-	if localPVResponse.Inventories == nil || len(localPVResponse.Inventories) != 0 {
-		t.Fatalf("expected empty inventories array, got %+v", localPVResponse)
-	}
+	testkit.Requiref(t, !(localPVResponse.Inventories == nil || len(localPVResponse.Inventories) != 0), "expected empty inventories array, got %+v", localPVResponse)
 }
 
 func TestLocalPVInventoryAPIRecomputesEligibility(t *testing.T) {
@@ -352,9 +329,7 @@ func TestImageCachePrunePlanClassifiesStaleReplicaAPI(t *testing.T) {
 
 	stateStore, adminSecret, updaterToken, server := newImageCacheAdminAPITest(t, "Stale Replica API Tenant")
 	tenants, err := stateStore.ListTenants()
-	if err != nil || len(tenants) != 1 {
-		t.Fatalf("list tenants: tenants=%+v err=%v", tenants, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(tenants) != 1), "list tenants: tenants=%+v err=%v", tenants, err)
 	digest := "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
 	reportImageCacheTestManifest(t, server, updaterToken, digest)
 	image, err := stateStore.UpsertImage(model.Image{
@@ -420,9 +395,7 @@ func TestImageCachePrunePlanProtectsDigestWorkloadRefAPI(t *testing.T) {
 		LastSeenAt:        created,
 		Present:           true,
 	}, protected, time.Now().UTC())
-	if !candidate.Protected || candidate.SkipReason != "current_workload" {
-		t.Fatalf("expected digest workload ref to protect cache manifest, got %+v", candidate)
-	}
+	testkit.Requiref(t, !(!candidate.Protected || candidate.SkipReason != "current_workload"), "expected digest workload ref to protect cache manifest, got %+v", candidate)
 }
 
 func TestImageCachePrunePlanDoesNotProtectSameRepoHistoryWithCurrentTagAPI(t *testing.T) {
@@ -457,9 +430,7 @@ func TestImageCachePrunePlanDoesNotProtectSameRepoHistoryWithCurrentTagAPI(t *te
 		LastSeenAt:        created,
 		Present:           true,
 	}, protected, time.Now().UTC())
-	if candidate.Protected || candidate.Reason == "" {
-		t.Fatalf("expected same-repo historical tag to be a prune candidate, got %+v", candidate)
-	}
+	testkit.Requiref(t, !(candidate.Protected || candidate.Reason == ""), "expected same-repo historical tag to be a prune candidate, got %+v", candidate)
 }
 
 func TestImageCachePrunePlanClassifiesDeletedGenerationAPI(t *testing.T) {
@@ -467,9 +438,7 @@ func TestImageCachePrunePlanClassifiesDeletedGenerationAPI(t *testing.T) {
 
 	stateStore, adminSecret, updaterToken, server := newImageCacheAdminAPITest(t, "Deleted Generation API Tenant")
 	tenants, err := stateStore.ListTenants()
-	if err != nil || len(tenants) != 1 {
-		t.Fatalf("list tenants: tenants=%+v err=%v", tenants, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(tenants) != 1), "list tenants: tenants=%+v err=%v", tenants, err)
 	digest := "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
 	reportImageCacheTestManifest(t, server, updaterToken, digest)
 	if _, err := stateStore.UpsertImage(model.Image{
@@ -498,9 +467,7 @@ func TestImageCachePrunePlanActiveAppDoesNotProtectDeletingGenerationAPI(t *test
 
 	stateStore, adminSecret, updaterToken, server := newImageCacheAdminAPITest(t, "Active App Deleting Generation API Tenant")
 	tenants, err := stateStore.ListTenants()
-	if err != nil || len(tenants) != 1 {
-		t.Fatalf("list tenants: tenants=%+v err=%v", tenants, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(tenants) != 1), "list tenants: tenants=%+v err=%v", tenants, err)
 	project := mustCreateProject(t, stateStore, tenants[0].ID, "default", "")
 	currentDigest := "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
 	oldDigest := "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
@@ -561,9 +528,7 @@ func TestImageCachePrunePlanProtectsAliasesSharingDigestAPI(t *testing.T) {
 			Reason: "missing_control_plane_image",
 		},
 	})
-	if len(candidates) != 2 || !candidates[1].Protected || candidates[1].SkipReason != "shared_digest_protected_alias" || candidates[1].Reason != "" {
-		t.Fatalf("expected digest alias protection, got %+v", candidates)
-	}
+	testkit.Requiref(t, !(len(candidates) != 2 || !candidates[1].Protected || candidates[1].SkipReason != "shared_digest_protected_alias" || candidates[1].Reason != ""), "expected digest alias protection, got %+v", candidates)
 	if len(candidates[1].MatchedWorkloadRefs) != 1 {
 		t.Fatalf("expected inherited workload evidence, got %+v", candidates[1])
 	}
@@ -643,9 +608,7 @@ func TestImageCacheInventoryChunkedSnapshotMarksMissingManifestsAbsent(t *testin
 		t.Fatalf("expected current snapshot manifests only: %+v", inventoryResponse.Manifests)
 	}
 	for _, manifest := range inventoryResponse.Manifests {
-		if manifest.Target == "gone" {
-			t.Fatalf("missing manifest still returned as present: %+v", manifest)
-		}
+		testkit.Requiref(t, manifest.Target != "gone", "missing manifest still returned as present: %+v", manifest)
 	}
 }
 
@@ -712,7 +675,5 @@ func TestImageCacheInventoryAcceptsUploadDiagnosticsFromLegacyForwarder(t *testi
 	body := `{"cluster_node":"worker","manifest_total_count":0,"chunk_count":1,"chunk_index":0,"manifests":[],"disk":{"enabled":true,"cache_bytes":10},"pins":[],"unreferenced_blobs":[],"upload_temp":{"candidate_bytes":0,"deleted_bytes":0,"total_bytes":42,"state_mismatches":1,"skipped":[{"path":"upload-file","size_bytes":42,"modified_at":"2026-01-01T00:00:00Z","reason":"active_upload"}]}}`
 	r := httptest.NewRequest(http.MethodPost, "/v1/node-updater/image-cache/inventory", strings.NewReader(body))
 	n, _, err := decodeImageCacheInventoryReport(r, model.NodeUpdater{ClusterNodeName: "worker", MachineID: "machine"})
-	if err != nil || !n.SnapshotComplete {
-		t.Fatalf("local upload diagnostics rejected entire inventory: %+v %v", n, err)
-	}
+	testkit.Requiref(t, !(err != nil || !n.SnapshotComplete), "local upload diagnostics rejected entire inventory: %+v %v", n, err)
 }

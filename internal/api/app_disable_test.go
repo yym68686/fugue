@@ -10,6 +10,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestDisableAppQueuesScaleWhenDurableZeroHasPhysicalReplica(t *testing.T) {
@@ -22,9 +23,7 @@ func TestDisableAppQueuesScaleWhenDurableZeroHasPhysicalReplica(t *testing.T) {
 		AlreadyDisabled bool            `json:"already_disabled"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.AlreadyDisabled {
-		t.Fatal("disable must not claim idempotent success while a physical replica remains")
-	}
+	testkit.Require(t, !response.AlreadyDisabled, "disable must not claim idempotent success while a physical replica remains")
 	if response.Operation.Type != model.OperationTypeScale || response.Operation.DesiredReplicas == nil || *response.Operation.DesiredReplicas != 0 {
 		t.Fatalf("expected scale-to-zero operation, got %+v", response.Operation)
 	}
@@ -80,9 +79,7 @@ func TestDisableAppReturnsAlreadyDisabledOnlyForFreshConfirmedZero(t *testing.T)
 				AlreadyDisabled bool `json:"already_disabled"`
 			}
 			mustDecodeJSON(t, recorder, &response)
-			if !response.AlreadyDisabled {
-				t.Fatal("expected already_disabled response for fresh confirmed zero")
-			}
+			testkit.Require(t, response.AlreadyDisabled, "expected already_disabled response for fresh confirmed zero")
 		})
 	}
 }

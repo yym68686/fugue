@@ -1,6 +1,7 @@
 package model
 
 import "testing"
+import "fugue/internal/testkit"
 
 func TestRecoveryRequiresExplicitIsolationAndBusinessProof(t *testing.T) {
 	zero := int64(0)
@@ -24,9 +25,7 @@ func TestRecoveryRequiresExplicitIsolationAndBusinessProof(t *testing.T) {
 	for _, mutate := range []func(*AppRecoveryStartRequest){func(r *AppRecoveryStartRequest) { r.AuthorizeOverlap = false }, func(r *AppRecoveryStartRequest) { r.RetentionSeconds = nil }, func(r *AppRecoveryStartRequest) { r.Probes = nil }, func(r *AppRecoveryStartRequest) { r.StorageStrategy = "shared" }, func(r *AppRecoveryStartRequest) { r.Probes = []AppReleaseProbe{{Path: "/health"}} }} {
 		req := base
 		mutate(&req)
-		if req.Validate(spec) == nil {
-			t.Fatal("unsafe request accepted")
-		}
+		testkit.Require(t, req.Validate(spec) != nil, "unsafe request accepted")
 	}
 }
 
@@ -34,14 +33,10 @@ func TestRecoveryCanRepeatExistingSpoolIsolation(t *testing.T) {
 	zero := int64(0)
 	spec := AppSpec{Replicas: 1, EphemeralPaths: []string{"/tmp/spool"}}
 	r := AppRecoveryStartRequest{AuthorizeOverlap: true, StorageStrategy: "fresh", RetentionSeconds: &zero, EphemeralPaths: []string{"/tmp/spool"}, Probes: []AppReleaseProbe{{Path: "/business", ExpectedBodyContains: "accepted"}}}
-	if err := r.Validate(spec); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, r.Validate(spec))
 	if got := RecoveryEphemeralPaths(spec, r.EphemeralPaths); len(got) != 1 {
 		t.Fatal("recovery duplicated emptyDir mount", got)
 	}
 	r.EphemeralPaths = []string{"/tmp"}
-	if r.Validate(spec) == nil {
-		t.Fatal("overlapping existing mount accepted")
-	}
+	testkit.Require(t, r.Validate(spec) != nil, "overlapping existing mount accepted")
 }

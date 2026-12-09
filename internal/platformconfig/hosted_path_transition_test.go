@@ -2,6 +2,7 @@ package platformconfig
 
 import (
 	"encoding/json"
+	"fugue/internal/testkit"
 	"reflect"
 	"slices"
 	"strings"
@@ -75,9 +76,7 @@ func runHostedPathFixture(t *testing.T, withAlias bool, four func(HostedAddressS
 		t.Helper()
 		var v DNSArtifactPayload
 		b, e := json.Marshal(c.DNSArtifact.Content)
-		if e != nil {
-			t.Fatal(e)
-		}
+		testkit.Require(t, e == nil, e)
 		if e = json.Unmarshal(b, &v); e != nil {
 			t.Fatal(e)
 		}
@@ -120,18 +119,14 @@ func runHostedPathFixture(t *testing.T, withAlias bool, four func(HostedAddressS
 		s.ScopedCandidates[0].Candidates = s.ScopedCandidates[0].Candidates[:1]
 	}
 	intermediate, capture, err := CompileHostedPathWithCapture(next, src)
-	if err != nil || capture == nil {
-		t.Fatal("missing address-only baseline", err)
-	}
+	testkit.Require(t, !(err != nil || capture == nil), "missing address-only baseline", err)
 	pr, pt := prior.RouteArtifact, prior.TLSArtifact
 	pr.ID, pr.ContentHash = src.Publication.RouteArtifactID, src.Publication.RouteArtifactDigest
 	pt.ID, pt.ContentHash = src.Publication.TLSArtifactID, src.Publication.TLSArtifactDigest
 	src.PriorRoute, src.PriorTLS = &pr, &pt
 	pr.ScopeKey, pt.ScopeKey = GlobalScopeKey, GlobalScopeKey
 	proposals, e := BuildHostedScopeProposals(src, intermediate, capture)
-	if e != nil || len(proposals) != 1 {
-		t.Fatal("global scoped capture", e)
-	}
+	testkit.Require(t, !(e != nil || len(proposals) != 1), "global scoped capture", e)
 	proposal := proposals[0]
 	if four != nil {
 		testHostSuccessorInterleaving(t, r, next, src, nil, four)
@@ -152,21 +147,15 @@ func runHostedPathFixture(t *testing.T, withAlias bool, four func(HostedAddressS
 	}
 	original, _ := Digest(src.Prior)
 	held, e := ComposeHostedDNSPhase(src.Prior, proposal, "prepare")
-	if e != nil {
-		t.Fatal("isolated DNS prepare", e)
-	}
+	testkit.Require(t, e == nil, "isolated DNS prepare", e)
 	prepared := src.Prior
 	prepared.ReadinessPlan, prepared.QueryViews = &held.Plan, held.Views
 	advanced, e := ComposeHostedDNSPhase(prepared, proposal, "forward")
-	if e != nil {
-		t.Fatal("isolated DNS paths", e)
-	}
+	testkit.Require(t, e == nil, "isolated DNS paths", e)
 	active := prepared
 	active.ReadinessPlan, active.QueryViews = &advanced.Plan, advanced.Views
 	undone, e := ComposeHostedDNSPhase(active, proposal, "withdraw")
-	if e != nil || !reflect.DeepEqual(undone, held) {
-		t.Fatal("withdraw changed the prepared DNS selection", e)
-	}
+	testkit.Require(t, !(e != nil || !reflect.DeepEqual(undone, held)), "withdraw changed the prepared DNS selection", e)
 	if _, e := ComposeHostedDNSPhase(src.Prior, proposal, "forward"); e == nil {
 		t.Fatal("skipped address hold")
 	}
@@ -201,10 +190,8 @@ func runHostedPathFixture(t *testing.T, withAlias bool, four func(HostedAddressS
 			t.Fatal("borrowed a different DNS record", stage.direction)
 		}
 	}
-	if len(proposal.Physical) != 2 || len(proposal.Eligible) != 1 || len(proposal.Before.Routes) != 1 || len(proposal.After.Routes) != 2 ||
-		len(proposal.BaseProbes) != 2 || len(proposal.PathProbes) != 2 || proposal.After.Owner != proposal.Before.Owner || proposal.Base != src.Publication {
-		t.Fatal("wrong physical, route, TLS or probe coverage")
-	}
+	testkit.Require(t, !(len(proposal.Physical) != 2 || len(proposal.Eligible) != 1 || len(proposal.Before.Routes) != 1 || len(proposal.After.Routes) != 2 ||
+		len(proposal.BaseProbes) != 2 || len(proposal.PathProbes) != 2 || proposal.After.Owner != proposal.Before.Owner || proposal.Base != src.Publication), "wrong physical, route, TLS or probe coverage")
 	foreign := *capture
 	foreign.Desired.RouteArtifact.Scope.Key = AuthorityCellScope("cell-example")
 	if _, e := BuildHostedScopeProposals(src, intermediate, &foreign); e == nil {
@@ -231,13 +218,9 @@ func runHostedPathFixture(t *testing.T, withAlias bool, four func(HostedAddressS
 			t.Fatal("pending path change was accepted as custody-only")
 		}
 		_, digest, err := HostedAddressAuthority(old)
-		if err != nil || digest == "" || new.Metadata[HostedFleetHandoffMetadata] != digest || out.ReleaseArtifact.Metadata[HostedFleetHandoffMetadata] != digest {
-			t.Fatal("signed handoff does not identify original custody", err)
-		}
+		testkit.Require(t, !(err != nil || digest == "" || new.Metadata[HostedFleetHandoffMetadata] != digest || out.ReleaseArtifact.Metadata[HostedFleetHandoffMetadata] != digest), "signed handoff does not identify original custody", err)
 		out.InputSnapshot.HostedAddressReservations[0].Physical.Targets[0].EdgeID = "another-edge"
-		if sameHostedFleetCustody(handoff.Inherited, out.InputSnapshot.HostedAddressReservations, handoff.Publication) {
-			t.Fatal("replacement physical identity accepted")
-		}
+		testkit.Require(t, !sameHostedFleetCustody(handoff.Inherited, out.InputSnapshot.HostedAddressReservations, handoff.Publication), "replacement physical identity accepted")
 		handoff.EffectiveHolds = nil
 		if _, err := CompileHostedFleetHandoff(next, handoff); err == nil {
 			t.Fatal("retained an address without its current hold")
@@ -290,23 +273,15 @@ func runHostedPathFixture(t *testing.T, withAlias bool, four func(HostedAddressS
 		}
 	}
 	if withAlias {
-		if len(intermediate.InputSnapshot.HostedAddressReservations) != 2 || !reflect.DeepEqual(src.Prior.Records, baseline.Records) {
-			t.Fatal("same-owner reverse dependency lost its original wire declaration")
-		}
+		testkit.Require(t, !(len(intermediate.InputSnapshot.HostedAddressReservations) != 2 || !reflect.DeepEqual(src.Prior.Records, baseline.Records)), "same-owner reverse dependency lost its original wire declaration")
 	}
-	if len(baseline.ReadinessPlan.Probes) != 1 || baseline.ReadinessPlan.Probes[0].Path != "/" || !reflect.DeepEqual(baseline.Records, src.Prior.Records) {
-		t.Fatal("address-only baseline changed routes or RR")
-	}
+	testkit.Require(t, !(len(baseline.ReadinessPlan.Probes) != 1 || baseline.ReadinessPlan.Probes[0].Path != "/" || !reflect.DeepEqual(baseline.Records, src.Prior.Records)), "address-only baseline changed routes or RR")
 	src.Publication = pin("baseline", 2)
 	src.Prior, src.PriorHolds, src.Inherited = baseline, hold, intermediate.InputSnapshot.HostedAddressReservations
 	forward, staged, err := CompileHostedPathTransition(next, src)
-	if err != nil || staged {
-		t.Fatal("did not advance from verified address-only baseline", err)
-	}
+	testkit.Require(t, !(err != nil || staged), "did not advance from verified address-only baseline", err)
 	after := payload(forward)
-	if len(after.ReadinessPlan.Probes) != 2 || !reflect.DeepEqual(after.Records, baseline.Records) || !reflect.DeepEqual(after.QueryViews, baseline.QueryViews) {
-		t.Fatal("path-only release changed DNS or lost an exact path")
-	}
+	testkit.Require(t, !(len(after.ReadinessPlan.Probes) != 2 || !reflect.DeepEqual(after.Records, baseline.Records) || !reflect.DeepEqual(after.QueryViews, baseline.QueryViews)), "path-only release changed DNS or lost an exact path")
 	reverse := r
 	// Reverse only the host binding, retaining the current owner's deploy and
 	// cache namespace. Do not roll the application back with the route table.
@@ -322,9 +297,7 @@ func runHostedPathFixture(t *testing.T, withAlias bool, four func(HostedAddressS
 	src.Publication = pin("forward", 3)
 	src.Prior, src.Inherited = after, forward.InputSnapshot.HostedAddressReservations
 	back, staged, err := CompileHostedPathTransition(reverse, src)
-	if err != nil || staged {
-		t.Fatal("reverse cannot retain the address-only baseline", err)
-	}
+	testkit.Require(t, !(err != nil || staged), "reverse cannot retain the address-only baseline", err)
 	if got := payload(back); !reflect.DeepEqual(got.Records, baseline.Records) || !reflect.DeepEqual(got.QueryViews, baseline.QueryViews) || len(got.ReadinessPlan.Probes) != 1 {
 		t.Fatal("reverse offered held address or did not restore root")
 	}

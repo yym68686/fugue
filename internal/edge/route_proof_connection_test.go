@@ -26,6 +26,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/routeprobe"
 	"fugue/internal/routeproof"
+	"fugue/internal/testkit"
 )
 
 func TestCaddyRouteProofRejectionDrainIsRequestScoped(t *testing.T) {
@@ -46,21 +47,15 @@ func TestCaddyRouteProofRejectionDrainIsRequestScoped(t *testing.T) {
 			proxies++
 			responses := handler["handle_response"].([]any)
 			response := responses[0].(map[string]any)
-			if len(responses) != 1 || !reflect.DeepEqual(response["match"], map[string]any{"status_code": []any{float64(400), float64(404), float64(503)}}) {
-				t.Fatal("drain affects successful proofs or unrelated statuses", response)
-			}
+			testkit.Require(t, !(len(responses) != 1 || !reflect.DeepEqual(response["match"], map[string]any{"status_code": []any{float64(400), float64(404), float64(503)}})), "drain affects successful proofs or unrelated statuses", response)
 			rejectionRoutes := response["routes"].([]any)
 			drain, fallback := rejectionRoutes[0].(map[string]any), rejectionRoutes[1].(map[string]any)
-			if len(rejectionRoutes) != 2 || !reflect.DeepEqual(drain["match"], []any{map[string]any{"header": map[string]any{routeproof.RequestHeader: []any{"1"}}}}) ||
+			testkit.Require(t, !(len(rejectionRoutes) != 2 || !reflect.DeepEqual(drain["match"], []any{map[string]any{"header": map[string]any{routeproof.RequestHeader: []any{"1"}}}}) ||
 				!reflect.DeepEqual(drain["handle"], []any{map[string]any{"handler": "static_response", "status_code": "{http.reverse_proxy.status_code}", "headers": map[string]any{"Cache-Control": []any{"no-store"}}, "close": true}}) ||
-				!reflect.DeepEqual(fallback["handle"], []any{map[string]any{"handler": "copy_response"}}) || len(fallback) != 1 {
-				t.Fatal("drain is not isolated from ordinary application responses", rejectionRoutes)
-			}
+				!reflect.DeepEqual(fallback["handle"], []any{map[string]any{"handler": "copy_response"}}) || len(fallback) != 1), "drain is not isolated from ordinary application responses", rejectionRoutes)
 		}
 	}
-	if proxies != 1 {
-		t.Fatal("proof drain changed the shared proxy pool count", proxies)
-	}
+	testkit.Require(t, proxies == 1, "proof drain changed the shared proxy pool count", proxies)
 }
 
 // Model a legacy observer which reuses its transport indefinitely and a Front
@@ -88,9 +83,7 @@ func TestRejectedRouteProofReleasesBackendAffinity(t *testing.T) {
 			backend := func(s *Service) *httptest.Server {
 				handler := s.ProxyHandler()
 				server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					if (r.ProtoMajor == 2) != h2 {
-						t.Error("fixture negotiated another HTTP version", r.Proto)
-					}
+					testkit.Check(t, (r.ProtoMajor == 2) == h2, "fixture negotiated another HTTP version", r.Proto)
 					if r.URL.Path == "/stream" {
 						io.WriteString(w, "before\n")
 						w.(http.Flusher).Flush()
@@ -150,14 +143,10 @@ func TestRejectedRouteProofReleasesBackendAffinity(t *testing.T) {
 				response, err := client.Do(r)
 				mustNoErr(t, err)
 				defer response.Body.Close()
-				if response.StatusCode != wantStatus {
-					t.Fatalf("status=%d want=%d", response.StatusCode, wantStatus)
-				}
+				testkit.Requiref(t, response.StatusCode == wantStatus, "status=%d want=%d", response.StatusCode, wantStatus)
 				proof, err := routeprobe.ParseResponse(response, nonce, time.Now())
 				if wantStatus == http.StatusNoContent {
-					if err != nil || proof.Version != wantVersion {
-						t.Fatal("unexpected proof", proof, err)
-					}
+					testkit.Require(t, !(err != nil || proof.Version != wantVersion), "unexpected proof", proof, err)
 				} else if err == nil || response.Header.Get(routeproof.DigestHeader) != "" {
 					t.Fatal("rejected probe obtained a serving proof")
 				}
@@ -193,9 +182,7 @@ func TestRejectedRouteProofReleasesBackendAffinity(t *testing.T) {
 				if _, err = io.ReadFull(stream.Body, prefix); err != nil || string(prefix) != "before\n" {
 					t.Fatal("stream failed before handoff", string(prefix), err)
 				}
-				if connects.Load() != 1 {
-					t.Fatal("stream did not share the existing HTTP/2 connection")
-				}
+				testkit.Require(t, connects.Load() == 1, "stream did not share the existing HTTP/2 connection")
 			}
 			target.Store(currentAddress)
 			old.recordSyncSuccessWithPublication(bundle, "", time.Now(), false, routePublicationMetadata{Candidate: true})

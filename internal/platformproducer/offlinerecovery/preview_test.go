@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/platformproducer"
+	"fugue/internal/testkit"
 )
 
 func previewFixture() []platformproducer.OfflineEdge {
@@ -33,22 +34,16 @@ func TestPreviewBindsInputsAndDueOrder(t *testing.T) {
 	preview := func(expectedDue int) SchedulePreview {
 		t.Helper()
 		got, err := PreviewVerifiedRoutes(t.Context(), at, holds, read)
-		if err != nil || got.Declarations != 2 || got.Due != expectedDue {
-			t.Fatalf("preview = %+v, %v; want 2 declarations, %d due", got, err, expectedDue)
-		}
+		testkit.Requiref(t, !(err != nil || got.Declarations != 2 || got.Due != expectedDue), "preview = %+v, %v; want 2 declarations, %d due", got, err, expectedDue)
 		return got
 	}
 	first := preview(2)
 	last[b] = at.Add(-6 * time.Minute)
 	changedLast := preview(2)
-	if changedLast.InputDigest == first.InputDigest || changedLast.DueDigest != first.DueDigest {
-		t.Fatalf("expected changed input with the same order: %+v / %+v", first, changedLast)
-	}
+	testkit.Requiref(t, !(changedLast.InputDigest == first.InputDigest || changedLast.DueDigest != first.DueDigest), "expected changed input with the same order: %+v / %+v", first, changedLast)
 	last[b] = at.Add(-10 * time.Minute)
 	reordered := preview(2)
-	if reordered.DueDigest == first.DueDigest {
-		t.Fatal("different retry order produced the same decision digest")
-	}
+	testkit.Require(t, reordered.DueDigest != first.DueDigest, "different retry order produced the same decision digest")
 	last[b] = at.Add(-5*time.Minute + time.Nanosecond)
 	preview(1)
 	last[b] = time.Time{}

@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -57,9 +58,7 @@ func TestObservationQueriesHonorCallerBudget(t *testing.T) {
 			if err := tt.read(ctx, s); err == nil {
 				t.Fatal("cancelled query succeeded")
 			}
-			if time.Since(start) > 500*time.Millisecond {
-				t.Fatal("query ignored caller budget")
-			}
+			testkit.Require(t, time.Since(start) <= 500*time.Millisecond, "query ignored caller budget")
 			mustNoErr(t, mock.ExpectationsWereMet())
 		})
 	}

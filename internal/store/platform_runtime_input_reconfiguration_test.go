@@ -12,6 +12,7 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 func runtimeInputFixture(t *testing.T, address string) reconfigurationFixture {
@@ -66,9 +67,7 @@ func cellRuntimeInputFixture(t *testing.T, address string) reconfigurationFixtur
 func runtimeInputSuccessor(t *testing.T, f reconfigurationFixture) reconfigurationFixture {
 	t.Helper()
 	baseline, err := f.s.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, f.policy.TargetScope)
-	if err != nil || baseline == nil {
-		t.Fatal("stored baseline unavailable", err)
-	}
+	testkit.Require(t, !(err != nil || baseline == nil), "stored baseline unavailable", err)
 	// Compare persisted timestamps (PostgreSQL microsecond precision), rather
 	// than the nanosecond-valued object originally constructed by the fixture.
 	f.lkg = *baseline
@@ -99,9 +98,7 @@ func TestRuntimeInputReconfigurationPostgres(t *testing.T) {
 		t.Skip("disposable PostgreSQL not configured")
 	}
 	u, err := url.Parse(address)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("requires disposable loopback database")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires disposable loopback database")
 	for _, fixture := range []struct {
 		name string
 		make func(*testing.T, string) reconfigurationFixture
@@ -118,21 +115,15 @@ func TestRuntimeInputReconfigurationPostgres(t *testing.T) {
 					}
 					f.bindKey(t)
 					_, err := f.release()
-					if (scenario == "success") != (err == nil) {
-						t.Fatal(scenario, err)
-					}
+					testkit.Require(t, (scenario == "success") == (err == nil), scenario, err)
 					selected, _, found, err := f.s.GetActivePlatformArtifact(f.old.ArtifactKind, f.old.ScopeKey, "shadow")
 					want := f.old.ID
 					if scenario == "success" {
 						want = f.next.ID
 					}
-					if err != nil || !found || selected.ID != want {
-						t.Fatal("transaction selected incorrect successor", err)
-					}
+					testkit.Require(t, !(err != nil || !found || selected.ID != want), "transaction selected incorrect successor", err)
 					lkg, err := f.s.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, f.policy.TargetScope)
-					if err != nil || !reflect.DeepEqual(lkg, &f.lkg) {
-						t.Fatal("transaction changed serving LKG", err)
-					}
+					testkit.Require(t, !(err != nil || !reflect.DeepEqual(lkg, &f.lkg)), "transaction changed serving LKG", err)
 				})
 			}
 		})

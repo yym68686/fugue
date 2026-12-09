@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestDNSRouteSourcesAreBoundToExactAssignment(t *testing.T) {
@@ -18,9 +19,7 @@ func TestDNSRouteSourcesAreBoundToExactAssignment(t *testing.T) {
 			a := model.PlatformConsumerAssignment{ArtifactID: "dns", ExpectedConsumerSetID: "expected", FencingToken: 2}
 			r := model.PlatformArtifactRelease{ID: "release"}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-				if req.URL.Path != "/v1/platform-state/consumers/artifacts/dns/route-sources" || req.URL.Query().Get("expected_consumer_set_id") != "expected" || req.Header.Get("Authorization") != "Bearer scoped" {
-					t.Error("private assignment binding missing")
-				}
+				testkit.Check(t, !(req.URL.Path != "/v1/platform-state/consumers/artifacts/dns/route-sources" || req.URL.Query().Get("expected_consumer_set_id") != "expected" || req.Header.Get("Authorization") != "Bearer scoped"), "private assignment binding missing")
 				response := model.PlatformConsumerDNSRouteSourcesResponse{Assignment: a, Release: r, Snapshot: model.PlatformDNSRouteSourceSnapshot{SelectionDigest: "selection"}}
 				switch mode {
 				case "assignment":
@@ -42,18 +41,12 @@ func TestDNSRouteSourcesAreBoundToExactAssignment(t *testing.T) {
 			defer server.Close()
 			got, err := (Client{BaseURL: server.URL}).DNSRouteSources(context.Background(), Identity{Token: "scoped"}, a, r)
 			if mode == "valid" {
-				if err != nil || got.SelectionDigest != "selection" {
-					t.Fatal(err)
-				}
+				testkit.Require(t, !(err != nil || got.SelectionDigest != "selection"), err)
 				return
 			}
-			if err == nil {
-				t.Fatal("invalid source response accepted")
-			}
+			testkit.Require(t, err != nil, "invalid source response accepted")
 			race := mode == "assignment" || mode == "release" || mode == "conflict"
-			if errors.Is(err, ErrAssignmentChanged) != race {
-				t.Fatal("authorization/outage hidden as convergence", err)
-			}
+			testkit.Require(t, errors.Is(err, ErrAssignmentChanged) == race, "authorization/outage hidden as convergence", err)
 		})
 	}
 }
@@ -98,17 +91,11 @@ func TestDNSRouteSourcesAllowInPlaceFullVerification(t *testing.T) {
 			}))
 			defer server.Close()
 			got, err := (Client{BaseURL: server.URL}).DNSRouteSources(context.Background(), Identity{Token: "scoped"}, a, before)
-			if tc.change == nil && (err != nil || got.SelectionDigest != "selection") {
-				t.Fatalf("in-place verification invalidated exact source observation: %v", err)
-			}
-			if tc.change != nil && !errors.Is(err, ErrAssignmentChanged) {
-				t.Fatalf("invalid release change accepted: %v", err)
-			}
+			testkit.Requiref(t, !(tc.change == nil && (err != nil || got.SelectionDigest != "selection")), "in-place verification invalidated exact source observation: %v", err)
+			testkit.Requiref(t, !(tc.change != nil && !errors.Is(err, ErrAssignmentChanged)), "invalid release change accepted: %v", err)
 		})
 	}
-	if sameDNSRouteSourceRelease(verified, before) {
-		t.Fatal("a previously verified release regressed to unverified")
-	}
+	testkit.Require(t, !sameDNSRouteSourceRelease(verified, before), "a previously verified release regressed to unverified")
 }
 
 func TestDNSRouteSourceNotFoundRequiresConfirmedAssignmentChange(t *testing.T) {
@@ -120,14 +107,10 @@ func TestDNSRouteSourceNotFoundRequiresConfirmedAssignmentChange(t *testing.T) {
 			}
 			rechecks := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-				if req.Header.Get("Authorization") != "Bearer scoped" {
-					t.Error("assignment recheck lost scoped identity")
-				}
+				testkit.Check(t, req.Header.Get("Authorization") == "Bearer scoped", "assignment recheck lost scoped identity")
 				if req.URL.Path == "/v1/platform-state/consumers/assignment" {
 					rechecks++
-					if (req.URL.Query().Get("serving_only") == "true") != (a.ReleaseChannel != "shadow") {
-						t.Error("recheck did not use actual serving selection")
-					}
+					testkit.Check(t, (req.URL.Query().Get("serving_only") == "true") == (a.ReleaseChannel != "shadow"), "recheck did not use actual serving selection")
 					if mode == "recheck_unavailable" {
 						w.WriteHeader(http.StatusServiceUnavailable)
 						return
@@ -156,12 +139,8 @@ func TestDNSRouteSourceNotFoundRequiresConfirmedAssignmentChange(t *testing.T) {
 			defer server.Close()
 			_, err := (Client{BaseURL: server.URL}).DNSRouteSources(context.Background(), Identity{Token: "scoped"}, a, model.PlatformArtifactRelease{})
 			changed := mode == "rollback" || mode == "shadow_changed" || mode == "missing"
-			if err == nil || errors.Is(err, ErrAssignmentChanged) != changed || IsUnavailable(err) {
-				t.Fatal("missing source misclassified without exact assignment evidence", err)
-			}
-			if mode == "unauthorized" && rechecks != 0 || mode != "unauthorized" && rechecks != 1 {
-				t.Fatal("source rejection recheck was not bounded and authorized", rechecks)
-			}
+			testkit.Require(t, !(err == nil || errors.Is(err, ErrAssignmentChanged) != changed || IsUnavailable(err)), "missing source misclassified without exact assignment evidence", err)
+			testkit.Require(t, !(mode == "unauthorized" && rechecks != 0 || mode != "unauthorized" && rechecks != 1), "source rejection recheck was not bounded and authorized", rechecks)
 		})
 	}
 }

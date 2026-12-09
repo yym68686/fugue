@@ -14,6 +14,7 @@ import (
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestManagedPostgresPlacementMutationRejectsPVCOnlyEvidence(t *testing.T) {
@@ -43,9 +44,7 @@ func TestManagedPostgresPlacementMutationRejectsPVCOnlyEvidence(t *testing.T) {
 			break
 		}
 	}
-	if sharedRuntimeID == "" {
-		t.Fatal("expected US managed shared runtime")
-	}
+	testkit.Require(t, sharedRuntimeID != "", "expected US managed shared runtime")
 
 	app := model.App{
 		ID:       "app_demo",
@@ -182,9 +181,7 @@ func TestManagedPostgresPlacementMutationRejectsPVCOnlyEvidence(t *testing.T) {
 
 	_, changed, err := svc.managedPostgresPlacementMutationForObservedPrimary(context.Background(), app)
 	mustNoErr(t, err)
-	if changed {
-		t.Fatal("PVC selected-node evidence must not authorize a placement mutation without a serving Pod/IP witness")
-	}
+	testkit.Require(t, !changed, "PVC selected-node evidence must not authorize a placement mutation without a serving Pod/IP witness")
 }
 
 func TestObservedManagedPostgresDesiredAppConsumesOfflineFailoverTarget(t *testing.T) {
@@ -215,9 +212,7 @@ func TestObservedManagedPostgresDesiredAppConsumesOfflineFailoverTarget(t *testi
 			targetRuntimeID = runtimeObj.ID
 		}
 	}
-	if sourceRuntimeID == "" || targetRuntimeID == "" {
-		t.Fatalf("expected managed shared source/target runtimes, got source=%q target=%q", sourceRuntimeID, targetRuntimeID)
-	}
+	testkit.Requiref(t, !(sourceRuntimeID == "" || targetRuntimeID == ""), "expected managed shared source/target runtimes, got source=%q target=%q", sourceRuntimeID, targetRuntimeID)
 
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
@@ -256,14 +251,10 @@ func TestObservedManagedPostgresDesiredAppConsumesOfflineFailoverTarget(t *testi
 	}
 	sourceRuntime, err := stateStore.GetRuntime(sourceRuntimeID)
 	mustNoErr(t, err)
-	if sourceRuntime.Status != model.RuntimeStatusOffline {
-		t.Fatalf("expected source runtime offline, got %q", sourceRuntime.Status)
-	}
+	testkit.Requiref(t, sourceRuntime.Status == model.RuntimeStatusOffline, "expected source runtime offline, got %q", sourceRuntime.Status)
 	targetRuntime, err := stateStore.GetRuntime(targetRuntimeID)
 	mustNoErr(t, err)
-	if targetRuntime.Status != model.RuntimeStatusActive {
-		t.Fatalf("expected target runtime active, got %q", targetRuntime.Status)
-	}
+	testkit.Requiref(t, targetRuntime.Status == model.RuntimeStatusActive, "expected target runtime active, got %q", targetRuntime.Status)
 
 	namespace := runtimepkg.NamespaceForTenant(app.TenantID)
 	clusterName := "demo-postgres"
@@ -338,14 +329,10 @@ func TestObservedManagedPostgresDesiredAppConsumesOfflineFailoverTarget(t *testi
 
 	updatedApp, changed, err := svc.observedManagedPostgresDesiredApp(context.Background(), app)
 	mustNoErr(t, err)
-	if !changed {
-		t.Fatal("expected observed managed postgres desired app to change state")
-	}
+	testkit.Require(t, changed, "expected observed managed postgres desired app to change state")
 
 	postgres := store.OwnedManagedPostgresSpec(updatedApp)
-	if postgres == nil {
-		t.Fatal("expected updated app to retain managed postgres")
-	}
+	testkit.Require(t, postgres != nil, "expected updated app to retain managed postgres")
 	if got := postgres.RuntimeID; got != targetRuntime.ID {
 		t.Fatalf("expected postgres runtime %q, got %q", targetRuntime.ID, got)
 	}
@@ -358,9 +345,7 @@ func TestObservedManagedPostgresDesiredAppConsumesOfflineFailoverTarget(t *testi
 	if got := postgres.SynchronousReplicas; got != 0 {
 		t.Fatalf("expected synchronous replicas=0, got %d", got)
 	}
-	if postgres.PrimaryPlacementPendingRebalance {
-		t.Fatal("expected placement pending rebalance to be cleared")
-	}
+	testkit.Require(t, !postgres.PrimaryPlacementPendingRebalance, "expected placement pending rebalance to be cleared")
 	if got := postgres.PrimaryNodeName; got != targetNodeName {
 		t.Fatalf("expected primary node %q, got %q", targetNodeName, got)
 	}
@@ -368,9 +353,7 @@ func TestObservedManagedPostgresDesiredAppConsumesOfflineFailoverTarget(t *testi
 	storedApp, err := stateStore.GetApp(app.ID)
 	mustNoErr(t, err)
 	storedPostgres := store.OwnedManagedPostgresSpec(storedApp)
-	if storedPostgres == nil {
-		t.Fatal("expected stored app to retain managed postgres")
-	}
+	testkit.Require(t, storedPostgres != nil, "expected stored app to retain managed postgres")
 	if got := storedPostgres.RuntimeID; got != targetRuntime.ID {
 		t.Fatalf("expected stored postgres runtime %q, got %q", targetRuntime.ID, got)
 	}
@@ -387,16 +370,12 @@ func TestObservedManagedPostgresDesiredAppCorrectsBoundSameRuntimeNode(t *testin
 
 	updated, changed, err := svc.observedManagedPostgresDesiredApp(context.Background(), app)
 	mustNoErr(t, err)
-	if !changed {
-		t.Fatal("expected same-runtime primary node correction")
-	}
+	testkit.Require(t, changed, "expected same-runtime primary node correction")
 	if updated.Spec.Postgres != nil {
 		t.Fatalf("bound correction leaked postgres into app spec: %+v", updated.Spec.Postgres)
 	}
 	postgres := store.OwnedManagedPostgresSpec(updated)
-	if postgres == nil || postgres.RuntimeID != runtimeObj.ID || postgres.PrimaryNodeName != "node-current" {
-		t.Fatalf("bound correction did not persist exact runtime/node: %+v", postgres)
-	}
+	testkit.Requiref(t, !(postgres == nil || postgres.RuntimeID != runtimeObj.ID || postgres.PrimaryNodeName != "node-current"), "bound correction did not persist exact runtime/node: %+v", postgres)
 	storedService, err := stateStore.GetBackingService(service.ID)
 	mustNoErr(t, err)
 	if got := storedService.Spec.Postgres.PrimaryNodeName; got != "node-current" {
@@ -414,9 +393,7 @@ func TestObservedManagedPostgresDesiredAppRejectsUnconsumedRuntimeMismatch(t *te
 
 	updated, changed, err := svc.observedManagedPostgresDesiredApp(context.Background(), app)
 	mustNoErr(t, err)
-	if changed {
-		t.Fatalf("runtime mismatch without legal failover consumption changed app: %+v", updated)
-	}
+	testkit.Requiref(t, !changed, "runtime mismatch without legal failover consumption changed app: %+v", updated)
 	storedService, err := stateStore.GetBackingService(service.ID)
 	mustNoErr(t, err)
 	if got := storedService.Spec.Postgres.RuntimeID; got != sourceRuntime.ID {
@@ -438,14 +415,10 @@ func TestAppWithBackingServicePostgresKeepsSwitchoverStageEphemeral(t *testing.T
 	rendered, err := appWithBackingServicePostgres(service.ID, app, stage)
 	mustNoErr(t, err)
 	renderedPostgres := store.OwnedManagedPostgresSpec(rendered)
-	if renderedPostgres == nil || renderedPostgres.FailoverTargetRuntimeID != stage.FailoverTargetRuntimeID {
-		t.Fatalf("rendered stage did not contain target state: %+v", renderedPostgres)
-	}
+	testkit.Requiref(t, !(renderedPostgres == nil || renderedPostgres.FailoverTargetRuntimeID != stage.FailoverTargetRuntimeID), "rendered stage did not contain target state: %+v", renderedPostgres)
 	stored, err := stateStore.GetBackingService(service.ID)
 	mustNoErr(t, err)
-	if stored.Spec.Postgres.FailoverTargetRuntimeID != "" || stored.Spec.Postgres.Instances != service.Spec.Postgres.Instances {
-		t.Fatalf("ephemeral stage changed persisted backing service: %+v", stored.Spec.Postgres)
-	}
+	testkit.Requiref(t, !(stored.Spec.Postgres.FailoverTargetRuntimeID != "" || stored.Spec.Postgres.Instances != service.Spec.Postgres.Instances), "ephemeral stage changed persisted backing service: %+v", stored.Spec.Postgres)
 }
 
 func newBoundManagedPostgresPlacementControllerFixture(
@@ -557,9 +530,7 @@ func TestExecuteManagedOperationDeployDoesNotConsumeLivePostgresPlacement(t *tes
 			break
 		}
 	}
-	if sharedRuntimeID == "" {
-		t.Fatal("expected US managed shared runtime")
-	}
+	testkit.Require(t, sharedRuntimeID != "", "expected US managed shared runtime")
 
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:old",
@@ -598,9 +569,7 @@ func TestExecuteManagedOperationDeployDoesNotConsumeLivePostgresPlacement(t *tes
 	mustNoErr(t, err)
 
 	op, claimed, err := stateStore.TryClaimPendingOperation(op.ID)
-	if err != nil || !claimed {
-		t.Fatalf("claim deploy op: claimed=%v err=%v", claimed, err)
-	}
+	testkit.Requiref(t, !(err != nil || !claimed), "claim deploy op: claimed=%v err=%v", claimed, err)
 
 	namespace := runtimepkg.NamespaceForTenant(app.TenantID)
 	clusterName := "demo-postgres"
@@ -676,15 +645,11 @@ func TestExecuteManagedOperationDeployDoesNotConsumeLivePostgresPlacement(t *tes
 
 	completedOp, err := stateStore.GetOperation(op.ID)
 	mustNoErr(t, err)
-	if completedOp.Status != model.OperationStatusCompleted {
-		t.Fatalf("expected completed deploy op, got %q", completedOp.Status)
-	}
+	testkit.Requiref(t, completedOp.Status == model.OperationStatusCompleted, "expected completed deploy op, got %q", completedOp.Status)
 
 	storedApp, err := stateStore.GetApp(app.ID)
 	mustNoErr(t, err)
-	if storedApp.Source == nil {
-		t.Fatal("expected deployed app source to be preserved")
-	}
+	testkit.Require(t, storedApp.Source != nil, "expected deployed app source to be preserved")
 	if got := storedApp.Source.CommitSHA; got != "newcommit" {
 		t.Fatalf("expected app source commit newcommit, got %q", got)
 	}
@@ -692,9 +657,7 @@ func TestExecuteManagedOperationDeployDoesNotConsumeLivePostgresPlacement(t *tes
 		t.Fatalf("expected app compose service api, got %q", got)
 	}
 	ownedPostgres := store.OwnedManagedPostgresSpec(storedApp)
-	if ownedPostgres == nil {
-		t.Fatal("expected deployed app postgres backing service to be preserved")
-	}
+	testkit.Require(t, ownedPostgres != nil, "expected deployed app postgres backing service to be preserved")
 	if got := ownedPostgres.RuntimeID; got != ownedRuntime.ID {
 		t.Fatalf("active deploy consumed live postgres runtime %q; want stored runtime %q", got, ownedRuntime.ID)
 	}
@@ -703,11 +666,7 @@ func TestExecuteManagedOperationDeployDoesNotConsumeLivePostgresPlacement(t *tes
 	mustNoErr(t, err)
 	manifest := string(manifestBytes)
 	wantAlias := runtimepkg.ComposeServiceAliasName(app.ProjectID, "api")
-	if !strings.Contains(manifest, "name: "+wantAlias) {
-		t.Fatalf("expected rendered manifest to include desired compose alias %q, got:\n%s", wantAlias, manifest)
-	}
+	testkit.Requiref(t, strings.Contains(manifest, "name: "+wantAlias), "expected rendered manifest to include desired compose alias %q, got:\n%s", wantAlias, manifest)
 	oldAlias := runtimepkg.ComposeServiceAliasName(app.ProjectID, "web")
-	if oldAlias != "" && strings.Contains(manifest, "name: "+oldAlias) {
-		t.Fatalf("expected rendered manifest to stop using old compose alias %q", oldAlias)
-	}
+	testkit.Requiref(t, !(oldAlias != "" && strings.Contains(manifest, "name: "+oldAlias)), "expected rendered manifest to stop using old compose alias %q", oldAlias)
 }

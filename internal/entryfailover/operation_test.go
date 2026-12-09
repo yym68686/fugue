@@ -3,6 +3,7 @@ package entryfailover
 import (
 	"context"
 	"errors"
+	"fugue/internal/testkit"
 	"path/filepath"
 	"testing"
 )
@@ -47,25 +48,19 @@ func TestExecutorRequiresSignedAutomaticModeAndProvedCandidate(t *testing.T) {
 	if _, err := e.Switch(context.Background(), "managed", true); err == nil {
 		t.Fatal("shadow policy permitted automatic mutation")
 	}
-	if d.writes != 0 {
-		t.Fatal("automatic shadow wrote DNS")
-	}
+	testkit.Require(t, d.writes == 0, "automatic shadow wrote DNS")
 	e.VerifyTarget = func(context.Context, Target) error { return errors.New("business route not ready") }
 	if _, err := e.Switch(context.Background(), "managed", false); err == nil {
 		t.Fatal("unproved target selected")
 	}
-	if d.writes != 0 {
-		t.Fatal("failed target proof wrote DNS")
-	}
+	testkit.Require(t, d.writes == 0, "failed target proof wrote DNS")
 	e.VerifyTarget = func(context.Context, Target) error { return nil }
 	op, err := e.Switch(context.Background(), "managed", false)
 	if err != nil || op.Phase != "completed" || d.writes != 1 {
 		t.Fatalf("switch=%+v err=%v writes=%d", op, err, d.writes)
 	}
 	for _, r := range d.records {
-		if r.Type != "CNAME" || r.Content != e.Policy.Targets[1].Address {
-			t.Fatalf("record=%+v", r)
-		}
+		testkit.Requiref(t, !(r.Type != "CNAME" || r.Content != e.Policy.Targets[1].Address), "record=%+v", r)
 	}
 	op, err = e.Switch(context.Background(), "managed", false)
 	if err != nil || op.Phase != "already_selected" || d.writes != 1 {
@@ -77,9 +72,7 @@ func TestExecutorRecoversCommittedLostResponse(t *testing.T) {
 	e, d := newExecutorTest(t)
 	d.writeErr = errors.New("lost response")
 	op, err := e.Switch(context.Background(), "managed", false)
-	if err != nil || op.Phase != "completed" || d.writes != 1 {
-		t.Fatalf("committed write=%+v err=%v", op, err)
-	}
+	testkit.Requiref(t, !(err != nil || op.Phase != "completed" || d.writes != 1), "committed write=%+v err=%v", op, err)
 	if _, err = e.Switch(context.Background(), "west", false); err != nil || d.writes != 2 {
 		t.Fatalf("subsequent switch err=%v writes=%d", err, d.writes)
 	}
@@ -90,9 +83,7 @@ func TestExecutorQuarantinesUncertainAndMixedDNS(t *testing.T) {
 	d.commit = false
 	d.writeErr = errors.New("request timed out")
 	op, err := e.Switch(context.Background(), "managed", false)
-	if err == nil || op.Phase != "indeterminate" || d.writes != 1 {
-		t.Fatalf("timeout=%+v err=%v", op, err)
-	}
+	testkit.Requiref(t, !(err == nil || op.Phase != "indeterminate" || d.writes != 1), "timeout=%+v err=%v", op, err)
 	if _, err = e.Switch(context.Background(), "managed", false); err == nil || d.writes != 1 {
 		t.Fatalf("uncertain write retried: err=%v writes=%d", err, d.writes)
 	}

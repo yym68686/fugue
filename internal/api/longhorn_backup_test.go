@@ -11,46 +11,35 @@ import (
 
 	"fugue/internal/backupworker"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestLonghornBackupIsDisabledByDefault(t *testing.T) {
 	t.Setenv(longhornBackupEngineEnabledEnv, "")
-	if longhornBackupEnabled() {
-		t.Fatal("Longhorn backup must be opt-in")
-	}
+	testkit.Require(t, !longhornBackupEnabled(), "Longhorn backup must be opt-in")
 }
 
 func TestLonghornBackupRequiresExplicitRemoteEngine(t *testing.T) {
 	t.Setenv(longhornBackupEngineEnabledEnv, "true")
-	if !longhornBackupEnabled() {
-		t.Fatal("Longhorn backup should be enabled")
-	}
+	testkit.Require(t, longhornBackupEnabled(), "Longhorn backup should be enabled")
 	policy := model.NormalizeBackupPolicy(model.BackupPolicy{Target: model.BackupTarget{Type: model.BackupTargetAppDatabase}})
-	if policy.Engine != model.BackupEngineLogicalPGDump {
-		t.Fatalf("default engine = %q", policy.Engine)
-	}
+	testkit.Requiref(t, policy.Engine == model.BackupEngineLogicalPGDump, "default engine = %q", policy.Engine)
 }
 
 func TestResolveBackupEngineRejectsRemoteRequirementOnLogicalDump(t *testing.T) {
 	_, _, err := backupworker.ResolveDatabaseEngine(model.BackupTarget{Type: model.BackupTargetAppDatabase}, model.BackupEngineLogicalPGDump, true)
-	if err == nil {
-		t.Fatal("expected remote snapshot requirement to reject logical pg_dump")
-	}
+	testkit.Require(t, err != nil, "expected remote snapshot requirement to reject logical pg_dump")
 }
 
 func TestResolveBackupEngineMakesLonghornRemoteExplicit(t *testing.T) {
 	target, engine, err := backupworker.ResolveDatabaseEngine(model.BackupTarget{Type: model.BackupTargetAppDatabase}, model.BackupEngineLonghornSnapshot, false)
 	mustNoErr(t, err)
-	if engine != model.BackupEngineLonghornSnapshot || !target.RemoteSnapshotRequired || target.Engine != engine {
-		t.Fatalf("expected explicit remote Longhorn target, got engine=%q target=%+v", engine, target)
-	}
+	testkit.Requiref(t, !(engine != model.BackupEngineLonghornSnapshot || !target.RemoteSnapshotRequired || target.Engine != engine), "expected explicit remote Longhorn target, got engine=%q target=%+v", engine, target)
 }
 
 func TestResolveBackupEngineRejectsLonghornForNonDatabaseTarget(t *testing.T) {
 	_, _, err := backupworker.ResolveDatabaseEngine(model.BackupTarget{Type: model.BackupTargetPersistentStorage}, model.BackupEngineLonghornSnapshot, false)
-	if err == nil {
-		t.Fatal("expected Longhorn engine to reject non database target")
-	}
+	testkit.Require(t, err != nil, "expected Longhorn engine to reject non database target")
 }
 
 func TestLonghornObjectNameMalformedResponseDoesNotPanic(t *testing.T) {
@@ -64,29 +53,21 @@ func TestLonghornBackupLockConflictIsRetryable(t *testing.T) {
 		"Longhorn backup failed: failed to acquire lock backupstore/volumes/aa/bb when performing backup create/restore, please try again later",
 		"proxy: failed to backup snapshot: failed to create backup: failed to acquire lock backupstore/volumes/aa/bb when performing backup create/restore",
 	} {
-		if !backupworker.IsLonghornLockConflict(message) {
-			t.Fatalf("expected Longhorn lock conflict to be retryable: %q", message)
-		}
+		testkit.Requiref(t, backupworker.IsLonghornLockConflict(message), "expected Longhorn lock conflict to be retryable: %q", message)
 	}
-	if backupworker.IsLonghornLockConflict("Longhorn backup failed: repository is unavailable") || backupworker.IsLonghornLockConflict("failed to acquire lock when listing backups") {
-		t.Fatal("unrelated backup failure must not use lock recovery")
-	}
+	testkit.Require(t, !(backupworker.IsLonghornLockConflict("Longhorn backup failed: repository is unavailable") || backupworker.IsLonghornLockConflict("failed to acquire lock when listing backups")), "unrelated backup failure must not use lock recovery")
 }
 
 func TestLonghornLockRetryPolicyKeepsOtherFailuresBounded(t *testing.T) {
 	lockFailure := model.BackupRun{Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase, Engine: model.BackupEngineLonghornSnapshot}, ErrorMessage: "failed to acquire lock when performing backup create/restore"}
-	if backupworker.RetryLimit(lockFailure) != 24 || backupworker.RetryDelay(lockFailure, 4) != time.Hour {
-		t.Fatal("Longhorn create lock conflicts must keep a durable hourly recovery window")
-	}
+	testkit.Require(t, !(backupworker.RetryLimit(lockFailure) != 24 || backupworker.RetryDelay(lockFailure, 4) != time.Hour), "Longhorn create lock conflicts must keep a durable hourly recovery window")
 	for _, mutate := range []func(*model.BackupRun){
 		func(r *model.BackupRun) { r.Target.Engine = model.BackupEngineLogicalPGDump },
 		func(r *model.BackupRun) { r.ErrorMessage = "failed to acquire lock when listing backups" },
 	} {
 		run := lockFailure
 		mutate(&run)
-		if backupworker.RetryLimit(run) != 3 || backupworker.RetryDelay(run, 4) != 30*time.Minute {
-			t.Fatal("unrelated failure received extended retries")
-		}
+		testkit.Require(t, !(backupworker.RetryLimit(run) != 3 || backupworker.RetryDelay(run, 4) != 30*time.Minute), "unrelated failure received extended retries")
 	}
 }
 
@@ -103,9 +84,7 @@ func TestLonghornErrorBackupEligibilityIsConservative(t *testing.T) {
 		}
 	}
 	errorMessage := "failed to acquire lock backupstore/volumes/aa/bb when performing backup create/restore"
-	if !longhornErrorBackupEligible(base(map[string]any{"state": "Error", "error": errorMessage}), now, 24*time.Hour) {
-		t.Fatal("old Error CR without remote identity should be eligible")
-	}
+	testkit.Require(t, longhornErrorBackupEligible(base(map[string]any{"state": "Error", "error": errorMessage}), now, 24*time.Hour), "old Error CR without remote identity should be eligible")
 	for _, status := range []map[string]any{
 		{"state": "Completed", "error": errorMessage},
 		{"state": "Error", "error": errorMessage, "url": "s3://bucket?backup=b&volume=v"},
@@ -113,9 +92,7 @@ func TestLonghornErrorBackupEligibilityIsConservative(t *testing.T) {
 		{"state": "Error", "error": errorMessage, "size": "1048576"},
 		{"state": "Error", "error": "backup target unavailable"},
 	} {
-		if longhornErrorBackupEligible(base(status), now, 24*time.Hour) {
-			t.Fatalf("remote/active Longhorn object must not be eligible: %#v", status)
-		}
+		testkit.Requiref(t, !longhornErrorBackupEligible(base(status), now, 24*time.Hour), "remote/active Longhorn object must not be eligible: %#v", status)
 	}
 }
 
@@ -138,9 +115,7 @@ func TestDeleteLonghornErrorBackupUsesFreshIdentityAndPreconditions(t *testing.T
 	sourcePresent := false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, "/snapshots/") {
-			if r.Method != http.MethodGet {
-				t.Fatal("failed remote cleanup must preserve its local source")
-			}
+			testkit.Require(t, r.Method == http.MethodGet, "failed remote cleanup must preserve its local source")
 			if sourcePresent {
 				_ = json.NewEncoder(w).Encode(map[string]any{
 					"metadata": map[string]any{"name": "snapshot-error", "uid": "source-uid", "labels": map[string]any{"fugue.pro/backup-run": "run-1"}},
@@ -165,9 +140,7 @@ func TestDeleteLonghornErrorBackupUsesFreshIdentityAndPreconditions(t *testing.T
 	client := &kubeLogsClient{baseURL: server.URL, client: server.Client()}
 	mustNoErr(t, deleteLonghornErrorBackup(context.Background(), client, "longhorn-system", "backup-error", object, "run-1", now, 24*time.Hour))
 	preconditions, _ := deleteOptions["preconditions"].(map[string]any)
-	if preconditions["uid"] != "uid-1" || preconditions["resourceVersion"] != "42" {
-		t.Fatalf("expected UID/resourceVersion DeleteOptions preconditions, got %#v", deleteOptions)
-	}
+	testkit.Requiref(t, !(preconditions["uid"] != "uid-1" || preconditions["resourceVersion"] != "42"), "expected UID/resourceVersion DeleteOptions preconditions, got %#v", deleteOptions)
 	sourcePresent = true
 	mustNoErr(t, deleteLonghornErrorBackup(context.Background(), client, "longhorn-system", "backup-error", object, "run-1", now, 24*time.Hour))
 
@@ -176,7 +149,5 @@ func TestDeleteLonghornErrorBackupUsesFreshIdentityAndPreconditions(t *testing.T
 	if err := deleteLonghornErrorBackup(context.Background(), client, "longhorn-system", "backup-error", object, "run-1", now, 24*time.Hour); err == nil || !strings.Contains(err.Error(), "no longer eligible") {
 		t.Fatalf("remote URL must block cleanup, got %v", err)
 	}
-	if deleteOptions != nil {
-		t.Fatalf("unsafe object unexpectedly reached DELETE: %#v", deleteOptions)
-	}
+	testkit.Requiref(t, deleteOptions == nil, "unsafe object unexpectedly reached DELETE: %#v", deleteOptions)
 }

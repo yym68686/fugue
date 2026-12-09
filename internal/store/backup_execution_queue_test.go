@@ -12,6 +12,7 @@ import (
 
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -30,9 +31,7 @@ func TestUnclaimedBackupExecutionQueueFiltersBeforeLimit(t *testing.T) {
 		WithArgs(model.BackupTargetControlPlaneDatabase, model.BackupEngineLonghornSnapshot, now.UTC(), 1).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow("durably-requested"))
 	ids, err := s.ListUnclaimedBackupExecutionIDs(context.Background(), now, 1)
-	if err != nil || !reflect.DeepEqual(ids, []string{"durably-requested"}) {
-		t.Fatalf("unexpected initial queue: %v (%v)", ids, err)
-	}
+	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(ids, []string{"durably-requested"})), "unexpected initial queue: %v (%v)", ids, err)
 	assertBackupSchedulePGExpectations(t, mock)
 }
 
@@ -49,9 +48,7 @@ func TestExpiredBackupExecutionQueueOnlyConsidersPreviouslyClaimedRuns(t *testin
 		WithArgs(now, ttl.Microseconds(), 1).
 		WillReturnRows(backupScheduleRunRows(claimed))
 	runs, err := s.ListExpiredBackupExecutions(context.Background(), now, ttl, 1)
-	if err != nil || len(runs) != 1 || runs[0].ID != claimed.ID || runs[0].LeaseOwner != claimed.LeaseOwner {
-		t.Fatalf("invalid expired claimed execution: %v (%v)", runs, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(runs) != 1 || runs[0].ID != claimed.ID || runs[0].LeaseOwner != claimed.LeaseOwner), "invalid expired claimed execution: %v (%v)", runs, err)
 	assertBackupSchedulePGExpectations(t, mock)
 }
 
@@ -61,9 +58,7 @@ func TestPGUnclaimedBackupExecutionDiscoveryDoesNotMutateOrReplay(t *testing.T) 
 		t.Skip("requires a disposable PostgreSQL instance")
 	}
 	u, err := url.Parse(dsn)
-	if err != nil || (u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost") || !strings.HasPrefix(u.Path, "/fugue_test") {
-		t.Fatal("only a disposable loopback PostgreSQL database may be used")
-	}
+	testkit.Require(t, !(err != nil || (u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost") || !strings.HasPrefix(u.Path, "/fugue_test")), "only a disposable loopback PostgreSQL database may be used")
 	db, err := openPostgresDatabase(dsn)
 	mustNoErr(t, err)
 	t.Cleanup(func() { _ = db.Close() })
@@ -101,8 +96,6 @@ SET default_transaction_read_only = on;`); err != nil {
 	s := &Store{db: db}
 	for limit, want := range map[int][]string{1: {"ordinary-a"}, 10: {"ordinary-a", "ordinary-b"}} {
 		ids, err := s.ListUnclaimedBackupExecutionIDs(ctx, now, limit)
-		if err != nil || !reflect.DeepEqual(ids, want) {
-			t.Fatalf("limit %d: got %v (%v), want %v", limit, ids, err, want)
-		}
+		testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(ids, want)), "limit %d: got %v (%v), want %v", limit, ids, err, want)
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"fugue/internal/appmail/contract"
 	"fugue/internal/model"
 	storecontract "fugue/internal/store/contract"
+	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
 )
 
@@ -22,9 +23,7 @@ func TestPostgresAppMailActivationRefusesUnsettledWorkAndKeepsCutover(t *testing
 	s := newRepositoryFixture(t, "")
 	ctx := t.Context()
 	raw, err := os.ReadFile("../../../schemamigrate/app_mail_reconcile_activate.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	activate := func() error {
 		conn, err := s.db.Conn(ctx)
 		if err != nil {
@@ -50,9 +49,7 @@ func TestPostgresAppMailActivationRefusesUnsettledWorkAndKeepsCutover(t *testing
 		}
 	}
 	assertRefused("does not cover all current generations")
-	if err := s.SaveMailPlatformConfig(model.MailPlatformConfig{MailflareAppID: "provider", Enabled: true}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.SaveMailPlatformConfig(model.MailPlatformConfig{MailflareAppID: "provider", Enabled: true}))
 	if _, err := s.SaveAppMailBinding(model.AppMailBinding{AppID: "app", TenantID: "tenant", ProjectID: "project", Hostname: "app.apps.example.test", LocalPart: "support", State: "active"}, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -82,9 +79,7 @@ func TestPostgresAppMailActivationRefusesUnsettledWorkAndKeepsCutover(t *testing
 	cutover := func() time.Time {
 		t.Helper()
 		var at time.Time
-		if err := s.db.QueryRowContext(ctx, `SELECT updated_at FROM fugue_meta WHERE key=$1 AND value='controller'`, appMailReconcileOwnerKey).Scan(&at); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, s.db.QueryRowContext(ctx, `SELECT updated_at FROM fugue_meta WHERE key=$1 AND value='controller'`, appMailReconcileOwnerKey).Scan(&at))
 		return at
 	}
 	if err := activate(); err != nil {
@@ -123,9 +118,7 @@ func TestPostgresAppMailStandbyResumesSeedingAndRefusesMissingTrigger(t *testing
 	if _, err := first.GetAppMailReconciliation(ctx, "app-101"); !errors.Is(err, storecontract.ErrNotFound) {
 		t.Fatalf("seed escaped the page bound: %v", err)
 	}
-	if err := first.db.Close(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, first.db.Close())
 	restarted := newRepositoryFixture(t, path)
 	if ctl, err := restarted.PrepareAppMailReconciliation(ctx); err != nil || !ctl.Seeded || ctl.Owner != "api" {
 		t.Fatalf("restart failed to resume seed cursor: %+v %v", ctl, err)
@@ -152,9 +145,7 @@ func TestPostgresAppMailLegacyWriterSharesHandoffFence(t *testing.T) {
 			t.Fatal("new timer overlapped the retired version's lock")
 			return nil
 		})
-		if ran || err != nil {
-			t.Fatalf("periodic contention: ran=%t err=%v", ran, err)
-		}
+		testkit.Requiref(t, !(ran || err != nil), "periodic contention: ran=%t err=%v", ran, err)
 		return nil
 	}); !ok || err != nil {
 		t.Fatalf("legacy timer setup: %t %v", ok, err)
@@ -172,17 +163,13 @@ func TestPostgresAppMailLegacyWriterSharesHandoffFence(t *testing.T) {
 		if err = tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))`, appMailReconcileOwnerKey).Scan(&exclusive); err != nil {
 			return err
 		}
-		if exclusive {
-			t.Fatal("disconnect released the fence while the callback was still running")
-		}
+		testkit.Require(t, !exclusive, "disconnect released the fence while the callback was still running")
 		return nil
 	}); !ran || err != nil {
 		t.Fatalf("legacy foreground request: %t %v", ran, err)
 	}
 	takeover, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer takeover.Rollback()
 	var exclusive bool
 	if err = takeover.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))`, appMailReconcileOwnerKey).Scan(&exclusive); err != nil || !exclusive {
@@ -191,9 +178,7 @@ func TestPostgresAppMailLegacyWriterSharesHandoffFence(t *testing.T) {
 	if _, err = takeover.ExecContext(ctx, `INSERT INTO fugue_meta(key,value) VALUES($1,'controller')`, appMailReconcileOwnerKey); err != nil {
 		t.Fatal(err)
 	}
-	if err = takeover.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, takeover.Commit())
 	for _, periodic := range []bool{false, true} {
 		if ran, err := s.withLegacyAppMailReconciliation(ctx, periodic, func() error {
 			t.Fatalf("legacy writer ran after takeover (periodic=%t)", periodic)
@@ -214,17 +199,11 @@ func TestPostgresAppMailReconciliationGenerationLeaseAndRecovery(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := api.SaveMailPlatformConfig(model.MailPlatformConfig{MailflareAppID: "provider", Enabled: true}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, api.SaveMailPlatformConfig(model.MailPlatformConfig{MailflareAppID: "provider", Enabled: true}))
 	binding, err := api.SaveAppMailBinding(model.AppMailBinding{AppID: "app", TenantID: "tenant", ProjectID: "project", Hostname: "app.apps.example.test", LocalPart: "support", State: "active"}, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	status, err := api.GetAppMailReconciliation(ctx, binding.AppID)
-	if err != nil || status.Generation != 1 || status.LastResult != "" {
-		t.Fatalf("intent/schedule not atomically visible: %+v %v", status, err)
-	}
+	testkit.Requiref(t, !(err != nil || status.Generation != 1 || status.LastResult != ""), "intent/schedule not atomically visible: %+v %v", status, err)
 	assertNoClaim := func(s Repository) {
 		t.Helper()
 		if lease, ok, err := s.ClaimAppMailReconciliation(ctx); ok || err != nil {
@@ -240,9 +219,7 @@ func TestPostgresAppMailReconciliationGenerationLeaseAndRecovery(t *testing.T) {
 	claim := func(s Repository, generation uint64) contract.AppMailReconcileLease {
 		t.Helper()
 		l, ok, err := s.ClaimAppMailReconciliation(ctx)
-		if !ok || err != nil || l.ID == "" || l.Binding.Generation != generation {
-			t.Fatalf("expected generation %d, got %+v %t %v", generation, l, ok, err)
-		}
+		testkit.Requiref(t, !(!ok || err != nil || l.ID == "" || l.Binding.Generation != generation), "expected generation %d, got %+v %t %v", generation, l, ok, err)
 		return l
 	}
 	expire := func() {
@@ -261,9 +238,7 @@ func TestPostgresAppMailReconciliationGenerationLeaseAndRecovery(t *testing.T) {
 		t.Fatal("owned lease could not record provider DNS:", err)
 	}
 	observed, err := api.GetAppMailBinding(binding.AppID)
-	if err != nil || len(observed.ProviderDNSRecords) != 1 || observed.Generation != binding.Generation || !observed.UpdatedAt.Equal(binding.UpdatedAt) {
-		t.Fatalf("provider observation changed lifecycle or was lost: %+v %v", observed, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(observed.ProviderDNSRecords) != 1 || observed.Generation != binding.Generation || !observed.UpdatedAt.Equal(binding.UpdatedAt)), "provider observation changed lifecycle or was lost: %+v %v", observed, err)
 	if err = worker.SaveAppMailReconciliationDNS(ctx, first, dns); err != nil {
 		t.Fatal("exact replay failed:", err)
 	}
@@ -277,9 +252,7 @@ func TestPostgresAppMailReconciliationGenerationLeaseAndRecovery(t *testing.T) {
 	}
 	binding.State = "suspended"
 	binding, err = api.SaveAppMailBinding(binding, 1)
-	if err != nil || len(binding.ProviderDNSRecords) != 1 {
-		t.Fatal("suspending the binding lost its DNS:", err)
-	}
+	testkit.Require(t, !(err != nil || len(binding.ProviderDNSRecords) != 1), "suspending the binding lost its DNS:", err)
 	if err = worker.SaveAppMailReconciliationDNS(ctx, first, nil); !errors.Is(err, storecontract.ErrConflict) {
 		t.Fatal("late provider response cleared suspended DNS:", err)
 	}
@@ -298,15 +271,11 @@ func TestPostgresAppMailReconciliationGenerationLeaseAndRecovery(t *testing.T) {
 	if ok, err := worker.FinishAppMailReconciliation(ctx, current, contract.AppMailReconcileSynced); ok || err != nil {
 		t.Fatalf("expired worker published success: %t %v", ok, err)
 	}
-	if err = worker.db.Close(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, worker.db.Close())
 
 	restarted := newRepositoryFixture(t, path)
 	resumed := claim(restarted, 2)
-	if resumed.ID == current.ID || resumed.Binding.State != "suspended" {
-		t.Fatalf("recovered wrong work: %+v", resumed)
-	}
+	testkit.Requiref(t, !(resumed.ID == current.ID || resumed.Binding.State != "suspended"), "recovered wrong work: %+v", resumed)
 	if ok, err := api.FinishAppMailReconciliation(ctx, current, contract.AppMailReconcileSynced); ok || err != nil {
 		t.Fatalf("old token fenced after recovery: %t %v", ok, err)
 	}
@@ -314,9 +283,7 @@ func TestPostgresAppMailReconciliationGenerationLeaseAndRecovery(t *testing.T) {
 		t.Fatalf("failed to persist backoff: %t %v", ok, err)
 	}
 	status, err = api.GetAppMailReconciliation(ctx, binding.AppID)
-	if err != nil || status.Generation != 2 || status.AttemptCount != 1 || status.LastResult != contract.AppMailReconcileProviderUnavailable || status.LastSuccessAt != nil || !status.NextAttemptAt.After(time.Now().Add(5*time.Second)) {
-		t.Fatalf("unpersisted backoff: %+v %v", status, err)
-	}
+	testkit.Requiref(t, !(err != nil || status.Generation != 2 || status.AttemptCount != 1 || status.LastResult != contract.AppMailReconcileProviderUnavailable || status.LastSuccessAt != nil || !status.NextAttemptAt.After(time.Now().Add(5*time.Second))), "unpersisted backoff: %+v %v", status, err)
 	assertNoClaim(api)
 	mustExec(`UPDATE fugue_app_mail_reconcile SET next_attempt_at=statement_timestamp()-interval '1 second' WHERE app_id=$1`, binding.AppID)
 	last := claim(restarted, 2)
@@ -324,9 +291,7 @@ func TestPostgresAppMailReconciliationGenerationLeaseAndRecovery(t *testing.T) {
 		t.Fatalf("failed to persist success: %t %v", ok, err)
 	}
 	status, err = api.GetAppMailReconciliation(ctx, binding.AppID)
-	if err != nil || status.AttemptCount != 0 || status.LastSuccessAt == nil || status.LastResult != contract.AppMailReconcileSynced {
-		t.Fatalf("unpersisted success: %+v %v", status, err)
-	}
+	testkit.Requiref(t, !(err != nil || status.AttemptCount != 0 || status.LastSuccessAt == nil || status.LastResult != contract.AppMailReconcileSynced), "unpersisted success: %+v %v", status, err)
 	mustExec(`UPDATE fugue_app_mail_reconcile SET next_attempt_at=statement_timestamp()-interval '1 second' WHERE app_id=$1`, binding.AppID)
 	revocation := claim(restarted, 2)
 	if err = restarted.RevokeAppMailReconciliation(ctx, revocation); err != nil {
@@ -346,9 +311,7 @@ func TestPostgresAppMailReconciliationSeedAndIntentRollback(t *testing.T) {
 	if _, err := s.db.ExecContext(ctx, `ALTER TABLE fugue_app_mail_bindings DISABLE TRIGGER fugue_app_mail_reconcile_enqueue`); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SaveMailPlatformConfig(model.MailPlatformConfig{MailflareAppID: "provider", Enabled: true}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.SaveMailPlatformConfig(model.MailPlatformConfig{MailflareAppID: "provider", Enabled: true}))
 	for _, id := range []string{"a", "b"} {
 		if _, err := s.SaveAppMailBinding(model.AppMailBinding{AppID: id, TenantID: "tenant", ProjectID: "project", Hostname: id + ".apps.example.test", LocalPart: "support", State: "active"}, 0); err != nil {
 			t.Fatal(err)
@@ -370,9 +333,7 @@ func TestPostgresAppMailReconciliationSeedAndIntentRollback(t *testing.T) {
 	seed("a", "b")
 	seed("b", "")
 	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer tx.Rollback()
 	if _, err = tx.ExecContext(ctx, `UPDATE fugue_app_mail_bindings SET generation=generation+1 WHERE app_id='a'`); err != nil {
 		t.Fatal(err)
@@ -381,9 +342,7 @@ func TestPostgresAppMailReconciliationSeedAndIntentRollback(t *testing.T) {
 	if err = tx.QueryRowContext(ctx, `SELECT generation FROM fugue_app_mail_reconcile WHERE app_id='a'`).Scan(&gen); err != nil || gen != 2 {
 		t.Fatalf("generation lacking matching work in write transaction: %d %v", gen, err)
 	}
-	if err = tx.Rollback(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, tx.Rollback())
 	if status, err := s.GetAppMailReconciliation(ctx, "a"); err != nil || status.Generation != 1 {
 		t.Fatalf("canceled generation leaked: %+v %v", status, err)
 	}
@@ -442,9 +401,7 @@ func (r Repository) withLegacyAppMailReconciliation(ctx context.Context, periodi
 func newRepositoryFixture(t *testing.T, name string) Repository {
 	t.Helper()
 	db, err := sql.Open("pgx", testpostgres.Database(t, name))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	for _, statement := range []string{
 		"CREATE TABLE IF NOT EXISTS fugue_meta (key TEXT PRIMARY KEY,value TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now())",

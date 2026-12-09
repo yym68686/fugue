@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -44,7 +45,5 @@ func TestAppNodeLossSetRequiresExplicitPolicyAndDoesNotEnableHA(t *testing.T) {
 	}
 	var out, stderr bytes.Buffer
 	mustNoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "synthetic-token", "app", "node-loss", "set", "service", "--mode", "replace", "--toleration-seconds", "0", "--wait=false"}, &out, &stderr))
-	if patches != 1 {
-		t.Fatal("unexpected number of deployments", patches)
-	}
+	testkit.Require(t, patches == 1, "unexpected number of deployments", patches)
 }

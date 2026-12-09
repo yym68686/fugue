@@ -1,6 +1,7 @@
 package model
 
 import (
+	"fugue/internal/testkit"
 	"reflect"
 	"testing"
 )
@@ -19,13 +20,9 @@ func TestStorageUnmountOnlyRemovesExactMount(t *testing.T) {
 	want := spec.DeepCopy()
 	want.PersistentStorage.Mounts = want.PersistentStorage.Mounts[1:]
 	actual, paths, err := AppSpecWithoutPersistentMount(spec, "/config")
-	if err != nil || !reflect.DeepEqual(paths, []string{"/data", "/other"}) || !reflect.DeepEqual(actual, want) {
-		t.Fatalf("unexpected exact removal: %v, %v", paths, err)
-	}
+	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(paths, []string{"/data", "/other"}) || !reflect.DeepEqual(actual, want)), "unexpected exact removal: %v, %v", paths, err)
 	actual.PersistentStorage.Mounts[0].Mode = 0
-	if spec.PersistentStorage.Mounts[1].Mode != 0o750 || len(spec.PersistentStorage.Mounts) != 3 {
-		t.Fatal("result aliased the original mount entries")
-	}
+	testkit.Require(t, !(spec.PersistentStorage.Mounts[1].Mode != 0o750 || len(spec.PersistentStorage.Mounts) != 3), "result aliased the original mount entries")
 	for _, input := range []string{"/config/", "/x/../config", "config", "//config", "/data/child", "/"} {
 		if _, _, err := AppSpecWithoutPersistentMount(spec, input); err == nil {
 			t.Fatalf("expected unsafe or non-exact path %q to be refused", input)
@@ -54,7 +51,5 @@ func TestStorageUnmountProbeConfinesRequest(t *testing.T) {
 			t.Errorf("unsafe probe path accepted: %q", u)
 		}
 	}
-	if err := (AppStorageUnmountProbe{Path: "/business", Method: "POST", Body: `{"test":true}`, BearerEnv: "PROBE_TOKEN", ExpectedBodyContains: "ok"}).Validate(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, (AppStorageUnmountProbe{Path: "/business", Method: "POST", Body: `{"test":true}`, BearerEnv: "PROBE_TOKEN", ExpectedBodyContains: "ok"}).Validate())
 }

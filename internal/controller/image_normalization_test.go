@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestNormalizeManagedAppRuntimeImageRefsMapsLegacyManagedImage(t *testing.T) {
@@ -26,13 +27,9 @@ func TestNormalizeManagedAppRuntimeImageRefsMapsLegacyManagedImage(t *testing.T)
 	}
 
 	got, changed := svc.normalizeManagedAppRuntimeImageRefs(app)
-	if !changed {
-		t.Fatal("expected legacy runtime image ref to be normalized")
-	}
+	testkit.Require(t, changed, "expected legacy runtime image ref to be normalized")
 	want := "registry.fugue.internal:5000/fugue-apps/demo@sha256:abc123"
-	if got.Spec.Image != want {
-		t.Fatalf("expected image %q, got %q", want, got.Spec.Image)
-	}
+	testkit.Requiref(t, got.Spec.Image == want, "expected image %q, got %q", want, got.Spec.Image)
 }
 
 func TestNormalizeManagedAppRuntimeImageRefsMapsPrivateLegacyHostWithoutSource(t *testing.T) {
@@ -49,13 +46,9 @@ func TestNormalizeManagedAppRuntimeImageRefsMapsPrivateLegacyHostWithoutSource(t
 	}
 
 	got, changed := svc.normalizeManagedAppRuntimeImageRefs(app)
-	if !changed {
-		t.Fatal("expected private legacy host to be normalized")
-	}
+	testkit.Require(t, changed, "expected private legacy host to be normalized")
 	want := "registry.fugue.internal:5000/fugue-apps/demo:upload-abcdef123456"
-	if got.Spec.Image != want {
-		t.Fatalf("expected image %q, got %q", want, got.Spec.Image)
-	}
+	testkit.Requiref(t, got.Spec.Image == want, "expected image %q, got %q", want, got.Spec.Image)
 }
 
 func TestNormalizeManagedAppRuntimeImageRefsKeepsExternalDockerImage(t *testing.T) {
@@ -77,10 +70,6 @@ func TestNormalizeManagedAppRuntimeImageRefsKeepsExternalDockerImage(t *testing.
 	}
 
 	got, changed := svc.normalizeManagedAppRuntimeImageRefs(app)
-	if changed {
-		t.Fatal("expected external docker image to remain unchanged")
-	}
-	if got.Spec.Image != imageRef {
-		t.Fatalf("expected image %q, got %q", imageRef, got.Spec.Image)
-	}
+	testkit.Require(t, !changed, "expected external docker image to remain unchanged")
+	testkit.Requiref(t, got.Spec.Image == imageRef, "expected image %q, got %q", imageRef, got.Spec.Image)
 }

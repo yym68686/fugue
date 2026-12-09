@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	"github.com/google/go-containerregistry/pkg/registry"
 )
 
@@ -38,16 +39,12 @@ func newPruneExecutionFixture(t *testing.T) (*imageCache, string, []string) {
 func fixturePrunePlan(t *testing.T, c *imageCache, digest string) imageCachePrunePlan {
 	t.Helper()
 	records, err := c.managementManifestRecords()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	plan, err := c.planImageCachePrune(imageCachePruneRequest{
 		targets:     []imageCachePruneTarget{{Repo: "fugue-apps/synthetic", Target: "build", Digest: digest}, {Repo: "fugue-apps/synthetic", Target: digest, Digest: digest}},
 		allowDelete: true, includeUnreferencedBlobs: true, requestMaxBytes: 1 << 30,
 	}, records, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	return plan
 }
 
@@ -55,12 +52,8 @@ func requirePruneBlobs(t *testing.T, c *imageCache, blobs []string, exist bool) 
 	t.Helper()
 	for _, digest := range blobs {
 		_, err := os.Stat(imageCacheBlobPath(c.storeDir, digest))
-		if exist && err != nil {
-			t.Fatalf("required blob %s disappeared: %v", digest, err)
-		}
-		if !exist && !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("unreferenced blob %s remains: %v", digest, err)
-		}
+		testkit.Requiref(t, !(exist && err != nil), "required blob %s disappeared: %v", digest, err)
+		testkit.Requiref(t, !(!exist && !errors.Is(err, os.ErrNotExist)), "unreferenced blob %s remains: %v", digest, err)
 	}
 }
 
@@ -70,26 +63,16 @@ func TestPruneExecutionBothAliasOrdersAndRestart(t *testing.T) {
 			t.Parallel()
 			c, digest, blobs := newPruneExecutionFixture(t)
 			plan := fixturePrunePlan(t, c, digest)
-			if len(plan.deleteManifests) != 2 {
-				t.Fatalf("expected both aliases: %+v", plan)
-			}
+			testkit.Requiref(t, len(plan.deleteManifests) == 2, "expected both aliases: %+v", plan)
 			if reverse {
 				plan.deleteManifests[0], plan.deleteManifests[1] = plan.deleteManifests[1], plan.deleteManifests[0]
 			}
-			if err := c.executeImageCachePrunePlan(&plan); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, c.executeImageCachePrunePlan(&plan))
 			requirePruneBlobs(t, c, blobs, false)
-			if plan.DeletedBytes != plan.PlannedDeleteBytes || plan.DeletedBlobBytes == 0 || !plan.RemainingSnapshotValid || plan.RemainingUnreferencedBytes != 0 {
-				t.Fatalf("incomplete reclamation: %+v", plan)
-			}
+			testkit.Requiref(t, !(plan.DeletedBytes != plan.PlannedDeleteBytes || plan.DeletedBlobBytes == 0 || !plan.RemainingSnapshotValid || plan.RemainingUnreferencedBytes != 0), "incomplete reclamation: %+v", plan)
 			c.registry = registry.New(registry.WithBlobHandler(registry.NewDiskBlobHandler(c.storeDir)))
-			if err := c.loadPersistedManifests(); err != nil {
-				t.Fatal(err)
-			}
-			if c.localManifestAvailable("fugue-apps/synthetic", digest) {
-				t.Fatal("deleted image returned after restart")
-			}
+			testkit.NoErr(t, c.loadPersistedManifests())
+			testkit.Require(t, !c.localManifestAvailable("fugue-apps/synthetic", digest), "deleted image returned after restart")
 		})
 	}
 }
@@ -103,39 +86,25 @@ func TestPruneExecutionRetainsSharedLayersAcrossRestart(t *testing.T) {
 	req.Header.Set("Content-Type", "application/vnd.oci.image.manifest.v1+json")
 	rec := httptest.NewRecorder()
 	c.serveRegistryWrite(rec, req)
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("retained put: %d", rec.Code)
-	}
+	testkit.Requiref(t, rec.Code == http.StatusCreated, "retained put: %d", rec.Code)
 	plan := fixturePrunePlan(t, c, digest)
-	if err := c.executeImageCachePrunePlan(&plan); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, c.executeImageCachePrunePlan(&plan))
 	requirePruneBlobs(t, c, []string{blobs[0]}, false)
 	requirePruneBlobs(t, c, []string{liveConfig, blobs[1]}, true)
 	c.registry = registry.New(registry.WithBlobHandler(registry.NewDiskBlobHandler(c.storeDir)))
-	if err := c.loadPersistedManifests(); err != nil {
-		t.Fatal(err)
-	}
-	if !c.localManifestAvailable("fugue-apps/retained", "current") {
-		t.Fatal("retained image unavailable after restart")
-	}
+	testkit.NoErr(t, c.loadPersistedManifests())
+	testkit.Require(t, c.localManifestAvailable("fugue-apps/retained", "current"), "retained image unavailable after restart")
 }
 
 func TestPruneExecutionPinProtectsEveryAlias(t *testing.T) {
 	t.Parallel()
 	c, digest, blobs := newPruneExecutionFixture(t)
-	if err := c.writePins(cachePinsFile{Pins: []cachePin{{Repo: "fugue-apps/synthetic", Target: "build", Digest: digest}}}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, c.writePins(cachePinsFile{Pins: []cachePin{{Repo: "fugue-apps/synthetic", Target: "build", Digest: digest}}}))
 	plan := fixturePrunePlan(t, c, digest)
-	if err := c.executeImageCachePrunePlan(&plan); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, c.executeImageCachePrunePlan(&plan))
 	requirePruneBlobs(t, c, blobs, true)
 	records, err := c.managementManifestRecords()
-	if err != nil || len(records) != 2 || plan.Deleted {
-		t.Fatalf("pin failed to protect aliases: %v %+v", err, plan)
-	}
+	testkit.Requiref(t, !(err != nil || len(records) != 2 || plan.Deleted), "pin failed to protect aliases: %v %+v", err, plan)
 }
 
 func TestPruneExecutionReferenceFailureRetainsBlobs(t *testing.T) {
@@ -150,13 +119,9 @@ func TestPruneExecutionReferenceFailureRetainsBlobs(t *testing.T) {
 		}
 		underlying.ServeHTTP(w, r)
 	})
-	if err := c.executeImageCachePrunePlan(&plan); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, c.executeImageCachePrunePlan(&plan))
 	requirePruneBlobs(t, c, blobs, true)
-	if plan.ExecutionStatus != "partial" || plan.SkippedReason != "reference_check_failed" || plan.SkippedBlobBytes == 0 || plan.RemainingSnapshotValid {
-		t.Fatalf("uncertainty not reported: %+v", plan)
-	}
+	testkit.Requiref(t, !(plan.ExecutionStatus != "partial" || plan.SkippedReason != "reference_check_failed" || plan.SkippedBlobBytes == 0 || plan.RemainingSnapshotValid), "uncertainty not reported: %+v", plan)
 }
 
 func TestPruneExecutionNewWriterDoesNotWaitForReferenceScan(t *testing.T) {
@@ -194,13 +159,9 @@ func TestPruneExecutionNewWriterDoesNotWaitForReferenceScan(t *testing.T) {
 		t.Fatal("writer blocked on GC scan")
 	}
 	close(resume)
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, <-done)
 	requirePruneBlobs(t, c, blobs, true)
-	if plan.ExecutionStatus != "partial" || plan.SkippedReason != "content_changed" || plan.RemainingSnapshotValid {
-		t.Fatalf("changed observation not deferred: %+v", plan)
-	}
+	testkit.Requiref(t, !(plan.ExecutionStatus != "partial" || plan.SkippedReason != "content_changed" || plan.RemainingSnapshotValid), "changed observation not deferred: %+v", plan)
 }
 
 func TestPruneExecutionPartialManifestFailureCanRetry(t *testing.T) {
@@ -223,14 +184,10 @@ func TestPruneExecutionPartialManifestFailureCanRetry(t *testing.T) {
 		t.Fatal("expected manifest delete failure")
 	}
 	requirePruneBlobs(t, c, blobs, true)
-	if plan.ExecutionStatus != "failed" || plan.DeletedManifestBytes == 0 || plan.DeletedBlobBytes != 0 {
-		t.Fatalf("lost partial progress: %+v", plan)
-	}
+	testkit.Requiref(t, !(plan.ExecutionStatus != "failed" || plan.DeletedManifestBytes == 0 || plan.DeletedBlobBytes != 0), "lost partial progress: %+v", plan)
 	c.registry = underlying
 	retry := fixturePrunePlan(t, c, digest)
-	if err := c.executeImageCachePrunePlan(&retry); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, c.executeImageCachePrunePlan(&retry))
 	requirePruneBlobs(t, c, blobs, false)
 }
 
@@ -244,9 +201,7 @@ func TestPruneExecutionReceiptMatchesActualFiles(t *testing.T) {
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &receipt) != nil {
 		t.Fatalf("invalid receipt: %d %s", rec.Code, rec.Body.String())
 	}
-	if receipt.ExecutionStatus != "completed" || receipt.DeletedBytes != receipt.DeletedBlobBytes+receipt.DeletedManifestBytes || receipt.DeletedBlobBytes == 0 || !receipt.RemainingSnapshotValid {
-		t.Fatalf("misleading receipt: %+v", receipt)
-	}
+	testkit.Requiref(t, !(receipt.ExecutionStatus != "completed" || receipt.DeletedBytes != receipt.DeletedBlobBytes+receipt.DeletedManifestBytes || receipt.DeletedBlobBytes == 0 || !receipt.RemainingSnapshotValid), "misleading receipt: %+v", receipt)
 }
 
 func TestPruneExecutionDoesNotSweepUnadmittedUploadBlobs(t *testing.T) {
@@ -255,19 +210,13 @@ func TestPruneExecutionDoesNotSweepUnadmittedUploadBlobs(t *testing.T) {
 	admitted := writeTestImageCacheBlob(t, c.storeDir, []byte("old-orphan"))
 	fresh := writeTestImageCacheBlob(t, c.storeDir, []byte("new-upload-awaiting-manifest"))
 	records, err := c.managementManifestRecords()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	plan, err := c.planImageCachePrune(imageCachePruneRequest{
 		targets:     []imageCachePruneTarget{{Repo: "fugue-apps/synthetic", Target: "build", Digest: digest}, {Repo: "fugue-apps/synthetic", Target: digest, Digest: digest}},
 		allowDelete: true, includeUnreferencedBlobs: true, unreferencedBlobDigests: []string{admitted}, requestMaxBytes: 1 << 30,
 	}, records, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := c.executeImageCachePrunePlan(&plan); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
+	testkit.NoErr(t, c.executeImageCachePrunePlan(&plan))
 	requirePruneBlobs(t, c, []string{admitted}, false)
 	requirePruneBlobs(t, c, []string{fresh}, true)
 }

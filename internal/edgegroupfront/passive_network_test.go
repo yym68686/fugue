@@ -12,6 +12,7 @@ import (
 	"fugue/internal/frontnetwork"
 	"fugue/internal/model"
 	"fugue/internal/tcpdiag"
+	"fugue/internal/testkit"
 )
 
 type passiveTestConn struct {
@@ -36,9 +37,7 @@ func TestPassiveNetworkRecordsOnlyCoarsePublicPeersAndBoundsEachPrefix(t *testin
 	snapshot := tcpdiag.Snapshot{Available: true, RTTUsec: 20000}
 	for i := 0; i <= frontnetwork.PassivePrefixLimit; i++ {
 		conn, ok := passiveConnection(cfg, ProtocolHTTPS, "a", "conn"+string(rune('a'+i)), makeConn("203.0.113.27"), now.Add(-time.Second))
-		if !ok {
-			t.Fatal("eligible public peer was rejected")
-		}
+		testkit.Require(t, ok, "eligible public peer was rejected")
 		baseline := publicClientNetworkSample(conn, snapshot, now.Add(-time.Second))
 		s.recordPassiveNetworkSample(conn, baseline, snapshot, now)
 	}
@@ -48,9 +47,7 @@ func TestPassiveNetworkRecordsOnlyCoarsePublicPeersAndBoundsEachPrefix(t *testin
 	if r.Code != http.StatusOK || json.Unmarshal(r.Body.Bytes(), &batch) != nil || len(batch.Samples) != frontnetwork.PassivePrefixLimit {
 		t.Fatal("incorrect bounded batch", r.Code, batch)
 	}
-	if strings.Contains(r.Body.String(), "203.0.113.27") || batch.Samples[0].Scope != "tcp_peer:203.0.113.0/24" {
-		t.Fatal("exact client address escaped Front sampling")
-	}
+	testkit.Require(t, !(strings.Contains(r.Body.String(), "203.0.113.27") || batch.Samples[0].Scope != "tcp_peer:203.0.113.0/24"), "exact client address escaped Front sampling")
 }
 
 func TestPassiveNetworkSamplesLongLivedConnectionWithoutIdleOrDuplicate(t *testing.T) {
@@ -60,16 +57,12 @@ func TestPassiveNetworkSamplesLongLivedConnectionWithoutIdleOrDuplicate(t *testi
 	conn, ok := passiveConnection(cfg, ProtocolHTTPS, "a", "live", passiveTestConn{
 		addr: &net.TCPAddr{IP: net.ParseIP("203.0.113.27"), Port: 1234},
 	}, now.Add(-time.Minute))
-	if !ok {
-		t.Fatal("public socket wasn't eligible")
-	}
+	testkit.Require(t, ok, "public socket wasn't eligible")
 	snap := tcpdiag.Snapshot{Available: true, RTTUsec: 20000, BytesReceived: 400, BytesSent: 500}
 	service.trackPassiveConnection(conn, publicClientNetworkSample(conn, snap, now.Add(-20*time.Second)))
 	read := func(net.Conn) tcpdiag.Snapshot { return snap }
 	service.samplePassiveActive(read, func() time.Time { return now.Add(-10 * time.Second) })
-	if service.passiveState.recorded.Load() != 0 {
-		t.Fatal("idle connection was treated as new client traffic")
-	}
+	testkit.Require(t, service.passiveState.recorded.Load() == 0, "idle connection was treated as new client traffic")
 	snap.BytesSent, snap.BytesAcked, snap.DataSegsOut, snap.BusyTimeUsec, snap.DeliveryRateBPS = 80500, 80000, 55, 90000, 2000000
 	service.samplePassiveActive(read, func() time.Time { return now })
 	service.samplePassiveActive(read, func() time.Time { return now.Add(time.Second) })
@@ -79,16 +72,12 @@ func TestPassiveNetworkSamplesLongLivedConnectionWithoutIdleOrDuplicate(t *testi
 	recorder := httptest.NewRecorder()
 	service.handlePassiveNetworkSamples(recorder, httptest.NewRequest(http.MethodGet, frontnetwork.PassivePath+"?"+frontnetwork.PassiveStatsQuery, nil))
 	var batch frontnetwork.PassiveBatch
-	if json.Unmarshal(recorder.Body.Bytes(), &batch) != nil || len(batch.Samples) != 1 || batch.Stats == nil || batch.Stats.ActiveSamples != 1 {
-		t.Fatalf("unexpected sampled batch: %+v", batch)
-	}
+	testkit.Requiref(t, !(json.Unmarshal(recorder.Body.Bytes(), &batch) != nil || len(batch.Samples) != 1 || batch.Stats == nil || batch.Stats.ActiveSamples != 1), "unexpected sampled batch: %+v", batch)
 	if dl, _ := model.EdgeClientDeliveryMetrics(&batch.Samples[0]); dl == nil || *dl <= 0 {
 		t.Fatal("lost ACK delivery counters from the live sampling interval")
 	}
 	recorder = httptest.NewRecorder()
 	clear := frontnetwork.PassiveBatch{}
 	service.handlePassiveNetworkSamples(recorder, httptest.NewRequest(http.MethodGet, frontnetwork.PassivePath, nil))
-	if json.Unmarshal(recorder.Body.Bytes(), &clear) != nil || clear.Stats != nil || len(clear.Samples) != 1 {
-		t.Fatal("older API would not be able to read the original batch")
-	}
+	testkit.Require(t, !(json.Unmarshal(recorder.Body.Bytes(), &clear) != nil || clear.Stats != nil || len(clear.Samples) != 1), "older API would not be able to read the original batch")
 }

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestWalkEdgePerformanceSamplesPreservesRowsAndStopsOnError(t *testing.T) {
@@ -25,20 +26,14 @@ func TestWalkEdgePerformanceSamplesPreservesRowsAndStopsOnError(t *testing.T) {
 		mustNoErr(t, err)
 		var got []model.EdgePerformanceSample
 		err = s.WalkEdgePerformanceSamples(context.Background(), host, now, func(sample model.EdgePerformanceSample) error { got = append(got, sample); return nil })
-		if err != nil || !reflect.DeepEqual(got, want) {
-			t.Fatalf("cursor changed ordered values: got=%+v want=%+v err=%v", got, want, err)
-		}
+		testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(got, want)), "cursor changed ordered values: got=%+v want=%+v err=%v", got, want, err)
 	}
 	sentinel := errors.New("consumer stopped")
 	calls := 0
 	err := s.WalkEdgePerformanceSamples(context.Background(), "", now, func(model.EdgePerformanceSample) error { calls++; return sentinel })
-	if !errors.Is(err, sentinel) || calls != 1 {
-		t.Fatalf("callback failure ignored: calls=%d err=%v", calls, err)
-	}
+	testkit.Requiref(t, !(!errors.Is(err, sentinel) || calls != 1), "callback failure ignored: calls=%d err=%v", calls, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	err = s.WalkEdgePerformanceSamples(ctx, "", now, func(model.EdgePerformanceSample) error { t.Fatal("callback after cancellation"); return nil })
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("cancellation: %v", err)
-	}
+	testkit.Requiref(t, errors.Is(err, context.Canceled), "cancellation: %v", err)
 }

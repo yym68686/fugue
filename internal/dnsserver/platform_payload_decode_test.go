@@ -12,6 +12,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 func sharedDNSPayloadFixture(t testing.TB, records int) (*Service, model.PlatformArtifact, dnsPlatformCandidate) {
@@ -43,9 +44,7 @@ func TestDNSRuntimeInputCutoverPreservesColdCheckpointRead(t *testing.T) {
 			want, _, err := s.verifyDNSServingRelease(parent, candidate)
 			mustNoErr(t, err)
 			if mode == platformconfig.RuntimeInputConfigurationV1 {
-				if want.Lineage.CompilerVersion != platformconfig.ConfigurationInputCompilerVersion || want.Lineage.RuntimeInputDigest == "" || want.Lineage.RuntimeInputDigest == want.Lineage.InputSnapshotDigest {
-					t.Fatal("configuration input lineage was lost or merged with audit provenance")
-				}
+				testkit.Require(t, !(want.Lineage.CompilerVersion != platformconfig.ConfigurationInputCompilerVersion || want.Lineage.RuntimeInputDigest == "" || want.Lineage.RuntimeInputDigest == want.Lineage.InputSnapshotDigest), "configuration input lineage was lost or merged with audit provenance")
 			} else if want.Lineage.CompilerVersion != platformconfig.CompilerVersion || want.Lineage.RuntimeInputDigest != "" {
 				t.Fatal("legacy checkpoint was silently opted in")
 			}
@@ -57,9 +56,7 @@ func TestDNSRuntimeInputCutoverPreservesColdCheckpointRead(t *testing.T) {
 			// state; current signature trust must still be checked on every read.
 			cold := NewService(s.Config, nil)
 			_, got, _, err := cold.decodeDNSCheckpointPayload(raw)
-			if err != nil || !reflect.DeepEqual(got, want) {
-				t.Fatal("fresh reader changed signed checkpoint behavior or provenance", err)
-			}
+			testkit.Require(t, !(err != nil || !reflect.DeepEqual(got, want)), "fresh reader changed signed checkpoint behavior or provenance", err)
 			cold.Config.BundleRevokedKeyIDs = []string{cold.Config.BundleSigningKeyID}
 			if _, _, _, err := cold.decodeDNSCheckpointPayload(raw); err == nil {
 				t.Fatal("runtime checkpoint bypassed current signature trust")
@@ -119,9 +116,7 @@ func TestSameCallDNSReleaseValidationPreservesBinding(t *testing.T) {
 	want, wantRoute, err := s.verifyDNSRelease(parent, candidate, false)
 	mustNoErr(t, err)
 	got, route, err := s.verifyDecodedDNSRelease(parent, candidate, false, payload)
-	if err != nil || route != wantRoute || !reflect.DeepEqual(got, want) {
-		t.Fatal("same-call validation changed release semantics", err)
-	}
+	testkit.Require(t, !(err != nil || route != wantRoute || !reflect.DeepEqual(got, want)), "same-call validation changed release semantics", err)
 	parent.Provenance.Signature = "forged"
 	if _, _, err = s.verifyDecodedDNSRelease(parent, candidate, false, payload); err == nil {
 		t.Fatal("decoded child bypassed parent signature")
@@ -151,9 +146,7 @@ func TestDNSCheckpointReturnsExactVerifiedPayload(t *testing.T) {
 	decoded, got, route, err := s.decodeDNSCheckpointPayload(raw)
 	mustNoErr(t, err)
 	want, wantRoute, err := s.verifiedDNSCheckpointPayload(decoded)
-	if err != nil || route != wantRoute || !reflect.DeepEqual(got, want) {
-		t.Fatal("checkpoint payload differs after content compaction", err)
-	}
+	testkit.Require(t, !(err != nil || route != wantRoute || !reflect.DeepEqual(got, want)), "checkpoint payload differs after content compaction", err)
 	s.Config.BundleRevokedKeyIDs = []string{s.Config.BundleSigningKeyID}
 	if _, _, _, err := s.decodeDNSCheckpointPayload(raw); err == nil {
 		t.Fatal("checkpoint decode reused revoked trust")
@@ -167,9 +160,7 @@ func TestDNSQueryReusesOnlyTransientBoundPayload(t *testing.T) {
 	raw, err := json.Marshal(payload)
 	mustNoErr(t, err)
 	var content map[string]any
-	if err = json.Unmarshal(raw, &content); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(raw, &content))
 	candidate := dnsPlatformCandidate{Artifact: model.PlatformArtifact{ID: "artifact", ContentHash: "digest", Content: content}}
 	a := model.PlatformConsumerAssignment{ReleaseSetID: "release", ExpectedConsumerSetID: "expected", FencingToken: 7}
 	r := dnsReadinessReceipt{ArtifactID: "artifact", ArtifactDigest: "digest", ReleaseSetID: a.ReleaseSetID, ExpectedConsumerSetID: a.ExpectedConsumerSetID, FencingToken: a.FencingToken, NodeID: view.NodeID, Facts: facts}
@@ -177,9 +168,7 @@ func TestDNSQueryReusesOnlyTransientBoundPayload(t *testing.T) {
 	mustNoErr(t, err)
 	r.payload = &payload
 	got, err := s.evaluatePlatformDNSQueries(candidate, a, &r)
-	if err != nil || got.Status.ViewDigest != want.Status.ViewDigest || got.Status.Questions != want.Status.Questions || got.Status.Answers != want.Status.Answers || !reflect.DeepEqual(got.Zones, want.Zones) {
-		t.Fatal("transient payload changed query behavior", err)
-	}
+	testkit.Require(t, !(err != nil || got.Status.ViewDigest != want.Status.ViewDigest || got.Status.Questions != want.Status.Questions || got.Status.Answers != want.Status.Answers || !reflect.DeepEqual(got.Zones, want.Zones)), "transient payload changed query behavior", err)
 	r.FencingToken++
 	if _, err = s.evaluatePlatformDNSQueries(candidate, a, &r); err == nil {
 		t.Fatal("transient payload bypassed receipt fence")

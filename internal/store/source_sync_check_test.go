@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestSourceSyncCheckOnlyChangesFactsAndFencesLateChecks(t *testing.T) {
@@ -25,12 +26,8 @@ func TestSourceSyncCheckOnlyChangesFactsAndFencesLateChecks(t *testing.T) {
 	}
 	got, err := st.GetAppMetadata(app.ID)
 	mustNoErr(t, err)
-	if got.Status.SourceSync == nil || !got.Status.SourceSync.LastCheckedAt.Equal(now) {
-		t.Fatal("check fact missing")
-	}
-	if !reflect.DeepEqual(got.Spec, app.Spec) || !reflect.DeepEqual(got.Source, app.Source) || !reflect.DeepEqual(got.OriginSource, app.OriginSource) || !got.UpdatedAt.Equal(app.UpdatedAt) || got.Status.Phase != app.Status.Phase {
-		t.Fatal("fact update mutated serving configuration or revision")
-	}
+	testkit.Require(t, !(got.Status.SourceSync == nil || !got.Status.SourceSync.LastCheckedAt.Equal(now)), "check fact missing")
+	testkit.Require(t, !(!reflect.DeepEqual(got.Spec, app.Spec) || !reflect.DeepEqual(got.Source, app.Source) || !reflect.DeepEqual(got.OriginSource, app.OriginSource) || !got.UpdatedAt.Equal(app.UpdatedAt) || got.Status.Phase != app.Status.Phase), "fact update mutated serving configuration or revision")
 	if ok, err := st.RecordAppSourceSyncCheck(context.Background(), app, fact); err != nil || ok {
 		t.Fatal("late observation overwrote newer fact")
 	}

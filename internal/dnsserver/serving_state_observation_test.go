@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/dnsfacts"
+	"fugue/internal/testkit"
 )
 
 // Fixtures do not model a real publication, so never assign them a writer.
@@ -20,9 +21,7 @@ func TestDNSServingPublisherRetainsOriginalPointerEvenOnRollback(t *testing.T) {
 	before := s.currentDNSServingSelection()
 	s.platformServing.publish(old, dnsServingWriterRollback)
 	after := s.currentDNSServingSelection()
-	if before.state != candidate || after.state != old || s.platformServing.Load() != old {
-		t.Fatal("diagnostic publication wrapper changed serving pointer identity")
-	}
+	testkit.Require(t, !(before.state != candidate || after.state != old || s.platformServing.Load() != old), "diagnostic publication wrapper changed serving pointer identity")
 	if writer, path, renewal := dnsServingReplacement(before, after); writer != dnsfacts.ReplacementRollback || path != dnsfacts.ReplacementBaseToBase || renewal != dnsfacts.ReplacementUnchanged {
 		t.Fatalf("unexpected rollback attribution %s %s %s", writer, path, renewal)
 	}

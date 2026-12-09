@@ -11,6 +11,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 type releaseSecretTestCluster struct {
@@ -157,9 +158,7 @@ func TestReleaseFileSecretRecoveryUsesImmutableBinding(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			st, app, _, op := newSafeRolloutTestState(t)
 			op, claimed, err := st.TryClaimPendingOperation(op.ID)
-			if err != nil || !claimed {
-				t.Fatal("claim", err)
-			}
+			testkit.Require(t, !(err != nil || !claimed), "claim", err)
 			app.Spec.RuntimeID = "runtime"
 			app.Spec.Files = []model.AppFile{{Path: "/etc/example.conf", Content: "immutable revision content"}}
 			if scenario == "chunked" {
@@ -256,9 +255,7 @@ func TestReleaseFileSecretRecoveryUsesImmutableBinding(t *testing.T) {
 			}
 			err = prune()
 			wantError := scenario == "wrong_layout" || scenario == "wrong_reference" || scenario == "retired_before_write" || scenario == "replaced_before_write" || scenario == "create_conflict"
-			if (err != nil) != wantError {
-				t.Fatalf("unexpected recovery error: %v", err)
-			}
+			testkit.Requiref(t, (err != nil) == wantError, "unexpected recovery error: %v", err)
 			wantCreates := 0
 			if scenario == "missing" || scenario == "ready" || scenario == "chunked" {
 				wantCreates = len(expected)
@@ -269,14 +266,10 @@ func TestReleaseFileSecretRecoveryUsesImmutableBinding(t *testing.T) {
 			for index, obj := range cluster.created {
 				data := objectStringMapValue(obj["stringData"])
 				for key, want := range objectStringMapValue(expected[index]["stringData"]) {
-					if data[key] != want {
-						t.Error("recovered file differs from immutable snapshot")
-					}
+					testkit.Check(t, data[key] == want, "recovered file differs from immutable snapshot")
 				}
 				owners := mapSlice(objectMapField(obj, "metadata")["ownerReferences"])
-				if len(owners) != 1 || owners[0]["uid"] != "revision-uid" {
-					t.Error("recovery lacks the immutable Deployment owner")
-				}
+				testkit.Check(t, !(len(owners) != 1 || owners[0]["uid"] != "revision-uid"), "recovery lacks the immutable Deployment owner")
 			}
 			if wantCreates > 0 {
 				if err := prune(); err != nil || len(cluster.created) != wantCreates || len(cluster.deleted) != 0 {

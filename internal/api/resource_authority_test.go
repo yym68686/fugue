@@ -10,6 +10,7 @@ import (
 	"fugue/internal/httpx"
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func resourceAdministratorTestKey(t *testing.T, stateStore *store.Store) string {
@@ -32,20 +33,14 @@ func TestTenantResourceSpecKeepsPlatformAllocation(t *testing.T) {
 		Replicas: 2,
 		Postgres: &model.AppPostgresSpec{Database: "app"},
 	}
-	if !acceptTenantResourceSpec(httptest.NewRecorder(), &proposed, current, "spec") {
-		t.Fatal("omitting Fugue's resource fields must be allowed")
-	}
-	if !resourceSpecsEqual(proposed.Resources, current.Resources) ||
+	testkit.Require(t, acceptTenantResourceSpec(httptest.NewRecorder(), &proposed, current, "spec"), "omitting Fugue's resource fields must be allowed")
+	testkit.Requiref(t, !(!resourceSpecsEqual(proposed.Resources, current.Resources) ||
 		!appRightSizingEqual(proposed.RightSizing, current.RightSizing) ||
 		!resourceSpecsEqual(proposed.Postgres.Resources, current.Postgres.Resources) ||
 		proposed.Postgres.RuntimeResources != nil ||
-		proposed.Image != "example/app:next" || proposed.Replicas != 2 {
-		t.Fatalf("unexpected inherited spec: %+v", proposed)
-	}
+		proposed.Image != "example/app:next" || proposed.Replicas != 2), "unexpected inherited spec: %+v", proposed)
 	proposed.Postgres.RuntimeResources = model.CloneResourceSpec(current.Postgres.RuntimeResources)
-	if !acceptTenantResourceSpec(httptest.NewRecorder(), &proposed, current, "spec") {
-		t.Fatal("echoing the current full spec must be allowed")
-	}
+	testkit.Require(t, acceptTenantResourceSpec(httptest.NewRecorder(), &proposed, current, "spec"), "echoing the current full spec must be allowed")
 	spec := cloneAppSpec(proposed)
 	spec.Resources.CPULimitMilliCores = 1000
 	spec.RightSizing.Mode = model.AppRightSizingModeDisabled
@@ -54,9 +49,7 @@ func TestTenantResourceSpecKeepsPlatformAllocation(t *testing.T) {
 	spec.Postgres.RuntimeResources = model.CloneResourceSpec(current.Postgres.RuntimeResources)
 	spec.Postgres.RuntimeResources.CPUMilliCores = 200
 	w := httptest.NewRecorder()
-	if acceptTenantResourceSpec(w, &spec, current, "spec") || w.Code != http.StatusForbidden {
-		t.Fatalf("tenant override accepted: %+v", spec)
-	}
+	testkit.Requiref(t, !(acceptTenantResourceSpec(w, &spec, current, "spec") || w.Code != http.StatusForbidden), "tenant override accepted: %+v", spec)
 	assertResourceConflictDetails(t, w,
 		[]string{
 			"spec.resources.cpu_limit_millicores",

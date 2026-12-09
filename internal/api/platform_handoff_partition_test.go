@@ -11,6 +11,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func handoffPartitionFixture(t *testing.T) (*Server, platformIntentProjectionResponse, store.RouteBusinessSnapshot, *sql.DB) {
@@ -110,9 +111,7 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`, p.ID, p.TenantID, p.Ap
     requested_by_type, requested_by_id, created_at, updated_at, completed_at)
 VALUES ($1,$2,$3,$4,$5,'managed','system','handoff-fixture',now(),now(),$6)`, op.ID, op.TenantID, op.AppID, op.Type, op.Status, op.CompletedAt)
 	}
-	if err = tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, tx.Commit())
 }
 
 func TestManagedHandoffPartitionPreservesPathAcrossOperationCacheAndDNSChurn(t *testing.T) {
@@ -126,41 +125,27 @@ func TestManagedHandoffPartitionPreservesPathAcrossOperationCacheAndDNSChurn(t *
 		t.Fatal("operation/cache churn withdrew previously verified serving path", p.Issues)
 	}
 	part := p.RuntimeSnapshot.RetainedTrafficPartitions[0]
-	if p.RuntimeSnapshot.Releases[0].Status != model.EdgeRouteStatusUnavailable || p.RuntimeSnapshot.Origins[0].Status != model.EdgeRouteStatusUnavailable {
-		t.Fatal("retention invented a healthy origin/release")
-	}
+	testkit.Require(t, !(p.RuntimeSnapshot.Releases[0].Status != model.EdgeRouteStatusUnavailable || p.RuntimeSnapshot.Origins[0].Status != model.EdgeRouteStatusUnavailable), "retention invented a healthy origin/release")
 	mustNoErr(t, projectReadyReleaseOrigins(&p, []releaseRuntimeReadiness{{ReleaseID: "release-a", Ready: false}}))
-	if p.RuntimeSnapshot.Origins[0].Status != model.EdgeRouteStatusUnavailable {
-		t.Fatal("origin projection invented readiness")
-	}
+	testkit.Require(t, p.RuntimeSnapshot.Origins[0].Status == model.EdgeRouteStatusUnavailable, "origin projection invented readiness")
 	compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: p.Intent, Policy: p.Policy, RuntimeSnapshot: p.RuntimeSnapshot})
 	mustNoErr(t, err)
 	var routes []platformconfig.CompiledRoute
 	raw, _ := json.Marshal(compiled.RouteArtifact.Content["routes"])
 	mustNoErr(t, json.Unmarshal(raw, &routes))
 	for _, route := range routes {
-		if route.AppID == "app-a" && (len(route.Upstreams) != 1 || route.Status == model.EdgeRouteStatusUnavailable || route.DeploymentGeneration != "deploy-old" || route.CacheNamespace != "app-a_deploy-old") {
-			t.Fatal("verified path not retained exactly", route)
-		}
-		if route.AppID == "app-b" && route.Enabled {
-			t.Fatal("peer disable lost")
-		}
+		testkit.Require(t, !(route.AppID == "app-a" && (len(route.Upstreams) != 1 || route.Status == model.EdgeRouteStatusUnavailable || route.DeploymentGeneration != "deploy-old" || route.CacheNamespace != "app-a_deploy-old")), "verified path not retained exactly", route)
+		testkit.Require(t, !(route.AppID == "app-b" && route.Enabled), "peer disable lost")
 	}
-	if !part.ExpiresAt.After(p.CapturedAt) {
-		t.Fatal("invalid expiry")
-	}
+	testkit.Require(t, part.ExpiresAt.After(p.CapturedAt), "invalid expiry")
 	var original platformIntentProjectionResponse
 	_ = json.Unmarshal(before, &original)
 	a, _ := json.Marshal(p.Intent)
 	z, _ := json.Marshal(original.Intent)
-	if string(a) != string(z) {
-		t.Fatal("desired configuration was rewritten")
-	}
+	testkit.Require(t, string(a) == string(z), "desired configuration was rewritten")
 	source, err := s.readRetainedTrafficSource(ctx, "global")
 	mustNoErr(t, err)
-	if !reflect.DeepEqual(part.Routes, source.routes["tenant-a\x00app-a"]) || !part.ExpiresAt.Equal(source.expiry("tenant-a", "app-a")) {
-		t.Fatal("retention changed source route or renewed old evidence")
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(part.Routes, source.routes["tenant-a\x00app-a"]) || !part.ExpiresAt.Equal(source.expiry("tenant-a", "app-a"))), "retention changed source route or renewed old evidence")
 	if err = s.validateRetainedTrafficCompilation(ctx, compiled); err != nil {
 		t.Fatal("valid handoff refused admission", err)
 	}
@@ -184,9 +169,7 @@ func TestManagedHandoffPartitionPreservesPathAcrossOperationCacheAndDNSChurn(t *
 	var next platformIntentProjectionResponse
 	_ = json.Unmarshal(before, &next)
 	s.captureManagedHandoffPartitions(ctx, &next, b)
-	if len(next.RuntimeSnapshot.RetainedTrafficPartitions) != 1 || !next.RuntimeSnapshot.RetainedTrafficPartitions[0].ExpiresAt.Equal(part.ExpiresAt) || !reflect.DeepEqual(next.RuntimeSnapshot.RetainedTrafficPartitions[0].Routes, part.Routes) {
-		t.Fatal("renewal extended evidence or lost exact route")
-	}
+	testkit.Require(t, !(len(next.RuntimeSnapshot.RetainedTrafficPartitions) != 1 || !next.RuntimeSnapshot.RetainedTrafficPartitions[0].ExpiresAt.Equal(part.ExpiresAt) || !reflect.DeepEqual(next.RuntimeSnapshot.RetainedTrafficPartitions[0].Routes, part.Routes)), "renewal extended evidence or lost exact route")
 	// A fresh independently ready successor leaves the continuity branch and
 	// uses the desired epoch normally, with no carried old binding or facts.
 	next.RuntimeSnapshot.RetainedTrafficPartitions = nil
@@ -195,17 +178,13 @@ func TestManagedHandoffPartitionPreservesPathAcrossOperationCacheAndDNSChurn(t *
 	next.RuntimeSnapshot.Releases[0].Status = model.EdgeRouteStatusActive
 	next.RuntimeSnapshot.Releases[0].StatusReason = ""
 	next.Policy.TrafficConstraints[0].StableReleaseID = "release-next"
-	if err = projectReadyReleaseOrigins(&next, []releaseRuntimeReadiness{{ReleaseID: "release-next", Ready: true}}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, projectReadyReleaseOrigins(&next, []releaseRuntimeReadiness{{ReleaseID: "release-next", Ready: true}}))
 	ready, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: next.Intent, Policy: next.Policy, RuntimeSnapshot: next.RuntimeSnapshot})
 	mustNoErr(t, err)
 	raw, _ = json.Marshal(ready.RouteArtifact.Content["routes"])
 	_ = json.Unmarshal(raw, &routes)
 	for _, route := range routes {
-		if route.AppID == "app-a" && (len(route.Upstreams) != 1 || route.Upstreams[0].ReleaseID != "release-next" || route.DeploymentGeneration != "deploy-next" || route.Status == model.EdgeRouteStatusUnavailable) {
-			t.Fatal("ready successor stayed on old binding")
-		}
+		testkit.Require(t, !(route.AppID == "app-a" && (len(route.Upstreams) != 1 || route.Upstreams[0].ReleaseID != "release-next" || route.DeploymentGeneration != "deploy-next" || route.Status == model.EdgeRouteStatusUnavailable)), "ready successor stayed on old binding")
 	}
 }
 
@@ -283,9 +262,7 @@ func TestManagedHandoffPartitionAuthorityAndOriginBoundaries(t *testing.T) {
 				data, _ := json.Marshal(compiled.RouteArtifact.Content["routes"])
 				_ = json.Unmarshal(data, &routes)
 				for _, r := range routes {
-					if r.AppID == "app-a" && (r.Status != model.EdgeRouteStatusUnavailable || len(r.Upstreams) > 0) {
-						t.Fatal("unrelated negative origin bypassed")
-					}
+					testkit.Require(t, !(r.AppID == "app-a" && (r.Status != model.EdgeRouteStatusUnavailable || len(r.Upstreams) > 0)), "unrelated negative origin bypassed")
 				}
 			} else if len(p.RuntimeSnapshot.RetainedTrafficPartitions) > 0 {
 				t.Fatal("explicit authority or invalid handoff retained", scenario)
@@ -299,9 +276,7 @@ func TestManagedHandoffAdmissionRechecksDurableOperationAndExactSource(t *testin
 	s.captureManagedHandoffPartitions(context.Background(), &p, b)
 	compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: p.Intent, Policy: p.Policy, RuntimeSnapshot: p.RuntimeSnapshot})
 	mustNoErr(t, err)
-	if err = s.validateRetainedTrafficCompilation(context.Background(), compiled); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.validateRetainedTrafficCompilation(context.Background(), compiled))
 	for _, scenario := range []string{"finished", "replaced operation", "failed", "explicit selection", "forged route", "extended expiry", "forged input digest", "forged fact", "revoked source"} {
 		t.Run(scenario, func(t *testing.T) {
 			raw, _ := json.Marshal(compiled)

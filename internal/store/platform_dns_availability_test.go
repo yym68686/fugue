@@ -7,6 +7,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
+	"fugue/internal/testkit"
 )
 
 func TestDNSAvailabilityTransactionPreservesServingAndRejectsStaleAuthority(t *testing.T) {
@@ -47,31 +48,21 @@ func TestDNSAvailabilityTransactionPreservesServingAndRejectsStaleAuthority(t *t
 			}
 			fixture.bindKey(t)
 			release, err := fixture.release()
-			if (scenario == "success") != (err == nil) {
-				t.Fatalf("%s: %v", scenario, err)
-			}
+			testkit.Requiref(t, (scenario == "success") == (err == nil), "%s: %v", scenario, err)
 			if scenario == "success" {
 				again, err := fixture.release()
-				if err != nil || again.ID != release.ID {
-					t.Fatal("retry not idempotent", err)
-				}
+				testkit.Require(t, !(err != nil || again.ID != release.ID), "retry not idempotent", err)
 			}
 			artifact, _, found, err := fixture.s.GetActivePlatformArtifact(model.PlatformArtifactKindPolicySnapshot, platformproducer.Scope, "shadow")
 			want := fixture.old.ID
 			if scenario == "success" {
 				want = fixture.next.ID
 			}
-			if err != nil || !found || artifact.ID != want {
-				t.Fatal("failed transaction changed authority", err)
-			}
+			testkit.Require(t, !(err != nil || !found || artifact.ID != want), "failed transaction changed authority", err)
 			lkg, err := fixture.s.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, "global")
-			if err != nil || !reflect.DeepEqual(lkg, &fixture.lkg) {
-				t.Fatal("configuration overwrote positive LKG", err)
-			}
+			testkit.Require(t, !(err != nil || !reflect.DeepEqual(lkg, &fixture.lkg)), "configuration overwrote positive LKG", err)
 			_, full, found, err := fixture.s.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, "global", "full")
-			if err != nil || !found || full.ID != fixture.request.ProducerReconfiguration.ServingFull.ReleaseID {
-				t.Fatal("configuration changed serving publication", err)
-			}
+			testkit.Require(t, !(err != nil || !found || full.ID != fixture.request.ProducerReconfiguration.ServingFull.ReleaseID), "configuration changed serving publication", err)
 		})
 	}
 }

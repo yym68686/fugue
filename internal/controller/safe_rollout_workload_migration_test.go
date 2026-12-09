@@ -14,6 +14,7 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestHistoricalWorkloadMigrationRequiresSourceAndExactExistingResources(t *testing.T) {
@@ -162,9 +163,7 @@ func TestHistoricalWorkloadMigrationRequiresSourceAndExactExistingResources(t *t
 							t.Error(err)
 						}
 						for _, key := range []string{"uid", "resourceVersion"} {
-							if objectMapField(patch, "metadata")[key] != objectMapField(obj, "metadata")[key] {
-								t.Error("unguarded migration", key)
-							}
+							testkit.Check(t, objectMapField(patch, "metadata")[key] == objectMapField(obj, "metadata")[key], "unguarded migration", key)
 						}
 						if scenario == "label_retry" && !failedPatch && strings.Contains(req.URL.Path, "/pods/") {
 							failedPatch = true
@@ -220,38 +219,24 @@ func TestHistoricalWorkloadMigrationRequiresSourceAndExactExistingResources(t *t
 			}
 			bound, err := s.migrateSafeRolloutWorkload(ctx, app, r)
 			if scenario == "label_retry" {
-				if err == nil {
-					t.Fatal("expected interrupted migration")
-				}
+				testkit.Require(t, err != nil, "expected interrupted migration")
 				bound, err = s.migrateSafeRolloutWorkload(ctx, app, r)
 			}
 			if scenario != "previous" && scenario != "failed" && scenario != "final_spec_changed" && scenario != "old_agent" && scenario != "missing_labels" && scenario != "label_retry" {
-				if err == nil {
-					t.Fatal("unsafe migration accepted")
-				}
+				testkit.Require(t, err != nil, "unsafe migration accepted")
 				kept, _ := st.GetAppRelease(app.TenantID, false, r.ID)
-				if kept.RevisionWorkload != nil {
-					t.Fatal("rejected migration wrote binding")
-				}
-				if writes != 0 {
-					t.Fatal("rejected source mutated workload")
-				}
+				testkit.Require(t, kept.RevisionWorkload == nil, "rejected migration wrote binding")
+				testkit.Require(t, writes == 0, "rejected source mutated workload")
 				return
 			}
-			if err != nil || bound.RevisionWorkload == nil || bound.RevisionWorkload.OperationID != op.ID || bound.RevisionWorkload.DeploymentUID != "deployment-uid" {
-				t.Fatal("migration failed", err)
-			}
+			testkit.Require(t, !(err != nil || bound.RevisionWorkload == nil || bound.RevisionWorkload.OperationID != op.ID || bound.RevisionWorkload.DeploymentUID != "deployment-uid"), "migration failed", err)
 			if labelScenario {
 				name := objectStringField(objectMapField(dep, "metadata"), "name")
-				if objectMapField(pod, "metadata")["uid"] != "pod-uid" || objectStringMapValue(objectMapField(pod, "metadata")["labels"])[runtime.FugueLabelAppWorkload] != name || objectStringMapValue(nestedObjectValue(service, "spec", "selector"))[runtime.FugueLabelAppWorkload] != name || objectMapField(dep, "spec")["paused"] != false {
-					t.Fatal("label migration lost identities or pause state")
-				}
+				testkit.Require(t, !(objectMapField(pod, "metadata")["uid"] != "pod-uid" || objectStringMapValue(objectMapField(pod, "metadata")["labels"])[runtime.FugueLabelAppWorkload] != name || objectStringMapValue(nestedObjectValue(service, "spec", "selector"))[runtime.FugueLabelAppWorkload] != name || objectMapField(dep, "spec")["paused"] != false), "label migration lost identities or pause state")
 			}
 			copy := bound
 			copy.RevisionWorkload, copy.UpdatedAt = nil, r.UpdatedAt
-			if !reflect.DeepEqual(copy, r) {
-				t.Fatal("migration changed serving or lifecycle fields")
-			}
+			testkit.Require(t, reflect.DeepEqual(copy, r), "migration changed serving or lifecycle fields")
 			if repeated, err := s.migrateSafeRolloutWorkload(ctx, app, bound); err != nil || !reflect.DeepEqual(repeated, bound) {
 				t.Fatal("bound migration is not idempotent", err)
 			}

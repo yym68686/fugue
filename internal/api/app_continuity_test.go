@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestPatchAppContinuityQueuesDeploy(t *testing.T) {
@@ -56,18 +57,10 @@ func TestPatchAppContinuityQueuesDeploy(t *testing.T) {
 	if op.DesiredSpec == nil || op.DesiredSpec.Failover == nil || op.DesiredSpec.Postgres == nil {
 		t.Fatalf("expected desired continuity spec on operation, got %+v", op.DesiredSpec)
 	}
-	if op.DesiredSpec.Failover.TargetRuntimeID != targetRuntime.ID || !op.DesiredSpec.Failover.Auto {
-		t.Fatalf("unexpected app failover desired spec: %+v", op.DesiredSpec.Failover)
-	}
-	if op.DesiredSpec.Postgres.FailoverTargetRuntimeID != targetRuntime.ID {
-		t.Fatalf("unexpected postgres failover target: %+v", op.DesiredSpec.Postgres)
-	}
-	if op.DesiredSpec.Postgres.Instances != 2 || op.DesiredSpec.Postgres.SynchronousReplicas != 1 {
-		t.Fatalf("expected two-instance postgres failover pair, got %+v", op.DesiredSpec.Postgres)
-	}
-	if !op.DesiredSpec.Postgres.PrimaryPlacementPendingRebalance {
-		t.Fatalf("expected enable to preserve live placement pending rebalance, got %+v", op.DesiredSpec.Postgres)
-	}
+	testkit.Requiref(t, !(op.DesiredSpec.Failover.TargetRuntimeID != targetRuntime.ID || !op.DesiredSpec.Failover.Auto), "unexpected app failover desired spec: %+v", op.DesiredSpec.Failover)
+	testkit.Requiref(t, op.DesiredSpec.Postgres.FailoverTargetRuntimeID == targetRuntime.ID, "unexpected postgres failover target: %+v", op.DesiredSpec.Postgres)
+	testkit.Requiref(t, !(op.DesiredSpec.Postgres.Instances != 2 || op.DesiredSpec.Postgres.SynchronousReplicas != 1), "expected two-instance postgres failover pair, got %+v", op.DesiredSpec.Postgres)
+	testkit.Requiref(t, op.DesiredSpec.Postgres.PrimaryPlacementPendingRebalance, "expected enable to preserve live placement pending rebalance, got %+v", op.DesiredSpec.Postgres)
 }
 
 func TestPatchAppContinuityZeroDowntimeQueuesDeployWithoutDatabaseFailover(t *testing.T) {
@@ -116,17 +109,13 @@ func TestPatchAppContinuityZeroDowntimeQueuesDeployWithoutDatabaseFailover(t *te
 	if response.ZeroDowntime == nil || !response.ZeroDowntime.Enabled || response.ZeroDowntime.Mode != model.AppZeroDowntimeModeSafe {
 		t.Fatalf("expected zero downtime response, got %+v", response.ZeroDowntime)
 	}
-	if !response.ZeroDowntimeEffective || response.ZeroDowntimeSource != model.AppZeroDowntimeRequirementSourceServicePolicy {
-		t.Fatalf("expected effective service-policy response, got effective=%t source=%q", response.ZeroDowntimeEffective, response.ZeroDowntimeSource)
-	}
+	testkit.Requiref(t, !(!response.ZeroDowntimeEffective || response.ZeroDowntimeSource != model.AppZeroDowntimeRequirementSourceServicePolicy), "expected effective service-policy response, got effective=%t source=%q", response.ZeroDowntimeEffective, response.ZeroDowntimeSource)
 	op, err := s.GetOperation(response.Operation.ID)
 	mustNoErr(t, err)
 	if op.DesiredSpec == nil || op.DesiredSpec.Continuity == nil || op.DesiredSpec.Continuity.ZeroDowntime == nil {
 		t.Fatalf("expected desired zero downtime spec on operation, got %+v", op.DesiredSpec)
 	}
-	if op.DesiredSpec.Continuity.ZeroDowntime.Mode != model.AppZeroDowntimeModeSafe || op.DesiredSpec.Continuity.ZeroDowntime.Strategy != model.AppZeroDowntimeStrategyStableCandidate {
-		t.Fatalf("unexpected zero downtime desired spec: %+v", op.DesiredSpec.Continuity.ZeroDowntime)
-	}
+	testkit.Requiref(t, !(op.DesiredSpec.Continuity.ZeroDowntime.Mode != model.AppZeroDowntimeModeSafe || op.DesiredSpec.Continuity.ZeroDowntime.Strategy != model.AppZeroDowntimeStrategyStableCandidate), "unexpected zero downtime desired spec: %+v", op.DesiredSpec.Continuity.ZeroDowntime)
 }
 
 func TestPatchAppContinuitySafeZeroDowntimeRequiresPublicFlagForTenant(t *testing.T) {
@@ -261,15 +250,9 @@ func TestPatchAppContinuityDisableDatabaseFailoverQueuesPendingPlacementRebalanc
 	if op.DesiredSpec == nil || op.DesiredSpec.Postgres == nil {
 		t.Fatalf("expected desired postgres spec on operation, got %+v", op.DesiredSpec)
 	}
-	if op.DesiredSpec.Postgres.FailoverTargetRuntimeID != "" {
-		t.Fatalf("expected failover target to be cleared, got %+v", op.DesiredSpec.Postgres)
-	}
-	if op.DesiredSpec.Postgres.Instances != 1 || op.DesiredSpec.Postgres.SynchronousReplicas != 0 {
-		t.Fatalf("expected single-instance postgres after disable, got %+v", op.DesiredSpec.Postgres)
-	}
-	if !op.DesiredSpec.Postgres.PrimaryPlacementPendingRebalance {
-		t.Fatalf("expected primary placement rebalance to stay pending, got %+v", op.DesiredSpec.Postgres)
-	}
+	testkit.Requiref(t, op.DesiredSpec.Postgres.FailoverTargetRuntimeID == "", "expected failover target to be cleared, got %+v", op.DesiredSpec.Postgres)
+	testkit.Requiref(t, !(op.DesiredSpec.Postgres.Instances != 1 || op.DesiredSpec.Postgres.SynchronousReplicas != 0), "expected single-instance postgres after disable, got %+v", op.DesiredSpec.Postgres)
+	testkit.Requiref(t, op.DesiredSpec.Postgres.PrimaryPlacementPendingRebalance, "expected primary placement rebalance to stay pending, got %+v", op.DesiredSpec.Postgres)
 }
 
 func TestPatchAppContinuityDisableDatabaseFailoverRebalanceNowClearsPendingPlacement(t *testing.T) {
@@ -314,9 +297,7 @@ func TestPatchAppContinuityDisableDatabaseFailoverRebalanceNowClearsPendingPlace
 	if op.DesiredSpec == nil || op.DesiredSpec.Postgres == nil {
 		t.Fatalf("expected desired postgres spec on operation, got %+v", op.DesiredSpec)
 	}
-	if op.DesiredSpec.Postgres.PrimaryPlacementPendingRebalance {
-		t.Fatalf("expected rebalance_now to clear pending placement hold, got %+v", op.DesiredSpec.Postgres)
-	}
+	testkit.Requiref(t, !op.DesiredSpec.Postgres.PrimaryPlacementPendingRebalance, "expected rebalance_now to clear pending placement hold, got %+v", op.DesiredSpec.Postgres)
 }
 
 func TestPatchAppContinuityEnableDatabaseFailoverRebalanceNowClearsPendingPlacement(t *testing.T) {
@@ -363,9 +344,7 @@ func TestPatchAppContinuityEnableDatabaseFailoverRebalanceNowClearsPendingPlacem
 	if op.DesiredSpec == nil || op.DesiredSpec.Postgres == nil {
 		t.Fatalf("expected desired postgres spec on operation, got %+v", op.DesiredSpec)
 	}
-	if op.DesiredSpec.Postgres.PrimaryPlacementPendingRebalance {
-		t.Fatalf("expected rebalance_now to clear pending placement hold on enable, got %+v", op.DesiredSpec.Postgres)
-	}
+	testkit.Requiref(t, !op.DesiredSpec.Postgres.PrimaryPlacementPendingRebalance, "expected rebalance_now to clear pending placement hold on enable, got %+v", op.DesiredSpec.Postgres)
 }
 
 func safeZeroDowntimeContinuityPatch() map[string]any {

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestValidateRouteBehaviorBindsCacheAndRequestPolicies(t *testing.T) {
@@ -45,19 +46,13 @@ func TestCachePoliciesAreSortedWithoutChangingRuleOrder(t *testing.T) {
 		{ID: "a", Kind: model.CachePolicyKindHTMLDocuments, PathPatterns: []string{"/", "/*.html"}},
 	}}
 	normalized := NormalizePlatformIntent(input)
-	if normalized.CachePolicies[0].ID != "a" || normalized.CachePolicies[1].ID != "z" || !reflect.DeepEqual(normalized.CachePolicies[1].PathPatterns, []string{"/z", "/a"}) {
-		t.Fatalf("cache policies were not canonically sorted: %+v", normalized.CachePolicies)
-	}
-	if input.CachePolicies[0].ID != "z" {
-		t.Fatal("normalization mutated caller input")
-	}
+	testkit.Requiref(t, !(normalized.CachePolicies[0].ID != "a" || normalized.CachePolicies[1].ID != "z" || !reflect.DeepEqual(normalized.CachePolicies[1].PathPatterns, []string{"/z", "/a"})), "cache policies were not canonically sorted: %+v", normalized.CachePolicies)
+	testkit.Require(t, input.CachePolicies[0].ID == "z", "normalization mutated caller input")
 }
 
 func TestCloneCachePoliciesDeepCopiesRuleLists(t *testing.T) {
 	input := []model.CachePolicy{{ID: "assets", Kind: model.CachePolicyKindStaticAssets, PathPatterns: []string{"/assets/*"}, MethodAllowlist: []string{"GET"}, StatusAllowlist: []int{200}, VaryAllowlist: []string{"Accept-Encoding"}}}
 	copy := CloneCachePolicies(input)
 	copy[0].PathPatterns[0], copy[0].MethodAllowlist[0], copy[0].StatusAllowlist[0], copy[0].VaryAllowlist[0] = "/changed", "HEAD", 201, "Cookie"
-	if reflect.DeepEqual(input, copy) || input[0].PathPatterns[0] != "/assets/*" || input[0].StatusAllowlist[0] != 200 {
-		t.Fatal("cache policy clone aliases mutable slices")
-	}
+	testkit.Require(t, !(reflect.DeepEqual(input, copy) || input[0].PathPatterns[0] != "/assets/*" || input[0].StatusAllowlist[0] != 200), "cache policy clone aliases mutable slices")
 }

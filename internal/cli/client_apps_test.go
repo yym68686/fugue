@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -10,9 +11,7 @@ func TestListAppsIncludesLiveStatusByDefault(t *testing.T) {
 	t.Parallel()
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/v1/apps" {
-			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
-		}
+		testkit.Requiref(t, !(r.Method != http.MethodGet || r.URL.Path != "/v1/apps"), "unexpected request %s %s", r.Method, r.URL.Path)
 		if got := r.URL.Query().Get("include_live_status"); got != "true" {
 			t.Fatalf("expected include_live_status=true, got %q", got)
 		}
@@ -36,9 +35,7 @@ func TestGetAppIncludesLiveStatusByDefault(t *testing.T) {
 	t.Parallel()
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/v1/apps/app_123" {
-			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
-		}
+		testkit.Requiref(t, !(r.Method != http.MethodGet || r.URL.Path != "/v1/apps/app_123"), "unexpected request %s %s", r.Method, r.URL.Path)
 		if got := r.URL.Query().Get("include_live_status"); got != "true" {
 			t.Fatalf("expected include_live_status=true, got %q", got)
 		}

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fugue/internal/testkit"
 	"io"
 	"os"
 	"path/filepath"
@@ -36,9 +37,7 @@ func TestDataBlobStoreRejectsNonCanonicalDigestsBeforeFilesystemAccess(t *testin
 			if err := stateStore.DeleteDataBlobDigest(digest); !errors.Is(err, ErrInvalidInput) {
 				t.Fatalf("DeleteDataBlobDigest(%q) error = %v, want ErrInvalidInput", digest, err)
 			}
-			if stateStore.DataBlobExists(digest) {
-				t.Fatalf("DataBlobExists(%q) = true, want false", digest)
-			}
+			testkit.Requiref(t, !stateStore.DataBlobExists(digest), "DataBlobExists(%q) = true, want false", digest)
 		})
 	}
 
@@ -56,17 +55,13 @@ func TestWriteDataBlobExactEnforcesPlannedSizeBeforeCommit(t *testing.T) {
 	if _, err := stateStore.WriteDataBlobExact(tooLargeDigest, strings.NewReader("abcdef"), 5); !errors.Is(err, ErrDataBlobTooLarge) {
 		t.Fatalf("oversized write error = %v, want ErrDataBlobTooLarge", err)
 	}
-	if stateStore.DataBlobExists(tooLargeDigest) {
-		t.Fatal("oversized blob was committed")
-	}
+	testkit.Require(t, !stateStore.DataBlobExists(tooLargeDigest), "oversized blob was committed")
 
 	tooSmallDigest := dataBlobTestDigest("abcd")
 	if _, err := stateStore.WriteDataBlobExact(tooSmallDigest, strings.NewReader("abcd"), 5); !errors.Is(err, ErrDataBlobSizeMismatch) {
 		t.Fatalf("short write error = %v, want ErrDataBlobSizeMismatch", err)
 	}
-	if stateStore.DataBlobExists(tooSmallDigest) {
-		t.Fatal("short blob was committed")
-	}
+	testkit.Require(t, !stateStore.DataBlobExists(tooSmallDigest), "short blob was committed")
 
 	content := "hello"
 	digest := dataBlobTestDigest(content)

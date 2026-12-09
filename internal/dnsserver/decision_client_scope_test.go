@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -33,9 +34,7 @@ func TestDecisionECSCoverageDoesNotTreatResolverScopeAsClient(t *testing.T) {
 			}
 			receipt := captureDecision(t, state, request, "198.51.100.1:53", now)
 			ecs, hint, valid := DecisionECSCoverage(receipt)
-			if !valid || ecs != test.seen || hint != test.hint {
-				t.Fatalf("ecs=%t hint=%t valid=%t", ecs, hint, valid)
-			}
+			testkit.Requiref(t, !(!valid || ecs != test.seen || hint != test.hint), "ecs=%t hint=%t valid=%t", ecs, hint, valid)
 			receipt.EvidenceDigest = "invalid"
 			if _, _, valid := DecisionECSCoverage(receipt); valid {
 				t.Fatal("unverified receipt affected coverage")

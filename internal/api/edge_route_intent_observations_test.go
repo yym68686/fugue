@@ -13,6 +13,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestEdgeRouteIntentDerivationPersistsGenerationDriftWithoutChangingRoutes(t *testing.T) {
@@ -43,9 +44,7 @@ func TestEdgeRouteIntentDerivationPersistsGenerationDriftWithoutChangingRoutes(t
 	server.log = log.New(&logs, "", 0)
 	after, err := server.deriveEdgeRouteIntentSnapshot(req, state)
 	mustNoErr(t, err)
-	if before.Generation != after.Generation || !reflect.DeepEqual(before.Routes, after.Routes) || !reflect.DeepEqual(before.TLSAllowlist, after.TLSAllowlist) || !reflect.DeepEqual(before.CachePolicies, after.CachePolicies) {
-		t.Fatal("diagnostic logging changed route intent")
-	}
+	testkit.Require(t, !(before.Generation != after.Generation || !reflect.DeepEqual(before.Routes, after.Routes) || !reflect.DeepEqual(before.TLSAllowlist, after.TLSAllowlist) || !reflect.DeepEqual(before.CachePolicies, after.CachePolicies)), "diagnostic logging changed route intent")
 	if len(after.Routes) != 1 || after.Routes[0].OriginStatus != model.EdgeRouteStatusUnavailable || !strings.Contains(after.Routes[0].OriginStatusReason, "deployment_generation_unobserved") {
 		t.Fatalf("generation protection was weakened: %+v", after.Routes)
 	}
@@ -70,14 +69,10 @@ func TestEdgeRouteIntentDerivationPersistsGenerationDriftWithoutChangingRoutes(t
 		t.Fatalf("expected one observation, got %d", len(entries))
 	}
 	mustNoErr(t, json.Unmarshal([]byte(entries[0]), &event))
-	if event.Type != "edge_route_intent_observation" || event.Table != "app_events" || event.AppID != app.ID || event.IntentGeneration != after.Generation {
-		t.Fatalf("missing projection identity: %+v", event)
-	}
+	testkit.Requiref(t, !(event.Type != "edge_route_intent_observation" || event.Table != "app_events" || event.AppID != app.ID || event.IntentGeneration != after.Generation), "missing projection identity: %+v", event)
 	var material edgeRouteDecisionMaterial
 	mustNoErr(t, json.Unmarshal([]byte(event.Material), &material))
-	if material.DeploymentKubernetesGeneration != 9 || material.DeploymentObservedGeneration != 8 || material.DeploymentReadyReplicas != 1 || material.EndpointReady == nil || !*material.EndpointReady || !material.ObservationFresh {
-		t.Fatalf("generation/serving evidence was lost: %+v", material)
-	}
+	testkit.Requiref(t, !(material.DeploymentKubernetesGeneration != 9 || material.DeploymentObservedGeneration != 8 || material.DeploymentReadyReplicas != 1 || material.EndpointReady == nil || !*material.EndpointReady || !material.ObservationFresh), "generation/serving evidence was lost: %+v", material)
 	logs.Reset()
 	if _, err := server.deriveEdgeRouteIntentSnapshot(req, state); err != nil {
 		t.Fatal(err)
@@ -98,20 +93,14 @@ func TestEdgeRouteIntentObservationEmitsFactChangesButNotRefreshChurn(t *testing
 		server.logEdgeRouteIntentObservations(snapshot, map[string]model.App{app.ID: app}, map[string]managedAppObservationProvenance{app.ID: proof})
 	}
 	emit()
-	if logs.Len() == 0 || strings.Contains(logs.String(), "secret-env-value") || strings.Contains(logs.String(), app.Spec.Image) {
-		t.Fatal("evidence missing or raw configuration leaked")
-	}
+	testkit.Require(t, !(logs.Len() == 0 || strings.Contains(logs.String(), "secret-env-value") || strings.Contains(logs.String(), app.Spec.Image)), "evidence missing or raw configuration leaked")
 	logs.Reset()
 	proof.cacheExpired = true
 	proof.refreshedAt = proof.refreshedAt.Add(time.Minute)
 	proof.evidence.ImageLocationObservedAt = proof.refreshedAt
 	emit()
-	if logs.Len() != 0 {
-		t.Fatal("refresh bookkeeping generated duplicate evidence")
-	}
+	testkit.Require(t, logs.Len() == 0, "refresh bookkeeping generated duplicate evidence")
 	proof.evidence.DeploymentObservedGeneration--
 	emit()
-	if logs.Len() == 0 {
-		t.Fatal("a generation change was not recorded")
-	}
+	testkit.Require(t, logs.Len() != 0, "a generation change was not recorded")
 }

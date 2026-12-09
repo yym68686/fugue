@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestControlPlaneTopologySingleNodeIsRiskNotFailure(t *testing.T) {
@@ -17,16 +18,10 @@ func TestControlPlaneTopologySingleNodeIsRiskNotFailure(t *testing.T) {
 		EffectiveControlPlaneRole: model.MachineControlPlaneRoleMember,
 		FailureDomain:             "provider:ovh/region:us-west/zone:a",
 	}}, now)
-	if topology.Mode != model.ControlPlaneTopologyModeSingle || topology.Status != model.ControlPlaneTopologyStatusSingleNodeRisk {
-		t.Fatalf("expected single node risk, got %+v", topology)
-	}
-	if topology.HAReady || topology.QuorumReady {
-		t.Fatalf("single node must not report HA/quorum ready: %+v", topology)
-	}
+	testkit.Requiref(t, !(topology.Mode != model.ControlPlaneTopologyModeSingle || topology.Status != model.ControlPlaneTopologyStatusSingleNodeRisk), "expected single node risk, got %+v", topology)
+	testkit.Requiref(t, !(topology.HAReady || topology.QuorumReady), "single node must not report HA/quorum ready: %+v", topology)
 	check := controlPlaneTopologyCheck(topology)
-	if !check.Pass || check.Severity != model.RobustnessSeverityWarning {
-		t.Fatalf("single physical control plane should be warning, not release failure: %+v", check)
-	}
+	testkit.Requiref(t, !(!check.Pass || check.Severity != model.RobustnessSeverityWarning), "single physical control plane should be warning, not release failure: %+v", check)
 }
 
 func TestControlPlaneTopologyFromClusterNodesUsesKubernetesControlPlaneRole(t *testing.T) {
@@ -42,16 +37,10 @@ func TestControlPlaneTopologyFromClusterNodesUsesKubernetesControlPlaneRole(t *t
 		},
 	}}, now)
 
-	if topology.Mode != model.ControlPlaneTopologyModeSingle || topology.Status != model.ControlPlaneTopologyStatusSingleNodeRisk {
-		t.Fatalf("expected Kubernetes control-plane node to report single-control-plane risk, got %+v", topology)
-	}
-	if topology.ControlPlaneCapableNodes != 1 || topology.EtcdVoterCapableNodes != 1 {
-		t.Fatalf("expected one control-plane/etcd capable node, got %+v", topology)
-	}
+	testkit.Requiref(t, !(topology.Mode != model.ControlPlaneTopologyModeSingle || topology.Status != model.ControlPlaneTopologyStatusSingleNodeRisk), "expected Kubernetes control-plane node to report single-control-plane risk, got %+v", topology)
+	testkit.Requiref(t, !(topology.ControlPlaneCapableNodes != 1 || topology.EtcdVoterCapableNodes != 1), "expected one control-plane/etcd capable node, got %+v", topology)
 	check := controlPlaneTopologyCheck(topology)
-	if !check.Pass || check.Severity != model.RobustnessSeverityWarning {
-		t.Fatalf("single Kubernetes control-plane node should be warning, not failure: %+v", check)
-	}
+	testkit.Requiref(t, !(!check.Pass || check.Severity != model.RobustnessSeverityWarning), "single Kubernetes control-plane node should be warning, not failure: %+v", check)
 }
 
 func TestControlPlaneTopologyThreeNodesHAReady(t *testing.T) {
@@ -61,12 +50,8 @@ func TestControlPlaneTopologyThreeNodesHAReady(t *testing.T) {
 		{NodeName: "cp-2", Ready: true, ControlPlaneCapable: true, EtcdVoterCapable: true, ReleaseRunnerCapable: true, FailureDomain: "provider:b/region:eu/zone:1"},
 		{NodeName: "cp-3", Ready: true, ControlPlaneCapable: true, EtcdVoterCapable: true, FailureDomain: "provider:c/region:jp/zone:1"},
 	}, now)
-	if topology.Mode != model.ControlPlaneTopologyModeHAQuorum || topology.Status != model.ControlPlaneTopologyStatusHAReady {
-		t.Fatalf("expected HA quorum, got %+v", topology)
-	}
-	if !topology.HAReady || !topology.QuorumReady {
-		t.Fatalf("expected HA/quorum ready: %+v", topology)
-	}
+	testkit.Requiref(t, !(topology.Mode != model.ControlPlaneTopologyModeHAQuorum || topology.Status != model.ControlPlaneTopologyStatusHAReady), "expected HA quorum, got %+v", topology)
+	testkit.Requiref(t, !(!topology.HAReady || !topology.QuorumReady), "expected HA/quorum ready: %+v", topology)
 	if len(topology.MissingRedundancy) != 0 || len(topology.RiskWarnings) != 0 {
 		t.Fatalf("expected no redundancy gaps, got warnings=%v missing=%v", topology.RiskWarnings, topology.MissingRedundancy)
 	}
@@ -79,10 +64,6 @@ func TestControlPlaneTopologyThreeNodesSameFailureDomainWarns(t *testing.T) {
 		{NodeName: "cp-2", Ready: true, ControlPlaneCapable: true, EtcdVoterCapable: true, ReleaseRunnerCapable: true, FailureDomain: "provider:a/region:us/zone:1"},
 		{NodeName: "cp-3", Ready: true, ControlPlaneCapable: true, EtcdVoterCapable: true, FailureDomain: "provider:a/region:us/zone:1"},
 	}, now)
-	if topology.Status != model.ControlPlaneTopologyStatusPartialRedundancy {
-		t.Fatalf("same failure domain should not be HA ready, got %+v", topology)
-	}
-	if topology.HAReady {
-		t.Fatalf("same failure domain should not be HA ready: %+v", topology)
-	}
+	testkit.Requiref(t, topology.Status == model.ControlPlaneTopologyStatusPartialRedundancy, "same failure domain should not be HA ready, got %+v", topology)
+	testkit.Requiref(t, !topology.HAReady, "same failure domain should not be HA ready: %+v", topology)
 }

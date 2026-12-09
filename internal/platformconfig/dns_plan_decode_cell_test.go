@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/platformconfig"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 type countedDNSCellJSON struct {
@@ -35,17 +36,11 @@ func TestDNSCellAndTransitionValidationSerializeOnce(t *testing.T) {
 			}
 			a := celldns.Compile(t, req).DNSArtifact
 			raw, err := json.Marshal(a.Content["readiness_plan"])
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			calls := 0
 			a.Content["readiness_plan"] = countedDNSCellJSON{raw: raw, calls: &calls}
-			if err := platformconfig.ValidateDNSCellPlan(a); err != nil {
-				t.Fatal(err)
-			}
-			if calls != 1 {
-				t.Fatalf("serialized identical artifact %d times; want 1", calls)
-			}
+			testkit.NoErr(t, platformconfig.ValidateDNSCellPlan(a))
+			testkit.Requiref(t, calls == 1, "serialized identical artifact %d times; want 1", calls)
 		})
 	}
 }

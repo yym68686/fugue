@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"fugue/internal/trafficoverride"
 )
 
@@ -19,9 +20,7 @@ func TestTrafficOverrideAdminLifecycleIsSignedCASAndSecretSafe(t *testing.T) {
 	stateStore, server, _, adminKey, _, _ := setupAppDomainTestServerWithDomains(t, "example.com")
 	hostname := "app.example.com"
 	server.trafficOverrideRouteProbe = func(_ context.Context, route, answer string) error {
-		if route != hostname || answer != "192.0.2.10" {
-			t.Fatalf("unexpected route probe %s -> %s", answer, route)
-		}
+		testkit.Requiref(t, !(route != hostname || answer != "192.0.2.10"), "unexpected route probe %s -> %s", answer, route)
 		return nil
 	}
 	request := map[string]any{
@@ -41,9 +40,7 @@ func TestTrafficOverrideAdminLifecycleIsSignedCASAndSecretSafe(t *testing.T) {
 	}
 	mustNoErr(t, json.Unmarshal(created.Body.Bytes(), &createdBody))
 	keyring, err := stateStore.GetTrafficOverrideSigningKeyring()
-	if err != nil || trafficoverride.VerifyWithKeyring(createdBody.Override, keyring) != nil {
-		t.Fatalf("created override is not signed by the independent keyring: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || trafficoverride.VerifyWithKeyring(createdBody.Override, keyring) != nil), "created override is not signed by the independent keyring: %v", err)
 	mustJSONRequest(t, server, http.MethodPut, "/v1/admin/traffic-overrides/"+hostname, adminKey, request, http.StatusConflict)
 	listed := performJSONRequest(t, server, http.MethodGet, "/v1/admin/traffic-overrides", adminKey, nil)
 	if listed.Code != http.StatusOK || !strings.Contains(listed.Body.String(), hostname) {
@@ -55,9 +52,7 @@ func TestTrafficOverrideAdminLifecycleIsSignedCASAndSecretSafe(t *testing.T) {
 	}
 	mustJSONRequest(t, server, http.MethodPost, "/v1/admin/traffic-override-signing-key/rotate", adminKey, map[string]any{"expected_generation": keyring.Generation}, http.StatusOK)
 	rotatedKeyring, err := stateStore.GetTrafficOverrideSigningKeyring()
-	if err != nil || trafficoverride.VerifyWithKeyring(createdBody.Override, rotatedKeyring) != nil {
-		t.Fatalf("previous key did not verify existing artifact after rotation: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || trafficoverride.VerifyWithKeyring(createdBody.Override, rotatedKeyring) != nil), "previous key did not verify existing artifact after rotation: %v", err)
 	revoked := performJSONRequest(t, server, http.MethodPost, "/v1/admin/traffic-overrides/"+hostname+"/revoke", adminKey, map[string]any{"reason": "incident resolved safely", "expected_generation": 1})
 	if revoked.Code != http.StatusOK || !strings.Contains(revoked.Body.String(), `"state":"revoked"`) {
 		t.Fatalf("revoke override: %d body=%s", revoked.Code, revoked.Body.String())
@@ -70,15 +65,11 @@ func TestTrafficOverrideAdminLifecycleIsSignedCASAndSecretSafe(t *testing.T) {
 			actions[event.Action] = true
 			encoded, err := json.Marshal(event)
 			mustNoErr(t, err)
-			if strings.Contains(string(encoded), keyring.CurrentPrivateKey) {
-				t.Fatal("traffic override audit metadata leaked private signing key")
-			}
+			testkit.Require(t, !strings.Contains(string(encoded), keyring.CurrentPrivateKey), "traffic override audit metadata leaked private signing key")
 		}
 	}
 	for _, action := range []string{"traffic_override.stage", "traffic_override.signing_key.rotate", "traffic_override.revoke"} {
-		if !actions[action] {
-			t.Fatalf("missing traffic override audit action %q: %+v", action, actions)
-		}
+		testkit.Requiref(t, actions[action], "missing traffic override audit action %q: %+v", action, actions)
 	}
 }
 
@@ -87,9 +78,7 @@ func TestDNSTrafficOverrideFeedIsScopedSignedAndExcludesRevokedArtifacts(t *test
 	stateStore, server, _, adminKey, _, _ := setupAppDomainTestServerWithDomains(t, "example.com")
 	hostname := "app.example.com"
 	server.trafficOverrideRouteProbe = func(_ context.Context, route, answer string) error {
-		if route != hostname || answer != "192.0.2.10" {
-			t.Fatalf("unexpected route probe %s -> %s", answer, route)
-		}
+		testkit.Requiref(t, !(route != hostname || answer != "192.0.2.10"), "unexpected route probe %s -> %s", answer, route)
 		return nil
 	}
 	request := map[string]any{
@@ -116,9 +105,7 @@ func TestDNSTrafficOverrideFeedIsScopedSignedAndExcludesRevokedArtifacts(t *test
 	}
 	keyring, err := stateStore.GetTrafficOverrideSigningKeyring()
 	mustNoErr(t, err)
-	if strings.Contains(feed.Body.String(), keyring.CurrentPrivateKey) {
-		t.Fatal("DNS override feed leaked private signing material")
-	}
+	testkit.Require(t, !strings.Contains(feed.Body.String(), keyring.CurrentPrivateKey), "DNS override feed leaked private signing material")
 	mustNoErr(t, trafficoverride.Verify(feedBody.Feed.Overrides[0], feedBody.Feed.SigningKey.CurrentPublicKey, feedBody.Feed.SigningKey.CurrentKeyID))
 	revoked := performJSONRequest(t, server, http.MethodPost, "/v1/admin/traffic-overrides/"+hostname+"/revoke", adminKey, map[string]any{
 		"reason":              "feed test completed",

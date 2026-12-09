@@ -1,6 +1,7 @@
 package entryfailover
 
 import (
+	"fugue/internal/testkit"
 	"testing"
 	"time"
 )
@@ -20,9 +21,7 @@ func testPolicy() Policy {
 
 func TestPolicyValidatesExactScopeAndSharedManagedTarget(t *testing.T) {
 	p := testPolicy()
-	if err := p.Validate(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, p.Validate())
 	first := p.Digest()
 	p.Targets[1].Address = "api.example.test"
 	if err := p.Validate(); err == nil {

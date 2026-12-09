@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestOperationLifecyclesPostgresIgnoresLargeTerminalPayloads(t *testing.T) {
@@ -21,9 +22,7 @@ func TestOperationLifecyclesPostgresIgnoresLargeTerminalPayloads(t *testing.T) {
 		t.Skip("set FUGUE_TEST_DATABASE_URL for disposable PostgreSQL integration")
 	}
 	u, err := url.Parse(address)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("requires a disposable loopback fugue_test database")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires a disposable loopback fugue_test database")
 	db, err := sql.Open("pgx", address)
 	mustNoErr(t, err)
 	defer db.Close()
@@ -61,9 +60,7 @@ func TestOperationLifecyclesPostgresIgnoresLargeTerminalPayloads(t *testing.T) {
 	mustNoErr(t, err)
 	started := time.Now()
 	active, err := s.ListActiveOperationLifecycles()
-	if err != nil || len(active) != 1 || active[0].ID != "old-active" {
-		t.Fatalf("active history query failed: %+v %v", active, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(active) != 1 || active[0].ID != "old-active"), "active history query failed: %+v %v", active, err)
 	activeElapsed := time.Since(started)
 	started = time.Now()
 	all, err := s.ListOperationLifecycles()
@@ -71,14 +68,10 @@ func TestOperationLifecyclesPostgresIgnoresLargeTerminalPayloads(t *testing.T) {
 		t.Fatalf("retention history truncated: %d %v", len(all), err)
 	}
 	allElapsed := time.Since(started)
-	if !reflect.DeepEqual(all[0], active[0]) {
-		t.Fatal("old active lifecycle changed between projections")
-	}
+	testkit.Require(t, reflect.DeepEqual(all[0], active[0]), "old active lifecycle changed between projections")
 	encoded, err := json.Marshal(all)
 	mustNoErr(t, err)
-	if strings.Contains(string(encoded), "payload ") {
-		t.Fatal("lifecycle result contains deployment files")
-	}
+	testkit.Require(t, !strings.Contains(string(encoded), "payload "), "lifecycle result contains deployment files")
 	// Database privileges make payload independence a hard invariant, rather
 	// than relying only on a wall-clock performance assertion.
 	role := schema + "_reader"
@@ -110,8 +103,6 @@ func TestOperationLifecyclesPostgresIgnoresLargeTerminalPayloads(t *testing.T) {
 	if err := isolated.QueryRowContext(context.Background(), `SELECT completed_at FROM fugue_operations WHERE id='old-active'`).Scan(&completed); err != nil || completed.Valid || active[0].CompletedAt != nil {
 		t.Fatalf("NULL completion lost: %+v %v", completed, err)
 	}
-	if active[0].Status != model.OperationStatusWaitingAgent {
-		t.Fatal("waiting-agent operation was not preserved")
-	}
+	testkit.Require(t, active[0].Status == model.OperationStatusWaitingAgent, "waiting-agent operation was not preserved")
 	t.Logf("30000 terminal payloads: active=%s complete retention inventory=%s projected_json_bytes=%d", activeElapsed, allElapsed, len(encoded))
 }

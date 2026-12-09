@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestEdgeInstanceFencingIncidentSequence(t *testing.T) {
@@ -121,9 +122,7 @@ func TestEdgeInstanceConcurrentReplicasCannotOverwriteActiveEpoch(t *testing.T) 
 	instances, _, err := s.ListEdgeNodeInstances("edge-group-country-us")
 	mustNoErr(t, err)
 	for _, instance := range instances {
-		if instance.Slot == model.EdgeSlotB && instance.InstanceUID == "pod-b" && instance.ConsecutiveHealthy != 64 {
-			t.Fatalf("concurrent replica writes lost observations: %+v", instance)
-		}
+		testkit.Requiref(t, !(instance.Slot == model.EdgeSlotB && instance.InstanceUID == "pod-b" && instance.ConsecutiveHealthy != 64), "concurrent replica writes lost observations: %+v", instance)
 	}
 }
 
@@ -175,18 +174,14 @@ func TestEdgeInstanceMinimumHealthyIsExactActiveEpochNOfM(t *testing.T) {
 	nodes, _, err := s.ListActiveEdgeNodes("edge-group-country-us")
 	mustNoErr(t, err)
 	for _, node := range nodes {
-		if node.Healthy {
-			t.Fatalf("1-of-2 must fail closed for every route candidate: %+v", nodes)
-		}
+		testkit.Requiref(t, !node.Healthy, "1-of-2 must fail closed for every route candidate: %+v", nodes)
 	}
 	two.Node.Healthy = true
 	two.Node.Status = model.EdgeHealthHealthy
 	heartbeatEdgeInstanceTwice(t, s, two)
 	nodes, _, err = s.ListActiveEdgeNodes("edge-group-country-us")
 	mustNoErr(t, err)
-	if len(nodes) != 2 || !nodes[0].Healthy || !nodes[1].Healthy {
-		t.Fatalf("2-of-2 stable active instances must recover: %+v", nodes)
-	}
+	testkit.Requiref(t, !(len(nodes) != 2 || !nodes[0].Healthy || !nodes[1].Healthy), "2-of-2 stable active instances must recover: %+v", nodes)
 }
 
 func TestActiveEdgeInventoryIgnoresUnactivatedLegacyGroups(t *testing.T) {
@@ -229,13 +224,9 @@ func TestActiveEdgeInventoryIgnoresUnactivatedLegacyGroups(t *testing.T) {
 
 	nodes, _, err := s.ListActiveEdgeNodes("")
 	mustNoErr(t, err)
-	if len(nodes) != len(activeInstances) {
-		t.Fatalf("expected only active epoch nodes, got %+v", nodes)
-	}
+	testkit.Requiref(t, len(nodes) == len(activeInstances), "expected only active epoch nodes, got %+v", nodes)
 	for _, node := range nodes {
-		if !node.Healthy || node.ID == "edge-hk-legacy" || node.ID == "edge-jp-legacy" {
-			t.Fatalf("legacy migration row entered active route inventory: %+v", nodes)
-		}
+		testkit.Requiref(t, !(!node.Healthy || node.ID == "edge-hk-legacy" || node.ID == "edge-jp-legacy"), "legacy migration row entered active route inventory: %+v", nodes)
 	}
 }
 
@@ -276,14 +267,10 @@ func assertOnlyActiveEdge(t *testing.T, s *Store, groupID, expectedEpoch string,
 	t.Helper()
 	nodes, _, err := s.ListActiveEdgeNodes(groupID)
 	mustNoErr(t, err)
-	if len(nodes) != 1 || nodes[0].Healthy != healthy {
-		t.Fatalf("expected one active edge healthy=%v, got %+v", healthy, nodes)
-	}
+	testkit.Requiref(t, !(len(nodes) != 1 || nodes[0].Healthy != healthy), "expected one active edge healthy=%v, got %+v", healthy, nodes)
 	instances, epochs, err := s.ListEdgeNodeInstances(groupID)
 	mustNoErr(t, err)
-	if len(epochs) != 1 || epochs[0].ReleaseEpoch != expectedEpoch {
-		t.Fatalf("active epoch drifted: epochs=%+v instances=%+v", epochs, instances)
-	}
+	testkit.Requiref(t, !(len(epochs) != 1 || epochs[0].ReleaseEpoch != expectedEpoch), "active epoch drifted: epochs=%+v instances=%+v", epochs, instances)
 }
 
 func TestEdgeInstanceServerTimeIgnoresCallerClock(t *testing.T) {
@@ -295,10 +282,8 @@ func TestEdgeInstanceServerTimeIgnoresCallerClock(t *testing.T) {
 	before := time.Now().Add(-time.Second)
 	stored, err := s.updateEdgeInstanceHeartbeatAt(instance, callerTime)
 	mustNoErr(t, err)
-	if stored.LastHeartbeatAt.Before(before) || stored.LastHeartbeatAt.After(time.Now().Add(time.Second)) ||
-		stored.Node.LastHeartbeatAt == nil || !stored.Node.LastHeartbeatAt.Equal(stored.LastHeartbeatAt) {
-		t.Fatalf("heartbeat must bind the store clock: %+v", stored)
-	}
+	testkit.Requiref(t, !(stored.LastHeartbeatAt.Before(before) || stored.LastHeartbeatAt.After(time.Now().Add(time.Second)) ||
+		stored.Node.LastHeartbeatAt == nil || !stored.Node.LastHeartbeatAt.Equal(stored.LastHeartbeatAt)), "heartbeat must bind the store clock: %+v", stored)
 }
 
 func TestEdgeInstanceSameEpochPodReplacementFencesLateOldUID(t *testing.T) {
@@ -322,23 +307,17 @@ func TestEdgeInstanceSameEpochPodReplacementFencesLateOldUID(t *testing.T) {
 		t.Fatal(err)
 	}
 	nodes, _, err := s.ListActiveEdgeNodes(old.EdgeGroupID)
-	if err != nil || len(nodes) != 1 || nodes[0].RouteBundleVersion != "route-old" || !nodes[0].Healthy {
-		t.Fatalf("one replacement observation must preserve the mature old UID: nodes=%+v err=%v", nodes, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(nodes) != 1 || nodes[0].RouteBundleVersion != "route-old" || !nodes[0].Healthy), "one replacement observation must preserve the mature old UID: nodes=%+v err=%v", nodes, err)
 	if _, err := s.updateEdgeInstanceHeartbeatAt(replacement, base.Add(3*time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	nodes, _, err = s.ListActiveEdgeNodes(old.EdgeGroupID)
-	if err != nil || len(nodes) != 1 || nodes[0].RouteBundleVersion != "route-new" || !nodes[0].Healthy {
-		t.Fatalf("stable same-epoch replacement did not take authority: nodes=%+v err=%v", nodes, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(nodes) != 1 || nodes[0].RouteBundleVersion != "route-new" || !nodes[0].Healthy), "stable same-epoch replacement did not take authority: nodes=%+v err=%v", nodes, err)
 	if _, err := s.updateEdgeInstanceHeartbeatAt(old, base.Add(4*time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	nodes, _, err = s.ListActiveEdgeNodes(old.EdgeGroupID)
-	if err != nil || len(nodes) != 1 || nodes[0].RouteBundleVersion != "route-new" {
-		t.Fatalf("late old UID retook authority: nodes=%+v err=%v", nodes, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(nodes) != 1 || nodes[0].RouteBundleVersion != "route-new"), "late old UID retook authority: nodes=%+v err=%v", nodes, err)
 
 	replacement.Node.Healthy = false
 	replacement.Node.Status = model.EdgeHealthUnhealthy
@@ -357,7 +336,5 @@ func TestEdgeInstanceSameEpochPodReplacementFencesLateOldUID(t *testing.T) {
 		t.Fatal(err)
 	}
 	nodes, _, err = s.ListActiveEdgeNodes(old.EdgeGroupID)
-	if err != nil || len(nodes) != 1 || nodes[0].RouteBundleVersion != "route-new" || nodes[0].Healthy {
-		t.Fatalf("wrong slot/release replacement bypassed active epoch or old UID was revived: nodes=%+v err=%v", nodes, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(nodes) != 1 || nodes[0].RouteBundleVersion != "route-new" || nodes[0].Healthy), "wrong slot/release replacement bypassed active epoch or old UID was revived: nodes=%+v err=%v", nodes, err)
 }

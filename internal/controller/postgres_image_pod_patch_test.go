@@ -11,6 +11,7 @@ import (
 
 	"fugue/internal/pgimage"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 const migrationTestBootstrapPodPatch = `[{"op":"test","path":"/spec/initContainers/0/name","value":"bootstrap-controller"},{"op":"replace","path":"/spec/initContainers/0/resources/requests/cpu","value":"5m"}]`
@@ -25,22 +26,14 @@ func TestImageMigrationRecognizesOnlyDedicatedBootstrapCPUPodPatch(t *testing.T)
 		strings.Replace(migrationTestBootstrapPodPatch, `"op":"replace"`, `"op":"replace","op":"replace"`, 1),
 		strings.TrimSuffix(migrationTestBootstrapPodPatch, "]") + `,{"op":"remove","path":"/spec/containers/0/resources"}]`,
 	} {
-		if isLegacyBootstrapCPUPodPatch(value) {
-			t.Errorf("accepted foreign podPatch %q", value)
-		}
+		testkit.Checkf(t, !isLegacyBootstrapCPUPodPatch(value), "accepted foreign podPatch %q", value)
 	}
-	if !isLegacyBootstrapCPUPodPatch(migrationTestBootstrapPodPatch) {
-		t.Fatal("obsolete bootstrap-only patch was not accepted")
-	}
+	testkit.Require(t, isLegacyBootstrapCPUPodPatch(migrationTestBootstrapPodPatch), "obsolete bootstrap-only patch was not accepted")
 	expected := migrationTestBootstrapPodPatch
 	w := postgresImageWitness{BootstrapPodPatch: &expected}
-	if validateImageMigrationPodPatch(w, expected, false) != nil || validateImageMigrationPodPatch(w, "", true) != nil {
-		t.Fatal("failed to validate the before and after annotation states")
-	}
-	if validateImageMigrationPodPatch(w, "", false) == nil || validateImageMigrationPodPatch(w, strings.Replace(expected, "5m", "6m", 1), false) == nil ||
-		validateImageMigrationPodPatch(w, expected, true) == nil {
-		t.Fatal("accepted drift or inconsistent cutover")
-	}
+	testkit.Require(t, !(validateImageMigrationPodPatch(w, expected, false) != nil || validateImageMigrationPodPatch(w, "", true) != nil), "failed to validate the before and after annotation states")
+	testkit.Require(t, !(validateImageMigrationPodPatch(w, "", false) == nil || validateImageMigrationPodPatch(w, strings.Replace(expected, "5m", "6m", 1), false) == nil ||
+		validateImageMigrationPodPatch(w, expected, true) == nil), "accepted drift or inconsistent cutover")
 }
 
 func TestLegacyImageMigrationPodPatchRecovery(t *testing.T) {
@@ -144,17 +137,13 @@ func TestLegacyImageMigrationPodPatchRecovery(t *testing.T) {
 			recovered, err := client.recoverLegacyImageMigrationPodPatch(context.Background(), w, runtimeID)
 			wantWrite := scenario == "interrupted" || scenario == "write-conflict"
 			wantErr := scenario != "interrupted" && scenario != "image-not-applied" && scenario != "old-pod-present" && scenario != "another-pod-present"
-			if (writes == 1) != wantWrite || (err != nil) != wantErr || recovered != (scenario == "interrupted") {
-				t.Fatalf("scenario %s: writes=%d recovered=%v err=%v", scenario, writes, recovered, err)
-			}
+			testkit.Requiref(t, !((writes == 1) != wantWrite || (err != nil) != wantErr || recovered != (scenario == "interrupted")), "scenario %s: writes=%d recovered=%v err=%v", scenario, writes, recovered, err)
 			if recovered {
 				if again, err := client.recoverLegacyImageMigrationPodPatch(context.Background(), w, runtimeID); again || err != nil || writes != 1 {
 					t.Fatalf("repeat repair after annotation removal: %v %v", again, err)
 				}
 			}
-			if (annotations[imageMigrationPodPatchAnnotation] == nil) != recovered || annotations["example.org/keep"] != "same" {
-				t.Fatal("annotation absent unexpectedly or unrelated annotation changed")
-			}
+			testkit.Require(t, !((annotations[imageMigrationPodPatchAnnotation] == nil) != recovered || annotations["example.org/keep"] != "same"), "annotation absent unexpectedly or unrelated annotation changed")
 		})
 	}
 }

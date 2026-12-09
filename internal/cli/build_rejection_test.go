@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fugue/internal/testkit"
 	"testing"
 	"time"
 )
@@ -12,7 +13,5 @@ func TestDeploymentResultRetainsPreflightResourceRejection(t *testing.T) {
 		"causes":           []string{"builder_memory_policy_exhausted", "arbitrary-private-reason"},
 		"missing_evidence": []string{}, "memory_limit_bytes": int64(6 << 30),
 	})
-	if !ok || fact.Outcome != "rejected" || len(fact.Causes) != 1 || fact.Causes[0] != "builder_memory_policy_exhausted" || len(fact.MissingEvidence) != 0 {
-		t.Fatal("CLI discarded or misclassified a preflight rejection", fact, ok)
-	}
+	testkit.Require(t, !(!ok || fact.Outcome != "rejected" || len(fact.Causes) != 1 || fact.Causes[0] != "builder_memory_policy_exhausted" || len(fact.MissingEvidence) != 0), "CLI discarded or misclassified a preflight rejection", fact, ok)
 }

@@ -13,6 +13,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func migrationAgentFixture(t *testing.T) (*store.Store, *Server, model.App, model.Operation, string, string) {
@@ -28,9 +29,7 @@ func migrationAgentFixture(t *testing.T) (*store.Store, *Server, model.App, mode
 	mustNoErr(t, err)
 	target, runtimeKey, err := s.ConsumeEnrollmentToken(secret, "target", "https://target.example", nil, "", "")
 	mustNoErr(t, err)
-	if token.ID == "" || runtimeKey == "" {
-		t.Fatal("expected enrollment token and runtime key")
-	}
+	testkit.Require(t, !(token.ID == "" || runtimeKey == ""), "expected enrollment token and runtime key")
 	desired := app.Spec
 	desired.RuntimeID = target.ID
 	op, err := s.CreateOperation(model.Operation{
@@ -40,9 +39,7 @@ func migrationAgentFixture(t *testing.T) (*store.Store, *Server, model.App, mode
 	})
 	mustNoErr(t, err)
 	claimed, found, err := s.ClaimNextPendingOperation()
-	if err != nil || !found || claimed.ID != op.ID {
-		t.Fatalf("claim migration operation: found=%v claimed=%+v err=%v", found, claimed, err)
-	}
+	testkit.Requiref(t, !(err != nil || !found || claimed.ID != op.ID), "claim migration operation: found=%v claimed=%+v err=%v", found, claimed, err)
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	return s, server, app, claimed, target.ID, runtimeKey
 }
@@ -58,13 +55,9 @@ func TestAgentMigrationCompletionRequiresEvidenceAndRecordsFailure(t *testing.T)
 	mustStatus(t, recorder, http.StatusConflict)
 	failed, err := s.GetOperation(op.ID)
 	mustNoErr(t, err)
-	if failed.Status != model.OperationStatusFailed || failed.AssignedRuntimeID != targetID {
-		t.Fatalf("invalid completion must fail assigned operation: %+v", failed)
-	}
+	testkit.Requiref(t, !(failed.Status != model.OperationStatusFailed || failed.AssignedRuntimeID != targetID), "invalid completion must fail assigned operation: %+v", failed)
 	ledger, found, err := s.LatestAppMigrationLedger(op.ID)
-	if err != nil || !found || ledger.CutoverStatus != model.AppMigrationCutoverFailed || !ledger.OldArtifactsProtected || ledger.AppID != app.ID {
-		t.Fatalf("expected durable failed migration ledger: found=%v ledger=%+v err=%v", found, ledger, err)
-	}
+	testkit.Requiref(t, !(err != nil || !found || ledger.CutoverStatus != model.AppMigrationCutoverFailed || !ledger.OldArtifactsProtected || ledger.AppID != app.ID), "expected durable failed migration ledger: found=%v ledger=%+v err=%v", found, ledger, err)
 }
 
 func TestAgentMigrationCompletionAcceptsVerifiedEvidence(t *testing.T) {
@@ -99,13 +92,9 @@ func TestAgentMigrationCompletionAcceptsVerifiedEvidence(t *testing.T) {
 	mustStatus(t, recorder, http.StatusOK)
 	completed, err := s.GetOperation(op.ID)
 	mustNoErr(t, err)
-	if completed.Status != model.OperationStatusCompleted {
-		t.Fatalf("verified migration did not complete: %+v", completed)
-	}
+	testkit.Requiref(t, completed.Status == model.OperationStatusCompleted, "verified migration did not complete: %+v", completed)
 	latest, found, err := s.LatestAppMigrationLedger(op.ID)
-	if err != nil || !found || latest.CutoverStatus != model.AppMigrationCutoverVerified || latest.NewClusterID != "cluster-new" {
-		t.Fatalf("expected verified migration ledger: found=%v ledger=%+v err=%v", found, latest, err)
-	}
+	testkit.Requiref(t, !(err != nil || !found || latest.CutoverStatus != model.AppMigrationCutoverVerified || latest.NewClusterID != "cluster-new"), "expected verified migration ledger: found=%v ledger=%+v err=%v", found, latest, err)
 }
 
 func TestAgentMigrationCompletionRejectsMismatchedSourceCluster(t *testing.T) {
@@ -140,9 +129,7 @@ func TestAgentMigrationCompletionRejectsMismatchedSourceCluster(t *testing.T) {
 		t.Fatalf("forged source cluster status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
 	failed, err := s.GetOperation(op.ID)
-	if err != nil || failed.Status != model.OperationStatusFailed {
-		t.Fatalf("forged source cluster must fail the migration: op=%+v err=%v", failed, err)
-	}
+	testkit.Requiref(t, !(err != nil || failed.Status != model.OperationStatusFailed), "forged source cluster must fail the migration: op=%+v err=%v", failed, err)
 }
 
 func TestAgentMigrationTaskDoesNotUseTargetObservationAsSourceCluster(t *testing.T) {

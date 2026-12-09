@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	"golang.org/x/sys/unix"
 	corev1 "k8s.io/api/core/v1"
 	storagev1 "k8s.io/api/storage/v1"
@@ -33,10 +34,8 @@ func (f csiVolumeSourceFunc) ObserveNodeFileVolume(ctx context.Context, target T
 func TestStagedAndPublishedCSIRoot(t *testing.T) {
 	root, w, podParent := csiMetadataFixture(t)
 	rel, err := csiStagingParent(w)
-	if err != nil || !strings.HasPrefix(rel, "plugins/kubernetes.io/csi/volume.example/") ||
-		len(filepath.Base(rel)) != 64 || strings.Contains(rel, w.VolumeHandle) {
-		t.Fatalf("unexpected staging location: %q, %v", rel, err)
-	}
+	testkit.Requiref(t, !(err != nil || !strings.HasPrefix(rel, "plugins/kubernetes.io/csi/volume.example/") ||
+		len(filepath.Base(rel)) != 64 || strings.Contains(rel, w.VolumeHandle)), "unexpected staging location: %q, %v", rel, err)
 	for _, invalid := range []string{".", "..", "other/path"} {
 		bad := w
 		bad.CSIDriver = invalid
@@ -47,16 +46,12 @@ func TestStagedAndPublishedCSIRoot(t *testing.T) {
 	stageParent := filepath.Join(root, rel)
 	stage, published := filepath.Join(stageParent, "globalmount"), filepath.Join(podParent, "mount")
 	for _, dir := range []string{stage, published} {
-		if err := os.MkdirAll(dir, 0700); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, os.MkdirAll(dir, 0700))
 	}
 	meta := filepath.Join(stageParent, "vol_data.json")
 	const stagedMetadata = `{"volumeHandle":"fixture/handle","driverName":"volume.example"}`
 	for name, data := range map[string]string{meta: stagedMetadata, filepath.Join(podParent, "vol_data.json"): csiFixtureMetadata} {
-		if err := os.WriteFile(name, []byte(data), 0600); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, os.WriteFile(name, []byte(data), 0600))
 	}
 	denied := func() {
 		t.Helper()
@@ -64,9 +59,7 @@ func TestStagedAndPublishedCSIRoot(t *testing.T) {
 		if f != nil {
 			f.Close()
 		}
-		if f != nil || !errors.Is(err, ErrUnauthorized) {
-			t.Fatalf("unverified mounts accepted: %v", err)
-		}
+		testkit.Requiref(t, !(f != nil || !errors.Is(err, ErrUnauthorized)), "unverified mounts accepted: %v", err)
 	}
 	denied()
 	device := os.Getenv("FUGUE_NODE_FILE_EXT4_DEVICE")
@@ -79,9 +72,7 @@ func TestStagedAndPublishedCSIRoot(t *testing.T) {
 	}
 	mount := func(source, target, fsType string, flags uintptr) {
 		t.Helper()
-		if err := unix.Mount(source, target, fsType, flags, ""); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, unix.Mount(source, target, fsType, flags, ""))
 		t.Cleanup(func() {
 			if err := unix.Unmount(target, 0); err != nil {
 				t.Error(err)
@@ -92,22 +83,16 @@ func TestStagedAndPublishedCSIRoot(t *testing.T) {
 	mount(device, stage, "ext4", unix.MS_NODEV|unix.MS_NOSUID|unix.MS_NOEXEC)
 	denied()
 	child := filepath.Join(stage, "not-the-volume-root")
-	if err := os.Mkdir(child, 0700); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.Mkdir(child, 0700))
 	mount(child, published, "", unix.MS_BIND)
 	denied()
 	// The overmount is removed before its predecessor during LIFO cleanup.
 	mount(stage, published, "", unix.MS_BIND)
 	f, err := pinCSIStagedAndPublishedRoot(t.Context(), root, w)
-	if err != nil || f == nil {
-		t.Fatalf("exact staged filesystem not pinned: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || f == nil), "exact staged filesystem not pinned: %v", err)
 	f.Close()
 	testCSIResolverOnMountedFixture(t, root, published)
-	if err := os.WriteFile(meta, []byte(strings.Replace(stagedMetadata, "fixture/handle", "another", 1)), 0600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(meta, []byte(strings.Replace(stagedMetadata, "fixture/handle", "another", 1)), 0600))
 	denied()
 }
 
@@ -163,13 +148,9 @@ func testCSIResolverOnMountedFixture(t *testing.T, root, published string) {
 			if fd != nil {
 				defer fd.Close()
 			}
-			if calls != 2 {
-				t.Fatalf("expected proof before and after pinning, got %d observations: %v", calls, err)
-			}
-			if tc.change == nil && (fd == nil || err != nil) ||
-				tc.change != nil && (fd != nil || !errors.Is(err, ErrUnauthorized)) {
-				t.Fatalf("unexpected mount result: %v, %v", fd, err)
-			}
+			testkit.Requiref(t, calls == 2, "expected proof before and after pinning, got %d observations: %v", calls, err)
+			testkit.Requiref(t, !(tc.change == nil && (fd == nil || err != nil) ||
+				tc.change != nil && (fd != nil || !errors.Is(err, ErrUnauthorized))), "unexpected mount result: %v, %v", fd, err)
 			if tc.change == nil {
 				testMountedReadService(t, resolver, fresh, published)
 			}
@@ -183,18 +164,12 @@ func testMountedReadService(t *testing.T, resolver CSIReadMountResolver, live CS
 	t.Helper()
 	const api, node, keyID = "files-api.fixture.invalid", "files-node.fixture.invalid", "fixture"
 	const marker = "node file mount witness\n"
-	if err := os.WriteFile(filepath.Join(published, "receipt"), []byte(marker), 0600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(filepath.Join(published, "receipt"), []byte(marker), 0600))
 	pub, private, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	enrollment := live.Enrollment
 	doc, err := json.Marshal(csiEnrollmentDocument{Schema: csiEnrollmentVersion, Claim: live.Claim.Name, Volume: enrollment})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	policy := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{Name: "enrollment", Namespace: "control", UID: "fixture-policy", ResourceVersion: "1"},
 		Data:       map[string]string{csiEnrollmentDataKey: string(doc)},
@@ -222,13 +197,9 @@ func testMountedReadService(t *testing.T, resolver CSIReadMountResolver, live CS
 	roots, issue := fileTLSFixture(t)
 	server, err := s.HTTPServer(&tls.Config{ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: roots,
 		Certificates: []tls.Certificate{issue(2, node, x509.ExtKeyUsageServerAuth)}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	done := make(chan error, 1)
 	go func() { done <- server.ServeTLS(listener, "", "") }()
 	t.Cleanup(func() {
@@ -238,23 +209,15 @@ func testMountedReadService(t *testing.T, resolver CSIReadMountResolver, live CS
 	})
 	client, err := NewFileClient(listener.Addr().String(), node, &tls.Config{
 		RootCAs: roots, Certificates: []tls.Certificate{issue(3, api, x509.ExtKeyUsageClientAuth)}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	request := Request{Operation: Read, Path: "receipt", Options: Options{ReadMaxBytes: 9}}
 	grant, err := SignGrant(private, keyID, node, Binding{Target: enrollment.Target, MountID: enrollment.MountID, Request: request}, time.Now(), MaxGrantLifetime)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	envelope := FileEnvelope{Grant: grant, Request: request}
 	raw, err := client.Execute(t.Context(), envelope)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	receipt, err := DecodeReadReceipt(raw, request.Options.ReadMaxBytes)
-	if err != nil || string(receipt.Content) != marker[:9] || receipt.Size != int64(len(marker)) || !receipt.Truncated {
-		t.Fatalf("unexpected mounted file receipt: %+v, %v", receipt, err)
-	}
+	testkit.Requiref(t, !(err != nil || string(receipt.Content) != marker[:9] || receipt.Size != int64(len(marker)) || !receipt.Truncated), "unexpected mounted file receipt: %+v, %v", receipt, err)
 	replaced.Store(true)
 	if raw, err := client.Execute(t.Context(), envelope); len(raw) != 0 || !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("replaced container kept file access: %d bytes, %v", len(raw), err)

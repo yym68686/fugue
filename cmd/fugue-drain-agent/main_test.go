@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"fugue/internal/drainprotocol"
+	"fugue/internal/testkit"
 )
 
 func TestReadOnlyObservationPreservesPreStopLifecycle(t *testing.T) {
@@ -30,9 +31,7 @@ func TestReadOnlyObservationPreservesPreStopLifecycle(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || rec.Code != http.StatusOK || result.APIVersion != drainprotocol.Version || result.ActiveConnections == nil || *result.ActiveConnections != 2 || result.Pod != "pod" || len(result.AppPorts) != 1 || result.AppPorts[0] != 8080 {
 			t.Fatalf("invalid fresh observation: %s %v", rec.Body.String(), err)
 		}
-		if rec.Header().Get("Cache-Control") != "no-store" {
-			t.Fatal("observation may be cached")
-		}
+		testkit.Require(t, rec.Header().Get("Cache-Control") == "no-store", "observation may be cached")
 	}
 	select {
 	case <-srv.drainStarted:
@@ -44,9 +43,7 @@ func TestReadOnlyObservationPreservesPreStopLifecycle(t *testing.T) {
 		t.Fatal("observation completed termination")
 	default:
 	}
-	if srv.metrics.PreStopRequests != 0 || srv.metrics.EarlyExitTotal != 0 || srv.metrics.ObserverErrors != 0 {
-		t.Fatal("observation changed prestop metrics")
-	}
+	testkit.Require(t, !(srv.metrics.PreStopRequests != 0 || srv.metrics.EarlyExitTotal != 0 || srv.metrics.ObserverErrors != 0), "observation changed prestop metrics")
 	if outcome := srv.waitForDrainAfterSignal(context.Background(), time.Millisecond); outcome != "no_prestop_request" {
 		t.Fatalf("termination was bypassed: %s", outcome)
 	}
@@ -65,9 +62,7 @@ func TestReadOnlyObservationFailsClosed(t *testing.T) {
 	} {
 		rec := httptest.NewRecorder()
 		srv.handleObserve(rec, httptest.NewRequest(tc.method, "/drain/observe?nonce="+tc.nonce, nil))
-		if rec.Code != tc.want {
-			t.Fatalf("got %d, want %d", rec.Code, tc.want)
-		}
+		testkit.Requiref(t, rec.Code == tc.want, "got %d, want %d", rec.Code, tc.want)
 	}
 }
 
@@ -92,34 +87,22 @@ const tcp6Fixture = `  sl  local_address                         remote_address 
 
 func TestParseTCPEntriesIPv4AndStates(t *testing.T) {
 	entries, err := parseTCPEntries(strings.NewReader(tcpFixture))
-	if err != nil {
-		t.Fatalf("parse tcp entries: %v", err)
-	}
+	testkit.NoErrf(t, err, "parse tcp entries: %v", err)
 	if len(entries) != 4 {
 		t.Fatalf("expected 4 entries, got %d", len(entries))
 	}
 	if entries[0].LocalPort != 8080 || entries[0].State != tcpStateEstablished {
 		t.Fatalf("unexpected first entry %+v", entries[0])
 	}
-	if !tcpStateActive(entries[0].State) {
-		t.Fatal("ESTABLISHED should be active")
-	}
-	if tcpStateActive(entries[1].State) {
-		t.Fatal("LISTEN should not be active")
-	}
-	if tcpStateActive(entries[2].State) {
-		t.Fatal("TIME_WAIT should not be active")
-	}
-	if !tcpStateActive(entries[3].State) {
-		t.Fatal("CLOSE_WAIT should be active")
-	}
+	testkit.Require(t, tcpStateActive(entries[0].State), "ESTABLISHED should be active")
+	testkit.Require(t, !tcpStateActive(entries[1].State), "LISTEN should not be active")
+	testkit.Require(t, !tcpStateActive(entries[2].State), "TIME_WAIT should not be active")
+	testkit.Require(t, tcpStateActive(entries[3].State), "CLOSE_WAIT should be active")
 }
 
 func TestParseTCPEntriesIPv6(t *testing.T) {
 	entries, err := parseTCPEntries(strings.NewReader(tcp6Fixture))
-	if err != nil {
-		t.Fatalf("parse tcp6 entries: %v", err)
-	}
+	testkit.NoErrf(t, err, "parse tcp6 entries: %v", err)
 	if len(entries) != 1 {
 		t.Fatalf("expected 1 entry, got %d", len(entries))
 	}
@@ -141,15 +124,9 @@ func TestServerObserveFiltersPortsAndActiveStates(t *testing.T) {
 		FailClosed:   true,
 	})
 	observed, err := srv.observe()
-	if err != nil {
-		t.Fatalf("observe: %v", err)
-	}
-	if observed.Active != 3 {
-		t.Fatalf("expected 3 active connections, got %+v", observed)
-	}
-	if observed.States["ESTABLISHED"] != 2 || observed.States["CLOSE_WAIT"] != 1 {
-		t.Fatalf("unexpected states %+v", observed.States)
-	}
+	testkit.NoErrf(t, err, "observe: %v", err)
+	testkit.Requiref(t, observed.Active == 3, "expected 3 active connections, got %+v", observed)
+	testkit.Requiref(t, !(observed.States["ESTABLISHED"] != 2 || observed.States["CLOSE_WAIT"] != 1), "unexpected states %+v", observed.States)
 }
 
 func TestDrainIdleFastExitAfterQuietPeriod(t *testing.T) {
@@ -164,12 +141,8 @@ func TestDrainIdleFastExitAfterQuietPeriod(t *testing.T) {
 		FailClosed:   true,
 	})
 	result := srv.drain(context.Background())
-	if result.Reason != "idle" {
-		t.Fatalf("expected idle result, got %+v", result)
-	}
-	if result.ActiveConnections != 0 {
-		t.Fatalf("expected zero active connections, got %+v", result)
-	}
+	testkit.Requiref(t, result.Reason == "idle", "expected idle result, got %+v", result)
+	testkit.Requiref(t, result.ActiveConnections == 0, "expected zero active connections, got %+v", result)
 }
 
 func TestDrainActiveToIdle(t *testing.T) {
@@ -196,9 +169,7 @@ func TestDrainActiveToIdle(t *testing.T) {
 		return nil
 	}
 	result := srv.drain(context.Background())
-	if result.Reason != "idle" || result.MaxActive == 0 {
-		t.Fatalf("expected active-to-idle result, got %+v", result)
-	}
+	testkit.Requiref(t, !(result.Reason != "idle" || result.MaxActive == 0), "expected active-to-idle result, got %+v", result)
 }
 
 func TestDrainTimeout(t *testing.T) {
@@ -221,9 +192,7 @@ func TestDrainTimeout(t *testing.T) {
 		return nil
 	}
 	result := srv.drain(context.Background())
-	if result.Reason != "timeout" {
-		t.Fatalf("expected timeout, got %+v", result)
-	}
+	testkit.Requiref(t, result.Reason == "timeout", "expected timeout, got %+v", result)
 }
 
 func TestDrainRestartsQuietPeriodAfterObserverError(t *testing.T) {
@@ -264,9 +233,7 @@ func TestDrainRestartsQuietPeriodAfterObserverError(t *testing.T) {
 				return nil
 			}
 			result := srv.drain(context.Background())
-			if result.Reason != tc.want || result.WaitedMS != tc.waitedMS || result.ObserverErrors != 1 {
-				t.Fatalf("want %s after %d ms with one observation error, got %+v", tc.want, tc.waitedMS, result)
-			}
+			testkit.Requiref(t, !(result.Reason != tc.want || result.WaitedMS != tc.waitedMS || result.ObserverErrors != 1), "want %s after %d ms with one observation error, got %+v", tc.want, tc.waitedMS, result)
 		})
 	}
 }
@@ -294,16 +261,12 @@ func TestDrainSampleLogsAreThrottledButCompleteIsAlwaysLogged(t *testing.T) {
 	}
 
 	result := srv.drain(context.Background())
-	if result.Reason != "timeout" {
-		t.Fatalf("expected timeout, got %+v", result)
-	}
+	testkit.Requiref(t, result.Reason == "timeout", "expected timeout, got %+v", result)
 	output := logs.String()
 	if count := strings.Count(output, "fugue_drain_sample"); count != 1 {
 		t.Fatalf("expected one throttled sample log, got %d in\n%s", count, output)
 	}
-	if !strings.Contains(output, "fugue_drain_complete reason=timeout") || !strings.Contains(output, "final_tcp_states=ESTABLISHED:2") {
-		t.Fatalf("missing complete log in\n%s", output)
-	}
+	testkit.Requiref(t, !(!strings.Contains(output, "fugue_drain_complete reason=timeout") || !strings.Contains(output, "final_tcp_states=ESTABLISHED:2")), "missing complete log in\n%s", output)
 }
 
 func TestDrainWritesTerminationLog(t *testing.T) {
@@ -319,23 +282,15 @@ func TestDrainWritesTerminationLog(t *testing.T) {
 	})
 
 	result := srv.drain(context.Background())
-	if result.Reason != "idle" {
-		t.Fatalf("expected idle result, got %+v", result)
-	}
+	testkit.Requiref(t, result.Reason == "idle", "expected idle result, got %+v", result)
 	payload, err := os.ReadFile(terminationLog)
-	if err != nil {
-		t.Fatalf("read termination log: %v", err)
-	}
+	testkit.NoErrf(t, err, "read termination log: %v", err)
 	var message drainTerminationMessage
 	if err := json.Unmarshal(bytes.TrimSpace(payload), &message); err != nil {
 		t.Fatalf("decode termination log: %v body=%s", err, payload)
 	}
-	if message.Component != componentName || message.Pod != "demo-abc" || message.Namespace != "tenant-demo" {
-		t.Fatalf("unexpected termination metadata: %+v", message)
-	}
-	if message.Result.Reason != "idle" || message.Result.ActiveConnections != 0 {
-		t.Fatalf("unexpected termination result: %+v", message.Result)
-	}
+	testkit.Requiref(t, !(message.Component != componentName || message.Pod != "demo-abc" || message.Namespace != "tenant-demo"), "unexpected termination metadata: %+v", message)
+	testkit.Requiref(t, !(message.Result.Reason != "idle" || message.Result.ActiveConnections != 0), "unexpected termination result: %+v", message.Result)
 }
 
 func TestDrainRecordsKubernetesEvent(t *testing.T) {
@@ -370,12 +325,8 @@ func TestDrainRecordsKubernetesEvent(t *testing.T) {
 		KubernetesEventTimeout:  time.Second,
 	})
 	result := srv.drain(context.Background())
-	if result.Reason != "idle" {
-		t.Fatalf("expected idle result, got %+v", result)
-	}
-	if requests != 1 {
-		t.Fatalf("expected one event request, got %d", requests)
-	}
+	testkit.Requiref(t, result.Reason == "idle", "expected idle result, got %+v", result)
+	testkit.Requiref(t, requests == 1, "expected one event request, got %d", requests)
 	if got := eventPayload["reason"]; got != "idle" {
 		t.Fatalf("expected event reason idle, got %#v", got)
 	}
@@ -383,9 +334,7 @@ func TestDrainRecordsKubernetesEvent(t *testing.T) {
 		t.Fatalf("unexpected event message %#v", got)
 	}
 	involved := eventPayload["involvedObject"].(map[string]any)
-	if involved["kind"] != "Pod" || involved["name"] != "demo-abc" || involved["namespace"] != "tenant-demo" {
-		t.Fatalf("unexpected involved object %#v", involved)
-	}
+	testkit.Requiref(t, !(involved["kind"] != "Pod" || involved["name"] != "demo-abc" || involved["namespace"] != "tenant-demo"), "unexpected involved object %#v", involved)
 }
 
 func TestDrainObserverErrorFailClosed(t *testing.T) {
@@ -406,9 +355,7 @@ func TestDrainObserverErrorFailClosed(t *testing.T) {
 		return nil
 	}
 	result := srv.drain(context.Background())
-	if result.Reason != "timeout" || result.ObserverErrors != 2 || result.ActiveConnections != -1 || result.finalTCPStates != "unobserved" {
-		t.Fatalf("expected fail-closed timeout with observer errors, got %+v", result)
-	}
+	testkit.Requiref(t, !(result.Reason != "timeout" || result.ObserverErrors != 2 || result.ActiveConnections != -1 || result.finalTCPStates != "unobserved"), "expected fail-closed timeout with observer errors, got %+v", result)
 }
 
 func TestMetricsOutput(t *testing.T) {
@@ -419,9 +366,7 @@ func TestMetricsOutput(t *testing.T) {
 	srv.handleMetrics(rw, nil)
 	out := rw.Body.String()
 	for _, want := range []string{"fugue_app_drain_active_connections 2", "fugue_app_drain_prestop_requests_total 3"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("metrics missing %q in\n%s", want, out)
-		}
+		testkit.Requiref(t, strings.Contains(out, want), "metrics missing %q in\n%s", want, out)
 	}
 }
 
@@ -448,9 +393,7 @@ func TestPreStopResponseClosesConnection(t *testing.T) {
 	if err := json.Unmarshal(rw.Body.Bytes(), &result); err != nil {
 		t.Fatalf("preStop response is not JSON: %v", err)
 	}
-	if result.Reason != "idle" {
-		t.Fatalf("expected idle response, got %+v", result)
-	}
+	testkit.Requiref(t, result.Reason == "idle", "expected idle response, got %+v", result)
 }
 
 func TestTerminationSignalWaitsForLatePreStopDrain(t *testing.T) {
@@ -495,9 +438,7 @@ func TestTerminationSignalWithoutPreStopDoesNotHangForever(t *testing.T) {
 	defer cancel()
 
 	outcome := srv.waitForDrainAfterSignal(ctx, time.Millisecond)
-	if outcome != "no_prestop_request" {
-		t.Fatalf("expected no_prestop_request, got %s", outcome)
-	}
+	testkit.Requiref(t, outcome == "no_prestop_request", "expected no_prestop_request, got %s", outcome)
 }
 
 func writeTempFile(t *testing.T, content string) string {

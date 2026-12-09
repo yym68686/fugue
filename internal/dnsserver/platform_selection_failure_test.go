@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -33,9 +34,7 @@ func businessUnavailableServingState(t *testing.T) (*dnsServingState, time.Time)
 	zone.records["target.example.test"] = entries
 	state.zones["example.test"] = zone
 	materialized, err := materializeDNSQueries(platformconfig.DNSQueryView{Records: []model.EdgeDNSRecord{entry.record}}, &entry.plan, state.payload.Policy.DNSReadiness, entry.facts, now)
-	if err != nil || len(materialized) != 1 || len(materialized[0].Candidates) != 1 || materialized[0].Candidates[0].EdgeID != "edge-a" {
-		t.Fatalf("fixture must satisfy route quorum through the excluded edge: %+v %v", materialized, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(materialized) != 1 || len(materialized[0].Candidates) != 1 || materialized[0].Candidates[0].EdgeID != "edge-a"), "fixture must satisfy route quorum through the excluded edge: %+v %v", materialized, err)
 	return state, now
 }
 
@@ -45,17 +44,11 @@ func TestPlatformDNSUnavailableSelectionIsFailureNotNoData(t *testing.T) {
 	query.SetQuestion("target.example.test.", dns.TypeA)
 	before, _ := json.Marshal(state.zones["example.test"].records["target.example.test"][0].record)
 	got := state.answer(query, "", now)
-	if got.Rcode != dns.RcodeServerFailure || len(got.Answer) != 0 || len(got.Ns) != 0 {
-		t.Fatalf("unavailable authorized candidates must not produce cacheable NODATA: %s", got)
-	}
+	testkit.Requiref(t, !(got.Rcode != dns.RcodeServerFailure || len(got.Answer) != 0 || len(got.Ns) != 0), "unavailable authorized candidates must not produce cacheable NODATA: %s", got)
 	after, _ := json.Marshal(state.zones["example.test"].records["target.example.test"][0].record)
-	if !bytes.Equal(before, after) {
-		t.Fatal("answer mutated signed policy or candidates")
-	}
+	testkit.Require(t, bytes.Equal(before, after), "answer mutated signed policy or candidates")
 	receipt := captureDecision(t, state, query, "198.51.100.1:53", now)
-	if receipt.RCode != dns.RcodeServerFailure || len(receipt.Records) != 1 || receipt.Records[0].SelectionResult != "business_no_ready_endpoint" {
-		t.Fatalf("failed selection evidence lost: %+v", receipt)
-	}
+	testkit.Requiref(t, !(receipt.RCode != dns.RcodeServerFailure || len(receipt.Records) != 1 || receipt.Records[0].SelectionResult != "business_no_ready_endpoint"), "failed selection evidence lost: %+v", receipt)
 	if result, err := ReplayDNSDecision(receipt); err != nil || !result.Matched {
 		t.Fatalf("failure must replay exactly: %+v %v", result, err)
 	}
@@ -69,9 +62,7 @@ func TestPlatformDNSUnavailableSelectionUsesOnlyAuthorizedTransition(t *testing.
 	query := new(dns.Msg)
 	query.SetQuestion("target.example.test.", dns.TypeA)
 	receipt := captureDecision(t, state, query, "198.51.100.1:53", now)
-	if receipt.RCode != dns.RcodeSuccess || len(receipt.RRSet) != 1 || len(receipt.Records) != 2 || receipt.AnswerPublication == nil || receipt.AnswerPublication.Digest != "sha256:successor" {
-		t.Fatalf("verified record transition must remain available: %+v", receipt)
-	}
+	testkit.Requiref(t, !(receipt.RCode != dns.RcodeSuccess || len(receipt.RRSet) != 1 || len(receipt.Records) != 2 || receipt.AnswerPublication == nil || receipt.AnswerPublication.Digest != "sha256:successor"), "verified record transition must remain available: %+v", receipt)
 	if result, err := ReplayDNSDecision(receipt); err != nil || !result.Matched {
 		t.Fatalf("transition must replay exactly: %+v %v", result, err)
 	}
@@ -87,9 +78,7 @@ func TestPlatformDNSSelectionFailurePreservesActualNoData(t *testing.T) {
 		query := new(dns.Msg)
 		query.SetQuestion("target.example.test.", qtype)
 		got := state.answer(query, "", now)
-		if got.Rcode != dns.RcodeSuccess || len(got.Answer) != 0 || len(got.Ns) != 1 {
-			t.Fatalf("absent type must remain NODATA: %s", got)
-		}
+		testkit.Requiref(t, !(got.Rcode != dns.RcodeSuccess || len(got.Answer) != 0 || len(got.Ns) != 1), "absent type must remain NODATA: %s", got)
 	}
 	query := new(dns.Msg)
 	query.SetQuestion("absent.example.test.", dns.TypeA)
@@ -114,7 +103,5 @@ func TestPlatformDNSUnavailableSelectionRejectsExpiredSuccessor(t *testing.T) {
 	query := new(dns.Msg)
 	query.SetQuestion("target.example.test.", dns.TypeA)
 	got := state.answer(query, "", now)
-	if got.Rcode != dns.RcodeServerFailure || len(got.Answer) != 0 {
-		t.Fatal("expired successor admitted", got)
-	}
+	testkit.Require(t, !(got.Rcode != dns.RcodeServerFailure || len(got.Answer) != 0), "expired successor admitted", got)
 }

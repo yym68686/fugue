@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestTrafficBindingRejectsMalformedAndAmbiguousScope(t *testing.T) {
@@ -48,9 +49,7 @@ func TestTrafficBindingRejectsMalformedAndAmbiguousScope(t *testing.T) {
 			}
 		})
 	}
-	if err := ValidateGroup(nil, "legacy", true); err != nil {
-		t.Fatal("legacy compatibility lost")
-	}
+	testkit.NoErr(t, ValidateGroup(nil, "legacy", true), "legacy compatibility lost")
 	for _, mode := range []string{"renew", "rollback", "replay", "reuse-fence", "legacy", "wrong-scope"} {
 		t.Run(mode, func(t *testing.T) {
 			current := Clone(&valid)
@@ -71,9 +70,7 @@ func TestTrafficBindingRejectsMalformedAndAmbiguousScope(t *testing.T) {
 				next.ScopeKey = "foreign"
 			}
 			err := ValidateTransition(current, next)
-			if (err == nil) != (mode == "renew" || mode == "rollback") {
-				t.Fatal("unexpected transition", mode, err)
-			}
+			testkit.Require(t, (err == nil) == (mode == "renew" || mode == "rollback"), "unexpected transition", mode, err)
 		})
 	}
 }

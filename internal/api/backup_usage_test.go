@@ -17,6 +17,7 @@ import (
 	"fugue/internal/backupusage"
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
 )
 
@@ -200,9 +201,7 @@ func TestBackupUsageReconciliationReportsExactTenantPhysicalBytes(t *testing.T) 
 
 	usage, err := loadBackupUsageAfterScan(t, server, t.Context(), "tenant_a", false)
 	mustNoErr(t, err)
-	if usage.BillableBytes != 100 {
-		t.Fatalf("billable bytes = %d, want 100", usage.BillableBytes)
-	}
+	testkit.Requiref(t, usage.BillableBytes == 100, "billable bytes = %d, want 100", usage.BillableBytes)
 	if usage.PhysicalBytes == nil || *usage.PhysicalBytes != 248 {
 		t.Fatalf("physical bytes = %v, want 248", usage.PhysicalBytes)
 	}
@@ -210,20 +209,12 @@ func TestBackupUsageReconciliationReportsExactTenantPhysicalBytes(t *testing.T) 
 		t.Fatalf("physical objects = %v, want 5", usage.PhysicalObjectCount)
 	}
 	reconciliation := usage.Reconciliation
-	if reconciliation == nil || reconciliation.Status != backupusage.ReconciliationStatusDrift {
-		t.Fatalf("unexpected reconciliation: %+v", reconciliation)
-	}
-	if reconciliation.ActiveBytes != 117 || reconciliation.PendingDeletionBytes != 61 || reconciliation.OrphanedBytes != 70 || reconciliation.OrphanedObjectCount != 1 {
-		t.Fatalf("unexpected physical composition: %+v", reconciliation)
-	}
-	if reconciliation.MissingActiveObjectCount != 0 || reconciliation.OverdueDeletionObjectCount != 0 {
-		t.Fatalf("unexpected reconciliation anomalies: %+v", reconciliation)
-	}
+	testkit.Requiref(t, !(reconciliation == nil || reconciliation.Status != backupusage.ReconciliationStatusDrift), "unexpected reconciliation: %+v", reconciliation)
+	testkit.Requiref(t, !(reconciliation.ActiveBytes != 117 || reconciliation.PendingDeletionBytes != 61 || reconciliation.OrphanedBytes != 70 || reconciliation.OrphanedObjectCount != 1), "unexpected physical composition: %+v", reconciliation)
+	testkit.Requiref(t, !(reconciliation.MissingActiveObjectCount != 0 || reconciliation.OverdueDeletionObjectCount != 0), "unexpected reconciliation anomalies: %+v", reconciliation)
 	otherTenantUsage, err := loadBackupUsageAfterScan(t, server, t.Context(), "tenant_b", false)
 	mustNoErr(t, err)
-	if otherTenantUsage.PhysicalBytes == nil || *otherTenantUsage.PhysicalBytes != 999 || otherTenantUsage.PhysicalObjectCount == nil || *otherTenantUsage.PhysicalObjectCount != 1 {
-		t.Fatalf("shared R2 inventory leaked or omitted tenant attribution: %+v", otherTenantUsage)
-	}
+	testkit.Requiref(t, !(otherTenantUsage.PhysicalBytes == nil || *otherTenantUsage.PhysicalBytes != 999 || otherTenantUsage.PhysicalObjectCount == nil || *otherTenantUsage.PhysicalObjectCount != 1), "shared R2 inventory leaked or omitted tenant attribution: %+v", otherTenantUsage)
 	if fake.calls() != 1 {
 		t.Fatalf("tenant reconciliations did not share the same namespace inventory cache: LIST calls=%d", fake.calls())
 	}
@@ -255,17 +246,13 @@ func TestBackupUsageReconciliationCountsUnsafeKeysInsidePhysicalNamespace(t *tes
 
 	usage, err := loadBackupUsageAfterScan(t, server, t.Context(), "", true)
 	mustNoErr(t, err)
-	if usage.PhysicalBytes == nil || *usage.PhysicalBytes != 41 || usage.PhysicalObjectCount == nil || *usage.PhysicalObjectCount != 1 {
-		t.Fatalf("physical namespace was undercounted or sibling prefix leaked: %+v", usage)
-	}
+	testkit.Requiref(t, !(usage.PhysicalBytes == nil || *usage.PhysicalBytes != 41 || usage.PhysicalObjectCount == nil || *usage.PhysicalObjectCount != 1), "physical namespace was undercounted or sibling prefix leaked: %+v", usage)
 	if usage.Reconciliation == nil || usage.Reconciliation.Status != backupusage.ReconciliationStatusDrift || usage.Reconciliation.OrphanedObjectCount != 1 || usage.Reconciliation.OrphanedBytes != 41 {
 		t.Fatalf("unsafe physical key was not reported as orphaned drift: %+v", usage.Reconciliation)
 	}
 	tenantUsage, err := loadBackupUsageAfterScan(t, server, t.Context(), "tenant_a", false)
 	mustNoErr(t, err)
-	if tenantUsage.PhysicalBytes == nil || *tenantUsage.PhysicalBytes != 0 || tenantUsage.PhysicalObjectCount == nil || *tenantUsage.PhysicalObjectCount != 0 {
-		t.Fatalf("unattributable unsafe key leaked into shared tenant usage: %+v", tenantUsage)
-	}
+	testkit.Requiref(t, !(tenantUsage.PhysicalBytes == nil || *tenantUsage.PhysicalBytes != 0 || tenantUsage.PhysicalObjectCount == nil || *tenantUsage.PhysicalObjectCount != 0), "unattributable unsafe key leaked into shared tenant usage: %+v", tenantUsage)
 	if fake.calls() != 1 {
 		t.Fatalf("platform and tenant views did not share one raw namespace inventory: LIST calls=%d", fake.calls())
 	}
@@ -354,15 +341,11 @@ func TestBackupUsageReconciliationOmitsPhysicalTotalsWhenR2IsUnavailable(t *test
 
 	usage, err := loadBackupUsageAfterScan(t, server, t.Context(), "", true)
 	mustNoErr(t, err)
-	if usage.PhysicalBytes != nil || usage.PhysicalObjectCount != nil {
-		t.Fatalf("unavailable measurement returned physical totals: %+v", usage)
-	}
+	testkit.Requiref(t, !(usage.PhysicalBytes != nil || usage.PhysicalObjectCount != nil), "unavailable measurement returned physical totals: %+v", usage)
 	if usage.Reconciliation == nil || usage.Reconciliation.Status != backupusage.ReconciliationStatusUnavailable || usage.Reconciliation.MeasuredBackendCount != 0 || usage.Reconciliation.BackendCount != 1 {
 		t.Fatalf("unexpected unavailable reconciliation: %+v", usage.Reconciliation)
 	}
-	if usage.Reconciliation.MissingActiveObjectCount != 0 {
-		t.Fatalf("unmeasured backend was guessed to have missing objects: %+v", usage.Reconciliation)
-	}
+	testkit.Requiref(t, usage.Reconciliation.MissingActiveObjectCount == 0, "unmeasured backend was guessed to have missing objects: %+v", usage.Reconciliation)
 }
 
 func TestBackupUsageReconciliationFailsClosedForArtifactWithoutBackend(t *testing.T) {
@@ -382,9 +365,7 @@ func TestBackupUsageReconciliationFailsClosedForArtifactWithoutBackend(t *testin
 
 	usage, err := loadBackupUsageAfterScan(t, server, t.Context(), "tenant_a", false)
 	mustNoErr(t, err)
-	if usage.PhysicalBytes != nil || usage.PhysicalObjectCount != nil || usage.Reconciliation == nil || usage.Reconciliation.Status != backupusage.ReconciliationStatusPartial || usage.Reconciliation.UnresolvedBackendCount != 1 {
-		t.Fatalf("artifact without a resolvable backend did not fail closed: %+v", usage)
-	}
+	testkit.Requiref(t, !(usage.PhysicalBytes != nil || usage.PhysicalObjectCount != nil || usage.Reconciliation == nil || usage.Reconciliation.Status != backupusage.ReconciliationStatusPartial || usage.Reconciliation.UnresolvedBackendCount != 1), "artifact without a resolvable backend did not fail closed: %+v", usage)
 }
 
 func TestBackupUsageReconciliationMarksMixedBackendMeasurementPartial(t *testing.T) {
@@ -414,9 +395,7 @@ func TestBackupUsageReconciliationMarksMixedBackendMeasurementPartial(t *testing
 
 	usage, err := loadBackupUsageAfterScan(t, server, t.Context(), "", true)
 	mustNoErr(t, err)
-	if usage.PhysicalBytes != nil || usage.PhysicalObjectCount != nil {
-		t.Fatalf("partial measurement returned exact physical totals: %+v", usage)
-	}
+	testkit.Requiref(t, !(usage.PhysicalBytes != nil || usage.PhysicalObjectCount != nil), "partial measurement returned exact physical totals: %+v", usage)
 	if usage.Reconciliation == nil || usage.Reconciliation.Status != backupusage.ReconciliationStatusPartial || usage.Reconciliation.BackendCount != 2 || usage.Reconciliation.MeasuredBackendCount != 1 || usage.Reconciliation.OrphanedBytes != 64 {
 		t.Fatalf("unexpected partial reconciliation: %+v", usage.Reconciliation)
 	}
@@ -444,12 +423,8 @@ func TestBackupUsageReconciliationDetectsMissingOverdueAndLingeringObjects(t *te
 	usage, err := loadBackupUsageAfterScan(t, server, t.Context(), "tenant_a", false)
 	mustNoErr(t, err)
 	reconciliation := usage.Reconciliation
-	if reconciliation == nil || reconciliation.Status != backupusage.ReconciliationStatusDrift {
-		t.Fatalf("unexpected reconciliation: %+v", reconciliation)
-	}
-	if reconciliation.SizeMismatchCount != 1 || reconciliation.MissingActiveObjectCount != 1 || reconciliation.OverdueDeletionObjectCount != 2 || reconciliation.LingeringDeletedObjectCount != 2 {
-		t.Fatalf("unexpected drift counters: %+v", reconciliation)
-	}
+	testkit.Requiref(t, !(reconciliation == nil || reconciliation.Status != backupusage.ReconciliationStatusDrift), "unexpected reconciliation: %+v", reconciliation)
+	testkit.Requiref(t, !(reconciliation.SizeMismatchCount != 1 || reconciliation.MissingActiveObjectCount != 1 || reconciliation.OverdueDeletionObjectCount != 2 || reconciliation.LingeringDeletedObjectCount != 2), "unexpected drift counters: %+v", reconciliation)
 }
 
 func TestBackupUsageReconciliationIgnoresInvalidMetadataAlreadyPhysicallyDeleted(t *testing.T) {
@@ -539,13 +514,9 @@ func TestBackupUsageEndpointAndMetricsExposeCompletePhysicalInventory(t *testing
 			continue
 		}
 		foundReconciliation = true
-		if !check.Pass || check.Observed != "status=complete measured_backends=1/1 orphaned_objects=0 missing_active=0 overdue_deletion=0 lingering_deleted=0 invalid_references=0 size_mismatches=0 unresolved_backends=0" {
-			t.Fatalf("unexpected backup reconciliation robustness check: %+v", check)
-		}
+		testkit.Requiref(t, !(!check.Pass || check.Observed != "status=complete measured_backends=1/1 orphaned_objects=0 missing_active=0 overdue_deletion=0 lingering_deleted=0 invalid_references=0 size_mismatches=0 unresolved_backends=0"), "unexpected backup reconciliation robustness check: %+v", check)
 	}
-	if !foundReconciliation {
-		t.Fatal("backup reconciliation robustness check was not emitted")
-	}
+	testkit.Require(t, foundReconciliation, "backup reconciliation robustness check was not emitted")
 }
 
 func clearBackupUsageSeedEnv(t *testing.T) {

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -70,9 +71,7 @@ func TestRunAppDiagnoseShowsSchedulingRootCause(t *testing.T) {
 		"events",
 		"Evicted",
 	} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("expected app diagnose output to contain %q, got %q", want, out)
-		}
+		testkit.Requiref(t, strings.Contains(out, want), "expected app diagnose output to contain %q, got %q", want, out)
 	}
 }
 
@@ -110,9 +109,7 @@ func TestRunAppRequestWrapsErrorWithDiagnosis(t *testing.T) {
 		"--token", "token",
 		"app", "request", "demo", "/admin/requests",
 	}, &stdout, &stderr)
-	if err == nil {
-		t.Fatal("expected app request to fail")
-	}
+	testkit.Require(t, err != nil, "expected app request to fail")
 
 	text := err.Error()
 	for _, want := range []string{
@@ -121,9 +118,7 @@ func TestRunAppRequestWrapsErrorWithDiagnosis(t *testing.T) {
 		"hint: Inspect pod history with fugue app logs pods demo.",
 		"evidence: scheduling: 0/4 nodes are available: 1 node(s) had volume node affinity conflict.",
 	} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("expected wrapped app request error to contain %q, got %q", want, text)
-		}
+		testkit.Requiref(t, strings.Contains(text, want), "expected wrapped app request error to contain %q, got %q", want, text)
 	}
 }
 
@@ -131,12 +126,8 @@ func TestRunAdminClusterNodeInspectShowsHostEvidence(t *testing.T) {
 	t.Parallel()
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/v1/cluster/nodes/gcp1/diagnosis" {
-			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
-		}
-		if r.URL.Query().Get("scope") != "all" {
-			t.Errorf("inspect sent wrong diagnosis scope: %q", r.URL.RawQuery)
-		}
+		testkit.Requiref(t, !(r.Method != http.MethodGet || r.URL.Path != "/v1/cluster/nodes/gcp1/diagnosis"), "unexpected request %s %s", r.Method, r.URL.Path)
+		testkit.Checkf(t, r.URL.Query().Get("scope") == "all", "inspect sent wrong diagnosis scope: %q", r.URL.RawQuery)
 		_, _ = w.Write([]byte(`{"diagnosis":{
 			"node":{"name":"gcp1","status":"ready","region":"us-central1","runtime_id":"runtime_gcp1"},
 			"summary":"node shows disk pressure evidence and missing fresh metrics",
@@ -226,9 +217,7 @@ func TestRunAdminClusterNodeInspectShowsHostEvidence(t *testing.T) {
 		"events",
 		"DiskPressure",
 	} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("expected node inspect output to contain %q, got %q", want, out)
-		}
+		testkit.Requiref(t, strings.Contains(out, want), "expected node inspect output to contain %q, got %q", want, out)
 	}
 }
 
@@ -253,9 +242,7 @@ func TestRunAdminUsersResolveShowsWorkspaceMapping(t *testing.T) {
 	t.Parallel()
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/api/fugue/admin/pages/users/enrich" {
-			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
-		}
+		testkit.Requiref(t, !(r.Method != http.MethodGet || r.URL.Path != "/api/fugue/admin/pages/users/enrich"), "unexpected request %s %s", r.Method, r.URL.Path)
 		_, _ = w.Write([]byte(`{
 			"enrichmentState":"ready",
 			"errors":[],
@@ -309,8 +296,6 @@ func TestRunAdminUsersResolveShowsWorkspaceMapping(t *testing.T) {
 		"first_app_id=app_123",
 		"workspace_admin_key=admin key available",
 	} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("expected admin users resolve output to contain %q, got %q", want, out)
-		}
+		testkit.Requiref(t, strings.Contains(out, want), "expected admin users resolve output to contain %q, got %q", want, out)
 	}
 }

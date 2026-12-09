@@ -8,6 +8,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 // Reproduce a publisher renewing an identical full artifact while DNS has an
@@ -21,9 +22,7 @@ func TestDNSDynamicSourceIdenticalVerifiedRenewal(t *testing.T) {
 		t.Fatal("baseline invalid", err)
 	}
 	index := platformArtifactReleaseIndex(state.PlatformArtifactReleases, previous.Reference.ReleaseID)
-	if index < 0 {
-		t.Fatal("original full release missing")
-	}
+	testkit.Require(t, index >= 0, "original full release missing")
 	old := state.PlatformArtifactReleases[index]
 	next := old
 	next.ID += "-renewed"

@@ -16,6 +16,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/sourceimport"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 type blockingImporter struct {
@@ -260,15 +261,11 @@ func TestBackgroundGitHubSyncImportDoesNotBlockForegroundOperations(t *testing.T
 
 	gotDeployOp, err := stateStore.GetOperation(deployOp.ID)
 	mustNoErr(t, err)
-	if gotDeployOp.Status != model.OperationStatusCompleted {
-		t.Fatalf("expected deploy operation completed, got %q", gotDeployOp.Status)
-	}
+	testkit.Requiref(t, gotDeployOp.Status == model.OperationStatusCompleted, "expected deploy operation completed, got %q", gotDeployOp.Status)
 
 	gotImportOp, err := stateStore.GetOperation(importOp.ID)
 	mustNoErr(t, err)
-	if gotImportOp.Status != model.OperationStatusRunning {
-		t.Fatalf("expected import operation running while blocked, got %q", gotImportOp.Status)
-	}
+	testkit.Requiref(t, gotImportOp.Status == model.OperationStatusRunning, "expected import operation running while blocked, got %q", gotImportOp.Status)
 
 	close(importer.release)
 	select {
@@ -377,15 +374,11 @@ func TestBackgroundGitHubSyncImportDoesNotBlockGitHubSyncDeploysForOtherApps(t *
 
 	gotDeployOp, err := stateStore.GetOperation(deployOp.ID)
 	mustNoErr(t, err)
-	if gotDeployOp.Status != model.OperationStatusCompleted {
-		t.Fatalf("expected github sync deploy operation completed, got %q", gotDeployOp.Status)
-	}
+	testkit.Requiref(t, gotDeployOp.Status == model.OperationStatusCompleted, "expected github sync deploy operation completed, got %q", gotDeployOp.Status)
 
 	gotImportOp, err := stateStore.GetOperation(importOp.ID)
 	mustNoErr(t, err)
-	if gotImportOp.Status != model.OperationStatusRunning {
-		t.Fatalf("expected github sync import operation running while deploy completed, got %q", gotImportOp.Status)
-	}
+	testkit.Requiref(t, gotImportOp.Status == model.OperationStatusRunning, "expected github sync import operation running while deploy completed, got %q", gotImportOp.Status)
 
 	close(importer.release)
 	select {
@@ -1159,9 +1152,7 @@ func TestCleanupZombieBuildJobsDeletesOrphanedActiveJobs(t *testing.T) {
 
 	sort.Strings(client.deleted)
 	wantDeleted := []string{"build-orphan", "build-pending"}
-	if fmt.Sprint(client.deleted) != fmt.Sprint(wantDeleted) {
-		t.Fatalf("unexpected deleted jobs: got %v want %v", client.deleted, wantDeleted)
-	}
+	testkit.Requiref(t, fmt.Sprint(client.deleted) == fmt.Sprint(wantDeleted), "unexpected deleted jobs: got %v want %v", client.deleted, wantDeleted)
 }
 
 func activeBuilderJob(name, operationID string) kubeJobInfo {
@@ -1220,9 +1211,7 @@ func assertOperationStatus(t *testing.T, stateStore *store.Store, operationID st
 
 	op, err := stateStore.GetOperation(operationID)
 	mustNoErr(t, err)
-	if op.Status != want {
-		t.Fatalf("expected operation %s status %q, got %q", operationID, want, op.Status)
-	}
+	testkit.Requiref(t, op.Status == want, "expected operation %s status %q, got %q", operationID, want, op.Status)
 }
 
 func waitForOperationStatus(t *testing.T, stateStore *store.Store, operationID string, want string) {

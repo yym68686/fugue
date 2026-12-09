@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"reflect"
 	"testing"
 )
@@ -34,38 +35,24 @@ func testRolloutConstraintPolicyOperation(t *testing.T, s *Store) {
 	mustNoErr(t, err)
 	before, err := s.GetApp(app.ID)
 	mustNoErr(t, err)
-	if !reflect.DeepEqual(before.Status, app.Status) {
-		t.Fatal("policy enqueue changed runtime status")
-	}
+	testkit.Require(t, reflect.DeepEqual(before.Status, app.Status), "policy enqueue changed runtime status")
 	op, claimed, err := s.TryClaimPendingOperation(op.ID)
-	if err != nil || !claimed {
-		t.Fatal("claim", err)
-	}
+	testkit.Require(t, !(err != nil || !claimed), "claim", err)
 	before, err = s.GetApp(app.ID)
 	mustNoErr(t, err)
-	if !reflect.DeepEqual(before.Status, app.Status) {
-		t.Fatal("policy claim changed runtime status")
-	}
+	testkit.Require(t, reflect.DeepEqual(before.Status, app.Status), "policy claim changed runtime status")
 	releases, err := s.ListAppReleases(model.AppReleaseFilter{TenantID: app.TenantID, AppID: app.ID, PlatformAdmin: true, IncludeRetired: true})
 	mustNoErr(t, err)
 	completed, err := s.CompleteRolloutConstraintPolicyOperation(op, before, "policy recorded")
-	if err != nil || completed.Status != model.OperationStatusCompleted {
-		t.Fatal("complete", err)
-	}
+	testkit.Require(t, !(err != nil || completed.Status != model.OperationStatusCompleted), "complete", err)
 	after, err := s.GetApp(app.ID)
 	mustNoErr(t, err)
-	if !reflect.DeepEqual(after.Spec, desired) {
-		t.Fatal("policy not stored exactly")
-	}
+	testkit.Require(t, reflect.DeepEqual(after.Spec, desired), "policy not stored exactly")
 	wantStatus := before.Status
 	wantStatus.LastOperationID, wantStatus.LastMessage = op.ID, "policy recorded"
-	if !reflect.DeepEqual(after.Status, wantStatus) {
-		t.Fatal("configuration fabricated runtime facts", after.Status, wantStatus)
-	}
+	testkit.Require(t, reflect.DeepEqual(after.Status, wantStatus), "configuration fabricated runtime facts", after.Status, wantStatus)
 	nextReleases, err := s.ListAppReleases(model.AppReleaseFilter{TenantID: app.TenantID, AppID: app.ID, PlatformAdmin: true, IncludeRetired: true})
-	if err != nil || !reflect.DeepEqual(releases, nextReleases) {
-		t.Fatal("configuration changed executable release history", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(releases, nextReleases)), "configuration changed executable release history", err)
 	if _, err := s.CompleteRolloutConstraintPolicyOperation(op, before, "late commit"); !errors.Is(err, ErrConflict) {
 		t.Fatal("replay bypassed operation fence", err)
 	}
@@ -77,9 +64,7 @@ func testRolloutConstraintPolicyOperation(t *testing.T, s *Store) {
 	op2, err := s.CreateOperation(model.Operation{AppID: app.ID, TenantID: app.TenantID, Type: model.OperationTypeDeploy, ExecutionMode: model.ExecutionModeManaged, DesiredSpec: &second})
 	mustNoErr(t, err)
 	op2, claimed, err = s.TryClaimPendingOperation(op2.ID)
-	if err != nil || !claimed {
-		t.Fatal(err)
-	}
+	testkit.Require(t, !(err != nil || !claimed), err)
 	stale := after
 	stale.Spec.Image = "registry.example/service:stale"
 	if _, err := s.CompleteRolloutConstraintPolicyOperation(op2, stale, "stale"); !errors.Is(err, ErrConflict) {

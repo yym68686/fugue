@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestLatencyCohortsSeparateTrafficMixAndPreserveRegressionChecks(t *testing.T) {
@@ -51,12 +52,8 @@ func TestLatencyCohortsSeparateTrafficMixAndPreserveRegressionChecks(t *testing.
 				wantFailure = true
 			}
 			m, failures, warnings := ReleaseGateLatencyCohortComparison(cohorts, "new", "old", policy)
-			if (len(failures) > 0) != wantFailure {
-				t.Fatalf("unexpected failures: %v", failures)
-			}
-			if len(warnings) == 0 || FloatMetric(m, "unmatched_candidate_requests") < 8 {
-				t.Fatal("unmatched requests silently omitted", m, warnings)
-			}
+			testkit.Requiref(t, (len(failures) > 0) == wantFailure, "unexpected failures: %v", failures)
+			testkit.Require(t, !(len(warnings) == 0 || FloatMetric(m, "unmatched_candidate_requests") < 8), "unmatched requests silently omitted", m, warnings)
 		})
 	}
 	comparison := map[string]any{"candidate_request_count": 100., "stable_request_count": 100., "latency_cohorts_evaluated": true, "candidate_p95_ttfb_ms": 50000., "stable_p95_ttfb_ms": 100., "candidate_error_5xx_rate": 0.1}
@@ -91,18 +88,12 @@ func TestClickHouseLatencyCohortsQueryIsExactBoundedAndComplete(t *testing.T) {
 			q := ClickHouseReleaseGateMetricsQuerier{DSN: server.URL, Now: func() time.Time { return time.Date(2026, 7, 7, 12, 0, 0, 0, time.UTC) }}
 			rows, err := q.QueryReleaseGateLatencyCohorts(context.Background(), "app", "new", "old", 10*time.Minute)
 			if scenario != "complete" {
-				if err == nil {
-					t.Fatal("invalid evidence accepted")
-				}
+				testkit.Require(t, err != nil, "invalid evidence accepted")
 				return
 			}
-			if err != nil || len(rows) != 1 || rows[0].Requests != 30 || !rows[0].Streaming {
-				t.Fatal(rows, err)
-			}
+			testkit.Require(t, !(err != nil || len(rows) != 1 || rows[0].Requests != 30 || !rows[0].Streaming), rows, err)
 			for _, part := range []string{"IN ('new', 'old')", "2026-07-07 11:50:00.000", "2026-07-07 12:00:00.000", "splitByChar('?'", "count() OVER () AS cohort_count", "GROUP BY release_id, hostname, method, request_path, is_stream", "LIMIT 513"} {
-				if !strings.Contains(query, part) {
-					t.Fatalf("query lacks %s: %s", part, query)
-				}
+				testkit.Requiref(t, strings.Contains(query, part), "query lacks %s: %s", part, query)
 			}
 		})
 	}

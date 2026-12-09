@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 type dnsStaticEdgeFixture struct {
@@ -59,9 +60,7 @@ func TestDNSAnswerStaticEdgeRequiresExplicitOwnedReadyRegistration(t *testing.T)
 			probes, err := dnsAnswerStaticEdgeProbes(f, "app.example.test", explain, managed)
 			if name == "valid shared registration" {
 				probe, ok := probes["8.8.4.4"]
-				if err != nil || !ok || len(probes) != 1 || probe.Path != "/health" || probe.StaticEdge.StatusCode != 204 || probe.RouteDigest != f.app.Route.DNSRouting.Candidates[0].RouteDigest {
-					t.Fatal("configured endpoint lost strict probe authority", probes, err)
-				}
+				testkit.Require(t, !(err != nil || !ok || len(probes) != 1 || probe.Path != "/health" || probe.StaticEdge.StatusCode != 204 || probe.RouteDigest != f.app.Route.DNSRouting.Candidates[0].RouteDigest), "configured endpoint lost strict probe authority", probes, err)
 				if _, ok := probes["8.8.8.8"]; ok {
 					t.Fatal("unconfigured IP authorized")
 				}
@@ -81,9 +80,7 @@ func TestDNSAnswerStaticEdgeProbeFailureCannotUseOrdinaryHostProbe(t *testing.T)
 		calls++
 		return dnsAnswerCheckHostProbe{IP: p.Address, StaticEdgeID: p.EdgeID, Message: "nonce mismatch"}
 	})
-	if calls != 1 || len(probes) != 1 || probes[0].Pass || probes[0].Message != "nonce mismatch" {
-		t.Fatal("strict probe failure was discarded or endpoint probed repeatedly", probes, calls)
-	}
+	testkit.Require(t, !(calls != 1 || len(probes) != 1 || probes[0].Pass || probes[0].Message != "nonce mismatch"), "strict probe failure was discarded or endpoint probed repeatedly", probes, calls)
 }
 
 func TestDNSAnswerStaticEdgeUnconfiguredAliasDoesNotAuthorizeEndpoints(t *testing.T) {
@@ -102,9 +99,7 @@ func TestDNSAnswerStaticEdgeUnconfiguredAliasDoesNotAuthorizeEndpoints(t *testin
 			}
 			probes, err := dnsAnswerStaticEdgeProbes(f, "app.example.test", explain, nil)
 			foreign := scenario == "foreign app" || scenario == "foreign tenant"
-			if len(probes) != 0 || (err != nil) != foreign {
-				t.Fatal("unconfigured alias changed static endpoint authority", probes, err)
-			}
+			testkit.Require(t, !(len(probes) != 0 || (err != nil) != foreign), "unconfigured alias changed static endpoint authority", probes, err)
 		})
 	}
 }

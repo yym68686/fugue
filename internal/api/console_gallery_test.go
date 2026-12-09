@@ -10,6 +10,7 @@ import (
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestConsoleGalleryDistinguishesObservationUnknownFromConfirmedUnavailable(t *testing.T) {
@@ -57,9 +58,7 @@ func TestConsoleGalleryDistinguishesObservationUnknownFromConfirmedUnavailable(t
 	} {
 		t.Run(step.name, func(t *testing.T) {
 			observed := runtime.CalculateAppObservedStatus(app, step.evidence)
-			if observed.Phase != step.phase {
-				t.Fatalf("fixture produced phase %q, want %q", observed.Phase, step.phase)
-			}
+			testkit.Requiref(t, observed.Phase == step.phase, "fixture produced phase %q, want %q", observed.Phase, step.phase)
 			app = runtime.ApplyAppObservedStatus(app, observed)
 			response := buildConsoleGalleryResponseFromInputs(nil, []model.App{app}, nil)
 			if len(response.Projects) != 1 {
@@ -82,9 +81,7 @@ func TestConsoleLifecycleDoesNotCallLegacyDeployedStateRunning(t *testing.T) {
 	if got := consoleLifecyclePhase(app); got != "unknown" {
 		t.Fatalf("legacy deployed state without observed evidence must be unknown, got %q", got)
 	}
-	if hasConsoleLiveRelease(app) {
-		t.Fatal("legacy deployed state without observed evidence must not be a live Console release")
-	}
+	testkit.Require(t, !hasConsoleLiveRelease(app), "legacy deployed state without observed evidence must not be a live Console release")
 }
 
 func TestConsoleHandoffWarningRequiresFreshEvidenceForTheSameOperation(t *testing.T) {
@@ -94,9 +91,7 @@ func TestConsoleHandoffWarningRequiresFreshEvidenceForTheSameOperation(t *testin
 		Fresh: true, ObservedAt: now, Phase: "failed",
 		VerifiedHandoffDestinationReleaseID: "release-b", VerifiedHandoffDestinationOperationID: op.ID,
 	}}
-	if !consoleHandoffDestinationVerified(app, &op) {
-		t.Fatal("fresh destination confirmation for the active deploy was ignored")
-	}
+	testkit.Require(t, consoleHandoffDestinationVerified(app, &op), "fresh destination confirmation for the active deploy was ignored")
 	if got := buildConsoleProjectLifecycle([]string{consoleHandoffPendingPhase}, 1, 1, false, true, true); got.Label != "Handoff pending" || got.Tone != "warning" {
 		t.Fatal(got)
 	}
@@ -104,14 +99,10 @@ func TestConsoleHandoffWarningRequiresFreshEvidenceForTheSameOperation(t *testin
 		t.Fatal("unrelated service error was hidden", got)
 	}
 	op.ID = "another-deploy"
-	if consoleHandoffDestinationVerified(app, &op) {
-		t.Fatal("observed proof was transferred to another deploy")
-	}
+	testkit.Require(t, !consoleHandoffDestinationVerified(app, &op), "observed proof was transferred to another deploy")
 	op.ID = "deploy-a"
 	app.ObservedStatus.ObservedAt = now.Add(-time.Hour)
-	if consoleHandoffDestinationVerified(app, &op) {
-		t.Fatal("expired proof turned failure into progress")
-	}
+	testkit.Require(t, !consoleHandoffDestinationVerified(app, &op), "expired proof turned failure into progress")
 }
 
 func TestBuildConsoleProjectLifecycleObservationPrecedence(t *testing.T) {
@@ -146,18 +137,10 @@ func TestBuildConsoleProjectLifecycleUsesUpdatingForMixedLiveAndPending(t *testi
 		true,
 	)
 
-	if lifecycle.Label != "Updating" {
-		t.Fatalf("expected mixed live/pending lifecycle to be Updating, got %q", lifecycle.Label)
-	}
-	if !lifecycle.Live {
-		t.Fatal("expected updating lifecycle to stay live")
-	}
-	if lifecycle.SyncMode != "active" {
-		t.Fatalf("expected active sync mode, got %q", lifecycle.SyncMode)
-	}
-	if lifecycle.Tone != "info" {
-		t.Fatalf("expected info tone, got %q", lifecycle.Tone)
-	}
+	testkit.Requiref(t, lifecycle.Label == "Updating", "expected mixed live/pending lifecycle to be Updating, got %q", lifecycle.Label)
+	testkit.Require(t, lifecycle.Live, "expected updating lifecycle to stay live")
+	testkit.Requiref(t, lifecycle.SyncMode == "active", "expected active sync mode, got %q", lifecycle.SyncMode)
+	testkit.Requiref(t, lifecycle.Tone == "info", "expected info tone, got %q", lifecycle.Tone)
 }
 
 func TestBuildConsoleProjectLifecycleKeepsBuildingForPendingOnly(t *testing.T) {
@@ -172,9 +155,7 @@ func TestBuildConsoleProjectLifecycleKeepsBuildingForPendingOnly(t *testing.T) {
 		true,
 	)
 
-	if lifecycle.Label != "Building" {
-		t.Fatalf("expected pending-only lifecycle to stay Building, got %q", lifecycle.Label)
-	}
+	testkit.Requiref(t, lifecycle.Label == "Building", "expected pending-only lifecycle to stay Building, got %q", lifecycle.Label)
 }
 
 func TestReadConsoleActiveReleaseOperationIgnoresPendingDeployForFailedApp(t *testing.T) {
@@ -272,9 +253,7 @@ func TestConsoleGallerySkipsLiveStatusOverlayByDefault(t *testing.T) {
 	)
 	mustStatus(t, recorder, http.StatusOK)
 
-	if managedStatusCalls != 0 {
-		t.Fatalf("expected console gallery to skip live status overlay by default, got %d calls", managedStatusCalls)
-	}
+	testkit.Requiref(t, managedStatusCalls == 0, "expected console gallery to skip live status overlay by default, got %d calls", managedStatusCalls)
 }
 
 func TestConsoleGallerySkipsResourceOverlayByDefault(t *testing.T) {
@@ -322,9 +301,7 @@ func TestConsoleGallerySkipsResourceOverlayByDefault(t *testing.T) {
 	)
 	mustStatus(t, second, http.StatusOK)
 
-	if clusterInventoryCalls != 0 {
-		t.Fatalf("expected console gallery summary to skip resource overlay by default, got %d lookups", clusterInventoryCalls)
-	}
+	testkit.Requiref(t, clusterInventoryCalls == 0, "expected console gallery summary to skip resource overlay by default, got %d lookups", clusterInventoryCalls)
 }
 
 func TestConsoleProjectsSnapshotReturnsCompleteProjectCardData(t *testing.T) {
@@ -346,12 +323,8 @@ func TestConsoleProjectsSnapshotReturnsCompleteProjectCardData(t *testing.T) {
 	if len(response.Projects) != 1 || response.Projects[0].ID != app.ProjectID {
 		t.Fatalf("snapshot did not return the visible project: %+v", response.Projects)
 	}
-	if response.ImageUsage.Projects == nil {
-		t.Fatal("snapshot omitted the complete image usage collection")
-	}
-	if response.ImageUsage.MeasurementStatus == "" {
-		t.Fatal("snapshot omitted image measurement status")
-	}
+	testkit.Require(t, response.ImageUsage.Projects != nil, "snapshot omitted the complete image usage collection")
+	testkit.Require(t, response.ImageUsage.MeasurementStatus != "", "snapshot omitted image measurement status")
 }
 
 func TestConsoleGalleryHashIgnoresInactiveDatabaseSwitchoverOperations(t *testing.T) {
@@ -411,7 +384,5 @@ func TestConsoleGalleryHashIgnoresInactiveDatabaseSwitchoverOperations(t *testin
 	nextHash, err := server.buildConsoleGalleryHash(context.Background(), principal, false)
 	mustNoErr(t, err)
 
-	if initialHash != nextHash {
-		t.Fatalf("expected hash to ignore inactive database switchover operations, got %q then %q", initialHash, nextHash)
-	}
+	testkit.Requiref(t, initialHash == nextHash, "expected hash to ignore inactive database switchover operations, got %q then %q", initialHash, nextHash)
 }

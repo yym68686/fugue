@@ -11,6 +11,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/releaseflow"
+	"fugue/internal/testkit"
 )
 
 type matchedLatencyGateQuerier struct {
@@ -53,29 +54,21 @@ func TestMatchedSampleDeficitOnlyAdvancesToAnotherCanary(t *testing.T) {
 			q.sequence = [][]releaseflow.ReleaseGateLatencyCohort{first, second}
 			svc.releaseGateMetricsQuerier = q
 			err = svc.completeSafeZeroDowntimeRollout(context.Background(), op, state)
-			if enoughAtFinal && err != nil || !enoughAtFinal && (err == nil || !strings.Contains(err.Error(), "50%")) {
-				t.Fatal("incorrect final gate result", err)
-			}
+			testkit.Require(t, !(enoughAtFinal && err != nil || !enoughAtFinal && (err == nil || !strings.Contains(err.Error(), "50%"))), "incorrect final gate result", err)
 			expectedCalls := 2
 			if enoughAtFinal {
 				expectedCalls++ // final pre-promotion comparison also remains mandatory
 			}
-			if q.calls != expectedCalls {
-				t.Fatal("did not evaluate the bounded steps and final promotion", q.calls)
-			}
+			testkit.Require(t, q.calls == expectedCalls, "did not evaluate the bounded steps and final promotion", q.calls)
 			traffic, err := stateStore.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID)
 			mustNoErr(t, err)
 			expected := state.StableRelease.ID
 			if enoughAtFinal {
 				expected = state.Candidate.ID
 			}
-			if traffic.StableReleaseID != expected || traffic.StableWeight != 100 || traffic.CandidateWeight != 0 {
-				t.Fatal("incorrect serving release after final sample gate", traffic)
-			}
+			testkit.Require(t, !(traffic.StableReleaseID != expected || traffic.StableWeight != 100 || traffic.CandidateWeight != 0), "incorrect serving release after final sample gate", traffic)
 			steps, err := stateStore.ListReleaseSteps(candidate.TenantID, true, "attempt_safe")
-			if err != nil || !releaseStepsContainPhase(steps, "canary_gate", model.ReleaseStepStatusSkipped) {
-				t.Fatal("missing inconclusive early step", err, steps)
-			}
+			testkit.Require(t, !(err != nil || !releaseStepsContainPhase(steps, "canary_gate", model.ReleaseStepStatusSkipped)), "missing inconclusive early step", err, steps)
 		})
 	}
 }
@@ -117,22 +110,14 @@ func TestSafeRolloutMatchedLatencyRetainsAbsoluteErrorsAndEvidenceFailures(t *te
 			s := &Service{releaseGateMetricsQuerier: q}
 			state := &safeRolloutState{CandidateApp: model.App{ID: "app"}, Candidate: model.AppRelease{ID: "new", Role: model.AppReleaseRoleCandidate}, StableRelease: model.AppRelease{ID: "old", Role: model.AppReleaseRoleStable}}
 			gate := s.evaluateSafeRolloutCandidateCanaryGate(context.Background(), state, policy)
-			if q.calls != 1 || q.rawCalls != 2 {
-				t.Fatalf("wrong evidence queries: %+v", q)
-			}
+			testkit.Requiref(t, !(q.calls != 1 || q.rawCalls != 2), "wrong evidence queries: %+v", q)
 			if wantFailure == "" {
-				if gate.Status != model.AppReleaseGateStatusPass {
-					t.Fatalf("traffic-mix false regression: %+v", gate)
-				}
+				testkit.Requiref(t, gate.Status == model.AppReleaseGateStatusPass, "traffic-mix false regression: %+v", gate)
 			} else if gate.Status != model.AppReleaseGateStatusFail || !strings.Contains(strings.Join(gate.Failures, ";"), wantFailure) {
 				t.Fatalf("missing failure %s: %+v", wantFailure, gate)
 			}
-			if scenario == "candidate_sample_deficit" && !safeRolloutCanaryGateOnlySampleDeficit(gate, policy) {
-				t.Fatal("low-weight sample deficit cannot use existing bounded next step", gate)
-			}
-			if scenario == "matched_sample_deficit" && !safeRolloutCanaryGateOnlySampleDeficit(gate, policy) {
-				t.Fatal("matched sample deficit cannot use an existing later canary step", gate)
-			}
+			testkit.Require(t, !(scenario == "candidate_sample_deficit" && !safeRolloutCanaryGateOnlySampleDeficit(gate, policy)), "low-weight sample deficit cannot use existing bounded next step", gate)
+			testkit.Require(t, !(scenario == "matched_sample_deficit" && !safeRolloutCanaryGateOnlySampleDeficit(gate, policy)), "matched sample deficit cannot use an existing later canary step", gate)
 		})
 	}
 }

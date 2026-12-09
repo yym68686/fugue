@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestPlatformDomainBindingAPIAllowsAdminBindingPlatformRootAndSubdomain(t *testing.T) {
@@ -24,12 +25,10 @@ func TestPlatformDomainBindingAPIAllowsAdminBindingPlatformRootAndSubdomain(t *t
 		Binding model.PlatformDomainBinding `json:"binding"`
 	}
 	mustDecodeJSON(t, rootRecorder, &rootResponse)
-	if rootResponse.Binding.Hostname != "fugue.pro" ||
+	testkit.Requiref(t, !(rootResponse.Binding.Hostname != "fugue.pro" ||
 		rootResponse.Binding.AppID != app.ID ||
 		rootResponse.Binding.RoutePolicy != model.EdgeRoutePolicyEnabled ||
-		rootResponse.Binding.TLSStatus != model.AppDomainTLSStatusReady {
-		t.Fatalf("unexpected root binding: %+v", rootResponse.Binding)
-	}
+		rootResponse.Binding.TLSStatus != model.AppDomainTLSStatusReady), "unexpected root binding: %+v", rootResponse.Binding)
 
 	subdomainRecorder := performJSONRequest(t, server, http.MethodPut, "/v1/admin/domains/www.fugue.pro", platformAdminKey, map[string]any{
 		"app_id":        app.ID,
@@ -41,11 +40,9 @@ func TestPlatformDomainBindingAPIAllowsAdminBindingPlatformRootAndSubdomain(t *t
 		Binding model.PlatformDomainBinding `json:"binding"`
 	}
 	mustDecodeJSON(t, subdomainRecorder, &subdomainResponse)
-	if subdomainResponse.Binding.Hostname != "www.fugue.pro" ||
+	testkit.Requiref(t, !(subdomainResponse.Binding.Hostname != "www.fugue.pro" ||
 		subdomainResponse.Binding.RoutePolicy != model.EdgeRoutePolicyCanary ||
-		subdomainResponse.Binding.EdgeGroupID != "edge-group-country-us" {
-		t.Fatalf("unexpected subdomain binding: %+v", subdomainResponse.Binding)
-	}
+		subdomainResponse.Binding.EdgeGroupID != "edge-group-country-us"), "unexpected subdomain binding: %+v", subdomainResponse.Binding)
 
 	listRecorder := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/domains?zone=fugue.pro", platformAdminKey, nil, http.StatusOK)
 	var listResponse struct {

@@ -13,6 +13,7 @@ import (
 	pc "fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 func TestHostedAddressServingUsesLockedSignedBaseline(t *testing.T) {
@@ -76,16 +77,10 @@ func TestHostedAddressServingUsesLockedSignedBaseline(t *testing.T) {
 			state.PlatformArtifacts = append(state.PlatformArtifacts, dns, previous)
 			e := validateHostedAddressBaseline(&state, parent, child, r, lkg, now, celldns.Keys())
 			if scenario == "valid" {
-				if e != nil {
-					t.Fatal(e)
-				}
+				testkit.Require(t, e == nil, e)
 				ids, e := retainedTrafficSourceRouteIDs(child)
-				if e != nil || len(ids) != 4 || !slices.Contains(ids, ref.TLSArtifactID) || !slices.Contains(ids, ref.ReleaseSetID) || !slices.Contains(ids, ref.DNSArtifactID) || !slices.Contains(ids, ref.RouteArtifactID) {
-					t.Fatal("incomplete postgres transaction inputs", ids, e)
-				}
-				if rejectUnboundHostedPublication(parent, "gray") == nil || rejectUnboundHostedPublication(parent, "full") == nil {
-					t.Fatal("unfenced serving publication admitted")
-				}
+				testkit.Require(t, !(e != nil || len(ids) != 4 || !slices.Contains(ids, ref.TLSArtifactID) || !slices.Contains(ids, ref.ReleaseSetID) || !slices.Contains(ids, ref.DNSArtifactID) || !slices.Contains(ids, ref.RouteArtifactID)), "incomplete postgres transaction inputs", ids, e)
+				testkit.Require(t, !(rejectUnboundHostedPublication(parent, "gray") == nil || rejectUnboundHostedPublication(parent, "full") == nil), "unfenced serving publication admitted")
 			} else if !errors.Is(e, ErrConflict) {
 				t.Fatal("source substitution accepted", e)
 			}

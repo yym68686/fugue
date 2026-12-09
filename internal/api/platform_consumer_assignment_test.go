@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
+	"fugue/internal/testkit"
 )
 
 func TestPlatformConsumerAssignmentUsesActiveReleaseAndVerifiedIdentity(t *testing.T) {
@@ -77,15 +78,11 @@ func TestPlatformConsumerAssignmentUsesActiveReleaseAndVerifiedIdentity(t *testi
 	persist(tlsSet)
 	tlsToken := issue(model.PlatformConsumerComponentEdgeWorker, "assignment-node", "global", compiled.TLSArtifact.ArtifactKind)
 	tlsAssigned := get(tlsToken, http.StatusOK)
-	if len(tlsAssigned.Assignments) != 1 || tlsAssigned.Assignments[0].ExpectedConsumerSetID != tlsSet.ID || tlsAssigned.Assignments[0].ArtifactID != compiled.TLSArtifact.ID {
-		t.Fatal(tlsAssigned)
-	}
+	testkit.Require(t, !(len(tlsAssigned.Assignments) != 1 || tlsAssigned.Assignments[0].ExpectedConsumerSetID != tlsSet.ID || tlsAssigned.Assignments[0].ArtifactID != compiled.TLSArtifact.ID), tlsAssigned)
 	get(issue(model.PlatformConsumerComponentCaddyEdgeFront, "assignment-node", "global", compiled.TLSArtifact.ArtifactKind), http.StatusNotFound)
 	get(issue(model.PlatformConsumerComponentEdgeWorker, "other-node", "global", compiled.TLSArtifact.ArtifactKind), http.StatusNotFound)
 	storedTLS, err := state.GetPlatformExpectedConsumerSet(tlsSet.ID)
-	if err != nil || storedTLS.Consumers[0].Component != model.PlatformConsumerComponentCaddyEdgeFront {
-		t.Fatal("TLS assignment modified immutable expectation", err)
-	}
+	testkit.Require(t, !(err != nil || storedTLS.Consumers[0].Component != model.PlatformConsumerComponentCaddyEdgeFront), "TLS assignment modified immutable expectation", err)
 	// Newer unrelated topology must not evict the assignment from a global limit.
 	for i := 0; i < 205; i++ {
 		noise := buildSet(compiled, released, int64(i+2), "unrelated-node")
@@ -127,13 +124,9 @@ func TestPlatformConsumerAssignmentUsesActiveReleaseAndVerifiedIdentity(t *testi
 	if resp := performJSONRequest(t, server, http.MethodPost, path+"?expected_consumer_set_id="+set.ID, token, receipt); resp.Code != 400 {
 		t.Fatal("foreign reporter accepted", resp.Code)
 	}
-	if len(body.Assignments) != 1 {
-		t.Fatalf("expected one authorized assignment: %+v", body)
-	}
+	testkit.Requiref(t, len(body.Assignments) == 1, "expected one authorized assignment: %+v", body)
 	assignment := body.Assignments[0]
-	if assignment.ExpectedConsumerSetID != set.ID || assignment.ReleaseSetID != compiled.ReleaseArtifact.ID || assignment.ArtifactID != compiled.RouteArtifact.ID || assignment.ContentHash != compiled.RouteArtifact.ContentHash || assignment.GenerationSequence != compiled.RouteArtifact.GenerationSequence || assignment.ExpectedGeneration != compiled.RouteArtifact.Generation || assignment.FencingToken != released.FencingToken || assignment.ReleaseChannel != model.PlatformArtifactReleaseChannelShadow {
-		t.Fatalf("unbound assignment: %+v", assignment)
-	}
+	testkit.Requiref(t, !(assignment.ExpectedConsumerSetID != set.ID || assignment.ReleaseSetID != compiled.ReleaseArtifact.ID || assignment.ArtifactID != compiled.RouteArtifact.ID || assignment.ContentHash != compiled.RouteArtifact.ContentHash || assignment.GenerationSequence != compiled.RouteArtifact.GenerationSequence || assignment.ExpectedGeneration != compiled.RouteArtifact.Generation || assignment.FencingToken != released.FencingToken || assignment.ReleaseChannel != model.PlatformArtifactReleaseChannelShadow), "unbound assignment: %+v", assignment)
 	pull := func(credential, artifactID, setID string, status int) {
 		t.Helper()
 		response := performJSONRequest(t, server, http.MethodGet, "/v1/platform-state/consumers/artifacts/"+artifactID+"?expected_consumer_set_id="+setID, credential, nil)
@@ -144,9 +137,7 @@ func TestPlatformConsumerAssignmentUsesActiveReleaseAndVerifiedIdentity(t *testi
 			var body consumerArtifactLookup
 			mustDecodeJSON(t, response, &body)
 			stored, err := state.GetPlatformArtifact(artifactID)
-			if err != nil || !equalJSONProjection(t, stored, body.Artifact) || body.Assignment.ExpectedConsumerSetID != setID || body.Assignment.ArtifactReleaseID != body.Release.ID || body.Assignment.FencingToken != body.Release.FencingToken {
-				t.Fatalf("download must preserve signed content and release binding: %+v %v", body, err)
-			}
+			testkit.Requiref(t, !(err != nil || !equalJSONProjection(t, stored, body.Artifact) || body.Assignment.ExpectedConsumerSetID != setID || body.Assignment.ArtifactReleaseID != body.Release.ID || body.Assignment.FencingToken != body.Release.FencingToken), "download must preserve signed content and release binding: %+v %v", body, err)
 			if response.Header().Get("ETag") != strconv.Quote(stored.ContentHash) || response.Header().Get("Cache-Control") != "private, no-store" {
 				t.Fatalf("unexpected download headers: %+v", response.Header())
 			}
@@ -164,9 +155,7 @@ func TestPlatformConsumerAssignmentUsesActiveReleaseAndVerifiedIdentity(t *testi
 	pull(issue(model.PlatformConsumerComponentEdgeWorker, "assignment-node", "other-scope", assignment.ArtifactKind), assignment.ArtifactID, set.ID, http.StatusNotFound)
 
 	consumers, err := state.ListPlatformConsumers(compiled.RouteArtifact.ArtifactKind, "global")
-	if err != nil || len(consumers) != 0 {
-		t.Fatalf("assignment must not write runtime facts: %+v %v", consumers, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(consumers) != 0), "assignment must not write runtime facts: %+v %v", consumers, err)
 	get(tenant, http.StatusUnauthorized)
 	get(admin, http.StatusUnauthorized)
 	get(issue(model.PlatformConsumerComponentEdgeWorker, "other-node", "global", compiled.RouteArtifact.ArtifactKind), http.StatusNotFound)
@@ -181,9 +170,7 @@ func TestPlatformConsumerAssignmentUsesActiveReleaseAndVerifiedIdentity(t *testi
 	nextSet := buildSet(next, nextRelease, 1, "assignment-node")
 	persist(nextSet)
 	body = get(token, http.StatusOK)
-	if len(body.Assignments) != 1 || body.Assignments[0].ArtifactReleaseID != nextRelease.ID || body.Assignments[0].FencingToken <= released.FencingToken {
-		t.Fatalf("stale release assignment: %+v", body)
-	}
+	testkit.Requiref(t, !(len(body.Assignments) != 1 || body.Assignments[0].ArtifactReleaseID != nextRelease.ID || body.Assignments[0].FencingToken <= released.FencingToken), "stale release assignment: %+v", body)
 	// Removing this node in the latest revision must not resurrect revision 1.
 	persist(buildSet(next, nextRelease, 2, "replacement-node"))
 	pull(token, next.RouteArtifact.ID, nextSet.ID, http.StatusNotFound)
@@ -211,9 +198,7 @@ func TestPlatformConsumerAssignmentUsesActiveReleaseAndVerifiedIdentity(t *testi
 	}
 	for _, cell := range []string{"cell-a", "cell-b"} {
 		assigned := get(cellToken(cell), http.StatusOK)
-		if len(assigned.Assignments) != 1 || assigned.Assignments[0].ExpectedConsumerSetID != cellSet.ID {
-			t.Fatal(assigned)
-		}
+		testkit.Require(t, !(len(assigned.Assignments) != 1 || assigned.Assignments[0].ExpectedConsumerSetID != cellSet.ID), assigned)
 		pull(cellToken(cell), next.RouteArtifact.ID, cellSet.ID, http.StatusOK)
 	}
 	get(token, http.StatusNotFound)

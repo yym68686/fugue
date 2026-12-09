@@ -9,28 +9,21 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/routeprobe"
+	"fugue/internal/testkit"
 )
 
 func TestObserverBudgetRetainsCooldownAndCapacityUntilExpiry(t *testing.T) {
 	var budget Budget
 	now := time.Now()
-	if !budget.Reserve("same", now) || budget.Reserve("same", now.Add(29*time.Second)) ||
-		!budget.Reserve("same", now.Add(30*time.Second)) {
-		t.Fatal("per-observer cooldown drifted")
-	}
+	testkit.Require(t, !(!budget.Reserve("same", now) || budget.Reserve("same", now.Add(29*time.Second)) ||
+		!budget.Reserve("same", now.Add(30*time.Second))), "per-observer cooldown drifted")
 	for i := range 127 {
-		if !budget.Reserve(strconv.Itoa(i), now) {
-			t.Fatalf("identity %d did not fit", i)
-		}
+		testkit.Requiref(t, budget.Reserve(strconv.Itoa(i), now), "identity %d did not fit", i)
 	}
-	if budget.Reserve("extra", now.Add(4*time.Minute)) || !budget.Reserve("extra", now.Add(5*time.Minute)) {
-		t.Fatal("observer capacity or expiry drifted")
-	}
+	testkit.Require(t, !(budget.Reserve("extra", now.Add(4*time.Minute)) || !budget.Reserve("extra", now.Add(5*time.Minute))), "observer capacity or expiry drifted")
 	budget.mu.Lock()
 	defer budget.mu.Unlock()
-	if budget.Reserve("contended", now.Add(5*time.Minute)) {
-		t.Fatal("a contended request must fail closed")
-	}
+	testkit.Require(t, !budget.Reserve("contended", now.Add(5*time.Minute)), "a contended request must fail closed")
 }
 
 func TestClientProbePlanRequiresPerHostServingProofBeforeAdmittingTargets(t *testing.T) {
@@ -50,9 +43,7 @@ func TestClientProbePlanRequiresPerHostServingProofBeforeAdmittingTargets(t *tes
 			}
 			return proof, nil
 		})
-		if len(ready) != 2 || len(proofs) != 2 || ready[0].ID != "edge-a" || ready[1].ID != "edge-b" {
-			t.Fatal("unavailable service candidate blocked valid comparison or became a probe target", failure, ready)
-		}
+		testkit.Require(t, !(len(ready) != 2 || len(proofs) != 2 || ready[0].ID != "edge-a" || ready[1].ID != "edge-b"), "unavailable service candidate blocked valid comparison or became a probe target", failure, ready)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -60,7 +51,5 @@ func TestClientProbePlanRequiresPerHostServingProofBeforeAdmittingTargets(t *tes
 		t.Fatal("cancelled plan issued a route proof request")
 		return routeprobe.Proof{}, nil
 	})
-	if len(ready) != 0 {
-		t.Fatal(ready)
-	}
+	testkit.Require(t, len(ready) == 0, ready)
 }

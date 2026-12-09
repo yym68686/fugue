@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"fugue/internal/auth"
+	"fugue/internal/testkit"
 )
 
 func TestInspectGitHubTemplateReturnsTemplateMetadata(t *testing.T) {
@@ -89,21 +90,11 @@ services:
 	}
 	mustDecodeJSON(t, recorder, &response)
 
-	if response.Repository.RepoOwner != "example" || response.Repository.RepoName != "next-template" {
-		t.Fatalf("unexpected repository metadata: %+v", response.Repository)
-	}
-	if response.Repository.Branch != "main" || response.Repository.DefaultAppName != "next-template" {
-		t.Fatalf("unexpected repository defaults: %+v", response.Repository)
-	}
-	if response.Repository.CommitCommittedAt == "" {
-		t.Fatalf("expected commit timestamp, got %+v", response.Repository)
-	}
-	if response.FugueManifest == nil {
-		t.Fatal("expected fugue manifest response")
-	}
-	if response.FugueManifest.ManifestPath != "fugue.yaml" || response.FugueManifest.PrimaryService != "web" {
-		t.Fatalf("unexpected fugue manifest: %+v", response.FugueManifest)
-	}
+	testkit.Requiref(t, !(response.Repository.RepoOwner != "example" || response.Repository.RepoName != "next-template"), "unexpected repository metadata: %+v", response.Repository)
+	testkit.Requiref(t, !(response.Repository.Branch != "main" || response.Repository.DefaultAppName != "next-template"), "unexpected repository defaults: %+v", response.Repository)
+	testkit.Requiref(t, response.Repository.CommitCommittedAt != "", "expected commit timestamp, got %+v", response.Repository)
+	testkit.Require(t, response.FugueManifest != nil, "expected fugue manifest response")
+	testkit.Requiref(t, !(response.FugueManifest.ManifestPath != "fugue.yaml" || response.FugueManifest.PrimaryService != "web"), "unexpected fugue manifest: %+v", response.FugueManifest)
 	if len(response.FugueManifest.Services) != 1 || response.FugueManifest.Services[0].InternalPort != 3000 || !response.FugueManifest.Services[0].Published {
 		t.Fatalf("unexpected manifest services: %+v", response.FugueManifest.Services)
 	}
@@ -111,18 +102,10 @@ services:
 		t.Fatalf("expected one editable persistent storage file, got %+v", response.FugueManifest.Services[0].PersistentStorageSeedFiles)
 	}
 	seedFile := response.FugueManifest.Services[0].PersistentStorageSeedFiles[0]
-	if seedFile.Path != "/workspace/api.yaml" || seedFile.Mode != 0o644 || seedFile.SeedContent != "" {
-		t.Fatalf("unexpected persistent storage seed file: %+v", seedFile)
-	}
-	if response.Template == nil {
-		t.Fatal("expected template metadata")
-	}
-	if response.Template.Slug != "next-starter" || response.Template.Name != "Next starter" {
-		t.Fatalf("unexpected template metadata: %+v", response.Template)
-	}
-	if response.Template.DefaultRuntime != "runtime_edge_hk" || response.Template.SourceMode != "github" {
-		t.Fatalf("unexpected template runtime or source mode: %+v", response.Template)
-	}
+	testkit.Requiref(t, !(seedFile.Path != "/workspace/api.yaml" || seedFile.Mode != 0o644 || seedFile.SeedContent != ""), "unexpected persistent storage seed file: %+v", seedFile)
+	testkit.Require(t, response.Template != nil, "expected template metadata")
+	testkit.Requiref(t, !(response.Template.Slug != "next-starter" || response.Template.Name != "Next starter"), "unexpected template metadata: %+v", response.Template)
+	testkit.Requiref(t, !(response.Template.DefaultRuntime != "runtime_edge_hk" || response.Template.SourceMode != "github"), "unexpected template runtime or source mode: %+v", response.Template)
 	if len(response.Template.Variables) != 1 || response.Template.Variables[0].Key != "NEXT_PUBLIC_SITE_URL" || response.Template.Variables[0].DefaultValue != "https://example.com" || !response.Template.Variables[0].Required {
 		t.Fatalf("unexpected template variables: %+v", response.Template.Variables)
 	}
@@ -186,24 +169,14 @@ func TestInspectGitHubTemplateReturnsComposeInspection(t *testing.T) {
 	}
 	mustDecodeJSON(t, recorder, &response)
 
-	if response.Repository.RepoOwner != "example" || response.Repository.RepoName != "next-template" {
-		t.Fatalf("unexpected repository metadata: %+v", response.Repository)
-	}
-	if response.Repository.Branch != "main" || response.Repository.DefaultAppName != "next-template" {
-		t.Fatalf("unexpected repository defaults: %+v", response.Repository)
-	}
-	if response.Repository.CommitCommittedAt == "" {
-		t.Fatalf("expected commit timestamp, got %+v", response.Repository)
-	}
+	testkit.Requiref(t, !(response.Repository.RepoOwner != "example" || response.Repository.RepoName != "next-template"), "unexpected repository metadata: %+v", response.Repository)
+	testkit.Requiref(t, !(response.Repository.Branch != "main" || response.Repository.DefaultAppName != "next-template"), "unexpected repository defaults: %+v", response.Repository)
+	testkit.Requiref(t, response.Repository.CommitCommittedAt != "", "expected commit timestamp, got %+v", response.Repository)
 	if response.FugueManifest != nil {
 		t.Fatalf("expected fugue manifest to be absent, got %+v", response.FugueManifest)
 	}
-	if response.ComposeStack == nil {
-		t.Fatal("expected compose stack inspection")
-	}
-	if response.ComposeStack.ComposePath != "docker-compose.yml" || response.ComposeStack.PrimaryService != "api" {
-		t.Fatalf("unexpected compose stack metadata: %+v", response.ComposeStack)
-	}
+	testkit.Require(t, response.ComposeStack != nil, "expected compose stack inspection")
+	testkit.Requiref(t, !(response.ComposeStack.ComposePath != "docker-compose.yml" || response.ComposeStack.PrimaryService != "api"), "unexpected compose stack metadata: %+v", response.ComposeStack)
 	if len(response.ComposeStack.Services) != 1 || response.ComposeStack.Services[0].Service != "api" || response.ComposeStack.Services[0].InternalPort != 3000 || !response.ComposeStack.Services[0].Published {
 		t.Fatalf("unexpected compose stack services: %+v", response.ComposeStack.Services)
 	}
@@ -211,9 +184,7 @@ func TestInspectGitHubTemplateReturnsComposeInspection(t *testing.T) {
 		t.Fatalf("expected one editable persistent storage file, got %+v", response.ComposeStack.Services[0].PersistentStorageSeedFiles)
 	}
 	seedFile := response.ComposeStack.Services[0].PersistentStorageSeedFiles[0]
-	if seedFile.Path != "/home/api.yaml" || seedFile.Mode != 0o644 || seedFile.SeedContent != "" {
-		t.Fatalf("unexpected compose persistent storage seed file: %+v", seedFile)
-	}
+	testkit.Requiref(t, !(seedFile.Path != "/home/api.yaml" || seedFile.Mode != 0o644 || seedFile.SeedContent != ""), "unexpected compose persistent storage seed file: %+v", seedFile)
 	if response.Template != nil {
 		t.Fatalf("expected template metadata to be absent, got %+v", response.Template)
 	}

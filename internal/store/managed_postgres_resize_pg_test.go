@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -27,9 +28,7 @@ func TestPGResizeAllowsOnlyExclusivelyBoundStandaloneDatabase(t *testing.T) {
 		}
 		mock.ExpectQuery(`(?s)SELECT tenant_id, app_id.*FROM fugue_service_bindings.*WHERE service_id = \$1.*FOR UPDATE`).WithArgs("service-db").WillReturnRows(rows)
 		_, err = s.pgValidateManagedPostgresResizeTargetTx(context.Background(), tx, &model.App{ID: "app-db", TenantID: "tenant-db", ProjectID: "project-db"}, "service-db")
-		if (err == nil) == shared {
-			t.Fatalf("shared=%v err=%v", shared, err)
-		}
+		testkit.Requiref(t, (err == nil) != shared, "shared=%v err=%v", shared, err)
 		mock.ExpectRollback()
 		mustNoErr(t, tx.Rollback())
 		mustNoErr(t, mock.ExpectationsWereMet())
@@ -129,12 +128,10 @@ func TestPGCreateManagedPostgresResizePersistsNarrowIntent(t *testing.T) {
 		},
 	})
 	mustNoErr(t, err)
-	if !result.Created || created.Status != model.OperationStatusPending || created.ExecutionMode != model.ExecutionModeManaged ||
+	testkit.Requiref(t, !(!result.Created || created.Status != model.OperationStatusPending || created.ExecutionMode != model.ExecutionModeManaged ||
 		created.DesiredSpec == nil || created.DesiredSpec.Postgres == nil ||
 		created.DesiredSpec.Postgres.RuntimeResources == nil || *created.DesiredSpec.Postgres.RuntimeResources != target ||
-		created.DesiredReplicas != nil || created.DesiredSource != nil {
-		t.Fatalf("PostgreSQL resize operation was not narrowed: op=%+v result=%+v", created, result)
-	}
+		created.DesiredReplicas != nil || created.DesiredSource != nil), "PostgreSQL resize operation was not narrowed: op=%+v result=%+v", created, result)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
@@ -242,11 +239,9 @@ func TestPGCompleteManagedPostgresResizeUpdatesOnlyExactService(t *testing.T) {
 		&model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "attacker/completion"},
 	)
 	mustNoErr(t, err)
-	if completed.Status != model.OperationStatusCompleted || completed.DesiredSpec == nil ||
+	testkit.Requiref(t, !(completed.Status != model.OperationStatusCompleted || completed.DesiredSpec == nil ||
 		completed.DesiredSpec.Postgres == nil || completed.DesiredSpec.Postgres.RuntimeResources == nil ||
-		*completed.DesiredSpec.Postgres.RuntimeResources != target {
-		t.Fatalf("resize completion replaced the stored target: %+v", completed)
-	}
+		*completed.DesiredSpec.Postgres.RuntimeResources != target), "resize completion replaced the stored target: %+v", completed)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 

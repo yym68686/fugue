@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 func TestDNSAuthorityHandoffAuthenticatesBothSourcesAndEmbeddedMembership(t *testing.T) {
@@ -30,9 +31,7 @@ func TestDNSAuthorityHandoffAuthenticatesBothSourcesAndEmbeddedMembership(t *tes
 				next = celldns.Sign(t, next, next.ID, 1)
 			}
 			err := VerifyDNSAuthorityHandoff(previous, next, "dns-a", celldns.Keys())
-			if (err == nil) != (scenario == "complete") {
-				t.Fatal("unexpected handoff integrity result", err)
-			}
+			testkit.Require(t, (err == nil) == (scenario == "complete"), "unexpected handoff integrity result", err)
 		})
 	}
 }

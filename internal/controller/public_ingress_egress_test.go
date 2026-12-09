@@ -13,6 +13,7 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 	networkingv1 "k8s.io/api/networking/v1"
 )
 
@@ -44,24 +45,14 @@ func TestPublicIngressEgressAllowsOnlyPublishedFrontPortsAndNamespace(t *testing
 		t.Fatalf("unexpected permissions: %+v", policy.Spec)
 	}
 	peer := policy.Spec.Egress[0].To[0]
-	if peer.IPBlock != nil || peer.NamespaceSelector == nil || peer.PodSelector == nil || peer.NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] != "platform-system" || len(peer.PodSelector.MatchLabels) != 2 || peer.PodSelector.MatchLabels["node"] != "node-a" {
-		t.Fatalf("private destinations are not isolated: %+v", peer)
-	}
-	if policy.Spec.Egress[0].Ports[0].Port.IntValue() != 80 || policy.Spec.Egress[0].Ports[1].Port.IntValue() != 443 {
-		t.Fatal("management port exposed")
-	}
-	if policy.Spec.PodSelector.MatchLabels[runtime.FugueLabelAppID] != app.ID || policy.Labels[runtime.FugueLabelAppID] != "" || len(policy.OwnerReferences) != 1 || string(policy.OwnerReferences[0].UID) != managed.Metadata.UID {
-		t.Fatal("companion policy lost exact owner or entered workload pruning")
-	}
+	testkit.Requiref(t, !(peer.IPBlock != nil || peer.NamespaceSelector == nil || peer.PodSelector == nil || peer.NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] != "platform-system" || len(peer.PodSelector.MatchLabels) != 2 || peer.PodSelector.MatchLabels["node"] != "node-a"), "private destinations are not isolated: %+v", peer)
+	testkit.Require(t, !(policy.Spec.Egress[0].Ports[0].Port.IntValue() != 80 || policy.Spec.Egress[0].Ports[1].Port.IntValue() != 443), "management port exposed")
+	testkit.Require(t, !(policy.Spec.PodSelector.MatchLabels[runtime.FugueLabelAppID] != app.ID || policy.Labels[runtime.FugueLabelAppID] != "" || len(policy.OwnerReferences) != 1 || string(policy.OwnerReferences[0].UID) != managed.Metadata.UID), "companion policy lost exact owner or entered workload pruning")
 	var live map[string]any
 	_ = json.Unmarshal(raw, &live)
-	if !publicIngressPolicyOwned(live, managed, app) {
-		t.Fatal("exact owner not recognized")
-	}
+	testkit.Require(t, publicIngressPolicyOwned(live, managed, app), "exact owner not recognized")
 	managed.Metadata.UID = "replacement"
-	if publicIngressPolicyOwned(live, managed, app) {
-		t.Fatal("recreated ManagedApp inherited foreign policy")
-	}
+	testkit.Require(t, !publicIngressPolicyOwned(live, managed, app), "recreated ManagedApp inherited foreign policy")
 }
 
 func TestPublicIngressServiceRejectsDriftAndPrivateOrBroadTargets(t *testing.T) {
@@ -177,9 +168,7 @@ func TestPublicIngressReconcileReadsRawServiceListAndOnlyCreatesNetworkPolicy(t 
 	for i := 0; i < 2; i++ {
 		mustNoErr(t, s.reconcilePublicIngressEgress(context.Background(), client, namespace, managed, app))
 	}
-	if writes != 1 || created["kind"] != "NetworkPolicy" {
-		t.Fatalf("reconcile did not converge without workload writes: writes=%d object=%+v", writes, created)
-	}
+	testkit.Requiref(t, !(writes != 1 || created["kind"] != "NetworkPolicy"), "reconcile did not converge without workload writes: writes=%d object=%+v", writes, created)
 }
 
 func TestPublicProbeEgressAllowsOnlyItsPublishedTLSBackend(t *testing.T) {
@@ -196,9 +185,7 @@ func TestPublicProbeEgressAllowsOnlyItsPublishedTLSBackend(t *testing.T) {
 	rule, err := publicIngressServiceRule(service, "platform-system")
 	mustNoErr(t, err)
 	ports := rule["ports"].([]map[string]any)
-	if len(ports) != 1 || ports[0]["port"] != 443 {
-		t.Fatalf("probe widened its backend ports: %+v", ports)
-	}
+	testkit.Requiref(t, !(len(ports) != 1 || ports[0]["port"] != 443), "probe widened its backend ports: %+v", ports)
 	spec["ports"].([]any)[0].(map[string]any)["targetPort"] = 7831
 	if _, err := publicIngressServiceRule(service, "platform-system"); err == nil {
 		t.Fatal("probe enabled management port")
@@ -235,17 +222,13 @@ func TestPublicIngressEgressReadFailurePreservesPolicyAndOptOutDeletesExactOwner
 			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			conditions := objectMapField(body, "preconditions")
-			if conditions["uid"] != "policy-one" || conditions["resourceVersion"] != "14" {
-				t.Errorf("missing exact delete preconditions: %+v", body)
-			}
+			testkit.Checkf(t, !(conditions["uid"] != "policy-one" || conditions["resourceVersion"] != "14"), "missing exact delete preconditions: %+v", body)
 			_, _ = w.Write([]byte(`{}`))
 		}))
 		client := &kubeClient{client: server.Client(), baseURL: server.URL}
 		s := &Service{Config: config.ControllerConfig{ControlPlaneNamespace: "platform-system"}}
 		err := s.reconcilePublicIngressEgress(context.Background(), client, namespace, managed, app)
 		server.Close()
-		if optOut && (err != nil || writes != 1) || !optOut && (err == nil || writes != 0) {
-			t.Fatalf("optOut=%t error=%v writes=%d", optOut, err, writes)
-		}
+		testkit.Requiref(t, !(optOut && (err != nil || writes != 1) || !optOut && (err == nil || writes != 0)), "optOut=%t error=%v writes=%d", optOut, err, writes)
 	}
 }

@@ -1,6 +1,7 @@
 package declarativerelease
 
 import (
+	"fugue/internal/testkit"
 	"os"
 	"slices"
 	"testing"
@@ -30,8 +31,6 @@ func TestResourceSizingReleaseSourceOwnership(t *testing.T) {
 			}
 		}
 		slices.Sort(got)
-		if !slices.Equal(got, tc.want) {
-			t.Errorf("source owners for %s = %v, want %v", tc.path, got, tc.want)
-		}
+		testkit.Checkf(t, slices.Equal(got, tc.want), "source owners for %s = %v, want %v", tc.path, got, tc.want)
 	}
 }

@@ -10,17 +10,14 @@ import (
 	"time"
 
 	"fugue/internal/edgecontrol"
+	"fugue/internal/testkit"
 )
 
 func TestParseEdgeAuthorityServicesDefaultsToEmpty(t *testing.T) {
 	services, err := parseEdgeAuthorityServices("")
-	if err != nil || len(services) != 0 {
-		t.Fatalf("empty authority services = %#v, %v", services, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(services) != 0), "empty authority services = %#v, %v", services, err)
 	services, err = parseEdgeAuthorityServices(`{"edge-group-country-us":"edge-control-us"}`)
-	if err != nil || services["edge-group-country-us"] != "edge-control-us" {
-		t.Fatalf("parsed authority services = %#v, %v", services, err)
-	}
+	testkit.Requiref(t, !(err != nil || services["edge-group-country-us"] != "edge-control-us"), "parsed authority services = %#v, %v", services, err)
 	if _, err := parseEdgeAuthorityServices(`{"edge-group-country-us":"not a service"}`); err == nil {
 		t.Fatal("invalid service mapping accepted")
 	}
@@ -58,13 +55,11 @@ func TestAdminListEdgeAuthoritiesUsesRealEdgeControlProjection(t *testing.T) {
 		} `json:"authorities"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if !response.Configured || !response.AllReady || response.AnswerModel != "edge-control-authority" || len(response.Authorities) != 1 ||
+	testkit.Requiref(t, !(!response.Configured || !response.AllReady || response.AnswerModel != "edge-control-authority" || len(response.Authorities) != 1 ||
 		!response.Authorities[0].Ready || response.Authorities[0].Source != "edge-control-authority" ||
 		!response.Authorities[0].Status.ServingHealthy || !response.Authorities[0].Status.BootstrapEligible ||
 		response.Authorities[0].Status.AuthoritySequence != 9 || response.Authorities[0].Status.CurrentPublicationSequence != 9 ||
-		response.Authorities[0].Status.InventorySequence != 7 || response.Authorities[0].Status.PublicationSequence != 9 || response.Authorities[0].Status.InventoryProducerNodes != 2 {
-		t.Fatalf("unexpected authority projection: %+v", response)
-	}
+		response.Authorities[0].Status.InventorySequence != 7 || response.Authorities[0].Status.PublicationSequence != 9 || response.Authorities[0].Status.InventoryProducerNodes != 2), "unexpected authority projection: %+v", response)
 }
 
 type emptyAuthorityStatusStore struct{}
@@ -89,13 +84,9 @@ func TestAdminEdgeAuthoritiesReadsCompleteControlHandlerResponse(t *testing.T) {
 	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/admin/edge/authorities", adminKey, nil)
 	var response edgeAuthorityReadResponse
 	mustDecodeJSON(t, recorder, &response)
-	if len(response.Authorities) != 1 {
-		t.Fatalf("missing authority: %+v", response)
-	}
+	testkit.Requiref(t, len(response.Authorities) == 1, "missing authority: %+v", response)
 	record := response.Authorities[0]
-	if response.AllReady || record.Ready || record.Status == nil || record.Status.ServingHealthy || record.Status.BootstrapEligible || !strings.Contains(record.Error, "http_status=503") {
-		t.Fatalf("explicit unavailable health facts were lost: %+v", record)
-	}
+	testkit.Requiref(t, !(response.AllReady || record.Ready || record.Status == nil || record.Status.ServingHealthy || record.Status.BootstrapEligible || !strings.Contains(record.Error, "http_status=503")), "explicit unavailable health facts were lost: %+v", record)
 }
 
 func TestAdminEdgeAuthoritiesRejectsMissingHealthFacts(t *testing.T) {
@@ -116,9 +107,7 @@ func TestAdminEdgeAuthoritiesRejectsMissingHealthFacts(t *testing.T) {
 			recorder := performJSONRequest(t, server, http.MethodGet, "/v1/admin/edge/authorities", adminKey, nil)
 			var response edgeAuthorityReadResponse
 			mustDecodeJSON(t, recorder, &response)
-			if response.AllReady || len(response.Authorities) != 1 || response.Authorities[0].Ready || response.Authorities[0].Status != nil || !strings.Contains(response.Authorities[0].Error, "missing serving health or bootstrap evidence") {
-				t.Fatalf("missing facts became a health observation: %+v", response)
-			}
+			testkit.Requiref(t, !(response.AllReady || len(response.Authorities) != 1 || response.Authorities[0].Ready || response.Authorities[0].Status != nil || !strings.Contains(response.Authorities[0].Error, "missing serving health or bootstrap evidence")), "missing facts became a health observation: %+v", response)
 		})
 	}
 }
@@ -128,7 +117,5 @@ func TestAdminListEdgeAuthoritiesReportsUnconfiguredWithoutSyntheticNodes(t *tes
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/edge/authorities", adminKey, nil, http.StatusOK)
 	var response edgeAuthorityReadResponse
 	mustDecodeJSON(t, recorder, &response)
-	if response.Configured || response.AllReady || len(response.Authorities) != 0 || response.AnswerModel != "edge-control-authority" || response.Error == "" {
-		t.Fatalf("unexpected unconfigured authority response: %+v", response)
-	}
+	testkit.Requiref(t, !(response.Configured || response.AllReady || len(response.Authorities) != 0 || response.AnswerModel != "edge-control-authority" || response.Error == ""), "unexpected unconfigured authority response: %+v", response)
 }

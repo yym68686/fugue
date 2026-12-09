@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 type countedDNSPlanJSON struct {
@@ -26,9 +27,7 @@ func TestDNSCellPlanSerializesContentOnce(t *testing.T) {
 	calls := 0
 	compiled.DNSArtifact.Content["readiness_plan"] = countedDNSPlanJSON{raw: raw, calls: &calls}
 	mustNoErr(t, ValidateDNSCellPlan(compiled.DNSArtifact))
-	if calls != 1 {
-		t.Fatalf("one validation serialized the same content %d times; want 1", calls)
-	}
+	testkit.Requiref(t, calls == 1, "one validation serialized the same content %d times; want 1", calls)
 }
 
 func BenchmarkDNSCellPlanOrdinaryDecode(b *testing.B) {
@@ -40,24 +39,16 @@ func BenchmarkDNSCellPlanOrdinaryDecode(b *testing.B) {
 				req.Intent.DNS[i] = DNSIntent{Hostname: fmt.Sprintf("record-%d.example.test", i), Type: "A", Values: []string{"192.0.2.1"}, TTL: 60}
 			}
 			compiled, err := Compile(req)
-			if err != nil {
-				b.Fatal(err)
-			}
+			testkit.NoErr(b, err)
 			artifact := compiled.DNSArtifact
-			if err := ValidateDNSCellPlan(artifact); err != nil {
-				b.Fatal(err)
-			}
+			testkit.NoErr(b, ValidateDNSCellPlan(artifact))
 			raw, err := json.Marshal(artifact.Content)
-			if err != nil {
-				b.Fatal(err)
-			}
+			testkit.NoErr(b, err)
 			b.SetBytes(int64(len(raw)))
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				if err := ValidateDNSCellPlan(artifact); err != nil {
-					b.Fatal(err)
-				}
+				testkit.NoErr(b, ValidateDNSCellPlan(artifact))
 			}
 		})
 	}

@@ -10,6 +10,7 @@ import (
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestGetOperationDiagnosisExplainsMissingManagedImage(t *testing.T) {
@@ -44,18 +45,14 @@ func TestGetOperationDiagnosisExplainsMissingManagedImage(t *testing.T) {
 		Diagnosis model.OperationDiagnosis `json:"diagnosis"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.Diagnosis.Category != "deploy-image-missing" {
-		t.Fatalf("expected deploy-image-missing diagnosis, got %+v", response.Diagnosis)
-	}
+	testkit.Requiref(t, response.Diagnosis.Category == "deploy-image-missing", "expected deploy-image-missing diagnosis, got %+v", response.Diagnosis)
 	for _, want := range []string{
 		newImageRef,
 		app.Spec.Image,
 		"fugue app logs build demo",
 		"fugue app overview demo",
 	} {
-		if !strings.Contains(response.Diagnosis.Summary+"\n"+response.Diagnosis.Hint, want) {
-			t.Fatalf("expected diagnosis to contain %q, got %+v", want, response.Diagnosis)
-		}
+		testkit.Requiref(t, strings.Contains(response.Diagnosis.Summary+"\n"+response.Diagnosis.Hint, want), "expected diagnosis to contain %q, got %+v", want, response.Diagnosis)
 	}
 }
 
@@ -85,9 +82,7 @@ func TestDiagnosePendingImageReplicationDoesNotReportQueueETA(t *testing.T) {
 	server := &Server{store: stateStore}
 	diagnosis, err := server.diagnosePendingOperation(op, model.App{}, false)
 	mustNoErr(t, err)
-	if diagnosis.Category != "deploy-image-replication-pending" {
-		t.Fatalf("category = %q, want deploy-image-replication-pending", diagnosis.Category)
-	}
+	testkit.Requiref(t, diagnosis.Category == "deploy-image-replication-pending", "category = %q, want deploy-image-replication-pending", diagnosis.Category)
 	if diagnosis.ControllerLane != nil {
 		t.Fatalf("expected no queue ETA for replication wait, got %+v", diagnosis.ControllerLane)
 	}
@@ -144,17 +139,13 @@ func TestDiagnosePendingGitHubTopologyDeployUsesBoundApp(t *testing.T) {
 	server := &Server{store: st}
 	diagnosis, err := server.diagnosePendingOperation(op, app, true)
 	mustNoErr(t, err)
-	if diagnosis.Category != "compose-dependency-active" || !strings.Contains(diagnosis.Summary, "target") ||
+	testkit.Requiref(t, !(diagnosis.Category != "compose-dependency-active" || !strings.Contains(diagnosis.Summary, "target") ||
 		len(diagnosis.BlockedBy) != 1 || diagnosis.BlockedBy[0].OperationID != activation.ID ||
-		diagnosis.BlockedBy[0].AppName != provider.Name {
-		t.Fatalf("expected the bound app's deploy as blocker, got %+v", diagnosis)
-	}
+		diagnosis.BlockedBy[0].AppName != provider.Name), "expected the bound app's deploy as blocker, got %+v", diagnosis)
 	op.RequestedByID = "manual"
 	diagnosis, err = server.diagnosePendingOperation(op, app, true)
 	mustNoErr(t, err)
-	if len(diagnosis.BlockedBy) != 1 || diagnosis.BlockedBy[0].AppID != provider.ID {
-		t.Fatalf("manual deployment should use the same bound app, got %+v", diagnosis)
-	}
+	testkit.Requiref(t, !(len(diagnosis.BlockedBy) != 1 || diagnosis.BlockedBy[0].AppID != provider.ID), "manual deployment should use the same bound app, got %+v", diagnosis)
 }
 
 func TestDiagnoseFailedOperationExplainsMissingManifest(t *testing.T) {
@@ -187,9 +178,7 @@ func TestDiagnoseFailedOperationExplainsMissingManifest(t *testing.T) {
 
 	diagnosis, err := server.diagnoseFailedOperation(context.Background(), op, app, true)
 	mustNoErr(t, err)
-	if diagnosis.Category != "image-manifest-missing" {
-		t.Fatalf("expected image-manifest-missing, got %+v", diagnosis)
-	}
+	testkit.Requiref(t, diagnosis.Category == "image-manifest-missing", "expected image-manifest-missing, got %+v", diagnosis)
 	joinedEvidence := strings.Join(diagnosis.Evidence, "\n")
 	for _, want := range []string{
 		"10.128.0.2:30500/fugue-apps/example-demo@sha256:abc123",
@@ -217,9 +206,7 @@ func TestOperationDiagnosisIncludesControllerLaneOccupants(t *testing.T) {
 	activeOp, err := stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: appA.ID, DesiredSpec: &activeSpec})
 	mustNoErr(t, err)
 	claimed, found, err := stateStore.TryClaimPendingOperation(activeOp.ID)
-	if err != nil || !found {
-		t.Fatalf("claim active op found=%v err=%v", found, err)
-	}
+	testkit.Requiref(t, !(err != nil || !found), "claim active op found=%v err=%v", found, err)
 	pendingSpec := appB.Spec
 	pendingOp, err := stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: appB.ID, DesiredSpec: &pendingSpec})
 	mustNoErr(t, err)
@@ -233,9 +220,7 @@ func TestOperationDiagnosisIncludesControllerLaneOccupants(t *testing.T) {
 	if response.Diagnosis.ControllerLane == nil {
 		t.Fatalf("expected controller lane diagnosis, got %+v", response.Diagnosis)
 	}
-	if response.Diagnosis.ControllerLane.Lane != model.OperationControllerLaneForegroundActivate {
-		t.Fatalf("unexpected lane: %+v", response.Diagnosis.ControllerLane)
-	}
+	testkit.Requiref(t, response.Diagnosis.ControllerLane.Lane == model.OperationControllerLaneForegroundActivate, "unexpected lane: %+v", response.Diagnosis.ControllerLane)
 	if len(response.Diagnosis.ControllerLane.Active) != 1 || response.Diagnosis.ControllerLane.Active[0].OperationID != claimed.ID {
 		t.Fatalf("expected active lane occupant %s, got %+v", claimed.ID, response.Diagnosis.ControllerLane.Active)
 	}
@@ -302,18 +287,12 @@ func TestGetOperationDiagnosisExplainsBuilderPlacementFailure(t *testing.T) {
 		Diagnosis model.OperationDiagnosis `json:"diagnosis"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.Diagnosis.Category != "builder-no-eligible-nodes" {
-		t.Fatalf("expected builder-no-eligible-nodes diagnosis, got %+v", response.Diagnosis)
-	}
+	testkit.Requiref(t, response.Diagnosis.Category == "builder-no-eligible-nodes", "expected builder-no-eligible-nodes diagnosis, got %+v", response.Diagnosis)
 	if response.Diagnosis.BuilderPlacement == nil {
 		t.Fatalf("expected builder placement inspection, got %+v", response.Diagnosis)
 	}
-	if response.Diagnosis.BuilderPlacement.Profile != "heavy" {
-		t.Fatalf("expected heavy builder profile, got %+v", response.Diagnosis.BuilderPlacement)
-	}
-	if !response.Diagnosis.BuilderPlacement.ObservedAt.Equal(observedAt) {
-		t.Fatal("diagnosis replaced the historical observation with current state")
-	}
+	testkit.Requiref(t, response.Diagnosis.BuilderPlacement.Profile == "heavy", "expected heavy builder profile, got %+v", response.Diagnosis.BuilderPlacement)
+	testkit.Require(t, response.Diagnosis.BuilderPlacement.ObservedAt.Equal(observedAt), "diagnosis replaced the historical observation with current state")
 	joinedEvidence := strings.Join(response.Diagnosis.Evidence, "\n")
 	for _, want := range []string{
 		"active builder reservations: reservation-a@gcp1",
@@ -409,9 +388,7 @@ func TestOperationDiagnosisOmitsUnrelatedFailedBackup(t *testing.T) {
 	mustNoErr(t, err)
 	runs, err := stateStore.ListBackupRuns(store.BackupRunFilter{AppID: app.ID, PlatformAdmin: true, Limit: 20})
 	mustNoErr(t, err)
-	if len(runs) != 1 || runs[0].ID != run.ID {
-		t.Fatalf("expected failed backup run to be app-visible, got %+v", runs)
-	}
+	testkit.Requiref(t, !(len(runs) != 1 || runs[0].ID != run.ID), "expected failed backup run to be app-visible, got %+v", runs)
 	spec := app.Spec
 	op, err := stateStore.CreateOperation(model.Operation{
 		TenantID:    tenant.ID,
@@ -436,9 +413,7 @@ func TestOperationDiagnosisOmitsUnrelatedFailedBackup(t *testing.T) {
 			t.Fatalf("unrelated backup evidence %q leaked into the diagnosis: %+v", want, response.Diagnosis)
 		}
 	}
-	if strings.Contains(response.Diagnosis.Hint, "fugue app backup status/show") {
-		t.Fatalf("unrelated backup hint: %+v", response.Diagnosis)
-	}
+	testkit.Requiref(t, !strings.Contains(response.Diagnosis.Hint, "fugue app backup status/show"), "unrelated backup hint: %+v", response.Diagnosis)
 }
 
 func TestOperationLaneDoesNotPromiseAnOverdueEstimate(t *testing.T) {
@@ -452,8 +427,6 @@ func TestOperationLaneDoesNotPromiseAnOverdueEstimate(t *testing.T) {
 	}
 	for _, started := range []*time.Time{nil, &overdue} {
 		unknown := operationLaneOccupant(model.Operation{StartedAt: started}, model.App{}, now, &median)
-		if unknown.EstimatedSecondsRemaining != nil || operationLaneQueueEstimate(2, &median, []model.OperationControllerLaneOccupant{known, unknown}) != nil {
-			t.Fatal("unknown elapsed or overdue blocker cannot produce an ETA")
-		}
+		testkit.Require(t, !(unknown.EstimatedSecondsRemaining != nil || operationLaneQueueEstimate(2, &median, []model.OperationControllerLaneOccupant{known, unknown}) != nil), "unknown elapsed or overdue blocker cannot produce an ETA")
 	}
 }

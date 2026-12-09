@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func releaseCompileFixture() CompileRequest {
@@ -25,9 +26,7 @@ func TestSingleReleaseIgnoresUnusedStickyConsumerRequirement(t *testing.T) {
 	now := time.Now().UTC()
 	r := CompileRequest{Intent: PlatformIntent{Generation: "sticky-single", Routes: []RouteIntent{{Hostname: "single.example", AppID: "app-a", TenantID: "tenant-a", UpstreamURL: "http://origin", Enabled: true}}}, Policy: PolicySnapshot{Generation: "sticky-policy", TrafficConstraints: []TrafficPolicyConstraint{{ID: "traffic", AppID: "app-a", TenantID: "tenant-a", Mode: "single", StableReleaseID: "stable", StableWeight: 100, CandidateWeight: 0, StickyCookie: "Fugue-Release-Stickiness"}}}, RuntimeSnapshot: RuntimeSnapshot{CapturedAt: &now, Releases: []ReleaseObservation{{ID: "stable", AppID: "app-a", TenantID: "tenant-a", RuntimeID: "runtime-a", DeploymentGeneration: "deploy-a", ObservedAt: now, Status: model.EdgeRouteStatusActive, UpstreamURL: "http://origin"}}}}
 	result, err := Compile(r)
-	if err != nil || len(result.RouteArtifact.Content) == 0 {
-		t.Fatalf("single stable release with unused sticky requirement rejected: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || len(result.RouteArtifact.Content) == 0), "single stable release with unused sticky requirement rejected: %v", err)
 }
 
 func compiledReleaseRoutes(t *testing.T, result CompileResult) []CompiledRoute {
@@ -45,35 +44,23 @@ func TestReleaseCompilerSeparatesPolicyFromAvailability(t *testing.T) {
 	ready, err := Compile(request)
 	mustNoErr(t, err)
 	routes := compiledReleaseRoutes(t, ready)
-	if len(routes[0].Upstreams) != 2 || routes[0].Upstreams[0].Weight != 80 || routes[0].Upstreams[1].Weight != 20 || routes[0].Upstreams[1].RuntimeID != "runtime-candidate" {
-		t.Fatalf("unexpected targets: %+v", routes)
-	}
+	testkit.Requiref(t, !(len(routes[0].Upstreams) != 2 || routes[0].Upstreams[0].Weight != 80 || routes[0].Upstreams[1].Weight != 20 || routes[0].Upstreams[1].RuntimeID != "runtime-candidate"), "unexpected targets: %+v", routes)
 	after, _ := json.Marshal(request)
-	if string(before) != string(after) {
-		t.Fatal("compiler mutated caller input")
-	}
+	testkit.Require(t, string(before) == string(after), "compiler mutated caller input")
 	request.RuntimeSnapshot.Releases[0], request.RuntimeSnapshot.Releases[1] = request.RuntimeSnapshot.Releases[1], request.RuntimeSnapshot.Releases[0]
 	request.CreatedAt = time.Now().Add(24 * time.Hour)
 	replay, err := Compile(request)
 	mustNoErr(t, err)
-	if !reflect.DeepEqual(ready.RouteArtifact.Content, replay.RouteArtifact.Content) {
-		t.Fatal("wall clock or observation order changed artifact")
-	}
+	testkit.Require(t, reflect.DeepEqual(ready.RouteArtifact.Content, replay.RouteArtifact.Content), "wall clock or observation order changed artifact")
 	request.RuntimeSnapshot.Releases[0].Status = model.EdgeRouteStatusUnavailable
 	fallback, err := Compile(request)
 	mustNoErr(t, err)
 	routes = compiledReleaseRoutes(t, fallback)
-	if len(routes[0].Upstreams) != 1 || routes[0].Upstreams[0].ReleaseID != "stable" || routes[0].Upstreams[0].Weight != 100 {
-		t.Fatalf("bad fallback: %+v", routes)
-	}
-	if ready.Lineage.IntentDigest != fallback.Lineage.IntentDigest || ready.Lineage.PolicyDigest != fallback.Lineage.PolicyDigest || ready.Lineage.InputSnapshotDigest == fallback.Lineage.InputSnapshotDigest {
-		t.Fatal("availability leaked into intent/policy or was absent from fact digest")
-	}
+	testkit.Requiref(t, !(len(routes[0].Upstreams) != 1 || routes[0].Upstreams[0].ReleaseID != "stable" || routes[0].Upstreams[0].Weight != 100), "bad fallback: %+v", routes)
+	testkit.Require(t, !(ready.Lineage.IntentDigest != fallback.Lineage.IntentDigest || ready.Lineage.PolicyDigest != fallback.Lineage.PolicyDigest || ready.Lineage.InputSnapshotDigest == fallback.Lineage.InputSnapshotDigest), "availability leaked into intent/policy or was absent from fact digest")
 	request.Policy.TrafficConstraints[0].StableWeight, request.Policy.TrafficConstraints[0].CandidateWeight = 0, 100
 	fallback, err = Compile(request)
-	if err != nil || compiledReleaseRoutes(t, fallback)[0].Upstreams[0].Weight != 100 {
-		t.Fatal("100% candidate failed to use verified stable fallback", err)
-	}
+	testkit.Require(t, !(err != nil || compiledReleaseRoutes(t, fallback)[0].Upstreams[0].Weight != 100), "100% candidate failed to use verified stable fallback", err)
 }
 
 func TestReleaseCompilerRejectsUntrustedOrAmbiguousInputs(t *testing.T) {
@@ -134,9 +121,7 @@ func TestReleaseCompilerHonorsDisableAndMode(t *testing.T) {
 		compiled, err := Compile(r)
 		mustNoErr(t, err)
 		upstreams := compiledReleaseRoutes(t, compiled)[0].Upstreams
-		if len(upstreams) != 1 || upstreams[0].Weight != 100 {
-			t.Fatalf("mode %s: %+v", mode, upstreams)
-		}
+		testkit.Requiref(t, !(len(upstreams) != 1 || upstreams[0].Weight != 100), "mode %s: %+v", mode, upstreams)
 	}
 	for _, mutate := range []func(*CompileRequest){
 		func(r *CompileRequest) { r.Intent.Routes[0].Enabled = false },
@@ -149,8 +134,6 @@ func TestReleaseCompilerHonorsDisableAndMode(t *testing.T) {
 		mutate(&r)
 		compiled, err := Compile(r)
 		mustNoErr(t, err)
-		if len(compiledReleaseRoutes(t, compiled)[0].Upstreams) != 0 {
-			t.Fatal("release revived disabled or unavailable route")
-		}
+		testkit.Require(t, len(compiledReleaseRoutes(t, compiled)[0].Upstreams) == 0, "release revived disabled or unavailable route")
 	}
 }

@@ -23,6 +23,7 @@ import (
 
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 // Recovery tests use loopback origins, real filesystem calls and synthetic bodies.
@@ -98,9 +99,7 @@ func recoverySummary(t *testing.T, l *recoveryLog) map[string]any {
 func recoveryNoReservation(t *testing.T, s *Service) {
 	t.Helper()
 	_, used, active := s.bodyBuffer.stats()
-	if used != 0 || active != 0 {
-		t.Fatalf("reservation leaked: used=%d active=%d", used, active)
-	}
+	testkit.Requiref(t, !(used != 0 || active != 0), "reservation leaked: used=%d active=%d", used, active)
 	if es, err := os.ReadDir(s.Config.RequestBodyBufferPath); err == nil && len(es) > 0 {
 		t.Fatalf("buffer files remain: %v", es)
 	}
@@ -136,13 +135,9 @@ func TestBodyBufferRecoveryAdmissionMatrix(t *testing.T) {
 			var hits atomic.Int64
 			origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				hits.Add(1)
-				if r.Header.Get("Authorization") != "Bearer synthetic-credential" || r.Header.Get("Idempotency-Key") != "synthetic-idempotency-key" {
-					t.Error("application headers changed")
-				}
+				testkit.Check(t, !(r.Header.Get("Authorization") != "Bearer synthetic-credential" || r.Header.Get("Idempotency-Key") != "synthetic-idempotency-key"), "application headers changed")
 				if tc.mode == "auth" {
-					if r.Close {
-						t.Error("edge sent Connection: close on an upload")
-					}
+					testkit.Check(t, !r.Close, "edge sent Connection: close on an upload")
 					http.Error(w, "unauthorized", 401)
 					return
 				}
@@ -187,13 +182,9 @@ func TestBodyBufferRecoveryAdmissionMatrix(t *testing.T) {
 				if tc.mode == "missing" {
 					wantReason = "filesystem_stat_failed"
 				}
-				if fact["request_body_buffer_stream_fallback"] != true || fact["request_body_buffer_reason"] != wantReason || fact["platform_error_class"] != "" {
-					t.Fatalf("recovery facts=%v", fact)
-				}
+				testkit.Requiref(t, !(fact["request_body_buffer_stream_fallback"] != true || fact["request_body_buffer_reason"] != wantReason || fact["platform_error_class"] != ""), "recovery facts=%v", fact)
 				snapshot, ok := fact["request_body_buffer_budget_snapshot"].(map[string]any)
-				if !ok || snapshot["budget_bytes"] != float64(0) || snapshot["used_bytes"] != float64(0) || snapshot["active_requests"] != float64(0) {
-					t.Fatalf("snapshot=%v", snapshot)
-				}
+				testkit.Requiref(t, !(!ok || snapshot["budget_bytes"] != float64(0) || snapshot["used_bytes"] != float64(0) || snapshot["active_requests"] != float64(0)), "snapshot=%v", snapshot)
 				if tc.mode == "missing" {
 					if _, known := snapshot["available_bytes"]; known {
 						t.Fatal("unknown available fabricated")
@@ -223,14 +214,10 @@ func TestBodyBufferRecoveryRetryAndRecovery(t *testing.T) {
 		r, _ := recoveryRequest([]byte(`{"input":"x"}`), "text/event-stream", "application/json")
 		w := httptest.NewRecorder()
 		s.ProxyHandler().ServeHTTP(w, r)
-		if w.Code != 204 {
-			t.Fatalf("attempt %d status=%d", i, w.Code)
-		}
+		testkit.Requiref(t, w.Code == 204, "attempt %d status=%d", i, w.Code)
 		recoveryNoReservation(t, s)
 	}
-	if hits.Load() != 30 {
-		t.Fatal("streaming recovery lost requests")
-	}
+	testkit.Require(t, hits.Load() == 30, "streaming recovery lost requests")
 	// Change only local test resource configuration, not code or live nodes.
 	s.bodyBuffer.mu.Lock()
 	s.bodyBuffer.reserveBytes = 0
@@ -258,12 +245,8 @@ func TestBodyBufferRecoveryConcurrentBudget(t *testing.T) {
 	w := httptest.NewRecorder()
 	s.ProxyHandler().ServeHTTP(w, r)
 	fact := recoverySummary(t, l)
-	if w.Code != 204 || fact["request_body_buffer_reason"] != "budget_in_use" {
-		t.Fatalf("status=%d fact=%v", w.Code, fact)
-	}
-	if s.bodyBuffer.usedBytes() != 96<<10 {
-		t.Fatal("recovery released another request reservation")
-	}
+	testkit.Requiref(t, !(w.Code != 204 || fact["request_body_buffer_reason"] != "budget_in_use"), "status=%d fact=%v", w.Code, fact)
+	testkit.Require(t, s.bodyBuffer.usedBytes() == 96<<10, "recovery released another request reservation")
 	reservation.release()
 	reservation.release()
 	recoveryNoReservation(t, s)
@@ -272,9 +255,7 @@ func TestBodyBufferRecoveryConcurrentBudget(t *testing.T) {
 func TestBodyBufferRecoveryEnvDisableIsSupported(t *testing.T) {
 	t.Setenv("FUGUE_EDGE_REQUEST_BODY_BUFFER_MAX_BYTES", "0")
 	cfg := config.EdgeFromEnv()
-	if cfg.RequestBodyBufferMaxBytes != 0 {
-		t.Fatalf("env zero overwritten: %d", cfg.RequestBodyBufferMaxBytes)
-	}
+	testkit.Requiref(t, cfg.RequestBodyBufferMaxBytes == 0, "env zero overwritten: %d", cfg.RequestBodyBufferMaxBytes)
 	t.Log("RESULT existing environment loader accepts MAX_BYTES=0 as disabled spooling")
 }
 
@@ -289,9 +270,7 @@ func TestBodyBufferRecoveryStreamingStartsBeforeUploadCompletes(t *testing.T) {
 		}
 		close(first)
 		rest, e := io.ReadAll(r.Body)
-		if e != nil {
-			t.Error(e)
-		}
+		testkit.Check(t, e == nil, e)
 		received <- string(append(b, rest...))
 		w.WriteHeader(204)
 	}))
@@ -356,9 +335,7 @@ func TestBodyBufferRecoveryEOFWhenResponseFlushClosesInput(t *testing.T) {
 			buf := make([]byte, tc.read)
 			_, err = io.ReadFull(req.Body, buf)
 			if tc.want == io.ErrUnexpectedEOF {
-				if err != tc.want {
-					t.Fatalf("short body error = %v", err)
-				}
+				testkit.Requiref(t, err == tc.want, "short body error = %v", err)
 				inbound.Close()
 				return
 			}
@@ -413,20 +390,14 @@ func TestBodyBufferRecoverySSEFlushesBeforeOriginFinishes(t *testing.T) {
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Accept", "text/event-stream")
 	resp, e := edge.Client().Do(r)
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	defer resp.Body.Close()
 	br := bufio.NewReader(resp.Body)
 	line, e := br.ReadString('\n')
-	if e != nil || line != "data: first\n" {
-		t.Fatalf("first SSE line=%q error=%v", line, e)
-	}
+	testkit.Requiref(t, !(e != nil || line != "data: first\n"), "first SSE line=%q error=%v", line, e)
 	unblock()
 	rest, e := io.ReadAll(br)
-	if e != nil || !strings.Contains(string(rest), "data: last") {
-		t.Fatalf("rest=%q error=%v", rest, e)
-	}
+	testkit.Requiref(t, !(e != nil || !strings.Contains(string(rest), "data: last")), "rest=%q error=%v", rest, e)
 	t.Log("RESULT client received first SSE event before origin response completed")
 }
 
@@ -455,9 +426,7 @@ func TestBodyBufferRecoveryStreamingKeepsExplicitLimits(t *testing.T) {
 				t.Fatalf("status=%d hits=%d bytes=%d", w.Code, hits.Load(), received.Load())
 			}
 			guard := s.edgeRequestBodyPolicyGuard("app_recovery", recoveryPolicy(4))
-			if len(guard.slots) != 0 {
-				t.Fatal("policy slot leaked")
-			}
+			testkit.Require(t, len(guard.slots) == 0, "policy slot leaked")
 			t.Logf("RESULT status=413 explicit max=4 unknown_length=%t", unknown)
 		})
 	}
@@ -482,9 +451,7 @@ func TestBodyBufferRecoveryStreamingHasNoImplicitSizeCap(t *testing.T) {
 		if spool {
 			want = 413
 		}
-		if w.Code != want {
-			t.Fatalf("spool=%t status=%d", spool, w.Code)
-		}
+		testkit.Requiref(t, w.Code == want, "spool=%t status=%d", spool, w.Code)
 		t.Logf("RESULT spool=%t policy=none body=64KiB previous_buffer_cap=32KiB status=%d", spool, w.Code)
 	}
 }
@@ -533,16 +500,12 @@ func TestBodyBufferRecoveryStreamingConcurrencyAndCancellation(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("cancel did not return")
 	}
-	if len(s.edgeRequestBodyPolicyGuard("app_recovery", p).slots) != 0 {
-		t.Fatal("cancellation leaked policy slot")
-	}
+	testkit.Require(t, len(s.edgeRequestBodyPolicyGuard("app_recovery", p).slots) == 0, "cancellation leaked policy slot")
 	unblock()
 	r3, _ := recoveryRequest([]byte(`{}`), "text/event-stream", "application/json")
 	w3 := httptest.NewRecorder()
 	s.ProxyHandler().ServeHTTP(w3, r3)
-	if w3.Code != 204 {
-		t.Fatalf("after cancel=%d", w3.Code)
-	}
+	testkit.Requiref(t, w3.Code == 204, "after cancel=%d", w3.Code)
 	recoveryNoReservation(t, s)
 	t.Log("RESULT concurrent request=429; canceled request=499; slot released; next request=204")
 }
@@ -557,23 +520,15 @@ func TestBodyBufferRecoveryStreamingUploadTimeout(t *testing.T) {
 	edge := httptest.NewServer(s.ProxyHandler())
 	defer edge.Close()
 	conn, e := net.DialTimeout("tcp", strings.TrimPrefix(edge.URL, "http://"), time.Second)
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	defer conn.Close()
 	conn.SetDeadline(time.Now().Add(4 * time.Second))
 	fmt.Fprint(conn, "POST /v1/tasks HTTP/1.1\r\nHost: app.example.test\r\nTransfer-Encoding: chunked\r\nContent-Type: application/json\r\nAccept: text/event-stream\r\nConnection: close\r\n\r\n1\r\nx\r\n")
 	resp, e := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: "POST"})
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	resp.Body.Close()
-	if resp.StatusCode != 408 {
-		t.Fatalf("timeout status=%d", resp.StatusCode)
-	}
-	if len(s.edgeRequestBodyPolicyGuard("app_recovery", p).slots) != 0 {
-		t.Fatal("timeout leaked policy slot")
-	}
+	testkit.Requiref(t, resp.StatusCode == 408, "timeout status=%d", resp.StatusCode)
+	testkit.Require(t, len(s.edgeRequestBodyPolicyGuard("app_recovery", p).slots) == 0, "timeout leaked policy slot")
 	t.Log("RESULT stalled SSE JSON upload returned 408 with explicit one-second policy")
 }
 
@@ -582,9 +537,7 @@ func TestBodyBufferRecoverySSEPostNeverUsesPeerFallback(t *testing.T) {
 	s, _ := recoveryService(t, cfg, "http://127.0.0.1:1")
 	r, _ := recoveryRequest([]byte(`{}`), "text/event-stream", "application/json")
 	for _, buffered := range []bool{false, true} {
-		if s.peerFallbackAllowed(r, edgeProxyObservation{SSE: true, Streaming: true, Upload: true, RequestBodyBuffered: buffered}) {
-			t.Fatal("SSE POST became eligible for replay")
-		}
+		testkit.Require(t, !s.peerFallbackAllowed(r, edgeProxyObservation{SSE: true, Streaming: true, Upload: true, RequestBodyBuffered: buffered}), "SSE POST became eligible for replay")
 	}
 	t.Log("RESULT peer fallback is forbidden for SSE/upload POST both before and after spooling")
 }
@@ -616,9 +569,7 @@ func TestBodyBufferRecoveryOriginFailureDoesNotReplayPost(t *testing.T) {
 			if w.Code != 502 || hits.Load() != 1 {
 				t.Fatalf("status=%d origin_hits=%d", w.Code, hits.Load())
 			}
-			if recoverySummary(t, l)["peer_fallback"] != false {
-				t.Fatal("POST replayed to peer")
-			}
+			testkit.Require(t, recoverySummary(t, l)["peer_fallback"] == false, "POST replayed to peer")
 			recoveryNoReservation(t, s)
 			t.Logf("RESULT spool=%t origin closes after consuming POST: 502, one origin hit, no peer fallback, no reservation leak", spool)
 		})
@@ -646,9 +597,7 @@ func TestBodyBufferRecoveryBufferedFailureCleanup(t *testing.T) {
 			}
 			w := httptest.NewRecorder()
 			s.ProxyHandler().ServeHTTP(w, r)
-			if w.Code != 499 {
-				t.Fatalf("status=%d", w.Code)
-			}
+			testkit.Requiref(t, w.Code == 499, "status=%d", w.Code)
 			recoveryNoReservation(t, s)
 			t.Logf("RESULT buffered cancelled=%t returns 499 and releases all reservation/temp files", cancelled)
 		})

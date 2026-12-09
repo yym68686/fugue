@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/edgequality"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestLastValidQualityLoadsOriginalComparisonAfterLongCollectorGap(t *testing.T) {
@@ -22,9 +23,7 @@ func TestLastValidQualityLoadsOriginalComparisonAfterLongCollectorGap(t *testing
 	current := receipt.Snapshot
 	current.Policy, current.CapturedAt = edgequality.DefaultLastValidPolicy(), current.CapturedAt.Add(365*24*time.Hour)
 	s.bindHistoricalQualityEvidence(ctx, &current, "dns-a")
-	if current.HistoricalEvidence == nil || current.HistoricalEvidence.Receipt.Digest != receipt.Digest || !current.HistoricalEvidence.Selection.CapturedAt.Equal(selection.CapturedAt) {
-		t.Fatal("last valid comparison expired or its clock was renewed")
-	}
+	testkit.Require(t, !(current.HistoricalEvidence == nil || current.HistoricalEvidence.Receipt.Digest != receipt.Digest || !current.HistoricalEvidence.Selection.CapturedAt.Equal(selection.CapturedAt)), "last valid comparison expired or its clock was renewed")
 	projection := platformIntentProjectionResponse{RuntimeSnapshot: platformconfig.RuntimeSnapshot{DNSSelections: []platformconfig.DNSSelectionObservation{{NodeID: fact.NodeID, Hostname: fact.Hostname, Type: fact.Type}}}}
 	if err := s.carryPreparedHistoricalQuality(ctx, &projection, map[string]bool{fact.NodeID + "\x00" + fact.Hostname: true}); err != nil || len(projection.RuntimeSnapshot.DNSSelections[0].RetainedPhysicalEvidence) == 0 {
 		t.Fatal("availability fallback lost last valid comparison", err)

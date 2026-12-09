@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/edgequality"
+	"fugue/internal/testkit"
 )
 
 func TestPassiveFleetKeepsCompleteHistoricalTierWhenCurrentEvidenceConflicts(t *testing.T) {
@@ -22,21 +23,15 @@ func TestPassiveFleetKeepsCompleteHistoricalTierWhenCurrentEvidenceConflicts(t *
 	resolve := func(netip.Prefix) uint32 { return 15169 }
 	qualified := []edgequality.PassiveASNComparison{pair(a, b, "a"), pair(b, c, "b")}
 	live, effective, snapshot, fallback := SelectFleet(now, 4, endpoints, nil, qualified, time.Time{}, nil, nil, FleetSnapshot{}, resolve)
-	if !fallback.IsZero() || snapshot.At != now || len(live) != 3 || effective[2].Tier != 3 {
-		t.Fatalf("complete live rank did not enter history: %+v %+v %v", effective, snapshot, fallback)
-	}
+	testkit.Requiref(t, !(!fallback.IsZero() || snapshot.At != now || len(live) != 3 || effective[2].Tier != 3), "complete live rank did not enter history: %+v %+v %v", effective, snapshot, fallback)
 	data, err := json.Marshal(State{FleetSnapshots: map[int]FleetSnapshot{4: snapshot}})
 	var restored State
-	if err != nil || json.Unmarshal(data, &restored) != nil {
-		t.Fatalf("snapshot is not durable: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || json.Unmarshal(data, &restored) != nil), "snapshot is not durable: %v", err)
 	conflict := []edgequality.PassiveASNComparison{pair(a, b, ""), pair(b, c, "c")}
 	later := now.Add(72 * time.Hour)
 	live, effective, snapshot, fallback = SelectFleet(later, 4, endpoints, nil, conflict, time.Time{}, nil, nil, restored.FleetSnapshots[4], resolve)
-	if live[0].Tier != 0 || live[0].Basis != "insufficient_aggregate_evidence" || effective[0].Tier != 1 || effective[2].Tier != 3 ||
-		effective[0].Basis != "historical_provisional_matched_asn" || effective[0].EvidenceAt != qualified[0].ObservedAt || fallback != now || snapshot.At != now {
-		t.Fatalf("did not keep the actual prior tiers with separate conflict status: live=%+v effective=%+v fallback=%v", live, effective, fallback)
-	}
+	testkit.Requiref(t, !(live[0].Tier != 0 || live[0].Basis != "insufficient_aggregate_evidence" || effective[0].Tier != 1 || effective[2].Tier != 3 ||
+		effective[0].Basis != "historical_provisional_matched_asn" || effective[0].EvidenceAt != qualified[0].ObservedAt || fallback != now || snapshot.At != now), "did not keep the actual prior tiers with separate conflict status: live=%+v effective=%+v fallback=%v", live, effective, fallback)
 	if _, effective, _, fallback = SelectFleet(later, 4, endpoints, nil, conflict, time.Time{}, nil, nil, snapshot, func(netip.Prefix) uint32 { return 15170 }); !fallback.IsZero() || effective[0].Tier != 0 {
 		t.Fatal("reused the rank after its ASN attribution changed")
 	}

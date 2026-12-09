@@ -12,6 +12,7 @@ import (
 
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestOrphanManifestAdoptionProtectedReconciliation(t *testing.T) {
@@ -124,9 +125,7 @@ func TestOrphanManifestAdoptionProtectedReconciliation(t *testing.T) {
 			preview, err := s.inspectOrphanManifestAdoption(context.Background(), request)
 			mustNoErr(t, err)
 			wantEligible := mode == "safe" || mode == "legacy" || strings.Contains(mode, "changed") || mode == "changed-before-insert"
-			if preview.CanAdopt != wantEligible {
-				t.Fatalf("preview=%+v", preview)
-			}
+			testkit.Requiref(t, preview.CanAdopt == wantEligible, "preview=%+v", preview)
 			if mode != "existing-artifact" {
 				if exists, _ := db.BackupArtifactExistsForRun(runID); exists {
 					t.Fatal("preview created artifact")
@@ -140,24 +139,16 @@ func TestOrphanManifestAdoptionProtectedReconciliation(t *testing.T) {
 			rec := httptest.NewRecorder()
 			s.Handler().ServeHTTP(rec, req)
 			if mode == "safe" || mode == "legacy" {
-				if rec.Code != 200 {
-					t.Fatalf("status=%d %s", rec.Code, rec.Body)
-				}
+				testkit.Requiref(t, rec.Code == 200, "status=%d %s", rec.Code, rec.Body)
 				var response struct {
 					Adoption orphanManifestAdoptResult `json:"adoption"`
 				}
 				mustNoErr(t, json.Unmarshal(rec.Body.Bytes(), &response))
 				artifact, err := db.GetBackupArtifact(response.Adoption.ArtifactID, "", true)
-				if err != nil || !artifact.Protected || artifact.AppID != "" || artifact.Manifest.Metadata["restore_verification"] != "not_run" {
-					t.Fatalf("artifact=%+v err=%v", artifact, err)
-				}
-				if artifact.PolicyID != run.PolicyID || artifact.Manifest.Metadata["longhorn_namespace"] != "longhorn-system" {
-					t.Fatalf("legacy ownership was not reconciled: %+v", artifact)
-				}
+				testkit.Requiref(t, !(err != nil || !artifact.Protected || artifact.AppID != "" || artifact.Manifest.Metadata["restore_verification"] != "not_run"), "artifact=%+v err=%v", artifact, err)
+				testkit.Requiref(t, !(artifact.PolicyID != run.PolicyID || artifact.Manifest.Metadata["longhorn_namespace"] != "longhorn-system"), "legacy ownership was not reconciled: %+v", artifact)
 				updated, _ := db.GetBackupRun(runID, "", true)
-				if updated.Status != run.Status || updated.ErrorMessage != run.ErrorMessage || updated.ArtifactCount != 1 {
-					t.Fatalf("run history rewritten: %+v", updated)
-				}
+				testkit.Requiref(t, !(updated.Status != run.Status || updated.ErrorMessage != run.ErrorMessage || updated.ArtifactCount != 1), "run history rewritten: %+v", updated)
 				if _, err := db.MarkBackupArtifactDeleted(artifact.ID, "", true); err == nil {
 					t.Fatal("protected artifact was deletable")
 				}
@@ -170,9 +161,7 @@ func TestOrphanManifestAdoptionProtectedReconciliation(t *testing.T) {
 			} else if rec.Code != 409 {
 				t.Fatalf("unsafe mode %s status=%d %s", mode, rec.Code, rec.Body)
 			}
-			if providerWrites != 0 {
-				t.Fatal("reconciliation modified provider objects")
-			}
+			testkit.Require(t, providerWrites == 0, "reconciliation modified provider objects")
 		})
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestPostgresNodeMatchesAnyPlacement(t *testing.T) {
@@ -41,9 +42,7 @@ func TestPostgresNodeMatchesAnyPlacement(t *testing.T) {
 			}
 		})
 	}
-	if postgresNodeMatchesAnyPlacement(nil, []runtimepkg.SchedulingConstraints{{}}) {
-		t.Fatal("an unconstrained placement cannot prove source protection")
-	}
+	testkit.Require(t, !postgresNodeMatchesAnyPlacement(nil, []runtimepkg.SchedulingConstraints{{}}), "an unconstrained placement cannot prove source protection")
 }
 
 func TestPostgresMigrationPreflightAndRollbackRequireLiveService(t *testing.T) {
@@ -114,17 +113,11 @@ func TestPostgresMigrationPreflightAndRollbackRequireLiveService(t *testing.T) {
 			if test.want == "" && err != nil || test.want != "" && (err == nil || !strings.Contains(err.Error(), test.want)) {
 				t.Fatalf("preflight error=%v, want %q", err, test.want)
 			}
-			if writes.Load() != 0 {
-				t.Fatal("preflight mutated the source")
-			}
+			testkit.Require(t, writes.Load() == 0, "preflight mutated the source")
 			localized := databaseLocalizeStagePostgresSpec(&postgres, source.ID, target.ID, "destination")
 			err = svc.validateManagedPostgresStage(context.Background(), client, app, namespace, postgres.ServiceName, &localized, postgres, true)
-			if (err == nil) != (test.endpoint && test.sqlErr == nil) {
-				t.Fatalf("localization preflight=%v", err)
-			}
-			if err == nil && (localized.Instances < 2 || !localized.PrimaryPlacementPendingRebalance || localized.SynchronousReplicas != 0) {
-				t.Fatalf("localization did not independently prepare held destination: %+v", localized)
-			}
+			testkit.Requiref(t, (err == nil) == (test.endpoint && test.sqlErr == nil), "localization preflight=%v", err)
+			testkit.Requiref(t, !(err == nil && (localized.Instances < 2 || !localized.PrimaryPlacementPendingRebalance || localized.SynchronousReplicas != 0)), "localization did not independently prepare held destination: %+v", localized)
 			// A manifest apply cannot make a missing endpoint or failed SQL probe
 			// count as a recovered service.
 			err = svc.verifyManagedPostgresRollback(context.Background(), model.Operation{}, app, &postgres)

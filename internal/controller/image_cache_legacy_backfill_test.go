@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestLegacyDistributedImageManifestForRefsMatchesTaggedDigestReference(t *testing.T) {
@@ -23,9 +24,7 @@ func TestLegacyDistributedImageManifestForRefsMatchesTaggedDigestReference(t *te
 		Present:         true,
 	}
 	group, ok := legacyDistributedImageManifestForRefs([]string{ref}, []model.ImageCacheManifest{manifest})
-	if !ok || group.repo != manifest.Repo || group.digest != digest || len(group.manifests) != 1 {
-		t.Fatalf("expected tagged digest ref to select its physical manifest, got group=%#v ok=%t", group, ok)
-	}
+	testkit.Requiref(t, !(!ok || group.repo != manifest.Repo || group.digest != digest || len(group.manifests) != 1), "expected tagged digest ref to select its physical manifest, got group=%#v ok=%t", group, ok)
 }
 
 func TestReconcileLegacyDistributedImageMetadataBackfillsCurrentPhysicalImage(t *testing.T) {
@@ -84,34 +83,24 @@ func TestReconcileLegacyDistributedImageMetadataBackfillsCurrentPhysicalImage(t 
 	mustNoErr(t, svc.reconcileLegacyDistributedImageMetadata(context.Background()))
 	firstPassImages, err := stateStore.ListImages(model.ImageFilter{TenantID: tenant.ID, AppID: app.ID})
 	mustNoErr(t, err)
-	if len(firstPassImages) != 1 {
-		t.Fatalf("unexpected first-pass images: %+v", firstPassImages)
-	}
+	testkit.Requiref(t, len(firstPassImages) == 1, "unexpected first-pass images: %+v", firstPassImages)
 	mustNoErr(t, svc.reconcileLegacyDistributedImageMetadata(context.Background()))
 
 	images, err := stateStore.ListImages(model.ImageFilter{TenantID: tenant.ID, AppID: app.ID})
 	mustNoErr(t, err)
-	if len(images) != 1 || images[0].CanonicalDigest != digest || images[0].LifecycleState != model.ImageLifecycleAvailable {
-		t.Fatalf("unexpected backfilled images: %+v", images)
-	}
+	testkit.Requiref(t, !(len(images) != 1 || images[0].CanonicalDigest != digest || images[0].LifecycleState != model.ImageLifecycleAvailable), "unexpected backfilled images: %+v", images)
 	if !images[0].UpdatedAt.Equal(firstPassImages[0].UpdatedAt) {
 		t.Fatalf("complete metadata should not be rewritten: first=%s second=%s", firstPassImages[0].UpdatedAt, images[0].UpdatedAt)
 	}
 	aliases, err := stateStore.ListImageAliases(model.ImageAliasFilter{ImageID: images[0].ID, TenantID: tenant.ID})
 	mustNoErr(t, err)
-	if !legacyBackfillHasAlias(aliases, managedRef) || !legacyBackfillHasAlias(aliases, runtimeRef) {
-		t.Fatalf("expected managed and runtime aliases, got %+v", aliases)
-	}
+	testkit.Requiref(t, !(!legacyBackfillHasAlias(aliases, managedRef) || !legacyBackfillHasAlias(aliases, runtimeRef)), "expected managed and runtime aliases, got %+v", aliases)
 	pins, err := stateStore.ListImagePins(model.ImagePinFilter{ImageID: images[0].ID, TenantID: tenant.ID, AppID: app.ID})
 	mustNoErr(t, err)
-	if len(pins) != 1 || pins[0].Reason != model.ImagePinReasonCurrentDeploy {
-		t.Fatalf("unexpected current image pins: %+v", pins)
-	}
+	testkit.Requiref(t, !(len(pins) != 1 || pins[0].Reason != model.ImagePinReasonCurrentDeploy), "unexpected current image pins: %+v", pins)
 	replicas, err := stateStore.ListImageReplicas(model.ImageReplicaFilter{ImageID: images[0].ID, TenantID: tenant.ID})
 	mustNoErr(t, err)
-	if len(replicas) != 1 || replicas[0].ClusterNodeName != "worker-1" || replicas[0].Status != model.ImageReplicaStatusPresent {
-		t.Fatalf("unexpected backfilled replicas: %+v", replicas)
-	}
+	testkit.Requiref(t, !(len(replicas) != 1 || replicas[0].ClusterNodeName != "worker-1" || replicas[0].Status != model.ImageReplicaStatusPresent), "unexpected backfilled replicas: %+v", replicas)
 	locations, err := stateStore.ListImageLocations(model.ImageLocationFilter{
 		TenantID: tenant.ID,
 		ImageRef: images[0].ImageRef,
@@ -119,9 +108,7 @@ func TestReconcileLegacyDistributedImageMetadataBackfillsCurrentPhysicalImage(t 
 		Status:   model.ImageLocationStatusPresent,
 	})
 	mustNoErr(t, err)
-	if len(locations) != 1 || locations[0].ClusterNodeName != "worker-1" || locations[0].LastSeenAt == nil || !locations[0].LastSeenAt.Equal(now) {
-		t.Fatalf("unexpected backfilled image locations: %+v", locations)
-	}
+	testkit.Requiref(t, !(len(locations) != 1 || locations[0].ClusterNodeName != "worker-1" || locations[0].LastSeenAt == nil || !locations[0].LastSeenAt.Equal(now)), "unexpected backfilled image locations: %+v", locations)
 }
 
 func TestReconcileLegacyDistributedImageMetadataRepairsLostImageFromFreshPhysicalInventory(t *testing.T) {
@@ -220,18 +207,14 @@ func TestReconcileLegacyDistributedImageMetadataRepairsLostImageFromFreshPhysica
 
 	images, err := stateStore.ListImages(model.ImageFilter{TenantID: tenant.ID, AppID: app.ID})
 	mustNoErr(t, err)
-	if len(images) != 1 || images[0].ID != image.ID {
-		t.Fatalf("repair must update the existing image without duplicating it: %+v", images)
-	}
+	testkit.Requiref(t, !(len(images) != 1 || images[0].ID != image.ID), "repair must update the existing image without duplicating it: %+v", images)
 	if images[0].LifecycleState != model.ImageLifecycleAvailable || images[0].SourceOperationID != "op_original" {
 		t.Fatalf("repair must restore availability while preserving provenance: %+v", images[0])
 	}
 
 	replicas, err := stateStore.ListImageReplicas(model.ImageReplicaFilter{ImageID: image.ID, TenantID: tenant.ID})
 	mustNoErr(t, err)
-	if len(replicas) != 1 || replicas[0].ID != staleReplica.ID || replicas[0].Status != model.ImageReplicaStatusPresent {
-		t.Fatalf("repair must refresh the existing physical replica: %+v", replicas)
-	}
+	testkit.Requiref(t, !(len(replicas) != 1 || replicas[0].ID != staleReplica.ID || replicas[0].Status != model.ImageReplicaStatusPresent), "repair must refresh the existing physical replica: %+v", replicas)
 	if replicas[0].LastVerifiedAt == nil || !replicas[0].LastVerifiedAt.Equal(now) ||
 		replicas[0].LeaseExpiresAt == nil || !replicas[0].LeaseExpiresAt.Equal(now.Add(2*time.Hour)) ||
 		replicas[0].LastError != "" {
@@ -240,9 +223,7 @@ func TestReconcileLegacyDistributedImageMetadataRepairsLostImageFromFreshPhysica
 
 	aliases, err := stateStore.ListImageAliases(model.ImageAliasFilter{ImageID: image.ID, TenantID: tenant.ID})
 	mustNoErr(t, err)
-	if !legacyBackfillHasAlias(aliases, managedRef) || !legacyBackfillHasAlias(aliases, runtimeRef) {
-		t.Fatalf("repair must restore current managed and runtime aliases: %+v", aliases)
-	}
+	testkit.Requiref(t, !(!legacyBackfillHasAlias(aliases, managedRef) || !legacyBackfillHasAlias(aliases, runtimeRef)), "repair must restore current managed and runtime aliases: %+v", aliases)
 	pins, err := stateStore.ListImagePins(model.ImagePinFilter{
 		ImageID:  image.ID,
 		TenantID: tenant.ID,
@@ -250,9 +231,7 @@ func TestReconcileLegacyDistributedImageMetadataRepairsLostImageFromFreshPhysica
 		Reason:   model.ImagePinReasonCurrentDeploy,
 	})
 	mustNoErr(t, err)
-	if len(pins) != 1 || pins[0].MinReplicas != 1 {
-		t.Fatalf("repair must restore the current-deploy pin: %+v", pins)
-	}
+	testkit.Requiref(t, !(len(pins) != 1 || pins[0].MinReplicas != 1), "repair must restore the current-deploy pin: %+v", pins)
 	locations, err := stateStore.ListImageLocations(model.ImageLocationFilter{
 		TenantID: tenant.ID,
 		ImageRef: images[0].ImageRef,
@@ -260,10 +239,8 @@ func TestReconcileLegacyDistributedImageMetadataRepairsLostImageFromFreshPhysica
 		Status:   model.ImageLocationStatusPresent,
 	})
 	mustNoErr(t, err)
-	if len(locations) != 1 || locations[0].ClusterNodeName != "worker-1" ||
-		locations[0].LastSeenAt == nil || !locations[0].LastSeenAt.Equal(now) {
-		t.Fatalf("repair must materialize fresh digest-bound location evidence: %+v", locations)
-	}
+	testkit.Requiref(t, !(len(locations) != 1 || locations[0].ClusterNodeName != "worker-1" ||
+		locations[0].LastSeenAt == nil || !locations[0].LastSeenAt.Equal(now)), "repair must materialize fresh digest-bound location evidence: %+v", locations)
 }
 
 func TestLegacyDistributedImageManifestForRefsRejectsDigestOnlyEvidence(t *testing.T) {
@@ -287,9 +264,7 @@ func TestLegacyDistributedImageManifestForRefsRejectsDigestOnlyEvidence(t *testi
 		"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
 	}
 	group, ok := legacyDistributedImageManifestForRefs([]string{ref}, []model.ImageCacheManifest{manifest})
-	if !ok || group.digest != digest || len(group.manifests) != 1 {
-		t.Fatalf("complete manifest graph should remain eligible for repair: ok=%t group=%+v", ok, group)
-	}
+	testkit.Requiref(t, !(!ok || group.digest != digest || len(group.manifests) != 1), "complete manifest graph should remain eligible for repair: ok=%t group=%+v", ok, group)
 }
 
 func legacyBackfillHasAlias(aliases []model.ImageAlias, want string) bool {

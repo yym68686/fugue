@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/declarativerelease"
 	"fugue/internal/releaseguardian"
+	"fugue/internal/testkit"
 )
 
 type deploymentRecoveryObserver struct {
@@ -37,13 +38,9 @@ func (o deploymentRecoveryObserver) VerifyOwnershipConverged(context.Context, de
 func TestVerifyCommittedDeploymentRequiresExactSuccessorAndFreshOwnership(t *testing.T) {
 	files, terminal, release := monitorBundleFixture(t)
 	plan, err := declarativerelease.DecodePlan(bytes.NewReader(files["release-plan.json"]))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	prepared, err := declarativerelease.DecodeRecordedExecutionPlan(bytes.NewReader(files["execution-plan.json"]), plan, files["forward.json"], files["lkg.json"])
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	for _, name := range []string{"exact", "reviewed retirement", "retirement without proof", "retirement rejected", "third generation", "recreated", "other generation", "partial", "ownership drift", "resource drift", "prepared resource replaced"} {
 		t.Run(name, func(t *testing.T) {
 			final := terminal.Final
@@ -91,9 +88,7 @@ func TestVerifyCommittedDeploymentRequiresExactSuccessorAndFreshOwnership(t *tes
 				cluster = deploymentRetirementObserver{deploymentRecoveryObserver: observer, retirement: proof}
 			}
 			err := verifyCommittedDeployment(t.Context(), cluster, release, prepared, final, files["forward.json"], files["lkg.json"])
-			if (err == nil) != (name == "exact" || name == "reviewed retirement") {
-				t.Fatalf("unexpected successor verification result: %v", err)
-			}
+			testkit.Requiref(t, (err == nil) == (name == "exact" || name == "reviewed retirement"), "unexpected successor verification result: %v", err)
 		})
 	}
 }
@@ -103,9 +98,7 @@ func TestCommittedGuardianCandidateFenceRequiresExactPublishedFailure(t *testing
 	stableDigest := "sha256:" + strings.Repeat("1", 64)
 	candidate, err := releaseguardian.NewReleaseRecord(key, strings.Repeat("2", 40), "sha256:"+strings.Repeat("3", 64),
 		"sha256:"+strings.Repeat("4", 64), stableDigest, "sha256:"+strings.Repeat("5", 64))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	snapshot := releaseguardian.Snapshot{
 		Key: key, Record: candidate, Managed: true, CurrentRecordDigest: stableDigest, LastSuccessfulLKG: stableDigest,
 		Desired: releaseguardian.DesiredRelease{APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.DesiredReleaseKind,
@@ -115,9 +108,7 @@ func TestCommittedGuardianCandidateFenceRequiresExactPublishedFailure(t *testing
 			CurrentRecordDigest: stableDigest, TargetRecordDigest: candidate.RecordDigest, LastSuccessfulLKG: stableDigest,
 			Reason: "lkg-unproven: committed authority receipt was lost", RolloutReceiptDigest: "sha256:" + strings.Repeat("6", 64)},
 	}
-	if !committedGuardianCandidateFenced(snapshot, key, candidate) {
-		t.Fatal("exact committed Guardian failure was rejected")
-	}
+	testkit.Require(t, committedGuardianCandidateFenced(snapshot, key, candidate), "exact committed Guardian failure was rejected")
 
 	for name, mutate := range map[string]func(*releaseguardian.Snapshot, *releaseguardian.ReleaseRecord){
 		"unmanaged": func(value *releaseguardian.Snapshot, _ *releaseguardian.ReleaseRecord) { value.Managed = false },
@@ -151,9 +142,7 @@ func TestCommittedGuardianCandidateFenceRequiresExactPublishedFailure(t *testing
 			status := *snapshot.PreviousStatus
 			value.PreviousStatus = &status
 			mutate(&value, &record)
-			if committedGuardianCandidateFenced(value, key, record) {
-				t.Fatal("drifted committed Guardian failure was accepted")
-			}
+			testkit.Require(t, !committedGuardianCandidateFenced(value, key, record), "drifted committed Guardian failure was accepted")
 		})
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 )
@@ -63,23 +64,15 @@ func FuzzRuntimeSnapshotPhysicalEvidenceV1(f *testing.F) {
 		var out bytes.Buffer
 		writeErr := WriteRuntimeSnapshot(&out, snapshot)
 		if wantErr != nil {
-			if err == nil || writeErr == nil {
-				t.Fatal("invalid evidence accepted")
-			}
+			testkit.Require(t, !(err == nil || writeErr == nil), "invalid evidence accepted")
 		} else {
-			if err != nil || writeErr != nil || !bytes.Equal(got, want) || !bytes.Equal(out.Bytes(), want) {
-				t.Fatal("changed v1 encoding", err, writeErr)
-			}
+			testkit.Require(t, !(err != nil || writeErr != nil || !bytes.Equal(got, want) || !bytes.Equal(out.Bytes(), want)), "changed v1 encoding", err, writeErr)
 			sum := sha256.Sum256(want)
 			digest, err := RuntimeSnapshotDigest(snapshot)
-			if err != nil || digest != "sha256:"+hex.EncodeToString(sum[:]) {
-				t.Fatal("changed v1 digest", err)
-			}
+			testkit.Require(t, !(err != nil || digest != "sha256:"+hex.EncodeToString(sum[:])), "changed v1 digest", err)
 		}
 		fact := snapshot.DNSSelections[0]
-		if !bytes.Equal(beforePhysical, fact.PhysicalEvidence) || !bytes.Equal(beforeRetained, fact.RetainedPhysicalEvidence) {
-			t.Fatal("modified input evidence")
-		}
+		testkit.Require(t, !(!bytes.Equal(beforePhysical, fact.PhysicalEvidence) || !bytes.Equal(beforeRetained, fact.RetainedPhysicalEvidence)), "modified input evidence")
 	})
 }
 
@@ -115,9 +108,7 @@ func TestCanonicalPhysicalEvidenceCacheHitCloneIsolationAndInvalidRejection(t *t
 	}
 	cache.store(canonicalSum, canonicalRaw, canonicalRaw)
 	gotCanonical, ok := cache.lookup(canonicalSum, canonicalRaw)
-	if !ok || !bytes.Equal(gotCanonical, canonicalRaw) {
-		t.Fatalf("expected canonical cache hit, got ok=%v bytes=%q", ok, gotCanonical)
-	}
+	testkit.Requiref(t, !(!ok || !bytes.Equal(gotCanonical, canonicalRaw)), "expected canonical cache hit, got ok=%v bytes=%q", ok, gotCanonical)
 
 	nonCanonicalRaw := json.RawMessage(` { "b" : "ok" , "a" : 1 } `)
 	nonCanonicalSum := sha256.Sum256(nonCanonicalRaw)
@@ -126,36 +117,24 @@ func TestCanonicalPhysicalEvidenceCacheHitCloneIsolationAndInvalidRejection(t *t
 	rewritten[0] = 'X' // Mutating caller slice after store must not poison cache.
 
 	hit1, ok := cache.lookup(nonCanonicalSum, nonCanonicalRaw)
-	if !ok || string(hit1) != `{"a":1,"b":"ok"}` {
-		t.Fatalf("expected rewritten cache hit, got ok=%v bytes=%q", ok, hit1)
-	}
+	testkit.Requiref(t, !(!ok || string(hit1) != `{"a":1,"b":"ok"}`), "expected rewritten cache hit, got ok=%v bytes=%q", ok, hit1)
 	hit1[0] = 'Y' // Mutating returned slice must not poison subsequent lookups.
 	hit2, ok := cache.lookup(nonCanonicalSum, nonCanonicalRaw)
-	if !ok || string(hit2) != `{"a":1,"b":"ok"}` {
-		t.Fatalf("cache returned aliased slice after mutation: ok=%v bytes=%q", ok, hit2)
-	}
+	testkit.Requiref(t, !(!ok || string(hit2) != `{"a":1,"b":"ok"}`), "cache returned aliased slice after mutation: ok=%v bytes=%q", ok, hit2)
 
 	// End-to-end canonicalPhysicalEvidence: canonical hit, non-canonical hit + clone isolation, invalid rejected & uncached.
 	canonicalInput := json.RawMessage(`{"alpha":1,"beta":[true,"cache-test"]}`)
 	got1, err := canonicalPhysicalEvidence(canonicalInput)
-	if err != nil || !bytes.Equal(got1, canonicalInput) {
-		t.Fatalf("first canonicalPhysicalEvidence(canonical) = %q, %v", got1, err)
-	}
+	testkit.Requiref(t, !(err != nil || !bytes.Equal(got1, canonicalInput)), "first canonicalPhysicalEvidence(canonical) = %q, %v", got1, err)
 	got2, err := canonicalPhysicalEvidence(canonicalInput)
-	if err != nil || !bytes.Equal(got2, canonicalInput) {
-		t.Fatalf("second canonicalPhysicalEvidence(canonical) = %q, %v", got2, err)
-	}
+	testkit.Requiref(t, !(err != nil || !bytes.Equal(got2, canonicalInput)), "second canonicalPhysicalEvidence(canonical) = %q, %v", got2, err)
 
 	nonCanonicalInput := json.RawMessage(`{ "beta" : [ true, "cache-test" ], "alpha" : 1 }`)
 	rew1, err := canonicalPhysicalEvidence(nonCanonicalInput)
-	if err != nil || string(rew1) != string(canonicalInput) {
-		t.Fatalf("first canonicalPhysicalEvidence(non-canonical) = %q, %v", rew1, err)
-	}
+	testkit.Requiref(t, !(err != nil || string(rew1) != string(canonicalInput)), "first canonicalPhysicalEvidence(non-canonical) = %q, %v", rew1, err)
 	rew1[0] = 'Z'
 	rew2, err := canonicalPhysicalEvidence(nonCanonicalInput)
-	if err != nil || string(rew2) != string(canonicalInput) {
-		t.Fatalf("second canonicalPhysicalEvidence(non-canonical) = %q, %v", rew2, err)
-	}
+	testkit.Requiref(t, !(err != nil || string(rew2) != string(canonicalInput)), "second canonicalPhysicalEvidence(non-canonical) = %q, %v", rew2, err)
 
 	for _, invalid := range []json.RawMessage{
 		json.RawMessage(`{"a":`),

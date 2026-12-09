@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 )
 
 func TestHistoricalReleaseWorkloadMigration(t *testing.T) {
@@ -111,30 +112,20 @@ func testStoppedHistoricalRetirement(t *testing.T, s *Store, app model.App) {
 						wins++
 					}
 				}
-				if wins != 1 {
-					t.Fatalf("concurrent commits=%d", wins)
-				}
+				testkit.Requiref(t, wins == 1, "concurrent commits=%d", wins)
 				stored, err := s.GetAppRelease(app.TenantID, false, r.ID)
 				mustNoErr(t, err)
-				if (stored.RevisionWorkload != nil) != AppReleaseIsRetired(stored) {
-					t.Fatal("binding visible outside tombstone")
-				}
+				testkit.Require(t, (stored.RevisionWorkload != nil) == AppReleaseIsRetired(stored), "binding visible outside tombstone")
 				return
 			}
 			retired, err := s.AppReleaseRetirement(r.TenantID, r.AppID).RetireStoppedHistorical(ctx, r, stable, policy, op, w)
 			if scenario != "valid" {
-				if err == nil {
-					t.Fatal("unsafe atomic retirement accepted")
-				}
+				testkit.Require(t, err != nil, "unsafe atomic retirement accepted")
 				stored, _ := s.GetAppRelease(app.TenantID, false, r.ID)
-				if stored.RevisionWorkload != nil || AppReleaseIsRetired(stored) {
-					t.Fatal("failed transaction left binding or retired state")
-				}
+				testkit.Require(t, !(stored.RevisionWorkload != nil || AppReleaseIsRetired(stored)), "failed transaction left binding or retired state")
 				return
 			}
-			if err != nil || !AppReleaseIsRetired(retired) || retired.RevisionWorkload == nil || !reflect.DeepEqual(retired.SpecSnapshot, r.SpecSnapshot) {
-				t.Fatal("atomic stopped retirement failed", err)
-			}
+			testkit.Require(t, !(err != nil || !AppReleaseIsRetired(retired) || retired.RevisionWorkload == nil || !reflect.DeepEqual(retired.SpecSnapshot, r.SpecSnapshot)), "atomic stopped retirement failed", err)
 			if _, err = s.UpdateAppRelease(r); err == nil {
 				t.Fatal("old writer resurrected tombstone")
 			}
@@ -197,9 +188,7 @@ func testHistoricalReleaseWorkloadMigration(t *testing.T, s *Store, app model.Ap
 				t.Fatal(err)
 			}
 			op, err = s.GetOperation(op.ID)
-			if err != nil || len(op.ControllerTimingSegments) != 1 {
-				t.Fatal("missing timing facts", err)
-			}
+			testkit.Require(t, !(err != nil || len(op.ControllerTimingSegments) != 1), "missing timing facts", err)
 			if scenario == "missing_promotion" || scenario == "promotion_after_receipt" {
 				r.PromotedAt = nil
 				if scenario == "promotion_after_receipt" {
@@ -212,9 +201,7 @@ func testHistoricalReleaseWorkloadMigration(t *testing.T, s *Store, app model.Ap
 			w := model.AppReleaseWorkload{OperationID: op.ID, Namespace: "tenant", DeploymentName: "revision", DeploymentUID: "dep-uid", DeploymentGeneration: 1, ServiceName: "revision", ServiceUID: "svc-uid", ReleaseKey: "key", RuntimeID: r.RuntimeID, ImageRef: r.ResolvedImageRef}
 			id, sourceErr := s.FindAppReleaseWorkloadSource(context.Background(), r)
 			invalidSource := scenario == "missing_source" || scenario == "wrong_actor" || scenario == "wrong_app" || scenario == "ambiguous_source" || scenario == "wrong_mode" || scenario == "missing_promotion" || scenario == "promotion_after_receipt"
-			if invalidSource == (sourceErr == nil) || !invalidSource && id != op.ID {
-				t.Fatal("unexpected source resolution", id, sourceErr)
-			}
+			testkit.Require(t, !(invalidSource == (sourceErr == nil) || !invalidSource && id != op.ID), "unexpected source resolution", id, sourceErr)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			if scenario == "canceled" {
@@ -251,30 +238,20 @@ func testHistoricalReleaseWorkloadMigration(t *testing.T, s *Store, app model.Ap
 						wins++
 					}
 				}
-				if wins != 1 {
-					t.Fatalf("concurrent migration winners=%d", wins)
-				}
+				testkit.Requiref(t, wins == 1, "concurrent migration winners=%d", wins)
 				return
 			}
 			bound, err := s.MigrateAppReleaseWorkload(ctx, r, op, w)
 			if scenario != "previous" && scenario != "failed" && scenario != "final_spec_changed" {
-				if err == nil {
-					t.Fatal("invalid migration accepted")
-				}
+				testkit.Require(t, err != nil, "invalid migration accepted")
 				stored, _ := s.GetAppRelease(app.TenantID, false, r.ID)
-				if stored.RevisionWorkload != nil {
-					t.Fatal("rejection wrote a binding")
-				}
+				testkit.Require(t, stored.RevisionWorkload == nil, "rejection wrote a binding")
 				return
 			}
-			if err != nil || bound.RevisionWorkload == nil || bound.RevisionWorkload.BoundAt.IsZero() {
-				t.Fatal("binding failed", err)
-			}
+			testkit.Require(t, !(err != nil || bound.RevisionWorkload == nil || bound.RevisionWorkload.BoundAt.IsZero()), "binding failed", err)
 			copy := bound
 			copy.RevisionWorkload, copy.UpdatedAt = nil, r.UpdatedAt
-			if !reflect.DeepEqual(copy, r) {
-				t.Fatal("migration changed serving/lifecycle data")
-			}
+			testkit.Require(t, reflect.DeepEqual(copy, r), "migration changed serving/lifecycle data")
 			if _, err := s.MigrateAppReleaseWorkload(ctx, r, op, w); err == nil {
 				t.Fatal("stale migration rewrote immutable binding")
 			}

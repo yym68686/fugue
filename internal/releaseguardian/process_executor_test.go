@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"fugue/internal/declarativerelease"
+	"fugue/internal/testkit"
 )
 
 func TestProcessExecutorBindsGuardianLeaseAndCanonicalReceipt(t *testing.T) {
@@ -21,9 +22,7 @@ func TestProcessExecutorBindsGuardianLeaseAndCanonicalReceipt(t *testing.T) {
 	executor, err := NewProcessExecutor(binary, "pod-uid")
 	mustNoErr(t, err)
 	receipt, err := executor.Rollout(context.Background(), snapshot)
-	if err != nil || receipt.Status != "verified" || receipt.RecordDigest != snapshot.Record.RecordDigest || receipt.ReceiptDigest != verified.ReceiptDigest {
-		t.Fatalf("rollout receipt=%+v err=%v", receipt, err)
-	}
+	testkit.Requiref(t, !(err != nil || receipt.Status != "verified" || receipt.RecordDigest != snapshot.Record.RecordDigest || receipt.ReceiptDigest != verified.ReceiptDigest), "rollout receipt=%+v err=%v", receipt, err)
 
 	noWrite := processResult(t, "failed-no-write", "forward-apply-rejected-before-commit")
 	noWrite.FailureClass, noWrite.FailureDetail = "forward_apply", "Front still serves active connections"
@@ -32,37 +31,29 @@ func TestProcessExecutorBindsGuardianLeaseAndCanonicalReceipt(t *testing.T) {
 	executor, err = NewProcessExecutor(binary, "pod-uid")
 	mustNoErr(t, err)
 	receipt, err = executor.Rollout(context.Background(), snapshot)
-	if err != nil || receipt.Status != "failed-no-write" || receipt.FailureCode != noWrite.FailureClass ||
-		receipt.Reason != noWrite.Reason+": "+noWrite.FailureDetail || receipt.ReceiptDigest != noWrite.ReceiptDigest {
-		t.Fatalf("known no-write result was lost or reported as success: receipt=%+v err=%v", receipt, err)
-	}
+	testkit.Requiref(t, !(err != nil || receipt.Status != "failed-no-write" || receipt.FailureCode != noWrite.FailureClass ||
+		receipt.Reason != noWrite.Reason+": "+noWrite.FailureDetail || receipt.ReceiptDigest != noWrite.ReceiptDigest), "known no-write result was lost or reported as success: receipt=%+v err=%v", receipt, err)
 
 	compensated := processResult(t, "compensated", "continuous-health-threshold-lkg-restored")
 	binary = writeExecutorFixture(t, "restore-monitor", snapshot.Record.RecordDigest, compensated)
 	executor, err = NewProcessExecutor(binary, "pod-uid")
 	mustNoErr(t, err)
 	receipt, err = executor.Rollback(context.Background(), snapshot)
-	if err != nil || receipt.Status != "compensated" || receipt.RecordDigest != snapshot.Record.LKGRecordDigest {
-		t.Fatalf("rollback receipt=%+v err=%v", receipt, err)
-	}
+	testkit.Requiref(t, !(err != nil || receipt.Status != "compensated" || receipt.RecordDigest != snapshot.Record.LKGRecordDigest), "rollback receipt=%+v err=%v", receipt, err)
 
 	repaired := processResult(t, "verified", "continuous-stable-forward-repaired")
 	binary = writeExecutorFixture(t, "repair-monitor", snapshot.Record.RecordDigest, repaired)
 	executor, err = NewProcessExecutor(binary, "pod-uid")
 	mustNoErr(t, err)
 	receipt, err = executor.Repair(context.Background(), snapshot)
-	if err != nil || receipt.Status != "verified" || receipt.RecordDigest != snapshot.Record.RecordDigest {
-		t.Fatalf("repair receipt=%+v err=%v", receipt, err)
-	}
+	testkit.Requiref(t, !(err != nil || receipt.Status != "verified" || receipt.RecordDigest != snapshot.Record.RecordDigest), "repair receipt=%+v err=%v", receipt, err)
 
 	compensatedRepair := processResult(t, "compensated", "continuous-repair-forward-unhealthy-lkg-restored")
 	binary = writeExecutorFixture(t, "repair-monitor", snapshot.Record.RecordDigest, compensatedRepair)
 	executor, err = NewProcessExecutor(binary, "pod-uid")
 	mustNoErr(t, err)
 	receipt, err = executor.Repair(context.Background(), snapshot)
-	if err != nil || receipt.Status != "compensated" || receipt.RecordDigest != snapshot.Record.LKGRecordDigest {
-		t.Fatalf("compensated repair receipt=%+v err=%v", receipt, err)
-	}
+	testkit.Requiref(t, !(err != nil || receipt.Status != "compensated" || receipt.RecordDigest != snapshot.Record.LKGRecordDigest), "compensated repair receipt=%+v err=%v", receipt, err)
 
 	degradedLKG := processResult(t, "recovery-required", "continuous-repair-lkg-unproven")
 	degradedLKG.LKGApplyCount = 1
@@ -72,10 +63,8 @@ func TestProcessExecutorBindsGuardianLeaseAndCanonicalReceipt(t *testing.T) {
 	executor, err = NewProcessExecutor(binary, "pod-uid")
 	mustNoErr(t, err)
 	receipt, err = executor.Repair(context.Background(), snapshot)
-	if err != nil || receipt.Status != "recovery-required" || receipt.RecordDigest != snapshot.Record.LKGRecordDigest ||
-		receipt.Reason != "continuous-repair-lkg-unproven: LKG route health: public canary failed" {
-		t.Fatalf("degraded LKG receipt=%+v err=%v", receipt, err)
-	}
+	testkit.Requiref(t, !(err != nil || receipt.Status != "recovery-required" || receipt.RecordDigest != snapshot.Record.LKGRecordDigest ||
+		receipt.Reason != "continuous-repair-lkg-unproven: LKG route health: public canary failed"), "degraded LKG receipt=%+v err=%v", receipt, err)
 }
 
 func TestProcessExecutorRejectsACompensatedRepairWithUnprovenTerminalMetadata(t *testing.T) {
@@ -134,9 +123,7 @@ func TestProcessExecutorRetainsTimeWindowNoWriteReceiptOnNonzeroExit(t *testing.
 	executor, err := NewProcessExecutor(path, "pod-uid")
 	mustNoErr(t, err)
 	receipt, err := executor.Rollout(context.Background(), snapshot)
-	if err != nil || receipt.Status != "failed-no-write" || receipt.ReceiptDigest != result.ReceiptDigest || receipt.RecordDigest != snapshot.Record.RecordDigest {
-		t.Fatalf("time-window rejection became unknown: receipt=%+v err=%v", receipt, err)
-	}
+	testkit.Requiref(t, !(err != nil || receipt.Status != "failed-no-write" || receipt.ReceiptDigest != result.ReceiptDigest || receipt.RecordDigest != snapshot.Record.RecordDigest), "time-window rejection became unknown: receipt=%+v err=%v", receipt, err)
 }
 
 func TestProcessExecutorPreservesStructuredFailureWithGenericStderr(t *testing.T) {
@@ -155,10 +142,8 @@ func TestProcessExecutorPreservesStructuredFailureWithGenericStderr(t *testing.T
 	mustNoErr(t, err)
 	_, err = executor.Rollout(context.Background(), snapshot)
 	var failure *ExecutionFailureError
-	if !errors.As(err, &failure) || failure.Code != result.FailureClass ||
-		!strings.Contains(failure.Error(), result.FailureDetail) || !strings.Contains(failure.Error(), result.Reason) {
-		t.Fatalf("structured failure was lost behind process stderr: %v", err)
-	}
+	testkit.Requiref(t, !(!errors.As(err, &failure) || failure.Code != result.FailureClass ||
+		!strings.Contains(failure.Error(), result.FailureDetail) || !strings.Contains(failure.Error(), result.Reason)), "structured failure was lost behind process stderr: %v", err)
 }
 
 func TestProcessExecutorAllowsCancelledChildToEmitTerminalReceipt(t *testing.T) {
@@ -249,9 +234,7 @@ func TestWriteInClusterKubeconfigUsesAProtectedTokenFileReference(t *testing.T) 
 	}
 	raw, err := os.ReadFile(path)
 	mustNoErr(t, err)
-	if !strings.Contains(string(raw), "tokenFile: "+tokenPath) || strings.Contains(string(raw), token) {
-		t.Fatalf("kubeconfig did not preserve token-file-only authentication: %q", raw)
-	}
+	testkit.Requiref(t, !(!strings.Contains(string(raw), "tokenFile: "+tokenPath) || strings.Contains(string(raw), token)), "kubeconfig did not preserve token-file-only authentication: %q", raw)
 }
 
 func processSnapshot(t *testing.T) Snapshot {
@@ -362,14 +345,10 @@ func TestProcessExecutorCommittedAdoptionRequiresSuccessfulMetadataAndChildBudge
 		executor, _ := NewProcessExecutor(binary, "pod-uid")
 		receipt, err := executor.AdoptCommitted(context.Background(), snapshot)
 		if failure {
-			if err == nil || !strings.Contains(err.Error(), "metadata is unproven") {
-				t.Fatalf("failed metadata accepted: %v", err)
-			}
+			testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "metadata is unproven")), "failed metadata accepted: %v", err)
 		} else if err != nil || receipt.Status != "verified" {
 			t.Fatalf("adoption failed: %v", err)
 		}
 	}
-	if os.Getenv("GOMEMLIMIT") != "256MiB" {
-		t.Fatal("child budget changed parent")
-	}
+	testkit.Require(t, os.Getenv("GOMEMLIMIT") == "256MiB", "child budget changed parent")
 }

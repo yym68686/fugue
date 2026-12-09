@@ -8,18 +8,15 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/pgretire"
 	"fugue/internal/pgretire/retiretest"
+	"fugue/internal/testkit"
 )
 
 func TestWitnessHashSurvivesJSONBObjectOrdering(t *testing.T) {
 	p := model.PostgresSourceRetirementPlan{ServiceID: "database", SourceUID: "source", TargetUID: "target", PreserveStorage: true, Pods: []model.PostgresSourceRetirementPod{}, Volumes: []model.PostgresSourceRetirementVolume{{PVC: "data", PVCUID: "claim"}}}
 	raw, _ := json.Marshal(p)
 	var object map[string]any
-	if err := json.Unmarshal(raw, &object); err != nil {
-		t.Fatal(err)
-	}
-	if pgretire.Hash(p) != pgretire.Hash(object) {
-		t.Fatal("JSONB ordering changed durable witness hash")
-	}
+	testkit.NoErr(t, json.Unmarshal(raw, &object))
+	testkit.Require(t, pgretire.Hash(p) == pgretire.Hash(object), "JSONB ordering changed durable witness hash")
 }
 
 func TestRetirementWitnessRejectsChangedLiveState(t *testing.T) {
@@ -30,9 +27,7 @@ func TestRetirementWitnessRejectsChangedLiveState(t *testing.T) {
 			objects := retiretest.New(app, svc)
 			get, ctx := retiretest.Get(objects), context.Background()
 			p, err := pgretire.Inspect(ctx, get, app, svc)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			path := func(kind, name string) string { return pgretire.Path(p.Namespace, kind, name) }
 			switch scenario {
 			case "source-uid":
@@ -73,12 +68,8 @@ func TestRetirementWitnessRejectsChangedLiveState(t *testing.T) {
 				objects[path("configmaps", pgretire.MigrationName(svc.ID))]["data"] = map[string]any{}
 			}
 			err = pgretire.Validate(ctx, get, p, true)
-			if scenario == "valid" && err != nil {
-				t.Fatal(err)
-			}
-			if scenario != "valid" && err == nil {
-				t.Fatal("changed live state accepted")
-			}
+			testkit.Require(t, !(scenario == "valid" && err != nil), err)
+			testkit.Require(t, !(scenario != "valid" && err == nil), "changed live state accepted")
 		})
 	}
 }
@@ -89,24 +80,16 @@ func TestRetirementProgressOnlyAllowsExplicitRetainedStorage(t *testing.T) {
 	objects := retiretest.New(app, svc)
 	get, ctx := retiretest.Get(objects), context.Background()
 	p, err := pgretire.Inspect(ctx, get, app, svc)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	delete(objects, pgretire.Path(p.Namespace, "clusters", p.SourceCluster))
 	delete(objects, pgretire.Path(p.Namespace, "pods", "previous-1"))
 	pvc := objects[pgretire.Path(p.Namespace, "persistentvolumeclaims", "previous-1")]
 	delete(pgretire.Meta(pvc), "ownerReferences")
 	delete(pgretire.Meta(pvc), "labels")
-	if pgretire.Validate(ctx, get, p, true) == nil {
-		t.Fatal("unwitnessed ownership removal accepted")
-	}
+	testkit.Require(t, pgretire.Validate(ctx, get, p, true) != nil, "unwitnessed ownership removal accepted")
 	pgretire.Meta(pvc)["annotations"] = map[string]any{pgretire.RetainedUIDAnnotation: p.SourceUID, pgretire.RetainedPlanAnnotation: p.PlanHash}
-	if err = pgretire.Validate(ctx, get, p, true); err != nil {
-		t.Fatal(err)
-	}
-	if pgretire.Validate(ctx, get, p, false) == nil {
-		t.Fatal("partial state accepted for fresh plan")
-	}
+	testkit.NoErr(t, pgretire.Validate(ctx, get, p, true))
+	testkit.Require(t, pgretire.Validate(ctx, get, p, false) != nil, "partial state accepted for fresh plan")
 }
 
 func TestLabelCollidingStorageIsProtectedNotAdopted(t *testing.T) {
@@ -117,12 +100,8 @@ func TestLabelCollidingStorageIsProtectedNotAdopted(t *testing.T) {
 			objects := retiretest.New(app, svc)
 			get, ctx := retiretest.Get(objects), context.Background()
 			p, err := pgretire.Inspect(ctx, get, app, svc)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(p.Volumes) != 1 || len(p.ProtectedVolumes) != 1 || p.ProtectedVolumes[0].PVC != "unowned-archive" {
-				t.Fatalf("source and protected inventories overlap: %+v", p)
-			}
+			testkit.NoErr(t, err)
+			testkit.Requiref(t, !(len(p.Volumes) != 1 || len(p.ProtectedVolumes) != 1 || p.ProtectedVolumes[0].PVC != "unowned-archive"), "source and protected inventories overlap: %+v", p)
 			claimPath := pgretire.Path(p.Namespace, "persistentvolumeclaims", "unowned-archive")
 			claim, pv := objects[claimPath], objects["/api/v1/persistentvolumes/protected-pv"]
 			volume := []any{map[string]any{"persistentVolumeClaim": map[string]any{"claimName": "unowned-archive"}}}
@@ -152,9 +131,7 @@ func TestLabelCollidingStorageIsProtectedNotAdopted(t *testing.T) {
 			}
 			for _, progress := range []bool{false, true} {
 				err = pgretire.Validate(ctx, get, p, progress)
-				if (err == nil) != (scenario == "unchanged") {
-					t.Fatalf("progress=%v: %v", progress, err)
-				}
+				testkit.Requiref(t, (err == nil) == (scenario == "unchanged"), "progress=%v: %v", progress, err)
 			}
 		})
 	}

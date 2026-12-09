@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -46,9 +47,7 @@ func TestQualityDNSPrimarySinceComesFromAnsweredPhysicalArtifact(t *testing.T) {
 			evidence, err := QualityEvidenceFromDNSDecision(receipt, now, time.Minute)
 			mustNoErr(t, err)
 			if name == "signed_primary" || name == "preserved_order" {
-				if evidence.PrimarySince == nil || !evidence.PrimarySince.Equal(primarySince) {
-					t.Fatal("lost signed assignment history", evidence)
-				}
+				testkit.Require(t, !(evidence.PrimarySince == nil || !evidence.PrimarySince.Equal(primarySince)), "lost signed assignment history", evidence)
 			} else if evidence.PrimarySince != nil {
 				t.Fatal("invented physical assignment history", name, evidence)
 			}
@@ -64,13 +63,9 @@ func TestPhysicalSelectionPrimarySinceValidationAndClone(t *testing.T) {
 	mustNoErr(t, model.ValidateDNSPhysicalSelection(selection))
 	clone := model.CloneDNSPhysicalSelection(selection)
 	*clone.PrimarySince = now.Add(time.Second)
-	if !selection.PrimarySince.Equal(primarySince) || model.ValidateDNSPhysicalSelection(clone) == nil {
-		t.Fatal("assignment was aliased or a future assignment was accepted")
-	}
+	testkit.Require(t, !(!selection.PrimarySince.Equal(primarySince) || model.ValidateDNSPhysicalSelection(clone) == nil), "assignment was aliased or a future assignment was accepted")
 	*clone.PrimarySince = time.Time{}
-	if model.ValidateDNSPhysicalSelection(clone) == nil {
-		t.Fatal("zero assignment time accepted as known")
-	}
+	testkit.Require(t, model.ValidateDNSPhysicalSelection(clone) != nil, "zero assignment time accepted as known")
 }
 
 func qualityEvidenceFixture(t *testing.T) (DNSDecisionReceipt, time.Time) {
@@ -86,9 +81,7 @@ func TestQualityDNSBindingUsesActualPublicationNotDesired(t *testing.T) {
 	receipt.Publication.Desired = &DNSDecisionPublication{Digest: "not-serving"}
 	receipt.EvidenceDigest = dnsDecisionDigest(receipt)
 	evidence, err := QualityEvidenceFromDNSDecision(receipt, now, time.Minute)
-	if err != nil || evidence.EdgeID == "" || evidence.Scope != "global" || len(evidence.Candidates) != 2 || len(evidence.Proofs) != 4 || evidence.Publication.Digest != "sha256:loaded" {
-		t.Fatal(evidence, err)
-	}
+	testkit.Require(t, !(err != nil || evidence.EdgeID == "" || evidence.Scope != "global" || len(evidence.Candidates) != 2 || len(evidence.Proofs) != 4 || evidence.Publication.Digest != "sha256:loaded"), evidence, err)
 	if _, err := QualityEvidenceFromDNSDecision(receipt, now.Add(31*time.Second), time.Minute); err == nil {
 		t.Fatal("accepted expired route proof because receipt was recent")
 	}
@@ -126,9 +119,7 @@ func TestCapturedDNSQualityRevalidationKeepsOriginalProofTimeAndCurrentFreshness
 		t.Fatal("current readiness incorrectly admitted an expired proof")
 	}
 	replayed, err := QualityEvidenceFromCapturedDNSDecision(receipt, capturedAt, later, time.Minute)
-	if err != nil || len(replayed.Proofs) != len(original.Proofs) || replayed.ReceiptID != original.ReceiptID || replayed.Publication != original.Publication {
-		t.Fatal("historical capture changed while batch publication was prepared", replayed, err)
-	}
+	testkit.Require(t, !(err != nil || len(replayed.Proofs) != len(original.Proofs) || replayed.ReceiptID != original.ReceiptID || replayed.Publication != original.Publication), "historical capture changed while batch publication was prepared", replayed, err)
 	for _, times := range [][2]time.Time{{capturedAt, capturedAt.Add(61 * time.Second)}, {later, later}, {capturedAt.Add(-time.Second), later}, {later.Add(time.Second), later}} {
 		if _, err := QualityEvidenceFromCapturedDNSDecision(receipt, times[0], times[1], time.Minute); err == nil {
 			t.Fatal("stale, future or originally invalid capture accepted", times)

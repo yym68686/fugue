@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestStaticEdgeCutoverUsesFugueDNSBackend(t *testing.T) {
@@ -43,9 +44,7 @@ func TestStaticEdgeCutoverUsesFugueDNSBackend(t *testing.T) {
 	o := staticEdgeCutoverOptions{DNSProvider: staticEdgeDNSProviderFugue, Zone: zone.ZoneName, Hostnames: []string{zone.ZoneName}, FromIP: "192.0.2.10", ToIP: "192.0.2.20", Candidate: "candidate", ProbePath: "/health", Observe: 5 * time.Second, Timeout: time.Second, Execute: true}
 	waitErr := errors.New("authoritative server still serves predecessor")
 	wait := func(ctx context.Context, backend staticEdgeDNSBackend, options staticEdgeCutoverOptions, target string) (bool, error) {
-		if staticEdgeDNSProvider(options) != staticEdgeDNSProviderFugue || target != o.ToIP {
-			t.Fatal("wrong authoritative verification target")
-		}
+		testkit.Require(t, !(staticEdgeDNSProvider(options) != staticEdgeDNSProviderFugue || target != o.ToIP), "wrong authoritative verification target")
 		return waitErr == nil, waitErr
 	}
 	if err := cli.runStaticEdgeCutoverWithDNSChecks(context.Background(), o, goodCutoverCheck, goodCutoverCheck, goodCutoverCheck, wait); !errors.Is(err, waitErr) {
@@ -54,29 +53,21 @@ func TestStaticEdgeCutoverUsesFugueDNSBackend(t *testing.T) {
 	normalized, err := normalizeStaticEdgeCutover(o)
 	mustNoErr(t, err)
 	journal, err := readStaticEdgeCutoverJournal(staticEdgeCutoverID(normalized))
-	if err != nil || journal.Phase != "dns_propagating" {
-		t.Fatalf("missing resumable propagation state: %v %+v", err, journal)
-	}
+	testkit.Requiref(t, !(err != nil || journal.Phase != "dns_propagating"), "missing resumable propagation state: %v %+v", err, journal)
 	waitErr = nil
 	mustNoErr(t, cli.runStaticEdgeCutoverWithDNSChecks(context.Background(), o, goodCutoverCheck, goodCutoverCheck, goodCutoverCheck, wait))
 	journal, err = readStaticEdgeCutoverJournal(staticEdgeCutoverID(normalized))
-	if err != nil || journal.Phase != "completed_old_retained" {
-		t.Fatalf("did not resume after convergence: %v %+v", err, journal)
-	}
+	testkit.Requiref(t, !(err != nil || journal.Phase != "completed_old_retained"), "did not resume after convergence: %v %+v", err, journal)
 	if got := record.Values; len(got) != 1 || got[0] != "192.0.2.20" {
 		t.Fatalf("unexpected patched values: %v", got)
 	}
 	rollbackWaitErr := errors.New("authoritative rollback still propagating")
 	rollbackWait := func(_ context.Context, _ staticEdgeDNSBackend, _ staticEdgeCutoverOptions, target string) (bool, error) {
-		if target != o.FromIP {
-			t.Fatalf("rollback verified wrong target: %s", target)
-		}
+		testkit.Requiref(t, target == o.FromIP, "rollback verified wrong target: %s", target)
 		return rollbackWaitErr == nil, rollbackWaitErr
 	}
 	recoveryProbe := func(_ context.Context, _ staticEdgeCutoverOptions, coverage bool) error {
-		if coverage {
-			t.Fatal("recovery blocked by new cutover coverage gate")
-		}
+		testkit.Require(t, !coverage, "recovery blocked by new cutover coverage gate")
 		return nil
 	}
 	rollback := staticEdgeCutoverOptions{Operation: journal.Operation, Execute: true, Timeout: time.Second}
@@ -84,27 +75,19 @@ func TestStaticEdgeCutoverUsesFugueDNSBackend(t *testing.T) {
 		t.Fatalf("rollback completed before authority: %v", err)
 	}
 	journal, err = readStaticEdgeCutoverJournal(journal.Operation)
-	if err != nil || journal.Phase != "rollback_dns_propagating" {
-		t.Fatalf("rollback is not resumable: %v %+v", err, journal)
-	}
-	if record.Values[0] != o.FromIP {
-		t.Fatal("rollback intent not restored")
-	}
+	testkit.Requiref(t, !(err != nil || journal.Phase != "rollback_dns_propagating"), "rollback is not resumable: %v %+v", err, journal)
+	testkit.Require(t, record.Values[0] == o.FromIP, "rollback intent not restored")
 	rollbackWaitErr = nil
 	mustNoErr(t, cli.staticEdgeExistingCutoverWithChecks(context.Background(), rollback, "rollback", recoveryProbe, rollbackWait))
 	journal, err = readStaticEdgeCutoverJournal(journal.Operation)
-	if err != nil || journal.Phase != "rolled_back" {
-		t.Fatalf("rollback did not complete: %v %+v", err, journal)
-	}
+	testkit.Requiref(t, !(err != nil || journal.Phase != "rolled_back"), "rollback did not complete: %v %+v", err, journal)
 }
 
 func TestHostedDNSStaticEdgeBackendReadPatch(t *testing.T) {
 	zone := model.HostedZone{ID: "dnszone_test", ZoneName: "example.test", Status: model.HostedZoneStatusActive, DelegationStatus: model.HostedZoneDelegationStatusReady, ExpectedNameservers: []string{"ns1.example.test"}}
 	record := model.DNSRecord{ID: "dnsrec_test", ZoneID: zone.ID, Name: "@", FQDN: "example.test", Type: model.DNSRecordTypeA, Values: []string{"192.0.2.10"}, TTL: 60, FlattenMode: model.DNSRecordFlattenModeNone, Source: model.DNSRecordSourceUser, Status: model.DNSRecordStatusActive}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer token" {
-			t.Fatal("missing authorization")
-		}
+		testkit.Require(t, r.Header.Get("Authorization") == "Bearer token", "missing authorization")
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/dns/zones/example.test":
 			_ = json.NewEncoder(w).Encode(map[string]any{"zone": zone})
@@ -126,13 +109,9 @@ func TestHostedDNSStaticEdgeBackendReadPatch(t *testing.T) {
 	mustNoErr(t, err)
 	backend := &fugueHostedDNSClient{client: client}
 	zoneID, err := backend.ensureZoneID(nil, "example.test")
-	if err != nil || zoneID != zone.ID {
-		t.Fatalf("ensure zone: id=%s err=%v", zoneID, err)
-	}
+	testkit.Requiref(t, !(err != nil || zoneID != zone.ID), "ensure zone: id=%s err=%v", zoneID, err)
 	before, err := backend.staticEdgeA(nil, zoneID, "example.test")
-	if err != nil || before.str("content") != "192.0.2.10" {
-		t.Fatalf("read record: %v %#v", err, before)
-	}
+	testkit.Requiref(t, !(err != nil || before.str("content") != "192.0.2.10"), "read record: %v %#v", err, before)
 	mustNoErr(t, backend.staticEdgePatch(nil, zoneID, before, "192.0.2.20"))
 }
 
@@ -172,16 +151,12 @@ func TestHostedDNSStaticEdgeBackendIgnoresNonRoutingRecords(t *testing.T) {
 	zoneID, err := backend.ensureZoneID(nil, zone.ZoneName)
 	mustNoErr(t, err)
 	got, err := backend.staticEdgeA(nil, zoneID, zone.ZoneName)
-	if err != nil || got.str("content") != "192.0.2.10" {
-		t.Fatalf("expected A record alongside TXT, got=%v err=%v", got, err)
-	}
+	testkit.Requiref(t, !(err != nil || got.str("content") != "192.0.2.10"), "expected A record alongside TXT, got=%v err=%v", got, err)
 }
 
 func TestHostedDNSStaticEdgeBackendRejectsMultipleValues(t *testing.T) {
 	_, err := hostedDNSRecordToStatic(model.DNSRecord{ID: "r", FQDN: "example.test", Type: model.DNSRecordTypeA, Values: []string{"192.0.2.1", "192.0.2.2"}, Status: model.DNSRecordStatusActive})
-	if err == nil || !strings.Contains(err.Error(), "exactly one IPv4 A value") {
-		t.Fatalf("expected single-value error, got %v", err)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "exactly one IPv4 A value")), "expected single-value error, got %v", err)
 }
 
 func TestStaticEdgeCutoverCloudflareProviderKeepsLegacyOperationIdentity(t *testing.T) {
@@ -214,16 +189,12 @@ func TestHostedDNSStaticEdgeHonorsOperationCancellation(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls++; w.WriteHeader(500) }))
 	defer server.Close()
 	client, e := newClientWithOptions(server.URL, "token", clientOptions{RequireToken: true, ReadRetryCount: -1})
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	backend := &fugueHostedDNSClient{client: client}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if _, e := backend.ensureZoneID(ctx, "example.test"); e == nil {
 		t.Fatal("canceled operation proceeded")
 	}
-	if calls != 0 {
-		t.Fatal("canceled operation sent network request")
-	}
+	testkit.Require(t, calls == 0, "canceled operation sent network request")
 }

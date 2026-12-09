@@ -3,6 +3,7 @@ package platformconfig
 import (
 	"encoding/json"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"reflect"
 	"strings"
 	"testing"
@@ -37,32 +38,20 @@ func TestStaticDNSCompileAddsIndependentAuthorityWithoutReadiness(t *testing.T) 
 	for _, p := range plan.Probes {
 		if p.StaticEdge != nil {
 			independent++
-			if p.CellPublicationDigest != "" || p.PreviousAuthority != nil || p.Path != "/health" || p.RouteDigest != r.Policy.StaticEdgeRoutes[0].Routing.Candidates[0].RouteDigest {
-				t.Fatal("static authority became managed authority", p)
-			}
+			testkit.Require(t, !(p.CellPublicationDigest != "" || p.PreviousAuthority != nil || p.Path != "/health" || p.RouteDigest != r.Policy.StaticEdgeRoutes[0].Routing.Candidates[0].RouteDigest), "static authority became managed authority", p)
 		}
 	}
-	if independent != 1 {
-		t.Fatal("missing independent static readiness", plan)
-	}
+	testkit.Require(t, independent == 1, "missing independent static readiness", plan)
 	views := compiledQueryViews(t, compiled)
-	if len(views[0].Records[0].Candidates) != 3 {
-		t.Fatal("static candidate not authorized")
-	}
+	testkit.Require(t, len(views[0].Records[0].Candidates) == 3, "static candidate not authorized")
 	for _, candidate := range views[0].Records[0].Candidates {
-		if candidate.Healthy || candidate.TLSReady || candidate.RouteReady {
-			t.Fatal("invented readiness")
-		}
+		testkit.Require(t, !(candidate.Healthy || candidate.TLSReady || candidate.RouteReady), "invented readiness")
 	}
 	after, _ := json.Marshal(r)
-	if string(before) != string(after) {
-		t.Fatal("compiler mutated input")
-	}
+	testkit.Require(t, string(before) == string(after), "compiler mutated input")
 	clone := NormalizePolicySnapshot(r.Policy)
 	clone.StaticEdgeRoutes[0].Routing.Candidates[0].Addresses[0] = "8.8.8.8"
-	if reflect.DeepEqual(clone.StaticEdgeRoutes, r.Policy.StaticEdgeRoutes) {
-		t.Fatal("normalization aliases policy")
-	}
+	testkit.Require(t, !reflect.DeepEqual(clone.StaticEdgeRoutes, r.Policy.StaticEdgeRoutes), "normalization aliases policy")
 }
 
 func TestStaticDNSRejectsSharedHostsAndAuthorityConfusion(t *testing.T) {

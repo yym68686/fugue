@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestDNSRouteSourceReadRechecksAssignmentAfterObservation(t *testing.T) {
@@ -26,9 +27,7 @@ func TestDNSRouteSourceReadRechecksAssignmentAfterObservation(t *testing.T) {
 			}
 			observe := func(_ context.Context, owner consumerArtifactLookup) (model.PlatformDNSRouteSourceSnapshot, error) {
 				steps = append(steps, "observe")
-				if !reflect.DeepEqual(owner, initial) {
-					t.Fatalf("observation must admit the original exact owner: got %+v", owner)
-				}
+				testkit.Requiref(t, reflect.DeepEqual(owner, initial), "observation must admit the original exact owner: got %+v", owner)
 				snapshot := model.PlatformDNSRouteSourceSnapshot{DNSArtifactID: "dns", DNSArtifactDigest: "digest"}
 				switch scenario {
 				case "fence":
@@ -53,18 +52,12 @@ func TestDNSRouteSourceReadRechecksAssignmentAfterObservation(t *testing.T) {
 			if scenario == "admission rejected" {
 				wantSteps = wantSteps[:2]
 			}
-			if !reflect.DeepEqual(steps, wantSteps) {
-				t.Fatalf("authority read order = %v, want %v", steps, wantSteps)
-			}
+			testkit.Requiref(t, reflect.DeepEqual(steps, wantSteps), "authority read order = %v, want %v", steps, wantSteps)
 			if scenario == "unchanged" {
-				if err != nil || response.Snapshot.DNSArtifactID != "dns" {
-					t.Fatal(err)
-				}
+				testkit.Require(t, !(err != nil || response.Snapshot.DNSArtifactID != "dns"), err)
 				return
 			}
-			if !errors.Is(err, store.ErrConflict) || response.Snapshot.DNSArtifactID != "" {
-				t.Fatal("changed assignment disclosed source snapshot", err)
-			}
+			testkit.Require(t, !(!errors.Is(err, store.ErrConflict) || response.Snapshot.DNSArtifactID != ""), "changed assignment disclosed source snapshot", err)
 		})
 	}
 }

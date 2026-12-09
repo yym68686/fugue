@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestDNSReleaseBridgePreservesEquivalentPhysicalOrder(t *testing.T) {
@@ -66,17 +67,11 @@ func TestDNSReleaseBridgePreservesEquivalentPhysicalOrder(t *testing.T) {
 			allowed := compatibleDNSReleaseProbes(old, bridge)
 			for _, target := range plan.Records[0].Targets {
 				for _, id := range target.ProbeIDs {
-					if allowed[id] != want {
-						t.Fatal("equivalent order proof authorization", scenario, allowed)
-					}
+					testkit.Require(t, allowed[id] == want, "equivalent order proof authorization", scenario, allowed)
 				}
 			}
-			if dnsTransitionRecords(old, bridge)[record.Name] != (want || scenario == "order" || scenario == "epoch") {
-				t.Fatal("equivalent order transition authorization", scenario)
-			}
-			if !reflect.DeepEqual(oldRaw, mustDNSJSON(t, previous)) || !reflect.DeepEqual(nextRaw, mustDNSJSON(t, next)) {
-				t.Fatal("comparison mutated signed policy")
-			}
+			testkit.Require(t, dnsTransitionRecords(old, bridge)[record.Name] == (want || scenario == "order" || scenario == "epoch"), "equivalent order transition authorization", scenario)
+			testkit.Require(t, !(!reflect.DeepEqual(oldRaw, mustDNSJSON(t, previous)) || !reflect.DeepEqual(nextRaw, mustDNSJSON(t, next))), "comparison mutated signed policy")
 		})
 	}
 }

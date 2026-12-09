@@ -9,6 +9,7 @@ import (
 	"fugue/internal/inputarchive"
 	"fugue/internal/model"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 func TestHotRouteProjectedValuesOwnTheirBytes(t *testing.T) {
@@ -30,9 +31,7 @@ func TestHotRouteProjectedValuesOwnTheirBytes(t *testing.T) {
 			metadata[i] = 'y'
 		}
 		after, err := json.Marshal(source)
-		if err != nil || string(before) != string(after) {
-			t.Fatal("retained values alias the caller's mutable source", err)
-		}
+		testkit.Require(t, !(err != nil || string(before) != string(after)), "retained values alias the caller's mutable source", err)
 	}
 }
 
@@ -78,13 +77,9 @@ func BenchmarkHotRouteDecodeLargePolicy(b *testing.B) {
 			}
 			content["policy"] = map[string]any{"route_constraints": rules}
 			raw, err := json.Marshal(content)
-			if err != nil {
-				b.Fatal(err)
-			}
+			testkit.NoErr(b, err)
 			metadata, err := json.Marshal(source.Metadata)
-			if err != nil {
-				b.Fatal(err)
-			}
+			testkit.NoErr(b, err)
 			source.Content = nil
 			assertHotRouteDecodeEquivalent(b, source, raw, metadata, int64(len(raw)))
 			// Retain the exact predecessor's large-object projection as a

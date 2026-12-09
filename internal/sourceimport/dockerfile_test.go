@@ -1,6 +1,7 @@
 package sourceimport
 
 import (
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 )
@@ -19,9 +20,7 @@ func TestBuildJobNameDifferentiatesMultiServiceUploads(t *testing.T) {
 		ImageRef:    "registry.example/fugue-apps/argus-runtime:upload-abc123",
 	})
 
-	if gateway == runtime {
-		t.Fatalf("expected per-service builder jobs, got identical name %q", gateway)
-	}
+	testkit.Requiref(t, gateway != runtime, "expected per-service builder jobs, got identical name %q", gateway)
 }
 
 func TestBuildJobNameDifferentiatesRepeatedImportOperations(t *testing.T) {
@@ -44,9 +43,7 @@ func TestBuildJobNameDifferentiatesRepeatedImportOperations(t *testing.T) {
 		},
 	})
 
-	if first == second {
-		t.Fatalf("expected distinct builder jobs per import operation, got identical name %q", first)
-	}
+	testkit.Requiref(t, first != second, "expected distinct builder jobs per import operation, got identical name %q", first)
 }
 
 func TestBuildKanikoJobObjectPushesToBuilderRegistryWhenConfigured(t *testing.T) {
@@ -76,9 +73,7 @@ func TestBuildKanikoJobObjectPushesToBuilderRegistryWhenConfigured(t *testing.T)
 	containers := podSpec["containers"].([]map[string]any)
 	args := containers[0]["args"].([]string)
 	joined := strings.Join(args, " ")
-	if !strings.Contains(joined, "--destination=127.0.0.1:5000/fugue-apps/demo:git-abcdef123456") {
-		t.Fatalf("expected builder-local destination, got args: %v", args)
-	}
+	testkit.Requiref(t, strings.Contains(joined, "--destination=127.0.0.1:5000/fugue-apps/demo:git-abcdef123456"), "expected builder-local destination, got args: %v", args)
 }
 
 func TestBuilderJobsMapLogicalRegistryToConfiguredEndpoint(t *testing.T) {
@@ -103,19 +98,11 @@ func TestBuilderJobsMapLogicalRegistryToConfiguredEndpoint(t *testing.T) {
 					}
 				}
 				joined := strings.Join(args, " ")
-				if !strings.Contains(joined, "--registry-map=registry.fugue.internal:5000="+endpoint) {
-					t.Fatalf("missing mapping: %v", args)
-				}
-				if !strings.Contains(joined, "--destination="+destination) {
-					t.Fatalf("destination changed: %v", args)
-				}
+				testkit.Requiref(t, strings.Contains(joined, "--registry-map=registry.fugue.internal:5000="+endpoint), "missing mapping: %v", args)
+				testkit.Requiref(t, strings.Contains(joined, "--destination="+destination), "destination changed: %v", args)
 				insecure := isInsecureRegistryHost(registryHostFromImageRef(destination))
-				if strings.Contains(joined, "--insecure-registry="+endpoint) != insecure {
-					t.Fatalf("wrong HTTP pull setting: %v", args)
-				}
-				if endpoint == "127.0.0.1:5000" && pod["hostNetwork"] != true {
-					t.Fatal("loopback cache requires host network")
-				}
+				testkit.Requiref(t, strings.Contains(joined, "--insecure-registry="+endpoint) == insecure, "wrong HTTP pull setting: %v", args)
+				testkit.Require(t, !(endpoint == "127.0.0.1:5000" && pod["hostNetwork"] != true), "loopback cache requires host network")
 			})
 		}
 	}

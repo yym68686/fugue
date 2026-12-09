@@ -10,6 +10,7 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -92,13 +93,9 @@ func TestDNSListenerFactsFollowActualStartAndShutdown(t *testing.T) {
 	defer stop()
 	deadline := time.Now().Add(time.Second)
 	for !s.udpListening.Load() || !s.tcpListening.Load() {
-		if time.Now().After(deadline) {
-			t.Fatal("live DNS listeners never became ready")
-		}
+		testkit.Require(t, !time.Now().After(deadline), "live DNS listeners never became ready")
 		time.Sleep(time.Millisecond)
 	}
 	stop()
-	if s.udpListening.Load() || s.tcpListening.Load() {
-		t.Fatal("closed DNS listener still reported ready")
-	}
+	testkit.Require(t, !(s.udpListening.Load() || s.tcpListening.Load()), "closed DNS listener still reported ready")
 }

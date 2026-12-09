@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fugue/internal/testkit"
 	"io"
 	"reflect"
 	"testing"
@@ -35,9 +36,7 @@ func TestCapabilityDiagnosticOwnsArgumentsAndDoesNotFallThrough(t *testing.T) {
 		original := report.Capabilities[0]
 		report.Capabilities[0] = "changed"
 		fresh, _ := BinaryCapabilities(role)
-		if fresh.Capabilities[0] != original {
-			t.Fatal("capability response aliases the contract")
-		}
+		testkit.Require(t, fresh.Capabilities[0] == original, "capability response aliases the contract")
 		var fields map[string]json.RawMessage
 		_ = json.Unmarshal(out.Bytes(), &fields)
 		want := map[string]bool{"schema": true, "role": true, "capabilities": true, "contract_sha256": true}
@@ -45,9 +44,7 @@ func TestCapabilityDiagnosticOwnsArgumentsAndDoesNotFallThrough(t *testing.T) {
 		for key := range fields {
 			got[key] = true
 		}
-		if !reflect.DeepEqual(got, want) {
-			t.Fatal("diagnostic exposed configuration or input state", got)
-		}
+		testkit.Require(t, reflect.DeepEqual(got, want), "diagnostic exposed configuration or input state", got)
 	}
 	if _, err := BinaryCapabilities("operator-says-ready"); err == nil {
 		t.Fatal("unknown role accepted")

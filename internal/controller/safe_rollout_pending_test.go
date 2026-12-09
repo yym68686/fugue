@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/operationqueue"
+	"fugue/internal/testkit"
 )
 
 type deadlineEdgeObserver struct{}
@@ -55,9 +56,7 @@ func TestCanonicalAlignmentRetryKeepsPublicationTimestamp(t *testing.T) {
 func TestSafeRolloutChildDeadlineRemainsPendingAndResumesSameRelease(t *testing.T) {
 	st, previous, candidate, op := newSafeRolloutTestState(t)
 	op, claimed, err := st.TryClaimPendingOperation(op.ID)
-	if err != nil || !claimed {
-		t.Fatal("claim", err)
-	}
+	testkit.Require(t, !(err != nil || !claimed), "claim", err)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
 	defer upstream.Close()
 	s := newSafeRolloutIntegrationService(st, upstream.URL, safeRolloutDrainMetrics{})
@@ -67,39 +66,25 @@ func TestSafeRolloutChildDeadlineRemainsPendingAndResumesSameRelease(t *testing.
 	if err = s.completeSafeZeroDowntimeRollout(context.Background(), op, state); !errors.Is(err, errSafeRolloutTrafficPending) || state.ServingVerified || state.StableAlignmentAllowed {
 		t.Fatal("child timeout claimed success", err, state)
 	}
-	if err = s.deferSafeRolloutPending(context.Background(), op, safeRolloutPendingResult(err)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.deferSafeRolloutPending(context.Background(), op, safeRolloutPendingResult(err)))
 	pending, _ := st.GetOperation(op.ID)
-	if !model.OperationWaitingForTrafficConfirmation(pending) || pending.CompletedAt != nil || operationqueue.RetryReady(pending, pending.UpdatedAt) || !operationqueue.RetryReady(pending, pending.UpdatedAt.Add(30*time.Second)) {
-		t.Fatal("pending state/backoff lost", pending)
-	}
+	testkit.Require(t, !(!model.OperationWaitingForTrafficConfirmation(pending) || pending.CompletedAt != nil || operationqueue.RetryReady(pending, pending.UpdatedAt) || !operationqueue.RetryReady(pending, pending.UpdatedAt.Add(30*time.Second))), "pending state/backoff lost", pending)
 	attempt, _, _ := st.FindReleaseAttemptForOperation(op.ID)
-	if attempt.Status != model.ReleaseAttemptStatusRollingOut || attempt.FinishedAt != nil || attempt.Confidence == model.OperationEvidenceConfidenceConfirmed {
-		t.Fatal("pending attempt became terminal", attempt)
-	}
+	testkit.Require(t, !(attempt.Status != model.ReleaseAttemptStatusRollingOut || attempt.FinishedAt != nil || attempt.Confidence == model.OperationEvidenceConfidenceConfirmed), "pending attempt became terminal", attempt)
 	steps, _ := st.ListReleaseSteps(candidate.TenantID, true, attempt.ID)
 	for _, step := range steps {
-		if step.Type == model.ReleaseStepTypeMarkDeployedDigest || step.Type == model.ReleaseStepTypeFinalize {
-			t.Fatal("unconfirmed release marked deployed", step)
-		}
+		testkit.Require(t, !(step.Type == model.ReleaseStepTypeMarkDeployedDigest || step.Type == model.ReleaseStepTypeFinalize), "unconfirmed release marked deployed", step)
 	}
 	policy, _ := st.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID)
-	if policy.StableReleaseID != state.Candidate.ID || policy.StableWeight != 100 {
-		t.Fatal("timeout reset promoted traffic", policy)
-	}
+	testkit.Require(t, !(policy.StableReleaseID != state.Candidate.ID || policy.StableWeight != 100), "timeout reset promoted traffic", policy)
 	op, claimed, err = st.TryClaimPendingOperation(op.ID)
-	if err != nil || !claimed {
-		t.Fatal("reclaim", err)
-	}
+	testkit.Require(t, !(err != nil || !claimed), "reclaim", err)
 	restarted := newSafeRolloutIntegrationService(st, upstream.URL, safeRolloutDrainMetrics{})
 	restarted.releaseGateMetricsQuerier = releaseMetricsByIDQuerier{metrics: map[string]map[string]any{
 		state.Candidate.ID: {"request_count": 100, "error_5xx_rate": 0.5, "p95_ttfb_ms": 120000, "p99_duration_ms": 120000},
 	}}
 	resumed, err := restarted.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
-	if err != nil || resumed == nil || !resumed.AlreadyPromoted || resumed.Candidate.ID != state.Candidate.ID {
-		t.Fatal("retry did not preserve identity and phase", resumed, err)
-	}
+	testkit.Require(t, !(err != nil || resumed == nil || !resumed.AlreadyPromoted || resumed.Candidate.ID != state.Candidate.ID), "retry did not preserve identity and phase", resumed, err)
 	if err = restarted.completeSafeZeroDowntimeRollout(context.Background(), op, resumed); err != nil || !resumed.ServingVerified || !resumed.StableAlignmentAllowed {
 		t.Fatal("confirmed serving revision could not resume handoff during slow or failing business traffic", err)
 	}
@@ -112,9 +97,7 @@ func TestSafeRolloutChildDeadlineRemainsPendingAndResumesSameRelease(t *testing.
 func TestSafeRolloutCanonicalWaitRemainsNonterminal(t *testing.T) {
 	st, previous, candidate, op := newSafeRolloutTestState(t)
 	op, claimed, err := st.TryClaimPendingOperation(op.ID)
-	if err != nil || !claimed {
-		t.Fatal("claim", err)
-	}
+	testkit.Require(t, !(err != nil || !claimed), "claim", err)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
 	defer upstream.Close()
 	s := newSafeRolloutIntegrationService(st, upstream.URL, safeRolloutDrainMetrics{})
@@ -123,35 +106,23 @@ func TestSafeRolloutCanonicalWaitRemainsNonterminal(t *testing.T) {
 	mustNoErr(t, err)
 	mustNoErr(t, s.completeSafeZeroDowntimeRollout(ctx, op, state))
 	wait := s.waitForSafeRolloutCanonicalHandoff(ctx, op, candidate, state.Candidate.ID, errSafeCanonicalHandoffPending)
-	if !errors.Is(wait, errSafeRolloutCanonicalPending) {
-		t.Fatalf("missing canonical wait: %v", wait)
-	}
+	testkit.Requiref(t, errors.Is(wait, errSafeRolloutCanonicalPending), "missing canonical wait: %v", wait)
 	mustNoErr(t, s.deferSafeRolloutPending(ctx, op, safeRolloutPendingResult(wait)))
 	pending, err := st.GetOperation(op.ID)
-	if err != nil || !model.OperationWaitingForCanonicalHandoff(pending) || pending.CompletedAt != nil ||
-		operationqueue.RetryReady(pending, pending.UpdatedAt) || !operationqueue.RetryReady(pending, pending.UpdatedAt.Add(30*time.Second)) {
-		t.Fatal("canonical wait did not remain pending with backoff", pending, err)
-	}
+	testkit.Require(t, !(err != nil || !model.OperationWaitingForCanonicalHandoff(pending) || pending.CompletedAt != nil ||
+		operationqueue.RetryReady(pending, pending.UpdatedAt) || !operationqueue.RetryReady(pending, pending.UpdatedAt.Add(30*time.Second))), "canonical wait did not remain pending with backoff", pending, err)
 	attempt, _, _ := st.FindReleaseAttemptForOperation(op.ID)
 	steps, _ := st.ListReleaseSteps(candidate.TenantID, true, attempt.ID)
 	waitRecorded := false
 	for _, step := range steps {
-		if step.Type == model.ReleaseStepTypeMarkDeployedDigest || step.Type == model.ReleaseStepTypeFinalize {
-			t.Fatal("unconfirmed handoff finalized", step)
-		}
+		testkit.Require(t, !(step.Type == model.ReleaseStepTypeMarkDeployedDigest || step.Type == model.ReleaseStepTypeFinalize), "unconfirmed handoff finalized", step)
 		waitRecorded = waitRecorded || (step.Payload["phase"] == "stable_alignment" && step.Status == model.ReleaseStepStatusRunning)
 	}
-	if !waitRecorded || attempt.FinishedAt != nil {
-		t.Fatal("nonterminal handoff absent from release history", steps)
-	}
+	testkit.Require(t, !(!waitRecorded || attempt.FinishedAt != nil), "nonterminal handoff absent from release history", steps)
 	reclaimed, claimed, err := st.TryClaimPendingOperation(op.ID)
-	if err != nil || !claimed {
-		t.Fatal("reclaim", err)
-	}
+	testkit.Require(t, !(err != nil || !claimed), "reclaim", err)
 	resumed, err := s.prepareSafeZeroDowntimeRollout(ctx, reclaimed, previous, candidate)
-	if err != nil || resumed == nil || !resumed.AlreadyPromoted || resumed.Candidate.ID != state.Candidate.ID {
-		t.Fatal("handoff retry did not recover the serving revision", resumed, err)
-	}
+	testkit.Require(t, !(err != nil || resumed == nil || !resumed.AlreadyPromoted || resumed.Candidate.ID != state.Candidate.ID), "handoff retry did not recover the serving revision", resumed, err)
 }
 
 func TestSafeRolloutPendingDoesNotOverrideCancellation(t *testing.T) {
@@ -163,14 +134,10 @@ func TestSafeRolloutPendingDoesNotOverrideCancellation(t *testing.T) {
 	s := &Service{Store: st}
 	mustNoErr(t, s.deferSafeRolloutPending(context.Background(), op, model.OperationResultCanonicalHandoffPending))
 	after, _ := st.GetOperation(op.ID)
-	if after.Status != model.OperationStatusCanceled {
-		t.Fatal("concurrent cancellation overwritten", after)
-	}
+	testkit.Require(t, after.Status == model.OperationStatusCanceled, "concurrent cancellation overwritten", after)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if !errors.Is(safeRolloutTrafficPending(ctx), context.Canceled) {
-		t.Fatal("parent cancellation swallowed")
-	}
+	testkit.Require(t, errors.Is(safeRolloutTrafficPending(ctx), context.Canceled), "parent cancellation swallowed")
 }
 
 func TestSafeRolloutCanaryChildDeadlineResumesBeforeHealthGate(t *testing.T) {
@@ -184,9 +151,7 @@ func TestSafeRolloutCanaryChildDeadlineResumesBeforeHealthGate(t *testing.T) {
 			candidate.Spec.Continuity.ZeroDowntime.Canary = &model.AppRolloutCanarySpec{Enabled: true, InitialWeight: 50, MaxWeight: 100, StepWeights: []int{50, 100}}
 			candidate.Spec.Continuity.ZeroDowntime.Gate = &model.AppReleaseGatePolicy{WindowSeconds: 60, MinCandidateRequests: 10, Max5xxRate: 0.1}
 			op, claimed, err := st.TryClaimPendingOperation(op.ID)
-			if err != nil || !claimed {
-				t.Fatal("claim", err)
-			}
+			testkit.Require(t, !(err != nil || !claimed), "claim", err)
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
 			defer upstream.Close()
 			newService := func() *Service {
@@ -207,14 +172,10 @@ func TestSafeRolloutCanaryChildDeadlineResumesBeforeHealthGate(t *testing.T) {
 			}
 			mustNoErr(t, s.deferSafeRolloutPending(context.Background(), op, model.OperationResultTrafficConfirmationPending))
 			op, claimed, err = st.TryClaimPendingOperation(op.ID)
-			if err != nil || !claimed {
-				t.Fatal("reclaim", err)
-			}
+			testkit.Require(t, !(err != nil || !claimed), "reclaim", err)
 			restarted := newService()
 			resumed, err := restarted.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
-			if err != nil || resumed == nil || resumed.ResumeWeight != 50 || resumed.Candidate.ID != state.Candidate.ID {
-				t.Fatal("same canary phase not resumed", resumed, err)
-			}
+			testkit.Require(t, !(err != nil || resumed == nil || resumed.ResumeWeight != 50 || resumed.Candidate.ID != state.Candidate.ID), "same canary phase not resumed", resumed, err)
 			if unhealthy {
 				// The active preflight remains healthy. Only the post-confirmation
 				// canary observation fails, and must still roll traffic back.
@@ -227,13 +188,9 @@ func TestSafeRolloutCanaryChildDeadlineResumesBeforeHealthGate(t *testing.T) {
 			err = restarted.completeSafeZeroDowntimeRollout(context.Background(), op, resumed)
 			policy, _ := st.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID)
 			if unhealthy {
-				if err == nil || errors.Is(err, errSafeRolloutTrafficPending) || resumed.ServingVerified || policy.StableReleaseID != state.StableRelease.ID || policy.CandidateWeight != 0 {
-					t.Fatal("real canary failure did not roll back", err, policy)
-				}
+				testkit.Require(t, !(err == nil || errors.Is(err, errSafeRolloutTrafficPending) || resumed.ServingVerified || policy.StableReleaseID != state.StableRelease.ID || policy.CandidateWeight != 0), "real canary failure did not roll back", err, policy)
 				steps, _ := st.ListReleaseSteps(candidate.TenantID, true, "attempt_safe")
-				if !releaseStepsContainPhase(steps, "canary_gate", model.ReleaseStepStatusFailed) {
-					t.Fatal("failure was not the post-confirmation canary gate", steps)
-				}
+				testkit.Require(t, releaseStepsContainPhase(steps, "canary_gate", model.ReleaseStepStatusFailed), "failure was not the post-confirmation canary gate", steps)
 			} else if err != nil || !resumed.ServingVerified || policy.StableReleaseID != state.Candidate.ID || policy.StableWeight != 100 {
 				t.Fatal("confirmed canary did not progress", err, policy)
 			}

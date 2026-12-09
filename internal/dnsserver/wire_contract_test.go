@@ -13,6 +13,7 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 	dns "github.com/miekg/dns"
 )
 
@@ -46,12 +47,8 @@ func TestCompilerDNSRecordsSurviveServingWireContract(t *testing.T) {
 			mustNoErr(t, err)
 			wire := new(dns.Msg)
 			mustNoErr(t, wire.Unpack(raw))
-			if wire.Rcode != dns.RcodeSuccess || !wire.Authoritative || len(wire.Answer) != 1 {
-				t.Fatalf("compiler-approved record lost by executor: %s", wire)
-			}
-			if wire.Answer[0].Header().Ttl != 60 || wire.Answer[0].Header().Rrtype != dns.StringToType[c.kind] {
-				t.Fatalf("wire metadata changed: %s", wire)
-			}
+			testkit.Requiref(t, !(wire.Rcode != dns.RcodeSuccess || !wire.Authoritative || len(wire.Answer) != 1), "compiler-approved record lost by executor: %s", wire)
+			testkit.Requiref(t, !(wire.Answer[0].Header().Ttl != 60 || wire.Answer[0].Header().Rrtype != dns.StringToType[c.kind]), "wire metadata changed: %s", wire)
 			if c.kind == "TXT" {
 				if got := strings.Join(wire.Answer[0].(*dns.TXT).Txt, ""); got != c.value {
 					t.Fatalf("TXT bytes changed: got %q want %q", got, c.value)
@@ -87,9 +84,7 @@ func TestAuthoritativeNODATAIncludesSOA(t *testing.T) {
 	} {
 		t.Run(test.name+dns.TypeToString[test.kind], func(t *testing.T) {
 			answer := dnsQuery(t, s, test.name, test.kind)
-			if answer.Rcode != test.rcode || !answer.Authoritative || len(answer.Answer) != 0 || len(answer.Ns) != 1 {
-				t.Fatalf("invalid negative answer: %s", answer)
-			}
+			testkit.Requiref(t, !(answer.Rcode != test.rcode || !answer.Authoritative || len(answer.Answer) != 0 || len(answer.Ns) != 1), "invalid negative answer: %s", answer)
 			if _, ok := answer.Ns[0].(*dns.SOA); !ok {
 				t.Fatalf("missing authority SOA: %s", answer)
 			}
@@ -131,9 +126,7 @@ func TestDNSQueryKeepsBundleAndIndexFromSameSnapshot(t *testing.T) {
 				t.Fatalf("query mixed published snapshots: %s", writer.msg)
 			}
 			fresh := dnsQuery(t, s, old.Name+".", kind)
-			if len(fresh.Answer) != 1 || !strings.Contains(fresh.Answer[0].String(), "192.0.2.2") {
-				t.Fatalf("next query did not advance: %s", fresh)
-			}
+			testkit.Requiref(t, !(len(fresh.Answer) != 1 || !strings.Contains(fresh.Answer[0].String(), "192.0.2.2")), "next query did not advance: %s", fresh)
 		})
 	}
 }

@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/model"
 	pc "fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestHostedGroupCompareReplaceAndWithdraw(t *testing.T) {
@@ -27,9 +28,7 @@ func TestHostedGroupCompareReplaceAndWithdraw(t *testing.T) {
 	policy := model.CachePolicy{ID: "shared", TTLSeconds: 60}
 	s := model.EdgeRouteIntentSnapshot{Generation: "initial", Routes: []model.EdgeRouteIntent{foreign, original}, TLSAllowlist: []model.EdgeTLSAllowlistEntry{entry, owner}, CachePolicies: []model.CachePolicy{policy}}
 	start, e := MaterializeSnapshotForGroup(s, group)
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	old := pc.HostedDispatchRows{Owner: owner, Routes: []model.EdgeRouteIntent{original}, Policies: []model.CachePolicy{policy}}
 	ready := original
 	ready.RuntimeID = "updated-backend"
@@ -52,26 +51,16 @@ func TestHostedGroupCompareReplaceAndWithdraw(t *testing.T) {
 		t.Fatal("skipped prerequisite")
 	}
 	mid, e := ComposeHostedGroupEdit(start, p, "prepare")
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	out, e := ComposeHostedGroupEdit(wire(mid), p, "forward")
-	if e != nil {
-		t.Fatal(e)
-	}
-	if len(out.Routes) != 3 || !reflect.DeepEqual(out.Routes[0], start.Routes[0]) || !reflect.DeepEqual(start.TLSAllowlist, out.TLSAllowlist) ||
-		out.Routes[1].AppID != "site" || out.Routes[1].Status != model.EdgeRouteStatusUnavailable || out.Routes[2].PathPrefix != "/api" || out.Routes[2].RuntimeID != "updated-backend" {
-		t.Fatal("foreign dispatch, TLS, or tenant failure rewritten")
-	}
+	testkit.Require(t, e == nil, e)
+	testkit.Require(t, !(len(out.Routes) != 3 || !reflect.DeepEqual(out.Routes[0], start.Routes[0]) || !reflect.DeepEqual(start.TLSAllowlist, out.TLSAllowlist) ||
+		out.Routes[1].AppID != "site" || out.Routes[1].Status != model.EdgeRouteStatusUnavailable || out.Routes[2].PathPrefix != "/api" || out.Routes[2].RuntimeID != "updated-backend"), "foreign dispatch, TLS, or tenant failure rewritten")
 	back, e := ComposeHostedGroupEdit(wire(out), p, "withdraw")
-	if e != nil || !reflect.DeepEqual(mid, back) {
-		t.Fatal("host-only reverse did not restore prepared content", e)
-	}
+	testkit.Require(t, !(e != nil || !reflect.DeepEqual(mid, back)), "host-only reverse did not restore prepared content", e)
 	out.Routes[0].RuntimeID = "independent-update"
 	back, e = ComposeHostedGroupEdit(wire(out), p, "withdraw")
-	if e != nil || back.Routes[0].RuntimeID != "independent-update" || start.Routes[0].RuntimeID == "independent-update" {
-		t.Fatal("withdrawal overwrote another application", e)
-	}
+	testkit.Require(t, !(e != nil || back.Routes[0].RuntimeID != "independent-update" || start.Routes[0].RuntimeID == "independent-update"), "withdrawal overwrote another application", e)
 	for _, change := range []func(*model.EdgeRouteBundle, *pc.HostedScopeProposal){
 		func(b *model.EdgeRouteBundle, p *pc.HostedScopeProposal) { b.EdgeGroupID = "edge-group-foreign" },
 		func(b *model.EdgeRouteBundle, p *pc.HostedScopeProposal) { b.TLSAllowlist[1].AppID = "foreign" },

@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestGetControlPlaneStatusReturnsCurrentDeployments(t *testing.T) {
@@ -195,21 +196,11 @@ func TestGetControlPlaneStatusReturnsCurrentDeployments(t *testing.T) {
 		ControlPlane model.ControlPlaneStatus `json:"control_plane"`
 	}
 	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
-	if response.ControlPlane.Namespace != "fugue-system" {
-		t.Fatalf("expected namespace fugue-system, got %q", response.ControlPlane.Namespace)
-	}
-	if response.ControlPlane.ReleaseInstance != "fugue" {
-		t.Fatalf("expected release instance fugue, got %q", response.ControlPlane.ReleaseInstance)
-	}
-	if response.ControlPlane.Version != "6518ea4fd994ef90cb29c12f2e7a09b69751b158" {
-		t.Fatalf("expected control plane version tag, got %q", response.ControlPlane.Version)
-	}
-	if response.ControlPlane.LiveVersion != "6518ea4fd994ef90cb29c12f2e7a09b69751b158" {
-		t.Fatalf("expected live control plane version tag, got %q", response.ControlPlane.LiveVersion)
-	}
-	if response.ControlPlane.Status != controlPlaneStatusReady {
-		t.Fatalf("expected control plane status %q, got %q", controlPlaneStatusReady, response.ControlPlane.Status)
-	}
+	testkit.Requiref(t, response.ControlPlane.Namespace == "fugue-system", "expected namespace fugue-system, got %q", response.ControlPlane.Namespace)
+	testkit.Requiref(t, response.ControlPlane.ReleaseInstance == "fugue", "expected release instance fugue, got %q", response.ControlPlane.ReleaseInstance)
+	testkit.Requiref(t, response.ControlPlane.Version == "6518ea4fd994ef90cb29c12f2e7a09b69751b158", "expected control plane version tag, got %q", response.ControlPlane.Version)
+	testkit.Requiref(t, response.ControlPlane.LiveVersion == "6518ea4fd994ef90cb29c12f2e7a09b69751b158", "expected live control plane version tag, got %q", response.ControlPlane.LiveVersion)
+	testkit.Requiref(t, response.ControlPlane.Status == controlPlaneStatusReady, "expected control plane status %q, got %q", controlPlaneStatusReady, response.ControlPlane.Status)
 	if len(response.ControlPlane.Components) != 2 {
 		t.Fatalf("expected 2 components, got %d", len(response.ControlPlane.Components))
 	}
@@ -263,16 +254,12 @@ func TestControlPlaneSourceCommitAnnotationOverridesDigestImage(t *testing.T) {
 	deployment.Status.UpdatedReplicas = 2
 	deployment.Status.AvailableReplicas = 2
 	component := buildControlPlaneComponent(controlPlaneComponentAPI, &deployment, nil)
-	if component.ImageTag != commit {
-		t.Fatalf("expected source annotation to override digest image, got %q", component.ImageTag)
-	}
+	testkit.Requiref(t, component.ImageTag == commit, "expected source annotation to override digest image, got %q", component.ImageTag)
 
 	var pod kubePodInfo
 	mustNoErr(t, json.Unmarshal([]byte(`{"metadata":{"name":"fugue-api-0","annotations":{"fugue.pro/source-commit":"890e4a161418366cd6f77dae2949249e339cc8cf"}},"spec":{"containers":[{"name":"api","image":"ghcr.io/fugue/api@sha256:deadbeef"}]}}`), &pod))
 	converted := controlPlanePodFromKube(controlPlaneComponentAPI, pod)
-	if converted.ImageTag != commit {
-		t.Fatalf("expected observed source annotation to override digest image, got %q", converted.ImageTag)
-	}
+	testkit.Requiref(t, converted.ImageTag == commit, "expected observed source annotation to override digest image, got %q", converted.ImageTag)
 }
 
 func TestControlPlaneSourceCommitAnnotationFailsClosedWhenMalformed(t *testing.T) {
@@ -282,9 +269,7 @@ func TestControlPlaneSourceCommitAnnotationFailsClosedWhenMalformed(t *testing.T
 	deployment.Spec.Template.Metadata.Annotations = map[string]string{controlPlaneSourceCommitAnnotation: "attacker"}
 	deployment.Spec.Template.Spec.Containers = []kubeContainer{{Name: controlPlaneComponentAPI, Image: "ghcr.io/fugue/api:latest"}}
 	component := buildControlPlaneComponent(controlPlaneComponentAPI, &deployment, nil)
-	if component.ImageTag != "" {
-		t.Fatalf("malformed source annotation must not fall back to image tag, got %q", component.ImageTag)
-	}
+	testkit.Requiref(t, component.ImageTag == "", "malformed source annotation must not fall back to image tag, got %q", component.ImageTag)
 	if source, present := readControlPlaneSourceCommit(deployment.Spec.Template.Metadata.Annotations); !present || source != "" {
 		t.Fatalf("expected malformed annotation to be present but empty, got %q/%t", source, present)
 	}

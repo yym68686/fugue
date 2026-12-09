@@ -17,6 +17,7 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/platformproducer"
+	"fugue/internal/testkit"
 )
 
 func testWorkerEnrollment(at time.Time) *platformproducer.OfflineWorkerEnrollment {
@@ -37,9 +38,7 @@ func TestReplacementWorkerBindsPhysicalNodeAndFreshWorkload(t *testing.T) {
 	}, Spec: corev1.PodSpec{NodeName: hold.EdgeID, ServiceAccountName: hold.WorkerEnrollment.ServiceAccount}}
 	node := corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: hold.EdgeID, UID: "11111111-1111-1111-1111-111111111111",
 		Labels: map[string]string{"fugue.io/edge-group-id": hold.EdgeGroupID, "fugue.io/role.edge": "true"}}}
-	if !matchesReplacementWorker(hold, pod, node) {
-		t.Fatal("exact replacement workload rejected")
-	}
+	testkit.Require(t, matchesReplacementWorker(hold, pod, node), "exact replacement workload rejected")
 	for _, mutate := range []func(*corev1.Pod, *corev1.Node){
 		func(p *corev1.Pod, _ *corev1.Node) { p.CreationTimestamp = metav1.NewTime(at) },
 		func(p *corev1.Pod, _ *corev1.Node) { p.OwnerReferences[0].UID = "foreign" },
@@ -50,9 +49,7 @@ func TestReplacementWorkerBindsPhysicalNodeAndFreshWorkload(t *testing.T) {
 	} {
 		p, n := pod.DeepCopy(), node.DeepCopy()
 		mutate(p, n)
-		if matchesReplacementWorker(hold, *p, *n) {
-			t.Fatal("foreign or pre-enrollment workload authorized")
-		}
+		testkit.Require(t, !matchesReplacementWorker(hold, *p, *n), "foreign or pre-enrollment workload authorized")
 	}
 }
 
@@ -68,9 +65,7 @@ func TestReplacementWorkerRequiresFreshRecoveryForDNSCandidate(t *testing.T) {
 	old, _ := offlineEdgeRouteEnrollments(legacy)
 	newTargets, _ := offlineEdgeRouteEnrollments(replacement)
 	for i := range old {
-		if old[i].ConsumerID == newTargets[i].ConsumerID || old[i].ScopeKey != newTargets[i].ScopeKey || old[i].ArtifactKind != newTargets[i].ArtifactKind {
-			t.Fatal("replacement reused retirement slot or changed scope", old, newTargets)
-		}
+		testkit.Require(t, !(old[i].ConsumerID == newTargets[i].ConsumerID || old[i].ScopeKey != newTargets[i].ScopeKey || old[i].ArtifactKind != newTargets[i].ArtifactKind), "replacement reused retirement slot or changed scope", old, newTargets)
 	}
 	code := testCapacityCode()
 	code.NodeUID = replacement.WorkerEnrollment.NodeUID
@@ -191,9 +186,7 @@ func TestIndependentWorkerPreparationRequiresExactLiveSingletonOwners(t *testing
 			defer server.Close()
 			client := &clusterNodeClient{client: server.Client(), baseURL: server.URL, bearerToken: "api-reader"}
 			err := verifyIndependentWorkerDeployment(t.Context(), client, h, *p, *n)
-			if (err == nil) != (test.edit == nil) {
-				t.Fatalf("unexpected independent Workload verification: %v", err)
-			}
+			testkit.Requiref(t, (err == nil) == (test.edit == nil), "unexpected independent Workload verification: %v", err)
 		})
 	}
 }

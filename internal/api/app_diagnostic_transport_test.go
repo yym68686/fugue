@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestAppDiagnosticRequestsFollowServiceHandoff(t *testing.T) {
@@ -75,14 +76,10 @@ func TestAppDiagnosticHandoffPreservesActiveStream(t *testing.T) {
 	target.Store(next.Listener.Addr().String())
 	nextReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://service.internal/healthz", nil)
 	result, err := doObservedHTTPRequest(server.appRequestHTTPClient, nextReq, 1024)
-	if err != nil || result.Body != "promoted" {
-		t.Fatalf("new probe = %+v, %v", result, err)
-	}
+	testkit.Requiref(t, !(err != nil || result.Body != "promoted"), "new probe = %+v, %v", result, err)
 	release <- struct{}{}
 	rest, err := io.ReadAll(reader)
-	if err != nil || !strings.Contains(string(rest), "data: final\n\n") {
-		t.Fatalf("active stream truncated: %q, %v", rest, err)
-	}
+	testkit.Requiref(t, !(err != nil || !strings.Contains(string(rest), "data: final\n\n")), "active stream truncated: %q, %v", rest, err)
 }
 
 func configureDiagnosticTestDial(t *testing.T, client *http.Client, target *atomic.Value) {

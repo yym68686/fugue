@@ -21,6 +21,7 @@ import (
 
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestOriginTransportErrorsRetainBoundedDiagnostics(t *testing.T) {
@@ -54,12 +55,8 @@ func TestOriginTransportErrorsRetainBoundedDiagnostics(t *testing.T) {
 				return nil, transportErr
 			})}
 			_, got := transport.RoundTrip(httptest.NewRequest(http.MethodPost, "http://origin.invalid/", nil))
-			if got != transportErr {
-				t.Fatal("observation changed the transport error")
-			}
-			if observed.OriginTransportErrorKind != tc.want {
-				t.Fatalf("error kind = %q, want %q", observed.OriginTransportErrorKind, tc.want)
-			}
+			testkit.Require(t, got == transportErr, "observation changed the transport error")
+			testkit.Requiref(t, observed.OriginTransportErrorKind == tc.want, "error kind = %q, want %q", observed.OriginTransportErrorKind, tc.want)
 			if got != nil {
 				observed.UpstreamError = got.Error()
 			}
@@ -67,9 +64,7 @@ func TestOriginTransportErrorsRetainBoundedDiagnostics(t *testing.T) {
 			service := NewService(config.EdgeConfig{}, log.New(&logs, "", 0))
 			service.logProxyObservation(observed.originTraceSnapshot())
 			for _, secret := range []string{"private-value", "sensitive-detail", "unrelated diagnostic"} {
-				if strings.Contains(logs.String(), secret) {
-					t.Fatalf("transport diagnostic leaked %q", secret)
-				}
+				testkit.Requiref(t, !strings.Contains(logs.String(), secret), "transport diagnostic leaked %q", secret)
 			}
 			if tc.want != "" && (!strings.Contains(logs.String(), "origin_transport_error_kind="+tc.want) ||
 				!strings.Contains(logs.String(), `\"origin_transport_error_kind\":\"`+tc.want+`\"`)) {
@@ -92,9 +87,7 @@ func testProxyHandlerOriginEOFWithoutReplay(t *testing.T, routeKind string) {
 	var requests atomic.Int32
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
-		if err != nil || string(body) != "payload" {
-			t.Errorf("origin did not receive complete POST: body=%q err=%v", body, err)
-		}
+		testkit.Checkf(t, !(err != nil || string(body) != "payload"), "origin did not receive complete POST: body=%q err=%v", body, err)
 		if requests.Add(1) == 1 {
 			_, _ = io.WriteString(w, "ok")
 			return
@@ -143,14 +136,10 @@ func testProxyHandlerOriginEOFWithoutReplay(t *testing.T, routeKind string) {
 		t.Fatalf("got %d request facts, want 2: %s", len(summaries), logs.String())
 	}
 	first, failed := summaries[0], summaries[1]
-	if first["origin_conn_reused"] != false || first["origin_conn_was_idle"] != false || first["origin_conn_idle_ms"] != float64(0) {
-		t.Fatalf("incorrect fresh connection diagnostic: %+v", first)
-	}
+	testkit.Requiref(t, !(first["origin_conn_reused"] != false || first["origin_conn_was_idle"] != false || first["origin_conn_idle_ms"] != float64(0)), "incorrect fresh connection diagnostic: %+v", first)
 	expectReuse := routeKind == model.EdgeRouteKindControlPlaneAPI
 	idleMS := failed["origin_conn_idle_ms"].(float64)
-	if failed["origin_transport_error_kind"] != "eof" || failed["origin_conn_reused"] != expectReuse ||
+	testkit.Requiref(t, !(failed["origin_transport_error_kind"] != "eof" || failed["origin_conn_reused"] != expectReuse ||
 		failed["origin_conn_was_idle"] != expectReuse || (expectReuse && idleMS < 1) || (!expectReuse && idleMS != 0) ||
-		failed["origin_wrote_request"] != true || failed["origin_first_byte"] != false {
-		t.Fatalf("incorrect origin connection failure diagnostic: %+v", failed)
-	}
+		failed["origin_wrote_request"] != true || failed["origin_first_byte"] != false), "incorrect origin connection failure diagnostic: %+v", failed)
 }

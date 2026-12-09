@@ -15,6 +15,7 @@ import (
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestListClusterNodesSeedsBootstrapControlPlaneMachineForPlatformAdmin(t *testing.T) {
@@ -45,42 +46,20 @@ func TestListClusterNodesSeedsBootstrapControlPlaneMachineForPlatformAdmin(t *te
 	}
 
 	node := response.ClusterNodes[0]
-	if node.Machine == nil {
-		t.Fatalf("expected bootstrap control-plane node to expose machine metadata, got %#v", node)
-	}
-	if node.Machine.Scope != model.MachineScopePlatformNode {
-		t.Fatalf("expected machine scope %q, got %q", model.MachineScopePlatformNode, node.Machine.Scope)
-	}
-	if strings.TrimSpace(node.Machine.NodeKeyID) != "" {
-		t.Fatalf("expected bootstrap machine to start without node key id, got %q", node.Machine.NodeKeyID)
-	}
-	if node.Policy == nil {
-		t.Fatalf("expected bootstrap control-plane node policy, got %#v", node)
-	}
-	if node.Policy.AllowBuilds {
-		t.Fatalf("expected bootstrap control-plane node builds to default disabled, got %#v", node.Policy)
-	}
-	if node.Policy.AllowSharedPool {
-		t.Fatalf("expected bootstrap control-plane node shared-pool to default disabled, got %#v", node.Policy)
-	}
-	if node.Policy.DesiredControlPlaneRole != model.MachineControlPlaneRoleMember {
-		t.Fatalf("expected desired role %q, got %q", model.MachineControlPlaneRoleMember, node.Policy.DesiredControlPlaneRole)
-	}
-	if node.Policy.EffectiveControlPlaneRole != model.MachineControlPlaneRoleMember {
-		t.Fatalf("expected effective role %q, got %q", model.MachineControlPlaneRoleMember, node.Policy.EffectiveControlPlaneRole)
-	}
+	testkit.Requiref(t, node.Machine != nil, "expected bootstrap control-plane node to expose machine metadata, got %#v", node)
+	testkit.Requiref(t, node.Machine.Scope == model.MachineScopePlatformNode, "expected machine scope %q, got %q", model.MachineScopePlatformNode, node.Machine.Scope)
+	testkit.Requiref(t, strings.TrimSpace(node.Machine.NodeKeyID) == "", "expected bootstrap machine to start without node key id, got %q", node.Machine.NodeKeyID)
+	testkit.Requiref(t, node.Policy != nil, "expected bootstrap control-plane node policy, got %#v", node)
+	testkit.Requiref(t, !node.Policy.AllowBuilds, "expected bootstrap control-plane node builds to default disabled, got %#v", node.Policy)
+	testkit.Requiref(t, !node.Policy.AllowSharedPool, "expected bootstrap control-plane node shared-pool to default disabled, got %#v", node.Policy)
+	testkit.Requiref(t, node.Policy.DesiredControlPlaneRole == model.MachineControlPlaneRoleMember, "expected desired role %q, got %q", model.MachineControlPlaneRoleMember, node.Policy.DesiredControlPlaneRole)
+	testkit.Requiref(t, node.Policy.EffectiveControlPlaneRole == model.MachineControlPlaneRoleMember, "expected effective role %q, got %q", model.MachineControlPlaneRoleMember, node.Policy.EffectiveControlPlaneRole)
 
 	machine, err := stateStore.GetMachineByClusterNodeName("gcp1")
 	mustNoErr(t, err)
-	if machine.Scope != model.MachineScopePlatformNode {
-		t.Fatalf("expected persisted machine scope %q, got %q", model.MachineScopePlatformNode, machine.Scope)
-	}
-	if strings.TrimSpace(machine.NodeKeyID) != "" {
-		t.Fatalf("expected persisted bootstrap machine to have no node key id, got %q", machine.NodeKeyID)
-	}
-	if machine.Policy.DesiredControlPlaneRole != model.MachineControlPlaneRoleMember {
-		t.Fatalf("expected stored machine role %q, got %q", model.MachineControlPlaneRoleMember, machine.Policy.DesiredControlPlaneRole)
-	}
+	testkit.Requiref(t, machine.Scope == model.MachineScopePlatformNode, "expected persisted machine scope %q, got %q", model.MachineScopePlatformNode, machine.Scope)
+	testkit.Requiref(t, strings.TrimSpace(machine.NodeKeyID) == "", "expected persisted bootstrap machine to have no node key id, got %q", machine.NodeKeyID)
+	testkit.Requiref(t, machine.Policy.DesiredControlPlaneRole == model.MachineControlPlaneRoleMember, "expected stored machine role %q, got %q", model.MachineControlPlaneRoleMember, machine.Policy.DesiredControlPlaneRole)
 }
 
 func TestClusterNodePolicyStatusReportsDesiredActualAndDrift(t *testing.T) {
@@ -106,34 +85,22 @@ func TestClusterNodePolicyStatusReportsDesiredActualAndDrift(t *testing.T) {
 		NodePolicies []model.ClusterNodePolicyStatus      `json:"node_policies"`
 	}
 	mustDecodeJSON(t, statusRecorder, &statusResponse)
-	if statusResponse.Summary.Total != 1 || statusResponse.Summary.Drifted != 1 || statusResponse.Summary.Ready != 1 || statusResponse.Summary.DiskPressure != 0 {
-		t.Fatalf("unexpected policy status summary: %+v", statusResponse.Summary)
-	}
+	testkit.Requiref(t, !(statusResponse.Summary.Total != 1 || statusResponse.Summary.Drifted != 1 || statusResponse.Summary.Ready != 1 || statusResponse.Summary.DiskPressure != 0), "unexpected policy status summary: %+v", statusResponse.Summary)
 	if len(statusResponse.NodePolicies) != 1 {
 		t.Fatalf("expected one node policy status, got %+v", statusResponse.NodePolicies)
 	}
 	nodePolicy := statusResponse.NodePolicies[0]
-	if nodePolicy.NodeName != "gcp1" || nodePolicy.Policy == nil {
-		t.Fatalf("unexpected node policy status: %+v", nodePolicy)
-	}
-	if nodePolicy.Policy.DesiredControlPlaneRole != model.MachineControlPlaneRoleMember {
-		t.Fatalf("expected desired control-plane role backfill, got %+v", nodePolicy.Policy)
-	}
-	if nodePolicy.Reconciled || !strings.Contains(strings.Join(nodePolicy.ReconcileReasons, ";"), "node policy labels drift") {
-		t.Fatalf("expected unreconciled label drift, got %+v", nodePolicy)
-	}
-	if nodePolicy.Labels["node-role.kubernetes.io/control-plane"] != "" {
-		t.Fatalf("expected actual labels to include control-plane label, got %+v", nodePolicy.Labels)
-	}
+	testkit.Requiref(t, !(nodePolicy.NodeName != "gcp1" || nodePolicy.Policy == nil), "unexpected node policy status: %+v", nodePolicy)
+	testkit.Requiref(t, nodePolicy.Policy.DesiredControlPlaneRole == model.MachineControlPlaneRoleMember, "expected desired control-plane role backfill, got %+v", nodePolicy.Policy)
+	testkit.Requiref(t, !(nodePolicy.Reconciled || !strings.Contains(strings.Join(nodePolicy.ReconcileReasons, ";"), "node policy labels drift")), "expected unreconciled label drift, got %+v", nodePolicy)
+	testkit.Requiref(t, nodePolicy.Labels["node-role.kubernetes.io/control-plane"] == "", "expected actual labels to include control-plane label, got %+v", nodePolicy.Labels)
 
 	getRecorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/node-policies/gcp1", "bootstrap-secret", nil, http.StatusOK)
 	var getResponse struct {
 		NodePolicy model.ClusterNodePolicyStatus `json:"node_policy"`
 	}
 	mustDecodeJSON(t, getRecorder, &getResponse)
-	if getResponse.NodePolicy.NodeName != "gcp1" {
-		t.Fatalf("unexpected node policy get response: %+v", getResponse.NodePolicy)
-	}
+	testkit.Requiref(t, getResponse.NodePolicy.NodeName == "gcp1", "unexpected node policy get response: %+v", getResponse.NodePolicy)
 }
 
 func TestListClusterNodesSeedsBootstrapControlPlaneMachineBuildPolicyFromLiveLabels(t *testing.T) {
@@ -168,30 +135,16 @@ func TestListClusterNodesSeedsBootstrapControlPlaneMachineBuildPolicyFromLiveLab
 	}
 
 	node := response.ClusterNodes[0]
-	if node.Policy == nil {
-		t.Fatalf("expected bootstrap control-plane node policy, got %#v", node)
-	}
-	if !node.Policy.AllowBuilds {
-		t.Fatalf("expected desired builds to inherit live labels, got %#v", node.Policy)
-	}
-	if !node.Policy.EffectiveBuilds {
-		t.Fatalf("expected effective builds enabled, got %#v", node.Policy)
-	}
-	if !node.Policy.AllowSharedPool {
-		t.Fatalf("expected desired shared-pool to inherit live labels, got %#v", node.Policy)
-	}
+	testkit.Requiref(t, node.Policy != nil, "expected bootstrap control-plane node policy, got %#v", node)
+	testkit.Requiref(t, node.Policy.AllowBuilds, "expected desired builds to inherit live labels, got %#v", node.Policy)
+	testkit.Requiref(t, node.Policy.EffectiveBuilds, "expected effective builds enabled, got %#v", node.Policy)
+	testkit.Requiref(t, node.Policy.AllowSharedPool, "expected desired shared-pool to inherit live labels, got %#v", node.Policy)
 
 	machine, err := stateStore.GetMachineByClusterNodeName("gcp1")
 	mustNoErr(t, err)
-	if !machine.Policy.AllowBuilds {
-		t.Fatalf("expected stored machine builds enabled, got %#v", machine.Policy)
-	}
-	if !machine.Policy.AllowSharedPool {
-		t.Fatalf("expected stored machine shared-pool enabled, got %#v", machine.Policy)
-	}
-	if machine.Policy.DesiredControlPlaneRole != model.MachineControlPlaneRoleMember {
-		t.Fatalf("expected stored machine role %q, got %q", model.MachineControlPlaneRoleMember, machine.Policy.DesiredControlPlaneRole)
-	}
+	testkit.Requiref(t, machine.Policy.AllowBuilds, "expected stored machine builds enabled, got %#v", machine.Policy)
+	testkit.Requiref(t, machine.Policy.AllowSharedPool, "expected stored machine shared-pool enabled, got %#v", machine.Policy)
+	testkit.Requiref(t, machine.Policy.DesiredControlPlaneRole == model.MachineControlPlaneRoleMember, "expected stored machine role %q, got %q", model.MachineControlPlaneRoleMember, machine.Policy.DesiredControlPlaneRole)
 }
 
 func TestReconcileLegacyBuildTierLabelsFromSnapshotsRemovesLabelWithoutMachine(t *testing.T) {
@@ -224,9 +177,7 @@ func TestReconcileLegacyBuildTierLabelsFromSnapshotsRemovesLabelWithoutMachine(t
 		},
 	})
 	mustNoErr(t, err)
-	if !changed {
-		t.Fatal("expected legacy build-tier cleanup to report changes")
-	}
+	testkit.Require(t, changed, "expected legacy build-tier cleanup to report changes")
 	if len(refreshed) != 1 {
 		t.Fatalf("expected one refreshed snapshot, got %d", len(refreshed))
 	}
@@ -290,9 +241,7 @@ func TestStartBackgroundWarmersBackfillsLegacyBootstrapControlPlaneMachinePolicy
 	machine, err := stateStore.GetMachineByClusterNodeName("gcp1")
 	mustNoErr(t, err)
 	snapshots, snapshotErr := server.fetchClusterNodeInventory(context.Background())
-	if snapshotErr != nil {
-		t.Fatalf("load refreshed cluster node inventory: %v", snapshotErr)
-	}
+	testkit.Requiref(t, snapshotErr == nil, "load refreshed cluster node inventory: %v", snapshotErr)
 	legacyLabel := ""
 	if len(snapshots) > 0 {
 		legacyLabel = strings.TrimSpace(firstNodeLabel(snapshots[0].labels, nodepolicy.LegacyBuildTierLabelKey))
@@ -395,9 +344,7 @@ func TestSyncBootstrapControlPlaneMachinesBackfillsAuditlessLegacyControlPlaneRo
 
 	machine, err := stateStore.GetMachineByClusterNodeName("gcp1")
 	mustNoErr(t, err)
-	if machine.Policy.DesiredControlPlaneRole != model.MachineControlPlaneRoleMember {
-		t.Fatalf("expected control-plane role backfill %q, got %q", model.MachineControlPlaneRoleMember, machine.Policy.DesiredControlPlaneRole)
-	}
+	testkit.Requiref(t, machine.Policy.DesiredControlPlaneRole == model.MachineControlPlaneRoleMember, "expected control-plane role backfill %q, got %q", model.MachineControlPlaneRoleMember, machine.Policy.DesiredControlPlaneRole)
 }
 
 func TestSyncBootstrapControlPlaneMachinesPreservesAuditedControlPlaneRole(t *testing.T) {
@@ -450,9 +397,7 @@ func TestSyncBootstrapControlPlaneMachinesPreservesAuditedControlPlaneRole(t *te
 
 	machine, err := stateStore.GetMachineByClusterNodeName("gcp1")
 	mustNoErr(t, err)
-	if machine.Policy.DesiredControlPlaneRole != model.MachineControlPlaneRoleNone {
-		t.Fatalf("expected audited control-plane role to remain %q, got %q", model.MachineControlPlaneRoleNone, machine.Policy.DesiredControlPlaneRole)
-	}
+	testkit.Requiref(t, machine.Policy.DesiredControlPlaneRole == model.MachineControlPlaneRoleNone, "expected audited control-plane role to remain %q, got %q", model.MachineControlPlaneRoleNone, machine.Policy.DesiredControlPlaneRole)
 }
 
 func TestSetClusterNodePolicySeedsBootstrapControlPlaneMachine(t *testing.T) {
@@ -488,63 +433,31 @@ func TestSetClusterNodePolicySeedsBootstrapControlPlaneMachine(t *testing.T) {
 		NodeReconciled bool              `json:"node_reconciled"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if !response.NodeReconciled {
-		t.Fatalf("expected node reconciliation to succeed, got %#v", response)
-	}
+	testkit.Requiref(t, response.NodeReconciled, "expected node reconciliation to succeed, got %#v", response)
 	if response.ClusterNode.Machine == nil {
 		t.Fatalf("expected patched bootstrap control-plane node to expose machine metadata, got %#v", response.ClusterNode)
 	}
 	if response.ClusterNode.Policy == nil {
 		t.Fatalf("expected patched bootstrap control-plane node policy, got %#v", response.ClusterNode)
 	}
-	if !response.ClusterNode.Policy.AllowBuilds {
-		t.Fatalf("expected desired builds enabled after patch, got %#v", response.ClusterNode.Policy)
-	}
-	if !response.ClusterNode.Policy.AllowAppRuntime {
-		t.Fatalf("expected desired app-runtime enabled after patch, got %#v", response.ClusterNode.Policy)
-	}
-	if !response.ClusterNode.Policy.AllowSharedPool {
-		t.Fatalf("expected desired shared-pool enabled after patch, got %#v", response.ClusterNode.Policy)
-	}
-	if !response.ClusterNode.Policy.AllowEdge || !response.ClusterNode.Policy.AllowDNS || !response.ClusterNode.Policy.AllowInternalMaintenance {
-		t.Fatalf("expected desired edge/dns/internal maintenance enabled after patch, got %#v", response.ClusterNode.Policy)
-	}
-	if response.ClusterNode.Policy.DedicatedMode != model.MachineDedicatedModeNone {
-		t.Fatalf("expected mixed app/build/edge policy to be non-dedicated, got %#v", response.ClusterNode.Policy)
-	}
-	if response.ClusterNode.Policy.DesiredControlPlaneRole != model.MachineControlPlaneRoleCandidate {
-		t.Fatalf("expected desired role %q, got %q", model.MachineControlPlaneRoleCandidate, response.ClusterNode.Policy.DesiredControlPlaneRole)
-	}
-	if !response.ClusterNode.Policy.EffectiveBuilds {
-		t.Fatalf("expected effective builds enabled after node reconcile, got %#v", response.ClusterNode.Policy)
-	}
-	if !response.ClusterNode.Policy.EffectiveSharedPool {
-		t.Fatalf("expected effective shared-pool enabled after node reconcile, got %#v", response.ClusterNode.Policy)
-	}
-	if !response.ClusterNode.Policy.EffectiveEdge || !response.ClusterNode.Policy.EffectiveDNS || !response.ClusterNode.Policy.EffectiveInternalMaintenance {
-		t.Fatalf("expected effective edge/dns/internal maintenance enabled after node reconcile, got %#v", response.ClusterNode.Policy)
-	}
-	if !response.ClusterNode.Policy.EffectiveSchedulable {
-		t.Fatalf("expected healthy node to be effectively schedulable, got %#v", response.ClusterNode.Policy)
-	}
+	testkit.Requiref(t, response.ClusterNode.Policy.AllowBuilds, "expected desired builds enabled after patch, got %#v", response.ClusterNode.Policy)
+	testkit.Requiref(t, response.ClusterNode.Policy.AllowAppRuntime, "expected desired app-runtime enabled after patch, got %#v", response.ClusterNode.Policy)
+	testkit.Requiref(t, response.ClusterNode.Policy.AllowSharedPool, "expected desired shared-pool enabled after patch, got %#v", response.ClusterNode.Policy)
+	testkit.Requiref(t, !(!response.ClusterNode.Policy.AllowEdge || !response.ClusterNode.Policy.AllowDNS || !response.ClusterNode.Policy.AllowInternalMaintenance), "expected desired edge/dns/internal maintenance enabled after patch, got %#v", response.ClusterNode.Policy)
+	testkit.Requiref(t, response.ClusterNode.Policy.DedicatedMode == model.MachineDedicatedModeNone, "expected mixed app/build/edge policy to be non-dedicated, got %#v", response.ClusterNode.Policy)
+	testkit.Requiref(t, response.ClusterNode.Policy.DesiredControlPlaneRole == model.MachineControlPlaneRoleCandidate, "expected desired role %q, got %q", model.MachineControlPlaneRoleCandidate, response.ClusterNode.Policy.DesiredControlPlaneRole)
+	testkit.Requiref(t, response.ClusterNode.Policy.EffectiveBuilds, "expected effective builds enabled after node reconcile, got %#v", response.ClusterNode.Policy)
+	testkit.Requiref(t, response.ClusterNode.Policy.EffectiveSharedPool, "expected effective shared-pool enabled after node reconcile, got %#v", response.ClusterNode.Policy)
+	testkit.Requiref(t, !(!response.ClusterNode.Policy.EffectiveEdge || !response.ClusterNode.Policy.EffectiveDNS || !response.ClusterNode.Policy.EffectiveInternalMaintenance), "expected effective edge/dns/internal maintenance enabled after node reconcile, got %#v", response.ClusterNode.Policy)
+	testkit.Requiref(t, response.ClusterNode.Policy.EffectiveSchedulable, "expected healthy node to be effectively schedulable, got %#v", response.ClusterNode.Policy)
 
 	machine, err := stateStore.GetMachineByClusterNodeName("gcp1")
 	mustNoErr(t, err)
-	if !machine.Policy.AllowBuilds {
-		t.Fatalf("expected stored machine builds enabled, got %#v", machine.Policy)
-	}
-	if !machine.Policy.AllowAppRuntime {
-		t.Fatalf("expected stored machine app-runtime enabled, got %#v", machine.Policy)
-	}
-	if !machine.Policy.AllowSharedPool {
-		t.Fatalf("expected stored machine shared-pool enabled, got %#v", machine.Policy)
-	}
-	if !machine.Policy.AllowEdge || !machine.Policy.AllowDNS || !machine.Policy.AllowInternalMaintenance {
-		t.Fatalf("expected stored machine edge/dns/internal maintenance enabled, got %#v", machine.Policy)
-	}
-	if machine.Policy.DesiredControlPlaneRole != model.MachineControlPlaneRoleCandidate {
-		t.Fatalf("expected stored machine role %q, got %q", model.MachineControlPlaneRoleCandidate, machine.Policy.DesiredControlPlaneRole)
-	}
+	testkit.Requiref(t, machine.Policy.AllowBuilds, "expected stored machine builds enabled, got %#v", machine.Policy)
+	testkit.Requiref(t, machine.Policy.AllowAppRuntime, "expected stored machine app-runtime enabled, got %#v", machine.Policy)
+	testkit.Requiref(t, machine.Policy.AllowSharedPool, "expected stored machine shared-pool enabled, got %#v", machine.Policy)
+	testkit.Requiref(t, !(!machine.Policy.AllowEdge || !machine.Policy.AllowDNS || !machine.Policy.AllowInternalMaintenance), "expected stored machine edge/dns/internal maintenance enabled, got %#v", machine.Policy)
+	testkit.Requiref(t, machine.Policy.DesiredControlPlaneRole == model.MachineControlPlaneRoleCandidate, "expected stored machine role %q, got %q", model.MachineControlPlaneRoleCandidate, machine.Policy.DesiredControlPlaneRole)
 
 	statusRecorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/node-policies/gcp1", "bootstrap-secret", nil, http.StatusOK)
 	var statusResponse struct {
@@ -599,9 +512,7 @@ func TestSetClusterNodePolicyRemovesStaleRuntimeAppRoleLabel(t *testing.T) {
 		NodePolicy model.ClusterNodePolicyStatus `json:"node_policy"`
 	}
 	mustDecodeJSON(t, statusRecorder, &statusResponse)
-	if statusResponse.NodePolicy.Labels[runtimepkg.AppRuntimeRoleLabelKey] != "" {
-		t.Fatalf("expected stale app-runtime role label removed, got %+v", statusResponse.NodePolicy)
-	}
+	testkit.Requiref(t, statusResponse.NodePolicy.Labels[runtimepkg.AppRuntimeRoleLabelKey] == "", "expected stale app-runtime role label removed, got %+v", statusResponse.NodePolicy)
 	if !statusResponse.NodePolicy.Reconciled || len(statusResponse.NodePolicy.ReconcileReasons) != 0 {
 		t.Fatalf("expected edge-only runtime node policy to be reconciled, got %+v", statusResponse.NodePolicy)
 	}
@@ -770,26 +681,16 @@ func TestBuildClusterNodePolicyStatusSurfacesFilesystemPressureBeforeDiskPressur
 	}
 
 	status := buildClusterNodePolicyStatus(snapshot, nil, nil, nil)
-	if !status.Ready || status.DiskPressure || !status.NodeSchedulable {
-		t.Fatalf("expected node to be Ready without DiskPressure, got %+v", status)
-	}
-	if !status.FilesystemPressure {
-		t.Fatalf("expected filesystem pressure before kubelet DiskPressure, got %+v", status)
-	}
+	testkit.Requiref(t, !(!status.Ready || status.DiskPressure || !status.NodeSchedulable), "expected node to be Ready without DiskPressure, got %+v", status)
+	testkit.Requiref(t, status.FilesystemPressure, "expected filesystem pressure before kubelet DiskPressure, got %+v", status)
 	if status.FilesystemUsage == nil || *status.FilesystemUsage != imageUsage {
 		t.Fatalf("expected filesystem usage %.1f, got %+v", imageUsage, status.FilesystemUsage)
 	}
-	if status.FilesystemReason == "" || !strings.Contains(status.FilesystemReason, "image filesystem") || !strings.Contains(status.FilesystemReason, "image-gc high watermark") {
-		t.Fatalf("expected filesystem pressure reason, got %q", status.FilesystemReason)
-	}
-	if status.BlockRollout || status.GateReason != "" {
-		t.Fatalf("expected filesystem pressure to stay visible without blocking rollout, got block=%v reason=%q", status.BlockRollout, status.GateReason)
-	}
+	testkit.Requiref(t, !(status.FilesystemReason == "" || !strings.Contains(status.FilesystemReason, "image filesystem") || !strings.Contains(status.FilesystemReason, "image-gc high watermark")), "expected filesystem pressure reason, got %q", status.FilesystemReason)
+	testkit.Requiref(t, !(status.BlockRollout || status.GateReason != ""), "expected filesystem pressure to stay visible without blocking rollout, got block=%v reason=%q", status.BlockRollout, status.GateReason)
 
 	summary := summarizeClusterNodePolicyStatuses([]model.ClusterNodePolicyStatus{status})
-	if summary.FilesystemPressure != 1 || summary.DiskPressure != 0 || summary.Ready != 1 {
-		t.Fatalf("unexpected filesystem pressure summary: %+v", summary)
-	}
+	testkit.Requiref(t, !(summary.FilesystemPressure != 1 || summary.DiskPressure != 0 || summary.Ready != 1), "unexpected filesystem pressure summary: %+v", summary)
 }
 
 func TestReconcileSharedPoolPolicyDriftFromSnapshotsRemovesBootstrapControlPlaneLabel(t *testing.T) {
@@ -825,9 +726,7 @@ func TestReconcileSharedPoolPolicyDriftFromSnapshotsRemovesBootstrapControlPlane
 		},
 	})
 	mustNoErr(t, err)
-	if !changed {
-		t.Fatal("expected shared-pool policy drift reconciliation to report changes")
-	}
+	testkit.Require(t, changed, "expected shared-pool policy drift reconciliation to report changes")
 	if len(refreshed) != 1 {
 		t.Fatalf("expected one refreshed snapshot, got %d", len(refreshed))
 	}
@@ -867,9 +766,7 @@ func TestReconcileSharedPoolPolicyDriftFromSnapshotsAddsBootstrapControlPlaneLab
 		},
 	})
 	mustNoErr(t, err)
-	if !changed {
-		t.Fatal("expected shared-pool policy drift reconciliation to report changes")
-	}
+	testkit.Require(t, changed, "expected shared-pool policy drift reconciliation to report changes")
 	if len(refreshed) != 1 {
 		t.Fatalf("expected one refreshed snapshot, got %d", len(refreshed))
 	}
@@ -932,9 +829,7 @@ func newBootstrapControlPlaneKubeServerWithLabels(
 	beforePatch ...func(),
 ) *httptest.Server {
 	t.Helper()
-	if len(beforePatch) > 1 {
-		t.Fatal("expected at most one before-patch hook")
-	}
+	testkit.Require(t, len(beforePatch) <= 1, "expected at most one before-patch hook")
 
 	var (
 		mu     = sync.Mutex{}

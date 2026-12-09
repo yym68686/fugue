@@ -3,6 +3,7 @@ package runtimeobservation
 import (
 	"context"
 	"errors"
+	"fugue/internal/testkit"
 	"io"
 	"net/http"
 	"strings"
@@ -32,9 +33,7 @@ func BenchmarkObservedHTTPNoBody(b *testing.B) {
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				resp, err := test.rt.RoundTrip(req)
-				if err != nil {
-					b.Fatal(err)
-				}
+				testkit.NoErr(b, err)
 				resp.Body.Close()
 			}
 		})
@@ -50,21 +49,15 @@ func TestHTTPObservationPreservesBodyAndCountsEOFOnlyOnce(t *testing.T) {
 	})
 	req, _ := http.NewRequest("GET", "https://unused.invalid/private?token=private", nil)
 	resp, err := rt.RoundTrip(req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	data, err := io.ReadAll(resp.Body)
-	if err != nil || string(data) != "payload" {
-		t.Fatal("body changed", err)
-	}
+	testkit.Require(t, !(err != nil || string(data) != "payload"), "body changed", err)
 	resp.Body.Close()
 	resp.Body.Close()
 	v, _ := recorder.Snapshot(context.Background())
 	result := v.(map[string]any)
 	rows := result["requests"].([]HTTPRequestFact)
-	if result["completed_total"] != uint64(1) || result["in_flight"] != int64(0) || len(rows) != 1 || rows[0].BytesRead != 7 || !rows[0].CompletedBody || rows[0].ReadError {
-		t.Fatalf("incorrect body observation: %+v", result)
-	}
+	testkit.Requiref(t, !(result["completed_total"] != uint64(1) || result["in_flight"] != int64(0) || len(rows) != 1 || rows[0].BytesRead != 7 || !rows[0].CompletedBody || rows[0].ReadError), "incorrect body observation: %+v", result)
 }
 
 func TestHTTPObservationRetainsErrorsEarlyCloseAndBoundedConcurrentHistory(t *testing.T) {
@@ -108,8 +101,6 @@ func TestHTTPObservationRetainsErrorsEarlyCloseAndBoundedConcurrentHistory(t *te
 		t.Fatalf("unbounded or lost observations: %v %v %d", result["completed_total"], result["in_flight"], len(rows))
 	}
 	for _, row := range rows {
-		if row.CompletedBody || row.BytesRead != 0 {
-			t.Fatal("early close treated as body consumption")
-		}
+		testkit.Require(t, !(row.CompletedBody || row.BytesRead != 0), "early close treated as body consumption")
 	}
 }

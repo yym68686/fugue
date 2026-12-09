@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -21,10 +22,8 @@ func TestPostgresExpectedConsumerSetDeadlinesSurviveRoundTrip(t *testing.T) {
 	set.Consumers[0].ConvergenceDeadline = set.ConvergenceDeadline
 	stored, err := pgInsertPlatformExpectedConsumerSet(t.Context(), db, set)
 	mustNoErr(t, err)
-	if !stored.HeartbeatDeadline.Equal(set.HeartbeatDeadline.Truncate(time.Microsecond)) ||
-		!stored.Consumers[0].HeartbeatDeadline.Equal(set.HeartbeatDeadline) {
-		t.Fatalf("fixture did not exercise different database precisions: %+v", stored)
-	}
+	testkit.Requiref(t, !(!stored.HeartbeatDeadline.Equal(set.HeartbeatDeadline.Truncate(time.Microsecond)) ||
+		!stored.Consumers[0].HeartbeatDeadline.Equal(set.HeartbeatDeadline)), "fixture did not exercise different database precisions: %+v", stored)
 	if _, err := normalizePlatformExpectedConsumerSetForStore(stored); err != nil {
 		t.Fatal("stored expected consumer set no longer validates", err)
 	}
@@ -60,18 +59,14 @@ func TestPostgresPlatformExpectedConsumerSetInsertGetAndList(t *testing.T) {
 	created, err := pgInsertPlatformExpectedConsumerSet(ctx, tx, set)
 	mustNoErr(t, err)
 	mustNoErr(t, tx.Commit())
-	if created.ID != set.ID || len(created.Consumers) != 1 {
-		t.Fatalf("unexpected created expected consumer set: %+v", created)
-	}
+	testkit.Requiref(t, !(created.ID != set.ID || len(created.Consumers) != 1), "unexpected created expected consumer set: %+v", created)
 
 	mock.ExpectQuery(`(?s)FROM fugue_platform_expected_consumer_sets\s+WHERE id = \$1`).
 		WithArgs(set.ID).
 		WillReturnRows(expectedConsumerSetRows(t, set))
 	got, err := s.GetPlatformExpectedConsumerSet(set.ID)
 	mustNoErr(t, err)
-	if got.TopologyRevision != set.TopologyRevision || got.Consumers[0].ConsumerID != set.Consumers[0].ConsumerID {
-		t.Fatalf("unexpected postgres expected consumer set: %+v", got)
-	}
+	testkit.Requiref(t, !(got.TopologyRevision != set.TopologyRevision || got.Consumers[0].ConsumerID != set.Consumers[0].ConsumerID), "unexpected postgres expected consumer set: %+v", got)
 
 	mock.ExpectQuery(`(?s)FROM fugue_platform_expected_consumer_sets\s+WHERE TRUE.*release_set_id = \$1.*artifact_kind = \$2.*scope_key = \$3.*LIMIT \$4`).
 		WithArgs(set.ReleaseSetID, set.ArtifactKind, set.ScopeKey, 10).
@@ -83,9 +78,7 @@ func TestPostgresPlatformExpectedConsumerSetInsertGetAndList(t *testing.T) {
 		Limit:        10,
 	})
 	mustNoErr(t, err)
-	if len(listed) != 1 || listed[0].ID != set.ID {
-		t.Fatalf("unexpected postgres expected consumer sets: %+v", listed)
-	}
+	testkit.Requiref(t, !(len(listed) != 1 || listed[0].ID != set.ID), "unexpected postgres expected consumer sets: %+v", listed)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 

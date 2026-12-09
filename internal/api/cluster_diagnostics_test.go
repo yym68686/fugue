@@ -15,6 +15,7 @@ import (
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestGetControlPlaneStatusIncludesDeployWorkflowRunWhenConfigured(t *testing.T) {
@@ -128,9 +129,7 @@ func TestGetControlPlaneStatusIncludesDeployWorkflowRunWhenConfigured(t *testing
 	if response.ControlPlane.DeployWorkflow == nil {
 		t.Fatalf("expected deploy workflow to be populated, got %+v", response.ControlPlane)
 	}
-	if response.ControlPlane.DeployWorkflow.RunNumber != 42 || response.ControlPlane.DeployWorkflow.HeadSHA != "deadbeef" {
-		t.Fatalf("unexpected deploy workflow: %+v", response.ControlPlane.DeployWorkflow)
-	}
+	testkit.Requiref(t, !(response.ControlPlane.DeployWorkflow.RunNumber != 42 || response.ControlPlane.DeployWorkflow.HeadSHA != "deadbeef"), "unexpected deploy workflow: %+v", response.ControlPlane.DeployWorkflow)
 }
 
 func TestListClusterPodsReturnsSystemPods(t *testing.T) {
@@ -424,9 +423,7 @@ func TestGetClusterWorkloadReturnsNodeSelectorAndPods(t *testing.T) {
 		Workload model.ClusterWorkloadDetail `json:"workload"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.Workload.NodeSelector["kubernetes.io/os"] != "linux" {
-		t.Fatalf("expected node selector to be preserved, got %+v", response.Workload.NodeSelector)
-	}
+	testkit.Requiref(t, response.Workload.NodeSelector["kubernetes.io/os"] == "linux", "expected node selector to be preserved, got %+v", response.Workload.NodeSelector)
 	if response.Workload.Selector == "" || len(response.Workload.Pods) != 1 {
 		t.Fatalf("expected selector and pods, got %+v", response.Workload)
 	}
@@ -455,9 +452,7 @@ func TestExecClusterPodUsesExecRunner(t *testing.T) {
 		Output string `json:"output"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.Output != "10.43.0.10\n" {
-		t.Fatalf("unexpected exec output %q", response.Output)
-	}
+	testkit.Requiref(t, response.Output == "10.43.0.10\n", "unexpected exec output %q", response.Output)
 	if len(runner.calls) != 1 || runner.calls[0].namespace != "kube-system" || runner.calls[0].podName != "coredns-abc" {
 		t.Fatalf("unexpected exec runner calls: %+v", runner.calls)
 	}
@@ -489,9 +484,7 @@ func TestExecClusterPodRetriesTransientEOF(t *testing.T) {
 		AttemptCount int    `json:"attempt_count"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.Output != "ok\n" || response.AttemptCount != 2 {
-		t.Fatalf("unexpected retry response %+v", response)
-	}
+	testkit.Requiref(t, !(response.Output != "ok\n" || response.AttemptCount != 2), "unexpected retry response %+v", response)
 	if len(runner.calls) != 2 {
 		t.Fatalf("expected 2 runner calls, got %+v", runner.calls)
 	}
@@ -531,9 +524,7 @@ func TestRunClusterExecRetriesUseFreshAttemptTimeout(t *testing.T) {
 		200*time.Millisecond,
 	)
 	mustNoErr(t, err)
-	if string(output) != "ok\n" || attempts != 2 {
-		t.Fatalf("unexpected output=%q attempts=%d", output, attempts)
-	}
+	testkit.Requiref(t, !(string(output) != "ok\n" || attempts != 2), "unexpected output=%q attempts=%d", output, attempts)
 	if len(runner.remaining) != 2 {
 		t.Fatalf("expected two attempts, got %d", len(runner.remaining))
 	}
@@ -570,9 +561,7 @@ func TestProbeClusterWebSocketDistinguishesService101FromPublic502(t *testing.T)
 
 	serviceHost := appproxy.ServiceHost(runtime.NamespaceForTenant(tenant.ID), runtime.RuntimeAppResourceName(app))
 	probeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/ws" {
-			t.Fatalf("unexpected probe path %q", r.URL.Path)
-		}
+		testkit.Requiref(t, r.URL.Path == "/ws", "unexpected probe path %q", r.URL.Path)
 		if got := strings.TrimSpace(r.Header.Get("Upgrade")); !strings.EqualFold(got, "websocket") {
 			t.Fatalf("expected websocket upgrade header, got %q", got)
 		}
@@ -609,16 +598,8 @@ func TestProbeClusterWebSocketDistinguishesService101FromPublic502(t *testing.T)
 
 	var response model.ClusterWebSocketProbeResult
 	mustDecodeJSON(t, recorder, &response)
-	if response.ConclusionCode != "public_route_502_service_ok" {
-		t.Fatalf("unexpected conclusion %+v", response)
-	}
-	if !response.Service.Upgraded || response.Service.StatusCode != http.StatusSwitchingProtocols {
-		t.Fatalf("expected direct service upgrade, got %+v", response.Service)
-	}
-	if response.PublicRoute.Upgraded || response.PublicRoute.StatusCode != http.StatusBadGateway {
-		t.Fatalf("expected public route 502, got %+v", response.PublicRoute)
-	}
-	if !strings.Contains(response.PublicRoute.BodyPreview, "upstream app is unavailable") {
-		t.Fatalf("expected public route body preview, got %+v", response.PublicRoute)
-	}
+	testkit.Requiref(t, response.ConclusionCode == "public_route_502_service_ok", "unexpected conclusion %+v", response)
+	testkit.Requiref(t, !(!response.Service.Upgraded || response.Service.StatusCode != http.StatusSwitchingProtocols), "expected direct service upgrade, got %+v", response.Service)
+	testkit.Requiref(t, !(response.PublicRoute.Upgraded || response.PublicRoute.StatusCode != http.StatusBadGateway), "expected public route 502, got %+v", response.PublicRoute)
+	testkit.Requiref(t, strings.Contains(response.PublicRoute.BodyPreview, "upstream app is unavailable"), "expected public route body preview, got %+v", response.PublicRoute)
 }

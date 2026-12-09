@@ -9,6 +9,7 @@ import (
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestSwitchoverAppDatabaseAllowsOwnedManagedPostgres(t *testing.T) {
@@ -46,15 +47,9 @@ func TestSwitchoverAppDatabaseAllowsOwnedManagedPostgres(t *testing.T) {
 	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
 	op, err := s.GetOperation(response.Operation.ID)
 	mustNoErr(t, err)
-	if op.Type != model.OperationTypeDatabaseSwitchover {
-		t.Fatalf("expected operation type %q, got %q", model.OperationTypeDatabaseSwitchover, op.Type)
-	}
-	if op.SourceRuntimeID != sourceRuntime.ID {
-		t.Fatalf("expected source runtime %q, got %q", sourceRuntime.ID, op.SourceRuntimeID)
-	}
-	if op.TargetRuntimeID != targetRuntime.ID {
-		t.Fatalf("expected target runtime %q, got %q", targetRuntime.ID, op.TargetRuntimeID)
-	}
+	testkit.Requiref(t, op.Type == model.OperationTypeDatabaseSwitchover, "expected operation type %q, got %q", model.OperationTypeDatabaseSwitchover, op.Type)
+	testkit.Requiref(t, op.SourceRuntimeID == sourceRuntime.ID, "expected source runtime %q, got %q", sourceRuntime.ID, op.SourceRuntimeID)
+	testkit.Requiref(t, op.TargetRuntimeID == targetRuntime.ID, "expected target runtime %q, got %q", targetRuntime.ID, op.TargetRuntimeID)
 }
 
 func TestLocalizeAppDatabaseCreatesSingleInstanceOperationOnAppRuntime(t *testing.T) {
@@ -96,25 +91,15 @@ func TestLocalizeAppDatabaseCreatesSingleInstanceOperationOnAppRuntime(t *testin
 	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
 	op, err := s.GetOperation(response.Operation.ID)
 	mustNoErr(t, err)
-	if op.Type != model.OperationTypeDatabaseLocalize {
-		t.Fatalf("expected operation type %q, got %q", model.OperationTypeDatabaseLocalize, op.Type)
-	}
-	if op.SourceRuntimeID != databaseRuntime.ID {
-		t.Fatalf("expected source runtime %q, got %q", databaseRuntime.ID, op.SourceRuntimeID)
-	}
-	if op.TargetRuntimeID != appRuntime.ID {
-		t.Fatalf("expected target runtime %q, got %q", appRuntime.ID, op.TargetRuntimeID)
-	}
+	testkit.Requiref(t, op.Type == model.OperationTypeDatabaseLocalize, "expected operation type %q, got %q", model.OperationTypeDatabaseLocalize, op.Type)
+	testkit.Requiref(t, op.SourceRuntimeID == databaseRuntime.ID, "expected source runtime %q, got %q", databaseRuntime.ID, op.SourceRuntimeID)
+	testkit.Requiref(t, op.TargetRuntimeID == appRuntime.ID, "expected target runtime %q, got %q", appRuntime.ID, op.TargetRuntimeID)
 	if op.DesiredSpec == nil || op.DesiredSpec.Postgres == nil {
 		t.Fatalf("expected desired postgres spec, got %+v", op.DesiredSpec)
 	}
 	postgres := op.DesiredSpec.Postgres
-	if postgres.RuntimeID != appRuntime.ID || postgres.FailoverTargetRuntimeID != "" || postgres.PrimaryNodeName != "instance-us-1" {
-		t.Fatalf("unexpected desired postgres placement: %+v", postgres)
-	}
-	if postgres.Instances != 1 || postgres.SynchronousReplicas != 0 {
-		t.Fatalf("expected single async desired postgres, got %+v", postgres)
-	}
+	testkit.Requiref(t, !(postgres.RuntimeID != appRuntime.ID || postgres.FailoverTargetRuntimeID != "" || postgres.PrimaryNodeName != "instance-us-1"), "unexpected desired postgres placement: %+v", postgres)
+	testkit.Requiref(t, !(postgres.Instances != 1 || postgres.SynchronousReplicas != 0), "expected single async desired postgres, got %+v", postgres)
 }
 
 func TestDeployAppDefaultsManagedPostgresStorageWhenEnablingDatabase(t *testing.T) {
@@ -250,28 +235,16 @@ func TestLocalizeAppDatabaseCanTargetRuntimeBeforeAppMove(t *testing.T) {
 	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
 	op, err := s.GetOperation(response.Operation.ID)
 	mustNoErr(t, err)
-	if op.Type != model.OperationTypeDatabaseLocalize {
-		t.Fatalf("expected operation type %q, got %q", model.OperationTypeDatabaseLocalize, op.Type)
-	}
-	if op.SourceRuntimeID != databaseRuntime.ID {
-		t.Fatalf("expected source runtime %q, got %q", databaseRuntime.ID, op.SourceRuntimeID)
-	}
-	if op.TargetRuntimeID != targetRuntime.ID {
-		t.Fatalf("expected target runtime %q, got %q", targetRuntime.ID, op.TargetRuntimeID)
-	}
+	testkit.Requiref(t, op.Type == model.OperationTypeDatabaseLocalize, "expected operation type %q, got %q", model.OperationTypeDatabaseLocalize, op.Type)
+	testkit.Requiref(t, op.SourceRuntimeID == databaseRuntime.ID, "expected source runtime %q, got %q", databaseRuntime.ID, op.SourceRuntimeID)
+	testkit.Requiref(t, op.TargetRuntimeID == targetRuntime.ID, "expected target runtime %q, got %q", targetRuntime.ID, op.TargetRuntimeID)
 	if op.DesiredSpec == nil || op.DesiredSpec.Postgres == nil {
 		t.Fatalf("expected desired postgres spec, got %+v", op.DesiredSpec)
 	}
-	if op.DesiredSpec.RuntimeID != appRuntime.ID {
-		t.Fatalf("expected app runtime to remain %q before app move, got %q", appRuntime.ID, op.DesiredSpec.RuntimeID)
-	}
+	testkit.Requiref(t, op.DesiredSpec.RuntimeID == appRuntime.ID, "expected app runtime to remain %q before app move, got %q", appRuntime.ID, op.DesiredSpec.RuntimeID)
 	postgres := op.DesiredSpec.Postgres
-	if postgres.RuntimeID != targetRuntime.ID || postgres.FailoverTargetRuntimeID != "" {
-		t.Fatalf("unexpected desired postgres target: %+v", postgres)
-	}
-	if postgres.Instances != 1 || postgres.SynchronousReplicas != 0 {
-		t.Fatalf("expected single async desired postgres, got %+v", postgres)
-	}
+	testkit.Requiref(t, !(postgres.RuntimeID != targetRuntime.ID || postgres.FailoverTargetRuntimeID != ""), "unexpected desired postgres target: %+v", postgres)
+	testkit.Requiref(t, !(postgres.Instances != 1 || postgres.SynchronousReplicas != 0), "expected single async desired postgres, got %+v", postgres)
 }
 
 func TestLocalizeAppDatabaseAcceptsStorageMigrationTarget(t *testing.T) {
@@ -316,15 +289,11 @@ func TestLocalizeAppDatabaseAcceptsStorageMigrationTarget(t *testing.T) {
 		t.Fatalf("expected desired postgres spec, got %+v", op.DesiredSpec)
 	}
 	postgres := op.DesiredSpec.Postgres
-	if postgres.StorageSize != "5Gi" || postgres.StorageClassName != "fugue-postgres-rwo" {
-		t.Fatalf("expected storage migration target in desired postgres, got %+v", postgres)
-	}
+	testkit.Requiref(t, !(postgres.StorageSize != "5Gi" || postgres.StorageClassName != "fugue-postgres-rwo"), "expected storage migration target in desired postgres, got %+v", postgres)
 	persisted, err := s.GetApp(app.ID)
 	mustNoErr(t, err)
 	persistedPostgres := store.OwnedManagedPostgresSpec(persisted)
-	if persistedPostgres == nil || persistedPostgres.StorageClassName != "fugue-local-rwo" {
-		t.Fatalf("expected persisted app to remain on old storage before controller completion, got %+v", persistedPostgres)
-	}
+	testkit.Requiref(t, !(persistedPostgres == nil || persistedPostgres.StorageClassName != "fugue-local-rwo"), "expected persisted app to remain on old storage before controller completion, got %+v", persistedPostgres)
 }
 
 func TestSwitchoverAppDatabaseRejectsAppWithoutManagedPostgres(t *testing.T) {

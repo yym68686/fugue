@@ -9,14 +9,13 @@ import (
 
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	dns "github.com/miekg/dns"
 )
 
 func TestFlattenResolverRetainsShortestCNAMEChainTTL(t *testing.T) {
 	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	srv := &dns.Server{PacketConn: conn, Handler: dns.HandlerFunc(func(w dns.ResponseWriter, req *dns.Msg) {
 		msg := new(dns.Msg)
 		msg.SetReply(req)
@@ -35,9 +34,7 @@ func TestFlattenResolverRetainsShortestCNAMEChainTTL(t *testing.T) {
 	t.Cleanup(func() { _ = srv.Shutdown() })
 	resolver := Resolver{servers: []string{conn.LocalAddr().String()}, client: &dns.Client{Timeout: time.Second}}
 	got := resolver.Resolve(context.Background(), "alias.example", model.DNSRecord{})
-	if got.Err != nil || got.TTL != 7 || len(got.A) != 1 {
-		t.Fatalf("CNAME chain TTL lost: %+v", got)
-	}
+	testkit.Requiref(t, !(got.Err != nil || got.TTL != 7 || len(got.A) != 1), "CNAME chain TTL lost: %+v", got)
 }
 
 func TestSuccessfulFlattenRefreshAdvancesEvidenceTime(t *testing.T) {
@@ -45,11 +42,7 @@ func TestSuccessfulFlattenRefreshAdvancesEvidenceTime(t *testing.T) {
 	record := model.DNSRecord{Status: model.DNSRecordStatusActive, FlattenStatus: model.DNSRecordFlattenStatusResolved, LastResolvedAt: &oldTime, FlattenedA: []string{"93.184.216.34"}}
 	now := oldTime.Add(time.Minute)
 	updated := applyResult(record, Result{A: record.FlattenedA, TTL: 60}, now)
-	if sameObservation(record, updated) {
-		t.Fatal("unchanged addresses prevented persistence of fresh successful observation")
-	}
+	testkit.Require(t, !sameObservation(record, updated), "unchanged addresses prevented persistence of fresh successful observation")
 	failed := applyResult(updated, Result{Err: errors.New("temporary DNS failure")}, now.Add(time.Minute))
-	if !failed.LastResolvedAt.Equal(now) {
-		t.Fatal("failed query renewed evidence")
-	}
+	testkit.Require(t, failed.LastResolvedAt.Equal(now), "failed query renewed evidence")
 }

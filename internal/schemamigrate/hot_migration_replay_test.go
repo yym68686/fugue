@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"fugue/internal/testkit"
 	"net/url"
 	"os"
 	"strings"
@@ -17,13 +18,9 @@ func TestHotMigrationsReplayWithLiveWriters(t *testing.T) {
 		t.Skip("requires disposable local PostgreSQL")
 	}
 	u, err := url.Parse(dsn)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.HasPrefix(u.Path, "/fugue_test") {
-		t.Fatal("disposable local PostgreSQL required")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.HasPrefix(u.Path, "/fugue_test")), "disposable local PostgreSQL required")
 	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer db.Close()
 	schema := fmt.Sprintf("hot_replay_%d", time.Now().UnixNano())
 	if _, err := db.Exec("CREATE SCHEMA " + schema); err != nil {
@@ -34,9 +31,7 @@ func TestHotMigrationsReplayWithLiveWriters(t *testing.T) {
 	q.Set("search_path", schema)
 	u.RawQuery = q.Encode()
 	local, err := sql.Open("pgx", u.String())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer local.Close()
 	exec := func(sql string) {
 		t.Helper()
@@ -54,16 +49,12 @@ func TestHotMigrationsReplayWithLiveWriters(t *testing.T) {
 	migrate := func() {
 		t.Helper()
 		for _, fn := range []func(context.Context, string) error{MigratePlatformArtifactContent, MigrateCompilerContract, MigrateCompilerInputArchive} {
-			if err := fn(context.Background(), u.String()); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, fn(context.Background(), u.String()))
 		}
 	}
 	migrate() // cold installation must still build the actual guards
 	busy, err := local.Begin()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer busy.Rollback()
 	if _, err := busy.Exec("SELECT epoch FROM fugue_platform_input_archive_control WHERE singleton"); err != nil {
 		t.Fatal(err)
@@ -75,9 +66,7 @@ func TestHotMigrationsReplayWithLiveWriters(t *testing.T) {
 		t.Fatal(err)
 	}
 	migrate() // would have timed out against an ordinary open writer transaction
-	if err := busy.Rollback(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, busy.Rollback())
 	// A familiar name and function are not sufficient: scoped UPDATE OF,
 	// disabled triggers, and late/statement triggers must all be repaired.
 	exec("ALTER TABLE fugue_platform_artifacts DISABLE TRIGGER fugue_compiler_contract_root")

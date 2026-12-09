@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"math/big"
@@ -23,9 +24,7 @@ import (
 
 func TestAuthorityStartupAcceptsExplicitNeutralCellIDs(t *testing.T) {
 	groups, err := parseEdgeGroupIDs("cell-public-a")
-	if err != nil || !reflect.DeepEqual(groups, []string{"cell-public-a"}) {
-		t.Fatal("neutral cell startup scope rejected", groups, err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(groups, []string{"cell-public-a"})), "neutral cell startup scope rejected", groups, err)
 	for _, raw := range []string{"cell-", "cell-Public", "cell-a/../../other", "country-us"} {
 		if _, err := parseEdgeGroupIDs(raw); err == nil {
 			t.Fatal("malformed authority scope accepted", raw)
@@ -37,12 +36,8 @@ func TestConfigDefaultsAreLocalAndNonAuthoritative(t *testing.T) {
 	t.Parallel()
 
 	cfg, err := configFromEnv(func(string) string { return "" })
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.Enabled || cfg.BindAddr != defaultBindAddr || cfg.ShutdownTimeout != defaultShutdownTimeout || cfg.AuthorityRuntimeEnabled {
-		t.Fatalf("unsafe defaults: %+v", cfg)
-	}
+	testkit.NoErr(t, err)
+	testkit.Requiref(t, !(cfg.Enabled || cfg.BindAddr != defaultBindAddr || cfg.ShutdownTimeout != defaultShutdownTimeout || cfg.AuthorityRuntimeEnabled), "unsafe defaults: %+v", cfg)
 }
 func TestConfigAndProcessWireGroupAuthority(t *testing.T) {
 	t.Parallel()
@@ -75,15 +70,11 @@ func TestConfigAndProcessWireGroupAuthority(t *testing.T) {
 		"FUGUE_EDGE_CONTROL_RELEASE_RECORD_DIGEST":            "sha256:" + strings.Repeat("5", 64),
 	}
 	cfg, err := configFromEnv(func(key string) string { return values[key] })
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !cfg.AuthorityRuntimeEnabled || !cfg.DeferInventoryEpochWrite || !cfg.CompressStateWrites || !cfg.RetainCompileInputs || !cfg.CandidateStaging || cfg.CandidateIdentity.SourceSHA != strings.Repeat("1", 40) ||
+	testkit.NoErr(t, err)
+	testkit.Requiref(t, !(!cfg.AuthorityRuntimeEnabled || !cfg.DeferInventoryEpochWrite || !cfg.CompressStateWrites || !cfg.RetainCompileInputs || !cfg.CandidateStaging || cfg.CandidateIdentity.SourceSHA != strings.Repeat("1", 40) ||
 		cfg.AuthorityStateDir != values["FUGUE_EDGE_CONTROL_AUTHORITY_STATE_DIR"] ||
 		cfg.AuthorityPollInterval != 30*time.Second || cfg.GroupBundleValidity != 30*time.Minute ||
-		!reflect.DeepEqual(cfg.AuthorityGroupIDs, []string{"edge-group-country-us"}) {
-		t.Fatalf("unexpected authority config: %+v", cfg)
-	}
+		!reflect.DeepEqual(cfg.AuthorityGroupIDs, []string{"edge-group-country-us"})), "unexpected authority config: %+v", cfg)
 	values["FUGUE_EDGE_CONTROL_DEFER_INVENTORY_EPOCH_WRITE"] = "maybe"
 	if _, err := configFromEnv(func(key string) string { return values[key] }); err == nil {
 		t.Fatal("invalid durable-format option accepted")
@@ -100,12 +91,8 @@ func TestConfigAndProcessWireGroupAuthority(t *testing.T) {
 	}
 	values["FUGUE_EDGE_CONTROL_RETAIN_COMPILE_INPUTS"] = "true"
 	runtime, handler, err := buildAuthorityProcess(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if runtime == nil || handler == nil || len(runtime.GroupIDs) != 1 || runtime.Status == nil {
-		t.Fatalf("incomplete authority process: runtime=%+v handler=%v", runtime, handler)
-	}
+	testkit.NoErr(t, err)
+	testkit.Requiref(t, !(runtime == nil || handler == nil || len(runtime.GroupIDs) != 1 || runtime.Status == nil), "incomplete authority process: runtime=%+v handler=%v", runtime, handler)
 	for path, wantCode := range map[string]int{
 		"/v1/status":           http.StatusOK,
 		"/v1/authority/status": http.StatusOK,
@@ -225,12 +212,8 @@ func TestConfigAcceptsExplicitProcessSettings(t *testing.T) {
 		"FUGUE_EDGE_CONTROL_SHUTDOWN_TIMEOUT": "30s",
 	}
 	cfg, err := configFromEnv(func(key string) string { return values[key] })
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !cfg.Enabled || cfg.BindAddr != "0.0.0.0:8092" || cfg.ShutdownTimeout != 30*time.Second {
-		t.Fatalf("unexpected config: %+v", cfg)
-	}
+	testkit.NoErr(t, err)
+	testkit.Requiref(t, !(!cfg.Enabled || cfg.BindAddr != "0.0.0.0:8092" || cfg.ShutdownTimeout != 30*time.Second), "unexpected config: %+v", cfg)
 }
 
 func TestConfigRejectsAmbiguousOrUnsafeValues(t *testing.T) {
@@ -257,17 +240,13 @@ func TestRunHonorsCancelledContextWithoutSideEffects(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	err := run(ctx, config{BindAddr: "127.0.0.1:18092", ShutdownTimeout: time.Second}, log.New(io.Discard, "", 0))
-	if err != nil {
-		t.Fatalf("run cancelled context: %v", err)
-	}
+	testkit.NoErrf(t, err, "run cancelled context: %v", err)
 }
 
 func writeRouteIntentCAFixture(t *testing.T) string {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	now := time.Now().UTC()
 	template := &x509.Certificate{
 		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Edge Control RouteIntent Test CA"},
@@ -275,12 +254,8 @@ func writeRouteIntentCAFixture(t *testing.T) string {
 		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	path := filepath.Join(t.TempDir(), "ca.crt")
-	if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600))
 	return path
 }

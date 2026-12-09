@@ -1,6 +1,7 @@
 package model
 
 import (
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 )
@@ -49,12 +50,8 @@ func TestDNS1035LabelTruncatesWithoutTrailingDash(t *testing.T) {
 	if len(got) > 63 {
 		t.Fatalf("expected DNS-1035 label to be at most 63 chars, got %d", len(got))
 	}
-	if got[len(got)-1] == '-' {
-		t.Fatalf("expected DNS-1035 label not to end with dash, got %q", got)
-	}
-	if got[:8] != "service-" {
-		t.Fatalf("expected numeric label to use service prefix, got %q", got)
-	}
+	testkit.Requiref(t, got[len(got)-1] != '-', "expected DNS-1035 label not to end with dash, got %q", got)
+	testkit.Requiref(t, got[:8] == "service-", "expected numeric label to use service prefix, got %q", got)
 }
 
 func TestNormalizePostgresServiceNameCanonicalizesMixedCase(t *testing.T) {
@@ -72,9 +69,7 @@ func TestImageDigestFromReferenceParsesFugueMirrorTags(t *testing.T) {
 	t.Parallel()
 
 	got := ImageDigestFromReference("registry.fugue.internal:5000/fugue-apps/index-docker-io-acme-web:image-2fb05ebe4e37")
-	if got != "sha256:2fb05ebe4e37" {
-		t.Fatalf("expected fugue mirror digest prefix, got %q", got)
-	}
+	testkit.Requiref(t, got == "sha256:2fb05ebe4e37", "expected fugue mirror digest prefix, got %q", got)
 	if got := ImageDigestFromReference("registry.example/web:image-not-a-digest"); got != "" {
 		t.Fatalf("expected non-digest image tag to stay empty, got %q", got)
 	}
@@ -85,10 +80,6 @@ func TestImageDigestsMatchAllowsFugueMirrorPrefix(t *testing.T) {
 
 	current := ImageDigestFromReference("registry.fugue.internal:5000/fugue-apps/index-docker-io-acme-web:image-2fb05ebe4e37")
 	expected := "sha256:2fb05ebe4e3768bd79206ee4c3cd768fc4270f0d881f648f75b13f2889cdd1d0"
-	if !ImageDigestsMatch(current, expected) {
-		t.Fatalf("expected digest prefix %q to match full digest %q", current, expected)
-	}
-	if ImageDigestsMatch("sha256:aaaaaaaaaaaa", expected) {
-		t.Fatal("unexpected digest prefix match")
-	}
+	testkit.Requiref(t, ImageDigestsMatch(current, expected), "expected digest prefix %q to match full digest %q", current, expected)
+	testkit.Require(t, !ImageDigestsMatch("sha256:aaaaaaaaaaaa", expected), "unexpected digest prefix match")
 }

@@ -21,6 +21,7 @@ import (
 	"fugue/internal/platformcontrol"
 	"fugue/internal/routeprobe"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -129,9 +130,7 @@ func TestSourceContextFailureKeepsVerifiedListenerWithoutAdmittingNegativeCandid
 		t.Fatalf("unexpected pre/post apply and receipt checks: assignments=%d sources=%d receipts=%d", assignmentReads.Load(), sourceReads.Load(), receipts.Load())
 	}
 	previous := service.platformServing.Load()
-	if previous == nil || !previous.record.Positive {
-		t.Fatal("initial source context not admitted")
-	}
+	testkit.Require(t, !(previous == nil || !previous.record.Positive), "initial source context not admitted")
 	checkpoint := service.platformCheckpoint.Load()
 	unexpectedProbe := func(context.Context, string, string, string, string, time.Duration) (routeprobe.Proof, error) {
 		t.Error("fresh exact receipt repeated a network sweep")
@@ -140,9 +139,7 @@ func TestSourceContextFailureKeepsVerifiedListenerWithoutAdmittingNegativeCandid
 	wireCalls := 0
 	checkWire := func(state *dnsServingState) error {
 		wireCalls++
-		if state != previous {
-			t.Error("heartbeat changed the loaded publication")
-		}
+		testkit.Check(t, state == previous, "heartbeat changed the loaded publication")
 		return nil
 	}
 	driftOnAssignmentRead.Store(4)
@@ -189,9 +186,7 @@ func TestSourceContextFailureKeepsVerifiedListenerWithoutAdmittingNegativeCandid
 		wire := 0
 		check := func(st *dnsServingState) error {
 			wire++
-			if st != o.state {
-				t.Fatal("listener did not verify observed state")
-			}
+			testkit.Require(t, st == o.state, "listener did not verify observed state")
 			return nil
 		}
 		if err := service.reportCompletedDNSRenewal(t.Context(), o, id, check); err != nil || receipts.Load() != originalCount+1 || wire != 1 ||
@@ -224,9 +219,7 @@ func TestSourceContextFailureKeepsVerifiedListenerWithoutAdmittingNegativeCandid
 		service.platformReceiptMu.Lock()
 		err = service.reportCompletedDNSRenewal(t.Context(), o, id, check)
 		service.platformReceiptMu.Unlock()
-		if err != nil || receipts.Load() != originalCount+1 {
-			t.Fatal("raced the main receipt")
-		}
+		testkit.Require(t, !(err != nil || receipts.Load() != originalCount+1), "raced the main receipt")
 		failWire := errors.New("dead listener")
 		if err := service.reportCompletedDNSRenewal(t.Context(), o, id, func(*dnsServingState) error { return failWire }); !errors.Is(err, failWire) || receipts.Load() != originalCount+1 {
 			t.Fatal("dead listener received a receipt")
@@ -252,9 +245,7 @@ func TestSourceContextFailureKeepsVerifiedListenerWithoutAdmittingNegativeCandid
 		t.Fatal("incomplete changed source context admitted")
 	}
 	current := service.platformServing.Load()
-	if current == nil || !reflect.DeepEqual(current.record, previous.record) {
-		t.Fatal("changed source failure invalidated or rewrote positive DNS identity")
-	}
+	testkit.Require(t, !(current == nil || !reflect.DeepEqual(current.record, previous.record)), "changed source failure invalidated or rewrote positive DNS identity")
 	service.udpListening.Store(true)
 	service.tcpListening.Store(true)
 	writer := httptest.NewRecorder()

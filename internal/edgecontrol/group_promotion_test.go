@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -39,20 +40,16 @@ func TestGroupPromotionAtomicallyReissuesExactCandidateAsCurrent(t *testing.T) {
 		t.Fatalf("promotion status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
 	var receipt GroupPromotionReceipt
-	if json.Unmarshal(recorder.Body.Bytes(), &receipt) != nil || receipt.Schema != GroupPromotionReceiptSchemaV1 ||
+	testkit.Requiref(t, !(json.Unmarshal(recorder.Body.Bytes(), &receipt) != nil || receipt.Schema != GroupPromotionReceiptSchemaV1 ||
 		receipt.PreviousAuthoritySequence != current.LedgerHead.Sequence ||
 		receipt.PreviousPublicationSequence != current.Published.PublicationSequence ||
 		receipt.PreviousPublishedBundleDigest != current.Published.Digest || receipt.CandidateRecordDigest != candidate.Record.RecordDigest ||
 		receipt.WorkerSlot != candidate.WorkerSlot || receipt.PublicationSequence != current.LedgerHead.Sequence+1 ||
-		receipt.BundleGeneration != candidate.Bundle.Generation || receipt.PublishedBundleDigest == candidate.Record.BundleDigest {
-		t.Fatalf("promotion receipt is not fully bound: %+v", receipt)
-	}
+		receipt.BundleGeneration != candidate.Bundle.Generation || receipt.PublishedBundleDigest == candidate.Record.BundleDigest), "promotion receipt is not fully bound: %+v", receipt)
 	after, err := store.ReadGroupAuthority(ctx, groupID)
-	if err != nil || after.Published.Bundle.Generation != candidate.Bundle.Generation ||
+	testkit.Requiref(t, !(err != nil || after.Published.Bundle.Generation != candidate.Bundle.Generation ||
 		after.Published.Bundle.PreviousGeneration != current.Published.Bundle.Generation || after.Published.Digest != receipt.PublishedBundleDigest ||
-		after.Published.Bundle.Version != groupPublicationVersion(candidate.Bundle.Generation, current.LedgerHead.Sequence+1, current.Published.RecoveryEpoch) {
-		t.Fatalf("promoted current=%+v err=%v", after, err)
-	}
+		after.Published.Bundle.Version != groupPublicationVersion(candidate.Bundle.Generation, current.LedgerHead.Sequence+1, current.Published.RecoveryEpoch)), "promoted current=%+v err=%v", after, err)
 	replay := httptest.NewRecorder()
 	replayRequest := httptest.NewRequest(http.MethodPost, GroupPromotionPathV1, bytes.NewReader(raw))
 	replayRequest.Header.Set("Content-Type", "application/json")
@@ -115,19 +112,13 @@ func TestGroupPromotionDoesNotBlockFollowingRouteIntentPublication(t *testing.T)
 	nextIntent.Routes[0].Generation = "route-after-promotion"
 	compiled, err := (GroupShadowCompiler{Inventory: store, Ledger: store, Now: func() time.Time { return now.Add(3 * time.Minute) }}).
 		Reconcile(ctx, nextIntent, []string{groupID})
-	if err != nil || compiled.Succeeded != 1 {
-		t.Fatalf("compile next config: batch=%+v err=%v", compiled, err)
-	}
+	testkit.Requiref(t, !(err != nil || compiled.Succeeded != 1), "compile next config: batch=%+v err=%v", compiled, err)
 	published, err := (GroupAuthorityPublisher{Store: store, Signer: signer, Now: func() time.Time { return now.Add(3 * time.Minute) }}).
 		Publish(ctx, compiled)
-	if err != nil || published.Published != 1 || published.Failed != 0 {
-		t.Fatalf("publish next config after promotion: batch=%+v err=%v", published, err)
-	}
+	testkit.Requiref(t, !(err != nil || published.Published != 1 || published.Failed != 0), "publish next config after promotion: batch=%+v err=%v", published, err)
 	after, err := store.ReadGroupAuthority(ctx, groupID)
-	if err != nil || after.Published.Bundle.Generation != compiled.Results[0].BundleGeneration ||
-		after.Published.PublicationSequence <= current.Published.PublicationSequence {
-		t.Fatalf("next config did not become current: authority=%+v err=%v", after, err)
-	}
+	testkit.Requiref(t, !(err != nil || after.Published.Bundle.Generation != compiled.Results[0].BundleGeneration ||
+		after.Published.PublicationSequence <= current.Published.PublicationSequence), "next config did not become current: authority=%+v err=%v", after, err)
 }
 
 func TestGroupPromotionAllowsOnlyFailedAuditTailAfterCandidateCanary(t *testing.T) {
@@ -149,10 +140,8 @@ func TestGroupPromotionAllowsOnlyFailedAuditTailAfterCandidateCanary(t *testing.
 		}
 	}
 	afterAudits, err := store.ReadGroupAuthority(ctx, groupID)
-	if err != nil || afterAudits.LedgerHead.Sequence != canaryAuthoritySequence+2 ||
-		afterAudits.Published.Digest != current.Published.Digest {
-		t.Fatalf("audit tail changed publication: authority=%+v err=%v", afterAudits, err)
-	}
+	testkit.Requiref(t, !(err != nil || afterAudits.LedgerHead.Sequence != canaryAuthoritySequence+2 ||
+		afterAudits.Published.Digest != current.Published.Digest), "audit tail changed publication: authority=%+v err=%v", afterAudits, err)
 
 	keyDir := privateFixtureDir(t)
 	secret := bytes.Repeat([]byte{0x75}, 32)
@@ -180,10 +169,8 @@ func TestGroupPromotionAllowsOnlyFailedAuditTailAfterCandidateCanary(t *testing.
 		t.Fatalf("promotion after audit tail status=%d receipt=%+v body=%s", recorder.Code, receipt, recorder.Body.String())
 	}
 	after, err := store.ReadGroupAuthority(ctx, groupID)
-	if err != nil || after.Published.Bundle.Generation != candidate.Bundle.Generation ||
-		after.Published.Bundle.Version != groupPublicationVersion(candidate.Bundle.Generation, receipt.PublicationSequence, receipt.RecoveryEpoch) {
-		t.Fatalf("audit-tail promotion was not exact: authority=%+v err=%v", after, err)
-	}
+	testkit.Requiref(t, !(err != nil || after.Published.Bundle.Generation != candidate.Bundle.Generation ||
+		after.Published.Bundle.Version != groupPublicationVersion(candidate.Bundle.Generation, receipt.PublicationSequence, receipt.RecoveryEpoch)), "audit-tail promotion was not exact: authority=%+v err=%v", after, err)
 	failed := GroupAuthorityLedgerEntry{Schema: GroupAuthorityLedgerSchemaV1, GroupID: groupID, Status: GroupAuthorityStatusFailed,
 		CandidateLedgerSequence: after.Published.CandidateLedgerSequence, RouteIntentGeneration: "post-promotion-audit",
 		LastPublishedBundleGeneration: after.Published.Bundle.Generation, FailureCode: GroupShadowFailureInventoryInvalid,
@@ -240,9 +227,7 @@ func TestGroupPromotionRejectsCandidateAndCurrentCASDriftWithoutWriting(t *testi
 		})
 	}
 	after, _ := store.ReadGroupAuthority(context.Background(), groupID)
-	if after.LedgerHead.Sequence != current.LedgerHead.Sequence || after.Published.Digest != current.Published.Digest {
-		t.Fatalf("rejected promotion changed current: before=%+v after=%+v", current, after)
-	}
+	testkit.Requiref(t, !(after.LedgerHead.Sequence != current.LedgerHead.Sequence || after.Published.Digest != current.Published.Digest), "rejected promotion changed current: before=%+v after=%+v", current, after)
 }
 
 func TestGroupPromotionPromotesExactCanariedEpochAfterCandidatePointerAdvances(t *testing.T) {
@@ -260,9 +245,7 @@ func TestGroupPromotionPromotesExactCanariedEpochAfterCandidatePointerAdvances(t
 	mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, inventory.Sequence-1, inventory))
 	compiled, err := (GroupShadowCompiler{Inventory: store, Ledger: store, Now: func() time.Time { return now.Add(90 * time.Second) }}).
 		Reconcile(ctx, routeIntentFixture(), []string{groupID})
-	if err != nil || compiled.Succeeded != 1 {
-		t.Fatalf("compile replacement candidate: batch=%+v err=%v", compiled, err)
-	}
+	testkit.Requiref(t, !(err != nil || compiled.Succeeded != 1), "compile replacement candidate: batch=%+v err=%v", compiled, err)
 	identity := CandidateReleaseIdentity{SourceSHA: strings.Repeat("1", 40), ControlImageDigest: "sha256:" + strings.Repeat("2", 64),
 		ManifestDigest: "sha256:" + strings.Repeat("3", 64), HealthContractDigest: "sha256:" + strings.Repeat("4", 64),
 		ReleaseRecordDigest: "sha256:" + strings.Repeat("5", 64)}
@@ -273,13 +256,9 @@ func TestGroupPromotionPromotesExactCanariedEpochAfterCandidatePointerAdvances(t
 		t.Fatalf("publish replacement candidate: batch=%+v err=%v", batch, publishErr)
 	}
 	latest, exists, err := store.ReadGroupCandidate(ctx, groupID)
-	if err != nil || !exists || latest.Epoch <= canaried.Epoch || latest.Record.RecordDigest == canaried.Record.RecordDigest {
-		t.Fatalf("candidate pointer did not advance: latest=%+v exists=%v err=%v", latest, exists, err)
-	}
+	testkit.Requiref(t, !(err != nil || !exists || latest.Epoch <= canaried.Epoch || latest.Record.RecordDigest == canaried.Record.RecordDigest), "candidate pointer did not advance: latest=%+v exists=%v err=%v", latest, exists, err)
 	retained, exists, err := store.ReadGroupCandidateByEpoch(ctx, groupID, canaried.Epoch)
-	if err != nil || !exists || retained.Record.RecordDigest != canaried.Record.RecordDigest {
-		t.Fatalf("canaried epoch was not retained: retained=%+v exists=%v err=%v", retained, exists, err)
-	}
+	testkit.Requiref(t, !(err != nil || !exists || retained.Record.RecordDigest != canaried.Record.RecordDigest), "canaried epoch was not retained: retained=%+v exists=%v err=%v", retained, exists, err)
 
 	keyDir := privateFixtureDir(t)
 	secret := bytes.Repeat([]byte{0x74}, 32)
@@ -304,9 +283,7 @@ func TestGroupPromotionPromotesExactCanariedEpochAfterCandidatePointerAdvances(t
 		t.Fatalf("retained epoch promotion status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
 	after, err := store.ReadGroupAuthority(ctx, groupID)
-	if err != nil || after.Published.Bundle.Generation != canaried.Bundle.Generation || after.Published.CandidateLedgerSequence != canaried.CandidateLedgerSequence {
-		t.Fatalf("retained epoch was not promoted exactly: authority=%+v err=%v", after, err)
-	}
+	testkit.Requiref(t, !(err != nil || after.Published.Bundle.Generation != canaried.Bundle.Generation || after.Published.CandidateLedgerSequence != canaried.CandidateLedgerSequence), "retained epoch was not promoted exactly: authority=%+v err=%v", after, err)
 }
 
 func TestGroupPromotionAcceptsSameGenerationPublicationRefresh(t *testing.T) {
@@ -318,9 +295,7 @@ func TestGroupPromotionAcceptsSameGenerationPublicationRefresh(t *testing.T) {
 	// advances publication/recovery CAS metadata but must not invalidate the
 	// immutable candidate predecessor generation.
 	refreshed, ok := (GroupAuthorityPublisher{Store: store, Signer: signer}).refreshPublishedLKG(ctx, groupID, before, now.Add(20*time.Minute), "test same-generation publication refresh")
-	if !ok || refreshed.Status != GroupAuthorityStatusPublished {
-		t.Fatalf("refresh exact published generation: result=%+v ok=%v", refreshed, ok)
-	}
+	testkit.Requiref(t, !(!ok || refreshed.Status != GroupAuthorityStatusPublished), "refresh exact published generation: result=%+v ok=%v", refreshed, ok)
 	keyDir := privateFixtureDir(t)
 	secret := bytes.Repeat([]byte{0x76}, 32)
 	writeGroupRecoveryFixture(t, keyDir, groupID, secret, now)
@@ -348,13 +323,9 @@ func TestGroupPromotionAcceptsSameGenerationPublicationRefresh(t *testing.T) {
 		t.Fatalf("same-generation refresh promotion receipt=%+v err=%v", receipt, err)
 	}
 	after, err := store.ReadGroupAuthority(ctx, groupID)
-	if err != nil || after.Published.Bundle.Generation != candidate.Bundle.Generation || after.LedgerHead.Sequence != receipt.PublicationSequence {
-		t.Fatalf("same-generation refresh changed wrong authority: after=%+v receipt=%+v err=%v", after, receipt, err)
-	}
+	testkit.Requiref(t, !(err != nil || after.Published.Bundle.Generation != candidate.Bundle.Generation || after.LedgerHead.Sequence != receipt.PublicationSequence), "same-generation refresh changed wrong authority: after=%+v receipt=%+v err=%v", after, receipt, err)
 	_, exact, recoveryEpoch, err := store.ReadGroupRecoveryTarget(ctx, groupID, after.Published.Bundle.Version)
-	if err != nil || exact.Sequence != after.Published.CandidateLedgerSequence || recoveryEpoch != after.Published.RecoveryEpoch {
-		t.Fatalf("normal publication after recovery refresh was not addressable by exact epoch: target=%+v epoch=%d err=%v", exact, recoveryEpoch, err)
-	}
+	testkit.Requiref(t, !(err != nil || exact.Sequence != after.Published.CandidateLedgerSequence || recoveryEpoch != after.Published.RecoveryEpoch), "normal publication after recovery refresh was not addressable by exact epoch: target=%+v epoch=%d err=%v", exact, recoveryEpoch, err)
 }
 
 func groupPromotionFixture(t *testing.T, groupID string, now time.Time) (*PersistentGroupStore, *fixtureGroupSigner, GroupCandidateBundle, GroupAuthorityState) {
@@ -389,13 +360,9 @@ func groupPromotionFixture(t *testing.T, groupID string, now time.Time) (*Persis
 		t.Fatalf("publish candidate: batch=%+v err=%v", batch, err)
 	}
 	candidate, exists, err := store.ReadGroupCandidate(ctx, groupID)
-	if err != nil || !exists {
-		t.Fatalf("read candidate: exists=%v err=%v", exists, err)
-	}
+	testkit.Requiref(t, !(err != nil || !exists), "read candidate: exists=%v err=%v", exists, err)
 	current, err = store.ReadGroupAuthority(ctx, groupID)
 	mustNoErr(t, err)
-	if current.LedgerHead.Sequence == current.Published.PublicationSequence || candidate.AuthorityLedgerSequence != current.LedgerHead.Sequence {
-		t.Fatalf("fixture did not separate authority head from published pointer: candidate=%+v current=%+v", candidate, current)
-	}
+	testkit.Requiref(t, !(current.LedgerHead.Sequence == current.Published.PublicationSequence || candidate.AuthorityLedgerSequence != current.LedgerHead.Sequence), "fixture did not separate authority head from published pointer: candidate=%+v current=%+v", candidate, current)
 	return store, signer, candidate, current
 }

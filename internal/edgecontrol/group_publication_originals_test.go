@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -15,18 +16,14 @@ func TestGroupPublicationOriginalSurvivesRefreshSupersessionAndColdReopen(t *tes
 	s, signer, group, keys, now := publicationInputFixture(t, false)
 	path := s.groupStatePath(group)
 	state, err := s.readGroupState(path, group)
-	if err != nil || state.PublicationOriginalsFromSequence != 1 || len(state.PublicationOriginals) != 1 {
-		t.Fatal("native publication did not retain its original issuance", err)
-	}
+	testkit.Require(t, !(err != nil || state.PublicationOriginalsFromSequence != 1 || len(state.PublicationOriginals) != 1), "native publication did not retain its original issuance", err)
 	original := cloneGroupPublishedBundle(*state.Published)
 	publisher := GroupAuthorityPublisher{Store: s, Signer: signer}
 	if _, err := publisher.RefreshPublishedLKG(t.Context(), group, now.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	state, err = s.readGroupState(path, group)
-	if err != nil || len(state.PublicationOriginals) != 2 || !sameGroupCompileValue(state.PublicationOriginals[0], original) {
-		t.Fatal("refresh overwrote original signature", err)
-	}
+	testkit.Require(t, !(err != nil || len(state.PublicationOriginals) != 2 || !sameGroupCompileValue(state.PublicationOriginals[0], original)), "refresh overwrote original signature", err)
 	// Supersede both the generation and current pointer; compaction is free to
 	// remove redundant candidates, never an exact captured publication body.
 	inventory := cloneGroupInventorySnapshot(*state.Inventory)
@@ -38,9 +35,7 @@ func TestGroupPublicationOriginalSurvivesRefreshSupersessionAndColdReopen(t *tes
 	intent.Generation = "intent-successor"
 	intent.TrafficRelease = nil
 	batch := compileInputRun(t, s, group, inventory.ObservedAt, intent)
-	if batch.Succeeded != 1 {
-		t.Fatal("superseding compile", batch)
-	}
+	testkit.Require(t, batch.Succeeded == 1, "superseding compile", batch)
 	if _, err := s.readGroupState(path, group); err != nil {
 		t.Fatal("read after superseding compile", err)
 	}
@@ -49,9 +44,7 @@ func TestGroupPublicationOriginalSurvivesRefreshSupersessionAndColdReopen(t *tes
 		t.Fatal("superseding publication", out, err)
 	}
 	state, err = s.readGroupState(path, group)
-	if err != nil || len(state.PublicationOriginals) != 3 {
-		t.Fatal(err)
-	}
+	testkit.Require(t, !(err != nil || len(state.PublicationOriginals) != 3), err)
 	state.Candidate, state.CandidateHistory = nil, nil
 	state.Ledger[0].Bundle, state.Ledger[0].BundleArchived = nil, true
 	state.Revision++
@@ -60,39 +53,27 @@ func TestGroupPublicationOriginalSurvivesRefreshSupersessionAndColdReopen(t *tes
 	cold, err := OpenPersistentGroupStore(s.root)
 	mustNoErr(t, err)
 	restored, err := cold.readGroupState(path, group)
-	if err != nil || !sameGroupCompileValue(restored.PublicationOriginals, state.PublicationOriginals) {
-		t.Fatal("cold read lost custody", err)
-	}
+	testkit.Require(t, !(err != nil || !sameGroupCompileValue(restored.PublicationOriginals, state.PublicationOriginals)), "cold read lost custody", err)
 	copy := clonePersistentGroupState(restored)
 	copy.PublicationOriginals[0].Bundle.Routes[0].Hostname = "changed.example.invalid"
-	if !sameGroupCompileValue(restored.PublicationOriginals[0], original) {
-		t.Fatal("returned clone aliases original")
-	}
+	testkit.Require(t, sameGroupCompileValue(restored.PublicationOriginals[0], original), "returned clone aliases original")
 	before, _ := os.ReadFile(path)
 	exported, err := ExportGroupOriginalEvidence(t.Context(), path, group, keys, []string{original.Bundle.Generation})
-	if err != nil || len(exported.Generations[0].PublicationBindings) != 2 {
-		t.Fatal("exact historical issuance no longer reproducible", err)
-	}
-	if !reflect.DeepEqual(exported.Generations[0].SignedBodies[0].Bundle, original.Bundle) ||
-		exported.Generations[0].SignedBodies[0].Source != "publication_originals" || exported.AdmissionAuthenticated || exported.DependencyClosure {
-		t.Fatal("export rebound original or claimed admission")
-	}
+	testkit.Require(t, !(err != nil || len(exported.Generations[0].PublicationBindings) != 2), "exact historical issuance no longer reproducible", err)
+	testkit.Require(t, !(!reflect.DeepEqual(exported.Generations[0].SignedBodies[0].Bundle, original.Bundle) ||
+		exported.Generations[0].SignedBodies[0].Source != "publication_originals" || exported.AdmissionAuthenticated || exported.DependencyClosure), "export rebound original or claimed admission")
 	if result, err := (GroupAuthorityPublisher{Store: cold, Signer: signer}).RefreshPublishedLKG(t.Context(), group, inventory.ObservedAt.Add(time.Hour)); err == nil && result.Status != GroupAuthorityStatusFailed {
 		t.Fatal("reopen without trusted capture policy bypassed durable requirement")
 	}
 	after, _ := os.ReadFile(path)
 	afterState, readErr := cold.readGroupState(path, group)
-	if readErr != nil || bytes.Equal(before, after) || !sameGroupCompileValue(restored.PublicationOriginals, afterState.PublicationOriginals) ||
-		!sameGroupCompileValue(restored.Published, afterState.Published) || afterState.AuthorityLedger[len(afterState.AuthorityLedger)-1].FailureCode != GroupAuthorityFailurePendingRetention {
-		t.Fatal("refused refresh lost originals/LKG or mandatory audit", readErr)
-	}
+	testkit.Require(t, !(readErr != nil || bytes.Equal(before, after) || !sameGroupCompileValue(restored.PublicationOriginals, afterState.PublicationOriginals) ||
+		!sameGroupCompileValue(restored.Published, afterState.Published) || afterState.AuthorityLedger[len(afterState.AuthorityLedger)-1].FailureCode != GroupAuthorityFailurePendingRetention), "refused refresh lost originals/LKG or mandatory audit", readErr)
 	// Current trust still controls authentication of an intact old original.
 	keyPath := filepath.Join(keys, group+".json")
 	var policy groupBundleSigningKeyringFile
 	raw, _ := os.ReadFile(keyPath)
-	if json.Unmarshal(raw, &policy) != nil {
-		t.Fatal("key policy")
-	}
+	testkit.Require(t, json.Unmarshal(raw, &policy) == nil, "key policy")
 	policy.Generation++
 	policy.Group.PreviousKeyID, policy.Group.PreviousKey = policy.Group.PrimaryKeyID, policy.Group.PrimaryKey
 	policy.Group.RevokedKeyIDs = []string{policy.Group.PreviousKeyID}
@@ -101,9 +82,7 @@ func TestGroupPublicationOriginalSurvivesRefreshSupersessionAndColdReopen(t *tes
 	raw, _ = json.Marshal(policy)
 	mustNoErr(t, os.WriteFile(keyPath, raw, 0o600))
 	exported, err = ExportGroupOriginalEvidence(t.Context(), path, group, keys, []string{original.Bundle.Generation})
-	if err != nil || len(exported.Generations[0].PublicationBindings) != 0 || exported.Generations[0].SignedBodies[0].SignatureVerified {
-		t.Fatal("retained checksum bypassed current revocation", err)
-	}
+	testkit.Require(t, !(err != nil || len(exported.Generations[0].PublicationBindings) != 0 || exported.Generations[0].SignedBodies[0].SignatureVerified), "retained checksum bypassed current revocation", err)
 }
 
 func TestGroupPublicationOriginalRefusesChecksummedGapsAndRebinding(t *testing.T) {
@@ -146,9 +125,7 @@ func TestGroupPublicationOriginalRefusesChecksummedGapsAndRebinding(t *testing.T
 				bad.RetentionInputs = []GroupCompileInput{input, input, input, input, input}
 			}
 			bad.Digest = persistentGroupStateDigest(bad)
-			if validateGroupPublicationOriginals(bad) == nil {
-				t.Fatal("rechecksummed missing/rebound issuance accepted")
-			}
+			testkit.Require(t, validateGroupPublicationOriginals(bad) != nil, "rechecksummed missing/rebound issuance accepted")
 		})
 	}
 }
@@ -168,18 +145,14 @@ func TestGroupPublicationOriginalBoundRefusesWholeCASWithoutPruning(t *testing.T
 		t.Fatal("publication exceeded custody capacity")
 	}
 	state, err := s.readGroupState(path, group)
-	if err != nil || !sameGroupCompileValue(before.PublicationOriginals, state.PublicationOriginals) || !sameGroupCompileValue(before.Published, state.Published) ||
-		len(state.PublicationOriginals) != 32 || len(state.AuthorityLedger) != 33 || state.AuthorityLedger[32].FailureCode != GroupAuthorityFailurePendingRetention {
-		t.Fatal("bound refusal pruned originals or advanced publication", err)
-	}
+	testkit.Require(t, !(err != nil || !sameGroupCompileValue(before.PublicationOriginals, state.PublicationOriginals) || !sameGroupCompileValue(before.Published, state.Published) ||
+		len(state.PublicationOriginals) != 32 || len(state.AuthorityLedger) != 33 || state.AuthorityLedger[32].FailureCode != GroupAuthorityFailurePendingRetention), "bound refusal pruned originals or advanced publication", err)
 }
 
 func TestGroupPublicationOriginalDoesNotBackfillLegacyIssuance(t *testing.T) {
 	s, signer, group, now := originalExportFixture(t)
 	old, err := s.readGroupState(s.groupStatePath(group), group)
-	if err != nil || old.PublicationOriginalsFromSequence != 0 || len(old.PublicationOriginals) != 0 {
-		t.Fatal("default capture changed legacy format", err)
-	}
+	testkit.Require(t, !(err != nil || old.PublicationOriginalsFromSequence != 0 || len(old.PublicationOriginals) != 0), "default capture changed legacy format", err)
 	upgraded, err := OpenPersistentGroupStoreWithOptions(s.root, PersistentGroupStoreOptions{RetainCompileInputs: true, CompileInputKeyringDir: compileInputTestKeys(t, group)})
 	mustNoErr(t, err)
 	// Merely reopening and refreshing legacy state never invents an original.
@@ -187,7 +160,5 @@ func TestGroupPublicationOriginalDoesNotBackfillLegacyIssuance(t *testing.T) {
 		t.Fatal(err)
 	}
 	state, err := upgraded.readGroupState(s.groupStatePath(group), group)
-	if err != nil || state.PublicationOriginalsFromSequence != 0 || len(state.PublicationOriginals) != 0 {
-		t.Fatal("legacy issuance was backfilled", err)
-	}
+	testkit.Require(t, !(err != nil || state.PublicationOriginalsFromSequence != 0 || len(state.PublicationOriginals) != 0), "legacy issuance was backfilled", err)
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/routeproof"
+	"fugue/internal/testkit"
 )
 
 func TestParsePlacementRouteProofBindsNonceIdentityExpiryAndNoStore(t *testing.T) {
@@ -24,9 +25,7 @@ func TestParsePlacementRouteProofBindsNonceIdentityExpiryAndNoStore(t *testing.T
 	response.Header().Set("Cache-Control", "no-store")
 	response.WriteHeader(http.StatusNoContent)
 	proof, err := parsePlacementRouteProof(&http.Response{StatusCode: response.Code, Header: response.Header()}, nonce, now)
-	if err != nil || proof.Digest == "" || proof.EdgeID != "edge-a" || proof.GroupID != "group-a" || !proof.ValidUntil.After(now) {
-		t.Fatalf("proof=%+v err=%v", proof, err)
-	}
+	testkit.Requiref(t, !(err != nil || proof.Digest == "" || proof.EdgeID != "edge-a" || proof.GroupID != "group-a" || !proof.ValidUntil.After(now)), "proof=%+v err=%v", proof, err)
 	for name, mutate := range map[string]func(*http.Response){
 		"status":    func(r *http.Response) { r.StatusCode = 200 },
 		"nonce":     func(r *http.Response) { r.Header.Set(routeproof.NonceHeader, "ffffffffffffffffffffffffffffffff") },

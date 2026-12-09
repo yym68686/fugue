@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/operationqueue/topology"
+	"fugue/internal/testkit"
 )
 
 func TestGitHubTopologyActivationRequiresInstalledAndReadyExactCommit(t *testing.T) {
@@ -149,29 +150,19 @@ func TestClaimRefreshesAfterConcurrentTransitionAndIsolatesLanes(t *testing.T) {
 	if !slices.Equal(r.writes, []string{"claim:gone", "claim:ready"}) || len(events) != 1 || events[0].Kind != Claimed {
 		t.Fatalf("writes=%v, events=%v", r.writes, events)
 	}
-	if !q.IsExecuting(claimed.ID) || q.ReserveAttempt(claimed) {
-		t.Fatal("claimed attempt not registered")
-	}
+	testkit.Require(t, !(!q.IsExecuting(claimed.ID) || q.ReserveAttempt(claimed)), "claimed attempt not registered")
 	if _, ok := q.ReserveRecovery(claimed.ID); ok {
 		t.Fatal("recovery acquired a live attempt")
 	}
 	q.FinishAttempt(claimed)
 	release, ok := q.ReserveRecovery(claimed.ID)
-	if !ok {
-		t.Fatal("recovery cannot acquire a finished attempt")
-	}
+	testkit.Require(t, ok, "recovery cannot acquire a finished attempt")
 	q.FinishAttempt(claimed)
-	if !q.IsExecuting(claimed.ID) {
-		t.Fatal("stale worker cleared recovery reservation")
-	}
+	testkit.Require(t, q.IsExecuting(claimed.ID), "stale worker cleared recovery reservation")
 	release()
-	if !q.ReserveAttempt(claimed) {
-		t.Fatal("worker cannot reserve attempt after recovery release")
-	}
+	testkit.Require(t, q.ReserveAttempt(claimed), "worker cannot reserve attempt after recovery release")
 	release()
-	if !q.IsExecuting(claimed.ID) {
-		t.Fatal("stale recovery cleared worker reservation")
-	}
+	testkit.Require(t, q.IsExecuting(claimed.ID), "stale recovery cleared worker reservation")
 }
 
 func TestClaimCombinesDependencyAndDeletionRulesWithQueueWrites(t *testing.T) {
@@ -192,10 +183,8 @@ func TestClaimCombinesDependencyAndDeletionRulesWithQueueWrites(t *testing.T) {
 	if err != nil || !found || claimed.ID != "delete" {
 		t.Fatalf("claim = %q, %v, %v", claimed.ID, found, err)
 	}
-	if !slices.Equal(r.writes, []string{"cancel:obsolete", "fail:blocked", "claim:delete"}) ||
-		!slices.Equal(kinds, []EventKind{Blocking, Failed, Claimed}) {
-		t.Fatalf("writes=%v, events=%v", r.writes, kinds)
-	}
+	testkit.Requiref(t, !(!slices.Equal(r.writes, []string{"cancel:obsolete", "fail:blocked", "claim:delete"}) ||
+		!slices.Equal(kinds, []EventKind{Blocking, Failed, Claimed})), "writes=%v, events=%v", r.writes, kinds)
 }
 
 func TestComposeHealthyDependencyRequiresCompletedReadinessDeployment(t *testing.T) {
@@ -228,29 +217,19 @@ func TestRetryBackoffAndDurableAttemptIdentity(t *testing.T) {
 	op := pending("operation", "app", model.OperationTypeDeploy)
 	op.UpdatedAt = now
 	op.ResultMessage = model.OperationResultDeployImageReplicationPending + ": image is being replicated"
-	if RetryReady(op, now.Add(29*time.Second)) || !RetryReady(op, now.Add(30*time.Second)) {
-		t.Fatal("image replication wait must become claimable exactly at the retry interval")
-	}
+	testkit.Require(t, !(RetryReady(op, now.Add(29*time.Second)) || !RetryReady(op, now.Add(30*time.Second))), "image replication wait must become claimable exactly at the retry interval")
 	op.ResultMessage = "operation is pending"
-	if !RetryReady(op, now) {
-		t.Fatal("ordinary pending operation should be immediately claimable")
-	}
+	testkit.Require(t, RetryReady(op, now), "ordinary pending operation should be immediately claimable")
 	op.StartedAt = &now
 	stored := now.Truncate(time.Microsecond).In(time.FixedZone("offset", 3600))
-	if ExecutionKey(op) != ExecutionKey(model.Operation{StartedAt: &stored}) {
-		t.Fatal("persisting the claim changed its attempt identity")
-	}
+	testkit.Require(t, ExecutionKey(op) == ExecutionKey(model.Operation{StartedAt: &stored}), "persisting the claim changed its attempt identity")
 }
 
 func TestAppCPUResizeRestoresUseDedicatedWorkerLane(t *testing.T) {
 	op := model.Operation{Type: model.OperationTypeAppCPUResize, RequestedByType: model.ActorTypeSystem, RequestedByID: "app-cpu-resize-reconcile"}
 	for _, lane := range []Lane{ForegroundImport, ForegroundActivate, GitHubSyncImport, GitHubSyncActivate, CPURequestRestore} {
-		if pendingOperationMatchesLane(op, lane) != (lane == CPURequestRestore) {
-			t.Fatal("restore consumed an unrelated worker", lane)
-		}
+		testkit.Require(t, pendingOperationMatchesLane(op, lane) == (lane == CPURequestRestore), "restore consumed an unrelated worker", lane)
 	}
 	op.RequestedByType = model.ActorTypeAPIKey
-	if pendingOperationMatchesLane(op, CPURequestRestore) || !pendingOperationMatchesLane(op, ForegroundActivate) {
-		t.Fatal("user resize routed as background restore")
-	}
+	testkit.Require(t, !(pendingOperationMatchesLane(op, CPURequestRestore) || !pendingOperationMatchesLane(op, ForegroundActivate)), "user resize routed as background restore")
 }

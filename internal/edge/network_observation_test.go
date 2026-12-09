@@ -16,6 +16,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/routeproof"
 	"fugue/internal/tcpdiag"
+	"fugue/internal/testkit"
 )
 
 func networkTestObservation() edgeProxyObservation {
@@ -33,9 +34,7 @@ func TestUniversalSamplerRetainsOneFullHeartbeatProbeWindow(t *testing.T) {
 	for index := 0; index < 32; index++ {
 		service.appendNetworkSampleLocked(model.EdgeNetworkSample{Source: "public_front_tcp_info_v1", ID: fmt.Sprintf("client-%d", index)})
 	}
-	if len(service.originNetworkSamples()) != 128 {
-		t.Fatal("universal probe window was truncated before heartbeat")
-	}
+	testkit.Require(t, len(service.originNetworkSamples()) == 128, "universal probe window was truncated before heartbeat")
 	for index := 96; index < 400; index++ {
 		service.appendNetworkSampleLocked(model.EdgeNetworkSample{Source: "service_endpoint_tcp_probe_v1", ID: fmt.Sprintf("probe-%d", index)})
 	}
@@ -56,23 +55,15 @@ func TestOriginNetworkSampleSeparatesSocketRTTFromBusinessDuration(t *testing.T)
 	now := time.Now().UTC()
 	remote := &net.TCPAddr{IP: net.ParseIP("10.43.0.20"), Port: 3000}
 	sample, ok := originNetworkSample(&observed, remote, tcpdiag.Snapshot{Available: true, RTTUsec: 800}, "edge-a", "group-a", now)
-	if !ok || sample.ServiceRTTMS == nil || *sample.ServiceRTTMS != 0.8 || sample.TrafficClass != "streaming" || !sample.ObservedAt.Equal(now) {
-		t.Fatal(sample, ok)
-	}
+	testkit.Require(t, !(!ok || sample.ServiceRTTMS == nil || *sample.ServiceRTTMS != 0.8 || sample.TrafficClass != "streaming" || !sample.ObservedAt.Equal(now)), sample, ok)
 	wantDigest, err := routeproof.Digest(observed.Route)
-	if err != nil || sample.RouteDigest != wantDigest || sample.BundleVersion != observed.BundleVersion || sample.ServiceTarget != "app.tenant.svc.cluster.local:3000" {
-		t.Fatal("route identity or destination lost", sample, err)
-	}
+	testkit.Require(t, !(err != nil || sample.RouteDigest != wantDigest || sample.BundleVersion != observed.BundleVersion || sample.ServiceTarget != "app.tenant.svc.cluster.local:3000"), "route identity or destination lost", sample, err)
 	observed.Duration *= 100
 	observed.TTFB *= 100
 	next, ok := originNetworkSample(&observed, remote, tcpdiag.Snapshot{Available: true, RTTUsec: 800}, "edge-a", "group-a", now)
-	if !ok || *next.ServiceRTTMS != *sample.ServiceRTTMS {
-		t.Fatal("application wait changed network observation", next)
-	}
+	testkit.Require(t, !(!ok || *next.ServiceRTTMS != *sample.ServiceRTTMS), "application wait changed network observation", next)
 	unknown, ok := originNetworkSample(&observed, remote, tcpdiag.Snapshot{}, "edge-a", "group-a", now)
-	if !ok || unknown.ServiceRTTMS != nil {
-		t.Fatal("unavailable TCP_INFO became zero RTT", unknown)
-	}
+	testkit.Require(t, !(!ok || unknown.ServiceRTTMS != nil), "unavailable TCP_INFO became zero RTT", unknown)
 }
 
 func TestOriginNetworkSampleRejectsUnprovedTransport(t *testing.T) {
@@ -107,9 +98,7 @@ func TestOriginSamplingAcceptsOnlyUnambiguousConfiguredRelease(t *testing.T) {
 	observed.Route.Upstreams = []model.EdgeRouteUpstream{{UpstreamURL: observed.Route.UpstreamURL, UpstreamKind: observed.Route.UpstreamKind, UpstreamScope: observed.Route.UpstreamScope, Weight: 100, Status: model.EdgeRouteStatusActive}}
 	remote := &net.TCPAddr{IP: net.ParseIP("10.43.0.20"), Port: 3000}
 	sample, ok := originNetworkSample(&observed, remote, tcpdiag.Snapshot{Available: true, RTTUsec: 800}, "edge-a", "group-a", time.Now())
-	if !ok || sample.ServiceRTTMS == nil || *sample.ServiceRTTMS != 0.8 {
-		t.Fatal("single stable release lost network evidence", sample, ok)
-	}
+	testkit.Require(t, !(!ok || sample.ServiceRTTMS == nil || *sample.ServiceRTTMS != 0.8), "single stable release lost network evidence", sample, ok)
 	observed.Route.Upstreams = append(observed.Route.Upstreams, observed.Route.Upstreams[0])
 	if _, ok := originNetworkSample(&observed, remote, tcpdiag.Snapshot{Available: true, RTTUsec: 800}, "edge-a", "group-a", time.Now()); ok {
 		t.Fatal("ambiguous release network treated as one origin")
@@ -125,25 +114,17 @@ func TestOriginNetworkQueueNonblockingAndBounded(t *testing.T) {
 	service.networkSampleMu.Lock()
 	service.observeOriginNetwork(&observed, connection, now)
 	service.networkSampleMu.Unlock()
-	if len(service.originNetworkSamples()) != 0 {
-		t.Fatal("contended sampler performed work")
-	}
+	testkit.Require(t, len(service.originNetworkSamples()) == 0, "contended sampler performed work")
 	service.observeOriginNetwork(&observed, connection, now)
 	service.observeOriginNetwork(&observed, connection, now.Add(time.Second))
-	if len(service.originNetworkSamples()) != 1 {
-		t.Fatal("same route bypassed interval")
-	}
+	testkit.Require(t, len(service.originNetworkSamples()) == 1, "same route bypassed interval")
 	for index := 1; index <= 50; index++ {
 		service.observeOriginNetwork(&observed, connection, now.Add(time.Duration(index)*time.Minute))
 	}
 	samples := service.originNetworkSamples()
-	if len(samples) != 32 || !samples[31].ObservedAt.Equal(now.Add(50*time.Minute)) {
-		t.Fatal("unbounded or stale queue", samples)
-	}
+	testkit.Require(t, !(len(samples) != 32 || !samples[31].ObservedAt.Equal(now.Add(50*time.Minute))), "unbounded or stale queue", samples)
 	samples[0].ID = "modified"
-	if strings.Contains(service.originNetworkSamples()[0].ID, "modified") {
-		t.Fatal("caller changed queue backing array")
-	}
+	testkit.Require(t, !strings.Contains(service.originNetworkSamples()[0].ID, "modified"), "caller changed queue backing array")
 }
 
 func TestOriginNetworkSampleRetainsLoadedProofAcrossUpstreamSelection(t *testing.T) {
@@ -156,14 +137,10 @@ func TestOriginNetworkSampleRetainsLoadedProofAcrossUpstreamSelection(t *testing
 	observed.Route = edgeRouteWithUpstream(loaded, loaded.Upstreams[0])
 	loadedDigest, err := routeproof.Digest(loaded)
 	selectedDigest, selectedErr := routeproof.Digest(observed.Route)
-	if err != nil || selectedErr != nil || loadedDigest == selectedDigest {
-		t.Fatal("fixture does not reproduce executor metadata refinement")
-	}
+	testkit.Require(t, !(err != nil || selectedErr != nil || loadedDigest == selectedDigest), "fixture does not reproduce executor metadata refinement")
 	remote := &net.TCPAddr{IP: net.ParseIP("10.43.0.20"), Port: 3000}
 	sample, ok := originNetworkSample(&observed, remote, tcpdiag.Snapshot{Available: true, RTTUsec: 800}, "edge-a", "group-a", time.Now())
-	if !ok || sample.RouteDigest != loadedDigest || sample.ServiceRTTMS == nil || *sample.ServiceRTTMS != 0.8 || sample.ServiceTarget != "app.tenant.svc.cluster.local:3000" {
-		t.Fatal("selected release lost its actual loaded route proof", sample, ok)
-	}
+	testkit.Require(t, !(!ok || sample.RouteDigest != loadedDigest || sample.ServiceRTTMS == nil || *sample.ServiceRTTMS != 0.8 || sample.ServiceTarget != "app.tenant.svc.cluster.local:3000"), "selected release lost its actual loaded route proof", sample, ok)
 	for _, mutate := range []func(*edgeProxyObservation){
 		func(value *edgeProxyObservation) { value.Route.RuntimeID = "foreign-runtime" },
 		func(value *edgeProxyObservation) {
@@ -196,9 +173,7 @@ func TestNetworkExtensionDoesNotBreakHeartbeatAgainstOldAPI(t *testing.T) {
 		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
 			t.Error(err)
 		}
-		if string(body["edge_id"]) != `"edge-a"` || string(body["performance_samples"]) != `[{"id":"ordinary-sample"}]` || request.Header.Get(edgeServingActiveHeader) != "true" || request.URL.Query().Get("token") != "test-token" {
-			t.Error("normal heartbeat identity or performance data changed", body)
-		}
+		testkit.Check(t, !(string(body["edge_id"]) != `"edge-a"` || string(body["performance_samples"]) != `[{"id":"ordinary-sample"}]` || request.Header.Get(edgeServingActiveHeader) != "true" || request.URL.Query().Get("token") != "test-token"), "normal heartbeat identity or performance data changed", body)
 		if _, exists := body["network_samples"]; exists {
 			writer.WriteHeader(http.StatusBadRequest)
 			io.WriteString(writer, `{"error":"json: unknown field \"network_samples\""}`)
@@ -215,9 +190,7 @@ func TestNetworkExtensionDoesNotBreakHeartbeatAgainstOldAPI(t *testing.T) {
 	response, err := service.sendHeartbeatWithOptionalNetworkSamples(request)
 	mustNoErr(t, err)
 	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK || attempts != 2 {
-		t.Fatal("old API compatibility failed", response.StatusCode, attempts)
-	}
+	testkit.Require(t, !(response.StatusCode != http.StatusOK || attempts != 2), "old API compatibility failed", response.StatusCode, attempts)
 }
 
 func TestProbeExtensionRetriesOnlyItsActualUnsupportedField(t *testing.T) {
@@ -226,9 +199,7 @@ func TestProbeExtensionRetriesOnlyItsActualUnsupportedField(t *testing.T) {
 		attempts++
 		var body map[string]json.RawMessage
 		mustNoErr(t, json.NewDecoder(request.Body).Decode(&body))
-		if string(body["edge_id"]) != `"edge-a"` {
-			t.Fatal("ordinary identity lost")
-		}
+		testkit.Require(t, string(body["edge_id"]) == `"edge-a"`, "ordinary identity lost")
 		if _, exists := body["network_samples"]; exists {
 			writer.WriteHeader(http.StatusBadRequest)
 			io.WriteString(writer, `{"error":"json: unknown field \"service_connect_failed\""}`)
@@ -243,9 +214,7 @@ func TestProbeExtensionRetriesOnlyItsActualUnsupportedField(t *testing.T) {
 	response, err := service.sendHeartbeatWithOptionalNetworkSamples(request)
 	mustNoErr(t, err)
 	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK || attempts != 2 {
-		t.Fatal("old API compatibility lost", response.StatusCode, attempts)
-	}
+	testkit.Require(t, !(response.StatusCode != http.StatusOK || attempts != 2), "old API compatibility lost", response.StatusCode, attempts)
 }
 
 func TestNetworkHeartbeatFallbackOnlyRetriesExactUnsupportedField(t *testing.T) {
@@ -289,9 +258,7 @@ func TestClientNetworkExtensionDoesNotBreakHeartbeatAgainstOriginOnlyAPI(t *test
 				if err := json.NewDecoder(request.Body).Decode(&fields); err != nil {
 					t.Error(err)
 				}
-				if string(fields["edge_id"]) != `"edge-a"` || string(fields["performance_samples"]) != `[{"id":"ordinary-sample"}]` {
-					t.Error("normal heartbeat fields changed")
-				}
+				testkit.Check(t, !(string(fields["edge_id"]) != `"edge-a"` || string(fields["performance_samples"]) != `[{"id":"ordinary-sample"}]`), "normal heartbeat fields changed")
 				if _, exists := fields["network_samples"]; exists {
 					writer.WriteHeader(http.StatusBadRequest)
 					json.NewEncoder(writer).Encode(map[string]string{"error": `json: unknown field "` + field + `"`})
@@ -307,9 +274,7 @@ func TestClientNetworkExtensionDoesNotBreakHeartbeatAgainstOriginOnlyAPI(t *test
 			response, err := service.sendHeartbeatWithOptionalNetworkSamples(request)
 			mustNoErr(t, err)
 			defer response.Body.Close()
-			if response.StatusCode != http.StatusOK || attempts != 2 {
-				t.Fatal("origin-only API compatibility failed", response.StatusCode, attempts)
-			}
+			testkit.Require(t, !(response.StatusCode != http.StatusOK || attempts != 2), "origin-only API compatibility failed", response.StatusCode, attempts)
 		})
 	}
 }

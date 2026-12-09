@@ -30,6 +30,7 @@ import (
 	"fugue/internal/edge/relayroute"
 	"fugue/internal/lkgcache"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 const rehearsalOriginName = "origin.rehearsal.svc.cluster.local"
@@ -47,9 +48,7 @@ func TestOriginRelayPrivateNetworkRehearsal(t *testing.T) {
 		t.Skip("requires scripts/rehearse_edge_origin_relay.sh on isolated Linux")
 	}
 	dir := os.Getenv("FUGUE_RELAY_REHEARSAL_DIR")
-	if !filepath.IsAbs(dir) {
-		t.Fatal("absolute isolated fixture directory required")
-	}
+	testkit.Require(t, filepath.IsAbs(dir), "absolute isolated fixture directory required")
 	switch role {
 	case "material":
 		rehearsalMaterial(t, dir)
@@ -124,9 +123,7 @@ func rehearsalPolicy(t *testing.T, dir, mode string, generation uint64) []byte {
 		p.RelayPercent = 25
 	}
 	key, err := os.ReadFile(filepath.Join(dir, "sign"))
-	if err != nil || len(key) != ed25519.PrivateKeySize {
-		t.Fatal("invalid fixture signing key")
-	}
+	testkit.Require(t, !(err != nil || len(key) != ed25519.PrivateKeySize), "invalid fixture signing key")
 	raw, err := json.Marshal(p)
 	mustNoErr(t, err)
 	k := ed25519.PrivateKey(key)
@@ -157,9 +154,7 @@ func rehearsalWorker(t *testing.T, dir string, endpoint relayroute.Endpoint) *ed
 	s.bundle, s.snapshot = &bundle, Status{Healthy: true, CaddyAppliedVersion: bundle.Version}
 	s.routeIndex.Store(buildEdgeRouteIndex(bundle, route.EdgeGroupID, routePublicationMetadata{}))
 	server, listener, err := s.initOriginRelay()
-	if err != nil || server == nil {
-		t.Fatalf("start real private listener: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || server == nil), "start real private listener: %v", err)
 	rehearsalServe(t, server, func() error { return server.ServeTLS(listener, "", "") })
 	t.Cleanup(s.closeEdgeProxyTransports)
 	return s.originRelay
@@ -223,9 +218,7 @@ func rehearsalWait(t *testing.T, timeout time.Duration, what string, ready func(
 		if ready() {
 			return
 		}
-		if !time.Now().Before(until) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
+		testkit.Requiref(t, time.Now().Before(until), "timed out waiting for %s", what)
 		time.Sleep(350 * time.Millisecond)
 	}
 }
@@ -279,9 +272,7 @@ func rehearsalIngressExercise(t *testing.T, dir string, e *edgeOriginRelay) {
 			return raw
 		}
 		p := e.current(time.Now())
-		if p == nil || p.Mode != name {
-			t.Fatal("ingress did not accept the signed lease")
-		}
+		testkit.Require(t, !(p == nil || p.Mode != name), "ingress did not accept the signed lease")
 		b := p.Bindings[0]
 		rehearsalWait(t, 16*time.Second, "three measured path legs", func() bool {
 			e.probeOrigins(ctx, p)
@@ -307,14 +298,10 @@ func rehearsalIngressExercise(t *testing.T, dir string, e *edgeOriginRelay) {
 		for range 80 {
 			w, o, sent := selectPath(query)
 			if !sent {
-				if o.RelayReason != "outside_canary" {
-					t.Fatalf("unexpected dispatch decision: %s", o.RelayReason)
-				}
+				testkit.Requiref(t, o.RelayReason == "outside_canary", "unexpected dispatch decision: %s", o.RelayReason)
 				continue
 			}
-			if !o.RelayDispatched || w.Code != code || (code == http.StatusOK && (!w.Flushed || w.Body.String() != "data: single-hop\n\n")) {
-				t.Fatalf("unexpected end-to-end response: code %d, dispatched %v, flush %v", w.Code, o.RelayDispatched, w.Flushed)
-			}
+			testkit.Requiref(t, !(!o.RelayDispatched || w.Code != code || (code == http.StatusOK && (!w.Flushed || w.Body.String() != "data: single-hop\n\n"))), "unexpected end-to-end response: code %d, dispatched %v, flush %v", w.Code, o.RelayDispatched, w.Flushed)
 			return
 		}
 		t.Fatal("25% sample did not select any of 80 independent synthetic trials")

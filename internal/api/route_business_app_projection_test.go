@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestRouteBusinessAppProjectionPreservesRouteAndRequestBodyPolicy(t *testing.T) {
@@ -37,9 +38,7 @@ func TestRouteBusinessAppProjectionPreservesRouteAndRequestBodyPolicy(t *testing
 					projected = candidate
 				}
 			}
-			if projected.ID == "" || len(projected.Spec.Files) != 0 {
-				t.Fatal("missing or unprojected compiler app")
-			}
+			testkit.Require(t, !(projected.ID == "" || len(projected.Spec.Files) != 0), "missing or unprojected compiler app")
 			full.Status.CurrentReplicas, projected.Status.CurrentReplicas = 1, 1
 			now := time.Now().UTC()
 			runtimes := map[string]model.Runtime{app.Spec.RuntimeID: {ID: app.Spec.RuntimeID, Type: model.RuntimeTypeManagedShared}}
@@ -47,13 +46,9 @@ func TestRouteBusinessAppProjectionPreservesRouteAndRequestBodyPolicy(t *testing
 				return server.compileTrafficEpochRouteBinding(context.Background(), app, app.Route.Hostname, model.EdgeRouteKindPlatform, model.EdgeRouteTLSPolicyPlatform, now, now, runtimes, nil)
 			}
 			want, got := compile(full), compile(projected)
-			if !reflect.DeepEqual(got, want) {
-				t.Fatal("compiler projection changed route material")
-			}
+			testkit.Require(t, reflect.DeepEqual(got, want), "compiler projection changed route material")
 			if tc.active {
-				if got.Status != model.EdgeRouteStatusActive || len(got.RequestBodyPolicies) != 1 || got.RequestBodyPolicies[0].MaxBytes != 1048576 {
-					t.Fatal("valid request-body policy lost")
-				}
+				testkit.Require(t, !(got.Status != model.EdgeRouteStatusActive || len(got.RequestBodyPolicies) != 1 || got.RequestBodyPolicies[0].MaxBytes != 1048576), "valid request-body policy lost")
 			} else if got.Status != model.EdgeRouteStatusUnavailable || got.UpstreamURL != "" || got.StatusReason != "invalid app edge request body policy" {
 				t.Fatal("invalid request-body policy no longer fails closed")
 			}

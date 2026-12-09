@@ -13,6 +13,7 @@ import (
 
 	"fugue/internal/store"
 	"fugue/internal/store/contract"
+	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
 )
 
@@ -24,13 +25,9 @@ func TestPostgresShadowAppSummaryMatchesAPIAndInvalidatesOnWrite(t *testing.T) {
 	dsn := testpostgres.Database(t, "")
 	state := store.New(dsn)
 	t.Cleanup(func() { _ = state.Close() })
-	if err := state.BootstrapSchema(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, state.BootstrapSchema())
 	admin, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer admin.Close()
 	exec := func(query string) {
 		t.Helper()
@@ -57,9 +54,7 @@ func TestPostgresShadowAppSummaryMatchesAPIAndInvalidatesOnWrite(t *testing.T) {
 	exec("CREATE ROLE " + role)
 	defer exec("DROP OWNED BY " + role + "; DROP ROLE " + role)
 	worker, err := sql.Open("pgx", dsn+"&role="+roleName)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer worker.Close()
 	exec("GRANT USAGE ON SCHEMA fugue_automation_shadow TO " + role +
 		"; GRANT EXECUTE ON FUNCTION fugue_automation_shadow.read_app_v1(text) TO " + role)
@@ -83,29 +78,19 @@ func TestPostgresShadowAppSummaryMatchesAPIAndInvalidatesOnWrite(t *testing.T) {
 	}
 	refreshAndCompare := func() AppObservation {
 		t.Helper()
-		if err := state.ReconcileAutomationShadowApps(ctx); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, state.ReconcileAutomationShadowApps(ctx))
 		app, err := state.GetApp("app")
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		want, err := ObserveApp(app)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		got, err := reader.ReadApp(ctx, "app")
-		if err != nil || got != want {
-			t.Fatalf("worker summary %+v differs from API summary %+v: %v", got, want, err)
-		}
+		testkit.Requiref(t, !(err != nil || got != want), "worker summary %+v differs from API summary %+v: %v", got, want, err)
 		return got
 	}
 
 	assertMissing()
 	first := refreshAndCompare()
-	if !first.Eligible || first.Readiness != "unknown" || first.Revision == "" {
-		t.Fatalf("fixture did not exercise canonical normalization: %+v", first)
-	}
+	testkit.Requiref(t, !(!first.Eligible || first.Readiness != "unknown" || first.Revision == ""), "fixture did not exercise canonical normalization: %+v", first)
 	exec(`UPDATE public.fugue_apps SET spec_json=jsonb_set(spec_json,'{image}','"registry.test/app:v2"') WHERE id='app'`)
 	assertMissing()
 	if second := refreshAndCompare(); second.Revision == first.Revision {
@@ -121,9 +106,7 @@ func TestPostgresShadowAppSummaryMatchesAPIAndInvalidatesOnWrite(t *testing.T) {
 	exec("UPDATE public.fugue_automation_policies SET mode='shadow' WHERE id='policy'")
 	exec("UPDATE public.fugue_apps SET project_id='project2' WHERE id='app'")
 	assertMissing()
-	if err := state.ReconcileAutomationShadowApps(ctx); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, state.ReconcileAutomationShadowApps(ctx))
 	assertMissing()
 }
 
@@ -132,16 +115,12 @@ func TestPostgresShadowAppProjectionResumesPastBrokenOrLockedApps(t *testing.T) 
 	dsn := testpostgres.Database(t, "")
 	state := store.New(dsn)
 	t.Cleanup(func() { _ = state.Close() })
-	if err := state.BootstrapSchema(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, state.BootstrapSchema())
 	if err := state.ReconcileAutomationShadowApps(ctx); err != nil {
 		t.Fatalf("Controller without the worker schema: %v", err)
 	}
 	admin, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer admin.Close()
 	if _, err := admin.ExecContext(ctx, appObservationSchema); err != nil {
 		t.Fatal(err)
@@ -166,9 +145,7 @@ func TestPostgresShadowAppProjectionResumesPastBrokenOrLockedApps(t *testing.T) 
 	}
 	peer := store.New(dsn)
 	t.Cleanup(func() { _ = peer.Close() })
-	if err := peer.BootstrapSchema(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, peer.BootstrapSchema())
 	assertIDs := func(wantCount int, present, missing []string) {
 		t.Helper()
 		var count int
@@ -189,25 +166,17 @@ func TestPostgresShadowAppProjectionResumesPastBrokenOrLockedApps(t *testing.T) 
 	}
 
 	lock, err := admin.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer lock.Rollback()
 	if _, err := lock.ExecContext(ctx, "SELECT 1 FROM fugue_automation_shadow.app_observation_scan_v1 FOR UPDATE"); err != nil {
 		t.Fatal(err)
 	}
-	if err := peer.ReconcileAutomationShadowApps(ctx); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, peer.ReconcileAutomationShadowApps(ctx))
 	assertIDs(0, nil, nil)
-	if err := lock.Rollback(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, lock.Rollback())
 
 	appLock, err := admin.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer appLock.Rollback()
 	if _, err := appLock.ExecContext(ctx, "UPDATE public.fugue_apps SET updated_at=now() WHERE id='app-02'"); err != nil {
 		t.Fatal(err)
@@ -216,9 +185,7 @@ func TestPostgresShadowAppProjectionResumesPastBrokenOrLockedApps(t *testing.T) 
 		t.Fatalf("projection should report just the invalid record: %v", err)
 	}
 	assertIDs(14, []string{"app-16"}, []string{"app-01", "app-02", "app-17"})
-	if err := appLock.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, appLock.Commit())
 	if err := peer.ReconcileAutomationShadowApps(ctx); err != nil {
 		t.Fatalf("replacement did not start on the next page: %v", err)
 	}
@@ -226,8 +193,6 @@ func TestPostgresShadowAppProjectionResumesPastBrokenOrLockedApps(t *testing.T) 
 	if _, err := admin.ExecContext(ctx, `UPDATE public.fugue_apps SET spec_json='{"replicas":1}' WHERE id='app-01'`); err != nil {
 		t.Fatal(err)
 	}
-	if err := peer.ReconcileAutomationShadowApps(ctx); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, peer.ReconcileAutomationShadowApps(ctx))
 	assertIDs(17, []string{"app-01", "app-02", "app-17"}, nil)
 }

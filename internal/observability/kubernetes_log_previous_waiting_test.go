@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
@@ -71,9 +72,7 @@ func TestKubernetesLogCollectionReadsPreviousWhileReplacementWaiting(t *testing.
 			// A completed previous process is not repeatedly ingested while the
 			// replacement remains waiting and has no current log stream.
 			c.collectOnce(t.Context())
-			if previousReads.Load() != 1 || currentReads.Load() != 0 || p.kubernetesLogLines.Load() != 1 {
-				t.Fatal("completed previous process was replayed or waiting replacement was read")
-			}
+			testkit.Require(t, !(previousReads.Load() != 1 || currentReads.Load() != 0 || p.kubernetesLogLines.Load() != 1), "completed previous process was replayed or waiting replacement was read")
 		})
 	}
 }

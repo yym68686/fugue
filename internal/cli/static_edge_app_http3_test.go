@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 )
@@ -13,9 +14,7 @@ func TestStaticEdgeAppHTTP3OverridePreservesOtherRoutes(t *testing.T) {
 	staticEdgeAppSetHTTP3Port(server, "new.example.test", 31443)
 	routes := server["routes"].([]any)
 	after, _ := json.Marshal(routes[1])
-	if string(before) != string(after) {
-		t.Fatal("other app route changed")
-	}
+	testkit.Require(t, string(before) == string(after), "other app route changed")
 	raw, _ := json.Marshal(routes[0])
 	if !strings.Contains(string(raw), "new.example.test") || !strings.Contains(string(raw), "31443") || !strings.Contains(string(raw), "deferred\":true") {
 		t.Fatal("wrong public QUIC advertisement", string(raw))

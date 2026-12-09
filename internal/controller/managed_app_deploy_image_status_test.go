@@ -11,6 +11,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestPatchManagedAppDeployImageBlockedStatusUsesLiveServingState(t *testing.T) {
@@ -51,32 +52,22 @@ func TestPatchManagedAppDeployImageBlockedStatusUsesLiveServingState(t *testing.
 	if err := patchManagedAppDeployImageBlockedStatus(context.Background(), client, managed.Metadata.Namespace, managed, app, cause); !errors.Is(err, cause) {
 		t.Fatalf("expected original image guard error, got %v", err)
 	}
-	if patched.ReadyReplicas != app.Spec.Replicas {
-		t.Fatalf("expected live verified replicas %d, got %d", app.Spec.Replicas, patched.ReadyReplicas)
-	}
-	if patched.CurrentReleaseKey != managed.Status.CurrentReleaseKey ||
+	testkit.Requiref(t, patched.ReadyReplicas == app.Spec.Replicas, "expected live verified replicas %d, got %d", app.Spec.Replicas, patched.ReadyReplicas)
+	testkit.Requiref(t, !(patched.CurrentReleaseKey != managed.Status.CurrentReleaseKey ||
 		patched.CurrentReleaseStartedAt != managed.Status.CurrentReleaseStartedAt ||
 		patched.CurrentReleaseReadyAt != managed.Status.CurrentReleaseReadyAt ||
 		patched.PendingReleaseKey != managed.Status.PendingReleaseKey ||
-		patched.PendingReleaseStartedAt != managed.Status.PendingReleaseStartedAt {
-		t.Fatalf("image preflight failure lost release state: %+v", patched)
-	}
-	if len(patched.BackingServices) != 1 || !managedAppConditionTrue(patched.Conditions, managedAppDeployImageBlockedConditionType) {
-		t.Fatalf("image preflight failure lost serving evidence: %+v", patched)
-	}
+		patched.PendingReleaseStartedAt != managed.Status.PendingReleaseStartedAt), "image preflight failure lost release state: %+v", patched)
+	testkit.Requiref(t, !(len(patched.BackingServices) != 1 || !managedAppConditionTrue(patched.Conditions, managedAppDeployImageBlockedConditionType)), "image preflight failure lost serving evidence: %+v", patched)
 
 	overlaid := runtime.OverlayAppStatusFromManagedApp(app, runtime.ManagedAppObject{Status: patched})
-	if overlaid.Status.CurrentReplicas != 1 {
-		t.Fatalf("API status overlay would take a verified serving app offline: %+v", overlaid.Status)
-	}
+	testkit.Requiref(t, overlaid.Status.CurrentReplicas == 1, "API status overlay would take a verified serving app offline: %+v", overlaid.Status)
 
 	// An unchanged blocked status must still re-read the live Deployment before
 	// suppressing a redundant status PATCH.
 	managed.Status = patched
 	mustNoErr(t, patchManagedAppDeployImageBlockedStatus(context.Background(), client, managed.Metadata.Namespace, managed, app, cause))
-	if getCount != 2 || patchCount != 1 {
-		t.Fatalf("expected two live reads and one status patch, got reads=%d patches=%d", getCount, patchCount)
-	}
+	testkit.Requiref(t, !(getCount != 2 || patchCount != 1), "expected two live reads and one status patch, got reads=%d patches=%d", getCount, patchCount)
 }
 
 func TestPatchManagedAppDeployImageBlockedStatusFailsClosedWithoutLiveReadyDeployment(t *testing.T) {
@@ -157,9 +148,7 @@ func TestPatchManagedAppDeployImageBlockedStatusFailsClosedWithoutLiveReadyDeplo
 			if err := patchManagedAppDeployImageBlockedStatus(context.Background(), client, managed.Metadata.Namespace, managed, app, cause); !errors.Is(err, cause) {
 				t.Fatalf("expected original image guard error, got %v", err)
 			}
-			if patchCount != 1 || patched.ReadyReplicas != 0 {
-				t.Fatalf("expected stale serving signal to be withdrawn, got patches=%d status=%+v", patchCount, patched)
-			}
+			testkit.Requiref(t, !(patchCount != 1 || patched.ReadyReplicas != 0), "expected stale serving signal to be withdrawn, got patches=%d status=%+v", patchCount, patched)
 		})
 	}
 }
@@ -225,9 +214,7 @@ func TestReconcileManagedAppRepeatedImageBlockRevalidatesLiveDeployment(t *testi
 		importImageInspectMaxAttempts: 1,
 		inspectManagedImage: func(_ context.Context, imageRef string) (bool, map[string]int64, error) {
 			inspections++
-			if imageRef != app.Spec.Image {
-				t.Fatalf("expected image inspection for %q, got %q", app.Spec.Image, imageRef)
-			}
+			testkit.Requiref(t, imageRef == app.Spec.Image, "expected image inspection for %q, got %q", app.Spec.Image, imageRef)
 			return false, nil, nil
 		},
 	}
@@ -242,12 +229,8 @@ func TestReconcileManagedAppRepeatedImageBlockRevalidatesLiveDeployment(t *testi
 		false,
 		true,
 	)
-	if err == nil || !strings.Contains(err.Error(), "missing and needs rebuild") {
-		t.Fatalf("expected repeated image preflight error, got %v", err)
-	}
-	if inspections != 1 || patchCount != 1 || patched.ReadyReplicas != 0 {
-		t.Fatalf("expected repeated image block to revalidate and fail closed, inspections=%d patches=%d status=%+v", inspections, patchCount, patched)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "missing and needs rebuild")), "expected repeated image preflight error, got %v", err)
+	testkit.Requiref(t, !(inspections != 1 || patchCount != 1 || patched.ReadyReplicas != 0), "expected repeated image block to revalidate and fail closed, inspections=%d patches=%d status=%+v", inspections, patchCount, patched)
 }
 
 func deployImageBlockedTestApp() model.App {

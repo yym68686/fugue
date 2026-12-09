@@ -3,6 +3,7 @@ package store
 import (
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
+	"fugue/internal/testkit"
 	"net/url"
 	"os"
 	"reflect"
@@ -17,9 +18,7 @@ func TestEdgeShadowPostgresObservationIsolation(t *testing.T) {
 		t.Skip("set disposable loopback test database")
 	}
 	u, err := url.Parse(address)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("requires disposable loopback database")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires disposable loopback database")
 	testEdgeShadowObservationIsolation(t)
 }
 
@@ -66,13 +65,9 @@ func testEdgeShadowObservationIsolation(t *testing.T) {
 				t.Helper()
 				for _, old := range before {
 					rows, err := s.ListPlatformConsumers(old.ArtifactKind, old.ScopeKey)
-					if err != nil || len(rows) != 1 || !reflect.DeepEqual(rows[0], old) {
-						t.Fatal("shadow replaced serving cursor or registered generation", err)
-					}
+					testkit.Require(t, !(err != nil || len(rows) != 1 || !reflect.DeepEqual(rows[0], old)), "shadow replaced serving cursor or registered generation", err)
 				}
-				if !reflect.DeepEqual(lkg, trafficLKGState(t, s, f.parent.ScopeKey)) {
-					t.Fatal("shadow changed positive LKG")
-				}
+				testkit.Require(t, reflect.DeepEqual(lkg, trafficLKGState(t, s, f.parent.ScopeKey)), "shadow changed positive LKG")
 			}
 			for _, mode := range []string{"applied", "actual", "group-lkg", "serving-lkg", "expired-lkg", "wrong-candidate", "wrong-fence", "wrong-sequence", "foreign-node", "foreign-parent", "stale"} {
 				bad := h
@@ -108,18 +103,14 @@ func testEdgeShadowObservationIsolation(t *testing.T) {
 			}
 			seal(&h)
 			out, err := s.AcceptPlatformShadowConsumerHeartbeat(claims, h, time.Now().UTC(), s.platformArtifactSigningKeyring())
-			if err != nil || out.ActualGeneration != "" || out.LKGGeneration != "" || out.CandidateGeneration != child.Generation {
-				t.Fatal("exact isolated member observation rejected", out, err)
-			}
+			testkit.Require(t, !(err != nil || out.ActualGeneration != "" || out.LKGGeneration != "" || out.CandidateGeneration != child.Generation), "exact isolated member observation rejected", out, err)
 			preserve()
 			if _, err := s.AcceptPlatformShadowConsumerHeartbeat(claims, h, time.Now().UTC(), s.platformArtifactSigningKeyring()); err == nil {
 				t.Fatal("shadow replay accepted")
 			}
 			preserve()
 			rows, err := s.ListPlatformShadowConsumers(set.ArtifactKind, set.ScopeKey)
-			if err != nil || len(rows) != 1 || rows[0].Sequence != 1 {
-				t.Fatal("shadow latest slot/cursor invalid", err)
-			}
+			testkit.Require(t, !(err != nil || len(rows) != 1 || rows[0].Sequence != 1), "shadow latest slot/cursor invalid", err)
 			var state *storeProjection
 
 			tx, err := s.db.BeginTx(t.Context(), nil)
@@ -135,9 +126,7 @@ func testEdgeShadowObservationIsolation(t *testing.T) {
 					found = true
 				}
 			}
-			if !found {
-				t.Fatal("exact shadow unavailable to candidate capability admission")
-			}
+			testkit.Require(t, found, "exact shadow unavailable to candidate capability admission")
 		})
 	}
 }

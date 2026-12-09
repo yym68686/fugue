@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestRolloutTimelineDrainSummaryCombinesLogsAndKubernetesEvents(t *testing.T) {
@@ -52,30 +53,16 @@ func TestRolloutTimelineDrainSummaryCombinesLogsAndKubernetesEvents(t *testing.T
 		},
 	)
 
-	if len(drain) != 2 {
-		t.Fatalf("expected two drain records, got %#v", drain)
-	}
+	testkit.Requiref(t, len(drain) == 2, "expected two drain records, got %#v", drain)
 	first := drain[0]
-	if first["pod"] != "app-demo-abc" || first["old_pod_drain_start"] != "2026-07-05T00:00:00Z" {
-		t.Fatalf("unexpected first drain record start: %#v", first)
-	}
-	if first["last_sample"] != "2026-07-05T00:00:03Z" || first["last_sample_active_connections"] != "2" {
-		t.Fatalf("unexpected first drain record sample: %#v", first)
-	}
-	if first["final_reason"] != "idle" || first["waited_ms"] != "5000" || first["max_active_connections"] != "2" {
-		t.Fatalf("unexpected first drain final result: %#v", first)
-	}
-	if first["old_pod_termination_started_at"] != "2026-07-05T00:00:01Z" || first["old_pod_delete_requested_at"] != "2026-07-05T00:00:06Z" {
-		t.Fatalf("unexpected termination or delete request: %#v", first)
-	}
-	if first["old_pod_actual_disappear_time"] != nil || first["old_pod_confirmed_absent_at"] != nil {
-		t.Fatalf("Killing or SuccessfulDelete was treated as proof of absence: %#v", first)
-	}
+	testkit.Requiref(t, !(first["pod"] != "app-demo-abc" || first["old_pod_drain_start"] != "2026-07-05T00:00:00Z"), "unexpected first drain record start: %#v", first)
+	testkit.Requiref(t, !(first["last_sample"] != "2026-07-05T00:00:03Z" || first["last_sample_active_connections"] != "2"), "unexpected first drain record sample: %#v", first)
+	testkit.Requiref(t, !(first["final_reason"] != "idle" || first["waited_ms"] != "5000" || first["max_active_connections"] != "2"), "unexpected first drain final result: %#v", first)
+	testkit.Requiref(t, !(first["old_pod_termination_started_at"] != "2026-07-05T00:00:01Z" || first["old_pod_delete_requested_at"] != "2026-07-05T00:00:06Z"), "unexpected termination or delete request: %#v", first)
+	testkit.Requiref(t, !(first["old_pod_actual_disappear_time"] != nil || first["old_pod_confirmed_absent_at"] != nil), "Killing or SuccessfulDelete was treated as proof of absence: %#v", first)
 
 	second := drain[1]
-	if second["pod"] != "app-demo-def" || second["final_reason"] != "timeout" || second["final_result_source"] != "kubernetes_event" {
-		t.Fatalf("unexpected kubernetes event drain final result: %#v", second)
-	}
+	testkit.Requiref(t, !(second["pod"] != "app-demo-def" || second["final_reason"] != "timeout" || second["final_result_source"] != "kubernetes_event"), "unexpected kubernetes event drain final result: %#v", second)
 }
 
 type podPresenceFunc func(context.Context, string, string) (bool, error)
@@ -98,15 +85,11 @@ func TestRolloutTimelineRequiresDirectAbsenceEvidence(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			record := map[string]any{"pod": "old-pod", "old_pod_termination_started_at": "2026-07-05T00:00:01Z"}
 			confirmRolloutTimelinePodAbsence(context.Background(), podPresenceFunc(func(_ context.Context, ns, name string) (bool, error) {
-				if ns != "app-namespace" || name != "old-pod" {
-					t.Fatalf("wrong Pod lookup: %s/%s", ns, name)
-				}
+				testkit.Requiref(t, !(ns != "app-namespace" || name != "old-pod"), "wrong Pod lookup: %s/%s", ns, name)
 				return tc.exists, tc.err
 			}), "app-namespace", []map[string]any{record})
 			_, err := time.Parse(time.RFC3339Nano, timelineField(record, "old_pod_confirmed_absent_at"))
-			if (err == nil) != tc.want {
-				t.Fatalf("wrong absence evidence: %#v", record)
-			}
+			testkit.Requiref(t, (err == nil) == tc.want, "wrong absence evidence: %#v", record)
 		})
 	}
 }

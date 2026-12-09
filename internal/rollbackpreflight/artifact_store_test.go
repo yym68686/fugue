@@ -11,6 +11,7 @@ import (
 	"fugue/internal/bundleauth"
 	"fugue/internal/model"
 	"fugue/internal/platformsafety"
+	"fugue/internal/testkit"
 )
 
 func TestCollectArtifactStoreObservationsPassesAllPersistedAssetKinds(t *testing.T) {
@@ -40,13 +41,9 @@ func TestCollectArtifactStoreObservationsPassesAllPersistedAssetKinds(t *testing
 	evidence := Evidence(observations)
 	evidence = append(evidence, passingImageEvidence(requirements[0], now))
 	result := platformsafety.EvaluateRollbackAssetPreflight(requirements, evidence, now)
-	if !result.Pass {
-		t.Fatalf("complete registry and artifact store rollback evidence must pass: %+v", result)
-	}
+	testkit.Requiref(t, result.Pass, "complete registry and artifact store rollback evidence must pass: %+v", result)
 	for _, check := range result.Checks {
-		if !check.Pass || check.State != model.InvariantEvidenceStatePass {
-			t.Fatalf("rollback asset check did not pass: %+v", check)
-		}
+		testkit.Requiref(t, !(!check.Pass || check.State != model.InvariantEvidenceStatePass), "rollback asset check did not pass: %+v", check)
 	}
 }
 
@@ -185,9 +182,7 @@ func TestCollectArtifactStoreObservationsFailsClosed(t *testing.T) {
 				Evidence(observations),
 				now,
 			)
-			if result.Pass || len(result.Checks) != 1 {
-				t.Fatalf("artifact store observation must fail closed: %+v", result)
-			}
+			testkit.Requiref(t, !(result.Pass || len(result.Checks) != 1), "artifact store observation must fail closed: %+v", result)
 		})
 	}
 }
@@ -205,9 +200,7 @@ func TestCollectArtifactStoreObservationsUsesNewestMatchingLKG(t *testing.T) {
 	older.UpdatedAt = now.Add(-3 * time.Minute)
 	var err error
 	older, err = platformsafety.SignPlatformLKGSnapshot(older, testKeyring())
-	if err != nil {
-		t.Fatalf("sign older LKG fixture: %v", err)
-	}
+	testkit.NoErrf(t, err, "sign older LKG fixture: %v", err)
 	inventory := ArtifactStoreInventory{
 		Artifacts:    []model.PlatformArtifact{artifact},
 		Contents:     []model.PlatformArtifactContent{content},
@@ -221,9 +214,7 @@ func TestCollectArtifactStoreObservationsUsesNewestMatchingLKG(t *testing.T) {
 		inventory,
 		testKeyring(),
 	)
-	if len(observations) != 1 || observations[0].Evidence.State != model.InvariantEvidenceStatePass {
-		t.Fatalf("newest fresh LKG must supersede older expired history: %+v", observations)
-	}
+	testkit.Requiref(t, !(len(observations) != 1 || observations[0].Evidence.State != model.InvariantEvidenceStatePass), "newest fresh LKG must supersede older expired history: %+v", observations)
 
 	latest.SnapshotProvenance.Signature = "invalid"
 	inventory.LKGSnapshots = []model.PlatformLKGSnapshot{older, latest}
@@ -232,10 +223,8 @@ func TestCollectArtifactStoreObservationsUsesNewestMatchingLKG(t *testing.T) {
 		inventory,
 		testKeyring(),
 	)
-	if len(observations) != 1 || observations[0].Evidence.State != model.InvariantEvidenceStateFail ||
-		!strings.Contains(observations[0].Detail, platformsafety.InvariantLKGSignature) {
-		t.Fatalf("latest corrupt LKG must not be hidden by older history: %+v", observations)
-	}
+	testkit.Requiref(t, !(len(observations) != 1 || observations[0].Evidence.State != model.InvariantEvidenceStateFail ||
+		!strings.Contains(observations[0].Detail, platformsafety.InvariantLKGSignature)), "latest corrupt LKG must not be hidden by older history: %+v", observations)
 }
 
 func artifactStoreFixture(
@@ -266,13 +255,9 @@ func artifactStoreFixture(
 	artifact.ContentHash = contentHash(artifact.Content)
 	var err error
 	artifact, err = platformsafety.SignPlatformArtifact(artifact, testKeyring())
-	if err != nil {
-		t.Fatalf("sign rollback artifact fixture: %v", err)
-	}
+	testkit.NoErrf(t, err, "sign rollback artifact fixture: %v", err)
 	raw, err := json.Marshal(artifact.Content)
-	if err != nil {
-		t.Fatalf("marshal rollback artifact fixture: %v", err)
-	}
+	testkit.NoErrf(t, err, "marshal rollback artifact fixture: %v", err)
 	content := model.PlatformArtifactContent{
 		ContentHash: artifact.ContentHash,
 		Content:     artifact.Content,
@@ -297,9 +282,7 @@ func artifactStoreFixture(
 		CreatedAt:                now.Add(-time.Minute),
 		UpdatedAt:                now.Add(-time.Minute),
 	}, testKeyring())
-	if err != nil {
-		t.Fatalf("sign rollback LKG fixture: %v", err)
-	}
+	testkit.NoErrf(t, err, "sign rollback LKG fixture: %v", err)
 	return artifact, content, snapshot
 }
 

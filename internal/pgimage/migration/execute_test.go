@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/pgimage"
+	"fugue/internal/testkit"
 )
 
 var errLostResponse = errors.New("patch response lost")
@@ -114,9 +115,7 @@ func TestLostPatchRecoveryVerifiesBeforeCompletionWithoutReapplying(t *testing.T
 		t.Fatalf("lost response did not leave a resumable operation: %v, complete=%v, intent=%v", err, ledger.completed, ledger.intent != nil)
 	}
 	want := []string{"read", "capture", "probe", pgimage.BaselineEvidence, "check", pgimage.IntentEvidence, "check", "verify-volumes", "check", "patch"}
-	if !reflect.DeepEqual(events, want) {
-		t.Fatalf("before recovery: got %v, want %v", events, want)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(events, want), "before recovery: got %v, want %v", events, want)
 	events = nil
 	ledger.inactive = true
 	if err := Execute(context.Background(), ledger, prepare); !errors.Is(err, errInactive) || !reflect.DeepEqual(events, []string{"read", "check"}) {
@@ -128,9 +127,7 @@ func TestLostPatchRecoveryVerifiesBeforeCompletionWithoutReapplying(t *testing.T
 		t.Fatalf("recovery failed: %v, complete=%v", err, ledger.completed)
 	}
 	want = []string{"read", "check", "verify-volumes", "verify-replacement", "probe", pgimage.VerifiedEvidence, "check", "complete"}
-	if !reflect.DeepEqual(events, want) {
-		t.Fatalf("recovery: got %v, want %v", events, want)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(events, want), "recovery: got %v, want %v", events, want)
 }
 
 func TestUnavailableLedgerDoesNotOpenPlatform(t *testing.T) {
@@ -140,7 +137,5 @@ func TestUnavailableLedgerDoesNotOpenPlatform(t *testing.T) {
 		t.Fatal("opened a mutation path without knowing the durable intent")
 		return Target{}, nil, nil
 	})
-	if !errors.Is(err, ErrUnsettled) || !reflect.DeepEqual(events, []string{"read"}) {
-		t.Fatalf("got %v, events %v", err, events)
-	}
+	testkit.Requiref(t, !(!errors.Is(err, ErrUnsettled) || !reflect.DeepEqual(events, []string{"read"})), "got %v, events %v", err, events)
 }

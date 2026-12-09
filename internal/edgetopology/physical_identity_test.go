@@ -1,6 +1,7 @@
 package edgetopology
 
 import (
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 )
@@ -22,13 +23,9 @@ func TestPhysicalNodeIdentityMatchesRegisteredDNSSubdomains(t *testing.T) {
 
 func TestPhysicalIdentityAcceptanceDoesNotRelaxLogicalNamespaces(t *testing.T) {
 	for _, name := range []string{"", "Upper", "bad_id", "-node", "node-", "node..test", "node/test", "node\n", strings.Repeat("a", 254)} {
-		if validEdgeID(name) {
-			t.Errorf("invalid physical identity accepted: %q", name)
-		}
+		testkit.Checkf(t, !validEdgeID(name), "invalid physical identity accepted: %q", name)
 	}
 	for _, name := range []string{"42-pool", "cell.example.test", "7f2b681d-a25a-4123-a123-121234123412"} {
-		if validID(name) {
-			t.Errorf("physical identity changed logical namespace grammar: %q", name)
-		}
+		testkit.Checkf(t, !validID(name), "physical identity changed logical namespace grammar: %q", name)
 	}
 }

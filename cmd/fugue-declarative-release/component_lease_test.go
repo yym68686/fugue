@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"fugue/internal/declarativerelease"
+	"fugue/internal/testkit"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -25,9 +26,7 @@ func TestComponentLeaseLoadsDefaultKubeconfigAndFailsClosed(t *testing.T) {
 	directory := t.TempDir()
 	valid := filepath.Join(directory, "config")
 	content := []byte("apiVersion: v1\nkind: Config\nclusters:\n- name: production\n  cluster:\n    server: https://127.0.0.1:6443\n    insecure-skip-tls-verify: true\ncontexts:\n- name: production\n  context:\n    cluster: production\n    user: release\ncurrent-context: production\nusers:\n- name: release\n  user:\n    token: test-only-token\n")
-	if err := os.WriteFile(valid, content, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(valid, content, 0o600))
 	t.Setenv("KUBECONFIG", valid)
 	config, err := loadComponentLeaseClientConfig()
 	if err != nil || config.Host != "https://127.0.0.1:6443" {
@@ -38,9 +37,7 @@ func TestComponentLeaseLoadsDefaultKubeconfigAndFailsClosed(t *testing.T) {
 		t.Fatal("missing explicit kubeconfig was accepted")
 	}
 	invalid := filepath.Join(directory, "invalid")
-	if err := os.WriteFile(invalid, []byte("not: [valid"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(invalid, []byte("not: [valid"), 0o600))
 	t.Setenv("KUBECONFIG", invalid)
 	if _, err := loadComponentLeaseClientConfig(); err == nil {
 		t.Fatal("invalid explicit kubeconfig was accepted")
@@ -68,31 +65,19 @@ func TestComponentLeaseMicroTimeRoundTripsThroughKubernetesCodec(t *testing.T) {
 	now := time.Date(2026, 8, 5, 9, 38, 12, 422221054, time.UTC)
 	lease := newComponentLease(release, "holder", now)
 	scheme := runtime.NewScheme()
-	if err := coordinationv1.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, coordinationv1.AddToScheme(scheme))
 	codecs := serializer.NewCodecFactory(scheme)
 	encoded, err := runtime.Encode(codecs.LegacyCodec(coordinationv1.SchemeGroupVersion), lease)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	for _, field := range []string{`"acquireTime":"2026-08-05T09:38:12.422221Z"`, `"renewTime":"2026-08-05T09:38:12.422221Z"`} {
-		if !bytes.Contains(encoded, []byte(field)) {
-			t.Fatalf("Kubernetes Lease codec did not emit canonical MicroTime %s: %s", field, encoded)
-		}
+		testkit.Requiref(t, bytes.Contains(encoded, []byte(field)), "Kubernetes Lease codec did not emit canonical MicroTime %s: %s", field, encoded)
 	}
 	decodedObject, _, err := codecs.UniversalDeserializer().Decode(encoded, nil, nil)
-	if err != nil {
-		t.Fatalf("Kubernetes Lease codec rejected its Create payload: %v", err)
-	}
+	testkit.NoErrf(t, err, "Kubernetes Lease codec rejected its Create payload: %v", err)
 	decoded, ok := decodedObject.(*coordinationv1.Lease)
-	if !ok || decoded.Spec.AcquireTime == nil || decoded.Spec.RenewTime == nil {
-		t.Fatalf("decoded Lease times are missing: %T %+v", decodedObject, decodedObject)
-	}
+	testkit.Requiref(t, !(!ok || decoded.Spec.AcquireTime == nil || decoded.Spec.RenewTime == nil), "decoded Lease times are missing: %T %+v", decodedObject, decodedObject)
 	want := now.Truncate(time.Microsecond)
-	if !decoded.Spec.AcquireTime.Time.Equal(want) || !decoded.Spec.RenewTime.Time.Equal(want) {
-		t.Fatalf("decoded Lease MicroTime drifted: acquire=%v renew=%v want=%v", decoded.Spec.AcquireTime, decoded.Spec.RenewTime, want)
-	}
+	testkit.Requiref(t, !(!decoded.Spec.AcquireTime.Time.Equal(want) || !decoded.Spec.RenewTime.Time.Equal(want)), "decoded Lease MicroTime drifted: acquire=%v renew=%v want=%v", decoded.Spec.AcquireTime, decoded.Spec.RenewTime, want)
 }
 
 func TestComponentLeaseCASRejectsActiveForeignHolderAndReclaimsExpiredLease(t *testing.T) {
@@ -113,23 +98,15 @@ func TestComponentLeaseCASRejectsActiveForeignHolderAndReclaimsExpiredLease(t *t
 	coordinator.client = client.CoordinationV1()
 	coordinator.pods = client.CoreV1()
 	held, err := coordinator.acquire(context.Background(), release, strings.Repeat("b", 40))
-	if err != nil {
-		t.Fatalf("reclaim expired lease: %v", err)
-	}
-	if held.Holder != "github:example/fugue:42:1:"+strings.Repeat("b", 40)+":controller" {
-		t.Fatalf("unexpected held identity: %+v", held)
-	}
+	testkit.NoErrf(t, err, "reclaim expired lease: %v", err)
+	testkit.Requiref(t, held.Holder == "github:example/fugue:42:1:"+strings.Repeat("b", 40)+":controller", "unexpected held identity: %+v", held)
 	if err := coordinator.release(context.Background(), held); err != nil {
 		t.Fatalf("release exact lease: %v", err)
 	}
 	readback, err := client.CoordinationV1().Leases(release.Workload.Namespace).Get(context.Background(), release.Concurrency, metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	holder, _, _, err := parseComponentLease(readback)
-	if err != nil || holder != "" {
-		t.Fatalf("released lease readback is invalid: holder=%q err=%v", holder, err)
-	}
+	testkit.Requiref(t, !(err != nil || holder != ""), "released lease readback is invalid: holder=%q err=%v", holder, err)
 }
 
 func TestComponentLeaseAcquiresReleasedLeaseWithoutTimestamps(t *testing.T) {
@@ -144,12 +121,8 @@ func TestComponentLeaseAcquiresReleasedLeaseWithoutTimestamps(t *testing.T) {
 	t.Setenv("GITHUB_RUN_ID", "31176668421")
 	t.Setenv("GITHUB_RUN_ATTEMPT", "1")
 	held, err := coordinator.acquire(context.Background(), release, strings.Repeat("c", 40))
-	if err != nil {
-		t.Fatalf("acquire released lease without timestamps: %v", err)
-	}
-	if held.Holder != "github:example/fugue:31176668421:1:"+strings.Repeat("c", 40)+":controller" {
-		t.Fatalf("unexpected holder: %+v", held)
-	}
+	testkit.NoErrf(t, err, "acquire released lease without timestamps: %v", err)
+	testkit.Requiref(t, held.Holder == "github:example/fugue:31176668421:1:"+strings.Repeat("c", 40)+":controller", "unexpected holder: %+v", held)
 }
 
 func TestComponentLeaseRejectsHeldLeaseWithoutRenewTime(t *testing.T) {
@@ -182,9 +155,7 @@ func TestComponentLeaseGuardianIdentityIsPodAndRecordScoped(t *testing.T) {
 	t.Setenv("FUGUE_RELEASE_GUARDIAN_RECORD_DIGEST", "sha256:"+strings.Repeat("b", 64))
 	holder, err := componentLeaseHolder(release, strings.Repeat("a", 40))
 	want := "guardian:a6b0d605-0bf1-4e18-94c8-937dfd6209cf:" + strings.Repeat("b", 16) + ":controller"
-	if err != nil || holder != want {
-		t.Fatalf("Guardian holder=%q want=%q err=%v", holder, want, err)
-	}
+	testkit.Requiref(t, !(err != nil || holder != want), "Guardian holder=%q want=%q err=%v", holder, want, err)
 	t.Setenv("FUGUE_RELEASE_GUARDIAN_RECORD_DIGEST", "sha256:bad")
 	if _, err := componentLeaseHolder(release, strings.Repeat("a", 40)); err == nil {
 		t.Fatal("invalid Guardian record digest was accepted")
@@ -213,17 +184,11 @@ func TestComponentLeaseReclaimsOnlyAnAbsentGuardianPodWithExactCAS(t *testing.T)
 	if _, err := coordinator.acquire(context.Background(), release, strings.Repeat("c", 40)); err == nil || !strings.Contains(err.Error(), "held by another release") {
 		t.Fatalf("live Guardian holder was reclaimed: %v", err)
 	}
-	if err := client.CoreV1().Pods(release.Workload.Namespace).Delete(context.Background(), oldPod.Name, metav1.DeleteOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, client.CoreV1().Pods(release.Workload.Namespace).Delete(context.Background(), oldPod.Name, metav1.DeleteOptions{}))
 	held, err := coordinator.acquire(context.Background(), release, strings.Repeat("c", 40))
-	if err != nil {
-		t.Fatalf("reclaim absent Guardian holder: %v", err)
-	}
+	testkit.NoErrf(t, err, "reclaim absent Guardian holder: %v", err)
 	want := "guardian:" + newUID + ":" + strings.Repeat("b", 16) + ":edge-control-de"
-	if held.Holder != want || held.UID != string(lease.UID) {
-		t.Fatalf("reclaimed lease=%+v want holder=%s", held, want)
-	}
+	testkit.Requiref(t, !(held.Holder != want || held.UID != string(lease.UID)), "reclaimed lease=%+v want holder=%s", held, want)
 }
 
 func TestComponentLeaseGuardianOrphanProofFailsClosed(t *testing.T) {
@@ -245,9 +210,7 @@ func TestComponentLeaseGuardianOrphanProofFailsClosed(t *testing.T) {
 }
 
 func TestComponentLeaseCoversLongestBoundedExecution(t *testing.T) {
-	if componentLeaseDurationSeconds <= int64((12*time.Minute)/time.Second) {
-		t.Fatalf("component lease duration %ds does not cover the 12-minute Edge executor", componentLeaseDurationSeconds)
-	}
+	testkit.Requiref(t, componentLeaseDurationSeconds > int64((12*time.Minute)/time.Second), "component lease duration %ds does not cover the 12-minute Edge executor", componentLeaseDurationSeconds)
 }
 
 func testLeaseRelease() declarativerelease.PlanRelease {

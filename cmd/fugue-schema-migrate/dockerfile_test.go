@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,9 +11,7 @@ import (
 func TestSchemaMigratorHasIndependentMinimalImage(t *testing.T) {
 	dockerfilePath := filepath.Join("..", "..", "Dockerfile.schema-migrate")
 	raw, err := os.ReadFile(dockerfilePath)
-	if err != nil {
-		t.Fatalf("read schema migrator Dockerfile: %v", err)
-	}
+	testkit.NoErrf(t, err, "read schema migrator Dockerfile: %v", err)
 	dockerfile := string(raw)
 	for _, want := range []string{
 		"CGO_ENABLED=0",
@@ -24,9 +23,7 @@ func TestSchemaMigratorHasIndependentMinimalImage(t *testing.T) {
 		"USER 65532:65532",
 		`ENTRYPOINT ["/fugue-schema-migrate"]`,
 	} {
-		if !strings.Contains(dockerfile, want) {
-			t.Fatalf("schema migrator Dockerfile missing %q:\n%s", want, dockerfile)
-		}
+		testkit.Requiref(t, strings.Contains(dockerfile, want), "schema migrator Dockerfile missing %q:\n%s", want, dockerfile)
 	}
 	for _, forbidden := range []string{
 		"fugue-api",
@@ -38,9 +35,7 @@ func TestSchemaMigratorHasIndependentMinimalImage(t *testing.T) {
 		"ENTRYPOINT [\"/bin/",
 		"CMD ",
 	} {
-		if strings.Contains(dockerfile, forbidden) {
-			t.Fatalf("schema migrator Dockerfile contains forbidden capability %q:\n%s", forbidden, dockerfile)
-		}
+		testkit.Requiref(t, !strings.Contains(dockerfile, forbidden), "schema migrator Dockerfile contains forbidden capability %q:\n%s", forbidden, dockerfile)
 	}
 	if got := strings.Count(dockerfile, "COPY --from=build"); got != 2 {
 		t.Fatalf("runtime image copy count = %d, want binary plus CA bundle", got)

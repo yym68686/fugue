@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/store/contract"
+	"fugue/internal/testkit"
 )
 
 func TestHostProjectionKeepsAliasesAndIgnoresOtherHosts(t *testing.T) {
@@ -22,9 +23,7 @@ func TestHostProjectionKeepsAliasesAndIgnoresOtherHosts(t *testing.T) {
 		},
 	}
 	scoped, err := ForHost(table, "a.example.test")
-	if err != nil || len(scoped.Domains) != 1 || len(scoped.Entrypoints) != 1 || scoped.Entrypoints[0].Domain != "a.example.test" {
-		t.Fatalf("unexpected hostname projection: %+v, %v", scoped, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(scoped.Domains) != 1 || len(scoped.Entrypoints) != 1 || scoped.Entrypoints[0].Domain != "a.example.test"), "unexpected hostname projection: %+v, %v", scoped, err)
 	table.Domains[1].Name = "web"
 	if _, err := ForHost(table, "a.example.test"); !errors.Is(err, contract.ErrConflict) {
 		t.Fatalf("ambiguous hostname alias: %v", err)
@@ -50,9 +49,7 @@ func TestLookupKeepsProjectAndPathBoundary(t *testing.T) {
 	}
 	for path, expected := range map[string]string{"/api/private/items": "api", "/apiv2": "web"} {
 		app, ok := FindApp(apps, []model.ProjectRouteTable{table}, "A.EXAMPLE.TEST.", path, false)
-		if !ok || app.ID != expected {
-			t.Errorf("path %s resolved to %q, want %q", path, app.ID, expected)
-		}
+		testkit.Checkf(t, !(!ok || app.ID != expected), "path %s resolved to %q, want %q", path, app.ID, expected)
 	}
 	if _, ok := FindApp(apps, []model.ProjectRouteTable{table}, "a.example.test", "/api/items", true); ok {
 		t.Fatal("exact lookup accepted a prefix match")

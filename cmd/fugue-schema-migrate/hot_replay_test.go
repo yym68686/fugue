@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"fugue/internal/testkit"
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
@@ -19,9 +20,7 @@ func TestSchemaStartupWithOccupiedServingTables(t *testing.T) {
 		t.Skip("requires isolated prebootstrapped loopback PostgreSQL")
 	}
 	u, err := url.Parse(dsn)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.HasPrefix(u.Path, "/fugue_test") {
-		t.Fatal("local disposable database required")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.HasPrefix(u.Path, "/fugue_test")), "local disposable database required")
 	// A socket override may be used to reach a local private test instance.
 	if host := u.Query().Get("host"); host != "" && !strings.HasPrefix(host, "/") {
 		t.Fatal("remote host overrides are not allowed")
@@ -31,14 +30,10 @@ func TestSchemaStartupWithOccupiedServingTables(t *testing.T) {
 		t.Fatal("initial installation:", err)
 	}
 	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer db.Close()
 	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer tx.Rollback()
 	// An open reader of the archive epoch, and ordinary concurrent writes
 	// against routes, release lanes, current consumer receipts and LKG rows.

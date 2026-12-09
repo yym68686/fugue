@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"fugue/internal/testkit"
 	"fugue/internal/tui"
 	"net/http"
 	"net/http/httptest"
@@ -61,17 +62,13 @@ func TestTUIUnknownSubmissionRecoversReadOnly(t *testing.T) {
 	if err != nil || receipt.Operation.ID != "op-a" || writes.Load() != 1 {
 		t.Fatalf("recovery = %+v err=%v writes=%d", receipt, err, writes.Load())
 	}
-	if len(p.uncertain) != 0 {
-		t.Fatal("resolved receipt remained blocked")
-	}
+	testkit.Require(t, len(p.uncertain) == 0, "resolved receipt remained blocked")
 }
 func TestTUIOldServerCannotEnableSafeActions(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"paths":{}}`) }))
 	defer server.Close()
 	p := &tuiProvider{client: &Client{baseURL: server.URL, httpClient: server.Client()}}
-	if p.supportsActionReceipts(p.client) {
-		t.Fatal("old server passed capability negotiation")
-	}
+	testkit.Require(t, !p.supportsActionReceipts(p.client), "old server passed capability negotiation")
 }
 
 func TestTUICapabilitiesUseSmallAuthContextOnly(t *testing.T) {
@@ -90,7 +87,5 @@ func TestTUICapabilitiesUseSmallAuthContextOnly(t *testing.T) {
 	if _, err := p.auth(p.client); err != nil {
 		t.Fatal(err)
 	}
-	if !p.supportsActionReceipts(p.client) || !p.supportsActionReceipts(p.client) || calls != 1 {
-		t.Fatalf("capability negotiation duplicated requests: %d", calls)
-	}
+	testkit.Requiref(t, !(!p.supportsActionReceipts(p.client) || !p.supportsActionReceipts(p.client) || calls != 1), "capability negotiation duplicated requests: %d", calls)
 }

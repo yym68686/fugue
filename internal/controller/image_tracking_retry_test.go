@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestImageTrackingRetryWaitsForWithdrawnResourcesIncludingNewDigest(t *testing.T) {
@@ -66,9 +67,7 @@ func TestImageTrackingRetryWaitsForWithdrawnResourcesIncludingNewDigest(t *testi
 				t.Fatalf("tracking bypassed cleanup or amplified history reads: ops=%d metadata_reads=%d", len(ops), reads)
 			}
 			updated, err := s.Store.ImageTracking().GetAppImageTracking(app.TenantID, true, app.ID)
-			if err != nil || (!clean && updated.LastOperationID != tracking.LastOperationID) {
-				t.Fatal("suppressed retry changed the queued operation", err)
-			}
+			testkit.Require(t, !(err != nil || (!clean && updated.LastOperationID != tracking.LastOperationID)), "suppressed retry changed the queued operation", err)
 		})
 	}
 }

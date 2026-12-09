@@ -1,6 +1,7 @@
 package httpx
 
 import (
+	"fugue/internal/testkit"
 	"net/http"
 	"testing"
 )
@@ -22,17 +23,6 @@ func TestClassifyResourceSafetyErrors(t *testing.T) {
 
 	for _, test := range tests {
 		code, category, retryable := classifyError(test.status, "upload rejected")
-		if code != test.code || category != test.category || retryable != test.retryable {
-			t.Fatalf(
-				"status %d: got code=%q category=%q retryable=%t; want code=%q category=%q retryable=%t",
-				test.status,
-				code,
-				category,
-				retryable,
-				test.code,
-				test.category,
-				test.retryable,
-			)
-		}
+		testkit.Requiref(t, !(code != test.code || category != test.category || retryable != test.retryable), "status %d: got code=%q category=%q retryable=%t; want code=%q category=%q retryable=%t", test.status, code, category, retryable, test.code, test.category, test.retryable)
 	}
 }

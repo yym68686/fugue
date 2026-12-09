@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	storagev1 "k8s.io/api/storage/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -12,9 +13,7 @@ import (
 func TestObserveCSIAttachment(t *testing.T) {
 	e, pod, claim, volume := nodeFileVolumeFixture()
 	admitted, err := AdmitDedicatedVolume(e, pod, claim, volume)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	driver := &storagev1.CSIDriver{ObjectMeta: metav1.ObjectMeta{Name: admitted.CSIDriver}}
 	attachment := &storagev1.VolumeAttachment{
 		ObjectMeta: metav1.ObjectMeta{

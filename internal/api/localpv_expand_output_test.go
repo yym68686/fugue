@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fugue/internal/testkit"
 	"os/exec"
 	"strings"
 	"testing"
@@ -9,14 +10,10 @@ import (
 func TestLocalPVTaskPersistsHostFailureAndDryRunNeverRefreshesInventory(t *testing.T) {
 	delivered := (&Server{}).nodeUpdaterInstallScript("https://control.example.test")
 	start := strings.Index(delivered, "expand_lvm_localpv() {")
-	if start < 0 {
-		t.Fatal("missing executor")
-	}
+	testkit.Require(t, start >= 0, "missing executor")
 	body := delivered[start:]
 	end := strings.Index(body, "\n}\n")
-	if end < 0 {
-		t.Fatal("missing executor end")
-	}
+	testkit.Require(t, end >= 0, "missing executor end")
 	body = body[:end+3]
 	for _, failure := range []bool{false, true} {
 		mock := `python3() { printf '%s\n' '{"allocation_bytes":100,"host_reserve_bytes":20}'; }
@@ -39,13 +36,9 @@ printf 'RC=%s\nERROR=%s\nRESULT=%s\n' "$rc" "${FUGUE_NODE_UPDATE_TASK_ERROR_MESS
 		out, err := cmd.CombinedOutput()
 		mustNoErr(t, err)
 		text := string(out)
-		if strings.Contains(text, "UNEXPECTED_INVENTORY_MUTATION") {
-			t.Fatal(text)
-		}
+		testkit.Require(t, !strings.Contains(text, "UNEXPECTED_INVENTORY_MUTATION"), text)
 		if failure {
-			if !strings.Contains(text, "RC=29") || !strings.Contains(text, "ERROR=LocalPV capacity check or expansion failed: ValueError: insufficient host filesystem headroom: available_bytes=100 growth_bytes=90 reserve_bytes=20") || !strings.Contains(text, "LOG:ValueError:") {
-				t.Fatal(text)
-			}
+			testkit.Require(t, !(!strings.Contains(text, "RC=29") || !strings.Contains(text, "ERROR=LocalPV capacity check or expansion failed: ValueError: insufficient host filesystem headroom: available_bytes=100 growth_bytes=90 reserve_bytes=20") || !strings.Contains(text, "LOG:ValueError:")), text)
 		} else if !strings.Contains(text, "RC=0") || !strings.Contains(text, "no pool mutation performed") || !strings.Contains(text, `LOG:{"allocation_bytes":100`) {
 			t.Fatal(text)
 		}

@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"fugue/internal/inputarchive"
+	"fugue/internal/testkit"
 )
 
 type archiveReadCheckObjects struct {
@@ -29,9 +30,7 @@ func TestArchiveReadCheckRejectsMissingBudgetBeforeDatabaseAccess(t *testing.T) 
 		{Digest: digest, MaxRawBytes: -1}, {Digest: digest, MaxRawBytes: inputarchive.MaxInputBytes + 1},
 	} {
 		report, err := RunCompilerInputArchiveReadCheck(t.Context(), "invalid", options)
-		if !errors.Is(err, ErrInvalidInput) || report.Verified || report.RetirementAuthorized || !report.ReadOnly {
-			t.Fatal("invalid read-check intent attempted database access or granted authority", report, err)
-		}
+		testkit.Require(t, !(!errors.Is(err, ErrInvalidInput) || report.Verified || report.RetirementAuthorized || !report.ReadOnly), "invalid read-check intent attempted database access or granted authority", report, err)
 	}
 }
 
@@ -64,9 +63,7 @@ func TestArchiveReadCheckPostgresVerifiedReceiptAndFullNativeRead(t *testing.T) 
 	tx, err := db.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	mustNoErr(t, err)
 	got, err := compilerInputArchiveReadCheckManifest(t.Context(), tx, backend, options)
-	if err != nil || !reflect.DeepEqual(got, manifest) {
-		t.Fatal("read-only receipt lookup changed the exact immutable manifest", got, err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(got, manifest)), "read-only receipt lookup changed the exact immutable manifest", got, err)
 	options.MaxRawBytes--
 	if _, err = compilerInputArchiveReadCheckManifest(t.Context(), tx, backend, options); !errors.Is(err, ErrConflict) {
 		t.Fatal("explicit raw-byte ceiling was ignored", err)
@@ -75,14 +72,10 @@ func TestArchiveReadCheckPostgresVerifiedReceiptAndFullNativeRead(t *testing.T) 
 	if _, err = compilerInputArchiveReadCheckManifest(t.Context(), tx, "sha256:"+strings.Repeat("c", 64), options); !errors.Is(err, ErrConflict) {
 		t.Fatal("different archive backend was accepted", err)
 	}
-	if err = tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, tx.Commit())
 	reader := &archiveReadCheckObjects{archiveTestObjects: objects}
 	report, err := compilerInputArchiveReadCheckBody(t.Context(), reader, got, CompilerInputArchiveReadCheckReport{ReadOnly: true})
-	if err != nil || !report.Verified || report.RetirementAuthorized || report.RawBytes != int64(len(raw)) || report.Segments != len(got.Segments) || report.StoredBytes < 1 {
-		t.Fatal("full native reconstruction was not verified without destructive authority", report, err)
-	}
+	testkit.Require(t, !(err != nil || !report.Verified || report.RetirementAuthorized || report.RawBytes != int64(len(raw)) || report.Segments != len(got.Segments) || report.StoredBytes < 1), "full native reconstruction was not verified without destructive authority", report, err)
 	// The native reader must reject both stored corruption and an incorrect full
 	// digest even if every individual segment is otherwise self-consistent.
 	wrongDigest := got

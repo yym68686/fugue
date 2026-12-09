@@ -13,6 +13,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/store/internal/compilerdnsindex"
+	"fugue/internal/testkit"
 )
 
 func compilerDNSFixture(t testing.TB) (platformconfig.RuntimeSnapshot, string) {
@@ -55,9 +56,7 @@ func TestCompilerDNSInputSelectiveMatchesFullAndOwnsResults(t *testing.T) {
 			}
 			a, _ := json.Marshal(got.DNSSelections)
 			b, _ := json.Marshal(expected)
-			if !bytes.Equal(a, b) || got.IntentGeneration != full.IntentGeneration || got.PolicyGeneration != full.PolicyGeneration || len(got.Omitted) != len(full.DNSSelections)-len(expected) {
-				t.Fatalf("selection differs cold=%v wanted=%d", cold, wanted)
-			}
+			testkit.Requiref(t, !(!bytes.Equal(a, b) || got.IntentGeneration != full.IntentGeneration || got.PolicyGeneration != full.PolicyGeneration || len(got.Omitted) != len(full.DNSSelections)-len(expected)), "selection differs cold=%v wanted=%d", cold, wanted)
 			if len(got.DNSSelections) > 0 {
 				got.DNSSelections[0].Candidates[0].ScoreBreakdown["quality"] = 999
 				got.DNSSelections[0].PhysicalEvidence[0] = '!'
@@ -66,13 +65,9 @@ func TestCompilerDNSInputSelectiveMatchesFullAndOwnsResults(t *testing.T) {
 		}
 	}
 	c := state.compilerDNSInputs.Get(digest)
-	if c == nil {
-		t.Fatal("verified input did not warm the index")
-	}
+	testkit.Require(t, c != nil, "verified input did not warm the index")
 	// Force proof that a warm read uses the index even for omitted observations.
-	if c.RangeCount() != 5 || c.ChunkWitness().HashCount() < 5 {
-		t.Fatal("index lacks ranges/chunk witnesses")
-	}
+	testkit.Require(t, !(c.RangeCount() != 5 || c.ChunkWitness().HashCount() < 5), "index lacks ranges/chunk witnesses")
 	var wg sync.WaitGroup
 	for i := 0; i < 6; i++ {
 		wg.Add(1)
@@ -94,9 +89,7 @@ func TestCompilerDNSInputRejectsCorruptUnselectedChunks(t *testing.T) {
 			mustNoErr(t, state.EnsurePlatformCompilerInput(snapshot, digest))
 			t.Cleanup(func() { state.db.Exec(`DELETE FROM fugue_platform_input_manifests WHERE content_hash=$1`, digest) })
 			c := state.compilerDNSInputs.Get(digest)
-			if c == nil {
-				t.Fatal("index missing")
-			}
+			testkit.Require(t, c != nil, "index missing")
 			last := c.Manifest().Count - 1
 			sql := `UPDATE fugue_platform_input_hot_chunks SET data=set_byte(data,0,33) WHERE content_hash=$1 AND ordinal=$2`
 			switch mutation {
@@ -118,9 +111,7 @@ func TestCompilerDNSInputRejectsCorruptUnselectedChunks(t *testing.T) {
 				t.Fatal(err)
 			}
 			got, err := state.GetPlatformCompilerInputDNSSelections(digest, func(f CompilerDNSSelectionSummary) bool { return f.Hostname == "service-0.example.test" })
-			if err == nil || len(got.DNSSelections) != 0 {
-				t.Fatal("corrupt unused input authorized partial result", err)
-			}
+			testkit.Require(t, !(err == nil || len(got.DNSSelections) != 0), "corrupt unused input authorized partial result", err)
 		})
 	}
 }
@@ -131,17 +122,13 @@ func TestCompilerDNSInputFileCompatibility(t *testing.T) {
 	full, err := state.GetPlatformCompilerInput(digest)
 	mustNoErr(t, err)
 	got, err := state.GetPlatformCompilerInputDNSSelections(digest, nil)
-	if err != nil || !reflect.DeepEqual(got.DNSSelections, full.DNSSelections) {
-		t.Fatal("legacy file read changed", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(got.DNSSelections, full.DNSSelections)), "legacy file read changed", err)
 }
 
 func BenchmarkCompilerDNSInputRestore(b *testing.B) {
 	state := boundedContentTestStore(b)
 	snapshot, digest := compilerDNSFixture(b)
-	if err := state.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
-		b.Fatal(err)
-	}
+	testkit.NoErr(b, state.EnsurePlatformCompilerInput(snapshot, digest))
 	b.Cleanup(func() { state.db.Exec(`DELETE FROM fugue_platform_input_manifests WHERE content_hash=$1`, digest) })
 	for _, mode := range []string{"full_snapshot", "no_new_evidence", "one_selection"} {
 		b.Run(mode, func(b *testing.B) {
@@ -172,9 +159,7 @@ func BenchmarkCompilerDNSInputRestore(b *testing.B) {
 					_, err := state.GetPlatformCompilerInputDNSSelections(digest, func(s CompilerDNSSelectionSummary) bool {
 						return mode == "one_selection" && s.Hostname == "service-2.example.test"
 					})
-					if err != nil {
-						b.Fatal(err)
-					}
+					testkit.NoErr(b, err)
 				}
 			}
 			b.ReportMetric(float64(bodyBytes), "body_bytes/op")
@@ -198,16 +183,12 @@ func TestCompilerDNSInputInvalidUTF8KeepsCanonicalFallback(t *testing.T) {
 			digest, err := platformconfig.RuntimeSnapshotDigest(snapshot)
 			mustNoErr(t, err)
 			mustNoErr(t, state.EnsurePlatformCompilerInput(snapshot, digest))
-			if state.compilerDNSInputs.Get(digest) != nil {
-				t.Fatal("noncanonical original strings indexed")
-			}
+			testkit.Require(t, state.compilerDNSInputs.Get(digest) == nil, "noncanonical original strings indexed")
 			full, err := state.GetPlatformCompilerInput(digest)
 			mustNoErr(t, err)
 			got, err := state.GetPlatformCompilerInputDNSSelections(digest, nil)
 			mustNoErr(t, err)
-			if got.IntentGeneration != full.IntentGeneration || got.PolicyGeneration != full.PolicyGeneration || !reflect.DeepEqual(got.DNSSelections, full.DNSSelections) {
-				t.Fatal("canonical decoded value changed")
-			}
+			testkit.Require(t, !(got.IntentGeneration != full.IntentGeneration || got.PolicyGeneration != full.PolicyGeneration || !reflect.DeepEqual(got.DNSSelections, full.DNSSelections)), "canonical decoded value changed")
 			t.Cleanup(func() { state.db.Exec(`DELETE FROM fugue_platform_input_manifests WHERE content_hash=$1`, digest) })
 		})
 	}

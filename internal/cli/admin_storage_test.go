@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,9 +17,7 @@ func TestAdminStorageCommandsAreReadOnlyAndKeepUnknownSources(t *testing.T) {
 			requests := 0
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				requests++
-				if r.Method != http.MethodGet || r.URL.Path != "/v1/admin/storage" {
-					t.Errorf("unexpected request %s %s", r.Method, r.URL)
-				}
+				testkit.Checkf(t, !(r.Method != http.MethodGet || r.URL.Path != "/v1/admin/storage"), "unexpected request %s %s", r.Method, r.URL)
 				w.Header().Set("Content-Type", "application/json")
 				w.Write([]byte(`{"buckets_complete":false,"metrics_status":"unavailable","billing_status":"unavailable","buckets":[],"namespaces":[],"longhorn":[],"warnings":["partial inventory"]}`))
 			}))
@@ -38,20 +37,14 @@ func TestAdminOrphanManifestAdoptionUsesBothPreviewVersions(t *testing.T) {
 			calls := 0
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls++
-				if r.Method != http.MethodPost || r.URL.Path != "/v1/admin/storage/orphan-manifests/adopt" {
-					t.Errorf("unexpected request %s %s", r.Method, r.URL)
-				}
+				testkit.Checkf(t, !(r.Method != http.MethodPost || r.URL.Path != "/v1/admin/storage/orphan-manifests/adopt"), "unexpected request %s %s", r.Method, r.URL)
 				var body map[string]any
 				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 					t.Error(err)
 				}
 				execute, _ := body["execute"].(bool)
-				if calls == 1 && execute {
-					t.Error("first request must preview")
-				}
-				if calls == 2 && (!execute || body["expected_etag"] != "manifest-version" || body["expected_config_etag"] != "config-version") {
-					t.Error("execution omitted preview identity")
-				}
+				testkit.Check(t, !(calls == 1 && execute), "first request must preview")
+				testkit.Check(t, !(calls == 2 && (!execute || body["expected_etag"] != "manifest-version" || body["expected_config_etag"] != "config-version")), "execution omitted preview identity")
 				version := "config-version"
 				if mode == "missing-version" {
 					version = ""
@@ -65,16 +58,12 @@ func TestAdminOrphanManifestAdoptionUsesBothPreviewVersions(t *testing.T) {
 			}
 			var stdout, stderr bytes.Buffer
 			err := runWithStreams(args, &stdout, &stderr)
-			if (err != nil) != (mode == "blocked" || mode == "missing-version") {
-				t.Fatalf("mode=%s error=%v", mode, err)
-			}
+			testkit.Requiref(t, (err != nil) == (mode == "blocked" || mode == "missing-version"), "mode=%s error=%v", mode, err)
 			wantCalls := 1
 			if mode == "confirm" {
 				wantCalls = 2
 			}
-			if calls != wantCalls {
-				t.Fatalf("calls=%d want=%d", calls, wantCalls)
-			}
+			testkit.Requiref(t, calls == wantCalls, "calls=%d want=%d", calls, wantCalls)
 		})
 	}
 }
@@ -96,9 +85,7 @@ func TestAdminOrphanManifestCleanupPreviewsAndRechecksBeforeDelete(t *testing.T)
 			requests := 0
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				requests++
-				if r.Method != http.MethodPost || r.URL.Path != "/v1/admin/storage/orphan-manifests/cleanup" {
-					t.Errorf("unexpected request %s %s", r.Method, r.URL)
-				}
+				testkit.Checkf(t, !(r.Method != http.MethodPost || r.URL.Path != "/v1/admin/storage/orphan-manifests/cleanup"), "unexpected request %s %s", r.Method, r.URL)
 				var req struct {
 					RunID        string `json:"run_id"`
 					ObjectKey    string `json:"object_key"`
@@ -108,18 +95,10 @@ func TestAdminOrphanManifestCleanupPreviewsAndRechecksBeforeDelete(t *testing.T)
 				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 					t.Errorf("decode request: %v", err)
 				}
-				if req.RunID != "backup_run_1" || req.ObjectKey != "backup-root/control-plane/backup_run_1/manifest.json" {
-					t.Errorf("unexpected cleanup request: %+v", req)
-				}
-				if requests == 1 && req.Execute {
-					t.Error("first call must be a preview")
-				}
-				if requests == 2 && !req.Execute {
-					t.Error("second call must request server-side execution")
-				}
-				if requests == 2 && req.ExpectedETag != "manifest-etag" {
-					t.Error("execution must be bound to the reviewed ETag")
-				}
+				testkit.Checkf(t, !(req.RunID != "backup_run_1" || req.ObjectKey != "backup-root/control-plane/backup_run_1/manifest.json"), "unexpected cleanup request: %+v", req)
+				testkit.Check(t, !(requests == 1 && req.Execute), "first call must be a preview")
+				testkit.Check(t, !(requests == 2 && !req.Execute), "second call must request server-side execution")
+				testkit.Check(t, !(requests == 2 && req.ExpectedETag != "manifest-etag"), "execution must be bound to the reviewed ETag")
 				w.Header().Set("Content-Type", "application/json")
 				if req.Execute {
 					_, _ = w.Write([]byte(`{"cleanup":{"run_id":"backup_run_1","object_key":"backup-root/control-plane/backup_run_1/manifest.json","run_status":"failed","can_delete":true,"executed":true,"blockers":[]}}`))
@@ -139,9 +118,7 @@ func TestAdminOrphanManifestCleanupPreviewsAndRechecksBeforeDelete(t *testing.T)
 			}
 			var stdout, stderr bytes.Buffer
 			err := runWithStreams(args, &stdout, &stderr)
-			if test.wantError && err == nil {
-				t.Fatal("cleanup command unexpectedly succeeded")
-			}
+			testkit.Require(t, !(test.wantError && err == nil), "cleanup command unexpectedly succeeded")
 			if !test.wantError && err != nil {
 				t.Fatalf("cleanup command failed: %v; stderr=%s", err, stderr.String())
 			}

@@ -2,6 +2,7 @@ package platformconfig
 
 import (
 	"encoding/json"
+	"fugue/internal/testkit"
 	"reflect"
 	"slices"
 	"testing"
@@ -45,13 +46,9 @@ func TestDNSConsumerViewsSeparatePhysicalOwnersAndZoneLeases(t *testing.T) {
 		hosts := []string{}
 		for _, r := range records {
 			hosts = append(hosts, r.Hostname)
-			if r.RecordKind == "probe" && r.Values[0] != tc.probe {
-				t.Fatalf("wrong listener owner: %+v", r)
-			}
+			testkit.Requiref(t, !(r.RecordKind == "probe" && r.Values[0] != tc.probe), "wrong listener owner: %+v", r)
 		}
-		if !reflect.DeepEqual(hosts, tc.hosts) {
-			t.Fatalf("zone leaked records: %v != %v", hosts, tc.hosts)
-		}
+		testkit.Requiref(t, reflect.DeepEqual(hosts, tc.hosts), "zone leaked records: %v != %v", hosts, tc.hosts)
 	}
 	for _, identity := range [][3]string{{"missing", "group-a", "example.test"}, {"dns-a", "group-b", "example.test"}, {"dns-a", "group-a", "removed.example.test"}} {
 		if _, err := MaterializeDNSConsumerView(req.Intent.DNS, views, identity[0], identity[1], identity[2], req.CreatedAt); err == nil {
@@ -61,13 +58,9 @@ func TestDNSConsumerViewsSeparatePhysicalOwnersAndZoneLeases(t *testing.T) {
 	records, err := MaterializeDNSConsumerView(req.Intent.DNS, views, "dns-a", "group-a", "example.test", expiry.Add(time.Second))
 	mustNoErr(t, err)
 	for _, r := range records {
-		if r.Hostname == "app.example.test" && len(r.Values) > 0 {
-			t.Fatal("zone materialization renewed expired application address")
-		}
+		testkit.Require(t, !(r.Hostname == "app.example.test" && len(r.Values) > 0), "zone materialization renewed expired application address")
 	}
-	if req.Intent.DNS[0].ValueExpirations["192.0.2.1"] != expiry {
-		t.Fatal("expiry mutated")
-	}
+	testkit.Require(t, req.Intent.DNS[0].ValueExpirations["192.0.2.1"] == expiry, "expiry mutated")
 	req.Intent.DNSConsumers[0].Zones = []string{"example.test"}
 	after, err := CompileDNSConsumerViews(req.Intent.DNSConsumers, req.RuntimeSnapshot, req.Intent.DNS)
 	mustNoErr(t, err)
@@ -82,9 +75,7 @@ func TestDNSConsumerCompileReplayAndDesiredFactSeparation(t *testing.T) {
 	first, err := Compile(req)
 	mustNoErr(t, err)
 	after, _ := json.Marshal(req)
-	if string(before) != string(after) {
-		t.Fatal("compiler mutated input")
-	}
+	testkit.Require(t, string(before) == string(after), "compiler mutated input")
 	slices.Reverse(req.Intent.DNSConsumers)
 	slices.Reverse(req.RuntimeSnapshot.DNSConsumers)
 	for i := range req.Intent.DNSConsumers {
@@ -95,15 +86,11 @@ func TestDNSConsumerCompileReplayAndDesiredFactSeparation(t *testing.T) {
 	}
 	replay, err := Compile(req)
 	mustNoErr(t, err)
-	if !reflect.DeepEqual(first, replay) {
-		t.Fatal("input enumeration affected compiled artifacts")
-	}
+	testkit.Require(t, reflect.DeepEqual(first, replay), "input enumeration affected compiled artifacts")
 	req.RuntimeSnapshot.DNSConsumers[0].A = []string{"1.1.1.1"}
 	changed, err := Compile(req)
 	mustNoErr(t, err)
-	if first.Lineage.IntentDigest != changed.Lineage.IntentDigest || first.Lineage.InputSnapshotDigest == changed.Lineage.InputSnapshotDigest || reflect.DeepEqual(first.DNSArtifact.Content, changed.DNSArtifact.Content) {
-		t.Fatal("endpoint observation incorrectly owns intent or omitted from artifact lineage")
-	}
+	testkit.Require(t, !(first.Lineage.IntentDigest != changed.Lineage.IntentDigest || first.Lineage.InputSnapshotDigest == changed.Lineage.InputSnapshotDigest || reflect.DeepEqual(first.DNSArtifact.Content, changed.DNSArtifact.Content)), "endpoint observation incorrectly owns intent or omitted from artifact lineage")
 }
 
 func TestDNSConsumerViewsRejectAmbiguousInputs(t *testing.T) {

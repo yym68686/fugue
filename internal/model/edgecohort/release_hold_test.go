@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -35,16 +36,12 @@ func TestReleaseHoldIsIndependentOfNodeReadyAndPreservesUnheldMembers(t *testing
 			pods = append(pods, corev1.Pod{Spec: corev1.PodSpec{NodeName: n.Name}})
 		}
 		cohort, err := FromNodes(nodes, "edge-pool-a", 2)
-		if err != nil || cohort.Expected != 2 || len(cohort.FilterPods(pods)) != 2 || !cohort.Suspended[nodes[index].Name] {
-			t.Fatalf("explicit hold did not isolate a reachable throttled member: %#v %v", cohort, err)
-		}
+		testkit.Requiref(t, !(err != nil || cohort.Expected != 2 || len(cohort.FilterPods(pods)) != 2 || !cohort.Suspended[nodes[index].Name]), "explicit hold did not isolate a reachable throttled member: %#v %v", cohort, err)
 		// Removing intent affects only a subsequent snapshot, never a frozen
 		// release; removal itself is not a runtime proof of recovery.
 		nodes[index].Annotations = nil
 		later, err := FromNodes(nodes, "edge-pool-a", 2)
-		if err != nil || later.Expected != 3 || cohort.Expected != 2 {
-			t.Fatal("hold removal changed the frozen cohort", later, err)
-		}
+		testkit.Require(t, !(err != nil || later.Expected != 3 || cohort.Expected != 2), "hold removal changed the frozen cohort", later, err)
 	}
 }
 

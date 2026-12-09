@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 type retirementScanDrainFunc func(context.Context, model.App, model.AppRelease, time.Time) (safeRolloutDrainMetrics, error)
@@ -21,9 +22,7 @@ func TestBackgroundRetirementResumesAfterUnavailableCandidateWithoutBypassingPro
 			t.Parallel()
 			s, app, previous, fixture := newDrainWorkloadFixtureWithOutcome(t, true)
 			op, err := s.Store.GetOperation(previous.RevisionWorkload.OperationID)
-			if err != nil || op.CompletedAt == nil {
-				t.Fatal(err)
-			}
+			testkit.Require(t, !(err != nil || op.CompletedAt == nil), err)
 			promoted := op.CompletedAt.Add(-time.Nanosecond)
 			previous.Role, previous.Status, previous.PromotedAt = model.AppReleaseRolePrevious, model.AppReleaseStatusDraining, &promoted
 			previous, err = s.Store.UpdateAppRelease(previous)
@@ -92,9 +91,7 @@ func TestBackgroundRetirementResumesAfterUnavailableCandidateWithoutBypassingPro
 			got, err := s.Store.GetAppRelease(app.TenantID, true, previous.ID)
 			mustNoErr(t, err)
 			if scenario == "idle" {
-				if got.Status != model.AppReleaseStatusRetired || fixture.deleteCalls != 2 || fixture.proxyCalls < 4 {
-					t.Fatalf("unavailable candidate starved guarded retirement: status=%s deletes=%d observations=%d", got.Status, fixture.deleteCalls, fixture.proxyCalls)
-				}
+				testkit.Requiref(t, !(got.Status != model.AppReleaseStatusRetired || fixture.deleteCalls != 2 || fixture.proxyCalls < 4), "unavailable candidate starved guarded retirement: status=%s deletes=%d observations=%d", got.Status, fixture.deleteCalls, fixture.proxyCalls)
 			} else if got.Status == model.AppReleaseStatusRetired || fixture.deleteCalls != 0 {
 				t.Fatalf("fair scan bypassed %s proof: status=%s deletes=%d", scenario, got.Status, fixture.deleteCalls)
 			}

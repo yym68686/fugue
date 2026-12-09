@@ -17,6 +17,7 @@ import (
 	"fugue/internal/platformconsumer"
 	"fugue/internal/routeprobe"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 func TestDNSRouteRecoveryDoesNotRequireRoomForPublicationAliases(t *testing.T) {
@@ -26,9 +27,7 @@ func TestDNSRouteRecoveryDoesNotRequireRoomForPublicationAliases(t *testing.T) {
 	plans, err := dnsroutesource.Build(artifact, celldns.SourceSnapshot(t, req, artifact, policies, activations, now), celldns.Keys(), now)
 	mustNoErr(t, err)
 	keys, err := dnsRouteRecoveryKeys(artifact, plans)
-	if err != nil || len(keys) == 0 {
-		t.Fatalf("test source recovery keys unavailable: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || len(keys) == 0), "test source recovery keys unavailable: %v", err)
 	var probeID, key string
 	for probeID, key = range keys {
 		break
@@ -45,9 +44,7 @@ func TestDNSRouteRecoveryDoesNotRequireRoomForPublicationAliases(t *testing.T) {
 	if entry := history.values[key]; len(entry.successes) != 0 || !entry.failedAt.Equal(now) {
 		t.Fatalf("real failure did not reset exact continuity: %+v", entry)
 	}
-	if len(history.values) != 16384 {
-		t.Fatal("bounded history unexpectedly grew or dropped unrelated live records")
-	}
+	testkit.Require(t, len(history.values) == 16384, "bounded history unexpectedly grew or dropped unrelated live records")
 }
 
 func TestApprovedSourceAdvancePreservesContinuousRecovery(t *testing.T) {
@@ -74,18 +71,14 @@ func TestShadowRecoveryCarriesOnlyExactSourcesIntoServing(t *testing.T) {
 		probe = requirement
 		break
 	}
-	if probe.ID == "" {
-		t.Fatal("missing source probe fixture")
-	}
+	testkit.Require(t, probe.ID != "", "missing source probe fixture")
 	parent := NewService(config.DNSConfig{
 		PlatformScopeKey: platformconfig.AuthorityCellScope("cell-dns"), EdgeGroupID: "cell-dns",
 		CachePath: filepath.Join(t.TempDir(), "dns"),
 	}, nil)
 	parent.PlatformTokenFile = filepath.Join(t.TempDir(), "token")
 	shadow := parent.newIsolatedDNSShadowValidator()
-	if shadow == nil || shadow.probeHistoryStore() == parent.probeHistoryStore() {
-		t.Fatal("shadow must keep its ordinary probe state separate")
-	}
+	testkit.Require(t, !(shadow == nil || shadow.probeHistoryStore() == parent.probeHistoryStore()), "shadow must keep its ordinary probe state separate")
 	policy := &platformconfig.DNSReadinessPolicy{FactFreshnessSeconds: 120}
 	recovery := &model.DNSAvailabilityPolicy{Version: model.DNSAvailabilityVersion, OrderedEdgeIDs: []string{probe.EdgeID}, RecoverySuccesses: 3, RecoveryMinSeconds: 60}
 	at := now.Add(-90 * time.Second)
@@ -205,9 +198,7 @@ func testApprovedSourceAdvance(t *testing.T, changePolicy bool, retained ...bool
 	checkedAt = time.Now().UTC()
 	_, facts, err := s.observeDNSRouteSources(context.Background(), client, platformconsumer.Identity{Token: "test"}, candidate, payload, nil, probe)
 	mustNoErr(t, err)
-	if len(facts) == 0 {
-		t.Fatal("no current authorized facts")
-	}
+	testkit.Require(t, len(facts) != 0, "no current authorized facts")
 	for _, f := range facts {
 		if !dnsAvailabilityRecovered(availability, f, time.Minute, time.Now()) {
 			t.Fatalf("unchanged authorized route lost continuous recovery on publication advance: history=%v", f.ProbeHistory)
@@ -257,9 +248,7 @@ func TestRetainedSourceCannotResetRecoveryForAuthenticatedSuccessor(t *testing.T
 			break
 		}
 	}
-	if newProbe.ID == "" || newProbe.ID == oldProbe.ID {
-		t.Fatal("fixture must change binding while preserving exact behavior")
-	}
+	testkit.Require(t, !(newProbe.ID == "" || newProbe.ID == oldProbe.ID), "fixture must change binding while preserving exact behavior")
 	for _, scenario := range []string{"verified successor", "unknown binding", "different DNS artifact", "unverified source", "physical failure"} {
 		t.Run(scenario, func(t *testing.T) {
 			s := NewService(config.DNSConfig{DNSNodeID: "dns-a", EdgeGroupID: "cell-dns"}, nil)
@@ -313,26 +302,20 @@ func TestRetainedSourceCannotResetRecoveryForAuthenticatedSuccessor(t *testing.T
 						fallback = f
 					}
 				}
-				if fallback.ProbeID == "" || fallback.Ready {
-					t.Fatal("fallback accepted the successor under retained authority")
-				}
+				testkit.Require(t, !(fallback.ProbeID == "" || fallback.Ready), "fallback accepted the successor under retained authority")
 			} else {
 				facts := []dnsReadinessFact{retained}
 				s.observeRetainedDNSRouteRecovery(old, facts, at, bridge)
 				fallback = facts[0]
 			}
-			if len(fallback.ProbeHistory) != 0 || dnsFactMatchesRelease(fallback, old.record.Parent, old.record.Candidate, old.routeID, previous) {
-				t.Fatal("fallback borrowed readiness from the successor")
-			}
+			testkit.Require(t, !(len(fallback.ProbeHistory) != 0 || dnsFactMatchesRelease(fallback, old.record.Parent, old.record.Candidate, old.routeID, previous)), "fallback borrowed readiness from the successor")
 			at = at.Add(time.Second)
 			got := len(observe()[0].ProbeHistory)
 			want := 1
 			if scenario == "verified successor" {
 				want = 4
 			}
-			if got != want {
-				t.Fatalf("the successor's valid current sample got %d successes, want %d", got, want)
-			}
+			testkit.Requiref(t, got == want, "the successor's valid current sample got %d successes, want %d", got, want)
 		})
 	}
 }
@@ -370,9 +353,7 @@ func TestDNSRouteRecoverySemanticBoundaries(t *testing.T) {
 			}
 			facts := []dnsReadinessFact{makeFact()}
 			observe(facts)
-			if !dnsAvailabilityRecovered(recovery, facts[0], time.Minute, at) {
-				t.Fatal("baseline recovery missing")
-			}
+			testkit.Require(t, dnsAvailabilityRecovered(recovery, facts[0], time.Minute, at), "baseline recovery missing")
 			previous := facts[0]
 			at = at.Add(time.Second)
 			switch scenario {
@@ -476,9 +457,7 @@ func TestDNSRouteRecoverySemanticBoundaries(t *testing.T) {
 			facts = []dnsReadinessFact{makeFact()}
 			observe(facts)
 			if scenario == "unobserved" || scenario == "unrelated source policy" {
-				if !dnsAvailabilityRecovered(recovery, facts[0], time.Minute, at) {
-					t.Fatal("unobserved sweep erased continuity")
-				}
+				testkit.Require(t, dnsAvailabilityRecovered(recovery, facts[0], time.Minute, at), "unobserved sweep erased continuity")
 			} else if len(facts[0].ProbeHistory) != 1 || dnsAvailabilityRecovered(recovery, facts[0], time.Minute, at) {
 				t.Fatal("changed or failed context reused recovery", scenario, facts[0].ProbeHistory)
 			}

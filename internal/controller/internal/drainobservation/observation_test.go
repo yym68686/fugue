@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"fugue/internal/drainprotocol"
+	"fugue/internal/testkit"
 )
 
 // Keep transport fixtures readable while constructing the same observation call as Controller.
@@ -63,18 +64,12 @@ func TestPodDrainProxyFailureRetainsSafeCauseAndBudget(t *testing.T) {
 					return nil, tc.err
 				})}}
 			_, err := client.observeReleasePodDrain(ctx, "tenant-test", Pod{Name: "pod-test", Port: 19090, AppPorts: []int{8080}})
-			if !errors.Is(err, tc.err) {
-				t.Fatalf("underlying cause lost: %v", err)
-			}
+			testkit.Requiref(t, errors.Is(err, tc.err), "underlying cause lost: %v", err)
 			for _, want := range []string{"cause=" + tc.cause, "stage=request", "namespace=\"tenant-test\"", "pod=\"pod-test\"", "elapsed_ms=", "budget_ms=", "remaining_ms=", "context="} {
-				if !strings.Contains(err.Error(), want) {
-					t.Errorf("missing %s in %v", want, err)
-				}
+				testkit.Checkf(t, strings.Contains(err.Error(), want), "missing %s in %v", want, err)
 			}
 			for _, secret := range []string{"password", "bearer-secret", "cluster.invalid", "nonce="} {
-				if strings.Contains(err.Error(), secret) {
-					t.Fatalf("diagnostic exposed %q: %v", secret, err)
-				}
+				testkit.Requiref(t, !strings.Contains(err.Error(), secret), "diagnostic exposed %q: %v", secret, err)
 			}
 		})
 	}
@@ -90,9 +85,7 @@ func TestPodDrainProxyBodyFailureRetainsSafeCause(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusOK, Body: drainEvidenceBrokenBody{}}, nil
 	})}}
 	_, err := client.observeReleasePodDrain(context.Background(), "tenant-test", Pod{Name: "pod-test", Port: 19090, AppPorts: []int{8080}})
-	if !errors.Is(err, io.ErrUnexpectedEOF) || !strings.Contains(err.Error(), "stage=body") || !strings.Contains(err.Error(), "cause=unexpected_eof") {
-		t.Fatalf("body cause lost: %v", err)
-	}
+	testkit.Requiref(t, !(!errors.Is(err, io.ErrUnexpectedEOF) || !strings.Contains(err.Error(), "stage=body") || !strings.Contains(err.Error(), "cause=unexpected_eof")), "body cause lost: %v", err)
 }
 
 func TestPodDrainObservationsRetainFailuresApartFromSuccessfulPolls(t *testing.T) {
@@ -104,9 +97,7 @@ func TestPodDrainObservationsRetainFailuresApartFromSuccessfulPolls(t *testing.T
 			StartedAt: time.Now(), FinishedAt: time.Now(), Stage: "complete", ActiveConnections: 43})
 	}
 	raw, err := Snapshot(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	snapshot := raw.(map[string]any)
 	latest := snapshot["latest"].([]podDrainObservation)
 	failures := snapshot["recent_failures"].([]podDrainObservation)
@@ -117,9 +108,7 @@ func TestPodDrainObservationsRetainFailuresApartFromSuccessfulPolls(t *testing.T
 	for _, item := range failures {
 		found = found || item.Pod == failure.Pod && item.Cause == failure.Cause && item.ActiveConnections == -1
 	}
-	if !found {
-		t.Fatal("successful polls displaced failure evidence")
-	}
+	testkit.Require(t, found, "successful polls displaced failure evidence")
 	if _, err := json.Marshal(snapshot); err != nil {
 		t.Fatal(err)
 	}
@@ -134,16 +123,12 @@ func TestPodDrainBusyObservationRemainsPositiveAndReadOnly(t *testing.T) {
 	var requests int
 	client := &observationClient{baseURL: "https://cluster.invalid", client: &http.Client{Transport: drainEvidenceTransport(func(r *http.Request) (*http.Response, error) {
 		requests++
-		if r.Method != http.MethodGet || !strings.Contains(r.URL.Path, "/proxy/drain/observe") {
-			t.Errorf("unexpected mutating request: %s %s", r.Method, r.URL.Path)
-		}
+		testkit.Checkf(t, !(r.Method != http.MethodGet || !strings.Contains(r.URL.Path, "/proxy/drain/observe")), "unexpected mutating request: %s %s", r.Method, r.URL.Path)
 		body := fmt.Sprintf(`{"api_version":"fugue.drain-observation/v1","nonce":%q,"pod":"pod-busy","namespace":"tenant-test","app_ports":[8080],"active_connections":43}`, r.URL.Query().Get("nonce"))
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})}}
 	result, err := client.observeReleasePodDrain(context.Background(), "tenant-test", Pod{Name: "pod-busy", Port: 19090, AppPorts: []int{8080}})
-	if err != nil || result.ActiveConnections == nil || *result.ActiveConnections != 43 || requests != 1 {
-		t.Fatalf("busy observation changed behavior: %+v err=%v requests=%d", result, err, requests)
-	}
+	testkit.Requiref(t, !(err != nil || result.ActiveConnections == nil || *result.ActiveConnections != 43 || requests != 1), "busy observation changed behavior: %+v err=%v requests=%d", result, err, requests)
 }
 
 func TestPodDrainInvalidResponsesStayUnknownAndDoNotExposeBodies(t *testing.T) {
@@ -162,12 +147,8 @@ func TestPodDrainInvalidResponsesStayUnknownAndDoNotExposeBodies(t *testing.T) {
 			})}}
 			_, err := client.observeReleasePodDrain(context.Background(), "tenant-test", Pod{Name: "pod-invalid", Port: 19090, AppPorts: []int{8080}})
 			var failure *podDrainProxyError
-			if !errors.As(err, &failure) || failure.observation.ActiveConnections != -1 || failure.observation.Cause != tc.cause {
-				t.Fatalf("invalid response became a drain proof: %v", err)
-			}
-			if strings.Contains(err.Error(), "private-response-body") {
-				t.Fatalf("response body leaked: %v", err)
-			}
+			testkit.Requiref(t, !(!errors.As(err, &failure) || failure.observation.ActiveConnections != -1 || failure.observation.Cause != tc.cause), "invalid response became a drain proof: %v", err)
+			testkit.Requiref(t, !strings.Contains(err.Error(), "private-response-body"), "response body leaked: %v", err)
 		})
 	}
 }
@@ -202,18 +183,14 @@ func TestPodDrainFallsBackOnlyForKubernetesProxyConnectionFailure(t *testing.T) 
 				baseURL: "https://cluster.invalid", bearerToken: "cluster-token",
 				client: &http.Client{Transport: drainEvidenceTransport(func(r *http.Request) (*http.Response, error) {
 					proxyNonce = r.URL.Query().Get("nonce")
-					if r.Header.Get("Authorization") != "Bearer cluster-token" {
-						t.Error("Kubernetes proxy received no authentication")
-					}
+					testkit.Check(t, r.Header.Get("Authorization") == "Bearer cluster-token", "Kubernetes proxy received no authentication")
 					return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
 				})},
 				drainDirectClient: &http.Client{Transport: drainEvidenceTransport(func(r *http.Request) (*http.Response, error) {
 					direct = true
 					nonce := r.URL.Query().Get("nonce")
-					if r.Method != http.MethodGet || r.URL.Host != "10.1.0.2:19090" || r.URL.Path != "/drain/observe" ||
-						r.Header.Get("Authorization") != "" || nonce == "" || nonce == proxyNonce {
-						t.Error("alternate request was not restricted to the verified Pod")
-					}
+					testkit.Check(t, !(r.Method != http.MethodGet || r.URL.Host != "10.1.0.2:19090" || r.URL.Path != "/drain/observe" ||
+						r.Header.Get("Authorization") != "" || nonce == "" || nonce == proxyNonce), "alternate request was not restricted to the verified Pod")
 					if !tc.directNonce {
 						nonce = proxyNonce
 					}
@@ -222,15 +199,9 @@ func TestPodDrainFallsBackOnlyForKubernetesProxyConnectionFailure(t *testing.T) 
 				})},
 			}
 			result, err := client.observeReleasePodDrain(context.Background(), "tenant", pod)
-			if direct != tc.wantDirect || (err == nil) != tc.wantSuccess {
-				t.Fatalf("direct=%t result=%+v err=%v", direct, result, err)
-			}
-			if tc.wantSuccess && (result.ActiveConnections == nil || *result.ActiveConnections != 3) {
-				t.Fatal("alternate transport discarded the observed active connections")
-			}
-			if err != nil && strings.Contains(err.Error(), "private proxy detail") {
-				t.Fatal("proxy response detail leaked into the error")
-			}
+			testkit.Requiref(t, !(direct != tc.wantDirect || (err == nil) != tc.wantSuccess), "direct=%t result=%+v err=%v", direct, result, err)
+			testkit.Require(t, !(tc.wantSuccess && (result.ActiveConnections == nil || *result.ActiveConnections != 3)), "alternate transport discarded the observed active connections")
+			testkit.Require(t, !(err != nil && strings.Contains(err.Error(), "private proxy detail")), "proxy response detail leaked into the error")
 		})
 	}
 }

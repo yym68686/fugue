@@ -2,6 +2,7 @@ package controller
 
 import (
 	"encoding/json"
+	"fugue/internal/testkit"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,9 +15,7 @@ import (
 func TestColdDirectTransportEndToEnd(t *testing.T) {
 	python, err := exec.LookPath("python3")
 	if err != nil {
-		if os.Getenv("FUGUE_COLD_REQUIRE_FIXTURE") == "1" {
-			t.Fatal(err)
-		}
+		testkit.Require(t, os.Getenv("FUGUE_COLD_REQUIRE_FIXTURE") != "1", err)
 		t.Skip("requires Python 3 with TLS 1.3")
 	}
 	dir := t.TempDir()
@@ -41,26 +40,20 @@ func TestColdDirectGrantIsUniqueAndBounded(t *testing.T) {
 	b, _, _, err := makeColdDirectGrant(ev, now)
 	mustNoErr(t, err)
 	var x, y coldDirectGrant
-	if json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil ||
+	testkit.Require(t, !(json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil ||
 		x.Token == y.Token || x.Certificate == y.Certificate || x.Directory != "pgdata" ||
-		x.MaxBytes != 12+2*65536 || x.ExpiresAt != now.Add(coldDirectLifetime).Unix() {
-		t.Fatal("transfer grant did not pin a unique receiver, deadline, and byte limit")
-	}
+		x.MaxBytes != 12+2*65536 || x.ExpiresAt != now.Add(coldDirectLifetime).Unix()), "transfer grant did not pin a unique receiver, deadline, and byte limit")
 }
 
 func TestColdDirectCopiesStoppedPostgresWithActualSender(t *testing.T) {
 	if os.Geteuid() == 0 {
-		if os.Getenv("FUGUE_COLD_REQUIRE_FIXTURE") == "1" {
-			t.Fatal("disposable PostgreSQL fixture must run unprivileged")
-		}
+		testkit.Require(t, os.Getenv("FUGUE_COLD_REQUIRE_FIXTURE") != "1", "disposable PostgreSQL fixture must run unprivileged")
 		t.Skip("initdb requires an unprivileged user")
 	}
 	python, pyErr := exec.LookPath("python3")
 	initdb, pgErr := exec.LookPath("initdb")
 	if pyErr != nil || pgErr != nil {
-		if os.Getenv("FUGUE_COLD_REQUIRE_FIXTURE") == "1" {
-			t.Fatalf("fixture missing its required runtimes: python=%v postgres=%v", pyErr, pgErr)
-		}
+		testkit.Requiref(t, os.Getenv("FUGUE_COLD_REQUIRE_FIXTURE") != "1", "fixture missing its required runtimes: python=%v postgres=%v", pyErr, pgErr)
 		t.Skip("requires python3 and a local PostgreSQL installation")
 	}
 	// Production images use GNU tar. BSD tar has no equivalent for the
@@ -70,9 +63,7 @@ func TestColdDirectCopiesStoppedPostgresWithActualSender(t *testing.T) {
 		tar, tarErr = exec.LookPath("gtar")
 	}
 	if tarErr != nil {
-		if os.Getenv("FUGUE_COLD_REQUIRE_FIXTURE") == "1" {
-			t.Fatal(tarErr)
-		}
+		testkit.Require(t, os.Getenv("FUGUE_COLD_REQUIRE_FIXTURE") != "1", tarErr)
 		t.Skip("requires GNU tar")
 	}
 	dir, err := filepath.EvalSymlinks(t.TempDir())
@@ -100,9 +91,7 @@ func TestColdDirectCopiesStoppedPostgresWithActualSender(t *testing.T) {
 	before := probe("offline", database)
 	if runtime.GOOS == "linux" {
 		info, err := os.Stat(database)
-		if err != nil || info.Mode()&os.ModeSetgid == 0 {
-			t.Fatalf("fixture did not reproduce inherited fsGroup on PGDATA: %v", err)
-		}
+		testkit.Requiref(t, !(err != nil || info.Mode()&os.ModeSetgid == 0), "fixture did not reproduce inherited fsGroup on PGDATA: %v", err)
 	}
 	grant, certificate, key, err := makeColdDirectGrant(before, time.Now())
 	mustNoErr(t, err)
@@ -116,10 +105,8 @@ func TestColdDirectCopiesStoppedPostgresWithActualSender(t *testing.T) {
 		t.Fatalf("authenticated source-to-seed transfer: %v: %s", err, out)
 	}
 	after := probe("seed", filepath.Join(dir, "seed", "pgdata"))
-	if before.FileDigest != after.FileDigest || before.ControlDigest != after.ControlDigest || before.SystemID != after.SystemID ||
-		probe("offline", database).FileDigest != before.FileDigest {
-		t.Fatal("offline transfer did not preserve source and target physical identity")
-	}
+	testkit.Require(t, !(before.FileDigest != after.FileDigest || before.ControlDigest != after.ControlDigest || before.SystemID != after.SystemID ||
+		probe("offline", database).FileDigest != before.FileDigest), "offline transfer did not preserve source and target physical identity")
 }
 
 const coldRealPostgresTest = `

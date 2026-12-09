@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"debug/elf"
 	"encoding/binary"
+	"fugue/internal/testkit"
 	"io"
 	"testing"
 )
@@ -15,16 +16,12 @@ func benchmarkSymbolSection(b *testing.B) *elf.Section {
 	ident := [16]byte{0x7f, 'E', 'L', 'F', byte(elf.ELFCLASS64), byte(elf.ELFDATA2LSB), 1}
 	h := elf.Header64{Ident: ident, Type: uint16(elf.ET_EXEC), Machine: uint16(elf.EM_X86_64), Version: 1, Ehsize: 64, Shoff: 64, Shentsize: 64, Shnum: 2}
 	for _, v := range []any{h, elf.Section64{}, elf.Section64{Type: uint32(elf.SHT_PROGBITS), Off: 192, Size: size, Addralign: 8}} {
-		if err := binary.Write(&header, binary.LittleEndian, v); err != nil {
-			b.Fatal(err)
-		}
+		testkit.NoErr(b, binary.Write(&header, binary.LittleEndian, v))
 	}
 	data := make([]byte, 192+size)
 	copy(data, header.Bytes())
 	f, err := elf.NewFile(bytes.NewReader(data))
-	if err != nil {
-		b.Fatal(err)
-	}
+	testkit.NoErr(b, err)
 	return f.Sections[1]
 }
 
@@ -42,9 +39,7 @@ func BenchmarkLargeSymbolSectionRead(b *testing.B) {
 				} else {
 					data, err = readSymbolSection(section, 80<<20)
 				}
-				if err != nil || len(data) != int(section.Size) {
-					b.Fatal("incomplete section", err)
-				}
+				testkit.Require(b, !(err != nil || len(data) != int(section.Size)), "incomplete section", err)
 			}
 		})
 	}

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestTransition(t *testing.T) {
@@ -23,16 +24,12 @@ func TestTransition(t *testing.T) {
 			op := model.Operation{ID: "op_fixture", TenantID: "tenant_fixture", Type: tc.kind, Status: tc.status}
 			got, ok := Transition(op, tc.message, now)
 			if tc.want == "" {
-				if ok || !reflect.DeepEqual(got, op) {
-					t.Fatalf("rejected transition mutated operation: %v %+v", ok, got)
-				}
+				testkit.Requiref(t, !(ok || !reflect.DeepEqual(got, op)), "rejected transition mutated operation: %v %+v", ok, got)
 				return
 			}
-			if !ok || got.Status != model.OperationStatusCanceled || got.CompletedAt == nil ||
+			testkit.Requiref(t, !(!ok || got.Status != model.OperationStatusCanceled || got.CompletedAt == nil ||
 				!got.CompletedAt.Equal(now) || !got.UpdatedAt.Equal(now) || got.ResultMessage != tc.want ||
-				got.ID != op.ID || got.TenantID != op.TenantID || got.Type != op.Type {
-				t.Fatalf("invalid transition: %v %+v", ok, got)
-			}
+				got.ID != op.ID || got.TenantID != op.TenantID || got.Type != op.Type), "invalid transition: %v %+v", ok, got)
 		})
 	}
 }

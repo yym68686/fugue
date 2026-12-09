@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestCompileRouteBindingCanonicalMaterial(t *testing.T) {
@@ -20,17 +21,11 @@ func TestCompileRouteBindingCanonicalMaterial(t *testing.T) {
 		CreatedAt: now.Add(-time.Hour), UpdatedAt: now,
 	})
 	wantPolicies, err := model.ParseEdgeRequestBodyPolicies(`[{"name":"uploads","methods":["POST"],"paths":["/upload"],"max_bytes":1024,"timeout_seconds":30,"max_concurrent":2,"retry_after_seconds":5}]`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if binding.Hostname != "api.example.test" || binding.PathPrefix != "/v1" || binding.EdgeGroupID != "edge-group-country-us" ||
+	testkit.NoErr(t, err)
+	testkit.Requiref(t, !(binding.Hostname != "api.example.test" || binding.PathPrefix != "/v1" || binding.EdgeGroupID != "edge-group-country-us" ||
 		binding.FallbackEdgeGroupID != "edge-group-default" || binding.UpstreamURL != "http://api.internal:8080" ||
-		binding.CacheNamespace != "app-api_operation-42" || !reflect.DeepEqual(binding.RequestBodyPolicies, wantPolicies) {
-		t.Fatalf("unexpected canonical binding: %+v", binding)
-	}
-	if binding.RouteGeneration != "routegen_65de108f0c9fbb53" {
-		t.Fatalf("canonical generation changed: %s", binding.RouteGeneration)
-	}
+		binding.CacheNamespace != "app-api_operation-42" || !reflect.DeepEqual(binding.RequestBodyPolicies, wantPolicies)), "unexpected canonical binding: %+v", binding)
+	testkit.Requiref(t, binding.RouteGeneration == "routegen_65de108f0c9fbb53", "canonical generation changed: %s", binding.RouteGeneration)
 }
 
 func TestCompileRouteBindingFailsInvalidRequestPolicyClosed(t *testing.T) {
@@ -40,7 +35,5 @@ func TestCompileRouteBindingFailsInvalidRequestPolicyClosed(t *testing.T) {
 		Upstream:    RouteUpstreamFact{Kind: model.EdgeRouteUpstreamKindKubernetesService, URL: "http://api.internal", Status: model.EdgeRouteStatusActive},
 		ServicePort: 80, TLSPolicy: model.EdgeRouteTLSPolicyPlatform, RequestBodyPoliciesEnvelope: `[{"name":"unsafe"}]`,
 	})
-	if binding.Status != model.EdgeRouteStatusUnavailable || binding.StatusReason != "invalid app edge request body policy" || binding.UpstreamURL != "" {
-		t.Fatalf("invalid request body policy did not fail closed: %+v", binding)
-	}
+	testkit.Requiref(t, !(binding.Status != model.EdgeRouteStatusUnavailable || binding.StatusReason != "invalid app edge request body policy" || binding.UpstreamURL != ""), "invalid request body policy did not fail closed: %+v", binding)
 }

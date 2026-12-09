@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 	"reflect"
 	"testing"
 	"time"
@@ -25,31 +26,21 @@ func TestStaticProducerProjectionRetainsPinnedGroupModeAndTTL(t *testing.T) {
 				t.Fatal(first.Intent.Routes)
 			}
 			desired := first.Intent.Routes[0]
-			if desired.EdgeGroupMode != mode || desired.EdgeGroupID != static.EdgeGroupID || desired.TTL != 180 {
-				t.Fatal("pinned intent semantics lost", desired)
-			}
+			testkit.Require(t, !(desired.EdgeGroupMode != mode || desired.EdgeGroupID != static.EdgeGroupID || desired.TTL != 180), "pinned intent semantics lost", desired)
 			compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: first.Intent, Policy: first.Policy, RuntimeSnapshot: first.RuntimeSnapshot})
 			mustNoErr(t, err)
 			actual, err := discoveryPlatformRouteSummary(compiled.RouteArtifact, []model.PlatformRoute{static})
-			if err != nil || len(actual) != 1 {
-				t.Fatal(actual, err)
-			}
-			if actual[0].EdgeGroupMode != mode || actual[0].EdgeGroupID != static.EdgeGroupID || actual[0].TTL != 180 {
-				t.Fatal("compiled public summary differs", actual)
-			}
+			testkit.Require(t, !(err != nil || len(actual) != 1), actual, err)
+			testkit.Require(t, !(actual[0].EdgeGroupMode != mode || actual[0].EdgeGroupID != static.EdgeGroupID || actual[0].TTL != 180), "compiled public summary differs", actual)
 			again, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: first.Intent, Policy: first.Policy, RuntimeSnapshot: first.RuntimeSnapshot})
 			firstDigest, firstErr := platformconfig.Digest(compiled.RouteArtifact.Content)
 			againDigest, againErr := platformconfig.Digest(again.RouteArtifact.Content)
-			if err != nil || firstErr != nil || againErr != nil || firstDigest == "" || againDigest != firstDigest {
-				t.Fatal("fixed input is not deterministic", err)
-			}
+			testkit.Require(t, !(err != nil || firstErr != nil || againErr != nil || firstDigest == "" || againDigest != firstDigest), "fixed input is not deterministic", err)
 			changed := static
 			changed.TTL = 300
 			next, err := projectBusinessRouteDraft(snapshot, nil, nil, []model.PlatformRoute{changed}, nil, nil, nil, nil, nil, nil)
 			mustNoErr(t, err)
-			if next.Intent.Generation == first.Intent.Generation || next.Intent.Routes[0].TTL != 300 || !reflect.DeepEqual(first.Policy, next.Policy) {
-				t.Fatal("TTL update did not version intent independently", next.Intent)
-			}
+			testkit.Require(t, !(next.Intent.Generation == first.Intent.Generation || next.Intent.Routes[0].TTL != 300 || !reflect.DeepEqual(first.Policy, next.Policy)), "TTL update did not version intent independently", next.Intent)
 			// A business app owning the same hostname must not inherit static placement
 			// metadata merely because it appears in the signed base's platform list.
 			owned := snapshot

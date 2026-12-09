@@ -2,20 +2,17 @@ package model
 
 import (
 	"encoding/json"
+	"fugue/internal/testkit"
 	"testing"
 )
 
 func TestDNSAvailabilityPolicyRequiresExplicitBoundedAuthority(t *testing.T) {
 	raw := []byte(`{"version":"dns-availability-v1","ordered_edge_ids":["edge-a","edge-b"],"recovery_successes":3,"recovery_min_seconds":60}`)
 	var policy DNSAvailabilityPolicy
-	if err := json.Unmarshal(raw, &policy); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(raw, &policy))
 	clone := CloneDNSAvailabilityPolicy(&policy)
 	clone.OrderedEdgeIDs[0] = "other"
-	if policy.OrderedEdgeIDs[0] != "edge-a" {
-		t.Fatal("policy copy aliases signed membership")
-	}
+	testkit.Require(t, policy.OrderedEdgeIDs[0] == "edge-a", "policy copy aliases signed membership")
 	for _, name := range []string{"omitted", "null", "version", "duplicate", "empty", "unknown", "single_success", "negative_interval", "large_interval"} {
 		t.Run(name, func(t *testing.T) {
 			var fields map[string]any

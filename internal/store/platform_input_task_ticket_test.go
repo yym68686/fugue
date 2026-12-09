@@ -13,6 +13,7 @@ import (
 	"fugue/internal/schemamigrate"
 	"fugue/internal/store/internal/artifacttrust"
 
+	"fugue/internal/testkit"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -32,9 +33,7 @@ func TestTaskPreparationTicketPostgresIsolatedRestoreThenTrustedConfirmation(t *
 	// This entry point has only a public verification key, DB and GET reader;
 	// it does not receive the Store or any platform keyring.
 	receipt, err := restoreNodeTaskInputs(t.Context(), s.db, plan.Ticket, plan.VerificationKey, objects)
-	if err != nil || receipt.Prepared || receipt.TaskActivated || receipt.RetirementAuthorized || len(receipt.Pins) != 1 || !receipt.Pins[0].Verified || receipt.Usage.GetRequests != 1 || receipt.Usage.PutRequests != 0 {
-		t.Fatal("isolated restore receipt", receipt, err)
-	}
+	testkit.Require(t, !(err != nil || receipt.Prepared || receipt.TaskActivated || receipt.RetirementAuthorized || len(receipt.Pins) != 1 || !receipt.Pins[0].Verified || receipt.Usage.GetRequests != 1 || receipt.Usage.PutRequests != 0), "isolated restore receipt", receipt, err)
 	var status string
 	if err := s.db.QueryRow(`SELECT status FROM fugue_node_update_tasks WHERE id=$1`, plan.Ticket.Contract.TaskID).Scan(&status); err != nil || status != "pending" {
 		t.Fatal("restore activated task", status, err)
@@ -42,9 +41,7 @@ func TestTaskPreparationTicketPostgresIsolatedRestoreThenTrustedConfirmation(t *
 	objects.failGet = true
 	keys := s.platformArtifactSigningKeyring()
 	confirmed, err := RunNodeTaskInputPreparationConfirmation(t.Context(), s.databaseURL, keys, plan.Ticket)
-	if err != nil || !confirmed.Prepared || confirmed.TaskActivated || confirmed.RetirementAuthorized || len(confirmed.Pins) != 1 {
-		t.Fatal("fresh trusted confirmation", confirmed, err)
-	}
+	testkit.Require(t, !(err != nil || !confirmed.Prepared || confirmed.TaskActivated || confirmed.RetirementAuthorized || len(confirmed.Pins) != 1), "fresh trusted confirmation", confirmed, err)
 	// Clearing caches/pools and disabling GET cannot substitute old chunks:
 	// the fixture dropped that relation before planning.
 	db, err := openPostgresDatabase(s.databaseURL)
@@ -101,9 +98,7 @@ func TestTaskPreparationTicketPostgresOrdinaryApplicationRole(t *testing.T) {
 		t.Helper()
 		_, err := db.Exec(query)
 		var pgErr *pgconn.PgError
-		if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
-			t.Fatalf("ordinary role acquired configuration authority: %v", err)
-		}
+		testkit.Requiref(t, !(!errors.As(err, &pgErr) || pgErr.Code != "42501"), "ordinary role acquired configuration authority: %v", err)
 	}
 	assertPermissionDenied(`SET temp_file_limit=-1`)
 	assertPermissionDenied(`ALTER FUNCTION fugue_input_safety.zero_temp_v1() RENAME TO bypass_temp`)
@@ -122,9 +117,7 @@ func TestTaskPreparationTicketPostgresOrdinaryApplicationRole(t *testing.T) {
 	err = tx.QueryRow(`SELECT sum(length(x)) FROM
  (SELECT md5(i::text) x FROM generate_series(1,262144) i ORDER BY x) sorted`).Scan(&bytes)
 	var spill *pgconn.PgError
-	if !errors.As(err, &spill) || spill.Code != "53400" {
-		t.Fatalf("zero-temp did not refuse real disk spill: %v", err)
-	}
+	testkit.Requiref(t, !(!errors.As(err, &spill) || spill.Code != "53400"), "zero-temp did not refuse real disk spill: %v", err)
 	mustNoErr(t, tx.Rollback())
 	if err := db.QueryRow(`SHOW temp_file_limit`).Scan(&after); err != nil || after != before {
 		t.Fatal("transaction guard changed the session default", before, after, err)
@@ -135,9 +128,7 @@ func TestTaskPreparationTicketPostgresOrdinaryApplicationRole(t *testing.T) {
 		t.Fatal("ordinary worker restore", err)
 	}
 	confirmed, err := ordinary.confirmNodeTaskInputPreparation(t.Context(), plan.Ticket)
-	if err != nil || !confirmed.Prepared {
-		t.Fatal("ordinary trusted confirmation", confirmed, err)
-	}
+	testkit.Require(t, !(err != nil || !confirmed.Prepared), "ordinary trusted confirmation", confirmed, err)
 	if task, err := ordinary.ClaimNodeUpdateTask(plan.Ticket.Contract.TaskID, plan.Ticket.Contract.UpdaterID); err != nil || task.Status != "running" {
 		t.Fatal("ordinary task claim", task, err)
 	}
@@ -159,9 +150,7 @@ func TestTaskPreparationTicketPostgresRejectsChangedStateBeforeGET(t *testing.T)
 				t.Fatal(err)
 			}
 			r, err := restoreNodeTaskInputs(t.Context(), s.db, plan.Ticket, plan.VerificationKey, objects)
-			if err == nil || r.Prepared || r.TaskActivated || r.Usage.GetRequests != 0 {
-				t.Fatal("changed state accepted", r, err)
-			}
+			testkit.Require(t, !(err == nil || r.Prepared || r.TaskActivated || r.Usage.GetRequests != 0), "changed state accepted", r, err)
 		})
 	}
 }
@@ -245,9 +234,7 @@ func TestTaskPreparationWorkerRejectsPlatformAndWriterSecrets(t *testing.T) {
 	for _, name := range names {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(name, "synthetic-forbidden-secret")
-			if !errors.Is(taskPreparationWorkerIsolation(), ErrConflict) {
-				t.Fatal("platform or writer key admitted to worker")
-			}
+			testkit.Require(t, errors.Is(taskPreparationWorkerIsolation(), ErrConflict), "platform or writer key admitted to worker")
 		})
 	}
 	t.Setenv("FUGUE_COMPILER_INPUT_ARCHIVE_ENDPOINT", "https://archive.invalid")

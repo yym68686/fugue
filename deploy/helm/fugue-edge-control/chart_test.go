@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"fugue/internal/testkit"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -26,20 +27,14 @@ const (
 func TestChartDefaultsToZeroObjects(t *testing.T) {
 	requireHelm(t)
 	output, err := render(t)
-	if err != nil {
-		t.Fatalf("render disabled chart: %v\n%s", err, output)
-	}
-	if strings.TrimSpace(string(output)) != "" {
-		t.Fatalf("disabled chart rendered objects:\n%s", output)
-	}
+	testkit.NoErrf(t, err, "render disabled chart: %v\n%s", err, output)
+	testkit.Requiref(t, strings.TrimSpace(string(output)) == "", "disabled chart rendered objects:\n%s", output)
 }
 
 func TestEnabledBoundaryIsHardenedAndNonAuthoritative(t *testing.T) {
 	requireHelm(t)
 	output, err := render(t, enabledArgs()...)
-	if err != nil {
-		t.Fatalf("render enabled chart: %v\n%s", err, output)
-	}
+	testkit.NoErrf(t, err, "render enabled chart: %v\n%s", err, output)
 	objects := decodeObjects(t, output)
 	wantKinds := []string{
 		"NetworkPolicy/edge-control-fugue-edge-control",
@@ -62,11 +57,9 @@ func TestEnabledBoundaryIsHardenedAndNonAuthoritative(t *testing.T) {
 		t.Fatalf("unsafe deployment strategy: %+v", deployment.Spec)
 	}
 	pod := deployment.Spec.Template.Spec
-	if pod.AutomountServiceAccountToken == nil || *pod.AutomountServiceAccountToken ||
+	testkit.Requiref(t, !(pod.AutomountServiceAccountToken == nil || *pod.AutomountServiceAccountToken ||
 		pod.EnableServiceLinks == nil || *pod.EnableServiceLinks ||
-		pod.ServiceAccountName != "edge-control-fugue-edge-control" || len(pod.Volumes) != 0 {
-		t.Fatalf("unexpected Pod capability: %+v", pod)
-	}
+		pod.ServiceAccountName != "edge-control-fugue-edge-control" || len(pod.Volumes) != 0), "unexpected Pod capability: %+v", pod)
 	if pod.SecurityContext == nil || pod.SecurityContext.RunAsNonRoot == nil || !*pod.SecurityContext.RunAsNonRoot ||
 		pod.SecurityContext.RunAsUser == nil || *pod.SecurityContext.RunAsUser != 65532 ||
 		pod.SecurityContext.RunAsGroup == nil || *pod.SecurityContext.RunAsGroup != 65532 ||
@@ -77,10 +70,8 @@ func TestEnabledBoundaryIsHardenedAndNonAuthoritative(t *testing.T) {
 		t.Fatalf("containers = %d, want 1", len(pod.Containers))
 	}
 	container := pod.Containers[0]
-	if container.Name != "edge-control" || container.Image != "registry.example.test/fugue/edge-control@"+testDigest ||
-		container.ImagePullPolicy != corev1.PullIfNotPresent || len(container.EnvFrom) != 0 || len(container.VolumeMounts) != 0 {
-		t.Fatalf("unexpected container identity/capability: %+v", container)
-	}
+	testkit.Requiref(t, !(container.Name != "edge-control" || container.Image != "registry.example.test/fugue/edge-control@"+testDigest ||
+		container.ImagePullPolicy != corev1.PullIfNotPresent || len(container.EnvFrom) != 0 || len(container.VolumeMounts) != 0), "unexpected container identity/capability: %+v", container)
 	wantEnv := map[string]string{
 		"FUGUE_EDGE_CONTROL_ENABLED":          "true",
 		"FUGUE_EDGE_CONTROL_BIND_ADDR":        "0.0.0.0:8092",
@@ -88,28 +79,18 @@ func TestEnabledBoundaryIsHardenedAndNonAuthoritative(t *testing.T) {
 	}
 	gotEnv := make(map[string]string, len(container.Env))
 	for _, variable := range container.Env {
-		if variable.ValueFrom != nil {
-			t.Fatalf("edge-control boundary must not project credentials: %+v", variable)
-		}
+		testkit.Requiref(t, variable.ValueFrom == nil, "edge-control boundary must not project credentials: %+v", variable)
 		gotEnv[variable.Name] = variable.Value
 	}
-	if !reflect.DeepEqual(gotEnv, wantEnv) {
-		t.Fatalf("environment = %#v, want %#v", gotEnv, wantEnv)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(gotEnv, wantEnv), "environment = %#v, want %#v", gotEnv, wantEnv)
 	security := container.SecurityContext
-	if security == nil || security.AllowPrivilegeEscalation == nil || *security.AllowPrivilegeEscalation ||
+	testkit.Requiref(t, !(security == nil || security.AllowPrivilegeEscalation == nil || *security.AllowPrivilegeEscalation ||
 		security.Privileged == nil || *security.Privileged || security.ReadOnlyRootFilesystem == nil || !*security.ReadOnlyRootFilesystem ||
-		security.Capabilities == nil || !reflect.DeepEqual(security.Capabilities.Drop, []corev1.Capability{"ALL"}) {
-		t.Fatalf("unsafe container security context: %+v", security)
-	}
-	if container.Resources.Requests.Cpu().IsZero() || container.Resources.Requests.Memory().IsZero() ||
-		container.Resources.Limits.Cpu().IsZero() || container.Resources.Limits.Memory().IsZero() {
-		t.Fatalf("resources are not bounded: %+v", container.Resources)
-	}
+		security.Capabilities == nil || !reflect.DeepEqual(security.Capabilities.Drop, []corev1.Capability{"ALL"})), "unsafe container security context: %+v", security)
+	testkit.Requiref(t, !(container.Resources.Requests.Cpu().IsZero() || container.Resources.Requests.Memory().IsZero() ||
+		container.Resources.Limits.Cpu().IsZero() || container.Resources.Limits.Memory().IsZero()), "resources are not bounded: %+v", container.Resources)
 	for name, probe := range map[string]*corev1.Probe{"startup": container.StartupProbe, "liveness": container.LivenessProbe, "readiness": container.ReadinessProbe} {
-		if probe == nil || probe.HTTPGet == nil || probe.HTTPGet.Port.StrVal != "health" {
-			t.Fatalf("%s probe is not local HTTP: %+v", name, probe)
-		}
+		testkit.Requiref(t, !(probe == nil || probe.HTTPGet == nil || probe.HTTPGet.Port.StrVal != "health"), "%s probe is not local HTTP: %+v", name, probe)
 	}
 	if got := deployment.Spec.Template.Annotations["fugue.pro/source-commit"]; got != testSource {
 		t.Fatalf("source annotation = %q, want %q", got, testSource)
@@ -206,9 +187,7 @@ func decodeObjects(t *testing.T, manifest []byte) []*unstructured.Unstructured {
 		if errors.Is(err, io.EOF) {
 			return objects
 		}
-		if err != nil {
-			t.Fatalf("decode manifest: %v\n%s", err, manifest)
-		}
+		testkit.NoErrf(t, err, "decode manifest: %v\n%s", err, manifest)
 		if len(object.Object) != 0 {
 			objects = append(objects, object)
 		}
@@ -237,12 +216,8 @@ func objectByKind(t *testing.T, objects []*unstructured.Unstructured, kind strin
 func decodeTyped(t *testing.T, object *unstructured.Unstructured, target any) {
 	t.Helper()
 	encoded, err := json.Marshal(object.Object)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal(encoded, target); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
+	testkit.NoErr(t, json.Unmarshal(encoded, target))
 }
 
 func requireHelm(t *testing.T) {

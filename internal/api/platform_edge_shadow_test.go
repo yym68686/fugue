@@ -10,6 +10,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformcontrol"
+	"fugue/internal/testkit"
 )
 
 func TestEdgeShadowHTTPPreservesRegisteredLKGAndSelectsExactCandidate(t *testing.T) {
@@ -76,23 +77,15 @@ func testEdgeShadowHTTP(t *testing.T, cell string) {
 			mustNoErr(t, err)
 			mustJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/shadow-heartbeat", token, h, http.StatusOK)
 			current, err := state.ListPlatformConsumers(set.ArtifactKind, set.ScopeKey)
-			if err != nil || !reflect.DeepEqual(before, current) {
-				t.Fatal("candidate replaced original serving/LKG registration", err)
-			}
+			testkit.Require(t, !(err != nil || !reflect.DeepEqual(before, current)), "candidate replaced original serving/LKG registration", err)
 			selected, err := server.platformConsumersForConvergence(set)
-			if err != nil || len(selected) != 1 || selected[0].ExpectedConsumerSetID != set.ID || selected[0].ActualGeneration != "" || selected[0].LKGGeneration != "" {
-				t.Fatal("exact shadow selection differs", selected, err)
-			}
+			testkit.Require(t, !(err != nil || len(selected) != 1 || selected[0].ExpectedConsumerSetID != set.ID || selected[0].ActualGeneration != "" || selected[0].LKGGeneration != ""), "exact shadow selection differs", selected, err)
 			foreign := set
 			foreign.ID += "-another-expectation"
 			selected, err = server.platformConsumersForConvergence(foreign)
-			if err != nil || !reflect.DeepEqual(selected, before) {
-				t.Fatal("shadow leaked into another expectation", selected, err)
-			}
+			testkit.Require(t, !(err != nil || !reflect.DeepEqual(selected, before)), "shadow leaked into another expectation", selected, err)
 			replay := performJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/shadow-heartbeat", token, h)
-			if replay.Code == http.StatusOK {
-				t.Fatal("replayed shadow advanced cursor")
-			}
+			testkit.Require(t, replay.Code != http.StatusOK, "replayed shadow advanced cursor")
 		})
 	}
 }

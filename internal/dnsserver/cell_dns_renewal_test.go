@@ -11,6 +11,7 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/routeprobe"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -89,21 +90,13 @@ func TestCellDNSRetainsOriginalProofDeadlineWhileSourcePublicationAdvances(t *te
 				question.SetQuestion("app.example.test.", dns.TypeA)
 				answer := refreshed.answer(question, "", now)
 				if scenario != "renewed source" && scenario != "gray source" {
-					if answer.Rcode != dns.RcodeServerFailure {
-						t.Fatal("invalid source or missing original evidence kept a positive answer", answer)
-					}
+					testkit.Require(t, answer.Rcode == dns.RcodeServerFailure, "invalid source or missing original evidence kept a positive answer", answer)
 					return
 				}
-				if answer.Rcode != dns.RcodeSuccess || len(answer.Answer) == 0 || answer.Answer[0].Header().Ttl > 10 {
-					t.Fatal("source renewal discarded unexpired original evidence", answer)
-				}
-				if !reflect.DeepEqual(refreshed.record, old.record) {
-					t.Fatal("source renewal rewrote the positive checkpoint")
-				}
+				testkit.Require(t, !(answer.Rcode != dns.RcodeSuccess || len(answer.Answer) == 0 || answer.Answer[0].Header().Ttl > 10), "source renewal discarded unexpired original evidence", answer)
+				testkit.Require(t, reflect.DeepEqual(refreshed.record, old.record), "source renewal rewrote the positive checkpoint")
 				for i, fact := range refreshed.facts {
-					if !fact.Ready || !reflect.DeepEqual(fact.Proof, facts[i].Proof) {
-						t.Fatal("unrecognized successor was admitted or original proof deadline renewed")
-					}
+					testkit.Require(t, !(!fact.Ready || !reflect.DeepEqual(fact.Proof, facts[i].Proof)), "unrecognized successor was admitted or original proof deadline renewed")
 				}
 				if expired := refreshed.answer(question, "", now.Add(11*time.Second)); expired.Rcode != dns.RcodeServerFailure {
 					t.Fatal("original proof expiry no longer stops serving", expired)

@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
+	"fugue/internal/testkit"
 )
 
 func TestTrustedConsumerAuthorityCursorsCannotOverwriteEachOther(t *testing.T) {
@@ -63,9 +64,7 @@ func testTrustedAuthorityCursors(t *testing.T, component string) {
 			}
 		}
 		after, _ := json.Marshal(readCursors())
-		if string(before) != string(after) {
-			t.Fatal("rejected scope changed durable state")
-		}
+		testkit.Require(t, string(before) == string(after), "rejected scope changed durable state")
 	}
 	if rows := readCursors(); len(rows) != 3 {
 		t.Fatal("consumer cursor collision", rows)

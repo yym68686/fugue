@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestEdgeNodeControlProjectsOnlyTheSelectedNodeToInstances(t *testing.T) {
@@ -58,14 +59,10 @@ func TestEdgeGroupExistsDoesNotRequireEdgeNodeInventory(t *testing.T) {
 		t.Fatalf("create edge group: %v", err)
 	}
 	exists, err := s.EdgeGroupExists("edge-group-country-us")
-	if err != nil || !exists {
-		t.Fatalf("expected existing edge group, exists=%v err=%v", exists, err)
-	}
+	testkit.Requiref(t, !(err != nil || !exists), "expected existing edge group, exists=%v err=%v", exists, err)
 	exists, err = s.EdgeGroupExists("edge-group-missing")
 	mustNoErr(t, err)
-	if exists {
-		t.Fatal("missing edge group reported as existing")
-	}
+	testkit.Require(t, !exists, "missing edge group reported as existing")
 }
 
 func TestEdgeNodeControlStateSurvivesHeartbeat(t *testing.T) {
@@ -106,9 +103,7 @@ func TestEdgeNodeControlStateSurvivesHeartbeat(t *testing.T) {
 		TLSStatus:       model.EdgeTLSStatusReady,
 	})
 	mustNoErr(t, err)
-	if !heartbeat.Draining || heartbeat.CanaryState != model.EdgeCanaryStateDrained {
-		t.Fatalf("expected control-plane drain to survive heartbeat, got %+v", heartbeat)
-	}
+	testkit.Requiref(t, !(!heartbeat.Draining || heartbeat.CanaryState != model.EdgeCanaryStateDrained), "expected control-plane drain to survive heartbeat, got %+v", heartbeat)
 
 	undrained, _, err := s.UpdateEdgeNodeControlState("edge-jp-1", model.EdgeNode{
 		Draining:     false,
@@ -116,9 +111,7 @@ func TestEdgeNodeControlStateSurvivesHeartbeat(t *testing.T) {
 		CanaryWeight: 1,
 	})
 	mustNoErr(t, err)
-	if undrained.Draining || undrained.CanaryState != model.EdgeCanaryStateCanary || undrained.CanaryWeight != 1 {
-		t.Fatalf("expected explicit undrain to restore canary, got %+v", undrained)
-	}
+	testkit.Requiref(t, !(undrained.Draining || undrained.CanaryState != model.EdgeCanaryStateCanary || undrained.CanaryWeight != 1), "expected explicit undrain to restore canary, got %+v", undrained)
 }
 
 func TestEdgeNodePassingProbeClearsPreviousError(t *testing.T) {
@@ -144,7 +137,5 @@ func TestEdgeNodePassingProbeClearsPreviousError(t *testing.T) {
 		PublicProbeStatus: model.EdgePublicProbeStatusPassing,
 	})
 	mustNoErr(t, err)
-	if updated.PublicProbeStatus != model.EdgePublicProbeStatusPassing || updated.PublicProbeLastError != "" {
-		t.Fatalf("expected passing probe to clear stale error, got %+v", updated)
-	}
+	testkit.Requiref(t, !(updated.PublicProbeStatus != model.EdgePublicProbeStatusPassing || updated.PublicProbeLastError != ""), "expected passing probe to clear stale error, got %+v", updated)
 }

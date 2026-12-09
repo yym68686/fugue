@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"fugue/internal/declarativerelease"
+	"fugue/internal/testkit"
 	jsonpatch "gopkg.in/evanphx/json-patch.v4"
 )
 
@@ -19,9 +20,7 @@ func retirementFixture(t *testing.T) (declarativerelease.PlanRelease, map[string
 	t.Helper()
 	r := declarativerelease.PlanRelease{ComponentID: "dns-client", ExpectedPreviousPresent: true, Workload: declarativerelease.Workload{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "system", Name: "dns-agent", Container: "dns", FieldManager: "dns-declarative"}}
 	var old map[string]any
-	if err := json.Unmarshal([]byte(`{"apiVersion":"apps/v1","kind":"DaemonSet","metadata":{"name":"dns-agent","namespace":"system"},"spec":{"template":{"spec":{"containers":[{"name":"dns","image":"old","env":[{"name":"KEEP","value":"yes"},{"name":"RETIRED_A","value":"old-a"},{"name":"RETIRED_B","value":"old-b"}]}]}}}}`), &old); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal([]byte(`{"apiVersion":"apps/v1","kind":"DaemonSet","metadata":{"name":"dns-agent","namespace":"system"},"spec":{"template":{"spec":{"containers":[{"name":"dns","image":"old","env":[{"name":"KEEP","value":"yes"},{"name":"RETIRED_A","value":"old-a"},{"name":"RETIRED_B","value":"old-b"}]}]}}}}`), &old))
 	next := deepCopyJSONMap(t, old)
 	c, _, _ := retirementContainer(next, "containers", "dns")
 	c["image"] = "new"
@@ -30,9 +29,7 @@ func retirementFixture(t *testing.T) (declarativerelease.PlanRelease, map[string
 		return mustJSON(t, map[string]any{"apiVersion": "release.fugue.dev/v2", "kind": "ComponentResourceSet", "items": []any{item}})
 	}
 	cluster := &kubectlCluster{}
-	if err := cluster.BindManifestTransition(r, set(next), set(old)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, cluster.BindManifestTransition(r, set(next), set(old)))
 	return r, old, next, cluster
 }
 func retirementLive(t *testing.T, r declarativerelease.PlanRelease, old map[string]any) map[string]any {
@@ -61,29 +58,17 @@ func TestEnvironmentRetirementPatchAndRollbackAreManifestBound(t *testing.T) {
 	live := retirementLive(t, r, old)
 	desired := bindRetirementCAS(t, next, live)
 	retired := cluster.envRetirements[retirementResourceKey(desired)]
-	if len(retired) != 2 {
-		t.Fatal("forward deletion authority", retired)
-	}
+	testkit.Require(t, len(retired) == 2, "forward deletion authority", retired)
 	patch, expected, err := retirementPatch(desired, live, r.Workload.FieldManager, retired)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	p, err := jsonpatch.DecodePatch(mustJSON(t, patch))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	actual, err := p.Apply(mustJSON(t, live))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	got, err := decodeJSONObject(actual)
-	if err != nil || digestJSON(got) != digestJSON(expected) {
-		t.Fatal("patch changed more than retired entries", err)
-	}
+	testkit.Require(t, !(err != nil || digestJSON(got) != digestJSON(expected)), "patch changed more than retired entries", err)
 	c, _, _ := retirementContainer(got, "containers", "dns")
-	if c["image"] != "old" || len(anySlice(c["env"])) != 1 {
-		t.Fatal("retirement applied target fields early")
-	}
+	testkit.Require(t, !(c["image"] != "old" || len(anySlice(c["env"])) != 1), "retirement applied target fields early")
 	for _, field := range []string{"uid", "resourceVersion"} {
 		changed := deepCopyJSONMap(t, live)
 		mapField(changed, "metadata")[field] = "999"
@@ -105,15 +90,11 @@ func TestEnvironmentRetirementPatchAndRollbackAreManifestBound(t *testing.T) {
 		}
 	}
 	reverse := cluster.envRetirements[retirementResourceKey(old)]
-	if len(reverse) != 1 || reverse[0].Entry["name"] != "NEW" {
-		t.Fatal("rollback lacks exact inverse authority", reverse)
-	}
+	testkit.Require(t, !(len(reverse) != 1 || reverse[0].Entry["name"] != "NEW"), "rollback lacks exact inverse authority", reverse)
 	changed := deepCopyJSONMap(t, next)
 	c, _, _ = retirementContainer(changed, "containers", "dns")
 	c["image"] = "unreviewed"
-	if len(cluster.envRetirements[retirementResourceKey(changed)]) != 0 {
-		t.Fatal("altered target inherited retirement authority")
-	}
+	testkit.Require(t, len(cluster.envRetirements[retirementResourceKey(changed)]) == 0, "altered target inherited retirement authority")
 }
 
 func TestCommittedEnvironmentRetirementRequiresBoundLiveTarget(t *testing.T) {
@@ -155,21 +136,15 @@ func TestCommittedEnvironmentRetirementRequiresBoundLiveTarget(t *testing.T) {
 			calls := 0
 			cluster := &kubectlCluster{readAttempts: 1, readCommand: func(_ context.Context, _ []byte, _ string, args ...string) ([]byte, error) {
 				calls++
-				if len(args) < 3 || args[0] != "get" || args[1] != "deployment" || args[2] != id.Name {
-					t.Fatalf("unexpected recovery command: %v", args)
-				}
+				testkit.Requiref(t, !(len(args) < 3 || args[0] != "get" || args[1] != "deployment" || args[2] != id.Name), "unexpected recovery command: %v", args)
 				if scenario == "read failure" {
 					return nil, errors.New("unavailable")
 				}
 				return mustJSON(t, live), nil
 			}}
 			err := cluster.VerifyCommittedEnvironmentRetirement(t.Context(), r, final, set(next), set(old))
-			if (err == nil) != (scenario == "retired") {
-				t.Fatalf("unexpected retirement verification result: %v", err)
-			}
-			if scenario == "retired" && calls != 1 {
-				t.Fatalf("expected one read, got %d", calls)
-			}
+			testkit.Requiref(t, (err == nil) == (scenario == "retired"), "unexpected retirement verification result: %v", err)
+			testkit.Requiref(t, !(scenario == "retired" && calls != 1), "expected one read, got %d", calls)
 		})
 	}
 }
@@ -219,15 +194,11 @@ func TestEnvironmentRetirementStatusUpdateBeforeScalarTransferKeepsCASBound(t *t
 			set := func(value map[string]any) []byte {
 				return mustJSON(t, map[string]any{"apiVersion": "release.fugue.dev/v2", "kind": "ComponentResourceSet", "items": []any{value}})
 			}
-			if err := cluster.BindManifestTransition(release, set(next), set(old)); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, cluster.BindManifestTransition(release, set(next), set(old)))
 			live := retirementLive(t, release, old)
 			desired := bindRetirementCAS(t, next, live)
 			_, retired, err := retirementPatch(desired, live, release.Workload.FieldManager, cluster.envRetirements[retirementResourceKey(desired)])
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			mapField(retired, "metadata")["resourceVersion"], mapField(retired, "metadata")["generation"] = "42", json.Number("8")
 			statusUpdate := deepCopyJSONMap(t, retired)
 			mapField(statusUpdate, "metadata")["resourceVersion"] = "43"
@@ -253,9 +224,7 @@ func TestEnvironmentRetirementStatusUpdateBeforeScalarTransferKeepsCASBound(t *t
 			directory := t.TempDir()
 			t.Setenv("RETIRE_SEQUENCE_DIR", directory)
 			for filename, value := range map[string]map[string]any{"live": live, "retired": retired, "status": statusUpdate, "transferred": transferred} {
-				if err := os.WriteFile(filepath.Join(directory, filename), mustJSON(t, value), 0600); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, os.WriteFile(filepath.Join(directory, filename), mustJSON(t, value), 0600))
 			}
 			program := `#!/bin/sh
 set -eu
@@ -277,32 +246,22 @@ apply)
 esac
 `
 			binary := filepath.Join(directory, "kubectl")
-			if err := os.WriteFile(binary, []byte(program), 0700); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, os.WriteFile(binary, []byte(program), 0700))
 			cluster.kubectl, cluster.timeout = binary, time.Second
 			identity := declarativerelease.ResourceIdentity{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "system", Name: "dns-agent"}
 			err = cluster.applyResourceWithOwnershipConvergence(context.Background(), release, identity, desired, mustJSON(t, desired), false)
 			if drift {
-				if err == nil {
-					t.Fatal("foreign spec edit accepted as status-only RV movement")
-				}
+				testkit.Require(t, err != nil, "foreign spec edit accepted as status-only RV movement")
 				if _, err := os.Stat(filepath.Join(directory, "patch-two")); !os.IsNotExist(err) {
 					t.Fatal("ownership mutation occurred after foreign spec drift")
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			raw, err := os.ReadFile(filepath.Join(directory, "applied"))
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			applied, err := decodeJSONObject(raw)
-			if err != nil || mapField(applied, "metadata")["uid"] != "uid-one" || mapField(applied, "metadata")["resourceVersion"] != "44" {
-				t.Fatal("final SSA was not bound to exact post-transfer identity", err)
-			}
+			testkit.Require(t, !(err != nil || mapField(applied, "metadata")["uid"] != "uid-one" || mapField(applied, "metadata")["resourceVersion"] != "44"), "final SSA was not bound to exact post-transfer identity", err)
 		})
 	}
 }
@@ -314,9 +273,7 @@ func TestEnvironmentRetirementDryRunDoesNotWriteAndApplyRebindsOnlyReviewedChang
 			live := retirementLive(t, r, old)
 			desired := bindRetirementCAS(t, next, live)
 			_, fresh, err := retirementPatch(desired, live, r.Workload.FieldManager, cluster.envRetirements[retirementResourceKey(desired)])
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			if scenario != "dry-run" {
 				m := mapField(fresh, "metadata")
 				m["resourceVersion"], m["generation"] = "42", json.Number("8")
@@ -345,32 +302,22 @@ case "$1" in
  *) exit 43;;
 esac
 `
-			if err := os.WriteFile(script, []byte(program), 0700); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, os.WriteFile(script, []byte(program), 0700))
 			cluster.kubectl, cluster.timeout = script, time.Second
 			id := declarativerelease.ResourceIdentity{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "system", Name: "dns-agent"}
 			output, _, _, err := cluster.retireEnvironment(context.Background(), r, id, desired, mustJSON(t, desired), scenario == "dry-run")
 			if scenario == "response-loss" || scenario == "extra-change" || scenario == "wrong-generation" {
-				if err == nil {
-					t.Fatal("unproven patch accepted")
-				}
+				testkit.Require(t, err != nil, "unproven patch accepted")
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			rv := "42"
 			if scenario == "dry-run" {
 				rv = "41"
 			}
-			if mapField(output, "metadata")["resourceVersion"] != rv {
-				t.Fatal("incorrect rebind")
-			}
+			testkit.Require(t, mapField(output, "metadata")["resourceVersion"] == rv, "incorrect rebind")
 			calls, _ := os.ReadFile(log)
-			if strings.Contains(string(calls), "--dry-run=server") != (scenario == "dry-run") {
-				t.Fatal("dry-run mutated cluster")
-			}
+			testkit.Require(t, strings.Contains(string(calls), "--dry-run=server") == (scenario == "dry-run"), "dry-run mutated cluster")
 		})
 	}
 }
@@ -391,9 +338,7 @@ func TestCompletedRetirementReplayRequiresExactAppliedDeclaration(t *testing.T) 
 	mapField(live, "metadata")["resourceVersion"] = "55"
 	retired := cluster.envRetirements[retirementResourceKey(desired)]
 	rebound, complete := completedRetirementReplay(desired, live, retired)
-	if !complete || mapField(rebound, "metadata")["resourceVersion"] != "55" || mapField(desired, "metadata")["resourceVersion"] != "41" {
-		t.Fatal("restaging did not preserve immutable desired state and bind applied live state")
-	}
+	testkit.Require(t, !(!complete || mapField(rebound, "metadata")["resourceVersion"] != "55" || mapField(desired, "metadata")["resourceVersion"] != "41"), "restaging did not preserve immutable desired state and bind applied live state")
 	for _, scenario := range []string{"recreated", "image drift", "retirement incomplete", "desired missing", "duplicate environment"} {
 		t.Run(scenario, func(t *testing.T) {
 			changed := deepCopyJSONMap(t, live)
@@ -428,9 +373,7 @@ func TestEnvironmentRetirementLeavesReferenceChangesToOrdinarySSA(t *testing.T) 
 		t.Fatal("normal reference addition was blocked", err)
 	}
 	reverse := cluster.envRetirements[retirementResourceKey(old)]
-	if len(reverse) != 1 || reverse[0].Entry["name"] != "NEW" {
-		t.Fatal("reference deletion entered literal retirement bridge")
-	}
+	testkit.Require(t, !(len(reverse) != 1 || reverse[0].Entry["name"] != "NEW"), "reference deletion entered literal retirement bridge")
 }
 
 func TestEnvironmentRetirementAcceptsOnlyKubernetesEmptyStringDefault(t *testing.T) {
@@ -464,9 +407,7 @@ func TestEnvironmentRetirementApplyRetriesOnlyObservationCASUpdates(t *testing.T
 			live := retirementLive(t, r, old)
 			desired := bindRetirementCAS(t, next, live)
 			_, patched, err := retirementPatch(desired, live, r.Workload.FieldManager, cluster.envRetirements[retirementResourceKey(desired)])
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			mapField(patched, "metadata")["resourceVersion"] = "42"
 			mapField(patched, "metadata")["generation"] = json.Number("8")
 			latest := deepCopyJSONMap(t, patched)
@@ -487,9 +428,7 @@ func TestEnvironmentRetirementApplyRetriesOnlyObservationCASUpdates(t *testing.T
 			t.Setenv("RETIRE_APPLY_DIR", d)
 			t.Setenv("RETIRE_APPLY_MODE", scenario)
 			for n, v := range map[string]map[string]any{"live": live, "patched": patched, "latest": latest} {
-				if err := os.WriteFile(filepath.Join(d, n), mustJSON(t, v), 0600); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, os.WriteFile(filepath.Join(d, n), mustJSON(t, v), 0600))
 			}
 			program := `#!/bin/sh
 set -eu
@@ -510,37 +449,23 @@ case "$1" in
  *) exit 43;;
 esac
 `
-			if err := os.WriteFile(script, []byte(program), 0700); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, os.WriteFile(script, []byte(program), 0700))
 			cluster.kubectl, cluster.timeout = script, time.Second
 			id := declarativerelease.ResourceIdentity{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "system", Name: "dns-agent"}
 			err = cluster.applyResourceWithOwnershipConvergence(context.Background(), r, id, desired, mustJSON(t, desired), false)
 			countRaw, _ := os.ReadFile(filepath.Join(d, "apply-count"))
 			count := string(countRaw)
 			if scenario == "status-only" {
-				if err != nil || count != "2" {
-					t.Fatal("safe status race not retried", count, err)
-				}
+				testkit.Require(t, !(err != nil || count != "2"), "safe status race not retried", count, err)
 				raw, _ := os.ReadFile(filepath.Join(d, "request-2"))
 				retry, _ := decodeJSONObject(raw)
-				if mapField(retry, "metadata")["resourceVersion"] != "43" {
-					t.Fatal("retry CAS not refreshed")
-				}
+				testkit.Require(t, mapField(retry, "metadata")["resourceVersion"] == "43", "retry CAS not refreshed")
 				c, _, _ := retirementContainer(retry, "containers", "dns")
-				if c["image"] != "new" {
-					t.Fatal("retry lost reviewed target")
-				}
+				testkit.Require(t, c["image"] == "new", "retry lost reviewed target")
 			} else {
-				if err == nil {
-					t.Fatal("unsafe race accepted")
-				}
-				if scenario != "exhausted" && count != "1" {
-					t.Fatal("spec drift retried", count)
-				}
-				if scenario == "exhausted" && !strings.Contains(err.Error(), "object has been modified") {
-					t.Fatal("original conflict lost", err)
-				}
+				testkit.Require(t, err != nil, "unsafe race accepted")
+				testkit.Require(t, !(scenario != "exhausted" && count != "1"), "spec drift retried", count)
+				testkit.Require(t, !(scenario == "exhausted" && !strings.Contains(err.Error(), "object has been modified")), "original conflict lost", err)
 			}
 		})
 	}

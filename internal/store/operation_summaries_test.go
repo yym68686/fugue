@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -68,18 +69,14 @@ func TestListOperationSummariesOmitsDesiredState(t *testing.T) {
 
 	summaries, err := s.ListOperationSummariesByApp(tenant.ID, false, app.ID)
 	mustNoErr(t, err)
-	if len(summaries) != 1 || summaries[0].ID != op.ID {
-		t.Fatalf("unexpected summaries: %+v", summaries)
-	}
+	testkit.Requiref(t, !(len(summaries) != 1 || summaries[0].ID != op.ID), "unexpected summaries: %+v", summaries)
 	if summaries[0].DesiredSpec != nil || summaries[0].ConfigBaseSpec != nil || summaries[0].DesiredSource != nil || summaries[0].DesiredOriginSource != nil {
 		t.Fatalf("expected desired state to be omitted from summary, got %+v", summaries[0])
 	}
 
 	fullOps, err := s.ListOperationsByApp(tenant.ID, false, app.ID)
 	mustNoErr(t, err)
-	if len(fullOps) != 1 || fullOps[0].DesiredSpec == nil || fullOps[0].DesiredSource == nil {
-		t.Fatalf("expected full operation list to keep desired state, got %+v", fullOps)
-	}
+	testkit.Requiref(t, !(len(fullOps) != 1 || fullOps[0].DesiredSpec == nil || fullOps[0].DesiredSource == nil), "expected full operation list to keep desired state, got %+v", fullOps)
 }
 
 func TestPGListOperationSummariesByAppDoesNotSelectDesiredJSON(t *testing.T) {
@@ -149,9 +146,7 @@ ORDER BY o.created_at ASC, o.id ASC`)).
 
 	ops, err := s.ListOperationSummariesByApp("tenant_123", false, "app_123")
 	mustNoErr(t, err)
-	if len(ops) != 1 {
-		t.Fatalf("expected one operation summary, got %+v", ops)
-	}
+	testkit.Requiref(t, len(ops) == 1, "expected one operation summary, got %+v", ops)
 	if ops[0].DesiredSpec != nil || ops[0].DesiredSource != nil || ops[0].DesiredOriginSource != nil {
 		t.Fatalf("expected desired state to be omitted from summary, got %+v", ops[0])
 	}

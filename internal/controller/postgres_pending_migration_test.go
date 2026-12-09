@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -60,18 +61,14 @@ func TestRecoverUnboundPostgresMigrationReplicasProtectsDataAndObjectIdentity(t 
 					}
 					if strings.Contains(r.URL.Path, "/persistentvolumeclaims/") {
 						deletes = append(deletes, "claim")
-						if body.Preconditions["uid"] != "claim-id" || body.Preconditions["resourceVersion"] != "12" {
-							t.Errorf("unsafe claim deletion: %#v", body)
-						}
+						testkit.Checkf(t, !(body.Preconditions["uid"] != "claim-id" || body.Preconditions["resourceVersion"] != "12"), "unsafe claim deletion: %#v", body)
 						if tc.conflict {
 							http.Error(w, "changed", http.StatusConflict)
 							return
 						}
 					} else {
 						deletes = append(deletes, "job")
-						if body.Preconditions["uid"] != "job-id" {
-							t.Errorf("unsafe job deletion: %#v", body)
-						}
+						testkit.Checkf(t, body.Preconditions["uid"] == "job-id", "unsafe job deletion: %#v", body)
 					}
 					json.NewEncoder(w).Encode(map[string]any{})
 				default:
@@ -90,9 +87,7 @@ func TestRecoverUnboundPostgresMigrationReplicasProtectsDataAndObjectIdentity(t 
 			}
 			err := recoverUnboundPostgresMigrationReplicas(context.Background(), client, "tenant-demo", "sample-db", cluster, managedPostgresStorageTarget{StorageClassName: "target-storage", StorageSize: "1Gi"})
 			mustNoErr(t, err)
-			if !reflect.DeepEqual(deletes, tc.want) {
-				t.Fatalf("deletes %v, want %v", deletes, tc.want)
-			}
+			testkit.Requiref(t, reflect.DeepEqual(deletes, tc.want), "deletes %v, want %v", deletes, tc.want)
 		})
 	}
 }

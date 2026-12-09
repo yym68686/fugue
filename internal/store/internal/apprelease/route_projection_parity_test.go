@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
 )
 
@@ -15,27 +16,17 @@ import (
 // not a Go approximation. Requires only an isolated PostgreSQL database.
 func TestRouteReleaseProjectionPostgresParity(t *testing.T) {
 	db, err := sql.Open("pgx", testpostgres.Database(t, ""))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	for _, input := range []string{`null`, `{}`, `{"image":"image","runtime_id":"runtime","replicas":1,"ports":[80],"env":{"secret":"never-export"},"command":["never-export"],"files":[{"content":"never-export"}]}`,
 		`{"image":"image","runtime_id":"runtime","replicas":3,"ports":[443],"network_mode":"internal","workload_generation":"generation","continuity":{"zero_downtime":{"enabled":true,"mode":"safe","strategy":"never-export"}},"ssh":{},"workspace":{},"persistent_storage":{},"data":{},"failover":{},"node_loss":{},"volume_replication":{},"postgres":{}}`,
 		`{"workspace":null,"continuity":{"zero_downtime":null}}`} {
 		var raw []byte
-		if err := db.QueryRowContext(t.Context(), "SELECT "+routeBusinessReleaseSpecSQL+" FROM (SELECT $1::jsonb AS spec_snapshot_json) AS fixture", input).Scan(&raw); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, db.QueryRowContext(t.Context(), "SELECT "+routeBusinessReleaseSpecSQL+" FROM (SELECT $1::jsonb AS spec_snapshot_json) AS fixture", input).Scan(&raw))
 		var spec, got *model.AppSpec
-		if err := json.Unmarshal([]byte(input), &spec); err != nil {
-			t.Fatal(err)
-		}
-		if err := json.Unmarshal(raw, &got); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, json.Unmarshal([]byte(input), &spec))
+		testkit.NoErr(t, json.Unmarshal(raw, &got))
 		want := RouteSpec(spec)
-		if !reflect.DeepEqual(got, want) || !reflect.DeepEqual(RouteSpec(got), want) || strings.Contains(string(raw), "never-export") {
-			t.Fatalf("projection mismatch: %s", raw)
-		}
+		testkit.Requiref(t, !(!reflect.DeepEqual(got, want) || !reflect.DeepEqual(RouteSpec(got), want) || strings.Contains(string(raw), "never-export")), "projection mismatch: %s", raw)
 	}
 }

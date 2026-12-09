@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestImageCandidateOperationsConfigOnlyExcludesConfiguration(t *testing.T) {
@@ -41,9 +42,7 @@ func TestImageCandidateOperationsConfigOnlyExcludesConfiguration(t *testing.T) {
 		t.Helper()
 		var oversized, configKeys int
 		mustNoErr(t, s.db.QueryRow(`SELECT count(*) FILTER (WHERE octet_length(source::text)>1024),count(*) FILTER (WHERE source ? 'config_base_spec') FROM fugue_image_candidate_operations WHERE app_id=$1`, app.ID).Scan(&oversized, &configKeys))
-		if oversized != 0 || configKeys != 0 {
-			t.Fatalf("image candidate projection retained deployment configuration: oversized=%d config_keys=%d", oversized, configKeys)
-		}
+		testkit.Requiref(t, !(oversized != 0 || configKeys != 0), "image candidate projection retained deployment configuration: oversized=%d config_keys=%d", oversized, configKeys)
 		all, err := s.ListImageOperationsByApps(tenant.ID, false, []string{app.ID})
 		mustNoErr(t, err)
 		sort.Slice(all[app.ID], func(i, j int) bool { return all[app.ID][i].CreatedAt.Before(all[app.ID][j].CreatedAt) })
@@ -56,9 +55,7 @@ func TestImageCandidateOperationsConfigOnlyExcludesConfiguration(t *testing.T) {
 		for _, op := range got[app.ID] {
 			foundCompleted = foundCompleted || op.ID == ids[2] && op.Status == model.OperationStatusCompleted
 		}
-		if !foundCompleted {
-			t.Fatal("latest completed provenance disappeared between incomplete attempts")
-		}
+		testkit.Require(t, foundCompleted, "latest completed provenance disappeared between incomplete attempts")
 		var sourceBytes int
 		if err := s.db.QueryRow(`SELECT octet_length(desired_source_json->'config_base_spec'->'env'->>'PAYLOAD') FROM fugue_operations WHERE id=$1`, ids[0]).Scan(&sourceBytes); err != nil || sourceBytes != 1<<20 {
 			t.Fatalf("authoritative configuration changed: bytes=%d err=%v", sourceBytes, err)
@@ -76,9 +73,7 @@ func TestImageCandidateOperationsConfigOnlyExcludesConfiguration(t *testing.T) {
 			backfill = statement
 		}
 	}
-	if backfill == "" {
-		t.Fatal("candidate projection bootstrap backfill missing")
-	}
+	testkit.Require(t, backfill != "", "candidate projection bootstrap backfill missing")
 	for i := 0; i < 2; i++ {
 		if _, err := s.db.Exec(backfill); err != nil {
 			t.Fatal(err)
@@ -100,7 +95,5 @@ func TestImageCandidateCompactionRetainsLatestCompletedProvenance(t *testing.T) 
 	}
 	got := CompactImageCandidateOperations(ops)
 	want := []model.Operation{ops[0], ops[2], ops[3]}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("last completed provenance lost: got=%+v want=%+v", got, want)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(got, want), "last completed provenance lost: got=%+v want=%+v", got, want)
 }

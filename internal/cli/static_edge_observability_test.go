@@ -13,6 +13,7 @@ import (
 
 	c "fugue/internal/staticedgecontract"
 	o "fugue/internal/staticedgeobserve"
+	"fugue/internal/testkit"
 )
 
 func TestStaticEdgeObservationTransportOverrideIncludesPeers(t *testing.T) {
@@ -65,9 +66,7 @@ func TestStaticEdgeObservationTransportOverrideIncludesPeers(t *testing.T) {
 		t.Fatalf("missing peer evidence: %v, %s", err, out.String())
 	}
 	saved, err := loadStaticEdgeContext(peer.Name)
-	if err != nil || saved.Transport != "ssh" {
-		t.Fatal("one-command transport override persisted into context", err)
-	}
+	testkit.Require(t, !(err != nil || saved.Transport != "ssh"), "one-command transport override persisted into context", err)
 }
 
 func TestStaticEdgeExportReceiptCountsAllSavedPeerRecords(t *testing.T) {
@@ -116,9 +115,7 @@ func TestStaticEdgeExportReceiptCountsAllSavedPeerRecords(t *testing.T) {
 	var saved struct {
 		Results []o.Result `json:"results"`
 	}
-	if err = json.Unmarshal(raw, &saved); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(raw, &saved))
 	count := 0
 	for _, result := range saved.Results {
 		count += len(result.Records)

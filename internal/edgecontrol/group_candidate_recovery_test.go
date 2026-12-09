@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -48,9 +49,7 @@ func TestGroupCandidateRecoveryFencesOnlyExplicitFailedCandidate(t *testing.T) {
 		t.Fatalf("refresh published LKG: result=%+v err=%v", result, err)
 	}
 	authority, err = store.ReadGroupAuthority(context.Background(), groupID)
-	if err != nil || candidate.Epoch > authority.Published.PublicationSequence {
-		t.Fatalf("fixture candidate was not superseded by the refreshed publication: candidate=%+v authority=%+v err=%v", candidate, authority, err)
-	}
+	testkit.Requiref(t, !(err != nil || candidate.Epoch > authority.Published.PublicationSequence), "fixture candidate was not superseded by the refreshed publication: candidate=%+v authority=%+v err=%v", candidate, authority, err)
 	requestAuthoritySequence := authority.LedgerHead.Sequence
 	failed := GroupAuthorityLedgerEntry{Schema: GroupAuthorityLedgerSchemaV1, GroupID: groupID, Status: GroupAuthorityStatusFailed,
 		CandidateLedgerSequence: authority.Published.CandidateLedgerSequence, RouteIntentGeneration: "candidate-recovery-audit-tail",
@@ -89,9 +88,7 @@ func TestGroupCandidateRecoveryFencesOnlyExplicitFailedCandidate(t *testing.T) {
 		t.Fatalf("candidate pointer remains after fence: exists=%t err=%v", exists, err)
 	}
 	current, err := store.ReadGroupAuthority(context.Background(), groupID)
-	if err != nil || current.Published.Digest != authority.Published.Digest || current.Published.RecoveryEpoch != authority.Published.RecoveryEpoch {
-		t.Fatalf("fence changed published authority: current=%+v err=%v", current, err)
-	}
+	testkit.Requiref(t, !(err != nil || current.Published.Digest != authority.Published.Digest || current.Published.RecoveryEpoch != authority.Published.RecoveryEpoch), "fence changed published authority: current=%+v err=%v", current, err)
 	// A lost fence response is idempotently recoverable from bounded history.
 	replay := httptest.NewRecorder()
 	request.Nonce = strings.Repeat("r", 24)

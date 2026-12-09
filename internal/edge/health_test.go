@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/config"
+	"fugue/internal/testkit"
 )
 
 func TestCaddyRecoveryPreservesRouteHealthDecision(t *testing.T) {
@@ -22,18 +23,14 @@ func TestCaddyRecoveryPreservesRouteHealthDecision(t *testing.T) {
 	service.recordCaddyApply(bundle.Version, len(bundle.Routes), "signature", nil)
 
 	status := service.Status()
-	if status.Healthy || status.Status != "unhealthy" || !status.MaxStaleExceeded || status.CaddyLastError != "" {
-		t.Fatalf("Caddy recovery masked an expired route bundle: %+v", status)
-	}
+	testkit.Requiref(t, !(status.Healthy || status.Status != "unhealthy" || !status.MaxStaleExceeded || status.CaddyLastError != ""), "Caddy recovery masked an expired route bundle: %+v", status)
 
 	service.recordNoCandidate(now)
 	service.recordCaddyApply(bundle.Version, len(bundle.Routes), "signature", errors.New("caddy unavailable"))
 	service.recordCaddyApply(bundle.Version, len(bundle.Routes), "signature", nil)
 	status = service.Status()
-	if !status.Healthy || status.Status != "degraded" || !status.MaxStaleExceeded ||
-		status.DegradedReason != "inactive candidate is empty; retaining standby LKG beyond max_stale" {
-		t.Fatalf("Caddy recovery lost the bounded standby decision: %+v", status)
-	}
+	testkit.Requiref(t, !(!status.Healthy || status.Status != "degraded" || !status.MaxStaleExceeded ||
+		status.DegradedReason != "inactive candidate is empty; retaining standby LKG beyond max_stale"), "Caddy recovery lost the bounded standby decision: %+v", status)
 }
 
 func TestEvaluateEdgeRouteHealthModes(t *testing.T) {

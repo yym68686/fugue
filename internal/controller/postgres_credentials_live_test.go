@@ -16,6 +16,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 
+	"fugue/internal/testkit"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 )
@@ -30,15 +31,11 @@ func TestCredentialMigrationLiveCNPG(t *testing.T) {
 	}
 	raw, err := clientcmd.LoadFromFile(configPath)
 	mustNoErr(t, err)
-	if raw.CurrentContext != "kind-fugue-credential-test" {
-		t.Fatal("refusing non-test Kubernetes context")
-	}
+	testkit.Require(t, raw.CurrentContext == "kind-fugue-credential-test", "refusing non-test Kubernetes context")
 	cfg, err := clientcmd.NewDefaultClientConfig(*raw, &clientcmd.ConfigOverrides{}).ClientConfig()
 	mustNoErr(t, err)
 	endpoint, _ := url.Parse(cfg.Host)
-	if endpoint.Hostname() != "127.0.0.1" && endpoint.Hostname() != "localhost" {
-		t.Fatal("refusing non-loopback Kubernetes endpoint")
-	}
+	testkit.Require(t, !(endpoint.Hostname() != "127.0.0.1" && endpoint.Hostname() != "localhost"), "refusing non-loopback Kubernetes endpoint")
 	httpClient, err := rest.HTTPClientFor(cfg)
 	mustNoErr(t, err)
 	c := &kubeClient{baseURL: cfg.Host, client: httpClient, bearerToken: cfg.BearerToken}
@@ -130,14 +127,10 @@ func TestCredentialMigrationLiveCNPG(t *testing.T) {
 		cluster, _, err := c.getRawObject(ctx, cloudNativePGClusterAPIPath(ns, pg.ServiceName))
 		mustNoErr(t, err)
 		bootstrap := normalizeKubeMap(normalizeKubeMap(cluster["spec"])["bootstrap"])
-		if normalizeKubeMap(normalizeKubeMap(bootstrap["initdb"])["secret"])["name"] != pg.CredentialSecretName {
-			t.Fatal("bootstrap credential reference did not move with managed role")
-		}
+		testkit.Require(t, normalizeKubeMap(normalizeKubeMap(bootstrap["initdb"])["secret"])["name"] == pg.CredentialSecretName, "bootstrap credential reference did not move with managed role")
 		pod, _, err := c.getRawObject(ctx, "/api/v1/namespaces/"+ns+"/pods/"+pg.ServiceName+"-1")
 		mustNoErr(t, err)
-		if normalizeKubeMap(pod["metadata"])["uid"] != identities[pg.ServiceName] {
-			t.Fatal("database Pod replaced")
-		}
+		testkit.Require(t, normalizeKubeMap(pod["metadata"])["uid"] == identities[pg.ServiceName], "database Pod replaced")
 		t.Logf("service=%s credential=%s new_connection_ok=true pod_preserved=true sentinel_preserved=true", app.BackingServices[0].ID, pg.CredentialSecretName)
 	}
 	versions := map[string]any{}
@@ -157,9 +150,7 @@ func TestCredentialMigrationLiveCNPG(t *testing.T) {
 	for name, version := range versions {
 		secret, _, err := c.getRawObject(ctx, "/api/v1/namespaces/"+ns+"/secrets/"+name)
 		mustNoErr(t, err)
-		if normalizeKubeMap(secret["metadata"])["resourceVersion"] != version {
-			t.Fatal("no-op changed Secret")
-		}
+		testkit.Require(t, normalizeKubeMap(secret["metadata"])["resourceVersion"] == version, "no-op changed Secret")
 	}
 	legacyPath := "/api/v1/namespaces/" + ns + "/secrets/shared-legacy"
 	legacy, _, err := c.getRawObject(ctx, legacyPath)
@@ -177,9 +168,7 @@ func TestCredentialMigrationLiveCNPG(t *testing.T) {
 			return err == nil && found && managedPostgresCredentialAcknowledged(runtime.ManagedBackingServiceDeployment{CredentialSecretName: pg.CredentialSecretName, CredentialUser: pg.User}, cluster)
 		})
 		out, err := command(pg.ServiceName, pg.Password, "SELECT value FROM credential_sentinel")
-		if err != nil || strings.TrimSpace(string(out)) != "retained" {
-			t.Fatal("old Secret update reverted migrated password", err)
-		}
+		testkit.Require(t, !(err != nil || strings.TrimSpace(string(out)) != "retained"), "old Secret update reverted migrated password", err)
 	}
 	wait("unreferenced legacy Secret retirement", func() bool {
 		mustNoErr(t, c.deleteSecret(ctx, ns, "shared-legacy"))

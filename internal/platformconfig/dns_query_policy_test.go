@@ -2,6 +2,7 @@ package platformconfig
 
 import (
 	"encoding/json"
+	"fugue/internal/testkit"
 	"testing"
 )
 
@@ -20,9 +21,7 @@ func TestDNSQueryPolicyRequiresExplicitBoundedStrategy(t *testing.T) {
 			}
 			raw, _ := json.Marshal(fields)
 			var p DNSQueryPolicy
-			if json.Unmarshal(raw, &p) == nil {
-				t.Fatal("partial query strategy accepted", key, null)
-			}
+			testkit.Require(t, json.Unmarshal(raw, &p) != nil, "partial query strategy accepted", key, null)
 		}
 	}
 	for _, test := range []struct {

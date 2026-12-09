@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
@@ -39,16 +40,12 @@ func TestWatchStopsOnNavigationPauseAndIgnoresOldEvents(t *testing.T) {
 	m.setTarget(Request{Target: Target{Kind: "project", ID: "project-b"}})
 	receiveTarget(t, p.closed)
 	m.Update(watchMsg{epoch: epoch, generation: generation, notice: Notice{Logs: []string{"old tenant data"}}})
-	if len(m.snapshot.Logs) != 0 {
-		t.Fatal("old subscription leaked into new target")
-	}
+	testkit.Require(t, len(m.snapshot.Logs) == 0, "old subscription leaked into new target")
 	receiveTarget(t, p.opened)
 	m.paused = true
 	m.syncWatch()
 	receiveTarget(t, p.closed)
-	if m.watchCancel != nil {
-		t.Fatal("pause retained subscription")
-	}
+	testkit.Require(t, m.watchCancel == nil, "pause retained subscription")
 }
 func TestStreamingLogsPreserveRepeatedTextAndBoundMemory(t *testing.T) {
 	m := New(&testProvider{}, Request{Target: Target{Kind: "app", ID: "app-a"}}, Options{})
@@ -58,12 +55,8 @@ func TestStreamingLogsPreserveRepeatedTextAndBoundMemory(t *testing.T) {
 	if len(m.snapshot.Logs) != maxLogLines {
 		t.Fatalf("buffer = %d", len(m.snapshot.Logs))
 	}
-	if strings.Contains(m.snapshot.Logs[0], "\x1b") || strings.Contains(m.snapshot.Logs[0], "secret") {
-		t.Fatal("unsafe streamed control sequence")
-	}
+	testkit.Require(t, !(strings.Contains(m.snapshot.Logs[0], "\x1b") || strings.Contains(m.snapshot.Logs[0], "secret")), "unsafe streamed control sequence")
 	before := len(m.snapshot.Logs)
 	m.Update(watchMsg{epoch: m.epoch, generation: m.watchGeneration, notice: Notice{Cursor: m.snapshot.LogCursor, Logs: []string{"duplicate cursor"}}})
-	if len(m.snapshot.Logs) != before || m.snapshot.Logs[before-1] == "duplicate cursor" {
-		t.Fatal("cursor replay appended")
-	}
+	testkit.Require(t, !(len(m.snapshot.Logs) != before || m.snapshot.Logs[before-1] == "duplicate cursor"), "cursor replay appended")
 }

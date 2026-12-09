@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestManagedPostgresAutomaticResizeSharesDurablePrimaryBlock(t *testing.T) {
@@ -60,9 +61,7 @@ func TestManagedPostgresAutomaticResizeSharesDurablePrimaryBlock(t *testing.T) {
 		wg.Go(func() {
 			_, result, err := db.CreateAutomaticPostgresResize([]model.Operation{cpu, mem}[i], PostgresResizeProbeDirect, "primary-a",
 				func(context.Context, model.AppPostgresSpec) (string, error) { probes.Add(1); return "", nil })
-			if err != nil && !errors.Is(err, ErrConflict) {
-				t.Error(err)
-			}
+			testkit.Check(t, !(err != nil && !errors.Is(err, ErrConflict)), err)
 			if result.Created {
 				admissions.Add(1)
 			}

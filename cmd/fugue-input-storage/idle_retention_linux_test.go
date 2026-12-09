@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"fugue/internal/testkit"
 	"golang.org/x/sys/unix"
 )
 
@@ -57,9 +58,7 @@ func TestIdleRetentionProcess(t *testing.T) {
 		}
 		out, err := cmd.CombinedOutput()
 		if forged {
-			if err == nil || !strings.Contains(string(out), "idle thread policy unavailable") {
-				t.Fatalf("forged marker accepted or unexpected refusal: %v %q", err, out)
-			}
+			testkit.Requiref(t, !(err == nil || !strings.Contains(string(out), "idle thread policy unavailable")), "forged marker accepted or unexpected refusal: %v %q", err, out)
 			continue
 		}
 		var exit *exec.ExitError
@@ -67,8 +66,6 @@ func TestIdleRetentionProcess(t *testing.T) {
 			t.Log("kernel/seccomp refused idle scheduling; no database access")
 			continue
 		}
-		if err != nil || string(out) != "idle inheritance verified\n" {
-			t.Fatalf("idle subprocess: %v %q", err, out)
-		}
+		testkit.Requiref(t, !(err != nil || string(out) != "idle inheritance verified\n"), "idle subprocess: %v %q", err, out)
 	}
 }

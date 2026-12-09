@@ -1,6 +1,7 @@
 package appsshidentity
 
 import (
+	"fugue/internal/testkit"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -35,13 +36,9 @@ func TestIdentityWritesHaveExplicitOwners(t *testing.T) {
 				return nil
 			}
 			body, err := os.ReadFile(path)
-			if err == nil && write.Match(body) {
-				t.Errorf("%s writes application SSH identity outside its owner", relative)
-			}
+			testkit.Checkf(t, !(err == nil && write.Match(body)), "%s writes application SSH identity outside its owner", relative)
 			return err
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestPeriodicSweepFiltersPolicyAndRuntimeUnderLock(t *testing.T) {
@@ -28,25 +29,17 @@ func TestPeriodicSweepFiltersPolicyAndRuntimeUnderLock(t *testing.T) {
 		Apps:    func() ([]model.App, error) { return apps, nil },
 		Managed: func(app model.App) bool { return app.ID != "external" },
 		Apply: func(app model.App, window, samples int) error {
-			if !held {
-				t.Fatal("applied outside lock")
-			}
+			testkit.Require(t, held, "applied outside lock")
 			applied = append(applied, app.ID)
 			if app.ID == "default" {
-				if window != 0 || samples != 0 {
-					t.Fatal("nil policy must defer to recommendation defaults")
-				}
+				testkit.Require(t, !(window != 0 || samples != 0), "nil policy must defer to recommendation defaults")
 				return errors.New("one app failed")
 			}
-			if window != 24 || samples != 3 {
-				t.Fatalf("custom policy lost: %d hours, %d samples", window, samples)
-			}
+			testkit.Requiref(t, !(window != 24 || samples != 3), "custom policy lost: %d hours, %d samples", window, samples)
 			return nil
 		},
 	})
-	if !slices.Equal(applied, []string{"default", "custom"}) {
-		t.Fatalf("applied to %v", applied)
-	}
+	testkit.Requiref(t, slices.Equal(applied, []string{"default", "custom"}), "applied to %v", applied)
 }
 
 func TestPeriodicSweepDoesNotReadWithoutLock(t *testing.T) {

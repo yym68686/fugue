@@ -11,6 +11,7 @@ import (
 
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -229,12 +230,10 @@ func TestPGDatabaseBackupRejectsAndPersistsExactResizeConflict(t *testing.T) {
 		mock.ExpectCommit()
 
 		observed, err := s.ClaimBackupRun(pending.ID, "backup-worker", now, 2*time.Minute)
-		if !errors.Is(err, ErrManagedPostgresResizeBackupConflict) ||
+		testkit.Requiref(t, !(!errors.Is(err, ErrManagedPostgresResizeBackupConflict) ||
 			observed.Status != model.BackupRunStatusFailed ||
 			observed.ErrorCode != ManagedPostgresResizeBackupConflictCode ||
-			observed.ErrorMessage != ManagedPostgresResizeBackupConflictMessage {
-			t.Fatalf("legacy claim did not persist exact resize conflict: run=%+v err=%v", observed, err)
-		}
+			observed.ErrorMessage != ManagedPostgresResizeBackupConflictMessage), "legacy claim did not persist exact resize conflict: run=%+v err=%v", observed, err)
 		assertBackupSchedulePGExpectations(t, mock)
 	})
 }
@@ -309,11 +308,9 @@ func TestPGCreateBackupRestoreRunUsesAppFenceAndAtomicPlanTransition(t *testing.
 
 		created, err := s.CreateBackupRestoreRun(input)
 		mustNoErr(t, err)
-		if created.ID != input.ID || created.AppID != appID || created.TenantID != tenantID ||
+		testkit.Requiref(t, !(created.ID != input.ID || created.AppID != appID || created.TenantID != tenantID ||
 			created.ArtifactID != plan.ArtifactID || created.Mode != plan.Mode ||
-			created.Status != model.BackupRestoreStatusPlanned {
-			t.Fatalf("restore run did not inherit exact plan identity: %+v", created)
-		}
+			created.Status != model.BackupRestoreStatusPlanned), "restore run did not inherit exact plan identity: %+v", created)
 		assertResizeInterlockPGExpectations(t, mock)
 	})
 }

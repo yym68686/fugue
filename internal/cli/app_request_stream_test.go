@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -22,9 +23,7 @@ func TestRunAppRequestStreamClassifiesPublicHeadersOnlyStall(t *testing.T) {
 		publicAccepts = append(publicAccepts, r.Header.Get("Accept"))
 		publicMu.Unlock()
 
-		if r.URL.Path != "/events" {
-			t.Fatalf("unexpected public request path %s", r.URL.Path)
-		}
+		testkit.Requiref(t, r.URL.Path == "/events", "unexpected public request path %s", r.URL.Path)
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.Header().Set("CF-Cache-Status", "DYNAMIC")
 		flusher, _ := w.(http.Flusher)
@@ -113,19 +112,11 @@ func TestRunAppRequestStreamClassifiesPublicHeadersOnlyStall(t *testing.T) {
 		"app", "request", "stream", "demo", "/events",
 		"--timeout", "150ms",
 	}, &stdout, &stderr)
-	if err == nil {
-		t.Fatal("expected stream diagnosis to fail when public route stalls after headers")
-	}
+	testkit.Require(t, err != nil, "expected stream diagnosis to fail when public route stalls after headers")
 
-	if gotInternalBody.Method != http.MethodGet || gotInternalBody.Path != "/events" {
-		t.Fatalf("unexpected internal request body %+v", gotInternalBody)
-	}
-	if gotInternalBody.MaxChunks != defaultStreamChunkLimit {
-		t.Fatalf("expected default max_chunks %d, got %+v", defaultStreamChunkLimit, gotInternalBody)
-	}
-	if strings.Join(gotInternalBody.Accepts, ",") != "*/*,text/event-stream" {
-		t.Fatalf("unexpected internal accepts %+v", gotInternalBody.Accepts)
-	}
+	testkit.Requiref(t, !(gotInternalBody.Method != http.MethodGet || gotInternalBody.Path != "/events"), "unexpected internal request body %+v", gotInternalBody)
+	testkit.Requiref(t, gotInternalBody.MaxChunks == defaultStreamChunkLimit, "expected default max_chunks %d, got %+v", defaultStreamChunkLimit, gotInternalBody)
+	testkit.Requiref(t, strings.Join(gotInternalBody.Accepts, ",") == "*/*,text/event-stream", "unexpected internal accepts %+v", gotInternalBody.Accepts)
 
 	var result struct {
 		Category string           `json:"category"`
@@ -137,15 +128,9 @@ func TestRunAppRequestStreamClassifiesPublicHeadersOnlyStall(t *testing.T) {
 	if decodeErr := json.Unmarshal(stdout.Bytes(), &result); decodeErr != nil {
 		t.Fatalf("decode stdout json: %v body=%s", decodeErr, stdout.String())
 	}
-	if result.Category != "headers_only_stall" {
-		t.Fatalf("expected headers_only_stall category, got %+v", result)
-	}
-	if result.Layer != "external_cdn" {
-		t.Fatalf("expected external_cdn layer, got %+v", result)
-	}
-	if !strings.Contains(result.Summary, "public route returned 200-style headers") {
-		t.Fatalf("expected public headers-only summary, got %+v", result)
-	}
+	testkit.Requiref(t, result.Category == "headers_only_stall", "expected headers_only_stall category, got %+v", result)
+	testkit.Requiref(t, result.Layer == "external_cdn", "expected external_cdn layer, got %+v", result)
+	testkit.Requiref(t, strings.Contains(result.Summary, "public route returned 200-style headers"), "expected public headers-only summary, got %+v", result)
 	if len(result.Probes) != 4 {
 		t.Fatalf("expected 4 probes, got %+v", result.Probes)
 	}
@@ -162,7 +147,5 @@ func TestRunAppRequestStreamClassifiesPublicHeadersOnlyStall(t *testing.T) {
 
 	publicMu.Lock()
 	defer publicMu.Unlock()
-	if strings.Join(publicAccepts, ",") != "*/*,text/event-stream" {
-		t.Fatalf("unexpected public accepts %+v", publicAccepts)
-	}
+	testkit.Requiref(t, strings.Join(publicAccepts, ",") == "*/*,text/event-stream", "unexpected public accepts %+v", publicAccepts)
 }

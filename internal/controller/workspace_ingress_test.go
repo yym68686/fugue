@@ -12,6 +12,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 
+	"fugue/internal/testkit"
 	networkingv1 "k8s.io/api/networking/v1"
 )
 
@@ -73,9 +74,7 @@ func TestWorkspaceApplicationIngress(t *testing.T) {
 	}
 	reconcile()
 	reconcile()
-	if writes != 1 || !workspaceAppIngressOwned(latest, owner, app) || objectMapField(latest, "metadata")["name"] != policyName {
-		t.Fatalf("expected a single owned policy: writes=%d policy=%#v", writes, latest)
-	}
+	testkit.Requiref(t, !(writes != 1 || !workspaceAppIngressOwned(latest, owner, app) || objectMapField(latest, "metadata")["name"] != policyName), "expected a single owned policy: writes=%d policy=%#v", writes, latest)
 	var policy networkingv1.NetworkPolicy
 	wire, _ := json.Marshal(latest)
 	mustNoErr(t, json.Unmarshal(wire, &policy))
@@ -83,20 +82,14 @@ func TestWorkspaceApplicationIngress(t *testing.T) {
 		t.Fatalf("expected platform and workspace ingress, got %#v", policy.Spec.Ingress)
 	}
 	platform := policy.Spec.Ingress[0].From[0]
-	if platform.NamespaceSelector == nil || platform.NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] != controlNamespace {
-		t.Fatalf("expected the configured control plane namespace, got %#v", platform)
-	}
+	testkit.Requiref(t, !(platform.NamespaceSelector == nil || platform.NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] != controlNamespace), "expected the configured control plane namespace, got %#v", platform)
 	workspace := policy.Spec.Ingress[1]
 	peer := workspace.From[0]
-	if peer.NamespaceSelector != nil || peer.PodSelector == nil || peer.PodSelector.MatchLabels[runtime.FugueLabelTenantID] != app.TenantID || len(workspace.Ports) != 1 || workspace.Ports[0].Port.IntVal != 8080 {
-		t.Fatalf("expected only same-workspace apps on the declared port, got %#v", workspace)
-	}
+	testkit.Requiref(t, !(peer.NamespaceSelector != nil || peer.PodSelector == nil || peer.PodSelector.MatchLabels[runtime.FugueLabelTenantID] != app.TenantID || len(workspace.Ports) != 1 || workspace.Ports[0].Port.IntVal != 8080), "expected only same-workspace apps on the declared port, got %#v", workspace)
 	app.Spec.NetworkPolicy = &model.AppNetworkPolicySpec{Ingress: &model.AppNetworkPolicyDirectionSpec{Mode: model.AppNetworkPolicyModeRestricted}}
 	reconcile()
 	reconcile()
-	if writes != 2 || objectMapField(latest, "spec")["ingress"] != nil {
-		t.Fatalf("expected the default grants to be removed for restricted ingress: %#v", latest)
-	}
+	testkit.Requiref(t, !(writes != 2 || objectMapField(latest, "spec")["ingress"] != nil), "expected the default grants to be removed for restricted ingress: %#v", latest)
 	managed.Metadata.UID = "replacement-app-uid"
 	if err := service.reconcileWorkspaceAppIngress(context.Background(), client, namespace, managed, app); err == nil || writes != 2 {
 		t.Fatalf("expected a foreign policy to be left untouched: writes=%d error=%v", writes, err)

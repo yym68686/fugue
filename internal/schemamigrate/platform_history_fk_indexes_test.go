@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -19,14 +20,10 @@ func TestPlatformHistoryFKIndexesPostgres(t *testing.T) {
 		t.Skip("set FUGUE_HISTORY_FK_INDEX_TEST_DATABASE_URL to a disposable loopback database")
 	}
 	u, err := url.Parse(dsn)
-	if err != nil || u.Scheme != "postgres" || u.Hostname() != "127.0.0.1" ||
-		!strings.HasPrefix(u.Path, "/fugue_test_history_fk_index") {
-		t.Fatal("requires a disposable loopback fugue_test_history_fk_index database")
-	}
+	testkit.Require(t, !(err != nil || u.Scheme != "postgres" || u.Hostname() != "127.0.0.1" ||
+		!strings.HasPrefix(u.Path, "/fugue_test_history_fk_index")), "requires a disposable loopback fugue_test_history_fk_index database")
 	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer db.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -56,15 +53,11 @@ ANALYZE fugue_platform_release_messages;`)
 	defer func() {
 		_, err := db.Exec(`DROP TABLE fugue_platform_release_messages, fugue_platform_lkg_snapshot_history,
  fugue_platform_artifacts, fugue_platform_artifact_contents`)
-		if err != nil {
-			t.Error(err)
-		}
+		testkit.Check(t, err == nil, err)
 	}()
 
 	writer, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer writer.Rollback()
 	if _, err := writer.ExecContext(ctx, `UPDATE fugue_platform_artifacts SET content_ref_hash=NULL WHERE id='inline'`); err != nil {
 		t.Fatal(err)
@@ -81,40 +74,28 @@ ANALYZE fugue_platform_release_messages;`)
 	if err := <-done; err == nil {
 		t.Fatal("canceled index build unexpectedly succeeded")
 	}
-	if err := writer.Rollback(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, writer.Rollback())
 	if ready, exists, err := inspectPlatformHistoryFKIndex(ctx, db, platformHistoryFKIndexes[0]); err != nil || ready || !exists {
 		t.Fatalf("expected incomplete matching index: ready=%v exists=%v err=%v", ready, exists, err)
 	}
-	if err := MigratePlatformHistoryFKIndexes(ctx, dsn); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, MigratePlatformHistoryFKIndexes(ctx, dsn))
 	oid := func(name string) (result int64) {
 		t.Helper()
-		if err := db.QueryRowContext(ctx, `SELECT to_regclass($1)::oid`, "public."+name).Scan(&result); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, db.QueryRowContext(ctx, `SELECT to_regclass($1)::oid`, "public."+name).Scan(&result))
 		return result
 	}
 	oids := make(map[string]int64)
 	for _, index := range platformHistoryFKIndexes {
 		oids[index.name] = oid(index.name)
 	}
-	if err := MigratePlatformHistoryFKIndexes(ctx, dsn); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, MigratePlatformHistoryFKIndexes(ctx, dsn))
 	for _, index := range platformHistoryFKIndexes {
-		if oid(index.name) != oids[index.name] {
-			t.Fatalf("idempotent migration rebuilt %s", index.name)
-		}
+		testkit.Requiref(t, oid(index.name) == oids[index.name], "idempotent migration rebuilt %s", index.name)
 		var plan string
 		// This is the equality/row lock used by the FK restrict check.
 		q := "EXPLAIN SELECT 1 FROM ONLY public." + index.table + " WHERE " + index.column + " = 'absent' FOR KEY SHARE"
 		rows, err := db.QueryContext(ctx, q)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		for rows.Next() {
 			var line string
 			if err := rows.Scan(&line); err != nil {
@@ -128,9 +109,7 @@ ANALYZE fugue_platform_release_messages;`)
 			t.Fatal(err)
 		}
 		rows.Close()
-		if !strings.Contains(plan, index.name) {
-			t.Fatalf("FK lookup did not use %s: %s", index.name, plan)
-		}
+		testkit.Requiref(t, strings.Contains(plan, index.name), "FK lookup did not use %s: %s", index.name, plan)
 	}
 	for _, query := range []string{
 		`DELETE FROM fugue_platform_artifact_contents WHERE content_hash='body-1'`,
@@ -138,9 +117,7 @@ ANALYZE fugue_platform_release_messages;`)
 	} {
 		_, err := db.ExecContext(ctx, query)
 		var pgErr *pgconn.PgError
-		if !errors.As(err, &pgErr) || pgErr.Code != "23503" {
-			t.Fatalf("foreign-key protection not preserved: %v", err)
-		}
+		testkit.Requiref(t, !(!errors.As(err, &pgErr) || pgErr.Code != "23503"), "foreign-key protection not preserved: %v", err)
 	}
 	exec(`DELETE FROM fugue_platform_artifacts WHERE id='artifact-9500';
 DELETE FROM fugue_platform_artifact_contents WHERE content_hash='body-9500';`)
@@ -155,7 +132,5 @@ DELETE FROM fugue_platform_artifact_contents WHERE content_hash='body-9500';`)
 	if err := MigratePlatformHistoryFKIndexes(ctx, dsn); err == nil || !strings.Contains(err.Error(), "unexpected definition") {
 		t.Fatalf("migration accepted a same-name wrong index: %v", err)
 	}
-	if oid(wrong) != wrongOID {
-		t.Fatal("existing same-name object was replaced")
-	}
+	testkit.Require(t, oid(wrong) == wrongOID, "existing same-name object was replaced")
 }

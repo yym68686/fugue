@@ -14,6 +14,7 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func startupBudgetFixture(t *testing.T) (*Service, model.App, model.Operation, kubeDeployment, kubePod) {
@@ -23,9 +24,7 @@ func startupBudgetFixture(t *testing.T) (*Service, model.App, model.Operation, k
 	mustNoErr(t, err)
 	s := &Service{Store: st}
 	deployment, found := s.expectedManagedAppRevisionDeployment(app, runtime.SchedulingConstraints{}, safeRolloutCandidateRevision("release"))
-	if !found {
-		t.Fatal("missing candidate deployment")
-	}
+	testkit.Require(t, found, "missing candidate deployment")
 	deployment.Metadata.UID = "deployment-uid"
 	pod := readyTemplatePod("revision-pod", deployment, kubeResourceRequirements{})
 	pod.ObservedUID = "pod-uid"
@@ -49,9 +48,7 @@ func TestCandidateStartupBudgetPersistsAcrossTakeoverAndPodReplacement(t *testin
 		crashCandidate(&pod, count)
 		memory := candidateStartupObservation{}
 		message, err := s.candidateStartupFailureMessage(ctx, app, op.ID, deployment, []kubePod{pod}, &memory)
-		if err != nil || message != "" || memory.Failures != count {
-			t.Fatalf("retry count=%d message=%q state=%+v err=%v", count, message, memory, err)
-		}
+		testkit.Requiref(t, !(err != nil || message != "" || memory.Failures != count), "retry count=%d message=%q state=%+v err=%v", count, message, memory, err)
 		// A new controller instance cannot reset the persisted budget.
 		s = &Service{Store: s.Store}
 	}
@@ -59,9 +56,7 @@ func TestCandidateStartupBudgetPersistsAcrossTakeoverAndPodReplacement(t *testin
 	crashCandidate(&pod, 1)
 	memory := candidateStartupObservation{}
 	message, err := s.candidateStartupFailureMessage(ctx, app, op.ID, deployment, []kubePod{pod}, &memory)
-	if err != nil || !strings.Contains(message, "budget exhausted (3/3)") {
-		t.Fatalf("replacement bypassed retry budget: %q %v", message, err)
-	}
+	testkit.Requiref(t, !(err != nil || !strings.Contains(message, "budget exhausted (3/3)")), "replacement bypassed retry budget: %q %v", message, err)
 	deployment.Metadata.UID = "different-deployment"
 	if _, err := s.candidateStartupFailureMessage(ctx, app, op.ID, deployment, []kubePod{pod}, &memory); !errors.Is(err, errOperationPersistenceInterrupted) {
 		t.Fatalf("identity drift silently reset observation: %v", err)
@@ -83,28 +78,20 @@ func TestCandidateStartupBudgetRecoveryDoesNotUseLifetimeRestartCount(t *testing
 	observe := func() {
 		t.Helper()
 		message, err := s.candidateStartupFailureMessage(context.Background(), app, op.ID, deployment, []kubePod{pod}, &memory)
-		if err != nil || message != "" {
-			t.Fatalf("recovery rejected: %q %v", message, err)
-		}
+		testkit.Requiref(t, !(err != nil || message != ""), "recovery rejected: %q %v", message, err)
 	}
 	observe()
-	if memory.Failures != 0 {
-		t.Fatal("historical restarts counted against healthy candidate")
-	}
+	testkit.Require(t, memory.Failures == 0, "historical restarts counted against healthy candidate")
 	crashCandidate(&pod, 48)
 	observe()
-	if memory.Failures != 1 {
-		t.Fatal("new failure was not counted")
-	}
+	testkit.Require(t, memory.Failures == 1, "new failure was not counted")
 	ready()
 	observe()
 	now = now.Add(candidateStartupHealthyReset + time.Second)
 	observe()
 	crashCandidate(&pod, 49)
 	observe()
-	if memory.Failures != 1 {
-		t.Fatal("stable readiness did not reset consecutive failures")
-	}
+	testkit.Require(t, memory.Failures == 1, "stable readiness did not reset consecutive failures")
 }
 
 func TestCandidateStartupBudgetPreservesOtherFailureGates(t *testing.T) {
@@ -135,12 +122,8 @@ func TestCandidateStartupBudgetPreservesOtherFailureGates(t *testing.T) {
 			message, err := s.candidateStartupFailureMessage(context.Background(), app, op.ID, deployment, []kubePod{pod}, &memory)
 			mustNoErr(t, err)
 			wantFailure := scenario == "image" || scenario == "init" || scenario == "sidecar" || scenario == "fatal-pod"
-			if (message != "") != wantFailure {
-				t.Fatalf("unexpected failure gate: %q", message)
-			}
-			if (scenario == "foreign" || scenario == "deleting") && memory.Failures != 0 {
-				t.Fatal("unowned/deleting Pod consumed budget")
-			}
+			testkit.Requiref(t, (message != "") == wantFailure, "unexpected failure gate: %q", message)
+			testkit.Require(t, !((scenario == "foreign" || scenario == "deleting") && memory.Failures != 0), "unowned/deleting Pod consumed budget")
 		})
 	}
 }
@@ -170,9 +153,7 @@ func TestCandidateStartupFailedReleaseBudgetAndExplicitReset(t *testing.T) {
 			t.Fatal(err)
 		}
 		reason, err := s.candidateStartupRetrySuppression(ctx, app, digest)
-		if err != nil || (reason != "") != (i == 2) {
-			t.Fatalf("failed releases=%d suppression=%q err=%v", i+1, reason, err)
-		}
+		testkit.Requiref(t, !(err != nil || (reason != "") != (i == 2)), "failed releases=%d suppression=%q err=%v", i+1, reason, err)
 	}
 	s = &Service{Store: s.Store}
 	if reason, err := s.candidateStartupRetrySuppression(ctx, app, "sha256:"+strings.Repeat("b", 64)); err != nil || reason != "" {
@@ -202,20 +183,14 @@ func TestCandidateStartupFailedReleaseBudgetAndExplicitReset(t *testing.T) {
 	// Resuming this explicit operation cannot repeatedly reset its own failure.
 	mustNoErr(t, s.checkCandidateStartupRetryBudget(ctx, app, manual))
 	raw, err := s.Store.ReadObservationCheckpoint(ctx, candidateStartupLedgerKey(app))
-	if err != nil || strings.Contains(string(raw), "private-setting") || strings.Contains(string(raw), digest) {
-		t.Fatal("checkpoint exposed executable input", err)
-	}
+	testkit.Require(t, !(err != nil || strings.Contains(string(raw), "private-setting") || strings.Contains(string(raw), digest)), "checkpoint exposed executable input", err)
 	ledger, err := decodeCandidateStartupLedger(raw)
-	if err != nil || len(ledger.Inputs[s.candidateStartupFingerprint(app, digest)].Operations) != 1 {
-		t.Fatal("explicit reset was not idempotent", err)
-	}
+	testkit.Require(t, !(err != nil || len(ledger.Inputs[s.candidateStartupFingerprint(app, digest)].Operations) != 1), "explicit reset was not idempotent", err)
 	manual.Status = model.OperationStatusCompleted
 	s.completeReleaseAttemptForOperation(manual, app, "verified successful deployment")
 	raw, _ = s.Store.ReadObservationCheckpoint(ctx, candidateStartupLedgerKey(app))
 	ledger, _ = decodeCandidateStartupLedger(raw)
-	if len(ledger.Inputs[s.candidateStartupFingerprint(app, digest)].Operations) != 0 {
-		t.Fatal("successful deployment did not clear consecutive release failures")
-	}
+	testkit.Require(t, len(ledger.Inputs[s.candidateStartupFingerprint(app, digest)].Operations) == 0, "successful deployment did not clear consecutive release failures")
 }
 
 func TestCandidateStartupFirstExplicitOperationResetIsIdempotent(t *testing.T) {
@@ -229,9 +204,7 @@ func TestCandidateStartupFirstExplicitOperationResetIsIdempotent(t *testing.T) {
 	mustNoErr(t, err)
 	ledger, err := decodeCandidateStartupLedger(raw)
 	fingerprint, fingerprintErr := s.candidateStartupOperationFingerprint(app, op)
-	if err != nil || fingerprintErr != nil || len(ledger.Inputs[fingerprint].Operations) != 1 {
-		t.Fatalf("first explicit operation reset its own failure: ledger=%+v err=%v fingerprintErr=%v", ledger, err, fingerprintErr)
-	}
+	testkit.Requiref(t, !(err != nil || fingerprintErr != nil || len(ledger.Inputs[fingerprint].Operations) != 1), "first explicit operation reset its own failure: ledger=%+v err=%v fingerprintErr=%v", ledger, err, fingerprintErr)
 }
 
 func TestCandidateStartupWaitDoesNotAcceptStaleDeploymentReadiness(t *testing.T) {

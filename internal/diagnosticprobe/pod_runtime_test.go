@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"fugue/internal/livediagnostics"
+	"fugue/internal/testkit"
 )
 
 func TestPodRuntimeStateRequiresCompleteMatchingRuntimeEvidence(t *testing.T) {
@@ -22,9 +23,7 @@ func TestPodRuntimeStateRequiresCompleteMatchingRuntimeEvidence(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			if scenario == "pid_present" {
-				if err := os.Mkdir(filepath.Join(root, "123"), 0700); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, os.Mkdir(filepath.Join(root, "123"), 0700))
 			}
 			if scenario == "canceled" {
 				cancel()
@@ -41,9 +40,7 @@ func TestPodRuntimeStateRequiresCompleteMatchingRuntimeEvidence(t *testing.T) {
 				if scenario == "read_failure" {
 					return errors.New("source unavailable")
 				}
-				if len(args) == 0 {
-					t.Fatal("no read method")
-				}
+				testkit.Require(t, len(args) != 0, "no read method")
 				metadata := map[string]any{"namespace": target.Namespace, "name": target.Name, "uid": target.UID}
 				labels := map[string]any{"io.kubernetes.pod.namespace": target.Namespace, "io.kubernetes.pod.name": target.Name, "io.kubernetes.pod.uid": target.UID}
 				if scenario == "wrong_uid" {
@@ -124,22 +121,14 @@ func TestPodRuntimeStateRequiresCompleteMatchingRuntimeEvidence(t *testing.T) {
 			facts, err := captureStablePodRuntimeFacts(ctx, target, read, root)
 			valid := scenario == "exited" || scenario == "stale_pid_absent" || scenario == "pid_present" || scenario == "active_sandbox" || scenario == "open_network" || scenario == "running_container"
 			if !valid {
-				if err == nil {
-					t.Fatal("incomplete or changing runtime accepted")
-				}
+				testkit.Require(t, err != nil, "incomplete or changing runtime accepted")
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			want := scenario == "exited" || scenario == "stale_pid_absent"
-			if facts.Quiescent != want || calls != 8 {
-				t.Fatalf("incorrect proof: %+v calls=%d", facts, calls)
-			}
+			testkit.Requiref(t, !(facts.Quiescent != want || calls != 8), "incorrect proof: %+v calls=%d", facts, calls)
 			raw, _ := json.Marshal(facts)
-			if strings.Contains(string(raw), "do-not-export") {
-				t.Fatal("raw CRI config leaked")
-			}
+			testkit.Require(t, !strings.Contains(string(raw), "do-not-export"), "raw CRI config leaked")
 		})
 	}
 }
@@ -163,21 +152,15 @@ func TestCRIReaderResolvesVersionedHostSymlinkInsideHostRoot(t *testing.T) {
 			data := "/var/lib/rancher/k3s/data"
 			version := strings.Repeat("d", 64)
 			dir := filepath.Join(root, data, version, "bin")
-			if err := os.MkdirAll(dir, 0700); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, os.MkdirAll(dir, 0700))
 			if scenario != "missing_binary" {
-				if err := os.WriteFile(filepath.Join(dir, "k3s"), []byte("test executable"), 0700); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, os.WriteFile(filepath.Join(dir, "k3s"), []byte("test executable"), 0700))
 			}
 			target := "k3s"
 			if scenario == "wrong_binary_link" {
 				target = "/bin/sh"
 			}
-			if err := os.Symlink(target, filepath.Join(dir, "crictl")); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, os.Symlink(target, filepath.Join(dir, "crictl")))
 			link := filepath.Join(data, version)
 			switch scenario {
 			case "relative":
@@ -187,19 +170,13 @@ func TestCRIReaderResolvesVersionedHostSymlinkInsideHostRoot(t *testing.T) {
 			case "not_versioned":
 				link = filepath.Join(data, "unknown")
 			}
-			if err := os.Symlink(link, filepath.Join(root, data, "current")); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, os.Symlink(link, filepath.Join(root, data, "current")))
 			got, err := criReaderBinary(root, "/var/lib/rancher/k3s/data/current/bin/crictl")
 			if scenario != "absolute" && scenario != "relative" {
-				if err == nil {
-					t.Fatal("unverified executable accepted")
-				}
+				testkit.Require(t, err != nil, "unverified executable accepted")
 				return
 			}
-			if err != nil || got != filepath.Join(dir, "crictl") {
-				t.Fatal("host pointer resolved outside host", got, err)
-			}
+			testkit.Require(t, !(err != nil || got != filepath.Join(dir, "crictl")), "host pointer resolved outside host", got, err)
 		})
 	}
 }

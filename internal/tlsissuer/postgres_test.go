@@ -15,6 +15,7 @@ import (
 	"fugue/internal/testpostgres"
 	"fugue/internal/tlsissuance"
 
+	"fugue/internal/testkit"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -25,19 +26,11 @@ func TestPostgresTLSWorkerResumesFencedIssuance(t *testing.T) {
 	api := store.New(dsn)
 	t.Cleanup(func() { _ = api.Close() })
 	api.ConfigureDataBlobDir(t.TempDir())
-	if err := api.BootstrapSchema(); err != nil {
-		t.Fatal(err)
-	}
-	if err := schemamigrate.MigrateEdgeInstanceFencing(ctx, dsn); err != nil {
-		t.Fatal(err)
-	}
-	if err := api.Init(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, api.BootstrapSchema())
+	testkit.NoErr(t, schemamigrate.MigrateEdgeInstanceFencing(ctx, dsn))
+	testkit.NoErr(t, api.Init())
 	admin, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer admin.Close()
 	run := func(query string) {
 		t.Helper()
@@ -47,9 +40,7 @@ func TestPostgresTLSWorkerResumesFencedIssuance(t *testing.T) {
 	}
 	const password = "fugue-test-tls-issuer"
 	var systemID, databaseName string
-	if err := admin.QueryRowContext(ctx, `SELECT system_identifier::text, current_database() FROM pg_control_system()`).Scan(&systemID, &databaseName); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, admin.QueryRowContext(ctx, `SELECT system_identifier::text, current_database() FROM pg_control_system()`).Scan(&systemID, &databaseName))
 	const runtimeRole = "fugue_test_tls_legacy_api"
 	quotedDatabase := pgx.Identifier{databaseName}.Sanitize()
 	run(`CREATE ROLE fugue_test_tls_legacy_api LOGIN NOINHERIT;
@@ -81,9 +72,7 @@ else:
 `, systemID, databaseName, password, mode)
 		installer.Dir = "../.."
 		sql, err := installer.CombinedOutput()
-		if err != nil {
-			t.Fatalf("could not render the release SQL: %v\n%s", err, sql)
-		}
+		testkit.NoErrf(t, err, "could not render the release SQL: %v\n%s", err, sql)
 		return sql
 	}
 	schema := render("install")
@@ -103,16 +92,12 @@ else:
 	}()
 	install()
 	workerURL, err := url.Parse(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	workerURL.User = url.UserPassword(postgresWorkerRole, password)
 	open := func() *PostgresWorker {
 		t.Helper()
 		w, err := OpenPostgresWorker(ctx, workerURL.String())
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		return w
 	}
 	worker := open()
@@ -141,9 +126,7 @@ VALUES ('tls_app','tls_tenant','tls_project','tls-app','{}','{}',clock_timestamp
 	policy := tlsissuance.Policy{Schema: "fugue.tls-issuance-policy/v1", Generation: 1, Enabled: true,
 		DirectoryURL: "https://ca.example.test/directory", IssuerID: "test-issuer", RenewBeforeHours: 720,
 		RetryBaseSeconds: 3600, Domains: []tlsissuance.DomainPolicy{domain}}
-	if err := api.PutTLSIssuancePolicy(ctx, policy); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, api.PutTLSIssuancePolicy(ctx, policy))
 	if p, err := worker.ReadTLSIssuancePolicy(ctx); err != nil || p.Generation != policy.Generation {
 		t.Fatalf("standby policy: generation %d, error %v", p.Generation, err)
 	}
@@ -154,31 +137,25 @@ VALUES ('tls_app','tls_tenant','tls_project','tls-app','{}','{}',clock_timestamp
 		s.Order = &tlsissuance.OrderProgress{URI: "https://ca.example.test/orders/1", AppID: app, TenantID: tenant, Generation: 1}
 		return nil
 	}
-	if err := api.UpdateTLSIssuanceState(ctx, policy.IssuerID, policy.DirectoryURL, host, recordOrder); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, api.UpdateTLSIssuanceState(ctx, policy.IssuerID, policy.DirectoryURL, host, recordOrder))
 	activation := render("activate")
 	apply := func() ([]byte, error) {
 		psql := exec.CommandContext(ctx, "psql", dsn, "-Xq", "-v", "ON_ERROR_STOP=1")
 		psql.Stdin = strings.NewReader(string(activation))
 		return psql.CombinedOutput()
 	}
-	if err := api.UpdateTLSIssuanceState(ctx, policy.IssuerID, policy.DirectoryURL, host, func(s *tlsissuance.State) error {
+	testkit.NoErr(t, api.UpdateTLSIssuanceState(ctx, policy.IssuerID, policy.DirectoryURL, host, func(s *tlsissuance.State) error {
 		s.Owner = "api-attempt"
 		s.LeaseUntil = time.Now().Add(20 * time.Minute)
 		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
+	}))
 	if output, err := apply(); err == nil || !strings.Contains(string(output), "lease has not drained") {
 		t.Fatalf("transfer did not defer while API owned a live lease: %v\n%s", err, output)
 	}
-	if err := api.UpdateTLSIssuanceState(ctx, policy.IssuerID, policy.DirectoryURL, host, func(s *tlsissuance.State) error {
+	testkit.NoErr(t, api.UpdateTLSIssuanceState(ctx, policy.IssuerID, policy.DirectoryURL, host, func(s *tlsissuance.State) error {
 		s.Owner, s.LeaseUntil = "", time.Time{}
 		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
+	}))
 	for range 2 {
 		if output, err := apply(); err != nil {
 			t.Fatalf("transfer failed on fixture: %v\n%s", err, output)
@@ -190,9 +167,7 @@ VALUES ('tls_app','tls_tenant','tls_project','tls-app','{}','{}',clock_timestamp
 		`ALTER TABLE public.fugue_meta DISABLE TRIGGER fugue_tls_issuer_writer_v1`,
 	} {
 		tx, err := admin.BeginTx(ctx, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		if _, err := tx.ExecContext(ctx, `SET LOCAL ROLE `+runtimeRole); err != nil {
 			_ = tx.Rollback()
 			t.Fatal(err)
@@ -200,23 +175,17 @@ VALUES ('tls_app','tls_tenant','tls_project','tls-app','{}','{}',clock_timestamp
 		_, err = tx.ExecContext(ctx, statement)
 		_ = tx.Rollback()
 		var denied *pgconn.PgError
-		if !errors.As(err, &denied) || denied.Code != "42501" {
-			t.Fatalf("old API could alter TLS authority: %v", err)
-		}
+		testkit.Requiref(t, !(!errors.As(err, &denied) || denied.Code != "42501"), "old API could alter TLS authority: %v", err)
 	}
 	now := time.Now().UTC()
-	if err := worker.UpdateTLSIssuanceStateForWriter(ctx, tlsissuance.WorkerWriter, policy.IssuerID, policy.DirectoryURL, host, func(s *tlsissuance.State) error {
+	testkit.NoErr(t, worker.UpdateTLSIssuanceStateForWriter(ctx, tlsissuance.WorkerWriter, policy.IssuerID, policy.DirectoryURL, host, func(s *tlsissuance.State) error {
 		if s.Order == nil || s.Order.URI == "" {
 			return errors.New("API order was lost")
 		}
 		s.Owner, s.LeaseUntil = "worker-attempt", now.Add(20*time.Minute)
 		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := worker.Close(); err != nil {
-		t.Fatal(err)
-	}
+	}))
+	testkit.NoErr(t, worker.Close())
 	replacement := open()
 	defer replacement.Close()
 	if state, err := replacement.ReadTLSIssuanceState(ctx, policy.IssuerID, policy.DirectoryURL, host); err != nil || state.Order == nil || state.Owner != "worker-attempt" {
@@ -239,9 +208,7 @@ VALUES ('tls_app','tls_tenant','tls_project','tls-app','{}','{}',clock_timestamp
 		t.Fatalf("present proof: %q, %v", proof.ID, err)
 	}
 	newer, err := replacement.PresentIssuerDNSChallenge(ctx, challenge, effect)
-	if err != nil || !newer.UpdatedAt.After(proof.UpdatedAt) {
-		t.Fatalf("refresh proof: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || !newer.UpdatedAt.After(proof.UpdatedAt)), "refresh proof: %v", err)
 	if _, err := replacement.RemoveIssuerDNSChallenge(ctx, proof, effect); !errors.Is(err, tlsissuance.ErrLeaseLost) {
 		t.Fatalf("stale proof removed current proof: %v", err)
 	}
@@ -264,9 +231,7 @@ VALUES ('tls_app','tls_tenant','tls_project','tls-app','{}','{}',clock_timestamp
 		t.Fatalf("issuer cannot validate its certificate: %v", err)
 	}
 	policy.Generation++
-	if err := api.PutTLSIssuancePolicy(ctx, policy); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, api.PutTLSIssuancePolicy(ctx, policy))
 	if _, err := replacement.PresentIssuerDNSChallenge(ctx, challenge, effect); !errors.Is(err, tlsissuance.ErrLeaseLost) {
 		t.Fatalf("old policy published a proof: %v", err)
 	}

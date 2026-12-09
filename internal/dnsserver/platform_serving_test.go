@@ -27,6 +27,7 @@ import (
 	"fugue/internal/platformcontrol"
 	"fugue/internal/platformsafety"
 	"fugue/internal/routeprobe"
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -67,17 +68,11 @@ func TestDNSArtifactAnswersRecheckQuorumExpiryAndZoneOwnership(t *testing.T) {
 		if r.Rcode != tc.rcode || len(r.Answer) != tc.answers {
 			t.Fatalf("%s/%s %v: %s", tc.name, dns.TypeToString[tc.kind], tc.offset, r)
 		}
-		if tc.name == "target.example.test" && len(r.Answer) > 0 && r.Answer[0].Header().Ttl > 5 {
-			t.Fatal("TTL outlives quorum")
-		}
-		if tc.name == "absent.child.example.test" && r.Ns[0].Header().Name != "child.example.test." {
-			t.Fatal("longest zone lost")
-		}
+		testkit.Require(t, !(tc.name == "target.example.test" && len(r.Answer) > 0 && r.Answer[0].Header().Ttl > 5), "TTL outlives quorum")
+		testkit.Require(t, !(tc.name == "absent.child.example.test" && r.Ns[0].Header().Name != "child.example.test."), "longest zone lost")
 	}
 	after, _ := json.Marshal([]any{views, plan, facts})
-	if string(before) != string(after) {
-		t.Fatal("answering mutated signed input or renewed facts")
-	}
+	testkit.Require(t, string(before) == string(after), "answering mutated signed input or renewed facts")
 }
 
 func TestDNSServingTemporaryReadinessLossDoesNotPublishEmptyPositiveAnswer(t *testing.T) {
@@ -114,12 +109,8 @@ func TestDNSServingTemporaryReadinessLossDoesNotPublishEmptyPositiveAnswer(t *te
 
 func TestDNSServingOnlySkipsProbeSweepWithAnAnswerThroughTheNextWindow(t *testing.T) {
 	_, old, now := runtimeFactsFixture(t)
-	if !dnsServingReady(old, now) || checkDNSServingSnapshot(old, now, false) != nil {
-		t.Fatal("fixture must still answer at the current instant")
-	}
-	if dnsServingCanSkipProbeSweep(old, now) {
-		t.Fatal("currently fresh proofs would expire before the deferred sweep")
-	}
+	testkit.Require(t, !(!dnsServingReady(old, now) || checkDNSServingSnapshot(old, now, false) != nil), "fixture must still answer at the current instant")
+	testkit.Require(t, !dnsServingCanSkipProbeSweep(old, now), "currently fresh proofs would expire before the deferred sweep")
 
 	// New live observations cover the next poll and all of its scan budget.
 	payload := old.payload
@@ -132,13 +123,9 @@ func TestDNSServingOnlySkipsProbeSweepWithAnAnswerThroughTheNextWindow(t *testin
 	}
 	fresh, err := buildDNSServingState(old.record, payload, old.routeID, old.record.NodeID, old.record.GroupID, facts, now)
 	mustNoErr(t, err)
-	if !dnsServingCanSkipProbeSweep(fresh, now) {
-		t.Fatal("a complete, sufficiently fresh proof window was needlessly reprobed")
-	}
+	testkit.Require(t, dnsServingCanSkipProbeSweep(fresh, now), "a complete, sufficiently fresh proof window was needlessly reprobed")
 	fresh.checkedAt = now.Add(time.Second)
-	if dnsServingCanSkipProbeSweep(fresh, now) {
-		t.Fatal("a future observation suppressed a new probe")
-	}
+	testkit.Require(t, !dnsServingCanSkipProbeSweep(fresh, now), "a future observation suppressed a new probe")
 }
 
 func TestCompatibleDNSReleaseProofRequiresEquivalentPublication(t *testing.T) {
@@ -158,9 +145,7 @@ func TestCompatibleDNSReleaseProofRequiresEquivalentPublication(t *testing.T) {
 		InputSnapshotDigest: next.Artifact.Metadata["input_snapshot_digest"], ReleaseID: next.Release.ID,
 		ReleaseChannel: next.Release.ReleaseChannel, FencingToken: next.Release.FencingToken, ScopeKey: next.Assignment.ScopeKey,
 	}}}
-	if !compatibleDNSReleaseProbes(old, bridge)[fact.ProbeID] || !dnsProofMatchesRelease(fact.Proof, bridge.parent, bridge.candidate, bridge.routeID) {
-		t.Fatal("equivalent successor proof rejected")
-	}
+	testkit.Require(t, !(!compatibleDNSReleaseProbes(old, bridge)[fact.ProbeID] || !dnsProofMatchesRelease(fact.Proof, bridge.parent, bridge.candidate, bridge.routeID)), "equivalent successor proof rejected")
 	for name, change := range map[string]func(*dnsServingState, *dnsReadinessFact, *dnsReleaseBridge){
 		"plan": func(_ *dnsServingState, _ *dnsReadinessFact, b *dnsReleaseBridge) {
 			p := b.payload
@@ -194,9 +179,7 @@ func TestCompatibleDNSReleaseProofRequiresEquivalentPublication(t *testing.T) {
 			binding := *fact.Proof.TrafficRelease
 			copyFact.Proof.TrafficRelease = &binding
 			change(old, &copyFact, &copyBridge)
-			if compatibleDNSReleaseProbes(old, &copyBridge)[copyFact.ProbeID] && copyFact.Ready && dnsProofMatchesRelease(copyFact.Proof, copyBridge.parent, copyBridge.candidate, copyBridge.routeID) {
-				t.Fatal("changed publication or invalid proof granted readiness")
-			}
+			testkit.Require(t, !(compatibleDNSReleaseProbes(old, &copyBridge)[copyFact.ProbeID] && copyFact.Ready && dnsProofMatchesRelease(copyFact.Proof, copyBridge.parent, copyBridge.candidate, copyBridge.routeID)), "changed publication or invalid proof granted readiness")
 		})
 	}
 }
@@ -312,14 +295,10 @@ func testDNSArtifactApplyProbeCheckpointRestartAndFailedCandidate(t *testing.T, 
 				t.Error("DNS receipt lost authority or physical node")
 			}
 			for _, capability := range []string{platformcontrol.TrafficReleaseCapabilityV1, platformcontrol.PhysicalNetworkFailureAwareCapabilityV5, platformcontrol.PhysicalComparableDeliveryCapabilityV6} {
-				if !slices.Contains(h.CompatibilityCapabilities, capability) {
-					t.Error("serving heartbeat downgraded executor capability", capability)
-				}
+				testkit.Check(t, slices.Contains(h.CompatibilityCapabilities, capability), "serving heartbeat downgraded executor capability", capability)
 			}
 			if h.ApplyStatus == "failed" && h.ProbeStatus == "failed" {
-				if !h.ServingLKG || h.LastError == "" || h.ExpectedConsumerSetID != candidate.Assignment.ExpectedConsumerSetID || h.FencingToken != candidate.Assignment.FencingToken {
-					t.Error("invalid rejected-candidate observation", h)
-				}
+				testkit.Check(t, !(!h.ServingLKG || h.LastError == "" || h.ExpectedConsumerSetID != candidate.Assignment.ExpectedConsumerSetID || h.FencingToken != candidate.Assignment.FencingToken), "invalid rejected-candidate observation", h)
 			} else if h.ApplyStatus != "applied" || (h.ProbeStatus != "passed" && !(allowFailed && h.ProbeStatus == "failed")) {
 				t.Error("invalid receipt")
 			}
@@ -385,30 +364,22 @@ func testDNSArtifactApplyProbeCheckpointRestartAndFailedCandidate(t *testing.T, 
 	_, udpPort, _ := net.SplitHostPort(udpAddress)
 	_, tcpPort, _ := net.SplitHostPort(tcpAddress)
 	s.Config.UDPAddr, s.Config.TCPAddr = ":"+udpPort, ":"+tcpPort
-	if err = s.syncPlatformDNSServingOnce(ctx, probe, s.probeDNSServingListener); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.syncPlatformDNSServingOnce(ctx, probe, s.probeDNSServingListener))
 	s.Config.UDPAddr, s.Config.TCPAddr = udpAddress, tcpAddress
 	if reports != 1 || !s.Status().Healthy || s.Status().PlatformServing.State != "serving" {
 		t.Fatal("serving not verified", s.Status())
 	}
 	metrics := s.metricSnapshot()
-	if !metrics.Status.Healthy || metrics.Status.ServingGeneration != candidate.Artifact.Generation || metrics.Status.LastGoodGeneration != candidate.Artifact.Generation || metrics.Status.RecordCount == 0 {
-		t.Fatal("inventory heartbeat retained dormant legacy state", metrics.Status)
-	}
+	testkit.Require(t, !(!metrics.Status.Healthy || metrics.Status.ServingGeneration != candidate.Artifact.Generation || metrics.Status.LastGoodGeneration != candidate.Artifact.Generation || metrics.Status.RecordCount == 0), "inventory heartbeat retained dormant legacy state", metrics.Status)
 	query := new(dns.Msg)
 	query.SetQuestion("app.example.test.", dns.TypeA)
 	resp, _, err := (&dns.Client{Timeout: time.Second}).Exchange(query, s.Config.UDPAddr)
-	if err != nil || len(resp.Answer) != 1 {
-		t.Fatal("real UDP answer missing", resp, err)
-	}
+	testkit.Require(t, !(err != nil || len(resp.Answer) != 1), "real UDP answer missing", resp, err)
 	old := s.platformServing.Load()
 	saved, err := os.ReadFile(cfg.CachePath + ".platform-serving.json")
 	mustNoErr(t, err)
 	checkpoint, err := s.decodeDNSCheckpoint(saved)
-	if err != nil || !checkpoint.Positive {
-		t.Fatal(err)
-	}
+	testkit.Require(t, !(err != nil || !checkpoint.Positive), err)
 	previousParent, previousCandidate := parent, candidate
 	parent, candidate = dnsServingFixtureWithIntent(t, group, scope, func(request *platformconfig.CompileRequest) {
 		for index := range request.Policy.DNSAnswerRules {
@@ -436,9 +407,7 @@ func testDNSArtifactApplyProbeCheckpointRestartAndFailedCandidate(t *testing.T, 
 		t.Fatal("rejected selector interrupted the retained physical answer", answer)
 	}
 	retainedCheckpoint, err := os.ReadFile(cfg.CachePath + ".platform-serving.json")
-	if err != nil || !bytes.Equal(retainedCheckpoint, saved) {
-		t.Fatal("retired candidate overwrote positive checkpoint", err)
-	}
+	testkit.Require(t, !(err != nil || !bytes.Equal(retainedCheckpoint, saved)), "retired candidate overwrote positive checkpoint", err)
 	parent, candidate = previousParent, previousCandidate
 	for _, foreign := range []string{"global", "authority-cell:cell-b"} {
 		if foreign == scope {
@@ -459,13 +428,9 @@ func testDNSArtifactApplyProbeCheckpointRestartAndFailedCandidate(t *testing.T, 
 		t.Fatal("transport timeout discarded unexpired serving proof", err, lastProbeStatus)
 	}
 	retained := s.platformServing.Load()
-	if !reflect.DeepEqual(retained.record, old.record) {
-		t.Fatal("cached proof renewed checkpoint authority")
-	}
+	testkit.Require(t, reflect.DeepEqual(retained.record, old.record), "cached proof renewed checkpoint authority")
 	for i := range old.facts {
-		if !reflect.DeepEqual(retained.facts[i].Proof, old.facts[i].Proof) {
-			t.Fatal("cached proof was renewed or rebound")
-		}
+		testkit.Require(t, reflect.DeepEqual(retained.facts[i].Proof, old.facts[i].Proof), "cached proof was renewed or rebound")
 	}
 	if got := retained.answer(query, "", time.Now()); got.Rcode != dns.RcodeSuccess || len(got.Answer) != 1 {
 		t.Fatal("retained proof lost wire answer", got)
@@ -474,9 +439,7 @@ func testDNSArtifactApplyProbeCheckpointRestartAndFailedCandidate(t *testing.T, 
 		t.Fatal("retained proof served after expiry", got)
 	}
 	retainedBytes, readErr := os.ReadFile(cfg.CachePath + ".platform-serving.json")
-	if readErr != nil || string(retainedBytes) != string(saved) {
-		t.Fatal("transport timeout changed persisted checkpoint", readErr)
-	}
+	testkit.Require(t, !(readErr != nil || string(retainedBytes) != string(saved)), "transport timeout changed persisted checkpoint", readErr)
 	s.platformServing.Store(&stale)
 	allowFailed = true
 	if err = s.syncPlatformDNSServingOnce(ctx, func(context.Context, string, string, string, string, time.Duration) (routeprobe.Proof, error) {
@@ -485,13 +448,9 @@ func testDNSArtifactApplyProbeCheckpointRestartAndFailedCandidate(t *testing.T, 
 		t.Fatal("failed serving retained positive runtime fact", err, lastProbeStatus)
 	}
 	degraded := s.platformServing.Load()
-	if !reflect.DeepEqual(degraded.record, old.record) {
-		t.Fatal("record failure changed the verified positive checkpoint")
-	}
+	testkit.Require(t, reflect.DeepEqual(degraded.record, old.record), "record failure changed the verified positive checkpoint")
 	for _, fact := range degraded.facts {
-		if fact.Ready || fact.Reason != "probe_failed" {
-			t.Fatal("negative observation was masked or mislabeled", fact)
-		}
+		testkit.Require(t, !(fact.Ready || fact.Reason != "probe_failed"), "negative observation was masked or mislabeled", fact)
 	}
 	s.udpListening.Store(true)
 	s.tcpListening.Store(true)
@@ -535,9 +494,7 @@ func testDNSArtifactApplyProbeCheckpointRestartAndFailedCandidate(t *testing.T, 
 	if err = s.syncPlatformDNSServingOnce(ctx, oldProbe, s.probeDNSServingListener); !errors.Is(err, errDNSReleaseConverging) {
 		t.Fatal("fresh exact previous release not classified as bounded convergence", err)
 	}
-	if !reflect.DeepEqual(s.platformServing.Load().record, old.record) {
-		t.Fatal("pending release replaced positive checkpoint")
-	}
+	testkit.Require(t, reflect.DeepEqual(s.platformServing.Load().record, old.record), "pending release replaced positive checkpoint")
 	candidate.Assignment.ConvergenceDeadline = time.Now().Add(-time.Second)
 	if err = s.syncPlatformDNSServingOnce(ctx, oldProbe, s.probeDNSServingListener); err == nil || errors.Is(err, errDNSReleaseConverging) {
 		t.Fatal("past-deadline mismatch was not a failure", err)
@@ -548,43 +505,29 @@ func testDNSArtifactApplyProbeCheckpointRestartAndFailedCandidate(t *testing.T, 
 	}, s.probeDNSServingListener); err == nil || errors.Is(err, errDNSReleaseConverging) {
 		t.Fatal("bad candidate applied")
 	}
-	if !reflect.DeepEqual(s.platformServing.Load().record, old.record) {
-		t.Fatal("failed candidate replaced serving")
-	}
+	testkit.Require(t, reflect.DeepEqual(s.platformServing.Load().record, old.record), "failed candidate replaced serving")
 	if err = s.syncPlatformDNSServingOnce(ctx, probe, func(*dnsServingState) error { return errors.New("wire failure") }); err == nil {
 		t.Fatal("bad listener applied")
 	}
-	if !reflect.DeepEqual(s.platformServing.Load().record, old.record) {
-		t.Fatal("wire failure replaced serving")
-	}
+	testkit.Require(t, reflect.DeepEqual(s.platformServing.Load().record, old.record), "wire failure replaced serving")
 	after, _ := os.ReadFile(cfg.CachePath + ".platform-serving.json")
-	if string(saved) != string(after) {
-		t.Fatal("failed candidate overwrote checkpoint")
-	}
+	testkit.Require(t, string(saved) == string(after), "failed candidate overwrote checkpoint")
 	// Restore selected release for recovery. A fresh process starts with only
 	// verified configuration; transient readiness must be recollected.
 	candidate = checkpoint.Candidate
 	restarted := NewService(cfg, nil)
 	restarted.PlatformTokenFile = token
-	if err = restarted.LoadCache(); err != nil {
-		t.Fatal(err)
-	}
-	if !restarted.platformServingBound.Load() || dnsServingReady(restarted.platformServing.Load(), time.Now()) {
-		t.Fatal("restart reused positive transient readiness")
-	}
+	testkit.NoErr(t, restarted.LoadCache())
+	testkit.Require(t, !(!restarted.platformServingBound.Load() || dnsServingReady(restarted.platformServing.Load(), time.Now())), "restart reused positive transient readiness")
 	w := &captureDNSResponseWriter{}
 	restarted.ServeDNS(w, query)
-	if len(w.msg.Answer) != 0 || w.msg.Rcode != dns.RcodeServerFailure {
-		t.Fatal("restart expired facts served dynamic answer")
-	}
+	testkit.Require(t, !(len(w.msg.Answer) != 0 || w.msg.Rcode != dns.RcodeServerFailure), "restart expired facts served dynamic answer")
 	offline = true
 	if err = restarted.syncPlatformDNSServingOnce(ctx, probe, func(*dnsServingState) error { return nil }); err == nil {
 		t.Fatal("API outage hidden")
 	}
 	restarted.ServeDNS(w, query)
-	if len(w.msg.Answer) != 1 || restarted.Status().PlatformServing.FallbackReason != "control_plane_unavailable" {
-		t.Fatal("verified config could not refresh independently")
-	}
+	testkit.Require(t, !(len(w.msg.Answer) != 1 || restarted.Status().PlatformServing.FallbackReason != "control_plane_unavailable"), "verified config could not refresh independently")
 	offline = false
 	if err = restarted.syncPlatformDNSServingOnce(ctx, probe, func(*dnsServingState) error { return nil }); err != nil || restarted.Status().StaleCache || restarted.Status().PlatformServing.FallbackReason != "" {
 		t.Fatal("reconnected serving kept stale fallback", err, restarted.Status())
@@ -599,16 +542,12 @@ func testDNSArtifactApplyProbeCheckpointRestartAndFailedCandidate(t *testing.T, 
 	if _, err = s.decodeDNSCheckpoint(mustDNSJSON(t, bad)); err == nil {
 		t.Fatal("tampered local record accepted")
 	}
-	if !reflect.DeepEqual(checkpoint.Parent, parent) {
-		t.Fatal("parent lineage changed")
-	}
+	testkit.Require(t, reflect.DeepEqual(checkpoint.Parent, parent), "parent lineage changed")
 	// Missing/corrupt current data recovers only from a separately validated
 	// positive predecessor, never from the old business-derived cache.
 	path := cfg.CachePath + ".platform-serving.json"
 	// Use the package's canonical predecessor path.
-	if err = os.WriteFile(lkgcache.PreviousPath(path), saved, 0600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(lkgcache.PreviousPath(path), saved, 0600))
 	for _, missing := range []bool{false, true} {
 		if missing {
 			os.Remove(path)
@@ -630,9 +569,7 @@ func testDNSArtifactApplyProbeCheckpointRestartAndFailedCandidate(t *testing.T, 
 	}
 	writer := &captureDNSResponseWriter{}
 	recovery.ServeDNS(writer, query)
-	if writer.msg.Rcode != dns.RcodeServerFailure {
-		t.Fatal("corrupt recovery served ambient data")
-	}
+	testkit.Require(t, writer.msg.Rcode == dns.RcodeServerFailure, "corrupt recovery served ambient data")
 }
 
 func TestEnrolledDNSMissingAllCheckpointsCannotServeLegacyOrFetchBusiness(t *testing.T) {
@@ -661,12 +598,8 @@ func TestEnrolledDNSMissingAllCheckpointsCannotServeLegacyOrFetchBusiness(t *tes
 			t.Fatal("enrolled consumer accepted previous legacy cache")
 		}
 		answer := dnsQuery(t, s, "app.example.test", dns.TypeA)
-		if answer.Rcode != dns.RcodeServerFailure || len(answer.Answer) != 0 || s.Status().Healthy {
-			t.Fatal("ambient configuration served after enrollment", answer)
-		}
-		if s.metricSnapshot().Status.Healthy {
-			t.Fatal("legacy heartbeat claimed readiness without artifact")
-		}
+		testkit.Require(t, !(answer.Rcode != dns.RcodeServerFailure || len(answer.Answer) != 0 || s.Status().Healthy), "ambient configuration served after enrollment", answer)
+		testkit.Require(t, !s.metricSnapshot().Status.Healthy, "legacy heartbeat claimed readiness without artifact")
 	}
 }
 
@@ -738,9 +671,7 @@ func TestNeutralDNSCannotWriteLegacyInventoryOrRenamePhysicalNode(t *testing.T) 
 			if err := s.validateConfig(); (err == nil) != (scenario == "valid") {
 				t.Fatal("unexpected neutral startup result", err)
 			}
-			if s.heartbeatEnabled() {
-				t.Fatal("neutral DNS may overwrite legacy inventory")
-			}
+			testkit.Require(t, !s.heartbeatEnabled(), "neutral DNS may overwrite legacy inventory")
 		})
 	}
 }
@@ -772,13 +703,9 @@ func TestNeutralDNSRejectsForeignIdentityBeforeFetchingOrChangingState(t *testin
 				} else {
 					err = s.SyncPlatformShadowOnce(context.Background())
 				}
-				if err == nil || requests != 1 || s.platformServing.Load() != nil {
-					t.Fatal("foreign exchange reached serving state", err, requests)
-				}
+				testkit.Require(t, !(err == nil || requests != 1 || s.platformServing.Load() != nil), "foreign exchange reached serving state", err, requests)
 				files, err := os.ReadDir(dir)
-				if err != nil || len(files) != 1 || files[0].Name() != "token" {
-					t.Fatal("foreign exchange rewrote checkpoint or cursor", files, err)
-				}
+				testkit.Require(t, !(err != nil || len(files) != 1 || files[0].Name() != "token"), "foreign exchange rewrote checkpoint or cursor", files, err)
 			})
 		}
 	}

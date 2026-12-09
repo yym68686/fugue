@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/url"
 	"os"
 	"reflect"
@@ -16,9 +17,7 @@ func TestTrafficCanaryPostgresPublication(t *testing.T) {
 		t.Skip("set disposable test database")
 	}
 	u, err := url.Parse(address)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("requires disposable loopback database")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires disposable loopback database")
 	testTrafficCanaryPublication(t, address)
 }
 func testTrafficCanaryPublication(t *testing.T, address string) {
@@ -42,40 +41,28 @@ func testTrafficCanaryPublication(t *testing.T, address string) {
 				_, release, _, _, err := s.ReleasePlatformArtifact(f.parent.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "gray", CanaryRuleRef: ref, SoftOverride: override, Reason: "test bounded rollout"}, principal)
 				if ref == "cohort=test" {
 					mustNoErr(t, err)
-					if release.CanaryRuleRef != ref {
-						t.Fatal("cohort identity changed")
-					}
+					testkit.Require(t, release.CanaryRuleRef == ref, "cohort identity changed")
 					for _, badRef := range []string{"edge=edge-a", "cohort=missing"} {
 						_, _, _, _, rollbackErr := s.RollbackPlatformArtifact(f.parent.ID, model.PlatformArtifactRollbackRequest{ReleaseChannel: "gray", ToGeneration: f.parent.Generation, CanaryRuleRef: badRef, Reason: "test rollback target cohort"}, testPlatformPrincipal())
-						if !errors.Is(rollbackErr, ErrConflict) {
-							t.Fatal("rollback accepted unbound selector", rollbackErr)
-						}
+						testkit.Require(t, errors.Is(rollbackErr, ErrConflict), "rollback accepted unbound selector", rollbackErr)
 						_, active, found, readErr := s.GetActivePlatformArtifact(f.parent.ArtifactKind, scope, "gray")
-						if readErr != nil || !found || active.ID != release.ID || active.FencingToken != release.FencingToken {
-							t.Fatal("rejected rollback changed authority", readErr)
-						}
+						testkit.Require(t, !(readErr != nil || !found || active.ID != release.ID || active.FencingToken != release.FencingToken), "rejected rollback changed authority", readErr)
 					}
 					break
 				}
-				if !errors.Is(err, ErrConflict) {
-					t.Fatal("unbound canary accepted", err)
-				}
+				testkit.Require(t, errors.Is(err, ErrConflict), "unbound canary accepted", err)
 				if _, _, found, err := s.GetActivePlatformArtifact(f.parent.ArtifactKind, scope, "gray"); err != nil || found {
 					t.Fatal("failed publication changed lane", err)
 				}
 			}
 			sets, err := s.ListPlatformExpectedConsumerSets(model.PlatformExpectedConsumerSetFilter{ReleaseSetID: f.parent.ID})
-			if err != nil || len(sets) != len(f.sets) {
-				t.Fatal("publication changed expected sets", err)
-			}
+			testkit.Require(t, !(err != nil || len(sets) != len(f.sets)), "publication changed expected sets", err)
 			original := map[string]model.PlatformExpectedConsumerSet{}
 			for _, set := range f.sets {
 				original[set.ID] = set
 			}
 			for _, set := range sets {
-				if !reflect.DeepEqual(set, original[set.ID]) {
-					t.Fatal("immutable expectation changed")
-				}
+				testkit.Require(t, reflect.DeepEqual(set, original[set.ID]), "immutable expectation changed")
 			}
 		})
 	}

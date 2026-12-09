@@ -10,6 +10,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/passiveasn"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func fleetDefaultFixture(t *testing.T) (platformIntentProjectionResponse, platformconfig.DNSQueryPolicy, map[string]string, fleetDefaultInput, time.Time) {
@@ -98,25 +99,19 @@ func TestFleetDefaultProjectionRespectsSignedCandidatesAndEvidence(t *testing.T)
 				if tc.wantChallenger {
 					want = []string{challenger.EdgeID, want[0]}
 				}
-				if !slices.Equal(got, want) || rule.TTLSeconds != initial.TTLSeconds {
-					t.Fatalf("%s: got order %v, want %v", rule.NodeID, got, want)
-				}
+				testkit.Requiref(t, !(!slices.Equal(got, want) || rule.TTLSeconds != initial.TTLSeconds), "%s: got order %v, want %v", rule.NodeID, got, want)
 			}
 			if _, ok := p.RuntimeSnapshot.Facts["fleet_default_shadow"]; ok != tc.wantShadow {
 				t.Fatal("unexpected shadow recommendation", p.RuntimeSnapshot.Facts)
 			}
 			if tc.wantChallenger {
 				for _, fact := range p.RuntimeSnapshot.DNSSelections {
-					if fact.Reason != model.DNSFleetDefaultHistorical || fact.RankingVersion != model.DNSFleetDefaultRankingVersion ||
-						fleetDefaultEvidenceAt(fact.ShadowReason).IsZero() || fact.SourceDigest == "" {
-						t.Fatal("missing reproducible fleet provenance", fact)
-					}
+					testkit.Require(t, !(fact.Reason != model.DNSFleetDefaultHistorical || fact.RankingVersion != model.DNSFleetDefaultRankingVersion ||
+						fleetDefaultEvidenceAt(fact.ShadowReason).IsZero() || fact.SourceDigest == ""), "missing reproducible fleet provenance", fact)
 				}
 				mustNoErr(t, platformconfig.ValidateDNSAnswerRules(p.Policy.DNSAnswerRules))
 			}
-			if tc.wantShadow && (!reflect.DeepEqual(initial, p.Policy.DNSAnswerRules[0]) || p.RuntimeSnapshot.DNSSelections[0].Reason != "bootstrap") {
-				t.Fatal("shadow changed serving inputs")
-			}
+			testkit.Require(t, !(tc.wantShadow && (!reflect.DeepEqual(initial, p.Policy.DNSAnswerRules[0]) || p.RuntimeSnapshot.DNSSelections[0].Reason != "bootstrap")), "shadow changed serving inputs")
 		})
 	}
 }
@@ -163,10 +158,8 @@ func TestGlobalFleetDefaultUsesSharedRankButRequiresEachHostsReadiness(t *testin
 		}
 	}
 	for _, fact := range p.RuntimeSnapshot.DNSSelections {
-		if fact.RankingVersion != model.DNSFleetDefaultRankingVersion ||
-			!fleetDefaultEvidenceAt(fact.ShadowReason).Equal(input.ranks["A"].historical.At) {
-			t.Errorf("%s on %s did not use shared platform evidence", fact.Hostname, fact.NodeID)
-		}
+		testkit.Checkf(t, !(fact.RankingVersion != model.DNSFleetDefaultRankingVersion ||
+			!fleetDefaultEvidenceAt(fact.ShadowReason).Equal(input.ranks["A"].historical.At)), "%s on %s did not use shared platform evidence", fact.Hostname, fact.NodeID)
 	}
 }
 
@@ -197,9 +190,7 @@ func TestFleetDefaultNeedsTwoIndependentLiveWindowsAndKeepsTies(t *testing.T) {
 			}
 			input.ranks["A"] = signed
 			got := input.choice(query, order[0], order, p.RuntimeSnapshot.DNSSelections, now)
-			if got.edge != tc.want || got.edge != "" && got.reason != model.DNSFleetDefaultLive {
-				t.Fatalf("got %+v, want %q", got, tc.want)
-			}
+			testkit.Requiref(t, !(got.edge != tc.want || got.edge != "" && got.reason != model.DNSFleetDefaultLive), "got %+v, want %q", got, tc.want)
 			query6 := fleetDefaultQuery{query.host, "AAAA"}
 			if got := input.choice(query6, order[0], order, p.RuntimeSnapshot.DNSSelections, now); got.edge != "" {
 				t.Fatal("IPv4 evidence leaked to IPv6", got)

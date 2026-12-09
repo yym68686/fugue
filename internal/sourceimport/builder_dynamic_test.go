@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestHeavyPlacementReservesLiveHeadroomBelowLegacySixGiFloor(t *testing.T) {
@@ -110,13 +111,9 @@ func TestHeavyPlacementReservesLiveHeadroomBelowLegacySixGiFloor(t *testing.T) {
 			placement, reservation, err := s.tryReservePlacement(ctx, "build-first")
 			if mode == "equal OOM limit" || mode == "lower than OOM limit" || mode == "learned budget unavailable" {
 				var blocked *builderPlacementError
-				if !errors.As(err, &blocked) || reservation != "" {
-					t.Fatalf("unsafe reservation: %+v %s %v", placement, reservation, err)
-				}
+				testkit.Requiref(t, !(!errors.As(err, &blocked) || reservation != ""), "unsafe reservation: %+v %s %v", placement, reservation, err)
 				for _, lease := range leases {
-					if lease.Metadata.Labels["app.kubernetes.io/component"] == builderReservationComponentValue {
-						t.Fatal("blocked build reserved capacity")
-					}
+					testkit.Require(t, lease.Metadata.Labels["app.kubernetes.io/component"] != builderReservationComponentValue, "blocked build reserved capacity")
 				}
 				return
 			}
@@ -128,22 +125,16 @@ func TestHeavyPlacementReservesLiveHeadroomBelowLegacySixGiFloor(t *testing.T) {
 			if mode == "capacity changes under lock" || mode == "lock contention" {
 				wantNode, wantMemory = "worker-b", "4Gi"
 			}
-			if placement.PreferredHostname != wantNode || placement.AllocatedDemand.MemoryBytes != parseBuilderBytes(wantMemory) {
-				t.Fatalf("expected %s with %s, got %+v", wantNode, wantMemory, placement)
-			}
+			testkit.Requiref(t, !(placement.PreferredHostname != wantNode || placement.AllocatedDemand.MemoryBytes != parseBuilderBytes(wantMemory)), "expected %s with %s, got %+v", wantNode, wantMemory, placement)
 			if got := parseBuilderInt64(leases[reservation].Metadata.Annotations[builderAnnotationMemoryBytes]); got != placement.AllocatedDemand.MemoryBytes {
 				t.Fatalf("reservation %d does not match Pod budget %d", got, placement.AllocatedDemand.MemoryBytes)
 			}
 			podPolicy := builderPodPolicyWithAllocatedDemand(policy, builderWorkloadProfileHeavy, placement.AllocatedDemand)
-			if parseBuilderBytes(podPolicy.Heavy.Resources.Requests["memory"]) != placement.AllocatedDemand.MemoryBytes ||
-				parseBuilderBytes(podPolicy.Heavy.Resources.Limits["memory"]) != placement.AllocatedDemand.MemoryBytes {
-				t.Fatal("Pod allocation differs from reservation")
-			}
+			testkit.Require(t, !(parseBuilderBytes(podPolicy.Heavy.Resources.Requests["memory"]) != placement.AllocatedDemand.MemoryBytes ||
+				parseBuilderBytes(podPolicy.Heavy.Resources.Limits["memory"]) != placement.AllocatedDemand.MemoryBytes), "Pod allocation differs from reservation")
 			if mode == "normal" {
 				second, _, err := s.tryReservePlacement(context.Background(), "build-second")
-				if err != nil || second.PreferredHostname != "worker-b" {
-					t.Fatalf("second build reused reserved memory: %+v, %v", second, err)
-				}
+				testkit.Requiref(t, !(err != nil || second.PreferredHostname != "worker-b"), "second build reused reserved memory: %+v, %v", second, err)
 			}
 			if mode == "assigned reservation" {
 				report, err := s.inspectPlacement(ctx, "dockerfile")
@@ -153,9 +144,7 @@ func TestHeavyPlacementReservesLiveHeadroomBelowLegacySixGiFloor(t *testing.T) {
 				}
 				s.reservationHolder = "second-attempt"
 				second, _, err := s.tryReservePlacement(context.Background(), "build-second")
-				if err != nil || second.PreferredHostname != "worker-a" {
-					t.Fatalf("assigned build request and reservation were charged twice: %+v, %v", second, err)
-				}
+				testkit.Requiref(t, !(err != nil || second.PreferredHostname != "worker-a"), "assigned build request and reservation were charged twice: %+v, %v", second, err)
 			}
 		})
 	}
@@ -177,16 +166,12 @@ func TestHeavyMinimumAndAllocationStayWithinPolicy(t *testing.T) {
 				t.Fatalf("fits=%t want=%t", got, tc.fits)
 			}
 			allocated := builderAllocatedDemand(policy, builderWorkloadProfileHeavy, builderCandidate{Available: available})
-			if allocated.MemoryBytes != parseBuilderBytes(tc.allocated) || allocated.MemoryBytes > available.MemoryBytes {
-				t.Fatal("allocation exceeds available memory", allocated)
-			}
+			testkit.Require(t, !(allocated.MemoryBytes != parseBuilderBytes(tc.allocated) || allocated.MemoryBytes > available.MemoryBytes), "allocation exceeds available memory", allocated)
 		})
 	}
 	policy.HeavyMemoryMinimum = "2Gi"
 	demand, _ = builderDemandForProfile(policy, builderWorkloadProfileHeavy)
-	if demand.MemoryBytes != parseBuilderBytes("2Gi") {
-		t.Fatal("configured admission floor ignored", demand)
-	}
+	testkit.Require(t, demand.MemoryBytes == parseBuilderBytes("2Gi"), "configured admission floor ignored", demand)
 }
 
 func TestBuilderInspectionExplainsDisabledAndInsufficientNodes(t *testing.T) {
@@ -195,18 +180,12 @@ func TestBuilderInspectionExplainsDisabledAndInsufficientNodes(t *testing.T) {
 	disabled := builderTestNode("worker", "worker", policy, "8", "32Gi", "100Gi", "0", "1Gi", "0")
 	disabled.Labels[runtime.SharedPoolLabelKey] = runtime.SharedPoolLabelValue
 	disabled.Labels[runtime.BuildNodeLabelKey] = "false"
-	if builderNodeEligibleForBuilders(policy, disabled) {
-		t.Fatal("disabled shared worker became a builder")
-	}
+	testkit.Require(t, !builderNodeEligibleForBuilders(policy, disabled), "disabled shared worker became a builder")
 	reasons := builderNodeInspectionReasons(policy, disabled, nil, "")
-	if !strings.Contains(strings.Join(reasons, " "), "builds explicitly disabled") {
-		t.Fatal("disabled node has no explanation", reasons)
-	}
+	testkit.Require(t, strings.Contains(strings.Join(reasons, " "), "builds explicitly disabled"), "disabled node has no explanation", reasons)
 	reasons = builderInsufficientResourceReasons(builderResourceDemand{}, demand)
 	for _, resource := range []string{"cpu_milli", "memory_bytes", "ephemeral_bytes"} {
-		if !strings.Contains(strings.Join(reasons, " "), "insufficient "+resource) {
-			t.Fatal("missing capacity reason", resource, reasons)
-		}
+		testkit.Require(t, strings.Contains(strings.Join(reasons, " "), "insufficient "+resource), "missing capacity reason", resource, reasons)
 	}
 }
 
@@ -220,21 +199,15 @@ func TestDynamicOOMRetryUsesActualAllocationAndStopsAtCeiling(t *testing.T) {
 			policy, err := builderPodPolicyForJobAttempt(base, builderWorkloadProfileHeavy, attempt)
 			mustNoErr(t, err)
 			demand, _ := builderDemandForProfile(policy, builderWorkloadProfileHeavy)
-			if demand.MemoryBytes != parseBuilderBytes("12289Mi") {
-				t.Fatal("retry regressed below previous 12Gi allocation", demand)
-			}
+			testkit.Require(t, demand.MemoryBytes == parseBuilderBytes("12289Mi"), "retry regressed below previous 12Gi allocation", demand)
 			return nil
 		}
 		actual := builderPodPolicyWithAllocatedDemand(base, builderWorkloadProfileHeavy, builderResourceDemand{MemoryBytes: parseBuilderBytes("12Gi")})
 		return withBuilderAttemptFailure(errors.New("container OOMKilled"), actual, builderWorkloadProfileHeavy)
 	})
-	if err != nil || calls != 2 {
-		t.Fatal("dynamic retry failed", calls, err)
-	}
+	testkit.Require(t, !(err != nil || calls != 2), "dynamic retry failed", calls, err)
 	actual := builderPodPolicyWithAllocatedDemand(base, builderWorkloadProfileHeavy, builderResourceDemand{MemoryBytes: parseBuilderBytes("16Gi")})
 	err = classifyExhaustedBuilderPolicy(ctx, builderJobAttempt{Number: 1}, withBuilderAttemptFailure(errors.New("container OOMKilled"), actual, builderWorkloadProfileHeavy))
 	var exhausted *BuilderResourceFailure
-	if !errors.As(err, &exhausted) || exhausted.Preflight || exhausted.LimitBytes != parseBuilderBytes("16Gi") {
-		t.Fatal("actual ceiling failure was not terminal", err)
-	}
+	testkit.Require(t, !(!errors.As(err, &exhausted) || exhausted.Preflight || exhausted.LimitBytes != parseBuilderBytes("16Gi")), "actual ceiling failure was not terminal", err)
 }

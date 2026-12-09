@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -17,8 +18,6 @@ func TestRouteBusinessSnapshotDatabaseErrorRollsBackWithoutResult(t *testing.T) 
 	mock.ExpectRollback()
 	s := &Store{db: db, databaseURL: "postgres://test"}
 	snapshot, err := s.CaptureRouteBusinessSnapshot(context.Background())
-	if err == nil || snapshot.Revision != "" || len(snapshot.Apps) != 0 {
-		t.Fatal("partial snapshot returned", err)
-	}
+	testkit.Require(t, !(err == nil || snapshot.Revision != "" || len(snapshot.Apps) != 0), "partial snapshot returned", err)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestManagedRolloutCapacityDomainKeyIgnoresMapAndTolerationOrder(t *testing.T) {
@@ -37,9 +38,7 @@ func TestManagedRolloutCapacityDomainLockSerializesSameDomain(t *testing.T) {
 	var slots Slots
 	scheduling := runtime.SchedulingConstraints{NodeSelector: map[string]string{"kubernetes.io/hostname": "ns101351"}}
 	unlockFirst, err := slots.Acquire(t.Context(), scheduling, "first", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	type result struct {
 		unlock func()
 		err    error
@@ -74,9 +73,7 @@ func TestManagedRolloutCapacityDomainLockCancellationDoesNotStealSlot(t *testing
 	var slots Slots
 	scheduling := runtime.SchedulingConstraints{}
 	first, err := slots.Acquire(t.Context(), scheduling, "first", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
 	if unlock, err := slots.Acquire(ctx, scheduling, "second", nil); unlock != nil || !errors.Is(err, context.DeadlineExceeded) {

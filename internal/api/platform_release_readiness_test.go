@@ -19,6 +19,7 @@ import (
 	"fugue/internal/platformproducer"
 	"fugue/internal/runtime"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestReleaseReadinessDiagnosticIsBoundedAndPreservesFailure(t *testing.T) {
@@ -28,15 +29,9 @@ func TestReleaseReadinessDiagnosticIsBoundedAndPreservesFailure(t *testing.T) {
 		proofs = append(proofs, releaseRuntimeReadiness{ReleaseID: fmt.Sprintf("release-%d", i), Reason: "release service ownership differs"})
 	}
 	err := releaseReadinessDiagnostic(cause, proofs)
-	if !errors.Is(err, cause) {
-		t.Fatal("diagnostic lost the original readiness failure")
-	}
-	if !strings.Contains(err.Error(), cause.Error()) || !strings.Contains(err.Error(), "release_id=release-0 reason=release service ownership differs") || strings.Contains(err.Error(), "healthy") || strings.Contains(err.Error(), "release-8") {
-		t.Fatal(err)
-	}
-	if releaseReadinessDiagnostic(cause, nil) != cause {
-		t.Fatal("lost original failure")
-	}
+	testkit.Require(t, errors.Is(err, cause), "diagnostic lost the original readiness failure")
+	testkit.Require(t, !(!strings.Contains(err.Error(), cause.Error()) || !strings.Contains(err.Error(), "release_id=release-0 reason=release service ownership differs") || strings.Contains(err.Error(), "healthy") || strings.Contains(err.Error(), "release-8")), err)
+	testkit.Require(t, releaseReadinessDiagnostic(cause, nil) == cause, "lost original failure")
 }
 
 func releaseReadinessFixture(t *testing.T, candidate bool, independentStable ...bool) (model.App, model.AppRelease, managedAppKubeSnapshot) {
@@ -204,13 +199,9 @@ func TestReleaseRuntimeReadinessUsesExactIndependentWorkload(t *testing.T) {
 				}
 				observed := time.Now().UTC()
 				fact, proof := (&Server{}).observeReleaseRuntimeReadiness(app, r, !candidate, snap, observed)
-				if !fact.ObservedAt.Equal(observed) || fact.ID != r.ID {
-					t.Fatal("evidence identity/time changed")
-				}
+				testkit.Require(t, !(!fact.ObservedAt.Equal(observed) || fact.ID != r.ID), "evidence identity/time changed")
 				if name == "ready" || name == "scaled up" || name == "scaled down" {
-					if fact.Status != model.EdgeRouteStatusActive || !proof.Ready || app.ObservedStatus != nil {
-						t.Fatal("ready workload required serving evidence", fact, proof)
-					}
+					testkit.Require(t, !(fact.Status != model.EdgeRouteStatusActive || !proof.Ready || app.ObservedStatus != nil), "ready workload required serving evidence", fact, proof)
 				} else if fact.Status == model.EdgeRouteStatusActive || proof.Ready || proof.Reason == "" {
 					t.Fatal("invalid workload declared ready", name, fact, proof)
 				}
@@ -255,9 +246,7 @@ func TestReleaseRuntimeReadinessDistinguishesOwnedPreviousEndpoint(t *testing.T)
 				slice.Endpoints = append(slice.Endpoints, foreign)
 			}
 			fact, proof := (&Server{}).observeReleaseRuntimeReadiness(app, r, true, snap, time.Now().UTC())
-			if proof.Ready || fact.Status != model.EdgeRouteStatusUnavailable {
-				t.Fatal("previous endpoint incorrectly counted toward new release", proof)
-			}
+			testkit.Require(t, !(proof.Ready || fact.Status != model.EdgeRouteStatusUnavailable), "previous endpoint incorrectly counted toward new release", proof)
 			if got := strings.HasPrefix(fact.StatusReason, platformconfig.ManagedHandoffPreviousCohortPrefix); got != (name == "owned previous") {
 				t.Fatalf("wrong continuity eligibility: %s", fact.StatusReason)
 			}
@@ -323,9 +312,7 @@ func testCaptureReleaseRuntimeReadiness(t *testing.T, draining bool) {
 				persistHandoffBusiness(t, db, business)
 				var err error
 				business, err = state.CaptureRouteBusinessSnapshot(t.Context())
-				if err != nil || len(business.Operations) != 0 || business.Apps[0].Status.LastOperationID != "image-import" {
-					t.Fatal("expected the import-era business snapshot", err)
-				}
+				testkit.Require(t, !(err != nil || len(business.Operations) != 0 || business.Apps[0].Status.LastOperationID != "image-import"), "expected the import-era business snapshot", err)
 				appAtDeploy := appAtImport
 				appAtDeploy.Status.LastOperationID = "managed-deploy"
 				persistHandoffBusiness(t, db, store.RouteBusinessSnapshot{Apps: []model.App{appAtDeploy}, Releases: business.Releases, TrafficPolicies: business.TrafficPolicies,
@@ -409,19 +396,13 @@ func testCaptureReleaseRuntimeReadiness(t *testing.T, draining bool) {
 			err = server.captureReleaseRuntimeReadiness(context.Background(), &projection, business)
 			if scenario != "ready" {
 				after, _ := json.Marshal(projection)
-				if err == nil || !reflect.DeepEqual(before, after) {
-					t.Fatal("failed observation changed compiler input", err)
-				}
-				if scenario == "import snapshot overtaken" && !strings.Contains(err.Error(), "deployment operation or stable selection changed during observation") {
-					t.Fatal("mixed-era observation was not fenced by its business identity", err)
-				}
+				testkit.Require(t, !(err == nil || !reflect.DeepEqual(before, after)), "failed observation changed compiler input", err)
+				testkit.Require(t, !(scenario == "import snapshot overtaken" && !strings.Contains(err.Error(), "deployment operation or stable selection changed during observation")), "mixed-era observation was not fenced by its business identity", err)
 				return
 			}
 			mustNoErr(t, err)
 			for _, r := range projection.RuntimeSnapshot.Releases {
-				if r.Status != model.EdgeRouteStatusActive || r.ObservedAt.IsZero() {
-					t.Fatal("independent release not ready", r)
-				}
+				testkit.Require(t, !(r.Status != model.EdgeRouteStatusActive || r.ObservedAt.IsZero()), "independent release not ready", r)
 			}
 			beforeInput, _ := json.Marshal(projection)
 			compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: projection.Intent, Policy: projection.Policy, RuntimeSnapshot: projection.RuntimeSnapshot})
@@ -435,9 +416,7 @@ func testCaptureReleaseRuntimeReadiness(t *testing.T, draining bool) {
 				t.Fatal("compiler lost canary weights", string(raw))
 			}
 			afterInput, _ := json.Marshal(projection)
-			if !reflect.DeepEqual(beforeInput, afterInput) {
-				t.Fatal("compile mutated captured facts")
-			}
+			testkit.Require(t, reflect.DeepEqual(beforeInput, afterInput), "compile mutated captured facts")
 			// Exercise the full business capture with a healthy stable workload
 			// while desired code already points to the independent candidate.
 			for _, advanceDesired := range []bool{false, true} {
@@ -456,9 +435,7 @@ func testCaptureReleaseRuntimeReadiness(t *testing.T, draining bool) {
 				fullServer.dnsResolver = fakeServiceResolver{}
 				fullServer.newManagedAppStatusClient = server.newManagedAppStatusClient
 				observed := fullServer.overlayManagedAppStatuses(context.Background(), []model.App{desired})
-				if observed[0].ObservedStatus == nil || observed[0].ObservedStatus.ServingReleaseID != "" {
-					t.Fatal("canary must not claim a single serving release")
-				}
+				testkit.Require(t, !(observed[0].ObservedStatus == nil || observed[0].ObservedStatus.ServingReleaseID != ""), "canary must not claim a single serving release")
 
 				dnsPolicy, consumers, nodes := pinnedDNSFixture()
 				dnsPolicy.DNSPlacementMode = platformconfig.DNSPlacementConsumerReadiness
@@ -477,9 +454,7 @@ func testCaptureReleaseRuntimeReadiness(t *testing.T, draining bool) {
 				static := platformproducer.StaticIntentInput{Consumers: consumers, ApplicationDomains: &platformconfig.ApplicationDomainsIntent{AppBaseDomain: "example.test", DefaultDNSTTL: 60, ReservedHostnames: []string{}}}
 				draft, err := fullServer.capturePlatformIntentWithInputs(context.Background(), platformProducerPrincipal(), static, &dnsPolicy, nil)
 				mustNoErr(t, err)
-				if len(draft.RuntimeSnapshot.DNSSelections) == 0 {
-					t.Fatal("ready release routes lost owned dynamic DNS queries")
-				}
+				testkit.Require(t, len(draft.RuntimeSnapshot.DNSSelections) != 0, "ready release routes lost owned dynamic DNS queries")
 				if len(draft.Intent.Routes) != 1 {
 					t.Fatalf("expected one route, got %d", len(draft.Intent.Routes))
 				}
@@ -495,9 +470,7 @@ func testCaptureReleaseRuntimeReadiness(t *testing.T, draining bool) {
 				}
 			}
 			proof, ok := projection.RuntimeSnapshot.Facts["release_readiness"].(map[string]any)
-			if !ok || proof["cluster_id"] != "cluster-a" {
-				t.Fatal("source proof absent")
-			}
+			testkit.Require(t, !(!ok || proof["cluster_id"] != "cluster-a"), "source proof absent")
 		})
 	}
 }

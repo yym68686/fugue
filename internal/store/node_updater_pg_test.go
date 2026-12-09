@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -57,9 +58,7 @@ VALUES ($1,'updater','report-image-cache-inventory','pending',now(),now())`, "in
 			t.Fatal(err)
 		}
 		tasks, err := s.ListPendingNodeUpdateTasks("updater", 1)
-		if err != nil || len(tasks) != 1 || tasks[0].ID != expected {
-			t.Fatalf("delivery after replenishing inventory: got %v, want %s: %v", tasks, expected, err)
-		}
+		testkit.Requiref(t, !(err != nil || len(tasks) != 1 || tasks[0].ID != expected), "delivery after replenishing inventory: got %v, want %s: %v", tasks, expected, err)
 	}
 }
 
@@ -101,8 +100,6 @@ LIMIT $4
 
 	tasks, err := stateStore.ListPendingNodeUpdateTasks("nodeupdater_test", 1)
 	mustNoErr(t, err)
-	if len(tasks) != 0 {
-		t.Fatalf("expected no mocked tasks, got %+v", tasks)
-	}
+	testkit.Requiref(t, len(tasks) == 0, "expected no mocked tasks, got %+v", tasks)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }

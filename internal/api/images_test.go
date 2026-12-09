@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestNodeUpdaterCanReportDistributedImageReplica(t *testing.T) {
@@ -52,17 +53,13 @@ func TestNodeUpdaterCanReportDistributedImageReplica(t *testing.T) {
 
 	replicas, err := s.ListImageReplicas(model.ImageReplicaFilter{ImageID: image.ID, TenantID: tenant.ID, Status: model.ImageReplicaStatusPresent})
 	mustNoErr(t, err)
-	if len(replicas) != 1 {
-		t.Fatalf("expected one reported replica, got %+v", replicas)
-	}
+	testkit.Requiref(t, len(replicas) == 1, "expected one reported replica, got %+v", replicas)
 	if replicas[0].RuntimeID != updater.RuntimeID || replicas[0].ClusterNodeName != updater.ClusterNodeName {
 		t.Fatalf("expected updater target metadata, got %+v updater=%+v", replicas[0], updater)
 	}
 	locations, err := s.ListImageLocations(model.ImageLocationFilter{ImageRef: image.ImageRef, TenantID: tenant.ID, Status: model.ImageLocationStatusPresent})
 	mustNoErr(t, err)
-	if len(locations) != 1 || locations[0].CacheEndpoint != "http://worker-image.example.com:5000" {
-		t.Fatalf("expected compatibility image location, got %+v", locations)
-	}
+	testkit.Requiref(t, !(len(locations) != 1 || locations[0].CacheEndpoint != "http://worker-image.example.com:5000"), "expected compatibility image location, got %+v", locations)
 }
 
 func TestCreateImageReplicationTaskDispatchesExecutableNodeTask(t *testing.T) {
@@ -91,22 +88,14 @@ func TestCreateImageReplicationTaskDispatchesExecutableNodeTask(t *testing.T) {
 			Task model.ImageReplicationTask `json:"task"`
 		}
 		mustDecodeJSON(t, response, &body)
-		if task.ID != "" && task.ID != body.Task.ID {
-			t.Fatal("retry created a different replication task")
-		}
+		testkit.Require(t, !(task.ID != "" && task.ID != body.Task.ID), "retry created a different replication task")
 		task = body.Task
 	}
-	if task.SourceReplicaID == "" || task.TargetNodeID != updater.MachineID || task.TargetRuntimeID != updater.RuntimeID || task.TargetClusterNodeName != updater.ClusterNodeName {
-		t.Fatalf("task identities were not resolved: %+v", task)
-	}
+	testkit.Requiref(t, !(task.SourceReplicaID == "" || task.TargetNodeID != updater.MachineID || task.TargetRuntimeID != updater.RuntimeID || task.TargetClusterNodeName != updater.ClusterNodeName), "task identities were not resolved: %+v", task)
 	queued, err := stateStore.ListNodeUpdateTasks(app.TenantID, false, updater.ID, model.NodeUpdateTaskStatusPending)
 	mustNoErr(t, err)
-	if len(queued) != 1 || queued[0].Type != model.NodeUpdateTaskTypeReplicateAppImage {
-		t.Fatalf("expected executable node task, got %+v", queued)
-	}
-	if queued[0].Payload["replication_task_id"] != task.ID || queued[0].Payload["digest"] != image.CanonicalDigest {
-		t.Fatal("node task is not bound to this transfer and immutable digest")
-	}
+	testkit.Requiref(t, !(len(queued) != 1 || queued[0].Type != model.NodeUpdateTaskTypeReplicateAppImage), "expected executable node task, got %+v", queued)
+	testkit.Require(t, !(queued[0].Payload["replication_task_id"] != task.ID || queued[0].Payload["digest"] != image.CanonicalDigest), "node task is not bound to this transfer and immutable digest")
 	request := map[string]string{"image_id": image.ID, "target_cluster_node_name": updater.ClusterNodeName}
 	if response := performJSONRequest(t, server, http.MethodPost, "/v1/image-replication-tasks", readKey, request); response.Code != http.StatusForbidden {
 		t.Fatalf("read-only key can dispatch node work: %d", response.Code)

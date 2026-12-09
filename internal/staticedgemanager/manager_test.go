@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	c "fugue/internal/staticedgecontract"
+	"fugue/internal/testkit"
 )
 
 type fakeRuntime struct {
@@ -63,9 +64,7 @@ func setup(t *testing.T) *fixture {
 	r := &fakeRuntime{raw: json.RawMessage(`{"id":1}`), startup: json.RawMessage(`{"id":1}`)}
 	cfg := Config{Role: "edge", EdgeID: "test-edge", StateDir: t.TempDir(), VerificationKeys: map[string]ed25519.PublicKey{"test": pub}, Runtime: r}
 	m, e := New(cfg)
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	t.Cleanup(func() { m.Close() })
 	return &fixture{m, r, key, cfg}
 }
@@ -86,12 +85,8 @@ func adopt(t *testing.T, f *fixture) {
 	t.Helper()
 	b := f.bundle(1, "serving")
 	r := f.call("adopt", "adopt", &b, "")
-	if !r.OK {
-		t.Fatal(r.Error)
-	}
-	if f.r.writes != 0 {
-		t.Fatal("adopt changed runtime")
-	}
+	testkit.Require(t, r.OK, r.Error)
+	testkit.Require(t, f.r.writes == 0, "adopt changed runtime")
 }
 func TestVerifiedActivationRollbackAndRestart(t *testing.T) {
 	f := setup(t)
@@ -102,33 +97,23 @@ func TestVerifiedActivationRollbackAndRestart(t *testing.T) {
 	}
 	req := f.request("activate", "a2", nil, b.BundleDigest)
 	r := f.m.Execute(req, "tester", "admin")
-	if !r.OK || !r.Receipt.RuntimeVerified {
-		t.Fatal(r)
-	}
-	if f.r.writes != 1 {
-		t.Fatal("runtime wasn't applied")
-	}
+	testkit.Require(t, !(!r.OK || !r.Receipt.RuntimeVerified), r)
+	testkit.Require(t, f.r.writes == 1, "runtime wasn't applied")
 	if r = f.m.Execute(req, "tester", "admin"); !r.OK || f.r.writes != 1 {
 		t.Fatal("duplicate was applied twice")
 	}
 	req.TargetDigest = "changed"
-	if f.m.Execute(req, "tester", "admin").Status != 409 {
-		t.Fatal("id reuse accepted")
-	}
+	testkit.Require(t, f.m.Execute(req, "tester", "admin").Status == 409, "id reuse accepted")
 	old := f.m.st.LKG.BundleDigest
 	if r = f.call("rollback", "rb", nil, old); !r.OK {
 		t.Fatal(r.Error)
 	}
 	f.m.Close()
 	m, e := New(f.cfg)
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	defer m.Close()
 	o := m.observed(context.Background())
-	if !o.Ready || o.ActiveGeneration != 1 {
-		t.Fatal(o)
-	}
+	testkit.Require(t, !(!o.Ready || o.ActiveGeneration != 1), o)
 }
 func TestFailedApplyRestoresAndPreservesLKG(t *testing.T) {
 	f := setup(t)
@@ -137,9 +122,7 @@ func TestFailedApplyRestoresAndPreservesLKG(t *testing.T) {
 	f.call("stage", "s", &b, "")
 	f.r.bad = string(b.CaddyConfig)
 	r := f.call("activate", "a", nil, b.BundleDigest)
-	if r.OK || r.Receipt.Outcome != "failed_restored" || f.m.st.Active.Generation != 1 || f.m.st.LKG.Generation != 1 || string(f.r.raw) != `{"id":1}` {
-		t.Fatal(r)
-	}
+	testkit.Require(t, !(r.OK || r.Receipt.Outcome != "failed_restored" || f.m.st.Active.Generation != 1 || f.m.st.LKG.Generation != 1 || string(f.r.raw) != `{"id":1}`), r)
 }
 func TestInterruptedWriteRequiresRecovery(t *testing.T) {
 	f := setup(t)
@@ -154,9 +137,7 @@ func TestInterruptedWriteRequiresRecovery(t *testing.T) {
 	f.r.raw = b.CaddyConfig
 	f.m.Close()
 	m, e := New(f.cfg)
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	defer m.Close()
 	f.m = m
 	if r := f.call("activate", "another", nil, b.BundleDigest); r.Status != 409 {
@@ -165,38 +146,26 @@ func TestInterruptedWriteRequiresRecovery(t *testing.T) {
 	if r := f.call("recover", "recover", nil, ""); !r.OK || r.Receipt.Outcome != "recovered" {
 		t.Fatal(r)
 	}
-	if string(f.r.raw) != `{"id":1}` {
-		t.Fatal("original runtime not restored")
-	}
+	testkit.Require(t, string(f.r.raw) == `{"id":1}`, "original runtime not restored")
 }
 func TestManagerRefusesIdentitySignatureDriftAndStaleRevision(t *testing.T) {
 	f := setup(t)
 	adopt(t, f)
 	b := f.bundle(2, "serving")
 	b.EdgeID = "other"
-	if f.call("stage", "wrong", &b, "").Status != 403 {
-		t.Fatal("identity accepted")
-	}
+	testkit.Require(t, f.call("stage", "wrong", &b, "").Status == 403, "identity accepted")
 	b = f.bundle(2, "serving")
 	b.Signature = ""
-	if f.call("stage", "unsigned", &b, "").Status != 403 {
-		t.Fatal("unsigned accepted")
-	}
+	testkit.Require(t, f.call("stage", "unsigned", &b, "").Status == 403, "unsigned accepted")
 	b = f.bundle(2, "serving")
 	f.call("stage", "s", &b, "")
 	req := f.request("activate", "a", nil, b.BundleDigest)
 	zero := uint64(0)
 	req.ExpectedRevision = &zero
-	if f.m.Execute(req, "tester", "admin").Status != 409 {
-		t.Fatal("stale accepted")
-	}
+	testkit.Require(t, f.m.Execute(req, "tester", "admin").Status == 409, "stale accepted")
 	f.r.raw = json.RawMessage(`{"foreign":true}`)
-	if f.call("activate", "drift", nil, b.BundleDigest).Status != 409 {
-		t.Fatal("drift accepted")
-	}
-	if f.r.writes != 0 {
-		t.Fatal("unexpected runtime mutation")
-	}
+	testkit.Require(t, f.call("activate", "drift", nil, b.BundleDigest).Status == 409, "drift accepted")
+	testkit.Require(t, f.r.writes == 0, "unexpected runtime mutation")
 }
 func TestDrainActuallyAppliesCandidate(t *testing.T) {
 	f := setup(t)
@@ -204,9 +173,7 @@ func TestDrainActuallyAppliesCandidate(t *testing.T) {
 	b := f.bundle(2, "draining")
 	f.call("stage", "s", &b, "")
 	r := f.call("drain", "d", nil, b.BundleDigest)
-	if !r.OK || f.r.writes != 1 || !f.m.observed(context.Background()).Draining {
-		t.Fatal(r)
-	}
+	testkit.Require(t, !(!r.OK || f.r.writes != 1 || !f.m.observed(context.Background()).Draining), r)
 }
 func TestCorruptStateAndConcurrentManagerFailClosed(t *testing.T) {
 	f := setup(t)
@@ -249,9 +216,7 @@ func TestManagerFailedRestoreRemainsBlocked(t *testing.T) {
 	f.call("stage", "s", &b, "")
 	f.r.badRestore = true
 	r := f.call("activate", "a", nil, b.BundleDigest)
-	if r.OK || r.Receipt.Outcome != "recovery_required" || f.m.st.Pending == nil {
-		t.Fatal(r)
-	}
+	testkit.Require(t, !(r.OK || r.Receipt.Outcome != "recovery_required" || f.m.st.Pending == nil), r)
 	if r = f.call("stage", "different", &b, ""); r.Status != 409 {
 		t.Fatal(r)
 	}
@@ -284,21 +249,13 @@ func TestManagerCredentialSlotPersistsIndependently(t *testing.T) {
 	req := f.request("cert-rotate", "rotate", nil, "")
 	req.CredentialSlot = "b"
 	r := f.m.Execute(req, "admin", "admin")
-	if !r.OK || p.slot != "b" {
-		t.Fatal(r)
-	}
+	testkit.Require(t, !(!r.OK || p.slot != "b"), r)
 	f.m.Close()
 	f.cfg.Credentials = p
 	p.slot = "a"
 	m, e := New(f.cfg)
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	defer m.Close()
-	if p.slot != "b" {
-		t.Fatal("credential slot lost on restart")
-	}
-	if f.r.writes != 0 {
-		t.Fatal("management rotation modified traffic")
-	}
+	testkit.Require(t, p.slot == "b", "credential slot lost on restart")
+	testkit.Require(t, f.r.writes == 0, "management rotation modified traffic")
 }

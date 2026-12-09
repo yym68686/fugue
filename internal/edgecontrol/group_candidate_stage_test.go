@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -78,24 +79,18 @@ func TestWorkerCandidateStageBindsExactReleaseAndPreservesCurrentAuthority(t *te
 		t.Fatalf("stage status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
 	var receipt GroupCandidateStageReceipt
-	if json.Unmarshal(recorder.Body.Bytes(), &receipt) != nil || receipt.Schema != GroupCandidateStageReceiptSchemaV1 ||
+	testkit.Requiref(t, !(json.Unmarshal(recorder.Body.Bytes(), &receipt) != nil || receipt.Schema != GroupCandidateStageReceiptSchemaV1 ||
 		receipt.GroupID != groupID || receipt.WorkerSlot != "b" || receipt.CurrentWorkerSlot != "a" ||
 		receipt.AuthoritySequence != authority.LedgerHead.Sequence || receipt.CandidateBundleGeneration != authority.Published.Bundle.Generation ||
 		receipt.WorkerSourceSHA != request.WorkerSourceSHA || receipt.WorkerImageDigest != request.WorkerImageDigest ||
 		receipt.ReleaseRecordDigest != request.ReleaseRecordDigest || receipt.OrdinaryTrafficMutation ||
-		receipt.CurrentPublishedBundleDigest != authority.Published.Digest {
-		t.Fatalf("stage receipt=%+v", receipt)
-	}
+		receipt.CurrentPublishedBundleDigest != authority.Published.Digest), "stage receipt=%+v", receipt)
 	authorityAfter, err := store.ReadGroupAuthority(ctx, groupID)
-	if err != nil || !reflect.DeepEqual(authorityAfter, authorityBefore) {
-		t.Fatalf("stage changed current authority: before=%+v after=%+v err=%v", authorityBefore, authorityAfter, err)
-	}
+	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(authorityAfter, authorityBefore)), "stage changed current authority: before=%+v after=%+v err=%v", authorityBefore, authorityAfter, err)
 	staged, exists, err := store.ReadGroupCandidate(ctx, groupID)
-	if err != nil || !exists || staged.Epoch <= existing.Epoch || staged.ReleaseRecordDigest != request.ReleaseRecordDigest ||
+	testkit.Requiref(t, !(err != nil || !exists || staged.Epoch <= existing.Epoch || staged.ReleaseRecordDigest != request.ReleaseRecordDigest ||
 		staged.WorkerSourceSHA != request.WorkerSourceSHA || staged.WorkerImageDigest != request.WorkerImageDigest ||
-		staged.WorkerSlot != "b" || staged.CurrentWorkerSlot != "a" || staged.Bundle.Generation != authority.Published.Bundle.Generation {
-		t.Fatalf("staged candidate=%+v exists=%v err=%v", staged, exists, err)
-	}
+		staged.WorkerSlot != "b" || staged.CurrentWorkerSlot != "a" || staged.Bundle.Generation != authority.Published.Bundle.Generation), "staged candidate=%+v exists=%v err=%v", staged, exists, err)
 	readerDir, readerToken := privateFixtureDir(t), strings.Repeat("q", 48)
 	writeGroupReaderFixture(t, readerDir, groupID, readerToken, now.Add(time.Minute))
 	reader, err := NewGroupBundleHandler(GroupBundleHandlerConfig{Store: store, GroupIDs: []string{groupID}, KeyringDir: readerDir, Now: func() time.Time { return now.Add(time.Minute) }})
@@ -120,9 +115,7 @@ func TestWorkerCandidateStageBindsExactReleaseAndPreservesCurrentAuthority(t *te
 		t.Fatalf("replay status=%d body=%s", replayed.Code, replayed.Body.String())
 	}
 	afterReplay, _, _ := store.ReadGroupCandidate(ctx, groupID)
-	if !reflect.DeepEqual(afterReplay, staged) {
-		t.Fatalf("exact replay changed candidate: before=%+v after=%+v", staged, afterReplay)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(afterReplay, staged), "exact replay changed candidate: before=%+v after=%+v", staged, afterReplay)
 	// A transport timeout can leave the candidate committed while the caller
 	// retries with the pre-write epoch. Matching the immutable request identity
 	// must still reconcile the already committed candidate.
@@ -135,9 +128,7 @@ func TestWorkerCandidateStageBindsExactReleaseAndPreservesCurrentAuthority(t *te
 		t.Fatalf("stale replay status=%d body=%s", staleReplay.Code, staleReplay.Body.String())
 	}
 	afterStaleReplay, _, _ := store.ReadGroupCandidate(ctx, groupID)
-	if !reflect.DeepEqual(afterStaleReplay, staged) {
-		t.Fatalf("stale replay changed candidate: before=%+v after=%+v", staged, afterStaleReplay)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(afterStaleReplay, staged), "stale replay changed candidate: before=%+v after=%+v", staged, afterStaleReplay)
 }
 
 func TestWorkerCandidateStageAcceptsMonotonicLKGRefreshForSameGeneration(t *testing.T) {
@@ -157,27 +148,17 @@ func TestWorkerCandidateStageAcceptsMonotonicLKGRefreshForSameGeneration(t *test
 	renewed.PublicationSequence++
 	renewed.RecoveryEpoch++
 	renewed.Bundle.Version = groupPublicationVersion(renewed.Bundle.Generation, renewed.PublicationSequence, renewed.RecoveryEpoch)
-	if !stagePublicationMatchesAuthority(renewed, request, serving) {
-		t.Fatal("same-generation monotonic LKG refresh was rejected")
-	}
+	testkit.Require(t, stagePublicationMatchesAuthority(renewed, request, serving), "same-generation monotonic LKG refresh was rejected")
 	renewed.Bundle.Generation = renewed.Bundle.Generation + "-changed"
-	if stagePublicationMatchesAuthority(renewed, request, serving) {
-		t.Fatal("route generation change was accepted as an LKG refresh")
-	}
-	if !servingAuthorityCanUsePublicationRefresh(serving.BundleVersion, before.Published.Bundle.Generation,
-		renewed.PublicationSequence, renewed.RecoveryEpoch, "a") {
-		t.Fatal("same-generation serving witness was rejected after candidate history pruning")
-	}
+	testkit.Require(t, !stagePublicationMatchesAuthority(renewed, request, serving), "route generation change was accepted as an LKG refresh")
+	testkit.Require(t, servingAuthorityCanUsePublicationRefresh(serving.BundleVersion, before.Published.Bundle.Generation,
+		renewed.PublicationSequence, renewed.RecoveryEpoch, "a"), "same-generation serving witness was rejected after candidate history pruning")
 	crossGenerationWitness := groupPublicationVersion(renewed.Bundle.Generation, renewed.PublicationSequence, renewed.RecoveryEpoch)
-	if servingAuthorityCanUsePublicationRefresh(crossGenerationWitness, before.Published.Bundle.Generation,
-		renewed.PublicationSequence, renewed.RecoveryEpoch, "a") {
-		t.Fatal("cross-generation serving witness was accepted by fallback")
-	}
+	testkit.Require(t, !servingAuthorityCanUsePublicationRefresh(crossGenerationWitness, before.Published.Bundle.Generation,
+		renewed.PublicationSequence, renewed.RecoveryEpoch, "a"), "cross-generation serving witness was accepted by fallback")
 	futureWitness := groupPublicationVersion(before.Published.Bundle.Generation, renewed.PublicationSequence+1, renewed.RecoveryEpoch)
-	if servingAuthorityCanUsePublicationRefresh(futureWitness, before.Published.Bundle.Generation,
-		renewed.PublicationSequence, renewed.RecoveryEpoch, "a") {
-		t.Fatal("future serving publication was accepted by pruned-history fallback")
-	}
+	testkit.Require(t, !servingAuthorityCanUsePublicationRefresh(futureWitness, before.Published.Bundle.Generation,
+		renewed.PublicationSequence, renewed.RecoveryEpoch, "a"), "future serving publication was accepted by pruned-history fallback")
 }
 
 func TestWorkerCandidateStageAllowsBoundedDegradedPublicationRefresh(t *testing.T) {
@@ -199,38 +180,26 @@ func TestWorkerCandidateStageAllowsBoundedDegradedPublicationRefresh(t *testing.
 		BundleVersion: groupPublicationVersion(published.Bundle.Generation, published.PublicationSequence-2, published.RecoveryEpoch-2),
 	}
 
-	if !stagePublicationMatchesAuthority(published, request, serving) {
-		t.Fatal("explicit degraded recovery rejected an older publication of the same immutable generation")
-	}
+	testkit.Require(t, stagePublicationMatchesAuthority(published, request, serving), "explicit degraded recovery rejected an older publication of the same immutable generation")
 	request.AllowDegradedPrevious = false
-	if stagePublicationMatchesAuthority(published, request, serving) {
-		t.Fatal("ordinary transition accepted the degraded publication refresh fallback")
-	}
+	testkit.Require(t, !stagePublicationMatchesAuthority(published, request, serving), "ordinary transition accepted the degraded publication refresh fallback")
 	request.AllowDegradedPrevious = true
 	serving.BundleVersion = groupPublicationVersion(published.Bundle.Generation+"-changed", published.PublicationSequence-2, published.RecoveryEpoch-2)
-	if stagePublicationMatchesAuthority(published, request, serving) {
-		t.Fatal("degraded publication refresh accepted a different route generation")
-	}
+	testkit.Require(t, !stagePublicationMatchesAuthority(published, request, serving), "degraded publication refresh accepted a different route generation")
 	serving.BundleVersion = groupPublicationVersion(published.Bundle.Generation, published.PublicationSequence+1, published.RecoveryEpoch)
-	if stagePublicationMatchesAuthority(published, request, serving) {
-		t.Fatal("degraded publication refresh accepted a future serving publication")
-	}
+	testkit.Require(t, !stagePublicationMatchesAuthority(published, request, serving), "degraded publication refresh accepted a future serving publication")
 }
 
 func TestServingAuthorityPublicationRefreshSurvivesPrunedHistory(t *testing.T) {
 	const generation = "edgegroupbundle_same-generation"
-	if !servingAuthorityCanUsePublicationRefresh(groupPublicationVersion(generation, 26702, 513), generation, 26746, 513, "a") {
-		t.Fatal("same-generation validity refresh with pruned history was rejected")
-	}
+	testkit.Require(t, servingAuthorityCanUsePublicationRefresh(groupPublicationVersion(generation, 26702, 513), generation, 26746, 513, "a"), "same-generation validity refresh with pruned history was rejected")
 	for name, version := range map[string]string{
 		"different generation": groupPublicationVersion("edgegroupbundle_other", 26702, 513),
 		"future publication":   groupPublicationVersion(generation, 26747, 513),
 		"future recovery":      groupPublicationVersion(generation, 26702, 514),
 	} {
 		t.Run(name, func(t *testing.T) {
-			if servingAuthorityCanUsePublicationRefresh(version, generation, 26746, 513, "a") {
-				t.Fatalf("unsafe publication refresh accepted: %s", version)
-			}
+			testkit.Requiref(t, !servingAuthorityCanUsePublicationRefresh(version, generation, 26746, 513, "a"), "unsafe publication refresh accepted: %s", version)
 		})
 	}
 }
@@ -266,9 +235,7 @@ func TestWorkerCandidateStageAcceptsFailedAuditTailThatPreservesPublication(t *t
 		t.Fatal(err)
 	}
 	authorityAfterAudit, err := store.ReadGroupAuthority(ctx, groupID)
-	if err != nil || authorityAfterAudit.LedgerHead.Sequence != request.ExpectedAuthoritySequence+1 {
-		t.Fatalf("failed audit tail was not appended: authority=%+v err=%v", authorityAfterAudit, err)
-	}
+	testkit.Requiref(t, !(err != nil || authorityAfterAudit.LedgerHead.Sequence != request.ExpectedAuthoritySequence+1), "failed audit tail was not appended: authority=%+v err=%v", authorityAfterAudit, err)
 	stagingStore := &failedAuditTailCandidateStore{GroupCandidateStore: store, store: store, groupID: groupID,
 		candidateSequence: authority.Published.CandidateLedgerSequence, recordedAt: now.Add(45 * time.Second)}
 	publisher := GroupCandidatePublisher{Store: stagingStore, Signer: signer,
@@ -276,11 +243,8 @@ func TestWorkerCandidateStageAcceptsFailedAuditTailThatPreservesPublication(t *t
 	staged, err := publisher.stageWorkerCurrentLKG(ctx, request, now.Add(time.Minute))
 	mustNoErr(t, err)
 	authorityAfterStage, err := store.ReadGroupAuthority(ctx, groupID)
-	if err != nil || authorityAfterStage.LedgerHead.Sequence != authorityAfterAudit.LedgerHead.Sequence+1 ||
-		staged.AuthorityLedgerSequence != authorityAfterAudit.LedgerHead.Sequence || !candidateBindsCurrentAuthority(staged, authorityAfterStage) {
-		t.Fatalf("candidate lost publication binding across failed audit CAS race: candidate=%+v before=%+v after=%+v err=%v",
-			staged, authorityAfterAudit, authorityAfterStage, err)
-	}
+	testkit.Requiref(t, !(err != nil || authorityAfterStage.LedgerHead.Sequence != authorityAfterAudit.LedgerHead.Sequence+1 ||
+		staged.AuthorityLedgerSequence != authorityAfterAudit.LedgerHead.Sequence || !candidateBindsCurrentAuthority(staged, authorityAfterStage)), "candidate lost publication binding across failed audit CAS race: candidate=%+v before=%+v after=%+v err=%v", staged, authorityAfterAudit, authorityAfterStage, err)
 }
 
 func TestWorkerCandidateStageRejectsCrossGroupStaleCASAndInvalidSignature(t *testing.T) {
@@ -379,9 +343,7 @@ func TestWorkerCandidateStageRejectsHistoricalServingPublication(t *testing.T) {
 	firstIntent := routeIntentFixture()
 	firstCompiled, err := (GroupShadowCompiler{Inventory: store, Ledger: store, Now: func() time.Time { return now }}).
 		Reconcile(ctx, firstIntent, []string{groupID})
-	if err != nil || firstCompiled.Succeeded != 1 {
-		t.Fatalf("compile historical serving publication: batch=%+v err=%v", firstCompiled, err)
-	}
+	testkit.Requiref(t, !(err != nil || firstCompiled.Succeeded != 1), "compile historical serving publication: batch=%+v err=%v", firstCompiled, err)
 	authorityPublisher := GroupAuthorityPublisher{Store: store, Signer: signer, Now: func() time.Time { return now }}
 	if batch, publishErr := authorityPublisher.Publish(ctx, firstCompiled); publishErr != nil || batch.Published != 1 {
 		t.Fatalf("publish historical serving publication: batch=%+v err=%v", batch, publishErr)
@@ -407,9 +369,7 @@ func TestWorkerCandidateStageRejectsHistoricalServingPublication(t *testing.T) {
 	secondIntent.Routes[0].UpdatedAt = now.Add(time.Minute)
 	secondCompiled, err := (GroupShadowCompiler{Inventory: store, Ledger: store, Now: func() time.Time { return now.Add(time.Minute) }}).
 		Reconcile(ctx, secondIntent, []string{groupID})
-	if err != nil || secondCompiled.Succeeded != 1 {
-		t.Fatalf("compile current Control publication: batch=%+v err=%v", secondCompiled, err)
-	}
+	testkit.Requiref(t, !(err != nil || secondCompiled.Succeeded != 1), "compile current Control publication: batch=%+v err=%v", secondCompiled, err)
 	authorityPublisher.Now = func() time.Time { return now.Add(time.Minute) }
 	if batch, publishErr := authorityPublisher.Publish(ctx, secondCompiled); publishErr != nil || batch.Published != 1 {
 		t.Fatalf("publish current Control publication: batch=%+v err=%v", batch, publishErr)
@@ -418,9 +378,7 @@ func TestWorkerCandidateStageRejectsHistoricalServingPublication(t *testing.T) {
 		t.Fatalf("refresh current Control publication into recovery: %v", refreshErr)
 	}
 	current, err := store.ReadGroupAuthority(ctx, groupID)
-	if err != nil || current.Published.Bundle.Generation == servingAuthority.Published.Bundle.Generation || current.Published.RecoveryEpoch == 0 {
-		t.Fatalf("fixture did not diverge Control and serving LKG: current=%+v serving=%+v err=%v", current, servingAuthority, err)
-	}
+	testkit.Requiref(t, !(err != nil || current.Published.Bundle.Generation == servingAuthority.Published.Bundle.Generation || current.Published.RecoveryEpoch == 0), "fixture did not diverge Control and serving LKG: current=%+v serving=%+v err=%v", current, servingAuthority, err)
 	authorityBefore := current
 
 	keyringDir := privateFixtureDir(t)
@@ -451,13 +409,9 @@ func TestWorkerCandidateStageRejectsHistoricalServingPublication(t *testing.T) {
 		t.Fatalf("historical serving publication status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
 	staged, exists, err := store.ReadGroupCandidate(ctx, groupID)
-	if err != nil || exists {
-		t.Fatalf("historical serving candidate was stored: staged=%+v exists=%v err=%v", staged, exists, err)
-	}
+	testkit.Requiref(t, !(err != nil || exists), "historical serving candidate was stored: staged=%+v exists=%v err=%v", staged, exists, err)
 	authorityAfter, err := store.ReadGroupAuthority(ctx, groupID)
-	if err != nil || !reflect.DeepEqual(authorityAfter, authorityBefore) {
-		t.Fatalf("rejected historical staging changed current authority: before=%+v after=%+v err=%v", authorityBefore, authorityAfter, err)
-	}
+	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(authorityAfter, authorityBefore)), "rejected historical staging changed current authority: before=%+v after=%+v err=%v", authorityBefore, authorityAfter, err)
 }
 
 func TestServingAuthorityFallbacksRejectHistoricalPublications(t *testing.T) {
@@ -472,9 +426,7 @@ func TestServingAuthorityFallbacksRejectHistoricalPublications(t *testing.T) {
 		"malformed authority": "not-a-publication",
 	} {
 		t.Run(name, func(t *testing.T) {
-			if servingAuthorityCanUsePublicationRefresh(version, currentGeneration, currentPublicationSequence, currentRecoveryEpoch, "a") {
-				t.Fatalf("historical serving publication was accepted: %s", version)
-			}
+			testkit.Requiref(t, !servingAuthorityCanUsePublicationRefresh(version, currentGeneration, currentPublicationSequence, currentRecoveryEpoch, "a"), "historical serving publication was accepted: %s", version)
 		})
 	}
 }

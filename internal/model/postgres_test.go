@@ -1,6 +1,7 @@
 package model
 
 import (
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 )
@@ -43,12 +44,8 @@ func TestValidateManagedPostgresUser(t *testing.T) {
 	err := ValidateManagedPostgresUser("fugue-web", AppPostgresSpec{
 		User: "postgres",
 	})
-	if err == nil {
-		t.Fatal("expected reserved user error")
-	}
-	if !strings.Contains(err.Error(), `managed CNPG postgres user "postgres" is reserved`) {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testkit.Require(t, err != nil, "expected reserved user error")
+	testkit.Requiref(t, strings.Contains(err.Error(), `managed CNPG postgres user "postgres" is reserved`), "unexpected error: %v", err)
 }
 
 func TestNormalizeManagedPostgresImage(t *testing.T) {
@@ -109,9 +106,7 @@ func TestCloneAppPostgresSpecDetachesBootstrapAndRuntimeResources(t *testing.T) 
 	cloned.Resources.CPUMilliCores = 200
 	cloned.RuntimeResources.MemoryMebibytes = 1024
 
-	if original.Resources.CPUMilliCores != 100 || original.RuntimeResources.MemoryMebibytes != 768 {
-		t.Fatalf("postgres resource clone aliases original: original=%+v clone=%+v", original, cloned)
-	}
+	testkit.Requiref(t, !(original.Resources.CPUMilliCores != 100 || original.RuntimeResources.MemoryMebibytes != 768), "postgres resource clone aliases original: original=%+v clone=%+v", original, cloned)
 }
 
 func TestManagedPostgresRuntimeResourcesFallsBackToBootstrap(t *testing.T) {

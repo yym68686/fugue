@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestAppStorageUnmountPlanAndAtomicExecution(t *testing.T) {
@@ -31,14 +32,10 @@ func TestAppStorageUnmountPlanAndAtomicExecution(t *testing.T) {
 	rep := mustJSONRequest(t, server, http.MethodGet, path+"?path="+url.QueryEscape("/etc/app.conf"), key, nil, http.StatusOK)
 	var plan model.AppStorageUnmountPlan
 	mustNoErr(t, json.Unmarshal(rep.Body.Bytes(), &plan))
-	if !plan.Allowed || !plan.ReusePVC || plan.ClaimName == "" || plan.Path != "/etc/app.conf" ||
-		!reflect.DeepEqual(plan.RetainedMounts, []string{"/data"}) || strings.Contains(rep.Body.String(), "do-not-expose") {
-		t.Fatalf("unexpected plan: %s", rep.Body)
-	}
+	testkit.Requiref(t, !(!plan.Allowed || !plan.ReusePVC || plan.ClaimName == "" || plan.Path != "/etc/app.conf" ||
+		!reflect.DeepEqual(plan.RetainedMounts, []string{"/data"}) || strings.Contains(rep.Body.String(), "do-not-expose")), "unexpected plan: %s", rep.Body)
 	tag := rep.Header().Get("ETag")
-	if tag != `"`+plan.SpecSHA256+`"` {
-		t.Fatalf("ETag is not bound to the read-only spec plan: %q", tag)
-	}
+	testkit.Requiref(t, tag == `"`+plan.SpecSHA256+`"`, "ETag is not bound to the read-only spec plan: %q", tag)
 	if ops, err := st.ListOperationsByApp(app.TenantID, false, app.ID); err != nil || len(ops) != 0 {
 		t.Fatalf("preview changed operation state: %v (%d)", err, len(ops))
 	}
@@ -53,9 +50,7 @@ func TestAppStorageUnmountPlanAndAtomicExecution(t *testing.T) {
 		return out
 	}
 	readOnly, readToken, err := st.CreateAPIKey(app.TenantID, "read-only", []string{"app.read"})
-	if err != nil || readOnly.ID == "" {
-		t.Fatal(err)
-	}
+	testkit.Require(t, !(err != nil || readOnly.ID == ""), err)
 	for _, tt := range []struct {
 		tag, key, body string
 		status         int
@@ -71,9 +66,7 @@ func TestAppStorageUnmountPlanAndAtomicExecution(t *testing.T) {
 	}
 	first := post(tag, key, body)
 	mustStatus(t, first, http.StatusAccepted)
-	if strings.Contains(first.Body.String(), "opaque-probe-value") || strings.Contains(first.Body.String(), "not-for-api-output") || strings.Contains(first.Body.String(), "do-not-expose") {
-		t.Fatalf("execution returned private probe or app data")
-	}
+	testkit.Requiref(t, !(strings.Contains(first.Body.String(), "opaque-probe-value") || strings.Contains(first.Body.String(), "not-for-api-output") || strings.Contains(first.Body.String(), "do-not-expose")), "execution returned private probe or app data")
 	if second := post(tag, key, body); second.Code != http.StatusPreconditionFailed {
 		t.Fatalf("duplicate operation was not fenced: %d %s", second.Code, second.Body)
 	}
@@ -84,12 +77,8 @@ func TestAppStorageUnmountPlanAndAtomicExecution(t *testing.T) {
 	op := queued[0]
 	expected := app.Spec.DeepCopy()
 	expected.PersistentStorage.Mounts = expected.PersistentStorage.Mounts[1:]
-	if op.Type != model.OperationTypeAppStorageUnmount || op.ExecutionMode != model.ExecutionModeManaged || op.StorageUnmount == nil ||
-		model.AppSpecSHA256(*op.DesiredSpec) != model.AppSpecSHA256(expected) {
-		t.Fatalf("unmount did not queue the exact managed storage mutation")
-	}
+	testkit.Requiref(t, !(op.Type != model.OperationTypeAppStorageUnmount || op.ExecutionMode != model.ExecutionModeManaged || op.StorageUnmount == nil ||
+		model.AppSpecSHA256(*op.DesiredSpec) != model.AppSpecSHA256(expected)), "unmount did not queue the exact managed storage mutation")
 	current, err := st.GetApp(app.ID)
-	if err != nil || model.AppSpecSHA256(current.Spec) != plan.SpecSHA256 || current.Status.Phase != app.Status.Phase {
-		t.Fatalf("queuing unmount changed committed app spec before verification: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || model.AppSpecSHA256(current.Spec) != plan.SpecSHA256 || current.Status.Phase != app.Status.Phase), "queuing unmount changed committed app spec before verification: %v", err)
 }

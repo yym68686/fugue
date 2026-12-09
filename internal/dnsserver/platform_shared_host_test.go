@@ -11,6 +11,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/routeprobe"
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -41,9 +42,7 @@ func TestSharedHostnamePublishesDNSOnlyWithEveryPathProof(t *testing.T) {
 			expected[p.Path] = p.RouteDigest
 		}
 	}
-	if len(expected) != 2 || expected["/"] == "" || expected["/api"] == "" || expected["/"] == expected["/api"] {
-		t.Fatalf("expected independent root and API proof requirements, got %v", expected)
-	}
+	testkit.Requiref(t, !(len(expected) != 2 || expected["/"] == "" || expected["/api"] == "" || expected["/"] == expected["/api"]), "expected independent root and API proof requirements, got %v", expected)
 	udp, err := net.ListenPacket("udp", "127.0.0.1:0")
 	mustNoErr(t, err)
 	defer udp.Close()
@@ -68,14 +67,10 @@ func TestSharedHostnamePublishesDNSOnlyWithEveryPathProof(t *testing.T) {
 					TrafficRelease: &model.TrafficReleaseBinding{ReleaseSetID: parent.ID, ReleaseSetDigest: parent.ContentHash, RouteArtifactID: routeID, PolicyDigest: payload.Lineage.PolicyDigest, IntentDigest: payload.Lineage.IntentDigest, InputSnapshotDigest: payload.Lineage.InputSnapshotDigest, ReleaseID: candidate.Release.ID, ReleaseChannel: candidate.Release.ReleaseChannel, FencingToken: candidate.Release.FencingToken, ScopeKey: "global"}}, nil
 			})
 		for _, fact := range facts {
-			if fact.Ready && !dnsFactMatchesRelease(fact, parent, candidate, routeID, payload) {
-				t.Fatal("probe was not bound to the exact publication")
-			}
+			testkit.Require(t, !(fact.Ready && !dnsFactMatchesRelease(fact, parent, candidate, routeID, payload)), "probe was not bound to the exact publication")
 		}
 		state, err := buildDNSServingState(checkpoint, payload, routeID, "dns-a", group, facts, now)
-		if err != nil || dnsServingReady(state, now) != (missing == "") {
-			t.Fatal("unexpected readiness", missing, err)
-		}
+		testkit.Require(t, !(err != nil || dnsServingReady(state, now) != (missing == "")), "unexpected readiness", missing, err)
 		s.platformServing.Store(state)
 		s.platformServingBound.Store(true)
 		for _, transport := range []struct{ network, target string }{{"udp", udp.LocalAddr().String()}, {"tcp", tcp.Addr().String()}} {

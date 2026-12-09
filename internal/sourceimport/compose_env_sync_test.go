@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestSuggestComposeServiceEnvRewritesCurrentTopologyHosts(t *testing.T) {
@@ -100,9 +101,7 @@ func TestValidateNoMissingRequiredComposeEnvRejectsUnresolvedRequiredValue(t *te
 	}, nil)
 
 	err := ValidateNoMissingRequiredComposeEnv("api", env)
-	if err == nil {
-		t.Fatal("expected missing required env error")
-	}
+	testkit.Require(t, err != nil, "expected missing required env error")
 	if got := err.Error(); got != `compose service "api" env "API_KEY" requires API_KEY, but it was not provided` {
 		t.Fatalf("unexpected error: %q", got)
 	}
@@ -137,9 +136,7 @@ func TestValidateNoMissingRequiredComposeEnvRejectsEmbeddedRequiredValue(t *test
 	}, nil)
 
 	err := ValidateNoMissingRequiredComposeEnv("api", env)
-	if err == nil {
-		t.Fatal("expected missing required env error")
-	}
+	testkit.Require(t, err != nil, "expected missing required env error")
 	if got := err.Error(); got != `compose service "api" env "API_URL" requires API_HOST, but it was not provided` {
 		t.Fatalf("unexpected error: %q", got)
 	}

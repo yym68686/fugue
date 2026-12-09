@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestAutomationCommandsCRUDUseBoundedCASContract(t *testing.T) {
@@ -218,18 +219,14 @@ func TestAutomationCommandsCRUDUseBoundedCASContract(t *testing.T) {
 	mustNoErr(t, err)
 	var created model.AutomationPolicyResponse
 	mustNoErr(t, json.Unmarshal([]byte(createOutput), &created))
-	if created.Policy.ID != "automation_policy_123" ||
+	testkit.Requiref(t, !(created.Policy.ID != "automation_policy_123" ||
 		created.Policy.Generation != 1 ||
-		created.Policy.Rules[0].Safety.ActionContractID != "app.restart" {
-		t.Fatalf("unexpected created policy: %+v", created.Policy)
-	}
+		created.Policy.Rules[0].Safety.ActionContractID != "app.restart"), "unexpected created policy: %+v", created.Policy)
 
 	listOutput, err := runAutomationCommand(server.URL, "automation", "ls")
 	mustNoErr(t, err)
-	if !strings.Contains(listOutput, "automation_policy_123") ||
-		!strings.Contains(listOutput, "restart_app") {
-		t.Fatalf("unexpected list output %q", listOutput)
-	}
+	testkit.Requiref(t, !(!strings.Contains(listOutput, "automation_policy_123") ||
+		!strings.Contains(listOutput, "restart_app")), "unexpected list output %q", listOutput)
 
 	showOutput, err := runAutomationCommand(server.URL, "automation", "show", "automation_policy_123")
 	mustNoErr(t, err)
@@ -239,9 +236,7 @@ func TestAutomationCommandsCRUDUseBoundedCASContract(t *testing.T) {
 		"request_status_codes=502,504",
 		"action_contract=app.restart",
 	} {
-		if !strings.Contains(showOutput, want) {
-			t.Fatalf("show output missing %q: %q", want, showOutput)
-		}
+		testkit.Requiref(t, strings.Contains(showOutput, want), "show output missing %q: %q", want, showOutput)
 	}
 
 	updateOutput, err := runAutomationCommand(
@@ -258,9 +253,7 @@ func TestAutomationCommandsCRUDUseBoundedCASContract(t *testing.T) {
 	mustNoErr(t, err)
 	var updated model.AutomationPolicyResponse
 	mustNoErr(t, json.Unmarshal([]byte(updateOutput), &updated))
-	if updated.Policy.Generation != 2 || updated.Policy.Mode != model.GatePolicyModeDisabled {
-		t.Fatalf("unexpected updated policy: %+v", updated.Policy)
-	}
+	testkit.Requiref(t, !(updated.Policy.Generation != 2 || updated.Policy.Mode != model.GatePolicyModeDisabled), "unexpected updated policy: %+v", updated.Policy)
 
 	_, err = runAutomationCommand(
 		server.URL,
@@ -268,13 +261,9 @@ func TestAutomationCommandsCRUDUseBoundedCASContract(t *testing.T) {
 		"--generation", "1",
 		"--name", "stale update",
 	)
-	if err == nil || !strings.Contains(err.Error(), "generation conflict") {
-		t.Fatalf("expected stale CAS conflict, got %v", err)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "generation conflict")), "expected stale CAS conflict, got %v", err)
 	state.Lock()
-	if state.putCount != 2 {
-		t.Fatalf("stale update was retried: put_count=%d", state.putCount)
-	}
+	testkit.Requiref(t, state.putCount == 2, "stale update was retried: put_count=%d", state.putCount)
 	state.Unlock()
 
 	deleteOutput, err := runAutomationCommand(
@@ -283,10 +272,8 @@ func TestAutomationCommandsCRUDUseBoundedCASContract(t *testing.T) {
 		"--generation", "2",
 	)
 	mustNoErr(t, err)
-	if !strings.Contains(deleteOutput, "deleted=true") ||
-		!strings.Contains(deleteOutput, "generation=2") {
-		t.Fatalf("unexpected delete output %q", deleteOutput)
-	}
+	testkit.Requiref(t, !(!strings.Contains(deleteOutput, "deleted=true") ||
+		!strings.Contains(deleteOutput, "generation=2")), "unexpected delete output %q", deleteOutput)
 }
 
 func TestAutomationCommandsRejectUnsafeOrAmbiguousMutations(t *testing.T) {
@@ -377,9 +364,7 @@ func TestAutomationMultiRuleUpdateRequiresExplicitRule(t *testing.T) {
 	}
 	index, err := selectAutomationRule(rules, "worker")
 	mustNoErr(t, err)
-	if index != 1 {
-		t.Fatalf("expected worker index 1, got %d", index)
-	}
+	testkit.Requiref(t, index == 1, "expected worker index 1, got %d", index)
 }
 
 func TestAutomationHelpDocumentsRequiredCASInputs(t *testing.T) {
@@ -391,16 +376,12 @@ func TestAutomationHelpDocumentsRequiredCASInputs(t *testing.T) {
 		`fugue automation create my-app --name "API unavailable recovery"`,
 		"fugue automation update automation_policy_123 --generation 1 --mode shadow",
 	} {
-		if !strings.Contains(output, want) {
-			t.Fatalf("help output missing %q: %q", want, output)
-		}
+		testkit.Requiref(t, strings.Contains(output, want), "help output missing %q: %q", want, output)
 	}
 
 	deleteHelp, err := runAutomationCommand("", "automation", "delete", "--help")
 	mustNoErr(t, err)
-	if !strings.Contains(deleteHelp, "fugue automation delete automation_policy_123 --generation 2") {
-		t.Fatalf("delete help omits CAS generation: %q", deleteHelp)
-	}
+	testkit.Requiref(t, strings.Contains(deleteHelp, "fugue automation delete automation_policy_123 --generation 2"), "delete help omits CAS generation: %q", deleteHelp)
 }
 
 func automationCLITestPolicy(
@@ -492,9 +473,7 @@ func assertAutomationMutationOmitsServerSafety(t *testing.T, raw []byte) {
 		[]byte(`"gate_policy_id"`),
 		[]byte(`"action_contract_id"`),
 	} {
-		if bytes.Contains(raw, forbidden) {
-			t.Errorf("mutation body contains server-owned field %s: %s", forbidden, raw)
-		}
+		testkit.Checkf(t, !bytes.Contains(raw, forbidden), "mutation body contains server-owned field %s: %s", forbidden, raw)
 	}
 }
 

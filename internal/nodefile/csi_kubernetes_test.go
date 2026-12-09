@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"fugue/internal/testkit"
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
 	storageclient "k8s.io/client-go/kubernetes/typed/storage/v1"
 	"k8s.io/client-go/rest"
@@ -53,13 +54,9 @@ func TestKubernetesCSISourceRequestsOnlyCurrentEnrolledObjects(t *testing.T) {
 			defer server.Close()
 			config := &rest.Config{Host: server.URL}
 			core, err := coreclient.NewForConfig(config)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			storage, err := storageclient.NewForConfig(config)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			lookup := csiEnrollmentFunc(func(ctx context.Context, target Target, mount string) (VolumeEnrollment, string, error) {
 				if _, ok := ctx.Deadline(); !ok || target != e.Target || mount != e.MountID {
 					t.Fatal("enrollment not queried for the exact bounded request")
@@ -75,14 +72,10 @@ func TestKubernetesCSISourceRequestsOnlyCurrentEnrolledObjects(t *testing.T) {
 			lock.Lock()
 			defer lock.Unlock()
 			if scenario == "success" {
-				if err != nil || observation.Pod == nil || observation.Claim == nil || observation.Volume == nil ||
-					observation.Driver == nil || observation.Attachment == nil || len(calls) != len(paths) {
-					t.Fatalf("missing expected evidence: %v, calls: %v", err, calls)
-				}
+				testkit.Requiref(t, !(err != nil || observation.Pod == nil || observation.Claim == nil || observation.Volume == nil ||
+					observation.Driver == nil || observation.Attachment == nil || len(calls) != len(paths)), "missing expected evidence: %v, calls: %v", err, calls)
 				for name, n := range calls {
-					if n != 1 {
-						t.Errorf("%s queried %d times", name, n)
-					}
+					testkit.Checkf(t, n == 1, "%s queried %d times", name, n)
 				}
 			} else if !errors.Is(err, ErrUnauthorized) || observation != (CSILiveVolume{}) ||
 				(scenario == "stale enrollment" && len(calls) != 0) {

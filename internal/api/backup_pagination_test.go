@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestBackupRunListCursorPaginationIsStableAndFilterBound(t *testing.T) {
@@ -52,9 +53,7 @@ func TestBackupRunListCursorPaginationIsStableAndFilterBound(t *testing.T) {
 		recorder := mustJSONRequest(t, server, http.MethodGet, target, "bootstrap-secret", nil, http.StatusOK)
 		var payload response
 		mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &payload))
-		if payload.PageInfo.Limit != 2 {
-			t.Fatalf("unexpected page limit: %+v", payload.PageInfo)
-		}
+		testkit.Requiref(t, payload.PageInfo.Limit == 2, "unexpected page limit: %+v", payload.PageInfo)
 		if len(payload.Runs) > 2 {
 			t.Fatalf("page exceeded limit: %d", len(payload.Runs))
 		}
@@ -67,9 +66,7 @@ func TestBackupRunListCursorPaginationIsStableAndFilterBound(t *testing.T) {
 		if !payload.PageInfo.HasNextPage {
 			break
 		}
-		if payload.PageInfo.NextCursor == "" {
-			t.Fatal("has_next_page without next_cursor")
-		}
+		testkit.Require(t, payload.PageInfo.NextCursor != "", "has_next_page without next_cursor")
 		if firstCursor == "" {
 			firstCursor = payload.PageInfo.NextCursor
 		}
@@ -143,9 +140,7 @@ func TestBackupArtifactListCursorPaginationReturnsEveryArtifact(t *testing.T) {
 		if !payload.PageInfo.HasNextPage {
 			break
 		}
-		if payload.PageInfo.NextCursor == "" {
-			t.Fatal("artifact page omitted next cursor")
-		}
+		testkit.Require(t, payload.PageInfo.NextCursor != "", "artifact page omitted next cursor")
 		cursor = payload.PageInfo.NextCursor
 	}
 	if len(seen) != 5 {

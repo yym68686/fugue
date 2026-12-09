@@ -18,6 +18,7 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/schemamigrate"
 
+	"fugue/internal/testkit"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 )
@@ -104,16 +105,12 @@ func TestSeparatedInputDetachesCurrentAndRetainedEvidenceWithoutChangingBytes(t 
 		snapshot.DNSSelections = append(snapshot.DNSSelections, fact)
 	}
 	mustNoErr(t, platformconfig.WriteRuntimeSnapshot(w, snapshot))
-	if len(w.frame) > 64<<10 || w.depth != 0 || w.quoted {
-		t.Fatal("large audit bodies leaked into frame or changed JSON boundary tracking")
-	}
+	testkit.Require(t, !(len(w.frame) > 64<<10 || w.depth != 0 || w.quoted), "large audit bodies leaked into frame or changed JSON boundary tracking")
 	var rebuilt bytes.Buffer
 	evidence := 0
 	for _, part := range w.parts {
 		if part.Evidence {
-			if part.Digest != digest || part.Size != uint32(len(raw)) {
-				t.Fatal("evidence reference changed")
-			}
+			testkit.Require(t, !(part.Digest != digest || part.Size != uint32(len(raw))), "evidence reference changed")
 			rebuilt.Write(raw)
 			evidence++
 		} else {
@@ -121,9 +118,7 @@ func TestSeparatedInputDetachesCurrentAndRetainedEvidenceWithoutChangingBytes(t 
 		}
 	}
 	expected, _ := platformconfig.EncodeRuntimeSnapshot(snapshot)
-	if evidence != wantEvidence || !bytes.Equal(rebuilt.Bytes(), expected) || sharedHashBytes(w.hash.Sum(nil)) != sharedHash(sha256.Sum256(expected)) {
-		t.Fatal("separation changed a signed byte or missed a typed audit field")
-	}
+	testkit.Require(t, !(evidence != wantEvidence || !bytes.Equal(rebuilt.Bytes(), expected) || sharedHashBytes(w.hash.Sum(nil)) != sharedHash(sha256.Sum256(expected))), "separation changed a signed byte or missed a typed audit field")
 }
 
 func assertSeparatedEquivalent(t *testing.T, s *Store, snapshot platformconfig.RuntimeSnapshot, digest string) {
@@ -133,9 +128,7 @@ func assertSeparatedEquivalent(t *testing.T, s *Store, snapshot platformconfig.R
 	got, err := s.GetPlatformCompilerInput(digest)
 	mustNoErr(t, err)
 	rebuilt, _ := platformconfig.EncodeRuntimeSnapshot(got)
-	if !bytes.Equal(raw, rebuilt) {
-		t.Fatal("original canonical bytes changed")
-	}
+	testkit.Require(t, bytes.Equal(raw, rebuilt), "original canonical bytes changed")
 	content, err := s.GetPlatformArtifactContent(digest)
 	mustNoErr(t, err)
 	if d, err := platformconfig.RuntimeSnapshotContentDigest(content.Content); err != nil || d != digest {
@@ -147,9 +140,7 @@ func assertSeparatedEquivalent(t *testing.T, s *Store, snapshot platformconfig.R
 		expected := selectCompilerDNSObservations(got, needed)
 		a, _ := json.Marshal(selected)
 		b, _ := json.Marshal(expected)
-		if !bytes.Equal(a, b) {
-			t.Fatal("DNS semantics changed")
-		}
+		testkit.Require(t, bytes.Equal(a, b), "DNS semantics changed")
 	}
 }
 
@@ -159,31 +150,23 @@ func TestSeparatedInputPostgresRoundtripSharingAndRollback(t *testing.T) {
 	digest, _ := platformconfig.RuntimeSnapshotDigest(snapshot)
 	mustNoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
 	readback, err := RunCompilerInputLocalReadback(t.Context(), s.databaseURL, CompilerInputLocalReadbackOptions{Digest: digest, MaxRawBytes: inputMaxBytes})
-	if err != nil || !readback.Verified || readback.RetirementAuthorized || readback.Format != inputFormatSeparatedV4 {
-		t.Fatal("separated local full-stream readback did not verify", readback, err)
-	}
+	testkit.Require(t, !(err != nil || !readback.Verified || readback.RetirementAuthorized || readback.Format != inputFormatSeparatedV4), "separated local full-stream readback did not verify", readback, err)
 	assertSeparatedEquivalent(t, s, snapshot, digest)
 	var components int
 	if err := s.db.QueryRow(`SELECT count(*) FROM fugue_platform_input_separated_refs WHERE content_hash=$1`, digest).Scan(&components); err != nil || components != 3 {
 		t.Fatal("evidence copies weren't shared", components, err)
 	}
 	m, err := readInputManifest(t.Context(), s.db, digest)
-	if err != nil || m.Format != inputFormatSeparatedV4 {
-		t.Fatal(m, err)
-	}
+	testkit.Require(t, !(err != nil || m.Format != inputFormatSeparatedV4), m, err)
 	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
 		settings.Separated.Policy.Enabled = false
 	})
 	assertSeparatedEquivalent(t, s, snapshot, digest)
 	for _, action := range []string{"rollback", "migrate"} {
 		report, err := s.maintainCompilerInput(t.Context(), CompilerInputMaintenanceOptions{Action: action, Digest: digest, MaxInputBytes: 128 << 20, Apply: true})
-		if err != nil || !report.Applied {
-			t.Fatal(action, report, err)
-		}
+		testkit.Require(t, !(err != nil || !report.Applied), action, report, err)
 		now, err := readInputManifest(t.Context(), s.db, digest)
-		if err != nil || !now.Created.Equal(m.Created) {
-			t.Fatal("input identity/time changed", err)
-		}
+		testkit.Require(t, !(err != nil || !now.Created.Equal(m.Created)), "input identity/time changed", err)
 		assertSeparatedEquivalent(t, s, snapshot, digest)
 	}
 	if _, err = s.maintainCompilerInput(t.Context(), CompilerInputMaintenanceOptions{Action: "collect", Apply: true}); err != nil {
@@ -232,9 +215,7 @@ func TestSeparatedInputCorruptionCannotAuthorizeOmittedEvidence(t *testing.T) {
 				for rows.Next() {
 					var id int64
 					var raw []byte
-					if err = rows.Scan(&id, &raw); err != nil {
-						t.Fatal(err)
-					}
+					testkit.NoErr(t, rows.Scan(&id, &raw))
 					original[id] = raw
 				}
 				rows.Close()
@@ -294,17 +275,13 @@ func TestSeparatedMigrationRehearsalGuardsAndPhysicalCollection(t *testing.T) {
 			digest, _ := platformconfig.RuntimeSnapshotDigest(snapshot)
 			mustNoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
 			m, err := readInputManifest(t.Context(), s.db, digest)
-			if err != nil || m.Format != old {
-				t.Fatal(m, err)
-			}
+			testkit.Require(t, !(err != nil || m.Format != old), m, err)
 			o := CompilerInputMaintenanceOptions{Action: "migrate", Digest: digest, ExpectedFormat: old, MaxInputBytes: 128 << 20}
 			if report, err := s.maintainCompilerInput(t.Context(), o); err != nil || report.Applied {
 				t.Fatal(report, err)
 			}
 			after, err := readInputManifest(t.Context(), s.db, digest)
-			if err != nil || after != m {
-				t.Fatal("rehearsal changed manifest", after, err)
-			}
+			testkit.Require(t, !(err != nil || after != m), "rehearsal changed manifest", after, err)
 			o.Apply = true
 			o.ExpectedFormat = "wrong"
 			if _, err = s.maintainCompilerInput(t.Context(), o); err == nil {
@@ -344,9 +321,7 @@ func TestSeparatedCollectorYieldsToWriterFenceAndRejectsMissingBarrier(t *testin
 	if _, err = s.maintainCompilerInput(ctx, CompilerInputMaintenanceOptions{Action: "collect", Apply: true}); err == nil {
 		t.Fatal("collector crossed active writer fence")
 	}
-	if err = tx.Rollback(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, tx.Rollback())
 	if _, err = s.db.Exec(`ALTER TABLE fugue_platform_input_component_refs DISABLE TRIGGER ALL`); err != nil {
 		t.Fatal(err)
 	}
@@ -416,9 +391,7 @@ func TestSeparatedInputSyntheticVolume(t *testing.T) {
 	mustNoErr(t, s.db.QueryRow(`SELECT count(*) FROM fugue_platform_input_separated_refs WHERE content_hash=$1`, digest).Scan(&components))
 	mustNoErr(t, s.db.QueryRow(`SELECT COALESCE(sum(octet_length(data)),0) FROM fugue_platform_input_shared_packs WHERE pack_id IN(SELECT pack_id FROM fugue_platform_input_component_refs WHERE content_hash IN(SELECT component_hash FROM fugue_platform_input_separated_refs WHERE content_hash=$1))`, digest).Scan(&packs))
 	t.Logf("synthetic logical=%d component_count=%d referenced_pack_bytes=%d write=%s read=%s omitted=%s cache=%t", logical, components, packs, wrote, read, time.Since(started), s.compilerDNSInputs.Get(digest) != nil)
-	if components != 2 {
-		t.Fatal("repeated evidence not shared", components)
-	}
+	testkit.Require(t, components == 2, "repeated evidence not shared", components)
 }
 
 func TestSeparatedInputDistinctEvidenceProfile(t *testing.T) {
@@ -472,9 +445,7 @@ func TestSeparatedWriterBudgetFallbackIsAtomic(t *testing.T) {
 	mustNoErr(t, s.db.QueryRow(`SELECT count(*) FROM fugue_platform_input_components`).Scan(&before))
 	mustNoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
 	m, err := readInputManifest(t.Context(), s.db, digest)
-	if err != nil || m.Format != inputFormatCodecV2 {
-		t.Fatal("budget fallback failed", m, err)
-	}
+	testkit.Require(t, !(err != nil || m.Format != inputFormatCodecV2), "budget fallback failed", m, err)
 	if err := s.db.QueryRow(`SELECT count(*) FROM fugue_platform_input_components`).Scan(&after); err != nil || after != before {
 		t.Fatal("partial components leaked", before, after, err)
 	}
@@ -488,9 +459,7 @@ func TestSeparatedFrameDoesNotClassifyConfigurationByFieldName(t *testing.T) {
 	w := &separatedInputWriter{hash: sha256.New(), verified: map[string]bool{}}
 	mustNoErr(t, platformconfig.WriteRuntimeSnapshot(w, snapshot))
 	raw, err := platformconfig.EncodeRuntimeSnapshot(snapshot)
-	if err != nil || !bytes.Equal(raw, w.frame) || len(w.verified) != 0 || w.depth != 0 || w.quoted || w.dnsArray {
-		t.Fatal("configuration field was reclassified", err)
-	}
+	testkit.Require(t, !(err != nil || !bytes.Equal(raw, w.frame) || len(w.verified) != 0 || w.depth != 0 || w.quoted || w.dnsArray), "configuration field was reclassified", err)
 }
 
 func TestSeparatedMaintenanceUsesOrdinaryDatabaseRole(t *testing.T) {
@@ -564,9 +533,7 @@ func TestSeparatedReaderBatchesDistinctComponentMetadata(t *testing.T) {
 	}
 	tracer.metadata.Store(0)
 	selections, err := reader.GetPlatformCompilerInputDNSSelections(digest, nil)
-	if err != nil || len(selections.DNSSelections) != len(snapshot.DNSSelections) {
-		t.Fatal("selective full-body read differs", err)
-	}
+	testkit.Require(t, !(err != nil || len(selections.DNSSelections) != len(snapshot.DNSSelections)), "selective full-body read differs", err)
 	if queries := tracer.metadata.Load(); queries >= 32 {
 		t.Fatalf("selective path repeated metadata queries: %d", queries)
 	}
@@ -579,9 +546,7 @@ func TestSeparatedFinalReadbackRejectsForgedNewComponentRecipe(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		_, err := s.db.Exec(`DROP TRIGGER fugue_test_alter_component_recipe ON fugue_platform_input_component_recipes; DROP FUNCTION fugue_test_alter_component_recipe()`)
-		if err != nil {
-			t.Error(err)
-		}
+		testkit.Check(t, err == nil, err)
 	})
 	snapshot := separatedFixture(t)
 	snapshot.DNSSelections[0].PhysicalEvidence = json.RawMessage(fmt.Sprintf(`{"unique":"new-%d"}`, time.Now().UnixNano()))
@@ -634,27 +599,19 @@ func TestSeparatedFailureObservationSurvivesSuccessfulWrite(t *testing.T) {
 	}
 	mustNoErr(t, tx.Rollback())
 	before := separatedInputObservation().(map[string]any)
-	if before["last_failure_phase"] != "encode_components" || before["last_failure_category"] != "canceled" {
-		t.Fatal("failure phase/category unavailable", before)
-	}
+	testkit.Require(t, !(before["last_failure_phase"] != "encode_components" || before["last_failure_category"] != "canceled"), "failure phase/category unavailable", before)
 	failureProfile, ok := before["last_failure_profile"].(map[string]int64)
 	if !ok || failureProfile["snapshot_bytes"] == 0 || failureProfile["evidence_occurrences"] != int64(len(snapshot.DNSSelections)) || failureProfile["evidence_bytes"] == 0 {
 		t.Fatal("failure did not retain bounded snapshot/evidence progress", before["last_failure_profile"])
 	}
 	mustNoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
 	after := separatedInputObservation().(map[string]any)
-	if fmt.Sprint(before["last_failure_timings_ms"]) != fmt.Sprint(after["last_failure_timings_ms"]) || before["last_failure_at"] != after["last_failure_at"] || before["last_failure_phase"] != after["last_failure_phase"] {
-		t.Fatal("successful write erased failure evidence")
-	}
-	if fmt.Sprint(before["last_failure_profile"]) != fmt.Sprint(after["last_failure_profile"]) {
-		t.Fatal("successful write erased failure progress")
-	}
+	testkit.Require(t, !(fmt.Sprint(before["last_failure_timings_ms"]) != fmt.Sprint(after["last_failure_timings_ms"]) || before["last_failure_at"] != after["last_failure_at"] || before["last_failure_phase"] != after["last_failure_phase"]), "successful write erased failure evidence")
+	testkit.Require(t, fmt.Sprint(before["last_failure_profile"]) == fmt.Sprint(after["last_failure_profile"]), "successful write erased failure progress")
 	writeProfile, ok := after["last_write_profile"].(map[string]int64)
 	if !ok || writeProfile["snapshot_bytes"] == 0 || writeProfile["snapshot_complete"] != 1 || writeProfile["unique_evidence_components_seen"] == 0 || writeProfile["pack_encode_ms"] < 0 || writeProfile["component_flush_ms"] < 0 {
 		t.Fatal("successful write did not retain bounded profile", after["last_write_profile"])
 	}
-	if strings.Contains(fmt.Sprint(writeProfile), "measurement-") || strings.Contains(fmt.Sprint(writeProfile), "service.example.test") {
-		t.Fatal("profile leaked snapshot content", writeProfile)
-	}
+	testkit.Require(t, !(strings.Contains(fmt.Sprint(writeProfile), "measurement-") || strings.Contains(fmt.Sprint(writeProfile), "service.example.test")), "profile leaked snapshot content", writeProfile)
 	assertSeparatedEquivalent(t, s, snapshot, digest)
 }

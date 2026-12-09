@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestDomainTLSProjectionSeparatesIntentAndOriginalLifecycleFacts(t *testing.T) {
@@ -24,24 +25,16 @@ func TestDomainTLSProjectionSeparatesIntentAndOriginalLifecycleFacts(t *testing.
 	if err := projectDomainTLSLifecycle(&projection, []model.EdgeTLSAllowlistEntry{entry}, []model.AppDomain{domain}); err != nil || len(projection.Issues) != 0 {
 		t.Fatal("domain projection failed", err, projection.Issues)
 	}
-	if projection.Intent.TLS[0].DomainRef == "" || projection.RuntimeSnapshot.IntentGeneration != projection.Intent.Generation {
-		t.Fatal("desired domain reference or generation missing")
-	}
+	testkit.Require(t, !(projection.Intent.TLS[0].DomainRef == "" || projection.RuntimeSnapshot.IntentGeneration != projection.Intent.Generation), "desired domain reference or generation missing")
 	fact := projection.RuntimeSnapshot.TLSDomains[0]
-	if !reflect.DeepEqual(fact.VerifiedAt, domain.VerifiedAt) || !reflect.DeepEqual(fact.TLSLastCheckedAt, domain.TLSLastCheckedAt) || !reflect.DeepEqual(fact.TLSReadyAt, domain.TLSReadyAt) {
-		t.Fatal("snapshot capture renewed original evidence")
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(fact.VerifiedAt, domain.VerifiedAt) || !reflect.DeepEqual(fact.TLSLastCheckedAt, domain.TLSLastCheckedAt) || !reflect.DeepEqual(fact.TLSReadyAt, domain.TLSReadyAt)), "snapshot capture renewed original evidence")
 	after, _ := json.Marshal(domain)
-	if string(before) != string(after) {
-		t.Fatal("projection modified business snapshot")
-	}
+	testkit.Require(t, string(before) == string(after), "projection modified business snapshot")
 	updated := newProjection()
 	domain.TLSStatus, entry.TLSStatus = "pending", "pending"
 	domain.TLSLastCheckedAt = nil
 	mustNoErr(t, projectDomainTLSLifecycle(&updated, []model.EdgeTLSAllowlistEntry{entry}, []model.AppDomain{domain}))
-	if updated.Intent.Generation != projection.Intent.Generation || updated.RuntimeSnapshot.TLSDomains[0].TLSStatus != "pending" || updated.RuntimeSnapshot.TLSDomains[0].TLSLastCheckedAt != nil {
-		t.Fatal("runtime status changed intent or missing check time was invented")
-	}
+	testkit.Require(t, !(updated.Intent.Generation != projection.Intent.Generation || updated.RuntimeSnapshot.TLSDomains[0].TLSStatus != "pending" || updated.RuntimeSnapshot.TLSDomains[0].TLSLastCheckedAt != nil), "runtime status changed intent or missing check time was invented")
 	broken := newProjection()
 	domain.VerifiedAt = nil
 	if err := projectDomainTLSLifecycle(&broken, []model.EdgeTLSAllowlistEntry{entry}, []model.AppDomain{domain}); err != nil || len(broken.Issues) != 1 || broken.Issues[0].Code != "tls_domain_lifecycle_evidence_requires_repair" {

@@ -2,6 +2,7 @@ package migration
 
 import (
 	"context"
+	"fugue/internal/testkit"
 	"reflect"
 	"sync"
 	"testing"
@@ -23,9 +24,7 @@ func TestEndpointEvidenceRecordsFirstRecoveryWindow(t *testing.T) {
 		"first_recovered_probe":           start.Add(4 * time.Second),
 		"observed_failure_to_recovery_ms": int64(2000),
 	}
-	if status != "sampled" || !reflect.DeepEqual(evidence, want) {
-		t.Fatalf("cutover evidence = %q, %v; want %v", status, evidence, want)
-	}
+	testkit.Requiref(t, !(status != "sampled" || !reflect.DeepEqual(evidence, want)), "cutover evidence = %q, %v; want %v", status, evidence, want)
 }
 
 func TestEndpointSamplerWaitsForBaselineBeforeRecording(t *testing.T) {
@@ -50,9 +49,7 @@ func TestEndpointSamplerWaitsForBaselineBeforeRecording(t *testing.T) {
 	close(release)
 	operations.Wait()
 	sampler.StopAndRecord()
-	if len(records) != 1 || records[0].samples != 0 || records[0].unavailableReason != "stable Service SQL probe did not pass before image replacement" {
-		t.Fatalf("expected one finished baseline result, got %+v", records)
-	}
+	testkit.Requiref(t, !(len(records) != 1 || records[0].samples != 0 || records[0].unavailableReason != "stable Service SQL probe did not pass before image replacement"), "expected one finished baseline result, got %+v", records)
 }
 
 func TestEndpointSamplerResumptionNeverProbes(t *testing.T) {
@@ -64,7 +61,5 @@ func TestEndpointSamplerResumptionNeverProbes(t *testing.T) {
 	sampler.MarkCutover()
 	sampler.StopAndRecord()
 	status, evidence := observation.Evidence()
-	if status != "not_observed" || evidence["samples"] != 0 || evidence["reason"] == nil {
-		t.Fatalf("expected unmeasured resumption evidence, got %q, %v", status, evidence)
-	}
+	testkit.Requiref(t, !(status != "not_observed" || evidence["samples"] != 0 || evidence["reason"] == nil), "expected unmeasured resumption evidence, got %q, %v", status, evidence)
 }

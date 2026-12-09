@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -71,9 +72,7 @@ func TestPGCreateAppDatabaseImportJobRejectsUnavailableManagedPostgresUnderAppLo
 				Format:               model.AppDatabaseImportFormatSQL,
 				Status:               model.OperationStatusPending,
 			})
-			if !errors.Is(err, ErrManagedPostgresDatabaseImportConflict) {
-				t.Fatalf("CreateAppDatabaseImportJob error = %v, want managed postgres import conflict", err)
-			}
+			testkit.Requiref(t, errors.Is(err, ErrManagedPostgresDatabaseImportConflict), "CreateAppDatabaseImportJob error = %v, want managed postgres import conflict", err)
 			mustNoErr(t, mock.ExpectationsWereMet())
 		})
 	}
@@ -172,9 +171,7 @@ WHERE id = $1
 	mock.ExpectCommit()
 
 	_, err = stateStore.ClaimAppDatabaseImportJob("dbimport_lost_race")
-	if !errors.Is(err, ErrManagedPostgresDatabaseImportConflict) {
-		t.Fatalf("ClaimAppDatabaseImportJob error = %v, want managed postgres import conflict", err)
-	}
+	testkit.Requiref(t, errors.Is(err, ErrManagedPostgresDatabaseImportConflict), "ClaimAppDatabaseImportJob error = %v, want managed postgres import conflict", err)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
@@ -214,9 +211,7 @@ func TestPGManagedPostgresSuspendReturnsActionableConflictForActiveDatabaseImpor
 		AppID:     appID,
 		ServiceID: serviceID,
 	})
-	if !errors.Is(err, ErrManagedPostgresImportInProgressConflict) {
-		t.Fatalf("CreateOperation error = %v, want actionable import-in-progress conflict", err)
-	}
+	testkit.Requiref(t, errors.Is(err, ErrManagedPostgresImportInProgressConflict), "CreateOperation error = %v, want actionable import-in-progress conflict", err)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
@@ -262,9 +257,7 @@ func TestPGManagedPostgresSuspendReturnsActionableConflictForActiveDatabaseBacku
 		AppID:     appID,
 		ServiceID: serviceID,
 	})
-	if !errors.Is(err, ErrManagedPostgresBackupInProgressConflict) {
-		t.Fatalf("CreateOperation error = %v, want actionable backup-in-progress conflict", err)
-	}
+	testkit.Requiref(t, errors.Is(err, ErrManagedPostgresBackupInProgressConflict), "CreateOperation error = %v, want actionable backup-in-progress conflict", err)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 

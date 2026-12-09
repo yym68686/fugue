@@ -14,6 +14,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/store/internal/edgeactivation"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -130,8 +131,6 @@ ORDER BY edge_id`)).WillReturnRows(
 	)
 	nodes, err := edgeactivationpg.ReadControlNodes(context.Background(), database)
 	mustNoErr(t, err)
-	if len(nodes) != 2 || nodes[0].ID != "edge-de-1" || nodes[1].EdgeGroupID != "edge-group-country-us" {
-		t.Fatalf("unexpected control identities: %+v", nodes)
-	}
+	testkit.Requiref(t, !(len(nodes) != 2 || nodes[0].ID != "edge-de-1" || nodes[1].EdgeGroupID != "edge-group-country-us"), "unexpected control identities: %+v", nodes)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"os"
 	"reflect"
 	"strings"
@@ -25,20 +26,14 @@ func TestInventoryEpochDeferredWriterKeepsLegacyEncodingAndPositiveLKG(t *testin
 	intent := routeIntentFixture()
 	intent.Routes, intent.TLSAllowlist = intent.Routes[:1], intent.TLSAllowlist[1:]
 	batch, err := compiler.Reconcile(ctx, intent, []string{group})
-	if err != nil || batch.Succeeded != 1 {
-		t.Fatal(batch, err)
-	}
+	testkit.Require(t, !(err != nil || batch.Succeeded != 1), batch, err)
 	if result, err := publisher.Publish(ctx, batch); err != nil || result.Published != 1 {
 		t.Fatal(result, err)
 	}
 	before, err := store.ReadGroupServingAuthority(ctx, group)
-	if err != nil || !before.PublishedExists {
-		t.Fatal(err)
-	}
+	testkit.Require(t, !(err != nil || !before.PublishedExists), err)
 	raw, err := os.ReadFile(store.groupStatePath(group))
-	if err != nil || bytes.Contains(raw, []byte("serving_epoch")) || bytes.Contains(raw, []byte("allowLegacy")) {
-		t.Fatal("compatibility stage changed legacy encoding", err)
-	}
+	testkit.Require(t, !(err != nil || bytes.Contains(raw, []byte("serving_epoch")) || bytes.Contains(raw, []byte("allowLegacy"))), "compatibility stage changed legacy encoding", err)
 
 	// The normal writer can recover the old positive state before fresh epoch
 	// evidence arrives, but cannot count a missing epoch as a current member.
@@ -47,9 +42,7 @@ func TestInventoryEpochDeferredWriterKeepsLegacyEncodingAndPositiveLKG(t *testin
 	checkPositive := func(s *PersistentGroupStore) {
 		t.Helper()
 		after, err := s.ReadGroupServingAuthority(ctx, group)
-		if err != nil || !reflect.DeepEqual(before.Published, after.Published) {
-			t.Fatal("format transition lost positive LKG", err)
-		}
+		testkit.Require(t, !(err != nil || !reflect.DeepEqual(before.Published, after.Published)), "format transition lost positive LKG", err)
 	}
 	checkPositive(writer)
 	legacy, err := writer.ReadGroupInventory(ctx, group)
@@ -70,9 +63,7 @@ func TestInventoryEpochDeferredWriterKeepsLegacyEncodingAndPositiveLKG(t *testin
 		t.Fatal(err)
 	}
 	producer, _, err := rollback.ReadGroupInventoryProducerState(ctx, group)
-	if err != nil || producer.Observations[0].ServingEpoch == nil {
-		t.Fatal("rollback stripped durable epoch", err)
-	}
+	testkit.Require(t, !(err != nil || producer.Observations[0].ServingEpoch == nil), "rollback stripped durable epoch", err)
 	checkPositive(rollback)
 }
 
@@ -92,9 +83,7 @@ func TestInventoryEpochDeferredWriterRejectsMembershipExpansionWithoutChangingSt
 		}
 	}
 	after, err := os.ReadFile(store.groupStatePath(group))
-	if err != nil || !bytes.Equal(before, after) {
-		t.Fatal("failed admission changed durable state", err)
-	}
+	testkit.Require(t, !(err != nil || !bytes.Equal(before, after)), "failed admission changed durable state", err)
 
 	// Only the single latest envelope is bound. Older/future/foreign evidence
 	// cannot borrow its fence, nor can a wire-decoded inventory enable this mode.

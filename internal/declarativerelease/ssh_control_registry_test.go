@@ -2,6 +2,7 @@ package declarativerelease
 
 import (
 	"bytes"
+	"fugue/internal/testkit"
 	"os"
 	"strings"
 	"testing"
@@ -21,14 +22,10 @@ func TestSSHControlEnrollmentDoesNotGrantServingMutationAuthority(t *testing.T) 
 			for _, rawRule := range rules {
 				rule := rawRule.(map[string]any)
 				for _, verb := range rule["verbs"].([]any) {
-					if verb != "get" && verb != "list" {
-						t.Fatal("initial SSH controller enrollment can mutate resources", verb)
-					}
+					testkit.Require(t, !(verb != "get" && verb != "list"), "initial SSH controller enrollment can mutate resources", verb)
 				}
 				for _, resource := range rule["resources"].([]any) {
-					if resource == "secrets" || resource == "pods/exec" || resource == "*" {
-						t.Fatal("initial enrollment exposes credentials or execution authority", resource)
-					}
+					testkit.Require(t, !(resource == "secrets" || resource == "pods/exec" || resource == "*"), "initial enrollment exposes credentials or execution authority", resource)
 				}
 			}
 		case "Deployment":
@@ -49,10 +46,6 @@ func TestSSHControlEnrollmentDoesNotGrantServingMutationAuthority(t *testing.T) 
 			}
 		}
 	}
-	if !foundObserver || !foundDeployment {
-		t.Fatal("controller release lacks its explicit observation boundary")
-	}
-	if strings.Contains(string(raw), "private_key") || strings.Contains(string(raw), "hostPath") {
-		t.Fatal("controller manifest embeds private material or host access")
-	}
+	testkit.Require(t, !(!foundObserver || !foundDeployment), "controller release lacks its explicit observation boundary")
+	testkit.Require(t, !(strings.Contains(string(raw), "private_key") || strings.Contains(string(raw), "hostPath")), "controller manifest embeds private material or host access")
 }

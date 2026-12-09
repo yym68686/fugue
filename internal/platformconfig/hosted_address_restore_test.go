@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestCompileHostedDeclarationRestoreBindsSeparateHistoryAndExcludesRoutes(t *testing.T) {
@@ -37,9 +38,7 @@ func TestCompileHostedDeclarationRestoreBindsSeparateHistoryAndExcludesRoutes(t 
 			t.Fatal("noncanonical signed restore claim")
 		}
 	}
-	if len(c.InputSnapshot.HostedAddressReservations) != 1 || c.InputSnapshot.HostedAddressReservations[0].Source != source.Publication {
-		t.Fatal("restored custody mistakenly depends on historical serving authority")
-	}
+	testkit.Require(t, !(len(c.InputSnapshot.HostedAddressReservations) != 1 || c.InputSnapshot.HostedAddressReservations[0].Source != source.Publication), "restored custody mistakenly depends on historical serving authority")
 	// The fresh capture can change ranking even if the declared DNS, eligible
 	// endpoints, configured policy and verified routing have not changed.
 	// The ordinary compile would update the query output, which is outside
@@ -49,22 +48,16 @@ func TestCompileHostedDeclarationRestoreBindsSeparateHistoryAndExcludesRoutes(t 
 	newCapture.RuntimeSnapshot.DNSSelections[0].Reason = "new ranking"
 	newCapture.RuntimeSnapshot.DNSSelections[0].RankingVersion = "rank-v2"
 	unbound, err := Compile(newCapture)
-	if err != nil || reflect.DeepEqual(unbound.DNSArtifact.Content["query_views"], c.DNSArtifact.Content["query_views"]) {
-		t.Fatal("test did not reproduce query selector drift", err)
-	}
+	testkit.Require(t, !(err != nil || reflect.DeepEqual(unbound.DNSArtifact.Content["query_views"], c.DNSArtifact.Content["query_views"])), "test did not reproduce query selector drift", err)
 	retained, err := CompileHostedDeclarationRestore(newCapture, source, plan, historical.Prior)
-	if err != nil || !reflect.DeepEqual(retained.DNSArtifact.Content, c.DNSArtifact.Content) ||
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(retained.DNSArtifact.Content, c.DNSArtifact.Content) ||
 		!reflect.DeepEqual(retained.InputSnapshot.DNSSelections, c.InputSnapshot.DNSSelections) ||
-		retained.InputSnapshot.DNSSelections[0].ObservedAt != source.PriorDNSSelections[0].ObservedAt {
-		t.Fatal("restoration changed the bound configuration or redated selector evidence", err)
-	}
+		retained.InputSnapshot.DNSSelections[0].ObservedAt != source.PriorDNSSelections[0].ObservedAt), "restoration changed the bound configuration or redated selector evidence", err)
 	edit.Policy.DNSAnswerRules = slices.Clone(edit.Policy.DNSAnswerRules)
 	edit.Policy.DNSAnswerRules[0].TTLSeconds++
 	isolated, err := CompileHostedDeclarationRestore(edit, source, plan, historical.Prior)
-	if err != nil || !reflect.DeepEqual(isolated.DNSArtifact.Content, c.DNSArtifact.Content) ||
-		!reflect.DeepEqual(isolated.RouteArtifact.Content, c.RouteArtifact.Content) || !reflect.DeepEqual(isolated.TLSArtifact.Content, c.TLSArtifact.Content) {
-		t.Fatal("restore incorporated independently pending route, policy or TLS changes", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(isolated.DNSArtifact.Content, c.DNSArtifact.Content) ||
+		!reflect.DeepEqual(isolated.RouteArtifact.Content, c.RouteArtifact.Content) || !reflect.DeepEqual(isolated.TLSArtifact.Content, c.TLSArtifact.Content)), "restore incorporated independently pending route, policy or TLS changes", err)
 	changed := source
 	changed.PriorRuntime.DNSSelections = slices.Clone(source.PriorRuntime.DNSSelections)
 	changed.PriorRuntime.DNSSelections[0].Reason = "not the signed selector input"
@@ -100,17 +93,13 @@ func TestRestoreExternalHeldDeclarationChangesOnlyOneRR(t *testing.T) {
 			unchanged.Records[i].Values = slices.DeleteFunc(slices.Clone(r.Values), func(ip string) bool { return ip == held.Address })
 		}
 	}
-	if changed != 1 || !reflect.DeepEqual(unchanged, current.Prior) {
-		t.Fatal("restoration changed query views, probes, path bindings or another DNS declaration")
-	}
+	testkit.Require(t, !(changed != 1 || !reflect.DeepEqual(unchanged, current.Prior)), "restoration changed query views, probes, path bindings or another DNS declaration")
 	current.Prior, current.PriorHolds, current.EffectiveHolds = got, holds, holds
 	_, pendingEdit := externalFourRouteEdit(t)
 	stage, capture, err := CompileHostedPathWithCapture(pendingEdit, current)
 	mustNoErr(t, err)
 	offers, err := BuildHostedScopeProposals(current, stage, capture)
-	if err != nil || len(offers) != 1 || len(offers[0].Physical) != 3 || len(offers[0].Eligible) != 2 {
-		t.Fatalf("restored declaration did not survive independent compilation: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || len(offers) != 1 || len(offers[0].Physical) != 3 || len(offers[0].Eligible) != 2), "restored declaration did not survive independent compilation: %v", err)
 }
 
 func TestRestoreExternalHeldDeclarationRejectsUnboundChanges(t *testing.T) {
@@ -181,9 +170,7 @@ func TestRestoredExternalDeclarationSurvivesRefreshAndIndependentPathEdit(t *tes
 	restored, err := RestoreExternalHeldDeclaration(source.Prior, history.Prior, target, "A", held, source.PriorHolds, source.EffectiveHolds)
 	mustNoErr(t, err)
 	custody, err := BindRestoredExternalDeclaration(source, history.Prior, target, "A", held)
-	if err != nil || custody.Shared == nil || len(custody.Physical.Targets) != 3 {
-		t.Fatalf("missing shared declaration history: %+v %v", custody, err)
-	}
+	testkit.Requiref(t, !(err != nil || custody.Shared == nil || len(custody.Physical.Targets) != 3), "missing shared declaration history: %+v %v", custody, err)
 	source.Prior = restored
 	source.Inherited = []HostedAddressReservation{custody}
 	source.Publication.ReleaseID = "restored-full"
@@ -194,16 +181,12 @@ func TestRestoredExternalDeclarationSurvivesRefreshAndIndependentPathEdit(t *tes
 	refresh, err := CompileIndependentManagedBaseline(source, baselineReq)
 	mustNoErr(t, err)
 	got := refresh.InputSnapshot.HostedAddressReservations
-	if len(got) != 1 || got[0].Source != source.Publication || !reflect.DeepEqual(got[0].Record, custody.Record) ||
-		!reflect.DeepEqual(got[0].Physical, custody.Physical) || !reflect.DeepEqual(got[0].Shared, custody.Shared) {
-		t.Fatalf("plain refresh lost shared custody: %+v", got)
-	}
+	testkit.Requiref(t, !(len(got) != 1 || got[0].Source != source.Publication || !reflect.DeepEqual(got[0].Record, custody.Record) ||
+		!reflect.DeepEqual(got[0].Physical, custody.Physical) || !reflect.DeepEqual(got[0].Shared, custody.Shared)), "plain refresh lost shared custody: %+v", got)
 	compiled, capture, err := CompileHostedPathWithCapture(pending, source)
 	mustNoErr(t, err)
 	p, err := BuildHostedScopeProposals(source, compiled, capture)
-	if err != nil || len(p) != 1 || len(p[0].Physical) != 3 || len(p[0].Eligible) != 2 {
-		t.Fatalf("independent path publication could not consume the retained RR: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || len(p) != 1 || len(p[0].Physical) != 3 || len(p[0].Eligible) != 2), "independent path publication could not consume the retained RR: %v", err)
 	priorDNS, nextDNS := refresh.DNSArtifact, compiled.DNSArtifact
 	priorDNS.ScopeKey, nextDNS.ScopeKey = GlobalScopeKey, GlobalScopeKey
 	if err = ValidateScopedHostedPublicationTransition(priorDNS, nextDNS); err != nil {
@@ -213,9 +196,7 @@ func TestRestoredExternalDeclarationSurvivesRefreshAndIndependentPathEdit(t *tes
 	mustNoErr(t, err)
 	for _, v := range fresh.QueryViews {
 		for _, r := range v.Records {
-			if r.Name == custody.Record.Hostname && slices.Contains(r.Values, held.Address) {
-				t.Fatal("refresh made the held address eligible")
-			}
+			testkit.Require(t, !(r.Name == custody.Record.Hostname && slices.Contains(r.Values, held.Address)), "refresh made the held address eligible")
 		}
 	}
 	source.EffectiveHolds = nil

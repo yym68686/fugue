@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"fugue/internal/dnsserver"
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -43,12 +44,8 @@ func TestAdminDNSDecisionsExplainOnlyReadsReceipts(t *testing.T) {
 	var calls atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		calls.Add(1)
-		if request.Method != http.MethodGet || request.URL.Path != "/v1/admin/platform-state/dns-decisions/dns-test" {
-			t.Errorf("unexpected request %s %s", request.Method, request.URL)
-		}
-		if request.URL.Query().Get("hostname") != "app.example.test" || request.URL.Query().Get("decision_id") != "test-1" || request.URL.Query().Get("limit") != "1" {
-			t.Error("receipt filters changed")
-		}
+		testkit.Checkf(t, !(request.Method != http.MethodGet || request.URL.Path != "/v1/admin/platform-state/dns-decisions/dns-test"), "unexpected request %s %s", request.Method, request.URL)
+		testkit.Check(t, !(request.URL.Query().Get("hostname") != "app.example.test" || request.URL.Query().Get("decision_id") != "test-1" || request.URL.Query().Get("limit") != "1"), "receipt filters changed")
 		fmt.Fprint(writer, `{"snapshot":{"receipts":[]}}`)
 	}))
 	defer server.Close()

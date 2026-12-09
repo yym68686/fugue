@@ -9,14 +9,13 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
+	"fugue/internal/testkit"
 )
 
 func TestHostedCaptureGatePrioritizesGlobalWithoutOverlappingOrWaiting(t *testing.T) {
 	var g CaptureGate
 	host, leaveHost, ok := g.Enter(t.Context(), true)
-	if !ok {
-		t.Fatal("first host rejected")
-	}
+	testkit.Require(t, ok, "first host rejected")
 	if _, _, ok = g.Enter(t.Context(), true); ok || host.Err() != nil {
 		t.Fatal("host job displaced another")
 	}
@@ -28,17 +27,13 @@ func TestHostedCaptureGatePrioritizesGlobalWithoutOverlappingOrWaiting(t *testin
 	}
 	leaveHost()
 	ordinary, leaveOrdinary, ok := g.Enter(t.Context(), false)
-	if !ok {
-		t.Fatal("ordinary could not resume after actual return")
-	}
+	testkit.Require(t, ok, "ordinary could not resume after actual return")
 	if _, _, ok = g.Enter(t.Context(), true); ok || ordinary.Err() != nil {
 		t.Fatal("host job preempted ordinary")
 	}
 	leaveOrdinary()
 	_, finish, ok := g.Enter(t.Context(), true)
-	if !ok {
-		t.Fatal("new pending observation could not start")
-	}
+	testkit.Require(t, ok, "new pending observation could not start")
 	finish()
 }
 
@@ -46,9 +41,7 @@ func TestPendingHostQueueCoalescesRolloutWaitsAndJoinsOnLoss(t *testing.T) {
 	entered, done := make(chan struct{}), make(chan struct{})
 	var calls atomic.Int32
 	schedule, stop := queue(t.Context(), func(ctx context.Context, j Job) {
-		if calls.Add(1) != 1 || j.Authority.ID != "selected" {
-			t.Error("duplicate or wrong work")
-		}
+		testkit.Check(t, !(calls.Add(1) != 1 || j.Authority.ID != "selected"), "duplicate or wrong work")
 		close(entered)
 		<-ctx.Done()
 		close(done)
@@ -70,16 +63,12 @@ func TestPendingHostQueueCoalescesRolloutWaitsAndJoinsOnLoss(t *testing.T) {
 		t.Fatal("capture survived the elected worker")
 	}
 	schedule(platformproducer.Policy{}, a)
-	if calls.Load() != 1 {
-		t.Fatal("queued old global ticks after shutdown")
-	}
+	testkit.Require(t, calls.Load() == 1, "queued old global ticks after shutdown")
 }
 
 func TestPendingHostCaptureRequiresOrdinaryContinuousGlobalPolicy(t *testing.T) {
 	p := platformproducer.Policy{Mode: "serving", InputSource: "business-static-intent", TargetScope: platformconfig.GlobalScopeKey, DNSPolicyArtifactID: "dns", Serving: &platformproducer.ServingPolicy{}}
-	if !CaptureAllowed(platformproducer.Scope, p) || CaptureAllowed("foreign", p) {
-		t.Fatal("wrong scheduler scope")
-	}
+	testkit.Require(t, !(!CaptureAllowed(platformproducer.Scope, p) || CaptureAllowed("foreign", p)), "wrong scheduler scope")
 	for _, change := range []func(*platformproducer.Policy){
 		func(p *platformproducer.Policy) { p.Serving = &platformproducer.ServingPolicy{SinglePublication: true} },
 		func(p *platformproducer.Policy) { p.Mode = "paused" }, func(p *platformproducer.Policy) { p.Serving = nil },
@@ -88,8 +77,6 @@ func TestPendingHostCaptureRequiresOrdinaryContinuousGlobalPolicy(t *testing.T) 
 	} {
 		q := p
 		change(&q)
-		if CaptureAllowed(platformproducer.Scope, q) {
-			t.Fatalf("borrowed a non-host policy: %+v", q)
-		}
+		testkit.Requiref(t, !CaptureAllowed(platformproducer.Scope, q), "borrowed a non-host policy: %+v", q)
 	}
 }

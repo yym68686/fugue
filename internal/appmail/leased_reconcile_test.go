@@ -8,6 +8,7 @@ import (
 	"fugue/internal/appmail/contract"
 	"fugue/internal/model"
 	storecontract "fugue/internal/store/contract"
+	"fugue/internal/testkit"
 )
 
 type leaseFixture struct {
@@ -71,16 +72,12 @@ func TestLeasedReconcilerOnlyUsesOwnedCurrentClaim(t *testing.T) {
 				fixture.binding.State = "revoked"
 			}
 			r, err := NewLeasedReconciler(fixture, Provider{}, "apps.example.test")
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			r.recheck = func() error { return nil }
 			calls := 0
 			r.sync = func(_ context.Context, actual model.AppMailBinding, write func([]model.AppMailDNSRecord) error) error {
 				calls++
-				if actual.State != fixture.binding.State || actual.Generation != fixture.binding.Generation {
-					t.Fatalf("wrong provider effects: %+v", actual)
-				}
+				testkit.Requiref(t, !(actual.State != fixture.binding.State || actual.Generation != fixture.binding.Generation), "wrong provider effects: %+v", actual)
 				if test.syncErr != nil {
 					return test.syncErr
 				}
@@ -90,11 +87,9 @@ func TestLeasedReconcilerOnlyUsesOwnedCurrentClaim(t *testing.T) {
 				return nil
 			}
 			claimed, err := r.RunOnce(t.Context())
-			if !errors.Is(err, test.wantErr) || claimed == test.standby || calls != test.wantProvider ||
+			testkit.Requiref(t, !(!errors.Is(err, test.wantErr) || claimed == test.standby || calls != test.wantProvider ||
 				fixture.checks != test.wantChecks || fixture.reaps != test.wantReaps ||
-				fixture.dnsWrites != test.wantDNS || fixture.result != test.wantResult {
-				t.Fatalf("claimed=%t err=%v provider=%d fixture=%+v", claimed, err, calls, fixture)
-			}
+				fixture.dnsWrites != test.wantDNS || fixture.result != test.wantResult), "claimed=%t err=%v provider=%d fixture=%+v", claimed, err, calls, fixture)
 		})
 	}
 }

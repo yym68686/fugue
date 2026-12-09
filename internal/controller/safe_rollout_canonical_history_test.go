@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestRecordedCanonicalSnapshotRequiresExactReadyHistory(t *testing.T) {
@@ -56,17 +57,11 @@ func TestRecordedCanonicalSnapshotRequiresExactReadyHistory(t *testing.T) {
 				t.Fatal(err)
 			}
 			got, ok, err := s.recoverRecordedCanonicalSnapshot(context.Background(), managed, live, desired, runtime.SchedulingConstraints{})
-			if err != nil || ok != (scenario == "exact" || scenario == "retired") {
-				t.Fatalf("recovery=%v err=%v", ok, err)
-			}
-			if ok && got.Spec.Image != source.Spec.Image {
-				t.Fatal("recovery lost historical executable")
-			}
+			testkit.Requiref(t, !(err != nil || ok != (scenario == "exact" || scenario == "retired")), "recovery=%v err=%v", ok, err)
+			testkit.Require(t, !(ok && got.Spec.Image != source.Spec.Image), "recovery lost historical executable")
 			if scenario == "retired" {
 				row, err := st.GetAppRelease(source.TenantID, true, historical.ID)
-				if err != nil || row.Role != model.AppReleaseRoleRetired || row.Status != model.AppReleaseStatusRetired {
-					t.Fatal("baseline recovery reactivated retired release", err)
-				}
+				testkit.Require(t, !(err != nil || row.Role != model.AppReleaseRoleRetired || row.Status != model.AppReleaseStatusRetired), "baseline recovery reactivated retired release", err)
 			}
 		})
 	}

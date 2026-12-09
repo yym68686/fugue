@@ -12,6 +12,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/store/internal/artifacttrust"
+	"fugue/internal/testkit"
 )
 
 func consumerPreparationFixture(t *testing.T, mode string) (*Store, *archiveTestObjects, ConsumerInputPreparationPlan, platformcontrol.PlatformComponentIdentityClaims) {
@@ -82,14 +83,10 @@ func TestConsumerPreparationPostgresColdRestoreConfirmFreshBusiness(t *testing.T
 				t.Fatal("cold business changed state", err)
 			}
 			r, err := restoreConsumerInputs(t.Context(), s.db, plan.Ticket, plan.VerificationKey, objects)
-			if err != nil || r.Prepared || r.ConsumerActivated || r.RetirementAuthorized || r.Usage.GetRequests != 1 || r.Usage.PutRequests != 0 || consumerInputCounts(t, s) != before {
-				t.Fatal("isolated restore advanced consumer", r, err)
-			}
+			testkit.Require(t, !(err != nil || r.Prepared || r.ConsumerActivated || r.RetirementAuthorized || r.Usage.GetRequests != 1 || r.Usage.PutRequests != 0 || consumerInputCounts(t, s) != before), "isolated restore advanced consumer", r, err)
 			objects.failGet = true
 			r, err = RunConsumerInputPreparationConfirmation(t.Context(), s.databaseURL, s.platformArtifactSigningKeyring(), plan.Ticket)
-			if err != nil || !r.Prepared || r.ConsumerActivated || r.RetirementAuthorized || consumerInputCounts(t, s) != before {
-				t.Fatal("fresh trusted confirm", r, err)
-			}
+			testkit.Require(t, !(err != nil || !r.Prepared || r.ConsumerActivated || r.RetirementAuthorized || consumerInputCounts(t, s) != before), "fresh trusted confirm", r, err)
 			db, err := openPostgresDatabase(s.databaseURL)
 			mustNoErr(t, err)
 			defer db.Close()
@@ -131,9 +128,7 @@ func TestConsumerPreparationPostgresStaleWorkAndConfirmation(t *testing.T) {
 						t.Fatal("stale work GET", r, err)
 					}
 				}
-				if consumerInputCounts(t, s) != before {
-					t.Fatal("preparation mutated consumer/audit")
-				}
+				testkit.Require(t, consumerInputCounts(t, s) == before, "preparation mutated consumer/audit")
 			})
 		}
 	}
@@ -163,20 +158,14 @@ func TestConsumerPreparationPostgresTicketBindsRequestPurposeAndBudget(t *testin
 		case "signature":
 			bad.Signature = base64.StdEncoding.EncodeToString(make([]byte, 64))
 		}
-		if bad.Validate(p.VerificationKey, time.Now()) == nil {
-			t.Fatal("tampered ticket", change)
-		}
+		testkit.Require(t, bad.Validate(p.VerificationKey, time.Now()) != nil, "tampered ticket", change)
 	}
 	publicationKey, err := s.platformArtifactTrust.Snapshot().PreparationVerificationKey(artifacttrust.PublicationPreparation)
 	mustNoErr(t, err)
-	if p.Ticket.Validate(publicationKey, time.Now()) == nil {
-		t.Fatal("cross-purpose key accepted")
-	}
+	testkit.Require(t, p.Ticket.Validate(publicationKey, time.Now()) != nil, "cross-purpose key accepted")
 	bad := p.Ticket.Contract
 	bad.ExpectedPlanSHA256 = ""
 	bad.Mode = "register"
 	bad.Registration = &model.PlatformExpectedConsumerSet{}
-	if bad.Validate(false) == nil {
-		t.Fatal("ambiguous register heartbeat accepted")
-	}
+	testkit.Require(t, bad.Validate(false) != nil, "ambiguous register heartbeat accepted")
 }

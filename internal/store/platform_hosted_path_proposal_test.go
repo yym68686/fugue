@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/model"
 	pc "fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestHostedProposalPureDraftCannotBecomeAnAssignment(t *testing.T) {
@@ -24,28 +25,20 @@ func TestHostedProposalPureDraftCannotBecomeAnAssignment(t *testing.T) {
 	if _, err = s.CreatePlatformArtifact(draft); err == nil {
 		t.Fatal("public create accepted")
 	}
-	if draft.Content["schema"] != pc.HostedProposalSchema {
-		t.Fatal("mixed rollout rewrote a legacy draft")
-	}
+	testkit.Require(t, draft.Content["schema"] == pc.HostedProposalSchema, "mixed rollout rewrote a legacy draft")
 	v2 := p
 	v2.Schema = pc.HostedMembershipProposalSchema
 	next, err := hostedProposalDraft(v2, now.Add(-time.Minute), now)
-	if err != nil || next.Content["schema"] != pc.HostedMembershipProposalSchema || next.Generation == draft.Generation {
-		t.Fatal("membership draft is not a distinct signed generation", err)
-	}
+	testkit.Require(t, !(err != nil || next.Content["schema"] != pc.HostedMembershipProposalSchema || next.Generation == draft.Generation), "membership draft is not a distinct signed generation", err)
 	if _, _, err = s.EnsurePlatformArtifact(draft); err == nil {
 		t.Fatal("generic ensure accepted")
 	}
 	a, created, err := s.ensurePlatformArtifact(t.Context(), draft)
-	if err != nil || !created || s.VerifyPlatformArtifactIntegrity(a) != nil {
-		t.Fatal("signed draft", err)
-	}
+	testkit.Require(t, !(err != nil || !created || s.VerifyPlatformArtifactIntegrity(a) != nil), "signed draft", err)
 	retried, err := hostedProposalDraft(p, now, now)
 	mustNoErr(t, err)
 	b, created, err := s.ensurePlatformArtifact(t.Context(), retried)
-	if err != nil || created || a.ID != b.ID || !a.CreatedAt.Equal(b.CreatedAt) {
-		t.Fatal("refreshed evidence on retry", err)
-	}
+	testkit.Require(t, !(err != nil || created || a.ID != b.ID || !a.CreatedAt.Equal(b.CreatedAt)), "refreshed evidence on retry", err)
 	for _, id := range []string{a.ID, a.Generation} {
 		if _, err = s.ValidatePlatformArtifact(id, []model.PlatformArtifactValidationResult{{Name: "test", Pass: true}}); err == nil {
 			t.Fatal("generic validation accepted")

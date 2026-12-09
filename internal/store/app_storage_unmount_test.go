@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 )
 
 func TestStorageUnmountOperationCommitsOnlyThePlannedMount(t *testing.T) {
@@ -47,13 +48,9 @@ func checkStorageUnmountCommit(t *testing.T, s *Store, tenant string) {
 		Type: model.OperationTypeAppStorageUnmount, DesiredSpec: &next, StorageUnmount: &req}, model.AppSpecSHA256(app.Spec))
 	mustNoErr(t, err)
 	claimed, ok, err := s.TryClaimPendingOperation(op.ID)
-	if err != nil || !ok {
-		t.Fatalf("claim: %t %v", ok, err)
-	}
+	testkit.Requiref(t, !(err != nil || !ok), "claim: %t %v", ok, err)
 	stored, err := s.GetOperation(op.ID)
-	if err != nil || stored.StorageUnmount == nil || *stored.StorageUnmount != req || stored.ConfigBaseSpec == nil {
-		t.Fatalf("operation lost its immutable request or baseline: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || stored.StorageUnmount == nil || *stored.StorageUnmount != req || stored.ConfigBaseSpec == nil), "operation lost its immutable request or baseline: %v", err)
 	if _, err := cancelOperationForTest(s, op, "test"); !errors.Is(err, ErrConflict) {
 		t.Fatalf("running operation cancellation was not fenced: %v", err)
 	}
@@ -68,7 +65,5 @@ func checkStorageUnmountCommit(t *testing.T, s *Store, tenant string) {
 		t.Fatal(err)
 	}
 	current, err := s.GetApp(app.ID)
-	if err != nil || !reflect.DeepEqual(current.Spec, next) {
-		t.Fatalf("completion did not preserve the exact remaining spec: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(current.Spec, next)), "completion did not preserve the exact remaining spec: %v", err)
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestCompilerInputFullReadDefersDNSIndexPostgres(t *testing.T) {
@@ -31,16 +32,10 @@ func TestCompilerInputFullReadDefersDNSIndexPostgres(t *testing.T) {
 			if actual, err := platformconfig.RuntimeSnapshotDigest(got); err != nil || actual != digest {
 				t.Fatal("full read changed canonical bytes", err)
 			}
-			if reader.compilerDNSInputs.Get(digest) != nil {
-				t.Fatal("full read performed unrelated DNS index preparation")
-			}
+			testkit.Require(t, reader.compilerDNSInputs.Get(digest) == nil, "full read performed unrelated DNS index preparation")
 			selected, err := reader.GetPlatformCompilerInputDNSSelections(digest, func(CompilerDNSSelectionSummary) bool { return false })
-			if err != nil || len(selected.DNSSelections) != 0 || len(selected.Omitted) != len(snapshot.DNSSelections) {
-				t.Fatal("cold selective read differs", err)
-			}
-			if reader.compilerDNSInputs.Get(digest) == nil {
-				t.Fatal("selective reader did not prepare its verified index")
-			}
+			testkit.Require(t, !(err != nil || len(selected.DNSSelections) != 0 || len(selected.Omitted) != len(snapshot.DNSSelections)), "cold selective read differs", err)
+			testkit.Require(t, reader.compilerDNSInputs.Get(digest) != nil, "selective reader did not prepare its verified index")
 			// A valid stored chunk hash is not a substitute for the full input
 			// SHA. The unselected evidence must remain protected on full reads.
 			query := `UPDATE fugue_platform_input_chunks SET data=set_byte(data,octet_length(data)-1,42),chunk_hash='sha256:'||encode(sha256(set_byte(data,octet_length(data)-1,42)),'hex') WHERE content_hash=$1 AND ordinal=(SELECT max(ordinal) FROM fugue_platform_input_chunks WHERE content_hash=$1)`
@@ -90,12 +85,8 @@ func TestCompilerInputRequestCancellationReleasesReadLeasePostgres(t *testing.T)
 		started := time.Now()
 		err := read(ctx)
 		cancel()
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatal(name, "blocked read ignored caller deadline", err)
-		}
-		if time.Since(started) > time.Second {
-			t.Fatal(name, "short request retained an independent default budget")
-		}
+		testkit.Require(t, errors.Is(err, context.DeadlineExceeded), name, "blocked read ignored caller deadline", err)
+		testkit.Require(t, time.Since(started) <= time.Second, name, "short request retained an independent default budget")
 	}
 	// The request had acquired a session read lease before its chunk SELECT
 	// blocked. Cancellation must release it, not just abandon the HTTP reply.
@@ -151,9 +142,7 @@ func TestCompilerInputLegacyContentReadHonorsRequestCancellationPostgres(t *test
 	if _, err := s.GetPlatformCompilerInputContext(ctx, digest); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal("legacy fallback ignored caller deadline", err)
 	}
-	if time.Since(started) > time.Second {
-		t.Fatal("legacy fallback restarted an independent read timeout")
-	}
+	testkit.Require(t, time.Since(started) <= time.Second, "legacy fallback restarted an independent read timeout")
 	mustNoErr(t, blocker.Rollback())
 	got, err := s.GetPlatformCompilerInputContext(t.Context(), digest)
 	mustNoErr(t, err)

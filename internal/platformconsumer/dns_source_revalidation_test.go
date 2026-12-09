@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/dnsroutewire"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestDNSRouteSourceRevalidationRequiresFreshMatchingObservation(t *testing.T) {
@@ -21,9 +22,7 @@ func TestDNSRouteSourceRevalidationRequiresFreshMatchingObservation(t *testing.T
 			validator, _ := dnsroutewire.Validator(prior, nil)
 			observed := time.Now().UTC()
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-				if req.Header.Get("Authorization") != "Bearer scoped" || req.Header.Get("If-None-Match") != validator {
-					t.Error("revalidation lost exact validator or authentication")
-				}
+				testkit.Check(t, !(req.Header.Get("Authorization") != "Bearer scoped" || req.Header.Get("If-None-Match") != validator), "revalidation lost exact validator or authentication")
 				if mode == "revoked" {
 					w.WriteHeader(http.StatusForbidden)
 					return
@@ -52,12 +51,8 @@ func TestDNSRouteSourceRevalidationRequiresFreshMatchingObservation(t *testing.T
 			defer server.Close()
 			got, err := (Client{BaseURL: server.URL}).DNSRouteSources(t.Context(), Identity{Token: "scoped"}, a, r, previous)
 			if mode == "fresh" || mode == "changed" {
-				if err != nil || !got.ObservedAt.Equal(observed) {
-					t.Fatal("fresh recheck failed", err)
-				}
-				if mode == "changed" && got.SelectionDigest != "new-selection" {
-					t.Fatal("changed response reused old selection")
-				}
+				testkit.Require(t, !(err != nil || !got.ObservedAt.Equal(observed)), "fresh recheck failed", err)
+				testkit.Require(t, !(mode == "changed" && got.SelectionDigest != "new-selection"), "changed response reused old selection")
 			} else if err == nil {
 				t.Fatal("invalid recheck reused cached observation")
 			}

@@ -1,6 +1,7 @@
 package nodehostpolicy
 
 import (
+	"fugue/internal/testkit"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,24 +14,16 @@ func TestHostJournaldPolicyShellLibraryAppliesIdempotently(t *testing.T) {
 
 	fixture := newHostJournaldPolicyShellFixture(t)
 	out, err := fixture.run(nil)
-	if err != nil {
-		t.Fatalf("first reconcile failed: %v\n%s", err, out)
-	}
-	if !strings.Contains(out, "state=applied") || !strings.Contains(out, "changed=true") {
-		t.Fatalf("unexpected first result: %s", out)
-	}
+	testkit.NoErrf(t, err, "first reconcile failed: %v\n%s", err, out)
+	testkit.Requiref(t, !(!strings.Contains(out, "state=applied") || !strings.Contains(out, "changed=true")), "unexpected first result: %s", out)
 	wantPolicy := "# Managed by Fugue. Local edits will be replaced.\n[Journal]\nMaxRetentionSec=30day\nSystemMaxUse=1G\n"
 	if got := mustReadHostJournaldTestFile(t, fixture.policyFile); got != wantPolicy {
 		t.Fatalf("unexpected policy:\n%s", got)
 	}
 
 	out, err = fixture.run(nil)
-	if err != nil {
-		t.Fatalf("second reconcile failed: %v\n%s", err, out)
-	}
-	if !strings.Contains(out, "state=applied") || !strings.Contains(out, "changed=false") {
-		t.Fatalf("unexpected second result: %s", out)
-	}
+	testkit.NoErrf(t, err, "second reconcile failed: %v\n%s", err, out)
+	testkit.Requiref(t, !(!strings.Contains(out, "state=applied") || !strings.Contains(out, "changed=false")), "unexpected second result: %s", out)
 	calls := mustReadHostJournaldTestFile(t, fixture.callsFile)
 	if got := strings.Count(calls, "systemctl restart systemd-journald.service"); got != 1 {
 		t.Fatalf("expected exactly one restart, got %d calls:\n%s", got, calls)
@@ -48,20 +41,14 @@ func TestHostJournaldPolicyShellLibraryDryRunDoesNotMutate(t *testing.T) {
 
 	fixture := newHostJournaldPolicyShellFixture(t)
 	out, err := fixture.run(map[string]string{"FUGUE_JOURNALD_DRY_RUN": "true"})
-	if err != nil {
-		t.Fatalf("dry-run failed: %v\n%s", err, out)
-	}
-	if !strings.Contains(out, "state=dry-run") || !strings.Contains(out, "changed=true") {
-		t.Fatalf("unexpected dry-run result: %s", out)
-	}
+	testkit.NoErrf(t, err, "dry-run failed: %v\n%s", err, out)
+	testkit.Requiref(t, !(!strings.Contains(out, "state=dry-run") || !strings.Contains(out, "changed=true")), "unexpected dry-run result: %s", out)
 	if _, err := os.Stat(fixture.policyFile); !os.IsNotExist(err) {
 		t.Fatalf("dry-run unexpectedly created policy file: %v", err)
 	}
 	calls := mustReadHostJournaldTestFile(t, fixture.callsFile)
 	for _, forbidden := range []string{"systemctl restart", "journalctl --rotate", "journalctl --vacuum"} {
-		if strings.Contains(calls, forbidden) {
-			t.Fatalf("dry-run executed %q:\n%s", forbidden, calls)
-		}
+		testkit.Requiref(t, !strings.Contains(calls, forbidden), "dry-run executed %q:\n%s", forbidden, calls)
 	}
 }
 
@@ -70,12 +57,8 @@ func TestHostJournaldPolicyShellLibraryRejectsInvalidIntent(t *testing.T) {
 
 	fixture := newHostJournaldPolicyShellFixture(t)
 	out, err := fixture.run(map[string]string{"FUGUE_JOURNALD_MAX_RETENTION_SEC": "30day;reboot"})
-	if err == nil {
-		t.Fatalf("expected invalid intent to fail: %s", out)
-	}
-	if !strings.Contains(out, "state=refused") || !strings.Contains(out, "invalid MaxRetentionSec") {
-		t.Fatalf("unexpected invalid intent result: %s", out)
-	}
+	testkit.Requiref(t, err != nil, "expected invalid intent to fail: %s", out)
+	testkit.Requiref(t, !(!strings.Contains(out, "state=refused") || !strings.Contains(out, "invalid MaxRetentionSec")), "unexpected invalid intent result: %s", out)
 	if _, statErr := os.Stat(fixture.policyFile); !os.IsNotExist(statErr) {
 		t.Fatalf("invalid intent unexpectedly created policy file: %v", statErr)
 	}
@@ -86,19 +69,11 @@ func TestHostJournaldPolicyShellLibraryRollsBackRestartFailure(t *testing.T) {
 
 	fixture := newHostJournaldPolicyShellFixture(t)
 	oldPolicy := "[Journal]\nMaxRetentionSec=7day\nSystemMaxUse=512M\n"
-	if err := os.MkdirAll(filepath.Dir(fixture.policyFile), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(fixture.policyFile, []byte(oldPolicy), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.MkdirAll(filepath.Dir(fixture.policyFile), 0o755))
+	testkit.NoErr(t, os.WriteFile(fixture.policyFile, []byte(oldPolicy), 0o644))
 	out, err := fixture.run(map[string]string{"FUGUE_TEST_FAIL_RESTART": "true"})
-	if err == nil {
-		t.Fatalf("expected restart failure: %s", out)
-	}
-	if !strings.Contains(out, "state=rolled-back") {
-		t.Fatalf("unexpected restart failure result: %s", out)
-	}
+	testkit.Requiref(t, err != nil, "expected restart failure: %s", out)
+	testkit.Requiref(t, strings.Contains(out, "state=rolled-back"), "unexpected restart failure result: %s", out)
 	if got := mustReadHostJournaldTestFile(t, fixture.policyFile); got != oldPolicy {
 		t.Fatalf("previous policy was not restored:\n%s", got)
 	}
@@ -109,12 +84,8 @@ func TestHostJournaldPolicyShellLibraryRollsBackIneffectivePolicy(t *testing.T) 
 
 	fixture := newHostJournaldPolicyShellFixture(t)
 	out, err := fixture.run(map[string]string{"FUGUE_TEST_EFFECTIVE_OVERRIDE": "true"})
-	if err == nil {
-		t.Fatalf("expected overridden policy to fail: %s", out)
-	}
-	if !strings.Contains(out, "state=rolled-back") || !strings.Contains(out, "effective journald policy differs") {
-		t.Fatalf("unexpected override result: %s", out)
-	}
+	testkit.Requiref(t, err != nil, "expected overridden policy to fail: %s", out)
+	testkit.Requiref(t, !(!strings.Contains(out, "state=rolled-back") || !strings.Contains(out, "effective journald policy differs")), "unexpected override result: %s", out)
 	if _, statErr := os.Stat(fixture.policyFile); !os.IsNotExist(statErr) {
 		t.Fatalf("ineffective policy was not rolled back: %v", statErr)
 	}
@@ -132,9 +103,7 @@ func newHostJournaldPolicyShellFixture(t *testing.T) hostJournaldPolicyShellFixt
 	t.Helper()
 	dir := t.TempDir()
 	binDir := filepath.Join(dir, "bin")
-	if err := os.MkdirAll(binDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.MkdirAll(binDir, 0o755))
 	fixture := hostJournaldPolicyShellFixture{
 		t:          t,
 		dir:        dir,
@@ -162,9 +131,7 @@ if [ "${FUGUE_TEST_EFFECTIVE_OVERRIDE:-false}" = "true" ]; then
   printf '[Journal]\nMaxRetentionSec=90day\nSystemMaxUse=4G\n'
 fi
 `)
-	if err := os.WriteFile(fixture.callsFile, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(fixture.callsFile, nil, 0o644))
 	return fixture
 }
 
@@ -209,8 +176,6 @@ exit "${rc}"
 func mustReadHostJournaldTestFile(t *testing.T, path string) string {
 	t.Helper()
 	content, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	return string(content)
 }

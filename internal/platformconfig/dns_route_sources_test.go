@@ -11,6 +11,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 func TestDNSRouteSourcesPreserveExactBaselineAndCanonicalApproval(t *testing.T) {
@@ -23,15 +24,11 @@ func TestDNSRouteSourcesPreserveExactBaselineAndCanonicalApproval(t *testing.T) 
 		want := platformconfig.NormalizePlatformIntent(r.Intent).DNSRouteSources
 		for _, a := range []model.PlatformArtifact{c.DNSArtifact, cloneDNSArtifact(t, c.DNSArtifact)} {
 			got, err := platformconfig.DNSRouteSourceAuthorizations(a)
-			if err != nil || !reflect.DeepEqual(want, got) {
-				t.Fatal("source approval lost after artifact persistence", got, err)
-			}
+			testkit.Require(t, !(err != nil || !reflect.DeepEqual(want, got)), "source approval lost after artifact persistence", got, err)
 		}
 		slices.Reverse(r.Intent.DNSRouteSources)
 		next := celldns.Compile(t, r)
-		if next.DNSArtifact.ContentHash != c.DNSArtifact.ContentHash {
-			t.Fatal("source approval enumeration changed signed content")
-		}
+		testkit.Require(t, next.DNSArtifact.ContentHash == c.DNSArtifact.ContentHash, "source approval enumeration changed signed content")
 		// A future immutable policy may be approved before its activation is
 		// observed. It does not alter baseline route proofs or their release pins.
 		future := r.Intent.DNSRouteSources[0]
@@ -40,9 +37,7 @@ func TestDNSRouteSourcesPreserveExactBaselineAndCanonicalApproval(t *testing.T) 
 		futureCompiled := celldns.Compile(t, r)
 		before, _ := platformconfig.Digest(c.DNSArtifact.Content["readiness_plan"])
 		after, _ := platformconfig.Digest(futureCompiled.DNSArtifact.Content["readiness_plan"])
-		if before != after {
-			t.Fatal("configuration approval granted a new observed route proof")
-		}
+		testkit.Require(t, before == after, "configuration approval granted a new observed route proof")
 	}
 }
 
@@ -50,9 +45,7 @@ func cloneDNSArtifact(t *testing.T, a model.PlatformArtifact) model.PlatformArti
 	t.Helper()
 	raw, _ := json.Marshal(a)
 	var out model.PlatformArtifact
-	if err := json.Unmarshal(raw, &out); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(raw, &out))
 	return out
 }
 

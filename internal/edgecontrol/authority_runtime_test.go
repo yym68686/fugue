@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"fugue/internal/trafficbinding"
 )
 
@@ -28,9 +29,7 @@ func TestAuthorityRuntimeRechecksTrafficReleaseAndNeverDowngradesToLegacy(t *tes
 	group := "edge-group-country-de"
 	state, err := OpenPersistentGroupStore(privateStateDir(t))
 	mustNoErr(t, err)
-	if err = state.StoreGroupInventoryCAS(ctx, group, 0, groupInventoryFixture(group, "a", "epoch", "inventory", false)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, state.StoreGroupInventoryCAS(ctx, group, 0, groupInventoryFixture(group, "a", "epoch", "inventory", false)))
 	dir := privateFixtureDir(t)
 	writeGroupSigningFixture(t, dir, group, bytes.Repeat([]byte{0x33}, 32), now)
 	signer, err := NewProjectedGroupBundleSigner(dir, 30*time.Minute)
@@ -39,9 +38,7 @@ func TestAuthorityRuntimeRechecksTrafficReleaseAndNeverDowngradesToLegacy(t *tes
 	source := &changingTrafficSource{snapshots: []model.EdgeRouteIntentSnapshot{snapshot}}
 	runtime := &AuthorityRuntime{RouteIntents: source, Compiler: GroupShadowCompiler{Inventory: state, Ledger: state, Now: func() time.Time { return now }}, Publisher: GroupAuthorityPublisher{Store: state, Signer: signer, Now: func() time.Time { return now }}, GroupIDs: []string{group}}
 	first, _, err := runtime.RunOnce(ctx)
-	if err != nil || first.Published.Published != 1 {
-		t.Fatalf("baseline: %+v %v", first, err)
-	}
+	testkit.Requiref(t, !(err != nil || first.Published.Published != 1), "baseline: %+v %v", first, err)
 	before, err := state.ReadGroupAuthority(ctx, group)
 	mustNoErr(t, err)
 	d := "sha256:" + strings.Repeat("a", 64)
@@ -55,36 +52,24 @@ func TestAuthorityRuntimeRechecksTrafficReleaseAndNeverDowngradesToLegacy(t *tes
 		t.Fatal("superseded release published", err)
 	}
 	after, err := state.ReadGroupAuthority(ctx, group)
-	if err != nil || after.Published.Bundle.Version != before.Published.Bundle.Version {
-		t.Fatal("failed confirmation changed serving")
-	}
+	testkit.Require(t, !(err != nil || after.Published.Bundle.Version != before.Published.Bundle.Version), "failed confirmation changed serving")
 	source.snapshots, source.calls = []model.EdgeRouteIntentSnapshot{snapshot}, 0
 	active, _, err := runtime.RunOnce(ctx)
-	if err != nil || active.Published.Published != 1 {
-		t.Fatalf("bound release: %+v %v", active, err)
-	}
+	testkit.Requiref(t, !(err != nil || active.Published.Published != 1), "bound release: %+v %v", active, err)
 	before, err = state.ReadGroupAuthority(ctx, group)
-	if err != nil || before.Published.Bundle.TrafficRelease == nil {
-		t.Fatal("missing serving provenance")
-	}
+	testkit.Require(t, !(err != nil || before.Published.Bundle.TrafficRelease == nil), "missing serving provenance")
 	legacy := snapshot
 	legacy.TrafficRelease = nil
 	source.snapshots, source.calls = []model.EdgeRouteIntentSnapshot{legacy}, 0
 	failed, _, err := runtime.RunOnce(ctx)
-	if err != nil || failed.Published.Failed != 1 {
-		t.Fatalf("legacy downgrade: %+v %v", failed, err)
-	}
+	testkit.Requiref(t, !(err != nil || failed.Published.Failed != 1), "legacy downgrade: %+v %v", failed, err)
 	after, err = state.ReadGroupAuthority(ctx, group)
-	if err != nil || after.Published.Bundle.Version != before.Published.Bundle.Version {
-		t.Fatal("legacy source replaced bound serving artifact")
-	}
+	testkit.Require(t, !(err != nil || after.Published.Bundle.Version != before.Published.Bundle.Version), "legacy source replaced bound serving artifact")
 	receipts := reconcileSnapshot(t, runtime)["receipts"].([]authorityReconcileReceipt)
-	if len(receipts) != 4 || receipts[0].Outcome != "published" || receipts[1].Outcome != "failed" ||
+	testkit.Require(t, !(len(receipts) != 4 || receipts[0].Outcome != "published" || receipts[1].Outcome != "failed" ||
 		receipts[1].Phases[len(receipts[1].Phases)-1].ErrorClass != "input_changed" ||
 		receipts[1].Source.Fence != 4 || receipts[1].Rechecked.Fence != 5 ||
-		receipts[2].Outcome != "published" || receipts[3].Outcome != "publication_failed" || receipts[3].PublicationFailure == "" {
-		t.Fatal("original reconcile decisions not retained", receipts)
-	}
+		receipts[2].Outcome != "published" || receipts[3].Outcome != "publication_failed" || receipts[3].PublicationFailure == ""), "original reconcile decisions not retained", receipts)
 }
 
 func TestAuthorityRuntimeSkipsStableInputsUntilRefresh(t *testing.T) {
@@ -96,19 +81,9 @@ func TestAuthorityRuntimeSkipsStableInputsUntilRefresh(t *testing.T) {
 		hasBatch:            true,
 	}
 
-	if runtime.cachedBatchValid("route-1", "inventory-1", true, runtime.lastReconcileAt.Add(4*time.Minute+59*time.Second)) != true {
-		t.Fatal("stable inputs should use the cached batch before the refresh interval")
-	}
-	if runtime.cachedBatchValid("route-1", "inventory-1", true, runtime.lastReconcileAt.Add(authorityRuntimeRefreshInterval)) {
-		t.Fatal("cached batch must refresh at the bounded interval")
-	}
-	if runtime.cachedBatchValid("route-2", "inventory-1", true, runtime.lastReconcileAt.Add(time.Minute)) {
-		t.Fatal("route intent changes must force reconciliation")
-	}
-	if runtime.cachedBatchValid("route-1", "inventory-2", true, runtime.lastReconcileAt.Add(time.Minute)) {
-		t.Fatal("inventory changes must force reconciliation")
-	}
-	if runtime.cachedBatchValid("route-1", "inventory-1", false, runtime.lastReconcileAt.Add(time.Minute)) {
-		t.Fatal("unknown inventory must never use a cached batch")
-	}
+	testkit.Require(t, runtime.cachedBatchValid("route-1", "inventory-1", true, runtime.lastReconcileAt.Add(4*time.Minute+59*time.Second)) == true, "stable inputs should use the cached batch before the refresh interval")
+	testkit.Require(t, !runtime.cachedBatchValid("route-1", "inventory-1", true, runtime.lastReconcileAt.Add(authorityRuntimeRefreshInterval)), "cached batch must refresh at the bounded interval")
+	testkit.Require(t, !runtime.cachedBatchValid("route-2", "inventory-1", true, runtime.lastReconcileAt.Add(time.Minute)), "route intent changes must force reconciliation")
+	testkit.Require(t, !runtime.cachedBatchValid("route-1", "inventory-2", true, runtime.lastReconcileAt.Add(time.Minute)), "inventory changes must force reconciliation")
+	testkit.Require(t, !runtime.cachedBatchValid("route-1", "inventory-1", false, runtime.lastReconcileAt.Add(time.Minute)), "unknown inventory must never use a cached batch")
 }

@@ -9,6 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"fugue/internal/testkit"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -48,9 +49,7 @@ func TestLogLeaseRenewalIndependentOfTwoMinutePoll(t *testing.T) {
 		stop()
 		<-done
 		live, err = api.Get(t.Context(), "cursor", metav1.GetOptions{})
-		if err != nil || live.Spec.HolderIdentity == nil || *live.Spec.HolderIdentity != "" {
-			t.Fatal("normal shutdown did not release the Lease", err)
-		}
+		testkit.Require(t, !(err != nil || live.Spec.HolderIdentity == nil || *live.Spec.HolderIdentity != ""), "normal shutdown did not release the Lease", err)
 	})
 }
 
@@ -64,9 +63,7 @@ func TestLogLeaseHeartbeatFencesOnUnprovableRenewalOrReplacement(t *testing.T) {
 			c := &kubernetesLogCollector{pipeline: p, checkpoint: checkpointStore(t, api), clock: func() time.Time { return now }}
 			t.Cleanup(func() { _ = p.releaseLogSpool() })
 			state, acquired, err := c.acquireLogCollection(t.Context())
-			if err != nil || !acquired {
-				t.Fatal(acquired, err)
-			}
+			testkit.Require(t, !(err != nil || !acquired), acquired, err)
 			journal := p.logSpool.Load()
 			mustNoErr(t, journal.append([]byte(`[{"message":"retained"}]`)))
 			cycle, cancelCycle := context.WithCancel(t.Context())
@@ -89,15 +86,11 @@ func TestLogLeaseHeartbeatFencesOnUnprovableRenewalOrReplacement(t *testing.T) {
 			now = started.Add(30 * time.Second)
 			c.maintainLogLease(t.Context())
 			if failure != "replacement" {
-				if p.logSpool.Load() != journal || cycle.Err() != nil || watch.Err() != nil || api.revision != revision {
-					t.Fatal("a single retryable failure fenced a still-authorized collector")
-				}
+				testkit.Require(t, !(p.logSpool.Load() != journal || cycle.Err() != nil || watch.Err() != nil || api.revision != revision), "a single retryable failure fenced a still-authorized collector")
 				now = started.Add(50 * time.Second)
 				c.maintainLogLease(t.Context())
 			}
-			if cycle.Err() == nil || watch.Err() == nil || p.logSpool.Load() != nil || api.revision != revision || !c.leaseSuspended {
-				t.Fatal("lost authority did not cancel work and yield the journal without a cursor write")
-			}
+			testkit.Require(t, !(cycle.Err() == nil || watch.Err() == nil || p.logSpool.Load() != nil || api.revision != revision || !c.leaseSuspended), "lost authority did not cancel work and yield the journal without a cursor write")
 			if _, _, err := journal.head(); !errors.Is(err, os.ErrClosed) {
 				t.Fatal("a fenced journal can still be used", err)
 			}
@@ -112,9 +105,7 @@ func TestLogLeaseHeartbeatFencesOnUnprovableRenewalOrReplacement(t *testing.T) {
 			}
 			mustNoErr(t, p.acquireLogSpool())
 			_, payload, err := p.logSpool.Load().head()
-			if err != nil || string(payload) != `[{"message":"retained"}]` {
-				t.Fatal("successor lost pending work", err)
-			}
+			testkit.Require(t, !(err != nil || string(payload) != `[{"message":"retained"}]`), "successor lost pending work", err)
 		})
 	}
 }

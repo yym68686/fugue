@@ -2,6 +2,7 @@ package api
 
 import (
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"strings"
 	"testing"
@@ -36,9 +37,7 @@ func TestHostnameLineageDefaultsToBoundedMetadata(t *testing.T) {
 		if len(response.Artifacts) != 1 || response.Content != test.body || (response.Artifacts[0].Artifact.Content != nil) != test.body {
 			t.Fatal("lineage content policy changed", test.query)
 		}
-		if !test.body && r.Body.Len() > 10000 {
-			t.Fatal("large artifact leaked into metadata response")
-		}
+		testkit.Require(t, !(!test.body && r.Body.Len() > 10000), "large artifact leaked into metadata response")
 	}
 	if r := performJSONRequest(t, server, http.MethodGet, path, tenantKey, nil); r.Code != http.StatusForbidden {
 		t.Fatal("admin authorization changed", r.Code)

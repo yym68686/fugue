@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func externalFourRouteEdit(t *testing.T) (HostedAddressSource, CompileRequest) {
@@ -52,9 +53,7 @@ func externalFourRouteEditWithThirdEndpoint(t *testing.T, extra bool) (HostedAdd
 	decode := func(a model.PlatformArtifact, out any) {
 		t.Helper()
 		b, e := json.Marshal(a.Content)
-		if e != nil || json.Unmarshal(b, out) != nil {
-			t.Fatal("invalid compiler output", e)
-		}
+		testkit.Require(t, !(e != nil || json.Unmarshal(b, out) != nil), "invalid compiler output", e)
 	}
 	hash := "sha256:" + strings.Repeat("a", 64)
 	src := HostedAddressSource{Publication: PreviousTrafficPublicationReference{ReleaseSetID: "parent", ReleaseSetDigest: hash, ReleaseID: "published", FencingToken: 1,
@@ -105,20 +104,14 @@ func TestExternalPathThreeAddressReplaySeparatesDeclarationAndEligibility(t *tes
 	mustNoErr(t, err)
 	_, err = BuildHostedScopeProposals(source, stage, capture)
 	var conflict *ExternalTargetConflict
-	if !errors.As(err, &conflict) || conflict.Target != target || conflict.RecordType != "A" ||
-		conflict.Field != "addresses" || conflict.ExpectedAddresses != 3 || conflict.CandidateAddresses != 2 {
-		t.Fatalf("unexplained address removal lacks a precise refusal: %v", err)
-	}
+	testkit.Requiref(t, !(!errors.As(err, &conflict) || conflict.Target != target || conflict.RecordType != "A" ||
+		conflict.Field != "addresses" || conflict.ExpectedAddresses != 3 || conflict.CandidateAddresses != 2), "unexplained address removal lacks a precise refusal: %v", err)
 	source.EffectiveHolds = []HostedAddressHold{held}
 	proposals, err := BuildHostedScopeProposals(source, stage, capture)
-	if err != nil || len(proposals) != 1 {
-		t.Fatal("same effective candidate with a declared hold must remain publishable", err)
-	}
+	testkit.Require(t, !(err != nil || len(proposals) != 1), "same effective candidate with a declared hold must remain publishable", err)
 	p := proposals[0]
-	if len(p.Physical) != 3 || len(p.Eligible) != 2 || len(p.Records) != 1 || len(p.Records[0].Values) != 3 ||
-		!slices.Contains(p.Records[0].Values, held.Address) || !slices.Equal(p.ExternalPath.Held, []HostedAddressHold{held}) {
-		t.Fatalf("expected three declared addresses and two eligible: %+v", p)
-	}
+	testkit.Requiref(t, !(len(p.Physical) != 3 || len(p.Eligible) != 2 || len(p.Records) != 1 || len(p.Records[0].Values) != 3 ||
+		!slices.Contains(p.Records[0].Values, held.Address) || !slices.Equal(p.ExternalPath.Held, []HostedAddressHold{held})), "expected three declared addresses and two eligible: %+v", p)
 }
 
 // Keep the physical RR in the real selected compiler output. Derive the
@@ -137,13 +130,9 @@ func ExternalHeldFixtureForTest(t *testing.T) (HostedAddressSource, HostedScopeP
 		}
 	}
 	compiled, cap, e := CompileHostedPathWithCapture(partial, bound)
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	ps, e := BuildHostedScopeProposals(bound, compiled, cap)
-	if e != nil || len(ps) != 1 {
-		t.Fatal("missing external held proposal", e)
-	}
+	testkit.Require(t, !(e != nil || len(ps) != 1), "missing external held proposal", e)
 	return bound, ps[0]
 }
 
@@ -152,9 +141,7 @@ func TestCompileExternalPathProducesReversibleProposalWithoutAddressHold(t *test
 	d := &edit.Intent.DNS[0]
 	h := edit.Intent.Routes[0].Hostname
 	stage, captured, err := CompileHostedPathWithCapture(edit, src)
-	if err != nil || captured == nil || !slices.Equal(captured.ExternalHosts, []string{h}) || len(captured.Hosts) != 0 {
-		t.Fatal("compiler failed to discover external path edit", err)
-	}
+	testkit.Require(t, !(err != nil || captured == nil || !slices.Equal(captured.ExternalHosts, []string{h}) || len(captured.Hosts) != 0), "compiler failed to discover external path edit", err)
 	t.Run("retain only the changed hostname on a shared target", func(t *testing.T) {
 		const peer = "peer.example.org"
 		withPeer := func(in PlatformIntent, extra bool) PlatformIntent {
@@ -178,18 +165,12 @@ func TestCompileExternalPathProducesReversibleProposalWithoutAddressHold(t *test
 		fresh := edit
 		fresh.Intent = withPeer(fresh.Intent, true)
 		staged, e := stageBaselineExternalPaths(withPeer(src.PriorIntent, false), fresh, []string{h})
-		if e != nil {
-			t.Fatal(e)
-		}
+		testkit.Require(t, e == nil, e)
 		got := staged.Intent.DNS[0].Route.Bindings
 		for _, b := range []DNSRouteBinding{{Hostname: h, PathPrefix: "/", AppID: d.AppID}, {Hostname: peer, PathPrefix: "/", AppID: d.AppID}, {Hostname: peer, PathPrefix: "/peer", AppID: d.AppID}} {
-			if !slices.Contains(got, b) {
-				t.Fatal("missing staged or current peer binding", b, got)
-			}
+			testkit.Require(t, slices.Contains(got, b), "missing staged or current peer binding", b, got)
 		}
-		if len(got) != 3 {
-			t.Fatal("pending paths escaped", got)
-		}
+		testkit.Require(t, len(got) == 3, "pending paths escaped", got)
 	})
 	t.Run("ordinary DNS refresh does not apply pending external paths", func(t *testing.T) {
 		fresh := edit
@@ -197,11 +178,9 @@ func TestCompileExternalPathProducesReversibleProposalWithoutAddressHold(t *test
 		fresh.Intent.Routes[0].DeploymentGeneration = "current-origin"
 		staged, err := stageBaselineExternalPaths(src.PriorIntent, fresh, captured.ExternalHosts)
 		mustNoErr(t, err)
-		if len(staged.Intent.Routes) != 1 || staged.Intent.Routes[0].PathPrefix != "/" ||
+		testkit.Require(t, !(len(staged.Intent.Routes) != 1 || staged.Intent.Routes[0].PathPrefix != "/" ||
 			staged.Intent.Routes[0].DeploymentGeneration != "current-origin" || len(staged.Intent.DNS[0].Route.Bindings) != 0 ||
-			len(fresh.Intent.Routes) != 4 || len(fresh.Intent.DNS[0].Route.Bindings) != 4 {
-			t.Fatal("external baseline replaced live origin or retained a pending binding")
-		}
+			len(fresh.Intent.Routes) != 4 || len(fresh.Intent.DNS[0].Route.Bindings) != 4), "external baseline replaced live origin or retained a pending binding")
 		if _, err := Compile(staged); err != nil {
 			t.Fatal("ordinary baseline cannot compile", err)
 		}
@@ -211,9 +190,7 @@ func TestCompileExternalPathProducesReversibleProposalWithoutAddressHold(t *test
 		}
 	})
 	ps, err := BuildHostedScopeProposals(src, stage, captured)
-	if err != nil || len(ps) != 1 {
-		t.Fatal("could not build proposal", err)
-	}
+	testkit.Require(t, !(err != nil || len(ps) != 1), "could not build proposal", err)
 	p := ps[0]
 	t.Run("declared hold preserves physical RR and survives path withdrawal", func(t *testing.T) {
 		bound := src
@@ -232,38 +209,24 @@ func TestCompileExternalPathProducesReversibleProposalWithoutAddressHold(t *test
 			}
 		}
 		compiled, cap, e := CompileHostedPathWithCapture(partial, bound)
-		if e != nil {
-			t.Fatal(e)
-		}
+		testkit.Require(t, e == nil, e)
 		ps, e := BuildHostedScopeProposals(bound, compiled, cap)
-		if e != nil || len(ps) != 1 {
-			t.Fatal(e)
-		}
+		testkit.Require(t, !(e != nil || len(ps) != 1), e)
 		pr := ps[0]
-		if len(pr.Physical) != 2 || len(pr.Eligible) != 1 || len(pr.Records) != 1 || !reflect.DeepEqual(pr.Records, p.Records) || !slices.Equal(pr.ExternalPath.Held, []HostedAddressHold{suspended}) {
-			t.Fatal("lost physical declaration or hold")
-		}
+		testkit.Require(t, !(len(pr.Physical) != 2 || len(pr.Eligible) != 1 || len(pr.Records) != 1 || !reflect.DeepEqual(pr.Records, p.Records) || !slices.Equal(pr.ExternalPath.Held, []HostedAddressHold{suspended})), "lost physical declaration or hold")
 		view := bound.Prior
 		var prepared HostedDNSContent
 		for _, phase := range []string{"prepare", "forward", "withdraw"} {
 			result, e := ComposeHostedDNSPhase(view, pr, phase)
-			if e != nil {
-				t.Fatal(phase, e)
-			}
-			if !reflect.DeepEqual(result.Views, bound.Prior.QueryViews) || !slices.Equal(result.Withheld, pr.ExternalPath.Held) {
-				t.Fatal("wire declaration or veto changed")
-			}
+			testkit.Require(t, e == nil, phase, e)
+			testkit.Require(t, !(!reflect.DeepEqual(result.Views, bound.Prior.QueryViews) || !slices.Equal(result.Withheld, pr.ExternalPath.Held)), "wire declaration or veto changed")
 			for _, probe := range result.Plan.Probes {
-				if probe.Hostname == h && probe.Address == suspended.Address {
-					t.Fatal("disallowed readiness probe")
-				}
+				testkit.Require(t, !(probe.Hostname == h && probe.Address == suspended.Address), "disallowed readiness probe")
 			}
 			if phase == "prepare" {
 				prepared = result
 			}
-			if phase == "withdraw" && !reflect.DeepEqual(prepared, result) {
-				t.Fatal("withdrawal lifted hold")
-			}
+			testkit.Require(t, !(phase == "withdraw" && !reflect.DeepEqual(prepared, result)), "withdrawal lifted hold")
 			view.ReadinessPlan = &result.Plan
 		}
 		if _, e := ComposeHostedDNSPhase(bound.Prior, pr, "forward"); e == nil {
@@ -281,9 +244,7 @@ func TestCompileExternalPathProducesReversibleProposalWithoutAddressHold(t *test
 		mixed := *captured
 		mixed.Hosts = []string{"unowned.example.test"}
 		partial, rejected := BuildIndependentHostedScopeProposals(src, stage, &mixed)
-		if rejected == nil || !strings.Contains(rejected.Error(), mixed.Hosts[0]) || !reflect.DeepEqual(partial, ps) {
-			t.Fatal("valid host changed or sibling refusal was lost", rejected)
-		}
+		testkit.Require(t, !(rejected == nil || !strings.Contains(rejected.Error(), mixed.Hosts[0]) || !reflect.DeepEqual(partial, ps)), "valid host changed or sibling refusal was lost", rejected)
 		if all, err := BuildHostedScopeProposals(src, stage, &mixed); err == nil || len(all) != 0 {
 			t.Fatal("all-or-nothing caller accepted a partial result")
 		}
@@ -292,26 +253,18 @@ func TestCompileExternalPathProducesReversibleProposalWithoutAddressHold(t *test
 			t.Fatal("duplicate ownership returned a draft")
 		}
 	})
-	if p.ExternalPath == nil || p.ExternalPath.Target.Target != d.Hostname || len(p.Before.Routes) != 1 || len(p.After.Routes) != 4 ||
-		len(p.Hold) != 0 || !reflect.DeepEqual(p.Physical, p.Eligible) {
-		t.Fatal("incorrect scope or address reservation")
-	}
+	testkit.Require(t, !(p.ExternalPath == nil || p.ExternalPath.Target.Target != d.Hostname || len(p.Before.Routes) != 1 || len(p.After.Routes) != 4 ||
+		len(p.Hold) != 0 || !reflect.DeepEqual(p.Physical, p.Eligible)), "incorrect scope or address reservation")
 	dns := src.Prior
 	scoped, e := HostedDNSProgramSource(dns, p)
-	if e != nil || len(scoped.Records) != len(p.Records) {
-		t.Fatal("external target could not be resolved from the compiled wire records", e)
-	}
+	testkit.Require(t, !(e != nil || len(scoped.Records) != len(p.Records)), "external target could not be resolved from the compiled wire records", e)
 	if _, e := ComposeHostedDNSPhase(scoped, p, "forward"); e != nil {
 		t.Fatal("scoped target cannot execute the proposal", e)
 	}
 	for _, phase := range []string{"prepare", "forward", "withdraw"} {
 		result, e := ComposeHostedDNSPhase(dns, p, phase)
-		if e != nil || !reflect.DeepEqual(result.Views, src.Prior.QueryViews) || !reflect.DeepEqual(result.Rules, src.Prior.Policy.DNSAnswerRules) {
-			t.Fatal(phase, e)
-		}
+		testkit.Require(t, !(e != nil || !reflect.DeepEqual(result.Views, src.Prior.QueryViews) || !reflect.DeepEqual(result.Rules, src.Prior.Policy.DNSAnswerRules)), phase, e)
 		dns.ReadinessPlan = &result.Plan
 	}
-	if !reflect.DeepEqual(dns.ReadinessPlan, src.Prior.ReadinessPlan) {
-		t.Fatal("withdrawal did not restore the original requirements")
-	}
+	testkit.Require(t, reflect.DeepEqual(dns.ReadinessPlan, src.Prior.ReadinessPlan), "withdrawal did not restore the original requirements")
 }

@@ -13,6 +13,7 @@ import (
 
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestBusinessExplorationCLIIsOfflineAndRejectsUnknownFields(t *testing.T) {
@@ -41,9 +42,7 @@ func TestBusinessExplorationCLIIsOfflineAndRejectsUnknownFields(t *testing.T) {
 	mustNoErr(t, runWithStreams(args, &stdout, &stderr))
 	var receipt edgequality.BusinessExplorationReceipt
 	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &receipt))
-	if receipt.Decision.ServingAuthority || calls.Load() != 0 {
-		t.Fatal("offline evaluation contacted a service or claimed authority")
-	}
+	testkit.Require(t, !(receipt.Decision.ServingAuthority || calls.Load() != 0), "offline evaluation contacted a service or claimed authority")
 	mustNoErr(t, os.WriteFile(path, stdout.Bytes(), 0600))
 	stdout.Reset()
 	args[len(args)-2] = "replay"

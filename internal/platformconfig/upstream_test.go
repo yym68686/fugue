@@ -1,6 +1,7 @@
 package platformconfig
 
 import (
+	"fugue/internal/testkit"
 	"reflect"
 	"testing"
 )
@@ -48,15 +49,9 @@ func TestUpstreamNormalizationCopiesAndRetainsOrderedTargets(t *testing.T) {
 		{Role: "stable", Weight: 80, UpstreamURL: "https://stable"}, {Role: "canary", Weight: 20, UpstreamURL: "https://canary"},
 	}}}}
 	normalized := NormalizePlatformIntent(input)
-	if !reflect.DeepEqual(input.Routes[0].Upstreams, normalized.Routes[0].Upstreams) {
-		t.Fatal("traffic partition reordered")
-	}
+	testkit.Require(t, reflect.DeepEqual(input.Routes[0].Upstreams, normalized.Routes[0].Upstreams), "traffic partition reordered")
 	normalized.Routes[0].Upstreams[0].Weight = 50
-	if input.Routes[0].Upstreams[0].Weight != 80 {
-		t.Fatal("normalization aliases mutable upstreams")
-	}
+	testkit.Require(t, input.Routes[0].Upstreams[0].Weight == 80, "normalization aliases mutable upstreams")
 	projected := ProjectUpstreamIntents(input.Routes[0].Upstreams)
-	if projected[0].Role != "stable" || projected[1].Role != "canary" || projected[0].Status != "" || projected[1].StatusReason != "" {
-		t.Fatal("upstream projection invented runtime facts")
-	}
+	testkit.Require(t, !(projected[0].Role != "stable" || projected[1].Role != "canary" || projected[0].Status != "" || projected[1].StatusReason != ""), "upstream projection invented runtime facts")
 }

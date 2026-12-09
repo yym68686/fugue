@@ -8,6 +8,7 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/platformsafety"
+	"fugue/internal/testkit"
 	"net/url"
 	"os"
 	"reflect"
@@ -23,9 +24,7 @@ func TestPlatformProducerGuardPostgres(t *testing.T) {
 		t.Skip("disposable PostgreSQL not configured")
 	}
 	u, err := url.Parse(dsn)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("requires disposable loopback PostgreSQL")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires disposable loopback PostgreSQL")
 	testPlatformProducerGuard(t, dsn)
 }
 
@@ -38,9 +37,7 @@ func testPlatformProducerGuard(t *testing.T, dsn string) {
 			s := New(dsn)
 
 			s = platformStatePostgresFixture(t)
-			if historyPhase(t, s) != "capability" {
-				t.Fatal("producer business guard fixture must exercise the capability phase")
-			}
+			testkit.Require(t, historyPhase(t, s) == "capability", "producer business guard fixture must exercise the capability phase")
 
 			configureTestPlatformArtifactSigning(s)
 
@@ -262,23 +259,17 @@ func testPlatformProducerGuard(t *testing.T, dsn string) {
 				tx, err := s.db.BeginTx(context.Background(), nil)
 				mustNoErr(t, err)
 				defer tx.Rollback()
-				if err = pgLockPromotionScope(context.Background(), tx, scope, true); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, pgLockPromotionScope(context.Background(), tx, scope, true))
 				done := make(chan error, 1)
 				go func() { done <- publish() }()
 				deadline := time.Now().Add(5 * time.Second)
 				for {
 					var n int
-					if err = s.db.QueryRow(`SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND wait_event='advisory'`).Scan(&n); err != nil {
-						t.Fatal(err)
-					}
+					testkit.NoErr(t, s.db.QueryRow(`SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND wait_event='advisory'`).Scan(&n))
 					if n > 0 {
 						break
 					}
-					if time.Now().After(deadline) {
-						t.Fatal("producer did not acquire scope locks before mutable reads")
-					}
+					testkit.Require(t, !time.Now().After(deadline), "producer did not acquire scope locks before mutable reads")
 					time.Sleep(10 * time.Millisecond)
 				}
 				if scenario == "queued dns invalidation" {
@@ -294,9 +285,7 @@ func testPlatformProducerGuard(t *testing.T, dsn string) {
 						t.Fatal(err)
 					}
 				}
-				if err = tx.Commit(); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, tx.Commit())
 				select {
 				case err = <-done:
 					if !errors.Is(err, ErrConflict) {
@@ -309,21 +298,15 @@ func testPlatformProducerGuard(t *testing.T, dsn string) {
 				err = publish()
 			}
 			after, e := s.ListPlatformReleaseMessages(model.PlatformArtifactKindReleaseSet, "global", since, 200)
-			if e != nil {
-				t.Fatal(e)
-			}
+			testkit.Require(t, e == nil, e)
 			if scenario == "complete" || scenario == "retry" || scenario == "static complete" || scenario == "static domains complete" || scenario == "dns complete" || scenario == "dns defaults complete" || scenario == "dns query complete" {
-				if err != nil || len(after) != len(before)+1 {
-					t.Fatal("valid production failed", err)
-				}
+				testkit.Require(t, !(err != nil || len(after) != len(before)+1), "valid production failed", err)
 				if scenario == "retry" {
 					if err = publish(); err != nil {
 						t.Fatal("retry not idempotent", err)
 					}
 					again, _ := s.ListPlatformReleaseMessages(model.PlatformArtifactKindReleaseSet, "global", since, 200)
-					if !reflect.DeepEqual(after, again) {
-						t.Fatal("retry added another release")
-					}
+					testkit.Require(t, reflect.DeepEqual(after, again), "retry added another release")
 				}
 			} else if !strings.HasPrefix(scenario, "queued") && !errors.Is(err, ErrConflict) || scenario != "complete" && scenario != "retry" && scenario != "static complete" && scenario != "static domains complete" && scenario != "dns complete" && scenario != "dns defaults complete" && scenario != "dns query complete" && !reflect.DeepEqual(before, after) {
 				t.Fatal("failed producer mutated ledger", err)

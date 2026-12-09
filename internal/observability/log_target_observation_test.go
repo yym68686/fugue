@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -30,15 +31,11 @@ func TestObserveLogTargetClassifiesUnknownTerminationWithoutLeakingRuntimeDetail
 	}
 
 	got := observeLogTarget(target)
-	if got.PodPhase != "Failed" || got.ContainerState != "terminated" || !got.StatusUnknown ||
-		!got.ContainerIDPresent || got.FinishedAtPresent || got.RestartCount != 0 {
-		t.Fatalf("unexpected lifecycle classification: %+v", got)
-	}
+	testkit.Requiref(t, !(got.PodPhase != "Failed" || got.ContainerState != "terminated" || !got.StatusUnknown ||
+		!got.ContainerIDPresent || got.FinishedAtPresent || got.RestartCount != 0), "unexpected lifecycle classification: %+v", got)
 	raw, err := json.Marshal(got)
 	mustNoErr(t, err)
-	if strings.Contains(string(raw), "runtime-id") || strings.Contains(string(raw), "ContainerStatusUnknown") {
-		t.Fatalf("lifecycle projection leaked runtime identifier or arbitrary status reason: %s", raw)
-	}
+	testkit.Requiref(t, !(strings.Contains(string(raw), "runtime-id") || strings.Contains(string(raw), "ContainerStatusUnknown")), "lifecycle projection leaked runtime identifier or arbitrary status reason: %s", raw)
 }
 
 func TestObserveLogTargetUsesPreviousTerminationAndRetainsErrorLifecycle(t *testing.T) {
@@ -61,11 +58,9 @@ func TestObserveLogTargetUsesPreviousTerminationAndRetainsErrorLifecycle(t *test
 		previous:  true,
 	}
 	lifecycle := observeLogTarget(target)
-	if lifecycle.PodPhase != "Running" || lifecycle.ContainerState != "terminated" ||
+	testkit.Requiref(t, !(lifecycle.PodPhase != "Running" || lifecycle.ContainerState != "terminated" ||
 		lifecycle.StatusUnknown || !lifecycle.ContainerIDPresent || !lifecycle.FinishedAtPresent ||
-		lifecycle.RestartCount != 2 {
-		t.Fatalf("unexpected previous-container lifecycle: %+v", lifecycle)
-	}
+		lifecycle.RestartCount != 2), "unexpected previous-container lifecycle: %+v", lifecycle)
 
 	p := NewPipeline(Config{}, nil)
 	p.observeLogSource(logSourceObservation{
@@ -87,11 +82,7 @@ func TestObserveLogTargetUsesPreviousTerminationAndRetainsErrorLifecycle(t *test
 	mustNoErr(t, err)
 	snapshot := value.(map[string]any)
 	row := snapshot["sources"].([]logSourceObservation)[0]
-	if row.LastErrorTarget != lifecycle {
-		t.Fatalf("error lifecycle was not retained: %+v", row.LastErrorTarget)
-	}
+	testkit.Requiref(t, row.LastErrorTarget == lifecycle, "error lifecycle was not retained: %+v", row.LastErrorTarget)
 	receipt := snapshot["gap_history"].(map[string]any)["receipts"].([]logGapObservation)[0]
-	if receipt.Target.ContainerState != "running" || receipt.ReadExchange != nil {
-		t.Fatalf("gap borrowed target state or transport evidence from the earlier error: %+v", receipt)
-	}
+	testkit.Requiref(t, !(receipt.Target.ContainerState != "running" || receipt.ReadExchange != nil), "gap borrowed target state or transport evidence from the earlier error: %+v", receipt)
 }

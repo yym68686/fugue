@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"fugue/internal/config"
+	"fugue/internal/testkit"
 )
 
 func TestBuildCaddyConfigOverwritesForwardedForAtLoopbackTrustBoundary(t *testing.T) {
@@ -36,26 +37,18 @@ func TestBuildCaddyConfigOverwritesForwardedForAtLoopbackTrustBoundary(t *testin
 		for _, raw := range route.(map[string]any)["handle"].([]any) {
 			handler := raw.(map[string]any)
 			if handler["handler"] == "reverse_proxy" {
-				if reverseProxy != nil {
-					t.Fatal("multiple local Worker connection pools")
-				}
+				testkit.Require(t, reverseProxy == nil, "multiple local Worker connection pools")
 				reverseProxy = handler
 			}
 		}
 	}
-	if reverseProxy == nil {
-		t.Fatal("no local Worker proxy")
-	}
+	testkit.Require(t, reverseProxy != nil, "no local Worker proxy")
 	headers := reverseProxy["headers"].(map[string]any)
 	requestHeaders := headers["request"].(map[string]any)
 	setHeaders := requestHeaders["set"].(map[string]any)
 	forwardedFor := setHeaders["X-Forwarded-For"].([]any)
-	if len(forwardedFor) != 1 || forwardedFor[0] != "{http.request.remote.host}" {
-		t.Fatalf("expected Caddy to replace any client XFF with the connection identity, got %#v", forwardedFor)
-	}
-	if strings.Contains(string(configBody), "{http.request.header.X-Forwarded-For}") {
-		t.Fatalf("Caddy config must not copy an untrusted client XFF chain:\n%s", configBody)
-	}
+	testkit.Requiref(t, !(len(forwardedFor) != 1 || forwardedFor[0] != "{http.request.remote.host}"), "expected Caddy to replace any client XFF with the connection identity, got %#v", forwardedFor)
+	testkit.Requiref(t, !strings.Contains(string(configBody), "{http.request.header.X-Forwarded-For}"), "Caddy config must not copy an untrusted client XFF chain:\n%s", configBody)
 }
 
 func TestCaddyProxyListenerRequiresExplicitLoopbackIP(t *testing.T) {
@@ -78,8 +71,6 @@ func TestCaddyProxyListenerRequiresExplicitLoopbackIP(t *testing.T) {
 		cfg := base
 		cfg.CaddyProxyListenAddr = listenAddr
 		err := NewService(cfg, log.New(ioDiscard{}, "", 0)).validateConfig()
-		if err == nil || !strings.Contains(err.Error(), "loopback") {
-			t.Fatalf("expected non-explicit-loopback listener %q to be rejected, got %v", listenAddr, err)
-		}
+		testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "loopback")), "expected non-explicit-loopback listener %q to be rejected, got %v", listenAddr, err)
 	}
 }

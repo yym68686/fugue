@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"fugue/internal/testkit"
 	"math/big"
 	"net"
 	"net/http"
@@ -19,20 +20,14 @@ import (
 func testTLSServer(t *testing.T, edgeID string) (*httptest.Server, *x509.CertPool) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "example.test"},
 		DNSNames: []string{"example.test", "api.example.test"}, NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(8 * 24 * time.Hour),
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
 	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	cert, err := x509.ParseCertificate(der)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Fugue-Static-Edge", edgeID)
 		if r.Host == "example.test" && r.URL.Path == "/" {
@@ -61,13 +56,9 @@ func TestDirectProbePreservesOriginalSNIHostAndEdgeIdentity(t *testing.T) {
 	probe := Prober{RootCAs: roots, Dial: dial}
 	p := testPolicy()
 	got := probe.Probe(context.Background(), p, p.Targets[0])
-	if !got.Healthy || len(got.Checks) != 2 {
-		t.Fatalf("healthy route probe=%+v", got)
-	}
+	testkit.Requiref(t, !(!got.Healthy || len(got.Checks) != 2), "healthy route probe=%+v", got)
 	for _, c := range got.Checks {
-		if c.Duration <= 0 || c.Address != p.Targets[0].Address {
-			t.Fatalf("probe duration or pinned address lost: %+v", c)
-		}
+		testkit.Requiref(t, !(c.Duration <= 0 || c.Address != p.Targets[0].Address), "probe duration or pinned address lost: %+v", c)
 	}
 	srv.Close()
 	bad, _ := testTLSServer(t, "wrong-edge")
@@ -76,7 +67,5 @@ func TestDirectProbePreservesOriginalSNIHostAndEdgeIdentity(t *testing.T) {
 		return (&net.Dialer{}).DialContext(ctx, network, bad.Listener.Addr().String())
 	}
 	got = probe.Probe(context.Background(), p, p.Targets[0])
-	if got.Healthy {
-		t.Fatalf("wrong certificate or edge identity accepted: %+v", got)
-	}
+	testkit.Requiref(t, !got.Healthy, "wrong certificate or edge identity accepted: %+v", got)
 }

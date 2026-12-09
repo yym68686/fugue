@@ -11,6 +11,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/store/internal/backupfence"
 	"fugue/internal/store/internal/backuppg"
+	"fugue/internal/testkit"
 )
 
 func TestDefaultBackupPolicyIsControlPlaneHourlyRetainThree(t *testing.T) {
@@ -20,27 +21,13 @@ func TestDefaultBackupPolicyIsControlPlaneHourlyRetainThree(t *testing.T) {
 
 	policy, err := stateStore.GetBackupPolicy(stateStore.DefaultControlPlaneBackupPolicyID(), "", true)
 	mustNoErr(t, err)
-	if policy.Target.Type != model.BackupTargetControlPlaneDatabase {
-		t.Fatalf("expected control-plane DB target, got %+v", policy.Target)
-	}
-	if policy.Scope != model.BackupScopePlatform {
-		t.Fatalf("expected platform scope, got %q", policy.Scope)
-	}
-	if policy.Schedule != model.BackupDefaultSchedule {
-		t.Fatalf("expected default hourly schedule %q, got %q", model.BackupDefaultSchedule, policy.Schedule)
-	}
-	if policy.RetainCount != model.BackupDefaultRetainCount || policy.Retention.RetainCount != model.BackupDefaultRetainCount {
-		t.Fatalf("expected retain count 3, got retain_count=%d retention=%+v", policy.RetainCount, policy.Retention)
-	}
-	if !policy.Enabled {
-		t.Fatal("expected default control-plane backup policy to be enabled")
-	}
-	if policy.Status != model.BackupPolicyStatusBlockedNoBackend {
-		t.Fatalf("expected missing backend to block policy, got %q", policy.Status)
-	}
-	if policy.BackendID != "" {
-		t.Fatalf("expected no backend without R2 env, got %q", policy.BackendID)
-	}
+	testkit.Requiref(t, policy.Target.Type == model.BackupTargetControlPlaneDatabase, "expected control-plane DB target, got %+v", policy.Target)
+	testkit.Requiref(t, policy.Scope == model.BackupScopePlatform, "expected platform scope, got %q", policy.Scope)
+	testkit.Requiref(t, policy.Schedule == model.BackupDefaultSchedule, "expected default hourly schedule %q, got %q", model.BackupDefaultSchedule, policy.Schedule)
+	testkit.Requiref(t, !(policy.RetainCount != model.BackupDefaultRetainCount || policy.Retention.RetainCount != model.BackupDefaultRetainCount), "expected retain count 3, got retain_count=%d retention=%+v", policy.RetainCount, policy.Retention)
+	testkit.Require(t, policy.Enabled, "expected default control-plane backup policy to be enabled")
+	testkit.Requiref(t, policy.Status == model.BackupPolicyStatusBlockedNoBackend, "expected missing backend to block policy, got %q", policy.Status)
+	testkit.Requiref(t, policy.BackendID == "", "expected no backend without R2 env, got %q", policy.BackendID)
 }
 
 func TestDefaultBackupPolicyUsesConfiguredPlatformR2Backend(t *testing.T) {
@@ -56,36 +43,20 @@ func TestDefaultBackupPolicyUsesConfiguredPlatformR2Backend(t *testing.T) {
 
 	backend, err := stateStore.GetBackupBackend(stateStore.DefaultBackupBackendID(), "", true)
 	mustNoErr(t, err)
-	if backend.Provider != model.DataBackendProviderCloudflareR2 {
-		t.Fatalf("expected R2 backend, got %+v", backend)
-	}
-	if backend.Endpoint != "https://acct123.r2.cloudflarestorage.com" {
-		t.Fatalf("unexpected R2 endpoint %q", backend.Endpoint)
-	}
-	if backend.Prefix != "prod/backups" {
-		t.Fatalf("expected backup prefix to be nested under data prefix, got %q", backend.Prefix)
-	}
-	if !backend.FugueManaged || !backend.Billable {
-		t.Fatalf("expected default R2 backup backend to be Fugue-managed and billable, got %+v", backend)
-	}
-	if backend.Credentials.AccessKeyID != "access-key" || backend.Credentials.SecretAccessKey != "" {
-		t.Fatalf("expected redacted backend credentials, got %+v", backend.Credentials)
-	}
+	testkit.Requiref(t, backend.Provider == model.DataBackendProviderCloudflareR2, "expected R2 backend, got %+v", backend)
+	testkit.Requiref(t, backend.Endpoint == "https://acct123.r2.cloudflarestorage.com", "unexpected R2 endpoint %q", backend.Endpoint)
+	testkit.Requiref(t, backend.Prefix == "prod/backups", "expected backup prefix to be nested under data prefix, got %q", backend.Prefix)
+	testkit.Requiref(t, !(!backend.FugueManaged || !backend.Billable), "expected default R2 backup backend to be Fugue-managed and billable, got %+v", backend)
+	testkit.Requiref(t, !(backend.Credentials.AccessKeyID != "access-key" || backend.Credentials.SecretAccessKey != ""), "expected redacted backend credentials, got %+v", backend.Credentials)
 
 	forUse, err := stateStore.GetBackupBackendForUse(stateStore.DefaultBackupBackendID(), "", true)
 	mustNoErr(t, err)
-	if forUse.Credentials.AccessKeyID != "access-key" || forUse.Credentials.SecretAccessKey != "secret-key" {
-		t.Fatalf("expected unredacted credentials for backend use, got %+v", forUse.Credentials)
-	}
+	testkit.Requiref(t, !(forUse.Credentials.AccessKeyID != "access-key" || forUse.Credentials.SecretAccessKey != "secret-key"), "expected unredacted credentials for backend use, got %+v", forUse.Credentials)
 
 	policy, err := stateStore.GetBackupPolicy(stateStore.DefaultControlPlaneBackupPolicyID(), "", true)
 	mustNoErr(t, err)
-	if policy.BackendID != backend.ID {
-		t.Fatalf("expected default policy to use R2 backend %q, got %q", backend.ID, policy.BackendID)
-	}
-	if policy.Status != model.BackupPolicyStatusActive {
-		t.Fatalf("expected default policy to be active with R2 backend, got %q", policy.Status)
-	}
+	testkit.Requiref(t, policy.BackendID == backend.ID, "expected default policy to use R2 backend %q, got %q", backend.ID, policy.BackendID)
+	testkit.Requiref(t, policy.Status == model.BackupPolicyStatusActive, "expected default policy to be active with R2 backend, got %q", policy.Status)
 }
 
 func TestDefaultBackupPolicyDisableSurvivesBackendSeedAndRestart(t *testing.T) {
@@ -105,12 +76,8 @@ func TestDefaultBackupPolicyDisableSurvivesBackendSeedAndRestart(t *testing.T) {
 	mustNoErr(t, err)
 	assertDisabled := func(stage string, policy model.BackupPolicy) {
 		t.Helper()
-		if policy.Enabled || policy.Status != model.BackupPolicyStatusDisabled || policy.NextRunAt != nil {
-			t.Fatalf("expected default policy to remain disabled after %s, got %+v", stage, policy)
-		}
-		if policy.DisabledReason != reason {
-			t.Fatalf("expected disable reason %q after %s, got %q", reason, stage, policy.DisabledReason)
-		}
+		testkit.Requiref(t, !(policy.Enabled || policy.Status != model.BackupPolicyStatusDisabled || policy.NextRunAt != nil), "expected default policy to remain disabled after %s, got %+v", stage, policy)
+		testkit.Requiref(t, policy.DisabledReason == reason, "expected disable reason %q after %s, got %q", reason, stage, policy.DisabledReason)
 	}
 	assertDisabled("disable", disabled)
 
@@ -127,9 +94,7 @@ func TestDefaultBackupPolicyDisableSurvivesBackendSeedAndRestart(t *testing.T) {
 	due, err := restarted.ListDueBackupPolicies(time.Now().UTC().Add(24*time.Hour), 10)
 	mustNoErr(t, err)
 	for _, policy := range due {
-		if policy.ID == restarted.DefaultControlPlaneBackupPolicyID() {
-			t.Fatalf("disabled default policy became schedulable after restart: %+v", policy)
-		}
+		testkit.Requiref(t, policy.ID != restarted.DefaultControlPlaneBackupPolicyID(), "disabled default policy became schedulable after restart: %+v", policy)
 	}
 }
 
@@ -145,9 +110,7 @@ func TestUserAppBackupPolicyAbsentByDefault(t *testing.T) {
 		PlatformAdmin:   true,
 	})
 	mustNoErr(t, err)
-	if len(policies) != 0 {
-		t.Fatalf("expected no app database backup policy by default, got %+v", policies)
-	}
+	testkit.Requiref(t, len(policies) == 0, "expected no app database backup policy by default, got %+v", policies)
 }
 
 func TestBackupRetentionKeepsLatestSuccessfulArtifacts(t *testing.T) {
@@ -215,15 +178,11 @@ func TestBackupRetentionKeepsLatestSuccessfulArtifacts(t *testing.T) {
 	if len(active) != 2 {
 		t.Fatalf("expected 2 active artifacts, got %d: %+v", len(active), active)
 	}
-	if active[0].ObjectKey != "dump-d" || active[1].ObjectKey != "dump-c" {
-		t.Fatalf("expected latest artifacts to remain active, got %+v", active)
-	}
+	testkit.Requiref(t, !(active[0].ObjectKey != "dump-d" || active[1].ObjectKey != "dump-c"), "expected latest artifacts to remain active, got %+v", active)
 	for _, id := range ids[:2] {
 		artifact, err := stateStore.GetBackupArtifact(id, "", true)
 		mustNoErr(t, err)
-		if artifact.Status != model.BackupArtifactStatusExpired {
-			t.Fatalf("expected artifact %s to expire, got %q", id, artifact.Status)
-		}
+		testkit.Requiref(t, artifact.Status == model.BackupArtifactStatusExpired, "expected artifact %s to expire, got %q", id, artifact.Status)
 	}
 }
 
@@ -262,9 +221,7 @@ func TestMarkBackupArtifactDeletedEnforcesTenantOwnership(t *testing.T) {
 	}
 	deleted, err := stateStore.MarkBackupArtifactDeleted(attackerArtifact.ID, attacker.ID, false)
 	mustNoErr(t, err)
-	if deleted.Status != model.BackupArtifactStatusDeleted || deleted.DeletedAt == nil {
-		t.Fatalf("expected tenant-owned artifact to be deleted, got %+v", deleted)
-	}
+	testkit.Requiref(t, !(deleted.Status != model.BackupArtifactStatusDeleted || deleted.DeletedAt == nil), "expected tenant-owned artifact to be deleted, got %+v", deleted)
 	if _, err := stateStore.MarkBackupArtifactDeleted(victimArtifact.ID, "", true); err != nil {
 		t.Fatalf("platform admin delete victim artifact: %v", err)
 	}
@@ -282,16 +239,12 @@ func TestUpsertBackupPolicyValidatesAndRecalculatesSchedule(t *testing.T) {
 		Schedule: "0 */6 * * *",
 	})
 	mustNoErr(t, err)
-	if policy.NextRunAt == nil || policy.NextRunAt.UTC().Minute() != 0 || policy.NextRunAt.UTC().Hour()%6 != 0 {
-		t.Fatalf("expected aligned six-hour next run, got %+v", policy)
-	}
+	testkit.Requiref(t, !(policy.NextRunAt == nil || policy.NextRunAt.UTC().Minute() != 0 || policy.NextRunAt.UTC().Hour()%6 != 0), "expected aligned six-hour next run, got %+v", policy)
 	originalNext := *policy.NextRunAt
 	policy.Schedule = "7 * * * *"
 	updated, err := stateStore.UpsertBackupPolicy(policy)
 	mustNoErr(t, err)
-	if updated.NextRunAt == nil || updated.NextRunAt.Equal(originalNext) || updated.NextRunAt.Minute() != 7 {
-		t.Fatalf("expected schedule change to recalculate next run, old=%s updated=%+v", originalNext, updated)
-	}
+	testkit.Requiref(t, !(updated.NextRunAt == nil || updated.NextRunAt.Equal(originalNext) || updated.NextRunAt.Minute() != 7), "expected schedule change to recalculate next run, old=%s updated=%+v", originalNext, updated)
 
 	if _, err := stateStore.UpsertBackupPolicy(model.BackupPolicy{
 		Name:     "invalid",
@@ -310,9 +263,7 @@ func TestUpsertBackupPolicyValidatesAndRecalculatesSchedule(t *testing.T) {
 		Status:  model.BackupPolicyStatusActive,
 	})
 	mustNoErr(t, err)
-	if defaulted.Schedule != model.BackupDefaultSchedule || defaulted.NextRunAt == nil {
-		t.Fatalf("expected missing schedule to default safely, got %+v", defaulted)
-	}
+	testkit.Requiref(t, !(defaulted.Schedule != model.BackupDefaultSchedule || defaulted.NextRunAt == nil), "expected missing schedule to default safely, got %+v", defaulted)
 
 	invalidDisabled, err := stateStore.UpsertBackupPolicy(model.BackupPolicy{
 		Name:     "invalid-disabled",
@@ -334,9 +285,7 @@ func TestCreateScheduledBackupRunRechecksPolicyDueAndAllowsManualRun(t *testing.
 	t.Parallel()
 
 	stateStore, backend, policy := newBackupClaimTestStore(t)
-	if policy.NextRunAt == nil || !policy.NextRunAt.After(time.Now().UTC()) {
-		t.Fatalf("expected newly created policy to be scheduled in the future, got %+v", policy)
-	}
+	testkit.Requiref(t, !(policy.NextRunAt == nil || !policy.NextRunAt.After(time.Now().UTC())), "expected newly created policy to be scheduled in the future, got %+v", policy)
 	if _, err := stateStore.CreateBackupRun(model.BackupRun{
 		PolicyID:  policy.ID,
 		Target:    policy.Target,
@@ -355,9 +304,7 @@ func TestCreateScheduledBackupRunRechecksPolicyDueAndAllowsManualRun(t *testing.
 		Status:    model.BackupRunStatusPending,
 	})
 	mustNoErr(t, err)
-	if manual.Trigger != model.BackupRunTriggerManual || manual.Status != model.BackupRunStatusPending {
-		t.Fatalf("unexpected manual backup run: %+v", manual)
-	}
+	testkit.Requiref(t, !(manual.Trigger != model.BackupRunTriggerManual || manual.Status != model.BackupRunStatusPending), "unexpected manual backup run: %+v", manual)
 }
 
 func TestClaimBackupRunIsAtomicAndHonorsRetryDueTime(t *testing.T) {
@@ -377,9 +324,7 @@ func TestClaimBackupRunIsAtomicAndHonorsRetryDueTime(t *testing.T) {
 		claimed, err := stateStore.ClaimBackupRun(run.ID, "worker-a", now, 2*time.Minute)
 		mustNoErr(t, err)
 		wantLockedUntil := now.Add(2 * time.Minute)
-		if claimed.Status != model.BackupRunStatusRunning || claimed.LeaseOwner != "worker-a" || claimed.LockedUntil == nil || !claimed.LockedUntil.Equal(wantLockedUntil) || claimed.StartedAt == nil || !claimed.StartedAt.Equal(now) {
-			t.Fatalf("unexpected claimed run: %+v", claimed)
-		}
+		testkit.Requiref(t, !(claimed.Status != model.BackupRunStatusRunning || claimed.LeaseOwner != "worker-a" || claimed.LockedUntil == nil || !claimed.LockedUntil.Equal(wantLockedUntil) || claimed.StartedAt == nil || !claimed.StartedAt.Equal(now)), "unexpected claimed run: %+v", claimed)
 		if _, err := stateStore.ClaimBackupRun(run.ID, "worker-b", now, 2*time.Minute); !errors.Is(err, ErrConflict) {
 			t.Fatalf("expected second claimant to lose atomically, got %v", err)
 		}
@@ -403,9 +348,7 @@ func TestClaimBackupRunIsAtomicAndHonorsRetryDueTime(t *testing.T) {
 		}
 		claimed, err := stateStore.ClaimBackupRun(run.ID, "worker-due", nextRetryAt, 2*time.Minute)
 		mustNoErr(t, err)
-		if claimed.Status != model.BackupRunStatusRunning || claimed.LeaseOwner != "worker-due" {
-			t.Fatalf("unexpected due retry claim: %+v", claimed)
-		}
+		testkit.Requiref(t, !(claimed.Status != model.BackupRunStatusRunning || claimed.LeaseOwner != "worker-due"), "unexpected due retry claim: %+v", claimed)
 	})
 
 	t.Run("heartbeat and finish are fenced by owner", func(t *testing.T) {
@@ -428,18 +371,14 @@ func TestClaimBackupRunIsAtomicAndHonorsRetryDueTime(t *testing.T) {
 		heartbeatAt := now.Add(time.Minute)
 		heartbeat, err := stateStore.HeartbeatBackupRun(run.ID, "worker-owner", heartbeatAt, 2*time.Minute)
 		mustNoErr(t, err)
-		if heartbeat.HeartbeatAt == nil || !heartbeat.HeartbeatAt.Equal(heartbeatAt) || heartbeat.LockedUntil == nil || !heartbeat.LockedUntil.Equal(heartbeatAt.Add(2*time.Minute)) {
-			t.Fatalf("unexpected fenced heartbeat result: %+v", heartbeat)
-		}
+		testkit.Requiref(t, !(heartbeat.HeartbeatAt == nil || !heartbeat.HeartbeatAt.Equal(heartbeatAt) || heartbeat.LockedUntil == nil || !heartbeat.LockedUntil.Equal(heartbeatAt.Add(2*time.Minute))), "unexpected fenced heartbeat result: %+v", heartbeat)
 		finish := BackupRunFinish{Status: model.BackupRunStatusSucceeded, BytesWritten: 42, ArtifactCount: 1, FinishedAt: heartbeatAt.Add(time.Minute)}
 		if _, err := stateStore.FinishBackupRun(run.ID, "worker-stale", finish); !errors.Is(err, ErrConflict) {
 			t.Fatalf("expected stale finish to be fenced, got %v", err)
 		}
 		finished, err := stateStore.FinishBackupRun(run.ID, "worker-owner", finish)
 		mustNoErr(t, err)
-		if finished.Status != model.BackupRunStatusSucceeded || finished.BytesWritten != 42 || finished.ArtifactCount != 1 || finished.LockedUntil != nil {
-			t.Fatalf("unexpected fenced finish result: %+v", finished)
-		}
+		testkit.Requiref(t, !(finished.Status != model.BackupRunStatusSucceeded || finished.BytesWritten != 42 || finished.ArtifactCount != 1 || finished.LockedUntil != nil), "unexpected fenced finish result: %+v", finished)
 		if _, err := stateStore.FinishBackupRun(run.ID, "worker-owner", finish); !errors.Is(err, ErrConflict) {
 			t.Fatalf("expected terminal run to reject repeated finish, got %v", err)
 		}
@@ -531,18 +470,14 @@ func TestBackupCleanupHoldsLegacyLockAndRejectsOldOwnerAfterTransfer(t *testing.
 			}
 			return nil
 		})
-		if err != nil || !executed {
-			t.Fatalf("legacy cleanup %q did not run under its lock: executed=%v err=%v", lock, executed, err)
-		}
+		testkit.Requiref(t, !(err != nil || !executed), "legacy cleanup %q did not run under its lock: executed=%v err=%v", lock, executed, err)
 	}
 	if _, err := state.db.ExecContext(ctx, `INSERT INTO fugue_meta(key,value) VALUES($1,'worker')`, backupfence.OwnerKey); err != nil {
 		t.Fatal(err)
 	}
 	for _, lock := range []string{BackupArtifactGCLock, BackupFailedRunObjectGCLock, BackupLonghornErrorGCLock} {
 		executed, err := state.WithAPIBackupCleanup(ctx, lock, func() error { return errors.New("old writer was called") })
-		if err != nil || executed {
-			t.Fatalf("retired cleanup %q passed the owner gate: executed=%v err=%v", lock, executed, err)
-		}
+		testkit.Requiref(t, !(err != nil || executed), "retired cleanup %q passed the owner gate: executed=%v err=%v", lock, executed, err)
 	}
 }
 
@@ -608,9 +543,7 @@ func TestBackupExecutionAttemptExcludesHandoffAndRecoveryThroughSideEffects(t *t
 			t.Fatalf("expired claim was recovered while the engine can still write: %v", err)
 		}
 	})
-	if err != nil || !executed {
-		t.Fatalf("expected admitted attempt: %v %v", executed, err)
-	}
+	testkit.Requiref(t, !(err != nil || !executed), "expected admitted attempt: %v %v", executed, err)
 	if recovered, err := state.RecoverStaleBackupRun(claim, time.Now(), time.Minute); err != nil || recovered.Status != model.BackupRunStatusFailed {
 		t.Fatalf("expired claim must be recoverable after exit: %s %v", recovered.Status, err)
 	}
@@ -645,14 +578,10 @@ func TestBackupExecutionHandoffDrainsClaimsAndCleanupAndPreservesPending(t *test
 			assertNotTransferred(mustNotReadLease)
 			return nil
 		})
-		if !acquired || err != nil {
-			t.Fatalf("acquire cleanup lock %q: %v %v", lock, acquired, err)
-		}
+		testkit.Requiref(t, !(!acquired || err != nil), "acquire cleanup lock %q: %v %v", lock, acquired, err)
 	}
 	acquired, err := state.WithBackupExecutionAttempt(ctx, pending.ID, func() { assertNotTransferred(mustNotReadLease) })
-	if !acquired || err != nil {
-		t.Fatalf("acquire attempt lock: %v %v", acquired, err)
-	}
+	testkit.Requiref(t, !(!acquired || err != nil), "acquire attempt lock: %v %v", acquired, err)
 	claim, err := state.ClaimBackupRun(pending.ID, "crashed-api", time.Now().Add(-time.Hour), time.Minute)
 	mustNoErr(t, err)
 	assertNotTransferred(mustNotReadLease)
@@ -697,9 +626,7 @@ func TestRecoverStaleLonghornBackupRunRequeuesWithoutFinishing(t *testing.T) {
 	mustNoErr(t, err)
 	recovered, err := stateStore.RecoverStaleBackupRun(run, time.Now().UTC(), 2*time.Minute)
 	mustNoErr(t, err)
-	if recovered.Status != model.BackupRunStatusPending || recovered.LeaseOwner != "" || recovered.FinishedAt != nil || recovered.ErrorCode != "" || recovered.NextRetryAt == nil {
-		t.Fatalf("Longhorn run was not safely requeued: %+v", recovered)
-	}
+	testkit.Requiref(t, !(recovered.Status != model.BackupRunStatusPending || recovered.LeaseOwner != "" || recovered.FinishedAt != nil || recovered.ErrorCode != "" || recovered.NextRetryAt == nil), "Longhorn run was not safely requeued: %+v", recovered)
 }
 
 func TestCreateBackupArtifactForRunFencesLeaseAndDefersPolicySuccess(t *testing.T) {
@@ -736,9 +663,7 @@ func TestCreateBackupArtifactForRunFencesLeaseAndDefersPolicySuccess(t *testing.
 		mustNoErr(t, err)
 		beforeFinish, err := stateStore.GetBackupPolicy(policy.ID, "", true)
 		mustNoErr(t, err)
-		if beforeFinish.LastSuccessfulRunID != "" || beforeFinish.LastSuccessfulAt != nil {
-			t.Fatalf("artifact insertion advanced policy success before finish: %+v", beforeFinish)
-		}
+		testkit.Requiref(t, !(beforeFinish.LastSuccessfulRunID != "" || beforeFinish.LastSuccessfulAt != nil), "artifact insertion advanced policy success before finish: %+v", beforeFinish)
 		finishedAt := claimedAt.Add(time.Minute)
 		if _, err := stateStore.FinishBackupRun(claimed.ID, claimed.LeaseOwner, BackupRunFinish{
 			Status:        model.BackupRunStatusSucceeded,
@@ -750,9 +675,7 @@ func TestCreateBackupArtifactForRunFencesLeaseAndDefersPolicySuccess(t *testing.
 		}
 		afterFinish, err := stateStore.GetBackupPolicy(policy.ID, "", true)
 		mustNoErr(t, err)
-		if afterFinish.LastSuccessfulRunID != claimed.ID || afterFinish.LastSuccessfulAt == nil || !afterFinish.LastSuccessfulAt.Equal(finishedAt) {
-			t.Fatalf("successful fenced finish did not advance policy: %+v", afterFinish)
-		}
+		testkit.Requiref(t, !(afterFinish.LastSuccessfulRunID != claimed.ID || afterFinish.LastSuccessfulAt == nil || !afterFinish.LastSuccessfulAt.Equal(finishedAt)), "successful fenced finish did not advance policy: %+v", afterFinish)
 	})
 
 	t.Run("expired owner cannot persist active artifact", func(t *testing.T) {
@@ -781,9 +704,7 @@ func TestCreateBackupArtifactForRunFencesLeaseAndDefersPolicySuccess(t *testing.
 		}
 		artifacts, err := stateStore.ListBackupArtifacts(BackupArtifactFilter{RunID: claimed.ID, PlatformAdmin: true})
 		mustNoErr(t, err)
-		if len(artifacts) != 0 {
-			t.Fatalf("expired worker persisted active artifact: %+v", artifacts)
-		}
+		testkit.Requiref(t, len(artifacts) == 0, "expired worker persisted active artifact: %+v", artifacts)
 	})
 }
 
@@ -855,9 +776,7 @@ func newManagedPostgresBackupInterlockTestStore(t *testing.T) (*Store, model.App
 			break
 		}
 	}
-	if service.ID == "" {
-		t.Fatal("managed postgres backing service not found")
-	}
+	testkit.Require(t, service.ID != "", "managed postgres backing service not found")
 	backend, err := stateStore.CreateBackupBackend(model.BackupBackend{
 		TenantID: tenant.ID,
 		Name:     "tenant-r2",
@@ -936,18 +855,12 @@ func TestBackupUsageCountsBillableR2BytesWithMarkup(t *testing.T) {
 
 	tenantUsage, err := stateStore.BackupUsage("tenant_a", false)
 	mustNoErr(t, err)
-	if tenantUsage.BillableBytes != 100 {
-		t.Fatalf("expected tenant billable bytes 100, got %d", tenantUsage.BillableBytes)
-	}
-	if tenantUsage.MarkupPercent != model.BackupR2MarkupPercent || tenantUsage.EffectiveMultiplier != 1.05 {
-		t.Fatalf("expected 5%% markup and 1.05 multiplier, got %+v", tenantUsage)
-	}
+	testkit.Requiref(t, tenantUsage.BillableBytes == 100, "expected tenant billable bytes 100, got %d", tenantUsage.BillableBytes)
+	testkit.Requiref(t, !(tenantUsage.MarkupPercent != model.BackupR2MarkupPercent || tenantUsage.EffectiveMultiplier != 1.05), "expected 5%% markup and 1.05 multiplier, got %+v", tenantUsage)
 
 	platformUsage, err := stateStore.BackupUsage("", true)
 	mustNoErr(t, err)
-	if platformUsage.BillableBytes != 175 {
-		t.Fatalf("expected platform billable bytes 175, got %d", platformUsage.BillableBytes)
-	}
+	testkit.Requiref(t, platformUsage.BillableBytes == 175, "expected platform billable bytes 175, got %d", platformUsage.BillableBytes)
 }
 
 func TestListBackupUsageArtifactsIsUnpaginatedTenantScopedAndIncludesCleanupMarkers(t *testing.T) {
@@ -1000,9 +913,7 @@ func TestListBackupUsageArtifactsIsUnpaginatedTenantScopedAndIncludesCleanupMark
 			markerFound = artifact.PhysicalDeletedAt != nil && artifact.PhysicalDeletedAt.Equal(physicalDeletedAt)
 		}
 	}
-	if !markerFound {
-		t.Fatal("physical cleanup marker missing")
-	}
+	testkit.Require(t, markerFound, "physical cleanup marker missing")
 
 	platformArtifacts, err := stateStore.ListBackupUsageArtifacts("", true)
 	mustNoErr(t, err)
@@ -1033,18 +944,10 @@ func TestBackupArtifactManifestIsSelfDescribing(t *testing.T) {
 		Status:            model.BackupArtifactStatusActive,
 	})
 	mustNoErr(t, err)
-	if artifact.ManifestDigest == "" {
-		t.Fatalf("expected manifest digest, got %+v", artifact)
-	}
-	if artifact.Manifest.SchemaVersion != "fugue.backup/v1" {
-		t.Fatalf("expected manifest schema version, got %+v", artifact.Manifest)
-	}
-	if artifact.Manifest.RunID != artifact.RunID || artifact.Manifest.PolicyID != artifact.PolicyID {
-		t.Fatalf("expected manifest to reference run and policy, got %+v", artifact.Manifest)
-	}
-	if artifact.Manifest.Target.Type != target.Type || artifact.Manifest.ObjectKey != artifact.ObjectKey || artifact.Manifest.SHA256 != artifact.SHA256 {
-		t.Fatalf("expected self-describing manifest, got %+v", artifact.Manifest)
-	}
+	testkit.Requiref(t, artifact.ManifestDigest != "", "expected manifest digest, got %+v", artifact)
+	testkit.Requiref(t, artifact.Manifest.SchemaVersion == "fugue.backup/v1", "expected manifest schema version, got %+v", artifact.Manifest)
+	testkit.Requiref(t, !(artifact.Manifest.RunID != artifact.RunID || artifact.Manifest.PolicyID != artifact.PolicyID), "expected manifest to reference run and policy, got %+v", artifact.Manifest)
+	testkit.Requiref(t, !(artifact.Manifest.Target.Type != target.Type || artifact.Manifest.ObjectKey != artifact.ObjectKey || artifact.Manifest.SHA256 != artifact.SHA256), "expected self-describing manifest, got %+v", artifact.Manifest)
 }
 
 func TestBackupBackendValidationRejectsInvalidProvider(t *testing.T) {
@@ -1111,19 +1014,13 @@ func TestBackupListWithoutTargetTypeIncludesAppScopedItems(t *testing.T) {
 
 	policies, err := stateStore.ListBackupPolicies(BackupPolicyFilter{AppID: "app_a", PlatformAdmin: true})
 	mustNoErr(t, err)
-	if len(policies) != 1 || policies[0].ID != policy.ID {
-		t.Fatalf("expected app policy without target type filter, got %+v", policies)
-	}
+	testkit.Requiref(t, !(len(policies) != 1 || policies[0].ID != policy.ID), "expected app policy without target type filter, got %+v", policies)
 	runs, err := stateStore.ListBackupRuns(BackupRunFilter{AppID: "app_a", PlatformAdmin: true})
 	mustNoErr(t, err)
-	if len(runs) != 1 || runs[0].ID != run.ID {
-		t.Fatalf("expected app run without target type filter, got %+v", runs)
-	}
+	testkit.Requiref(t, !(len(runs) != 1 || runs[0].ID != run.ID), "expected app run without target type filter, got %+v", runs)
 	artifacts, err := stateStore.ListBackupArtifacts(BackupArtifactFilter{AppID: "app_a", PlatformAdmin: true})
 	mustNoErr(t, err)
-	if len(artifacts) != 1 || artifacts[0].ID != artifact.ID {
-		t.Fatalf("expected app artifact without target type filter, got %+v", artifacts)
-	}
+	testkit.Requiref(t, !(len(artifacts) != 1 || artifacts[0].ID != artifact.ID), "expected app artifact without target type filter, got %+v", artifacts)
 }
 
 func TestPolicyBackedAppDatabaseRunPersistsCurrentPlacementWithoutChangingIdentity(t *testing.T) {
@@ -1174,14 +1071,10 @@ func TestPolicyBackedAppDatabaseRunPersistsCurrentPlacementWithoutChangingIdenti
 		Status:    model.BackupRunStatusFailed,
 	})
 	mustNoErr(t, err)
-	if !backuppg.TargetsEqual(run.Target, currentTarget) {
-		t.Fatalf("expected run to persist current placement, got %+v", run.Target)
-	}
+	testkit.Requiref(t, backuppg.TargetsEqual(run.Target, currentTarget), "expected run to persist current placement, got %+v", run.Target)
 	saved, err := stateStore.GetBackupPolicy(policy.ID, "", true)
 	mustNoErr(t, err)
-	if !backuppg.TargetsEqual(saved.Target, currentTarget) {
-		t.Fatalf("expected policy placement to be rebound atomically with run creation, got %+v", saved.Target)
-	}
+	testkit.Requiref(t, backuppg.TargetsEqual(saved.Target, currentTarget), "expected policy placement to be rebound atomically with run creation, got %+v", saved.Target)
 
 	spoofed := currentTarget
 	spoofed.AppID = "app_other"
@@ -1197,7 +1090,5 @@ func TestPolicyBackedAppDatabaseRunPersistsCurrentPlacementWithoutChangingIdenti
 		Status:    model.BackupRunStatusFailed,
 	})
 	mustNoErr(t, err)
-	if !backuppg.TargetsEqual(second.Target, currentTarget) {
-		t.Fatalf("expected stable policy identity to reject proposed target replacement, got %+v", second.Target)
-	}
+	testkit.Requiref(t, backuppg.TargetsEqual(second.Target, currentTarget), "expected stable policy identity to reject proposed target replacement, got %+v", second.Target)
 }

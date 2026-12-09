@@ -9,15 +9,14 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestAdminConsumerExpectedFiltersAndPrintsTopology(t *testing.T) {
 	t.Parallel()
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/v1/admin/expected-consumer-sets" {
-			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
-		}
+		testkit.Requiref(t, !(r.Method != http.MethodGet || r.URL.Path != "/v1/admin/expected-consumer-sets"), "unexpected request %s %s", r.Method, r.URL.Path)
 		query := r.URL.Query()
 		if query.Get("release_set_id") != "release-set-cli-test" ||
 			query.Get("artifact_kind") != model.PlatformArtifactKindCaddyRouteConfig ||

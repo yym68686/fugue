@@ -13,6 +13,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/sourceimport"
+	"fugue/internal/testkit"
 )
 
 func githubTopologyFixture() sourceimport.NormalizedTopology {
@@ -55,20 +56,12 @@ func TestExistingGitHubTopologyMatchesCurrentAppsAndPreservesPort(t *testing.T) 
 	existing := []model.App{web, api}
 	results := planExistingGitHubTopology(plan, existing, "target")
 	upstream := results[api.ID]
-	if upstream.preview == nil || upstream.preview.Service != "upstream" || upstream.checks == nil || upstream.checks.Readiness == nil {
-		t.Fatalf("upstream readiness was not planned: %+v", upstream)
-	}
-	if !upstream.checks.GitHubCanonicalServiceOnly {
-		t.Fatal("an existing app with no Compose service must keep its Kubernetes service names")
-	}
+	testkit.Requiref(t, !(upstream.preview == nil || upstream.preview.Service != "upstream" || upstream.checks == nil || upstream.checks.Readiness == nil), "upstream readiness was not planned: %+v", upstream)
+	testkit.Require(t, upstream.checks.GitHubCanonicalServiceOnly, "an existing app with no Compose service must keep its Kubernetes service names")
 	site := results[web.ID]
-	if site.preview == nil || site.preview.Phase != "ready" || site.preview.DependencyApps["upstream"] != api.ID {
-		t.Fatalf("site plan: %+v", site)
-	}
+	testkit.Requiref(t, !(site.preview == nil || site.preview.Phase != "ready" || site.preview.DependencyApps["upstream"] != api.ID), "site plan: %+v", site)
 	want := []model.AppStartupTCPDependency{{Host: runtime.RuntimeAppServiceName(api), Port: 8081}}
-	if !reflect.DeepEqual(site.checks.StartupEndpoints, want) {
-		t.Fatalf("planned endpoints = %+v, want %+v", site.checks.StartupEndpoints, want)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(site.checks.StartupEndpoints, want), "planned endpoints = %+v, want %+v", site.checks.StartupEndpoints, want)
 	duplicate := githubTopologyApp("other-id", "server/Dockerfile", "server", 8080)
 	existing = append(existing, duplicate)
 	results = planExistingGitHubTopology(plan, existing, "target")
@@ -125,9 +118,7 @@ func TestGitHubTopologySyncQueuesBothBuildsAtOneHeadAndSavesPreview(t *testing.T
 	create := func(fixture model.App) model.App {
 		t.Helper()
 		app, createErr := st.CreateImportedApp(tenant.ID, project.ID, fixture.Name, "", fixture.Spec, *fixture.Source, model.AppRoute{})
-		if createErr != nil {
-			t.Fatal(createErr)
-		}
+		testkit.Require(t, createErr == nil, createErr)
 		return app
 	}
 	site := create(githubTopologyApp("web", "Dockerfile", ".", 80))
@@ -140,16 +131,12 @@ func TestGitHubTopologySyncQueuesBothBuildsAtOneHeadAndSavesPreview(t *testing.T
 		},
 		inspectGitHubReleaseTopology: func(_ context.Context, _, _, branch, commit string) (sourceimport.NormalizedTopology, error) {
 			inspectionRequests++
-			if branch != "main" || commit != "previous" {
-				t.Fatalf("inspection was not pinned: %s %s", branch, commit)
-			}
+			testkit.Requiref(t, !(branch != "main" || commit != "previous"), "inspection was not pinned: %s %s", branch, commit)
 			return githubTopologyFixture(), nil
 		},
 	}
 	mustNoErr(t, svc.syncGitHubApps(context.Background()))
-	if headRequests != 1 || inspectionRequests != 1 {
-		t.Fatalf("head requests=%d, topology requests=%d", headRequests, inspectionRequests)
-	}
+	testkit.Requiref(t, !(headRequests != 1 || inspectionRequests != 1), "head requests=%d, topology requests=%d", headRequests, inspectionRequests)
 	ops, err := st.ListActiveOperations()
 	if err != nil || len(ops) != 2 {
 		t.Fatalf("wanted both builds pending, got %d operations: %v", len(ops), err)
@@ -160,9 +147,7 @@ func TestGitHubTopologySyncQueuesBothBuildsAtOneHeadAndSavesPreview(t *testing.T
 			op.DesiredSpec.Env["UPSTREAM"] != "https://existing.example.org" {
 			t.Fatalf("wrong queued build for %s", op.AppID)
 		}
-		if op.AppID == site.ID && op.DesiredSpec.ComposeRuntime.GitHubDependencyApps["upstream"] != api.ID {
-			t.Fatal("site release not bound to existing upstream")
-		}
+		testkit.Require(t, !(op.AppID == site.ID && op.DesiredSpec.ComposeRuntime.GitHubDependencyApps["upstream"] != api.ID), "site release not bound to existing upstream")
 	}
 	app, err := st.GetAppMetadata(site.ID)
 	if err != nil || app.Status.SourceSync == nil || app.Status.SourceSync.Topology == nil ||

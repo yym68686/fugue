@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 type dnsRecheckContext struct {
@@ -55,9 +56,7 @@ func TestDNSAuthorityRecheckPreservesEveryPredicateAndShortCircuit(t *testing.T)
 				oracle := *ctx
 				wantReject := readErr != nil || current.consumer.CredentialID != initial.consumer.CredentialID || current.parent.ContentHash != initial.parent.ContentHash || !reflect.DeepEqual(current.lookup.Assignment, initial.lookup.Assignment) || current.group != initial.group || oracle.Err() != nil
 				event := dnsAuthorityRecheckRejection(ctx, initial, current, readErr)
-				if (event.Rejection != "") != wantReject || ctx.reads != oracle.reads {
-					t.Fatalf("changed rejection or context evaluation: event=%+v reads=%d oracle=%v/%d", event, ctx.reads, wantReject, oracle.reads)
-				}
+				testkit.Requiref(t, !((event.Rejection != "") != wantReject || ctx.reads != oracle.reads), "changed rejection or context evaluation: event=%+v reads=%d oracle=%v/%d", event, ctx.reads, wantReject, oracle.reads)
 				wantReason := ""
 				for bit, reason := range reasons {
 					if mask&(1<<bit) != 0 {
@@ -65,33 +64,23 @@ func TestDNSAuthorityRecheckPreservesEveryPredicateAndShortCircuit(t *testing.T)
 						break
 					}
 				}
-				if event.Rejection != wantReason || wantReject && event.Stage != "authority_recheck_rejected" {
-					t.Fatal("lost the first failed predicate", event)
-				}
+				testkit.Require(t, !(event.Rejection != wantReason || wantReject && event.Stage != "authority_recheck_rejected"), "lost the first failed predicate", event)
 				wantClass := ""
 				if wantReason == "source_unavailable" {
 					wantClass = "unavailable"
 				} else if wantReason == "context" {
 					wantClass = captureErrorClass(contextErr)
 				}
-				if event.ErrorClass != wantClass {
-					t.Fatal("incorrect error classification", event)
-				}
-				if wantReason == "assignment" && !reflect.DeepEqual(event.Mismatches, []string{"artifact_id"}) || wantReason != "assignment" && len(event.Mismatches) != 0 {
-					t.Fatal("incorrect mismatch fields", event)
-				}
+				testkit.Require(t, event.ErrorClass == wantClass, "incorrect error classification", event)
+				testkit.Require(t, !(wantReason == "assignment" && !reflect.DeepEqual(event.Mismatches, []string{"artifact_id"}) || wantReason != "assignment" && len(event.Mismatches) != 0), "incorrect mismatch fields", event)
 				if wantReason == "parent_digest" {
 					want := captureDNSParent{ExpectedDigestHash: captureIdentityHash(initial.parent.ContentHash),
 						ObservedDigestHash: captureIdentityHash(current.parent.ContentHash)}
-					if event.DNSParent == nil || *event.DNSParent != want {
-						t.Fatal("authority reread did not retain the exact compared parents", event)
-					}
+					testkit.Require(t, !(event.DNSParent == nil || *event.DNSParent != want), "authority reread did not retain the exact compared parents", event)
 				} else if event.DNSParent != nil {
 					t.Fatal("parent evidence attached to a different first rejection", event)
 				}
-				if mask == 0 && !reflect.DeepEqual(event, captureEvent{}) {
-					t.Fatal("successful recheck invented a rejection", event)
-				}
+				testkit.Require(t, !(mask == 0 && !reflect.DeepEqual(event, captureEvent{})), "successful recheck invented a rejection", event)
 				raw, err := json.Marshal(event)
 				if err != nil || strings.Contains(string(raw), "private-") {
 					t.Fatal("diagnostic retained private values", string(raw), err)

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"fugue/internal/declarativerelease"
+	"fugue/internal/testkit"
 )
 
 func TestPodHTTPFailurePreservesBoundedEvidenceWithoutBody(t *testing.T) {
@@ -41,16 +42,12 @@ func TestPodHTTPFailurePreservesBoundedEvidenceWithoutBody(t *testing.T) {
 			before := time.Now().UTC()
 			body, err := readPodHTTP(context.Background(), endpoint, "/healthz")
 			var failure *podHTTPFailure
-			if body != nil || !errors.As(err, &failure) {
-				t.Fatalf("missing structured failure: body=%v error=%v", body != nil, err)
-			}
+			testkit.Requiref(t, !(body != nil || !errors.As(err, &failure)), "missing structured failure: body=%v error=%v", body != nil, err)
 			captured := test.body[:min(len(test.body), (1<<20)+1)]
-			if failure.PodName != endpoint.Name || failure.PodUID != endpoint.UID || failure.Path != "/healthz" ||
+			testkit.Requiref(t, !(failure.PodName != endpoint.Name || failure.PodUID != endpoint.UID || failure.Path != "/healthz" ||
 				failure.Status != test.status || failure.Phase != test.phase || failure.BodyComplete != test.complete ||
 				failure.CapturedBytes != len(captured) || failure.CapturedBodyDigest != fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(captured))) ||
-				failure.ObservedAt.Before(before) || len(err.Error()) > 1024 || strings.Contains(err.Error(), "private-upstream-detail") {
-				t.Fatalf("incorrect or unbounded evidence: %v", err)
-			}
+				failure.ObservedAt.Before(before) || len(err.Error()) > 1024 || strings.Contains(err.Error(), "private-upstream-detail")), "incorrect or unbounded evidence: %v", err)
 		})
 	}
 }
@@ -60,9 +57,7 @@ func TestPodHTTPFailurePreservesCancellation(t *testing.T) {
 	cancel()
 	_, err := readPodHTTP(ctx, podHTTPEndpoint{Name: "worker-one", UID: "worker-uid-one", IP: "127.0.0.1", Port: 1}, "/healthz")
 	var failure *podHTTPFailure
-	if !errors.Is(err, context.Canceled) || !errors.As(err, &failure) || failure.ErrorClass != "canceled" || failure.Phase != "request" || failure.BodyComplete {
-		t.Fatalf("cancellation evidence lost: %v", err)
-	}
+	testkit.Requiref(t, !(!errors.Is(err, context.Canceled) || !errors.As(err, &failure) || failure.ErrorClass != "canceled" || failure.Phase != "request" || failure.BodyComplete), "cancellation evidence lost: %v", err)
 }
 
 func TestPodProbeKeepsEvidenceThroughPredecessorClassification(t *testing.T) {
@@ -97,15 +92,11 @@ func TestPodProbeKeepsEvidenceThroughPredecessorClassification(t *testing.T) {
 				"spec":     map[string]any{"containers": []any{map[string]any{"name": "worker", "ports": []any{map[string]any{"name": "http", "containerPort": port}}}}},
 				"status":   map[string]any{"podIP": host, "conditions": []any{map[string]any{"type": "Ready", "status": "True"}}},
 			}}})
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			reads := 0
 			cluster := &kubectlCluster{readCommand: func(_ context.Context, _ []byte, _ string, args ...string) ([]byte, error) {
 				reads++
-				if len(args) < 2 || args[0] != "get" {
-					t.Fatalf("probe attempted a non-read command: %v", args)
-				}
+				testkit.Requiref(t, !(len(args) < 2 || args[0] != "get"), "probe attempted a non-read command: %v", args)
 				if args[1] == "deployment" {
 					return []byte(`{"spec":{"selector":{"matchLabels":{"app":"worker"}}}}`), nil
 				}
@@ -135,27 +126,17 @@ func TestPodProbeKeepsEvidenceThroughPredecessorClassification(t *testing.T) {
 			}
 			target := declarativerelease.TargetIdentity{Present: true, ImageRef: release.Artifact.Repository + "@" + digest, ConfigSHA: revision, ManifestSHA: revision, OCIRevision: revision}
 			proof, probeErr := cluster.verifyProbes(ctx, release, target, nil, declarativerelease.Observation{})
-			if reads != 2 {
-				t.Fatalf("unexpected read count: %d", reads)
-			}
+			testkit.Requiref(t, reads == 2, "unexpected read count: %d", reads)
 			if test.name == "healthy" {
-				if probeErr != nil || proof == "" {
-					t.Fatalf("healthy probe changed: proof=%q error=%v", proof, probeErr)
-				}
+				testkit.Requiref(t, !(probeErr != nil || proof == ""), "healthy probe changed: proof=%q error=%v", proof, probeErr)
 				return
 			}
 			typed := typedPrewritePredecessorHealth(ctx, release, target, probeErr)
 			var failure *podHTTPFailure
-			if proof != "" || !errors.Is(typed, errPodHTTPHealth) || !errors.Is(typed, declarativerelease.ErrDegradedPredecessorHealth) || !errors.As(typed, &failure) {
-				t.Fatalf("probe evidence or classification lost: %v", typed)
-			}
-			if failure.PodUID != "worker-uid-one" || failure.Phase != test.phase || failure.BodyComplete != test.complete || failure.ErrorClass != test.errorClass ||
-				strings.Contains(typed.Error(), "private-upstream-detail") || len(typed.Error()) > 1500 {
-				t.Fatalf("incorrect or unbounded propagated evidence: %v", typed)
-			}
-			if test.cause != nil && !errors.Is(typed, test.cause) {
-				t.Fatalf("underlying cause lost: %v", typed)
-			}
+			testkit.Requiref(t, !(proof != "" || !errors.Is(typed, errPodHTTPHealth) || !errors.Is(typed, declarativerelease.ErrDegradedPredecessorHealth) || !errors.As(typed, &failure)), "probe evidence or classification lost: %v", typed)
+			testkit.Requiref(t, !(failure.PodUID != "worker-uid-one" || failure.Phase != test.phase || failure.BodyComplete != test.complete || failure.ErrorClass != test.errorClass ||
+				strings.Contains(typed.Error(), "private-upstream-detail") || len(typed.Error()) > 1500), "incorrect or unbounded propagated evidence: %v", typed)
+			testkit.Requiref(t, !(test.cause != nil && !errors.Is(typed, test.cause)), "underlying cause lost: %v", typed)
 		})
 	}
 }

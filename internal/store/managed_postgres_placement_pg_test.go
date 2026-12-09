@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -154,9 +155,7 @@ func TestPGSyncObservedManagedPostgresPlacementPersistsBoundNodeInOneTransaction
 	)
 	mustNoErr(t, err)
 	postgres := OwnedManagedPostgresSpec(updated)
-	if postgres == nil || postgres.RuntimeID != desired.RuntimeID || postgres.PrimaryNodeName != desired.PrimaryNodeName {
-		t.Fatalf("PostgreSQL-backed placement did not persist exact bound target: %+v", postgres)
-	}
+	testkit.Requiref(t, !(postgres == nil || postgres.RuntimeID != desired.RuntimeID || postgres.PrimaryNodeName != desired.PrimaryNodeName), "PostgreSQL-backed placement did not persist exact bound target: %+v", postgres)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
@@ -205,10 +204,8 @@ func TestPGSyncObservedManagedPostgresPlacementConsumesOfflineFailoverAtomically
 	)
 	mustNoErr(t, err)
 	postgres := OwnedManagedPostgresSpec(updated)
-	if postgres == nil || postgres.RuntimeID != desired.RuntimeID || postgres.FailoverTargetRuntimeID != "" ||
-		postgres.PrimaryNodeName != desired.PrimaryNodeName {
-		t.Fatalf("offline failover was not persisted atomically: %+v", postgres)
-	}
+	testkit.Requiref(t, !(postgres == nil || postgres.RuntimeID != desired.RuntimeID || postgres.FailoverTargetRuntimeID != "" ||
+		postgres.PrimaryNodeName != desired.PrimaryNodeName), "offline failover was not persisted atomically: %+v", postgres)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
@@ -261,10 +258,8 @@ func TestPGCompleteManagedPostgresSwitchoverPersistsPlacementAndCompletedAtomica
 		pgPlacementMutation(tenantID, projectID, appID, serviceID, current, desired, desired.RuntimeID, desired.PrimaryNodeName),
 	)
 	mustNoErr(t, err)
-	if completed.Status != model.OperationStatusCompleted || completed.CompletedAt == nil ||
-		completed.TargetRuntimeID != desired.RuntimeID {
-		t.Fatalf("PostgreSQL-backed switchover did not complete: %+v", completed)
-	}
+	testkit.Requiref(t, !(completed.Status != model.OperationStatusCompleted || completed.CompletedAt == nil ||
+		completed.TargetRuntimeID != desired.RuntimeID), "PostgreSQL-backed switchover did not complete: %+v", completed)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
@@ -309,8 +304,6 @@ func TestPGCompleteManagedPostgresSwitchoverRejectsCompetingActiveOperationBefor
 		operationID, "/tmp/switchover.yaml", "switchover complete",
 		pgPlacementMutation(tenantID, projectID, appID, serviceID, current, desired, desired.RuntimeID, desired.PrimaryNodeName),
 	)
-	if !errors.Is(err, ErrConflict) {
-		t.Fatalf("competing operation completion error = %v, want conflict", err)
-	}
+	testkit.Requiref(t, errors.Is(err, ErrConflict), "competing operation completion error = %v, want conflict", err)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }

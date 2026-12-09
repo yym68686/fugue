@@ -11,6 +11,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/schemamigrate"
 
+	"fugue/internal/testkit"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -84,9 +85,7 @@ func TestConsumerRetirementPostgresExactAtomicAuditedAndIdempotent(t *testing.T)
 	db, address, c := consumerRetirementFixture(t)
 	before := retirementCounts(t, db)
 	preview, err := RunPlatformConsumerRetirement(t.Context(), address, c, false, "")
-	if err != nil || preview.Applied || len(preview.Targets) != 2 || before != retirementCounts(t, db) {
-		t.Fatal("preview changed state", preview, err)
-	}
+	testkit.Require(t, !(err != nil || preview.Applied || len(preview.Targets) != 2 || before != retirementCounts(t, db)), "preview changed state", preview, err)
 	r, err := RunPlatformConsumerRetirement(t.Context(), address, c, true, preview.PlanSHA256)
 	if err != nil || !r.Applied || r.Retired != 2 || r.HistoryDeleted || r.NodeExecutionFenced || retirementCounts(t, db) != [4]int64{1, 0, 2, 2} {
 		t.Fatal("exact retirement failed", r, err, retirementCounts(t, db))
@@ -101,9 +100,7 @@ func TestConsumerRetirementPostgresExactAtomicAuditedAndIdempotent(t *testing.T)
 		}
 	}
 	r, err = RunPlatformConsumerRetirement(t.Context(), address, c, true, preview.PlanSHA256)
-	if err != nil || !r.Applied || r.PlanSHA256 != preview.PlanSHA256 || !r.Targets[0].AlreadyRetired || retirementCounts(t, db) != [4]int64{1, 0, 2, 2} {
-		t.Fatal("exact retry not idempotent", r, err)
-	}
+	testkit.Require(t, !(err != nil || !r.Applied || r.PlanSHA256 != preview.PlanSHA256 || !r.Targets[0].AlreadyRetired || retirementCounts(t, db) != [4]int64{1, 0, 2, 2}), "exact retry not idempotent", r, err)
 	// A different scope on the same physical host is not retired.
 	if _, err = db.Exec(`UPDATE fugue_platform_consumer_instances SET sequence=sequence+1 WHERE id='new-authority'`); err != nil {
 		t.Fatal("unrelated scope was fenced", err)
@@ -121,9 +118,7 @@ func TestConsumerRetirementPostgresExactAtomicAuditedAndIdempotent(t *testing.T)
 	} {
 		_, err = db.Exec(q)
 		var pg *pgconn.PgError
-		if !errors.As(err, &pg) || pg.Code != "40001" {
-			t.Fatal("permanent retirement bypassed", q, err)
-		}
+		testkit.Require(t, !(!errors.As(err, &pg) || pg.Code != "40001"), "permanent retirement bypassed", q, err)
 	}
 	// ALWAYS triggers also fence old writers using replica session mode.
 	tx, err := db.BeginTx(t.Context(), nil)
@@ -221,13 +216,9 @@ func TestConsumerRetirementPostgresShadowIdentityDoesNotRetirePublication(t *tes
 		t.Fatal(err)
 	}
 	p, err := RunPlatformConsumerRetirement(t.Context(), address, c, false, "")
-	if err != nil || len(p.Targets) != 2 || len(p.Targets[1].RetainedShadowExpectations) != 1 {
-		t.Fatal("non-serving shadow ownership hidden", p, err)
-	}
+	testkit.Require(t, !(err != nil || len(p.Targets) != 2 || len(p.Targets[1].RetainedShadowExpectations) != 1), "non-serving shadow ownership hidden", p, err)
 	r, err := RunPlatformConsumerRetirement(t.Context(), address, c, true, p.PlanSHA256)
-	if err != nil || !r.Applied {
-		t.Fatal(r, err)
-	}
+	testkit.Require(t, !(err != nil || !r.Applied), r, err)
 	var status, selected string
 	if err = db.QueryRow(`SELECT r.status,l.active_release_id FROM fugue_platform_artifact_releases r JOIN fugue_platform_release_lanes l ON l.active_release_id=r.id WHERE r.id='neutral-release'`).Scan(&status, &selected); err != nil || status != "active" || selected != "neutral-release" {
 		t.Fatal("identity retirement changed publication", status, selected, err)
@@ -243,9 +234,7 @@ func TestConsumerRetirementPostgresShadowIdentityDoesNotRetirePublication(t *tes
 			found = true
 		}
 	}
-	if !found {
-		t.Fatal("independent shadow retention disappeared")
-	}
+	testkit.Require(t, found, "independent shadow retention disappeared")
 }
 
 func TestConsumerRetirementPostgresWaitsForAdmittedWriter(t *testing.T) {
@@ -261,9 +250,7 @@ func TestConsumerRetirementPostgresWaitsForAdmittedWriter(t *testing.T) {
 	if r, err := RunPlatformConsumerRetirement(t.Context(), address, c, true, p.PlanSHA256); err == nil || r.Applied {
 		t.Fatal("retirement overtook an admitted writer", r, err)
 	}
-	if err = w.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, w.Commit())
 	if _, err = RunPlatformConsumerRetirement(t.Context(), address, c, true, p.PlanSHA256); !errors.Is(err, ErrConflict) {
 		t.Fatal("pre-writer snapshot reused", err)
 	}
@@ -277,17 +264,13 @@ func TestConsumerRetirementPostgresOldSnapshotCannotRecreateIdentity(t *testing.
 	mustNoErr(t, err)
 	defer w.Rollback()
 	var epoch int64
-	if err = w.QueryRow(`SELECT epoch FROM fugue_platform_consumer_retirement_epoch WHERE singleton`).Scan(&epoch); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, w.QueryRow(`SELECT epoch FROM fugue_platform_consumer_retirement_epoch WHERE singleton`).Scan(&epoch))
 	if _, err = RunPlatformConsumerRetirement(t.Context(), address, c, true, p.PlanSHA256); err != nil {
 		t.Fatal(err)
 	}
 	_, err = w.Exec(`INSERT INTO fugue_platform_consumer_instances(id,consumer_id,artifact_kind,scope_key,last_heartbeat_at,updated_at) VALUES('reconnect','edge-worker:neutral-host','edge_route_bundle','global',now(),now())`)
 	var pg *pgconn.PgError
-	if !errors.As(err, &pg) || pg.Code != "40001" {
-		t.Fatal("old snapshot escaped persistent identity fence", err)
-	}
+	testkit.Require(t, !(!errors.As(err, &pg) || pg.Code != "40001"), "old snapshot escaped persistent identity fence", err)
 }
 
 func TestConsumerRetirementPostgresLateFailureCannotCommitPrefix(t *testing.T) {
@@ -318,16 +301,12 @@ func TestConsumerRetirementPostgresNativeRoots(t *testing.T) {
 	mustNoErr(t, err)
 	foundNew := false
 	for _, root := range roots {
-		if root.ID == "old-edge_route_bundle" || root.ID == "old-caddy_route_config" || strings.Contains(root.ID, "neutral-host") {
-			t.Fatal("audit snapshot became a retention root", root)
-		}
+		testkit.Require(t, !(root.ID == "old-edge_route_bundle" || root.ID == "old-caddy_route_config" || strings.Contains(root.ID, "neutral-host")), "audit snapshot became a retention root", root)
 		if root.ID == "new-authority" {
 			foundNew = true
 		}
 	}
-	if !foundNew {
-		t.Fatal("unrelated live root disappeared")
-	}
+	testkit.Require(t, foundNew, "unrelated live root disappeared")
 }
 
 func TestConsumerRetirementPostgresOrdinaryRole(t *testing.T) {
@@ -379,9 +358,7 @@ func TestConsumerRetirementRequiresExplicitExactConsent(t *testing.T) {
 		case "wildcard":
 			c.Targets[0].ConsumerID = ""
 		}
-		if c.Validate() == nil {
-			t.Fatal("invalid contract accepted", change)
-		}
+		testkit.Require(t, c.Validate() != nil, "invalid contract accepted", change)
 	}
 	if _, err := RunPlatformConsumerRetirement(t.Context(), "invalid", good, true, strings.Repeat("a", 64)); !errors.Is(err, ErrInvalidInput) {
 		t.Fatal("apply without exact preview SHA accepted", err)

@@ -11,6 +11,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -106,9 +107,7 @@ func TestPostgresPlatformConsumerHeartbeatPersistsShadowEnvelope(t *testing.T) {
 		WillReturnRows(platformConsumerRows(t, consumer))
 	listed, err := s.ListPlatformConsumers(consumer.ArtifactKind, consumer.ScopeKey)
 	mustNoErr(t, err)
-	if len(listed) != 1 {
-		t.Fatalf("expected one consumer heartbeat, got %+v", listed)
-	}
+	testkit.Requiref(t, len(listed) == 1, "expected one consumer heartbeat, got %+v", listed)
 	assertPlatformConsumerEnvelope(t, listed[0], issuedAt)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
@@ -162,10 +161,8 @@ func testPostgresAcceptTrustedPlatformConsumerHeartbeatIsTransactional(t *testin
 		claims, set.ID, heartbeat, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}, nil,
 	)
 	mustNoErr(t, err)
-	if !created.IdentityVerified || created.ID != verified.ID || created.Sequence != heartbeat.Sequence ||
-		created.ExpectedConsumerSetID != set.ID || created.CredentialID != claims.CredentialID {
-		t.Fatalf("unexpected trusted postgres consumer: %+v", created)
-	}
+	testkit.Requiref(t, !(!created.IdentityVerified || created.ID != verified.ID || created.Sequence != heartbeat.Sequence ||
+		created.ExpectedConsumerSetID != set.ID || created.CredentialID != claims.CredentialID), "unexpected trusted postgres consumer: %+v", created)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
@@ -222,9 +219,7 @@ func TestPostgresAcceptTrustedPlatformConsumerHeartbeatWithAuditCommitsAtomicall
 		&audit,
 	)
 	mustNoErr(t, err)
-	if !created.IdentityVerified || created.Sequence != heartbeat.Sequence {
-		t.Fatalf("unexpected audited postgres consumer: %+v", created)
-	}
+	testkit.Requiref(t, !(!created.IdentityVerified || created.Sequence != heartbeat.Sequence), "unexpected audited postgres consumer: %+v", created)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
@@ -260,9 +255,7 @@ func TestPostgresTrustedHeartbeatRejectsConcurrentReplayAtUpsert(t *testing.T) {
 	_, err = consumerHeartbeatBusinessTransaction(t, s,
 		claims, set.ID, heartbeat, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}, nil,
 	)
-	if !errors.Is(err, ErrConflict) {
-		t.Fatalf("concurrent replay must lose guarded upsert, got %v", err)
-	}
+	testkit.Requiref(t, errors.Is(err, ErrConflict), "concurrent replay must lose guarded upsert, got %v", err)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
@@ -299,9 +292,7 @@ func TestPostgresTrustedHeartbeatRejectsReplayBeforeWrite(t *testing.T) {
 	_, err = consumerHeartbeatBusinessTransaction(t, s,
 		claims, set.ID, heartbeat, now.Add(time.Second), platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}, nil,
 	)
-	if !errors.Is(err, platformcontrol.ErrPlatformConsumerHeartbeatReplay) {
-		t.Fatalf("stored replay must be rejected before write, got %v", err)
-	}
+	testkit.Requiref(t, errors.Is(err, platformcontrol.ErrPlatformConsumerHeartbeatReplay), "stored replay must be rejected before write, got %v", err)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
@@ -323,9 +314,7 @@ func TestPostgresLegacyHeartbeatCannotOverwriteVerifiedConsumer(t *testing.T) {
 		ArtifactKind: model.PlatformArtifactKindEdgeRankingPolicy,
 		ScopeKey:     "global",
 	})
-	if !errors.Is(err, ErrConflict) {
-		t.Fatalf("legacy postgres heartbeat must not downgrade verified state, got %v", err)
-	}
+	testkit.Requiref(t, errors.Is(err, ErrConflict), "legacy postgres heartbeat must not downgrade verified state, got %v", err)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
@@ -362,7 +351,7 @@ func platformConsumerColumns() []string {
 
 func assertPlatformConsumerEnvelope(t *testing.T, consumer model.PlatformConsumerInstance, issuedAt time.Time) {
 	t.Helper()
-	if consumer.ReleaseSetID != "release-set-1" ||
+	testkit.Requiref(t, !(consumer.ReleaseSetID != "release-set-1" ||
 		consumer.ExpectedConsumerSetID != "expected-set-1" ||
 		consumer.FencingToken != 8 ||
 		consumer.ProtocolVersion != model.PlatformConsumerProtocolVersionV1 ||
@@ -373,7 +362,5 @@ func assertPlatformConsumerEnvelope(t *testing.T, consumer model.PlatformConsume
 		consumer.Nonce != "nonce-value-0001" ||
 		consumer.GenerationSequence != 42 ||
 		consumer.EvidenceHash == "" ||
-		consumer.IdentityVerified {
-		t.Fatalf("unexpected platform consumer envelope: %+v", consumer)
-	}
+		consumer.IdentityVerified), "unexpected platform consumer envelope: %+v", consumer)
 }

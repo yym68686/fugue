@@ -2,6 +2,7 @@ package platformconfig
 
 import (
 	"encoding/json"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 )
@@ -39,28 +40,20 @@ func TestApplicationDomainsAreBoundedCanonicalAndDetached(t *testing.T) {
 			in := PlatformIntent{SchemaVersion: SchemaVersion, Generation: "input", ApplicationDomains: d}
 			err := ValidatePlatformIntent(in)
 			if scenario != "valid" && scenario != "disabled" {
-				if err == nil {
-					t.Fatal("invalid namespace accepted")
-				}
+				testkit.Require(t, err != nil, "invalid namespace accepted")
 				return
 			}
 			mustNoErr(t, err)
 			normalized := NormalizePlatformIntent(in)
-			if d.ReservedHostnames[0] != "registry.example.test" {
-				t.Fatal("normalization mutated source")
-			}
+			testkit.Require(t, d.ReservedHostnames[0] == "registry.example.test", "normalization mutated source")
 			first, err := PlatformIntentGeneration(in)
 			mustNoErr(t, err)
 			again, _ := PlatformIntentGeneration(normalized)
-			if first != again {
-				t.Fatal("ordering changed intent identity")
-			}
+			testkit.Require(t, first == again, "ordering changed intent identity")
 			normalized.ApplicationDomains.DefaultDNSTTL++
 			normalized.ApplicationDomains.ReservedHostnames[0] = "other.example.test"
 			changed, _ := PlatformIntentGeneration(normalized)
-			if changed == first || d.DefaultDNSTTL != 180 || d.ReservedHostnames[1] != "api.example.test" {
-				t.Fatal("namespace missing from digest or source mutated")
-			}
+			testkit.Require(t, !(changed == first || d.DefaultDNSTTL != 180 || d.ReservedHostnames[1] != "api.example.test"), "namespace missing from digest or source mutated")
 		})
 	}
 }
@@ -80,9 +73,7 @@ func TestApplicationDomainsRejectMissingNullAndUnknownFields(t *testing.T) {
 			}
 			raw, _ := json.Marshal(fields)
 			var out ApplicationDomainsIntent
-			if json.Unmarshal(raw, &out) == nil {
-				t.Fatal("incomplete namespace accepted", key, null)
-			}
+			testkit.Require(t, json.Unmarshal(raw, &out) != nil, "incomplete namespace accepted", key, null)
 		}
 	}
 	raw, _ := json.Marshal(valid)
@@ -90,7 +81,5 @@ func TestApplicationDomainsRejectMissingNullAndUnknownFields(t *testing.T) {
 	mustNoErr(t, json.Unmarshal(raw, &out))
 	valid["shell"] = "echo"
 	raw, _ = json.Marshal(valid)
-	if json.Unmarshal(raw, &out) == nil {
-		t.Fatal("unknown namespace field accepted")
-	}
+	testkit.Require(t, json.Unmarshal(raw, &out) != nil, "unknown namespace field accepted")
 }

@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestSummarizePreservesEvidenceAndConfigurationWhileBoundingExport(t *testing.T) {
@@ -25,37 +26,23 @@ func TestSummarizePreservesEvidenceAndConfigurationWhileBoundingExport(t *testin
 		})
 	}
 	wantDigest, err := platformconfig.RuntimeSnapshotDigest(original)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	result, summary, err := Summarize(original)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if summary.Schema != runtimePreviewSummarySchema || summary.FullSnapshotDigest != wantDigest || summary.OmittedPhysicalEvidenceCount != 36 || summary.OmittedPhysicalEvidenceBytes != 36*int64(len(raw)) || summary.OmittedPhysicalEvidenceBytes < 128<<20 {
-		t.Fatal("incorrect omission accounting", summary)
-	}
+	testkit.NoErr(t, err)
+	testkit.Require(t, !(summary.Schema != runtimePreviewSummarySchema || summary.FullSnapshotDigest != wantDigest || summary.OmittedPhysicalEvidenceCount != 36 || summary.OmittedPhysicalEvidenceBytes != 36*int64(len(raw)) || summary.OmittedPhysicalEvidenceBytes < 128<<20), "incorrect omission accounting", summary)
 	encoded, err := json.Marshal(result)
 	if err != nil || len(encoded) > 32<<10 {
 		t.Fatal("raw evidence expanded summary response", len(encoded), err)
 	}
-	if !reflect.DeepEqual(original.Facts, result.Facts) || !reflect.DeepEqual(original.CapturedAt, result.CapturedAt) {
-		t.Fatal("summary changed capture time or authorization facts")
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(original.Facts, result.Facts) || !reflect.DeepEqual(original.CapturedAt, result.CapturedAt)), "summary changed capture time or authorization facts")
 	for i, fact := range original.DNSSelections {
 		restored := result.DNSSelections[i]
-		if len(fact.PhysicalEvidence) != len(raw) || restored.PhysicalEvidence != nil {
-			t.Fatal("response mutation reached shared evidence")
-		}
+		testkit.Require(t, !(len(fact.PhysicalEvidence) != len(raw) || restored.PhysicalEvidence != nil), "response mutation reached shared evidence")
 		restored.PhysicalEvidence = raw
-		if !reflect.DeepEqual(restored, fact) {
-			t.Fatal("summary changed a selection, candidate or observation time")
-		}
+		testkit.Require(t, reflect.DeepEqual(restored, fact), "summary changed a selection, candidate or observation time")
 	}
 	digest, err := platformconfig.RuntimeSnapshotDigest(original)
-	if err != nil || digest != wantDigest {
-		t.Fatal("summary rewrote immutable capture", err)
-	}
+	testkit.Require(t, !(err != nil || digest != wantDigest), "summary rewrote immutable capture", err)
 }
 
 func TestSummarizeCannotHideInvalidEvidence(t *testing.T) {

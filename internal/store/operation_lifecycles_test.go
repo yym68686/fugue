@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -32,9 +33,7 @@ func TestPostgresOperationLifecyclesFailClosedOnIncompleteRows(t *testing.T) {
 				AddRow("first", "app", "deploy", "running", time.Now(), nil, nil).
 				AddRow("second", "app", "deploy", "running", time.Now(), nil, nil).RowError(1, streamErr)).RowsWillBeClosed()
 			ops, err := s.listOperationLifecycles(activeOnly)
-			if !errors.Is(err, streamErr) || ops != nil {
-				t.Fatalf("partial inventory escaped on failure: %v %v", ops, err)
-			}
+			testkit.Requiref(t, !(!errors.Is(err, streamErr) || ops != nil), "partial inventory escaped on failure: %v %v", ops, err)
 			mustNoErr(t, mock.ExpectationsWereMet())
 		})
 	}

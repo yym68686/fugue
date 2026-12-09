@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestNeutralCellsCompileIndependentInventoriesWithoutGrantingAuthority(t *testing.T) {
@@ -27,14 +28,10 @@ func TestNeutralCellsCompileIndependentInventoriesWithoutGrantingAuthority(t *te
 	ledger := NewMemoryGroupShadowLedger()
 	compiler := GroupShadowCompiler{Inventory: reader, Ledger: ledger, Now: func() time.Time { return now }}
 	batch, err := compiler.Reconcile(context.Background(), intent, []string{"cell-public-a", "cell-public-b"})
-	if err != nil || batch.Succeeded != 2 || batch.Failed != 0 {
-		t.Fatal("neutral inventories did not compile", batch, err)
-	}
+	testkit.Require(t, !(err != nil || batch.Succeeded != 2 || batch.Failed != 0), "neutral inventories did not compile", batch, err)
 	for _, cell := range []string{"cell-public-a", "cell-public-b"} {
 		history := ledger.History(cell)
-		if len(history) != 1 || history[0].Bundle == nil || history[0].Bundle.EdgeGroupID != cell || history[0].PublicationEnabled || history[0].Authority != "none" {
-			t.Fatal("neutral identity mixed scope or granted unverified authority", history)
-		}
+		testkit.Require(t, !(len(history) != 1 || history[0].Bundle == nil || history[0].Bundle.EdgeGroupID != cell || history[0].PublicationEnabled || history[0].Authority != "none"), "neutral identity mixed scope or granted unverified authority", history)
 	}
 }
 
@@ -68,9 +65,7 @@ func TestGroupShadowCompilerIsolatesMixedGroupFailures(t *testing.T) {
 		"edge-group-country-us",
 	})
 	mustNoErr(t, err)
-	if batch.Schema != GroupShadowBatchSchemaV1 || batch.RouteIntentGeneration != "route-intents-42" || batch.Succeeded != 2 || batch.Failed != 2 {
-		t.Fatalf("unexpected batch: %+v", batch)
-	}
+	testkit.Requiref(t, !(batch.Schema != GroupShadowBatchSchemaV1 || batch.RouteIntentGeneration != "route-intents-42" || batch.Succeeded != 2 || batch.Failed != 2), "unexpected batch: %+v", batch)
 	if got, want := shadowResultGroups(batch.Results), []string{
 		"edge-group-country-de",
 		"edge-group-country-hk",
@@ -83,17 +78,11 @@ func TestGroupShadowCompilerIsolatesMixedGroupFailures(t *testing.T) {
 	byGroup := shadowResultsByGroup(batch.Results)
 	for _, groupID := range []string{"edge-group-country-us", "edge-group-country-de"} {
 		result := byGroup[groupID]
-		if result.Status != GroupShadowStatusCompiled || result.FailureCode != "" || result.BundleGeneration == "" || result.LedgerSequence != 1 {
-			t.Fatalf("group %s did not compile independently: %+v", groupID, result)
-		}
+		testkit.Requiref(t, !(result.Status != GroupShadowStatusCompiled || result.FailureCode != "" || result.BundleGeneration == "" || result.LedgerSequence != 1), "group %s did not compile independently: %+v", groupID, result)
 		history := ledger.History(groupID)
-		if len(history) != 1 || history[0].Bundle == nil || history[0].Status != GroupShadowStatusCompiled {
-			t.Fatalf("group %s ledger = %+v", groupID, history)
-		}
+		testkit.Requiref(t, !(len(history) != 1 || history[0].Bundle == nil || history[0].Status != GroupShadowStatusCompiled), "group %s ledger = %+v", groupID, history)
 		bundle := *history[0].Bundle
-		if bundle.EdgeGroupID != groupID || bundle.Version != result.BundleGeneration || bundle.Generation != result.BundleGeneration {
-			t.Fatalf("group %s bundle identity = %+v", groupID, bundle)
-		}
+		testkit.Requiref(t, !(bundle.EdgeGroupID != groupID || bundle.Version != result.BundleGeneration || bundle.Generation != result.BundleGeneration), "group %s bundle identity = %+v", groupID, bundle)
 		if history[0].Authority != "none" || history[0].PublicationEnabled || bundle.Signature != "" || len(bundle.Signatures) != 0 {
 			t.Fatalf("group %s shadow candidate gained authority: entry=%+v bundle=%+v", groupID, history[0], bundle)
 		}
@@ -105,9 +94,7 @@ func TestGroupShadowCompilerIsolatesMixedGroupFailures(t *testing.T) {
 			t.Fatalf("group %s routes = %d, want %d: %+v", groupID, len(bundle.Routes), wantRoutes, bundle.Routes)
 		}
 		for _, route := range bundle.Routes {
-			if route.EdgeGroupID != groupID || route.SelectedEdgeGroup != groupID || route.Status == model.EdgeRouteStatusUnavailable || route.HealthyEdgeNodeCount != 1 {
-				t.Fatalf("group %s route crossed inventory boundary: %+v", groupID, route)
-			}
+			testkit.Requiref(t, !(route.EdgeGroupID != groupID || route.SelectedEdgeGroup != groupID || route.Status == model.EdgeRouteStatusUnavailable || route.HealthyEdgeNodeCount != 1), "group %s route crossed inventory boundary: %+v", groupID, route)
 		}
 	}
 
@@ -119,9 +106,7 @@ func TestGroupShadowCompilerIsolatesMixedGroupFailures(t *testing.T) {
 	}
 	for _, groupID := range []string{"edge-group-country-hk", "edge-group-country-jp"} {
 		history := ledger.History(groupID)
-		if len(history) != 1 || history[0].Status != GroupShadowStatusFailed || history[0].Bundle != nil || history[0].FailureCode == "" {
-			t.Fatalf("failed group %s ledger = %+v", groupID, history)
-		}
+		testkit.Requiref(t, !(len(history) != 1 || history[0].Status != GroupShadowStatusFailed || history[0].Bundle != nil || history[0].FailureCode == ""), "failed group %s ledger = %+v", groupID, history)
 	}
 	if history := ledger.History("edge-group-country-us"); len(history) != 1 || history[0].ActiveHealthyInstances != 1 {
 		t.Fatalf("inactive A overrode active B identity: %+v", history)
@@ -141,21 +126,15 @@ func TestGroupShadowCompilerKeepsLastSuccessAfterGroupFailure(t *testing.T) {
 	}}
 
 	first, err := compiler.Reconcile(context.Background(), routeIntentFixture(), []string{groupID})
-	if err != nil || first.Succeeded != 1 || len(first.Results) != 1 {
-		t.Fatalf("initial Reconcile() = %+v, %v", first, err)
-	}
+	testkit.Requiref(t, !(err != nil || first.Succeeded != 1 || len(first.Results) != 1), "initial Reconcile() = %+v, %v", first, err)
 	firstGeneration := first.Results[0].BundleGeneration
 	reader.errors = map[string]error{groupID: errors.New("inventory unavailable")}
 
 	second, err := compiler.Reconcile(context.Background(), routeIntentFixture(), []string{groupID})
 	mustNoErr(t, err)
-	if second.Failed != 1 || second.Results[0].FailureCode != GroupShadowFailureInventoryRead || second.Results[0].LastSuccessfulBundleGeneration != firstGeneration {
-		t.Fatalf("failed reconcile lost LKG evidence: %+v", second)
-	}
+	testkit.Requiref(t, !(second.Failed != 1 || second.Results[0].FailureCode != GroupShadowFailureInventoryRead || second.Results[0].LastSuccessfulBundleGeneration != firstGeneration), "failed reconcile lost LKG evidence: %+v", second)
 	history := ledger.History(groupID)
-	if len(history) != 2 || history[0].Bundle == nil || history[1].Bundle != nil || history[1].LastSuccessfulBundleGeneration != firstGeneration {
-		t.Fatalf("group ledger did not preserve last success: %+v", history)
-	}
+	testkit.Requiref(t, !(len(history) != 2 || history[0].Bundle == nil || history[1].Bundle != nil || history[1].LastSuccessfulBundleGeneration != firstGeneration), "group ledger did not preserve last success: %+v", history)
 }
 
 func TestGroupShadowCompilerLedgerCASFailureIsGroupScoped(t *testing.T) {
@@ -206,9 +185,7 @@ func TestGroupShadowCompilerRefreshesOnlyConflictedGroupAfterInputCAS(t *testing
 	compiler := GroupShadowCompiler{Inventory: reader, Ledger: ledger}
 
 	batch, err := compiler.Reconcile(context.Background(), routeIntentFixture(), []string{usGroup, deGroup, thirdGroup})
-	if err != nil || batch.Succeeded != 3 || batch.Failed != 0 {
-		t.Fatalf("Reconcile() = %+v, %v", batch, err)
-	}
+	testkit.Requiref(t, !(err != nil || batch.Succeeded != 3 || batch.Failed != 0), "Reconcile() = %+v, %v", batch, err)
 	if got := reader.ReadCalls(usGroup); got != 2 {
 		t.Fatalf("US inventory reads = %d, want 2", got)
 	}
@@ -224,9 +201,7 @@ func TestGroupShadowCompilerRefreshesOnlyConflictedGroupAfterInputCAS(t *testing
 		}
 	}
 	history := inner.History(usGroup)
-	if len(history) != 1 || history[0].InventoryGeneration != usFresh.Generation || history[0].InventoryDigest != groupInventorySemanticDigest(usFresh) {
-		t.Fatalf("US retry did not bind the fresh exact inventory: %+v", history)
-	}
+	testkit.Requiref(t, !(len(history) != 1 || history[0].InventoryGeneration != usFresh.Generation || history[0].InventoryDigest != groupInventorySemanticDigest(usFresh)), "US retry did not bind the fresh exact inventory: %+v", history)
 	for _, groupID := range []string{deGroup, thirdGroup} {
 		if history := inner.History(groupID); len(history) != 1 || history[0].Sequence != 1 {
 			t.Fatalf("%s ledger was contaminated by US retry: %+v", groupID, history)
@@ -252,9 +227,7 @@ func TestGroupShadowCompilerCASRefreshIsBoundedAndExact(t *testing.T) {
 	t.Run("persistent exact CAS conflict stops after one refresh", func(t *testing.T) {
 		compiler, reader, ledger := newCompiler([]error{ErrGroupShadowInputCAS, ErrGroupShadowLedgerConflict})
 		batch, err := compiler.Reconcile(context.Background(), routeIntentFixture(), []string{groupID})
-		if err != nil || batch.Failed != 1 || batch.Results[0].FailureCode != GroupShadowFailureLedgerCAS {
-			t.Fatalf("Reconcile() = %+v, %v", batch, err)
-		}
+		testkit.Requiref(t, !(err != nil || batch.Failed != 1 || batch.Results[0].FailureCode != GroupShadowFailureLedgerCAS), "Reconcile() = %+v, %v", batch, err)
 		if got := reader.ReadCalls(groupID); got != groupShadowCASAttempts {
 			t.Fatalf("inventory reads = %d, want %d", got, groupShadowCASAttempts)
 		}
@@ -266,9 +239,7 @@ func TestGroupShadowCompilerCASRefreshIsBoundedAndExact(t *testing.T) {
 	t.Run("non CAS failure is not retried", func(t *testing.T) {
 		compiler, reader, ledger := newCompiler([]error{errors.New("durable ledger unavailable")})
 		batch, err := compiler.Reconcile(context.Background(), routeIntentFixture(), []string{groupID})
-		if err != nil || batch.Failed != 1 || batch.Results[0].FailureCode != GroupShadowFailureLedgerCAS {
-			t.Fatalf("Reconcile() = %+v, %v", batch, err)
-		}
+		testkit.Requiref(t, !(err != nil || batch.Failed != 1 || batch.Results[0].FailureCode != GroupShadowFailureLedgerCAS), "Reconcile() = %+v, %v", batch, err)
 		if got := reader.ReadCalls(groupID); got != 1 {
 			t.Fatalf("inventory reads = %d, want 1", got)
 		}
@@ -305,17 +276,13 @@ func TestGroupShadowCompilerCandidateGenerationIsCanonical(t *testing.T) {
 			Now:       func() time.Time { return now },
 		}
 		batch, err := compiler.Reconcile(context.Background(), intent, []string{groupID})
-		if err != nil || len(batch.Results) != 1 || batch.Results[0].Status != GroupShadowStatusCompiled {
-			t.Fatalf("Reconcile() = %+v, %v", batch, err)
-		}
+		testkit.Requiref(t, !(err != nil || len(batch.Results) != 1 || batch.Results[0].Status != GroupShadowStatusCompiled), "Reconcile() = %+v, %v", batch, err)
 		return batch.Results[0]
 	}
 
 	first := compile(firstIntent, firstInventory, time.Date(2026, 8, 4, 11, 0, 0, 0, time.UTC))
 	second := compile(secondIntent, secondInventory, time.Date(2026, 8, 5, 11, 0, 0, 0, time.UTC))
-	if first.BundleGeneration != second.BundleGeneration || first.InputDigest != second.InputDigest {
-		t.Fatalf("transport order/time changed candidate identity: first=%+v second=%+v", first, second)
-	}
+	testkit.Requiref(t, !(first.BundleGeneration != second.BundleGeneration || first.InputDigest != second.InputDigest), "transport order/time changed candidate identity: first=%+v second=%+v", first, second)
 }
 
 func TestGroupShadowCompilerDoesNotRematerializeForHeartbeatOnlyInventory(t *testing.T) {
@@ -330,13 +297,9 @@ func TestGroupShadowCompilerDoesNotRematerializeForHeartbeatOnlyInventory(t *tes
 	compiler := GroupShadowCompiler{Inventory: reader, Ledger: ledger, Now: func() time.Time { return now }}
 
 	first, err := compiler.Reconcile(context.Background(), routeIntentFixture(), []string{groupID})
-	if err != nil || first.Succeeded != 1 {
-		t.Fatalf("initial Reconcile() = %+v, %v", first, err)
-	}
+	testkit.Requiref(t, !(err != nil || first.Succeeded != 1), "initial Reconcile() = %+v, %v", first, err)
 	initial := ledger.History(groupID)
-	if len(initial) != 1 || initial[0].Bundle == nil || len(initial[0].Bundle.Routes) == 0 {
-		t.Fatalf("initial candidate = %+v", initial)
-	}
+	testkit.Requiref(t, !(len(initial) != 1 || initial[0].Bundle == nil || len(initial[0].Bundle.Routes) == 0), "initial candidate = %+v", initial)
 
 	heartbeat := reader.snapshots[groupID]
 	heartbeat.Sequence++
@@ -345,9 +308,7 @@ func TestGroupShadowCompilerDoesNotRematerializeForHeartbeatOnlyInventory(t *tes
 	reader.snapshots[groupID] = heartbeat
 	now = now.Add(30 * time.Second)
 	second, err := compiler.Reconcile(context.Background(), routeIntentFixture(), []string{groupID})
-	if err != nil || second.Succeeded != 1 || second.Results[0].LedgerSequence != first.Results[0].LedgerSequence {
-		t.Fatalf("heartbeat-only Reconcile() = %+v, %v", second, err)
-	}
+	testkit.Requiref(t, !(err != nil || second.Succeeded != 1 || second.Results[0].LedgerSequence != first.Results[0].LedgerSequence), "heartbeat-only Reconcile() = %+v, %v", second, err)
 	if history := ledger.History(groupID); len(history) != 1 || history[0].BundleGeneration != initial[0].BundleGeneration ||
 		history[0].Bundle.Routes[0].DecisionID != initial[0].Bundle.Routes[0].DecisionID {
 		t.Fatalf("heartbeat-only inventory rematerialized candidate: %+v", history)
@@ -360,9 +321,7 @@ func TestGroupShadowCompilerDoesNotRematerializeForHeartbeatOnlyInventory(t *tes
 	reader.snapshots[groupID] = epochChange
 	now = now.Add(30 * time.Second)
 	third, err := compiler.Reconcile(context.Background(), routeIntentFixture(), []string{groupID})
-	if err != nil || third.Succeeded != 1 || third.Results[0].LedgerSequence != 2 || third.Results[0].BundleGeneration == first.Results[0].BundleGeneration {
-		t.Fatalf("epoch-changing Reconcile() = %+v, %v", third, err)
-	}
+	testkit.Requiref(t, !(err != nil || third.Succeeded != 1 || third.Results[0].LedgerSequence != 2 || third.Results[0].BundleGeneration == first.Results[0].BundleGeneration), "epoch-changing Reconcile() = %+v, %v", third, err)
 }
 
 func TestGroupShadowCompilerRetainsRoutesDuringTrafficExclusion(t *testing.T) {
@@ -382,24 +341,16 @@ func TestGroupShadowCompilerRetainsRoutesDuringTrafficExclusion(t *testing.T) {
 		Ledger: ledger,
 	}
 	batch, err := compiler.Reconcile(context.Background(), intent, []string{groupID})
-	if err != nil || batch.Succeeded != 1 || len(batch.Results) != 1 {
-		t.Fatalf("Reconcile() = %+v, %v", batch, err)
-	}
+	testkit.Requiref(t, !(err != nil || batch.Succeeded != 1 || len(batch.Results) != 1), "Reconcile() = %+v, %v", batch, err)
 	history := ledger.History(groupID)
-	if len(history) != 1 || history[0].Bundle == nil {
-		t.Fatalf("expected compiled route bundle, got %+v", history)
-	}
+	testkit.Requiref(t, !(len(history) != 1 || history[0].Bundle == nil), "expected compiled route bundle, got %+v", history)
 	bundle := history[0].Bundle
 	if len(bundle.Routes) != 1 {
 		t.Fatalf("traffic exclusion removed the active route: %+v", bundle.Routes)
 	}
 	route := bundle.Routes[0]
-	if route.Hostname != "all.example.test" || route.Status != model.EdgeRouteStatusActive || !routeHasUpstream(route) {
-		t.Fatalf("traffic exclusion changed serving route material: %+v", route)
-	}
-	if route.HealthyEdgeNodeCount != 1 || len(route.ExcludedEdgeIDs) != 1 || len(route.ExcludedEdgeGroupIDs) != 1 {
-		t.Fatalf("traffic drain metadata or healthy inventory was lost: %+v", route)
-	}
+	testkit.Requiref(t, !(route.Hostname != "all.example.test" || route.Status != model.EdgeRouteStatusActive || !routeHasUpstream(route)), "traffic exclusion changed serving route material: %+v", route)
+	testkit.Requiref(t, !(route.HealthyEdgeNodeCount != 1 || len(route.ExcludedEdgeIDs) != 1 || len(route.ExcludedEdgeGroupIDs) != 1), "traffic drain metadata or healthy inventory was lost: %+v", route)
 	if len(bundle.TLSAllowlist) != 1 || bundle.TLSAllowlist[0].Hostname != route.Hostname {
 		t.Fatalf("traffic exclusion removed TLS readiness for retained route: %+v", bundle.TLSAllowlist)
 	}
@@ -420,13 +371,9 @@ func TestMemoryGroupShadowLedgerRejectsCASAndLKGForgery(t *testing.T) {
 		},
 	}
 	batch, err := compiler.Reconcile(context.Background(), routeIntentFixture(), []string{groupID})
-	if err != nil || batch.Succeeded != 1 {
-		t.Fatalf("initial Reconcile() = %+v, %v", batch, err)
-	}
+	testkit.Requiref(t, !(err != nil || batch.Succeeded != 1), "initial Reconcile() = %+v, %v", batch, err)
 	head, exists, err := ledger.Head(context.Background(), groupID)
-	if err != nil || !exists || head.Sequence != 1 || head.Bundle == nil {
-		t.Fatalf("initial ledger head = %+v, exists=%v, err=%v", head, exists, err)
-	}
+	testkit.Requiref(t, !(err != nil || !exists || head.Sequence != 1 || head.Bundle == nil), "initial ledger head = %+v, exists=%v, err=%v", head, exists, err)
 	lastSuccess := head.BundleGeneration
 
 	stale := GroupShadowLedgerEntry{
@@ -445,15 +392,11 @@ func TestMemoryGroupShadowLedgerRejectsCASAndLKGForgery(t *testing.T) {
 		t.Fatalf("forged LKG rollback error = %v", err)
 	}
 	after, exists, err := ledger.Head(context.Background(), groupID)
-	if err != nil || !exists || after.Sequence != 1 || after.BundleGeneration != lastSuccess || after.LastSuccessfulBundleGeneration != lastSuccess {
-		t.Fatalf("rejected writes changed ledger head: %+v, exists=%v, err=%v", after, exists, err)
-	}
+	testkit.Requiref(t, !(err != nil || !exists || after.Sequence != 1 || after.BundleGeneration != lastSuccess || after.LastSuccessfulBundleGeneration != lastSuccess), "rejected writes changed ledger head: %+v, exists=%v, err=%v", after, exists, err)
 
 	head.Bundle.Routes[0].Hostname = "forged.example.test"
 	defensive, _, _ := ledger.Head(context.Background(), groupID)
-	if defensive.Bundle == nil || defensive.Bundle.Routes[0].Hostname == "forged.example.test" {
-		t.Fatalf("ledger head exposed mutable bundle alias: %+v", defensive)
-	}
+	testkit.Requiref(t, !(defensive.Bundle == nil || defensive.Bundle.Routes[0].Hostname == "forged.example.test"), "ledger head exposed mutable bundle alias: %+v", defensive)
 }
 
 func TestGroupShadowCompilerRejectsInvalidGlobalIntentWithoutLedgerWrites(t *testing.T) {

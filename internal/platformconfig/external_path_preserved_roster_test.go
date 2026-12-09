@@ -1,6 +1,7 @@
 package platformconfig
 
 import (
+	"fugue/internal/testkit"
 	"reflect"
 	"slices"
 	"testing"
@@ -29,9 +30,7 @@ func ExternalWithheldRosterFixtureForTest(t *testing.T) (HostedAddressSource, Ho
 	stage, capture, err := CompileHostedPathWithCapture(edit, source)
 	mustNoErr(t, err)
 	offers, err := BuildHostedScopeProposals(source, stage, capture)
-	if err != nil || len(offers) != 1 {
-		t.Fatalf("cannot offer a path on a selected three-address record with two eligible endpoints: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || len(offers) != 1), "cannot offer a path on a selected three-address record with two eligible endpoints: %v", err)
 	return source, offers[0]
 }
 
@@ -41,25 +40,17 @@ func TestExternalPathReplaysOnAlreadyWithheldSignedRoster(t *testing.T) {
 	stage, capture, err := CompileHostedPathWithCapture(edit, source)
 	mustNoErr(t, err)
 	offers, err := BuildHostedScopeProposals(source, stage, capture)
-	if err != nil || len(offers) != 1 {
-		t.Fatalf("cannot offer a path on a selected three-address record with two eligible endpoints: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || len(offers) != 1), "cannot offer a path on a selected three-address record with two eligible endpoints: %v", err)
 	p := offers[0]
-	if len(p.Physical) != 3 || len(p.Eligible) != 2 || !p.ExternalPath.PredecessorWithheld() || !slices.Equal(p.ExternalPath.Held, []HostedAddressHold{held}) || !reflect.DeepEqual(declared, p.Records) {
-		t.Fatalf("offer lost its selected declaration or veto: %+v", p)
-	}
+	testkit.Requiref(t, !(len(p.Physical) != 3 || len(p.Eligible) != 2 || !p.ExternalPath.PredecessorWithheld() || !slices.Equal(p.ExternalPath.Held, []HostedAddressHold{held}) || !reflect.DeepEqual(declared, p.Records)), "offer lost its selected declaration or veto: %+v", p)
 	view := source.Prior
 	for _, phase := range []string{"prepare", "forward", "withdraw"} {
 		out, err := ComposeHostedDNSPhase(view, p, phase)
 		mustNoErr(t, err)
-		if !slices.Equal(out.Withheld, []HostedAddressHold{held}) || !reflect.DeepEqual(out.Views, source.Prior.QueryViews) || !reflect.DeepEqual(view.Records, declared) {
-			t.Fatalf("%s changed the physical declaration or selector", phase)
-		}
+		testkit.Requiref(t, !(!slices.Equal(out.Withheld, []HostedAddressHold{held}) || !reflect.DeepEqual(out.Views, source.Prior.QueryViews) || !reflect.DeepEqual(view.Records, declared)), "%s changed the physical declaration or selector", phase)
 		for _, row := range out.Plan.Records {
 			for _, target := range row.Targets {
-				if target.Address == held.Address {
-					t.Fatalf("%s offered a held address", phase)
-				}
+				testkit.Requiref(t, target.Address != held.Address, "%s offered a held address", phase)
 			}
 		}
 		view.ReadinessPlan, view.QueryViews, view.Policy.DNSAnswerRules = &out.Plan, out.Views, out.Rules

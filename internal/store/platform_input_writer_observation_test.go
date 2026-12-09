@@ -16,6 +16,7 @@ import (
 
 	"fugue/internal/platformconfig"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -72,18 +73,14 @@ func TestCompilerInputOuterWriterObservesQueueAndCommitOutcomes(t *testing.T) {
 			before := compilerInputWriterStats.snapshot()
 			priorDiagnostic := compilerInputWriterStats.diagnosticSnapshot()
 			err = s.pgEnsureChunkedInput(t.Context(), snapshot, digest)
-			if (err == nil) != (scenario == "success") {
-				t.Fatalf("scenario %s: %v", scenario, err)
-			}
+			testkit.Requiref(t, (err == nil) == (scenario == "success"), "scenario %s: %v", scenario, err)
 			after := compilerInputWriterStats.snapshot()
 			for _, key := range []string{"attempts", "in_flight", "successful_returns", "deadline_failures", "canceled_failures", "other_failures"} {
 				var delta uint64
 				if key == "attempts" || key == want {
 					delta = 1
 				}
-				if after[key].(uint64) != before[key].(uint64)+delta {
-					t.Fatalf("%s: before=%v after=%v", key, before, after)
-				}
+				testkit.Requiref(t, after[key].(uint64) == before[key].(uint64)+delta, "%s: before=%v after=%v", key, before, after)
 			}
 			observation, err := s.StorageObservation(t.Context(), "")
 			mustNoErr(t, err)
@@ -92,26 +89,18 @@ func TestCompilerInputOuterWriterObservesQueueAndCommitOutcomes(t *testing.T) {
 			}
 			diagnostic := observation.(map[string]any)["compiler_input_writer_diagnostic"].(map[string]any)
 			if scenario == "success" {
-				if !reflect.DeepEqual(priorDiagnostic["last_failure"], diagnostic["last_failure"]) {
-					t.Fatal("a successful return erased the last failure")
-				}
+				testkit.Require(t, reflect.DeepEqual(priorDiagnostic["last_failure"], diagnostic["last_failure"]), "a successful return erased the last failure")
 			} else {
 				failure := diagnostic["last_failure"].(compilerInputWriterFailure)
 				wantPhase := map[string]string{"begin": "begin_tx", "queue-canceled": "writer_barrier", "queue-deadline": "writer_barrier", "persist": "persist_verify", "commit": "commit"}[scenario]
-				if failure.Phase != wantPhase || failure.WriterStateAtFailure != "active_with_deadline" {
-					t.Fatal("failure phase or pre-cleanup context was lost", failure)
-				}
+				testkit.Require(t, !(failure.Phase != wantPhase || failure.WriterStateAtFailure != "active_with_deadline"), "failure phase or pre-cleanup context was lost", failure)
 				wantSource := map[string]string{"queue-canceled": "canceled_unattributed", "queue-deadline": "deadline_unattributed"}[scenario]
 				if wantSource == "" {
 					wantSource = "non_deadline_failure"
 				}
-				if failure.DeadlineSource != wantSource {
-					t.Fatal("driver errors must not be attributed to our deferred cancel", failure)
-				}
-				if (failure.WriterBudgetAfterBeginMS >= 0) != (scenario != "begin") ||
-					(failure.WriterBudgetAfterBarrierMS >= 0) != (scenario == "persist" || scenario == "commit") {
-					t.Fatal("an unreached checkpoint was reported as observed", failure)
-				}
+				testkit.Require(t, failure.DeadlineSource == wantSource, "driver errors must not be attributed to our deferred cancel", failure)
+				testkit.Require(t, !((failure.WriterBudgetAfterBeginMS >= 0) != (scenario != "begin") ||
+					(failure.WriterBudgetAfterBarrierMS >= 0) != (scenario == "persist" || scenario == "commit")), "an unreached checkpoint was reported as observed", failure)
 			}
 			mustNoErr(t, mock.ExpectationsWereMet())
 		})
@@ -161,30 +150,22 @@ func TestCompilerInputWriterDiagnosticDeadlineOwnership(t *testing.T) {
 			cancelWriter()
 			attempt.finish(resultErr)
 			failure := recorder.diagnosticSnapshot()["last_failure"].(compilerInputWriterFailure)
-			if failure.DeadlineSource != want || failure.Phase != "writer_barrier" {
-				t.Fatal(failure)
-			}
-			if scenario == "database-cancel" && failure.WriterStateAtFailure != "active_with_deadline" {
-				t.Fatal("post-return cleanup changed the failed operation's context", failure)
-			}
+			testkit.Require(t, !(failure.DeadlineSource != want || failure.Phase != "writer_barrier"), failure)
+			testkit.Require(t, !(scenario == "database-cancel" && failure.WriterStateAtFailure != "active_with_deadline"), "post-return cleanup changed the failed operation's context", failure)
 		})
 	}
 }
 
 func TestCompilerInputWriterDiagnosticIsBoundedAndIndependentOfV1Counters(t *testing.T) {
 	var recorder compilerInputWriterRecorder
-	if recorder.diagnosticSnapshot()["last_failure"] != nil {
-		t.Fatal("empty recorder invented a failure")
-	}
+	testkit.Require(t, recorder.diagnosticSnapshot()["last_failure"] == nil, "empty recorder invented a failure")
 	wantKeys := []string{"schema", "attempts", "in_flight", "successful_returns", "deadline_failures", "canceled_failures", "other_failures"}
 	for range 100 {
 		attempt := recorder.beginObserved(context.Background())
 		attempt.finish(errors.New(strings.Repeat("private content must never be retained", 1000)))
 	}
 	counters := recorder.snapshot()
-	if len(counters) != len(wantKeys) || counters["schema"] != "fugue.compiler-input-writer.observation.v1" {
-		t.Fatal("the strict v1 counter schema changed", counters)
-	}
+	testkit.Require(t, !(len(counters) != len(wantKeys) || counters["schema"] != "fugue.compiler-input-writer.observation.v1"), "the strict v1 counter schema changed", counters)
 	for _, key := range wantKeys {
 		if _, ok := counters[key]; !ok {
 			t.Fatal("v1 field missing", key)
@@ -192,9 +173,7 @@ func TestCompilerInputWriterDiagnosticIsBoundedAndIndependentOfV1Counters(t *tes
 	}
 	diagnostic := recorder.diagnosticSnapshot()
 	failure := diagnostic["last_failure"].(compilerInputWriterFailure)
-	if len(failure.PhaseMS) != int(compilerInputWriterPhaseCount) || failure.WriterBudgetEntryMS != -1 || failure.WriterStateAtFailure != "unavailable" {
-		t.Fatal(failure)
-	}
+	testkit.Require(t, !(len(failure.PhaseMS) != int(compilerInputWriterPhaseCount) || failure.WriterBudgetEntryMS != -1 || failure.WriterStateAtFailure != "unavailable"), failure)
 	failure.PhaseMS["untrusted"] = 42
 	encoded, err := json.Marshal(recorder.diagnosticSnapshot())
 	if err != nil || len(encoded) > 2048 || strings.Contains(string(encoded), "private") || strings.Contains(string(encoded), "untrusted") {
@@ -202,9 +181,7 @@ func TestCompilerInputWriterDiagnosticIsBoundedAndIndependentOfV1Counters(t *tes
 	}
 	before := recorder.diagnosticSnapshot()
 	recorder.begin()(nil)
-	if !reflect.DeepEqual(before["last_failure"], recorder.diagnosticSnapshot()["last_failure"]) {
-		t.Fatal("success erased failure evidence")
-	}
+	testkit.Require(t, reflect.DeepEqual(before["last_failure"], recorder.diagnosticSnapshot()["last_failure"]), "success erased failure evidence")
 }
 
 func TestCompilerInputWriterDiagnosticBeforeTransaction(t *testing.T) {
@@ -212,9 +189,7 @@ func TestCompilerInputWriterDiagnosticBeforeTransaction(t *testing.T) {
 		t.Fatal("invalid input succeeded")
 	}
 	failure := compilerInputWriterStats.diagnosticSnapshot()["last_failure"].(compilerInputWriterFailure)
-	if failure.Phase != "validate" || failure.WriterBudgetAfterBeginMS != -1 || failure.WriterBudgetAfterBarrierMS != -1 {
-		t.Fatal("early failure invented a transaction checkpoint", failure)
-	}
+	testkit.Require(t, !(failure.Phase != "validate" || failure.WriterBudgetAfterBeginMS != -1 || failure.WriterBudgetAfterBarrierMS != -1), "early failure invented a transaction checkpoint", failure)
 }
 
 func TestCompilerInputOuterWriterSnapshotAccountsForConcurrentInflight(t *testing.T) {
@@ -228,33 +203,25 @@ func TestCompilerInputOuterWriterSnapshotAccountsForConcurrentInflight(t *testin
 	}
 	ready.Wait()
 	before := r.snapshot()
-	if before["attempts"] != uint64(32) || before["in_flight"] != uint64(32) || before["canceled_failures"] != uint64(0) {
-		t.Fatal(before)
-	}
+	testkit.Require(t, !(before["attempts"] != uint64(32) || before["in_flight"] != uint64(32) || before["canceled_failures"] != uint64(0)), before)
 	close(release)
 	done.Wait()
 	after := r.snapshot()
-	if after["attempts"] != uint64(32) || after["in_flight"] != uint64(0) || after["canceled_failures"] != uint64(32) {
-		t.Fatal(after)
-	}
+	testkit.Require(t, !(after["attempts"] != uint64(32) || after["in_flight"] != uint64(0) || after["canceled_failures"] != uint64(32)), after)
 }
 
 func TestCompilerInputOuterWriterPanicIsNotASuccessfulReturn(t *testing.T) {
 	before := compilerInputWriterStats.snapshot()
 	func() {
 		defer func() {
-			if recover() == nil {
-				t.Fatal("expected the original nil-database panic to propagate")
-			}
+			testkit.Require(t, recover() != nil, "expected the original nil-database panic to propagate")
 		}()
 		// A panic must retain its original control flow and must not turn the
 		// named error's zero value into a successful-return observation.
 		_ = (&Store{}).pgEnsureChunkedInput(t.Context(), platformconfig.RuntimeSnapshot{}, "sha256:"+strings.Repeat("a", 64))
 	}()
 	after := compilerInputWriterStats.snapshot()
-	if after["attempts"].(uint64) != before["attempts"].(uint64)+1 ||
+	testkit.Requiref(t, !(after["attempts"].(uint64) != before["attempts"].(uint64)+1 ||
 		after["in_flight"] != before["in_flight"] || after["successful_returns"] != before["successful_returns"] ||
-		after["other_failures"].(uint64) != before["other_failures"].(uint64)+1 {
-		t.Fatalf("before=%v after=%v", before, after)
-	}
+		after["other_failures"].(uint64) != before["other_failures"].(uint64)+1), "before=%v after=%v", before, after)
 }

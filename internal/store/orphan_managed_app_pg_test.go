@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -176,8 +177,6 @@ ORDER BY b.created_at ASC, s.created_at ASC
 
 	adopted, already, err := s.AdoptOrphanManagedApp(snapshot)
 	mustNoErr(t, err)
-	if !already || adopted.ID != snapshot.ID || len(adopted.BackingServices) != 1 || len(adopted.Bindings) != 1 {
-		t.Fatalf("expected hydrated exact repeat to be idempotent, already=%v app=%+v", already, adopted)
-	}
+	testkit.Requiref(t, !(!already || adopted.ID != snapshot.ID || len(adopted.BackingServices) != 1 || len(adopted.Bindings) != 1), "expected hydrated exact repeat to be idempotent, already=%v app=%+v", already, adopted)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }

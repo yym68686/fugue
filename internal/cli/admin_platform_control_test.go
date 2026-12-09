@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestAdminPlatformControlCommands(t *testing.T) {
@@ -150,7 +151,5 @@ func TestReadActionSafetyRequestRejectsUnknownFields(t *testing.T) {
 	t.Parallel()
 
 	_, err := readActionSafetyRequest("-", strings.NewReader(`{"contract_id":"test","unknown":true}`))
-	if err == nil || !strings.Contains(err.Error(), "unknown field") {
-		t.Fatalf("expected strict JSON decode error, got %v", err)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "unknown field")), "expected strict JSON decode error, got %v", err)
 }

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestSurplusUnboundClaimRetentionPreservesServingPrimaryAndData(t *testing.T) {
@@ -102,9 +103,7 @@ func TestSurplusUnboundClaimRetentionPreservesServingPrimaryAndData(t *testing.T
 			}))
 			defer server.Close()
 			err := retainSurplusUnboundClaims(context.Background(), &kubeClient{baseURL: server.URL, client: server.Client()}, "tenant", managed, cluster, []kubePod{primary})
-			if err != nil || patched != (scenario == "surplus") {
-				t.Fatalf("patched=%v err=%v", patched, err)
-			}
+			testkit.Requiref(t, !(err != nil || patched != (scenario == "surplus")), "patched=%v err=%v", patched, err)
 		})
 	}
 }

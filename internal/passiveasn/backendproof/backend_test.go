@@ -9,6 +9,7 @@ import (
 	"fugue/internal/edgequality"
 	"fugue/internal/frontnetwork"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestFrontEvidenceBindsTheVerifiedPodAndFiltersAddressFamilies(t *testing.T) {
@@ -33,9 +34,7 @@ func TestFrontEvidenceBindsTheVerifiedPodAndFiltersAddressFamilies(t *testing.T)
 	other := front
 	other.Backend.PodUID = "pod-b"
 	replacement, _ := BindFrontBatch(batch, node, &other, now)
-	if len(replay) != 1 || replay[0].ID != first[0].ID || len(replacement) != 1 || replacement[0].ID == first[0].ID {
-		t.Fatal("stable sample key must deduplicate only within the same verified Pod")
-	}
+	testkit.Require(t, !(len(replay) != 1 || replay[0].ID != first[0].ID || len(replacement) != 1 || replacement[0].ID == first[0].ID), "stable sample key must deduplicate only within the same verified Pod")
 }
 
 func TestFrontEvidenceRejectsAnEntireInvalidBatch(t *testing.T) {
@@ -93,14 +92,10 @@ func TestDNSProofDoesNotTreatLoadedStateAsWireEvidence(t *testing.T) {
 		Publication: dnsserver.DNSDecisionPublicationState{Loaded: &loaded},
 		Receipts:    []dnsserver.DNSDecisionReceipt{{ProcessID: "dns-process", ObservedAt: now, AnswerPublication: &loaded}}}
 	got := ObserveDNS(snapshot, "uid-fixture", "global", now, now)
-	if got.Proof.Process != "dns-process" || got.Proof.PodUID != "uid-fixture" || got.Proof.ScopeKey != "global" ||
+	testkit.Require(t, !(got.Proof.Process != "dns-process" || got.Proof.PodUID != "uid-fixture" || got.Proof.ScopeKey != "global" ||
 		got.Proof.Publication != loaded || got.Proof.WireVerified || got.Proof.Verified ||
-		got.Answers != 0 || got.ECS != 0 || got.ASNHints != 0 {
-		t.Fatal("loaded release and an unverified receipt are not wire evidence")
-	}
+		got.Answers != 0 || got.ECS != 0 || got.ASNHints != 0), "loaded release and an unverified receipt are not wire evidence")
 	snapshot.Publication.ServingLKG = true
 	got = ObserveDNS(snapshot, "uid-fixture", "global", now, now)
-	if got.Proof.Publication.ArtifactID != "" {
-		t.Fatal("LKG fallback must not be represented as the active release")
-	}
+	testkit.Require(t, got.Proof.Publication.ArtifactID == "", "LKG fallback must not be represented as the active release")
 }

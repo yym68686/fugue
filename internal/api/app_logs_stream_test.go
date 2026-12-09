@@ -15,6 +15,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 
+	"fugue/internal/testkit"
 	appsv1 "k8s.io/api/apps/v1"
 )
 
@@ -26,9 +27,7 @@ func TestLogStreamResumeIsIndependentOfLiveCursor(t *testing.T) {
 	cursor.advance(source, at)
 	resume := cursor.resume(source)
 	cursor.advance(source, at)
-	if !resume.at.Equal(at) || resume.skip != 1 || cursor.resume(source).skip != 2 {
-		t.Fatalf("resume changed with the live cursor: %+v", resume)
-	}
+	testkit.Requiref(t, !(!resume.at.Equal(at) || resume.skip != 1 || cursor.resume(source).skip != 2), "resume changed with the live cursor: %+v", resume)
 }
 
 func TestRuntimeLogsStreamReturnsSSESnapshot(t *testing.T) {
@@ -64,9 +63,7 @@ func TestRuntimeLogsStreamReturnsSSESnapshot(t *testing.T) {
 	if len(events) != 5 {
 		t.Fatalf("expected 5 SSE events, got %d body=%s", len(events), recorder.Body.String())
 	}
-	if events[0].Event != "ready" || events[1].Event != "state" || events[2].Event != "log" || events[3].Event != "log" || events[4].Event != "end" {
-		t.Fatalf("unexpected event sequence: %+v", events)
-	}
+	testkit.Requiref(t, !(events[0].Event != "ready" || events[1].Event != "state" || events[2].Event != "log" || events[3].Event != "log" || events[4].Event != "end"), "unexpected event sequence: %+v", events)
 
 	var state runtimeLogStreamStateEvent
 	events[1].decode(t, &state)
@@ -77,18 +74,12 @@ func TestRuntimeLogsStreamReturnsSSESnapshot(t *testing.T) {
 	var first, second logStreamLogEvent
 	events[2].decode(t, &first)
 	events[3].decode(t, &second)
-	if first.Line != "first line" || second.Line != "second line" {
-		t.Fatalf("unexpected log lines: %+v %+v", first, second)
-	}
-	if first.Source.Pod != "demo-6b9c9d7d8f-abc12" || first.Source.Container != containerName {
-		t.Fatalf("unexpected log source: %+v", first.Source)
-	}
+	testkit.Requiref(t, !(first.Line != "first line" || second.Line != "second line"), "unexpected log lines: %+v %+v", first, second)
+	testkit.Requiref(t, !(first.Source.Pod != "demo-6b9c9d7d8f-abc12" || first.Source.Container != containerName), "unexpected log source: %+v", first.Source)
 
 	var end logStreamEndEvent
 	events[4].decode(t, &end)
-	if end.Reason != "snapshot_complete" {
-		t.Fatalf("expected snapshot_complete end reason, got %+v", end)
-	}
+	testkit.Requiref(t, end.Reason == "snapshot_complete", "expected snapshot_complete end reason, got %+v", end)
 	if _, err := parseLogStreamCursor(events[4].ID); err != nil {
 		t.Fatalf("expected final SSE id to be a valid cursor, got %q err=%v", events[4].ID, err)
 	}
@@ -123,9 +114,7 @@ func TestRuntimeLogsStreamTruncatesOversizedRecordAndContinues(t *testing.T) {
 	events := parseSSEEvents(t, recorder.Body.String())
 	logs := make([]logStreamLogEvent, 0, 2)
 	for _, event := range events {
-		if event.Event == "warning" {
-			t.Fatalf("expected oversized log record to be truncated as a log line, got warning event data=%s", event.Data)
-		}
+		testkit.Requiref(t, event.Event != "warning", "expected oversized log record to be truncated as a log line, got warning event data=%s", event.Data)
 		if event.Event != "log" {
 			continue
 		}
@@ -171,9 +160,7 @@ func TestRuntimeLogsStreamResumesFromLastEventID(t *testing.T) {
 	mustStatus(t, first, http.StatusOK)
 	firstEvents := parseSSEEvents(t, first.Body.String())
 	cursor := firstEvents[len(firstEvents)-1].ID
-	if cursor == "" {
-		t.Fatal("expected stream to emit an event id cursor")
-	}
+	testkit.Require(t, cursor != "", "expected stream to emit an event id cursor")
 
 	fake.setLogLines(namespace, "demo-6b9c9d7d8f-def34", containerName, false,
 		"2026-03-26T02:00:00Z line one",
@@ -192,9 +179,7 @@ func TestRuntimeLogsStreamResumesFromLastEventID(t *testing.T) {
 		logCount++
 		var payload logStreamLogEvent
 		event.decode(t, &payload)
-		if payload.Line != "line three" {
-			t.Fatalf("expected resumed stream to emit only the new line, got %+v", payload)
-		}
+		testkit.Requiref(t, payload.Line == "line three", "expected resumed stream to emit only the new line, got %+v", payload)
 	}
 	if logCount != 1 {
 		t.Fatalf("expected exactly one resumed log event, got %d body=%s", logCount, second.Body.String())
@@ -222,18 +207,12 @@ func TestDiscoverRuntimeLogSourcesCurrentOnlyUsesNewestOwnerGroup(t *testing.T) 
 
 	sources, pods, err := discoverRuntimeLogSources(context.Background(), fake, namespace, selector, "app", containerName, "", false, true)
 	mustNoErr(t, err)
-	if len(sources) != 1 || sources[0].Pod != "demo-new-def34" {
-		t.Fatalf("expected only newest owner group source, got %+v", sources)
-	}
-	if len(pods) != 1 || pods[0] != "demo-new-def34" {
-		t.Fatalf("expected current pod inventory to include only newest pod, got %+v", pods)
-	}
+	testkit.Requiref(t, !(len(sources) != 1 || sources[0].Pod != "demo-new-def34"), "expected only newest owner group source, got %+v", sources)
+	testkit.Requiref(t, !(len(pods) != 1 || pods[0] != "demo-new-def34"), "expected current pod inventory to include only newest pod, got %+v", pods)
 
 	allSources, _, err := discoverRuntimeLogSources(context.Background(), fake, namespace, selector, "app", containerName, "", false, false)
 	mustNoErr(t, err)
-	if len(allSources) != 2 {
-		t.Fatalf("expected non-current-only discovery to keep both pods, got %+v", allSources)
-	}
+	testkit.Requiref(t, len(allSources) == 2, "expected non-current-only discovery to keep both pods, got %+v", allSources)
 }
 
 func TestPruneInactiveLogSourcesCancelsDroppedSources(t *testing.T) {
@@ -248,12 +227,8 @@ func TestPruneInactiveLogSourcesCancelsDroppedSources(t *testing.T) {
 	}
 
 	pruneInactiveLogSources(active, []logStreamSourceSpec{newSource})
-	if !canceled[oldSource.ID()] {
-		t.Fatal("expected dropped source to be canceled")
-	}
-	if canceled[newSource.ID()] {
-		t.Fatal("expected retained source to stay active")
-	}
+	testkit.Require(t, canceled[oldSource.ID()], "expected dropped source to be canceled")
+	testkit.Require(t, !(canceled[newSource.ID()]), "expected retained source to stay active")
 	if _, ok := active[oldSource.ID()]; ok {
 		t.Fatal("expected dropped source to be removed from active map")
 	}
@@ -287,12 +262,8 @@ func TestRuntimeLogTargetUsesCNPGSelectorForManagedPostgres(t *testing.T) {
 	mustNoErr(t, err)
 
 	wantSelector := "cnpg.io/cluster=" + serviceName + ",app.kubernetes.io/managed-by=cloudnative-pg"
-	if selector != wantSelector {
-		t.Fatalf("expected selector %q, got %q", wantSelector, selector)
-	}
-	if containerName != "postgres" {
-		t.Fatalf("expected container name postgres, got %q", containerName)
-	}
+	testkit.Requiref(t, selector == wantSelector, "expected selector %q, got %q", wantSelector, selector)
+	testkit.Requiref(t, containerName == "postgres", "expected container name postgres, got %q", containerName)
 }
 
 func TestBuildLogsStreamEmitsStatusAndTerminalEnd(t *testing.T) {
@@ -321,9 +292,7 @@ func TestBuildLogsStreamEmitsStatusAndTerminalEnd(t *testing.T) {
 	mustNoErr(t, err)
 	claimed, found, err := s.ClaimNextPendingOperation()
 	mustNoErr(t, err)
-	if !found || claimed.ID != op.ID {
-		t.Fatalf("expected to claim operation %s, got %+v found=%t", op.ID, claimed, found)
-	}
+	testkit.Requiref(t, !(!found || claimed.ID != op.ID), "expected to claim operation %s, got %+v found=%t", op.ID, claimed, found)
 	op, err = s.CompleteManagedOperation(op.ID, "/tmp/demo.yaml", "build finished")
 	mustNoErr(t, err)
 
@@ -345,30 +314,20 @@ func TestBuildLogsStreamEmitsStatusAndTerminalEnd(t *testing.T) {
 	if len(events) != 4 {
 		t.Fatalf("expected 4 SSE events, got %d body=%s", len(events), recorder.Body.String())
 	}
-	if events[0].Event != "ready" || events[1].Event != "status" || events[2].Event != "log" || events[3].Event != "end" {
-		t.Fatalf("unexpected event sequence: %+v", events)
-	}
+	testkit.Requiref(t, !(events[0].Event != "ready" || events[1].Event != "status" || events[2].Event != "log" || events[3].Event != "end"), "unexpected event sequence: %+v", events)
 
 	var status buildLogStreamStatusEvent
 	events[1].decode(t, &status)
-	if status.OperationID != op.ID || status.OperationStatus != model.OperationStatusCompleted {
-		t.Fatalf("unexpected build status payload: %+v", status)
-	}
-	if status.JobName != jobName || status.BuildStrategy != model.AppBuildStrategyNixpacks {
-		t.Fatalf("unexpected build metadata in status: %+v", status)
-	}
+	testkit.Requiref(t, !(status.OperationID != op.ID || status.OperationStatus != model.OperationStatusCompleted), "unexpected build status payload: %+v", status)
+	testkit.Requiref(t, !(status.JobName != jobName || status.BuildStrategy != model.AppBuildStrategyNixpacks), "unexpected build metadata in status: %+v", status)
 
 	var logEvent logStreamLogEvent
 	events[2].decode(t, &logEvent)
-	if logEvent.Line != "build step" {
-		t.Fatalf("expected streamed build log, got %+v", logEvent)
-	}
+	testkit.Requiref(t, logEvent.Line == "build step", "expected streamed build log, got %+v", logEvent)
 
 	var end logStreamEndEvent
 	events[3].decode(t, &end)
-	if end.Reason != "operation_completed" || end.OperationStatus != model.OperationStatusCompleted {
-		t.Fatalf("unexpected end event: %+v", end)
-	}
+	testkit.Requiref(t, !(end.Reason != "operation_completed" || end.OperationStatus != model.OperationStatusCompleted), "unexpected end event: %+v", end)
 }
 
 type fakeAppLogsClient struct {

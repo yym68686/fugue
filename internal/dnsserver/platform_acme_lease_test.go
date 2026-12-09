@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -50,9 +51,7 @@ func TestPlatformACMELeaseRejectsInvalidOrReplayedSignatures(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			lease := original
 			test.edit(&lease)
-			if decodePlatformACMELease(sign(lease, platformACMELeasePurpose, false), key, original.Zone, now) != nil {
-				t.Fatal("invalid signed lease admitted")
-			}
+			testkit.Require(t, decodePlatformACMELease(sign(lease, platformACMELeasePurpose, false), key, original.Zone, now) == nil, "invalid signed lease admitted")
 		})
 	}
 	for _, raw := range [][]byte{
@@ -64,9 +63,7 @@ func TestPlatformACMELeaseRejectsInvalidOrReplayedSignatures(t *testing.T) {
 		}{original, "A"}, platformACMELeasePurpose, false),
 		append(sign(original, platformACMELeasePurpose, false), []byte(" {}")...),
 	} {
-		if decodePlatformACMELease(raw, key, original.Zone, now) != nil {
-			t.Fatal("unexpected signed or trailing content admitted")
-		}
+		testkit.Require(t, decodePlatformACMELease(raw, key, original.Zone, now) == nil, "unexpected signed or trailing content admitted")
 	}
 }
 
@@ -93,23 +90,15 @@ func TestPlatformACMELeaseAffectsOnlyExactTXTUnderPersistedAuthority(t *testing.
 	query := func(host string, kind uint16) *dns.Msg { return new(dns.Msg).SetQuestion(host, kind) }
 	txt := query(strings.ToUpper(name), dns.TypeTXT)
 	req := query("target.example.test.", dns.TypeA)
-	if st.answer(req, "", now).Rcode != dns.RcodeServerFailure {
-		t.Fatal("fixture must reproduce failed business readiness")
-	}
+	testkit.Require(t, st.answer(req, "", now).Rcode == dns.RcodeServerFailure, "fixture must reproduce failed business readiness")
 	overlay := s.withPlatformACMELease(st, txt, now)
 	capture := &dnsDecisionCapture{input: dnsDecisionReplay{Version: DNSDecisionSchema}}
 	reply := overlay.answerObserved(txt, "", now, capture)
-	if overlay == st || !reply.Authoritative || reply.Rcode != dns.RcodeSuccess || len(reply.Answer) != 1 {
-		t.Fatalf("exact TXT not answered: %s", reply)
-	}
+	testkit.Requiref(t, !(overlay == st || !reply.Authoritative || reply.Rcode != dns.RcodeSuccess || len(reply.Answer) != 1), "exact TXT not answered: %s", reply)
 	answer := reply.Answer[0].(*dns.TXT)
-	if answer.Txt[0] != lease.Values[0] || answer.Hdr.Ttl > 10 || len(st.answer(txt, "", now).Answer) != 0 {
-		t.Fatal("TXT mismatch, unsigned checkpoint mutated, or TTL outlives checkpoint")
-	}
-	if len(capture.input.Stages) != 1 || len(capture.input.Stages[0].Entries) != 1 ||
-		capture.input.Stages[0].Entries[0].Record.Values[0] != lease.Values[0] {
-		t.Fatal("wire answer missing from decision replay input")
-	}
+	testkit.Require(t, !(answer.Txt[0] != lease.Values[0] || answer.Hdr.Ttl > 10 || len(st.answer(txt, "", now).Answer) != 0), "TXT mismatch, unsigned checkpoint mutated, or TTL outlives checkpoint")
+	testkit.Require(t, !(len(capture.input.Stages) != 1 || len(capture.input.Stages[0].Entries) != 1 ||
+		capture.input.Stages[0].Entries[0].Record.Values[0] != lease.Values[0]), "wire answer missing from decision replay input")
 	if got, err := ReplayDNSDecision(captureDecision(t, overlay, txt, "", now)); err != nil || !got.Matched {
 		t.Fatalf("independent TXT decision did not replay: %+v %v", got, err)
 	}
@@ -119,9 +108,7 @@ func TestPlatformACMELeaseAffectsOnlyExactTXTUnderPersistedAuthority(t *testing.
 	foreign.Question[0].Qclass = dns.ClassCHAOS
 	for _, q := range []*dns.Msg{req, query(name, dns.TypeA), query(name, dns.TypeAAAA),
 		query(name, dns.TypeANY), query(name, dns.TypeCNAME), query("other.example.test.", dns.TypeTXT), update, foreign} {
-		if s.withPlatformACMELease(st, q, now) != st {
-			t.Fatalf("unexpected overlay for %s", q)
-		}
+		testkit.Requiref(t, s.withPlatformACMELease(st, q, now) == st, "unexpected overlay for %s", q)
 	}
 	for _, changed := range []func(*dnsServingState){
 		func(c *dnsServingState) { c.hostedBlocked = true },
@@ -134,18 +121,12 @@ func TestPlatformACMELeaseAffectsOnlyExactTXTUnderPersistedAuthority(t *testing.
 	} {
 		c := *st
 		changed(&c)
-		if s.withPlatformACMELease(&c, txt, now) != &c {
-			t.Fatal("lease changed an unrelated, unverified or conflicting predecessor")
-		}
+		testkit.Require(t, s.withPlatformACMELease(&c, txt, now) == &c, "lease changed an unrelated, unverified or conflicting predecessor")
 	}
-	if s.withPlatformACMELease(st, txt, now.Add(10*time.Second)) != st {
-		t.Fatal("lease outlived the positive checkpoint")
-	}
+	testkit.Require(t, s.withPlatformACMELease(st, txt, now.Add(10*time.Second)) == st, "lease outlived the positive checkpoint")
 	z := st.zones[lease.Zone]
 	z.records[normalizeName(name)] = []dnsServingRecord{{record: model.EdgeDNSRecord{
 		Name: normalizeName(name), Type: "CNAME", Values: []string{"other.example.test"}, TTL: 60,
 	}}}
-	if s.withPlatformACMELease(st, txt, now) != st {
-		t.Fatal("lease superseded an explicit signed alias")
-	}
+	testkit.Require(t, s.withPlatformACMELease(st, txt, now) == st, "lease superseded an explicit signed alias")
 }

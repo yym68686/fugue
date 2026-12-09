@@ -7,6 +7,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformsafety"
 	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 	"net/url"
 	"os"
 	"reflect"
@@ -21,9 +22,7 @@ func TestPlatformRuntimeFactsFilteringPostgres(t *testing.T) {
 		t.Skip("disposable PostgreSQL not configured")
 	}
 	u, err := url.Parse(dsn)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("disposable loopback PostgreSQL required")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "disposable loopback PostgreSQL required")
 	testPlatformRuntimeFactsFiltering(t, dsn)
 }
 
@@ -127,16 +126,12 @@ func testPlatformRuntimeFactsFiltering(t *testing.T, dsn string) {
 			}
 			for i := range got {
 				got[i].CreatedAt = got[i].CreatedAt.UTC()
-				if got[i].EventHash != "" && platformsafety.VerifyTamperEvidentAuditEvent(got[i], keys) != nil {
-					t.Fatal("signature lost during projection")
-				}
+				testkit.Require(t, !(got[i].EventHash != "" && platformsafety.VerifyTamperEvidentAuditEvent(got[i], keys) != nil), "signature lost during projection")
 				if len(got[i].Metadata) == 0 {
 					got[i].Metadata = nil
 				}
 			}
-			if !reflect.DeepEqual(got, want) {
-				t.Fatalf("fact mismatch\ngot=%+v\nwant=%+v", got, want)
-			}
+			testkit.Requiref(t, reflect.DeepEqual(got, want), "fact mismatch\ngot=%+v\nwant=%+v", got, want)
 		})
 	}
 	canceled, cancel := context.WithCancel(ctx)
@@ -155,7 +150,5 @@ func testPlatformRuntimeFactsFiltering(t *testing.T, dsn string) {
 	stored, err = scanAuditEvent(s.db.QueryRow(`SELECT id,tenant_id,actor_type,actor_id,action,target_type,target_id,metadata_json,chain_id,chain_sequence,previous_hash,event_hash,provenance_json,created_at FROM fugue_audit_events WHERE id=$1`, signed.ID))
 
 	stored.CreatedAt = stored.CreatedAt.UTC()
-	if err != nil || !reflect.DeepEqual(stored, signed) {
-		t.Fatal("query rewrote signed event", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(stored, signed)), "query rewrote signed event", err)
 }

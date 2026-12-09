@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestAutomationShadowDueWindowsAreStableAndBounded(t *testing.T) {
@@ -15,9 +16,7 @@ func TestAutomationShadowDueWindowsAreStableAndBounded(t *testing.T) {
 	window := 2 * time.Minute
 	now := time.Date(2026, 7, 29, 4, 0, 7, 0, time.UTC)
 	first, skipped := automationShadowDueWindowEnds(time.Time{}, now, window)
-	if skipped != 0 || len(first) != 1 {
-		t.Fatalf("unexpected initial due windows=%v skipped=%d", first, skipped)
-	}
+	testkit.Requiref(t, !(skipped != 0 || len(first) != 1), "unexpected initial due windows=%v skipped=%d", first, skipped)
 	if repeated, skipped := automationShadowDueWindowEnds(first[0], now, window); len(repeated) != 0 || skipped != 0 {
 		t.Fatalf("same completed window repeated: windows=%v skipped=%d", repeated, skipped)
 	}
@@ -68,7 +67,5 @@ func TestAutomationShadowPolicyBatchRotatesWithoutStarvation(t *testing.T) {
 	if len(seen) != len(policies) {
 		t.Fatalf("rotating policy batches starved inventory: seen=%d want=%d", len(seen), len(policies))
 	}
-	if reflect.DeepEqual(first, second) {
-		t.Fatal("consecutive policy batches did not rotate")
-	}
+	testkit.Require(t, !reflect.DeepEqual(first, second), "consecutive policy batches did not rotate")
 }

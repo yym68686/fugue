@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/store/contract"
+	"fugue/internal/testkit"
 )
 
 func TestHostPlanPreservesDomainOwnerAndUnrelatedRoutes(t *testing.T) {
@@ -25,12 +26,8 @@ func TestHostPlanPreservesDomainOwnerAndUnrelatedRoutes(t *testing.T) {
 	}
 	edit := model.ProjectHostRouteEdit{Hostname: host, Paths: map[string]string{"/api": "api"}}
 	plan, next, changed, err := Build(base, edit)
-	if err != nil || !changed || plan.After["/"] != "owner" || plan.After["/api"] != "api" {
-		t.Fatalf("unexpected plan: %+v, changed=%t, err=%v", plan, changed, err)
-	}
-	if len(base.Table.Entrypoints) != 1 || len(next.Entrypoints) != 2 || next.Entrypoints[0].Domain != "other.example.test" || next.Entrypoints[0].Routes[0].PathPrefix != "/other" {
-		t.Fatalf("updated the original or another hostname: %+v", next)
-	}
+	testkit.Requiref(t, !(err != nil || !changed || plan.After["/"] != "owner" || plan.After["/api"] != "api"), "unexpected plan: %+v, changed=%t, err=%v", plan, changed, err)
+	testkit.Requiref(t, !(len(base.Table.Entrypoints) != 1 || len(next.Entrypoints) != 2 || next.Entrypoints[0].Domain != "other.example.test" || next.Entrypoints[0].Routes[0].PathPrefix != "/other"), "updated the original or another hostname: %+v", next)
 	edit.Paths = map[string]string{"/": "api"}
 	if _, _, _, err := Build(base, edit); !errors.Is(err, ErrOwnerPath) {
 		t.Fatalf("expected the last owner route to be protected, got %v", err)

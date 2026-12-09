@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -21,21 +22,15 @@ func pressureFixture(resource string) ([]byte, error) {
 
 func TestLinuxPressureUnitsAndRequiredRecords(t *testing.T) {
 	body, err := renderLinuxPressure(pressureFixture)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	for _, expected := range []string{
 		`fugue_host_pressure_stall_seconds_total{resource="cpu",scope="some"} 4383724.358733`,
 		`fugue_host_pressure_stall_ratio{resource="cpu",scope="some",window_seconds="10"} 0.855400`,
 		`fugue_host_pressure_stall_ratio{resource="memory",scope="full",window_seconds="300"} 0.000000`,
 	} {
-		if !strings.Contains(string(body), expected+"\n") {
-			t.Errorf("missing %s", expected)
-		}
+		testkit.Checkf(t, strings.Contains(string(body), expected+"\n"), "missing %s", expected)
 	}
-	if strings.Contains(string(body), `resource="cpu",scope="full"`) {
-		t.Fatal("invented a CPU full sample on an older kernel")
-	}
+	testkit.Require(t, !strings.Contains(string(body), `resource="cpu",scope="full"`), "invented a CPU full sample on an older kernel")
 	for _, bad := range []string{"", pressureSome, pressureSome + pressureSome, strings.Repeat("x", 1025),
 		strings.Replace(pressureSome, "85.54", "NaN", 1) + pressureFull,
 		strings.Replace(pressureSome, "85.54", "101", 1) + pressureFull,
@@ -46,9 +41,7 @@ func TestLinuxPressureUnitsAndRequiredRecords(t *testing.T) {
 			}
 			return pressureFixture(resource)
 		})
-		if err == nil || len(body) != 0 {
-			t.Errorf("accepted incomplete or invalid pressure report: %q", bad)
-		}
+		testkit.Checkf(t, !(err == nil || len(body) != 0), "accepted incomplete or invalid pressure report: %q", bad)
 	}
 }
 
@@ -82,8 +75,6 @@ func TestHostPressureIsSeparateFromBusyEtcdAndUsesExactRoute(t *testing.T) {
 	} {
 		w := httptest.NewRecorder()
 		relay.ServeHTTP(w, httptest.NewRequest(request.verb, request.path, nil))
-		if w.Code != request.want || (w.Code == 200 && (!strings.Contains(w.Body.String(), "fugue_host_pressure_stall_ratio") || w.Header().Get("Cache-Control") != "no-store")) {
-			t.Fatalf("%s %s got HTTP %d, want %d", request.verb, request.path, w.Code, request.want)
-		}
+		testkit.Requiref(t, !(w.Code != request.want || (w.Code == 200 && (!strings.Contains(w.Body.String(), "fugue_host_pressure_stall_ratio") || w.Header().Get("Cache-Control") != "no-store"))), "%s %s got HTTP %d, want %d", request.verb, request.path, w.Code, request.want)
 	}
 }

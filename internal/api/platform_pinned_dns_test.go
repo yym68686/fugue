@@ -5,6 +5,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
+	"fugue/internal/testkit"
 	"reflect"
 	"testing"
 	"time"
@@ -33,18 +34,14 @@ func TestPinnedDNSMatchesMigratedDeclarationsAndPreservesEvidence(t *testing.T) 
 	pinned := makeDraft()
 	mustNoErr(t, projectPinnedDNSInputs(&pinned, c, p, nil, nodes, nil, now))
 	mustNoErr(t, projectDNSReadinessWithPolicy(&pinned, edges, now, &p))
-	if !reflect.DeepEqual(old, pinned) {
-		t.Fatalf("pinned declaration changed migration semantics\nold=%+v\nnew=%+v", old, pinned)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(old, pinned), "pinned declaration changed migration semantics\nold=%+v\nnew=%+v", old, pinned)
 	// Addresses, health, and old zone aliases are observations, not declarations.
 	nodes[0].PublicIPv4 = "9.9.9.9"
 	nodes[0].Healthy = false
 	nodes = append(nodes, model.DNSNode{ID: "dns-a-old-zone", PhysicalNodeID: "dns-a", EdgeGroupID: "edge-group-a", Zone: "deleted.test", PublicIPv4: "8.8.4.4"})
 	fresh := makeDraft()
 	mustNoErr(t, projectPinnedDNSInputs(&fresh, c, p, nil, nodes, nil, now.Add(time.Minute)))
-	if !reflect.DeepEqual(pinned.Intent, fresh.Intent) || fresh.RuntimeSnapshot.DNSConsumers[0].A[0] != "9.9.9.9" {
-		t.Fatal("runtime state changed DNS intent")
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(pinned.Intent, fresh.Intent) || fresh.RuntimeSnapshot.DNSConsumers[0].A[0] != "9.9.9.9"), "runtime state changed DNS intent")
 	// Explicit probe settings survive the endpoint capture without legacy defaults.
 	q := *p.DNSReadiness
 	q.FactFreshnessSeconds = 90
@@ -89,19 +86,13 @@ func TestPinnedDNSHostedZoneTemplatesAndOwnership(t *testing.T) {
 				if scenario == "expanded" {
 					count = 2
 				}
-				if len(draft.Intent.DNSConsumers[0].Zones) != count || len(draft.Policy.DNSAuthorities) != count {
-					t.Fatal("hosted zone membership wrong")
-				}
+				testkit.Require(t, !(len(draft.Intent.DNSConsumers[0].Zones) != count || len(draft.Policy.DNSAuthorities) != count), "hosted zone membership wrong")
 				for _, a := range draft.Policy.DNSAuthorities {
-					if a.Nameservers[0] != "ns.example.test" || a.TTLSeconds != 60 {
-						t.Fatal("template lost parameters")
-					}
+					testkit.Require(t, !(a.Nameservers[0] != "ns.example.test" || a.TTLSeconds != 60), "template lost parameters")
 				}
 			} else {
 				after, _ := json.Marshal(draft)
-				if err == nil || string(after) != string(before) {
-					t.Fatal("invalid topology changed draft", err)
-				}
+				testkit.Require(t, !(err == nil || string(after) != string(before)), "invalid topology changed draft", err)
 			}
 		})
 	}

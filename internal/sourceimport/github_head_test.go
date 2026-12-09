@@ -1,18 +1,15 @@
 package sourceimport
 
 import "testing"
+import "fugue/internal/testkit"
 
 func TestParseGitRemoteHeadOutput(t *testing.T) {
 	t.Parallel()
 
 	branch, commitSHA, err := parseGitRemoteHeadOutput("ref: refs/heads/main HEAD\nabcdef1234567890\tHEAD\n")
 	mustNoErr(t, err)
-	if branch != "main" {
-		t.Fatalf("expected branch main, got %q", branch)
-	}
-	if commitSHA != "abcdef1234567890" {
-		t.Fatalf("expected commit abcdef1234567890, got %q", commitSHA)
-	}
+	testkit.Requiref(t, branch == "main", "expected branch main, got %q", branch)
+	testkit.Requiref(t, commitSHA == "abcdef1234567890", "expected commit abcdef1234567890, got %q", commitSHA)
 }
 
 func TestParseGitRemoteBranchOutput(t *testing.T) {
@@ -20,9 +17,7 @@ func TestParseGitRemoteBranchOutput(t *testing.T) {
 
 	commitSHA, err := parseGitRemoteBranchOutput("abcdef1234567890\trefs/heads/release\n", "release")
 	mustNoErr(t, err)
-	if commitSHA != "abcdef1234567890" {
-		t.Fatalf("expected commit abcdef1234567890, got %q", commitSHA)
-	}
+	testkit.Requiref(t, commitSHA == "abcdef1234567890", "expected commit abcdef1234567890, got %q", commitSHA)
 }
 
 func TestParseGitRemoteBranchOutputRejectsMissingBranch(t *testing.T) {

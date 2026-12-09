@@ -14,6 +14,7 @@ import (
 	"fugue/internal/httpx"
 	"fugue/internal/model"
 	"fugue/internal/objectstorage"
+	"fugue/internal/testkit"
 )
 
 func TestObjectStorageBusyIsRetryableWithoutExecutingMutation(t *testing.T) {
@@ -31,14 +32,10 @@ func TestObjectStorageBusyIsRetryableWithoutExecutingMutation(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil || !acquired {
-		t.Fatalf("hold management lock: acquired=%t err=%v", acquired, err)
-	}
+	testkit.Requiref(t, !(err != nil || !acquired), "hold management lock: acquired=%t err=%v", acquired, err)
 	called := false
 	srv.objectStorageRun(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/object-stores/demo/usage", nil), func() error { called = true; return nil })
-	if !called {
-		t.Fatal("released lock did not allow the next operation")
-	}
+	testkit.Require(t, called, "released lock did not allow the next operation")
 }
 
 func TestNormalizeObjectStorageUsageTimeout(t *testing.T) {
@@ -116,9 +113,7 @@ func TestObjectStorageIsolationAndRetryableCredentialLifecycle(t *testing.T) {
 				t.Error("credential not scoped to a single read-only bucket")
 			}
 			for k := range req.Policies[0].Resources {
-				if !strings.HasPrefix(k, "com.cloudflare.edge.r2.bucket.") {
-					t.Error("account-wide grant")
-				}
+				testkit.Check(t, strings.HasPrefix(k, "com.cloudflare.edge.r2.bucket."), "account-wide grant")
 			}
 			creates++
 			tok := objectstorage.Token{ID: strings.Repeat("d", 32), Name: req.Name, Value: strings.Repeat("v", 40), Status: "active"}
@@ -175,44 +170,28 @@ func TestObjectStorageIsolationAndRetryableCredentialLifecycle(t *testing.T) {
 		Secret     string                        `json:"secret_access_key"`
 	}
 	mustDecodeJSON(t, rec, &connection)
-	if creates != 2 || len(connection.Secret) != 64 {
-		t.Fatal("retry did not replace ambiguous credential or lost secret")
-	}
-	if rec.Header().Get("Cache-Control") != "no-store" {
-		t.Fatal("secret response cacheable")
-	}
+	testkit.Require(t, !(creates != 2 || len(connection.Secret) != 64), "retry did not replace ambiguous credential or lost secret")
+	testkit.Require(t, rec.Header().Get("Cache-Control") == "no-store", "secret response cacheable")
 	listing := request("GET", credsPath, owner, nil, 200).Body.String()
-	if strings.Contains(listing, connection.Secret) || strings.Contains(listing, "ciphertext") {
-		t.Fatal("credential list leaked secret")
-	}
+	testkit.Require(t, !(strings.Contains(listing, connection.Secret) || strings.Contains(listing, "ciphertext")), "credential list leaked secret")
 	failDelete = true
 	request("PATCH", "/v1/object-stores/"+id, owner, map[string]bool{"enabled": false}, 502)
 	current, _ := db.GetObjectStore(id)
-	if current.Status != "disabling" {
-		t.Fatal("disable failure reported success")
-	}
+	testkit.Require(t, current.Status == "disabling", "disable failure reported success")
 	request("POST", credsPath, owner, body, 409)
 	failDelete = false
 	request("PATCH", "/v1/object-stores/"+id, owner, map[string]bool{"enabled": false}, 200)
 	current, _ = db.GetObjectStore(id)
-	if current.Status != "disabled" || !buckets[current.Bucket] {
-		t.Fatal("disable did not retain bucket")
-	}
+	testkit.Require(t, !(current.Status != "disabled" || !buckets[current.Bucket]), "disable did not retain bucket")
 	request("PATCH", "/v1/object-stores/"+id, owner, map[string]bool{"enabled": true}, 200)
 	request("POST", credsPath, owner, body, 409)
 	// A new server over the same state keeps resources and revoked grants.
 	db2 := newStoreTestDatabase(t, statePath)
-	if err = db2.Init(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, db2.Init())
 	reloaded, err := db2.GetObjectStore(id)
-	if err != nil || reloaded.Status != "active" {
-		t.Fatal("resource lost after restart")
-	}
+	testkit.Require(t, !(err != nil || reloaded.Status != "active"), "resource lost after restart")
 	grants, err := db2.ListObjectStorageCredentials(id)
-	if err != nil || len(grants) != 1 || grants[0].Credential.Status != "revoked" {
-		t.Fatal("revocation lost after restart")
-	}
+	testkit.Require(t, !(err != nil || len(grants) != 1 || grants[0].Credential.Status != "revoked"), "revocation lost after restart")
 }
 
 type objectStoreTestEnvelope struct {

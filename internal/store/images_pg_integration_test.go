@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestDemoteLegacyImagePostgresIntegration(t *testing.T) {
@@ -17,9 +18,7 @@ func TestDemoteLegacyImagePostgresIntegration(t *testing.T) {
 	if databaseURL == "" {
 		t.Skip("set FUGUE_TEST_DATABASE_URL to run image demotion Postgres integration test")
 	}
-	if !strings.Contains(databaseURL, "fugue-pgtest") && !strings.Contains(databaseURL, "fugue_test") {
-		t.Fatalf("refusing to run image demotion integration test against non-test database URL %q", databaseURL)
-	}
+	testkit.Requiref(t, !(!strings.Contains(databaseURL, "fugue-pgtest") && !strings.Contains(databaseURL, "fugue_test")), "refusing to run image demotion integration test against non-test database URL %q", databaseURL)
 
 	stateStore := New(databaseURL)
 	mustNoErr(t, stateStore.Init())
@@ -35,9 +34,7 @@ func TestDemoteLegacyImagePostgresIntegration(t *testing.T) {
 
 		updated, err := stateStore.DemoteLegacyImageIfAvailableCanonicalPeer(legacyID, "", imageRef, digest)
 		mustNoErr(t, err)
-		if updated.CanonicalDigest != "" || updated.LifecycleState != model.ImageLifecycleLost {
-			t.Fatalf("demoted legacy image = %+v", updated)
-		}
+		testkit.Requiref(t, !(updated.CanonicalDigest != "" || updated.LifecycleState != model.ImageLifecycleLost), "demoted legacy image = %+v", updated)
 	})
 
 	for _, lifecycle := range []string{
@@ -210,9 +207,7 @@ func newPostgresIntegrationStoreWithApplicationName(
 ) *Store {
 	t.Helper()
 	parsed, err := url.Parse(databaseURL)
-	if err != nil || (parsed.Scheme != "postgres" && parsed.Scheme != "postgresql") {
-		t.Fatalf("parse Postgres test database URL %q: %v", databaseURL, err)
-	}
+	testkit.Requiref(t, !(err != nil || (parsed.Scheme != "postgres" && parsed.Scheme != "postgresql")), "parse Postgres test database URL %q: %v", databaseURL, err)
 	query := parsed.Query()
 	query.Set("application_name", applicationName)
 	parsed.RawQuery = query.Encode()
@@ -309,7 +304,5 @@ func assertPostgresImageLifecycle(t *testing.T, stateStore *Store, imageID, want
 	).Scan(&got); err != nil {
 		t.Fatalf("read Postgres image lifecycle: %v", err)
 	}
-	if got != want {
-		t.Fatalf("image %s lifecycle = %q, want %q", imageID, got, want)
-	}
+	testkit.Requiref(t, got == want, "image %s lifecycle = %q, want %q", imageID, got, want)
 }

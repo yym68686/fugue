@@ -18,6 +18,7 @@ import (
 	"fugue/internal/store/internal/backupfence"
 	"fugue/internal/store/internal/backuppg"
 
+	"fugue/internal/testkit"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -158,9 +159,7 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 		t.Fatalf("worker recorded a scan with an invalid Pod identity: %v", err)
 	}
 	scanned, err := restricted.RecordScan(ctx, podUID)
-	if err != nil || scanned.IsZero() {
-		t.Fatalf("worker scan did not commit: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || scanned.IsZero()), "worker scan did not commit: %v", err)
 	var storedPod string
 	var storedAt time.Time
 	if err := s.db.QueryRowContext(ctx, `SELECT value,updated_at FROM fugue_meta WHERE key='backup-execution/scan/v1'`).Scan(&storedPod, &storedAt); err != nil || storedPod != podUID || !storedAt.Equal(scanned) {
@@ -173,9 +172,7 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 	}
 	if held, err := restricted.WithBackupExecutionAttempt(ctx, run.ID, func() {
 		duplicate, duplicateErr := restricted.WithBackupExecutionAttempt(ctx, run.ID, func() { t.Error("second worker reached engine") })
-		if duplicate || duplicateErr != nil {
-			t.Errorf("second worker passed execution admission: %v %v", duplicate, duplicateErr)
-		}
+		testkit.Checkf(t, !(duplicate || duplicateErr != nil), "second worker passed execution admission: %v %v", duplicate, duplicateErr)
 	}); !held || err != nil {
 		t.Fatalf("worker could not take the execution lock: %v %v", held, err)
 	}
@@ -265,17 +262,13 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 				t.Error("two workers reached the same cleanup lane")
 				return nil
 			})
-			if duplicate || duplicateErr != nil {
-				t.Errorf("a worker bypassed the active cleanup lock: %v %v", duplicate, duplicateErr)
-			}
+			testkit.Checkf(t, !(duplicate || duplicateErr != nil), "a worker bypassed the active cleanup lock: %v %v", duplicate, duplicateErr)
 			items, err := restricted.ListBackupArtifactCleanupCandidates(BackupArtifactCleanupFilter{Before: now.Add(-time.Hour), Limit: 10})
 			if err != nil || len(items) != 1 || items[0].ID != artifact.ID {
 				t.Fatalf("unexpected artifact cleanup candidates: %d %v", len(items), err)
 			}
 			resolved, err := restricted.BackendForArtifactCleanup(ctx, items[0])
-			if err != nil || resolved.ID != backend.ID || resolved.Credentials.SecretAccessKey != "test-secret" {
-				t.Fatalf("eligible artifact did not get its scoped backend: %v", err)
-			}
+			testkit.Requiref(t, !(err != nil || resolved.ID != backend.ID || resolved.Credentials.SecretAccessKey != "test-secret"), "eligible artifact did not get its scoped backend: %v", err)
 			if err := restricted.RecordBackupArtifactPhysicalCleanupFailure(artifact.ID, now, "provider unavailable"); err != nil {
 				return err
 			}
@@ -294,9 +287,7 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 		}
 	})
 	policy, err = s.GetBackupPolicy(policy.ID, "", true)
-	if err != nil || policy.LastSuccessfulRunID != run.ID || policy.LastSuccessfulAt == nil {
-		t.Fatalf("finish did not update its policy checkpoint: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || policy.LastSuccessfulRunID != run.ID || policy.LastSuccessfulAt == nil), "finish did not update its policy checkpoint: %v", err)
 	if _, err := s.db.ExecContext(ctx, `UPDATE fugue_backup_policies SET last_run_at=NOW()-INTERVAL '2 days',next_run_at=NULL WHERE id=$1`, policy.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -360,9 +351,7 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 		mustNoErr(t, err)
 		t.Cleanup(func() { restarted.Close() })
 		expired, err := restarted.ListExpiredBackupExecutions(ctx, time.Now(), time.Minute, 5)
-		if err != nil || len(expired) != 1 || expired[0].ID != queued.ID {
-			t.Fatalf("replacement did not discover expired %s attempt: %v %v", engine, expired, err)
-		}
+		testkit.Requiref(t, !(err != nil || len(expired) != 1 || expired[0].ID != queued.ID), "replacement did not discover expired %s attempt: %v %v", engine, expired, err)
 		if _, err := restarted.RecoverStaleBackupRun(started, time.Now(), time.Minute); !errors.Is(err, ErrConflict) {
 			t.Fatalf("recovery accepted an outdated observation: %v", err)
 		}
@@ -375,9 +364,7 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 		}
 		resumed, err := restarted.RecoverStaleBackupRun(expired[0], time.Now(), time.Minute)
 		mustNoErr(t, err)
-		if engine == model.BackupEngineLogicalPGDump && (resumed.Status != model.BackupRunStatusFailed || resumed.ErrorCode != backupRunLostErrorCode) {
-			t.Fatalf("logical dump recovery status %s error %q", resumed.Status, resumed.ErrorCode)
-		}
+		testkit.Requiref(t, !(engine == model.BackupEngineLogicalPGDump && (resumed.Status != model.BackupRunStatusFailed || resumed.ErrorCode != backupRunLostErrorCode)), "logical dump recovery status %s error %q", resumed.Status, resumed.ErrorCode)
 		if engine == model.BackupEngineLonghornSnapshot && (resumed.ID != queued.ID || resumed.Status != model.BackupRunStatusPending || resumed.LeaseOwner != "" || resumed.NextRetryAt == nil) {
 			t.Fatalf("Longhorn recovery did not requeue the same run: %s %s", resumed.ID, resumed.Status)
 		}
@@ -385,9 +372,7 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 			claim, err := restarted.ClaimBackupRun(queued.ID, "after-restart", time.Now(), time.Minute)
 			mustNoErr(t, err)
 			artifact, err := restarted.LonghornResultForClaim(ctx, claim)
-			if err != nil || artifact.Kind != model.BackupArtifactKindLonghornSnapshot || artifact.SizeBytes != 23 || claim.ArtifactCount != 1 {
-				t.Fatalf("new attempt could not reuse the completed Longhorn artifact: %v", err)
-			}
+			testkit.Requiref(t, !(err != nil || artifact.Kind != model.BackupArtifactKindLonghornSnapshot || artifact.SizeBytes != 23 || claim.ArtifactCount != 1), "new attempt could not reuse the completed Longhorn artifact: %v", err)
 			if _, err := restricted.LonghornResultForClaim(ctx, started); !errors.Is(err, ErrNotFound) {
 				t.Fatalf("prior attempt used the Longhorn artifact: %v", err)
 			}
@@ -417,9 +402,7 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 		projected, err := restricted.GetApp(app.ID)
 		mustNoErr(t, err)
 		postgres := OwnedManagedPostgresSpec(projected)
-		if postgres == nil || postgres.Database != "appdb" || postgres.Password != "" || len(projected.Spec.Env) != 0 {
-			t.Fatal("app projection did not preserve database placement without its password and application environment")
-		}
+		testkit.Require(t, !(postgres == nil || postgres.Database != "appdb" || postgres.Password != "" || len(projected.Spec.Env) != 0), "app projection did not preserve database placement without its password and application environment")
 		claimed, err := restricted.ClaimBackupRun(queued.ID, "app-backup", time.Now(), time.Minute)
 		mustNoErr(t, err)
 		wrong := claimed
@@ -428,12 +411,8 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 			t.Fatalf("old attempt could read the source password: %v", err)
 		}
 		password, err := restricted.BackupAppPostgresPassword(ctx, claimed)
-		if engine == model.BackupEngineLonghornSnapshot && !errors.Is(err, ErrNotFound) {
-			t.Fatalf("snapshot attempt could read the logical-dump password: %v", err)
-		}
-		if engine == model.BackupEngineLogicalPGDump && (err != nil || password != "only-for-its-dump") {
-			t.Fatalf("logical dump could not obtain its own password: %v", err)
-		}
+		testkit.Requiref(t, !(engine == model.BackupEngineLonghornSnapshot && !errors.Is(err, ErrNotFound)), "snapshot attempt could read the logical-dump password: %v", err)
+		testkit.Requiref(t, !(engine == model.BackupEngineLogicalPGDump && (err != nil || password != "only-for-its-dump")), "logical dump could not obtain its own password: %v", err)
 		if _, err := restricted.FinishBackupRun(claimed.ID, claimed.LeaseOwner, BackupRunFinish{Status: model.BackupRunStatusSucceeded}); err != nil {
 			t.Fatal(err)
 		}
@@ -467,12 +446,10 @@ func checkRestrictedBackupMaintenanceQueue(t *testing.T, s *Store, worker *backu
 			t.Fatalf("restricted role could run %s", query)
 		}
 	}
-	if err := worker.WithBackupMaintenanceQueue(ctx, func(backupexecutionpg.BackupMaintenanceQueue) error {
+	testkit.NoErr(t, worker.WithBackupMaintenanceQueue(ctx, func(backupexecutionpg.BackupMaintenanceQueue) error {
 		t.Error("standby obtained its queue before transfer")
 		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
+	}))
 	mustNoErr(t, worker.VerifyMaintenanceCapabilities(ctx))
 	queued, err := s.CreateStorageMaintenanceJob(model.StorageMaintenanceJob{Kind: "backup-cleanup"})
 	mustNoErr(t, err)
@@ -501,9 +478,7 @@ func checkRestrictedBackupMaintenanceQueue(t *testing.T, s *Store, worker *backu
 		artifactIDs[i] = artifact.ID
 	}
 	preview, err := s.PreviewBackupRetention(policy.ID)
-	if err != nil || !slices.Equal(preview, artifactIDs[1:3]) {
-		t.Fatalf("legacy preview did not select the intended fixture artifacts: %v, %v", preview, err)
-	}
+	testkit.Requiref(t, !(err != nil || !slices.Equal(preview, artifactIDs[1:3])), "legacy preview did not select the intended fixture artifacts: %v, %v", preview, err)
 	backend, err := s.CreateBackupBackend(model.BackupBackend{
 		Name: "maintenance-recovery", Provider: model.DataBackendProviderS3, Bucket: "backups", Region: "us-east-1",
 		Credentials: model.DataBackendCredentials{AccessKeyID: "fixture-access", SecretAccessKey: "fixture-secret"},
@@ -547,9 +522,7 @@ func checkRestrictedBackupMaintenanceQueue(t *testing.T, s *Store, worker *backu
 			return err
 		}
 		jobs, err := queue.ListStorageMaintenanceJobs()
-		if err != nil || len(jobs) != 1 || jobs[0].ID != queued.ID {
-			t.Fatalf("queue should contain only the submitted backup intent: %+v, %v", jobs, err)
-		}
+		testkit.Requiref(t, !(err != nil || len(jobs) != 1 || jobs[0].ID != queued.ID), "queue should contain only the submitted backup intent: %+v, %v", jobs, err)
 		if _, err := queue.GetStorageMaintenanceJob(workspace.ID); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("queue returned a workspace job: %v", err)
 		}
@@ -560,9 +533,7 @@ func checkRestrictedBackupMaintenanceQueue(t *testing.T, s *Store, worker *backu
 			return err
 		}
 		gotPreview, err := queue.PreviewBackupRetention(policy.ID)
-		if err != nil || !slices.Equal(gotPreview, preview) {
-			t.Fatalf("worker preview differs from legacy preview: %v, %v", gotPreview, err)
-		}
+		testkit.Requiref(t, !(err != nil || !slices.Equal(gotPreview, preview)), "worker preview differs from legacy preview: %v, %v", gotPreview, err)
 		if err := queue.ReconcileEnabledBackupRetention(); err != nil {
 			return err
 		}
@@ -631,7 +602,7 @@ func checkRestrictedBackupMaintenanceQueue(t *testing.T, s *Store, worker *backu
 	replacement, err := OpenBackupExecutionWorker(ctx, dsn, key)
 	mustNoErr(t, err)
 	defer replacement.Close()
-	if err := replacement.WithBackupMaintenanceQueue(ctx, func(queue backupexecutionpg.BackupMaintenanceQueue) error {
+	testkit.NoErr(t, replacement.WithBackupMaintenanceQueue(ctx, func(queue backupexecutionpg.BackupMaintenanceQueue) error {
 		job, err := queue.GetStorageMaintenanceJob(queued.ID)
 		if err != nil {
 			return err
@@ -653,13 +624,9 @@ func checkRestrictedBackupMaintenanceQueue(t *testing.T, s *Store, worker *backu
 		job.Status, job.RetryAt = "succeeded", nil
 		job.Result = map[string]any{"nested": map[string]any{"empty": nil}}
 		return queue.SaveStorageMaintenanceJob(job, job.UpdatedAt)
-	}); err != nil {
-		t.Fatal(err)
-	}
+	}))
 	result, err := s.GetStorageMaintenanceJob(queued.ID)
-	if err != nil || result.Status != "succeeded" || result.Execute || result.Attempts != 2 {
-		t.Fatalf("API did not see preserved intent and replacement evidence: %+v, %v", result, err)
-	}
+	testkit.Requiref(t, !(err != nil || result.Status != "succeeded" || result.Execute || result.Attempts != 2), "API did not see preserved intent and replacement evidence: %+v, %v", result, err)
 	if nested, ok := result.Result["nested"].(map[string]any); !ok || len(nested) != 1 || nested["empty"] != nil {
 		t.Fatalf("completion altered the result payload: %+v", result.Result)
 	}
@@ -673,9 +640,7 @@ func checkBackupMaintenanceRecovery(t *testing.T, queue backupexecutionpg.Backup
 		t.Fatalf("old run observation obtained a backend credential: %v", err)
 	}
 	backend, err := queue.BackupBackendForLonghornRecovery(run)
-	if err != nil || backend.ID != run.BackendID || backend.Credentials.SecretAccessKey != "fixture-secret" {
-		t.Fatalf("eligible run did not receive its bound backend credential: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || backend.ID != run.BackendID || backend.Credentials.SecretAccessKey != "fixture-secret"), "eligible run did not receive its bound backend credential: %v", err)
 	backupURL := "s3://fixture-backups/backup/snapshot"
 	artifact := model.BackupArtifact{
 		RunID: run.ID, BackendID: run.BackendID, Target: run.Target,
@@ -701,21 +666,15 @@ func checkBackupMaintenanceRecovery(t *testing.T, queue backupexecutionpg.Backup
 			}
 			return nil
 		})
-		if !locked || err != nil {
-			t.Fatalf("recovery could not run under the failed-job cleanup lock: %v", err)
-		}
+		testkit.Requiref(t, !(!locked || err != nil), "recovery could not run under the failed-job cleanup lock: %v", err)
 		return nil
 	})
-	if !locked || err != nil {
-		t.Fatalf("recovery could not run under the orphan cleanup lock: %v", err)
-	}
+	testkit.Requiref(t, !(!locked || err != nil), "recovery could not run under the orphan cleanup lock: %v", err)
 	if found, err := queue.BackupArtifactExistsForLonghornURL(backupURL); err != nil || !found {
 		t.Fatalf("recovered remote URL was not reserved: %t %v", found, err)
 	}
 	got, err := queue.GetBackupRun(run.ID, "", true)
-	if err != nil || got.Status != "failed" || got.ErrorCode != "fixture-error" || got.ArtifactCount != 1 || got.LogicalBytes != 24 || got.BytesWritten != 12 {
-		t.Fatalf("recovery did not preserve the terminal run and update artifact counts: %+v, %v", got, err)
-	}
+	testkit.Requiref(t, !(err != nil || got.Status != "failed" || got.ErrorCode != "fixture-error" || got.ArtifactCount != 1 || got.LogicalBytes != 24 || got.BytesWritten != 12), "recovery did not preserve the terminal run and update artifact counts: %+v, %v", got, err)
 	return nil
 }
 
@@ -745,9 +704,7 @@ func checkRestrictedWorkspaceBackup(t *testing.T, s *Store, restricted *backupex
 	}
 	run := start("versioned-backup")
 	projected, err := restricted.GetDataWorkspace(workspace.Name, tenantID, false)
-	if err != nil || projected.ID != workspace.ID || projected.StorageBackendID != dataBackend.ID {
-		t.Fatalf("active claim did not expose its workspace metadata: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || projected.ID != workspace.ID || projected.StorageBackendID != dataBackend.ID), "active claim did not expose its workspace metadata: %v", err)
 	if project, err := restricted.GetProject(projectID); err != nil || project.TenantID != tenantID {
 		t.Fatalf("project scope: %v", err)
 	}
@@ -764,17 +721,13 @@ func checkRestrictedWorkspaceBackup(t *testing.T, s *Store, restricted *backupex
 	}
 	if held, err := s.WithAdvisoryLock(ctx, DataReferenceLock, func() error {
 		_, err := restricted.ResolveWorkspaceSnapshot(ctx, projected, run)
-		if !errors.Is(err, ErrConflict) {
-			t.Errorf("snapshot writer raced data-reference maintenance: %v", err)
-		}
+		testkit.Checkf(t, errors.Is(err, ErrConflict), "snapshot writer raced data-reference maintenance: %v", err)
 		return nil
 	}); !held || err != nil {
 		t.Fatalf("hold data-reference lock: %v %v", held, err)
 	}
 	created, err := restricted.ResolveWorkspaceSnapshot(ctx, projected, run)
-	if err != nil || created.ID == source.ID || created.Version != run.Version || created.ManifestDigest != source.ManifestDigest || created.TotalBytes != 12 {
-		t.Fatalf("worker failed to copy only the latest snapshot: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || created.ID == source.ID || created.Version != run.Version || created.ManifestDigest != source.ManifestDigest || created.TotalBytes != 12), "worker failed to copy only the latest snapshot: %v", err)
 	if found, err := restricted.ResolveWorkspaceSnapshot(ctx, projected, run); err != nil || found.ID != created.ID {
 		t.Fatalf("retry did not reuse the same workspace snapshot: %v", err)
 	}

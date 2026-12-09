@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -145,9 +146,7 @@ func TestManagedAppAuditRestartsExpiredCursorAndStopsAtLeadershipLoss(t *testing
 	case <-time.After(time.Second):
 		t.Fatal("previous leader did not join the audit")
 	}
-	if !reflect.DeepEqual(cursors, []string{"", "expired", ""}) {
-		t.Fatalf("cursor sequence: %v", cursors)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(cursors, []string{"", "expired", ""}), "cursor sequence: %v", cursors)
 }
 
 func TestManagedAppQueueBoundsAndAllowsRequeueWhileInFlight(t *testing.T) {
@@ -182,7 +181,5 @@ func TestManagedAppAuditListRequestsBoundedMetadata(t *testing.T) {
 	defer server.Close()
 	c := &kubeClient{baseURL: server.URL, client: server.Client()}
 	keys, next, err := c.listManagedAppAuditKeys(context.Background(), "token:1")
-	if err != nil || next != "token:2" || !reflect.DeepEqual(keys, []managedAppKey{{"sandbox", "one"}}) {
-		t.Fatalf("keys=%+v next=%q err=%v", keys, next, err)
-	}
+	testkit.Requiref(t, !(err != nil || next != "token:2" || !reflect.DeepEqual(keys, []managedAppKey{{"sandbox", "one"}})), "keys=%+v next=%q err=%v", keys, next, err)
 }

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fugue/internal/testkit"
 	"os/exec"
 	"strings"
 	"testing"
@@ -11,13 +12,9 @@ func TestNodeUpdaterCRIStatusRequiresExplicitRuntimeEvidence(t *testing.T) {
 	script := server.nodeUpdaterInstallScript("https://api.invalid")
 	const start = "def observe_cri_status():"
 	_, tail, found := strings.Cut(script, start)
-	if !found {
-		t.Fatal("missing CRI status observer")
-	}
+	testkit.Require(t, found, "missing CRI status observer")
 	source, _, found := strings.Cut(tail, "\nchecks.append(observe_cri_status())")
-	if !found {
-		t.Fatal("missing CRI status observer boundary")
-	}
+	testkit.Require(t, found, "missing CRI status observer boundary")
 	harness := `
 import json
 import subprocess
@@ -70,13 +67,9 @@ func TestNodeUpdaterProbesOnlyUntilFirstEligibleSandboxWithService(t *testing.T)
 	between := func(start, end string) string {
 		t.Helper()
 		_, tail, ok := strings.Cut(script, "\n"+start)
-		if !ok {
-			t.Fatalf("missing start boundary %q", start)
-		}
+		testkit.Requiref(t, ok, "missing start boundary %q", start)
 		body, _, ok := strings.Cut(tail, "\n"+end)
-		if !ok {
-			t.Fatalf("missing end boundary %q", end)
-		}
+		testkit.Requiref(t, ok, "missing end boundary %q", end)
 		return start + body + "\n"
 	}
 	source := between("def cni_netns_path(", "def pod_netns_run(") +

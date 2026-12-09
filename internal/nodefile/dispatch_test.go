@@ -3,6 +3,7 @@ package nodefile
 import (
 	"context"
 	"errors"
+	"fugue/internal/testkit"
 	"io"
 	"sync"
 	"sync/atomic"
@@ -56,9 +57,7 @@ func TestDispatchNeverReplaysMutationAfterLostResponse(t *testing.T) {
 	var claimed atomic.Bool
 	var executions atomic.Int32
 	d.Claims = claimFunc(func(_ context.Context, b Binding) (bool, error) {
-		if b.GrantID != "grant" {
-			t.Error("claim was not bound to the verified grant")
-		}
+		testkit.Check(t, b.GrantID == "grant", "claim was not bound to the verified grant")
 		return claimed.CompareAndSwap(false, true), nil
 	})
 	d.Executor = executeFunc(func(_ context.Context, b Binding) ([]byte, error) {
@@ -84,9 +83,7 @@ func TestDispatchNeverReplaysMutationAfterLostResponse(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if executions.Load() != 1 || unknown.Load() != 1 || duplicate.Load() != 19 {
-		t.Fatal("one grant did not have exactly one dispatch")
-	}
+	testkit.Require(t, !(executions.Load() != 1 || unknown.Load() != 1 || duplicate.Load() != 19), "one grant did not have exactly one dispatch")
 }
 
 func TestDispatchFailsClosedAfterRevocationOrClaimFailure(t *testing.T) {
@@ -119,24 +116,18 @@ func TestDispatchReadDoesNotRequireMutationClaim(t *testing.T) {
 	a, request, d := dispatchFixture(Read)
 	d.Executor = executeFunc(func(ctx context.Context, b Binding) ([]byte, error) {
 		deadline, ok := ctx.Deadline()
-		if !ok || deadline.After(b.ExpiresAt) || !sameBinding(b, a.binding) {
-			t.Fatal("executor did not receive the exact, expiring grant")
-		}
+		testkit.Require(t, !(!ok || deadline.After(b.ExpiresAt) || !sameBinding(b, a.binding)), "executor did not receive the exact, expiring grant")
 		return []byte("read result"), nil
 	})
 	got, err := d.Execute(t.Context(), []byte("fixture credential"), request)
-	if err != nil || string(got) != "read result" {
-		t.Fatalf("unexpected read outcome: %q, %v", got, err)
-	}
+	testkit.Requiref(t, !(err != nil || string(got) != "read result"), "unexpected read outcome: %q, %v", got, err)
 }
 
 func TestDispatchBindsExactWritePayloadBeforeClaim(t *testing.T) {
 	a, request, d := dispatchFixture(Write)
 	data := []byte("confirmed bytes")
 	expected, err := DescribeWrite(data, 0640, true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	request.Options.Write = expected
 	a.binding.Request = request
 	var claims int
@@ -145,9 +136,7 @@ func TestDispatchBindsExactWritePayloadBeforeClaim(t *testing.T) {
 		return true, nil
 	})
 	d.Executor = payloadExecutor(func(_ context.Context, bound Binding, supplied []byte) ([]byte, error) {
-		if !sameBinding(bound, a.binding) || string(supplied) != "confirmed bytes" {
-			t.Fatal("executor received changed bytes or options")
-		}
+		testkit.Require(t, !(!sameBinding(bound, a.binding) || string(supplied) != "confirmed bytes"), "executor received changed bytes or options")
 		supplied[0] = 'x'
 		return nil, nil
 	})
@@ -167,9 +156,7 @@ func TestDispatchBindsExactWritePayloadBeforeClaim(t *testing.T) {
 			t.Fatalf("changed write was not denied: %v", err)
 		}
 	}
-	if claims != 0 {
-		t.Fatalf("invalid write burned a valid claim: %d", claims)
-	}
+	testkit.Requiref(t, claims == 0, "invalid write burned a valid claim: %d", claims)
 	if _, err := d.ExecutePayload(t.Context(), []byte("fixture credential"), request, data); err != nil || string(data) != "confirmed bytes" || claims != 1 {
 		t.Fatalf("valid write or buffer ownership failed: claims=%d payload=%q err=%v", claims, data, err)
 	}

@@ -2,6 +2,7 @@ package edgegroupfront
 
 import (
 	"errors"
+	"fugue/internal/testkit"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -18,9 +19,7 @@ func seedPartialRepair(t *testing.T) (string, ActivationRepairCASRequest, Activa
 		request := repairFixtureActivationRequest(operation, expected, from, to, "bundle-"+to, rollbackOf)
 		request.WorkerSourceCommit, request.WorkerImageDigest = strings.Repeat(to, 40), "sha256:"+strings.Repeat(to, 64)
 		receipt, err := ApplyActivationCAS(path, request, at)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		return receipt.Current
 	}
 	prior := apply(ActivationOperationInit, 0, "a", "a", 0, now)
@@ -43,9 +42,7 @@ func TestActivationRepairRecordsSameTargetOnKeptAndRolledBackMembers(t *testing.
 	rollback := repairFixtureActivationRequest(ActivationOperationRollback, 2, "b", "a", "bundle-a", 2)
 	rollback.WorkerSourceCommit, rollback.WorkerImageDigest = repair.Previous.WorkerSourceCommit, repair.Previous.WorkerImageDigest
 	rolledBack, err := ApplyActivationCAS(rolledBackPath, rollback, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	repair.Expected = rolledBack.Current
 	if _, err := applyTestRepairAt(rolledBackPath, repair, now); err == nil {
 		t.Fatal("divergent node switched before preparation")
@@ -53,35 +50,25 @@ func TestActivationRepairRecordsSameTargetOnKeptAndRolledBackMembers(t *testing.
 	prepare := repairFixtureActivationRequest(ActivationOperationPromote, 3, "a", "b", "bundle-b", 0)
 	prepare.WorkerSourceCommit, prepare.WorkerImageDigest = repair.Committed.WorkerSourceCommit, repair.Committed.WorkerImageDigest
 	p, err := PreparePublication(rolledBackPath, prepare, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	if _, err := applyTestRepairAt(rolledBackPath, repair, p.ExpiresAt.Add(-5*time.Second)); err == nil {
 		t.Fatal("expired or near-expiry preparation was accepted")
 	}
 	read, _, err := ReadActivationState(rolledBackPath)
-	if err != nil || read != rolledBack.Current {
-		t.Fatalf("failed repair changed the file: %+v, error=%v", read, err)
-	}
+	testkit.Requiref(t, !(err != nil || read != rolledBack.Current), "failed repair changed the file: %+v, error=%v", read, err)
 	kept, err := applyTestRepairAt(stablePath, stable, now)
-	if err != nil || !stable.Committed.matches(kept.Current) || kept.Previous == nil || *kept.Previous != current {
-		t.Fatalf("same-slot rebase changed serving identity: %+v, error=%v", kept, err)
-	}
+	testkit.Requiref(t, !(err != nil || !stable.Committed.matches(kept.Current) || kept.Previous == nil || *kept.Previous != current), "same-slot rebase changed serving identity: %+v, error=%v", kept, err)
 	recovered, err := applyTestRepairAt(rolledBackPath, repair, now.Add(time.Second))
-	if err != nil || recovered.Previous == nil || *recovered.Previous != rolledBack.Current ||
+	testkit.Requiref(t, !(err != nil || recovered.Previous == nil || *recovered.Previous != rolledBack.Current ||
 		kept.Current.Generation != 4 || !stable.MatchesActivation(kept.Current) || !repair.MatchesActivation(recovered.Current) ||
 		activationWithoutTime(kept.Current) != activationWithoutTime(recovered.Current) ||
-		kept.StateDigest == "" || recovered.StateDigest == "" {
-		t.Fatalf("different group target: kept=%+v repaired=%+v err=%v", kept, recovered, err)
-	}
+		kept.StateDigest == "" || recovered.StateDigest == ""), "different group target: kept=%+v repaired=%+v err=%v", kept, recovered, err)
 	if _, err := applyTestRepairAt(rolledBackPath, repair, now.Add(2*time.Second)); !errors.Is(err, ErrActivationCASConflict) {
 		t.Fatalf("replay did not preserve the newer generation: %v", err)
 	}
 	wrongJournal := repair
 	wrongJournal.JournalDigest = "sha256:" + strings.Repeat("e", 64)
-	if wrongJournal.MatchesActivation(recovered.Current) {
-		t.Fatal("a different journal recognized the successful write")
-	}
+	testkit.Require(t, !wrongJournal.MatchesActivation(recovered.Current), "a different journal recognized the successful write")
 	if _, err := ApplyActivationCAS(stablePath, rollback, now); !errors.Is(err, ErrActivationCASConflict) {
 		t.Fatalf("legacy stale CAS was not fenced: %v", err)
 	}
@@ -104,9 +91,7 @@ func TestActivationRepairCASMatchesCompletePredecessorAndFencesConcurrentWriters
 		t.Fatal("same-slot repair would change the serving bundle")
 	}
 	got, _, err := ReadActivationState(path)
-	if err != nil || got != current {
-		t.Fatalf("rejected update reached disk: %+v, error=%v", got, err)
-	}
+	testkit.Requiref(t, !(err != nil || got != current), "rejected update reached disk: %+v, error=%v", got, err)
 	const writers = 8
 	results := make(chan error, writers)
 	var wg sync.WaitGroup
@@ -126,23 +111,17 @@ func TestActivationRepairCASMatchesCompletePredecessorAndFencesConcurrentWriters
 			t.Fatal(err)
 		}
 	}
-	if accepted != 1 {
-		t.Fatalf("accepted %d of %d writers, want exactly one", accepted, writers)
-	}
+	testkit.Requiref(t, accepted == 1, "accepted %d of %d writers, want exactly one", accepted, writers)
 }
 
 func TestActivationRepairDeadlineSurvivesContentionAndDelayBeforeReplace(t *testing.T) {
 	path, request, current, now := seedPartialRepair(t)
 	lock, err := acquireActivationLock(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	if _, err := applyTestRepairAt(path, request, now); !errors.Is(err, ErrActivationCASConflict) {
 		t.Fatalf("repair did not immediately reject a busy lock: %v", err)
 	}
-	if err := lock.Close(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, lock.Close())
 	for _, deadline := range []time.Time{now, now.Add(time.Minute)} {
 		if _, err := applyActivationRepairCAS(path, request, deadline, func() time.Time { return now }); err == nil {
 			t.Fatal("invalid write deadline was accepted")
@@ -174,9 +153,7 @@ func TestActivationRepairPreparationHasBoundedExactLocalWrite(t *testing.T) {
 	rollback := repairFixtureActivationRequest(ActivationOperationRollback, 2, "b", "a", "bundle-a", 2)
 	rollback.WorkerSourceCommit, rollback.WorkerImageDigest = request.Previous.WorkerSourceCommit, request.Previous.WorkerImageDigest
 	phase, err := ApplyActivationCAS(path, rollback, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	request.Expected = phase.Current
 	changed := request
 	changed.Expected.Reason = "not the journal predecessor"
@@ -184,16 +161,10 @@ func TestActivationRepairPreparationHasBoundedExactLocalWrite(t *testing.T) {
 		t.Fatalf("preparation did not fence complete predecessor: %v", err)
 	}
 	lock, err := acquireActivationLock(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	_, busyErr := prepareActivationRepairPublication(path, request, deadline, clock)
-	if err := lock.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if !errors.Is(busyErr, ErrActivationCASConflict) {
-		t.Fatalf("preparation did not reject lock contention: %v", busyErr)
-	}
+	testkit.NoErr(t, lock.Close())
+	testkit.Requiref(t, errors.Is(busyErr, ErrActivationCASConflict), "preparation did not reject lock contention: %v", busyErr)
 	checks := 0
 	if _, err := prepareActivationRepairPublication(path, request, deadline, func() time.Time {
 		checks++
@@ -208,13 +179,9 @@ func TestActivationRepairPreparationHasBoundedExactLocalWrite(t *testing.T) {
 		t.Fatalf("expired preparation reached disk: found=%v err=%v", found, err)
 	}
 	first, err := prepareActivationRepairPublication(path, request, deadline, clock)
-	if err != nil || first.TargetSlot != "b" || first.ExpiresAt.Sub(first.CreatedAt) != PublicationPreparationLifetime {
-		t.Fatalf("bad preparation: %+v, err=%v", first, err)
-	}
+	testkit.Requiref(t, !(err != nil || first.TargetSlot != "b" || first.ExpiresAt.Sub(first.CreatedAt) != PublicationPreparationLifetime), "bad preparation: %+v, err=%v", first, err)
 	second, err := prepareActivationRepairPublication(path, request, deadline, func() time.Time { return now.Add(time.Second) })
-	if err != nil || second != first {
-		t.Fatalf("preparation replay changed the original expiration: %+v, err=%v", second, err)
-	}
+	testkit.Requiref(t, !(err != nil || second != first), "preparation replay changed the original expiration: %+v, err=%v", second, err)
 	if state, found, err := ReadActivationState(path); err != nil || !found || state != request.Expected {
 		t.Fatalf("preparation changed the serving activation: %+v, err=%v", state, err)
 	}

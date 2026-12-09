@@ -19,6 +19,7 @@ import (
 	"time"
 
 	c "fugue/internal/staticedgecontract"
+	"fugue/internal/testkit"
 )
 
 // Real Caddy is opt-in locally and required by the static-edge CLI release gate.
@@ -28,9 +29,7 @@ func TestRealCaddyPreservesStreamAcrossActivationAndRollback(t *testing.T) {
 		t.Skip("set FUGUE_TEST_CADDY to run isolated real proxy test")
 	}
 	dir, e := os.MkdirTemp("", "fse-it-")
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	defer os.RemoveAll(dir)
 	release := make(chan struct{})
 	releaseStream := sync.OnceFunc(func() { close(release) })
@@ -54,9 +53,7 @@ func TestRealCaddyPreservesStreamAcrossActivationAndRollback(t *testing.T) {
 	defer upstream.Close()
 	defer releaseStream()
 	listener, e := net.Listen("tcp", "127.0.0.1:0")
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	addr := listener.Addr().String()
 	listener.Close()
 	u, _ := url.Parse(upstream.URL)
@@ -70,9 +67,7 @@ func TestRealCaddyPreservesStreamAcrossActivationAndRollback(t *testing.T) {
 	first := config("one")
 	os.WriteFile(file, first, 0600)
 	log, e := os.Create(filepath.Join(dir, "caddy.log"))
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	defer log.Close()
 	cmd := exec.Command(binary, "run", "--config", file)
 	cmd.Stdout = log
@@ -95,9 +90,7 @@ func TestRealCaddyPreservesStreamAcrossActivationAndRollback(t *testing.T) {
 	}()
 	raw, _ := os.ReadFile(binary)
 	rt, e := NewCaddyRuntime(CaddyConfig{Binary: binary, BinarySHA256: c.Hash(raw), AdminSocket: socket, ConfigFile: file, Checks: map[string]Probe{"health": {URL: "http://" + addr + "/health", Status: 200, Body: "ok"}}})
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		_, e = rt.Snapshot(context.Background())
@@ -112,9 +105,7 @@ func TestRealCaddyPreservesStreamAcrossActivationAndRollback(t *testing.T) {
 	}
 	pub, key, _ := ed25519.GenerateKey(nil)
 	manager, e := New(Config{Role: "edge", EdgeID: "local-edge", StateDir: filepath.Join(dir, "state"), VerificationKeys: map[string]ed25519.PublicKey{"local": pub}, Runtime: rt})
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	defer manager.Close()
 	bundle := func(n uint64, raw json.RawMessage) c.Bundle {
 		b := c.Bundle{Schema: c.SchemaV1, EdgeID: "local-edge", Role: "edge", Generation: n, Mode: "serving", CaddyConfig: raw, HealthChecks: []string{"health"}, SigningKeyID: "local"}
@@ -124,35 +115,25 @@ func TestRealCaddyPreservesStreamAcrossActivationAndRollback(t *testing.T) {
 	call := func(op, id string, b *c.Bundle, d string) c.Response {
 		r := manager.st.Revision
 		out := manager.Execute(c.Request{Schema: c.RPCSchema, EdgeID: "local-edge", RequestID: id, Operation: op, ExpectedRevision: &r, Bundle: b, TargetDigest: d}, "tester", "admin")
-		if !out.OK {
-			t.Fatalf("%s failed: %+v", op, out)
-		}
+		testkit.Requiref(t, out.OK, "%s failed: %+v", op, out)
 		return out
 	}
 	b1 := bundle(1, first)
 	call("adopt", "adopt", &b1, "")
 	response, e := http.Get("http://" + addr + "/stream")
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	defer response.Body.Close()
 	reader := bufio.NewReader(response.Body)
 	line, e := reader.ReadString('\n')
-	if e != nil || !strings.Contains(line, "first") {
-		t.Fatal(line, e)
-	}
+	testkit.Require(t, !(e != nil || !strings.Contains(line, "first")), line, e)
 	<-sent
 	b2 := bundle(2, config("two"))
 	call("stage", "stage", &b2, "")
 	call("activate", "activate", nil, b2.BundleDigest)
 	check, e := http.Get("http://" + addr + "/health")
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	check.Body.Close()
-	if check.Header.Get("X-Test-Generation") != "two" {
-		t.Fatal("new request didn't use new config")
-	}
+	testkit.Require(t, check.Header.Get("X-Test-Generation") == "two", "new request didn't use new config")
 	call("rollback", "rollback", nil, b1.BundleDigest)
 	releaseStream()
 	remaining := []byte{}
@@ -163,10 +144,6 @@ func TestRealCaddyPreservesStreamAcrossActivationAndRollback(t *testing.T) {
 			break
 		}
 	}
-	if !strings.Contains(string(remaining), "last") {
-		t.Fatalf("stream interrupted: %s", remaining)
-	}
-	if cmd.ProcessState != nil {
-		t.Fatal("Caddy unexpectedly exited")
-	}
+	testkit.Requiref(t, strings.Contains(string(remaining), "last"), "stream interrupted: %s", remaining)
+	testkit.Require(t, cmd.ProcessState == nil, "Caddy unexpectedly exited")
 }

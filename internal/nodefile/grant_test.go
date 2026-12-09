@@ -4,15 +4,14 @@ import (
 	"context"
 	"crypto/ed25519"
 	"errors"
+	"fugue/internal/testkit"
 	"testing"
 	"time"
 )
 
 func TestSignedGrantRequiresCurrentPolicyAndExactOperation(t *testing.T) {
 	pub, priv, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	active := true
 	policyErr := error(nil)
 	target := Target{TenantID: "tenant", AppID: "app", Node: "node", Namespace: "ns", PodUID: "pod", ContainerID: "id", ContainerName: "container"}
@@ -32,18 +31,12 @@ func TestSignedGrantRequiresCurrentPolicyAndExactOperation(t *testing.T) {
 	}
 	now := time.Now().Add(-time.Second)
 	credential, err := SignGrant(priv, "primary", verifier.Audience, binding, now, 10*time.Second)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	authorizer := Authorizer{Node: target.Node, Authority: verifier}
 	got, err := authorizer.Authorize(t.Context(), credential, req)
-	if err != nil || got.Target != target || got.MountID != binding.MountID || got.GrantID == "" || !got.IssuedAt.Equal(now) {
-		t.Fatalf("valid grant did not round-trip: %+v %v", got, err)
-	}
+	testkit.Requiref(t, !(err != nil || got.Target != target || got.MountID != binding.MountID || got.GrantID == "" || !got.IssuedAt.Equal(now)), "valid grant did not round-trip: %+v %v", got, err)
 	other, err := SignGrant(priv, "primary", verifier.Audience, binding, now, 10*time.Second)
-	if err != nil || string(credential) == string(other) {
-		t.Fatal("separate grants did not receive separate nonces", err)
-	}
+	testkit.Require(t, !(err != nil || string(credential) == string(other)), "separate grants did not receive separate nonces", err)
 	expectDenied := func(name string, a Authorizer, token []byte, request Request) {
 		t.Helper()
 		if _, err := a.Authorize(t.Context(), token, request); !errors.Is(err, ErrUnauthorized) {
@@ -65,9 +58,7 @@ func TestSignedGrantRequiresCurrentPolicyAndExactOperation(t *testing.T) {
 	wrong.Audience = "another.node.internal"
 	expectDenied("wrong audience", Authorizer{Node: target.Node, Authority: wrong}, credential, req)
 	expired, err := SignGrant(priv, "primary", verifier.Audience, binding, now.Add(-time.Minute), time.Second)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	expectDenied("expired", authorizer, expired, req)
 	live.ContainerID = "replacement"
 	expectDenied("replaced container", authorizer, credential, req)

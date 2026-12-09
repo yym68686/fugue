@@ -27,6 +27,7 @@ import (
 	"fugue/internal/edge/relayroute"
 	"fugue/internal/model"
 	"fugue/internal/routeproof"
+	"fugue/internal/testkit"
 )
 
 func relayFixtureCertificates(t *testing.T, now time.Time) (*x509.Certificate, *x509.CertPool, func(string, int64) tls.Certificate) {
@@ -159,9 +160,7 @@ func testOriginRelayFirstDispatch(t *testing.T, direct bool) {
 			dnsCalls.Add(1)
 			return nil, errors.New("DNS unavailable")
 		}
-		if address != "service.ns.svc.cluster.local:8000" {
-			t.Errorf("unexpected origin address %s", address)
-		}
+		testkit.Checkf(t, address == "service.ns.svc.cluster.local:8000", "unexpected origin address %s", address)
 		return (&net.Dialer{}).DialContext(ctx, "tcp", source.Listener.Addr().String())
 	}
 	b.s.proxyBase = transport
@@ -271,9 +270,7 @@ func testOriginRelayFirstDispatch(t *testing.T, direct bool) {
 	cmd := relayRequest{Binding: binding.ID, PolicyHash: hex.EncodeToString(p.Hash[:]), Dispatch: receiptDispatch,
 		QueryHash: relayQueryHash("z=1&a=x%20y"), Bytes: 7}
 	bound, ok := a.bound(a.s.currentRouteIndex(), binding, true, now)
-	if !ok {
-		t.Fatal("relay binding unavailable")
-	}
+	testkit.Require(t, ok, "relay binding unavailable")
 	if cmd.OriginVIP, ok = a.relayOriginIdentity(bound, now); !ok {
 		t.Fatal("relay origin unavailable")
 	}
@@ -310,9 +307,7 @@ func testOriginRelayFirstDispatch(t *testing.T, direct bool) {
 		b.s.originDispatchMu.Lock()
 		got := b.s.originDispatches[key]
 		b.s.originDispatchMu.Unlock()
-		if !got.confirmed || len(a.s.originDispatches) != 0 {
-			t.Fatal("only the final Worker that connected to the literal VIP may attest the dispatch")
-		}
+		testkit.Require(t, !(!got.confirmed || len(a.s.originDispatches) != 0), "only the final Worker that connected to the literal VIP may attest the dispatch")
 	}
 	if code := request(prepared.Permit); code != http.StatusForbidden || count.Load() != 3 {
 		t.Fatalf("replayed permit: %d, count %d", code, count.Load())

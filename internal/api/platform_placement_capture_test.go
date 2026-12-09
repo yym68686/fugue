@@ -16,6 +16,7 @@ import (
 	"fugue/internal/releasetraffic"
 	"fugue/internal/routebinding"
 	"fugue/internal/routeproof"
+	"fugue/internal/testkit"
 )
 
 func TestPlacementReleaseProofMatchesLegacyEdgeControlOutput(t *testing.T) {
@@ -33,13 +34,9 @@ func TestPlacementReleaseProofMatchesLegacyEdgeControlOutput(t *testing.T) {
 			ledger := edgecontrol.NewMemoryGroupShadowLedger()
 			compiler := edgecontrol.GroupShadowCompiler{Inventory: projectionInventory{now}, Ledger: ledger, Now: func() time.Time { return now }}
 			batch, err := compiler.Reconcile(context.Background(), source, []string{group})
-			if err != nil || batch.Succeeded != 1 {
-				t.Fatalf("legacy Edge Control compile: %+v %v", batch, err)
-			}
+			testkit.Requiref(t, !(err != nil || batch.Succeeded != 1), "legacy Edge Control compile: %+v %v", batch, err)
 			head, found, err := ledger.Head(context.Background(), group)
-			if err != nil || !found || head.Bundle == nil || len(head.Bundle.Routes) != 1 {
-				t.Fatalf("legacy bundle unavailable: %+v %v", head, err)
-			}
+			testkit.Requiref(t, !(err != nil || !found || head.Bundle == nil || len(head.Bundle.Routes) != 1), "legacy bundle unavailable: %+v %v", head, err)
 			actualDigest, err := routeproof.Digest(head.Bundle.Routes[0])
 			mustNoErr(t, err)
 			policy, err := platformconfig.ProjectPolicySnapshot(platformconfig.PolicySnapshot{MinimumHealthyEdges: 1, MaxStaleSeconds: 60}, []model.EdgeRoutePolicy{routePolicy}, []model.AppTrafficPolicy{traffic}, "policy-a")
@@ -61,9 +58,7 @@ func TestPlacementReleaseProofMatchesLegacyEdgeControlOutput(t *testing.T) {
 			if len(r.RuntimeSnapshot.DNSPlacements) != 1 || len(r.RuntimeSnapshot.DNSPlacements[0].Candidates) != 1 {
 				t.Fatalf("exact legacy proof not captured: %+v", r.Issues)
 			}
-			if !reflect.DeepEqual(beforeIntent, r.Intent) || !reflect.DeepEqual(beforePolicy, r.Policy) {
-				t.Fatal("projection changed configuration")
-			}
+			testkit.Require(t, !(!reflect.DeepEqual(beforeIntent, r.Intent) || !reflect.DeepEqual(beforePolicy, r.Policy)), "projection changed configuration")
 			r.RuntimeSnapshot.Releases[0].ObservedAt = now.Add(-time.Hour)
 			if _, _, err := placementHostnameRoutes(r, host); err == nil {
 				t.Fatal("stale release evidence accepted")
@@ -92,17 +87,11 @@ func TestSharedHostnamePolicyProofMatchesLegacyEdgeControl(t *testing.T) {
 	ledger := edgecontrol.NewMemoryGroupShadowLedger()
 	compiler := edgecontrol.GroupShadowCompiler{Inventory: projectionInventory{now}, Ledger: ledger, Now: func() time.Time { return now }}
 	batch, err := compiler.Reconcile(context.Background(), source, []string{group})
-	if err != nil || batch.Succeeded != 1 {
-		t.Fatalf("legacy compile: %+v %v", batch, err)
-	}
+	testkit.Requiref(t, !(err != nil || batch.Succeeded != 1), "legacy compile: %+v %v", batch, err)
 	head, found, err := ledger.Head(context.Background(), group)
-	if err != nil || !found || head.Bundle == nil || len(head.Bundle.Routes) != 2 {
-		t.Fatal("legacy route bundle missing", err)
-	}
+	testkit.Require(t, !(err != nil || !found || head.Bundle == nil || len(head.Bundle.Routes) != 2), "legacy route bundle missing", err)
 	_, projected, err := placementHostnameRoutes(draft, host)
-	if err != nil || len(projected) != 2 {
-		t.Fatal("projected routes missing", err)
-	}
+	testkit.Require(t, !(err != nil || len(projected) != 2), "projected routes missing", err)
 	for _, route := range projected {
 		want, _ := routeproof.Digest(routebinding.FromIntent(route, group))
 		matched := false
@@ -143,9 +132,7 @@ func placementCaptureFixture(t *testing.T) (platformIntentProjectionResponse, []
 		if _, ok := ctx.Deadline(); !ok {
 			t.Fatal("unbounded collection")
 		}
-		if host != "app.example.test" || proofs[path] == "" {
-			t.Fatal("wrong route target", host, path)
-		}
+		testkit.Require(t, !(host != "app.example.test" || proofs[path] == ""), "wrong route target", host, path)
 		return placementRouteProof{Digest: proofs[path], Version: "bundle-a", EdgeID: "edge-a", GroupID: "edge-group-test-a", ValidUntil: now.Add(25 * time.Second)}, nil
 	}
 	return result, nodes, probe
@@ -168,18 +155,14 @@ func TestPlacementCaptureRequiresAllExactInactiveStates(t *testing.T) {
 			proofs := map[string]string{}
 			for _, p := range projected {
 				binding := routebinding.FromIntent(p, nodes[0].EdgeGroupID)
-				if binding.Status != "disabled" || binding.UpstreamURL != "" || len(binding.Upstreams) != 0 {
-					t.Fatal("non-origin projection failed", binding)
-				}
+				testkit.Require(t, !(binding.Status != "disabled" || binding.UpstreamURL != "" || len(binding.Upstreams) != 0), "non-origin projection failed", binding)
 				proofs[p.PathPrefix], err = routeproof.Digest(binding)
 				mustNoErr(t, err)
 			}
 			calls := 0
 			captureDNSPlacementFacts(context.Background(), &r, nodes, func(ctx context.Context, host, path, address, state string) (placementRouteProof, error) {
 				calls++
-				if state != "disabled" {
-					t.Fatal("collector did not request exact inactive state", state)
-				}
+				testkit.Require(t, state == "disabled", "collector did not request exact inactive state", state)
 				p := placementRouteProof{State: state, Digest: proofs[path], Version: "bundle-a", EdgeID: "edge-a", GroupID: nodes[0].EdgeGroupID, ValidUntil: time.Now().Add(20 * time.Second)}
 				if path == "/api" {
 					switch behavior {
@@ -195,15 +178,11 @@ func TestPlacementCaptureRequiresAllExactInactiveStates(t *testing.T) {
 			})
 			candidates := r.RuntimeSnapshot.DNSPlacements[0].Candidates
 			if behavior == "verified" {
-				if len(candidates) != 1 || !candidates[0].InactiveRoutesVerified || len(candidates[0].A) != 1 || len(candidates[0].AAAA) != 1 || calls != 4 {
-					t.Fatal("valid exact inactive proof was lost", candidates, calls)
-				}
+				testkit.Require(t, !(len(candidates) != 1 || !candidates[0].InactiveRoutesVerified || len(candidates[0].A) != 1 || len(candidates[0].AAAA) != 1 || calls != 4), "valid exact inactive proof was lost", candidates, calls)
 			} else if len(candidates) != 0 {
 				t.Fatal("partial inactive evidence accepted", candidates)
 			}
-			if behavior == "omit" && calls != 0 {
-				t.Fatal("implicit policy probed inactive routes")
-			}
+			testkit.Require(t, !(behavior == "omit" && calls != 0), "implicit policy probed inactive routes")
 		})
 	}
 }
@@ -216,31 +195,21 @@ func TestPlacementCaptureCompilesOnlyFreshExactProofAndPreservesInputs(t *testin
 		calls++
 		return probe(ctx, h, p, a, state)
 	})
-	if calls != 4 || len(r.RuntimeSnapshot.DNSPlacements) != 1 || len(r.RuntimeSnapshot.DNSPlacements[0].Candidates) != 1 {
-		t.Fatalf("capture=%+v calls=%d", r, calls)
-	}
+	testkit.Requiref(t, !(calls != 4 || len(r.RuntimeSnapshot.DNSPlacements) != 1 || len(r.RuntimeSnapshot.DNSPlacements[0].Candidates) != 1), "capture=%+v calls=%d", r, calls)
 	fact := r.RuntimeSnapshot.DNSPlacements[0]
 	c := fact.Candidates[0]
-	if !c.ObservedAt.Equal(*nodes[0].LastHeartbeatAt) || c.ValidUntil.Sub(c.ObservedAt) > 46*time.Second || len(c.A) != 1 || len(c.AAAA) != 1 {
-		t.Fatal("leases/addresses changed", c)
-	}
-	if !reflect.DeepEqual(intent, r.Intent) || !reflect.DeepEqual(policy, r.Policy) {
-		t.Fatal("collector mutated configuration")
-	}
+	testkit.Require(t, !(!c.ObservedAt.Equal(*nodes[0].LastHeartbeatAt) || c.ValidUntil.Sub(c.ObservedAt) > 46*time.Second || len(c.A) != 1 || len(c.AAAA) != 1), "leases/addresses changed", c)
+	testkit.Require(t, !(!reflect.DeepEqual(intent, r.Intent) || !reflect.DeepEqual(policy, r.Policy)), "collector mutated configuration")
 	if len(r.Issues) != 1 || r.Issues[0].Code != "other_migration_pending" {
 		t.Fatal("capture cleared unrelated issue or retained failure", r.Issues)
 	}
 	compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: r.Intent, Policy: r.Policy, RuntimeSnapshot: r.RuntimeSnapshot})
 	mustNoErr(t, err)
 	digest, err := platformconfig.Digest(compiled.DNSArtifact.Content)
-	if err != nil || digest == "" {
-		t.Fatal("captured facts did not compile")
-	}
+	testkit.Require(t, !(err != nil || digest == ""), "captured facts did not compile")
 	again, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: r.Intent, Policy: r.Policy, RuntimeSnapshot: r.RuntimeSnapshot})
 	againDigest, _ := platformconfig.Digest(again.DNSArtifact.Content)
-	if err != nil || againDigest != digest {
-		t.Fatal("capture not replayable", err)
-	}
+	testkit.Require(t, !(err != nil || againDigest != digest), "capture not replayable", err)
 }
 
 func TestPlacementCaptureNeverRenewsBadEvidence(t *testing.T) {
@@ -274,9 +243,7 @@ func TestPlacementCaptureNeverRenewsBadEvidence(t *testing.T) {
 			if len(r.RuntimeSnapshot.DNSPlacements) != 1 || len(r.RuntimeSnapshot.DNSPlacements[0].Candidates) != 0 {
 				t.Fatal("invalid evidence captured", r.RuntimeSnapshot.DNSPlacements)
 			}
-			if len(r.Issues) < 2 {
-				t.Fatal("missing diagnostic")
-			}
+			testkit.Require(t, len(r.Issues) >= 2, "missing diagnostic")
 			if _, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: r.Intent, Policy: r.Policy, RuntimeSnapshot: r.RuntimeSnapshot}); err == nil {
 				t.Fatal("bad capture compiled")
 			}
@@ -299,16 +266,12 @@ func TestPlacementCaptureChecksEveryPathAndAddress(t *testing.T) {
 		return probe(ctx, h, p, a, state)
 	})
 	c := r.RuntimeSnapshot.DNSPlacements[0].Candidates[0]
-	if len(c.A) != 1 || len(c.AAAA) != 0 {
-		t.Fatal("one successful path/family authorized another", c)
-	}
+	testkit.Require(t, !(len(c.A) != 1 || len(c.AAAA) != 0), "one successful path/family authorized another", c)
 	r, nodes, probe = placementCaptureFixture(t)
 	nodes = append(nodes, nodes[0])
 	nodes[1].ID = "edge-b"
 	captureDNSPlacementFacts(context.Background(), &r, nodes, probe)
-	if len(r.RuntimeSnapshot.DNSPlacements) != 0 {
-		t.Fatal("ambiguous address accepted")
-	}
+	testkit.Require(t, len(r.RuntimeSnapshot.DNSPlacements) == 0, "ambiguous address accepted")
 	if r.Issues[len(r.Issues)-1].Code != "dns_placement_inventory_ambiguous" {
 		t.Fatal(r.Issues)
 	}
@@ -327,13 +290,9 @@ func TestPlacementCaptureDiagnosticsClassifyBoundedProofFailures(t *testing.T) {
 		proof.Digest = "sha256:wrong"
 		return proof, nil
 	}, func() *atomic.Int64 { var b atomic.Int64; b.Store(4096); return &b }(), failures)
-	if err != nil || len(failures) == 0 {
-		t.Fatalf("expected bounded proof diagnostics, err=%v failures=%v", err, failures)
-	}
+	testkit.Requiref(t, !(err != nil || len(failures) == 0), "expected bounded proof diagnostics, err=%v failures=%v", err, failures)
 	for key, count := range failures {
-		if count < 1 || !strings.Contains(key, ":digest_mismatch") || strings.Contains(key, "http://") {
-			t.Fatalf("unexpected diagnostic %q=%d", key, count)
-		}
+		testkit.Requiref(t, !(count < 1 || !strings.Contains(key, ":digest_mismatch") || strings.Contains(key, "http://")), "unexpected diagnostic %q=%d", key, count)
 	}
 }
 
@@ -345,9 +304,7 @@ func TestPlacementCaptureProbesReferencedHostInsteadOfDNSTarget(t *testing.T) {
 	r.Intent.DNS[0].Type, r.Intent.DNS[0].Hostname, r.Intent.DNS[0].Values = "FUGUE_ROUTE", "target.example.test", []string{}
 	called := 0
 	captureDNSPlacementFacts(context.Background(), &r, nodes, func(ctx context.Context, h, p, a, state string) (placementRouteProof, error) {
-		if h != "app.example.test" {
-			t.Fatal("probed DNS alias instead of route hostname", h)
-		}
+		testkit.Require(t, h == "app.example.test", "probed DNS alias instead of route hostname", h)
 		called++
 		return probe(ctx, h, p, a, state)
 	})
@@ -355,9 +312,7 @@ func TestPlacementCaptureProbesReferencedHostInsteadOfDNSTarget(t *testing.T) {
 		t.Fatal("route alias not captured", r.Issues)
 	}
 	compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: r.Intent, Policy: r.Policy, RuntimeSnapshot: r.RuntimeSnapshot})
-	if err != nil || compiled.DNSArtifact.Content == nil {
-		t.Fatal("captured alias could not compile", err)
-	}
+	testkit.Require(t, !(err != nil || compiled.DNSArtifact.Content == nil), "captured alias could not compile", err)
 }
 
 func TestPlacementCaptureExcludesStaleInventoryAndNeverDropsHostPolicy(t *testing.T) {
@@ -378,16 +333,12 @@ func TestPlacementCaptureExcludesStaleInventoryAndNeverDropsHostPolicy(t *testin
 		calls++
 		return probe(ctx, h, p, a, state)
 	})
-	if calls != 0 || len(r.RuntimeSnapshot.DNSPlacements) != 1 || len(r.RuntimeSnapshot.DNSPlacements[0].Candidates) != 0 {
-		t.Fatal("disabled route probed or became ready", r)
-	}
+	testkit.Require(t, !(calls != 0 || len(r.RuntimeSnapshot.DNSPlacements) != 1 || len(r.RuntimeSnapshot.DNSPlacements[0].Candidates) != 0), "disabled route probed or became ready", r)
 	r, nodes, probe = placementCaptureFixture(t)
 	r.Intent.Routes[0].OriginRef = "missing-origin"
 	r.Intent.Routes[0].RuntimeID = "runtime-a"
 	captureDNSPlacementFacts(context.Background(), &r, nodes, probe)
-	if len(r.RuntimeSnapshot.DNSPlacements) != 0 {
-		t.Fatal("missing origin accepted")
-	}
+	testkit.Require(t, len(r.RuntimeSnapshot.DNSPlacements) == 0, "missing origin accepted")
 	if r.Issues[len(r.Issues)-1].Code != "dns_placement_route_inputs_invalid" {
 		t.Fatal(r.Issues)
 	}
@@ -456,9 +407,7 @@ func TestPlacementCaptureRunsBeyondLegacyProbeLimitWithBoundedConcurrency(t *tes
 		t.Fatal("valid facts incomplete", len(r.RuntimeSnapshot.DNSPlacements), r.Issues)
 	}
 	for _, fact := range r.RuntimeSnapshot.DNSPlacements {
-		if len(fact.Candidates) != 1 {
-			t.Fatal("successful proof lost")
-		}
+		testkit.Require(t, len(fact.Candidates) == 1, "successful proof lost")
 	}
 }
 
@@ -483,14 +432,10 @@ func TestPlacementCaptureCancellationJoinsWorkers(t *testing.T) {
 	}
 	cancel()
 	<-done
-	if len(r.RuntimeSnapshot.DNSPlacements) != 1 || len(r.RuntimeSnapshot.DNSPlacements[0].Candidates) != 0 {
-		t.Fatal("canceled capture produced positive evidence")
-	}
+	testkit.Require(t, !(len(r.RuntimeSnapshot.DNSPlacements) != 1 || len(r.RuntimeSnapshot.DNSPlacements[0].Candidates) != 0), "canceled capture produced positive evidence")
 	found := false
 	for _, issue := range r.Issues {
 		found = found || issue.Code == "dns_placement_capture_limit"
 	}
-	if !found {
-		t.Fatal("missing cancellation diagnostic")
-	}
+	testkit.Require(t, found, "missing cancellation diagnostic")
 }

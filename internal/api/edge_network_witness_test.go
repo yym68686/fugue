@@ -10,6 +10,7 @@ import (
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/routeprobe"
+	"fugue/internal/testkit"
 )
 
 func networkWitnessFixture(now time.Time) (model.EdgeNetworkSample, routeprobe.Proof) {
@@ -28,9 +29,7 @@ func TestNetworkWitnessCannotBeSubmittedInHeartbeat(t *testing.T) {
 	mustNoErr(t, err)
 	active := true
 	request := edgeHeartbeatRequest{EdgeID: sample.EdgeID, EdgeGroupID: sample.EdgeGroupID, RouteBundleVersion: sample.BundleVersion, NetworkSamples: []model.EdgeNetworkSample{witness}}
-	if len(sanitizeEdgeNetworkSamples(request, &active, now)) != 0 {
-		t.Fatal("heartbeat caller forged independent witness")
-	}
+	testkit.Require(t, len(sanitizeEdgeNetworkSamples(request, &active, now)) == 0, "heartbeat caller forged independent witness")
 }
 
 func TestHistoricalNetworkWitnessSurvivesOnlyIdenticalRouteContent(t *testing.T) {
@@ -78,9 +77,7 @@ func TestHistoricalNetworkWitnessSurvivesOnlyIdenticalRouteContent(t *testing.T)
 			if test.want == 0 {
 				return
 			}
-			if modified.Observations[0].RouteWitnessID != witness.ID {
-				t.Fatal("historical linkage omitted")
-			}
+			testkit.Require(t, modified.Observations[0].RouteWitnessID == witness.ID, "historical linkage omitted")
 			receipt, err := edgequality.Capture(modified)
 			mustNoErr(t, err)
 			if _, err := edgequality.Replay(receipt); err != nil {

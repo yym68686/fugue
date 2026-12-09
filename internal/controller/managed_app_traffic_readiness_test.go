@@ -15,6 +15,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/releaseproof"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func trafficReadinessFixture(t *testing.T, stored ...model.App) (model.App, map[string]any) {
@@ -94,9 +95,7 @@ func TestOrdinaryRolloutWaitsForTrafficProofBeforeCompleting(t *testing.T) {
 			dp := deploymentAPIPath(ns, runtime.RuntimeAppResourceName(app))
 			proofDep := objects[dp].(releaseproof.Deployment)
 			dep, found := (&Service{Renderer: runtime.Renderer{}}).expectedManagedAppDeployment(app, runtime.SchedulingConstraints{})
-			if !found {
-				t.Fatal("expected rendered deployment")
-			}
+			testkit.Require(t, found, "expected rendered deployment")
 			dep.Metadata.UID, dep.Metadata.ResourceVersion = proofDep.Metadata.UID, proofDep.Metadata.ResourceVersion
 			managedAppLiveGuardMarkReady(&dep, 1)
 			// Each observer decodes only its own evidence fields. Serve a complete
@@ -116,9 +115,7 @@ func TestOrdinaryRolloutWaitsForTrafficProofBeforeCompleting(t *testing.T) {
 			var endpoints atomic.Int32
 			kube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == http.MethodPatch && strings.HasSuffix(r.URL.Path, "/status") {
-					if endpoints.Load() < 2 {
-						t.Error("published completion before independent traffic proof")
-					}
+					testkit.Check(t, endpoints.Load() >= 2, "published completion before independent traffic proof")
 					_, _ = w.Write([]byte(`{}`))
 					return
 				}
@@ -206,9 +203,7 @@ func TestOrdinaryRolloutTrafficGateUsesExactCompilerReadiness(t *testing.T) {
 					http.NotFound(w, r)
 					return
 				}
-				if r.URL.Path == epPath && r.URL.Query().Get("labelSelector") != "kubernetes.io/service-name="+sn {
-					t.Error("endpoint query not scoped to Service")
-				}
+				testkit.Check(t, !(r.URL.Path == epPath && r.URL.Query().Get("labelSelector") != "kubernetes.io/service-name="+sn), "endpoint query not scoped to Service")
 				if scenario == "deployment changed" && r.URL.Path == dp && reads[dp] > 1 {
 					dep.Metadata.ResourceVersion = "dep-v2"
 					data = dep
@@ -221,18 +216,10 @@ func TestOrdinaryRolloutTrafficGateUsesExactCompilerReadiness(t *testing.T) {
 			}))
 			defer kube.Close()
 			ready, reason, err := (&Service{}).managedAppTrafficReady(context.Background(), &kubeClient{client: kube.Client(), baseURL: kube.URL}, app)
-			if ready != (scenario == "ready") {
-				t.Fatalf("ready=%v reason=%s err=%v", ready, reason, err)
-			}
-			if scenario == "ready" && err != nil {
-				t.Fatal(err)
-			}
-			if !ready && reason == "" && err == nil {
-				t.Fatal("missing failing evidence")
-			}
-			if scenario == "ready" && (reads[dp] != 2 || reads[sp] != 2) {
-				t.Fatal("target not pinned across capture", reads)
-			}
+			testkit.Requiref(t, ready == (scenario == "ready"), "ready=%v reason=%s err=%v", ready, reason, err)
+			testkit.Require(t, !(scenario == "ready" && err != nil), err)
+			testkit.Require(t, !(!ready && reason == "" && err == nil), "missing failing evidence")
+			testkit.Require(t, !(scenario == "ready" && (reads[dp] != 2 || reads[sp] != 2)), "target not pinned across capture", reads)
 		})
 	}
 }
@@ -307,9 +294,7 @@ func TestOrdinaryRolloutTrafficGateKeepsVerifiedWithdrawnCohortsDraining(t *test
 			}
 			objects[svcPath] = svc
 			kube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method != http.MethodGet {
-					t.Error("traffic observation attempted to mutate a workload")
-				}
+				testkit.Check(t, r.Method == http.MethodGet, "traffic observation attempted to mutate a workload")
 				data, ok := objects[r.URL.Path]
 				if !ok {
 					http.NotFound(w, r)
@@ -320,9 +305,7 @@ func TestOrdinaryRolloutTrafficGateKeepsVerifiedWithdrawnCohortsDraining(t *test
 			defer kube.Close()
 			want := scenario == "two draining generations"
 			ready, reason, err := (&Service{}).managedAppTrafficReady(context.Background(), &kubeClient{client: kube.Client(), baseURL: kube.URL}, app)
-			if ready != want || err != nil {
-				t.Fatalf("ready=%t want=%t reason=%s err=%v", ready, want, reason, err)
-			}
+			testkit.Requiref(t, !(ready != want || err != nil), "ready=%t want=%t reason=%s err=%v", ready, want, reason, err)
 		})
 	}
 }

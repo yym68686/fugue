@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestCompilationFingerprintPreservesProducerEncoding(t *testing.T) {
@@ -40,13 +41,9 @@ func TestCompilationFingerprintPreservesProducerEncoding(t *testing.T) {
 			} else {
 				source, err = SourceDigest(captured.Intent, captured.Policy, captured.RuntimeSnapshot, authority)
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			want, err := platformconfig.Digest(struct{ Compiler, Source string }{tc.version, source})
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			version, got, err := CompilationFingerprint(Policy{InputSource: tc.source}, authority, captured, dnsInput)
 			if err != nil || version != tc.version || got != want {
 				t.Fatalf("fingerprint = %s %s (%v), want %s %s", version, got, err, tc.version, want)
@@ -66,9 +63,7 @@ func TestBindCompilationInputDoesNotMutateSharedCapture(t *testing.T) {
 		RuntimeSnapshot: platformconfig.RuntimeSnapshot{Facts: map[string]any{"other": "preserved"}},
 	}
 	got, err := BindCompilationInput(policy, authority, source, captured)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	want := map[string]any{"other": "preserved", "configuration_producer": map[string]any{
 		"policy_release_id": authority, "source_digest": source,
 		"static_intent_artifact_id": "static-id", "static_intent_digest": "static-digest",

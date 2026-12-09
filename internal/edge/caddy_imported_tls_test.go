@@ -14,6 +14,7 @@ import (
 
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"fugue/internal/tlscertificate"
 )
 
@@ -21,9 +22,7 @@ func TestImportedCustomDomainTLSChangesCaddyLoadAndPrefersValidatedMaterial(t *t
 	host := "customer.external.test"
 	var loadHeaders []string
 	admin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/load" || r.Method != http.MethodPost {
-			t.Errorf("unexpected Caddy request %s %s", r.Method, r.URL.Path)
-		}
+		testkit.Checkf(t, !(r.URL.Path != "/load" || r.Method != http.MethodPost), "unexpected Caddy request %s %s", r.Method, r.URL.Path)
 		loadHeaders = append(loadHeaders, r.Header.Get("Cache-Control"))
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -63,31 +62,21 @@ func TestImportedCustomDomainTLSChangesCaddyLoadAndPrefersValidatedMaterial(t *t
 		t.Fatalf("read import: issuer=%s err=%v", got.IssuerStorage, err)
 	}
 	after, err := s.caddyConfigSignature(bundle)
-	if err != nil || after == before {
-		t.Fatalf("import did not alter Caddy configuration signature: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || after == before), "import did not alter Caddy configuration signature: %v", err)
 	configBody, _, err := s.buildCaddyConfig(bundle)
-	if err != nil || !strings.Contains(string(configBody), tlscertificate.ImportedIssuerStorage+"/"+host+"/"+host+".crt") {
-		t.Fatalf("imported certificate is absent from load_files: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || !strings.Contains(string(configBody), tlscertificate.ImportedIssuerStorage+"/"+host+"/"+host+".crt")), "imported certificate is absent from load_files: %v", err)
 	if _, err := s.applyCaddyConfigOnly(context.Background(), bundle); err != nil {
 		t.Fatal(err)
 	}
-	if len(loadHeaders) != 2 || loadHeaders[1] != "must-revalidate" {
-		t.Fatalf("changed certificate did not force a real Caddy reload: %v", loadHeaders)
-	}
+	testkit.Requiref(t, !(len(loadHeaders) != 2 || loadHeaders[1] != "must-revalidate"), "changed certificate did not force a real Caddy reload: %v", loadHeaders)
 	if _, err := s.applyCaddyConfigOnly(context.Background(), bundle); err != nil {
 		t.Fatal(err)
 	}
-	if len(loadHeaders) != 2 {
-		t.Fatalf("unchanged certificate caused another Caddy reload: %v", loadHeaders)
-	}
+	testkit.Requiref(t, len(loadHeaders) == 2, "unchanged certificate caused another Caddy reload: %v", loadHeaders)
 	s.mu.Lock()
 	last := time.Now().Add(-caddySharedTLSRefreshInterval - time.Minute)
 	s.metrics.CaddyWarmupSignature = s.caddyTLSWarmupSignature(bundle, after)
 	s.metrics.CaddyWarmupAt = &last
 	s.mu.Unlock()
-	if !s.needsCaddyWarmup(s.caddyTLSWarmupSignature(bundle, after)) {
-		t.Fatal("shared certificate refresh never recurs")
-	}
+	testkit.Require(t, s.needsCaddyWarmup(s.caddyTLSWarmupSignature(bundle, after)), "shared certificate refresh never recurs")
 }

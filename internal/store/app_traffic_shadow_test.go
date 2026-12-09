@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestAppTrafficShadowPostgresFencesStaleResults(t *testing.T) {
@@ -32,25 +33,19 @@ func TestAppTrafficShadowPostgresFencesStaleResults(t *testing.T) {
 		t.Fatal(err)
 	}
 	w, err := s.NextAppTrafficShadow(ctx)
-	if err != nil || w.AppID != app.ID || len(w.Proposal) != 0 {
-		t.Fatalf("expected pending work for the changed app, got %+v, %v", w, err)
-	}
+	testkit.Requiref(t, !(err != nil || w.AppID != app.ID || len(w.Proposal) != 0), "expected pending work for the changed app, got %+v, %v", w, err)
 	captured, rt, capturedPolicy, releases, err := s.CaptureAppTrafficShadow(ctx, w)
 	if err != nil || captured.ID != app.ID || capturedPolicy.StableReleaseID != first.ID || len(releases) != 1 || releases[0].ID != first.ID {
 		t.Fatalf("captured wrong app or release inputs: policy=%+v, releases=%d, error=%v", capturedPolicy, len(releases), err)
 	}
-	if rt.ID != model.DefaultManagedRuntimeID || rt.ID != captured.Spec.RuntimeID {
-		t.Fatalf("runtime not captured with the application: app=%q runtime=%q", captured.Spec.RuntimeID, rt.ID)
-	}
+	testkit.Requiref(t, !(rt.ID != model.DefaultManagedRuntimeID || rt.ID != captured.Spec.RuntimeID), "runtime not captured with the application: app=%q runtime=%q", captured.Spec.RuntimeID, rt.ID)
 	now := time.Now().Add(-time.Second)
 	proposal := json.RawMessage(`{"route":"test"}`)
 	if saved, err := s.RecordAppTrafficShadow(ctx, w, "computed", proposal, now); err != nil || !saved {
 		t.Fatalf("store shadow proposal: saved=%v, error=%v", saved, err)
 	}
 	current, err := s.NextAppTrafficShadow(ctx)
-	if err != nil || current.Attempts != 1 || !json.Valid(current.Proposal) {
-		t.Fatalf("expected persisted JSON and next attempt, got %+v, %v", current, err)
-	}
+	testkit.Requiref(t, !(err != nil || current.Attempts != 1 || !json.Valid(current.Proposal)), "expected persisted JSON and next attempt, got %+v, %v", current, err)
 	if saved, err := s.RecordAppTrafficShadow(ctx, w, "different", proposal, now); err != nil || saved {
 		t.Fatalf("old attempt overwrote the proposal: saved=%v, error=%v", saved, err)
 	}
@@ -65,7 +60,5 @@ func TestAppTrafficShadowPostgresFencesStaleResults(t *testing.T) {
 		t.Fatalf("old revision overwrote its successor: saved=%v, error=%v", saved, err)
 	}
 	fresh, err := s.NextAppTrafficShadow(ctx)
-	if err != nil || fresh.Revision <= current.Revision || fresh.Attempts != 0 || fresh.Proposal != nil {
-		t.Fatalf("successor inherited stale result: %+v, %v", fresh, err)
-	}
+	testkit.Requiref(t, !(err != nil || fresh.Revision <= current.Revision || fresh.Attempts != 0 || fresh.Proposal != nil), "successor inherited stale result: %+v, %v", fresh, err)
 }

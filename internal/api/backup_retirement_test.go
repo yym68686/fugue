@@ -14,6 +14,7 @@ import (
 
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestRecoveredBackupRetirementAPI(t *testing.T) {
@@ -99,18 +100,12 @@ func TestRecoveredBackupRetirementAPI(t *testing.T) {
 	req := model.RecoveredBackupRetirementRequest{ReplacementArtifactID: "new", Reason: "retire historical point"}
 	call("", req, http.StatusUnauthorized)
 	preview := call("fixture-admin", req, http.StatusOK)
-	if preview.Confirmation == "" || preview.Retired || len(preview.Blockers) != 0 || preview.RestoreEvidenceStatus != "not_provided" || len(preview.RetainedArtifactIDs) != 3 {
-		t.Fatalf("preview not ready: %+v", preview)
-	}
+	testkit.Requiref(t, !(preview.Confirmation == "" || preview.Retired || len(preview.Blockers) != 0 || preview.RestoreEvidenceStatus != "not_provided" || len(preview.RetainedArtifactIDs) != 3), "preview not ready: %+v", preview)
 	req.Confirmation = preview.Confirmation
 	missingRemote.Store(true)
 	blocked := call("fixture-admin", req, http.StatusConflict)
-	if blocked.Retired || blocked.Confirmation != "" || len(blocked.Blockers) != 1 {
-		t.Fatalf("changed remote backup was not blocked: %+v", blocked)
-	}
+	testkit.Requiref(t, !(blocked.Retired || blocked.Confirmation != "" || len(blocked.Blockers) != 1), "changed remote backup was not blocked: %+v", blocked)
 	missingRemote.Store(false)
 	retired := call("fixture-admin", req, http.StatusOK)
-	if !retired.Retired || retired.AuditID == "" {
-		t.Fatalf("missing retirement receipt: %+v", retired)
-	}
+	testkit.Requiref(t, !(!retired.Retired || retired.AuditID == ""), "missing retirement receipt: %+v", retired)
 }

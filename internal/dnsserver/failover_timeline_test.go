@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
 
@@ -34,20 +35,12 @@ func TestDNSFailoverTimelineBoundsLastPrimaryAnswerByOriginalProofExpiry(t *test
 		return answers
 	}
 	lastPrimary := answerAt(failedAt)
-	if len(lastPrimary) != 1 || lastPrimary[0].(*dns.A).A.String() != "8.8.8.8" || lastPrimary[0].Header().Ttl > 1 {
-		t.Fatal("last primary answer exceeded its original proof lease", lastPrimary)
-	}
+	testkit.Require(t, !(len(lastPrimary) != 1 || lastPrimary[0].(*dns.A).A.String() != "8.8.8.8" || lastPrimary[0].Header().Ttl > 1), "last primary answer exceeded its original proof lease", lastPrimary)
 	firstBackup := answerAt(primaryExpires.Add(time.Millisecond))
-	if len(firstBackup) != 1 || firstBackup[0].(*dns.A).A.String() != "9.9.9.9" {
-		t.Fatal("expired primary prevented an independently proven backup", firstBackup)
-	}
+	testkit.Require(t, !(len(firstBackup) != 1 || firstBackup[0].(*dns.A).A.String() != "9.9.9.9"), "expired primary prevented an independently proven backup", firstBackup)
 	for _, fact := range retained {
-		if fact.Proof.EdgeID == "edge-a" && !fact.Proof.ValidUntil.Equal(primaryExpires) {
-			t.Fatal("retry renewed failed endpoint proof")
-		}
+		testkit.Require(t, !(fact.Proof.EdgeID == "edge-a" && !fact.Proof.ValidUntil.Equal(primaryExpires)), "retry renewed failed endpoint proof")
 	}
-	if !reflect.DeepEqual(initial, original) || plan.Records[0].MinimumHealthyEdges != 1 || policy.FactFreshnessSeconds == 0 {
-		t.Fatal("timeline altered its original facts or policy")
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(initial, original) || plan.Records[0].MinimumHealthyEdges != 1 || policy.FactFreshnessSeconds == 0), "timeline altered its original facts or policy")
 	t.Logf("failure_observed=%s last_primary_answer=%s primary_proof_expires=%s first_backup_answer=%s ttl=%d recursive_cache=not_simulated existing_connections=not_migrated", failedAt.Format(time.RFC3339Nano), failedAt.Format(time.RFC3339Nano), primaryExpires.Format(time.RFC3339Nano), primaryExpires.Add(time.Millisecond).Format(time.RFC3339Nano), lastPrimary[0].Header().Ttl)
 }

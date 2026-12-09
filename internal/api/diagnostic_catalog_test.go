@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/auth"
 	"fugue/internal/livediagnostics"
+	"fugue/internal/testkit"
 )
 
 type fakeRegisteredDiagnosticBackend struct {
@@ -48,15 +49,9 @@ func registeredDiagnosticFixture(t *testing.T) (*Server, *fakeRegisteredDiagnost
 func TestRegisteredDiagnosticUsesApprovedImageAndExactRunningPod(t *testing.T) {
 	server, backend, _ := registeredDiagnosticFixture(t)
 	mustJSONRequest(t, server, http.MethodPost, "/v1/admin/diagnostics/sessions", "bootstrap-secret", map[string]any{"probe_ref": "object-observer", "target": map[string]any{"type": "platform_component", "namespace": "system-test", "pod": "operator-test"}, "duration_seconds": 15}, http.StatusAccepted)
-	if backend.created.Spec.Template.Spec.Containers[0].Image != backend.catalog.Probes[0].Image || backend.created.Annotations[livediagnostics.ProbeDigestAnnotation] != backend.catalog.Probes[0].Digest() {
-		t.Fatal("probe was not pinned to the independent package")
-	}
-	if backend.created.Annotations[livediagnostics.TargetPodUIDAnnotation] != "operator-uid" {
-		t.Fatal("third-party target identity was not frozen")
-	}
-	if backend.created.Spec.Template.Spec.HostPID {
-		t.Fatal("object observer acquired host process access")
-	}
+	testkit.Require(t, !(backend.created.Spec.Template.Spec.Containers[0].Image != backend.catalog.Probes[0].Image || backend.created.Annotations[livediagnostics.ProbeDigestAnnotation] != backend.catalog.Probes[0].Digest()), "probe was not pinned to the independent package")
+	testkit.Require(t, backend.created.Annotations[livediagnostics.TargetPodUIDAnnotation] == "operator-uid", "third-party target identity was not frozen")
+	testkit.Require(t, !backend.created.Spec.Template.Spec.HostPID, "object observer acquired host process access")
 }
 func TestRegisteredDiagnosticCatalogRemainsAdminOnly(t *testing.T) {
 	server, backend, tenantKey := registeredDiagnosticFixture(t)
@@ -77,16 +72,12 @@ func TestDiagnosticEvidencePreservesLargeIntegerCounters(t *testing.T) {
 	mustNoErr(t, err)
 	encoded, err := json.Marshal(report)
 	mustNoErr(t, err)
-	if string(encoded) != `{"counter":9007199254740993}` {
-		t.Fatalf("diagnostic counter was rounded: %s", encoded)
-	}
+	testkit.Requiref(t, string(encoded) == `{"counter":9007199254740993}`, "diagnostic counter was rounded: %s", encoded)
 }
 
 func TestDiagnosticReportReadBoundsTheTransportBeforeDecode(t *testing.T) {
 	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("limitBytes") == "" {
-			t.Error("missing source-side report bound")
-		}
+		testkit.Check(t, r.URL.Query().Get("limitBytes") != "", "missing source-side report bound")
 		_, _ = w.Write([]byte(strings.Repeat("x", diagnosticMaxReportBytes+1024)))
 	}))
 	defer source.Close()

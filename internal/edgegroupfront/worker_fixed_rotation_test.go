@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fugue/internal/testkit"
 	"os"
 	"strings"
 	"testing"
@@ -19,20 +20,14 @@ func TestIsolatedOverlapSharesActivationWithoutOwningFixedHistory(t *testing.T) 
 	}
 	active := selectedRotation(t, fixed, "a")
 	original, err := os.ReadFile(fixed.fixedWorkerBindingsPath())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	overlap := fixed
 	var d workerTransportDeclaration
-	if err := json.Unmarshal([]byte(fixed.WorkerTransport), &d); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal([]byte(fixed.WorkerTransport), &d))
 	d.Schema, d.HTTP, d.HTTPS = isolatedWorkerOverlapSchema, 38080, 38443
 	d.Retained[0] = workerPin(active)
 	raw, err := json.Marshal(d)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	overlap.WorkerTransport = string(raw)
 	selectedRotation(t, overlap, "a")
 
@@ -44,35 +39,23 @@ func TestIsolatedOverlapSharesActivationWithoutOwningFixedHistory(t *testing.T) 
 	next.Candidate = ActivationRepairRelease{"b", "overlap.p2", strings.Repeat("e", 40), "sha256:" + strings.Repeat("e", 64)}
 	next.FixedRotation, next.FixedTransport = false, false
 	next, err = next.Seal()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	for i, op := range []string{"prepare", "commit"} {
 		if _, err := testNodeWorkerWrite(t, overlap, next, op, next.CreatedAt.Add(time.Duration(i)*time.Second)); err != nil {
 			t.Fatalf("%s: %v", op, err)
 		}
 	}
-	if err := overlap.prepareWorkerTransport(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, overlap.prepareWorkerTransport())
 	// Recreate the service to model a cold process reading the committed binding.
 	_, got, targets, ok := NewService(overlap, nil).selectedWorker(overlap)
-	if !ok || got == nil || next.Progress(*got) != NodeWorkerActivated || targets.HTTPSAddress != "127.0.0.1:38443" {
-		t.Fatalf("cold Front did not select the committed overlap listener: %+v, %+v", got, targets)
-	}
+	testkit.Requiref(t, !(!ok || got == nil || next.Progress(*got) != NodeWorkerActivated || targets.HTTPSAddress != "127.0.0.1:38443"), "cold Front did not select the committed overlap listener: %+v, %+v", got, targets)
 	overlapPath := overlap.workerBindingsPath()
-	if overlapPath == fixed.fixedWorkerBindingsPath() {
-		t.Fatal("fixed and overlap protocols share a binding path")
-	}
-	if err := os.Rename(overlapPath, overlapPath+".unavailable"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.Require(t, overlapPath != fixed.fixedWorkerBindingsPath(), "fixed and overlap protocols share a binding path")
+	testkit.NoErr(t, os.Rename(overlapPath, overlapPath+".unavailable"))
 	if _, _, _, ok := NewService(overlap, nil).selectedWorker(overlap); ok {
 		t.Fatal("lost overlap binding fell back to a retained slot")
 	}
-	if err := os.Rename(overlapPath+".unavailable", overlapPath); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.Rename(overlapPath+".unavailable", overlapPath))
 	if _, err := testNodeWorkerWrite(t, overlap, next, "rollback", next.CreatedAt.Add(2*time.Second)); err != nil {
 		t.Fatal(err)
 	}
@@ -88,33 +71,23 @@ func fixedRotationFixture(t *testing.T) (Config, NodeWorkerJournal) {
 	t.Helper()
 	cfg, j := nodeWorkerFixture(t, "b", 916)
 	var d workerTransportDeclaration
-	if err := json.Unmarshal([]byte(cfg.WorkerTransport), &d); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal([]byte(cfg.WorkerTransport), &d))
 	d.Schema, d.Candidate, d.HTTP, d.HTTPS = fixedWorkerRotationSchema, workerImagePin{}, 0, 0
 	raw, err := json.Marshal(d)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	cfg.WorkerTransport = string(raw)
 	j.FixedTransport, j.FixedRotation = true, true
 	j.ProbeServiceUID = "00000000-0000-4000-8000-000000000006"
 	j, err = j.Seal()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	return cfg, j
 }
 
 func selectedRotation(t *testing.T, cfg Config, want string) ActivationState {
 	t.Helper()
-	if err := cfg.prepareWorkerTransport(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, cfg.prepareWorkerTransport())
 	slot, activation, targets, ok := NewService(cfg, nil).selectedWorker(cfg)
-	if slot != want || !ok || activation == nil || targets != cfg.Slots[want] {
-		t.Fatalf("selected %q %+v %t, want %q", slot, targets, ok, want)
-	}
+	testkit.Requiref(t, !(slot != want || !ok || activation == nil || targets != cfg.Slots[want]), "selected %q %+v %t, want %q", slot, targets, ok, want)
 	return *activation
 }
 
@@ -138,9 +111,7 @@ func TestFixedRotationPersistsAcrossInterruptedSwitchAndRollback(t *testing.T) {
 
 	// Commit's first rename succeeds; inject loss before the activation CAS.
 	wire, err := json.Marshal(first)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	now := first.CreatedAt.Add(time.Second)
 	deadline := now.Add(10 * time.Second)
 	checks := 0
@@ -153,9 +124,7 @@ func TestFixedRotationPersistsAcrossInterruptedSwitchAndRollback(t *testing.T) {
 			}
 			return now
 		})
-	if err == nil {
-		t.Fatal("interrupted commit succeeded")
-	}
+	testkit.Require(t, err != nil, "interrupted commit succeeded")
 	if _, err := os.Stat(cfg.fixedWorkerBindingsPath()); err != nil {
 		t.Fatal("injected interruption did not reach the first rename:", err)
 	}
@@ -164,9 +133,7 @@ func TestFixedRotationPersistsAcrossInterruptedSwitchAndRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	active := selectedRotation(t, cfg, "a")
-	if first.Progress(active) != NodeWorkerActivated || active.WorkerImageDigest != first.Candidate.WorkerImageDigest {
-		t.Fatal("new A was not selected after the durable CAS")
-	}
+	testkit.Require(t, !(first.Progress(active) != NodeWorkerActivated || active.WorkerImageDigest != first.Candidate.WorkerImageDigest), "new A was not selected after the durable CAS")
 
 	second := first
 	second.Expected, second.CreatedAt = active, active.UpdatedAt.Add(time.Second)
@@ -174,9 +141,7 @@ func TestFixedRotationPersistsAcrossInterruptedSwitchAndRollback(t *testing.T) {
 	second.CandidateProcess, second.CandidateWorkerUID = NodeWorkerProcessDigest("second-edge", "second-caddy"), "00000000-0000-4000-8000-000000000008"
 	second.Candidate = ActivationRepairRelease{"b", "next-b.p1", strings.Repeat("e", 40), "sha256:" + strings.Repeat("e", 64)}
 	second, err = second.Seal()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	for i, op := range []string{"prepare", "commit", "rollback"} {
 		if _, err := testNodeWorkerWrite(t, cfg, second, op, second.CreatedAt.Add(time.Duration(i)*time.Second)); err != nil {
 			t.Fatalf("second rotation %s: %v", op, err)
@@ -186,12 +151,8 @@ func TestFixedRotationPersistsAcrossInterruptedSwitchAndRollback(t *testing.T) {
 			t.Fatalf("second rotation %s selected the wrong release: %+v", op, live)
 		}
 	}
-	if err := os.Remove(cfg.fixedWorkerBindingsPath()); err != nil {
-		t.Fatal(err)
-	}
-	if err := cfg.prepareWorkerTransport(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.Remove(cfg.fixedWorkerBindingsPath()))
+	testkit.NoErr(t, cfg.prepareWorkerTransport())
 	if _, _, _, ok := NewService(cfg, nil).selectedWorker(cfg); ok {
 		t.Fatal("fell back to a stale port after loss of the rotation binding")
 	}
@@ -209,9 +170,7 @@ func TestFixedRotationDrainOnlyRetainsAndClosesExactPreviousRelease(t *testing.T
 		}
 	}
 	active := selectedRotation(t, cfg, "a")
-	if err := cfg.prepareWorkerTransport(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, cfg.prepareWorkerTransport())
 	s := NewService(cfg, nil)
 	old, _, _ := addDrainFixture(t, s, j.Expected, true)
 	fresh, _, _ := addDrainFixture(t, s, active, true)

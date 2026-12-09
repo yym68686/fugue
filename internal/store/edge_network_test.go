@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -25,15 +26,11 @@ func TestNetworkSamplesImmutableDeduplicatedBoundedAndScoped(t *testing.T) {
 	changed.ServiceRTTMS = nil
 	mustNoErr(t, state.RecordEdgeNetworkSamples(ctx, []model.EdgeNetworkSample{changed}, now.Add(-time.Hour)))
 	samples, err := state.ListEdgeNetworkSamples(ctx, sample.Hostname, now.Add(-time.Minute), 1)
-	if err != nil || len(samples) != 1 || samples[0].ServiceRTTMS == nil || *samples[0].ServiceRTTMS != value {
-		t.Fatal("observation changed on retry", samples, err)
-	}
+	testkit.Require(t, !(err != nil || len(samples) != 1 || samples[0].ServiceRTTMS == nil || *samples[0].ServiceRTTMS != value), "observation changed on retry", samples, err)
 	sample.EdgeID = "edge-b"
 	mustNoErr(t, state.RecordEdgeNetworkSamples(ctx, []model.EdgeNetworkSample{sample}, now.Add(-time.Hour)))
 	samples, err = state.ListEdgeNetworkSamples(ctx, sample.Hostname, now.Add(-time.Minute), 10)
-	if err != nil || len(samples) != 2 || samples[0].EdgeID == samples[1].EdgeID {
-		t.Fatal("sibling physical edges merged", samples, err)
-	}
+	testkit.Require(t, !(err != nil || len(samples) != 2 || samples[0].EdgeID == samples[1].EdgeID), "sibling physical edges merged", samples, err)
 	if samples, err := state.ListEdgeNetworkSamples(ctx, "other.example.test", now.Add(-time.Minute), 10); err != nil || len(samples) != 0 {
 		t.Fatal("cross-host evidence", samples, err)
 	}

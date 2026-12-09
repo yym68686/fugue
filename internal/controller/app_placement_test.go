@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestSelectManagedSharedAppNodePreservesReadyNodeAbovePlacementBudget(t *testing.T) {
@@ -71,9 +72,7 @@ func TestSelectManagedSharedAppNodePreservesReadyNodeAbovePlacementBudget(t *tes
 	svc := &Service{newKubeClient: func(string) (*kubeClient, error) { return client, nil }}
 	nodeName, found, err := svc.selectManagedSharedAppNode(context.Background(), app, selector)
 	mustNoErr(t, err)
-	if !found || nodeName != "node-a" {
-		t.Fatalf("expected serving node-a to remain pinned, got node=%q found=%t", nodeName, found)
-	}
+	testkit.Requiref(t, !(!found || nodeName != "node-a"), "expected serving node-a to remain pinned, got node=%q found=%t", nodeName, found)
 }
 
 func TestManagedSharedAppPlacementUsesCPUOnlyAsRankingWeight(t *testing.T) {
@@ -85,9 +84,7 @@ func TestManagedSharedAppPlacementUsesCPUOnlyAsRankingWeight(t *testing.T) {
 		allocatableMemoryBytes: 4 * 1024 * 1024 * 1024,
 	}
 	request := managedSharedNodeRequests{cpuMilli: 500, memoryBytes: 512 * 1024 * 1024}
-	if !managedSharedNodeCandidateFitsPolicy(candidate, request, appPlacementPolicy{cpuOvercommitRatio: 1, memoryRequestRatio: 0.9}) {
-		t.Fatal("expected CPU request pressure not to eliminate an otherwise safe placement candidate")
-	}
+	testkit.Require(t, managedSharedNodeCandidateFitsPolicy(candidate, request, appPlacementPolicy{cpuOvercommitRatio: 1, memoryRequestRatio: 0.9}), "expected CPU request pressure not to eliminate an otherwise safe placement candidate")
 }
 
 func TestManagedSchedulingConstraintsForAppAuditFastPath(t *testing.T) {
@@ -191,9 +188,7 @@ func TestManagedSchedulingConstraintsForAppAuditFastPath(t *testing.T) {
 		}
 		got, err := svc.managedSchedulingConstraintsForApp(ctx, app)
 		mustNoErr(t, err)
-		if podsCalls != wantPodsCalls {
-			t.Fatalf("expected /api/v1/pods calls=%d, got %d", wantPodsCalls, podsCalls)
-		}
+		testkit.Requiref(t, podsCalls == wantPodsCalls, "expected /api/v1/pods calls=%d, got %d", wantPodsCalls, podsCalls)
 		if got.NodeSelector[kubeHostnameLabelKey] != wantNode {
 			t.Fatalf("expected pinned node %q, got %q", wantNode, got.NodeSelector[kubeHostnameLabelKey])
 		}
@@ -221,18 +216,10 @@ func TestManagedSchedulingConstraintsForAppAuditFastPath(t *testing.T) {
 func TestPreserveStatelessManagedSharedPlacementForAudit(t *testing.T) {
 	t.Parallel()
 
-	if schedulingOperationContextActive(context.Background()) {
-		t.Fatal("background context must not be treated as active operation context")
-	}
-	if !schedulingOperationContextActive(context.WithValue(context.Background(), schedulingOperationKey{}, "op_123")) {
-		t.Fatal("schedulingOperationKey must mark operation context active")
-	}
-	if !schedulingOperationContextActive(withManagedAppApplySource(context.Background(), managedAppApplySourceOperation, "op_456")) {
-		t.Fatal("managedAppApplySourceOperation with op ID must mark operation context active")
-	}
-	if schedulingOperationContextActive(withManagedAppApplySource(context.Background(), managedAppApplySourceBackgroundReconcile, "")) {
-		t.Fatal("background reconcile apply source must not mark operation context active")
-	}
+	testkit.Require(t, !schedulingOperationContextActive(context.Background()), "background context must not be treated as active operation context")
+	testkit.Require(t, schedulingOperationContextActive(context.WithValue(context.Background(), schedulingOperationKey{}, "op_123")), "schedulingOperationKey must mark operation context active")
+	testkit.Require(t, schedulingOperationContextActive(withManagedAppApplySource(context.Background(), managedAppApplySourceOperation, "op_456")), "managedAppApplySourceOperation with op ID must mark operation context active")
+	testkit.Require(t, !schedulingOperationContextActive(withManagedAppApplySource(context.Background(), managedAppApplySourceBackgroundReconcile, "")), "background reconcile apply source must not mark operation context active")
 
 	app := model.App{
 		ID:       "app_demo",
@@ -335,15 +322,9 @@ func TestPreserveStatelessManagedSharedPlacementForAudit(t *testing.T) {
 				newKubeClient: func(string) (*kubeClient, error) { return client, nil },
 			}
 			got, ok := svc.preserveStatelessManagedSharedPlacementForAudit(context.Background(), app, base)
-			if ok != tc.wantOK {
-				t.Fatalf("ok=%v, want %v", ok, tc.wantOK)
-			}
-			if podsCalls != 0 {
-				t.Fatalf("expected 0 /api/v1/pods calls, got %d", podsCalls)
-			}
-			if tc.wantOK && got.NodeSelector[kubeHostnameLabelKey] != "node-a" {
-				t.Fatalf("expected preserved node-a, got %+v", got.NodeSelector)
-			}
+			testkit.Requiref(t, ok == tc.wantOK, "ok=%v, want %v", ok, tc.wantOK)
+			testkit.Requiref(t, podsCalls == 0, "expected 0 /api/v1/pods calls, got %d", podsCalls)
+			testkit.Requiref(t, !(tc.wantOK && got.NodeSelector[kubeHostnameLabelKey] != "node-a"), "expected preserved node-a, got %+v", got.NodeSelector)
 		})
 	}
 }

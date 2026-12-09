@@ -1,6 +1,7 @@
 package model
 
 import "testing"
+import "fugue/internal/testkit"
 
 func TestPlatformErrorClassRollbackContract(t *testing.T) {
 	t.Parallel()
@@ -16,19 +17,11 @@ func TestPlatformErrorClassRollbackContract(t *testing.T) {
 		PlatformErrorClassEvidenceUnknown,
 		PlatformErrorClassLatencyRegression,
 	} {
-		if !PlatformErrorClassBlocksRelease(class) {
-			t.Fatalf("platform class %q did not block release", class)
-		}
+		testkit.Requiref(t, PlatformErrorClassBlocksRelease(class), "platform class %q did not block release", class)
 	}
-	if PlatformErrorClassBlocksRelease(PlatformErrorClassOriginConnectedApp5xx) {
-		t.Fatal("origin-connected application 5xx must not trigger platform rollback")
-	}
-	if PlatformErrorClassBlocksRelease(PlatformErrorClassNone) {
-		t.Fatal("empty platform class unexpectedly blocked release")
-	}
-	if !PlatformErrorClassBlocksRelease("future-unknown-class") {
-		t.Fatal("unknown platform class must fail closed")
-	}
+	testkit.Require(t, !PlatformErrorClassBlocksRelease(PlatformErrorClassOriginConnectedApp5xx), "origin-connected application 5xx must not trigger platform rollback")
+	testkit.Require(t, !PlatformErrorClassBlocksRelease(PlatformErrorClassNone), "empty platform class unexpectedly blocked release")
+	testkit.Require(t, PlatformErrorClassBlocksRelease("future-unknown-class"), "unknown platform class must fail closed")
 }
 
 func TestPlatformErrorClassForRouteStatus(t *testing.T) {

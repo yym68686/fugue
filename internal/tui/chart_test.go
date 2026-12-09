@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
@@ -45,16 +46,10 @@ func TestChartJoinsNormalSamplesAtAnyWidth(t *testing.T) {
 	for _, width := range []int{1, 2, 20, 48, 200} {
 		buckets := plotBuckets(series, now.Add(-time.Minute), now, width)
 		for i, bucket := range buckets {
-			if bucket.Last == nil {
-				t.Fatalf("normal sampling left column %d/%d empty", i, width)
-			}
-			if *bucket.Low < 10 || *bucket.High > 90 {
-				t.Fatal("interpolation overshot observed extrema")
-			}
+			testkit.Requiref(t, bucket.Last != nil, "normal sampling left column %d/%d empty", i, width)
+			testkit.Require(t, !(*bucket.Low < 10 || *bucket.High > 90), "interpolation overshot observed extrema")
 		}
-		if *buckets[width-1].Last != 30 || !buckets[width-1].LastAt.Equal(now) || buckets[width-1].Interpolated {
-			t.Fatal("latest observation was replaced by an estimate")
-		}
+		testkit.Require(t, !(*buckets[width-1].Last != 30 || !buckets[width-1].LastAt.Equal(now) || buckets[width-1].Interpolated), "latest observation was replaced by an estimate")
 		for _, mode := range []string{"braille", "block", "line", "ascii"} {
 			plot := drawPlot(buckets, width, 6, 90, mode, nil)
 			for x := 0; x < width; x++ {
@@ -62,15 +57,11 @@ func TestChartJoinsNormalSamplesAtAnyWidth(t *testing.T) {
 				for _, line := range plot {
 					filled = filled || []rune(line)[x] != ' '
 				}
-				if !filled {
-					t.Fatalf("%s plot left column %d/%d blank", mode, x, width)
-				}
+				testkit.Requiref(t, filled, "%s plot left column %d/%d blank", mode, x, width)
 			}
 		}
 	}
-	if len(series.Points) != 3 || *series.Points[1].Value != 90 {
-		t.Fatal("display interpolation changed stored samples")
-	}
+	testkit.Require(t, !(len(series.Points) != 3 || *series.Points[1].Value != 90), "display interpolation changed stored samples")
 }
 
 func TestChartPreservesMissingData(t *testing.T) {
@@ -87,16 +78,12 @@ func TestChartPreservesMissingData(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			buckets := plotBuckets(Series{Interval: tc.interval, Points: tc.points}, now.Add(-time.Minute), now, 40)
-			if buckets[20].Last != nil {
-				t.Fatal("missing data was connected")
-			}
+			testkit.Require(t, buckets[20].Last == nil, "missing data was connected")
 		})
 	}
 	series := Series{Interval: 30 * time.Second, Points: []Point{chartSample(now.Add(-time.Minute), 10), chartSample(now.Add(-30*time.Second), 90)}}
 	buckets := plotBuckets(series, now.Add(-2*time.Minute), now, 80)
-	if buckets[10].Last != nil || buckets[75].Last != nil {
-		t.Fatal("chart extrapolated outside observations")
-	}
+	testkit.Require(t, !(buckets[10].Last != nil || buckets[75].Last != nil), "chart extrapolated outside observations")
 }
 
 func TestChartInterpolationKeepsSpikesAndWindowBoundary(t *testing.T) {
@@ -105,13 +92,9 @@ func TestChartInterpolationKeepsSpikesAndWindowBoundary(t *testing.T) {
 		chartSample(now.Add(-time.Second), 0), chartSample(now, 100), chartSample(now.Add(time.Second), 0),
 	}}
 	b := plotBuckets(series, now.Add(-time.Second), now.Add(time.Second), 1)[0]
-	if *b.Low != 0 || *b.High != 100 || *b.First != 0 || *b.Last != 0 {
-		t.Fatal("downsampling hid a spike")
-	}
+	testkit.Require(t, !(*b.Low != 0 || *b.High != 100 || *b.First != 0 || *b.Last != 0), "downsampling hid a spike")
 	b = plotBuckets(series, now.Add(-500*time.Millisecond), now.Add(time.Second), 30)[0]
-	if !b.Interpolated || *b.Low != 50 {
-		t.Fatal("visible segment from an observation before the window was lost")
-	}
+	testkit.Require(t, !(!b.Interpolated || *b.Low != 50), "visible segment from an observation before the window was lost")
 }
 
 func TestChartShowsActualSpanAndHonestCursor(t *testing.T) {
@@ -122,18 +105,12 @@ func TestChartShowsActualSpanAndHonestCursor(t *testing.T) {
 	}}
 	m.graphIndex, m.graphCursor = 0, 20
 	view := m.renderChart(series, 60, 10, 0)
-	if !strings.Contains(view, "30s / 15m") || !strings.Contains(view, "(interpolated)") {
-		t.Fatalf("startup axis/cursor missing: %s", view)
-	}
+	testkit.Requiref(t, !(!strings.Contains(view, "30s / 15m") || !strings.Contains(view, "(interpolated)")), "startup axis/cursor missing: %s", view)
 	m.graphCursor = 57
 	view = m.renderChart(series, 60, 10, 0)
-	if !strings.Contains(view, m.now.Local().Format("15:04:05")+" · 90.0%") || strings.Contains(view, "(interpolated)") {
-		t.Fatalf("latest cursor lost the real observation: %s", view)
-	}
+	testkit.Requiref(t, !(!strings.Contains(view, m.now.Local().Format("15:04:05")+" · 90.0%") || strings.Contains(view, "(interpolated)")), "latest cursor lost the real observation: %s", view)
 	m.graphCursor = -1
 	series.Points = series.Points[1:]
 	view = m.renderChart(series, 60, 10, 0)
-	if !strings.Contains(view, "collecting · 1 sample") || strings.ContainsAny(view, "⣿⣀⣤") {
-		t.Fatalf("single observation fabricated a curve: %s", view)
-	}
+	testkit.Requiref(t, !(!strings.Contains(view, "collecting · 1 sample") || strings.ContainsAny(view, "⣿⣀⣤")), "single observation fabricated a curve: %s", view)
 }

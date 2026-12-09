@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/url"
 	"os"
 	"strings"
@@ -19,13 +20,9 @@ func TestCLIWorkflowPostgresIntegration(t *testing.T) {
 		t.Skip("set FUGUE_TEST_DATABASE_URL for disposable Postgres integration")
 	}
 	u, err := url.Parse(address)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("this test requires a disposable loopback fugue_test database")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "this test requires a disposable loopback fugue_test database")
 	s := New(address)
-	if err = s.Init(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.Init())
 	defer s.db.Close()
 	suffix := model.NewID("cli_workflow")
 	tenant := mustCreateTenant(t, s, suffix)
@@ -52,15 +49,11 @@ func TestCLIWorkflowPostgresIntegration(t *testing.T) {
 	op, err := s.CreateSourceSessionOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeImport, DesiredSpec: &app.Spec, DesiredSource: &source}, session.ID)
 	mustNoErr(t, err)
 	session, err = s.GetSourceUploadRequest(tenant.ID, suffix)
-	if err != nil || len(session.OperationIDs) != 1 || session.OperationIDs[0] != op.ID {
-		t.Fatal(session, err)
-	}
+	testkit.Require(t, !(err != nil || len(session.OperationIDs) != 1 || session.OperationIDs[0] != op.ID), session, err)
 	if _, err = s.FinishSourceUploadSubmission(session.ID, 202); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.CleanupSourceUploadChunks(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.CleanupSourceUploadChunks())
 	ws, err := s.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "dataset", ProjectID: project.ID})
 	mustNoErr(t, err)
 	expires := time.Now().Add(time.Hour)
@@ -68,9 +61,7 @@ func TestCLIWorkflowPostgresIntegration(t *testing.T) {
 	mustNoErr(t, err)
 	tr.Status = "running"
 	tr, err = s.UpdateDataTransfer(tr)
-	if err != nil || tr.Cache == nil || tr.Cache.Node != "node-test" {
-		t.Fatal(tr, err)
-	}
+	testkit.Require(t, !(err != nil || tr.Cache == nil || tr.Cache.Node != "node-test"), tr, err)
 	stale := tr
 	canceled, err := s.CancelDataTransfer(tr.ID)
 	mustNoErr(t, err)
@@ -79,9 +70,7 @@ func TestCLIWorkflowPostgresIntegration(t *testing.T) {
 		t.Fatalf("stale worker did not conflict: %v", err)
 	}
 	blockers, err := s.InspectDataDeletion(ws, nil)
-	if err != nil || len(blockers) == 0 {
-		t.Fatal(blockers, err)
-	}
+	testkit.Require(t, !(err != nil || len(blockers) == 0), blockers, err)
 	canceled.Cache.State = "removed"
 	if _, err = s.UpdateDataTransfer(canceled); err != nil {
 		t.Fatal(err)
@@ -89,14 +78,10 @@ func TestCLIWorkflowPostgresIntegration(t *testing.T) {
 	refs, err := s.ListDataPrewarmsForReconcile(100)
 	mustNoErr(t, err)
 	for _, ref := range refs {
-		if ref.ID == tr.ID {
-			t.Fatal("reclaimed cache scheduled again")
-		}
+		testkit.Require(t, ref.ID != tr.ID, "reclaimed cache scheduled again")
 	}
 	images, err := s.ListImages(model.ImageFilter{TenantID: tenant.ID, ProjectID: project.ID})
-	if err != nil || len(images) != 0 {
-		t.Fatal(images, err)
-	}
+	testkit.Require(t, !(err != nil || len(images) != 0), images, err)
 	if _, err = s.ListImageReplicationTasks(model.ImageReplicationTaskFilter{TenantID: tenant.ID, ProjectID: project.ID}); err != nil {
 		t.Fatal(err)
 	}
@@ -121,9 +106,7 @@ func TestCLIWorkflowPostgresIntegration(t *testing.T) {
 		tx.Rollback()
 		t.Fatal(err)
 	}
-	if err = tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, tx.Commit())
 	if e := <-deleted; !errors.Is(e, ErrConflict) {
 		t.Fatalf("committed reference did not block waiting deletion: %v", e)
 	}

@@ -15,6 +15,7 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 const imageTrackingLoopTestDigest = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
@@ -179,17 +180,13 @@ func TestImageTrackingWorkerCoalescesTicksAndJoinsCanceledCheck(t *testing.T) {
 	}
 	checks, err := st.ImageTracking().ListAppImageTrackingChecks(model.AppImageTrackingCheckFilter{TenantID: app.TenantID, AppID: app.ID})
 	mustNoErr(t, err)
-	if len(checks) != 1 || checks[0].Decision != model.AppImageTrackingDecisionAlreadyDeployed {
-		t.Fatalf("leadership cancellation recorded an image decision: %+v", checks)
-	}
+	testkit.Requiref(t, !(len(checks) != 1 || checks[0].Decision != model.AppImageTrackingDecisionAlreadyDeployed), "leadership cancellation recorded an image decision: %+v", checks)
 	tracking, err := st.ImageTracking().GetAppImageTracking(app.TenantID, false, app.ID)
 	mustNoErr(t, err)
 	ops, err := st.ListOperationsByApp(app.TenantID, true, app.ID)
 	mustNoErr(t, err)
 	running, _, _, _, errorAt, _ := svc.imageTrackingMetrics.SyncSnapshot()
-	if tracking.LastError != "" || len(ops) != 0 || !errorAt.IsZero() || running {
-		t.Fatalf("cancellation left failure or work behind: tracking=%+v operations=%+v", tracking, ops)
-	}
+	testkit.Requiref(t, !(tracking.LastError != "" || len(ops) != 0 || !errorAt.IsZero() || running), "cancellation left failure or work behind: tracking=%+v operations=%+v", tracking, ops)
 }
 
 func TestImageTrackingWorkerRetriesAfterRegistryTimeout(t *testing.T) {
@@ -227,9 +224,7 @@ func TestImageTrackingWorkerRetriesAfterRegistryTimeout(t *testing.T) {
 	for _, check := range checks {
 		seen[check.Decision] = true
 	}
-	if !seen[model.AppImageTrackingDecisionResolverError] || !seen[model.AppImageTrackingDecisionAlreadyDeployed] {
-		t.Fatalf("timeout and subsequent recovery were not both recorded: %+v", checks)
-	}
+	testkit.Requiref(t, !(!seen[model.AppImageTrackingDecisionResolverError] || !seen[model.AppImageTrackingDecisionAlreadyDeployed]), "timeout and subsequent recovery were not both recorded: %+v", checks)
 }
 
 func TestImageTrackingWorkerDisabledOrAlreadyCanceled(t *testing.T) {

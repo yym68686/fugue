@@ -9,6 +9,7 @@ import (
 	"fugue/internal/cellpublication"
 	pc "fugue/internal/platformconfig"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 func TestCellInheritsReservedAddressOnlyFromExactGlobalFull(t *testing.T) {
@@ -40,15 +41,11 @@ func testCellInheritsReservedAddress(t *testing.T, shared bool) {
 		}
 	}
 	base, e := pc.Compile(global)
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	read := func(c pc.CompileResult) pc.DNSArtifactPayload {
 		var p pc.DNSArtifactPayload
 		b, e := json.Marshal(c.DNSArtifact.Content)
-		if e != nil {
-			t.Fatal(e)
-		}
+		testkit.Require(t, e == nil, e)
 		if e = json.Unmarshal(b, &p); e != nil {
 			t.Fatal(e)
 		}
@@ -67,9 +64,7 @@ func testCellInheritsReservedAddress(t *testing.T, shared bool) {
 		id := p.ID
 		p.EdgeID, p.Address = "held-member", addr
 		p.ID, e = pc.DNSReadinessProbeID(p)
-		if e != nil {
-			t.Fatal(e)
-		}
+		testkit.Require(t, e == nil, e)
 		byID[id] = p.ID
 		old.ReadinessPlan.Probes = append(old.ReadinessPlan.Probes, p)
 	}
@@ -99,9 +94,7 @@ func testCellInheritsReservedAddress(t *testing.T, shared bool) {
 	} else {
 		globalResult, e = pc.CompileHostedAliasCellSourceForTest(global, source)
 	}
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	p := cell.PreviousTrafficPublication
 	p.Route = celldns.Sign(t, globalResult.RouteArtifact, "source-route", 2)
 	p.TLS = celldns.Sign(t, globalResult.TLSArtifact, "source-tls", 2)
@@ -119,26 +112,18 @@ func testCellInheritsReservedAddress(t *testing.T, shared bool) {
 	result := celldns.Compile(t, cell)
 	out := read(result)
 	expected := read(globalResult)
-	if len(out.Records) != len(expected.Records) || len(out.Records) != len(cell.Intent.DNS) {
-		t.Fatal("missing hosted root or generated alias")
-	}
+	testkit.Require(t, !(len(out.Records) != len(expected.Records) || len(out.Records) != len(cell.Intent.DNS)), "missing hosted root or generated alias")
 	for i, r := range out.Records {
-		if r.Hostname != expected.Records[i].Hostname || !reflect.DeepEqual(r.Values, expected.Records[i].Values) || !slices.Contains(r.Values, addr) {
-			t.Fatal("cell rebuilt the physical record from the eligible subset", r.Hostname)
-		}
+		testkit.Require(t, !(r.Hostname != expected.Records[i].Hostname || !reflect.DeepEqual(r.Values, expected.Records[i].Values) || !slices.Contains(r.Values, addr)), "cell rebuilt the physical record from the eligible subset", r.Hostname)
 	}
 	for _, r := range out.ReadinessPlan.Records {
 		for _, v := range r.Targets {
-			if v.Address == addr {
-				t.Fatal("cell re-enabled held member")
-			}
+			testkit.Require(t, v.Address != addr, "cell re-enabled held member")
 		}
 	}
 	for _, v := range out.QueryViews {
 		for _, r := range v.Records {
-			if slices.Contains(r.Values, addr) {
-				t.Fatal("cell offered held address")
-			}
+			testkit.Require(t, !slices.Contains(r.Values, addr), "cell offered held address")
 		}
 	}
 	if _, err := cellpublication.VerifyDNSArtifact(result.DNSArtifact, celldns.Keys()); err != nil {

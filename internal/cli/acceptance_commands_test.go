@@ -3,6 +3,7 @@ package cli
 import (
 	"archive/zip"
 	"bytes"
+	"fugue/internal/testkit"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -90,9 +91,7 @@ steps:
 		`"session_value": "abc123"`,
 		`"id": "fetch"`,
 	} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("expected workflow output to contain %q, got %q", want, out)
-		}
+		testkit.Requiref(t, strings.Contains(out, want), "expected workflow output to contain %q, got %q", want, out)
 	}
 }
 
@@ -135,9 +134,7 @@ func TestRunDiagnoseFSClassifiesContainerNotReady(t *testing.T) {
 		"--source", "persistent",
 		"--path", "data",
 	}, &stdout, &stderr)
-	if err == nil {
-		t.Fatal("expected diagnose fs to fail")
-	}
+	testkit.Require(t, err != nil, "expected diagnose fs to fail")
 	if got := ExitCodeForError(err); got != ExitCodeSystemFault {
 		t.Fatalf("expected system fault exit code, got %d for %v", got, err)
 	}
@@ -148,9 +145,7 @@ func TestRunDiagnoseFSClassifiesContainerNotReady(t *testing.T) {
 		`"selected_container": "fugue-workspace"`,
 		`"raw_exec_error": "unable to upgrade connection: container is waiting to start: ContainerCreating"`,
 	} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("expected diagnose fs output to contain %q, got %q", want, out)
-		}
+		testkit.Requiref(t, strings.Contains(out, want), "expected diagnose fs output to contain %q, got %q", want, out)
 	}
 }
 
@@ -159,9 +154,7 @@ func TestGlobalOutputFileMirrorsCommandOutput(t *testing.T) {
 
 	outputPath := filepath.Join(t.TempDir(), "tenants.json")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/v1/tenants" {
-			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
-		}
+		testkit.Requiref(t, !(r.Method != http.MethodGet || r.URL.Path != "/v1/tenants"), "unexpected request %s %s", r.Method, r.URL.Path)
 		_, _ = w.Write([]byte(`{"tenants":[{"id":"tenant_123","name":"Acme","slug":"acme","status":"active","updated_at":"2026-04-02T00:00:00Z"}]}`))
 	}))
 	defer server.Close()
@@ -209,9 +202,7 @@ func TestRunLogsCollectAggregatesRelatedSources(t *testing.T) {
 		`"operation_id": "op_deploy_123"`,
 		`req-123`,
 	} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("expected logs collect output to contain %q, got %q", want, out)
-		}
+		testkit.Requiref(t, strings.Contains(out, want), "expected logs collect output to contain %q, got %q", want, out)
 	}
 }
 
@@ -240,9 +231,7 @@ func TestRunDebugBundleCreatesArchive(t *testing.T) {
 		archivePath,
 		`"path": "evidence.json"`,
 	} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("expected debug bundle output to contain %q, got %q", want, out)
-		}
+		testkit.Requiref(t, strings.Contains(out, want), "expected debug bundle output to contain %q, got %q", want, out)
 	}
 
 	reader, err := zip.OpenReader(archivePath)
@@ -254,9 +243,7 @@ func TestRunDebugBundleCreatesArchive(t *testing.T) {
 		found[file.Name] = true
 	}
 	for _, want := range []string{"evidence.json", "backup-status.json", "manifest.json", "logs/runtime-app.log"} {
-		if !found[want] {
-			t.Fatalf("expected archive to contain %q, got %+v", want, found)
-		}
+		testkit.Requiref(t, found[want], "expected archive to contain %q, got %+v", want, found)
 	}
 }
 

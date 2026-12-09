@@ -7,6 +7,7 @@ import (
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestDynamicQualityCoverageOnlyQueuesEligibleQueries(t *testing.T) {
@@ -61,12 +62,8 @@ func TestDynamicQualityCoverageOnlyQueuesEligibleQueries(t *testing.T) {
 				t.Fatalf("coverage misrepresents eligible observation work: jobs=%d state=%s; want jobs=%d state=%s", len(jobs), states["app.example.test"], scenario.jobs, scenario.state)
 			}
 			after, err := json.Marshal(projection)
-			if err != nil || string(after) != string(before) {
-				t.Fatal("coverage changed desired configuration or runtime facts", err)
-			}
-			if scenario.jobs > 0 && jobs[0].Route.Hostname != "app.example.test" {
-				t.Fatal("observation lost exact hostname")
-			}
+			testkit.Require(t, !(err != nil || string(after) != string(before)), "coverage changed desired configuration or runtime facts", err)
+			testkit.Require(t, !(scenario.jobs > 0 && jobs[0].Route.Hostname != "app.example.test"), "observation lost exact hostname")
 		})
 	}
 }

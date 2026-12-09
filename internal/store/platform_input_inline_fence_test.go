@@ -12,14 +12,13 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/store/internal/artifactcontent"
+	"fugue/internal/testkit"
 )
 
 func requireInlineFenceRejection(t *testing.T, err error) {
 	t.Helper()
 	var state interface{ SQLState() string }
-	if !errors.As(err, &state) || state.SQLState() != "55000" {
-		t.Fatal("old inline mutation was not rejected by the database", err)
-	}
+	testkit.Require(t, !(!errors.As(err, &state) || state.SQLState() != "55000"), "old inline mutation was not rejected by the database", err)
 }
 
 func TestCompilerInputInlineFenceRejectsPreparedAndReconnectingOldCredentials(t *testing.T) {
@@ -141,9 +140,7 @@ func TestCompilerInputInlineFenceInstallRollsBackWhenOldTransactionHasNotDrained
 		t.Fatal(err)
 	}
 	report, err := RunCompilerInputArchiveWriteFence(t.Context(), s.databaseURL, true, false)
-	if err == nil || report.Applied || report.WritesFenced {
-		t.Fatal("non-drained old writer was ignored", report, err)
-	}
+	testkit.Require(t, !(err == nil || report.Applied || report.WritesFenced), "non-drained old writer was ignored", report, err)
 	var fenced, leaked bool
 	if err := s.db.QueryRow(`SELECT writes_fenced, to_regprocedure('fugue_platform_input_inline_write_fence()') IS NOT NULL FROM fugue_platform_input_archive_control WHERE singleton`).Scan(&fenced, &leaked); err != nil || fenced || leaked {
 		t.Fatal("failed arm left partial durable isolation", fenced, leaked, err)
@@ -178,20 +175,14 @@ func TestCompilerInputInlineFenceRejectsAlteredDefinitionAndUpgradesLegacyFence(
 				t.Fatal(err)
 			}
 			inline, err := compilerInputArchiveInlineWriteFenceState(t.Context(), s.db)
-			if err != nil || inline.installed() {
-				t.Fatal("altered inline isolation accepted", inline, err)
-			}
+			testkit.Require(t, !(err != nil || inline.installed()), "altered inline isolation accepted", inline, err)
 			for _, disarm := range []bool{false, true} {
 				report, err := RunCompilerInputArchiveWriteFence(t.Context(), s.databaseURL, true, disarm)
 				if name == "missing" {
-					if err != nil || !report.Applied {
-						t.Fatal("explicit legacy fence upgrade/unfence failed", report, err)
-					}
+					testkit.Require(t, !(err != nil || !report.Applied), "explicit legacy fence upgrade/unfence failed", report, err)
 					continue
 				}
-				if !errors.Is(err, ErrConflict) || report.Applied {
-					t.Fatal("altered inline guard silently accepted or repaired", report, err)
-				}
+				testkit.Require(t, !(!errors.Is(err, ErrConflict) || report.Applied), "altered inline guard silently accepted or repaired", report, err)
 			}
 		})
 	}

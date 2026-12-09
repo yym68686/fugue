@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fugue/internal/testkit"
 	"net/http"
 	"testing"
 	"time"
@@ -17,9 +18,7 @@ func TestLiveDNSIndependentMembersShareWindowWithoutSharingVerdicts(t *testing.T
 	go func() {
 		defer close(done)
 		checkLiveDNSBackends(ctx, checks, func(call context.Context, check liveDNSBackendCheck) int {
-			if call != ctx {
-				t.Error("reader did not inherit the shared observation window")
-			}
+			testkit.Check(t, call == ctx, "reader did not inherit the shared observation window")
 			entered <- check.consumer
 			select {
 			case <-release:
@@ -41,9 +40,7 @@ func TestLiveDNSIndependentMembersShareWindowWithoutSharingVerdicts(t *testing.T
 			t.Fatal("one member starved the other's read")
 		}
 	}
-	if !first["north"] || !first["south"] {
-		t.Fatal("unexpected initial readers", first)
-	}
+	testkit.Require(t, !(!first["north"] || !first["south"]), "unexpected initial readers", first)
 	select {
 	case <-entered:
 		t.Fatal("started an unbounded third concurrent inspection")
@@ -51,17 +48,13 @@ func TestLiveDNSIndependentMembersShareWindowWithoutSharingVerdicts(t *testing.T
 	}
 	close(release)
 	<-done
-	if len(entered) != 2 {
-		t.Fatal("an observation was repeated or omitted")
-	}
+	testkit.Require(t, len(entered) == 2, "an observation was repeated or omitted")
 	for _, check := range checks {
 		want := http.StatusOK
 		if check.consumer == "south" {
 			want = http.StatusForbidden
 		}
-		if check.code != want {
-			t.Fatalf("wrong member verdict: %s got %d", check.consumer, check.code)
-		}
+		testkit.Requiref(t, check.code == want, "wrong member verdict: %s got %d", check.consumer, check.code)
 	}
 }
 
@@ -74,9 +67,7 @@ func TestLiveDNSExpiredWindowDoesNotPromoteLateOrUnobservedMember(t *testing.T) 
 		return http.StatusOK
 	})
 	for _, check := range checks {
-		if check.code != http.StatusServiceUnavailable {
-			t.Fatal("late or unobserved member received a pass")
-		}
+		testkit.Require(t, check.code == http.StatusServiceUnavailable, "late or unobserved member received a pass")
 	}
 	checkLiveDNSBackends(ctx, checks, func(context.Context, liveDNSBackendCheck) int {
 		t.Fatal("started another observation after expiry")

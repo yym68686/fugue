@@ -13,6 +13,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/releaseproof"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestManagedRolloutHandsOffOnlyAccountedSurge(t *testing.T) {
@@ -22,9 +23,7 @@ func TestManagedRolloutHandsOffOnlyAccountedSurge(t *testing.T) {
 			app.Spec.Resources = &model.ResourceSpec{MemoryMebibytes: 512}
 			namespace := runtime.NamespaceForTenant(app.TenantID)
 			dep, found := expectedManagedAppDeployment(app, runtime.SchedulingConstraints{})
-			if !found {
-				t.Fatal("expected deployment")
-			}
+			testkit.Require(t, found, "expected deployment")
 			dep.Metadata.UID, dep.Metadata.ResourceVersion, dep.Metadata.Generation = "dep", "10", 2
 			dep.Status.ObservedGeneration, dep.Status.Replicas, dep.Status.UpdatedReplicas = 2, 1, 1
 			dep.Status.AvailableReplicas, dep.Status.ReadyReplicas = 1, 1
@@ -84,9 +83,7 @@ func TestManagedRolloutHandsOffOnlyAccountedSurge(t *testing.T) {
 				node.Status.Allocatable["memory"] = "1Gi"
 			}
 			kube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method != http.MethodGet {
-					t.Error("capacity proof attempted mutation")
-				}
+				testkit.Check(t, r.Method == http.MethodGet, "capacity proof attempted mutation")
 				var out any
 				switch r.URL.Path {
 				case "/api/v1/pods":
@@ -114,33 +111,25 @@ func TestManagedRolloutHandsOffOnlyAccountedSurge(t *testing.T) {
 			defer first()
 			releases := 0
 			handoff := rolloutCapacityHandoff{release: func(reason string) {
-				if reason != "surge_accounted" {
-					t.Errorf("unexpected release reason %q", reason)
-				}
+				testkit.Checkf(t, reason == "surge_accounted", "unexpected release reason %q", reason)
 				releases++
 				first()
 			}}
 			handoff.try(context.Background(), client, namespace, dep, snapshot)
 			handoff.try(context.Background(), client, namespace, dep, snapshot)
 			want := scenario == "capacity available" || scenario == "drain consumes capacity"
-			if (releases == 1) != want {
-				t.Fatalf("handoff count=%d, want handoff=%t", releases, want)
-			}
+			testkit.Requiref(t, (releases == 1) == want, "handoff count=%d, want handoff=%t", releases, want)
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 			unlock, err := svc.lockManagedRolloutCapacityDomainContext(ctx, scheduling, "second")
 			cancel()
 			if !want {
-				if unlock != nil || !errors.Is(err, context.DeadlineExceeded) {
-					t.Fatalf("unsafe concurrent admission: %v", err)
-				}
+				testkit.Requiref(t, !(unlock != nil || !errors.Is(err, context.DeadlineExceeded)), "unsafe concurrent admission: %v", err)
 				return
 			}
 			mustNoErr(t, err)
 			defer unlock()
 			message, err := zeroDowntimeRolloutCapacityBlockMessage(context.Background(), client, dep, 1)
-			if err != nil || (strings.Contains(message, "no eligible node has capacity") != (scenario == "drain consumes capacity")) {
-				t.Fatalf("second rollout preflight: %q (%v)", message, err)
-			}
+			testkit.Requiref(t, !(err != nil || (strings.Contains(message, "no eligible node has capacity") != (scenario == "drain consumes capacity"))), "second rollout preflight: %q (%v)", message, err)
 		})
 	}
 }

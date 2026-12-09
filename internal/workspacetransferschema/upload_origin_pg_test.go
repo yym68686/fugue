@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
 	"fugue/internal/workspacetransferschema"
 )
@@ -15,16 +16,12 @@ import (
 func TestWorkspaceUploadOriginInstallAndFence(t *testing.T) {
 	dsn := testpostgres.Database(t, "")
 	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer db.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	conn, err := db.Conn(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer conn.Close()
 	exec := func(query string, args ...any) {
 		t.Helper()
@@ -35,9 +32,7 @@ func TestWorkspaceUploadOriginInstallAndFence(t *testing.T) {
 	// Clone a previously installed schema: stand up just the new capability.
 	exec("DROP SCHEMA fugue_workspace_upload_origin CASCADE")
 	for range 2 {
-		if err := workspacetransferschema.Install(ctx, dsn); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, workspacetransferschema.Install(ctx, dsn))
 	}
 	exec(`INSERT INTO public.fugue_data_workspaces(id,name,slug,assets_json,created_at,updated_at)
 	    VALUES('fixture','fixture','fixture','[]',now(),now())`)
@@ -58,9 +53,7 @@ func TestWorkspaceUploadOriginInstallAndFence(t *testing.T) {
 		var got bool
 		err := conn.QueryRowContext(ctx, `SELECT fugue_workspace_upload_origin.record_v1($1,$2,$3::jsonb)`,
 			id, when, payload).Scan(&got)
-		if err != nil || got != want {
-			t.Fatalf("record accepted=%v, want %v: %v", got, want, err)
-		}
+		testkit.Requiref(t, !(err != nil || got != want), "record accepted=%v, want %v: %v", got, want, err)
 	}
 	checkRecord := func(when time.Time, key, upload, candidate string, want bool) {
 		t.Helper()
@@ -88,9 +81,7 @@ func TestWorkspaceUploadOriginInstallAndFence(t *testing.T) {
 		var got sql.NullString
 		err := db.QueryRowContext(ctx, `SELECT fugue_workspace_upload_origin.resolve_v1($1,$2,$3,$4,$5,$6,$7)`,
 			job, jobUpdated, token, id, when, key, upload).Scan(&got)
-		if err != nil || got.Valid != (want != "") || got.String != want {
-			t.Fatalf("resolved %v, want %q: %v", got, want, err)
-		}
+		testkit.Requiref(t, !(err != nil || got.Valid != (want != "") || got.String != want), "resolved %v, want %q: %v", got, want, err)
 	}
 	resolve(conn, updated, "file", "provider-id", "")
 	exec(`UPDATE public.fugue_data_transfers SET status='canceled',error_code='idle_retired' WHERE id=$1`, id)

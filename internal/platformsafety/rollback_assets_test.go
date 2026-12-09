@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestEvaluateRollbackAssetPreflightPassesCompleteFreshInventory(t *testing.T) {
@@ -19,13 +20,9 @@ func TestEvaluateRollbackAssetPreflightPassesCompleteFreshInventory(t *testing.T
 	}
 
 	result := EvaluateRollbackAssetPreflight(requirements, evidence, now)
-	if !result.Pass || len(result.Checks) != len(requirements) {
-		t.Fatalf("complete rollback preflight = %+v", result)
-	}
+	testkit.Requiref(t, !(!result.Pass || len(result.Checks) != len(requirements)), "complete rollback preflight = %+v", result)
 	for _, check := range result.Checks {
-		if !check.Pass || check.State != model.InvariantEvidenceStatePass {
-			t.Fatalf("expected every rollback check to pass: %+v", check)
-		}
+		testkit.Requiref(t, !(!check.Pass || check.State != model.InvariantEvidenceStatePass), "expected every rollback check to pass: %+v", check)
 	}
 }
 
@@ -164,13 +161,9 @@ func TestEvaluateRollbackAssetPreflightFailsClosed(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			result := EvaluateRollbackAssetPreflight(test.requirements, test.evidence, now)
-			if result.Pass || len(result.Checks) != 1 {
-				t.Fatalf("expected one fail-closed check, got %+v", result)
-			}
+			testkit.Requiref(t, !(result.Pass || len(result.Checks) != 1), "expected one fail-closed check, got %+v", result)
 			check := result.Checks[0]
-			if check.Pass || check.State != test.wantState || !strings.Contains(check.Message, test.wantMessage) {
-				t.Fatalf("check = %+v, want state=%q message containing %q", check, test.wantState, test.wantMessage)
-			}
+			testkit.Requiref(t, !(check.Pass || check.State != test.wantState || !strings.Contains(check.Message, test.wantMessage)), "check = %+v, want state=%q message containing %q", check, test.wantState, test.wantMessage)
 		})
 	}
 }
@@ -186,9 +179,7 @@ func TestEvaluateRollbackAssetPreflightRejectsDuplicateRequirements(t *testing.T
 		[]RollbackAssetEvidence{evidence},
 		now,
 	)
-	if result.Pass || len(result.Checks) != 2 || !result.Checks[0].Pass || result.Checks[1].Pass {
-		t.Fatalf("duplicate requirement must fail closed without hiding the first result: %+v", result)
-	}
+	testkit.Requiref(t, !(result.Pass || len(result.Checks) != 2 || !result.Checks[0].Pass || result.Checks[1].Pass), "duplicate requirement must fail closed without hiding the first result: %+v", result)
 	if result.Checks[1].State != model.InvariantEvidenceStateFail ||
 		!strings.Contains(result.Checks[1].Message, "duplicated") {
 		t.Fatalf("duplicate requirement check = %+v", result.Checks[1])

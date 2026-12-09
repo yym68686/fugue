@@ -9,6 +9,7 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestAppVersionShadowWaitIsBounded(t *testing.T) {
@@ -30,14 +31,10 @@ func TestAppVersionShadowWaitIsBounded(t *testing.T) {
 		return keepAppVersionShadowForRetryableAdmission(p, parent, model.PlatformArtifactRelease{ReleasedAt: released}, stage, now)
 	}
 	pending := store.PlatformReleaseStageTrafficCapabilityPending
-	if !check(now.Add(-time.Minute), now.Add(2*time.Hour), pending) {
-		t.Fatal("did not retain the exact shadow to receive authenticated ACKs")
-	}
-	if check(now.Add(-150*time.Second), now.Add(2*time.Hour), pending) ||
+	testkit.Require(t, check(now.Add(-time.Minute), now.Add(2*time.Hour), pending), "did not retain the exact shadow to receive authenticated ACKs")
+	testkit.Require(t, !(check(now.Add(-150*time.Second), now.Add(2*time.Hour), pending) ||
 		check(now.Add(-time.Minute), now.Add(30*time.Minute), pending) ||
-		check(now.Add(-time.Minute), now.Add(2*time.Hour), "") {
-		t.Fatal("wait was not bounded by stage, shadow age and evidence lifetime")
-	}
+		check(now.Add(-time.Minute), now.Add(2*time.Hour), "")), "wait was not bounded by stage, shadow age and evidence lifetime")
 }
 
 func TestAppVersionDeclarationComparisonIncludesDNSAliases(t *testing.T) {
@@ -49,12 +46,8 @@ func TestAppVersionDeclarationComparisonIncludesDNSAliases(t *testing.T) {
 	live.Routes = append([]platformconfig.RouteIntent(nil), before.Routes...)
 	live.Routes[0].DeploymentGeneration = "new"
 	work := store.AppTrafficShadowWork{TenantID: "tenant", AppID: "app"}
-	if !sameAppVersionDeclarations(before, live, work) {
-		t.Fatal("a deployment generation change is not a declaration change")
-	}
+	testkit.Require(t, sameAppVersionDeclarations(before, live, work), "a deployment generation change is not a declaration change")
 	live.DNS = append([]platformconfig.DNSIntent(nil), before.DNS...)
 	live.DNS[0].TTL++
-	if sameAppVersionDeclarations(before, live, work) {
-		t.Fatal("accepted an alias change without going through ordinary capture")
-	}
+	testkit.Require(t, !sameAppVersionDeclarations(before, live, work), "accepted an alias change without going through ordinary capture")
 }

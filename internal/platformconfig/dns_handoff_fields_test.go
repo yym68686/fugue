@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 // The independent full encoder is the compatibility oracle. Source decoding is
@@ -38,9 +39,7 @@ func compareHandoffFields(t testing.TB, content map[string]any) {
 	for _, source := range []bool{false, true} {
 		full, fullErr := json.Marshal(content)
 		projected, projectedErr := marshalDNSHandoffFields(content, source)
-		if fmt.Sprint(fullErr) != fmt.Sprint(projectedErr) {
-			t.Fatalf("encoder rejection changed: source=%t full=%v projected=%v", source, fullErr, projectedErr)
-		}
+		testkit.Requiref(t, fmt.Sprint(fullErr) == fmt.Sprint(projectedErr), "encoder rejection changed: source=%t full=%v projected=%v", source, fullErr, projectedErr)
 		if fullErr != nil {
 			continue
 		}
@@ -98,9 +97,7 @@ func TestDNSHandoffFieldsKeepIgnoredEncoderEffects(t *testing.T) {
 			calls := 0
 			content := map[string]any{"ignored": countedHandoffJSON{json.RawMessage(raw), &calls}}
 			_, err := marshalDNSHandoffFields(content, source)
-			if calls != 1 || (err != nil) != (raw == "invalid") {
-				t.Fatalf("ignored encoder effects changed: source=%t calls=%d err=%v", source, calls, err)
-			}
+			testkit.Requiref(t, !(calls != 1 || (err != nil) != (raw == "invalid")), "ignored encoder effects changed: source=%t calls=%d err=%v", source, calls, err)
 		}
 	}
 }
@@ -121,9 +118,7 @@ func TestDNSHandoffFieldsOwnDecodedUnknownBehavior(t *testing.T) {
 	result["consumer_views"].([]any)[0].(map[string]any)["future_view"].([]any)[0] = "changed"
 	result["query_views"].([]any)[0].(map[string]any)["records"].([]any)[0].(map[string]any)["future_record"] = false
 	after, _ := json.Marshal(content)
-	if string(before) != string(after) {
-		t.Fatal("decoded behavior aliases signed source content")
-	}
+	testkit.Require(t, string(before) == string(after), "decoded behavior aliases signed source content")
 }
 
 func TestDNSHandoffDocumentsPreserveNodeBehaviorAndOwnership(t *testing.T) {
@@ -148,25 +143,19 @@ func TestDNSHandoffDocumentsPreserveNodeBehaviorAndOwnership(t *testing.T) {
 	a := model.PlatformArtifact{Content: content}
 	before, _ := json.Marshal(content)
 	shared, _, ok := decodeDNSHandoffDocumentsOnce(a, a)
-	if !ok {
-		t.Fatal("ordinary JSON did not enter shared decode")
-	}
+	testkit.Require(t, ok, "ordinary JSON did not enter shared decode")
 	aliases := map[string]string{"legacy": "middle", "middle": "final"}
 	for _, node := range []string{"first", "second", "unconfigured", "first"} {
 		want, err := dnsHandoffBehavior(a, node, "authority", aliases)
 		got, gotErr := shared.behavior(node, "authority", aliases)
-		if fmt.Sprint(gotErr) != fmt.Sprint(err) || !reflect.DeepEqual(got, want) {
-			t.Fatalf("node %q shared behavior differs: got %v want %v", node, gotErr, err)
-		}
+		testkit.Requiref(t, !(fmt.Sprint(gotErr) != fmt.Sprint(err) || !reflect.DeepEqual(got, want)), "node %q shared behavior differs: got %v want %v", node, gotErr, err)
 		if got != nil {
 			got["dns_query_policy"].(map[string]any)["future"].([]any)[0].(map[string]any)["edge_group_id"] = "changed"
 			got["query_views"].([]any)[0].(map[string]any)["edge_group_id"] = "changed"
 		}
 	}
 	after, _ := json.Marshal(content)
-	if string(after) != string(before) {
-		t.Fatal("signed content was mutated")
-	}
+	testkit.Require(t, string(after) == string(before), "signed content was mutated")
 }
 
 func TestDNSHandoffDocumentsKeepCustomEncoderOrder(t *testing.T) {
@@ -224,9 +213,7 @@ func BenchmarkDNSHandoffFields(b *testing.B) {
 					} else {
 						_, err = json.Marshal(content)
 					}
-					if err != nil {
-						b.Fatal(err)
-					}
+					testkit.NoErr(b, err)
 				}
 			})
 		}

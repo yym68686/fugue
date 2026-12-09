@@ -10,6 +10,7 @@ import (
 	"fugue/internal/auth"
 	"fugue/internal/livediagnostics"
 
+	"fugue/internal/testkit"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 )
@@ -84,13 +85,9 @@ func TestPlatformDiagnosticStartResolvesTrustedComponentIdentity(t *testing.T) {
 		"kind":   "memory-profile", "duration_seconds": 300, "sample_interval_milliseconds": 500,
 	})
 	mustStatus(t, recorder, http.StatusAccepted)
-	if backend.created.Labels[livediagnostics.TargetTypeLabel] != string(livediagnostics.TargetPlatformComponent) || backend.created.Annotations[livediagnostics.TargetPodUIDAnnotation] != "pod-uid-1" || backend.created.Annotations[livediagnostics.TargetImageAnnotation] == "" {
-		t.Fatalf("target runtime facts were not frozen: labels=%+v annotations=%+v", backend.created.Labels, backend.created.Annotations)
-	}
+	testkit.Requiref(t, !(backend.created.Labels[livediagnostics.TargetTypeLabel] != string(livediagnostics.TargetPlatformComponent) || backend.created.Annotations[livediagnostics.TargetPodUIDAnnotation] != "pod-uid-1" || backend.created.Annotations[livediagnostics.TargetImageAnnotation] == ""), "target runtime facts were not frozen: labels=%+v annotations=%+v", backend.created.Labels, backend.created.Annotations)
 	args := strings.Join(backend.created.Spec.Template.Spec.Containers[0].Args, " ")
-	if !strings.Contains(args, "--kind memory-profile") || !strings.Contains(args, "--sample-interval-ms 500") {
-		t.Fatalf("unexpected diagnostic args %q", args)
-	}
+	testkit.Requiref(t, !(!strings.Contains(args, "--kind memory-profile") || !strings.Contains(args, "--sample-interval-ms 500")), "unexpected diagnostic args %q", args)
 }
 
 func TestPlatformDiagnosticStartRejectsTenantAndArbitraryTargets(t *testing.T) {
@@ -124,9 +121,7 @@ func TestResolveNodeProcessDiagnosticTargetRequiresReadyNode(t *testing.T) {
 	ready.Status.Conditions = []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}
 	backend := &fakePlatformDiagnosticBackend{nodes: map[string]corev1.Node{"node-1": ready}}
 	target, err := resolveNodeProcessDiagnosticTarget(context.Background(), backend, platformDiagnosticTargetRequest{Node: "node-1", ProcessName: "fugue-agent"})
-	if err != nil || target.Type != livediagnostics.TargetNodeProcess {
-		t.Fatalf("target=%+v err=%v", target, err)
-	}
+	testkit.Requiref(t, !(err != nil || target.Type != livediagnostics.TargetNodeProcess), "target=%+v err=%v", target, err)
 	ready.Status.Conditions[0].Status = corev1.ConditionFalse
 	backend.nodes["node-1"] = ready
 	if _, err := resolveNodeProcessDiagnosticTarget(context.Background(), backend, platformDiagnosticTargetRequest{Node: "node-1", ProcessName: "fugue-agent"}); err == nil {

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fugue/internal/testkit"
 	"testing"
 	"time"
 )
@@ -36,32 +37,22 @@ func TestPlatformOfflineRecoverySessionLossPreservesCheckpoint(t *testing.T) {
 		}
 		ok, err := s.WithPlatformOfflineRecovery(ctx, func(next context.Context, _ func() error) error {
 			written, err := s.UpdateObservationCheckpoint(next, key, func(raw []byte) ([]byte, error) {
-				if string(raw) != "claimed" {
-					t.Fatalf("restart lost persisted claim: %q", raw)
-				}
+				testkit.Requiref(t, string(raw) == "claimed", "restart lost persisted claim: %q", raw)
 				return []byte("completed"), nil
 			})
-			if !written {
-				t.Fatal("replacement did not advance the checkpoint")
-			}
+			testkit.Require(t, written, "replacement did not advance the checkpoint")
 			return err
 		})
-		if !ok {
-			t.Fatal("replacement cannot acquire recovery election")
-		}
+		testkit.Require(t, ok, "replacement cannot acquire recovery election")
 		return err
 	})
-	if !held || err != nil {
-		t.Fatalf("recovery failed: held=%t err=%v", held, err)
-	}
+	testkit.Requiref(t, !(!held || err != nil), "recovery failed: held=%t err=%v", held, err)
 	var expired context.Context
 	held, err = s.WithPlatformOfflineRecovery(ctx, func(next context.Context, _ func() error) error {
 		expired = context.WithoutCancel(next)
 		return nil
 	})
-	if !held || err != nil {
-		t.Fatalf("cannot exercise clean lease exit: held=%t err=%v", held, err)
-	}
+	testkit.Requiref(t, !(!held || err != nil), "cannot exercise clean lease exit: held=%t err=%v", held, err)
 	if ok, err := s.UpdateObservationCheckpoint(expired, key, update("after-release")); ok || err == nil {
 		t.Fatalf("returning callback did not revoke its context: updated=%t err=%v", ok, err)
 	}

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,16 +23,12 @@ revision=sys.argv[sys.argv.index('--expected-revision')+1]
 if revision != 'a'*40: raise SystemExit(19)
 print(json.dumps({'image':image,'index_digest':'sha256:'+'b'*64,'manifest_digest':'sha256:'+'c'*64,'config_digest':'sha256:'+'d'*64,'oci_revision':revision,'platform':'linux/amd64','verification':'registry_manifest_config_get','blob_count':0,'layer_get_probe_count':0,'request_count':3,'total_layer_bytes':0}))
 `
-	if err := os.WriteFile(script, []byte(program), 0600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(script, []byte(program), 0600))
 	t.Setenv("REGISTRY_TEST_CALLS", marker)
 	count := func() int { raw, _ := os.ReadFile(marker); return len(raw) }
 	cluster := &kubectlCluster{verifier: script}
 	first, err := cluster.verifyRuntimeArtifact(context.Background(), image, revision)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	second, err := cluster.verifyRuntimeArtifact(context.Background(), image, revision)
 	a, _ := json.Marshal(first)
 	b, _ := json.Marshal(second)
@@ -43,9 +40,7 @@ print(json.dumps({'image':image,'index_digest':'sha256:'+'b'*64,'manifest_digest
 			t.Fatal("different revision inherited cached trust")
 		}
 	}
-	if count() != 3 {
-		t.Fatal("failed verification was cached")
-	}
+	testkit.Require(t, count() == 3, "failed verification was cached")
 	if _, err = cluster.verifyRuntimeArtifact(context.Background(), strings.Replace(image, "example/edge", "example/other", 1), revision); err != nil || count() != 4 {
 		t.Fatal("different repository inherited trust", err)
 	}

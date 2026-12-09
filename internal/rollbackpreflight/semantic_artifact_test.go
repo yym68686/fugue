@@ -8,14 +8,13 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestBuildEdgeRouteBundleArtifactIsStableAcrossRefreshesAndNodes(t *testing.T) {
 	bundle := semanticRouteBundleFixture()
 	first, err := BuildEdgeRouteBundleArtifact(bundle)
-	if err != nil {
-		t.Fatalf("build first route artifact: %v", err)
-	}
+	testkit.NoErrf(t, err, "build first route artifact: %v", err)
 
 	refreshed := cloneRouteBundle(t, bundle)
 	refreshed.EdgeID = "edge-b"
@@ -36,22 +35,12 @@ func TestBuildEdgeRouteBundleArtifactIsStableAcrossRefreshesAndNodes(t *testing.
 	refreshed.Routes[0].CreatedAt = refreshed.Routes[0].CreatedAt.Add(time.Hour)
 	refreshed.Routes[0].UpdatedAt = refreshed.Routes[0].UpdatedAt.Add(time.Hour)
 	second, err := BuildEdgeRouteBundleArtifact(refreshed)
-	if err != nil {
-		t.Fatalf("build refreshed route artifact: %v", err)
-	}
+	testkit.NoErrf(t, err, "build refreshed route artifact: %v", err)
 
-	if !reflect.DeepEqual(first.Content, second.Content) {
-		t.Fatalf("refresh-only fields changed semantic content:\nfirst=%#v\nsecond=%#v", first.Content, second.Content)
-	}
-	if first.Generation != second.Generation {
-		t.Fatalf("refresh changed generation: first=%s second=%s", first.Generation, second.Generation)
-	}
-	if first.Scope.EdgeID != "edge-a" || second.Scope.EdgeID != "edge-b" {
-		t.Fatalf("node-specific scope was not preserved: first=%#v second=%#v", first.Scope, second.Scope)
-	}
-	if first.ArtifactKind != model.PlatformArtifactKindEdgeRouteBundle || first.Status != model.PlatformArtifactStatusDraft {
-		t.Fatalf("unexpected route artifact metadata: %#v", first)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(first.Content, second.Content), "refresh-only fields changed semantic content:\nfirst=%#v\nsecond=%#v", first.Content, second.Content)
+	testkit.Requiref(t, first.Generation == second.Generation, "refresh changed generation: first=%s second=%s", first.Generation, second.Generation)
+	testkit.Requiref(t, !(first.Scope.EdgeID != "edge-a" || second.Scope.EdgeID != "edge-b"), "node-specific scope was not preserved: first=%#v second=%#v", first.Scope, second.Scope)
+	testkit.Requiref(t, !(first.ArtifactKind != model.PlatformArtifactKindEdgeRouteBundle || first.Status != model.PlatformArtifactStatusDraft), "unexpected route artifact metadata: %#v", first)
 }
 
 func TestBuildEdgeRouteBundleArtifactRejectsGenerationDrift(t *testing.T) {
@@ -126,9 +115,7 @@ func TestBuildEdgeRouteBundleArtifactRejectsGenerationDrift(t *testing.T) {
 func TestBuildDNSAnswerBundleArtifactIsStableAcrossRefreshesAndNodes(t *testing.T) {
 	bundle := semanticDNSBundleFixture()
 	first, err := BuildDNSAnswerBundleArtifact(bundle)
-	if err != nil {
-		t.Fatalf("build first DNS artifact: %v", err)
-	}
+	testkit.NoErrf(t, err, "build first DNS artifact: %v", err)
 
 	refreshed := cloneDNSBundle(t, bundle)
 	refreshed.DNSNodeID = "dns-b"
@@ -141,19 +128,11 @@ func TestBuildDNSAnswerBundleArtifactIsStableAcrossRefreshesAndNodes(t *testing.
 	refreshed.Signature = "rotated-signature"
 	refreshed.Signatures = nil
 	second, err := BuildDNSAnswerBundleArtifact(refreshed)
-	if err != nil {
-		t.Fatalf("build refreshed DNS artifact: %v", err)
-	}
+	testkit.NoErrf(t, err, "build refreshed DNS artifact: %v", err)
 
-	if !reflect.DeepEqual(first.Content, second.Content) {
-		t.Fatalf("refresh-only fields changed DNS semantic content:\nfirst=%#v\nsecond=%#v", first.Content, second.Content)
-	}
-	if first.Scope.NodeID != "dns-a" || second.Scope.NodeID != "dns-b" || second.Scope.Hostname != "example.test" {
-		t.Fatalf("DNS node and zone scope was not preserved: first=%#v second=%#v", first.Scope, second.Scope)
-	}
-	if first.ArtifactKind != model.PlatformArtifactKindDNSAnswerBundle || first.Generation != second.Generation {
-		t.Fatalf("unexpected DNS artifact metadata: first=%#v second=%#v", first, second)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(first.Content, second.Content), "refresh-only fields changed DNS semantic content:\nfirst=%#v\nsecond=%#v", first.Content, second.Content)
+	testkit.Requiref(t, !(first.Scope.NodeID != "dns-a" || second.Scope.NodeID != "dns-b" || second.Scope.Hostname != "example.test"), "DNS node and zone scope was not preserved: first=%#v second=%#v", first.Scope, second.Scope)
+	testkit.Requiref(t, !(first.ArtifactKind != model.PlatformArtifactKindDNSAnswerBundle || first.Generation != second.Generation), "unexpected DNS artifact metadata: first=%#v second=%#v", first, second)
 }
 
 func TestBuildDNSAnswerBundleArtifactRejectsGenerationDrift(t *testing.T) {
@@ -423,9 +402,7 @@ func semanticDNSBundleFixture() model.EdgeDNSBundle {
 func cloneRouteBundle(t *testing.T, bundle model.EdgeRouteBundle) model.EdgeRouteBundle {
 	t.Helper()
 	raw, err := json.Marshal(bundle)
-	if err != nil {
-		t.Fatalf("marshal route bundle clone: %v", err)
-	}
+	testkit.NoErrf(t, err, "marshal route bundle clone: %v", err)
 	var cloned model.EdgeRouteBundle
 	if err := json.Unmarshal(raw, &cloned); err != nil {
 		t.Fatalf("unmarshal route bundle clone: %v", err)
@@ -436,9 +413,7 @@ func cloneRouteBundle(t *testing.T, bundle model.EdgeRouteBundle) model.EdgeRout
 func cloneDNSBundle(t *testing.T, bundle model.EdgeDNSBundle) model.EdgeDNSBundle {
 	t.Helper()
 	raw, err := json.Marshal(bundle)
-	if err != nil {
-		t.Fatalf("marshal DNS bundle clone: %v", err)
-	}
+	testkit.NoErrf(t, err, "marshal DNS bundle clone: %v", err)
 	var cloned model.EdgeDNSBundle
 	if err := json.Unmarshal(raw, &cloned); err != nil {
 		t.Fatalf("unmarshal DNS bundle clone: %v", err)

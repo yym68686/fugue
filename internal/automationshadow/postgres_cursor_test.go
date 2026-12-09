@@ -14,6 +14,7 @@ import (
 
 	"fugue/internal/model"
 	observationcontract "fugue/internal/qualityrollup/contract"
+	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
 )
 
@@ -27,9 +28,7 @@ func TestPostgresShadowCursorRestrictedAndFenced(t *testing.T) {
 	ctx := t.Context()
 	dsn := testpostgres.Database(t, "")
 	admin, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer admin.Close()
 	exec := func(query string, args ...any) {
 		t.Helper()
@@ -48,9 +47,7 @@ func TestPostgresShadowCursorRestrictedAndFenced(t *testing.T) {
 		exec("DROP OWNED BY " + role + "; DROP ROLE " + role)
 	}()
 	db, err := sql.Open("pgx", dsn+"&role="+role[1:len(role)-1])
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer db.Close()
 	worker := PostgresCursor{DB: db}
 	if _, err := worker.ReadAutomationShadowCursor(ctx); err == nil {
@@ -74,9 +71,7 @@ func TestPostgresShadowCursorRestrictedAndFenced(t *testing.T) {
 	assertSwap := func(writer Checkpoints, previous, next []byte, want bool) {
 		t.Helper()
 		got, err := writer.CompareAndSwapAutomationShadowCursor(ctx, previous, next)
-		if err != nil || got != want {
-			t.Fatalf("cursor compare-and-swap = %t, %v; want %t", got, err, want)
-		}
+		testkit.Requiref(t, !(err != nil || got != want), "cursor compare-and-swap = %t, %v; want %t", got, err, want)
 	}
 	first, second := []byte(`{"first":"2026-01-02T03:04:05Z"}`), []byte(`{"second":"2026-01-02T03:04:05Z"}`)
 	assertSwap(worker, nil, first, false)
@@ -102,9 +97,7 @@ func TestPostgresShadowCursorRestrictedAndFenced(t *testing.T) {
 			t.Error("second PostgreSQL session ran under an active scheduler")
 			return nil
 		})
-		if err != nil || contended {
-			t.Fatalf("second scheduler acquired = %t, %v", contended, err)
-		}
+		testkit.Requiref(t, !(err != nil || contended), "second scheduler acquired = %t, %v", contended, err)
 		assertSwap(worker, first, second, false)
 		lock, err := admin.BeginTx(ctx, nil)
 		if err != nil {
@@ -123,9 +116,7 @@ func TestPostgresShadowCursorRestrictedAndFenced(t *testing.T) {
 		assertSwap(current, first, first, false)
 		return nil
 	})
-	if err != nil || !acquired {
-		t.Fatalf("active worker failed to acquire and commit: %t, %v", acquired, err)
-	}
+	testkit.Requiref(t, !(err != nil || !acquired), "active worker failed to acquire and commit: %t, %v", acquired, err)
 	if _, err := old.CompareAndSwapAutomationShadowCursor(ctx, second, first); !errors.Is(err, sql.ErrConnDone) {
 		t.Fatalf("expired worker still accessed the write session: %v", err)
 	}
@@ -136,9 +127,7 @@ func TestPostgresShadowCursorRestrictedAndFenced(t *testing.T) {
 		assertSwap(replacement, second, first, true)
 		return nil
 	})
-	if err != nil || !acquired {
-		t.Fatalf("replacement worker failed to acquire: %t, %v", acquired, err)
-	}
+	testkit.Requiref(t, !(err != nil || !acquired), "replacement worker failed to acquire: %t, %v", acquired, err)
 	if read, err := worker.ReadAutomationShadowCursor(ctx); err != nil || string(read) != string(first) {
 		t.Fatalf("cursor did not retain the newly committed state: %s, %v", read, err)
 	}
@@ -158,9 +147,7 @@ func TestPostgresShadowCursorRestrictedAndFenced(t *testing.T) {
 		RecordLeadershipError: func(err error) { t.Error(err); cancel() },
 		RecordRun: func(_ time.Time, _ time.Duration, summary RunSummary, err error) {
 			ran = true
-			if err != nil || summary.IneligiblePolicies != 1 {
-				t.Errorf("dedicated worker did not commit on the elected session: summary=%+v err=%v", summary, err)
-			}
+			testkit.Checkf(t, !(err != nil || summary.IneligiblePolicies != 1), "dedicated worker did not commit on the elected session: summary=%+v err=%v", summary, err)
 			cancel()
 		},
 	}.RunWorker(runCtx, scheduler, func(PostgresShadowSession) Evaluator {
@@ -180,7 +167,5 @@ func TestPostgresShadowCursorRestrictedAndFenced(t *testing.T) {
 		t.Error("worker ran after ownership rolled back")
 		return nil
 	})
-	if !acquired || err != nil {
-		t.Fatalf("rollback standby did not check ownership: acquired=%t, %v", acquired, err)
-	}
+	testkit.Requiref(t, !(!acquired || err != nil), "rollback standby did not check ownership: acquired=%t, %v", acquired, err)
 }

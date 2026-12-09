@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/appdbimport"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestPostgresAppDatabaseImportHandoffRecoversWithoutReplayingSQL(t *testing.T) {
@@ -98,9 +99,7 @@ func testPostgresAppDatabaseImportHandoff(t *testing.T, completeWithError bool) 
 		t.Fatal(err)
 	}
 	connection, err := s.ReadAppDatabaseImportConnection(ctx, AppDatabaseImportWorkerWriter, job.ID, "worker-1")
-	if err != nil || connection.Database != "demo" || connection.ServiceID == "" {
-		t.Fatalf("live attempt could not resolve its database: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || connection.Database != "demo" || connection.ServiceID == ""), "live attempt could not resolve its database: %v", err)
 	if _, err := s.ReadAppDatabaseImportConnection(ctx, AppDatabaseImportWorkerWriter, sibling.ID, "worker-1"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("attempt accessed a sibling's database: %v", err)
 	}
@@ -119,9 +118,7 @@ SET spec_json=jsonb_set(spec_json,'{postgres,suspended}',$2::jsonb) WHERE id=$1`
 		}
 	}
 	archive, err := s.ReadAppDatabaseImportArchive(ctx, AppDatabaseImportWorkerWriter, job.ID, "worker-1", 1024)
-	if err != nil || archive.Filename != "dump.sql" || string(archive.Bytes) != "select 1;" {
-		t.Fatalf("live attempt did not receive its archive: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || archive.Filename != "dump.sql" || string(archive.Bytes) != "select 1;"), "live attempt did not receive its archive: %v", err)
 	if _, err := s.ReadAppDatabaseImportArchive(ctx, AppDatabaseImportWorkerWriter, job.ID, "worker-1", 1); err == nil {
 		t.Fatal("archive read ignored its size limit")
 	}
@@ -161,13 +158,9 @@ SET spec_json=jsonb_set(spec_json,'{postgres,suspended}',$2::jsonb) WHERE id=$1`
 		mustNoErr(t, s.RecoverExpiredAppDatabaseImportAttempts(ctx, AppDatabaseImportWorkerWriter, 5))
 	}
 	lost, err := s.GetAppDatabaseImportJob(app.ID, job.ID)
-	if err != nil || lost.Status != model.OperationStatusFailed || lost.ErrorMessage != AppDatabaseImportAmbiguousMessage ||
-		len(lost.Logs) != wantLogs || lost.Logs[wantLogs-1].Message != AppDatabaseImportAmbiguousMessage {
-		t.Fatalf("executing recovery returned %+v, %v", lost, err)
-	}
-	if completeWithError && lost.Logs[0].Message != "tool failed after attempting SQL" {
-		t.Fatalf("client failure detail not retained in the job log: %+v", lost.Logs)
-	}
+	testkit.Requiref(t, !(err != nil || lost.Status != model.OperationStatusFailed || lost.ErrorMessage != AppDatabaseImportAmbiguousMessage ||
+		len(lost.Logs) != wantLogs || lost.Logs[wantLogs-1].Message != AppDatabaseImportAmbiguousMessage), "executing recovery returned %+v, %v", lost, err)
+	testkit.Requiref(t, !(completeWithError && lost.Logs[0].Message != "tool failed after attempting SQL"), "client failure detail not retained in the job log: %+v", lost.Logs)
 	if _, err := s.CompleteAppDatabaseImportAttempt(ctx, AppDatabaseImportWorkerWriter, job.ID, "worker-1", model.OperationStatusCompleted, "done", ""); !errors.Is(err, ErrConflict) {
 		t.Fatalf("expired completion returned %v", err)
 	}
@@ -175,10 +168,8 @@ SET spec_json=jsonb_set(spec_json,'{postgres,suspended}',$2::jsonb) WHERE id=$1`
 		t.Fatalf("expired log append returned %v", err)
 	}
 	obsoleted, err := s.GetAppDatabaseImportJob(app.ID, sibling.ID)
-	if err != nil || obsoleted.Status != model.OperationStatusFailed ||
-		obsoleted.ErrorMessage != appDatabaseImportQueueInvalidatedMessage || obsoleted.StartedAt != nil {
-		t.Fatalf("queued sibling after unknown outcome = %+v, %v", obsoleted, err)
-	}
+	testkit.Requiref(t, !(err != nil || obsoleted.Status != model.OperationStatusFailed ||
+		obsoleted.ErrorMessage != appDatabaseImportQueueInvalidatedMessage || obsoleted.StartedAt != nil), "queued sibling after unknown outcome = %+v, %v", obsoleted, err)
 	if _, err := s.ClaimAppDatabaseImportAttempt(ctx, AppDatabaseImportWorkerWriter, sibling.ID, "stale-selection"); !errors.Is(err, ErrConflict) {
 		t.Fatalf("an old queue selection claimed a failed sibling: %v", err)
 	}

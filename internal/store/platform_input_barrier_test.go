@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestAdmissionWriterContentionPreservesBudgetAndDoesNotAbortTransaction(t *testing.T) {
@@ -68,13 +69,9 @@ func TestAdmissionBarrierSeparatesActualAndSyntheticLockTimeouts(t *testing.T) {
 				t.Fatal("original SQLSTATE changed or diagnostic propagation copied caller cancellation", err)
 			}
 			want := observed()
-			if want.Phase != "admission" || want.Check != pair.want || want.SQLState != "55P03" {
-				t.Fatal("wrong lock provenance", want)
-			}
+			testkit.Require(t, !(want.Phase != "admission" || want.Check != pair.want || want.SQLState != "55P03"), "wrong lock provenance", want)
 			_, err = tx.ExecContext(t.Context(), `SELECT 1`)
-			if (err != nil) != (pair.want == "admission_gc_shared") {
-				t.Fatal("transaction abort behavior changed", err)
-			}
+			testkit.Require(t, (err != nil) == (pair.want == "admission_gc_shared"), "transaction abort behavior changed", err)
 		})
 	}
 }
@@ -128,9 +125,7 @@ func TestAppendWriterAllowsCommittedReadersButSerializesWritersAndMaintenance(t 
 				t.Fatal("append blocked committed input admission", err)
 			}
 			got, err := s.GetPlatformCompilerInputContext(ctx, digest)
-			if err != nil || got.IntentGeneration != snapshot.IntentGeneration {
-				t.Fatal("committed input became unreadable during append", err)
-			}
+			testkit.Require(t, !(err != nil || got.IntentGeneration != snapshot.IntentGeneration), "committed input became unreadable during append", err)
 			var maintenance bool
 			if err = guard.QueryRow(`SELECT pg_try_advisory_xact_lock(315609238744290)`).Scan(&maintenance); err != nil || maintenance {
 				t.Fatal("maintenance bypassed live writer/readers", maintenance, err)
@@ -144,15 +139,9 @@ func TestAppendWriterAllowsCommittedReadersButSerializesWritersAndMaintenance(t 
 				t.Fatal("append writers no longer serialized within caller budget", err)
 			}
 			failure := compilerInputWriterStats.diagnosticSnapshot()["last_failure"].(compilerInputWriterFailure)
-			if failure.Phase != "append_queue" {
-				t.Fatal("append queue was confused with lifecycle contention", failure)
-			}
-			if err = reader.Rollback(); err != nil {
-				t.Fatal(err)
-			}
-			if err = guard.Commit(); err != nil {
-				t.Fatal(err)
-			}
+			testkit.Require(t, failure.Phase == "append_queue", "append queue was confused with lifecycle contention", failure)
+			testkit.NoErr(t, reader.Rollback())
+			testkit.NoErr(t, guard.Commit())
 			if err = <-done; err != nil {
 				t.Fatal("append failed after its write was released", err)
 			}

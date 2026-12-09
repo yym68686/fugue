@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -47,9 +48,7 @@ func TestPostgresAutomationActionIntentAppendReuseAndScopedReads(t *testing.T) {
 
 	created, wasCreated, err := stateStore.CreateAutomationActionIntent(intent)
 	mustNoErr(t, err)
-	if !wasCreated || created.ID != intent.ID {
-		t.Fatalf("unexpected create result: intent=%+v created=%t", created, wasCreated)
-	}
+	testkit.Requiref(t, !(!wasCreated || created.ID != intent.ID), "unexpected create result: intent=%+v created=%t", created, wasCreated)
 
 	mock.ExpectBegin()
 	mock.ExpectQuery(`(?s)FROM fugue_automation_action_intents\s+WHERE idempotency_key = \$1 FOR SHARE`).
@@ -62,9 +61,7 @@ func TestPostgresAutomationActionIntentAppendReuseAndScopedReads(t *testing.T) {
 	laterReplay.ExpiresAt = laterReplay.ExpiresAt.Add(time.Second)
 	reused, wasCreated, err := stateStore.CreateAutomationActionIntent(laterReplay)
 	mustNoErr(t, err)
-	if wasCreated || reused.ID != created.ID {
-		t.Fatalf("unexpected reuse result: intent=%+v created=%t", reused, wasCreated)
-	}
+	testkit.Requiref(t, !(wasCreated || reused.ID != created.ID), "unexpected reuse result: intent=%+v created=%t", reused, wasCreated)
 
 	mock.ExpectQuery(`(?s)FROM fugue_automation_action_intents\s+WHERE tenant_id = \$1 AND project_id = \$2 AND policy_id = \$3 AND scope_type = 'app' AND scope_id = \$4 AND source = \$5 AND status = \$6\s+ORDER BY created_at DESC, id DESC\s+LIMIT \$7`).
 		WithArgs(
@@ -87,17 +84,13 @@ func TestPostgresAutomationActionIntentAppendReuseAndScopedReads(t *testing.T) {
 		Limit:     10,
 	})
 	mustNoErr(t, err)
-	if len(intents) != 1 || intents[0].ID != intent.ID {
-		t.Fatalf("unexpected intent list: %+v", intents)
-	}
+	testkit.Requiref(t, !(len(intents) != 1 || intents[0].ID != intent.ID), "unexpected intent list: %+v", intents)
 
 	mock.ExpectQuery(`(?s)FROM fugue_automation_action_intents\s+WHERE id = \$1 AND tenant_id = \$2`).
 		WithArgs(intent.ID, intent.TenantID).
 		WillReturnRows(automationActionIntentSQLRows(t, storedRow))
 	got, err := stateStore.GetAutomationActionIntent(intent.ID, intent.TenantID, false)
-	if err != nil || got.ID != intent.ID {
-		t.Fatalf("tenant get error=%v intent=%+v", err, got)
-	}
+	testkit.Requiref(t, !(err != nil || got.ID != intent.ID), "tenant get error=%v intent=%+v", err, got)
 
 	mock.ExpectQuery(`(?s)FROM fugue_automation_action_intents\s+WHERE id = \$1 AND tenant_id = \$2`).
 		WithArgs(intent.ID, "tenant_other").

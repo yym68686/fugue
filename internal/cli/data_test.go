@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestConfiguredDataTransferBlobPageLimit(t *testing.T) {
@@ -47,9 +48,7 @@ func TestDataAssetSelectorsMatchPathAndReportAmbiguity(t *testing.T) {
 	for _, asset := range selected {
 		got = append(got, asset.Name)
 	}
-	if strings.Join(got, ",") != "root-kernel,a-kernel,b-kernel" {
-		t.Fatalf("unexpected selected assets: %v", got)
-	}
+	testkit.Requiref(t, strings.Join(got, ",") == "root-kernel,a-kernel,b-kernel", "unexpected selected assets: %v", got)
 
 	ambiguousCfg := dataConfig{Assets: normalizeConfigAssets([]model.DataAsset{
 		{Name: "a-kernel", Path: "./a/kernel.pt", Required: true},
@@ -72,9 +71,7 @@ func TestDownloadDataBlobMultipartResume(t *testing.T) {
 		if _, err := fmt.Sscanf(rangeHeader, "bytes=%d-%d", &start, &end); err != nil {
 			t.Fatalf("expected range request, got %q", rangeHeader)
 		}
-		if start < 0 || end >= len(content) || start > end {
-			t.Fatalf("invalid range request %q", rangeHeader)
-		}
+		testkit.Requiref(t, !(start < 0 || end >= len(content) || start > end), "invalid range request %q", rangeHeader)
 		mu.Lock()
 		requestedRanges[rangeHeader]++
 		mu.Unlock()
@@ -111,15 +108,9 @@ func TestDownloadDataBlobMultipartResume(t *testing.T) {
 	if string(restored) != string(content) {
 		t.Fatalf("unexpected restored content %q", string(restored))
 	}
-	if requestedRanges["bytes=0-4"] != 0 {
-		t.Fatalf("expected completed first part to be skipped, got ranges %+v", requestedRanges)
-	}
-	if len(requestedRanges) != 5 {
-		t.Fatalf("expected five missing ranges, got %+v", requestedRanges)
-	}
-	if apiAttempts != 0 {
-		t.Fatalf("expected API client to be skipped, got %d attempts", apiAttempts)
-	}
+	testkit.Requiref(t, requestedRanges["bytes=0-4"] == 0, "expected completed first part to be skipped, got ranges %+v", requestedRanges)
+	testkit.Requiref(t, len(requestedRanges) == 5, "expected five missing ranges, got %+v", requestedRanges)
+	testkit.Requiref(t, apiAttempts == 0, "expected API client to be skipped, got %d attempts", apiAttempts)
 }
 
 func TestDownloadDataBlobUsesDedicatedObjectClientWithoutAPITimeout(t *testing.T) {
@@ -158,15 +149,9 @@ func TestDownloadDataBlobUsesDedicatedObjectClientWithoutAPITimeout(t *testing.T
 	mustNoErr(t, client.DownloadDataBlobWithProgress("https://r2.example.com/bucket/slow.bin", targetPath, expectedSHA, int64(len(content)), true, true, 1, nil))
 	restored, err := os.ReadFile(targetPath)
 	mustNoErr(t, err)
-	if string(restored) != string(content) {
-		t.Fatalf("unexpected restored content %q", restored)
-	}
-	if apiAttempts != 0 {
-		t.Fatalf("expected API client to be skipped, got %d attempts", apiAttempts)
-	}
-	if objectAttempts != 1 {
-		t.Fatalf("expected one data object request, got %d", objectAttempts)
-	}
+	testkit.Requiref(t, string(restored) == string(content), "unexpected restored content %q", restored)
+	testkit.Requiref(t, apiAttempts == 0, "expected API client to be skipped, got %d attempts", apiAttempts)
+	testkit.Requiref(t, objectAttempts == 1, "expected one data object request, got %d", objectAttempts)
 }
 
 func TestDataConfigParserPathIgnoreScannerAndLargeDirectoryHint(t *testing.T) {
@@ -185,38 +170,28 @@ ignore:
 	mustNoErr(t, os.WriteFile(filepath.Join(root, dataConfigPath), rawConfig, 0o644))
 	cfg, err := readDataConfig(root)
 	mustNoErr(t, err)
-	if cfg.Workspace != "parser-test" || len(cfg.Assets) != 1 || cfg.Assets[0].Name != "dataset" {
-		t.Fatalf("unexpected config: %+v", cfg)
-	}
+	testkit.Requiref(t, !(cfg.Workspace != "parser-test" || len(cfg.Assets) != 1 || cfg.Assets[0].Name != "dataset"), "unexpected config: %+v", cfg)
 	if cleaned, err := cleanConfigPath("data/../data"); err != nil || cleaned != "./data" {
 		t.Fatalf("unexpected clean path %q err=%v", cleaned, err)
 	}
 	if _, err := cleanConfigPath("../outside"); err == nil {
 		t.Fatal("expected escaping path to fail")
 	}
-	if !shouldIgnoreDataPath("nested/file.tmp", "file.tmp", cfg.Ignore) || !shouldIgnoreDataPath("cache", "cache", cfg.Ignore) {
-		t.Fatal("expected ignore rules to match")
-	}
+	testkit.Require(t, !(!shouldIgnoreDataPath("nested/file.tmp", "file.tmp", cfg.Ignore) || !shouldIgnoreDataPath("cache", "cache", cfg.Ignore)), "expected ignore rules to match")
 	mustNoErr(t, os.MkdirAll(filepath.Join(root, "data"), 0o755))
 	mustNoErr(t, os.WriteFile(filepath.Join(root, "data", "sample.txt"), []byte("sample"), 0o644))
 	mustNoErr(t, os.WriteFile(filepath.Join(root, "data", "skip.tmp"), []byte("skip"), 0o644))
 	estimate, err := estimateDataManifestScan(root, cfg, "")
 	mustNoErr(t, err)
-	if estimate.Files != 1 || estimate.Bytes != int64(len("sample")) {
-		t.Fatalf("unexpected scan estimate: %+v", estimate)
-	}
+	testkit.Requiref(t, !(estimate.Files != 1 || estimate.Bytes != int64(len("sample"))), "unexpected scan estimate: %+v", estimate)
 	manifest, paths, err := scanDataManifest(root, cfg, "")
 	mustNoErr(t, err)
-	if manifest.FileCount != 1 || manifest.TotalBytes != int64(len("sample")) || len(paths) != 1 {
-		t.Fatalf("unexpected manifest: %+v paths=%+v", manifest, paths)
-	}
+	testkit.Requiref(t, !(manifest.FileCount != 1 || manifest.TotalBytes != int64(len("sample")) || len(paths) != 1), "unexpected manifest: %+v paths=%+v", manifest, paths)
 	mustNoErr(t, os.MkdirAll(filepath.Join(root, "large-untracked"), 0o755))
 	mustNoErr(t, os.WriteFile(filepath.Join(root, "large-untracked", "blob.bin"), []byte("0123456789"), 0o644))
 	dirs, err := findUntrackedLargeDataDirectories(root, cfg, 5)
 	mustNoErr(t, err)
-	if len(dirs) != 1 || dirs[0].Path != "./large-untracked" {
-		t.Fatalf("unexpected large dir hints: %+v", dirs)
-	}
+	testkit.Requiref(t, !(len(dirs) != 1 || dirs[0].Path != "./large-untracked"), "unexpected large dir hints: %+v", dirs)
 }
 
 func TestDataManifestHashCacheReusesUnchangedFilesAndInvalidatesChangedFiles(t *testing.T) {
@@ -239,21 +214,15 @@ func TestDataManifestHashCacheReusesUnchangedFilesAndInvalidatesChangedFiles(t *
 	mustNoErr(t, err)
 	firstDigest := manifestDigestForTest(t, firstManifest, "sample.txt")
 	firstEntry := dataHashCacheEntryForTest(t, root, "./data/sample.txt")
-	if firstEntry.SHA256 != firstDigest || firstEntry.ComputedAt != firstComputedAt {
-		t.Fatalf("unexpected first cache entry %+v digest=%s", firstEntry, firstDigest)
-	}
+	testkit.Requiref(t, !(firstEntry.SHA256 != firstDigest || firstEntry.ComputedAt != firstComputedAt), "unexpected first cache entry %+v digest=%s", firstEntry, firstDigest)
 
 	dataHashCacheNow = func() time.Time { return time.Unix(2000, 0) }
 	secondManifest, _, err := scanDataManifest(root, cfg, "")
 	mustNoErr(t, err)
 	secondDigest := manifestDigestForTest(t, secondManifest, "sample.txt")
 	secondEntry := dataHashCacheEntryForTest(t, root, "./data/sample.txt")
-	if secondDigest != firstDigest {
-		t.Fatalf("expected cached digest %s, got %s", firstDigest, secondDigest)
-	}
-	if secondEntry.ComputedAt != firstComputedAt {
-		t.Fatalf("expected unchanged cache computed_at %q, got %+v", firstComputedAt, secondEntry)
-	}
+	testkit.Requiref(t, secondDigest == firstDigest, "expected cached digest %s, got %s", firstDigest, secondDigest)
+	testkit.Requiref(t, secondEntry.ComputedAt == firstComputedAt, "expected unchanged cache computed_at %q, got %+v", firstComputedAt, secondEntry)
 
 	mustNoErr(t, os.WriteFile(source, []byte("changed"), 0o644))
 	changedTime := time.Unix(200, 0)
@@ -262,12 +231,8 @@ func TestDataManifestHashCacheReusesUnchangedFilesAndInvalidatesChangedFiles(t *
 	mustNoErr(t, err)
 	changedDigest := manifestDigestForTest(t, changedManifest, "sample.txt")
 	changedEntry := dataHashCacheEntryForTest(t, root, "./data/sample.txt")
-	if changedDigest == firstDigest {
-		t.Fatalf("expected changed digest, got %s", changedDigest)
-	}
-	if changedEntry.ComputedAt != secondComputedAt {
-		t.Fatalf("expected changed cache computed_at %q, got %+v", secondComputedAt, changedEntry)
-	}
+	testkit.Requiref(t, changedDigest != firstDigest, "expected changed digest, got %s", changedDigest)
+	testkit.Requiref(t, changedEntry.ComputedAt == secondComputedAt, "expected changed cache computed_at %q, got %+v", secondComputedAt, changedEntry)
 
 	if key := dataHashCacheIdentityKey(changedEntry.Device, changedEntry.Inode, changedEntry.Size, changedEntry.MTimeUnixNano); key != "" {
 		renamed := filepath.Join(root, "data", "renamed.txt")
@@ -277,12 +242,8 @@ func TestDataManifestHashCacheReusesUnchangedFilesAndInvalidatesChangedFiles(t *
 		mustNoErr(t, err)
 		renamedDigest := manifestDigestForTest(t, renamedManifest, "renamed.txt")
 		renamedEntry := dataHashCacheEntryForTest(t, root, "./data/renamed.txt")
-		if renamedDigest != changedDigest {
-			t.Fatalf("expected renamed digest %s, got %s", changedDigest, renamedDigest)
-		}
-		if renamedEntry.ComputedAt != secondComputedAt {
-			t.Fatalf("expected rename to reuse cache computed_at %q, got %+v", secondComputedAt, renamedEntry)
-		}
+		testkit.Requiref(t, renamedDigest == changedDigest, "expected renamed digest %s, got %s", changedDigest, renamedDigest)
+		testkit.Requiref(t, renamedEntry.ComputedAt == secondComputedAt, "expected rename to reuse cache computed_at %q, got %+v", secondComputedAt, renamedEntry)
 		cache, err := loadDataHashCache(root)
 		mustNoErr(t, err)
 		for _, entry := range cache.Entries {
@@ -316,9 +277,7 @@ func TestDataManifestHashCachePreservesUnscannedAssets(t *testing.T) {
 		t.Fatalf("full scan: %v", err)
 	}
 	otherEntry := dataHashCacheEntryForTest(t, root, "./other.pt")
-	if otherEntry.ComputedAt != firstComputedAt {
-		t.Fatalf("unexpected other cache entry %+v", otherEntry)
-	}
+	testkit.Requiref(t, otherEntry.ComputedAt == firstComputedAt, "unexpected other cache entry %+v", otherEntry)
 
 	mustNoErr(t, os.Remove(kernelPath))
 	dataHashCacheNow = func() time.Time { return time.Unix(2000, 0) }
@@ -334,17 +293,13 @@ func TestDataManifestHashCachePreservesUnscannedAssets(t *testing.T) {
 		}
 	}
 	otherEntry = dataHashCacheEntryForTest(t, root, "./other.pt")
-	if otherEntry.ComputedAt != firstComputedAt {
-		t.Fatalf("expected unscanned asset cache to be preserved, got %+v", otherEntry)
-	}
+	testkit.Requiref(t, otherEntry.ComputedAt == firstComputedAt, "expected unscanned asset cache to be preserved, got %+v", otherEntry)
 
 	if _, _, err := scanDataManifest(root, dataConfig{Assets: []model.DataAsset{cfg.Assets[dataConfigAssetIndex(cfg, "other-pt")]}}, ""); err != nil {
 		t.Fatalf("other scan: %v", err)
 	}
 	otherEntry = dataHashCacheEntryForTest(t, root, "./other.pt")
-	if otherEntry.ComputedAt != firstComputedAt {
-		t.Fatalf("expected preserved cache to avoid rehash, got %+v", otherEntry)
-	}
+	testkit.Requiref(t, otherEntry.ComputedAt == firstComputedAt, "expected preserved cache to avoid rehash, got %+v", otherEntry)
 }
 
 func TestBuildPullPlanConflictsAndPolicies(t *testing.T) {
@@ -357,9 +312,7 @@ func TestBuildPullPlanConflictsAndPolicies(t *testing.T) {
 	mustNoErr(t, os.WriteFile(filepath.Join(root, "data"), []byte("local-file"), 0o644))
 	plan, err := buildPullPlan(root, cfg, manifest, false, false, false)
 	mustNoErr(t, err)
-	if len(plan.Conflicts) == 0 || !strings.Contains(plan.Conflicts[0].Reason, "directory") {
-		t.Fatalf("expected file-vs-dir conflict, got %+v", plan)
-	}
+	testkit.Requiref(t, !(len(plan.Conflicts) == 0 || !strings.Contains(plan.Conflicts[0].Reason, "directory")), "expected file-vs-dir conflict, got %+v", plan)
 
 	root = t.TempDir()
 	mustNoErr(t, os.MkdirAll(filepath.Join(root, "data"), 0o755))
@@ -367,24 +320,16 @@ func TestBuildPullPlanConflictsAndPolicies(t *testing.T) {
 	mustNoErr(t, os.WriteFile(filepath.Join(root, "data", "extra.txt"), []byte("extra"), 0o644))
 	plan, err = buildPullPlan(root, cfg, manifest, false, false, false)
 	mustNoErr(t, err)
-	if len(plan.Conflicts) != 1 || len(plan.Warnings) != 1 {
-		t.Fatalf("expected checksum conflict and extra warning, got %+v", plan)
-	}
+	testkit.Requiref(t, !(len(plan.Conflicts) != 1 || len(plan.Warnings) != 1), "expected checksum conflict and extra warning, got %+v", plan)
 	keepPlan, err := buildPullPlan(root, cfg, manifest, false, true, false)
 	mustNoErr(t, err)
-	if len(keepPlan.Conflicts) != 0 || len(keepPlan.Warnings) < 2 {
-		t.Fatalf("expected keep-local warnings without conflicts, got %+v", keepPlan)
-	}
+	testkit.Requiref(t, !(len(keepPlan.Conflicts) != 0 || len(keepPlan.Warnings) < 2), "expected keep-local warnings without conflicts, got %+v", keepPlan)
 	overwritePlan, err := buildPullPlan(root, cfg, manifest, true, false, false)
 	mustNoErr(t, err)
-	if len(overwritePlan.Conflicts) != 0 || len(overwritePlan.Download) == 0 {
-		t.Fatalf("expected overwrite download without conflicts, got %+v", overwritePlan)
-	}
+	testkit.Requiref(t, !(len(overwritePlan.Conflicts) != 0 || len(overwritePlan.Download) == 0), "expected overwrite download without conflicts, got %+v", overwritePlan)
 	prunePlan, err := buildPullPlan(root, cfg, manifest, true, false, true)
 	mustNoErr(t, err)
-	if len(prunePlan.Prune) != 1 || !strings.HasSuffix(prunePlan.Prune[0], "extra.txt") {
-		t.Fatalf("expected extra file prune, got %+v", prunePlan)
-	}
+	testkit.Requiref(t, !(len(prunePlan.Prune) != 1 || !strings.HasSuffix(prunePlan.Prune[0], "extra.txt")), "expected extra file prune, got %+v", prunePlan)
 }
 
 func TestManifestDiffTransferStateAndProgressRenderer(t *testing.T) {
@@ -394,9 +339,7 @@ func TestManifestDiffTransferStateAndProgressRenderer(t *testing.T) {
 		{AssetName: "data", RelativePath: "b.txt", Kind: model.DataManifestEntryKindFile, Size: 1, SHA256: testCLIDigest("c")},
 	}})
 	diff := diffDataManifests(from, to)
-	if len(diff["changed"]) != 1 || len(diff["added"]) != 1 {
-		t.Fatalf("unexpected manifest diff: %+v", diff)
-	}
+	testkit.Requiref(t, !(len(diff["changed"]) != 1 || len(diff["added"]) != 1), "unexpected manifest diff: %+v", diff)
 	root := t.TempDir()
 	mustNoErr(t, saveDataTransferState(root, dataTransferState{TransferID: "transfer_1", Direction: model.DataTransferDirectionUpload}))
 	if _, ok, err := loadDataTransferState(root, "transfer_1"); err != nil || !ok {
@@ -430,9 +373,7 @@ func TestManifestDiffTransferStateAndProgressRenderer(t *testing.T) {
 	if progressed != int64(len(payload)) {
 		t.Fatalf("expected hash progress %d, got %d", len(payload), progressed)
 	}
-	if gotDigest != testCLIDigest(string(payload)) {
-		t.Fatalf("unexpected digest %s", gotDigest)
-	}
+	testkit.Requiref(t, gotDigest == testCLIDigest(string(payload)), "unexpected digest %s", gotDigest)
 }
 
 func TestUploadDataPlanBlobsUsesConcurrencyForSingleBlobUploads(t *testing.T) {
@@ -486,15 +427,9 @@ func TestUploadDataPlanBlobsUsesConcurrencyForSingleBlobUploads(t *testing.T) {
 	mustNoErr(t, cli.uploadDataPlanBlobs(client, "workspace-1", "transfer-1", "manifest-1", blobs, pathsByDigest, false, true, 4, 4096, 0, 4, nil))
 	mu.Lock()
 	defer mu.Unlock()
-	if puts != 4 {
-		t.Fatalf("expected 4 uploads, got %d", puts)
-	}
-	if maxActive <= 1 {
-		t.Fatalf("expected concurrent uploads, max active=%d", maxActive)
-	}
-	if checkpoints != 1 {
-		t.Fatalf("expected final checkpoint, got %d", checkpoints)
-	}
+	testkit.Requiref(t, puts == 4, "expected 4 uploads, got %d", puts)
+	testkit.Requiref(t, maxActive > 1, "expected concurrent uploads, max active=%d", maxActive)
+	testkit.Requiref(t, checkpoints == 1, "expected final checkpoint, got %d", checkpoints)
 }
 
 func TestUploadDataPlanBlobsContinuesAfterTransientCheckpointFailure(t *testing.T) {
@@ -543,12 +478,8 @@ func TestUploadDataPlanBlobsContinuesAfterTransientCheckpointFailure(t *testing.
 	gotPuts := puts
 	gotCheckpoints := checkpoints
 	mu.Unlock()
-	if gotPuts != 1 {
-		t.Fatalf("expected upload to complete, got puts=%d", gotPuts)
-	}
-	if gotCheckpoints != dataControlPlaneTransferMaxAttempts {
-		t.Fatalf("expected checkpoint retries, got %d", gotCheckpoints)
-	}
+	testkit.Requiref(t, gotPuts == 1, "expected upload to complete, got puts=%d", gotPuts)
+	testkit.Requiref(t, gotCheckpoints == dataControlPlaneTransferMaxAttempts, "expected checkpoint retries, got %d", gotCheckpoints)
 	if !strings.Contains(stderr.String(), "checkpoint sync was delayed") {
 		t.Fatalf("expected checkpoint warning, got %q", stderr.String())
 	}
@@ -588,9 +519,7 @@ func TestPutDataBlobRetriesTransientObjectFailure(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if attempts != 2 {
-		t.Fatalf("expected retry, got %d attempts", attempts)
-	}
+	testkit.Requiref(t, attempts == 2, "expected retry, got %d attempts", attempts)
 	if progressed != int64(len(payload)) {
 		t.Fatalf("expected progress %d, got %d", len(payload), progressed)
 	}
@@ -623,9 +552,7 @@ func TestCheckpointDataTransferRetriesTransientReadFailure(t *testing.T) {
 	mustNoErr(t, client.CheckpointDataTransfer("transfer-1", -1, -1, []dataBlobPlan{{SHA256: strings.Repeat("a", 64), Size: 1}}))
 	mu.Lock()
 	defer mu.Unlock()
-	if attempts != 2 {
-		t.Fatalf("expected retry, got %d attempts", attempts)
-	}
+	testkit.Requiref(t, attempts == 2, "expected retry, got %d attempts", attempts)
 }
 
 func TestRefreshDataTransferAuthorizationRetriesTransientStatus(t *testing.T) {
@@ -655,9 +582,7 @@ func TestRefreshDataTransferAuthorizationRetriesTransientStatus(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if attempts != 2 {
-		t.Fatalf("expected retry, got %d attempts", attempts)
-	}
+	testkit.Requiref(t, attempts == 2, "expected retry, got %d attempts", attempts)
 }
 
 func TestUploadResumeStatePreservesCompletedBlobs(t *testing.T) {
@@ -685,16 +610,10 @@ func TestUploadResumeStatePreservesCompletedBlobs(t *testing.T) {
 
 	state := uploadResumeStateFromRefresh(refresh, "new-manifest", loaded, true)
 
-	if state.Version != "new-version" || state.ManifestDigest != "new-manifest" {
-		t.Fatalf("resume metadata was not refreshed: %+v", state)
-	}
+	testkit.Requiref(t, !(state.Version != "new-version" || state.ManifestDigest != "new-manifest"), "resume metadata was not refreshed: %+v", state)
 	completed, ok := dataPlanBlobByDigest(state.Blobs, completedDigest)
-	if !ok || !completed.Exists {
-		t.Fatalf("expected completed blob to remain completed, got %+v ok=%t", completed, ok)
-	}
-	if completed.UploadURL != "" {
-		t.Fatalf("expected stored completed blob to be sanitized, got upload url %q", completed.UploadURL)
-	}
+	testkit.Requiref(t, !(!ok || !completed.Exists), "expected completed blob to remain completed, got %+v ok=%t", completed, ok)
+	testkit.Requiref(t, completed.UploadURL == "", "expected stored completed blob to be sanitized, got upload url %q", completed.UploadURL)
 	if _, ok := dataPlanBlobByDigest(state.Blobs, otherDigest); !ok {
 		t.Fatalf("expected completed blob from another page to be preserved")
 	}
@@ -766,22 +685,16 @@ func TestUpdateDataTransferStateMergesConcurrentBlobUpdates(t *testing.T) {
 
 	state, ok, err := loadDataTransferState(root, transferID)
 	mustNoErr(t, err)
-	if !ok {
-		t.Fatal("transfer state missing")
-	}
+	testkit.Require(t, ok, "transfer state missing")
 	if len(state.Blobs) != blobCount {
 		t.Fatalf("expected %d blobs, got %d: %+v", blobCount, len(state.Blobs), state.Blobs)
 	}
 	for _, blob := range state.Blobs {
-		if len(blob.Parts) != 1 || !blob.Parts[0].Completed || strings.TrimSpace(blob.Parts[0].ETag) == "" {
-			t.Fatalf("blob was not fully persisted: %+v", blob)
-		}
+		testkit.Requiref(t, !(len(blob.Parts) != 1 || !blob.Parts[0].Completed || strings.TrimSpace(blob.Parts[0].ETag) == ""), "blob was not fully persisted: %+v", blob)
 	}
 	matches, err := filepath.Glob(filepath.Join(root, dataTransferStateDir, ".*.tmp"))
 	mustNoErr(t, err)
-	if len(matches) != 0 {
-		t.Fatalf("temporary transfer state files were not cleaned up: %v", matches)
-	}
+	testkit.Requiref(t, len(matches) == 0, "temporary transfer state files were not cleaned up: %v", matches)
 }
 
 func testCLIDigest(value string) string {

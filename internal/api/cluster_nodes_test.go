@@ -13,6 +13,7 @@ import (
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestListClusterNodesIncludesMetricsConditionsAndWorkloads(t *testing.T) {
@@ -234,27 +235,13 @@ func TestListClusterNodesIncludesMetricsConditionsAndWorkloads(t *testing.T) {
 	}
 	node := response.ClusterNodes[0]
 
-	if node.Name != "worker-1" {
-		t.Fatalf("expected worker-1, got %q", node.Name)
-	}
-	if node.Status != "ready" {
-		t.Fatalf("expected ready status, got %q", node.Status)
-	}
-	if node.Region != "ap-southeast-1" {
-		t.Fatalf("expected region ap-southeast-1, got %q", node.Region)
-	}
-	if node.Zone != "ap-southeast-1a" {
-		t.Fatalf("expected zone ap-southeast-1a, got %q", node.Zone)
-	}
-	if node.PublicIP != "203.0.113.10" {
-		t.Fatalf("expected public ip 203.0.113.10, got %q", node.PublicIP)
-	}
-	if node.RuntimeID != runtimeObj.ID {
-		t.Fatalf("expected runtime id %q, got %q", runtimeObj.ID, node.RuntimeID)
-	}
-	if node.TenantID != tenant.ID {
-		t.Fatalf("expected tenant id %q, got %q", tenant.ID, node.TenantID)
-	}
+	testkit.Requiref(t, node.Name == "worker-1", "expected worker-1, got %q", node.Name)
+	testkit.Requiref(t, node.Status == "ready", "expected ready status, got %q", node.Status)
+	testkit.Requiref(t, node.Region == "ap-southeast-1", "expected region ap-southeast-1, got %q", node.Region)
+	testkit.Requiref(t, node.Zone == "ap-southeast-1a", "expected zone ap-southeast-1a, got %q", node.Zone)
+	testkit.Requiref(t, node.PublicIP == "203.0.113.10", "expected public ip 203.0.113.10, got %q", node.PublicIP)
+	testkit.Requiref(t, node.RuntimeID == runtimeObj.ID, "expected runtime id %q, got %q", runtimeObj.ID, node.RuntimeID)
+	testkit.Requiref(t, node.TenantID == tenant.ID, "expected tenant id %q, got %q", tenant.ID, node.TenantID)
 
 	if got := node.Conditions["MemoryPressure"].Status; got != "false" {
 		t.Fatalf("expected MemoryPressure=false, got %q", got)
@@ -314,26 +301,14 @@ func TestListClusterNodesIncludesMetricsConditionsAndWorkloads(t *testing.T) {
 	}
 
 	appWorkload := node.Workloads[0]
-	if appWorkload.Kind != model.ClusterNodeWorkloadKindApp {
-		t.Fatalf("expected first workload kind app, got %#v", appWorkload)
-	}
-	if appWorkload.ID != app.ID {
-		t.Fatalf("expected app workload id %q, got %q", app.ID, appWorkload.ID)
-	}
-	if appWorkload.PodCount != 1 || len(appWorkload.Pods) != 1 {
-		t.Fatalf("expected one app pod, got %#v", appWorkload)
-	}
+	testkit.Requiref(t, appWorkload.Kind == model.ClusterNodeWorkloadKindApp, "expected first workload kind app, got %#v", appWorkload)
+	testkit.Requiref(t, appWorkload.ID == app.ID, "expected app workload id %q, got %q", app.ID, appWorkload.ID)
+	testkit.Requiref(t, !(appWorkload.PodCount != 1 || len(appWorkload.Pods) != 1), "expected one app pod, got %#v", appWorkload)
 
 	serviceWorkload := node.Workloads[1]
-	if serviceWorkload.Kind != model.ClusterNodeWorkloadKindBackingService {
-		t.Fatalf("expected second workload kind backing_service, got %#v", serviceWorkload)
-	}
-	if serviceWorkload.ID != service.ID {
-		t.Fatalf("expected service workload id %q, got %q", service.ID, serviceWorkload.ID)
-	}
-	if serviceWorkload.PodCount != 1 || len(serviceWorkload.Pods) != 1 {
-		t.Fatalf("expected one backing service pod, got %#v", serviceWorkload)
-	}
+	testkit.Requiref(t, serviceWorkload.Kind == model.ClusterNodeWorkloadKindBackingService, "expected second workload kind backing_service, got %#v", serviceWorkload)
+	testkit.Requiref(t, serviceWorkload.ID == service.ID, "expected service workload id %q, got %q", service.ID, serviceWorkload.ID)
+	testkit.Requiref(t, !(serviceWorkload.PodCount != 1 || len(serviceWorkload.Pods) != 1), "expected one backing service pod, got %#v", serviceWorkload)
 	requireWorkloadMetric(t, appWorkload.RequestedCPUMilliCores, int64Ptr(100))
 	requireWorkloadMetric(t, appWorkload.UsedCPUMilliCores, int64Ptr(20))
 	requireWorkloadMetric(t, appWorkload.RequestedMemoryBytes, int64Ptr(128<<20))
@@ -552,18 +527,10 @@ func TestListClusterNodesIncludesSharedNodesHostingTenantWorkloads(t *testing.T)
 	}
 
 	node := response.ClusterNodes[0]
-	if node.Name != tenantSharedClusterNodeName {
-		t.Fatalf("expected %q, got %q", tenantSharedClusterNodeName, node.Name)
-	}
-	if node.Region != "Japan" {
-		t.Fatalf("expected aggregated region label %q, got %q", "Japan", node.Region)
-	}
-	if node.RuntimeID != tenantSharedRuntimeID {
-		t.Fatalf("expected shared node runtime id %q, got %q", tenantSharedRuntimeID, node.RuntimeID)
-	}
-	if node.TenantID != "" {
-		t.Fatalf("expected shared node tenant id to stay empty, got %q", node.TenantID)
-	}
+	testkit.Requiref(t, node.Name == tenantSharedClusterNodeName, "expected %q, got %q", tenantSharedClusterNodeName, node.Name)
+	testkit.Requiref(t, node.Region == "Japan", "expected aggregated region label %q, got %q", "Japan", node.Region)
+	testkit.Requiref(t, node.RuntimeID == tenantSharedRuntimeID, "expected shared node runtime id %q, got %q", tenantSharedRuntimeID, node.RuntimeID)
+	testkit.Requiref(t, node.TenantID == "", "expected shared node tenant id to stay empty, got %q", node.TenantID)
 	if len(node.Workloads) != 2 {
 		t.Fatalf("expected two visible workloads on shared node, got %#v", node.Workloads)
 	}
@@ -789,15 +756,9 @@ func TestListClusterNodesIncludesCNPGBackingServiceWorkloads(t *testing.T) {
 	}
 
 	serviceWorkload := node.Workloads[1]
-	if serviceWorkload.Kind != model.ClusterNodeWorkloadKindBackingService {
-		t.Fatalf("expected backing service workload, got %#v", serviceWorkload)
-	}
-	if serviceWorkload.ID != service.ID {
-		t.Fatalf("expected backing service id %q, got %#v", service.ID, serviceWorkload)
-	}
-	if serviceWorkload.PodCount != 1 || len(serviceWorkload.Pods) != 1 {
-		t.Fatalf("expected one CNPG pod, got %#v", serviceWorkload)
-	}
+	testkit.Requiref(t, serviceWorkload.Kind == model.ClusterNodeWorkloadKindBackingService, "expected backing service workload, got %#v", serviceWorkload)
+	testkit.Requiref(t, serviceWorkload.ID == service.ID, "expected backing service id %q, got %#v", service.ID, serviceWorkload)
+	testkit.Requiref(t, !(serviceWorkload.PodCount != 1 || len(serviceWorkload.Pods) != 1), "expected one CNPG pod, got %#v", serviceWorkload)
 }
 
 func TestListClusterNodesIncludesAggregatedSharedClusterWithoutVisibleTenantWorkloads(t *testing.T) {
@@ -892,15 +853,9 @@ func TestListClusterNodesIncludesAggregatedSharedClusterWithoutVisibleTenantWork
 	}
 
 	node := response.ClusterNodes[0]
-	if node.Name != tenantSharedClusterNodeName {
-		t.Fatalf("expected %q, got %q", tenantSharedClusterNodeName, node.Name)
-	}
-	if node.Region != tenantSharedClusterRegion {
-		t.Fatalf("expected aggregated region label %q, got %q", tenantSharedClusterRegion, node.Region)
-	}
-	if node.RuntimeID != tenantSharedRuntimeID {
-		t.Fatalf("expected shared node runtime id %q, got %q", tenantSharedRuntimeID, node.RuntimeID)
-	}
+	testkit.Requiref(t, node.Name == tenantSharedClusterNodeName, "expected %q, got %q", tenantSharedClusterNodeName, node.Name)
+	testkit.Requiref(t, node.Region == tenantSharedClusterRegion, "expected aggregated region label %q, got %q", tenantSharedClusterRegion, node.Region)
+	testkit.Requiref(t, node.RuntimeID == tenantSharedRuntimeID, "expected shared node runtime id %q, got %q", tenantSharedRuntimeID, node.RuntimeID)
 	if len(node.Workloads) != 0 {
 		t.Fatalf("expected no visible workloads on aggregated shared cluster node, got %#v", node.Workloads)
 	}
@@ -922,9 +877,7 @@ func TestListClusterNodesIncludesAggregatedSharedClusterWithoutVisibleTenantWork
 			break
 		}
 	}
-	if !foundJapanTarget {
-		t.Fatalf("expected selectable japan managed-shared runtime target, got %#v", runtimes)
-	}
+	testkit.Requiref(t, foundJapanTarget, "expected selectable japan managed-shared runtime target, got %#v", runtimes)
 }
 
 func TestListClusterNodesDoesNotAggregateForeignDedicatedNodesIntoSharedCluster(t *testing.T) {
@@ -1186,15 +1139,9 @@ func TestListClusterNodesCollapsesDuplicateManagedOwnedNodesForSameMachine(t *te
 		t.Fatalf("expected one deduped cluster node, got %d body=%s", len(response.ClusterNodes), recorder.Body.String())
 	}
 	node := response.ClusterNodes[0]
-	if node.Name != "fortedrape8" {
-		t.Fatalf("expected current node fortedrape8, got %q", node.Name)
-	}
-	if node.Status != "ready" {
-		t.Fatalf("expected current node ready, got %q", node.Status)
-	}
-	if node.RuntimeID != currentRuntime.ID {
-		t.Fatalf("expected current runtime id %q, got %q", currentRuntime.ID, node.RuntimeID)
-	}
+	testkit.Requiref(t, node.Name == "fortedrape8", "expected current node fortedrape8, got %q", node.Name)
+	testkit.Requiref(t, node.Status == "ready", "expected current node ready, got %q", node.Status)
+	testkit.Requiref(t, node.RuntimeID == currentRuntime.ID, "expected current runtime id %q, got %q", currentRuntime.ID, node.RuntimeID)
 }
 
 func TestResolveClusterNodePublicIPFallsBackToRuntimeEndpoint(t *testing.T) {
@@ -1309,12 +1256,8 @@ func TestListClusterNodesAllowsSkippingManagedLocationSync(t *testing.T) {
 	mustStatus(t, recorder, http.StatusOK)
 
 	serverTiming := recorder.Header().Get("Server-Timing")
-	if !strings.Contains(serverTiming, "cluster_inventory;dur=") {
-		t.Fatalf("expected cluster_inventory timing metric, got %q", serverTiming)
-	}
-	if strings.Contains(serverTiming, "runtime_sync;dur=") {
-		t.Fatalf("expected runtime_sync timing metric to be absent, got %q", serverTiming)
-	}
+	testkit.Requiref(t, strings.Contains(serverTiming, "cluster_inventory;dur="), "expected cluster_inventory timing metric, got %q", serverTiming)
+	testkit.Requiref(t, !strings.Contains(serverTiming, "runtime_sync;dur="), "expected runtime_sync timing metric to be absent, got %q", serverTiming)
 }
 
 func TestKubeNodeRegionFallbacksToGeolocatedCountry(t *testing.T) {
@@ -1369,30 +1312,18 @@ func TestBuildClusterNodeStorageStatsReconcilesStaleNodeCapacity(t *testing.T) {
 			},
 		},
 	}, int64Ptr(0))
-	if stats == nil {
-		t.Fatal("expected storage stats")
-	}
+	testkit.Require(t, stats != nil, "expected storage stats")
 
 	const wantCapacity = int64(31_461_457_920)
 	const wantAllocatable = int64(29_888_385_001)
 	const wantUsed = int64(11_341_619_200)
 	const wantPercent = 36.0
 
-	if stats.CapacityBytes == nil || *stats.CapacityBytes != wantCapacity {
-		t.Fatalf("expected reconciled storage capacity %d, got %#v", wantCapacity, stats)
-	}
-	if stats.AllocatableBytes == nil || *stats.AllocatableBytes != wantAllocatable {
-		t.Fatalf("expected reconciled storage allocatable %d, got %#v", wantAllocatable, stats)
-	}
-	if stats.UsedBytes == nil || *stats.UsedBytes != wantUsed {
-		t.Fatalf("expected storage used %d, got %#v", wantUsed, stats)
-	}
-	if stats.UsagePercent == nil || *stats.UsagePercent != wantPercent {
-		t.Fatalf("expected storage usage percent %.1f, got %#v", wantPercent, stats)
-	}
-	if *stats.UsedBytes > *stats.CapacityBytes {
-		t.Fatalf("expected used bytes <= capacity after reconciliation, got %#v", stats)
-	}
+	testkit.Requiref(t, !(stats.CapacityBytes == nil || *stats.CapacityBytes != wantCapacity), "expected reconciled storage capacity %d, got %#v", wantCapacity, stats)
+	testkit.Requiref(t, !(stats.AllocatableBytes == nil || *stats.AllocatableBytes != wantAllocatable), "expected reconciled storage allocatable %d, got %#v", wantAllocatable, stats)
+	testkit.Requiref(t, !(stats.UsedBytes == nil || *stats.UsedBytes != wantUsed), "expected storage used %d, got %#v", wantUsed, stats)
+	testkit.Requiref(t, !(stats.UsagePercent == nil || *stats.UsagePercent != wantPercent), "expected storage usage percent %.1f, got %#v", wantPercent, stats)
+	testkit.Requiref(t, *stats.UsedBytes <= *stats.CapacityBytes, "expected used bytes <= capacity after reconciliation, got %#v", stats)
 }
 
 func TestBuildClusterNodeCapturesRuntimeImageFilesystemStats(t *testing.T) {
@@ -1414,9 +1345,7 @@ func TestBuildClusterNodeCapturesRuntimeImageFilesystemStats(t *testing.T) {
 		},
 	}, nil, false)
 
-	if built.ImageFilesystem == nil {
-		t.Fatal("expected image filesystem stats")
-	}
+	testkit.Require(t, built.ImageFilesystem != nil, "expected image filesystem stats")
 	if built.ImageFilesystem.CapacityBytes == nil || *built.ImageFilesystem.CapacityBytes != int64(imageCapacity) {
 		t.Fatalf("expected image filesystem capacity %d, got %#v", imageCapacity, built.ImageFilesystem)
 	}
@@ -1459,17 +1388,13 @@ func TestLoadClusterNodeInventoryReturnsStaleSnapshotWhileBackgroundRefreshUpdat
 
 	snapshots, err := server.loadClusterNodeInventory(context.Background())
 	mustNoErr(t, err)
-	if len(snapshots) != 1 || snapshots[0].node.Name != "stale-node" {
-		t.Fatalf("expected stale snapshot immediately, got %#v", snapshots)
-	}
+	testkit.Requiref(t, !(len(snapshots) != 1 || snapshots[0].node.Name != "stale-node"), "expected stale snapshot immediately, got %#v", snapshots)
 
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		if refreshed, ok := server.clusterNodeInventoryCache.Get(); ok &&
 			len(refreshed) == 1 && refreshed[0].node.Name == "fresh-node" {
-			if summaryCalls.Load() == 0 {
-				t.Fatal("expected background refresh to read node summaries")
-			}
+			testkit.Require(t, summaryCalls.Load() != 0, "expected background refresh to read node summaries")
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -1535,12 +1460,8 @@ func TestFetchClusterNodeInventoryClosesIdleKubeConnections(t *testing.T) {
 
 	snapshots, err := server.fetchClusterNodeInventory(context.Background())
 	mustNoErr(t, err)
-	if len(snapshots) != 1 || snapshots[0].node.Name != "close-idle-node" {
-		t.Fatalf("expected fetched node snapshot, got %#v", snapshots)
-	}
-	if tracker.closeCount.Load() == 0 {
-		t.Fatal("expected cluster node inventory refresh to close idle kubernetes connections")
-	}
+	testkit.Requiref(t, !(len(snapshots) != 1 || snapshots[0].node.Name != "close-idle-node"), "expected fetched node snapshot, got %#v", snapshots)
+	testkit.Require(t, tracker.closeCount.Load() != 0, "expected cluster node inventory refresh to close idle kubernetes connections")
 }
 
 type closeTrackingTransport struct {

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/declarativerelease"
+	"fugue/internal/testkit"
 )
 
 const (
@@ -40,20 +41,14 @@ func TestClassifySeparatesLocalDependencyAndRouteFailures(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			decision := Classify(testDigest, testDigest, test.health)
-			if decision.State != test.state || decision.RollbackEligible != test.rollback {
-				t.Fatalf("decision=%+v", decision)
-			}
+			testkit.Requiref(t, !(decision.State != test.state || decision.RollbackEligible != test.rollback), "decision=%+v", decision)
 		})
 	}
 	rollout := Classify(testDigest, otherDigest, testHealth(HealthHealthy, HealthHealthy, HealthHealthy, now))
-	if rollout.State != StateRolloutPending || !rollout.RolloutEligible || rollout.RollbackEligible {
-		t.Fatalf("rollout decision=%+v", rollout)
-	}
+	testkit.Requiref(t, !(rollout.State != StateRolloutPending || !rollout.RolloutEligible || rollout.RollbackEligible), "rollout decision=%+v", rollout)
 	waiting := Classify(testDigest, otherDigest, testHealth(HealthHealthy, HealthHealthy, HealthUnknown, now))
-	if waiting.State != StateRolloutPending || waiting.RolloutEligible || waiting.RollbackEligible ||
-		!strings.Contains(waiting.Reason, "waiting for complete health evidence") {
-		t.Fatalf("waiting decision=%+v", waiting)
-	}
+	testkit.Requiref(t, !(waiting.State != StateRolloutPending || waiting.RolloutEligible || waiting.RollbackEligible ||
+		!strings.Contains(waiting.Reason, "waiting for complete health evidence")), "waiting decision=%+v", waiting)
 	for _, test := range []struct {
 		name   string
 		health HealthSnapshot
@@ -65,25 +60,19 @@ func TestClassifySeparatesLocalDependencyAndRouteFailures(t *testing.T) {
 	} {
 		t.Run("pending "+test.name, func(t *testing.T) {
 			decision := Classify(testDigest, otherDigest, test.health)
-			if decision.State != test.state || decision.RolloutEligible || decision.RollbackEligible {
-				t.Fatalf("decision=%+v", decision)
-			}
+			testkit.Requiref(t, !(decision.State != test.state || decision.RolloutEligible || decision.RollbackEligible), "decision=%+v", decision)
 		})
 	}
 	settledInactive := Classify(testDigest, testDigest, HealthSnapshot{
 		Local:      testLayer(HealthDegraded, "health daemonset/edge-worker-a rollout is incomplete desired=1 updated=1 ready=0 available=0", now),
 		Dependency: testLayer(HealthHealthy, "", now), Route: testLayer(HealthHealthy, "", now),
 	})
-	if settledInactive.State != StateStable {
-		t.Fatalf("healthy serving LKG with inactive candidate was not settled: %+v", settledInactive)
-	}
+	testkit.Requiref(t, settledInactive.State == StateStable, "healthy serving LKG with inactive candidate was not settled: %+v", settledInactive)
 	degradedInactive := Classify(testDigest, testDigest, HealthSnapshot{
 		Local:      testLayer(HealthDegraded, "health daemonset/edge-worker-a rollout is incomplete desired=1 updated=1 ready=0 available=0", now),
 		Dependency: testLayer(HealthHealthy, "", now), Route: testLayer(HealthDegraded, "public route is degraded", now),
 	})
-	if degradedInactive.State != StateDegraded || degradedInactive.RollbackEligible {
-		t.Fatalf("degraded route with inactive candidate incorrectly enabled rollback: %+v", degradedInactive)
-	}
+	testkit.Requiref(t, !(degradedInactive.State != StateDegraded || degradedInactive.RollbackEligible), "degraded route with inactive candidate incorrectly enabled rollback: %+v", degradedInactive)
 }
 
 type fakeStore struct {
@@ -153,12 +142,8 @@ func TestShadowNeverExecutesProductionMutation(t *testing.T) {
 	mustNoErr(t, err)
 	controller.now = func() time.Time { return now }
 	mustNoErr(t, controller.Reconcile(context.Background(), store.snapshot.Key))
-	if executor.rollouts != 0 || executor.rollbacks != 0 {
-		t.Fatalf("shadow mutations rollout=%d rollback=%d", executor.rollouts, executor.rollbacks)
-	}
-	if store.status.State != StateRecoveryRequired || !strings.HasPrefix(store.status.Reason, "shadow: ") {
-		t.Fatalf("status=%+v", store.status)
-	}
+	testkit.Requiref(t, !(executor.rollouts != 0 || executor.rollbacks != 0), "shadow mutations rollout=%d rollback=%d", executor.rollouts, executor.rollbacks)
+	testkit.Requiref(t, !(store.status.State != StateRecoveryRequired || !strings.HasPrefix(store.status.Reason, "shadow: ")), "status=%+v", store.status)
 }
 
 func TestWriteModeReconcilesUnprovenLKGBeforeRetryingCandidate(t *testing.T) {
@@ -178,11 +163,9 @@ func TestWriteModeReconcilesUnprovenLKGBeforeRetryingCandidate(t *testing.T) {
 	mustNoErr(t, err)
 	controller.now = func() time.Time { return now }
 	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
-	if executor.rollouts != 0 || executor.rollbacks != 0 || store.lkgCAS != 1 || store.status.State != StateLKGStable ||
+	testkit.Requiref(t, !(executor.rollouts != 0 || executor.rollbacks != 0 || store.lkgCAS != 1 || store.status.State != StateLKGStable ||
 		store.status.CurrentRecordDigest != otherDigest || store.status.TargetRecordDigest != otherDigest ||
-		store.status.RolloutReceiptDigest != testDigest {
-		t.Fatalf("executor=%+v store=%+v status=%+v", executor, store, store.status)
-	}
+		store.status.RolloutReceiptDigest != testDigest), "executor=%+v store=%+v status=%+v", executor, store, store.status)
 }
 
 func TestWriteModeRollsOutExactDegradedPredecessorRepair(t *testing.T) {
@@ -198,10 +181,8 @@ func TestWriteModeRollsOutExactDegradedPredecessorRepair(t *testing.T) {
 	mustNoErr(t, err)
 	controller.now = func() time.Time { return now }
 	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
-	if executor.rollouts != 1 || executor.rollbacks != 0 || store.lkgCAS != 0 ||
-		store.status.State != StateVerifying || store.status.CurrentRecordDigest != snapshot.Record.RecordDigest {
-		t.Fatalf("degraded predecessor repair was not rolled out: executor=%+v store=%+v status=%+v", executor, store, store.status)
-	}
+	testkit.Requiref(t, !(executor.rollouts != 1 || executor.rollbacks != 0 || store.lkgCAS != 0 ||
+		store.status.State != StateVerifying || store.status.CurrentRecordDigest != snapshot.Record.RecordDigest), "degraded predecessor repair was not rolled out: executor=%+v store=%+v status=%+v", executor, store, store.status)
 }
 
 func TestWriteModeAllowsControlledDegradedEdgeRouteRecovery(t *testing.T) {
@@ -222,9 +203,7 @@ func TestWriteModeAllowsControlledDegradedEdgeRouteRecovery(t *testing.T) {
 	mustNoErr(t, err)
 	controller.now = func() time.Time { return now }
 	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
-	if executor.rollouts != 1 || executor.rollbacks != 0 || store.status.State != StateVerifying {
-		t.Fatalf("controlled route recovery was not admitted: executor=%+v status=%+v", executor, store.status)
-	}
+	testkit.Requiref(t, !(executor.rollouts != 1 || executor.rollbacks != 0 || store.status.State != StateVerifying), "controlled route recovery was not admitted: executor=%+v status=%+v", executor, store.status)
 }
 
 func TestWriteModeStopsAfterKnownRolloutTerminalBeforeRollbackDecision(t *testing.T) {
@@ -238,10 +217,8 @@ func TestWriteModeStopsAfterKnownRolloutTerminalBeforeRollbackDecision(t *testin
 	mustNoErr(t, err)
 	controller.now = func() time.Time { return now }
 	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
-	if executor.rollouts != 1 || executor.rollbacks != 0 || store.lkgCAS != 1 || store.status.State != StateLKGStable ||
-		store.status.TargetRecordDigest != snapshot.Record.LKGRecordDigest {
-		t.Fatalf("known rollout terminal was followed by an invalid rollback: executor=%+v store=%+v status=%+v", executor, store, store.status)
-	}
+	testkit.Requiref(t, !(executor.rollouts != 1 || executor.rollbacks != 0 || store.lkgCAS != 1 || store.status.State != StateLKGStable ||
+		store.status.TargetRecordDigest != snapshot.Record.LKGRecordDigest), "known rollout terminal was followed by an invalid rollback: executor=%+v store=%+v status=%+v", executor, store, store.status)
 }
 
 func TestDegradedPredecessorRolloutRequiresExactRecordBindings(t *testing.T) {
@@ -251,9 +228,7 @@ func TestDegradedPredecessorRolloutRequiresExactRecordBindings(t *testing.T) {
 		Component: exact.Key.Component, ConfigSHA: exact.Record.ConfigSHA, DegradedPredecessor: true,
 		Forward: declarativerelease.TargetIdentity{ConfigSHA: exact.Record.ConfigSHA},
 	}
-	if !degradedPredecessorRolloutEligible(exact) {
-		t.Fatal("exact degraded predecessor repair was rejected")
-	}
+	testkit.Require(t, degradedPredecessorRolloutEligible(exact), "exact degraded predecessor repair was rejected")
 	for name, mutate := range map[string]func(*Snapshot){
 		"component": func(snapshot *Snapshot) { snapshot.Bundle.Prepared.Component = "other" },
 		"config":    func(snapshot *Snapshot) { snapshot.Bundle.Prepared.ConfigSHA = strings.Repeat("2", 40) },
@@ -265,9 +240,7 @@ func TestDegradedPredecessorRolloutRequiresExactRecordBindings(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			candidate := exact
 			mutate(&candidate)
-			if degradedPredecessorRolloutEligible(candidate) {
-				t.Fatal("identity-drifted degraded predecessor repair was accepted")
-			}
+			testkit.Require(t, !degradedPredecessorRolloutEligible(candidate), "identity-drifted degraded predecessor repair was accepted")
 		})
 	}
 }
@@ -290,18 +263,14 @@ func TestWriteModeKeepsVerifiedRolloutPendingUntilTargetCanaryArrives(t *testing
 	mustNoErr(t, err)
 	controller.now = func() time.Time { return now }
 	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
-	if executor.rollouts != 0 || executor.repairs != 0 || executor.rollbacks != 0 || store.status.State != StateVerifying ||
-		store.status.RolloutReceiptDigest != testDigest || !strings.Contains(store.status.Reason, "target-bound route evidence") {
-		t.Fatalf("executor=%+v status=%+v", executor, store.status)
-	}
+	testkit.Requiref(t, !(executor.rollouts != 0 || executor.repairs != 0 || executor.rollbacks != 0 || store.status.State != StateVerifying ||
+		store.status.RolloutReceiptDigest != testDigest || !strings.Contains(store.status.Reason, "target-bound route evidence")), "executor=%+v status=%+v", executor, store.status)
 
 	snapshot.PreviousStatus = &store.status
 	snapshot.Health.Route = testLayer(HealthHealthy, "", now)
 	store.snapshot = snapshot
 	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
-	if store.status.State != StateStable || executor.rollouts != 0 || executor.rollbacks != 0 {
-		t.Fatalf("healthy target did not converge: executor=%+v status=%+v", executor, store.status)
-	}
+	testkit.Requiref(t, !(store.status.State != StateStable || executor.rollouts != 0 || executor.rollbacks != 0), "healthy target did not converge: executor=%+v status=%+v", executor, store.status)
 }
 
 func TestWriteModeDoesNotTreatUnrelatedUnknownRouteAsVerification(t *testing.T) {
@@ -313,9 +282,7 @@ func TestWriteModeDoesNotTreatUnrelatedUnknownRouteAsVerification(t *testing.T) 
 	controller, _ := NewController(ModeWrite, store, executor)
 	controller.now = func() time.Time { return now }
 	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
-	if store.status.State != StateRecoveryRequired {
-		t.Fatalf("unbound unknown route was accepted: %+v", store.status)
-	}
+	testkit.Requiref(t, store.status.State == StateRecoveryRequired, "unbound unknown route was accepted: %+v", store.status)
 }
 
 func TestWriteModeFencesUnprovenLKGUntilFreshHealth(t *testing.T) {
@@ -335,16 +302,12 @@ func TestWriteModeFencesUnprovenLKGUntilFreshHealth(t *testing.T) {
 	mustNoErr(t, err)
 	controller.now = func() time.Time { return now }
 	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
-	if executor.rollouts != 0 || executor.rollbacks != 0 || store.lkgCAS != 0 || store.status.State != StateRecoveryRequired ||
-		!strings.HasPrefix(store.status.Reason, "lkg-unproven: ") || !strings.Contains(store.status.Reason, "fenced") {
-		t.Fatalf("executor=%+v store=%+v status=%+v", executor, store, store.status)
-	}
+	testkit.Requiref(t, !(executor.rollouts != 0 || executor.rollbacks != 0 || store.lkgCAS != 0 || store.status.State != StateRecoveryRequired ||
+		!strings.HasPrefix(store.status.Reason, "lkg-unproven: ") || !strings.Contains(store.status.Reason, "fenced")), "executor=%+v store=%+v status=%+v", executor, store, store.status)
 	snapshot.PreviousStatus = &store.status
 	store.snapshot = snapshot
 	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
-	if executor.rollouts != 0 || executor.rollbacks != 0 || store.lkgCAS != 0 || store.status.State != StateRecoveryRequired {
-		t.Fatalf("second reconcile retried the fenced candidate: executor=%+v store=%+v status=%+v", executor, store, store.status)
-	}
+	testkit.Requiref(t, !(executor.rollouts != 0 || executor.rollbacks != 0 || store.lkgCAS != 0 || store.status.State != StateRecoveryRequired), "second reconcile retried the fenced candidate: executor=%+v store=%+v status=%+v", executor, store, store.status)
 }
 
 func TestWriteModeRetriesRecoveredImmutablePredecessorOnce(t *testing.T) {
@@ -371,17 +334,13 @@ func TestWriteModeRetriesRecoveredImmutablePredecessorOnce(t *testing.T) {
 	mustNoErr(t, err)
 	controller.now = func() time.Time { return now }
 	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
-	if executor.rollouts != 1 || store.status.State != StateRecoveryRequired || store.status.RecoveryRetryCount != 1 {
-		t.Fatalf("recovered predecessor retry was not bounded: executor=%+v status=%+v", executor, store.status)
-	}
+	testkit.Requiref(t, !(executor.rollouts != 1 || store.status.State != StateRecoveryRequired || store.status.RecoveryRetryCount != 1), "recovered predecessor retry was not bounded: executor=%+v status=%+v", executor, store.status)
 
 	snapshot.PreviousStatus = &store.status
 	store.snapshot = snapshot
 	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
-	if executor.rollouts != 1 || store.status.State != StateRecoveryRequired || store.status.RecoveryRetryCount != 1 ||
-		!strings.Contains(store.status.Reason, "fenced") {
-		t.Fatalf("second recovered predecessor retry was not fenced: executor=%+v status=%+v", executor, store.status)
-	}
+	testkit.Requiref(t, !(executor.rollouts != 1 || store.status.State != StateRecoveryRequired || store.status.RecoveryRetryCount != 1 ||
+		!strings.Contains(store.status.Reason, "fenced")), "second recovered predecessor retry was not fenced: executor=%+v status=%+v", executor, store.status)
 }
 
 func TestWriteModeRestoresFencedLKGWhenCandidateRolloutIsIncomplete(t *testing.T) {
@@ -402,10 +361,8 @@ func TestWriteModeRestoresFencedLKGWhenCandidateRolloutIsIncomplete(t *testing.T
 	mustNoErr(t, err)
 	controller.now = func() time.Time { return now }
 	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
-	if executor.rollbacks != 1 || store.lkgCAS != 1 || store.status.State != StateLKGStable ||
-		store.status.TargetRecordDigest != snapshot.CurrentRecordDigest {
-		t.Fatalf("executor=%+v store=%+v status=%+v", executor, store, store.status)
-	}
+	testkit.Requiref(t, !(executor.rollbacks != 1 || store.lkgCAS != 1 || store.status.State != StateLKGStable ||
+		store.status.TargetRecordDigest != snapshot.CurrentRecordDigest), "executor=%+v store=%+v status=%+v", executor, store, store.status)
 }
 
 func TestWriteModeRollsBackOnlyLocalFailure(t *testing.T) {
@@ -418,9 +375,7 @@ func TestWriteModeRollsBackOnlyLocalFailure(t *testing.T) {
 	mustNoErr(t, err)
 	controller.now = func() time.Time { return now }
 	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
-	if executor.rollouts != 0 || executor.rollbacks != 1 || store.status.State != StateLKGStable || store.status.RollbackReceiptDigest != testDigest {
-		t.Fatalf("executor=%+v status=%+v", executor, store.status)
-	}
+	testkit.Requiref(t, !(executor.rollouts != 0 || executor.rollbacks != 1 || store.status.State != StateLKGStable || store.status.RollbackReceiptDigest != testDigest), "executor=%+v status=%+v", executor, store.status)
 }
 
 func TestWriteModeRepairsCurrentStableRecordInsteadOfWalkingItsOlderLKG(t *testing.T) {
@@ -435,10 +390,8 @@ func TestWriteModeRepairsCurrentStableRecordInsteadOfWalkingItsOlderLKG(t *testi
 	mustNoErr(t, err)
 	controller.now = func() time.Time { return now }
 	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
-	if executor.repairs != 1 || executor.rollbacks != 0 || store.lkgCAS != 0 || store.status.State != StateStable ||
-		store.status.CurrentRecordDigest != snapshot.Record.RecordDigest || store.status.TargetRecordDigest != snapshot.Record.RecordDigest {
-		t.Fatalf("executor=%+v store=%+v status=%+v", executor, store, store.status)
-	}
+	testkit.Requiref(t, !(executor.repairs != 1 || executor.rollbacks != 0 || store.lkgCAS != 0 || store.status.State != StateStable ||
+		store.status.CurrentRecordDigest != snapshot.Record.RecordDigest || store.status.TargetRecordDigest != snapshot.Record.RecordDigest), "executor=%+v store=%+v status=%+v", executor, store, store.status)
 }
 
 func TestStableSecondaryIdentityDriftRepairsOnlyExactCurrentRecord(t *testing.T) {
@@ -452,14 +405,10 @@ func TestStableSecondaryIdentityDriftRepairsOnlyExactCurrentRecord(t *testing.T)
 		mustNoErr(t, err)
 		controller.now = func() time.Time { return now }
 		mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
-		if executor.repairs != 1 || executor.rollbacks != 0 || store.lkgCAS != 0 || store.status.State != StateStable {
-			t.Fatal("secondary workload drift walked an older LKG", reason, executor, store.status)
-		}
+		testkit.Require(t, !(executor.repairs != 1 || executor.rollbacks != 0 || store.lkgCAS != 0 || store.status.State != StateStable), "secondary workload drift walked an older LKG", reason, executor, store.status)
 	}
 	for _, reason := range []string{"health DaemonSet/worker runtime failed", "health Other/worker release identity differs from the stable record", "health DaemonSet/worker release identity differs from the stable record; unknown", "health DaemonSet/ release identity differs from the stable record"} {
-		if stableIdentityDrift(reason) {
-			t.Fatal("unrelated degradation admitted as identity repair", reason)
-		}
+		testkit.Require(t, !stableIdentityDrift(reason), "unrelated degradation admitted as identity repair", reason)
 	}
 }
 
@@ -475,9 +424,7 @@ func TestWriteModeRollsBackAStableRecordWithRuntimeFailure(t *testing.T) {
 	mustNoErr(t, err)
 	controller.now = func() time.Time { return now }
 	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
-	if executor.repairs != 0 || executor.rollbacks != 1 || store.lkgCAS != 1 || store.status.State != StateLKGStable {
-		t.Fatalf("executor=%+v store=%+v status=%+v", executor, store, store.status)
-	}
+	testkit.Requiref(t, !(executor.repairs != 0 || executor.rollbacks != 1 || store.lkgCAS != 1 || store.status.State != StateLKGStable), "executor=%+v store=%+v status=%+v", executor, store, store.status)
 }
 
 func TestWriteModeRecordsAnExactButDegradedLKGAsCurrentRecoveryState(t *testing.T) {
@@ -495,10 +442,8 @@ func TestWriteModeRecordsAnExactButDegradedLKGAsCurrentRecoveryState(t *testing.
 	mustNoErr(t, err)
 	controller.now = func() time.Time { return now }
 	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
-	if executor.repairs != 1 || store.lkgCAS != 1 || store.status.State != StateRecoveryRequired ||
-		store.status.CurrentRecordDigest != snapshot.Record.LKGRecordDigest || store.status.TargetRecordDigest != snapshot.Record.LKGRecordDigest {
-		t.Fatalf("executor=%+v store=%+v status=%+v", executor, store, store.status)
-	}
+	testkit.Requiref(t, !(executor.repairs != 1 || store.lkgCAS != 1 || store.status.State != StateRecoveryRequired ||
+		store.status.CurrentRecordDigest != snapshot.Record.LKGRecordDigest || store.status.TargetRecordDigest != snapshot.Record.LKGRecordDigest), "executor=%+v store=%+v status=%+v", executor, store, store.status)
 }
 
 func TestDependencyFailureCannotRollbackHealthyComponent(t *testing.T) {
@@ -511,7 +456,5 @@ func TestDependencyFailureCannotRollbackHealthyComponent(t *testing.T) {
 	mustNoErr(t, err)
 	controller.now = func() time.Time { return now }
 	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
-	if executor.rollbacks != 0 || store.status.State != StateDegraded {
-		t.Fatalf("executor=%+v status=%+v", executor, store.status)
-	}
+	testkit.Requiref(t, !(executor.rollbacks != 0 || store.status.State != StateDegraded), "executor=%+v status=%+v", executor, store.status)
 }

@@ -9,6 +9,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/storagemaintenance"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -63,9 +64,7 @@ func TestRetirementAPIIsPreviewByDefaultAndTenantAuthorized(t *testing.T) {
 	}
 	_, reader := mustCreateAPIKey(t, st, w.TenantID, "reader", []string{"data.read"})
 	resp = performJSONRequest(t, s, http.MethodPost, "/v1/data/workspaces/"+w.ID+"/retirement", reader, map[string]any{"execute": true})
-	if resp.Code != 403 {
-		t.Fatal("missing delete scope accepted", resp.Code)
-	}
+	testkit.Require(t, resp.Code == 403, "missing delete scope accepted", resp.Code)
 }
 
 func TestRetirementStatusRetainsProjectBoundaryAfterDeletion(t *testing.T) {
@@ -118,28 +117,20 @@ func TestRetirementReclaimsOnlyExclusiveObjectsAndSurvivesMetadataDeletion(t *te
 	if _, err = s.runWorkspaceRetirement(context.Background(), &j); !errors.Is(err, errWorkspaceRetirementPending) {
 		t.Fatal(err)
 	}
-	if !st.DataBlobExists(unique) {
-		t.Fatal("grace skipped")
-	}
+	testkit.Require(t, st.DataBlobExists(unique), "grace skipped")
 	// Unit-test time travel only; production exposes no grace-shortening option.
 	past := time.Now().Add(-time.Hour)
 	j.WorkspaceRetirement.ReclaimAfter = &past
 	if _, err = s.runWorkspaceRetirement(context.Background(), &j); err != nil {
 		t.Fatal(err)
 	}
-	if !st.DataBlobExists(shared) || st.DataBlobExists(unique) {
-		t.Fatal("exclusive/shared reclamation incorrect")
-	}
-	if j.WorkspaceRetirement.DeletedObjects != 1 || j.WorkspaceRetirement.DeletedBytes != 6 || !j.WorkspaceRetirement.MetadataDeleted {
-		t.Fatal(j.WorkspaceRetirement)
-	}
+	testkit.Require(t, !(!st.DataBlobExists(shared) || st.DataBlobExists(unique)), "exclusive/shared reclamation incorrect")
+	testkit.Require(t, !(j.WorkspaceRetirement.DeletedObjects != 1 || j.WorkspaceRetirement.DeletedBytes != 6 || !j.WorkspaceRetirement.MetadataDeleted), j.WorkspaceRetirement)
 	if _, err = st.GetDataWorkspace(w.ID, "", true); !errors.Is(err, store.ErrNotFound) {
 		t.Fatal("metadata survived", err)
 	}
 	j.Status = "succeeded"
-	if err = st.SaveStorageMaintenanceJob(j, j.UpdatedAt); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, st.SaveStorageMaintenanceJob(j, j.UpdatedAt))
 	resp := performJSONRequest(t, s, http.MethodGet, "/v1/data/workspace-retirements/"+j.ID, key, nil)
 	if resp.Code != 200 || !strings.Contains(resp.Body.String(), `"metadata_deleted":true`) {
 		t.Fatal(resp.Code, resp.Body.String())
@@ -153,9 +144,7 @@ func TestRetirementWorkerDoesNotFailOrdinaryGraceWaiting(t *testing.T) {
 	s.sweepStorageMaintenance(context.Background())
 	j, err = st.GetStorageMaintenanceJob(j.ID)
 	mustNoErr(t, err)
-	if j.Status != "retrying" || j.Error != "" || j.Attempts != 0 || j.WorkspaceRetirement.Phase != "grace" || j.RetryAt == nil {
-		t.Fatal(j)
-	}
+	testkit.Require(t, !(j.Status != "retrying" || j.Error != "" || j.Attempts != 0 || j.WorkspaceRetirement.Phase != "grace" || j.RetryAt == nil), j)
 }
 
 func TestRetirementCheckpointSurvivesRestartAndLastWorkspaceIsCollected(t *testing.T) {
@@ -182,30 +171,20 @@ func TestRetirementCheckpointSurvivesRestartAndLastWorkspaceIsCollected(t *testi
 	if _, err = s.runWorkspaceRetirement(context.Background(), &j); !errors.Is(err, errWorkspaceRetirementPending) {
 		t.Fatal(err)
 	}
-	if j.WorkspaceRetirement.Cursor != 10 || j.WorkspaceRetirement.DeletedObjects != 10 {
-		t.Fatal(j.WorkspaceRetirement)
-	}
-	if err = st.SaveStorageMaintenanceJob(j, j.UpdatedAt); err != nil {
-		t.Fatal(err)
-	}
+	testkit.Require(t, !(j.WorkspaceRetirement.Cursor != 10 || j.WorkspaceRetirement.DeletedObjects != 10), j.WorkspaceRetirement)
+	testkit.NoErr(t, st.SaveStorageMaintenanceJob(j, j.UpdatedAt))
 	j, err = st.GetStorageMaintenanceJob(j.ID)
 	mustNoErr(t, err)
 	restarted := NewServer(st, auth.New(st, ""), nil, ServerConfig{})
 	if _, err = restarted.runWorkspaceRetirement(context.Background(), &j); err != nil {
 		t.Fatal(err)
 	}
-	if j.WorkspaceRetirement.DeletedObjects != 12 || !j.WorkspaceRetirement.MetadataDeleted {
-		t.Fatal(j.WorkspaceRetirement)
-	}
+	testkit.Require(t, !(j.WorkspaceRetirement.DeletedObjects != 12 || !j.WorkspaceRetirement.MetadataDeleted), j.WorkspaceRetirement)
 	for _, e := range m.Entries {
-		if st.DataBlobExists(e.SHA256) {
-			t.Fatal("last-workspace blob stranded")
-		}
+		testkit.Require(t, !st.DataBlobExists(e.SHA256), "last-workspace blob stranded")
 	}
 	j.Status = "succeeded"
-	if err = st.SaveStorageMaintenanceJob(j, j.UpdatedAt); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, st.SaveStorageMaintenanceJob(j, j.UpdatedAt))
 	// Background namespace ownership must outlive the last workspace so a
 	// delayed object or a former shared object remains discoverable by GC.
 	s.sweepStorageMaintenance(context.Background())
@@ -217,9 +196,7 @@ func TestRetirementCheckpointSurvivesRestartAndLastWorkspaceIsCollected(t *testi
 			found = true
 		}
 	}
-	if !found {
-		t.Fatal("last workspace removed the namespace's automatic GC owner")
-	}
+	testkit.Require(t, found, "last workspace removed the namespace's automatic GC owner")
 }
 
 func TestRetirementRemoteDeleteReceiptsAndFreshObjectGrace(t *testing.T) {
@@ -286,9 +263,7 @@ func TestRetirementRemoteDeleteReceiptsAndFreshObjectGrace(t *testing.T) {
 			j.WorkspaceRetirement.ReclaimAfter = &past
 			_, err = s.runWorkspaceRetirement(context.Background(), &j)
 			if fresh {
-				if !errors.Is(err, errWorkspaceRetirementPending) || deletes != 0 || !j.WorkspaceRetirement.ReclaimAfter.After(time.Now()) {
-					t.Fatal(err, deletes, j.WorkspaceRetirement)
-				}
+				testkit.Require(t, !(!errors.Is(err, errWorkspaceRetirementPending) || deletes != 0 || !j.WorkspaceRetirement.ReclaimAfter.After(time.Now())), err, deletes, j.WorkspaceRetirement)
 			} else if err != nil || deletes != 1 || j.WorkspaceRetirement.DeletedBytes != 6 || !j.WorkspaceRetirement.MetadataDeleted {
 				t.Fatal(err, deletes, j.WorkspaceRetirement)
 			}

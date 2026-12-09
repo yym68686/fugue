@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	pc "fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestHostedBaselineRefreshPreservesPendingPathOwners(t *testing.T) {
@@ -27,16 +28,8 @@ func TestHostedBaselineRefreshPreservesPendingPathOwners(t *testing.T) {
 	}
 	fresh := append([]pc.RouteIntent(nil), prior.Routes...)
 	fresh[0].DeploymentGeneration = "fresh-origin"
-	if !canRefreshHostedBaseline(candidate(fresh...), source, capture) {
-		t.Fatal("valid baseline with unchanged ownership and fresh runtime rejected")
-	}
-	if canRefreshHostedBaseline(candidate(append(fresh, pc.RouteIntent{Hostname: host, PathPrefix: "/v1", AppID: "new"})...), source, capture) {
-		t.Fatal("forward path escaped its claim")
-	}
-	if canRefreshHostedBaseline(candidate(fresh[:2]...), source, capture) {
-		t.Fatal("withdrawal of an inherited path escaped its claim")
-	}
-	if canRefreshHostedBaseline(candidate(fresh...), source, nil) {
-		t.Fatal("unstaged desired state was treated as a baseline")
-	}
+	testkit.Require(t, canRefreshHostedBaseline(candidate(fresh...), source, capture), "valid baseline with unchanged ownership and fresh runtime rejected")
+	testkit.Require(t, !canRefreshHostedBaseline(candidate(append(fresh, pc.RouteIntent{Hostname: host, PathPrefix: "/v1", AppID: "new"})...), source, capture), "forward path escaped its claim")
+	testkit.Require(t, !canRefreshHostedBaseline(candidate(fresh[:2]...), source, capture), "withdrawal of an inherited path escaped its claim")
+	testkit.Require(t, !canRefreshHostedBaseline(candidate(fresh...), source, nil), "unstaged desired state was treated as a baseline")
 }

@@ -11,6 +11,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestDynamicCaptureBudgetDoesNotWaitForEveryQueuedDomain(t *testing.T) {
@@ -55,13 +56,9 @@ func TestDynamicQualityRefreshRotatesEvenWithoutTraffic(t *testing.T) {
 			state.Started(job.Key, now.Add(time.Duration(round)*time.Minute))
 		}
 	}
-	if len(seen) != 13 {
-		t.Fatal("quiet domains were permanently starved", seen)
-	}
+	testkit.Require(t, len(seen) == 13, "quiet domains were permanently starved", seen)
 	state.Schedule(jobs[:2], 1)
-	if len(state.entries) != 2 {
-		t.Fatal("removed domain state leaked")
-	}
+	testkit.Require(t, len(state.entries) == 2, "removed domain state leaked")
 }
 
 func TestDynamicQualityRefreshPairsConsumersWithinEvidenceWindow(t *testing.T) {
@@ -83,9 +80,7 @@ func TestDynamicQualityRefreshPairsConsumersWithinEvidenceWindow(t *testing.T) {
 			state.Started(job.Key, at)
 		}
 		for hostname, count := range captured {
-			if count != 2 {
-				t.Fatalf("hostname evidence requires another publication cycle: %s has %d consumers", hostname, count)
-			}
+			testkit.Requiref(t, count == 2, "hostname evidence requires another publication cycle: %s has %d consumers", hostname, count)
 			seen[hostname] = true
 		}
 	}
@@ -106,9 +101,7 @@ func TestDynamicQualityRefreshResumesPartiallyCapturedHost(t *testing.T) {
 	first := state.Schedule(jobs, 1)
 	state.Started(first[0].Key, now)
 	second := state.Schedule(jobs, 1)
-	if first[0].Key != "a-first" || second[0].Key != "b-first" {
-		t.Fatal("partial host was skipped or its completed query repeated", first, second)
-	}
+	testkit.Require(t, !(first[0].Key != "a-first" || second[0].Key != "b-first"), "partial host was skipped or its completed query repeated", first, second)
 }
 
 func TestDynamicCaptureUnstartedQueriesKeepPriorityAfterBudgetExhaustion(t *testing.T) {
@@ -118,9 +111,7 @@ func TestDynamicCaptureUnstartedQueriesKeepPriorityAfterBudgetExhaustion(t *test
 	selected := state.Schedule(jobs, 3)
 	state.Started(selected[0].Key, now)
 	next := state.Schedule(jobs, 2)
-	if len(next) != 2 || next[0].Key != "second" || next[1].Key != "third" {
-		t.Fatal("unstarted domains were delayed as if actually probed", next)
-	}
+	testkit.Require(t, !(len(next) != 2 || next[0].Key != "second" || next[1].Key != "third"), "unstarted domains were delayed as if actually probed", next)
 }
 
 func TestDynamicQualityRefreshFailureRetainsValidCachedSelection(t *testing.T) {
@@ -135,9 +126,7 @@ func TestDynamicQualityRefreshFailureRetainsValidCachedSelection(t *testing.T) {
 		state.Started("job", at)
 		state.Finished("job", Entry{Attempted: at, ContextDigest: "same", Failure: "probe timeout"}, policy, at)
 		got := state.entries["job"]
-		if !reflect.DeepEqual(got.Compiled, compiled) || got.Failure != "probe timeout" || !got.Attempted.Equal(at) {
-			t.Fatalf("refresh changed evidence or lost the failed attempt: %+v", got)
-		}
+		testkit.Requiref(t, !(!reflect.DeepEqual(got.Compiled, compiled) || got.Failure != "probe timeout" || !got.Attempted.Equal(at)), "refresh changed evidence or lost the failed attempt: %+v", got)
 	}
 	expired := now.Add(time.Minute + time.Nanosecond)
 	state.Finished("job", Entry{Attempted: expired, ContextDigest: "same", Failure: "probe timeout"}, policy, expired)

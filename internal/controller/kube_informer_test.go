@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
@@ -18,17 +19,11 @@ func TestControllerUsesDefaultInClusterKubeClient(t *testing.T) {
 	t.Setenv("KUBERNETES_SERVICE_PORT", "443")
 
 	defaultSvc := &Service{newKubeClient: newKubeClient}
-	if !defaultSvc.usesDefaultInClusterKubeClient() {
-		t.Fatal("expected default newKubeClient to qualify for shared controller informer")
-	}
+	testkit.Require(t, defaultSvc.usesDefaultInClusterKubeClient(), "expected default newKubeClient to qualify for shared controller informer")
 	nilSvc := &Service{}
-	if !nilSvc.usesDefaultInClusterKubeClient() {
-		t.Fatal("expected nil newKubeClient to qualify for shared controller informer")
-	}
+	testkit.Require(t, nilSvc.usesDefaultInClusterKubeClient(), "expected nil newKubeClient to qualify for shared controller informer")
 	customSvc := &Service{newKubeClient: func(string) (*kubeClient, error) { return nil, nil }}
-	if customSvc.usesDefaultInClusterKubeClient() {
-		t.Fatal("expected test-injected newKubeClient to bypass shared controller informer")
-	}
+	testkit.Require(t, !customSvc.usesDefaultInClusterKubeClient(), "expected test-injected newKubeClient to bypass shared controller informer")
 }
 
 func TestConvertCorePodAndNodeToControllerTypes(t *testing.T) {
@@ -92,9 +87,7 @@ func TestConvertCorePodAndNodeToControllerTypes(t *testing.T) {
 	}
 
 	gotPod := convertCorePodToControllerPod(pod)
-	if gotPod.Metadata.Name != "web-0" || gotPod.Spec.NodeName != "worker-1" || gotPod.ObservedUID != "pod-uid-1" {
-		t.Fatalf("unexpected controller pod conversion: %+v", gotPod)
-	}
+	testkit.Requiref(t, !(gotPod.Metadata.Name != "web-0" || gotPod.Spec.NodeName != "worker-1" || gotPod.ObservedUID != "pod-uid-1"), "unexpected controller pod conversion: %+v", gotPod)
 	if len(gotPod.Spec.Volumes) != 1 || gotPod.Spec.Volumes[0].PersistentVolumeClaim == nil || gotPod.Spec.Volumes[0].PersistentVolumeClaim.ClaimName != "web-data" {
 		t.Fatalf("unexpected pod volumes: %+v", gotPod.Spec.Volumes)
 	}
@@ -123,9 +116,7 @@ func TestConvertCorePodAndNodeToControllerTypes(t *testing.T) {
 		},
 	}
 	gotNode := convertCoreNodeToControllerNode(node)
-	if gotNode.Metadata.Name != "worker-1" || gotNode.Spec.PodCIDR != "10.42.1.0/24" || gotNode.Status.Allocatable["memory"] != "8Gi" || !kubeNodeReady(gotNode) {
-		t.Fatalf("unexpected controller node conversion: %+v", gotNode)
-	}
+	testkit.Requiref(t, !(gotNode.Metadata.Name != "worker-1" || gotNode.Spec.PodCIDR != "10.42.1.0/24" || gotNode.Status.Allocatable["memory"] != "8Gi" || !kubeNodeReady(gotNode)), "unexpected controller node conversion: %+v", gotNode)
 }
 
 func TestConvertAppsDeploymentAndReplicaSetToControllerTypes(t *testing.T) {
@@ -206,18 +197,12 @@ func TestConvertAppsDeploymentAndReplicaSetToControllerTypes(t *testing.T) {
 	}
 
 	gotDep := convertAppsDeploymentToControllerDeployment(dep)
-	if gotDep.Metadata.Name != "sample-app" || gotDep.Metadata.UID != "dep-uid-1" || gotDep.Metadata.Generation != 4 {
-		t.Fatalf("unexpected deployment metadata: %+v", gotDep.Metadata)
-	}
+	testkit.Requiref(t, !(gotDep.Metadata.Name != "sample-app" || gotDep.Metadata.UID != "dep-uid-1" || gotDep.Metadata.Generation != 4), "unexpected deployment metadata: %+v", gotDep.Metadata)
 	if gotDep.Spec.Replicas == nil || *gotDep.Spec.Replicas != 2 || gotDep.Spec.Strategy.Type != "RollingUpdate" {
 		t.Fatalf("unexpected deployment spec: %+v", gotDep.Spec)
 	}
-	if gotDep.Spec.Strategy.RollingUpdate.MaxUnavailable != float64(0) || gotDep.Spec.Strategy.RollingUpdate.MaxSurge != "25%" {
-		t.Fatalf("unexpected rolling update bounds: %+v", gotDep.Spec.Strategy.RollingUpdate)
-	}
-	if gotDep.Spec.Template.Spec.ShareProcessNamespace == nil || !*gotDep.Spec.Template.Spec.ShareProcessNamespace {
-		t.Fatalf("expected shareProcessNamespace=true")
-	}
+	testkit.Requiref(t, !(gotDep.Spec.Strategy.RollingUpdate.MaxUnavailable != float64(0) || gotDep.Spec.Strategy.RollingUpdate.MaxSurge != "25%"), "unexpected rolling update bounds: %+v", gotDep.Spec.Strategy.RollingUpdate)
+	testkit.Requiref(t, !(gotDep.Spec.Template.Spec.ShareProcessNamespace == nil || !*gotDep.Spec.Template.Spec.ShareProcessNamespace), "expected shareProcessNamespace=true")
 	if len(gotDep.Spec.Template.Spec.Containers) != 1 || len(gotDep.Spec.Template.Spec.Containers[0].Lifecycle) == 0 {
 		t.Fatalf("expected lifecycle preserved: %+v", gotDep.Spec.Template.Spec.Containers)
 	}
@@ -243,9 +228,7 @@ func TestConvertAppsDeploymentAndReplicaSetToControllerTypes(t *testing.T) {
 		},
 	}
 	gotRS := convertAppsReplicaSetToControllerReplicaSet(rs)
-	if gotRS.Metadata.Name != "sample-app-7c6d" || kubeReplicaSetRevision(gotRS) != 7 || gotRS.Status.ReadyReplicas != 2 {
-		t.Fatalf("unexpected replicaset conversion: %+v", gotRS)
-	}
+	testkit.Requiref(t, !(gotRS.Metadata.Name != "sample-app-7c6d" || kubeReplicaSetRevision(gotRS) != 7 || gotRS.Status.ReadyReplicas != 2), "unexpected replicaset conversion: %+v", gotRS)
 }
 
 func TestCRDNotFoundCacheRespectsTTL(t *testing.T) {
@@ -255,17 +238,11 @@ func TestCRDNotFoundCacheRespectsTTL(t *testing.T) {
 		now: func() time.Time { return now },
 	}
 	key := "volsync.backube/v1alpha1/replicationsources"
-	if cache.isAbsent(key) {
-		t.Fatal("expected unpopulated cache entry to return false")
-	}
+	testkit.Require(t, !cache.isAbsent(key), "expected unpopulated cache entry to return false")
 	cache.markAbsent(key)
-	if !cache.isAbsent(key) {
-		t.Fatal("expected marked entry to be absent within TTL")
-	}
+	testkit.Require(t, cache.isAbsent(key), "expected marked entry to be absent within TTL")
 	now = now.Add(6 * time.Minute)
-	if cache.isAbsent(key) {
-		t.Fatal("expected expired entry to return false")
-	}
+	testkit.Require(t, !cache.isAbsent(key), "expected expired entry to return false")
 }
 
 func TestConvertDiscoveryEndpointSliceToControllerEndpointSlice(t *testing.T) {
@@ -289,9 +266,7 @@ func TestConvertDiscoveryEndpointSliceToControllerEndpointSlice(t *testing.T) {
 		},
 	}
 	out := convertDiscoveryEndpointSliceToControllerEndpointSlice(in)
-	if out.Metadata.Name != "svc-demo-abcde" || out.Metadata.Labels[discoveryv1.LabelServiceName] != "svc-demo" {
-		t.Fatalf("unexpected metadata: %+v", out.Metadata)
-	}
+	testkit.Requiref(t, !(out.Metadata.Name != "svc-demo-abcde" || out.Metadata.Labels[discoveryv1.LabelServiceName] != "svc-demo"), "unexpected metadata: %+v", out.Metadata)
 	if len(out.Endpoints) != 1 || len(out.Endpoints[0].Addresses) != 1 || out.Endpoints[0].Addresses[0] != "10.0.0.12" {
 		t.Fatalf("unexpected endpoints: %+v", out.Endpoints)
 	}

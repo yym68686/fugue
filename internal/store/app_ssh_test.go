@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 const testSSHPublicKey = "ssh-ed25519 AQIDBAUGBwg= laptop"
@@ -30,25 +31,17 @@ func TestAppSSHKeyCRUDAndTenantIsolation(t *testing.T) {
 
 	keysA, err := s.ListSSHKeys(tenantA.ID, false)
 	mustNoErr(t, err)
-	if len(keysA) != 1 || keysA[0].ID != keyA.ID {
-		t.Fatalf("expected only tenant a key, got %+v", keysA)
-	}
+	testkit.Requiref(t, !(len(keysA) != 1 || keysA[0].ID != keyA.ID), "expected only tenant a key, got %+v", keysA)
 	allKeys, err := s.ListSSHKeys("", true)
 	mustNoErr(t, err)
-	if len(allKeys) != 2 {
-		t.Fatalf("expected platform admin to see two keys, got %+v", allKeys)
-	}
+	testkit.Requiref(t, len(allKeys) == 2, "expected platform admin to see two keys, got %+v", allKeys)
 
 	deleted, err := s.DeleteSSHKey(keyA.ID)
 	mustNoErr(t, err)
-	if deleted.ID != keyA.ID {
-		t.Fatalf("unexpected deleted key: %+v", deleted)
-	}
+	testkit.Requiref(t, deleted.ID == keyA.ID, "unexpected deleted key: %+v", deleted)
 	keysA, err = s.ListSSHKeys(tenantA.ID, false)
 	mustNoErr(t, err)
-	if len(keysA) != 0 {
-		t.Fatalf("expected tenant a key to be deleted, got %+v", keysA)
-	}
+	testkit.Requiref(t, len(keysA) == 0, "expected tenant a key to be deleted, got %+v", keysA)
 }
 
 func TestAppSSHConcurrentPortAllocationIsUnique(t *testing.T) {
@@ -100,9 +93,7 @@ func TestAppSSHConcurrentPortAllocationIsUnique(t *testing.T) {
 	}
 	seen := map[int]struct{}{}
 	for endpoint := range endpoints {
-		if endpoint.PublicPort < 25000 || endpoint.PublicPort >= 25000+appCount {
-			t.Fatalf("port outside expected range: %+v", endpoint)
-		}
+		testkit.Requiref(t, !(endpoint.PublicPort < 25000 || endpoint.PublicPort >= 25000+appCount), "port outside expected range: %+v", endpoint)
 		if _, exists := seen[endpoint.PublicPort]; exists {
 			t.Fatalf("duplicate public port allocated: %d", endpoint.PublicPort)
 		}
@@ -147,9 +138,7 @@ func TestAppSSHAllocatesPortsAndRoutesByEdgeGroup(t *testing.T) {
 		PublicPortEnd:    23001,
 	})
 	mustNoErr(t, err)
-	if endpointA.PublicPort != 23000 || endpointA.EdgeGroupID != "edge-group-public-a" {
-		t.Fatalf("unexpected endpoint a: %+v", endpointA)
-	}
+	testkit.Requiref(t, !(endpointA.PublicPort != 23000 || endpointA.EdgeGroupID != "edge-group-public-a"), "unexpected endpoint a: %+v", endpointA)
 	if updatedA.Spec.SSH == nil || len(updatedA.Spec.SSH.AuthorizedKeys) != 1 || updatedA.Spec.SSH.AuthorizedKeys[0] != key.PublicKey {
 		t.Fatalf("expected app spec to include resolved authorized key, got %+v", updatedA.Spec.SSH)
 	}
@@ -162,20 +151,14 @@ func TestAppSSHAllocatesPortsAndRoutesByEdgeGroup(t *testing.T) {
 		PublicPortEnd:   23001,
 	})
 	mustNoErr(t, err)
-	if endpointB.PublicPort != 23001 {
-		t.Fatalf("expected second app to get next public port, got %+v", endpointB)
-	}
+	testkit.Requiref(t, endpointB.PublicPort == 23001, "expected second app to get next public port, got %+v", endpointB)
 
 	routes, err := s.ListEdgeSSHRoutes(AppSSHRouteOptions{EdgeGroupID: "edge-group-public-a"})
 	mustNoErr(t, err)
-	if len(routes) != 2 {
-		t.Fatalf("expected two routes for us edge group, got %+v", routes)
-	}
+	testkit.Requiref(t, len(routes) == 2, "expected two routes for us edge group, got %+v", routes)
 	filtered, err := s.ListEdgeSSHRoutes(AppSSHRouteOptions{EdgeGroupID: "edge-group-public-b"})
 	mustNoErr(t, err)
-	if len(filtered) != 0 {
-		t.Fatalf("expected no routes for de edge group, got %+v", filtered)
-	}
+	testkit.Requiref(t, len(filtered) == 0, "expected no routes for de edge group, got %+v", filtered)
 }
 
 func TestAppSSHMarksExternalOwnedRuntimeUnsupported(t *testing.T) {
@@ -200,12 +183,8 @@ func TestAppSSHMarksExternalOwnedRuntimeUnsupported(t *testing.T) {
 		PublicPortEnd:   24000,
 	})
 	mustNoErr(t, err)
-	if endpoint.Status != model.AppSSHEndpointStatusUnsupported {
-		t.Fatalf("expected unsupported endpoint, got %+v", endpoint)
-	}
+	testkit.Requiref(t, endpoint.Status == model.AppSSHEndpointStatusUnsupported, "expected unsupported endpoint, got %+v", endpoint)
 	routes, err := s.ListEdgeSSHRoutes(AppSSHRouteOptions{})
 	mustNoErr(t, err)
-	if len(routes) != 0 {
-		t.Fatalf("unsupported endpoint must not publish routes, got %+v", routes)
-	}
+	testkit.Requiref(t, len(routes) == 0, "unsupported endpoint must not publish routes, got %+v", routes)
 }

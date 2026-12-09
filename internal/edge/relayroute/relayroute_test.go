@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
@@ -18,15 +19,11 @@ func TestOriginWindowAndSelector(t *testing.T) {
 		t.Fatalf("duplicate round voted: %+v", got)
 	}
 	w.Add(Sample{At: now.Add(time.Second), Round: 3, Failed: true}, now)
-	if w.Health(now).State != Suspect {
-		t.Fatal("future sample changed health")
-	}
+	testkit.Require(t, w.Health(now).State == Suspect, "future sample changed health")
 	now = now.Add(time.Second)
 	w.Add(Sample{At: now, Round: 2, Failed: true}, now)
 	local := w.Health(now)
-	if local.State != Degraded {
-		t.Fatalf("two bad rounds: %+v", local)
-	}
+	testkit.Requiref(t, local.State == Degraded, "two bad rounds: %+v", local)
 	healthy := Health{State: Healthy, At: now, Samples: 2, RTT: time.Millisecond}
 	unproven := Candidate{ID: "unproven", Origin: healthy, Capacity: 1}
 	if got := Select(now, local, []Candidate{unproven}); got.Peer != "" {
@@ -59,9 +56,7 @@ func TestOriginWindowAndSelector(t *testing.T) {
 func TestRelaySignedPolicy(t *testing.T) {
 	now := time.Unix(1500, 0)
 	pub, key, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	digest := "sha256:" + strings.Repeat("0", 64)
 	good := Policy{Schema: Schema, Generation: 1, NotBefore: now.Add(-time.Minute), Expires: now.Add(time.Minute),
 		Mode: "active", RelayPercent: 1, MaxConcurrent: 2,

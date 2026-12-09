@@ -2,6 +2,7 @@ package storageaudit
 
 import (
 	"encoding/json"
+	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
 	"testing"
@@ -46,9 +47,7 @@ func TestPolicyCannotAuthorizeDeletionOrWeakenProtection(t *testing.T) {
 		Lifecycle Policy `json:"storageLifecycle"`
 	}
 	raw, err := os.ReadFile(filepath.Join("..", "..", "deploy", "environments", "production", "storage-policy", "policy.json"))
-	if err != nil || json.Unmarshal(raw, &production) != nil {
-		t.Fatal("production policy unavailable", err)
-	}
+	testkit.Require(t, !(err != nil || json.Unmarshal(raw, &production) != nil), "production policy unavailable", err)
 	raw, _ = json.Marshal(production.Lifecycle)
 	if _, err = ParsePolicy(raw); err != nil || production.Lifecycle.Mode != "audit" {
 		t.Fatal("production must start audit-only", err)

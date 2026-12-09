@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestEdgeHeartbeatRegistersInventoryAndAdminList(t *testing.T) {
@@ -55,7 +56,7 @@ func TestEdgeHeartbeatRegistersInventoryAndAdminList(t *testing.T) {
 		Accepted bool                   `json:"accepted"`
 	}
 	mustDecodeJSON(t, heartbeat, &heartbeatResponse)
-	if !heartbeatResponse.Accepted ||
+	testkit.Requiref(t, !(!heartbeatResponse.Accepted ||
 		heartbeatResponse.Node.ID != "edge-us-1" ||
 		heartbeatResponse.Node.EdgeGroupID != "edge-group-country-us" ||
 		heartbeatResponse.Node.RouteBundleVersion != "routegen_first" ||
@@ -66,9 +67,7 @@ func TestEdgeHeartbeatRegistersInventoryAndAdminList(t *testing.T) {
 		heartbeatResponse.Node.TLSReadyAt == nil ||
 		heartbeatResponse.Node.LastHeartbeatAt == nil ||
 		heartbeatResponse.Instance.InstanceUID != "test-edge-us-1" ||
-		heartbeatResponse.Instance.EffectiveHealthy {
-		t.Fatalf("unexpected heartbeat response: %+v", heartbeatResponse)
-	}
+		heartbeatResponse.Instance.EffectiveHealthy), "unexpected heartbeat response: %+v", heartbeatResponse)
 
 	list := mustJSONRequest(t, server, http.MethodGet, "/v1/edge/nodes", platformAdminKey, nil, http.StatusOK)
 	var listResponse struct {
@@ -92,9 +91,7 @@ func TestEdgeHeartbeatRegistersInventoryAndAdminList(t *testing.T) {
 		Group model.EdgeGroup `json:"group"`
 	}
 	mustDecodeJSON(t, get, &getResponse)
-	if getResponse.Node.ID != "edge-us-1" || !getResponse.Group.HasHealthyNodes {
-		t.Fatalf("unexpected edge node get response: %+v", getResponse)
-	}
+	testkit.Requiref(t, !(getResponse.Node.ID != "edge-us-1" || !getResponse.Group.HasHealthyNodes), "unexpected edge node get response: %+v", getResponse)
 }
 
 func TestStandbyHeartbeatCannotOverwriteServingLegacyProjection(t *testing.T) {
@@ -134,17 +131,13 @@ func TestStandbyHeartbeatCannotOverwriteServingLegacyProjection(t *testing.T) {
 
 	node, _, err := storeState.GetEdgeNode("edge-shared")
 	mustNoErr(t, err)
-	if !node.Healthy || node.Status != model.EdgeHealthHealthy || node.RouteBundleVersion != "bundle-serving" {
-		t.Fatalf("standby heartbeat overwrote serving projection: %+v", node)
-	}
+	testkit.Requiref(t, !(!node.Healthy || node.Status != model.EdgeHealthHealthy || node.RouteBundleVersion != "bundle-serving"), "standby heartbeat overwrote serving projection: %+v", node)
 	if recorder := heartbeat(model.EdgeSlotA, "", model.EdgeHealthUnhealthy, false, "bundle-standby-legacy"); recorder.Code != http.StatusOK {
 		t.Fatalf("legacy standby heartbeat failed: status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
 	node, _, err = storeState.GetEdgeNode("edge-shared")
 	mustNoErr(t, err)
-	if !node.Healthy || node.Status != model.EdgeHealthHealthy || node.RouteBundleVersion != "bundle-serving" {
-		t.Fatalf("legacy standby heartbeat overwrote serving projection: %+v", node)
-	}
+	testkit.Requiref(t, !(!node.Healthy || node.Status != model.EdgeHealthHealthy || node.RouteBundleVersion != "bundle-serving"), "legacy standby heartbeat overwrote serving projection: %+v", node)
 }
 
 func TestEdgeHeartbeatRouteSourceMetricsAreLowCardinality(t *testing.T) {
@@ -168,9 +161,7 @@ func TestEdgeHeartbeatRouteSourceMetricsAreLowCardinality(t *testing.T) {
 		`fugue_edge_route_source_heartbeats_total{source="unknown"} 1.000000`,
 		`fugue_edge_route_source_heartbeats_total{source="other"} 0.000000`,
 	} {
-		if !strings.Contains(metrics, want) {
-			t.Fatalf("metrics missing %q:\n%s", want, metrics)
-		}
+		testkit.Requiref(t, strings.Contains(metrics, want), "metrics missing %q:\n%s", want, metrics)
 	}
 }
 
@@ -197,9 +188,7 @@ func TestEdgeAuthenticationMethodMetricsAreLowCardinality(t *testing.T) {
 		`fugue_edge_authentications_total{method="legacy"} 1.000000`,
 		`fugue_edge_authentications_total{method="denied"} 1.000000`,
 	} {
-		if !strings.Contains(metrics, want) {
-			t.Fatalf("metrics missing %q:\n%s", want, metrics)
-		}
+		testkit.Requiref(t, strings.Contains(metrics, want), "metrics missing %q:\n%s", want, metrics)
 	}
 }
 
@@ -250,11 +239,9 @@ func TestEdgeHeartbeatStoresPerformanceSamples(t *testing.T) {
 
 	samples, err := storeState.ListEdgePerformanceSamples("demo.fugue.pro", time.Time{})
 	mustNoErr(t, err)
-	if len(samples) != 1 {
-		t.Fatalf("expected one performance sample, got %+v", samples)
-	}
+	testkit.Requiref(t, len(samples) == 1, "expected one performance sample, got %+v", samples)
 	sample := samples[0]
-	if sample.ID != "sample-1" ||
+	testkit.Requiref(t, !(sample.ID != "sample-1" ||
 		sample.EdgeID != "edge-us-1" ||
 		sample.EdgeGroupID != "edge-group-country-us" ||
 		sample.Hostname != "demo.fugue.pro" ||
@@ -273,9 +260,7 @@ func TestEdgeHeartbeatStoresPerformanceSamples(t *testing.T) {
 		sample.BodyIncompleteCount != 1 ||
 		sample.ResponseEgressBPS != 524288 ||
 		sample.OriginTTFBMS != 88 ||
-		sample.ActiveBodyBuffers != 1 {
-		t.Fatalf("unexpected persisted sample: %+v", sample)
-	}
+		sample.ActiveBodyBuffers != 1), "unexpected persisted sample: %+v", sample)
 }
 
 func TestEdgeQualityRankRetiredWithoutRunningLegacyScorer(t *testing.T) {
@@ -294,12 +279,10 @@ func TestEdgeQualityShadowComparisonReportsChangedWinner(t *testing.T) {
 		{Rank: 1, EdgeID: "edge-us-1", EdgeGroupID: "edge-group-country-us", Score: 100},
 		{Rank: 2, EdgeID: "edge-de-1", EdgeGroupID: "edge-group-country-de", Score: 300},
 	})
-	if comparison == nil ||
+	testkit.Requiref(t, !(comparison == nil ||
 		!comparison.Changed ||
 		comparison.LegacySelectedEdgeGroupID != "edge-group-country-de" ||
-		comparison.QualitySelectedEdgeGroupID != "edge-group-country-us" {
-		t.Fatalf("expected changed shadow comparison, got %+v", comparison)
-	}
+		comparison.QualitySelectedEdgeGroupID != "edge-group-country-us"), "expected changed shadow comparison, got %+v", comparison)
 }
 
 func TestGetEdgeNodeQualityAggregatesOnlyRequestedEdge(t *testing.T) {
@@ -403,7 +386,7 @@ func TestGetEdgeNodeQualityAggregatesOnlyRequestedEdge(t *testing.T) {
 	var response model.EdgeNodeQualityResponse
 	mustDecodeJSON(t, quality, &response)
 	summary := response.Summary
-	if response.Node.ID != "edge-us-1" ||
+	testkit.Requiref(t, !(response.Node.ID != "edge-us-1" ||
 		summary.EdgeID != "edge-us-1" ||
 		summary.EdgeGroupID != "edge-group-country-us" ||
 		summary.SampleRecordCount != 2 ||
@@ -417,10 +400,8 @@ func TestGetEdgeNodeQualityAggregatesOnlyRequestedEdge(t *testing.T) {
 		summary.RouteBundleVersion != "routegen_us" ||
 		summary.DNSBundleVersion != "dnsgen_us" ||
 		summary.LastSampledAt == nil ||
-		!summary.LastSampledAt.Equal(now.Add(-1*time.Hour).Truncate(0)) {
-		t.Fatalf("unexpected quality summary: %+v response=%+v", summary, response)
-	}
-	if !edgeQualityFloatClose(summary.ErrorRate, 1.0/6.0) ||
+		!summary.LastSampledAt.Equal(now.Add(-1*time.Hour).Truncate(0))), "unexpected quality summary: %+v response=%+v", summary, response)
+	testkit.Requiref(t, !(!edgeQualityFloatClose(summary.ErrorRate, 1.0/6.0) ||
 		!edgeQualityFloatClose(summary.CacheHitRate, 4.0/6.0) ||
 		!edgeQualityFloatClose(summary.AvgTTFBMS, (120.0*4.0+200.0*2.0)/6.0) ||
 		!edgeQualityFloatClose(summary.AvgTLSHandshakeMS, (10.0*4.0+20.0*2.0)/6.0) ||
@@ -432,13 +413,11 @@ func TestGetEdgeNodeQualityAggregatesOnlyRequestedEdge(t *testing.T) {
 		!edgeQualityFloatClose(summary.AvgResponseEgressBPS, (512.0*1024.0*4.0+768.0*1024.0*2.0)/6.0) ||
 		!edgeQualityFloatClose(summary.AvgOriginTTFBMS, (90.0*4.0+130.0*2.0)/6.0) ||
 		!edgeQualityFloatClose(summary.AvgActiveRequests, (2.0*4.0+1.0*2.0)/6.0) ||
-		!edgeQualityFloatClose(summary.AvgActiveBodyBuffers, (1.0*4.0)/6.0) {
-		t.Fatalf("unexpected quality rates/averages: %+v", summary)
-	}
+		!edgeQualityFloatClose(summary.AvgActiveBodyBuffers, (1.0*4.0)/6.0)), "unexpected quality rates/averages: %+v", summary)
 	if len(response.Routes) != 2 {
 		t.Fatalf("expected two route summaries, got %+v", response.Routes)
 	}
-	if response.Routes[0].Hostname != "demo.fugue.pro" ||
+	testkit.Requiref(t, !(response.Routes[0].Hostname != "demo.fugue.pro" ||
 		response.Routes[0].PathPrefix != "/" ||
 		response.Routes[0].Method != "POST" ||
 		response.Routes[0].TrafficClass != "large_body_api" ||
@@ -448,9 +427,7 @@ func TestGetEdgeNodeQualityAggregatesOnlyRequestedEdge(t *testing.T) {
 		response.Routes[1].PathPrefix != "/api" ||
 		response.Routes[1].Method != "GET" ||
 		response.Routes[1].TrafficClass != "html_dynamic" ||
-		response.Routes[1].RequestCount != 2 {
-		t.Fatalf("unexpected route summaries: %+v", response.Routes)
-	}
+		response.Routes[1].RequestCount != 2), "unexpected route summaries: %+v", response.Routes)
 }
 
 func TestEdgeHeartbeatDiscoversPublicEndpointFromClusterNode(t *testing.T) {
@@ -495,12 +472,10 @@ func TestEdgeHeartbeatDiscoversPublicEndpointFromClusterNode(t *testing.T) {
 		Node model.EdgeNode `json:"node"`
 	}
 	mustDecodeJSON(t, heartbeat, &heartbeatResponse)
-	if heartbeatResponse.Node.PublicIPv4 != "15.204.94.71" ||
+	testkit.Requiref(t, !(heartbeatResponse.Node.PublicIPv4 != "15.204.94.71" ||
 		heartbeatResponse.Node.Region != "north-america" ||
 		heartbeatResponse.Node.Country != "us" ||
-		heartbeatResponse.Node.MeshIP != "100.64.0.10" {
-		t.Fatalf("expected cluster node endpoint discovery, got %+v", heartbeatResponse.Node)
-	}
+		heartbeatResponse.Node.MeshIP != "100.64.0.10"), "expected cluster node endpoint discovery, got %+v", heartbeatResponse.Node)
 }
 
 func TestEdgeHeartbeatAllowsLegacyBeforeEnforcementButRejectsMismatchedIdentity(t *testing.T) {
@@ -577,13 +552,11 @@ func TestEdgeNodeDesiredStateAndControlEndpoints(t *testing.T) {
 		DesiredState edgeNodeDesiredStateResponse `json:"desired_state"`
 	}
 	mustDecodeJSON(t, desiredRecorder, &desiredResponse)
-	if desiredResponse.DesiredState.WorkloadMode != model.EdgeWorkloadModeDynamic ||
+	testkit.Requiref(t, !(desiredResponse.DesiredState.WorkloadMode != model.EdgeWorkloadModeDynamic ||
 		desiredResponse.DesiredState.CanaryState != model.EdgeCanaryStateJoined ||
 		desiredResponse.DesiredState.DNSEligible ||
 		!desiredResponse.DesiredState.RouteReady ||
-		!desiredResponse.DesiredState.TLSReady {
-		t.Fatalf("unexpected initial desired state: %+v", desiredResponse.DesiredState)
-	}
+		!desiredResponse.DesiredState.TLSReady), "unexpected initial desired state: %+v", desiredResponse.DesiredState)
 
 	canary := performJSONRequest(t, server, http.MethodPost, "/v1/admin/edge/nodes/edge-jp-1/canary", platformAdminKey, map[string]any{
 		"state":  model.EdgeCanaryStateCanary,
@@ -594,12 +567,10 @@ func TestEdgeNodeDesiredStateAndControlEndpoints(t *testing.T) {
 		DesiredState edgeNodeDesiredStateResponse `json:"desired_state"`
 	}
 	mustDecodeJSON(t, canary, &canaryResponse)
-	if canaryResponse.DesiredState.CanaryState != model.EdgeCanaryStateCanary ||
+	testkit.Requiref(t, !(canaryResponse.DesiredState.CanaryState != model.EdgeCanaryStateCanary ||
 		canaryResponse.DesiredState.CanaryWeight != 3 ||
 		!canaryResponse.DesiredState.DNSEligible ||
-		canaryResponse.DesiredState.Draining {
-		t.Fatalf("unexpected canary desired state: %+v", canaryResponse.DesiredState)
-	}
+		canaryResponse.DesiredState.Draining), "unexpected canary desired state: %+v", canaryResponse.DesiredState)
 
 	mustJSONRequest(t, server, http.MethodPost, "/v1/admin/edge/nodes/edge-jp-1/drain", platformAdminKey, nil, http.StatusOK)
 	if _, _, err := storeState.UpdateEdgeHeartbeat(model.EdgeNode{
@@ -619,23 +590,19 @@ func TestEdgeNodeDesiredStateAndControlEndpoints(t *testing.T) {
 		DesiredState edgeNodeDesiredStateResponse `json:"desired_state"`
 	}
 	mustDecodeJSON(t, adminDesired, &adminDesiredResponse)
-	if !adminDesiredResponse.DesiredState.Draining ||
+	testkit.Requiref(t, !(!adminDesiredResponse.DesiredState.Draining ||
 		adminDesiredResponse.DesiredState.CanaryState != model.EdgeCanaryStateDrained ||
-		adminDesiredResponse.DesiredState.DNSEligible {
-		t.Fatalf("expected drained desired state to survive heartbeat, got %+v", adminDesiredResponse.DesiredState)
-	}
+		adminDesiredResponse.DesiredState.DNSEligible), "expected drained desired state to survive heartbeat, got %+v", adminDesiredResponse.DesiredState)
 
 	undrain := mustJSONRequest(t, server, http.MethodPost, "/v1/admin/edge/nodes/edge-jp-1/undrain", platformAdminKey, nil, http.StatusOK)
 	var undrainResponse struct {
 		DesiredState edgeNodeDesiredStateResponse `json:"desired_state"`
 	}
 	mustDecodeJSON(t, undrain, &undrainResponse)
-	if undrainResponse.DesiredState.Draining ||
+	testkit.Requiref(t, !(undrainResponse.DesiredState.Draining ||
 		undrainResponse.DesiredState.CanaryState != model.EdgeCanaryStateCanary ||
 		undrainResponse.DesiredState.CanaryWeight != 1 ||
-		!undrainResponse.DesiredState.DNSEligible {
-		t.Fatalf("unexpected undrain desired state: %+v", undrainResponse.DesiredState)
-	}
+		!undrainResponse.DesiredState.DNSEligible), "unexpected undrain desired state: %+v", undrainResponse.DesiredState)
 }
 
 func TestAdminProbeEdgeNodeFailsClosedWithoutPublicEndpoint(t *testing.T) {
@@ -658,11 +625,9 @@ func TestAdminProbeEdgeNodeFailsClosedWithoutPublicEndpoint(t *testing.T) {
 		DesiredState edgeNodeDesiredStateResponse `json:"desired_state"`
 	}
 	mustDecodeJSON(t, probe, &response)
-	if response.Node.PublicProbeStatus != model.EdgePublicProbeStatusFailing ||
+	testkit.Requiref(t, !(response.Node.PublicProbeStatus != model.EdgePublicProbeStatusFailing ||
 		!strings.Contains(response.Node.PublicProbeLastError, "missing public") ||
-		response.DesiredState.DNSEligible {
-		t.Fatalf("expected missing-public probe to fail closed, got node=%+v desired=%+v", response.Node, response.DesiredState)
-	}
+		response.DesiredState.DNSEligible), "expected missing-public probe to fail closed, got node=%+v desired=%+v", response.Node, response.DesiredState)
 }
 
 func TestEdgeNodePublicProbeServerNameUsesRoutedSNIForIP(t *testing.T) {

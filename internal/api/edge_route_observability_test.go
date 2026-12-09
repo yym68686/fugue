@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"fugue/internal/trafficepoch"
 )
 
@@ -26,9 +27,7 @@ func TestFinalizeEdgeRouteDecisionIsBehaviorNeutralAndStable(t *testing.T) {
 		map[string]model.App{app.ID: app},
 		map[string]managedAppObservationProvenance{app.ID: provenance},
 	)
-	if len(routes) != 1 || !strings.HasPrefix(routes[0].DecisionID, "decision_") {
-		t.Fatalf("expected decision id, got %+v", routes)
-	}
+	testkit.Requiref(t, !(len(routes) != 1 || !strings.HasPrefix(routes[0].DecisionID, "decision_")), "expected decision id, got %+v", routes)
 	decisionID := routes[0].DecisionID
 	routes[0].DecisionID = ""
 	if !reflect.DeepEqual(routes[0], before) {
@@ -85,24 +84,16 @@ func TestEdgeRouteDecisionProvenanceDistinguishesIncidentClasses(t *testing.T) {
 		assert     func(*testing.T, edgeRouteDecisionMaterial)
 	}{
 		{name: "stale-cache", app: staleApp, provenance: stale, assert: func(t *testing.T, material edgeRouteDecisionMaterial) {
-			if !material.CacheExpired || material.ObservationFresh {
-				t.Fatalf("stale cache provenance missing: %+v", material)
-			}
+			testkit.Requiref(t, !(!material.CacheExpired || material.ObservationFresh), "stale cache provenance missing: %+v", material)
 		}},
 		{name: "fresh-cross-resource", app: crossResourceApp, provenance: crossResource, assert: func(t *testing.T, material edgeRouteDecisionMaterial) {
-			if material.CacheExpired || !material.ObservationFresh || material.DurablePhase != "deploying" || material.ManagedImageDigest == material.DeploymentImageDigest {
-				t.Fatalf("fresh cross-resource provenance missing: %+v", material)
-			}
+			testkit.Requiref(t, !(material.CacheExpired || !material.ObservationFresh || material.DurablePhase != "deploying" || material.ManagedImageDigest == material.DeploymentImageDigest), "fresh cross-resource provenance missing: %+v", material)
 		}},
 		{name: "image-location-negative", app: imageNegativeApp, provenance: imageNegative, assert: func(t *testing.T, material edgeRouteDecisionMaterial) {
-			if material.ImageLocationStatus != model.ImageLocationStatusMissing || material.ImageLocationSource != "image_location_store" || material.ImageLocationObservedAt == "" {
-				t.Fatalf("image-location provenance missing: %+v", material)
-			}
+			testkit.Requiref(t, !(material.ImageLocationStatus != model.ImageLocationStatusMissing || material.ImageLocationSource != "image_location_store" || material.ImageLocationObservedAt == ""), "image-location provenance missing: %+v", material)
 		}},
 		{name: "post-completion-drift", app: driftApp, provenance: drift, assert: func(t *testing.T, material edgeRouteDecisionMaterial) {
-			if material.DurablePhase != "deployed" || material.ManagedImageDigest == material.DeploymentImageDigest || material.DurableOperationDigest == "" {
-				t.Fatalf("post-completion drift provenance missing: %+v", material)
-			}
+			testkit.Requiref(t, !(material.DurablePhase != "deployed" || material.ManagedImageDigest == material.DeploymentImageDigest || material.DurableOperationDigest == ""), "post-completion drift provenance missing: %+v", material)
 		}},
 	}
 
@@ -157,14 +148,10 @@ func TestEdgeRouteDecisionEventBindsRefreshSequenceWithoutRawRefs(t *testing.T) 
 		`"durable_apps_read_sequence":13`,
 		`"refresh_completed_sequence":14`,
 	} {
-		if !strings.Contains(logLine, want) {
-			t.Fatalf("decision event missing %s: %s", want, logLine)
-		}
+		testkit.Requiref(t, strings.Contains(logLine, want), "decision event missing %s: %s", want, logLine)
 	}
 	for _, forbidden := range []string{"registry/new", "registry.example/private/image:secret", "op_sensitive_value", "deployment_op_sensitive_value"} {
-		if strings.Contains(logLine, forbidden) {
-			t.Fatalf("decision event leaked raw reference %q: %s", forbidden, logLine)
-		}
+		testkit.Requiref(t, !strings.Contains(logLine, forbidden), "decision event leaked raw reference %q: %s", forbidden, logLine)
 	}
 }
 
@@ -189,9 +176,7 @@ func TestEdgeRouteInvariantDecisionBypassesChangeLogDedup(t *testing.T) {
 	if !strings.Contains(output.String(), `"invariant_violations_json":"[\"current_image_mismatch\",\"image_missing\"]"`) {
 		t.Fatalf("missing persistable invariant material: %s", output.String())
 	}
-	if !reflect.DeepEqual(bundle, before) {
-		t.Fatalf("persistence logging changed route/bundle behavior: before=%+v after=%+v", before, bundle)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(bundle, before), "persistence logging changed route/bundle behavior: before=%+v after=%+v", before, bundle)
 }
 
 func TestEdgeRouteActiveDecisionStillUsesChangeLogDedup(t *testing.T) {

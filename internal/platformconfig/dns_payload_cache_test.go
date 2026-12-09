@@ -6,27 +6,20 @@ import (
 	"testing"
 
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestDNSPayloadCacheRevalidatesInputAndReturnsOwnedTypedPayload(t *testing.T) {
 	a := largeDNSValidationArtifact(t)
 	raw, _ := json.Marshal(a.Content)
-	if len(raw) < 16<<10 {
-		t.Fatal("fixture does not exercise payload cache")
-	}
+	testkit.Require(t, len(raw) >= 16<<10, "fixture does not exercise payload cache")
 	cache := platformconfig.DecodeDNSArtifact
 	first, err := cache(a)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(first.ReadinessPlan.Probes) == 0 {
-		t.Fatal("fixture did not decode typed readiness")
-	}
+	testkit.NoErr(t, err)
+	testkit.Require(t, len(first.ReadinessPlan.Probes) != 0, "fixture did not decode typed readiness")
 	first.ReadinessPlan.Probes[0].RouteDigest = "mutated"
 	second, err := cache(a)
-	if err != nil || second.ReadinessPlan.Probes[0].RouteDigest == "mutated" {
-		t.Fatal("cached typed result was caller-mutable", err)
-	}
+	testkit.Require(t, !(err != nil || second.ReadinessPlan.Probes[0].RouteDigest == "mutated"), "cached typed result was caller-mutable", err)
 	a.Content["readiness_plan"].(map[string]any)["records"] = []any{}
 	if _, err = cache(a); err == nil {
 		t.Fatal("prior validation accepted changed content")

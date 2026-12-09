@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
@@ -40,17 +41,13 @@ func TestLogSpoolAcknowledgesDurableFIFOAndReplaysAfterRestart(t *testing.T) {
 	mustNoErr(t, err)
 	defer spool.close()
 	receipt, payload, err := spool.head()
-	if err != nil || !reflect.DeepEqual(payload, first) {
-		t.Fatalf("first durable batch: %q %v", payload, err)
-	}
+	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(payload, first)), "first durable batch: %q %v", payload, err)
 	if err := spool.ack("another-batch.batch"); !errors.Is(err, errLogSpoolReceipt) {
 		t.Fatalf("wrong receipt advanced journal: %v", err)
 	}
 	mustNoErr(t, spool.ack(receipt))
 	receipt, payload, err = spool.head()
-	if err != nil || !reflect.DeepEqual(payload, second) {
-		t.Fatalf("second durable batch: %q %v", payload, err)
-	}
+	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(payload, second)), "second durable batch: %q %v", payload, err)
 	mustNoErr(t, spool.ack(receipt))
 	if receipt, payload, err := spool.head(); err != nil || receipt != "" || payload != nil || len(spool.batch) != 0 || spool.bytes != 0 {
 		t.Fatalf("drained spool still contains data: %q %q %v", receipt, payload, err)
@@ -85,9 +82,7 @@ func TestLogSpoolKeepsSourceDataForAmbiguousDownstreamAck(t *testing.T) {
 	payload := []byte(`{"line":"retry after process death"}`)
 	mustNoErr(t, spool.append(payload))
 	firstReceipt, firstPayload, err := spool.head()
-	if err != nil || firstReceipt == "" || string(firstPayload) != string(payload) {
-		t.Fatalf("initial send snapshot: %q %q %v", firstReceipt, firstPayload, err)
-	}
+	testkit.Requiref(t, !(err != nil || firstReceipt == "" || string(firstPayload) != string(payload)), "initial send snapshot: %q %q %v", firstReceipt, firstPayload, err)
 	// A crash before ack means the remote write may have succeeded. Reopen
 	// retains the same batch and receipt, enabling at-least-once replay.
 	mustNoErr(t, spool.close())
@@ -95,9 +90,7 @@ func TestLogSpoolKeepsSourceDataForAmbiguousDownstreamAck(t *testing.T) {
 	mustNoErr(t, err)
 	defer spool.close()
 	secondReceipt, secondPayload, err := spool.head()
-	if err != nil || secondReceipt != firstReceipt || string(secondPayload) != string(payload) {
-		t.Fatalf("ambiguous downstream result lost batch: %q %q %v", secondReceipt, secondPayload, err)
-	}
+	testkit.Requiref(t, !(err != nil || secondReceipt != firstReceipt || string(secondPayload) != string(payload)), "ambiguous downstream result lost batch: %q %q %v", secondReceipt, secondPayload, err)
 }
 
 func TestLogSpoolRejectsCorruptCommittedBatchAndNonPrivateDirectory(t *testing.T) {
@@ -143,9 +136,7 @@ func TestLogSpoolRejectsInvalidPayloadAndByteBudget(t *testing.T) {
 	if err := spool.append([]byte(`{"line":"long"}`)); !errors.Is(err, errLogSpoolFull) {
 		t.Fatalf("byte cap was not enforced: %v", err)
 	}
-	if len(spool.batch) != 0 || spool.bytes != 0 {
-		t.Fatal("rejected batch changed the spool frontier")
-	}
+	testkit.Require(t, !(len(spool.batch) != 0 || spool.bytes != 0), "rejected batch changed the spool frontier")
 }
 
 func TestLogSpoolWaitsForAllBackendReceiptsBeforeReleasingBatch(t *testing.T) {
@@ -159,25 +150,17 @@ func TestLogSpoolWaitsForAllBackendReceiptsBeforeReleasingBatch(t *testing.T) {
 	mustNoErr(t, err)
 	mustNoErr(t, spool.append(raw))
 	first, _, err := spool.head()
-	if err != nil || first == "" {
-		t.Fatal("missing committed batch", err)
-	}
+	testkit.Require(t, !(err != nil || first == ""), "missing committed batch", err)
 	unavailable := errors.New("backend receipt unavailable")
 	for _, outcome := range []error{unavailable, nil} {
 		sent, err := spool.deliverOne(t.Context(), func(ctx context.Context, got []Event) error {
-			if !reflect.DeepEqual(got, events) || ctx.Err() != nil {
-				t.Fatalf("drain changed event order or content: %+v", got)
-			}
+			testkit.Requiref(t, !(!reflect.DeepEqual(got, events) || ctx.Err() != nil), "drain changed event order or content: %+v", got)
 			return outcome
 		})
-		if sent != (outcome == nil) || !errors.Is(err, outcome) {
-			t.Fatalf("unexpected delivery result: %v %v", sent, err)
-		}
+		testkit.Requiref(t, !(sent != (outcome == nil) || !errors.Is(err, outcome)), "unexpected delivery result: %v %v", sent, err)
 		if outcome != nil {
 			after, _, err := spool.head()
-			if err != nil || after != first {
-				t.Fatal("failure released an unacknowledged batch", err)
-			}
+			testkit.Require(t, !(err != nil || after != first), "failure released an unacknowledged batch", err)
 		}
 	}
 	if got, _, err := spool.head(); got != "" || err != nil {
@@ -216,9 +199,7 @@ func TestLogSpoolFencedCollectorReleasesJournalToSuccessor(t *testing.T) {
 			journal := old.pipeline.logSpool.Load()
 			mustNoErr(t, journal.append([]byte(`[{"message":"retain"}]`)))
 			receipt, payload, err := journal.head()
-			if err != nil || receipt == "" {
-				t.Fatal("no recorded batch", err)
-			}
+			testkit.Require(t, !(err != nil || receipt == ""), "no recorded batch", err)
 			if failure == "API partition" {
 				lease.err = errors.New("API unavailable")
 				now = now.Add(10 * time.Second)
@@ -249,9 +230,7 @@ func TestLogSpoolFencedCollectorReleasesJournalToSuccessor(t *testing.T) {
 				t.Fatal("late predecessor could acknowledge retained journal", err)
 			}
 			gotReceipt, gotPayload, err := successor.pipeline.logSpool.Load().head()
-			if err != nil || gotReceipt != receipt || string(gotPayload) != string(payload) {
-				t.Fatal("handoff lost the pending batch", err)
-			}
+			testkit.Require(t, !(err != nil || gotReceipt != receipt || string(gotPayload) != string(payload)), "handoff lost the pending batch", err)
 		})
 	}
 }
@@ -318,10 +297,8 @@ func TestNodeLogSpoolReplaysRedactedBatchAfterRestart(t *testing.T) {
 	t.Cleanup(func() { stop(first) })
 	tracker := &logDeliveryTracker{}
 	ts := time.Now()
-	if !first.ingestLogLineWithTransport(t.Context(), "fixture/source", "node log",
-		map[string]string{"tenant_id": "fixture-tenant", "password": "do-not-store"}, ts, true, nil, tracker.begin("fixture", ts), true) {
-		t.Fatal("local record not admitted")
-	}
+	testkit.Require(t, first.ingestLogLineWithTransport(t.Context(), "fixture/source", "node log",
+		map[string]string{"tenant_id": "fixture-tenant", "password": "do-not-store"}, ts, true, nil, tracker.begin("fixture", ts), true), "local record not admitted")
 	await(func() bool { return tracker.sourceDelivered("fixture") && attempts.Load() > 0 })
 	_, payload, err := first.logSpool.Load().head()
 	mustNoErr(t, err)
@@ -330,9 +307,7 @@ func TestNodeLogSpoolReplaysRedactedBatchAfterRestart(t *testing.T) {
 		events[0].Attributes["tenant_id"] != "fixture-tenant" || events[0].Message != "node log" {
 		t.Fatalf("spool must retain the sanitized event and its tenant (count=%d, error=%v)", len(events), err)
 	}
-	if first.exported.Load() != 0 || first.logSpoolPersistedLines.Load() != 1 || first.logSpoolConfirmedLines.Load() != 0 {
-		t.Fatal("journal admission was reported as downstream delivery")
-	}
+	testkit.Require(t, !(first.exported.Load() != 0 || first.logSpoolPersistedLines.Load() != 1 || first.logSpoolConfirmedLines.Load() != 0), "journal admission was reported as downstream delivery")
 	stop(first)
 
 	accepting.Store(true)
@@ -342,7 +317,5 @@ func TestNodeLogSpoolReplaysRedactedBatchAfterRestart(t *testing.T) {
 	await(func() bool {
 		return second.exported.Load() == 1 && second.logSpoolConfirmedLines.Load() == 1 && second.logSpoolPendingBatches.Load() == 0
 	})
-	if second.logSpoolPersistedLines.Load() != 0 {
-		t.Fatal("replaying a predecessor's batch must not count as a new persist")
-	}
+	testkit.Require(t, second.logSpoolPersistedLines.Load() == 0, "replaying a predecessor's batch must not count as a new persist")
 }

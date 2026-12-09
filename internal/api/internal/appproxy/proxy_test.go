@@ -18,6 +18,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 
+	"fugue/internal/testkit"
 	"github.com/gorilla/websocket"
 )
 
@@ -76,9 +77,7 @@ func TestAppProxyDoesNotPrepareReplayBodyForHighRiskRequests(t *testing.T) {
 			if err := prepareAppProxyRequestForRetries(req); err != nil {
 				t.Fatalf("prepare request for retries: %v", err)
 			}
-			if req.GetBody != nil {
-				t.Fatal("expected request body to remain non-replayable")
-			}
+			testkit.Require(t, req.GetBody == nil, "expected request body to remain non-replayable")
 		})
 	}
 }
@@ -156,9 +155,7 @@ func TestServiceURLForAppPrefersIDScopedService(t *testing.T) {
 
 	got := proxy.ServiceURL(context.Background(), app)
 	want := "http://" + host + ":8080"
-	if got != want {
-		t.Fatalf("expected service url %q, got %q", want, got)
-	}
+	testkit.Requiref(t, got == want, "expected service url %q, got %q", want, got)
 }
 
 func TestServiceURLForAppFallsBackToLegacyServiceDuringMigration(t *testing.T) {
@@ -185,9 +182,7 @@ func TestServiceURLForAppFallsBackToLegacyServiceDuringMigration(t *testing.T) {
 
 	got := proxy.ServiceURL(context.Background(), app)
 	want := "http://" + legacyHost + ":8080"
-	if got != want {
-		t.Fatalf("expected legacy service url %q, got %q", want, got)
-	}
+	testkit.Requiref(t, got == want, "expected legacy service url %q, got %q", want, got)
 }
 
 func TestServiceURLForAppCachesResolvedServiceHost(t *testing.T) {
@@ -217,9 +212,7 @@ func TestServiceURLForAppCachesResolvedServiceHost(t *testing.T) {
 	first := proxy.ServiceURL(context.Background(), app)
 	second := proxy.ServiceURL(context.Background(), app)
 	want := "http://" + host + ":8080"
-	if first != want || second != want {
-		t.Fatalf("expected cached service url %q, got first=%q second=%q", want, first, second)
-	}
+	testkit.Requiref(t, !(first != want || second != want), "expected cached service url %q, got first=%q second=%q", want, first, second)
 	if got := resolver.lookupCount[host]; got != 1 {
 		t.Fatalf("expected one DNS lookup for %q, got %d", host, got)
 	}
@@ -238,13 +231,9 @@ func TestDefaultAppProxyTransportKeepsConnectionsReusable(t *testing.T) {
 	transport := newDefaultAppProxyTransport()
 	for index := 0; index < 2; index++ {
 		req, err := http.NewRequest(http.MethodGet, backend.URL, nil)
-		if err != nil {
-			t.Fatalf("build request %d: %v", index+1, err)
-		}
+		testkit.NoErrf(t, err, "build request %d: %v", index+1, err)
 		resp, err := transport.RoundTrip(req)
-		if err != nil {
-			t.Fatalf("round trip %d: %v", index+1, err)
-		}
+		testkit.NoErrf(t, err, "round trip %d: %v", index+1, err)
 		body, readErr := io.ReadAll(resp.Body)
 		closeErr := resp.Body.Close()
 		if readErr != nil || closeErr != nil || string(body) != "ok" {
@@ -260,19 +249,13 @@ func TestDefaultAppProxyTransportKeepsConnectionsReusable(t *testing.T) {
 	}
 
 	retrying, ok := transport.(appProxyRetryTransport)
-	if !ok {
-		t.Fatalf("expected app proxy retry transport, got %T", transport)
-	}
+	testkit.Requiref(t, ok, "expected app proxy retry transport, got %T", transport)
 	base, ok := retrying.base.(*http.Transport)
 	if !ok {
 		t.Fatalf("expected HTTP transport base, got %T", retrying.base)
 	}
-	if base.DisableKeepAlives {
-		t.Fatal("expected app proxy keep-alives to be enabled")
-	}
-	if base.MaxIdleConns != defaultAppProxyMaxIdleConns || base.MaxIdleConnsPerHost != defaultAppProxyMaxIdlePerHost {
-		t.Fatalf("unexpected app proxy idle pool limits total=%d per_host=%d", base.MaxIdleConns, base.MaxIdleConnsPerHost)
-	}
+	testkit.Require(t, !base.DisableKeepAlives, "expected app proxy keep-alives to be enabled")
+	testkit.Requiref(t, !(base.MaxIdleConns != defaultAppProxyMaxIdleConns || base.MaxIdleConnsPerHost != defaultAppProxyMaxIdlePerHost), "unexpected app proxy idle pool limits total=%d per_host=%d", base.MaxIdleConns, base.MaxIdleConnsPerHost)
 }
 
 func TestRootedAppProxyKubernetesServiceDialAddress(t *testing.T) {
@@ -316,18 +299,14 @@ func TestRootedAppProxyKubernetesServiceDialContextChangesOnlyDialAddress(t *tes
 	if _, err := dial(context.Background(), "tcp", originalAddress); !errors.Is(err, sentinel) {
 		t.Fatalf("expected wrapped dial error, got %v", err)
 	}
-	if gotNetwork != "tcp" || gotAddress != rootedAddress {
-		t.Fatalf("unexpected dial call network=%q address=%q", gotNetwork, gotAddress)
-	}
+	testkit.Requiref(t, !(gotNetwork != "tcp" || gotAddress != rootedAddress), "unexpected dial call network=%q address=%q", gotNetwork, gotAddress)
 }
 
 func TestAppProxyForwardsInboundTraceHeaders(t *testing.T) {
 	t.Parallel()
 
 	target, err := url.Parse("http://app-demo.tenant-demo.svc.cluster.local:8080")
-	if err != nil {
-		t.Fatalf("parse target: %v", err)
-	}
+	testkit.NoErrf(t, err, "parse target: %v", err)
 	const traceID = "4bf92f3577b34da6a3ce929d0e0e4736"
 	const traceparent = "00-" + traceID + "-00f067aa0ba902b7-01"
 	const requestID = "req_123"
@@ -371,18 +350,14 @@ func TestAppProxyForwardsInboundTraceHeaders(t *testing.T) {
 	if forwarded.Get(appProxyEdgeRequestIDHeader) != edgeRequestID {
 		t.Fatalf("expected edge request id %q, got %q", edgeRequestID, forwarded.Get(appProxyEdgeRequestIDHeader))
 	}
-	if observed.TraceID != traceID || observed.RequestID != requestID || observed.EdgeReqID != edgeRequestID {
-		t.Fatalf("expected observation ids to match forwarded headers, got %+v", observed)
-	}
+	testkit.Requiref(t, !(observed.TraceID != traceID || observed.RequestID != requestID || observed.EdgeReqID != edgeRequestID), "expected observation ids to match forwarded headers, got %+v", observed)
 }
 
 func TestAppProxyGeneratesTraceHeadersWhenMissing(t *testing.T) {
 	t.Parallel()
 
 	target, err := url.Parse("http://app-demo.tenant-demo.svc.cluster.local:8080")
-	if err != nil {
-		t.Fatalf("parse target: %v", err)
-	}
+	testkit.NoErrf(t, err, "parse target: %v", err)
 	var forwarded http.Header
 	proxy := New(Dependencies{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		forwarded = req.Header.Clone()
@@ -405,18 +380,12 @@ func TestAppProxyGeneratesTraceHeadersWhenMissing(t *testing.T) {
 		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
 	}
 	traceID := forwarded.Get(appProxyTraceIDHeader)
-	if len(traceID) != 32 {
-		t.Fatalf("expected generated 32-character trace id, got %q", traceID)
-	}
+	testkit.Requiref(t, len(traceID) == 32, "expected generated 32-character trace id, got %q", traceID)
 	if !strings.Contains(forwarded.Get("traceparent"), traceID) {
 		t.Fatalf("expected generated traceparent to contain trace id %q, got %q", traceID, forwarded.Get("traceparent"))
 	}
-	if forwarded.Get("X-Request-Id") == "" {
-		t.Fatal("expected generated request id")
-	}
-	if observed.TraceID != traceID || observed.RequestID != forwarded.Get("X-Request-Id") {
-		t.Fatalf("expected observation ids to match generated headers, got observed=%+v headers=%+v", observed, forwarded)
-	}
+	testkit.Require(t, forwarded.Get("X-Request-Id") != "", "expected generated request id")
+	testkit.Requiref(t, !(observed.TraceID != traceID || observed.RequestID != forwarded.Get("X-Request-Id")), "expected observation ids to match generated headers, got observed=%+v headers=%+v", observed, forwarded)
 }
 
 func TestAppProxyProxiesWebsocketUpgrades(t *testing.T) {
@@ -458,9 +427,7 @@ func TestAppProxyProxiesWebsocketUpgrades(t *testing.T) {
 	defer backend.Close()
 
 	backendURL, err := url.Parse(backend.URL)
-	if err != nil {
-		t.Fatalf("parse backend url: %v", err)
-	}
+	testkit.NoErrf(t, err, "parse backend url: %v", err)
 	proxy := newTestProxy(app, &http.Transport{
 		Proxy:             nil,
 		ForceAttemptHTTP2: false,
@@ -477,9 +444,7 @@ func TestAppProxyProxiesWebsocketUpgrades(t *testing.T) {
 	defer public.Close()
 
 	clientURL, err := url.Parse(public.URL)
-	if err != nil {
-		t.Fatalf("parse public url: %v", err)
-	}
+	testkit.NoErrf(t, err, "parse public url: %v", err)
 	dialer := websocket.Dialer{
 		NetDialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, network, clientURL.Host)
@@ -505,9 +470,7 @@ func TestAppProxyProxiesWebsocketUpgrades(t *testing.T) {
 		t.Fatalf("write proxied websocket message: %v", err)
 	}
 	_, payload, err := conn.ReadMessage()
-	if err != nil {
-		t.Fatalf("read proxied websocket response: %v", err)
-	}
+	testkit.NoErrf(t, err, "read proxied websocket response: %v", err)
 	if string(payload) != "pong" {
 		t.Fatalf("expected proxied websocket payload %q, got %q", "pong", string(payload))
 	}
@@ -529,26 +492,16 @@ func TestAppProxyLogsUpstreamProxyErrors(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "http://"+app.Route.Hostname+"/healthz", nil)
 	req.Host = app.Route.Hostname
 	recorder := httptest.NewRecorder()
-	if !proxy.Handle(recorder, req) {
-		t.Fatal("proxy did not handle known route")
-	}
+	testkit.Require(t, proxy.Handle(recorder, req), "proxy did not handle known route")
 
 	if recorder.Code != http.StatusBadGateway {
 		t.Fatalf("expected status %d, got %d body=%s", http.StatusBadGateway, recorder.Code, recorder.Body.String())
 	}
 	logged := logBuffer.String()
-	if !strings.Contains(logged, "app proxy failed") {
-		t.Fatalf("expected proxy failure log entry, got %q", logged)
-	}
-	if !strings.Contains(logged, "dial upstream exploded") {
-		t.Fatalf("expected proxy error to be logged, got %q", logged)
-	}
-	if !strings.Contains(logged, "route_a_app_proxy_request") {
-		t.Fatalf("expected Route A observation log entry, got %q", logged)
-	}
-	if !strings.Contains(logged, "status=502") || !strings.Contains(logged, "upstream_error=true") {
-		t.Fatalf("expected observed 502 upstream error, got %q", logged)
-	}
+	testkit.Requiref(t, strings.Contains(logged, "app proxy failed"), "expected proxy failure log entry, got %q", logged)
+	testkit.Requiref(t, strings.Contains(logged, "dial upstream exploded"), "expected proxy error to be logged, got %q", logged)
+	testkit.Requiref(t, strings.Contains(logged, "route_a_app_proxy_request"), "expected Route A observation log entry, got %q", logged)
+	testkit.Requiref(t, !(!strings.Contains(logged, "status=502") || !strings.Contains(logged, "upstream_error=true")), "expected observed 502 upstream error, got %q", logged)
 }
 
 func TestAppProxyRetriesTransientUpstreamErrorsWithReplayableBody(t *testing.T) {
@@ -562,9 +515,7 @@ func TestAppProxyRetriesTransientUpstreamErrorsWithReplayableBody(t *testing.T) 
 		base: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			attempts++
 			body, err := io.ReadAll(req.Body)
-			if err != nil {
-				t.Fatalf("read attempt body: %v", err)
-			}
+			testkit.NoErrf(t, err, "read attempt body: %v", err)
 			if got := string(body); got != requestBody {
 				t.Fatalf("attempt %d body = %q, want %q", attempts, got, requestBody)
 			}
@@ -586,16 +537,12 @@ func TestAppProxyRetriesTransientUpstreamErrorsWithReplayableBody(t *testing.T) 
 	req := httptest.NewRequest(http.MethodPut, "http://"+app.Route.Hostname+"/api/resource", strings.NewReader(requestBody))
 	req.Host = app.Route.Hostname
 	recorder := httptest.NewRecorder()
-	if !proxy.Handle(recorder, req) {
-		t.Fatal("proxy did not handle known route")
-	}
+	testkit.Require(t, proxy.Handle(recorder, req), "proxy did not handle known route")
 
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("expected retry to recover with status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
 	}
-	if attempts != 2 {
-		t.Fatalf("expected two upstream attempts, got %d", attempts)
-	}
+	testkit.Requiref(t, attempts == 2, "expected two upstream attempts, got %d", attempts)
 	if got := recorder.Body.String(); got != "ok" {
 		t.Fatalf("expected proxied response body %q, got %q", "ok", got)
 	}
@@ -621,16 +568,12 @@ func TestAppProxyDoesNotRetryNonIdempotentRequestBody(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "http://"+app.Route.Hostname+"/api/jobs", strings.NewReader(`{"input":"hello"}`))
 	req.Host = app.Route.Hostname
 	recorder := httptest.NewRecorder()
-	if !proxy.Handle(recorder, req) {
-		t.Fatal("proxy did not handle known route")
-	}
+	testkit.Require(t, proxy.Handle(recorder, req), "proxy did not handle known route")
 
 	if recorder.Code != http.StatusBadGateway {
 		t.Fatalf("expected status %d, got %d body=%s", http.StatusBadGateway, recorder.Code, recorder.Body.String())
 	}
-	if attempts != 1 {
-		t.Fatalf("expected non-idempotent request to be attempted once, got %d attempts", attempts)
-	}
+	testkit.Requiref(t, attempts == 1, "expected non-idempotent request to be attempted once, got %d attempts", attempts)
 }
 
 func TestAppProxyRetryTransportDoesNotRetryNonReplayableBody(t *testing.T) {
@@ -651,12 +594,8 @@ func TestAppProxyRetryTransportDoesNotRetryNonReplayableBody(t *testing.T) {
 	req.GetBody = nil
 
 	_, err := transport.RoundTrip(req)
-	if err == nil {
-		t.Fatal("expected transient upstream error")
-	}
-	if attempts != 1 {
-		t.Fatalf("expected non-replayable body to be attempted once, got %d attempts", attempts)
-	}
+	testkit.Require(t, err != nil, "expected transient upstream error")
+	testkit.Requiref(t, attempts == 1, "expected non-replayable body to be attempted once, got %d attempts", attempts)
 }
 
 type roundTripFunc func(*http.Request) (*http.Response, error)

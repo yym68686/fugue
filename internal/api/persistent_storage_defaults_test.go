@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestPersistentStorageDefaultsPreserveVolumeIdentity(t *testing.T) {
@@ -26,12 +27,8 @@ func TestPersistentStorageDefaultsPreserveVolumeIdentity(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			before := tc.storage
 			got := s.applyPersistentStorageDefaultsForDeploy(tc.current, model.AppSpec{PersistentStorage: &tc.storage})
-			if got.PersistentStorage.StorageClassName != tc.want {
-				t.Fatalf("class=%q, want %q", got.PersistentStorage.StorageClassName, tc.want)
-			}
-			if tc.storage.StorageClassName != before.StorageClassName {
-				t.Fatal("mutated input intent")
-			}
+			testkit.Requiref(t, got.PersistentStorage.StorageClassName == tc.want, "class=%q, want %q", got.PersistentStorage.StorageClassName, tc.want)
+			testkit.Require(t, tc.storage.StorageClassName == before.StorageClassName, "mutated input intent")
 		})
 	}
 }
@@ -45,7 +42,5 @@ func TestDeployFirstPersistentVolumeUsesPlatformClass(t *testing.T) {
 		Operation model.Operation `json:"operation"`
 	}
 	mustDecodeJSON(t, rr, &result)
-	if result.Operation.DesiredSpec.PersistentStorage.StorageClassName != defaultImportedMovableRWOStorageClassName {
-		t.Fatalf("unexpected class: %+v", result.Operation.DesiredSpec.PersistentStorage)
-	}
+	testkit.Requiref(t, result.Operation.DesiredSpec.PersistentStorage.StorageClassName == defaultImportedMovableRWOStorageClassName, "unexpected class: %+v", result.Operation.DesiredSpec.PersistentStorage)
 }

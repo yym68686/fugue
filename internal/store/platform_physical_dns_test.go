@@ -17,6 +17,7 @@ import (
 	"fugue/internal/platformproducer"
 	"fugue/internal/platformsafety"
 	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 )
 
 func savePhysicalDNSTestArtifact(t *testing.T, state *Store, kind, scope, generation string, value any) model.PlatformArtifact {
@@ -70,9 +71,7 @@ func physicalDNSFixtureWithQuery(t *testing.T, database string, edit func(map[st
 	{
 		ctx := context.Background()
 		tx, beginErr := serving.s.db.BeginTx(ctx, nil)
-		if beginErr != nil {
-			t.Fatal(beginErr)
-		}
+		testkit.Require(t, beginErr == nil, beginErr)
 		defer tx.Rollback()
 		_, err = pgNextPlatformReleaseLane(ctx, tx, full.ArtifactKind, full.ScopeKey, "full", now)
 		if err == nil {
@@ -112,9 +111,7 @@ func disposablePhysicalDNSDatabase(t *testing.T) string {
 		t.Skip("disposable PostgreSQL not configured")
 	}
 	parsed, err := url.Parse(database)
-	if err != nil || parsed.Hostname() != "127.0.0.1" || !strings.Contains(parsed.Path, "fugue_test") {
-		t.Fatal("requires disposable loopback PostgreSQL")
-	}
+	testkit.Require(t, !(err != nil || parsed.Hostname() != "127.0.0.1" || !strings.Contains(parsed.Path, "fugue_test")), "requires disposable loopback PostgreSQL")
 	base, err := sql.Open("pgx", database)
 	mustNoErr(t, err)
 	schema := model.NewID("physical_transition")
@@ -140,9 +137,7 @@ func disposablePhysicalDNSDatabase(t *testing.T) string {
 	if _, err = state.applyPostgresSchemaTx(ctx, tx); err != nil {
 		t.Fatal(err)
 	}
-	if err = tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, tx.Commit())
 	for _, migrate := range []func(context.Context, string) error{schemamigrate.MigratePlatformState, schemamigrate.MigrateImageCacheManifestGraph, schemamigrate.MigrateEdgeInstanceFencing, schemamigrate.MigrateSourceUploadSessions} {
 		mustNoErr(t, migrate(ctx, database))
 	}
@@ -165,11 +160,7 @@ func TestPhysicalDNSProducerReconfigurationPostgres(t *testing.T) {
 	first, err := fixture.release()
 	mustNoErr(t, err)
 	again, err := fixture.release()
-	if err != nil || first.ID != again.ID {
-		t.Fatal("PostgreSQL idempotent retry changed authority", err)
-	}
+	testkit.Require(t, !(err != nil || first.ID != again.ID), "PostgreSQL idempotent retry changed authority", err)
 	after, err := fixture.s.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, "global")
-	if err != nil || !reflect.DeepEqual(before, after) {
-		t.Fatal("PostgreSQL configuration transition changed positive LKG", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(before, after)), "PostgreSQL configuration transition changed positive LKG", err)
 }

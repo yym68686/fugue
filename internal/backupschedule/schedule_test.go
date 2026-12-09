@@ -1,6 +1,7 @@
 package backupschedule
 
 import (
+	"fugue/internal/testkit"
 	"testing"
 	"time"
 )
@@ -23,12 +24,8 @@ func TestNext(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := Next(tt.schedule, after)
-			if err != nil {
-				t.Fatalf("next schedule: %v", err)
-			}
-			if !got.Equal(tt.want) {
-				t.Fatalf("expected %s, got %s", tt.want, got)
-			}
+			testkit.NoErrf(t, err, "next schedule: %v", err)
+			testkit.Requiref(t, got.Equal(tt.want), "expected %s, got %s", tt.want, got)
 		})
 	}
 }
@@ -38,13 +35,9 @@ func TestNextAdvancesExactBoundary(t *testing.T) {
 
 	after := time.Date(2026, 6, 13, 12, 0, 0, 0, time.UTC)
 	got, err := Next("0 */6 * * *", after)
-	if err != nil {
-		t.Fatalf("next schedule: %v", err)
-	}
+	testkit.NoErrf(t, err, "next schedule: %v", err)
 	want := time.Date(2026, 6, 13, 18, 0, 0, 0, time.UTC)
-	if !got.Equal(want) {
-		t.Fatalf("expected %s, got %s", want, got)
-	}
+	testkit.Requiref(t, got.Equal(want), "expected %s, got %s", want, got)
 }
 
 func TestInvalidSchedulesAreRejected(t *testing.T) {

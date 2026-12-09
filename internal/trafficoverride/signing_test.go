@@ -9,14 +9,13 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func testSigningKey(t *testing.T) (string, string) {
 	t.Helper()
 	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	return base64.RawStdEncoding.EncodeToString(privateKey), base64.RawStdEncoding.EncodeToString(publicKey)
 }
 
@@ -40,12 +39,8 @@ func TestTrafficOverrideSignatureRejectsTamperingAndAcceptsPreviousKey(t *testin
 	privateKey1, publicKey1 := testSigningKey(t)
 	privateKey2, publicKey2 := testSigningKey(t)
 	signed, err := Sign(override, privateKey1, "traffic-override-key-1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := Verify(signed, publicKey1, "traffic-override-key-1"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
+	testkit.NoErr(t, Verify(signed, publicKey1, "traffic-override-key-1"))
 	tampered := signed
 	tampered.Answers = []string{"192.0.2.11"}
 	if err := Verify(tampered, publicKey1, "traffic-override-key-1"); !errors.Is(err, ErrInvalidSignature) {

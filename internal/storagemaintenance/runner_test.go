@@ -11,6 +11,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/store/contract"
+	"fugue/internal/testkit"
 )
 
 func TestRunnerLimitsClaimsAndSchedulesToOwnedJobs(t *testing.T) {
@@ -47,14 +48,10 @@ func TestRunnerLimitsClaimsAndSchedulesToOwnedJobs(t *testing.T) {
 				runner.Workspaces = failedWorkspaceDiscovery{err: discoveryErr}
 			}
 			err := runner.Sweep(t.Context())
-			if !errors.Is(err, tc.wantErr) || !slices.Equal(db.scheduled, tc.scheduled) || !slices.Equal(completed, tc.completed) {
-				t.Fatalf("scheduled=%v completed=%v err=%v", db.scheduled, completed, err)
-			}
+			testkit.Requiref(t, !(!errors.Is(err, tc.wantErr) || !slices.Equal(db.scheduled, tc.scheduled) || !slices.Equal(completed, tc.completed)), "scheduled=%v completed=%v err=%v", db.scheduled, completed, err)
 			for kind, job := range db.jobs {
 				if slices.Contains(tc.completed, kind) {
-					if job.Status != "succeeded" || job.Attempts != 1 || job.RetryAt != nil {
-						t.Errorf("owned job was not completed: %+v", job)
-					}
+					testkit.Checkf(t, !(job.Status != "succeeded" || job.Attempts != 1 || job.RetryAt != nil), "owned job was not completed: %+v", job)
 				} else if job.Status != "queued" || job.Attempts != 0 {
 					t.Errorf("unowned job was modified: %+v", job)
 				}

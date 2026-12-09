@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestModelLatencyCohortsNeverCompareDifferentOrUnknownModels(t *testing.T) {
@@ -36,24 +37,16 @@ func TestModelLatencyCohortsNeverCompareDifferentOrUnknownModels(t *testing.T) {
 			}
 			metrics, failures, _ := ReleaseGateLatencyCohortComparison(rows, "new", "old", policy)
 			if scenario == "same_model" {
-				if len(failures) != 0 || FloatMetric(metrics, "matched_candidate_requests") != 40 {
-					t.Fatal(metrics, failures)
-				}
+				testkit.Require(t, !(len(failures) != 0 || FloatMetric(metrics, "matched_candidate_requests") != 40), metrics, failures)
 			} else if scenario == "regression" {
-				if !strings.Contains(strings.Join(failures, ";"), "worse than stable") {
-					t.Fatal("real same-model regression disappeared", failures)
-				}
+				testkit.Require(t, strings.Contains(strings.Join(failures, ";"), "worse than stable"), "real same-model regression disappeared", failures)
 			} else if len(failures) != 1 || !strings.Contains(failures[0], "below minimum") || FloatMetric(metrics, "matched_candidate_requests") != 0 {
 				t.Fatal("invalid model evidence compared", metrics, failures)
 			}
 		})
 	}
-	if !((ReleaseGateEvaluator{}).NormalizePolicy(&policy)).LatencyCohortModel {
-		t.Fatal("normalization lost explicit model policy")
-	}
-	if ((ReleaseGateEvaluator{}).NormalizePolicy(nil)).LatencyCohortModel {
-		t.Fatal("model evidence became required by default")
-	}
+	testkit.Require(t, ((ReleaseGateEvaluator{}).NormalizePolicy(&policy)).LatencyCohortModel, "normalization lost explicit model policy")
+	testkit.Require(t, !((ReleaseGateEvaluator{}).NormalizePolicy(nil)).LatencyCohortModel, "model evidence became required by default")
 }
 
 func TestModelLatencyQueryBoundsAndCorrelationEvidence(t *testing.T) {
@@ -79,18 +72,12 @@ func TestModelLatencyQueryBoundsAndCorrelationEvidence(t *testing.T) {
 			q := ClickHouseReleaseGateMetricsQuerier{DSN: server.URL, Now: func() time.Time { return time.Date(2026, 7, 7, 12, 0, 0, 0, time.UTC) }}
 			rows, err := q.QueryReleaseGateModelLatencyCohorts(context.Background(), "app", "new", "old", 10*time.Minute)
 			if scenario != "complete" {
-				if err == nil {
-					t.Fatal("invalid correlation response accepted")
-				}
+				testkit.Require(t, err != nil, "invalid correlation response accepted")
 				return
 			}
-			if err != nil || len(rows) != 1 || !rows[0].ModelScoped || rows[0].Model != "reasoning" || rows[0].P95TTFB != 40000 {
-				t.Fatal(rows, err)
-			}
+			testkit.Require(t, !(err != nil || len(rows) != 1 || !rows[0].ModelScoped || rows[0].Model != "reasoning" || rows[0].P95TTFB != 40000), rows, err)
 			for _, bound := range []string{"app_id = 'app'", "e.trace_id = m.trace_id", "e.request_path = m.request_path", "e.is_stream = m.is_stream", "e.edge_count = 1", "m.receipt_count = 1", "metadata_tenant = e.tenant_id", "<= 5000", "LIMIT 513", "max_execution_time=10", "read_overflow_mode='throw'", "join_overflow_mode='throw'"} {
-				if !strings.Contains(query, bound) {
-					t.Fatalf("query lacks bound %s", bound)
-				}
+				testkit.Requiref(t, strings.Contains(query, bound), "query lacks bound %s", bound)
 			}
 		})
 	}

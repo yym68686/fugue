@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
+	"fugue/internal/testkit"
 )
 
 func TestManagedReaderIdentityIsNodeGroupPurposeAndTimeBound(t *testing.T) {
@@ -17,16 +18,10 @@ func TestManagedReaderIdentityIsNodeGroupPurposeAndTimeBound(t *testing.T) {
 	token, err := platformcontrol.IssuePlatformComponentIdentity(keyring, claims, now, time.Minute)
 	mustNoErr(t, err)
 	h := &groupBundleHandler{managedIdentityKeyringDir: dir, now: func() time.Time { return now }}
-	if !h.authenticateManagedReader(group, node, token) {
-		t.Fatal("valid node-bound reader rejected")
-	}
+	testkit.Require(t, h.authenticateManagedReader(group, node, token), "valid node-bound reader rejected")
 	for _, test := range []struct{ group, node, token string }{{group, "node-other", token}, {"edge-group-other", node, token}, {group, node, inventoryToken}, {group, node, token + "x"}} {
-		if h.authenticateManagedReader(test.group, test.node, test.token) {
-			t.Fatal("reader authorization crossed identity or purpose")
-		}
+		testkit.Require(t, !h.authenticateManagedReader(test.group, test.node, test.token), "reader authorization crossed identity or purpose")
 	}
 	h.now = func() time.Time { return now.Add(2 * time.Minute) }
-	if h.authenticateManagedReader(group, node, token) {
-		t.Fatal("expired read identity accepted")
-	}
+	testkit.Require(t, !h.authenticateManagedReader(group, node, token), "expired read identity accepted")
 }

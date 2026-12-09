@@ -18,6 +18,7 @@ import (
 
 	"fugue/internal/model"
 	c "fugue/internal/staticedgecontract"
+	"fugue/internal/testkit"
 )
 
 func TestStaticEdgeAppCommandPreviewsAndAppliesWithIndependentJournals(t *testing.T) {
@@ -51,9 +52,7 @@ func TestStaticEdgeAppCommandPreviewsAndAppliesWithIndependentJournals(t *testin
 				server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					mu.Lock()
 					defer mu.Unlock()
-					if r.Header.Get("Authorization") != "" {
-						t.Error("Fugue API credential leaked to static manager")
-					}
+					testkit.Check(t, r.Header.Get("Authorization") == "", "Fugue API credential leaked to static manager")
 					var req c.Request
 					if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 						t.Error(err)
@@ -73,9 +72,7 @@ func TestStaticEdgeAppCommandPreviewsAndAppliesWithIndependentJournals(t *testin
 							t.Errorf("request was not durably recorded before sending: %s: %v", req.RequestID, err)
 						}
 						if req.Operation == "stage" {
-							if req.Bundle == nil || c.VerifyBundle(*req.Bundle, publicKey) != nil || req.Bundle.Generation != 3 {
-								t.Error("manager did not receive a signed next-generation bundle")
-							}
+							testkit.Check(t, !(req.Bundle == nil || c.VerifyBundle(*req.Bundle, publicKey) != nil || req.Bundle.Generation != 3), "manager did not receive a signed next-generation bundle")
 							candidateDigest = req.Bundle.BundleDigest
 						} else if req.Operation != "activate" || req.TargetDigest != candidateDigest {
 							t.Errorf("unexpected operation or candidate digest: %+v", req)
@@ -125,30 +122,20 @@ func TestStaticEdgeAppCommandPreviewsAndAppliesWithIndependentJournals(t *testin
 			var stdout, stderr bytes.Buffer
 			err = runWithStreams(args, &stdout, &stderr)
 			if mode == "edge-activation-failure" {
-				if err == nil || !strings.Contains(err.Error(), "fixture activation failed") {
-					t.Fatalf("expected activation failure, got %v", err)
-				}
+				testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "fixture activation failed")), "expected activation failure, got %v", err)
 			} else if err != nil {
 				t.Fatalf("command failed: %v\n%s\n%s", err, stdout.String(), stderr.String())
 			}
 			mu.Lock()
 			defer mu.Unlock()
-			if mode == "preview" && len(writes) != 0 {
-				t.Fatalf("preview wrote manager state: %v", writes)
-			}
-			if mode != "preview" && strings.Join(writes, ",") != "origin:stage,edge:stage,origin:activate,edge:activate" {
-				t.Fatalf("unexpected operation order or implicit rollback: %v", writes)
-			}
+			testkit.Requiref(t, !(mode == "preview" && len(writes) != 0), "preview wrote manager state: %v", writes)
+			testkit.Requiref(t, !(mode != "preview" && strings.Join(writes, ",") != "origin:stage,edge:stage,origin:activate,edge:activate"), "unexpected operation order or implicit rollback: %v", writes)
 			journalRaw, err := os.ReadFile(filepath.Join(outDir, "operation.json"))
 			mustNoErr(t, err)
 			var result staticEdgeAppAddResult
 			mustNoErr(t, json.Unmarshal(journalRaw, &result))
-			if result.Executed != (mode == "execute") || result.DNSChanged {
-				t.Fatalf("inaccurate operation result: %+v", result)
-			}
-			if mode == "edge-activation-failure" && (result.Operations[2].State != "succeeded" || result.Operations[3].State != "error_or_unknown") {
-				t.Fatalf("partial application was not preserved in the journal: %+v", result)
-			}
+			testkit.Requiref(t, !(result.Executed != (mode == "execute") || result.DNSChanged), "inaccurate operation result: %+v", result)
+			testkit.Requiref(t, !(mode == "edge-activation-failure" && (result.Operations[2].State != "succeeded" || result.Operations[3].State != "error_or_unknown")), "partial application was not preserved in the journal: %+v", result)
 		})
 	}
 }
@@ -162,46 +149,30 @@ func TestStaticEdgeAppRoutesPreserveBaselineAndBindAppService(t *testing.T) {
 	mustNoErr(t, err)
 	originServer, err := staticEdgeAppHTTPServer(originConfig, "")
 	mustNoErr(t, err)
-	if err = staticEdgeAppAddEdgeRoute(edgeConfig, edgeServer, "old.example.test", "app.example.test", "/api"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, staticEdgeAppAddEdgeRoute(edgeConfig, edgeServer, "old.example.test", "app.example.test", "/api"))
 	staticEdgeAppAddTLSSubject(edgeConfig, "old.example.test", "app.example.test")
-	if err = staticEdgeAppAddOriginRoute(originServer, "app.example.test", "/api", "app-123.namespace.svc.cluster.local:8080"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, staticEdgeAppAddOriginRoute(originServer, "app.example.test", "/api", "app-123.namespace.svc.cluster.local:8080"))
 
 	edgeRoutes := edgeServer["routes"].([]any)
-	if len(edgeRoutes) != 2 || !routeHasStaticEdgeAppHostname(edgeRoutes[0], "app.example.test") || !routeHasStaticEdgeAppHostname(edgeRoutes[1], "old.example.test") {
-		t.Fatalf("edge route insertion did not preserve the template: %#v", edgeRoutes)
-	}
+	testkit.Requiref(t, !(len(edgeRoutes) != 2 || !routeHasStaticEdgeAppHostname(edgeRoutes[0], "app.example.test") || !routeHasStaticEdgeAppHostname(edgeRoutes[1], "old.example.test")), "edge route insertion did not preserve the template: %#v", edgeRoutes)
 	edgePath := edgeRoutes[0].(map[string]any)["match"].([]any)[0].(map[string]any)["path"].([]any)
-	if len(edgePath) != 2 || edgePath[0] != "/api" || edgePath[1] != "/api/*" {
-		t.Fatalf("edge path matcher did not follow the app route: %#v", edgePath)
-	}
+	testkit.Requiref(t, !(len(edgePath) != 2 || edgePath[0] != "/api" || edgePath[1] != "/api/*"), "edge path matcher did not follow the app route: %#v", edgePath)
 	policies := edgeConfig["apps"].(map[string]any)["tls"].(map[string]any)["automation"].(map[string]any)["policies"].([]any)
 	subjects := policies[0].(map[string]any)["subjects"].([]any)
-	if !staticEdgeAppStringSliceContains(subjects, "app.example.test") {
-		t.Fatalf("TLS subject not added: %#v", subjects)
-	}
+	testkit.Requiref(t, staticEdgeAppStringSliceContains(subjects, "app.example.test"), "TLS subject not added: %#v", subjects)
 
 	originRoutes := originServer["routes"].([]any)
-	if len(originRoutes) != 2 || !routeHasStaticEdgeAppForwardedHost(originRoutes[0], "app.example.test") {
-		t.Fatalf("origin route was not inserted before fallback: %#v", originRoutes)
-	}
+	testkit.Requiref(t, !(len(originRoutes) != 2 || !routeHasStaticEdgeAppForwardedHost(originRoutes[0], "app.example.test")), "origin route was not inserted before fallback: %#v", originRoutes)
 	route := originRoutes[0].(map[string]any)
 	matcher := route["match"].([]any)[0].(map[string]any)
 	paths := matcher["path"].([]any)
-	if len(paths) != 2 || paths[0] != "/api" || paths[1] != "/api/*" {
-		t.Fatalf("unexpected path match: %#v", paths)
-	}
+	testkit.Requiref(t, !(len(paths) != 2 || paths[0] != "/api" || paths[1] != "/api/*"), "unexpected path match: %#v", paths)
 	handler := route["handle"].([]any)[0].(map[string]any)
 	if got := handler["upstreams"].([]any)[0].(map[string]any)["dial"]; got != "app-123.namespace.svc.cluster.local:8080" {
 		t.Fatalf("unexpected origin upstream %v", got)
 	}
 	setHost := handler["headers"].(map[string]any)["request"].(map[string]any)["set"].(map[string]any)["Host"].([]any)
-	if len(setHost) != 1 || setHost[0] != "{http.request.header.X-Forwarded-Host}" {
-		t.Fatalf("origin must restore the original public Host: %#v", setHost)
-	}
+	testkit.Requiref(t, !(len(setHost) != 1 || setHost[0] != "{http.request.header.X-Forwarded-Host}"), "origin must restore the original public Host: %#v", setHost)
 }
 
 func TestStaticEdgeAppRouteRejectsDuplicateHostsAndMalformedConfig(t *testing.T) {
@@ -232,9 +203,7 @@ func TestStaticEdgeAppRouteClonesHostOnlyRouteSet(t *testing.T) {
 	mustNoErr(t, err)
 	server, err := staticEdgeAppHTTPServer(config, "public")
 	mustNoErr(t, err)
-	if err = staticEdgeAppAddEdgeRoute(config, server, "template.example.test", "new.example.test", "/"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, staticEdgeAppAddEdgeRoute(config, server, "template.example.test", "new.example.test", "/"))
 	routes := server["routes"].([]any)
 	if len(routes) != 4 {
 		t.Fatalf("expected cloned route set, got %d routes", len(routes))
@@ -257,26 +226,18 @@ func TestStaticEdgeAppExistingRoutesMustMatchRequestedAttachment(t *testing.T) {
 	server, err := staticEdgeAppHTTPServer(edgeConfig, "public")
 	mustNoErr(t, err)
 	matched, err := staticEdgeAppExistingEdgeRoutesMatch(server, "template.example.test", "new.example.test", "/")
-	if err != nil || !matched {
-		t.Fatalf("expected matching existing edge route, matched=%v err=%v", matched, err)
-	}
+	testkit.Requiref(t, !(err != nil || !matched), "expected matching existing edge route, matched=%v err=%v", matched, err)
 	server["routes"].([]any)[3].(map[string]any)["handle"].([]any)[0].(map[string]any)["upstreams"].([]any)[0].(map[string]any)["dial"] = "wrong.example.test:8080"
 	matched, err = staticEdgeAppExistingEdgeRoutesMatch(server, "template.example.test", "new.example.test", "/")
-	if err != nil || matched {
-		t.Fatalf("expected mismatched existing edge route, matched=%v err=%v", matched, err)
-	}
+	testkit.Requiref(t, !(err != nil || matched), "expected mismatched existing edge route, matched=%v err=%v", matched, err)
 
 	originConfig, err := decodeStaticEdgeAppCaddyConfig([]byte(`{"apps":{"http":{"servers":{"origin":{"routes":[]}}}}}`))
 	mustNoErr(t, err)
 	origin, err := staticEdgeAppHTTPServer(originConfig, "origin")
 	mustNoErr(t, err)
 	mustNoErr(t, staticEdgeAppAddOriginRoute(origin, "new.example.test", "/", "app.ns.svc.cluster.local:3000"))
-	if !staticEdgeAppExistingOriginRouteMatches(origin, "new.example.test", "/", "app.ns.svc.cluster.local:3000") {
-		t.Fatal("expected matching existing origin route")
-	}
-	if staticEdgeAppExistingOriginRouteMatches(origin, "new.example.test", "/", "other.ns.svc.cluster.local:3000") {
-		t.Fatal("accepted origin route with a different upstream")
-	}
+	testkit.Require(t, staticEdgeAppExistingOriginRouteMatches(origin, "new.example.test", "/", "app.ns.svc.cluster.local:3000"), "expected matching existing origin route")
+	testkit.Require(t, !staticEdgeAppExistingOriginRouteMatches(origin, "new.example.test", "/", "other.ns.svc.cluster.local:3000"), "accepted origin route with a different upstream")
 }
 
 func TestStaticEdgeAppHTTPServersSelectsAllPublicRouteServers(t *testing.T) {
@@ -327,9 +288,7 @@ func TestStaticEdgeAppCaddyConfigRoundTripPreservesJSONNumbers(t *testing.T) {
 	mustNoErr(t, err)
 	raw, err := json.Marshal(config)
 	mustNoErr(t, err)
-	if !strings.Contains(string(raw), "9007199254740993") {
-		t.Fatalf("large number was changed by config round trip: %s", raw)
-	}
+	testkit.Requiref(t, strings.Contains(string(raw), "9007199254740993"), "large number was changed by config round trip: %s", raw)
 }
 
 func TestStaticEdgeAppGeneratedOriginRoutePassesCaddyValidation(t *testing.T) {
@@ -341,15 +300,11 @@ func TestStaticEdgeAppGeneratedOriginRoutePassesCaddyValidation(t *testing.T) {
 	mustNoErr(t, err)
 	server, err := staticEdgeAppHTTPServer(config, "origin")
 	mustNoErr(t, err)
-	if err = staticEdgeAppAddOriginRoute(server, "app.example.test", "/api", "app-123.namespace.svc.cluster.local:8080"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, staticEdgeAppAddOriginRoute(server, "app.example.test", "/api", "app-123.namespace.svc.cluster.local:8080"))
 	raw, err := json.Marshal(config)
 	mustNoErr(t, err)
 	configPath := filepath.Join(t.TempDir(), "caddy.json")
-	if err = os.WriteFile(configPath, raw, 0600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(configPath, raw, 0600))
 	cmd := exec.Command(caddy, "validate", "--config", configPath)
 	cmd.Env = append(os.Environ(), "XDG_CONFIG_HOME="+t.TempDir(), "XDG_DATA_HOME="+t.TempDir())
 	_, err = cmd.CombinedOutput()

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 type runnerFixture struct {
@@ -72,9 +73,7 @@ func TestReplacementRunnerResumesCommittedCursor(t *testing.T) {
 			record(started, duration, summary, err)
 			cancel()
 		}}
-		if err := r.runLeader(runCtx, DefaultInterval); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, r.runLeader(runCtx, DefaultInterval))
 	}
 	start(true, func(started time.Time, _ time.Duration, summary RunSummary, err error) {
 		if err != nil || summary.IneligiblePolicies != 1 || f.writes != 1 {
@@ -87,21 +86,15 @@ func TestReplacementRunnerResumesCommittedCursor(t *testing.T) {
 		t.Fatal("obsolete process ran an evaluation after losing ownership")
 	})
 	start(true, func(started time.Time, _ time.Duration, summary RunSummary, err error) {
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		window := 15 * time.Minute
 		// A scheduled boundary may pass between the two runs. In that case the
 		// replacement can advance exactly once; it must not repeat the old window.
 		if f.checkpointAt.Add(-SettleDelay).Truncate(window).Equal(started.Add(-SettleDelay).Truncate(window)) {
-			if f.writes != 1 || !bytes.Equal(committed, f.checkpoint) || summary.IneligiblePolicies != 0 {
-				t.Fatalf("replacement repeated a committed window: summary=%+v writes=%d", summary, f.writes)
-			}
+			testkit.Requiref(t, !(f.writes != 1 || !bytes.Equal(committed, f.checkpoint) || summary.IneligiblePolicies != 0), "replacement repeated a committed window: summary=%+v writes=%d", summary, f.writes)
 		} else if f.writes != 2 || summary.IneligiblePolicies != 1 {
 			t.Fatalf("replacement did not advance the next window: summary=%+v writes=%d", summary, f.writes)
 		}
 	})
-	if f.reads != 3 {
-		t.Fatalf("leaders did not reload durable state: reads=%d", f.reads)
-	}
+	testkit.Requiref(t, f.reads == 3, "leaders did not reload durable state: reads=%d", f.reads)
 }

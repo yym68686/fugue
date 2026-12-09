@@ -1,6 +1,7 @@
 package appdiagnosis
 
 import (
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 )
@@ -39,9 +40,7 @@ func TestAppObservabilityBottleneckFromTopSpanClassifiesCommonStages(t *testing.
 				"service": tt.service,
 				"stage":   tt.stage,
 			})
-			if got != tt.bottleneck {
-				t.Fatalf("expected bottleneck %q, got %q", tt.bottleneck, got)
-			}
+			testkit.Requiref(t, got == tt.bottleneck, "expected bottleneck %q, got %q", tt.bottleneck, got)
 			if len(actions) == 0 || strings.TrimSpace(actions[0]) == "" {
 				t.Fatalf("expected next actions for %s.%s", tt.service, tt.stage)
 			}
@@ -88,9 +87,7 @@ func TestAppObservabilityRuleDiagnosisDetectsPrePeerServiceWait(t *testing.T) {
 		}},
 		nil,
 	)
-	if diagnosis.Bottleneck != "pre_peer_service_wait" {
-		t.Fatalf("expected pre-peer service wait, got %+v", diagnosis)
-	}
+	testkit.Requiref(t, diagnosis.Bottleneck == "pre_peer_service_wait", "expected pre-peer service wait, got %+v", diagnosis)
 	joinedEvidence := strings.Join(diagnosis.Evidence, "\n")
 	for _, want := range []string{"peer_correlated_trace_count=10", "peer_p95_ttfb_ms=350ms", "peer_delta_p95_ms=2250ms", "peer_sample_app_id=peer_app"} {
 		if !strings.Contains(joinedEvidence, want) {
@@ -136,9 +133,7 @@ func TestAppObservabilityRuleDiagnosisKeepsSpecificSpanOverPeerDelta(t *testing.
 		}},
 		nil,
 	)
-	if diagnosis.Bottleneck != "db_lock_or_query_wait" {
-		t.Fatalf("expected specific DB span to win over peer delta, got %+v", diagnosis)
-	}
+	testkit.Requiref(t, diagnosis.Bottleneck == "db_lock_or_query_wait", "expected specific DB span to win over peer delta, got %+v", diagnosis)
 }
 
 func TestAppObservabilityRuleDiagnosisDetectsTracebackErrorBurst(t *testing.T) {
@@ -164,12 +159,8 @@ func TestAppObservabilityRuleDiagnosisDetectsTracebackErrorBurst(t *testing.T) {
 			"message":    "Traceback: connection refused",
 		}},
 	)
-	if diagnosis.Bottleneck != "traceback_error_burst" {
-		t.Fatalf("expected traceback bottleneck, got %+v", diagnosis)
-	}
-	if diagnosis.Confidence < 0.9 {
-		t.Fatalf("expected high confidence, got %+v", diagnosis)
-	}
+	testkit.Requiref(t, diagnosis.Bottleneck == "traceback_error_burst", "expected traceback bottleneck, got %+v", diagnosis)
+	testkit.Requiref(t, diagnosis.Confidence >= 0.9, "expected high confidence, got %+v", diagnosis)
 }
 
 func TestAppObservabilityRuleDiagnosisDetectsEdgeUpstreamErrorBeforeGenericErrorBurst(t *testing.T) {
@@ -196,9 +187,7 @@ func TestAppObservabilityRuleDiagnosisDetectsEdgeUpstreamErrorBeforeGenericError
 		nil,
 		nil,
 	)
-	if diagnosis.Bottleneck != "edge_upstream_error" {
-		t.Fatalf("expected edge upstream error, got %+v", diagnosis)
-	}
+	testkit.Requiref(t, diagnosis.Bottleneck == "edge_upstream_error", "expected edge upstream error, got %+v", diagnosis)
 	joinedEvidence := strings.Join(diagnosis.Evidence, "\n")
 	for _, want := range []string{"edge_upstream_error_count=5", "edge_upstream_error_rate=0.05", "error_5xx_rate=0.05"} {
 		if !strings.Contains(joinedEvidence, want) {
@@ -238,9 +227,7 @@ func TestAppObservabilityRuleDiagnosisKeepsSparseEdgeUpstreamErrorAsEvidence(t *
 		}},
 		nil,
 	)
-	if diagnosis.Bottleneck != "non_streaming_response_collection" {
-		t.Fatalf("expected sparse edge error not to override span diagnosis, got %+v", diagnosis)
-	}
+	testkit.Requiref(t, diagnosis.Bottleneck == "non_streaming_response_collection", "expected sparse edge error not to override span diagnosis, got %+v", diagnosis)
 	joinedEvidence := strings.Join(diagnosis.Evidence, "\n")
 	for _, want := range []string{"edge_upstream_error_count=1", "edge_upstream_error_rate=0.002058", "top_span=api.response_stream_end"} {
 		if !strings.Contains(joinedEvidence, want) {
@@ -271,12 +258,8 @@ func TestAppObservabilityRuleDiagnosisIgnoresNonActionableFallback(t *testing.T)
 		nil,
 		nil,
 	)
-	if diagnosis.Bottleneck == "edge_routing_fallback" {
-		t.Fatalf("expected non-actionable fallback to be ignored, got %+v", diagnosis)
-	}
-	if diagnosis.Bottleneck != "app_latency" {
-		t.Fatalf("expected latency diagnosis after ignoring static fallback, got %+v", diagnosis)
-	}
+	testkit.Requiref(t, diagnosis.Bottleneck != "edge_routing_fallback", "expected non-actionable fallback to be ignored, got %+v", diagnosis)
+	testkit.Requiref(t, diagnosis.Bottleneck == "app_latency", "expected latency diagnosis after ignoring static fallback, got %+v", diagnosis)
 	joinedEvidence := strings.Join(diagnosis.Evidence, "\n")
 	for _, want := range []string{"edge_fallback_count=10", "actionable_edge_fallback_count=0"} {
 		if !strings.Contains(joinedEvidence, want) {
@@ -318,12 +301,8 @@ func TestAppObservabilityRuleDiagnosisDoesNotTreatStreamingTailAsReleaseRegressi
 			"message":    "deploy completed",
 		}},
 	)
-	if diagnosis.Bottleneck == "release_regression_candidate" {
-		t.Fatalf("expected streaming tail not to be treated as release regression, got %+v", diagnosis)
-	}
-	if diagnosis.Bottleneck != "streaming_response_tail" {
-		t.Fatalf("expected streaming tail diagnosis, got %+v", diagnosis)
-	}
+	testkit.Requiref(t, diagnosis.Bottleneck != "release_regression_candidate", "expected streaming tail not to be treated as release regression, got %+v", diagnosis)
+	testkit.Requiref(t, diagnosis.Bottleneck == "streaming_response_tail", "expected streaming tail diagnosis, got %+v", diagnosis)
 	joinedEvidence := strings.Join(diagnosis.Evidence, "\n")
 	for _, want := range []string{"stream_count=20", "top_span=oaix.response_stream_end", "top_span_p95_stage_ms=1.298e+05ms"} {
 		if !strings.Contains(joinedEvidence, want) {
@@ -361,9 +340,7 @@ func TestAppObservabilityRuleDiagnosisDetectsNonStreamingResponseCollection(t *t
 		}},
 		nil,
 	)
-	if diagnosis.Bottleneck != "non_streaming_response_collection" {
-		t.Fatalf("expected non-streaming collection diagnosis, got %+v", diagnosis)
-	}
+	testkit.Requiref(t, diagnosis.Bottleneck == "non_streaming_response_collection", "expected non-streaming collection diagnosis, got %+v", diagnosis)
 	joinedActions := strings.Join(diagnosis.NextActions, "\n")
 	if !strings.Contains(joinedActions, "non-streaming") {
 		t.Fatalf("expected non-streaming next action, got %+v", diagnosis.NextActions)
@@ -403,10 +380,6 @@ func TestAppObservabilityRuleDiagnosisPrefersTopSpanOverLatencyOnlyReleaseRegres
 			"message":    "deploy completed",
 		}},
 	)
-	if diagnosis.Bottleneck == "release_regression_candidate" {
-		t.Fatalf("expected top span to take precedence over latency-only release regression, got %+v", diagnosis)
-	}
-	if diagnosis.Bottleneck != "upstream_response_wait" {
-		t.Fatalf("expected upstream headers span diagnosis, got %+v", diagnosis)
-	}
+	testkit.Requiref(t, diagnosis.Bottleneck != "release_regression_candidate", "expected top span to take precedence over latency-only release regression, got %+v", diagnosis)
+	testkit.Requiref(t, diagnosis.Bottleneck == "upstream_response_wait", "expected upstream headers span diagnosis, got %+v", diagnosis)
 }

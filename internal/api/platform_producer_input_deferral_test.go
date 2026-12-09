@@ -12,15 +12,14 @@ import (
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/platformproducer"
+	"fugue/internal/testkit"
 )
 
 func TestSignedInputDeferralHTTPValidationAndPublication(t *testing.T) {
 	state, server, _, admin, _, _ := setupAppDomainTestServerWithDomains(t, "example.test")
 	r := activateTestProducer(t, server, "producer-alpha", "shadow")
 	a, _, found, err := state.GetActivePlatformArtifact(model.PlatformArtifactKindPolicySnapshot, platformproducer.Scope, "shadow")
-	if err != nil || !found {
-		t.Fatal(err)
-	}
+	testkit.Require(t, !(err != nil || !found), err)
 	at := time.Now().UTC().Add(-time.Second)
 	request := platformproducer.CaptureDeferralRequest{SchemaVersion: platformproducer.CaptureDeferralSchema, OperationID: "http-alpha", RequestedAt: at, ExpiresAt: at.Add(20 * time.Minute), Authorities: []platformproducer.CaptureDeferralAuthority{{Scope: a.ScopeKey, Policy: model.PlatformPublicationPrecondition{ArtifactID: a.ID, ContentHash: a.ContentHash, ReleaseID: r.ID, FencingToken: r.FencingToken}}}}
 	digest, _ := request.Digest()
@@ -68,9 +67,7 @@ func TestSignedInputDeferralHTTPValidationAndPublication(t *testing.T) {
 			stored, err := state.GetPlatformArtifact(draft.Artifact.ID)
 			before, _ := json.Marshal(draft.Artifact.Content)
 			after, _ := json.Marshal(stored.Content)
-			if err != nil || string(before) != string(after) {
-				t.Fatal("validation mutated signed content", err)
-			}
+			testkit.Require(t, !(err != nil || string(before) != string(after)), "validation mutated signed content", err)
 			if scenario != "valid" {
 				return
 			}
@@ -78,9 +75,7 @@ func TestSignedInputDeferralHTTPValidationAndPublication(t *testing.T) {
 			_, explicit := mustCreateAPIKey(t, state, "", "synthetic-control", []string{"platform.admin", "producer_capture.control"})
 			req := model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow", IdempotencyKey: p.IdempotencyKey()}
 			denied := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+draft.Artifact.ID+"/release", adminOnly, req)
-			if denied.Code < 400 || strings.Contains(denied.Body.String(), `"release":`) {
-				t.Fatal("admin-only caller selected restriction", denied.Code)
-			}
+			testkit.Require(t, !(denied.Code < 400 || strings.Contains(denied.Body.String(), `"release":`)), "admin-only caller selected restriction", denied.Code)
 			mustJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+draft.Artifact.ID+"/release", explicit, req, http.StatusOK)
 			b := p.Request.Authorities[0]
 			if deferred, err := state.ProducerInputDeferred(t.Context(), b.Scope, b.Policy); err != nil || !deferred {
@@ -94,9 +89,7 @@ func TestSignedInputDeferralDoesNotCancelAlreadyAdmittedWork(t *testing.T) {
 	state, server, _, _, _, _ := setupAppDomainTestServerWithDomains(t, "example.test")
 	r := activateTestProducer(t, server, "producer-alpha", "shadow")
 	a, _, found, err := state.GetActivePlatformArtifact(model.PlatformArtifactKindPolicySnapshot, platformproducer.Scope, "shadow")
-	if err != nil || !found {
-		t.Fatal(err)
-	}
+	testkit.Require(t, !(err != nil || !found), err)
 	at := time.Now().UTC().Add(-time.Second)
 	request := platformproducer.CaptureDeferralRequest{SchemaVersion: platformproducer.CaptureDeferralSchema, OperationID: "finite-alpha", RequestedAt: at, ExpiresAt: at.Add(20 * time.Minute), Authorities: []platformproducer.CaptureDeferralAuthority{{Scope: a.ScopeKey, Policy: model.PlatformPublicationPrecondition{ArtifactID: a.ID, ContentHash: a.ContentHash, ReleaseID: r.ID, FencingToken: r.FencingToken}}}}
 	digest, _ := request.Digest()
@@ -121,9 +114,7 @@ func TestSignedInputDeferralDoesNotCancelAlreadyAdmittedWork(t *testing.T) {
 		}
 		return platformIntentProjectionResponse{}, returned
 	})
-	if !errors.Is(err, returned) || called != 1 {
-		t.Fatal("prior capture did not really return", called, err)
-	}
+	testkit.Require(t, !(!errors.Is(err, returned) || called != 1), "prior capture did not really return", called, err)
 	server = NewServer(state, auth.New(state, ""), nil, ServerConfig{BundleSigningKey: server.bundleSigningKey, BundleSigningKeyID: server.bundleSigningKeyID})
 	if _, err := server.reconcilePlatformConfigurationWithCapture(t.Context(), func(context.Context, model.Principal) (platformIntentProjectionResponse, error) {
 		t.Fatal("restarted process bypassed persisted restriction")

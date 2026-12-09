@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/pgretire"
+	"fugue/internal/testkit"
 )
 
 func TestSourceRetirementEvidenceSurvivesDiagnosticPruning(t *testing.T) {
@@ -31,19 +32,13 @@ func TestSourceRetirementEvidenceSurvivesDiagnosticPruning(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := pruneOperationEvidenceTx(ctx, tx, model.OperationEvidence{
+	testkit.NoErr(t, pruneOperationEvidenceTx(ctx, tx, model.OperationEvidence{
 		TenantID: tenant, AppID: app, OperationID: operation, CollectedAt: now,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	}))
 	mustNoErr(t, tx.Commit())
 	got, err := s.ListOperationEvidence(model.OperationEvidenceFilter{PlatformAdmin: true, OperationID: operation})
-	if err != nil || len(got) != 2 {
-		t.Fatal("safety evidence was lost or ordinary diagnostics were retained", got, err)
-	}
+	testkit.Require(t, !(err != nil || len(got) != 2), "safety evidence was lost or ordinary diagnostics were retained", got, err)
 	for _, row := range got {
-		if row.Type != pgretire.IntentEvidence && row.Type != pgretire.VerifiedEvidence {
-			t.Fatalf("unexpected evidence type %s", row.Type)
-		}
+		testkit.Requiref(t, !(row.Type != pgretire.IntentEvidence && row.Type != pgretire.VerifiedEvidence), "unexpected evidence type %s", row.Type)
 	}
 }

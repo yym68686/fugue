@@ -16,6 +16,7 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestCellCertificateUsesExactSignedServingAssignmentWithoutLegacyCredential(t *testing.T) {
@@ -36,9 +37,7 @@ func TestCellCertificateUsesExactSignedServingAssignmentWithoutLegacyCredential(
 			}
 			certificateReads := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Query().Get("token") != "" || strings.HasPrefix(r.URL.Path, "/v1/edge/") {
-					t.Error("cell certificate request used legacy credentials")
-				}
+				testkit.Check(t, !(r.URL.Query().Get("token") != "" || strings.HasPrefix(r.URL.Path, "/v1/edge/")), "cell certificate request used legacy credentials")
 				switch r.URL.Path {
 				case "/v1/platform-state/consumers/identity":
 					json.NewEncoder(w).Encode(map[string]any{"token": "component", "expires_at": time.Now().Add(time.Minute), "component": "edge-worker", "node_id": "node-a", "scope_key": "authority-cell:cell-a", "authority_id": "cell-a", "consumer_id": "edge-worker:cell-a:node-a", "artifact_kinds": []string{"edge_route_bundle", "caddy_route_config"}})
@@ -92,15 +91,11 @@ func TestCellCertificateUsesExactSignedServingAssignmentWithoutLegacyCredential(
 			}
 			cert, err := s.fetchSharedCaddyTLSCertificate(context.Background(), host)
 			if scenario == "valid" {
-				if err != nil || cert == nil || cert.CertificatePEM != "synthetic-cert" || certificateReads != 1 {
-					t.Fatal("scoped certificate unavailable", err)
-				}
+				testkit.Require(t, !(err != nil || cert == nil || cert.CertificatePEM != "synthetic-cert" || certificateReads != 1), "scoped certificate unavailable", err)
 			} else if err == nil || cert != nil {
 				t.Fatal("invalid certificate authorization succeeded")
 			}
-			if rejectedBeforeCertificate(scenario) && certificateReads != 0 {
-				t.Fatal("unverified assignment requested private certificate")
-			}
+			testkit.Require(t, !(rejectedBeforeCertificate(scenario) && certificateReads != 0), "unverified assignment requested private certificate")
 		})
 	}
 }
@@ -111,9 +106,7 @@ func rejectedBeforeCertificate(scenario string) bool {
 
 func TestCellTLSWarmupDoesNotWriteLegacyDomainStatus(t *testing.T) {
 	admin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/load" {
-			t.Error("unexpected Caddy operation", r.Method, r.URL.Path)
-		}
+		testkit.Check(t, !(r.Method != http.MethodPost || r.URL.Path != "/load"), "unexpected Caddy operation", r.Method, r.URL.Path)
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer admin.Close()
@@ -138,7 +131,5 @@ func TestCellTLSWarmupDoesNotWriteLegacyDomainStatus(t *testing.T) {
 		t.Fatal("fixture does not exercise the former legacy reporting branch")
 	}
 	mustNoErr(t, s.applyCaddyConfig(context.Background(), bundle))
-	if writes != 0 || warmups != 1 {
-		t.Fatal("cell warmup wrote legacy domain state or skipped TLS probing", writes, warmups)
-	}
+	testkit.Require(t, !(writes != 0 || warmups != 1), "cell warmup wrote legacy domain state or skipped TLS probing", writes, warmups)
 }

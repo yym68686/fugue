@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestSummarizeKubePodFailureEvicted(t *testing.T) {
@@ -16,9 +17,7 @@ func TestSummarizeKubePodFailureEvicted(t *testing.T) {
 
 	got := summarizeKubePodFailure(pod)
 	want := "pod fugue-build-1 on node node-b failed: Evicted: The node was low on resource: ephemeral-storage."
-	if got != want {
-		t.Fatalf("unexpected summary:\nwant: %s\ngot:  %s", want, got)
-	}
+	testkit.Requiref(t, got == want, "unexpected summary:\nwant: %s\ngot:  %s", want, got)
 }
 
 func TestSummarizeKubePodFailureIgnoresCompletedInitContainers(t *testing.T) {
@@ -51,9 +50,7 @@ func TestSummarizeKubePodFailureIgnoresCompletedInitContainers(t *testing.T) {
 
 	got := summarizeKubePodFailure(pod)
 	want := "pod fugue-build-2 on node node-b container buildpacks failed: Error: exit_code=1"
-	if got != want {
-		t.Fatalf("unexpected summary:\nwant: %s\ngot:  %s", want, got)
-	}
+	testkit.Requiref(t, got == want, "unexpected summary:\nwant: %s\ngot:  %s", want, got)
 }
 
 func TestKubeJobFailedWithFailedCondition(t *testing.T) {
@@ -62,9 +59,7 @@ func TestKubeJobFailedWithFailedCondition(t *testing.T) {
 			{Type: "Failed", Status: "True", Reason: "BackoffLimitExceeded"},
 		},
 	}
-	if !kubeJobFailed(status) {
-		t.Fatal("expected job to be failed")
-	}
+	testkit.Require(t, kubeJobFailed(status), "expected job to be failed")
 }
 
 func TestRuntimeLogTargetUsesAppIDSelectorForAppComponent(t *testing.T) {
@@ -75,10 +70,6 @@ func TestRuntimeLogTargetUsesAppIDSelectorForAppComponent(t *testing.T) {
 	mustNoErr(t, err)
 
 	wantSelector := "app.kubernetes.io/managed-by=fugue,app.kubernetes.io/name=demo,fugue.pro/app-id=app_demo"
-	if selector != wantSelector {
-		t.Fatalf("expected selector %q, got %q", wantSelector, selector)
-	}
-	if containerName != "demo" {
-		t.Fatalf("expected container name %q, got %q", "demo", containerName)
-	}
+	testkit.Requiref(t, selector == wantSelector, "expected selector %q, got %q", wantSelector, selector)
+	testkit.Requiref(t, containerName == "demo", "expected container name %q, got %q", "demo", containerName)
 }

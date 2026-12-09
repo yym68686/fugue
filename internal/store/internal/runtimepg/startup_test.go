@@ -5,20 +5,17 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
 )
 
 func TestRuntimeStartupSeedsAndBackfillsInOneTransaction(t *testing.T) {
 	db, err := sql.Open("pgx", testpostgres.Database(t, "runtime-startup"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer db.Close()
 	ctx := t.Context()
 	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx, `DELETE FROM fugue_runtimes WHERE id = 'runtime_managed_shared'`); err != nil {
 		t.Fatal(err)
@@ -31,12 +28,8 @@ func TestRuntimeStartupSeedsAndBackfillsInOneTransaction(t *testing.T) {
 		VALUES ('legacy-machine', 'machine', 'agent', 'active', 'legacy-runtime', NOW(), NOW(), NOW())`); err != nil {
 		t.Fatal(err)
 	}
-	if err := EnsureManagedShared(ctx, tx); err != nil {
-		t.Fatal(err)
-	}
-	if err := BackfillMetadata(ctx, tx); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, EnsureManagedShared(ctx, tx))
+	testkit.NoErr(t, BackfillMetadata(ctx, tx))
 	var name, mode, labels string
 	if err := tx.QueryRowContext(ctx, `SELECT machine_name, access_mode, labels_json->>'managed'
 		FROM fugue_runtimes WHERE id = 'runtime_managed_shared'`).Scan(&name, &mode, &labels); err != nil || name != "managed-shared" || mode != model.RuntimeAccessModePlatformShared || labels != "true" {
@@ -47,9 +40,7 @@ func TestRuntimeStartupSeedsAndBackfillsInOneTransaction(t *testing.T) {
 		FROM fugue_runtimes WHERE id = 'legacy-runtime'`).Scan(&name, &mode, &seen); err != nil || name != "machine" || mode != "agent" || !seen {
 		t.Fatalf("legacy runtime: %s %s %t %v", name, mode, seen, err)
 	}
-	if err := tx.Rollback(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, tx.Rollback())
 	var exists bool
 	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM fugue_runtimes WHERE id = 'legacy-runtime')`).Scan(&exists); err != nil || exists {
 		t.Fatalf("legacy runtime escaped the startup transaction: %t %v", exists, err)

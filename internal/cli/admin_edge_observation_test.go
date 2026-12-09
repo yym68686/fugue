@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestEdgeNodeTextSeparatesInventoryAndSignedDNSExclusion(t *testing.T) {
@@ -34,21 +35,15 @@ func TestEdgeNodeTextSeparatesInventoryAndSignedDNSExclusion(t *testing.T) {
 		"recovery_last_attempt=" + formatTime(attempt),
 		"last_successful_capacity_sample_bytes_per_second=1050123",
 	} {
-		if !strings.Contains(output.String(), expected+"\n") {
-			t.Errorf("missing %q: %s", expected, &output)
-		}
+		testkit.Checkf(t, strings.Contains(output.String(), expected+"\n"), "missing %q: %s", expected, &output)
 	}
 	output.Reset()
 	mustNoErr(t, writeEdgeNodeTable(&output, []model.EdgeNode{node, {ID: "older-server"}}))
 	for _, expected := range []string{"GLOBAL_DNS_INTENT", "GLOBAL_DNS_SERVING_EVIDENCE", "excluded_across_full_transition", "not_evaluated"} {
-		if !strings.Contains(output.String(), expected) {
-			t.Errorf("missing %q: %s", expected, &output)
-		}
+		testkit.Checkf(t, strings.Contains(output.String(), expected), "missing %q: %s", expected, &output)
 	}
 	node.Observation.DNSAdmissionIntent.RecoveryLastSuccessAt = nil
 	output.Reset()
 	mustNoErr(t, writeEdgeNode(&output, node))
-	if strings.Contains(output.String(), "sample_bytes_per_second=") {
-		t.Fatal("untimestamped capacity value was presented as a sample")
-	}
+	testkit.Require(t, !strings.Contains(output.String(), "sample_bytes_per_second="), "untimestamped capacity value was presented as a sample")
 }

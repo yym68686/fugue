@@ -1,6 +1,7 @@
 package releaseguardian
 
 import (
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
@@ -64,9 +65,7 @@ func TestCandidateCanaryRequiresThreeCandidateBoundRouteSuccesses(t *testing.T) 
 	previous.RecordDigest, previous.WorkerSlot = current.CurrentRecordDigest, current.CurrentWorkerSlot
 	result, err := EvaluateCandidateCanary(candidate, current, candidateWorkerCohortFixture(t, candidate), routeSamples(candidate, now, true, true), routeSamples(previous, now, true, false), now, 30*time.Second, "candidate-canary-v1", candidateCanaryTestKey)
 	mustNoErr(t, err)
-	if result.RouteState != HealthHealthy || result.DependencyState != HealthHealthy || result.CandidateRecordDigest != candidate.RecordDigest || result.WorkerSlot != AuthoritySlotB {
-		t.Fatalf("candidate canary result is not exact: %+v", result)
-	}
+	testkit.Requiref(t, !(result.RouteState != HealthHealthy || result.DependencyState != HealthHealthy || result.CandidateRecordDigest != candidate.RecordDigest || result.WorkerSlot != AuthoritySlotB), "candidate canary result is not exact: %+v", result)
 	mustNoErr(t, result.Validate(now.Add(29*time.Second)))
 	publicKey, err := CandidateCanaryPublicKey(candidateCanaryTestKey)
 	mustNoErr(t, err)
@@ -108,9 +107,7 @@ func TestCandidateCanaryAttributesMissingRouteToCandidateWhenPreviousIsHealthy(t
 	previous.RecordDigest, previous.WorkerSlot = current.CurrentRecordDigest, current.CurrentWorkerSlot
 	result, err := EvaluateCandidateCanary(candidate, current, candidateWorkerCohortFixture(t, candidate), routeSamples(candidate, now, false, true), routeSamples(previous, now, true, false), now, 30*time.Second, "candidate-canary-v1", candidateCanaryTestKey)
 	mustNoErr(t, err)
-	if result.RouteState != HealthDegraded || result.DependencyState != HealthHealthy {
-		t.Fatalf("missing candidate route was misattributed: %+v", result)
-	}
+	testkit.Requiref(t, !(result.RouteState != HealthDegraded || result.DependencyState != HealthHealthy), "missing candidate route was misattributed: %+v", result)
 }
 
 func TestCandidateCanaryAttributesSharedOriginFailureToDependency(t *testing.T) {
@@ -119,9 +116,7 @@ func TestCandidateCanaryAttributesSharedOriginFailureToDependency(t *testing.T) 
 	previous.RecordDigest, previous.WorkerSlot = current.CurrentRecordDigest, current.CurrentWorkerSlot
 	result, err := EvaluateCandidateCanary(candidate, current, candidateWorkerCohortFixture(t, candidate), routeSamples(candidate, now, false, true), routeSamples(previous, now, false, false), now, 30*time.Second, "candidate-canary-v1", candidateCanaryTestKey)
 	mustNoErr(t, err)
-	if result.RouteState != HealthDegraded || result.DependencyState != HealthDegraded {
-		t.Fatalf("shared route failure was misattributed: %+v", result)
-	}
+	testkit.Requiref(t, !(result.RouteState != HealthDegraded || result.DependencyState != HealthDegraded), "shared route failure was misattributed: %+v", result)
 }
 
 func TestCandidateCanaryAllowsSignedRecoveryFromDegradedPreviousRoute(t *testing.T) {
@@ -131,9 +126,7 @@ func TestCandidateCanaryAllowsSignedRecoveryFromDegradedPreviousRoute(t *testing
 	previous.RecordDigest, previous.WorkerSlot = current.CurrentRecordDigest, current.CurrentWorkerSlot
 	result, err := EvaluateCandidateCanary(candidate, current, candidateWorkerCohortFixture(t, candidate), routeSamples(candidate, now, true, true), routeSamples(previous, now, false, false), now, 30*time.Second, "candidate-canary-v1", candidateCanaryTestKey)
 	mustNoErr(t, err)
-	if result.RouteState != HealthHealthy || result.DependencyState != HealthHealthy || !result.AllowDegradedPrevious || !result.DegradedPreviousRecovery {
-		t.Fatalf("authorized degraded previous recovery was not explicit: %+v", result)
-	}
+	testkit.Requiref(t, !(result.RouteState != HealthHealthy || result.DependencyState != HealthHealthy || !result.AllowDegradedPrevious || !result.DegradedPreviousRecovery), "authorized degraded previous recovery was not explicit: %+v", result)
 }
 
 func TestCandidateCanaryDoesNotRecoverDegradedPreviousWithoutAuthorization(t *testing.T) {
@@ -142,9 +135,7 @@ func TestCandidateCanaryDoesNotRecoverDegradedPreviousWithoutAuthorization(t *te
 	previous.RecordDigest, previous.WorkerSlot = current.CurrentRecordDigest, current.CurrentWorkerSlot
 	result, err := EvaluateCandidateCanary(candidate, current, candidateWorkerCohortFixture(t, candidate), routeSamples(candidate, now, true, true), routeSamples(previous, now, false, false), now, 30*time.Second, "candidate-canary-v1", candidateCanaryTestKey)
 	mustNoErr(t, err)
-	if result.RouteState != HealthDegraded || result.DependencyState != HealthDegraded || result.AllowDegradedPrevious || result.DegradedPreviousRecovery {
-		t.Fatalf("unauthorized degraded previous route was accepted: %+v", result)
-	}
+	testkit.Requiref(t, !(result.RouteState != HealthDegraded || result.DependencyState != HealthDegraded || result.AllowDegradedPrevious || result.DegradedPreviousRecovery), "unauthorized degraded previous route was accepted: %+v", result)
 }
 
 func TestCandidateCanaryRejectsCrossCandidateReplayAndStaleSamples(t *testing.T) {

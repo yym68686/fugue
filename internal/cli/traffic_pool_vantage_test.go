@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,9 +19,7 @@ func TestTrustedVantageSSHRequiresPinnedDirectHost(t *testing.T) {
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	trusted, err := trustedVantageSSH("remote-probe")
-	if err != nil || trusted.Hostname != "192.0.2.30" || !strings.Contains(trusted.KnownHosts, "ssh-ed25519") {
-		t.Fatalf("pinned host rejected: %+v %v", trusted, err)
-	}
+	testkit.Requiref(t, !(err != nil || trusted.Hostname != "192.0.2.30" || !strings.Contains(trusted.KnownHosts, "ssh-ed25519")), "pinned host rejected: %+v %v", trusted, err)
 	if _, err := trustedVantageSSH("-oProxyCommand=bad"); err == nil {
 		t.Fatal("SSH option injection accepted")
 	}

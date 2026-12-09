@@ -2,6 +2,7 @@ package edgegroupfront
 
 import (
 	"encoding/json"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"net"
@@ -16,17 +17,13 @@ func drainFixture(t *testing.T) (Config, WorkerDrainGrant, *Service) {
 	path := filepath.Join(t.TempDir(), "activation.json")
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	first, err := ApplyActivationCAS(path, activationRequest(ActivationOperationInit, 0, "a", "a", "bundle-a", 0), start.Add(-time.Minute))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	req := activationRequest(ActivationOperationPromote, 1, "a", "b", "bundle-b", 0)
 	// Fixtures for ordinary activation use one image digest; a drain needs
 	// two distinct physical transports pinned to different images.
 	req.WorkerImageDigest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	next, err := ApplyActivationCAS(path, req, start)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	cfg := Config{
 		ActiveSlotFile: path, EdgeGroupID: first.Current.GroupID, EdgeID: "fixture-node",
 		WorkerDrainGrantPath:   filepath.Join(filepath.Dir(path), "drain.json"),
@@ -47,12 +44,8 @@ func drainFixture(t *testing.T) (Config, WorkerDrainGrant, *Service) {
 func writeDrainFixture(t *testing.T, cfg Config, g WorkerDrainGrant) {
 	t.Helper()
 	b, err := json.Marshal(g)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(cfg.WorkerDrainGrantPath, b, 0600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
+	testkit.NoErr(t, os.WriteFile(cfg.WorkerDrainGrantPath, b, 0600))
 }
 
 func addDrainFixture(t *testing.T, s *Service, worker ActivationState, withUpstream bool) (*workerDrainConnection, net.Conn, net.Conn) {
@@ -81,72 +74,38 @@ func TestWorkerDrainClosesOnlyExactPreviousTransportAtDeadline(t *testing.T) {
 	reused.WorkerImageDigest = g.Serving.WorkerImageDigest
 	unrelated, _, _ := addDrainFixture(t, s, reused, true)
 	writeDrainFixture(t, cfg, g)
-	if err := s.reconcileWorkerDrain(cfg, g.Deadline.Add(-time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	if old.stopping || pending.stopping || s.workerDrainObservation.Remaining != 2 {
-		t.Fatal("closed or missed an old connection before deadline")
-	}
-	if err := s.reconcileWorkerDrain(cfg, g.Deadline); err != nil {
-		t.Fatal(err)
-	}
-	if old.stopping {
-		t.Fatal("stale health witness authorized a closure")
-	}
+	testkit.NoErr(t, s.reconcileWorkerDrain(cfg, g.Deadline.Add(-time.Second)))
+	testkit.Require(t, !(old.stopping || pending.stopping || s.workerDrainObservation.Remaining != 2), "closed or missed an old connection before deadline")
+	testkit.NoErr(t, s.reconcileWorkerDrain(cfg, g.Deadline))
+	testkit.Require(t, !old.stopping, "stale health witness authorized a closure")
 	g.HealthyAt = g.Deadline
 	writeDrainFixture(t, cfg, g)
-	if err := s.reconcileWorkerDrain(cfg, g.Deadline); err != nil {
-		t.Fatal(err)
-	}
-	if !old.stopping || !pending.stopping || promoted.stopping || unrelated.stopping {
-		t.Fatal("incorrect deadline target")
-	}
+	testkit.NoErr(t, s.reconcileWorkerDrain(cfg, g.Deadline))
+	testkit.Require(t, !(!old.stopping || !pending.stopping || promoted.stopping || unrelated.stopping), "incorrect deadline target")
 	for _, endpoint := range []net.Conn{client, backend} {
 		_ = endpoint.SetReadDeadline(time.Now().Add(time.Second))
 		if _, err := endpoint.Read(make([]byte, 1)); err != io.EOF {
 			t.Fatalf("endpoint not closed: %v", err)
 		}
 	}
-	if s.attachDrainUpstream(pending, nil) {
-		t.Fatal("in-flight old dial attached after closure")
-	}
-	if err := s.reconcileWorkerDrain(cfg, g.Deadline.Add(time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	if s.workerDrainObservation.Forced != 2 {
-		t.Fatal("counted a repeated command")
-	}
+	testkit.Require(t, !s.attachDrainUpstream(pending, nil), "in-flight old dial attached after closure")
+	testkit.NoErr(t, s.reconcileWorkerDrain(cfg, g.Deadline.Add(time.Second)))
+	testkit.Require(t, s.workerDrainObservation.Forced == 2, "counted a repeated command")
 	s.forgetDrainConnection(old)
 	s.forgetDrainConnection(pending)
-	if err := s.reconcileWorkerDrain(cfg, g.Deadline.Add(time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.reconcileWorkerDrain(cfg, g.Deadline.Add(3*time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	if s.workerDrainObservation.Outcome != "closed_at_deadline" {
-		t.Fatal("forced completion not attributed")
-	}
+	testkit.NoErr(t, s.reconcileWorkerDrain(cfg, g.Deadline.Add(time.Second)))
+	testkit.NoErr(t, s.reconcileWorkerDrain(cfg, g.Deadline.Add(3*time.Second)))
+	testkit.Require(t, s.workerDrainObservation.Outcome == "closed_at_deadline", "forced completion not attributed")
 }
 
 func TestWorkerDrainQuietCompletionAndRollbackFence(t *testing.T) {
 	cfg, g, s := drainFixture(t)
 	writeDrainFixture(t, cfg, g)
-	if err := s.reconcileWorkerDrain(cfg, g.Start); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.reconcileWorkerDrain(cfg, g.Start.Add(workerDrainQuiet-time.Nanosecond)); err != nil {
-		t.Fatal(err)
-	}
-	if s.workerDrainObservation.Outcome != "" {
-		t.Fatal("reported empty before quiet window")
-	}
-	if err := s.reconcileWorkerDrain(cfg, g.Start.Add(workerDrainQuiet)); err != nil {
-		t.Fatal(err)
-	}
-	if s.workerDrainObservation.Outcome != "drained_naturally" {
-		t.Fatal("did not finish naturally")
-	}
+	testkit.NoErr(t, s.reconcileWorkerDrain(cfg, g.Start))
+	testkit.NoErr(t, s.reconcileWorkerDrain(cfg, g.Start.Add(workerDrainQuiet-time.Nanosecond)))
+	testkit.Require(t, s.workerDrainObservation.Outcome == "", "reported empty before quiet window")
+	testkit.NoErr(t, s.reconcileWorkerDrain(cfg, g.Start.Add(workerDrainQuiet)))
+	testkit.Require(t, s.workerDrainObservation.Outcome == "drained_naturally", "did not finish naturally")
 
 	s = NewService(cfg, log.New(io.Discard, "", 0))
 	old, _, _ := addDrainFixture(t, s, g.Previous, true)

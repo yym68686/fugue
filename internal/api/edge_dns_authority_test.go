@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fugue/internal/testkit"
 	"io"
 	"net/http"
 	"strings"
@@ -20,16 +21,12 @@ func TestEdgeDNSAuthorityReadyUsesOneGroupScopedService(t *testing.T) {
 	server := &Server{controlPlaneNamespace: "fugue-system"}
 	server.edgeDNSAuthorityHTTPClient = &http.Client{Transport: edgeDNSAuthorityRoundTripper(func(request *http.Request) (*http.Response, error) {
 		want := "http://edge-control-jp.fugue-system.svc:8092/v1/authority/groups/edge-group-metro-jp/readyz"
-		if request.URL.String() != want || request.Method != http.MethodGet {
-			t.Fatalf("authority request = %s %s", request.Method, request.URL)
-		}
+		testkit.Requiref(t, !(request.URL.String() != want || request.Method != http.MethodGet), "authority request = %s %s", request.Method, request.URL)
 		body := `{"edge_group_id":"edge-group-metro-jp","status":"ready","ready":true,"inventory_sequence":7,"inventory_producer_nodes":2,"inventory_heartbeat_at":"2026-08-08T17:59:40Z","publication_sequence":9,"publication_decision":"published","bundle_generation":"edgegroupbundle_test","published_bundle_digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","bundle_valid_until":"2026-08-08T18:10:00Z","lkg_state":"current"}`
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
 	})}
 	groupID, nodes, err := server.edgeDNSAuthorityReady(context.Background(), "edge-control-jp", "edge-group-metro-jp", now)
-	if err != nil || groupID != "edge-group-metro-jp" || len(nodes) != 2 {
-		t.Fatalf("authority ready = %q %v, %v", groupID, nodes, err)
-	}
+	testkit.Requiref(t, !(err != nil || groupID != "edge-group-metro-jp" || len(nodes) != 2), "authority ready = %q %v, %v", groupID, nodes, err)
 }
 
 func TestEdgeDNSAuthorityReadyFailsClosed(t *testing.T) {

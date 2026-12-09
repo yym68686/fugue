@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestBillingPauseTargetsUseBalanceAndPaidPlacement(t *testing.T) {
@@ -30,9 +31,7 @@ func TestBillingPauseTargetsUseBalanceAndPaidPlacement(t *testing.T) {
 	}
 	snapshot.Apps = append(snapshot.Apps, model.App{ID: "positive-shared", TenantID: "positive", Spec: model.AppSpec{RuntimeID: "shared"}})
 	targets := snapshot.BillingPauseTargets()
-	if len(targets) != 2 || targets[0].ID != "shared" || targets[1].ID != "public" {
-		t.Fatalf("unexpected billing pause candidates: %+v", targets)
-	}
+	testkit.Requiref(t, !(len(targets) != 2 || targets[0].ID != "shared" || targets[1].ID != "public"), "unexpected billing pause candidates: %+v", targets)
 }
 
 func TestBillingPausePostgresManualResume(t *testing.T) {
@@ -57,9 +56,7 @@ func TestBillingPausePostgresManualResume(t *testing.T) {
 		t.Fatalf("preview changed ledger: %v, %v, %v", before, after, err)
 	}
 	targets := preview.BillingPauseTargets()
-	if len(targets) != 1 {
-		t.Fatalf("expected one eligible app, got %+v", targets)
-	}
+	testkit.Requiref(t, len(targets) == 1, "expected one eligible app, got %+v", targets)
 	target := targets[0]
 	if ok, err := s.BeginBillingPause(ctx, target, []string{"node"}); err != nil || !ok {
 		t.Fatalf("begin pause: %v %v", ok, err)
@@ -68,13 +65,9 @@ func TestBillingPausePostgresManualResume(t *testing.T) {
 		t.Fatalf("duplicate pause: %v %v", ok, err)
 	}
 	active, err := s.BillingPauseTargets(ctx)
-	if err != nil || len(active) != 1 || active[0].ID != app.ID || active[0].ProjectID != project.ID {
-		t.Fatalf("controller reconciliation targets: %+v %v", active, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(active) != 1 || active[0].ID != app.ID || active[0].ProjectID != project.ID), "controller reconciliation targets: %+v %v", active, err)
 	pausing, err := s.BillingWorkloadPauses(ctx, tenant.ID, project.ID, app.ID)
-	if err != nil || len(pausing) != 1 || pausing[0].Phase != model.BillingWorkloadPausing {
-		t.Fatalf("unverified pause should be visible as pausing: %+v %v", pausing, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(pausing) != 1 || pausing[0].Phase != model.BillingWorkloadPausing), "unverified pause should be visible as pausing: %+v %v", pausing, err)
 	if unrelated, err := s.BillingWorkloadPauses(ctx, tenant.ID, "another-project", app.ID); err != nil || len(unrelated) != 0 {
 		t.Fatalf("pause escaped its project: %+v %v", unrelated, err)
 	}
@@ -117,9 +110,7 @@ func TestBillingPausePostgresManualResume(t *testing.T) {
 		t.Fatalf("project isolation: %v", err)
 	}
 	pauses, err := s.BillingWorkloadPauses(ctx, tenant.ID, "", "")
-	if err != nil || len(pauses) != 1 || pauses[0].Phase != model.BillingWorkloadPaused {
-		t.Fatalf("top-up should keep verified pause: %+v %v", pauses, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(pauses) != 1 || pauses[0].Phase != model.BillingWorkloadPaused), "top-up should keep verified pause: %+v %v", pauses, err)
 	mustNoErr(t, s.ResumeBillingWorkload(ctx, tenant.ID, app.ID, actor))
 	if held, err := s.BillingWorkloadHeld(ctx, tenant.ID, app.ID); err != nil || held {
 		t.Fatalf("resumed episode still reported held: %v %v", held, err)
@@ -158,8 +149,6 @@ func TestBillingPauseSnapshotIncludesManagedPostgres(t *testing.T) {
 		snapshot, err := snapshotter(ctx, []string{tenant.ID})
 		mustNoErr(t, err)
 		targets := snapshot.BillingPauseTargets()
-		if len(targets) != 1 || targets[0].ID != service.ID || targets[0].Kind != model.BillingWorkloadPostgres {
-			t.Fatalf("expected a managed PostgreSQL pause candidate, got %+v", targets)
-		}
+		testkit.Requiref(t, !(len(targets) != 1 || targets[0].ID != service.ID || targets[0].Kind != model.BillingWorkloadPostgres), "expected a managed PostgreSQL pause candidate, got %+v", targets)
 	}
 }

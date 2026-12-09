@@ -2,6 +2,7 @@ package kubeauth
 
 import (
 	"encoding/json"
+	"fugue/internal/testkit"
 	"net/http"
 	"strings"
 	"testing"
@@ -35,12 +36,8 @@ func TestKubernetesObservationClassifiesWithoutObjectOrQueryValues(t *testing.T)
 		req, _ := http.NewRequest("GET", "https://control.invalid"+row.path, nil)
 		got := classifyRequest(req)
 		raw, _ := json.Marshal(got)
-		if strings.Contains(string(raw), "private-") {
-			t.Fatalf("observation leaked request values: %s", raw)
-		}
-		if got.Resource != row.resource || got.CacheMode != row.cache || got.SingleObject != row.single || got.Namespaced != row.namespaced || got.Watch != row.watch || got.LabelSelector != row.selector {
-			t.Fatalf("incorrect classification: %+v", got)
-		}
+		testkit.Requiref(t, !strings.Contains(string(raw), "private-"), "observation leaked request values: %s", raw)
+		testkit.Requiref(t, !(got.Resource != row.resource || got.CacheMode != row.cache || got.SingleObject != row.single || got.Namespaced != row.namespaced || got.Watch != row.watch || got.LabelSelector != row.selector), "incorrect classification: %+v", got)
 	}
 }
 

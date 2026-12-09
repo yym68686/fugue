@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestVerifiedAppDomainResolvesThroughHostnameAndRequestPath(t *testing.T) {
@@ -53,9 +54,7 @@ func TestVerifiedAppDomainResolvesThroughHostnameAndRequestPath(t *testing.T) {
 
 	found, err := s.GetAppByHostname("www.example.com")
 	mustNoErr(t, err)
-	if found.ID != app.ID {
-		t.Fatalf("expected app %s, got %s", app.ID, found.ID)
-	}
+	testkit.Requiref(t, found.ID == app.ID, "expected app %s, got %s", app.ID, found.ID)
 
 	pathApp, err := s.CreateAppWithRoute(tenant.ID, project.ID, "assets", "", app.Spec, model.AppRoute{
 		Hostname:    "www.example.com",
@@ -149,18 +148,10 @@ func TestPutVerifiedAppDomainDefaultsTLSPending(t *testing.T) {
 		RouteTarget: "d-123.dns.fugue.pro",
 	})
 	mustNoErr(t, err)
-	if domain.TLSStatus != model.AppDomainTLSStatusPending {
-		t.Fatalf("expected pending TLS status, got %+v", domain)
-	}
-	if domain.DNSStatus != model.AppDomainDNSStatusReady {
-		t.Fatalf("expected DNS status ready for a verified domain, got %+v", domain)
-	}
-	if domain.DNSRecordKind != model.AppDomainDNSRecordKindCNAME {
-		t.Fatalf("expected default DNS record kind cname, got %+v", domain)
-	}
-	if domain.TLSReadyAt != nil {
-		t.Fatalf("expected TLS ready timestamp to be empty, got %+v", domain)
-	}
+	testkit.Requiref(t, domain.TLSStatus == model.AppDomainTLSStatusPending, "expected pending TLS status, got %+v", domain)
+	testkit.Requiref(t, domain.DNSStatus == model.AppDomainDNSStatusReady, "expected DNS status ready for a verified domain, got %+v", domain)
+	testkit.Requiref(t, domain.DNSRecordKind == model.AppDomainDNSRecordKindCNAME, "expected default DNS record kind cname, got %+v", domain)
+	testkit.Requiref(t, domain.TLSReadyAt == nil, "expected TLS ready timestamp to be empty, got %+v", domain)
 }
 
 func TestPutAppDomainAllowsSubpathRouteOnSameHostname(t *testing.T) {
@@ -253,9 +244,7 @@ func TestRootAppRouteRejectsVerifiedAppDomainHostname(t *testing.T) {
 		PathPrefix:  "/",
 		ServicePort: 8000,
 	})
-	if !errors.Is(err, ErrConflict) {
-		t.Fatalf("expected ErrConflict for root app route on verified custom domain hostname, got %v", err)
-	}
+	testkit.Requiref(t, errors.Is(err, ErrConflict), "expected ErrConflict for root app route on verified custom domain hostname, got %v", err)
 
 	api, err := s.CreateAppWithRoute(tenant.ID, project.ID, "api", "", model.AppSpec{
 		Image:     "ghcr.io/example/api:latest",
@@ -276,9 +265,7 @@ func TestRootAppRouteRejectsVerifiedAppDomainHostname(t *testing.T) {
 		PathPrefix:  "/",
 		ServicePort: 8000,
 	})
-	if !errors.Is(err, ErrConflict) {
-		t.Fatalf("expected ErrConflict for updating root route onto verified custom domain hostname, got %v", err)
-	}
+	testkit.Requiref(t, errors.Is(err, ErrConflict), "expected ErrConflict for updating root route onto verified custom domain hostname, got %v", err)
 }
 
 func TestDeleteAppDomainReleasesEdgeTLSCertificate(t *testing.T) {

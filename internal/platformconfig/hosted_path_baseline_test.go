@@ -2,6 +2,7 @@ package platformconfig
 
 import (
 	"encoding/json"
+	"fugue/internal/testkit"
 	"reflect"
 	"testing"
 	"time"
@@ -77,23 +78,15 @@ func TestHostedPathBaselineStagesOnlyPriorShapeWithCurrentApplication(t *testing
 				facts, e = StageHostedOriginFacts(desired, stage, in, []string{host})
 			}
 			if test != "valid" && test != "stale_report_not_renewed" {
-				if e == nil {
-					t.Fatal("unsafe baseline accepted")
-				}
+				testkit.Require(t, e != nil, "unsafe baseline accepted")
 				return
 			}
-			if e != nil {
-				t.Fatal(e)
-			}
+			testkit.Require(t, e == nil, e)
 			root := stage.Routes[0]
 			last := facts.Origins[len(facts.Origins)-1]
-			if len(stage.Routes) != 1 || root.AppID != old.AppID || root.OriginRef != old.OriginRef || root.DeploymentGeneration != v.DeploymentGeneration || root.CacheNamespace != v.CacheNamespace || last.Ref != old.OriginRef || last.Status != in.Origins[0].Status || last.ObservedAt != w.ObservedAt || facts.IntentGeneration != stage.Generation || !reflect.DeepEqual(stage.DNS, base.DNS) {
-				t.Fatal("changed custody, application version or observed readiness")
-			}
+			testkit.Require(t, !(len(stage.Routes) != 1 || root.AppID != old.AppID || root.OriginRef != old.OriginRef || root.DeploymentGeneration != v.DeploymentGeneration || root.CacheNamespace != v.CacheNamespace || last.Ref != old.OriginRef || last.Status != in.Origins[0].Status || last.ObservedAt != w.ObservedAt || facts.IntentGeneration != stage.Generation || !reflect.DeepEqual(stage.DNS, base.DNS)), "changed custody, application version or observed readiness")
 			after, _ := json.Marshal([]any{base, desired, in})
-			if string(input) != string(after) {
-				t.Fatal("mutated saved intent or input")
-			}
+			testkit.Require(t, string(input) == string(after), "mutated saved intent or input")
 		})
 	}
 }

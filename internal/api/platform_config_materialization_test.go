@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestPlatformCaptureAndMaterializeWithoutHTTPRequest(t *testing.T) {
@@ -22,13 +23,9 @@ func TestPlatformCaptureAndMaterializeWithoutHTTPRequest(t *testing.T) {
 	}
 	projection, err := server.capturePlatformIntent(context.Background(), principal)
 	mustNoErr(t, err)
-	if projection.BusinessSnapshotRevision == "" || projection.MigrationReady {
-		t.Fatal("capture lost provenance or claimed promotion readiness")
-	}
+	testkit.Require(t, !(projection.BusinessSnapshotRevision == "" || projection.MigrationReady), "capture lost provenance or claimed promotion readiness")
 	_, err = platformconfig.Compile(platformconfig.CompileRequest{Intent: projection.Intent, Policy: projection.Policy, RuntimeSnapshot: projection.RuntimeSnapshot})
-	if err == nil || !strings.Contains(err.Error(), "insufficient route-ready and TLS-ready edges") {
-		t.Fatal("capture without DNS readiness became compilable", err)
-	}
+	testkit.Require(t, !(err == nil || !strings.Contains(err.Error(), "insufficient route-ready and TLS-ready edges")), "capture without DNS readiness became compilable", err)
 	// A complete fixed input exercises the persistence path independently of the
 	// fixture's deliberately unavailable runtime observations.
 	compiled, err := platformconfig.Compile(platformconfig.CompileRequest{
@@ -42,25 +39,17 @@ func TestPlatformCaptureAndMaterializeWithoutHTTPRequest(t *testing.T) {
 		t.Fatal("canceled materialization did not stop", err)
 	}
 	after, err := state.ListPlatformArtifacts(model.PlatformArtifactFilter{})
-	if err != nil || len(before) != len(after) {
-		t.Fatal("canceled workflow wrote artifacts", err)
-	}
+	testkit.Require(t, !(err != nil || len(before) != len(after)), "canceled workflow wrote artifacts", err)
 	// Recover a partial immutable write without generating another route identity.
 	partialInput := compiled.RouteArtifact
 	partialInput.CreatedByType, partialInput.CreatedByID = principal.ActorType, principal.ActorID
 	partial, _, err := state.EnsurePlatformArtifact(partialInput)
 	mustNoErr(t, err)
 	first, err := server.materializePlatformCompilation(context.Background(), compiled, principal, nil)
-	if err != nil || first.RouteArtifact.ID != partial.ID {
-		t.Fatal("partial compiler output was not recovered", err)
-	}
+	testkit.Require(t, !(err != nil || first.RouteArtifact.ID != partial.ID), "partial compiler output was not recovered", err)
 	replay, err := server.materializePlatformCompilation(context.Background(), compiled, principal, &platformConfigStoredInputs{Intent: first.IntentArtifact, Policy: first.PolicyArtifact})
-	if err != nil || replay.ReleaseArtifact.ID != first.ReleaseArtifact.ID || replay.RouteArtifact.ID != first.RouteArtifact.ID || replay.DNSArtifact.ID != first.DNSArtifact.ID || replay.TLSArtifact.ID != first.TLSArtifact.ID {
-		t.Fatal("fixed-input replay changed artifact identities", err)
-	}
-	if !reflect.DeepEqual(replay.IntentArtifact, first.IntentArtifact) || !reflect.DeepEqual(replay.PolicyArtifact, first.PolicyArtifact) {
-		t.Fatal("replay rewrote the original inputs")
-	}
+	testkit.Require(t, !(err != nil || replay.ReleaseArtifact.ID != first.ReleaseArtifact.ID || replay.RouteArtifact.ID != first.RouteArtifact.ID || replay.DNSArtifact.ID != first.DNSArtifact.ID || replay.TLSArtifact.ID != first.TLSArtifact.ID), "fixed-input replay changed artifact identities", err)
+	testkit.Require(t, !(!reflect.DeepEqual(replay.IntentArtifact, first.IntentArtifact) || !reflect.DeepEqual(replay.PolicyArtifact, first.PolicyArtifact)), "replay rewrote the original inputs")
 	for _, artifact := range []model.PlatformArtifact{replay.IntentArtifact, replay.PolicyArtifact, replay.RouteArtifact, replay.DNSArtifact, replay.TLSArtifact, replay.ReleaseArtifact} {
 		if artifact.Status != model.PlatformArtifactStatusValidated || state.VerifyPlatformArtifactIntegrity(artifact) != nil {
 			t.Fatal("materialized artifact is not validated and signed", artifact.ArtifactKind)
@@ -73,7 +62,5 @@ func TestPlatformCaptureAndMaterializeWithoutHTTPRequest(t *testing.T) {
 		t.Fatal("materialization broke the complete release set", result.Message)
 	}
 	messages, err := state.ListPlatformReleaseMessages(model.PlatformArtifactKindReleaseSet, first.ReleaseArtifact.ScopeKey, time.Time{}, 100)
-	if err != nil || len(messages) != 0 {
-		t.Fatal("compilation published a release", err)
-	}
+	testkit.Require(t, !(err != nil || len(messages) != 0), "compilation published a release", err)
 }

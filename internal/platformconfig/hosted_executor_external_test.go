@@ -13,26 +13,21 @@ import (
 	pc "fugue/internal/platformconfig"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/routeartifact"
+	"fugue/internal/testkit"
 )
 
 func TestExternalWithheldRouteTLSUsesExactWorkerAssignment(t *testing.T) {
 	s, p := pc.ExternalWithheldRosterFixtureForTest(t)
 	held := p.ExternalPath.Held[0]
 	draft, err := pc.Digest(p)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	img, err := routeartifact.FreezeHostedProgram(s, p, draft)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	const enrollment = "0123456789abcdef0123456789abcdef"
 	build := func(kind string, topology platformcontrol.ExpectedConsumerTopology) model.PlatformExpectedConsumerSet {
 		t.Helper()
 		set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: p.Base.ReleaseSetID, ArtifactReleaseID: p.Base.ReleaseID, ArtifactKind: kind, ScopeKey: "global", Generation: "v1", Revision: 1, PreparedAt: time.Now(), Topology: topology})
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		return set
 	}
 	nodes := []model.EdgeNode{{ID: held.EdgeID, EdgeGroupID: held.EdgeGroupID, PublicIPv4: held.Address}}
@@ -47,14 +42,10 @@ func TestExternalWithheldRouteTLSUsesExactWorkerAssignment(t *testing.T) {
 			a := model.PlatformConsumerAssignment{ScopeKey: "global", ReleaseChannel: "full", ReleaseSetID: p.Base.ReleaseSetID, ArtifactReleaseID: p.Base.ReleaseID, ArtifactID: spec.child, ArtifactKind: spec.kind, ContentHash: spec.hash, FencingToken: p.Base.FencingToken, ExpectedConsumerSetID: set.ID, Revision: set.Revision, ExpectedGeneration: set.ExpectedGeneration}
 			for _, phase := range []string{"prepare", "forward", "withdraw"} {
 				d, pin, err := routeartifact.AddressHostedPreparation(p, draft, img.Digest, img.Wire, phase, who, a, set)
-				if err != nil || pin == "" || !d.SelectedWorkerRequired || len(d.Parts) != 1 || d.Parts[0].Recipient.Node != held.EdgeID || d.Parts[0].Content.DNS != nil {
-					t.Fatalf("%s lost a required route/TLS part or gave the held Worker DNS: %+v, %v", phase, d, err)
-				}
+				testkit.Requiref(t, !(err != nil || pin == "" || !d.SelectedWorkerRequired || len(d.Parts) != 1 || d.Parts[0].Recipient.Node != held.EdgeID || d.Parts[0].Content.DNS != nil), "%s lost a required route/TLS part or gave the held Worker DNS: %+v, %v", phase, d, err)
 				wire, err := json.Marshal(d)
 				var decoded routeartifact.HostedDelivery
-				if err != nil || json.Unmarshal(wire, &decoded) != nil || decoded.SelectedWorkerRequired {
-					t.Fatalf("%s let a client control the selected physical Worker check", phase)
-				}
+				testkit.Requiref(t, !(err != nil || json.Unmarshal(wire, &decoded) != nil || decoded.SelectedWorkerRequired), "%s let a client control the selected physical Worker check", phase)
 			}
 			for _, bad := range []string{"unmarked", "ordinary optional", "group", "enrollment", "fence", "hold_address", "eligible", "missing"} {
 				t.Run(bad, func(t *testing.T) {
@@ -106,30 +97,20 @@ func TestHostedMembershipBaselinesSurviveIndependentParentRenewal(t *testing.T) 
 			t.Helper()
 			p.Schema = pc.HostedMembershipProposalSchema
 			d, e := pc.Digest(p)
-			if e != nil {
-				t.Fatal(e)
-			}
+			testkit.Require(t, e == nil, e)
 			im, e := routeartifact.FreezeHostedMembershipProgram(s, p, d)
-			if e != nil {
-				t.Fatal(e)
-			}
+			testkit.Require(t, e == nil, e)
 			same, e := routeartifact.FreezeHostedMembershipProgram(s, p, d)
-			if e != nil || !bytes.Equal(im.Wire, same.Wire) {
-				t.Fatal("nondeterministic member image", e)
-			}
+			testkit.Require(t, !(e != nil || !bytes.Equal(im.Wire, same.Wire)), "nondeterministic member image", e)
 			u, e := routeartifact.OpenHostedPhase(p, d, im.Digest, im.Wire, "forward")
-			if e != nil {
-				t.Fatal(e)
-			}
+			testkit.Require(t, e == nil, e)
 			if _, e := routeartifact.FreezeHostedProgram(s, p, d); e == nil {
 				t.Fatal("legacy encoder accepted a v2 draft")
 			}
 			old := p
 			old.Schema = pc.HostedProposalSchema
 			legacy, e := routeartifact.FreezeHostedProgram(s, old, d)
-			if e != nil {
-				t.Fatal(e)
-			}
+			testkit.Require(t, e == nil, e)
 			if _, e = routeartifact.OpenHostedPhase(p, d, legacy.Digest, legacy.Wire, "forward"); e == nil {
 				t.Fatal("missing promised baselines accepted")
 			}
@@ -142,27 +123,19 @@ func TestHostedMembershipBaselinesSurviveIndependentParentRenewal(t *testing.T) 
 		s.Authority.LKGID += "-next"
 		p.Base, p.Authority = s.Publication, s.Authority
 		two, next := bind(s, p)
-		if im.Digest == next.Digest {
-			t.Fatal("replayed old image digest on different parent")
-		}
+		testkit.Require(t, im.Digest != next.Digest, "replayed old image digest on different parent")
 		counts := map[string]int{}
 		for _, r := range one.Required() {
 			d := routeartifact.HostedDelivery{Host: p.Host, Parts: []routeartifact.HostedDeliveryPart{{Recipient: r}}}
 			x, y := one.MemberBaseline(d), two.MemberBaseline(d)
-			if x == "" || x != y {
-				t.Fatal("parent changed host baseline", r)
-			}
+			testkit.Require(t, !(x == "" || x != y), "parent changed host baseline", r)
 			counts[r.Kind]++
 			if r.Kind == model.PlatformArtifactKindCaddyRouteConfig {
 				want, e := pc.Digest(p.Before.Owner)
-				if e != nil || x != want {
-					t.Fatal("certificate owner pin differs")
-				}
+				testkit.Require(t, !(e != nil || x != want), "certificate owner pin differs")
 			}
 		}
-		if len(counts) != 3 {
-			t.Fatal("incomplete physical coverage", counts)
-		}
+		testkit.Require(t, len(counts) == 3, "incomplete physical coverage", counts)
 	}
 	t.Run("managed-four-paths", func(t *testing.T) {
 		pc.HostedFourPathFixtureForTest(t, func(s pc.HostedAddressSource, p pc.HostedScopeProposal) { run(t, s, p) })
@@ -191,22 +164,14 @@ func assertExternalHeldRecipients(t *testing.T, fixture func(*testing.T) (pc.Hos
 	t.Helper()
 	s, p := fixture(t)
 	digest, err := pc.Digest(p)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	img, err := routeartifact.FreezeHostedProgram(s, p, digest)
-	if err != nil || len(img.Wire) == 0 || img.Prepared == img.Forward {
-		t.Fatal("freeze", err)
-	}
+	testkit.Require(t, !(err != nil || len(img.Wire) == 0 || img.Prepared == img.Forward), "freeze", err)
 	prepared, forward, err := routeartifact.BuildHostedProgramUnits(s, p)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	for i, phase := range []routeartifact.HostedPhase{prepared, forward} {
 		parts, err := routeartifact.HostedRecipientInputs(p, phase)
-		if err != nil {
-			t.Fatal(i, err)
-		}
+		testkit.Require(t, err == nil, i, err)
 		dns, tls, routes := 0, 0, 0
 		for who, part := range parts {
 			switch {
@@ -221,9 +186,7 @@ func assertExternalHeldRecipients(t *testing.T, fixture func(*testing.T) (pc.Hos
 				}
 				for _, r := range part.DNS.Plan.Records {
 					for _, target := range r.Targets {
-						if target.Address == p.ExternalPath.Held[0].Address {
-							t.Fatal("DNS hold recovered without a release")
-						}
+						testkit.Require(t, target.Address != p.ExternalPath.Held[0].Address, "DNS hold recovered without a release")
 					}
 				}
 			case len(part.TLS) > 0:
@@ -238,31 +201,21 @@ func assertExternalHeldRecipients(t *testing.T, fixture func(*testing.T) (pc.Hos
 				}
 			}
 		}
-		if dns == 0 || tls != len(p.Physical) || routes != tls {
-			t.Fatal("missing physical recipients", dns, tls, routes)
-		}
+		testkit.Require(t, !(dns == 0 || tls != len(p.Physical) || routes != tls), "missing physical recipients", dns, tls, routes)
 	}
 }
 
 func TestStableFourPathProgramOnRefreshedRoster(t *testing.T) {
 	pc.HostedStableFourPathFixtureForTest(t, func(t *testing.T, s pc.HostedAddressSource, p pc.HostedScopeProposal) {
 		d, err := pc.Digest(p)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		img, err := routeartifact.FreezeHostedProgram(s, p, d)
-		if err != nil {
-			t.Fatal("freeze path-only program", err)
-		}
+		testkit.Require(t, err == nil, "freeze path-only program", err)
 		a, b, err := routeartifact.BuildHostedProgramUnits(s, p)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		for i, phase := range []routeartifact.HostedPhase{a, b} {
 			parts, err := routeartifact.HostedRecipientInputs(p, phase)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, err)
 			kinds := [3]int{}
 			for _, v := range parts {
 				switch {
@@ -283,85 +236,57 @@ func TestStableFourPathProgramOnRefreshedRoster(t *testing.T) {
 					}
 				}
 			}
-			if kinds[0] == 0 || kinds[1] != len(p.Physical) || kinds[2] != kinds[1] {
-				t.Fatal("incomplete delivery", kinds)
-			}
+			testkit.Require(t, !(kinds[0] == 0 || kinds[1] != len(p.Physical) || kinds[2] != kinds[1]), "incomplete delivery", kinds)
 		}
 		groups := map[string]model.EdgeRouteBundle{}
 		for _, n := range p.Physical {
 			g, e := routeartifact.MaterializeForGroup(*s.PriorRoute, n.EdgeGroupID)
-			if e != nil {
-				t.Fatal(e)
-			}
+			testkit.Require(t, e == nil, e)
 			groups[n.EdgeGroupID] = g
 		}
 		dns := s.Prior
 		for _, phase := range []string{"prepare", "forward", "withdraw"} {
 			v, e := routeartifact.ComposeHostedExecutorChange(groups, dns, p, phase, d, img.Digest, img.Wire)
-			if e != nil {
-				t.Fatal("execute", phase, e)
-			}
-			if !reflect.DeepEqual(v.DNS.Views, s.Prior.QueryViews) || !reflect.DeepEqual(v.DNS.Rules, s.Prior.Policy.DNSAnswerRules) {
-				t.Fatal("changed DNS", phase)
-			}
+			testkit.Require(t, e == nil, "execute", phase, e)
+			testkit.Require(t, !(!reflect.DeepEqual(v.DNS.Views, s.Prior.QueryViews) || !reflect.DeepEqual(v.DNS.Rules, s.Prior.Policy.DNSAnswerRules)), "changed DNS", phase)
 			for k, g := range v.Groups {
 				prior := groups[k]
 				foreign := func(rows []model.EdgeRouteBinding) []model.EdgeRouteBinding {
 					return slices.DeleteFunc(slices.Clone(rows), func(row model.EdgeRouteBinding) bool { return row.Hostname == p.Host })
 				}
-				if len(foreign(prior.Routes)) == 0 || !reflect.DeepEqual(foreign(prior.Routes), foreign(g.Routes)) || !reflect.DeepEqual(prior.TLSAllowlist, g.TLSAllowlist) {
-					t.Fatal("lost independent route or certificate", phase)
-				}
+				testkit.Require(t, !(len(foreign(prior.Routes)) == 0 || !reflect.DeepEqual(foreign(prior.Routes), foreign(g.Routes)) || !reflect.DeepEqual(prior.TLSAllowlist, g.TLSAllowlist)), "lost independent route or certificate", phase)
 				groups[k] = model.EdgeRouteBundle{EdgeGroupID: k, Routes: g.Routes, TLSAllowlist: g.TLSAllowlist, CachePolicies: g.CachePolicies}
 			}
 			dns.ReadinessPlan, dns.QueryViews, dns.Policy.DNSAnswerRules = &v.DNS.Plan, v.DNS.Views, v.DNS.Rules
 		}
-		if !reflect.DeepEqual(dns.ReadinessPlan, s.Prior.ReadinessPlan) {
-			t.Fatal("withdraw did not restore selected readiness")
-		}
+		testkit.Require(t, reflect.DeepEqual(dns.ReadinessPlan, s.Prior.ReadinessPlan), "withdraw did not restore selected readiness")
 	})
 }
 
 func TestCompilerToHostProgramIncludesEveryPhysicalIngressWithoutDNSReadmission(t *testing.T) {
 	pc.HostedTransitionFixtureForTest(t, true, func(s pc.HostedAddressSource, p pc.HostedScopeProposal) {
 		a, b, err := routeartifact.HostedProgramDigests(s, p)
-		if err != nil || a == "" || b == "" || a == b {
-			t.Fatal("host phases indistinguishable", err)
-		}
+		testkit.Require(t, !(err != nil || a == "" || b == "" || a == b), "host phases indistinguishable", err)
 		wire, err := json.Marshal(p)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		var stored pc.HostedScopeProposal
-		if err = json.Unmarshal(wire, &stored); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, json.Unmarshal(wire, &stored))
 		x, y, err := routeartifact.HostedProgramDigests(s, stored)
-		if err != nil || x != a || y != b {
-			t.Fatal("stored draft no longer binds the same reversible phases", err)
-		}
+		testkit.Require(t, !(err != nil || x != a || y != b), "stored draft no longer binds the same reversible phases", err)
 		prepared, forward, e := routeartifact.BuildHostedProgram(s, p)
-		if e != nil {
-			t.Fatal(e)
-		}
+		testkit.Require(t, e == nil, e)
 		for _, n := range p.Physical {
 			v, ok := forward.Groups[n.EdgeGroupID]
-			if !ok || !reflect.DeepEqual(v.TLSAllowlist, prepared.Groups[n.EdgeGroupID].TLSAllowlist) {
-				t.Fatal("held ingress or its original TLS identity was lost")
-			}
+			testkit.Require(t, !(!ok || !reflect.DeepEqual(v.TLSAllowlist, prepared.Groups[n.EdgeGroupID].TLSAllowlist)), "held ingress or its original TLS identity was lost")
 			paths := map[string]string{}
 			for _, r := range v.Routes {
 				if r.Hostname == p.Host {
 					paths[r.PathPrefix] = r.AppID
 				}
 			}
-			if len(paths) != len(p.After.Routes) {
-				t.Fatal("incomplete routing for a physical ingress")
-			}
+			testkit.Require(t, len(paths) == len(p.After.Routes), "incomplete routing for a physical ingress")
 		}
-		if !reflect.DeepEqual(prepared.DNS.Views, forward.DNS.Views) {
-			t.Fatal("path edit changed eligible DNS views")
-		}
+		testkit.Require(t, reflect.DeepEqual(prepared.DNS.Views, forward.DNS.Views), "path edit changed eligible DNS views")
 		q := p
 		q.Authority.LKGID += "different-source"
 		if _, _, e := routeartifact.BuildHostedProgram(s, q); e == nil {
@@ -387,20 +312,14 @@ func TestCompilerToHostProgramIncludesEveryPhysicalIngressWithoutDNSReadmission(
 func TestHostImageComposesOnNewestPeerSelectionAndRejectsDrift(t *testing.T) {
 	pc.HostedFourPathFixtureForTest(t, func(s pc.HostedAddressSource, p pc.HostedScopeProposal) {
 		draft, e := pc.Digest(p)
-		if e != nil {
-			t.Fatal(e)
-		}
+		testkit.Require(t, e == nil, e)
 		im, e := routeartifact.FreezeHostedProgram(s, p, draft)
-		if e != nil {
-			t.Fatal(e)
-		}
+		testkit.Require(t, e == nil, e)
 		groups := map[string]model.EdgeRouteBundle{}
 		for _, member := range p.Physical {
 			group := member.EdgeGroupID
 			g, e := routeartifact.MaterializeForGroup(*s.PriorRoute, group)
-			if e != nil {
-				t.Fatal(e)
-			}
+			testkit.Require(t, e == nil, e)
 			groups[group] = g
 		}
 		dns := s.Prior
@@ -410,18 +329,14 @@ func TestHostImageComposesOnNewestPeerSelectionAndRejectsDrift(t *testing.T) {
 		stage := func(name string) {
 			t.Helper()
 			next, e := apply(name)
-			if e != nil {
-				t.Fatal(name, e)
-			}
+			testkit.Require(t, e == nil, name, e)
 			for group, c := range next.Groups {
 				groups[group] = model.EdgeRouteBundle{EdgeGroupID: group, Routes: c.Routes, CachePolicies: c.CachePolicies, TLSAllowlist: c.TLSAllowlist}
 			}
 			dns.ReadinessPlan, dns.QueryViews, dns.Policy.DNSAnswerRules = &next.DNS.Plan, next.DNS.Views, next.DNS.Rules
 		}
 		stage("prepare")
-		if len(p.After.Routes) != 4 {
-			t.Fatal("fixture lost the four paths")
-		}
+		testkit.Require(t, len(p.After.Routes) == 4, "fixture lost the four paths")
 		const host = "independent.example.test"
 		expected := map[string]model.EdgeRouteBinding{}
 		owner := model.EdgeTLSAllowlistEntry{Hostname: host, TenantID: p.Before.Owner.TenantID, AppID: p.Before.Owner.AppID, Status: "verified"}
@@ -436,26 +351,16 @@ func TestHostImageComposesOnNewestPeerSelectionAndRejectsDrift(t *testing.T) {
 			Policy:          pc.PolicySnapshot{Generation: "peer-policy", MaxStaleSeconds: 120, TrafficConstraints: []pc.TrafficPolicyConstraint{rule}},
 			RuntimeSnapshot: pc.RuntimeSnapshot{CapturedAt: &now, Releases: []pc.ReleaseObservation{fact}, TLSDomains: []pc.TLSDomainObservation{certFact}},
 		})
-		if e != nil {
-			t.Fatal("independent B compiler", e)
-		}
+		testkit.Require(t, e == nil, "independent B compiler", e)
 		for group, g := range groups {
 			b, e := routeartifact.MaterializeForGroup(peer.RouteArtifact, group)
-			if e != nil || len(b.Routes) != 1 {
-				t.Fatal(e)
-			}
+			testkit.Require(t, !(e != nil || len(b.Routes) != 1), e)
 			row := b.Routes[0]
-			if len(row.Upstreams) != 1 || row.Upstreams[0].ReleaseID != fact.ID {
-				t.Fatal("B release missing")
-			}
+			testkit.Require(t, !(len(row.Upstreams) != 1 || row.Upstreams[0].ReleaseID != fact.ID), "B release missing")
 			i := slices.IndexFunc(g.Routes, func(r model.EdgeRouteBinding) bool { return r.Hostname == host })
-			if i < 0 || len(g.Routes[i].Upstreams) != 1 || g.Routes[i].Upstreams[0].ReleaseID != "host-stable-v1" {
-				t.Fatal("missing B predecessor")
-			}
+			testkit.Require(t, !(i < 0 || len(g.Routes[i].Upstreams) != 1 || g.Routes[i].Upstreams[0].ReleaseID != "host-stable-v1"), "missing B predecessor")
 			g.Routes[i] = row
-			if len(b.TLSAllowlist) != 1 || b.TLSAllowlist[0] != owner {
-				t.Fatal("independent B certificate not verified")
-			}
+			testkit.Require(t, !(len(b.TLSAllowlist) != 1 || b.TLSAllowlist[0] != owner), "independent B certificate not verified")
 			g.TLSAllowlist = append(g.TLSAllowlist, b.TLSAllowlist[0])
 			groups[group] = g
 			expected[group] = row
@@ -463,9 +368,7 @@ func TestHostImageComposesOnNewestPeerSelectionAndRejectsDrift(t *testing.T) {
 		// The later DNS publication is static on purpose: its wire identity
 		// and TTL must survive without becoming A's health prerequisite.
 		i := slices.IndexFunc(dns.Records, func(r pc.DNSIntent) bool { return r.Hostname == host && r.Type == "A" })
-		if i < 0 || dns.Records[i].TTL != 90 {
-			t.Fatal("missing B wire predecessor")
-		}
+		testkit.Require(t, !(i < 0 || dns.Records[i].TTL != 90), "missing B wire predecessor")
 		rr := dns.Records[i]
 		rr.TTL = 300
 		dns.Records = slices.Clone(dns.Records)
@@ -474,9 +377,7 @@ func TestHostImageComposesOnNewestPeerSelectionAndRejectsDrift(t *testing.T) {
 		for i, v := range dns.QueryViews {
 			if host == v.Zone || strings.HasSuffix(host, "."+v.Zone) {
 				j := slices.IndexFunc(v.Records, func(r model.EdgeDNSRecord) bool { return r.Name == host && r.Type == rr.Type })
-				if j < 0 {
-					t.Fatal("missing B selector")
-				}
+				testkit.Require(t, j >= 0, "missing B selector")
 				dns.QueryViews[i].Records = slices.Clone(v.Records)
 				dns.QueryViews[i].Records[j].TTL = rr.TTL
 			}
@@ -488,16 +389,12 @@ func TestHostImageComposesOnNewestPeerSelectionAndRejectsDrift(t *testing.T) {
 				if r.Hostname == p.Host {
 					count++
 					if r.AppID == owner.AppID {
-						if len(r.Upstreams) != 1 || r.Upstreams[0].ReleaseID != "host-stable-v1" {
-							t.Fatal("A followed B release")
-						}
+						testkit.Require(t, !(len(r.Upstreams) != 1 || r.Upstreams[0].ReleaseID != "host-stable-v1"), "A followed B release")
 						shared++
 					}
 				}
 			}
-			if count != 4 || shared == 0 || !slices.ContainsFunc(g.Routes, func(r model.EdgeRouteBinding) bool { return reflect.DeepEqual(r, expected[group]) }) {
-				t.Fatal("four paths and independent release not simultaneous")
-			}
+			testkit.Require(t, !(count != 4 || shared == 0 || !slices.ContainsFunc(g.Routes, func(r model.EdgeRouteBinding) bool { return reflect.DeepEqual(r, expected[group]) })), "four paths and independent release not simultaneous")
 		}
 		stage("withdraw")
 		for group, g := range groups {
@@ -505,25 +402,17 @@ func TestHostImageComposesOnNewestPeerSelectionAndRejectsDrift(t *testing.T) {
 			for _, r := range g.Routes {
 				if r.Hostname == host {
 					n++
-					if !reflect.DeepEqual(r, expected[group]) {
-						t.Fatal("changed B's release")
-					}
+					testkit.Require(t, reflect.DeepEqual(r, expected[group]), "changed B's release")
 				}
 			}
-			if n != 1 || !slices.Contains(g.TLSAllowlist, owner) {
-				t.Fatal("lost peer")
-			}
+			testkit.Require(t, !(n != 1 || !slices.Contains(g.TLSAllowlist, owner)), "lost peer")
 		}
-		if !reflect.DeepEqual(rr, dns.Records[i]) {
-			t.Fatal("lost B address/TTL")
-		}
+		testkit.Require(t, reflect.DeepEqual(rr, dns.Records[i]), "lost B address/TTL")
 		for _, v := range dns.QueryViews {
 			if host == v.Zone || strings.HasSuffix(host, "."+v.Zone) {
-				if !slices.ContainsFunc(v.Records, func(r model.EdgeDNSRecord) bool {
+				testkit.Require(t, slices.ContainsFunc(v.Records, func(r model.EdgeDNSRecord) bool {
 					return r.Name == host && r.TTL == 300 && slices.Equal(r.Values, rr.Values)
-				}) {
-					t.Fatal("lost peer DNS selector")
-				}
+				}), "lost peer DNS selector")
 			}
 		}
 		if _, e := apply("withdraw"); e == nil {

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestNonDeploymentOperationFailurePreservesTerminalEvidence(t *testing.T) {
@@ -31,9 +32,7 @@ func TestNonDeploymentOperationFailurePreservesTerminalEvidence(t *testing.T) {
 			cli := newCLI(&stdout, &stderr)
 			_, err = cli.waitForOperations(client, []model.Operation{{ID: "op_recovery", Status: "running"}})
 			var failure *operationCommandFailure
-			if !errors.As(err, &failure) {
-				t.Fatalf("lost operation failure: %T %v", err, err)
-			}
+			testkit.Requiref(t, errors.As(err, &failure), "lost operation failure: %T %v", err, err)
 			cli.renderCommandError(fmt.Errorf("move project: %w", err))
 			var payload struct {
 				Outcome     string                 `json:"outcome"`
@@ -41,18 +40,12 @@ func TestNonDeploymentOperationFailurePreservesTerminalEvidence(t *testing.T) {
 				NextActions []string               `json:"next_actions"`
 			}
 			mustNoErr(t, json.Unmarshal(stdout.Bytes(), &payload))
-			if payload.Outcome != "failed" || payload.Operation.ID != "op_recovery" || payload.Operation.Status != status || payload.Operation.Type != "database-recover" {
-				t.Fatalf("incorrect terminal result: %+v", payload)
-			}
-			if !strings.Contains(payload.Operation.ErrorMessage, "available_bytes=100") || !strings.Contains(payload.Operation.ErrorMessage, "nodeupdate_demo") || len(payload.NextActions) != 2 {
-				t.Fatalf("lost evidence or next action: %+v", payload)
-			}
+			testkit.Requiref(t, !(payload.Outcome != "failed" || payload.Operation.ID != "op_recovery" || payload.Operation.Status != status || payload.Operation.Type != "database-recover"), "incorrect terminal result: %+v", payload)
+			testkit.Requiref(t, !(!strings.Contains(payload.Operation.ErrorMessage, "available_bytes=100") || !strings.Contains(payload.Operation.ErrorMessage, "nodeupdate_demo") || len(payload.NextActions) != 2), "lost evidence or next action: %+v", payload)
 			if strings.Contains(stdout.String(), "private-value") || strings.Contains(err.Error(), "private-value") || strings.Contains(stdout.String(), "Deployment failed") {
 				t.Fatalf("secret or generic deployment message leaked: %s", stdout.String())
 			}
-			if ExitCodeForError(err) != ExitCodeSystemFault {
-				t.Fatalf("wrong exit code: %v", err)
-			}
+			testkit.Requiref(t, ExitCodeForError(err) == ExitCodeSystemFault, "wrong exit code: %v", err)
 		})
 	}
 }
@@ -62,14 +55,10 @@ func TestDeploymentFailureKeepsStructuredDeploymentResult(t *testing.T) {
 	cli.deployment = &deploymentCommandState{}
 	err := cli.operationFailure(nil, model.Operation{ID: "op_deploy", Type: model.OperationTypeDeploy, Status: "failed"})
 	var deployment *deploymentResultError
-	if !errors.As(err, &deployment) {
-		t.Fatalf("deployment result changed: %T", err)
-	}
+	testkit.Requiref(t, errors.As(err, &deployment), "deployment result changed: %T", err)
 }
 
 func TestOperationFailureDoesNotInventMissingEvidence(t *testing.T) {
 	err := newOperationCommandFailure(model.Operation{ID: "op_unknown", Type: "database-recover", Status: "failed"})
-	if err.Operation.ErrorMessage != "" || !strings.Contains(err.Error(), "no failure reason was returned") {
-		t.Fatal(err)
-	}
+	testkit.Require(t, !(err.Operation.ErrorMessage != "" || !strings.Contains(err.Error(), "no failure reason was returned")), err)
 }

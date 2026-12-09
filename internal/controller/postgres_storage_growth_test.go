@@ -21,6 +21,7 @@ import (
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/store"
 
+	"fugue/internal/testkit"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -76,16 +77,12 @@ func TestStorageGrowthOnlyMutatesCapacityAndPreservesLegacyAffinity(t *testing.T
 					}
 					if r.Method == http.MethodPatch {
 						clusterPatches++
-						if r.Header.Get("Content-Type") != "application/json-patch+json" {
-							t.Error("not a guarded JSON patch")
-						}
+						testkit.Check(t, r.Header.Get("Content-Type") == "application/json-patch+json", "not a guarded JSON patch")
 						var patch []map[string]any
 						if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
 							t.Error(err)
 						}
-						if len(patch) != 4 || patch[0]["path"] != "/metadata/uid" || patch[1]["path"] != "/metadata/resourceVersion" || patch[2]["path"] != "/spec/storage/size" || patch[3]["path"] != "/spec/storage/size" || patch[3]["op"] != "replace" {
-							t.Errorf("unexpected patch: %+v", patch)
-						}
+						testkit.Checkf(t, !(len(patch) != 4 || patch[0]["path"] != "/metadata/uid" || patch[1]["path"] != "/metadata/resourceVersion" || patch[2]["path"] != "/spec/storage/size" || patch[3]["path"] != "/spec/storage/size" || patch[3]["op"] != "replace"), "unexpected patch: %+v", patch)
 						if scenario == "cluster-conflict" {
 							http.Error(w, "conflict", 409)
 							return
@@ -144,43 +141,23 @@ func TestStorageGrowthOnlyMutatesCapacityAndPreservesLegacyAffinity(t *testing.T
 			}}
 			err = svc.executeManagedDatabaseLocalizeOperation(context.Background(), op, app)
 			success := scenario == "growth" || scenario == "partial-retry"
-			if (err == nil) != success {
-				t.Fatalf("success=%t err=%v", success, err)
-			}
-			if scenario == "sql-unavailable" && (pvcPatches != 0 || clusterPatches != 0) {
-				t.Fatal("mutation before healthy baseline")
-			}
-			if scenario == "partial-retry" && pvcPatches != 0 {
-				t.Fatal("already enlarged PVC was patched again")
-			}
-			if scenario != "affinity-changed" && !reflect.DeepEqual(cluster["spec"].(map[string]any)["affinity"], affinity) {
-				t.Fatal("affinity changed")
-			}
+			testkit.Requiref(t, (err == nil) == success, "success=%t err=%v", success, err)
+			testkit.Require(t, !(scenario == "sql-unavailable" && (pvcPatches != 0 || clusterPatches != 0)), "mutation before healthy baseline")
+			testkit.Require(t, !(scenario == "partial-retry" && pvcPatches != 0), "already enlarged PVC was patched again")
+			testkit.Require(t, !(scenario != "affinity-changed" && !reflect.DeepEqual(cluster["spec"].(map[string]any)["affinity"], affinity)), "affinity changed")
 			if success {
 				completed, err := state.GetOperation(op.ID)
-				if err != nil || completed.Status != model.OperationStatusCompleted {
-					t.Fatalf("completion=%+v err=%v", completed, err)
-				}
+				testkit.Requiref(t, !(err != nil || completed.Status != model.OperationStatusCompleted), "completion=%+v err=%v", completed, err)
 				updated, getErr := state.GetApp(app.ID)
-				if getErr != nil {
-					t.Fatal(getErr)
-				}
+				testkit.Require(t, getErr == nil, getErr)
 				actual := store.OwnedManagedPostgresSpec(updated)
-				if actual == nil || actual.StorageSize != "10Gi" || actual.PrimaryNodeName != "worker" {
-					t.Fatalf("lost size/pin: %+v", actual)
-				}
+				testkit.Requiref(t, !(actual == nil || actual.StorageSize != "10Gi" || actual.PrimaryNodeName != "worker"), "lost size/pin: %+v", actual)
 			}
 			if scenario == "pod-replaced" || scenario == "postmaster-restarted" {
 				persisted, baselineErr := svc.storageGrowthBaseline(op, app, ns, postgresStorageWitness{PodUID: "new", ClusterUID: "new"})
-				if baselineErr != nil {
-					t.Fatal(baselineErr)
-				}
-				if persisted.PodUID != "pod-original" {
-					t.Fatal("retry replaced original continuity evidence")
-				}
-				if !strings.Contains(err.Error(), "continuity") {
-					t.Fatalf("missing continuity error: %v", err)
-				}
+				testkit.Require(t, baselineErr == nil, baselineErr)
+				testkit.Require(t, persisted.PodUID == "pod-original", "retry replaced original continuity evidence")
+				testkit.Requiref(t, strings.Contains(err.Error(), "continuity"), "missing continuity error: %v", err)
 			}
 		})
 	}
@@ -194,9 +171,7 @@ func TestStorageGrowthSQLWitnessWithLocalPostgres(t *testing.T) {
 		t.Skip("requires disposable loopback PostgreSQL")
 	}
 	parsed, err := url.Parse(address)
-	if err != nil || parsed.Hostname() != "127.0.0.1" || !strings.Contains(parsed.Path, "fugue_test") {
-		t.Fatal("requires disposable loopback fugue_test database")
-	}
+	testkit.Require(t, !(err != nil || parsed.Hostname() != "127.0.0.1" || !strings.Contains(parsed.Path, "fugue_test")), "requires disposable loopback fugue_test database")
 	readOnly := false
 	svc := &Service{postgresPrimarySQLConnect: func(ctx context.Context, _ string) (postgreswitness.Connection, error) {
 		conn, err := pgx.Connect(ctx, address)
@@ -212,13 +187,9 @@ func TestStorageGrowthSQLWitnessWithLocalPostgres(t *testing.T) {
 		return conn, nil
 	}}
 	first, err := svc.storageGrowthSQLWitness(context.Background(), "ignored", "127.0.0.1", model.AppPostgresSpec{})
-	if err != nil || first == "" {
-		t.Fatalf("SQL witness %q: %v", first, err)
-	}
+	testkit.Requiref(t, !(err != nil || first == ""), "SQL witness %q: %v", first, err)
 	second, err := svc.storageGrowthSQLWitness(context.Background(), "ignored", "127.0.0.1", model.AppPostgresSpec{})
-	if err != nil || second != first {
-		t.Fatalf("unstable postmaster witness %q %q: %v", first, second, err)
-	}
+	testkit.Requiref(t, !(err != nil || second != first), "unstable postmaster witness %q %q: %v", first, second, err)
 	readOnly = true
 	if _, err = svc.storageGrowthSQLWitness(context.Background(), "ignored", "127.0.0.1", model.AppPostgresSpec{}); err == nil || !strings.Contains(err.Error(), "transaction_read_only") {
 		t.Fatalf("read-only primary accepted: %v", err)

@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/managedssh"
 
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -69,9 +70,7 @@ func TestPrepareOnlyRetriesBoundedTransientFailures(t *testing.T) {
 				calls++
 				return nil, runtimeCheckFailure("bound_before", tc.err)
 			})
-			if result != nil || calls != tc.calls || managedssh.RuntimeFailureReason(err) != "bound_before:"+tc.reason {
-				t.Fatalf("preparation calls=%d, result=%v error=%v", calls, result, err)
-			}
+			testkit.Requiref(t, !(result != nil || calls != tc.calls || managedssh.RuntimeFailureReason(err) != "bound_before:"+tc.reason), "preparation calls=%d, result=%v error=%v", calls, result, err)
 		})
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"fugue/internal/platformproducer"
 	"fugue/internal/platformsafety"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 )
 
 func dnsProducerServer(t *testing.T) (*Server, *sql.DB, platformproducer.Policy, platformPublicationFixture) {
@@ -32,9 +33,7 @@ func dnsProducerServer(t *testing.T) (*Server, *sql.DB, platformproducer.Policy,
 			compiled = input
 		}
 	}
-	if compiled.Lineage.InputSnapshotDigest == "" {
-		t.Fatal("actual normalized global compiler input missing")
-	}
+	testkit.Require(t, compiled.Lineage.InputSnapshotDigest != "", "actual normalized global compiler input missing")
 	state := platformPublicationFixture{}
 	add := func(r model.PlatformArtifactRelease) {
 		state.releases = append(state.releases, r)
@@ -88,9 +87,7 @@ func TestDNSProducerWarmsOnlyExactPersistedOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	parent, _, found, err := s.store.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, policy.TargetScope, "shadow")
-	if err != nil || !found {
-		t.Fatal("missing fixture shadow", err)
-	}
+	testkit.Require(t, !(err != nil || !found), "missing fixture shadow", err)
 	child, err := s.consumerAssignmentChild(parent, model.PlatformArtifactKindDNSAnswerBundle)
 	mustNoErr(t, err)
 	policy.Generation = model.NewID("warm-dns-producer") // A fresh cache key for this validation.

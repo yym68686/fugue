@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 )
 
@@ -23,15 +24,9 @@ func TestResolveCompanionLauncherOverrideUsesSiblingLauncher(t *testing.T) {
 		[]string{"sh", "-lc", "run-service --port 8080"},
 		[]string{"--graceful"},
 	)
-	if !ok {
-		t.Fatal("expected companion launcher override")
-	}
-	if len(command) != 1 || command[0] != "/opt/runtime/lifecycle/launcher" {
-		t.Fatalf("unexpected companion launcher command: %#v", command)
-	}
-	if len(args) != 4 || args[0] != "sh" || args[1] != "-lc" || args[2] != "run-service --port 8080" || args[3] != "--graceful" {
-		t.Fatalf("unexpected companion launcher args: %#v", args)
-	}
+	testkit.Require(t, ok, "expected companion launcher override")
+	testkit.Requiref(t, !(len(command) != 1 || command[0] != "/opt/runtime/lifecycle/launcher"), "unexpected companion launcher command: %#v", command)
+	testkit.Requiref(t, !(len(args) != 4 || args[0] != "sh" || args[1] != "-lc" || args[2] != "run-service --port 8080" || args[3] != "--graceful"), "unexpected companion launcher args: %#v", args)
 }
 
 func TestResolveCompanionLauncherOverrideSkipsNonProcessEntrypoint(t *testing.T) {
@@ -46,9 +41,7 @@ func TestResolveCompanionLauncherOverrideSkipsNonProcessEntrypoint(t *testing.T)
 		[]string{"sh", "-lc", "run-service --port 8080"},
 		nil,
 	)
-	if ok {
-		t.Fatalf("expected override to be skipped, got command=%#v args=%#v", command, args)
-	}
+	testkit.Requiref(t, !ok, "expected override to be skipped, got command=%#v args=%#v", command, args)
 }
 
 func TestResolveCompanionLauncherOverrideSkipsAlreadyWrappedCommand(t *testing.T) {
@@ -63,16 +56,12 @@ func TestResolveCompanionLauncherOverrideSkipsAlreadyWrappedCommand(t *testing.T
 		[]string{"/cnb/lifecycle/launcher", "sh", "-lc", "python app.py"},
 		nil,
 	)
-	if ok {
-		t.Fatalf("expected already wrapped command to be skipped, got command=%#v args=%#v", command, args)
-	}
+	testkit.Requiref(t, !ok, "expected already wrapped command to be skipped, got command=%#v args=%#v", command, args)
 }
 
 func TestCompanionLauncherPathForEntrypointRejectsRelativePaths(t *testing.T) {
 	launcherPath, ok := companionLauncherPathForEntrypoint("process/web")
-	if ok {
-		t.Fatalf("expected relative entrypoint to be rejected, got %q", launcherPath)
-	}
+	testkit.Requiref(t, !ok, "expected relative entrypoint to be rejected, got %q", launcherPath)
 }
 
 func TestAppWithResolvedLaunchOverridePrefersManagedRegistryRef(t *testing.T) {
@@ -87,9 +76,7 @@ func TestAppWithResolvedLaunchOverridePrefersManagedRegistryRef(t *testing.T) {
 		registryPullBase: "10.128.0.2:30500",
 		inspectManagedImageConfig: func(ctx context.Context, imageRef string) (*v1.ConfigFile, error) {
 			inspected = append(inspected, imageRef)
-			if imageRef != pushRef {
-				t.Fatalf("expected inspect ref %q, got %q", pushRef, imageRef)
-			}
+			testkit.Requiref(t, imageRef == pushRef, "expected inspect ref %q, got %q", pushRef, imageRef)
 			return &v1.ConfigFile{
 				Config: v1.Config{
 					Entrypoint: []string{"/cnb/process/web"},
@@ -106,9 +93,7 @@ func TestAppWithResolvedLaunchOverridePrefersManagedRegistryRef(t *testing.T) {
 	}
 
 	resolved := svc.appWithResolvedLaunchOverride(context.Background(), app)
-	if len(inspected) != 1 || inspected[0] != pushRef {
-		t.Fatalf("expected managed registry ref to be inspected first, got %#v", inspected)
-	}
+	testkit.Requiref(t, !(len(inspected) != 1 || inspected[0] != pushRef), "expected managed registry ref to be inspected first, got %#v", inspected)
 	if len(resolved.Spec.Command) != 1 || resolved.Spec.Command[0] != "/cnb/lifecycle/launcher" {
 		t.Fatalf("expected launcher command, got %#v", resolved.Spec.Command)
 	}
@@ -156,9 +141,7 @@ func TestAppWithResolvedLaunchOverrideFallsBackToExternalRuntimeRef(t *testing.T
 	}
 
 	resolved := svc.appWithResolvedLaunchOverride(context.Background(), app)
-	if len(inspected) != 2 || inspected[0] != sourceRef || inspected[1] != runtimeRef {
-		t.Fatalf("expected managed ref fallback order, got %#v", inspected)
-	}
+	testkit.Requiref(t, !(len(inspected) != 2 || inspected[0] != sourceRef || inspected[1] != runtimeRef), "expected managed ref fallback order, got %#v", inspected)
 	if len(resolved.Spec.Command) != 1 || resolved.Spec.Command[0] != "/cnb/lifecycle/launcher" {
 		t.Fatalf("expected launcher command after fallback, got %#v", resolved.Spec.Command)
 	}
@@ -196,9 +179,7 @@ func TestAppWithResolvedLaunchOverrideSkipsPullBaseRuntimeFallback(t *testing.T)
 	}
 
 	resolved := svc.appWithResolvedLaunchOverride(context.Background(), app)
-	if len(inspected) != 1 || inspected[0] != pushRef {
-		t.Fatalf("expected only managed registry ref to be inspected, got %#v", inspected)
-	}
+	testkit.Requiref(t, !(len(inspected) != 1 || inspected[0] != pushRef), "expected only managed registry ref to be inspected, got %#v", inspected)
 	if len(resolved.Spec.Command) != 3 || resolved.Spec.Command[0] != "sh" {
 		t.Fatalf("expected command to remain unchanged, got %#v", resolved.Spec.Command)
 	}
@@ -313,25 +294,17 @@ func TestLaunchOverrideUsesDistributedCacheWithoutLogicalDNSFallback(t *testing.
 				t.Fatalf("refs=%v want=%v", got, tc.want)
 			}
 			for i := range got {
-				if got[i] != tc.want[i] {
-					t.Fatalf("refs=%v want=%v", got, tc.want)
-				}
+				testkit.Requiref(t, got[i] == tc.want[i], "refs=%v want=%v", got, tc.want)
 			}
 			calls := 0
 			svc.inspectManagedImageConfig = func(_ context.Context, ref string) (*v1.ConfigFile, error) {
 				calls++
-				if !tc.cached || ref != "192.0.2.10:5000/apps/demo:tag" {
-					t.Fatalf("unexpected inspection: %s", ref)
-				}
+				testkit.Requiref(t, !(!tc.cached || ref != "192.0.2.10:5000/apps/demo:tag"), "unexpected inspection: %s", ref)
 				return &v1.ConfigFile{Config: v1.Config{Entrypoint: []string{"/cnb/process/web"}}}, nil
 			}
 			resolved := svc.appWithResolvedLaunchOverride(context.Background(), app)
-			if resolved.Spec.Command[0] != defaultCNBLauncherPath {
-				t.Fatalf("launcher lost: %v", resolved.Spec.Command)
-			}
-			if !tc.cached && calls != 0 {
-				t.Fatal("unknown cache was inspected")
-			}
+			testkit.Requiref(t, resolved.Spec.Command[0] == defaultCNBLauncherPath, "launcher lost: %v", resolved.Spec.Command)
+			testkit.Require(t, !(!tc.cached && calls != 0), "unknown cache was inspected")
 		})
 	}
 }

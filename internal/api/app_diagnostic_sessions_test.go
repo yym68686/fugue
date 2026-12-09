@@ -11,6 +11,7 @@ import (
 	"fugue/internal/auth"
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 )
@@ -61,9 +62,7 @@ func (f *fakeDiagnosticSessionBackend) ReadPodLogs(context.Context, string, stri
 func TestNormalizeDiagnosticStartRequestUsesBoundedDefaults(t *testing.T) {
 	req := diagnosticStartRequest{}
 	mustNoErr(t, normalizeDiagnosticStartRequest(&req))
-	if req.Kind != "cpu-profile" || req.DurationSeconds != diagnosticDefaultDuration || req.FrequencyHz != diagnosticDefaultFrequency {
-		t.Fatalf("unexpected defaults: %+v", req)
-	}
+	testkit.Requiref(t, !(req.Kind != "cpu-profile" || req.DurationSeconds != diagnosticDefaultDuration || req.FrequencyHz != diagnosticDefaultFrequency), "unexpected defaults: %+v", req)
 	for _, req := range []diagnosticStartRequest{
 		{Kind: "shell", DurationSeconds: 10, FrequencyHz: 10},
 		{Kind: "cpu-profile", DurationSeconds: diagnosticMaxDuration + 1, FrequencyHz: 10},
@@ -89,26 +88,18 @@ func TestBuildDiagnosticJobIsBoundedAndDoesNotMutateTargetWorkload(t *testing.T)
 	job, err := buildDiagnosticJob(app, "diagnostic-123", "fugue-system", target, req, "registry.example/fugue-api@sha256:"+strings.Repeat("a", 64))
 	mustNoErr(t, err)
 
-	if job.Namespace != "fugue-system" || job.Namespace == target.Namespace {
-		t.Fatalf("diagnostic job escaped the control-plane namespace: %q", job.Namespace)
-	}
-	if job.Annotations[diagnosticTargetNamespaceAnnotation] != target.Namespace {
-		t.Fatalf("target namespace was not retained as audit metadata: %+v", job.Annotations)
-	}
+	testkit.Requiref(t, !(job.Namespace != "fugue-system" || job.Namespace == target.Namespace), "diagnostic job escaped the control-plane namespace: %q", job.Namespace)
+	testkit.Requiref(t, job.Annotations[diagnosticTargetNamespaceAnnotation] == target.Namespace, "target namespace was not retained as audit metadata: %+v", job.Annotations)
 	if job.Spec.ActiveDeadlineSeconds == nil || *job.Spec.ActiveDeadlineSeconds != 105 || job.Spec.TTLSecondsAfterFinished == nil {
 		t.Fatalf("diagnostic job is missing lifecycle bounds: %+v", job.Spec)
 	}
 	pod := job.Spec.Template.Spec
-	if !pod.HostPID || pod.NodeName != target.NodeName || pod.AutomountServiceAccountToken == nil || *pod.AutomountServiceAccountToken {
-		t.Fatalf("unexpected diagnostic pod isolation: %+v", pod)
-	}
+	testkit.Requiref(t, !(!pod.HostPID || pod.NodeName != target.NodeName || pod.AutomountServiceAccountToken == nil || *pod.AutomountServiceAccountToken), "unexpected diagnostic pod isolation: %+v", pod)
 	if len(pod.Containers) != 1 {
 		t.Fatalf("expected one fixed diagnostic agent container, got %d", len(pod.Containers))
 	}
 	container := pod.Containers[0]
-	if container.Command[0] != diagnosticAgentBinary || strings.Contains(strings.Join(container.Args, " "), "sh -c") {
-		t.Fatalf("diagnostic command is not allowlisted: command=%q args=%q", container.Command, container.Args)
-	}
+	testkit.Requiref(t, !(container.Command[0] != diagnosticAgentBinary || strings.Contains(strings.Join(container.Args, " "), "sh -c")), "diagnostic command is not allowlisted: command=%q args=%q", container.Command, container.Args)
 	if container.SecurityContext == nil || container.SecurityContext.Privileged == nil || *container.SecurityContext.Privileged || container.SecurityContext.ReadOnlyRootFilesystem == nil || !*container.SecurityContext.ReadOnlyRootFilesystem {
 		t.Fatalf("diagnostic security context changed: %+v", container.SecurityContext)
 	}
@@ -161,22 +152,16 @@ func TestDiagnosticStartCreatesControlPlaneJobForReadyAppContainer(t *testing.T)
 		"kind": "cpu-profile", "duration_seconds": 15, "frequency_hz": 17,
 	})
 	mustStatus(t, recorder, http.StatusAccepted)
-	if backend.created.Namespace != "fugue-system" || backend.created.Annotations[diagnosticTargetNamespaceAnnotation] == "fugue-system" {
-		t.Fatalf("diagnostic execution escaped namespace boundary: %+v", backend.created.ObjectMeta)
-	}
+	testkit.Requiref(t, !(backend.created.Namespace != "fugue-system" || backend.created.Annotations[diagnosticTargetNamespaceAnnotation] == "fugue-system"), "diagnostic execution escaped namespace boundary: %+v", backend.created.ObjectMeta)
 	args := strings.Join(backend.created.Spec.Template.Spec.Containers[0].Args, " ")
-	if !strings.Contains(args, "containerd://abcdef1234567890") || !strings.Contains(args, "15") || !strings.Contains(args, "17") {
-		t.Fatalf("unexpected agent args %q", args)
-	}
+	testkit.Requiref(t, !(!strings.Contains(args, "containerd://abcdef1234567890") || !strings.Contains(args, "15") || !strings.Contains(args, "17")), "unexpected agent args %q", args)
 }
 
 func TestDecodeDiagnosticReportIsStrictlyBounded(t *testing.T) {
 	report, err := decodeDiagnosticReport("runtime prefix\n{\"schema\":\"fugue.diagnostic.cpu_profile.v1\",\"samples\":12}\n")
 	mustNoErr(t, err)
 	value, ok := report.(map[string]any)
-	if !ok || value["samples"] != json.Number("12") {
-		t.Fatalf("unexpected report: %#v", report)
-	}
+	testkit.Requiref(t, !(!ok || value["samples"] != json.Number("12")), "unexpected report: %#v", report)
 	if _, err := decodeDiagnosticReport(strings.Repeat("x", diagnosticMaxReportBytes+1)); err == nil {
 		t.Fatal("expected oversized report to be rejected")
 	}
@@ -197,7 +182,5 @@ func TestCountActiveDiagnosticJobsIgnoresCompletedJobs(t *testing.T) {
 	mustNoErr(t, err)
 	completed.Status.Succeeded = 1
 	global, app := countActiveDiagnosticJobs([]batchv1.Job{active, other, completed}, "app-a")
-	if global != 2 || app != 1 {
-		t.Fatalf("unexpected active counts global=%d app=%d", global, app)
-	}
+	testkit.Requiref(t, !(global != 2 || app != 1), "unexpected active counts global=%d app=%d", global, app)
 }

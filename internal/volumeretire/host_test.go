@@ -3,6 +3,7 @@ package volumeretire
 import (
 	"bytes"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -43,9 +44,7 @@ func TestInventoryFiltersStreamWithoutLosingReferences(t *testing.T) {
 	var result struct {
 		Items []map[string]any `json:"items"`
 	}
-	if json.Unmarshal(out, &result) != nil || len(result.Items) != 3 {
-		t.Fatalf("lost references: %s", out)
-	}
+	testkit.Requiref(t, !(json.Unmarshal(out, &result) != nil || len(result.Items) != 3), "lost references: %s", out)
 	cmd = exec.Command(python, "-B", "-c", InventoryScript, "archive-db-2", "/var/lib/storage/archive", "target-volume")
 	cmd.Stdin = strings.NewReader("invalid-json\n")
 	if err := cmd.Run(); err == nil {

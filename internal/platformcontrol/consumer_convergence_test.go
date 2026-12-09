@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestBuildExpectedConsumerSetIsDeterministicAndScoped(t *testing.T) {
@@ -24,26 +25,16 @@ func TestBuildExpectedConsumerSetIsDeterministicAndScoped(t *testing.T) {
 		},
 	}
 	first, err := BuildExpectedConsumerSet(req)
-	if err != nil {
-		t.Fatalf("build expected consumer set: %v", err)
-	}
+	testkit.NoErrf(t, err, "build expected consumer set: %v", err)
 	req.Topology.EdgeNodes = []model.EdgeNode{edgeUS, edgeDE}
 	second, err := BuildExpectedConsumerSet(req)
-	if err != nil {
-		t.Fatalf("build reordered expected consumer set: %v", err)
-	}
-	if first.TopologyRevision != second.TopologyRevision || first.ID != second.ID {
-		t.Fatalf("topology revision must be order-independent: first=%+v second=%+v", first, second)
-	}
-	if !first.RequiresConsumers || first.RequiredCardinality != 1 || first.OptionalCardinality != 0 {
-		t.Fatalf("expected one edge worker owner for one scoped edge, got %+v", first)
-	}
+	testkit.NoErrf(t, err, "build reordered expected consumer set: %v", err)
+	testkit.Requiref(t, !(first.TopologyRevision != second.TopologyRevision || first.ID != second.ID), "topology revision must be order-independent: first=%+v second=%+v", first, second)
+	testkit.Requiref(t, !(!first.RequiresConsumers || first.RequiredCardinality != 1 || first.OptionalCardinality != 0), "expected one edge worker owner for one scoped edge, got %+v", first)
 	for _, consumer := range first.Consumers {
-		if consumer.NodeID != edgeUS.ID || consumer.FailureDomain == "" || consumer.Cohort != edgeUS.EdgeGroupID ||
+		testkit.Requiref(t, !(consumer.NodeID != edgeUS.ID || consumer.FailureDomain == "" || consumer.Cohort != edgeUS.EdgeGroupID ||
 			consumer.ExpectedProtocolVersion != model.PlatformConsumerProtocolVersionV1 || consumer.ExpectedSchemaVersion != model.PlatformConsumerSchemaVersionV1 ||
-			consumer.HeartbeatDeadline.IsZero() || consumer.ConvergenceDeadline.IsZero() {
-			t.Fatalf("unexpected scoped consumer: %+v", consumer)
-		}
+			consumer.HeartbeatDeadline.IsZero() || consumer.ConvergenceDeadline.IsZero()), "unexpected scoped consumer: %+v", consumer)
 	}
 }
 
@@ -51,12 +42,8 @@ func TestProjectExpectedConsumerSetToTopologyDropsRemovedNodesWithoutMutatingSet
 	now := time.Date(2026, 7, 10, 0, 0, 0, 0, time.UTC)
 	set := mustBuildExpectedConsumerSet(t, ExpectedConsumerSetBuildRequest{ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle, ScopeKey: "global", Generation: "route-gen", PreparedAt: now, Topology: ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: "old", EdgeGroupID: "group"}, {ID: "current", EdgeGroupID: "group"}}}})
 	projected := ProjectExpectedConsumerSetToTopology(set, ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: "current", EdgeGroupID: "group"}}})
-	if len(set.Consumers) != 2 || len(projected.Consumers) != 1 || projected.RequiredCardinality != 1 {
-		t.Fatalf("removed topology was not projected safely: persisted=%+v projected=%+v", set, projected)
-	}
-	if len(set.Consumers) != 2 || set.RequiredCardinality != 2 {
-		t.Fatal("persisted expected set was mutated")
-	}
+	testkit.Requiref(t, !(len(set.Consumers) != 2 || len(projected.Consumers) != 1 || projected.RequiredCardinality != 1), "removed topology was not projected safely: persisted=%+v projected=%+v", set, projected)
+	testkit.Require(t, !(len(set.Consumers) != 2 || set.RequiredCardinality != 2), "persisted expected set was mutated")
 }
 
 func TestEvaluateConsumerConvergenceRequiresAllExpectedConsumers(t *testing.T) {
@@ -78,14 +65,10 @@ func TestEvaluateConsumerConvergenceRequiresAllExpectedConsumers(t *testing.T) {
 		passingConsumer(set.Consumers[1], now.Add(20*time.Second)),
 	}
 	status := EvaluateConsumerConvergence(set, observed, now.Add(30*time.Second))
-	if !status.Pass || status.State != model.InvariantEvidenceStatePass || status.RequiredPassing != 2 || status.RequiredObserved != 2 {
-		t.Fatalf("expected complete convergence, got %+v", status)
-	}
+	testkit.Requiref(t, !(!status.Pass || status.State != model.InvariantEvidenceStatePass || status.RequiredPassing != 2 || status.RequiredObserved != 2), "expected complete convergence, got %+v", status)
 
 	status = EvaluateConsumerConvergence(set, observed[:1], now.Add(30*time.Second))
-	if status.Pass || status.State != model.InvariantEvidenceStateUnknown || status.RequiredObserved != 1 {
-		t.Fatalf("missing required consumer must be unknown and blocking, got %+v", status)
-	}
+	testkit.Requiref(t, !(status.Pass || status.State != model.InvariantEvidenceStateUnknown || status.RequiredObserved != 1), "missing required consumer must be unknown and blocking, got %+v", status)
 }
 
 func TestEvaluateConsumerConvergenceBlocksCardinalityMismatch(t *testing.T) {
@@ -108,27 +91,21 @@ func TestEvaluateConsumerConvergenceBlocksCardinalityMismatch(t *testing.T) {
 
 	t.Run("missing required heartbeat", func(t *testing.T) {
 		status := EvaluateConsumerConvergence(set, observed[:1], now)
-		if status.Pass || status.RequiredObserved != 1 || status.RequiredExpected != 2 {
-			t.Fatalf("missing required heartbeat must block expansion: %+v", status)
-		}
+		testkit.Requiref(t, !(status.Pass || status.RequiredObserved != 1 || status.RequiredExpected != 2), "missing required heartbeat must block expansion: %+v", status)
 	})
 
 	t.Run("expected cardinality metadata mismatch", func(t *testing.T) {
 		inconsistent := set
 		inconsistent.RequiredCardinality++
 		status := EvaluateConsumerConvergence(inconsistent, observed, now)
-		if status.Pass || status.RequiredPassing == status.RequiredExpected {
-			t.Fatalf("inconsistent ExpectedConsumerSet cardinality must block expansion: %+v", status)
-		}
+		testkit.Requiref(t, !(status.Pass || status.RequiredPassing == status.RequiredExpected), "inconsistent ExpectedConsumerSet cardinality must block expansion: %+v", status)
 	})
 
 	t.Run("unexpected consumer", func(t *testing.T) {
 		unexpected := passingConsumer(set.Consumers[0], now)
 		unexpected.ConsumerID = "unexpected-edge-worker"
 		status := EvaluateConsumerConvergence(set, append(observed, unexpected), now)
-		if status.Pass || status.State != model.InvariantEvidenceStateFail || len(status.UnexpectedConsumers) != 1 {
-			t.Fatalf("unexpected consumer must fail closed: %+v", status)
-		}
+		testkit.Requiref(t, !(status.Pass || status.State != model.InvariantEvidenceStateFail || len(status.UnexpectedConsumers) != 1), "unexpected consumer must fail closed: %+v", status)
 	})
 }
 
@@ -143,9 +120,7 @@ func TestEvaluateConsumerConvergenceRejectsZeroConsumerStaleAndEmptyEvidence(t *
 		PreparedAt:   now,
 	})
 	emptyStatus := EvaluateConsumerConvergence(emptySet, nil, now)
-	if emptyStatus.Pass || emptyStatus.State != model.InvariantEvidenceStateUnknown {
-		t.Fatalf("zero expected consumers for a consumer-backed artifact must not pass: %+v", emptyStatus)
-	}
+	testkit.Requiref(t, !(emptyStatus.Pass || emptyStatus.State != model.InvariantEvidenceStateUnknown), "zero expected consumers for a consumer-backed artifact must not pass: %+v", emptyStatus)
 
 	set := mustBuildExpectedConsumerSet(t, ExpectedConsumerSetBuildRequest{
 		ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle,
@@ -158,18 +133,14 @@ func TestEvaluateConsumerConvergenceRejectsZeroConsumerStaleAndEmptyEvidence(t *
 	})
 	stale := passingConsumer(set.Consumers[0], now.Add(-5*time.Minute))
 	status := EvaluateConsumerConvergence(set, []model.PlatformConsumerInstance{stale}, now)
-	if status.Pass || status.State != model.InvariantEvidenceStateStale {
-		t.Fatalf("stale heartbeat must not pass: %+v", status)
-	}
+	testkit.Requiref(t, !(status.Pass || status.State != model.InvariantEvidenceStateStale), "stale heartbeat must not pass: %+v", status)
 
 	empty := passingConsumer(set.Consumers[0], now)
 	empty.DesiredGeneration = ""
 	empty.ApplyStatus = ""
 	empty.ProbeStatus = "unknown"
 	status = EvaluateConsumerConvergence(set, []model.PlatformConsumerInstance{empty}, now)
-	if status.Pass || status.State != model.InvariantEvidenceStateUnknown {
-		t.Fatalf("empty or unknown consumer evidence must not pass: %+v", status)
-	}
+	testkit.Requiref(t, !(status.Pass || status.State != model.InvariantEvidenceStateUnknown), "empty or unknown consumer evidence must not pass: %+v", status)
 }
 
 func TestEvaluateConsumerConvergenceRejectsDriftIdentityAndExpiredLKG(t *testing.T) {
@@ -193,9 +164,7 @@ func TestEvaluateConsumerConvergenceRejectsDriftIdentityAndExpiredLKG(t *testing
 	bad.ActualGeneration = "node-gen-3"
 	bad.LKGExpired = true
 	status := EvaluateConsumerConvergence(set, []model.PlatformConsumerInstance{bad}, now)
-	if status.Pass || status.State != model.InvariantEvidenceStateFail {
-		t.Fatalf("identity mismatch, generation drift, and expired LKG must fail: %+v", status)
-	}
+	testkit.Requiref(t, !(status.Pass || status.State != model.InvariantEvidenceStateFail), "identity mismatch, generation drift, and expired LKG must fail: %+v", status)
 }
 
 func TestNodeGuardianPolicyUsesDedicatedGuardianIdentity(t *testing.T) {
@@ -239,9 +208,7 @@ func TestEvaluateConsumerConvergenceSupportsExplicitNNMinusOneCompatibility(t *t
 	consumer.SchemaVersion = "v1"
 	consumer.CompatibilityCapabilities = []string{"mixed-version-read"}
 	status := EvaluateConsumerConvergence(set, []model.PlatformConsumerInstance{consumer}, now)
-	if !status.Pass {
-		t.Fatalf("explicit N/N-1 compatibility must pass: %+v", status)
-	}
+	testkit.Requiref(t, status.Pass, "explicit N/N-1 compatibility must pass: %+v", status)
 }
 
 func TestOptionalOfflineConsumerDoesNotBlockRequiredConsumer(t *testing.T) {
@@ -258,9 +225,7 @@ func TestOptionalOfflineConsumerDoesNotBlockRequiredConsumer(t *testing.T) {
 			{ID: "runtime-offline", Status: model.RuntimeStatusOffline},
 		}},
 	})
-	if set.RequiredCardinality != 1 || set.OptionalCardinality != 1 {
-		t.Fatalf("expected one required and one optional runtime, got %+v", set)
-	}
+	testkit.Requiref(t, !(set.RequiredCardinality != 1 || set.OptionalCardinality != 1), "expected one required and one optional runtime, got %+v", set)
 	var required model.PlatformExpectedConsumer
 	for _, consumer := range set.Consumers {
 		if consumer.Required {
@@ -268,17 +233,13 @@ func TestOptionalOfflineConsumerDoesNotBlockRequiredConsumer(t *testing.T) {
 		}
 	}
 	status := EvaluateConsumerConvergence(set, []model.PlatformConsumerInstance{passingConsumer(required, now)}, now)
-	if !status.Pass || status.State != model.InvariantEvidenceStatePass {
-		t.Fatalf("missing optional consumer must not block required convergence: %+v", status)
-	}
+	testkit.Requiref(t, !(!status.Pass || status.State != model.InvariantEvidenceStatePass), "missing optional consumer must not block required convergence: %+v", status)
 }
 
 func mustBuildExpectedConsumerSet(t *testing.T, req ExpectedConsumerSetBuildRequest) model.PlatformExpectedConsumerSet {
 	t.Helper()
 	set, err := BuildExpectedConsumerSet(req)
-	if err != nil {
-		t.Fatalf("build expected consumer set: %v", err)
-	}
+	testkit.NoErrf(t, err, "build expected consumer set: %v", err)
 	return set
 }
 
@@ -314,10 +275,8 @@ func TestProjectExpectedConsumerSetProjectsLegacyCaddyOwnerToWorker(t *testing.T
 		},
 	}
 	projected := ProjectExpectedConsumerSetToTopology(set, ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: "edge-1"}}})
-	if len(projected.Consumers) != 1 || projected.Consumers[0].Component != model.PlatformConsumerComponentEdgeWorker ||
-		len(projected.Consumers[0].CompatibilityCapabilities) != 1 || projected.Consumers[0].CompatibilityCapabilities[0] != "caddy_apply_probe" {
-		t.Fatalf("legacy caddy owner was not projected to worker capability: %+v", projected)
-	}
+	testkit.Requiref(t, !(len(projected.Consumers) != 1 || projected.Consumers[0].Component != model.PlatformConsumerComponentEdgeWorker ||
+		len(projected.Consumers[0].CompatibilityCapabilities) != 1 || projected.Consumers[0].CompatibilityCapabilities[0] != "caddy_apply_probe"), "legacy caddy owner was not projected to worker capability: %+v", projected)
 	if len(set.Consumers) != 2 || set.RequiredCardinality != 2 || now.IsZero() {
 		// Keep the persisted input untouched; now only documents deterministic test time.
 		t.Fatalf("legacy expected set was mutated: %+v", set)

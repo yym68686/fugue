@@ -3,9 +3,8 @@
 package main
 
 import "testing"
+import "fugue/internal/testkit"
 
 func TestIdleRetentionUnsupportedPlatform(t *testing.T) {
-	if enterIdleRetention() == nil {
-		t.Fatal("unsupported scheduling contract accepted")
-	}
+	testkit.Require(t, enterIdleRetention() != nil, "unsupported scheduling contract accepted")
 }

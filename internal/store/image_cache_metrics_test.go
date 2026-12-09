@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func metricsProjectionTestDB(tb testing.TB) *Store {
@@ -23,13 +24,9 @@ func metricsProjectionTestDB(tb testing.TB) *Store {
 		tb.Skip("requires disposable local PostgreSQL")
 	}
 	u, err := url.Parse(address)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		tb.Fatal("requires disposable loopback fugue_test database")
-	}
+	testkit.Require(tb, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires disposable loopback fugue_test database")
 	db, err := sql.Open("pgx", address)
-	if err != nil {
-		tb.Fatal(err)
-	}
+	testkit.NoErr(tb, err)
 	db.SetMaxOpenConns(1)
 	tb.Cleanup(func() { db.Close() })
 	for _, ddl := range []string{
@@ -75,9 +72,7 @@ func TestImageCacheAutomaticPlanSummaryPreservesFullPlanHashInPostgres(t *testin
 	})
 	mustNoErr(t, err)
 	fullPlanHash := plan.PlanHash
-	if fullPlanHash == "" {
-		t.Fatal("full plan hash was not sealed")
-	}
+	testkit.Require(t, fullPlanHash != "", "full plan hash was not sealed")
 	// Older writers omit the additive fields. Their complete stored arrays
 	// must remain readable and retain the same derived policy/hash.
 	if _, err := s.db.Exec(`UPDATE fugue_image_cache_prune_plans SET plan_hash='',policy_version='' WHERE id=$1`, plan.ID); err != nil {
@@ -106,13 +101,9 @@ func TestImageCacheAutomaticPlanSummaryPreservesFullPlanHashInPostgres(t *testin
 			foundManual = len(item.Candidates) == 1 && item.PlanHash == fullPlanHash
 		}
 	}
-	if !foundSummary || !foundManual {
-		t.Fatalf("summary identity/detail or independent manual preview changed: %+v", got)
-	}
+	testkit.Requiref(t, !(!foundSummary || !foundManual), "summary identity/detail or independent manual preview changed: %+v", got)
 	var details []byte
-	if err = s.db.QueryRow(`SELECT candidates_json FROM fugue_image_cache_prune_plans WHERE id=$1`, summary.ID).Scan(&details); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.db.QueryRow(`SELECT candidates_json FROM fugue_image_cache_prune_plans WHERE id=$1`, summary.ID).Scan(&details))
 	if string(details) != "null" {
 		t.Fatalf("automatic plan detail remained stored: %d bytes", len(details))
 	}
@@ -123,9 +114,7 @@ func BenchmarkImageCachePruneTaskMetricRead(b *testing.B) {
 	_, err := s.db.Exec(`INSERT INTO fugue_node_update_tasks(id,machine_id,cluster_node_name,runtime_id,task_type,status,payload_json,result_message,logs_json,created_at,updated_at)
  SELECT i::text,'node','worker','runtime',CASE WHEN i<=200 THEN 'prune-image-cache' ELSE 'report-image-cache-inventory' END,'completed',
  '{"prune_reason":"image-cache-orphan","dry_run":"false","allow_delete":"true"}','deleted_bytes=123',jsonb_build_array(jsonb_build_object('message',repeat('evidence ',1000))),now()+(i||' seconds')::interval,now() FROM generate_series(1,5000) AS i`)
-	if err != nil {
-		b.Fatal(err)
-	}
+	testkit.NoErr(b, err)
 	for name, fn := range map[string]func() error{
 		"full_history": func() error {
 			_, err := s.ListNodeUpdateTasks("", true, "", model.NodeUpdateTaskStatusCompleted)
@@ -172,9 +161,7 @@ func BenchmarkImageCachePruneTaskMetricRead(b *testing.B) {
 		b.Run(name, func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				if err := fn(); err != nil {
-					b.Fatal(err)
-				}
+				testkit.NoErr(b, fn())
 			}
 		})
 	}
@@ -224,9 +211,7 @@ func TestImageCacheTaskMetricReadBoundsHistoryWithoutChangingLatestResults(t *te
 						t.Fatal(err)
 					}
 				}
-				if err = tx.Commit(); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, tx.Commit())
 			}
 
 			got, err := s.ListImageCachePruneTaskMetrics(context.Background())
@@ -237,9 +222,7 @@ func TestImageCacheTaskMetricReadBoundsHistoryWithoutChangingLatestResults(t *te
 			}
 			sort.Strings(ids)
 			want := []string{"dry-run", "manual-latest", "missing-payload", "new-runtime", "other-node", "whitespace"}
-			if !reflect.DeepEqual(ids, want) {
-				t.Fatalf("history was not reduced to latest raw label groups: got %v want %v", ids, want)
-			}
+			testkit.Requiref(t, reflect.DeepEqual(ids, want), "history was not reduced to latest raw label groups: got %v want %v", ids, want)
 			// Reproduce the consumer's trim-and-select behavior independently, using
 			// the full history as an oracle (including its post-selection reason filter).
 			selected := func(tasks []model.NodeUpdateTask) map[[5]string]string {

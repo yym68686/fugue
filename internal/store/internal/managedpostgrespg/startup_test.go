@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -35,16 +36,12 @@ func TestRepairServiceNamesCanonicalizesPersistedNames(t *testing.T) {
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock db: %v", err)
-	}
+	testkit.NoErrf(t, err, "create sqlmock db: %v", err)
 	defer db.Close()
 
 	mock.ExpectBegin()
 	tx, err := db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatalf("begin tx: %v", err)
-	}
+	testkit.NoErrf(t, err, "begin tx: %v", err)
 
 	mock.ExpectQuery(`SELECT id, spec_json FROM fugue_backing_services WHERE type = \$1 AND provisioner = \$2`).
 		WithArgs("postgres", "managed").

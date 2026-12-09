@@ -12,6 +12,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/store/internal/artifactcontent"
+	"fugue/internal/testkit"
 )
 
 func TestCompilerInputJSONBQueuedWriterSeesCommittedFence(t *testing.T) {
@@ -47,9 +48,7 @@ func TestCompilerInputJSONBQueuedWriterSeesCommittedFence(t *testing.T) {
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
-	if err = holder.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, holder.Commit())
 	if err = <-done; err != nil {
 		t.Fatal("queued writer did not continue in its original budget", err)
 	}
@@ -76,9 +75,7 @@ func TestCompilerInputJSONBWriterUsesBarrierAndCallerBudget(t *testing.T) {
 		t.Fatal("idempotent ensure changed the canonical observation", err)
 	}
 	after := compilerInputWriterStats.snapshot()
-	if after["attempts"].(uint64) != before["attempts"].(uint64)+2 || after["successful_returns"].(uint64) != before["successful_returns"].(uint64)+2 || after["in_flight"] != before["in_flight"] {
-		t.Fatal("policy-disabled writer outcomes were not observed once", before, after)
-	}
+	testkit.Require(t, !(after["attempts"].(uint64) != before["attempts"].(uint64)+2 || after["successful_returns"].(uint64) != before["successful_returns"].(uint64)+2 || after["in_flight"] != before["in_flight"]), "policy-disabled writer outcomes were not observed once", before, after)
 
 	holder, err := s.db.BeginTx(t.Context(), nil)
 	mustNoErr(t, err)
@@ -95,12 +92,8 @@ func TestCompilerInputJSONBWriterUsesBarrierAndCallerBudget(t *testing.T) {
 	if err = s.EnsurePlatformCompilerInputContext(ctx, changed, blockedDigest); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal("policy-disabled writer ignored the caller deadline/barrier", err)
 	}
-	if time.Since(started) > 2*time.Second {
-		t.Fatal("caller deadline was replaced with the writer's ten-second budget")
-	}
-	if err = holder.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.Require(t, time.Since(started) <= 2*time.Second, "caller deadline was replaced with the writer's ten-second budget")
+	testkit.NoErr(t, holder.Commit())
 	var rows int
 	if err = s.db.QueryRow(`SELECT count(*) FROM fugue_platform_artifact_contents WHERE content_hash=$1`, blockedDigest).Scan(&rows); err != nil || rows != 0 {
 		t.Fatal("canceled queued writer persisted bytes", rows, err)
@@ -155,15 +148,11 @@ func testCompilerInputCurrentWriterPolicies(t *testing.T, fenced bool) {
 			before := compilerInputWriterStats.snapshot()
 			mustNoErr(t, s.EnsurePlatformCompilerInputContext(t.Context(), snapshot, digest))
 			after := compilerInputWriterStats.snapshot()
-			if after["attempts"].(uint64) != before["attempts"].(uint64)+1 || after["successful_returns"].(uint64) != before["successful_returns"].(uint64)+1 {
-				t.Fatal("redirected writer counted more than one outer outcome", before, after)
-			}
+			testkit.Require(t, !(after["attempts"].(uint64) != before["attempts"].(uint64)+1 || after["successful_returns"].(uint64) != before["successful_returns"].(uint64)+1), "redirected writer counted more than one outer outcome", before, after)
 			m, err := readInputManifest(t.Context(), s.db, digest)
 			mustNoErr(t, err)
 			wantFormat := map[string]string{"jsonb": inputFormatV1, "v1": inputFormatV1, "v2": inputFormatCodecV2, "v3": inputFormatSharedV3, "v4": inputFormatSeparatedV4, "separated-budget-fallback": inputFormatCodecV2}[policy]
-			if m.Format != wantFormat || ((m.Format == inputFormatV1 || m.Format == inputFormatCodecV2) && m.Location != "hot") {
-				t.Fatal("fenced policy/fallback chose the wrong representation", m)
-			}
+			testkit.Require(t, !(m.Format != wantFormat || ((m.Format == inputFormatV1 || m.Format == inputFormatCodecV2) && m.Location != "hot")), "fenced policy/fallback chose the wrong representation", m)
 			var jsonRows, oldRows int
 			if err = s.db.QueryRow(`SELECT (SELECT count(*) FROM fugue_platform_artifact_contents WHERE content_hash=$1),(SELECT count(*) FROM fugue_platform_input_chunks_writer_hidden WHERE content_hash=$1)`, digest).Scan(&jsonRows, &oldRows); err != nil || jsonRows != 0 || oldRows != 0 {
 				t.Fatal("fenced input leaked into legacy storage", jsonRows, oldRows, err)
@@ -193,9 +182,7 @@ func testCompilerInputCurrentWriterPolicies(t *testing.T, fenced bool) {
 			if _, err = platformArtifactBodies.Put(t.Context(), artifactTx, artifact, false); err != nil {
 				t.Fatal("input fence blocked normal artifact payloads", err)
 			}
-			if err = artifactTx.Commit(); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, artifactTx.Commit())
 		})
 	}
 }
@@ -233,9 +220,7 @@ func TestCompilerInputColdWriterRequiresPreparedLocalBytesAcrossPolicies(t *test
 			}
 		}
 	}
-	if reject.gets != 0 {
-		t.Fatal("normal writer attempted remote recovery", reject.gets)
-	}
+	testkit.Require(t, reject.gets == 0, "normal writer attempted remote recovery", reject.gets)
 	var rows int
 	if err = s.db.QueryRow(`SELECT count(*) FROM fugue_platform_artifact_contents WHERE content_hash=$1`, digest).Scan(&rows); err != nil || rows != 0 {
 		t.Fatal("policy toggle replaced the cold canonical representation", rows, err)
@@ -257,7 +242,5 @@ func TestCompilerInputColdWriterRequiresPreparedLocalBytesAcrossPolicies(t *test
 	if err = s.EnsurePlatformCompilerInputContext(t.Context(), snapshot, digest); err == nil {
 		t.Fatal("normal writer concealed corrupt prepared bytes")
 	}
-	if reject.gets != 0 {
-		t.Fatal("corrupt local input was silently recovered", reject.gets)
-	}
+	testkit.Require(t, reject.gets == 0, "corrupt local input was silently recovered", reject.gets)
 }

@@ -13,6 +13,7 @@ import (
 	"fugue/internal/edgegroupfront"
 	"fugue/internal/platformproducer"
 	"fugue/internal/platformproducer/offlinerecovery/edgecode"
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -102,9 +103,7 @@ func TestCapacityCodeUsesSelectedPublicFrontAndItsExactCurrentWorker(t *testing.
 			authorityReads := 0
 			podInventoryStarted := make(chan struct{})
 			kube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method != http.MethodGet {
-					t.Error("recovery code read mutated cluster", r.Method)
-				}
+				testkit.Check(t, r.Method == http.MethodGet, "recovery code read mutated cluster", r.Method)
 				if scenario == "node_unavailable" && r.URL.Path == "/api/v1/nodes/edge-a" || scenario == "front_unavailable" && strings.HasSuffix(r.URL.Path, "/proxy/healthz") {
 					http.Error(w, "unavailable", 503)
 					return
@@ -185,14 +184,10 @@ func TestCapacityCodeUsesSelectedPublicFrontAndItsExactCurrentWorker(t *testing.
 				return &clusterNodeClient{client: kube.Client(), baseURL: kube.URL, bearerToken: "metadata-reader"}, nil
 			}}
 			got, err := s.readCapacityCode(context.Background(), node)
-			if (err == nil) != (scenario == "valid" || scenario == "node_hostport" || scenario == "concurrent_inventory") {
-				t.Fatal(scenario, got, err)
-			}
+			testkit.Require(t, (err == nil) == (scenario == "valid" || scenario == "node_hostport" || scenario == "concurrent_inventory"), scenario, got, err)
 			if scenario == "node_unavailable" || scenario == "front_unavailable" || scenario == "transition_in_progress" || scenario == "authority_changed" || scenario == "activated_transition" || scenario == "journal_forbidden" || scenario == "older_same_slot" || scenario == "older_other_slot" {
 				var diagnostic *edgecode.Error
-				if !errors.As(err, &diagnostic) {
-					t.Fatal("missing typed code observation failure", err)
-				}
+				testkit.Require(t, errors.As(err, &diagnostic), "missing typed code observation failure", err)
 				want := "code_observation_unavailable"
 				if scenario == "transition_in_progress" || scenario == "activated_transition" {
 					want = "code_transition_in_progress"
@@ -206,17 +201,11 @@ func TestCapacityCodeUsesSelectedPublicFrontAndItsExactCurrentWorker(t *testing.
 					if scenario == "older_same_slot" {
 						count = 2
 					}
-					if diagnostic.Plan == nil || len(diagnostic.Plan.Stages) != count || diagnostic.Plan.ExecutionAuthorized {
-						t.Fatal("verified old worker lacks correct recovery path", diagnostic)
-					}
+					testkit.Require(t, !(diagnostic.Plan == nil || len(diagnostic.Plan.Stages) != count || diagnostic.Plan.ExecutionAuthorized), "verified old worker lacks correct recovery path", diagnostic)
 				}
-				if diagnostic.Reason != want {
-					t.Fatal("unknown observation mislabeled as old code", diagnostic)
-				}
+				testkit.Require(t, diagnostic.Reason == want, "unknown observation mislabeled as old code", diagnostic)
 			}
-			if err == nil && got != code {
-				t.Fatal("physical code identity drift", got, code)
-			}
+			testkit.Require(t, !(err == nil && got != code), "physical code identity drift", got, code)
 		})
 	}
 }
@@ -235,7 +224,5 @@ func TestCapacityCodeCancellationBoundsUnavailableNode(t *testing.T) {
 	if result := capacityCodeFailureResult(err); result.reason != "code_observation_unavailable" || result.codePlan != nil {
 		t.Fatal("timeout authorized code recovery", result)
 	}
-	if err == nil || time.Since(started) > time.Second {
-		t.Fatal("unavailable metadata blocked recovery", err)
-	}
+	testkit.Require(t, !(err == nil || time.Since(started) > time.Second), "unavailable metadata blocked recovery", err)
 }

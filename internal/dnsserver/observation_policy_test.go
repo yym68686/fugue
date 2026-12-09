@@ -12,6 +12,7 @@ import (
 	"fugue/internal/dnsobservation"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestObservationPolicyAuthenticatesTheExactServingCheckpoint(t *testing.T) {
@@ -23,9 +24,7 @@ func TestObservationPolicyAuthenticatesTheExactServingCheckpoint(t *testing.T) {
 	queries := []dnsobservation.Query{{Hostname: "app.example.test", Type: "A"}}
 	before, _ := json.Marshal([]any{state.record, snapshot})
 	policy, err := VerifiedObservationPolicy(service.Config, raw, snapshot, queries, now)
-	if err != nil || !reflect.DeepEqual(policy.Records[0].Allowed, []string{"8.8.8.8"}) || policy.Assignment.ContentHash != snapshot.Assignment.ContentHash || !policy.ValidUntil.Equal(now.Add(10*time.Minute)) {
-		t.Fatal(policy, err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(policy.Records[0].Allowed, []string{"8.8.8.8"}) || policy.Assignment.ContentHash != snapshot.Assignment.ContentHash || !policy.ValidUntil.Equal(now.Add(10*time.Minute))), policy, err)
 	// Authorization must not disappear with a failed proof, or imply readiness:
 	// this command exports signed membership, not actual selected DNS answers.
 	snapshot.Ready = false
@@ -69,9 +68,7 @@ func TestObservationPolicyAuthenticatesTheExactServingCheckpoint(t *testing.T) {
 		})
 	}
 	after, _ := json.Marshal([]any{state.record, snapshot})
-	if string(before) != string(after) {
-		t.Fatal("export mutated serving inputs")
-	}
+	testkit.Require(t, string(before) == string(after), "export mutated serving inputs")
 }
 
 func TestObservationPolicyRejectionIdentifiesTheExactUnchangedGate(t *testing.T) {
@@ -166,14 +163,10 @@ func TestObservationPolicyRejectionIdentifiesTheExactUnchangedGate(t *testing.T)
 			if err == nil || err.Error() != "DNS observation policy rejected: "+tc.reason || !reflect.DeepEqual(policy, dnsobservation.Policy{}) {
 				t.Fatal("incorrect rejection or policy leaked on failure", tc.reason, err)
 			}
-			if strings.Contains(err.Error(), "private-input") {
-				t.Fatal("rejection exposed private input")
-			}
+			testkit.Require(t, !strings.Contains(err.Error(), "private-input"), "rejection exposed private input")
 			// Compare to the exact pre-diagnostic predicate, independently.
 			c, p, _, decodeErr := service.decodeDNSCheckpointPayload(encoded)
-			if decodeErr != nil {
-				t.Fatal("test failed before the gate under investigation", decodeErr)
-			}
+			testkit.Require(t, decodeErr == nil, "test failed before the gate under investigation", decodeErr)
 			until := c.AppliedAt.Add(time.Duration(p.Policy.MaxStaleSeconds) * time.Second)
 			plan, digestErr := platformconfig.Digest(p.Plan)
 			wasRejected := digestErr != nil || len(qs) < 1 || len(qs) > 32 || c.AppliedAt.After(at) || !until.After(at) ||
@@ -181,13 +174,9 @@ func TestObservationPolicyRejectionIdentifiesTheExactUnchangedGate(t *testing.T)
 				changed.ParentDigest != c.Parent.ContentHash || changed.PlanDigest != plan ||
 				!reflect.DeepEqual(changed.Assignment, c.Candidate.Assignment) || !changed.CheckpointValidUntil.Equal(until) ||
 				changed.EvaluatedAt.IsZero() || changed.EvaluatedAt.After(at) || at.Sub(changed.EvaluatedAt) > time.Duration(p.Policy.DNSReadiness.ProbeIntervalSeconds)*time.Second
-			if !wasRejected {
-				t.Fatal("diagnostic changed the original acceptance predicate")
-			}
+			testkit.Require(t, wasRejected, "diagnostic changed the original acceptance predicate")
 			after, _ := json.Marshal([]any{checkpoint, changed, qs})
-			if string(before) != string(after) {
-				t.Fatal("diagnostic mutated verification inputs")
-			}
+			testkit.Require(t, string(before) == string(after), "diagnostic mutated verification inputs")
 		})
 	}
 	for _, age := range []time.Duration{0, time.Duration(state.payload.Policy.DNSReadiness.ProbeIntervalSeconds) * time.Second} {
@@ -216,30 +205,22 @@ func TestObservationPolicyRecoveryMembershipIsNotObservedAnswerLearning(t *testi
 			{EdgeID: "edge-c", EdgeGroupID: "group-a", IP: "192.0.2.3"},
 			{EdgeID: "edge-b", EdgeGroupID: "foreign", IP: "192.0.2.4"}}}
 	values, err := observationRecordAddresses(record, now)
-	if err != nil || !reflect.DeepEqual(values, []string{"192.0.2.1", "192.0.2.2"}) {
-		t.Fatal(values, err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(values, []string{"192.0.2.1", "192.0.2.2"})), values, err)
 	// A recovered authorized candidate was never removed by transient health;
 	// neither an observed value nor an unlisted edge expands its authorization.
 	record.Candidates[1].Healthy = true
 	after, _ := observationRecordAddresses(record, now)
-	if !reflect.DeepEqual(values, after) {
-		t.Fatal("health changed membership")
-	}
+	testkit.Require(t, reflect.DeepEqual(values, after), "health changed membership")
 	record.AnswerPolicy.Availability = nil
 	values, _ = observationRecordAddresses(record, now)
-	if !reflect.DeepEqual(values, []string{"192.0.2.1"}) {
-		t.Fatal(values)
-	}
+	testkit.Require(t, reflect.DeepEqual(values, []string{"192.0.2.1"}), values)
 }
 
 func TestObservationPolicyStaticExpirationsAndAddressFamilies(t *testing.T) {
 	now := time.Now().UTC()
 	record := model.EdgeDNSRecord{Type: "A", Values: []string{"192.0.2.1", "192.0.2.2"}, ValueExpirations: map[string]time.Time{"192.0.2.1": now}}
 	values, err := observationRecordAddresses(record, now)
-	if err != nil || !reflect.DeepEqual(values, []string{"192.0.2.2"}) {
-		t.Fatal(values, err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(values, []string{"192.0.2.2"})), values, err)
 	record.Values = []string{"2001:db8::1"}
 	if _, err := observationRecordAddresses(record, now); err == nil {
 		t.Fatal("wrong family accepted")
@@ -251,18 +232,12 @@ func TestObservationPolicyQualityAndRedundantMembershipStayWithinTheirPools(t *t
 	record := physicalSelectionTestRecord(now)
 	record.AnswerPolicy.PhysicalSelection.OrderedEdgeIDs = []string{"edge-b"}
 	values, err := observationRecordAddresses(record, now)
-	if err != nil || !reflect.DeepEqual(values, []string{"192.0.2.11"}) {
-		t.Fatal(values, err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(values, []string{"192.0.2.11"})), values, err)
 	record.AnswerPolicy.Availability = &model.DNSAvailabilityPolicy{Version: model.DNSAvailabilityRedundantVersion,
 		OrderedEdgeIDs: []string{"edge-a", "unranked"}, MaxAnswers: 2, RecoverySuccesses: 3, RecoveryMinSeconds: 60}
 	values, err = observationRecordAddresses(record, now)
-	if err != nil || !reflect.DeepEqual(values, []string{"192.0.2.10", "192.0.2.12"}) {
-		t.Fatal(values, err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(values, []string{"192.0.2.10", "192.0.2.12"})), values, err)
 	record.AnswerPolicy.AllowedEdgeGroups = []string{"shared"}
 	values, err = observationRecordAddresses(record, now)
-	if err != nil || !reflect.DeepEqual(values, []string{"192.0.2.10"}) {
-		t.Fatal(values, err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(values, []string{"192.0.2.10"})), values, err)
 }

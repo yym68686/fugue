@@ -15,6 +15,7 @@ import (
 	"fugue/internal/drainprotocol"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestManagedAppLiveGuardResumesVerifiedCanonicalHandoffAfterPromotion(t *testing.T) {
@@ -84,15 +85,11 @@ func TestManagedAppLiveGuardResumesVerifiedCanonicalHandoffAfterPromotion(t *tes
 			client := managedAppLiveGuardClient(t, managed, live, true, true, &writes)
 			got, err := svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), client, managed.Metadata.Namespace,
 				managed, desired, "", runtime.SchedulingConstraints{})
-			if (err == nil) != (scenario == "valid" || scenario == "next_desired" || scenario == "stopping") {
-				t.Fatalf("scenario %s: %v", scenario, err)
-			}
+			testkit.Requiref(t, (err == nil) == (scenario == "valid" || scenario == "next_desired" || scenario == "stopping"), "scenario %s: %v", scenario, err)
 			if err == nil && (got.Spec.Image != desired.Spec.Image || got.Spec.RolloutIntent != model.AppRolloutIntentOnlineImageUpdate) {
 				t.Fatalf("lost guarded desired rollout: image=%s intent=%s", got.Spec.Image, got.Spec.RolloutIntent)
 			}
-			if writes != 0 {
-				t.Fatal("source recovery mutated the workload before drain")
-			}
+			testkit.Require(t, writes == 0, "source recovery mutated the workload before drain")
 		})
 	}
 }
@@ -130,18 +127,14 @@ func TestSafeCanonicalHandoffStartsBoundedStopAfterTrafficProof(t *testing.T) {
 				candidate.PromotedAt = &promoted
 				heartbeat := promoted.Add(5 * time.Second)
 				s.safeRolloutEdgeBundleObserver = canonicalHandoffTestEdgeObserver(func(since time.Time) safeRolloutEdgeBundleObservation {
-					if !since.Equal(promoted) {
-						t.Errorf("edge heartbeat floor = %s; want the later promotion time %s", since, promoted)
-					}
+					testkit.Checkf(t, since.Equal(promoted), "edge heartbeat floor = %s; want the later promotion time %s", since, promoted)
 					return safeRolloutEdgeBundleObservation{Ready: !heartbeat.Before(since)}
 				})
 			}
 			switch scenario {
 			case "deadline_worker_slow_traffic", "deadline_worker_failed_probe", "deadline_regular_slow_traffic":
 				probe := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					if r.URL.Path != "/ready" {
-						t.Errorf("unexpected probe path: %s", r.URL.Path)
-					}
+					testkit.Checkf(t, r.URL.Path == "/ready", "unexpected probe path: %s", r.URL.Path)
 					if scenario == "deadline_worker_failed_probe" {
 						w.WriteHeader(http.StatusServiceUnavailable)
 						return
@@ -501,9 +494,7 @@ func TestSafeCanonicalHandoffStartsBoundedStopAfterTrafficProof(t *testing.T) {
 						if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
 							t.Error(err)
 						}
-						if len(patch) != 4 || patch[0]["op"] != "test" || patch[1]["op"] != "test" || patch[2]["op"] != "test" {
-							t.Error("selector write lacks identity fences")
-						}
+						testkit.Check(t, !(len(patch) != 4 || patch[0]["op"] != "test" || patch[1]["op"] != "test" || patch[2]["op"] != "test"), "selector write lacks identity fences")
 						servicePatches++
 						objectMapField(canonicalService, "spec")["selector"] = patch[3]["value"]
 					}
@@ -593,39 +584,23 @@ func TestSafeCanonicalHandoffStartsBoundedStopAfterTrafficProof(t *testing.T) {
 			if deadlineWorker {
 				mustNoErr(t, s.reconcileCanonicalDrainDeadlines(ctx))
 				if workerShouldStop {
-					if scales != 1 || podStops != len(sourcePods) {
-						t.Fatalf("verified deadline worker did not stop old Pods: scales=%d stops=%d", scales, podStops)
-					}
+					testkit.Requiref(t, !(scales != 1 || podStops != len(sourcePods)), "verified deadline worker did not stop old Pods: scales=%d stops=%d", scales, podStops)
 				} else if scales != 0 || podStops != 0 {
 					t.Fatalf("deadline worker bypassed an unsafe state: scales=%d stops=%d", scales, podStops)
 				}
-				if servicePatches != 0 || templateWrites != 0 || sourceProbes != 0 {
-					t.Fatal("deadline worker changed traffic or depended on the old socket observer")
-				}
+				testkit.Require(t, !(servicePatches != 0 || templateWrites != 0 || sourceProbes != 0), "deadline worker changed traffic or depended on the old socket observer")
 				return
 			}
 			got, err := call(ctx)
-			if scenario == "vip_dispatch_absent" && (vipChecks != 1 || servicePatches != 0 || !errors.Is(err, errSafeCanonicalHandoffPending)) {
-				t.Fatalf("publication without dispatch advanced handoff: checks=%d selector writes=%d, err=%v", vipChecks, servicePatches, err)
-			}
-			if scenario == "vip_dispatch_lost" && (vipChecks != 2 || sourceProbes < len(sourcePods) || !errors.Is(err, errSafeCanonicalHandoffPending)) {
-				t.Fatalf("expected lost dispatch proof to hold immediately before stop: checks=%d probes=%d, err=%v", vipChecks, sourceProbes, err)
-			}
-			if scenario == "vip_dispatch_current" && vipChecks != 2 {
-				t.Fatalf("old Pods stopped without a final check of the current dispatch proof: checks=%d", vipChecks)
-			}
-			if scenario == "vip_dispatch_wrong_legacy_owner" && (err == nil || !strings.Contains(err.Error(), "no verified source snapshot") || servicePatches != 0 || scales != 0 || podStops != 0) {
-				t.Fatalf("wrong legacy owner gained authority over handoff: %v", err)
-			}
+			testkit.Requiref(t, !(scenario == "vip_dispatch_absent" && (vipChecks != 1 || servicePatches != 0 || !errors.Is(err, errSafeCanonicalHandoffPending))), "publication without dispatch advanced handoff: checks=%d selector writes=%d, err=%v", vipChecks, servicePatches, err)
+			testkit.Requiref(t, !(scenario == "vip_dispatch_lost" && (vipChecks != 2 || sourceProbes < len(sourcePods) || !errors.Is(err, errSafeCanonicalHandoffPending))), "expected lost dispatch proof to hold immediately before stop: checks=%d probes=%d, err=%v", vipChecks, sourceProbes, err)
+			testkit.Requiref(t, !(scenario == "vip_dispatch_current" && vipChecks != 2), "old Pods stopped without a final check of the current dispatch proof: checks=%d", vipChecks)
+			testkit.Requiref(t, !(scenario == "vip_dispatch_wrong_legacy_owner" && (err == nil || !strings.Contains(err.Error(), "no verified source snapshot") || servicePatches != 0 || scales != 0 || podStops != 0)), "wrong legacy owner gained authority over handoff: %v", err)
 			if normalStop || expiredStop {
-				if !errors.Is(err, errSafeCanonicalHandoffPending) || !strings.Contains(err.Error(), "canonical_drain_terminating") || scales != 1 || podStops != len(sourcePods) {
-					t.Fatalf("expected the old cohort to enter bounded termination: err=%v scales=%d stops=%d", err, scales, podStops)
-				}
+				testkit.Requiref(t, !(!errors.Is(err, errSafeCanonicalHandoffPending) || !strings.Contains(err.Error(), "canonical_drain_terminating") || scales != 1 || podStops != len(sourcePods)), "expected the old cohort to enter bounded termination: err=%v scales=%d stops=%d", err, scales, podStops)
 				var saved safeCanonicalHandoff
 				_ = json.Unmarshal([]byte(objectStringMapValue(cm["annotations"])[safeCanonicalHandoffAnnotation]), &saved)
-				if !saved.Stopping || saved.DrainDeadline == nil || (expiredStop && !saved.DrainDeadline.Equal(expires)) {
-					t.Fatalf("stop did not retain its original deadline: %+v", saved)
-				}
+				testkit.Requiref(t, !(!saved.Stopping || saved.DrainDeadline == nil || (expiredStop && !saved.DrainDeadline.Equal(expires))), "stop did not retain its original deadline: %+v", saved)
 				for _, pod := range sourcePods {
 					objectMapField(pod, "metadata")["deletionTimestamp"] = saved.DrainDeadline.Add(-canonicalDrainKubeletBuffer).Format(time.RFC3339)
 				}
@@ -637,71 +612,37 @@ func TestSafeCanonicalHandoffStartsBoundedStopAfterTrafficProof(t *testing.T) {
 				got, err = call(ctx)
 			}
 			success := normalStop || expiredStop || scenario == "restore_ready"
-			if success != (err == nil) {
-				t.Fatalf("expected success=%v got %v (reads=%d probes=%d)", success, err, sourceReads, sourceProbes)
-			}
-			if templateWrites != 0 || f.deleteCalls != 0 {
-				t.Fatal("handoff changed or deleted the original workload")
-			}
-			if !normalStop && !expiredStop && (scales != 0 || podStops != 0) {
-				t.Fatal("handoff stopped Pods without sufficient proof")
-			}
-			if expiredStop && scenario != "deadline_slow_observer" && sourceProbes != 0 {
-				t.Fatal("handoff near deadline still depended on the old socket observer")
-			}
-			if scenario == "deadline_slow_observer" && sourceProbes != 1 {
-				t.Fatalf("expected one deliberately stalled source observer, got %d", sourceProbes)
-			}
+			testkit.Requiref(t, success == (err == nil), "expected success=%v got %v (reads=%d probes=%d)", success, err, sourceReads, sourceProbes)
+			testkit.Require(t, !(templateWrites != 0 || f.deleteCalls != 0), "handoff changed or deleted the original workload")
+			testkit.Require(t, !(!normalStop && !expiredStop && (scales != 0 || podStops != 0)), "handoff stopped Pods without sufficient proof")
+			testkit.Require(t, !(expiredStop && scenario != "deadline_slow_observer" && sourceProbes != 0), "handoff near deadline still depended on the old socket observer")
+			testkit.Requiref(t, !(scenario == "deadline_slow_observer" && sourceProbes != 1), "expected one deliberately stalled source observer, got %d", sourceProbes)
 			if waitForBusy {
 				var saved safeCanonicalHandoff
 				_ = json.Unmarshal([]byte(objectStringMapValue(cm["annotations"])[safeCanonicalHandoffAnnotation]), &saved)
-				if sourceProbes < len(sourcePods) || saved.DrainDeadline == nil || saved.Stopping ||
-					(scenario == "deadline_source_rerouted" && !saved.DrainDeadline.After(expires)) {
-					t.Fatalf("busy/unknown drain terminated early or lost its deadline: %+v probes=%d", saved, sourceProbes)
-				}
+				testkit.Requiref(t, !(sourceProbes < len(sourcePods) || saved.DrainDeadline == nil || saved.Stopping ||
+					(scenario == "deadline_source_rerouted" && !saved.DrainDeadline.After(expires))), "busy/unknown drain terminated early or lost its deadline: %+v probes=%d", saved, sourceProbes)
 			}
 			if success && scenario != "restore_ready" {
-				if !reflect.DeepEqual(objectStringMapValue(nestedObjectValue(got[1], "spec", "selector")), targetSelector) {
-					t.Fatal("apply would redirect traffic to old canonical Pods")
-				}
+				testkit.Require(t, reflect.DeepEqual(objectStringMapValue(nestedObjectValue(got[1], "spec", "selector")), targetSelector), "apply would redirect traffic to old canonical Pods")
 			}
 			if scenario == "restore_ready" {
-				if servicePatches != 1 || !reflect.DeepEqual(objectStringMapValue(nestedObjectValue(canonicalService, "spec", "selector")), objectStringMapValue(nestedObjectValue(desiredService, "spec", "selector"))) {
-					t.Fatal("canonical selector was not replaced exactly")
-				}
-				if objectStringMapValue(cm["annotations"])[safeCanonicalHandoffAnnotation] != "" {
-					t.Fatal("handoff marker not cleared")
-				}
-				if objectStringMapValue(nestedObjectValue(got[1], "spec", "selector"))[runtime.FugueLabelAppWorkload] != name {
-					t.Fatal("new canonical service not restored")
-				}
+				testkit.Require(t, !(servicePatches != 1 || !reflect.DeepEqual(objectStringMapValue(nestedObjectValue(canonicalService, "spec", "selector")), objectStringMapValue(nestedObjectValue(desiredService, "spec", "selector")))), "canonical selector was not replaced exactly")
+				testkit.Require(t, objectStringMapValue(cm["annotations"])[safeCanonicalHandoffAnnotation] == "", "handoff marker not cleared")
+				testkit.Require(t, objectStringMapValue(nestedObjectValue(got[1], "spec", "selector"))[runtime.FugueLabelAppWorkload] == name, "new canonical service not restored")
 			}
-			if strings.HasPrefix(scenario, "restore_") && !success && objectStringMapValue(cm["annotations"])[safeCanonicalHandoffAnnotation] == "" {
-				t.Fatal("failed restoration lost its resumable marker")
-			}
-			if scenario == "candidate_unhealthy" && servicePatches != 0 {
-				t.Fatal("unhealthy candidate received canonical service")
-			}
-			if (scenario == "legacy_source_selector_mismatch" || scenario == "legacy_source_selector_broad") && servicePatches != 0 {
-				t.Fatal("unverified legacy selector redirected traffic")
-			}
-			if scenario == "legacy_source_selector_busy" && servicePatches != 1 {
-				t.Fatal("verified legacy selector did not withdraw new source connections")
-			}
+			testkit.Require(t, !(strings.HasPrefix(scenario, "restore_") && !success && objectStringMapValue(cm["annotations"])[safeCanonicalHandoffAnnotation] == ""), "failed restoration lost its resumable marker")
+			testkit.Require(t, !(scenario == "candidate_unhealthy" && servicePatches != 0), "unhealthy candidate received canonical service")
+			testkit.Require(t, !((scenario == "legacy_source_selector_mismatch" || scenario == "legacy_source_selector_broad") && servicePatches != 0), "unverified legacy selector redirected traffic")
+			testkit.Require(t, !(scenario == "legacy_source_selector_busy" && servicePatches != 1), "verified legacy selector did not withdraw new source connections")
 			if advancing && strings.HasSuffix(scenario, "_busy") {
 				var checkpoint safeCanonicalHandoff
 				_ = json.Unmarshal([]byte(objectStringMapValue(cm["annotations"])[safeCanonicalHandoffAnnotation]), &checkpoint)
-				if servicePatches != 1 || !reflect.DeepEqual(objectStringMapValue(nestedObjectValue(canonicalService, "spec", "selector")), targetSelector) ||
-					checkpoint.ReleaseID != candidate.ID || checkpoint.SourceReleaseID != expectedSourceID || checkpoint.DeploymentUID != "canonical-uid" || checkpoint.ReleaseKey != expectedSourceKey || checkpoint.Image != expectedSourceImage {
-					t.Fatal("successor did not retain original drain cohort while moving new connections", checkpoint, servicePatches, sourceProbes)
-				}
+				testkit.Require(t, !(servicePatches != 1 || !reflect.DeepEqual(objectStringMapValue(nestedObjectValue(canonicalService, "spec", "selector")), targetSelector) ||
+					checkpoint.ReleaseID != candidate.ID || checkpoint.SourceReleaseID != expectedSourceID || checkpoint.DeploymentUID != "canonical-uid" || checkpoint.ReleaseKey != expectedSourceKey || checkpoint.Image != expectedSourceImage), "successor did not retain original drain cohort while moving new connections", checkpoint, servicePatches, sourceProbes)
 			}
-			if (strings.HasPrefix(scenario, "advance_wrong_") || strings.HasPrefix(scenario, "advance_interrupted_wrong_") || scenario == "advance_generation_stuck") && servicePatches != 0 {
-				t.Fatal("unverified promotion changed canonical traffic")
-			}
-			if (scenario == "advance_marker_conflict" || scenario == "advance_service_conflict") && servicePatches != 0 {
-				t.Fatal("failed checkpoint CAS moved traffic")
-			}
+			testkit.Require(t, !((strings.HasPrefix(scenario, "advance_wrong_") || strings.HasPrefix(scenario, "advance_interrupted_wrong_") || scenario == "advance_generation_stuck") && servicePatches != 0), "unverified promotion changed canonical traffic")
+			testkit.Require(t, !((scenario == "advance_marker_conflict" || scenario == "advance_service_conflict") && servicePatches != 0), "failed checkpoint CAS moved traffic")
 		})
 	}
 }
@@ -780,9 +721,7 @@ func TestCanonicalSourceSurvivesSuccessivePromotions(t *testing.T) {
 			} else {
 				_, storeErr = st.UpdateAppRelease(previous)
 			}
-			if storeErr != nil {
-				t.Fatal(storeErr)
-			}
+			testkit.Require(t, storeErr == nil, storeErr)
 			predecessorID := previous.ID
 			if scenario == "multiple_successors" {
 				middle := createCanonicalHandoffTestRevision(t, s, desired, "intermediate-promoted", previous.ID)
@@ -849,9 +788,7 @@ func TestCanonicalSourceSurvivesSuccessivePromotions(t *testing.T) {
 			}
 			if archiveSource {
 				row, err := st.GetAppRelease(original.TenantID, true, "original")
-				if err != nil || row.Status != model.AppReleaseStatusRetired || row.Role != model.AppReleaseRoleRetired {
-					t.Fatal("canonical handoff reactivated historical release", err)
-				}
+				testkit.Require(t, !(err != nil || row.Status != model.AppReleaseStatusRetired || row.Role != model.AppReleaseRoleRetired), "canonical handoff reactivated historical release", err)
 			}
 		})
 	}
@@ -904,9 +841,7 @@ func TestPolicyUpdateCompletionRetainsExecutableChangesOnPendingHandoff(t *testi
 			if got := safeRolloutPolicyUpdateCanComplete(op, current, applyErr); got != want {
 				t.Fatalf("policy update completion = %v, want %v", got, want)
 			}
-			if current.Spec.Continuity.ZeroDowntime.RetireGraceSeconds != 60 {
-				t.Fatal("classification mutated stored policy")
-			}
+			testkit.Require(t, current.Spec.Continuity.ZeroDowntime.RetireGraceSeconds == 60, "classification mutated stored policy")
 		})
 	}
 }

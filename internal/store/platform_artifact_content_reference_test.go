@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 )
 
 func TestArtifactContentReferencePostgresReadsSignaturesAndRollback(t *testing.T) {
@@ -33,9 +34,7 @@ func TestArtifactContentReferencePostgresReadsSignaturesAndRollback(t *testing.T
 			mustNoErr(t, err)
 			mustNoErr(t, s.VerifyPlatformArtifactIntegrity(got))
 			actual, _ := json.Marshal(got)
-			if string(actual) != string(expect) {
-				t.Fatal("artifact API changed")
-			}
+			testkit.Require(t, string(actual) == string(expect), "artifact API changed")
 		}
 		check(s.GetPlatformArtifact(a.ID))
 		check(s.GetPlatformArtifact(a.ID)) // conditional body-elision/cache path
@@ -44,18 +43,12 @@ func TestArtifactContentReferencePostgresReadsSignaturesAndRollback(t *testing.T
 		check(pgGetPlatformArtifactByGenerationForUpdate(t.Context(), db, a.ArtifactKind, a.ScopeKey, a.Generation))
 		check(readCompilerSourceArtifact(t.Context(), db, "id=$1", a.ID))
 		items, err := s.ListPlatformArtifacts(model.PlatformArtifactFilter{Generation: a.Generation})
-		if err != nil || len(items) != 1 {
-			t.Fatal(err)
-		}
+		testkit.Require(t, !(err != nil || len(items) != 1), err)
 		check(items[0], nil)
 		metadata, err := s.pgListPlatformArtifactsView(model.PlatformArtifactFilter{Generation: a.Generation}, false)
-		if err != nil || len(metadata) != 1 || metadata[0].Content != nil {
-			t.Fatal("metadata read hydrated body", err)
-		}
+		testkit.Require(t, !(err != nil || len(metadata) != 1 || metadata[0].Content != nil), "metadata read hydrated body", err)
 		validated, err := s.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "synthetic", Pass: true}})
-		if err != nil || !reflect.DeepEqual(validated.Content, a.Content) {
-			t.Fatal("validation lost body", err)
-		}
+		testkit.Require(t, !(err != nil || !reflect.DeepEqual(validated.Content, a.Content)), "validation lost body", err)
 		if enabled {
 			if _, err := db.Exec(`DELETE FROM fugue_platform_artifact_contents WHERE content_hash=$1`, a.ContentHash); err == nil {
 				t.Fatal("referenced body deletion accepted")
@@ -63,9 +56,7 @@ func TestArtifactContentReferencePostgresReadsSignaturesAndRollback(t *testing.T
 			// Reader-only rollback does not depend on the writer policy.
 			rollback := &Store{db: db, databaseURL: address, dbReady: true}
 			got, err := rollback.GetPlatformArtifact(a.ID)
-			if err != nil || !reflect.DeepEqual(got.Content, a.Content) {
-				t.Fatal("reader-only rollback failed", err)
-			}
+			testkit.Require(t, !(err != nil || !reflect.DeepEqual(got.Content, a.Content)), "reader-only rollback failed", err)
 		}
 		mustNoErr(t, schemamigrate.MigratePlatformArtifactContent(t.Context(), address))
 	}
@@ -84,9 +75,7 @@ func TestArtifactContentReferenceMissingAndCorruptBodiesFailClosed(t *testing.T)
 		t.Fatal(err)
 	}
 	got, err := s.GetPlatformArtifact(a.ID)
-	if err == nil && s.VerifyPlatformArtifactIntegrity(got) == nil {
-		t.Fatal("corrupt CAS passed signature")
-	}
+	testkit.Require(t, !(err == nil && s.VerifyPlatformArtifactIntegrity(got) == nil), "corrupt CAS passed signature")
 	if _, _, err := s.EnsurePlatformArtifact(platformArtifactEnsureFixture("reference-corruption", 100)); !errors.Is(err, ErrConflict) {
 		t.Fatal("corrupt reuse accepted", err)
 	}
@@ -120,21 +109,15 @@ func TestArtifactContentDeduplicationBoundedAndPreservesSignedHistory(t *testing
 		settings.ArtifactReferences.Policy = compilerInputCodecPolicy{Version: 1, Enabled: true}
 	})
 	count, err := s.deduplicatePlatformArtifactContent(t.Context())
-	if err != nil || count != 4 {
-		t.Fatal("batch bound", count, err)
-	}
+	testkit.Require(t, !(err != nil || count != 4), "batch bound", count, err)
 	count, err = s.deduplicatePlatformArtifactContent(t.Context())
-	if err != nil || count != 1 {
-		t.Fatal("durable keyset resume", count, err)
-	}
+	testkit.Require(t, !(err != nil || count != 1), "durable keyset resume", count, err)
 	for _, before := range artifacts {
 		after, err := s.GetPlatformArtifact(before.ID)
 		mustNoErr(t, err)
 		want, _ := json.Marshal(before)
 		got, _ := json.Marshal(after)
-		if string(want) != string(got) || s.VerifyPlatformArtifactIntegrity(after) != nil {
-			t.Fatal("migration changed signed history")
-		}
+		testkit.Require(t, !(string(want) != string(got) || s.VerifyPlatformArtifactIntegrity(after) != nil), "migration changed signed history")
 		var reference bool
 		if err := db.QueryRow(`SELECT content_json IS NULL AND content_ref_hash=content_hash FROM fugue_platform_artifacts WHERE id=$1`, before.ID).Scan(&reference); err != nil || !reference {
 			t.Fatal("inline duplicate remained", err)

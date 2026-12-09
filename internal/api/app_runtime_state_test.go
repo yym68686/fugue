@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"strings"
 	"testing"
@@ -31,15 +32,11 @@ func TestRuntimeInspectionUsesProcessAndFileHashesWithoutLeakingValues(t *testin
 	spec := model.AppSpec{Image: "demo@sha256:abc", Command: []string{"worker"}, Args: []string{"--serve"}, Files: []model.AppFile{{Path: "/app/config", Content: "secret-config", Secret: true}}, PersistentStorage: &model.AppPersistentStorageSpec{Mounts: []model.AppPersistentStorageMount{{Path: "/data"}}}}
 	checks := server.inspectRuntimePod(context.Background(), "tenant-test", "app", pod, spec, map[string]string{"TOKEN": "private-marker"}, "sha256:abc")
 	for _, check := range checks {
-		if check.State != "in_sync" {
-			t.Fatalf("unexpected check %+v", check)
-		}
+		testkit.Requiref(t, check.State == "in_sync", "unexpected check %+v", check)
 	}
 	raw, _ := json.Marshal(checks)
 	for _, secret := range []string{"private-marker", "secret-config"} {
-		if strings.Contains(string(raw), secret) {
-			t.Fatal("runtime evidence leaked value")
-		}
+		testkit.Require(t, !strings.Contains(string(raw), secret), "runtime evidence leaked value")
 	}
 }
 func TestRuntimeInspectionMissingEvidenceNeverPasses(t *testing.T) {
@@ -48,9 +45,7 @@ func TestRuntimeInspectionMissingEvidenceNeverPasses(t *testing.T) {
 	server := &Server{filesystemExecRunner: runtimeEvidenceExec{}}
 	checks := server.inspectRuntimePod(context.Background(), "tenant-test", "app", pod, model.AppSpec{Files: []model.AppFile{{Path: "/config"}}}, map[string]string{}, "")
 	state := model.AppRuntimeState{Checks: checks}
-	if summarizeRuntimeState(state) != "inconclusive" {
-		t.Fatal(checks)
-	}
+	testkit.Require(t, summarizeRuntimeState(state) == "inconclusive", checks)
 }
 func TestImagePinsAreTenantScoped(t *testing.T) {
 	st := newStoreTestDatabase(t, "")

@@ -10,6 +10,7 @@ import (
 	"fugue/internal/appimages"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestExecuteManagedDeployOperationBlocksWhenLiveImageScanIncomplete(t *testing.T) {
@@ -71,12 +72,8 @@ func TestExecuteManagedDeployOperationBlocksWhenLiveImageScanIncomplete(t *testi
 	mustNoErr(t, err)
 	claimed, found, err := stateStore.ClaimNextPendingOperation()
 	mustNoErr(t, err)
-	if !found {
-		t.Fatal("expected current deploy operation to be claimable")
-	}
-	if claimed.ID != currentDeployOp.ID {
-		t.Fatalf("expected claimed deploy operation %s, got %s", currentDeployOp.ID, claimed.ID)
-	}
+	testkit.Require(t, found, "expected current deploy operation to be claimable")
+	testkit.Requiref(t, claimed.ID == currentDeployOp.ID, "expected claimed deploy operation %s, got %s", currentDeployOp.ID, claimed.ID)
 
 	existingRefs := map[string]bool{
 		pushBase + "/fugue-apps/example-demo:git-old":     true,

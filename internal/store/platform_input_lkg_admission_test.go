@@ -10,6 +10,7 @@ import (
 	"fugue/internal/bundleauth"
 	"fugue/internal/inputarchive"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func lkgInputRelease(t *testing.T, s *Store, id string) model.PlatformArtifactRelease {
@@ -29,9 +30,7 @@ func assertLKGInputPromotionUnchanged(t *testing.T, s *Store, releaseID string, 
 	mustNoErr(t, s.db.QueryRow(`SELECT verification_state FROM fugue_platform_artifact_releases WHERE id=$1`, releaseID).Scan(&state))
 	mustNoErr(t, s.db.QueryRow(`SELECT count(*) FROM fugue_platform_lkg_snapshot_history`).Scan(&history))
 	mustNoErr(t, s.db.QueryRow(`SELECT count(*) FROM fugue_platform_release_messages`).Scan(&messages))
-	if state == model.PlatformArtifactVerificationStateVerified || history != beforeHistory || messages != beforeMessages {
-		t.Fatal("refused admission modified release/history/messages", state, history, messages)
-	}
+	testkit.Require(t, !(state == model.PlatformArtifactVerificationStateVerified || history != beforeHistory || messages != beforeMessages), "refused admission modified release/history/messages", state, history, messages)
 }
 
 func TestLKGInputPostgresPromotionRequiresFullReadbackAndWorksWithoutOldChunks(t *testing.T) {
@@ -55,9 +54,7 @@ func TestLKGInputPostgresPromotionRequiresFullReadbackAndWorksWithoutOldChunks(t
 	fresh := &Store{db: db, databaseURL: s.databaseURL}
 	fresh.ConfigurePlatformArtifactSigning(s.platformArtifactSigningKeyring())
 	_, verified, _, lkg, err := fresh.VerifyPlatformArtifactReleaseLKG(release.ID, request, testPlatformPrincipal())
-	if err != nil || verified.VerificationState != "verified" || lkg == nil || lkg.VerifiedByReleaseID != release.ID {
-		t.Fatal("prepared independent input could not promote", verified, lkg, err)
-	}
+	testkit.Require(t, !(err != nil || verified.VerificationState != "verified" || lkg == nil || lkg.VerifiedByReleaseID != release.ID), "prepared independent input could not promote", verified, lkg, err)
 	if _, _, _, again, err := fresh.VerifyPlatformArtifactReleaseLKG(release.ID, request, testPlatformPrincipal()); err != nil || again == nil || again.ID != lkg.ID {
 		t.Fatal("idempotent promotion changed", again, err)
 	}
@@ -114,9 +111,7 @@ func TestLKGInputPostgresRollbackGenerationNeedsItsOwnPin(t *testing.T) {
 		t.Fatal(err)
 	}
 	second := lkgInputRelease(t, s, "activation-artifact-001")
-	if second.PinnedRollbackGeneration != "activation-artifact-000" {
-		t.Fatal("fixture did not pin rollback generation", second)
-	}
+	testkit.Require(t, second.PinnedRollbackGeneration == "activation-artifact-000", "fixture did not pin rollback generation", second)
 	if _, err := s.db.Exec(`UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL WHERE pin_key=$1`, pins[0].Key); err != nil {
 		t.Fatal(err)
 	}
@@ -153,10 +148,8 @@ func TestLKGInputPostgresPublicationLocksPrecedeDependencyRows(t *testing.T) {
 			// Observe the exact blocking backend, not an unrelated test's lock.
 			for {
 				var waiting bool
-				if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity
- WHERE $1=ANY(pg_blocking_pids(pid)) AND wait_event_type='Lock' AND wait_event='advisory')`, publisherPID).Scan(&waiting); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity
+ WHERE $1=ANY(pg_blocking_pids(pid)) AND wait_event_type='Lock' AND wait_event='advisory')`, publisherPID).Scan(&waiting))
 				if waiting {
 					break
 				}
@@ -182,9 +175,7 @@ func TestLKGInputPostgresPublicationLocksPrecedeDependencyRows(t *testing.T) {
 			mustNoErr(t, publisher.Commit())
 			err = <-done
 			if changed {
-				if !errors.Is(err, ErrConflict) {
-					t.Fatal("queued artifact change escaped full tuple recheck", err)
-				}
+				testkit.Require(t, errors.Is(err, ErrConflict), "queued artifact change escaped full tuple recheck", err)
 				assertLKGInputPromotionUnchanged(t, s, release.ID, 0, 1)
 			} else if err != nil {
 				t.Fatal("unchanged publication failed after safe lock ordering", err)

@@ -2,6 +2,7 @@ package host
 
 import (
 	_ "embed"
+	"fugue/internal/testkit"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,9 +21,7 @@ func TestLocalPVUnitRecoveryAndConvergence(t *testing.T) {
 	// Run exactly the embedded renderer and test suite. Both are declared
 	// Go inputs, so Python-only test edits invalidate this test's cache
 	// without selecting API or any runtime build.
-	if err := os.WriteFile(filepath.Join(dir, "localpv_unit.py"), []byte(localPVUnitProgram), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(filepath.Join(dir, "localpv_unit.py"), []byte(localPVUnitProgram), 0o600))
 	cmd := exec.Command("python3", "-B", "-", "-v")
 	cmd.Dir = dir
 	cmd.Stdin = strings.NewReader(localPVUnitTests)

@@ -1,6 +1,7 @@
 package api
 
 import "testing"
+import "fugue/internal/testkit"
 
 func TestClusterNodeSinglePodRequestsCountsRestartableInitSidecars(t *testing.T) {
 	pod := clusterNodePod{}
@@ -11,11 +12,7 @@ func TestClusterNodeSinglePodRequestsCountsRestartableInitSidecars(t *testing.T)
 	}
 
 	got := clusterNodeSinglePodRequests(pod)
-	if got.cpuMilliCores != 105 {
-		t.Fatalf("cpu request = %d, want 105m", got.cpuMilliCores)
-	}
+	testkit.Requiref(t, got.cpuMilliCores == 105, "cpu request = %d, want 105m", got.cpuMilliCores)
 	wantMemory := int64((128 + 16) * 1024 * 1024)
-	if got.memoryBytes != wantMemory {
-		t.Fatalf("memory request = %d, want %d", got.memoryBytes, wantMemory)
-	}
+	testkit.Requiref(t, got.memoryBytes == wantMemory, "memory request = %d, want %d", got.memoryBytes, wantMemory)
 }

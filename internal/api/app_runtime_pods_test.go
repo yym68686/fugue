@@ -8,6 +8,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 
+	"fugue/internal/testkit"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -106,9 +107,7 @@ func TestGetAppRuntimePodsReturnsReplicaSetHistory(t *testing.T) {
 
 	var response model.AppRuntimePodInventory
 	mustDecodeJSON(t, recorder, &response)
-	if response.Component != "app" || response.Namespace != namespace || response.Container != runtime.RuntimeResourceName(app.Name) {
-		t.Fatalf("unexpected runtime pod inventory header %+v", response)
-	}
+	testkit.Requiref(t, !(response.Component != "app" || response.Namespace != namespace || response.Container != runtime.RuntimeResourceName(app.Name)), "unexpected runtime pod inventory header %+v", response)
 	if len(response.Groups) != 2 {
 		t.Fatalf("expected two replica set groups, got %+v", response.Groups)
 	}
@@ -119,9 +118,7 @@ func TestGetAppRuntimePodsReturnsReplicaSetHistory(t *testing.T) {
 		t.Fatalf("expected old replica set context without live pods, got %+v", response.Groups[1])
 	}
 	containers := response.Groups[0].Pods[0].Containers
-	if len(containers) != 1 {
-		t.Fatalf("expected one runtime container, got %+v", containers)
-	}
+	testkit.Requiref(t, len(containers) == 1, "expected one runtime container, got %+v", containers)
 	if containers[0].Image != "ghcr.io/example/demo:v2" {
 		t.Fatalf("expected runtime pod container image to use spec image, got %q", containers[0].Image)
 	}
@@ -144,9 +141,7 @@ func TestRuntimePodContainerPrefersSpecImageOverStatusDigest(t *testing.T) {
 	}}
 
 	containers := logPodContainers(pod)
-	if len(containers) != 1 {
-		t.Fatalf("expected one container, got %+v", containers)
-	}
+	testkit.Requiref(t, len(containers) == 1, "expected one container, got %+v", containers)
 	if containers[0].Image != "registry.pull.example/fugue-apps/demo@sha256:expected" {
 		t.Fatalf("expected spec image for rollout comparison, got %q", containers[0].Image)
 	}

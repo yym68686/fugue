@@ -2,6 +2,7 @@ package releaseretirement
 
 import (
 	"bytes"
+	"fugue/internal/testkit"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -15,14 +16,10 @@ import (
 
 func TestReleaseRetirementDoesNotImportApplicationComposition(t *testing.T) {
 	deps, err := exec.Command("go", "list", "-deps", ".").CombinedOutput()
-	if err != nil {
-		t.Fatalf("list dependencies: %v\n%s", err, deps)
-	}
+	testkit.NoErrf(t, err, "list dependencies: %v\n%s", err, deps)
 	for _, name := range strings.Fields(string(deps)) {
 		for _, forbidden := range []string{"fugue/internal/api", "fugue/internal/controller", "fugue/internal/store"} {
-			if name == forbidden || strings.HasPrefix(name, forbidden+"/") {
-				t.Errorf("retirement domain depends on composition package %s", name)
-			}
+			testkit.Checkf(t, !(name == forbidden || strings.HasPrefix(name, forbidden+"/")), "retirement domain depends on composition package %s", name)
 		}
 	}
 }
@@ -70,8 +67,6 @@ func TestOnlyControllerCompositionAcquiresReleaseRetirementWritePort(t *testing.
 			})
 			return nil
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 	}
 }

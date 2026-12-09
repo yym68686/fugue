@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,14 +13,10 @@ import (
 func TestAdminDiagnosticsStartSendsPlatformMemoryProbe(t *testing.T) {
 	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != opListPlatformDiagnosticSessions.Path {
-			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
-		}
+		testkit.Requiref(t, !(r.Method != http.MethodPost || r.URL.Path != opListPlatformDiagnosticSessions.Path), "unexpected request %s %s", r.Method, r.URL.Path)
 		var request platformDiagnosticStartRequest
 		mustNoErr(t, json.NewDecoder(r.Body).Decode(&request))
-		if request.Target.Type != "platform_component" || request.Target.Component != "api" || request.Kind != "memory-profile" || request.DurationSeconds != 300 || request.SampleIntervalMilliseconds != 500 {
-			t.Fatalf("unexpected request: %+v", request)
-		}
+		testkit.Requiref(t, !(request.Target.Type != "platform_component" || request.Target.Component != "api" || request.Kind != "memory-profile" || request.DurationSeconds != 300 || request.SampleIntervalMilliseconds != 500), "unexpected request: %+v", request)
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"session":{"id":"diagnostic-test","kind":"memory-profile","status":"queued","target":{"type":"platform_component","component":"api","namespace":"fugue-system","pod":"api-1","container":"api","node":"node-1"},"control_path":"api","duration_seconds":300,"frequency_hz":19,"sample_interval_milliseconds":500,"created_at":"2026-09-05T00:00:00Z"}}`))
 	}))
@@ -41,9 +38,7 @@ func TestUnifiedRegisteredProbeSendsPinnedReferenceAndParameters(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req platformDiagnosticStartRequest
 		mustNoErr(t, json.NewDecoder(r.Body).Decode(&req))
-		if req.Kind != "probe" || req.ProbeRef != "observer-test" || req.Parameters["scope"] != "status" || req.Target.Type != "node" {
-			t.Fatalf("wrong registered probe request: %+v", req)
-		}
+		testkit.Requiref(t, !(req.Kind != "probe" || req.ProbeRef != "observer-test" || req.Parameters["scope"] != "status" || req.Target.Type != "node"), "wrong registered probe request: %+v", req)
 		_, _ = w.Write([]byte(`{"session":{"id":"diagnostic-test","kind":"probe","status":"queued","probe_ref":"observer-test","target":{"type":"node","node":"node-test"}}}`))
 	}))
 	defer server.Close()

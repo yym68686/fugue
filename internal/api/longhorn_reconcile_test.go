@@ -13,6 +13,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestCompletedLonghornReconcileVerifiesBlocksBeforeAdoption(t *testing.T) {
@@ -26,9 +27,7 @@ func TestCompletedLonghornReconcileVerifiesBlocksBeforeAdoption(t *testing.T) {
 			config := map[string]any{"Name": "backup-test", "VolumeName": "volume-test", "SnapshotName": "snapshot-test", "CreatedTime": created.Format(time.RFC3339), "SnapshotCreatedAt": created.Add(-time.Hour).Format(time.RFC3339), "Size": "2097152", "CompressionMethod": "lz4", "Parameters": map[string]string{"backup-block-size": "2097152"}, "Blocks": []map[string]any{{"Offset": 0, "BlockChecksum": checksum}}}
 			data, _ := json.Marshal(config)
 			s3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method != "HEAD" && r.Method != "GET" {
-					t.Errorf("provider mutation %s", r.Method)
-				}
+				testkit.Checkf(t, !(r.Method != "HEAD" && r.Method != "GET"), "provider mutation %s", r.Method)
 				if r.URL.Query().Get("list-type") == "2" {
 					fmt.Fprint(w, "<ListBucketResult><IsTruncated>false</IsTruncated>")
 					if !missing {
@@ -50,9 +49,7 @@ func TestCompletedLonghornReconcileVerifiesBlocksBeforeAdoption(t *testing.T) {
 			defer s3.Close()
 			remote := map[string]any{"metadata": map[string]any{"name": "backup-test", "labels": map[string]string{"fugue.pro/backup-run": id}}, "spec": map[string]string{"snapshotName": "snapshot-test"}, "status": map[string]string{"state": "Completed", "url": backupURL, "volumeName": "volume-test", "volumeSize": "4194304", "size": "100", "backupTargetName": "default", "snapshotName": "snapshot-test"}}
 			kube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method != "GET" {
-					t.Errorf("kubernetes mutation %s", r.Method)
-				}
+				testkit.Checkf(t, r.Method == "GET", "kubernetes mutation %s", r.Method)
 				if strings.Contains(r.URL.Path, "backuptargets") {
 					json.NewEncoder(w).Encode(map[string]any{"spec": map[string]string{"backupTargetURL": "s3://bucket@auto/root/longhorn"}, "status": map[string]bool{"available": true}})
 					return
@@ -69,22 +66,16 @@ func TestCompletedLonghornReconcileVerifiesBlocksBeforeAdoption(t *testing.T) {
 				t.Fatal(e)
 			}
 			backend, e := db.CreateBackupBackend(model.BackupBackend{Name: "backup", Provider: model.DataBackendProviderCloudflareR2, Bucket: "bucket", Prefix: "root", Endpoint: s3.URL, Credentials: model.DataBackendCredentials{AccessKeyID: "key", SecretAccessKey: "secret"}})
-			if e != nil {
-				t.Fatal(e)
-			}
+			testkit.Require(t, e == nil, e)
 			run, e := db.CreateBackupRun(model.BackupRun{ID: id, BackendID: backend.ID, Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase, Engine: model.BackupEngineLonghornSnapshot}, Status: model.BackupRunStatusFailed, FinishedAt: &created, ErrorMessage: "lease expired"})
-			if e != nil {
-				t.Fatal(e)
-			}
+			testkit.Require(t, e == nil, e)
 			server := NewServer(db, nil, nil, ServerConfig{})
 			server.newBackupLonghornClient = func(string) (*kubeLogsClient, error) {
 				return &kubeLogsClient{baseURL: kube.URL, client: kube.Client()}, nil
 			}
 			recovery := server.longhornRecovery(server.store)
 			result, e := recovery.Reconcile(context.Background(), false)
-			if e != nil {
-				t.Fatal(e)
-			}
+			testkit.Require(t, e == nil, e)
 			if exists, _ := db.BackupArtifactExistsForRun(id); exists {
 				t.Fatal("preview wrote artifact")
 			}
@@ -93,31 +84,19 @@ func TestCompletedLonghornReconcileVerifiesBlocksBeforeAdoption(t *testing.T) {
 					ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 					defer cancel()
 					_, err := recovery.Reconcile(ctx, true)
-					if !errors.Is(err, context.DeadlineExceeded) {
-						t.Fatalf("busy registration must remain retryable: %v", err)
-					}
+					testkit.Requiref(t, errors.Is(err, context.DeadlineExceeded), "busy registration must remain retryable: %v", err)
 					return nil
 				})
-				if lockErr != nil {
-					t.Fatal(lockErr)
-				}
+				testkit.Require(t, lockErr == nil, lockErr)
 			}
 			result, e = recovery.Reconcile(context.Background(), true)
-			if e != nil {
-				t.Fatal(e)
-			}
-			if result["adopted"].(int) != map[bool]int{true: 0, false: 1}[missing] {
-				t.Fatalf("result %+v", result)
-			}
+			testkit.Require(t, e == nil, e)
+			testkit.Requiref(t, result["adopted"].(int) == map[bool]int{true: 0, false: 1}[missing], "result %+v", result)
 			updated, _ := db.GetBackupRun(id, "", true)
-			if updated.Status != run.Status || updated.ErrorMessage != run.ErrorMessage {
-				t.Fatal("failure history changed")
-			}
+			testkit.Require(t, !(updated.Status != run.Status || updated.ErrorMessage != run.ErrorMessage), "failure history changed")
 			if !missing {
 				result, e = recovery.Reconcile(context.Background(), true)
-				if e != nil || result["adopted"].(int) != 0 {
-					t.Fatalf("duplicate adoption %+v %v", result, e)
-				}
+				testkit.Requiref(t, !(e != nil || result["adopted"].(int) != 0), "duplicate adoption %+v %v", result, e)
 			}
 		})
 	}

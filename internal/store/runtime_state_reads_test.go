@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func runtimeReadFixture(t *testing.T, postgres bool) (*Store, model.App, model.App) {
@@ -72,9 +73,7 @@ func TestAppReleasesByIDsMatchFilteredFullList(t *testing.T) {
 						}
 					}
 					got, err := s.ListAppReleasesByIDs(context.Background(), filter, ids)
-					if err != nil || !reflect.DeepEqual(got, want) {
-						t.Fatalf("filtered membership/snapshot/order mismatch for %+v: err=%v", filter, err)
-					}
+					testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(got, want)), "filtered membership/snapshot/order mismatch for %+v: err=%v", filter, err)
 				}
 			}
 			verify()

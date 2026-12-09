@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 	storecontract "fugue/internal/store/contract"
+	"fugue/internal/testkit"
 )
 
 func TestKeepBackupRunLeaseGivesUpBeforeRecoveryOnDatabaseOutage(t *testing.T) {
@@ -47,9 +48,7 @@ func TestExecutorReusesCompletedLonghornArtifact(t *testing.T) {
 		},
 	}
 	got, err := executor.performBackup(t.Context(), model.BackupRun{Target: model.BackupTarget{Engine: model.BackupEngineLonghornSnapshot}})
-	if err != nil || len(got) != 1 || got[0].ID != backup.ID {
-		t.Fatalf("recovered %v, expected the durable artifact, error %v", got, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(got) != 1 || got[0].ID != backup.ID), "recovered %v, expected the durable artifact, error %v", got, err)
 }
 
 func TestKeepBackupRunLeaseRetriesTransientFailureAndStopsOnConflict(t *testing.T) {
@@ -77,7 +76,5 @@ func TestKeepBackupRunLeaseRetriesTransientFailureAndStopsOnConflict(t *testing.
 			return storecontract.ErrConflict
 		}
 	})
-	if kept || calls != 3 {
-		t.Fatalf("lease kept = %v, received %d renewals", kept, calls)
-	}
+	testkit.Requiref(t, !(kept || calls != 3), "lease kept = %v, received %d renewals", kept, calls)
 }

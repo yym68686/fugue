@@ -12,14 +12,13 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
 )
 
 func TestRegistryMaintenanceDoesNotLinkControlPlane(t *testing.T) {
 	deps, err := exec.Command("go", "list", "-deps", ".").CombinedOutput()
-	if err != nil {
-		t.Fatalf("read build graph: %v\n%s", err, deps)
-	}
+	testkit.NoErrf(t, err, "read build graph: %v\n%s", err, deps)
 	for _, dependency := range strings.Fields(string(deps)) {
 		switch dependency {
 		case "fugue/internal/store", "fugue/internal/api", "fugue/internal/controller":
@@ -30,27 +29,21 @@ func TestRegistryMaintenanceDoesNotLinkControlPlane(t *testing.T) {
 
 func TestRegistryMaintenanceArtifactSourcesAreOwnedByController(t *testing.T) {
 	raw, err := os.ReadFile("../../deploy/releases/components.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	var registry struct {
 		Components []struct {
 			ID          string
 			SourceRoots []string
 		}
 	}
-	if err := json.Unmarshal(raw, &registry); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(raw, &registry))
 	var roots []string
 	for _, component := range registry.Components {
 		if component.ID == "controller" {
 			roots = component.SourceRoots
 		}
 	}
-	if len(roots) == 0 {
-		t.Fatal("controller release lane has no source roots")
-	}
+	testkit.Require(t, len(roots) != 0, "controller release lane has no source roots")
 	for _, arch := range []string{"amd64", "arm64"} {
 		t.Run(arch, func(t *testing.T) {
 			const sources = `{{if .Module}}{{if .Module.Main}}{{$p := .ImportPath}}` +
@@ -61,13 +54,9 @@ func TestRegistryMaintenanceArtifactSourcesAreOwnedByController(t *testing.T) {
 			cmd := exec.Command("go", "list", "-deps", "-f", sources, ".")
 			cmd.Env = append(cmd.Environ(), "GOOS=linux", "GOARCH="+arch, "CGO_ENABLED=0")
 			out, err := cmd.CombinedOutput()
-			if err != nil {
-				t.Fatalf("inspect Controller image's maintenance tool: %v\n%s", err, out)
-			}
+			testkit.NoErrf(t, err, "inspect Controller image's maintenance tool: %v\n%s", err, out)
 			files := strings.Fields(string(out))
-			if len(files) == 0 {
-				t.Fatal("no compiled registry maintenance source inputs")
-			}
+			testkit.Require(t, len(files) != 0, "no compiled registry maintenance source inputs")
 			for _, name := range files {
 				path := strings.TrimPrefix(name, "fugue/")
 				owned := false
@@ -77,9 +66,7 @@ func TestRegistryMaintenanceArtifactSourcesAreOwnedByController(t *testing.T) {
 						break
 					}
 				}
-				if !owned {
-					t.Errorf("compiled source %s will not select the Controller release lane", path)
-				}
+				testkit.Checkf(t, owned, "compiled source %s will not select the Controller release lane", path)
 			}
 		})
 	}
@@ -96,9 +83,7 @@ func TestActiveImportsRequiresAnExplicitConnection(t *testing.T) {
 func TestActiveImportsPostgresReadOnlyProjection(t *testing.T) {
 	dsn := testpostgres.Database(t, "")
 	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer db.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -126,18 +111,12 @@ func TestActiveImportsPostgresReadOnlyProjection(t *testing.T) {
 		t.Fatalf("read-only count = %q, %v; want 2", output.String(), err)
 	}
 	output.Reset()
-	if err := writeActiveImports(ctx, scanDSN, "json", &output); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, writeActiveImports(ctx, scanDSN, "json", &output))
 	var operations []model.Operation
-	if err := json.NewDecoder(&output).Decode(&operations); err != nil {
-		t.Fatal(err)
-	}
-	if len(operations) != 2 || operations[0].ID != "a" || operations[1].ID != "b" ||
+	testkit.NoErr(t, json.NewDecoder(&output).Decode(&operations))
+	testkit.Requiref(t, !(len(operations) != 2 || operations[0].ID != "a" || operations[1].ID != "b" ||
 		operations[0].ConfigBaseSpec == nil || operations[0].ConfigBaseSpec.Image != "registry.example/demo:old" ||
-		operations[1].DesiredSource == nil || operations[1].DesiredSource.ImageRef != "registry.example/demo:legacy" {
-		t.Fatalf("unexpected operation wire output: %+v", operations)
-	}
+		operations[1].DesiredSource == nil || operations[1].DesiredSource.ImageRef != "registry.example/demo:legacy"), "unexpected operation wire output: %+v", operations)
 
 	if _, err := db.ExecContext(ctx, "UPDATE registryscan.fixture SET desired_source_json = '[]' WHERE id = 'a'"); err != nil {
 		t.Fatal(err)

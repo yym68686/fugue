@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestRecommendAppReadsOnlyOwnedPostgresAndVersionedReplicaSamples(t *testing.T) {
@@ -18,15 +19,11 @@ func TestRecommendAppReadsOnlyOwnedPostgresAndVersionedReplicaSamples(t *testing
 	}}
 	want := map[string]string{"app": "right_sizing_app_per_replica_v1", "database": "right_sizing_backing_service_per_replica_v1"}
 	out, err := RecommendApp(app, 2, 1, since, func(tenant, kind, id string, captured time.Time) ([]model.ResourceUsageSample, error) {
-		if tenant != app.TenantID || !captured.Equal(since) || want[id] != kind {
-			t.Fatalf("unexpected sample scope: %s %s %s %v", tenant, kind, id, captured)
-		}
+		testkit.Requiref(t, !(tenant != app.TenantID || !captured.Equal(since) || want[id] != kind), "unexpected sample scope: %s %s %s %v", tenant, kind, id, captured)
 		delete(want, id)
 		return nil, nil
 	})
-	if err != nil || len(want) != 0 || out.App.TargetID != "app" || len(out.BackingServices) != 1 || out.BackingServices[0].TargetID != "database" {
-		t.Fatalf("recommendation=%+v missing reads=%v err=%v", out, want, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(want) != 0 || out.App.TargetID != "app" || len(out.BackingServices) != 1 || out.BackingServices[0].TargetID != "database"), "recommendation=%+v missing reads=%v err=%v", out, want, err)
 }
 
 func TestBuildRightSizingRecommendationUsesUsagePercentilesAndClassPolicy(t *testing.T) {
@@ -50,12 +47,8 @@ func TestBuildRightSizingRecommendationUsesUsagePercentilesAndClassPolicy(t *tes
 		samples,
 	)
 
-	if !recommendation.Ready {
-		t.Fatalf("expected recommendation to be ready: %+v", recommendation)
-	}
-	if recommendation.Recommended == nil {
-		t.Fatal("expected recommended resources")
-	}
+	testkit.Requiref(t, recommendation.Ready, "expected recommendation to be ready: %+v", recommendation)
+	testkit.Require(t, recommendation.Recommended != nil, "expected recommended resources")
 	if got := recommendation.Recommended.CPUMilliCores; got != 75 {
 		t.Fatalf("expected p95 CPU recommendation 75m, got %dm", got)
 	}
@@ -68,9 +61,7 @@ func TestBuildRightSizingRecommendationUsesUsagePercentilesAndClassPolicy(t *tes
 	if got := recommendation.Recommended.MemoryLimitMebibytes; got != 256 {
 		t.Fatalf("expected service memory limit 256Mi, got %dMi", got)
 	}
-	if recommendation.RequestTarget == nil {
-		t.Fatal("expected Kubernetes request target")
-	}
+	testkit.Require(t, recommendation.RequestTarget != nil, "expected Kubernetes request target")
 	if got := recommendation.RequestTarget.CPUMilliCores; got != 30 {
 		t.Fatalf("expected p50 CPU request target 30m, got %dm", got)
 	}
@@ -105,9 +96,7 @@ func TestBuildRightSizingRecommendationPreservesUnobservedResourceDimensions(t *
 		},
 	)
 
-	if !recommendation.Ready || recommendation.Recommended == nil {
-		t.Fatalf("expected ready recommendation, got %+v", recommendation)
-	}
+	testkit.Requiref(t, !(!recommendation.Ready || recommendation.Recommended == nil), "expected ready recommendation, got %+v", recommendation)
 	if got := recommendation.Recommended.CPUMilliCores; got != 60 {
 		t.Fatalf("expected CPU recommendation 60m, got %dm", got)
 	}
@@ -123,12 +112,8 @@ func TestBuildRightSizingRecommendationPreservesUnobservedResourceDimensions(t *
 	if recommendation.RequestTarget == nil || recommendation.RequestTarget.CPUMilliCores != 20 {
 		t.Fatalf("expected p50 CPU request target 20m, got %+v", recommendation.RequestTarget)
 	}
-	if recommendation.RequestTarget.CPULimitMilliCores != 500 {
-		t.Fatalf("expected explicit CPU limit to be preserved, got %+v", recommendation.RequestTarget)
-	}
-	if recommendation.RequestTarget.MemoryMebibytes != 512 || recommendation.RequestTarget.MemoryLimitMebibytes != 768 {
-		t.Fatalf("expected request target to preserve unobserved memory settings, got %+v", recommendation.RequestTarget)
-	}
+	testkit.Requiref(t, recommendation.RequestTarget.CPULimitMilliCores == 500, "expected explicit CPU limit to be preserved, got %+v", recommendation.RequestTarget)
+	testkit.Requiref(t, !(recommendation.RequestTarget.MemoryMebibytes != 512 || recommendation.RequestTarget.MemoryLimitMebibytes != 768), "expected request target to preserve unobserved memory settings, got %+v", recommendation.RequestTarget)
 }
 
 func TestBuildRightSizingRecommendationAddsPostgresMemoryLimitHeadroom(t *testing.T) {
@@ -150,9 +135,7 @@ func TestBuildRightSizingRecommendationAddsPostgresMemoryLimitHeadroom(t *testin
 		}),
 	)
 
-	if !recommendation.Ready || recommendation.Recommended == nil {
-		t.Fatalf("expected ready postgres recommendation, got %+v", recommendation)
-	}
+	testkit.Requiref(t, !(!recommendation.Ready || recommendation.Recommended == nil), "expected ready postgres recommendation, got %+v", recommendation)
 	if got := recommendation.Recommended.MemoryMebibytes; got != 656 {
 		t.Fatalf("expected postgres memory request 656Mi, got %dMi", got)
 	}
@@ -189,12 +172,8 @@ func TestBuildRightSizingRecommendationUsesOneMilliCPUFloor(t *testing.T) {
 							{cpuMilli: usage.cpuMilli, memoryMiB: 64},
 						}),
 					)
-					if !recommendation.Ready || recommendation.RequestTarget == nil {
-						t.Fatalf("expected ready recommendation, got %+v", recommendation)
-					}
-					if recommendation.Policy.CPUFloorMilli != 1 || recommendation.RequestTarget.CPUMilliCores != usage.want {
-						t.Fatalf("CPU usage %dm: expected floor 1m and request %dm, got policy %+v, target %+v", usage.cpuMilli, usage.want, recommendation.Policy, recommendation.RequestTarget)
-					}
+					testkit.Requiref(t, !(!recommendation.Ready || recommendation.RequestTarget == nil), "expected ready recommendation, got %+v", recommendation)
+					testkit.Requiref(t, !(recommendation.Policy.CPUFloorMilli != 1 || recommendation.RequestTarget.CPUMilliCores != usage.want), "CPU usage %dm: expected floor 1m and request %dm, got policy %+v, target %+v", usage.cpuMilli, usage.want, recommendation.Policy, recommendation.RequestTarget)
 				}
 			})
 		}

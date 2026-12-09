@@ -21,6 +21,7 @@ import (
 	"fugue/internal/pgretire"
 	"fugue/internal/runtime"
 
+	"fugue/internal/testkit"
 	jsonpatch "gopkg.in/evanphx/json-patch.v4"
 )
 
@@ -66,9 +67,7 @@ func TestManagedPostgresReplicaRetirement(t *testing.T) {
 				Type: model.OperationTypeDatabaseReplicaRetire, DesiredSpec: &model.AppSpec{Postgres: &req}})
 			mustNoErr(t, err)
 			op, claimed, err := db.TryClaimPendingOperation(op.ID)
-			if err != nil || !claimed {
-				t.Fatalf("claim retirement: %v, claimed=%v", err, claimed)
-			}
+			testkit.Requiref(t, !(err != nil || !claimed), "claim retirement: %v, claimed=%v", err, claimed)
 			owner := []any{map[string]any{"uid": "cluster-uid", "apiVersion": runtime.CloudNativePGAPIVersion, "kind": "Cluster"}}
 			healthy := []any{map[string]any{"type": "Ready", "status": "True"}}
 			affinity := map[string]any{"enablePodAntiAffinity": true, "topologyKey": "kubernetes.io/hostname"}
@@ -114,15 +113,11 @@ func TestManagedPostgresReplicaRetirement(t *testing.T) {
 				if r.Method == http.MethodPatch && r.URL.Path == clusterPath {
 					count := mutations.Add(1)
 					proofs, e := db.ListOperationEvidence(model.OperationEvidenceFilter{TenantID: tenant.ID, OperationID: op.ID, Types: []string{replicaRetirementIntent}})
-					if e != nil || len(proofs) != 1 {
-						t.Error("patch was not preceded by durable intent")
-					}
+					testkit.Check(t, !(e != nil || len(proofs) != 1), "patch was not preceded by durable intent")
 					payload, _ := io.ReadAll(r.Body)
 					var changes []map[string]any
 					_ = json.Unmarshal(payload, &changes)
-					if len(changes) < 5 || changes[0]["path"] != "/metadata/uid" || changes[1]["path"] != "/metadata/resourceVersion" || changes[2]["op"] != "test" {
-						t.Errorf("missing CAS: %s", payload)
-					}
+					testkit.Checkf(t, !(len(changes) < 5 || changes[0]["path"] != "/metadata/uid" || changes[1]["path"] != "/metadata/resourceVersion" || changes[2]["op"] != "test"), "missing CAS: %s", payload)
 					for _, change := range changes {
 						switch change["path"] {
 						case "/metadata/uid", "/metadata/resourceVersion", "/metadata/annotations", "/spec/instances", "/spec/minSyncReplicas", "/spec/maxSyncReplicas":
@@ -141,9 +136,7 @@ func TestManagedPostgresReplicaRetirement(t *testing.T) {
 					pgretire.Meta(cluster)["resourceVersion"] = fmt.Sprint(1 + count)
 					spec := pgretire.Object(cluster["spec"])
 					if spec["instances"] == float64(1) {
-						if scenario == "sync-then-scale" && (count != 2 || sqlProbes.Load() < 3 || spec["maxSyncReplicas"] != float64(0)) {
-							t.Error("standby removed before primary observed sync disable")
-						}
+						testkit.Check(t, !(scenario == "sync-then-scale" && (count != 2 || sqlProbes.Load() < 3 || spec["maxSyncReplicas"] != float64(0))), "standby removed before primary observed sync disable")
 						scaled.Store(true)
 						cluster["status"] = map[string]any{"instances": 1, "readyInstances": 1, "instanceNames": []any{p1}, "phase": "Cluster in healthy state", "currentPrimary": p1, "targetPrimary": p1}
 						if scenario == "primary-replaced" {
@@ -205,9 +198,7 @@ func TestManagedPostgresReplicaRetirement(t *testing.T) {
 			kube := &kubeClient{client: api.Client(), baseURL: api.URL, namespace: ns}
 			s := &Service{Store: db, Config: config.ControllerConfig{KubectlApply: true}, Logger: log.New(io.Discard, "", 0), newKubeClient: func(string) (*kubeClient, error) { return kube, nil },
 				postgresPrimarySQLConnect: func(_ context.Context, connectionURL string) (postgreswitness.Connection, error) {
-					if !strings.Contains(connectionURL, model.PostgresEndpointName(*pg)+".") {
-						t.Error("SQL did not probe the configured serving endpoint")
-					}
+					testkit.Check(t, strings.Contains(connectionURL, model.PostgresEndpointName(*pg)+"."), "SQL did not probe the configured serving endpoint")
 					probe := sqlProbes.Add(1)
 					start, syncStandbys := "original", ""
 					if scenario == "sync-then-scale" && probe < 3 {

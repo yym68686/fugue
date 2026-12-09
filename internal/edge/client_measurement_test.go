@@ -15,6 +15,7 @@ import (
 	"fugue/internal/frontnetwork"
 	"fugue/internal/model"
 	"fugue/internal/routeproof"
+	"fugue/internal/testkit"
 )
 
 func TestClientMeasurementRequiresSignedPermitAndExactPublicSocket(t *testing.T) {
@@ -80,9 +81,7 @@ func TestClientMeasurementRequiresSignedPermitAndExactPublicSocket(t *testing.T)
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(response.Header().Get(clientmeasurement.AttestationHeader))
 	var attestation model.EdgeClientProbeAttestation
-	if err != nil || json.Unmarshal(raw, &attestation) != nil || clientmeasurement.VerifyAttestation(attestation, permit, keys) != nil || *attestation.ClientNetwork.RTTMS != 123 {
-		t.Fatal("returned network attestation is not reconstructible", err)
-	}
+	testkit.Require(t, !(err != nil || json.Unmarshal(raw, &attestation) != nil || clientmeasurement.VerifyAttestation(attestation, permit, keys) != nil || *attestation.ClientNetwork.RTTMS != 123), "returned network attestation is not reconstructible", err)
 	if response := request(permit, "127.0.0.1:1234"); response.Code != http.StatusTooManyRequests || reads.Load() != 1 {
 		t.Fatal("signed attempt replay consumed network budget", response.Code, reads.Load())
 	}

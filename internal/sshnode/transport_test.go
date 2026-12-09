@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"fugue/internal/managedssh"
+	"fugue/internal/testkit"
 	cri "k8s.io/cri-api/pkg/apis/runtime/v1"
 )
 
@@ -36,20 +37,14 @@ func newAuthority(t *testing.T) authority {
 	t.Helper()
 	dir := t.TempDir()
 	public, private, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "SSH test CA"},
 		NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour), IsCA: true,
 		BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
 	der, err := x509.CreateCertificate(rand.Reader, template, template, public, private)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	cert, err := x509.ParseCertificate(der)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	path := filepath.Join(dir, "ca.pem")
 	writePEM(t, path, "CERTIFICATE", der)
 	return authority{dir, path, cert, private}
@@ -58,19 +53,13 @@ func newAuthority(t *testing.T) authority {
 func (ca authority) issue(t *testing.T, name string, serial int64, use x509.ExtKeyUsage) (Files, string) {
 	t.Helper()
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	template := &x509.Certificate{SerialNumber: big.NewInt(serial), DNSNames: []string{name}, NotBefore: time.Now().Add(-time.Minute),
 		NotAfter: time.Now().Add(10 * time.Minute), KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{use}}
 	der, err := x509.CreateCertificate(rand.Reader, template, ca.cert, pub, ca.key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	key, err := x509.MarshalPKCS8PrivateKey(priv)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	files := Files{ca.path, filepath.Join(ca.dir, name+".cert"), filepath.Join(ca.dir, name+".key")}
 	writePEM(t, files.Certificate, "CERTIFICATE", der)
 	writePEM(t, files.Key, "PRIVATE KEY", key)
@@ -80,9 +69,7 @@ func (ca authority) issue(t *testing.T, name string, serial int64, use x509.ExtK
 
 func writePEM(t *testing.T, path, kind string, value []byte) {
 	t.Helper()
-	if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: kind, Bytes: value}), 0600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: kind, Bytes: value}), 0600))
 }
 
 func TestNodeAdmissionAndExistingStreamAreIndependent(t *testing.T) {
@@ -95,9 +82,7 @@ func TestNodeAdmissionAndExistingStreamAreIndependent(t *testing.T) {
 	var down, revoked atomic.Bool
 	var opens atomic.Int32
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer listener.Close()
 	ctx, stop := context.WithTimeout(context.Background(), 8*time.Second)
 	defer stop()
@@ -120,9 +105,7 @@ func TestNodeAdmissionAndExistingStreamAreIndependent(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(ctx, listener) }()
 	connect, err := Dialer(listener.Addr().String(), nodeIdentity, gateway)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	for _, attempt := range []struct {
 		name   string
 		files  Files
@@ -133,21 +116,15 @@ func TestNodeAdmissionAndExistingStreamAreIndependent(t *testing.T) {
 		{nodeIdentity, gateway, managedssh.Target{AppID: "other"}},
 	} {
 		dial, err := Dialer(listener.Addr().String(), attempt.name, attempt.files)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		if conn, err := dial(ctx, ctx, attempt.target); err == nil {
 			conn.Close()
 			t.Fatal("wrong node, gateway or target authenticated")
 		}
 	}
-	if opens.Load() != 0 {
-		t.Fatal("unauthorized request reached the runtime")
-	}
+	testkit.Require(t, opens.Load() == 0, "unauthorized request reached the runtime")
 	stream, err := connect(ctx, ctx, target)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer stream.Close()
 	heartbeat := func(value string) {
 		t.Helper()
@@ -172,22 +149,16 @@ func TestNodeAdmissionAndExistingStreamAreIndependent(t *testing.T) {
 		t.Fatal("revocation did not close the stream independently of client timeout")
 	}
 	stop()
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, <-done)
 }
 
 func TestCRIExecIsExactAndLocal(t *testing.T) {
 	target := managedssh.Target{PodUID: "uid", PodName: "app", Namespace: "tenant", Container: "main"}
 	status := &cri.ContainerStatus{Id: strings.Repeat("a", 64), State: cri.ContainerState_CONTAINER_RUNNING, Metadata: &cri.ContainerMetadata{Name: "main"},
 		Labels: map[string]string{"io.kubernetes.pod.uid": "uid", "io.kubernetes.pod.name": "app", "io.kubernetes.pod.namespace": "tenant"}}
-	if !boundContainer(status, target, status.Id) || boundContainer(status, target, strings.Repeat("b", 64)) {
-		t.Fatal("container ID check is not exact")
-	}
+	testkit.Require(t, !(!boundContainer(status, target, status.Id) || boundContainer(status, target, strings.Repeat("b", 64))), "container ID check is not exact")
 	status.Labels["io.kubernetes.pod.uid"] = "otra"
-	if boundContainer(status, target, status.Id) || boundContainer(nil, target, status.Id) {
-		t.Fatal("replacement or invalid CRI status accepted")
-	}
+	testkit.Require(t, !(boundContainer(status, target, status.Id) || boundContainer(nil, target, status.Id)), "replacement or invalid CRI status accepted")
 	for _, raw := range []string{"http://127.0.0.1:5555/exec/fixture1", "http://[::1]:5555/exec/fixture2"} {
 		if _, err := localExecURL(raw); err != nil {
 			t.Fatal(err)

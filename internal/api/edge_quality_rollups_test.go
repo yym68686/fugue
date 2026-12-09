@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/qualityrollup"
+	"fugue/internal/testkit"
 )
 
 const edgeQualityPlatformRollupHostname = qualityrollup.PlatformHostname
@@ -80,23 +81,13 @@ func TestBuildEdgeQualityRollupsIncludesWindowsQuantilesAndPlatformFallback(t *t
 
 	rollups := buildEdgeQualityRollupsForWindow(samples, "5m", now.Add(-5*time.Minute), now, now)
 	hostnameGroup := findEdgeQualityRollup(t, rollups, "api.fugue.pro", "global", "global", "edge-group-country-us", "")
-	if hostnameGroup.RequestCount != 40 || hostnameGroup.SampleCount != 2 {
-		t.Fatalf("unexpected hostname group counts: %+v", hostnameGroup)
-	}
-	if hostnameGroup.P50TTFBMS != 100 || hostnameGroup.P95TTFBMS != 300 || hostnameGroup.P99TTFBMS != 300 {
-		t.Fatalf("expected weighted TTFB quantiles, got p50=%f p95=%f p99=%f", hostnameGroup.P50TTFBMS, hostnameGroup.P95TTFBMS, hostnameGroup.P99TTFBMS)
-	}
-	if hostnameGroup.CacheHitRate != 0.9 {
-		t.Fatalf("expected cache hit ratio to roll up, got %+v", hostnameGroup)
-	}
+	testkit.Requiref(t, !(hostnameGroup.RequestCount != 40 || hostnameGroup.SampleCount != 2), "unexpected hostname group counts: %+v", hostnameGroup)
+	testkit.Requiref(t, !(hostnameGroup.P50TTFBMS != 100 || hostnameGroup.P95TTFBMS != 300 || hostnameGroup.P99TTFBMS != 300), "expected weighted TTFB quantiles, got p50=%f p95=%f p99=%f", hostnameGroup.P50TTFBMS, hostnameGroup.P95TTFBMS, hostnameGroup.P99TTFBMS)
+	testkit.Requiref(t, hostnameGroup.CacheHitRate == 0.9, "expected cache hit ratio to roll up, got %+v", hostnameGroup)
 	hostnameNode := findEdgeQualityRollup(t, rollups, "api.fugue.pro", "asn", "as4134", "edge-group-country-us", "edge-us-1")
-	if hostnameNode.EdgeID != "edge-us-1" || hostnameNode.ClientScopeKind != "asn" {
-		t.Fatalf("expected node-level ASN rollup, got %+v", hostnameNode)
-	}
+	testkit.Requiref(t, !(hostnameNode.EdgeID != "edge-us-1" || hostnameNode.ClientScopeKind != "asn"), "expected node-level ASN rollup, got %+v", hostnameNode)
 	platformGroup := findEdgeQualityRollup(t, rollups, edgeQualityPlatformRollupHostname, "region", "cn:hk", "edge-group-country-us", "")
-	if platformGroup.Hostname != edgeQualityPlatformRollupHostname || platformGroup.RequestCount != 40 {
-		t.Fatalf("expected platform fallback rollup, got %+v", platformGroup)
-	}
+	testkit.Requiref(t, !(platformGroup.Hostname != edgeQualityPlatformRollupHostname || platformGroup.RequestCount != 40), "expected platform fallback rollup, got %+v", platformGroup)
 }
 
 func TestEdgeQualityRollupStaticCacheHitRatioAffectsScore(t *testing.T) {
@@ -122,12 +113,8 @@ func TestEdgeQualityRollupStaticCacheHitRatioAffectsScore(t *testing.T) {
 
 	highScore, highBreakdown := scoreEdgeQualityRollup(highHit)
 	lowScore, lowBreakdown := scoreEdgeQualityRollup(lowHit)
-	if lowScore <= highScore {
-		t.Fatalf("expected low cache hit ratio to score worse, high=%f low=%f", highScore, lowScore)
-	}
-	if lowBreakdown["cache"] <= highBreakdown["cache"] {
-		t.Fatalf("expected cache breakdown to increase for low-hit static asset, high=%+v low=%+v", highBreakdown, lowBreakdown)
-	}
+	testkit.Requiref(t, lowScore > highScore, "expected low cache hit ratio to score worse, high=%f low=%f", highScore, lowScore)
+	testkit.Requiref(t, lowBreakdown["cache"] > highBreakdown["cache"], "expected cache breakdown to increase for low-hit static asset, high=%+v low=%+v", highBreakdown, lowBreakdown)
 }
 
 func TestEdgeQualityStreamingDoesNotTreatLongTotalDurationLikeDynamicLatency(t *testing.T) {
@@ -155,9 +142,7 @@ func TestEdgeQualityStreamingDoesNotTreatLongTotalDurationLikeDynamicLatency(t *
 	dynamicLongScore, _ := scoreEdgeQualityRollup(dynamicLong)
 	streamDelta := streamLongScore - streamShortScore
 	dynamicDelta := dynamicLongScore - dynamicShortScore
-	if streamDelta <= 0 || dynamicDelta <= 0 || streamDelta >= dynamicDelta/5 {
-		t.Fatalf("expected streaming total duration weight to be much lower than dynamic API, streamDelta=%f dynamicDelta=%f", streamDelta, dynamicDelta)
-	}
+	testkit.Requiref(t, !(streamDelta <= 0 || dynamicDelta <= 0 || streamDelta >= dynamicDelta/5), "expected streaming total duration weight to be much lower than dynamic API, streamDelta=%f dynamicDelta=%f", streamDelta, dynamicDelta)
 }
 
 func TestEdgeQualityOriginGlobalSlowDoesNotPromoteSingleEdgeDecision(t *testing.T) {
@@ -181,9 +166,7 @@ func TestEdgeQualityOriginGlobalSlowDoesNotPromoteSingleEdgeDecision(t *testing.
 		})
 	}
 	profile := buildEdgeDNSLatencyProfile("api.fugue.pro", edgeDNSLatencyScope{}, groups)
-	if profile != nil {
-		t.Fatalf("expected equal global-origin slowness to avoid a single-edge routing decision, got %+v", profile)
-	}
+	testkit.Requiref(t, profile == nil, "expected equal global-origin slowness to avoid a single-edge routing decision, got %+v", profile)
 }
 
 func TestEdgeQualitySingleEdgeOriginSlowAffectsThatEdge(t *testing.T) {
@@ -219,13 +202,9 @@ func TestEdgeQualitySingleEdgeOriginSlowAffectsThatEdge(t *testing.T) {
 	})
 
 	profile := buildEdgeDNSLatencyProfile("api.fugue.pro", edgeDNSLatencyScope{}, groups)
-	if profile == nil || profile.BestEdgeGroupID != "edge-group-fast-origin" {
-		t.Fatalf("expected edge with fast origin path to win, got %+v", profile)
-	}
+	testkit.Requiref(t, !(profile == nil || profile.BestEdgeGroupID != "edge-group-fast-origin"), "expected edge with fast origin path to win, got %+v", profile)
 	slow := profile.Candidates["edge-group-slow-origin"]
-	if slow.ScoreBreakdown["origin"] <= profile.Candidates["edge-group-fast-origin"].ScoreBreakdown["origin"] {
-		t.Fatalf("expected origin breakdown to penalize slow-origin edge, got %+v", profile.Candidates)
-	}
+	testkit.Requiref(t, slow.ScoreBreakdown["origin"] > profile.Candidates["edge-group-fast-origin"].ScoreBreakdown["origin"], "expected origin breakdown to penalize slow-origin edge, got %+v", profile.Candidates)
 }
 
 func TestEdgeQualityFiveMinuteSevereDegradePenalizesQuickly(t *testing.T) {
@@ -259,9 +238,7 @@ func TestEdgeQualityFiveMinuteSevereDegradePenalizesQuickly(t *testing.T) {
 	}
 
 	degraded := edgeDNSSevereDegradeGroups(samples, now)
-	if degraded["edge-group-degraded"] <= 0 || degraded["edge-group-healthy"] != 0 {
-		t.Fatalf("expected only degraded group to receive severe degrade penalty, got %+v", degraded)
-	}
+	testkit.Requiref(t, !(degraded["edge-group-degraded"] <= 0 || degraded["edge-group-healthy"] != 0), "expected only degraded group to receive severe degrade penalty, got %+v", degraded)
 	profile := &edgeDNSLatencyProfile{
 		Enabled:         true,
 		BestEdgeGroupID: "edge-group-degraded",
@@ -270,14 +247,10 @@ func TestEdgeQualityFiveMinuteSevereDegradePenalizesQuickly(t *testing.T) {
 			"edge-group-healthy":  {EdgeGroupID: "edge-group-healthy", Score: 120, Weight: edgeDNSLatencyWeightMin, ScoreBreakdown: map[string]float64{}},
 		},
 	}
-	if !edgeDNSApplySevereDegradeToProfile(profile, degraded) {
-		t.Fatal("expected severe degrade profile update")
-	}
-	if profile.BestEdgeGroupID != "edge-group-healthy" ||
+	testkit.Require(t, edgeDNSApplySevereDegradeToProfile(profile, degraded), "expected severe degrade profile update")
+	testkit.Requiref(t, !(profile.BestEdgeGroupID != "edge-group-healthy" ||
 		!strings.Contains(profile.Reason, "severe_degrade") ||
-		profile.Candidates["edge-group-degraded"].ScoreBreakdown["severe_degrade"] <= 0 {
-		t.Fatalf("expected severe degrade to demote degraded candidate, got %+v", profile)
-	}
+		profile.Candidates["edge-group-degraded"].ScoreBreakdown["severe_degrade"] <= 0), "expected severe degrade to demote degraded candidate, got %+v", profile)
 }
 
 func TestEdgeQualityRankResponseUsesPlatformFallbackRollup(t *testing.T) {
@@ -351,9 +324,7 @@ func TestEdgeQualityRankResponseUsesPlatformFallbackRollup(t *testing.T) {
 		},
 	})
 
-	if response.FallbackLevel == 0 || !strings.Contains(response.FallbackReason, "platform global") {
-		t.Fatalf("expected platform fallback to be explicit, got %+v", response)
-	}
+	testkit.Requiref(t, !(response.FallbackLevel == 0 || !strings.Contains(response.FallbackReason, "platform global")), "expected platform fallback to be explicit, got %+v", response)
 	if len(response.Candidates) != 2 || response.Candidates[0].EdgeGroupID != "edge-group-country-us" {
 		t.Fatalf("expected platform rollup candidates to rank edges, got %+v", response.Candidates)
 	}
@@ -366,21 +337,15 @@ func TestEdgeQualityRankRejectsStaleRollupResponses(t *testing.T) {
 	fresh := now.Add(-edgeQualityRollupBuilderInterval)
 	stale := now.Add(-4 * time.Hour)
 
-	if !edgeQualityRankRollupResponseFreshEnough(model.EdgeQualityRankResponse{
+	testkit.Require(t, edgeQualityRankRollupResponseFreshEnough(model.EdgeQualityRankResponse{
 		Candidates: []model.EdgeQualityRankCandidate{{LastSampledAt: &fresh}},
-	}, now) {
-		t.Fatal("expected recent rollup response to be fresh")
-	}
-	if edgeQualityRankRollupResponseFreshEnough(model.EdgeQualityRankResponse{
+	}, now), "expected recent rollup response to be fresh")
+	testkit.Require(t, !edgeQualityRankRollupResponseFreshEnough(model.EdgeQualityRankResponse{
 		Candidates: []model.EdgeQualityRankCandidate{{LastSampledAt: &stale}},
-	}, now) {
-		t.Fatal("expected stale rollup response to fall back to raw samples")
-	}
-	if edgeQualityRankRollupResponseFreshEnough(model.EdgeQualityRankResponse{
+	}, now), "expected stale rollup response to fall back to raw samples")
+	testkit.Require(t, !edgeQualityRankRollupResponseFreshEnough(model.EdgeQualityRankResponse{
 		Candidates: []model.EdgeQualityRankCandidate{{}},
-	}, now) {
-		t.Fatal("expected response without rollup timestamps to be stale")
-	}
+	}, now), "expected response without rollup timestamps to be stale")
 }
 
 func TestEdgeQualityRecoveryUsesHysteresisCooldown(t *testing.T) {
@@ -409,12 +374,10 @@ func TestEdgeQualityRecoveryUsesHysteresisCooldown(t *testing.T) {
 	}
 
 	updated, decision := applyEdgeDNSRoutingDecision(profile, existing, now)
-	if updated.BestEdgeGroupID != "edge-group-previous" ||
+	testkit.Requiref(t, !(updated.BestEdgeGroupID != "edge-group-previous" ||
 		decision.SelectedEdgeGroupID != "edge-group-previous" ||
 		updated.ShadowBestEdgeGroupID != "edge-group-new-winner" ||
-		updated.Reason != "latency_aware_cooldown_hold" {
-		t.Fatalf("expected cooldown to hold previous edge while recording shadow winner, profile=%+v decision=%+v", updated, decision)
-	}
+		updated.Reason != "latency_aware_cooldown_hold"), "expected cooldown to hold previous edge while recording shadow winner, profile=%+v decision=%+v", updated, decision)
 }
 
 func findEdgeQualityRollup(t *testing.T, rollups []model.EdgeQualityRollup, hostname, scopeKind, scopeValue, edgeGroupID, edgeID string) model.EdgeQualityRollup {

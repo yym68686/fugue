@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"fugue/internal/testkit"
 	"reflect"
 	"strings"
 	"testing"
@@ -33,17 +34,11 @@ func TestHotClosureProgressSeparatesRefusalFromProofAndPreservesHash(t *testing.
 	budget := hotFixtureBudget()
 	budget.Bindings = 1
 	refused, err := PlanHotClosureBatchedObserved(t.Context(), roots, budget, resolve, observe)
-	if HotClosureFailureReason(err) != "root-binding-budget" || refused.MetadataComplete || refused.PlanSHA256 != "" || progress.Phase != "propagate-roots" || progress.ResolvedNodes != 2 || progress.Edges != 1 || progress.RootBindings != 2 {
-		t.Fatal("refusal lost exact phase/counts or granted proof", progress, refused, err)
-	}
+	testkit.Require(t, !(HotClosureFailureReason(err) != "root-binding-budget" || refused.MetadataComplete || refused.PlanSHA256 != "" || progress.Phase != "propagate-roots" || progress.ResolvedNodes != 2 || progress.Edges != 1 || progress.RootBindings != 2), "refusal lost exact phase/counts or granted proof", progress, refused, err)
 	plain, err := PlanHotClosureBatched(t.Context(), roots, hotFixtureBudget(), resolve)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	observed, err := PlanHotClosureBatchedObserved(t.Context(), roots, hotFixtureBudget(), resolve, observe)
-	if err != nil || !reflect.DeepEqual(plain, observed) || progress.Phase != "complete" || progress.ResolverCalls != 2 {
-		t.Fatal("diagnostics changed deterministic graph/proof", progress, err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(plain, observed) || progress.Phase != "complete" || progress.ResolverCalls != 2), "diagnostics changed deterministic graph/proof", progress, err)
 	for _, item := range []struct {
 		err  error
 		want string
@@ -83,33 +78,23 @@ func TestHotClosureSharedDescendantRetainsEveryRootAndCountsInputOnce(t *testing
 	calls := map[string]int{}
 	roots := []HotRoot{{Source: "serving", ID: "lane-a", Reference: a}, {Source: "rollback", ID: "lane-b", Reference: b}}
 	report, err := PlanHotClosure(t.Context(), roots, hotFixtureBudget(), hotFixtureResolver(nodes, calls))
-	if err != nil || !report.MetadataComplete || report.LocalCopiesVerified || report.RequiredLocalCopyBytes != 37 || len(report.Nodes) != 4 {
-		t.Fatal("shared input accounting or metadata/verification distinction lost", report, err)
-	}
+	testkit.Require(t, !(err != nil || !report.MetadataComplete || report.LocalCopiesVerified || report.RequiredLocalCopyBytes != 37 || len(report.Nodes) != 4), "shared input accounting or metadata/verification distinction lost", report, err)
 	for _, node := range report.Nodes {
 		if node.Identity == shared || node.Identity == input {
-			if len(node.Roots) != 2 {
-				t.Fatal("later root did not reach a shared descendant", node)
-			}
+			testkit.Require(t, len(node.Roots) == 2, "later root did not reach a shared descendant", node)
 		}
-		if calls[hotReferenceKey(node.Identity)] != 1 {
-			t.Fatal("same identity was fetched repeatedly", calls)
-		}
+		testkit.Require(t, calls[hotReferenceKey(node.Identity)] == 1, "same identity was fetched repeatedly", calls)
 	}
 	// Permute both root and edge discovery order. The proof remains identical.
 	roots[0], roots[1] = roots[1], roots[0]
 	again, err := PlanHotClosure(t.Context(), roots, hotFixtureBudget(), hotFixtureResolver(nodes, map[string]int{}))
-	if err != nil || !reflect.DeepEqual(report, again) {
-		t.Fatal("proof depended on discovery order", report, again, err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(report, again)), "proof depended on discovery order", report, again, err)
 	n := nodes[hotReferenceKey(input)]
 	n.LocalVerified = true
 	n.NeedsLocalCopy = false
 	nodes[hotReferenceKey(input)] = n
 	verified, err := PlanHotClosure(t.Context(), roots, hotFixtureBudget(), hotFixtureResolver(nodes, map[string]int{}))
-	if err != nil || !verified.LocalCopiesVerified || verified.RequiredLocalCopyBytes != 0 || verified.PlanSHA256 == report.PlanSHA256 {
-		t.Fatal("local representation change did not invalidate the proof", verified, err)
-	}
+	testkit.Require(t, !(err != nil || !verified.LocalCopiesVerified || verified.RequiredLocalCopyBytes != 0 || verified.PlanSHA256 == report.PlanSHA256), "local representation change did not invalidate the proof", verified, err)
 }
 
 func TestHotClosureValidatesConvergingHashReferencesAfterDeduplication(t *testing.T) {
@@ -125,20 +110,14 @@ func TestHotClosureValidatesConvergingHashReferencesAfterDeduplication(t *testin
 	}
 	calls := map[string]int{}
 	report, err := PlanHotClosure(t.Context(), []HotRoot{{"current", "a", a}, {"rollback", "b", b}}, hotFixtureBudget(), hotFixtureResolver(nodes, calls))
-	if err != nil || report.MetadataComplete || report.LocalCopiesVerified || len(report.Blockers) != 1 || report.Blockers[0].Reason != "declared-hash-mismatch" || report.Blockers[0].Reference != bad || calls[hotReferenceKey(child)] != 1 {
-		t.Fatal("deduplication hid a mismatched later edge", report, calls, err)
-	}
+	testkit.Require(t, !(err != nil || report.MetadataComplete || report.LocalCopiesVerified || len(report.Blockers) != 1 || report.Blockers[0].Reason != "declared-hash-mismatch" || report.Blockers[0].Reference != bad || calls[hotReferenceKey(child)] != 1), "deduplication hid a mismatched later edge", report, calls, err)
 }
 
 func TestHotClosureMissingScopedGenerationCannotBecomeAnInputOrDisappear(t *testing.T) {
 	ref := HotReference{Kind: "generation", ID: "bundle-prefix-is-not-a-digest", ArtifactKind: "edge_route_bundle", ScopeKey: "cell-neutral"}
 	report, err := PlanHotClosure(t.Context(), []HotRoot{{"consumer-lkg", "consumer-neutral", ref}}, hotFixtureBudget(), hotFixtureResolver(nil, map[string]int{}))
-	if err != nil || report.MetadataComplete || report.LocalCopiesVerified || len(report.Blockers) != 1 || report.Blockers[0].Reference != ref || len(report.Nodes) != 0 {
-		t.Fatal("unresolved execution identity was discarded or guessed", report, err)
-	}
-	if strings.Contains(report.Blockers[0].Reason, "secret") {
-		t.Fatal("resolver error text leaked")
-	}
+	testkit.Require(t, !(err != nil || report.MetadataComplete || report.LocalCopiesVerified || len(report.Blockers) != 1 || report.Blockers[0].Reference != ref || len(report.Nodes) != 0), "unresolved execution identity was discarded or guessed", report, err)
+	testkit.Require(t, !strings.Contains(report.Blockers[0].Reason, "secret"), "resolver error text leaked")
 }
 
 func TestHotClosureCyclesTerminateAndBudgetsRefuseTruncatedProof(t *testing.T) {
@@ -168,9 +147,7 @@ func TestHotClosureCyclesTerminateAndBudgetsRefuseTruncatedProof(t *testing.T) {
 				budget.Bindings = 1
 			}
 			got, err := PlanHotClosure(t.Context(), selected, budget, hotFixtureResolver(nodes, map[string]int{}))
-			if err == nil || got.MetadataComplete || got.LocalCopiesVerified || got.PlanSHA256 != "" {
-				t.Fatal("truncated walk was exposed as a reusable proof", got, err)
-			}
+			testkit.Require(t, !(err == nil || got.MetadataComplete || got.LocalCopiesVerified || got.PlanSHA256 != ""), "truncated walk was exposed as a reusable proof", got, err)
 		})
 	}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -205,9 +182,7 @@ func TestHotClosureCancellationInsideTheLastResolverCannotReturnProof(t *testing
 		return HotNode{}, errors.New("private transport error")
 	}
 	got, err := PlanHotClosure(ctx, []HotRoot{root}, hotFixtureBudget(), resolve)
-	if !errors.Is(err, context.Canceled) || got.PlanSHA256 != "" || got.MetadataComplete || got.LocalCopiesVerified {
-		t.Fatal("final canceled lookup produced a reusable proof", got, err)
-	}
+	testkit.Require(t, !(!errors.Is(err, context.Canceled) || got.PlanSHA256 != "" || got.MetadataComplete || got.LocalCopiesVerified), "final canceled lookup produced a reusable proof", got, err)
 }
 
 func TestHotClosureBatchesPreserveEveryRootHashAndUnresolvedIdentity(t *testing.T) {
@@ -222,9 +197,7 @@ func TestHotClosureBatchesPreserveEveryRootHashAndUnresolvedIdentity(t *testing.
 	}
 	budget := HotClosureBudget{Roots: 100, Nodes: 100, Edges: 200, Bindings: 300}
 	want, err := PlanHotClosure(t.Context(), roots, budget, hotFixtureResolver(nodes, map[string]int{}))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	calls, total := 0, 0
 	batch := func(_ context.Context, refs []HotReference) (map[HotReference]HotNode, error) {
 		calls++
@@ -234,9 +207,7 @@ func TestHotClosureBatchesPreserveEveryRootHashAndUnresolvedIdentity(t *testing.
 		}
 		out := map[HotReference]HotNode{}
 		for _, ref := range refs {
-			if ref.ExpectedHash != "" {
-				t.Fatal("edge hash changed the resolver identity", ref)
-			}
+			testkit.Require(t, ref.ExpectedHash == "", "edge hash changed the resolver identity", ref)
 			if node, ok := nodes[hotReferenceKey(ref)]; ok {
 				out[ref] = node
 			}
@@ -244,22 +215,16 @@ func TestHotClosureBatchesPreserveEveryRootHashAndUnresolvedIdentity(t *testing.
 		return out, nil
 	}
 	got, err := PlanHotClosureBatched(t.Context(), roots, budget, batch)
-	if err != nil || !reflect.DeepEqual(want, got) || calls > 4 || total != 67 {
-		t.Fatal("batching changed the graph/proof or fetched identities repeatedly", got, calls, total, err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(want, got) || calls > 4 || total != 67), "batching changed the graph/proof or fetched identities repeatedly", got, calls, total, err)
 	for _, node := range got.Nodes {
-		if node.Identity == input && len(node.Roots) != 65 {
-			t.Fatal("batching lost later shared roots", node)
-		}
+		testkit.Require(t, !(node.Identity == input && len(node.Roots) != 65), "batching lost later shared roots", node)
 	}
 	// A late conflicting hash remains a blocker after its node was cached.
 	bad := input
 	bad.ExpectedHash = "sha256:" + strings.Repeat("a", 64)
 	roots = append(roots, HotRoot{"rollback", "late-hash", bad})
 	got, err = PlanHotClosureBatched(t.Context(), roots, budget, batch)
-	if err != nil || got.MetadataComplete || len(got.Blockers) != 2 {
-		t.Fatal("batched cache hid a late hash conflict", got, err)
-	}
+	testkit.Require(t, !(err != nil || got.MetadataComplete || len(got.Blockers) != 2), "batched cache hid a late hash conflict", got, err)
 }
 
 func TestHotClosureBatchFailureCannotBecomeMissingDependenciesOrProof(t *testing.T) {
@@ -268,14 +233,10 @@ func TestHotClosureBatchFailureCannotBecomeMissingDependenciesOrProof(t *testing
 	got, err := PlanHotClosureBatched(t.Context(), []HotRoot{root}, hotFixtureBudget(), func(context.Context, []HotReference) (map[HotReference]HotNode, error) {
 		return nil, failure
 	})
-	if !errors.Is(err, failure) || got.PlanSHA256 != "" || got.MetadataComplete || got.LocalCopiesVerified || len(got.Blockers) != 0 {
-		t.Fatal("batch failure was exposed as a completed graph with missing identities", got, err)
-	}
+	testkit.Require(t, !(!errors.Is(err, failure) || got.PlanSHA256 != "" || got.MetadataComplete || got.LocalCopiesVerified || len(got.Blockers) != 0), "batch failure was exposed as a completed graph with missing identities", got, err)
 	got, err = PlanHotClosureBatched(t.Context(), []HotRoot{root}, hotFixtureBudget(), func(context.Context, []HotReference) (map[HotReference]HotNode, error) {
 		ref := HotReference{Kind: "artifact", ID: "substitute"}
 		return map[HotReference]HotNode{ref: {Identity: ref}}, nil
 	})
-	if err == nil || got.PlanSHA256 != "" {
-		t.Fatal("unrequested batched identity was accepted", got, err)
-	}
+	testkit.Require(t, !(err == nil || got.PlanSHA256 != ""), "unrequested batched identity was accepted", got, err)
 }

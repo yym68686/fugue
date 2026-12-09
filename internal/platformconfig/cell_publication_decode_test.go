@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestDNSPublicationDecodeReportsPolicyFailureWithoutCellReferences(t *testing.T) {
@@ -16,10 +17,8 @@ func TestDNSPublicationDecodeReportsPolicyFailureWithoutCellReferences(t *testin
 		},
 	}}
 	_, err := DecodeCellRoutePublications(artifact)
-	if err == nil || !strings.Contains(err.Error(), "DNS artifact policy cannot be decoded") ||
-		!strings.Contains(err.Error(), "DNS query strategy requires complete explicit fields") {
-		t.Fatalf("policy failure was hidden or blamed on absent Cell references: %v", err)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "DNS artifact policy cannot be decoded") ||
+		!strings.Contains(err.Error(), "DNS query strategy requires complete explicit fields")), "policy failure was hidden or blamed on absent Cell references: %v", err)
 }
 
 func TestDNSPublicationDecodePreservesFailureStageAndCause(t *testing.T) {
@@ -33,9 +32,7 @@ func TestDNSPublicationDecodePreservesFailureStageAndCause(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			_, err := DecodeCellRoutePublications(model.PlatformArtifact{Content: test.content})
 			var cause *json.UnmarshalTypeError
-			if err == nil || !strings.Contains(err.Error(), test.want) || !errors.As(err, &cause) {
-				t.Fatalf("lost decode stage or wrapped type error: %v", err)
-			}
+			testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), test.want) || !errors.As(err, &cause)), "lost decode stage or wrapped type error: %v", err)
 		})
 	}
 }
@@ -56,9 +53,7 @@ func TestDNSPublicationDecodeStillEnforcesAuthorityBoundary(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			publications, err := DecodeCellRoutePublications(model.PlatformArtifact{Content: test.content})
 			if test.want == "" {
-				if err != nil || len(publications) != 0 {
-					t.Fatalf("ordinary DNS acquired Cell references: %v %v", publications, err)
-				}
+				testkit.Requiref(t, !(err != nil || len(publications) != 0), "ordinary DNS acquired Cell references: %v %v", publications, err)
 			} else if err == nil || err.Error() != test.want {
 				t.Fatalf("authority check changed: %v", err)
 			}

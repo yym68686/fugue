@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -44,9 +45,7 @@ func TestWorkspaceRetirementPostgresIntegration(t *testing.T) {
 		t.Skip("set FUGUE_TEST_DATABASE_URL for disposable Postgres integration")
 	}
 	u, err := url.Parse(address)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("disposable loopback fugue_test database required")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "disposable loopback fugue_test database required")
 	s := New(address)
 	db, err := sql.Open("pgx", address)
 	mustNoErr(t, err)
@@ -58,17 +57,11 @@ func TestWorkspaceRetirementPostgresIntegration(t *testing.T) {
 		tx.Rollback()
 		t.Fatal(err)
 	}
-	if err = tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, tx.Commit())
 	for _, migrate := range []func(context.Context, string) error{schemamigrate.MigratePlatformState, schemamigrate.MigrateImageCacheManifestGraph, schemamigrate.MigrateEdgeInstanceFencing, schemamigrate.MigrateSourceUploadSessions, schemamigrate.MigrateStorageMaintenance} {
-		if err = migrate(context.Background(), address); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, migrate(context.Background(), address))
 	}
-	if err = s.Init(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.Init())
 	defer s.db.Close()
 	tenant := mustCreateTenant(t, s, model.NewID("retirement-fixture"))
 	defer s.db.Exec(`DELETE FROM fugue_tenants WHERE id=$1`, tenant.ID)
@@ -104,9 +97,7 @@ func TestWorkspaceRetirementPostgresIntegration(t *testing.T) {
 	mustNoErr(t, err)
 	err = lockDataReferencesTx(context.Background(), tx, tenant.ID, &model.AppSpec{Data: &model.AppDataMaterializationSpec{Workspaces: []model.AppDataWorkspaceMaterialization{{WorkspaceID: w.ID}}}})
 	tx.Rollback()
-	if !errors.Is(err, ErrDataWorkspaceRetiring) {
-		t.Fatal("app freeze missing", err)
-	}
+	testkit.Require(t, errors.Is(err, ErrDataWorkspaceRetiring), "app freeze missing", err)
 	if _, err = releaseWorkspaceRetirementForTest(t, s, j); !errors.Is(err, ErrConflict) {
 		t.Fatal("unobserved cache cleanup accepted", err)
 	}
@@ -126,18 +117,12 @@ func TestWorkspaceRetirementPostgresIntegration(t *testing.T) {
 			found = true
 		}
 	}
-	if !found {
-		t.Fatal("retirement references lost")
-	}
+	testkit.Require(t, found, "retirement references lost")
 	objects, err := s.ListDataRetirementObjects(context.Background(), w)
-	if err != nil || len(objects) == 0 {
-		t.Fatal(objects, err)
-	}
+	testkit.Require(t, !(err != nil || len(objects) == 0), objects, err)
 	past := time.Now().Add(-time.Hour)
 	j.WorkspaceRetirement.ReclaimAfter = &past
-	if err = finalizeWorkspaceRetirementForTest(t, s, j); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, finalizeWorkspaceRetirementForTest(t, s, j))
 	if _, err = s.GetDataWorkspace(w.ID, "", true); !errors.Is(err, ErrNotFound) {
 		t.Fatal("metadata not deleted", err)
 	}

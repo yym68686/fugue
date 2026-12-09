@@ -13,15 +13,14 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/testpostgres"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
 func testRepository(t *testing.T) Repository {
 	t.Helper()
 	db, err := sql.Open("pgx", testpostgres.Database(t, "edge-network"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	t.Cleanup(func() { db.Close() })
 	return NewRepository(db, func(context.Context, *sql.Tx, time.Time) (bool, error) { return true, nil }, errors.New("invalid input"))
 }
@@ -32,9 +31,7 @@ func TestNetworkSamplesPostgresBatchAtomicity(t *testing.T) {
 	_, err := s.db.Exec(`CREATE TEMP TABLE fugue_edge_network_samples (
  edge_id text NOT NULL, id text NOT NULL CHECK (id <> 'reject-batch'), hostname text NOT NULL,
  observed_at timestamptz NOT NULL, sample_json jsonb NOT NULL, PRIMARY KEY (edge_id,id))`)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	value := 7.25
 	sample := model.EdgeNetworkSample{ID: "sample-a", EdgeID: "edge-a", EdgeGroupID: "shared", Hostname: "app.example.test",
@@ -50,9 +47,7 @@ func TestNetworkSamplesPostgresBatchAtomicity(t *testing.T) {
 	batch[127].ServiceRTTMS = nil
 	ctx := context.Background()
 	for range 2 {
-		if err := s.RecordEdgeNetworkSamples(ctx, batch, now.Add(-time.Hour)); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, s.RecordEdgeNetworkSamples(ctx, batch, now.Add(-time.Hour)))
 	}
 	got, err := s.ListEdgeNetworkSamples(ctx, sample.Hostname, now.Add(-time.Minute), 200)
 	if err != nil || len(got) != 127 || got[0].ID != batch[0].ID || got[0].ServiceRTTMS == nil || *got[0].ServiceRTTMS != value {
@@ -67,9 +62,7 @@ func TestNetworkSamplesPostgresBatchAtomicity(t *testing.T) {
 	}
 	// A failed insert must also undo retention, not leave a partially pruned batch.
 	got, err = s.ListEdgeNetworkSamples(ctx, sample.Hostname, now.Add(-time.Minute), 200)
-	if err != nil || !reflect.DeepEqual(got, want) {
-		t.Fatal("failed batch changed retained evidence", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(got, want)), "failed batch changed retained evidence", err)
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
 	if err := s.RecordEdgeNetworkSamples(cancelled, []model.EdgeNetworkSample{first}, now.Add(time.Second)); err == nil {
@@ -78,13 +71,9 @@ func TestNetworkSamplesPostgresBatchAtomicity(t *testing.T) {
 	if err := s.RecordEdgeNetworkSamples(ctx, append(batch, sample), time.Time{}); err == nil {
 		t.Fatal("oversize batch accepted")
 	}
-	if err := s.RecordEdgeNetworkSamples(ctx, nil, now.Add(time.Second)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.RecordEdgeNetworkSamples(ctx, nil, now.Add(time.Second)))
 	got, err = s.ListEdgeNetworkSamples(ctx, sample.Hostname, now.Add(-time.Minute), 200)
-	if err != nil || len(got) != 0 {
-		t.Fatal("empty-batch retention failed", err)
-	}
+	testkit.Require(t, !(err != nil || len(got) != 0), "empty-batch retention failed", err)
 	witness := sample
 	witness.ID, witness.Source, witness.ServiceRTTMS = "witness-a", "route_tls_witness_v1", nil
 	witness.ServiceTarget = ""
@@ -94,24 +83,16 @@ func TestNetworkSamplesPostgresBatchAtomicity(t *testing.T) {
 		witnesses[i] = witness
 		witnesses[i].ID = fmt.Sprintf("witness-%03d", i)
 	}
-	if err := s.RecordEdgeNetworkRouteWitnesses(ctx, witnesses, now.Add(-time.Hour)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.RecordEdgeNetworkRouteWitnesses(ctx, witnesses, now.Add(-time.Hour)))
 	got, err = s.ListEdgeNetworkRouteWitnesses(ctx, sample.Hostname, now.Add(-time.Minute), 200)
-	if err != nil || len(got) != 65 {
-		t.Fatal("witness batch lost", err)
-	}
+	testkit.Require(t, !(err != nil || len(got) != 65), "witness batch lost", err)
 	got, err = s.ListEdgeNetworkSamples(ctx, sample.Hostname, now.Add(-time.Minute), 200)
-	if err != nil || len(got) != 0 {
-		t.Fatal("witness polluted legacy samples", err)
-	}
+	testkit.Require(t, !(err != nil || len(got) != 0), "witness polluted legacy samples", err)
 }
 
 func TestNetworkSamplesUseOneBoundedInsert(t *testing.T) {
 	db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer db.Close()
 	now := time.Now().UTC()
 	s := NewRepository(db, func(_ context.Context, _ *sql.Tx, cutoff time.Time) (bool, error) {
@@ -125,10 +106,6 @@ func TestNetworkSamplesUseOneBoundedInsert(t *testing.T) {
 	mock.ExpectExec(`DELETE FROM fugue_edge_network_samples WHERE observed_at < $1`).WithArgs(now.Add(-time.Hour)).WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectExec(`INSERT INTO fugue_edge_network_samples (edge_id, id, hostname, observed_at, sample_json) VALUES ($1, $2, $3, $4, $5), ($6, $7, $8, $9, $10) ON CONFLICT (edge_id, id) DO NOTHING`).WillReturnResult(sqlmock.NewResult(0, 2))
 	mock.ExpectCommit()
-	if err := s.RecordEdgeNetworkSamples(context.Background(), []model.EdgeNetworkSample{sample, second}, now.Add(-time.Hour)); err != nil {
-		t.Fatal(err)
-	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, s.RecordEdgeNetworkSamples(context.Background(), []model.EdgeNetworkSample{sample, second}, now.Add(-time.Hour)))
+	testkit.NoErr(t, mock.ExpectationsWereMet())
 }

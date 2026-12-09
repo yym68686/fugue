@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/routeartifact"
+	"fugue/internal/testkit"
 )
 
 func TestScopedDNSMaterializationCannotMixProofsOrChangeUnselectedRecord(t *testing.T) {
@@ -30,9 +31,7 @@ func TestScopedDNSMaterializationCannotMixProofsOrChangeUnselectedRecord(t *test
 	}
 	view.Records = view.Records[:1]
 	out, e := materializeDNSQueryScope(view, &plan, &policy, scoped, now, true, &h)
-	if e != nil || len(out) != 1 || !reflect.DeepEqual(out[0].Values, view.Records[0].Values) || out[0].TTL != 30 {
-		t.Fatal("qualified address set or TTL changed", e, out)
-	}
+	testkit.Require(t, !(e != nil || len(out) != 1 || !reflect.DeepEqual(out[0].Values, view.Records[0].Values) || out[0].TTL != 30), "qualified address set or TTL changed", e, out)
 	// Old facts cannot enter the scoped path, or vice versa. A change of
 	// decision on a single path is enough to lose the two-edge quorum.
 	for _, edit := range []func(*dnsReadinessFact){
@@ -49,25 +48,17 @@ func TestScopedDNSMaterializationCannotMixProofsOrChangeUnselectedRecord(t *test
 		v := slices.Clone(scoped)
 		edit(&v[0])
 		rows, e := materializeDNSQueryScope(view, &plan, &policy, v, now, true, &h)
-		if e != nil || len(rows[0].Values) != 0 {
-			t.Fatal("partial or borrowed evidence passed", e)
-		}
+		testkit.Require(t, !(e != nil || len(rows[0].Values) != 0), "partial or borrowed evidence passed", e)
 	}
 	rows, e := materializeDNSQueries(view, &plan, &policy, scoped, now)
-	if e != nil || len(rows[0].Values) != 0 {
-		t.Fatal("global evaluator accepted scoped result", e)
-	}
+	testkit.Require(t, !(e != nil || len(rows[0].Values) != 0), "global evaluator accepted scoped result", e)
 	h.ValidUntil = now.Add(12 * time.Second)
 	rows, e = materializeDNSQueryScope(view, &plan, &policy, scoped, now, true, &h)
-	if e != nil || rows[0].TTL != 12 {
-		t.Fatal("lease exceeded host authority", e)
-	}
+	testkit.Require(t, !(e != nil || rows[0].TTL != 12), "lease exceeded host authority", e)
 	if _, e := materializeDNSQueryScope(view, &plan, &policy, scoped, h.ValidUntil, true, &h); e == nil {
 		t.Fatal("expired host decision allowed")
 	}
-	if view.Records[0].TTL != 30 || len(view.Records[0].Candidates) != 2 {
-		t.Fatal("changed shared source view")
-	}
+	testkit.Require(t, !(view.Records[0].TTL != 30 || len(view.Records[0].Candidates) != 2), "changed shared source view")
 }
 
 func TestHostedDNSRecoveryNeverBorrowsAnotherDecisionOrCountsTwoZonesTwice(t *testing.T) {
@@ -84,22 +75,12 @@ func TestHostedDNSRecoveryNeverBorrowsAnotherDecisionOrCountsTwoZonesTwice(t *te
 		a, b := routeartifact.HostedRecipient{Zone: "zone-a"}, routeartifact.HostedRecipient{Zone: "zone-b"}
 		in := map[routeartifact.HostedRecipient][]dnsReadinessFact{a: {f}, b: {f}}
 		s.hostedDNSRecovery(p, &policy, in, at)
-		if !reflect.DeepEqual(in[a], in[b]) {
-			t.Fatal("zone changed a physical observation")
-		}
+		testkit.Require(t, reflect.DeepEqual(in[a], in[b]), "zone changed a physical observation")
 		return dnsAvailabilityRecovered(avail, in[a][0], time.Minute, at)
 	}
-	if run(at, true) || run(at, true) || !run(at.Add(12*time.Second), true) {
-		t.Fatal("did not count distinct physical checks")
-	}
+	testkit.Require(t, !(run(at, true) || run(at, true) || !run(at.Add(12*time.Second), true)), "did not count distinct physical checks")
 	p.Decision = "decision-b"
-	if run(at.Add(15*time.Second), true) {
-		t.Fatal("new decision inherited recovery")
-	}
-	if run(at.Add(16*time.Second), false) || run(at.Add(27*time.Second), true) {
-		t.Fatal("negative result did not reset recovery")
-	}
-	if !run(at.Add(39*time.Second), true) {
-		t.Fatal("healthy decision never recovered")
-	}
+	testkit.Require(t, !run(at.Add(15*time.Second), true), "new decision inherited recovery")
+	testkit.Require(t, !(run(at.Add(16*time.Second), false) || run(at.Add(27*time.Second), true)), "negative result did not reset recovery")
+	testkit.Require(t, run(at.Add(39*time.Second), true), "healthy decision never recovered")
 }

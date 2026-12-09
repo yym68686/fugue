@@ -14,6 +14,7 @@ import (
 	"fugue/internal/controller/internal/operationworkers"
 	"fugue/internal/model"
 	"fugue/internal/sourceimport"
+	"fugue/internal/testkit"
 )
 
 func TestCanceledOperationDrainDoesNotClaimPendingWork(t *testing.T) {
@@ -29,9 +30,7 @@ func TestCanceledOperationDrainDoesNotClaimPendingWork(t *testing.T) {
 		t.Fatalf("canceled drain did not stop: %v", err)
 	}
 	got, err := st.GetOperation(op.ID)
-	if err != nil || got.Status != op.Status || !got.UpdatedAt.Equal(op.UpdatedAt) {
-		t.Fatalf("canceled drain mutated pending work: before=%+v after=%+v err=%v", op, got, err)
-	}
+	testkit.Requiref(t, !(err != nil || got.Status != op.Status || !got.UpdatedAt.Equal(op.UpdatedAt)), "canceled drain mutated pending work: before=%+v after=%+v err=%v", op, got, err)
 }
 
 type shutdownImporter struct {
@@ -90,12 +89,8 @@ func TestPendingOperationWorkersJoinCancellationBeforeReturning(t *testing.T) {
 				t.Fatal("stop did not join canceled operation")
 			}
 			got, err := st.GetOperation(op.ID)
-			if err != nil || got.Status != model.OperationStatusPending || got.ResultMessage != "operation requeued after controller interruption" {
-				t.Fatalf("guarded cancellation was not persisted before stop returned: %+v %v", got, err)
-			}
-			if svc.operationQueue.IsExecuting(op.ID) {
-				t.Fatal("stopped worker retained an in-flight operation")
-			}
+			testkit.Requiref(t, !(err != nil || got.Status != model.OperationStatusPending || got.ResultMessage != "operation requeued after controller interruption"), "guarded cancellation was not persisted before stop returned: %+v %v", got, err)
+			testkit.Require(t, !svc.operationQueue.IsExecuting(op.ID), "stopped worker retained an in-flight operation")
 		})
 	}
 }
@@ -132,9 +127,7 @@ func TestDatabaseMigrationWorkerJoinsInFlightPass(t *testing.T) {
 		t.Fatal("migration stop did not join")
 	}
 	got, err := st.GetDatabaseMigration("migration-one")
-	if err != nil || got.Status != model.DatabaseMigrationStatusFailed {
-		t.Fatalf("worker returned before store completion: %+v %v", got, err)
-	}
+	testkit.Requiref(t, !(err != nil || got.Status != model.DatabaseMigrationStatusFailed), "worker returned before store completion: %+v %v", got, err)
 }
 
 func TestPostOperationMaintenanceUsesWorkerLifetime(t *testing.T) {

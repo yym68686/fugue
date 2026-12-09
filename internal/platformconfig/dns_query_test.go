@@ -2,6 +2,7 @@ package platformconfig
 
 import (
 	"encoding/json"
+	"fugue/internal/testkit"
 	"math"
 	"reflect"
 	"slices"
@@ -39,43 +40,27 @@ func TestDNSQueryCompilationSeparatesPolicyRankingAndReadiness(t *testing.T) {
 	compiled, err := Compile(r)
 	mustNoErr(t, err)
 	views := compiledQueryViews(t, compiled)
-	if len(views) != 1 || len(views[0].Records) != 2 {
-		t.Fatal("consumer query records incomplete")
-	}
+	testkit.Require(t, !(len(views) != 1 || len(views[0].Records) != 2), "consumer query records incomplete")
 	query := views[0].Records[0]
-	if query.Name != "app.example.test" || query.TTL != 90 || len(query.ValueExpirations) != 0 || query.AnswerPolicy.PolicyKind != "latency_aware" || query.AnswerPolicy.SelectedEdgeGroupID != "edge-group-b" || len(query.ScopedCandidates) != 1 {
-		t.Fatalf("selection semantics lost: %+v", query)
-	}
+	testkit.Requiref(t, !(query.Name != "app.example.test" || query.TTL != 90 || len(query.ValueExpirations) != 0 || query.AnswerPolicy.PolicyKind != "latency_aware" || query.AnswerPolicy.SelectedEdgeGroupID != "edge-group-b" || len(query.ScopedCandidates) != 1), "selection semantics lost: %+v", query)
 	for _, c := range query.Candidates {
-		if c.Healthy || c.RouteReady || c.TLSReady || c.DNSEligible || c.ServingGeneration != "" {
-			t.Fatal("compiler fabricated current readiness")
-		}
+		testkit.Require(t, !(c.Healthy || c.RouteReady || c.TLSReady || c.DNSEligible || c.ServingGeneration != ""), "compiler fabricated current readiness")
 	}
 	rawRecords := flattenedRecords(t, compiled)
-	if len(rawRecords[0].ValueExpirations) == 0 {
-		t.Fatal("new query authorization overwrote original finite lease representation")
-	}
+	testkit.Require(t, len(rawRecords[0].ValueExpirations) != 0, "new query authorization overwrote original finite lease representation")
 	after, _ := json.Marshal(r)
-	if string(before) != string(after) {
-		t.Fatal("compiler mutated configuration input")
-	}
+	testkit.Require(t, string(before) == string(after), "compiler mutated configuration input")
 	r.CreatedAt = time.Now().Add(time.Hour)
 	replay, err := Compile(r)
-	if err != nil || !reflect.DeepEqual(compiled.DNSArtifact.Content, replay.DNSArtifact.Content) {
-		t.Fatal("query compilation used current time", err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(compiled.DNSArtifact.Content, replay.DNSArtifact.Content)), "query compilation used current time", err)
 	r.RuntimeSnapshot.DNSSelections[0].Candidates[0].Score = 50
 	changed, err := Compile(r)
 	mustNoErr(t, err)
-	if changed.Lineage.IntentDigest != compiled.Lineage.IntentDigest || changed.Lineage.PolicyDigest != compiled.Lineage.PolicyDigest || changed.Lineage.InputSnapshotDigest == compiled.Lineage.InputSnapshotDigest {
-		t.Fatal("ranking fact changed desired policy")
-	}
+	testkit.Require(t, !(changed.Lineage.IntentDigest != compiled.Lineage.IntentDigest || changed.Lineage.PolicyDigest != compiled.Lineage.PolicyDigest || changed.Lineage.InputSnapshotDigest == compiled.Lineage.InputSnapshotDigest), "ranking fact changed desired policy")
 	r.Policy.DNSAnswerRules[0].ECSEnabled = false
 	rebindPlacement(&r)
 	policyChanged, err := Compile(r)
-	if err != nil || policyChanged.Lineage.PolicyDigest == changed.Lineage.PolicyDigest {
-		t.Fatal("query controls did not version policy", err)
-	}
+	testkit.Require(t, !(err != nil || policyChanged.Lineage.PolicyDigest == changed.Lineage.PolicyDigest), "query controls did not version policy", err)
 }
 
 func TestDNSQueryRejectsUnboundIncompleteOrFabricatedInputs(t *testing.T) {
@@ -136,7 +121,5 @@ func TestDNSQueryRejectsUnboundIncompleteOrFabricatedInputs(t *testing.T) {
 	}
 	originalOrder := append([]DNSSelectionCandidate(nil), r.RuntimeSnapshot.DNSSelections[0].Candidates...)
 	normalized := normalizeDNSSelections(r.RuntimeSnapshot.DNSSelections)
-	if !slices.EqualFunc(normalized[0].Candidates, originalOrder, func(a, b DNSSelectionCandidate) bool { return a.IP == b.IP }) {
-		t.Fatal("selection tie order changed")
-	}
+	testkit.Require(t, slices.EqualFunc(normalized[0].Candidates, originalOrder, func(a, b DNSSelectionCandidate) bool { return a.IP == b.IP }), "selection tie order changed")
 }

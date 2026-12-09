@@ -2,6 +2,7 @@ package edgequality
 
 import (
 	"encoding/json"
+	"fugue/internal/testkit"
 	"reflect"
 	"strings"
 	"testing"
@@ -29,26 +30,16 @@ func networkFixture() Snapshot {
 func TestNetworkV2UnknownOptionalMetricsDoNotPermanentlyExclude(t *testing.T) {
 	snapshot := networkFixture()
 	result := evaluateTest(t, snapshot)
-	if result.Hypothesis != "switch" || result.ProposedEdgeID != "edge-b" || result.SustainedBuckets != 3 || len(result.Comparisons) != 1 {
-		t.Fatal(result)
-	}
+	testkit.Require(t, !(result.Hypothesis != "switch" || result.ProposedEdgeID != "edge-b" || result.SustainedBuckets != 3 || len(result.Comparisons) != 1), result)
 	for _, candidate := range result.Candidates {
-		if !candidate.Ready || len(candidate.Missing) != 4 || candidate.Metrics["download_bps"].State != "unknown" {
-			t.Fatal("optional unknowns became measured or permanently excluded", candidate)
-		}
-		if candidate.Upper-candidate.Lower > snapshot.Policy.UnknownCostMS+4*snapshot.Policy.UncertaintyMS {
-			t.Fatal("missing metrics multiplied uncertainty without bound", candidate)
-		}
+		testkit.Require(t, !(!candidate.Ready || len(candidate.Missing) != 4 || candidate.Metrics["download_bps"].State != "unknown"), "optional unknowns became measured or permanently excluded", candidate)
+		testkit.Require(t, candidate.Upper-candidate.Lower <= snapshot.Policy.UnknownCostMS+4*snapshot.Policy.UncertaintyMS, "missing metrics multiplied uncertainty without bound", candidate)
 	}
 	receipt, err := Capture(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	raw, _ := json.Marshal(receipt)
 	var decoded Receipt
-	if err := json.Unmarshal(raw, &decoded); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(raw, &decoded))
 	if replay, err := Replay(decoded); err != nil || !reflect.DeepEqual(replay, result) {
 		t.Fatal("v2 offline replay differs", replay, err)
 	}
@@ -62,9 +53,7 @@ func TestNetworkV2CannotCompareUnrelatedClientPopulations(t *testing.T) {
 		}
 	}
 	result := evaluateTest(t, snapshot)
-	if result.Hypothesis != "hold" || len(result.Comparisons) != 0 || len(result.ProbeEdgeIDs) > snapshot.Policy.ProbeBudgetPerInterval {
-		t.Fatal("unrelated client networks were averaged into a global winner", result)
-	}
+	testkit.Require(t, !(result.Hypothesis != "hold" || len(result.Comparisons) != 0 || len(result.ProbeEdgeIDs) > snapshot.Policy.ProbeBudgetPerInterval), "unrelated client networks were averaged into a global winner", result)
 	for _, cohort := range []string{"", "global", "asn:64500", "tcp_peer:203.0.113.0/32", "tcp_peer:2001:db8::/128", "tcp_peer:203.0.113.2/24"} {
 		snapshot = networkFixture()
 		for index := range snapshot.Observations {
@@ -86,18 +75,12 @@ func TestBoundedNetworkV3ComparesMissingClientWithoutInventingAPath(t *testing.T
 		}
 	}
 	receipt, err := Capture(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	result := receipt.Result
-	if result.Hypothesis != "switch" || result.ProposedEdgeID != "edge-b" || result.SustainedBuckets != snapshot.Policy.RequiredBuckets ||
-		len(result.Comparisons) != 1 || result.Comparisons[0].Cohort != "" {
-		t.Fatal("unknown client path permanently excluded a service-network winner", result)
-	}
+	testkit.Require(t, !(result.Hypothesis != "switch" || result.ProposedEdgeID != "edge-b" || result.SustainedBuckets != snapshot.Policy.RequiredBuckets ||
+		len(result.Comparisons) != 1 || result.Comparisons[0].Cohort != ""), "unknown client path permanently excluded a service-network winner", result)
 	for _, candidate := range result.Candidates {
-		if candidate.Metrics["client_network_ms"].State != "unknown" || candidate.Metrics["client_network_ms"].Records != 0 {
-			t.Fatal("global comparison claimed a measured terminal path", candidate)
-		}
+		testkit.Require(t, !(candidate.Metrics["client_network_ms"].State != "unknown" || candidate.Metrics["client_network_ms"].Records != 0), "global comparison claimed a measured terminal path", candidate)
 	}
 	if replay, err := Replay(receipt); err != nil || !reflect.DeepEqual(replay, result) {
 		t.Fatal("v3 replay changed the captured decision", replay, err)
@@ -107,9 +90,7 @@ func TestBoundedNetworkV3ComparesMissingClientWithoutInventingAPath(t *testing.T
 func TestBoundedNetworkV3UsesSharedCohortsAndPreservesV2Receipts(t *testing.T) {
 	snapshot := networkFixture()
 	v2Receipt, err := Capture(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	v3Snapshot := networkFixture()
 	v3Snapshot.Policy.Version = BoundedNetworkPolicyVersion
 	for index := range v3Snapshot.Observations {
@@ -136,13 +117,9 @@ func TestBoundedNetworkV3MeasuredServiceFailureOverridesRTTAdvantage(t *testing.
 		}
 	}
 	result := evaluateTest(t, snapshot)
-	if result.Hypothesis != "hold" || result.ProposedEdgeID != "edge-a" {
-		t.Fatal("failed service connection won on RTT alone", result)
-	}
+	testkit.Require(t, !(result.Hypothesis != "hold" || result.ProposedEdgeID != "edge-a"), "failed service connection won on RTT alone", result)
 	for _, candidate := range result.Candidates {
-		if candidate.Metrics["service_failure_rate"].State != "observed" {
-			t.Fatal("measured connection outcome became an unknown prior", candidate)
-		}
+		testkit.Require(t, candidate.Metrics["service_failure_rate"].State == "observed", "measured connection outcome became an unknown prior", candidate)
 	}
 }
 
@@ -158,9 +135,7 @@ func TestNetworkV2RequiresEveryCommonCohortToBenefit(t *testing.T) {
 		snapshot.Observations = append(snapshot.Observations, observation)
 	}
 	result := evaluateTest(t, snapshot)
-	if result.Hypothesis != "hold" || len(result.Comparisons) != 2 {
-		t.Fatal("a materially worse common client cohort was hidden", result)
-	}
+	testkit.Require(t, !(result.Hypothesis != "hold" || len(result.Comparisons) != 2), "a materially worse common client cohort was hidden", result)
 }
 
 func TestNetworkV2PreservesCoreGatesCooldownAndFastFailure(t *testing.T) {
@@ -231,13 +206,9 @@ func TestNetworkV2CapacityRecoveryAndBusinessWaitSeparation(t *testing.T) {
 	old.ClientNetworkMS, old.ServiceNetworkMS = nil, nil
 	snapshot.Observations = append(snapshot.Observations, old)
 	result := evaluateTest(t, snapshot)
-	if result.Hypothesis != "switch" {
-		t.Fatal("recovered capacity stayed permanently excluded", result)
-	}
+	testkit.Require(t, result.Hypothesis == "switch", "recovered capacity stayed permanently excluded", result)
 	for _, candidate := range result.Candidates {
-		if strings.Contains(strings.Join(candidate.HardGates, ","), "capacity") {
-			t.Fatal("obsolete capacity pressure became a live gate", candidate)
-		}
+		testkit.Require(t, !strings.Contains(strings.Join(candidate.HardGates, ","), "capacity"), "obsolete capacity pressure became a live gate", candidate)
 	}
 }
 
@@ -251,16 +222,12 @@ func TestNetworkV2PreservesUnknownHealthyEdgesOnlyAsFallback(t *testing.T) {
 		Candidate{EdgeID: "edge-c", EdgeGroupID: "remote", RouteGeneration: "route-c", RouteProofVerified: true, ProofObservedAt: &snapshot.CapturedAt},
 		Candidate{EdgeID: "edge-d", EdgeGroupID: "remote", RouteGeneration: "route-d", RouteProofVerified: true, ProofObservedAt: &snapshot.CapturedAt, HardGates: []string{"tls_invalid"}})
 	receipt, err := Capture(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	digest := "sha256:" + strings.Repeat("a", 64)
 	binding := DNSBinding{ReceiptID: "actual-a", LoadedDigest: digest, PolicyDigest: digest, Hostname: snapshot.Hostname, Scope: snapshot.Scope,
 		CurrentEdgeID: snapshot.CurrentEdgeID, ObservedAt: snapshot.CapturedAt.Add(-time.Second), ReplayMatched: true, WriteSucceeded: true}
 	selection, err := CompileSelection(receipt, binding, snapshot.CapturedAt)
-	if err != nil || !reflect.DeepEqual(selection.OrderedEdgeIDs, []string{"edge-b", "edge-a", "edge-c"}) {
-		t.Fatal("unknown fallback lost, invalid fallback admitted or normal winner overridden", selection, err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(selection.OrderedEdgeIDs, []string{"edge-b", "edge-a", "edge-c"})), "unknown fallback lost, invalid fallback admitted or normal winner overridden", selection, err)
 }
 
 func TestNetworkV2ObservationOrderDoesNotChangeResult(t *testing.T) {

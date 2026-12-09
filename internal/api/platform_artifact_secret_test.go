@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 )
@@ -33,9 +34,7 @@ func TestArtifactSecretScanAcceptsOnlyTypedBusinessDNSAnchor(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			content := json.RawMessage(`{"dns_query_policy":{"physical_routes":[{"business_exploration":{"initial_dns_publications":{"dns-a":` + test.anchor + `}}}]}}`)
 			found := firstSecretLikeContentPath(content, "")
-			if (found == "") != test.allowed {
-				t.Fatalf("allowed=%v path=%q", test.allowed, found)
-			}
+			testkit.Requiref(t, (found == "") == test.allowed, "allowed=%v path=%q", test.allowed, found)
 		})
 	}
 	for _, content := range []string{
@@ -46,16 +45,10 @@ func TestArtifactSecretScanAcceptsOnlyTypedBusinessDNSAnchor(t *testing.T) {
 		`{"initial_dns_publications":{"dns-a":{"nested":{"digest":"` + digest + `","fencing_token":3}}}}`,
 		`{"initial_dns_publications":{"dns-a":{"digest":"` + digest + `","access_token":3}}}`,
 	} {
-		if firstSecretLikeContentPath(json.RawMessage(content), "") == "" {
-			t.Fatal("untyped secret-like field passed")
-		}
+		testkit.Require(t, firstSecretLikeContentPath(json.RawMessage(content), "") != "", "untyped secret-like field passed")
 	}
-	if firstSecretLikeContentPath(json.RawMessage(`{"business_exploration":{"initial_dns_publications":{"dns.a":{"digest":"`+digest+`","fencing_token":3}}}}`), "") != "" {
-		t.Fatal("valid DNS node identity rejected")
-	}
-	if firstSecretLikeContentPath(json.RawMessage(`{"business_allocation":{"policy":{"version":"business-edge-exploration-v1","initial_dns_publications":{"dns-a":{"digest":"`+digest+`","fencing_token":3}}}}}`), "") != "" {
-		t.Fatal("signed allocation policy rejected")
-	}
+	testkit.Require(t, firstSecretLikeContentPath(json.RawMessage(`{"business_exploration":{"initial_dns_publications":{"dns.a":{"digest":"`+digest+`","fencing_token":3}}}}`), "") == "", "valid DNS node identity rejected")
+	testkit.Require(t, firstSecretLikeContentPath(json.RawMessage(`{"business_allocation":{"policy":{"version":"business-edge-exploration-v1","initial_dns_publications":{"dns-a":{"digest":"`+digest+`","fencing_token":3}}}}}`), "") == "", "signed allocation policy rejected")
 	for _, version := range []string{"business-edge-unified-v2", "unsupported"} {
 		content := json.RawMessage(`{"business_allocation":{"policy":{"version":"` + version + `","initial_dns_publications":{"dns-a":{"digest":"` + digest + `","fencing_token":3}}}}}`)
 		if allowed := firstSecretLikeContentPath(content, "") == ""; allowed != (version == "business-edge-unified-v2") {

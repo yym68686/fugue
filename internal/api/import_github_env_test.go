@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestImportGitHubStoresRequestedEnvStartupCommandAndPersistentStorageOnCreatedApp(t *testing.T) {
@@ -83,9 +84,7 @@ func TestImportGitHubStoresRequestedEnvStartupCommandAndPersistentStorageOnCreat
 
 	op, err := s.GetOperation(response.Operation.ID)
 	mustNoErr(t, err)
-	if op.DesiredSpec == nil {
-		t.Fatal("expected desired spec on queued operation")
-	}
+	testkit.Require(t, op.DesiredSpec != nil, "expected desired spec on queued operation")
 	if got := op.DesiredSpec.Env["OPENAI_API_KEY"]; got != "sk-demo" {
 		t.Fatalf("expected desired spec env OPENAI_API_KEY=sk-demo, got %q", got)
 	}
@@ -137,9 +136,7 @@ func TestImportGitHubBackgroundModeSkipsRouteAndServicePort(t *testing.T) {
 
 	app, err := s.GetApp(response.App.ID)
 	mustNoErr(t, err)
-	if app.Spec.NetworkMode != model.AppNetworkModeBackground {
-		t.Fatalf("expected app network mode %q, got %q", model.AppNetworkModeBackground, app.Spec.NetworkMode)
-	}
+	testkit.Requiref(t, app.Spec.NetworkMode == model.AppNetworkModeBackground, "expected app network mode %q, got %q", model.AppNetworkModeBackground, app.Spec.NetworkMode)
 	if len(app.Spec.Ports) != 0 {
 		t.Fatalf("expected background app to clear service ports, got %v", app.Spec.Ports)
 	}
@@ -149,12 +146,8 @@ func TestImportGitHubBackgroundModeSkipsRouteAndServicePort(t *testing.T) {
 
 	op, err := s.GetOperation(response.Operation.ID)
 	mustNoErr(t, err)
-	if op.DesiredSpec == nil {
-		t.Fatal("expected desired spec on queued operation")
-	}
-	if op.DesiredSpec.NetworkMode != model.AppNetworkModeBackground {
-		t.Fatalf("expected desired spec network mode %q, got %q", model.AppNetworkModeBackground, op.DesiredSpec.NetworkMode)
-	}
+	testkit.Require(t, op.DesiredSpec != nil, "expected desired spec on queued operation")
+	testkit.Requiref(t, op.DesiredSpec.NetworkMode == model.AppNetworkModeBackground, "expected desired spec network mode %q, got %q", model.AppNetworkModeBackground, op.DesiredSpec.NetworkMode)
 	if len(op.DesiredSpec.Ports) != 0 {
 		t.Fatalf("expected background desired spec to clear service ports, got %v", op.DesiredSpec.Ports)
 	}
@@ -197,9 +190,7 @@ func TestImportGitHubInternalModeSkipsRouteButExposesInternalService(t *testing.
 
 	app, err := s.GetApp(response.App.ID)
 	mustNoErr(t, err)
-	if app.Spec.NetworkMode != model.AppNetworkModeInternal {
-		t.Fatalf("expected app network mode %q, got %q", model.AppNetworkModeInternal, app.Spec.NetworkMode)
-	}
+	testkit.Requiref(t, app.Spec.NetworkMode == model.AppNetworkModeInternal, "expected app network mode %q, got %q", model.AppNetworkModeInternal, app.Spec.NetworkMode)
 	if len(app.Spec.Ports) != 1 || app.Spec.Ports[0] != 7777 {
 		t.Fatalf("expected internal app to preserve service port 7777, got %v", app.Spec.Ports)
 	}
@@ -209,12 +200,8 @@ func TestImportGitHubInternalModeSkipsRouteButExposesInternalService(t *testing.
 
 	op, err := s.GetOperation(response.Operation.ID)
 	mustNoErr(t, err)
-	if op.DesiredSpec == nil {
-		t.Fatal("expected desired spec on queued operation")
-	}
-	if op.DesiredSpec.NetworkMode != model.AppNetworkModeInternal {
-		t.Fatalf("expected desired spec network mode %q, got %q", model.AppNetworkModeInternal, op.DesiredSpec.NetworkMode)
-	}
+	testkit.Require(t, op.DesiredSpec != nil, "expected desired spec on queued operation")
+	testkit.Requiref(t, op.DesiredSpec.NetworkMode == model.AppNetworkModeInternal, "expected desired spec network mode %q, got %q", model.AppNetworkModeInternal, op.DesiredSpec.NetworkMode)
 	if len(op.DesiredSpec.Ports) != 1 || op.DesiredSpec.Ports[0] != 7777 {
 		t.Fatalf("expected internal desired spec to preserve service port 7777, got %v", op.DesiredSpec.Ports)
 	}

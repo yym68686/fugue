@@ -7,19 +7,16 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestDiscoveryPlatformRoutesFailClosedWithoutVerifiedTrafficArtifact(t *testing.T) {
 	_, s, _, _, _, _ := setupAppDomainTestServerWithDomains(t, "example.test")
 	s.platformRoutes = []model.PlatformRoute{{Hostname: "ambient.example.test", UpstreamURL: "http://ambient:8080"}}
 	routes, err := s.publishedDiscoveryPlatformRoutes(t.Context())
-	if err != nil || len(routes) != 0 {
-		t.Fatal("ambient routes accepted", routes, err)
-	}
+	testkit.Require(t, !(err != nil || len(routes) != 0), "ambient routes accepted", routes, err)
 	response := performJSONRequest(t, s, http.MethodGet, "/v1/discovery/bundle", "", nil)
-	if response.Code != 200 || strings.Contains(response.Body.String(), "ambient.example.test") {
-		t.Fatal("bootstrap topology blocked or ambient routes exposed", response.Code)
-	}
+	testkit.Require(t, !(response.Code != 200 || strings.Contains(response.Body.String(), "ambient.example.test")), "bootstrap topology blocked or ambient routes exposed", response.Code)
 }
 
 func TestDiscoverySummaryPreservesStaticSemanticsAndExcludesPrivateRoutes(t *testing.T) {
@@ -34,9 +31,7 @@ func TestDiscoverySummaryPreservesStaticSemanticsAndExcludesPrivateRoutes(t *tes
 	mustNoErr(t, err)
 	declared := []model.PlatformRoute{{Hostname: "platform.example.test"}, {Hostname: "disabled.example.test"}, {Hostname: "owned.example.test"}}
 	result, err := discoveryPlatformRouteSummary(compiled.RouteArtifact, declared)
-	if err != nil || len(result) != 2 {
-		t.Fatal(result, err)
-	}
+	testkit.Require(t, !(err != nil || len(result) != 2), result, err)
 	if result[0].Hostname != "disabled.example.test" || result[0].Status != "disabled" || result[0].TTL != 300 || result[0].EdgeGroupMode != "region_aware" {
 		t.Fatal("disabled entry lost semantics", result[0])
 	}

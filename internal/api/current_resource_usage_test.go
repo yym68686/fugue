@@ -11,6 +11,7 @@ import (
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestCurrentResourceUsageIsAggregatedAcrossNodesForAppsAndBackingServices(t *testing.T) {
@@ -335,29 +336,17 @@ func assertResourceUsageWithPersistentStorage(t *testing.T, usage *model.Resourc
 	t.Helper()
 
 	assertResourceUsage(t, usage, cpuMilliCores, memoryBytes, ephemeralStorageBytes)
-	if usage.PersistentStorageUsedBytes == nil || *usage.PersistentStorageUsedBytes != persistentStorageUsedBytes {
-		t.Fatalf("expected persistent_storage_used_bytes=%d, got %#v", persistentStorageUsedBytes, usage)
-	}
-	if usage.PersistentStorageCapacityBytes == nil || *usage.PersistentStorageCapacityBytes != persistentStorageCapacityBytes {
-		t.Fatalf("expected persistent_storage_capacity_bytes=%d, got %#v", persistentStorageCapacityBytes, usage)
-	}
+	testkit.Requiref(t, !(usage.PersistentStorageUsedBytes == nil || *usage.PersistentStorageUsedBytes != persistentStorageUsedBytes), "expected persistent_storage_used_bytes=%d, got %#v", persistentStorageUsedBytes, usage)
+	testkit.Requiref(t, !(usage.PersistentStorageCapacityBytes == nil || *usage.PersistentStorageCapacityBytes != persistentStorageCapacityBytes), "expected persistent_storage_capacity_bytes=%d, got %#v", persistentStorageCapacityBytes, usage)
 }
 
 func assertResourceUsage(t *testing.T, usage *model.ResourceUsage, cpuMilliCores, memoryBytes, ephemeralStorageBytes int64) {
 	t.Helper()
 
-	if usage == nil {
-		t.Fatal("expected current_resource_usage to be populated")
-	}
-	if usage.CPUMilliCores == nil || *usage.CPUMilliCores != cpuMilliCores {
-		t.Fatalf("expected cpu_millicores=%d, got %#v", cpuMilliCores, usage)
-	}
-	if usage.MemoryBytes == nil || *usage.MemoryBytes != memoryBytes {
-		t.Fatalf("expected memory_bytes=%d, got %#v", memoryBytes, usage)
-	}
-	if usage.EphemeralStorageBytes == nil || *usage.EphemeralStorageBytes != ephemeralStorageBytes {
-		t.Fatalf("expected ephemeral_storage_bytes=%d, got %#v", ephemeralStorageBytes, usage)
-	}
+	testkit.Require(t, usage != nil, "expected current_resource_usage to be populated")
+	testkit.Requiref(t, !(usage.CPUMilliCores == nil || *usage.CPUMilliCores != cpuMilliCores), "expected cpu_millicores=%d, got %#v", cpuMilliCores, usage)
+	testkit.Requiref(t, !(usage.MemoryBytes == nil || *usage.MemoryBytes != memoryBytes), "expected memory_bytes=%d, got %#v", memoryBytes, usage)
+	testkit.Requiref(t, !(usage.EphemeralStorageBytes == nil || *usage.EphemeralStorageBytes != ephemeralStorageBytes), "expected ephemeral_storage_bytes=%d, got %#v", ephemeralStorageBytes, usage)
 }
 
 func TestListAppsAllowsSkippingOptionalOverlays(t *testing.T) {
@@ -399,12 +388,8 @@ func TestListAppsAllowsSkippingOptionalOverlays(t *testing.T) {
 	)
 	mustStatus(t, recorder, http.StatusOK)
 
-	if managedStatusCalls != 0 {
-		t.Fatalf("expected managed status overlay to be skipped, got %d calls", managedStatusCalls)
-	}
-	if clusterInventoryCalls != 0 {
-		t.Fatalf("expected resource usage overlay to be skipped, got %d calls", clusterInventoryCalls)
-	}
+	testkit.Requiref(t, managedStatusCalls == 0, "expected managed status overlay to be skipped, got %d calls", managedStatusCalls)
+	testkit.Requiref(t, clusterInventoryCalls == 0, "expected resource usage overlay to be skipped, got %d calls", clusterInventoryCalls)
 
 	var response struct {
 		Apps []model.App `json:"apps"`
@@ -418,15 +403,9 @@ func TestListAppsAllowsSkippingOptionalOverlays(t *testing.T) {
 	}
 
 	serverTiming := recorder.Header().Get("Server-Timing")
-	if !strings.Contains(serverTiming, "store_apps;dur=") {
-		t.Fatalf("expected store_apps timing metric, got %q", serverTiming)
-	}
-	if strings.Contains(serverTiming, "live_status;dur=") {
-		t.Fatalf("expected live_status timing metric to be absent, got %q", serverTiming)
-	}
-	if strings.Contains(serverTiming, "resource_usage;dur=") {
-		t.Fatalf("expected resource_usage timing metric to be absent, got %q", serverTiming)
-	}
+	testkit.Requiref(t, strings.Contains(serverTiming, "store_apps;dur="), "expected store_apps timing metric, got %q", serverTiming)
+	testkit.Requiref(t, !strings.Contains(serverTiming, "live_status;dur="), "expected live_status timing metric to be absent, got %q", serverTiming)
+	testkit.Requiref(t, !strings.Contains(serverTiming, "resource_usage;dur="), "expected resource_usage timing metric to be absent, got %q", serverTiming)
 }
 
 func TestListAppsSkipsLiveStatusOverlayByDefault(t *testing.T) {
@@ -463,12 +442,8 @@ func TestListAppsSkipsLiveStatusOverlayByDefault(t *testing.T) {
 	)
 	mustStatus(t, recorder, http.StatusOK)
 
-	if managedStatusCalls != 0 {
-		t.Fatalf("expected managed status overlay to be skipped by default, got %d calls", managedStatusCalls)
-	}
+	testkit.Requiref(t, managedStatusCalls == 0, "expected managed status overlay to be skipped by default, got %d calls", managedStatusCalls)
 
 	serverTiming := recorder.Header().Get("Server-Timing")
-	if strings.Contains(serverTiming, "live_status;dur=") {
-		t.Fatalf("expected live_status timing metric to be absent by default, got %q", serverTiming)
-	}
+	testkit.Requiref(t, !strings.Contains(serverTiming, "live_status;dur="), "expected live_status timing metric to be absent by default, got %q", serverTiming)
 }

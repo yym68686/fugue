@@ -10,6 +10,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/pgretire"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestTenantHoldReconcilesAttachedStandaloneAndRetainedPostgres(t *testing.T) {
@@ -64,9 +65,7 @@ func TestTenantHoldReconcilesAttachedStandaloneAndRetainedPostgres(t *testing.T)
 				t.Fatalf("unexpected Cluster mutation: %v", patch)
 			}
 			for k, v := range pgretire.Object(m["annotations"]) {
-				if k != postgresTenantHold && k != runtime.CloudNativePGHibernationAnno {
-					t.Fatalf("unexpected annotation %s", k)
-				}
+				testkit.Requiref(t, !(k != postgresTenantHold && k != runtime.CloudNativePGHibernationAnno), "unexpected annotation %s", k)
 				a := pgretire.Object(meta["annotations"])
 				if v == nil {
 					delete(a, k)
@@ -91,9 +90,7 @@ func TestTenantHoldReconcilesAttachedStandaloneAndRetainedPostgres(t *testing.T)
 	check := func(name, hib, previous string) {
 		t.Helper()
 		a := pgretire.Object(pgretire.Meta(objects[name])["annotations"])
-		if a[runtime.CloudNativePGHibernationAnno] != hib || pgretire.String(a, postgresTenantHold) != previous || a["example.org/keep"] != "yes" {
-			t.Fatalf("%s annotations: %v", name, a)
-		}
+		testkit.Requiref(t, !(a[runtime.CloudNativePGHibernationAnno] != hib || pgretire.String(a, postgresTenantHold) != previous || a["example.org/keep"] != "yes"), "%s annotations: %v", name, a)
 	}
 	run(true)
 	for _, name := range []string{"current", "independent", "old-generation"} {
@@ -101,28 +98,18 @@ func TestTenantHoldReconcilesAttachedStandaloneAndRetainedPostgres(t *testing.T)
 	}
 	check("already-asleep", "on", "on")
 	check("foreign-owner", "off", "")
-	if !postgresBootstrapJobHeld(f.job, "tenant-hold:"+f.clusterUID) {
-		t.Fatal("pending bootstrap was not suspended")
-	}
+	testkit.Require(t, postgresBootstrapJobHeld(f.job, "tenant-hold:"+f.clusterUID), "pending bootstrap was not suspended")
 	f.settle(t)
-	if writes != 5 {
-		t.Fatalf("hold writes = %d", writes)
-	}
+	testkit.Requiref(t, writes == 5, "hold writes = %d", writes)
 	run(true)
-	if writes != 5 {
-		t.Fatalf("repeated hold wrote again: %d", writes)
-	}
+	testkit.Requiref(t, writes == 5, "repeated hold wrote again: %d", writes)
 	run(false)
 	check("current", "off", "")
 	check("independent", "off", "")
 	check("old-generation", "on", "")
 	check("already-asleep", "on", "")
 	check("foreign-owner", "off", "")
-	if pgretire.Object(f.job["spec"])["suspend"] != false {
-		t.Fatal("owned pending bootstrap did not resume")
-	}
+	testkit.Require(t, pgretire.Object(f.job["spec"])["suspend"] == false, "owned pending bootstrap did not resume")
 	run(false)
-	if writes != 10 {
-		t.Fatalf("total writes = %d", writes)
-	}
+	testkit.Requiref(t, writes == 10, "total writes = %d", writes)
 }

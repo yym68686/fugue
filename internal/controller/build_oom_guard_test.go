@@ -17,6 +17,7 @@ import (
 	"fugue/internal/controller/internal/githubsync"
 	"fugue/internal/model"
 	"fugue/internal/sourceimport"
+	"fugue/internal/testkit"
 )
 
 func testOOMHistoryKey(app model.App, fingerprint string) string {
@@ -44,23 +45,15 @@ func TestOOMHistoryIsMonotonicDurableAndInputScoped(t *testing.T) {
 	wg.Wait()
 	s = &Service{Store: newStoreTestDatabase(t, path)}
 	history, err := s.buildAdmission().ReadOOMHistory(context.Background(), app, fp)
-	if err != nil || history.MemoryLimitBytes != 7<<30 {
-		t.Fatal(history, err)
-	}
+	testkit.Require(t, !(err != nil || history.MemoryLimitBytes != 7<<30), history, err)
 	// Policy ceilings are intentionally absent from this input key.
-	if fp != buildadmission.OOMInputFingerprint(src, spec) {
-		t.Fatal("unstable input identity")
-	}
+	testkit.Require(t, fp == buildadmission.OOMInputFingerprint(src, spec), "unstable input identity")
 	src.CommitSHA = strings.Repeat("b", 40)
 	other, err := s.buildAdmission().ReadOOMHistory(context.Background(), app, buildadmission.OOMInputFingerprint(src, spec))
-	if err != nil || other.MemoryLimitBytes != 0 {
-		t.Fatal("new input inherited OOM", other, err)
-	}
+	testkit.Require(t, !(err != nil || other.MemoryLimitBytes != 0), "new input inherited OOM", other, err)
 	app.TenantID = "another-tenant"
 	other, err = s.buildAdmission().ReadOOMHistory(context.Background(), app, fp)
-	if err != nil || other.MemoryLimitBytes != 0 {
-		t.Fatal("tenant history leaked", other, err)
-	}
+	testkit.Require(t, !(err != nil || other.MemoryLimitBytes != 0), "tenant history leaked", other, err)
 }
 
 func TestOOMHistoryWaitsForCheckpointContentionAndHonorsCancellation(t *testing.T) {
@@ -113,9 +106,7 @@ func TestOOMHistoryWaitsForCheckpointContentionAndHonorsCancellation(t *testing.
 				mustNoErr(t, <-done)
 				raw, err := state.ReadObservationCheckpoint(t.Context(), testOOMHistoryKey(app, fingerprint))
 				history, decodeErr := buildadmission.DecodeOOMHistory(raw)
-				if err != nil || decodeErr != nil || history.MemoryLimitBytes != 7<<30 {
-					t.Fatalf("lost OOM after contention: %+v %v %v", history, err, decodeErr)
-				}
+				testkit.Requiref(t, !(err != nil || decodeErr != nil || history.MemoryLimitBytes != 7<<30), "lost OOM after contention: %+v %v %v", history, err, decodeErr)
 			}
 			mustNoErr(t, <-holderDone)
 		})
@@ -153,14 +144,10 @@ func TestOOMHistorySeedsOnlyExecutedOOMForMatchingInputs(t *testing.T) {
 	svc := &Service{Store: state}
 	fp := buildadmission.OOMInputFingerprint(src, app.Spec)
 	history, err := svc.buildAdmission().ReadOOMHistory(context.Background(), app, fp)
-	if err != nil || history.MemoryLimitBytes != 6<<30 {
-		t.Fatal(history, err)
-	}
+	testkit.Require(t, !(err != nil || history.MemoryLimitBytes != 6<<30), history, err)
 	app.Spec.Env = map[string]string{"BUILD_MODE": "changed"}
 	history, err = svc.buildAdmission().ReadOOMHistory(context.Background(), app, buildadmission.OOMInputFingerprint(src, app.Spec))
-	if err != nil || history.MemoryLimitBytes != 0 {
-		t.Fatal("changed inputs inherited history", history, err)
-	}
+	testkit.Require(t, !(err != nil || history.MemoryLimitBytes != 0), "changed inputs inherited history", history, err)
 	if _, err := buildadmission.DecodeOOMHistory([]byte("corrupt")); err == nil {
 		t.Fatal("corrupt history accepted")
 	}
@@ -195,18 +182,14 @@ func TestGitHubOOMAdmissionStopsRepeatedOperationsAndResumes(t *testing.T) {
 	mustNoErr(t, svc.buildAdmission().RecordOOM(context.Background(), app, "op-fixture", fp, sourceimport.BuilderOOMObservation{MemoryLimitBytes: 5 << 30}))
 	available := int64(5 << 30)
 	svc.inspectBuilderOOMPlacement = func(_ context.Context, _ string, _ sourceimport.BuilderPodPolicy, _ string, _ bool, _ map[string]string, previous int64) (model.BuilderPlacementInspection, error) {
-		if previous != 5<<30 {
-			t.Fatal(previous)
-		}
+		testkit.Require(t, previous == 5<<30, previous)
 		return model.BuilderPlacementInspection{Nodes: []model.BuilderPlacementNodeInspection{{Eligible: true, Allocation: model.BuilderResourceSnapshot{MemoryBytes: available}}}}, nil
 	}
 	for i := 0; i < 3; i++ {
 		mustNoErr(t, svc.syncGitHubApps(context.Background()))
 	}
 	ops, err := state.ListOperations(tenant.ID, false)
-	if err != nil || len(ops) != githubsync.MaxAutomaticFailures {
-		t.Fatal("blocked sync created operations", ops, err)
-	}
+	testkit.Require(t, !(err != nil || len(ops) != githubsync.MaxAutomaticFailures), "blocked sync created operations", ops, err)
 	observed, err := state.GetApp(app.ID)
 	if err != nil || observed.Status.SourceSync == nil || observed.Status.SourceSync.LastErrorCode != "builder_memory_not_increased" {
 		t.Fatal(observed.Status, err)
@@ -215,9 +198,7 @@ func TestGitHubOOMAdmissionStopsRepeatedOperationsAndResumes(t *testing.T) {
 	mustNoErr(t, svc.syncGitHubApps(context.Background()))
 	mustNoErr(t, svc.syncGitHubApps(context.Background()))
 	ops, err = state.ListOperations(tenant.ID, false)
-	if err != nil || len(ops) != githubsync.MaxAutomaticFailures+1 {
-		t.Fatal("capacity recovery did not queue exactly once", ops, err)
-	}
+	testkit.Require(t, !(err != nil || len(ops) != githubsync.MaxAutomaticFailures+1), "capacity recovery did not queue exactly once", ops, err)
 }
 
 func TestAutoOOMAdmissionUsesResolvedProfile(t *testing.T) {
@@ -233,13 +214,9 @@ func TestAutoOOMAdmissionUsesResolvedProfile(t *testing.T) {
 			// Old evidence may have no profile. Resolve it once without
 			// running a Pod; the scheduler still checks the same OOM limit.
 			admitted, err := svc.githubBuildOOMAdmission(context.Background(), app, source, spec, sourceimport.BuilderPodPolicy{})
-			if err != nil || !admitted {
-				t.Fatal(admitted, err)
-			}
+			testkit.Require(t, !(err != nil || !admitted), admitted, err)
 			history, err := svc.buildAdmission().ResolveOOMProfile(context.Background(), app, fp, profile)
-			if err != nil || history.MemoryLimitBytes != 5<<30 || history.WorkloadProfile != profile {
-				t.Fatal(history, err)
-			}
+			testkit.Require(t, !(err != nil || history.MemoryLimitBytes != 5<<30 || history.WorkloadProfile != profile), history, err)
 			// A smaller observation must not lower the memory fact when
 			// enriching its resolved profile.
 			mustNoErr(t, svc.buildAdmission().RecordOOM(context.Background(), app, "op-smaller", fp, sourceimport.BuilderOOMObservation{MemoryLimitBytes: 4 << 30, WorkloadProfile: profile}))
@@ -248,15 +225,11 @@ func TestAutoOOMAdmissionUsesResolvedProfile(t *testing.T) {
 				if profile == "light" {
 					expected = model.AppBuildStrategyStaticSite
 				}
-				if strategy != expected || previous != 5<<30 {
-					t.Fatal("incorrect auto profile admission", strategy, previous)
-				}
+				testkit.Require(t, !(strategy != expected || previous != 5<<30), "incorrect auto profile admission", strategy, previous)
 				return model.BuilderPlacementInspection{Nodes: []model.BuilderPlacementNodeInspection{{Eligible: true, Allocation: model.BuilderResourceSnapshot{MemoryBytes: 5<<30 + 1<<20}}}}, nil
 			}
 			admitted, err = svc.githubBuildOOMAdmission(context.Background(), app, source, spec, sourceimport.BuilderPodPolicy{})
-			if err != nil || !admitted {
-				t.Fatal("resolved auto input did not recover", admitted, err)
-			}
+			testkit.Require(t, !(err != nil || !admitted), "resolved auto input did not recover", admitted, err)
 		})
 	}
 }

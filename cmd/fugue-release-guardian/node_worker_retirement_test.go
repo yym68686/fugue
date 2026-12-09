@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"fugue/internal/edgegroupfront"
+	"fugue/internal/testkit"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -31,9 +32,7 @@ func TestWorkerRetirementCountsRetiredFrontSocketsAndIgnoresTimeWait(t *testing.
  1: 00000000000000000000000000000000:46A0 00000000000000000000000000000000:AAF1 08 00000000
 `
 	n, err := workerSlotSockets([]byte(raw), 18080, 18443)
-	if err != nil || n != 2 {
-		t.Fatalf("count=%d, err=%v", n, err)
-	}
+	testkit.Requiref(t, !(err != nil || n != 2), "count=%d, err=%v", n, err)
 	if _, err := workerSlotSockets([]byte(strings.Split(raw, " sl  local_address remote_address")[0]), 18080, 18443); err == nil {
 		t.Fatal("accepted a partial IPv6 observation")
 	}
@@ -62,12 +61,8 @@ func TestWorkerRetirementKeepsEveryUnrelatedPlacementAndRequiresReceipt(t *testi
 		t.Fatalf("fresh DS: %+v %v", d, err)
 	}
 	next := ds.DeepCopy()
-	if err := excludeWorkerRetirementNode(&next.Spec.Template.Spec, j.Recipient.Node); err != nil {
-		t.Fatal(err)
-	}
-	if !workerNodeExcluded(next.Spec.Template.Spec, j.Recipient.Node) || workerNodeExcluded(next.Spec.Template.Spec, "peer") {
-		t.Fatal("not scoped to target")
-	}
+	testkit.NoErr(t, excludeWorkerRetirementNode(&next.Spec.Template.Spec, j.Recipient.Node))
+	testkit.Require(t, !(!workerNodeExcluded(next.Spec.Template.Spec, j.Recipient.Node) || workerNodeExcluded(next.Spec.Template.Spec, "peer")), "not scoped to target")
 	copy := next.Spec.Template.Spec.DeepCopy()
 	for i := range copy.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms {
 		term := &copy.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms[i]
@@ -76,14 +71,10 @@ func TestWorkerRetirementKeepsEveryUnrelatedPlacementAndRequiresReceipt(t *testi
 			term.MatchFields = nil
 		}
 	}
-	if !reflect.DeepEqual(copy, &original) {
-		t.Fatal("changed other scheduling constraints")
-	}
+	testkit.Require(t, reflect.DeepEqual(copy, &original), "changed other scheduling constraints")
 	d := workerRetirementDecision{p, j.Recipient.Node, j.PredecessorWorkerUID, deadline, deadline, "deadline", 2}
 	raw, err := json.Marshal(d)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	next.Generation++
 	if _, err := p.checkDS(next, j, deadline); err == nil {
 		t.Fatal("resumed exclusion that lacked the durable retirement decision")
@@ -116,14 +107,10 @@ func TestWorkerRetirementConditions(t *testing.T) {
 
 func TestWorkerRetirementReceiptRequiresRealListenerClosureAndKeepsPeer(t *testing.T) {
 	a, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer a.Close()
 	b, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	defer b.Close()
 	const ns = "system"
 	ds := &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: "old-slot", UID: "old-controller", Generation: 8},

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestOperationStartedTimelineDoesNotBackdateLaterProgress(t *testing.T) {
@@ -18,14 +19,10 @@ func TestOperationStartedTimelineDoesNotBackdateLaterProgress(t *testing.T) {
 		for _, entry := range BuildOperationTimeline(op, nil, false) {
 			if entry.Type == model.OperationEvidenceTypeOperationStarted {
 				starts++
-				if entry.Summary != "operation started" || !entry.At.Equal(started) {
-					t.Fatalf("later progress changed the historical start: %+v", entry)
-				}
+				testkit.Requiref(t, !(entry.Summary != "operation started" || !entry.At.Equal(started)), "later progress changed the historical start: %+v", entry)
 			}
 		}
-		if starts != 1 {
-			t.Fatalf("expected one immutable start event, got %d", starts)
-		}
+		testkit.Requiref(t, starts == 1, "expected one immutable start event, got %d", starts)
 	}
 }
 
@@ -65,9 +62,7 @@ func TestOperationEvidenceStoreRecordsListsTimelinePayloadLimitAndMetrics(t *tes
 		},
 	})
 	mustNoErr(t, err)
-	if first.Payload["payload_truncated"] != true {
-		t.Fatalf("expected oversized payload to be marked truncated, got %#v", first.Payload)
-	}
+	testkit.Requiref(t, first.Payload["payload_truncated"] == true, "expected oversized payload to be marked truncated, got %#v", first.Payload)
 	_, err = s.RecordOperationEvidence(model.OperationEvidence{
 		TenantID:        tenant.ID,
 		ProjectID:       project.ID,
@@ -102,29 +97,19 @@ func TestOperationEvidenceStoreRecordsListsTimelinePayloadLimitAndMetrics(t *tes
 	}
 	logsOnly, err := s.ListOperationEvidence(model.OperationEvidenceFilter{TenantID: tenant.ID, OperationID: op.ID, Types: []string{model.OperationEvidenceTypeRolloutPreviousLogs}})
 	mustNoErr(t, err)
-	if len(logsOnly) != 1 || logsOnly[0].ID != first.ID {
-		t.Fatalf("expected logs evidence, got %+v", logsOnly)
-	}
+	testkit.Requiref(t, !(len(logsOnly) != 1 || logsOnly[0].ID != first.ID), "expected logs evidence, got %+v", logsOnly)
 
 	timeline, err := s.ListOperationTimeline(tenant.ID, false, op.ID, false)
 	mustNoErr(t, err)
-	if len(timeline) < 3 || timeline[0].Type != model.OperationEvidenceTypeOperationCreated {
-		t.Fatalf("expected operation-created timeline plus evidence, got %+v", timeline)
-	}
-	if timelineHasPayload(timeline) {
-		t.Fatalf("expected payload omitted from timeline when includePayload=false: %+v", timeline)
-	}
+	testkit.Requiref(t, !(len(timeline) < 3 || timeline[0].Type != model.OperationEvidenceTypeOperationCreated), "expected operation-created timeline plus evidence, got %+v", timeline)
+	testkit.Requiref(t, !timelineHasPayload(timeline), "expected payload omitted from timeline when includePayload=false: %+v", timeline)
 	timeline, err = s.ListOperationTimeline(tenant.ID, false, op.ID, true)
 	mustNoErr(t, err)
-	if !timelineHasPayload(timeline) {
-		t.Fatalf("expected payload in timeline when includePayload=true: %+v", timeline)
-	}
+	testkit.Requiref(t, timelineHasPayload(timeline), "expected payload in timeline when includePayload=true: %+v", timeline)
 
 	records, captures, rollouts, err := s.CountOperationEvidenceMetricGroups()
 	mustNoErr(t, err)
-	if len(records) == 0 || len(captures) == 0 || len(rollouts) == 0 {
-		t.Fatalf("expected evidence metric counts, records=%+v captures=%+v rollouts=%+v", records, captures, rollouts)
-	}
+	testkit.Requiref(t, !(len(records) == 0 || len(captures) == 0 || len(rollouts) == 0), "expected evidence metric counts, records=%+v captures=%+v rollouts=%+v", records, captures, rollouts)
 }
 
 func TestReleaseAttemptStoreRecordsTimelineAndMetrics(t *testing.T) {
@@ -154,22 +139,14 @@ func TestReleaseAttemptStoreRecordsTimelineAndMetrics(t *testing.T) {
 	})
 	mustNoErr(t, err)
 	found, ok, err := s.FindReleaseAttemptForOperation(op.ID)
-	if err != nil || !ok {
-		t.Fatalf("find release attempt found=%v err=%v", ok, err)
-	}
-	if found.ID != attempt.ID {
-		t.Fatalf("expected attempt %s, got %+v", attempt.ID, found)
-	}
+	testkit.Requiref(t, !(err != nil || !ok), "find release attempt found=%v err=%v", ok, err)
+	testkit.Requiref(t, found.ID == attempt.ID, "expected attempt %s, got %+v", attempt.ID, found)
 	timeline, err := s.ListReleaseTimeline(tenant.ID, false, attempt.ID)
 	mustNoErr(t, err)
-	if len(timeline) != 1 || timeline[0].ID != step.ID {
-		t.Fatalf("expected release step in timeline, got %+v", timeline)
-	}
+	testkit.Requiref(t, !(len(timeline) != 1 || timeline[0].ID != step.ID), "expected release step in timeline, got %+v", timeline)
 	counts, err := s.CountReleaseAttemptMetricGroups()
 	mustNoErr(t, err)
-	if len(counts) != 1 || counts[0].TriggerType != model.ReleaseAttemptTriggerImageTrackingManualSync || counts[0].Status != model.ReleaseAttemptStatusImporting || counts[0].Count != 1 {
-		t.Fatalf("unexpected release attempt metrics: %+v", counts)
-	}
+	testkit.Requiref(t, !(len(counts) != 1 || counts[0].TriggerType != model.ReleaseAttemptTriggerImageTrackingManualSync || counts[0].Status != model.ReleaseAttemptStatusImporting || counts[0].Count != 1), "unexpected release attempt metrics: %+v", counts)
 }
 
 func TestOperationEvidenceRetentionKeepsRecentBoundedHistory(t *testing.T) {
@@ -218,9 +195,7 @@ func TestOperationEvidenceRetentionKeepsRecentBoundedHistory(t *testing.T) {
 		t.Fatalf("expected %d retained evidence records, got %d", operationEvidenceRetentionLimitPerOperation, len(listed))
 	}
 	for _, item := range listed {
-		if item.ID == old.ID {
-			t.Fatalf("expected old evidence %s to be pruned", old.ID)
-		}
+		testkit.Requiref(t, item.ID != old.ID, "expected old evidence %s to be pruned", old.ID)
 	}
 	if listed[0].CollectedAt.After(listed[len(listed)-1].CollectedAt) {
 		t.Fatalf("expected oldest-first order after retention, got first=%s last=%s", listed[0].CollectedAt, listed[len(listed)-1].CollectedAt)
@@ -280,14 +255,10 @@ func TestReleaseEvidenceResearchCountsEnvPatchTrackingSyncAndMigrationSignals(t 
 
 	releaseResearch, migrationCounts, err := s.CountReleaseEvidenceResearchGroups()
 	mustNoErr(t, err)
-	if releaseResearch.EnvPatchAttempts != 1 || releaseResearch.TrackingSyncAttempts != 1 || releaseResearch.EnvPatchThenTrackingSyncAttempts != 1 {
-		t.Fatalf("unexpected release research summary: %+v", releaseResearch)
-	}
-	if !migrationCountHasSignal(migrationCounts, "schema_or_migration_log", model.OperationEvidenceConfidenceConfirmed) ||
+	testkit.Requiref(t, !(releaseResearch.EnvPatchAttempts != 1 || releaseResearch.TrackingSyncAttempts != 1 || releaseResearch.EnvPatchThenTrackingSyncAttempts != 1), "unexpected release research summary: %+v", releaseResearch)
+	testkit.Requiref(t, !(!migrationCountHasSignal(migrationCounts, "schema_or_migration_log", model.OperationEvidenceConfidenceConfirmed) ||
 		!migrationCountHasSignal(migrationCounts, "sqlstate_log", model.OperationEvidenceConfidenceConfirmed) ||
-		!migrationCountHasSignal(migrationCounts, "deadlock_log", model.OperationEvidenceConfidenceConfirmed) {
-		t.Fatalf("expected migration evidence signals, got %+v", migrationCounts)
-	}
+		!migrationCountHasSignal(migrationCounts, "deadlock_log", model.OperationEvidenceConfidenceConfirmed)), "expected migration evidence signals, got %+v", migrationCounts)
 }
 
 func migrationCountHasSignal(items []MigrationEvidenceMetricCount, signal, confidence string) bool {

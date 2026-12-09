@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestAppDatabaseImportRejectsSuspendedOrSuspendingManagedPostgres(t *testing.T) {
@@ -55,14 +56,10 @@ func TestAppDatabaseImportRejectsSuspendedOrSuspendingManagedPostgres(t *testing
 				t.Fatalf("ValidateAppDatabaseImportRunnable error = %v, want managed postgres import conflict", err)
 			}
 			_, err := stateStore.CreateAppDatabaseImportJob(appDatabaseImportLifecycleJob(app, upload))
-			if !errors.Is(err, ErrManagedPostgresDatabaseImportConflict) {
-				t.Fatalf("CreateAppDatabaseImportJob error = %v, want managed postgres import conflict", err)
-			}
+			testkit.Requiref(t, errors.Is(err, ErrManagedPostgresDatabaseImportConflict), "CreateAppDatabaseImportJob error = %v, want managed postgres import conflict", err)
 			jobs, err := stateStore.ListAppDatabaseImportJobs(app.ID)
 			mustNoErr(t, err)
-			if len(jobs) != 0 {
-				t.Fatalf("blocked create persisted jobs: %+v", jobs)
-			}
+			testkit.Requiref(t, len(jobs) == 0, "blocked create persisted jobs: %+v", jobs)
 		})
 	}
 }
@@ -91,9 +88,7 @@ func TestManagedPostgresSuspendReturnsActionableConflictForActiveDatabaseImport(
 				AppID:     app.ID,
 				ServiceID: service.ID,
 			})
-			if !errors.Is(err, ErrManagedPostgresImportInProgressConflict) {
-				t.Fatalf("suspend error = %v, want actionable import-in-progress conflict", err)
-			}
+			testkit.Requiref(t, errors.Is(err, ErrManagedPostgresImportInProgressConflict), "suspend error = %v, want actionable import-in-progress conflict", err)
 			if !strings.Contains(err.Error(), ManagedPostgresImportInProgressConflictMessage) {
 				t.Fatalf("suspend conflict = %q, want stable message %q", err.Error(), ManagedPostgresImportInProgressConflictMessage)
 			}

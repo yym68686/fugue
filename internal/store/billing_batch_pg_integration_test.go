@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func billingBatchPGStore(t *testing.T) *Store {
@@ -23,9 +24,7 @@ func billingBatchPGStore(t *testing.T) *Store {
 		t.Skip("set FUGUE_TEST_DATABASE_URL for disposable PostgreSQL integration")
 	}
 	u, err := url.Parse(address)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("requires a disposable loopback fugue_test database")
-	}
+	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires a disposable loopback fugue_test database")
 	db, err := sql.Open("pgx", address)
 	mustNoErr(t, err)
 	t.Cleanup(func() { db.Close() })
@@ -109,46 +108,28 @@ func TestBillingBatchPostgresPreservesAccrualAndCredits(t *testing.T) {
 	mustNoErr(t, err)
 	inputs, err := s.pgLoadBillingSummaryInputsTx(ctx, tx, []string{consumer.ID})
 	tx.Rollback()
-	if err != nil || len(inputs.Apps) != 1 {
-		t.Fatalf("billing snapshot inputs: %v", err)
-	}
-	if len(inputs.Apps[0].Spec.Env) != 0 || len(inputs.Apps[0].Spec.Files) != 0 {
-		t.Fatal("billing snapshot transferred unrelated secret config")
-	}
-	if inputs.Apps[0].Spec.Workspace == nil || inputs.Apps[0].Spec.Workspace.StorageSize != "3Gi" {
-		t.Fatal("billing snapshot dropped storage accounting input")
-	}
+	testkit.Requiref(t, !(err != nil || len(inputs.Apps) != 1), "billing snapshot inputs: %v", err)
+	testkit.Require(t, !(len(inputs.Apps[0].Spec.Env) != 0 || len(inputs.Apps[0].Spec.Files) != 0), "billing snapshot transferred unrelated secret config")
+	testkit.Require(t, !(inputs.Apps[0].Spec.Workspace == nil || inputs.Apps[0].Spec.Workspace.StorageSize != "3Gi"), "billing snapshot dropped storage accounting input")
 	projectedStorage := inputs.Apps[0].Spec.PersistentStorage
-	if projectedStorage == nil || len(projectedStorage.Mounts) != 2 || projectedStorage.Mounts[0].SeedContent != "" {
-		t.Fatal("billing snapshot retained mounted executable configuration")
-	}
+	testkit.Require(t, !(projectedStorage == nil || len(projectedStorage.Mounts) != 2 || projectedStorage.Mounts[0].SeedContent != ""), "billing snapshot retained mounted executable configuration")
 	expectedStorage := *app.Spec.PersistentStorage
 	expectedStorage.Mounts = append([]model.AppPersistentStorageMount(nil), expectedStorage.Mounts...)
 	expectedStorage.Mounts[0].SeedContent = ""
-	if !reflect.DeepEqual(*projectedStorage, expectedStorage) || appEffectiveResources(inputs.Apps[0].Spec) != appEffectiveResources(app.Spec) {
-		t.Fatal("billing projection changed storage settings or commitment")
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(*projectedStorage, expectedStorage) || appEffectiveResources(inputs.Apps[0].Spec) != appEffectiveResources(app.Spec)), "billing projection changed storage settings or commitment")
 	projectedStatus := inputs.Apps[0].Status
-	if projectedStatus.LastMessage != "" || projectedStatus.LastFailedOperation == nil ||
-		projectedStatus.LastFailedOperation.ErrorMessage != "" || projectedStatus.LastFailedOperation.ResultMessage != "" {
-		t.Fatal("billing input transferred operation diagnostic payloads")
-	}
-	if projectedStatus.CurrentRuntimeID != app.Status.CurrentRuntimeID || projectedStatus.CurrentReplicas != app.Status.CurrentReplicas ||
+	testkit.Require(t, !(projectedStatus.LastMessage != "" || projectedStatus.LastFailedOperation == nil ||
+		projectedStatus.LastFailedOperation.ErrorMessage != "" || projectedStatus.LastFailedOperation.ResultMessage != ""), "billing input transferred operation diagnostic payloads")
+	testkit.Require(t, !(projectedStatus.CurrentRuntimeID != app.Status.CurrentRuntimeID || projectedStatus.CurrentReplicas != app.Status.CurrentReplicas ||
 		projectedStatus.LastFailedOperation.ID != app.Status.LastFailedOperation.ID ||
-		!projectedStatus.LastFailedOperation.UpdatedAt.Equal(app.Status.LastFailedOperation.UpdatedAt) {
-		t.Fatal("billing input changed accounting or failure identity")
-	}
+		!projectedStatus.LastFailedOperation.UpdatedAt.Equal(app.Status.LastFailedOperation.UpdatedAt)), "billing input changed accounting or failure identity")
 	mustNoErr(t, s.WarmBillingStatements(ctx, 2))
 	started := time.Now()
 	result, missing, err := s.GetTenantBillingSummaries(ctx, []string{owner.ID, consumer.ID, "absent", idle.ID, consumer.ID})
 	mustNoErr(t, err)
 	t.Logf("three-tenant complete billing transaction: %s", time.Since(started))
-	if len(result) != 3 || !reflect.DeepEqual(missing, []string{"absent"}) || result[0].TenantID != owner.ID || result[1].TenantID != consumer.ID {
-		t.Fatalf("incorrect coverage/order: %+v missing=%v", result, missing)
-	}
-	if result[0].AppCount != 0 || result[1].AppCount != 1 || result[2].AppCount != 0 {
-		t.Fatalf("incorrect per-tenant application counts: %+v", result)
-	}
+	testkit.Requiref(t, !(len(result) != 3 || !reflect.DeepEqual(missing, []string{"absent"}) || result[0].TenantID != owner.ID || result[1].TenantID != consumer.ID), "incorrect coverage/order: %+v missing=%v", result, missing)
+	testkit.Requiref(t, !(result[0].AppCount != 0 || result[1].AppCount != 1 || result[2].AppCount != 0), "incorrect per-tenant application counts: %+v", result)
 	transfer := result[1].HourlyRateMicroCents * result[1].LastAccruedAt.Sub(stale).Nanoseconds() / int64(time.Hour)
 	if transfer <= 0 || result[1].BalanceMicroCents != seed[1].BalanceMicroCents-transfer || result[0].BalanceMicroCents != seed[0].BalanceMicroCents+transfer {
 		t.Fatalf("unbalanced public runtime transfer %d: owner=%d consumer=%d", transfer, result[0].BalanceMicroCents, result[1].BalanceMicroCents)
@@ -180,9 +161,7 @@ func TestBillingBatchPostgresPreservesAccrualAndCredits(t *testing.T) {
 			legacy.Events[i].ID = actual.Events[i].ID
 		}
 	}
-	if !reflect.DeepEqual(legacy, actual) {
-		t.Fatalf("batch differs from original accrual:\nlegacy=%+v\nbatch=%+v", legacy, actual)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(legacy, actual), "batch differs from original accrual:\nlegacy=%+v\nbatch=%+v", legacy, actual)
 	mustNoErr(t, tx.Rollback())
 	// A failed event write must roll back the earlier bulk ledger update.
 	tx, _ = s.db.BeginTx(ctx, nil)
@@ -190,9 +169,7 @@ func TestBillingBatchPostgresPreservesAccrualAndCredits(t *testing.T) {
 	corrupt := seed[0]
 	corrupt.BalanceMicroCents = -99
 	err = s.pgPersistBillingBatchTx(ctx, tx, []model.TenantBilling{corrupt}, []model.TenantBillingEvent{{ID: model.NewID("bad_event"), TenantID: "absent", Type: "top-up", CreatedAt: time.Now()}})
-	if err == nil {
-		t.Fatal("expected FK failure")
-	}
+	testkit.Require(t, err != nil, "expected FK failure")
 	tx.Rollback()
 	if err := s.db.QueryRow(`SELECT balance_microcents FROM fugue_tenant_billing WHERE tenant_id = $1`, owner.ID).Scan(&persisted); err != nil || persisted != result[0].BalanceMicroCents {
 		t.Fatalf("failed transaction changed owner balance: %d %v", persisted, err)
@@ -229,9 +206,7 @@ func TestBillingBatchPostgresConcurrentTopupsAndBoundedRead(t *testing.T) {
 		mustNoErr(t, err)
 	}
 	after, _, err := s.GetTenantBillingSummaries(ctx, []string{tenant.ID})
-	if err != nil || after[0].BalanceMicroCents != baseline.BalanceMicroCents+800*microCentsPerCent {
-		t.Fatalf("lost concurrent credit: %+v %v", after, err)
-	}
+	testkit.Requiref(t, !(err != nil || after[0].BalanceMicroCents != baseline.BalanceMicroCents+800*microCentsPerCent), "lost concurrent credit: %+v %v", after, err)
 	ids := []string{tenant.ID}
 	for i := 0; i < 105; i++ {
 		ids = append(ids, billingBatchPGTenant(t, s).ID)

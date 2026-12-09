@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestRecoverySeparatesWorkloadAndStorageWithoutRenamingManagedApp(t *testing.T) {
@@ -14,9 +15,7 @@ func TestRecoverySeparatesWorkloadAndStorageWithoutRenamingManagedApp(t *testing
 	originalName, originalPVC, originalCRD := RuntimeAppResourceName(app), WorkspacePVCName(app), ManagedAppResourceName(app)
 	app.Spec.WorkloadGeneration = "replacement-identity"
 	app.Spec.EphemeralPaths = []string{"/tmp/request-spool"}
-	if RuntimeAppResourceName(app) == originalName || WorkspacePVCName(app) == originalPVC || ManagedAppResourceName(app) != originalCRD {
-		t.Fatal("recovery identity isolation failed")
-	}
+	testkit.Require(t, !(RuntimeAppResourceName(app) == originalName || WorkspacePVCName(app) == originalPVC || ManagedAppResourceName(app) != originalCRD), "recovery identity isolation failed")
 	objects := BuildManagedAppChildObjects(app, SchedulingConstraints{}, nil)
 	for _, obj := range objects {
 		if obj["kind"] != "Deployment" {
@@ -45,18 +44,12 @@ func TestRecoverySeparatesWorkloadAndStorageWithoutRenamingManagedApp(t *testing
 				found = true
 			}
 		}
-		if !found {
-			t.Fatal("isolated spool is missing")
-		}
+		testkit.Require(t, found, "isolated spool is missing")
 	}
 	copy := app
 	copy.Spec.WorkloadGeneration = "another-identity"
-	if reflect.DeepEqual(WorkspacePVCName(app), WorkspacePVCName(copy)) {
-		t.Fatal("two recoveries share a PVC")
-	}
+	testkit.Require(t, !reflect.DeepEqual(WorkspacePVCName(app), WorkspacePVCName(copy)), "two recoveries share a PVC")
 	app.Spec.WorkloadGeneration = strings.Repeat("shared-prefix", 10) + "a"
 	copy.Spec.WorkloadGeneration = strings.Repeat("shared-prefix", 10) + "b"
-	if WorkspacePVCName(app) == WorkspacePVCName(copy) || len(WorkspacePVCName(app)) > PersistentStorageClaimNameMaxLength {
-		t.Fatal("storage identity lost entropy or exceeded claim normalization length")
-	}
+	testkit.Require(t, !(WorkspacePVCName(app) == WorkspacePVCName(copy) || len(WorkspacePVCName(app)) > PersistentStorageClaimNameMaxLength), "storage identity lost entropy or exceeded claim normalization length")
 }

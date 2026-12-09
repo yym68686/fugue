@@ -28,6 +28,7 @@ import (
 	"fugue/internal/routeartifact"
 	"fugue/internal/routeprobe"
 	"fugue/internal/routeproof"
+	"fugue/internal/testkit"
 	"fugue/internal/trafficbinding"
 )
 
@@ -266,18 +267,14 @@ func TestTrafficServingReportsOnlyDurablyAppliedAndProbedRelease(t *testing.T) {
 				s.servingObservations.mu.Lock()
 				observed := cloneServingObservation(s.servingObservations.latest)
 				s.servingObservations.mu.Unlock()
-				if err == nil || len(reports) != 3 || observed.Stage != "positive_route_report" || observed.Request == nil || observed.Request.HTTPStatus != 502 || observed.Negative.Request == nil || observed.Negative.Request.HTTPStatus != 503 || observed.Negative.Attempted != 2 || observed.Negative.Accepted != 0 || s.platformServingEvidence != nil {
-					t.Fatal("original and negative request failures were conflated", err, reports, observed)
-				}
+				testkit.Require(t, !(err == nil || len(reports) != 3 || observed.Stage != "positive_route_report" || observed.Request == nil || observed.Request.HTTPStatus != 502 || observed.Negative.Request == nil || observed.Negative.Request.HTTPStatus != 503 || observed.Negative.Attempted != 2 || observed.Negative.Accepted != 0 || s.platformServingEvidence != nil), "original and negative request failures were conflated", err, reports, observed)
 				return
 			}
 			if mode == "tls-failed" || mode == "route-proof-mismatch" || mode == "cache-missing" || mode == "caddy-not-applied" {
 				s.servingObservations.mu.Lock()
 				observed := cloneServingObservation(s.servingObservations.latest)
 				s.servingObservations.mu.Unlock()
-				if observed.Outcome != "failed" || observed.Negative.Attempted != 2 || observed.Negative.Accepted != 2 || observed.Negative.Sequence != reports[0].Sequence || observed.Applied != observed.Expected {
-					t.Fatal("lost negative heartbeat cause or publication", observed)
-				}
+				testkit.Require(t, !(observed.Outcome != "failed" || observed.Negative.Attempted != 2 || observed.Negative.Accepted != 2 || observed.Negative.Sequence != reports[0].Sequence || observed.Applied != observed.Expected), "lost negative heartbeat cause or publication", observed)
 				switch mode {
 				case "tls-failed":
 					if observed.Stage != "tls_readiness" || observed.Cause != "tls_incomplete" || observed.TLS.Failed != 1 || observed.TLS.Failures[0].Reason != "tls_handshake_failed" {
@@ -294,19 +291,13 @@ func TestTrafficServingReportsOnlyDurablyAppliedAndProbedRelease(t *testing.T) {
 				}
 			}
 			if mode == "valid-bundle-renewal" {
-				if err != nil || len(reports) != 2 || routeCalls != 2 || tlsCalls != 2 {
-					t.Fatal("renewal failed to re-observe without negative or stale reports", err, reports, routeCalls, tlsCalls)
-				}
+				testkit.Require(t, !(err != nil || len(reports) != 2 || routeCalls != 2 || tlsCalls != 2), "renewal failed to re-observe without negative or stale reports", err, reports, routeCalls, tlsCalls)
 				for _, h := range reports {
-					if h.ApplyStatus != "applied" || h.ProbeStatus != "passed" {
-						t.Fatal("renewal reported a false failure", h)
-					}
+					testkit.Require(t, !(h.ApplyStatus != "applied" || h.ProbeStatus != "passed"), "renewal reported a false failure", h)
 				}
 				var receipt platformServingReceipt
 				raw, err := os.ReadFile(cache + ".platform-serving.json")
-				if err != nil || json.Unmarshal(raw, &receipt) != nil || receipt.BundleVersion != bundle.Version {
-					t.Fatal("stale renewed bundle receipt", err)
-				}
+				testkit.Require(t, !(err != nil || json.Unmarshal(raw, &receipt) != nil || receipt.BundleVersion != bundle.Version), "stale renewed bundle receipt", err)
 				return
 			}
 			if mode == "tls-parent-race" || mode == "tls-parent-invalid" {
@@ -314,30 +305,22 @@ func TestTrafficServingReportsOnlyDurablyAppliedAndProbedRelease(t *testing.T) {
 				if mode == "tls-parent-race" {
 					wantReads = 6
 				}
-				if err == nil || errors.Is(err, platformconsumer.ErrAssignmentChanged) != (mode == "tls-parent-race") || identityReads != wantReads || len(reports) != 0 || routeCalls != 0 || tlsCalls != 0 {
-					t.Fatal("sibling mismatch was accepted or retried without assignment change", err, identityReads, reports)
-				}
+				testkit.Require(t, !(err == nil || errors.Is(err, platformconsumer.ErrAssignmentChanged) != (mode == "tls-parent-race") || identityReads != wantReads || len(reports) != 0 || routeCalls != 0 || tlsCalls != 0), "sibling mismatch was accepted or retried without assignment change", err, identityReads, reports)
 				return
 			}
 			if mode == "persistent-binding-mismatch" {
-				if !errors.Is(err, errServingTrafficReleaseMismatch) || identityReads != 3 || len(reports) != 0 || routeCalls != 0 || tlsCalls != 0 {
-					t.Fatal("mismatch was acknowledged or retry was unbounded", err, identityReads, reports)
-				}
+				testkit.Require(t, !(!errors.Is(err, errServingTrafficReleaseMismatch) || identityReads != 3 || len(reports) != 0 || routeCalls != 0 || tlsCalls != 0), "mismatch was acknowledged or retry was unbounded", err, identityReads, reports)
 				if _, e := os.Stat(cache + ".platform-serving.json"); !os.IsNotExist(e) {
 					t.Fatal("unmatched release persisted a positive receipt", e)
 				}
 				return
 			}
 			if mode == "inactive" {
-				if err != nil || len(reports) != 0 || routeCalls != 0 || tlsCalls != 0 {
-					t.Fatal("inactive worker reported serving", err, reports)
-				}
+				testkit.Require(t, !(err != nil || len(reports) != 0 || routeCalls != 0 || tlsCalls != 0), "inactive worker reported serving", err, reports)
 				return
 			}
 			if mode == "recover-after-failure" || mode == "restart-after-failure" || mode == "report-rejected" {
-				if err != nil || len(reports) != 2 {
-					t.Fatal("initial positive observation failed", err, reports)
-				}
+				testkit.Require(t, !(err != nil || len(reports) != 2), "initial positive observation failed", err, reports)
 				positive, err := os.ReadFile(cache + ".platform-serving.json")
 				mustNoErr(t, err)
 				// A persisted cursor ahead of the wall clock must remain monotonic.
@@ -353,29 +336,19 @@ func TestTrafficServingReportsOnlyDurablyAppliedAndProbedRelease(t *testing.T) {
 					s.servingObservations.mu.Lock()
 					observed := cloneServingObservation(s.servingObservations.latest)
 					s.servingObservations.mu.Unlock()
-					if observed.Stage != "executor_validation" || observed.Cause != "executor_not_current" || observed.Request != nil || observed.Negative.Request == nil || observed.Negative.Request.HTTPStatus != 503 || observed.Negative.Request.Operation != "trusted_heartbeat" || observed.Negative.Request.Phase != "status" {
-						t.Fatal("negative reporting failure was confused with original verification failure", observed)
-					}
+					testkit.Require(t, !(observed.Stage != "executor_validation" || observed.Cause != "executor_not_current" || observed.Request != nil || observed.Negative.Request == nil || observed.Negative.Request.HTTPStatus != 503 || observed.Negative.Request.Operation != "trusted_heartbeat" || observed.Negative.Request.Phase != "status"), "negative reporting failure was confused with original verification failure", observed)
 					cloned := cloneServingObservation(observed)
 					cloned.Negative.Request.HTTPStatus = 401
-					if observed.Negative.Request.HTTPStatus != 503 {
-						t.Fatal("request receipt aliases snapshot")
-					}
+					testkit.Require(t, observed.Negative.Request.HTTPStatus == 503, "request receipt aliases snapshot")
 				}
 				for _, h := range reports[2:] {
 					assertTrafficServingFailure(t, h)
-					if h.Sequence <= future {
-						t.Fatal("failure cursor moved backwards")
-					}
+					testkit.Require(t, h.Sequence > future, "failure cursor moved backwards")
 				}
 				unchanged, err := os.ReadFile(cache + ".platform-serving.json")
-				if err != nil || string(unchanged) != string(positive) {
-					t.Fatal("failure replaced positive receipt", err)
-				}
+				testkit.Require(t, !(err != nil || string(unchanged) != string(positive)), "failure replaced positive receipt", err)
 				current, _ := s.Bundle()
-				if !reflect.DeepEqual(current, bundle) {
-					t.Fatal("failure changed serving bundle")
-				}
+				testkit.Require(t, reflect.DeepEqual(current, bundle), "failure changed serving bundle")
 				if mode == "restart-after-failure" {
 					s = NewService(s.Config, nil)
 					s.PlatformTokenFile = token
@@ -387,24 +360,18 @@ func TestTrafficServingReportsOnlyDurablyAppliedAndProbedRelease(t *testing.T) {
 					t.Fatal("recovery failed to reprobe", err, reports, routeCalls, tlsCalls)
 				}
 				for _, h := range reports[4:] {
-					if h.Sequence <= reports[2].Sequence || h.ApplyStatus != "applied" || h.ProbeStatus != "passed" {
-						t.Fatal("recovery cursor or evidence invalid", h)
-					}
+					testkit.Require(t, !(h.Sequence <= reports[2].Sequence || h.ApplyStatus != "applied" || h.ProbeStatus != "passed"), "recovery cursor or evidence invalid", h)
 				}
 				return
 			}
 			if !strings.HasPrefix(mode, "valid") {
-				if mode == "missing-tls-assignment" && errors.Is(err, platformconsumer.ErrNoServingAssignment) {
-					t.Fatal("missing TLS assignment authorized shadow fallback for a selected route")
-				}
+				testkit.Require(t, !(mode == "missing-tls-assignment" && errors.Is(err, platformconsumer.ErrNoServingAssignment)), "missing TLS assignment authorized shadow fallback for a selected route")
 				wantReports := 0
 				switch mode {
 				case "route-proof-mismatch", "tls-failed", "cache-missing", "cache-different", "caddy-not-applied", "bundle-changed":
 					wantReports = 2
 				}
-				if err == nil || len(reports) != wantReports {
-					t.Fatal("incorrect failed serving report", mode, err, reports)
-				}
+				testkit.Require(t, !(err == nil || len(reports) != wantReports), "incorrect failed serving report", mode, err, reports)
 				for _, h := range reports {
 					assertTrafficServingFailure(t, h)
 				}
@@ -413,53 +380,31 @@ func TestTrafficServingReportsOnlyDurablyAppliedAndProbedRelease(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || len(reports) != 2 || routeCalls != 1 || tlsCalls != 1 {
-				t.Fatal("valid serving failed", err, reports, routeCalls, tlsCalls)
-			}
-			if mode == "valid" && (assignmentReads != 4 || identityReads != 2) {
-				t.Fatalf("wanted two observation GETs plus one per heartbeat, and two live credential exchanges; got %d GETs, %d exchanges", assignmentReads, identityReads)
-			}
+			testkit.Require(t, !(err != nil || len(reports) != 2 || routeCalls != 1 || tlsCalls != 1), "valid serving failed", err, reports, routeCalls, tlsCalls)
+			testkit.Requiref(t, !(mode == "valid" && (assignmentReads != 4 || identityReads != 2)), "wanted two observation GETs plus one per heartbeat, and two live credential exchanges; got %d GETs, %d exchanges", assignmentReads, identityReads)
 			for _, h := range reports {
-				if strings.HasPrefix(mode, "valid-cell") && (h.ConsumerID != "edge-worker:cell-a:edge" || h.NodeID != "edge") {
-					t.Fatal("neutral serving fact lost its authority", h)
-				}
-				if h.ApplyStatus != "applied" || h.ProbeStatus != "passed" || h.ActualGeneration != h.DesiredGeneration || h.LKGGeneration != h.DesiredGeneration || (mode == "valid-group-generation" && h.LKGGeneration == bundle.Generation) || h.ServingLKG {
-					t.Fatal("incorrect serving or LKG claim", h)
-				}
+				testkit.Require(t, !(strings.HasPrefix(mode, "valid-cell") && (h.ConsumerID != "edge-worker:cell-a:edge" || h.NodeID != "edge")), "neutral serving fact lost its authority", h)
+				testkit.Require(t, !(h.ApplyStatus != "applied" || h.ProbeStatus != "passed" || h.ActualGeneration != h.DesiredGeneration || h.LKGGeneration != h.DesiredGeneration || (mode == "valid-group-generation" && h.LKGGeneration == bundle.Generation) || h.ServingLKG), "incorrect serving or LKG claim", h)
 			}
 			var receipt platformServingReceipt
 			data, e := os.ReadFile(cache + ".platform-serving.json")
-			if e != nil || json.Unmarshal(data, &receipt) != nil || receipt.Sequence != reports[0].Sequence || receipt.Route.ReleaseSet.ID != parent.ID {
-				t.Fatal("missing durable evidence")
-			}
+			testkit.Require(t, !(e != nil || json.Unmarshal(data, &receipt) != nil || receipt.Sequence != reports[0].Sequence || receipt.Route.ReleaseSet.ID != parent.ID), "missing durable evidence")
 			before := receipt.Sequence
-			if err = s.syncPlatformServingOnce(context.Background(), probe, tlsProbe); err != nil {
-				t.Fatal(err)
-			}
-			if routeCalls != 1 || tlsCalls != 1 || reports[2].Sequence <= before {
-				t.Fatal("signed probe interval ignored")
-			}
+			testkit.NoErr(t, s.syncPlatformServingOnce(context.Background(), probe, tlsProbe))
+			testkit.Require(t, !(routeCalls != 1 || tlsCalls != 1 || reports[2].Sequence <= before), "signed probe interval ignored")
 			s.platformServingEvidence = nil // restart loses the volatile proof cache
-			if err = s.syncPlatformServingOnce(context.Background(), probe, tlsProbe); err != nil {
-				t.Fatal(err)
-			}
-			if routeCalls != 2 || tlsCalls != 2 {
-				t.Fatal("restart reused persisted evidence")
-			}
+			testkit.NoErr(t, s.syncPlatformServingOnce(context.Background(), probe, tlsProbe))
+			testkit.Require(t, !(routeCalls != 2 || tlsCalls != 2), "restart reused persisted evidence")
 		})
 	}
 }
 
 func assertTrafficServingFailure(t *testing.T, h platformcontrol.PlatformConsumerHeartbeatEnvelope) {
 	t.Helper()
-	if h.ApplyStatus != "failed" || h.ProbeStatus != "failed" || h.ActualGeneration != "" || h.LKGGeneration != "" || h.ServingLKG || h.LastError == "" || h.ExpectedConsumerSetID == "" || h.Sequence <= 0 || h.Nonce == "" {
-		t.Fatal("failure claimed unverified serving evidence", h)
-	}
+	testkit.Require(t, !(h.ApplyStatus != "failed" || h.ProbeStatus != "failed" || h.ActualGeneration != "" || h.LKGGeneration != "" || h.ServingLKG || h.LastError == "" || h.ExpectedConsumerSetID == "" || h.Sequence <= 0 || h.Nonce == ""), "failure claimed unverified serving evidence", h)
 	mustNoErr(t, platformcontrol.ValidatePlatformConsumerHeartbeat(h, nil, time.Now().UTC(), platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}))
 	digest, err := platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(h)
-	if err != nil || digest != h.EvidenceHash {
-		t.Fatal("failure evidence mismatch", err)
-	}
+	testkit.Require(t, !(err != nil || digest != h.EvidenceHash), "failure evidence mismatch", err)
 }
 
 func TestTrafficServingRouteProbeUsesTLSAndNonce(t *testing.T) {
@@ -479,25 +424,19 @@ func TestTrafficServingRouteProbeUsesTLSAndNonce(t *testing.T) {
 	u, _ := url.Parse(server.URL)
 	s.Config.CaddyListenAddr = u.Host
 	proof, err := s.probePlatformServingRouteWithRoots(context.Background(), route, time.Second, roots)
-	if err != nil || proof.Version != "serving" || proof.EdgeID != "edge" {
-		t.Fatal("real TLS route proof failed", proof, err)
-	}
+	testkit.Require(t, !(err != nil || proof.Version != "serving" || proof.EdgeID != "edge"), "real TLS route proof failed", proof, err)
 	// Bind the same real HTTPS path to a traffic release. The parser must
 	// preserve immutable provenance and refuse malformed/shadow bindings.
 	d := "sha256:" + strings.Repeat("a", 64)
 	binding := &model.TrafficReleaseBinding{Schema: trafficbinding.Schema, ReleaseSetID: "parent", ReleaseSetDigest: d, ReleaseSetGeneration: "parent-gen", RouteArtifactID: "route", RouteArtifactDigest: d, RouteArtifactGeneration: "route-gen", RouteArtifactSequence: 1, ReleaseID: "release", ReleaseChannel: "full", FencingToken: 1, ScopeKey: "global", IntentDigest: d, PolicyDigest: d, InputSnapshotDigest: d, CompilerVersion: "compiler", ProjectionDigest: d}
 	s.recordSyncSuccess(model.EdgeRouteBundle{Version: "bound", ValidUntil: now.Add(time.Minute), TrafficRelease: binding, Routes: []model.EdgeRouteBinding{route}}, "", now, false)
 	proof, err = s.probePlatformServingRouteWithRoots(context.Background(), route, time.Second, roots)
-	if err != nil || !reflect.DeepEqual(proof.TrafficRelease, binding) {
-		t.Fatal("HTTPS traffic proof lost release binding", proof, err)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(proof.TrafficRelease, binding)), "HTTPS traffic proof lost release binding", proof, err)
 	excluded := route
 	excluded.ExcludedEdgeGroupIDs = []string{s.Config.EdgeGroupID}
 	s.recordSyncSuccess(model.EdgeRouteBundle{Version: "excluded", ValidUntil: now.Add(time.Minute), TrafficRelease: binding, Routes: []model.EdgeRouteBinding{excluded}}, "", now, false)
 	proof, err = s.probePlatformServingRouteWithRoots(context.Background(), excluded, time.Second, roots)
-	if err != nil || proof.State != routeproof.StateExcluded || proof.AppTrafficDigest != "" || !reflect.DeepEqual(proof.TrafficRelease, binding) {
-		t.Fatal("excluded route did not prove exact negative state", proof, err)
-	}
+	testkit.Require(t, !(err != nil || proof.State != routeproof.StateExcluded || proof.AppTrafficDigest != "" || !reflect.DeepEqual(proof.TrafficRelease, binding)), "excluded route did not prove exact negative state", proof, err)
 	if _, err = s.probePlatformServingRouteWithRoots(context.Background(), route, time.Second, roots); err == nil {
 		t.Fatal("excluded route returned active readiness proof")
 	}
@@ -532,9 +471,7 @@ func TestTrafficServingObservationRequiresExactExclusionProof(t *testing.T) {
 			return routeprobe.Proof{Digest: digest, Version: bundle.Version, EdgeID: "edge-a", GroupID: "group-a", State: state, CheckedAt: now, ValidUntil: now.Add(time.Minute)}, nil
 		})
 		if mismatch {
-			if err == nil {
-				t.Fatal("active proof accepted for excluded route")
-			}
+			testkit.Require(t, err != nil, "active proof accepted for excluded route")
 		} else if err != nil || len(proofs) != 1 || proofs[0].State != routeproof.StateExcluded {
 			t.Fatal("negative exclusion proof was skipped or rejected", proofs, err)
 		}

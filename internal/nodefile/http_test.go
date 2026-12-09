@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -23,9 +24,7 @@ func TestFileHTTPRequiresVerifiedExactPeerAndTypedEnvelope(t *testing.T) {
 	})
 	handler := fileHandler(peer, d, make(chan struct{}, 1))
 	payload, err := json.Marshal(FileEnvelope{Grant: []byte("fixture credential"), Request: request})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	verified := func(san string) *tls.ConnectionState {
 		cert := &x509.Certificate{DNSNames: []string{san}}
 		return &tls.ConnectionState{Version: tls.VersionTLS13, PeerCertificates: []*x509.Certificate{cert},
@@ -54,17 +53,11 @@ func TestFileHTTPRequiresVerifiedExactPeerAndTypedEnvelope(t *testing.T) {
 			r.TLS = tc.tls
 			w := httptest.NewRecorder()
 			handler.ServeHTTP(w, r)
-			if w.Code != tc.want || w.Header().Get("Cache-Control") != "no-store" {
-				t.Fatalf("got %d, want %d", w.Code, tc.want)
-			}
-			if tc.want == 200 && w.Body.String() != "authorized" {
-				t.Fatal("verified bytes missing")
-			}
+			testkit.Requiref(t, !(w.Code != tc.want || w.Header().Get("Cache-Control") != "no-store"), "got %d, want %d", w.Code, tc.want)
+			testkit.Require(t, !(tc.want == 200 && w.Body.String() != "authorized"), "verified bytes missing")
 		})
 	}
-	if called != 1 {
-		t.Fatalf("admitted %d requests instead of one", called)
-	}
+	testkit.Requiref(t, called == 1, "admitted %d requests instead of one", called)
 }
 
 func TestFileHTTPNeverPresentsUnknownMutationAsSuccessfulOrRetryable(t *testing.T) {
@@ -83,13 +76,9 @@ func TestFileHTTPNeverPresentsUnknownMutationAsSuccessfulOrRetryable(t *testing.
 	})
 	cfg := &tls.Config{ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: x509.NewCertPool()}
 	server, err := FileHTTPServer(cfg, peer, d, 1)
-	if err != nil || server.TLSConfig.MinVersion != tls.VersionTLS13 || !server.TLSConfig.SessionTicketsDisabled {
-		t.Fatal("missing hardened mTLS configuration", err)
-	}
+	testkit.Require(t, !(err != nil || server.TLSConfig.MinVersion != tls.VersionTLS13 || !server.TLSConfig.SessionTicketsDisabled), "missing hardened mTLS configuration", err)
 	payload, err := json.Marshal(FileEnvelope{Grant: []byte("fixture credential"), Request: request})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	cert := &x509.Certificate{DNSNames: []string{peer}}
 	for range 2 {
 		r := httptest.NewRequest(http.MethodPost, FileRoute, bytes.NewReader(payload))
@@ -98,27 +87,17 @@ func TestFileHTTPNeverPresentsUnknownMutationAsSuccessfulOrRetryable(t *testing.
 			VerifiedChains: [][]*x509.Certificate{{cert}}}
 		w := httptest.NewRecorder()
 		server.Handler.ServeHTTP(w, r)
-		if w.Code != http.StatusConflict || strings.Contains(w.Body.String(), "partial") {
-			t.Fatal("unknown result was not fenced")
-		}
+		testkit.Require(t, !(w.Code != http.StatusConflict || strings.Contains(w.Body.String(), "partial")), "unknown result was not fenced")
 	}
-	if calls != 1 {
-		t.Fatalf("mutation dispatched %d times", calls)
-	}
+	testkit.Requiref(t, calls == 1, "mutation dispatched %d times", calls)
 }
 
 func TestFileEnvelopePreservesEmptyWriteAndAbsentPayload(t *testing.T) {
 	for _, data := range [][]byte{nil, {}, {0, 1, 2}} {
 		raw, err := json.Marshal(FileEnvelope{Data: data})
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, err)
 		var decoded FileEnvelope
-		if err := json.Unmarshal(raw, &decoded); err != nil {
-			t.Fatal(err)
-		}
-		if (data == nil) != (decoded.Data == nil) || !bytes.Equal(data, decoded.Data) {
-			t.Fatalf("payload presence changed: %q", raw)
-		}
+		testkit.NoErr(t, json.Unmarshal(raw, &decoded))
+		testkit.Requiref(t, !((data == nil) != (decoded.Data == nil) || !bytes.Equal(data, decoded.Data)), "payload presence changed: %q", raw)
 	}
 }

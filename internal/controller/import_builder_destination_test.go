@@ -12,6 +12,7 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/sourceimport"
+	"fugue/internal/testkit"
 )
 
 func TestCompletedBuilderRegistersSharedRuntimeImageOnActualNode(t *testing.T) {
@@ -71,9 +72,7 @@ func TestCompletedBuilderRegistersSharedRuntimeImageOnActualNode(t *testing.T) {
 			verified := false
 			svc.verifyDestinationImageCache = func(_ context.Context, endpoint, ref string) (destinationImageCacheVerification, error) {
 				verified = true
-				if endpoint != "http://203.0.113.30:5000" || ref != managedRef {
-					t.Fatalf("incorrect verification target: %s %s", endpoint, ref)
-				}
+				testkit.Requiref(t, !(endpoint != "http://203.0.113.30:5000" || ref != managedRef), "incorrect verification target: %s %s", endpoint, ref)
 				if scenario == "incomplete-graph" {
 					return destinationImageCacheVerification{}, fmt.Errorf("blob unavailable")
 				}
@@ -88,24 +87,16 @@ func TestCompletedBuilderRegistersSharedRuntimeImageOnActualNode(t *testing.T) {
 				err = svc.recordImportedDistributedImage(context.Background(), app, op, managedRef, managedRef, destination)
 			}
 			images, listErr := state.ListImages(model.ImageFilter{AppID: app.ID, PlatformAdmin: true})
-			if listErr != nil {
-				t.Fatal(listErr)
-			}
+			testkit.Require(t, listErr == nil, listErr)
 			if scenario != "complete" {
-				if err == nil || len(images) != 0 {
-					t.Fatalf("unverified evidence created authority: err=%v images=%+v", err, images)
-				}
+				testkit.Requiref(t, !(err == nil || len(images) != 0), "unverified evidence created authority: err=%v images=%+v", err, images)
 				return
 			}
 			mustNoErr(t, err)
-			if !verified || len(images) != 1 || images[0].CanonicalDigest != digest {
-				t.Fatalf("missing verified image identity: %+v", images)
-			}
+			testkit.Requiref(t, !(!verified || len(images) != 1 || images[0].CanonicalDigest != digest), "missing verified image identity: %+v", images)
 			replicas, err := state.ListImageReplicas(model.ImageReplicaFilter{ImageID: images[0].ID, PlatformAdmin: true})
 			mustNoErr(t, err)
-			if len(replicas) != 1 || replicas[0].RuntimeID != updater.RuntimeID || replicas[0].ClusterNodeName != "worker-1" || replicas[0].Status != model.ImageReplicaStatusPresent {
-				t.Fatalf("replica not attributed to actual successful builder: %+v", replicas)
-			}
+			testkit.Requiref(t, !(len(replicas) != 1 || replicas[0].RuntimeID != updater.RuntimeID || replicas[0].ClusterNodeName != "worker-1" || replicas[0].Status != model.ImageReplicaStatusPresent), "replica not attributed to actual successful builder: %+v", replicas)
 		})
 	}
 }

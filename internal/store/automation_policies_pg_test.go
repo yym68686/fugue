@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -45,9 +46,7 @@ func TestPostgresAutomationPolicyLifecycleUsesParentLocksAndGenerationCAS(t *tes
 
 	created, err := stateStore.CreateAutomationPolicy(input)
 	mustNoErr(t, err)
-	if created.ID != input.ID || created.Generation != 1 {
-		t.Fatalf("created policy=%+v", created)
-	}
+	testkit.Requiref(t, !(created.ID != input.ID || created.Generation != 1), "created policy=%+v", created)
 
 	update := created
 	update.Name = "API Recovery Shadow"
@@ -78,9 +77,7 @@ func TestPostgresAutomationPolicyLifecycleUsesParentLocksAndGenerationCAS(t *tes
 
 	updated, err := stateStore.UpdateAutomationPolicy(update, created.TenantID, false, 1)
 	mustNoErr(t, err)
-	if updated.Generation != 2 || updated.Mode != model.GatePolicyModeShadow {
-		t.Fatalf("updated policy=%+v", updated)
-	}
+	testkit.Requiref(t, !(updated.Generation != 2 || updated.Mode != model.GatePolicyModeShadow), "updated policy=%+v", updated)
 
 	mock.ExpectBegin()
 	mock.ExpectQuery(`(?s)SELECT id\s+FROM fugue_tenants\s+WHERE id = \$1\s+FOR KEY SHARE`).
@@ -108,9 +105,7 @@ func TestPostgresAutomationPolicyLifecycleUsesParentLocksAndGenerationCAS(t *tes
 
 	removed, err := stateStore.DeleteAutomationPolicy(updated.ID, updated.TenantID, false, 2)
 	mustNoErr(t, err)
-	if removed.ID != updated.ID || removed.Generation != updated.Generation {
-		t.Fatalf("removed policy=%+v", removed)
-	}
+	testkit.Requiref(t, !(removed.ID != updated.ID || removed.Generation != updated.Generation), "removed policy=%+v", removed)
 
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
@@ -133,9 +128,7 @@ func TestPostgresAutomationPolicyReadsPreserveTenantAndProjectFilters(t *testing
 		TenantID: policy.TenantID, ProjectID: policy.ProjectID,
 	})
 	mustNoErr(t, err)
-	if len(policies) != 1 || policies[0].ID != policy.ID {
-		t.Fatalf("tenant/project list=%+v", policies)
-	}
+	testkit.Requiref(t, !(len(policies) != 1 || policies[0].ID != policy.ID), "tenant/project list=%+v", policies)
 
 	mock.ExpectQuery(`(?s)FROM fugue_automation_policies\s+WHERE owner_type = 'user' AND managed = FALSE AND project_id = \$1`).
 		WithArgs(policy.ProjectID).
@@ -144,17 +137,13 @@ func TestPostgresAutomationPolicyReadsPreserveTenantAndProjectFilters(t *testing
 		ProjectID: policy.ProjectID, PlatformAdmin: true,
 	})
 	mustNoErr(t, err)
-	if len(policies) != 1 || policies[0].ID != policy.ID {
-		t.Fatalf("admin project list=%+v", policies)
-	}
+	testkit.Requiref(t, !(len(policies) != 1 || policies[0].ID != policy.ID), "admin project list=%+v", policies)
 
 	mock.ExpectQuery(`(?s)FROM fugue_automation_policies\s+WHERE id = \$1`).
 		WithArgs(policy.ID).
 		WillReturnRows(automationPolicySQLRows(t, policy))
 	adminPolicy, err := stateStore.GetAutomationPolicy(policy.ID, "tenant_other", true)
-	if err != nil || adminPolicy.ID != policy.ID {
-		t.Fatalf("platform-admin get error=%v policy=%+v", err, adminPolicy)
-	}
+	testkit.Requiref(t, !(err != nil || adminPolicy.ID != policy.ID), "platform-admin get error=%v policy=%+v", err, adminPolicy)
 
 	mock.ExpectQuery(`(?s)FROM fugue_automation_policies\s+WHERE id = \$1 AND tenant_id = \$2`).
 		WithArgs(policy.ID, "tenant_other").

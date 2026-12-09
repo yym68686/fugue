@@ -23,6 +23,7 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/edgegroupfront"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestPrivatePrewarmChecksExactOriginWithoutBusinessDispatch(t *testing.T) {
@@ -56,9 +57,7 @@ func TestPrivatePrewarmChecksExactOriginWithoutBusinessDispatch(t *testing.T) {
 			dials := 0
 			dial := func(ctx context.Context, network, target string) (net.Conn, error) {
 				dials++
-				if network != "tcp" || target != "192.0.2.21:8080" {
-					t.Fatalf("unexpected origin dial: %s %s", network, target)
-				}
+				testkit.Requiref(t, !(network != "tcp" || target != "192.0.2.21:8080"), "unexpected origin dial: %s %s", network, target)
 				if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > 2*time.Second {
 					t.Fatal("unbounded origin dial")
 				}
@@ -95,9 +94,7 @@ func TestPrivatePrewarmChecksExactOriginWithoutBusinessDispatch(t *testing.T) {
 					t.Fatal(result, dials, err)
 				}
 			}
-			if len(s.originDispatches) != 0 || edgeOriginDirectDials.Load() != before {
-				t.Fatal("a TCP prewarm was recorded as business traffic")
-			}
+			testkit.Require(t, !(len(s.originDispatches) != 0 || edgeOriginDirectDials.Load() != before), "a TCP prewarm was recorded as business traffic")
 		})
 	}
 }
@@ -146,9 +143,7 @@ func TestPrivatePrewarmTLSAndEndFences(t *testing.T) {
 			}
 			sequence := 0
 			authority := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method != "GET" || r.URL.Path != edgeControlBundlePath {
-					t.Error("not a read of current")
-				}
+				testkit.Check(t, !(r.Method != "GET" || r.URL.Path != edgeControlBundlePath), "not a read of current")
 				if (mode == "continuing advances" || sequence == 0 && (mode == "authenticated advance" || mode == "replayed publication" || mode == "different recovery epoch" || mode == "wrong digest")) && r.Header.Get("If-None-Match") == etags[sequence] {
 					sequence++
 				}
@@ -172,9 +167,7 @@ func TestPrivatePrewarmTLSAndEndFences(t *testing.T) {
 					}
 					if mode == "activation changed" {
 						_, err := edgegroupfront.ApplyActivationCAS(path, edgegroupfront.ActivationCASRequest{GroupID: group, ExpectedGeneration: 1, ExpectedSlot: "b", TargetSlot: "a", BundleGeneration: bundles[0].Version, WorkerSourceCommit: source, WorkerImageDigest: strings.Split(image, "@")[1], Operation: edgegroupfront.ActivationOperationPromote, Reason: "local fixture activation"}, time.Now().UTC())
-						if err != nil {
-							t.Error(err)
-						}
+						testkit.Check(t, err == nil, err)
 					}
 					w.WriteHeader(304)
 					return
@@ -184,9 +177,7 @@ func TestPrivatePrewarmTLSAndEndFences(t *testing.T) {
 			defer authority.Close()
 			var localApplies atomic.Int32
 			admin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method != "POST" || r.URL.Path != "/load" {
-					t.Error("unexpected local Caddy request")
-				}
+				testkit.Check(t, !(r.Method != "POST" || r.URL.Path != "/load"), "unexpected local Caddy request")
 				localApplies.Add(1)
 			}))
 			defer admin.Close()
@@ -213,17 +204,11 @@ func TestPrivatePrewarmTLSAndEndFences(t *testing.T) {
 				if mode == "authenticated advance" {
 					want = 1
 				}
-				if err != nil || out == nil || out.Bundle != bundles[want].Version || localApplies.Load() != int32(want+1) || out.TLS[host] != fmt.Sprintf("%x", sha256.Sum256(tlsServer.Certificate().Raw)) {
-					t.Fatal(out, err)
-				}
+				testkit.Require(t, !(err != nil || out == nil || out.Bundle != bundles[want].Version || localApplies.Load() != int32(want+1) || out.TLS[host] != fmt.Sprintf("%x", sha256.Sum256(tlsServer.Certificate().Raw))), out, err)
 				return
 			}
-			if mode == "identity denied" && calls != 1 {
-				t.Fatal("retried a rejected identity", calls)
-			}
-			if err == nil || out != nil {
-				t.Fatal("unsafe private result", out, err)
-			}
+			testkit.Require(t, !(mode == "identity denied" && calls != 1), "retried a rejected identity", calls)
+			testkit.Require(t, !(err == nil || out != nil), "unsafe private result", out, err)
 			if mode == "continuing advances" && (calls != 5 || localApplies.Load() != 4) {
 				t.Fatal("continuous advances did not stop at the bounded budget", calls, localApplies.Load())
 			}

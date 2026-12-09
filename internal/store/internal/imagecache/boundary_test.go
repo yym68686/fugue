@@ -2,6 +2,7 @@ package imagecache
 
 import (
 	"bytes"
+	"fugue/internal/testkit"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -48,10 +49,8 @@ func TestImageCacheSnapshotAndPlanSQLStayWithTheirRepository(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if bytes.Contains(data, []byte(`"fugue/internal/store/internal/imagecache"`)) &&
-				relative != "internal/store/image_cache.go" {
-				t.Errorf("%s: only the Store image-cache adapter may open the private repository", relative)
-			}
+			testkit.Checkf(t, !(bytes.Contains(data, []byte(`"fugue/internal/store/internal/imagecache"`)) &&
+				relative != "internal/store/image_cache.go"), "%s: only the Store image-cache adapter may open the private repository", relative)
 			if relative != "internal/store/image_cache.go" && bytes.Contains(data, []byte("UpsertImageCache")) {
 				fset := token.NewFileSet()
 				source, err := parser.ParseFile(fset, path, data, parser.SkipObjectResolution)
@@ -72,9 +71,7 @@ func TestImageCacheSnapshotAndPlanSQLStayWithTheirRepository(t *testing.T) {
 			}
 			data = bytes.ToLower(data)
 			for _, table := range []string{"fugue_image_cache_nodes", "fugue_image_cache_manifests", "fugue_image_cache_prune_plans"} {
-				if bytes.Contains(data, []byte(table)) {
-					t.Errorf("%s: access to %s must stay with the image-cache repository or existing schema migrations", relative, table)
-				}
+				testkit.Checkf(t, !bytes.Contains(data, []byte(table)), "%s: access to %s must stay with the image-cache repository or existing schema migrations", relative, table)
 			}
 			return nil
 		}); err != nil {

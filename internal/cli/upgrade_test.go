@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -36,9 +37,7 @@ func TestRunVersionCheckLatestShowsAvailableRelease(t *testing.T) {
 		"latest_version=v1.2.4",
 		"update_available=true",
 	} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("expected version output to contain %q, got %q", want, out)
-		}
+		testkit.Requiref(t, strings.Contains(out, want), "expected version output to contain %q, got %q", want, out)
 	}
 }
 
@@ -59,9 +58,7 @@ func TestRunRootVersionFlagShowsBuildInfo(t *testing.T) {
 		"commit=abc123",
 		"built_at=2026-04-15T00:00:00Z",
 	} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("expected --version output to contain %q, got %q", want, out)
-		}
+		testkit.Requiref(t, strings.Contains(out, want), "expected --version output to contain %q, got %q", want, out)
 	}
 }
 
@@ -85,9 +82,7 @@ func TestRunUpgradeCheckShowsFromAndToVersions(t *testing.T) {
 		"to_version=v1.2.4",
 		"status=available",
 	} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("expected upgrade check output to contain %q, got %q", want, out)
-		}
+		testkit.Requiref(t, strings.Contains(out, want), "expected upgrade check output to contain %q, got %q", want, out)
 	}
 }
 
@@ -111,9 +106,7 @@ func TestRunUpgradeCheckTreatsDevBuildAsUpgradeable(t *testing.T) {
 		"to_version=v1.2.4",
 		"status=available",
 	} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("expected upgrade check output to contain %q, got %q", want, out)
-		}
+		testkit.Requiref(t, strings.Contains(out, want), "expected upgrade check output to contain %q, got %q", want, out)
 	}
 }
 
@@ -153,9 +146,7 @@ func TestRunUpgradeReplacesCurrentBinary(t *testing.T) {
 		"status=upgraded",
 		"binary_path=" + resolvedExecutablePath,
 	} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("expected upgrade output to contain %q, got %q", want, out)
-		}
+		testkit.Requiref(t, strings.Contains(out, want), "expected upgrade output to contain %q, got %q", want, out)
 	}
 }
 

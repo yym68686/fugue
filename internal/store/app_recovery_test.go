@@ -12,6 +12,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/schemamigrate"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -38,9 +39,7 @@ func TestRecoveryCapacityReservationDoesNotActivateBilling(t *testing.T) {
 	billing.ManagedCap.CPUMilliCores = 500
 	st.AppRecoveries = []model.AppRecoveryRecord{{AppRecovery: model.AppRecovery{AppID: app.ID, Active: true}}}
 	summary := buildTenantBillingSummary(&st, billing)
-	if summary.ManagedCommitted.CPUMilliCores != 0 || summary.ManagedRecoveryReserved.CPUMilliCores != 500 || summary.ManagedAvailable.CPUMilliCores != 0 || summary.HourlyRateMicroCents != 0 {
-		t.Fatalf("reservation billed as usage or lost: %+v", summary)
-	}
+	testkit.Requiref(t, !(summary.ManagedCommitted.CPUMilliCores != 0 || summary.ManagedRecoveryReserved.CPUMilliCores != 500 || summary.ManagedAvailable.CPUMilliCores != 0 || summary.HourlyRateMicroCents != 0), "reservation billed as usage or lost: %+v", summary)
 	st.Apps[0].Status.CurrentRuntimeID = app.Spec.RuntimeID
 	st.Apps[0].Status.CurrentReplicas = 1
 	if got := tenantRecoveryReservedResources(&st, app.TenantID).CPUMilliCores; got != 250 {
@@ -68,17 +67,13 @@ func TestRecoveryPostgresPersistsHoldAndCapacity(t *testing.T) {
 	mustNoErr(t, err)
 	reopened := &Store{db: s.db, databaseURL: s.databaseURL}
 	records, err := reopened.ListAppRecoveries(app.ID)
-	if err != nil || len(records) != 1 || records[0].ID != r.ID {
-		t.Fatal("restart lost recovery", err)
-	}
+	testkit.Require(t, !(err != nil || len(records) != 1 || records[0].ID != r.ID), "restart lost recovery", err)
 	if _, err := reopened.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDelete}); !errors.Is(err, ErrConflict) {
 		t.Fatal("operation bypassed SQL hold", err)
 	}
 	summary, err := s.GetTenantBillingSummary(tenant.ID)
 	mustNoErr(t, err)
-	if summary.ManagedRecoveryReserved.CPUMilliCores < 2*appEffectiveResources(app.Spec).CPUMilliCores {
-		t.Fatal("SQL snapshot lost reservation")
-	}
+	testkit.Require(t, summary.ManagedRecoveryReserved.CPUMilliCores >= 2*appEffectiveResources(app.Spec).CPUMilliCores, "SQL snapshot lost reservation")
 	next := r
 	next.Phase = "probing"
 	spec := app.Spec
@@ -100,9 +95,7 @@ func TestRecoveryPostgresPersistsHoldAndCapacity(t *testing.T) {
 	mustNoErr(t, err)
 	release, err := reopened.GetAppRelease(tenant.ID, true, policy.StableReleaseID)
 	mustNoErr(t, err)
-	if updated.Spec.WorkloadGeneration != spec.WorkloadGeneration || release.ResolvedImageRef != spec.Image || policy.StableWeight != 100 || policy.CandidateWeight != 0 || r.Phase != "publishing" || r.CutoverAt == nil {
-		t.Fatal("SQL cutover did not atomically persist app, release, policy and recovery")
-	}
+	testkit.Require(t, !(updated.Spec.WorkloadGeneration != spec.WorkloadGeneration || release.ResolvedImageRef != spec.Image || policy.StableWeight != 100 || policy.CandidateWeight != 0 || r.Phase != "publishing" || r.CutoverAt == nil), "SQL cutover did not atomically persist app, release, policy and recovery")
 	previous := r
 	r.Active = false
 	r.Phase = "released"
@@ -177,9 +170,7 @@ func TestRecoveryOperationCreationRace(t *testing.T) {
 		}()
 		close(start)
 		wg.Wait()
-		if (recoveryErr == nil) == (operationErr == nil) {
-			t.Fatalf("exactly one must win: recovery=%v operation=%v", recoveryErr, operationErr)
-		}
+		testkit.Requiref(t, (recoveryErr == nil) != (operationErr == nil), "exactly one must win: recovery=%v operation=%v", recoveryErr, operationErr)
 	}
 }
 
@@ -208,9 +199,7 @@ func TestRecoveryCutoverIsAtomicAndRequiresBusinessPass(t *testing.T) {
 	mustNoErr(t, err)
 	release, err := s.GetAppRelease(app.TenantID, true, policy.StableReleaseID)
 	mustNoErr(t, err)
-	if got.Spec.WorkloadGeneration != "isolated" || release.ResolvedImageRef != spec.Image || policy.CandidateWeight != 0 || policy.StableWeight != 100 || r.CutoverAt == nil || r.Phase != "publishing" {
-		t.Fatal("cutover was incomplete")
-	}
+	testkit.Require(t, !(got.Spec.WorkloadGeneration != "isolated" || release.ResolvedImageRef != spec.Image || policy.CandidateWeight != 0 || policy.StableWeight != 100 || r.CutoverAt == nil || r.Phase != "publishing"), "cutover was incomplete")
 	if _, err := s.SaveAppRecovery(r, r, true); !errors.Is(err, ErrConflict) {
 		t.Fatal("duplicate cutover", err)
 	}

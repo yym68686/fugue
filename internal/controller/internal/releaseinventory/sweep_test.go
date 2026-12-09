@@ -3,6 +3,7 @@ package releaseinventory
 import (
 	"context"
 	"fmt"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
@@ -48,25 +49,17 @@ func TestRetirementNamespaceDiscoverySharedButProofReadsFresh(t *testing.T) {
 		} else if strings.Contains(path, "/replicasets") {
 			want = 3
 		}
-		if count != want {
-			t.Fatalf("discovery and proof scope changed: %s count=%d want=%d", path, count, want)
-		}
+		testkit.Requiref(t, count == want, "discovery and proof scope changed: %s count=%d want=%d", path, count, want)
 	}
 	first := namespace(ctx, "sample")
-	if namespace(ctx, "other") == first || namespace(WithSweep(ctx), "sample") == first {
-		t.Fatal("discovery survived a namespace or sweep change")
-	}
+	testkit.Require(t, !(namespace(ctx, "other") == first || namespace(WithSweep(ctx), "sample") == first), "discovery survived a namespace or sweep change")
 	first.at = time.Now().Add(-time.Minute)
-	if namespace(ctx, "sample") == first {
-		t.Fatal("expired discovery reused")
-	}
+	testkit.Require(t, namespace(ctx, "sample") != first, "expired discovery reused")
 	for i := range 20 {
 		namespace(ctx, fmt.Sprint(i))
 	}
 	state := ctx.Value(sweepKey{}).(*sweep)
-	if len(state.namespaces) > maxSweepNamespaces {
-		t.Fatal("namespace budget exceeded")
-	}
+	testkit.Require(t, len(state.namespaces) <= maxSweepNamespaces, "namespace budget exceeded")
 }
 
 func TestRetirementDiscoveryNeverCachesIncompleteInventory(t *testing.T) {
@@ -84,29 +77,19 @@ func TestRetirementDiscoveryNeverCachesIncompleteInventory(t *testing.T) {
 		t.Fatalf("unexpected discovery inputs: %v", reader.calls)
 	}
 	for path, count := range reader.calls {
-		if count != 2 {
-			t.Fatalf("incomplete discovery cached: %s count=%d", path, count)
-		}
+		testkit.Requiref(t, count == 2, "incomplete discovery cached: %s count=%d", path, count)
 	}
 }
 
 func TestPriorDiscoveryRespectsNamespaceAndProofBoundary(t *testing.T) {
 	reader := discoveryReader{calls: make(map[string]int)}
 	prior, err := Fetch(t.Context(), reader, "app-one", true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	ctx := WithDiscovered(t.Context(), prior)
 	cached, err := Read(WithInitial(ctx), reader, "app-one")
-	if err != nil || cached != prior {
-		t.Fatalf("initial discovery was not shared: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || cached != prior), "initial discovery was not shared: %v", err)
 	other, err := Read(WithInitial(ctx), reader, "app-two")
-	if err != nil || other == prior {
-		t.Fatalf("discovery reused across namespaces: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || other == prior), "discovery reused across namespaces: %v", err)
 	fresh, err := Read(ctx, reader, "app-one")
-	if err != nil || fresh == prior {
-		t.Fatalf("proof incorrectly reused discovery: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || fresh == prior), "proof incorrectly reused discovery: %v", err)
 }

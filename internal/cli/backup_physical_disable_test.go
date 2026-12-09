@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 )
@@ -126,16 +127,10 @@ func TestPhysicalBarmanDisablePreservesHistoryAndUnrelatedSettings(t *testing.T)
 	f, opts := physicalDisableFixture()
 	beforeStorage := physicalString(physicalMap(physicalMap(f.base.cluster, "spec"), "storage"), "size")
 	state, err := disablePhysicalBarman(context.Background(), f.kube, opts, false)
-	if err != nil || !state.Completed || state.State != "disabled" || state.WALArchivingConfigured || state.HistoryDeleted || state.RuntimeVerified {
-		t.Fatalf("invalid shutdown result: %+v %v", state, err)
-	}
-	if physicalString(physicalMap(physicalMap(f.base.cluster, "spec"), "storage"), "size") != beforeStorage || physicalMap(physicalMap(f.base.cluster, "spec"), "backup")["target"] != "prefer-standby" {
-		t.Fatal("changed unrelated database settings")
-	}
+	testkit.Requiref(t, !(err != nil || !state.Completed || state.State != "disabled" || state.WALArchivingConfigured || state.HistoryDeleted || state.RuntimeVerified), "invalid shutdown result: %+v %v", state, err)
+	testkit.Require(t, !(physicalString(physicalMap(physicalMap(f.base.cluster, "spec"), "storage"), "size") != beforeStorage || physicalMap(physicalMap(f.base.cluster, "spec"), "backup")["target"] != "prefer-standby"), "changed unrelated database settings")
 	_, _, policy, err := loadPhysicalBackup(context.Background(), f.kube, opts)
-	if err != nil || !policy.BarmanDisabled || policy.Enabled {
-		t.Fatalf("disable intent is unreadable: %+v %v", policy, err)
-	}
+	testkit.Requiref(t, !(err != nil || !policy.BarmanDisabled || policy.Enabled), "disable intent is unreadable: %+v %v", policy, err)
 	if _, err := configurePhysicalBackup(context.Background(), f.kube, opts, 3); err == nil {
 		t.Fatal("retention configure unexpectedly re-enabled Barman")
 	}
@@ -150,23 +145,17 @@ func TestPhysicalBarmanDisableDrainsRunningBackupAndCanResume(t *testing.T) {
 	f, opts := physicalDisableFixture()
 	f.backups = []map[string]any{{"metadata": map[string]any{"name": "upload-in-progress"}, "spec": map[string]any{"cluster": map[string]any{"name": "sample-db"}}, "status": map[string]any{"phase": "running"}}}
 	state, err := disablePhysicalBarman(context.Background(), f.kube, opts, false)
-	if err != nil || state.Completed || state.State != "disable_pending" || !state.WALArchivingConfigured || !state.RetentionSuspended || !state.SchedulesSuspended || len(state.ActiveBackups) != 1 {
-		t.Fatalf("active backup was not drained safely: %+v %v", state, err)
-	}
+	testkit.Requiref(t, !(err != nil || state.Completed || state.State != "disable_pending" || !state.WALArchivingConfigured || !state.RetentionSuspended || !state.SchedulesSuspended || len(state.ActiveBackups) != 1), "active backup was not drained safely: %+v %v", state, err)
 	physicalMap(f.backups[0], "status")["phase"] = "completed"
 	state, err = disablePhysicalBarman(context.Background(), f.kube, opts, false)
-	if err != nil || !state.Completed {
-		t.Fatalf("resume failed: %+v %v", state, err)
-	}
+	testkit.Requiref(t, !(err != nil || !state.Completed), "resume failed: %+v %v", state, err)
 }
 
 func TestPhysicalBarmanDisableDryRunHasNoWritesAndDoesNotAcquireLease(t *testing.T) {
 	f, opts := physicalDisableFixture()
 	physicalMap(f.base.lease, "spec")["holderIdentity"] = "another-worker"
 	state, err := disablePhysicalBarman(context.Background(), f.kube, opts, true)
-	if err != nil || state.DisableRequested || len(f.writes) != 0 || len(f.base.writes) != 0 {
-		t.Fatalf("dry run mutated resources: %+v %v", state, err)
-	}
+	testkit.Requiref(t, !(err != nil || state.DisableRequested || len(f.writes) != 0 || len(f.base.writes) != 0), "dry run mutated resources: %+v %v", state, err)
 }
 
 func TestPhysicalBarmanDisableConflictIsResumableWithoutFalseSuccess(t *testing.T) {
@@ -177,9 +166,7 @@ func TestPhysicalBarmanDisableConflictIsResumableWithoutFalseSuccess(t *testing.
 			if _, err := disablePhysicalBarman(context.Background(), f.kube, opts, false); err == nil {
 				t.Fatal("conflict reported success")
 			}
-			if physicalMap(physicalMap(f.base.cluster, "spec"), "backup")["barmanObjectStore"] == nil {
-				t.Fatal("removed archive after partial shutdown")
-			}
+			testkit.Require(t, physicalMap(physicalMap(f.base.cluster, "spec"), "backup")["barmanObjectStore"] != nil, "removed archive after partial shutdown")
 			f.failResource = ""
 			if state, err := disablePhysicalBarman(context.Background(), f.kube, opts, false); err != nil || !state.Completed {
 				t.Fatalf("cannot retry partial shutdown: %+v %v", state, err)
@@ -226,18 +213,12 @@ func TestPhysicalBarmanDisableDoesNotTouchOtherSchedulesAndWaitsForHealth(t *tes
 	f.schedules = append(f.schedules, other, snapshot)
 	physicalMap(f.base.cluster, "status")["phase"] = "Not enough disk space"
 	state, err := disablePhysicalBarman(context.Background(), f.kube, opts, false)
-	if err != nil || state.Completed || !state.WALArchivingConfigured {
-		t.Fatalf("unhealthy database archive removed: %+v %v", state, err)
-	}
-	if physicalMap(other, "spec")["suspend"] != nil || physicalMap(snapshot, "spec")["suspend"] != nil {
-		t.Fatal("changed unrelated backup schedules")
-	}
+	testkit.Requiref(t, !(err != nil || state.Completed || !state.WALArchivingConfigured), "unhealthy database archive removed: %+v %v", state, err)
+	testkit.Require(t, !(physicalMap(other, "spec")["suspend"] != nil || physicalMap(snapshot, "spec")["suspend"] != nil), "changed unrelated backup schedules")
 }
 
 func TestPhysicalBarmanDisableRequiresExplicitAcknowledgement(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	err := runWithStreams([]string{"--base-url", "http://127.0.0.1:1", "admin", "backup", "physical", "disable"}, &stdout, &stderr)
-	if err == nil || !strings.Contains(err.Error(), "--ack-loss-of-pitr") {
-		t.Fatalf("expected recovery acknowledgement, not an API request: %v", err)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "--ack-loss-of-pitr")), "expected recovery acknowledgement, not an API request: %v", err)
 }

@@ -12,6 +12,7 @@ import (
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 func TestSetRuntimePoolModeRequiresPlatformAdminAndReconcilesNode(t *testing.T) {
@@ -110,29 +111,19 @@ func TestSetRuntimePoolModeRequiresPlatformAdminAndReconcilesNode(t *testing.T) 
 		NodeReconciled bool          `json:"node_reconciled"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.Runtime.PoolMode != model.RuntimePoolModeInternalShared {
-		t.Fatalf("expected runtime pool mode %q, got %q", model.RuntimePoolModeInternalShared, response.Runtime.PoolMode)
-	}
-	if !response.NodeReconciled {
-		t.Fatal("expected node reconciliation to report true")
-	}
+	testkit.Requiref(t, response.Runtime.PoolMode == model.RuntimePoolModeInternalShared, "expected runtime pool mode %q, got %q", model.RuntimePoolModeInternalShared, response.Runtime.PoolMode)
+	testkit.Require(t, response.NodeReconciled, "expected node reconciliation to report true")
 
 	mu.Lock()
 	defer mu.Unlock()
 	if got := nodeLabels[runtime.SharedPoolLabelKey]; got != runtime.SharedPoolLabelValue {
 		t.Fatalf("expected node shared-pool label %q, got %q", runtime.SharedPoolLabelValue, got)
 	}
-	if len(nodeTaints) != 0 {
-		t.Fatalf("expected tenant taint to be removed from shared-pool node, got %#v", nodeTaints)
-	}
+	testkit.Requiref(t, len(nodeTaints) == 0, "expected tenant taint to be removed from shared-pool node, got %#v", nodeTaints)
 	machine, err := s.GetMachineByClusterNodeName(runtimeObj.ClusterNodeName)
 	mustNoErr(t, err)
-	if machine.Policy.AllowBuilds {
-		t.Fatalf("pool membership must not overwrite saved build permission, got %#v", machine.Policy)
-	}
-	if !machine.Policy.AllowSharedPool {
-		t.Fatalf("expected shared-pool machine workloads enabled, got %#v", machine.Policy)
-	}
+	testkit.Requiref(t, !machine.Policy.AllowBuilds, "pool membership must not overwrite saved build permission, got %#v", machine.Policy)
+	testkit.Requiref(t, machine.Policy.AllowSharedPool, "expected shared-pool machine workloads enabled, got %#v", machine.Policy)
 }
 
 func TestListClusterNodesAggregatesContributedSharedPoolNodesForTenant(t *testing.T) {
@@ -239,12 +230,8 @@ func TestListClusterNodesAggregatesContributedSharedPoolNodesForTenant(t *testin
 	}
 
 	node := response.ClusterNodes[0]
-	if node.Name != tenantSharedClusterNodeName {
-		t.Fatalf("expected aggregated shared node %q, got %q", tenantSharedClusterNodeName, node.Name)
-	}
-	if node.RuntimeID != tenantSharedRuntimeID {
-		t.Fatalf("expected aggregated node runtime id %q, got %q", tenantSharedRuntimeID, node.RuntimeID)
-	}
+	testkit.Requiref(t, node.Name == tenantSharedClusterNodeName, "expected aggregated shared node %q, got %q", tenantSharedClusterNodeName, node.Name)
+	testkit.Requiref(t, node.RuntimeID == tenantSharedRuntimeID, "expected aggregated node runtime id %q, got %q", tenantSharedRuntimeID, node.RuntimeID)
 	if len(node.Workloads) != 1 || node.Workloads[0].ID != app.ID {
 		t.Fatalf("expected aggregated shared node to include viewer app workload, got %#v", node.Workloads)
 	}

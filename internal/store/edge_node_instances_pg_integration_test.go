@@ -13,6 +13,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/store/internal/edgeactivation"
 	"fugue/internal/store/internal/edgeactivationpg"
+	"fugue/internal/testkit"
 )
 
 func TestEdgeInstancePostgresSameEpochPodReplacementFencesLateOldUID(t *testing.T) {
@@ -96,9 +97,7 @@ func TestEdgeInstancePostgresActiveInventoryIgnoresUnactivatedLegacyGroup(t *tes
 
 	nodes, _, err := s.ListActiveEdgeNodes("")
 	mustNoErr(t, err)
-	if len(nodes) != 1 || nodes[0].ID != activeEdgeID || !nodes[0].Healthy {
-		t.Fatalf("unexpected active inventory with legacy migration row: %+v", nodes)
-	}
+	testkit.Requiref(t, !(len(nodes) != 1 || nodes[0].ID != activeEdgeID || !nodes[0].Healthy), "unexpected active inventory with legacy migration row: %+v", nodes)
 }
 
 func TestEdgeActivationFilePostgresSemanticParity(t *testing.T) {
@@ -187,9 +186,7 @@ func canonicalEdgeActivationSemantics(t *testing.T, state any) []byte {
 func assertActiveRouteVersion(t *testing.T, s *Store, groupID, version string, healthy bool) {
 	t.Helper()
 	nodes, _, err := s.ListActiveEdgeNodes(groupID)
-	if err != nil || len(nodes) != 1 || nodes[0].RouteBundleVersion != version || nodes[0].Healthy != healthy {
-		t.Fatalf("active route version=%s healthy=%v nodes=%+v err=%v", version, healthy, nodes, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(nodes) != 1 || nodes[0].RouteBundleVersion != version || nodes[0].Healthy != healthy), "active route version=%s healthy=%v nodes=%+v err=%v", version, healthy, nodes, err)
 }
 
 func requireEdgePostgresTestURL(t *testing.T) string {
@@ -199,9 +196,7 @@ func requireEdgePostgresTestURL(t *testing.T) string {
 		t.Skip("set FUGUE_TEST_DATABASE_URL")
 	}
 	lower := strings.ToLower(databaseURL)
-	if !strings.Contains(lower, "test") || (!strings.Contains(lower, "127.0.0.1") && !strings.Contains(lower, "localhost")) {
-		t.Fatalf("refusing non-loopback/non-test database %q", databaseURL)
-	}
+	testkit.Requiref(t, !(!strings.Contains(lower, "test") || (!strings.Contains(lower, "127.0.0.1") && !strings.Contains(lower, "localhost"))), "refusing non-loopback/non-test database %q", databaseURL)
 	return databaseURL
 }
 
@@ -210,9 +205,7 @@ func TestEdgeInstanceFencingPostgresParity(t *testing.T) {
 	if databaseURL == "" {
 		t.Skip("set FUGUE_TEST_DATABASE_URL to run edge instance fencing Postgres integration test")
 	}
-	if !strings.Contains(strings.ToLower(databaseURL), "test") {
-		t.Fatalf("refusing to run edge instance integration test against non-test database URL %q", databaseURL)
-	}
+	testkit.Requiref(t, strings.Contains(strings.ToLower(databaseURL), "test"), "refusing to run edge instance integration test against non-test database URL %q", databaseURL)
 	s := New(databaseURL)
 	mustNoErr(t, s.Init())
 	suffix := strings.ToLower(model.NewID("edgepg"))
@@ -233,9 +226,7 @@ func TestEdgeInstanceFencingPostgresParity(t *testing.T) {
 	fakeCallerTime := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
 	first, err := s.updateEdgeInstanceHeartbeatAt(instance, fakeCallerTime)
 	mustNoErr(t, err)
-	if first.LastHeartbeatAt.Equal(fakeCallerTime) || time.Since(first.LastHeartbeatAt) > time.Minute {
-		t.Fatalf("postgres heartbeat must use canonical server time, got %s", first.LastHeartbeatAt)
-	}
+	testkit.Requiref(t, !(first.LastHeartbeatAt.Equal(fakeCallerTime) || time.Since(first.LastHeartbeatAt) > time.Minute), "postgres heartbeat must use canonical server time, got %s", first.LastHeartbeatAt)
 	if _, err := s.updateEdgeInstanceHeartbeatAt(instance, fakeCallerTime); err != nil {
 		t.Fatalf("second postgres heartbeat: %v", err)
 	}
@@ -259,9 +250,7 @@ func TestEdgeInstanceFencingPostgresConcurrentReplicaWrites(t *testing.T) {
 	if databaseURL == "" {
 		t.Skip("set FUGUE_TEST_DATABASE_URL to run edge instance concurrency Postgres integration test")
 	}
-	if !strings.Contains(strings.ToLower(databaseURL), "test") {
-		t.Fatalf("refusing to run edge instance integration test against non-test database URL %q", databaseURL)
-	}
+	testkit.Requiref(t, strings.Contains(strings.ToLower(databaseURL), "test"), "refusing to run edge instance integration test against non-test database URL %q", databaseURL)
 	s := New(databaseURL)
 	mustNoErr(t, s.Init())
 	suffix := strings.ToLower(model.NewID("edgepg"))
@@ -297,9 +286,7 @@ func TestEdgeInstanceFencingPostgresConcurrentReplicaWrites(t *testing.T) {
 	assertOnlyActiveEdge(t, s, groupID, "release-b", true)
 	instances, _, err := s.ListEdgeNodeInstances(groupID)
 	mustNoErr(t, err)
-	if len(instances) != 1 || instances[0].ConsecutiveHealthy != 32 {
-		t.Fatalf("postgres concurrent replica writes lost observations: %+v", instances)
-	}
+	testkit.Requiref(t, !(len(instances) != 1 || instances[0].ConsecutiveHealthy != 32), "postgres concurrent replica writes lost observations: %+v", instances)
 }
 
 func TestEdgeRemediationPostgresCrashCASAndTerminalPhases(t *testing.T) {
@@ -307,9 +294,7 @@ func TestEdgeRemediationPostgresCrashCASAndTerminalPhases(t *testing.T) {
 	if databaseURL == "" {
 		t.Skip("set FUGUE_TEST_DATABASE_URL to run edge remediation Postgres integration test")
 	}
-	if !strings.Contains(strings.ToLower(databaseURL), "test") {
-		t.Fatalf("refusing to run edge remediation integration test against non-test database URL %q", databaseURL)
-	}
+	testkit.Requiref(t, strings.Contains(strings.ToLower(databaseURL), "test"), "refusing to run edge remediation integration test against non-test database URL %q", databaseURL)
 	s := New(databaseURL)
 	mustNoErr(t, s.Init())
 	suffix := strings.ToLower(model.NewID("edgeremediationpg"))
@@ -334,9 +319,7 @@ func TestEdgeRemediationPostgresCrashCASAndTerminalPhases(t *testing.T) {
 	// A crash after Phase3 can restore the durable legacy LKG before any Edge
 	// mutation. This uses the same signed CAS transition as the release resume.
 	rolledBack, err := s.AdvanceEdgeActivation(edgeActivationTestAdvance(state, model.EdgeActivationActionRollback, nil, nil, ""))
-	if err != nil || rolledBack.RouteAuthority != model.EdgeRouteAuthorityLegacy {
-		t.Fatalf("incomplete Phase3 rollback: %+v err=%v", rolledBack, err)
-	}
+	testkit.Requiref(t, !(err != nil || rolledBack.RouteAuthority != model.EdgeRouteAuthorityLegacy), "incomplete Phase3 rollback: %+v err=%v", rolledBack, err)
 	state = advanceEdgeActivationTest(t, s, rolledBack, model.EdgeActivationPhaseShadow, nil, nil, "")
 	state = advanceEdgeActivationTest(t, s, state, model.EdgeActivationPhaseFenced, expected, epochs, "")
 	state = advanceEdgeActivationTest(t, s, state, model.EdgeActivationPhaseActive, expected, nil, "api-generation-pg")
@@ -384,9 +367,7 @@ func TestEdgeRemediationPostgresCrashCASAndTerminalPhases(t *testing.T) {
 			t.Fatalf("unexpected replica CAS error: %v", err)
 		}
 	}
-	if success != 1 || conflicts != 1 {
-		t.Fatalf("two-replica action CAS result success=%d conflicts=%d", success, conflicts)
-	}
+	testkit.Requiref(t, !(success != 1 || conflicts != 1), "two-replica action CAS result success=%d conflicts=%d", success, conflicts)
 	state, _ = s.GetEdgeActivationState()
 	verified := edgeRemediationTestAdvance(state, state.Remediation.Sequence, model.EdgeRemediationPhaseVerified, target)
 	verified.ReleaseFence, verified.Nonce = state.Remediation.ReleaseFence, state.Remediation.Nonce

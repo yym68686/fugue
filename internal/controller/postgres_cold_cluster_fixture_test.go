@@ -9,6 +9,7 @@ import (
 	"time"
 
 	runtimepkg "fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 // The fixture runner has a namespace-scoped service account, not cluster
@@ -33,10 +34,8 @@ func TestColdDirectProductionSyntheticOnly(t *testing.T) {
 		targetNode: os.Getenv("FUGUE_COLD_FIXTURE_WORKER"), storageClass: "fugue-postgres-rwo",
 		sourceUID: os.Getenv("FUGUE_COLD_FIXTURE_SOURCE_UID"), image: os.Getenv("FUGUE_COLD_FIXTURE_IMAGE"),
 	}
-	if !strings.HasPrefix(f.namespace, "fugue-cold-synthetic-") || f.sourceNode == "" ||
-		f.sourceUID == "" || !strings.HasPrefix(f.image, "ghcr.io/cloudnative-pg/postgresql:") || !strings.Contains(f.image, "@sha256:") {
-		t.Fatal("missing synthetic namespace, pinned source Pod or PostgreSQL image")
-	}
+	testkit.Require(t, !(!strings.HasPrefix(f.namespace, "fugue-cold-synthetic-") || f.sourceNode == "" ||
+		f.sourceUID == "" || !strings.HasPrefix(f.image, "ghcr.io/cloudnative-pg/postgresql:") || !strings.Contains(f.image, "@sha256:")), "missing synthetic namespace, pinned source Pod or PostgreSQL image")
 	runColdCopyFixture(t, f)
 }
 
@@ -49,27 +48,21 @@ func runColdCopyFixture(t *testing.T, f coldCopyFixture) {
 	const claim = "cold-copy-seed"
 	const sourceData = "/fixture/pgdata"
 	installedNamespace, err := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/namespace")
-	if err != nil || strings.TrimSpace(string(installedNamespace)) != ns {
-		t.Fatal("the fixture is not in its isolated namespace")
-	}
+	testkit.Require(t, !(err != nil || strings.TrimSpace(string(installedNamespace)) != ns), "the fixture is not in its isolated namespace")
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()
 	c, err := newKubeClient(ns)
 	mustNoErr(t, err)
-	if worker == "" {
-		t.Fatal("fixture worker not specified")
-	}
+	testkit.Require(t, worker != "", "fixture worker not specified")
 	pod, found, err := c.getPod(ctx, ns, source)
 	if err != nil || !found || pod.ObservedUID == "" || pod.Metadata.DeletionTimestamp != "" ||
 		pod.Spec.HostNetwork || pod.Spec.NodeName == "" || pod.Spec.NodeName == worker ||
 		len(pod.Spec.Containers) != 1 || pod.Spec.Containers[0].Name != "postgres" {
 		t.Fatalf("source Pod is not on a different node: found=%v node=%s err=%v", found, pod.Spec.NodeName, err)
 	}
-	if f.sourceUID != "" && (pod.ObservedUID != f.sourceUID || pod.Spec.NodeName != f.sourceNode ||
+	testkit.Require(t, !(f.sourceUID != "" && (pod.ObservedUID != f.sourceUID || pod.Spec.NodeName != f.sourceNode ||
 		pod.Metadata.Labels[fixtureLabel] != "source" || pod.Spec.Containers[0].Image != f.image ||
-		len(pod.Spec.Volumes) != 1 || pod.Spec.Volumes[0].Name != "source-data" || pod.Spec.Volumes[0].PersistentVolumeClaim != nil) {
-		t.Fatal("source Pod does not match the synthetic fixture")
-	}
+		len(pod.Spec.Volumes) != 1 || pod.Spec.Volumes[0].Name != "source-data" || pod.Spec.Volumes[0].PersistentVolumeClaim != nil)), "source Pod does not match the synthetic fixture")
 	original, err := coldSourceEvidenceCommand(ctx, c, ns, source, []string{"python3", "-c", coldProbeProgram, "offline", sourceData})
 	mustNoErr(t, err)
 	plan := coldStateName("fixture")
@@ -78,22 +71,16 @@ func runColdCopyFixture(t *testing.T, f coldCopyFixture) {
 		t.Fatalf("new seed claim required: %v", err)
 	}
 	seedClaim, found, err := c.getPersistentVolumeClaim(ctx, ns, claim)
-	if err != nil || !found || seedClaim.Metadata.UID == "" || seedClaim.Spec.StorageClassName != f.storageClass {
-		t.Fatal("seed claim is not bound to the declared storage class and identity")
-	}
+	testkit.Require(t, !(err != nil || !found || seedClaim.Metadata.UID == "" || seedClaim.Spec.StorageClassName != f.storageClass), "seed claim is not bound to the declared storage class and identity")
 	checkClaim := func() {
 		current, found, err := c.getPersistentVolumeClaim(ctx, ns, claim)
-		if err != nil || !found || current.Metadata.UID != seedClaim.Metadata.UID || current.Spec.StorageClassName != f.storageClass ||
-			current.Status.Phase != "Bound" || current.Spec.VolumeName == "" {
-			t.Fatalf("exact seed claim did not bind or changed: %v", err)
-		}
+		testkit.Requiref(t, !(err != nil || !found || current.Metadata.UID != seedClaim.Metadata.UID || current.Spec.StorageClassName != f.storageClass ||
+			current.Status.Phase != "Bound" || current.Spec.VolumeName == ""), "exact seed claim did not bind or changed: %v", err)
 	}
 	checkSource := func() {
 		current, found, err := c.getPod(ctx, ns, source)
-		if err != nil || !found || current.ObservedUID != pod.ObservedUID || current.Spec.NodeName != pod.Spec.NodeName ||
-			current.Metadata.DeletionTimestamp != "" || current.Status.Phase != "Running" {
-			t.Fatalf("source Pod changed: %v", err)
-		}
+		testkit.Requiref(t, !(err != nil || !found || current.ObservedUID != pod.ObservedUID || current.Spec.NodeName != pod.Spec.NodeName ||
+			current.Metadata.DeletionTimestamp != "" || current.Status.Phase != "Running"), "source Pod changed: %v", err)
 	}
 	grant, cert, key, err := makeColdDirectGrant(original, time.Now())
 	mustNoErr(t, err)
@@ -119,30 +106,22 @@ func runColdCopyFixture(t *testing.T, f coldCopyFixture) {
 		t.Fatalf("receiver not bound to intended Pod and node: found=%v node=%s err=%v", found, selected.Spec.NodeName, err)
 	}
 	address, found, err := c.getPodIP(ctx, ns, receiver)
-	if err != nil || !found {
-		t.Fatalf("receiver IP not known: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || !found), "receiver IP not known: %v", err)
 	checkClaim()
 	checkSource()
 	digest, err := execColdDirectSender(ctx, c, ns, source, sourceData, address, grant, true)
 	mustNoErr(t, err)
 	mustNoErr(t, waitForMovableRWOPodSucceeded(ctx, c, ns, receiver, time.Minute))
 	receipt, err := movableRWOTransferDigest(ctx, c, ns, receiver, "receiver")
-	if err != nil || digest != receipt {
-		t.Fatalf("stream receipt mismatch: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || digest != receipt), "stream receipt mismatch: %v", err)
 	finalReceiver, found, err := c.getPod(ctx, ns, receiver)
-	if err != nil || !found || finalReceiver.ObservedUID != created.ObservedUID || finalReceiver.Spec.NodeName != worker {
-		t.Fatal("receiver identity changed while reading the direct stream receipt")
-	}
+	testkit.Require(t, !(err != nil || !found || finalReceiver.ObservedUID != created.ObservedUID || finalReceiver.Spec.NodeName != worker), "receiver identity changed while reading the direct stream receipt")
 	checkSource()
 	checkClaim()
 	seed, err := verifyColdSeedFiles(ctx, c, ns, wanted, original, scheduling)
 	mustNoErr(t, err)
 	after, err := coldSourceEvidenceCommand(ctx, c, ns, source, []string{"python3", "-c", coldProbeProgram, "offline", sourceData})
-	if err != nil || after.FileDigest != original.FileDigest || seed.FileDigest != original.FileDigest || seed.ControlDigest != original.ControlDigest || seed.SystemID != original.SystemID {
-		t.Fatalf("source or seed diverged: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || after.FileDigest != original.FileDigest || seed.FileDigest != original.FileDigest || seed.ControlDigest != original.ControlDigest || seed.SystemID != original.SystemID), "source or seed diverged: %v", err)
 	checkSource()
 	checkClaim()
 	// Only the synthetic seed is made writable for crash recovery, after the
@@ -176,9 +155,7 @@ printf '%s\n' 'committed rows, payload and system identity verified'
 	}
 	mustNoErr(t, waitForMovableRWOPodSucceeded(ctx, c, ns, boot, 90*time.Second))
 	finalPod, found, err := c.getPod(ctx, ns, boot)
-	if err != nil || !found || finalPod.ObservedUID != replayPod.ObservedUID || finalPod.Spec.NodeName != worker {
-		t.Fatalf("seed replay identity or placement changed: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || !found || finalPod.ObservedUID != replayPod.ObservedUID || finalPod.Spec.NodeName != worker), "seed replay identity or placement changed: %v", err)
 	if out, found, err := c.getPodLogs(ctx, ns, boot, "postgres", false, 0); err != nil || !found ||
 		!strings.Contains(out, "committed rows, payload and system identity verified") {
 		t.Fatalf("seed replay did not verify committed rows and identity: %v", err)

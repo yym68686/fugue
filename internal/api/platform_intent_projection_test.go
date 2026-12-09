@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestPlatformIntentProjectionRequiresPlatformAdmin(t *testing.T) {
@@ -19,9 +20,7 @@ func TestPlatformIntentProjectionRequiresPlatformAdmin(t *testing.T) {
 	}{{"anonymous", "", http.StatusUnauthorized}, {"tenant", tenant, http.StatusForbidden}} {
 		t.Run(test.name, func(t *testing.T) {
 			response := performJSONRequest(t, server, http.MethodGet, "/v1/admin/platform-config/routes/project", test.token, nil)
-			if response.Code != test.status {
-				t.Fatalf("expected %d got %d", test.status, response.Code)
-			}
+			testkit.Requiref(t, response.Code == test.status, "expected %d got %d", test.status, response.Code)
 		})
 	}
 	authority := activateTestProducer(t, server, "preview-authority", "paused")
@@ -30,27 +29,15 @@ func TestPlatformIntentProjectionRequiresPlatformAdmin(t *testing.T) {
 	response := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/platform-config/routes/project?producer_policy_artifact_id="+authority.ArtifactID+"&view=runtime", admin, nil, http.StatusOK)
 	var projection platformIntentProjectionResponse
 	mustDecodeJSON(t, response, &projection)
-	if projection.MigrationReady || len(projection.Issues) == 0 || len(projection.Intent.Routes) != 1 || projection.RouteCount != 1 || projection.RuntimeSnapshot.IntentGeneration != projection.Intent.Generation || response.Header().Get("Cache-Control") != "no-store" {
-		t.Fatalf("invalid draft: %+v", projection)
-	}
-	if projection.Policy.SchemaVersion != platformconfig.SchemaVersion || projection.Policy.Scope != platformconfig.GlobalScopeKey || projection.Policy.Generation == "" {
-		t.Fatalf("policy projection missing: %+v", projection.Policy)
-	}
-	if projection.Intent.Routes[0].EdgeGroupMode != model.PlatformRouteEdgeGroupModeAllHealthy {
-		t.Fatal("invalid group mode mapping")
-	}
-	if projection.BusinessSnapshotRevision == "" || projection.BusinessSnapshotAt.IsZero() {
-		t.Fatal("business snapshot provenance missing")
-	}
+	testkit.Requiref(t, !(projection.MigrationReady || len(projection.Issues) == 0 || len(projection.Intent.Routes) != 1 || projection.RouteCount != 1 || projection.RuntimeSnapshot.IntentGeneration != projection.Intent.Generation || response.Header().Get("Cache-Control") != "no-store"), "invalid draft: %+v", projection)
+	testkit.Requiref(t, !(projection.Policy.SchemaVersion != platformconfig.SchemaVersion || projection.Policy.Scope != platformconfig.GlobalScopeKey || projection.Policy.Generation == ""), "policy projection missing: %+v", projection.Policy)
+	testkit.Require(t, projection.Intent.Routes[0].EdgeGroupMode == model.PlatformRouteEdgeGroupModeAllHealthy, "invalid group mode mapping")
+	testkit.Require(t, !(projection.BusinessSnapshotRevision == "" || projection.BusinessSnapshotAt.IsZero()), "business snapshot provenance missing")
 	for _, issue := range projection.Issues {
-		if issue.Code == "transaction_snapshot_not_frozen" {
-			t.Fatal("transactional business snapshot not used")
-		}
+		testkit.Require(t, issue.Code != "transaction_snapshot_not_frozen", "transactional business snapshot not used")
 	}
 	after, err := state.ListPlatformArtifacts(model.PlatformArtifactFilter{})
-	if err != nil || !reflect.DeepEqual(before, after) {
-		t.Fatal("projection modified artifacts")
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(before, after)), "projection modified artifacts")
 }
 
 func TestBusinessRouteDraftRequiresHealthyExactReleaseEvidence(t *testing.T) {
@@ -100,14 +87,10 @@ func TestBusinessRouteDraftRequiresHealthyExactReleaseEvidence(t *testing.T) {
 			routes := model.EdgeRouteIntentSnapshot{GeneratedAt: captured, Routes: []model.EdgeRouteIntent{{Hostname: "app.example.test", PathPrefix: "/", AppID: app.ID, TenantID: app.TenantID, RuntimeID: "runtime-a", ServicePort: 80}}}
 			test.mutate(&app, &release)
 			result, err := projectBusinessRouteDraft(routes, map[string]model.App{desired.ID: desired}, map[string]model.App{desired.ID: app}, nil, nil, []model.AppTrafficPolicy{traffic}, []model.AppRelease{release}, nil, nil, nil)
-			if err != nil || len(result.RuntimeSnapshot.Releases) != 1 {
-				t.Fatalf("projection failed: %v", err)
-			}
+			testkit.Requiref(t, !(err != nil || len(result.RuntimeSnapshot.Releases) != 1), "projection failed: %v", err)
 			fact := result.RuntimeSnapshot.Releases[0]
 			if test.active {
-				if fact.Status != model.EdgeRouteStatusActive || !fact.ObservedAt.Equal(observationTime) {
-					t.Fatalf("healthy evidence time changed: %+v", fact)
-				}
+				testkit.Requiref(t, !(fact.Status != model.EdgeRouteStatusActive || !fact.ObservedAt.Equal(observationTime)), "healthy evidence time changed: %+v", fact)
 			} else if fact.Status != model.EdgeRouteStatusUnavailable || !fact.ObservedAt.IsZero() || !strings.Contains(fact.StatusReason, "evidence is unavailable") {
 				t.Fatalf("unverified release was authorized: %+v", fact)
 			}
@@ -144,12 +127,8 @@ func TestBusinessRouteDraftRetainsEvidenceTimeAndDesiredIntent(t *testing.T) {
 	snapshot := model.EdgeRouteIntentSnapshot{GeneratedAt: captured, Routes: []model.EdgeRouteIntent{route}}
 	first, err := projectBusinessRouteDraft(snapshot, apps, observed, nil, nil, nil, nil, nil, nil, nil)
 	mustNoErr(t, err)
-	if first.MigrationReady || !first.RuntimeSnapshot.Origins[0].ObservedAt.Equal(observedAt) || !first.Intent.Routes[0].Enabled {
-		t.Fatal("draft renewed stale evidence or changed intent")
-	}
-	if first.Policy.Generation == "" {
-		t.Fatal("policy generation missing")
-	}
+	testkit.Require(t, !(first.MigrationReady || !first.RuntimeSnapshot.Origins[0].ObservedAt.Equal(observedAt) || !first.Intent.Routes[0].Enabled), "draft renewed stale evidence or changed intent")
+	testkit.Require(t, first.Policy.Generation != "", "policy generation missing")
 	snapshot.GeneratedAt = captured.Add(time.Minute)
 	snapshot.Routes[0].OriginStatus = model.EdgeRouteStatusDisabled
 	snapshot.Routes[0].UpstreamURL = ""
@@ -157,15 +136,9 @@ func TestBusinessRouteDraftRetainsEvidenceTimeAndDesiredIntent(t *testing.T) {
 	snapshot.Routes[0].RuntimeID = "runtime-observed-other"
 	second, err := projectBusinessRouteDraft(snapshot, apps, observed, nil, nil, nil, nil, nil, nil, nil)
 	mustNoErr(t, err)
-	if !reflect.DeepEqual(first.Intent, second.Intent) || !second.RuntimeSnapshot.Origins[0].ObservedAt.Equal(observedAt) {
-		t.Fatal("observed availability changed desired configuration or evidence time")
-	}
-	if first.Policy.Generation != second.Policy.Generation {
-		t.Fatalf("runtime observation changed policy generation: %q != %q", first.Policy.Generation, second.Policy.Generation)
-	}
-	if second.RuntimeSnapshot.Origins[0].RuntimeID != "runtime-observed-other" {
-		t.Fatal("runtime mismatch was hidden")
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(first.Intent, second.Intent) || !second.RuntimeSnapshot.Origins[0].ObservedAt.Equal(observedAt)), "observed availability changed desired configuration or evidence time")
+	testkit.Requiref(t, first.Policy.Generation == second.Policy.Generation, "runtime observation changed policy generation: %q != %q", first.Policy.Generation, second.Policy.Generation)
+	testkit.Require(t, second.RuntimeSnapshot.Origins[0].RuntimeID == "runtime-observed-other", "runtime mismatch was hidden")
 	ref := second.Intent.Routes[0].OriginRef
 	extra := route
 	extra.Hostname = "earlier.example"
@@ -173,9 +146,7 @@ func TestBusinessRouteDraftRetainsEvidenceTimeAndDesiredIntent(t *testing.T) {
 	third, err := projectBusinessRouteDraft(snapshot, apps, observed, nil, nil, nil, nil, nil, nil, nil)
 	mustNoErr(t, err)
 	for _, r := range third.Intent.Routes {
-		if r.Hostname == route.Hostname && r.OriginRef != ref {
-			t.Fatal("origin identity depends on route order")
-		}
+		testkit.Require(t, !(r.Hostname == route.Hostname && r.OriginRef != ref), "origin identity depends on route order")
 	}
 	if _, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: first.Intent, Policy: platformconfig.PolicySnapshot{Generation: "policy", MaxStaleSeconds: 60}, RuntimeSnapshot: first.RuntimeSnapshot}); err == nil {
 		t.Fatal("stale draft compiled as fresh")
@@ -188,7 +159,5 @@ func TestBusinessRouteDraftPreservesConfiguredPlatformMaintenance(t *testing.T) 
 	result, err := projectBusinessRouteDraft(model.EdgeRouteIntentSnapshot{Routes: []model.EdgeRouteIntent{route}}, nil, nil, []model.PlatformRoute{configured}, nil, nil, nil, nil, nil, nil)
 	mustNoErr(t, err)
 	got := result.Intent.Routes[0]
-	if got.EdgeGroupMode != model.PlatformRouteEdgeGroupModePinned || got.EdgeGroupID != "edge-group-test" || got.TTL != configured.TTL || got.Status != configured.Status || got.StatusReason != configured.StatusReason || got.UpstreamURL != configured.UpstreamURL {
-		t.Fatalf("platform configuration changed: %+v", got)
-	}
+	testkit.Requiref(t, !(got.EdgeGroupMode != model.PlatformRouteEdgeGroupModePinned || got.EdgeGroupID != "edge-group-test" || got.TTL != configured.TTL || got.Status != configured.Status || got.StatusReason != configured.StatusReason || got.UpstreamURL != configured.UpstreamURL), "platform configuration changed: %+v", got)
 }

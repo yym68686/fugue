@@ -12,6 +12,7 @@ import (
 
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	miekgdns "github.com/miekg/dns"
 )
 
@@ -21,9 +22,7 @@ func TestAdminDNSACMEPresentCommandWritesChallenge(t *testing.T) {
 	var gotRequest upsertDNSACMEChallengeClientRequest
 	now := time.Date(2026, 5, 13, 12, 0, 0, 0, time.UTC)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/v1/dns/acme-challenges" {
-			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
-		}
+		testkit.Requiref(t, !(r.Method != http.MethodPost || r.URL.Path != "/v1/dns/acme-challenges"), "unexpected request %s %s", r.Method, r.URL.Path)
 		mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotRequest))
 		writeJSONResponse(t, w, dnsACMEChallengeResponse{
 			Challenge: model.DNSACMEChallenge{
@@ -54,14 +53,10 @@ func TestAdminDNSACMEPresentCommandWritesChallenge(t *testing.T) {
 		"--wait=false",
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
-	if gotRequest.Zone != "fugue.pro" || gotRequest.Name != "_acme-challenge.fugue.pro" || gotRequest.Value != "token-value" || gotRequest.TTL != 30 || gotRequest.ExpiresInSeconds != 7200 {
-		t.Fatalf("unexpected ACME request: %+v", gotRequest)
-	}
+	testkit.Requiref(t, !(gotRequest.Zone != "fugue.pro" || gotRequest.Name != "_acme-challenge.fugue.pro" || gotRequest.Value != "token-value" || gotRequest.TTL != 30 || gotRequest.ExpiresInSeconds != 7200), "unexpected ACME request: %+v", gotRequest)
 	out := stdout.String()
 	for _, want := range []string{"id=dnsacme_123", "zone=fugue.pro", "name=_acme-challenge.fugue.pro", "ttl=30"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("expected stdout to contain %q, got %q", want, out)
-		}
+		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
 	}
 }
 
@@ -120,9 +115,7 @@ func TestAdminDNSACMECleanupCommandCanDeleteByNameAndValue(t *testing.T) {
 		"--value", "token-value",
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
-	if deletedID != "dnsacme_123" {
-		t.Fatalf("expected cleanup to delete dnsacme_123, got %q", deletedID)
-	}
+	testkit.Requiref(t, deletedID == "dnsacme_123", "expected cleanup to delete dnsacme_123, got %q", deletedID)
 	if !strings.Contains(stdout.String(), "dnsacme_123") {
 		t.Fatalf("expected deleted challenge table, got %q", stdout.String())
 	}
@@ -161,7 +154,5 @@ func TestQueryDNSACMETXTUsesTCP(t *testing.T) {
 
 	visible, err := queryDNSACMETXT(listener.Addr().String(), "_acme-challenge.fugue.pro", "token-value")
 	mustNoErr(t, err)
-	if !visible {
-		t.Fatal("expected ACME TXT to be visible over TCP")
-	}
+	testkit.Require(t, visible, "expected ACME TXT to be visible over TCP")
 }

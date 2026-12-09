@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fugue/internal/edgegroupfront"
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -59,17 +60,13 @@ func TestNodeWorkerGrantRequiresVerifiedProbeAndKeepsDeadlineAcrossRestart(t *te
 	restarted, _ := NewAuthorityStore(client, "test-system")
 	now := start.Add(time.Minute)
 	fresh, err := restarted.ProjectNodeWorkerDrain(ctx, f, now)
-	if err != nil || fresh.Start != first.Start || fresh.Deadline != first.Deadline || fresh.HealthyAt != now ||
-		first.Previous != j.Expected || first.Serving != active || !first.Deadline.Equal(start.Add(10*time.Minute)) {
-		t.Fatalf("wrong grant after restart: first=%+v refreshed=%+v err=%v", first, fresh, err)
-	}
+	testkit.Requiref(t, !(err != nil || fresh.Start != first.Start || fresh.Deadline != first.Deadline || fresh.HealthyAt != now ||
+		first.Previous != j.Expected || first.Serving != active || !first.Deadline.Equal(start.Add(10*time.Minute))), "wrong grant after restart: first=%+v refreshed=%+v err=%v", first, fresh, err)
 	if _, err := restarted.ProjectNodeWorkerDrain(ctx, f, start); err == nil {
 		t.Fatal("older health overwrote a fresh witness")
 	}
 	status, err := restarted.ReadNodeWorkerStatus(ctx, j.Recipient.Group, j.Digest)
-	if err != nil || status.Phase != "claimed" || status.Result == nil || status.FrontDrain != nil {
-		t.Fatalf("verified cutover was conflated with completed drain: %+v, %v", status, err)
-	}
+	testkit.Requiref(t, !(err != nil || status.Phase != "claimed" || status.Result == nil || status.FrontDrain != nil), "verified cutover was conflated with completed drain: %+v, %v", status, err)
 	for _, invalid := range []edgegroupfront.WorkerDrainGrant{
 		{Serving: fresh.Serving, FrontUID: "another-front", Deadline: fresh.Deadline},
 		{Serving: fresh.Serving, FrontUID: fresh.FrontUID, Deadline: fresh.Deadline.Add(time.Second)},
@@ -88,8 +85,6 @@ func TestNodeWorkerGrantRequiresVerifiedProbeAndKeepsDeadlineAcrossRestart(t *te
 	}
 	mustNoErr(t, restarted.FinalizeNodeWorker(ctx, f))
 	status, err = restarted.ReadNodeWorkerStatus(ctx, j.Recipient.Group, j.Digest)
-	if err != nil || status.Phase != "archived" || status.FrontDrain == nil ||
-		status.FrontDrain.Forced != 2 || !status.FrontDrain.ObservedAt.Equal(fresh.Deadline) {
-		t.Fatalf("drain evidence was lost or rewritten after archival: %+v, %v", status, err)
-	}
+	testkit.Requiref(t, !(err != nil || status.Phase != "archived" || status.FrontDrain == nil ||
+		status.FrontDrain.Forced != 2 || !status.FrontDrain.ObservedAt.Equal(fresh.Deadline)), "drain evidence was lost or rewritten after archival: %+v, %v", status, err)
 }

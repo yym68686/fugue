@@ -2,6 +2,7 @@ package api
 
 import (
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"testing"
 )
 
@@ -18,9 +19,7 @@ func TestImageCacheOrphanDigestClaimRevalidatesEveryDigest(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reason := imageCacheOrphanDigestRefusal(map[string]string{"unreferenced_blob_digests": tc.raw}, plan)
-			if (reason == "") != tc.allowed {
-				t.Fatalf("claim allowed=%v, reason=%q", tc.allowed, reason)
-			}
+			testkit.Requiref(t, (reason == "") == tc.allowed, "claim allowed=%v, reason=%q", tc.allowed, reason)
 		})
 	}
 }

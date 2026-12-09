@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func boundPassingConsumer(set model.PlatformExpectedConsumerSet, expected model.PlatformExpectedConsumer, now time.Time) model.PlatformConsumerInstance {
@@ -75,9 +76,7 @@ func TestCanarySubsetNeverPassesCompleteTrafficConvergence(t *testing.T) {
 		consumers = append(consumers, boundPassingConsumer(set, c, now))
 	}
 	status := EvaluateConsumerConvergence(set, consumers, now, binding)
-	if status.Pass || status.RequiredExpected != 2 || status.RequiredPassing != 1 {
-		t.Fatal("partial canary passed complete topology", status)
-	}
+	testkit.Require(t, !(status.Pass || status.RequiredExpected != 2 || status.RequiredPassing != 1), "partial canary passed complete topology", status)
 	binding.CanaryEdgeGroups = append(binding.CanaryEdgeGroups, "edge-group-b")
 	if status := EvaluateConsumerConvergence(set, consumers, now, binding); !status.Pass {
 		t.Fatal("complete signed cohort rejected", status)
@@ -102,14 +101,10 @@ func TestMatchingFailedConsumerProbeIsNotMissingOrMismatchedEvidence(t *testing.
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := EvaluateConsumerConvergence(set, tc.observed, tc.at, binding)
-			if s.Pass || MatchingFailedConsumerProbe(set, binding, s.Assessments[0]) != tc.failed {
-				t.Fatal(s)
-			}
+			testkit.Require(t, !(s.Pass || MatchingFailedConsumerProbe(set, binding, s.Assessments[0]) != tc.failed), s)
 		})
 	}
 	c.FencingToken--
 	s := EvaluateConsumerConvergence(set, []model.PlatformConsumerInstance{c}, now, binding)
-	if s.Pass || MatchingFailedConsumerProbe(set, binding, s.Assessments[0]) {
-		t.Fatal("wrong-fence receipt was classified as actual probe failure")
-	}
+	testkit.Require(t, !(s.Pass || MatchingFailedConsumerProbe(set, binding, s.Assessments[0])), "wrong-fence receipt was classified as actual probe failure")
 }

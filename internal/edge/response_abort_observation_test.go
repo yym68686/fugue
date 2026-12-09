@@ -17,6 +17,7 @@ import (
 
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 type abortObservationBody struct {
@@ -71,9 +72,7 @@ func TestProxyPreservesObservationWhenResponseCopyAborts(t *testing.T) {
 			service.proxyBase = roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				calls++
 				payload, err := io.ReadAll(req.Body)
-				if err != nil || string(payload) != "request" {
-					t.Errorf("request changed: %q %v", payload, err)
-				}
+				testkit.Checkf(t, !(err != nil || string(payload) != "request"), "request changed: %q %v", payload, err)
 				return &http.Response{StatusCode: http.StatusCreated, Header: make(http.Header), Body: body, ContentLength: 50, Request: req}, nil
 			})
 			ctx, cancel := context.WithCancel(context.WithValue(context.Background(), http.ServerContextKey, &http.Server{}))
@@ -96,15 +95,9 @@ func TestProxyPreservesObservationWhenResponseCopyAborts(t *testing.T) {
 				defer func() { panicked = recover() }()
 				service.ProxyHandler().ServeHTTP(writer, req)
 			}()
-			if panicked != http.ErrAbortHandler {
-				t.Fatalf("must preserve net/http abort: %v", panicked)
-			}
-			if calls != 1 || !body.closed {
-				t.Fatalf("request replayed or origin body leaked: calls=%d closed=%t", calls, body.closed)
-			}
-			if recorder.Code != http.StatusCreated {
-				t.Fatalf("committed status changed: %d", recorder.Code)
-			}
+			testkit.Requiref(t, panicked == http.ErrAbortHandler, "must preserve net/http abort: %v", panicked)
+			testkit.Requiref(t, !(calls != 1 || !body.closed), "request replayed or origin body leaked: calls=%d closed=%t", calls, body.closed)
+			testkit.Requiref(t, recorder.Code == http.StatusCreated, "committed status changed: %d", recorder.Code)
 			var facts []map[string]any
 			for _, line := range strings.Split(logs.String(), "\n") {
 				var fact map[string]any
@@ -122,21 +115,15 @@ func TestProxyPreservesObservationWhenResponseCopyAborts(t *testing.T) {
 			var summary map[string]any
 			mustNoErr(t, json.Unmarshal([]byte(fact["summary_json"].(string)), &summary))
 			if name == "downstream_canceled" {
-				if fact["error_type"] != "client_closed" || summary["client_canceled"] != true || summary["upstream_error"] == true || fact["platform_error_class"] != "" {
-					t.Errorf("downstream cancellation mislabeled: fact=%v summary=%v", fact, summary)
-				}
+				testkit.Checkf(t, !(fact["error_type"] != "client_closed" || summary["client_canceled"] != true || summary["upstream_error"] == true || fact["platform_error_class"] != ""), "downstream cancellation mislabeled: fact=%v summary=%v", fact, summary)
 			} else if originFailure {
-				if fact["error_type"] != "upstream_error" || summary["upstream_error"] != true || summary["origin_transport_error_kind"] != "unexpected_eof" || summary["origin_response_body_error_kind"] != "unexpected_eof" {
-					t.Errorf("origin truncation missing: fact=%v summary=%v", fact, summary)
-				}
+				testkit.Checkf(t, !(fact["error_type"] != "upstream_error" || summary["upstream_error"] != true || summary["origin_transport_error_kind"] != "unexpected_eof" || summary["origin_response_body_error_kind"] != "unexpected_eof"), "origin truncation missing: fact=%v summary=%v", fact, summary)
 			} else {
 				want := "timeout"
 				if name == "short_write" {
 					want = "short_write"
 				}
-				if fact["error_type"] != "response_write_error" || summary["response_write_error_kind"] != want || summary["upstream_error"] == true || summary["client_canceled"] == true || fact["platform_error_class"] != model.PlatformErrorClassEvidenceUnknown {
-					t.Errorf("downstream failure mislabeled: fact=%v summary=%v", fact, summary)
-				}
+				testkit.Checkf(t, !(fact["error_type"] != "response_write_error" || summary["response_write_error_kind"] != want || summary["upstream_error"] == true || summary["client_canceled"] == true || fact["platform_error_class"] != model.PlatformErrorClassEvidenceUnknown), "downstream failure mislabeled: fact=%v summary=%v", fact, summary)
 			}
 		})
 	}
@@ -148,12 +135,8 @@ func TestObservationWriterCountsAcceptedBytesOnShortWrite(t *testing.T) {
 	base := &abortObservationWriter{ResponseRecorder: httptest.NewRecorder(), cancel: cancel, err: io.ErrClosedPipe}
 	w := newEdgeProxyObservationResponseWriter(base, time.Now(), &edgeProxyObservation{})
 	n, err := w.Write([]byte("payload"))
-	if n != 2 || !errors.Is(err, io.ErrClosedPipe) || ctx.Err() == nil {
-		t.Fatal("fixture did not short-write")
-	}
-	if w.bytesWritten != 2 {
-		t.Fatalf("counted requested bytes instead of accepted bytes: %d", w.bytesWritten)
-	}
+	testkit.Require(t, !(n != 2 || !errors.Is(err, io.ErrClosedPipe) || ctx.Err() == nil), "fixture did not short-write")
+	testkit.Requiref(t, w.bytesWritten == 2, "counted requested bytes instead of accepted bytes: %d", w.bytesWritten)
 }
 
 func TestResponseBodyDiagnosticsPreserveErrorsAndHideDetails(t *testing.T) {
@@ -163,29 +146,19 @@ func TestResponseBodyDiagnosticsPreserveErrorsAndHideDetails(t *testing.T) {
 			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: &abortObservationBody{body: "body", err: err}, Request: req}, nil
 		})}
 		resp, roundTripErr := transport.RoundTrip(httptest.NewRequest(http.MethodGet, "http://origin.example.invalid", nil))
-		if roundTripErr != nil {
-			t.Fatal(roundTripErr)
-		}
+		testkit.Require(t, roundTripErr == nil, roundTripErr)
 		body, readErr := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
-		if string(body) != "body" {
-			t.Fatal("response data changed")
-		}
+		testkit.Require(t, string(body) == "body", "response data changed")
 		snapshot := observed.originTraceSnapshot()
 		if err == io.EOF {
-			if readErr != nil || snapshot.OriginResponseBodyErrorKind != "" || snapshot.UpstreamError != "" {
-				t.Fatalf("EOF treated as failure: %+v", snapshot)
-			}
+			testkit.Requiref(t, !(readErr != nil || snapshot.OriginResponseBodyErrorKind != "" || snapshot.UpstreamError != ""), "EOF treated as failure: %+v", snapshot)
 		} else if readErr != err || snapshot.OriginResponseBodyErrorKind != "unexpected_eof" {
 			t.Fatalf("error altered or lost: %v %+v", readErr, snapshot)
 		}
 		encoded, marshalErr := json.Marshal(edgeProxyObservationRequestFactFields(snapshot, config.EdgeConfig{}, ""))
-		if marshalErr != nil {
-			t.Fatal(marshalErr)
-		}
-		if strings.Contains(string(encoded), "private-response-detail") || strings.Contains(snapshot.UpstreamError, "private-response-detail") {
-			t.Fatal("raw response error leaked")
-		}
+		testkit.Require(t, marshalErr == nil, marshalErr)
+		testkit.Require(t, !(strings.Contains(string(encoded), "private-response-detail") || strings.Contains(snapshot.UpstreamError, "private-response-detail")), "raw response error leaked")
 	}
 }
 
@@ -199,18 +172,12 @@ func TestIncompleteResponseCannotPassCacheOrStreamOutcome(t *testing.T) {
 	} {
 		w := newEdgeProxyObservationResponseWriter(httptest.NewRecorder(), time.Now(), &observed)
 		w.WriteHeader(http.StatusOK)
-		if service.edgeCacheShouldStore(decision, w) {
-			t.Errorf("incomplete response accepted for cache: %+v", observed)
-		}
-		if edgeProxyObservationResult(observed) == "success" {
-			t.Errorf("incomplete stream counted successful: %+v", observed)
-		}
+		testkit.Checkf(t, !service.edgeCacheShouldStore(decision, w), "incomplete response accepted for cache: %+v", observed)
+		testkit.Checkf(t, edgeProxyObservationResult(observed) != "success", "incomplete stream counted successful: %+v", observed)
 	}
 	w := newEdgeProxyObservationResponseWriter(httptest.NewRecorder(), time.Now(), &edgeProxyObservation{})
 	w.WriteHeader(http.StatusOK)
-	if !service.edgeCacheShouldStore(decision, w) {
-		t.Fatal("ordinary successful cache response changed")
-	}
+	testkit.Require(t, service.edgeCacheShouldStore(decision, w), "ordinary successful cache response changed")
 }
 
 func TestRealProxyAbortsTruncatedResponseWithoutReplay(t *testing.T) {
@@ -256,12 +223,8 @@ func TestRealProxyAbortsTruncatedResponseWithoutReplay(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("proxy handler did not terminate")
 	}
-	if resp.StatusCode != http.StatusAccepted || string(data) != "partial" || !errors.Is(readErr, io.ErrUnexpectedEOF) {
-		t.Fatalf("abort semantics changed: code=%d body=%q err=%v", resp.StatusCode, data, readErr)
-	}
-	if originCalls.Load() != 1 {
-		t.Fatal("POST was replayed")
-	}
+	testkit.Requiref(t, !(resp.StatusCode != http.StatusAccepted || string(data) != "partial" || !errors.Is(readErr, io.ErrUnexpectedEOF)), "abort semantics changed: code=%d body=%q err=%v", resp.StatusCode, data, readErr)
+	testkit.Require(t, originCalls.Load() == 1, "POST was replayed")
 	for _, want := range []string{`"status_code":202`, `"bytes_out":7`, `"error_type":"upstream_error"`, `origin_transport_error_kind=unexpected_eof`} {
 		if !strings.Contains(logs.String(), want) {
 			t.Errorf("missing %s: %s", want, logs.String())

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"testing"
 	"time"
 )
@@ -17,15 +18,11 @@ func TestTUILiveSamplesRetainKubeletTimeAcrossCachedReads(t *testing.T) {
 	}})
 	first := server.appLiveResourceTimeseries(context.Background(), app)
 	second := server.appLiveResourceTimeseries(context.Background(), app)
-	if len(first) != 3 || len(second) != 3 {
-		t.Fatalf("missing live samples: %v %v", first, second)
-	}
+	testkit.Requiref(t, !(len(first) != 3 || len(second) != 3), "missing live samples: %v %v", first, second)
 	for i := range first {
 		a := first[i]["points"].([]map[string]any)[0]
 		b := second[i]["points"].([]map[string]any)[0]
-		if a["observed_at"] != at.Format(time.RFC3339) || a["observed_at"] != b["observed_at"] {
-			t.Fatal("cached read invented observation time")
-		}
+		testkit.Require(t, !(a["observed_at"] != at.Format(time.RFC3339) || a["observed_at"] != b["observed_at"]), "cached read invented observation time")
 	}
 }
 

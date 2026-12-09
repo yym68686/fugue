@@ -2,6 +2,7 @@ package inventory
 
 import (
 	"bytes"
+	"fugue/internal/testkit"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -15,14 +16,10 @@ import (
 
 func TestLocalPVInventoryDoesNotImportComposition(t *testing.T) {
 	deps, err := exec.Command("go", "list", "-deps", ".").CombinedOutput()
-	if err != nil {
-		t.Fatalf("list dependencies: %v\n%s", err, deps)
-	}
+	testkit.NoErrf(t, err, "list dependencies: %v\n%s", err, deps)
 	for _, dependency := range strings.Fields(string(deps)) {
 		for _, root := range []string{"fugue/internal/api", "fugue/internal/controller", "fugue/internal/store"} {
-			if dependency == root || strings.HasPrefix(dependency, root+"/") {
-				t.Errorf("LocalPV inventory domain imports %s", dependency)
-			}
+			testkit.Checkf(t, !(dependency == root || strings.HasPrefix(dependency, root+"/")), "LocalPV inventory domain imports %s", dependency)
 		}
 	}
 }
@@ -57,16 +54,12 @@ func TestLocalPVInventoryWritesStayOnTheirDomainPorts(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if bytes.Contains(bytes.ToLower(content), []byte("fugue_localpv_inventories")) &&
+			testkit.Checkf(t, !(bytes.Contains(bytes.ToLower(content), []byte("fugue_localpv_inventories")) &&
 				relative != "internal/store/postgres.go" &&
 				relative != "internal/schemamigrate/image_retirement.go" &&
-				relative != "internal/store/internal/localpvinventory/postgres.go" {
-				t.Errorf("%s: only the LocalPV repository and its existing schema migrations may use the snapshot table", relative)
-			}
-			if bytes.Contains(content, []byte(`"fugue/internal/store/internal/localpvinventory"`)) &&
-				relative != "internal/store/localpv_inventory.go" {
-				t.Errorf("%s: only the Store LocalPV adapter may open the inventory repository", relative)
-			}
+				relative != "internal/store/internal/localpvinventory/postgres.go"), "%s: only the LocalPV repository and its existing schema migrations may use the snapshot table", relative)
+			testkit.Checkf(t, !(bytes.Contains(content, []byte(`"fugue/internal/store/internal/localpvinventory"`)) &&
+				relative != "internal/store/localpv_inventory.go"), "%s: only the Store LocalPV adapter may open the inventory repository", relative)
 			if !bytes.Contains(content, []byte("EnqueueLocalPVInventory")) && !bytes.Contains(content, []byte("LocalPVInventoryReporter")) {
 				return nil
 			}

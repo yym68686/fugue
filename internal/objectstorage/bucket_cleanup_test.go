@@ -10,14 +10,13 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestEmptyBucketBatchIsBoundedAndResumable(t *testing.T) {
 	objects, uploads, deletes, aborts := 9, 1, 0, 0
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/target-bucket" && r.URL.Path != "/target-bucket/pending" {
-			t.Fatalf("wrong target %s", r.URL)
-		}
+		testkit.Requiref(t, !(r.URL.Path != "/target-bucket" && r.URL.Path != "/target-bucket/pending"), "wrong target %s", r.URL)
 		w.Header().Set("Content-Type", "application/xml")
 		switch {
 		case r.Method == "GET" && r.URL.Query().Get("list-type") == "2":
@@ -59,17 +58,11 @@ func TestEmptyBucketBatchIsBoundedAndResumable(t *testing.T) {
 	defer fake.Close()
 	b := model.DataBackend{Bucket: "target-bucket", Endpoint: fake.URL, Region: "auto", Credentials: model.DataBackendCredentials{AccessKeyID: "synthetic-key", SecretAccessKey: "synthetic-secret"}}
 	first, err := EmptyBucketBatch(context.Background(), b)
-	if err != nil || first.Empty || first.DeletedObjects != 8 || aborts != 0 {
-		t.Fatalf("first batch %+v err=%v", first, err)
-	}
+	testkit.Requiref(t, !(err != nil || first.Empty || first.DeletedObjects != 8 || aborts != 0), "first batch %+v err=%v", first, err)
 	second, err := EmptyBucketBatch(context.Background(), b)
-	if err != nil || second.Empty || second.DeletedObjects != 1 || second.AbortedMultipartUploads != 1 {
-		t.Fatalf("second batch %+v err=%v", second, err)
-	}
+	testkit.Requiref(t, !(err != nil || second.Empty || second.DeletedObjects != 1 || second.AbortedMultipartUploads != 1), "second batch %+v err=%v", second, err)
 	last, err := EmptyBucketBatch(context.Background(), b)
-	if err != nil || !last.Empty || deletes != 9 || aborts != 1 {
-		t.Fatalf("last batch %+v err=%v", last, err)
-	}
+	testkit.Requiref(t, !(err != nil || !last.Empty || deletes != 9 || aborts != 1), "last batch %+v err=%v", last, err)
 }
 
 func TestEmptyBucketBatchRejectsPerObjectErrorsAndSanitizes(t *testing.T) {
@@ -84,9 +77,7 @@ func TestEmptyBucketBatchRejectsPerObjectErrorsAndSanitizes(t *testing.T) {
 	defer fake.Close()
 	b := model.DataBackend{Bucket: "target", Endpoint: fake.URL, Credentials: model.DataBackendCredentials{AccessKeyID: "synthetic", SecretAccessKey: "synthetic"}}
 	out, err := EmptyBucketBatch(context.Background(), b)
-	if err == nil || out.Empty || out.DeletedObjects != 0 || strings.Contains(err.Error(), "private") {
-		t.Fatalf("unsafe error out=%+v err=%v", out, err)
-	}
+	testkit.Requiref(t, !(err == nil || out.Empty || out.DeletedObjects != 0 || strings.Contains(err.Error(), "private")), "unsafe error out=%+v err=%v", out, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if out, err := EmptyBucketBatch(ctx, b); err == nil || out.Empty {
@@ -114,9 +105,7 @@ func TestEmptyBucketBatchWaitsForScopedCredentialPropagation(t *testing.T) {
 	defer fake.Close()
 	b := model.DataBackend{Bucket: "target", Endpoint: fake.URL, Credentials: model.DataBackendCredentials{AccessKeyID: "synthetic", SecretAccessKey: "synthetic"}}
 	out, err := EmptyBucketBatch(context.Background(), b)
-	if err != nil || !out.Empty || listCalls != 4 {
-		t.Fatalf("credential propagation was not retried: calls=%d out=%+v err=%v", listCalls, out, err)
-	}
+	testkit.Requiref(t, !(err != nil || !out.Empty || listCalls != 4), "credential propagation was not retried: calls=%d out=%+v err=%v", listCalls, out, err)
 }
 
 func TestEmptyB2BucketDeletesExactVersionsAndMarkers(t *testing.T) {
@@ -124,9 +113,7 @@ func TestEmptyB2BucketDeletesExactVersionsAndMarkers(t *testing.T) {
 		t.Run(fmt.Sprint("missing-version=", invalid), func(t *testing.T) {
 			deleted := false
 			fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != "/target" {
-					t.Error("wrong bucket")
-				}
+				testkit.Check(t, r.URL.Path == "/target", "wrong bucket")
 				w.Header().Set("Content-Type", "application/xml")
 				switch {
 				case r.Method == "GET" && r.URL.Query().Has("versions"):
@@ -164,9 +151,7 @@ func TestEmptyB2BucketDeletesExactVersionsAndMarkers(t *testing.T) {
 			backend := model.DataBackend{Provider: model.DataBackendProviderBackblazeB2, Bucket: "target", Endpoint: fake.URL, Region: "us-west-004", Credentials: model.DataBackendCredentials{AccessKeyID: "synthetic", SecretAccessKey: "synthetic"}}
 			out, err := EmptyBucketBatch(context.Background(), backend)
 			if invalid {
-				if err == nil || out.Empty || deleted {
-					t.Fatalf("invalid version did not fail safely: %+v %v", out, err)
-				}
+				testkit.Requiref(t, !(err == nil || out.Empty || deleted), "invalid version did not fail safely: %+v %v", out, err)
 			} else if err != nil || !out.Empty || out.DeletedObjects != 2 {
 				t.Fatalf("versioned deletion failed: %+v %v", out, err)
 			}

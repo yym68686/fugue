@@ -13,6 +13,7 @@ import (
 
 	"fugue/internal/platformconfig"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -87,9 +88,7 @@ func TestExistingCompilerInputVerifiesStoredBytesWithoutReturningBody(t *testing
 				mock.ExpectRollback()
 			}
 			err = state.EnsurePlatformCompilerInput(snapshot, digest)
-			if (err == nil) != (scenario == "valid") {
-				t.Fatalf("scenario=%s err=%v", scenario, err)
-			}
+			testkit.Requiref(t, (err == nil) == (scenario == "valid"), "scenario=%s err=%v", scenario, err)
 			mustNoErr(t, mock.ExpectationsWereMet())
 		})
 	}
@@ -134,40 +133,26 @@ func TestChunkedCompilerInputRechecksExistingBytes(t *testing.T) {
 func BenchmarkCompilerInputStoredVerification(b *testing.B) {
 	state := boundedContentTestStore(b)
 	snapshot, digest := chunkedInputFixture(b)
-	if err := state.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
-		b.Fatal(err)
-	}
+	testkit.NoErr(b, state.EnsurePlatformCompilerInput(snapshot, digest))
 	b.Cleanup(func() { state.db.Exec(`DELETE FROM fugue_platform_input_manifests WHERE content_hash=$1`, digest) })
 	ctx := context.Background()
 	m, err := readInputManifest(ctx, state.db, digest)
-	if err != nil {
-		b.Fatal(err)
-	}
+	testkit.NoErr(b, err)
 	w := &inputChunkWriter{digest: digest, hash: sha256.New(), chunk: make([]byte, 0, m.ChunkSize)}
-	if err := platformconfig.WriteRuntimeSnapshot(w, snapshot); err != nil {
-		b.Fatal(err)
-	}
-	if err := w.flush(); err != nil {
-		b.Fatal(err)
-	}
+	testkit.NoErr(b, platformconfig.WriteRuntimeSnapshot(w, snapshot))
+	testkit.NoErr(b, w.flush())
 	for _, mode := range []string{"full_body", "actual_hashes"} {
 		b.Run(mode, func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
 				if mode == "actual_hashes" {
-					if err := verifyInputChunkHashes(ctx, state.db, m, w.expected); err != nil {
-						b.Fatal(err)
-					}
+					testkit.NoErr(b, verifyInputChunkHashes(ctx, state.db, m, w.expected))
 				} else {
 					r, err := openInputChunks(ctx, state.db, m)
-					if err != nil {
-						b.Fatal(err)
-					}
+					testkit.NoErr(b, err)
 					_, err = io.Copy(io.Discard, r)
 					r.rows.Close()
-					if err != nil {
-						b.Fatal(err)
-					}
+					testkit.NoErr(b, err)
 				}
 			}
 			payload := m.Size + int64(m.Count*(4+71))
@@ -215,9 +200,7 @@ func TestCompilerInputSmallChunkManifestRetainsBoundedReadback(t *testing.T) {
 				mock.ExpectCommit()
 			}
 			err = state.EnsurePlatformCompilerInput(snapshot, digest)
-			if (err != nil) != corrupt {
-				t.Fatalf("corrupt=%v err=%v", corrupt, err)
-			}
+			testkit.Requiref(t, (err != nil) == corrupt, "corrupt=%v err=%v", corrupt, err)
 			mustNoErr(t, mock.ExpectationsWereMet())
 		})
 	}

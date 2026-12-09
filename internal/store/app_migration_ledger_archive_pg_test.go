@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -19,15 +20,11 @@ func TestPostgresMigrationLedgerArchiveHasNoParentForeignKey(t *testing.T) {
 			continue
 		}
 		found = true
-		if containsAllStoreStrings(statement, "REFERENCES fugue_apps") ||
+		testkit.Requiref(t, !(containsAllStoreStrings(statement, "REFERENCES fugue_apps") ||
 			containsAllStoreStrings(statement, "REFERENCES fugue_operations") ||
-			containsAllStoreStrings(statement, "REFERENCES fugue_tenants") {
-			t.Fatalf("migration archive must not cascade with product parents: %s", statement)
-		}
+			containsAllStoreStrings(statement, "REFERENCES fugue_tenants")), "migration archive must not cascade with product parents: %s", statement)
 	}
-	if !found {
-		t.Fatal("migration ledger archive schema statement is missing")
-	}
+	testkit.Require(t, found, "migration ledger archive schema statement is missing")
 }
 
 func TestPostgresRecordsMigrationLedgerArchiveBeforeRetentionPrune(t *testing.T) {
@@ -80,9 +77,7 @@ func TestPostgresLatestMigrationLedgerArchiveIsBoundedPerOperation(t *testing.T)
 	got, err := s.pgLatestAppMigrationLedgerArchiveByOperation()
 	mustNoErr(t, err)
 	archive, ok := got[ledger.OperationID]
-	if !ok || archive.ledger.ID != ledger.ID || !archive.createdAt.Equal(createdAt) {
-		t.Fatalf("unexpected bounded archive result: %+v", got)
-	}
+	testkit.Requiref(t, !(!ok || archive.ledger.ID != ledger.ID || !archive.createdAt.Equal(createdAt)), "unexpected bounded archive result: %+v", got)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
@@ -100,11 +95,9 @@ func TestPostgresLatestMigrationLedgerArchiveFailsClosedOnMalformedPayload(t *te
 	got, err := s.pgLatestAppMigrationLedgerArchiveByOperation()
 	mustNoErr(t, err)
 	archive, ok := got["op-malformed"]
-	if !ok || archive.ledger.AppID != "app-malformed" ||
+	testkit.Requiref(t, !(!ok || archive.ledger.AppID != "app-malformed" ||
 		archive.ledger.CutoverStatus != model.AppMigrationCutoverBlocked ||
-		!archive.ledger.OldArtifactsProtected {
-		t.Fatalf("malformed archive did not fail closed: %+v", got)
-	}
+		!archive.ledger.OldArtifactsProtected), "malformed archive did not fail closed: %+v", got)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
@@ -126,9 +119,7 @@ func TestPostgresLatestMigrationLedgerForOperationUsesBoundedNewestFirstQuery(t 
 			AddRow(payload, collectedAt))
 	s := &Store{db: db, databaseURL: "postgres://test"}
 	got, found, err := s.LatestAppMigrationLedger(ledger.OperationID)
-	if err != nil || !found || got.ID != ledger.ID {
-		t.Fatalf("bounded latest migration ledger: found=%v ledger=%+v err=%v", found, got, err)
-	}
+	testkit.Requiref(t, !(err != nil || !found || got.ID != ledger.ID), "bounded latest migration ledger: found=%v ledger=%+v err=%v", found, got, err)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 

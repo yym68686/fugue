@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -25,9 +26,7 @@ func TestFormatKubeTimestampUsesMicrosecondPrecision(t *testing.T) {
 
 	formatted := formatKubeTimestamp(value)
 	expected := "2026-03-24T12:34:56.123456Z"
-	if formatted != expected {
-		t.Fatalf("expected %q, got %q", expected, formatted)
-	}
+	testkit.Requiref(t, formatted == expected, "expected %q, got %q", expected, formatted)
 
 	parsed, err := time.Parse("2006-01-02T15:04:05.000000Z07:00", formatted)
 	mustNoErr(t, err)
@@ -54,9 +53,7 @@ func TestKubePodUnmarshalCapturesEvictionIdentityWithoutChangingFixtureShape(t *
 	}`), &pod); err != nil {
 		t.Fatalf("unmarshal pod: %v", err)
 	}
-	if pod.Metadata.Name != "app-demo-rs-abc" || pod.ObservedUID != "pod-uid" || pod.ObservedStartTime.IsZero() {
-		t.Fatalf("expected pod identity and start time, got %+v", pod)
-	}
+	testkit.Requiref(t, !(pod.Metadata.Name != "app-demo-rs-abc" || pod.ObservedUID != "pod-uid" || pod.ObservedStartTime.IsZero()), "expected pod identity and start time, got %+v", pod)
 	if len(pod.ObservedOwnerReferences) != 1 || pod.ObservedOwnerReferences[0].Kind != "ReplicaSet" || !pod.ObservedOwnerReferences[0].Controller {
 		t.Fatalf("expected ReplicaSet owner identity, got %+v", pod.ObservedOwnerReferences)
 	}
@@ -67,12 +64,8 @@ func TestKubePodUnmarshalCapturesEvictionIdentityWithoutChangingFixtureShape(t *
 
 func TestGetPodIPReadsStatusPodIP(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
-			t.Fatalf("unexpected request method %s", r.Method)
-		}
-		if r.URL.Path != "/api/v1/namespaces/tenant-a/pods/target" {
-			t.Fatalf("unexpected request path %s", r.URL.Path)
-		}
+		testkit.Requiref(t, r.Method == http.MethodGet, "unexpected request method %s", r.Method)
+		testkit.Requiref(t, r.URL.Path == "/api/v1/namespaces/tenant-a/pods/target", "unexpected request path %s", r.URL.Path)
 		_, _ = w.Write([]byte(`{"status":{"podIP":"10.42.6.74"}}`))
 	}))
 	defer server.Close()
@@ -85,24 +78,16 @@ func TestGetPodIPReadsStatusPodIP(t *testing.T) {
 	}
 	ip, found, err := client.getPodIP(context.Background(), "tenant-a", "target")
 	mustNoErr(t, err)
-	if !found {
-		t.Fatal("expected pod to be found")
-	}
-	if ip != "10.42.6.74" {
-		t.Fatalf("expected target pod IP, got %q", ip)
-	}
+	testkit.Require(t, found, "expected pod to be found")
+	testkit.Requiref(t, ip == "10.42.6.74", "expected target pod IP, got %q", ip)
 }
 
 func TestPatchManagedAppStatusIncludesZeroReplicaCounts(t *testing.T) {
 	t.Parallel()
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPatch {
-			t.Fatalf("unexpected request method %s", r.Method)
-		}
-		if r.URL.Path != "/apis/fugue.pro/v1alpha1/namespaces/tenant-a/managedapps/app-demo/status" {
-			t.Fatalf("unexpected request path %s", r.URL.Path)
-		}
+		testkit.Requiref(t, r.Method == http.MethodPatch, "unexpected request method %s", r.Method)
+		testkit.Requiref(t, r.URL.Path == "/apis/fugue.pro/v1alpha1/namespaces/tenant-a/managedapps/app-demo/status", "unexpected request path %s", r.URL.Path)
 		if got := r.Header.Get("Content-Type"); got != "application/merge-patch+json" {
 			t.Fatalf("unexpected content type %q", got)
 		}
@@ -115,12 +100,8 @@ func TestPatchManagedAppStatusIncludesZeroReplicaCounts(t *testing.T) {
 		}
 		for _, field := range []string{"readyReplicas", "desiredReplicas"} {
 			value, found := status[field]
-			if !found {
-				t.Fatalf("expected zero-valued %s to be present in merge patch: %#v", field, status)
-			}
-			if value != float64(0) {
-				t.Fatalf("expected %s=0, got %#v", field, value)
-			}
+			testkit.Requiref(t, found, "expected zero-valued %s to be present in merge patch: %#v", field, status)
+			testkit.Requiref(t, value == float64(0), "expected %s=0, got %#v", field, value)
 		}
 		for _, field := range []string{
 			"currentReleaseKey",
@@ -130,21 +111,13 @@ func TestPatchManagedAppStatusIncludesZeroReplicaCounts(t *testing.T) {
 			"pendingReleaseStartedAt",
 		} {
 			value, found := status[field]
-			if !found {
-				t.Fatalf("expected empty %s to be present in merge patch: %#v", field, status)
-			}
-			if value != "" {
-				t.Fatalf("expected %s to be empty, got %#v", field, value)
-			}
+			testkit.Requiref(t, found, "expected empty %s to be present in merge patch: %#v", field, status)
+			testkit.Requiref(t, value == "", "expected %s to be empty, got %#v", field, value)
 		}
 		for _, field := range []string{"backingServices", "conditions"} {
 			value, found := status[field]
-			if !found {
-				t.Fatalf("expected nil %s to be present in merge patch: %#v", field, status)
-			}
-			if value != nil {
-				t.Fatalf("expected %s to be null, got %#v", field, value)
-			}
+			testkit.Requiref(t, found, "expected nil %s to be present in merge patch: %#v", field, status)
+			testkit.Requiref(t, value == nil, "expected %s to be null, got %#v", field, value)
 		}
 		_, _ = w.Write([]byte(`{}`))
 	}))
@@ -193,9 +166,7 @@ func TestManagedAppNoopApplyAndSpecReplaceAreSkipped(t *testing.T) {
 	client := &kubeClient{client: server.Client(), baseURL: server.URL, namespace: "tenant-demo"}
 	mustNoErr(t, client.applyObjects(context.Background(), []map[string]any{object}))
 	mustNoErr(t, client.replaceObjectSpec(context.Background(), object))
-	if getCount != 2 {
-		t.Fatalf("expected two read-before-write checks, got %d", getCount)
-	}
+	testkit.Requiref(t, getCount == 2, "expected two read-before-write checks, got %d", getCount)
 }
 
 func TestCloudNativePGWriteHoldDoesNotSkipManagedAppSpecChange(t *testing.T) {
@@ -235,9 +206,7 @@ func TestCloudNativePGWriteHoldDoesNotSkipManagedAppSpecChange(t *testing.T) {
 		desired,
 	)
 	mustNoErr(t, err)
-	if skip {
-		t.Fatal("CloudNativePG write hold must not suppress a ManagedApp spec change")
-	}
+	testkit.Require(t, !skip, "CloudNativePG write hold must not suppress a ManagedApp spec change")
 }
 
 func TestApplyObjectsAppliesSamePhaseConcurrently(t *testing.T) {
@@ -254,9 +223,7 @@ func TestApplyObjectsAppliesSamePhaseConcurrently(t *testing.T) {
 	defer closeRelease()
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPatch {
-			t.Fatalf("unexpected request method %s", r.Method)
-		}
+		testkit.Requiref(t, r.Method == http.MethodPatch, "unexpected request method %s", r.Method)
 		switch r.URL.Path {
 		case "/api/v1/namespaces/tenant-demo":
 			_, _ = w.Write([]byte(`{}`))
@@ -329,9 +296,7 @@ func TestApplyObjectClearsRollingUpdateWhenApplyingRecreate(t *testing.T) {
 
 	var payload map[string]any
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		if req.Method != http.MethodPatch || req.URL.Path != "/apis/apps/v1/namespaces/tenant-demo/deployments/app-demo" {
-			t.Fatalf("unexpected request %s %s", req.Method, req.URL.Path)
-		}
+		testkit.Requiref(t, !(req.Method != http.MethodPatch || req.URL.Path != "/apis/apps/v1/namespaces/tenant-demo/deployments/app-demo"), "unexpected request %s %s", req.Method, req.URL.Path)
 		if got := req.Header.Get("Content-Type"); got != "application/apply-patch+yaml" {
 			t.Fatalf("expected apply patch content type, got %q", got)
 		}
@@ -355,9 +320,7 @@ func TestApplyObjectClearsRollingUpdateWhenApplyingRecreate(t *testing.T) {
 	}
 	mustNoErr(t, client.applyObject(context.Background(), object, nil))
 	strategy, ok := payload["spec"].(map[string]any)["strategy"].(map[string]any)
-	if !ok {
-		t.Fatalf("expected strategy in apply payload: %#v", payload)
-	}
+	testkit.Requiref(t, ok, "expected strategy in apply payload: %#v", payload)
 	if value, exists := strategy["rollingUpdate"]; !exists || value != nil {
 		t.Fatalf("Recreate apply must explicitly clear rollingUpdate, got %#v", strategy)
 	}
@@ -369,9 +332,7 @@ func TestApplyObjectsAppliesRoleBeforeRoleBinding(t *testing.T) {
 	roleApplied := false
 	var requests []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPatch {
-			t.Fatalf("unexpected request method %s", r.Method)
-		}
+		testkit.Requiref(t, r.Method == http.MethodPatch, "unexpected request method %s", r.Method)
 		requests = append(requests, r.URL.Path)
 		switch r.URL.Path {
 		case "/apis/rbac.authorization.k8s.io/v1/namespaces/tenant-demo/roles/app-demo-drain-events":
@@ -431,9 +392,7 @@ func TestApplyObjectsAppliesRoleBeforeRoleBinding(t *testing.T) {
 		"/apis/rbac.authorization.k8s.io/v1/namespaces/tenant-demo/roles/app-demo-drain-events",
 		"/apis/rbac.authorization.k8s.io/v1/namespaces/tenant-demo/rolebindings/app-demo-drain-events",
 	}
-	if strings.Join(requests, "\n") != strings.Join(expected, "\n") {
-		t.Fatalf("expected request sequence %v, got %v", expected, requests)
-	}
+	testkit.Requiref(t, strings.Join(requests, "\n") == strings.Join(expected, "\n"), "expected request sequence %v, got %v", expected, requests)
 }
 
 func TestReplaceObjectSpecsByKindUsesExactJSONPatch(t *testing.T) {
@@ -443,9 +402,7 @@ func TestReplaceObjectSpecsByKindUsesExactJSONPatch(t *testing.T) {
 	var requests []string
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		requests = append(requests, req.Method+" "+req.URL.Path)
-		if req.URL.Path != "/apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres" {
-			t.Fatalf("unexpected request path %s", req.URL.Path)
-		}
+		testkit.Requiref(t, req.URL.Path == "/apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres", "unexpected request path %s", req.URL.Path)
 		switch req.Method {
 		case http.MethodGet:
 			return &http.Response{
@@ -507,15 +464,9 @@ func TestReplaceObjectSpecsByKindUsesExactJSONPatch(t *testing.T) {
 		"GET /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres",
 		"PATCH /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres",
 	}
-	if strings.Join(requests, "\n") != strings.Join(expectedRequests, "\n") {
-		t.Fatalf("expected request sequence %v, got %v", expectedRequests, requests)
-	}
-	if len(patch) != 1 {
-		t.Fatalf("expected one patch operation, got %#v", patch)
-	}
-	if patch[0]["op"] != "replace" || patch[0]["path"] != "/spec" {
-		t.Fatalf("expected replace /spec patch, got %#v", patch)
-	}
+	testkit.Requiref(t, strings.Join(requests, "\n") == strings.Join(expectedRequests, "\n"), "expected request sequence %v, got %v", expectedRequests, requests)
+	testkit.Requiref(t, len(patch) == 1, "expected one patch operation, got %#v", patch)
+	testkit.Requiref(t, !(patch[0]["op"] != "replace" || patch[0]["path"] != "/spec"), "expected replace /spec patch, got %#v", patch)
 	value, ok := patch[0]["value"].(map[string]any)
 	if !ok {
 		t.Fatalf("expected spec map value, got %#v", patch[0]["value"])
@@ -534,9 +485,7 @@ func TestApplyObjectSkipsNoopCloudNativePGCluster(t *testing.T) {
 		if req.Method != http.MethodGet {
 			t.Fatalf("expected only GET request, got %s %s", req.Method, req.URL.Path)
 		}
-		if req.URL.Path != "/apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres" {
-			t.Fatalf("unexpected request path %s", req.URL.Path)
-		}
+		testkit.Requiref(t, req.URL.Path == "/apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres", "unexpected request path %s", req.URL.Path)
 		return &http.Response{
 			StatusCode: http.StatusOK,
 			Body: io.NopCloser(strings.NewReader(`{
@@ -625,9 +574,7 @@ func TestApplyObjectSkipsNoopCloudNativePGCluster(t *testing.T) {
 
 	mustNoErr(t, client.applyObject(context.Background(), obj, nil))
 	expected := []string{"GET /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres"}
-	if strings.Join(requests, "\n") != strings.Join(expected, "\n") {
-		t.Fatalf("expected request sequence %v, got %v", expected, requests)
-	}
+	testkit.Requiref(t, strings.Join(requests, "\n") == strings.Join(expected, "\n"), "expected request sequence %v, got %v", expected, requests)
 	if summary := client.writeStats.summary(); !strings.Contains(summary, "apply_skipped_noop[postgresql.cnpg.io/v1/Cluster]=1") {
 		t.Fatalf("expected no-op skip in write summary, got %q", summary)
 	}
@@ -722,9 +669,7 @@ func TestReplaceObjectSpecsByKindSkipsNoopCloudNativePGCluster(t *testing.T) {
 
 	mustNoErr(t, client.replaceObjectSpecsByKind(context.Background(), objects, "postgresql.cnpg.io/v1", "Cluster"))
 	expected := []string{"GET /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres"}
-	if strings.Join(requests, "\n") != strings.Join(expected, "\n") {
-		t.Fatalf("expected request sequence %v, got %v", expected, requests)
-	}
+	testkit.Requiref(t, strings.Join(requests, "\n") == strings.Join(expected, "\n"), "expected request sequence %v, got %v", expected, requests)
 	if summary := client.writeStats.summary(); !strings.Contains(summary, "replace_spec_skipped_noop[postgresql.cnpg.io/v1/Cluster]=1") {
 		t.Fatalf("expected no-op replace skip in write summary, got %q", summary)
 	}
@@ -771,9 +716,7 @@ func TestApplyObjectSkipsExistingCloudNativePGClusterWhenContextRequestsIt(t *te
 	ctx := withSkipExistingCloudNativePGWrites(context.Background())
 	mustNoErr(t, client.applyObject(ctx, obj, nil))
 	expected := []string{"GET /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres"}
-	if strings.Join(requests, "\n") != strings.Join(expected, "\n") {
-		t.Fatalf("expected request sequence %v, got %v", expected, requests)
-	}
+	testkit.Requiref(t, strings.Join(requests, "\n") == strings.Join(expected, "\n"), "expected request sequence %v, got %v", expected, requests)
 	if summary := client.writeStats.summary(); !strings.Contains(summary, "apply_skipped_existing[postgresql.cnpg.io/v1/Cluster]=1") {
 		t.Fatalf("expected existing skip in write summary, got %q", summary)
 	}
@@ -820,9 +763,7 @@ func TestReplaceObjectSpecsByKindSkipsExistingCloudNativePGClusterWhenContextReq
 	ctx := withSkipExistingCloudNativePGWrites(context.Background())
 	mustNoErr(t, client.replaceObjectSpecsByKind(ctx, objects, "postgresql.cnpg.io/v1", "Cluster"))
 	expected := []string{"GET /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres"}
-	if strings.Join(requests, "\n") != strings.Join(expected, "\n") {
-		t.Fatalf("expected request sequence %v, got %v", expected, requests)
-	}
+	testkit.Requiref(t, strings.Join(requests, "\n") == strings.Join(expected, "\n"), "expected request sequence %v, got %v", expected, requests)
 	if summary := client.writeStats.summary(); !strings.Contains(summary, "replace_spec_skipped_existing[postgresql.cnpg.io/v1/Cluster]=1") {
 		t.Fatalf("expected existing replace skip in write summary, got %q", summary)
 	}
@@ -835,9 +776,7 @@ func TestReconcileCloudNativePGManagedRolesPatchesExistingClusterWhenSpecWritesA
 	var patch map[string]any
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		requests = append(requests, req.Method+" "+req.URL.Path)
-		if req.URL.Path != "/apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres" {
-			t.Fatalf("unexpected request path %s", req.URL.Path)
-		}
+		testkit.Requiref(t, req.URL.Path == "/apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres", "unexpected request path %s", req.URL.Path)
 		switch req.Method {
 		case http.MethodGet:
 			return &http.Response{
@@ -914,16 +853,12 @@ func TestReconcileCloudNativePGManagedRolesPatchesExistingClusterWhenSpecWritesA
 		"GET /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres",
 		"PATCH /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres",
 	}
-	if strings.Join(requests, "\n") != strings.Join(expected, "\n") {
-		t.Fatalf("expected request sequence %v, got %v", expected, requests)
-	}
+	testkit.Requiref(t, strings.Join(requests, "\n") == strings.Join(expected, "\n"), "expected request sequence %v, got %v", expected, requests)
 
 	spec := patch["spec"].(map[string]any)
 	managed := spec["managed"].(map[string]any)
 	roles := managed["roles"].([]any)
-	if len(roles) != 2 {
-		t.Fatalf("expected two managed roles in patch, got %#v", roles)
-	}
+	testkit.Requiref(t, len(roles) == 2, "expected two managed roles in patch, got %#v", roles)
 	first := roles[0].(map[string]any)
 	if got := first["name"]; got != "reporting" {
 		t.Fatalf("expected unrelated role to be preserved first, got %#v", got)
@@ -1000,12 +935,8 @@ func TestReplaceObjectSpecsByKindDoesNotSkipRemovedOptionalCloudNativePGFields(t
 		"GET /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres",
 		"PATCH /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres",
 	}
-	if strings.Join(requests, "\n") != strings.Join(expectedRequests, "\n") {
-		t.Fatalf("expected request sequence %v, got %v", expectedRequests, requests)
-	}
-	if len(patch) != 1 {
-		t.Fatalf("expected one patch operation, got %#v", patch)
-	}
+	testkit.Requiref(t, strings.Join(requests, "\n") == strings.Join(expectedRequests, "\n"), "expected request sequence %v, got %v", expectedRequests, requests)
+	testkit.Requiref(t, len(patch) == 1, "expected one patch operation, got %#v", patch)
 	if spec, _ := patch[0]["value"].(map[string]any); spec["imageName"] != "postgres:18" {
 		t.Fatalf("unrelated spec update reset the defaulted database image: %#v", spec)
 	}
@@ -1059,9 +990,7 @@ func TestApplyObjectRetriesTransientKubernetesApplyFailure(t *testing.T) {
 		"PATCH /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres",
 		"PATCH /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres",
 	}
-	if len(requests) != len(expected) {
-		t.Fatalf("expected request sequence %v, got %v", expected, requests)
-	}
+	testkit.Requiref(t, len(requests) == len(expected), "expected request sequence %v, got %v", expected, requests)
 	for i, want := range expected {
 		if requests[i] != want {
 			t.Fatalf("expected request %d to be %q, got %q", i, want, requests[i])
@@ -1129,9 +1058,7 @@ func TestApplyObjectRecreatesDeploymentAfterImmutableSelectorError(t *testing.T)
 		"GET /apis/apps/v1/namespaces/tenant-demo/deployments/sample-api-demo",
 		"PATCH /apis/apps/v1/namespaces/tenant-demo/deployments/sample-api-demo",
 	}
-	if len(requests) != len(expected) {
-		t.Fatalf("expected request sequence %v, got %v", expected, requests)
-	}
+	testkit.Requiref(t, len(requests) == len(expected), "expected request sequence %v, got %v", expected, requests)
 	for i, want := range expected {
 		if requests[i] != want {
 			t.Fatalf("expected request %d to be %q, got %q", i, want, requests[i])
@@ -1145,9 +1072,7 @@ func TestApplyObjectRefusesDeploymentRecreateWhenZeroDowntimeIsRequired(t *testi
 	var requests []string
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		requests = append(requests, req.Method+" "+req.URL.Path)
-		if req.Method != http.MethodPatch || req.URL.Path != "/apis/apps/v1/namespaces/tenant-demo/deployments/sample-api-demo" {
-			t.Fatalf("unexpected request %s %s", req.Method, req.URL.Path)
-		}
+		testkit.Requiref(t, !(req.Method != http.MethodPatch || req.URL.Path != "/apis/apps/v1/namespaces/tenant-demo/deployments/sample-api-demo"), "unexpected request %s %s", req.Method, req.URL.Path)
 		return &http.Response{
 			StatusCode: http.StatusUnprocessableEntity,
 			Body:       io.NopCloser(strings.NewReader(`{"message":"Deployment.apps \"sample-api-demo\" is invalid: spec.selector: field is immutable"}`)),
@@ -1173,12 +1098,8 @@ func TestApplyObjectRefusesDeploymentRecreateWhenZeroDowntimeIsRequired(t *testi
 	}
 
 	err := client.applyObject(context.Background(), obj, nil)
-	if err == nil || !strings.Contains(err.Error(), "refusing deployment delete/recreate") {
-		t.Fatalf("expected zero-downtime recreate refusal, got %v", err)
-	}
-	if len(requests) != 1 {
-		t.Fatalf("expected no destructive follow-up requests, got %v", requests)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "refusing deployment delete/recreate")), "expected zero-downtime recreate refusal, got %v", err)
+	testkit.Requiref(t, len(requests) == 1, "expected no destructive follow-up requests, got %v", requests)
 }
 
 func TestApplyObjectRefusesDestructiveVolumeRepairWhenZeroDowntimeIsRequired(t *testing.T) {
@@ -1187,9 +1108,7 @@ func TestApplyObjectRefusesDestructiveVolumeRepairWhenZeroDowntimeIsRequired(t *
 	var requests []string
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		requests = append(requests, req.Method+" "+req.URL.Path)
-		if req.Method != http.MethodPatch || req.URL.Path != "/apis/apps/v1/namespaces/tenant-demo/deployments/sample-api-demo" {
-			t.Fatalf("unexpected request %s %s", req.Method, req.URL.Path)
-		}
+		testkit.Requiref(t, !(req.Method != http.MethodPatch || req.URL.Path != "/apis/apps/v1/namespaces/tenant-demo/deployments/sample-api-demo"), "unexpected request %s %s", req.Method, req.URL.Path)
 		return &http.Response{
 			StatusCode: http.StatusUnprocessableEntity,
 			Body:       io.NopCloser(strings.NewReader(`{"message":"Deployment.apps \"sample-api-demo\" is invalid: spec.template.spec.containers[0].volumeMounts[0].name: Not found: \"app-files\""}`)),
@@ -1215,12 +1134,8 @@ func TestApplyObjectRefusesDestructiveVolumeRepairWhenZeroDowntimeIsRequired(t *
 	}
 
 	err := client.applyObject(context.Background(), obj, nil)
-	if err == nil || !strings.Contains(err.Error(), "refusing destructive deployment volume repair") {
-		t.Fatalf("expected zero-downtime volume repair refusal, got %v", err)
-	}
-	if len(requests) != 1 {
-		t.Fatalf("expected no destructive follow-up requests, got %v", requests)
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "refusing destructive deployment volume repair")), "expected zero-downtime volume repair refusal, got %v", err)
+	testkit.Requiref(t, len(requests) == 1, "expected no destructive follow-up requests, got %v", requests)
 }
 
 func TestApplyObjectRemovesStaleAppFileVolumeReferencesBeforeRetry(t *testing.T) {
@@ -1326,9 +1241,7 @@ func TestApplyObjectRemovesStaleAppFileVolumeReferencesBeforeRetry(t *testing.T)
 		"PATCH /apis/apps/v1/namespaces/tenant-demo/deployments/demo",
 		"PATCH /apis/apps/v1/namespaces/tenant-demo/deployments/demo",
 	}
-	if len(requests) != len(expectedRequests) {
-		t.Fatalf("expected request sequence %v, got %v", expectedRequests, requests)
-	}
+	testkit.Requiref(t, len(requests) == len(expectedRequests), "expected request sequence %v, got %v", expectedRequests, requests)
 	for i, want := range expectedRequests {
 		if requests[i] != want {
 			t.Fatalf("expected request %d to be %q, got %q", i, want, requests[i])
@@ -1342,9 +1255,7 @@ func TestApplyObjectRemovesStaleAppFileVolumeReferencesBeforeRetry(t *testing.T)
 		{"op": "remove", "path": "/spec/template/spec/initContainers/0/volumeMounts/0"},
 		{"op": "remove", "path": "/spec/template/spec/volumes/0"},
 	}
-	if len(cleanupPatch) != len(expectedPatch) {
-		t.Fatalf("expected cleanup patch %#v, got %#v", expectedPatch, cleanupPatch)
-	}
+	testkit.Requiref(t, len(cleanupPatch) == len(expectedPatch), "expected cleanup patch %#v, got %#v", expectedPatch, cleanupPatch)
 	for index, want := range expectedPatch {
 		if cleanupPatch[index]["op"] != want["op"] || cleanupPatch[index]["path"] != want["path"] {
 			t.Fatalf("expected cleanup patch %d to be %#v, got %#v", index, want, cleanupPatch[index])
@@ -1418,9 +1329,7 @@ func TestDeploymentPlatformEnvDriftRemoveOpsPrunesOnlyManagedPlatformEnv(t *test
 		{"op": "remove", "path": "/spec/template/spec/containers/0/env/1"},
 		{"op": "remove", "path": "/spec/template/spec/containers/1/env/0"},
 	}
-	if len(ops) != len(expected) {
-		t.Fatalf("expected env drift patch %#v, got %#v", expected, ops)
-	}
+	testkit.Requiref(t, len(ops) == len(expected), "expected env drift patch %#v, got %#v", expected, ops)
 	for index, want := range expected {
 		if ops[index]["op"] != want["op"] || ops[index]["path"] != want["path"] {
 			t.Fatalf("expected env drift patch %d to be %#v, got %#v", index, want, ops[index])
@@ -1484,9 +1393,7 @@ func TestCustomResourceListingsIgnoreMissingAPI(t *testing.T) {
 
 			names, err := tt.call(context.Background(), client)
 			mustNoErr(t, err)
-			if len(names) != 0 {
-				t.Fatalf("expected no resources, got %v", names)
-			}
+			testkit.Requiref(t, len(names) == 0, "expected no resources, got %v", names)
 		})
 	}
 }
@@ -1517,17 +1424,11 @@ func TestKubeClientGetsPodLogsAndSortedObjectEvents(t *testing.T) {
 	defer server.Close()
 	client := &kubeClient{client: server.Client(), baseURL: server.URL, bearerToken: "token", namespace: "tenant-a"}
 	logs, found, err := client.getPodLogs(context.Background(), "tenant-a", "pod-a", "api", true, 200)
-	if err != nil || !found {
-		t.Fatalf("get pod logs found=%v err=%v", found, err)
-	}
-	if logs != "previous log tail" {
-		t.Fatalf("unexpected log payload %q", logs)
-	}
+	testkit.Requiref(t, !(err != nil || !found), "get pod logs found=%v err=%v", found, err)
+	testkit.Requiref(t, logs == "previous log tail", "unexpected log payload %q", logs)
 	events, err := client.listEventsForObject(context.Background(), "tenant-a", "Pod", "pod-a")
 	mustNoErr(t, err)
-	if len(events) != 2 || events[0].Reason != "FailedScheduling" || events[1].Reason != "BackOff" {
-		t.Fatalf("expected events sorted oldest first, got %+v", events)
-	}
+	testkit.Requiref(t, !(len(events) != 2 || events[0].Reason != "FailedScheduling" || events[1].Reason != "BackOff"), "expected events sorted oldest first, got %+v", events)
 }
 
 func TestKubePodUnmarshalSinglePassPopulatesObservedAndResizeState(t *testing.T) {
@@ -1592,23 +1493,15 @@ func TestKubePodUnmarshalSinglePassPopulatesObservedAndResizeState(t *testing.T)
 	var pod kubePod
 	mustNoErr(t, json.Unmarshal([]byte(raw), &pod))
 
-	if pod.ObservedUID != "pod-uid-123" {
-		t.Fatalf("expected trimmed ObservedUID, got %q", pod.ObservedUID)
-	}
-	if pod.ObservedStartTime.IsZero() || !pod.ObservedStartTime.Equal(time.Date(2026, time.July, 23, 9, 41, 0, 0, time.UTC)) {
-		t.Fatalf("unexpected ObservedStartTime: %v", pod.ObservedStartTime)
-	}
+	testkit.Requiref(t, pod.ObservedUID == "pod-uid-123", "expected trimmed ObservedUID, got %q", pod.ObservedUID)
+	testkit.Requiref(t, !(pod.ObservedStartTime.IsZero() || !pod.ObservedStartTime.Equal(time.Date(2026, time.July, 23, 9, 41, 0, 0, time.UTC))), "unexpected ObservedStartTime: %v", pod.ObservedStartTime)
 	if len(pod.ObservedOwnerReferences) != 2 || !pod.ObservedOwnerReferences[0].Controller || pod.ObservedOwnerReferences[1].Controller {
 		t.Fatalf("unexpected ObservedOwnerReferences: %+v", pod.ObservedOwnerReferences)
 	}
 
 	rs := pod.ObservedResizeState
-	if rs == nil {
-		t.Fatal("expected ObservedResizeState to be populated")
-	}
-	if rs.Metadata.Namespace != "tenant-a" || rs.Metadata.ResourceVersion != "456" || rs.Metadata.Generation != 7 {
-		t.Fatalf("unexpected resize metadata: %+v", rs.Metadata)
-	}
+	testkit.Require(t, rs != nil, "expected ObservedResizeState to be populated")
+	testkit.Requiref(t, !(rs.Metadata.Namespace != "tenant-a" || rs.Metadata.ResourceVersion != "456" || rs.Metadata.Generation != 7), "unexpected resize metadata: %+v", rs.Metadata)
 	if len(rs.Metadata.OwnerReferences) != 2 {
 		t.Fatalf("expected 2 resize owner references, got %+v", rs.Metadata.OwnerReferences)
 	}
@@ -1631,9 +1524,7 @@ func TestKubePodUnmarshalSinglePassPopulatesObservedAndResizeState(t *testing.T)
 		t.Fatalf("unexpected resize status: %+v", rs.Status)
 	}
 	cs := rs.Status.ContainerStatuses[0]
-	if cs.Resources == nil || cs.Resources.Requests["cpu"] != "500m" || cs.AllocatedResources["memory"] != "1Gi" {
-		t.Fatalf("unexpected resize container status resources: %+v", cs)
-	}
+	testkit.Requiref(t, !(cs.Resources == nil || cs.Resources.Requests["cpu"] != "500m" || cs.AllocatedResources["memory"] != "1Gi"), "unexpected resize container status resources: %+v", cs)
 	if cs.State.Running == nil || cs.State.Running.StartedAt != "2026-07-23T09:41:05Z" {
 		t.Fatalf("unexpected resize running state: %+v", cs.State)
 	}

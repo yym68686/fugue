@@ -22,6 +22,7 @@ import (
 	"fugue/internal/observability"
 	"fugue/internal/runtime"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestInstallScriptsUseConfiguredPublicAPIDomain(t *testing.T) {
@@ -67,9 +68,7 @@ func TestInstallScriptsUseConfiguredPublicAPIDomain(t *testing.T) {
 			if !strings.Contains(body, tc.want) {
 				t.Fatalf("expected script to contain %q, got:\n%s", tc.want, body[:min(len(body), 512)])
 			}
-			if strings.Contains(body, "fugue-fugue.fugue-system.svc.cluster.local") {
-				t.Fatalf("script leaked internal service hostname")
-			}
+			testkit.Requiref(t, !strings.Contains(body, "fugue-fugue.fugue-system.svc.cluster.local"), "script leaked internal service hostname")
 		})
 	}
 }
@@ -91,12 +90,8 @@ func TestCreateNodeKeyAllowsEmptyBodyForTenantKey(t *testing.T) {
 
 	mustStatus(t, recorder, http.StatusCreated)
 	body := recorder.Body.String()
-	if !strings.Contains(body, `"label":"default"`) {
-		t.Fatalf("expected default label in response body, got %s", body)
-	}
-	if !strings.Contains(body, `"secret":"fugue_nk_`) {
-		t.Fatalf("expected node key secret in response body, got %s", body)
-	}
+	testkit.Requiref(t, strings.Contains(body, `"label":"default"`), "expected default label in response body, got %s", body)
+	testkit.Requiref(t, strings.Contains(body, `"secret":"fugue_nk_`), "expected node key secret in response body, got %s", body)
 }
 
 func TestInternalControlPlaneHostsBypassAppProxy(t *testing.T) {
@@ -160,9 +155,7 @@ func TestReadyzReportsHealthyDependencies(t *testing.T) {
 		`"store":{"status":"ok"}`,
 		`"kubernetes_api":{"status":"ok"}`,
 	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("expected readyz response to contain %q, got %s", want, body)
-		}
+		testkit.Requiref(t, strings.Contains(body, want), "expected readyz response to contain %q, got %s", want, body)
 	}
 }
 
@@ -188,16 +181,10 @@ func TestMetricsHandlerReportsAPIReadiness(t *testing.T) {
 		`fugue_dns_route_source_verification_cache_total{result="miss"}`,
 		`fugue_dns_route_source_verification_cache_total{result="bypass"}`,
 	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("metrics output missing %q:\n%s", want, body)
-		}
+		testkit.Requiref(t, strings.Contains(body, want), "metrics output missing %q:\n%s", want, body)
 	}
-	if strings.Contains(body, "fugue_storage_lifecycle_") || strings.Contains(body, "fugue_observation_retention_") {
-		t.Fatal("API still exports storage or retention metrics owned by dedicated workers")
-	}
-	if strings.Contains(body, "fugue_dns_observation_") {
-		t.Fatal("API still exports retired DNS ranking poll metrics")
-	}
+	testkit.Require(t, !(strings.Contains(body, "fugue_storage_lifecycle_") || strings.Contains(body, "fugue_observation_retention_")), "API still exports storage or retention metrics owned by dedicated workers")
+	testkit.Require(t, !strings.Contains(body, "fugue_dns_observation_"), "API still exports retired DNS ranking poll metrics")
 
 	server.SetReady(false)
 	recorder = httptest.NewRecorder()
@@ -245,9 +232,7 @@ func TestReadyzReportsKubernetesDependencyAsDegradedWithoutFailingReadiness(t *t
 		`"store":{"status":"ok"}`,
 		`"kubernetes_api":{"status":"degraded","message":"cluster unavailable"}`,
 	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("expected readyz response to contain %q, got %s", want, body)
-		}
+		testkit.Requiref(t, strings.Contains(body, want), "expected readyz response to contain %q, got %s", want, body)
 	}
 }
 
@@ -269,9 +254,7 @@ func TestReadyzObservabilityDisabledIsSkipped(t *testing.T) {
 		`"observability":{"status":"skipped","message":"observability exporters are disabled"}`,
 		`"kubernetes_api":{"status":"skipped","message":"control plane namespace is not configured"}`,
 	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("expected readyz response to contain %q, got %s", want, body)
-		}
+		testkit.Requiref(t, strings.Contains(body, want), "expected readyz response to contain %q, got %s", want, body)
 	}
 }
 
@@ -294,9 +277,7 @@ func TestReadyzObservabilityEnabledWithoutBackendsIsNonCriticalDegradation(t *te
 		`"status":"degraded"`,
 		`"observability":{"status":"degraded","message":"observability is enabled but no backend endpoints are configured"}`,
 	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("expected readyz response to contain %q, got %s", want, body)
-		}
+		testkit.Requiref(t, strings.Contains(body, want), "expected readyz response to contain %q, got %s", want, body)
 	}
 }
 
@@ -322,9 +303,7 @@ func TestReadyzObservabilityMetricsQueryBackendIsHealthy(t *testing.T) {
 		`"status":"ok"`,
 		`"observability":{"status":"ok","message":"configured backends: metrics; retention: 24h0m0s"}`,
 	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("expected readyz response to contain %q, got %s", want, body)
-		}
+		testkit.Requiref(t, strings.Contains(body, want), "expected readyz response to contain %q, got %s", want, body)
 	}
 }
 
@@ -465,55 +444,27 @@ func TestJoinClusterEnvIncludesMeshConfig(t *testing.T) {
 
 	mustStatus(t, recorder, http.StatusOK)
 	body := recorder.Body.String()
-	if !strings.Contains(body, "FUGUE_JOIN_SERVER='https://100.64.0.1:6443'") {
-		t.Fatalf("expected join server in response body, got %s", body)
-	}
-	if !strings.Contains(body, "FUGUE_JOIN_SERVER_FALLBACKS='https://100.64.0.2:6443,https://100.64.0.3:6443'") {
-		t.Fatalf("expected join server fallbacks in response body, got %s", body)
-	}
-	if !strings.Contains(body, "FUGUE_JOIN_TOKEN='K10deadbeef::") {
-		t.Fatalf("expected secure bootstrap token in response body, got %s", body)
-	}
-	if !strings.Contains(body, "FUGUE_JOIN_MESH_PROVIDER='tailscale'") {
-		t.Fatalf("expected mesh provider in response body, got %s", body)
-	}
-	if !strings.Contains(body, "FUGUE_JOIN_REGISTRY_BASE='10.128.0.2:30500'") {
-		t.Fatalf("expected registry base in response body, got %s", body)
-	}
-	if !strings.Contains(body, "FUGUE_JOIN_REGISTRY_ENDPOINT='100.64.0.1:30500'") {
-		t.Fatalf("expected registry endpoint in response body, got %s", body)
-	}
-	if !strings.Contains(body, "FUGUE_JOIN_K3S_VERSION='v1.35.4+k3s1'") {
-		t.Fatalf("expected k3s version in response body, got %s", body)
-	}
-	if !strings.Contains(body, "FUGUE_JOIN_MESH_LOGIN_SERVER='https://mesh.fugue.pro'") {
-		t.Fatalf("expected mesh login server in response body, got %s", body)
-	}
-	if !strings.Contains(body, "FUGUE_JOIN_MESH_AUTH_KEY='tskey-example'") {
-		t.Fatalf("expected mesh auth key in response body, got %s", body)
-	}
-	if createdSecret == nil {
-		t.Fatal("expected bootstrap secret request")
-	}
+	testkit.Requiref(t, strings.Contains(body, "FUGUE_JOIN_SERVER='https://100.64.0.1:6443'"), "expected join server in response body, got %s", body)
+	testkit.Requiref(t, strings.Contains(body, "FUGUE_JOIN_SERVER_FALLBACKS='https://100.64.0.2:6443,https://100.64.0.3:6443'"), "expected join server fallbacks in response body, got %s", body)
+	testkit.Requiref(t, strings.Contains(body, "FUGUE_JOIN_TOKEN='K10deadbeef::"), "expected secure bootstrap token in response body, got %s", body)
+	testkit.Requiref(t, strings.Contains(body, "FUGUE_JOIN_MESH_PROVIDER='tailscale'"), "expected mesh provider in response body, got %s", body)
+	testkit.Requiref(t, strings.Contains(body, "FUGUE_JOIN_REGISTRY_BASE='10.128.0.2:30500'"), "expected registry base in response body, got %s", body)
+	testkit.Requiref(t, strings.Contains(body, "FUGUE_JOIN_REGISTRY_ENDPOINT='100.64.0.1:30500'"), "expected registry endpoint in response body, got %s", body)
+	testkit.Requiref(t, strings.Contains(body, "FUGUE_JOIN_K3S_VERSION='v1.35.4+k3s1'"), "expected k3s version in response body, got %s", body)
+	testkit.Requiref(t, strings.Contains(body, "FUGUE_JOIN_MESH_LOGIN_SERVER='https://mesh.fugue.pro'"), "expected mesh login server in response body, got %s", body)
+	testkit.Requiref(t, strings.Contains(body, "FUGUE_JOIN_MESH_AUTH_KEY='tskey-example'"), "expected mesh auth key in response body, got %s", body)
+	testkit.Require(t, createdSecret != nil, "expected bootstrap secret request")
 	metadata := createdSecret["metadata"].(map[string]any)
 	labels := metadata["labels"].(map[string]any)
-	if labels[clusterJoinTokenLabelManaged] != clusterJoinTokenLabelValue {
-		t.Fatalf("expected fugue bootstrap token label, got %#v", labels)
-	}
-	if labels[clusterJoinTokenLabelNodeKey] != key.ID {
-		t.Fatalf("expected node key label %q, got %#v", key.ID, labels)
-	}
-	if strings.TrimSpace(labels[clusterJoinTokenLabelRuntime].(string)) == "" {
-		t.Fatalf("expected runtime id label in bootstrap secret, got %#v", labels)
-	}
+	testkit.Requiref(t, labels[clusterJoinTokenLabelManaged] == clusterJoinTokenLabelValue, "expected fugue bootstrap token label, got %#v", labels)
+	testkit.Requiref(t, labels[clusterJoinTokenLabelNodeKey] == key.ID, "expected node key label %q, got %#v", key.ID, labels)
+	testkit.Requiref(t, strings.TrimSpace(labels[clusterJoinTokenLabelRuntime].(string)) != "", "expected runtime id label in bootstrap secret, got %#v", labels)
 	if got, _ := createdSecret["type"].(string); got != "bootstrap.kubernetes.io/token" {
 		t.Fatalf("expected bootstrap token secret type, got %#v", createdSecret["type"])
 	}
 	stringData := createdSecret["stringData"].(map[string]any)
 	tokenID, _ := stringData["token-id"].(string)
-	if tokenID == "" {
-		t.Fatalf("expected bootstrap token id in secret payload, got %#v", stringData)
-	}
+	testkit.Requiref(t, tokenID != "", "expected bootstrap token id in secret payload, got %#v", stringData)
 	if tokenSecret, _ := stringData["token-secret"].(string); tokenSecret == "" {
 		t.Fatalf("expected bootstrap token secret in secret payload, got %#v", stringData)
 	}
@@ -526,9 +477,7 @@ func TestJoinClusterEnvIncludesMeshConfig(t *testing.T) {
 	if authGroup, _ := stringData["auth-extra-groups"].(string); authGroup != clusterJoinTokenAuthGroup {
 		t.Fatalf("expected bootstrap auth group %q, got %#v", clusterJoinTokenAuthGroup, stringData)
 	}
-	if !strings.Contains(body, "FUGUE_JOIN_BOOTSTRAP_TOKEN_ID='"+tokenID+"'") {
-		t.Fatalf("expected bootstrap token id %q in response body, got %s", tokenID, body)
-	}
+	testkit.Requiref(t, strings.Contains(body, "FUGUE_JOIN_BOOTSTRAP_TOKEN_ID='"+tokenID+"'"), "expected bootstrap token id %q in response body, got %s", tokenID, body)
 }
 
 func TestJoinClusterEnvSupportsEdgeOnlyJoinLabels(t *testing.T) {
@@ -587,9 +536,7 @@ func TestJoinClusterEnvSupportsEdgeOnlyJoinLabels(t *testing.T) {
 
 	mustStatus(t, recorder, http.StatusOK)
 	body := recorder.Body.String()
-	if !strings.Contains(body, runtime.EdgeRoleLabelKey+"="+runtime.NodeRoleLabelValue) {
-		t.Fatalf("expected edge role label in join env, got %s", body)
-	}
+	testkit.Requiref(t, strings.Contains(body, runtime.EdgeRoleLabelKey+"="+runtime.NodeRoleLabelValue), "expected edge role label in join env, got %s", body)
 	for _, want := range []string{
 		runtime.LocationCountryCodeLabelKey + "=jp",
 		runtime.PublicIPLabelKey + "=203.0.113.44",
@@ -597,32 +544,20 @@ func TestJoinClusterEnvSupportsEdgeOnlyJoinLabels(t *testing.T) {
 		runtime.EdgeWorkloadLabelKey + "=" + runtime.EdgeWorkloadDynamicValue,
 		runtime.EdgeLocationStatusLabelKey + "=" + runtime.EdgeLocationStatusReady,
 	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("expected dynamic edge label %q in join env, got %s", want, body)
-		}
+		testkit.Requiref(t, strings.Contains(body, want), "expected dynamic edge label %q in join env, got %s", want, body)
 	}
-	if strings.Contains(body, runtime.AppRuntimeRoleLabelKey+"="+runtime.NodeRoleLabelValue) {
-		t.Fatalf("expected edge-only join env to omit app-runtime label, got %s", body)
-	}
-	if strings.Contains(body, runtime.DNSRoleLabelKey+"="+runtime.NodeRoleLabelValue) {
-		t.Fatalf("expected edge-only join env to omit dns label, got %s", body)
-	}
-	if !strings.Contains(body, runtime.DedicatedTaintKey+"="+runtime.DedicatedEdgeValue+":NoSchedule") {
-		t.Fatalf("expected edge dedicated taint in join env, got %s", body)
-	}
+	testkit.Requiref(t, !strings.Contains(body, runtime.AppRuntimeRoleLabelKey+"="+runtime.NodeRoleLabelValue), "expected edge-only join env to omit app-runtime label, got %s", body)
+	testkit.Requiref(t, !strings.Contains(body, runtime.DNSRoleLabelKey+"="+runtime.NodeRoleLabelValue), "expected edge-only join env to omit dns label, got %s", body)
+	testkit.Requiref(t, strings.Contains(body, runtime.DedicatedTaintKey+"="+runtime.DedicatedEdgeValue+":NoSchedule"), "expected edge dedicated taint in join env, got %s", body)
 
 	machine, err := s.GetMachineByClusterNodeName("edge-1")
 	mustNoErr(t, err)
-	if machine.Policy.AllowAppRuntime || !machine.Policy.AllowEdge {
-		t.Fatalf("expected stored edge-only machine policy, got %#v", machine.Policy)
-	}
-	if machine.Labels[runtime.LocationCountryCodeLabelKey] != "JP" ||
+	testkit.Requiref(t, !(machine.Policy.AllowAppRuntime || !machine.Policy.AllowEdge), "expected stored edge-only machine policy, got %#v", machine.Policy)
+	testkit.Requiref(t, !(machine.Labels[runtime.LocationCountryCodeLabelKey] != "JP" ||
 		machine.Labels[runtime.PublicIPLabelKey] != "203.0.113.44" ||
 		machine.Labels[runtime.EdgeGroupIDLabelKey] != "edge-group-country-jp" ||
 		machine.Labels[runtime.EdgeWorkloadLabelKey] != runtime.EdgeWorkloadDynamicValue ||
-		machine.Labels[runtime.EdgeLocationStatusLabelKey] != runtime.EdgeLocationStatusReady {
-		t.Fatalf("expected dynamic edge metadata to be stored on machine, got %#v", machine.Labels)
-	}
+		machine.Labels[runtime.EdgeLocationStatusLabelKey] != runtime.EdgeLocationStatusReady), "expected dynamic edge metadata to be stored on machine, got %#v", machine.Labels)
 }
 
 func TestJoinClusterEnvNormalizesNodeNameAndWritesRequestedAudit(t *testing.T) {
@@ -675,15 +610,11 @@ func TestJoinClusterEnvNormalizesNodeNameAndWritesRequestedAudit(t *testing.T) {
 
 	mustStatus(t, recorder, http.StatusOK)
 	body := recorder.Body.String()
-	if !strings.Contains(body, "FUGUE_JOIN_NODE_NAME='vm-0-17-ubuntu-2'") {
-		t.Fatalf("expected normalized node name in response body, got %s", body)
-	}
+	testkit.Requiref(t, strings.Contains(body, "FUGUE_JOIN_NODE_NAME='vm-0-17-ubuntu-2'"), "expected normalized node name in response body, got %s", body)
 
 	events, err := s.ListAuditEvents(tenant.ID, false, 0)
 	mustNoErr(t, err)
-	if len(events) != 1 {
-		t.Fatalf("expected one audit event, got %+v", events)
-	}
+	testkit.Requiref(t, len(events) == 1, "expected one audit event, got %+v", events)
 	if events[0].Action != auditActionNodeJoinClusterRequested {
 		t.Fatalf("expected audit action %q, got %q", auditActionNodeJoinClusterRequested, events[0].Action)
 	}
@@ -730,9 +661,7 @@ func TestJoinClusterEnvRejectsInvalidKubernetesNodeName(t *testing.T) {
 
 	events, err := s.ListAuditEvents(tenant.ID, false, 0)
 	mustNoErr(t, err)
-	if len(events) != 0 {
-		t.Fatalf("expected no audit events for invalid node name, got %+v", events)
-	}
+	testkit.Requiref(t, len(events) == 0, "expected no audit events for invalid node name, got %+v", events)
 }
 
 func TestJoinClusterInstallScriptAddsTopologyLabels(t *testing.T) {
@@ -779,9 +708,7 @@ func TestJoinClusterInstallScriptAddsTopologyLabels(t *testing.T) {
 		`FUGUE_JOIN_USE_MESH_FOR_FLANNEL`,
 		`keeping k3s node/flannel address`,
 	} {
-		if !strings.Contains(script, want) {
-			t.Fatalf("expected join-cluster install script to contain %q", want)
-		}
+		testkit.Requiref(t, strings.Contains(script, want), "expected join-cluster install script to contain %q", want)
 	}
 }
 
@@ -794,9 +721,7 @@ func TestJoinClusterInstallScriptAvoidsRedundantRestarts(t *testing.T) {
 	if got := strings.Count(script, `run_systemd_action_and_wait restart k3s-agent 900`); got != 1 {
 		t.Fatalf("expected exactly one k3s-agent restart request in install script, got %d", got)
 	}
-	if strings.Contains(script, `systemctl restart tailscaled`) {
-		t.Fatalf("expected tailscaled to avoid unconditional restarts")
-	}
+	testkit.Requiref(t, !strings.Contains(script, `systemctl restart tailscaled`), "expected tailscaled to avoid unconditional restarts")
 
 	for _, want := range []string{
 		`log_step() {`,
@@ -884,13 +809,9 @@ func TestJoinClusterInstallScriptAvoidsRedundantRestarts(t *testing.T) {
 		`failed to start dnsmasq; removed kube-dns redirect rules`,
 		`k3s_restart_needed=1`,
 	} {
-		if !strings.Contains(script, want) {
-			t.Fatalf("expected join-cluster install script to contain %q", want)
-		}
+		testkit.Requiref(t, strings.Contains(script, want), "expected join-cluster install script to contain %q", want)
 	}
-	if strings.Contains(script, "bind-dynamic") {
-		t.Fatalf("join-cluster install script must not use dnsmasq bind-dynamic")
-	}
+	testkit.Requiref(t, !strings.Contains(script, "bind-dynamic"), "join-cluster install script must not use dnsmasq bind-dynamic")
 }
 
 func TestJoinClusterInstallScriptSupportsResourceCaps(t *testing.T) {
@@ -935,9 +856,7 @@ func TestJoinClusterInstallScriptSupportsResourceCaps(t *testing.T) {
 		`host_zram_state=${FUGUE_HOST_ZRAM_STATE:-unknown}`,
 		`Kubernetes Pods remain NoSwap`,
 	} {
-		if !strings.Contains(script, want) {
-			t.Fatalf("expected join-cluster install script to contain %q", want)
-		}
+		testkit.Requiref(t, strings.Contains(script, want), "expected join-cluster install script to contain %q", want)
 	}
 }
 
@@ -1080,48 +999,24 @@ func TestJoinClusterCleanupRemovesStaleSameMachineNode(t *testing.T) {
 
 	mustStatus(t, recorder, http.StatusOK)
 	body := recorder.Body.String()
-	if !strings.Contains(body, "FUGUE_JOIN_CLEANUP_NODE_COUNT='1'") {
-		t.Fatalf("expected cleanup node count in response body, got %s", body)
-	}
-	if !strings.Contains(body, "FUGUE_JOIN_CLEANUP_NODES='alicehk2'") {
-		t.Fatalf("expected cleanup node list in response body, got %s", body)
-	}
-	if !strings.Contains(body, "FUGUE_JOIN_CLEANUP_RUNTIME_IDS='"+staleRuntime.ID+"'") {
-		t.Fatalf("expected cleanup runtime list in response body, got %s", body)
-	}
-	if !strings.Contains(body, "FUGUE_JOIN_CLEANUP_BOOTSTRAP_TOKEN_REMOVED='true'") {
-		t.Fatalf("expected bootstrap token cleanup result in response body, got %s", body)
-	}
-	if !slices.Equal(deletedNodes, []string{"alicehk2"}) {
-		t.Fatalf("expected kube delete for alicehk2, got %+v", deletedNodes)
-	}
-	if !slices.Equal(deletedTokens, []string{"abc123"}) {
-		t.Fatalf("expected bootstrap token delete for abc123, got %+v", deletedTokens)
-	}
+	testkit.Requiref(t, strings.Contains(body, "FUGUE_JOIN_CLEANUP_NODE_COUNT='1'"), "expected cleanup node count in response body, got %s", body)
+	testkit.Requiref(t, strings.Contains(body, "FUGUE_JOIN_CLEANUP_NODES='alicehk2'"), "expected cleanup node list in response body, got %s", body)
+	testkit.Requiref(t, strings.Contains(body, "FUGUE_JOIN_CLEANUP_RUNTIME_IDS='"+staleRuntime.ID+"'"), "expected cleanup runtime list in response body, got %s", body)
+	testkit.Requiref(t, strings.Contains(body, "FUGUE_JOIN_CLEANUP_BOOTSTRAP_TOKEN_REMOVED='true'"), "expected bootstrap token cleanup result in response body, got %s", body)
+	testkit.Requiref(t, slices.Equal(deletedNodes, []string{"alicehk2"}), "expected kube delete for alicehk2, got %+v", deletedNodes)
+	testkit.Requiref(t, slices.Equal(deletedTokens, []string{"abc123"}), "expected bootstrap token delete for abc123, got %+v", deletedTokens)
 
 	staleRuntime, err = s.GetRuntime(staleRuntime.ID)
 	mustNoErr(t, err)
-	if staleRuntime.Status != model.RuntimeStatusOffline {
-		t.Fatalf("expected stale runtime offline, got %q", staleRuntime.Status)
-	}
-	if staleRuntime.NodeKeyID != "" {
-		t.Fatalf("expected stale runtime node key cleared, got %q", staleRuntime.NodeKeyID)
-	}
-	if staleRuntime.ClusterNodeName != "" {
-		t.Fatalf("expected stale runtime cluster node name cleared, got %q", staleRuntime.ClusterNodeName)
-	}
-	if staleRuntime.FingerprintHash != "" || staleRuntime.FingerprintPrefix != "" {
-		t.Fatalf("expected stale runtime fingerprint cleared, got prefix=%q hash=%q", staleRuntime.FingerprintPrefix, staleRuntime.FingerprintHash)
-	}
+	testkit.Requiref(t, staleRuntime.Status == model.RuntimeStatusOffline, "expected stale runtime offline, got %q", staleRuntime.Status)
+	testkit.Requiref(t, staleRuntime.NodeKeyID == "", "expected stale runtime node key cleared, got %q", staleRuntime.NodeKeyID)
+	testkit.Requiref(t, staleRuntime.ClusterNodeName == "", "expected stale runtime cluster node name cleared, got %q", staleRuntime.ClusterNodeName)
+	testkit.Requiref(t, !(staleRuntime.FingerprintHash != "" || staleRuntime.FingerprintPrefix != ""), "expected stale runtime fingerprint cleared, got prefix=%q hash=%q", staleRuntime.FingerprintPrefix, staleRuntime.FingerprintHash)
 
 	currentRuntime, err = s.GetRuntime(currentRuntime.ID)
 	mustNoErr(t, err)
-	if currentRuntime.Status != model.RuntimeStatusActive {
-		t.Fatalf("expected current runtime active, got %q", currentRuntime.Status)
-	}
-	if currentRuntime.ClusterNodeName == "" {
-		t.Fatal("expected current runtime to remain attached to its cluster node")
-	}
+	testkit.Requiref(t, currentRuntime.Status == model.RuntimeStatusActive, "expected current runtime active, got %q", currentRuntime.Status)
+	testkit.Require(t, currentRuntime.ClusterNodeName != "", "expected current runtime to remain attached to its cluster node")
 }
 
 func TestRevokeNodeKeyCleansManagedOwnedNodesAndBootstrapTokens(t *testing.T) {
@@ -1188,33 +1083,17 @@ func TestRevokeNodeKeyCleansManagedOwnedNodesAndBootstrapTokens(t *testing.T) {
 
 	mustStatus(t, recorder, http.StatusOK)
 	body := recorder.Body.String()
-	if !strings.Contains(body, `"status":"revoked"`) {
-		t.Fatalf("expected revoked node key in response body, got %s", body)
-	}
-	if !strings.Contains(body, `"deleted_cluster_nodes":["worker-1"]`) {
-		t.Fatalf("expected deleted cluster node in response body, got %s", body)
-	}
-	if !strings.Contains(body, `"deleted_bootstrap_token_ids":["abc123"]`) {
-		t.Fatalf("expected deleted bootstrap token id in response body, got %s", body)
-	}
-	if !slices.Equal(deletedNodes, []string{runtimeObj.ClusterNodeName}) {
-		t.Fatalf("expected deleted managed-owned node %q, got %+v", runtimeObj.ClusterNodeName, deletedNodes)
-	}
-	if !slices.Equal(deletedTokens, []string{"abc123"}) {
-		t.Fatalf("expected deleted bootstrap token abc123, got %+v", deletedTokens)
-	}
+	testkit.Requiref(t, strings.Contains(body, `"status":"revoked"`), "expected revoked node key in response body, got %s", body)
+	testkit.Requiref(t, strings.Contains(body, `"deleted_cluster_nodes":["worker-1"]`), "expected deleted cluster node in response body, got %s", body)
+	testkit.Requiref(t, strings.Contains(body, `"deleted_bootstrap_token_ids":["abc123"]`), "expected deleted bootstrap token id in response body, got %s", body)
+	testkit.Requiref(t, slices.Equal(deletedNodes, []string{runtimeObj.ClusterNodeName}), "expected deleted managed-owned node %q, got %+v", runtimeObj.ClusterNodeName, deletedNodes)
+	testkit.Requiref(t, slices.Equal(deletedTokens, []string{"abc123"}), "expected deleted bootstrap token abc123, got %+v", deletedTokens)
 
 	updatedRuntime, err := s.GetRuntime(runtimeObj.ID)
 	mustNoErr(t, err)
-	if updatedRuntime.Status != model.RuntimeStatusOffline {
-		t.Fatalf("expected runtime offline after revoke cleanup, got %q", updatedRuntime.Status)
-	}
-	if updatedRuntime.NodeKeyID != "" {
-		t.Fatalf("expected runtime node key cleared after revoke cleanup, got %q", updatedRuntime.NodeKeyID)
-	}
-	if updatedRuntime.ClusterNodeName != "" {
-		t.Fatalf("expected runtime cluster node cleared after revoke cleanup, got %q", updatedRuntime.ClusterNodeName)
-	}
+	testkit.Requiref(t, updatedRuntime.Status == model.RuntimeStatusOffline, "expected runtime offline after revoke cleanup, got %q", updatedRuntime.Status)
+	testkit.Requiref(t, updatedRuntime.NodeKeyID == "", "expected runtime node key cleared after revoke cleanup, got %q", updatedRuntime.NodeKeyID)
+	testkit.Requiref(t, updatedRuntime.ClusterNodeName == "", "expected runtime cluster node cleared after revoke cleanup, got %q", updatedRuntime.ClusterNodeName)
 }
 
 func TestRevokeNodeKeyInvalidatesExternalRuntimeCredentialsWithoutClusterJoinConfig(t *testing.T) {
@@ -1244,24 +1123,14 @@ func TestRevokeNodeKeyInvalidatesExternalRuntimeCredentialsWithoutClusterJoinCon
 
 	mustStatus(t, recorder, http.StatusOK)
 	body := recorder.Body.String()
-	if !strings.Contains(body, `"status":"revoked"`) {
-		t.Fatalf("expected revoked node key in response body, got %s", body)
-	}
-	if !strings.Contains(body, `"detached_runtime_ids":["`+runtimeObj.ID+`"]`) {
-		t.Fatalf("expected detached external runtime id in response body, got %s", body)
-	}
+	testkit.Requiref(t, strings.Contains(body, `"status":"revoked"`), "expected revoked node key in response body, got %s", body)
+	testkit.Requiref(t, strings.Contains(body, `"detached_runtime_ids":["`+runtimeObj.ID+`"]`), "expected detached external runtime id in response body, got %s", body)
 
 	updatedRuntime, err := s.GetRuntime(runtimeObj.ID)
 	mustNoErr(t, err)
-	if updatedRuntime.Status != model.RuntimeStatusOffline {
-		t.Fatalf("expected runtime offline after revoke cleanup, got %q", updatedRuntime.Status)
-	}
-	if updatedRuntime.NodeKeyID != "" {
-		t.Fatalf("expected runtime node key cleared after revoke cleanup, got %q", updatedRuntime.NodeKeyID)
-	}
-	if updatedRuntime.AgentKeyPrefix != "" || updatedRuntime.AgentKeyHash != "" {
-		t.Fatalf("expected runtime agent key cleared after revoke cleanup, got prefix=%q hash=%q", updatedRuntime.AgentKeyPrefix, updatedRuntime.AgentKeyHash)
-	}
+	testkit.Requiref(t, updatedRuntime.Status == model.RuntimeStatusOffline, "expected runtime offline after revoke cleanup, got %q", updatedRuntime.Status)
+	testkit.Requiref(t, updatedRuntime.NodeKeyID == "", "expected runtime node key cleared after revoke cleanup, got %q", updatedRuntime.NodeKeyID)
+	testkit.Requiref(t, !(updatedRuntime.AgentKeyPrefix != "" || updatedRuntime.AgentKeyHash != ""), "expected runtime agent key cleared after revoke cleanup, got prefix=%q hash=%q", updatedRuntime.AgentKeyPrefix, updatedRuntime.AgentKeyHash)
 	if _, _, err := s.AuthenticateRuntimeKey(runtimeKey); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("expected runtime key invalid after revoke, got %v", err)
 	}
@@ -1318,12 +1187,8 @@ func TestNodeKeyUsagesEndpointReturnsRuntimes(t *testing.T) {
 
 	mustStatus(t, recorder, http.StatusOK)
 	body := recorder.Body.String()
-	if !strings.Contains(body, `"usage_count":1`) {
-		t.Fatalf("expected usage_count in response body, got %s", body)
-	}
-	if !strings.Contains(body, `"runtimes":[`) {
-		t.Fatalf("expected runtimes list in response body, got %s", body)
-	}
+	testkit.Requiref(t, strings.Contains(body, `"usage_count":1`), "expected usage_count in response body, got %s", body)
+	testkit.Requiref(t, strings.Contains(body, `"runtimes":[`), "expected runtimes list in response body, got %s", body)
 }
 
 func TestListRuntimesAllowsSkippingManagedLocationSync(t *testing.T) {
@@ -1348,15 +1213,9 @@ func TestListRuntimesAllowsSkippingManagedLocationSync(t *testing.T) {
 	server.Handler().ServeHTTP(recorder, req)
 
 	mustStatus(t, recorder, http.StatusOK)
-	if clusterClientCalls != 0 {
-		t.Fatalf("expected managed location sync to be skipped, got %d calls", clusterClientCalls)
-	}
+	testkit.Requiref(t, clusterClientCalls == 0, "expected managed location sync to be skipped, got %d calls", clusterClientCalls)
 
 	serverTiming := recorder.Header().Get("Server-Timing")
-	if !strings.Contains(serverTiming, "store_runtimes;dur=") {
-		t.Fatalf("expected store_runtimes timing metric, got %q", serverTiming)
-	}
-	if strings.Contains(serverTiming, "runtime_sync;dur=") {
-		t.Fatalf("expected runtime_sync timing metric to be absent, got %q", serverTiming)
-	}
+	testkit.Requiref(t, strings.Contains(serverTiming, "store_runtimes;dur="), "expected store_runtimes timing metric, got %q", serverTiming)
+	testkit.Requiref(t, !strings.Contains(serverTiming, "runtime_sync;dur="), "expected runtime_sync timing metric to be absent, got %q", serverTiming)
 }

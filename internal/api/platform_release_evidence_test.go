@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestEvaluatePlatformReleaseEvidenceFailsClosedAndIgnoresConnectedApplication5xx(t *testing.T) {
@@ -22,9 +23,7 @@ func TestEvaluatePlatformReleaseEvidenceFailsClosedAndIgnoresConnectedApplicatio
 	}}
 	metrics := platformReleaseEvidenceMetrics{RequestCount: 10, Application5xxCount: 3, Classes: []string{model.PlatformErrorClassOriginConnectedApp5xx}}
 	passed := evaluatePlatformReleaseEvidence(now, release, activation, instances, epochs, metrics, nil)
-	if passed.Status != "passed" || passed.EvidenceDigest == "" || !strings.HasPrefix(passed.BundleVersion, "edgebundles_") || passed.Groups[0].BundleVersion != "bundle-1" {
-		t.Fatalf("connected application 5xx incorrectly blocked platform evidence: %+v", passed)
-	}
+	testkit.Requiref(t, !(passed.Status != "passed" || passed.EvidenceDigest == "" || !strings.HasPrefix(passed.BundleVersion, "edgebundles_") || passed.Groups[0].BundleVersion != "bundle-1"), "connected application 5xx incorrectly blocked platform evidence: %+v", passed)
 
 	hard := metrics
 	hard.HardFailureCount = 1

@@ -14,6 +14,7 @@ import (
 	"fugue/internal/platformcontrol"
 	"fugue/internal/routeartifact"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestConsumerBindingReuseRetainsFreshTopologyTrustAndPublication(t *testing.T) {
@@ -55,15 +56,11 @@ func TestConsumerBindingReuseRetainsFreshTopologyTrustAndPublication(t *testing.
 	claims := platformcontrol.PlatformComponentIdentityClaims{Component: model.PlatformConsumerComponentEdgeWorker, NodeID: "edge-a", ScopeKey: "global", ArtifactKinds: []string{model.PlatformArtifactKindEdgeRouteBundle, model.PlatformArtifactKindCaddyRouteConfig}}
 	readArtifact := newConsumerArtifactReader(state.GetPlatformArtifact)
 	items, err := server.resolvePlatformConsumerAssignmentsWithReader(claims, readArtifact)
-	if err != nil || len(items) != 2 {
-		t.Fatal("fixture must own two kinds", items, err)
-	}
+	testkit.Require(t, !(err != nil || len(items) != 2), "fixture must own two kinds", items, err)
 	readBinding := routeartifact.NewRequestBindingReader()
 	for _, item := range items {
 		ok, err := server.consumerAssignmentIsSelectedWithBindingReader(item, "edge-group-test-a", readArtifact, readBinding)
-		if err != nil || !ok {
-			t.Fatal("valid selection failed", ok, err)
-		}
+		testkit.Require(t, !(err != nil || !ok), "valid selection failed", ok, err)
 	}
 	// Body reuse must still perform a second authority observation and apply
 	// the current trust configuration, even inside one logical request.
@@ -85,9 +82,7 @@ func TestConsumerBindingReuseRetainsFreshTopologyTrustAndPublication(t *testing.
 		t.Fatal("changed release was admitted", err)
 	}
 	detail := consumerInputReadFailureFromContext(ctx)
-	if detail == nil || detail.Stage != "assignment_changed" || !reflect.DeepEqual(detail.ChangedFields, []string{"release.updated_at"}) {
-		t.Fatal("original comparison failure was not retained", detail)
-	}
+	testkit.Require(t, !(detail == nil || detail.Stage != "assignment_changed" || !reflect.DeepEqual(detail.ChangedFields, []string{"release.updated_at"})), "original comparison failure was not retained", detail)
 	ctx = withConsumerInputReadObservation(context.Background())
 	if err := server.checkConsumerInputReadsWithLoader(ctx, claims, selected, sharedRead, true, fresh); err != nil || consumerInputReadFailureFromContext(ctx) != nil {
 		t.Fatal("successful read acquired a failure", err)
@@ -146,17 +141,11 @@ func TestConsumerBindingReuseRetainsFreshTopologyTrustAndPublication(t *testing.
 		Expected: captureSelectionPublication(compiled.ReleaseArtifact.ID, compiled.ReleaseArtifact.ContentHash, release.ID, release.ReleaseChannel, release.FencingToken),
 		Observed: &observed,
 	}
-	if !reflect.DeepEqual(rejection, &want) {
-		t.Fatal("actual compared bindings not retained", rejection, want)
-	}
+	testkit.Require(t, reflect.DeepEqual(rejection, &want), "actual compared bindings not retained", rejection, want)
 	items, err = server.resolvePlatformConsumerAssignmentsWithReader(claims, readArtifact)
-	if err != nil || len(items) != 2 {
-		t.Fatal("next assignments unavailable", items, err)
-	}
+	testkit.Require(t, !(err != nil || len(items) != 2), "next assignments unavailable", items, err)
 	for _, item := range items {
-		if item.Release.ID != nextRelease.ID {
-			t.Fatal("old release survived resolution")
-		}
+		testkit.Require(t, item.Release.ID == nextRelease.ID, "old release survived resolution")
 		if ok, err := server.consumerAssignmentIsSelectedWithBindingReader(item, "edge-group-test-a", readArtifact, readBinding); err != nil || !ok {
 			t.Fatal("new publication rejected", ok, err)
 		}

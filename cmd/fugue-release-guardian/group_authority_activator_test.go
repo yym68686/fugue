@@ -16,6 +16,7 @@ import (
 
 	"fugue/internal/edgecontrol"
 	"fugue/internal/releaseguardian"
+	"fugue/internal/testkit"
 	"k8s.io/client-go/kubernetes/fake"
 )
 
@@ -24,15 +25,9 @@ func TestAuthorityRouteMatchesAttestedCurrentOrExactLegacyLKG(t *testing.T) {
 	bodyDigest := shaDigest(body)
 	record := "sha256:" + strings.Repeat("a", 64)
 	headers := http.Header{"X-Fugue-Candidate-Record-Digest": []string{record}, "X-Fugue-Candidate-Worker-Slot": []string{"b"}}
-	if !authorityRouteMatches(http.StatusOK, body, headers, nil, bodyDigest, record, releaseguardian.AuthoritySlotB, false) {
-		t.Fatal("exact attested route was rejected")
-	}
-	if authorityRouteMatches(http.StatusOK, body, http.Header{}, nil, bodyDigest, record, releaseguardian.AuthoritySlotB, false) {
-		t.Fatal("current route accepted without attestation")
-	}
-	if !authorityRouteMatches(http.StatusOK, body, http.Header{}, nil, bodyDigest, record, releaseguardian.AuthoritySlotB, true) {
-		t.Fatal("legacy LKG route without candidate headers was rejected")
-	}
+	testkit.Require(t, authorityRouteMatches(http.StatusOK, body, headers, nil, bodyDigest, record, releaseguardian.AuthoritySlotB, false), "exact attested route was rejected")
+	testkit.Require(t, !authorityRouteMatches(http.StatusOK, body, http.Header{}, nil, bodyDigest, record, releaseguardian.AuthoritySlotB, false), "current route accepted without attestation")
+	testkit.Require(t, authorityRouteMatches(http.StatusOK, body, http.Header{}, nil, bodyDigest, record, releaseguardian.AuthoritySlotB, true), "legacy LKG route without candidate headers was rejected")
 	for name, changed := range map[string]http.Header{
 		"partial record": {"X-Fugue-Candidate-Record-Digest": []string{record}},
 		"partial slot":   {"X-Fugue-Candidate-Worker-Slot": []string{"b"}},
@@ -40,9 +35,7 @@ func TestAuthorityRouteMatchesAttestedCurrentOrExactLegacyLKG(t *testing.T) {
 		"wrong slot":     {"X-Fugue-Candidate-Record-Digest": []string{record}, "X-Fugue-Candidate-Worker-Slot": []string{"a"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if authorityRouteMatches(http.StatusOK, body, changed, nil, bodyDigest, record, releaseguardian.AuthoritySlotB, true) {
-				t.Fatal("invalid LKG attestation was accepted")
-			}
+			testkit.Require(t, !authorityRouteMatches(http.StatusOK, body, changed, nil, bodyDigest, record, releaseguardian.AuthoritySlotB, true), "invalid LKG attestation was accepted")
 		})
 	}
 }
@@ -52,9 +45,7 @@ func TestCurrentCodeRouteAcceptsIndependentConfigurationRecord(t *testing.T) {
 	bodyDigest := shaDigest(body)
 	headers := http.Header{"X-Fugue-Candidate-Record-Digest": []string{"sha256:" + strings.Repeat("c", 64)},
 		"X-Fugue-Candidate-Worker-Slot": []string{"a"}}
-	if !authorityCurrentRouteMatches(http.StatusOK, body, headers, nil, bodyDigest, releaseguardian.AuthoritySlotA, true) {
-		t.Fatal("independent signed configuration record was treated as code drift")
-	}
+	testkit.Require(t, authorityCurrentRouteMatches(http.StatusOK, body, headers, nil, bodyDigest, releaseguardian.AuthoritySlotA, true), "independent signed configuration record was treated as code drift")
 	for name, mutate := range map[string]func(http.Header){
 		"missing record": func(value http.Header) { value.Del("X-Fugue-Candidate-Record-Digest") },
 		"wrong slot":     func(value http.Header) { value.Set("X-Fugue-Candidate-Worker-Slot", "b") },
@@ -62,9 +53,7 @@ func TestCurrentCodeRouteAcceptsIndependentConfigurationRecord(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			changed := headers.Clone()
 			mutate(changed)
-			if authorityCurrentRouteMatches(http.StatusOK, body, changed, nil, bodyDigest, releaseguardian.AuthoritySlotA, true) {
-				t.Fatal("invalid code route identity was accepted")
-			}
+			testkit.Require(t, !authorityCurrentRouteMatches(http.StatusOK, body, changed, nil, bodyDigest, releaseguardian.AuthoritySlotA, true), "invalid code route identity was accepted")
 		})
 	}
 }
@@ -75,9 +64,7 @@ func TestCurrentCodeHealthSurvivesConfigurationOnlyPublication(t *testing.T) {
 	// A regular signed publication clears both candidate headers. The exact
 	// Worker and Front witness remains mandatory, including after LKG restore.
 	for _, slot := range []releaseguardian.AuthoritySlot{releaseguardian.AuthoritySlotA, releaseguardian.AuthoritySlotB} {
-		if !authorityCurrentRouteMatches(http.StatusOK, body, http.Header{}, nil, bodyDigest, slot, true) {
-			t.Fatalf("healthy configuration-only route failed: slot=%s", slot)
-		}
+		testkit.Requiref(t, authorityCurrentRouteMatches(http.StatusOK, body, http.Header{}, nil, bodyDigest, slot, true), "healthy configuration-only route failed: slot=%s", slot)
 	}
 	for name, sample := range map[string]struct {
 		status         int
@@ -96,9 +83,7 @@ func TestCurrentCodeHealthSurvivesConfigurationOnlyPublication(t *testing.T) {
 		"attestation without runtime": {http.StatusOK, body, http.Header{"X-Fugue-Candidate-Record-Digest": {"sha256:" + strings.Repeat("c", 64)}, "X-Fugue-Candidate-Worker-Slot": {"a"}}, nil, false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if authorityCurrentRouteMatches(sample.status, sample.body, sample.headers, sample.err, bodyDigest, releaseguardian.AuthoritySlotA, sample.runtimeHealthy) {
-				t.Fatal("unproven current route was accepted")
-			}
+			testkit.Require(t, !authorityCurrentRouteMatches(sample.status, sample.body, sample.headers, sample.err, bodyDigest, releaseguardian.AuthoritySlotA, sample.runtimeHealthy), "unproven current route was accepted")
 		})
 	}
 }
@@ -107,24 +92,16 @@ func TestAuthorityWorkerHealthAcceptsMonotonicControlPublication(t *testing.T) {
 	group := "edge-group-country-de"
 	bundle := "serving-generation.p11481.r129"
 	health := authorityWorkerHealth{Status: "ok", Healthy: true, EdgeGroupID: group, BundleVersion: bundle, PublicationSequence: 11481, ServingGeneration: "serving-generation"}
-	if !authorityWorkerHealthAtOrAfter(health, group, bundle) {
-		t.Fatal("exact Worker route generation was rejected")
-	}
+	testkit.Require(t, authorityWorkerHealthAtOrAfter(health, group, bundle), "exact Worker route generation was rejected")
 	advanced := health
 	advanced.BundleVersion = "serving-generation.p11486.r131"
 	advanced.PublicationSequence = 11486
-	if !authorityWorkerHealthAtOrAfter(advanced, group, bundle) {
-		t.Fatal("monotonic Edge Control publication was rejected")
-	}
-	if authorityWorkerHealthMatches(advanced, group, bundle) {
-		t.Fatal("candidate activation accepted a non-exact configuration publication")
-	}
+	testkit.Require(t, authorityWorkerHealthAtOrAfter(advanced, group, bundle), "monotonic Edge Control publication was rejected")
+	testkit.Require(t, !authorityWorkerHealthMatches(advanced, group, bundle), "candidate activation accepted a non-exact configuration publication")
 	advanced.BundleVersion = "new-route-intent.p11487.r0"
 	advanced.PublicationSequence = 11487
 	advanced.ServingGeneration = "new-route-intent"
-	if !authorityWorkerHealthAtOrAfter(advanced, group, bundle) {
-		t.Fatal("newer independent configuration generation was rejected")
-	}
+	testkit.Require(t, authorityWorkerHealthAtOrAfter(advanced, group, bundle), "newer independent configuration generation was rejected")
 	for name, mutate := range map[string]func(*authorityWorkerHealth){
 		"unhealthy": func(value *authorityWorkerHealth) { value.Healthy = false },
 		"missing status": func(value *authorityWorkerHealth) {
@@ -144,9 +121,7 @@ func TestAuthorityWorkerHealthAcceptsMonotonicControlPublication(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			changed := health
 			mutate(&changed)
-			if authorityWorkerHealthAtOrAfter(changed, group, bundle) {
-				t.Fatal("invalid Worker route generation was accepted")
-			}
+			testkit.Require(t, !authorityWorkerHealthAtOrAfter(changed, group, bundle), "invalid Worker route generation was accepted")
 		})
 	}
 }
@@ -162,9 +137,7 @@ func TestGroupAuthorityRestoreNeverMutatesControlPublication(t *testing.T) {
 	front, err := newFrontAuthorityActivator(fake.NewSimpleClientset(), activationFixtureExecutor{}, frontAuthorityConfig{
 		GroupID: group, Namespace: "fugue-system", ExpectedNodes: 1,
 	}, "guardian-pod:edge-group-country-us")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	activator := &groupAuthorityActivator{front: front, config: groupAuthorityConfig{GroupID: group, Endpoint: server.URL}}
 	current := releaseguardian.CurrentAuthority{APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.CurrentAuthorityKind,
 		GroupID: group, CurrentRecordDigest: "sha256:" + strings.Repeat("1", 64), CurrentWorkerSlot: releaseguardian.AuthoritySlotA,
@@ -175,9 +148,7 @@ func TestGroupAuthorityRestoreNeverMutatesControlPublication(t *testing.T) {
 	if _, err := activator.BeginRestore(context.Background(), current); err == nil {
 		t.Fatal("restore unexpectedly found a Front cohort")
 	}
-	if requests != 0 {
-		t.Fatalf("code rollback mutated Edge Control publication: requests=%d", requests)
-	}
+	testkit.Requiref(t, requests == 0, "code rollback mutated Edge Control publication: requests=%d", requests)
 }
 
 func TestNewGroupAuthorityActivatorBudgetsPersistentMutationAndReplay(t *testing.T) {
@@ -186,13 +157,8 @@ func TestNewGroupAuthorityActivatorBudgetsPersistentMutationAndReplay(t *testing
 	activator, err := newGroupAuthorityActivator(front, groupAuthorityConfig{GroupID: group,
 		Endpoint: "http://127.0.0.1:8080", KeyringFile: filepath.Join(t.TempDir(), "keyring.json"),
 		SlotA: "192.0.2.10:18443", SlotB: "192.0.2.10:28443"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if activator.client.Timeout != authorityMutationTimeout || authorityMutationTimeout+authorityReconcileTimeout >= authorityRequestTTL {
-		t.Fatalf("authority mutation budget cannot complete an exact signed replay: timeout=%s reconcile=%s ttl=%s",
-			activator.client.Timeout, authorityReconcileTimeout, authorityRequestTTL)
-	}
+	testkit.NoErr(t, err)
+	testkit.Requiref(t, !(activator.client.Timeout != authorityMutationTimeout || authorityMutationTimeout+authorityReconcileTimeout >= authorityRequestTTL), "authority mutation budget cannot complete an exact signed replay: timeout=%s reconcile=%s ttl=%s", activator.client.Timeout, authorityReconcileTimeout, authorityRequestTTL)
 }
 
 func TestGroupAuthorityPromotionReplaysOnlyUnknownExactRequest(t *testing.T) {
@@ -212,9 +178,7 @@ func TestGroupAuthorityPromotionReplaysOnlyUnknownExactRequest(t *testing.T) {
 			firstRaw = append([]byte(nil), raw...)
 			panic(http.ErrAbortHandler)
 		}
-		if !bytes.Equal(raw, firstRaw) {
-			t.Fatal("unknown promotion did not replay exact signed bytes")
-		}
+		testkit.Require(t, bytes.Equal(raw, firstRaw), "unknown promotion did not replay exact signed bytes")
 		_ = json.NewEncoder(w).Encode(edgecontrol.GroupPromotionReceipt{Schema: edgecontrol.GroupPromotionReceiptSchemaV1,
 			GroupID: target.GroupID, PreviousAuthoritySequence: target.AuthoritySequence,
 			PreviousPublicationSequence: target.PublicationSequence, PreviousRecoveryEpoch: target.RecoveryEpoch,
@@ -226,9 +190,7 @@ func TestGroupAuthorityPromotionReplaysOnlyUnknownExactRequest(t *testing.T) {
 	defer server.Close()
 	activator := groupAuthorityActivatorFixture(t, server.URL, target.GroupID, now)
 	receipt, err := activator.promoteControl(context.Background(), target)
-	if err != nil || requests != 2 || receipt.PublicationSequence != target.AuthoritySequence+1 {
-		t.Fatalf("promotion replay requests=%d receipt=%+v err=%v", requests, receipt, err)
-	}
+	testkit.Requiref(t, !(err != nil || requests != 2 || receipt.PublicationSequence != target.AuthoritySequence+1), "promotion replay requests=%d receipt=%+v err=%v", requests, receipt, err)
 }
 
 func TestGroupAuthorityPromotionReconcilesCommittedResponseLoss(t *testing.T) {
@@ -252,10 +214,8 @@ func TestGroupAuthorityPromotionReconcilesCommittedResponseLoss(t *testing.T) {
 	defer server.Close()
 	activator := groupAuthorityActivatorFixture(t, server.URL, target.GroupID, now)
 	receipt, err := activator.promoteControl(context.Background(), target)
-	if err != nil || requests != 1 || gets != 1 || receipt.PublicationSequence != target.AuthoritySequence+1 ||
-		receipt.BundleGeneration != target.ServingGeneration {
-		t.Fatalf("promotion response-loss reconciliation requests=%d gets=%d receipt=%+v err=%v", requests, gets, receipt, err)
-	}
+	testkit.Requiref(t, !(err != nil || requests != 1 || gets != 1 || receipt.PublicationSequence != target.AuthoritySequence+1 ||
+		receipt.BundleGeneration != target.ServingGeneration), "promotion response-loss reconciliation requests=%d gets=%d receipt=%+v err=%v", requests, gets, receipt, err)
 }
 
 func TestGroupAuthorityPromotionAcceptsFailedAuditTailReceipt(t *testing.T) {
@@ -273,10 +233,8 @@ func TestGroupAuthorityPromotionAcceptsFailedAuditTailReceipt(t *testing.T) {
 	defer server.Close()
 	activator := groupAuthorityActivatorFixture(t, server.URL, target.GroupID, now)
 	receipt, err := activator.promoteControl(context.Background(), target)
-	if err != nil || receipt.PreviousAuthoritySequence != target.AuthoritySequence+3 ||
-		receipt.PublicationSequence != target.AuthoritySequence+4 {
-		t.Fatalf("audit-tail receipt=%+v err=%v", receipt, err)
-	}
+	testkit.Requiref(t, !(err != nil || receipt.PreviousAuthoritySequence != target.AuthoritySequence+3 ||
+		receipt.PublicationSequence != target.AuthoritySequence+4), "audit-tail receipt=%+v err=%v", receipt, err)
 }
 
 func TestGroupAuthorityPromotionAcceptsSameGenerationRefreshReceipt(t *testing.T) {
@@ -295,20 +253,14 @@ func TestGroupAuthorityPromotionAcceptsSameGenerationRefreshReceipt(t *testing.T
 	defer server.Close()
 	activator := groupAuthorityActivatorFixture(t, server.URL, target.GroupID, now)
 	receipt, err := activator.promoteControl(context.Background(), target)
-	if err != nil || receipt.PreviousPublicationSequence != target.PublicationSequence+2 ||
-		receipt.PreviousPublishedBundleDigest == target.PublishedBundleDigest {
-		t.Fatalf("same-generation refresh receipt=%+v err=%v", receipt, err)
-	}
+	testkit.Requiref(t, !(err != nil || receipt.PreviousPublicationSequence != target.PublicationSequence+2 ||
+		receipt.PreviousPublishedBundleDigest == target.PublishedBundleDigest), "same-generation refresh receipt=%+v err=%v", receipt, err)
 }
 
 func TestSameAuthorityBundleGenerationIgnoresPublicationVersionOnly(t *testing.T) {
-	if !sameAuthorityBundleGeneration("bundle-a.p10.r2", "bundle-a.p14.r2") {
-		t.Fatal("same immutable generation was rejected after publication refresh")
-	}
-	if sameAuthorityBundleGeneration("bundle-a.p10.r2", "bundle-b.p14.r2") ||
-		sameAuthorityBundleGeneration("bundle-a", "bundle-a.p14.r2") {
-		t.Fatal("different or malformed immutable generation was accepted")
-	}
+	testkit.Require(t, sameAuthorityBundleGeneration("bundle-a.p10.r2", "bundle-a.p14.r2"), "same immutable generation was rejected after publication refresh")
+	testkit.Require(t, !(sameAuthorityBundleGeneration("bundle-a.p10.r2", "bundle-b.p14.r2") ||
+		sameAuthorityBundleGeneration("bundle-a", "bundle-a.p14.r2")), "different or malformed immutable generation was accepted")
 }
 
 func TestGroupAuthorityPromotionRetriesAfterCompensatedRecovery(t *testing.T) {
@@ -337,9 +289,7 @@ func TestGroupAuthorityPromotionRetriesAfterCompensatedRecovery(t *testing.T) {
 			activator := groupAuthorityActivatorFixture(t, server.URL, target.GroupID, time.Now())
 			_, err := activator.promoteControl(context.Background(), target)
 			wantError := scenario == "epoch regression" || scenario == "different predecessor"
-			if (err != nil) != wantError {
-				t.Fatalf("promotion result: %v", err)
-			}
+			testkit.Requiref(t, (err != nil) == wantError, "promotion result: %v", err)
 		})
 	}
 }
@@ -354,9 +304,7 @@ func TestGroupAuthorityPromotionTypesOnlyExplicitConflictAsPrewriteCAS(t *testin
 			defer server.Close()
 			activator := &groupAuthorityActivator{config: groupAuthorityConfig{Endpoint: server.URL}, client: server.Client()}
 			err := activator.post(context.Background(), edgecontrol.GroupPromotionPathV1, map[string]string{"value": "test"}, &struct{}{})
-			if (name != "unavailable") != errors.Is(err, errAuthorityPrewriteCASChanged) {
-				t.Fatalf("status=%d error=%v", status, err)
-			}
+			testkit.Requiref(t, (name != "unavailable") == errors.Is(err, errAuthorityPrewriteCASChanged), "status=%d error=%v", status, err)
 		})
 	}
 }
@@ -419,9 +367,7 @@ func TestGroupAuthorityRecoveryRefreshesExpiredExactLKGAtPublishedCAS(t *testing
 	defer server.Close()
 	activator := groupAuthorityActivatorFixture(t, server.URL, target.GroupID, now)
 	receipt, err := activator.recoverControlReceipt(context.Background(), promotion, target.PreviousServingGeneration)
-	if err != nil || gets != 2 || posts != 1 || receipt.PublicationSequence != promotion.PublicationSequence+8 {
-		t.Fatalf("expired recovery refresh gets=%d posts=%d receipt=%+v err=%v", gets, posts, receipt, err)
-	}
+	testkit.Requiref(t, !(err != nil || gets != 2 || posts != 1 || receipt.PublicationSequence != promotion.PublicationSequence+8), "expired recovery refresh gets=%d posts=%d receipt=%+v err=%v", gets, posts, receipt, err)
 }
 
 func TestGroupAuthorityRecoveryAcceptsMonotonicAuditTailReceipt(t *testing.T) {
@@ -438,9 +384,7 @@ func TestGroupAuthorityRecoveryAcceptsMonotonicAuditTailReceipt(t *testing.T) {
 	defer server.Close()
 	activator := groupAuthorityActivatorFixture(t, server.URL, target.GroupID, now)
 	receipt, err := activator.recoverControlReceipt(context.Background(), promotion, target.PreviousServingGeneration)
-	if err != nil || receipt.PublicationSequence != promotion.PublicationSequence+4 {
-		t.Fatalf("audit-tail recovery receipt=%+v err=%v", receipt, err)
-	}
+	testkit.Requiref(t, !(err != nil || receipt.PublicationSequence != promotion.PublicationSequence+4), "audit-tail recovery receipt=%+v err=%v", receipt, err)
 }
 
 func TestEdgeControlCompensationSettlementRequiresExactLKGAndMonotonicRecovery(t *testing.T) {
@@ -465,15 +409,11 @@ func TestEdgeControlCompensationSettlementRequiresExactLKGAndMonotonicRecovery(t
 			PreviousWorkerImageDigest: target.WorkerImageDigest, TargetSlot: target.TargetSlot, TargetGeneration: 8,
 			TargetBundleGeneration: target.ServingGeneration + ".p12.r3", TargetWorkerSourceSHA: target.WorkerSourceSHA,
 			TargetWorkerImageDigest: target.WorkerImageDigest}, CreatedAt: time.Date(2026, 8, 13, 5, 0, 0, 0, time.UTC).Format(time.RFC3339Nano)}).Seal()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, err)
 	status := edgecontrol.AuthorityGroupStatus{GroupID: target.GroupID, PublicationSequence: target.AuthoritySequence + 3,
 		RecoveryEpoch: target.RecoveryEpoch + 2, BundleGeneration: target.PreviousServingGeneration,
 		PublishedBundleDigest: "sha256:" + strings.Repeat("8", 64), LKGState: edgecontrol.GroupAuthorityLKGCurrent}
-	if !edgeControlCompensationSettled(status, journal) {
-		t.Fatal("monotonically refreshed exact LKG was not settled")
-	}
+	testkit.Require(t, edgeControlCompensationSettled(status, journal), "monotonically refreshed exact LKG was not settled")
 	for name, mutate := range map[string]func(*edgecontrol.AuthorityGroupStatus){
 		"stale publication": func(value *edgecontrol.AuthorityGroupStatus) {
 			value.PublicationSequence = target.AuthoritySequence + 1
@@ -485,9 +425,7 @@ func TestEdgeControlCompensationSettlementRequiresExactLKGAndMonotonicRecovery(t
 		t.Run(name, func(t *testing.T) {
 			changed := status
 			mutate(&changed)
-			if edgeControlCompensationSettled(changed, journal) {
-				t.Fatal("invalid recovery witness was settled")
-			}
+			testkit.Require(t, !edgeControlCompensationSettled(changed, journal), "invalid recovery witness was settled")
 		})
 	}
 }
@@ -509,9 +447,7 @@ func groupAuthorityActivatorFixture(t *testing.T, endpoint, group string, now ti
 			NotBeforeUnix: now.Add(-time.Hour).Unix(), NotAfterUnix: now.Add(time.Hour).Unix()}}}
 	raw, _ := json.Marshal(keyring)
 	path := filepath.Join(directory, "keyring.json")
-	if err := os.WriteFile(path, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, os.WriteFile(path, raw, 0o600))
 	activator := &groupAuthorityActivator{config: groupAuthorityConfig{GroupID: group, Endpoint: endpoint, KeyringFile: path},
 		client: &http.Client{Timeout: time.Second}, now: func() time.Time { return now }}
 	activator.config.SlotA, activator.config.SlotB = "192.0.2.10:18443", "192.0.2.10:28443"

@@ -11,6 +11,7 @@ import (
 	pc "fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/platformsafety"
+	"fugue/internal/testkit"
 )
 
 func TestHostedRestoreIgnoresOnlyAnExactRollbackOfTheVerifiedParent(t *testing.T) {
@@ -28,9 +29,7 @@ func TestHostedRestoreIgnoresOnlyAnExactRollbackOfTheVerifiedParent(t *testing.T
 	rollback.VerificationState, rollback.VerifiedAt = model.PlatformArtifactVerificationStateServingUnverified, nil
 	rollback.PinnedRollbackGeneration, rollback.RollbackTargetGeneration = parent.Generation, parent.Generation
 	rollback.ReleasedByType, rollback.ReleasedByID = model.ActorTypeBootstrap, platformproducer.Actor
-	if !hostedRestoreExactRollback(parent, rollback, verified, historyFence) {
-		t.Fatal("exact producer rollback of the verified artifact did not qualify for the no-op check")
-	}
+	testkit.Require(t, hostedRestoreExactRollback(parent, rollback, verified, historyFence), "exact producer rollback of the verified artifact did not qualify for the no-op check")
 	for _, test := range []struct {
 		name string
 		edit func(*model.PlatformArtifactRelease, *model.PlatformArtifactRelease)
@@ -49,9 +48,7 @@ func TestHostedRestoreIgnoresOnlyAnExactRollbackOfTheVerifiedParent(t *testing.T
 		t.Run(test.name, func(t *testing.T) {
 			r, v := rollback, verified
 			test.edit(&r, &v)
-			if hostedRestoreExactRollback(parent, r, v, historyFence) {
-				t.Fatal("different or unverified evidence admitted")
-			}
+			testkit.Require(t, !hostedRestoreExactRollback(parent, r, v, historyFence), "different or unverified evidence admitted")
 		})
 	}
 }
@@ -64,13 +61,9 @@ func TestHostedRestoreNoOpRequiresExactDeclaration(t *testing.T) {
 		{Hostname: target, Type: "AAAA", Values: []string{"2001:db8::2"}},
 		{Hostname: target, Type: "A", Values: []string{"192.0.2.1"}},
 	}}
-	if hostedRestoreDeclarationPresent(payload, target, plan) {
-		t.Fatal("a different name, family, or address is not the requested declaration")
-	}
+	testkit.Require(t, !hostedRestoreDeclarationPresent(payload, target, plan), "a different name, family, or address is not the requested declaration")
 	payload.Records[2].Values = append(payload.Records[2].Values, plan.Held.Address)
-	if !hostedRestoreDeclarationPresent(payload, target, plan) {
-		t.Fatal("the exact retained declaration was not recognized")
-	}
+	testkit.Require(t, hostedRestoreDeclarationPresent(payload, target, plan), "the exact retained declaration was not recognized")
 }
 
 func TestHostedRestoreDiscoveryAfterExactRollback(t *testing.T) {
@@ -160,17 +153,11 @@ func TestHostedRestoreDiscoveryAfterExactRollback(t *testing.T) {
 			s.hostedDeclarationRestore = &pc.HostedDeclarationRestorePlan{Target: target, Family: "A", Held: pc.HostedAddressHold{EdgeID: "edge-b", EdgeGroupID: "cell-b", Address: held},
 				History: pc.PreviousTrafficPublicationReference{FencingToken: 8}}
 			plan, base, err := s.discoverHostedDeclarationRestore(t.Context(), platformproducer.Policy{Mode: "serving", InputSource: "business-static-intent", TargetScope: pc.GlobalScopeKey})
-			if plan != nil || base.ID != "" || (tc.ok && err != nil) || (!tc.ok && (err == nil || !strings.Contains(err.Error(), "needs a newer verified full"))) {
-				t.Fatalf("unexpected discovery: plan=%+v base=%+v err=%v", plan, base, err)
-			}
+			testkit.Requiref(t, !(plan != nil || base.ID != "" || (tc.ok && err != nil) || (!tc.ok && (err == nil || !strings.Contains(err.Error(), "needs a newer verified full")))), "unexpected discovery: plan=%+v base=%+v err=%v", plan, base, err)
 			_, current, found, err := st.GetActivePlatformArtifactWithReaderContext(t.Context(), parent.ArtifactKind, parent.ScopeKey, "full", nil)
-			if err != nil || !found || current.ID != selected || current.FencingToken != 12 || current.VerifiedAt != nil || current.VerificationState != model.PlatformArtifactVerificationStateServingUnverified {
-				t.Fatalf("discovery changed rollback verification: %+v %v", current, err)
-			}
+			testkit.Requiref(t, !(err != nil || !found || current.ID != selected || current.FencingToken != 12 || current.VerifiedAt != nil || current.VerificationState != model.PlatformArtifactVerificationStateServingUnverified), "discovery changed rollback verification: %+v %v", current, err)
 			currentLKG, err := st.GetPlatformLKGContext(t.Context(), parent.ArtifactKind, parent.ScopeKey)
-			if err != nil || currentLKG == nil || currentLKG.ID != lkg.ID || currentLKG.VerifiedByReleaseID != previous {
-				t.Fatalf("discovery changed the last verified release: %+v %v", currentLKG, err)
-			}
+			testkit.Requiref(t, !(err != nil || currentLKG == nil || currentLKG.ID != lkg.ID || currentLKG.VerifiedByReleaseID != previous), "discovery changed the last verified release: %+v %v", currentLKG, err)
 		})
 	}
 }

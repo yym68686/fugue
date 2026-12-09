@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestStaticEdgeRegistrationLifecycleIsTenantScoped(t *testing.T) {
@@ -30,16 +31,12 @@ func TestStaticEdgeRegistrationLifecycleIsTenantScoped(t *testing.T) {
 	var createdResponse model.StaticEdgeRegistrationResponse
 	mustDecodeJSON(t, created, &createdResponse)
 	registration := createdResponse.Registration
-	if registration.Status != model.StaticEdgeStatusPending || registration.ProjectID != app.ProjectID || registration.PossessionProofDigest != digest {
-		t.Fatalf("unexpected registration: %+v", registration)
-	}
+	testkit.Requiref(t, !(registration.Status != model.StaticEdgeStatusPending || registration.ProjectID != app.ProjectID || registration.PossessionProofDigest != digest), "unexpected registration: %+v", registration)
 
 	listed := mustJSONRequest(t, server, http.MethodGet, "/v1/static-edges?project_id="+app.ProjectID, platformAdminKey, nil, http.StatusOK)
 	var listResponse model.StaticEdgeRegistrationListResponse
 	mustDecodeJSON(t, listed, &listResponse)
-	if len(listResponse.Registrations) != 1 || listResponse.Registrations[0].ID != registration.ID {
-		t.Fatalf("unexpected list response: %+v", listResponse)
-	}
+	testkit.Requiref(t, !(len(listResponse.Registrations) != 1 || listResponse.Registrations[0].ID != registration.ID), "unexpected list response: %+v", listResponse)
 
 	proof := performJSONRequest(t, server, http.MethodPost, "/v1/static-edges/"+registration.ID+"/proof", platformAdminKey, map[string]any{
 		"possession_proof_digest": "sha256:" + strings.Repeat("c", 64),
@@ -54,9 +51,7 @@ func TestStaticEdgeRegistrationLifecycleIsTenantScoped(t *testing.T) {
 
 	revoked := mustJSONRequest(t, server, http.MethodDelete, "/v1/static-edges/"+registration.ID, platformAdminKey, nil, http.StatusOK)
 	mustDecodeJSON(t, revoked, &createdResponse)
-	if createdResponse.Registration.Status != model.StaticEdgeStatusRevoked {
-		t.Fatalf("expected revoked registration: %+v", createdResponse.Registration)
-	}
+	testkit.Requiref(t, createdResponse.Registration.Status == model.StaticEdgeStatusRevoked, "expected revoked registration: %+v", createdResponse.Registration)
 	proofAfterRevoke := performJSONRequest(t, server, http.MethodPost, "/v1/static-edges/"+registration.ID+"/proof", platformAdminKey, map[string]any{
 		"possession_proof_digest": "sha256:" + strings.Repeat("d", 64),
 		"signing_key_id":          "edge-signing-v3",
@@ -65,9 +60,7 @@ func TestStaticEdgeRegistrationLifecycleIsTenantScoped(t *testing.T) {
 	mustStatus(t, proofAfterRevoke, http.StatusConflict)
 
 	persisted, err := stateStore.GetStaticEdgeRegistration(registration.ID, app.TenantID, false)
-	if err != nil || persisted.Status != model.StaticEdgeStatusRevoked {
-		t.Fatalf("expected revoked state to persist, registration=%+v err=%v", persisted, err)
-	}
+	testkit.Requiref(t, !(err != nil || persisted.Status != model.StaticEdgeStatusRevoked), "expected revoked state to persist, registration=%+v err=%v", persisted, err)
 }
 
 func TestStaticEdgeRegistrationRequiresDedicatedScope(t *testing.T) {
