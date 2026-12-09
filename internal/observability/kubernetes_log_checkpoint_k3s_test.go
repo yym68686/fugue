@@ -72,9 +72,7 @@ func TestRemoteCohortOnDisposableK3s(t *testing.T) {
 				mustNoErr(t, err)
 				mustNoErr(t, errors.Join(spool.append([]byte("[]")), spool.close()))
 				stage = func() error { return source.stageDrainedCohortSeed(ctx, b, journal, budget) }
-				if err := stage(); err == nil {
-					t.Fatal("staged a cohort with an undelivered predecessor batch")
-				}
+				testkit.Require(t, stage() != nil, "staged a cohort with an undelivered predecessor batch")
 				spool, err = openLogSpool(journal, budget)
 				mustNoErr(t, err)
 				receipt, _, err := spool.head()
@@ -101,18 +99,14 @@ func TestRemoteCohortOnDisposableK3s(t *testing.T) {
 			}
 			grant := func() error { return receiver.grantRemoteCohort(ctx, &sourceView, receiver.nodes, lease.UID, b) }
 			cancel := func() error { return receiverView.cancelCohort(ctx, source, lease.UID, b, true) }
-			if err := grant(); err == nil {
-				t.Fatal("granted before source withdrawal")
-			}
+			testkit.Require(t, grant() != nil, "granted before source withdrawal")
 			mustNoErr(t, source.withdrawRemoteCohort(ctx, &receiverView, receiver.nodes, lease.UID, b))
 			if _, acquired, err := receiver.acquire(ctx, now); err != nil || acquired {
 				t.Fatalf("receiver acquired before grant: %v", err)
 			}
 			if strings.HasSuffix(scenario, "cancel") {
 				mustNoErr(t, cancel())
-				if err := grant(); err == nil {
-					t.Fatal("granted a cancelled receiver")
-				}
+				testkit.Require(t, grant() != nil, "granted a cancelled receiver")
 				live, err := api.Get(ctx, source.name, metav1.GetOptions{})
 				mustNoErr(t, err)
 				state, err := source.readCommittedCheckpoint(live)
@@ -137,9 +131,7 @@ func TestRemoteCohortOnDisposableK3s(t *testing.T) {
 			newKey := logCheckpointKey("new-incarnation-on-receiver")
 			state.Sources[newKey] = logCheckpointPosition{Time: now.UnixNano(), Visited: now.Unix()}
 			mustNoErr(t, receiver.save(ctx, state, now, true))
-			if err := cancel(); err == nil {
-				t.Fatal("cancelled a receiver after its grant")
-			}
+			testkit.Require(t, cancel() != nil, "cancelled a receiver after its grant")
 			// The source's original resourceVersion is now stale and the
 			// old process cannot renew its unscoped ownership.
 			if err := source.save(ctx, seedState, now, false); !errors.Is(err, errLogCheckpointOwnership) {
@@ -170,9 +162,7 @@ func TestRemoteCohortOnDisposableK3s(t *testing.T) {
 			mustNoErr(t, err)
 			payload := []byte(`[{"message":"fixture-receiver-record"}]`)
 			mustNoErr(t, errors.Join(spool.append(payload), spool.close()))
-			if err := retire(); err == nil {
-				t.Fatal("receiver retired with an unconfirmed durable batch")
-			}
+			testkit.Require(t, retire() != nil, "receiver retired with an unconfirmed durable batch")
 			if beforeAck, err := api.Get(ctx, receiver.name, metav1.GetOptions{}); err != nil || beforeAck.ResourceVersion != final.ResourceVersion {
 				t.Fatalf("rejected retirement changed the real receiver Lease: %v", err)
 			}

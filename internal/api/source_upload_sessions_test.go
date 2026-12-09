@@ -78,8 +78,6 @@ func TestSourceUploadSessionResumeAndExactOnceSubmission(t *testing.T) {
 	recovered := decode(call("GET", "/v1/source-upload-requests/request-one", key, nil))
 	testkit.Require(t, recovered.OperationIDs[0] == opID, "missing durable association")
 	ops, err := st.ListOperations(tenant.ID, false)
-	if err != nil || len(ops) != 1 {
-		t.Fatalf("operations=%d err=%v", len(ops), err)
-	}
+	testkit.Requiref(t, !(err != nil || len(ops) != 1), "operations=%d err=%v", len(ops), err)
 	testkit.Require(t, !bytes.Contains(first.Body.Bytes(), []byte("download_token")), "session exposed download capability")
 }

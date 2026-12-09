@@ -56,9 +56,7 @@ func TestPostgresShadowGateRejectsStaleProjection(t *testing.T) {
 	assertMode := func(want string) {
 		t.Helper()
 		policy, err := ReadPostgresShadowGate(ctx, db)
-		if policy.ID != "automation.app-restart" || policy.Mode != want || err != nil {
-			t.Fatalf("gate mode = %q, want %q: %v", policy.Mode, want, err)
-		}
+		testkit.Requiref(t, !(policy.ID != "automation.app-restart" || policy.Mode != want || err != nil), "gate mode = %q, want %q: %v", policy.Mode, want, err)
 	}
 	assertUnavailable := func() {
 		t.Helper()

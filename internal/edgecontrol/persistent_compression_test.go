@@ -68,9 +68,7 @@ func TestPersistentCompressionRetainsMetadataBeyondLegacyCeiling(t *testing.T) {
 			LastSuccessfulBundleGeneration: "retained-generation", RecordedAt: time.Date(2026, 10, 14, 0, 0, index, 0, time.UTC),
 		})
 	}
-	if err := compactPersistentGroupStateForSize(&state); err == nil {
-		t.Fatal("fixture did not reproduce metadata-only durable ceiling")
-	}
+	testkit.Require(t, compactPersistentGroupStateForSize(&state) != nil, "fixture did not reproduce metadata-only durable ceiling")
 	mustNoErr(t, compactPersistentGroupStateForLimit(&state, maxDecodedPersistentGroupStateBytes))
 	store, err := OpenPersistentGroupStoreWithOptions(privateStateDir(t), PersistentGroupStoreOptions{CompressStateWrites: true})
 	mustNoErr(t, err)

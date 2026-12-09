@@ -259,9 +259,7 @@ func TestCompilePlatformConfigFromValidatedArtifactsOnly(t *testing.T) {
 	})
 	mustStatus(t, revoked, http.StatusConflict)
 	after, err := server.store.ListPlatformArtifacts(model.PlatformArtifactFilter{Limit: 100})
-	if err != nil || len(after) != len(before) {
-		t.Fatalf("rejected inputs created artifacts: %d -> %d, %v", len(before), len(after), err)
-	}
+	testkit.Requiref(t, !(err != nil || len(after) != len(before)), "rejected inputs created artifacts: %d -> %d, %v", len(before), len(after), err)
 	draft := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts", admin, model.PlatformArtifactCreateRequest{ArtifactKind: model.PlatformArtifactKindPlatformIntent, Scope: model.PlatformArtifactScope{ScopeType: "global"}, Generation: "intent-draft-input-1", Content: map[string]any{"schema_version": "fugue.platform.config/v1", "generation": "intent-draft-input-1"}})
 	var draftResponse model.PlatformArtifactResponse
 	mustDecodeJSON(t, draft, &draftResponse)

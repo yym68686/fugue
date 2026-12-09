@@ -461,9 +461,7 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string, overlap b
 	arm := waitForEvidence(store, true)
 	testkit.Require(t, arm.RoutePublicationProofDigest != "", "arm did not sign the exact observed route publication")
 	testkit.NoErr(t, child.Process.Kill())
-	if err := child.Wait(); err == nil {
-		t.Fatal("the disposable runner unexpectedly exited normally")
-	}
+	testkit.Require(t, child.Wait() != nil, "the disposable runner unexpectedly exited normally")
 	reader := openStore()
 	attempt, err := reader.ReadNodeWorkerSubmissionStatus(ctx, group, plan.SourceCommit, plan.DeclarationDigest)
 	testkit.Requiref(t, !(err != nil || attempt.JournalDigest != j.Digest || attempt.Phase != "claimed"), "runner loss changed the original operation: %+v %v", attempt, err)
@@ -489,9 +487,7 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string, overlap b
 	}
 	write("commit")
 	if outcome != "verified" {
-		if err := <-finished; err == nil {
-			t.Fatalf("observer accepted %s", outcome)
-		}
+		testkit.Requiref(t, <-finished != nil, "observer accepted %s", outcome)
 		_, witnessed, err := reader.ReadNodeWorkerCanaryEvidence(ctx, fence, verifier, false)
 		mu.Lock()
 		opened := count
@@ -524,9 +520,7 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string, overlap b
 	receipt, err := reader.ReadNodeWorkerSubmissionStatus(ctx, group, plan.SourceCommit, plan.DeclarationDigest)
 	testkit.Requiref(t, !(err != nil || receipt.JournalDigest != j.Digest || receipt.Result == nil || receipt.Result.Outcome != "verified" ||
 		receipt.Result.DrainStart == nil || receipt.Result.Activation.Generation != j.Expected.Generation+1), "retry did not read the one acknowledged activation: %+v %v", receipt, err)
-	if err := reader.ReserveNodeWorkerSubmission(ctx, j, plan.SourceCommit, digest("9")); err == nil {
-		t.Fatal("changed declaration could reuse the original submission")
-	}
+	testkit.Require(t, reader.ReserveNodeWorkerSubmission(ctx, j, plan.SourceCommit, digest("9")) != nil, "changed declaration could reuse the original submission")
 }
 
 func rehearseNodeWorkerDrain(t *testing.T, ctx context.Context, cfg edgegroupfront.Config, store *releaseguardian.AuthorityStore, fence releaseguardian.NodeWorkerFence) {

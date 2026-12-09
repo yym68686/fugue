@@ -30,9 +30,7 @@ func TestAutomationInventoryProjectsManagedPolicies(t *testing.T) {
 	var response model.AutomationPolicyListResponse
 	mustDecodeJSON(t, recorder, &response)
 	contracts := platformcontrol.AutomaticActionContracts()
-	if len(response.Policies) != len(contracts) || response.GeneratedAt.IsZero() {
-		t.Fatalf("unexpected automation inventory: policies=%d contracts=%d generated_at=%v", len(response.Policies), len(contracts), response.GeneratedAt)
-	}
+	testkit.Requiref(t, !(len(response.Policies) != len(contracts) || response.GeneratedAt.IsZero()), "unexpected automation inventory: policies=%d contracts=%d generated_at=%v", len(response.Policies), len(contracts), response.GeneratedAt)
 	for index, policy := range response.Policies {
 		if index > 0 && response.Policies[index-1].ID >= policy.ID {
 			t.Fatalf("automation inventory is not sorted: %q before %q", response.Policies[index-1].ID, policy.ID)
@@ -111,18 +109,14 @@ func TestUserAutomationPolicyLifecycleDerivesSafetyAndAuditsMutations(t *testing
 		list := mustJSONRequest(t, fixture.server, http.MethodGet, "/v1/automations", key, nil, http.StatusOK)
 		var response model.AutomationPolicyListResponse
 		mustDecodeJSON(t, list, &response)
-		if len(response.Policies) != 1 || response.Policies[0].ID != created.ID {
-			t.Fatalf("unexpected tenant automation list: %+v", response.Policies)
-		}
+		testkit.Requiref(t, !(len(response.Policies) != 1 || response.Policies[0].ID != created.ID), "unexpected tenant automation list: %+v", response.Policies)
 	}
 	mustJSONRequest(t, fixture.server, http.MethodGet, "/v1/automations/"+created.ID, fixture.readKey, nil, http.StatusOK)
 
 	adminUsers := mustJSONRequest(t, fixture.server, http.MethodGet, "/v1/admin/automations?owner_type=user", fixture.platformAdminKey, nil, http.StatusOK)
 	var adminUserResponse model.AutomationPolicyListResponse
 	mustDecodeJSON(t, adminUsers, &adminUserResponse)
-	if len(adminUserResponse.Policies) != 1 || adminUserResponse.Policies[0].ID != created.ID {
-		t.Fatalf("admin inventory did not include persisted user policy: %+v", adminUserResponse.Policies)
-	}
+	testkit.Requiref(t, !(len(adminUserResponse.Policies) != 1 || adminUserResponse.Policies[0].ID != created.ID), "admin inventory did not include persisted user policy: %+v", adminUserResponse.Policies)
 	mustJSONRequest(t, fixture.server, http.MethodGet, "/v1/admin/automations/"+created.ID, fixture.platformAdminKey, nil, http.StatusOK)
 
 	updateRequest := automationUpdateRequest(created.Generation)
@@ -217,18 +211,14 @@ func TestUserAutomationPolicyAuthorizationIsolationAndInputBoundary(t *testing.T
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			recorder := performJSONRequest(t, fixture.server, test.method, test.target, test.key, test.body)
-			if recorder.Code != test.status {
-				t.Fatalf("expected status %d, got %d body=%s", test.status, recorder.Code, recorder.Body.String())
-			}
+			testkit.Requiref(t, recorder.Code == test.status, "expected status %d, got %d body=%s", test.status, recorder.Code, recorder.Body.String())
 		})
 	}
 
 	otherList := mustJSONRequest(t, fixture.server, http.MethodGet, "/v1/automations", fixture.otherReadKey, nil, http.StatusOK)
 	var otherListResponse model.AutomationPolicyListResponse
 	mustDecodeJSON(t, otherList, &otherListResponse)
-	if len(otherListResponse.Policies) != 0 {
-		t.Fatalf("cross-tenant automation list leaked policies: %+v", otherListResponse.Policies)
-	}
+	testkit.Requiref(t, len(otherListResponse.Policies) == 0, "cross-tenant automation list leaked policies: %+v", otherListResponse.Policies)
 
 	forgedSafety := map[string]any{
 		"name":  "forged safety",
@@ -406,7 +396,5 @@ func assertAutomationCreateStatus(
 ) {
 	t.Helper()
 	recorder := performJSONRequest(t, fixture.server, http.MethodPost, "/v1/automations", fixture.writeKey, body)
-	if recorder.Code != wantStatus {
-		t.Fatalf("create automation: expected status %d, got %d body=%s", wantStatus, recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, recorder.Code == wantStatus, "create automation: expected status %d, got %d body=%s", wantStatus, recorder.Code, recorder.Body.String())
 }

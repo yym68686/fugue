@@ -12,9 +12,7 @@ func TestCredentialVaultEncryptsRotatesAndScopesToken(t *testing.T) {
 	dir := t.TempDir()
 	keyPath := filepath.Join(dir, "key")
 	testkit.NoErr(t, NewVaultKey(keyPath))
-	if err := NewVaultKey(keyPath); err == nil {
-		t.Fatal("vault key overwritten")
-	}
+	testkit.Require(t, NewVaultKey(keyPath) != nil, "vault key overwritten")
 	key, err := LoadVaultKey(keyPath)
 	testkit.NoErr(t, err)
 	vault := CredentialVault{StateDir: filepath.Join(dir, "state"), Key: key}

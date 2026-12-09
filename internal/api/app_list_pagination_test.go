@@ -48,9 +48,7 @@ func TestListAppsOptInPaginationIsStableAndLegacyCompatible(t *testing.T) {
 		recorder := mustJSONRequest(t, server, http.MethodGet, target, apiKey, nil, http.StatusOK)
 		var payload response
 		mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &payload))
-		if len(payload.Apps) > 2 {
-			t.Fatalf("page exceeded limit: %d", len(payload.Apps))
-		}
+		testkit.Requiref(t, len(payload.Apps) <= 2, "page exceeded limit: %d", len(payload.Apps))
 		testkit.Requiref(t, payload.Page.TotalItems == 6, "unexpected total %d", payload.Page.TotalItems)
 		for _, app := range payload.Apps {
 			if _, duplicate := seen[app.ID]; duplicate {
@@ -72,9 +70,7 @@ func TestListAppsOptInPaginationIsStableAndLegacyCompatible(t *testing.T) {
 		}
 		cursor = payload.Page.NextCursor
 	}
-	if len(seen) != 6 {
-		t.Fatalf("pagination omitted apps: got %d", len(seen))
-	}
+	testkit.Requiref(t, len(seen) == 6, "pagination omitted apps: got %d", len(seen))
 	secondRecorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps?include_resource_usage=false&limit=2&sort=name_asc&cursor="+url.QueryEscape(firstNextCursor), apiKey, nil, http.StatusOK)
 	var secondPage response
 	mustNoErr(t, json.Unmarshal(secondRecorder.Body.Bytes(), &secondPage))

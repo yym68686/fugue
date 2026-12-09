@@ -120,16 +120,12 @@ func assertImportUploadErrorResponse(t *testing.T, recorder *httptest.ResponseRe
 	t.Helper()
 	testkit.Requiref(t, err != nil, "expected upload request error with status %d", wantStatus)
 	writeImportUploadError(recorder, err)
-	if recorder.Code != wantStatus {
-		t.Fatalf("expected status %d, got %d body=%s", wantStatus, recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, recorder.Code == wantStatus, "expected status %d, got %d body=%s", wantStatus, recorder.Code, recorder.Body.String())
 	var response struct {
 		Error string `json:"error"`
 	}
 	if decodeErr := json.Unmarshal(recorder.Body.Bytes(), &response); decodeErr != nil {
 		t.Fatalf("decode error response: %v", decodeErr)
 	}
-	if strings.TrimSpace(response.Error) == "" {
-		t.Fatalf("expected a stable JSON error message, got %s", recorder.Body.String())
-	}
+	testkit.Requiref(t, strings.TrimSpace(response.Error) != "", "expected a stable JSON error message, got %s", recorder.Body.String())
 }

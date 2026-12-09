@@ -168,9 +168,7 @@ func TestRunAppRuntimeLogsFollowHandlesLargeSSELogEvent(t *testing.T) {
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
 	testkit.Requiref(t, strings.Contains(stdout.String(), "large-sentinel"), "expected large log event to be printed")
-	if strings.Contains(stderr.String(), "token too long") {
-		t.Fatalf("did not expect scanner warning, got stderr=%q", stderr.String())
-	}
+	testkit.Requiref(t, !strings.Contains(stderr.String(), "token too long"), "did not expect scanner warning, got stderr=%q", stderr.String())
 }
 
 func TestRunAppRuntimeLogsFollowReconnectsWithCursor(t *testing.T) {
@@ -304,9 +302,7 @@ func TestRunAppRuntimeLogsFollowDoesNotBlockOnSlowTextOutput(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("runtime log follow blocked on slow stdout")
 	}
-	if !strings.Contains(stderr.String(), "dropped_queued_lines=") {
-		t.Fatalf("expected slow-consumer warning, got stderr=%q", stderr.String())
-	}
+	testkit.Requiref(t, strings.Contains(stderr.String(), "dropped_queued_lines="), "expected slow-consumer warning, got stderr=%q", stderr.String())
 }
 
 func TestRunAppStatusRedactsUnmarkedSeedContentByDefault(t *testing.T) {

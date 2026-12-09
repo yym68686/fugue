@@ -173,16 +173,12 @@ fi`
 			t.Parallel()
 			tmpDir := t.TempDir()
 			binDir := filepath.Join(tmpDir, "bin")
-			if err := os.MkdirAll(binDir, 0o755); err != nil {
-				t.Fatalf("create fake command directory: %v", err)
-			}
+			testkit.NoErr(t, os.MkdirAll(binDir, 0o755), "create fake command directory")
 			actionsPath := filepath.Join(tmpDir, "actions.log")
 			imagePath := filepath.Join(tmpDir, "fugue-vg.img")
 			serviceFile := filepath.Join(tmpDir, "fugue-lvm-localpv-loop.service")
 			if tt.imageExists {
-				if err := os.WriteFile(imagePath, []byte("existing LVM metadata"), 0o600); err != nil {
-					t.Fatalf("write existing LocalPV image: %v", err)
-				}
+				testkit.NoErr(t, os.WriteFile(imagePath, []byte("existing LVM metadata"), 0o600), "write existing LocalPV image")
 			}
 
 			writeFakeCommand(t, binDir, "vgs", `#!/bin/sh
@@ -241,9 +237,7 @@ printf '%s\n' "$(basename "$0") $*" >>"${TEST_ACTIONS}"
 			testkit.NoErr(t, err)
 			testkit.NoErr(t, os.Symlink(installInternal, filepath.Join(tmpDir, "internal")))
 			testScript := filepath.Join(scriptsDir, "prepare-localpv-test.sh")
-			if err := os.WriteFile(testScript, []byte(harness), 0o700); err != nil {
-				t.Fatalf("write LocalPV preparation harness: %v", err)
-			}
+			testkit.NoErr(t, os.WriteFile(testScript, []byte(harness), 0o700), "write LocalPV preparation harness")
 			cmd := exec.Command("bash", testScript, "--size-gib", "1", "--node-role", "storage-agent", "--image-path", imagePath)
 			cmd.Env = append(os.Environ(),
 				"PATH="+binDir+":"+os.Getenv("PATH"),

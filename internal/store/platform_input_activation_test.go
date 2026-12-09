@@ -108,9 +108,7 @@ func TestActivationPostgresZeroTempRejectsMissingOrChangedGuard(t *testing.T) {
 			if _, err := tx.Exec(query); err != nil {
 				t.Fatal(err)
 			}
-			if err := schemamigrate.EnforceCompilerInputZeroTemp(t.Context(), tx); err == nil {
-				t.Fatal("changed guard accepted")
-			}
+			testkit.Require(t, schemamigrate.EnforceCompilerInputZeroTemp(t.Context(), tx) != nil, "changed guard accepted")
 		})
 	}
 }

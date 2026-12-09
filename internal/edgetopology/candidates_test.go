@@ -67,14 +67,10 @@ func TestEligibleCandidatesCrossCellWithoutCountryPin(t *testing.T) {
 func TestRouteGrantRejectsUnknownOrMissingCellProofs(t *testing.T) {
 	intent, grant, _, _ := candidateFixture(t)
 	grant.RequiredRouteDigestsByCell["cell-unknown"] = grant.RequiredRouteDigestsByCell["cell-a"]
-	if err := grant.Validate(intent); err == nil {
-		t.Fatal("unknown authority cell was accepted")
-	}
+	testkit.Require(t, grant.Validate(intent) != nil, "unknown authority cell was accepted")
 	delete(grant.RequiredRouteDigestsByCell, "cell-unknown")
 	grant.RequiredRouteDigestsByCell["cell-a"] = nil
-	if err := grant.Validate(intent); err == nil {
-		t.Fatal("authority cell without path proofs was accepted")
-	}
+	testkit.Require(t, grant.Validate(intent) != nil, "authority cell without path proofs was accepted")
 }
 
 func TestEligibleCandidatesRespectEveryHardGate(t *testing.T) {

@@ -30,9 +30,7 @@ func TestPerformanceWritesBindEveryColumn(t *testing.T) {
 			testkit.Require(t, ok, "missing ON CONFLICT clause")
 			count := len(strings.Split(columns, ","))
 			matches := regexp.MustCompile(`\$(\d+)`).FindAllStringSubmatch(values, -1)
-			if count != len(matches) {
-				t.Fatalf("%d insert columns have %d placeholders", count, len(matches))
-			}
+			testkit.Requiref(t, count == len(matches), "%d insert columns have %d placeholders", count, len(matches))
 			seen := make(map[int]bool, count)
 			for _, match := range matches {
 				value, err := strconv.Atoi(match[1])

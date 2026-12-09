@@ -186,12 +186,8 @@ func TestNodeWorkerResultRequiresARealHandoffAndSurvivesRestart(t *testing.T) {
 	store, _ := NewAuthorityStore(client, "fugue-system")
 	f, err := store.ClaimNodeWorker(ctx, j)
 	mustNoErr(t, err)
-	if err := store.RecordNodeWorkerResult(ctx, f, j.Expected, "verified", &w); err == nil {
-		t.Fatal("positive receipt without a durable activation")
-	}
-	if err := store.RecordNodeWorkerResult(ctx, f, activation, "verified", nil); err == nil {
-		t.Fatal("positive receipt without connection witness")
-	}
+	testkit.Require(t, store.RecordNodeWorkerResult(ctx, f, j.Expected, "verified", &w) != nil, "positive receipt without a durable activation")
+	testkit.Require(t, store.RecordNodeWorkerResult(ctx, f, activation, "verified", nil) != nil, "positive receipt without connection witness")
 	mustNoErr(t, store.RecordNodeWorkerResult(ctx, f, activation, "verified", &w))
 	restarted, _ := NewAuthorityStore(client, "fugue-system")
 	got, exists, err := restarted.ReadNodeWorkerResult(ctx, j)
@@ -248,9 +244,7 @@ func TestNodeWorkerResultRequiresARealHandoffAndSurvivesRestart(t *testing.T) {
 	mustNoErr(t, err)
 	g, err := restarted.ClaimNodeWorker(ctx, other)
 	mustNoErr(t, err)
-	if err := restarted.FinalizeNodeWorker(ctx, g); err == nil {
-		t.Fatal("a new node's journal was retired without a result")
-	}
+	testkit.Require(t, restarted.FinalizeNodeWorker(ctx, g) != nil, "a new node's journal was retired without a result")
 	mustNoErr(t, restarted.EnsureNodeWorkerProjection(ctx, g))
 	if got, err := configs.Get(ctx, name, metav1.GetOptions{}); err != nil || len(got.Data) != 0 {
 		t.Fatalf("second node touched first node's projection: %+v %v", got, err)

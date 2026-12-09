@@ -124,9 +124,7 @@ func TestSyncSelectsExplicitReleaseChannel(t *testing.T) {
 			testkit.NoErr(t, os.WriteFile(path, []byte("pod-token"), 0600))
 			client := Client{BaseURL: server.URL, TokenFile: path}
 			_, selected, _, _, err := client.SyncChannel(context.Background(), "edge-worker", "node", "global", assignment.ArtifactKind, channel)
-			if err != nil || selected.ReleaseChannel != channel {
-				t.Fatalf("channel assignment not selected: channel=%s selected=%s err=%v", channel, selected.ReleaseChannel, err)
-			}
+			testkit.Requiref(t, !(err != nil || selected.ReleaseChannel != channel), "channel assignment not selected: channel=%s selected=%s err=%v", channel, selected.ReleaseChannel, err)
 		})
 	}
 }

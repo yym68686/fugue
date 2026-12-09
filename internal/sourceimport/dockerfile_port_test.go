@@ -67,16 +67,14 @@ func TestShouldSuppressDetectedPublicServiceForDualModePythonProject(t *testing.
 	repoDir := t.TempDir()
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte("FROM python:3.11-slim\nEXPOSE 8000\n"), 0o644))
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "pyproject.toml"), []byte("[project]\nname='demo-bot'\n"), 0o644))
-	if err := os.WriteFile(filepath.Join(repoDir, "bot.py"), []byte(`from telegram.ext import ApplicationBuilder
+	testkit.NoErr(t, os.WriteFile(filepath.Join(repoDir, "bot.py"), []byte(`from telegram.ext import ApplicationBuilder
 app = ApplicationBuilder().token("demo").build()
 
 if WEB_HOOK:
     app.run_webhook("0.0.0.0", 8000, webhook_url=WEB_HOOK)
 else:
     app.run_polling()
-`), 0o644); err != nil {
-		t.Fatalf("write bot.py: %v", err)
-	}
+`), 0o644), "write bot.py")
 
 	testkit.Require(t, shouldSuppressDetectedPublicServiceForProject(repoDir, ".", "python"), "expected dual-mode python project to suppress auto public-service detection")
 }

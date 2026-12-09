@@ -102,16 +102,12 @@ func TestConfigAndProcessWireGroupAuthority(t *testing.T) {
 	} {
 		recorder := httptest.NewRecorder()
 		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
-		if recorder.Code != wantCode {
-			t.Fatalf("GET %s status=%d body=%s", path, recorder.Code, recorder.Body.String())
-		}
+		testkit.Requiref(t, recorder.Code == wantCode, "GET %s status=%d body=%s", path, recorder.Code, recorder.Body.String())
 	}
 	for _, groupID := range cfg.AuthorityGroupIDs {
 		recorder := httptest.NewRecorder()
 		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/v1/authority/groups/"+groupID+"/readyz", nil))
-		if recorder.Code != http.StatusServiceUnavailable {
-			t.Fatalf("unpublished group %s readiness=%d body=%s", groupID, recorder.Code, recorder.Body.String())
-		}
+		testkit.Requiref(t, recorder.Code == http.StatusServiceUnavailable, "unpublished group %s readiness=%d body=%s", groupID, recorder.Code, recorder.Body.String())
 	}
 	statusRecorder := httptest.NewRecorder()
 	handler.ServeHTTP(statusRecorder, httptest.NewRequest(http.MethodGet, "/v1/status", nil))

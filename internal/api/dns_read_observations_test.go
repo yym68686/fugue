@@ -170,7 +170,5 @@ func TestDNSReadTimingsBoundedConcurrentAndRetainedWithFailure(t *testing.T) {
 		testkit.Require(t, len(receipt.DNSRead) == 0, "non-DNS read retained DNS timings")
 	}
 	raw, err := json.Marshal(snapshot)
-	if err != nil || len(raw) > 1<<20 || strings.Contains(string(raw), "private-") {
-		t.Fatal("observation exceeded socket budget or privacy boundary", len(raw), err)
-	}
+	testkit.Require(t, !(err != nil || len(raw) > 1<<20 || strings.Contains(string(raw), "private-")), "observation exceeded socket budget or privacy boundary", len(raw), err)
 }

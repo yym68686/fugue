@@ -35,9 +35,7 @@ func TestGroupOriginalExportScansLargeStateWithoutExportingUnselectedBodies(t *t
 	state.Digest = persistentGroupStateDigest(state)
 	raw, err := json.MarshalIndent(state, "", "  ")
 	mustNoErr(t, err)
-	if len(raw) <= groupOriginalRecordBytes || len(raw) > groupOriginalBatchBytes {
-		t.Fatal("fixture did not cross the whole-file bound", len(raw))
-	}
+	testkit.Require(t, !(len(raw) <= groupOriginalRecordBytes || len(raw) > groupOriginalBatchBytes), "fixture did not cross the whole-file bound", len(raw))
 	path := filepath.Join(s.root, "large-original.json")
 	mustNoErr(t, os.WriteFile(path, raw, 0o600))
 	beforeFiles, _ := os.ReadDir(s.root)
@@ -47,9 +45,7 @@ func TestGroupOriginalExportScansLargeStateWithoutExportingUnselectedBodies(t *t
 		out.StateContentsValidated || out.AdmissionAuthenticated || out.DependencyClosure || len(out.Generations[0].Shadow) != 1 || len(out.Generations[0].Publications) != 1 ||
 		len(out.Generations[0].SignedBodies) != 2 || !out.Generations[0].SignedBodies[0].SignatureVerified || !reflect.DeepEqual(out.Generations[0].SignedBodies[0].PublicationSequences, []uint64{1}) || len(out.Generations[0].SignedBodies[1].PublicationSequences) != 0 || len(out.Generations[1].Shadow) != 0), "original selection or proof boundary lost")
 	result, _ := json.Marshal(out)
-	if bytes.Contains(result, []byte("unselected-source-")) || bytes.Contains(result, []byte("primary_key")) || len(result) >= groupOriginalRecordBytes {
-		t.Fatal("unselected source/key leaked or unbounded output", len(result))
-	}
+	testkit.Require(t, !(bytes.Contains(result, []byte("unselected-source-")) || bytes.Contains(result, []byte("primary_key")) || len(result) >= groupOriginalRecordBytes), "unselected source/key leaked or unbounded output", len(result))
 	if refused, err := ExportGroupOriginalEvidence(t.Context(), path, group, keys, []string{entry.BundleGeneration}); err == nil || !reflect.DeepEqual(refused, GroupOriginalExport{}) {
 		t.Fatal("a selected artifact exceeding 8MiB was exported")
 	}

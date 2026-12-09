@@ -142,9 +142,7 @@ func TestEdgeExclusionAPIPartialClearAndExpiredDeleteUseOwnerEvidenceCAS(t *test
 		Policy model.EdgeRoutePolicy `json:"policy"`
 	}
 	mustDecodeJSON(t, partialRecorder, &partial)
-	if len(partial.Policy.ExcludedEdgeIDs) != 1 || partial.Policy.ExcludedEdgeIDs[0] != "edge-us-1" || partial.Policy.ExclusionGeneration != 2 {
-		t.Fatalf("partial clear mismatch: %+v", partial.Policy)
-	}
+	testkit.Requiref(t, !(len(partial.Policy.ExcludedEdgeIDs) != 1 || partial.Policy.ExcludedEdgeIDs[0] != "edge-us-1" || partial.Policy.ExclusionGeneration != 2), "partial clear mismatch: %+v", partial.Policy)
 	stale := performJSONRequest(t, server, "PUT", "/v1/edge/route-policies/"+app.Route.Hostname, platformAdminKey, map[string]any{
 		"route_policy": model.EdgeRoutePolicyEnabled, "excluded_edge_ids": []string{"edge-us-1"},
 		"exclusion_reason": "tls failure", "expected_exclusion_generation": created.Policy.ExclusionGeneration,

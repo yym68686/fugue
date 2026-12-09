@@ -94,9 +94,7 @@ func TestApplicationDomainProjectRouteClassificationIsExplicit(t *testing.T) {
 		{"unknown.test", "", "", false, false},
 	} {
 		kind, tls, domain, allowed := cfg.projectRouteEdgePolicy(test.host, domains)
-		if kind != test.kind || tls != test.tls || allowed != test.allowed || (domain != nil) != test.domain {
-			t.Fatal("namespace classification changed", test.host, kind, tls, allowed, domain)
-		}
+		testkit.Require(t, !(kind != test.kind || tls != test.tls || allowed != test.allowed || (domain != nil) != test.domain), "namespace classification changed", test.host, kind, tls, allowed, domain)
 	}
 	s.appBaseDomain = "outside.test"
 	kind, _, _, ok := cfg.projectRouteEdgePolicy("customer.test", domains)

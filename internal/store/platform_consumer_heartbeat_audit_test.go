@@ -113,15 +113,11 @@ func TestPlatformConsumerHeartbeatAuditSupportsOverlappingKeyRotation(t *testing
 	consumer.LastHeartbeatAt = now.Add(time.Second)
 	second, err := buildPlatformConsumerHeartbeatAuditEvent(consumer, 2, first.EventHash, rotated)
 	mustNoErr(t, err)
-	if err := platformsafety.VerifyTamperEvidentAuditChain(
+	testkit.NoErr(t, platformsafety.VerifyTamperEvidentAuditChain(
 		[]model.AuditEvent{first, second}, platformConsumerHeartbeatAuditChainID(consumer), rotated,
-	); err != nil {
-		t.Fatalf("overlapping audit keys must verify the complete chain: %v", err)
-	}
+	), "overlapping audit keys must verify the complete chain")
 	rotated.RevokedKeyIDs = map[string]struct{}{"heartbeat-audit:key-v1": {}}
-	if err := platformsafety.VerifyTamperEvidentAuditEvent(first, rotated); err == nil {
-		t.Fatal("revoked previous audit key must no longer verify")
-	}
+	testkit.Require(t, platformsafety.VerifyTamperEvidentAuditEvent(first, rotated) != nil, "revoked previous audit key must no longer verify")
 }
 
 func TestAcceptTrustedPlatformConsumerHeartbeatWithAuditPostgres(t *testing.T) {

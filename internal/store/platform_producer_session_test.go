@@ -32,9 +32,7 @@ func TestPlatformOfflineRecoverySessionLossPreservesCheckpoint(t *testing.T) {
 		if ok, err := s.UpdateObservationCheckpoint(context.WithoutCancel(old), key, update("stale")); ok || err == nil {
 			t.Fatalf("stale recovery wrote completion: updated=%t err=%v", ok, err)
 		}
-		if err := check(); err == nil {
-			t.Fatal("recovery would continue using a dead session")
-		}
+		testkit.Require(t, check() != nil, "recovery would continue using a dead session")
 		ok, err := s.WithPlatformOfflineRecovery(ctx, func(next context.Context, _ func() error) error {
 			written, err := s.UpdateObservationCheckpoint(next, key, func(raw []byte) ([]byte, error) {
 				testkit.Requiref(t, string(raw) == "claimed", "restart lost persisted claim: %q", raw)

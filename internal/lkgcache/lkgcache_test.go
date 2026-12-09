@@ -15,9 +15,7 @@ func TestEnvelopeWriteReadValidatesHashAndExpiry(t *testing.T) {
 	envelope, err := NewEnvelope("edge_route_bundle", "routegen_1", payload, now.Add(time.Hour), now)
 	testkit.NoErrf(t, err, "new envelope: %v", err)
 	path := filepath.Join(t.TempDir(), "edge-route-lkg.json")
-	if err := WriteEnvelope(path, envelope, 2); err != nil {
-		t.Fatalf("write envelope: %v", err)
-	}
+	testkit.NoErr(t, WriteEnvelope(path, envelope, 2), "write envelope")
 	decoded, gotPayload, err := ReadEnvelope(path, ReadEnvelopeOptions{Now: now.Add(time.Minute), ExpectedKind: "edge_route_bundle"})
 	testkit.NoErrf(t, err, "read envelope: %v", err)
 	testkit.Requiref(t, !(decoded.Generation != "routegen_1" || payloadHash(gotPayload) != payloadHash(payload)), "unexpected envelope: generation=%q payload=%s", decoded.Generation, gotPayload)

@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"fmt"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -50,7 +51,5 @@ func TestOverviewUsesBoundedParallelReadsAndOneDeadline(t *testing.T) {
 	if maximum.Load() < 2 || maximum.Load() > 4 {
 		t.Fatalf("unbounded or serial fan-out: %d", maximum.Load())
 	}
-	if result.Completeness != "partial" || len(result.MissingEvidence) < 4 {
-		t.Fatalf("lost source failures: %+v", result.Sources)
-	}
+	testkit.Requiref(t, !(result.Completeness != "partial" || len(result.MissingEvidence) < 4), "lost source failures: %+v", result.Sources)
 }

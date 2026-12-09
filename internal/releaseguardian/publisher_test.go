@@ -602,9 +602,7 @@ func TestWaitForTerminalDoesNotTreatInterruptedDeploymentAsSuccess(t *testing.T)
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
 	got, err := store.WaitForTerminal(ctx, s.Key, s.Desired, time.Second)
-	if got.StatusDigest != interrupted.StatusDigest || err == nil || !strings.Contains(err.Error(), "before the deadline") {
-		t.Fatalf("interrupted rollout did not remain pending until the deadline: %s %v", got.State, err)
-	}
+	testkit.Requiref(t, !(got.StatusDigest != interrupted.StatusDigest || err == nil || !strings.Contains(err.Error(), "before the deadline")), "interrupted rollout did not remain pending until the deadline: %s %v", got.State, err)
 }
 
 func TestDegradedRouteTargetTerminalRequiresExactAcceptedTarget(t *testing.T) {

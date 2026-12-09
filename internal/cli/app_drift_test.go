@@ -96,9 +96,7 @@ func TestReconcileWaitFlagPreservesPlanAndAllowsQueueOnlyApply(t *testing.T) {
 		err := runWithStreams(args, &out, &stderr)
 		srv.Close()
 		mustNoErr(t, err)
-		if apply && (writes != 1 || !strings.Contains(out.String(), `"outcome": "queued"`)) {
-			t.Fatal(out.String())
-		}
+		testkit.Require(t, !(apply && (writes != 1 || !strings.Contains(out.String(), `"outcome": "queued"`))), out.String())
 		testkit.Require(t, !(!apply && writes != 0), "--wait authorized a mutation")
 	}
 }

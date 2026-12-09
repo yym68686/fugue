@@ -52,9 +52,7 @@ func TestStreamingLogsPreserveRepeatedTextAndBoundMemory(t *testing.T) {
 	for i := 0; i < maxLogLines+10; i++ {
 		m.Update(watchMsg{epoch: m.epoch, generation: m.watchGeneration, notice: Notice{Cursor: fmt.Sprint(i), Logs: []string{"same text\x1b]52;c;secret\a"}}})
 	}
-	if len(m.snapshot.Logs) != maxLogLines {
-		t.Fatalf("buffer = %d", len(m.snapshot.Logs))
-	}
+	testkit.Requiref(t, len(m.snapshot.Logs) == maxLogLines, "buffer = %d", len(m.snapshot.Logs))
 	testkit.Require(t, !(strings.Contains(m.snapshot.Logs[0], "\x1b") || strings.Contains(m.snapshot.Logs[0], "secret")), "unsafe streamed control sequence")
 	before := len(m.snapshot.Logs)
 	m.Update(watchMsg{epoch: m.epoch, generation: m.watchGeneration, notice: Notice{Cursor: m.snapshot.LogCursor, Logs: []string{"duplicate cursor"}}})

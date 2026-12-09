@@ -140,16 +140,12 @@ func TestClusterPodInventoryRejectsIncompleteOrWrongType(t *testing.T) {
 	text, binary := inventoryPodEncodings(t, pods)
 	var out clusterNodePodList
 	for media, raw := range map[string][]byte{kuberuntime.ContentTypeProtobuf: binary, kuberuntime.ContentTypeJSON: text} {
-		if err := decodeClusterPodInventory(raw, media, &out); err == nil {
-			t.Fatalf("%s accepted incomplete inventory", media)
-		}
+		testkit.Requiref(t, decodeClusterPodInventory(raw, media, &out) != nil, "%s accepted incomplete inventory", media)
 	}
 	pods.Continue = ""
 	pods.Kind = "ServiceList"
 	_, binary = inventoryPodEncodings(t, pods)
-	if err := decodeClusterPodInventory(binary, kuberuntime.ContentTypeProtobuf, &out); err == nil {
-		t.Fatal("protobuf accepted a different list kind")
-	}
+	testkit.Require(t, decodeClusterPodInventory(binary, kuberuntime.ContentTypeProtobuf, &out) != nil, "protobuf accepted a different list kind")
 }
 
 func BenchmarkClusterPodInventoryDecode(b *testing.B) {

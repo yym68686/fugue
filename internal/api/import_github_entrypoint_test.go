@@ -49,9 +49,7 @@ services:
 		Operations []model.Operation `json:"operations"`
 	}
 	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
-	if len(response.Apps) != 2 || len(response.Operations) != 2 {
-		t.Fatalf("expected full topology, apps=%d ops=%d", len(response.Apps), len(response.Operations))
-	}
+	testkit.Requiref(t, !(len(response.Apps) != 2 || len(response.Operations) != 2), "expected full topology, apps=%d ops=%d", len(response.Apps), len(response.Operations))
 	table, err := s.GetProjectRouteTable(response.Apps[0].ProjectID)
 	mustNoErr(t, err)
 	bindings, err := projectrouting.CompileBindings(table, response.Apps)

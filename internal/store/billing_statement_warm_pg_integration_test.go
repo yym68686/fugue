@@ -40,9 +40,7 @@ func TestPreparedBillingStatementsPreserveResultsWithoutForegroundPreparation(t 
 	ctx := WithReadStageObserver(context.Background(), func(string, time.Duration) {})
 	first, err := firstStore.GetTenantBillingSnapshot(ctx, []string{tenant.ID})
 	mustNoErr(t, err)
-	if len(capture.queries) < 3 {
-		t.Fatalf("expected input, locking and persistence preparations; got %d", len(capture.queries))
-	}
+	testkit.Requiref(t, len(capture.queries) >= 3, "expected input, locking and persistence preparations; got %d", len(capture.queries))
 	secondDB, err := openPostgresDatabase(s.databaseURL)
 	mustNoErr(t, err)
 	defer secondDB.Close()

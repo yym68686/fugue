@@ -118,9 +118,7 @@ func TestOperationEvidenceAPIListsTimelineBundleAndEnforcesTenant(t *testing.T) 
 		Evidence []model.OperationEvidence `json:"evidence"`
 	}
 	mustDecodeJSON(t, recorder, &evidenceResponse)
-	if len(evidenceResponse.Evidence) != 1 || evidenceResponse.Evidence[0].ID != recorded.ID {
-		t.Fatalf("expected recorded evidence, got %+v", evidenceResponse.Evidence)
-	}
+	testkit.Requiref(t, !(len(evidenceResponse.Evidence) != 1 || evidenceResponse.Evidence[0].ID != recorded.ID), "expected recorded evidence, got %+v", evidenceResponse.Evidence)
 	if len(evidenceResponse.Evidence[0].Payload) != 0 {
 		t.Fatalf("expected payload omitted by default, got %+v", evidenceResponse.Evidence[0].Payload)
 	}
@@ -130,26 +128,16 @@ func TestOperationEvidenceAPIListsTimelineBundleAndEnforcesTenant(t *testing.T) 
 	if evidenceResponse.Evidence[0].Payload["log_tail"] != "startup failed: apply schema" {
 		t.Fatalf("expected payload when requested, got %+v", evidenceResponse.Evidence[0].Payload)
 	}
-	if strings.Contains(recorder.Body.String(), evidencePayloadSecret) || !strings.Contains(recorder.Body.String(), apiRedactedSecretValue) {
-		t.Fatalf("operation evidence payload was not deeply redacted: %s", recorder.Body.String())
-	}
+	testkit.Requiref(t, !(strings.Contains(recorder.Body.String(), evidencePayloadSecret) || !strings.Contains(recorder.Body.String(), apiRedactedSecretValue)), "operation evidence payload was not deeply redacted: %s", recorder.Body.String())
 
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/timeline", apiKey, nil, http.StatusOK)
-	if !strings.Contains(recorder.Body.String(), model.OperationEvidenceTypeOperationCreated) || !strings.Contains(recorder.Body.String(), recorded.ID) {
-		t.Fatalf("expected timeline to include operation and evidence, got %s", recorder.Body.String())
-	}
+	testkit.Requiref(t, !(!strings.Contains(recorder.Body.String(), model.OperationEvidenceTypeOperationCreated) || !strings.Contains(recorder.Body.String(), recorded.ID)), "expected timeline to include operation and evidence, got %s", recorder.Body.String())
 	recorder = performJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/timeline?include_payload=true", apiKey, nil)
-	if recorder.Code != http.StatusOK || strings.Contains(recorder.Body.String(), evidencePayloadSecret) || !strings.Contains(recorder.Body.String(), apiRedactedSecretValue) {
-		t.Fatalf("operation timeline payload was not deeply redacted: status=%d body=%s", recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, !(recorder.Code != http.StatusOK || strings.Contains(recorder.Body.String(), evidencePayloadSecret) || !strings.Contains(recorder.Body.String(), apiRedactedSecretValue)), "operation timeline payload was not deeply redacted: status=%d body=%s", recorder.Code, recorder.Body.String())
 
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/debug-bundle", apiKey, nil, http.StatusOK)
-	if !strings.Contains(recorder.Body.String(), "operation_debug_bundle") || !strings.Contains(recorder.Body.String(), recorded.ID) {
-		t.Fatalf("expected debug bundle metadata/evidence, got %s", recorder.Body.String())
-	}
-	if strings.Contains(recorder.Body.String(), evidencePayloadSecret) {
-		t.Fatalf("operation debug bundle leaked evidence payload secret: %s", recorder.Body.String())
-	}
+	testkit.Requiref(t, !(!strings.Contains(recorder.Body.String(), "operation_debug_bundle") || !strings.Contains(recorder.Body.String(), recorded.ID)), "expected debug bundle metadata/evidence, got %s", recorder.Body.String())
+	testkit.Requiref(t, !strings.Contains(recorder.Body.String(), evidencePayloadSecret), "operation debug bundle leaked evidence payload secret: %s", recorder.Body.String())
 	assertDebugBundleSecretsRedacted(t, recorder.Body.String())
 
 	attempt, err := stateStore.CreateReleaseAttempt(model.ReleaseAttempt{
@@ -167,9 +155,7 @@ func TestOperationEvidenceAPIListsTimelineBundleAndEnforcesTenant(t *testing.T) 
 	})
 	mustNoErr(t, err)
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/release-attempts/"+attempt.ID+"/debug-bundle", apiKey, nil, http.StatusOK)
-	if !strings.Contains(recorder.Body.String(), "release_debug_bundle") || !strings.Contains(recorder.Body.String(), attempt.ID) {
-		t.Fatalf("expected release debug bundle metadata/attempt, got %s", recorder.Body.String())
-	}
+	testkit.Requiref(t, !(!strings.Contains(recorder.Body.String(), "release_debug_bundle") || !strings.Contains(recorder.Body.String(), attempt.ID)), "expected release debug bundle metadata/attempt, got %s", recorder.Body.String())
 	assertDebugBundleSecretsRedacted(t, recorder.Body.String())
 
 	otherTenant := mustCreateTenant(t, stateStore, "Other Tenant")

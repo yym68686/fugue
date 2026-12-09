@@ -22,9 +22,7 @@ func TestSchedulingForRuntimeManagedOwnedKeepsRuntimeSpecificConstraints(t *test
 		TenantIDLabelKey:  "tenant_demo",
 	}
 	testkit.Requiref(t, reflect.DeepEqual(got.NodeSelector, wantSelector), "expected node selector %v, got %v", wantSelector, got.NodeSelector)
-	if len(got.Tolerations) != 1 {
-		t.Fatalf("expected one toleration, got %d", len(got.Tolerations))
-	}
+	testkit.Requiref(t, len(got.Tolerations) == 1, "expected one toleration, got %d", len(got.Tolerations))
 	if got.Tolerations[0].Key != TenantTaintKey || got.Tolerations[0].Value != "tenant_demo" {
 		t.Fatalf("unexpected managed-owned toleration: %#v", got.Tolerations[0])
 	}
@@ -42,9 +40,7 @@ func TestSchedulingForRuntimeManagedOwnedSharedPoolDropsTenantTaint(t *testing.T
 
 	wantSelector := map[string]string{SharedPoolLabelKey: SharedPoolLabelValue, RuntimeIDLabelKey: "runtime_owned"}
 	testkit.Requiref(t, reflect.DeepEqual(got.NodeSelector, wantSelector), "expected node selector %v, got %v", wantSelector, got.NodeSelector)
-	if len(got.Tolerations) != 0 {
-		t.Fatalf("expected shared-pool managed-owned runtime to drop tenant tolerations, got %#v", got.Tolerations)
-	}
+	testkit.Requiref(t, len(got.Tolerations) == 0, "expected shared-pool managed-owned runtime to drop tenant tolerations, got %#v", got.Tolerations)
 }
 
 func TestPlacementNodeSelectorForLabelsNormalizesLocationAliases(t *testing.T) {
@@ -88,9 +84,7 @@ func TestSchedulingForRuntimeManagedSharedUsesPlacementLabelsOnlyWhenPresent(t *
 		RegionLabelKey:     "ap-northeast-1",
 	}
 	testkit.Requiref(t, reflect.DeepEqual(withPlacement.NodeSelector, wantSelector), "expected shared runtime placement selector %v, got %v", wantSelector, withPlacement.NodeSelector)
-	if len(withPlacement.Tolerations) != 0 {
-		t.Fatalf("expected no tolerations for managed-shared placement, got %#v", withPlacement.Tolerations)
-	}
+	testkit.Requiref(t, len(withPlacement.Tolerations) == 0, "expected no tolerations for managed-shared placement, got %#v", withPlacement.Tolerations)
 }
 
 func TestJoinNodeLabelsAndTaintsReflectSharedPoolMembership(t *testing.T) {

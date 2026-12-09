@@ -161,9 +161,7 @@ func checkWorkerPublicationPreparation(t *testing.T, physical, parked bool) {
 	validCurrent := current
 	current.Signature = "invalid"
 	current.Signatures = nil
-	if err := s.SyncOnce(context.Background()); err == nil {
-		t.Fatal("prepared worker accepted unsigned current publication")
-	}
+	testkit.Require(t, s.SyncOnce(context.Background()) != nil, "prepared worker accepted unsigned current publication")
 	stillOld, _ := os.ReadFile(activation)
 	if code := proof(); string(stillOld) != string(before) || (!parked && code != 503) || (parked && code == 204) {
 		t.Fatal("failed preparation changed traffic or candidate proof")
@@ -176,9 +174,7 @@ func checkWorkerPublicationPreparation(t *testing.T, physical, parked bool) {
 		t.Fatal(err)
 	}
 	testkit.Require(t, proof() == 204, "activation introduced DNS proof gap")
-	if err := s.validateRouteBundleSourceSelection(selection); err == nil {
-		t.Fatal("preparation load accepted after predecessor changed")
-	}
+	testkit.Require(t, s.validateRouteBundleSourceSelection(selection) != nil, "preparation load accepted after predecessor changed")
 	if active, known := s.servingActiveForHeartbeat(); !known || !active {
 		t.Fatal("committed traffic not reflected in heartbeat")
 	}

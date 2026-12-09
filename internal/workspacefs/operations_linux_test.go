@@ -56,15 +56,11 @@ func TestConfinedOperationsAndSymlinkProtection(t *testing.T) {
 	testkit.Requiref(t, string(rawOutside) == "secret-outside", "outside file was modified via symlink: %q", rawOutside)
 
 	// Unlink hardlink, then verify DeletePath removes symlink itself without deleting target.
-	if err := DeletePath(root, "escape-link", false, nil); err != nil {
-		t.Fatalf("DeletePath symlink: %v", err)
-	}
+	testkit.NoErr(t, DeletePath(root, "escape-link", false, nil), "DeletePath symlink")
 	if _, err := os.Stat(outside); err != nil {
 		t.Fatalf("outside file should remain intact after deleting symlink: %v", err)
 	}
-	if err := DeletePath(root, "hardlink.txt", false, nil); err != nil {
-		t.Fatalf("DeletePath hardlink: %v", err)
-	}
+	testkit.NoErr(t, DeletePath(root, "hardlink.txt", false, nil), "DeletePath hardlink")
 
 	// Mkdir & recursive delete.
 	dirEntry, err := CreateDir(root, "assets/sub", 0o750, true, nil)
@@ -75,9 +71,7 @@ func TestConfinedOperationsAndSymlinkProtection(t *testing.T) {
 	if err := DeletePath(root, "assets", false, nil); !errors.Is(err, ErrConflict) {
 		t.Fatalf("expected ErrConflict for non-empty dir without recursive, got %v", err)
 	}
-	if err := DeletePath(root, "assets", true, nil); err != nil {
-		t.Fatalf("DeletePath recursive: %v", err)
-	}
+	testkit.NoErr(t, DeletePath(root, "assets", true, nil), "DeletePath recursive")
 }
 
 func TestServeOnceRoundTrip(t *testing.T) {
@@ -100,9 +94,7 @@ func TestServeOnceRoundTrip(t *testing.T) {
 	in.WriteByte('\n')
 	in.WriteString("hello")
 	var out bytes.Buffer
-	if err := ServeOnce(&in, &out); err != nil {
-		t.Fatalf("ServeOnce write: %v", err)
-	}
+	testkit.NoErr(t, ServeOnce(&in, &out), "ServeOnce write")
 	var resp HelperResponse
 	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &resp); err != nil || !resp.OK || resp.Size != 5 {
 		t.Fatalf("unexpected write response: %s (%v)", out.String(), err)
@@ -121,9 +113,7 @@ func TestServeOnceRoundTrip(t *testing.T) {
 	out.Reset()
 	in.Write(hdr)
 	in.WriteByte('\n')
-	if err := ServeOnce(&in, &out); err != nil {
-		t.Fatalf("ServeOnce read: %v", err)
-	}
+	testkit.NoErr(t, ServeOnce(&in, &out), "ServeOnce read")
 	nl := bytes.IndexByte(out.Bytes(), '\n')
 	if nl < 0 {
 		t.Fatalf("missing response header newline: %q", out.String())
@@ -151,9 +141,7 @@ func TestServeOnceRoundTrip(t *testing.T) {
 	out.Reset()
 	in.Write(hdr)
 	in.WriteByte('\n')
-	if err := ServeOnce(&in, &out); err != nil {
-		t.Fatalf("ServeOnce direct read: %v", err)
-	}
+	testkit.NoErr(t, ServeOnce(&in, &out), "ServeOnce direct read")
 	nl = bytes.IndexByte(out.Bytes(), '\n')
 	if got := string(out.Bytes()[nl+1:]); got != "a: 1\n" {
 		t.Fatalf("unexpected direct file read: %q", got)

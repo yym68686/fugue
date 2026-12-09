@@ -44,9 +44,7 @@ func TestManagedAppAbsenceRequiresEveryPage(t *testing.T) {
 			}
 			app, found, err := ConfirmManagedAppAfterNotFound(context.Background(), read, tc.target)
 			testkit.Requiref(t, !(found != tc.found || (found && app.Spec.AppID != tc.target) || calls != 2), "found=%v appID=%q calls=%d err=%v", found, app.Spec.AppID, calls, err)
-			if tc.wantErr == "" && err != nil || tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
-				t.Fatalf("got %v, wanted %q", err, tc.wantErr)
-			}
+			testkit.Requiref(t, !(tc.wantErr == "" && err != nil || tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr))), "got %v, wanted %q", err, tc.wantErr)
 		})
 	}
 }
@@ -67,14 +65,10 @@ func TestRuntimeObservationRejectsIncompleteOrTrailingJSON(t *testing.T) {
 	for _, body := range []string{"", `{"items":[]}`, `{"items":[]} {"items":[]}`, `{"items":[`} {
 		t.Run(body, func(t *testing.T) {
 			var out ResourceList[string]
-			if err := DecodeResponse(io.MultiReader(strings.NewReader(body), brokenBody{}), &out); err == nil {
-				t.Fatal("incomplete transport accepted as complete observation")
-			}
+			testkit.Require(t, DecodeResponse(io.MultiReader(strings.NewReader(body), brokenBody{}), &out) != nil, "incomplete transport accepted as complete observation")
 		})
 	}
-	if err := DecodeResponse(strings.NewReader(`{"items":[]} {}`), &ResourceList[string]{}); err == nil {
-		t.Fatal("trailing JSON accepted")
-	}
+	testkit.Require(t, DecodeResponse(strings.NewReader(`{"items":[]} {}`), &ResourceList[string]{}) != nil, "trailing JSON accepted")
 }
 
 type brokenBody struct{}

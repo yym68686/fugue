@@ -53,9 +53,7 @@ func TestBuildManagedAppStateObjectsEncodesDesiredState(t *testing.T) {
 			RuntimeIDLabelKey: "runtime_demo",
 		},
 	})
-	if len(objects) != 2 {
-		t.Fatalf("expected namespace + managed app objects, got %d", len(objects))
-	}
+	testkit.Requiref(t, len(objects) == 2, "expected namespace + managed app objects, got %d", len(objects))
 
 	managed := objects[1]
 	if got := managed["apiVersion"]; got != ManagedAppAPIVersion {
@@ -166,9 +164,7 @@ func TestBuildManagedAppChildObjectsAddsOwnerReferences(t *testing.T) {
 	mustNoErr(t, err)
 
 	objects := BuildManagedAppChildObjects(app, SchedulingConstraints{}, ManagedAppOwnerReference(managed))
-	if len(objects) != 4 {
-		t.Fatalf("expected app deployment + service + drain RBAC, got %d", len(objects))
-	}
+	testkit.Requiref(t, len(objects) == 4, "expected app deployment + service + drain RBAC, got %d", len(objects))
 
 	for _, obj := range objects {
 		if got := obj["kind"]; got == "Namespace" {
@@ -274,9 +270,7 @@ func TestManagedAppRoundTripPreservesSourceForComposeAliases(t *testing.T) {
 	}
 
 	objects := BuildManagedAppChildObjects(roundTrip, SchedulingConstraints{}, nil)
-	if len(objects) != 6 {
-		t.Fatalf("expected deployment + service + compose alias + legacy app-name alias + drain RBAC, got %d", len(objects))
-	}
+	testkit.Requiref(t, len(objects) == 6, "expected deployment + service + compose alias + legacy app-name alias + drain RBAC, got %d", len(objects))
 
 	aliasService := objects[2]
 	if got := aliasService["kind"]; got != "Service" {

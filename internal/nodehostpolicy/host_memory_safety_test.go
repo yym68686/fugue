@@ -25,9 +25,7 @@ func hostMemorySafetyHarness(t *testing.T, memTotalKiB int64, k3sVersion, swaps 
 	}
 	tmpDir := t.TempDir()
 	binDir := filepath.Join(tmpDir, "bin")
-	if err := os.MkdirAll(binDir, 0o755); err != nil {
-		t.Fatalf("create fake bin: %v", err)
-	}
+	testkit.NoErr(t, os.MkdirAll(binDir, 0o755), "create fake bin")
 	writeHostMemorySafetyFakeCommand(t, binDir, "id", `if [ "${1:-}" = "-u" ]; then echo 0; else exit 1; fi`)
 	writeHostMemorySafetyFakeCommand(t, binDir, "systemctl", `
 case "${1:-}" in
@@ -41,24 +39,16 @@ exit 0
 	writeHostMemorySafetyFakeCommand(t, binDir, "swapoff", "exit 0")
 
 	meminfo := filepath.Join(tmpDir, "meminfo")
-	if err := os.WriteFile(meminfo, []byte(fmt.Sprintf("MemTotal:       %d kB\n", memTotalKiB)), 0o600); err != nil {
-		t.Fatalf("write meminfo: %v", err)
-	}
+	testkit.NoErr(t, os.WriteFile(meminfo, []byte(fmt.Sprintf("MemTotal:       %d kB\n", memTotalKiB)), 0o600), "write meminfo")
 	procSwaps := filepath.Join(tmpDir, "swaps")
 	if swaps == "" {
 		swaps = "Filename\tType\tSize\tUsed\tPriority\n"
 	}
-	if err := os.WriteFile(procSwaps, []byte(swaps), 0o600); err != nil {
-		t.Fatalf("write swaps: %v", err)
-	}
+	testkit.NoErr(t, os.WriteFile(procSwaps, []byte(swaps), 0o600), "write swaps")
 	cgroup := filepath.Join(tmpDir, "cgroup.controllers")
-	if err := os.WriteFile(cgroup, []byte("cpu memory io\n"), 0o600); err != nil {
-		t.Fatalf("write cgroup controllers: %v", err)
-	}
+	testkit.NoErr(t, os.WriteFile(cgroup, []byte("cpu memory io\n"), 0o600), "write cgroup controllers")
 	systemdDir := filepath.Join(tmpDir, "systemd")
-	if err := os.MkdirAll(systemdDir, 0o755); err != nil {
-		t.Fatalf("create systemd runtime dir: %v", err)
-	}
+	testkit.NoErr(t, os.MkdirAll(systemdDir, 0o755), "create systemd runtime dir")
 
 	env := map[string]string{
 		"PATH":                                binDir + ":" + os.Getenv("PATH"),
@@ -189,9 +179,7 @@ func TestHostZRAMK3SConfigPatchIsIdempotent(t *testing.T) {
 
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
 	initial := "server: \"https://example.invalid\"\nkubelet-arg:\n  - \"system-reserved=memory=1Gi\"\n  - \"fail-swap-on=true\"\nnode-name: \"worker-1\"\n"
-	if err := os.WriteFile(configPath, []byte(initial), 0o600); err != nil {
-		t.Fatalf("write config: %v", err)
-	}
+	testkit.NoErr(t, os.WriteFile(configPath, []byte(initial), 0o600), "write config")
 	output, err := runHostMemorySafetyShell(t, nil, fmt.Sprintf(`
 if fugue_k3s_config_ensure_fail_swap_on_false %q; then first=changed; else first=unchanged; fi
 if fugue_k3s_config_ensure_fail_swap_on_false %q; then second=changed; else second=unchanged; fi
@@ -213,12 +201,8 @@ func TestHostZRAMPlanRefusesAnotherZRAMManager(t *testing.T) {
 
 	_, env := hostMemorySafetyHarness(t, 8*1024*1024, "v1.35.4+k3s1", "")
 	foreignConfig := filepath.Join(env["FUGUE_HOST_ZRAM_HOST_ETC"], "default", "zramswap")
-	if err := os.MkdirAll(filepath.Dir(foreignConfig), 0o755); err != nil {
-		t.Fatalf("create foreign config dir: %v", err)
-	}
-	if err := os.WriteFile(foreignConfig, []byte("ALGO=zstd\n"), 0o600); err != nil {
-		t.Fatalf("write foreign zram config: %v", err)
-	}
+	testkit.NoErr(t, os.MkdirAll(filepath.Dir(foreignConfig), 0o755), "create foreign config dir")
+	testkit.NoErr(t, os.WriteFile(foreignConfig, []byte("ALGO=zstd\n"), 0o600), "write foreign zram config")
 	output, err := runHostMemorySafetyShell(t, env, `
 if fugue_host_zram_plan; then rc=0; else rc=$?; fi
 printf '%s|%s|%s\n' "${rc}" "${FUGUE_HOST_ZRAM_STATE}" "${FUGUE_HOST_ZRAM_REASON}"

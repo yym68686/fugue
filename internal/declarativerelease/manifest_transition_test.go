@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fugue/internal/testkit"
 	"testing"
 	"time"
 )
@@ -41,9 +42,7 @@ func TestManifestTransitionRejectedBeforePrepareExecuteOrRecoveryWrites(t *testi
 			case "repair":
 				result = RepairMonitoredForward(context.Background(), b, plan, prepared, rendered.Forward, rendered.LKG, plan.Releases[0])
 			}
-			if result.Reason != "manifest-transition-invalid" || b.calls != 1 || b.applies != 0 || len(b.observedManifests) != 0 || !bytes.Equal(b.forward, rendered.Forward) || !bytes.Equal(b.lkg, rendered.LKG) {
-				t.Fatal("transition rejection failed", result, b.calls)
-			}
+			testkit.Require(t, !(result.Reason != "manifest-transition-invalid" || b.calls != 1 || b.applies != 0 || len(b.observedManifests) != 0 || !bytes.Equal(b.forward, rendered.Forward) || !bytes.Equal(b.lkg, rendered.LKG)), "transition rejection failed", result, b.calls)
 		})
 	}
 }

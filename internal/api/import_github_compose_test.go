@@ -174,9 +174,7 @@ func TestImportResolvedGitHubTopologyHydratesGitHubRevisionMetadata(t *testing.T
 		},
 	)
 	mustNoErr(t, err)
-	if len(result.Operations) != 1 {
-		t.Fatalf("expected one operation, got %d", len(result.Operations))
-	}
+	testkit.Requiref(t, len(result.Operations) == 1, "expected one operation, got %d", len(result.Operations))
 	source := result.Operations[0].DesiredSource
 	testkit.Require(t, source != nil, "expected operation desired source")
 	testkit.Requiref(t, source.CommitSHA == commitSHA, "expected desired source commit %q, got %q", commitSHA, source.CommitSHA)
@@ -239,18 +237,14 @@ func TestBuildImportedAppSpecAllowsGenericStatefulInputs(t *testing.T) {
 	if spec.PersistentStorage.Mounts[1].Mode != 0o755 {
 		t.Fatalf("expected directory mount mode 0755, got %o", spec.PersistentStorage.Mounts[1].Mode)
 	}
-	if len(spec.Files) != 2 {
-		t.Fatalf("expected 2 files, got %d", len(spec.Files))
-	}
+	testkit.Requiref(t, len(spec.Files) == 2, "expected 2 files, got %d", len(spec.Files))
 	if spec.Files[0].Path != defaultImportedConfigPath {
 		t.Fatalf("unexpected config file path: %q", spec.Files[0].Path)
 	}
 	if spec.Files[1].Path != "/etc/demo.env" {
 		t.Fatalf("unexpected extra file path: %q", spec.Files[1].Path)
 	}
-	if len(spec.Ports) != 1 || spec.Ports[0] != 8000 {
-		t.Fatalf("unexpected ports: %#v", spec.Ports)
-	}
+	testkit.Requiref(t, !(len(spec.Ports) != 1 || spec.Ports[0] != 8000), "unexpected ports: %#v", spec.Ports)
 }
 
 func TestBuildImportedAppSpecPreservesExplicitDedicatedPersistentStorage(t *testing.T) {
@@ -409,12 +403,8 @@ func TestImportResolvedGitHubTopologySupportsImageBackedComposeServices(t *testi
 	)
 	mustNoErr(t, err)
 	testkit.Requiref(t, result.PrimaryService == "app", "expected primary service app, got %q", result.PrimaryService)
-	if len(result.Apps) != 2 {
-		t.Fatalf("expected 2 apps, got %d", len(result.Apps))
-	}
-	if len(result.Operations) != 2 {
-		t.Fatalf("expected 2 operations, got %d", len(result.Operations))
-	}
+	testkit.Requiref(t, len(result.Apps) == 2, "expected 2 apps, got %d", len(result.Apps))
+	testkit.Requiref(t, len(result.Operations) == 2, "expected 2 operations, got %d", len(result.Operations))
 	testkit.Requiref(t, len(result.InferenceReport) != 0, "expected topology inference report, got %+v", result)
 
 	appsByService := map[string]model.App{}
@@ -457,9 +447,7 @@ func TestImportResolvedGitHubTopologySupportsImageBackedComposeServices(t *testi
 	if redisApp.Route != nil && redisApp.Route.ServicePort != 0 {
 		t.Fatalf("expected published redis backing service to remain internal-only, got %+v", redisApp.Route)
 	}
-	if len(redisApp.Spec.Ports) != 1 || redisApp.Spec.Ports[0] != 6379 {
-		t.Fatalf("expected redis internal service port 6379, got %#v", redisApp.Spec.Ports)
-	}
+	testkit.Requiref(t, !(len(redisApp.Spec.Ports) != 1 || redisApp.Spec.Ports[0] != 6379), "expected redis internal service port 6379, got %#v", redisApp.Spec.Ports)
 }
 
 func TestImportResolvedGitHubTopologyAppliesManagedPostgresOverridesToBackingService(t *testing.T) {
@@ -615,9 +603,7 @@ func TestImportResolvedGitHubTopologyPreservesBackgroundWorkerNetworkMode(t *tes
 		t.Fatalf("expected worker app in import result, got %+v", result.Apps)
 	}
 	testkit.Requiref(t, worker.Spec.NetworkMode == model.AppNetworkModeBackground, "expected worker network mode %q, got %q", model.AppNetworkModeBackground, worker.Spec.NetworkMode)
-	if len(worker.Spec.Ports) != 0 {
-		t.Fatalf("expected background worker ports to be cleared, got %v", worker.Spec.Ports)
-	}
+	testkit.Requiref(t, len(worker.Spec.Ports) == 0, "expected background worker ports to be cleared, got %v", worker.Spec.Ports)
 	if got := strings.Join(worker.Spec.Command, " "); got != "sh -lc" {
 		t.Fatalf("expected compose entrypoint to become app command, got %#v", worker.Spec.Command)
 	}
@@ -863,9 +849,7 @@ func TestImportResolvedGitHubTopologyAppliesPersistentStorageSeedFileOverrides(t
 		}},
 	)
 	mustNoErr(t, err)
-	if len(result.Apps) != 1 {
-		t.Fatalf("expected 1 app, got %d", len(result.Apps))
-	}
+	testkit.Requiref(t, len(result.Apps) == 1, "expected 1 app, got %d", len(result.Apps))
 	if result.Apps[0].Spec.PersistentStorage == nil || len(result.Apps[0].Spec.PersistentStorage.Mounts) != 1 {
 		t.Fatalf("expected persistent storage on imported app, got %+v", result.Apps[0].Spec.PersistentStorage)
 	}

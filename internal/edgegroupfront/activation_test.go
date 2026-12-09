@@ -32,9 +32,7 @@ func TestActivationCASInitializesPromotesAndRollsBackOneGroup(t *testing.T) {
 	testkit.NoErr(t, err)
 	testkit.Requiref(t, !(rolledBack.Current.Generation != 3 || rolledBack.Current.ActiveSlot != "a" || rolledBack.Current.RollbackOfGeneration != 2), "unexpected rollback receipt: %+v", rolledBack)
 	state, exists, err := ReadActivationState(path)
-	if err != nil || !exists || state != rolledBack.Current {
-		t.Fatalf("persisted state=%+v exists=%t err=%v, want %+v", state, exists, err, rolledBack.Current)
-	}
+	testkit.Requiref(t, !(err != nil || !exists || state != rolledBack.Current), "persisted state=%+v exists=%t err=%v, want %+v", state, exists, err, rolledBack.Current)
 	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("activation state mode=%v err=%v", info.Mode().Perm(), err)
 	}

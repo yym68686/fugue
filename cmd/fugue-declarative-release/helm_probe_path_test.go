@@ -29,13 +29,9 @@ func TestHelmProbePathTransferKeepsExactScalarAndCAS(t *testing.T) {
 	testkit.Require(t, !(err != nil || !found || !reflect.DeepEqual(patch, expected)), "probe transfer not exact", patch, err)
 	for _, tail := range []string{"livenessProbe/httpGet/port", "livenessProbe/timeoutSeconds", "livenessProbe/exec/command", "livenessProbe", "image"} {
 		outside := "/spec/template/spec/containers[name=dns]/" + tail
-		if err := validateEmergencyOwnershipConflictEvidence(desired, live, append(allowed, outside), "dns-declarative", failure(outside)); err == nil {
-			t.Fatal("probe path transfer admitted", tail)
-		}
+		testkit.Require(t, validateEmergencyOwnershipConflictEvidence(desired, live, append(allowed, outside), "dns-declarative", failure(outside)) != nil, "probe path transfer admitted", tail)
 	}
 	entry := m["managedFields"].([]any)[0].(map[string]any)
 	entry["operation"] = "Apply"
-	if err := validateEmergencyOwnershipConflictEvidence(desired, live, allowed, "dns-declarative", failure(pointer)); err == nil {
-		t.Fatal("missing Update witness accepted")
-	}
+	testkit.Require(t, validateEmergencyOwnershipConflictEvidence(desired, live, allowed, "dns-declarative", failure(pointer)) != nil, "missing Update witness accepted")
 }

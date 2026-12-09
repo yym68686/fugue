@@ -63,14 +63,10 @@ func TestReconcileAddsProxiesAndRemovesListeners(t *testing.T) {
 		TargetPort: targetPort,
 		Status:     model.AppSSHEndpointStatusReady,
 	}
-	if err := service.reconcile(cfg, []model.EdgeSSHRoute{route}); err != nil {
-		t.Fatalf("reconcile add route: %v", err)
-	}
+	testkit.NoErr(t, service.reconcile(cfg, []model.EdgeSSHRoute{route}), "reconcile add route")
 	assertProxyEcho(t, publicPort, "hello")
 
-	if err := service.reconcile(cfg, nil); err != nil {
-		t.Fatalf("reconcile remove route: %v", err)
-	}
+	testkit.NoErr(t, service.reconcile(cfg, nil), "reconcile remove route")
 	conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(publicPort)), 100*time.Millisecond)
 	if err == nil {
 		_ = conn.Close()
@@ -111,14 +107,10 @@ func TestLoadCachedBundleReconcilesLastKnownGoodRoutes(t *testing.T) {
 		PublicPortEnd:   publicPort,
 		DialTimeout:     time.Second,
 	}
-	if err := writeCachedBundle(cfg, bundle); err != nil {
-		t.Fatalf("write cache: %v", err)
-	}
+	testkit.NoErr(t, writeCachedBundle(cfg, bundle), "write cache")
 
 	service := NewService(Config{}, log.New(io.Discard, "", 0))
-	if err := service.loadCachedBundle(cfg); err != nil {
-		t.Fatalf("load cache: %v", err)
-	}
+	testkit.NoErr(t, service.loadCachedBundle(cfg), "load cache")
 	assertProxyEcho(t, publicPort, "cached")
 	service.closeAllListeners()
 }
@@ -142,9 +134,7 @@ func TestReconcileSkipsRoutesOutsidePortRange(t *testing.T) {
 		TargetPort: 22,
 		Status:     model.AppSSHEndpointStatusReady,
 	}
-	if err := service.reconcile(cfg, []model.EdgeSSHRoute{route}); err != nil {
-		t.Fatalf("reconcile skipped route: %v", err)
-	}
+	testkit.NoErr(t, service.reconcile(cfg, []model.EdgeSSHRoute{route}), "reconcile skipped route")
 	conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(publicPort)), 100*time.Millisecond)
 	if err == nil {
 		_ = conn.Close()
@@ -172,9 +162,7 @@ func TestDialFailureIncrementsMetricAndClosesConnection(t *testing.T) {
 		TargetPort: targetPort,
 		Status:     model.AppSSHEndpointStatusReady,
 	}
-	if err := service.reconcile(cfg, []model.EdgeSSHRoute{route}); err != nil {
-		t.Fatalf("reconcile route: %v", err)
-	}
+	testkit.NoErr(t, service.reconcile(cfg, []model.EdgeSSHRoute{route}), "reconcile route")
 	defer service.closeAllListeners()
 
 	conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(publicPort)), time.Second)

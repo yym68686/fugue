@@ -81,9 +81,7 @@ func TestTrustPrivatePackagesAreSeparatedAndExact(t *testing.T) {
 		entries, err := os.ReadDir(dir)
 		testkit.Require(t, !(err != nil || len(entries) != 4), "slot package contains unexpected or issuer material")
 	}
-	if err := createTrust(d, out, now, time.Hour); err == nil {
-		t.Fatal("an existing generation's private material was overwritten")
-	}
+	testkit.Require(t, createTrust(d, out, now, time.Hour) != nil, "an existing generation's private material was overwritten")
 }
 
 func TestTrustRejectsAmbiguousRecipients(t *testing.T) {
@@ -98,9 +96,7 @@ func TestTrustRejectsAmbiguousRecipients(t *testing.T) {
 			d := pilot()
 			change(&d)
 			path := filepath.Join(t.TempDir(), "trust")
-			if err := createTrust(d, path, time.Now(), 2*time.Hour); err == nil {
-				t.Fatal("accepted an ambiguous trust recipient")
-			}
+			testkit.Require(t, createTrust(d, path, time.Now(), 2*time.Hour) != nil, "accepted an ambiguous trust recipient")
 			if _, err := os.Stat(path); !os.IsNotExist(err) {
 				t.Fatal("wrote output before validation")
 			}

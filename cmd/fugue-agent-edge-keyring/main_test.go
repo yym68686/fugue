@@ -25,16 +25,12 @@ func TestExplicitKeyGenerationCannotOverwriteOrExposePrivateAuthority(t *testing
 	out.Reset()
 	testkit.NoErr(t, run([]string{"verify", "-private-file", private, "-public-file", public}, &out))
 	testkit.Require(t, !(!strings.Contains(out.String(), `"verified":true`) || strings.Contains(out.String(), "key_id")), "unexpected verification output")
-	if err := run(args, &out); err == nil {
-		t.Fatal("explicit generation overwrote an existing root")
-	}
+	testkit.Require(t, run(args, &out) != nil, "explicit generation overwrote an existing root")
 	after, _ := os.ReadFile(private)
 	testkit.Require(t, bytes.Equal(raw, after), "refused generation changed private file")
 	var changed map[string]any
 	json.Unmarshal([]byte(`{"schema":"fugue.agent-edge-trust/v1","generation":2,"keys":[]}`), &changed)
 	b, _ := json.Marshal(changed)
 	os.WriteFile(public, b, 0600)
-	if err := run([]string{"verify", "-private-file", private, "-public-file", public}, &out); err == nil {
-		t.Fatal("foreign declared trust accepted")
-	}
+	testkit.Require(t, run([]string{"verify", "-private-file", private, "-public-file", public}, &out) != nil, "foreign declared trust accepted")
 }

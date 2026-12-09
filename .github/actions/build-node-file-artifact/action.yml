@@ -19,7 +19,7 @@ runs:
         set -euo pipefail
         base="$BASE_SHA"
         if [[ ! "$base" =~ ^[0-9a-f]{40}$ || "$base" == 0000000000000000000000000000000000000000 ]]; then base="$(git rev-parse HEAD^)"; fi
-        if ! git diff --quiet "$base" HEAD -- .github/actions/build-node-file-artifact Dockerfile.node-file cmd/fugue-node-file internal/nodefile scripts/verify_node_file_image.sh go.mod go.sum; then
+        if ! git diff --quiet "$base" HEAD -- .github/actions/build-node-file-artifact Dockerfile.node-file cmd/fugue-node-file internal/nodefile scripts/verify_node_file_image.sh go.mod go.sum ':!*_test.go'; then
           echo 'changed=true' >> "$GITHUB_OUTPUT"
         fi
     - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16

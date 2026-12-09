@@ -83,9 +83,7 @@ func TestManagedPostgresReplicationLSNConverged(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			got, err := ReplicationConverged(test.primary, test.standby, test.inRecovery)
-			if (err != nil) != test.wantErr {
-				t.Fatalf("convergence error = %v, wantErr=%t", err, test.wantErr)
-			}
+			testkit.Requiref(t, (err != nil) == test.wantErr, "convergence error = %v, wantErr=%t", err, test.wantErr)
 			testkit.Requiref(t, got == test.want, "convergence = %t, want %t", got, test.want)
 		})
 	}
@@ -185,9 +183,7 @@ func TestValidateManagedPostgresPrimarySQL(t *testing.T) {
 				testkit.NoErrf(t, err, "ready SQL validation failed: %v", err)
 				return
 			}
-			if err == nil || !strings.Contains(err.Error(), test.wantError) {
-				t.Fatalf("SQL validation error = %v, want substring %q", err, test.wantError)
-			}
+			testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), test.wantError)), "SQL validation error = %v, want substring %q", err, test.wantError)
 		})
 	}
 }

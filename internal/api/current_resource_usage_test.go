@@ -38,9 +38,7 @@ func TestCurrentResourceUsageIsAggregatedAcrossNodesForAppsAndBackingServices(t 
 	mustNoErr(t, err)
 	app, err = s.GetApp(app.ID)
 	mustNoErr(t, err)
-	if len(app.BackingServices) != 1 {
-		t.Fatalf("expected one backing service, got %d", len(app.BackingServices))
-	}
+	testkit.Requiref(t, len(app.BackingServices) == 1, "expected one backing service, got %d", len(app.BackingServices))
 	service := app.BackingServices[0]
 	namespace := runtime.NamespaceForTenant(tenant.ID)
 
@@ -265,9 +263,7 @@ func TestCurrentResourceUsageIsAggregatedAcrossNodesForAppsAndBackingServices(t 
 		Apps []model.App `json:"apps"`
 	}
 	mustDecodeJSON(t, recorder, &listAppsResponse)
-	if len(listAppsResponse.Apps) != 1 {
-		t.Fatalf("expected one app, got %#v", listAppsResponse.Apps)
-	}
+	testkit.Requiref(t, len(listAppsResponse.Apps) == 1, "expected one app, got %#v", listAppsResponse.Apps)
 	assertResourceUsageWithPersistentStorage(t, listAppsResponse.Apps[0].CurrentResourceUsage, 750, 640*1024*1024, 3*1024*1024*1024, 5*1024*1024*1024, 12*1024*1024*1024)
 	if len(listAppsResponse.Apps[0].BackingServices) != 1 {
 		t.Fatalf("expected one nested backing service, got %#v", listAppsResponse.Apps[0].BackingServices)
@@ -287,9 +283,7 @@ func TestCurrentResourceUsageIsAggregatedAcrossNodesForAppsAndBackingServices(t 
 		Apps []model.App `json:"apps"`
 	}
 	mustDecodeJSON(t, recorder, &consoleProjectResponse)
-	if len(consoleProjectResponse.Apps) != 1 || len(consoleProjectResponse.Apps[0].BackingServices) != 1 {
-		t.Fatalf("expected one console app with one backing service, got %#v", consoleProjectResponse.Apps)
-	}
+	testkit.Requiref(t, !(len(consoleProjectResponse.Apps) != 1 || len(consoleProjectResponse.Apps[0].BackingServices) != 1), "expected one console app with one backing service, got %#v", consoleProjectResponse.Apps)
 	assertResourceUsageWithPersistentStorage(t, consoleProjectResponse.Apps[0].CurrentResourceUsage, 750, 640*1024*1024, 3*1024*1024*1024, 5*1024*1024*1024, 12*1024*1024*1024)
 	assertResourceUsageWithPersistentStorage(t, consoleProjectResponse.Apps[0].BackingServices[0].CurrentResourceUsage, 200, 128*1024*1024, 4*1024*1024*1024, 13*1024*1024*1024, 20*1024*1024*1024)
 
@@ -298,9 +292,7 @@ func TestCurrentResourceUsageIsAggregatedAcrossNodesForAppsAndBackingServices(t 
 		BackingServices []model.BackingService `json:"backing_services"`
 	}
 	mustDecodeJSON(t, recorder, &bindingsResponse)
-	if len(bindingsResponse.BackingServices) != 1 {
-		t.Fatalf("expected one binding backing service, got %#v", bindingsResponse.BackingServices)
-	}
+	testkit.Requiref(t, len(bindingsResponse.BackingServices) == 1, "expected one binding backing service, got %#v", bindingsResponse.BackingServices)
 	assertResourceUsageWithPersistentStorage(t, bindingsResponse.BackingServices[0].CurrentResourceUsage, 200, 128*1024*1024, 4*1024*1024*1024, 13*1024*1024*1024, 20*1024*1024*1024)
 
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/backing-services", apiKey, nil, http.StatusOK)
@@ -308,9 +300,7 @@ func TestCurrentResourceUsageIsAggregatedAcrossNodesForAppsAndBackingServices(t 
 		BackingServices []model.BackingService `json:"backing_services"`
 	}
 	mustDecodeJSON(t, recorder, &listServicesResponse)
-	if len(listServicesResponse.BackingServices) != 1 {
-		t.Fatalf("expected one backing service, got %#v", listServicesResponse.BackingServices)
-	}
+	testkit.Requiref(t, len(listServicesResponse.BackingServices) == 1, "expected one backing service, got %#v", listServicesResponse.BackingServices)
 	assertResourceUsageWithPersistentStorage(t, listServicesResponse.BackingServices[0].CurrentResourceUsage, 200, 128*1024*1024, 4*1024*1024*1024, 13*1024*1024*1024, 20*1024*1024*1024)
 }
 
@@ -395,9 +385,7 @@ func TestListAppsAllowsSkippingOptionalOverlays(t *testing.T) {
 		Apps []model.App `json:"apps"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if len(response.Apps) != 1 {
-		t.Fatalf("expected one app, got %#v", response.Apps)
-	}
+	testkit.Requiref(t, len(response.Apps) == 1, "expected one app, got %#v", response.Apps)
 	if response.Apps[0].CurrentResourceUsage != nil {
 		t.Fatalf("expected current_resource_usage to be omitted when disabled, got %#v", response.Apps[0].CurrentResourceUsage)
 	}

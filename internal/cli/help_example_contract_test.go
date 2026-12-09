@@ -34,7 +34,5 @@ func TestDocumentedCommandExamplesParseWithoutExecution(t *testing.T) {
 			})
 		}
 	}
-	if len(seen) < 250 {
-		t.Fatalf("only %d parsed examples", len(seen))
-	}
+	testkit.Requiref(t, len(seen) >= 250, "only %d parsed examples", len(seen))
 }

@@ -128,9 +128,7 @@ func TestCapacityRecoveryCannotCountCloselySpacedSuccessOrMalformedAdmission(t *
 
 func TestCapacityRecoveryDoesNotChangeLegacyObservationWire(t *testing.T) {
 	raw, err := json.Marshal(OfflineRecoveryObservation{})
-	if err != nil || strings.Contains(string(raw), "first_success") || strings.Contains(string(raw), "capacity") || strings.Contains(string(raw), "last_result") {
-		t.Fatal("new fields changed legacy evidence encoding", string(raw), err)
-	}
+	testkit.Require(t, !(err != nil || strings.Contains(string(raw), "first_success") || strings.Contains(string(raw), "capacity") || strings.Contains(string(raw), "last_result")), "new fields changed legacy evidence encoding", string(raw), err)
 }
 
 func TestCapacityRecoveryDeclarationDigestMatchesPublisher(t *testing.T) {

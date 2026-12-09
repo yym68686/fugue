@@ -73,9 +73,7 @@ func TestAutomationActionDispatchPreservesUserPolicyModeCeiling(t *testing.T) {
 	intents, err := fixture.server.store.ListAutomationActionIntents(
 		automationIntentFilterForTest(policyResponse.Policy, fixture.app),
 	)
-	if err != nil || len(intents) != 1 {
-		t.Fatalf("list generated intents: count=%d err=%v", len(intents), err)
-	}
+	testkit.Requiref(t, !(err != nil || len(intents) != 1), "list generated intents: count=%d err=%v", len(intents), err)
 	intent := intents[0]
 	testkit.Requiref(t, intent.Mode == model.GatePolicyModeShadow, "intent mode=%q, want immutable shadow policy mode", intent.Mode)
 	dispatch, err := fixture.server.store.GetAutomationActionDispatchByIntent(intent.ID)
@@ -124,9 +122,7 @@ func TestAutomationActionDispatchReadEndpointsRespectBoundary(t *testing.T) {
 		t.Fatalf("run shadow loop: %v", err)
 	}
 	intents, err := fixture.server.store.ListAutomationActionIntents(automationIntentFilterForTest(policyResponse.Policy, fixture.app))
-	if err != nil || len(intents) != 1 {
-		t.Fatalf("list generated intents: count=%d err=%v", len(intents), err)
-	}
+	testkit.Requiref(t, !(err != nil || len(intents) != 1), "list generated intents: count=%d err=%v", len(intents), err)
 	intent := intents[0]
 	dispatch, err := fixture.server.store.GetAutomationActionDispatchByIntent(intent.ID)
 	mustNoErr(t, err)
@@ -137,10 +133,8 @@ func TestAutomationActionDispatchReadEndpointsRespectBoundary(t *testing.T) {
 	mustStatus(t, list, http.StatusOK)
 	var listResponse model.AutomationActionDispatchListResponse
 	mustDecodeJSON(t, list, &listResponse)
-	if len(listResponse.Dispatches) != 1 || listResponse.Dispatches[0].ID != dispatch.ID ||
-		listResponse.Dispatches[0].Status != model.AutomationActionDispatchStatusHeld {
-		t.Fatalf("unexpected dispatch list: %+v", listResponse.Dispatches)
-	}
+	testkit.Requiref(t, !(len(listResponse.Dispatches) != 1 || listResponse.Dispatches[0].ID != dispatch.ID ||
+		listResponse.Dispatches[0].Status != model.AutomationActionDispatchStatusHeld), "unexpected dispatch list: %+v", listResponse.Dispatches)
 
 	show := performJSONRequest(t, fixture.server, http.MethodGet,
 		"/v1/automation-dispatches/"+dispatch.ID,
@@ -153,9 +147,7 @@ func TestAutomationActionDispatchReadEndpointsRespectBoundary(t *testing.T) {
 	otherList := mustJSONRequest(t, fixture.server, http.MethodGet, "/v1/automation-dispatches", fixture.otherReadKey, nil, http.StatusOK)
 	var otherListResponse model.AutomationActionDispatchListResponse
 	mustDecodeJSON(t, otherList, &otherListResponse)
-	if len(otherListResponse.Dispatches) != 0 {
-		t.Fatalf("dispatch leaked across tenants: %+v", otherListResponse.Dispatches)
-	}
+	testkit.Requiref(t, len(otherListResponse.Dispatches) == 0, "dispatch leaked across tenants: %+v", otherListResponse.Dispatches)
 	otherShow := performJSONRequest(t, fixture.server, http.MethodGet,
 		"/v1/automation-dispatches/"+dispatch.ID,
 		fixture.otherReadKey, nil)

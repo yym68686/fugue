@@ -191,9 +191,7 @@ func TestLeaseBodyRejectsSuccessfulEOFAfterAbsoluteExpiry(t *testing.T) {
 	defer cancel()
 	body := &leaseBody{ReadCloser: lateControlResponse{advance: func() { now = until }}, ctx: ctx, cancel: cancel, validUntil: until, now: func() time.Time { return now }}
 	data, err := io.ReadAll(body)
-	if !errors.Is(err, context.DeadlineExceeded) || len(data) != 0 || ctx.Err() != nil {
-		t.Fatal("late successful EOF escaped the absolute lease before timer cancellation", string(data), err)
-	}
+	testkit.Require(t, !(!errors.Is(err, context.DeadlineExceeded) || len(data) != 0 || ctx.Err() != nil), "late successful EOF escaped the absolute lease before timer cancellation", string(data), err)
 	if err := body.Close(); err != nil || ctx.Err() != context.Canceled {
 		t.Fatal("response cleanup lost context cancellation", err)
 	}

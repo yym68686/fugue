@@ -44,9 +44,7 @@ func TestPassiveNetworkRecordsOnlyCoarsePublicPeersAndBoundsEachPrefix(t *testin
 	r := httptest.NewRecorder()
 	s.handlePassiveNetworkSamples(r, httptest.NewRequest(http.MethodGet, frontnetwork.PassivePath, nil))
 	var batch frontnetwork.PassiveBatch
-	if r.Code != http.StatusOK || json.Unmarshal(r.Body.Bytes(), &batch) != nil || len(batch.Samples) != frontnetwork.PassivePrefixLimit {
-		t.Fatal("incorrect bounded batch", r.Code, batch)
-	}
+	testkit.Require(t, !(r.Code != http.StatusOK || json.Unmarshal(r.Body.Bytes(), &batch) != nil || len(batch.Samples) != frontnetwork.PassivePrefixLimit), "incorrect bounded batch", r.Code, batch)
 	testkit.Require(t, !(strings.Contains(r.Body.String(), "203.0.113.27") || batch.Samples[0].Scope != "tcp_peer:203.0.113.0/24"), "exact client address escaped Front sampling")
 }
 

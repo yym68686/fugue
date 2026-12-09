@@ -45,9 +45,7 @@ func TestUniversalSamplerRetainsOneFullHeartbeatProbeWindow(t *testing.T) {
 			clients++
 		}
 	}
-	if len(samples) != 128 || clients != 32 || samples[len(samples)-1].ID != "probe-399" {
-		t.Fatal("universal sampling exceeded its bound or starved passive measurements", len(samples), clients)
-	}
+	testkit.Require(t, !(len(samples) != 128 || clients != 32 || samples[len(samples)-1].ID != "probe-399"), "universal sampling exceeded its bound or starved passive measurements", len(samples), clients)
 }
 
 func TestOriginNetworkSampleSeparatesSocketRTTFromBusinessDuration(t *testing.T) {
@@ -242,9 +240,7 @@ func TestNetworkHeartbeatFallbackOnlyRetriesExactUnsupportedField(t *testing.T) 
 		body, err := io.ReadAll(response.Body)
 		response.Body.Close()
 		server.Close()
-		if err != nil || attempts != 1 || response.StatusCode != test.status || string(body) != test.body {
-			t.Fatal("unrelated failure retried or hidden", attempts, string(body), err)
-		}
+		testkit.Require(t, !(err != nil || attempts != 1 || response.StatusCode != test.status || string(body) != test.body), "unrelated failure retried or hidden", attempts, string(body), err)
 	}
 }
 

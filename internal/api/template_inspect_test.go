@@ -95,9 +95,7 @@ services:
 	testkit.Requiref(t, response.Repository.CommitCommittedAt != "", "expected commit timestamp, got %+v", response.Repository)
 	testkit.Require(t, response.FugueManifest != nil, "expected fugue manifest response")
 	testkit.Requiref(t, !(response.FugueManifest.ManifestPath != "fugue.yaml" || response.FugueManifest.PrimaryService != "web"), "unexpected fugue manifest: %+v", response.FugueManifest)
-	if len(response.FugueManifest.Services) != 1 || response.FugueManifest.Services[0].InternalPort != 3000 || !response.FugueManifest.Services[0].Published {
-		t.Fatalf("unexpected manifest services: %+v", response.FugueManifest.Services)
-	}
+	testkit.Requiref(t, !(len(response.FugueManifest.Services) != 1 || response.FugueManifest.Services[0].InternalPort != 3000 || !response.FugueManifest.Services[0].Published), "unexpected manifest services: %+v", response.FugueManifest.Services)
 	if len(response.FugueManifest.Services[0].PersistentStorageSeedFiles) != 1 {
 		t.Fatalf("expected one editable persistent storage file, got %+v", response.FugueManifest.Services[0].PersistentStorageSeedFiles)
 	}
@@ -106,9 +104,7 @@ services:
 	testkit.Require(t, response.Template != nil, "expected template metadata")
 	testkit.Requiref(t, !(response.Template.Slug != "next-starter" || response.Template.Name != "Next starter"), "unexpected template metadata: %+v", response.Template)
 	testkit.Requiref(t, !(response.Template.DefaultRuntime != "runtime_edge_hk" || response.Template.SourceMode != "github"), "unexpected template runtime or source mode: %+v", response.Template)
-	if len(response.Template.Variables) != 1 || response.Template.Variables[0].Key != "NEXT_PUBLIC_SITE_URL" || response.Template.Variables[0].DefaultValue != "https://example.com" || !response.Template.Variables[0].Required {
-		t.Fatalf("unexpected template variables: %+v", response.Template.Variables)
-	}
+	testkit.Requiref(t, !(len(response.Template.Variables) != 1 || response.Template.Variables[0].Key != "NEXT_PUBLIC_SITE_URL" || response.Template.Variables[0].DefaultValue != "https://example.com" || !response.Template.Variables[0].Required), "unexpected template variables: %+v", response.Template.Variables)
 }
 
 func TestInspectGitHubTemplateReturnsComposeInspection(t *testing.T) {
@@ -177,9 +173,7 @@ func TestInspectGitHubTemplateReturnsComposeInspection(t *testing.T) {
 	}
 	testkit.Require(t, response.ComposeStack != nil, "expected compose stack inspection")
 	testkit.Requiref(t, !(response.ComposeStack.ComposePath != "docker-compose.yml" || response.ComposeStack.PrimaryService != "api"), "unexpected compose stack metadata: %+v", response.ComposeStack)
-	if len(response.ComposeStack.Services) != 1 || response.ComposeStack.Services[0].Service != "api" || response.ComposeStack.Services[0].InternalPort != 3000 || !response.ComposeStack.Services[0].Published {
-		t.Fatalf("unexpected compose stack services: %+v", response.ComposeStack.Services)
-	}
+	testkit.Requiref(t, !(len(response.ComposeStack.Services) != 1 || response.ComposeStack.Services[0].Service != "api" || response.ComposeStack.Services[0].InternalPort != 3000 || !response.ComposeStack.Services[0].Published), "unexpected compose stack services: %+v", response.ComposeStack.Services)
 	if len(response.ComposeStack.Services[0].PersistentStorageSeedFiles) != 1 {
 		t.Fatalf("expected one editable persistent storage file, got %+v", response.ComposeStack.Services[0].PersistentStorageSeedFiles)
 	}

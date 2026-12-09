@@ -239,8 +239,6 @@ func TestCompilerInputColdWriterRequiresPreparedLocalBytesAcrossPolicies(t *test
 	if _, err = s.db.Exec(`UPDATE fugue_platform_input_hot_chunks SET data=decode('00','hex') WHERE content_hash=$1 AND ordinal=0`, digest); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.EnsurePlatformCompilerInputContext(t.Context(), snapshot, digest); err == nil {
-		t.Fatal("normal writer concealed corrupt prepared bytes")
-	}
+	testkit.Require(t, s.EnsurePlatformCompilerInputContext(t.Context(), snapshot, digest) != nil, "normal writer concealed corrupt prepared bytes")
 	testkit.Require(t, reject.gets == 0, "corrupt local input was silently recovered", reject.gets)
 }

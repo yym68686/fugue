@@ -29,9 +29,7 @@ func TestPatchAPIKeyUpdatesLabelAndScopes(t *testing.T) {
 	}
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Requiref(t, response.APIKey.Label == "preview-ops", "expected updated label, got %q", response.APIKey.Label)
-	if len(response.APIKey.Scopes) != 2 || response.APIKey.Scopes[0] != "app.write" || response.APIKey.Scopes[1] != "app.deploy" {
-		t.Fatalf("expected updated scopes, got %+v", response.APIKey.Scopes)
-	}
+	testkit.Requiref(t, !(len(response.APIKey.Scopes) != 2 || response.APIKey.Scopes[0] != "app.write" || response.APIKey.Scopes[1] != "app.deploy"), "expected updated scopes, got %+v", response.APIKey.Scopes)
 	testkit.Requiref(t, response.APIKey.Hash == "", "expected redacted hash, got %q", response.APIKey.Hash)
 
 	recorder = mustJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/restart", targetSecret, map[string]any{}, http.StatusAccepted)
@@ -75,9 +73,7 @@ func TestRotateAPIKeyAllowsEmptyBodyAndKeepsCurrentSettings(t *testing.T) {
 	}
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Requiref(t, response.APIKey.Label == targetKey.Label, "expected label %q to be preserved, got %q", targetKey.Label, response.APIKey.Label)
-	if len(response.APIKey.Scopes) != len(targetKey.Scopes) || response.APIKey.Scopes[0] != targetKey.Scopes[0] {
-		t.Fatalf("expected scopes %+v to be preserved, got %+v", targetKey.Scopes, response.APIKey.Scopes)
-	}
+	testkit.Requiref(t, !(len(response.APIKey.Scopes) != len(targetKey.Scopes) || response.APIKey.Scopes[0] != targetKey.Scopes[0]), "expected scopes %+v to be preserved, got %+v", targetKey.Scopes, response.APIKey.Scopes)
 	testkit.Require(t, response.Secret != "", "expected rotated secret")
 
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/apps", targetSecret, nil, http.StatusUnauthorized)
@@ -137,9 +133,7 @@ func TestDeleteAPIKeyRevokesSecretAndRemovesItFromList(t *testing.T) {
 
 	keys, err := s.ListAPIKeys("", true)
 	mustNoErr(t, err)
-	if len(keys) != 1 {
-		t.Fatalf("expected 1 api key after delete, got %d", len(keys))
-	}
+	testkit.Requiref(t, len(keys) == 1, "expected 1 api key after delete, got %d", len(keys))
 	testkit.Requiref(t, keys[0].ID != targetKey.ID, "expected deleted key %q to be absent", targetKey.ID)
 }
 

@@ -329,9 +329,7 @@ func TestConvertEndpointSliceToRuntimeEvidencePreservesServiceControllerOwner(t 
 		}},
 	}
 	got := convertEndpointSliceToRuntimeEvidence(slice)
-	if len(got.Metadata.OwnerReferences) != 1 {
-		t.Fatalf("expected 1 owner reference on converted EndpointSlice, got %+v", got.Metadata.OwnerReferences)
-	}
+	testkit.Requiref(t, len(got.Metadata.OwnerReferences) == 1, "expected 1 owner reference on converted EndpointSlice, got %+v", got.Metadata.OwnerReferences)
 	ref := got.Metadata.OwnerReferences[0]
 	testkit.Requiref(t, !(ref.APIVersion != "v1" || ref.Kind != "Service" || ref.Name != "web-svc" || ref.UID != "svc-uid-1" || ref.Controller == nil || !*ref.Controller), "unexpected converted EndpointSlice owner reference: %+v", ref)
 }

@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -37,7 +38,5 @@ func TestRunAppStatusJSONIncludesActiveOperations(t *testing.T) {
 		} `json:"active_operations"`
 	}
 	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &payload))
-	if len(payload.ActiveOperations) != 1 || payload.ActiveOperations[0].ID != "op_running" || payload.ActiveOperations[0].Status != "running" {
-		t.Fatalf("unexpected active operations %+v", payload.ActiveOperations)
-	}
+	testkit.Requiref(t, !(len(payload.ActiveOperations) != 1 || payload.ActiveOperations[0].ID != "op_running" || payload.ActiveOperations[0].Status != "running"), "unexpected active operations %+v", payload.ActiveOperations)
 }

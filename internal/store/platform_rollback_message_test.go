@@ -65,9 +65,7 @@ func TestCurrentFullRollbackMessage(t *testing.T) {
 				t.Fatalf("exact history: %v %v", m, err)
 			}
 			feed, err := s.ListPlatformReleaseMessages(r.ArtifactKind, r.ScopeKey, time.Now().Add(-24*time.Hour), 20)
-			if err != nil || len(feed) != 20 {
-				t.Fatalf("feed: %d %v", len(feed), err)
-			}
+			testkit.Requiref(t, !(err != nil || len(feed) != 20), "feed: %d %v", len(feed), err)
 			for _, m := range feed {
 				testkit.Require(t, m.ID != original.ID, "historical record leaked into recent feed")
 			}

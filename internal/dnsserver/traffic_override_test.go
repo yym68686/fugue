@@ -15,6 +15,7 @@ import (
 
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"fugue/internal/trafficoverride"
 	miekgdns "github.com/miekg/dns"
 )
@@ -77,9 +78,7 @@ func TestTrafficOverrideConsumerAtomicallyCachesAndRetainsLKGOnPullFailure(t *te
 	server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "temporary failure", http.StatusServiceUnavailable)
 	})
-	if err := service.syncTrafficOverrides(context.Background()); err == nil {
-		t.Fatal("expected failed feed pull")
-	}
+	testkit.Require(t, service.syncTrafficOverrides(context.Background()) != nil, "expected failed feed pull")
 	if got := service.overlayRecords("app.example.com", miekgdns.TypeA); len(got) != 1 || got[0].Values[0] != "192.0.2.10" {
 		t.Fatalf("failed pull discarded positive LKG overlay: %+v", got)
 	}

@@ -13,7 +13,7 @@ func TestAnalyzePythonProjectInfersRequirementsAndPortFromSource(t *testing.T) {
 	t.Parallel()
 
 	repoDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(repoDir, "proxy_server.py"), []byte(`import asyncio
+	testkit.NoErr(t, os.WriteFile(filepath.Join(repoDir, "proxy_server.py"), []byte(`import asyncio
 import json
 from fastapi import FastAPI
 from pydantic import BaseModel
@@ -24,9 +24,7 @@ from token_manager import TokenManager
 from immersive_glm_manager import ImmersiveTranslateGLMManager
 
 uvicorn.run(app, host="0.0.0.0", port=4684)
-`), 0o644); err != nil {
-		t.Fatalf("write proxy_server.py: %v", err)
-	}
+`), 0o644), "write proxy_server.py")
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "token_manager.py"), []byte("class TokenManager: pass\n"), 0o644))
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "immersive_glm_manager.py"), []byte("import cloudscraper\n"), 0o644))
 
@@ -49,9 +47,7 @@ func TestBuildPythonOverlayFilesGeneratesRequirementsManifest(t *testing.T) {
 	files, analysis, err := buildPythonOverlayFiles(repoDir, ".")
 	mustNoErr(t, err)
 	testkit.Require(t, analysis.IsPythonProject, "expected python project analysis")
-	if len(files) != 1 {
-		t.Fatalf("expected one overlay file, got %d", len(files))
-	}
+	testkit.Requiref(t, len(files) == 1, "expected one overlay file, got %d", len(files))
 	if files[0].RelativePath != "requirements.txt" {
 		t.Fatalf("expected requirements.txt overlay, got %q", files[0].RelativePath)
 	}
@@ -134,9 +130,7 @@ func TestBuildPythonOverlayFilesSkipsProjectsWithExplicitManifest(t *testing.T) 
 	files, analysis, err := buildPythonOverlayFiles(repoDir, ".")
 	mustNoErr(t, err)
 	testkit.Require(t, analysis.HasDependencyManifest, "expected explicit manifest to be detected")
-	if len(files) != 0 {
-		t.Fatalf("expected no generated overlay files, got %d", len(files))
-	}
+	testkit.Requiref(t, len(files) == 0, "expected no generated overlay files, got %d", len(files))
 }
 
 func TestBuildPythonOverlayFilesGeneratesProcfileForPollingEntrypointWithManifest(t *testing.T) {
@@ -144,25 +138,21 @@ func TestBuildPythonOverlayFilesGeneratesProcfileForPollingEntrypointWithManifes
 
 	repoDir := t.TempDir()
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "requirements.txt"), []byte("aiogram==3.25.0\n"), 0o644))
-	if err := os.WriteFile(filepath.Join(repoDir, "main.py"), []byte(`import asyncio
+	testkit.NoErr(t, os.WriteFile(filepath.Join(repoDir, "main.py"), []byte(`import asyncio
 
 async def main():
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
     asyncio.run(main())
-`), 0o644); err != nil {
-		t.Fatalf("write main.py: %v", err)
-	}
+`), 0o644), "write main.py")
 
 	files, analysis, err := buildPythonOverlayFiles(repoDir, ".")
 	mustNoErr(t, err)
 	if got := analysis.SuggestedStartCommand; got != "python main.py" {
 		t.Fatalf("expected suggested startup command %q, got %q", "python main.py", got)
 	}
-	if len(files) != 1 {
-		t.Fatalf("expected one overlay file, got %d", len(files))
-	}
+	testkit.Requiref(t, len(files) == 1, "expected one overlay file, got %d", len(files))
 	if files[0].RelativePath != "Procfile" {
 		t.Fatalf("expected Procfile overlay, got %q", files[0].RelativePath)
 	}
@@ -178,25 +168,21 @@ func TestBuildPythonOverlayFilesKeepsExplicitProcfile(t *testing.T) {
 	repoDir := t.TempDir()
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "requirements.txt"), []byte("aiogram==3.25.0\n"), 0o644))
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "Procfile"), []byte("web: custom\n"), 0o644))
-	if err := os.WriteFile(filepath.Join(repoDir, "main.py"), []byte(`if __name__ == "__main__":
+	testkit.NoErr(t, os.WriteFile(filepath.Join(repoDir, "main.py"), []byte(`if __name__ == "__main__":
     app.run_polling()
-`), 0o644); err != nil {
-		t.Fatalf("write main.py: %v", err)
-	}
+`), 0o644), "write main.py")
 
 	files, analysis, err := buildPythonOverlayFiles(repoDir, ".")
 	mustNoErr(t, err)
 	testkit.Require(t, analysis.HasProcfile, "expected explicit Procfile to be detected")
-	if len(files) != 0 {
-		t.Fatalf("expected no overlay files when Procfile already exists, got %d", len(files))
-	}
+	testkit.Requiref(t, len(files) == 0, "expected no overlay files when Procfile already exists, got %d", len(files))
 }
 
 func TestAnalyzePythonProjectSuggestsExecutableWebScriptStartupCommand(t *testing.T) {
 	t.Parallel()
 
 	repoDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(repoDir, "app.py"), []byte(`from flask import Flask
+	testkit.NoErr(t, os.WriteFile(filepath.Join(repoDir, "app.py"), []byte(`from flask import Flask
 
 app = Flask(__name__)
 
@@ -206,9 +192,7 @@ def index():
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000)
-`), 0o644); err != nil {
-		t.Fatalf("write app.py: %v", err)
-	}
+`), 0o644), "write app.py")
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "requirements.txt"), []byte("flask\n"), 0o644))
 
 	analysis, err := analyzePythonProject(repoDir, ".")
@@ -223,16 +207,14 @@ func TestAnalyzePythonProjectSuggestsPollingScriptStartupCommand(t *testing.T) {
 	t.Parallel()
 
 	repoDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(repoDir, "main.py"), []byte(`import asyncio
+	testkit.NoErr(t, os.WriteFile(filepath.Join(repoDir, "main.py"), []byte(`import asyncio
 
 async def main():
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
     asyncio.run(main())
-`), 0o644); err != nil {
-		t.Fatalf("write main.py: %v", err)
-	}
+`), 0o644), "write main.py")
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "requirements.txt"), []byte("aiogram\n"), 0o644))
 
 	analysis, err := analyzePythonProject(repoDir, ".")
@@ -247,16 +229,14 @@ func TestAnalyzePythonProjectSuggestsFlaskModuleStartupCommandWithoutMainGuard(t
 	t.Parallel()
 
 	repoDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(repoDir, "service.py"), []byte(`from flask import Flask
+	testkit.NoErr(t, os.WriteFile(filepath.Join(repoDir, "service.py"), []byte(`from flask import Flask
 
 application = Flask(__name__)
 
 @application.route("/")
 def index():
     return "ok"
-`), 0o644); err != nil {
-		t.Fatalf("write service.py: %v", err)
-	}
+`), 0o644), "write service.py")
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "requirements.txt"), []byte("flask\n"), 0o644))
 
 	analysis, err := analyzePythonProject(repoDir, ".")
@@ -271,7 +251,7 @@ func TestAnalyzePythonProjectDetectsDualWebhookAndPollingModes(t *testing.T) {
 	t.Parallel()
 
 	repoDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(repoDir, "bot.py"), []byte(`from telegram.ext import ApplicationBuilder
+	testkit.NoErr(t, os.WriteFile(filepath.Join(repoDir, "bot.py"), []byte(`from telegram.ext import ApplicationBuilder
 
 application = ApplicationBuilder().token("demo").build()
 
@@ -279,9 +259,7 @@ if WEB_HOOK:
     application.run_webhook("0.0.0.0", 8000, webhook_url=WEB_HOOK)
 else:
     application.run_polling()
-`), 0o644); err != nil {
-		t.Fatalf("write bot.py: %v", err)
-	}
+`), 0o644), "write bot.py")
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "pyproject.toml"), []byte("[project]\nname='demo-bot'\n"), 0o644))
 
 	analysis, err := analyzePythonProject(repoDir, ".")

@@ -50,9 +50,7 @@ func TestImportDeployPreservesInterveningConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 	current, err := s.GetApp(app.ID)
-	if err != nil || !reflect.DeepEqual(current.Spec.Env, wantEnv) {
-		t.Fatalf("wrong persisted configuration: %+v %v", current.Spec.Env, err)
-	}
+	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(current.Spec.Env, wantEnv)), "wrong persisted configuration: %+v %v", current.Spec.Env, err)
 	storedParent, err := s.GetOperation(parent.ID)
 	testkit.Require(t, !(err != nil || storedParent.ConfigBaseSpec.Env["EDIT"] != "before"), "rebase mutated the immutable baseline")
 }
@@ -95,9 +93,7 @@ func TestImportConfigurationBaselinePostgres(t *testing.T) {
 	deploy, err := s.CreateDeployOperationAfterImport(parent.ID, model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &built})
 	mustNoErr(t, err)
 	deploy, err = s.GetOperation(deploy.ID)
-	if err != nil || deploy.DesiredSpec.Env["CONFIG"] != "recovered" || deploy.DesiredSpec.Image != built.Image {
-		t.Fatalf("stale persisted deployment: %+v %v", deploy.DesiredSpec, err)
-	}
+	testkit.Requiref(t, !(err != nil || deploy.DesiredSpec.Env["CONFIG"] != "recovered" || deploy.DesiredSpec.Image != built.Image), "stale persisted deployment: %+v %v", deploy.DesiredSpec, err)
 	// Legacy persisted operations use both SQL NULL and JSON null. Removing a
 	// private envelope field must never apply jsonb deletion to a scalar.
 	if _, err := s.db.Exec(`UPDATE fugue_operations SET desired_source_json='null'::jsonb WHERE id=$1`, deploy.ID); err != nil {

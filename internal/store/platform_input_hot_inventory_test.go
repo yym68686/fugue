@@ -245,15 +245,11 @@ func TestHotInventoryPostgresStreamsLargeUnexpiredHistoryWithinOriginalGuards(t 
 	insert(1, 8000, 4)
 	started := time.Now()
 	report, err := RunCompilerInputHotRootsInventory(t.Context(), address)
-	if err != nil || !report.RootInventoryComplete || report.RootCounts["unexpired-lkg"] != 8000 || report.RootCounts["rollback-history"] != 3 || len(report.Closure.Roots) != 8003 || report.RetirementAuthorized || report.Closure.MetadataComplete {
-		t.Fatal("large deduplicated census refused or lost a retention authority", report.RootCounts, err)
-	}
+	testkit.Require(t, !(err != nil || !report.RootInventoryComplete || report.RootCounts["unexpired-lkg"] != 8000 || report.RootCounts["rollback-history"] != 3 || len(report.Closure.Roots) != 8003 || report.RetirementAuthorized || report.Closure.MetadataComplete), "large deduplicated census refused or lost a retention authority", report.RootCounts, err)
 	t.Logf("32000 unexpired verification events, 8000 retained bindings under SQL5s/temp0/workmem1MiB: %s", time.Since(started))
 	insert(8001, compilerInputHotRootLimit+1, 1)
 	report, err = RunCompilerInputHotRootsInventory(t.Context(), address)
-	if err == nil || HotInventoryFailureStage(err) != "root-budget-unexpired-lkg" || report.RootInventoryComplete || report.Closure.PlanSHA256 != "" || len(report.Closure.Roots) != 0 {
-		t.Fatal("overflow was treated as a complete retained set", report.RootCounts, err)
-	}
+	testkit.Require(t, !(err == nil || HotInventoryFailureStage(err) != "root-budget-unexpired-lkg" || report.RootInventoryComplete || report.Closure.PlanSHA256 != "" || len(report.Closure.Roots) != 0), "overflow was treated as a complete retained set", report.RootCounts, err)
 }
 
 func TestHotInventoryPostgresBatchMatchesSingleIdentityValidation(t *testing.T) {
@@ -287,9 +283,7 @@ func TestHotInventoryPostgresBatchMatchesSingleIdentityValidation(t *testing.T) 
 	observed, err := resolveCompilerInputHotBatchObserved(t.Context(), tx, refs, &cost)
 	testkit.Require(t, !(err != nil || !reflect.DeepEqual(batch, observed) || cost.Artifacts.Queries != 1 || cost.Artifacts.Rows != 1 || cost.Inputs.Queries != 2 || cost.Inputs.Rows != 1 || cost.Ledger.Queries != 1 || cost.Ledger.Rows != 1 || cost.Artifacts.SourceBytes < 1 || cost.Artifacts.TransportBytes < 1), "aggregate observation changed resolution or hid query/row coverage", cost, err)
 	decode := cost.Artifacts.DecodeByKind[model.PlatformArtifactKindEdgeRouteBundle]
-	if len(cost.Artifacts.DecodeByKind) != 1 || decode == nil || decode.Attempts != 1 || decode.Rejected != 0 || decode.SourceBytes != cost.Artifacts.SourceBytes || decode.TransportBytes != cost.Artifacts.TransportBytes {
-		t.Fatal("decode breakdown lost artifact or source/transport accounting", cost.Artifacts)
-	}
+	testkit.Require(t, !(len(cost.Artifacts.DecodeByKind) != 1 || decode == nil || decode.Attempts != 1 || decode.Rejected != 0 || decode.SourceBytes != cost.Artifacts.SourceBytes || decode.TransportBytes != cost.Artifacts.TransportBytes), "decode breakdown lost artifact or source/transport accounting", cost.Artifacts)
 	// A statement-level failure must abort the batch. It cannot turn every
 	// affected input into a successful "not found" inventory.
 	if _, err = tx.Exec(`SET LOCAL statement_timeout='1ms'`); err != nil {

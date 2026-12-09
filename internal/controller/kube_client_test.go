@@ -37,7 +37,7 @@ func TestFormatKubeTimestampUsesMicrosecondPrecision(t *testing.T) {
 
 func TestKubePodUnmarshalCapturesEvictionIdentityWithoutChangingFixtureShape(t *testing.T) {
 	var pod kubePod
-	if err := json.Unmarshal([]byte(`{
+	testkit.NoErr(t, json.Unmarshal([]byte(`{
 		"metadata": {
 			"name": "app-demo-rs-abc",
 			"uid": "pod-uid",
@@ -50,16 +50,10 @@ func TestKubePodUnmarshalCapturesEvictionIdentityWithoutChangingFixtureShape(t *
 			"startTime": "2026-07-23T09:46:42Z",
 			"conditions": [{"type":"DisruptionTarget","status":"True","lastTransitionTime":"2026-07-23T09:54:34Z"}]
 		}
-	}`), &pod); err != nil {
-		t.Fatalf("unmarshal pod: %v", err)
-	}
+	}`), &pod), "unmarshal pod")
 	testkit.Requiref(t, !(pod.Metadata.Name != "app-demo-rs-abc" || pod.ObservedUID != "pod-uid" || pod.ObservedStartTime.IsZero()), "expected pod identity and start time, got %+v", pod)
-	if len(pod.ObservedOwnerReferences) != 1 || pod.ObservedOwnerReferences[0].Kind != "ReplicaSet" || !pod.ObservedOwnerReferences[0].Controller {
-		t.Fatalf("expected ReplicaSet owner identity, got %+v", pod.ObservedOwnerReferences)
-	}
-	if len(pod.Status.Conditions) != 1 || pod.Status.Conditions[0].LastTransitionTime.IsZero() {
-		t.Fatalf("expected disruption transition timestamp, got %+v", pod.Status.Conditions)
-	}
+	testkit.Requiref(t, !(len(pod.ObservedOwnerReferences) != 1 || pod.ObservedOwnerReferences[0].Kind != "ReplicaSet" || !pod.ObservedOwnerReferences[0].Controller), "expected ReplicaSet owner identity, got %+v", pod.ObservedOwnerReferences)
+	testkit.Requiref(t, !(len(pod.Status.Conditions) != 1 || pod.Status.Conditions[0].LastTransitionTime.IsZero()), "expected disruption transition timestamp, got %+v", pod.Status.Conditions)
 }
 
 func TestGetPodIPReadsStatusPodIP(t *testing.T) {
@@ -1495,16 +1489,12 @@ func TestKubePodUnmarshalSinglePassPopulatesObservedAndResizeState(t *testing.T)
 
 	testkit.Requiref(t, pod.ObservedUID == "pod-uid-123", "expected trimmed ObservedUID, got %q", pod.ObservedUID)
 	testkit.Requiref(t, !(pod.ObservedStartTime.IsZero() || !pod.ObservedStartTime.Equal(time.Date(2026, time.July, 23, 9, 41, 0, 0, time.UTC))), "unexpected ObservedStartTime: %v", pod.ObservedStartTime)
-	if len(pod.ObservedOwnerReferences) != 2 || !pod.ObservedOwnerReferences[0].Controller || pod.ObservedOwnerReferences[1].Controller {
-		t.Fatalf("unexpected ObservedOwnerReferences: %+v", pod.ObservedOwnerReferences)
-	}
+	testkit.Requiref(t, !(len(pod.ObservedOwnerReferences) != 2 || !pod.ObservedOwnerReferences[0].Controller || pod.ObservedOwnerReferences[1].Controller), "unexpected ObservedOwnerReferences: %+v", pod.ObservedOwnerReferences)
 
 	rs := pod.ObservedResizeState
 	testkit.Require(t, rs != nil, "expected ObservedResizeState to be populated")
 	testkit.Requiref(t, !(rs.Metadata.Namespace != "tenant-a" || rs.Metadata.ResourceVersion != "456" || rs.Metadata.Generation != 7), "unexpected resize metadata: %+v", rs.Metadata)
-	if len(rs.Metadata.OwnerReferences) != 2 {
-		t.Fatalf("expected 2 resize owner references, got %+v", rs.Metadata.OwnerReferences)
-	}
+	testkit.Requiref(t, len(rs.Metadata.OwnerReferences) == 2, "expected 2 resize owner references, got %+v", rs.Metadata.OwnerReferences)
 	if rs.Metadata.OwnerReferences[0].Controller == nil || !*rs.Metadata.OwnerReferences[0].Controller {
 		t.Fatalf("expected first ownerRef controller=true, got %+v", rs.Metadata.OwnerReferences[0].Controller)
 	}
@@ -1514,15 +1504,9 @@ func TestKubePodUnmarshalSinglePassPopulatesObservedAndResizeState(t *testing.T)
 	if rs.Spec.Resources == nil || rs.Spec.Resources.Requests["cpu"] != "250m" {
 		t.Fatalf("expected pod-level resources in resizeState, got %+v", rs.Spec.Resources)
 	}
-	if len(rs.Spec.InitContainers) != 1 || len(rs.Spec.InitContainers[0].ResizePolicy) != 1 || rs.Spec.InitContainers[0].ResizePolicy[0].ResourceName != "cpu" {
-		t.Fatalf("unexpected resize initContainers: %+v", rs.Spec.InitContainers)
-	}
-	if len(rs.Spec.Containers) != 1 || len(rs.Spec.Containers[0].ResizePolicy) != 1 || rs.Spec.Containers[0].ResizePolicy[0].RestartPolicy != "RestartContainer" {
-		t.Fatalf("unexpected resize containers: %+v", rs.Spec.Containers)
-	}
-	if rs.Status.ObservedGeneration != 7 || len(rs.Status.ContainerStatuses) != 1 {
-		t.Fatalf("unexpected resize status: %+v", rs.Status)
-	}
+	testkit.Requiref(t, !(len(rs.Spec.InitContainers) != 1 || len(rs.Spec.InitContainers[0].ResizePolicy) != 1 || rs.Spec.InitContainers[0].ResizePolicy[0].ResourceName != "cpu"), "unexpected resize initContainers: %+v", rs.Spec.InitContainers)
+	testkit.Requiref(t, !(len(rs.Spec.Containers) != 1 || len(rs.Spec.Containers[0].ResizePolicy) != 1 || rs.Spec.Containers[0].ResizePolicy[0].RestartPolicy != "RestartContainer"), "unexpected resize containers: %+v", rs.Spec.Containers)
+	testkit.Requiref(t, !(rs.Status.ObservedGeneration != 7 || len(rs.Status.ContainerStatuses) != 1), "unexpected resize status: %+v", rs.Status)
 	cs := rs.Status.ContainerStatuses[0]
 	testkit.Requiref(t, !(cs.Resources == nil || cs.Resources.Requests["cpu"] != "500m" || cs.AllocatedResources["memory"] != "1Gi"), "unexpected resize container status resources: %+v", cs)
 	if cs.State.Running == nil || cs.State.Running.StartedAt != "2026-07-23T09:41:05Z" {

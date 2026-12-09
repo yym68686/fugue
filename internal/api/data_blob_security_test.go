@@ -173,9 +173,7 @@ func TestDataTransferCheckpointCanonicalizesCompactManifestPlan(t *testing.T) {
 	mustStatus(t, accepted, http.StatusOK)
 	storedTransfer, err := stateStore.GetDataTransfer(transfer.ID)
 	mustNoErr(t, err)
-	if len(storedTransfer.PlanBlobs) != 1 {
-		t.Fatalf("canonical compact checkpoint blobs = %+v", storedTransfer.PlanBlobs)
-	}
+	testkit.Requiref(t, len(storedTransfer.PlanBlobs) == 1, "canonical compact checkpoint blobs = %+v", storedTransfer.PlanBlobs)
 	storedBlob := storedTransfer.PlanBlobs[0]
 	testkit.Requiref(t, !(storedBlob.SHA256 != digest || storedBlob.Size != int64(len(content)) || storedBlob.ObjectKey != model.DataObjectKey(digest) || storedBlob.UploadMode != model.DataBlobUploadModeSingle || !storedBlob.Exists || storedBlob.UploadURL != ""), "compact checkpoint was not canonicalized: %+v", storedBlob)
 }

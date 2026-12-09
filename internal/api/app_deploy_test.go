@@ -45,9 +45,7 @@ func TestDeployAppWorkspacePatchPreservesCurrentSpec(t *testing.T) {
 
 	ops, err := s.ListOperations("", true)
 	mustNoErr(t, err)
-	if len(ops) != 1 {
-		t.Fatalf("expected 1 queued operation, got %d", len(ops))
-	}
+	testkit.Requiref(t, len(ops) == 1, "expected 1 queued operation, got %d", len(ops))
 	testkit.Require(t, ops[0].DesiredSpec != nil, "expected desired spec on deploy operation")
 	if ops[0].DesiredSpec.Workspace == nil || ops[0].DesiredSpec.Workspace.MountPath != "/workspace" {
 		t.Fatalf("expected workspace mount path /workspace, got %+v", ops[0].DesiredSpec.Workspace)
@@ -96,9 +94,7 @@ func TestDeployAppWorkspacePatchRecoversFailedImportedAppDesiredState(t *testing
 
 	ops, err := s.ListOperations("", true)
 	mustNoErr(t, err)
-	if len(ops) != 3 {
-		t.Fatalf("expected import, failed deploy, and recovered deploy operations, got %d", len(ops))
-	}
+	testkit.Requiref(t, len(ops) == 3, "expected import, failed deploy, and recovered deploy operations, got %d", len(ops))
 }
 
 func TestDeployAppSpecPatchRecoversFailedImportedAppImage(t *testing.T) {
@@ -131,7 +127,5 @@ func TestDeployAppSpecPatchRecoversFailedImportedAppImage(t *testing.T) {
 
 	ops, err := s.ListOperations("", true)
 	mustNoErr(t, err)
-	if len(ops) != 3 {
-		t.Fatalf("expected import, failed deploy, and recovered spec deploy operations, got %d", len(ops))
-	}
+	testkit.Requiref(t, len(ops) == 3, "expected import, failed deploy, and recovered spec deploy operations, got %d", len(ops))
 }

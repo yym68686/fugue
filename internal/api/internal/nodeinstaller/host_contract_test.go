@@ -26,9 +26,7 @@ func TestNodeUpdaterLocalPVDecommissionDecisionExecutesPathGuard(t *testing.T) {
 
 	tmpDir := t.TempDir()
 	imagePath := filepath.Join(tmpDir, "fugue-vg.img")
-	if err := os.WriteFile(imagePath, make([]byte, 1024), 0o600); err != nil {
-		t.Fatalf("write LocalPV image fixture: %v", err)
-	}
+	testkit.NoErr(t, os.WriteFile(imagePath, make([]byte, 1024), 0o600), "write LocalPV image fixture")
 	inventoryPath := filepath.Join(tmpDir, "inventory.json")
 	decisionPath := filepath.Join(tmpDir, "decision.json")
 	inventory, err := json.Marshal(map[string]any{
@@ -44,9 +42,7 @@ func TestNodeUpdaterLocalPVDecommissionDecisionExecutesPathGuard(t *testing.T) {
 		},
 	})
 	testkit.NoErrf(t, err, "marshal LocalPV inventory fixture: %v", err)
-	if err := os.WriteFile(inventoryPath, inventory, 0o600); err != nil {
-		t.Fatalf("write LocalPV inventory fixture: %v", err)
-	}
+	testkit.NoErr(t, os.WriteFile(inventoryPath, inventory, 0o600), "write LocalPV inventory fixture")
 
 	harness := prefix + `
 localpv_decommission_decision_json "${TEST_INVENTORY_PATH}" true false true "" "" "" >"${TEST_DECISION_PATH}"
@@ -60,9 +56,7 @@ if not decision.get("safe"):
 PY
 `
 	scriptPath := filepath.Join(tmpDir, "node-updater-localpv-decision-test.sh")
-	if err := os.WriteFile(scriptPath, []byte(harness), 0o700); err != nil {
-		t.Fatalf("write LocalPV decision harness: %v", err)
-	}
+	testkit.NoErr(t, os.WriteFile(scriptPath, []byte(harness), 0o700), "write LocalPV decision harness")
 	cmd := exec.Command("bash", scriptPath)
 	cmd.Env = append(os.Environ(),
 		"TEST_INVENTORY_PATH="+inventoryPath,
@@ -89,9 +83,7 @@ func TestNodeUpdaterLocalPVInventoryLeavesBindingsToControlPlane(t *testing.T) {
 
 	tmpDir := t.TempDir()
 	binDir := filepath.Join(tmpDir, "bin")
-	if err := os.MkdirAll(binDir, 0o755); err != nil {
-		t.Fatalf("create fake command directory: %v", err)
-	}
+	testkit.NoErr(t, os.MkdirAll(binDir, 0o755), "create fake command directory")
 	writeFakeNodeUpdaterCommand(t, binDir, "vgs", `#!/bin/sh
 printf '%s\n' '{"report":[{"vg":[{"vg_name":"fugue-vg","vg_size":"8589934592","vg_free":"8589934592"}]}]}'
 `)
@@ -133,17 +125,13 @@ esac
 `)
 
 	imagePath := filepath.Join(tmpDir, "fugue-vg.img")
-	if err := os.WriteFile(imagePath, make([]byte, 1024), 0o600); err != nil {
-		t.Fatalf("write LocalPV image fixture: %v", err)
-	}
+	testkit.NoErr(t, os.WriteFile(imagePath, make([]byte, 1024), 0o600), "write LocalPV image fixture")
 	outputPath := filepath.Join(tmpDir, "inventory.json")
 	harness := prefix + `
 localpv_inventory_json >"${TEST_OUTPUT_PATH}"
 `
 	scriptPath := filepath.Join(tmpDir, "node-updater-localpv-inventory-test.sh")
-	if err := os.WriteFile(scriptPath, []byte(harness), 0o700); err != nil {
-		t.Fatalf("write LocalPV inventory harness: %v", err)
-	}
+	testkit.NoErr(t, os.WriteFile(scriptPath, []byte(harness), 0o700), "write LocalPV inventory harness")
 	cmd := exec.Command("bash", scriptPath)
 	cmd.Env = append(os.Environ(),
 		"PATH="+binDir+":"+os.Getenv("PATH"),
@@ -168,9 +156,7 @@ localpv_inventory_json >"${TEST_OUTPUT_PATH}"
 	if err := json.Unmarshal(raw, &report); err != nil {
 		t.Fatalf("decode LocalPV inventory output: %v\n%s", err, raw)
 	}
-	if report.Inventory.BoundPVCount != -1 || len(report.Inventory.BoundPVCRefs) != 0 || report.Inventory.SafeToDecommission || !containsNodeUpdaterTestString(report.Inventory.UnsafeReasons, "bound_pv_count_unknown") {
-		t.Fatalf("agent invented ownership without control-plane evidence: %+v", report.Inventory)
-	}
+	testkit.Requiref(t, !(report.Inventory.BoundPVCount != -1 || len(report.Inventory.BoundPVCRefs) != 0 || report.Inventory.SafeToDecommission || !containsNodeUpdaterTestString(report.Inventory.UnsafeReasons, "bound_pv_count_unknown")), "agent invented ownership without control-plane evidence: %+v", report.Inventory)
 
 }
 
@@ -314,9 +300,7 @@ if reconcile_k3s_config; then
 fi
 `
 	scriptPath := filepath.Join(t.TempDir(), "node-updater-policy-reconcile-test.sh")
-	if err := os.WriteFile(scriptPath, []byte(harness), 0o700); err != nil {
-		t.Fatalf("write node updater policy reconcile harness: %v", err)
-	}
+	testkit.NoErr(t, os.WriteFile(scriptPath, []byte(harness), 0o700), "write node updater policy reconcile harness")
 	cmd := exec.Command("bash", scriptPath)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("node updater policy reconcile harness failed: %v\n%s", err, output)
@@ -428,9 +412,7 @@ if grep -q 'fugue.io/edge-workload=dynamic' "${FUGUE_NODE_UPDATER_K3S_CONFIG_FIL
 fi
 `
 	scriptPath := filepath.Join(t.TempDir(), "node-updater-legacy-dns-edge-static-test.sh")
-	if err := os.WriteFile(scriptPath, []byte(harness), 0o700); err != nil {
-		t.Fatalf("write node updater legacy DNS edge harness: %v", err)
-	}
+	testkit.NoErr(t, os.WriteFile(scriptPath, []byte(harness), 0o700), "write node updater legacy DNS edge harness")
 	cmd := exec.Command("bash", scriptPath)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("node updater legacy DNS edge harness failed: %v\n%s", err, output)
@@ -476,9 +458,7 @@ fi
 grep -q 'server: "https://cp.example:6443"' "${FUGUE_NODE_UPDATER_K3S_CONFIG_FILE}"
 `
 	scriptPath := filepath.Join(t.TempDir(), "node-updater-reconcile-test.sh")
-	if err := os.WriteFile(scriptPath, []byte(harness), 0o700); err != nil {
-		t.Fatalf("write node-updater reconcile harness: %v", err)
-	}
+	testkit.NoErr(t, os.WriteFile(scriptPath, []byte(harness), 0o700), "write node-updater reconcile harness")
 	cmd := exec.Command("bash", scriptPath)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("node updater reconcile harness failed: %v\n%s", err, output)

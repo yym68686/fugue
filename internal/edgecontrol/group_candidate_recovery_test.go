@@ -77,9 +77,7 @@ func TestGroupCandidateRecoveryFencesOnlyExplicitFailedCandidate(t *testing.T) {
 	fenceRequest := httptest.NewRequest(http.MethodPost, GroupCandidateRecoveryPathV1, bytes.NewReader(raw))
 	fenceRequest.Header.Set("Content-Type", "application/json")
 	handler.ServeHTTP(recorder, fenceRequest)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("fence status=%d body=%s", recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, recorder.Code == http.StatusOK, "fence status=%d body=%s", recorder.Code, recorder.Body.String())
 	var receipt GroupCandidateRecoveryReceipt
 	if err := json.Unmarshal(recorder.Body.Bytes(), &receipt); err != nil || !receipt.CandidateCleared || receipt.FencedCandidateEpoch != candidate.Epoch || receipt.FencedWorkerSourceSHA != candidate.WorkerSourceSHA {
 		t.Fatalf("fence receipt=%+v err=%v", receipt, err)

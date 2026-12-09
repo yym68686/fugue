@@ -93,7 +93,5 @@ func TestStorageNoopDoesNotReadUnavailableInventory(t *testing.T) {
 	mustNoErr(t, svc.validateAppStoragePlacement(context.Background(), f.client, app, scheduling, svc.Renderer.BuildManagedAppChildObjects(app, scheduling, nil)))
 	testkit.Require(t, f.reads["/apis/storage.k8s.io/v1/csinodes"] == 0, "no-op queried attachment inventory")
 	objects := svc.Renderer.BuildManagedAppRevisionChildObjects(app, scheduling, nil, nil, safeRolloutCandidateRevision("candidate"))
-	if err := svc.validateAppStoragePlacement(context.Background(), f.client, app, scheduling, objects); err == nil {
-		t.Fatal("a new candidate inherited the serving release's no-op exemption")
-	}
+	testkit.Require(t, svc.validateAppStoragePlacement(context.Background(), f.client, app, scheduling, objects) != nil, "a new candidate inherited the serving release's no-op exemption")
 }

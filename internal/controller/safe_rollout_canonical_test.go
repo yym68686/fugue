@@ -86,9 +86,7 @@ func TestManagedAppLiveGuardResumesVerifiedCanonicalHandoffAfterPromotion(t *tes
 			got, err := svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), client, managed.Metadata.Namespace,
 				managed, desired, "", runtime.SchedulingConstraints{})
 			testkit.Requiref(t, (err == nil) == (scenario == "valid" || scenario == "next_desired" || scenario == "stopping"), "scenario %s: %v", scenario, err)
-			if err == nil && (got.Spec.Image != desired.Spec.Image || got.Spec.RolloutIntent != model.AppRolloutIntentOnlineImageUpdate) {
-				t.Fatalf("lost guarded desired rollout: image=%s intent=%s", got.Spec.Image, got.Spec.RolloutIntent)
-			}
+			testkit.Requiref(t, !(err == nil && (got.Spec.Image != desired.Spec.Image || got.Spec.RolloutIntent != model.AppRolloutIntentOnlineImageUpdate)), "lost guarded desired rollout: image=%s intent=%s", got.Spec.Image, got.Spec.RolloutIntent)
 			testkit.Require(t, writes == 0, "source recovery mutated the workload before drain")
 		})
 	}
@@ -783,9 +781,7 @@ func TestCanonicalSourceSurvivesSuccessivePromotions(t *testing.T) {
 			live.Metadata.Annotations[safeCanonicalHandoffAnnotation] = string(b)
 			got, _, recovered, err := s.recoverSafeCanonicalHandoffSource(live, "", desired, desired)
 			want := scenario == "legacy_successor" || scenario == "retained_source" || scenario == "completed_replacement" || scenario == "multiple_successors" || scenario == "logical_source_differs" || scenario == "retired_executable" || scenario == "retired_logical_source"
-			if (err == nil && recovered) != want || (want && got.Spec.Image != expectedImage) {
-				t.Fatal("lost immutable original source across promotion", scenario, got.Spec.Image, recovered, err)
-			}
+			testkit.Require(t, !((err == nil && recovered) != want || (want && got.Spec.Image != expectedImage)), "lost immutable original source across promotion", scenario, got.Spec.Image, recovered, err)
 			if archiveSource {
 				row, err := st.GetAppRelease(original.TenantID, true, "original")
 				testkit.Require(t, !(err != nil || row.Status != model.AppReleaseStatusRetired || row.Role != model.AppReleaseRoleRetired), "canonical handoff reactivated historical release", err)

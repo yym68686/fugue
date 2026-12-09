@@ -152,9 +152,7 @@ func TestControlPersistsAbsentCellWatermarksAndRejectsCorruptCheckpoint(t *testi
 	previousCell.Publication.FencingToken--
 	previousCell.Publication.ReleaseID = "old-cell-a"
 	g.Candidates = append([]Candidate{previousCell}, g.Candidates...)
-	if err = restarted.acceptGrant(encodeGrant(t, g, private)); err == nil {
-		t.Fatal("absent cell replay became valid after restart")
-	}
+	testkit.Require(t, restarted.acceptGrant(encodeGrant(t, g, private)) != nil, "absent cell replay became valid after restart")
 	testkit.NoErr(t, os.WriteFile(m.options.CheckpointFile, []byte(`{"activated":false}`), 0600))
 	if _, err = NewControl(m.options); err == nil {
 		t.Fatal("corrupt checkpoint silently reset to native requests")
@@ -265,9 +263,7 @@ func TestFailedReplacementKeepsPositiveGrantOnlyToOriginalExpiry(t *testing.T) {
 	m.probe = func(_ context.Context, _ Grant, c Candidate) Measurement {
 		return Measurement{EdgeID: c.EdgeID, Address: c.Address}
 	}
-	if err = m.Step(context.Background()); err == nil {
-		t.Fatal("failed replacement appeared successful")
-	}
+	testkit.Require(t, m.Step(context.Background()) != nil, "failed replacement appeared successful")
 	current, err := m.selector.Current(m.currentKeys(), *now)
 	testkit.Require(t, !(err != nil || current.GrantDigest != old.GrantDigest || current.ValidUntil != old.ValidUntil), "failed new probes revoked or renewed positive LKG", current, err)
 	*now = old.ValidUntil

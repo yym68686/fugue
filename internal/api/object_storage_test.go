@@ -143,9 +143,7 @@ func TestObjectStorageIsolationAndRetryableCredentialLifecycle(t *testing.T) {
 	request := func(method, path, key string, body any, want int) *httptest.ResponseRecorder {
 		t.Helper()
 		rec := performJSONRequest(t, srv, method, path, key, body)
-		if rec.Code != want {
-			t.Fatalf("%s %s: want %d got %d %s", method, path, want, rec.Code, rec.Body.String())
-		}
+		testkit.Requiref(t, rec.Code == want, "%s %s: want %d got %d %s", method, path, want, rec.Code, rec.Body.String())
 		return rec
 	}
 	cfg := map[string]string{"account_id": strings.Repeat("a", 32), "api_token": strings.Repeat("b", 40)}

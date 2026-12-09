@@ -88,9 +88,7 @@ func TestBusinessObserveHasFixedBudgetAndDeterministicReplay(t *testing.T) {
 	receipt, err := CaptureBusinessExploration(input)
 	testkit.NoErr(t, err)
 	testkit.Require(t, !(receipt.Decision.State.BasisPoints["edge-b"] != 100 || receipt.Decision.ServingAuthority || receipt.Decision.Comparisons[0].Verdict != "better"), receipt.Decision)
-	if len(receipt.Decision.Windows) != 6 || receipt.Decision.Windows[0].AcknowledgedBytesMedian != 100000 || receipt.Decision.Windows[0].BusyMicrosecondsMedian != 500000 {
-		t.Fatal("selected interval byte and busy-time evidence omitted", receipt.Decision.Windows)
-	}
+	testkit.Require(t, !(len(receipt.Decision.Windows) != 6 || receipt.Decision.Windows[0].AcknowledgedBytesMedian != 100000 || receipt.Decision.Windows[0].BusyMicrosecondsMedian != 500000), "selected interval byte and busy-time evidence omitted", receipt.Decision.Windows)
 	raw, _ := json.Marshal(receipt)
 	var decoded BusinessExplorationReceipt
 	testkit.NoErr(t, json.Unmarshal(raw, &decoded))

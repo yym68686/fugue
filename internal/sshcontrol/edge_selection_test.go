@@ -30,9 +30,7 @@ func TestEdgeSelectionDistinguishesTerminalEvidenceFromPossibleExecutors(t *test
 			runtime := &KubernetesRuntime{client: client}
 			selected, err := runtime.edgePod(t.Context(), edge)
 			terminal := phase == corev1.PodFailed || phase == corev1.PodSucceeded
-			if (err == nil) != terminal || terminal && selected.UID != pod.UID {
-				t.Fatal("possible executor was ignored or terminal history blocked replacement", selected.UID, err)
-			}
+			testkit.Require(t, !((err == nil) != terminal || terminal && selected.UID != pod.UID), "possible executor was ignored or terminal history blocked replacement", selected.UID, err)
 		})
 	}
 }

@@ -153,9 +153,7 @@ func TestDNSDynamicSourceAdvanceAndHistoricalBoundaries(t *testing.T) {
 					state.PlatformLKGSnapshots[j].ExpiresAt = time.Now().Add(-time.Second)
 				}
 			}
-			if err := validateCellDNSReferencesInState(&state, child, celldns.Keys()); err == nil {
-				t.Fatal("invalid authority accepted")
-			}
+			testkit.Require(t, validateCellDNSReferencesInState(&state, child, celldns.Keys()) != nil, "invalid authority accepted")
 		})
 	}
 }

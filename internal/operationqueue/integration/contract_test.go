@@ -16,9 +16,7 @@ func newQueueContractStore(t *testing.T, fixture string) *store.Store {
 	t.Helper()
 	s := store.New(testpostgres.Database(t, fixture))
 	t.Cleanup(func() { _ = s.Close() })
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
+	testkit.NoErr(t, s.Init(), "init store")
 	return s
 }
 
@@ -37,9 +35,7 @@ func TestImageReplicationRetryDoesNotStarveLaterOperation(t *testing.T) {
 	testkit.NoErrf(t, err, "create first operation: %v", err)
 	var q operationqueue.Queue
 	claimed, found, err := q.Claim(stateStore.OperationQueue(), operationqueue.ForegroundActivate, nil, nil)
-	if err != nil || !found || claimed.ID != first.ID {
-		t.Fatalf("claim first operation: found=%v op=%s err=%v", found, claimed.ID, err)
-	}
+	testkit.Requiref(t, !(err != nil || !found || claimed.ID != first.ID), "claim first operation: found=%v op=%s err=%v", found, claimed.ID, err)
 	if _, err := stateStore.RequeueManagedOperation(first.ID, model.OperationResultDeployImageReplicationPending+": image is being replicated"); err != nil {
 		t.Fatalf("requeue first operation: %v", err)
 	}

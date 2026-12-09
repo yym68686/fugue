@@ -118,9 +118,7 @@ func TestManagedAppLiveGuardRecoversCrashLoopAfterSuccessfulRelease(t *testing.T
 			pod.Status.ContainerStatuses = []kubeContainerStatus{{Name: "app", State: kubeRuntimeState{Waiting: &kubeStateDetail{Reason: "CrashLoopBackOff"}}}}
 			client := managedAppLiveGuardClientWithPods(t, managed, live, true, tc.endpoint, []kubePod{pod}, nil)
 			prepared, err := svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), client, managed.Metadata.Namespace, managed, desired, model.OperationTypeDeploy, runtime.SchedulingConstraints{})
-			if (err != nil) != tc.wantError {
-				t.Fatalf("prepared=%+v error=%v wantError=%t", prepared, err, tc.wantError)
-			}
+			testkit.Requiref(t, (err != nil) == tc.wantError, "prepared=%+v error=%v wantError=%t", prepared, err, tc.wantError)
 		})
 	}
 }
@@ -1288,9 +1286,7 @@ func TestManagedAppLiveGuardStartRequiresLiveStoppedEvidence(t *testing.T) {
 			}
 			client := managedAppLiveGuardClientWithPods(t, managed, live, true, tc.endpoint, tc.pods, nil)
 			got, err := svc.prepareManagedAppRolloutFromLiveState(context.Background(), client, managed.Metadata.Namespace, managed, current, desired, model.OperationTypeDeploy, runtime.SchedulingConstraints{})
-			if (err != nil) != tc.wantError {
-				t.Fatalf("error=%v; wantError=%v", err, tc.wantError)
-			}
+			testkit.Requiref(t, (err != nil) == tc.wantError, "error=%v; wantError=%v", err, tc.wantError)
 			testkit.Require(t, !(err == nil && got.Spec.Image != desired.Spec.Image), "desired image was not preserved")
 		})
 	}

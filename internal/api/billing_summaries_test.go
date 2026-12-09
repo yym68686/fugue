@@ -19,9 +19,7 @@ func TestBillingSummariesRequiresPlatformAdminAndKeepsAllTenants(t *testing.T) {
 		Billings []model.TenantBillingSummary `json:"billings"`
 	}
 	mustDecodeJSON(t, response, &body)
-	if len(body.Billings) != 2 || body.Billings[0].TenantID != app.TenantID || body.Billings[1].TenantID != other.ID {
-		t.Fatalf("wrong tenant order/count: %+v", body.Billings)
-	}
+	testkit.Requiref(t, !(len(body.Billings) != 2 || body.Billings[0].TenantID != app.TenantID || body.Billings[1].TenantID != other.ID), "wrong tenant order/count: %+v", body.Billings)
 	for _, summary := range body.Billings {
 		testkit.Require(t, summary.CurrentUsage == nil, "usage must be absent when disabled")
 	}

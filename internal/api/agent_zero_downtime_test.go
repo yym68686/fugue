@@ -75,7 +75,5 @@ func TestAgentFailOperationClosesReleaseAttemptAndIsIdempotent(t *testing.T) {
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(updated.Status != model.ReleaseAttemptStatusFailed || updated.FailureEvidenceID == ""), "expected failed release attempt with evidence, got %+v", updated)
 	evidence, err := s.ListOperationEvidence(model.OperationEvidenceFilter{TenantID: tenant.ID, PlatformAdmin: true, OperationID: op.ID, Limit: 10})
-	if err != nil || len(evidence) != 1 {
-		t.Fatalf("expected one failure evidence record, got %d err=%v", len(evidence), err)
-	}
+	testkit.Requiref(t, !(err != nil || len(evidence) != 1), "expected one failure evidence record, got %d err=%v", len(evidence), err)
 }

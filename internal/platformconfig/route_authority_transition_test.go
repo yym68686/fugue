@@ -120,9 +120,7 @@ func TestDNSAuthorityTransitionReplayRejectsAlteredAlternativeOrCoherence(t *tes
 			} else {
 				plan["probes"].([]any)[0].(map[string]any)["previous_authority"].(map[string]any)[field] = "changed"
 			}
-			if err := platformconfig.ValidateDNSCellPlan(c.DNSArtifact); err == nil {
-				t.Fatal("edited transition plan replay accepted")
-			}
+			testkit.Require(t, platformconfig.ValidateDNSCellPlan(c.DNSArtifact) != nil, "edited transition plan replay accepted")
 		})
 	}
 }

@@ -127,9 +127,7 @@ func TestDisabledMigrationCutoverRequiresQuiescentTarget(t *testing.T) {
 			}}
 			ledger, err := svc.verifyManagedAppMigrationCutover(context.Background(), op, app, false)
 			if test.violation != "" {
-				if err == nil || !strings.Contains(err.Error(), test.violation) {
-					t.Fatalf("want %s, got %v", test.violation, err)
-				}
+				testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), test.violation)), "want %s, got %v", test.violation, err)
 				return
 			}
 			mustNoErr(t, err)

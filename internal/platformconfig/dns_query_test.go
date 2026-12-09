@@ -114,9 +114,7 @@ func TestDNSQueryRejectsUnboundIncompleteOrFabricatedInputs(t *testing.T) {
 			var changed []DNSQueryView
 			json.Unmarshal(raw, &changed)
 			mutate(changed)
-			if err := ValidateDNSQueryViews(changed, global, consumerViews, &plan, r.Policy); err == nil {
-				t.Fatal("invalid signed query payload accepted")
-			}
+			testkit.Require(t, ValidateDNSQueryViews(changed, global, consumerViews, &plan, r.Policy) != nil, "invalid signed query payload accepted")
 		})
 	}
 	originalOrder := append([]DNSSelectionCandidate(nil), r.RuntimeSnapshot.DNSSelections[0].Candidates...)

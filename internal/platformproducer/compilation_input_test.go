@@ -45,9 +45,7 @@ func TestCompilationFingerprintPreservesProducerEncoding(t *testing.T) {
 			want, err := platformconfig.Digest(struct{ Compiler, Source string }{tc.version, source})
 			testkit.NoErr(t, err)
 			version, got, err := CompilationFingerprint(Policy{InputSource: tc.source}, authority, captured, dnsInput)
-			if err != nil || version != tc.version || got != want {
-				t.Fatalf("fingerprint = %s %s (%v), want %s %s", version, got, err, tc.version, want)
-			}
+			testkit.Requiref(t, !(err != nil || version != tc.version || got != want), "fingerprint = %s %s (%v), want %s %s", version, got, err, tc.version, want)
 		})
 	}
 }
@@ -69,9 +67,7 @@ func TestBindCompilationInputDoesNotMutateSharedCapture(t *testing.T) {
 		"static_intent_artifact_id": "static-id", "static_intent_digest": "static-digest",
 		"dns_policy_artifact_id": "dns-id", "dns_policy_digest": "dns-digest",
 	}}
-	if !reflect.DeepEqual(want, got.RuntimeSnapshot.Facts) || len(captured.RuntimeSnapshot.Facts) != 1 {
-		t.Fatalf("bound facts = %v, original facts = %v", got.RuntimeSnapshot.Facts, captured.RuntimeSnapshot.Facts)
-	}
+	testkit.Requiref(t, !(!reflect.DeepEqual(want, got.RuntimeSnapshot.Facts) || len(captured.RuntimeSnapshot.Facts) != 1), "bound facts = %v, original facts = %v", got.RuntimeSnapshot.Facts, captured.RuntimeSnapshot.Facts)
 	captured.Intent.Scope = "other"
 	if _, err := BindCompilationInput(policy, authority, source, captured); err == nil {
 		t.Fatal("accepted a capture for a different target")

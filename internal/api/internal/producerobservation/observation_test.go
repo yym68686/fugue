@@ -51,7 +51,5 @@ func TestProducerRuntimeBoundedOverflowNeverBecomesCompleteZero(t *testing.T) {
 	}
 	zero := r.Snapshot(false, false, nil)
 	raw, err := json.Marshal(zero)
-	if err != nil || len(raw) > 65536 || zero.TrackingComplete || zero.NewInput.Active != 0 || zero.Workers.Active != 0 {
-		t.Fatal("overflow became a complete empty roster or unbounded response", len(raw), err, zero)
-	}
+	testkit.Require(t, !(err != nil || len(raw) > 65536 || zero.TrackingComplete || zero.NewInput.Active != 0 || zero.Workers.Active != 0), "overflow became a complete empty roster or unbounded response", len(raw), err, zero)
 }

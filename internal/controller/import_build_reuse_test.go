@@ -68,9 +68,7 @@ func TestGitHubSyncReusesVerifiedBuildAfterDeployAdmissionFailure(t *testing.T) 
 					mustNoErr(t, svc.syncGitHubApps(ctx))
 				}
 				ops, _ := state.ListOperations("", true)
-				if len(ops) != 3 {
-					t.Fatal("unfunded release built again", len(ops))
-				}
+				testkit.Require(t, len(ops) == 3, "unfunded release built again", len(ops))
 				if _, err := state.TopUpTenantBilling(tenant.ID, 1000, "fund saved release"); err != nil {
 					t.Fatal(err)
 				}
@@ -94,23 +92,17 @@ func TestGitHubSyncReusesVerifiedBuildAfterDeployAdmissionFailure(t *testing.T) 
 			ops, err := state.ListOperations("", true)
 			mustNoErr(t, err)
 			if scenario != "verified" && scenario != "billing-restored" {
-				if len(ops) != 3 {
-					t.Fatal("failed verification queued work", len(ops))
-				}
+				testkit.Require(t, len(ops) == 3, "failed verification queued work", len(ops))
 				return
 			}
-			if len(ops) != 4 {
-				t.Fatal("saved build did not resume", len(ops))
-			}
+			testkit.Require(t, len(ops) == 4, "saved build did not resume", len(ops))
 			queued := ops[3]
 			testkit.Require(t, !(queued.Type != model.OperationTypeDeploy || !strings.HasSuffix(queued.DesiredSpec.Image, "@"+digest) || queued.DesiredOriginSource.CommitSHA != "next"), "rebuild or wrong release queued", queued)
 			mustNoErr(t, svc.syncGitHubApps(ctx))
 			ops, _ = state.ListOperations("", true)
 			testkit.Require(t, len(ops) == 4, "duplicate actionable release")
 			evidence, err := state.ListOperationEvidence(model.OperationEvidenceFilter{OperationID: saved.ID, PlatformAdmin: true, Types: []string{"build_storage_footprint"}})
-			if err != nil || len(evidence) != 1 {
-				t.Fatal("missing graph footprint", len(evidence), err)
-			}
+			testkit.Require(t, !(err != nil || len(evidence) != 1), "missing graph footprint", len(evidence), err)
 		})
 	}
 }

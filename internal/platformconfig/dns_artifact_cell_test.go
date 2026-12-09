@@ -26,9 +26,7 @@ func TestDNSArtifactDecoderPreservesCellPlanRequirements(t *testing.T) {
 	testkit.NoErr(t, json.Unmarshal(raw, &changed))
 	plan := changed.Content["readiness_plan"].(map[string]any)
 	plan["probes"].([]any)[0].(map[string]any)["route_digest"] = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
-	if err = platformconfig.ValidateDNSCellPlan(changed); err == nil {
-		t.Fatal("fixture mutation did not change bound Cell requirements")
-	}
+	testkit.Require(t, platformconfig.ValidateDNSCellPlan(changed) != nil, "fixture mutation did not change bound Cell requirements")
 	if _, err = platformconfig.DecodeDNSArtifact(changed); err == nil {
 		t.Fatal("combined decoder skipped Cell plan validation")
 	}

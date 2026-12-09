@@ -54,9 +54,7 @@ func TestListenerReadinessDoesNotSpreadOneRecordFailure(t *testing.T) {
 		request := new(dns.Msg)
 		request.SetQuestion(dns.Fqdn(tc.host), dns.TypeA)
 		answer := st.answer(request, "", now)
-		if answer.Rcode != tc.code || (tc.code == dns.RcodeSuccess && len(answer.Answer) == 0) {
-			t.Fatalf("%s: %s", tc.host, answer)
-		}
+		testkit.Requiref(t, !(answer.Rcode != tc.code || (tc.code == dns.RcodeSuccess && len(answer.Answer) == 0)), "%s: %s", tc.host, answer)
 	}
 	for _, scenario := range []string{"missing", "negative", "future", "expired", "listener", "listener failure"} {
 		t.Run(scenario, func(t *testing.T) {

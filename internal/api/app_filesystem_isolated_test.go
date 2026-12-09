@@ -117,9 +117,7 @@ func TestIsolatedFilesystemCRUDAndBoundaryChecks(t *testing.T) {
 			t.Fatalf("expected 403/400 for blocked path %q, got %d body=%s", blocked, res.Code, res.Body.String())
 		}
 	}
-	if len(execFake.calls) != callsBefore {
-		t.Fatalf("blocked paths should not invoke helper; got %d extra calls", len(execFake.calls)-callsBefore)
-	}
+	testkit.Requiref(t, len(execFake.calls) == callsBefore, "blocked paths should not invoke helper; got %d extra calls", len(execFake.calls)-callsBefore)
 
 	// 4. Helper-detected symlink/protected path maps to 403.
 	res = mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/filesystem/file?path=/workspace/escape", apiKey, nil, http.StatusForbidden)
@@ -392,12 +390,8 @@ func TestFilesystemDualPolicyRoutingAndProtections(t *testing.T) {
 
 	// 1. Tenant/admin on stateless app lists /, reads, writes, mkdirs, deletes via main container.
 	res := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+statelessApp.ID+"/filesystem/tree?depth=1", apiKey, nil, http.StatusOK)
-	if len(isolatedFake.calls) != 0 {
-		t.Fatalf("stateless app tree should not invoke workspace helper, got %d calls", len(isolatedFake.calls))
-	}
-	if len(mainExec.calls) != 1 || mainExec.calls[0].container != statelessApp.Name {
-		t.Fatalf("expected main container exec for stateless tree, got %+v", mainExec.calls)
-	}
+	testkit.Requiref(t, len(isolatedFake.calls) == 0, "stateless app tree should not invoke workspace helper, got %d calls", len(isolatedFake.calls))
+	testkit.Requiref(t, !(len(mainExec.calls) != 1 || mainExec.calls[0].container != statelessApp.Name), "expected main container exec for stateless tree, got %+v", mainExec.calls)
 
 	res = performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+statelessApp.ID+"/filesystem/file?path=/app/config.json", apiKey, nil)
 	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "service-body") {
@@ -430,9 +424,7 @@ func TestFilesystemDualPolicyRoutingAndProtections(t *testing.T) {
 	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "live-file") {
 		t.Fatalf("expected explicit rootfs read via main container: status=%d body=%s", res.Code, res.Body.String())
 	}
-	if len(isolatedFake.calls) != 1 {
-		t.Fatalf("explicit rootfs read should not invoke isolated helper, got %d calls", len(isolatedFake.calls))
-	}
+	testkit.Requiref(t, len(isolatedFake.calls) == 1, "explicit rootfs read should not invoke isolated helper, got %d calls", len(isolatedFake.calls))
 
 	// 4. Workload credential NEVER falls back to main container exec:
 	// sibling app -> 403, own container rootfs -> 403, stateless own app -> 503.

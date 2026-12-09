@@ -429,14 +429,12 @@ func TestRunDeployWithRepoURLImportsGitHubAndLoadsEnv(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte(strings.Join([]string{
+	testkit.NoErr(t, os.WriteFile(filepath.Join(dir, ".env"), []byte(strings.Join([]string{
 		"# local deployment env",
 		"OPENAI_API_KEY=sk-demo",
 		"APP_ENV=production # inline comment",
 		`GREETING="hello world"`,
-	}, "\n")), 0o600); err != nil {
-		t.Fatalf("write env file: %v", err)
-	}
+	}, "\n")), 0o600), "write env file")
 
 	var gotRequest importGitHubRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -488,9 +486,7 @@ func TestRunDeployWithRepoURLImportsGitHubAndLoadsEnv(t *testing.T) {
 	if got := stdout.String(); got != "outcome=accepted\napp_id=app_123\noperation_id=op_123\n" {
 		t.Fatalf("unexpected stdout %q", got)
 	}
-	if !strings.Contains(stderr.String(), "Loaded 3 env vars") {
-		t.Fatalf("expected stderr to mention loaded env vars, got %q", stderr.String())
-	}
+	testkit.Requiref(t, strings.Contains(stderr.String(), "Loaded 3 env vars"), "expected stderr to mention loaded env vars, got %q", stderr.String())
 }
 
 func TestRunDeployWithRepoURLUsesFugueManifestEnvFile(t *testing.T) {
@@ -536,12 +532,8 @@ func TestRunDeployWithRepoURLUsesFugueManifestEnvFile(t *testing.T) {
 	if gotRequest.Env["FUGUE_ONLY"] != "true" {
 		t.Fatalf("expected FUGUE_ONLY from .env.fugue, got %q", gotRequest.Env["FUGUE_ONLY"])
 	}
-	if strings.Contains(stderr.String(), string(filepath.Separator)+".env\n") {
-		t.Fatalf("expected fugue manifest env file to override .env, got stderr %q", stderr.String())
-	}
-	if !strings.Contains(stderr.String(), ".env.fugue") {
-		t.Fatalf("expected stderr to mention .env.fugue, got %q", stderr.String())
-	}
+	testkit.Requiref(t, !strings.Contains(stderr.String(), string(filepath.Separator)+".env\n"), "expected fugue manifest env file to override .env, got stderr %q", stderr.String())
+	testkit.Requiref(t, strings.Contains(stderr.String(), ".env.fugue"), "expected stderr to mention .env.fugue, got %q", stderr.String())
 }
 
 func TestRunDeployExistingAppCanClearFiles(t *testing.T) {
@@ -615,9 +607,7 @@ func TestRunDeployImageCanUpdateExistingApp(t *testing.T) {
 
 	testkit.Requiref(t, gotBody.ImageRef == "ghcr.io/example/demo:new", "expected image override to be forwarded, got %+v", gotBody)
 	for _, want := range []string{"app_id=app_123", "operation_id=op_123", "image_ref=ghcr.io/example/demo:new"} {
-		if !strings.Contains(stdout.String(), want) {
-			t.Fatalf("expected stdout to contain %q, got %q", want, stdout.String())
-		}
+		testkit.Requiref(t, strings.Contains(stdout.String(), want), "expected stdout to contain %q, got %q", want, stdout.String())
 	}
 }
 
@@ -671,9 +661,7 @@ func TestRunDeployImageExistingAppWaitsForDerivedDeploy(t *testing.T) {
 
 	testkit.Requiref(t, gotBody.ImageRef == "ghcr.io/example/demo:new", "expected image override to be forwarded, got %+v", gotBody)
 	for _, want := range []string{"app_id=app_123", "operation_id=op_deploy", "image_ref=ghcr.io/example/demo:new"} {
-		if !strings.Contains(stdout.String(), want) {
-			t.Fatalf("expected stdout to contain %q, got %q", want, stdout.String())
-		}
+		testkit.Requiref(t, strings.Contains(stdout.String(), want), "expected stdout to contain %q, got %q", want, stdout.String())
 	}
 	testkit.Requiref(t, listOperationCalls == 0, "must follow explicit deployment link without scanning unrelated operations, got %d", listOperationCalls)
 }
@@ -683,7 +671,7 @@ func TestRunDeployLocalDryRunKeepsTopologyModeWhenDefaultNameCollidesWithExistin
 
 	repoRoot := filepath.Join(t.TempDir(), "argus")
 	mustNoErr(t, os.MkdirAll(repoRoot, 0o755))
-	if err := os.WriteFile(filepath.Join(repoRoot, "fugue.yaml"), []byte(strings.TrimSpace(`
+	testkit.NoErr(t, os.WriteFile(filepath.Join(repoRoot, "fugue.yaml"), []byte(strings.TrimSpace(`
 version: 1
 primary_service: web
 
@@ -695,9 +683,7 @@ services:
       strategy: dockerfile
       context: .
       dockerfile: Dockerfile
-`)), 0o644); err != nil {
-		t.Fatalf("write fugue manifest: %v", err)
-	}
+`)), 0o644), "write fugue manifest")
 	mustNoErr(t, os.WriteFile(filepath.Join(repoRoot, "Dockerfile"), []byte("FROM scratch\n"), 0o644))
 
 	var importRequest importUploadRequest

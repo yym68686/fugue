@@ -171,9 +171,7 @@ func exerciseSignedVIPThroughCaddy(t *testing.T, binary string, route model.Edge
 		res := request(http.MethodHead, auth)
 		defer res.Body.Close()
 		proof, err := routeprobe.ParseResponse(res, "0123456789abcdef0123456789abcdef", time.Now())
-		if err != nil || res.StatusCode != http.StatusNoContent || proof.Version != bundle.Version || proof.AppTrafficDigest == "" {
-			t.Fatalf("signed route proof through Caddy: status=%d proof=%+v err=%v", res.StatusCode, proof, err)
-		}
+		testkit.Requiref(t, !(err != nil || res.StatusCode != http.StatusNoContent || proof.Version != bundle.Version || proof.AppTrafficDigest == ""), "signed route proof through Caddy: status=%d proof=%+v err=%v", res.StatusCode, proof, err)
 		if ready && (proof.OriginDispatch == nil || !proof.OriginDispatch.Valid(time.Now(), started) || proof.OriginDispatch.Identity != wantIdentity) || !ready && proof.OriginDispatch != nil {
 			t.Fatalf("unexpected retirement evidence through Caddy: ready=%t proof=%+v", ready, proof.OriginDispatch)
 		}
@@ -183,9 +181,7 @@ func exerciseSignedVIPThroughCaddy(t *testing.T, binary string, route model.Edge
 		res := request(http.MethodGet, false)
 		defer res.Body.Close()
 		body, err := io.ReadAll(res.Body)
-		if err != nil || res.StatusCode != wantStatus || wantStatus == http.StatusOK && strings.TrimSpace(string(body)) != wantPod {
-			t.Fatalf("VIP through Caddy: status=%d body=%q err=%v", res.StatusCode, body, err)
-		}
+		testkit.Requiref(t, !(err != nil || res.StatusCode != wantStatus || wantStatus == http.StatusOK && strings.TrimSpace(string(body)) != wantPod), "VIP through Caddy: status=%d body=%q err=%v", res.StatusCode, body, err)
 	}
 	probe(true, false)
 	observeRetirement(false)

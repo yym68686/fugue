@@ -77,9 +77,7 @@ func TestLonghornOnlineRolloutRechecksLiveVolumeBeforeWriting(t *testing.T) {
 			if scenario == "same-node" {
 				// Fresh observations must invalidate a previously safe plan.
 				f.pvc.Spec.AccessModes = []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOncePod}
-				if err := svc.validateAppStoragePlacement(context.Background(), f.client, app, scheduling, objects); err == nil {
-					t.Fatal("stale RWO proof allowed a pod-exclusive claim")
-				}
+				testkit.Require(t, svc.validateAppStoragePlacement(context.Background(), f.client, app, scheduling, objects) != nil, "stale RWO proof allowed a pod-exclusive claim")
 			}
 		})
 	}

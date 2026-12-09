@@ -235,9 +235,7 @@ func testAppRequestResizeRevisions(t *testing.T, dimension string) {
 			}
 			if scenario == "policy-blocked" || scenario == "actual-missing" || scenario == "unstable" {
 				journal, _, _ := svc.loadAppRequestResizeJournal(op)
-				if len(journal.Deferred) != 1 || journal.Deferred[0].Reason == "" {
-					t.Fatal("unsafe revision was not explained in the journal", journal.Deferred)
-				}
+				testkit.Require(t, !(len(journal.Deferred) != 1 || journal.Deferred[0].Reason == ""), "unsafe revision was not explained in the journal", journal.Deferred)
 			}
 		})
 	}

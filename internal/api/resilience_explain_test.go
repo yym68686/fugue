@@ -121,11 +121,9 @@ func TestPlatformSafetyKernelTreatsForcePublishAsBoundedSoftOverride(t *testing.
 	mustStatus(t, release, http.StatusOK)
 	var released model.PlatformArtifactReleaseResponse
 	mustDecodeJSON(t, release, &released)
-	if released.Release.OverrideMode != model.PlatformArtifactOverrideModeSoft ||
+	testkit.Requiref(t, !(released.Release.OverrideMode != model.PlatformArtifactOverrideModeSoft ||
 		len(released.Release.BypassedInvariants) != 1 ||
-		released.Release.BypassedInvariants[0] != "artifact.validated" {
-		t.Fatalf("unexpected bounded soft override ledger: %+v", released.Release)
-	}
+		released.Release.BypassedInvariants[0] != "artifact.validated"), "unexpected bounded soft override ledger: %+v", released.Release)
 
 	hardInvariant := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+created.Artifact.ID+"/release", platformAdminKey, model.PlatformArtifactReleaseRequest{
 		ReleaseChannel: model.PlatformArtifactReleaseChannelGray,
@@ -174,9 +172,7 @@ func TestReleaseGuardStatusIncludesExplicitReleaseSignals(t *testing.T) {
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/release-guard/status", platformAdminKey, nil, http.StatusOK)
 	var response model.ReleaseGuardStatusResponse
 	mustDecodeJSON(t, recorder, &response)
-	if len(response.Status.ReleaseSignals) != 1 || response.Status.ReleaseSignals[0].ID != "sig_missing_app" {
-		t.Fatalf("expected release guard status to include active signal, got %+v", response.Status.ReleaseSignals)
-	}
+	testkit.Requiref(t, !(len(response.Status.ReleaseSignals) != 1 || response.Status.ReleaseSignals[0].ID != "sig_missing_app"), "expected release guard status to include active signal, got %+v", response.Status.ReleaseSignals)
 	testkit.Requiref(t, response.Status.BlockRollout, "expected missing hard-gated release signal to block rollout, got %+v", response.Status)
 	testkit.Requiref(t, stringSliceContains(response.Status.BlockedReasons, "release_signal_observed: release signal sig_missing_app did not match any current robustness check"), "expected release signal blocked reason, got %+v", response.Status.BlockedReasons)
 }
@@ -218,9 +214,7 @@ func TestGatePolicyRegistryPromotionAndReleaseGuard(t *testing.T) {
 	var status model.ReleaseGuardStatusResponse
 	mustDecodeJSON(t, statusRecorder, &status)
 	testkit.Requiref(t, !(status.Status.GatePolicyCount == 0 || status.Status.EnforcedGateCount == 0), "expected release guard to include gate policy counts, got %+v", status.Status)
-	if len(status.Status.GatePolicyViolations) != 0 {
-		t.Fatalf("expected valid gate policy registry, got violations %+v", status.Status.GatePolicyViolations)
-	}
+	testkit.Requiref(t, len(status.Status.GatePolicyViolations) == 0, "expected valid gate policy registry, got violations %+v", status.Status.GatePolicyViolations)
 }
 
 func TestEdgeRouteInventoryBlastRadiusKeepsLastHealthyGroups(t *testing.T) {

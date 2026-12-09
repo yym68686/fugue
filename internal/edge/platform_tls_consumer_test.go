@@ -258,9 +258,7 @@ func testTLSShadowConsumer(t *testing.T, role string) {
 				route.Assignment.ReleaseChannel, route.Release.ReleaseChannel = "full", "full"
 			}
 			route.ReleaseSet = &changed
-			if err := s.SyncPlatformTLSShadowOnce(ctx); err == nil {
-				t.Fatal("invalid bootstrap accepted", scenario)
-			}
+			testkit.Require(t, s.SyncPlatformTLSShadowOnce(ctx) != nil, "invalid bootstrap accepted", scenario)
 			after, _ := os.ReadFile(path)
 			testkit.Require(t, !(!bytes.Equal(staged, after) || reports != 1), "failed validation advanced evidence", scenario)
 			tls.Assignment.ReleaseChannel, tls.Release.ReleaseChannel = "shadow", "shadow"
@@ -270,17 +268,13 @@ func testTLSShadowConsumer(t *testing.T, role string) {
 	}
 	originalSignature := tls.Artifact.Provenance.Signature
 	tls.Artifact.Provenance.Signature = "invalid"
-	if err := s.SyncPlatformTLSShadowOnce(ctx); err == nil {
-		t.Fatal("invalid signature accepted")
-	}
+	testkit.Require(t, s.SyncPlatformTLSShadowOnce(ctx) != nil, "invalid signature accepted")
 	after, _ := os.ReadFile(path)
 	testkit.Require(t, !(!bytes.Equal(staged, after) || reports != 1), "invalid candidate persisted or reported")
 	check()
 	tls.Artifact.Provenance.Signature = originalSignature
 	loseReceipt = true
-	if err := s.SyncPlatformTLSShadowOnce(ctx); err == nil {
-		t.Fatal("missing receipt ignored")
-	}
+	testkit.Require(t, s.SyncPlatformTLSShadowOnce(ctx) != nil, "missing receipt ignored")
 	prior := lastSequence
 	loseReceipt = false
 	s = create()
@@ -294,31 +288,23 @@ func testTLSShadowConsumer(t *testing.T, role string) {
 	cursor.Assignment.FencingToken++
 	raw, _ = json.Marshal(cursor)
 	os.WriteFile(path, raw, 0600)
-	if err := s.SyncPlatformTLSShadowOnce(ctx); err == nil {
-		t.Fatal("fencing rollback accepted")
-	}
+	testkit.Require(t, s.SyncPlatformTLSShadowOnce(ctx) != nil, "fencing rollback accepted")
 	os.WriteFile(path, staged, 0600)
 	activation := filepath.Join(dir, "activation.json")
 	s.Config.EdgeSlot = "a"
 	s.RouteBundleSource = RouteBundleSourceConfig{URL: "http://authority.example.test/v1/edge/routes", CandidateURL: "http://authority.example.test/v1/edge/candidate-routes", TokenFile: tokenFile, VerifierKeyringFile: filepath.Join(dir, "verifier.json"), ActivationStateFile: activation}
-	if err := s.SyncPlatformTLSShadowOnce(ctx); err == nil {
-		t.Fatal("missing activation accepted")
-	}
+	testkit.Require(t, s.SyncPlatformTLSShadowOnce(ctx) != nil, "missing activation accepted")
 	_, err := edgegroupfront.ApplyActivationCAS(activation, edgegroupfront.ActivationCASRequest{Operation: edgegroupfront.ActivationOperationInit, GroupID: group, ExpectedSlot: "b", TargetSlot: "b", Reason: "TLS shadow test", BundleGeneration: "legacy-serving", WorkerSourceCommit: strings.Repeat("1", 40), WorkerImageDigest: "sha256:" + strings.Repeat("a", 64)}, time.Now())
 	mustNoErr(t, err)
 	mustNoErr(t, s.SyncPlatformTLSShadowOnce(ctx))
 	testkit.Require(t, reports == 3, "inactive worker reported")
 	s.Config.EdgeSlot = "b"
 	onDownload = func() { os.WriteFile(activation, []byte("corrupt"), 0600) }
-	if err := s.SyncPlatformTLSShadowOnce(ctx); err == nil {
-		t.Fatal("changed activation accepted")
-	}
+	testkit.Require(t, s.SyncPlatformTLSShadowOnce(ctx) != nil, "changed activation accepted")
 	testkit.Require(t, reports == 3, "displaced worker reported")
 	onDownload = nil
 	s.RouteBundleSource = RouteBundleSourceConfig{}
 	os.WriteFile(path, []byte("corrupt"), 0600)
-	if err := s.SyncPlatformTLSShadowOnce(ctx); err == nil {
-		t.Fatal("corrupt cursor reset")
-	}
+	testkit.Require(t, s.SyncPlatformTLSShadowOnce(ctx) != nil, "corrupt cursor reset")
 	check()
 }

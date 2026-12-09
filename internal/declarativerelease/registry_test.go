@@ -187,9 +187,7 @@ func TestProductionRegistryNamesEveryRuntimeLane(t *testing.T) {
 		intentRaw, err := os.ReadFile(filepath.Join("../..", component.IntentPath))
 		mustNoErr(t, err)
 		intent, err := DecodeIntent(bytes.NewReader(intentRaw))
-		if err != nil || intent.Component != component.ID {
-			t.Fatalf("decode %s intent: intent=%+v err=%v", component.ID, intent, err)
-		}
+		testkit.Requiref(t, !(err != nil || intent.Component != component.ID), "decode %s intent: intent=%+v err=%v", component.ID, intent, err)
 		canonicalIntent, err := CanonicalJSON(intent)
 		if err != nil || !bytes.Equal(intentRaw, append(canonicalIntent, '\n')) {
 			t.Fatalf("%s intent is not canonical JSON", component.ID)
@@ -409,9 +407,7 @@ func TestProductionAPIHasGenericPublicRouteCanaryForEveryEdgeGroup(t *testing.T)
 			apiCanaries[probe.Address] = probe
 		}
 	}
-	if len(apiCanaries) != len(edge.Groups) {
-		t.Fatalf("API public route canaries=%d edge groups=%d", len(apiCanaries), len(edge.Groups))
-	}
+	testkit.Requiref(t, len(apiCanaries) == len(edge.Groups), "API public route canaries=%d edge groups=%d", len(apiCanaries), len(edge.Groups))
 	for _, group := range edge.Groups {
 		var address string
 		for _, probe := range group.Worker.Health {

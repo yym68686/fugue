@@ -121,7 +121,5 @@ func TestDNSConsumerViewsRejectAmbiguousInputs(t *testing.T) {
 	views, err := CompileDNSConsumerViews(r.Intent.DNSConsumers, r.RuntimeSnapshot, r.Intent.DNS)
 	mustNoErr(t, err)
 	views[1].Records[0].Values = []string{"1.1.1.1"}
-	if err := ValidateDNSConsumerViews(views, r.Intent.DNS); err == nil {
-		t.Fatal("same process with inconsistent zone endpoint accepted")
-	}
+	testkit.Require(t, ValidateDNSConsumerViews(views, r.Intent.DNS) != nil, "same process with inconsistent zone endpoint accepted")
 }

@@ -59,9 +59,7 @@ func TestGroupInventoryHeartbeatAuthenticatesAndAdvancesExactGroupCAS(t *testing
 		t.Fatalf("query credential changed inventory: %v", err)
 	}
 	recorder := performAuthorityInventoryHeartbeat(t, handler, envelope, token)
-	if recorder.Code != http.StatusCreated {
-		t.Fatalf("heartbeat status=%d body=%s", recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, recorder.Code == http.StatusCreated, "heartbeat status=%d body=%s", recorder.Code, recorder.Body.String())
 	var receipt GroupInventoryHeartbeatReceipt
 	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &receipt))
 	testkit.Requiref(t, !(receipt.Schema != GroupInventoryHeartbeatReceiptSchemaV1 || receipt.GroupID != groupID || receipt.Sequence != 1 || receipt.Generation == inventory.Generation || receipt.InventoryDigest == "" ||
@@ -234,9 +232,7 @@ func TestGroupInventoryHeartbeatFailsClosedBeforeStore(t *testing.T) {
 			mustNoErr(t, SignGroupInventoryHeartbeat(&envelope, secret))
 			test.mutate(&envelope)
 			recorder := performInventoryHeartbeat(t, handler, envelope)
-			if recorder.Code < 400 || recorder.Code >= 500 {
-				t.Fatalf("unsafe heartbeat status=%d body=%s", recorder.Code, recorder.Body.String())
-			}
+			testkit.Requiref(t, !(recorder.Code < 400 || recorder.Code >= 500), "unsafe heartbeat status=%d body=%s", recorder.Code, recorder.Body.String())
 			if _, err := store.ReadGroupInventory(context.Background(), groupID); err != ErrGroupInventoryNotFound {
 				t.Fatalf("rejected heartbeat changed store: %v", err)
 			}
@@ -343,9 +339,7 @@ func TestInventoryTopologyRequiresCompleteCanonicalPair(t *testing.T) {
 		{edgePoolID: "edge-pool-public"},
 		{faultDomainID: "Country/DE", edgePoolID: "edge-pool-public"},
 	} {
-		if err := validateInventoryTopology(value.faultDomainID, value.edgePoolID); err == nil {
-			t.Fatalf("invalid topology pair was accepted: %+v", value)
-		}
+		testkit.Requiref(t, validateInventoryTopology(value.faultDomainID, value.edgePoolID) != nil, "invalid topology pair was accepted: %+v", value)
 	}
 	mustNoErr(t, validateInventoryTopology("fault-domain-primary", "edge-pool-public"))
 }
@@ -387,9 +381,7 @@ func TestAuthorityBootstrapEligibilityIsExactlyBoundAndNeverServingHealthy(t *te
 		eligibility := *value.Inventory.Instances[0].BootstrapEligibility
 		candidate.Inventory.Instances[0].BootstrapEligibility = &eligibility
 		mutate(&candidate)
-		if err := validateAuthorityInventoryProducerHeartbeat(candidate, identity, now); err == nil {
-			t.Fatalf("bootstrap binding mutation %d was accepted", index)
-		}
+		testkit.Requiref(t, validateAuthorityInventoryProducerHeartbeat(candidate, identity, now) != nil, "bootstrap binding mutation %d was accepted", index)
 	}
 }
 
@@ -415,9 +407,7 @@ func TestGroupInventoryHeartbeatBindsFaultDomainAndPoolAcrossEnvelope(t *testing
 		candidate := value
 		candidate.Inventory.Instances = append([]GroupInstance(nil), value.Inventory.Instances...)
 		mutate(&candidate)
-		if err := validateGroupInventoryHeartbeat(candidate, candidate.GroupID); err == nil {
-			t.Fatalf("topology mutation %d was accepted", index)
-		}
+		testkit.Requiref(t, validateGroupInventoryHeartbeat(candidate, candidate.GroupID) != nil, "topology mutation %d was accepted", index)
 	}
 }
 

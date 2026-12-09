@@ -97,9 +97,7 @@ func TestTransferredDomainDoesNotStarveOtherRenewals(t *testing.T) {
 		issued = d.Hostname
 		return Certificate{SHA256: "renewed", NotAfter: time.Now().Add(90 * 24 * time.Hour)}, nil
 	}}).Reconcile(context.Background())
-	if err == nil || issued != "site.example.test" || b.publishes != 1 {
-		t.Fatalf("err=%v issued=%q publishes=%d", err, issued, b.publishes)
-	}
+	testkit.Requiref(t, !(err == nil || issued != "site.example.test" || b.publishes != 1), "err=%v issued=%q publishes=%d", err, issued, b.publishes)
 }
 
 func TestConcurrentIssuersDoOneJobAndKeepServingCertificate(t *testing.T) {
@@ -141,9 +139,7 @@ func TestRateLimitSurvivesRestartAndDoesNotDeleteCertificate(t *testing.T) {
 		return Certificate{}, &acme.Error{StatusCode: 429, Header: http.Header{"Retry-After": []string{"86400"}}}
 	}
 	first := &Engine{Backend: b, Owner: "first", Now: func() time.Time { return now }, Issue: limited}
-	if err := first.Reconcile(context.Background()); err == nil {
-		t.Fatal("expected CA error")
-	}
+	testkit.Require(t, first.Reconcile(context.Background()) != nil, "expected CA error")
 	state := b.states["site.example.test"]
 	testkit.Require(t, !(state.NextAttempt.Before(now.Add(24*time.Hour)) || state.Owner != ""), "backoff not retained", state)
 	next := &Engine{Backend: b, Owner: "replacement", Now: func() time.Time { return now.Add(23 * time.Hour) }, Issue: limited}
@@ -170,9 +166,7 @@ func TestLeaseCrashAndControlPlaneOutagePreserveCertificate(t *testing.T) {
 		b.mu.Unlock()
 		return Certificate{SHA256: "unpublishable"}, nil
 	}
-	if err := engine.Reconcile(context.Background()); err == nil {
-		t.Fatal("outage accepted publication")
-	}
+	testkit.Require(t, engine.Reconcile(context.Background()) != nil, "outage accepted publication")
 	testkit.Require(t, b.cert.SHA256 == "old-valid", "outage invalidated existing certificate")
 	b.offline = false
 	engine.Now = func() time.Time { return now.Add(4 * time.Hour) }

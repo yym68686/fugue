@@ -36,9 +36,7 @@ func TestGroupPromotionAtomicallyReissuesExactCandidateAsCurrent(t *testing.T) {
 	httpRequest.Header.Set("Content-Type", "application/json")
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, httpRequest)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("promotion status=%d body=%s", recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, recorder.Code == http.StatusOK, "promotion status=%d body=%s", recorder.Code, recorder.Body.String())
 	var receipt GroupPromotionReceipt
 	testkit.Requiref(t, !(json.Unmarshal(recorder.Body.Bytes(), &receipt) != nil || receipt.Schema != GroupPromotionReceiptSchemaV1 ||
 		receipt.PreviousAuthoritySequence != current.LedgerHead.Sequence ||
@@ -58,9 +56,7 @@ func TestGroupPromotionAtomicallyReissuesExactCandidateAsCurrent(t *testing.T) {
 		t.Fatalf("promotion replay status=%d body=%s", replay.Code, replay.Body.String())
 	}
 	history, err := store.AuthorityHistory(ctx, groupID)
-	if err != nil || len(history) != int(current.LedgerHead.Sequence+1) {
-		t.Fatalf("replay changed authority ledger: len=%d err=%v", len(history), err)
-	}
+	testkit.Requiref(t, !(err != nil || len(history) != int(current.LedgerHead.Sequence+1)), "replay changed authority ledger: len=%d err=%v", len(history), err)
 }
 
 func TestGroupPromotionDoesNotBlockFollowingRouteIntentPublication(t *testing.T) {
@@ -87,9 +83,7 @@ func TestGroupPromotionDoesNotBlockFollowingRouteIntentPublication(t *testing.T)
 	request := httptest.NewRequest(http.MethodPost, GroupPromotionPathV1, bytes.NewReader(raw))
 	request.Header.Set("Content-Type", "application/json")
 	handler.ServeHTTP(recorder, request)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("promotion status=%d body=%s", recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, recorder.Code == http.StatusOK, "promotion status=%d body=%s", recorder.Code, recorder.Body.String())
 
 	inventory, err := store.ReadGroupInventory(ctx, groupID)
 	mustNoErr(t, err)
@@ -163,11 +157,9 @@ func TestGroupPromotionAllowsOnlyFailedAuditTailAfterCandidateCanary(t *testing.
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)
 	var receipt GroupPromotionReceipt
-	if recorder.Code != http.StatusOK || json.Unmarshal(recorder.Body.Bytes(), &receipt) != nil ||
+	testkit.Requiref(t, !(recorder.Code != http.StatusOK || json.Unmarshal(recorder.Body.Bytes(), &receipt) != nil ||
 		receipt.PreviousAuthoritySequence != afterAudits.LedgerHead.Sequence ||
-		receipt.PublicationSequence != afterAudits.LedgerHead.Sequence+1 {
-		t.Fatalf("promotion after audit tail status=%d receipt=%+v body=%s", recorder.Code, receipt, recorder.Body.String())
-	}
+		receipt.PublicationSequence != afterAudits.LedgerHead.Sequence+1), "promotion after audit tail status=%d receipt=%+v body=%s", recorder.Code, receipt, recorder.Body.String())
 	after, err := store.ReadGroupAuthority(ctx, groupID)
 	testkit.Requiref(t, !(err != nil || after.Published.Bundle.Generation != candidate.Bundle.Generation ||
 		after.Published.Bundle.Version != groupPublicationVersion(candidate.Bundle.Generation, receipt.PublicationSequence, receipt.RecoveryEpoch)), "audit-tail promotion was not exact: authority=%+v err=%v", after, err)
@@ -221,9 +213,7 @@ func TestGroupPromotionRejectsCandidateAndCurrentCASDriftWithoutWriting(t *testi
 			httpRequest.Header.Set("Content-Type", "application/json")
 			recorder := httptest.NewRecorder()
 			handler.ServeHTTP(recorder, httpRequest)
-			if recorder.Code != http.StatusConflict {
-				t.Fatalf("drift status=%d body=%s", recorder.Code, recorder.Body.String())
-			}
+			testkit.Requiref(t, recorder.Code == http.StatusConflict, "drift status=%d body=%s", recorder.Code, recorder.Body.String())
 		})
 	}
 	after, _ := store.ReadGroupAuthority(context.Background(), groupID)
@@ -279,9 +269,7 @@ func TestGroupPromotionPromotesExactCanariedEpochAfterCandidatePointerAdvances(t
 	request.Header.Set("Content-Type", "application/json")
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("retained epoch promotion status=%d body=%s", recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, recorder.Code == http.StatusOK, "retained epoch promotion status=%d body=%s", recorder.Code, recorder.Body.String())
 	after, err := store.ReadGroupAuthority(ctx, groupID)
 	testkit.Requiref(t, !(err != nil || after.Published.Bundle.Generation != canaried.Bundle.Generation || after.Published.CandidateLedgerSequence != canaried.CandidateLedgerSequence), "retained epoch was not promoted exactly: authority=%+v err=%v", after, err)
 }
@@ -315,9 +303,7 @@ func TestGroupPromotionAcceptsSameGenerationPublicationRefresh(t *testing.T) {
 	request.Header.Set("Content-Type", "application/json")
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("same-generation refresh promotion status=%d body=%s", recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, recorder.Code == http.StatusOK, "same-generation refresh promotion status=%d body=%s", recorder.Code, recorder.Body.String())
 	var receipt GroupPromotionReceipt
 	if err := json.Unmarshal(recorder.Body.Bytes(), &receipt); err != nil || receipt.BundleGeneration != candidate.Bundle.Generation {
 		t.Fatalf("same-generation refresh promotion receipt=%+v err=%v", receipt, err)

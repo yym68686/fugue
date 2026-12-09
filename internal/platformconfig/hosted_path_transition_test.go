@@ -214,9 +214,7 @@ func runHostedPathFixture(t *testing.T, withAlias bool, four func(HostedAddressS
 		mustNoErr(t, ValidateHostedFleetHandoffTransition(old, new))
 		pending := capture.Desired.DNSArtifact
 		pending.ScopeKey = GlobalScopeKey
-		if err := ValidateHostedFleetHandoffTransition(old, pending); err == nil {
-			t.Fatal("pending path change was accepted as custody-only")
-		}
+		testkit.Require(t, ValidateHostedFleetHandoffTransition(old, pending) != nil, "pending path change was accepted as custody-only")
 		_, digest, err := HostedAddressAuthority(old)
 		testkit.Require(t, !(err != nil || digest == "" || new.Metadata[HostedFleetHandoffMetadata] != digest || out.ReleaseArtifact.Metadata[HostedFleetHandoffMetadata] != digest), "signed handoff does not identify original custody", err)
 		out.InputSnapshot.HostedAddressReservations[0].Physical.Targets[0].EdgeID = "another-edge"
@@ -231,9 +229,7 @@ func runHostedPathFixture(t *testing.T, withAlias bool, four func(HostedAddressS
 		needed = 2
 	}
 	requirements, e := SelectHostedHoldRequirements(d.Hostname, src.Prior, baseline, hold)
-	if e != nil || len(requirements) != needed {
-		t.Fatal("cannot isolate physical hold prerequisite", e, len(requirements))
-	}
+	testkit.Require(t, !(e != nil || len(requirements) != needed), "cannot isolate physical hold prerequisite", e, len(requirements))
 	if _, e = SelectHostedHoldRequirements(d.Hostname, src.Prior, baseline, []HostedAddressHold{{"edge-other", "edge-group-b", "93.184.216.35"}}); e == nil {
 		t.Fatal("wrong physical owner authorized removal")
 	}

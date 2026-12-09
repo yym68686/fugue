@@ -49,9 +49,7 @@ func TestAutomaticStableHandoffPreservesPositiveArtifactUntilIndependentReady(t 
 	compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: projection.Intent, Policy: projection.Policy, RuntimeSnapshot: projection.RuntimeSnapshot})
 	mustNoErr(t, err)
 	raw, _ := json.Marshal(compiled.RouteArtifact.Content)
-	if !strings.Contains(string(raw), "release-a-next") || !strings.Contains(string(raw), "app-a_deploy-next") || strings.Contains(string(raw), "stable release is not ready") {
-		t.Fatal("ready handoff did not compile", string(raw))
-	}
+	testkit.Require(t, !(!strings.Contains(string(raw), "release-a-next") || !strings.Contains(string(raw), "app-a_deploy-next") || strings.Contains(string(raw), "stable release is not ready")), "ready handoff did not compile", string(raw))
 	for _, scenario := range []string{
 		"operator selection", "disable", "route authority change", "peer config recovery", "dns recovery",
 		"policy recovery", "expired evidence", "weights", "candidate", "ready", "no old binding",
@@ -103,9 +101,7 @@ func TestAutomaticStableHandoffPreservesPositiveArtifactUntilIndependentReady(t 
 	projection.RuntimeSnapshot.Releases[0].Status = model.EdgeRouteStatusUnavailable
 	projection.Intent.Generation, projection.Policy.Generation = "new-intent", "new-policy"
 	projection.Intent.CreatedAt, projection.Policy.CreatedAt = now, now
-	if err := s.guardPendingStableHandoffs(context.Background(), projection, business); err == nil {
-		t.Fatal("generation/time metadata incorrectly bypassed handoff guard")
-	}
+	testkit.Require(t, s.guardPendingStableHandoffs(context.Background(), projection, business) != nil, "generation/time metadata incorrectly bypassed handoff guard")
 	// Revoked sources must not become an indefinite publication lock. The
 	// compiler's ordinary strict handling remains responsible for admission.
 	source, err := s.readRetainedTrafficSource(context.Background(), "global")

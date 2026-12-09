@@ -101,9 +101,7 @@ func TestNodeWorkerSealOutputsExactlyTheClaimWireFormat(t *testing.T) {
 	var output bytes.Buffer
 	testkit.NoErr(t, runNodeWorkerSeal(nil, bytes.NewReader(unsigned), &output))
 	parsed, err := edgegroupfront.ReadNodeWorkerJournal(output.Bytes())
-	if err != nil || parsed.Digest != want {
-		t.Fatalf("release job cannot retain the canonical sealed claim: %v %s", err, parsed.Digest)
-	}
+	testkit.Requiref(t, !(err != nil || parsed.Digest != want), "release job cannot retain the canonical sealed claim: %v %s", err, parsed.Digest)
 	for _, malformed := range []string{
 		output.String(),
 		string(unsigned) + "{}",

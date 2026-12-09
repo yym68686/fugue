@@ -1578,9 +1578,7 @@ func TestWaitForManagedAppRolloutWaitsForManagedPostgresClusterHealth(t *testing
 	}
 	targets, err := svc.managedBackingServiceRolloutTargets(context.Background(), app)
 	mustNoErr(t, err)
-	if len(targets) != 1 {
-		t.Fatalf("expected exactly one backing service rollout target, got %d", len(targets))
-	}
+	testkit.Requiref(t, len(targets) == 1, "expected exactly one backing service rollout target, got %d", len(targets))
 	clusterName := targets[0].ResourceName
 
 	kubeServer = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -2186,9 +2184,7 @@ func TestCleanupRetainedManagedAppEvictedPodsBoundsBatchAndSkipsUIDConflict(t *t
 	client := &kubeClient{client: server.Client(), baseURL: server.URL, bearerToken: "test", namespace: namespace}
 	service := &Service{now: func() time.Time { return now }, Logger: log.New(io.Discard, "", 0)}
 	mustNoErr(t, service.cleanupRetainedManagedAppEvictedPods(context.Background(), client, namespace, app, pods))
-	if len(deleted) != managedAppEvictedPodBatchLimit {
-		t.Fatalf("expected bounded batch of %d deletes, got %d: %+v", managedAppEvictedPodBatchLimit, len(deleted), deleted)
-	}
+	testkit.Requiref(t, len(deleted) == managedAppEvictedPodBatchLimit, "expected bounded batch of %d deletes, got %d: %+v", managedAppEvictedPodBatchLimit, len(deleted), deleted)
 	for i, name := range deleted {
 		want := fmt.Sprintf("pod-%02d", i)
 		testkit.Requiref(t, name == want, "expected oldest pods first; delete %d=%q, want %q", i, name, want)

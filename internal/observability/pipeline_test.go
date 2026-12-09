@@ -423,9 +423,7 @@ func TestOTLPHTTPReceiverAcceptsJSONWithoutStoringPayload(t *testing.T) {
 	rec := httptest.NewRecorder()
 
 	pipeline.HandleOTLPHTTP(rec, req)
-	if rec.Code != http.StatusAccepted {
-		t.Fatalf("expected 202, got %d body=%s", rec.Code, rec.Body.String())
-	}
+	testkit.Requiref(t, rec.Code == http.StatusAccepted, "expected 202, got %d body=%s", rec.Code, rec.Body.String())
 	event := mustReadQueuedEvent(t, pipeline)
 	testkit.Requiref(t, !strings.Contains(event.Message, "should-not-be-stored"), "raw OTLP payload leaked into event: %+v", event)
 	testkit.Requiref(t, !(event.Kind != EventKindSpan || event.Attributes["path"] != "/v1/traces"), "unexpected OTLP event: %+v", event)
@@ -469,9 +467,7 @@ func TestOTLPHTTPReceiverParsesJSONSpans(t *testing.T) {
 	rec := httptest.NewRecorder()
 
 	pipeline.HandleOTLPHTTP(rec, req)
-	if rec.Code != http.StatusAccepted {
-		t.Fatalf("expected 202, got %d body=%s", rec.Code, rec.Body.String())
-	}
+	testkit.Requiref(t, rec.Code == http.StatusAccepted, "expected 202, got %d body=%s", rec.Code, rec.Body.String())
 	event := mustReadQueuedEvent(t, pipeline)
 	for key, want := range map[string]string{
 		"event_type":     "request_span",
@@ -531,9 +527,7 @@ func TestOTLPHTTPReceiverParsesStructuredJSONRequestSummary(t *testing.T) {
 	rec := httptest.NewRecorder()
 
 	pipeline.HandleOTLPHTTP(rec, req)
-	if rec.Code != http.StatusAccepted {
-		t.Fatalf("expected 202, got %d body=%s", rec.Code, rec.Body.String())
-	}
+	testkit.Requiref(t, rec.Code == http.StatusAccepted, "expected 202, got %d body=%s", rec.Code, rec.Body.String())
 	event := mustReadQueuedEvent(t, pipeline)
 	testkit.Requiref(t, event.Kind == EventKindLog, "expected log event, got %+v", event)
 	for key, want := range map[string]string{
@@ -777,9 +771,7 @@ func TestOTLPHTTPReceiverParsesStructuredJSONMetrics(t *testing.T) {
 	rec := httptest.NewRecorder()
 
 	pipeline.HandleOTLPHTTP(rec, req)
-	if rec.Code != http.StatusAccepted {
-		t.Fatalf("expected 202, got %d body=%s", rec.Code, rec.Body.String())
-	}
+	testkit.Requiref(t, rec.Code == http.StatusAccepted, "expected 202, got %d body=%s", rec.Code, rec.Body.String())
 	event := mustReadQueuedEvent(t, pipeline)
 	testkit.Requiref(t, event.Kind == EventKindMetric, "expected metric event, got %+v", event)
 	for key, want := range map[string]string{

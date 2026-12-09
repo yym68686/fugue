@@ -85,9 +85,7 @@ func TestCompilerInputBatchStatementFailureStopsEncoding(t *testing.T) {
 	mock.ExpectExec("INSERT INTO fugue_platform_input_chunks").WillReturnError(failure)
 	w := &inputChunkWriter{ctx: context.Background(), tx: tx, digest: "input", hash: sha256.New(), chunk: make([]byte, 0, 64)}
 	n, err := w.Write(bytes.Repeat([]byte{17}, 32*64))
-	if !errors.Is(err, failure) || n != 16*64 || len(w.pending) != 16 {
-		t.Fatalf("batch failure not propagated: bytes=%d pending=%d error=%v", n, len(w.pending), err)
-	}
+	testkit.Requiref(t, !(!errors.Is(err, failure) || n != 16*64 || len(w.pending) != 16), "batch failure not propagated: bytes=%d pending=%d error=%v", n, len(w.pending), err)
 	mock.ExpectRollback()
 	mustNoErr(t, tx.Rollback())
 	mustNoErr(t, mock.ExpectationsWereMet())

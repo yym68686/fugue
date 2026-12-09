@@ -42,9 +42,7 @@ func TestOnlyAuthorizedProcessProfileCanReadAcrossAppArmorPeers(t *testing.T) {
 func TestKernelProfileCannotBeGrantedByProbeWithoutPolicy(t *testing.T) {
 	catalog := testProbeCatalog()
 	catalog.Probes[0].Profile = "kernel-profile"
-	if err := catalog.Validate(); err == nil {
-		t.Fatal("probe self-granted kernel observation capability")
-	}
+	testkit.Require(t, catalog.Validate() != nil, "probe self-granted kernel observation capability")
 }
 func TestCatalogRejectsTamperingAndRevokedKeys(t *testing.T) {
 	pub, key, _ := ed25519.GenerateKey(rand.Reader)

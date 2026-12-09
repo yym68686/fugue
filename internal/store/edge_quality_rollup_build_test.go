@@ -44,19 +44,15 @@ INSERT INTO fugue_edge_performance_samples (
 	session, err := stateStore.BeginEdgeQualityRollupBuild(ctx)
 	mustNoErr(t, err)
 	defer session.Rollback()
-	if err := session.Commit(nil, nil, map[string]time.Time{"5m": now}); err == nil {
-		t.Fatal("unfenced session committed a watermark")
-	}
+	testkit.Require(t, session.Commit(nil, nil, map[string]time.Time{"5m": now}) != nil, "unfenced session committed a watermark")
 	if owned, err := session.AcquireWriter(EdgeQualityRollupAPIWriter); !owned || err != nil {
 		t.Fatalf("acquire API writer: owned=%t err=%v", owned, err)
 	}
 	var chunkLengths []int
-	if err := session.ForEachSampleChunk(now.Add(-10*time.Minute), now, 2, func(samples []model.EdgePerformanceSample) error {
+	testkit.NoErr(t, session.ForEachSampleChunk(now.Add(-10*time.Minute), now, 2, func(samples []model.EdgePerformanceSample) error {
 		chunkLengths = append(chunkLengths, len(samples))
 		return nil
-	}); err != nil {
-		t.Fatalf("iterate Postgres sample cursor: %v", err)
-	}
+	}), "iterate Postgres sample cursor")
 	testkit.Requiref(t, reflect.DeepEqual(chunkLengths, []int{2, 2}), "Postgres sample cursor chunks = %v, want [2 2]", chunkLengths)
 	session.SetPercentileWindows([]contract.EdgeQualityPercentileWindow{{ID: 0, Window: "5m", StartedAt: now.Add(-5 * time.Minute), EndedAt: now}})
 	got, err := session.Percentiles()
@@ -98,9 +94,7 @@ INSERT INTO fugue_edge_performance_samples (
 	testkit.Requiref(t, fallbackWatermarks["5m"].Equal(now), "Postgres watermark did not fall back to rollup LKG: %+v", fallbackWatermarks)
 	newRollup := oldRollup
 	newRollup.Score = 999
-	if err := failed.Commit([]model.EdgeQualityRollup{newRollup}, nil, map[string]time.Time{"5m": now.Add(5 * time.Minute)}); err == nil {
-		t.Fatal("expected Postgres watermark failure")
-	}
+	testkit.Require(t, failed.Commit([]model.EdgeQualityRollup{newRollup}, nil, map[string]time.Time{"5m": now.Add(5 * time.Minute)}) != nil, "expected Postgres watermark failure")
 	failed.Rollback()
 	rollups, err := stateStore.ListEdgeQualityRollups("service.example.test", "5m", time.Time{})
 	mustNoErr(t, err)

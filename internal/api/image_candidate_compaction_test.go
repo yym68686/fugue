@@ -50,8 +50,6 @@ func TestImageCandidateCompactionPreservesInterleavedHistory(t *testing.T) {
 		want := s.collectAppImageCandidates(app, ops)
 		got := s.collectAppImageCandidates(app, compact)
 		testkit.Requiref(t, reflect.DeepEqual(got, want), "seed %d changed candidates after compaction", seed)
-		if len(compact) >= len(ops)/2 {
-			t.Fatalf("seed %d did not compact repeated inputs: %d", seed, len(compact))
-		}
+		testkit.Requiref(t, len(compact) < len(ops)/2, "seed %d did not compact repeated inputs: %d", seed, len(compact))
 	}
 }

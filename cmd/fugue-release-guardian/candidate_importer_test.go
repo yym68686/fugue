@@ -205,19 +205,13 @@ func TestCandidateImporterAcceptsExactCompensatedServingAuthorityWitness(t *test
 		CurrentAuthorityUID: "current-authority", CurrentAuthorityRV: "78226983", FrontGeneration: 79,
 		BundleVersion: current.CurrentBundleGeneration, WorkerSlot: current.CurrentWorkerSlot, WorkerSourceSHA: current.CurrentWorkerSourceSHA,
 		WorkerImageDigest: current.CurrentWorkerImageDigest}
-	if err := validateCandidateServingAuthorityBinding(envelope, current, types.UID("current-authority"), "78226983"); err != nil {
-		t.Fatalf("exact compensated serving authority was rejected: %v", err)
-	}
+	testkit.NoErr(t, validateCandidateServingAuthorityBinding(envelope, current, types.UID("current-authority"), "78226983"), "exact compensated serving authority was rejected")
 
 	envelope.ServingAuthority.FrontGeneration = 78
-	if err := validateCandidateServingAuthorityBinding(envelope, current, types.UID("current-authority"), "78226983"); err == nil {
-		t.Fatal("odd same-slot compensated serving authority was accepted")
-	}
+	testkit.Require(t, validateCandidateServingAuthorityBinding(envelope, current, types.UID("current-authority"), "78226983") != nil, "odd same-slot compensated serving authority was accepted")
 	envelope.ServingAuthority.FrontGeneration = 79
 	envelope.ServingAuthority.WorkerImageDigest = "sha256:" + strings.Repeat("d", 64)
-	if err := validateCandidateServingAuthorityBinding(envelope, current, types.UID("current-authority"), "78226983"); err == nil {
-		t.Fatal("compensated serving authority with a different image was accepted")
-	}
+	testkit.Require(t, validateCandidateServingAuthorityBinding(envelope, current, types.UID("current-authority"), "78226983") != nil, "compensated serving authority with a different image was accepted")
 }
 
 func TestCandidateImporterAcceptsCommittedFrontPreviousLKGRecoveryWitness(t *testing.T) {
@@ -243,21 +237,13 @@ func TestCandidateImporterAcceptsCommittedFrontPreviousLKGRecoveryWitness(t *tes
 		CurrentAuthorityUID: "current-authority", CurrentAuthorityRV: "41", FrontGeneration: 138,
 		BundleVersion: current.PreviousBundleGeneration, WorkerSlot: current.PreviousWorkerSlot, WorkerSourceSHA: current.PreviousWorkerSourceSHA,
 		WorkerImageDigest: current.PreviousWorkerImageDigest}
-	if err := validateCandidateEnvelope(envelope.GroupID, envelope, now); err != nil {
-		t.Fatalf("recovery candidate envelope was rejected: %v", err)
-	}
-	if err := validateCandidateServingAuthorityBinding(envelope, current, types.UID(envelope.ServingAuthority.CurrentAuthorityUID), envelope.ServingAuthority.CurrentAuthorityRV); err != nil {
-		t.Fatalf("committed Front previous-LKG witness was rejected: %v", err)
-	}
+	testkit.NoErr(t, validateCandidateEnvelope(envelope.GroupID, envelope, now), "recovery candidate envelope was rejected")
+	testkit.NoErr(t, validateCandidateServingAuthorityBinding(envelope, current, types.UID(envelope.ServingAuthority.CurrentAuthorityUID), envelope.ServingAuthority.CurrentAuthorityRV), "committed Front previous-LKG witness was rejected")
 
 	envelope.ServingAuthority.FrontGeneration = 140
-	if err := validateCandidateServingAuthorityBinding(envelope, current, types.UID(envelope.ServingAuthority.CurrentAuthorityUID), envelope.ServingAuthority.CurrentAuthorityRV); err != nil {
-		t.Fatalf("repeated compensated Front recovery generation was rejected: %v", err)
-	}
+	testkit.NoErr(t, validateCandidateServingAuthorityBinding(envelope, current, types.UID(envelope.ServingAuthority.CurrentAuthorityUID), envelope.ServingAuthority.CurrentAuthorityRV), "repeated compensated Front recovery generation was rejected")
 	envelope.ServingAuthority.FrontGeneration = 139
-	if err := validateCandidateServingAuthorityBinding(envelope, current, types.UID(envelope.ServingAuthority.CurrentAuthorityUID), envelope.ServingAuthority.CurrentAuthorityRV); err == nil {
-		t.Fatal("same-slot parity Front recovery generation was accepted")
-	}
+	testkit.Require(t, validateCandidateServingAuthorityBinding(envelope, current, types.UID(envelope.ServingAuthority.CurrentAuthorityUID), envelope.ServingAuthority.CurrentAuthorityRV) != nil, "same-slot parity Front recovery generation was accepted")
 }
 
 func TestCandidateImporterAcceptsCommittedFrontDeclaredLKGRecoveryWitness(t *testing.T) {
@@ -283,26 +269,16 @@ func TestCandidateImporterAcceptsCommittedFrontDeclaredLKGRecoveryWitness(t *tes
 		CurrentAuthorityUID: "current-authority", CurrentAuthorityRV: "41", FrontGeneration: 151,
 		BundleVersion: envelope.CurrentBundle.Generation + ".p6.r1", WorkerSlot: envelope.CurrentWorkerSlot, WorkerSourceSHA: strings.Repeat("1", 40),
 		WorkerImageDigest: "sha256:" + strings.Repeat("2", 64)}
-	if err := validateCandidateEnvelope(envelope.GroupID, envelope, now); err != nil {
-		t.Fatalf("declared LKG recovery envelope was rejected: %v", err)
-	}
-	if err := validateCandidateServingAuthorityBinding(envelope, current, types.UID(envelope.ServingAuthority.CurrentAuthorityUID), envelope.ServingAuthority.CurrentAuthorityRV); err != nil {
-		t.Fatalf("committed Front declared-LKG witness was rejected: %v", err)
-	}
+	testkit.NoErr(t, validateCandidateEnvelope(envelope.GroupID, envelope, now), "declared LKG recovery envelope was rejected")
+	testkit.NoErr(t, validateCandidateServingAuthorityBinding(envelope, current, types.UID(envelope.ServingAuthority.CurrentAuthorityUID), envelope.ServingAuthority.CurrentAuthorityRV), "committed Front declared-LKG witness was rejected")
 
 	envelope.AllowDegradedPrevious = false
-	if err := validateCandidateServingAuthorityBinding(envelope, current, types.UID(envelope.ServingAuthority.CurrentAuthorityUID), envelope.ServingAuthority.CurrentAuthorityRV); err == nil {
-		t.Fatal("declared LKG recovery witness without authorization was accepted")
-	}
+	testkit.Require(t, validateCandidateServingAuthorityBinding(envelope, current, types.UID(envelope.ServingAuthority.CurrentAuthorityUID), envelope.ServingAuthority.CurrentAuthorityRV) != nil, "declared LKG recovery witness without authorization was accepted")
 	envelope.AllowDegradedPrevious = true
 	envelope.ServingAuthority.FrontGeneration += 2
-	if err := validateCandidateServingAuthorityBinding(envelope, current, types.UID(envelope.ServingAuthority.CurrentAuthorityUID), envelope.ServingAuthority.CurrentAuthorityRV); err != nil {
-		t.Fatalf("repeated declared-LKG recovery generation was rejected: %v", err)
-	}
+	testkit.NoErr(t, validateCandidateServingAuthorityBinding(envelope, current, types.UID(envelope.ServingAuthority.CurrentAuthorityUID), envelope.ServingAuthority.CurrentAuthorityRV), "repeated declared-LKG recovery generation was rejected")
 	envelope.ServingAuthority.FrontGeneration--
-	if err := validateCandidateServingAuthorityBinding(envelope, current, types.UID(envelope.ServingAuthority.CurrentAuthorityUID), envelope.ServingAuthority.CurrentAuthorityRV); err == nil {
-		t.Fatal("same-slot parity declared LKG recovery generation was accepted")
-	}
+	testkit.Require(t, validateCandidateServingAuthorityBinding(envelope, current, types.UID(envelope.ServingAuthority.CurrentAuthorityUID), envelope.ServingAuthority.CurrentAuthorityRV) != nil, "same-slot parity declared LKG recovery generation was accepted")
 }
 
 func TestCandidateImporterAcceptsSameSlotAfterRepeatedFrontRecovery(t *testing.T) {
@@ -328,22 +304,14 @@ func TestCandidateImporterAcceptsSameSlotAfterRepeatedFrontRecovery(t *testing.T
 		CurrentAuthorityUID: "current-authority", CurrentAuthorityRV: "41", FrontGeneration: 154,
 		BundleVersion: envelope.CurrentBundle.Generation + ".p6.r1", WorkerSlot: releaseguardian.AuthoritySlotB,
 		WorkerSourceSHA: strings.Repeat("1", 40), WorkerImageDigest: "sha256:" + strings.Repeat("2", 64)}
-	if err := validateCandidateEnvelope(envelope.GroupID, envelope, now); err != nil {
-		t.Fatalf("same-slot recovery envelope was rejected: %v", err)
-	}
-	if err := validateCandidateServingAuthorityBinding(envelope, current, types.UID(envelope.ServingAuthority.CurrentAuthorityUID), envelope.ServingAuthority.CurrentAuthorityRV); err != nil {
-		t.Fatalf("same-slot repeated recovery witness was rejected: %v", err)
-	}
+	testkit.NoErr(t, validateCandidateEnvelope(envelope.GroupID, envelope, now), "same-slot recovery envelope was rejected")
+	testkit.NoErr(t, validateCandidateServingAuthorityBinding(envelope, current, types.UID(envelope.ServingAuthority.CurrentAuthorityUID), envelope.ServingAuthority.CurrentAuthorityRV), "same-slot repeated recovery witness was rejected")
 
 	envelope.ServingAuthority.FrontGeneration--
-	if err := validateCandidateServingAuthorityBinding(envelope, current, types.UID(envelope.ServingAuthority.CurrentAuthorityUID), envelope.ServingAuthority.CurrentAuthorityRV); err == nil {
-		t.Fatal("same-slot recovery with odd generation delta was accepted")
-	}
+	testkit.Require(t, validateCandidateServingAuthorityBinding(envelope, current, types.UID(envelope.ServingAuthority.CurrentAuthorityUID), envelope.ServingAuthority.CurrentAuthorityRV) != nil, "same-slot recovery with odd generation delta was accepted")
 	envelope.ServingAuthority.FrontGeneration++
 	envelope.AllowDegradedPrevious = false
-	if err := validateCandidateServingAuthorityBinding(envelope, current, types.UID(envelope.ServingAuthority.CurrentAuthorityUID), envelope.ServingAuthority.CurrentAuthorityRV); err == nil {
-		t.Fatal("same-slot recovery without degraded authorization was accepted")
-	}
+	testkit.Require(t, validateCandidateServingAuthorityBinding(envelope, current, types.UID(envelope.ServingAuthority.CurrentAuthorityUID), envelope.ServingAuthority.CurrentAuthorityRV) != nil, "same-slot recovery without degraded authorization was accepted")
 }
 
 func TestCandidateImporterAcceptsExplicitCrossFamilyRuntimeRecovery(t *testing.T) {
@@ -367,21 +335,13 @@ func TestCandidateImporterAcceptsExplicitCrossFamilyRuntimeRecovery(t *testing.T
 		CurrentAuthorityUID: "current-authority", CurrentAuthorityRV: "41", FrontGeneration: 24,
 		BundleVersion: "edgegroupbundle_front.p16641.r104", WorkerSlot: releaseguardian.AuthoritySlotB,
 		WorkerSourceSHA: strings.Repeat("5", 40), WorkerImageDigest: "sha256:" + strings.Repeat("6", 64)}
-	if err := validateCandidateEnvelope(envelope.GroupID, envelope, now); err != nil {
-		t.Fatalf("cross-family recovery envelope was rejected: %v", err)
-	}
-	if err := validateCandidateServingAuthorityBinding(envelope, current, "current-authority", "41"); err != nil {
-		t.Fatalf("cross-family runtime recovery witness was rejected: %v", err)
-	}
+	testkit.NoErr(t, validateCandidateEnvelope(envelope.GroupID, envelope, now), "cross-family recovery envelope was rejected")
+	testkit.NoErr(t, validateCandidateServingAuthorityBinding(envelope, current, "current-authority", "41"), "cross-family runtime recovery witness was rejected")
 	envelope.AllowDegradedPrevious = false
-	if err := validateCandidateServingAuthorityBinding(envelope, current, "current-authority", "41"); err == nil {
-		t.Fatal("cross-family runtime recovery without explicit authorization was accepted")
-	}
+	testkit.Require(t, validateCandidateServingAuthorityBinding(envelope, current, "current-authority", "41") != nil, "cross-family runtime recovery without explicit authorization was accepted")
 	envelope.AllowDegradedPrevious = true
 	envelope.Bundle.Generation = "edgegroupbundle_other"
-	if err := validateCandidateServingAuthorityBinding(envelope, current, "current-authority", "41"); err == nil {
-		t.Fatal("cross-family runtime recovery not cloned from Front generation was accepted")
-	}
+	testkit.Require(t, validateCandidateServingAuthorityBinding(envelope, current, "current-authority", "41") != nil, "cross-family runtime recovery not cloned from Front generation was accepted")
 }
 
 func TestCandidateImporterPersistsRecordsBeforeRejectingServingAuthorityCASDrift(t *testing.T) {
@@ -530,9 +490,7 @@ func TestCandidateImporterRejectsDigestDriftWithoutChangingPointers(t *testing.T
 		t.Fatalf("digest drift was imported: changed=%v err=%v", changed, err)
 	}
 	objects, err := client.CoreV1().ConfigMaps("fugue-system").List(context.Background(), metav1.ListOptions{})
-	if err != nil || len(objects.Items) != 0 {
-		t.Fatalf("invalid import wrote authority objects: count=%d err=%v", len(objects.Items), err)
-	}
+	testkit.Requiref(t, !(err != nil || len(objects.Items) != 0), "invalid import wrote authority objects: count=%d err=%v", len(objects.Items), err)
 }
 
 func TestCandidateImporterAcceptsExpiredSignedCurrentLKGButRejectsExpiredCandidate(t *testing.T) {
@@ -547,35 +505,27 @@ func TestCandidateImporterAcceptsExpiredSignedCurrentLKGButRejectsExpiredCandida
 	current, err := envelope.CurrentRecord.Seal()
 	testkit.NoErr(t, err)
 	envelope.CurrentRecord = &current
-	if err := validateCandidateEnvelope(envelope.GroupID, envelope, now); err != nil {
-		t.Fatalf("signed expired current LKG was rejected: %v", err)
-	}
+	testkit.NoErr(t, validateCandidateEnvelope(envelope.GroupID, envelope, now), "signed expired current LKG was rejected")
 	envelope.Bundle.ValidUntil = now.Add(-time.Second)
 	envelope.Record.BundleDigest = candidateBundleDigest(envelope.Bundle)
 	candidate, err := envelope.Record.Seal()
 	testkit.NoErr(t, err)
 	envelope.Record = candidate
-	if err := validateCandidateEnvelope(envelope.GroupID, envelope, now); err == nil {
-		t.Fatal("expired candidate authority was accepted")
-	}
+	testkit.Require(t, validateCandidateEnvelope(envelope.GroupID, envelope, now) != nil, "expired candidate authority was accepted")
 }
 
 func TestCandidateImporterRejectsMissingCurrentBundleWithoutPanic(t *testing.T) {
 	now := time.Date(2026, 8, 14, 20, 30, 0, 0, time.UTC)
 	envelope := candidateImporterEnvelopeFixture(t, "edge-pool-a", now)
 	envelope.CurrentBundle = nil
-	if err := validateCandidateEnvelope(envelope.GroupID, envelope, now); err == nil {
-		t.Fatal("candidate envelope without current bundle was accepted")
-	}
+	testkit.Require(t, validateCandidateEnvelope(envelope.GroupID, envelope, now) != nil, "candidate envelope without current bundle was accepted")
 }
 
 func TestCandidateImporterRejectsDegradedPreviousAuthorizationWithoutServingWitness(t *testing.T) {
 	now := time.Date(2026, 8, 14, 20, 45, 0, 0, time.UTC)
 	envelope := candidateImporterEnvelopeFixture(t, "edge-pool-a", now)
 	envelope.AllowDegradedPrevious = true
-	if err := validateCandidateEnvelope(envelope.GroupID, envelope, now); err == nil {
-		t.Fatal("degraded previous authorization without serving witness was accepted")
-	}
+	testkit.Require(t, validateCandidateEnvelope(envelope.GroupID, envelope, now) != nil, "degraded previous authorization without serving witness was accepted")
 }
 
 func TestCandidateImporterAcceptsDegradedServingAuthorityAcrossRecoveryEpochs(t *testing.T) {
@@ -593,24 +543,16 @@ func TestCandidateImporterAcceptsDegradedServingAuthorityAcrossRecoveryEpochs(t 
 		CurrentAuthorityUID: "current-authority", CurrentAuthorityRV: "41", FrontGeneration: 8,
 		BundleVersion: "routes-pruned.p3.r0", WorkerSlot: envelope.CurrentWorkerSlot, WorkerSourceSHA: strings.Repeat("b", 40),
 		WorkerImageDigest: "sha256:" + strings.Repeat("c", 64)}
-	if err := validateCandidateEnvelope(envelope.GroupID, envelope, now); err != nil {
-		t.Fatalf("degraded serving publication in current recovery window was rejected: %v", err)
-	}
+	testkit.NoErr(t, validateCandidateEnvelope(envelope.GroupID, envelope, now), "degraded serving publication in current recovery window was rejected")
 
 	envelope.ServingAuthority.BundleVersion = "routes-future.p4.r0"
-	if err := validateCandidateEnvelope(envelope.GroupID, envelope, now); err != nil {
-		t.Fatalf("normalized degraded serving publication was rejected: %v", err)
-	}
+	testkit.NoErr(t, validateCandidateEnvelope(envelope.GroupID, envelope, now), "normalized degraded serving publication was rejected")
 	envelope.ServingAuthority.BundleVersion = "routes-previous-recovery.p3.r1"
-	if err := validateCandidateEnvelope(envelope.GroupID, envelope, now); err != nil {
-		t.Fatalf("cross-recovery degraded serving publication was rejected: %v", err)
-	}
+	testkit.NoErr(t, validateCandidateEnvelope(envelope.GroupID, envelope, now), "cross-recovery degraded serving publication was rejected")
 	envelope.ServingAuthority.BundleVersion = "routes-pruned.p3.r0"
 	envelope.AllowDegradedPrevious = false
 	envelope.StandbyOnly = true
-	if err := validateCandidateEnvelope(envelope.GroupID, envelope, now); err == nil {
-		t.Fatal("standby envelope used degraded serving publication fallback")
-	}
+	testkit.Require(t, validateCandidateEnvelope(envelope.GroupID, envelope, now) != nil, "standby envelope used degraded serving publication fallback")
 }
 
 func TestCandidateImporterAcceptsNormalizedServingAuthorityAheadOfControl(t *testing.T) {
@@ -628,23 +570,15 @@ func TestCandidateImporterAcceptsNormalizedServingAuthorityAheadOfControl(t *tes
 		CurrentAuthorityUID: "normalized-current", CurrentAuthorityRV: "51", FrontGeneration: 132,
 		BundleVersion: "routes-normalized.p8.r0", WorkerSlot: envelope.CurrentWorkerSlot, WorkerSourceSHA: strings.Repeat("b", 40),
 		WorkerImageDigest: "sha256:" + strings.Repeat("c", 64)}
-	if err := validateCandidateEnvelope(envelope.GroupID, envelope, now); err != nil {
-		t.Fatalf("normalized serving authority ahead of Control was rejected: %v", err)
-	}
+	testkit.NoErr(t, validateCandidateEnvelope(envelope.GroupID, envelope, now), "normalized serving authority ahead of Control was rejected")
 
 	envelope.ServingAuthority.BundleVersion = "routes-recovery.p8.r1"
-	if err := validateCandidateEnvelope(envelope.GroupID, envelope, now); err != nil {
-		t.Fatalf("normalized serving authority in a newer recovery epoch was rejected: %v", err)
-	}
+	testkit.NoErr(t, validateCandidateEnvelope(envelope.GroupID, envelope, now), "normalized serving authority in a newer recovery epoch was rejected")
 	envelope.ServingAuthority.BundleVersion = "routes-normalized.p4.r0"
-	if err := validateCandidateEnvelope(envelope.GroupID, envelope, now); err != nil {
-		t.Fatalf("cross-generation serving authority at the current publication was rejected: %v", err)
-	}
+	testkit.NoErr(t, validateCandidateEnvelope(envelope.GroupID, envelope, now), "cross-generation serving authority at the current publication was rejected")
 	envelope.ServingAuthority.BundleVersion = "routes-normalized.p8.r0"
 	envelope.AllowDegradedPrevious = false
-	if err := validateCandidateEnvelope(envelope.GroupID, envelope, now); err == nil {
-		t.Fatal("normalized serving authority without degraded recovery authorization was accepted")
-	}
+	testkit.Require(t, validateCandidateEnvelope(envelope.GroupID, envelope, now) != nil, "normalized serving authority without degraded recovery authorization was accepted")
 }
 
 func TestCandidateImporterBindsCrossRecoveryWitnessToExactGuardianCurrent(t *testing.T) {
@@ -673,9 +607,7 @@ func TestCandidateImporterBindsCrossRecoveryWitnessToExactGuardianCurrent(t *tes
 		BundleVersion: "edgegroupbundle-front.p26135.r503", WorkerSlot: envelope.CurrentWorkerSlot,
 		WorkerSourceSHA: strings.Repeat("b", 40), WorkerImageDigest: "sha256:" + strings.Repeat("c", 64),
 	}
-	if err := validateCandidateEnvelope(envelope.GroupID, envelope, now); err != nil {
-		t.Fatalf("cross-recovery candidate envelope was rejected: %v", err)
-	}
+	testkit.NoErr(t, validateCandidateEnvelope(envelope.GroupID, envelope, now), "cross-recovery candidate envelope was rejected")
 	current := releaseguardian.CurrentAuthority{
 		APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.CurrentAuthorityKind, GroupID: envelope.GroupID,
 		CurrentRecordDigest: envelope.ServingAuthority.CurrentRecordDigest, CurrentWorkerSlot: envelope.ServingAuthority.WorkerSlot,
@@ -683,12 +615,8 @@ func TestCandidateImporterBindsCrossRecoveryWitnessToExactGuardianCurrent(t *tes
 		CurrentWorkerSourceSHA: envelope.ServingAuthority.WorkerSourceSHA, CurrentWorkerImageDigest: envelope.ServingAuthority.WorkerImageDigest,
 		AuthorityEpoch: envelope.ServingAuthority.AuthorityEpoch,
 	}
-	if err := validateCandidateServingAuthorityBinding(envelope, current, "current-authority", "78363034"); err != nil {
-		t.Fatalf("exact Guardian CurrentAuthority binding was rejected: %v", err)
-	}
-	if err := validateCandidateServingAuthorityBinding(envelope, current, "current-authority", "78363035"); err == nil {
-		t.Fatal("cross-recovery candidate accepted a stale Guardian resource version")
-	}
+	testkit.NoErr(t, validateCandidateServingAuthorityBinding(envelope, current, "current-authority", "78363034"), "exact Guardian CurrentAuthority binding was rejected")
+	testkit.Require(t, validateCandidateServingAuthorityBinding(envelope, current, "current-authority", "78363035") != nil, "cross-recovery candidate accepted a stale Guardian resource version")
 }
 
 func TestCandidateImporterAcceptsSameFrontGenerationAfterSignedBundleRepublish(t *testing.T) {
@@ -722,16 +650,10 @@ func TestCandidateImporterAcceptsSameFrontGenerationAfterSignedBundleRepublish(t
 		CurrentWorkerSlot: envelope.ServingAuthority.WorkerSlot, CurrentWorkerSourceSHA: envelope.ServingAuthority.WorkerSourceSHA,
 		CurrentWorkerImageDigest: envelope.ServingAuthority.WorkerImageDigest,
 	}
-	if err := validateCandidateEnvelope(envelope.GroupID, envelope, now); err != nil {
-		t.Fatalf("republished candidate envelope was rejected: %v", err)
-	}
-	if err := validateCandidateServingAuthorityBinding(envelope, current, "current-authority", "78994090"); err != nil {
-		t.Fatalf("same-front-generation bundle republish was rejected: %v", err)
-	}
+	testkit.NoErr(t, validateCandidateEnvelope(envelope.GroupID, envelope, now), "republished candidate envelope was rejected")
+	testkit.NoErr(t, validateCandidateServingAuthorityBinding(envelope, current, "current-authority", "78994090"), "same-front-generation bundle republish was rejected")
 	envelope.ServingAuthority.WorkerSourceSHA = strings.Repeat("d", 40)
-	if err := validateCandidateServingAuthorityBinding(envelope, current, "current-authority", "78994090"); err == nil {
-		t.Fatal("same-front-generation code drift was accepted")
-	}
+	testkit.Require(t, validateCandidateServingAuthorityBinding(envelope, current, "current-authority", "78994090") != nil, "same-front-generation code drift was accepted")
 }
 
 func TestCandidateImporterAcceptsTheSharedEdgeControlRecordIdentity(t *testing.T) {
@@ -744,9 +666,7 @@ func TestCandidateImporterAcceptsTheSharedEdgeControlRecordIdentity(t *testing.T
 		HealthContractDigest: envelope.Record.HealthContractDigest, IssuedAt: envelope.Record.IssuedAt,
 		KeyID: envelope.Record.KeyID, Signature: envelope.Record.Signature,
 	}).Seal()
-	if err != nil || producer.RecordDigest != envelope.Record.RecordDigest || envelope.Record.Validate() != nil {
-		t.Fatalf("Guardian diverged from the Edge Control record identity: producer=%+v consumer=%+v err=%v", producer, envelope.Record, err)
-	}
+	testkit.Requiref(t, !(err != nil || producer.RecordDigest != envelope.Record.RecordDigest || envelope.Record.Validate() != nil), "Guardian diverged from the Edge Control record identity: producer=%+v consumer=%+v err=%v", producer, envelope.Record, err)
 }
 
 func TestCandidateImporterMigratesLoadedPointerToSignedBundleIdentity(t *testing.T) {

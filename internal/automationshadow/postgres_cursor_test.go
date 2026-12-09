@@ -159,9 +159,7 @@ func TestPostgresShadowCursorRestrictedAndFenced(t *testing.T) {
 	if progress, err := scheduler.ReadProgress(ctx); err != nil || progress.Completed != 1 || progress.Failed != 0 || progress.LastSuccessful.IsZero() {
 		t.Fatalf("worker did not record its completed pass: %+v, %v", progress, err)
 	}
-	if err := old.recordPass(ctx, true); err == nil {
-		t.Fatal("previous session recorded a pass after losing its leadership")
-	}
+	testkit.Require(t, old.recordPass(ctx, true) != nil, "previous session recorded a pass after losing its leadership")
 	exec("UPDATE public.fugue_meta SET value = 'api' WHERE key = 'automation-shadow/owner/v1'")
 	acquired, err = scheduler.WithLeadership(ctx, func(PostgresShadowSession) error {
 		t.Error("worker ran after ownership rolled back")

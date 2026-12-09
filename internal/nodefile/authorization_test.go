@@ -58,9 +58,7 @@ func TestAuthorizeExactLiveContainerAndMount(t *testing.T) {
 			a := Authorizer{Node: "node", Authority: f, ReservedTopDirs: []string{".fugue"}, clock: func() time.Time { return now }}
 			scenario.change(f, &request, &now)
 			bound, err := a.Authorize(t.Context(), []byte("synthetic credential"), request)
-			if f.lookups != scenario.lookups || (err == nil) != scenario.want || scenario.want && bound != f.grant || !scenario.want && (!errors.Is(err, ErrUnauthorized) || bound != (Binding{})) {
-				t.Fatalf("authorization differs from expected outcome, lookups=%d error=%v", f.lookups, err)
-			}
+			testkit.Requiref(t, !(f.lookups != scenario.lookups || (err == nil) != scenario.want || scenario.want && bound != f.grant || !scenario.want && (!errors.Is(err, ErrUnauthorized) || bound != (Binding{}))), "authorization differs from expected outcome, lookups=%d error=%v", f.lookups, err)
 		})
 	}
 }

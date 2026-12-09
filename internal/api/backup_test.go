@@ -137,9 +137,7 @@ func TestBackupPolicyIDRequiresAuthorizationAndCannotOverwriteExistingPolicy(t *
 		"id":      victimPolicy.ID,
 		"enabled": false,
 	})
-	if recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "id is read-only") {
-		t.Fatalf("expected policy id in PATCH body to be rejected, code=%d body=%s", recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, !(recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "id is read-only")), "expected policy id in PATCH body to be rejected, code=%d body=%s", recorder.Code, recorder.Body.String())
 	attackerAfter, err := fixture.stateStore.GetBackupPolicy(attackerPolicy.ID, fixture.attacker.ID, false)
 	mustNoErr(t, err)
 	testkit.Requiref(t, attackerAfter.Enabled, "attacker policy was disabled despite rejected PATCH: %+v", attackerAfter)
@@ -390,9 +388,7 @@ func TestTenantCannotReadOrTriggerPlatformBackupResources(t *testing.T) {
 		{path: "/v1/backups/restore-runs", key: "runs", id: platformRestoreRun.ID},
 	} {
 		recorder := mustJSONRequest(t, fixture.server, http.MethodGet, listing.path, fixture.attackerKey, nil, http.StatusOK)
-		if strings.Contains(recorder.Body.String(), listing.id) {
-			t.Fatalf("platform resource %q leaked through %s response=%s", listing.id, listing.path, recorder.Body.String())
-		}
+		testkit.Requiref(t, !strings.Contains(recorder.Body.String(), listing.id), "platform resource %q leaked through %s response=%s", listing.id, listing.path, recorder.Body.String())
 	}
 }
 
@@ -450,16 +446,10 @@ func TestAppBackupStatusReportsDisabledByDefault(t *testing.T) {
 		testkit.Requiref(t, foundPostgres, "expected app backup status to include the managed postgres backing service")
 	}
 	for _, leaked := range []string{"must-not-leak-api-key", "must-not-leak-db-password", "must-not-leak-postgres-password"} {
-		if strings.Contains(recorder.Body.String(), leaked) {
-			t.Fatalf("app backup status leaked %q: %s", leaked, recorder.Body.String())
-		}
+		testkit.Requiref(t, !strings.Contains(recorder.Body.String(), leaked), "app backup status leaked %q: %s", leaked, recorder.Body.String())
 	}
-	if len(response.Policies) != 0 {
-		t.Fatalf("expected no app backup policies by default, got %+v", response.Policies)
-	}
-	if len(response.Posture) != 2 {
-		t.Fatalf("expected database and storage posture, got %+v", response.Posture)
-	}
+	testkit.Requiref(t, len(response.Policies) == 0, "expected no app backup policies by default, got %+v", response.Policies)
+	testkit.Requiref(t, len(response.Posture) == 2, "expected database and storage posture, got %+v", response.Posture)
 	for _, posture := range response.Posture {
 		if posture.Status != "disabled" {
 			t.Fatalf("expected app backup target %s to be disabled by default, got %+v", posture.Target.Type, posture)
@@ -480,9 +470,7 @@ func TestBackupPolicyFromRequestValidatesSchedule(t *testing.T) {
 			Target:   model.BackupTarget{Type: model.BackupTargetAppDatabase},
 			Schedule: schedule,
 		}, nil)
-		if ok || recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "invalid backup schedule") {
-			t.Fatalf("expected schedule %q to return a descriptive 400, code=%d body=%s", schedule, recorder.Code, recorder.Body.String())
-		}
+		testkit.Requiref(t, !(ok || recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "invalid backup schedule")), "expected schedule %q to return a descriptive 400, code=%d body=%s", schedule, recorder.Code, recorder.Body.String())
 	}
 
 	recorder := httptest.NewRecorder()
@@ -490,9 +478,7 @@ func TestBackupPolicyFromRequestValidatesSchedule(t *testing.T) {
 		Target:   model.BackupTarget{Type: model.BackupTargetAppDatabase},
 		Schedule: "0 */6 * * *",
 	}, nil)
-	if !ok || policy.Schedule != "0 */6 * * *" {
-		t.Fatalf("expected documented six-hour schedule to be accepted, policy=%+v body=%s", policy, recorder.Body.String())
-	}
+	testkit.Requiref(t, !(!ok || policy.Schedule != "0 */6 * * *"), "expected documented six-hour schedule to be accepted, policy=%+v body=%s", policy, recorder.Body.String())
 }
 
 func TestBackupPolicyFromRequestValidatesSnapshotEngine(t *testing.T) {
@@ -511,24 +497,18 @@ func TestBackupPolicyFromRequestValidatesSnapshotEngine(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			recorder := httptest.NewRecorder()
 			_, ok := server.backupPolicyFromRequest(recorder, principal, tc.req, nil)
-			if ok || recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), tc.want) {
-				t.Fatalf("expected descriptive 400 containing %q, ok=%v code=%d body=%s", tc.want, ok, recorder.Code, recorder.Body.String())
-			}
+			testkit.Requiref(t, !(ok || recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), tc.want)), "expected descriptive 400 containing %q, ok=%v code=%d body=%s", tc.want, ok, recorder.Code, recorder.Body.String())
 		})
 	}
 	recorder := httptest.NewRecorder()
 	policy, ok := server.backupPolicyFromRequest(recorder, principal, backupPolicyRequest{Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}, Engine: model.BackupEngineLonghornSnapshot}, nil)
-	if !ok || policy.Engine != model.BackupEngineLonghornSnapshot || !policy.RemoteSnapshotRequired {
-		t.Fatalf("expected Longhorn control-plane policy, ok=%v policy=%+v body=%s", ok, policy, recorder.Body.String())
-	}
+	testkit.Requiref(t, !(!ok || policy.Engine != model.BackupEngineLonghornSnapshot || !policy.RemoteSnapshotRequired), "expected Longhorn control-plane policy, ok=%v policy=%+v body=%s", ok, policy, recorder.Body.String())
 
 	recorder = httptest.NewRecorder()
 	policy, ok = server.backupPolicyFromRequest(recorder, principal, backupPolicyRequest{
 		Target: model.BackupTarget{Type: model.BackupTargetAppDatabase}, Engine: model.BackupEngineLonghornSnapshot,
 	}, nil)
-	if !ok || policy.Engine != model.BackupEngineLonghornSnapshot || !policy.RemoteSnapshotRequired || !policy.Target.RemoteSnapshotRequired {
-		t.Fatalf("expected Longhorn policy to require remote snapshot, ok=%v policy=%+v body=%s", ok, policy, recorder.Body.String())
-	}
+	testkit.Requiref(t, !(!ok || policy.Engine != model.BackupEngineLonghornSnapshot || !policy.RemoteSnapshotRequired || !policy.Target.RemoteSnapshotRequired), "expected Longhorn policy to require remote snapshot, ok=%v policy=%+v body=%s", ok, policy, recorder.Body.String())
 }
 
 func TestTenantBackupAllowsRuntimeAlreadyReferencedByAuthorizedApp(t *testing.T) {
@@ -572,9 +552,7 @@ func TestTenantBackupAllowsRuntimeAlreadyReferencedByAuthorizedApp(t *testing.T)
 
 	recorder := httptest.NewRecorder()
 	target, ok := resolveAppBackupTarget(recorder, app, model.BackupTarget{Type: model.BackupTargetAppDatabase})
-	if !ok {
-		t.Fatalf("resolve app backup target: code=%d body=%s", recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, ok, "resolve app backup target: code=%d body=%s", recorder.Code, recorder.Body.String())
 	testkit.Requiref(t, target.RuntimeID == databaseRuntime.ID, "expected database runtime %q, got %+v", databaseRuntime.ID, target)
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/backups/policies", apiKey, map[string]any{
@@ -618,9 +596,7 @@ func TestTenantBackupAllowsRuntimeAlreadyReferencedByAuthorizedApp(t *testing.T)
 			"runtime_id": appRuntime.ID,
 		},
 	})
-	if recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), "backup_target_runtime_mismatch") || strings.Contains(recorder.Body.String(), "does not belong to tenant") {
-		t.Fatalf("expected stale generic policy target to return a precise conflict, code=%d body=%s", recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, !(recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), "backup_target_runtime_mismatch") || strings.Contains(recorder.Body.String(), "does not belong to tenant")), "expected stale generic policy target to return a precise conflict, code=%d body=%s", recorder.Code, recorder.Body.String())
 	adminServer := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})
 	recorder = performJSONRequest(t, adminServer, http.MethodPost, "/v1/backups/policies", "bootstrap-secret", map[string]any{
 		"name":       "admin-stale-runtime-policy",
@@ -635,9 +611,7 @@ func TestTenantBackupAllowsRuntimeAlreadyReferencedByAuthorizedApp(t *testing.T)
 			"runtime_id": appRuntime.ID,
 		},
 	})
-	if recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), "backup_target_runtime_mismatch") {
-		t.Fatalf("expected platform admin stale runtime to return the same precise conflict, code=%d body=%s", recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, !(recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), "backup_target_runtime_mismatch")), "expected platform admin stale runtime to return the same precise conflict, code=%d body=%s", recorder.Code, recorder.Body.String())
 	recorder = performJSONRequest(t, adminServer, http.MethodPost, "/v1/backups/policies", "bootstrap-secret", map[string]any{
 		"name":       "admin-current-placement-policy",
 		"tenant_id":  appTenant.ID,
@@ -1043,9 +1017,7 @@ func TestAppBackupRunRejectsPolicyForAnotherAppOrTenant(t *testing.T) {
 		recorder := performJSONRequest(t, fixture.server, http.MethodPost, "/v1/apps/"+fixture.attackerApp.ID+"/backups/runs", fixture.attackerKey, map[string]any{
 			"policy_id": policyID,
 		})
-		if recorder.Code != http.StatusForbidden && recorder.Code != http.StatusNotFound {
-			t.Fatalf("expected app route to reject policy %q, code=%d body=%s", policyID, recorder.Code, recorder.Body.String())
-		}
+		testkit.Requiref(t, !(recorder.Code != http.StatusForbidden && recorder.Code != http.StatusNotFound), "expected app route to reject policy %q, code=%d body=%s", policyID, recorder.Code, recorder.Body.String())
 	}
 	runs, err := fixture.stateStore.ListBackupRuns(store.BackupRunFilter{PlatformAdmin: true})
 	mustNoErr(t, err)
@@ -1599,9 +1571,7 @@ func TestControlPlaneBackupRunCreatesRestorePlan(t *testing.T) {
 	mustDecodeJSON(t, planRecorder, &planResponse)
 	testkit.Requiref(t, !(planResponse.Plan.ArtifactID != artifact.ID || planResponse.Plan.Target.Type != model.BackupTargetControlPlaneDatabase), "unexpected control-plane restore plan: %+v", planResponse.Plan)
 	testkit.Requiref(t, planResponse.Plan.Mode == model.BackupRestoreModeOfflineControlPlane, "expected offline control-plane restore mode, got %+v", planResponse.Plan)
-	if len(planResponse.Plan.Phases) == 0 || planResponse.Plan.Phases[0].Name != "download-artifact" {
-		t.Fatalf("expected offline restore phases, got %+v", planResponse.Plan.Phases)
-	}
+	testkit.Requiref(t, !(len(planResponse.Plan.Phases) == 0 || planResponse.Plan.Phases[0].Name != "download-artifact"), "expected offline restore phases, got %+v", planResponse.Plan.Phases)
 }
 
 func TestAdminBackupRunUsesDefaultControlPlanePolicy(t *testing.T) {
@@ -1775,9 +1745,7 @@ func TestAppDatabaseBackupRunCreatesCloneRestorePlan(t *testing.T) {
 	mustDecodeJSON(t, planRecorder, &planResponse)
 	testkit.Requiref(t, !(planResponse.Plan.TenantID != tenant.ID || planResponse.Plan.AppID != app.ID), "expected tenant-scoped app restore plan, got %+v", planResponse.Plan)
 	testkit.Requiref(t, !(planResponse.Plan.Mode != model.BackupRestoreModeClone || planResponse.Plan.Target.Type != model.BackupTargetAppDatabase), "expected app database clone restore plan, got %+v", planResponse.Plan)
-	if len(planResponse.Plan.Phases) == 0 || planResponse.Plan.Phases[0].Name != "provision-clone" {
-		t.Fatalf("expected clone restore phases, got %+v", planResponse.Plan.Phases)
-	}
+	testkit.Requiref(t, !(len(planResponse.Plan.Phases) == 0 || planResponse.Plan.Phases[0].Name != "provision-clone"), "expected clone restore phases, got %+v", planResponse.Plan.Phases)
 }
 
 func TestPersistentStorageBackupWorkerArchivesMountedRoot(t *testing.T) {
@@ -1850,9 +1818,7 @@ func TestPersistentStorageBackupWorkerArchivesMountedRoot(t *testing.T) {
 	artifact := artifacts[0]
 	testkit.Requiref(t, !(artifact.Kind != model.BackupArtifactKindFileArchive || artifact.Target.Type != model.BackupTargetPersistentStorage), "unexpected persistent storage artifact: %+v", artifact)
 	testkit.Requiref(t, !(artifact.Manifest.Metadata["restore_target"] != "new-pvc" || artifact.Manifest.Metadata["cutover"] != "normal-deploy-operation"), "expected storage restore metadata, got %+v", artifact.Manifest.Metadata)
-	if len(artifact.Manifest.Files) == 0 {
-		t.Fatalf("expected manifest files, got %+v", artifact.Manifest)
-	}
+	testkit.Requiref(t, len(artifact.Manifest.Files) != 0, "expected manifest files, got %+v", artifact.Manifest)
 	if _, ok := stored[artifact.ObjectKey]; !ok {
 		t.Fatalf("expected archive object %q in fake s3 keys=%v", artifact.ObjectKey, stored)
 	}
@@ -1963,9 +1929,7 @@ func TestReplaceRestoreRunQueuesProtectiveBackup(t *testing.T) {
 		Run model.BackupRestoreRun `json:"run"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if len(response.Run.Phases) == 0 || !strings.Contains(response.Run.Phases[0].Message, "queued protective backup run") {
-		t.Fatalf("expected protective backup phase, got %+v", response.Run.Phases)
-	}
+	testkit.Requiref(t, !(len(response.Run.Phases) == 0 || !strings.Contains(response.Run.Phases[0].Message, "queued protective backup run")), "expected protective backup phase, got %+v", response.Run.Phases)
 	runs, err := stateStore.ListBackupRuns(store.BackupRunFilter{PlatformAdmin: true})
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(len(runs) != 1 || runs[0].Trigger != "pre-restore-protective"), "expected protective backup run, got %+v", runs)

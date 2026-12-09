@@ -264,9 +264,7 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 			})
 			testkit.Checkf(t, !(duplicate || duplicateErr != nil), "a worker bypassed the active cleanup lock: %v %v", duplicate, duplicateErr)
 			items, err := restricted.ListBackupArtifactCleanupCandidates(BackupArtifactCleanupFilter{Before: now.Add(-time.Hour), Limit: 10})
-			if err != nil || len(items) != 1 || items[0].ID != artifact.ID {
-				t.Fatalf("unexpected artifact cleanup candidates: %d %v", len(items), err)
-			}
+			testkit.Requiref(t, !(err != nil || len(items) != 1 || items[0].ID != artifact.ID), "unexpected artifact cleanup candidates: %d %v", len(items), err)
 			resolved, err := restricted.BackendForArtifactCleanup(ctx, items[0])
 			testkit.Requiref(t, !(err != nil || resolved.ID != backend.ID || resolved.Credentials.SecretAccessKey != "test-secret"), "eligible artifact did not get its scoped backend: %v", err)
 			if err := restricted.RecordBackupArtifactPhysicalCleanupFailure(artifact.ID, now, "provider unavailable"); err != nil {
@@ -296,9 +294,7 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 	}
 	scheduled := model.BackupRun{PolicyID: policy.ID, Trigger: model.BackupRunTriggerScheduled, Target: policy.Target}
 	job, err := restricted.CreateScheduledBackupRun(scheduled)
-	if err != nil || job.Status != model.BackupRunStatusPending || job.BackendID != backend.ID {
-		t.Fatalf("worker could not enqueue the due policy: %s %v", job.Status, err)
-	}
+	testkit.Requiref(t, !(err != nil || job.Status != model.BackupRunStatusPending || job.BackendID != backend.ID), "worker could not enqueue the due policy: %s %v", job.Status, err)
 	if _, err := restricted.CreateScheduledBackupRun(scheduled); !errors.Is(err, ErrConflict) {
 		t.Fatalf("a second scheduler repeated the same schedule: %v", err)
 	}
@@ -314,9 +310,7 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 	retryAt := time.Now().Add(-time.Second)
 	retry := model.BackupRun{PolicyID: policy.ID, Trigger: model.BackupRunTriggerRetry, Target: policy.Target, NextRetryAt: &retryAt}
 	queuedRetry, err := restricted.CreateBackupRetryRun(retry, job.ID)
-	if err != nil || queuedRetry.RetryCount != 1 || queuedRetry.Attempt != 2 {
-		t.Fatalf("worker could not publish a durable retry: %s %v", queuedRetry.Status, err)
-	}
+	testkit.Requiref(t, !(err != nil || queuedRetry.RetryCount != 1 || queuedRetry.Attempt != 2), "worker could not publish a durable retry: %s %v", queuedRetry.Status, err)
 	if _, err := restricted.CreateBackupRetryRun(retry, job.ID); !errors.Is(err, ErrConflict) {
 		t.Fatalf("a second scheduler repeated the same retry: %v", err)
 	}
@@ -548,9 +542,7 @@ func checkRestrictedBackupMaintenanceQueue(t *testing.T, s *Store, worker *backu
 		}
 		for i, id := range artifactIDs {
 			artifact, err := s.GetBackupArtifact(id, "", true)
-			if err != nil || (artifact.Status == model.BackupArtifactStatusExpired) != (i == 1 || i == 2) {
-				t.Fatalf("worker failed to preserve eligibility for artifact %d: %v, %v", i, artifact.Status, err)
-			}
+			testkit.Requiref(t, !(err != nil || (artifact.Status == model.BackupArtifactStatusExpired) != (i == 1 || i == 2)), "worker failed to preserve eligibility for artifact %d: %v, %v", i, artifact.Status, err)
 		}
 		before := time.Now().Add(-2 * time.Hour)
 		if _, err := s.db.ExecContext(ctx, `UPDATE fugue_backup_artifacts SET deleted_at=$1 WHERE id IN ($2,$3)`, before, artifactIDs[1], artifactIDs[2]); err != nil {

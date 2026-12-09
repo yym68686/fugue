@@ -15,9 +15,7 @@ import (
 func TestFaultEventsRetainRealtimeAddressesAndReportLoss(t *testing.T) {
 	raw := "  123/456  1790000000.123456789:  7f000010  402010\n\n123/456 1790000000.223456789: 7f000020 402020\nPERF_RECORD_LOST lost 12\nmalformed record\n"
 	events, lost, invalid, cut := parseFaultEvents([]byte(raw))
-	if len(events) != 2 || lost != 1 || invalid != 1 || cut {
-		t.Fatalf("lost or malformed evidence hidden: %d %d %d %v", len(events), lost, invalid, cut)
-	}
+	testkit.Requiref(t, !(len(events) != 2 || lost != 1 || invalid != 1 || cut), "lost or malformed evidence hidden: %d %d %d %v", len(events), lost, invalid, cut)
 	e := events[0]
 	testkit.Requiref(t, !(e.PID != 123 || e.TID != 456 || e.address != 0x7f000010 || e.Address != "0x7f000010" || e.IP != "0x402010" || !e.At.Equal(time.Unix(1790000000, 123456789))), "incorrect fault identity/address/time: %+v", e)
 	events, _, invalid, cut = parseFaultEvents([]byte(strings.Repeat("123/456 1790000000.123456789: 7f000010 402010\n", 8193)))

@@ -66,9 +66,7 @@ func TestGetSourceUploadReturnsMetadataAndReferences(t *testing.T) {
 	}
 	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
 	testkit.Requiref(t, response.SourceUpload.Upload.ID == upload.ID, "expected upload id %q, got %q", upload.ID, response.SourceUpload.Upload.ID)
-	if len(response.SourceUpload.References) != 1 {
-		t.Fatalf("expected 1 upload reference, got %+v", response.SourceUpload.References)
-	}
+	testkit.Requiref(t, len(response.SourceUpload.References) == 1, "expected 1 upload reference, got %+v", response.SourceUpload.References)
 	if response.SourceUpload.References[0].OperationID != op.ID {
 		t.Fatalf("expected operation id %q, got %q", op.ID, response.SourceUpload.References[0].OperationID)
 	}

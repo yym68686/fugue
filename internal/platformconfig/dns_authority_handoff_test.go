@@ -46,9 +46,7 @@ func TestDNSAuthorityHandoffPreservesWholeNodeAnswerBehavior(t *testing.T) {
 	req := celldns.TransitionRequest(t)
 	compiled := celldns.Compile(t, req)
 	testkit.NoErr(t, platformconfig.ValidateDNSAuthorityHandoff(req.PreviousTrafficPublication.DNS, compiled.DNSArtifact, "dns-a"))
-	if err := platformconfig.ValidateDNSAuthorityHandoff(req.PreviousTrafficPublication.DNS, compiled.DNSArtifact, "dns-other"); err == nil {
-		t.Fatal("undeclared physical DNS node accepted")
-	}
+	testkit.Require(t, platformconfig.ValidateDNSAuthorityHandoff(req.PreviousTrafficPublication.DNS, compiled.DNSArtifact, "dns-other") != nil, "undeclared physical DNS node accepted")
 	for name, change := range map[string]func(*platformconfig.CompileRequest){
 		"ttl": func(r *platformconfig.CompileRequest) { r.Policy.DNSAnswerRules[0].TTLSeconds++ },
 		"nameserver": func(r *platformconfig.CompileRequest) {
@@ -71,9 +69,7 @@ func TestDNSAuthorityHandoffPreservesWholeNodeAnswerBehavior(t *testing.T) {
 			r := celldns.TransitionRequest(t)
 			change(&r)
 			c := celldns.Compile(t, r)
-			if err := platformconfig.ValidateDNSAuthorityHandoff(r.PreviousTrafficPublication.DNS, c.DNSArtifact, "dns-a"); err == nil {
-				t.Fatal("changed node DNS behavior authorized handoff")
-			}
+			testkit.Require(t, platformconfig.ValidateDNSAuthorityHandoff(r.PreviousTrafficPublication.DNS, c.DNSArtifact, "dns-a") != nil, "changed node DNS behavior authorized handoff")
 		})
 	}
 }
@@ -92,9 +88,7 @@ func TestDNSAuthorityHandoffsCheckEveryNode(t *testing.T) {
 			t.Fatalf("nodes %q: batch = %v; sequential = %v", nodes, got, want)
 		}
 	}
-	if err := platformconfig.ValidateDNSAuthorityHandoffs(previous, next, nil); err == nil {
-		t.Fatal("batch without physical membership was accepted")
-	}
+	testkit.Require(t, platformconfig.ValidateDNSAuthorityHandoffs(previous, next, nil) != nil, "batch without physical membership was accepted")
 }
 
 func BenchmarkDNSAuthorityHandoffs(b *testing.B) {

@@ -40,23 +40,13 @@ func TestRecoveryAuthorityHeartbeatBuildsSignedDirectory(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer token")
 	rec := httptest.NewRecorder()
 	authority.Handler().ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("heartbeat returned %d: %s", rec.Code, rec.Body.String())
-	}
+	testkit.Requiref(t, rec.Code == http.StatusOK, "heartbeat returned %d: %s", rec.Code, rec.Body.String())
 
 	var resp HeartbeatResponse
-	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
-		t.Fatalf("decode heartbeat response: %v", err)
-	}
-	if err := VerifyPeerDirectory(resp.Directory, "signing-key", "key-1", now); err != nil {
-		t.Fatalf("verify directory: %v", err)
-	}
-	if err := VerifyGenerationManifest(resp.Generation, "signing-key", "key-1", now); err != nil {
-		t.Fatalf("verify generation: %v", err)
-	}
-	if len(resp.Directory.Nodes) != 1 {
-		t.Fatalf("expected one node, got %#v", resp.Directory.Nodes)
-	}
+	testkit.NoErr(t, json.Unmarshal(rec.Body.Bytes(), &resp), "decode heartbeat response")
+	testkit.NoErr(t, VerifyPeerDirectory(resp.Directory, "signing-key", "key-1", now), "verify directory")
+	testkit.NoErr(t, VerifyGenerationManifest(resp.Generation, "signing-key", "key-1", now), "verify generation")
+	testkit.Requiref(t, len(resp.Directory.Nodes) == 1, "expected one node, got %#v", resp.Directory.Nodes)
 	node := resp.Directory.Nodes[0]
 	testkit.Requiref(t, !(node.NodeID != "node-a" || node.Status != NodeStatusHealthy || len(node.Roles) != 2), "unexpected node entry: %#v", node)
 }
@@ -93,13 +83,9 @@ func TestRecoveryAuthorityResetRejoinReturnsAuthKey(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer token")
 	rec := httptest.NewRecorder()
 	authority.Handler().ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("rejoin returned %d: %s", rec.Code, rec.Body.String())
-	}
+	testkit.Requiref(t, rec.Code == http.StatusOK, "rejoin returned %d: %s", rec.Code, rec.Body.String())
 	var resp RejoinResponse
-	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
-		t.Fatalf("decode rejoin response: %v", err)
-	}
+	testkit.NoErr(t, json.Unmarshal(rec.Body.Bytes(), &resp), "decode rejoin response")
 	testkit.Requiref(t, resp.AuthKey == "tskey-auth-redacted", "expected rejoin auth key")
 	testkit.Requiref(t, resp.Generation.RejoinRequired, "expected rejoin required")
 }

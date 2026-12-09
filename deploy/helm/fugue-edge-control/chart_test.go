@@ -66,9 +66,7 @@ func TestEnabledBoundaryIsHardenedAndNonAuthoritative(t *testing.T) {
 		pod.SecurityContext.SeccompProfile == nil || pod.SecurityContext.SeccompProfile.Type != corev1.SeccompProfileTypeRuntimeDefault {
 		t.Fatalf("unsafe Pod security context: %+v", pod.SecurityContext)
 	}
-	if len(pod.Containers) != 1 {
-		t.Fatalf("containers = %d, want 1", len(pod.Containers))
-	}
+	testkit.Requiref(t, len(pod.Containers) == 1, "containers = %d, want 1", len(pod.Containers))
 	container := pod.Containers[0]
 	testkit.Requiref(t, !(container.Name != "edge-control" || container.Image != "registry.example.test/fugue/edge-control@"+testDigest ||
 		container.ImagePullPolicy != corev1.PullIfNotPresent || len(container.EnvFrom) != 0 || len(container.VolumeMounts) != 0), "unexpected container identity/capability: %+v", container)
@@ -110,9 +108,7 @@ func TestEnabledBoundaryIsHardenedAndNonAuthoritative(t *testing.T) {
 
 	var service corev1.Service
 	decodeTyped(t, objectByKind(t, objects, "Service"), &service)
-	if service.Spec.Type != corev1.ServiceTypeClusterIP || len(service.Spec.Ports) != 1 || service.Spec.Ports[0].Port != 8092 {
-		t.Fatalf("service escaped cluster-local boundary: %+v", service.Spec)
-	}
+	testkit.Requiref(t, !(service.Spec.Type != corev1.ServiceTypeClusterIP || len(service.Spec.Ports) != 1 || service.Spec.Ports[0].Port != 8092), "service escaped cluster-local boundary: %+v", service.Spec)
 	var pdb policyv1.PodDisruptionBudget
 	decodeTyped(t, objectByKind(t, objects, "PodDisruptionBudget"), &pdb)
 	if pdb.Spec.MaxUnavailable == nil || pdb.Spec.MaxUnavailable.IntValue() != 1 || pdb.Spec.MinAvailable != nil {
@@ -120,10 +116,8 @@ func TestEnabledBoundaryIsHardenedAndNonAuthoritative(t *testing.T) {
 	}
 	var networkPolicy networkingv1.NetworkPolicy
 	decodeTyped(t, objectByKind(t, objects, "NetworkPolicy"), &networkPolicy)
-	if !reflect.DeepEqual(networkPolicy.Spec.PolicyTypes, []networkingv1.PolicyType{networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress}) ||
-		len(networkPolicy.Spec.Egress) != 0 || len(networkPolicy.Spec.Ingress) != 1 {
-		t.Fatalf("network policy is not default-deny egress/restricted ingress: %+v", networkPolicy.Spec)
-	}
+	testkit.Requiref(t, !(!reflect.DeepEqual(networkPolicy.Spec.PolicyTypes, []networkingv1.PolicyType{networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress}) ||
+		len(networkPolicy.Spec.Egress) != 0 || len(networkPolicy.Spec.Ingress) != 1), "network policy is not default-deny egress/restricted ingress: %+v", networkPolicy.Spec)
 	peer := networkPolicy.Spec.Ingress[0].From
 	if len(peer) != 1 || peer[0].NamespaceSelector == nil || peer[0].PodSelector == nil ||
 		peer[0].PodSelector.MatchLabels["fugue.io/edge-control-client"] != "true" {
@@ -154,9 +148,7 @@ func TestEnabledChartRejectsMutableOrAmbiguousValues(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			args := append(enabledArgs(), test.args...)
 			output, err := render(t, args...)
-			if err == nil || !strings.Contains(string(output), test.want) {
-				t.Fatalf("render error=%v output=%q, want %q", err, output, test.want)
-			}
+			testkit.Requiref(t, !(err == nil || !strings.Contains(string(output), test.want)), "render error=%v output=%q, want %q", err, output, test.want)
 		})
 	}
 }

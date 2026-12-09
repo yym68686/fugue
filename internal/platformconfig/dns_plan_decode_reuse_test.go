@@ -57,8 +57,6 @@ func BenchmarkDNSCellPlanOrdinaryDecode(b *testing.B) {
 func TestDNSCellPlanRejectsUnencodableWholeContent(t *testing.T) {
 	for _, invalid := range []any{func() {}, make(chan int)} {
 		artifact := model.PlatformArtifact{Content: map[string]any{"policy": map[string]any{}, "unrelated": invalid}}
-		if err := ValidateDNSCellPlan(artifact); err == nil {
-			t.Fatal("unencodable content was ignored")
-		}
+		testkit.Require(t, ValidateDNSCellPlan(artifact) != nil, "unencodable content was ignored")
 	}
 }

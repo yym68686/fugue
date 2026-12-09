@@ -105,9 +105,7 @@ func TestDownloadDataBlobMultipartResume(t *testing.T) {
 	mustNoErr(t, client.downloadDataBlobMultipart(blobServer.URL, targetPath, expectedSHA, int64(len(content)), true, true, 3, 5, nil))
 	restored, err := os.ReadFile(targetPath)
 	mustNoErr(t, err)
-	if string(restored) != string(content) {
-		t.Fatalf("unexpected restored content %q", string(restored))
-	}
+	testkit.Requiref(t, string(restored) == string(content), "unexpected restored content %q", string(restored))
 	testkit.Requiref(t, requestedRanges["bytes=0-4"] == 0, "expected completed first part to be skipped, got ranges %+v", requestedRanges)
 	testkit.Requiref(t, len(requestedRanges) == 5, "expected five missing ranges, got %+v", requestedRanges)
 	testkit.Requiref(t, apiAttempts == 0, "expected API client to be skipped, got %d attempts", apiAttempts)
@@ -356,12 +354,8 @@ func TestManifestDiffTransferStateAndProgressRenderer(t *testing.T) {
 	progress := newDataProgressRenderer(&out, true, "Upload", 10)
 	progress.advance(5)
 	progress.advance(5)
-	if !strings.Contains(out.String(), "Upload") {
-		t.Fatalf("expected progress output, got %q", out.String())
-	}
-	if !strings.Contains(out.String(), "ETA") || !strings.Contains(out.String(), "█") {
-		t.Fatalf("expected progress bar with ETA, got %q", out.String())
-	}
+	testkit.Requiref(t, strings.Contains(out.String(), "Upload"), "expected progress output, got %q", out.String())
+	testkit.Requiref(t, !(!strings.Contains(out.String(), "ETA") || !strings.Contains(out.String(), "█")), "expected progress bar with ETA, got %q", out.String())
 	payload := []byte("progress-hash")
 	source := filepath.Join(root, "source.bin")
 	mustNoErr(t, os.WriteFile(source, payload, 0o600))
@@ -370,9 +364,7 @@ func TestManifestDiffTransferStateAndProgressRenderer(t *testing.T) {
 		progressed += delta
 	})
 	mustNoErr(t, err)
-	if progressed != int64(len(payload)) {
-		t.Fatalf("expected hash progress %d, got %d", len(payload), progressed)
-	}
+	testkit.Requiref(t, progressed == int64(len(payload)), "expected hash progress %d, got %d", len(payload), progressed)
 	testkit.Requiref(t, gotDigest == testCLIDigest(string(payload)), "unexpected digest %s", gotDigest)
 }
 
@@ -480,9 +472,7 @@ func TestUploadDataPlanBlobsContinuesAfterTransientCheckpointFailure(t *testing.
 	mu.Unlock()
 	testkit.Requiref(t, gotPuts == 1, "expected upload to complete, got puts=%d", gotPuts)
 	testkit.Requiref(t, gotCheckpoints == dataControlPlaneTransferMaxAttempts, "expected checkpoint retries, got %d", gotCheckpoints)
-	if !strings.Contains(stderr.String(), "checkpoint sync was delayed") {
-		t.Fatalf("expected checkpoint warning, got %q", stderr.String())
-	}
+	testkit.Requiref(t, strings.Contains(stderr.String(), "checkpoint sync was delayed"), "expected checkpoint warning, got %q", stderr.String())
 }
 
 func TestPutDataBlobRetriesTransientObjectFailure(t *testing.T) {
@@ -512,17 +502,13 @@ func TestPutDataBlobRetriesTransientObjectFailure(t *testing.T) {
 	client, err := NewClient(server.URL, "token")
 	mustNoErr(t, err)
 	var progressed int64
-	if err := client.PutDataBlobWithProgress(server.URL+"/upload/blob", source, func(delta int64) {
+	testkit.NoErr(t, client.PutDataBlobWithProgress(server.URL+"/upload/blob", source, func(delta int64) {
 		progressed += delta
-	}); err != nil {
-		t.Fatalf("put blob: %v", err)
-	}
+	}), "put blob")
 	mu.Lock()
 	defer mu.Unlock()
 	testkit.Requiref(t, attempts == 2, "expected retry, got %d attempts", attempts)
-	if progressed != int64(len(payload)) {
-		t.Fatalf("expected progress %d, got %d", len(payload), progressed)
-	}
+	testkit.Requiref(t, progressed == int64(len(payload)), "expected progress %d, got %d", len(payload), progressed)
 }
 
 func TestCheckpointDataTransferRetriesTransientReadFailure(t *testing.T) {
@@ -636,14 +622,12 @@ func TestDataControlPlanePlainStatusErrorsAreTransient(t *testing.T) {
 func TestUpdateDataTransferStateMergesConcurrentBlobUpdates(t *testing.T) {
 	root := t.TempDir()
 	transferID := "data_transfer_concurrent"
-	if err := saveDataTransferState(root, dataTransferState{
+	testkit.NoErr(t, saveDataTransferState(root, dataTransferState{
 		TransferID:     transferID,
 		Direction:      model.DataTransferDirectionUpload,
 		WorkspaceID:    "data_ws_123",
 		ManifestDigest: "manifest",
-	}); err != nil {
-		t.Fatalf("seed transfer state: %v", err)
-	}
+	}), "seed transfer state")
 
 	const blobCount = 16
 	var wg sync.WaitGroup
@@ -686,9 +670,7 @@ func TestUpdateDataTransferStateMergesConcurrentBlobUpdates(t *testing.T) {
 	state, ok, err := loadDataTransferState(root, transferID)
 	mustNoErr(t, err)
 	testkit.Require(t, ok, "transfer state missing")
-	if len(state.Blobs) != blobCount {
-		t.Fatalf("expected %d blobs, got %d: %+v", blobCount, len(state.Blobs), state.Blobs)
-	}
+	testkit.Requiref(t, len(state.Blobs) == blobCount, "expected %d blobs, got %d: %+v", blobCount, len(state.Blobs), state.Blobs)
 	for _, blob := range state.Blobs {
 		testkit.Requiref(t, !(len(blob.Parts) != 1 || !blob.Parts[0].Completed || strings.TrimSpace(blob.Parts[0].ETag) == ""), "blob was not fully persisted: %+v", blob)
 	}

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -19,9 +20,7 @@ func TestHealthOnlyReportsVerifiedOwnership(t *testing.T) {
 		t.Helper()
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
-		if w.Code != status || w.Body.String() != body {
-			t.Fatalf("%s returned %d %q; want %d %q", path, w.Code, w.Body.String(), status, body)
-		}
+		testkit.Requiref(t, !(w.Code != status || w.Body.String() != body), "%s returned %d %q; want %d %q", path, w.Code, w.Body.String(), status, body)
 	}
 	request("/healthz", 200, "ok\n")
 	request("/readyz", 200, "ok\n")

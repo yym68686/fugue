@@ -48,9 +48,7 @@ func TestRecoveryPreservesFailedClusterExpansionAndPVCRequests(t *testing.T) {
 		{[]string{"20Gi", "", ""}, "20Gi"},
 	} {
 		got, err := maximumRecoveryStorageSize(tc.values...)
-		if err != nil || got != tc.want {
-			t.Fatalf("%v: %q %v", tc.values, got, err)
-		}
+		testkit.Requiref(t, !(err != nil || got != tc.want), "%v: %q %v", tc.values, got, err)
 	}
 	for _, bad := range []string{"0", "-1Gi", "garbage"} {
 		if _, err := maximumRecoveryStorageSize("20Gi", bad); err == nil {

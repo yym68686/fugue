@@ -176,9 +176,7 @@ func TestCompileIsDeterministicAndCarriesLineage(t *testing.T) {
 	testkit.Requiref(t, !(first.Lineage.IntentDigest == "" || first.Lineage.PolicyDigest == "" || first.Lineage.CompilerVersion == ""), "lineage is incomplete: %+v", first.Lineage)
 	testkit.Requiref(t, !(first.Lineage.IntentGeneration != request.Intent.Generation || first.Lineage.PolicyGeneration != request.Policy.Generation), "lineage generation binding is incomplete: %+v", first.Lineage)
 	testkit.Requiref(t, first.RouteArtifact.Metadata["intent_digest"] == first.Lineage.IntentDigest, "route artifact did not retain intent lineage: %+v", first.RouteArtifact.Metadata)
-	if len(first.ReleaseSet.Dependencies) != 2 || first.ReleaseSet.Dependencies[0].Relation != "requires" {
-		t.Fatalf("release set dependency graph is incomplete: %+v", first.ReleaseSet.Dependencies)
-	}
+	testkit.Requiref(t, !(len(first.ReleaseSet.Dependencies) != 2 || first.ReleaseSet.Dependencies[0].Relation != "requires"), "release set dependency graph is incomplete: %+v", first.ReleaseSet.Dependencies)
 	testkit.Requiref(t, strings.HasPrefix(first.ReleaseSet.Generation, "release-"), "unexpected release set generation: %s", first.ReleaseSet.Generation)
 }
 
@@ -240,9 +238,7 @@ func TestImportEnvironmentAcceptsLegacyEnvelopesAndPreservesRouteState(t *testin
 		"FUGUE_DNS_STATIC_RECORDS_JSON": `{"records":[{"name":"Active.Example.","type":"A","values":["203.0.113.10"],"ttl":60}]}`,
 	}, "env-envelope-1")
 	mustNoErr(t, err)
-	if len(result.Intent.Routes) != 2 || len(result.Intent.DNS) != 1 {
-		t.Fatalf("legacy envelope records were lost: %+v", result.Intent)
-	}
+	testkit.Requiref(t, !(len(result.Intent.Routes) != 2 || len(result.Intent.DNS) != 1), "legacy envelope records were lost: %+v", result.Intent)
 	testkit.Requiref(t, !(!result.Intent.Routes[0].Enabled || result.Intent.Routes[1].Enabled || result.Intent.Routes[1].EdgeGroupID != "edge-group-country-us"), "legacy route state was not preserved: %+v", result.Intent.Routes)
 }
 

@@ -280,14 +280,10 @@ func TestLostImageRepairWaitsForVerifiedSource(t *testing.T) {
 			}
 			tasks, err := stateStore.ListNodeUpdateTasks("", true, "", "")
 			mustNoErr(t, err)
-			if len(tasks) != 0 {
-				t.Fatalf("lost image without a source created %d node tasks across reconciliation passes", len(tasks))
-			}
+			testkit.Requiref(t, len(tasks) == 0, "lost image without a source created %d node tasks across reconciliation passes", len(tasks))
 			replicationTasks, err := stateStore.ListImageReplicationTasks(model.ImageReplicationTaskFilter{ImageID: image.ID, PlatformAdmin: true})
 			mustNoErr(t, err)
-			if len(replicationTasks) != 0 {
-				t.Fatalf("lost image without a source created %d replication tasks", len(replicationTasks))
-			}
+			testkit.Requiref(t, len(replicationTasks) == 0, "lost image without a source created %d replication tasks", len(replicationTasks))
 
 			now := time.Now().UTC()
 			lease := now.Add(time.Hour)

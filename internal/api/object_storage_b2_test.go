@@ -88,9 +88,7 @@ func TestObjectStoreBackblazeConfigurationAndProvisioning(t *testing.T) {
 	}
 	create := map[string]string{"project_id": project.ID, "name": "example", "provider": model.DataBackendProviderBackblazeB2}
 	rec := performJSONRequest(t, srv, http.MethodPost, "/v1/object-stores", tenantKey, create)
-	if rec.Code != 200 {
-		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
-	}
+	testkit.Requiref(t, rec.Code == 200, "create: %d %s", rec.Code, rec.Body.String())
 	var out struct{ Store model.ObjectStore }
 	mustDecodeJSON(t, rec, &out)
 	testkit.Requiref(t, !(out.Store.Status != "active" || out.Store.BucketID != "bucket001" || out.Store.Endpoint != endpoint || out.Store.Region != "us-west-004"), "wrong B2 store: %+v", out.Store)

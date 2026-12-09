@@ -88,12 +88,8 @@ func TestConvertCorePodAndNodeToControllerTypes(t *testing.T) {
 
 	gotPod := convertCorePodToControllerPod(pod)
 	testkit.Requiref(t, !(gotPod.Metadata.Name != "web-0" || gotPod.Spec.NodeName != "worker-1" || gotPod.ObservedUID != "pod-uid-1"), "unexpected controller pod conversion: %+v", gotPod)
-	if len(gotPod.Spec.Volumes) != 1 || gotPod.Spec.Volumes[0].PersistentVolumeClaim == nil || gotPod.Spec.Volumes[0].PersistentVolumeClaim.ClaimName != "web-data" {
-		t.Fatalf("unexpected pod volumes: %+v", gotPod.Spec.Volumes)
-	}
-	if gotPod.Spec.Containers[0].Resources.Requests["memory"] != "128Mi" || gotPod.Spec.InitContainers[0].RestartPolicy == nil || *gotPod.Spec.InitContainers[0].RestartPolicy != "Always" {
-		t.Fatalf("unexpected pod container specs: %+v", gotPod.Spec)
-	}
+	testkit.Requiref(t, !(len(gotPod.Spec.Volumes) != 1 || gotPod.Spec.Volumes[0].PersistentVolumeClaim == nil || gotPod.Spec.Volumes[0].PersistentVolumeClaim.ClaimName != "web-data"), "unexpected pod volumes: %+v", gotPod.Spec.Volumes)
+	testkit.Requiref(t, !(gotPod.Spec.Containers[0].Resources.Requests["memory"] != "128Mi" || gotPod.Spec.InitContainers[0].RestartPolicy == nil || *gotPod.Spec.InitContainers[0].RestartPolicy != "Always"), "unexpected pod container specs: %+v", gotPod.Spec)
 	if gotPod.ObservedResizeState == nil || gotPod.ObservedResizeState.Metadata.Namespace != "fg-tenant-a" || len(gotPod.ObservedResizeState.Status.ContainerStatuses) != 1 {
 		t.Fatalf("unexpected pod resize state: %+v", gotPod.ObservedResizeState)
 	}
@@ -203,15 +199,11 @@ func TestConvertAppsDeploymentAndReplicaSetToControllerTypes(t *testing.T) {
 	}
 	testkit.Requiref(t, !(gotDep.Spec.Strategy.RollingUpdate.MaxUnavailable != float64(0) || gotDep.Spec.Strategy.RollingUpdate.MaxSurge != "25%"), "unexpected rolling update bounds: %+v", gotDep.Spec.Strategy.RollingUpdate)
 	testkit.Requiref(t, !(gotDep.Spec.Template.Spec.ShareProcessNamespace == nil || !*gotDep.Spec.Template.Spec.ShareProcessNamespace), "expected shareProcessNamespace=true")
-	if len(gotDep.Spec.Template.Spec.Containers) != 1 || len(gotDep.Spec.Template.Spec.Containers[0].Lifecycle) == 0 {
-		t.Fatalf("expected lifecycle preserved: %+v", gotDep.Spec.Template.Spec.Containers)
-	}
+	testkit.Requiref(t, !(len(gotDep.Spec.Template.Spec.Containers) != 1 || len(gotDep.Spec.Template.Spec.Containers[0].Lifecycle) == 0), "expected lifecycle preserved: %+v", gotDep.Spec.Template.Spec.Containers)
 	if len(gotDep.Spec.Template.Spec.Containers[0].Env) != 1 || len(gotDep.Spec.Template.Spec.Containers[0].Env[0].ValueFrom) == 0 {
 		t.Fatalf("expected env valueFrom preserved: %+v", gotDep.Spec.Template.Spec.Containers[0].Env)
 	}
-	if gotDep.Status.ReadyReplicas != 2 || len(gotDep.Status.Conditions) != 1 || gotDep.Status.Conditions[0].Type != "Available" {
-		t.Fatalf("unexpected deployment status: %+v", gotDep.Status)
-	}
+	testkit.Requiref(t, !(gotDep.Status.ReadyReplicas != 2 || len(gotDep.Status.Conditions) != 1 || gotDep.Status.Conditions[0].Type != "Available"), "unexpected deployment status: %+v", gotDep.Status)
 
 	rs := &appsv1.ReplicaSet{
 		ObjectMeta: metav1.ObjectMeta{
@@ -267,9 +259,7 @@ func TestConvertDiscoveryEndpointSliceToControllerEndpointSlice(t *testing.T) {
 	}
 	out := convertDiscoveryEndpointSliceToControllerEndpointSlice(in)
 	testkit.Requiref(t, !(out.Metadata.Name != "svc-demo-abcde" || out.Metadata.Labels[discoveryv1.LabelServiceName] != "svc-demo"), "unexpected metadata: %+v", out.Metadata)
-	if len(out.Endpoints) != 1 || len(out.Endpoints[0].Addresses) != 1 || out.Endpoints[0].Addresses[0] != "10.0.0.12" {
-		t.Fatalf("unexpected endpoints: %+v", out.Endpoints)
-	}
+	testkit.Requiref(t, !(len(out.Endpoints) != 1 || len(out.Endpoints[0].Addresses) != 1 || out.Endpoints[0].Addresses[0] != "10.0.0.12"), "unexpected endpoints: %+v", out.Endpoints)
 	if out.Endpoints[0].Conditions.Ready == nil || !*out.Endpoints[0].Conditions.Ready ||
 		out.Endpoints[0].Conditions.Serving == nil || !*out.Endpoints[0].Conditions.Serving ||
 		out.Endpoints[0].Conditions.Terminating == nil || *out.Endpoints[0].Conditions.Terminating {

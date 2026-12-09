@@ -29,13 +29,9 @@ func TestAuthorizationScopeAndMetrics(t *testing.T) {
 		t.Fatalf("expected authenticated defaults: %q, %q, %v", edge, group, err)
 	}
 	group = " GROUP-ONE "
-	if err := scope.Constrain(&edge, &group); err != nil {
-		t.Fatalf("expected same group to be accepted: %v", err)
-	}
+	testkit.NoErr(t, scope.Constrain(&edge, &group), "expected same group to be accepted")
 	group = "group-two"
-	if err := scope.Constrain(&edge, &group); err == nil {
-		t.Fatal("accepted a foreign group")
-	}
+	testkit.Require(t, scope.Constrain(&edge, &group) != nil, "accepted a foreign group")
 	scope, allowed, err = observations.Authenticate("legacy", " legacy ", lookup)
 	testkit.Requiref(t, !(err != nil || !allowed || scope.IsScoped()), "legacy fixture must be accepted without a scope: %+v, %t, %v", scope, allowed, err)
 	for _, token := range []string{"", "unknown"} {

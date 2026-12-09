@@ -230,9 +230,7 @@ func TestListAppDomainsRefreshesStalePendingDomain(t *testing.T) {
 		Domains []model.AppDomain `json:"domains"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if len(response.Domains) != 1 {
-		t.Fatalf("expected one domain, got %+v", response.Domains)
-	}
+	testkit.Requiref(t, len(response.Domains) == 1, "expected one domain, got %+v", response.Domains)
 	domain := response.Domains[0]
 	testkit.Requiref(t, !(domain.Status != model.AppDomainStatusVerified || domain.DNSStatus != model.AppDomainDNSStatusReady || domain.DNSRecordKind != model.AppDomainDNSRecordKindCNAME), "expected stale pending domain to refresh to verified, got %+v", domain)
 	testkit.Requiref(t, !(domain.VerifiedAt == nil || domain.LastMessage != "" || domain.DNSLastMessage != ""), "expected verification metadata to be refreshed, got %+v", domain)
@@ -520,9 +518,7 @@ func TestEdgeTLSAskErrorsMatchJSONContract(t *testing.T) {
 
 func assertHTTPXErrorResponse(t *testing.T, recorder *httptest.ResponseRecorder, status int, message, code, category string) {
 	t.Helper()
-	if recorder.Code != status {
-		t.Fatalf("expected status %d, got %d body=%s", status, recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, recorder.Code == status, "expected status %d, got %d body=%s", status, recorder.Code, recorder.Body.String())
 	if contentType := recorder.Header().Get("Content-Type"); contentType != "application/json" {
 		t.Fatalf("expected application/json response, got %q", contentType)
 	}
@@ -565,9 +561,7 @@ func TestPutAppDomainRejectsPlatformRootForTenantAdmin(t *testing.T) {
 		"hostname": "fugue.pro",
 	})
 	mustStatus(t, recorder, http.StatusBadRequest)
-	if !strings.Contains(recorder.Body.String(), "platform-managed hostnames") {
-		t.Fatalf("expected platform-managed hostname error, got body=%s", recorder.Body.String())
-	}
+	testkit.Requiref(t, strings.Contains(recorder.Body.String(), "platform-managed hostnames"), "expected platform-managed hostname error, got body=%s", recorder.Body.String())
 	if _, err := s.GetAppDomain("fugue.pro"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("expected platform root to remain unclaimed, got %v", err)
 	}

@@ -79,16 +79,12 @@ func TestDNSDecisionsBackendBindingAndNoPublicationSubstitution(t *testing.T) {
 		json.NewEncoder(writer).Encode(snapshot)
 	}
 	quality, err := server.capturePhysicalQuality(context.Background(), "target.example.test", "streaming", edgeQualityRankScope{}, fixture.claims.NodeID, edgequality.DefaultNetworkPolicy())
-	if err != nil || !slices.Contains(quality.Snapshot.Blockers, "actual_dns_receipt_not_retained") || slices.Contains(quality.Snapshot.Blockers, "actual_dns_backend_unavailable") {
-		t.Fatal("empty real journal mislabeled as backend outage", quality.Snapshot.Blockers, err)
-	}
+	testkit.Require(t, !(err != nil || !slices.Contains(quality.Snapshot.Blockers, "actual_dns_receipt_not_retained") || slices.Contains(quality.Snapshot.Blockers, "actual_dns_backend_unavailable")), "empty real journal mislabeled as backend outage", quality.Snapshot.Blockers, err)
 	fixture.proxyHandler = func(writer http.ResponseWriter, request *http.Request) {
 		writer.WriteHeader(http.StatusServiceUnavailable)
 	}
 	quality, err = server.capturePhysicalQuality(context.Background(), "target.example.test", "streaming", edgeQualityRankScope{}, fixture.claims.NodeID, edgequality.DefaultNetworkPolicy())
-	if err != nil || !slices.Contains(quality.Snapshot.Blockers, "actual_dns_backend_unavailable") || slices.Contains(quality.Snapshot.Blockers, "actual_dns_receipt_not_retained") {
-		t.Fatal("backend outage mislabeled as empty journal", quality.Snapshot.Blockers, err)
-	}
+	testkit.Require(t, !(err != nil || !slices.Contains(quality.Snapshot.Blockers, "actual_dns_backend_unavailable") || slices.Contains(quality.Snapshot.Blockers, "actual_dns_receipt_not_retained")), "backend outage mislabeled as empty journal", quality.Snapshot.Blockers, err)
 	fixture.proxyHandler = func(writer http.ResponseWriter, request *http.Request) {
 		json.NewEncoder(writer).Encode(snapshot)
 	}

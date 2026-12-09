@@ -21,9 +21,7 @@ func TestHealthBudgetIsBoundedAndCoveredByReleasePlan(t *testing.T) {
 	mustNoErr(t, err)
 	for _, seconds := range []int{-1, 1, 119, 301, 1000000} {
 		registry.Components[0].Workload.HealthTimeoutSeconds = seconds
-		if err := registry.Validate(); err == nil {
-			t.Fatalf("unbounded or shortened health budget accepted: %d", seconds)
-		}
+		testkit.Requiref(t, registry.Validate() != nil, "unbounded or shortened health budget accepted: %d", seconds)
 	}
 	registry.Components[0].Workload.HealthTimeoutSeconds = 240
 	raw, err := CanonicalJSON(registry)

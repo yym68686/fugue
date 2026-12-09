@@ -108,9 +108,7 @@ func TestBusinessRouteDraftIgnoresUnreferencedTrafficReleaseFacts(t *testing.T) 
 	apps := map[string]model.App{"app-a": {ID: "app-a", TenantID: "tenant-a", Spec: model.AppSpec{Replicas: 1, RuntimeID: "runtime-a", Ports: []int{80}}}}
 	result, err := projectBusinessRouteDraft(snapshot, apps, apps, nil, nil, []model.AppTrafficPolicy{traffic}, []model.AppRelease{release}, nil, nil, nil)
 	mustNoErr(t, err)
-	if len(result.RuntimeSnapshot.Releases) != 0 || len(result.Policy.TrafficConstraints) != 0 {
-		t.Fatalf("unreferenced release facts entered route graph: releases=%+v policy=%+v", result.RuntimeSnapshot.Releases, result.Policy.TrafficConstraints)
-	}
+	testkit.Requiref(t, !(len(result.RuntimeSnapshot.Releases) != 0 || len(result.Policy.TrafficConstraints) != 0), "unreferenced release facts entered route graph: releases=%+v policy=%+v", result.RuntimeSnapshot.Releases, result.Policy.TrafficConstraints)
 }
 
 func TestBusinessRouteDraftRetainsEvidenceTimeAndDesiredIntent(t *testing.T) {

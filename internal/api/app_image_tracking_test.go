@@ -64,9 +64,7 @@ func TestGetAppImageTrackingHistoryReturnsRecordedChecks(t *testing.T) {
 	if response.Tracking == nil || response.Tracking.ID != tracking.ID {
 		t.Fatalf("expected tracking in history response, got %+v", response.Tracking)
 	}
-	if len(response.Checks) != 1 || response.Checks[0].ID != recorded.ID {
-		t.Fatalf("expected recorded check, got %+v", response.Checks)
-	}
+	testkit.Requiref(t, !(len(response.Checks) != 1 || response.Checks[0].ID != recorded.ID), "expected recorded check, got %+v", response.Checks)
 }
 
 func TestGetAppImageTrackingDiagnosisResolvesRemoteDigest(t *testing.T) {

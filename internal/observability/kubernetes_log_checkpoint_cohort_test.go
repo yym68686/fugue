@@ -50,9 +50,7 @@ func TestScopedLogCohortOnlyWithdrawsNamedNamespacesOnItsNode(t *testing.T) {
 		ReceiverName: "receiver", ReceiverUID: "receiver-uid", Seed: strings.Repeat("a", 64), Scope: "fg-a,fg-b"}
 	c.cohorts = map[string]logCheckpointCohort{"node": cohort}
 	targets, inv, ok := c.kubernetesLogTargets(t.Context(), "")
-	if !ok || inv.matchedPods != 2 || len(targets) != 2 || targets[0].pod.Name != "newns" || targets[1].pod.Name != "remote" {
-		t.Fatalf("scoped delegation lost unrelated coverage or selected both sides: targets=%d inventory=%+v complete=%t", len(targets), inv, ok)
-	}
+	testkit.Requiref(t, !(!ok || inv.matchedPods != 2 || len(targets) != 2 || targets[0].pod.Name != "newns" || targets[1].pod.Name != "remote"), "scoped delegation lost unrelated coverage or selected both sides: targets=%d inventory=%+v complete=%t", len(targets), inv, ok)
 	checkpoint := logCheckpointState{Version: 2, Sources: map[string]logCheckpointPosition{}, Cohorts: c.cohorts}
 	testkit.Require(t, !checkpoint.validCohortFormat(), "scoped ownership was hidden in a v2 checkpoint")
 	checkpoint.Version = 3
@@ -95,18 +93,14 @@ func TestCohortActivationFencesBeforeGrantAndResumesPartialCommit(t *testing.T) 
 	if _, allowed, err := receiver.acquire(ctx, now); err != nil || allowed {
 		t.Fatalf("only prepared receiver may not collect: allowed=%t err=%v", allowed, err)
 	}
-	if err := predecessor.restoreToLease(ctx, now); err == nil {
-		t.Fatal("legacy restoration bypassed the cohort fence")
-	}
+	testkit.Require(t, predecessor.restoreToLease(ctx, now) != nil, "legacy restoration bypassed the cohort fence")
 	parentRaw, err := predecessor.readDiskCheckpoint(parent.lease.Annotations[logCheckpointPointerAnnotation])
 	testkit.Requiref(t, !(err != nil || !strings.HasPrefix(string(parentRaw), `{"v":2,`)), "predecessor can be read by a version-1 collector: %v", err)
 	// A newly started predecessor can already resume unrelated cohorts.
 	p := checkpointStore(t, parent)
 	p.directory = predecessor.directory
 	got, allowed, err := p.acquire(ctx, now)
-	if err != nil || !allowed || got.Cohorts[binding.NodeName].ReceiverUID != uid {
-		t.Fatalf("predecessor cannot resume its remaining selection: %+v allowed=%t err=%v", got.Cohorts, allowed, err)
-	}
+	testkit.Requiref(t, !(err != nil || !allowed || got.Cohorts[binding.NodeName].ReceiverUID != uid), "predecessor cannot resume its remaining selection: %+v allowed=%t err=%v", got.Cohorts, allowed, err)
 	if err := p.save(ctx, oldState, now, false); !errors.Is(err, errLogCheckpointOwnership) {
 		t.Fatalf("a regular save can remove the exclusion: %v", err)
 	}
@@ -195,9 +189,7 @@ func TestCohortCancelFencesAnUngrantedReceiverBeforeReinstatingParent(t *testing
 		receiverAPI.lease.Annotations[logCheckpointSeedOriginAnnotation] != "" {
 		t.Fatal("a release without knowledge of the cancellation marker can still consume the seed")
 	}
-	if err := activate(); err == nil {
-		t.Fatal("exact activation can re-enable a cancelled receiver")
-	}
+	testkit.Require(t, activate() != nil, "exact activation can re-enable a cancelled receiver")
 	parent.updateErr = nil
 	mustNoErr(t, cancel())
 	after := parent.lease.ResourceVersion
@@ -278,12 +270,8 @@ func TestRemoteCohortRequiresPreparedReceiptAndExclusiveWithdrawal(t *testing.T)
 	mustNoErr(t, grant())
 	other := b
 	other.ResourceVersion += "-stale"
-	if err := receiver.grantRemoteCohort(ctx, &sourceView, nodes, uid, other); err == nil {
-		t.Fatal("accepted a different binding as a readback of the active grant")
-	}
-	if err := receiverView.cancelCohort(ctx, predecessor, uid, b, true); err == nil {
-		t.Fatal("cancel accepted after a receiver acquired and advanced its cursor")
-	}
+	testkit.Require(t, receiver.grantRemoteCohort(ctx, &sourceView, nodes, uid, other) != nil, "accepted a different binding as a readback of the active grant")
+	testkit.Require(t, receiverView.cancelCohort(ctx, predecessor, uid, b, true) != nil, "cancel accepted after a receiver acquired and advanced its cursor")
 }
 
 func TestRemoteCohortCancellationRecoversAfterSourceCASWithoutReceiverDisk(t *testing.T) {
@@ -315,9 +303,7 @@ func TestRemoteCohortCancellationRecoversAfterSourceCASWithoutReceiverDisk(t *te
 	}
 	testkit.Require(t, !(receiverAPI.lease.Annotations[logCheckpointCohortCancelled] == "" ||
 		parentAPI.lease.Annotations[cohortLeaseKey(b.NodeName)] == ""), "partial cancellation did not fence receiver before restoring source")
-	if err := receiver.grantRemoteCohort(ctx, &sourceView, nodes, uid, b); err == nil {
-		t.Fatal("cancelled receiver could still race a grant")
-	}
+	testkit.Require(t, receiver.grantRemoteCohort(ctx, &sourceView, nodes, uid, b) != nil, "cancelled receiver could still race a grant")
 	parentAPI.updateErr = nil
 	mustNoErr(t, cancel())
 	restored, err := source.readCommittedCheckpoint(parentAPI.lease)
@@ -361,7 +347,5 @@ func TestDelegatedNodeDoesNotEnterPredecessorLogInventory(t *testing.T) {
 	})
 	c.cohorts = map[string]logCheckpointCohort{delegated.Spec.NodeName: {NodeName: delegated.Spec.NodeName}}
 	targets, inventory, complete := c.kubernetesLogTargets(t.Context(), "")
-	if !complete || inventory.matchedPods != 1 || len(targets) != 1 || targets[0].pod.Name != remaining.Name {
-		t.Fatalf("predecessor selected a delegated current or previous stream: count=%d complete=%t", len(targets), complete)
-	}
+	testkit.Requiref(t, !(!complete || inventory.matchedPods != 1 || len(targets) != 1 || targets[0].pod.Name != remaining.Name), "predecessor selected a delegated current or previous stream: count=%d complete=%t", len(targets), complete)
 }

@@ -118,9 +118,7 @@ func TestProcessFaultWindowExcludesReusedAndRegressedCounters(t *testing.T) {
 		Processes []processDelta `json:"top_process_cpu"`
 	}
 	testkit.NoErr(t, json.Unmarshal(report.Evidence[len(report.Evidence)-1].Data, &result))
-	if len(result.Processes) != 1 || result.Processes[0].PID != 1 || result.Processes[0].MinorFaults != 50 || result.Processes[0].MajorFaults != 3 {
-		t.Fatalf("invalid process fault deltas: %+v", result.Processes)
-	}
+	testkit.Requiref(t, !(len(result.Processes) != 1 || result.Processes[0].PID != 1 || result.Processes[0].MinorFaults != 50 || result.Processes[0].MajorFaults != 3), "invalid process fault deltas: %+v", result.Processes)
 }
 
 func TestAnnotationProjectionIsExplicitAndExcludesCredentials(t *testing.T) {

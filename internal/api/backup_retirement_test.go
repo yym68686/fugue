@@ -87,9 +87,7 @@ func TestRecoveredBackupRetirementAPI(t *testing.T) {
 		}
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, request)
-		if rec.Code != status {
-			t.Fatalf("expected %d, got %d %s", status, rec.Code, rec.Body.String())
-		}
+		testkit.Requiref(t, rec.Code == status, "expected %d, got %d %s", status, rec.Code, rec.Body.String())
 		if status == http.StatusUnauthorized {
 			return model.RecoveredBackupRetirement{}
 		}

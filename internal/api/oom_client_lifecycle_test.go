@@ -115,9 +115,7 @@ func TestOOMScanReusesNamespaceConnectionsAndClosesEachPass(t *testing.T) {
 				cancel = stop
 				server.applyOOMRightSizingOnce(ctx)
 				stop()
-				if len(transports) > 2*pass {
-					t.Fatalf("created %d independent transports after %d passes; want at most one per namespace per pass", len(transports), pass)
-				}
+				testkit.Requiref(t, len(transports) <= 2*pass, "created %d independent transports after %d passes; want at most one per namespace per pass", len(transports), pass)
 				deadline := time.Now().Add(2 * time.Second)
 				for {
 					mu.Lock()
@@ -140,12 +138,8 @@ func TestOOMScanReusesNamespaceConnectionsAndClosesEachPass(t *testing.T) {
 			if cancelDuringScan {
 				testkit.Requiref(t, requestCount == 3, "canceled scan made %d requests; want 3", requestCount)
 			} else {
-				if createdConnections != 4 || len(transports) != 4 {
-					t.Fatalf("two passes used %d connections / %d transports; want 4", createdConnections, len(transports))
-				}
-				if len(requests) != 20 {
-					t.Fatalf("observed %d distinct app selectors; want 20", len(requests))
-				}
+				testkit.Requiref(t, !(createdConnections != 4 || len(transports) != 4), "two passes used %d connections / %d transports; want 4", createdConnections, len(transports))
+				testkit.Requiref(t, len(requests) == 20, "observed %d distinct app selectors; want 20", len(requests))
 				for key, count := range requests {
 					testkit.Requiref(t, count == 2, "%s was queried %d times; want once per pass", key, count)
 				}

@@ -123,15 +123,11 @@ func TestPlatformConsumerHeartbeatAuditKeyringIsDedicatedRotatableAndRevocable(t
 	rotatedAudit := platformConsumerHeartbeatAuditKeyringFromEnv()
 	testkit.Requiref(t, !(rotatedAudit.PrimaryKeyID != "heartbeat-audit:component-key-v2" ||
 		rotatedAudit.PreviousKeyID != "heartbeat-audit:component-key-v1"), "rotated heartbeat audit keyring has wrong key ids: %+v", rotatedAudit)
-	if err := platformsafety.VerifyTamperEvidentAuditEvent(event, rotatedAudit); err != nil {
-		t.Fatalf("rotation overlap must verify an audit event signed by the previous key: %v", err)
-	}
+	testkit.NoErr(t, platformsafety.VerifyTamperEvidentAuditEvent(event, rotatedAudit), "rotation overlap must verify an audit event signed by the previous key")
 
 	t.Setenv("FUGUE_PLATFORM_COMPONENT_IDENTITY_REVOKED_KEY_IDS", "component-key-v1")
 	revokedAudit := platformConsumerHeartbeatAuditKeyringFromEnv()
-	if err := platformsafety.VerifyTamperEvidentAuditEvent(event, revokedAudit); err == nil {
-		t.Fatal("revoked previous component identity key must not verify heartbeat audit events")
-	}
+	testkit.Require(t, platformsafety.VerifyTamperEvidentAuditEvent(event, revokedAudit) != nil, "revoked previous component identity key must not verify heartbeat audit events")
 }
 
 func TestPlatformConsumerHeartbeatAuditKeyringDoesNotFallBackToBundleKey(t *testing.T) {

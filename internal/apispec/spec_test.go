@@ -33,9 +33,7 @@ func TestRequestExplainContractCoversAllResponseFields(t *testing.T) {
 	testkit.NoErr(t, err)
 	var value any
 	testkit.NoErr(t, json.Unmarshal(encoded, &value))
-	if err := schema.VisitJSON(value); err != nil {
-		t.Fatalf("actual request explain response violates OpenAPI: %v", err)
-	}
+	testkit.NoErr(t, schema.VisitJSON(value), "actual request explain response violates OpenAPI")
 }
 
 func TestNodeUpdateTaskCreationDeclaresInputAdmissionConflict(t *testing.T) {
@@ -59,9 +57,7 @@ func TestAdminCompilerInputUnavailableProofHasErrorOnlyResponse(t *testing.T) {
 	if err := schema.VisitJSON(map[string]any{"error": "compiler input dependency proof unavailable"}); err != nil {
 		t.Fatal("actual unavailable response violates contract", err)
 	}
-	if err := schema.VisitJSON(map[string]any{"error": "unavailable", "runtime_snapshot": map[string]any{}}); err == nil {
-		t.Fatal("unavailable response schema permits input disclosure")
-	}
+	testkit.Require(t, schema.VisitJSON(map[string]any{"error": "unavailable", "runtime_snapshot": map[string]any{}}) != nil, "unavailable response schema permits input disclosure")
 }
 
 func TestGeneratedArtifactsAreUpToDate(t *testing.T) {
@@ -83,9 +79,7 @@ func TestEmbeddedSpecIsValid(t *testing.T) {
 	loader := openapi3.NewLoader()
 	doc, err := loader.LoadFromData(YAML())
 	testkit.NoErrf(t, err, "load embedded OpenAPI YAML: %v", err)
-	if err := doc.Validate(context.Background()); err != nil {
-		t.Fatalf("validate embedded OpenAPI YAML: %v", err)
-	}
+	testkit.NoErr(t, doc.Validate(context.Background()), "validate embedded OpenAPI YAML")
 
 	wantRoutes := 0
 	for _, pathItem := range doc.Paths.Map() {

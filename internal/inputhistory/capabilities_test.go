@@ -29,9 +29,7 @@ func TestCapabilityDiagnosticOwnsArgumentsAndDoesNotFallThrough(t *testing.T) {
 			t.Fatal(handled, err)
 		}
 		var report Report
-		if json.Unmarshal(out.Bytes(), &report) != nil || report.Role != role || len(report.ContractSHA256) != 64 || len(report.Capabilities) == 0 {
-			t.Fatal("invalid diagnostic", out.String())
-		}
+		testkit.Require(t, !(json.Unmarshal(out.Bytes(), &report) != nil || report.Role != role || len(report.ContractSHA256) != 64 || len(report.Capabilities) == 0), "invalid diagnostic", out.String())
 		// The caller cannot mutate the process's embedded protocol declaration.
 		original := report.Capabilities[0]
 		report.Capabilities[0] = "changed"

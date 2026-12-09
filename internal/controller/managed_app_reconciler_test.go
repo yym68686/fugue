@@ -1810,14 +1810,10 @@ func TestSelectManagedAppDesiredAppRefreshesStoredBackingServicesDuringBaselineR
 	got, usedStoredBaseline := selectManagedAppDesiredApp(managedSnapshot, stored, false)
 	testkit.Require(t, !usedStoredBaseline, "expected managed snapshot runtime baseline to win when stored app image is missing")
 	testkit.Requiref(t, got.Spec.Image == managedSnapshot.Spec.Image, "expected managed snapshot image %q, got %q", managedSnapshot.Spec.Image, got.Spec.Image)
-	if len(got.BackingServices) != 1 || got.BackingServices[0].Spec.Postgres == nil {
-		t.Fatalf("expected stored backing service to be copied, got %+v", got.BackingServices)
-	}
+	testkit.Requiref(t, !(len(got.BackingServices) != 1 || got.BackingServices[0].Spec.Postgres == nil), "expected stored backing service to be copied, got %+v", got.BackingServices)
 	postgres := got.BackingServices[0].Spec.Postgres
 	testkit.Requiref(t, !(postgres.RuntimeID != "runtime_target" || postgres.FailoverTargetRuntimeID != "" || postgres.Instances != 1 || postgres.PrimaryNodeName != "node-target"), "expected stored finalized postgres spec, got %+v", postgres)
-	if len(got.Bindings) != 1 || got.Bindings[0].Env["DB_HOST"] != "demo-postgres-rw" {
-		t.Fatalf("expected stored service bindings to be copied, got %+v", got.Bindings)
-	}
+	testkit.Requiref(t, !(len(got.Bindings) != 1 || got.Bindings[0].Env["DB_HOST"] != "demo-postgres-rw"), "expected stored service bindings to be copied, got %+v", got.Bindings)
 
 	stored.BackingServices[0].Spec.Postgres.RuntimeID = "changed"
 	stored.Bindings[0].Env["DB_HOST"] = "changed"
@@ -1843,9 +1839,7 @@ func TestComparableManagedAppBackingServicesIgnoreObservedRuntimeStatus(t *testi
 	}}
 
 	comparable := comparableManagedAppBackingServices(services)
-	if len(comparable) != 1 {
-		t.Fatalf("expected one comparable backing service, got %d", len(comparable))
-	}
+	testkit.Requiref(t, len(comparable) == 1, "expected one comparable backing service, got %d", len(comparable))
 	if comparable[0].RuntimeStatus != nil {
 		t.Fatalf("expected observed runtime status excluded from desired-state comparison, got %#v", comparable[0].RuntimeStatus)
 	}
@@ -1899,9 +1893,7 @@ func TestSelectManagedAppDesiredAppKeepsManagedSnapshotBackingServicesDuringActi
 
 	got, usedStoredBaseline := selectManagedAppDesiredApp(managedSnapshot, stored, true)
 	testkit.Require(t, !usedStoredBaseline, "expected active operation to keep managed snapshot")
-	if len(got.BackingServices) != 1 || got.BackingServices[0].Spec.Postgres == nil {
-		t.Fatalf("expected managed snapshot backing service, got %+v", got.BackingServices)
-	}
+	testkit.Requiref(t, !(len(got.BackingServices) != 1 || got.BackingServices[0].Spec.Postgres == nil), "expected managed snapshot backing service, got %+v", got.BackingServices)
 	postgres := got.BackingServices[0].Spec.Postgres
 	testkit.Requiref(t, !(postgres.RuntimeID != "runtime_source" || postgres.FailoverTargetRuntimeID != "runtime_target" || postgres.Instances != 2), "expected active operation postgres spec to be preserved, got %+v", postgres)
 }
@@ -2934,14 +2926,12 @@ func TestValidateManagedAppDeployableImageRejectsPositiveReplicasWithoutImage(t 
 	})
 	testkit.Require(t, err != nil, "expected missing image with positive replicas to be rejected")
 
-	if err := validateManagedAppDeployableImage(model.App{
+	testkit.NoErr(t, validateManagedAppDeployableImage(model.App{
 		ID: "app_disabled",
 		Spec: model.AppSpec{
 			Replicas: 0,
 		},
-	}); err != nil {
-		t.Fatalf("expected disabled app without image to remain valid, got %v", err)
-	}
+	}), "expected disabled app without image to remain valid, got")
 }
 
 func TestApplyManagedAppDesiredStateInjectsWorkloadIdentityOnlyIntoRuntimeObjects(t *testing.T) {

@@ -31,9 +31,7 @@ func TestStaticEdgeCutoverHistoricalQUICFailurePreventsDNSWrites(t *testing.T) {
 			}
 			cli := newCLI(&bytes.Buffer{}, &bytes.Buffer{})
 			err := cli.runStaticEdgeCutoverWithChecks(context.Background(), options, goodCutoverCheck, check, goodCutoverCheck)
-			if err == nil || len(calls) == 0 || calls[len(calls)-1] != 31443 || len(fixture.writes) != 0 {
-				t.Fatalf("cached port lost when current Alt-Svc=%q: err=%v calls=%v writes=%v", advertisement, err, calls, fixture.writes)
-			}
+			testkit.Requiref(t, !(err == nil || len(calls) == 0 || calls[len(calls)-1] != 31443 || len(fixture.writes) != 0), "cached port lost when current Alt-Svc=%q: err=%v calls=%v writes=%v", advertisement, err, calls, fixture.writes)
 		})
 	}
 }

@@ -87,12 +87,8 @@ func TestRemovedLeafDoesNotMakeBusinessRequests(t *testing.T) {
 	err := runWithStreams([]string{"--base-url", srv.URL, "--token", "synthetic-private-token", "env", "ls", "demo", "--json"}, &out, &stderr)
 	testkit.Require(t, ExitCodeForError(err) == ExitCodeUserInput, err)
 	var payload map[string]any
-	if json.Unmarshal(out.Bytes(), &payload) != nil {
-		t.Fatal(out.String())
-	}
-	if !strings.Contains(out.String(), "fugue app env ls") || strings.Contains(out.String(), "synthetic-private-token") {
-		t.Fatal(out.String())
-	}
+	testkit.Require(t, json.Unmarshal(out.Bytes(), &payload) == nil, out.String())
+	testkit.Require(t, !(!strings.Contains(out.String(), "fugue app env ls") || strings.Contains(out.String(), "synthetic-private-token")), out.String())
 }
 
 func TestOverviewRecordsMissingEvidenceAndPolicyRedactsSpec(t *testing.T) {

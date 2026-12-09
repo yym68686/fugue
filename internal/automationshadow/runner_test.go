@@ -76,9 +76,7 @@ func TestReplacementRunnerResumesCommittedCursor(t *testing.T) {
 		testkit.NoErr(t, r.runLeader(runCtx, DefaultInterval))
 	}
 	start(true, func(started time.Time, _ time.Duration, summary RunSummary, err error) {
-		if err != nil || summary.IneligiblePolicies != 1 || f.writes != 1 {
-			t.Fatalf("starting process did not persist progress: summary=%+v writes=%d err=%v", summary, f.writes, err)
-		}
+		testkit.Requiref(t, !(err != nil || summary.IneligiblePolicies != 1 || f.writes != 1), "starting process did not persist progress: summary=%+v writes=%d err=%v", summary, f.writes, err)
 		f.checkpointAt = started
 	})
 	committed := bytes.Clone(f.checkpoint)

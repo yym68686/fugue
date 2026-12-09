@@ -75,9 +75,7 @@ func TestPlanRecoveryRequiresExplicitFailedAtomAndLivePredecessor(t *testing.T) 
 			testkit.Require(t, err == nil, "explicit failed preflight recovery rejected", err)
 			var plan declarativerelease.Plan
 			testkit.NoErr(t, json.Unmarshal(output.Bytes(), &plan))
-			if len(plan.Releases) != 1 || plan.Releases[0].ExpectedPreviousConfigSHA != live || plan.Releases[0].SupersedesFailedConfigSHA != failed || plan.Releases[0].RetrySameLKG {
-				t.Fatalf("recovery binding changed: %+v", plan.Releases)
-			}
+			testkit.Requiref(t, !(len(plan.Releases) != 1 || plan.Releases[0].ExpectedPreviousConfigSHA != live || plan.Releases[0].SupersedesFailedConfigSHA != failed || plan.Releases[0].RetrySameLKG), "recovery binding changed: %+v", plan.Releases)
 		})
 	}
 }

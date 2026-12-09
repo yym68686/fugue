@@ -36,9 +36,7 @@ awk 'BEGIN {
 	})
 	testkit.NoErrf(t, err, "inventory failed: %v\n%s", err, output)
 	lines := strings.Split(strings.TrimSpace(string(output)), "\n")
-	if len(lines) != clusterNodeDiagnosisHotPathLimit {
-		t.Fatalf("got %d rows, want %d", len(lines), clusterNodeDiagnosisHotPathLimit)
-	}
+	testkit.Requiref(t, len(lines) == clusterNodeDiagnosisHotPathLimit, "got %d rows, want %d", len(lines), clusterNodeDiagnosisHotPathLimit)
 	for i, line := range lines {
 		value, path := 50000-i, 50000-i
 		if i == 3 {
@@ -145,9 +143,7 @@ func TestCaptureIsolatesCollectors(t *testing.T) {
 			wantJournal := tt.scope != ScopeDisk
 			wantDisk := tt.scope == ScopeDisk || tt.scope == ScopeAll
 			testkit.Requiref(t, !((len(ev.Journal) > 0) != wantJournal || (len(ev.Filesystems) > 0) != wantDisk || len(ev.HotPaths) != 0), "unexpected evidence: %+v", ev)
-			if (len(ev.Warnings) > 0) != wantDisk || (wantDisk && !strings.Contains(ev.Warnings[0], "bounded hot-path inventory unavailable")) {
-				t.Fatalf("unexpected warnings: %v", ev.Warnings)
-			}
+			testkit.Requiref(t, !((len(ev.Warnings) > 0) != wantDisk || (wantDisk && !strings.Contains(ev.Warnings[0], "bounded hot-path inventory unavailable"))), "unexpected warnings: %v", ev.Warnings)
 		})
 	}
 }

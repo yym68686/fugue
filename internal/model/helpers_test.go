@@ -47,9 +47,7 @@ func TestDNS1035LabelTruncatesWithoutTrailingDash(t *testing.T) {
 	t.Parallel()
 
 	got := DNS1035Label("1-"+strings.Repeat("a", 80), "service")
-	if len(got) > 63 {
-		t.Fatalf("expected DNS-1035 label to be at most 63 chars, got %d", len(got))
-	}
+	testkit.Requiref(t, len(got) <= 63, "expected DNS-1035 label to be at most 63 chars, got %d", len(got))
 	testkit.Requiref(t, got[len(got)-1] != '-', "expected DNS-1035 label not to end with dash, got %q", got)
 	testkit.Requiref(t, got[:8] == "service-", "expected numeric label to use service prefix, got %q", got)
 }

@@ -116,9 +116,7 @@ func TestAdminDNSACMECleanupCommandCanDeleteByNameAndValue(t *testing.T) {
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
 	testkit.Requiref(t, deletedID == "dnsacme_123", "expected cleanup to delete dnsacme_123, got %q", deletedID)
-	if !strings.Contains(stdout.String(), "dnsacme_123") {
-		t.Fatalf("expected deleted challenge table, got %q", stdout.String())
-	}
+	testkit.Requiref(t, strings.Contains(stdout.String(), "dnsacme_123"), "expected deleted challenge table, got %q", stdout.String())
 }
 
 func TestQueryDNSACMETXTUsesTCP(t *testing.T) {

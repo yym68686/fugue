@@ -24,14 +24,10 @@ func TestManagedEdgeEnrollmentPreflightAndCredentialRetry(t *testing.T) {
 	machine, err := s.GetMachineByClusterNodeName(runtime.ClusterNodeName)
 	mustNoErr(t, err)
 	server := NewServer(s, auth.New(s, "bootstrap-fixture"), nil, ServerConfig{})
-	if err := server.validateManagedEdgeEnrollment(machine, "edge-group-missing"); err == nil {
-		t.Fatal("missing authority accepted")
-	}
+	testkit.Require(t, server.validateManagedEdgeEnrollment(machine, "edge-group-missing") != nil, "missing authority accepted")
 	edge, _, err := s.CreateEdgeNodeToken(model.EdgeNode{ID: machine.ClusterNodeName, EdgeGroupID: "edge-group-fixture", WorkloadMode: model.EdgeWorkloadModeStatic, CanaryState: model.EdgeCanaryStateJoined})
 	mustNoErr(t, err)
-	if err := server.validateManagedEdgeEnrollment(machine, edge.EdgeGroupID); err == nil {
-		t.Fatal("missing updater accepted")
-	}
+	testkit.Require(t, server.validateManagedEdgeEnrollment(machine, edge.EdgeGroupID) != nil, "missing updater accepted")
 	updater, _, err := s.EnrollNodeUpdater(secret, runtime.ClusterNodeName, runtime.Endpoint, nil, "node-new", "fixture-fingerprint", "test", "test", []string{model.NodeUpdateTaskTypeRefreshDesiredState})
 	mustNoErr(t, err)
 	updater, err = s.UpdateNodeUpdaterHeartbeat(updater.ID, model.NodeUpdater{Capabilities: []string{model.NodeUpdateTaskTypeRefreshDesiredState}})
@@ -70,9 +66,7 @@ func TestManagedEdgeEnrollmentPreflightAndCredentialRetry(t *testing.T) {
 	mustNoErr(t, err)
 	_, _, err = s.UpdateEdgeHeartbeat(model.EdgeNode{ID: machine.ClusterNodeName, EdgeGroupID: edge.EdgeGroupID, Status: model.EdgeHealthHealthy, Healthy: true})
 	mustNoErr(t, err)
-	if err := server.validateManagedEdgeEnrollment(machine, edge.EdgeGroupID); err == nil {
-		t.Fatal("established static credentials accepted for implicit migration")
-	}
+	testkit.Require(t, server.validateManagedEdgeEnrollment(machine, edge.EdgeGroupID) != nil, "established static credentials accepted for implicit migration")
 }
 
 func TestEdgeEnrollmentLeaseIsExplicitStableAndCannotFollowAuthorityChange(t *testing.T) {

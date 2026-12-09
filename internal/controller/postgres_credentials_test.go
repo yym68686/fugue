@@ -134,9 +134,7 @@ func TestCredentialSecretCreateNoopCASAndForeignOwner(t *testing.T) {
 	a, _ := credentialTestObjects("one", "credential", "first")
 	mustNoErr(t, c.applyObject(ctx, a, nil))
 	mustNoErr(t, c.applyObject(ctx, a, nil))
-	if len(f.writes) != 1 {
-		t.Fatal("no-op rewrote secret", f.writes)
-	}
+	testkit.Require(t, len(f.writes) == 1, "no-op rewrote secret", f.writes)
 	foreign, _ := credentialTestObjects("two", "credential", "second")
 	if err := c.applyObject(ctx, foreign, nil); err == nil || !strings.Contains(err.Error(), "resource_ownership_conflict") {
 		t.Fatal("foreign write accepted", err)
@@ -145,9 +143,7 @@ func TestCredentialSecretCreateNoopCASAndForeignOwner(t *testing.T) {
 	f.conflictOnce = true
 	a["stringData"].(map[string]any)["password"] = "rotated"
 	mustNoErr(t, c.applyObject(ctx, a, nil))
-	if len(f.writes) != 2 {
-		t.Fatal("CAS did not retry one update", f.writes)
-	}
+	testkit.Require(t, len(f.writes) == 2, "CAS did not retry one update", f.writes)
 	testkit.Require(t, reflect.DeepEqual(credentialSecretData(f.objects["/api/v1/namespaces/fg-tenant-demo/secrets/credential"]), credentialSecretData(a)), "rotation lost")
 }
 
@@ -246,9 +242,7 @@ func TestCredentialMigrationFromSharedSecretPersistsAndKeepsDatabases(t *testing
 	for _, write := range f.writes {
 		testkit.Require(t, !(strings.Contains(write, "/deployments") || strings.HasPrefix(write, "DELETE")), "migration mutated executable or destroyed resources", write)
 	}
-	if len(f.writes) != 5 {
-		t.Fatal("repeated reconcile was not idempotent", f.writes)
-	}
+	testkit.Require(t, len(f.writes) == 5, "repeated reconcile was not idempotent", f.writes)
 }
 
 func TestCredentialReadinessRequiresExactRoleReferenceAndAcknowledgement(t *testing.T) {

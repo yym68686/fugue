@@ -70,9 +70,7 @@ func TestPinnedRouteDefaultsExplicitBusinessOverrideAndOwnership(t *testing.T) {
 	explicit := []model.EdgeRoutePolicy{{ID: "business", Hostname: route.Hostname, TenantID: "tenant", AppID: "app", RoutePolicy: model.EdgeRoutePolicyEnabled, Enabled: true, MinHealthyEdgeNodes: 4}}
 	result, err := projectBusinessRouteDraftWithPolicy(snap, apps, apps, nil, explicit, nil, nil, nil, nil, nil, &defaults)
 	mustNoErr(t, err)
-	if len(result.Policy.RouteConstraints) != 1 || result.Policy.RouteConstraints[0].ID != "business" || result.Policy.RouteConstraints[0].MinHealthyEdgeNodes != 4 {
-		t.Fatal("business override lost", result.Policy.RouteConstraints)
-	}
+	testkit.Require(t, !(len(result.Policy.RouteConstraints) != 1 || result.Policy.RouteConstraints[0].ID != "business" || result.Policy.RouteConstraints[0].MinHealthyEdgeNodes != 4), "business override lost", result.Policy.RouteConstraints)
 	defaults.RouteConstraints[0].Hostname = "absent.example.test"
 	if _, err = projectBusinessRouteDraftWithPolicy(snap, apps, apps, nil, explicit, nil, nil, nil, nil, nil, &defaults); err == nil {
 		t.Fatal("unreferenced base rule silently ignored")

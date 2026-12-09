@@ -163,7 +163,7 @@ func TestEdgeRouteHealthyGroupsIgnoreStaleHeartbeat(t *testing.T) {
 
 	const storePath = "stale-edge-heartbeat"
 	storeState := newStoreTestDatabase(t, storePath)
-	if err := recordActiveEdgeHeartbeatForAPITest(t, storeState, model.EdgeNode{
+	testkit.NoErr(t, recordActiveEdgeHeartbeatForAPITest(t, storeState, model.EdgeNode{
 		ID:                 "edge-de-1",
 		EdgeGroupID:        "edge-group-country-de",
 		Status:             model.EdgeHealthHealthy,
@@ -174,9 +174,7 @@ func TestEdgeRouteHealthyGroupsIgnoreStaleHeartbeat(t *testing.T) {
 		LastSeenAt:         &stale,
 		LastHeartbeatAt:    &stale,
 		RouteBundleVersion: "routegen_previous",
-	}); err != nil {
-		t.Fatalf("record stale edge node: %v", err)
-	}
+	}), "record stale edge node")
 	forceEdgeInstanceHeartbeatTimeForAPITest(t, storePath, stale)
 	healthy, _, expected, minimum, err := (&Server{store: storeState}).edgeRouteGroupInventory(context.Background())
 	mustNoErr(t, err)
@@ -220,7 +218,7 @@ func TestEdgeRouteHealthyGroupsIncludeDegradedServingCache(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("create edge node: %v", err)
 	}
-	if err := recordActiveEdgeHeartbeatForAPITest(t, storeState, model.EdgeNode{
+	testkit.NoErr(t, recordActiveEdgeHeartbeatForAPITest(t, storeState, model.EdgeNode{
 		ID:                 "edge-de-1",
 		EdgeGroupID:        "edge-group-country-de",
 		Status:             model.EdgeHealthDegraded,
@@ -229,9 +227,7 @@ func TestEdgeRouteHealthyGroupsIncludeDegradedServingCache(t *testing.T) {
 		ServingGeneration:  "routegen_lkg",
 		LKGGeneration:      "routegen_lkg",
 		RouteBundleVersion: "routegen_lkg",
-	}); err != nil {
-		t.Fatalf("record degraded serving heartbeat: %v", err)
-	}
+	}), "record degraded serving heartbeat")
 	healthy, _, expected, minimum, err := (&Server{store: storeState}).edgeRouteGroupInventory(context.Background())
 	mustNoErr(t, err)
 	testkit.Requiref(t, healthy["edge-group-country-de"], "degraded edge serving LKG should remain route-capable: %v", healthy)

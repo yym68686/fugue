@@ -86,9 +86,7 @@ func TestScaleImagePrerequisiteWaitsWithoutFailingOrChangingStableState(t *testi
 				t.Fatal("stop with unavailable image cache", err)
 			}
 			completed, err := st.GetOperation(op.ID)
-			if err != nil || completed.Status != model.OperationStatusCompleted {
-				t.Fatalf("scale did not finish: status=%s err=%v", completed.Status, err)
-			}
+			testkit.Requiref(t, !(err != nil || completed.Status != model.OperationStatusCompleted), "scale did not finish: status=%s err=%v", completed.Status, err)
 			stable, err := st.GetApp(app.ID)
 			testkit.Require(t, !(err != nil || stable.Spec.Replicas != test.desired || stable.Spec.RuntimeID != rt.ID), "scale completion did not preserve placement", err)
 		})

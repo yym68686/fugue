@@ -59,9 +59,7 @@ func TestRetentionInventoryPostgresUniverseAndClosureShareSnapshot(t *testing.T)
 		t.Fatal(err)
 	}
 	after, err := compilerInputRetentionInventorySnapshot(t.Context(), tx)
-	if err != nil || before.AuditSHA256 != after.AuditSHA256 || len(after.Entries) != 1 {
-		t.Fatal("audit spliced an independently updated universe", before.AuditSHA256, after.AuditSHA256, err)
-	}
+	testkit.Require(t, !(err != nil || before.AuditSHA256 != after.AuditSHA256 || len(after.Entries) != 1), "audit spliced an independently updated universe", before.AuditSHA256, after.AuditSHA256, err)
 	fresh, err := RunCompilerInputRetentionInventory(t.Context(), address)
 	testkit.Require(t, !(err != nil || len(fresh.Entries) != 2 || fresh.Totals["U"].Inputs != 1 || fresh.AuditSHA256 == before.AuditSHA256), "fresh audit omitted newly unknown input", fresh, err)
 }

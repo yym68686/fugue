@@ -15,9 +15,7 @@ func TestManagedOperationStageDoesNotChangeAppStateOrSupersedeCancellation(t *te
 	message := model.OperationResultCanonicalEdgeConfirmation
 	mustNoErr(t, s.RecordManagedOperationStage(ctx, op, message))
 	current, err := s.GetOperation(op.ID)
-	if err != nil || current.Status != model.OperationStatusRunning || current.ResultMessage != message {
-		t.Fatalf("running stage not visible: %s %s %v", current.Status, current.ResultMessage, err)
-	}
+	testkit.Requiref(t, !(err != nil || current.Status != model.OperationStatusRunning || current.ResultMessage != message), "running stage not visible: %s %s %v", current.Status, current.ResultMessage, err)
 	latest, err := s.GetApp(app.ID)
 	testkit.Require(t, !(err != nil || !app.UpdatedAt.Equal(latest.UpdatedAt) || app.Status.LastMessage != latest.Status.LastMessage), "operation stage rewrote app status", err)
 	if _, err := cancelOperationForTest(s, current, "user cancelled"); err != nil {
@@ -108,9 +106,7 @@ func TestGuardedFinalizationPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	persisted, err := s.GetApp(app.ID)
-	if err != nil || persisted.Spec.Image != next.Image || persisted.Spec.Env["CONFIG"] != "retain" {
-		t.Fatalf("bad completion: %v %+v", err, persisted.Spec)
-	}
+	testkit.Requiref(t, !(err != nil || persisted.Spec.Image != next.Image || persisted.Spec.Env["CONFIG"] != "retain"), "bad completion: %v %+v", err, persisted.Spec)
 	if _, err = s.FailManagedOperationGuarded(op, "late failure"); !errors.Is(err, ErrConflict) {
 		t.Fatal("completed task overwritten", err)
 	}

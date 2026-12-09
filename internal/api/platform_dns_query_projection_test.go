@@ -36,13 +36,9 @@ func TestDNSQueryMigrationSplitsSignedConfigurationFromObservedRanking(t *testin
 	before, _ := json.Marshal(result)
 	alias := node
 	alias.ID = "duplicate-alias"
-	if err := server.projectDNSQueryRules(&result, []model.DNSNode{node, alias}); err == nil {
-		t.Fatal("ambiguous published source accepted")
-	}
+	testkit.Require(t, server.projectDNSQueryRules(&result, []model.DNSNode{node, alias}) != nil, "ambiguous published source accepted")
 	after, _ := json.Marshal(result)
 	testkit.Require(t, string(before) == string(after), "failed source capture partially modified draft")
 	server.bundleRevokedKeyIDs = append(server.bundleRevokedKeyIDs, source.KeyID)
-	if err := server.projectDNSQueryRules(&result, []model.DNSNode{node}); err == nil {
-		t.Fatal("untrusted selection source accepted")
-	}
+	testkit.Require(t, server.projectDNSQueryRules(&result, []model.DNSNode{node}) != nil, "untrusted selection source accepted")
 }

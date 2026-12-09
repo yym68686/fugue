@@ -233,13 +233,9 @@ SELECT EXISTS(SELECT FROM public.fugue_meta)
 		}
 		return tx.Commit()
 	}
-	if err := runAs("fixture_old_api", "INSERT INTO public.fugue_app_database_import_jobs(id,status,tenant_id,app_id,source_upload_id) VALUES ('fresh','pending','tenant','fixture-app','upload')"); err != nil {
-		t.Fatalf("API cannot enqueue intent: %v", err)
-	}
-	if err := runAs("fixture_old_api", `INSERT INTO public.fugue_meta VALUES ('unrelated','a',clock_timestamp());
-	    UPDATE public.fugue_meta SET value='b' WHERE key='unrelated';`); err != nil {
-		t.Fatalf("unrelated metadata was blocked: %v", err)
-	}
+	testkit.NoErr(t, runAs("fixture_old_api", "INSERT INTO public.fugue_app_database_import_jobs(id,status,tenant_id,app_id,source_upload_id) VALUES ('fresh','pending','tenant','fixture-app','upload')"), "API cannot enqueue intent")
+	testkit.NoErr(t, runAs("fixture_old_api", `INSERT INTO public.fugue_meta VALUES ('unrelated','a',clock_timestamp());
+	    UPDATE public.fugue_meta SET value='b' WHERE key='unrelated';`), "unrelated metadata was blocked")
 	checkWorker(claimSQL, "fresh:sql:false", "fresh", "lease-1")
 	checkWorker(claimSQL, "", "fresh", "second-lease")
 	drain, err := os.ReadFile("app_database_import_rollout_drain.sql")
@@ -355,9 +351,7 @@ FROM public.fugue_app_database_import_jobs WHERE id='ready'`).Scan(&readyStatus,
 	checkWorker(connectionSQL, "", "fresh", "lease-1")
 	checkWorker(touchSQL, "false", "fresh", "lease-1", false)
 	checkWorker(touchSQL, "false", "fresh", "lease-1", true)
-	if err := adapter.RecoverExpired(ctx, 5); err != nil {
-		t.Fatalf("replacement worker could not recover the expired preparation: %v", err)
-	}
+	testkit.NoErr(t, adapter.RecoverExpired(ctx, 5), "replacement worker could not recover the expired preparation")
 	checkJob := func(id, wantStatus, wantError string, wantAttempt bool) {
 		t.Helper()
 		var status, message string

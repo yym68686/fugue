@@ -139,9 +139,7 @@ func TestDNSRejectedSuccessorReportsFailureWithoutReplacingLKG(t *testing.T) {
 				testkit.Require(t, len(reports) == 0, "superseded assignment reported current evidence")
 				return
 			}
-			if len(reports) != 2 {
-				t.Fatalf("rejected successor stopped identity heartbeats: got %d failure reports, want 2", len(reports))
-			}
+			testkit.Requiref(t, len(reports) == 2, "rejected successor stopped identity heartbeats: got %d failure reports, want 2", len(reports))
 			for _, h := range reports {
 				digest, err := platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(h)
 				testkit.Require(t, !(err != nil || digest != h.EvidenceHash || h.ExpectedConsumerSetID != candidate.Assignment.ExpectedConsumerSetID || h.FencingToken != candidate.Assignment.FencingToken || h.DesiredGeneration != candidate.Assignment.ExpectedGeneration || h.ActualGeneration != previous.Assignment.ExpectedGeneration || h.LKGGeneration != previous.Assignment.ExpectedGeneration || h.ApplyStatus != "failed" || h.ProbeStatus != "failed" || !h.ServingLKG || h.LastError == ""), "failure heartbeat misrepresented candidate or retained serving state", h, err)

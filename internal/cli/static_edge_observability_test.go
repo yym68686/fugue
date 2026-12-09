@@ -120,7 +120,5 @@ func TestStaticEdgeExportReceiptCountsAllSavedPeerRecords(t *testing.T) {
 	for _, result := range saved.Results {
 		count += len(result.Records)
 	}
-	if len(saved.Results) != 2 || count != 3 || receipt.Records != count {
-		t.Fatalf("export receipt differs from saved peer evidence: nodes=%d saved=%d receipt=%d", len(saved.Results), count, receipt.Records)
-	}
+	testkit.Requiref(t, !(len(saved.Results) != 2 || count != 3 || receipt.Records != count), "export receipt differs from saved peer evidence: nodes=%d saved=%d receipt=%d", len(saved.Results), count, receipt.Records)
 }

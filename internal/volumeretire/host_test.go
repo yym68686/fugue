@@ -47,7 +47,5 @@ func TestInventoryFiltersStreamWithoutLosingReferences(t *testing.T) {
 	testkit.Requiref(t, !(json.Unmarshal(out, &result) != nil || len(result.Items) != 3), "lost references: %s", out)
 	cmd = exec.Command(python, "-B", "-c", InventoryScript, "archive-db-2", "/var/lib/storage/archive", "target-volume")
 	cmd.Stdin = strings.NewReader("invalid-json\n")
-	if err := cmd.Run(); err == nil {
-		t.Fatal("malformed inventory silently accepted")
-	}
+	testkit.Require(t, cmd.Run() != nil, "malformed inventory silently accepted")
 }

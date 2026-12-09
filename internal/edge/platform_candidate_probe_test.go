@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestCandidateProbeRejectsWrongPathOwnerOrBehavior(t *testing.T) {
@@ -25,14 +26,10 @@ func TestCandidateProbeRejectsWrongPathOwnerOrBehavior(t *testing.T) {
 			bad.Routes = append([]model.EdgeRouteBinding(nil), bundle.Routes...)
 			mutate(&bad)
 			index := buildEdgeRouteIndex(bad, bundle.EdgeGroupID, routePublicationMetadata{Candidate: true})
-			if err := probePlatformCandidateIndex(bundle, index); err == nil {
-				t.Fatal("invalid candidate lookup accepted")
-			}
+			testkit.Require(t, probePlatformCandidateIndex(bundle, index) != nil, "invalid candidate lookup accepted")
 		})
 	}
 	index := buildEdgeRouteIndex(bundle, bundle.EdgeGroupID, routePublicationMetadata{Candidate: true})
 	mustNoErr(t, probePlatformCandidateIndex(bundle, index))
-	if err := probePlatformCandidateIndex(bundle, nil); err == nil {
-		t.Fatal("missing index accepted")
-	}
+	testkit.Require(t, probePlatformCandidateIndex(bundle, nil) != nil, "missing index accepted")
 }

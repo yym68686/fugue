@@ -13,9 +13,7 @@ func TestInvariantRegistryCoversSafetyKernelAndActionBindings(t *testing.T) {
 	t.Parallel()
 
 	definitions := InvariantDefinitions()
-	if len(definitions) < 30 {
-		t.Fatalf("expected a broad invariant registry, got %d definitions", len(definitions))
-	}
+	testkit.Requiref(t, len(definitions) >= 30, "expected a broad invariant registry, got %d definitions", len(definitions))
 	byID := map[string]model.InvariantDefinition{}
 	contracts := map[string]struct{}{}
 	for _, contract := range AutomaticActionContracts() {
@@ -74,9 +72,7 @@ func TestAutomaticActionContractsAreBoundedAndAuditable(t *testing.T) {
 	t.Parallel()
 
 	contracts := AutomaticActionContracts()
-	if len(contracts) < 10 {
-		t.Fatalf("expected all platform automatic actions to have contracts, got %d", len(contracts))
-	}
+	testkit.Requiref(t, len(contracts) >= 10, "expected all platform automatic actions to have contracts, got %d", len(contracts))
 	seen := map[string]struct{}{}
 	for _, contract := range contracts {
 		if _, duplicate := seen[contract.ID]; duplicate {
@@ -94,9 +90,7 @@ func TestAutomaticActionContractsAreBoundedAndAuditable(t *testing.T) {
 			strings.TrimSpace(contract.KillSwitchEnv) == "" ||
 			strings.TrimSpace(contract.RunbookRef) == ""), "action contract is incomplete: %+v", contract)
 		testkit.Requiref(t, !(!contract.RequiresAudit || !contract.RequiresIdempotencyKey), "action contract %s must require audit and idempotency", contract.ID)
-		if len(contract.AllowedModes) == 0 || stringInSlice(model.GatePolicyModeDisabled, contract.AllowedModes) {
-			t.Fatalf("action contract %s has unsafe allowed modes: %+v", contract.ID, contract.AllowedModes)
-		}
+		testkit.Requiref(t, !(len(contract.AllowedModes) == 0 || stringInSlice(model.GatePolicyModeDisabled, contract.AllowedModes)), "action contract %s has unsafe allowed modes: %+v", contract.ID, contract.AllowedModes)
 	}
 
 	appRestart, ok := AutomaticActionContractByID(ActionContractAppRestart)
@@ -119,9 +113,7 @@ func TestConsumerAndLKGInventoriesCoverPlatformArtifactKinds(t *testing.T) {
 	t.Parallel()
 
 	consumers := ConsumerContracts()
-	if len(consumers) != 6 {
-		t.Fatalf("expected six platform consumer contracts, got %d", len(consumers))
-	}
+	testkit.Requiref(t, len(consumers) == 6, "expected six platform consumer contracts, got %d", len(consumers))
 	components := map[string]struct{}{}
 	for _, contract := range consumers {
 		if _, exists := components[contract.Component]; exists {

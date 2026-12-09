@@ -551,9 +551,7 @@ func TestSeparatedFinalReadbackRejectsForgedNewComponentRecipe(t *testing.T) {
 	snapshot := separatedFixture(t)
 	snapshot.DNSSelections[0].PhysicalEvidence = json.RawMessage(fmt.Sprintf(`{"unique":"new-%d"}`, time.Now().UnixNano()))
 	digest, _ := platformconfig.RuntimeSnapshotDigest(snapshot)
-	if err := s.EnsurePlatformCompilerInput(snapshot, digest); err == nil {
-		t.Fatal("forged stored recipe committed")
-	}
+	testkit.Require(t, s.EnsurePlatformCompilerInput(snapshot, digest) != nil, "forged stored recipe committed")
 	var n int
 	if err := s.db.QueryRow(`SELECT count(*) FROM fugue_platform_input_manifests WHERE content_hash=$1`, digest).Scan(&n); err != nil || n != 0 {
 		t.Fatal("failed input leaked", n, err)

@@ -31,9 +31,7 @@ func TestNodeWorkerPublicationWindowMigration(t *testing.T) {
 		if _, err := db.ExecContext(ctx, `INSERT INTO fugue_node_worker_publication_settlements VALUES ($1,$1,$1,now(),'{}')`, digest); err != nil {
 			t.Fatal(err)
 		}
-		if err := MigrateNodeWorkerPublicationWindow(ctx, dsn); err != nil {
-			t.Fatalf("rerun: %v", err)
-		}
+		testkit.NoErr(t, MigrateNodeWorkerPublicationWindow(ctx, dsn), "rerun")
 		if err := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM fugue_node_worker_publication_windows) +
 			(SELECT count(*) FROM fugue_node_worker_publication_settlements)`).Scan(&entries); err != nil || entries != 2 {
 			t.Fatalf("migration discarded stored evidence: entries=%d, err=%v", entries, err)

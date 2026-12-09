@@ -54,7 +54,7 @@ func TestMarkRuntimeOfflineStaleSyncsManagedOwnedClusterRuntimeStatuses(t *testi
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		if err := json.NewEncoder(w).Encode(map[string]any{
+		testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{
 			"items": []map[string]any{
 				{
 					"metadata": map[string]any{"name": readyNodeName},
@@ -69,9 +69,7 @@ func TestMarkRuntimeOfflineStaleSyncsManagedOwnedClusterRuntimeStatuses(t *testi
 					},
 				},
 			},
-		}); err != nil {
-			t.Fatalf("encode nodes: %v", err)
-		}
+		}), "encode nodes")
 	}))
 	defer kubeServer.Close()
 

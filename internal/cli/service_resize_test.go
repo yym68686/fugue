@@ -50,9 +50,7 @@ func TestRunServicePostgresResizeValidatesAndRedactsJSON(t *testing.T) {
 	mustNoErr(t, err)
 	want := model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 768, CPULimitMilliCores: 500, MemoryLimitMebibytes: 1280}
 	testkit.Requiref(t, request.RuntimeResources == want, "resize request=%+v want=%+v", request.RuntimeResources, want)
-	if strings.Contains(stdout.String(), "service-password-123") || strings.Contains(stdout.String(), "operation-password-456") {
-		t.Fatalf("resize JSON leaked a secret: %s", stdout.String())
-	}
+	testkit.Requiref(t, !(strings.Contains(stdout.String(), "service-password-123") || strings.Contains(stdout.String(), "operation-password-456")), "resize JSON leaked a secret: %s", stdout.String())
 	var payload struct {
 		BackingService model.BackingService `json:"backing_service"`
 		Operation      model.Operation      `json:"operation"`
@@ -91,9 +89,7 @@ func TestRunServicePostgresResizeRejectsIncompleteEnvelopeBeforeHTTP(t *testing.
 		args := []string{"--base-url", server.URL, "--token", "token", "service", "postgres", "resize", "main-db"}
 		args = append(args, flags...)
 		var stdout, stderr bytes.Buffer
-		if err := runWithStreams(args, &stdout, &stderr); err == nil {
-			t.Fatalf("invalid flags unexpectedly succeeded: %v", flags)
-		}
+		testkit.Requiref(t, runWithStreams(args, &stdout, &stderr) != nil, "invalid flags unexpectedly succeeded: %v", flags)
 	}
 	client, err := newClientWithOptions(server.URL, "token", clientOptions{RequireToken: true})
 	mustNoErr(t, err)

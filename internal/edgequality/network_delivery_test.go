@@ -20,9 +20,7 @@ func TestDeliveryV4ChoosesSustainedFasterDownlinkInSameClientCohort(t *testing.T
 		}
 	}
 	receipt, err := Capture(snapshot)
-	if err != nil || receipt.Result.Hypothesis != "switch" || receipt.Result.ProposedEdgeID != "edge-b" {
-		t.Fatal(receipt.Result, err)
-	}
+	testkit.Require(t, !(err != nil || receipt.Result.Hypothesis != "switch" || receipt.Result.ProposedEdgeID != "edge-b"), receipt.Result, err)
 	if _, err := Replay(receipt); err != nil {
 		t.Fatal(err)
 	}

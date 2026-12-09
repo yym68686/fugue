@@ -82,9 +82,7 @@ func TestNodeLocalCapacityRecoveryUsesExactCompletedRollback(t *testing.T) {
 			pending bool
 		}{{&other, false}, {&node, true}, {&replacement, true}, {nil, true}} {
 			got, err := client.TransitionPending(context.Background(), group, tc.node)
-			if err != nil || got != tc.pending {
-				t.Fatalf("node %v: pending=%t, want %t: %v", tc.node, got, tc.pending, err)
-			}
+			testkit.Requiref(t, !(err != nil || got != tc.pending), "node %v: pending=%t, want %t: %v", tc.node, got, tc.pending, err)
 		}
 	})
 	for _, scenario := range []string{"verified", "reverted", "missing index", "changed index", "changed peer head", "replaced index", "invalid latest index", "new local head", "wrong generation", "tampered rollback", "replaced ingress", "foreign node UID"} {

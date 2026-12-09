@@ -53,13 +53,9 @@ func TestRunServiceSuspendWaitsByDefaultAndRedactsJSON(t *testing.T) {
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(detailCalls != 2 || operationCalls != 1), "expected default wait and final service refresh, detail_calls=%d operation_calls=%d", detailCalls, operationCalls)
 	for _, secret := range []string{"list-secret", "detail-secret", "response-secret", "final-secret", "operation-secret", "operation-db-secret"} {
-		if strings.Contains(stdout.String(), secret) {
-			t.Fatalf("JSON output leaked %q: %s", secret, stdout.String())
-		}
+		testkit.Requiref(t, !strings.Contains(stdout.String(), secret), "JSON output leaked %q: %s", secret, stdout.String())
 	}
-	if !strings.Contains(stdout.String(), redactedSecretValue) {
-		t.Fatalf("expected redacted values in JSON output: %s", stdout.String())
-	}
+	testkit.Requiref(t, strings.Contains(stdout.String(), redactedSecretValue), "expected redacted values in JSON output: %s", stdout.String())
 	var response struct {
 		BackingService struct {
 			Spec struct {
@@ -120,9 +116,7 @@ func TestRunServiceResumeWithoutWaitRendersDesiredAndRuntimeState(t *testing.T) 
 		"runtime_status_instances=0/1",
 		"runtime_status_message=waiting for primary readiness",
 	} {
-		if !strings.Contains(stdout.String(), want) {
-			t.Fatalf("expected text output to contain %q, got %s", want, stdout.String())
-		}
+		testkit.Requiref(t, strings.Contains(stdout.String(), want), "expected text output to contain %q, got %s", want, stdout.String())
 	}
 }
 
@@ -158,9 +152,7 @@ func TestRunServicePostgresOrphanListJSONPreservesObservedZeroInstances(t *testi
 	defer server.Close()
 	var stdout, stderr bytes.Buffer
 	mustNoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--json", "service", "postgres", "orphan", "ls"}, &stdout, &stderr))
-	if !strings.Contains(stdout.String(), `"ready_instances": 0`) {
-		t.Fatalf("expected observed zero ready instances to survive CLI JSON encoding, got %s", stdout.String())
-	}
+	testkit.Requiref(t, strings.Contains(stdout.String(), `"ready_instances": 0`), "expected observed zero ready instances to survive CLI JSON encoding, got %s", stdout.String())
 }
 
 func TestRunServicePostgresOrphanAdoptRedactsJSON(t *testing.T) {
@@ -181,13 +173,9 @@ func TestRunServicePostgresOrphanAdoptRedactsJSON(t *testing.T) {
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
 	for _, secret := range []string{"app-secret", "app-db-secret", "nested-service-secret", "service-secret"} {
-		if strings.Contains(stdout.String(), secret) {
-			t.Fatalf("adopt JSON leaked %q: %s", secret, stdout.String())
-		}
+		testkit.Requiref(t, !strings.Contains(stdout.String(), secret), "adopt JSON leaked %q: %s", secret, stdout.String())
 	}
-	if strings.Count(stdout.String(), redactedSecretValue) < 4 {
-		t.Fatalf("expected all app/service secrets redacted: %s", stdout.String())
-	}
+	testkit.Requiref(t, strings.Count(stdout.String(), redactedSecretValue) >= 4, "expected all app/service secrets redacted: %s", stdout.String())
 	var response struct {
 		App struct {
 			ID string `json:"id"`
@@ -215,9 +203,7 @@ func TestRunServicePostgresOrphanSuspendWithoutWait(t *testing.T) {
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
 	for _, want := range []string{"app_id=app_123", "already_current=false", "retained-db", "suspending"} {
-		if !strings.Contains(stdout.String(), want) {
-			t.Fatalf("expected orphan suspend output to contain %q, got %s", want, stdout.String())
-		}
+		testkit.Requiref(t, strings.Contains(stdout.String(), want), "expected orphan suspend output to contain %q, got %s", want, stdout.String())
 	}
 }
 
@@ -247,9 +233,7 @@ func TestRunServicePostgresOrphanSuspendAlreadyCurrentStillWaits(t *testing.T) {
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
 	testkit.Requiref(t, listRequests == 1, "--wait must observe runtime even when intent is already current, got %d list requests", listRequests)
-	if !strings.Contains(stdout.String(), `"runtime_phase": "suspended"`) || !strings.Contains(stdout.String(), `"ready_instances": 0`) {
-		t.Fatalf("expected converged runtime in output, got %s", stdout.String())
-	}
+	testkit.Requiref(t, !(!strings.Contains(stdout.String(), `"runtime_phase": "suspended"`) || !strings.Contains(stdout.String(), `"ready_instances": 0`)), "expected converged runtime in output, got %s", stdout.String())
 }
 
 func TestRunServicePostgresOrphanDeleteRequiresExactConfirmationAndBackup(t *testing.T) {
@@ -271,9 +255,7 @@ func TestRunServicePostgresOrphanDeleteRequiresExactConfirmationAndBackup(t *tes
 		{"service", "postgres", "orphan", "delete", "app_123", "--confirm", "app_123"},
 	} {
 		var stdout, stderr bytes.Buffer
-		if err := runWithStreams(append([]string{"--base-url", server.URL, "--token", "token"}, args...), &stdout, &stderr); err == nil {
-			t.Fatalf("expected unsafe orphan delete arguments %v to fail", args)
-		}
+		testkit.Requiref(t, runWithStreams(append([]string{"--base-url", server.URL, "--token", "token"}, args...), &stdout, &stderr) != nil, "expected unsafe orphan delete arguments %v to fail", args)
 	}
 	testkit.Requiref(t, requests == 0, "unsafe orphan delete must not call API, got %d requests", requests)
 
@@ -286,9 +268,7 @@ func TestRunServicePostgresOrphanDeleteRequiresExactConfirmationAndBackup(t *tes
 		"--backup-artifact-id", "backup_artifact_123",
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
-	if !strings.Contains(stdout.String(), "deletion_requested=true") {
-		t.Fatalf("expected deletion request output, got %s", stdout.String())
-	}
+	testkit.Requiref(t, strings.Contains(stdout.String(), "deletion_requested=true"), "expected deletion request output, got %s", stdout.String())
 }
 
 func TestServiceLifecycleAndOrphanHelp(t *testing.T) {

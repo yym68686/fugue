@@ -99,16 +99,12 @@ func TestStaticEdgeCutoverPreservesAttributesAndResumes(t *testing.T) {
 	if _, e := runCutoverFixture(o); e == nil {
 		t.Fatal("expected injected failure")
 	}
-	if len(f.writes) != 1 || f.records["api"].str("content") != o.ToIP || f.records["apex"].str("content") != o.FromIP {
-		t.Fatal(f.writes)
-	}
+	testkit.Require(t, !(len(f.writes) != 1 || f.records["api"].str("content") != o.ToIP || f.records["apex"].str("content") != o.FromIP), f.writes)
 	f.failName = ""
 	out, e := runCutoverFixture(o)
 	testkit.Require(t, e == nil, e)
 	testkit.Require(t, strings.Contains(out, "completed_old_retained"), out)
-	if len(f.writes) != 2 || f.records["other"].str("content") != "192.0.2.99" {
-		t.Fatal(f.writes)
-	}
+	testkit.Require(t, !(len(f.writes) != 2 || f.records["other"].str("content") != "192.0.2.99"), f.writes)
 	for _, id := range []string{"apex", "api"} {
 		testkit.Require(t, !(f.records[id].str("comment") != "keep" || string(f.records[id]["tags"]) != `["owner:edge"]`), "attributes lost")
 	}
@@ -123,9 +119,7 @@ func TestStaticEdgeCutoverReadsBackAmbiguousWrite(t *testing.T) {
 	if _, e := runCutoverFixture(o); e != nil {
 		t.Fatal(e)
 	}
-	if len(f.writes) != 2 {
-		t.Fatal("blind retry", f.writes)
-	}
+	testkit.Require(t, len(f.writes) == 2, "blind retry", f.writes)
 }
 func TestStaticEdgeCutoverStopsOnDriftAndFailedGate(t *testing.T) {
 	f, o := newCutoverFixture(t)
@@ -136,17 +130,13 @@ func TestStaticEdgeCutoverStopsOnDriftAndFailedGate(t *testing.T) {
 	if _, e := runCutoverFixture(o); e == nil {
 		t.Fatal("drift accepted")
 	}
-	if len(f.writes) != 1 {
-		t.Fatal(f.writes)
-	}
+	testkit.Require(t, len(f.writes) == 1, f.writes)
 }
 func TestStaticEdgeCutoverProbeFailureNeverWrites(t *testing.T) {
 	f, o := newCutoverFixture(t)
 	cli := newCLI(&bytes.Buffer{}, &bytes.Buffer{})
 	e := cli.runStaticEdgeCutoverWithChecks(context.Background(), o, goodCutoverCheck, func(context.Context, staticEdgeCutoverOptions) error { return errors.New("candidate down") }, goodCutoverCheck)
-	if e == nil || len(f.writes) != 0 {
-		t.Fatal(e, f.writes)
-	}
+	testkit.Require(t, !(e == nil || len(f.writes) != 0), e, f.writes)
 }
 func TestStaticEdgeCutoverRejectsAlternateAddresses(t *testing.T) {
 	f, o := newCutoverFixture(t)
@@ -156,9 +146,7 @@ func TestStaticEdgeCutoverRejectsAlternateAddresses(t *testing.T) {
 	if _, e := runCutoverFixture(o); e == nil {
 		t.Fatal("AAAA ignored")
 	}
-	if len(f.writes) != 0 {
-		t.Fatal(f.writes)
-	}
+	testkit.Require(t, len(f.writes) == 0, f.writes)
 	o.Hostnames = []string{"outside.test"}
 	if _, e := normalizeStaticEdgeCutover(o); e == nil {
 		t.Fatal("out of zone accepted")

@@ -52,9 +52,7 @@ func newManagedPostgresResizeFixture(t *testing.T) managedPostgresResizeFixture 
 		},
 	})
 	mustNoErr(t, err)
-	if len(app.BackingServices) != 1 {
-		t.Fatalf("expected one owned postgres service, got %+v", app.BackingServices)
-	}
+	testkit.Requiref(t, len(app.BackingServices) == 1, "expected one owned postgres service, got %+v", app.BackingServices)
 	return managedPostgresResizeFixture{
 		store:     s,
 		path:      path,
@@ -340,9 +338,7 @@ func TestManagedPostgresResizeRejectsIncompleteOrUnsafeIntent(t *testing.T) {
 				})
 				mustNoErr(t, err)
 				run, err := f.store.CreateBackupRun(managedPostgresInterlockBackupRun(f.app, f.service, backend, model.BackupRunTriggerManual))
-				if err != nil || run.Status != model.BackupRunStatusPending {
-					t.Fatalf("create active backup: status=%s err=%v", run.Status, err)
-				}
+				testkit.Requiref(t, !(err != nil || run.Status != model.BackupRunStatusPending), "create active backup: status=%s err=%v", run.Status, err)
 			},
 			want: ErrConflict,
 		},
@@ -391,9 +387,7 @@ func TestManagedPostgresResizeRejectsIncompleteOrUnsafeIntent(t *testing.T) {
 			testkit.Requiref(t, errors.Is(err, test.want), "expected %v, got %v", test.want, err)
 			testkit.Requiref(t, !(created.ID != "" || created.DesiredSpec != nil || result.Created), "rejected resize leaked an operation: op=%+v result=%+v", created, result)
 			after, listErr := f.store.ListOperationsByApp(f.tenant.ID, false, f.app.ID)
-			if listErr != nil || len(after) != len(before) {
-				t.Fatalf("rejected resize changed operation count: before=%d after=%d err=%v", len(before), len(after), listErr)
-			}
+			testkit.Requiref(t, !(listErr != nil || len(after) != len(before)), "rejected resize changed operation count: before=%d after=%d err=%v", len(before), len(after), listErr)
 		})
 	}
 }

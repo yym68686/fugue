@@ -65,9 +65,7 @@ func TestPhysicalDNSProbeBindsReplayedRealAnswerAfterJournalDelay(t *testing.T) 
 		return response, nil
 	}
 	actual, err := observePhysicalDNSQuery(context.Background(), "dns-a", "app.example.test", "8.8.4.4:53", exchange, read)
-	if err != nil || actual.DecisionID != receipt.DecisionID || reads != 2 {
-		t.Fatal("real answer lost to asynchronous journal persistence", actual.DecisionID, err, reads)
-	}
+	testkit.Require(t, !(err != nil || actual.DecisionID != receipt.DecisionID || reads != 2), "real answer lost to asynchronous journal persistence", actual.DecisionID, err, reads)
 }
 
 func TestPhysicalDNSProbeRequiresFreshUniquePublicConsumer(t *testing.T) {
@@ -253,8 +251,6 @@ func TestPrefetchPhysicalDNSAnswersBatchesMultipleHostnamesIntoSingleRead(t *tes
 	}
 	for _, job := range jobs {
 		receipt, err, ok := prefetch.lookup(job.Key)
-		if !ok || err != nil || receipt.Hostname != job.Route.Hostname {
-			t.Fatalf("expected prefetched receipt for %s, got ok=%v err=%v receipt=%+v", job.Key, ok, err, receipt)
-		}
+		testkit.Requiref(t, !(!ok || err != nil || receipt.Hostname != job.Route.Hostname), "expected prefetched receipt for %s, got ok=%v err=%v receipt=%+v", job.Key, ok, err, receipt)
 	}
 }

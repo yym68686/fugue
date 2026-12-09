@@ -25,11 +25,9 @@ func TestManagedPostgresPlacementMutationRejectsPVCOnlyEvidence(t *testing.T) {
 	tenant := mustCreateTenant(t, stateStore, "Runtime Alignment Tenant")
 	ownedRuntime, _, err := stateStore.CreateRuntime(tenant.ID, "owned-runtime", model.RuntimeTypeManagedOwned, "", nil)
 	mustNoErr(t, err)
-	if err := stateStore.SyncManagedSharedLocationRuntimes([]map[string]string{{
+	testkit.NoErr(t, stateStore.SyncManagedSharedLocationRuntimes([]map[string]string{{
 		runtimepkg.LocationCountryCodeLabelKey: "us",
-	}}); err != nil {
-		t.Fatalf("sync shared location runtimes: %v", err)
-	}
+	}}), "sync shared location runtimes")
 
 	runtimes, err := stateStore.ListRuntimes("", true)
 	mustNoErr(t, err)
@@ -191,12 +189,10 @@ func TestObservedManagedPostgresDesiredAppConsumesOfflineFailoverTarget(t *testi
 
 	tenant := mustCreateTenant(t, stateStore, "Observed Failover Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "demo", "")
-	if err := stateStore.SyncManagedSharedLocationRuntimes([]map[string]string{
+	testkit.NoErr(t, stateStore.SyncManagedSharedLocationRuntimes([]map[string]string{
 		{runtimepkg.LocationCountryCodeLabelKey: "jp"},
 		{runtimepkg.LocationCountryCodeLabelKey: "us"},
-	}); err != nil {
-		t.Fatalf("sync managed shared runtimes: %v", err)
-	}
+	}), "sync managed shared runtimes")
 	runtimes, err := stateStore.ListRuntimes("", true)
 	mustNoErr(t, err)
 	sourceRuntimeID := ""
@@ -244,11 +240,9 @@ func TestObservedManagedPostgresDesiredAppConsumesOfflineFailoverTarget(t *testi
 		CommitSHA:      "head",
 	}, model.AppRoute{})
 	mustNoErr(t, err)
-	if err := stateStore.SyncManagedSharedLocationRuntimes([]map[string]string{
+	testkit.NoErr(t, stateStore.SyncManagedSharedLocationRuntimes([]map[string]string{
 		{runtimepkg.LocationCountryCodeLabelKey: "us"},
-	}); err != nil {
-		t.Fatalf("resync managed shared runtimes: %v", err)
-	}
+	}), "resync managed shared runtimes")
 	sourceRuntime, err := stateStore.GetRuntime(sourceRuntimeID)
 	mustNoErr(t, err)
 	testkit.Requiref(t, sourceRuntime.Status == model.RuntimeStatusOffline, "expected source runtime offline, got %q", sourceRuntime.Status)
@@ -512,11 +506,9 @@ func TestExecuteManagedOperationDeployDoesNotConsumeLivePostgresPlacement(t *tes
 	project := mustCreateProject(t, stateStore, tenant.ID, "demo", "")
 	ownedRuntime, _, err := stateStore.CreateRuntime(tenant.ID, "owned-runtime", model.RuntimeTypeManagedOwned, "", nil)
 	mustNoErr(t, err)
-	if err := stateStore.SyncManagedSharedLocationRuntimes([]map[string]string{{
+	testkit.NoErr(t, stateStore.SyncManagedSharedLocationRuntimes([]map[string]string{{
 		runtimepkg.LocationCountryCodeLabelKey: "us",
-	}}); err != nil {
-		t.Fatalf("sync shared location runtimes: %v", err)
-	}
+	}}), "sync shared location runtimes")
 
 	runtimes, err := stateStore.ListRuntimes("", true)
 	mustNoErr(t, err)

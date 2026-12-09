@@ -53,9 +53,7 @@ func TestUnifiedObserveAndMigrationRetainComparisons(t *testing.T) {
 			}
 			decision, err := EvaluateBusinessExploration(input)
 			testkit.NoErr(t, err)
-			if len(decision.Comparisons) != 1 || decision.Comparisons[0].Verdict != "better" {
-				t.Fatal("comparison evidence missing during observation or migration", decision.Comparisons)
-			}
+			testkit.Require(t, !(len(decision.Comparisons) != 1 || decision.Comparisons[0].Verdict != "better"), "comparison evidence missing during observation or migration", decision.Comparisons)
 			testkit.Require(t, !(decision.State.Unified.PrimaryEdgeID != "edge-a" || decision.State.Unified.QualityBasisPoints["edge-b"] != 0), "comparison changed quality allocation before adaptation", decision.State)
 			testkit.Require(t, !(mode == "adaptive" && !reflect.DeepEqual(decision.State.Unified.MigrationBasisPoints, input.InitialDNSBasisPoints)), "migration initialization changed executing weights")
 		})

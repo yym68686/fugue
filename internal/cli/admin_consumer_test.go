@@ -71,8 +71,6 @@ func TestAdminConsumerExpectedFiltersAndPrintsTopology(t *testing.T) {
 		"edge-cli-test",
 		"edge-group:edge-group-cli-test",
 	} {
-		if !strings.Contains(stdout.String(), expected) {
-			t.Fatalf("expected output to contain %q, got:\n%s", expected, stdout.String())
-		}
+		testkit.Requiref(t, strings.Contains(stdout.String(), expected), "expected output to contain %q, got:\n%s", expected, stdout.String())
 	}
 }

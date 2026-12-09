@@ -152,12 +152,8 @@ printf '%s' '{"schema":"fugue.static-edge.rpc/v1","edge_id":"test-edge","request
 		t.Fatal(e)
 	}
 	args, _ := os.ReadFile(os.Getenv("TEST_SSH_ARGS"))
-	if !strings.Contains(string(args), "StrictHostKeyChecking=yes") || !strings.HasSuffix(string(args), "my-alias\n/usr/local/bin/manager\nssh-rpc\n") {
-		t.Fatal(string(args))
-	}
+	testkit.Require(t, !(!strings.Contains(string(args), "StrictHostKeyChecking=yes") || !strings.HasSuffix(string(args), "my-alias\n/usr/local/bin/manager\nssh-rpc\n")), string(args))
 	raw, _ := os.ReadFile(os.Getenv("TEST_SSH_STDIN"))
 	var actual c.Request
-	if c.StrictJSON(raw, &actual) != nil || actual.RequestID != req.RequestID {
-		t.Fatal(string(raw))
-	}
+	testkit.Require(t, !(c.StrictJSON(raw, &actual) != nil || actual.RequestID != req.RequestID), string(raw))
 }

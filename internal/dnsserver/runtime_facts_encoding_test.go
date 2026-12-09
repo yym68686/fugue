@@ -110,9 +110,7 @@ func TestDNSRuntimeFactsGzipThroughHTTPProxyRetainsFreshVerification(t *testing.
 		raw, err := io.ReadAll(response.Body)
 		response.Body.Close()
 		<-done
-		if err != nil || response.StatusCode != wantStatus || response.Uncompressed != compressed {
-			t.Fatalf("status=%d decompressed=%v err=%v", response.StatusCode, response.Uncompressed, err)
-		}
+		testkit.Requiref(t, !(err != nil || response.StatusCode != wantStatus || response.Uncompressed != compressed), "status=%d decompressed=%v err=%v", response.StatusCode, response.Uncompressed, err)
 		var snapshot dnsfacts.Snapshot
 		if wantStatus == http.StatusOK {
 			testkit.Require(t, !(response.Header.Get("Content-Type") != "application/json" || response.Header.Get("Cache-Control") != "private, no-store" || response.Header.Get("Vary") != "Accept-Encoding"), "encoding changed response metadata", response.Header)

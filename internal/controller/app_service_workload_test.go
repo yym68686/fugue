@@ -168,9 +168,7 @@ func TestAppServiceWorkloadRejectsUnsafeIdentityBeforeMutation(t *testing.T) {
 			}))
 			defer server.Close()
 			client := &kubeClient{client: server.Client(), baseURL: server.URL}
-			if err := client.prepareAppServiceWorkload(context.Background(), "tenant", "workload", map[string]string{runtime.FugueLabelAppID: "app_test", runtime.FugueLabelTenantID: "tenant_test", runtime.FugueLabelAppWorkload: "workload"}); err == nil {
-				t.Fatal("unsafe identity accepted")
-			}
+			testkit.Require(t, client.prepareAppServiceWorkload(context.Background(), "tenant", "workload", map[string]string{runtime.FugueLabelAppID: "app_test", runtime.FugueLabelTenantID: "tenant_test", runtime.FugueLabelAppWorkload: "workload"}) != nil, "unsafe identity accepted")
 		})
 	}
 }

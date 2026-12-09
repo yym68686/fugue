@@ -125,9 +125,7 @@ func TestAgentMigrationCompletionRejectsMismatchedSourceCluster(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	recorder := httptest.NewRecorder()
 	server.Handler().ServeHTTP(recorder, req)
-	if recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), "source cluster identity") {
-		t.Fatalf("forged source cluster status=%d body=%s", recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, !(recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), "source cluster identity")), "forged source cluster status=%d body=%s", recorder.Code, recorder.Body.String())
 	failed, err := s.GetOperation(op.ID)
 	testkit.Requiref(t, !(err != nil || failed.Status != model.OperationStatusFailed), "forged source cluster must fail the migration: op=%+v err=%v", failed, err)
 }

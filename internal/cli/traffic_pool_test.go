@@ -49,12 +49,8 @@ func TestTrafficPoolMTLSIsIndependentOfFugueAPI(t *testing.T) {
 	testkit.Require(t, apiCalls == 0, "CLI contacted Fugue API")
 	cfg.ServerName = "wrong.example.test"
 	var ignored json.RawMessage
-	if err := trafficPoolCall(context.Background(), cfg, http.MethodGet, "/v1/entry-failover/status", nil, &ignored); err == nil {
-		t.Fatal("incorrect executor server identity accepted")
-	}
+	testkit.Require(t, trafficPoolCall(context.Background(), cfg, http.MethodGet, "/v1/entry-failover/status", nil, &ignored) != nil, "incorrect executor server identity accepted")
 	mustNoErr(t, credentials.Select("b"))
 	cfg.ServerName = edge.ServerName
-	if err := trafficPoolCall(context.Background(), cfg, http.MethodGet, "/v1/entry-failover/status", nil, &ignored); err == nil {
-		t.Fatal("revoked client identity accepted")
-	}
+	testkit.Require(t, trafficPoolCall(context.Background(), cfg, http.MethodGet, "/v1/entry-failover/status", nil, &ignored) != nil, "revoked client identity accepted")
 }

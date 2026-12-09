@@ -50,9 +50,7 @@ func TestImportAppDatabaseCreatesPendingJob(t *testing.T) {
 	testkit.Requiref(t, !(!response.Job.Clean || response.Job.Label != "legacy-vps"), "expected clean import label, got %+v", response.Job)
 	upload, dumpBytes, err := stateStore.GetSourceUploadArchive(response.Job.SourceUploadID)
 	mustNoErr(t, err)
-	if upload.Filename != "dump.sql" || string(dumpBytes) != "select 1;" {
-		t.Fatalf("unexpected stored dump upload=%+v data=%q", upload, string(dumpBytes))
-	}
+	testkit.Requiref(t, !(upload.Filename != "dump.sql" || string(dumpBytes) != "select 1;"), "unexpected stored dump upload=%+v data=%q", upload, string(dumpBytes))
 }
 
 func TestImportAppDatabaseReturnsStableConflictBeforeReadingDumpWhenManagedPostgresUnavailable(t *testing.T) {
@@ -94,12 +92,8 @@ func TestImportAppDatabaseReturnsStableConflictBeforeReadingDumpWhenManagedPostg
 			server.Handler().ServeHTTP(recorder, req)
 
 			mustStatus(t, recorder, http.StatusConflict)
-			if !strings.Contains(recorder.Body.String(), store.ManagedPostgresDatabaseImportConflictMessage) {
-				t.Fatalf("conflict body = %s, want stable message %q", recorder.Body.String(), store.ManagedPostgresDatabaseImportConflictMessage)
-			}
-			if strings.Contains(recorder.Body.String(), "sensitive-dump-marker") || strings.Contains(recorder.Body.String(), "lifecycle-secret") {
-				t.Fatalf("conflict leaked dump or database secret: %s", recorder.Body.String())
-			}
+			testkit.Requiref(t, strings.Contains(recorder.Body.String(), store.ManagedPostgresDatabaseImportConflictMessage), "conflict body = %s, want stable message %q", recorder.Body.String(), store.ManagedPostgresDatabaseImportConflictMessage)
+			testkit.Requiref(t, !(strings.Contains(recorder.Body.String(), "sensitive-dump-marker") || strings.Contains(recorder.Body.String(), "lifecycle-secret")), "conflict leaked dump or database secret: %s", recorder.Body.String())
 			jobs, err := stateStore.ListAppDatabaseImportJobs(app.ID)
 			mustNoErr(t, err)
 			testkit.Requiref(t, len(jobs) == 0, "blocked request created jobs: %+v", jobs)
@@ -130,9 +124,7 @@ func TestRetryAppDatabaseImportReturnsStableConflictWhenManagedPostgresSuspended
 	completeManagedPostgresLifecycleForTest(t, stateStore, app, service, model.OperationTypeDatabaseSuspend)
 
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/database/import/retry", apiKey, map[string]any{"job_id": job.ID})
-	if recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), store.ManagedPostgresDatabaseImportConflictMessage) {
-		t.Fatalf("retry status=%d body=%s, want stable 409", recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, !(recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), store.ManagedPostgresDatabaseImportConflictMessage)), "retry status=%d body=%s, want stable 409", recorder.Code, recorder.Body.String())
 	jobs, err := stateStore.ListAppDatabaseImportJobs(app.ID)
 	mustNoErr(t, err)
 	testkit.Requiref(t, len(jobs) == 1, "blocked retry created another job: %+v", jobs)
@@ -316,9 +308,7 @@ func TestImportAppDatabaseRejectsInvalidMediaTypeAndMultipartInventory(t *testin
 			name: "dump sent as scalar",
 			build: func(writer *multipart.Writer) {
 				writeAppDatabaseImportRequestPart(t, writer, `{}`)
-				if err := writer.WriteField("dump", "select 1;"); err != nil {
-					t.Fatalf("write scalar dump: %v", err)
-				}
+				testkit.NoErr(t, writer.WriteField("dump", "select 1;"), "write scalar dump")
 			},
 		},
 		{

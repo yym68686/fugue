@@ -89,9 +89,7 @@ func TestRunAppReleaseTrackingSyncWaitsForQueuedDeployAfterImport(t *testing.T) 
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(operationPolls["op_import"] == 0 || operationPolls["op_deploy"] == 0), "expected import and queued deploy to be polled, got %v", operationPolls)
 	for _, want := range []string{"operation_id=op_deploy", "release_attempt_id=rel_123", "release_attempt_status=importing", "phase=deploy_rollout"} {
-		if !strings.Contains(stdout.String(), want) {
-			t.Fatalf("expected final output to contain %q, got %q", want, stdout.String())
-		}
+		testkit.Requiref(t, strings.Contains(stdout.String(), want), "expected final output to contain %q, got %q", want, stdout.String())
 	}
 }
 
@@ -129,9 +127,7 @@ func TestRunAppReleaseTrackingSyncRetriesAfterDeferredActiveOperation(t *testing
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
 	testkit.Requiref(t, syncAttempts == 2, "expected sync to retry after deferred active operation, got %d attempts", syncAttempts)
-	if !strings.Contains(stdout.String(), "already_current=true") {
-		t.Fatalf("expected final retry result, got %q", stdout.String())
-	}
+	testkit.Requiref(t, strings.Contains(stdout.String(), "already_current=true"), "expected final retry result, got %q", stdout.String())
 }
 
 func TestRunAppReleaseTrafficSupportsStableReleaseFlag(t *testing.T) {
@@ -167,7 +163,5 @@ func TestRunAppReleaseTrafficSupportsStableReleaseFlag(t *testing.T) {
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(gotPatch.StableReleaseID != "apprel_stable" || gotPatch.CandidateReleaseID != "apprel_candidate" || gotPatch.StableWeight == nil || *gotPatch.StableWeight != 100 || gotPatch.CandidateWeight == nil || *gotPatch.CandidateWeight != 0), "unexpected traffic patch body: %+v", gotPatch)
-	if !strings.Contains(stdout.String(), `"stable_release_id": "apprel_stable"`) {
-		t.Fatalf("expected JSON output to include stable release, got %s", stdout.String())
-	}
+	testkit.Requiref(t, strings.Contains(stdout.String(), `"stable_release_id": "apprel_stable"`), "expected JSON output to include stable release, got %s", stdout.String())
 }

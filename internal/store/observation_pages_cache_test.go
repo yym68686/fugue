@@ -37,9 +37,7 @@ func TestReadObservationPagesReusesUnchangedBodiesAfterHashCheck(t *testing.T) {
 			mock.ExpectQuery(bodies).WithArgs(key, "a", "b").WillReturnRows(sqlmock.NewRows([]string{"entry_key", "value"}).AddRow("a", a).AddRow("b", b))
 		}
 		got, _, err := readObservationPagesWithCache(t.Context(), db, key, cache)
-		if err != nil || string(got.Pages["a"]) != string(a) || string(got.Pages["b"]) != string(b) {
-			t.Fatalf("read %d: pages=%v err=%v", i, got.Pages, err)
-		}
+		testkit.Requiref(t, !(err != nil || string(got.Pages["a"]) != string(a) || string(got.Pages["b"]) != string(b)), "read %d: pages=%v err=%v", i, got.Pages, err)
 	}
 	mustNoErr(t, mock.ExpectationsWereMet())
 }

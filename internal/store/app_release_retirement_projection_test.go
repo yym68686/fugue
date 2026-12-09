@@ -64,9 +64,7 @@ func TestReleaseRetirementStatePreservesDrainConfigurationAndAllFacts(t *testing
 	}
 	filter := model.AppReleaseFilter{TenantID: tenant.ID, AppID: app.ID, IncludeRetired: true}
 	full, err := s.ListAppReleases(filter)
-	if err != nil || len(full) != created+2 {
-		t.Fatal("incomplete fixture", len(full), err)
-	}
+	testkit.Require(t, !(err != nil || len(full) != created+2), "incomplete fixture", len(full), err)
 	// A retired binding must survive projection even though its executable
 	// snapshot is no longer consumed by the cleanup retry.
 	var bound model.AppRelease
@@ -81,9 +79,7 @@ func TestReleaseRetirementStatePreservesDrainConfigurationAndAllFacts(t *testing
 	mustNoErr(t, err)
 	port := s.AppReleaseRetirement(tenant.ID, app.ID)
 	got, err := port.List(t.Context())
-	if err != nil || len(got) != len(full) {
-		t.Fatal("retirement view omitted releases", len(got), err)
-	}
+	testkit.Require(t, !(err != nil || len(got) != len(full)), "retirement view omitted releases", len(got), err)
 	for i, want := range full {
 		if !retirement.AwaitingDrain(want) {
 			want.SpecSnapshot = nil

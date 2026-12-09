@@ -68,9 +68,7 @@ func TestNormalizeDiagnosticStartRequestUsesBoundedDefaults(t *testing.T) {
 		{Kind: "cpu-profile", DurationSeconds: diagnosticMaxDuration + 1, FrequencyHz: 10},
 		{Kind: "cpu-profile", DurationSeconds: 10, FrequencyHz: diagnosticMaxFrequency + 1},
 	} {
-		if err := normalizeDiagnosticStartRequest(&req); err == nil {
-			t.Fatalf("expected request to be rejected: %+v", req)
-		}
+		testkit.Requiref(t, normalizeDiagnosticStartRequest(&req) != nil, "expected request to be rejected: %+v", req)
 	}
 }
 
@@ -95,9 +93,7 @@ func TestBuildDiagnosticJobIsBoundedAndDoesNotMutateTargetWorkload(t *testing.T)
 	}
 	pod := job.Spec.Template.Spec
 	testkit.Requiref(t, !(!pod.HostPID || pod.NodeName != target.NodeName || pod.AutomountServiceAccountToken == nil || *pod.AutomountServiceAccountToken), "unexpected diagnostic pod isolation: %+v", pod)
-	if len(pod.Containers) != 1 {
-		t.Fatalf("expected one fixed diagnostic agent container, got %d", len(pod.Containers))
-	}
+	testkit.Requiref(t, len(pod.Containers) == 1, "expected one fixed diagnostic agent container, got %d", len(pod.Containers))
 	container := pod.Containers[0]
 	testkit.Requiref(t, !(container.Command[0] != diagnosticAgentBinary || strings.Contains(strings.Join(container.Args, " "), "sh -c")), "diagnostic command is not allowlisted: command=%q args=%q", container.Command, container.Args)
 	if container.SecurityContext == nil || container.SecurityContext.Privileged == nil || *container.SecurityContext.Privileged || container.SecurityContext.ReadOnlyRootFilesystem == nil || !*container.SecurityContext.ReadOnlyRootFilesystem {
@@ -115,9 +111,7 @@ func TestBuildDiagnosticJobIsBoundedAndDoesNotMutateTargetWorkload(t *testing.T)
 	if got := container.Resources.Limits.Memory().Value(); got != 256<<20 {
 		t.Fatalf("expected 256Mi memory limit, got %d", got)
 	}
-	if len(pod.Volumes) != 3 || len(container.VolumeMounts) != 3 {
-		t.Fatalf("expected only host proc, host cgroup, and scratch mounts: volumes=%+v mounts=%+v", pod.Volumes, container.VolumeMounts)
-	}
+	testkit.Requiref(t, !(len(pod.Volumes) != 3 || len(container.VolumeMounts) != 3), "expected only host proc, host cgroup, and scratch mounts: volumes=%+v mounts=%+v", pod.Volumes, container.VolumeMounts)
 }
 
 func TestDiagnosticStartRequiresPlatformAdministrator(t *testing.T) {
@@ -125,9 +119,7 @@ func TestDiagnosticStartRequiresPlatformAdministrator(t *testing.T) {
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/diagnostics/sessions", tenantKey, map[string]any{
 		"kind": "cpu-profile",
 	})
-	if recorder.Code != http.StatusForbidden || !strings.Contains(recorder.Body.String(), "platform administrator") {
-		t.Fatalf("expected platform-admin rejection, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, !(recorder.Code != http.StatusForbidden || !strings.Contains(recorder.Body.String(), "platform administrator")), "expected platform-admin rejection, got %d body=%s", recorder.Code, recorder.Body.String())
 }
 
 func TestDiagnosticStartCreatesControlPlaneJobForReadyAppContainer(t *testing.T) {

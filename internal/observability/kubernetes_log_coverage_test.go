@@ -109,9 +109,7 @@ func TestPodBudgetRotatesAcrossFullPaginatedInventoryAndChurn(t *testing.T) {
 	key := logTargetKey(kubernetesLogTarget{pod: runningLogPod("pod-1000"), container: "app"})
 	testkit.Require(t, c.cursors[key].Time.Equal(now.Add(-15*time.Minute)), "deferred first turn reset the original lookback")
 	c.collectOnce(t.Context())
-	if len(reads) != 1200 || pages != 9 || p.kubernetesLogErrors.Load() != 0 {
-		t.Fatalf("full pool starved: read=%d pages=%d", len(reads), pages)
-	}
+	testkit.Requiref(t, !(len(reads) != 1200 || pages != 9 || p.kubernetesLogErrors.Load() != 0), "full pool starved: read=%d pages=%d", len(reads), pages)
 	testkit.Require(t, p.kubernetesLogMaxWaitMillis.Load() > 0, "unread source wait was hidden")
 }
 
@@ -181,9 +179,7 @@ func TestPodBudgetIncludesAllContainersAndCompletedSourcesStopConsumingTurns(t *
 		mu.Unlock()
 	})
 	c.collectOnce(t.Context())
-	if len(reads) != 3 || p.kubernetesLogSelectedPods.Load() != 1 || p.kubernetesLogDeferredTargets.Load() != 1 {
-		t.Fatalf("container sources incorrectly spent distinct pod budget: reads=%d", len(reads))
-	}
+	testkit.Requiref(t, !(len(reads) != 3 || p.kubernetesLogSelectedPods.Load() != 1 || p.kubernetesLogDeferredTargets.Load() != 1), "container sources incorrectly spent distinct pod budget: reads=%d", len(reads))
 	c.collectOnce(t.Context())
 	testkit.Require(t, !(len(reads) != 4 || p.kubernetesLogEligibleTargets.Load() != 2 || p.kubernetesLogReads.Load() != 1), "completed processes consumed turns or next pod starved")
 }

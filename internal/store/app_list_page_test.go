@@ -50,9 +50,7 @@ func TestListAppsPageBoundsTenThousandStoredApps(t *testing.T) {
 			for {
 				page, err := s.ListAppsPage(options)
 				mustNoErr(t, err)
-				if len(page.Apps) > limit || page.TotalItems != count || (options.Cursor == nil && (len(page.Apps) != limit || !page.HasNextPage)) {
-					t.Fatalf("unexpected page: length=%d total=%d next=%t", len(page.Apps), page.TotalItems, page.HasNextPage)
-				}
+				testkit.Requiref(t, !(len(page.Apps) > limit || page.TotalItems != count || (options.Cursor == nil && (len(page.Apps) != limit || !page.HasNextPage))), "unexpected page: length=%d total=%d next=%t", len(page.Apps), page.TotalItems, page.HasNextPage)
 				for _, app := range page.Apps {
 					testkit.Requiref(t, !(seen[app.ID]), "duplicate app across pages: %s", app.ID)
 					seen[app.ID] = true
@@ -68,9 +66,7 @@ func TestListAppsPageBoundsTenThousandStoredApps(t *testing.T) {
 				}
 				options.Cursor = &cursor
 			}
-			if len(seen) != count {
-				t.Fatalf("pagination omitted rows: got %d want %d", len(seen), count)
-			}
+			testkit.Requiref(t, len(seen) == count, "pagination omitted rows: got %d want %d", len(seen), count)
 		})
 	}
 }

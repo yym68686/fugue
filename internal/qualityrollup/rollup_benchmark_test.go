@@ -68,7 +68,7 @@ func TestRebuildEdgeQualityRollupsPersistsAndUsesWatermarks(t *testing.T) {
 	const fixture = "rollup-watermarks"
 	stateStore := rolluptest.Store(t, fixture)
 	now := time.Date(2026, 9, 5, 12, 3, 0, 0, time.UTC)
-	if err := stateStore.RecordEdgePerformanceSamples([]model.EdgePerformanceSample{{
+	testkit.NoErr(t, stateStore.RecordEdgePerformanceSamples([]model.EdgePerformanceSample{{
 		ID:          "first",
 		EdgeID:      "edge-a",
 		EdgeGroupID: "edge-group-a",
@@ -76,9 +76,7 @@ func TestRebuildEdgeQualityRollupsPersistsAndUsesWatermarks(t *testing.T) {
 		TTFBMS:      100,
 		SampleCount: 3,
 		SampledAt:   now.Add(-4 * time.Minute),
-	}}, time.Time{}); err != nil {
-		t.Fatalf("record initial sample: %v", err)
-	}
+	}}, time.Time{}), "record initial sample")
 	builder := fixtureBuilder(stateStore, store.EdgeQualityRollupAPIWriter)
 	firstCount, ran, err := builder.runOwnedPass(context.Background(), now)
 	testkit.Requiref(t, !(err != nil || !ran || firstCount == 0), "first rebuild count=%d err=%v", firstCount, err)
@@ -87,7 +85,7 @@ func TestRebuildEdgeQualityRollupsPersistsAndUsesWatermarks(t *testing.T) {
 	testkit.Requiref(t, !(err != nil || !ran || secondCount != 0), "unchanged closed windows must not rebuild: count=%d err=%v", secondCount, err)
 
 	nextNow := now.Add(5 * time.Minute)
-	if err := stateStore.RecordEdgePerformanceSamples([]model.EdgePerformanceSample{{
+	testkit.NoErr(t, stateStore.RecordEdgePerformanceSamples([]model.EdgePerformanceSample{{
 		ID:          "second",
 		EdgeID:      "edge-a",
 		EdgeGroupID: "edge-group-a",
@@ -95,16 +93,12 @@ func TestRebuildEdgeQualityRollupsPersistsAndUsesWatermarks(t *testing.T) {
 		TTFBMS:      200,
 		SampleCount: 2,
 		SampledAt:   now.Add(time.Minute),
-	}}, time.Time{}); err != nil {
-		t.Fatalf("record next-window sample: %v", err)
-	}
+	}}, time.Time{}), "record next-window sample")
 	thirdCount, ran, err := builder.runOwnedPass(context.Background(), nextNow)
 	testkit.Requiref(t, !(err != nil || !ran || thirdCount == 0), "newly closed 5m window was not built: count=%d err=%v", thirdCount, err)
 	rollups, err := stateStore.ListEdgeQualityRollups("service.example.test", "5m", now.Add(-10*time.Minute))
 	testkit.NoErrf(t, err, "list 5m rollups: %v", err)
-	if len(rollups) != 4 {
-		t.Fatalf("expected group and node rollups for two 5m windows, got %d", len(rollups))
-	}
+	testkit.Requiref(t, len(rollups) == 4, "expected group and node rollups for two 5m windows, got %d", len(rollups))
 }
 
 func BenchmarkEdgeQualityRollupsLegacy(b *testing.B) {

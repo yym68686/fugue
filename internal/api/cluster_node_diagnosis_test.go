@@ -133,21 +133,13 @@ func TestGetClusterNodeDiagnosisCollectsHostEvidenceWithoutSSH(t *testing.T) {
 	}
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Requiref(t, response.Diagnosis.JanitorPod == "fugue-fugue-node-janitor-abc12", "expected janitor pod, got %+v", response.Diagnosis)
-	if len(response.Diagnosis.Filesystems) != 1 || response.Diagnosis.Filesystems[0].MountPath != "/var/lib" {
-		t.Fatalf("expected filesystem usage, got %+v", response.Diagnosis.Filesystems)
-	}
-	if len(response.Diagnosis.HotPaths) != 1 || response.Diagnosis.HotPaths[0].Path != "/var/lib/containerd" {
-		t.Fatalf("expected hot path usage, got %+v", response.Diagnosis.HotPaths)
-	}
-	if len(response.Diagnosis.Journal) != 1 || !strings.Contains(response.Diagnosis.Journal[0].Message, "eviction manager") {
-		t.Fatalf("expected kubelet journal evidence, got %+v", response.Diagnosis.Journal)
-	}
+	testkit.Requiref(t, !(len(response.Diagnosis.Filesystems) != 1 || response.Diagnosis.Filesystems[0].MountPath != "/var/lib"), "expected filesystem usage, got %+v", response.Diagnosis.Filesystems)
+	testkit.Requiref(t, !(len(response.Diagnosis.HotPaths) != 1 || response.Diagnosis.HotPaths[0].Path != "/var/lib/containerd"), "expected hot path usage, got %+v", response.Diagnosis.HotPaths)
+	testkit.Requiref(t, !(len(response.Diagnosis.Journal) != 1 || !strings.Contains(response.Diagnosis.Journal[0].Message, "eviction manager")), "expected kubelet journal evidence, got %+v", response.Diagnosis.Journal)
 	if response.Diagnosis.Metrics == nil || response.Diagnosis.Metrics.Status != "available" {
 		t.Fatalf("expected metrics diagnosis, got %+v", response.Diagnosis.Metrics)
 	}
-	if len(response.Diagnosis.Events) != 1 || response.Diagnosis.Events[0].Reason != "NodeHasDiskPressure" {
-		t.Fatalf("expected node event evidence, got %+v", response.Diagnosis.Events)
-	}
+	testkit.Requiref(t, !(len(response.Diagnosis.Events) != 1 || response.Diagnosis.Events[0].Reason != "NodeHasDiskPressure"), "expected node event evidence, got %+v", response.Diagnosis.Events)
 	testkit.Require(t, response.Diagnosis.ControlPlaneIncident != nil, "expected control-plane incident summary")
 	testkit.Requiref(t, response.Diagnosis.ControlPlaneIncident.PrimaryFailureSignal == "leader_election_lost_after_apiserver_or_etcd_timeouts", "expected incident failure signal, got %+v", response.Diagnosis.ControlPlaneIncident)
 	testkit.Requiref(t, response.Diagnosis.ControlPlaneIncident.EvidenceCounts["etcd_slow_or_timeout"] == 3, "expected incident evidence counts, got %+v", response.Diagnosis.ControlPlaneIncident.EvidenceCounts)
@@ -156,15 +148,11 @@ func TestGetClusterNodeDiagnosisCollectsHostEvidenceWithoutSSH(t *testing.T) {
 	server.filesystemExecRunner = runner
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/nodes/gcp1/diagnosis?scope=metrics", "bootstrap-secret", nil, http.StatusOK)
 	mustDecodeJSON(t, recorder, &response)
-	if len(runner.calls) != 1 || !strings.Contains(runner.calls[0].command[2], "journalctl") ||
-		len(response.Diagnosis.Filesystems) != 0 || len(response.Diagnosis.HotPaths) != 0 || len(response.Diagnosis.Journal) != 1 {
-		t.Fatalf("metrics scope unexpectedly collected disk evidence: %+v (%d calls)", response.Diagnosis, len(runner.calls))
-	}
+	testkit.Requiref(t, !(len(runner.calls) != 1 || !strings.Contains(runner.calls[0].command[2], "journalctl") ||
+		len(response.Diagnosis.Filesystems) != 0 || len(response.Diagnosis.HotPaths) != 0 || len(response.Diagnosis.Journal) != 1), "metrics scope unexpectedly collected disk evidence: %+v (%d calls)", response.Diagnosis, len(runner.calls))
 	for _, query := range []string{"scope=unknown", "scope=", "scope=journal&scope=disk"} {
 		recorder = performJSONRequest(t, server, http.MethodGet, "/v1/cluster/nodes/gcp1/diagnosis?"+query, "bootstrap-secret", nil)
-		if recorder.Code != http.StatusBadRequest || len(runner.calls) != 1 {
-			t.Fatalf("invalid scope %q returned %d after %d exec calls", query, recorder.Code, len(runner.calls))
-		}
+		testkit.Requiref(t, !(recorder.Code != http.StatusBadRequest || len(runner.calls) != 1), "invalid scope %q returned %d after %d exec calls", query, recorder.Code, len(runner.calls))
 	}
 }
 

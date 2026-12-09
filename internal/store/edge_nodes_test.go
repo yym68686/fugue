@@ -27,13 +27,9 @@ func TestEdgeNodeControlProjectsOnlyTheSelectedNodeToInstances(t *testing.T) {
 	updated, _, err := s.UpdateEdgeNodeControlState(selected.EdgeID, model.EdgeNode{
 		Draining: true, CanaryState: model.EdgeCanaryStateDrained,
 	})
-	if err != nil || !updated.Draining {
-		t.Fatalf("apply control: draining=%v, err=%v", updated.Draining, err)
-	}
+	testkit.Requiref(t, !(err != nil || !updated.Draining), "apply control: draining=%v, err=%v", updated.Draining, err)
 	instances, _, err := s.ListEdgeNodeInstances(group)
-	if err != nil || len(instances) != 2 {
-		t.Fatalf("read both instances: count=%d err=%v", len(instances), err)
-	}
+	testkit.Requiref(t, !(err != nil || len(instances) != 2), "read both instances: count=%d err=%v", len(instances), err)
 	for _, instance := range instances {
 		switch instance.EdgeID {
 		case selected.EdgeID:

@@ -52,9 +52,7 @@ func TestManagedPostgresReplicaRetirement(t *testing.T) {
 				pg.SynchronousReplicas = 1
 			}
 			app, err := db.CreateApp(tenant.ID, project.ID, "fixture", "", model.AppSpec{RuntimeID: rt.ID, Image: "example.invalid/fixture:2", Replicas: 1, Postgres: pg})
-			if err != nil || len(app.BackingServices) != 1 {
-				t.Fatalf("create app: %v, services=%d", err, len(app.BackingServices))
-			}
+			testkit.Requiref(t, !(err != nil || len(app.BackingServices) != 1), "create app: %v, services=%d", err, len(app.BackingServices))
 			service := app.BackingServices[0]
 			pg = service.Spec.Postgres
 			ns, name := runtime.NamespaceForTenant(app.TenantID), pg.ServiceName

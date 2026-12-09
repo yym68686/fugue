@@ -36,9 +36,7 @@ func TestExecutorReportsCleanupWithoutTakingOwnership(t *testing.T) {
 			}
 			start := time.Now().UTC()
 			got, err := executor.Run(t.Context(), model.StorageMaintenanceJob{Kind: "backup-cleanup", Execute: tc.execute})
-			if (tc.pending && !errors.Is(err, ErrLonghornCleanupPending)) || (!tc.pending && err != nil) || sweeps != tc.wantSweep {
-				t.Fatalf("error=%v sweeps=%d, want pending=%t sweeps=%d", err, sweeps, tc.pending, tc.wantSweep)
-			}
+			testkit.Requiref(t, !((tc.pending && !errors.Is(err, ErrLonghornCleanupPending)) || (!tc.pending && err != nil) || sweeps != tc.wantSweep), "error=%v sweeps=%d, want pending=%t sweeps=%d", err, sweeps, tc.pending, tc.wantSweep)
 			testkit.Requiref(t, !(got["remaining_candidates"] != tc.count || got["truncated"] != (tc.count == 501) || countedAt.Before(start) || countedAt.After(time.Now().UTC())), "unexpected report or selection: report=%+v countedAt=%v", got, countedAt)
 		})
 	}

@@ -22,11 +22,9 @@ func TestAuthorityGroupReadyPreservesStrictInventoryCursorContract(t *testing.T)
 	request.Header.Set("Accept", "application/json")
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)
-	if bytes.Contains(recorder.Body.Bytes(), []byte(`"serving_healthy"`)) ||
+	testkit.Requiref(t, !(bytes.Contains(recorder.Body.Bytes(), []byte(`"serving_healthy"`)) ||
 		bytes.Contains(recorder.Body.Bytes(), []byte(`"authority_sequence"`)) ||
-		bytes.Contains(recorder.Body.Bytes(), []byte(`"candidate_epoch"`)) {
-		t.Fatalf("inventory cursor response leaked newer fields: %s", recorder.Body.String())
-	}
+		bytes.Contains(recorder.Body.Bytes(), []byte(`"candidate_epoch"`))), "inventory cursor response leaked newer fields: %s", recorder.Body.String())
 	decoder := json.NewDecoder(bytes.NewReader(recorder.Body.Bytes()))
 	decoder.DisallowUnknownFields()
 	var cursor authorityInventoryCursorStatus
@@ -67,9 +65,7 @@ func TestAuthorityStatusExposesExactWorkerCandidateStageCAS(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, AuthorityStatusPathV1, nil))
 	var status AuthorityStatusSnapshot
-	if recorder.Code != http.StatusOK || json.Unmarshal(recorder.Body.Bytes(), &status) != nil || len(status.Groups) != 1 {
-		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, !(recorder.Code != http.StatusOK || json.Unmarshal(recorder.Body.Bytes(), &status) != nil || len(status.Groups) != 1), "status=%d body=%s", recorder.Code, recorder.Body.String())
 	group := status.Groups[0]
 	testkit.Requiref(t, !(group.AuthoritySequence != authority.LedgerHead.Sequence || group.PublicationSequence != authority.LedgerHead.Sequence ||
 		group.CurrentPublicationSequence != authority.Published.PublicationSequence || group.CandidateEpoch != candidate.Epoch ||
@@ -95,10 +91,8 @@ func TestAuthorityStatusSeparatesPreservedPublicationFromServingHealth(t *testin
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, authorityGroupReadyPath(groupID), nil))
 	var group AuthorityGroupStatus
-	if recorder.Code != http.StatusServiceUnavailable || json.Unmarshal(recorder.Body.Bytes(), &group) != nil || group.Ready || group.ServingHealthy ||
-		!group.BootstrapEligible || group.CurrentPublicationSequence != authority.Published.PublicationSequence || group.PublishedBundleDigest == "" {
-		t.Fatalf("expired bootstrap status=%d group=%+v", recorder.Code, group)
-	}
+	testkit.Requiref(t, !(recorder.Code != http.StatusServiceUnavailable || json.Unmarshal(recorder.Body.Bytes(), &group) != nil || group.Ready || group.ServingHealthy ||
+		!group.BootstrapEligible || group.CurrentPublicationSequence != authority.Published.PublicationSequence || group.PublishedBundleDigest == ""), "expired bootstrap status=%d group=%+v", recorder.Code, group)
 }
 
 type countingAuthorityStatusStore struct {

@@ -48,9 +48,7 @@ func verifyPlatformArtifactGenerationFilter(t *testing.T, s *Store) {
 		if generation == " TargetCase " {
 			want = 1
 		}
-		if len(full) != want || len(metadata) != want {
-			t.Fatal("exact filter changed case/scope/kind or applied limit first", generation, len(full), len(metadata))
-		}
+		testkit.Require(t, !(len(full) != want || len(metadata) != want), "exact filter changed case/scope/kind or applied limit first", generation, len(full), len(metadata))
 		testkit.Require(t, !(want == 1 && (full[0].ID != one.ID || full[0].Content == nil || metadata[0].ID != one.ID || metadata[0].Content != nil)), "generation query lost content/metadata projection")
 	}
 	wantDuplicates, wantRows := 2, 3
@@ -64,11 +62,7 @@ func verifyPlatformArtifactGenerationFilter(t *testing.T, s *Store) {
 	}
 
 	duplicates, err := s.ListPlatformArtifacts(model.PlatformArtifactFilter{ArtifactKind: kind, ScopeKey: scope, Generation: "TargetCase", Limit: 2})
-	if err != nil || len(duplicates) != wantDuplicates {
-		t.Fatal("exact lookup concealed ambiguous generations", len(duplicates), err)
-	}
+	testkit.Require(t, !(err != nil || len(duplicates) != wantDuplicates), "exact lookup concealed ambiguous generations", len(duplicates), err)
 	rows, err := s.ListPlatformArtifacts(model.PlatformArtifactFilter{ArtifactKind: kind, ScopeKey: scope, Limit: 10})
-	if err != nil || len(rows) != wantRows {
-		t.Fatal("omitted generation changed original listing", len(rows), err)
-	}
+	testkit.Require(t, !(err != nil || len(rows) != wantRows), "omitted generation changed original listing", len(rows), err)
 }

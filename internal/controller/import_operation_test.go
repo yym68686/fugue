@@ -2360,9 +2360,7 @@ func TestExecuteManagedImportOperationKeepsBackgroundAppsPortless(t *testing.T) 
 	}
 	testkit.Requiref(t, !(deployOp.ID == "" || deployOp.DesiredSpec == nil), "expected deploy operation with desired spec, got %+v", deployOp)
 	testkit.Requiref(t, deployOp.DesiredSpec.NetworkMode == model.AppNetworkModeBackground, "expected deploy spec network mode %q, got %q", model.AppNetworkModeBackground, deployOp.DesiredSpec.NetworkMode)
-	if len(deployOp.DesiredSpec.Ports) != 0 {
-		t.Fatalf("expected background deploy spec to stay portless, got %v", deployOp.DesiredSpec.Ports)
-	}
+	testkit.Requiref(t, len(deployOp.DesiredSpec.Ports) == 0, "expected background deploy spec to stay portless, got %v", deployOp.DesiredSpec.Ports)
 }
 
 func TestExecuteManagedImportOperationAutoBackgroundsDockerImageWithoutPublicServiceSignal(t *testing.T) {
@@ -2434,9 +2432,7 @@ func TestExecuteManagedImportOperationAutoBackgroundsDockerImageWithoutPublicSer
 	}
 	testkit.Requiref(t, !(deployOp.ID == "" || deployOp.DesiredSpec == nil), "expected deploy operation with desired spec, got %+v", deployOp)
 	testkit.Requiref(t, deployOp.DesiredSpec.NetworkMode == model.AppNetworkModeBackground, "expected deploy spec network mode %q, got %q", model.AppNetworkModeBackground, deployOp.DesiredSpec.NetworkMode)
-	if len(deployOp.DesiredSpec.Ports) != 0 {
-		t.Fatalf("expected auto-background deploy spec to stay portless, got %v", deployOp.DesiredSpec.Ports)
-	}
+	testkit.Requiref(t, len(deployOp.DesiredSpec.Ports) == 0, "expected auto-background deploy spec to stay portless, got %v", deployOp.DesiredSpec.Ports)
 }
 
 func TestExecuteManagedImportOperationAutoBackgroundsSingleAppWithoutPublicServiceSignal(t *testing.T) {
@@ -2514,9 +2510,7 @@ func TestExecuteManagedImportOperationAutoBackgroundsSingleAppWithoutPublicServi
 	}
 	testkit.Requiref(t, !(deployOp.ID == "" || deployOp.DesiredSpec == nil), "expected deploy operation with desired spec, got %+v", deployOp)
 	testkit.Requiref(t, deployOp.DesiredSpec.NetworkMode == model.AppNetworkModeBackground, "expected deploy spec network mode %q, got %q", model.AppNetworkModeBackground, deployOp.DesiredSpec.NetworkMode)
-	if len(deployOp.DesiredSpec.Ports) != 0 {
-		t.Fatalf("expected auto-background deploy spec to stay portless, got %v", deployOp.DesiredSpec.Ports)
-	}
+	testkit.Requiref(t, len(deployOp.DesiredSpec.Ports) == 0, "expected auto-background deploy spec to stay portless, got %v", deployOp.DesiredSpec.Ports)
 }
 
 func TestExecuteManagedImportOperationKeepsTopologyServicesPublicWithoutPublicServiceSignal(t *testing.T) {

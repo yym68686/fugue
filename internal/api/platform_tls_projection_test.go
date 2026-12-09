@@ -42,8 +42,6 @@ func TestDomainTLSProjectionSeparatesIntentAndOriginalLifecycleFacts(t *testing.
 	}
 	for _, domains := range [][]model.AppDomain{nil, {domain, domain}, {{Hostname: domain.Hostname, AppID: "other", TenantID: domain.TenantID, Status: domain.Status, TLSStatus: domain.TLSStatus}}} {
 		broken := newProjection()
-		if err := projectDomainTLSLifecycle(&broken, []model.EdgeTLSAllowlistEntry{entry}, domains); err == nil {
-			t.Fatal("unbound domain source accepted")
-		}
+		testkit.Require(t, projectDomainTLSLifecycle(&broken, []model.EdgeTLSAllowlistEntry{entry}, domains) != nil, "unbound domain source accepted")
 	}
 }

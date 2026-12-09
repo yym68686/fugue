@@ -53,9 +53,7 @@ func TestCaptureDeferralExactControlTargets(t *testing.T) {
 	} {
 		invalid := valid
 		change(&invalid)
-		if err := invalid.Validate(); err == nil {
-			t.Fatal("invalid control accepted", invalid)
-		}
+		testkit.Require(t, invalid.Validate() != nil, "invalid control accepted", invalid)
 	}
 }
 

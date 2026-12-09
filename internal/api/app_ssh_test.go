@@ -32,9 +32,7 @@ func TestAppSSHKeyAndEndpointLifecycle(t *testing.T) {
 		SSHKeys []model.SSHKey `json:"ssh_keys"`
 	}
 	mustDecodeJSON(t, listKeys, &listKeysResp)
-	if len(listKeysResp.SSHKeys) != 1 || listKeysResp.SSHKeys[0].ID != createKeyResp.SSHKey.ID {
-		t.Fatalf("expected created key in list, got %+v", listKeysResp.SSHKeys)
-	}
+	testkit.Requiref(t, !(len(listKeysResp.SSHKeys) != 1 || listKeysResp.SSHKeys[0].ID != createKeyResp.SSHKey.ID), "expected created key in list, got %+v", listKeysResp.SSHKeys)
 
 	enable := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/ssh", apiKey, map[string]any{
 		"enabled":            true,
@@ -100,16 +98,12 @@ func TestEdgeSSHRoutesPublishesFilteredBundle(t *testing.T) {
 	var bundle model.EdgeSSHRouteBundle
 	mustDecodeJSON(t, routes, &bundle)
 	testkit.Requiref(t, !(bundle.Version == "" || bundle.EdgeGroupID != "edge-group-country-us"), "unexpected bundle metadata: %+v", bundle)
-	if len(bundle.Routes) != 1 || bundle.Routes[0].AppID != app.ID || bundle.Routes[0].PublicPort != model.DefaultAppSSHPublicPortStart {
-		t.Fatalf("unexpected SSH routes: %+v", bundle.Routes)
-	}
+	testkit.Requiref(t, !(len(bundle.Routes) != 1 || bundle.Routes[0].AppID != app.ID || bundle.Routes[0].PublicPort != model.DefaultAppSSHPublicPortStart), "unexpected SSH routes: %+v", bundle.Routes)
 
 	empty := mustJSONRequest(t, server, http.MethodGet, "/v1/edge/ssh/routes?token=edge-secret&edge_group_id=edge-group-country-de", "", nil, http.StatusOK)
 	var emptyBundle model.EdgeSSHRouteBundle
 	mustDecodeJSON(t, empty, &emptyBundle)
-	if len(emptyBundle.Routes) != 0 {
-		t.Fatalf("expected filtered bundle to be empty, got %+v", emptyBundle.Routes)
-	}
+	testkit.Requiref(t, len(emptyBundle.Routes) == 0, "expected filtered bundle to be empty, got %+v", emptyBundle.Routes)
 }
 
 const testAPISSHPublicKey = "ssh-ed25519 AQIDBAUGBwg= laptop"

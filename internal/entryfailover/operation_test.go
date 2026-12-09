@@ -56,16 +56,12 @@ func TestExecutorRequiresSignedAutomaticModeAndProvedCandidate(t *testing.T) {
 	testkit.Require(t, d.writes == 0, "failed target proof wrote DNS")
 	e.VerifyTarget = func(context.Context, Target) error { return nil }
 	op, err := e.Switch(context.Background(), "managed", false)
-	if err != nil || op.Phase != "completed" || d.writes != 1 {
-		t.Fatalf("switch=%+v err=%v writes=%d", op, err, d.writes)
-	}
+	testkit.Requiref(t, !(err != nil || op.Phase != "completed" || d.writes != 1), "switch=%+v err=%v writes=%d", op, err, d.writes)
 	for _, r := range d.records {
 		testkit.Requiref(t, !(r.Type != "CNAME" || r.Content != e.Policy.Targets[1].Address), "record=%+v", r)
 	}
 	op, err = e.Switch(context.Background(), "managed", false)
-	if err != nil || op.Phase != "already_selected" || d.writes != 1 {
-		t.Fatalf("repeat=%+v err=%v writes=%d", op, err, d.writes)
-	}
+	testkit.Requiref(t, !(err != nil || op.Phase != "already_selected" || d.writes != 1), "repeat=%+v err=%v writes=%d", op, err, d.writes)
 }
 
 func TestExecutorRecoversCommittedLostResponse(t *testing.T) {

@@ -75,9 +75,7 @@ func TestWorkerCandidateStageBindsExactReleaseAndPreservesCurrentAuthority(t *te
 		ExpiresAtUnix: now.Add(2 * time.Minute).Unix(), Nonce: strings.Repeat("n", 24), Reason: "stage exact inactive Worker release"}
 	mustNoErr(t, SignGroupCandidateStageRequest(&request, secret))
 	recorder := postGroupCandidateStage(t, handler, request)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("stage status=%d body=%s", recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, recorder.Code == http.StatusOK, "stage status=%d body=%s", recorder.Code, recorder.Body.String())
 	var receipt GroupCandidateStageReceipt
 	testkit.Requiref(t, !(json.Unmarshal(recorder.Body.Bytes(), &receipt) != nil || receipt.Schema != GroupCandidateStageReceiptSchemaV1 ||
 		receipt.GroupID != groupID || receipt.WorkerSlot != "b" || receipt.CurrentWorkerSlot != "a" ||
@@ -293,9 +291,7 @@ func TestWorkerCandidateStageRejectsCrossGroupStaleCASAndInvalidSignature(t *tes
 				value.Signature = strings.Repeat("x", 43)
 			}
 			recorder := postGroupCandidateStage(t, handler, value)
-			if recorder.Code != test.want {
-				t.Fatalf("status=%d want=%d body=%s", recorder.Code, test.want, recorder.Body.String())
-			}
+			testkit.Requiref(t, recorder.Code == test.want, "status=%d want=%d body=%s", recorder.Code, test.want, recorder.Body.String())
 		})
 	}
 }
@@ -324,9 +320,7 @@ func TestWorkerCandidateStageWithoutServingAuthorityRejectsExpiredBootstrapWindo
 		ExpiresAtUnix: stageAt.Add(time.Minute).Unix(), Nonce: strings.Repeat("u", 24), Reason: "reject stale unbound bootstrap publication"}
 	mustNoErr(t, SignGroupCandidateStageRequest(&request, secret))
 	recorder := postGroupCandidateStage(t, handler, request)
-	if recorder.Code != http.StatusConflict {
-		t.Fatalf("expired unbound publication status=%d body=%s", recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, recorder.Code == http.StatusConflict, "expired unbound publication status=%d body=%s", recorder.Code, recorder.Body.String())
 }
 
 func TestWorkerCandidateStageRejectsHistoricalServingPublication(t *testing.T) {
@@ -405,9 +399,7 @@ func TestWorkerCandidateStageRejectsHistoricalServingPublication(t *testing.T) {
 		ExpiresAtUnix: stageAt.Add(time.Minute).Unix(), Nonce: strings.Repeat("s", 24), Reason: "stage from exact serving historical publication"}
 	mustNoErr(t, SignGroupCandidateStageRequest(&request, secret))
 	recorder := postGroupCandidateStage(t, handler, request)
-	if recorder.Code != http.StatusConflict {
-		t.Fatalf("historical serving publication status=%d body=%s", recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, recorder.Code == http.StatusConflict, "historical serving publication status=%d body=%s", recorder.Code, recorder.Body.String())
 	staged, exists, err := store.ReadGroupCandidate(ctx, groupID)
 	testkit.Requiref(t, !(err != nil || exists), "historical serving candidate was stored: staged=%+v exists=%v err=%v", staged, exists, err)
 	authorityAfter, err := store.ReadGroupAuthority(ctx, groupID)

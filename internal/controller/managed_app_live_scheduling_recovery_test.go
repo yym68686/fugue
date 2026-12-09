@@ -48,9 +48,7 @@ func TestManagedAppLiveGuardRecoversVerifiedServingScheduling(t *testing.T) {
 			desired.Spec.Image = "registry.example/live-guard:v2"
 			prepared, err := svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), client, managed.Metadata.Namespace, managed, desired, model.OperationTypeDeploy, storedScheduling)
 			if tc.wantError != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
-					t.Fatalf("expected %q, got %v", tc.wantError, err)
-				}
+				testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), tc.wantError)), "expected %q, got %v", tc.wantError, err)
 			} else {
 				mustNoErr(t, err)
 				testkit.Requiref(t, !(prepared.Spec.Image != desired.Spec.Image || prepared.Spec.RolloutIntent != model.AppRolloutIntentOnlineImageUpdate), "unexpected prepared rollout: image=%s intent=%s", prepared.Spec.Image, prepared.Spec.RolloutIntent)

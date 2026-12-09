@@ -189,9 +189,7 @@ func TestRestoredExternalDeclarationSurvivesRefreshAndIndependentPathEdit(t *tes
 	testkit.Requiref(t, !(err != nil || len(p) != 1 || len(p[0].Physical) != 3 || len(p[0].Eligible) != 2), "independent path publication could not consume the retained RR: %v", err)
 	priorDNS, nextDNS := refresh.DNSArtifact, compiled.DNSArtifact
 	priorDNS.ScopeKey, nextDNS.ScopeKey = GlobalScopeKey, GlobalScopeKey
-	if err = ValidateScopedHostedPublicationTransition(priorDNS, nextDNS); err != nil {
-		t.Fatalf("serving admission rejected unaffected declaration: %v", err)
-	}
+	testkit.NoErr(t, ValidateScopedHostedPublicationTransition(priorDNS, nextDNS), "serving admission rejected unaffected declaration")
 	fresh, err := DecodeDNSArtifact(nextDNS)
 	mustNoErr(t, err)
 	for _, v := range fresh.QueryViews {

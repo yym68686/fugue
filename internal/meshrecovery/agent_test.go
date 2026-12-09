@@ -63,20 +63,12 @@ func TestMeshAgentSyncPersistsSignedBundles(t *testing.T) {
 	testkit.NoErrf(t, err, "new mesh agent: %v", err)
 	agent.now = func() time.Time { return now }
 
-	if err := agent.SyncOnce(context.Background()); err != nil {
-		t.Fatalf("sync once: %v", err)
-	}
+	testkit.NoErr(t, agent.SyncOnce(context.Background()), "sync once")
 	var directory PeerDirectory
-	if err := readJSONFile(filepath.Join(dir, "directory.json"), &directory); err != nil {
-		t.Fatalf("read directory: %v", err)
-	}
-	if err := VerifyPeerDirectory(directory, "signing-key", "key-1", now); err != nil {
-		t.Fatalf("verify persisted directory: %v", err)
-	}
+	testkit.NoErr(t, readJSONFile(filepath.Join(dir, "directory.json"), &directory), "read directory")
+	testkit.NoErr(t, VerifyPeerDirectory(directory, "signing-key", "key-1", now), "verify persisted directory")
 	var state agentState
-	if err := readJSONFile(filepath.Join(dir, "state.json"), &state); err != nil {
-		t.Fatalf("read agent state: %v", err)
-	}
+	testkit.NoErr(t, readJSONFile(filepath.Join(dir, "state.json"), &state), "read agent state")
 	testkit.Requiref(t, !(state.Generation != "meshgen-1" || state.LastEndpoint != server.URL), "unexpected agent state: %#v", state)
 }
 
@@ -120,15 +112,11 @@ func TestMeshAgentHeartbeatsAllRecoveryEndpoints(t *testing.T) {
 	testkit.NoErrf(t, err, "new mesh agent: %v", err)
 	agent.now = func() time.Time { return now }
 
-	if err := agent.SyncOnce(context.Background()); err != nil {
-		t.Fatalf("sync once: %v", err)
-	}
+	testkit.NoErr(t, agent.SyncOnce(context.Background()), "sync once")
 	for name, authority := range map[string]*RecoveryAuthority{"a": authorityA, "b": authorityB} {
 		directory, err := authority.Directory()
 		testkit.NoErrf(t, err, "directory %s: %v", name, err)
-		if len(directory.Nodes) != 1 || directory.Nodes[0].NodeID != "node-a" {
-			t.Fatalf("authority %s did not receive heartbeat: %#v", name, directory.Nodes)
-		}
+		testkit.Requiref(t, !(len(directory.Nodes) != 1 || directory.Nodes[0].NodeID != "node-a"), "authority %s did not receive heartbeat: %#v", name, directory.Nodes)
 	}
 }
 
@@ -188,29 +176,21 @@ func TestMeshAgentResetGenerationRunsTailscaleRejoin(t *testing.T) {
 	executor := &recordingExecutor{}
 	agent.SetCommandExecutor(executor)
 
-	if err := agent.SyncOnce(context.Background()); err != nil {
-		t.Fatalf("sync once: %v", err)
-	}
-	if len(executor.calls) != 2 {
-		t.Fatalf("expected logout and up calls, got %#v", executor.calls)
-	}
+	testkit.NoErr(t, agent.SyncOnce(context.Background()), "sync once")
+	testkit.Requiref(t, len(executor.calls) == 2, "expected logout and up calls, got %#v", executor.calls)
 	if executor.calls[0].name != "tailscale" || len(executor.calls[0].args) != 1 || executor.calls[0].args[0] != "logout" {
 		t.Fatalf("unexpected logout call: %#v", executor.calls[0])
 	}
 	up := executor.calls[1]
 	testkit.Requiref(t, up.name == "tailscale", "unexpected up command: %#v", up)
 	wantArgs := []string{"up", "--login-server=https://mesh.example.test", "--authkey=tskey-auth-secret", "--hostname=node-a", "--reset"}
-	if len(up.args) != len(wantArgs) {
-		t.Fatalf("unexpected up args: %#v", up.args)
-	}
+	testkit.Requiref(t, len(up.args) == len(wantArgs), "unexpected up args: %#v", up.args)
 	for i, want := range wantArgs {
 		if up.args[i] != want {
 			t.Fatalf("up arg %d: got %q want %q", i, up.args[i], want)
 		}
 	}
 	var state agentState
-	if err := readJSONFile(filepath.Join(dir, "state.json"), &state); err != nil {
-		t.Fatalf("read agent state: %v", err)
-	}
+	testkit.NoErr(t, readJSONFile(filepath.Join(dir, "state.json"), &state), "read agent state")
 	testkit.Requiref(t, !(state.Generation != "meshgen-reset" || state.LastRejoinAt.IsZero()), "unexpected agent state after rejoin: %#v", state)
 }

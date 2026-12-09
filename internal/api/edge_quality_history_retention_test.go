@@ -72,9 +72,7 @@ func TestRetainedComparisonNeverPromotesLearningOrReplacesNewerEvidence(t *testi
 	fact := platformconfig.DNSSelectionObservation{Type: "A", Hostname: measured.Snapshot.Hostname, RetainedPhysicalEvidence: good}
 	for index, raw := range []json.RawMessage{nil, bad, json.RawMessage(`{"snapshot":{}}`), json.RawMessage(`{`)} {
 		got := retainedPhysicalHistory(fact, raw)
-		if !bytes.Equal(got, good) {
-			t.Fatalf("unknown/learning evidence erased a verified comparison case=%d before=%d after=%d", index, len(good), len(got))
-		}
+		testkit.Requiref(t, bytes.Equal(got, good), "unknown/learning evidence erased a verified comparison case=%d before=%d after=%d", index, len(good), len(got))
 	}
 	fact.RetainedPhysicalEvidence, fact.PhysicalEvidence = nil, bad
 	testkit.Require(t, len(retainedPhysicalHistory(fact, nil)) == 0, "learning was upgraded to a historical comparison")

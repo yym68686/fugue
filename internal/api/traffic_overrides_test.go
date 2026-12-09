@@ -100,9 +100,7 @@ func TestDNSTrafficOverrideFeedIsScopedSignedAndExcludesRevokedArtifacts(t *test
 		Feed dnsTrafficOverrideFeed `json:"feed"`
 	}
 	mustDecodeJSON(t, feed, &feedBody)
-	if len(feedBody.Feed.Overrides) != 1 || feedBody.Feed.Overrides[0].Hostname != hostname {
-		t.Fatalf("unexpected override feed: %+v", feedBody.Feed)
-	}
+	testkit.Requiref(t, !(len(feedBody.Feed.Overrides) != 1 || feedBody.Feed.Overrides[0].Hostname != hostname), "unexpected override feed: %+v", feedBody.Feed)
 	keyring, err := stateStore.GetTrafficOverrideSigningKeyring()
 	mustNoErr(t, err)
 	testkit.Require(t, !strings.Contains(feed.Body.String(), keyring.CurrentPrivateKey), "DNS override feed leaked private signing material")
@@ -116,9 +114,7 @@ func TestDNSTrafficOverrideFeedIsScopedSignedAndExcludesRevokedArtifacts(t *test
 	feedReq = httptest.NewRequest(http.MethodGet, "/v1/dns/traffic-overrides?token=edge-secret&zone=example.com", nil)
 	server.Handler().ServeHTTP(feed, feedReq)
 	mustDecodeJSON(t, feed, &feedBody)
-	if len(feedBody.Feed.Overrides) != 0 {
-		t.Fatalf("revoked override remained in DNS feed: %+v", feedBody.Feed.Overrides)
-	}
+	testkit.Requiref(t, len(feedBody.Feed.Overrides) == 0, "revoked override remained in DNS feed: %+v", feedBody.Feed.Overrides)
 }
 
 func TestTrafficOverrideRejectsCandidateWithoutVerifiedHostRoute(t *testing.T) {
@@ -155,7 +151,5 @@ func TestTrafficOverrideRejectsMismatchedPreparedDigestAsInputError(t *testing.T
 		"reason":               "prepared digest validation",
 		"expected_generation":  0,
 	})
-	if recorder.Code != http.StatusUnprocessableEntity || !strings.Contains(recorder.Body.String(), "prepared_digest") {
-		t.Fatalf("expected prepared digest input error, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, !(recorder.Code != http.StatusUnprocessableEntity || !strings.Contains(recorder.Body.String(), "prepared_digest")), "expected prepared digest input error, got %d body=%s", recorder.Code, recorder.Body.String())
 }

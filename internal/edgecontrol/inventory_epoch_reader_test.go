@@ -13,9 +13,7 @@ import (
 func TestInventoryOriginalEpochEncodingRemainsOptional(t *testing.T) {
 	observation := GroupInventoryProducerObservation{NodeID: "node-a"}
 	raw, err := json.Marshal(observation)
-	if err != nil || bytes.Contains(raw, []byte("serving_epoch")) {
-		t.Fatal("absent epoch changed legacy persisted encoding", string(raw), err)
-	}
+	testkit.Require(t, !(err != nil || bytes.Contains(raw, []byte("serving_epoch"))), "absent epoch changed legacy persisted encoding", string(raw), err)
 	if err := json.Unmarshal(raw, &observation); err != nil || observation.ServingEpoch != nil {
 		t.Fatal("reader invented an original epoch", err)
 	}
@@ -78,9 +76,7 @@ func TestInventoryEpochReaderPreservesPositivePublicationAcrossRestart(t *testin
 			case "minimum":
 				epoch.MinHealthyInstances++
 			}
-			if err := validateGroupInventoryProducerState(copy, group); err == nil {
-				t.Fatal("invalid original epoch accepted")
-			}
+			testkit.Require(t, validateGroupInventoryProducerState(copy, group) != nil, "invalid original epoch accepted")
 		})
 	}
 }

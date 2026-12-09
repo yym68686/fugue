@@ -93,9 +93,7 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 	mustDeny(installer, call)
 	const function = "FUNCTION fugue_platform_ownership.install_route_projection_v1(bytea,bytea)"
 	exec("GRANT EXECUTE ON " + function + " TO PUBLIC")
-	if err := schemamigrate.MigrateRouteProjectionInstaller(ctx, dsn); err == nil {
-		t.Fatal("migration accepted existing installation access for PUBLIC")
-	}
+	testkit.Require(t, schemamigrate.MigrateRouteProjectionInstaller(ctx, dsn) != nil, "migration accepted existing installation access for PUBLIC")
 	exec("REVOKE EXECUTE ON " + function + " FROM PUBLIC")
 	exec("GRANT EXECUTE ON " + function + " TO " + role)
 	mustNoErr(t, schemamigrate.MigrateRouteProjectionInstaller(ctx, dsn))
@@ -211,16 +209,12 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 	}
 	refuseInstall := func(reason string, envelope SignedRouteRecoveryProjection) {
 		t.Helper()
-		if err := install(envelope); err == nil {
-			t.Fatalf("installer accepted %s", reason)
-		}
+		testkit.Requiref(t, install(envelope) != nil, "installer accepted %s", reason)
 	}
 	tampered := signed
 	tampered.Signature = bytes.Clone(signed.Signature)
 	tampered.Signature[0] ^= 1
-	if err := authorize(tampered); err == nil {
-		t.Fatal("authorizer accepted a bad signature")
-	}
+	testkit.Require(t, authorize(tampered) != nil, "authorizer accepted a bad signature")
 	refuseInstall("a bad signature", tampered)
 	forged := projection
 	forged.RouteHolds, forged.RouteKeys = nil, nil
@@ -228,9 +222,7 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 	mustNoErr(t, err)
 	forgedEnvelope := SignedRouteRecoveryProjection{Body: forgedBody,
 		Signature: ed25519.Sign(private, append([]byte(forged.Schema+"\x00"), forgedBody...))}
-	if err := authorize(forgedEnvelope); err == nil {
-		t.Fatal("authorizer accepted a signed noncanonical projection")
-	}
+	testkit.Require(t, authorize(forgedEnvelope) != nil, "authorizer accepted a signed noncanonical projection")
 	refuseInstall("a signed projection with different decisions", forgedEnvelope)
 	refuseInstall("an exact envelope without authorization", signed)
 	mustNoErr(t, authorize(signed))
@@ -266,9 +258,7 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 	mustNoErr(t, install(signed))
 	next, err := SignCurrentRouteRecoveryProjection(ctx, db, private, keys, want.ReleaseID, want.ReleaseVersion, want.ReleaseFence)
 	mustNoErr(t, err)
-	if err := authorize(next); err == nil {
-		t.Fatal("different envelope displaced a live authorization")
-	}
+	testkit.Require(t, authorize(next) != nil, "different envelope displaced a live authorization")
 	refuseInstall("a different envelope at the same fence", next)
 	guardianPreview := func() (offlinerecovery.SchedulePreview, error) {
 		t.Helper()

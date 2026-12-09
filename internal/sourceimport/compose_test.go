@@ -49,12 +49,8 @@ func TestInspectComposeStackFromRepoParsesBuildAndPostgresServices(t *testing.T)
 	})
 	mustNoErr(t, err)
 	testkit.Requiref(t, stack.ComposePath == "docker-compose.yml", "unexpected compose path: %q", stack.ComposePath)
-	if len(stack.Warnings) != 0 {
-		t.Fatalf("expected no warnings, got %v", stack.Warnings)
-	}
-	if len(stack.Services) != 3 {
-		t.Fatalf("expected 3 services, got %d", len(stack.Services))
-	}
+	testkit.Requiref(t, len(stack.Warnings) == 0, "expected no warnings, got %v", stack.Warnings)
+	testkit.Requiref(t, len(stack.Services) == 3, "expected 3 services, got %d", len(stack.Services))
 
 	var apiService, dbService, webService ComposeService
 	for _, service := range stack.Services {
@@ -75,9 +71,7 @@ func TestInspectComposeStackFromRepoParsesBuildAndPostgresServices(t *testing.T)
 	testkit.Requiref(t, apiService.Kind == ComposeServiceKindApp, "expected api to be an app, got %q", apiService.Kind)
 	testkit.Requiref(t, !(apiService.DockerfilePath != "apps/api/Dockerfile" || apiService.BuildContextDir != "apps/api"), "unexpected api build inputs: %+v", apiService)
 	testkit.Requiref(t, apiService.InternalPort == 8000, "expected api port 8000, got %d", apiService.InternalPort)
-	if len(apiService.DependsOn) != 1 || apiService.DependsOn[0] != "db" {
-		t.Fatalf("unexpected api depends_on: %v", apiService.DependsOn)
-	}
+	testkit.Requiref(t, !(len(apiService.DependsOn) != 1 || apiService.DependsOn[0] != "db"), "unexpected api depends_on: %v", apiService.DependsOn)
 
 	testkit.Requiref(t, dbService.Kind == ComposeServiceKindPostgres, "expected db to be postgres, got %q", dbService.Kind)
 	testkit.Requiref(t, dbService.Image == "postgres:17.6-alpine", "unexpected db image: %q", dbService.Image)
@@ -122,12 +116,8 @@ func TestInspectComposeStackFromRepoParsesImageBackedServices(t *testing.T) {
 	})
 	mustNoErr(t, err)
 	testkit.Requiref(t, stack.ComposePath == "docker-compose.yaml", "unexpected compose path: %q", stack.ComposePath)
-	if len(stack.Warnings) != 2 {
-		t.Fatalf("expected warnings for app and redis image services, got %v", stack.Warnings)
-	}
-	if len(stack.Services) != 3 {
-		t.Fatalf("expected 3 services, got %d", len(stack.Services))
-	}
+	testkit.Requiref(t, len(stack.Warnings) == 2, "expected warnings for app and redis image services, got %v", stack.Warnings)
+	testkit.Requiref(t, len(stack.Services) == 3, "expected 3 services, got %d", len(stack.Services))
 
 	var appService, redisService, postgresService ComposeService
 	for _, service := range stack.Services {
@@ -144,9 +134,7 @@ func TestInspectComposeStackFromRepoParsesImageBackedServices(t *testing.T) {
 	testkit.Requiref(t, appService.Kind == ComposeServiceKindApp, "expected app to be importable, got %q", appService.Kind)
 	testkit.Requiref(t, appService.Image == "ghcr.io/ding113/claude-code-hub:latest", "unexpected app image: %q", appService.Image)
 	testkit.Requiref(t, !(!appService.Published || appService.InternalPort != 3000), "unexpected app exposure: %+v", appService)
-	if len(appService.DependsOn) != 2 || appService.DependsOn[0] != "postgres" || appService.DependsOn[1] != "redis" {
-		t.Fatalf("unexpected app depends_on: %v", appService.DependsOn)
-	}
+	testkit.Requiref(t, !(len(appService.DependsOn) != 2 || appService.DependsOn[0] != "postgres" || appService.DependsOn[1] != "redis"), "unexpected app depends_on: %v", appService.DependsOn)
 
 	testkit.Requiref(t, redisService.Kind == ComposeServiceKindApp, "expected redis to be importable as app, got %q", redisService.Kind)
 	testkit.Requiref(t, !(redisService.ServiceType != ServiceTypeRedis || !redisService.BackingService), "expected redis to be classified as mirrored redis backing service, got %+v", redisService)
@@ -184,13 +172,9 @@ func TestInspectComposeStackFromRepoParsesEnvFilesAndIgnoredFields(t *testing.T)
 
 	stack, err := inspectComposeStackFromRepo(clonedGitHubRepo{RepoDir: repoDir, DefaultAppName: "demo"})
 	mustNoErr(t, err)
-	if len(stack.Services) != 1 {
-		t.Fatalf("expected 1 service, got %d", len(stack.Services))
-	}
+	testkit.Requiref(t, len(stack.Services) == 1, "expected 1 service, got %d", len(stack.Services))
 	service := stack.Services[0]
-	if len(service.EnvFiles) != 1 || service.EnvFiles[0] != "env/app.env" {
-		t.Fatalf("unexpected env files: %#v", service.EnvFiles)
-	}
+	testkit.Requiref(t, !(len(service.EnvFiles) != 1 || service.EnvFiles[0] != "env/app.env"), "unexpected env files: %#v", service.EnvFiles)
 	testkit.Requiref(t, !(service.Environment["FROM_FILE"] != "true" || service.Environment["SHARED"] != "inline"), "expected env_file values to merge with inline env, got %#v", service.Environment)
 	if service.PersistentStorage == nil || len(service.PersistentStorage.Mounts) != 2 {
 		t.Fatalf("expected persistent storage mounts, got %+v", service.PersistentStorage)
@@ -246,9 +230,7 @@ func TestInspectComposeStackFromRepoIgnoresMissingEnvFilesDuringImport(t *testin
 
 	stack, err := inspectComposeStackFromRepo(clonedGitHubRepo{RepoDir: repoDir, DefaultAppName: "demo"})
 	mustNoErr(t, err)
-	if len(stack.Services) != 2 {
-		t.Fatalf("expected 2 services, got %d", len(stack.Services))
-	}
+	testkit.Requiref(t, len(stack.Services) == 2, "expected 2 services, got %d", len(stack.Services))
 
 	var appService, postgresService ComposeService
 	for _, service := range stack.Services {
@@ -260,15 +242,11 @@ func TestInspectComposeStackFromRepoIgnoresMissingEnvFilesDuringImport(t *testin
 		}
 	}
 
-	if len(appService.EnvFiles) != 1 || appService.EnvFiles[0] != ".env" {
-		t.Fatalf("unexpected app env files: %#v", appService.EnvFiles)
-	}
+	testkit.Requiref(t, !(len(appService.EnvFiles) != 1 || appService.EnvFiles[0] != ".env"), "unexpected app env files: %#v", appService.EnvFiles)
 	testkit.Requiref(t, appService.Environment["DSN"] == composeFixturePostgresURL(user, password, "postgres", database), "unexpected app DSN: %#v", appService.Environment)
 	testkit.Requiref(t, hasComposeInference(appService.InferenceReport, InferenceLevelWarning, "env_file", ".env"), "expected app env_file warning, got %#v", appService.InferenceReport)
 
-	if len(postgresService.EnvFiles) != 1 || postgresService.EnvFiles[0] != ".env" {
-		t.Fatalf("unexpected postgres env files: %#v", postgresService.EnvFiles)
-	}
+	testkit.Requiref(t, !(len(postgresService.EnvFiles) != 1 || postgresService.EnvFiles[0] != ".env"), "unexpected postgres env files: %#v", postgresService.EnvFiles)
 	testkit.Requiref(t, postgresService.Environment["POSTGRES_PASSWORD"] == password, "unexpected postgres env: %#v", postgresService.Environment)
 	testkit.Requiref(t, hasComposeInference(postgresService.InferenceReport, InferenceLevelWarning, "env_file", ".env"), "expected postgres env_file warning, got %#v", postgresService.InferenceReport)
 }
@@ -292,14 +270,10 @@ func TestInspectComposeStackFromRepoSupportsOptionalEnvFileEntries(t *testing.T)
 
 	stack, err := inspectComposeStackFromRepo(clonedGitHubRepo{RepoDir: repoDir, DefaultAppName: "demo"})
 	mustNoErr(t, err)
-	if len(stack.Services) != 1 {
-		t.Fatalf("expected 1 service, got %d", len(stack.Services))
-	}
+	testkit.Requiref(t, len(stack.Services) == 1, "expected 1 service, got %d", len(stack.Services))
 
 	service := stack.Services[0]
-	if len(service.EnvFiles) != 2 || service.EnvFiles[0] != ".env" || service.EnvFiles[1] != "env/app.env" {
-		t.Fatalf("unexpected env files: %#v", service.EnvFiles)
-	}
+	testkit.Requiref(t, !(len(service.EnvFiles) != 2 || service.EnvFiles[0] != ".env" || service.EnvFiles[1] != "env/app.env"), "unexpected env files: %#v", service.EnvFiles)
 	testkit.Requiref(t, !(service.Environment["FROM_FILE"] != "true" || service.Environment["SHARED"] != "inline"), "unexpected environment: %#v", service.Environment)
 	testkit.Requiref(t, !hasComposeInference(service.InferenceReport, InferenceLevelWarning, "env_file", ".env"), "expected optional missing env_file to stay quiet, got %#v", service.InferenceReport)
 }
@@ -325,9 +299,7 @@ func TestInspectComposeStackFromRepoInfersMissingBindMountsAsEmptyPersistentStor
 		DefaultAppName: "demo",
 	})
 	mustNoErr(t, err)
-	if len(stack.Services) != 1 {
-		t.Fatalf("expected 1 service, got %d", len(stack.Services))
-	}
+	testkit.Requiref(t, len(stack.Services) == 1, "expected 1 service, got %d", len(stack.Services))
 
 	service := stack.Services[0]
 	if service.PersistentStorage == nil || len(service.PersistentStorage.Mounts) != 3 {
@@ -345,9 +317,7 @@ func TestInspectComposeStackFromRepoInfersMissingBindMountsAsEmptyPersistentStor
 
 	extensionlessFileMount := service.PersistentStorage.Mounts[2]
 	testkit.Requiref(t, !(extensionlessFileMount.Kind != model.AppPersistentStorageMountKindFile || extensionlessFileMount.Path != "/workspace/Dockerfile"), "unexpected inferred extensionless file mount: %+v", extensionlessFileMount)
-	if len(service.PersistentStorageSeedFiles) != 2 {
-		t.Fatalf("expected editable seed files for the missing file mounts, got %+v", service.PersistentStorageSeedFiles)
-	}
+	testkit.Requiref(t, len(service.PersistentStorageSeedFiles) == 2, "expected editable seed files for the missing file mounts, got %+v", service.PersistentStorageSeedFiles)
 	if service.PersistentStorageSeedFiles[0].Path != "/home/api.yaml" || service.PersistentStorageSeedFiles[0].Mode != defaultComposePersistentFileMode || service.PersistentStorageSeedFiles[0].SeedContent != "" {
 		t.Fatalf("unexpected first editable seed file: %+v", service.PersistentStorageSeedFiles[0])
 	}

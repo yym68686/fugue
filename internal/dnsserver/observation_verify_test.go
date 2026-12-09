@@ -125,14 +125,10 @@ func TestUnreadyPredecessorObservationIsNotServingAuthorization(t *testing.T) {
 	mustNoErr(t, err)
 	healthy, err := dnsRuntimeFacts(state, now)
 	testkit.Require(t, !(err != nil || !healthy.Ready), "expected ready observation", err)
-	if err := VerifyUnreadyPredecessorObservation(service.Config, checkpoint, healthy, now); err == nil {
-		t.Fatal("ready observation was classified as unready")
-	}
+	testkit.Require(t, VerifyUnreadyPredecessorObservation(service.Config, checkpoint, healthy, now) != nil, "ready observation was classified as unready")
 	snapshot := healthy
 	snapshot.Ready = false
-	if err := VerifyUnreadyPredecessorObservation(service.Config, checkpoint, snapshot, now); err == nil {
-		t.Fatal("a negative flag alone proved an unready predecessor")
-	}
+	testkit.Require(t, VerifyUnreadyPredecessorObservation(service.Config, checkpoint, snapshot, now) != nil, "a negative flag alone proved an unready predecessor")
 	for _, scenario := range []string{"exact", "assignment", "plan", "foreign proof", "foreign member", "omitted", "expired"} {
 		t.Run(scenario, func(t *testing.T) {
 			raw, err := json.Marshal(snapshot)

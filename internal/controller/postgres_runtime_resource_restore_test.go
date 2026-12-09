@@ -168,17 +168,13 @@ func TestReconcilePostgresRuntimeRestoreQueuesOnlySafeVerifiedTarget(t *testing.
 				return nil
 			}
 			autoApp, queued := s.reconcilePostgresRuntimeResources(context.Background(), c, app)
-			if queued != (name == "cpu request") || (len(autoApp.BackingServices) != 0) != (name == "already current") {
-				t.Fatalf("queued=%v, eligible for a new recommendation=%d", queued, len(autoApp.BackingServices))
-			}
+			testkit.Requiref(t, !(queued != (name == "cpu request") || (len(autoApp.BackingServices) != 0) != (name == "already current")), "queued=%v, eligible for a new recommendation=%d", queued, len(autoApp.BackingServices))
 			if name == "probe blocked" {
 				if _, queued := s.reconcilePostgresRuntimeResources(context.Background(), c, app); queued {
 					t.Fatal("restoration queued while the database probe was blocked")
 				}
 				ops, err := state.ListActiveOperations()
-				if err != nil || len(ops) != 0 || probeCalls != 1 {
-					t.Fatalf("blocked restore: active operations=%d, probe calls=%d, err=%v", len(ops), probeCalls, err)
-				}
+				testkit.Requiref(t, !(err != nil || len(ops) != 0 || probeCalls != 1), "blocked restore: active operations=%d, probe calls=%d, err=%v", len(ops), probeCalls, err)
 			}
 			if queued {
 				if _, duplicate := s.reconcilePostgresRuntimeResources(context.Background(), c, app); duplicate {

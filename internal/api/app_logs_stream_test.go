@@ -60,16 +60,12 @@ func TestRuntimeLogsStreamReturnsSSESnapshot(t *testing.T) {
 	}
 
 	events := parseSSEEvents(t, recorder.Body.String())
-	if len(events) != 5 {
-		t.Fatalf("expected 5 SSE events, got %d body=%s", len(events), recorder.Body.String())
-	}
+	testkit.Requiref(t, len(events) == 5, "expected 5 SSE events, got %d body=%s", len(events), recorder.Body.String())
 	testkit.Requiref(t, !(events[0].Event != "ready" || events[1].Event != "state" || events[2].Event != "log" || events[3].Event != "log" || events[4].Event != "end"), "unexpected event sequence: %+v", events)
 
 	var state runtimeLogStreamStateEvent
 	events[1].decode(t, &state)
-	if len(state.Pods) != 1 || state.Pods[0] != "demo-6b9c9d7d8f-abc12" {
-		t.Fatalf("expected pod state to include runtime pod, got %+v", state.Pods)
-	}
+	testkit.Requiref(t, !(len(state.Pods) != 1 || state.Pods[0] != "demo-6b9c9d7d8f-abc12"), "expected pod state to include runtime pod, got %+v", state.Pods)
 
 	var first, second logStreamLogEvent
 	events[2].decode(t, &first)
@@ -122,9 +118,7 @@ func TestRuntimeLogsStreamTruncatesOversizedRecordAndContinues(t *testing.T) {
 		event.decode(t, &payload)
 		logs = append(logs, payload)
 	}
-	if len(logs) != 2 {
-		t.Fatalf("expected oversized record and following line, got %d logs events=%+v", len(logs), events)
-	}
+	testkit.Requiref(t, len(logs) == 2, "expected oversized record and following line, got %d logs events=%+v", len(logs), events)
 	if !strings.Contains(logs[0].Line, "[truncated: log line exceeded") {
 		t.Fatalf("expected first log line to be marked truncated, got %q", logs[0].Line[len(logs[0].Line)-128:])
 	}
@@ -253,9 +247,7 @@ func TestRuntimeLogTargetUsesCNPGSelectorForManagedPostgres(t *testing.T) {
 	})
 	app, err := s.GetApp(app.ID)
 	mustNoErr(t, err)
-	if len(app.BackingServices) != 1 || app.BackingServices[0].Spec.Postgres == nil {
-		t.Fatalf("expected one managed postgres backing service, got %#v", app.BackingServices)
-	}
+	testkit.Requiref(t, !(len(app.BackingServices) != 1 || app.BackingServices[0].Spec.Postgres == nil), "expected one managed postgres backing service, got %#v", app.BackingServices)
 
 	serviceName := strings.TrimSpace(app.BackingServices[0].Spec.Postgres.ServiceName)
 	selector, containerName, err := runtimeLogTarget(app, "postgres")
@@ -311,9 +303,7 @@ func TestBuildLogsStreamEmitsStatusAndTerminalEnd(t *testing.T) {
 	mustStatus(t, recorder, http.StatusOK)
 
 	events := parseSSEEvents(t, recorder.Body.String())
-	if len(events) != 4 {
-		t.Fatalf("expected 4 SSE events, got %d body=%s", len(events), recorder.Body.String())
-	}
+	testkit.Requiref(t, len(events) == 4, "expected 4 SSE events, got %d body=%s", len(events), recorder.Body.String())
 	testkit.Requiref(t, !(events[0].Event != "ready" || events[1].Event != "status" || events[2].Event != "log" || events[3].Event != "end"), "unexpected event sequence: %+v", events)
 
 	var status buildLogStreamStatusEvent

@@ -209,9 +209,7 @@ func TestDNSRuntimeFactsChoosePublicBackendAcrossRetainedAuthorities(t *testing.
 			f.proxyHandler = func(w http.ResponseWriter, r *http.Request) { reads++; json.NewEncoder(w).Encode(snapshot) }
 			f.install(t, s)
 			source, err := s.currentDNSFactSource(context.Background(), f.claims.NodeID)
-			if err != nil || source.claims.AuthorityID != f.claims.AuthorityID || source.group != selectedGroup {
-				t.Fatal("wrong authority selected", source.group, err)
-			}
+			testkit.Require(t, !(err != nil || source.claims.AuthorityID != f.claims.AuthorityID || source.group != selectedGroup), "wrong authority selected", source.group, err)
 			digest, _ := platformconfig.Digest(source.payload.ReadinessPlan)
 			snapshot = dnsfacts.Snapshot{Schema: dnsfacts.Schema, NodeID: f.claims.NodeID, EdgeGroupID: selectedGroup, Assignment: source.lookup.Assignment, ParentDigest: source.parent.ContentHash, RouteArtifactID: source.routeID, PlanDigest: digest, ObservedAt: now, EvaluatedAt: now, CheckpointValidUntil: now.Add(time.Hour), Ready: true, Facts: []dnsfacts.Probe{}}
 			db := openStoreTestSQL(t, path)
@@ -223,9 +221,7 @@ func TestDNSRuntimeFactsChoosePublicBackendAcrossRetainedAuthorities(t *testing.
 				t.Fatal("selected authority did not converge", status)
 			}
 			response, err := s.readPlatformDNSRuntimeFacts(context.Background(), f.claims.NodeID)
-			if err != nil || !response.Ready || response.Backend.PodUID != string(f.pod.UID) || reads != 1 {
-				t.Fatal("selected backend facts unavailable", response.Backend, err, reads)
-			}
+			testkit.Require(t, !(err != nil || !response.Ready || response.Backend.PodUID != string(f.pod.UID) || reads != 1), "selected backend facts unavailable", response.Backend, err, reads)
 			inventory := []model.DNSNode{{ID: f.claims.NodeID, EdgeGroupID: selectedGroup, Healthy: true, ServingGeneration: "legacy"}}
 			projected, err := s.dnsInventoryServingFacts(context.Background(), inventory)
 			testkit.Require(t, !(err != nil || len(projected) != 1 || !projected[0].Healthy || projected[0].ServingObservation == nil || projected[0].ServingObservation.BackendPodUID != string(f.pod.UID) || reads != 2), "inventory missed the selected scoped consumer", projected, err)

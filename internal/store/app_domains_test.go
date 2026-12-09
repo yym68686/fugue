@@ -72,9 +72,7 @@ func TestVerifiedAppDomainResolvesThroughHostnameAndRequestPath(t *testing.T) {
 		{path: "/assets/logo.svg", ownerID: pathApp.ID},
 	} {
 		found, err := s.GetAppByRoute("www.example.com", tc.path)
-		if err != nil || found.ID != tc.ownerID {
-			t.Fatalf("resolve %q: got app %q and error %v, want %q", tc.path, found.ID, err, tc.ownerID)
-		}
+		testkit.Requiref(t, !(err != nil || found.ID != tc.ownerID), "resolve %q: got app %q and error %v, want %q", tc.path, found.ID, err, tc.ownerID)
 	}
 }
 

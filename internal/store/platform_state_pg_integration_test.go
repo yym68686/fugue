@@ -100,9 +100,7 @@ func TestPlatformReleaseStateMachinePostgres(t *testing.T) {
 		}
 		releases = append(releases, result)
 	}
-	if len(releases) < 1 || len(releases) > 2 || len(releases)+conflicts != 2 {
-		t.Fatalf("expected monotonic serialization to accept one or two releases, releases=%d conflicts=%d", len(releases), conflicts)
-	}
+	testkit.Requiref(t, !(len(releases) < 1 || len(releases) > 2 || len(releases)+conflicts != 2), "expected monotonic serialization to accept one or two releases, releases=%d conflicts=%d", len(releases), conflicts)
 	testkit.Requiref(t, !(len(releases) == 2 && releases[0].release.FencingToken == releases[1].release.FencingToken), "concurrent releases reused fencing token: %+v", releases)
 
 	activeArtifact, activeRelease, found, err := s.GetActivePlatformArtifact(
@@ -114,7 +112,7 @@ func TestPlatformReleaseStateMachinePostgres(t *testing.T) {
 	testkit.Require(t, found, "expected one active release")
 	testkit.Requiref(t, activeArtifact.ID == second.ID, "monotonic release lane must end on the highest sequence, active=%+v second=%+v", activeArtifact, second)
 	var activeCount int
-	if err := s.db.QueryRow(`
+	testkit.NoErr(t, s.db.QueryRow(`
 SELECT COUNT(*)
 FROM fugue_platform_artifact_releases
 WHERE artifact_kind = $1 AND scope_key = $2 AND release_channel = $3 AND status = $4`,
@@ -122,9 +120,7 @@ WHERE artifact_kind = $1 AND scope_key = $2 AND release_channel = $3 AND status 
 		scopeKey,
 		model.PlatformArtifactReleaseChannelFull,
 		model.PlatformArtifactReleaseStatusActive,
-	).Scan(&activeCount); err != nil {
-		t.Fatalf("count active releases: %v", err)
-	}
+	).Scan(&activeCount), "count active releases")
 	testkit.Requiref(t, activeCount == 1, "unique release lane allowed %d active releases", activeCount)
 
 	if len(releases) == 2 {
@@ -180,13 +176,11 @@ WHERE artifact_kind = $1 AND scope_key = $2 AND generation = $3`,
 		t.Fatalf("verify mixed-version history recovery candidate: %v", err)
 	}
 	var recoveredPrevious int
-	if err := s.db.QueryRow(`
+	testkit.NoErr(t, s.db.QueryRow(`
 SELECT COUNT(*)
 FROM fugue_platform_lkg_snapshot_history
 WHERE artifact_kind = $1 AND scope_key = $2 AND generation = $3`,
-		verifiedLKG.ArtifactKind, verifiedLKG.ScopeKey, verifiedLKG.Generation).Scan(&recoveredPrevious); err != nil {
-		t.Fatalf("count recovered previous LKG history: %v", err)
-	}
+		verifiedLKG.ArtifactKind, verifiedLKG.ScopeKey, verifiedLKG.Generation).Scan(&recoveredPrevious), "count recovered previous LKG history")
 	testkit.Requiref(t, recoveredPrevious == 1, "mixed-version current LKG was not archived before overwrite: count=%d", recoveredPrevious)
 	_, rollbackRelease, _, rollbackLKG, err := s.RollbackPlatformArtifact(mixedVersionCandidate.ID, model.PlatformArtifactRollbackRequest{
 		ReleaseChannel: model.PlatformArtifactReleaseChannelFull,
@@ -255,9 +249,7 @@ WHERE artifact_kind = $1 AND scope_key = $2 AND generation = $3`,
 		nextResult := <-nextReleaseResult
 		testkit.Requiref(t, !(verifyErr != nil && !errors.Is(verifyErr, ErrConflict)), "iteration %d concurrent verification returned non-conflict error: %v", iteration, verifyErr)
 		if nextResult.err != nil {
-			if !errors.Is(nextResult.err, ErrConflict) || verifyErr != nil {
-				t.Fatalf("iteration %d concurrent next release failed without an advancing verifier: %v", iteration, nextResult.err)
-			}
+			testkit.Requiref(t, !(!errors.Is(nextResult.err, ErrConflict) || verifyErr != nil), "iteration %d concurrent next release failed without an advancing verifier: %v", iteration, nextResult.err)
 			// The verifier replaced the exact LKG selected by the concurrent
 			// publication. Refusing that stale proof is required; a fresh,
 			// explicit attempt may use the new independently prepared baseline.
@@ -427,13 +419,11 @@ func TestPlatformOverrideAuditPostgres(t *testing.T) {
 		}
 	}
 	testkit.Requiref(t, !(!foundTargets[softRelease.ID] || !foundTargets[kernelRelease.ID]), "override release audit events missing: soft=%s kernel=%s events=%+v", softRelease.ID, kernelRelease.ID, events)
-	if err := platformsafety.VerifyTamperEvidentAuditChain(
+	testkit.NoErr(t, platformsafety.VerifyTamperEvidentAuditChain(
 		events,
 		platformsafety.PlatformSafetyAuditChainID,
 		s.platformArtifactSigningKeyring(),
-	); err != nil {
-		t.Fatalf("postgres platform safety audit chain did not verify: %v", err)
-	}
+	), "postgres platform safety audit chain did not verify")
 
 	failedArtifact := createDraft("audit-failure-" + model.NewID("generation"))
 	s.ConfigurePlatformArtifactSigning(bundleauth.NewKeyring(

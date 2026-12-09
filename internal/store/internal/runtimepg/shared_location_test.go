@@ -86,9 +86,7 @@ FOR UPDATE
 
 	runtimes, err := listManagedSharedLocations(context.Background(), tx)
 	testkit.NoErrf(t, err, "pgListManagedSharedLocationRuntimesTx: %v", err)
-	if len(runtimes) != 1 {
-		t.Fatalf("expected 1 runtime, got %d", len(runtimes))
-	}
+	testkit.Requiref(t, len(runtimes) == 1, "expected 1 runtime, got %d", len(runtimes))
 
 	runtimeObj := runtimes[0]
 	if runtimeObj.ID != managedSharedLocationRuntimeID("region:us-west1") {
@@ -110,10 +108,6 @@ FOR UPDATE
 	}
 
 	mock.ExpectRollback()
-	if err := tx.Rollback(); err != nil {
-		t.Fatalf("rollback tx: %v", err)
-	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sqlmock expectations: %v", err)
-	}
+	testkit.NoErr(t, tx.Rollback(), "rollback tx")
+	testkit.NoErr(t, mock.ExpectationsWereMet(), "sqlmock expectations")
 }

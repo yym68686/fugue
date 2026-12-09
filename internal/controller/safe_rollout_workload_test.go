@@ -176,9 +176,7 @@ func TestSafeRolloutBindsVerifiedRevisionAndPreservesCanonicalIdentity(t *testin
 			mustNoErr(t, svc.verifyResumedSafeRolloutWorkload(context.Background(), client, op, state, objects))
 			testkit.Require(t, state.Candidate.DeploymentName == aligned.DeploymentName, "resumed verification rewrote serving target")
 			objectMapField(dep, "metadata")["uid"] = "replacement"
-			if err := svc.verifyResumedSafeRolloutWorkload(context.Background(), client, op, state, objects); err == nil {
-				t.Fatal("resumed verification accepted replacement UID")
-			}
+			testkit.Require(t, svc.verifyResumedSafeRolloutWorkload(context.Background(), client, op, state, objects) != nil, "resumed verification accepted replacement UID")
 		})
 	}
 }

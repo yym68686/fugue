@@ -160,9 +160,7 @@ func TestObservationPolicyRejectionIdentifiesTheExactUnchangedGate(t *testing.T)
 			encoded, _ := json.Marshal(checkpoint)
 			before, _ := json.Marshal([]any{checkpoint, changed, qs})
 			policy, err := VerifiedObservationPolicy(service.Config, encoded, changed, qs, at)
-			if err == nil || err.Error() != "DNS observation policy rejected: "+tc.reason || !reflect.DeepEqual(policy, dnsobservation.Policy{}) {
-				t.Fatal("incorrect rejection or policy leaked on failure", tc.reason, err)
-			}
+			testkit.Require(t, !(err == nil || err.Error() != "DNS observation policy rejected: "+tc.reason || !reflect.DeepEqual(policy, dnsobservation.Policy{})), "incorrect rejection or policy leaked on failure", tc.reason, err)
 			testkit.Require(t, !strings.Contains(err.Error(), "private-input"), "rejection exposed private input")
 			// Compare to the exact pre-diagnostic predicate, independently.
 			c, p, _, decodeErr := service.decodeDNSCheckpointPayload(encoded)

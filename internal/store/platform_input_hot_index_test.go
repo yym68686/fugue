@@ -115,12 +115,8 @@ func TestHotIndexPostgresDerivesGuardsAndInvalidatesEverySourceUpdate(t *testing
 	if _, err = db.Exec(`ALTER TABLE fugue_platform_input_hot_dependency_index_v1 DISABLE TRIGGER fugue_input_hot_dependency_index_v1_fill`); err != nil {
 		t.Fatal(err)
 	}
-	if err = schemamigrate.VerifyCompilerInputHotIndex(t.Context(), db); err == nil {
-		t.Fatal("disabled derivation accepted")
-	}
-	if err = schemamigrate.MigrateCompilerInputHotIndex(t.Context(), address); err == nil {
-		t.Fatal("migration silently repaired an untrusted existing index")
-	}
+	testkit.Require(t, schemamigrate.VerifyCompilerInputHotIndex(t.Context(), db) != nil, "disabled derivation accepted")
+	testkit.Require(t, schemamigrate.MigrateCompilerInputHotIndex(t.Context(), address) != nil, "migration silently repaired an untrusted existing index")
 }
 
 func TestHotIndexPostgresOrdinaryRoleUsesFixedZeroTempGuard(t *testing.T) {

@@ -145,9 +145,7 @@ func TestHistoryPhasePostgresCapabilityTransactionGuardsLegacyStateAndMissingSta
 		return tx.Commit()
 	}
 	err = s.withPreparedCompilerInputActivation(t.Context(), p, nil, func(context.Context, *sql.Tx) error {
-		if err := update(); err == nil {
-			t.Fatal("legacy update overtook in-flight compatibility admission")
-		}
+		testkit.Require(t, update() != nil, "legacy update overtook in-flight compatibility admission")
 		return nil
 	})
 	mustNoErr(t, err)

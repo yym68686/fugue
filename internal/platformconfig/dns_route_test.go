@@ -114,9 +114,7 @@ func TestDNSRouteNormalizationCopiesReferencesAndUnresolvedCannotServe(t *testin
 	normalized.DNS[0].Route.Hostnames[0] = "other.example.test"
 	testkit.Require(t, r.Intent.DNS[0].Route.Hostnames[0] != normalized.DNS[0].Route.Hostnames[0], "normalization shares references")
 	mustNoErr(t, ValidatePlatformIntent(r.Intent))
-	if err := ValidateDNSIntents(r.Intent.DNS); err == nil {
-		t.Fatal("unresolved route reference passed wire validation")
-	}
+	testkit.Require(t, ValidateDNSIntents(r.Intent.DNS) != nil, "unresolved route reference passed wire validation")
 	if _, err := ResolveDNSFlatten(r.Intent.DNS, r.RuntimeSnapshot, r.Policy); err == nil {
 		t.Fatal("flatten accepted unresolved route reference")
 	}

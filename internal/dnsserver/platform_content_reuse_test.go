@@ -102,9 +102,7 @@ func TestDNSRouteSourceStorageReusePreservesFreshAuthorityAndProofs(t *testing.T
 	after, _ := json.Marshal(next)
 	testkit.Require(t, string(before) == string(after), "reuse changed current release or trust input")
 	testkit.Require(t, reflect.ValueOf(next.Scopes[0].Publications[0].Route.Content).Pointer() == reflect.ValueOf(previous.Scopes[0].Publications[0].Route.Content).Pointer(), "identical source graph retained twice")
-	if err := dnsroutesource.VerifySnapshot(next, c.DNSArtifact, celldns.Keys(), now.Add(time.Second)); err == nil {
-		t.Fatal("storage reuse bypassed fresh authority checks")
-	}
+	testkit.Require(t, dnsroutesource.VerifySnapshot(next, c.DNSArtifact, celldns.Keys(), now.Add(time.Second)) != nil, "storage reuse bypassed fresh authority checks")
 }
 
 // Hold the same old/new generation pair present during a refresh, then measure

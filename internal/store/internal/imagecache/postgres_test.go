@@ -53,9 +53,7 @@ func TestImageCacheIncompleteGraphEvidenceIsOptInAndNeverCarriesBytes(t *testing
 
 	all, err := s.ListImageCacheManifests(model.ImageCacheManifestFilter{PresentOnly: true, IncludeIncomplete: true})
 	testkit.NoErrf(t, err, "list manifests with incomplete evidence: %v", err)
-	if len(all) != 2 {
-		t.Fatalf("manifest count with incomplete evidence = %d, want 2: %+v", len(all), all)
-	}
+	testkit.Requiref(t, len(all) == 2, "manifest count with incomplete evidence = %d, want 2: %+v", len(all), all)
 	for _, manifest := range all {
 		if manifest.Target != "incomplete" {
 			continue

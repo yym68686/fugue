@@ -22,10 +22,8 @@ func TestProjectNodeDeepHealthFreshnessMarksHistoricalPassStale(t *testing.T) {
 	testkit.Requiref(t, !(projected.OverallStatus != model.NodeDeepHealthStatusWarning ||
 		projected.QuarantineState != model.NodeQuarantineStateDegraded ||
 		projected.QuarantineReason != nodeDeepHealthReportStaleReason), "historical pass was not marked stale: %+v", projected)
-	if len(projected.Checks) != 1 || projected.Checks[0].Name != "report_freshness" ||
-		projected.Checks[0].Status != model.NodeDeepHealthStatusWarning {
-		t.Fatalf("missing freshness evidence: %+v", projected.Checks)
-	}
+	testkit.Requiref(t, !(len(projected.Checks) != 1 || projected.Checks[0].Name != "report_freshness" ||
+		projected.Checks[0].Status != model.NodeDeepHealthStatusWarning), "missing freshness evidence: %+v", projected.Checks)
 	testkit.Require(t, projected.ObservedOnly, "freshness projection must not turn observation into active quarantine")
 }
 

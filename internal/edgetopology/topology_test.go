@@ -33,9 +33,7 @@ func TestProductionTopologyRetainsLegacyAuthorityBindings(t *testing.T) {
 	for _, cell := range intent.Cells {
 		configured[cell.LegacyGroupID] = struct{}{}
 	}
-	if len(configured) != len(registry.Groups) {
-		t.Fatalf("topology and serving registry differ: cells=%d groups=%d", len(configured), len(registry.Groups))
-	}
+	testkit.Requiref(t, len(configured) == len(registry.Groups), "topology and serving registry differ: cells=%d groups=%d", len(configured), len(registry.Groups))
 	for _, group := range registry.Groups {
 		if _, ok := configured[group.GroupID]; !ok {
 			t.Fatalf("serving group %q has no shadow authority cell", group.GroupID)
@@ -61,17 +59,13 @@ func TestTopologyRejectsAmbiguousOrCountryRisk(t *testing.T) {
 	}
 	intent = productionIntent(t)
 	intent.Edges[1].ID = intent.Edges[0].ID
-	if err := intent.Validate(); err == nil {
-		t.Fatal("duplicate Edge identity was accepted")
-	}
+	testkit.Require(t, intent.Validate() != nil, "duplicate Edge identity was accepted")
 }
 
 func TestNeutralCellCanRetireLegacyGroupAlias(t *testing.T) {
 	intent := productionIntent(t)
 	intent.Cells[0].LegacyGroupID = ""
-	if err := intent.Validate(); err != nil {
-		t.Fatalf("neutral cell identity was rejected: %v", err)
-	}
+	testkit.NoErr(t, intent.Validate(), "neutral cell identity was rejected")
 	audit := intent.Audit([]ObservedEdge{{ID: "vps-84c8f0a9", LegacyGroupID: "cell-public-a"}})
 	testkit.Requiref(t, !(len(audit.MismatchedGroups) != 0 || len(audit.UnknownEdges) != 0), "neutral serving identity failed audit: %+v", audit)
 }

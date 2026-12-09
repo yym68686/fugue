@@ -122,9 +122,7 @@ func TestRealCaddySharedPoolPreservesHostBoundary(t *testing.T) {
 			testkit.Require(t, resp.StatusCode == http.StatusNotFound, "unknown hostname reached proxy")
 			continue
 		}
-		if decodeErr != nil || resp.StatusCode != http.StatusOK || got.RouteHost != tc.selected || got.Host != tc.host || got.ForwardedHost != tc.host || got.Proto != "http" || got.ForwardedFor != "127.0.0.1" || got.Path != "/path/child?q=one" {
-			t.Fatalf("host boundary changed for %s: %+v (%v)", tc.host, got, decodeErr)
-		}
+		testkit.Requiref(t, !(decodeErr != nil || resp.StatusCode != http.StatusOK || got.RouteHost != tc.selected || got.Host != tc.host || got.ForwardedHost != tc.host || got.Proto != "http" || got.ForwardedFor != "127.0.0.1" || got.Path != "/path/child?q=one"), "host boundary changed for %s: %+v (%v)", tc.host, got, decodeErr)
 		connections[got.Connection] = true
 	}
 	testkit.Requiref(t, len(connections) == 1, "hostnames did not share the local Worker connection pool: %v", connections)

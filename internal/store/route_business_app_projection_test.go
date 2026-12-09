@@ -61,9 +61,7 @@ func TestRouteBusinessSnapshotPostgresOmitsExecutionPayloadAndRetainsRouteEnviro
 	var projectedSpec model.AppSpec
 	mustNoErr(t, json.Unmarshal(projected, &projectedSpec))
 	assertRouteExecutionProjection(t, model.App{Spec: projectedSpec}, model.App{Spec: spec})
-	if len(projected)*100 >= len(raw) {
-		t.Fatalf("large execution payload crossed SQL projection: %d of %d bytes", len(projected), len(raw))
-	}
+	testkit.Requiref(t, len(projected)*100 < len(raw), "large execution payload crossed SQL projection: %d of %d bytes", len(projected), len(raw))
 	t.Logf("spec SQL result: %d -> %d bytes", len(raw), len(projected))
 	var persisted []byte
 	mustNoErr(t, s.db.QueryRow(`SELECT spec_json FROM fugue_apps WHERE id=$1`, app.ID).Scan(&persisted))

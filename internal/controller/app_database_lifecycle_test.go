@@ -585,9 +585,7 @@ func TestVerifyManagedPostgresLifecycleObservedStatusReadsTerminalManagedAppStat
 			}, nil
 		},
 	}
-	if err := svc.verifyManagedPostgresLifecycleObservedStatus(context.Background(), app, "service_pg", true); err == nil {
-		t.Fatal("expected transitional ManagedApp status to block lifecycle completion")
-	}
+	testkit.Require(t, svc.verifyManagedPostgresLifecycleObservedStatus(context.Background(), app, "service_pg", true) != nil, "expected transitional ManagedApp status to block lifecycle completion")
 	managed["status"].(map[string]any)["backingServices"] = []map[string]any{{
 		"serviceID":        "service_pg",
 		"phase":            model.ManagedPostgresRuntimePhaseSuspended,

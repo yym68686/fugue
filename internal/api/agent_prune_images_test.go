@@ -133,8 +133,6 @@ func TestAgentCompleteDeployOperationPrunesExcessAppImages(t *testing.T) {
 	server.Handler().ServeHTTP(recorder, req)
 
 	mustStatus(t, recorder, http.StatusOK)
-	if len(fakeRegistry.deleted) != 1 || fakeRegistry.deleted[0] != oldImageRef {
-		t.Fatalf("expected deleted image ref %q, got %#v", oldImageRef, fakeRegistry.deleted)
-	}
+	testkit.Requiref(t, !(len(fakeRegistry.deleted) != 1 || fakeRegistry.deleted[0] != oldImageRef), "expected deleted image ref %q, got %#v", oldImageRef, fakeRegistry.deleted)
 	testkit.Requiref(t, gcRequests == 1, "expected one registry GC request, got %d", gcRequests)
 }

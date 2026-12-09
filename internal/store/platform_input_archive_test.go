@@ -636,9 +636,7 @@ func TestCompilerInputArchiveSourceStreamsMultipleBoundedPages(t *testing.T) {
 	stream := &archiveInputStream{ctx: t.Context(), db: s.db, m: manifest, hash: sha256.New(), sourceEpoch: 0}
 	got, err := io.ReadAll(stream)
 	mustNoErr(t, err)
-	if !bytes.Equal(got, raw) || stream.count != count || stream.size != int64(len(raw)) {
-		t.Fatalf("archive source reconstruction differs: bytes=%d chunks=%d", len(got), stream.count)
-	}
+	testkit.Requiref(t, !(!bytes.Equal(got, raw) || stream.count != count || stream.size != int64(len(raw))), "archive source reconstruction differs: bytes=%d chunks=%d", len(got), stream.count)
 	if stream.err != nil {
 		t.Fatal(stream.err)
 	}

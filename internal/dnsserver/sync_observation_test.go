@@ -31,9 +31,7 @@ func TestDNSSyncObservationPreservesContextAndHidesError(t *testing.T) {
 	finish(err)
 	testkit.Require(t, !(strings.Contains(output.String(), "sensitive-diagnostic-fixture") || child.Err() != nil), "trace leaked error text or changed cancellation")
 	lines := strings.Split(strings.TrimSpace(output.String()), "\n")
-	if len(lines) != 2 {
-		t.Fatal("missing or duplicate phases", len(lines))
-	}
+	testkit.Require(t, len(lines) == 2, "missing or duplicate phases", len(lines))
 	for _, line := range lines {
 		var got struct {
 			TraceID string    `json:"sync_trace_id"`

@@ -46,7 +46,5 @@ func TestWaitForOperationsToleratesTransientGatewayError(t *testing.T) {
 	mustNoErr(t, err)
 	testkit.Requiref(t, attempts == 2, "expected retry after transient gateway error, got %d attempts", attempts)
 	testkit.Requiref(t, !(len(final) != 1 || final[0].ID != "op_123" || final[0].Status != model.OperationStatusCompleted), "unexpected final operations %+v", final)
-	if !bytes.Contains(stderr.Bytes(), []byte("temporarily unavailable; continuing to poll")) {
-		t.Fatalf("expected transient warning, got stderr=%q", stderr.String())
-	}
+	testkit.Requiref(t, bytes.Contains(stderr.Bytes(), []byte("temporarily unavailable; continuing to poll")), "expected transient warning, got stderr=%q", stderr.String())
 }

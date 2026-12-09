@@ -120,9 +120,7 @@ func appDatabaseImportLifecycleFixture(t *testing.T) (*Store, model.App, model.B
 		},
 	})
 	mustNoErr(t, err)
-	if len(app.BackingServices) != 1 {
-		t.Fatalf("expected one owned managed postgres, got %+v", app.BackingServices)
-	}
+	testkit.Requiref(t, len(app.BackingServices) == 1, "expected one owned managed postgres, got %+v", app.BackingServices)
 	zero := 0
 	scale, err := stateStore.CreateOperation(model.Operation{
 		TenantID:        tenant.ID,

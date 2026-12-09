@@ -53,9 +53,7 @@ func TestCoordinationClearForHandoff(t *testing.T) {
 				testkit.Checkf(t, id == "run", "unexpected durable run %q", id)
 				return model.BackupRun{ID: id, Status: tc.status, Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}}, nil
 			})
-			if err != nil || clear != tc.clear || reads != tc.reads {
-				t.Fatalf("clear = %v, err = %v, durable reads = %d, expected clear = %v and %d reads", clear, err, reads, tc.clear, tc.reads)
-			}
+			testkit.Requiref(t, !(err != nil || clear != tc.clear || reads != tc.reads), "clear = %v, err = %v, durable reads = %d, expected clear = %v and %d reads", clear, err, reads, tc.clear, tc.reads)
 		})
 	}
 }

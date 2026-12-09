@@ -99,9 +99,7 @@ func TestAppSSHConcurrentPortAllocationIsUnique(t *testing.T) {
 		}
 		seen[endpoint.PublicPort] = struct{}{}
 	}
-	if len(seen) != appCount {
-		t.Fatalf("expected %d unique ports, got %d", appCount, len(seen))
-	}
+	testkit.Requiref(t, len(seen) == appCount, "expected %d unique ports, got %d", appCount, len(seen))
 }
 
 func TestAppSSHAllocatesPortsAndRoutesByEdgeGroup(t *testing.T) {

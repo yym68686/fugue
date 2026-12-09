@@ -107,9 +107,7 @@ func TestVerifiedPinAdmissionPostgresRejectsEveryChangedWitness(t *testing.T) {
 			tx, err := db.BeginTx(t.Context(), nil)
 			mustNoErr(t, err)
 			defer tx.Rollback()
-			if err = lockCompilerInputVerifiedPins(t.Context(), tx, []compilerInputPinBinding{binding}); err == nil {
-				t.Fatal("changed durable witness admitted")
-			}
+			testkit.Require(t, lockCompilerInputVerifiedPins(t.Context(), tx, []compilerInputPinBinding{binding}) != nil, "changed durable witness admitted")
 		})
 	}
 	for _, name := range []string{"token", "digest", "missing-key"} {

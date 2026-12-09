@@ -158,9 +158,7 @@ func TestCandidateCanaryReissuesMissingVerifiedEvidence(t *testing.T) {
 	}
 	probe := candidateCanaryProbe{GroupID: group, Interval: 10 * time.Second, ExpectedBodyDigest: "sha256:" + strings.Repeat("7", 64),
 		KeyID: "candidate-canary-v1", SigningMaterial: []byte("candidate-canary-test-signing-material-32-bytes")}
-	if err := candidateCanaryOnce(ctx, store, client, "fugue-system", probe); err != nil {
-		t.Fatalf("reissue missing verified canary: %v", err)
-	}
+	testkit.NoErr(t, candidateCanaryOnce(ctx, store, client, "fugue-system", probe), "reissue missing verified canary")
 	refreshed, _, _, err := store.LoadCandidate(ctx, group)
 	testkit.Requiref(t, !(err != nil || refreshed.State != releaseguardian.CandidateAuthorityVerified || refreshed.Generation != verified.Generation+1 ||
 		refreshed.CanaryResultDigest == verified.CanaryResultDigest), "refreshed candidate=%+v err=%v", refreshed, err)

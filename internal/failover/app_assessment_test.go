@@ -47,12 +47,8 @@ func TestAssessAppBlockedByManagedState(t *testing.T) {
 	if got, want := assessment.Summary, "blocked by persistent storage"; got != want {
 		t.Fatalf("expected summary %q, got %q", want, got)
 	}
-	if len(assessment.Blockers) != 1 || assessment.Blockers[0] != "persistent storage" {
-		t.Fatalf("expected persistent storage blocker, got %#v", assessment.Blockers)
-	}
-	if len(assessment.Warnings) == 0 || assessment.Warnings[0] != "desired replicas are below 2" {
-		t.Fatalf("expected replica warning, got %#v", assessment.Warnings)
-	}
+	testkit.Requiref(t, !(len(assessment.Blockers) != 1 || assessment.Blockers[0] != "persistent storage"), "expected persistent storage blocker, got %#v", assessment.Blockers)
+	testkit.Requiref(t, !(len(assessment.Warnings) == 0 || assessment.Warnings[0] != "desired replicas are below 2"), "expected replica warning, got %#v", assessment.Warnings)
 }
 
 func TestAssessAppReadyForLiveTransfer(t *testing.T) {
@@ -81,12 +77,8 @@ func TestAssessAppReadyForLiveTransfer(t *testing.T) {
 	if got, want := assessment.Summary, "eligible for live transfer"; got != want {
 		t.Fatalf("expected summary %q, got %q", want, got)
 	}
-	if len(assessment.Blockers) != 0 {
-		t.Fatalf("expected no blockers, got %#v", assessment.Blockers)
-	}
-	if len(assessment.Warnings) != 0 {
-		t.Fatalf("expected no warnings, got %#v", assessment.Warnings)
-	}
+	testkit.Requiref(t, len(assessment.Blockers) == 0, "expected no blockers, got %#v", assessment.Blockers)
+	testkit.Requiref(t, len(assessment.Warnings) == 0, "expected no warnings, got %#v", assessment.Warnings)
 }
 
 func TestAssessAppDoesNotUseHistoricalReplicasWhenObservedRuntimeIsUnavailable(t *testing.T) {
@@ -164,12 +156,8 @@ func TestAssessAppReadyWithManagedPostgresAndNoPersistentStorage(t *testing.T) {
 	if got, want := assessment.Summary, "eligible for live transfer"; got != want {
 		t.Fatalf("expected summary %q, got %q", want, got)
 	}
-	if len(assessment.Blockers) != 0 {
-		t.Fatalf("expected no blockers, got %#v", assessment.Blockers)
-	}
-	if len(assessment.Warnings) != 0 {
-		t.Fatalf("expected no warnings, got %#v", assessment.Warnings)
-	}
+	testkit.Requiref(t, len(assessment.Blockers) == 0, "expected no blockers, got %#v", assessment.Blockers)
+	testkit.Requiref(t, len(assessment.Warnings) == 0, "expected no warnings, got %#v", assessment.Warnings)
 }
 
 func TestAssessAppCautionsForDedicatedRuntime(t *testing.T) {

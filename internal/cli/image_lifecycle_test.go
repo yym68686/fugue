@@ -110,7 +110,5 @@ func TestActiveImageProbeRequiresRealTaskAndFreshMatchingNode(t *testing.T) {
 	err := runWithStreams([]string{"--base-url", server.URL, "--token", "test", "--json", "image", "verify", "img_probe", "--probe", "--node", "node-test"}, &out, &stderr)
 	mustNoErr(t, err)
 	var result imageVerification
-	if json.Unmarshal(out.Bytes(), &result) != nil || !result.Verified || posts != 1 {
-		t.Fatal(out.String(), posts)
-	}
+	testkit.Require(t, !(json.Unmarshal(out.Bytes(), &result) != nil || !result.Verified || posts != 1), out.String(), posts)
 }

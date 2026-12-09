@@ -48,9 +48,7 @@ func TestRebuildAppQueuesImportForGitHubSource(t *testing.T) {
 	testkit.Requiref(t, response.Build.Branch == "release", "expected build branch release, got %q", response.Build.Branch)
 	testkit.Requiref(t, response.Build.SourceDir == "dist", "expected build source_dir dist, got %q", response.Build.SourceDir)
 	testkit.Require(t, response.Operation.DesiredSource != nil, "expected sanitized desired source in response")
-	if len(response.Operation.DesiredSource.ComposeDependsOn) != 0 {
-		t.Fatalf("expected response desired source to hide internal compose dependencies, got %v", response.Operation.DesiredSource.ComposeDependsOn)
-	}
+	testkit.Requiref(t, len(response.Operation.DesiredSource.ComposeDependsOn) == 0, "expected response desired source to hide internal compose dependencies, got %v", response.Operation.DesiredSource.ComposeDependsOn)
 
 	op, err := s.GetOperation(response.Operation.ID)
 	mustNoErr(t, err)
@@ -61,9 +59,7 @@ func TestRebuildAppQueuesImportForGitHubSource(t *testing.T) {
 	testkit.Requiref(t, op.DesiredSource.SourceDir == "dist", "expected queued source_dir dist, got %q", op.DesiredSource.SourceDir)
 	testkit.Requiref(t, op.DesiredSource.ImageNameSuffix == "web", "expected queued image name suffix web, got %q", op.DesiredSource.ImageNameSuffix)
 	testkit.Requiref(t, op.DesiredSource.ComposeService == "app", "expected queued compose service app, got %q", op.DesiredSource.ComposeService)
-	if len(op.DesiredSource.ComposeDependsOn) != 1 || op.DesiredSource.ComposeDependsOn[0] != "redis" {
-		t.Fatalf("expected queued compose dependencies [redis], got %v", op.DesiredSource.ComposeDependsOn)
-	}
+	testkit.Requiref(t, !(len(op.DesiredSource.ComposeDependsOn) != 1 || op.DesiredSource.ComposeDependsOn[0] != "redis"), "expected queued compose dependencies [redis], got %v", op.DesiredSource.ComposeDependsOn)
 }
 
 func TestRebuildAppCanClearConfiguredFiles(t *testing.T) {
@@ -118,9 +114,7 @@ func TestRebuildAppCanClearConfiguredFiles(t *testing.T) {
 	op, err := s.GetOperation(response.Operation.ID)
 	mustNoErr(t, err)
 	testkit.Require(t, op.DesiredSpec != nil, "expected desired spec on queued operation")
-	if len(op.DesiredSpec.Files) != 0 {
-		t.Fatalf("expected clear_files to remove configured files from rebuild spec, got %+v", op.DesiredSpec.Files)
-	}
+	testkit.Requiref(t, len(op.DesiredSpec.Files) == 0, "expected clear_files to remove configured files from rebuild spec, got %+v", op.DesiredSpec.Files)
 }
 
 func TestRebuildAppQueuesImportForUploadSource(t *testing.T) {
@@ -181,14 +175,10 @@ func TestRebuildAppRejectsImageOverrideForSourceBackedApps(t *testing.T) {
 			recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/rebuild", apiKey, map[string]string{
 				"image_ref": "ghcr.io/example/demo:new",
 			})
-			if recorder.Code != http.StatusBadRequest ||
-				!strings.Contains(recorder.Body.String(), "image_ref is supported only for a docker-image origin") {
-				t.Fatalf("expected an actionable 400, got %d %s", recorder.Code, recorder.Body.String())
-			}
+			testkit.Requiref(t, !(recorder.Code != http.StatusBadRequest ||
+				!strings.Contains(recorder.Body.String(), "image_ref is supported only for a docker-image origin")), "expected an actionable 400, got %d %s", recorder.Code, recorder.Body.String())
 			ops, err := s.ListOperationsByApp(tenant.ID, false, app.ID)
-			if err != nil || len(ops) != 0 {
-				t.Fatalf("image override queued operations or failed listing: count=%d err=%v", len(ops), err)
-			}
+			testkit.Requiref(t, !(err != nil || len(ops) != 0), "image override queued operations or failed listing: count=%d err=%v", len(ops), err)
 		})
 	}
 }
@@ -254,14 +244,10 @@ func TestRebuildAppRejectsActiveAutomaticImageOperation(t *testing.T) {
 		"image_ref": "ghcr.io/acme/api:main",
 	})
 	mustStatus(t, recorder, http.StatusConflict)
-	if !strings.Contains(recorder.Body.String(), "active automatic image update") {
-		t.Fatalf("expected automatic image update error body, got %s", recorder.Body.String())
-	}
+	testkit.Requiref(t, strings.Contains(recorder.Body.String(), "active automatic image update"), "expected automatic image update error body, got %s", recorder.Body.String())
 	ops, err := s.ListOperations("", true)
 	mustNoErr(t, err)
-	if len(ops) != 1 || ops[0].ID != activeOp.ID {
-		t.Fatalf("expected only active operation %s, got %+v", activeOp.ID, ops)
-	}
+	testkit.Requiref(t, !(len(ops) != 1 || ops[0].ID != activeOp.ID), "expected only active operation %s, got %+v", activeOp.ID, ops)
 }
 
 func TestRebuildAppReturnsNotFoundWhenUploadArchiveMetadataIsMissing(t *testing.T) {
@@ -278,15 +264,11 @@ func TestRebuildAppReturnsNotFoundWhenUploadArchiveMetadataIsMissing(t *testing.
 	})
 
 	recorder := mustJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/rebuild", apiKey, nil, http.StatusNotFound)
-	if !strings.Contains(recorder.Body.String(), "resource not found") {
-		t.Fatalf("expected not found error body, got %s", recorder.Body.String())
-	}
+	testkit.Requiref(t, strings.Contains(recorder.Body.String(), "resource not found"), "expected not found error body, got %s", recorder.Body.String())
 
 	ops, err := s.ListOperations("", true)
 	mustNoErr(t, err)
-	if len(ops) != 0 {
-		t.Fatalf("expected no queued operations, got %d", len(ops))
-	}
+	testkit.Requiref(t, len(ops) == 0, "expected no queued operations, got %d", len(ops))
 }
 
 func TestRebuildAppRefreshesWorkspaceResetToken(t *testing.T) {

@@ -83,9 +83,7 @@ func TestRequestFailureTransportIsPrivateDetachedAndCompatible(t *testing.T) {
 			}
 			workers.Wait()
 			after, _ := json.Marshal(RequestFailure(err))
-			if string(before) != string(after) || strings.Contains(string(after), "private") {
-				t.Fatal("late callback/snapshot mutation changed evidence or private material escaped", string(after))
-			}
+			testkit.Require(t, !(string(before) != string(after) || strings.Contains(string(after), "private")), "late callback/snapshot mutation changed evidence or private material escaped", string(after))
 		})
 	}
 }
@@ -110,9 +108,7 @@ func TestRequestFailureStatusAndDecodePreserveExistingBehavior(t *testing.T) {
 			fact := RequestFailure(err)
 			testkit.Require(t, !(!errors.As(err, &status) || status.Code != code || body.reads != 0 || fact == nil || fact.HTTPStatus != code || fact.Phase != "status" || fact.Class != "http_status" || fact.Operation != "other" || fact.ConnectionReady || fact.FirstResponseByte), "status or absent callbacks misreported", err, fact)
 			raw, _ := json.Marshal(fact)
-			if strings.Contains(string(raw), "private") {
-				t.Fatal("private material escaped", string(raw))
-			}
+			testkit.Require(t, !strings.Contains(string(raw), "private"), "private material escaped", string(raw))
 		})
 	}
 	body := &failureTestBody{Reader: timeoutSourceBody{}}

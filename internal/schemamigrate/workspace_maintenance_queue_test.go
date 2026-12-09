@@ -96,16 +96,12 @@ func TestWorkspaceMaintenanceQueueStandbyFencesClaimsAndRetries(t *testing.T) {
 		t.Fatal(err)
 	}
 	var raw []byte
-	if err := conn.QueryRowContext(ctx, claimSQL, next).Scan(&raw); err == nil {
-		t.Fatal("unprovisioned role unexpectedly called the worker queue")
-	}
+	testkit.Require(t, conn.QueryRowContext(ctx, claimSQL, next).Scan(&raw) != nil, "unprovisioned role unexpectedly called the worker queue")
 	exec("GRANT USAGE ON SCHEMA fugue_workspace_maintenance TO " + role)
 	exec(`GRANT EXECUTE ON FUNCTION fugue_workspace_maintenance.owner_v1(),
 		fugue_workspace_maintenance.next_transfer_expiry_v1(text),
 		fugue_workspace_maintenance.finish_transfer_expiry_v1(text,timestamptz,uuid,text,text,jsonb) TO ` + role)
-	if err := conn.QueryRowContext(ctx, "SELECT body FROM public.fugue_storage_maintenance_jobs LIMIT 1").Scan(&raw); err == nil {
-		t.Fatal("narrow worker has direct queue-table access")
-	}
+	testkit.Require(t, conn.QueryRowContext(ctx, "SELECT body FROM public.fugue_storage_maintenance_jobs LIMIT 1").Scan(&raw) != nil, "narrow worker has direct queue-table access")
 	lock, unlock := "SELECT pg_advisory_lock(hashtextextended('fugue-storage-maintenance-v1',0))",
 		"SELECT pg_advisory_unlock(hashtextextended('fugue-storage-maintenance-v1',0))"
 	for _, query := range []string{lock, unlock} {
@@ -183,9 +179,7 @@ func TestWorkspaceMaintenanceQueueStandbyFencesClaimsAndRetries(t *testing.T) {
 	if err := db.QueryRowContext(ctx, "SELECT pg_terminate_backend($1,5000)", lostPID).Scan(&ended); err != nil || !ended {
 		t.Fatalf("failed to terminate the claimed session: %v, %v", ended, err)
 	}
-	if err := conn.QueryRowContext(ctx, claimSQL, next).Scan(&raw); err == nil {
-		t.Fatal("terminated session appeared usable")
-	}
+	testkit.Require(t, conn.QueryRowContext(ctx, claimSQL, next).Scan(&raw) != nil, "terminated session appeared usable")
 	replacementDB, err := sql.Open("pgx", dsn)
 	testkit.NoErr(t, err)
 	defer replacementDB.Close()

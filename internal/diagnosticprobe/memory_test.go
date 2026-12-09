@@ -68,9 +68,7 @@ func TestMemoryProfileEvidencePreservesIdentityAndReportsMissingCoverage(t *test
 				return
 			}
 			testkit.NoErr(t, err)
-			if (len(got.Gaps) == 0) != (mode == "complete") {
-				t.Fatalf("incorrect evidence completeness: %+v", got.Gaps)
-			}
+			testkit.Requiref(t, (len(got.Gaps) == 0) == (mode == "complete"), "incorrect evidence completeness: %+v", got.Gaps)
 			testkit.Require(t, got.Value.(map[string]any)["peak_cgroup_memory_bytes"] == json.Number("9007199254740993"), "lost memory counter precision")
 		})
 	}

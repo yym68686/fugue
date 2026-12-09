@@ -1,6 +1,7 @@
 package model
 
 import (
+	"fugue/internal/testkit"
 	"testing"
 	"time"
 )
@@ -25,9 +26,7 @@ func TestNetworkNodeCapacityRequiresOriginalTimesAndDenominators(t *testing.T) {
 	} {
 		modified := capacity
 		edit(&modified)
-		if err := ValidateEdgeNetworkNodeCapacity(&modified); err == nil {
-			t.Fatal("invalid capacity accepted", modified)
-		}
+		testkit.Require(t, ValidateEdgeNetworkNodeCapacity(&modified) != nil, "invalid capacity accepted", modified)
 	}
 	capacity.CPUUsageNanoCores = 3_000_000_000
 	capacity.MemoryWorkingSetBytes = 2 << 30

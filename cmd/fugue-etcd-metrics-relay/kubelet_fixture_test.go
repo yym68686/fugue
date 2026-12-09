@@ -107,9 +107,7 @@ func TestDisposableK3sKubeletMetricsAuthorization(t *testing.T) {
 			{anonymous, "/metrics", http.StatusUnauthorized},
 		} {
 			status, _, err := get(request.client, request.path)
-			if err != nil || status != request.status {
-				t.Fatalf("%s: HTTP=%d want=%d err=%v", request.path, status, request.status, err)
-			}
+			testkit.Requiref(t, !(err != nil || status != request.status), "%s: HTTP=%d want=%d err=%v", request.path, status, request.status, err)
 		}
 		checkMetrics(warm)
 		if mode == "token" {

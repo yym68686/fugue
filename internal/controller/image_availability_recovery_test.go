@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
@@ -20,9 +21,7 @@ func TestVerifiedReplicaRestoresLostImageWithoutResurrectingRetirement(t *testin
 	svc := &Service{Store: st}
 	mustNoErr(t, svc.ensureImageReplicaPolicyWithEligibility(context.Background(), im, imageReplicationEligibility{}))
 	got, err := st.GetImage(im.ID, "", true)
-	if err != nil || got.LifecycleState != model.ImageLifecycleAvailable {
-		t.Fatal("fresh verification did not restore available image", got.LifecycleState, err)
-	}
+	testkit.Require(t, !(err != nil || got.LifecycleState != model.ImageLifecycleAvailable), "fresh verification did not restore available image", got.LifecycleState, err)
 	for _, state := range []string{model.ImageLifecycleDeleting, model.ImageLifecycleDeleted} {
 		got.LifecycleState = state
 		if _, err = st.UpsertImage(got); err != nil {
@@ -30,8 +29,6 @@ func TestVerifiedReplicaRestoresLostImageWithoutResurrectingRetirement(t *testin
 		}
 		svc.restoreLostDistributedImageFromLocations(im, []model.ImageLocation{{TenantID: im.TenantID, Digest: im.CanonicalDigest, Status: model.ImageLocationStatusPresent, LastSeenAt: &now}})
 		current, err := st.GetImage(im.ID, "", true)
-		if err != nil || current.LifecycleState != state {
-			t.Fatal("stale lost snapshot resurrected retirement", current.LifecycleState, err)
-		}
+		testkit.Require(t, !(err != nil || current.LifecycleState != state), "stale lost snapshot resurrected retirement", current.LifecycleState, err)
 	}
 }

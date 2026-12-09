@@ -54,9 +54,7 @@ func TestClientTraceConcurrentAndLateCallbacks(t *testing.T) {
 			before := observed.Timing
 			close(startLate)
 			workers.Wait()
-			if (err != nil) != fail || observed.Timing != before || before.Total <= 0 {
-				t.Fatalf("request result or immutable timing changed: err=%v before=%+v after=%+v", err, before, observed.Timing)
-			}
+			testkit.Requiref(t, !((err != nil) != fail || observed.Timing != before || before.Total <= 0), "request result or immutable timing changed: err=%v before=%+v after=%+v", err, before, observed.Timing)
 			testkit.Require(t, !(!fail && (string(result.Payload) != "ok" || result.Timing != before)), "trace changed response or observer timing")
 		})
 	}

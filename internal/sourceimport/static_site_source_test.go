@@ -47,9 +47,7 @@ func TestPlanStaticSiteImportBuildsFrontendSource(t *testing.T) {
 	testkit.Requiref(t, plan.DetectedStack == "react", "expected react stack, got %q", plan.DetectedStack)
 	testkit.Requiref(t, plan.DockerfilePath == generatedStaticSiteDockerfilePath, "expected generated dockerfile path %q, got %q", generatedStaticSiteDockerfilePath, plan.DockerfilePath)
 	testkit.Requiref(t, plan.BuildContextDir == ".", "expected root build context, got %q", plan.BuildContextDir)
-	if len(plan.SourceOverlay) != 2 {
-		t.Fatalf("expected two overlay files, got %d", len(plan.SourceOverlay))
-	}
+	testkit.Requiref(t, len(plan.SourceOverlay) == 2, "expected two overlay files, got %d", len(plan.SourceOverlay))
 	content := plan.SourceOverlay[1].Content
 	testkit.Requiref(t, strings.Contains(content, "npm run build"), "expected generated dockerfile to run build, got %q", content)
 	testkit.Requiref(t, strings.Contains(content, "COPY --from=build /tmp/fugue-static-site/ /usr/share/caddy/"), "expected generated dockerfile to copy built assets into caddy")
@@ -63,9 +61,7 @@ func TestPlanStaticSiteImportLeavesReadyOutputUnbuilt(t *testing.T) {
 	mustNoErr(t, err)
 	testkit.Requiref(t, plan.SourceDir == "dist", "expected dist source dir, got %q", plan.SourceDir)
 	testkit.Requiref(t, plan.DetectedProvider == "", "expected no detected provider for ready static output, got %q", plan.DetectedProvider)
-	if plan.DockerfilePath != "" || plan.BuildContextDir != "" || len(plan.SourceOverlay) != 0 {
-		t.Fatalf("expected direct static packaging plan, got dockerfile=%q context=%q overlays=%d", plan.DockerfilePath, plan.BuildContextDir, len(plan.SourceOverlay))
-	}
+	testkit.Requiref(t, !(plan.DockerfilePath != "" || plan.BuildContextDir != "" || len(plan.SourceOverlay) != 0), "expected direct static packaging plan, got dockerfile=%q context=%q overlays=%d", plan.DockerfilePath, plan.BuildContextDir, len(plan.SourceOverlay))
 }
 
 func TestShouldBuildStaticSiteSourceSkipsPlainRootStaticSite(t *testing.T) {

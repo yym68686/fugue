@@ -105,10 +105,8 @@ func TestObservationApplyDoesNotPromoteOneLiveWindowToBootstrap(t *testing.T) {
 			next, result, err := pass.Apply(raw)
 			var state State
 			testkit.Requiref(t, !(err != nil || json.Unmarshal(next, &state) != nil), "could not advance the retained state: %v", err)
-			if !state.FleetBootstrap[4].At.Equal(tc.want) || !state.FleetLive[4][0].At.Equal(now) ||
-				!state.FleetLive[4][1].At.IsZero() || result.Retained != len(pairs) || result.Preferring != len(pairs) {
-				t.Fatalf("unexpected snapshot transition: bootstrap=%+v live=%+v result=%+v", state.FleetBootstrap, state.FleetLive, result)
-			}
+			testkit.Requiref(t, !(!state.FleetBootstrap[4].At.Equal(tc.want) || !state.FleetLive[4][0].At.Equal(now) ||
+				!state.FleetLive[4][1].At.IsZero() || result.Retained != len(pairs) || result.Preferring != len(pairs)), "unexpected snapshot transition: bootstrap=%+v live=%+v result=%+v", state.FleetBootstrap, state.FleetLive, result)
 		})
 	}
 }

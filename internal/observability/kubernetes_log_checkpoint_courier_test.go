@@ -77,13 +77,9 @@ func TestCheckpointCourierRequiresExactPeersAndCommitsOnlyVerifiedCapsule(t *tes
 	path := filepath.Join(dir, cohortSeedFilename(b))
 	info, err := os.Lstat(path)
 	testkit.Requiref(t, !(err != nil || info.Mode().Perm() != 0600), "capsule is not private: %v", err)
-	if err := installCourierCapsule(t.Context(), dir, b, append(bytes.Clone(got), '\n')); err == nil {
-		t.Fatal("installed altered capsule")
-	}
+	testkit.Require(t, installCourierCapsule(t.Context(), dir, b, append(bytes.Clone(got), '\n')) != nil, "installed altered capsule")
 	mustNoErr(t, os.WriteFile(path, []byte("different"), 0600))
-	if err := installCourierCapsule(t.Context(), dir, b, got); err == nil {
-		t.Fatal("overwrote an existing different capsule")
-	}
+	testkit.Require(t, installCourierCapsule(t.Context(), dir, b, got) != nil, "overwrote an existing different capsule")
 	for _, addr := range []string{"0.0.0.0:19000", "127.0.0.1:19000", "1.1.1.1:19000", "10.1.2.3:443", "fixture.test:19000"} {
 		testkit.Requiref(t, privateCourierAddress(addr) != nil, "courier accepted unsafe address %s", addr)
 	}

@@ -26,9 +26,7 @@ func TestDNSRouteSourceContentLengthMatchesWire(t *testing.T) {
 		want, err := json.Marshal(a)
 		mustNoErr(t, err)
 		n, err := sizes.encodedSize(a, sha256.Sum256(content))
-		if err != nil || n != len(want) {
-			t.Fatalf("encoded size %d versus actual %d: %v", n, len(want), err)
-		}
+		testkit.Requiref(t, !(err != nil || n != len(want)), "encoded size %d versus actual %d: %v", n, len(want), err)
 	}
 	testkit.Require(t, len(sizes) == 2, "changed envelope should reuse the content length, changed content must not")
 	invalid := first

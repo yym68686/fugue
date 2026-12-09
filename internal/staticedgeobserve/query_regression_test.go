@@ -43,9 +43,7 @@ func TestSlowQueryFindsOlderSlowRecordBehindNewerFastRecords(t *testing.T) {
 			s.invalidateDiskIndex(s.file.Name())
 		}
 		out, err := s.Query(Query{Since: at.Add(-time.Second), Until: time.Now(), MinReadMS: 1000, Limit: 10})
-		if err != nil || !out.DiskScanComplete || out.Truncated || len(out.Records) != 1 || out.Records[0].SpanID != want.SpanID {
-			t.Fatalf("older slow span omitted: indexed=%v err=%v complete=%v truncated=%v count=%d", indexed, err, out.DiskScanComplete, out.Truncated, len(out.Records))
-		}
+		testkit.Requiref(t, !(err != nil || !out.DiskScanComplete || out.Truncated || len(out.Records) != 1 || out.Records[0].SpanID != want.SpanID), "older slow span omitted: indexed=%v err=%v complete=%v truncated=%v count=%d", indexed, err, out.DiskScanComplete, out.Truncated, len(out.Records))
 	}
 }
 

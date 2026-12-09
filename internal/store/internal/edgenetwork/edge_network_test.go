@@ -50,27 +50,19 @@ func TestNetworkSamplesPostgresBatchAtomicity(t *testing.T) {
 		testkit.NoErr(t, s.RecordEdgeNetworkSamples(ctx, batch, now.Add(-time.Hour)))
 	}
 	got, err := s.ListEdgeNetworkSamples(ctx, sample.Hostname, now.Add(-time.Minute), 200)
-	if err != nil || len(got) != 127 || got[0].ID != batch[0].ID || got[0].ServiceRTTMS == nil || *got[0].ServiceRTTMS != value {
-		t.Fatalf("batch lost its first observation or exceeded its bound: count=%d error=%v", len(got), err)
-	}
+	testkit.Requiref(t, !(err != nil || len(got) != 127 || got[0].ID != batch[0].ID || got[0].ServiceRTTMS == nil || *got[0].ServiceRTTMS != value), "batch lost its first observation or exceeded its bound: count=%d error=%v", len(got), err)
 	want := got
 	first, blocked := sample, sample
 	first.ID = "new-before-failure"
 	blocked.ID = "reject-batch"
-	if err := s.RecordEdgeNetworkSamples(ctx, []model.EdgeNetworkSample{first, blocked}, now.Add(time.Second)); err == nil {
-		t.Fatal("constraint failure accepted")
-	}
+	testkit.Require(t, s.RecordEdgeNetworkSamples(ctx, []model.EdgeNetworkSample{first, blocked}, now.Add(time.Second)) != nil, "constraint failure accepted")
 	// A failed insert must also undo retention, not leave a partially pruned batch.
 	got, err = s.ListEdgeNetworkSamples(ctx, sample.Hostname, now.Add(-time.Minute), 200)
 	testkit.Require(t, !(err != nil || !reflect.DeepEqual(got, want)), "failed batch changed retained evidence", err)
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
-	if err := s.RecordEdgeNetworkSamples(cancelled, []model.EdgeNetworkSample{first}, now.Add(time.Second)); err == nil {
-		t.Fatal("cancelled batch accepted")
-	}
-	if err := s.RecordEdgeNetworkSamples(ctx, append(batch, sample), time.Time{}); err == nil {
-		t.Fatal("oversize batch accepted")
-	}
+	testkit.Require(t, s.RecordEdgeNetworkSamples(cancelled, []model.EdgeNetworkSample{first}, now.Add(time.Second)) != nil, "cancelled batch accepted")
+	testkit.Require(t, s.RecordEdgeNetworkSamples(ctx, append(batch, sample), time.Time{}) != nil, "oversize batch accepted")
 	testkit.NoErr(t, s.RecordEdgeNetworkSamples(ctx, nil, now.Add(time.Second)))
 	got, err = s.ListEdgeNetworkSamples(ctx, sample.Hostname, now.Add(-time.Minute), 200)
 	testkit.Require(t, !(err != nil || len(got) != 0), "empty-batch retention failed", err)

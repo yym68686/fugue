@@ -506,9 +506,7 @@ func testDNSArtifactApplyProbeCheckpointRestartAndFailedCandidate(t *testing.T, 
 		t.Fatal("bad candidate applied")
 	}
 	testkit.Require(t, reflect.DeepEqual(s.platformServing.Load().record, old.record), "failed candidate replaced serving")
-	if err = s.syncPlatformDNSServingOnce(ctx, probe, func(*dnsServingState) error { return errors.New("wire failure") }); err == nil {
-		t.Fatal("bad listener applied")
-	}
+	testkit.Require(t, s.syncPlatformDNSServingOnce(ctx, probe, func(*dnsServingState) error { return errors.New("wire failure") }) != nil, "bad listener applied")
 	testkit.Require(t, reflect.DeepEqual(s.platformServing.Load().record, old.record), "wire failure replaced serving")
 	after, _ := os.ReadFile(cfg.CachePath + ".platform-serving.json")
 	testkit.Require(t, string(saved) == string(after), "failed candidate overwrote checkpoint")
@@ -523,9 +521,7 @@ func testDNSArtifactApplyProbeCheckpointRestartAndFailedCandidate(t *testing.T, 
 	restarted.ServeDNS(w, query)
 	testkit.Require(t, !(len(w.msg.Answer) != 0 || w.msg.Rcode != dns.RcodeServerFailure), "restart expired facts served dynamic answer")
 	offline = true
-	if err = restarted.syncPlatformDNSServingOnce(ctx, probe, func(*dnsServingState) error { return nil }); err == nil {
-		t.Fatal("API outage hidden")
-	}
+	testkit.Require(t, restarted.syncPlatformDNSServingOnce(ctx, probe, func(*dnsServingState) error { return nil }) != nil, "API outage hidden")
 	restarted.ServeDNS(w, query)
 	testkit.Require(t, !(len(w.msg.Answer) != 1 || restarted.Status().PlatformServing.FallbackReason != "control_plane_unavailable"), "verified config could not refresh independently")
 	offline = false
@@ -594,9 +590,7 @@ func TestEnrolledDNSMissingAllCheckpointsCannotServeLegacyOrFetchBusiness(t *tes
 		if err := s.SyncOnce(context.Background()); err != nil || legacyRequests.Load() != 0 {
 			t.Fatal("enrolled consumer queried legacy serving API", err)
 		}
-		if err := s.LoadPreviousCache(); err == nil {
-			t.Fatal("enrolled consumer accepted previous legacy cache")
-		}
+		testkit.Require(t, s.LoadPreviousCache() != nil, "enrolled consumer accepted previous legacy cache")
 		answer := dnsQuery(t, s, "app.example.test", dns.TypeA)
 		testkit.Require(t, !(answer.Rcode != dns.RcodeServerFailure || len(answer.Answer) != 0 || s.Status().Healthy), "ambient configuration served after enrollment", answer)
 		testkit.Require(t, !s.metricSnapshot().Status.Healthy, "legacy heartbeat claimed readiness without artifact")
@@ -624,28 +618,18 @@ func TestEnrolledDNSStartupDoesNotRequireAmbientServingConfiguration(t *testing.
 		}
 		other := NewService(broken, nil)
 		other.PlatformTokenFile = s.PlatformTokenFile
-		if err := other.validateConfig(); err == nil {
-			t.Fatal("missing execution identity accepted", field)
-		}
+		testkit.Require(t, other.validateConfig() != nil, "missing execution identity accepted", field)
 	}
 	s.PlatformTokenFile = ""
-	if err := s.validateConfig(); err == nil {
-		t.Fatal("bootstrap accepted missing consumer credentials")
-	}
+	testkit.Require(t, s.validateConfig() != nil, "bootstrap accepted missing consumer credentials")
 	s.platformServingBound.Store(true)
-	if err := s.validateConfig(); err == nil {
-		t.Fatal("a retained snapshot bypassed explicit credential enrollment")
-	}
+	testkit.Require(t, s.validateConfig() != nil, "a retained snapshot bypassed explicit credential enrollment")
 	s.PlatformTokenFile = " "
-	if err := s.validateConfig(); err == nil {
-		t.Fatal("blank Pod credential path bypassed authentication")
-	}
+	testkit.Require(t, s.validateConfig() != nil, "blank Pod credential path bypassed authentication")
 	s.PlatformTokenFile = ""
 	s.platformServingBound.Store(false)
 	s.Config.EdgeToken = "inventory-token"
-	if err := s.validateConfig(); err == nil {
-		t.Fatal("legacy bootstrap accepted missing answer configuration")
-	}
+	testkit.Require(t, s.validateConfig() != nil, "legacy bootstrap accepted missing answer configuration")
 }
 
 func TestNeutralDNSCannotWriteLegacyInventoryOrRenamePhysicalNode(t *testing.T) {

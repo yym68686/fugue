@@ -264,9 +264,7 @@ func TestOrphanPostgresStoreEvidenceFailsClosed(t *testing.T) {
 	app := runtime.AppFromManagedApp(managed)
 	deployments := runtime.ManagedBackingServiceDeployments(app, managed.Spec.Scheduling)
 	mustNoErr(t, s.verifyOrphanPostgresHasNoStoreConsumers(app, deployments))
-	if err := (&Service{}).verifyOrphanPostgresHasNoStoreConsumers(app, deployments); err == nil {
-		t.Fatal("missing store must fail closed")
-	}
+	testkit.Require(t, (&Service{}).verifyOrphanPostgresHasNoStoreConsumers(app, deployments) != nil, "missing store must fail closed")
 	tenant, err := s.Store.CreateTenant("retained tenant")
 	mustNoErr(t, err)
 	project, err := s.Store.CreateProject(tenant.ID, "retained project", "")
@@ -316,9 +314,7 @@ func TestOrphanPostgresLifecycleIntentPatchPreservesAnnotationsAndFencesConflict
 		mustNoErr(t, json.NewDecoder(req.Body).Decode(&ops))
 		return orphanLifecycleHTTPResponse(http.StatusConflict, `{"message":"resourceVersion conflict"}`), nil
 	})}}
-	if err := client.patchOrphanPostgresLifecycleIntent(context.Background(), managed.Metadata.Namespace, managed, nil, ""); err == nil {
-		t.Fatal("must propagate concurrent-write conflict")
-	}
+	testkit.Require(t, client.patchOrphanPostgresLifecycleIntent(context.Background(), managed.Metadata.Namespace, managed, nil, "") != nil, "must propagate concurrent-write conflict")
 	if got := ops[2]["value"].(map[string]any); !reflect.DeepEqual(got, map[string]any{"unrelated.example/annotation": "preserved"}) {
 		t.Fatalf("wrong annotation reset: %+v", got)
 	}

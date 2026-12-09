@@ -84,9 +84,7 @@ func TestDynamicQualityRefreshPairsConsumersWithinEvidenceWindow(t *testing.T) {
 			seen[hostname] = true
 		}
 	}
-	if len(seen) != 130 {
-		t.Fatalf("domain rotation skipped %d hosts", 130-len(seen))
-	}
+	testkit.Requiref(t, len(seen) == 130, "domain rotation skipped %d hosts", 130-len(seen))
 }
 
 func TestDynamicQualityRefreshResumesPartiallyCapturedHost(t *testing.T) {

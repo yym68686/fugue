@@ -40,9 +40,7 @@ func verifyPlatformArtifactMetadata(t *testing.T, s *Store) {
 		mustNoErr(t, err)
 		metadata, err := s.ListPlatformArtifactMetadata(filter)
 		mustNoErr(t, err)
-		if len(full) == 0 || len(metadata) != len(full) {
-			t.Fatalf("full=%d metadata=%d", len(full), len(metadata))
-		}
+		testkit.Requiref(t, !(len(full) == 0 || len(metadata) != len(full)), "full=%d metadata=%d", len(full), len(metadata))
 		for i, original := range full {
 			testkit.Require(t, original.Content["diagnostic_payload"] != nil, "full listing lost content")
 			original.Content = nil

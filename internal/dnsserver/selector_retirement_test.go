@@ -53,9 +53,7 @@ func TestRetiredSelectorsCannotEnterLiveServingPath(t *testing.T) {
 		record.AnswerPolicy.PhysicalOrder = nil
 		record.AnswerPolicy.ExplorationPercent = 50
 		views := []platformconfig.DNSQueryView{{Records: []model.EdgeDNSRecord{record}}}
-		if err := validateServingDNSSelectors(views); err == nil {
-			t.Fatal("retired candidate admitted", mode)
-		}
+		testkit.Require(t, validateServingDNSSelectors(views) != nil, "retired candidate admitted", mode)
 		if state, err := buildDNSServingState(dnsServingCheckpoint{}, dnsServingPayload{Queries: views}, "", "", "", nil, time.Now()); state != nil || err == nil {
 			t.Fatal("retired candidate built a serving snapshot", mode)
 		}

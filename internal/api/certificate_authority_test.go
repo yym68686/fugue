@@ -59,16 +59,12 @@ func TestHostedZoneRequiresIndependentOwnership(t *testing.T) {
 		t.Fatal(r.Code, r.Body.String())
 	}
 	z, err := s.GetHostedZoneByName(name)
-	if err != nil || z.Status != model.HostedZoneStatusPendingOwnership {
-		t.Fatal(z.Status, err)
-	}
+	testkit.Require(t, !(err != nil || z.Status != model.HostedZoneStatusPendingOwnership), z.Status, err)
 	server.dnsOwnershipTXTLookup = func(context.Context, string) ([]string, error) { return []string{result.Zone.ID}, nil }
 	r = performJSONRequest(t, server, http.MethodGet, "/v1/dns/zones/"+name+"/preflight", key, nil)
 	if r.Code != 200 {
 		t.Fatal(r.Code, r.Body.String())
 	}
 	z, err = s.GetHostedZoneByName(name)
-	if err != nil || z.Status == model.HostedZoneStatusPendingOwnership {
-		t.Fatal(z.Status, err)
-	}
+	testkit.Require(t, !(err != nil || z.Status == model.HostedZoneStatusPendingOwnership), z.Status, err)
 }

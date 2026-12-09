@@ -158,9 +158,7 @@ func TestBuilderReservationRecoveryAfterInterruptedCleanup(t *testing.T) {
 			f, scheduler := newReservationRecoveryFixture(t)
 			tc.setup(f)
 			err := scheduler.reconcileReservations(context.Background(), time.Now())
-			if (err != nil) != tc.wantErr {
-				t.Fatalf("error = %v, wantErr=%t", err, tc.wantErr)
-			}
+			testkit.Requiref(t, (err != nil) == tc.wantErr, "error = %v, wantErr=%t", err, tc.wantErr)
 			if (f.lease != nil) != tc.keep {
 				t.Fatalf("reservation retained=%t, want=%t", f.lease != nil, tc.keep)
 			}
@@ -194,12 +192,8 @@ func TestBuilderReservationOldAttemptCannotReleaseRenewOrReplaceSuccessor(t *tes
 	if err := scheduler.releaseReservation(context.Background(), "build-example"); err != nil || f.lease == nil || f.deleteAttempts != 0 {
 		t.Fatalf("old owner affected successor: %v", err)
 	}
-	if err := scheduler.renewReservation(context.Background(), "build-example"); err == nil {
-		t.Fatal("old owner renewed successor")
-	}
-	if err := scheduler.upsertReservation(context.Background(), "build-example", "worker-b", builderResourceDemand{}); err == nil {
-		t.Fatal("old owner replaced successor")
-	}
+	testkit.Require(t, scheduler.renewReservation(context.Background(), "build-example") != nil, "old owner renewed successor")
+	testkit.Require(t, scheduler.upsertReservation(context.Background(), "build-example", "worker-b", builderResourceDemand{}) != nil, "old owner replaced successor")
 	testkit.Require(t, !(f.lease.Spec.HolderIdentity != "attempt-current" || f.lease.Metadata.ResourceVersion != "7"), "successor was modified")
 }
 
@@ -210,7 +204,5 @@ func TestBuilderReservationSubmissionRechecksOwnership(t *testing.T) {
 		t.Fatalf("fresh submission was reclaimed: %v", err)
 	}
 	f.lease = nil
-	if err := scheduler.renewReservation(context.Background(), "build-example"); err == nil {
-		t.Fatal("submission without a reservation was allowed")
-	}
+	testkit.Require(t, scheduler.renewReservation(context.Background(), "build-example") != nil, "submission without a reservation was allowed")
 }

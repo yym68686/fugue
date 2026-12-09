@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 )
 
 func TestChunkedCompilerInputVerifiesNewStoredBytesBeforeCommit(t *testing.T) {
@@ -35,9 +36,7 @@ func TestChunkedCompilerInputVerifiesNewStoredBytesBeforeCommit(t *testing.T) {
 					t.Error(err)
 				}
 			})
-			if err := state.EnsurePlatformCompilerInput(snapshot, digest); err == nil {
-				t.Fatal("altered stored representation was accepted")
-			}
+			testkit.Require(t, state.EnsurePlatformCompilerInput(snapshot, digest) != nil, "altered stored representation was accepted")
 			var leaked int
 			if err := state.db.QueryRow(`SELECT (SELECT count(*) FROM fugue_platform_input_hot_chunks WHERE content_hash=$1)+(SELECT count(*) FROM fugue_platform_input_manifests WHERE content_hash=$1)`, digest).Scan(&leaked); err != nil || leaked != 0 {
 				t.Fatal("failed readback committed partial input", leaked, err)

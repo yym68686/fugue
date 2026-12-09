@@ -112,19 +112,13 @@ func TestManagedArchiveProvisioningIsolationResumeAndSecretRedaction(t *testing.
 	rec := performJSONRequest(t, srv, "POST", path, admin, map[string]bool{"execute": false})
 	testkit.Require(t, !(rec.Code != 200 || calls != 0), "preview mutated provider", rec.Code, calls)
 	rec = performJSONRequest(t, srv, "POST", path, admin, map[string]bool{"execute": true})
-	if rec.Code != 502 {
-		t.Fatal("writer failure reported success", rec.Code, rec.Body.String())
-	}
+	testkit.Require(t, rec.Code == 502, "writer failure reported success", rec.Code, rec.Body.String())
 	cfg, _ := db.GetObjectStorageConfig()
 	testkit.Require(t, !(cfg.CompilerInputArchive == nil || !cfg.CompilerInputArchive.ReaderConfigured || cfg.CompilerInputArchive.WriterConfigured || cfg.CompilerInputArchive.State != "provisioning"), "retry state lost")
 	rec = performJSONRequest(t, srv, "POST", path, admin, map[string]bool{"execute": true})
-	if rec.Code != 200 || len(grants) != 2 || grants[0] != objectstorage.ReadPermission || grants[1] != objectstorage.WritePermission {
-		t.Fatal("retry did not preserve reader", rec.Code, grants)
-	}
+	testkit.Require(t, !(rec.Code != 200 || len(grants) != 2 || grants[0] != objectstorage.ReadPermission || grants[1] != objectstorage.WritePermission), "retry did not preserve reader", rec.Code, grants)
 	rec = performJSONRequest(t, srv, "GET", path, admin, nil)
-	if strings.Contains(rec.Body.String(), "ciphertext") || strings.Contains(rec.Body.String(), "secretsecret") || !strings.Contains(rec.Body.String(), `"configured":true`) {
-		t.Fatal("secret leak or missing active status", rec.Body.String())
-	}
+	testkit.Require(t, !(strings.Contains(rec.Body.String(), "ciphertext") || strings.Contains(rec.Body.String(), "secretsecret") || !strings.Contains(rec.Body.String(), `"configured":true`)), "secret leak or missing active status", rec.Body.String())
 	missing = true
 	rec = performJSONRequest(t, srv, "POST", path, admin, map[string]bool{"execute": true})
 	testkit.Require(t, rec.Code == 409, "active bucket silently recreated", rec.Code)

@@ -274,9 +274,7 @@ func qualifyHostedProducerAdmission(t *testing.T, db *sql.DB) {
 			}
 			testkit.Requiref(t, !(member.NodeID == "" || member.ArtifactKind == "" || (member.ArtifactKind == model.PlatformArtifactKindDNSAnswerBundle) != (member.Zone != "")), "receipt lost physical identity: %+v", member)
 		}
-		if len(out.HostSelection.Members) != required || seenPassing != count {
-			t.Fatalf("receipt membership differs from aggregate: %+v", out.HostSelection)
-		}
+		testkit.Requiref(t, !(len(out.HostSelection.Members) != required || seenPassing != count), "receipt membership differs from aggregate: %+v", out.HostSelection)
 	}
 	verifyParts("prepare", 0, "pending", false)
 	unit, err := routeartifact.OpenHostedPhase(p, c.DraftDigest, im.Digest, wire, "prepare")

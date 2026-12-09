@@ -171,9 +171,7 @@ func TestControllerReleaseMetadataPathsBoundPostgresTransfer(t *testing.T) {
 		before := received.Load()
 		got, err := state.AppReleaseRetirement(tenant.ID, app.ID).List(t.Context())
 		bytes := received.Load() - before
-		if err != nil || len(got) != len(releases) {
-			t.Fatal("incomplete retirement state", len(got), err)
-		}
+		testkit.Require(t, !(err != nil || len(got) != len(releases)), "incomplete retirement state", len(got), err)
 		configs := 0
 		for _, release := range got {
 			if retirement.AwaitingDrain(release) {

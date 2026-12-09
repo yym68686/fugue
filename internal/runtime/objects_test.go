@@ -54,9 +54,7 @@ func TestBuildAppObjectsIncludesStatefulResources(t *testing.T) {
 		},
 	})
 
-	if len(objects) != 9 {
-		t.Fatalf("expected 9 objects, got %d", len(objects))
-	}
+	testkit.Requiref(t, len(objects) == 9, "expected 9 objects, got %d", len(objects))
 	if kind, _ := objects[1]["kind"].(string); kind != "Secret" {
 		t.Fatalf("expected app files secret, got %#v", objects[1]["kind"])
 	}
@@ -120,9 +118,7 @@ func TestBuildAppObjectsIncludesStatefulResources(t *testing.T) {
 	appPodSpec := appTemplate["spec"].(map[string]any)
 	initContainers, ok := appPodSpec["initContainers"].([]map[string]any)
 	testkit.Requiref(t, ok, "expected wait-postgres init container")
-	if len(initContainers) < 1 {
-		t.Fatalf("expected wait-postgres init container, got %d", len(initContainers))
-	}
+	testkit.Requiref(t, len(initContainers) >= 1, "expected wait-postgres init container, got %d", len(initContainers))
 	containers := appPodSpec["containers"].([]map[string]any)
 	envObjects := containers[0]["env"].([]map[string]any)
 	if got := envValue(envObjects, "DB_HOST"); got != "sample-api-demo-postgres" {
@@ -140,9 +136,7 @@ func TestBuildAppObjectsIncludesStatefulResources(t *testing.T) {
 	assertWaitPostgresResources(t, waitPostgres["resources"])
 	volumeMounts, ok := containers[0]["volumeMounts"].([]map[string]any)
 	testkit.Requiref(t, ok, "expected declarative app files to be mounted into the app container")
-	if len(volumeMounts) != 1 {
-		t.Fatalf("expected one app file volume mount, got %d", len(volumeMounts))
-	}
+	testkit.Requiref(t, len(volumeMounts) == 1, "expected one app file volume mount, got %d", len(volumeMounts))
 	if got := volumeMounts[0]["name"]; got != appFilesVolumeName {
 		t.Fatalf("expected app file volume mount to use %q, got %#v", appFilesVolumeName, got)
 	}
@@ -177,9 +171,7 @@ func TestBuildAppObjectsUseAppIDScopedRuntimeNames(t *testing.T) {
 	}
 
 	objects := buildAppObjects(app, SchedulingConstraints{})
-	if len(objects) != 6 {
-		t.Fatalf("expected 6 objects, got %d", len(objects))
-	}
+	testkit.Requiref(t, len(objects) == 6, "expected 6 objects, got %d", len(objects))
 
 	appFilesSecret := objects[1]
 	if got := appFilesSecret["metadata"].(map[string]any)["name"]; got != "app-demo-123-files" {
@@ -224,9 +216,7 @@ func TestBuildAppObjectsUseDNS1035ServiceAliases(t *testing.T) {
 	}
 
 	objects := buildAppObjects(app, SchedulingConstraints{})
-	if len(objects) != 7 {
-		t.Fatalf("expected namespace + deployment + service + compose alias + legacy alias + drain RBAC, got %d", len(objects))
-	}
+	testkit.Requiref(t, len(objects) == 7, "expected namespace + deployment + service + compose alias + legacy alias + drain RBAC, got %d", len(objects))
 
 	appService := objects[2]
 	if got := appService["metadata"].(map[string]any)["name"]; got != "app-1780126966-e0a8316d46cd" {
@@ -258,9 +248,7 @@ func TestBuildAppObjectsUseDNS1035PostgresServiceNames(t *testing.T) {
 	}
 
 	objects := buildAppObjects(app, SchedulingConstraints{})
-	if len(objects) != 8 {
-		t.Fatalf("expected namespace + postgres secret/service/cluster + app deployment/service + drain RBAC, got %d", len(objects))
-	}
+	testkit.Requiref(t, len(objects) == 8, "expected namespace + postgres secret/service/cluster + app deployment/service + drain RBAC, got %d", len(objects))
 	postgresService := objects[2]
 	if got := postgresService["metadata"].(map[string]any)["name"]; got != "postgres-001-demo-postgres" {
 		t.Fatalf("expected DNS-1035 postgres service name, got %#v", got)
@@ -290,9 +278,7 @@ func TestBuildAppObjectsExplicitlyClearsVolumeFieldsWhenNoMountsRemain(t *testin
 	}
 
 	objects := buildAppObjects(app, SchedulingConstraints{})
-	if len(objects) < 2 {
-		t.Fatalf("expected deployment object, got %d objects", len(objects))
-	}
+	testkit.Requiref(t, len(objects) >= 2, "expected deployment object, got %d objects", len(objects))
 
 	appDeployment := objects[1]
 	appPodSpec := appDeployment["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
@@ -328,9 +314,7 @@ func TestBuildAppObjectsIncludeComposeServiceAlias(t *testing.T) {
 	}
 
 	objects := buildAppObjects(app, SchedulingConstraints{})
-	if len(objects) != 7 {
-		t.Fatalf("expected 7 objects, got %d", len(objects))
-	}
+	testkit.Requiref(t, len(objects) == 7, "expected 7 objects, got %d", len(objects))
 
 	aliasService := objects[3]
 	if got := aliasService["kind"]; got != "Service" {
@@ -478,17 +462,11 @@ func TestBuildPostgresClusterUsesSingleRuntimePlacement(t *testing.T) {
 	nodeAffinity := affinity["nodeAffinity"].(map[string]any)
 	required := nodeAffinity["requiredDuringSchedulingIgnoredDuringExecution"].(map[string]any)
 	terms := required["nodeSelectorTerms"].([]map[string]any)
-	if len(terms) != 1 {
-		t.Fatalf("expected one node selector term, got %d", len(terms))
-	}
+	testkit.Requiref(t, len(terms) == 1, "expected one node selector term, got %d", len(terms))
 	expressions := terms[0]["matchExpressions"].([]map[string]any)
-	if len(expressions) != 2 {
-		t.Fatalf("expected two node selector expressions, got %d", len(expressions))
-	}
+	testkit.Requiref(t, len(expressions) == 2, "expected two node selector expressions, got %d", len(expressions))
 	tolerations := affinity["tolerations"].([]map[string]any)
-	if len(tolerations) != 1 {
-		t.Fatalf("expected one postgres toleration, got %d", len(tolerations))
-	}
+	testkit.Requiref(t, len(tolerations) == 1, "expected one postgres toleration, got %d", len(tolerations))
 	if _, ok := affinity["enablePodAntiAffinity"]; ok {
 		t.Fatalf("expected single-runtime postgres to omit pod anti-affinity, got %#v", affinity["enablePodAntiAffinity"])
 	}
@@ -565,13 +543,9 @@ func TestBuildPostgresClusterUsesFailoverPlacementsAndAntiAffinity(t *testing.T)
 	nodeAffinity := affinity["nodeAffinity"].(map[string]any)
 	required := nodeAffinity["requiredDuringSchedulingIgnoredDuringExecution"].(map[string]any)
 	terms := required["nodeSelectorTerms"].([]map[string]any)
-	if len(terms) != 2 {
-		t.Fatalf("expected two node selector terms, got %d", len(terms))
-	}
+	testkit.Requiref(t, len(terms) == 2, "expected two node selector terms, got %d", len(terms))
 	tolerations := affinity["tolerations"].([]map[string]any)
-	if len(tolerations) != 1 {
-		t.Fatalf("expected deduplicated postgres tolerations, got %d", len(tolerations))
-	}
+	testkit.Requiref(t, len(tolerations) == 1, "expected deduplicated postgres tolerations, got %d", len(tolerations))
 	metadata := objects[3]["metadata"].(map[string]any)
 	annotations, ok := metadata["annotations"].(map[string]string)
 	if !ok {
@@ -1335,9 +1309,7 @@ func TestBuildAppObjectsSkipsServiceForBackgroundApps(t *testing.T) {
 	}
 
 	objects := buildAppObjects(app, SchedulingConstraints{})
-	if len(objects) != 2 {
-		t.Fatalf("expected namespace and deployment only, got %d objects", len(objects))
-	}
+	testkit.Requiref(t, len(objects) == 2, "expected namespace and deployment only, got %d objects", len(objects))
 	if kind, _ := objects[1]["kind"].(string); kind != "Deployment" {
 		t.Fatalf("expected deployment object, got %#v", objects[1]["kind"])
 	}
@@ -1369,9 +1341,7 @@ func TestBuildAppObjectsKeepsInternalServiceWithoutPublicRoute(t *testing.T) {
 	}
 
 	objects := buildAppObjects(app, SchedulingConstraints{})
-	if len(objects) != 5 {
-		t.Fatalf("expected namespace, deployment, service, and drain RBAC, got %d objects", len(objects))
-	}
+	testkit.Requiref(t, len(objects) == 5, "expected namespace, deployment, service, and drain RBAC, got %d objects", len(objects))
 	if kind, _ := objects[2]["kind"].(string); kind != "Service" {
 		t.Fatalf("expected service object, got %#v", objects[2]["kind"])
 	}
@@ -1656,18 +1626,14 @@ func TestBuildAppObjectsIncludesPersistentWorkspaceSidecar(t *testing.T) {
 	podSpec := template["spec"].(map[string]any)
 
 	volumes := podSpec["volumes"].([]map[string]any)
-	if len(volumes) != 1 {
-		t.Fatalf("expected one workspace volume, got %d", len(volumes))
-	}
+	testkit.Requiref(t, len(volumes) == 1, "expected one workspace volume, got %d", len(volumes))
 	claim := volumes[0]["persistentVolumeClaim"].(map[string]any)
 	if got := claim["claimName"]; got != WorkspacePVCName(app) {
 		t.Fatalf("unexpected workspace pvc claim: %#v", got)
 	}
 
 	containers := podSpec["containers"].([]map[string]any)
-	if len(containers) != 2 {
-		t.Fatalf("expected app container and workspace sidecar, got %d containers", len(containers))
-	}
+	testkit.Requiref(t, len(containers) == 2, "expected app container and workspace sidecar, got %d containers", len(containers))
 	if containers[1]["name"] != AppWorkspaceContainerName {
 		t.Fatalf("expected workspace sidecar %q, got %#v", AppWorkspaceContainerName, containers[1]["name"])
 	}
@@ -1678,9 +1644,7 @@ func TestBuildAppObjectsIncludesPersistentWorkspaceSidecar(t *testing.T) {
 	}
 
 	initContainers := podSpec["initContainers"].([]map[string]any)
-	if len(initContainers) != 1 {
-		t.Fatalf("expected one workspace init container, got %d", len(initContainers))
-	}
+	testkit.Requiref(t, len(initContainers) == 1, "expected one workspace init container, got %d", len(initContainers))
 	command := initContainers[0]["command"].([]string)
 	if got := command[len(command)-1]; got != "workspace-reset-1" {
 		t.Fatalf("expected workspace reset token in init container command, got %q", got)
@@ -1775,18 +1739,14 @@ func TestBuildAppObjectsIncludesPersistentStorageMounts(t *testing.T) {
 	podSpec := template["spec"].(map[string]any)
 
 	volumes := podSpec["volumes"].([]map[string]any)
-	if len(volumes) != 1 {
-		t.Fatalf("expected one persistent storage volume, got %d", len(volumes))
-	}
+	testkit.Requiref(t, len(volumes) == 1, "expected one persistent storage volume, got %d", len(volumes))
 	claim := volumes[0]["persistentVolumeClaim"].(map[string]any)
 	if got := claim["claimName"]; got != WorkspacePVCName(app) {
 		t.Fatalf("unexpected persistent storage pvc claim: %#v", got)
 	}
 
 	containers := podSpec["containers"].([]map[string]any)
-	if len(containers) != 2 {
-		t.Fatalf("expected app container and storage sidecar, got %d containers", len(containers))
-	}
+	testkit.Requiref(t, len(containers) == 2, "expected app container and storage sidecar, got %d containers", len(containers))
 	assertHelperResources(t, containers[1]["resources"])
 	appMounts := containers[0]["volumeMounts"].([]map[string]any)
 	testkit.Requiref(t, len(appMounts) == 2, "expected two persistent storage mounts, got %+v", appMounts)
@@ -1801,9 +1761,7 @@ func TestBuildAppObjectsIncludesPersistentStorageMounts(t *testing.T) {
 	}
 
 	initContainers := podSpec["initContainers"].([]map[string]any)
-	if len(initContainers) != 1 {
-		t.Fatalf("expected one persistent storage init container, got %d", len(initContainers))
-	}
+	testkit.Requiref(t, len(initContainers) == 1, "expected one persistent storage init container, got %d", len(initContainers))
 	command := initContainers[0]["command"].([]string)
 	if got := command[len(command)-2]; got != "storage-reset-1" {
 		t.Fatalf("expected persistent storage reset token in init container command, got %q", got)
@@ -2164,9 +2122,7 @@ func TestBuildAppObjectsCanonicalizesLongPersistentStorageClaimNameOnce(t *testi
 	}
 
 	want := NormalizePersistentStorageClaimName(rawClaimName)
-	if len(want) != PersistentStorageClaimNameMaxLength {
-		t.Fatalf("expected canonical claim length %d, got %d (%q)", PersistentStorageClaimNameMaxLength, len(want), want)
-	}
+	testkit.Requiref(t, len(want) == PersistentStorageClaimNameMaxLength, "expected canonical claim length %d, got %d (%q)", PersistentStorageClaimNameMaxLength, len(want), want)
 	objects := buildAppObjects(app, SchedulingConstraints{})
 	deployment := firstObjectByKind(t, objects, "Deployment")
 	template := deployment["spec"].(map[string]any)["template"].(map[string]any)
@@ -2218,9 +2174,7 @@ func TestBuildManagedAppChildObjectsIncludesSharedProjectRWXPersistentStorage(t 
 	}
 
 	objects := BuildManagedAppChildObjects(app, SchedulingConstraints{}, ManagedAppOwnerReference(managed))
-	if len(objects) != 3 {
-		t.Fatalf("expected shared pvc, deployment, and service objects, got %d: %#v", len(objects), objects)
-	}
+	testkit.Requiref(t, len(objects) == 3, "expected shared pvc, deployment, and service objects, got %d: %#v", len(objects), objects)
 
 	sharedPVC := objects[0]
 	if got := sharedPVC["kind"]; got != "PersistentVolumeClaim" {
@@ -2362,17 +2316,13 @@ func TestBuildManagedAppChildObjectsKeepsSharedProjectRWXInitForComplexPersisten
 	podSpec := template["spec"].(map[string]any)
 
 	containers := podSpec["containers"].([]map[string]any)
-	if len(containers) != 2 {
-		t.Fatalf("expected app container and storage sidecar, got %d containers", len(containers))
-	}
+	testkit.Requiref(t, len(containers) == 2, "expected app container and storage sidecar, got %d containers", len(containers))
 	appMounts := containers[0]["volumeMounts"].([]map[string]any)
 	if got := appMounts[0]["subPath"]; !strings.HasPrefix(got.(string), "sessions/session-123/mounts/mount-") {
 		t.Fatalf("expected complex mount to use initialized mount subdir, got %#v", got)
 	}
 	initContainers := podSpec["initContainers"].([]map[string]any)
-	if len(initContainers) != 1 {
-		t.Fatalf("expected one persistent storage init container, got %d", len(initContainers))
-	}
+	testkit.Requiref(t, len(initContainers) == 1, "expected one persistent storage init container, got %d", len(initContainers))
 	command := initContainers[0]["command"].([]string)
 	if got := command[len(command)-3]; got != "/fugue-persistent-storage/sessions/session-123" {
 		t.Fatalf("expected init container to prepare session subdir, got %q", got)
@@ -2449,9 +2399,7 @@ func TestBuildAppObjectsUsesBackingServicesWithoutDuplicatingLegacyInlinePostgre
 	}
 
 	objects := buildAppObjects(app, SchedulingConstraints{})
-	if len(objects) != 9 {
-		t.Fatalf("expected 9 objects, got %d", len(objects))
-	}
+	testkit.Requiref(t, len(objects) == 9, "expected 9 objects, got %d", len(objects))
 
 	appDeployment := objects[5]
 	appLabels := appDeployment["metadata"].(map[string]any)["labels"].(map[string]string)
@@ -2631,9 +2579,7 @@ func TestManagedBackingServiceDeploymentsUseCNPGCluster(t *testing.T) {
 	}
 
 	deployments := ManagedBackingServiceDeployments(app, SchedulingConstraints{})
-	if len(deployments) != 1 {
-		t.Fatalf("expected one managed backing service deployment, got %d", len(deployments))
-	}
+	testkit.Requiref(t, len(deployments) == 1, "expected one managed backing service deployment, got %d", len(deployments))
 	if deployments[0].ResourceKind != CloudNativePGClusterKind {
 		t.Fatalf("expected CNPG cluster resource kind, got %q", deployments[0].ResourceKind)
 	}
@@ -2714,9 +2660,7 @@ func TestManagedBackingServiceDeploymentsCarrySuspendedDesiredState(t *testing.T
 	}
 
 	deployments := ManagedBackingServiceDeployments(app, SchedulingConstraints{})
-	if len(deployments) != 1 {
-		t.Fatalf("expected one managed postgres deployment, got %d", len(deployments))
-	}
+	testkit.Requiref(t, len(deployments) == 1, "expected one managed postgres deployment, got %d", len(deployments))
 	testkit.Require(t, deployments[0].Suspended, "expected suspended desired state on rollout target")
 	if deployments[0].DesiredInstances != 3 {
 		t.Fatalf("expected desired instances 3, got %d", deployments[0].DesiredInstances)
@@ -2724,9 +2668,7 @@ func TestManagedBackingServiceDeploymentsCarrySuspendedDesiredState(t *testing.T
 	suspendedRuntimeKey := deployments[0].RuntimeKey
 	app.BackingServices[0].Spec.Postgres.Suspended = false
 	activeDeployments := ManagedBackingServiceDeployments(app, SchedulingConstraints{})
-	if len(activeDeployments) != 1 {
-		t.Fatalf("expected one active managed postgres deployment, got %d", len(activeDeployments))
-	}
+	testkit.Requiref(t, len(activeDeployments) == 1, "expected one active managed postgres deployment, got %d", len(activeDeployments))
 	testkit.Require(t, activeDeployments[0].RuntimeKey != suspendedRuntimeKey, "expected hibernation lifecycle transition to change the backing service runtime key")
 }
 
@@ -3366,15 +3308,11 @@ func TestBuildAppObjectsSplitsLargeDeclarativeFilesAcrossSecrets(t *testing.T) {
 			secrets = append(secrets, object)
 		}
 	}
-	if len(secrets) != 2 {
-		t.Fatalf("expected two file Secrets, got %d", len(secrets))
-	}
+	testkit.Requiref(t, len(secrets) == 2, "expected two file Secrets, got %d", len(secrets))
 	deployment := firstObjectByKind(t, objects, "Deployment")
 	podSpec := deployment["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	volumes := podSpec["volumes"].([]map[string]any)
-	if len(volumes) < 2 {
-		t.Fatalf("expected two file volumes, got %d", len(volumes))
-	}
+	testkit.Requiref(t, len(volumes) >= 2, "expected two file volumes, got %d", len(volumes))
 	mounts := podSpec["containers"].([]map[string]any)[0]["volumeMounts"].([]map[string]any)
 	testkit.Requiref(t, mounts[0]["name"] != mounts[1]["name"], "large files must use separate secret volumes: %#v", mounts)
 }

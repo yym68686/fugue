@@ -292,9 +292,7 @@ func TestStoragePlacementRechecksBeforeWritingAndDoesNotBlockStop(t *testing.T) 
 	objects := svc.Renderer.BuildManagedAppChildObjects(app, scheduling, nil)
 	mustNoErr(t, svc.validateAppStoragePlacement(context.Background(), f.client, app, scheduling, objects))
 	f.ready = nil
-	if err := svc.validateAppStoragePlacement(context.Background(), f.client, app, scheduling, objects); err == nil {
-		t.Fatal("stale placement accepted after storage node disappeared")
-	}
+	testkit.Require(t, svc.validateAppStoragePlacement(context.Background(), f.client, app, scheduling, objects) != nil, "stale placement accepted after storage node disappeared")
 	f.failPath = "/"
 	app.Spec.Replicas = 0
 	mustNoErr(t, svc.validateAppStoragePlacement(context.Background(), f.client, app, scheduling, objects))

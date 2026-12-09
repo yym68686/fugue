@@ -63,9 +63,7 @@ func TestImageTrackingRetryWaitsForWithdrawnResourcesIncludingNewDigest(t *testi
 			ops, err := s.Store.ListOperationSummariesFiltered(app.TenantID, true, store.OperationListFilter{AppID: app.ID, Types: []string{model.OperationTypeImport}})
 			mustNoErr(t, err)
 			clean := scenario == "cleaned" || scenario == "unbound_missing"
-			if (len(ops) == 1) != clean || reads > 2 {
-				t.Fatalf("tracking bypassed cleanup or amplified history reads: ops=%d metadata_reads=%d", len(ops), reads)
-			}
+			testkit.Requiref(t, !((len(ops) == 1) != clean || reads > 2), "tracking bypassed cleanup or amplified history reads: ops=%d metadata_reads=%d", len(ops), reads)
 			updated, err := s.Store.ImageTracking().GetAppImageTracking(app.TenantID, true, app.ID)
 			testkit.Require(t, !(err != nil || (!clean && updated.LastOperationID != tracking.LastOperationID)), "suppressed retry changed the queued operation", err)
 		})

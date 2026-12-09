@@ -23,9 +23,7 @@ func historicalRetirementFake(t *testing.T, source string) (*retirementFake, ret
 		f.extraVolumes = []any{map[string]any{"metadata": map[string]any{"uid": "current-volume"}, "spec": map[string]any{"local": map[string]any{"path": "/var/lib/storage/current"}}}}
 	}
 	p, err := planSelectedVolumeRetirement(context.Background(), f.kube, f.host, opts, nil)
-	if err != nil || !p.CanExecute || len(f.writes) != 0 {
-		t.Fatalf("historical preview=%+v err=%v writes=%v", p, err, f.writes)
-	}
+	testkit.Requiref(t, !(err != nil || !p.CanExecute || len(f.writes) != 0), "historical preview=%+v err=%v writes=%v", p, err, f.writes)
 	return f, p
 }
 

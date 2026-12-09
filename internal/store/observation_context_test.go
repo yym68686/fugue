@@ -55,9 +55,7 @@ func TestObservationQueriesHonorCallerBudget(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 			defer cancel()
 			start := time.Now()
-			if err := tt.read(ctx, s); err == nil {
-				t.Fatal("cancelled query succeeded")
-			}
+			testkit.Require(t, tt.read(ctx, s) != nil, "cancelled query succeeded")
 			testkit.Require(t, time.Since(start) <= 500*time.Millisecond, "query ignored caller budget")
 			mustNoErr(t, mock.ExpectationsWereMet())
 		})

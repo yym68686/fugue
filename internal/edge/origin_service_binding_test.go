@@ -113,9 +113,7 @@ func TestOriginVIPBadOrOldBindingNeverDials(t *testing.T) {
 	changed := vipTestRoute("192.0.2.99", 8080, now)
 	tampered := signed
 	tampered.Routes = []model.EdgeRouteBinding{changed}
-	if err := bundleauth.VerifyEdgeRouteBundleWithKeyring(tampered, keys, now); err == nil {
-		t.Fatal("route signature did not cover physical destination")
-	}
+	testkit.Require(t, bundleauth.VerifyEdgeRouteBundleWithKeyring(tampered, keys, now) != nil, "route signature did not cover physical destination")
 	s := &Service{RouteBundleSource: vipTestConfig()}
 	foreign := vipTestRoute("192.0.2.21", 8080, now)
 	foreign.Upstreams[0].OriginBinding.TenantID = "foreign"
@@ -140,14 +138,10 @@ func TestOriginVIPActivationRequiresExactTenantAppSelection(t *testing.T) {
 	route := vipTestRoute("192.0.2.21", 8080, now)
 	s := &Service{RouteBundleSource: vipTestConfig()}
 	for _, target := range []string{"", "*", "tenant/*", "tenant/app,tenant/app", "tenant/app,", "tenant/app," + strings.Repeat("x", 8192)} {
-		if err := validateOriginDirectTargets(edgeOriginBindingDirect, target); err == nil {
-			t.Fatalf("unsafe direct target declaration admitted: %q", target)
-		}
+		testkit.Requiref(t, validateOriginDirectTargets(edgeOriginBindingDirect, target) != nil, "unsafe direct target declaration admitted: %q", target)
 	}
 	mustNoErr(t, validateOriginDirectTargets(edgeOriginBindingDirect, "tenant/app,tenant-beta/app"))
-	if err := validateOriginDirectTargets(edgeOriginBindingShadow, "tenant/app"); err == nil {
-		t.Fatal("shadow accepted direct target declaration")
-	}
+	testkit.Require(t, validateOriginDirectTargets(edgeOriginBindingShadow, "tenant/app") != nil, "shadow accepted direct target declaration")
 	for _, key := range []struct{ tenant, app string }{{"other", "app"}, {"tenant", "other"}} {
 		other := route
 		other.TenantID, other.AppID = key.tenant, key.app
@@ -177,9 +171,7 @@ func TestOriginVIPHonorsSelectedReleaseAndDoesNotReactivateDNS(t *testing.T) {
 	s := &Service{RouteBundleSource: vipTestConfig()}
 	for _, selected := range route.Upstreams {
 		address, direct, err := s.originServiceDial(edgeRouteWithUpstream(route, selected), selected.ReleaseID, now)
-		if err != nil || !direct || address.target.Addr().String() != selected.OriginBinding.ClusterIP {
-			t.Fatalf("selected %s got %s direct=%t err=%v", selected.ReleaseID, address.target, direct, err)
-		}
+		testkit.Requiref(t, !(err != nil || !direct || address.target.Addr().String() != selected.OriginBinding.ClusterIP), "selected %s got %s direct=%t err=%v", selected.ReleaseID, address.target, direct, err)
 	}
 	selected := edgeRouteWithUpstream(route, candidate)
 	selected.Upstreams[1].OriginBinding = nil

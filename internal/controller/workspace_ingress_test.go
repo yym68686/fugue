@@ -78,9 +78,7 @@ func TestWorkspaceApplicationIngress(t *testing.T) {
 	var policy networkingv1.NetworkPolicy
 	wire, _ := json.Marshal(latest)
 	mustNoErr(t, json.Unmarshal(wire, &policy))
-	if len(policy.Spec.Ingress) != 2 {
-		t.Fatalf("expected platform and workspace ingress, got %#v", policy.Spec.Ingress)
-	}
+	testkit.Requiref(t, len(policy.Spec.Ingress) == 2, "expected platform and workspace ingress, got %#v", policy.Spec.Ingress)
 	platform := policy.Spec.Ingress[0].From[0]
 	testkit.Requiref(t, !(platform.NamespaceSelector == nil || platform.NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] != controlNamespace), "expected the configured control plane namespace, got %#v", platform)
 	workspace := policy.Spec.Ingress[1]

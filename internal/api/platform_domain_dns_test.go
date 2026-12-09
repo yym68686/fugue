@@ -38,9 +38,7 @@ func TestPlatformDomainDNSReplacesExactStaticAddressesWithOwnedRouteReferences(t
 	staticBefore, _ := json.Marshal(s.dnsStaticRecords)
 	domainBefore, _ := json.Marshal(domains)
 	mustNoErr(t, s.projectPlatformDomainDNS(&result, domains))
-	if len(result.DNSExclusions) != 3 || len(result.Issues) != 0 {
-		t.Fatal("static override audit incomplete", result.DNSExclusions, result.Issues)
-	}
+	testkit.Require(t, !(len(result.DNSExclusions) != 3 || len(result.Issues) != 0), "static override audit incomplete", result.DNSExclusions, result.Issues)
 	counts := map[string]int{}
 	for _, record := range result.Intent.DNS {
 		counts[record.Hostname+":"+record.Type]++
@@ -48,9 +46,7 @@ func TestPlatformDomainDNSReplacesExactStaticAddressesWithOwnedRouteReferences(t
 			continue
 		}
 		testkit.Require(t, !(len(record.Values) != 0 || record.TTL != 90 || record.AppID != "root" || record.TenantID != "tenant" || record.RecordKind != model.EdgeDNSRecordKindPlatformDomain || record.Route == nil), "selected addresses or old static TTL leaked into desired platform domain", record)
-		if record.Hostname == "example.test" && (len(record.Route.Bindings) != 2 || record.Route.Bindings[1].AppID != "child") {
-			t.Fatal("shared path owner missing from DNS dependency graph", record.Route)
-		}
+		testkit.Require(t, !(record.Hostname == "example.test" && (len(record.Route.Bindings) != 2 || record.Route.Bindings[1].AppID != "child")), "shared path owner missing from DNS dependency graph", record.Route)
 	}
 	for _, key := range []string{"example.test:FUGUE_ROUTE", "www.example.test:FUGUE_ROUTE", "example.test:TXT", "api.example.test:A", "pending.example.test:A", "name.dns.example.test:A"} {
 		testkit.Require(t, counts[key] == 1, "record priority or protected scope changed", key, counts)
@@ -83,9 +79,7 @@ func TestPlatformDomainDNSPreservesConflictingHostedAddress(t *testing.T) {
 	for _, i := range result.Issues {
 		issue = issue || i.Code == "platform_domain_dns_conflicting_business_record"
 	}
-	if !found || !issue || platformconfig.ValidatePlatformIntent(result.Intent) == nil {
-		t.Fatal("hosted address conflict was silently overwritten or compiled", result.Issues)
-	}
+	testkit.Require(t, !(!found || !issue || platformconfig.ValidatePlatformIntent(result.Intent) == nil), "hosted address conflict was silently overwritten or compiled", result.Issues)
 }
 
 func TestPlatformDomainDNSRejectsWrongOwnerAndMissingRoutes(t *testing.T) {
@@ -102,9 +96,7 @@ func TestPlatformDomainDNSRejectsWrongOwnerAndMissingRoutes(t *testing.T) {
 			case "duplicate binding":
 				domains = append(domains, domains[0])
 			}
-			if err := s.projectPlatformDomainDNS(&result, domains); err == nil {
-				t.Fatal("unbound platform domain accepted")
-			}
+			testkit.Require(t, s.projectPlatformDomainDNS(&result, domains) != nil, "unbound platform domain accepted")
 		})
 	}
 }

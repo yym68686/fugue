@@ -108,9 +108,7 @@ func TestRetainedTrafficHostnameProjectionPreservesMultiHostAndSharedPaths(t *te
 		got, _, err := placementHostnameRoutesFromSnapshot(p, p.Intent, p.Policy, host, func([]platformconfig.CompiledRoute) (model.EdgeRouteIntentSnapshot, error) {
 			return model.EdgeRouteIntentSnapshot{}, nil
 		})
-		if err != nil || len(got) != count {
-			t.Fatal(host, err, len(got))
-		}
+		testkit.Require(t, !(err != nil || len(got) != count), host, err, len(got))
 		for _, route := range got {
 			testkit.Require(t, !(route.Hostname != host || len(route.Upstreams) != 1), "hostname partition lost binding", route)
 			testkit.Require(t, !(route.AppID == "app-b" && route.Upstreams[0].UpstreamURL != "http://b-new:8080"), "healthy shared-host peer blocked")

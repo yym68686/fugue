@@ -444,9 +444,7 @@ func TestDNSReadinessReportsBudgetExhaustionAndBindsEveryFactToSweep(t *testing.
 		BudgetExhausted bool   `json:"budget_exhausted"`
 		Unobserved      int    `json:"unobserved"`
 	}
-	if json.Unmarshal(raw, &observations) != nil || len(observations) != 1 || !observations[0].BudgetExhausted || observations[0].Unobserved != 6 || observations[0].ObservationID == "" {
-		t.Fatal("bounded exhaustion has no explicit causal observation", string(raw))
-	}
+	testkit.Require(t, !(json.Unmarshal(raw, &observations) != nil || len(observations) != 1 || !observations[0].BudgetExhausted || observations[0].Unobserved != 6 || observations[0].ObservationID == ""), "bounded exhaustion has no explicit causal observation", string(raw))
 	for _, fact := range facts {
 		testkit.Require(t, !(fact.Ready || fact.ObservationID != observations[0].ObservationID), "diagnostic sweep fabricated readiness or lost fact association", fact)
 	}

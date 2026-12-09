@@ -93,9 +93,7 @@ func TestDNSReadinessRejectsAmbiguityAndBindsAllDependencyPaths(t *testing.T) {
 	}
 	plan.Probes[0].RouteDigest = "sha256:" + strings.Repeat("z", 64)
 	plan.Probes[0].ID, _ = DNSReadinessProbeID(plan.Probes[0])
-	if err := ValidateDNSReadinessPlan(plan, r.Policy.DNSReadiness); err == nil {
-		t.Fatal("invalid proof digest accepted")
-	}
+	testkit.Require(t, ValidateDNSReadinessPlan(plan, r.Policy.DNSReadiness) != nil, "invalid proof digest accepted")
 }
 
 func TestDNSReadinessRequirementsRetainExplicitInactiveState(t *testing.T) {

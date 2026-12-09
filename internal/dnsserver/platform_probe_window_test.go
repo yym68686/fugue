@@ -78,9 +78,7 @@ func TestDNSCompletesAcrossProbeWindowsOnlyForExactAssignment(t *testing.T) {
 						if round.Load() == 0 {
 							want = "failed"
 						}
-						if json.NewDecoder(r.Body).Decode(&h) != nil || h.ProbeStatus != want || h.FencingToken != c.Assignment.FencingToken {
-							t.Error("unexpected standby receipt", h.ProbeStatus, h.FencingToken)
-						}
+						testkit.Check(t, !(json.NewDecoder(r.Body).Decode(&h) != nil || h.ProbeStatus != want || h.FencingToken != c.Assignment.FencingToken), "unexpected standby receipt", h.ProbeStatus, h.FencingToken)
 						w.WriteHeader(http.StatusConflict)
 						_ = json.NewEncoder(w).Encode(map[string]string{"code": "dns_backend_not_selected", "error": "not selected"})
 						return

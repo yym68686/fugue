@@ -20,9 +20,7 @@ func TestReportTokenWrappingPreservesLargeStructuredEvidence(t *testing.T) {
 	testkit.NoErr(t, writeReport(&result, r))
 	testkit.Require(t, result.Len() > 1<<20, "fixture does not exercise long reports")
 	for _, line := range bytes.Split(result.Bytes(), []byte{'\n'}) {
-		if len(line) > 33<<10 {
-			t.Fatalf("report line exceeds bound: %d", len(line))
-		}
+		testkit.Requiref(t, len(line) <= 33<<10, "report line exceeds bound: %d", len(line))
 	}
 	var compact bytes.Buffer
 	testkit.NoErr(t, json.Compact(&compact, result.Bytes()))

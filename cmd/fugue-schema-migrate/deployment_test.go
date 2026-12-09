@@ -13,13 +13,9 @@ func TestSchemaMigratorUsesRollingLKGDeployment(t *testing.T) {
 	raw, err := os.ReadFile(manifestPath)
 	testkit.NoErrf(t, err, "read schema deployment: %v", err)
 	var resourceSet map[string]any
-	if err := json.Unmarshal(raw, &resourceSet); err != nil {
-		t.Fatalf("decode schema deployment: %v", err)
-	}
+	testkit.NoErr(t, json.Unmarshal(raw, &resourceSet), "decode schema deployment")
 	items, ok := resourceSet["items"].([]any)
-	if !ok || len(items) != 1 {
-		t.Fatalf("schema resource count = %d, want one Deployment", len(items))
-	}
+	testkit.Requiref(t, !(!ok || len(items) != 1), "schema resource count = %d, want one Deployment", len(items))
 	deployment := items[0].(map[string]any)
 	testkit.Requiref(t, !(deployment["apiVersion"] != "apps/v1" || deployment["kind"] != "Deployment"), "schema workload is not an apps/v1 Deployment: %+v", deployment)
 	spec := deployment["spec"].(map[string]any)

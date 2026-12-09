@@ -50,9 +50,7 @@ func TestDeployCommandWritesUploadRejectionResultWithoutOperationLookup(t *testi
 		Result deploymentResult `json:"result"`
 	}
 	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &payload))
-	if payload.Result.Outcome != "failed" || payload.Result.FailedStage != "upload" || payload.Result.Request.RequestID != "edge_abcd_1234" || len(payload.Result.Operations) != 0 {
-		t.Fatalf("unexpected result: %+v", payload.Result)
-	}
+	testkit.Requiref(t, !(payload.Result.Outcome != "failed" || payload.Result.FailedStage != "upload" || payload.Result.Request.RequestID != "edge_abcd_1234" || len(payload.Result.Operations) != 0), "unexpected result: %+v", payload.Result)
 	mirrored, err := os.ReadFile(output)
 	testkit.Require(t, !(err != nil || string(mirrored) != stdout.String()), "failure result was not mirrored exactly")
 }
@@ -97,9 +95,7 @@ func TestUploadHTTPFailurePreservesSafeEvidenceWithoutRetry(t *testing.T) {
 				result := resultErr.Result
 				testkit.Requiref(t, !(result.Outcome != tc.outcome || result.Request.HTTPStatus != tc.status || result.Request.Stage != "upload" || result.Causes[0].Code != tc.cause), "unexpected result: %+v", result)
 				testkit.Requiref(t, !(result.Request.RequestID != "edge_abcdef_123456" || result.Request.TraceID != strings.Repeat("a", 32)), "lost correlation: %+v", result.Request)
-				if strings.Contains(out.String(), "private") || strings.Contains(out.String(), "secret-session") || strings.Contains(out.String(), "fugue operation result") || strings.Contains(out.String(), "final_operation_state") {
-					t.Fatalf("unsafe or unusable result: %s", out.String())
-				}
+				testkit.Requiref(t, !(strings.Contains(out.String(), "private") || strings.Contains(out.String(), "secret-session") || strings.Contains(out.String(), "fugue operation result") || strings.Contains(out.String(), "final_operation_state")), "unsafe or unusable result: %s", out.String())
 				wantCode := ExitCodeIndeterminate
 				if tc.outcome == "failed" {
 					wantCode = ExitCodeSystemFault

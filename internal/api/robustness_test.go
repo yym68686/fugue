@@ -31,13 +31,9 @@ func TestRobustnessStatusExposesStructuredChecksAndIncidents(t *testing.T) {
 	var response model.RobustnessStatusResponse
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Requiref(t, !response.Status.GeneratedAt.IsZero(), "expected generated_at to be set: %+v", response.Status)
-	if len(response.Status.Checks) == 0 {
-		t.Fatalf("expected structured robustness checks: %+v", response.Status)
-	}
+	testkit.Requiref(t, len(response.Status.Checks) != 0, "expected structured robustness checks: %+v", response.Status)
 	testkit.Requiref(t, hasRobustnessCheck(response.Status.Checks, "dns_preflight"), "expected dns_preflight check in %+v", response.Status.Checks)
-	if len(response.Status.Incidents) == 0 {
-		t.Fatalf("expected incidents from missing DNS nodes in test fixture: %+v", response.Status)
-	}
+	testkit.Requiref(t, len(response.Status.Incidents) != 0, "expected incidents from missing DNS nodes in test fixture: %+v", response.Status)
 	testkit.Requiref(t, response.Status.BlockRollout, "expected missing DNS nodes to block rollout: %+v", response.Status)
 	for _, want := range []string{
 		"generated_artifact_edge_route_intent",
@@ -55,7 +51,7 @@ func TestRobustnessStatusIncludesNodeBackupAndOperationEvidence(t *testing.T) {
 	storeState, server, _, platformAdminKey, app, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	configureRobustnessTestPreflight(t, server)
 	now := time.Now().UTC()
-	if err := recordActiveEdgeHeartbeatForAPITest(t, storeState, model.EdgeNode{
+	testkit.NoErr(t, recordActiveEdgeHeartbeatForAPITest(t, storeState, model.EdgeNode{
 		ID:                  "edge-us-1",
 		EdgeGroupID:         "edge-group-country-us",
 		Status:              model.EdgeHealthHealthy,
@@ -69,9 +65,7 @@ func TestRobustnessStatusIncludesNodeBackupAndOperationEvidence(t *testing.T) {
 		TLSStatus:           model.EdgeTLSStatusReady,
 		LastSeenAt:          &now,
 		LastHeartbeatAt:     &now,
-	}); err != nil {
-		t.Fatalf("record edge heartbeat: %v", err)
-	}
+	}), "record edge heartbeat")
 	if _, err := storeState.UpdateDNSHeartbeat(model.DNSNode{
 		ID:                "dns-us-1",
 		EdgeGroupID:       "edge-group-country-us",
@@ -142,18 +136,14 @@ func TestRobustnessStatusDetectsManagedPostgresRuntimeNotReady(t *testing.T) {
 		},
 	})
 	mustNoErr(t, err)
-	if len(dbApp.BackingServices) != 1 {
-		t.Fatalf("expected owned postgres backing service, got %+v", dbApp.BackingServices)
-	}
+	testkit.Requiref(t, len(dbApp.BackingServices) == 1, "expected owned postgres backing service, got %+v", dbApp.BackingServices)
 
 	startedAt := time.Now().UTC().Add(-5 * time.Minute)
-	if err := storeState.SyncManagedAppRuntimeStatus(dbApp.ID, &startedAt, &startedAt, []store.ManagedBackingServiceRuntimeStatus{{
+	testkit.NoErr(t, storeState.SyncManagedAppRuntimeStatus(dbApp.ID, &startedAt, &startedAt, []store.ManagedBackingServiceRuntimeStatus{{
 		ServiceID:               dbApp.BackingServices[0].ID,
 		CurrentRuntimeStartedAt: &startedAt,
 		CurrentRuntimeReadyAt:   nil,
-	}}); err != nil {
-		t.Fatalf("sync runtime status: %v", err)
-	}
+	}}), "sync runtime status")
 
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/robustness/status", platformAdminKey, nil, http.StatusOK)
 	var response model.RobustnessStatusResponse
@@ -215,9 +205,7 @@ func TestRobustnessDefersMountedFilesystemChecksForSuspendedPostgres(t *testing.
 		},
 	})
 	mustNoErr(t, err)
-	if len(dbApp.BackingServices) != 1 {
-		t.Fatalf("expected one suspended postgres service, got %+v", dbApp.BackingServices)
-	}
+	testkit.Requiref(t, len(dbApp.BackingServices) == 1, "expected one suspended postgres service, got %+v", dbApp.BackingServices)
 	serviceID := dbApp.BackingServices[0].ID
 	zero := 0
 	scaleDown, err := storeState.CreateOperation(model.Operation{
@@ -384,7 +372,7 @@ func TestRobustnessMetricsExposeGuardiansGenerationAndRepairEvents(t *testing.T)
 
 	storeState, server, _, _, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	now := time.Now().UTC()
-	if err := recordActiveEdgeHeartbeatForAPITest(t, storeState, model.EdgeNode{
+	testkit.NoErr(t, recordActiveEdgeHeartbeatForAPITest(t, storeState, model.EdgeNode{
 		ID:                 "edge-us-1",
 		EdgeGroupID:        "edge-group-country-us",
 		Status:             model.EdgeHealthHealthy,
@@ -393,9 +381,7 @@ func TestRobustnessMetricsExposeGuardiansGenerationAndRepairEvents(t *testing.T)
 		ServingGeneration:  "routegen_live",
 		LKGGeneration:      "routegen_live",
 		LastHeartbeatAt:    &now,
-	}); err != nil {
-		t.Fatalf("record edge heartbeat: %v", err)
-	}
+	}), "record edge heartbeat")
 	if _, err := storeState.UpdateDNSHeartbeat(model.DNSNode{
 		ID:                "dns-us-1",
 		EdgeGroupID:       "edge-group-country-us",
@@ -411,14 +397,12 @@ func TestRobustnessMetricsExposeGuardiansGenerationAndRepairEvents(t *testing.T)
 	}); err != nil {
 		t.Fatalf("record dns heartbeat: %v", err)
 	}
-	if err := storeState.AppendAuditEvent(model.AuditEvent{
+	testkit.NoErr(t, storeState.AppendAuditEvent(model.AuditEvent{
 		Action:     "robustness.repair.dry_run",
 		TargetType: "robustness_incident",
 		TargetID:   "robust_test",
 		CreatedAt:  now,
-	}); err != nil {
-		t.Fatalf("append audit event: %v", err)
-	}
+	}), "append audit event")
 
 	recorder := httptest.NewRecorder()
 	mustNoErr(t, server.refreshMetrics(context.Background()))

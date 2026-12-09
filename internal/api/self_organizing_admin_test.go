@@ -53,9 +53,7 @@ func TestPlatformAutonomyControlsDefaultObserveOnlyAndKillSwitch(t *testing.T) {
 	t.Setenv("FUGUE_AUTONOMY_ROLLBACK_PATH", "set FUGUE_AUTONOMY_KILL_SWITCH=true")
 	controls = platformAutonomyControlsFromEnv()
 	testkit.Requiref(t, !(!controls.GlobalKillSwitch || controls.AutomaticRepairEnabled || controls.QuarantineEnabled || controls.DNSFilteringEnabled || controls.PeerOverlayEnabled || controls.EndpointFallbackEnabled), "expected kill switch to disable all autonomy actions, got %+v", controls)
-	if len(controls.DisabledNodes) != 2 || controls.DisabledNodes[0] != "node-a" || controls.DisabledNodes[1] != "node-b" {
-		t.Fatalf("expected per-node disabled list, got %+v", controls.DisabledNodes)
-	}
+	testkit.Requiref(t, !(len(controls.DisabledNodes) != 2 || controls.DisabledNodes[0] != "node-a" || controls.DisabledNodes[1] != "node-b"), "expected per-node disabled list, got %+v", controls.DisabledNodes)
 	testkit.Requiref(t, !(len(controls.DisabledServices) != 2 || controls.BlastRadiusCap != "one-edge" || controls.RollbackPath == ""), "expected scoped safety controls, got %+v", controls)
 	_ = os.Getenv("FUGUE_AUTONOMY_MODE")
 }

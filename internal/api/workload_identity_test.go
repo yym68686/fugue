@@ -80,9 +80,7 @@ func TestWorkloadTokenImportsIntoOwnProjectAndFiltersAppList(t *testing.T) {
 		Apps []model.App `json:"apps"`
 	}
 	mustDecodeJSON(t, recorder, &listResponse)
-	if len(listResponse.Apps) != 2 {
-		t.Fatalf("expected 2 visible apps in project A, got %d", len(listResponse.Apps))
-	}
+	testkit.Requiref(t, len(listResponse.Apps) == 2, "expected 2 visible apps in project A, got %d", len(listResponse.Apps))
 	for _, app := range listResponse.Apps {
 		testkit.Requiref(t, !(app.ID != gatewayApp.ID && app.ID != importResponse.App.ID), "unexpected app %s in manager list", app.ID)
 	}

@@ -1,6 +1,7 @@
 package platformconfig
 
 import (
+	"fugue/internal/testkit"
 	"reflect"
 	"slices"
 	"testing"
@@ -48,9 +49,7 @@ func TestHostedQueryInputsRetainSelectedForeignTimeAndRejectAmbiguousSources(t *
 		t.Run(name, func(t *testing.T) {
 			req := input()
 			change(&req)
-			if err := bindHostedQueryInputs(&req, source, owned); err == nil {
-				t.Fatal("invalid scoped selection accepted")
-			}
+			testkit.Require(t, bindHostedQueryInputs(&req, source, owned) != nil, "invalid scoped selection accepted")
 		})
 	}
 }

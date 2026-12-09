@@ -43,9 +43,7 @@ func TestSummarizeLatestPodStateIgnoresHistoricalFailuresAndInitImageMismatches(
 	state := summarizeLatestPodState(inventory, "registry.pull.example/fugue-apps/demo:git-newcommit")
 	testkit.Requiref(t, state.LivePods == 1, "expected only active pods to count as live, got %d", state.LivePods)
 	testkit.Requiref(t, state.ReadyPods == 1, "expected one ready active pod, got %d", state.ReadyPods)
-	if len(state.Issues) != 0 {
-		t.Fatalf("expected no runtime issues for ready pod with helper init container, got %+v", state.Issues)
-	}
+	testkit.Requiref(t, len(state.Issues) == 0, "expected no runtime issues for ready pod with helper init container, got %+v", state.Issues)
 }
 
 func TestDescribePodIssueReportsExpectedImageMismatchWhenNoContainerMatches(t *testing.T) {
@@ -212,9 +210,7 @@ func TestSummarizeAppBuildArtifactFallsBackToCurrentAppImageRefs(t *testing.T) {
 	testkit.Requiref(t, report.ManagedImageRef == managedRef, "expected managed image ref fallback %q, got %q", managedRef, report.ManagedImageRef)
 	testkit.Requiref(t, report.RuntimeImageRef == runtimeRef, "expected runtime image ref fallback %q, got %q", runtimeRef, report.RuntimeImageRef)
 	testkit.Requiref(t, !(report.RegistryImageStatus != "available" || !report.RegistryImageCurrent), "expected current available registry image, got status=%q current=%v", report.RegistryImageStatus, report.RegistryImageCurrent)
-	if len(report.PodIssues) != 0 || report.ReadyPods != 1 {
-		t.Fatalf("expected one ready pod with no issues, got ready=%d issues=%+v", report.ReadyPods, report.PodIssues)
-	}
+	testkit.Requiref(t, !(len(report.PodIssues) != 0 || report.ReadyPods != 1), "expected one ready pod with no issues, got ready=%d issues=%+v", report.ReadyPods, report.PodIssues)
 
 	diagnosis := summarizeAppOverviewDiagnosis(app, nil, latestDeploy, nil, report)
 	testkit.Requiref(t, diagnosis == nil, "expected healthy artifact summary to suppress overview diagnosis, got %+v", diagnosis)

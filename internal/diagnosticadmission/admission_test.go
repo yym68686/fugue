@@ -73,8 +73,6 @@ func TestAdmissionSerializesReplicasAndRespectsGlobalBudget(t *testing.T) {
 	wg.Wait()
 	jobs, err := client.BatchV1().Jobs("system-test").List(context.Background(), metav1.ListOptions{})
 	testkit.NoErr(t, err)
-	if len(jobs.Items) != livediagnostics.MaxActiveGlobal {
-		t.Fatalf("expected exactly %d admitted sessions, got %d", livediagnostics.MaxActiveGlobal, len(jobs.Items))
-	}
+	testkit.Requiref(t, len(jobs.Items) == livediagnostics.MaxActiveGlobal, "expected exactly %d admitted sessions, got %d", livediagnostics.MaxActiveGlobal, len(jobs.Items))
 	testkit.Require(t, !(lease.Spec.HolderIdentity == nil || *lease.Spec.HolderIdentity != ""), "admission lease remained held")
 }

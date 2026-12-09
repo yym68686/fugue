@@ -207,9 +207,7 @@ func TestSafeRolloutRequeuedOperationKeepsOriginalCandidate(t *testing.T) {
 	mustNoErr(t, err)
 	testkit.Require(t, !(first.Candidate.ID != second.Candidate.ID || !second.Resumed), "requeued operation created another revision")
 	releases, err := st.ListAppReleases(model.AppReleaseFilter{AppID: candidate.ID, PlatformAdmin: true, IncludeRetired: true})
-	if err != nil || len(releases) != 2 {
-		t.Fatalf("duplicate release: count=%d err=%v", len(releases), err)
-	}
+	testkit.Requiref(t, !(err != nil || len(releases) != 2), "duplicate release: count=%d err=%v", len(releases), err)
 }
 
 // An operator promotion can arrive while the controller waits for the former

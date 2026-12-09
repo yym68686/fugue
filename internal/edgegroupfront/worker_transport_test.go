@@ -79,9 +79,7 @@ func TestFixedWorkerTransportSelectsOnlyTheTwoDeclaredImages(t *testing.T) {
 	}
 	set()
 	testkit.NoErr(t, c.prepareWorkerTransport())
-	if len(c.workerTargets) != 2 {
-		t.Fatalf("fixed transport bound %d endpoints, want two", len(c.workerTargets))
-	}
+	testkit.Requiref(t, len(c.workerTargets) == 2, "fixed transport bound %d endpoints, want two", len(c.workerTargets))
 	req := activationRequest(ActivationOperationInit, 0, "b", "b", "bundle-b", 0)
 	req.WorkerSourceCommit, req.WorkerImageDigest = v.Retained[1].Source, v.Retained[1].Image
 	if _, err := ApplyActivationCAS(c.ActiveSlotFile, req, time.Now().UTC()); err != nil {
@@ -100,9 +98,7 @@ func TestFixedWorkerTransportSelectsOnlyTheTwoDeclaredImages(t *testing.T) {
 	}
 	v.Candidate = v.Retained[0]
 	set()
-	if err := c.prepareWorkerTransport(); err == nil {
-		t.Fatal("fixed transport admitted an overlap candidate")
-	}
+	testkit.Require(t, c.prepareWorkerTransport() != nil, "fixed transport admitted an overlap candidate")
 }
 
 func TestNodeOverlapReusesLogicalSlotWithoutDroppingEitherRetainedTLSStream(t *testing.T) {

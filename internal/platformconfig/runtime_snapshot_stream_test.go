@@ -52,9 +52,7 @@ func TestRuntimeSnapshotStreamRejectsWriteAndEncodingFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, s := range []RuntimeSnapshot{{Facts: map[string]any{"invalid": make(chan int)}}, {DNSSelections: []DNSSelectionObservation{{PhysicalEvidence: json.RawMessage("{")}}}, {DNSSelections: []DNSSelectionObservation{{RetainedPhysicalEvidence: json.RawMessage("{")}}}} {
-		if err := WriteRuntimeSnapshot(io.Discard, s); err == nil {
-			t.Fatal("invalid value accepted")
-		}
+		testkit.Require(t, WriteRuntimeSnapshot(io.Discard, s) != nil, "invalid value accepted")
 	}
 	for _, raw := range []string{`{"unexpected":true}`, `{"origins":[{"unknown":true}]}`, `{"origins":1}`, `{"intent_generation":"a","intent_generation":"b"}`, `{} {}`, `[]`, `{"origins":[`} {
 		if _, err := DecodeRuntimeSnapshotReader(strings.NewReader(raw)); err == nil {

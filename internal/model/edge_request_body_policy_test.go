@@ -74,9 +74,7 @@ func TestParseEdgeRequestBodyPoliciesRejectsAmbiguousOrUnsafeMetadata(t *testing
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			_, err := ParseEdgeRequestBodyPolicies(test.raw)
-			if err == nil || !strings.Contains(err.Error(), test.want) {
-				t.Fatalf("expected error containing %q, got %v", test.want, err)
-			}
+			testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), test.want)), "expected error containing %q, got %v", test.want, err)
 		})
 	}
 }

@@ -238,9 +238,7 @@ func TestACMEOrderCreationWithLostResultIsNotRetriedByReplacement(t *testing.T) 
 	if err := replacement.RecoverOrder(t.Context(), "site.example.test", "https://other.example.test/order/recovered"); err == nil || lookups.Load() != 0 {
 		t.Fatalf("foreign authority allowed: %v", err)
 	}
-	if err := replacement.RecoverOrder(t.Context(), "site.example.test", authority.URL+"/order/mismatched"); err == nil {
-		t.Fatal("foreign hostname cleared the hold")
-	}
+	testkit.Require(t, replacement.RecoverOrder(t.Context(), "site.example.test", authority.URL+"/order/mismatched") != nil, "foreign hostname cleared the hold")
 	orderURL := authority.URL + "/order/recovered"
 	testkit.NoErr(t, replacement.RecoverOrder(t.Context(), "site.example.test", orderURL))
 	state = b.states["site.example.test"]

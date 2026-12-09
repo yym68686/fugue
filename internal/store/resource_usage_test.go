@@ -19,7 +19,7 @@ func TestRecordResourceUsageSamplesPrunesAndListsByTarget(t *testing.T) {
 	oldCPU := int64(10)
 	recentCPU := int64(40)
 	otherCPU := int64(90)
-	if err := s.RecordResourceUsageSamples([]model.ResourceUsageSample{
+	testkit.NoErr(t, s.RecordResourceUsageSamples([]model.ResourceUsageSample{
 		{
 			TenantID:      tenant.ID,
 			TargetKind:    model.ClusterNodeWorkloadKindApp,
@@ -41,9 +41,7 @@ func TestRecordResourceUsageSamplesPrunesAndListsByTarget(t *testing.T) {
 			ObservedAt:    now.Add(-30 * time.Minute),
 			CPUMilliCores: &otherCPU,
 		},
-	}, time.Time{}); err != nil {
-		t.Fatalf("record samples: %v", err)
-	}
+	}, time.Time{}), "record samples")
 	mustNoErr(t, s.RecordResourceUsageSamples(nil, now.Add(-2*time.Hour)))
 
 	samples, err := s.ListResourceUsageSamples(tenant.ID, model.ClusterNodeWorkloadKindApp, "app_a", time.Time{})

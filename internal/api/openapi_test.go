@@ -2,6 +2,7 @@ package api
 
 import (
 	"fugue/internal/auth"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -58,9 +59,7 @@ func TestOpenAPIDocumentEndpoints(t *testing.T) {
 			if got := recorder.Header().Get("Content-Type"); got != tt.contentType {
 				t.Fatalf("expected content-type %q, got %q", tt.contentType, got)
 			}
-			if !strings.Contains(recorder.Body.String(), tt.contains) {
-				t.Fatalf("expected response body to contain %q, got %s", tt.contains, recorder.Body.String())
-			}
+			testkit.Requiref(t, strings.Contains(recorder.Body.String(), tt.contains), "expected response body to contain %q, got %s", tt.contains, recorder.Body.String())
 		})
 	}
 }

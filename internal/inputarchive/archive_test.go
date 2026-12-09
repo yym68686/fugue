@@ -103,9 +103,7 @@ func TestCopyAndReadStreamsBeyondLegacyLimit(t *testing.T) {
 	})
 	testkit.NoErr(t, err)
 	testkit.NoErr(t, got.Validate())
-	if int64(len(checkpoints)) != (size+int64(planned.SegmentBytes)-1)/int64(planned.SegmentBytes) {
-		t.Fatalf("checkpoint count=%d", len(checkpoints))
-	}
+	testkit.Requiref(t, int64(len(checkpoints)) == (size+int64(planned.SegmentBytes)-1)/int64(planned.SegmentBytes), "checkpoint count=%d", len(checkpoints))
 	r, err := Open(context.Background(), objects, got)
 	testkit.NoErr(t, err)
 	count, err := io.Copy(io.Discard, r)
@@ -128,9 +126,7 @@ func TestCopyResumesFromFencedCheckpointAndRejectsCorruption(t *testing.T) {
 		}
 		return nil
 	})
-	if !errors.Is(err, stop) || len(receipts) != 1 {
-		t.Fatalf("first attempt err=%v receipts=%d", err, len(receipts))
-	}
+	testkit.Requiref(t, !(!errors.Is(err, stop) || len(receipts) != 1), "first attempt err=%v receipts=%d", err, len(receipts))
 	planned.Segments = append([]Segment(nil), receipts...)
 	got, err := Copy(context.Background(), objects, &repeated{pattern: pattern, left: size}, planned, func(s Segment) error { receipts = append(receipts, s); return nil })
 	testkit.NoErr(t, err)
@@ -146,9 +142,7 @@ func TestCopyRejectsWrongDigestAndInvalidRoutingMetadata(t *testing.T) {
 	plan := Manifest{Format: Format, Digest: "sha256:" + fmt.Sprintf("%064d", 0), RawBytes: 3, SegmentBytes: 64 << 10, Prefix: "archive/test"}
 	_, err := Copy(context.Background(), objects, bytes.NewBufferString("bad"), plan, func(Segment) error { return nil })
 	testkit.Requiref(t, errors.Is(err, ErrIntegrity), "wrong digest accepted: %v", err)
-	if len(objects.values) != 1 {
-		t.Fatalf("expected orphan candidate object pending DB receipt, got %d", len(objects.values))
-	}
+	testkit.Requiref(t, len(objects.values) == 1, "expected orphan candidate object pending DB receipt, got %d", len(objects.values))
 	for _, prefix := range []string{"/rooted", "../escape", "a/../b", "a\\b", "a\x00b"} {
 		bad := plan
 		bad.Digest = digestRepeated([]byte("x"), 3)

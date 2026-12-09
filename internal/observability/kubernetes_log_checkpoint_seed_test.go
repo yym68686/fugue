@@ -93,9 +93,7 @@ func TestLogCheckpointCohortSeedPublishesOnePrivateSlot(t *testing.T) {
 	lease, owner, state, binding := cohortSeedFixture(t, time.Now().UTC())
 	path := filepath.Join(owner.directory, cohortSeedFilename(binding))
 	owner.client = advancingSeedLease{checkpointLeaseAPI: lease, gets: new(int), after: 2}
-	if err := owner.stageCohortSeed(t.Context(), binding); err == nil {
-		t.Fatal("published after the release changed during disk staging")
-	}
+	testkit.Require(t, owner.stageCohortSeed(t.Context(), binding) != nil, "published after the release changed during disk staging")
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("failed staging has a visible seed: %v", err)
 	}
@@ -180,9 +178,7 @@ func TestLogCheckpointStagesOtherNodesWithAnExplicitStorageBound(t *testing.T) {
 		}
 	}
 	binding.NodeName = "over-capacity"
-	if err := owner.stageCohortSeed(ctx, binding); err == nil {
-		t.Fatal("unbounded seed storage")
-	}
+	testkit.Require(t, owner.stageCohortSeed(ctx, binding) != nil, "unbounded seed storage")
 	mustNoErr(t, owner.stageCohortSeed(ctx, first))
 }
 

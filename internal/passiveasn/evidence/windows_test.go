@@ -28,11 +28,9 @@ func TestReadClosedWindowsCapsEachEdgeAndKeepsIntervalsSeparate(t *testing.T) {
 		return rows, nil
 	}
 	out, err := ReadClosedWindows(t.Context(), now, edges, read)
-	if err != nil || calls != 2 || out.CurrentEnd != ends[0] || out.PriorEnd != ends[1] ||
+	testkit.Requiref(t, !(err != nil || calls != 2 || out.CurrentEnd != ends[0] || out.PriorEnd != ends[1] ||
 		out.CappedEdges != 1 || len(out.Current) != 1024 || len(out.Prior) != 1024 ||
-		out.Current[1023].EdgeID != "b" || out.Prior[1023].EdgeID != "b" {
-		t.Fatalf("unexpected shared cap or time windows: calls=%d capped=%d err=%v", calls, out.CappedEdges, err)
-	}
+		out.Current[1023].EdgeID != "b" || out.Prior[1023].EdgeID != "b"), "unexpected shared cap or time windows: calls=%d capped=%d err=%v", calls, out.CappedEdges, err)
 }
 
 func TestReadClosedWindowsDiscardsPartialResults(t *testing.T) {

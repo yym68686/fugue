@@ -176,18 +176,14 @@ func TestCompilerInputWriterDiagnosticIsBoundedAndIndependentOfV1Counters(t *tes
 	testkit.Require(t, !(len(failure.PhaseMS) != int(compilerInputWriterPhaseCount) || failure.WriterBudgetEntryMS != -1 || failure.WriterStateAtFailure != "unavailable"), failure)
 	failure.PhaseMS["untrusted"] = 42
 	encoded, err := json.Marshal(recorder.diagnosticSnapshot())
-	if err != nil || len(encoded) > 2048 || strings.Contains(string(encoded), "private") || strings.Contains(string(encoded), "untrusted") {
-		t.Fatal("diagnostics retained error details, unbounded history or a mutable map", len(encoded), err, string(encoded))
-	}
+	testkit.Require(t, !(err != nil || len(encoded) > 2048 || strings.Contains(string(encoded), "private") || strings.Contains(string(encoded), "untrusted")), "diagnostics retained error details, unbounded history or a mutable map", len(encoded), err, string(encoded))
 	before := recorder.diagnosticSnapshot()
 	recorder.begin()(nil)
 	testkit.Require(t, reflect.DeepEqual(before["last_failure"], recorder.diagnosticSnapshot()["last_failure"]), "success erased failure evidence")
 }
 
 func TestCompilerInputWriterDiagnosticBeforeTransaction(t *testing.T) {
-	if err := (&Store{}).pgEnsureChunkedInput(t.Context(), platformconfig.RuntimeSnapshot{}, "invalid"); err == nil {
-		t.Fatal("invalid input succeeded")
-	}
+	testkit.Require(t, (&Store{}).pgEnsureChunkedInput(t.Context(), platformconfig.RuntimeSnapshot{}, "invalid") != nil, "invalid input succeeded")
 	failure := compilerInputWriterStats.diagnosticSnapshot()["last_failure"].(compilerInputWriterFailure)
 	testkit.Require(t, !(failure.Phase != "validate" || failure.WriterBudgetAfterBeginMS != -1 || failure.WriterBudgetAfterBarrierMS != -1), "early failure invented a transaction checkpoint", failure)
 }

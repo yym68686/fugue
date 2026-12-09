@@ -117,9 +117,7 @@ func TestQueueOOMRightSizingDeployGrowsOnlyPostgres(t *testing.T) {
 		},
 	})
 	mustNoErr(t, err)
-	if len(app.BackingServices) != 1 {
-		t.Fatalf("expected postgres backing service, got %+v", app.BackingServices)
-	}
+	testkit.Requiref(t, len(app.BackingServices) == 1, "expected postgres backing service, got %+v", app.BackingServices)
 
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	err = server.queueOOMRightSizingDeploy(app, []oomrightsizing.Target{

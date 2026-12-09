@@ -104,9 +104,7 @@ func TestPostgresPassiveFrontSamplesUseTheSameWriterFence(t *testing.T) {
 		},
 	}
 	batch := []model.EdgeNetworkSample{sample}
-	if err := api.RecordEdgeNetworkSamples(ctx, batch, time.Time{}); err == nil {
-		t.Fatal("heartbeat collection bypassed the Passive ASN fence")
-	}
+	testkit.Require(t, api.RecordEdgeNetworkSamples(ctx, batch, time.Time{}) != nil, "heartbeat collection bypassed the Passive ASN fence")
 	for range 2 {
 		if written, err := api.RecordEdgeAPIPassiveFrontSamples(ctx, batch); err != nil || !written {
 			t.Fatalf("compatibility write: committed=%t err=%v", written, err)

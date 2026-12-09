@@ -175,9 +175,7 @@ func TestLogReadTransportTimingsSeparateChainBudgetFromFailingStream(t *testing.
 	mustNoErr(t, err)
 	raw, err := io.ReadAll(body)
 	body.Close()
-	if err != nil || string(raw) != "abc" {
-		t.Fatal("observations changed the response", string(raw), err)
-	}
+	testkit.Require(t, !(err != nil || string(raw) != "abc"), "observations changed the response", string(raw), err)
 	fact := timing.snapshot()
 	testkit.Requiref(t, !(fact.StartOffsetMillis != 0 || fact.DeadlineMillis != 3600000 || fact.ConnectionMillis != 30 || fact.RequestMillis != 35 || fact.FirstByteMillis != 75 || fact.OpenMillis != 80 || fact.BodyReadMillis != 25), "stream milestones are not relative to open entry: %+v", fact)
 	// Local decoding/admission is not a body Read. Its cost remains visible as
@@ -316,9 +314,7 @@ func TestLogReadTransportTimingsFitSourceSnapshotResponseBudget(t *testing.T) {
 	value, err := p.DiagnosticSources(t.Context())
 	mustNoErr(t, err)
 	raw, err := json.Marshal(value)
-	if err != nil || len(raw) > 1<<20 {
-		t.Fatal("fixed-size timings exceeded the owner snapshot response budget", len(raw), err)
-	}
+	testkit.Require(t, !(err != nil || len(raw) > 1<<20), "fixed-size timings exceeded the owner snapshot response budget", len(raw), err)
 	testkit.Require(t, len(value.(map[string]any)["sources"].([]logSourceObservation)) == 512, "response budget was met by dropping source rows")
 	t.Logf("512 timed sources and 64 gap receipts: %d bytes", len(raw))
 }

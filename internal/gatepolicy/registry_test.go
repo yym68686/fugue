@@ -71,9 +71,7 @@ func TestGatePolicyOverrideCanTightenCompiledSafetyFloor(t *testing.T) {
 		merged.SoakMinDuration != "10m" ||
 		merged.MinimumSamples != 10 ||
 		merged.MinimumFailureDomains != 3), "expected stricter policy to be retained: %+v", merged)
-	if len(merged.CanaryFailureDomains) != 1 || merged.CanaryFailureDomains[0] != "node:a" {
-		t.Fatalf("compiled one-node blast cap must bound canary cohort: %+v", merged.CanaryFailureDomains)
-	}
+	testkit.Requiref(t, !(len(merged.CanaryFailureDomains) != 1 || merged.CanaryFailureDomains[0] != "node:a"), "compiled one-node blast cap must bound canary cohort: %+v", merged.CanaryFailureDomains)
 }
 
 func TestGatePolicyObservationDurationIsBoundedAtTenMinutes(t *testing.T) {

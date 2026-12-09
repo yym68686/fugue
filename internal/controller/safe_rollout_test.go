@@ -227,9 +227,7 @@ func TestCleanupSafeRolloutRetiredResourcesDeletesOnlyRevisionObjects(t *testing
 		DeploymentName: runtime.RuntimeAppResourceName(app),
 		ServiceName:    runtime.RuntimeAppServiceName(app),
 	}
-	if err := svc.cleanupSafeRolloutRetiredResources(context.Background(), app, canonical); err == nil {
-		t.Fatal("unbound canonical resource must remain retained and report migration required")
-	}
+	testkit.Require(t, svc.cleanupSafeRolloutRetiredResources(context.Background(), app, canonical) != nil, "unbound canonical resource must remain retained and report migration required")
 	mu.Lock()
 	defer mu.Unlock()
 	testkit.Requiref(t, len(deleted) == 2, "canonical stable resources must not be deleted: %v", deleted)
@@ -668,9 +666,7 @@ func TestSafeZeroDowntimeRolloutFailureRestoresPreviousSpec(t *testing.T) {
 			restoreCalled = true
 			restoreReason = reason
 			testkit.Requiref(t, gotOp.ID == op.ID, "expected operation %s, got %s", op.ID, gotOp.ID)
-			if gotState == nil || gotState.PreviousApp.Spec.Image != previous.Spec.Image {
-				t.Fatalf("expected previous spec image %s, got %+v", previous.Spec.Image, gotState)
-			}
+			testkit.Requiref(t, !(gotState == nil || gotState.PreviousApp.Spec.Image != previous.Spec.Image), "expected previous spec image %s, got %+v", previous.Spec.Image, gotState)
 			return nil
 		},
 	}

@@ -36,9 +36,7 @@ func TestFinalizationRetriesLostCommitResponseWithoutReplayingOperation(t *testi
 		}
 		return result, err
 	})
-	if err != nil || result.Status != model.OperationStatusCompleted || writes != 2 || commits != 1 {
-		t.Fatal(result.Status, err, writes, commits)
-	}
+	testkit.Require(t, !(err != nil || result.Status != model.OperationStatusCompleted || writes != 2 || commits != 1), result.Status, err, writes, commits)
 }
 func TestFinalizationCannotResurrectCancelledTaskAfterOutage(t *testing.T) {
 	s, _, op := recoveryFixture(t)

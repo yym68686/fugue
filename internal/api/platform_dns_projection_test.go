@@ -21,9 +21,7 @@ func TestBusinessDNSProjectionExcludesDeletedAndUnownedRecords(t *testing.T) {
 	result := platformIntentProjectionResponse{}
 	dns, excluded := projectBusinessDNSDraft(&result, nil, zones, records, nil)
 	testkit.Requiref(t, !(len(dns) != 1 || len(excluded) != 4 || dns[0].RecordKind != model.EdgeDNSRecordKindHosted || dns[0].AppID != ""), "incorrect DNS projection: %+v %+v", dns, excluded)
-	if len(result.Issues) != 3 {
-		t.Fatalf("deleted tombstone confused with orphan: %+v", result.Issues)
-	}
+	testkit.Requiref(t, len(result.Issues) == 3, "deleted tombstone confused with orphan: %+v", result.Issues)
 	for _, issue := range result.Issues {
 		testkit.Require(t, issue.Hostname != "deleted.example", "deleted zone blocks migration")
 	}
@@ -46,9 +44,7 @@ func TestBusinessDNSProjectionPreservesDesiredBindingsAndStaticInputs(t *testing
 	testkit.Require(t, first[1].AppID == "app-id", "source_ref hostname used as app identity")
 	testkit.Require(t, !(first[1].Application == nil || first[1].Application.IPv4Policy != "auto" || first[1].Application.TTLPolicy != "bounded"), "application DNS behavior was lost")
 	testkit.Require(t, !(first[0].Flatten == nil || first[0].Flatten.Target != "external.example"), "flatten intent lost")
-	if err := platformconfig.ValidateDNSIntents(first); err == nil {
-		t.Fatal("unresolved draft is compilable")
-	}
+	testkit.Require(t, platformconfig.ValidateDNSIntents(first) != nil, "unresolved draft is compilable")
 	records[1].FlattenedA = []string{"192.0.2.2"}
 	records[1].FlattenStatus = "error"
 	records[1].ResolveError = "transient failure"
@@ -107,9 +103,7 @@ func TestManagedHostedDNSProjectsAllSameProjectPathsWithoutChangingRecord(t *tes
 			testkit.Requiref(t, !(got.Type != "FUGUE_ROUTE" || got.Application != nil || got.Route == nil || got.AppID != domain.AppID || got.TTL != row.TTL || got.Route.IPv4Policy != "ipv4_only" || len(got.Values) != 0), "record policy or owner changed: %+v", got)
 			routes := []platformconfig.CompiledRoute{{RouteIntent: result.Intent.Routes[0]}, {RouteIntent: result.Intent.Routes[1]}}
 			mustNoErr(t, platformconfig.ValidateDNSRouteOwners(got, routes))
-			if err := platformconfig.ValidateDNSRouteOwners(got, routes[:1]); err == nil {
-				t.Fatal("a missing API path was accepted")
-			}
+			testkit.Require(t, platformconfig.ValidateDNSRouteOwners(got, routes[:1]) != nil, "a missing API path was accepted")
 			testkit.Require(t, row.Values[0] == "api", "source record rewritten")
 		})
 	}

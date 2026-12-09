@@ -160,9 +160,7 @@ func TestEdgeGuardianLKGAllowsBootstrapTwinSlotsThenRequiresMixedCurrent(t *test
 	set.Items[2] = item("worker-b", "edge", testSHA2, "ghcr.io/example/fugue-edge@sha256:"+strings.Repeat("d", 64))
 	mustNoErr(t, validateGuardianLKGIdentity(set, release))
 	set.Items[1] = item("worker-a", "edge", testSHA2, "ghcr.io/example/fugue-edge@sha256:"+strings.Repeat("e", 64))
-	if err := validateGuardianLKGIdentity(set, release); err == nil {
-		t.Fatal("LKG without a current Worker slot was accepted")
-	}
+	testkit.Require(t, validateGuardianLKGIdentity(set, release) != nil, "LKG without a current Worker slot was accepted")
 }
 
 func TestRenderManifestsBindsEveryDeclaredArtifactTarget(t *testing.T) {

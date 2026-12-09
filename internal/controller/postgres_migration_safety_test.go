@@ -110,9 +110,7 @@ func TestPostgresMigrationPreflightAndRollbackRequireLiveService(t *testing.T) {
 			svc := &Service{Store: state, Config: config.ControllerConfig{ManagedAppRolloutTimeout: timeout}, Logger: log.New(io.Discard, "", 0), newKubeClient: func(string) (*kubeClient, error) { return client, nil }, managedPostgresPrimarySQLProbe: func(context.Context, string, string, model.AppPostgresSpec) error { return test.sqlErr }}
 			staged := databaseSwitchoverStagePostgresSpec(&postgres, source.ID, target.ID)
 			err = svc.validateManagedPostgresSwitchoverStage(context.Background(), client, app, namespace, postgres.ServiceName, staged, postgres)
-			if test.want == "" && err != nil || test.want != "" && (err == nil || !strings.Contains(err.Error(), test.want)) {
-				t.Fatalf("preflight error=%v, want %q", err, test.want)
-			}
+			testkit.Requiref(t, !(test.want == "" && err != nil || test.want != "" && (err == nil || !strings.Contains(err.Error(), test.want))), "preflight error=%v, want %q", err, test.want)
 			testkit.Require(t, writes.Load() == 0, "preflight mutated the source")
 			localized := databaseLocalizeStagePostgresSpec(&postgres, source.ID, target.ID, "destination")
 			err = svc.validateManagedPostgresStage(context.Background(), client, app, namespace, postgres.ServiceName, &localized, postgres, true)

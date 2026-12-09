@@ -201,9 +201,7 @@ func TestGetControlPlaneStatusReturnsCurrentDeployments(t *testing.T) {
 	testkit.Requiref(t, response.ControlPlane.Version == "6518ea4fd994ef90cb29c12f2e7a09b69751b158", "expected control plane version tag, got %q", response.ControlPlane.Version)
 	testkit.Requiref(t, response.ControlPlane.LiveVersion == "6518ea4fd994ef90cb29c12f2e7a09b69751b158", "expected live control plane version tag, got %q", response.ControlPlane.LiveVersion)
 	testkit.Requiref(t, response.ControlPlane.Status == controlPlaneStatusReady, "expected control plane status %q, got %q", controlPlaneStatusReady, response.ControlPlane.Status)
-	if len(response.ControlPlane.Components) != 2 {
-		t.Fatalf("expected 2 components, got %d", len(response.ControlPlane.Components))
-	}
+	testkit.Requiref(t, len(response.ControlPlane.Components) == 2, "expected 2 components, got %d", len(response.ControlPlane.Components))
 	if len(response.ControlPlane.Components[0].ObservedImageTags) != 1 {
 		t.Fatalf("expected api observed image tags, got %+v", response.ControlPlane.Components[0].ObservedImageTags)
 	}
@@ -216,9 +214,7 @@ func TestGetControlPlaneStatusReturnsCurrentDeployments(t *testing.T) {
 	if response.ControlPlane.Components[1].Status != controlPlaneStatusReady {
 		t.Fatalf("expected controller status %q, got %q", controlPlaneStatusReady, response.ControlPlane.Components[1].Status)
 	}
-	if len(response.ControlPlane.Warnings) != 1 || response.ControlPlane.Warnings[0].Name != "fugue-shared-workspace-provisioner" {
-		t.Fatalf("expected non-core pending pod warning, got %+v", response.ControlPlane.Warnings)
-	}
+	testkit.Requiref(t, !(len(response.ControlPlane.Warnings) != 1 || response.ControlPlane.Warnings[0].Name != "fugue-shared-workspace-provisioner"), "expected non-core pending pod warning, got %+v", response.ControlPlane.Warnings)
 }
 
 func TestGetControlPlaneStatusRequiresPlatformAdmin(t *testing.T) {

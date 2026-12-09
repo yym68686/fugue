@@ -35,9 +35,7 @@ func TestAppTrafficShadowPostgresFencesStaleResults(t *testing.T) {
 	w, err := s.NextAppTrafficShadow(ctx)
 	testkit.Requiref(t, !(err != nil || w.AppID != app.ID || len(w.Proposal) != 0), "expected pending work for the changed app, got %+v, %v", w, err)
 	captured, rt, capturedPolicy, releases, err := s.CaptureAppTrafficShadow(ctx, w)
-	if err != nil || captured.ID != app.ID || capturedPolicy.StableReleaseID != first.ID || len(releases) != 1 || releases[0].ID != first.ID {
-		t.Fatalf("captured wrong app or release inputs: policy=%+v, releases=%d, error=%v", capturedPolicy, len(releases), err)
-	}
+	testkit.Requiref(t, !(err != nil || captured.ID != app.ID || capturedPolicy.StableReleaseID != first.ID || len(releases) != 1 || releases[0].ID != first.ID), "captured wrong app or release inputs: policy=%+v, releases=%d, error=%v", capturedPolicy, len(releases), err)
 	testkit.Requiref(t, !(rt.ID != model.DefaultManagedRuntimeID || rt.ID != captured.Spec.RuntimeID), "runtime not captured with the application: app=%q runtime=%q", captured.Spec.RuntimeID, rt.ID)
 	now := time.Now().Add(-time.Second)
 	proposal := json.RawMessage(`{"route":"test"}`)

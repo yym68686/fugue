@@ -82,8 +82,6 @@ func TestLokiLogLinesExactByteBoundary(t *testing.T) {
 		event.Message = strings.Repeat("x", size-len(line)+1)
 		lines, err := lokiLogLines(event)
 		mustNoErr(t, err)
-		if (len(lines) == 1) != (size <= 262144) {
-			t.Fatalf("unexpected chunk count at %d bytes: %d", size, len(lines))
-		}
+		testkit.Requiref(t, (len(lines) == 1) == (size <= 262144), "unexpected chunk count at %d bytes: %d", size, len(lines))
 	}
 }

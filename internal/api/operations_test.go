@@ -39,9 +39,7 @@ func TestOperationReadSecurityConfinesProjectsAndDeepRedactsDesiredState(t *test
 		},
 	})
 	mustNoErr(t, err)
-	if len(appB.BackingServices) != 1 {
-		t.Fatalf("expected app B managed postgres, got %+v", appB.BackingServices)
-	}
+	testkit.Requiref(t, len(appB.BackingServices) == 1, "expected app B managed postgres, got %+v", appB.BackingServices)
 	zero := 0
 	scaleB, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeScale, AppID: appB.ID, DesiredReplicas: &zero})
 	mustNoErr(t, err)
@@ -133,15 +131,11 @@ func TestOperationReadSecurityConfinesProjectsAndDeepRedactsDesiredState(t *test
 	} {
 		recorder := mustJSONRequest(t, server, http.MethodGet, path, apiKey, nil, http.StatusOK)
 		for _, secret := range []string{envSecret, fileSecret, mountSecret, postgresSecret, repositorySecret, repoQuerySecret, originSecret, restartSecret, "embedded-user", "embedded-password", "origin-user", "origin-password", "persistent-reset-secret-sentinel"} {
-			if strings.Contains(recorder.Body.String(), secret) {
-				t.Fatalf("operation read %s leaked %q: %s", path, secret, recorder.Body.String())
-			}
+			testkit.Requiref(t, !strings.Contains(recorder.Body.String(), secret), "operation read %s leaked %q: %s", path, secret, recorder.Body.String())
 		}
-		if !strings.Contains(recorder.Body.String(), "public-content") ||
+		testkit.Requiref(t, !(!strings.Contains(recorder.Body.String(), "public-content") ||
 			!strings.Contains(recorder.Body.String(), "example.com/private.git") ||
-			!strings.Contains(recorder.Body.String(), apiRedactedSecretValue) {
-			t.Fatalf("operation read must preserve non-sensitive structure and include redaction markers: %s", recorder.Body.String())
-		}
+			!strings.Contains(recorder.Body.String(), apiRedactedSecretValue)), "operation read must preserve non-sensitive structure and include redaction markers: %s", recorder.Body.String())
 	}
 }
 
@@ -185,9 +179,7 @@ func TestListOperationsReturnsSummariesAndGetOperationReturnsDesiredState(t *tes
 		Operations []model.Operation `json:"operations"`
 	}
 	mustDecodeJSON(t, listRecorder, &listResponse)
-	if len(listResponse.Operations) != 1 || listResponse.Operations[0].ID != op.ID {
-		t.Fatalf("unexpected operation list response: %+v", listResponse.Operations)
-	}
+	testkit.Requiref(t, !(len(listResponse.Operations) != 1 || listResponse.Operations[0].ID != op.ID), "unexpected operation list response: %+v", listResponse.Operations)
 	if listResponse.Operations[0].DesiredSpec != nil || listResponse.Operations[0].DesiredSource != nil || listResponse.Operations[0].DesiredOriginSource != nil {
 		encoded, _ := json.Marshal(listResponse.Operations[0])
 		t.Fatalf("expected list operation to omit desired state, got %s", string(encoded))
@@ -198,9 +190,7 @@ func TestListOperationsReturnsSummariesAndGetOperationReturnsDesiredState(t *tes
 		Operations []model.Operation `json:"operations"`
 	}
 	mustDecodeJSON(t, detailListRecorder, &detailListResponse)
-	if len(detailListResponse.Operations) != 1 || detailListResponse.Operations[0].DesiredSpec == nil || detailListResponse.Operations[0].DesiredSource == nil {
-		t.Fatalf("expected include_desired list to include desired state, got %+v", detailListResponse.Operations)
-	}
+	testkit.Requiref(t, !(len(detailListResponse.Operations) != 1 || detailListResponse.Operations[0].DesiredSpec == nil || detailListResponse.Operations[0].DesiredSource == nil), "expected include_desired list to include desired state, got %+v", detailListResponse.Operations)
 
 	getRecorder := mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID, apiKey, nil, http.StatusOK)
 	var getResponse struct {
@@ -225,9 +215,7 @@ func TestListOperationsReturnsSummariesAndGetOperationReturnsDesiredState(t *tes
 		Operation model.Operation `json:"operation"`
 	}
 	mustDecodeJSON(t, timingRecorder, &timingResponse)
-	if len(timingResponse.Operation.ControllerTimingSegments) != 2 || timingResponse.Operation.ControllerTimingSegments[0].Name != "billing_sync" {
-		t.Fatalf("expected controller timing segments in operation API, got %+v", timingResponse.Operation.ControllerTimingSegments)
-	}
+	testkit.Requiref(t, !(len(timingResponse.Operation.ControllerTimingSegments) != 2 || timingResponse.Operation.ControllerTimingSegments[0].Name != "billing_sync"), "expected controller timing segments in operation API, got %+v", timingResponse.Operation.ControllerTimingSegments)
 }
 
 func TestListOperationsAppliesServerSideFilters(t *testing.T) {

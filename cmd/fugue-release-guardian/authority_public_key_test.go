@@ -19,9 +19,7 @@ func TestMaterializeAuthorityPublicKeyWritesOnlyDerivedPublicIdentity(t *testing
 	testkit.NoErr(t, materializeAuthorityPublicKey(input+","+output))
 	raw, err := os.ReadFile(output)
 	want, _ := releaseguardian.CandidateCanaryPublicKey(material)
-	if err != nil || !bytes.Equal(raw, want) || bytes.Contains(raw, material) {
-		t.Fatalf("materialized verifier is invalid: bytes=%d err=%v", len(raw), err)
-	}
+	testkit.Requiref(t, !(err != nil || !bytes.Equal(raw, want) || bytes.Contains(raw, material)), "materialized verifier is invalid: bytes=%d err=%v", len(raw), err)
 	info, _ := os.Stat(output)
 	testkit.Requiref(t, !(info == nil || info.Mode().Perm() != 0o600), "public verifier mode=%v", info)
 }
@@ -40,15 +38,11 @@ func TestMaterializeAuthorityPublicKeys(t *testing.T) {
 			t.Fatalf("authority public key %s len=%d err=%v", output, len(raw), err)
 		}
 	}
-	if err := materializeAuthorityPublicKeys(firstInput + "," + firstOutput + ";" + secondInput + "," + firstOutput); err == nil {
-		t.Fatal("duplicate authority public key output was accepted")
-	}
+	testkit.Require(t, materializeAuthorityPublicKeys(firstInput+","+firstOutput+";"+secondInput+","+firstOutput) != nil, "duplicate authority public key output was accepted")
 }
 
 func TestMaterializeAuthorityPublicKeyRejectsPersistentOrMissingInputs(t *testing.T) {
 	for _, value := range []string{"relative,/tmp/key", "/missing,/tmp/key", "/tmp/input,/var/run/key", "/tmp/input"} {
-		if err := materializeAuthorityPublicKey(value); err == nil {
-			t.Fatalf("invalid source accepted: %q", value)
-		}
+		testkit.Requiref(t, materializeAuthorityPublicKey(value) != nil, "invalid source accepted: %q", value)
 	}
 }

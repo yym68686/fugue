@@ -50,9 +50,7 @@ func TestNetworkWitnessCollectionDoesNotBreakPreviousReaders(t *testing.T) {
 		TrafficClass: "streaming", RouteDigest: "sha256:" + strings.Repeat("a", 64), BundleVersion: "bundle-one", Source: "route_tls_witness_v1", ObservedAt: now,
 		RouteWitness: &model.EdgeNetworkRouteWitness{Address: "203.0.113.5", ValidUntil: now.Add(time.Minute)}}
 	ctx := context.Background()
-	if err := state.RecordEdgeNetworkSamples(ctx, []model.EdgeNetworkSample{witness}, time.Time{}); err == nil {
-		t.Fatal("new evidence polluted previous-reader collection")
-	}
+	testkit.Require(t, state.RecordEdgeNetworkSamples(ctx, []model.EdgeNetworkSample{witness}, time.Time{}) != nil, "new evidence polluted previous-reader collection")
 	mustNoErr(t, state.RecordEdgeNetworkRouteWitnesses(ctx, []model.EdgeNetworkSample{witness}, time.Time{}))
 	if samples, err := state.ListEdgeNetworkSamples(ctx, witness.Hostname, now.Add(-time.Minute), 10); err != nil || len(samples) != 0 {
 		t.Fatal("previous reader sees unsupported source", samples, err)

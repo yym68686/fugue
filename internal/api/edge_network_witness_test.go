@@ -71,9 +71,7 @@ func TestHistoricalNetworkWitnessSurvivesOnlyIdenticalRouteContent(t *testing.T)
 			proofs.Proofs = append([]dnsserver.QualityRouteProof(nil), evidence.Proofs...)
 			test.edit(&modified, &proofs)
 			bindPhysicalQualityEvidence(&modified, proofs)
-			if len(modified.Observations) != test.want {
-				t.Fatal(modified.Observations)
-			}
+			testkit.Require(t, len(modified.Observations) == test.want, modified.Observations)
 			if test.want == 0 {
 				return
 			}

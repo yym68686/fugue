@@ -138,13 +138,11 @@ WHERE id = $1
 		mustNoErr(t, err)
 		defer legacyBlocker.Rollback()
 		var lockedLegacyID string
-		if err := legacyBlocker.QueryRowContext(
+		testkit.NoErr(t, legacyBlocker.QueryRowContext(
 			ctx,
 			`SELECT id FROM fugue_images WHERE id = $1 FOR UPDATE`,
 			legacyID,
-		).Scan(&lockedLegacyID); err != nil {
-			t.Fatalf("lock legacy image: %v", err)
-		}
+		).Scan(&lockedLegacyID), "lock legacy image")
 
 		type demotionResult struct {
 			image model.Image
@@ -297,12 +295,10 @@ func deletePostgresImagePair(t *testing.T, stateStore *Store, legacyID, peerID s
 func assertPostgresImageLifecycle(t *testing.T, stateStore *Store, imageID, want string) {
 	t.Helper()
 	var got string
-	if err := stateStore.db.QueryRowContext(
+	testkit.NoErr(t, stateStore.db.QueryRowContext(
 		context.Background(),
 		`SELECT lifecycle_state FROM fugue_images WHERE id = $1`,
 		imageID,
-	).Scan(&got); err != nil {
-		t.Fatalf("read Postgres image lifecycle: %v", err)
-	}
+	).Scan(&got), "read Postgres image lifecycle")
 	testkit.Requiref(t, got == want, "image %s lifecycle = %q, want %q", imageID, got, want)
 }

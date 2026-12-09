@@ -198,9 +198,7 @@ func TestPlatformLKGHistoryRetainsCurrentAndPreviousGenerations(t *testing.T) {
 		t.Helper()
 		history, err := store.ListPlatformLKGHistory(model.PlatformArtifactKindEdgeRouteBundle, "global", 10)
 		mustNoErr(t, err)
-		if len(history) != len(generations) {
-			t.Fatalf("expected %d retained generations, got %+v", len(generations), history)
-		}
+		testkit.Requiref(t, len(history) == len(generations), "expected %d retained generations, got %+v", len(generations), history)
 		for index, snapshot := range history {
 			want := generations[len(generations)-1-index]
 			testkit.Requiref(t, snapshot.Generation == want, "history[%d] generation=%s, want %s", index, snapshot.Generation, want)

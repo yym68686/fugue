@@ -39,9 +39,7 @@ func TestBuilderPodPolicyUsesStrictActualOOMFloor(t *testing.T) {
 		{failed: "12Gi", want: "12289Mi"},
 	} {
 		got, err := builderPolicyAfterOOM(policy, builderWorkloadProfileHeavy, parseBuilderBytes(tc.failed))
-		if err != nil || got.HeavyMemoryMinimum != tc.want {
-			t.Fatalf("failed=%s: minimum=%s err=%v", tc.failed, got.HeavyMemoryMinimum, err)
-		}
+		testkit.Requiref(t, !(err != nil || got.HeavyMemoryMinimum != tc.want), "failed=%s: minimum=%s err=%v", tc.failed, got.HeavyMemoryMinimum, err)
 	}
 }
 
@@ -208,9 +206,7 @@ func TestBuildBuildpacksJobObjectInjectsSourceOverlayBeforeBuild(t *testing.T) {
 
 	podSpec := jobObject["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	initContainers := podSpec["initContainers"].([]map[string]any)
-	if len(initContainers) != 2 {
-		t.Fatalf("expected download and overlay init containers, got %d", len(initContainers))
-	}
+	testkit.Requiref(t, len(initContainers) == 2, "expected download and overlay init containers, got %d", len(initContainers))
 	if got := initContainers[1]["name"]; got != "source-overlay" {
 		t.Fatalf("expected source-overlay init container, got %#v", got)
 	}

@@ -156,9 +156,7 @@ func TestEvaluateConsumerConvergenceRejectsDriftIdentityAndExpiredLKG(t *testing
 			ID: "updater-1", ClusterNodeName: "node-1", Status: model.NodeUpdaterStatusActive,
 		}}},
 	})
-	if len(set.Consumers) != 1 || set.Consumers[0].Component != model.PlatformConsumerComponentNodeUpdater {
-		t.Fatalf("node desired state must target the node-updater identity, got %+v", set.Consumers)
-	}
+	testkit.Requiref(t, !(len(set.Consumers) != 1 || set.Consumers[0].Component != model.PlatformConsumerComponentNodeUpdater), "node desired state must target the node-updater identity, got %+v", set.Consumers)
 	bad := passingConsumer(set.Consumers[0], now)
 	bad.Component = model.PlatformConsumerComponentRuntimeAgent
 	bad.ActualGeneration = "node-gen-3"
@@ -180,9 +178,7 @@ func TestNodeGuardianPolicyUsesDedicatedGuardianIdentity(t *testing.T) {
 			ID: "updater-1", ClusterNodeName: "node-1", Status: model.NodeUpdaterStatusActive,
 		}}},
 	})
-	if len(set.Consumers) != 1 || set.Consumers[0].Component != model.PlatformConsumerComponentNodeGuardian {
-		t.Fatalf("guardian policy must target the dedicated guardian identity, got %+v", set.Consumers)
-	}
+	testkit.Requiref(t, !(len(set.Consumers) != 1 || set.Consumers[0].Component != model.PlatformConsumerComponentNodeGuardian), "guardian policy must target the dedicated guardian identity, got %+v", set.Consumers)
 }
 
 func TestEvaluateConsumerConvergenceSupportsExplicitNNMinusOneCompatibility(t *testing.T) {

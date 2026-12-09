@@ -45,9 +45,7 @@ func TestRequestExplainBufferFailureAndSuccessfulFallback(t *testing.T) {
 			var result model.RequestExplainResponseEnvelope
 			mustDecodeJSON(t, response, &result)
 			testkit.Requiref(t, !(result.Explain.ErrorClass != tc.want || result.Explain.Evidence["request_body_buffer_budget_bytes"] != "0"), "explain=%+v", result.Explain)
-			if !tc.fallback && (len(result.Explain.Attribution) != 1 || result.Explain.Attribution[0] != "edge_request_body_buffer") {
-				t.Fatalf("attribution=%v", result.Explain.Attribution)
-			}
+			testkit.Requiref(t, !(!tc.fallback && (len(result.Explain.Attribution) != 1 || result.Explain.Attribution[0] != "edge_request_body_buffer")), "attribution=%v", result.Explain.Attribution)
 			testkit.Require(t, !(tc.fallback && result.Explain.Evidence["buffer_decision_available_bytes"] != "17"), "snapshot lost")
 			testkit.Require(t, !(strings.Contains(response.Body.String(), "private") || strings.Contains(response.Body.String(), "credential")), "raw error leaked")
 		})
@@ -74,9 +72,7 @@ func TestRequestExplainQueriesRealIDsAcrossRequestFactsAndPlatformEvents(t *test
 			defer backend.Close()
 			server.observabilityConfig = observability.Config{Enabled: true, ClickHouseDSN: backend.URL}.Normalize()
 			recorder := performJSONRequest(t, server, http.MethodGet, "/v1/admin/requests/"+id+"/explain?since=2h", adminKey, nil)
-			if recorder.Code != 200 {
-				t.Fatalf("%d %s", recorder.Code, recorder.Body.String())
-			}
+			testkit.Requiref(t, recorder.Code == 200, "%d %s", recorder.Code, recorder.Body.String())
 			var result model.RequestExplainResponseEnvelope
 			mustDecodeJSON(t, recorder, &result)
 			e := result.Explain

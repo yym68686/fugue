@@ -87,9 +87,7 @@ func TestRelayFenceFailsClosedWhenPersistenceFails(t *testing.T) {
 	if err := f.accept(off); err == nil || f.durable {
 		t.Fatal("acknowledged an unpersisted fence")
 	}
-	if err := f.accept(before); err == nil {
-		t.Fatal("old policy was accepted after failed persistence")
-	}
+	testkit.Require(t, f.accept(before) != nil, "old policy was accepted after failed persistence")
 	mustNoErr(t, os.Chmod(dir, 0700))
 	if err := f.accept(off); err != nil || !f.durable {
 		t.Fatalf("same policy did not persist on retry: %v", err)

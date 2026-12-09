@@ -96,9 +96,7 @@ func TestManagedPostgresCPULimitTargetFence(t *testing.T) {
 	} {
 		s, e, r := snapshot, enrollment, cloneKubeResourceRequirements(target)
 		change(&s, &e, &r)
-		if err := validateManagedPostgresAutoCPULimit(actor, e, s, r); err == nil {
-			t.Fatalf("accepted drift: %+v %+v %+v", s, e, r)
-		}
+		testkit.Requiref(t, validateManagedPostgresAutoCPULimit(actor, e, s, r) != nil, "accepted drift: %+v %+v %+v", s, e, r)
 	}
 	o.DesiredResources = target
 	mustNoErr(t, validateManagedPostgresAutoCPULimit(actor, enrollment, snapshot, target))

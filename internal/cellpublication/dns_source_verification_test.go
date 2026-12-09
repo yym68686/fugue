@@ -34,9 +34,7 @@ func TestDNSRouteSourceCheckReusesOnlyUnchangedContent(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		testkit.NoErr(t, cache.check(a, keys))
 	}
-	if len(cache.entries) != 1 {
-		t.Fatalf("expected one reusable verification plan, got %d", len(cache.entries))
-	}
+	testkit.Requiref(t, len(cache.entries) == 1, "expected one reusable verification plan, got %d", len(cache.entries))
 	revoked := keys
 	revoked.RevokedKeyIDs = map[string]struct{}{original.PrimaryKeyID: {}}
 	if err := cache.check(a, revoked); err == nil || errors.Is(err, ErrDNSRouteSourceArtifactIntegrity) {
@@ -58,9 +56,7 @@ func TestDNSRouteSourceCheckReusesOnlyUnchangedContent(t *testing.T) {
 		t.Fatalf("body changed with an unchanged declared digest: %v", err)
 	}
 	a.Content["diagnostic_fixture"] = saved
-	if err := cache.check(a, keys); err != nil {
-		t.Fatalf("a failed current trust check poisoned reusable material: %v", err)
-	}
+	testkit.NoErr(t, cache.check(a, keys), "a failed current trust check poisoned reusable material")
 	if got := cache.hits.Load(); got != 4 || cache.misses.Load()+cache.bypasses.Load() != 3 {
 		t.Fatalf("lookup metrics did not reflect fresh trust checks or misses: %d/%d/%d", got, cache.misses.Load(), cache.bypasses.Load())
 	}

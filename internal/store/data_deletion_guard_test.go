@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestDataDeletionProtectsReferences(t *testing.T) {
@@ -58,9 +59,7 @@ func TestDataDeletionProtectsReferences(t *testing.T) {
 				}
 			}
 			err = guardPGDataDeletion(t.Context(), tx, "workspace-1", c.snapshot)
-			if (c.blocked && !errors.Is(err, ErrConflict)) || (!c.blocked && err != nil) {
-				t.Fatalf("blocked=%t, got %v", c.blocked, err)
-			}
+			testkit.Requiref(t, !((c.blocked && !errors.Is(err, ErrConflict)) || (!c.blocked && err != nil)), "blocked=%t, got %v", c.blocked, err)
 		})
 	}
 }

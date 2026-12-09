@@ -20,19 +20,13 @@ func TestScanCountsManifestReachableAndUnreferencedBlobs(t *testing.T) {
 	writeBlob(t, root, orphanDigest, []byte("orphan"))
 
 	revisionPath := filepath.Join(root, "repositories", "fugue-apps", "demo", "_manifests", "revisions", "sha256", manifestDigest[7:], "link")
-	if err := os.MkdirAll(filepath.Dir(revisionPath), 0o755); err != nil {
-		t.Fatalf("mkdir revision: %v", err)
-	}
-	if err := os.WriteFile(revisionPath, []byte(manifestDigest), 0o600); err != nil {
-		t.Fatalf("write revision: %v", err)
-	}
+	testkit.NoErr(t, os.MkdirAll(filepath.Dir(revisionPath), 0o755), "mkdir revision")
+	testkit.NoErr(t, os.WriteFile(revisionPath, []byte(manifestDigest), 0o600), "write revision")
 
 	result, err := Scan(root, nil)
 	testkit.NoErrf(t, err, "scan: %v", err)
 	testkit.Requiref(t, !(result.BlobCount != 4 || result.ReferencedBlobCount != 3 || result.UnreferencedBlobCount != 1), "unexpected scan result: %+v", result)
-	if result.UnreferencedBlobBytes != int64(len("orphan")) {
-		t.Fatalf("expected orphan bytes %d, got %+v", len("orphan"), result)
-	}
+	testkit.Requiref(t, result.UnreferencedBlobBytes == int64(len("orphan")), "expected orphan bytes %d, got %+v", len("orphan"), result)
 }
 
 func TestScanAddsWorkloadDigestToKeepSet(t *testing.T) {
@@ -60,19 +54,13 @@ func TestScanDoesNotTraverseLayerBlobsAsManifests(t *testing.T) {
 	writeBlob(t, root, manifestDigest, []byte(`{"config":{"digest":"`+configDigest+`"},"layers":[{"digest":"`+layerDigest+`"}]}`))
 
 	revisionPath := filepath.Join(root, "repositories", "fugue-apps", "demo", "_manifests", "revisions", "sha256", manifestDigest[7:], "link")
-	if err := os.MkdirAll(filepath.Dir(revisionPath), 0o755); err != nil {
-		t.Fatalf("mkdir revision: %v", err)
-	}
-	if err := os.WriteFile(revisionPath, []byte(manifestDigest), 0o600); err != nil {
-		t.Fatalf("write revision: %v", err)
-	}
+	testkit.NoErr(t, os.MkdirAll(filepath.Dir(revisionPath), 0o755), "mkdir revision")
+	testkit.NoErr(t, os.WriteFile(revisionPath, []byte(manifestDigest), 0o600), "write revision")
 
 	result, err := Scan(root, nil)
 	testkit.NoErrf(t, err, "scan: %v", err)
 	testkit.Requiref(t, !(result.ReferencedBlobCount != 3 || result.UnreferencedBlobCount != 1), "scan should not traverse layer JSON as a manifest: %+v", result)
-	if result.UnreferencedBlobBytes != int64(len("orphan")) {
-		t.Fatalf("expected orphan bytes %d, got %+v", len("orphan"), result)
-	}
+	testkit.Requiref(t, result.UnreferencedBlobBytes == int64(len("orphan")), "expected orphan bytes %d, got %+v", len("orphan"), result)
 }
 
 func TestScanTreatsMissingDistributionRootAsEmptyRegistry(t *testing.T) {
@@ -97,10 +85,6 @@ func writeBlob(t *testing.T, root, digest string, data []byte) {
 	t.Helper()
 	hexDigest := digest[7:]
 	path := filepath.Join(root, "blobs", "sha256", hexDigest[:2], hexDigest, "data")
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatalf("mkdir blob: %v", err)
-	}
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		t.Fatalf("write blob: %v", err)
-	}
+	testkit.NoErr(t, os.MkdirAll(filepath.Dir(path), 0o755), "mkdir blob")
+	testkit.NoErr(t, os.WriteFile(path, data, 0o600), "write blob")
 }

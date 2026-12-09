@@ -35,9 +35,7 @@ func TestCollectArtifactStoreObservationsPassesAllPersistedAssetKinds(t *testing
 	}
 
 	observations := CollectArtifactStoreObservations(requirements, inventory, testKeyring())
-	if len(observations) != len(requirements)-1 {
-		t.Fatalf("artifact store observation count = %d, want %d: %+v", len(observations), len(requirements)-1, observations)
-	}
+	testkit.Requiref(t, len(observations) == len(requirements)-1, "artifact store observation count = %d, want %d: %+v", len(observations), len(requirements)-1, observations)
 	evidence := Evidence(observations)
 	evidence = append(evidence, passingImageEvidence(requirements[0], now))
 	result := platformsafety.EvaluateRollbackAssetPreflight(requirements, evidence, now)
@@ -173,10 +171,8 @@ func TestCollectArtifactStoreObservationsFailsClosed(t *testing.T) {
 				inventory,
 				testKeyring(),
 			)
-			if len(observations) != 1 || observations[0].Evidence.State != test.wantState ||
-				!strings.Contains(observations[0].Detail, test.wantDetail) {
-				t.Fatalf("observations = %+v, want state=%q detail containing %q", observations, test.wantState, test.wantDetail)
-			}
+			testkit.Requiref(t, !(len(observations) != 1 || observations[0].Evidence.State != test.wantState ||
+				!strings.Contains(observations[0].Detail, test.wantDetail)), "observations = %+v, want state=%q detail containing %q", observations, test.wantState, test.wantDetail)
 			result := platformsafety.EvaluateRollbackAssetPreflight(
 				[]platformsafety.RollbackAssetRequirement{requirement},
 				Evidence(observations),

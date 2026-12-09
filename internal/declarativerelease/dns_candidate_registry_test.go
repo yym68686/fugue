@@ -162,10 +162,8 @@ func verifyUnselectedDNSACMEStage(t *testing.T, component Component, rawGuard []
 	if component.Delivery != nil && component.Delivery.Writer != "direct" {
 		t.Fatal("ACME standby staging requires the guarded direct job", component.ID)
 	}
-	if json.Unmarshal(rawGuard, &guard) != nil || guard.Schema != "fugue.unselected-dns-roll/v1" ||
-		guard.Namespace != component.Workload.Namespace || guard.Workload != component.Workload.Name || guard.PodUID == "" || guard.Generation < 1 {
-		t.Fatal("ACME standby does not have an exact unselected rollout guard", component.ID)
-	}
+	testkit.Require(t, !(json.Unmarshal(rawGuard, &guard) != nil || guard.Schema != "fugue.unselected-dns-roll/v1" ||
+		guard.Namespace != component.Workload.Namespace || guard.Workload != component.Workload.Name || guard.PodUID == "" || guard.Generation < 1), "ACME standby does not have an exact unselected rollout guard", component.ID)
 	const path = "/var/run/fugue/platform-acme"
 	const key = "lease.json"
 	env := map[string]string{}

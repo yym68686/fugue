@@ -41,9 +41,7 @@ func TestCopyBudgetLimitsRoleSeparationAndCancellation(t *testing.T) {
 	testkit.NoErr(t, err)
 	got, err := io.ReadAll(r)
 	_ = r.Close()
-	if err != nil || string(got) != "abcd" {
-		t.Fatal(string(got), err)
-	}
+	testkit.Require(t, !(err != nil || string(got) != "abcd"), string(got), err)
 	if _, err = b.Get(ctx, "x"); !errors.Is(err, ErrBudget) {
 		t.Fatal(err)
 	}

@@ -190,9 +190,7 @@ func assertProducedExpectationsPublished(t *testing.T, s *Store, parent model.Pl
 	kinds, err := platformconfig.ValidateReleaseComposition(parent)
 	mustNoErr(t, err)
 	sets, err := s.ListPlatformExpectedConsumerSets(model.PlatformExpectedConsumerSetFilter{ReleaseSetID: parent.ID, ArtifactReleaseID: release.ID})
-	if err != nil || len(sets) != len(kinds) {
-		t.Fatal("active release exposed incomplete topology", len(sets), len(kinds), err)
-	}
+	testkit.Require(t, !(err != nil || len(sets) != len(kinds)), "active release exposed incomplete topology", len(sets), len(kinds), err)
 	seen := map[string]bool{}
 	for _, set := range sets {
 		testkit.Require(t, !(seen[set.ArtifactKind] || set.ScopeKey != parent.ScopeKey || set.CreatedAt.Before(release.ReleasedAt.Add(-time.Millisecond)) || !set.ConvergenceDeadline.After(release.ReleasedAt) || platformcontrol.ValidateDeclaredTrafficConsumerSet(parent, set) != nil), "publication expectation identity or observation window differs", set)

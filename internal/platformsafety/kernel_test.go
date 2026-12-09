@@ -166,9 +166,7 @@ func TestKernelBreakGlassAuthorizationRequiresBoundedTTLAndDualConfirmation(t *t
 		Confirmation:       KernelBreakGlassConfirmation,
 		TargetConfirmation: artifact.ID,
 	}
-	if err := ValidateKernelBreakGlassAuthorization(valid, artifact, now); err != nil {
-		t.Fatalf("valid bounded kernel break-glass authorization was rejected: %v", err)
-	}
+	testkit.NoErr(t, ValidateKernelBreakGlassAuthorization(valid, artifact, now), "valid bounded kernel break-glass authorization was rejected")
 
 	tests := []struct {
 		name          string
@@ -235,33 +233,23 @@ func TestTamperEvidentAuditChainRejectsMutationAndBrokenLinks(t *testing.T) {
 	}, testPlatformSafetyKeyring())
 	testkit.NoErrf(t, err, "sign second audit event: %v", err)
 	chain := []model.AuditEvent{first, second}
-	if err := VerifyTamperEvidentAuditChain(chain, PlatformSafetyAuditChainID, testPlatformSafetyKeyring()); err != nil {
-		t.Fatalf("valid audit chain was rejected: %v", err)
-	}
+	testkit.NoErr(t, VerifyTamperEvidentAuditChain(chain, PlatformSafetyAuditChainID, testPlatformSafetyKeyring()), "valid audit chain was rejected")
 
 	tampered := append([]model.AuditEvent(nil), chain...)
 	tampered[0].Metadata = map[string]string{"reason": "rewritten"}
-	if err := VerifyTamperEvidentAuditChain(tampered, PlatformSafetyAuditChainID, testPlatformSafetyKeyring()); err == nil {
-		t.Fatal("tampered audit event was accepted")
-	}
+	testkit.Require(t, VerifyTamperEvidentAuditChain(tampered, PlatformSafetyAuditChainID, testPlatformSafetyKeyring()) != nil, "tampered audit event was accepted")
 
 	tamperedTenant := append([]model.AuditEvent(nil), chain...)
 	tamperedTenant[0].TenantID = "forged-tenant"
-	if err := VerifyTamperEvidentAuditChain(tamperedTenant, PlatformSafetyAuditChainID, testPlatformSafetyKeyring()); err == nil {
-		t.Fatal("tampered audit tenant identity was accepted")
-	}
+	testkit.Require(t, VerifyTamperEvidentAuditChain(tamperedTenant, PlatformSafetyAuditChainID, testPlatformSafetyKeyring()) != nil, "tampered audit tenant identity was accepted")
 
 	brokenLink := append([]model.AuditEvent(nil), chain...)
 	brokenLink[1].PreviousHash = strings.Repeat("0", 64)
-	if err := VerifyTamperEvidentAuditChain(brokenLink, PlatformSafetyAuditChainID, testPlatformSafetyKeyring()); err == nil {
-		t.Fatal("broken audit chain link was accepted")
-	}
+	testkit.Require(t, VerifyTamperEvidentAuditChain(brokenLink, PlatformSafetyAuditChainID, testPlatformSafetyKeyring()) != nil, "broken audit chain link was accepted")
 
 	brokenSequence := append([]model.AuditEvent(nil), chain...)
 	brokenSequence[1].ChainSequence = 3
-	if err := VerifyTamperEvidentAuditChain(brokenSequence, PlatformSafetyAuditChainID, testPlatformSafetyKeyring()); err == nil {
-		t.Fatal("non-contiguous audit sequence was accepted")
-	}
+	testkit.Require(t, VerifyTamperEvidentAuditChain(brokenSequence, PlatformSafetyAuditChainID, testPlatformSafetyKeyring()) != nil, "non-contiguous audit sequence was accepted")
 }
 
 func TestArtifactIntegrityRejectsSchemaSequenceSignatureAndRevocation(t *testing.T) {

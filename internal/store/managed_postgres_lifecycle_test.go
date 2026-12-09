@@ -222,15 +222,11 @@ func TestAdoptOrphanManagedAppRestoresExactResourceIDsDisabledAndIdempotent(t *t
 	if adopted.Route != nil || adopted.Status.Phase != "disabled" || adopted.Status.CurrentReplicas != 0 {
 		t.Fatalf("adopted app must remain non-serving: route=%+v status=%+v", adopted.Route, adopted.Status)
 	}
-	if len(adopted.BackingServices) != 1 || adopted.BackingServices[0].ID != original.BackingServices[0].ID {
-		t.Fatalf("backing service ID was not restored: %+v", adopted.BackingServices)
-	}
+	testkit.Requiref(t, !(len(adopted.BackingServices) != 1 || adopted.BackingServices[0].ID != original.BackingServices[0].ID), "backing service ID was not restored: %+v", adopted.BackingServices)
 	service := adopted.BackingServices[0]
 	testkit.Requiref(t, !(service.OwnerAppID != original.ID || service.RuntimeStatus != nil || service.CurrentRuntimeStartedAt != nil || service.CurrentRuntimeReadyAt != nil), "expected ownership restored and observed fields cleared: %+v", service)
 	testkit.Require(t, !(service.Spec.Postgres == nil || service.Spec.Postgres.Password != "preserved-secret"), "managed postgres credential was not preserved")
-	if len(adopted.Bindings) != 1 || adopted.Bindings[0].ID != original.Bindings[0].ID {
-		t.Fatalf("binding ID was not restored: %+v", adopted.Bindings)
-	}
+	testkit.Requiref(t, !(len(adopted.Bindings) != 1 || adopted.Bindings[0].ID != original.Bindings[0].ID), "binding ID was not restored: %+v", adopted.Bindings)
 	testkit.Require(t, adopted.Bindings[0].Env["DB_PASSWORD"] == "preserved-secret", "binding was not rebuilt from the retained postgres credential")
 
 	repeated, already, err := s.AdoptOrphanManagedApp(snapshot)

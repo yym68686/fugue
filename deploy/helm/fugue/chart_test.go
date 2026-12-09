@@ -9,45 +9,91 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 )
 
-func TestBuildpacksBuilderDefaultsToImmutableDigest(t *testing.T) {
+var (
+	defaultManifestOnce sync.Once
+	defaultManifestOut  string
+	defaultManifestErr  error
+)
+
+func requireHelm(t *testing.T) string {
+	t.Helper()
 	if _, err := exec.LookPath("helm"); err != nil {
 		t.Skip("helm not installed")
 	}
 	chartDir, err := os.Getwd()
-	testkit.NoErr(t, err)
-	cmd := exec.Command("helm", "template", "fugue", chartDir)
+	testkit.NoErr(t, err, "getwd")
+	return chartDir
+}
+
+func helmTemplateDirErr(t *testing.T, chartDir, release string, extraArgs ...string) (string, error) {
+	t.Helper()
+	if _, err := exec.LookPath("helm"); err != nil {
+		t.Skip("helm not installed")
+	}
+	args := append([]string{"template", release, chartDir}, extraArgs...)
+	cmd := exec.Command("helm", args...)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
+	return string(output), err
+}
+
+func helmTemplateErr(t *testing.T, extraArgs ...string) (string, error) {
+	t.Helper()
+	return helmTemplateDirErr(t, requireHelm(t), "fugue", extraArgs...)
+}
+
+func helmTemplate(t *testing.T, extraArgs ...string) string {
+	t.Helper()
+	if len(extraArgs) == 0 {
+		chartDir := requireHelm(t)
+		defaultManifestOnce.Do(func() {
+			cmd := exec.Command("helm", "template", "fugue", chartDir)
+			cmd.Dir = chartDir
+			out, err := cmd.CombinedOutput()
+			defaultManifestOut, defaultManifestErr = string(out), err
+		})
+		testkit.NoErrf(t, defaultManifestErr, "helm template failed: %v\n%s", defaultManifestErr, defaultManifestOut)
+		return defaultManifestOut
+	}
+	out, err := helmTemplateErr(t, extraArgs...)
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, out)
+	return out
+}
+
+func helmTemplateValuesErr(t *testing.T, values string, extraArgs ...string) (string, error) {
+	t.Helper()
+	valuesPath := filepath.Join(t.TempDir(), "values.yaml")
+	testkit.NoErr(t, os.WriteFile(valuesPath, []byte(values), 0o600), "write values")
+	return helmTemplateErr(t, append([]string{"-f", valuesPath}, extraArgs...)...)
+}
+
+func helmTemplateValues(t *testing.T, values string, extraArgs ...string) string {
+	t.Helper()
+	out, err := helmTemplateValuesErr(t, values, extraArgs...)
+	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, out)
+	return out
+}
+
+func TestBuildpacksBuilderDefaultsToImmutableDigest(t *testing.T) {
+	output := helmTemplate(t)
 	controller := manifestDocumentForKindAndName(string(output), "Deployment", "fugue-fugue-controller")
 	const expected = "name: FUGUE_BUILDPACKS_BUILDER_IMAGE\n              value: \"docker.io/paketobuildpacks/builder-jammy-base@sha256:029a4f6bf32aec6fe05fd576cbf2ba3e793761690ce2b0aff6f95940bf78cabf\""
 	testkit.Requiref(t, !(!strings.Contains(controller, expected) || strings.Contains(controller, "builder-jammy-base:latest")), "controller does not use the immutable Buildpacks builder policy:\n%s", controller)
 }
 
 func TestBuildpacksRunImageDefaultsToImmutableDigest(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-	chartDir, err := os.Getwd()
-	testkit.NoErr(t, err)
-	cmd := exec.Command("helm", "template", "fugue", chartDir)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
+	output := helmTemplate(t)
 	controller := manifestDocumentForKindAndName(string(output), "Deployment", "fugue-fugue-controller")
 	const expected = "name: FUGUE_BUILDPACKS_RUN_IMAGE\n              value: \"docker.io/paketobuildpacks/run-jammy-base@sha256:b82178b8ebe68c192a7f71b9eeb8c62366b4139ecf573a1064c0e624644a6bfd\""
 	testkit.Requiref(t, !(!strings.Contains(controller, expected) || strings.Contains(controller, "run-jammy-base:latest")), "controller does not use the immutable Buildpacks run-image policy:\n%s", controller)
 }
 
 func TestEdgeActivationSigningProjectionIsDefaultOffAndAPIScoped(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-	chartDir, err := os.Getwd()
-	testkit.NoErr(t, err)
+	chartDir := requireHelm(t)
 	render := func(args ...string) string {
 		commandArgs := []string{
 			"template", "fugue", chartDir,
@@ -102,16 +148,7 @@ func TestEdgeActivationSigningProjectionIsDefaultOffAndAPIScoped(t *testing.T) {
 }
 
 func TestEdgeExclusionClearDefaultsOffAndIsAPIScoped(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-	chartDir, err := os.Getwd()
-	testkit.NoErr(t, err)
-	cmd := exec.Command("helm", "template", "fugue", chartDir)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-	manifest := string(output)
+	manifest := helmTemplate(t)
 	api := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-api")
 	testkit.Requiref(t, strings.Contains(api, "name: FUGUE_EDGE_EXCLUSION_CLEAR_ENABLED\n              value: \"false\""), "edge exclusion clear must default off in API:\n%s", api)
 	controller := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-controller")
@@ -119,29 +156,14 @@ func TestEdgeExclusionClearDefaultsOffAndIsAPIScoped(t *testing.T) {
 }
 
 func TestNodeJanitorDefaultsToSystemNodeCritical(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	cmd := exec.Command("helm", "template", "fugue", chartDir)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-
-	manifest := string(output)
+	manifest := helmTemplate(t)
 	testkit.Requiref(t, strings.Contains(manifest, "name: fugue-fugue-node-janitor"), "rendered manifest missing node-janitor daemonset:\n%s", manifest)
 	testkit.Requiref(t, strings.Contains(manifest, "priorityClassName: \"system-node-critical\""), "node-janitor should render with system-node-critical priority:\n%s", manifest)
 	testkit.Requiref(t, strings.Contains(manifest, "hostPID: true"), "node-janitor should render with host PID access for host maintenance:\n%s", manifest)
 }
 
 func TestManagedPostgresInPlaceResizeGatesMatchReviewedDefaultsAndCanClose(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
+	chartDir := requireHelm(t)
 	gates := []struct {
 		name    string
 		key     string
@@ -183,40 +205,18 @@ func TestManagedPostgresInPlaceResizeGatesMatchReviewedDefaultsAndCanClose(t *te
 }
 
 func TestControllerLegacyMigrationGuardIsRetired(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-	chartDir, err := os.Getwd()
-	testkit.NoErr(t, err)
-	cmd := exec.Command("helm", "template", "fugue", chartDir)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
+	output := helmTemplate(t)
 	controller := manifestDocumentForKindAndName(string(output), "Deployment", "fugue-fugue-controller")
 	testkit.Requiref(t, !strings.Contains(controller, "FUGUE_CONTROLLER_LEGACY_CONTROLLER_"), "retired Controller migration guard remains in the rendered Deployment:\n%s", controller)
 }
 
 func TestAutomationShadowLoopConfigurationIsScopedToAPI(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	cmd := exec.Command(
-		"helm",
-		"template",
-		"fugue",
-		chartDir,
+	manifest := helmTemplate(t,
 		"--set",
 		"automations.shadowLoop.enabled=false",
 		"--set-string",
 		"automations.shadowLoop.interval=7s",
 	)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-
-	manifest := string(output)
 	api := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-api")
 	testkit.Requiref(t, api != "", "rendered manifest missing API deployment:\n%s", manifest)
 	for _, want := range []string{
@@ -234,18 +234,7 @@ func TestAutomationShadowLoopConfigurationIsScopedToAPI(t *testing.T) {
 }
 
 func TestDedicatedControlPlaneServiceAccountIsolatesSecretRBAC(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	cmd := exec.Command("helm", "template", "fugue", chartDir)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-
-	manifest := string(output)
+	manifest := helmTemplate(t)
 	serviceAccount := manifestDocumentForKindAndName(manifest, "ServiceAccount", "fugue-fugue-control-plane-sa")
 	testkit.Requiref(t, serviceAccount != "", "rendered manifest missing dedicated control-plane service account:\n%s", manifest)
 	role := manifestDocumentForKindAndName(manifest, "ClusterRole", "fugue-fugue-control-plane")
@@ -313,25 +302,13 @@ func TestDedicatedControlPlaneServiceAccountIsolatesSecretRBAC(t *testing.T) {
 }
 
 func TestPlatformComponentIdentitySecretIsIndependentAndRetained(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	cmd := exec.Command(
-		"helm", "template", "fugue", chartDir,
+	manifest := helmTemplate(t,
 		"--set-string", "platformComponentIdentity.signingKey=component-current-secret",
 		"--set-string", "platformComponentIdentity.signingKeyID=component-current",
 		"--set-string", "platformComponentIdentity.previousSigningKey=component-previous-secret",
 		"--set-string", "platformComponentIdentity.previousSigningKeyID=component-previous",
 		"--set-string", "platformComponentIdentity.revokedKeyIDs=component-revoked",
 	)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-
-	manifest := string(output)
 	secret := manifestDocumentForKindAndName(manifest, "Secret", "fugue-fugue-platform-component-identity")
 	testkit.Requiref(t, secret != "", "rendered manifest missing platform component identity secret:\n%s", manifest)
 	for _, want := range []string{
@@ -354,22 +331,12 @@ func TestPlatformComponentIdentitySecretIsIndependentAndRetained(t *testing.T) {
 }
 
 func TestPlatformComponentIdentityMissingManagedSecretBootstrapsOneKey(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	cmd := exec.Command(
-		"helm", "template", "fugue", chartDir,
+	output := helmTemplate(t,
 		"--set-string", "workloadIdentity.signingKey=workload-test-key",
 		"--set-string", "bundle.signingKey=bundle-test-key",
 		"--set-string", "postgres.password=postgres-test-password",
 		"--set-string", "api.edgeTLSAskToken=edge-test-token",
 	)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	secret := manifestDocumentForKindAndName(string(output), "Secret", "fugue-fugue-platform-component-identity")
 	testkit.Requiref(t, secret != "", "rendered manifest missing managed platform component identity secret:\n%s", output)
@@ -392,12 +359,7 @@ func TestPlatformComponentIdentityMissingManagedSecretBootstrapsOneKey(t *testin
 }
 
 func TestPlatformComponentIdentityManagedSecretUpgradeAndRollbackPreserveKeys(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
+	chartDir := requireHelm(t)
 	testChartDir := copyChartWithPlatformComponentIdentityProbe(t, chartDir)
 	v1Settings := []string{
 		"platformComponentIdentityResolutionTest.existingSigningKey=component-current-v1",
@@ -452,21 +414,9 @@ func TestPlatformComponentIdentityManagedSecretUpgradeAndRollbackPreserveKeys(t 
 }
 
 func TestPlatformComponentIdentityMissingExternalSecretFailsClosed(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	cmd := exec.Command(
-		"helm", "template", "fugue", chartDir,
+	manifest := helmTemplate(t,
 		"--set-string", "platformComponentIdentity.existingSecretName=external-component-identity",
 	)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-
-	manifest := string(output)
 	if secret := manifestDocumentForKindAndName(manifest, "Secret", "fugue-fugue-platform-component-identity"); secret != "" {
 		t.Fatalf("generated component identity secret must be omitted when an external secret is configured:\n%s", secret)
 	}
@@ -524,18 +474,7 @@ func TestPlatformComponentIdentityMissingExternalSecretFailsClosed(t *testing.T)
 }
 
 func TestMaintenanceDaemonSetsDefaultToInternalNodes(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	cmd := exec.Command("helm", "template", "fugue", chartDir, "--set", "imagePrePull.images[0]=busybox:latest")
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-
-	manifest := string(output)
+	manifest := helmTemplate(t, "--set", "imagePrePull.images[0]=busybox:latest")
 	for _, name := range []string{
 		"fugue-fugue-node-janitor",
 		"fugue-fugue-topology-labeler",
@@ -556,14 +495,7 @@ func TestMaintenanceDaemonSetsDefaultToInternalNodes(t *testing.T) {
 }
 
 func TestMaintenanceDaemonSetImagesCanBePreservedIndependently(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	cmd := exec.Command(
-		"helm", "template", "fugue", chartDir,
+	manifest := helmTemplate(t,
 		"--set-string", "controller.image.repository=ghcr.io/example/fugue-controller",
 		"--set-string", "controller.image.tag=new-controller",
 		"--set-string", "nodeJanitor.image.repository=ghcr.io/example/fugue-controller",
@@ -571,11 +503,6 @@ func TestMaintenanceDaemonSetImagesCanBePreservedIndependently(t *testing.T) {
 		"--set-string", "topologyLabeler.image.repository=ghcr.io/example/fugue-controller",
 		"--set-string", "topologyLabeler.image.tag=old-maintenance",
 	)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-
-	manifest := string(output)
 	for _, name := range []string{
 		"fugue-fugue-node-janitor",
 		"fugue-fugue-topology-labeler",
@@ -588,23 +515,9 @@ func TestMaintenanceDaemonSetImagesCanBePreservedIndependently(t *testing.T) {
 }
 
 func TestBuiltImageSparseFallbacksDoNotReviveParentDigests(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
 	render := func(t *testing.T, values string) string {
 		t.Helper()
-		valuesPath := filepath.Join(t.TempDir(), "values.yaml")
-		if err := os.WriteFile(valuesPath, []byte(values), 0o600); err != nil {
-			t.Fatalf("write values: %v", err)
-		}
-		cmd := exec.Command("helm", "template", "fugue", chartDir, "-f", valuesPath)
-		cmd.Dir = chartDir
-		output, err := cmd.CombinedOutput()
-		testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-		return string(output)
+		return helmTemplateValues(t, values)
 	}
 	assertDaemonSetImage := func(t *testing.T, manifest, name, image string) {
 		t.Helper()
@@ -720,18 +633,7 @@ meshRecovery:
 }
 
 func TestTopologyLabelerUsesNarrowInternalTolerations(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	cmd := exec.Command("helm", "template", "fugue", chartDir)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-
-	manifest := string(output)
+	manifest := helmTemplate(t)
 	doc := manifestDocumentForKindAndName(manifest, "DaemonSet", "fugue-fugue-topology-labeler")
 	testkit.Requiref(t, doc != "", "rendered manifest missing topology-labeler daemonset:\n%s", manifest)
 	for _, want := range []string{
@@ -762,18 +664,7 @@ func TestTopologyLabelerUsesNarrowInternalTolerations(t *testing.T) {
 }
 
 func TestAPIAndControllerEvictQuicklyOnNodeFailure(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	cmd := exec.Command("helm", "template", "fugue", chartDir)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-
-	manifest := string(output)
+	manifest := helmTemplate(t)
 	for _, tc := range []struct {
 		kind string
 		name string
@@ -799,18 +690,7 @@ func TestAPIAndControllerEvictQuicklyOnNodeFailure(t *testing.T) {
 }
 
 func TestDefaultControlPlaneResourceEnvelopeKeepsK3SHeadroom(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	cmd := exec.Command("helm", "template", "fugue", chartDir)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-
-	manifest := string(output)
+	manifest := helmTemplate(t)
 	apiDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-api")
 	testkit.Requiref(t, apiDoc != "", "rendered manifest missing fugue-fugue-api deployment:\n%s", manifest)
 	for _, want := range []string{
@@ -861,18 +741,7 @@ func TestDefaultControlPlaneResourceEnvelopeKeepsK3SHeadroom(t *testing.T) {
 }
 
 func TestAPIDefaultStartupProbeCoversDatabaseBootstrapLockWait(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	cmd := exec.Command("helm", "template", "fugue", chartDir)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-
-	manifest := string(output)
+	manifest := helmTemplate(t)
 	apiDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-api")
 	testkit.Requiref(t, apiDoc != "", "rendered manifest missing fugue-fugue-api deployment:\n%s", manifest)
 	for _, want := range []string{
@@ -886,18 +755,7 @@ func TestAPIDefaultStartupProbeCoversDatabaseBootstrapLockWait(t *testing.T) {
 }
 
 func TestAPIAndControllerReceivePublicAPIDomain(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	cmd := exec.Command("helm", "template", "fugue", chartDir, "--set", "api.apiPublicDomain=api.example.com")
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-
-	manifest := string(output)
+	manifest := helmTemplate(t, "--set", "api.apiPublicDomain=api.example.com")
 	for _, name := range []string{
 		"fugue-fugue-api",
 		"fugue-fugue-controller",
@@ -914,18 +772,7 @@ func TestAPIAndControllerReceivePublicAPIDomain(t *testing.T) {
 }
 
 func TestAPIReceivesImageStoreMinimumReplicas(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	cmd := exec.Command("helm", "template", "fugue", chartDir, "--set", "imageStore.minReplicas=3")
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-
-	manifest := string(output)
+	manifest := helmTemplate(t, "--set", "imageStore.minReplicas=3")
 	apiDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-api")
 	testkit.Requiref(t, apiDoc != "", "rendered manifest missing fugue-fugue-api deployment:\n%s", manifest)
 	for _, want := range []string{
@@ -937,18 +784,7 @@ func TestAPIReceivesImageStoreMinimumReplicas(t *testing.T) {
 }
 
 func TestTelemetryAgentIsDisabledByDefaultAndAPIReceivesObservabilityDefaults(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	cmd := exec.Command("helm", "template", "fugue", chartDir)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-
-	manifest := string(output)
+	manifest := helmTemplate(t)
 	if doc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-telemetry-agent"); doc != "" {
 		t.Fatalf("telemetry agent should not render by default:\n%s", doc)
 	}
@@ -975,11 +811,7 @@ func TestTelemetryAgentIsDisabledByDefaultAndAPIReceivesObservabilityDefaults(t 
 		testkit.Requiref(t, strings.Contains(controllerDoc, want), "controller deployment missing observability default %q:\n%s", want, controllerDoc)
 	}
 
-	cmd = exec.Command("helm", "template", "fugue", chartDir, "--set", "observability.enabled=true")
-	cmd.Dir = chartDir
-	output, err = cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-	manifest = string(output)
+	manifest = helmTemplate(t, "--set", "observability.enabled=true")
 	controllerDoc = manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-controller")
 	testkit.Requiref(t, controllerDoc != "", "rendered manifest missing fugue-fugue-controller deployment:\n%s", manifest)
 	testkit.Requiref(t, !strings.Contains(controllerDoc, "FUGUE_APP_OBSERVABILITY_ENDPOINT"), "controller deployment should not inject app observability endpoint without telemetry-agent:\n%s", controllerDoc)
@@ -992,14 +824,7 @@ func TestTelemetryAgentIsDisabledByDefaultAndAPIReceivesObservabilityDefaults(t 
 }
 
 func TestTelemetryAgentCanBeRenderedExplicitly(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	cmd := exec.Command(
-		"helm", "template", "fugue", chartDir,
+	manifest := helmTemplate(t,
 		"--set", "observability.enabled=true",
 		"--set", "observability.agent.enabled=true",
 		"--set-string", "observability.agent.image.repository=ghcr.io/example/fugue-telemetry-agent",
@@ -1016,11 +841,6 @@ func TestTelemetryAgentCanBeRenderedExplicitly(t *testing.T) {
 		"--set-string", "observability.agent.kubernetesLogs.namespacePrefixes=fg-",
 		"--set-string", "observability.agent.kubernetesLogs.labelSelector=app.kubernetes.io/managed-by=fugue",
 	)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-
-	manifest := string(output)
 	doc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-telemetry-agent")
 	testkit.Requiref(t, doc != "", "rendered manifest missing telemetry-agent deployment:\n%s", manifest)
 	for _, want := range []string{
@@ -1091,11 +911,7 @@ func TestTelemetryAgentCanBeRenderedExplicitly(t *testing.T) {
 	}
 
 	t.Run("ownership handoff is keep then omit", func(t *testing.T) {
-		if _, err := exec.LookPath("helm"); err != nil {
-			t.Skip("helm not installed")
-		}
-		chartDir, err := os.Getwd()
-		testkit.NoErrf(t, err, "getwd: %v", err)
+		chartDir := requireHelm(t)
 		render := func(ownership string) string {
 			args := []string{
 				"template", "fugue", chartDir,
@@ -1158,22 +974,12 @@ func TestTelemetryAgentCanBeRenderedExplicitly(t *testing.T) {
 }
 
 func TestControllerReceivesInternalObservabilityQueryEnv(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	cmd := exec.Command(
-		"helm", "template", "fugue", chartDir,
+	output := helmTemplate(t,
 		"--set", "observability.enabled=true",
 		"--set", "observability.metrics.enabled=true",
 		"--set", "observability.logs.enabled=true",
 		"--set", "observability.analytics.enabled=true",
 	)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	controllerDoc := manifestDocumentForKindAndName(string(output), "Deployment", "fugue-fugue-controller")
 	testkit.Requiref(t, controllerDoc != "", "rendered manifest missing fugue-fugue-controller deployment:\n%s", output)
@@ -1190,11 +996,7 @@ func TestControllerReceivesInternalObservabilityQueryEnv(t *testing.T) {
 }
 
 func TestControllerOwnershipHandoffIsKeepThenOmit(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
+	chartDir := requireHelm(t)
 	render := func(ownership string) string {
 		args := []string{
 			"template", "fugue", chartDir,
@@ -1249,17 +1051,7 @@ func TestControllerOwnershipHandoffIsKeepThenOmit(t *testing.T) {
 }
 
 func TestObservabilityPrometheusIsDisabledByDefaultAndCanRender(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	cmd := exec.Command("helm", "template", "fugue", chartDir)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-	manifest := string(output)
+	manifest := helmTemplate(t)
 	for _, tc := range []struct {
 		kind string
 		name string
@@ -1273,17 +1065,12 @@ func TestObservabilityPrometheusIsDisabledByDefaultAndCanRender(t *testing.T) {
 		}
 	}
 
-	cmd = exec.Command(
-		"helm", "template", "fugue", chartDir,
+	manifest = helmTemplate(t,
 		"--set", "observability.metrics.enabled=true",
 		"--set", "observability.agent.enabled=true",
 		"--set-string", "observability.metrics.image.repository=prom/prometheus",
 		"--set-string", "observability.metrics.image.tag=test",
 	)
-	cmd.Dir = chartDir
-	output, err = cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-	manifest = string(output)
 	deploymentDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-observability-prometheus")
 	serviceDoc := manifestDocumentForKindAndName(manifest, "Service", "fugue-fugue-observability-prometheus")
 	configDoc := manifestDocumentForKindAndName(manifest, "ConfigMap", "fugue-fugue-observability-prometheus")
@@ -1352,18 +1139,7 @@ func TestObservabilityPrometheusIsDisabledByDefaultAndCanRender(t *testing.T) {
 }
 
 func TestControlPlaneMetricsPortsRender(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	cmd := exec.Command("helm", "template", "fugue", chartDir)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-
-	manifest := string(output)
+	manifest := helmTemplate(t)
 	apiDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-api")
 	controllerDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-controller")
 	for name, doc := range map[string]string{
@@ -1391,14 +1167,7 @@ func TestControlPlaneMetricsPortsRender(t *testing.T) {
 }
 
 func TestObservabilityInternalBackendsInjectLocalEndpoints(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	cmd := exec.Command(
-		"helm", "template", "fugue", chartDir,
+	manifest := helmTemplate(t,
 		"--set", "observability.enabled=true",
 		"--set", "observability.agent.enabled=true",
 		"--set-string", "observability.agent.image.repository=ghcr.io/example/fugue-telemetry-agent",
@@ -1407,11 +1176,6 @@ func TestObservabilityInternalBackendsInjectLocalEndpoints(t *testing.T) {
 		"--set", "observability.logs.enabled=true",
 		"--set", "observability.analytics.enabled=true",
 	)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-
-	manifest := string(output)
 	apiDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-api")
 	agentDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-telemetry-agent")
 	for name, doc := range map[string]string{
@@ -1445,17 +1209,7 @@ func TestObservabilityInternalBackendsInjectLocalEndpoints(t *testing.T) {
 }
 
 func TestObservabilityAlertmanagerIsDisabledByDefaultAndCanRender(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	cmd := exec.Command("helm", "template", "fugue", chartDir)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-	manifest := string(output)
+	manifest := helmTemplate(t)
 	for _, tc := range []struct {
 		kind string
 		name string
@@ -1469,18 +1223,13 @@ func TestObservabilityAlertmanagerIsDisabledByDefaultAndCanRender(t *testing.T) 
 		}
 	}
 
-	cmd = exec.Command(
-		"helm", "template", "fugue", chartDir,
+	manifest = helmTemplate(t,
 		"--set", "observability.metrics.enabled=true",
 		"--set", "observability.alerts.enabled=true",
 		"--set-string", "observability.alerts.image.repository=prom/alertmanager",
 		"--set-string", "observability.alerts.image.tag=test",
 		"--set-string", "observability.alerts.webhookURL=https://alerts.example.test/hook",
 	)
-	cmd.Dir = chartDir
-	output, err = cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-	manifest = string(output)
 	deploymentDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-observability-alertmanager")
 	serviceDoc := manifestDocumentForKindAndName(manifest, "Service", "fugue-fugue-observability-alertmanager")
 	configDoc := manifestDocumentForKindAndName(manifest, "ConfigMap", "fugue-fugue-observability-alertmanager")
@@ -1510,17 +1259,7 @@ func TestObservabilityAlertmanagerIsDisabledByDefaultAndCanRender(t *testing.T) 
 }
 
 func TestObservabilityLokiIsDisabledByDefaultAndCanRender(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	cmd := exec.Command("helm", "template", "fugue", chartDir)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-	manifest := string(output)
+	manifest := helmTemplate(t)
 	for _, tc := range []struct {
 		kind string
 		name string
@@ -1535,16 +1274,11 @@ func TestObservabilityLokiIsDisabledByDefaultAndCanRender(t *testing.T) {
 		}
 	}
 
-	cmd = exec.Command(
-		"helm", "template", "fugue", chartDir,
+	manifest = helmTemplate(t,
 		"--set", "observability.logs.enabled=true",
 		"--set-string", "observability.logs.image.repository=grafana/loki",
 		"--set-string", "observability.logs.image.tag=test",
 	)
-	cmd.Dir = chartDir
-	output, err = cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-	manifest = string(output)
 	deploymentDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-observability-loki")
 	serviceDoc := manifestDocumentForKindAndName(manifest, "Service", "fugue-fugue-observability-loki")
 	openEBSAliasServiceDoc := manifestDocumentForKindAndName(manifest, "Service", "fugue-loki")
@@ -1584,31 +1318,17 @@ func TestObservabilityLokiIsDisabledByDefaultAndCanRender(t *testing.T) {
 		testkit.Requiref(t, strings.Contains(openEBSAliasServiceDoc, want), "openebs loki alias service missing %q:\n%s", want, openEBSAliasServiceDoc)
 	}
 
-	cmd = exec.Command(
-		"helm", "template", "fugue", chartDir,
+	output := helmTemplate(t,
 		"--set", "observability.logs.enabled=true",
 		"--set", "openebs.alloy.enabled=false",
 	)
-	cmd.Dir = chartDir
-	output, err = cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-	if doc := manifestDocumentForKindAndName(string(output), "Service", "fugue-loki"); doc != "" {
+	if doc := manifestDocumentForKindAndName(output, "Service", "fugue-loki"); doc != "" {
 		t.Fatalf("openebs loki alias service should not render when openebs alloy is disabled:\n%s", doc)
 	}
 }
 
 func TestObservabilityClickHouseIsDisabledByDefaultAndCanRender(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	cmd := exec.Command("helm", "template", "fugue", chartDir)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-	manifest := string(output)
+	manifest := helmTemplate(t)
 	for _, tc := range []struct {
 		kind string
 		name string
@@ -1622,16 +1342,11 @@ func TestObservabilityClickHouseIsDisabledByDefaultAndCanRender(t *testing.T) {
 		}
 	}
 
-	cmd = exec.Command(
-		"helm", "template", "fugue", chartDir,
+	manifest = helmTemplate(t,
 		"--set", "observability.analytics.enabled=true",
 		"--set-string", "observability.analytics.image.repository=clickhouse/clickhouse-server",
 		"--set-string", "observability.analytics.image.tag=test",
 	)
-	cmd.Dir = chartDir
-	output, err = cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-	manifest = string(output)
 	deploymentDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-observability-clickhouse")
 	serviceDoc := manifestDocumentForKindAndName(manifest, "Service", "fugue-fugue-observability-clickhouse")
 	configDoc := manifestDocumentForKindAndName(manifest, "ConfigMap", "fugue-fugue-observability-clickhouse")
@@ -1700,18 +1415,7 @@ func TestObservabilityClickHouseIsDisabledByDefaultAndCanRender(t *testing.T) {
 }
 
 func TestStatelessControlPlaneTopologySpreadAllowsFailover(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	cmd := exec.Command("helm", "template", "fugue", chartDir)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-
-	manifest := string(output)
+	manifest := helmTemplate(t)
 	for _, tc := range []struct {
 		kind     string
 		name     string
@@ -1745,21 +1449,11 @@ func TestStatelessControlPlaneTopologySpreadAllowsFailover(t *testing.T) {
 }
 
 func TestControllerRendersStrictDrainConfiguration(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	cmd := exec.Command(
-		"helm", "template", "fugue", chartDir,
+	output := helmTemplate(t,
 		"--set-string", "runtime.strictDrain.agent.image.repository=ghcr.io/example/fugue-drain-agent",
 		"--set-string", "runtime.strictDrain.agent.image.tag=test-sha",
 		"--set", "runtime.strictDrain.minReadySeconds=12",
 	)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	doc := manifestDocumentForKindAndName(string(output), "Deployment", "fugue-fugue-controller")
 	testkit.Requiref(t, doc != "", "rendered manifest missing controller deployment:\n%s", output)
@@ -1778,13 +1472,6 @@ func TestControllerRendersStrictDrainConfiguration(t *testing.T) {
 }
 
 func TestControlPlaneSingletonSelectorOverridesPrimaryNodeSelector(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	valuesPath := filepath.Join(t.TempDir(), "values.yaml")
 	values := `
 registry:
   enabled: true
@@ -1818,16 +1505,7 @@ sharedWorkspaceStorage:
     controlPlaneSingletonNodeSelector:
       fugue.io/control-plane-singleton: "true"
 `
-	if err := os.WriteFile(valuesPath, []byte(values), 0o600); err != nil {
-		t.Fatalf("write temp values: %v", err)
-	}
-
-	cmd := exec.Command("helm", "template", "fugue", chartDir, "-f", valuesPath)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-
-	manifest := string(output)
+	manifest := helmTemplateValues(t, values)
 	for _, name := range []string{
 		"fugue-fugue-registry",
 		"fugue-fugue-headscale",
@@ -1843,20 +1521,13 @@ sharedWorkspaceStorage:
 }
 
 func TestSharedWorkspaceStorageRequiresClusterIP(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
+	chartDir := requireHelm(t)
 	valuesPath := filepath.Join(t.TempDir(), "values.yaml")
 	values := `
 sharedWorkspaceStorage:
   enabled: true
 `
-	if err := os.WriteFile(valuesPath, []byte(values), 0o600); err != nil {
-		t.Fatalf("write temp values: %v", err)
-	}
+	testkit.NoErr(t, os.WriteFile(valuesPath, []byte(values), 0o600), "write temp values")
 
 	cmd := exec.Command("helm", "template", "fugue", chartDir, "-f", valuesPath)
 	cmd.Dir = chartDir
@@ -1866,18 +1537,7 @@ sharedWorkspaceStorage:
 }
 
 func TestMovableRWOStorageDefaultsToOpenEBSWorkspaceClass(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	cmd := exec.Command("helm", "template", "fugue", chartDir)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-
-	manifest := string(output)
+	manifest := helmTemplate(t)
 	storageClassDoc := manifestDocumentForKindAndName(manifest, "StorageClass", "fugue-workspace-rwo")
 	testkit.Requiref(t, storageClassDoc != "", "rendered manifest missing workspace RWO StorageClass:\n%s", manifest)
 	for _, want := range []string{
@@ -1900,18 +1560,7 @@ func TestMovableRWOStorageDefaultsToOpenEBSWorkspaceClass(t *testing.T) {
 }
 
 func TestRegistryDefaultsToPVCStorage(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	cmd := exec.Command("helm", "template", "fugue", chartDir)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-
-	manifest := string(output)
+	manifest := helmTemplate(t)
 	pvcDoc := manifestDocumentForKindAndName(manifest, "PersistentVolumeClaim", "fugue-fugue-registry-data")
 	testkit.Requiref(t, pvcDoc != "", "rendered manifest missing registry PVC:\n%s", manifest)
 	for _, want := range []string{
@@ -1928,18 +1577,7 @@ func TestRegistryDefaultsToPVCStorage(t *testing.T) {
 }
 
 func TestRegistryMaintenanceJobsRenderByDefault(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	cmd := exec.Command("helm", "template", "fugue", chartDir)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-
-	manifest := string(output)
+	manifest := helmTemplate(t)
 	janitor := manifestDocumentForKindAndName(manifest, "CronJob", "fugue-fugue-registry-janitor")
 	testkit.Requiref(t, janitor != "", "rendered manifest missing registry janitor:\n%s", manifest)
 	for _, want := range []string{
@@ -2027,21 +1665,10 @@ func testRegistryGCDependencyGate(t *testing.T, manifest string) {
 }
 
 func TestRegistryMaintenanceJobsCanBeDisabled(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	cmd := exec.Command(
-		"helm", "template", "fugue", chartDir,
+	manifest := helmTemplate(t,
 		"--set", "registryJanitor.enabled=false",
 		"--set", "registryGC.enabled=false",
 	)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-	manifest := string(output)
 	if doc := manifestDocumentForKindAndName(manifest, "CronJob", "fugue-fugue-registry-janitor"); doc != "" {
 		t.Fatalf("registry janitor should be disabled:\n%s", doc)
 	}
@@ -2054,12 +1681,7 @@ func TestRegistryMaintenanceJobsCanBeDisabled(t *testing.T) {
 }
 
 func TestRegistryHostPathRequiresUnsafeOptIn(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
+	chartDir := requireHelm(t)
 	cmd := exec.Command("helm", "template", "fugue", chartDir, "--set", "registry.persistence.mode=hostPath")
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
@@ -2088,18 +1710,7 @@ func TestRegistryHostPathRequiresUnsafeOptIn(t *testing.T) {
 }
 
 func TestHeadscaleDefaultsToPVCStorage(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	cmd := exec.Command("helm", "template", "fugue", chartDir, "--set", "headscale.enabled=true", "--set-string", "headscale.domain=mesh.example.com")
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-
-	manifest := string(output)
+	manifest := helmTemplate(t, "--set", "headscale.enabled=true", "--set-string", "headscale.domain=mesh.example.com")
 	pvcDoc := manifestDocumentForKindAndName(manifest, "PersistentVolumeClaim", "fugue-fugue-headscale-data")
 	testkit.Requiref(t, pvcDoc != "", "rendered manifest missing headscale PVC:\n%s", manifest)
 	for _, want := range []string{
@@ -2116,12 +1727,7 @@ func TestHeadscaleDefaultsToPVCStorage(t *testing.T) {
 }
 
 func TestHeadscaleHostPathRequiresStableNodeSelector(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
+	chartDir := requireHelm(t)
 	cmd := exec.Command(
 		"helm",
 		"template",
@@ -2168,17 +1774,7 @@ func TestHeadscaleHostPathRequiresStableNodeSelector(t *testing.T) {
 }
 
 func TestMeshRecoveryDaemonSetCanBeEnabled(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	cmd := exec.Command(
-		"helm",
-		"template",
-		"fugue",
-		chartDir,
+	manifest := helmTemplate(t,
 		"--set",
 		"meshRecovery.enabled=true",
 		"--set",
@@ -2190,11 +1786,6 @@ func TestMeshRecoveryDaemonSetCanBeEnabled(t *testing.T) {
 		"--set",
 		"meshRecovery.loginServer=https://mesh.fugue.pro",
 	)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-
-	manifest := string(output)
 	doc := manifestDocumentForKindAndName(manifest, "DaemonSet", "fugue-fugue-mesh-recovery")
 	testkit.Requiref(t, doc != "", "rendered manifest missing mesh recovery daemonset:\n%s", manifest)
 	for _, want := range []string{
@@ -2218,12 +1809,7 @@ func TestMeshRecoveryDaemonSetCanBeEnabled(t *testing.T) {
 }
 
 func TestMeshRecoveryDaemonSetRequiresExplicitSecrets(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
+	chartDir := requireHelm(t)
 	cmd := exec.Command(
 		"helm",
 		"template",
@@ -2239,13 +1825,6 @@ func TestMeshRecoveryDaemonSetRequiresExplicitSecrets(t *testing.T) {
 }
 
 func TestAPIStaticDNSRecordsEnvRenders(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	valuesPath := t.TempDir() + "/values.yaml"
 	values := `
 api:
   dnsStaticRecordsJSON: '[{"name":"fugue.pro","type":"MX","values":["10 mail.fugue.pro"],"ttl":300,"record_kind":"protected","status":"active","record_generation":"dnsgen_test"}]'
@@ -2256,15 +1835,7 @@ dns:
     - ns1.dns.fugue.pro
     - ns2.dns.fugue.pro
 `
-	if err := os.WriteFile(valuesPath, []byte(values), 0o600); err != nil {
-		t.Fatalf("write values: %v", err)
-	}
-	cmd := exec.Command("helm", "template", "fugue", chartDir, "-f", valuesPath)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-
-	manifest := string(output)
+	manifest := helmTemplateValues(t, values)
 	doc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-api")
 	testkit.Requiref(t, doc != "", "rendered manifest missing api deployment:\n%s", manifest)
 	for _, want := range []string{
@@ -2286,18 +1857,7 @@ dns:
 }
 
 func TestNodeLocalDNSDefaultsDisabled(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	cmd := exec.Command("helm", "template", "fugue", chartDir)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-
-	manifest := string(output)
+	manifest := helmTemplate(t)
 	for _, kind := range []string{"DaemonSet", "PriorityClass"} {
 		if doc := manifestDocumentForKindAndName(manifest, kind, "fugue-fugue-node-local-dns"); doc != "" {
 			t.Fatalf("node-local DNS %s must require an explicit production opt-in:\n%s", kind, doc)
@@ -2306,25 +1866,13 @@ func TestNodeLocalDNSDefaultsDisabled(t *testing.T) {
 }
 
 func TestNodeLocalDNSShadowModeIsObservableWithoutInterceptingPodDNS(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	cmd := exec.Command(
-		"helm", "template", "fugue", chartDir,
+	manifest := helmTemplate(t,
 		"--set", "nodeLocalDNS.enabled=true",
 		"--set-string", "nodeLocalDNS.kubeDNSServiceIP=10.43.0.10",
 		"--set-string", `nodeLocalDNS.targetNodes[0]=vps-84c8f0a9`,
 		"--set-string", `nodeLocalDNS.targetNodes[1]=vps-d6d20fa1`,
 		"--set", "observability.metrics.enabled=true",
 	)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-
-	manifest := string(output)
 	name := "fugue-fugue-node-local-dns"
 	for _, resource := range []struct {
 		kind string
@@ -2443,24 +1991,12 @@ func TestNodeLocalDNSShadowModeIsObservableWithoutInterceptingPodDNS(t *testing.
 }
 
 func TestNodeLocalDNSIPTablesModeInterceptsTheExistingKubeDNSServiceIP(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	cmd := exec.Command(
-		"helm", "template", "fugue", chartDir,
+	manifest := helmTemplate(t,
 		"--set", "nodeLocalDNS.enabled=true",
 		"--set", "nodeLocalDNS.mode=iptables",
 		"--set-string", "nodeLocalDNS.kubeDNSServiceIP=10.44.0.10",
 		"--set-string", `nodeLocalDNS.targetNodes[0]=node-a`,
 	)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-
-	manifest := string(output)
 	config := manifestDocumentForKindAndName(manifest, "ConfigMap", "fugue-fugue-node-local-dns")
 	ipTablesStart := strings.Index(config, "  Corefile.iptables: |")
 	legacyStart := strings.Index(config, "  Corefile: |")
@@ -2484,25 +2020,13 @@ func TestNodeLocalDNSIPTablesModeInterceptsTheExistingKubeDNSServiceIP(t *testin
 }
 
 func TestNodeLocalDNSLegacyCorefileCanRemainIPTablesWhileNewPodsUseShadow(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	cmd := exec.Command(
-		"helm", "template", "fugue", chartDir,
+	manifest := helmTemplate(t,
 		"--set", "nodeLocalDNS.enabled=true",
 		"--set", "nodeLocalDNS.mode=shadow",
 		"--set", "nodeLocalDNS.legacyMode=iptables",
 		"--set-string", "nodeLocalDNS.kubeDNSServiceIP=10.44.0.10",
 		"--set-string", `nodeLocalDNS.targetNodes[0]=node-a`,
 	)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-
-	manifest := string(output)
 	config := manifestDocumentForKindAndName(manifest, "ConfigMap", "fugue-fugue-node-local-dns")
 	ipTablesStart := strings.Index(config, "  Corefile.iptables: |")
 	legacyStart := strings.Index(config, "  Corefile: |")
@@ -2525,14 +2049,7 @@ func TestNodeLocalDNSLegacyCorefileCanRemainIPTablesWhileNewPodsUseShadow(t *tes
 }
 
 func TestNodeLocalDNSSplitCohortsPreserveIPTablesWhileActiveUsesShadow(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	cmd := exec.Command(
-		"helm", "template", "fugue", chartDir,
+	manifest := helmTemplate(t,
 		"--set", "nodeLocalDNS.enabled=true",
 		"--set", "nodeLocalDNS.mode=shadow",
 		"--set", "nodeLocalDNS.legacyMode=iptables",
@@ -2543,11 +2060,6 @@ func TestNodeLocalDNSSplitCohortsPreserveIPTablesWhileActiveUsesShadow(t *testin
 		"--set-string", `nodeLocalDNS.nodeSelector.kubernetes\.io/hostname=`,
 		"--set", "observability.metrics.enabled=true",
 	)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-
-	manifest := string(output)
 	const preservedName = "fugue-fugue-node-local-dns"
 	const activeName = "fugue-fugue-node-local-dns-active"
 	preservedDaemonSet := manifestDocumentForKindAndName(manifest, "DaemonSet", preservedName)
@@ -2678,12 +2190,7 @@ func TestNodeLocalDNSSplitCohortsPreserveIPTablesWhileActiveUsesShadow(t *testin
 }
 
 func TestNodeLocalDNSSplitCohortNamesRemainDistinctForLongReleaseNames(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
+	chartDir := requireHelm(t)
 	releaseName := strings.Repeat("r", 53)
 	cmd := exec.Command(
 		"helm", "template", releaseName, chartDir,
@@ -2730,12 +2237,7 @@ func TestNodeLocalDNSSplitCohortNamesRemainDistinctForLongReleaseNames(t *testin
 }
 
 func TestNodeLocalDNSSplitCohortsRejectUnsafeMembershipAndStrategy(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
+	chartDir := requireHelm(t)
 	tests := []struct {
 		name string
 		args []string
@@ -2804,23 +2306,13 @@ func TestNodeLocalDNSSplitCohortsRejectUnsafeMembershipAndStrategy(t *testing.T)
 }
 
 func TestNodeLocalDNSRollingUpdateMustBeExplicit(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	cmd := exec.Command(
-		"helm", "template", "fugue", chartDir,
+	output := helmTemplate(t,
 		"--set", "nodeLocalDNS.enabled=true",
 		"--set-string", "nodeLocalDNS.kubeDNSServiceIP=10.43.0.10",
 		"--set-string", `nodeLocalDNS.targetNodes[0]=node-a`,
 		"--set", "nodeLocalDNS.updateStrategy.type=RollingUpdate",
 		"--set", "nodeLocalDNS.updateStrategy.maxUnavailable=1",
 	)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
 
 	daemonSet := manifestDocumentForKindAndName(string(output), "DaemonSet", "fugue-fugue-node-local-dns")
 	for _, want := range []string{"type: RollingUpdate", "rollingUpdate:", "maxUnavailable: 1"} {
@@ -2829,25 +2321,14 @@ func TestNodeLocalDNSRollingUpdateMustBeExplicit(t *testing.T) {
 }
 
 func TestNodeLocalDNSChecksumTracksOnlyTheSelectedCorefile(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
 	render := func(t *testing.T, mode string, serviceIP string) (string, string) {
 		t.Helper()
-		cmd := exec.Command(
-			"helm", "template", "fugue", chartDir,
+		manifest := helmTemplate(t,
 			"--set", "nodeLocalDNS.enabled=true",
 			"--set", "nodeLocalDNS.mode="+mode,
 			"--set-string", "nodeLocalDNS.kubeDNSServiceIP="+serviceIP,
 			"--set-string", `nodeLocalDNS.targetNodes[0]=node-a`,
 		)
-		cmd.Dir = chartDir
-		output, err := cmd.CombinedOutput()
-		testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-		manifest := string(output)
 		return manifestDocumentForKindAndName(manifest, "DaemonSet", "fugue-fugue-node-local-dns"),
 			manifestDocumentForKindAndName(manifest, "ConfigMap", "fugue-fugue-node-local-dns")
 	}
@@ -2879,12 +2360,7 @@ func TestNodeLocalDNSChecksumTracksOnlyTheSelectedCorefile(t *testing.T) {
 }
 
 func TestNodeLocalDNSRejectsUnsafeAddressingAndModes(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
+	chartDir := requireHelm(t)
 	missingTargets := exec.Command(
 		"helm", "template", "fugue", chartDir,
 		"--set", "nodeLocalDNS.enabled=true",
@@ -2973,13 +2449,6 @@ func TestNodeLocalDNSRejectsUnsafeAddressingAndModes(t *testing.T) {
 }
 
 func TestSingletonDependenciesDeclareIsolatedRolloutSemantics(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	valuesPath := t.TempDir() + "/values.yaml"
 	values := `
 headscale:
   enabled: true
@@ -2989,15 +2458,7 @@ sharedWorkspaceStorage:
   server:
     clusterIP: 10.43.253.99
 `
-	if err := os.WriteFile(valuesPath, []byte(values), 0o600); err != nil {
-		t.Fatalf("write values: %v", err)
-	}
-	cmd := exec.Command("helm", "template", "fugue", chartDir, "-f", valuesPath)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-
-	manifest := string(output)
+	manifest := helmTemplateValues(t, values)
 	for _, tc := range []struct {
 		name          string
 		rolloutMode   string
@@ -3090,9 +2551,7 @@ func manifestEnvBlock(manifest string, envName string) string {
 func copyChartWithPlatformComponentIdentityProbe(t *testing.T, sourceDir string) string {
 	t.Helper()
 	destinationDir := filepath.Join(t.TempDir(), "fugue")
-	if err := os.CopyFS(destinationDir, os.DirFS(sourceDir)); err != nil {
-		t.Fatalf("copy chart for component identity lifecycle test: %v", err)
-	}
+	testkit.NoErr(t, os.CopyFS(destinationDir, os.DirFS(sourceDir)), "copy chart for component identity lifecycle test")
 	const probeTemplate = `{{- $test := .Values.platformComponentIdentityResolutionTest -}}
 {{- $existingData := dict
   "FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY" ((default "" $test.existingSigningKey) | b64enc)
@@ -3114,9 +2573,7 @@ data:
   revokedKeyIDs: {{ index $resolved "revokedKeyIDs" | quote }}
 `
 	probePath := filepath.Join(destinationDir, "templates", "platform-component-identity-resolution-probe.yaml")
-	if err := os.WriteFile(probePath, []byte(probeTemplate), 0o600); err != nil {
-		t.Fatalf("write component identity lifecycle probe template: %v", err)
-	}
+	testkit.NoErr(t, os.WriteFile(probePath, []byte(probeTemplate), 0o600), "write component identity lifecycle probe template")
 	return destinationDir
 }
 
@@ -3156,27 +2613,12 @@ func manifestTolerationsBlock(doc string) string {
 }
 
 func TestControlPlanePostgresCNPGCanDriveAPI(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	cmd := exec.Command(
-		"helm",
-		"template",
-		"fugue",
-		chartDir,
+	manifest := helmTemplate(t,
 		"--set", "controlPlanePostgres.enabled=true",
 		"--set", "controlPlanePostgres.useForAPI=true",
 		"--set", "controlPlanePostgres.password=test-password",
 		"--set", "postgres.enabled=false",
 	)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-
-	manifest := string(output)
 	cluster := manifestDocumentForKindAndName(manifest, "Cluster", "fugue-fugue-control-plane-postgres")
 	testkit.Requiref(t, cluster != "", "rendered manifest missing control-plane CNPG cluster:\n%s", manifest)
 	for _, want := range []string{
@@ -3197,13 +2639,6 @@ func TestControlPlanePostgresCNPGCanDriveAPI(t *testing.T) {
 }
 
 func TestControlPlanePostgresBackupAndDrillsRender(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	valuesPath := filepath.Join(t.TempDir(), "values.yaml")
 	values := `
 controlPlanePostgres:
   enabled: true
@@ -3224,16 +2659,7 @@ platformFailureDrill:
   enabled: true
   target: random-ready-control-plane-node
 `
-	if err := os.WriteFile(valuesPath, []byte(values), 0o600); err != nil {
-		t.Fatalf("write temp values: %v", err)
-	}
-
-	cmd := exec.Command("helm", "template", "fugue", chartDir, "-f", valuesPath)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-
-	manifest := string(output)
+	manifest := helmTemplateValues(t, values)
 	cluster := manifestDocumentForKindAndName(manifest, "Cluster", "fugue-fugue-control-plane-postgres")
 	testkit.Requiref(t, cluster != "", "rendered manifest missing control-plane CNPG cluster:\n%s", manifest)
 	for _, want := range []string{
@@ -3262,18 +2688,7 @@ platformFailureDrill:
 }
 
 func TestControlPlaneRBACCoversDiagnosableWorkloads(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	cmd := exec.Command("helm", "template", "fugue", chartDir)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-
-	manifest := string(output)
+	manifest := helmTemplate(t)
 	for _, want := range []string{
 		`resources: ["deployments", "replicasets", "daemonsets", "statefulsets"]`,
 		`resources: ["networkpolicies"]`,
@@ -3283,18 +2698,7 @@ func TestControlPlaneRBACCoversDiagnosableWorkloads(t *testing.T) {
 }
 
 func TestCloudNativePGOperatorHasHAAndResources(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm not installed")
-	}
-
-	chartDir, err := os.Getwd()
-	testkit.NoErrf(t, err, "getwd: %v", err)
-	cmd := exec.Command("helm", "template", "fugue", chartDir)
-	cmd.Dir = chartDir
-	output, err := cmd.CombinedOutput()
-	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
-
-	manifest := string(output)
+	manifest := helmTemplate(t)
 	for _, want := range []string{
 		"name: fugue-cloudnative-pg",
 		"replicas: 2",

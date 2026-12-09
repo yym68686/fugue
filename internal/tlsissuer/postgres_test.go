@@ -204,9 +204,7 @@ VALUES ('tls_app','tls_tenant','tls_project','tls-app','{}','{}',clock_timestamp
 	challenge := model.DNSACMEChallenge{Zone: zone, Name: "_acme-challenge." + host, Value: strings.Repeat("a", 43),
 		TTL: 30, Owner: policy.IssuerID, CreatedBy: "tls-issuer", ExpiresAt: now.Add(10 * time.Minute)}
 	proof, err := replacement.PresentIssuerDNSChallenge(ctx, challenge, effect)
-	if err != nil || !strings.HasPrefix(proof.ID, "dnsacme_") {
-		t.Fatalf("present proof: %q, %v", proof.ID, err)
-	}
+	testkit.Requiref(t, !(err != nil || !strings.HasPrefix(proof.ID, "dnsacme_")), "present proof: %q, %v", proof.ID, err)
 	newer, err := replacement.PresentIssuerDNSChallenge(ctx, challenge, effect)
 	testkit.Requiref(t, !(err != nil || !newer.UpdatedAt.After(proof.UpdatedAt)), "refresh proof: %v", err)
 	if _, err := replacement.RemoveIssuerDNSChallenge(ctx, proof, effect); !errors.Is(err, tlsissuance.ErrLeaseLost) {

@@ -82,9 +82,7 @@ VALUES ($1, $2, $3, $4, $5, 'system', 'test-recovery', $6, now(), now(), now())`
 	s := &Service{Store: state, Config: config.ControllerConfig{KubectlApply: true}, Logger: log.New(io.Discard, "", 0)}
 	testkit.NoErr(t, s.recoverCompletedManagedDeploys(context.Background()))
 	current, err := state.GetOperation(operationID)
-	if err != nil || current.Status != model.OperationStatusRunning {
-		t.Fatalf("app read failure released an unknown mutation: status=%s err=%v", current.Status, err)
-	}
+	testkit.Requiref(t, !(err != nil || current.Status != model.OperationStatusRunning), "app read failure released an unknown mutation: status=%s err=%v", current.Status, err)
 }
 
 func TestPostgresImageMigrationExecutorPreservesDataAndRecoversLostPatch(t *testing.T) {

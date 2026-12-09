@@ -225,16 +225,12 @@ func TestListClusterNodesAggregatesContributedSharedPoolNodesForTenant(t *testin
 		ClusterNodes []model.ClusterNode `json:"cluster_nodes"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if len(response.ClusterNodes) != 1 {
-		t.Fatalf("expected one aggregated shared cluster node, got %#v", response.ClusterNodes)
-	}
+	testkit.Requiref(t, len(response.ClusterNodes) == 1, "expected one aggregated shared cluster node, got %#v", response.ClusterNodes)
 
 	node := response.ClusterNodes[0]
 	testkit.Requiref(t, node.Name == tenantSharedClusterNodeName, "expected aggregated shared node %q, got %q", tenantSharedClusterNodeName, node.Name)
 	testkit.Requiref(t, node.RuntimeID == tenantSharedRuntimeID, "expected aggregated node runtime id %q, got %q", tenantSharedRuntimeID, node.RuntimeID)
-	if len(node.Workloads) != 1 || node.Workloads[0].ID != app.ID {
-		t.Fatalf("expected aggregated shared node to include viewer app workload, got %#v", node.Workloads)
-	}
+	testkit.Requiref(t, !(len(node.Workloads) != 1 || node.Workloads[0].ID != app.ID), "expected aggregated shared node to include viewer app workload, got %#v", node.Workloads)
 }
 
 type roundTripFunc func(*http.Request) (*http.Response, error)

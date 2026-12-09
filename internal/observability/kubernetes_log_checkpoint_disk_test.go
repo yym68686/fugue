@@ -69,9 +69,7 @@ func TestLogCheckpointV2RetainsFullLegacyProgressWithCohortMetadata(t *testing.T
 		position.Boundary[logCheckpointKey(strconv.Itoa(i))] = 1
 	}
 	v1, err := json.Marshal(state)
-	if err != nil || len(v1) < logCheckpointLimit-100 || len(v1) > logCheckpointLimit {
-		t.Fatalf("invalid legacy-bound fixture: bytes=%d err=%v", len(v1), err)
-	}
+	testkit.Requiref(t, !(err != nil || len(v1) < logCheckpointLimit-100 || len(v1) > logCheckpointLimit), "invalid legacy-bound fixture: bytes=%d err=%v", len(v1), err)
 	c := logCheckpointCohort{
 		NodeName: binding.NodeName, NodeUID: binding.NodeUID,
 		PredecessorName: owner.name, PredecessorUID: binding.LeaseUID, ReceiverName: "node-receiver",
@@ -81,9 +79,7 @@ func TestLogCheckpointV2RetainsFullLegacyProgressWithCohortMetadata(t *testing.T
 	proposed, err := owner.stageCheckpointState(api.lease, binding.Pointer, state)
 	mustNoErr(t, err)
 	v2, err := owner.readDiskCheckpoint(proposed.Annotations[logCheckpointPointerAnnotation])
-	if err != nil || len(v2) <= logCheckpointLimit {
-		t.Fatalf("fixture did not exceed the legacy limit: bytes=%d err=%v", len(v2), err)
-	}
+	testkit.Requiref(t, !(err != nil || len(v2) <= logCheckpointLimit), "fixture did not exceed the legacy limit: bytes=%d err=%v", len(v2), err)
 	reloaded, err := decodeLogCheckpoint(string(v2))
 	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(state, reloaded)), "metadata cut into the exact progress: %v", err)
 	if _, err := decodeLogCheckpoint(string(v1) + strings.Repeat(" ", 100)); err == nil {
@@ -105,9 +101,7 @@ func TestLogCheckpointVolumeProbePreservesLiveFiles(t *testing.T) {
 	if files, err := os.ReadDir(dir); err != nil || len(files) != 1 {
 		t.Fatalf("probe left scratch state: %v %v", files, err)
 	}
-	if err := VerifyLogCheckpointDirectory(filepath.Join(dir, "unmounted")); err == nil {
-		t.Fatal("probe accepted a missing directory")
-	}
+	testkit.Require(t, VerifyLogCheckpointDirectory(filepath.Join(dir, "unmounted")) != nil, "probe accepted a missing directory")
 }
 
 func TestLogCheckpointCompatiblePredecessorRecoversFromActivatedSuccessor(t *testing.T) {
@@ -185,9 +179,7 @@ func TestLogCheckpointExternalizesWithoutLosingPriorProgress(t *testing.T) {
 	owner.client = rejectCheckpointCommit{api, func(l *coordinationv1.Lease) bool {
 		return l.Annotations[logCheckpointPointerAnnotation] != committed.Annotations[logCheckpointPointerAnnotation]
 	}}
-	if err := owner.save(ctx, restored, now.Add(2*time.Second), false); err == nil {
-		t.Fatal("expected CAS error after inactive-slot write")
-	}
+	testkit.Require(t, owner.save(ctx, restored, now.Add(2*time.Second), false) != nil, "expected CAS error after inactive-slot write")
 	successor := checkpointStore(t, api)
 	successor.directory = directory
 	got, ok, err := successor.acquire(ctx, now.Add(70*time.Second))
@@ -247,16 +239,12 @@ func TestLogCheckpointRestoreFencesWriterAndHandsExactProgressToLegacy(t *testin
 	mustNoErr(t, owner.save(ctx, state, now, false))
 	restore := checkpointStore(t, api)
 	restore.directory = owner.directory
-	if err := restore.restoreToLease(ctx, now.Add(time.Second)); err == nil {
-		t.Fatal("rollback while the collector owns the Lease must be refused")
-	}
+	testkit.Require(t, restore.restoreToLease(ctx, now.Add(time.Second)) != nil, "rollback while the collector owns the Lease must be refused")
 	later := now.Add(70 * time.Second)
 	restore.client = rejectCheckpointCommit{api, func(l *coordinationv1.Lease) bool {
 		return l.Annotations[logCheckpointPointerAnnotation] == ""
 	}}
-	if err := restore.restoreToLease(ctx, later); err == nil {
-		t.Fatal("a rejected rollback must be reported")
-	}
+	testkit.Require(t, restore.restoreToLease(ctx, later) != nil, "a rejected rollback must be reported")
 	live, _ := api.Get(ctx, restore.name, metav1.GetOptions{})
 	testkit.Require(t, live.Annotations[logCheckpointPointerAnnotation] != "", "a rejected rollback changed the committed format")
 	restore.client = api

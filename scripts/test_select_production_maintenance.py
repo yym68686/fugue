@@ -229,3 +229,21 @@ class SelectionTests(unittest.TestCase):
         self.request({**config(), 'snapshotUID': 'new-snapshot-uid'}, approval(config()))
         with self.assertRaisesRegex(ValueError, 'approval targets another snapshot'):
             plan.select(before, self.commit())
+
+    def test_go_test_files_do_not_select_production_maintenance_jobs(self):
+        self.write(plan.SSH_IDENTITY_MAINTENANCE, {'generation': 1})
+        self.write(plan.SSH_TRANSPORT_OPERATION, {'generation': 1})
+        before = self.commit()
+        for path in ('cmd/fugue-agent-edge-keyring/main_test.go',
+                     'cmd/fugue-ssh-identity-maintenance/main_test.go',
+                     'internal/sshmaintenance/plan_test.go',
+                     'cmd/fugue-ssh-probe/main_test.go'):
+            self.write(path, {'test': True})
+        after = self.commit()
+        self.assertEqual(plan.select(before, after), dict.fromkeys(self.outputs, False))
+        self.write('cmd/fugue-agent-edge-keyring/main.go', {'prod': True})
+        prod_after = self.commit()
+        self.assertEqual(
+            plan.select(after, prod_after),
+            {key: key in {'agent_edge_activation', 'agent_edge_trust'} for key in self.outputs},
+        )

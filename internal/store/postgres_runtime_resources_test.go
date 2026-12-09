@@ -66,9 +66,7 @@ func TestNormalizePostgresSpecResourcesRejectsInvalidRuntimeTarget(t *testing.T)
 			CPULimitMilliCores: 250,
 		},
 	}
-	if err := normalizePostgresSpecResources(spec); err == nil {
-		t.Fatal("expected runtime request above limit to fail closed")
-	}
+	testkit.Require(t, normalizePostgresSpecResources(spec) != nil, "expected runtime request above limit to fail closed")
 }
 
 func TestPostgresEffectiveResourcesUsesRuntimeTarget(t *testing.T) {

@@ -37,9 +37,7 @@ func TestPrivateObservationProvidersRejectMutationAndCleanUp(t *testing.T) {
 		resp.Body.Close()
 		testkit.Requiref(t, resp.StatusCode == row.want, "%s: %d", row.path, resp.StatusCode)
 	}
-	if err := startAt(ctx, "other", path, providers); err == nil {
-		t.Fatal("replaced an active socket")
-	}
+	testkit.Require(t, startAt(ctx, "other", path, providers) != nil, "replaced an active socket")
 	cancel()
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
@@ -53,8 +51,6 @@ func TestPrivateObservationProvidersRejectMutationAndCleanUp(t *testing.T) {
 
 func TestStartAtRejectsAmbiguousPathsWithoutFilesystemChanges(t *testing.T) {
 	for _, path := range []string{"", "relative.sock", "/tmp/../observation.sock", "/tmp//observation.sock"} {
-		if err := StartAt(context.Background(), "worker", path, map[string]Provider{"queue": func(context.Context) (any, error) { return nil, nil }}); err == nil {
-			t.Fatalf("accepted ambiguous socket path %q", path)
-		}
+		testkit.Requiref(t, StartAt(context.Background(), "worker", path, map[string]Provider{"queue": func(context.Context) (any, error) { return nil, nil }}) != nil, "accepted ambiguous socket path %q", path)
 	}
 }

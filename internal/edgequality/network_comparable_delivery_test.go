@@ -15,18 +15,14 @@ func TestComparableDeliveryUsesCompletedTransfersWithoutInventingRetransmissions
 		}
 	}
 	historical, err := Capture(snapshot)
-	if err != nil || historical.Result.Hypothesis != "hold" {
-		t.Fatal("historical V5 semantics changed", historical.Result, err)
-	}
+	testkit.Require(t, !(err != nil || historical.Result.Hypothesis != "hold"), "historical V5 semantics changed", historical.Result, err)
 	if _, err := Replay(historical); err != nil {
 		t.Fatal(err)
 	}
 	snapshot.Policy.Version = ComparableDeliveryPolicyVersion
 	result := evaluateTest(t, snapshot)
 	testkit.Require(t, !(result.Hypothesis != "switch" || result.ProposedEdgeID != "edge-b" || result.SustainedBuckets != snapshot.Policy.RequiredBuckets), "missing optional packet counters vetoed measured successful transfers", result)
-	if len(result.Comparisons) != 1 || len(result.Comparisons[0].ExcludedMetricCosts) != 1 || result.Comparisons[0].ExcludedMetricCosts[0] != "client_retransmission_rate" || result.Comparisons[0].ComparisonUncertaintyMS != snapshot.Policy.UnknownCostMS {
-		t.Fatal("comparison failed to explain its omitted metric and uncertainty", result.Comparisons)
-	}
+	testkit.Require(t, !(len(result.Comparisons) != 1 || len(result.Comparisons[0].ExcludedMetricCosts) != 1 || result.Comparisons[0].ExcludedMetricCosts[0] != "client_retransmission_rate" || result.Comparisons[0].ComparisonUncertaintyMS != snapshot.Policy.UnknownCostMS), "comparison failed to explain its omitted metric and uncertainty", result.Comparisons)
 	for index := range snapshot.Observations {
 		if snapshot.Observations[index].EdgeID == "edge-b" {
 			snapshot.Observations[index].DownloadBPS = nil

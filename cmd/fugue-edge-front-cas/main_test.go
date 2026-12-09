@@ -52,9 +52,7 @@ func TestRunPreparesPublicationWithoutActivatingTraffic(t *testing.T) {
 		}
 	}
 	guarded := append(append([]string{}, args...), "--require-publication-preparation")
-	if err := run(guarded, &bytes.Buffer{}, now); err == nil {
-		t.Fatal("guarded CLI activated without preparation")
-	}
+	testkit.Require(t, run(guarded, &bytes.Buffer{}, now) != nil, "guarded CLI activated without preparation")
 	var out bytes.Buffer
 	testkit.NoErr(t, run(append(append([]string{}, args...), "--prepare-publication"), &out, now))
 	var p edgegroupfront.PublicationPreparation

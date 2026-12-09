@@ -45,9 +45,7 @@ func readIdleTestResponse(t *testing.T, reader *bufio.Reader) string {
 	testkit.NoErr(t, err)
 	defer response.Body.Close()
 	body, err := io.ReadAll(response.Body)
-	if err != nil || response.StatusCode != http.StatusOK {
-		t.Fatalf("status=%d body=%q error=%v", response.StatusCode, body, err)
-	}
+	testkit.Requiref(t, !(err != nil || response.StatusCode != http.StatusOK), "status=%d body=%q error=%v", response.StatusCode, body, err)
 	return string(body)
 }
 

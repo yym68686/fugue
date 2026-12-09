@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestFailoverAppAllowsStatefulAppsWithConfiguredTarget(t *testing.T) {
@@ -64,7 +65,5 @@ func TestFailoverAppRejectsStatefulAppWithoutVolumeReplication(t *testing.T) {
 		"target_runtime_id": targetRuntime.ID,
 	})
 	mustStatus(t, recorder, http.StatusBadRequest)
-	if !strings.Contains(recorder.Body.String(), "volume_replication must be enabled") {
-		t.Fatalf("expected volume replication error, got %s", recorder.Body.String())
-	}
+	testkit.Requiref(t, strings.Contains(recorder.Body.String(), "volume_replication must be enabled"), "expected volume replication error, got %s", recorder.Body.String())
 }

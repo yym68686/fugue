@@ -68,9 +68,7 @@ func TestStaticEdgeAppCommandPreviewsAndAppliesWithIndependentJournals(t *testin
 							t.Errorf("%s %s: wrong expected revision: %v", role, req.Operation, req.ExpectedRevision)
 						}
 						journalRaw, err := os.ReadFile(filepath.Join(outDir, "operation.json"))
-						if err != nil || !bytes.Contains(journalRaw, []byte(req.RequestID)) {
-							t.Errorf("request was not durably recorded before sending: %s: %v", req.RequestID, err)
-						}
+						testkit.Checkf(t, !(err != nil || !bytes.Contains(journalRaw, []byte(req.RequestID))), "request was not durably recorded before sending: %s: %v", req.RequestID, err)
 						if req.Operation == "stage" {
 							testkit.Check(t, !(req.Bundle == nil || c.VerifyBundle(*req.Bundle, publicKey) != nil || req.Bundle.Generation != 3), "manager did not receive a signed next-generation bundle")
 							candidateDigest = req.Bundle.BundleDigest
@@ -205,9 +203,7 @@ func TestStaticEdgeAppRouteClonesHostOnlyRouteSet(t *testing.T) {
 	mustNoErr(t, err)
 	testkit.NoErr(t, staticEdgeAppAddEdgeRoute(config, server, "template.example.test", "new.example.test", "/"))
 	routes := server["routes"].([]any)
-	if len(routes) != 4 {
-		t.Fatalf("expected cloned route set, got %d routes", len(routes))
-	}
+	testkit.Requiref(t, len(routes) == 4, "expected cloned route set, got %d routes", len(routes))
 	for i := 0; i < 2; i++ {
 		if !routeHasStaticEdgeAppHostname(routes[i], "new.example.test") {
 			t.Fatalf("route %d was not cloned for new host: %#v", i, routes[i])
@@ -245,9 +241,7 @@ func TestStaticEdgeAppHTTPServersSelectsAllPublicRouteServers(t *testing.T) {
 	mustNoErr(t, err)
 	servers, err := staticEdgeAppHTTPServers(config, "", "template.example.test")
 	mustNoErr(t, err)
-	if len(servers) != 2 {
-		t.Fatalf("expected two public route servers, got %d", len(servers))
-	}
+	testkit.Requiref(t, len(servers) == 2, "expected two public route servers, got %d", len(servers))
 }
 
 func TestStaticEdgeAppTargetAndUpstreamValidation(t *testing.T) {
@@ -261,9 +255,7 @@ func TestStaticEdgeAppTargetAndUpstreamValidation(t *testing.T) {
 		t.Fatal("query string in path prefix was accepted")
 	}
 	for _, upstream := range []string{"https://service.example.test:443", "service.example.test", "service.example.test:0", "service.example.test:65536", "service.example.test:80/path"} {
-		if err := validateStaticEdgeAppUpstream(upstream); err == nil {
-			t.Fatalf("invalid upstream %q was accepted", upstream)
-		}
+		testkit.Requiref(t, validateStaticEdgeAppUpstream(upstream) != nil, "invalid upstream %q was accepted", upstream)
 	}
 	mustNoErr(t, validateStaticEdgeAppUpstream("app-123.ns.svc.cluster.local:8080"))
 }
@@ -273,14 +265,10 @@ func TestStaticEdgeAppBundleBaselineRequiresExactActiveDigest(t *testing.T) {
 	observed := c.Observed{ActiveGeneration: 3, ActiveDigest: "sha256:active"}
 	mustNoErr(t, matchStaticEdgeAppBaseline(bundle, observed))
 	observed.ActiveGeneration++
-	if err := matchStaticEdgeAppBaseline(bundle, observed); err == nil {
-		t.Fatal("stale bundle generation was accepted")
-	}
+	testkit.Require(t, matchStaticEdgeAppBaseline(bundle, observed) != nil, "stale bundle generation was accepted")
 	observed.ActiveGeneration = bundle.Generation
 	observed.ActiveDigest = "sha256:other"
-	if err := matchStaticEdgeAppBaseline(bundle, observed); err == nil {
-		t.Fatal("stale bundle digest was accepted")
-	}
+	testkit.Require(t, matchStaticEdgeAppBaseline(bundle, observed) != nil, "stale bundle digest was accepted")
 }
 
 func TestStaticEdgeAppCaddyConfigRoundTripPreservesJSONNumbers(t *testing.T) {

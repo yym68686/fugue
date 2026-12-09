@@ -85,9 +85,7 @@ func TestPreparePlatformReleaseSetConsumersBindsAllTrafficArtifacts(t *testing.T
 		Expected []model.PlatformExpectedConsumerSet `json:"expected_consumer_sets"`
 	}
 	mustDecodeJSON(t, prepared, &body)
-	if len(body.Expected) != 3 {
-		t.Fatalf("expected route, DNS and TLS sets, got %d", len(body.Expected))
-	}
+	testkit.Requiref(t, len(body.Expected) == 3, "expected route, DNS and TLS sets, got %d", len(body.Expected))
 	for _, set := range body.Expected {
 		testkit.Requiref(t, !(set.ReleaseSetID != result.ReleaseArtifact.ID || set.ArtifactReleaseID != released.Release.ID || set.ExpectedGeneration == ""), "unbound expected set: %+v", set)
 	}
@@ -169,9 +167,7 @@ func TestPlatformArtifactAPIReleaseConsumerAndFailureContracts(t *testing.T) {
 	consumers := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/artifacts/"+created.Artifact.ID+"/consumers", platformAdminKey, nil, http.StatusOK)
 	var consumerResponse model.PlatformArtifactConsumersResponse
 	mustDecodeJSON(t, consumers, &consumerResponse)
-	if len(consumerResponse.Consumers) != 1 || consumerResponse.Consumers[0].ConsumerID != "edge-worker-api-test" {
-		t.Fatalf("expected heartbeat consumer, got %+v", consumerResponse.Consumers)
-	}
+	testkit.Requiref(t, !(len(consumerResponse.Consumers) != 1 || consumerResponse.Consumers[0].ConsumerID != "edge-worker-api-test"), "expected heartbeat consumer, got %+v", consumerResponse.Consumers)
 	consumer := consumerResponse.Consumers[0]
 	testkit.Requiref(t, !(consumer.ReleaseSetID != "release-set-api-test" ||
 		consumer.ExpectedConsumerSetID != "expected-set-api-test" ||
@@ -193,9 +189,7 @@ func TestPlatformArtifactAPIReleaseConsumerAndFailureContracts(t *testing.T) {
 	contracts := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/failure-contracts", platformAdminKey, nil, http.StatusOK)
 	var contractList model.SubsystemFailureContractListResponse
 	mustDecodeJSON(t, contracts, &contractList)
-	if len(contractList.Contracts) < 16 {
-		t.Fatalf("expected critical subsystem contracts, got %d", len(contractList.Contracts))
-	}
+	testkit.Requiref(t, len(contractList.Contracts) >= 16, "expected critical subsystem contracts, got %d", len(contractList.Contracts))
 }
 
 func TestPlatformKernelBreakGlassRequiresExplicitScopeAndDualConfirmation(t *testing.T) {

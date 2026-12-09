@@ -88,9 +88,7 @@ func TestConsumerBindingReuseRetainsFreshTopologyTrustAndPublication(t *testing.
 		t.Fatal("successful read acquired a failure", err)
 	}
 	server.bundleRevokedKeyIDs = append(server.bundleRevokedKeyIDs, compiled.RouteArtifact.Provenance.KeyID)
-	if err := server.checkConsumerInputReadsWithLoader(context.Background(), claims, selected, sharedRead, true, fresh); err == nil {
-		t.Fatal("request body reuse bypassed signing-key revocation")
-	}
+	testkit.Require(t, server.checkConsumerInputReadsWithLoader(context.Background(), claims, selected, sharedRead, true, fresh) != nil, "request body reuse bypassed signing-key revocation")
 	server.bundleRevokedKeyIDs = nil
 	// Reusing projection work cannot retain a group removed by newer topology.
 	prepare(compiled, release, "edge-group-test-b")

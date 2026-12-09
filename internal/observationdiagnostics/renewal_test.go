@@ -103,13 +103,9 @@ func TestServerBundleGroupSharingRequiresDedicatedSetgidDirectory(t *testing.T) 
 	path := filepath.Join(directory, credentialBundle)
 	old, next := []byte("previous"), []byte("next")
 	testkit.NoErr(t, commitBundle(directory, old, false))
-	if err := commitBundle(directory, next, true); err == nil {
-		t.Fatal("shared a bundle without setgid inheritance")
-	}
+	testkit.Require(t, commitBundle(directory, next, true) != nil, "shared a bundle without setgid inheritance")
 	testkit.NoErr(t, os.Chmod(directory, os.ModeSetgid|0777))
-	if err := commitBundle(directory, next, true); err == nil {
-		t.Fatal("shared a bundle in a world-writable directory")
-	}
+	testkit.Require(t, commitBundle(directory, next, true) != nil, "shared a bundle in a world-writable directory")
 	if original, err := os.ReadFile(path); err != nil || !bytes.Equal(original, old) {
 		t.Fatal("refused writes must preserve the original bundle")
 	}
@@ -127,14 +123,10 @@ func TestServerBundleGroupSharingRequiresDedicatedSetgidDirectory(t *testing.T) 
 func TestPreparePrivateGroupBundleBelowKubeletVolumeRoot(t *testing.T) {
 	volume := t.TempDir()
 	directory := filepath.Join(volume, SharedServerBundleSubdir)
-	if err := prepareSharedBundleDirectory(directory); err == nil {
-		t.Fatal("accepted a volume without group inheritance")
-	}
+	testkit.Require(t, prepareSharedBundleDirectory(directory) != nil, "accepted a volume without group inheritance")
 	testkit.NoErr(t, os.Chmod(volume, os.ModeSetgid|0777))
 	testkit.NoErr(t, os.Symlink(t.TempDir(), directory))
-	if err := prepareSharedBundleDirectory(directory); err == nil {
-		t.Fatal("accepted a symlink as the private bundle directory")
-	}
+	testkit.Require(t, prepareSharedBundleDirectory(directory) != nil, "accepted a symlink as the private bundle directory")
 	testkit.NoErr(t, os.Remove(directory))
 	for i := 0; i < 2; i++ {
 		testkit.NoErr(t, prepareSharedBundleDirectory(directory))

@@ -103,9 +103,7 @@ func TestObservationCheckpointRestartLockAndCanceledWrite(t *testing.T) {
 	})
 	testkit.Require(t, !(!ok || err != nil), ok, err)
 	raw, err := b.ReadObservationCheckpoint(t.Context(), "scan")
-	if err != nil || string(raw) != `{"page":1}` {
-		t.Fatal(string(raw), err)
-	}
+	testkit.Require(t, !(err != nil || string(raw) != `{"page":1}`), string(raw), err)
 	ctx, cancel := context.WithCancel(t.Context())
 	_, err = b.UpdateObservationCheckpoint(ctx, "scan", func([]byte) ([]byte, error) { cancel(); return []byte(`{"page":2}`), nil })
 	testkit.Require(t, errors.Is(err, context.Canceled), err)

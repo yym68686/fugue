@@ -98,9 +98,7 @@ func TestNodeCRICollectorKeepsReceiptFrontierAcrossRotationWithoutAPILogRequests
 	check := func(expected string, at time.Time) {
 		t.Helper()
 		c.collectOnce(t.Context())
-		if len(pipeline.queue) != 1 || pipeline.kubernetesLogSelectedTargets.Load() != 1 {
-			t.Fatalf("unscoped discovery or unexpected deliveries: %d queued", len(pipeline.queue))
-		}
+		testkit.Requiref(t, !(len(pipeline.queue) != 1 || pipeline.kubernetesLogSelectedTargets.Load() != 1), "unscoped discovery or unexpected deliveries: %d queued", len(pipeline.queue))
 		record := <-pipeline.queue
 		var event Event
 		if err := json.Unmarshal(record.payload, &event); err != nil || event.Message != expected {

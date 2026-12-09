@@ -82,9 +82,7 @@ func TestScheduleHostJournaldPolicySkipsUnsupportedAndInvalidConfig(t *testing.T
 		HostJournaldMaxRetentionSec: "30day;rm",
 		HostJournaldSystemMaxUse:    "1G",
 	}}
-	if err := svc.scheduleHostJournaldPolicyReconciliation(context.Background()); err == nil {
-		t.Fatal("expected invalid journald policy to fail closed")
-	}
+	testkit.Require(t, svc.scheduleHostJournaldPolicyReconciliation(context.Background()) != nil, "expected invalid journald policy to fail closed")
 	svc.Config.HostJournaldMaxRetentionSec = "30day"
 	mustNoErr(t, svc.scheduleHostJournaldPolicyReconciliation(context.Background()))
 	tasks, err := stateStore.ListNodeUpdateTasks("", true, "", "")

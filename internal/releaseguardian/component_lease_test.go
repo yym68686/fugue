@@ -51,9 +51,7 @@ func TestNodeWorkerComponentLeaseExcludesAnAlreadyRunningGroupWriter(t *testing.
 	l, err = client.CoordinationV1().Leases(component.Namespace).Get(ctx, component.LeaseName, metav1.GetOptions{})
 	holder, _, _, parseErr := ReadComponentLease(l)
 	testkit.Requiref(t, !(err != nil || parseErr != nil || holder != "" || l.ResourceVersion != "25"), "legacy group release could not acquire the now-empty component Lease: %q %v %v", holder, err, parseErr)
-	if err := held.Release(ctx, now.Add(2*time.Second)); err == nil {
-		t.Fatal("a stale holder was allowed to release its prior Lease")
-	}
+	testkit.Require(t, held.Release(ctx, now.Add(2*time.Second)) != nil, "a stale holder was allowed to release its prior Lease")
 }
 
 func TestNodeWorkerComponentLeaseFailsClosedOnUnknownOwnership(t *testing.T) {

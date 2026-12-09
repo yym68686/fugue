@@ -129,9 +129,7 @@ func TestBodyBufferRecoveryAdmissionMatrix(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			body := []byte(`{"input":"` + strings.Repeat("x", tc.size-12) + `"}`)
-			if !json.Valid(body) || len(body) != tc.size {
-				t.Fatalf("invalid fixture: %d", len(body))
-			}
+			testkit.Requiref(t, !(!json.Valid(body) || len(body) != tc.size), "invalid fixture: %d", len(body))
 			var hits atomic.Int64
 			origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				hits.Add(1)
@@ -142,9 +140,7 @@ func TestBodyBufferRecoveryAdmissionMatrix(t *testing.T) {
 					return
 				}
 				got, err := io.ReadAll(r.Body)
-				if err != nil || sha256.Sum256(got) != sha256.Sum256(body) {
-					t.Errorf("origin body mismatch: len=%d err=%v", len(got), err)
-				}
+				testkit.Checkf(t, !(err != nil || sha256.Sum256(got) != sha256.Sum256(body)), "origin body mismatch: len=%d err=%v", len(got), err)
 				w.Header().Set("Content-Type", "text/event-stream")
 				fmt.Fprint(w, "data: ok\n\n")
 			}))

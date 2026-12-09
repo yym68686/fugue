@@ -82,9 +82,7 @@ func TestDNSAuthorityRecheckPreservesEveryPredicateAndShortCircuit(t *testing.T)
 				}
 				testkit.Require(t, !(mask == 0 && !reflect.DeepEqual(event, captureEvent{})), "successful recheck invented a rejection", event)
 				raw, err := json.Marshal(event)
-				if err != nil || strings.Contains(string(raw), "private-") {
-					t.Fatal("diagnostic retained private values", string(raw), err)
-				}
+				testkit.Require(t, !(err != nil || strings.Contains(string(raw), "private-")), "diagnostic retained private values", string(raw), err)
 			})
 		}
 	}

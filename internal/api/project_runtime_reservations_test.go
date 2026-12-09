@@ -52,9 +52,7 @@ func TestProjectRuntimeReservationRequiresRuntimeReserveScope(t *testing.T) {
 		RuntimeReservations []model.ProjectRuntimeReservation `json:"runtime_reservations"`
 	}
 	mustNoErr(t, json.Unmarshal(listRecorder.Body.Bytes(), &listResponse))
-	if len(listResponse.RuntimeReservations) != 1 || listResponse.RuntimeReservations[0].RuntimeID != runtimeObj.ID {
-		t.Fatalf("unexpected reservation list: %+v", listResponse.RuntimeReservations)
-	}
+	testkit.Requiref(t, !(len(listResponse.RuntimeReservations) != 1 || listResponse.RuntimeReservations[0].RuntimeID != runtimeObj.ID), "unexpected reservation list: %+v", listResponse.RuntimeReservations)
 
 	deleteReq := httptest.NewRequest(http.MethodDelete, "/v1/projects/"+project.ID+"/runtime-reservations/"+runtimeObj.ID, nil)
 	deleteReq.Header.Set("Authorization", "Bearer "+runtimeReserver)

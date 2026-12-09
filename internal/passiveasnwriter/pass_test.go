@@ -118,9 +118,7 @@ func TestRunPassCommitsClosedSamplesAndCarriesOnlyCurrentDNSIdentity(t *testing.
 		},
 	}
 	writer := passTestCommitter(func(_ context.Context, when time.Time, edges []string, samples []model.EdgeNetworkSample, transition func([]byte, evidence.ClosedWindows) ([]byte, error)) (bool, error) {
-		if !when.Equal(at) || !reflect.DeepEqual(edges, []string{"edge-a", "edge-b"}) || !reflect.DeepEqual(samples, []model.EdgeNetworkSample{closed}) {
-			t.Fatalf("wrong pass source: at=%v edges=%v sample count=%d", when, edges, len(samples))
-		}
+		testkit.Requiref(t, !(!when.Equal(at) || !reflect.DeepEqual(edges, []string{"edge-a", "edge-b"}) || !reflect.DeepEqual(samples, []model.EdgeNetworkSample{closed})), "wrong pass source: at=%v edges=%v sample count=%d", when, edges, len(samples))
 		windows := evidence.ClosedWindows{CurrentEnd: cutoff, PriorEnd: cutoff.Add(-edgequality.PassiveASNWindow), Current: samples}
 		raw, err := transition(previous, windows)
 		if err != nil {
@@ -131,10 +129,8 @@ func TestRunPassCommitsClosedSamplesAndCarriesOnlyCurrentDNSIdentity(t *testing.
 			return false, err
 		}
 		testkit.Requiref(t, reflect.DeepEqual(next.ExplorationHolds, []edgequality.PassiveEndpoint{{EdgeID: "edge-b", GroupID: "group-edge-b", Address: "192.0.2.2"}}), "wrong exploration holds: %v", next.ExplorationHolds)
-		if len(next.DNSProofs) != 2 || !next.DNSProofs["dns-a"].Verified || !next.DNSProofs["dns-a"].WireVerified ||
-			next.DNSProofs["dns-b"].Process != "new" || next.DNSProofs["dns-b"].Verified || next.DNSProofs["dns-b"].WireVerified {
-			t.Fatalf("DNS proof leaked across a process change or read failure: %+v", next.DNSProofs)
-		}
+		testkit.Requiref(t, !(len(next.DNSProofs) != 2 || !next.DNSProofs["dns-a"].Verified || !next.DNSProofs["dns-a"].WireVerified ||
+			next.DNSProofs["dns-b"].Process != "new" || next.DNSProofs["dns-b"].Verified || next.DNSProofs["dns-b"].WireVerified), "DNS proof leaked across a process change or read failure: %+v", next.DNSProofs)
 		return true, nil
 	})
 	if got, err := RunPass(t.Context(), at, inputs, backends, writer, nil); got != PassCommitted || err != nil {

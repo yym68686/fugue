@@ -109,9 +109,7 @@ func TestOrderedProjectionRejectsEmptyAuthorizedOrderAtomically(t *testing.T) {
 	strategy.ECSEnabled, strategy.ExplorationPercent = false, 0
 	strategy.OrderedProjection = &platformconfig.DNSOrderedProjection{DefaultOrder: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-foreign"}}}
 	before, _ := json.Marshal(projection)
-	if err := projectOrderedDNSQueries(&projection, strategy, nodes, now); err == nil {
-		t.Fatal("unknown endpoint authorized")
-	}
+	testkit.Require(t, projectOrderedDNSQueries(&projection, strategy, nodes, now) != nil, "unknown endpoint authorized")
 	after, _ := json.Marshal(projection)
 	testkit.Require(t, string(before) == string(after), "failure mutated projection")
 }

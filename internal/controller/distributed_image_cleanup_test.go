@@ -168,9 +168,7 @@ func scheduleDistributedImagePruneTestPayload(t *testing.T, pruneEnabled bool) m
 	mustNoErr(t, svc.scheduleDistributedImagePrune(context.Background(), image))
 	tasks, err := stateStore.ListNodeUpdateTasks(image.TenantID, false, "", model.NodeUpdateTaskStatusPending)
 	mustNoErr(t, err)
-	if len(tasks) != 1 {
-		t.Fatalf("tasks = %d, want 1: %+v", len(tasks), tasks)
-	}
+	testkit.Requiref(t, len(tasks) == 1, "tasks = %d, want 1: %+v", len(tasks), tasks)
 	if tasks[0].Type != model.NodeUpdateTaskTypePruneImageCache {
 		t.Fatalf("task type = %q", tasks[0].Type)
 	}
@@ -299,7 +297,5 @@ func TestDistributedImageRetentionSweepReplaysDeletedAppCleanup(t *testing.T) {
 	testkit.Requiref(t, len(pins) == 0, "deleted-app replay must remove obsolete pins: %+v", pins)
 	deletedApps, err := stateStore.ListDeletedAppsMetadata("", true)
 	mustNoErr(t, err)
-	if len(deletedApps) != 1 || deletedApps[0].ID != app.ID {
-		t.Fatalf("deleted app metadata = %+v, want only %s", deletedApps, app.ID)
-	}
+	testkit.Requiref(t, !(len(deletedApps) != 1 || deletedApps[0].ID != app.ID), "deleted app metadata = %+v, want only %s", deletedApps, app.ID)
 }

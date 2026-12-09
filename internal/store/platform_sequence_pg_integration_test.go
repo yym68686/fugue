@@ -78,22 +78,16 @@ func TestPlatformSequencePostgresPreservesRecoveryAndRollback(t *testing.T) {
 			mustNoErr(t, err)
 			got, err := pgNextPlatformArtifactGenerationSequence(ctx, tx, "route", tc.name, time.Now())
 			_ = tx.Rollback()
-			if err != nil || got != tc.want {
-				t.Fatalf("reservation: got=%d want=%d err=%v", got, tc.want, err)
-			}
+			testkit.Requiref(t, !(err != nil || got != tc.want), "reservation: got=%d want=%d err=%v", got, tc.want, err)
 			got, err = pgNextPlatformArtifactGenerationSequence(ctx, db, "route", tc.name, time.Now())
-			if err != nil || got != tc.want {
-				t.Fatalf("rolled-back reservation persisted: got=%d want=%d err=%v", got, tc.want, err)
-			}
+			testkit.Requiref(t, !(err != nil || got != tc.want), "rolled-back reservation persisted: got=%d want=%d err=%v", got, tc.want, err)
 			cancelled, stop := context.WithCancel(ctx)
 			stop()
 			if _, err := pgNextPlatformArtifactGenerationSequence(cancelled, db, "route", tc.name, time.Now()); err == nil {
 				t.Fatal("cancelled allocation succeeded")
 			}
 			got, err = pgNextPlatformArtifactGenerationSequence(ctx, db, "route", tc.name, time.Now())
-			if err != nil || got != tc.want+1 {
-				t.Fatalf("next allocation: got=%d want=%d err=%v", got, tc.want+1, err)
-			}
+			testkit.Requiref(t, !(err != nil || got != tc.want+1), "next allocation: got=%d want=%d err=%v", got, tc.want+1, err)
 		})
 	}
 }
@@ -204,9 +198,7 @@ func TestPlatformSequencePostgresBoundsHistoryAndSerializesWriters(t *testing.T)
 		backends[result.backend] = true
 	}
 	sort.Slice(sequences, func(i, j int) bool { return sequences[i] < sequences[j] })
-	if len(backends) != 8 {
-		t.Fatalf("wanted eight actual concurrent backends, got %d", len(backends))
-	}
+	testkit.Requiref(t, len(backends) == 8, "wanted eight actual concurrent backends, got %d", len(backends))
 	for i, sequence := range sequences {
 		testkit.Requiref(t, sequence == int64(100002+i), "concurrent allocations lost order or uniqueness: %v", sequences)
 	}

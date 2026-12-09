@@ -31,9 +31,7 @@ func TestSummarizePreservesEvidenceAndConfigurationWhileBoundingExport(t *testin
 	testkit.NoErr(t, err)
 	testkit.Require(t, !(summary.Schema != runtimePreviewSummarySchema || summary.FullSnapshotDigest != wantDigest || summary.OmittedPhysicalEvidenceCount != 36 || summary.OmittedPhysicalEvidenceBytes != 36*int64(len(raw)) || summary.OmittedPhysicalEvidenceBytes < 128<<20), "incorrect omission accounting", summary)
 	encoded, err := json.Marshal(result)
-	if err != nil || len(encoded) > 32<<10 {
-		t.Fatal("raw evidence expanded summary response", len(encoded), err)
-	}
+	testkit.Require(t, !(err != nil || len(encoded) > 32<<10), "raw evidence expanded summary response", len(encoded), err)
 	testkit.Require(t, !(!reflect.DeepEqual(original.Facts, result.Facts) || !reflect.DeepEqual(original.CapturedAt, result.CapturedAt)), "summary changed capture time or authorization facts")
 	for i, fact := range original.DNSSelections {
 		restored := result.DNSSelections[i]

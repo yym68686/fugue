@@ -131,9 +131,7 @@ func TestMonitoringReadsOnlyAppIdentityPostgres(t *testing.T) {
 	assertIdentityRead(began)
 	for _, app := range apps {
 		samples, err := state.ListResourceUsageSamples(app.TenantID, rightSizingSampleTargetKindAppV1, app.ID, began.Add(-time.Second))
-		if err != nil || len(samples) != 1 {
-			t.Fatal("tenant workload sample missing", len(samples), err)
-		}
+		testkit.Require(t, !(err != nil || len(samples) != 1), "tenant workload sample missing", len(samples), err)
 		s := samples[0]
 		testkit.Requiref(t, !(s.TargetID != app.ID || s.TargetName != app.Name || s.ProjectID != app.ProjectID || s.CPUMilliCores == nil || *s.CPUMilliCores != 180 || s.MemoryBytes == nil || *s.MemoryBytes != 320*1024*1024), "identity projection changed resource attribution:%+v", s)
 		full, err := state.GetApp(app.ID)

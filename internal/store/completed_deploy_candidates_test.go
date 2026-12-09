@@ -55,7 +55,5 @@ func TestCompletedDeployCandidatesPageThroughEqualCompletionTimes(t *testing.T) 
 		last := page[len(page)-1]
 		cursor = &CompletedDeployCursor{CompletedAt: *last.CompletedAt, ID: last.ID}
 	}
-	if len(seen) != count {
-		t.Fatalf("read %d of %d candidates", len(seen), count)
-	}
+	testkit.Requiref(t, len(seen) == count, "read %d of %d candidates", len(seen), count)
 }

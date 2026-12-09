@@ -170,7 +170,5 @@ func TestStaleDeployGuardFindsMatchingCandidateBeyondFirstPage(t *testing.T) {
 	}
 	svc := &Service{Store: st}
 	got, found, err := svc.completedDeployAfterOperationMatchingCurrentApp(context.Background(), stale, current)
-	if err != nil || !found || got.ID != matched.ID {
-		t.Fatalf("found=%v id=%s err=%v", found, got.ID, err)
-	}
+	testkit.Requiref(t, !(err != nil || !found || got.ID != matched.ID), "found=%v id=%s err=%v", found, got.ID, err)
 }

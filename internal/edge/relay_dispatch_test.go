@@ -125,11 +125,9 @@ func testOriginRelayFirstDispatch(t *testing.T, direct bool) {
 	source := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := count.Add(1)
 		raw, err := io.ReadAll(r.Body)
-		if err != nil || string(raw) != "payload" || r.URL.Path != path || r.URL.RawQuery != "z=1&a=x%20y" ||
+		testkit.Checkf(t, !(err != nil || string(raw) != "payload" || r.URL.Path != path || r.URL.RawQuery != "z=1&a=x%20y" ||
 			r.Header.Get("Authorization") != "Bearer test" || r.Header.Get("X-Forwarded-For") != "203.0.113.11" ||
-			r.Header.Get(relayPermitHeader) != "" || r.Header.Get("X-Fugue-Release-Id") != "release-test" {
-			t.Errorf("dispatch %d changed request: %v path=%q query=%q", n, err, r.URL.Path, r.URL.RawQuery)
-		}
+			r.Header.Get(relayPermitHeader) != "" || r.Header.Get("X-Fugue-Release-Id") != "release-test"), "dispatch %d changed request: %v path=%q query=%q", n, err, r.URL.Path, r.URL.RawQuery)
 		if drop.Load() {
 			panic(http.ErrAbortHandler)
 		}

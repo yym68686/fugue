@@ -94,12 +94,8 @@ func TestAppWithResolvedLaunchOverridePrefersManagedRegistryRef(t *testing.T) {
 
 	resolved := svc.appWithResolvedLaunchOverride(context.Background(), app)
 	testkit.Requiref(t, !(len(inspected) != 1 || inspected[0] != pushRef), "expected managed registry ref to be inspected first, got %#v", inspected)
-	if len(resolved.Spec.Command) != 1 || resolved.Spec.Command[0] != "/cnb/lifecycle/launcher" {
-		t.Fatalf("expected launcher command, got %#v", resolved.Spec.Command)
-	}
-	if len(resolved.Spec.Args) != 3 || resolved.Spec.Args[0] != "sh" || resolved.Spec.Args[1] != "-lc" || resolved.Spec.Args[2] != "python app.py" {
-		t.Fatalf("unexpected launcher args: %#v", resolved.Spec.Args)
-	}
+	testkit.Requiref(t, !(len(resolved.Spec.Command) != 1 || resolved.Spec.Command[0] != "/cnb/lifecycle/launcher"), "expected launcher command, got %#v", resolved.Spec.Command)
+	testkit.Requiref(t, !(len(resolved.Spec.Args) != 3 || resolved.Spec.Args[0] != "sh" || resolved.Spec.Args[1] != "-lc" || resolved.Spec.Args[2] != "python app.py"), "unexpected launcher args: %#v", resolved.Spec.Args)
 }
 
 func TestAppWithResolvedLaunchOverrideFallsBackToExternalRuntimeRef(t *testing.T) {
@@ -142,9 +138,7 @@ func TestAppWithResolvedLaunchOverrideFallsBackToExternalRuntimeRef(t *testing.T
 
 	resolved := svc.appWithResolvedLaunchOverride(context.Background(), app)
 	testkit.Requiref(t, !(len(inspected) != 2 || inspected[0] != sourceRef || inspected[1] != runtimeRef), "expected managed ref fallback order, got %#v", inspected)
-	if len(resolved.Spec.Command) != 1 || resolved.Spec.Command[0] != "/cnb/lifecycle/launcher" {
-		t.Fatalf("expected launcher command after fallback, got %#v", resolved.Spec.Command)
-	}
+	testkit.Requiref(t, !(len(resolved.Spec.Command) != 1 || resolved.Spec.Command[0] != "/cnb/lifecycle/launcher"), "expected launcher command after fallback, got %#v", resolved.Spec.Command)
 }
 
 func TestAppWithResolvedLaunchOverrideSkipsPullBaseRuntimeFallback(t *testing.T) {
@@ -180,9 +174,7 @@ func TestAppWithResolvedLaunchOverrideSkipsPullBaseRuntimeFallback(t *testing.T)
 
 	resolved := svc.appWithResolvedLaunchOverride(context.Background(), app)
 	testkit.Requiref(t, !(len(inspected) != 1 || inspected[0] != pushRef), "expected only managed registry ref to be inspected, got %#v", inspected)
-	if len(resolved.Spec.Command) != 3 || resolved.Spec.Command[0] != "sh" {
-		t.Fatalf("expected command to remain unchanged, got %#v", resolved.Spec.Command)
-	}
+	testkit.Requiref(t, !(len(resolved.Spec.Command) != 3 || resolved.Spec.Command[0] != "sh"), "expected command to remain unchanged, got %#v", resolved.Spec.Command)
 }
 
 func TestAppWithResolvedLaunchOverrideUsesBuildpacksFallbackWhenInspectionFails(t *testing.T) {
@@ -205,12 +197,8 @@ func TestAppWithResolvedLaunchOverrideUsesBuildpacksFallbackWhenInspectionFails(
 	}
 
 	resolved := svc.appWithResolvedLaunchOverride(context.Background(), app)
-	if len(resolved.Spec.Command) != 1 || resolved.Spec.Command[0] != defaultCNBLauncherPath {
-		t.Fatalf("expected buildpacks fallback launcher command, got %#v", resolved.Spec.Command)
-	}
-	if len(resolved.Spec.Args) != 3 || resolved.Spec.Args[0] != "sh" || resolved.Spec.Args[1] != "-lc" || resolved.Spec.Args[2] != "node server.js" {
-		t.Fatalf("unexpected buildpacks fallback launcher args: %#v", resolved.Spec.Args)
-	}
+	testkit.Requiref(t, !(len(resolved.Spec.Command) != 1 || resolved.Spec.Command[0] != defaultCNBLauncherPath), "expected buildpacks fallback launcher command, got %#v", resolved.Spec.Command)
+	testkit.Requiref(t, !(len(resolved.Spec.Args) != 3 || resolved.Spec.Args[0] != "sh" || resolved.Spec.Args[1] != "-lc" || resolved.Spec.Args[2] != "node server.js"), "unexpected buildpacks fallback launcher args: %#v", resolved.Spec.Args)
 }
 
 func TestAppWithResolvedLaunchOverrideUsesBuildpacksFallbackWhenEntrypointIsNotProcess(t *testing.T) {
@@ -237,9 +225,7 @@ func TestAppWithResolvedLaunchOverrideUsesBuildpacksFallbackWhenEntrypointIsNotP
 	}
 
 	resolved := svc.appWithResolvedLaunchOverride(context.Background(), app)
-	if len(resolved.Spec.Command) != 1 || resolved.Spec.Command[0] != defaultCNBLauncherPath {
-		t.Fatalf("expected buildpacks fallback launcher command, got %#v", resolved.Spec.Command)
-	}
+	testkit.Requiref(t, !(len(resolved.Spec.Command) != 1 || resolved.Spec.Command[0] != defaultCNBLauncherPath), "expected buildpacks fallback launcher command, got %#v", resolved.Spec.Command)
 }
 
 func TestAppWithResolvedLaunchOverrideDoesNotUseFallbackForDockerImageSource(t *testing.T) {
@@ -261,12 +247,8 @@ func TestAppWithResolvedLaunchOverrideDoesNotUseFallbackForDockerImageSource(t *
 	}
 
 	resolved := svc.appWithResolvedLaunchOverride(context.Background(), app)
-	if len(resolved.Spec.Command) != 3 || resolved.Spec.Command[0] != "sh" || resolved.Spec.Command[2] != "node server.js" {
-		t.Fatalf("expected docker image source command to remain unchanged, got %#v", resolved.Spec.Command)
-	}
-	if len(resolved.Spec.Args) != 0 {
-		t.Fatalf("expected docker image source args to remain empty, got %#v", resolved.Spec.Args)
-	}
+	testkit.Requiref(t, !(len(resolved.Spec.Command) != 3 || resolved.Spec.Command[0] != "sh" || resolved.Spec.Command[2] != "node server.js"), "expected docker image source command to remain unchanged, got %#v", resolved.Spec.Command)
+	testkit.Requiref(t, len(resolved.Spec.Args) == 0, "expected docker image source args to remain empty, got %#v", resolved.Spec.Args)
 }
 
 func TestLaunchOverrideUsesDistributedCacheWithoutLogicalDNSFallback(t *testing.T) {
@@ -290,9 +272,7 @@ func TestLaunchOverrideUsesDistributedCacheWithoutLogicalDNSFallback(t *testing.
 			}
 			svc := &Service{Store: state, Config: config.ControllerConfig{ImageStoreMode: tc.mode}, registryPushBase: "logical.example:5000", registryPullBase: "logical.example:5000"}
 			got := svc.launchOverrideInspectionImageRefs(app)
-			if len(got) != len(tc.want) {
-				t.Fatalf("refs=%v want=%v", got, tc.want)
-			}
+			testkit.Requiref(t, len(got) == len(tc.want), "refs=%v want=%v", got, tc.want)
 			for i := range got {
 				testkit.Requiref(t, got[i] == tc.want[i], "refs=%v want=%v", got, tc.want)
 			}

@@ -73,17 +73,13 @@ func TestProvisionPreservesImmutableTrust(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.Authorities[0].UID = string(replaced.UID)
-	if err := provision(ctx, f.CoreV1(), d, now, true); err == nil {
-		t.Fatal("a replacement Service reused an existing trust generation")
-	}
+	testkit.Require(t, provision(ctx, f.CoreV1(), d, now, true) != nil, "a replacement Service reused an existing trust generation")
 	if _, err := f.CoreV1().Services(namespace).Update(ctx, svc, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	d.Authorities[0].UID = string(svc.UID)
 	testkit.NoErr(t, f.CoreV1().Secrets(namespace).Delete(ctx, name, metav1.DeleteOptions{}))
-	if err := provision(ctx, f.CoreV1(), d, now, true); err == nil {
-		t.Fatal("replacement TLS key allowed beneath published trust")
-	}
+	testkit.Require(t, provision(ctx, f.CoreV1(), d, now, true) != nil, "replacement TLS key allowed beneath published trust")
 	if _, err := f.CoreV1().Secrets(namespace).Get(ctx, name, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Fatal("a different TLS key was written under the same generation")
 	}
@@ -97,7 +93,5 @@ func TestProvisionPreservesImmutableTrust(t *testing.T) {
 	if _, err := f.CoreV1().ConfigMaps(namespace).Update(ctx, cm, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := provision(ctx, f.CoreV1(), d, now, true); err == nil {
-		t.Fatal("inconsistent generation accepted")
-	}
+	testkit.Require(t, provision(ctx, f.CoreV1(), d, now, true) != nil, "inconsistent generation accepted")
 }

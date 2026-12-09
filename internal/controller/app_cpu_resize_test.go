@@ -269,9 +269,7 @@ func testAppRequestResizeExecutor(t *testing.T, dimension string) {
 				if limit {
 					testkit.Requiref(t, !(!errors.Is(err, errAppRequestResizeAborted) || patches != 1 || pod.Spec.Containers[0].Resources.Limits["memory"] != "384Mi"), "interrupted limit resize lowered the limit or reported success: %d %v", patches, err)
 					journal, recorded, err := svc.loadAppRequestResizeJournal(op)
-					if err != nil || !recorded || journal.AbortReason == "" {
-						t.Fatalf("abort not retained across operation recovery: %t %v %v", recorded, journal.AbortReason, err)
-					}
+					testkit.Requiref(t, !(err != nil || !recorded || journal.AbortReason == ""), "abort not retained across operation recovery: %t %v %v", recorded, journal.AbortReason, err)
 					return
 				}
 				testkit.Require(t, errors.Is(err, errAppRequestResizeUnsettled), "compensation finalized before actual resource verification", err)

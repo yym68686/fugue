@@ -64,9 +64,7 @@ func TestOperationLifecyclesPostgresIgnoresLargeTerminalPayloads(t *testing.T) {
 	activeElapsed := time.Since(started)
 	started = time.Now()
 	all, err := s.ListOperationLifecycles()
-	if err != nil || len(all) != 30001 {
-		t.Fatalf("retention history truncated: %d %v", len(all), err)
-	}
+	testkit.Requiref(t, !(err != nil || len(all) != 30001), "retention history truncated: %d %v", len(all), err)
 	allElapsed := time.Since(started)
 	testkit.Require(t, reflect.DeepEqual(all[0], active[0]), "old active lifecycle changed between projections")
 	encoded, err := json.Marshal(all)

@@ -45,9 +45,7 @@ func TestOwnedPostgresSpecSelection(t *testing.T) {
 				}
 				return
 			}
-			if got == nil || got.Database != tt.want || got.RuntimeID != "runtime-1" {
-				t.Fatalf("got %#v; want %q on runtime-1", got, tt.want)
-			}
+			testkit.Requiref(t, !(got == nil || got.Database != tt.want || got.RuntimeID != "runtime-1"), "got %#v; want %q on runtime-1", got, tt.want)
 		})
 	}
 }

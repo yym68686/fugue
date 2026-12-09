@@ -90,9 +90,7 @@ func TestHostedChoicesFenceOnlyOneHostAndCanWithdrawPartialForward(t *testing.T)
 	mustSelect := func(c hostedSelectionCommand) hostedSelectionHead {
 		t.Helper()
 		h, e := selectPhase(c)
-		if e != nil || h.Fence != c.Fence+1 || h.Phase != c.Claim.Phase {
-			t.Fatalf("select %s: %v %+v", c.Claim.Phase, e, h)
-		}
+		testkit.Requiref(t, !(e != nil || h.Fence != c.Fence+1 || h.Phase != c.Claim.Phase), "select %s: %v %+v", c.Claim.Phase, e, h)
 		return h
 	}
 	reject := func(c hostedSelectionCommand) {
@@ -267,9 +265,7 @@ func TestHostedChoicesFenceOnlyOneHostAndCanWithdrawPartialForward(t *testing.T)
 		list(c.Claim.Host)
 	}
 	first, e := pgHostedHintPage(t.Context(), db, "member", a1, "")
-	if e != nil || len(first.Selections) != 32 || first.Next != "p29.example.test" || first.Selections[0].Decision != awh.Decision || first.Selections[1].Decision != bh.Decision {
-		t.Fatal("wrong recipient page or stale hint", e, first.Next)
-	}
+	testkit.Require(t, !(e != nil || len(first.Selections) != 32 || first.Next != "p29.example.test" || first.Selections[0].Decision != awh.Decision || first.Selections[1].Decision != bh.Decision), "wrong recipient page or stale hint", e, first.Next)
 	tail, e := pgHostedHintPage(t.Context(), db, "member", a1, first.Next)
 	testkit.Require(t, !(e != nil || tail.Next != "" || len(tail.Selections) != 1 || tail.Selections[0].Host != "p30.example.test"), "keyset lost terminal host", e)
 	for _, key := range []struct{ member, kind, set, child string }{{"other", "route", "set", "child"}, {"member", "tls", "set", "child"}, {"member", "route", "new-set", "child"}, {"member", "route", "set", "new-child"}} {

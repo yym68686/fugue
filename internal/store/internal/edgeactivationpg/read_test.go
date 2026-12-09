@@ -79,9 +79,7 @@ func TestEdgeReadinessBodiesBoundColdBatchAndSurviveEviction(t *testing.T) {
 	}
 	reader := NewReader(1024, 1)
 	got, err := reader.ReadInstances(t.Context(), db)
-	if err != nil || len(got) != 129 {
-		t.Fatal("cold batching lost members", len(got), err)
-	}
+	testkit.Require(t, !(err != nil || len(got) != 129), "cold batching lost members", len(got), err)
 	for i, v := range got {
 		testkit.Require(t, !(v.InstanceUID != fmt.Sprintf("pod-%03d", i) || v.Node.TLSLastMessage != fmt.Sprint(i)), "body eviction changed caller result")
 	}

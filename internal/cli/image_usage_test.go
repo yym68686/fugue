@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -38,8 +39,6 @@ func TestRunProjectImageUsagePrintsMeasurementReasons(t *testing.T) {
 		"measurement_status=partial",
 		"measurement_reasons=digest_conflict,missing_blob_size_evidence",
 	} {
-		if !strings.Contains(stdout.String(), want) {
-			t.Fatalf("expected output to contain %q, got %q", want, stdout.String())
-		}
+		testkit.Requiref(t, strings.Contains(stdout.String(), want), "expected output to contain %q, got %q", want, stdout.String())
 	}
 }

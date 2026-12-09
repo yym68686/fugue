@@ -605,9 +605,7 @@ func TestSafeRolloutEdgeObserverRejectsServingLKGAndStaleHeartbeat(t *testing.T)
 	observation, err := observer.ObserveOnce(context.Background(), app, release, 20, now)
 	testkit.NoErrf(t, err, "wait edge bundle: %v", err)
 	testkit.Requiref(t, !(observation.Ready || observation.RequiredNodes != 2 || observation.ReadyNodes != 1), "expected one waiting LKG node, got %+v", observation)
-	if len(observation.WaitingNodes) != 1 || !strings.Contains(observation.WaitingNodes[0], "serving_lkg") {
-		t.Fatalf("expected serving_lkg waiting reason, got %+v", observation.WaitingNodes)
-	}
+	testkit.Requiref(t, !(len(observation.WaitingNodes) != 1 || !strings.Contains(observation.WaitingNodes[0], "serving_lkg")), "expected serving_lkg waiting reason, got %+v", observation.WaitingNodes)
 }
 
 func TestSafeRolloutWaitForVerifiedServingPublication(t *testing.T) {

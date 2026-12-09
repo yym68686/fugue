@@ -35,9 +35,7 @@ VALUES
 		}
 	}
 	message, err := pgGetLatestPlatformReleaseMessage(ctx, db, "release-target")
-	if err != nil || message.ID != "target-a" {
-		t.Fatalf("latest message must preserve release isolation, timestamp and ID tie-break: id=%q err=%v", message.ID, err)
-	}
+	testkit.Requiref(t, !(err != nil || message.ID != "target-a"), "latest message must preserve release isolation, timestamp and ID tie-break: id=%q err=%v", message.ID, err)
 	if _, err := pgGetLatestPlatformReleaseMessage(ctx, db, "release-missing"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("missing release must remain not found: %v", err)
 	}

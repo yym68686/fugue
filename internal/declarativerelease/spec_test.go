@@ -52,9 +52,7 @@ func TestRegistryAndIntentAreStrict(t *testing.T) {
 		t.Fatal("intent without explicit predecessor presence was accepted")
 	}
 	registry.Components[1].Concurrency = registry.Components[0].Concurrency
-	if err := registry.Validate(); err == nil {
-		t.Fatal("non-component-scoped concurrency was accepted")
-	}
+	testkit.Require(t, registry.Validate() != nil, "non-component-scoped concurrency was accepted")
 }
 
 func TestIntentRuntimeResourceRollbackBindingsAreStrict(t *testing.T) {
@@ -158,14 +156,10 @@ func TestGuardianDeliveryIsExplicitAndGroupScoped(t *testing.T) {
 	}
 	mustNoErr(t, component.Validate())
 	component.Delivery.Group = ""
-	if err := component.Validate(); err == nil {
-		t.Fatal("Guardian delivery without a group was accepted")
-	}
+	testkit.Require(t, component.Validate() != nil, "Guardian delivery without a group was accepted")
 	component.Delivery.Group = "gamma"
 	component.Delivery.Writer = "direct"
-	if err := component.Validate(); err == nil {
-		t.Fatal("implicit direct delivery metadata was accepted")
-	}
+	testkit.Require(t, component.Validate() != nil, "implicit direct delivery metadata was accepted")
 }
 
 func TestBuildPlanTreatsGoTestsAsNonRuntime(t *testing.T) {
@@ -175,9 +169,7 @@ func TestBuildPlanTreatsGoTestsAsNonRuntime(t *testing.T) {
 		"cmd/fugue-api/main_test.go",
 	})
 	mustNoErr(t, err)
-	if len(plan.Releases) != 0 {
-		t.Fatalf("Go tests selected runtime releases: %+v", plan.Releases)
-	}
+	testkit.Requiref(t, len(plan.Releases) == 0, "Go tests selected runtime releases: %+v", plan.Releases)
 }
 
 func TestBuildPlanAllowsMultiArtifactProductionAtom(t *testing.T) {
@@ -197,9 +189,7 @@ func TestBuildPlanAllowsMultiArtifactProductionAtom(t *testing.T) {
 		"deploy/releases/telemetry/intent.json",
 	})
 	mustNoErr(t, err)
-	if len(plan.Releases) != 2 || plan.Releases[0].ComponentID != "api" || plan.Releases[1].ComponentID != "telemetry" {
-		t.Fatalf("unexpected multi-artifact release plan: %+v", plan.Releases)
-	}
+	testkit.Requiref(t, !(len(plan.Releases) != 2 || plan.Releases[0].ComponentID != "api" || plan.Releases[1].ComponentID != "telemetry"), "unexpected multi-artifact release plan: %+v", plan.Releases)
 }
 
 func TestBuildPlanAllowsSharedArtifactIntentAtom(t *testing.T) {
@@ -217,9 +207,7 @@ func TestBuildPlanAllowsSharedArtifactIntentAtom(t *testing.T) {
 		"deploy/releases/telemetry/intent.json",
 	})
 	mustNoErr(t, err)
-	if len(plan.Releases) != 2 || plan.Releases[0].ComponentID != "api" || plan.Releases[1].ComponentID != "telemetry" {
-		t.Fatalf("unexpected shared artifact release plan: %+v", plan.Releases)
-	}
+	testkit.Requiref(t, !(len(plan.Releases) != 2 || plan.Releases[0].ComponentID != "api" || plan.Releases[1].ComponentID != "telemetry"), "unexpected shared artifact release plan: %+v", plan.Releases)
 }
 
 func TestBuildPlanSerializesGroupsThatShareOneArtifact(t *testing.T) {
@@ -233,15 +221,11 @@ func TestBuildPlanSerializesGroupsThatShareOneArtifact(t *testing.T) {
 		"deploy/releases/api/intent.json",
 	})
 	mustNoErr(t, err)
-	if len(plan.Releases) != 1 || plan.Releases[0].ComponentID != "api" {
-		t.Fatalf("shared artifact was not serialized to API: %+v", plan.Releases)
-	}
+	testkit.Requiref(t, !(len(plan.Releases) != 1 || plan.Releases[0].ComponentID != "api"), "shared artifact was not serialized to API: %+v", plan.Releases)
 
 	plan, err = BuildPlan(registry, testSHA1, testSHA2, []string{"deploy/releases/telemetry/intent.json"})
 	mustNoErr(t, err)
-	if len(plan.Releases) != 1 || plan.Releases[0].ComponentID != "telemetry" || len(plan.Releases[0].ChangedPaths) != 0 {
-		t.Fatalf("intent-only successor was not isolated: %+v", plan.Releases)
-	}
+	testkit.Requiref(t, !(len(plan.Releases) != 1 || plan.Releases[0].ComponentID != "telemetry" || len(plan.Releases[0].ChangedPaths) != 0), "intent-only successor was not isolated: %+v", plan.Releases)
 }
 
 func TestBuildPlanSerializesSharedCodeAcrossDistinctArtifacts(t *testing.T) {
@@ -253,10 +237,8 @@ func TestBuildPlanSerializesSharedCodeAcrossDistinctArtifacts(t *testing.T) {
 		"deploy/releases/api/intent.json",
 	})
 	mustNoErr(t, err)
-	if len(plan.Releases) != 1 || plan.Releases[0].ComponentID != "api" ||
-		!reflect.DeepEqual(plan.Releases[0].ChangedPaths, []string{"internal/shared-runtime/runtime.go"}) {
-		t.Fatalf("shared source was not serialized to the selected intent: %+v", plan.Releases)
-	}
+	testkit.Requiref(t, !(len(plan.Releases) != 1 || plan.Releases[0].ComponentID != "api" ||
+		!reflect.DeepEqual(plan.Releases[0].ChangedPaths, []string{"internal/shared-runtime/runtime.go"})), "shared source was not serialized to the selected intent: %+v", plan.Releases)
 }
 
 func TestManifestChangeAlsoRequiresSameCommitIntent(t *testing.T) {
@@ -315,9 +297,7 @@ func TestBindIntentsAllowsOneConsecutiveAttemptAgainstTheSameLKG(t *testing.T) {
 	current.Generation = 2
 	bound, err := BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous}, map[string]string{"api": "3333333333333333333333333333333333333333"})
 	mustNoErr(t, err)
-	if len(bound.Releases) != 1 || !bound.Releases[0].RetrySameLKG {
-		t.Fatalf("same-LKG attempt was not bound explicitly: %+v", bound.Releases)
-	}
+	testkit.Requiref(t, !(len(bound.Releases) != 1 || !bound.Releases[0].RetrySameLKG), "same-LKG attempt was not bound explicitly: %+v", bound.Releases)
 	current.ExpectedPreviousImageDigest = "sha256:" + strings.Repeat("c", 64)
 	if _, err := BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous}, map[string]string{"api": "3333333333333333333333333333333333333333"}); err == nil {
 		t.Fatal("attempt with a changed LKG was accepted")
@@ -372,9 +352,7 @@ func TestBindIntentsKeepsSharedFailedAtomIntentsComponentScoped(t *testing.T) {
 	}
 	bound, err := BindIntents(registry, plan, current, previous, previousConfigSHA, superseded)
 	mustNoErr(t, err)
-	if len(bound.Releases) != 2 {
-		t.Fatalf("shared failed atom lost a component release: %+v", bound.Releases)
-	}
+	testkit.Requiref(t, len(bound.Releases) == 2, "shared failed atom lost a component release: %+v", bound.Releases)
 	for _, release := range bound.Releases {
 		testkit.Requiref(t, !(release.SupersedesFailedConfigSHA != failedSHA || release.ExpectedPreviousConfigSHA != testSHA1), "component-scoped failed intent was not bound: %+v", release)
 	}
@@ -491,9 +469,7 @@ func TestBindIntentsAllowsAbsentLKGRetry(t *testing.T) {
 	current.Generation = 2
 	bound, err := BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous}, map[string]string{"api": testSHA1})
 	mustNoErr(t, err)
-	if len(bound.Releases) != 1 || !bound.Releases[0].RetrySameLKG || bound.Releases[0].ExpectedPreviousPresent {
-		t.Fatalf("absent-LKG retry was not preserved: %+v", bound.Releases)
-	}
+	testkit.Requiref(t, !(len(bound.Releases) != 1 || !bound.Releases[0].RetrySameLKG || bound.Releases[0].ExpectedPreviousPresent), "absent-LKG retry was not preserved: %+v", bound.Releases)
 	current.ExpectedPreviousConfigSHA = testSHA1
 	if _, err := BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous}, map[string]string{"api": testSHA1}); err == nil {
 		t.Fatal("absent-LKG retry with a predecessor identity was accepted")
@@ -516,15 +492,11 @@ func TestPublicRouteHealthProbeIsExactAndDataDriven(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			candidate := valid
 			mutate(&candidate)
-			if err := candidate.validate(); err == nil {
-				t.Fatal("unsafe public route probe was accepted")
-			}
+			testkit.Require(t, candidate.validate() != nil, "unsafe public route probe was accepted")
 		})
 	}
 	ordinary := HealthProbe{Type: "service-http", Name: "api", Port: "http", Path: "/healthz", Address: "192.0.2.10:443"}
-	if err := ordinary.validate(); err == nil {
-		t.Fatal("ordinary health probe accepted public route fields")
-	}
+	testkit.Require(t, ordinary.validate() != nil, "ordinary health probe accepted public route fields")
 }
 
 func TestWorkloadOriginatedServiceProbeRequiresExactSource(t *testing.T) {
@@ -542,13 +514,9 @@ func TestWorkloadOriginatedServiceProbeRequiresExactSource(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			candidate := valid
 			mutate(&candidate)
-			if err := candidate.validate(); err == nil {
-				t.Fatal("invalid workload-originated probe was accepted")
-			}
+			testkit.Require(t, candidate.validate() != nil, "invalid workload-originated probe was accepted")
 		})
 	}
 	ordinary := HealthProbe{Type: "service-http", Name: "api", Port: "http", Path: "/healthz", SourceWorkload: "fugue-fugue-api", SourceContainer: "api"}
-	if err := ordinary.validate(); err == nil {
-		t.Fatal("ordinary probe accepted workload-originated source fields")
-	}
+	testkit.Require(t, ordinary.validate() != nil, "ordinary probe accepted workload-originated source fields")
 }

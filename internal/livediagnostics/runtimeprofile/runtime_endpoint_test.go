@@ -45,9 +45,7 @@ func TestRuntimeEndpointUsesLocalAuthenticatedSocketAndServesProfiles(t *testing
 	defer profileResponse.Body.Close()
 	profile, err := io.ReadAll(io.LimitReader(profileResponse.Body, 4<<20))
 	testkit.NoErr(t, err)
-	if profileResponse.StatusCode != http.StatusOK || len(profile) == 0 {
-		t.Fatalf("heap profile status=%d bytes=%d", profileResponse.StatusCode, len(profile))
-	}
+	testkit.Requiref(t, !(profileResponse.StatusCode != http.StatusOK || len(profile) == 0), "heap profile status=%d bytes=%d", profileResponse.StatusCode, len(profile))
 
 	cancel()
 	deadline := time.Now().Add(2 * time.Second)

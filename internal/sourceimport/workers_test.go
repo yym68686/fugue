@@ -53,9 +53,7 @@ const example = 'addEventListener("fetch", callback)';`}, "nixpacks", "", ""},
 			root := workersFixture(t, tc.files)
 			strategy, dir, _, _, err := detectAutoImportInputs(root, "", "", "")
 			if tc.err != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.err) {
-					t.Fatalf("got %v; want %s", err, tc.err)
-				}
+				testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), tc.err)), "got %v; want %s", err, tc.err)
 				return
 			}
 			testkit.Requiref(t, !(err != nil || strategy != tc.strategy), "strategy=%s err=%v", strategy, err)

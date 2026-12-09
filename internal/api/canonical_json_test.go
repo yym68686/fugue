@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"testing"
 )
 
@@ -26,9 +27,7 @@ func TestMarshalCanonicalPhysicalEvidenceMatchesLegacyByteForByte(t *testing.T) 
 	mustNoErr(t, err)
 	got, err := marshalCanonicalPhysicalEvidence(receipt)
 	mustNoErr(t, err)
-	if !bytes.Equal(got, want) {
-		t.Fatalf("canonical bytes mismatch:\ngot:  %s\nwant: %s", string(got), string(want))
-	}
+	testkit.Requiref(t, bytes.Equal(got, want), "canonical bytes mismatch:\ngot:  %s\nwant: %s", string(got), string(want))
 
 	// Verify nested objects, arrays, escaped keys, numbers, booleans, nulls, and empty containers.
 	samples := []string{
@@ -45,8 +44,6 @@ func TestMarshalCanonicalPhysicalEvidenceMatchesLegacyByteForByte(t *testing.T) 
 		mustNoErr(t, err)
 		gotBytes, err := canonicalizeJSONBytes([]byte(s))
 		mustNoErr(t, err)
-		if !bytes.Equal(gotBytes, wantBytes) {
-			t.Fatalf("sample %s mismatch:\ngot:  %s\nwant: %s", s, string(gotBytes), string(wantBytes))
-		}
+		testkit.Requiref(t, bytes.Equal(gotBytes, wantBytes), "sample %s mismatch:\ngot:  %s\nwant: %s", s, string(gotBytes), string(wantBytes))
 	}
 }

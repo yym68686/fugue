@@ -23,9 +23,7 @@ func TestAppMailDNSCoexistsWithWebAndPreservesManualRecords(t *testing.T) {
 	b := mailDNSFixture()
 	r := platformIntentProjectionResponse{Intent: platformconfig.PlatformIntent{DNS: []platformconfig.DNSIntent{{Hostname: b.AppMailBindings[0].Hostname, Type: "A", Values: []string{"192.0.2.10"}, TTL: 60}, {Hostname: b.AppMailBindings[0].Hostname, Type: "TXT", Values: []string{"manual-verification=keep"}, TTL: 900}}}}
 	mustNoErr(t, projectAppMailDNS(&r, b, "apps.example.test"))
-	if len(r.Intent.DNS) != 4 || len(r.Issues) != 0 {
-		t.Fatal("mail/Web merge", r.Intent.DNS, r.Issues)
-	}
+	testkit.Require(t, !(len(r.Intent.DNS) != 4 || len(r.Issues) != 0), "mail/Web merge", r.Intent.DNS, r.Issues)
 	for _, v := range r.Intent.DNS {
 		testkit.Require(t, !(v.Type == "TXT" && v.Hostname == b.AppMailBindings[0].Hostname && (!slices.Contains(v.Values, "manual-verification=keep") || !slices.Contains(v.Values, "v=spf1 -all") || v.TTL != 900)), "manual TXT replaced", v)
 	}
@@ -43,27 +41,21 @@ func TestAppMailProviderDNSParticipatesInFrozenProjectionAndConflictsFailClosed(
 		t.Fatal("provider requirements omitted", r.Intent.DNS, err)
 	}
 	b.AppMailBindings[0].ProviderDNSRecords = []model.AppMailDNSRecord{{Name: "@", Type: "MX", Values: []string{"10 conflicting.example.test."}, TTL: 60}}
-	if err := projectAppMailDNS(&platformIntentProjectionResponse{}, b, "apps.example.test"); err == nil {
-		t.Fatal("provider silently replaced operator MX")
-	}
+	testkit.Require(t, projectAppMailDNS(&platformIntentProjectionResponse{}, b, "apps.example.test") != nil, "provider silently replaced operator MX")
 	b.AppMailBindings[0].ProviderDNSRecords = []model.AppMailDNSRecord{{Name: "@", Type: "MX", Values: []string{"10 mx.example.test."}, TTL: 60}}
 	r = platformIntentProjectionResponse{}
 	if err := projectAppMailDNS(&r, b, "apps.example.test"); err != nil || len(r.Intent.DNS) != 3 {
 		t.Fatal("matching DNS not deduplicated", r.Intent.DNS, err)
 	}
 	b.AppMailBindings[0].ProviderDNSRecords = []model.AppMailDNSRecord{{Name: "escape.", Type: "TXT", Values: []string{"p=invalid"}, TTL: 300}}
-	if err := projectAppMailDNS(&platformIntentProjectionResponse{}, b, "apps.example.test"); err == nil {
-		t.Fatal("provider DNS escaped application namespace")
-	}
+	testkit.Require(t, projectAppMailDNS(&platformIntentProjectionResponse{}, b, "apps.example.test") != nil, "provider DNS escaped application namespace")
 }
 func TestAppMailDNSDoesNotReplaceManualMXOrSPF(t *testing.T) {
 	b := mailDNSFixture()
 	host := b.AppMailBindings[0].Hostname
 	r := platformIntentProjectionResponse{Intent: platformconfig.PlatformIntent{DNS: []platformconfig.DNSIntent{{Hostname: host, Type: "MX", Values: []string{"20 user-mx.example.test."}, TTL: 900}, {Hostname: host, Type: "TXT", Values: []string{"v=spf1 include:manual.example.test -all"}, TTL: 900}}}}
 	mustNoErr(t, projectAppMailDNS(&r, b, "apps.example.test"))
-	if len(r.Issues) != 2 {
-		t.Fatal("conflicts unreported", r.Issues)
-	}
+	testkit.Require(t, len(r.Issues) == 2, "conflicts unreported", r.Issues)
 	for _, v := range r.Intent.DNS {
 		testkit.Require(t, !(v.Hostname == host && (len(v.Values) != 1 || v.TTL != 900)), "manual mail policy changed", v)
 	}
@@ -96,9 +88,7 @@ func TestAppMailDNSRequiresFrozenApplicationIdentityAndActiveLifecycle(t *testin
 }
 func TestMailDNSPolicyCannotAliasWebOrEscapeApplicationNamespace(t *testing.T) {
 	for _, record := range []model.AppMailDNSRecord{{Name: "@", Type: "CNAME", Values: []string{"mx.example.test."}, TTL: 300}, {Name: "evil.", Type: "TXT", Values: []string{"claim"}, TTL: 300}, {Name: "@", Type: "A", Values: []string{"192.0.2.10"}, TTL: 300}, {Name: "@", Type: "MX", Values: []string{"invalid"}, TTL: 300}} {
-		if err := appmail.ValidateDNSPolicy([]model.AppMailDNSRecord{record}); err == nil {
-			t.Fatal("invalid mail policy accepted", record)
-		}
+		testkit.Require(t, appmail.ValidateDNSPolicy([]model.AppMailDNSRecord{record}) != nil, "invalid mail policy accepted", record)
 	}
 }
 
@@ -155,9 +145,7 @@ func TestMailRelayDNSIsSpecificToExactActiveApplication(t *testing.T) {
 			peerDKIM := slices.ContainsFunc(r.Intent.DNS, func(record platformconfig.DNSIntent) bool {
 				return record.Hostname == "relay._domainkey.other.apps.example.test" && slices.Equal(record.Values, []string{"v=DKIM1; p=other-domain-public-key"})
 			})
-			if len(r.Intent.DNS) != 4 || !peerDKIM {
-				t.Fatal("lifecycle cleanup changed another tenant's mail DNS", r.Intent.DNS)
-			}
+			testkit.Require(t, !(len(r.Intent.DNS) != 4 || !peerDKIM), "lifecycle cleanup changed another tenant's mail DNS", r.Intent.DNS)
 		})
 	}
 }
@@ -165,15 +153,9 @@ func TestMailRelayDNSIsSpecificToExactActiveApplication(t *testing.T) {
 func TestMailDNSConfigRejectsUnboundedAndConflictingPerAppRules(t *testing.T) {
 	config := *mailDNSFixture().MailPlatformConfig
 	config.AppDNSRecords = map[string][]model.AppMailDNSRecord{"app": {{Name: "@", Type: "CNAME", Values: []string{"relay.example.test."}, TTL: 300}}}
-	if err := appmail.ValidateDNSConfig(config); err == nil {
-		t.Fatal("app-specific policy aliased the Web host")
-	}
+	testkit.Require(t, appmail.ValidateDNSConfig(config) != nil, "app-specific policy aliased the Web host")
 	config.AppDNSRecords = map[string][]model.AppMailDNSRecord{"bad/key": nil}
-	if err := appmail.ValidateDNSConfig(config); err == nil {
-		t.Fatal("invalid application identity accepted")
-	}
+	testkit.Require(t, appmail.ValidateDNSConfig(config) != nil, "invalid application identity accepted")
 	config.AppDNSRecords = map[string][]model.AppMailDNSRecord{"app": make([]model.AppMailDNSRecord, 12)}
-	if err := appmail.ValidateDNSConfig(config); err == nil {
-		t.Fatal("combined per-app record bound was bypassed")
-	}
+	testkit.Require(t, appmail.ValidateDNSConfig(config) != nil, "combined per-app record bound was bypassed")
 }

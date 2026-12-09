@@ -98,9 +98,7 @@ func TestReconcileManagedPostgresAutoCPUQueuesGuardedOperation(t *testing.T) {
 		t.Fatalf("automatic resize not queued: queued=%v err=%v", queued, err)
 	}
 	ops, err := st.ListOperationsByApp(tenant.ID, false, app.ID)
-	if err != nil || len(ops) != 1 {
-		t.Fatalf("operations=%d err=%v", len(ops), err)
-	}
+	testkit.Requiref(t, !(err != nil || len(ops) != 1), "operations=%d err=%v", len(ops), err)
 	op := ops[0]
 	want := model.ResourceSpec{CPUMilliCores: 15, MemoryMebibytes: 512, MemoryLimitMebibytes: 768}
 	actor := managedPostgresCPURequestActor(managedPostgresResizeSnapshot{Cluster: cluster, Observation: observation}, 100)
@@ -173,9 +171,7 @@ func TestAutomaticPostgresCPURequiresExactDatabaseProcess(t *testing.T) {
 	} {
 		drifted := cloneManagedPostgresResizeSnapshot(f.snapshot)
 		mutate(&drifted)
-		if err := validateManagedPostgresAutomaticCPUTarget(op, "service-db", drifted, target); err == nil {
-			t.Fatal("different database process admitted")
-		}
+		testkit.Require(t, validateManagedPostgresAutomaticCPUTarget(op, "service-db", drifted, target) != nil, "different database process admitted")
 	}
 }
 
@@ -197,9 +193,7 @@ func TestAutomaticPostgresCPUTargetRejectsNonCPUDrift(t *testing.T) {
 	} {
 		drifted := cloneManagedPostgresResizeSnapshot(f.snapshot)
 		mutate(&drifted.Observation.DesiredResources)
-		if err := validateManagedPostgresAutomaticCPUTarget(op, "service-db", drifted, target); err == nil {
-			t.Fatal("live envelope drift accepted")
-		}
+		testkit.Require(t, validateManagedPostgresAutomaticCPUTarget(op, "service-db", drifted, target) != nil, "live envelope drift accepted")
 	}
 }
 

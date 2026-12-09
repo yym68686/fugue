@@ -113,9 +113,7 @@ func TestLeafSummaryKeepsEverySampleAcrossManyThreads(t *testing.T) {
 	for _, row := range functions {
 		sum += row.Samples
 	}
-	if total != 250 || sum != total || len(functions) != 250 {
-		t.Fatalf("lost leaf evidence: total=%d represented=%d rows=%d", total, sum, len(functions))
-	}
+	testkit.Requiref(t, !(total != 250 || sum != total || len(functions) != 250), "lost leaf evidence: total=%d represented=%d rows=%d", total, sum, len(functions))
 }
 
 func TestGoSymbolizerResolvesStrippedExecutableOffset(t *testing.T) {

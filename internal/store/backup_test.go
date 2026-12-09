@@ -175,9 +175,7 @@ func TestBackupRetentionKeepsLatestSuccessfulArtifacts(t *testing.T) {
 	mustNoErr(t, stateStore.ReconcileBackupRetention(policy.ID))
 	active, err := stateStore.ListBackupArtifacts(BackupArtifactFilter{PolicyID: policy.ID, ActiveOnly: true, PlatformAdmin: true})
 	mustNoErr(t, err)
-	if len(active) != 2 {
-		t.Fatalf("expected 2 active artifacts, got %d: %+v", len(active), active)
-	}
+	testkit.Requiref(t, len(active) == 2, "expected 2 active artifacts, got %d: %+v", len(active), active)
 	testkit.Requiref(t, !(active[0].ObjectKey != "dump-d" || active[1].ObjectKey != "dump-c"), "expected latest artifacts to remain active, got %+v", active)
 	for _, id := range ids[:2] {
 		artifact, err := stateStore.GetBackupArtifact(id, "", true)
@@ -604,9 +602,7 @@ func TestBackupExecutionHandoffDrainsClaimsAndCleanupAndPreservesPending(t *test
 		t.Fatalf("old API claimed pending intent after handoff: %v", err)
 	}
 	got, err := state.GetBackupRun(pending.ID, "", true)
-	if err != nil || got.Status != model.BackupRunStatusPending || got.LeaseOwner != "" || !got.UpdatedAt.Equal(pending.UpdatedAt) {
-		t.Fatalf("handoff changed accepted intent: status=%v owner=%q err=%v", got.Status, got.LeaseOwner, err)
-	}
+	testkit.Requiref(t, !(err != nil || got.Status != model.BackupRunStatusPending || got.LeaseOwner != "" || !got.UpdatedAt.Equal(pending.UpdatedAt)), "handoff changed accepted intent: status=%v owner=%q err=%v", got.Status, got.LeaseOwner, err)
 }
 
 func TestRecoverStaleLonghornBackupRunRequeuesWithoutFinishing(t *testing.T) {
@@ -904,9 +900,7 @@ func TestListBackupUsageArtifactsIsUnpaginatedTenantScopedAndIncludesCleanupMark
 
 	tenantArtifacts, err := stateStore.ListBackupUsageArtifacts("tenant_a", false)
 	mustNoErr(t, err)
-	if len(tenantArtifacts) != 500 {
-		t.Fatalf("tenant usage artifact count = %d, want 500 without history truncation", len(tenantArtifacts))
-	}
+	testkit.Requiref(t, len(tenantArtifacts) == 500, "tenant usage artifact count = %d, want 500 without history truncation", len(tenantArtifacts))
 	var markerFound bool
 	for _, artifact := range tenantArtifacts {
 		if artifact.Artifact.ID == "usage-artifact-000" {
@@ -917,9 +911,7 @@ func TestListBackupUsageArtifactsIsUnpaginatedTenantScopedAndIncludesCleanupMark
 
 	platformArtifacts, err := stateStore.ListBackupUsageArtifacts("", true)
 	mustNoErr(t, err)
-	if len(platformArtifacts) != 525 {
-		t.Fatalf("platform usage artifact count = %d, want 525", len(platformArtifacts))
-	}
+	testkit.Requiref(t, len(platformArtifacts) == 525, "platform usage artifact count = %d, want 525", len(platformArtifacts))
 }
 
 func TestBackupArtifactManifestIsSelfDescribing(t *testing.T) {

@@ -49,9 +49,7 @@ func TestAsyncSinkDrainFlushesQueuedTerminals(t *testing.T) {
 	testkit.NoErr(t, sink.Drain(drain))
 	mu.Lock()
 	defer mu.Unlock()
-	if len(got) != 12 {
-		t.Fatal("queued terminals lost", len(got))
-	}
+	testkit.Require(t, len(got) == 12, "queued terminals lost", len(got))
 	for _, finished := range got {
 		testkit.Require(t, finished, "terminal changed")
 	}

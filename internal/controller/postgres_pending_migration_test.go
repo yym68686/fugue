@@ -113,9 +113,7 @@ func TestPostgresExpansionLeavesMigrationSourceAndPendingTargetUntouched(t *test
 			target := managedPostgresStorageTarget{StorageClassName: "target-storage", StorageSize: "1Gi"}
 			mustNoErr(t, svc.prepareManagedPostgresInPlaceStorageExpansion(context.Background(), client, "tenant-demo", "sample-db", target))
 			if sourceClass != "target-storage" {
-				if err := svc.prepareManagedPostgresInPlaceStorageExpansionForExistingCluster(context.Background(), client, "tenant-demo", "sample-db", target); err == nil {
-					t.Fatal("explicit in-place expansion must reject changing storage class")
-				}
+				testkit.Require(t, svc.prepareManagedPostgresInPlaceStorageExpansionForExistingCluster(context.Background(), client, "tenant-demo", "sample-db", target) != nil, "explicit in-place expansion must reject changing storage class")
 			}
 		})
 	}

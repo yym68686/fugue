@@ -95,9 +95,7 @@ func TestHotInventoryPostgresLedgerBatchPreservesScopesRollbackAndSnapshot(t *te
 	start := time.Now()
 	batch, err := resolveCompilerInputHotBatch(t.Context(), batchQueries, refs)
 	batchDuration := time.Since(start)
-	if err != nil || len(batch) != len(refs) || batchQueries.queries != 2 {
-		t.Fatal("32 scoped identities must use two complete ledger reads", len(batch), batchQueries.queries, err)
-	}
+	testkit.Require(t, !(err != nil || len(batch) != len(refs) || batchQueries.queries != 2), "32 scoped identities must use two complete ledger reads", len(batch), batchQueries.queries, err)
 	// A concurrent ledger replacement must remain invisible to all subsequent
 	// reads from this exact RR snapshot, including the batch/single comparison.
 	if _, err = db.Exec(`UPDATE fugue_platform_artifacts SET content_hash=$1 WHERE id='artifact-ledger-0'`, "sha256:"+strings.Repeat("b", 64)); err != nil {

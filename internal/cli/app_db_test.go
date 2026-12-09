@@ -31,9 +31,7 @@ func TestBuildDeployManagedPostgresGeneratesPasswordWhenOmitted(t *testing.T) {
 	mustNoErr(t, err)
 	testkit.Require(t, spec != nil, "expected managed postgres spec")
 	testkit.Require(t, strings.TrimSpace(spec.Password) != "", "expected generated managed postgres password")
-	if len(spec.Password) != 48 {
-		t.Fatalf("expected 48-char hex password, got %q", spec.Password)
-	}
+	testkit.Requiref(t, len(spec.Password) == 48, "expected 48-char hex password, got %q", spec.Password)
 	if _, err := hex.DecodeString(spec.Password); err != nil {
 		t.Fatalf("expected hex password, got %q: %v", spec.Password, err)
 	}
@@ -132,9 +130,7 @@ func TestRunAppDatabaseImportUploadsDumpField(t *testing.T) {
 	t.Parallel()
 
 	dumpPath := filepath.Join(t.TempDir(), "dump.sql")
-	if err := os.WriteFile(dumpPath, []byte("select 1;"), 0o600); err != nil {
-		t.Fatalf("write dump: %v", err)
-	}
+	testkit.NoErr(t, os.WriteFile(dumpPath, []byte("select 1;"), 0o600), "write dump")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
@@ -183,9 +179,7 @@ func TestRunAppDatabaseImportUploadsDumpField(t *testing.T) {
 		"--wait=false",
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
-	if !strings.Contains(stdout.String(), "dbimport_123") {
-		t.Fatalf("expected import job in output, got %q", stdout.String())
-	}
+	testkit.Requiref(t, strings.Contains(stdout.String(), "dbimport_123"), "expected import job in output, got %q", stdout.String())
 }
 
 func TestIsExpectedAppDatabaseTunnelCloseClassifiesConnectionTeardown(t *testing.T) {
@@ -540,9 +534,7 @@ func TestRunAppDatabaseConfigureStorageOnlyUsesLocalizeEndpoint(t *testing.T) {
 	testkit.Requiref(t, gotBody["target_runtime_id"] == "runtime_db", "expected current database runtime target, got %+v", gotBody)
 	testkit.Requiref(t, gotBody["target_node_name"] == "node-a", "expected current primary node target, got %+v", gotBody)
 	testkit.Requiref(t, !(gotBody["storage_size"] != "20Gi" || gotBody["storage_class_name"] != "fugue-postgres-rwo"), "expected storage resize request, got %+v", gotBody)
-	if !strings.Contains(stdout.String(), "operation_id=op_123") {
-		t.Fatalf("expected operation in stdout, got %q", stdout.String())
-	}
+	testkit.Requiref(t, strings.Contains(stdout.String(), "operation_id=op_123"), "expected operation in stdout, got %q", stdout.String())
 }
 
 func TestRunAppDatabaseSwitchoverUsesOwnedBackingService(t *testing.T) {

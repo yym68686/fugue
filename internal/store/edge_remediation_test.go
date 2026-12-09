@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestEdgeRemediationIsDurableCASAndCannotExpandOnActiveFailure(t *testing.T) {
@@ -65,9 +66,7 @@ func TestEdgeRemediationIsDurableCASAndCannotExpandOnActiveFailure(t *testing.T)
 	verified.ReleaseFence = state.Remediation.ReleaseFence
 	verified.Nonce = state.Remediation.Nonce
 	state, err = s.AdvanceEdgeRemediation(verified)
-	if err != nil || state.Remediation.Phase != model.EdgeRemediationPhaseVerified {
-		t.Fatalf("verified remediation did not release the action fence: %+v err=%v", state.Remediation, err)
-	}
+	testkit.Requiref(t, !(err != nil || state.Remediation.Phase != model.EdgeRemediationPhaseVerified), "verified remediation did not release the action fence: %+v err=%v", state.Remediation, err)
 
 	active.Node.Healthy = false
 	active.Node.Status = model.EdgeHealthUnhealthy

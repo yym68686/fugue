@@ -32,14 +32,10 @@ func TestPostgresNodeUpdateTaskSummaryRealDatabase(t *testing.T) {
 	mustNoErr(t, err)
 	summary, err := s.ListNodeUpdateTasksWithOptions("tenant-a", false, "worker", "completed", NodeUpdateTaskListOptions{Limit: 1, Summary: true})
 	mustNoErr(t, err)
-	if len(full) != 1 || len(summary) != 1 || full[0].ID != summary[0].ID || len(summary[0].Payload) != 0 || len(summary[0].Logs) != 0 {
-		t.Fatalf("projection mismatch: full=%d summary=%+v", len(full), summary)
-	}
+	testkit.Requiref(t, !(len(full) != 1 || len(summary) != 1 || full[0].ID != summary[0].ID || len(summary[0].Payload) != 0 || len(summary[0].Logs) != 0), "projection mismatch: full=%d summary=%+v", len(full), summary)
 	f, _ := json.Marshal(full)
 	b, _ := json.Marshal(summary)
-	if len(f) < 200000 || len(b) > 2048 {
-		t.Fatalf("unexpected serialized sizes: full=%d summary=%d", len(f), len(b))
-	}
+	testkit.Requiref(t, !(len(f) < 200000 || len(b) > 2048), "unexpected serialized sizes: full=%d summary=%d", len(f), len(b))
 	t.Logf("same authorized task: full=%d bytes summary=%d bytes", len(f), len(b))
 	other, err := s.ListNodeUpdateTasksWithOptions("tenant-a", false, "", "", NodeUpdateTaskListOptions{TaskID: "tenant-b", Limit: 1})
 	testkit.Requiref(t, !(err != nil || len(other) != 0), "cross-tenant lookup: %v %v", other, err)

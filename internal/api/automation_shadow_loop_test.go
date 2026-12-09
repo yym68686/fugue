@@ -155,9 +155,7 @@ func TestAutomationShadowLoopCreatesOneTrustedIntentAcrossLeaderReplay(t *testin
 		automationIntentFilterForTest(policy, fixture.app),
 	)
 	mustNoErr(t, err)
-	if len(intents) != 1 {
-		t.Fatalf("control loop intent count=%d, want 1", len(intents))
-	}
+	testkit.Requiref(t, len(intents) == 1, "control loop intent count=%d, want 1", len(intents))
 	intent := intents[0]
 	testkit.Requiref(t, !(intent.Source != model.AutomationIntentSourceControlLoop ||
 		!intent.Evidence.Trusted ||
@@ -196,9 +194,7 @@ func TestAutomationShadowLoopCreatesOneTrustedIntentAcrossLeaderReplay(t *testin
 		false,
 	)
 	mustNoErr(t, err)
-	if len(operationsAfter) != len(operationsBefore) {
-		t.Fatalf("shadow loop created an operation: before=%d after=%d", len(operationsBefore), len(operationsAfter))
-	}
+	testkit.Requiref(t, len(operationsAfter) == len(operationsBefore), "shadow loop created an operation: before=%d after=%d", len(operationsBefore), len(operationsAfter))
 
 	fixture.server.recordAutomationShadowLoopRun(now, 25*time.Millisecond, first, nil)
 	var metrics bytes.Buffer

@@ -19,9 +19,7 @@ func TestPeerDirectorySignatureRoundTrip(t *testing.T) {
 	}, "signing-key", "key-1", time.Minute, now)
 	testkit.NoErrf(t, err, "sign directory: %v", err)
 	testkit.Requiref(t, directory.Signature != "", "expected signature")
-	if err := VerifyPeerDirectory(directory, "signing-key", "key-1", now.Add(30*time.Second)); err != nil {
-		t.Fatalf("verify directory: %v", err)
-	}
+	testkit.NoErr(t, VerifyPeerDirectory(directory, "signing-key", "key-1", now.Add(30*time.Second)), "verify directory")
 
 	directory.Nodes[0].MeshIP = "100.64.0.11"
 	if err := VerifyPeerDirectory(directory, "signing-key", "key-1", now.Add(30*time.Second)); !errors.Is(err, ErrInvalidSignature) {
@@ -58,9 +56,7 @@ func TestEd25519PeerDirectorySignatureUsesPublicKeyVerification(t *testing.T) {
 		Nodes:      []MeshNode{{NodeID: "node-a"}},
 	}, privateValue, "key-ed25519", time.Minute, now)
 	testkit.NoErrf(t, err, "sign directory: %v", err)
-	if err := VerifyPeerDirectory(directory, publicValue, "key-ed25519", now); err != nil {
-		t.Fatalf("verify directory with public key: %v", err)
-	}
+	testkit.NoErr(t, VerifyPeerDirectory(directory, publicValue, "key-ed25519", now), "verify directory with public key")
 	if _, err := SignPeerDirectory(directory, publicValue, "key-ed25519", time.Minute, now); !errors.Is(err, ErrUnsupportedSigningKey) {
 		t.Fatalf("expected public key signing to fail, got %v", err)
 	}

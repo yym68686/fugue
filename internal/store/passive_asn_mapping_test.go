@@ -13,6 +13,7 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 )
 
 func TestPostgresPassiveASNProjectsOnlyCurrentSignedClientMappings(t *testing.T) {
@@ -94,16 +95,12 @@ func TestPostgresPassiveASNProjectsOnlyCurrentSignedClientMappings(t *testing.T)
 	refresh(want)
 	exec(`UPDATE fugue_platform_artifacts SET provenance_json=jsonb_set(provenance_json,'{signature}','"invalid"') WHERE id=$1`, source.ID)
 	assertUnavailable("pinned signature changed")
-	if err := s.RefreshPassiveASNClientMapping(ctx); err == nil {
-		t.Fatal("publisher accepted invalid input signature")
-	}
+	testkit.Require(t, s.RefreshPassiveASNClientMapping(ctx) != nil, "publisher accepted invalid input signature")
 	assertUnavailable("publisher refused invalid input")
 	gate := activate("paused", "paused")
 	assertUnavailable("active release changed")
 	refresh([]platformconfig.DNSClientPolicy{}) // Paused gates intentionally do not read the pinned input.
 	exec(`UPDATE fugue_platform_artifacts SET provenance_json=jsonb_set(provenance_json,'{signature}','"invalid"') WHERE id=$1`, gate.ID)
 	assertUnavailable("gate signature changed")
-	if err := s.RefreshPassiveASNClientMapping(ctx); err == nil {
-		t.Fatal("publisher accepted invalid gate signature")
-	}
+	testkit.Require(t, s.RefreshPassiveASNClientMapping(ctx) != nil, "publisher accepted invalid gate signature")
 }

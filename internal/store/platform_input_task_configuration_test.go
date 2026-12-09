@@ -197,9 +197,7 @@ func TestTaskPreparationPostgresImplicitSelectorTicketIsBound(t *testing.T) {
 	if _, err := s.db.Exec(`UPDATE fugue_platform_lkg_snapshots SET updated_at=updated_at`); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkTaskPreparationTicket(t.Context(), s.db, plan.Ticket, false, nil); err == nil {
-		t.Fatal("worker accepted changed implicit selector")
-	}
+	testkit.Require(t, checkTaskPreparationTicket(t.Context(), s.db, plan.Ticket, false, nil) != nil, "worker accepted changed implicit selector")
 }
 
 func TestCompilerInputHotTaskReferencesDecodeTypedJSONStringAndGeneration(t *testing.T) {

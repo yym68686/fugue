@@ -88,9 +88,7 @@ const tcp6Fixture = `  sl  local_address                         remote_address 
 func TestParseTCPEntriesIPv4AndStates(t *testing.T) {
 	entries, err := parseTCPEntries(strings.NewReader(tcpFixture))
 	testkit.NoErrf(t, err, "parse tcp entries: %v", err)
-	if len(entries) != 4 {
-		t.Fatalf("expected 4 entries, got %d", len(entries))
-	}
+	testkit.Requiref(t, len(entries) == 4, "expected 4 entries, got %d", len(entries))
 	if entries[0].LocalPort != 8080 || entries[0].State != tcpStateEstablished {
 		t.Fatalf("unexpected first entry %+v", entries[0])
 	}
@@ -103,9 +101,7 @@ func TestParseTCPEntriesIPv4AndStates(t *testing.T) {
 func TestParseTCPEntriesIPv6(t *testing.T) {
 	entries, err := parseTCPEntries(strings.NewReader(tcp6Fixture))
 	testkit.NoErrf(t, err, "parse tcp6 entries: %v", err)
-	if len(entries) != 1 {
-		t.Fatalf("expected 1 entry, got %d", len(entries))
-	}
+	testkit.Requiref(t, len(entries) == 1, "expected 1 entry, got %d", len(entries))
 	if entries[0].LocalPort != 9000 || entries[0].State != tcpStateEstablished {
 		t.Fatalf("unexpected tcp6 entry %+v", entries[0])
 	}
@@ -162,9 +158,7 @@ func TestDrainActiveToIdle(t *testing.T) {
 	srv.sleep = func(ctx context.Context, d time.Duration) error {
 		calls++
 		if calls == 1 {
-			if err := osWriteFile(path, idle); err != nil {
-				t.Fatalf("write idle fixture: %v", err)
-			}
+			testkit.NoErr(t, osWriteFile(path, idle), "write idle fixture")
 		}
 		return nil
 	}
@@ -227,9 +221,7 @@ func TestDrainRestartsQuietPeriodAfterObserverError(t *testing.T) {
 				if now.Sub(start) == time.Second {
 					content = ""
 				}
-				if err := osWriteFile(ipv6, content); err != nil {
-					t.Fatalf("write TCP fixture: %v", err)
-				}
+				testkit.NoErr(t, osWriteFile(ipv6, content), "write TCP fixture")
 				return nil
 			}
 			result := srv.drain(context.Background())
@@ -306,9 +298,7 @@ func TestDrainRecordsKubernetesEvent(t *testing.T) {
 		if got := r.Header.Get("Authorization"); got != "Bearer test-token" {
 			t.Fatalf("unexpected authorization header %q", got)
 		}
-		if err := json.NewDecoder(r.Body).Decode(&eventPayload); err != nil {
-			t.Fatalf("decode event payload: %v", err)
-		}
+		testkit.NoErr(t, json.NewDecoder(r.Body).Decode(&eventPayload), "decode event payload")
 		w.WriteHeader(http.StatusCreated)
 	}))
 	defer kube.Close()
@@ -390,9 +380,7 @@ func TestPreStopResponseClosesConnection(t *testing.T) {
 		t.Fatalf("expected Content-Length %d, got %q", rw.Body.Len(), got)
 	}
 	var result drainResult
-	if err := json.Unmarshal(rw.Body.Bytes(), &result); err != nil {
-		t.Fatalf("preStop response is not JSON: %v", err)
-	}
+	testkit.NoErr(t, json.Unmarshal(rw.Body.Bytes(), &result), "preStop response is not JSON")
 	testkit.Requiref(t, result.Reason == "idle", "expected idle response, got %+v", result)
 }
 
@@ -444,9 +432,7 @@ func TestTerminationSignalWithoutPreStopDoesNotHangForever(t *testing.T) {
 func writeTempFile(t *testing.T, content string) string {
 	t.Helper()
 	path := t.TempDir() + "/tcp"
-	if err := osWriteFile(path, content); err != nil {
-		t.Fatalf("write temp file: %v", err)
-	}
+	testkit.NoErr(t, osWriteFile(path, content), "write temp file")
 	return path
 }
 

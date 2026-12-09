@@ -113,9 +113,7 @@ func TestAutomationReplayCreatesOnlyAppendOnlyObserveIntent(t *testing.T) {
 	mustStatus(t, list, http.StatusOK)
 	var listResponse model.AutomationActionIntentListResponse
 	mustDecodeJSON(t, list, &listResponse)
-	if len(listResponse.Intents) != 1 || listResponse.Intents[0].ID != intent.ID {
-		t.Fatalf("unexpected intent list: %+v", listResponse.Intents)
-	}
+	testkit.Requiref(t, !(len(listResponse.Intents) != 1 || listResponse.Intents[0].ID != intent.ID), "unexpected intent list: %+v", listResponse.Intents)
 	show := performJSONRequest(
 		t,
 		fixture.server,
@@ -129,9 +127,7 @@ func TestAutomationReplayCreatesOnlyAppendOnlyObserveIntent(t *testing.T) {
 	otherList := mustJSONRequest(t, fixture.server, http.MethodGet, "/v1/automation-intents", fixture.otherReadKey, nil, http.StatusOK)
 	var otherListResponse model.AutomationActionIntentListResponse
 	mustDecodeJSON(t, otherList, &otherListResponse)
-	if len(otherListResponse.Intents) != 0 {
-		t.Fatalf("intent leaked across tenants: %+v", otherListResponse.Intents)
-	}
+	testkit.Requiref(t, len(otherListResponse.Intents) == 0, "intent leaked across tenants: %+v", otherListResponse.Intents)
 	otherShow := performJSONRequest(
 		t,
 		fixture.server,
@@ -167,9 +163,7 @@ func TestAutomationReplayCreatesOnlyAppendOnlyObserveIntent(t *testing.T) {
 		!reflect.DeepEqual(appAfter.Status, appBefore.Status)), "observe-only replay mutated app: before=%+v after=%+v", appBefore, appAfter)
 	operationsAfter, err := fixture.store.ListOperations(fixture.app.TenantID, false)
 	mustNoErr(t, err)
-	if len(operationsAfter) != len(operationsBefore) {
-		t.Fatalf("observe-only replay created an operation: before=%d after=%d", len(operationsBefore), len(operationsAfter))
-	}
+	testkit.Requiref(t, len(operationsAfter) == len(operationsBefore), "observe-only replay created an operation: before=%d after=%d", len(operationsBefore), len(operationsAfter))
 
 	events, err := fixture.store.ListAuditEvents(fixture.app.TenantID, false, 100)
 	mustNoErr(t, err)
@@ -273,7 +267,5 @@ func assertAutomationReplayStatus(
 		key,
 		request,
 	)
-	if recorder.Code != want {
-		t.Fatalf("automation replay: status=%d want=%d body=%s", recorder.Code, want, recorder.Body.String())
-	}
+	testkit.Requiref(t, recorder.Code == want, "automation replay: status=%d want=%d body=%s", recorder.Code, want, recorder.Body.String())
 }

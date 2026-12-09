@@ -34,10 +34,8 @@ func TestConsumerUnavailableCorrelatesOnlyFinalAuthenticatedDNSFailure(t *testin
 	writeTrustedPlatformConsumerHeartbeatError(w, busy, ctx)
 	rows := s.captureSnapshot().(map[string]any)["consumer_failures"].(map[string]any)["receipts"].([]consumerRequestFailure)
 	id := w.Header().Get(platformconsumer.FailureIDHeader)
-	if len(rows) != 2 || w.Code != 503 || len(id) != 32 || rows[1].FailureID != id || rows[0].FailureID == "" || rows[0].FailureID == id ||
-		rows[1].StoreAdmission == nil || rows[1].StoreAdmission.Check != detail.Check || rows[1].DatabaseOperation != runtimeobservation.DatabaseOperationFromContext(base) {
-		t.Fatal("missing or ambiguous failure correlation", rows, w.Code)
-	}
+	testkit.Require(t, !(len(rows) != 2 || w.Code != 503 || len(id) != 32 || rows[1].FailureID != id || rows[0].FailureID == "" || rows[0].FailureID == id ||
+		rows[1].StoreAdmission == nil || rows[1].StoreAdmission.Check != detail.Check || rows[1].DatabaseOperation != runtimeobservation.DatabaseOperationFromContext(base)), "missing or ambiguous failure correlation", rows, w.Code)
 	for _, test := range []struct {
 		ctx context.Context
 		err error
@@ -77,9 +75,7 @@ func TestConsumerInputSelectionFailureKeepsOnlyAllowedFieldNames(t *testing.T) {
 	})), "selection diagnostics changed after the terminal stage", detail)
 	testkit.Require(t, reflect.DeepEqual(detail.Selection, &capturePublicationPair{Expected: expected, Observed: &observed}), "comparison changed after the terminal stage", detail)
 	raw, err := json.Marshal(detail)
-	if err != nil || strings.Contains(string(raw), "private") || !strings.Contains(string(raw), captureIdentityHash("private-release")) {
-		t.Fatal("comparison exported private input or lost the fingerprint", string(raw), err)
-	}
+	testkit.Require(t, !(err != nil || strings.Contains(string(raw), "private") || !strings.Contains(string(raw), captureIdentityHash("private-release"))), "comparison exported private input or lost the fingerprint", string(raw), err)
 }
 
 func TestConsumerSelectionReadWitnessJoinsExactAssignmentAndBoundsRetention(t *testing.T) {
@@ -207,7 +203,5 @@ func TestConsumerInputReadFailureCopiesOnlyFixedFieldNames(t *testing.T) {
 	testkit.Require(t, !(retained.InputRead == nil || len(retained.InputRead.ChangedFields) != 2), "comparison fields missing", retained)
 	ctx.Value(consumerInputReadObservationKey{}).(*consumerInputReadFailure).ChangedFields[0] = "private-mutation"
 	raw, _ := json.Marshal(retained)
-	if strings.Contains(string(raw), "private") || !strings.Contains(string(raw), "artifact.content") || !strings.Contains(string(raw), "artifact.id") {
-		t.Fatal("receipt retained values or caller backing memory", string(raw))
-	}
+	testkit.Require(t, !(strings.Contains(string(raw), "private") || !strings.Contains(string(raw), "artifact.content") || !strings.Contains(string(raw), "artifact.id")), "receipt retained values or caller backing memory", string(raw))
 }

@@ -81,7 +81,5 @@ func TestHotDecodeCostUsesOnlySixFixedKindBuckets(t *testing.T) {
 	}
 	testkit.Require(t, !(len(cost.DecodeByKind) != 6 || cost.DecodeByKind["other"].Attempts != 1000 || compilerInputHotDecodeCost(nil, "untrusted-neutral-kind") != nil), "diagnostic cardinality or nil observation changed", cost)
 	raw, err := json.Marshal(cost)
-	if err != nil || strings.Contains(string(raw), "untrusted-neutral") || strings.Contains(string(raw), "artifact-neutral") {
-		t.Fatal("arbitrary identity leaked through aggregate kind labels", string(raw), err)
-	}
+	testkit.Require(t, !(err != nil || strings.Contains(string(raw), "untrusted-neutral") || strings.Contains(string(raw), "artifact-neutral")), "arbitrary identity leaked through aggregate kind labels", string(raw), err)
 }

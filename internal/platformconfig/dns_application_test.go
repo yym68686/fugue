@@ -13,9 +13,7 @@ func applicationDNSFixture() PlatformIntent {
 func TestApplicationDNSIntentCanBeVersionedButNotServedUnresolved(t *testing.T) {
 	intent := applicationDNSFixture()
 	mustNoErr(t, ValidatePlatformIntent(intent))
-	if err := ValidateDNSIntents(intent.DNS); err == nil {
-		t.Fatal("symbolic application reference passed wire validation")
-	}
+	testkit.Require(t, ValidateDNSIntents(intent.DNS) != nil, "symbolic application reference passed wire validation")
 	if result, err := Compile(CompileRequest{Intent: intent, Policy: PolicySnapshot{Generation: "policy"}}); err == nil || !strings.Contains(err.Error(), "fixed placement resolution") || result.DNSArtifact.Content != nil {
 		t.Fatalf("unresolved binding produced serving content: %+v %v", result, err)
 	}
@@ -54,9 +52,7 @@ func TestApplicationDNSIntentRejectsIncompleteConflictingAndForeignBindings(t *t
 		t.Run(name, func(t *testing.T) {
 			intent := applicationDNSFixture()
 			mutate(&intent)
-			if err := ValidatePlatformIntent(intent); err == nil {
-				t.Fatal("invalid application intent accepted")
-			}
+			testkit.Require(t, ValidatePlatformIntent(intent) != nil, "invalid application intent accepted")
 		})
 	}
 }

@@ -27,9 +27,7 @@ func TestPlanManagedPostgresResizeStagesUsesSafeDirectionOrder(t *testing.T) {
 		managedPostgresResizeStageRequestDownscale,
 		managedPostgresResizeStageLimitDownscale,
 	}
-	if len(stages) != len(wantNames) {
-		t.Fatalf("expected %d stages, got %+v", len(wantNames), stages)
-	}
+	testkit.Requiref(t, len(stages) == len(wantNames), "expected %d stages, got %+v", len(wantNames), stages)
 	wantChanges := []string{"limits.cpu", "requests.cpu", "requests.memory", "limits.memory"}
 	for index, wantName := range wantNames {
 		if stages[index].Name != wantName {

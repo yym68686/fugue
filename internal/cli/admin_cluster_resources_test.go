@@ -33,9 +33,7 @@ func TestClusterResourcesCommandLimitsAfterSortingAndKeepsFullTotals(t *testing.
 	for _, flags := range [][]string{{"--limit", "-1"}, {"--sort", "invalid"}, {"--order", "invalid"}, {"--min-samples", "0"}} {
 		var out, stderr bytes.Buffer
 		args := append([]string{"admin", "cluster", "resources", "--node", "node-a"}, flags...)
-		if err := runWithStreams(args, &out, &stderr); err == nil {
-			t.Fatalf("expected invalid options rejected: %v", flags)
-		}
+		testkit.Requiref(t, runWithStreams(args, &out, &stderr) != nil, "expected invalid options rejected: %v", flags)
 	}
 }
 
@@ -50,9 +48,7 @@ func TestSortClusterServiceResourcesSortsUnknownLastAndUsesStableTieBreaks(t *te
 	testkit.Requiref(t, !(rows[0].Name != "a" || rows[1].Name != "b" || rows[2].Name != "c"), "unexpected descending order: %+v", rows)
 	mustNoErr(t, sortClusterServiceResources(rows, "cpu-usage", "desc"))
 	testkit.Requiref(t, !(rows[0].Name != "b" || rows[1].Name != "a" || rows[2].Name != "c"), "unknown metrics should sort last: %+v", rows)
-	if err := sortClusterServiceResources(rows, "missing", "desc"); err == nil {
-		t.Fatal("expected invalid sort field error")
-	}
+	testkit.Require(t, sortClusterServiceResources(rows, "missing", "desc") != nil, "expected invalid sort field error")
 }
 
 func TestWriteClusterResourceTableIncludesActualAndRecommendationColumns(t *testing.T) {
@@ -64,9 +60,7 @@ func TestWriteClusterResourceTableIncludesActualAndRecommendationColumns(t *test
 	}, true)
 	mustNoErr(t, err)
 	for _, value := range []string{"CPU-USED(m)", "CPU-REC(m)", "MEM-USED(MiB)", "MEM-REC(MiB)", "12.50", "45", "80"} {
-		if !strings.Contains(out.String(), value) {
-			t.Fatalf("expected output to contain %q, got %s", value, out.String())
-		}
+		testkit.Requiref(t, strings.Contains(out.String(), value), "expected output to contain %q, got %s", value, out.String())
 	}
 }
 
@@ -89,7 +83,5 @@ func TestClusterResourceTableMarksPartialDimensionsAndKeepsUsageSortable(t *test
 	rows[0].MemoryMeasuredContainers = 3
 	out.Reset()
 	mustNoErr(t, writeClusterResourceTable(&out, model.ClusterResourceReport{Services: rows}, true))
-	if !strings.Contains(out.String(), "20.0*") {
-		t.Fatalf("partial memory must be marked: %s", out.String())
-	}
+	testkit.Requiref(t, strings.Contains(out.String(), "20.0*"), "partial memory must be marked: %s", out.String())
 }

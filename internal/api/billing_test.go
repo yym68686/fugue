@@ -68,9 +68,7 @@ func TestHandleGetBillingCurrentUsageOnlyCountsInternalClusterWorkloads(t *testi
 			RuntimeID: managedOwnedRuntime.ID,
 		},
 	})
-	if len(sharedApp.BackingServices) != 1 {
-		t.Fatalf("expected one backing service for shared app, got %#v", sharedApp.BackingServices)
-	}
+	testkit.Requiref(t, len(sharedApp.BackingServices) == 1, "expected one backing service for shared app, got %#v", sharedApp.BackingServices)
 	sharedService := sharedApp.BackingServices[0]
 
 	byoApp := deployBillingUsageTestApp(t, s, tenant.ID, project.ID, "byo-app", model.AppSpec{

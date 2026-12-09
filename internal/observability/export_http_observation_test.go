@@ -229,7 +229,5 @@ func TestExportHTTPObservationConcurrentCallbacksInflightAndFixedBound(t *testin
 	}
 	value, _ := p.DiagnosticExports(context.Background())
 	raw, _ := json.Marshal(value)
-	if len(raw) > 32768 || strings.Contains(string(raw), "private") {
-		t.Fatal("observation unbounded or private", len(raw))
-	}
+	testkit.Require(t, !(len(raw) > 32768 || strings.Contains(string(raw), "private")), "observation unbounded or private", len(raw))
 }

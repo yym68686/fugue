@@ -61,9 +61,7 @@ services:
 	mustNoErr(t, err)
 	testkit.Requiref(t, parsed.ManifestPath == "fugue.yaml", "unexpected manifest path: %q", parsed.ManifestPath)
 	testkit.Requiref(t, parsed.PrimaryService == "web", "unexpected primary service: %q", parsed.PrimaryService)
-	if len(parsed.Services) != 3 {
-		t.Fatalf("expected 3 services, got %d", len(parsed.Services))
-	}
+	testkit.Requiref(t, len(parsed.Services) == 3, "expected 3 services, got %d", len(parsed.Services))
 
 	var apiService, dbService, webService ComposeService
 	for _, service := range parsed.Services {
@@ -172,9 +170,7 @@ services:
 		DefaultAppName: "demo",
 	})
 	mustNoErr(t, err)
-	if len(parsed.Services) != 1 {
-		t.Fatalf("expected 1 service, got %d", len(parsed.Services))
-	}
+	testkit.Requiref(t, len(parsed.Services) == 1, "expected 1 service, got %d", len(parsed.Services))
 	generated := parsed.Services[0].GeneratedEnv
 	if got := generated["APP_SECRET"]; got.Generate != "random" || got.Encoding != "hex" || got.Length != 16 {
 		t.Fatalf("unexpected APP_SECRET generated env spec: %+v", got)
@@ -225,25 +221,17 @@ services:
 		DefaultAppName: "demo",
 	})
 	mustNoErr(t, err)
-	if len(parsed.Domains) != 1 {
-		t.Fatalf("expected one domain, got %+v", parsed.Domains)
-	}
+	testkit.Requiref(t, len(parsed.Domains) == 1, "expected one domain, got %+v", parsed.Domains)
 	domain := parsed.Domains[0]
 	testkit.Requiref(t, !(domain.Name != "app" || domain.Host != "app.example.com" || domain.TLS != "managed" || domain.OwnerService != "api"), "unexpected domain: %+v", domain)
-	if len(parsed.Entrypoints) != 1 || len(parsed.Entrypoints[0].Routes) != 1 {
-		t.Fatalf("expected one entrypoint route, got %+v", parsed.Entrypoints)
-	}
+	testkit.Requiref(t, !(len(parsed.Entrypoints) != 1 || len(parsed.Entrypoints[0].Routes) != 1), "expected one entrypoint route, got %+v", parsed.Entrypoints)
 	entrypoint := parsed.Entrypoints[0]
 	route := entrypoint.Routes[0]
 	testkit.Requiref(t, !(entrypoint.Name != "api" || entrypoint.Domain != "app"), "unexpected entrypoint header: %+v", entrypoint)
 	testkit.Requiref(t, !(route.Path != "/api" || route.PathPrefix != "/api" || route.Service != "api"), "unexpected entrypoint route: %+v", route)
 	topology := parsed.Topology()
-	if len(topology.Domains) != 1 || topology.Domains[0].OwnerService != "api" {
-		t.Fatalf("expected topology to carry domains, got %+v", topology.Domains)
-	}
-	if len(topology.Entrypoints) != 1 || topology.Entrypoints[0].Routes[0].PathPrefix != "/api" {
-		t.Fatalf("expected topology to carry entrypoints, got %+v", topology.Entrypoints)
-	}
+	testkit.Requiref(t, !(len(topology.Domains) != 1 || topology.Domains[0].OwnerService != "api"), "expected topology to carry domains, got %+v", topology.Domains)
+	testkit.Requiref(t, !(len(topology.Entrypoints) != 1 || topology.Entrypoints[0].Routes[0].PathPrefix != "/api"), "expected topology to carry entrypoints, got %+v", topology.Entrypoints)
 }
 
 func TestInspectFugueManifestParsesNestedEntrypointRoutes(t *testing.T) {
@@ -280,13 +268,9 @@ services:
 		DefaultAppName: "demo",
 	})
 	mustNoErr(t, err)
-	if len(parsed.Entrypoints) != 1 {
-		t.Fatalf("expected one entrypoint, got %+v", parsed.Entrypoints)
-	}
+	testkit.Requiref(t, len(parsed.Entrypoints) == 1, "expected one entrypoint, got %+v", parsed.Entrypoints)
 	entrypoint := parsed.Entrypoints[0]
-	if len(entrypoint.Routes) != 2 {
-		t.Fatalf("expected two nested routes, got %+v", entrypoint.Routes)
-	}
+	testkit.Requiref(t, len(entrypoint.Routes) == 2, "expected two nested routes, got %+v", entrypoint.Routes)
 	if entrypoint.Routes[0].PathPrefix != "/api" || entrypoint.Routes[0].Service != "api" {
 		t.Fatalf("unexpected first nested route: %+v", entrypoint.Routes[0])
 	}
@@ -468,9 +452,7 @@ services:
 	testkit.Requiref(t, parsed.Template.Name == "Starter storefront", "unexpected template name: %q", parsed.Template.Name)
 	testkit.Requiref(t, parsed.Template.DefaultRuntime == "runtime_edge_hk", "unexpected default runtime: %q", parsed.Template.DefaultRuntime)
 	testkit.Requiref(t, parsed.Template.SourceMode == "github", "unexpected source mode: %q", parsed.Template.SourceMode)
-	if len(parsed.Template.Variables) != 2 {
-		t.Fatalf("expected 2 template variables, got %d", len(parsed.Template.Variables))
-	}
+	testkit.Requiref(t, len(parsed.Template.Variables) == 2, "expected 2 template variables, got %d", len(parsed.Template.Variables))
 	if parsed.Template.Variables[0].Key != "NEXT_PUBLIC_API_BASE_URL" || parsed.Template.Variables[0].DefaultValue != "https://api.example.com" || !parsed.Template.Variables[0].Required {
 		t.Fatalf("unexpected first template variable: %+v", parsed.Template.Variables[0])
 	}
@@ -514,9 +496,7 @@ backing_services:
 		DefaultAppName: "demo",
 	})
 	mustNoErr(t, err)
-	if len(parsed.Services) != 3 {
-		t.Fatalf("expected 3 services, got %d", len(parsed.Services))
-	}
+	testkit.Requiref(t, len(parsed.Services) == 3, "expected 3 services, got %d", len(parsed.Services))
 
 	var apiService, dbService, cacheService ComposeService
 	for _, service := range parsed.Services {
@@ -530,9 +510,7 @@ backing_services:
 		}
 	}
 
-	if len(apiService.Bindings) != 2 {
-		t.Fatalf("expected explicit api bindings, got %+v", apiService.Bindings)
-	}
+	testkit.Requiref(t, len(apiService.Bindings) == 2, "expected explicit api bindings, got %+v", apiService.Bindings)
 	testkit.Requiref(t, !(dbService.Kind != ComposeServiceKindPostgres || !dbService.BackingService || dbService.OwnerService != "api"), "unexpected db service: %+v", dbService)
 	testkit.Requiref(t, !(cacheService.Kind != ComposeServiceKindApp || cacheService.ServiceType != ServiceTypeRedis || !cacheService.BackingService), "unexpected cache service: %+v", cacheService)
 	testkit.Requiref(t, len(parsed.InferenceReport) != 0, "expected inference report, got %+v", parsed)
@@ -567,9 +545,7 @@ services:
 		DefaultAppName: "demo",
 	})
 	mustNoErr(t, err)
-	if len(parsed.Services) != 1 {
-		t.Fatalf("expected 1 service, got %d", len(parsed.Services))
-	}
+	testkit.Requiref(t, len(parsed.Services) == 1, "expected 1 service, got %d", len(parsed.Services))
 	service := parsed.Services[0]
 	testkit.Require(t, service.PersistentStorage != nil, "expected persistent storage to be present")
 	if got := service.PersistentStorage.StorageSize; got != "512Mi" {
@@ -578,9 +554,7 @@ services:
 	if got := service.PersistentStorage.StorageClassName; got != "fast-rwo" {
 		t.Fatalf("expected storage class fast-rwo, got %q", got)
 	}
-	if len(service.PersistentStorage.Mounts) != 1 || service.PersistentStorage.Mounts[0].Path != "/data/argus" {
-		t.Fatalf("expected imported volume mount to remain attached, got %+v", service.PersistentStorage.Mounts)
-	}
+	testkit.Requiref(t, !(len(service.PersistentStorage.Mounts) != 1 || service.PersistentStorage.Mounts[0].Path != "/data/argus"), "expected imported volume mount to remain attached, got %+v", service.PersistentStorage.Mounts)
 }
 
 func TestInspectFugueManifestParsesNetworkPolicy(t *testing.T) {
@@ -619,9 +593,7 @@ services:
 		DefaultAppName: "demo",
 	})
 	mustNoErr(t, err)
-	if len(parsed.Services) != 1 {
-		t.Fatalf("expected 1 service, got %d", len(parsed.Services))
-	}
+	testkit.Requiref(t, len(parsed.Services) == 1, "expected 1 service, got %d", len(parsed.Services))
 	policy := parsed.Services[0].NetworkPolicy
 	testkit.Requiref(t, !(policy == nil || policy.Egress == nil || policy.Ingress == nil), "expected network policy to be parsed, got %+v", policy)
 	if got := policy.Egress.Mode; got != "restricted" {
@@ -633,10 +605,6 @@ services:
 	if !policy.Egress.AllowBackingServices {
 		t.Fatalf("expected backing service egress, got %+v", *policy.Egress)
 	}
-	if len(policy.Egress.AllowApps) != 1 || policy.Egress.AllowApps[0].AppID != "app_gateway" || len(policy.Egress.AllowApps[0].Ports) != 1 || policy.Egress.AllowApps[0].Ports[0] != 8080 {
-		t.Fatalf("unexpected egress app allow list: %+v", policy.Egress.AllowApps)
-	}
-	if len(policy.Ingress.AllowApps) != 1 || policy.Ingress.AllowApps[0].Ports[0] != 7777 {
-		t.Fatalf("unexpected ingress app allow list: %+v", policy.Ingress.AllowApps)
-	}
+	testkit.Requiref(t, !(len(policy.Egress.AllowApps) != 1 || policy.Egress.AllowApps[0].AppID != "app_gateway" || len(policy.Egress.AllowApps[0].Ports) != 1 || policy.Egress.AllowApps[0].Ports[0] != 8080), "unexpected egress app allow list: %+v", policy.Egress.AllowApps)
+	testkit.Requiref(t, !(len(policy.Ingress.AllowApps) != 1 || policy.Ingress.AllowApps[0].Ports[0] != 7777), "unexpected ingress app allow list: %+v", policy.Ingress.AllowApps)
 }

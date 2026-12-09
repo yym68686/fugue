@@ -83,9 +83,7 @@ func TestPhysicalDNSSelectionPreservesStaticNonAddressRecordsAtDynamicOwner(t *t
 	for _, recordType := range []string{"A", "AAAA", "CNAME"} {
 		projection, policy, selections, now := physicalQueryProjectionFixture(t)
 		projection.Intent.DNS = append(projection.Intent.DNS, platformconfig.DNSIntent{Hostname: "app.example.test", Type: recordType, Values: []string{"8.8.4.4"}, TTL: 300})
-		if err := applyPhysicalDNSSelections(&projection, policy, selections, now); err == nil {
-			t.Fatal("static address or alias constraint was overridden", recordType)
-		}
+		testkit.Require(t, applyPhysicalDNSSelections(&projection, policy, selections, now) != nil, "static address or alias constraint was overridden", recordType)
 	}
 }
 

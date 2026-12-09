@@ -76,9 +76,7 @@ func TestAppImageTrackingImportPreservesComposeMetadataFromUploadSource(t *testi
 	testkit.Requiref(t, op.DesiredSource.ImageRef == tracking.ImageRef, "expected tracked image ref %q, got %q", tracking.ImageRef, op.DesiredSource.ImageRef)
 	testkit.Requiref(t, op.DesiredSource.ImageNameSuffix == "web", "expected image suffix web, got %q", op.DesiredSource.ImageNameSuffix)
 	testkit.Requiref(t, op.DesiredSource.ComposeService == "web", "expected compose service web, got %q", op.DesiredSource.ComposeService)
-	if len(op.DesiredSource.ComposeDependsOn) != 1 || op.DesiredSource.ComposeDependsOn[0] != "api" {
-		t.Fatalf("expected compose dependency [api], got %v", op.DesiredSource.ComposeDependsOn)
-	}
+	testkit.Requiref(t, !(len(op.DesiredSource.ComposeDependsOn) != 1 || op.DesiredSource.ComposeDependsOn[0] != "api"), "expected compose dependency [api], got %v", op.DesiredSource.ComposeDependsOn)
 	testkit.Requiref(t, op.DesiredSource.DetectedProvider == "dockerfile", "expected detected provider dockerfile, got %q", op.DesiredSource.DetectedProvider)
 	testkit.Requiref(t, op.DesiredSource.DetectedStack == "nextjs", "expected detected stack nextjs, got %q", op.DesiredSource.DetectedStack)
 }
@@ -280,9 +278,7 @@ func TestAppImageTrackingCheckRetentionKeepsBoundedRecentHistory(t *testing.T) {
 		Limit:    appImageTrackingCheckRetentionLimit + 10,
 	})
 	mustNoErr(t, err)
-	if len(checks) != appImageTrackingCheckRetentionLimit {
-		t.Fatalf("expected %d checks after retention, got %d", appImageTrackingCheckRetentionLimit, len(checks))
-	}
+	testkit.Requiref(t, len(checks) == appImageTrackingCheckRetentionLimit, "expected %d checks after retention, got %d", appImageTrackingCheckRetentionLimit, len(checks))
 	if checks[0].CheckedAt.Before(checks[len(checks)-1].CheckedAt) {
 		t.Fatalf("expected newest-first order, got first=%s last=%s", checks[0].CheckedAt, checks[len(checks)-1].CheckedAt)
 	}

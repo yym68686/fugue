@@ -105,9 +105,7 @@ func TestPostgresWriterHandoffFencesOldWriterAndResumes(t *testing.T) {
 		t.Fatalf("handoff succeeded while write transaction is open: transferred=%t err=%v", ok, err)
 	}
 	cancel()
-	if err := old.Commit(nil, nil, map[string]time.Time{"5m": now.Add(time.Hour)}); err == nil {
-		t.Fatal("canceled writer incorrectly committed progress")
-	}
+	testkit.Require(t, old.Commit(nil, nil, map[string]time.Time{"5m": now.Add(time.Hour)}) != nil, "canceled writer incorrectly committed progress")
 	old.Rollback()
 	// database/sql can mark a canceled transaction done before its asynchronous
 	// driver rollback releases the PostgreSQL transaction lock. Probe the

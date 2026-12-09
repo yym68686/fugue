@@ -86,9 +86,7 @@ func TestImportUploadAppQueuesPendingImportWithPersistentStorage(t *testing.T) {
 
 	app, err := s.GetApp(response.App.ID)
 	mustNoErr(t, err)
-	if len(app.Spec.Command) != 3 || app.Spec.Command[0] != "sh" || app.Spec.Command[1] != "-lc" || app.Spec.Command[2] != startupCommand {
-		t.Fatalf("expected app command to wrap startup command, got %#v", app.Spec.Command)
-	}
+	testkit.Requiref(t, !(len(app.Spec.Command) != 3 || app.Spec.Command[0] != "sh" || app.Spec.Command[1] != "-lc" || app.Spec.Command[2] != startupCommand), "expected app command to wrap startup command, got %#v", app.Spec.Command)
 	if app.Spec.PersistentStorage == nil || len(app.Spec.PersistentStorage.Mounts) != 2 {
 		t.Fatalf("expected app persistent storage mounts, got %+v", app.Spec.PersistentStorage)
 	}
@@ -105,9 +103,7 @@ func TestImportUploadAppQueuesPendingImportWithPersistentStorage(t *testing.T) {
 		t.Fatalf("expected file mount mode 0644, got %o", got)
 	}
 	testkit.Require(t, op.DesiredSpec != nil, "expected desired spec on queued operation")
-	if len(op.DesiredSpec.Command) != 3 || op.DesiredSpec.Command[0] != "sh" || op.DesiredSpec.Command[1] != "-lc" || op.DesiredSpec.Command[2] != startupCommand {
-		t.Fatalf("expected desired spec command to wrap startup command, got %#v", op.DesiredSpec.Command)
-	}
+	testkit.Requiref(t, !(len(op.DesiredSpec.Command) != 3 || op.DesiredSpec.Command[0] != "sh" || op.DesiredSpec.Command[1] != "-lc" || op.DesiredSpec.Command[2] != startupCommand), "expected desired spec command to wrap startup command, got %#v", op.DesiredSpec.Command)
 	if op.DesiredSpec.PersistentStorage == nil || len(op.DesiredSpec.PersistentStorage.Mounts) != 2 {
 		t.Fatalf("expected desired spec persistent storage mounts, got %+v", op.DesiredSpec.PersistentStorage)
 	}
@@ -297,9 +293,7 @@ func TestImportUploadBackgroundModeSkipsRouteAndServicePort(t *testing.T) {
 	app, err := s.GetApp(response.App.ID)
 	mustNoErr(t, err)
 	testkit.Requiref(t, app.Spec.NetworkMode == model.AppNetworkModeBackground, "expected app network mode %q, got %q", model.AppNetworkModeBackground, app.Spec.NetworkMode)
-	if len(app.Spec.Ports) != 0 {
-		t.Fatalf("expected background app to clear service ports, got %v", app.Spec.Ports)
-	}
+	testkit.Requiref(t, len(app.Spec.Ports) == 0, "expected background app to clear service ports, got %v", app.Spec.Ports)
 	if app.Route != nil && app.Route.Hostname != "" {
 		t.Fatalf("expected background app route to stay empty, got %+v", app.Route)
 	}
@@ -308,9 +302,7 @@ func TestImportUploadBackgroundModeSkipsRouteAndServicePort(t *testing.T) {
 	mustNoErr(t, err)
 	testkit.Require(t, op.DesiredSpec != nil, "expected desired spec on queued operation")
 	testkit.Requiref(t, op.DesiredSpec.NetworkMode == model.AppNetworkModeBackground, "expected desired spec network mode %q, got %q", model.AppNetworkModeBackground, op.DesiredSpec.NetworkMode)
-	if len(op.DesiredSpec.Ports) != 0 {
-		t.Fatalf("expected background desired spec to clear service ports, got %v", op.DesiredSpec.Ports)
-	}
+	testkit.Requiref(t, len(op.DesiredSpec.Ports) == 0, "expected background desired spec to clear service ports, got %v", op.DesiredSpec.Ports)
 }
 
 func TestImportUploadInternalModeSkipsRouteButExposesInternalService(t *testing.T) {
@@ -359,9 +351,7 @@ func TestImportUploadInternalModeSkipsRouteButExposesInternalService(t *testing.
 	app, err := s.GetApp(response.App.ID)
 	mustNoErr(t, err)
 	testkit.Requiref(t, app.Spec.NetworkMode == model.AppNetworkModeInternal, "expected app network mode %q, got %q", model.AppNetworkModeInternal, app.Spec.NetworkMode)
-	if len(app.Spec.Ports) != 1 || app.Spec.Ports[0] != 7777 {
-		t.Fatalf("expected internal app to preserve service port 7777, got %v", app.Spec.Ports)
-	}
+	testkit.Requiref(t, !(len(app.Spec.Ports) != 1 || app.Spec.Ports[0] != 7777), "expected internal app to preserve service port 7777, got %v", app.Spec.Ports)
 	if app.Route != nil && app.Route.Hostname != "" {
 		t.Fatalf("expected internal app route to stay empty, got %+v", app.Route)
 	}
@@ -370,9 +360,7 @@ func TestImportUploadInternalModeSkipsRouteButExposesInternalService(t *testing.
 	mustNoErr(t, err)
 	testkit.Require(t, op.DesiredSpec != nil, "expected desired spec on queued operation")
 	testkit.Requiref(t, op.DesiredSpec.NetworkMode == model.AppNetworkModeInternal, "expected desired spec network mode %q, got %q", model.AppNetworkModeInternal, op.DesiredSpec.NetworkMode)
-	if len(op.DesiredSpec.Ports) != 1 || op.DesiredSpec.Ports[0] != 7777 {
-		t.Fatalf("expected internal desired spec to preserve service port 7777, got %v", op.DesiredSpec.Ports)
-	}
+	testkit.Requiref(t, !(len(op.DesiredSpec.Ports) != 1 || op.DesiredSpec.Ports[0] != 7777), "expected internal desired spec to preserve service port 7777, got %v", op.DesiredSpec.Ports)
 }
 
 func TestImportUploadAppImportsComposeTopology(t *testing.T) {
@@ -462,15 +450,9 @@ services:
 	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
 	testkit.Requiref(t, response.Compose.ComposePath == "docker-compose.yml", "expected compose path docker-compose.yml, got %q", response.Compose.ComposePath)
 	testkit.Requiref(t, response.Compose.PrimaryService == "web", "expected primary service web, got %q", response.Compose.PrimaryService)
-	if len(response.Apps) != 2 {
-		t.Fatalf("expected 2 apps, got %d", len(response.Apps))
-	}
-	if len(response.Operations) != 2 {
-		t.Fatalf("expected 2 operations, got %d", len(response.Operations))
-	}
-	if len(response.Compose.Services) != 2 {
-		t.Fatalf("expected 2 compose services, got %d", len(response.Compose.Services))
-	}
+	testkit.Requiref(t, len(response.Apps) == 2, "expected 2 apps, got %d", len(response.Apps))
+	testkit.Requiref(t, len(response.Operations) == 2, "expected 2 operations, got %d", len(response.Operations))
+	testkit.Requiref(t, len(response.Compose.Services) == 2, "expected 2 compose services, got %d", len(response.Compose.Services))
 
 	appsByService := map[string]model.App{}
 	for _, app := range response.Apps {
@@ -521,9 +503,7 @@ services:
 
 	storedApps, err := s.ListApps(tenant.ID, false)
 	mustNoErr(t, err)
-	if len(storedApps) != 2 {
-		t.Fatalf("expected 2 stored apps, got %d", len(storedApps))
-	}
+	testkit.Requiref(t, len(storedApps) == 2, "expected 2 stored apps, got %d", len(storedApps))
 }
 
 func TestImportUploadAppRejectsStartupCommandForTopologyImport(t *testing.T) {
@@ -752,9 +732,7 @@ func TestImportUploadExistingAppOriginOwnershipModes(t *testing.T) {
 			if got := op.DesiredSource.ImageNameSuffix; got != "gateway" {
 				t.Fatalf("expected image name suffix to be preserved on upload build source, got %q", got)
 			}
-			if len(op.DesiredSource.ComposeDependsOn) != 1 || op.DesiredSource.ComposeDependsOn[0] != "runtime" {
-				t.Fatalf("expected compose dependencies to be preserved on upload build source, got %+v", op.DesiredSource.ComposeDependsOn)
-			}
+			testkit.Requiref(t, !(len(op.DesiredSource.ComposeDependsOn) != 1 || op.DesiredSource.ComposeDependsOn[0] != "runtime"), "expected compose dependencies to be preserved on upload build source, got %+v", op.DesiredSource.ComposeDependsOn)
 
 			testkit.Require(t, op.DesiredOriginSource != nil, "expected override operation to record origin ownership")
 			if got := op.DesiredOriginSource.Type; got != tc.expectedOriginType {
@@ -859,9 +837,7 @@ func TestImportUploadExistingAppCanReplaceDeclarativeFiles(t *testing.T) {
 
 			server.Handler().ServeHTTP(recorder, req)
 
-			if recorder.Code != tc.wantStatus {
-				t.Fatalf("expected status %d, got %d body=%s", tc.wantStatus, recorder.Code, recorder.Body.String())
-			}
+			testkit.Requiref(t, recorder.Code == tc.wantStatus, "expected status %d, got %d body=%s", tc.wantStatus, recorder.Code, recorder.Body.String())
 			if tc.wantStatus != http.StatusAccepted {
 				return
 			}

@@ -442,18 +442,14 @@ func TestInventoryProducerUsesExplicitAuthorityServiceNotCountryDerivedName(t *t
 		IdentityKeyringFile: "/var/run/keyring.json", ActivationStateFile: "/var/run/activation.json",
 		Interval: 30 * time.Second,
 	}
-	if err := validateInventoryProducerConfig(producer, config.EdgeConfig{
+	testkit.NoErr(t, validateInventoryProducerConfig(producer, config.EdgeConfig{
 		EdgeID: "edge-01", EdgeGroupID: groupID, EdgeSlot: "a", EdgeInstanceUID: "uid-1", EdgeReleaseEpoch: strings.Repeat("a", 40), FaultDomainID: "fault-domain-primary-a", EdgePoolID: "edge-pool-public-a",
-	}); err != nil {
-		t.Fatalf("explicit authority service was rejected: %v", err)
-	}
+	}), "explicit authority service was rejected")
 	producer.URL = "http://edge-control-de.fugue-system.svc:8092" + groupAuthorityInventoryHeartbeatPathV1
 	producer.AuthorityService = "edge-control-eu-backup"
-	if err := validateInventoryProducerConfig(producer, config.EdgeConfig{
+	testkit.Require(t, validateInventoryProducerConfig(producer, config.EdgeConfig{
 		EdgeID: "edge-01", EdgeGroupID: "edge-group-neutral-a", EdgeSlot: "a", EdgeInstanceUID: "uid-1", EdgeReleaseEpoch: strings.Repeat("a", 40), FaultDomainID: "fault-domain-primary-a", EdgePoolID: "edge-pool-public-a",
-	}); err == nil {
-		t.Fatal("endpoint accepted when it did not match the explicit authority service")
-	}
+	}) != nil, "endpoint accepted when it did not match the explicit authority service")
 }
 
 func TestInventoryProducerRejectsMissingExplicitAuthorityService(t *testing.T) {

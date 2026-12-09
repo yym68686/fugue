@@ -78,9 +78,7 @@ func TestAppCPUResizeOutageDoesNotCreateOperationsAndPendingReplacementRecovers(
 		now = now.Add(15 * time.Second)
 	}
 	ops, err := st.ListOperationsByApp(app.TenantID, false, app.ID)
-	if err != nil || len(ops) != 1 || mutations != 0 {
-		t.Fatalf("outage generated operations/mutations: %d/%d %v", len(ops), mutations, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(ops) != 1 || mutations != 0), "outage generated operations/mutations: %d/%d %v", len(ops), mutations, err)
 	// Kubelet finally acknowledges the old deletion. The replacement does not
 	// need to be Ready (or scheduled) to regain its verified CPU request.
 	pod.Status.Phase, pod.Spec.NodeName = "Pending", ""
@@ -94,9 +92,7 @@ func TestAppCPUResizeOutageDoesNotCreateOperationsAndPendingReplacementRecovers(
 	queued, err := svc.reconcileAppCPUResizeTarget(t.Context(), c, app)
 	testkit.Require(t, !(err != nil || !queued), "recovered cohort not queued", err)
 	ops, err = st.ListOperationsByApp(app.TenantID, false, app.ID)
-	if err != nil || len(ops) != 2 {
-		t.Fatalf("expected exactly one restore operation: %d %v", len(ops), err)
-	}
+	testkit.Requiref(t, !(err != nil || len(ops) != 2), "expected exactly one restore operation: %d %v", len(ops), err)
 	for _, candidate := range ops {
 		if candidate.Status == model.OperationStatusPending {
 			if _, err := st.FailOperation(candidate.ID, "preflight raced with a rollout"); err != nil {

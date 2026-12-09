@@ -294,9 +294,7 @@ func TestHotCachePostgresMeasuresColdAndRevalidatedWork(t *testing.T) {
 	started = time.Now()
 	got, err := c.resolve(t.Context(), tx, refs, &preparedCost, false)
 	preparedDuration := time.Since(started)
-	if err != nil || !reflect.DeepEqual(got, want) || c.report.Hits != 8 || c.report.VersionQueries != 1 || preparedCost.Artifacts.Queries != 0 || coldCost.Artifacts.SourceBytes < 16<<20 {
-		t.Fatal("cache did not avoid body transport/decoding or changed nodes", err, c.report)
-	}
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(got, want) || c.report.Hits != 8 || c.report.VersionQueries != 1 || preparedCost.Artifacts.Queries != 0 || coldCost.Artifacts.SourceBytes < 16<<20), "cache did not avoid body transport/decoding or changed nodes", err, c.report)
 	t.Logf("preparation=%s cold=%s revalidated=%s source=%d transport=%d retained_encoded=%d hits=%d version_queries=%d", warmDuration, coldDuration, preparedDuration, coldCost.Artifacts.SourceBytes, coldCost.Artifacts.TransportBytes, c.report.EncodedBytes, c.report.Hits, c.report.VersionQueries)
 }
 

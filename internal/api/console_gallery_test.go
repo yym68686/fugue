@@ -61,9 +61,7 @@ func TestConsoleGalleryDistinguishesObservationUnknownFromConfirmedUnavailable(t
 			testkit.Requiref(t, observed.Phase == step.phase, "fixture produced phase %q, want %q", observed.Phase, step.phase)
 			app = runtime.ApplyAppObservedStatus(app, observed)
 			response := buildConsoleGalleryResponseFromInputs(nil, []model.App{app}, nil)
-			if len(response.Projects) != 1 {
-				t.Fatalf("got %d projects, want 1", len(response.Projects))
-			}
+			testkit.Requiref(t, len(response.Projects) == 1, "got %d projects, want 1", len(response.Projects))
 			if got := response.Projects[0]; got.Lifecycle != step.want || got.AppCount != 1 || got.ServiceCount != 1 {
 				t.Fatalf("unexpected summary: %+v; want lifecycle %+v and one service", got, step.want)
 			}
@@ -190,9 +188,7 @@ func TestScopeConsoleActiveOperationsKeepsTenantOwnedOperations(t *testing.T) {
 	}
 
 	filtered := scopeConsoleActiveOperations(principal, operations)
-	if len(filtered) != 1 {
-		t.Fatalf("expected 1 tenant-scoped operation, got %d", len(filtered))
-	}
+	testkit.Requiref(t, len(filtered) == 1, "expected 1 tenant-scoped operation, got %d", len(filtered))
 	if filtered[0].ID != "op_owned" {
 		t.Fatalf("expected owned operation to remain, got %q", filtered[0].ID)
 	}
@@ -213,9 +209,7 @@ func TestScopeConsoleActiveOperationsKeepsPlatformAdminView(t *testing.T) {
 	}
 
 	filtered := scopeConsoleActiveOperations(principal, operations)
-	if len(filtered) != 2 {
-		t.Fatalf("expected platform admin to keep all active operations, got %d", len(filtered))
-	}
+	testkit.Requiref(t, len(filtered) == 2, "expected platform admin to keep all active operations, got %d", len(filtered))
 }
 
 func TestConsoleGallerySkipsLiveStatusOverlayByDefault(t *testing.T) {
@@ -320,9 +314,7 @@ func TestConsoleProjectsSnapshotReturnsCompleteProjectCardData(t *testing.T) {
 
 	var response consoleProjectsSnapshotResponse
 	mustDecodeJSON(t, recorder, &response)
-	if len(response.Projects) != 1 || response.Projects[0].ID != app.ProjectID {
-		t.Fatalf("snapshot did not return the visible project: %+v", response.Projects)
-	}
+	testkit.Requiref(t, !(len(response.Projects) != 1 || response.Projects[0].ID != app.ProjectID), "snapshot did not return the visible project: %+v", response.Projects)
 	testkit.Require(t, response.ImageUsage.Projects != nil, "snapshot omitted the complete image usage collection")
 	testkit.Require(t, response.ImageUsage.MeasurementStatus != "", "snapshot omitted image measurement status")
 }

@@ -67,12 +67,8 @@ func TestDeployFailureReturnsSafeJSONAndOutputFile(t *testing.T) {
 				var payload struct {
 					Result deploymentResult `json:"result"`
 				}
-				if json.Unmarshal(stdout.Bytes(), &payload) != nil {
-					t.Fatalf("invalid final JSON: %s", stdout.String())
-				}
-				if payload.Result.Outcome != "failed" || payload.Result.FailedStage != "build" || len(payload.Result.Attempts) != 2 || payload.Result.Attempts[0].Attempt != 1 {
-					t.Fatalf("bad result %+v", payload.Result)
-				}
+				testkit.Requiref(t, json.Unmarshal(stdout.Bytes(), &payload) == nil, "invalid final JSON: %s", stdout.String())
+				testkit.Requiref(t, !(payload.Result.Outcome != "failed" || payload.Result.FailedStage != "build" || len(payload.Result.Attempts) != 2 || payload.Result.Attempts[0].Attempt != 1), "bad result %+v", payload.Result)
 				testkit.Require(t, payload.Result.Attempts[0].EphemeralLimitBytes == 8589934592, "resource evidence lost")
 				testkit.Require(t, len(payload.Result.Attempts[1].Causes) == 1, "unknown server strings must not pass through")
 			} else {
@@ -89,9 +85,7 @@ func TestDeployUnknownDoesNotAssertRemoteFailure(t *testing.T) {
 	c.root.JSONOutput = true
 	c.deployment = &deploymentCommandState{requestStarted: true, operations: []model.Operation{{ID: "op_running", Status: "running"}}}
 	err := c.renderDeploymentError(errors.New("dial tcp 10.42.2.3:443 secret upstream"))
-	if ExitCodeForError(err) != ExitCodeIndeterminate || !strings.Contains(stdout.String(), `"outcome": "unknown"`) || strings.Contains(stdout.String(), "10.42.") {
-		t.Fatalf("wrong unknown result %s %v", stdout.String(), err)
-	}
+	testkit.Requiref(t, !(ExitCodeForError(err) != ExitCodeIndeterminate || !strings.Contains(stdout.String(), `"outcome": "unknown"`) || strings.Contains(stdout.String(), "10.42.")), "wrong unknown result %s %v", stdout.String(), err)
 }
 func TestDeployEvidenceUnavailableRetainsReportedFailure(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

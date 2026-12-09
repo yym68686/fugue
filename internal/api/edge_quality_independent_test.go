@@ -19,18 +19,14 @@ func TestQualityCandidateOutsideDNSObtainsIndependentProofAndCapacityTarget(t *t
 	evidence := dnsserver.QualityAnswerEvidence{EdgeID: "edge-a", Hostname: witness.Hostname, Scope: "global"}
 	snapshot := edgequality.Snapshot{Schema: edgequality.Schema, CapturedAt: now, Hostname: witness.Hostname, PathPrefix: "/", TrafficClass: "streaming", Scope: "global", CurrentEdgeID: "edge-a", Policy: edgequality.DefaultPairedContinuityPolicy(), Candidates: []edgequality.Candidate{{EdgeID: "edge-b", EdgeGroupID: "group-b", HardGates: []string{}}}, NetworkSamples: []model.EdgeNetworkSample{witness}}
 	bindPhysicalQualityEvidence(&snapshot, evidence)
-	if !snapshot.Candidates[0].RouteProofVerified || len(snapshot.Candidates[0].HardGates) != 0 {
-		t.Fatal("candidate was required to win DNS before it could be measured", snapshot.Candidates)
-	}
+	testkit.Require(t, !(!snapshot.Candidates[0].RouteProofVerified || len(snapshot.Candidates[0].HardGates) != 0), "candidate was required to win DNS before it could be measured", snapshot.Candidates)
 	snapshot.Candidates[0].ServingBlockedReason = "dns_admission_suspended"
 	augmented := independentQualityEvidence(snapshot, evidence)
 	targets := qualityCapacityTargets([]model.EdgeNode{{ID: "edge-b", EdgeGroupID: "group-b", PublicIPv4: "8.8.8.8"}}, augmented)
 	testkit.Require(t, !(len(targets) != 1 || targets[0].edgeID != "edge-b" || len(evidence.Candidates) != 0), "measurement eligibility changed DNS evidence or lost independent capacity target", targets)
 	mustNoErr(t, validateBoundPhysicalQualitySnapshot(snapshot, evidence))
 	snapshot.Candidates[0].RouteGeneration = "sha256:" + strings.Repeat("b", 64)
-	if err := validateBoundPhysicalQualitySnapshot(snapshot, evidence); err == nil {
-		t.Fatal("forged independent proof accepted")
-	}
+	testkit.Require(t, validateBoundPhysicalQualitySnapshot(snapshot, evidence) != nil, "forged independent proof accepted")
 }
 
 func TestIndependentQualityProofRejectsExpiredForeignOrAmbiguousWitness(t *testing.T) {

@@ -128,16 +128,12 @@ func TestLogHandbackFencesReceiverBeforeRestoringSelection(t *testing.T) {
 	capsule, err := receiver.readStagedCohortSeed(returning)
 	mustNoErr(t, err)
 	restore := func() error { return parent.restoreHandback(ctx, &receiverView, nodes, returning, capsule) }
-	if err := restore(); err == nil {
-		t.Fatal("seed alone restored ownership before confirmed retirement")
-	}
+	testkit.Require(t, restore() != nil, "seed alone restored ownership before confirmed retirement")
 	mustNoErr(t, retire())
 	if _, acquired, err := receiver.acquire(ctx, now); acquired || !errors.Is(err, errLogCheckpointOwnership) {
 		t.Fatalf("retired receiver could reacquire: %v", err)
 	}
-	if err := receiver.grantRemoteCohort(ctx, &sourceView, nodes, uid, b); err == nil {
-		t.Fatal("original grant accepted after receiver retirement")
-	}
+	testkit.Require(t, receiver.grantRemoteCohort(ctx, &sourceView, nodes, uid, b) != nil, "original grant accepted after receiver retirement")
 	parentAPI.updateErr = errors.New("restore CAS interrupted")
 	if err := restore(); !errors.Is(err, parentAPI.updateErr) || parentAPI.lease.Annotations[cohortLeaseKey(b.NodeName)] == "" {
 		t.Fatalf("interrupted restore did not retain the exclusion: %v", err)

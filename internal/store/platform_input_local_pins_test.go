@@ -292,9 +292,7 @@ func testLocalInputPinPostgresSchemaBarrierFailsClosed(t *testing.T, change stri
 	if _, err := db.Exec(change); err != nil {
 		t.Fatal(err)
 	}
-	if err := schemamigrate.MigrateCompilerInputArchive(t.Context(), address); err == nil {
-		t.Fatal("migration blessed a lookalike table missing the reference barrier")
-	}
+	testkit.Require(t, schemamigrate.MigrateCompilerInputArchive(t.Context(), address) != nil, "migration blessed a lookalike table missing the reference barrier")
 	t.Setenv("FUGUE_COMPILER_INPUT_ARCHIVE_MIGRATION_ENABLED", "true")
 	for _, apply := range []bool{false, true} {
 		r, err := RunCompilerInputLocalPin(t.Context(), address, CompilerInputLocalPinOptions{Key: "rollback/neutral", Digest: digest, MaxRawBytes: 1024, Apply: apply})

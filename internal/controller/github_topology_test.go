@@ -138,9 +138,7 @@ func TestGitHubTopologySyncQueuesBothBuildsAtOneHeadAndSavesPreview(t *testing.T
 	mustNoErr(t, svc.syncGitHubApps(context.Background()))
 	testkit.Requiref(t, !(headRequests != 1 || inspectionRequests != 1), "head requests=%d, topology requests=%d", headRequests, inspectionRequests)
 	ops, err := st.ListActiveOperations()
-	if err != nil || len(ops) != 2 {
-		t.Fatalf("wanted both builds pending, got %d operations: %v", len(ops), err)
-	}
+	testkit.Requiref(t, !(err != nil || len(ops) != 2), "wanted both builds pending, got %d operations: %v", len(ops), err)
 	for _, op := range ops {
 		if op.Type != model.OperationTypeImport || op.DesiredSource.CommitSHA != "previous" ||
 			op.DesiredSpec.ComposeRuntime == nil || !op.DesiredSpec.ComposeRuntime.GitHubTopologyManaged ||

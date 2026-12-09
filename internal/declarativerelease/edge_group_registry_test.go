@@ -80,9 +80,7 @@ func TestThirdEdgeGroupIsPureDataAndPlansIndependently(t *testing.T) {
 		virtual.Worker.IntentPath,
 	})
 	mustNoErr(t, err)
-	if len(plan.Releases) != 1 || plan.Releases[0].ComponentID != virtual.Worker.ID {
-		t.Fatalf("third group release plan was not isolated: %+v", plan.Releases)
-	}
+	testkit.Requiref(t, !(len(plan.Releases) != 1 || plan.Releases[0].ComponentID != virtual.Worker.ID), "third group release plan was not isolated: %+v", plan.Releases)
 }
 
 func TestEdgeGroupRegistryRejectsUnselectedSourceRootNarrowing(t *testing.T) {
@@ -249,9 +247,7 @@ func TestSharedEdgeWorkerManifestRollsOneGroupPerIntent(t *testing.T) {
 	selected := edge.Groups[0].Worker
 	plan, err := BuildPlan(registry, testSHA1, testSHA2, []string{selected.ManifestPath, selected.IntentPath})
 	mustNoErr(t, err)
-	if len(plan.Releases) != 1 || plan.Releases[0].ComponentID != selected.ID {
-		t.Fatalf("shared manifest did not remain single-group: %+v", plan.Releases)
-	}
+	testkit.Requiref(t, !(len(plan.Releases) != 1 || plan.Releases[0].ComponentID != selected.ID), "shared manifest did not remain single-group: %+v", plan.Releases)
 }
 
 func TestEdgeWorkerGuardianDeliveryValidatesProductionLKGIdentity(t *testing.T) {
@@ -282,10 +278,8 @@ func TestEdgeWorkerGuardianDeliveryValidatesProductionLKGIdentity(t *testing.T) 
 					break
 				}
 			}
-			if worker.ID != check.component || worker.Delivery == nil || worker.Delivery.Writer != "guardian" ||
-				worker.Delivery.Group != check.group || worker.Delivery.DependencyService != check.dependency {
-				t.Fatalf("%s Edge Worker delivery is not Guardian-scoped: %+v", check.group, worker)
-			}
+			testkit.Requiref(t, !(worker.ID != check.component || worker.Delivery == nil || worker.Delivery.Writer != "guardian" ||
+				worker.Delivery.Group != check.group || worker.Delivery.DependencyService != check.dependency), "%s Edge Worker delivery is not Guardian-scoped: %+v", check.group, worker)
 			intentFile, err := os.Open("../../" + worker.IntentPath)
 			mustNoErr(t, err)
 			intent, err := DecodeIntent(intentFile)

@@ -29,9 +29,7 @@ func TestEdgeInventoryFencesLateOldPodAndEnforcesGroupMinimum(t *testing.T) {
 		makeInstance("pod-new", "current-bundle", 2*time.Second, 4*time.Second),
 	}
 	nodes, groups, err := AggregateActiveNodes(rows, []model.EdgeActiveEpoch{epoch}, nil, epoch.EdgeGroupID)
-	if err != nil || len(nodes) != 1 || len(groups) != 1 {
-		t.Fatalf("aggregate: nodes=%d groups=%d err=%v", len(nodes), len(groups), err)
-	}
+	testkit.Requiref(t, !(err != nil || len(nodes) != 1 || len(groups) != 1), "aggregate: nodes=%d groups=%d err=%v", len(nodes), len(groups), err)
 	if node := nodes[0]; node.RouteBundleVersion != "current-bundle" || node.TokenHash != "" || !node.Healthy || groups[0].HealthyNodeCount != 1 {
 		t.Fatalf("late heartbeat displaced the mature replacement or the view was not redacted: %+v", node)
 	}

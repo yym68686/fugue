@@ -41,9 +41,7 @@ func TestPromotedTargetNeedsVersionBoundEdgeEvidence(t *testing.T) {
 	policy, err := st.GetAppTrafficPolicy(app.TenantID, false, app.ID)
 	mustNoErr(t, err)
 	raw, err := st.GetAppRelease(app.TenantID, false, r.ID)
-	if err != nil || raw.Status != model.AppReleaseStatusServing {
-		t.Fatalf("legacy Controller lifecycle changed: %v %v", raw.Status, err)
-	}
+	testkit.Requiref(t, !(err != nil || raw.Status != model.AppReleaseStatusServing), "legacy Controller lifecycle changed: %v %v", raw.Status, err)
 	check := func(wantVerified bool) {
 		t.Helper()
 		for _, path := range []string{"releases", "traffic"} {
@@ -245,7 +243,5 @@ func TestAppReleaseGateFailsDefaultWhenCandidateHasNoObservedRequests(t *testing
 	mustDecodeJSON(t, gateRecorder, &gateResponse)
 	testkit.Requiref(t, gateResponse.Policy.MinCandidateRequests == 1, "expected the default minimum of one candidate request, got %+v", gateResponse.Policy)
 	testkit.Requiref(t, gateResponse.Gate.Status == model.AppReleaseGateStatusFail, "expected gate fail with zero observed requests, got %+v", gateResponse.Gate)
-	if len(gateResponse.Gate.Failures) == 0 || !strings.Contains(gateResponse.Gate.Failures[0], "below minimum") {
-		t.Fatalf("expected below-minimum failure, got %+v", gateResponse.Gate.Failures)
-	}
+	testkit.Requiref(t, !(len(gateResponse.Gate.Failures) == 0 || !strings.Contains(gateResponse.Gate.Failures[0], "below minimum")), "expected below-minimum failure, got %+v", gateResponse.Gate.Failures)
 }

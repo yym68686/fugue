@@ -25,9 +25,7 @@ func TestFailureAwareComparisonDoesNotRequireFailingDownloadsToComplete(t *testi
 	testkit.Require(t, !(current.Hypothesis != "switch" || current.ProposedEdgeID != "edge-b" || current.SustainedBuckets != snapshot.Policy.RequiredBuckets), "explicit repeated transfer failures froze a healthy alternative", current)
 	snapshot.Policy.Version = DeliveryNetworkPolicyVersion
 	historical, err := Capture(snapshot)
-	if err != nil || historical.Result.Hypothesis != "hold" {
-		t.Fatal("historical V4 semantics changed", historical.Result, err)
-	}
+	testkit.Require(t, !(err != nil || historical.Result.Hypothesis != "hold"), "historical V4 semantics changed", historical.Result, err)
 	if _, err := Replay(historical); err != nil {
 		t.Fatal(err)
 	}

@@ -64,9 +64,7 @@ func TestWorkerResumesSweepAndChecksTenant(t *testing.T) {
 	if err := sweep(context.Background()); !errors.Is(err, readFailure) {
 		t.Fatalf("first sweep error = %v, want %v", err, readFailure)
 	}
-	if err := sweep(context.Background()); err != nil {
-		t.Fatalf("second sweep error = %v", err)
-	}
+	testkit.NoErr(t, sweep(context.Background()), "second sweep error =")
 	stop()
 	testkit.Require(t, !worker.Active(), "worker still active after stop")
 	if want := []string{"alpha", "bravo", "charlie", "delta", "echo", "alpha", "bravo"}; !reflect.DeepEqual(reads, want) {

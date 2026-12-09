@@ -52,9 +52,7 @@ func TestAutomationPolicyPostgresLifecycleAndIsolation(t *testing.T) {
 
 	tenantPolicies, err := stateStore.ListAutomationPolicies(AutomationPolicyFilter{TenantID: tenantA.ID})
 	mustNoErr(t, err)
-	if len(tenantPolicies) != 2 {
-		t.Fatalf("tenant A policy count=%d, want 2", len(tenantPolicies))
-	}
+	testkit.Requiref(t, len(tenantPolicies) == 2, "tenant A policy count=%d, want 2", len(tenantPolicies))
 	projectPolicies, err := stateStore.ListAutomationPolicies(AutomationPolicyFilter{
 		TenantID: tenantA.ID, ProjectID: projectA.ID,
 	})

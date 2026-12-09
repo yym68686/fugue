@@ -50,9 +50,7 @@ func TestRecoveredBackupRetirementCommand(t *testing.T) {
 				t.Fatalf("unexpected error: %v, out %q", err, out.String())
 			}
 			testkit.Requiref(t, !((mode == "missing-reason" && calls != 0) || (mode != "missing-reason" && calls != 1)), "unexpected request count %d", calls)
-			if mode == "confirmed" && !strings.Contains(out.String(), "audit-1") {
-				t.Fatalf("missing audit receipt: %s", out.String())
-			}
+			testkit.Requiref(t, !(mode == "confirmed" && !strings.Contains(out.String(), "audit-1")), "missing audit receipt: %s", out.String())
 		})
 	}
 }

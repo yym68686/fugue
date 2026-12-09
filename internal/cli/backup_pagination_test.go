@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 type testBackupPageInfo struct {
@@ -75,9 +76,7 @@ func TestBackupRunListLimitAggregatesAcrossServerPages(t *testing.T) {
 		Runs []model.BackupRun `json:"runs"`
 	}
 	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &payload))
-	if len(payload.Runs) != total || requests != 2 {
-		t.Fatalf("got runs=%d requests=%d, want runs=%d requests=2", len(payload.Runs), requests, total)
-	}
+	testkit.Requiref(t, !(len(payload.Runs) != total || requests != 2), "got runs=%d requests=%d, want runs=%d requests=2", len(payload.Runs), requests, total)
 }
 
 func TestBackupArtifactListAllAggregatesEveryServerPage(t *testing.T) {
@@ -139,9 +138,7 @@ func TestBackupArtifactListAllAggregatesEveryServerPage(t *testing.T) {
 		Artifacts []model.BackupArtifact `json:"artifacts"`
 	}
 	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &payload))
-	if len(payload.Artifacts) != total || requests != 3 {
-		t.Fatalf("got artifacts=%d requests=%d, want artifacts=%d requests=3", len(payload.Artifacts), requests, total)
-	}
+	testkit.Requiref(t, !(len(payload.Artifacts) != total || requests != 3), "got artifacts=%d requests=%d, want artifacts=%d requests=3", len(payload.Artifacts), requests, total)
 }
 
 func TestBackupListFailsLoudlyWhenLegacyServerCannotProveAnotherPage(t *testing.T) {
@@ -216,7 +213,5 @@ func TestBackupListLegacyServerRemainsCompatibleWithinOneRequestedPage(t *testin
 		Artifacts []model.BackupArtifact `json:"artifacts"`
 	}
 	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &payload))
-	if len(payload.Artifacts) != 20 {
-		t.Fatalf("legacy one-page artifacts=%d, want 20", len(payload.Artifacts))
-	}
+	testkit.Requiref(t, len(payload.Artifacts) == 20, "legacy one-page artifacts=%d, want 20", len(payload.Artifacts))
 }

@@ -50,7 +50,5 @@ func TestBusinessExplorationCLIIsOfflineAndRejectsUnknownFields(t *testing.T) {
 		t.Fatal(err, stdout.String())
 	}
 	mustNoErr(t, os.WriteFile(path, []byte(`{"unexpected":true}`), 0600))
-	if err := runWithStreams(args, &stdout, &stderr); err == nil {
-		t.Fatal("accepted unknown receipt fields")
-	}
+	testkit.Require(t, runWithStreams(args, &stdout, &stderr) != nil, "accepted unknown receipt fields")
 }

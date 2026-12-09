@@ -34,9 +34,7 @@ func TestAvailabilityRecoversQualityStoppedEndpointWithoutChangingSignedState(t 
 	query := new(dns.Msg)
 	query.SetQuestion("target.example.test.", dns.TypeA)
 	receipt := captureDecision(t, state, query, "198.51.100.1:53", now)
-	if receipt.RCode != dns.RcodeSuccess || len(receipt.RRSet) != 1 || receipt.Records[0].Answered[0].EdgeID != "edge-a" || receipt.Records[0].SelectionResult != "availability_readiness_failover" {
-		t.Fatalf("authorized ready backup was lost to a quality stop: %+v", receipt.Records)
-	}
+	testkit.Requiref(t, !(receipt.RCode != dns.RcodeSuccess || len(receipt.RRSet) != 1 || receipt.Records[0].Answered[0].EdgeID != "edge-a" || receipt.Records[0].SelectionResult != "availability_readiness_failover"), "authorized ready backup was lost to a quality stop: %+v", receipt.Records)
 	replay, err := ReplayDNSDecision(receipt)
 	testkit.Requiref(t, !(err != nil || !replay.Matched), "fallback is not replayable: %+v %v", replay, err)
 	after, _ := json.Marshal(struct {
@@ -127,9 +125,7 @@ func TestAvailabilityCanUseAuthorizedCandidateOutsideQualityPool(t *testing.T) {
 	query := new(dns.Msg)
 	query.SetQuestion("target.example.test.", dns.TypeA)
 	receipt := captureDecision(t, state, query, "", now)
-	if receipt.RCode != dns.RcodeSuccess || len(receipt.Records[0].Answered) != 1 || receipt.Records[0].Answered[0].EdgeID != "edge-c" {
-		t.Fatal("quality membership incorrectly limited availability pool", receipt.Records)
-	}
+	testkit.Require(t, !(receipt.RCode != dns.RcodeSuccess || len(receipt.Records[0].Answered) != 1 || receipt.Records[0].Answered[0].EdgeID != "edge-c"), "quality membership incorrectly limited availability pool", receipt.Records)
 	if replay, err := ReplayDNSDecision(receipt); err != nil || !replay.Matched {
 		t.Fatal("outside-quality-pool fallback did not replay", err)
 	}
@@ -251,9 +247,7 @@ func TestAvailabilityDelayedSuccessUsesOnlyItsChronologicalHistoryPrefix(t *test
 	unique := observe(delayedAt, true, third.Add(5*time.Second))
 	testkit.Require(t, !(!reflect.DeepEqual(unique.ProbeHistory, []time.Time{first, second, delayedAt}) || !dnsAvailabilityRecovered(availability, unique, time.Minute, third.Add(5*time.Second))), "delayed exact success lost its chronological history", unique.ProbeHistory)
 	tooEarly := observe(first.Add(-time.Second), true, third.Add(5*time.Second))
-	if len(tooEarly.ProbeHistory) != 0 {
-		t.Fatal("delayed success crossed the start of the retained window", tooEarly.ProbeHistory)
-	}
+	testkit.Require(t, len(tooEarly.ProbeHistory) == 0, "delayed success crossed the start of the retained window", tooEarly.ProbeHistory)
 	store.mu.Lock()
 	after := slices.Clone(store.values["authenticated-semantic-history"].successes)
 	store.mu.Unlock()
@@ -261,13 +255,9 @@ func TestAvailabilityDelayedSuccessUsesOnlyItsChronologicalHistoryPrefix(t *test
 
 	observe(third.Add(10*time.Second), false, third.Add(10*time.Second))
 	afterFailure := observe(second, true, third.Add(15*time.Second))
-	if len(afterFailure.ProbeHistory) != 0 || dnsAvailabilityRecovered(availability, afterFailure, time.Minute, third.Add(15*time.Second)) {
-		t.Fatal("delayed success crossed an intervening failure", afterFailure.ProbeHistory)
-	}
+	testkit.Require(t, !(len(afterFailure.ProbeHistory) != 0 || dnsAvailabilityRecovered(availability, afterFailure, time.Minute, third.Add(15*time.Second))), "delayed success crossed an intervening failure", afterFailure.ProbeHistory)
 	afterFailure = observe(delayedAt, true, third.Add(15*time.Second))
-	if len(afterFailure.ProbeHistory) != 0 {
-		t.Fatal("distinct delayed success crossed an intervening failure", afterFailure.ProbeHistory)
-	}
+	testkit.Require(t, len(afterFailure.ProbeHistory) == 0, "distinct delayed success crossed an intervening failure", afterFailure.ProbeHistory)
 }
 
 func TestAvailabilityDelayedSuccessCannotCrossAnotherSchedulersFailure(t *testing.T) {

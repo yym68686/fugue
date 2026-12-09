@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestPaymentReferenceCreditsExactlyOnce(t *testing.T) {
@@ -15,9 +16,7 @@ func TestPaymentReferenceCreditsExactlyOnce(t *testing.T) {
 	mustNoErr(t, err)
 	for i := 0; i < 2; i++ {
 		summary, err := s.SettleTenantBilling(tenant.ID, 200, "fixture", "provider:order-1")
-		if err != nil || summary.BalanceMicroCents != before.BalanceMicroCents+200*microCentsPerCent {
-			t.Fatalf("delivery %d: balance %d, error %v", i, summary.BalanceMicroCents, err)
-		}
+		testkit.Requiref(t, !(err != nil || summary.BalanceMicroCents != before.BalanceMicroCents+200*microCentsPerCent), "delivery %d: balance %d, error %v", i, summary.BalanceMicroCents, err)
 	}
 	for _, tc := range []struct {
 		id    string

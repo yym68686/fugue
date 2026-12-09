@@ -71,9 +71,7 @@ func TestBoundDNSDoesNotUseShadowOnServingErrorsOrRetainedState(t *testing.T) {
 			s.platformServingBound.Store(true)
 			if mode == "corrupt-checkpoint" {
 				mustNoErr(t, os.WriteFile(s.Config.CachePath+".platform-serving.json", []byte("corrupt"), 0600))
-				if err := s.LoadCache(); err == nil {
-					t.Fatal("corrupt checkpoint accepted")
-				}
+				testkit.Require(t, s.LoadCache() != nil, "corrupt checkpoint accepted")
 			}
 			if mode == "retained" {
 				// No route probes are needed for this static retained-state guard.
@@ -130,9 +128,7 @@ func TestDNSShadowWithoutAssignmentWaitsWithoutServing(t *testing.T) {
 			s := NewService(config.DNSConfig{APIURL: server.URL, DNSNodeID: "dns-a", EdgeGroupID: "cell-dns", PlatformScopeKey: a.ScopeKey, CachePath: filepath.Join(dir, "cache")}, log.New(io.Discard, "", 0))
 			s.PlatformTokenFile = filepath.Join(dir, "token")
 			mustNoErr(t, os.WriteFile(s.PlatformTokenFile, []byte("pod-token"), 0600))
-			if err := s.LoadCache(); err == nil {
-				t.Fatal("fresh enrollment must remain unready without serving state")
-			}
+			testkit.Require(t, s.LoadCache() != nil, "fresh enrollment must remain unready without serving state")
 			s.syncPlatformConsumersOnce(context.Background())
 			want := "failed"
 			if mode == "identity-missing" {
@@ -299,9 +295,7 @@ func testDNSPlatformShadowPreservesServingAndDurableCursor(t *testing.T, version
 	stagedBefore, _ := os.ReadFile(cfg.CachePath + ".platform-shadow.json")
 	verifiedStatus := *service.Status().PlatformCandidate
 	candidate.Artifact.Provenance.Signature = "tampered"
-	if err := service.SyncPlatformShadowOnce(context.Background()); err == nil {
-		t.Fatal("tampered signature accepted")
-	}
+	testkit.Require(t, service.SyncPlatformShadowOnce(context.Background()) != nil, "tampered signature accepted")
 	stagedAfter, _ := os.ReadFile(cfg.CachePath + ".platform-shadow.json")
 	testkit.Require(t, !(!bytes.Equal(stagedBefore, stagedAfter) || reports != 1), "bad candidate overwrote verified cache or reported success")
 	testkit.Require(t, *service.Status().PlatformCandidate == verifiedStatus, "invalid candidate changed verified statistics")
@@ -321,9 +315,7 @@ func testDNSPlatformShadowPreservesServingAndDurableCursor(t *testing.T, version
 	loadLegacyBeforeEnrollment(restarted)
 	first := lastSequence
 	loseReceipt = true
-	if err := restarted.SyncPlatformShadowOnce(context.Background()); err == nil {
-		t.Fatal("lost receipt ignored")
-	}
+	testkit.Require(t, restarted.SyncPlatformShadowOnce(context.Background()) != nil, "lost receipt ignored")
 	loseReceipt = false
 	again := create()
 	loadLegacyBeforeEnrollment(again)

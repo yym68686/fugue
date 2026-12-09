@@ -61,9 +61,7 @@ func TestCompilerInputPostgresBatchCountAndLateFailureRollback(t *testing.T) {
 				_, err := state.db.Exec(`DROP TRIGGER fugue_test_input_late_failure ON fugue_platform_input_hot_chunks; DROP FUNCTION fugue_test_input_late_failure();`)
 				testkit.Check(t, err == nil, err)
 			}()
-			if err := state.EnsurePlatformCompilerInput(snapshot, hash); err == nil {
-				t.Fatal("late failed/corrupt chunk accepted")
-			}
+			testkit.Require(t, state.EnsurePlatformCompilerInput(snapshot, hash) != nil, "late failed/corrupt chunk accepted")
 			var leaked int
 			if err := state.db.QueryRow(`SELECT (SELECT count(*) FROM fugue_platform_input_hot_chunks WHERE content_hash=$1)+(SELECT count(*) FROM fugue_platform_input_manifests WHERE content_hash=$1)`, hash).Scan(&leaked); err != nil || leaked != 0 {
 				t.Fatal("earlier batch escaped rollback", leaked, err)

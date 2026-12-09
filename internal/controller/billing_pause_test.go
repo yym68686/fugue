@@ -83,9 +83,7 @@ func TestBillingPauseRequiresObservedDeploymentGeneration(t *testing.T) {
 			defer fake.Close()
 			client := &kubeClient{baseURL: fake.URL, client: fake.Client()}
 			got, err := billingPauseAppDeploymentsStopped(ctx, client, "ns", target)
-			if err != nil || got != tc.stopped {
-				t.Fatalf("stopped=%v, want %v, err=%v", got, tc.stopped, err)
-			}
+			testkit.Requiref(t, !(err != nil || got != tc.stopped), "stopped=%v, want %v, err=%v", got, tc.stopped, err)
 		})
 	}
 }

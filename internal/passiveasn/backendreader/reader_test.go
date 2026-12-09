@@ -263,10 +263,8 @@ func TestReadDNSRequiresFreshConsumerAndStableServingMetadata(t *testing.T) {
 			if !errors.Is(err, tt.want) || tt.before != nil && calls != 0 || tt.before == nil && calls != 1 {
 				t.Fatalf("read error = %v, calls = %d; want error %v", err, calls, tt.want)
 			}
-			if tt.want == nil && (got.Proof.Process != "process-1" || got.Proof.PodUID != "pod-uid" || got.Proof.ScopeKey != "global" ||
-				got.Proof.WireVerified || got.Proof.Verified) {
-				t.Fatalf("unearned wire evidence or missing identity: %+v", got.Proof)
-			}
+			testkit.Requiref(t, !(tt.want == nil && (got.Proof.Process != "process-1" || got.Proof.PodUID != "pod-uid" || got.Proof.ScopeKey != "global" ||
+				got.Proof.WireVerified || got.Proof.Verified)), "unearned wire evidence or missing identity: %+v", got.Proof)
 		})
 	}
 }

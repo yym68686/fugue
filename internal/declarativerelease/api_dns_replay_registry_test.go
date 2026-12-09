@@ -2,6 +2,7 @@ package declarativerelease
 
 import (
 	"bytes"
+	"fugue/internal/testkit"
 	"os"
 	"reflect"
 	"testing"
@@ -20,8 +21,6 @@ func TestAPIReleaseOwnsDNSReceiptReplaySource(t *testing.T) {
 		path, "deploy/releases/api/intent.json",
 	})
 	mustNoErr(t, err)
-	if len(plan.Releases) != 1 || plan.Releases[0].ComponentID != "api" ||
-		!reflect.DeepEqual(plan.Releases[0].ChangedPaths, []string{path}) {
-		t.Fatalf("DNS replay dependency is absent from the API release: %+v", plan.Releases)
-	}
+	testkit.Requiref(t, !(len(plan.Releases) != 1 || plan.Releases[0].ComponentID != "api" ||
+		!reflect.DeepEqual(plan.Releases[0].ChangedPaths, []string{path})), "DNS replay dependency is absent from the API release: %+v", plan.Releases)
 }

@@ -48,9 +48,7 @@ func TestClusterResourceReportAdminAPIRecommendationsAndMetricsFailure(t *testin
 		return &clusterNodeClient{client: kube.Client(), baseURL: kube.URL}, nil
 	}
 	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/cluster/resources?node=node-a&min_samples=2", "bootstrap-secret", nil)
-	if recorder.Code != 200 {
-		t.Fatalf("status %d: %s", recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, recorder.Code == 200, "status %d: %s", recorder.Code, recorder.Body.String())
 	var report model.ClusterResourceReport
 	mustDecodeJSON(t, recorder, &report)
 	testkit.Requiref(t, len(report.Services) == 1, "unexpected services: %+v", report)

@@ -73,11 +73,9 @@ func TestReportDNSAssignmentFailureJoinsOneExactResponse(t *testing.T) {
 				Step    string                                      `json:"failure_step"`
 				Request *platformconsumer.RequestFailureObservation `json:"request_failure"`
 			}
-			if json.Unmarshal(out.Bytes(), &observation) != nil || observation.Step != test.step || observation.Request == nil ||
+			testkit.Require(t, !(json.Unmarshal(out.Bytes(), &observation) != nil || observation.Step != test.step || observation.Request == nil ||
 				observation.Request.FailureID != test.wantID || observation.Request.HTTPStatus != test.wantStatus ||
-				observation.Request.FirstResponseByte != (test.wantStatus != 0) || bytes.Contains(out.Bytes(), []byte("private")) {
-				t.Fatal("wrong request witness or private data retained", out.String())
-			}
+				observation.Request.FirstResponseByte != (test.wantStatus != 0) || bytes.Contains(out.Bytes(), []byte("private"))), "wrong request witness or private data retained", out.String())
 		})
 	}
 }

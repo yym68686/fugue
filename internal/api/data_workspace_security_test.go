@@ -37,9 +37,7 @@ func TestDataBackendMigrationProgressRemainsServerOwned(t *testing.T) {
 		}
 	}
 	stored, err := stateStore.GetDataTransfer(transfer.ID)
-	if err != nil || stored.Status != model.DataTransferStatusRunning || !stored.UpdatedAt.Equal(transfer.UpdatedAt) {
-		t.Fatalf("client request changed migration state: status=%q error=%v", stored.Status, err)
-	}
+	testkit.Requiref(t, !(err != nil || stored.Status != model.DataTransferStatusRunning || !stored.UpdatedAt.Equal(transfer.UpdatedAt)), "client request changed migration state: status=%q error=%v", stored.Status, err)
 	mustJSONRequest(t, server, http.MethodPost, path+"/cancel", secret, map[string]any{}, http.StatusOK)
 	stored, err = stateStore.GetDataTransfer(transfer.ID)
 	if err != nil || stored.Status != model.DataTransferStatusCanceled || stored.FinishedAt == nil || stored.Source != source.ID || stored.Target != target.ID {

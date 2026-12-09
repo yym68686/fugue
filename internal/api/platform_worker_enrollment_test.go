@@ -87,9 +87,7 @@ func TestReplacementWorkerRequiresFreshRecoveryForDNSCandidate(t *testing.T) {
 		}
 		projection := platformIntentProjectionResponse{Policy: platformconfig.PolicySnapshot{Generation: "old", Scope: "global"}}
 		mustNoErr(t, s.projectDNSReadinessWithRecovery(t.Context(), &projection, nodes, at, &input))
-		if len(projection.RuntimeSnapshot.DNSEdgeEndpoints) != tc.want {
-			t.Fatal("candidate membership did not require the exact fresh enrollment proof", edge, projection.RuntimeSnapshot.DNSEdgeEndpoints)
-		}
+		testkit.Require(t, len(projection.RuntimeSnapshot.DNSEdgeEndpoints) == tc.want, "candidate membership did not require the exact fresh enrollment proof", edge, projection.RuntimeSnapshot.DNSEdgeEndpoints)
 	}
 }
 

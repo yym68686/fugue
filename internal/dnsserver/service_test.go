@@ -51,9 +51,7 @@ func TestServiceAnswersAuthoritativelyAndRefusesOutsideZone(t *testing.T) {
 	if answer.Rcode != miekgdns.RcodeSuccess || !answer.Authoritative || answer.RecursionAvailable {
 		t.Fatalf("unexpected authoritative answer header: rcode=%s aa=%t ra=%t", miekgdns.RcodeToString[answer.Rcode], answer.Authoritative, answer.RecursionAvailable)
 	}
-	if len(answer.Answer) != 1 {
-		t.Fatalf("expected one A answer, got %+v", answer.Answer)
-	}
+	testkit.Requiref(t, len(answer.Answer) == 1, "expected one A answer, got %+v", answer.Answer)
 	a, ok := answer.Answer[0].(*miekgdns.A)
 	if !ok || a.A.String() != "203.0.113.10" || a.Hdr.Ttl != 60 {
 		t.Fatalf("unexpected A answer: %+v", answer.Answer[0])
@@ -257,9 +255,7 @@ func TestServiceSuppressesUnhealthyEdgeAnswerWhenProbeEnabled(t *testing.T) {
 	if answer.Rcode != miekgdns.RcodeSuccess {
 		t.Fatalf("expected success, got %s", miekgdns.RcodeToString[answer.Rcode])
 	}
-	if len(answer.Answer) != 1 {
-		t.Fatalf("expected only one healthy A answer, got %+v", answer.Answer)
-	}
+	testkit.Requiref(t, len(answer.Answer) == 1, "expected only one healthy A answer, got %+v", answer.Answer)
 	a, ok := answer.Answer[0].(*miekgdns.A)
 	if !ok || a.A.String() != "203.0.113.11" {
 		t.Fatalf("expected healthy fallback edge answer, got %+v", answer.Answer[0])
@@ -371,9 +367,7 @@ func TestEdgeHealthProbeTargetsIncludeScopedCandidatesAndNormalizeWildcards(t *t
 		{Hostname: "app.dns.fugue.pro", IP: "203.0.113.10"},
 		{Hostname: "probe.apps.dns.fugue.pro", IP: "203.0.113.11"},
 	}
-	if len(targets) != len(want) {
-		t.Fatalf("expected %d unique Host and IP targets, got %+v", len(want), targets)
-	}
+	testkit.Requiref(t, len(targets) == len(want), "expected %d unique Host and IP targets, got %+v", len(want), targets)
 	for i := range want {
 		if targets[i] != want[i] {
 			t.Fatalf("expected sorted target %+v at %d, got %+v", want[i], i, targets[i])
@@ -450,9 +444,7 @@ func TestServiceFallsBackToNextLiveHealthyCandidateBeforeLimiting(t *testing.T) 
 	if answer.Rcode != miekgdns.RcodeSuccess {
 		t.Fatalf("expected success, got %s", miekgdns.RcodeToString[answer.Rcode])
 	}
-	if len(answer.Answer) != 1 {
-		t.Fatalf("expected one live fallback answer, got %+v", answer.Answer)
-	}
+	testkit.Requiref(t, len(answer.Answer) == 1, "expected one live fallback answer, got %+v", answer.Answer)
 	a, ok := answer.Answer[0].(*miekgdns.A)
 	if !ok || a.A.String() != "51.38.126.103" {
 		t.Fatalf("expected live healthy fallback edge answer, got %+v", answer.Answer)
@@ -761,9 +753,7 @@ func TestServiceFiltersUnhealthyLiveCandidateAndLogsDNSAnswerAudit(t *testing.T)
 	if answer.Rcode != miekgdns.RcodeSuccess {
 		t.Fatalf("expected success, got %s", miekgdns.RcodeToString[answer.Rcode])
 	}
-	if len(answer.Answer) != 1 {
-		t.Fatalf("expected one filtered fallback answer, got %+v", answer.Answer)
-	}
+	testkit.Requiref(t, len(answer.Answer) == 1, "expected one filtered fallback answer, got %+v", answer.Answer)
 	first, ok := answer.Answer[0].(*miekgdns.A)
 	if !ok || first.A.String() != "51.38.126.103" {
 		t.Fatalf("expected unhealthy primary filtered and fallback edge answered, got %+v", answer.Answer)
@@ -929,57 +919,43 @@ func TestServiceAnswersFullZoneRecordTypesAndWildcard(t *testing.T) {
 	}, `"dnsgen_full_zone"`, false, "")
 
 	nsAnswer := dnsQuery(t, service, "fugue.pro.", miekgdns.TypeNS)
-	if len(nsAnswer.Answer) != 2 {
-		t.Fatalf("expected static NS answers, got %+v", nsAnswer.Answer)
-	}
+	testkit.Requiref(t, len(nsAnswer.Answer) == 2, "expected static NS answers, got %+v", nsAnswer.Answer)
 	if ns, ok := nsAnswer.Answer[0].(*miekgdns.NS); !ok || ns.Ns == "fallback-ns.fugue.pro." {
 		t.Fatalf("expected bundle NS answers to override fallback nameservers, got %+v", nsAnswer.Answer)
 	}
 
 	mxAnswer := dnsQuery(t, service, "fugue.pro.", miekgdns.TypeMX)
-	if len(mxAnswer.Answer) != 1 {
-		t.Fatalf("expected one MX answer, got %+v", mxAnswer.Answer)
-	}
+	testkit.Requiref(t, len(mxAnswer.Answer) == 1, "expected one MX answer, got %+v", mxAnswer.Answer)
 	if mx, ok := mxAnswer.Answer[0].(*miekgdns.MX); !ok || mx.Preference != 10 || mx.Mx != "mail.fugue.pro." {
 		t.Fatalf("unexpected MX answer: %+v", mxAnswer.Answer[0])
 	}
 
 	txtAnswer := dnsQuery(t, service, "fugue.pro.", miekgdns.TypeTXT)
-	if len(txtAnswer.Answer) != 1 {
-		t.Fatalf("expected one TXT answer, got %+v", txtAnswer.Answer)
-	}
+	testkit.Requiref(t, len(txtAnswer.Answer) == 1, "expected one TXT answer, got %+v", txtAnswer.Answer)
 	if txt, ok := txtAnswer.Answer[0].(*miekgdns.TXT); !ok || len(txt.Txt) == 0 || txt.Txt[0] != "v=spf1 include:_spf.example.com -all" {
 		t.Fatalf("unexpected TXT answer: %+v", txtAnswer.Answer[0])
 	}
 
 	caaAnswer := dnsQuery(t, service, "fugue.pro.", miekgdns.TypeCAA)
-	if len(caaAnswer.Answer) != 1 {
-		t.Fatalf("expected one CAA answer, got %+v", caaAnswer.Answer)
-	}
+	testkit.Requiref(t, len(caaAnswer.Answer) == 1, "expected one CAA answer, got %+v", caaAnswer.Answer)
 	if caa, ok := caaAnswer.Answer[0].(*miekgdns.CAA); !ok || caa.Flag != 0 || caa.Tag != "issue" || caa.Value != "letsencrypt.org" {
 		t.Fatalf("unexpected CAA answer: %+v", caaAnswer.Answer[0])
 	}
 
 	cnameForA := dnsQuery(t, service, "alias.fugue.pro.", miekgdns.TypeA)
-	if len(cnameForA.Answer) != 1 {
-		t.Fatalf("expected CNAME answer for A query, got %+v", cnameForA.Answer)
-	}
+	testkit.Requiref(t, len(cnameForA.Answer) == 1, "expected CNAME answer for A query, got %+v", cnameForA.Answer)
 	if cname, ok := cnameForA.Answer[0].(*miekgdns.CNAME); !ok || cname.Target != "target.example.net." {
 		t.Fatalf("unexpected CNAME answer: %+v", cnameForA.Answer[0])
 	}
 
 	exact := dnsQuery(t, service, "demo.fugue.pro.", miekgdns.TypeA)
-	if len(exact.Answer) != 1 {
-		t.Fatalf("expected exact A answer, got %+v", exact.Answer)
-	}
+	testkit.Requiref(t, len(exact.Answer) == 1, "expected exact A answer, got %+v", exact.Answer)
 	if a, ok := exact.Answer[0].(*miekgdns.A); !ok || a.A.String() != "198.51.100.7" {
 		t.Fatalf("unexpected exact A answer: %+v", exact.Answer[0])
 	}
 
 	wildcard := dnsQuery(t, service, "other.fugue.pro.", miekgdns.TypeA)
-	if len(wildcard.Answer) != 1 {
-		t.Fatalf("expected wildcard A answer, got %+v", wildcard.Answer)
-	}
+	testkit.Requiref(t, len(wildcard.Answer) == 1, "expected wildcard A answer, got %+v", wildcard.Answer)
 	if a, ok := wildcard.Answer[0].(*miekgdns.A); !ok || a.A.String() != "198.51.100.9" || a.Hdr.Name != "other.fugue.pro." {
 		t.Fatalf("unexpected wildcard A answer: %+v", wildcard.Answer[0])
 	}
@@ -1123,15 +1099,11 @@ func TestServiceSyncUnavailableArtifactRetainsVerifiedLKG(t *testing.T) {
 		UDPAddr:     "127.0.0.1:0",
 	}, log.New(ioDiscard{}, "", 0))
 	mustNoErr(t, service.SyncOnce(context.Background()))
-	if err := service.SyncOnce(context.Background()); err == nil {
-		t.Fatal("expected unavailable artifact sync to fail")
-	}
+	testkit.Require(t, service.SyncOnce(context.Background()) != nil, "expected unavailable artifact sync to fail")
 	status := service.Status()
 	testkit.Requiref(t, !(!status.Healthy || status.ServingGeneration != "dnsgen_verified_lkg" || status.BundleVersion != "dnsgen_verified_lkg"), "unavailable artifact replaced the verified LKG: %+v", status)
 	answer := dnsQuery(t, service, "app.fugue.pro.", miekgdns.TypeA)
-	if len(answer.Answer) != 1 {
-		t.Fatalf("expected verified LKG answer after artifact failure, got %+v", answer.Answer)
-	}
+	testkit.Requiref(t, len(answer.Answer) == 1, "expected verified LKG answer after artifact failure, got %+v", answer.Answer)
 	if record, ok := answer.Answer[0].(*miekgdns.A); !ok || record.A.String() != "203.0.113.10" {
 		t.Fatalf("unexpected verified LKG answer after artifact failure: %+v", answer.Answer)
 	}

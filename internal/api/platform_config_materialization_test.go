@@ -51,9 +51,7 @@ func TestPlatformCaptureAndMaterializeWithoutHTTPRequest(t *testing.T) {
 	testkit.Require(t, !(err != nil || replay.ReleaseArtifact.ID != first.ReleaseArtifact.ID || replay.RouteArtifact.ID != first.RouteArtifact.ID || replay.DNSArtifact.ID != first.DNSArtifact.ID || replay.TLSArtifact.ID != first.TLSArtifact.ID), "fixed-input replay changed artifact identities", err)
 	testkit.Require(t, !(!reflect.DeepEqual(replay.IntentArtifact, first.IntentArtifact) || !reflect.DeepEqual(replay.PolicyArtifact, first.PolicyArtifact)), "replay rewrote the original inputs")
 	for _, artifact := range []model.PlatformArtifact{replay.IntentArtifact, replay.PolicyArtifact, replay.RouteArtifact, replay.DNSArtifact, replay.TLSArtifact, replay.ReleaseArtifact} {
-		if artifact.Status != model.PlatformArtifactStatusValidated || state.VerifyPlatformArtifactIntegrity(artifact) != nil {
-			t.Fatal("materialized artifact is not validated and signed", artifact.ArtifactKind)
-		}
+		testkit.Require(t, !(artifact.Status != model.PlatformArtifactStatusValidated || state.VerifyPlatformArtifactIntegrity(artifact) != nil), "materialized artifact is not validated and signed", artifact.ArtifactKind)
 		if lkg, err := state.GetPlatformLKG(artifact.ArtifactKind, artifact.ScopeKey); err != nil || lkg != nil {
 			t.Fatal("compilation altered LKG", artifact.ArtifactKind, err)
 		}

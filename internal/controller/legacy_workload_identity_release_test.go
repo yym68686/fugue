@@ -91,9 +91,7 @@ func TestManagedAppLiveGuardLegacyIdentityDefaultRollout(t *testing.T) {
 			prepared, err := svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), client, managed.Metadata.Namespace, managed, desired, opType, scheduling)
 			testkit.Requiref(t, writes == 0, "rollout preflight wrote %d Kubernetes objects", writes)
 			if tc.wantError != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
-					t.Fatalf("want %q, got %v", tc.wantError, err)
-				}
+				testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), tc.wantError)), "want %q, got %v", tc.wantError, err)
 				return
 			}
 			mustNoErr(t, err)

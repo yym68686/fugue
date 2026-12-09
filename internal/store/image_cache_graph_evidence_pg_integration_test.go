@@ -233,9 +233,7 @@ func assertPostgresIncompleteGraphEvidence(t *testing.T, stateStore *Store, node
 		IncludeIncomplete: true,
 	})
 	mustNoErr(t, err)
-	if len(manifests) != 1 {
-		t.Fatalf("Postgres incomplete graph evidence count = %d, want 1: %+v", len(manifests), manifests)
-	}
+	testkit.Requiref(t, len(manifests) == 1, "Postgres incomplete graph evidence count = %d, want 1: %+v", len(manifests), manifests)
 	manifest := manifests[0]
 	testkit.Requiref(t, !(manifest.GraphStatus != imagecacheevidence.GraphStatusIncomplete || manifest.GraphFailureReason != imagecacheevidence.ReasonMissingBlob || manifest.ManifestSizeBytes != 0 || manifest.TotalBlobBytes != 0 || len(manifest.ReferencedBlobs) != 0), "Postgres incomplete graph evidence retained countable bytes: %+v", manifest)
 }

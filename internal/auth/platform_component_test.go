@@ -41,9 +41,7 @@ func TestRequirePlatformComponentBindsVerifiedClaims(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer "+token)
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, req)
-	if recorder.Code != http.StatusNoContent {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusNoContent, recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, recorder.Code == http.StatusNoContent, "expected status %d, got %d body=%s", http.StatusNoContent, recorder.Code, recorder.Body.String())
 }
 
 func TestRequirePlatformComponentRejectsOtherBearerCredentials(t *testing.T) {

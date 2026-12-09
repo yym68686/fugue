@@ -103,9 +103,7 @@ func testFrontWorkerStreams(t *testing.T, bounded bool) {
 		testkit.NoErr(t, err)
 		body, err := io.ReadAll(response.Body)
 		_ = response.Body.Close()
-		if err != nil || response.StatusCode != http.StatusOK || strings.TrimSpace(string(body)) != wantSlot+":/"+name {
-			t.Fatalf("stream %s: want Worker %s; got HTTP %d, body %q, error %v", name, wantSlot, response.StatusCode, body, err)
-		}
+		testkit.Requiref(t, !(err != nil || response.StatusCode != http.StatusOK || strings.TrimSpace(string(body)) != wantSlot+":/"+name), "stream %s: want Worker %s; got HTTP %d, body %q, error %v", name, wantSlot, response.StatusCode, body, err)
 	}
 
 	old, oldReader := dial()

@@ -412,9 +412,7 @@ func testCaptureReleaseRuntimeReadiness(t *testing.T, draining bool) {
 				Routes []platformconfig.CompiledRoute `json:"routes"`
 			}
 			json.Unmarshal(raw, &payload)
-			if len(payload.Routes) != 1 || len(payload.Routes[0].Upstreams) != 2 || payload.Routes[0].Upstreams[0].Weight != 80 || payload.Routes[0].Upstreams[1].Weight != 20 {
-				t.Fatal("compiler lost canary weights", string(raw))
-			}
+			testkit.Require(t, !(len(payload.Routes) != 1 || len(payload.Routes[0].Upstreams) != 2 || payload.Routes[0].Upstreams[0].Weight != 80 || payload.Routes[0].Upstreams[1].Weight != 20), "compiler lost canary weights", string(raw))
 			afterInput, _ := json.Marshal(projection)
 			testkit.Require(t, reflect.DeepEqual(beforeInput, afterInput), "compile mutated captured facts")
 			// Exercise the full business capture with a healthy stable workload
@@ -455,9 +453,7 @@ func testCaptureReleaseRuntimeReadiness(t *testing.T, draining bool) {
 				draft, err := fullServer.capturePlatformIntentWithInputs(context.Background(), platformProducerPrincipal(), static, &dnsPolicy, nil)
 				mustNoErr(t, err)
 				testkit.Require(t, len(draft.RuntimeSnapshot.DNSSelections) != 0, "ready release routes lost owned dynamic DNS queries")
-				if len(draft.Intent.Routes) != 1 {
-					t.Fatalf("expected one route, got %d", len(draft.Intent.Routes))
-				}
+				testkit.Requiref(t, len(draft.Intent.Routes) == 1, "expected one route, got %d", len(draft.Intent.Routes))
 				result, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: draft.Intent, Policy: draft.Policy, RuntimeSnapshot: draft.RuntimeSnapshot})
 				mustNoErr(t, err)
 				raw, _ = json.Marshal(result.RouteArtifact.Content)
@@ -465,9 +461,7 @@ func testCaptureReleaseRuntimeReadiness(t *testing.T, draining bool) {
 					Routes []platformconfig.CompiledRoute `json:"routes"`
 				}
 				json.Unmarshal(raw, &routes)
-				if len(routes.Routes[0].Upstreams) != 2 || !routes.Routes[0].Enabled || (routes.Routes[0].Status != "" && routes.Routes[0].Status != model.EdgeRouteStatusActive) {
-					t.Fatal("app-level observation blocked independently ready releases", advanceDesired, string(raw))
-				}
+				testkit.Require(t, !(len(routes.Routes[0].Upstreams) != 2 || !routes.Routes[0].Enabled || (routes.Routes[0].Status != "" && routes.Routes[0].Status != model.EdgeRouteStatusActive)), "app-level observation blocked independently ready releases", advanceDesired, string(raw))
 			}
 			proof, ok := projection.RuntimeSnapshot.Facts["release_readiness"].(map[string]any)
 			testkit.Require(t, !(!ok || proof["cluster_id"] != "cluster-a"), "source proof absent")

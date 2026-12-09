@@ -69,19 +69,13 @@ func TestPlatformStateMigrationLive(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := MigratePlatformState(ctx, "  "+scoped+"  "); err != nil {
-		t.Fatalf("first schema migration: %v", err)
-	}
-	if err := MigratePlatformState(ctx, scoped); err != nil {
-		t.Fatalf("idempotent schema migration: %v", err)
-	}
+	testkit.NoErr(t, MigratePlatformState(ctx, "  "+scoped+"  "), "first schema migration")
+	testkit.NoErr(t, MigratePlatformState(ctx, scoped), "idempotent schema migration")
 	var defaultsOK bool
-	if err := db.QueryRowContext(ctx, `
+	testkit.NoErr(t, db.QueryRowContext(ctx, `
 SELECT candidate_generation = '' AND observation_evidence_hash = ''
    AND observation_window_started_at IS NULL AND observation_window_heartbeat_count = 0
-FROM fugue_platform_consumer_instances WHERE consumer_id = 'legacy-consumer'`).Scan(&defaultsOK); err != nil {
-		t.Fatalf("read migrated consumer: %v", err)
-	}
+FROM fugue_platform_consumer_instances WHERE consumer_id = 'legacy-consumer'`).Scan(&defaultsOK), "read migrated consumer")
 	testkit.Require(t, defaultsOK, "existing consumer did not receive the migration defaults")
 }
 
@@ -107,9 +101,7 @@ func TestWaitForPlatformStateTable(t *testing.T) {
 	defer database.Close()
 	mock.ExpectQuery(regexp.QuoteMeta(`SELECT to_regclass('fugue_platform_consumer_instances')::oid`)).
 		WillReturnRows(sqlmock.NewRows([]string{"oid"}).AddRow(int64(42)))
-	if err := waitForPlatformStateTable(context.Background(), database, time.Millisecond); err != nil {
-		t.Fatalf("waitForPlatformStateTable: %v", err)
-	}
+	testkit.NoErr(t, waitForPlatformStateTable(context.Background(), database, time.Millisecond), "waitForPlatformStateTable")
 	testkit.NoErr(t, mock.ExpectationsWereMet())
 }
 
@@ -137,9 +129,7 @@ func TestApplyPlatformStateIsLockedTransactionalAndIdempotent(t *testing.T) {
 				mock.ExpectQuery(platformStateInspectQueryPattern).WillReturnRows(exactPlatformStateRows())
 			}
 			mock.ExpectCommit()
-			if err := applyPlatformState(context.Background(), database); err != nil {
-				t.Fatalf("applyPlatformState: %v", err)
-			}
+			testkit.NoErr(t, applyPlatformState(context.Background(), database), "applyPlatformState")
 			testkit.NoErr(t, mock.ExpectationsWereMet())
 		})
 	}
@@ -170,8 +160,6 @@ func TestApplyPlatformStateRejectsWrongExistingShape(t *testing.T) {
 			AddRow("observation_evidence_hash", "text", "YES", "''::text"),
 	)
 	mock.ExpectRollback()
-	if err := applyPlatformState(context.Background(), database); err == nil {
-		t.Fatal("wrong existing schema shape was accepted")
-	}
+	testkit.Require(t, applyPlatformState(context.Background(), database) != nil, "wrong existing schema shape was accepted")
 	testkit.NoErr(t, mock.ExpectationsWereMet())
 }

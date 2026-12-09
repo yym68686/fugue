@@ -49,9 +49,7 @@ func TestPlatformDomainBindingAPIAllowsAdminBindingPlatformRootAndSubdomain(t *t
 		Bindings []model.PlatformDomainBinding `json:"bindings"`
 	}
 	mustDecodeJSON(t, listRecorder, &listResponse)
-	if len(listResponse.Bindings) != 2 {
-		t.Fatalf("expected two platform domain bindings, got %+v", listResponse.Bindings)
-	}
+	testkit.Requiref(t, len(listResponse.Bindings) == 2, "expected two platform domain bindings, got %+v", listResponse.Bindings)
 }
 
 func TestPlatformDomainBindingAPIRejectsReservedSubzones(t *testing.T) {

@@ -111,9 +111,7 @@ func TestDirectDNSQueriesRejectOwnershipWithoutPartialMutation(t *testing.T) {
 			case "invalid policy":
 				p.MaximumTTLSeconds = 0
 			}
-			if err := projectLegacyDNSQueries(&r, p, nodes, edgeDNSLatencyProfileCatalog{}, now); err == nil {
-				t.Fatal("invalid direct observation accepted")
-			}
+			testkit.Require(t, projectLegacyDNSQueries(&r, p, nodes, edgeDNSLatencyProfileCatalog{}, now) != nil, "invalid direct observation accepted")
 			after, _ := json.Marshal(r)
 			testkit.Require(t, string(before) == string(after), "invalid capture changed draft")
 		})
@@ -224,7 +222,5 @@ func TestDirectDNSSharedTargetChoosesMemberBeforeIntersectingAddresses(t *testin
 	mustNoErr(t, projectLegacyDNSQueries(&r, p, nodes, catalog, now))
 	testkit.Require(t, len(r.RuntimeSnapshot.DNSSelections) == 1, "shared query missing")
 	f := r.RuntimeSnapshot.DNSSelections[0]
-	if len(f.Candidates) != 1 || f.Candidates[0].EdgeID != "edge-b" || f.Candidates[0].Score != 100 || !reflect.DeepEqual(r.Policy.DNSAnswerRules[0].PreferredEdgeGroups, []string{"edge-group-b"}) {
-		t.Fatal("intersection changed selected member or retained forbidden address", f, r.Policy.DNSAnswerRules)
-	}
+	testkit.Require(t, !(len(f.Candidates) != 1 || f.Candidates[0].EdgeID != "edge-b" || f.Candidates[0].Score != 100 || !reflect.DeepEqual(r.Policy.DNSAnswerRules[0].PreferredEdgeGroups, []string{"edge-group-b"})), "intersection changed selected member or retained forbidden address", f, r.Policy.DNSAnswerRules)
 }

@@ -70,9 +70,7 @@ func TestRenderBoundsAndNoColor(t *testing.T) {
 				m.snapshot.Title = "测试应用 e\u0301 long-name"
 				view := m.View()
 				lines := strings.Split(view.Content, "\n")
-				if len(lines) > height {
-					t.Fatalf("%dx%d %s: height %d", width, height, screen, len(lines))
-				}
+				testkit.Requiref(t, len(lines) <= height, "%dx%d %s: height %d", width, height, screen, len(lines))
 				for _, line := range lines {
 					if n := ansi.StringWidth(line); n > width {
 						t.Fatalf("%dx%d %s: line width %d %q", width, height, screen, n, line)

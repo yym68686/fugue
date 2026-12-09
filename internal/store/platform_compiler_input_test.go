@@ -49,9 +49,7 @@ func testCompilerPhysicalEvidence(t *testing.T, dsn string) {
 		t.Fatal("stored physical input digest changed", actual, err)
 	}
 	snapshot.DNSSelections[0].PhysicalEvidence = json.RawMessage(`{"snapshot":{"z":9,"a":{"z":2,"a":3}},"result":{"z":4,"a":5}}`)
-	if err := state.EnsurePlatformCompilerInput(snapshot, digest); err == nil {
-		t.Fatal("modified physical input retained under an unrelated digest")
-	}
+	testkit.Require(t, state.EnsurePlatformCompilerInput(snapshot, digest) != nil, "modified physical input retained under an unrelated digest")
 }
 func TestCompilerInputRetentionPostgres(t *testing.T) {
 	dsn := os.Getenv("FUGUE_TEST_DATABASE_URL")
@@ -93,7 +91,5 @@ func testCompilerInputRetention(t *testing.T, dsn string) {
 		t.Fatal("corruption fixture did not change current stored input", rows, err)
 	}
 
-	if err = s.EnsurePlatformCompilerInput(snapshot, digest); err == nil {
-		t.Fatal("corrupt input silently replaced")
-	}
+	testkit.Require(t, s.EnsurePlatformCompilerInput(snapshot, digest) != nil, "corrupt input silently replaced")
 }

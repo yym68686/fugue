@@ -38,9 +38,7 @@ func TestLogBoundaryObservationCountsOccurrencesAndBoundsSamples(t *testing.T) {
 			testkit.Require(t, !(fact.Missing[i].Digest != missingDigests[i] || fact.Missing[i].Required != 3 || fact.Missing[i].Seen != 1 || fact.Seen[i].Digest != seenDigests[i]), "samples depend on map iteration or lose original counts")
 		}
 		raw, err := json.Marshal(fact)
-		if err != nil || len(raw) > 1536 || strings.Contains(string(raw), "private-") {
-			t.Fatal("unbounded or payload-bearing boundary evidence", len(raw), err)
-		}
+		testkit.Require(t, !(err != nil || len(raw) > 1536 || strings.Contains(string(raw), "private-")), "unbounded or payload-bearing boundary evidence", len(raw), err)
 	}
 	testkit.Require(t, !(fmt.Sprint(required) != beforeRequired || fmt.Sprint(seen) != beforeSeen), "observation changed collection boundary")
 }
@@ -134,9 +132,7 @@ func TestLogBoundaryObservationConcurrentProjectionAndResponseBudget(t *testing.
 	wg.Wait()
 	value, _ := p.DiagnosticSources(t.Context())
 	raw, err := json.Marshal(value)
-	if err != nil || len(raw) > 800<<10 {
-		t.Fatal("bounded witness made the source snapshot unavailable", len(raw), err)
-	}
+	testkit.Require(t, !(err != nil || len(raw) > 800<<10), "bounded witness made the source snapshot unavailable", len(raw), err)
 	var decoded struct {
 		Sources []map[string]any `json:"sources"`
 	}

@@ -320,7 +320,5 @@ func TestIsolatedDNSShadowSourceCursorCannotAdvanceServingCursor(t *testing.T) {
 	after, err := os.ReadFile(path)
 	testkit.Require(t, !(err != nil || !reflect.DeepEqual(before, after)), "candidate advanced serving source cursor", err)
 	mustNoErr(t, s.advanceDNSRouteCursor(snapshot))
-	if err := worker.advanceDNSRouteCursor(snapshot); err == nil {
-		t.Fatal("candidate source cursor rollback accepted")
-	}
+	testkit.Require(t, worker.advanceDNSRouteCursor(snapshot) != nil, "candidate source cursor rollback accepted")
 }

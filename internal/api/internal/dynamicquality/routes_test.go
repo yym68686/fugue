@@ -43,9 +43,7 @@ func BenchmarkJobsForRoutes(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
 				jobs, _, err := JobsForRoutes(records, facts, platformconfig.PolicySnapshot{}, policy, routeOwner)
-				if err != nil || len(jobs) != count {
-					b.Fatalf("jobs=%d error=%v", len(jobs), err)
-				}
+				testkit.Requiref(b, !(err != nil || len(jobs) != count), "jobs=%d error=%v", len(jobs), err)
 			}
 		})
 	}

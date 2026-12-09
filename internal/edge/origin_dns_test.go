@@ -146,9 +146,7 @@ func TestEdgeOriginDNSFallbackDeliversPostOnceWithOriginalHost(t *testing.T) {
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
 		body, err := io.ReadAll(r.Body)
-		if err != nil || string(body) != "payload" || r.Method != http.MethodPost || r.Host != host {
-			t.Errorf("method=%s host=%s body=%q readErr=%v", r.Method, r.Host, body, err)
-		}
+		testkit.Checkf(t, !(err != nil || string(body) != "payload" || r.Method != http.MethodPost || r.Host != host), "method=%s host=%s body=%q readErr=%v", r.Method, r.Host, body, err)
 		_, _ = io.WriteString(w, "ok")
 	}))
 	defer origin.Close()

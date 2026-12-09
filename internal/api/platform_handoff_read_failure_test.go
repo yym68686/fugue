@@ -79,7 +79,5 @@ func TestRetainedSourceMemoizationDoesNotBypassPublicationAdmission(t *testing.T
 	if again, err := readSource(); err != nil || !reflect.DeepEqual(again, source) {
 		t.Fatal("one capture did not share its complete proof", err)
 	}
-	if err = s.validateRetainedTrafficCompilation(ctx, compiled); err == nil {
-		t.Fatal("capture-local memoization bypassed publication revalidation")
-	}
+	testkit.Require(t, s.validateRetainedTrafficCompilation(ctx, compiled) != nil, "capture-local memoization bypassed publication revalidation")
 }

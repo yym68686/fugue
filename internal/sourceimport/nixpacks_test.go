@@ -46,13 +46,11 @@ func TestDetectAutoImportInputsPrefersBuildpacksForSupportedApps(t *testing.T) {
 
 func TestDetectAutoImportInputsPrefersBuildpacksForPythonSourceWithoutManifest(t *testing.T) {
 	repoDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(repoDir, "main.py"), []byte(`import fastapi
+	testkit.NoErr(t, os.WriteFile(filepath.Join(repoDir, "main.py"), []byte(`import fastapi
 import uvicorn
 
 uvicorn.run(app, port=4684)
-`), 0o644); err != nil {
-		t.Fatalf("write main.py: %v", err)
-	}
+`), 0o644), "write main.py")
 
 	buildStrategy, sourceDir, dockerfilePath, buildContextDir, err := detectAutoImportInputs(repoDir, "", "", "")
 	mustNoErr(t, err)
@@ -63,12 +61,10 @@ uvicorn.run(app, port=4684)
 
 func TestDetectAutoImportInputsFallsBackToNixpacksForUnsupportedBuildpacksProvider(t *testing.T) {
 	repoDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(repoDir, "Cargo.toml"), []byte(`[package]
+	testkit.NoErr(t, os.WriteFile(filepath.Join(repoDir, "Cargo.toml"), []byte(`[package]
 name = "demo"
 version = "0.1.0"
-`), 0o644); err != nil {
-		t.Fatalf("write Cargo.toml: %v", err)
-	}
+`), 0o644), "write Cargo.toml")
 
 	buildStrategy, sourceDir, dockerfilePath, buildContextDir, err := detectAutoImportInputs(repoDir, "", "", "")
 	mustNoErr(t, err)

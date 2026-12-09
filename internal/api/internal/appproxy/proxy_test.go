@@ -74,9 +74,7 @@ func TestAppProxyDoesNotPrepareReplayBodyForHighRiskRequests(t *testing.T) {
 			if tt.accept != "" {
 				req.Header.Set("Accept", tt.accept)
 			}
-			if err := prepareAppProxyRequestForRetries(req); err != nil {
-				t.Fatalf("prepare request for retries: %v", err)
-			}
+			testkit.NoErr(t, prepareAppProxyRequestForRetries(req), "prepare request for retries")
 			testkit.Require(t, req.GetBody == nil, "expected request body to remain non-replayable")
 		})
 	}
@@ -236,14 +234,10 @@ func TestDefaultAppProxyTransportKeepsConnectionsReusable(t *testing.T) {
 		testkit.NoErrf(t, err, "round trip %d: %v", index+1, err)
 		body, readErr := io.ReadAll(resp.Body)
 		closeErr := resp.Body.Close()
-		if readErr != nil || closeErr != nil || string(body) != "ok" {
-			t.Fatalf("unexpected response %d body=%q read_err=%v close_err=%v", index+1, string(body), readErr, closeErr)
-		}
+		testkit.Requiref(t, !(readErr != nil || closeErr != nil || string(body) != "ok"), "unexpected response %d body=%q read_err=%v close_err=%v", index+1, string(body), readErr, closeErr)
 	}
 
-	if len(remoteAddrs) != 2 {
-		t.Fatalf("expected two backend requests, got %d", len(remoteAddrs))
-	}
+	testkit.Requiref(t, len(remoteAddrs) == 2, "expected two backend requests, got %d", len(remoteAddrs))
 	if remoteAddrs[0] != remoteAddrs[1] {
 		t.Fatalf("expected app proxy connection reuse, got %q then %q", remoteAddrs[0], remoteAddrs[1])
 	}
@@ -335,9 +329,7 @@ func TestAppProxyForwardsInboundTraceHeaders(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	reverseProxy.ServeHTTP(recorder, req)
 
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, recorder.Code == http.StatusOK, "expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
 	if forwarded.Get("traceparent") != traceparent {
 		t.Fatalf("expected traceparent to be preserved, got %q", forwarded.Get("traceparent"))
 	}
@@ -376,9 +368,7 @@ func TestAppProxyGeneratesTraceHeadersWhenMissing(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	reverseProxy.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "http://demo.example.com/api/resource", nil))
 
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, recorder.Code == http.StatusOK, "expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
 	traceID := forwarded.Get(appProxyTraceIDHeader)
 	testkit.Requiref(t, len(traceID) == 32, "expected generated 32-character trace id, got %q", traceID)
 	if !strings.Contains(forwarded.Get("traceparent"), traceID) {
@@ -463,20 +453,12 @@ func TestAppProxyProxiesWebsocketUpgrades(t *testing.T) {
 	}
 	defer conn.Close()
 
-	if err := conn.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
-		t.Fatalf("set client read deadline: %v", err)
-	}
-	if err := conn.WriteMessage(websocket.TextMessage, []byte("ping")); err != nil {
-		t.Fatalf("write proxied websocket message: %v", err)
-	}
+	testkit.NoErr(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)), "set client read deadline")
+	testkit.NoErr(t, conn.WriteMessage(websocket.TextMessage, []byte("ping")), "write proxied websocket message")
 	_, payload, err := conn.ReadMessage()
 	testkit.NoErrf(t, err, "read proxied websocket response: %v", err)
-	if string(payload) != "pong" {
-		t.Fatalf("expected proxied websocket payload %q, got %q", "pong", string(payload))
-	}
-	if err := <-backendErrors; err != nil {
-		t.Fatalf("backend websocket validation failed: %v", err)
-	}
+	testkit.Requiref(t, string(payload) == "pong", "expected proxied websocket payload %q, got %q", "pong", string(payload))
+	testkit.NoErr(t, <-backendErrors, "backend websocket validation failed")
 }
 
 func TestAppProxyLogsUpstreamProxyErrors(t *testing.T) {
@@ -494,9 +476,7 @@ func TestAppProxyLogsUpstreamProxyErrors(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	testkit.Require(t, proxy.Handle(recorder, req), "proxy did not handle known route")
 
-	if recorder.Code != http.StatusBadGateway {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusBadGateway, recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, recorder.Code == http.StatusBadGateway, "expected status %d, got %d body=%s", http.StatusBadGateway, recorder.Code, recorder.Body.String())
 	logged := logBuffer.String()
 	testkit.Requiref(t, strings.Contains(logged, "app proxy failed"), "expected proxy failure log entry, got %q", logged)
 	testkit.Requiref(t, strings.Contains(logged, "dial upstream exploded"), "expected proxy error to be logged, got %q", logged)
@@ -539,9 +519,7 @@ func TestAppProxyRetriesTransientUpstreamErrorsWithReplayableBody(t *testing.T) 
 	recorder := httptest.NewRecorder()
 	testkit.Require(t, proxy.Handle(recorder, req), "proxy did not handle known route")
 
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected retry to recover with status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, recorder.Code == http.StatusOK, "expected retry to recover with status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
 	testkit.Requiref(t, attempts == 2, "expected two upstream attempts, got %d", attempts)
 	if got := recorder.Body.String(); got != "ok" {
 		t.Fatalf("expected proxied response body %q, got %q", "ok", got)
@@ -570,9 +548,7 @@ func TestAppProxyDoesNotRetryNonIdempotentRequestBody(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	testkit.Require(t, proxy.Handle(recorder, req), "proxy did not handle known route")
 
-	if recorder.Code != http.StatusBadGateway {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusBadGateway, recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, recorder.Code == http.StatusBadGateway, "expected status %d, got %d body=%s", http.StatusBadGateway, recorder.Code, recorder.Body.String())
 	testkit.Requiref(t, attempts == 1, "expected non-idempotent request to be attempted once, got %d attempts", attempts)
 }
 

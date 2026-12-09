@@ -45,19 +45,13 @@ func TestPlacementMutationAdmissionPreservesPinnedSource(t *testing.T) {
 	if err := ValidateRouteConstraintMutation(p, rule.Hostname, &rule); err != nil {
 		t.Fatal("unchanged source rejected", err)
 	}
-	if err := ValidateRouteConstraintMutation(p, rule.Hostname, nil); err == nil {
-		t.Fatal("pinned deletion accepted")
-	}
+	testkit.Require(t, ValidateRouteConstraintMutation(p, rule.Hostname, nil) != nil, "pinned deletion accepted")
 	changed := rule
 	changed.MinHealthyEdgeNodes++
-	if err := ValidateRouteConstraintMutation(p, rule.Hostname, &changed); err == nil {
-		t.Fatal("changed source accepted")
-	}
+	testkit.Require(t, ValidateRouteConstraintMutation(p, rule.Hostname, &changed) != nil, "changed source accepted")
 	changed = rule
 	changed.Hostname = "new.example.test"
-	if err := ValidateRouteConstraintMutation(p, changed.Hostname, &changed); err == nil {
-		t.Fatal("unlisted legacy alias accepted")
-	}
+	testkit.Require(t, ValidateRouteConstraintMutation(p, changed.Hostname, &changed) != nil, "unlisted legacy alias accepted")
 	changed.EdgeGroupID = "cell-b"
 	changed.ExcludedEdgeGroupIDs = nil
 	if err := ValidateRouteConstraintMutation(p, changed.Hostname, &changed); err != nil {

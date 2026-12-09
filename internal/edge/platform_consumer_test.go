@@ -372,9 +372,7 @@ func testEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T, scena
 		t.Run(tc.name, func(t *testing.T) {
 			reset()
 			tc.mutate()
-			if err := s.SyncPlatformShadowOnce(ctx); err == nil {
-				t.Fatal("invalid candidate accepted")
-			}
+			testkit.Require(t, s.SyncPlatformShadowOnce(ctx) != nil, "invalid candidate accepted")
 			after, _ := os.ReadFile(cache + ".platform-shadow.json")
 			testkit.Require(t, !(reports != 1 || !bytes.Equal(staged, after)), "invalid candidate overwrote staged state or reported")
 			checkServing()
@@ -383,9 +381,7 @@ func testEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T, scena
 	}
 	reset()
 	loseReceipt = true
-	if err := s.SyncPlatformShadowOnce(ctx); err == nil {
-		t.Fatal("lost receipt ignored")
-	}
+	testkit.Require(t, s.SyncPlatformShadowOnce(ctx) != nil, "lost receipt ignored")
 	loseReceipt = false
 	first := lastSequence
 	s = create()
@@ -399,9 +395,7 @@ func testEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T, scena
 	s.Config.EdgeSlot = "a"
 	activation := filepath.Join(dir, "activation.json")
 	s.RouteBundleSource = RouteBundleSourceConfig{URL: "http://authority.example.test/v1/edge/routes", CandidateURL: "http://authority.example.test/v1/edge/candidate-routes", TokenFile: tokenFile, VerifierKeyringFile: filepath.Join(dir, "verifier.json"), ActivationStateFile: activation}
-	if err := s.SyncPlatformShadowOnce(ctx); err == nil {
-		t.Fatal("unknown activation authorized reporting")
-	}
+	testkit.Require(t, s.SyncPlatformShadowOnce(ctx) != nil, "unknown activation authorized reporting")
 	_, err = edgegroupfront.ApplyActivationCAS(activation, edgegroupfront.ActivationCASRequest{Operation: edgegroupfront.ActivationOperationInit, GroupID: "edge-group-test", ExpectedSlot: "b", TargetSlot: "b", Reason: "platform shadow activation test", BundleGeneration: "legacy-serving", WorkerSourceCommit: strings.Repeat("1", 40), WorkerImageDigest: "sha256:" + strings.Repeat("a", 64)}, time.Now())
 	mustNoErr(t, err)
 	mustNoErr(t, s.SyncPlatformShadowOnce(ctx))
@@ -412,15 +406,11 @@ func testEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T, scena
 			t.Error(err)
 		}
 	}
-	if err := s.SyncPlatformShadowOnce(ctx); err == nil {
-		t.Fatal("activation changed during download accepted")
-	}
+	testkit.Require(t, s.SyncPlatformShadowOnce(ctx) != nil, "activation changed during download accepted")
 	testkit.Require(t, reports == 3, "displaced worker reported")
 	onDownload = nil
 	s.RouteBundleSource = RouteBundleSourceConfig{}
 	mustNoErr(t, os.WriteFile(cache+".platform-shadow.json", []byte("corrupt"), 0600))
-	if err := s.SyncPlatformShadowOnce(ctx); err == nil {
-		t.Fatal("corrupt cursor reset")
-	}
+	testkit.Require(t, s.SyncPlatformShadowOnce(ctx) != nil, "corrupt cursor reset")
 	checkServing()
 }

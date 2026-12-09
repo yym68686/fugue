@@ -42,9 +42,7 @@ func TestEdgeDNSAuthorityReadyFailsClosed(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			candidate := valid
 			mutate(&candidate)
-			if err := validateEdgeDNSAuthorityStatus(candidate, "edge-group-country-de", now); err == nil {
-				t.Fatal("unsafe authority status accepted")
-			}
+			testkit.Require(t, validateEdgeDNSAuthorityStatus(candidate, "edge-group-country-de", now) != nil, "unsafe authority status accepted")
 		})
 	}
 }

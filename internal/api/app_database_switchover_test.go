@@ -319,9 +319,7 @@ func TestSwitchoverAppDatabaseRejectsAppWithoutManagedPostgres(t *testing.T) {
 		"target_runtime_id": targetRuntime.ID,
 	})
 	mustStatus(t, recorder, http.StatusBadRequest)
-	if !strings.Contains(recorder.Body.String(), "managed postgres is not configured") {
-		t.Fatalf("expected managed postgres error, got %s", recorder.Body.String())
-	}
+	testkit.Requiref(t, strings.Contains(recorder.Body.String(), "managed postgres is not configured"), "expected managed postgres error, got %s", recorder.Body.String())
 }
 
 func TestSwitchoverAppDatabaseRejectsSameTargetRuntime(t *testing.T) {
@@ -348,9 +346,7 @@ func TestSwitchoverAppDatabaseRejectsSameTargetRuntime(t *testing.T) {
 		"target_runtime_id": sourceRuntime.ID,
 	})
 	mustStatus(t, recorder, http.StatusBadRequest)
-	if !strings.Contains(recorder.Body.String(), "invalid input") {
-		t.Fatalf("expected invalid input response body, got %s", recorder.Body.String())
-	}
+	testkit.Requiref(t, strings.Contains(recorder.Body.String(), "invalid input"), "expected invalid input response body, got %s", recorder.Body.String())
 }
 
 func TestSwitchoverAppDatabaseRejectsExternalRuntimeTarget(t *testing.T) {
@@ -379,7 +375,5 @@ func TestSwitchoverAppDatabaseRejectsExternalRuntimeTarget(t *testing.T) {
 		"target_runtime_id": targetRuntime.ID,
 	})
 	mustStatus(t, recorder, http.StatusBadRequest)
-	if !strings.Contains(recorder.Body.String(), "invalid input") {
-		t.Fatalf("expected invalid input response body, got %s", recorder.Body.String())
-	}
+	testkit.Requiref(t, strings.Contains(recorder.Body.String(), "invalid input"), "expected invalid input response body, got %s", recorder.Body.String())
 }

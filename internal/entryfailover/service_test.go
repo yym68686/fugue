@@ -135,7 +135,5 @@ func TestExpiredPolicyStartsForConfigurationRecoveryButCannotSwitch(t *testing.T
 	renewed, err := Sign(policy, "signer", private)
 	testkit.NoErr(t, err)
 	raw, _ = json.Marshal(renewed)
-	if err = service.applyPolicy(raw); err != nil {
-		t.Fatalf("renewal failed after expired-policy start: %v", err)
-	}
+	testkit.NoErr(t, service.applyPolicy(raw), "renewal failed after expired-policy start")
 }

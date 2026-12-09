@@ -28,10 +28,6 @@ func TestSharedEvidencePreservesPartialSourcesAndDefiniteRelations(t *testing.T)
 	err := runWithStreams([]string{"--base-url", server.URL, "--token", "test", "--json", "diagnose", "operation", "op_example", "--require-complete"}, &out, &stderr)
 	testkit.Require(t, ExitCodeForError(err) == 6, err)
 	var report objectEvidenceReport
-	if json.Unmarshal(out.Bytes(), &report) != nil {
-		t.Fatal(out.String())
-	}
-	if report.SchemaVersion != "fugue.evidence.v1" || report.Sources["evidence"].State != "permission_denied" || len(report.Relations) < 1 || strings.Contains(out.String(), "synthetic-secret") {
-		t.Fatal(out.String())
-	}
+	testkit.Require(t, json.Unmarshal(out.Bytes(), &report) == nil, out.String())
+	testkit.Require(t, !(report.SchemaVersion != "fugue.evidence.v1" || report.Sources["evidence"].State != "permission_denied" || len(report.Relations) < 1 || strings.Contains(out.String(), "synthetic-secret")), out.String())
 }

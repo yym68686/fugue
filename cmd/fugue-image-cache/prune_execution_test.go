@@ -180,9 +180,7 @@ func TestPruneExecutionPartialManifestFailureCanRetry(t *testing.T) {
 		}
 		underlying.ServeHTTP(w, r)
 	})
-	if err := c.executeImageCachePrunePlan(&plan); err == nil {
-		t.Fatal("expected manifest delete failure")
-	}
+	testkit.Require(t, c.executeImageCachePrunePlan(&plan) != nil, "expected manifest delete failure")
 	requirePruneBlobs(t, c, blobs, true)
 	testkit.Requiref(t, !(plan.ExecutionStatus != "failed" || plan.DeletedManifestBytes == 0 || plan.DeletedBlobBytes != 0), "lost partial progress: %+v", plan)
 	c.registry = underlying
@@ -198,9 +196,7 @@ func TestPruneExecutionReceiptMatchesActualFiles(t *testing.T) {
 	rec := httptest.NewRecorder()
 	c.handleManagementPrune(rec, httptest.NewRequest(http.MethodPost, "/fugue/cache/v1/prune", strings.NewReader(string(body))))
 	var receipt imageCachePrunePlan
-	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &receipt) != nil {
-		t.Fatalf("invalid receipt: %d %s", rec.Code, rec.Body.String())
-	}
+	testkit.Requiref(t, !(rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &receipt) != nil), "invalid receipt: %d %s", rec.Code, rec.Body.String())
 	testkit.Requiref(t, !(receipt.ExecutionStatus != "completed" || receipt.DeletedBytes != receipt.DeletedBlobBytes+receipt.DeletedManifestBytes || receipt.DeletedBlobBytes == 0 || !receipt.RemainingSnapshotValid), "misleading receipt: %+v", receipt)
 }
 

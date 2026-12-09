@@ -27,9 +27,7 @@ func TestRouteBusinessReleaseProjectionPostgresPreservesReadinessIdentity(t *tes
 	testkit.NoErr(t, err)
 	releases, err := RouteReleases(t.Context(), tx)
 	testkit.NoErr(t, err)
-	if len(releases) != 3 {
-		t.Fatalf("projected %d releases, want 3", len(releases))
-	}
+	testkit.Requiref(t, len(releases) == 3, "projected %d releases, want 3", len(releases))
 	byID := make(map[string]model.AppRelease, len(releases))
 	for _, release := range releases {
 		byID[release.ID] = release
@@ -38,7 +36,5 @@ func TestRouteBusinessReleaseProjectionPostgresPreservesReadinessIdentity(t *tes
 	testkit.Requiref(t, !(byID["empty"].SpecSnapshot == nil || byID["nil"].SpecSnapshot != nil || full.SpecSnapshot == nil || full.SpecSnapshot.Image != spec.Image || full.SpecSnapshot.RuntimeID != spec.RuntimeID || len(full.SpecSnapshot.Env) != 0 || full.RevisionWorkload == nil || full.RevisionWorkload.DeploymentUID != "proof"), "readiness identity changed: %+v", releases)
 	projected, err := json.Marshal(full)
 	testkit.NoErr(t, err)
-	if len(projected) > 4096 {
-		t.Fatalf("unneeded spec retained: %d bytes", len(projected))
-	}
+	testkit.Requiref(t, len(projected) <= 4096, "unneeded spec retained: %d bytes", len(projected))
 }

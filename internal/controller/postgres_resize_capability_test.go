@@ -177,9 +177,7 @@ func TestInspectManagedPostgresResizeCapabilityRejectsMalformedEvidence(t *testi
 			t.Cleanup(server.Close)
 			client := &kubeClient{client: server.Client(), baseURL: server.URL, bearerToken: "test", namespace: "tenant-a"}
 			_, err := client.inspectManagedPostgresResizeCapability(context.Background(), "tenant-a")
-			if err == nil || !strings.Contains(err.Error(), tt.wantError) {
-				t.Fatalf("expected error containing %q, got %v", tt.wantError, err)
-			}
+			testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), tt.wantError)), "expected error containing %q, got %v", tt.wantError, err)
 		})
 	}
 }

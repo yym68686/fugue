@@ -27,9 +27,7 @@ func TestDNSConsumerMigrationCapturesDeclarationsWithoutHealth(t *testing.T) {
 	}
 	first := makeDraft()
 	mustNoErr(t, projectDNSConsumerDeclarations(&first, nodes, map[string][]string{"group-a": {"example.test", "second.test"}, "group-b": {"example.test"}}, 60, now))
-	if len(first.Intent.DNSConsumers) != 2 || len(first.RuntimeSnapshot.DNSConsumers) != 2 || len(first.Intent.DNSConsumers[0].Zones) != 2 {
-		t.Fatalf("alias became a physical process: %+v", first.Intent.DNSConsumers)
-	}
+	testkit.Requiref(t, !(len(first.Intent.DNSConsumers) != 2 || len(first.RuntimeSnapshot.DNSConsumers) != 2 || len(first.Intent.DNSConsumers[0].Zones) != 2), "alias became a physical process: %+v", first.Intent.DNSConsumers)
 	slices.Reverse(nodes)
 	second := makeDraft()
 	mustNoErr(t, projectDNSConsumerDeclarations(&second, nodes, map[string][]string{"group-a": {"example.test", "second.test"}, "group-b": {"example.test"}}, 60, now))
@@ -62,9 +60,7 @@ func TestDNSConsumerMigrationRejectsConflictingOwnershipAtomically(t *testing.T)
 			mutate(nodes)
 			draft := platformIntentProjectionResponse{Intent: platformconfig.PlatformIntent{Generation: "original", Scope: "global"}}
 			before, _ := json.Marshal(draft)
-			if err := projectDNSConsumerDeclarations(&draft, nodes, map[string][]string{"group-a": {"example.test", "second.test"}, "group-b": {"example.test"}}, 60, now); err == nil {
-				t.Fatal("invalid ownership accepted")
-			}
+			testkit.Require(t, projectDNSConsumerDeclarations(&draft, nodes, map[string][]string{"group-a": {"example.test", "second.test"}, "group-b": {"example.test"}}, 60, now) != nil, "invalid ownership accepted")
 			after, _ := json.Marshal(draft)
 			testkit.Require(t, string(before) == string(after), "failed capture partially updated projection")
 		})
@@ -88,9 +84,7 @@ func TestDNSConsumerDeclaredZonesIgnoreHistoricalHeartbeats(t *testing.T) {
 	}
 	result := platformIntentProjectionResponse{Intent: platformconfig.PlatformIntent{Scope: "global"}}
 	mustNoErr(t, projectDNSConsumerDeclarations(&result, nodes, zones, 60, now))
-	if len(result.Intent.DNSConsumers) != 1 || !reflect.DeepEqual(result.Intent.DNSConsumers[0].Zones, want) || result.RuntimeSnapshot.DNSConsumers[0].A[0] != "8.8.8.8" {
-		t.Fatalf("history altered desired topology: %+v", result.Intent.DNSConsumers)
-	}
+	testkit.Requiref(t, !(len(result.Intent.DNSConsumers) != 1 || !reflect.DeepEqual(result.Intent.DNSConsumers[0].Zones, want) || result.RuntimeSnapshot.DNSConsumers[0].A[0] != "8.8.8.8"), "history altered desired topology: %+v", result.Intent.DNSConsumers)
 	duplicate := workload.DeepCopy()
 	if _, err := dnsConsumerZonesFromWorkloads([]appsv1.DaemonSet{workload, *duplicate}, hosted); err == nil {
 		t.Fatal("ambiguous group accepted")

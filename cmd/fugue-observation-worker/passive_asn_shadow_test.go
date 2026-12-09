@@ -102,11 +102,9 @@ func TestPassiveASNShadowEnrollmentStatusDoesNotRequireDataGrants(t *testing.T) 
 	testkit.Requiref(t, !(checks != 1 || state.status != "input_unavailable" || !state.credentialUsable || state.credentialCheckedAt != now.Unix()), "missing data privilege obscured independent enrollment: %+v", state)
 	var out strings.Builder
 	writePassiveShadowMetrics(&out, &state)
-	if !strings.Contains(out.String(), "fugue_passive_asn_shadow_credential_usable 1.000000\n") ||
+	testkit.Requiref(t, !(!strings.Contains(out.String(), "fugue_passive_asn_shadow_credential_usable 1.000000\n") ||
 		!strings.Contains(out.String(), fmt.Sprintf("fugue_passive_asn_shadow_credential_checked_timestamp_seconds %d.000000\n", now.Unix())) ||
-		strings.Contains(out.String(), "grant absent") {
-		t.Fatalf("incorrect or unsafe enrollment metrics: %s", out.String())
-	}
+		strings.Contains(out.String(), "grant absent")), "incorrect or unsafe enrollment metrics: %s", out.String())
 }
 
 func TestPassiveASNEnrollmentOnlyDoesNotRequireAnyDataPorts(t *testing.T) {

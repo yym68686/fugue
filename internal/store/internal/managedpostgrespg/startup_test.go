@@ -64,15 +64,9 @@ func TestRepairServiceNamesCanonicalizesPersistedNames(t *testing.T) {
 		WithArgs("app-mixed", postgresServiceNameJSONArg("mixeddb")).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 
-	if err := RepairServiceNames(t.Context(), tx); err != nil {
-		t.Fatalf("RepairServiceNames: %v", err)
-	}
+	testkit.NoErr(t, RepairServiceNames(t.Context(), tx), "RepairServiceNames")
 
 	mock.ExpectRollback()
-	if err := tx.Rollback(); err != nil {
-		t.Fatalf("rollback tx: %v", err)
-	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sqlmock expectations: %v", err)
-	}
+	testkit.NoErr(t, tx.Rollback(), "rollback tx")
+	testkit.NoErr(t, mock.ExpectationsWereMet(), "sqlmock expectations")
 }

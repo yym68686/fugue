@@ -77,9 +77,7 @@ func TestLargeBodyCountersDoNotExhaustCriticalEventCapacity(t *testing.T) {
 	io.CopyBuffer(struct{ io.Writer }{io.Discard}, body, buf)
 	obs.Finish(200, false, "")
 	r, _ := obs.Snapshot()
-	if r.Body.Bytes != 8<<20 || r.EventsDropped != 0 || len(r.Events) > 8 {
-		t.Fatal(r.Body, r.EventsDropped, len(r.Events))
-	}
+	testkit.Require(t, !(r.Body.Bytes != 8<<20 || r.EventsDropped != 0 || len(r.Events) > 8), r.Body, r.EventsDropped, len(r.Events))
 }
 func BenchmarkBodyReadObservation(b *testing.B) {
 	for i := 0; i < b.N; i++ {

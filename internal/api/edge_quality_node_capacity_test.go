@@ -130,9 +130,7 @@ func TestQualityCapacityPublicationReconstructsExactFacts(t *testing.T) {
 	snapshot := edgequality.Snapshot{Schema: edgequality.Schema, CapturedAt: now, Hostname: sample.Hostname, TrafficClass: sample.TrafficClass, Scope: "global", Policy: edgequality.DefaultNetworkPolicy(),
 		Candidates: []edgequality.Candidate{{EdgeID: sample.EdgeID, EdgeGroupID: sample.EdgeGroupID}}, NodeCapacitySamples: []edgequality.NodeCapacitySample{capacity}}
 	bindPhysicalQualityEvidence(&snapshot, evidence)
-	if len(snapshot.Observations) != 1 || validateBoundPhysicalQualitySnapshot(snapshot, evidence) != nil {
-		t.Fatal("independent capacity did not bind or reconstruct", snapshot.Observations)
-	}
+	testkit.Require(t, !(len(snapshot.Observations) != 1 || validateBoundPhysicalQualitySnapshot(snapshot, evidence) != nil), "independent capacity did not bind or reconstruct", snapshot.Observations)
 	if _, err := edgequality.Capture(snapshot); err != nil {
 		t.Fatal(err)
 	}

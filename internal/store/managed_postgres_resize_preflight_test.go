@@ -51,9 +51,7 @@ func TestManagedPostgresAutomaticResizeSharesDurablePrimaryBlock(t *testing.T) {
 		}
 	}
 	ops, err := peer.ListOperationsByApp(f.tenant.ID, false, f.app.ID)
-	if err != nil || len(ops) != 0 {
-		t.Fatalf("unexpected failed operation history: %d, %v", len(ops), err)
-	}
+	testkit.Requiref(t, !(err != nil || len(ops) != 0), "unexpected failed operation history: %d, %v", len(ops), err)
 	expire()
 	var admissions atomic.Int32
 	var wg sync.WaitGroup

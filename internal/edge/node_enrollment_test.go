@@ -30,9 +30,7 @@ func TestPrivateEdgeEnrollmentCannotOverrideActivationOrRenewLease(t *testing.T)
 	if _, err = s.selectRouteBundleSource(); err == nil {
 		t.Fatal("corrupt activation fell back to enrollment")
 	}
-	if err = s.validateRouteBundleSourceSelection(selected); err == nil {
-		t.Fatal("activation race accepted")
-	}
+	testkit.Require(t, s.validateRouteBundleSourceSelection(selected) != nil, "activation race accepted")
 	testkit.NoErr(t, os.Remove(activation))
 	s.edgeEnrollment.ExpiresAt = now.Add(-time.Second)
 	if _, err = s.selectRouteBundleSource(); err == nil {

@@ -90,21 +90,15 @@ func TestDataWorkspaceS3MultipartPlanRefreshAndComplete(t *testing.T) {
 	testkit.Requiref(t, resp.StatusCode == http.StatusOK, "plan upload status %d", resp.StatusCode)
 	planRaw, err := io.ReadAll(resp.Body)
 	mustNoErr(t, err)
-	if bytes.Contains(planRaw, []byte(`"manifest"`)) || bytes.Contains(planRaw, []byte(`"plan_blobs"`)) ||
-		bytes.Contains(planRaw, []byte("placement_sha256")) {
-		t.Fatalf("upload plan response should not echo manifest or plan blobs, got %s", string(planRaw))
-	}
+	testkit.Requiref(t, !(bytes.Contains(planRaw, []byte(`"manifest"`)) || bytes.Contains(planRaw, []byte(`"plan_blobs"`)) ||
+		bytes.Contains(planRaw, []byte("placement_sha256"))), "upload plan response should not echo manifest or plan blobs, got %s", string(planRaw))
 	var plan dataUploadPlanResponse
 	mustNoErr(t, json.Unmarshal(planRaw, &plan))
-	if createMultipartCalls != 1 || len(plan.Blobs) != 1 || plan.Blobs[0].UploadMode != model.DataBlobUploadModeMultipart || len(plan.Blobs[0].Parts) != 2 {
-		t.Fatalf("unexpected multipart plan calls=%d blobs=%+v", createMultipartCalls, plan.Blobs)
-	}
+	testkit.Requiref(t, !(createMultipartCalls != 1 || len(plan.Blobs) != 1 || plan.Blobs[0].UploadMode != model.DataBlobUploadModeMultipart || len(plan.Blobs[0].Parts) != 2), "unexpected multipart plan calls=%d blobs=%+v", createMultipartCalls, plan.Blobs)
 	testkit.Requiref(t, headCalls == 0, "upload plan should not issue object HEAD requests, got %d", headCalls)
 	storedTransfer, err := stateStore.GetDataTransfer(plan.Transfer.ID)
 	mustNoErr(t, err)
-	if len(storedTransfer.PlanBlobs) != 1 || storedTransfer.PlanBlobs[0].UploadID != "upload-1" || storedTransfer.PlanBlobs[0].Parts[0].UploadURL != "" {
-		t.Fatalf("expected stored transfer to keep only sanitized multipart state, got %+v", storedTransfer.PlanBlobs)
-	}
+	testkit.Requiref(t, !(len(storedTransfer.PlanBlobs) != 1 || storedTransfer.PlanBlobs[0].UploadID != "upload-1" || storedTransfer.PlanBlobs[0].Parts[0].UploadURL != ""), "expected stored transfer to keep only sanitized multipart state, got %+v", storedTransfer.PlanBlobs)
 	expected, err := objectstorage.MultipartPlacementCommitment(backend, manifest.Entries[0].ObjectKey)
 	mustNoErr(t, err)
 	readOrigin := func() (string, string) {
@@ -127,10 +121,8 @@ WHERE transfer_id=$1 AND object_key=$2 AND upload_id=$3`, storedTransfer.ID, man
 	testkit.Requiref(t, refreshResp.StatusCode == http.StatusOK, "refresh status %d", refreshResp.StatusCode)
 	refreshRaw, err := io.ReadAll(refreshResp.Body)
 	mustNoErr(t, err)
-	if bytes.Contains(refreshRaw, []byte(`"manifest"`)) || bytes.Contains(refreshRaw, []byte(`"plan_blobs"`)) ||
-		bytes.Contains(refreshRaw, []byte("placement_sha256")) {
-		t.Fatalf("upload refresh response should not echo manifest or plan blobs, got %s", string(refreshRaw))
-	}
+	testkit.Requiref(t, !(bytes.Contains(refreshRaw, []byte(`"manifest"`)) || bytes.Contains(refreshRaw, []byte(`"plan_blobs"`)) ||
+		bytes.Contains(refreshRaw, []byte("placement_sha256"))), "upload refresh response should not echo manifest or plan blobs, got %s", string(refreshRaw))
 	var refresh struct {
 		Workspace model.DataWorkspace    `json:"workspace"`
 		Transfer  model.DataTransfer     `json:"transfer"`
@@ -248,9 +240,7 @@ func TestDataWorkspaceS3DownloadPlanPaginatesAuthorization(t *testing.T) {
 	}
 	storedTransfer, err := stateStore.GetDataTransfer(plan.Transfer.ID)
 	mustNoErr(t, err)
-	if len(storedTransfer.PlanBlobs) != 0 {
-		t.Fatalf("expected direct download plan state to stay compact, got %+v", storedTransfer.PlanBlobs)
-	}
+	testkit.Requiref(t, len(storedTransfer.PlanBlobs) == 0, "expected direct download plan state to stay compact, got %+v", storedTransfer.PlanBlobs)
 
 	refreshReq, _ := http.NewRequest(http.MethodPost, httpServer.URL+"/v1/data/transfers/"+plan.Transfer.ID+"/refresh?blob_offset=2&blob_limit=2", nil)
 	refreshReq.Header.Set("Authorization", "Bearer "+secret)
@@ -393,9 +383,7 @@ func TestDataWorkspaceS3UploadPlanUsesSnapshotIndexWithoutHEAD(t *testing.T) {
 	testkit.Requiref(t, resp.StatusCode == http.StatusOK, "plan upload status %d", resp.StatusCode)
 	var plan dataUploadPlanResponse
 	mustNoErr(t, json.NewDecoder(resp.Body).Decode(&plan))
-	if len(plan.Blobs) != 1 || !plan.Blobs[0].Exists || plan.Blobs[0].UploadURL != "" || plan.Blobs[0].UploadID != "" {
-		t.Fatalf("expected snapshot-backed blob to be skipped, got %+v", plan.Blobs)
-	}
+	testkit.Requiref(t, !(len(plan.Blobs) != 1 || !plan.Blobs[0].Exists || plan.Blobs[0].UploadURL != "" || plan.Blobs[0].UploadID != ""), "expected snapshot-backed blob to be skipped, got %+v", plan.Blobs)
 	testkit.Requiref(t, !(headCalls != 0 || createMultipartCalls != 0), "expected no s3 calls for snapshot-backed blob, head=%d multipart=%d", headCalls, createMultipartCalls)
 }
 
@@ -452,9 +440,7 @@ func TestDataWorkspaceS3UploadPlanPagesBlobs(t *testing.T) {
 	testkit.Requiref(t, !(len(plan.Blobs) != 2 || plan.BlobsTotal != 3 || plan.BlobsLimit != 2 || plan.BlobsNextOffset == nil || *plan.BlobsNextOffset != 2), "unexpected first page: %+v", plan)
 	storedTransfer, err := stateStore.GetDataTransfer(plan.Transfer.ID)
 	mustNoErr(t, err)
-	if len(storedTransfer.PlanBlobs) != 0 {
-		t.Fatalf("expected single-part direct upload plan state to stay compact, got %+v", storedTransfer.PlanBlobs)
-	}
+	testkit.Requiref(t, len(storedTransfer.PlanBlobs) == 0, "expected single-part direct upload plan state to stay compact, got %+v", storedTransfer.PlanBlobs)
 	refreshReq, _ := http.NewRequest(http.MethodPost, httpServer.URL+"/v1/data/transfers/"+plan.Transfer.ID+"/refresh?blob_offset=2&blob_limit=2", nil)
 	refreshReq.Header.Set("Authorization", "Bearer "+secret)
 	refreshResp, err := http.DefaultClient.Do(refreshReq)
@@ -471,9 +457,7 @@ func TestDataWorkspaceS3UploadPlanPagesBlobs(t *testing.T) {
 	testkit.Requiref(t, !(len(refresh.Blobs) != 1 || refresh.BlobsTotal != 3 || refresh.BlobsOffset != 2 || refresh.BlobsNextOffset != nil), "unexpected second page: %+v", refresh)
 	storedTransfer, err = stateStore.GetDataTransfer(plan.Transfer.ID)
 	mustNoErr(t, err)
-	if len(storedTransfer.PlanBlobs) != 0 {
-		t.Fatalf("expected refreshed single-part direct upload state to stay compact, got %+v", storedTransfer.PlanBlobs)
-	}
+	testkit.Requiref(t, len(storedTransfer.PlanBlobs) == 0, "expected refreshed single-part direct upload state to stay compact, got %+v", storedTransfer.PlanBlobs)
 	testkit.Requiref(t, s3Calls == 0, "expected no fake s3 requests, got %d", s3Calls)
 }
 
@@ -545,9 +529,7 @@ func TestDataWorkspaceS3MultipartAbort(t *testing.T) {
 	testkit.Requiref(t, resp.StatusCode == http.StatusOK, "plan upload status %d", resp.StatusCode)
 	var plan dataUploadPlanResponse
 	mustNoErr(t, json.NewDecoder(resp.Body).Decode(&plan))
-	if createMultipartCalls != 1 || len(plan.Blobs) != 1 || plan.Blobs[0].UploadID != "upload-1" {
-		t.Fatalf("unexpected multipart plan calls=%d blobs=%+v", createMultipartCalls, plan.Blobs)
-	}
+	testkit.Requiref(t, !(createMultipartCalls != 1 || len(plan.Blobs) != 1 || plan.Blobs[0].UploadID != "upload-1"), "unexpected multipart plan calls=%d blobs=%+v", createMultipartCalls, plan.Blobs)
 	testkit.Requiref(t, headCalls == 0, "upload plan should not issue object HEAD requests, got %d", headCalls)
 	testkit.Requiref(t, listPartsCalls == 1, "expected initial list parts call, got %d", listPartsCalls)
 	abortBody, _ := json.Marshal(map[string]any{"sha256": manifest.Entries[0].SHA256, "upload_id": "upload-1"})

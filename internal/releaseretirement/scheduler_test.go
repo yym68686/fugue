@@ -113,9 +113,7 @@ func TestAppReleaseRetirementScansSerializePerTenantAppAndBoundMemory(t *testing
 		testkit.Require(t, ok, "idle progress entries prevented scheduling")
 		other.Close()
 	}
-	if len(scans.apps) != maxScans {
-		t.Fatal("unbounded progress cache", len(scans.apps))
-	}
+	testkit.Require(t, len(scans.apps) == maxScans, "unbounded progress cache", len(scans.apps))
 	if conflict, ok := scans.Begin(app); ok {
 		conflict.Close()
 		t.Fatal("active scan was evicted")

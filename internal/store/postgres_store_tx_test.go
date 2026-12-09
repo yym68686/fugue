@@ -234,12 +234,8 @@ ORDER BY b.created_at ASC, s.created_at ASC
 	if app.Spec.Postgres != nil {
 		t.Fatalf("expected tx-loaded app spec postgres to remain externalized, got %+v", app.Spec.Postgres)
 	}
-	if len(app.BackingServices) != 1 {
-		t.Fatalf("expected 1 hydrated backing service, got %d", len(app.BackingServices))
-	}
-	if len(app.Bindings) != 1 {
-		t.Fatalf("expected 1 hydrated binding, got %d", len(app.Bindings))
-	}
+	testkit.Requiref(t, len(app.BackingServices) == 1, "expected 1 hydrated backing service, got %d", len(app.BackingServices))
+	testkit.Requiref(t, len(app.Bindings) == 1, "expected 1 hydrated binding, got %d", len(app.Bindings))
 
 	postgresSpec := OwnedManagedPostgresSpec(app)
 	testkit.Require(t, postgresSpec != nil, "expected owned managed postgres spec from hydrated backing service")

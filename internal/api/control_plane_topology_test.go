@@ -52,9 +52,7 @@ func TestControlPlaneTopologyThreeNodesHAReady(t *testing.T) {
 	}, now)
 	testkit.Requiref(t, !(topology.Mode != model.ControlPlaneTopologyModeHAQuorum || topology.Status != model.ControlPlaneTopologyStatusHAReady), "expected HA quorum, got %+v", topology)
 	testkit.Requiref(t, !(!topology.HAReady || !topology.QuorumReady), "expected HA/quorum ready: %+v", topology)
-	if len(topology.MissingRedundancy) != 0 || len(topology.RiskWarnings) != 0 {
-		t.Fatalf("expected no redundancy gaps, got warnings=%v missing=%v", topology.RiskWarnings, topology.MissingRedundancy)
-	}
+	testkit.Requiref(t, !(len(topology.MissingRedundancy) != 0 || len(topology.RiskWarnings) != 0), "expected no redundancy gaps, got warnings=%v missing=%v", topology.RiskWarnings, topology.MissingRedundancy)
 }
 
 func TestControlPlaneTopologyThreeNodesSameFailureDomainWarns(t *testing.T) {

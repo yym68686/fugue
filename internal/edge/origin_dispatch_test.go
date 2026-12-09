@@ -92,9 +92,7 @@ func exerciseVIPDispatch(t *testing.T, route model.EdgeRouteBinding, wantPod str
 	}
 	confirmOrigin := func() {
 		resp := requestOrigin()
-		if resp.Code != http.StatusOK || strings.TrimSpace(resp.Body.String()) != wantPod {
-			t.Fatalf("direct request reached wrong destination: status=%d body=%q", resp.Code, resp.Body.String())
-		}
+		testkit.Requiref(t, !(resp.Code != http.StatusOK || strings.TrimSpace(resp.Body.String()) != wantPod), "direct request reached wrong destination: status=%d body=%q", resp.Code, resp.Body.String())
 		if w := probe(false); w.Code != http.StatusNoContent || w.Header().Get(routeproof.OriginDispatchHeader) != "" {
 			t.Fatalf("public proof disclosed passive evidence: status=%d", w.Code)
 		}

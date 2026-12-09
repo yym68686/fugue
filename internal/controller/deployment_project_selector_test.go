@@ -126,9 +126,7 @@ func TestApplyObjectPreservesMovedProjectDeploymentSelectorUnderZeroDowntime(t *
 	}
 
 	mustNoErr(t, client.applyObject(context.Background(), desired, nil))
-	if len(patchedObjects) != 2 {
-		t.Fatalf("expected initial patch and preserved retry patch, got %d (%v)", len(patchedObjects), requests)
-	}
+	testkit.Requiref(t, len(patchedObjects) == 2, "expected initial patch and preserved retry patch, got %d (%v)", len(patchedObjects), requests)
 	retry := patchedObjects[1]
 	if got := objectStringMapValue(nestedObjectValue(retry, "metadata", "labels"))[runtime.FugueLabelProjectID]; got != "project-new" {
 		t.Fatalf("expected Deployment metadata project label to update to project-new, got %q", got)

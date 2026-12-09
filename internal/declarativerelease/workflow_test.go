@@ -164,9 +164,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	filename := "../../.github/workflows/ci.yml"
 	raw, err := os.ReadFile(filename)
 	mustNoErr(t, err)
-	if len(raw) > 508_000 {
-		t.Fatalf("ci.yml is %d bytes: extract steps to stay within the 508000-byte repository budget", len(raw))
-	}
+	testkit.Requiref(t, len(raw) <= 508_000, "ci.yml is %d bytes: extract steps to stay within the 508000-byte repository budget", len(raw))
 	var document yaml.Node
 	mustNoErr(t, yaml.Unmarshal(raw, &document))
 	testkit.Require(t, !(len(document.Content) != 1 || document.Content[0].Kind != yaml.MappingNode), "CI workflow root is invalid")
@@ -1150,9 +1148,7 @@ func TestControllerPlanIncludesDeliveryAndProbeDependencies(t *testing.T) {
 	changed := []string{"cmd/fugue-declarative-release/main.go", "cmd/fugue-declarative-release/postgres_cpu_policy.go", "internal/controller/safe_rollout_observers.go", "internal/routeprobe/probe.go", "deploy/releases/controller/intent.json"}
 	plan, err := BuildPlan(registry, strings.Repeat("a", 40), strings.Repeat("b", 40), changed)
 	mustNoErr(t, err)
-	if len(plan.Releases) != 1 || plan.Releases[0].ComponentID != "controller" {
-		t.Fatalf("unexpected release selection: %#v", plan.Releases)
-	}
+	testkit.Requiref(t, !(len(plan.Releases) != 1 || plan.Releases[0].ComponentID != "controller"), "unexpected release selection: %#v", plan.Releases)
 	for _, path := range changed[:len(changed)-1] {
 		found := false
 		for _, selected := range plan.Releases[0].ChangedPaths {

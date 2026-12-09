@@ -81,14 +81,10 @@ services:
 	}
 	testkit.Require(t, response.ComposeStack != nil, "expected compose_stack inspection")
 	testkit.Requiref(t, !(response.ComposeStack.ComposePath != "docker-compose.yml" || response.ComposeStack.PrimaryService != "web"), "unexpected compose stack metadata: %+v", response.ComposeStack)
-	if len(response.ComposeStack.Services) != 1 {
-		t.Fatalf("expected one service, got %+v", response.ComposeStack.Services)
-	}
+	testkit.Requiref(t, len(response.ComposeStack.Services) == 1, "expected one service, got %+v", response.ComposeStack.Services)
 	service := response.ComposeStack.Services[0]
 	testkit.Requiref(t, !(service.Service != "web" || service.BuildStrategy != "dockerfile" || service.InternalPort != 3000 || !service.Published), "unexpected compose service: %+v", service)
-	if len(service.PersistentStorageSeedFiles) != 1 {
-		t.Fatalf("expected one editable persistent storage file, got %+v", service.PersistentStorageSeedFiles)
-	}
+	testkit.Requiref(t, len(service.PersistentStorageSeedFiles) == 1, "expected one editable persistent storage file, got %+v", service.PersistentStorageSeedFiles)
 	seedFile := service.PersistentStorageSeedFiles[0]
 	testkit.Requiref(t, !(seedFile.Path != "/workspace/config.yaml" || seedFile.Mode != 0o644 || seedFile.SeedContent != ""), "unexpected persistent storage seed file: %+v", seedFile)
 }

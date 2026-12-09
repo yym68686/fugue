@@ -102,9 +102,7 @@ func TestCompilerInputIsFrozenReplayableAndAdminOnly(t *testing.T) {
 	// A malformed normalized snapshot must not be persisted under another digest.
 	bad := input.Snapshot
 	bad.PolicyGeneration = "different"
-	if err := state.EnsurePlatformCompilerInput(bad, input.Digest); err == nil {
-		t.Fatal("mismatched input digest stored")
-	}
+	testkit.Require(t, state.EnsurePlatformCompilerInput(bad, input.Digest) != nil, "mismatched input digest stored")
 	if _, err := server.reconcilePlatformConfigurationWithCapture(context.Background(), nil); err != nil {
 		t.Fatal("missing producer policy should remain inert", err)
 	}

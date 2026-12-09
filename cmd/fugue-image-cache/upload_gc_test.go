@@ -41,23 +41,15 @@ func TestImageCacheUploadGCRemovesExpiredLegacyAndResumableFiles(t *testing.T) {
 		probe = func() (map[string]bool, error) { return map[string]bool{}, nil }
 	}
 	cache := &imageCache{storeDir: storeDir, uploadTTL: time.Hour, uploadOpenFiles: probe}
-	if err := os.MkdirAll(cache.blobUploadDir(), 0o755); err != nil {
-		t.Fatalf("mkdir upload dir: %v", err)
-	}
+	testkit.NoErr(t, os.MkdirAll(cache.blobUploadDir(), 0o755), "mkdir upload dir")
 	legacy := filepath.Join(storeDir, "upload-legacy")
-	if err := os.WriteFile(legacy, []byte("legacy"), 0o600); err != nil {
-		t.Fatalf("write legacy upload: %v", err)
-	}
+	testkit.NoErr(t, os.WriteFile(legacy, []byte("legacy"), 0o600), "write legacy upload")
 	resumable := "upload-resumable"
-	if err := os.WriteFile(cache.blobUploadDataPath(resumable), []byte("partial"), 0o600); err != nil {
-		t.Fatalf("write resumable data: %v", err)
-	}
-	if err := cache.writeBlobUploadState(imageCacheBlobUploadState{
+	testkit.NoErr(t, os.WriteFile(cache.blobUploadDataPath(resumable), []byte("partial"), 0o600), "write resumable data")
+	testkit.NoErr(t, cache.writeBlobUploadState(imageCacheBlobUploadState{
 		Repo: "fugue-apps/demo", UUID: resumable,
 		SizeBytes: 7, CreatedAt: time.Now().Add(-2 * time.Hour), UpdatedAt: time.Now().Add(-2 * time.Hour),
-	}); err != nil {
-		t.Fatalf("write resumable state: %v", err)
-	}
+	}), "write resumable state")
 	old := time.Now().Add(-2 * time.Hour)
 	for _, path := range []string{legacy, cache.blobUploadDataPath(resumable), cache.blobUploadStatePath(resumable)} {
 		if err := os.Chtimes(path, old, old); err != nil {
@@ -88,9 +80,7 @@ func TestImageCacheUploadGCDoesNotRemoveOpenUpload(t *testing.T) {
 	testkit.NoErrf(t, err, "open active upload: %v", err)
 	defer file.Close()
 	old := time.Now().Add(-2 * time.Hour)
-	if err := os.Chtimes(path, old, old); err != nil {
-		t.Fatalf("age active upload: %v", err)
-	}
+	testkit.NoErr(t, os.Chtimes(path, old, old), "age active upload")
 	cleanup, err := cache.cleanupStaleBlobUploads(time.Now())
 	testkit.NoErr(t, err)
 	testkit.Requiref(t, !(len(cleanup.Deleted) != 0 || len(cleanup.Skipped) != 1 || cleanup.Skipped[0].Reason != "active_upload"), "active upload cleanup = %+v", cleanup)

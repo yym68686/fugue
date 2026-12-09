@@ -178,9 +178,7 @@ func TestSharedInputPostgresCorruptionAndAtomicRollback(t *testing.T) {
 	}
 	snapshot := sharedSnapshot(t)
 	wrong := "sha256:" + strings.Repeat("f", 64)
-	if err := s.EnsurePlatformCompilerInput(snapshot, wrong); err == nil {
-		t.Fatal("wrong digest accepted")
-	}
+	testkit.Require(t, s.EnsurePlatformCompilerInput(snapshot, wrong) != nil, "wrong digest accepted")
 	var leaks int
 	if err := s.db.QueryRow(`SELECT count(*) FROM fugue_platform_input_shared_recipes WHERE content_hash=$1`, wrong).Scan(&leaks); err != nil || leaks != 0 {
 		t.Fatal("failed write leaked", leaks, err)

@@ -79,9 +79,7 @@ func TestStaticEdgePythonProbeParsesRealTLSHTTP(t *testing.T) {
 	cmd := exec.Command(python, "-c", code)
 	cmd.Stdin = bytes.NewReader(input)
 	output, e := cmd.CombinedOutput()
-	if e != nil {
-		t.Fatal(e, string(output))
-	}
+	testkit.Require(t, e == nil, e, string(output))
 	var result staticEdgeProbeResult
 	if e = json.Unmarshal(output, &result); e != nil {
 		t.Fatal(e, string(output))
@@ -120,9 +118,7 @@ func TestStaticEdgeHTTP3CachedPorts(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			ports, err := staticEdgeHTTP3Ports("example.test", test.alt...)
-			if err != nil || !reflect.DeepEqual(ports, test.ports) {
-				t.Fatalf("cached ports for %q = %v, %v; want %v", test.alt, ports, err, test.ports)
-			}
+			testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(ports, test.ports)), "cached ports for %q = %v, %v; want %v", test.alt, ports, err, test.ports)
 		})
 	}
 	for _, alt := range []string{`h3="bad"`, `h3=":0"`, `h3=":65536"`, `h3=:443`, `h3="other.test:443"`, `h3-29=":443"`} {

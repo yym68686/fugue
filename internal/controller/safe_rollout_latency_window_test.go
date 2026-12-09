@@ -79,12 +79,8 @@ func TestSafeRolloutLatencyHistoryPreservesRecentGuards(t *testing.T) {
 			gate := s.evaluateSafeRolloutCandidateCanaryGate(context.Background(), state, policy)
 			testkit.Requiref(t, !(wantFailure == "" && gate.Status != model.AppReleaseGateStatusPass || wantFailure != "" && (gate.Status != model.AppReleaseGateStatusFail || !strings.Contains(strings.Join(gate.Failures, ";"), wantFailure))), "wrong gate: %+v", gate)
 			testkit.Requiref(t, q.rawCalls == 2, "recent absolute/error queries were removed: %d", q.rawCalls)
-			if (scenario == "recent_regression" || scenario == "default_unchanged") && len(q.windows) != 1 {
-				t.Fatal("history masked recent evidence or changed default", q.windows)
-			}
-			if scenario == "sticky_history" && (len(q.windows) != 2 || q.windows[0] != 10*time.Minute || q.windows[1] != 30*time.Minute) {
-				t.Fatal("unbounded or wrong comparison windows", q.windows)
-			}
+			testkit.Require(t, !((scenario == "recent_regression" || scenario == "default_unchanged") && len(q.windows) != 1), "history masked recent evidence or changed default", q.windows)
+			testkit.Require(t, !(scenario == "sticky_history" && (len(q.windows) != 2 || q.windows[0] != 10*time.Minute || q.windows[1] != 30*time.Minute)), "unbounded or wrong comparison windows", q.windows)
 		})
 	}
 }

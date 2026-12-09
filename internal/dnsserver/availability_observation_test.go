@@ -71,17 +71,13 @@ func TestRecoveryHistoryObservationExplainsResetWithoutRenewingProof(t *testing.
 	testkit.Require(t, !(second.HistoryObservation.ResetReason != "history_started" || !second.HistoryObservation.ResetAt.Equal(start) || len(second.ProbeHistory) != 2), "success rewrote reset history")
 	second.HistoryObservation.ResetReason = "caller-mutation"
 	failed := observe(20*time.Second, false, "traffic_release_mismatch")
-	if failed.HistoryObservation.ResetReason != "negative_observation" || failed.HistoryObservation.ObservationReason != "traffic_release_mismatch" || failed.HistoryObservation.PreviousSuccessCount != 2 || failed.HistoryObservation.PreviousSuccessAt != start.Add(10*time.Second).Format(time.RFC3339Nano) || len(failed.ProbeHistory) != 0 {
-		t.Fatal("negative observation cause was lost", failed.HistoryObservation)
-	}
+	testkit.Require(t, !(failed.HistoryObservation.ResetReason != "negative_observation" || failed.HistoryObservation.ObservationReason != "traffic_release_mismatch" || failed.HistoryObservation.PreviousSuccessCount != 2 || failed.HistoryObservation.PreviousSuccessAt != start.Add(10*time.Second).Format(time.RFC3339Nano) || len(failed.ProbeHistory) != 0), "negative observation cause was lost", failed.HistoryObservation)
 	repeated := observe(25*time.Second, false, "probe_unavailable")
 	testkit.Require(t, !(!repeated.HistoryObservation.ResetAt.Equal(start.Add(20*time.Second)) || repeated.HistoryObservation.PreviousSuccessCount != 2), "repeated failure erased original reset cause")
 	recovered := observe(30*time.Second, true, "")
 	testkit.Require(t, !(recovered.HistoryObservation.ResetReason != "negative_observation" || len(recovered.ProbeHistory) != 1), "first new success hid its failure barrier")
 	gap := observe(100*time.Second, true, "")
-	if gap.HistoryObservation.ResetReason != "observation_gap" || gap.HistoryObservation.PreviousSuccessCount != 1 || gap.HistoryObservation.PreviousSuccessAt != start.Add(30*time.Second).Format(time.RFC3339Nano) || len(gap.ProbeHistory) != 1 || gap.HistoryObservation.KeyDigest != key {
-		t.Fatal("observation gap was not distinguished", gap.HistoryObservation)
-	}
+	testkit.Require(t, !(gap.HistoryObservation.ResetReason != "observation_gap" || gap.HistoryObservation.PreviousSuccessCount != 1 || gap.HistoryObservation.PreviousSuccessAt != start.Add(30*time.Second).Format(time.RFC3339Nano) || len(gap.ProbeHistory) != 1 || gap.HistoryObservation.KeyDigest != key), "observation gap was not distinguished", gap.HistoryObservation)
 	other := dnsReadinessFact{ProbeID: "probe", Ready: true, Proof: gap.Proof}
 	scheduler.observeProbeHistoryKey("different-authority-history", &other, policy, start.Add(100*time.Second))
 	testkit.Require(t, !(other.HistoryObservation.KeyDigest == key || other.HistoryObservation.ResetReason != "history_started"), "new authority inherited prior reset provenance")

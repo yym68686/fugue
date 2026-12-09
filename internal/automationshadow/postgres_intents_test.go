@@ -135,9 +135,7 @@ func TestPostgresShadowIntentsAreFencedObserveOnlyAndReplayable(t *testing.T) {
 			t.Fatalf("expired catch-up evidence should let the evaluator continue: %v", err)
 		}
 		first, created, err := session.AppendIntent(ctx, policy, intent, "app")
-		if err != nil || !created || first.ID == "" || first.ProductionMutationAllowed {
-			t.Fatalf("append = id:%s created:%t err:%v", first.ID, created, err)
-		}
+		testkit.Requiref(t, !(err != nil || !created || first.ID == "" || first.ProductionMutationAllowed), "append = id:%s created:%t err:%v", first.ID, created, err)
 		dispatcher := Dispatcher{
 			Store: PostgresDispatches{Session: session, Context: ctx, ObservationLayer: "app"},
 			GatePolicies: func() ([]model.GatePolicy, error) {
@@ -145,14 +143,10 @@ func TestPostgresShadowIntentsAreFencedObserveOnlyAndReplayable(t *testing.T) {
 			},
 		}
 		dispatch, created, err := dispatcher.Prepare(first, "app")
-		if err != nil || !created || dispatch.Status != model.AutomationActionDispatchStatusHeld || dispatch.SafetyDecision.ProductionMutationAllowed {
-			t.Fatalf("dispatch = id:%s created:%t status:%s err:%v", dispatch.ID, created, dispatch.Status, err)
-		}
+		testkit.Requiref(t, !(err != nil || !created || dispatch.Status != model.AutomationActionDispatchStatusHeld || dispatch.SafetyDecision.ProductionMutationAllowed), "dispatch = id:%s created:%t status:%s err:%v", dispatch.ID, created, dispatch.Status, err)
 		fromAPI, err := state.GetAutomationActionDispatchByIntent(first.ID)
-		if err != nil || fromAPI.ID != dispatch.ID || fromAPI.WALHash != dispatch.WALHash ||
-			!fromAPI.CreatedAt.Equal(dispatch.CreatedAt) || fromAPI.FencingToken != 1 {
-			t.Fatalf("API could not validate the worker WAL: id:%s token:%d err:%v", fromAPI.ID, fromAPI.FencingToken, err)
-		}
+		testkit.Requiref(t, !(err != nil || fromAPI.ID != dispatch.ID || fromAPI.WALHash != dispatch.WALHash ||
+			!fromAPI.CreatedAt.Equal(dispatch.CreatedAt) || fromAPI.FencingToken != 1), "API could not validate the worker WAL: id:%s token:%d err:%v", fromAPI.ID, fromAPI.FencingToken, err)
 		decoded, err := json.Marshal(dispatch)
 		testkit.NoErr(t, err)
 		for _, rejected := range []struct{ patch, code string }{
@@ -169,13 +163,9 @@ func TestPostgresShadowIntentsAreFencedObserveOnlyAndReplayable(t *testing.T) {
 			t.Fatalf("a rejected duplicate must not change the fencing token: token=%d err=%v", token, err)
 		}
 		dispatchReplay, dispatchCreated, err := dispatcher.Prepare(first, "app")
-		if err != nil || dispatchCreated || dispatchReplay.ID != dispatch.ID {
-			t.Fatalf("dispatch replay = id:%s created:%t err:%v", dispatchReplay.ID, dispatchCreated, err)
-		}
+		testkit.Requiref(t, !(err != nil || dispatchCreated || dispatchReplay.ID != dispatch.ID), "dispatch replay = id:%s created:%t err:%v", dispatchReplay.ID, dispatchCreated, err)
 		replay, created, err := session.AppendIntent(ctx, policy, intent, "app")
-		if err != nil || created || replay.ID != first.ID {
-			t.Fatalf("replay = id:%s created:%t err:%v", replay.ID, created, err)
-		}
+		testkit.Requiref(t, !(err != nil || created || replay.ID != first.ID), "replay = id:%s created:%t err:%v", replay.ID, created, err)
 		exec(`UPDATE public.fugue_apps SET spec_json=jsonb_set(spec_json,'{image}','"registry.test/app:v2"') WHERE id='app'`)
 		evidence.RequestOutcomes[0].Count++
 		_, _, err = session.AppendIntent(ctx, policy, candidate(evidence), "app")
@@ -183,9 +173,7 @@ func TestPostgresShadowIntentsAreFencedObserveOnlyAndReplayable(t *testing.T) {
 		// A retired input cannot create a new intent, but the already durable
 		// intent must still be reusable after a restart.
 		replay, created, err = session.AppendIntent(ctx, policy, intent, "app")
-		if err != nil || created || replay.ID != first.ID {
-			t.Fatalf("replay after app update = id:%s created:%t err:%v", replay.ID, created, err)
-		}
+		testkit.Requiref(t, !(err != nil || created || replay.ID != first.ID), "replay after app update = id:%s created:%t err:%v", replay.ID, created, err)
 		if err := state.ReconcileAutomationShadowApps(ctx); err != nil {
 			return err
 		}
@@ -226,7 +214,5 @@ WHERE a.actor_type = 'system' AND a.actor_id = 'automation-shadow-control-loop'
 		t.Fatalf("worker should append one matching audit event for the held dispatch: count=%d err=%v", auditCount, err)
 	}
 	intents, err := state.ListAutomationActionIntents(store.AutomationActionIntentFilter{TenantID: "tenant"})
-	if err != nil || len(intents) != 1 || intents[0].IdempotencyKey != intent.IdempotencyKey {
-		t.Fatalf("existing Store read did not recover one compatible intent: count=%d err=%v", len(intents), err)
-	}
+	testkit.Requiref(t, !(err != nil || len(intents) != 1 || intents[0].IdempotencyKey != intent.IdempotencyKey), "existing Store read did not recover one compatible intent: count=%d err=%v", len(intents), err)
 }

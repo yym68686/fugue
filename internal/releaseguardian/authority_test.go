@@ -69,9 +69,7 @@ func TestAuthorityModelsBindCandidateCurrentAndLKGIdentity(t *testing.T) {
 	mustNoErr(t, record.Validate())
 	tampered := record
 	tampered.GroupID = "edge-pool-b"
-	if err := tampered.Validate(); err == nil {
-		t.Fatal("cross-group route record tampering was accepted")
-	}
+	testkit.Require(t, tampered.Validate() != nil, "cross-group route record tampering was accepted")
 
 	for _, authority := range []CurrentAuthority{
 		{APIVersion: APIVersion, Kind: CurrentAuthorityKind, GroupID: "edge-pool-a", CurrentRecordDigest: record.RecordDigest, CurrentWorkerSlot: AuthoritySlotA, AuthorityEpoch: 1},
@@ -80,9 +78,7 @@ func TestAuthorityModelsBindCandidateCurrentAndLKGIdentity(t *testing.T) {
 		mustNoErr(t, authority.Validate())
 	}
 	invalid := CurrentAuthority{APIVersion: APIVersion, Kind: CurrentAuthorityKind, GroupID: "edge-pool-a", CurrentRecordDigest: otherDigest, CurrentWorkerSlot: AuthoritySlotB, PreviousRecordDigest: otherDigest, PreviousWorkerSlot: AuthoritySlotA, AuthorityEpoch: 2}
-	if err := invalid.Validate(); err == nil {
-		t.Fatal("current authority accepted a non-distinct LKG")
-	}
+	testkit.Require(t, invalid.Validate() != nil, "current authority accepted a non-distinct LKG")
 }
 
 func TestLoadedCandidateRejectsIncompletePromotionWitness(t *testing.T) {
@@ -105,9 +101,7 @@ func TestLoadedCandidateRejectsIncompletePromotionWitness(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			candidate := complete
 			mutate(&candidate)
-			if err := candidate.Validate(); err == nil {
-				t.Fatal("incomplete promotion witness was accepted")
-			}
+			testkit.Require(t, candidate.Validate() != nil, "incomplete promotion witness was accepted")
 		})
 	}
 }
@@ -121,13 +115,9 @@ func TestCandidateCanaryIsImmutableCandidateBoundAndFresh(t *testing.T) {
 	result, err := unsigned.Seal()
 	mustNoErr(t, err)
 	mustNoErr(t, result.Validate(now.Add(29*time.Second)))
-	if err := result.Validate(now.Add(31 * time.Second)); err == nil {
-		t.Fatal("expired candidate canary was accepted")
-	}
+	testkit.Require(t, result.Validate(now.Add(31*time.Second)) != nil, "expired candidate canary was accepted")
 	result.CandidateRecordDigest = otherDigest
-	if err := result.Validate(now); err == nil {
-		t.Fatal("candidate canary was reusable for another record")
-	}
+	testkit.Require(t, result.Validate(now) != nil, "candidate canary was reusable for another record")
 }
 
 func TestCandidateCanaryStoreScopesLookupAndPrunesOnlyExpiredValidResults(t *testing.T) {
@@ -184,9 +174,7 @@ func TestPruneCandidateCanaryResultsRejectsNonCurrentSchema(t *testing.T) {
 	})
 	store, err := NewAuthorityStore(client, "fugue-system")
 	mustNoErr(t, err)
-	if err := store.PruneExpiredCandidateCanaryResults(ctx, "edge-pool-a", time.Unix(2_000, 0).UTC()); err == nil {
-		t.Fatal("non-current candidate canary schema was accepted for cleanup")
-	}
+	testkit.Require(t, store.PruneExpiredCandidateCanaryResults(ctx, "edge-pool-a", time.Unix(2_000, 0).UTC()) != nil, "non-current candidate canary schema was accepted for cleanup")
 	if _, err := client.CoreV1().ConfigMaps("fugue-system").Get(ctx, name, metav1.GetOptions{}); err != nil {
 		t.Fatalf("invalid candidate canary was unexpectedly removed: %v", err)
 	}
@@ -471,9 +459,7 @@ func TestAuthorityTransitionJournalAdvancesImmutablePhasesAndDeletesByCAS(t *tes
 	if _, err := client.CoreV1().ConfigMaps("fugue-system").Get(ctx, transitionJournalName(candidate.GroupID), metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Fatal("prepared journal remained after activated witness")
 	}
-	if err := store.RequireNoActivatedTransition(ctx, candidate.GroupID); err == nil {
-		t.Fatal("repair could ignore an activated ordinary transition")
-	}
+	testkit.Require(t, store.RequireNoActivatedTransition(ctx, candidate.GroupID) != nil, "repair could ignore an activated ordinary transition")
 	mustNoErr(t, store.DeleteTransitionJournal(ctx, activated))
 	if _, err := client.CoreV1().ConfigMaps("fugue-system").Get(ctx, transitionActivatedJournalName(candidate.GroupID), metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Fatal("activated journal remained after terminal delete")
@@ -481,9 +467,7 @@ func TestAuthorityTransitionJournalAdvancesImmutablePhasesAndDeletesByCAS(t *tes
 	if _, err := client.CoreV1().ConfigMaps(namespace).Create(ctx, repair, metav1.CreateOptions{}); err != nil {
 		t.Fatalf("repair could not claim the settled group: %v", err)
 	}
-	if err := store.CreateTransitionJournal(ctx, prepared); err == nil {
-		t.Fatal("ordinary transition overwrote the repair claim")
-	}
+	testkit.Require(t, store.CreateTransitionJournal(ctx, prepared) != nil, "ordinary transition overwrote the repair claim")
 	if err := RequireNoFrontRepair(ctx, client, namespace, candidate.GroupID); !errors.Is(err, ErrFrontRepairInProgress) {
 		t.Fatalf("ordinary writer did not see the repair claim: %v", err)
 	}

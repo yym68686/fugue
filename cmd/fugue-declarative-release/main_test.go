@@ -131,13 +131,9 @@ func TestPlanCommandBindsFirstProductionAtom(t *testing.T) {
 	writeFile(t, "changed.txt", []byte("cmd/fugue-api/main.go\ndeploy/releases/api/intent.json\n"))
 
 	var output bytes.Buffer
-	if err := run([]string{"plan", "deploy/releases/components.json", base, head, "changed.txt"}, &output); err != nil {
-		t.Fatalf("plan command: %v", err)
-	}
+	testkit.NoErr(t, run([]string{"plan", "deploy/releases/components.json", base, head, "changed.txt"}, &output), "plan command")
 	var plan declarativerelease.Plan
-	if err := json.Unmarshal(output.Bytes(), &plan); err != nil {
-		t.Fatalf("decode output: %v", err)
-	}
+	testkit.NoErr(t, json.Unmarshal(output.Bytes(), &plan), "decode output")
 	testkit.Requiref(t, !(plan.BaseSHA != base || plan.HeadSHA != head || len(plan.Releases) != 1 || plan.Releases[0].ComponentID != "api"), "unexpected plan: %+v", plan)
 	if plan.Releases[0].IntentGeneration != 1 || plan.Releases[0].ExpectedPreviousImageDigest != intent.ExpectedPreviousImageDigest {
 		t.Fatalf("intent was not bound: %+v", plan.Releases[0])
@@ -284,14 +280,10 @@ func TestPlanCommandBindsSuccessorToLastComponentIntentCommit(t *testing.T) {
 	writeFile(t, "changed.txt", []byte("cmd/fugue-api/main.go\ndeploy/releases/api/intent.json\n"))
 
 	var output bytes.Buffer
-	if err := run([]string{"plan", "deploy/releases/components.json", base, head, "changed.txt"}, &output); err != nil {
-		t.Fatalf("successor plan across unrelated commits: %v", err)
-	}
+	testkit.NoErr(t, run([]string{"plan", "deploy/releases/components.json", base, head, "changed.txt"}, &output), "successor plan across unrelated commits")
 	var plan declarativerelease.Plan
 	testkit.NoErr(t, json.Unmarshal(output.Bytes(), &plan))
-	if len(plan.Releases) != 1 || plan.Releases[0].ExpectedPreviousConfigSHA != firstAtom {
-		t.Fatalf("successor was not bound to its own prior atom: %+v", plan.Releases)
-	}
+	testkit.Requiref(t, !(len(plan.Releases) != 1 || plan.Releases[0].ExpectedPreviousConfigSHA != firstAtom), "successor was not bound to its own prior atom: %+v", plan.Releases)
 }
 
 func TestPlanCommandAcceptsMergeCommitAsLivePredecessor(t *testing.T) {
@@ -343,14 +335,10 @@ func TestPlanCommandAcceptsMergeCommitAsLivePredecessor(t *testing.T) {
 	writeFile(t, "changed.txt", []byte("cmd/fugue-api/main.go\ndeploy/releases/api/intent.json\n"))
 
 	var output bytes.Buffer
-	if err := run([]string{"plan", "deploy/releases/components.json", liveMerge, head, "changed.txt"}, &output); err != nil {
-		t.Fatalf("plan after merge release: %v", err)
-	}
+	testkit.NoErr(t, run([]string{"plan", "deploy/releases/components.json", liveMerge, head, "changed.txt"}, &output), "plan after merge release")
 	var plan declarativerelease.Plan
 	testkit.NoErr(t, json.Unmarshal(output.Bytes(), &plan))
-	if len(plan.Releases) != 1 || plan.Releases[0].ExpectedPreviousConfigSHA != liveMerge {
-		t.Fatalf("merge predecessor was not preserved: %+v", plan.Releases)
-	}
+	testkit.Requiref(t, !(len(plan.Releases) != 1 || plan.Releases[0].ExpectedPreviousConfigSHA != liveMerge), "merge predecessor was not preserved: %+v", plan.Releases)
 }
 
 func TestPlanCommandAcceptsMergeCommitAsSupersededFailedAtom(t *testing.T) {
@@ -412,15 +400,11 @@ func TestPlanCommandAcceptsMergeCommitAsSupersededFailedAtom(t *testing.T) {
 	writeFile(t, "changed.txt", []byte("cmd/fugue-api/main.go\ndeploy/releases/api/intent.json\n"))
 
 	var output bytes.Buffer
-	if err := run([]string{"plan", "deploy/releases/components.json", failedMerge, head, "changed.txt"}, &output); err != nil {
-		t.Fatalf("plan after failed merge release: %v", err)
-	}
+	testkit.NoErr(t, run([]string{"plan", "deploy/releases/components.json", failedMerge, head, "changed.txt"}, &output), "plan after failed merge release")
 	var plan declarativerelease.Plan
 	testkit.NoErr(t, json.Unmarshal(output.Bytes(), &plan))
-	if len(plan.Releases) != 1 || plan.Releases[0].ExpectedPreviousConfigSHA != lkg ||
-		plan.Releases[0].SupersedesFailedConfigSHA != failedMerge || plan.Releases[0].RetrySameLKG {
-		t.Fatalf("failed merge successor was not preserved: %+v", plan.Releases)
-	}
+	testkit.Requiref(t, !(len(plan.Releases) != 1 || plan.Releases[0].ExpectedPreviousConfigSHA != lkg ||
+		plan.Releases[0].SupersedesFailedConfigSHA != failedMerge || plan.Releases[0].RetrySameLKG), "failed merge successor was not preserved: %+v", plan.Releases)
 }
 
 func TestExactIntentAtomOrMergeRejectsUnrelatedSingleParent(t *testing.T) {
@@ -501,21 +485,15 @@ func TestPlanCommandIncludesRuntimeChangesSinceProductionOCIRevision(t *testing.
 	writeFile(t, "changed.txt", []byte("README.md\ndeploy/releases/api/intent.json\n"))
 
 	var output bytes.Buffer
-	if err := run([]string{"plan", "deploy/releases/components.json", base, head, "changed.txt"}, &output); err != nil {
-		t.Fatalf("plan command: %v", err)
-	}
+	testkit.NoErr(t, run([]string{"plan", "deploy/releases/components.json", base, head, "changed.txt"}, &output), "plan command")
 	var plan declarativerelease.Plan
 	testkit.NoErr(t, json.Unmarshal(output.Bytes(), &plan))
-	if len(plan.Releases) != 1 || plan.Releases[0].ComponentID != "api" ||
-		!containsPath(plan.Releases[0].ChangedPaths, "cmd/fugue-api/main.go") {
-		t.Fatalf("production runtime delta was omitted: %+v", plan.Releases)
-	}
+	testkit.Requiref(t, !(len(plan.Releases) != 1 || plan.Releases[0].ComponentID != "api" ||
+		!containsPath(plan.Releases[0].ChangedPaths, "cmd/fugue-api/main.go")), "production runtime delta was omitted: %+v", plan.Releases)
 }
 
 func TestPlanCommandRejectsExtraArguments(t *testing.T) {
-	if err := run([]string{"plan", "a", "b", "c", "d", "extra"}, &bytes.Buffer{}); err == nil {
-		t.Fatal("extra argument was accepted")
-	}
+	testkit.Require(t, run([]string{"plan", "a", "b", "c", "d", "extra"}, &bytes.Buffer{}) != nil, "extra argument was accepted")
 }
 
 func TestReceiptCommandMaterializesCanonicalArtifact(t *testing.T) {
@@ -552,9 +530,7 @@ func TestReceiptCommandMaterializesCanonicalArtifact(t *testing.T) {
 	writeAbsoluteJSON(t, planPath, plan)
 	writeAbsoluteJSON(t, verificationPath, verification)
 	var output bytes.Buffer
-	if err := run([]string{"receipt", planPath, "api", verificationPath}, &output); err != nil {
-		t.Fatalf("receipt command: %v", err)
-	}
+	testkit.NoErr(t, run([]string{"receipt", planPath, "api", verificationPath}, &output), "receipt command")
 	if _, err := declarativerelease.DecodeArtifactReceipt(bytes.NewReader(bytes.TrimSpace(output.Bytes()))); err != nil {
 		t.Fatalf("receipt output is invalid: %v", err)
 	}

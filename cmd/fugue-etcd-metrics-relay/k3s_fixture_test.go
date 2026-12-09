@@ -63,9 +63,7 @@ func TestRealEtcdScrapeWithoutAPIAccess(t *testing.T) {
 		body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 		_ = resp.Body.Close()
 		cancel()
-		if err != nil || resp.StatusCode != http.StatusOK || len(body) > maxBody || resp.Header.Get("Cache-Control") != "no-store" {
-			t.Fatalf("fresh etcd scrape failed: status=%d read=%v", resp.StatusCode, err)
-		}
+		testkit.Requiref(t, !(err != nil || resp.StatusCode != http.StatusOK || len(body) > maxBody || resp.Header.Get("Cache-Control") != "no-store"), "fresh etcd scrape failed: status=%d read=%v", resp.StatusCode, err)
 		wal := metricValue(t, body, "etcd_disk_wal_fsync_duration_seconds_count")
 		committed := metricValue(t, body, "etcd_server_proposals_committed_total")
 		testkit.Require(t, !(wal <= 0 || wal < priorWAL || committed <= 0 || metricValue(t, body, "etcd_server_has_leader") != 1), "scrape did not contain live embedded etcd evidence")

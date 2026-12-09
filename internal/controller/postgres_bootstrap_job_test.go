@@ -336,9 +336,7 @@ func postgresRollbackTestOperation(t *testing.T) (*Service, model.Operation, str
 	op, err := st.CreateOperation(model.Operation{Type: model.OperationTypeDeploy, TenantID: tenant.ID, AppID: a.ID, DesiredSpec: &a.Spec})
 	mustNoErr(t, err)
 	claimed, ok, err := st.ClaimNextPendingOperation()
-	if err != nil || !ok || op.ID != claimed.ID {
-		t.Fatalf("could not claim rollback fixture operation %s: %v", op.ID, err)
-	}
+	testkit.Requiref(t, !(err != nil || !ok || op.ID != claimed.ID), "could not claim rollback fixture operation %s: %v", op.ID, err)
 	return &Service{Store: st}, claimed, runtime.NamespaceForTenant(tenant.ID)
 }
 

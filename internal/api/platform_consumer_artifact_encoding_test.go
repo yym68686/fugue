@@ -117,9 +117,7 @@ func TestConsumerArtifactResponsePayloadMatchesModelByteForByte(t *testing.T) {
 	mustNoErr(t, err)
 	got, err := json.Marshal(consumerArtifactResponsePayload(value))
 	mustNoErr(t, err)
-	if !bytes.Equal(want, got) {
-		t.Fatalf("byte mismatch:\nwant=%s\ngot=%s", string(want), string(got))
-	}
+	testkit.Requiref(t, bytes.Equal(want, got), "byte mismatch:\nwant=%s\ngot=%s", string(want), string(got))
 }
 
 func TestVerifiedArtifactContentJSONCachesByVerifiedSHA256AndSkipsMismatchedDigest(t *testing.T) {
@@ -131,9 +129,7 @@ func TestVerifiedArtifactContentJSONCachesByVerifiedSHA256AndSkipsMismatchedDige
 		Content:     content,
 	}
 	got, ok := verifiedArtifactContentJSON(a, true)
-	if !ok || !bytes.Equal(got, wantRaw) {
-		t.Fatalf("expected verified content JSON cache hit/populate, ok=%t len=%d want=%d", ok, len(got), len(wantRaw))
-	}
+	testkit.Requiref(t, !(!ok || !bytes.Equal(got, wantRaw)), "expected verified content JSON cache hit/populate, ok=%t len=%d want=%d", ok, len(got), len(wantRaw))
 	got2, ok2 := verifiedArtifactContentJSON(a, true)
 	testkit.Requiref(t, !(!ok2 || !bytes.Equal(got2, wantRaw)), "expected second verified content JSON cache hit, ok=%t", ok2)
 	mismatched := model.PlatformArtifact{

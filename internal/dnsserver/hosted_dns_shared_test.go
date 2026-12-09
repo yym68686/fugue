@@ -214,9 +214,7 @@ func testSharedWireDecisions(t *testing.T, hold bool) {
 	query(dns.RcodeSuccess)
 	oldA := heads[a]
 	apply(a, "withdraw", base)
-	if err := install(a, oldA); err == nil {
-		t.Fatal("accepted old A after withdrawal")
-	}
+	testkit.Require(t, install(a, oldA) != nil, "accepted old A after withdrawal")
 	k := hostedZoneKey{view.Zone, hostedRRKey{name, dns.TypeA}}
 	w := s.hostedDNS.Load().keys[k]
 	testkit.Require(t, !(!reflect.DeepEqual(w.rows[0].plan, withHold(unit(root, two)).DNS.Plan) || w.forHost(b).Decision != heads[b].p.Decision), "withdrawal replaced peer's current requirements")

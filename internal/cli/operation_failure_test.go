@@ -42,9 +42,7 @@ func TestNonDeploymentOperationFailurePreservesTerminalEvidence(t *testing.T) {
 			mustNoErr(t, json.Unmarshal(stdout.Bytes(), &payload))
 			testkit.Requiref(t, !(payload.Outcome != "failed" || payload.Operation.ID != "op_recovery" || payload.Operation.Status != status || payload.Operation.Type != "database-recover"), "incorrect terminal result: %+v", payload)
 			testkit.Requiref(t, !(!strings.Contains(payload.Operation.ErrorMessage, "available_bytes=100") || !strings.Contains(payload.Operation.ErrorMessage, "nodeupdate_demo") || len(payload.NextActions) != 2), "lost evidence or next action: %+v", payload)
-			if strings.Contains(stdout.String(), "private-value") || strings.Contains(err.Error(), "private-value") || strings.Contains(stdout.String(), "Deployment failed") {
-				t.Fatalf("secret or generic deployment message leaked: %s", stdout.String())
-			}
+			testkit.Requiref(t, !(strings.Contains(stdout.String(), "private-value") || strings.Contains(err.Error(), "private-value") || strings.Contains(stdout.String(), "Deployment failed")), "secret or generic deployment message leaked: %s", stdout.String())
 			testkit.Requiref(t, ExitCodeForError(err) == ExitCodeSystemFault, "wrong exit code: %v", err)
 		})
 	}

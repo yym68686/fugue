@@ -29,9 +29,7 @@ func TestMonitorRecordBindsVerifiedForwardAndExactLKG(t *testing.T) {
 	mustNoErr(t, record.Validate(plan, receipt, prepared, terminal, rendered.Forward, rendered.LKG))
 	tampered := record
 	tampered.LKGManifestDigest = "sha256:" + strings.Repeat("9", 64)
-	if err := tampered.Validate(plan, receipt, prepared, terminal, rendered.Forward, rendered.LKG); err == nil {
-		t.Fatal("tampered monitor LKG binding was accepted")
-	}
+	testkit.Require(t, tampered.Validate(plan, receipt, prepared, terminal, rendered.Forward, rendered.LKG) != nil, "tampered monitor LKG binding was accepted")
 	failed := terminal
 	failed.Status = "compensated"
 	if _, err := NewMonitorRecord(plan, receipt, prepared, failed, rendered.Forward, rendered.LKG); err == nil {
@@ -149,11 +147,9 @@ func TestContinuousRepairReassertsForwardFromAnExactButUnhealthyPredecessorLKG(t
 		convergedErrors:   []error{errors.New("ordinary convergence must not gate monitor evidence")},
 	}
 	result := RepairMonitoredForward(context.Background(), cluster, plan, prepared, rendered.Forward, rendered.LKG, plan.Releases[0])
-	if result.Status != "verified" || result.Reason != "continuous-stable-forward-repaired" ||
+	testkit.Requiref(t, !(result.Status != "verified" || result.Reason != "continuous-stable-forward-repaired" ||
 		result.ForwardApplyCount != 1 || cluster.applies != 1 || len(cluster.verifiedTargets) != 1 || cluster.verifiedTargets[0] != prepared.LKG ||
-		len(cluster.converged) != 0 || len(cluster.monitorConverged) == 0 {
-		t.Fatalf("unhealthy exact LKG repair result=%+v applies=%d verified=%+v ordinary=%d monitor=%d", result, cluster.applies, cluster.verifiedTargets, len(cluster.converged), len(cluster.monitorConverged))
-	}
+		len(cluster.converged) != 0 || len(cluster.monitorConverged) == 0), "unhealthy exact LKG repair result=%+v applies=%d verified=%+v ordinary=%d monitor=%d", result, cluster.applies, cluster.verifiedTargets, len(cluster.converged), len(cluster.monitorConverged))
 }
 
 func TestContinuousRepairAcceptsOnlyExactLKGOrReviewedEmergencyDrift(t *testing.T) {

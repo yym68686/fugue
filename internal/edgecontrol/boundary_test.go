@@ -16,9 +16,7 @@ func TestBoundaryStatusHasNoAuthorityOrMutationCapability(t *testing.T) {
 	for _, path := range []string{"/healthz", "/readyz", "/v1/status"} {
 		recorder := httptest.NewRecorder()
 		boundary.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
-		if recorder.Code != http.StatusOK {
-			t.Fatalf("GET %s status = %d body=%s", path, recorder.Code, recorder.Body.String())
-		}
+		testkit.Requiref(t, recorder.Code == http.StatusOK, "GET %s status = %d body=%s", path, recorder.Code, recorder.Body.String())
 		var status BoundaryStatus
 		mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &status))
 		testkit.Requiref(t, !(status.Schema != BoundarySchemaV1 || status.Mode != "boundary-only" || status.Authority != "none" ||
@@ -49,7 +47,5 @@ func TestBoundaryMetricsAreStaticAndNonAuthoritative(t *testing.T) {
 
 	recorder := httptest.NewRecorder()
 	NewBoundary(true).Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
-	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `authority="none",mode="boundary-only"`) {
-		t.Fatalf("unexpected metrics response: status=%d body=%q", recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, !(recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `authority="none",mode="boundary-only"`)), "unexpected metrics response: status=%d body=%q", recorder.Code, recorder.Body.String())
 }

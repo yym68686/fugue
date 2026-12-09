@@ -427,9 +427,7 @@ func TestRunDeployImageSupportsIntentFlags(t *testing.T) {
 	if gotRequest.StartupCommand == nil || *gotRequest.StartupCommand != "python app.py" {
 		t.Fatalf("expected startup command to be forwarded, got %+v", gotRequest.StartupCommand)
 	}
-	if len(gotRequest.Files) != 2 {
-		t.Fatalf("expected two declarative files, got %+v", gotRequest.Files)
-	}
+	testkit.Requiref(t, len(gotRequest.Files) == 2, "expected two declarative files, got %+v", gotRequest.Files)
 	fileByPath := map[string]model.AppFile{}
 	for _, appFile := range gotRequest.Files {
 		fileByPath[appFile.Path] = appFile
@@ -443,9 +441,7 @@ func TestRunDeployImageSupportsIntentFlags(t *testing.T) {
 	if gotRequest.PersistentStorage == nil || gotRequest.PersistentStorage.Mode != model.AppPersistentStorageModeMovableRWO || gotRequest.PersistentStorage.StorageSize != "20Gi" || gotRequest.PersistentStorage.StorageClassName != "fast" {
 		t.Fatalf("unexpected persistent storage payload %+v", gotRequest.PersistentStorage)
 	}
-	if len(gotRequest.PersistentStorage.Mounts) != 2 {
-		t.Fatalf("expected two persistent storage mounts, got %+v", gotRequest.PersistentStorage.Mounts)
-	}
+	testkit.Requiref(t, len(gotRequest.PersistentStorage.Mounts) == 2, "expected two persistent storage mounts, got %+v", gotRequest.PersistentStorage.Mounts)
 	mountByPath := map[string]model.AppPersistentStorageMount{}
 	for _, mount := range gotRequest.PersistentStorage.Mounts {
 		mountByPath[mount.Path] = mount
@@ -548,9 +544,7 @@ func TestRunAdminEdgeRouteCheckSeparatesPublicationFromServingEvidence(t *testin
 			}
 			mustNoErr(t, runWithStreams(args, &stdout, &stderr))
 			for _, want := range []string{"degraded", "platform-release", "app-release", "42"} {
-				if !strings.Contains(stdout.String(), want) {
-					t.Fatal("missing", want, stdout.String())
-				}
+				testkit.Require(t, strings.Contains(stdout.String(), want), "missing", want, stdout.String())
 			}
 		})
 	}
@@ -943,9 +937,7 @@ func TestRunAppNetworkSetResolvesPeerAppNames(t *testing.T) {
 	testkit.Requiref(t, !egress.AllowDNS, "expected egress DNS disabled, got %+v", egress)
 	testkit.Requiref(t, egress.AllowPublicInternet, "expected egress public internet enabled by preset, got %+v", egress)
 	testkit.Requiref(t, egress.AllowBackingServices, "expected egress backing services enabled, got %+v", egress)
-	if len(egress.AllowApps) != 1 || egress.AllowApps[0].AppID != "app_api" || len(egress.AllowApps[0].Ports) != 1 || egress.AllowApps[0].Ports[0] != 443 {
-		t.Fatalf("expected resolved peer app id and port, got %+v", egress.AllowApps)
-	}
+	testkit.Requiref(t, !(len(egress.AllowApps) != 1 || egress.AllowApps[0].AppID != "app_api" || len(egress.AllowApps[0].Ports) != 1 || egress.AllowApps[0].Ports[0] != 443), "expected resolved peer app id and port, got %+v", egress.AllowApps)
 }
 
 func TestRunAppNetworkShowReportsAlreadyCurrent(t *testing.T) {
@@ -1072,9 +1064,7 @@ func TestRunAppStorageSetBuildsPersistentStorageSpec(t *testing.T) {
 	if got := gotBody.Spec.PersistentStorage.SharedSubPath; got != "" {
 		t.Fatalf("expected movable RWO storage set to clear shared subpath, got %q", got)
 	}
-	if len(gotBody.Spec.PersistentStorage.Mounts) != 3 {
-		t.Fatalf("expected three mounts, got %+v", gotBody.Spec.PersistentStorage.Mounts)
-	}
+	testkit.Requiref(t, len(gotBody.Spec.PersistentStorage.Mounts) == 3, "expected three mounts, got %+v", gotBody.Spec.PersistentStorage.Mounts)
 	out := stdout.String()
 	for _, want := range []string{"app_id=app_123", "operation_id=op_123", "storage_mode=persistent_storage", "persistent_mode=movable_rwo", "storage_size=20Gi"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
@@ -1106,15 +1096,11 @@ func TestRunAppStorageShowJSONRedactsAppAndMountSecrets(t *testing.T) {
 		"app", "storage", "show", "demo",
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
-	if strings.Contains(stdout.String(), secret) {
-		t.Fatalf("storage JSON leaked secret: %s", stdout.String())
-	}
+	testkit.Requiref(t, !strings.Contains(stdout.String(), secret), "storage JSON leaked secret: %s", stdout.String())
 	if got := strings.Count(stdout.String(), redactedSecretValue); got < 1 {
 		t.Fatalf("expected app env to be redacted, got %s", stdout.String())
 	}
-	if strings.Contains(stdout.String(), `"content"`) {
-		t.Fatalf("expected secret mount content to be omitted, got %s", stdout.String())
-	}
+	testkit.Requiref(t, !strings.Contains(stdout.String(), `"content"`), "expected secret mount content to be omitted, got %s", stdout.String())
 }
 
 func TestRunAppDatabaseSwitchoverUsesDatabaseEndpoint(t *testing.T) {
@@ -1265,12 +1251,8 @@ func TestRunProjectMoveQueuesEligibleApps(t *testing.T) {
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
 
-	if len(migrateBodies) != 3 {
-		t.Fatalf("expected three migrate requests, got %d", len(migrateBodies))
-	}
-	if len(serviceMigrateBodies) != 1 {
-		t.Fatalf("expected one service migrate request, got %d", len(serviceMigrateBodies))
-	}
+	testkit.Requiref(t, len(migrateBodies) == 3, "expected three migrate requests, got %d", len(migrateBodies))
+	testkit.Requiref(t, len(serviceMigrateBodies) == 1, "expected one service migrate request, got %d", len(serviceMigrateBodies))
 	if serviceMigrateBodies[0]["target_runtime_id"] != "runtime_b" {
 		t.Fatalf("expected service target_runtime_id runtime_b, got %+v", serviceMigrateBodies[0])
 	}
@@ -1432,9 +1414,7 @@ func TestRunAppMoveLocalizesOwnedManagedPostgresBeforeMigratingApp(t *testing.T)
 	if got := strings.Join(calls, ","); got != "localize,migrate" {
 		t.Fatalf("expected database localize before app migration, got %s", got)
 	}
-	if !strings.Contains(stdout.String(), `"current_runtime_id": "runtime_b"`) {
-		t.Fatalf("expected final app on runtime_b, got %s", stdout.String())
-	}
+	testkit.Requiref(t, strings.Contains(stdout.String(), `"current_runtime_id": "runtime_b"`), "expected final app on runtime_b, got %s", stdout.String())
 	var output appCommandResult
 	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &output))
 	if output.Operation == nil || output.Operation.Status != model.OperationStatusCompleted {
@@ -1477,9 +1457,7 @@ func TestRunAppMoveProjectRequestsAtomicProjectMove(t *testing.T) {
 	if _, ok := moveBody["dry_run"]; ok {
 		t.Fatalf("expected write request to omit dry_run, got %+v", moveBody)
 	}
-	if !strings.Contains(stdout.String(), `"project_id": "project_dataocean"`) {
-		t.Fatalf("expected moved project in JSON output, got %s", stdout.String())
-	}
+	testkit.Requiref(t, strings.Contains(stdout.String(), `"project_id": "project_dataocean"`), "expected moved project in JSON output, got %s", stdout.String())
 }
 
 func TestRunDeployGitHubSubcommandNormalizesOwnerRepo(t *testing.T) {
@@ -1829,9 +1807,7 @@ func TestRunAppSourceBindGitHubUsesRepairEndpoint(t *testing.T) {
 	if got := gotRequest.OriginSource.ComposeService; got != "gateway" {
 		t.Fatalf("expected compose service to be preserved, got %q", got)
 	}
-	if len(gotRequest.OriginSource.ComposeDependsOn) != 1 || gotRequest.OriginSource.ComposeDependsOn[0] != "runtime" {
-		t.Fatalf("expected compose dependencies to be preserved, got %+v", gotRequest.OriginSource.ComposeDependsOn)
-	}
+	testkit.Requiref(t, !(len(gotRequest.OriginSource.ComposeDependsOn) != 1 || gotRequest.OriginSource.ComposeDependsOn[0] != "runtime"), "expected compose dependencies to be preserved, got %+v", gotRequest.OriginSource.ComposeDependsOn)
 	if got := gotRequest.OriginSource.UploadID; got != "" {
 		t.Fatalf("expected bind-github request to avoid stale upload ownership fields, got upload_id %q", got)
 	}
@@ -1999,9 +1975,7 @@ func TestRunAppContinuityDisableZeroDowntimeOnly(t *testing.T) {
 	if gotBody.AppFailover != nil || gotBody.DatabaseFailover != nil {
 		t.Fatalf("expected zero downtime-only disable, got app=%+v db=%+v", gotBody.AppFailover, gotBody.DatabaseFailover)
 	}
-	if !strings.Contains(stdout.String(), "zero_downtime_enabled=false") {
-		t.Fatalf("expected zero downtime disabled output, got %q", stdout.String())
-	}
+	testkit.Requiref(t, strings.Contains(stdout.String(), "zero_downtime_enabled=false"), "expected zero downtime disabled output, got %q", stdout.String())
 }
 
 func TestRunAppContinuityShowZeroDowntime(t *testing.T) {
@@ -2028,9 +2002,7 @@ func TestRunAppContinuityShowZeroDowntime(t *testing.T) {
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
 	for _, want := range []string{"app_id=app_123", "zero_downtime_enabled=true", "zero_downtime_mode=safe", "zero_downtime_strategy=stable_candidate"} {
-		if !strings.Contains(stdout.String(), want) {
-			t.Fatalf("expected stdout to contain %q, got %q", want, stdout.String())
-		}
+		testkit.Requiref(t, strings.Contains(stdout.String(), want), "expected stdout to contain %q, got %q", want, stdout.String())
 	}
 }
 
@@ -2064,9 +2036,7 @@ func TestRunAppContinuityShowReportsServiceDefaultZeroDowntime(t *testing.T) {
 		"zero_downtime_source=service-default",
 		"zero_downtime_mode=service_default",
 	} {
-		if !strings.Contains(stdout.String(), want) {
-			t.Fatalf("expected stdout to contain %q, got %q", want, stdout.String())
-		}
+		testkit.Requiref(t, strings.Contains(stdout.String(), want), "expected stdout to contain %q, got %q", want, stdout.String())
 	}
 }
 
@@ -2304,9 +2274,7 @@ func TestRunDeployGitHubIncludesIdempotencyAndSeedFiles(t *testing.T) {
 	t.Parallel()
 
 	seedPath := filepath.Join(t.TempDir(), "seed.sql")
-	if err := os.WriteFile(seedPath, []byte("create table demo();\n"), 0o644); err != nil {
-		t.Fatalf("write seed file: %v", err)
-	}
+	testkit.NoErr(t, os.WriteFile(seedPath, []byte("create table demo();\n"), 0o644), "write seed file")
 	gatewayEnvPath := filepath.Join(t.TempDir(), "gateway.env")
 	mustNoErr(t, os.WriteFile(gatewayEnvPath, []byte("GATEWAY_ONLY=1\nSHARED_MODE=gateway\n"), 0o644))
 	runtimeEnvPath := filepath.Join(t.TempDir(), "runtime.env")
@@ -2348,9 +2316,7 @@ func TestRunDeployGitHubIncludesIdempotencyAndSeedFiles(t *testing.T) {
 	mustNoErr(t, err)
 
 	testkit.Requiref(t, gotRequest.IdempotencyKey == "import-123", "expected idempotency key import-123, got %+v", gotRequest)
-	if len(gotRequest.PersistentStorageSeedFiles) != 1 {
-		t.Fatalf("expected one seed file override, got %+v", gotRequest.PersistentStorageSeedFiles)
-	}
+	testkit.Requiref(t, len(gotRequest.PersistentStorageSeedFiles) == 1, "expected one seed file override, got %+v", gotRequest.PersistentStorageSeedFiles)
 	if gotRequest.PersistentStorageSeedFiles[0].Service != "web" || gotRequest.PersistentStorageSeedFiles[0].Path != "/workspace/seed.sql" {
 		t.Fatalf("unexpected seed file override %+v", gotRequest.PersistentStorageSeedFiles[0])
 	}
@@ -3418,9 +3384,7 @@ func TestRunOperationListFiltersProjectTypeAndStatus(t *testing.T) {
 		Operations []model.Operation `json:"operations"`
 	}
 	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &payload))
-	if len(payload.Operations) != 1 || payload.Operations[0].ID != "op_keep" {
-		t.Fatalf("expected only op_keep after filtering, got %+v", payload.Operations)
-	}
+	testkit.Requiref(t, !(len(payload.Operations) != 1 || payload.Operations[0].ID != "op_keep"), "expected only op_keep after filtering, got %+v", payload.Operations)
 }
 
 func TestRunOperationListSkipsDiscoveryForProjectID(t *testing.T) {
@@ -3457,9 +3421,7 @@ func TestRunOperationListSkipsDiscoveryForProjectID(t *testing.T) {
 		Operations []model.Operation `json:"operations"`
 	}
 	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &payload))
-	if len(payload.Operations) != 1 || payload.Operations[0].ID != "op_keep" {
-		t.Fatalf("expected only op_keep, got %+v", payload.Operations)
-	}
+	testkit.Requiref(t, !(len(payload.Operations) != 1 || payload.Operations[0].ID != "op_keep"), "expected only op_keep, got %+v", payload.Operations)
 }
 
 func TestRunOperationListTextDefaultsToTwentyRows(t *testing.T) {
@@ -3508,9 +3470,7 @@ func TestRunOperationListTextDefaultsToTwentyRows(t *testing.T) {
 	for _, unwanted := range []string{"op_05", "op_01"} {
 		testkit.Requiref(t, !strings.Contains(out, unwanted), "expected stdout to omit %q under default limit, got %q", unwanted, out)
 	}
-	if stderr.String() != "" {
-		t.Fatalf("expected no stderr when the limit is pushed to the server, got %q", stderr.String())
-	}
+	testkit.Requiref(t, stderr.String() == "", "expected no stderr when the limit is pushed to the server, got %q", stderr.String())
 }
 
 func TestRunAppFailoverRunByNameExecutesFailover(t *testing.T) {
@@ -3691,9 +3651,7 @@ func TestRunEnvSetByNameUsesSemanticCommand(t *testing.T) {
 	mustNoErr(t, err)
 
 	testkit.Requiref(t, !(gotBody.Set["FOO"] != "bar" || gotBody.Set["DEBUG"] != "1"), "unexpected env set body %+v", gotBody.Set)
-	if len(gotBody.Delete) != 0 {
-		t.Fatalf("expected no delete keys, got %+v", gotBody.Delete)
-	}
+	testkit.Requiref(t, len(gotBody.Delete) == 0, "expected no delete keys, got %+v", gotBody.Delete)
 	out := stdout.String()
 	for _, want := range []string{"app=demo", "app_id=app_123", "operation_id=op_123", "DEBUG", "FOO", "1", "bar"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
@@ -3971,9 +3929,7 @@ func TestRunFilesWriteByNameUsesSemanticCommand(t *testing.T) {
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
 
-	if len(gotBody.Files) != 1 {
-		t.Fatalf("expected one file in body, got %+v", gotBody.Files)
-	}
+	testkit.Requiref(t, len(gotBody.Files) == 1, "expected one file in body, got %+v", gotBody.Files)
 	if gotBody.Files[0].Path != "/app/config.yaml" {
 		t.Fatalf("expected file path /app/config.yaml, got %+v", gotBody.Files[0])
 	}
@@ -4166,12 +4122,10 @@ func TestRunAPIRequestRedactsNestedJSONBodyString(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Requiref(t, !(r.Method != http.MethodGet || r.URL.Path != "/v1/apps/app_123"), "unexpected request %s %s", r.Method, r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
-		if err := json.NewEncoder(w).Encode(map[string]any{
+		testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{
 			"body": nestedBody,
 			"ok":   true,
-		}); err != nil {
-			t.Fatalf("encode response: %v", err)
-		}
+		}), "encode response")
 	}))
 	defer server.Close()
 
@@ -4273,9 +4227,7 @@ func TestRunAdminClusterWorkloadShowRedactsManifestSecrets(t *testing.T) {
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
 	for _, want := range []string{"restart-secret", "runtime-secret", "https://demo.example.com"} {
-		if !strings.Contains(stdout.String(), want) {
-			t.Fatalf("expected raw workload output to contain %q, got %q", want, stdout.String())
-		}
+		testkit.Requiref(t, strings.Contains(stdout.String(), want), "expected raw workload output to contain %q, got %q", want, stdout.String())
 	}
 }
 
@@ -4454,9 +4406,7 @@ func TestRunAdminNodeUpdaterTaskCreateTargetsRuntime(t *testing.T) {
 
 	testkit.Requiref(t, !(gotBody.RuntimeID != "runtime_b" || gotBody.Type != model.NodeUpdateTaskTypeDiagnoseNode || gotBody.Payload["reason"] != "manual" || gotBody.Payload["allow_restart"] != "true"), "unexpected node update task request %+v", gotBody)
 	for _, want := range []string{"task=task_123", "runtime=runtime_b", "type=diagnose-node", "status=pending"} {
-		if !strings.Contains(stdout.String(), want) {
-			t.Fatalf("expected stdout to contain %q, got %q", want, stdout.String())
-		}
+		testkit.Requiref(t, strings.Contains(stdout.String(), want), "expected stdout to contain %q, got %q", want, stdout.String())
 	}
 }
 
@@ -5105,9 +5055,7 @@ func TestRunAdminClusterExecForwardsRetryFlags(t *testing.T) {
 	if got := strings.TrimSpace(stdout.String()); got != "10.43.0.10" {
 		t.Fatalf("unexpected exec stdout %q", got)
 	}
-	if !strings.Contains(stderr.String(), "cluster_exec_attempts=2") {
-		t.Fatalf("expected retry note on stderr, got %q", stderr.String())
-	}
+	testkit.Requiref(t, strings.Contains(stderr.String(), "cluster_exec_attempts=2"), "expected retry note on stderr, got %q", stderr.String())
 }
 
 func TestRunAdminClusterNetWebSocketResolvesAppAndForwardsHeaders(t *testing.T) {

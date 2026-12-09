@@ -144,12 +144,8 @@ func TestClaimRefreshesAfterConcurrentTransitionAndIsolatesLanes(t *testing.T) {
 	var q Queue
 	var events []Event
 	claimed, found, err := q.Claim(r, ForegroundActivate, nil, func(e Event) { events = append(events, e) })
-	if err != nil || !found || claimed.ID != "ready" {
-		t.Fatalf("claim = %q, %v, %v", claimed.ID, found, err)
-	}
-	if !slices.Equal(r.writes, []string{"claim:gone", "claim:ready"}) || len(events) != 1 || events[0].Kind != Claimed {
-		t.Fatalf("writes=%v, events=%v", r.writes, events)
-	}
+	testkit.Requiref(t, !(err != nil || !found || claimed.ID != "ready"), "claim = %q, %v, %v", claimed.ID, found, err)
+	testkit.Requiref(t, !(!slices.Equal(r.writes, []string{"claim:gone", "claim:ready"}) || len(events) != 1 || events[0].Kind != Claimed), "writes=%v, events=%v", r.writes, events)
 	testkit.Require(t, !(!q.IsExecuting(claimed.ID) || q.ReserveAttempt(claimed)), "claimed attempt not registered")
 	if _, ok := q.ReserveRecovery(claimed.ID); ok {
 		t.Fatal("recovery acquired a live attempt")
@@ -180,9 +176,7 @@ func TestClaimCombinesDependencyAndDeletionRulesWithQueueWrites(t *testing.T) {
 	var q Queue
 	var kinds []EventKind
 	claimed, found, err := q.Claim(r, ForegroundActivate, nil, func(e Event) { kinds = append(kinds, e.Kind) })
-	if err != nil || !found || claimed.ID != "delete" {
-		t.Fatalf("claim = %q, %v, %v", claimed.ID, found, err)
-	}
+	testkit.Requiref(t, !(err != nil || !found || claimed.ID != "delete"), "claim = %q, %v, %v", claimed.ID, found, err)
 	testkit.Requiref(t, !(!slices.Equal(r.writes, []string{"cancel:obsolete", "fail:blocked", "claim:delete"}) ||
 		!slices.Equal(kinds, []EventKind{Blocking, Failed, Claimed})), "writes=%v, events=%v", r.writes, kinds)
 }

@@ -68,9 +68,7 @@ func TestDeleteRuntimeRequiresOwner(t *testing.T) {
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 
 	recorder := mustJSONRequest(t, server, http.MethodDelete, "/v1/runtimes/"+runtimeObj.ID, otherKey, nil, http.StatusForbidden)
-	if !strings.Contains(recorder.Body.String(), "only runtime owner can delete this server") {
-		t.Fatalf("expected owner-only error, got %s", recorder.Body.String())
-	}
+	testkit.Requiref(t, strings.Contains(recorder.Body.String(), "only runtime owner can delete this server"), "expected owner-only error, got %s", recorder.Body.String())
 }
 
 func TestDeleteRuntimeReturnsConflictDetailsForReferencedOfflineRuntime(t *testing.T) {
@@ -104,7 +102,5 @@ func TestDeleteRuntimeReturnsConflictDetailsForReferencedOfflineRuntime(t *testi
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 
 	recorder := mustJSONRequest(t, server, http.MethodDelete, "/v1/runtimes/"+runtimeObj.ID, ownerKey, nil, http.StatusConflict)
-	if !strings.Contains(recorder.Body.String(), "apps, services, or active operations") {
-		t.Fatalf("expected detailed conflict error, got %s", recorder.Body.String())
-	}
+	testkit.Requiref(t, strings.Contains(recorder.Body.String(), "apps, services, or active operations"), "expected detailed conflict error, got %s", recorder.Body.String())
 }

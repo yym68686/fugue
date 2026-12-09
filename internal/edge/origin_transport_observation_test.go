@@ -115,9 +115,7 @@ func testProxyHandlerOriginEOFWithoutReplay(t *testing.T, routeKind string) {
 		recorder := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, "http://demo.fugue.pro/", strings.NewReader("payload"))
 		handler.ServeHTTP(recorder, req)
-		if recorder.Code != wantStatus {
-			t.Fatalf("request %d status=%d body=%q, want %d", i, recorder.Code, recorder.Body.String(), wantStatus)
-		}
+		testkit.Requiref(t, recorder.Code == wantStatus, "request %d status=%d body=%q, want %d", i, recorder.Code, recorder.Body.String(), wantStatus)
 	}
 	if got := requests.Load(); got != 2 {
 		t.Fatalf("POST was replayed: origin requests=%d, want 2", got)

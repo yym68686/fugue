@@ -208,9 +208,7 @@ func TestListClusterPodsReturnsSystemPods(t *testing.T) {
 		ClusterPods []model.ClusterPod `json:"cluster_pods"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if len(response.ClusterPods) != 1 {
-		t.Fatalf("expected one non-terminated pod, got %+v", response.ClusterPods)
-	}
+	testkit.Requiref(t, len(response.ClusterPods) == 1, "expected one non-terminated pod, got %+v", response.ClusterPods)
 	if response.ClusterPods[0].Namespace != "kube-system" || response.ClusterPods[0].NodeName != "gcp1" {
 		t.Fatalf("unexpected cluster pod: %+v", response.ClusterPods[0])
 	}
@@ -235,9 +233,7 @@ func TestGetClusterLogsPreservesKubernetesClientErrorStatus(t *testing.T) {
 	}
 
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/logs?namespace=fugue-system&pod=fugue-api&container=not-a-container", "bootstrap-secret", nil, http.StatusBadRequest)
-	if !strings.Contains(recorder.Body.String(), "container not-a-container is not valid") {
-		t.Fatalf("expected Kubernetes error body, got %s", recorder.Body.String())
-	}
+	testkit.Requiref(t, strings.Contains(recorder.Body.String(), "container not-a-container is not valid"), "expected Kubernetes error body, got %s", recorder.Body.String())
 }
 
 type clusterLogsErrorClient struct {
@@ -317,9 +313,7 @@ func TestListClusterEventsFallsBackToEventsV1WhenCoreEventsForbidden(t *testing.
 		Events []model.ClusterEvent `json:"events"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if len(response.Events) != 1 {
-		t.Fatalf("expected one event, got %+v", response.Events)
-	}
+	testkit.Requiref(t, len(response.Events) == 1, "expected one event, got %+v", response.Events)
 	if response.Events[0].Reason != "BackOff" || response.Events[0].ObjectName != "coredns-abc" || response.Events[0].Count != 3 {
 		t.Fatalf("unexpected fallback event %+v", response.Events[0])
 	}
@@ -424,9 +418,7 @@ func TestGetClusterWorkloadReturnsNodeSelectorAndPods(t *testing.T) {
 	}
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Requiref(t, response.Workload.NodeSelector["kubernetes.io/os"] == "linux", "expected node selector to be preserved, got %+v", response.Workload.NodeSelector)
-	if response.Workload.Selector == "" || len(response.Workload.Pods) != 1 {
-		t.Fatalf("expected selector and pods, got %+v", response.Workload)
-	}
+	testkit.Requiref(t, !(response.Workload.Selector == "" || len(response.Workload.Pods) != 1), "expected selector and pods, got %+v", response.Workload)
 }
 
 func TestExecClusterPodUsesExecRunner(t *testing.T) {
@@ -453,9 +445,7 @@ func TestExecClusterPodUsesExecRunner(t *testing.T) {
 	}
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Requiref(t, response.Output == "10.43.0.10\n", "unexpected exec output %q", response.Output)
-	if len(runner.calls) != 1 || runner.calls[0].namespace != "kube-system" || runner.calls[0].podName != "coredns-abc" {
-		t.Fatalf("unexpected exec runner calls: %+v", runner.calls)
-	}
+	testkit.Requiref(t, !(len(runner.calls) != 1 || runner.calls[0].namespace != "kube-system" || runner.calls[0].podName != "coredns-abc"), "unexpected exec runner calls: %+v", runner.calls)
 }
 
 func TestExecClusterPodRetriesTransientEOF(t *testing.T) {
@@ -485,9 +475,7 @@ func TestExecClusterPodRetriesTransientEOF(t *testing.T) {
 	}
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Requiref(t, !(response.Output != "ok\n" || response.AttemptCount != 2), "unexpected retry response %+v", response)
-	if len(runner.calls) != 2 {
-		t.Fatalf("expected 2 runner calls, got %+v", runner.calls)
-	}
+	testkit.Requiref(t, len(runner.calls) == 2, "expected 2 runner calls, got %+v", runner.calls)
 }
 
 type freshAttemptTimeoutExecRunner struct {
@@ -525,9 +513,7 @@ func TestRunClusterExecRetriesUseFreshAttemptTimeout(t *testing.T) {
 	)
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(string(output) != "ok\n" || attempts != 2), "unexpected output=%q attempts=%d", output, attempts)
-	if len(runner.remaining) != 2 {
-		t.Fatalf("expected two attempts, got %d", len(runner.remaining))
-	}
+	testkit.Requiref(t, len(runner.remaining) == 2, "expected two attempts, got %d", len(runner.remaining))
 	if runner.remaining[1] < 150*time.Millisecond {
 		t.Fatalf("expected retry attempt to receive a fresh timeout, got remaining=%s", runner.remaining[1])
 	}

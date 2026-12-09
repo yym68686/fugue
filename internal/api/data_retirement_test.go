@@ -44,9 +44,7 @@ func retirementAPIFixture(t *testing.T) (*Server, *store.Store, model.DataWorksp
 func TestRetirementAPIIsPreviewByDefaultAndTenantAuthorized(t *testing.T) {
 	s, st, w, key := retirementAPIFixture(t)
 	resp := performJSONRequest(t, s, http.MethodPost, "/v1/data/workspaces/"+w.ID+"/retirement", key, map[string]any{})
-	if resp.Code != 200 || !strings.Contains(resp.Body.String(), `"allowed":true`) {
-		t.Fatal(resp.Code, resp.Body.String())
-	}
+	testkit.Require(t, !(resp.Code != 200 || !strings.Contains(resp.Body.String(), `"allowed":true`)), resp.Code, resp.Body.String())
 	if _, err := st.DataWorkspaceRetirement(w.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatal("preview wrote a task", err)
 	}
@@ -132,9 +130,7 @@ func TestRetirementReclaimsOnlyExclusiveObjectsAndSurvivesMetadataDeletion(t *te
 	j.Status = "succeeded"
 	testkit.NoErr(t, st.SaveStorageMaintenanceJob(j, j.UpdatedAt))
 	resp := performJSONRequest(t, s, http.MethodGet, "/v1/data/workspace-retirements/"+j.ID, key, nil)
-	if resp.Code != 200 || !strings.Contains(resp.Body.String(), `"metadata_deleted":true`) {
-		t.Fatal(resp.Code, resp.Body.String())
-	}
+	testkit.Require(t, !(resp.Code != 200 || !strings.Contains(resp.Body.String(), `"metadata_deleted":true`)), resp.Code, resp.Body.String())
 }
 
 func TestRetirementWorkerDoesNotFailOrdinaryGraceWaiting(t *testing.T) {
@@ -234,9 +230,7 @@ func TestRetirementRemoteDeleteReceiptsAndFreshObjectGrace(t *testing.T) {
 					if err := xml.NewDecoder(r.Body).Decode(&req); err != nil {
 						t.Error(err)
 					}
-					if len(req.Objects) != 1 || req.Objects[0].Key != "archive/"+key {
-						t.Error("unexpected deletion target", req.Objects)
-					}
+					testkit.Check(t, !(len(req.Objects) != 1 || req.Objects[0].Key != "archive/"+key), "unexpected deletion target", req.Objects)
 					deletes++
 					exists = false
 					out.Header().Set("Content-Type", "application/xml")

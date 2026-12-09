@@ -194,9 +194,7 @@ func TestRejectedRouteProofReleasesBackendAffinity(t *testing.T) {
 			if h2 {
 				releaseStream()
 				rest, err := io.ReadAll(stream.Body)
-				if err != nil || strings.TrimSpace(string(rest)) != "after" {
-					t.Fatal("probe rejection interrupted an in-flight stream", string(rest), err)
-				}
+				testkit.Require(t, !(err != nil || strings.TrimSpace(string(rest)) != "after"), "probe rejection interrupted an in-flight stream", string(rest), err)
 			}
 		})
 	}

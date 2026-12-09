@@ -229,14 +229,10 @@ func TestDiagnosticClientReadsSelectedNetworkIdentity(t *testing.T) {
 	}
 	stale := ep
 	stale.PodUID = "uid-b"
-	if err := client.ReadFront(t.Context(), stale, &got); err == nil {
-		t.Fatal("accepted replacement backend identity")
-	}
+	testkit.Require(t, client.ReadFront(t.Context(), stale, &got) != nil, "accepted replacement backend identity")
 	for _, value := range []int32{1, 2, 3, 4} {
 		mode.Store(value)
-		if err := client.ReadFront(t.Context(), ep, &got); err == nil {
-			t.Fatalf("accepted invalid response mode %d", value)
-		}
+		testkit.Requiref(t, client.ReadFront(t.Context(), ep, &got) != nil, "accepted invalid response mode %d", value)
 	}
 	mode.Store(0)
 	// Credentials may disappear while the projected volume is replaced. An
@@ -244,26 +240,16 @@ func TestDiagnosticClientReadsSelectedNetworkIdentity(t *testing.T) {
 	original := filepath.Join(serverDir, credentialBundle)
 	held := filepath.Join(serverDir, "held.pem")
 	testkit.NoErr(t, os.Rename(original, held))
-	if err := client.ReadFront(t.Context(), ep, &got); err == nil {
-		t.Fatal("accepted unavailable serving credentials")
-	}
+	testkit.Require(t, client.ReadFront(t.Context(), ep, &got) != nil, "accepted unavailable serving credentials")
 	testkit.NoErr(t, os.Rename(held, original))
-	if err := client.ReadFront(t.Context(), ep, &got); err != nil {
-		t.Fatalf("serving credential recovery: %v", err)
-	}
+	testkit.NoErr(t, client.ReadFront(t.Context(), ep, &got), "serving credential recovery")
 	original = filepath.Join(clientDir, credentialBundle)
 	held = filepath.Join(clientDir, "held.pem")
 	testkit.NoErr(t, os.Rename(original, held))
-	if err := client.Ready(); err == nil {
-		t.Fatal("missing worker credential reported ready")
-	}
-	if err := client.ReadFront(t.Context(), ep, &got); err == nil {
-		t.Fatal("used stale worker credentials")
-	}
+	testkit.Require(t, client.Ready() != nil, "missing worker credential reported ready")
+	testkit.Require(t, client.ReadFront(t.Context(), ep, &got) != nil, "used stale worker credentials")
 	testkit.NoErr(t, os.Rename(held, original))
-	if err := client.ReadFront(t.Context(), ep, &got); err != nil {
-		t.Fatalf("worker credential recovery: %v", err)
-	}
+	testkit.NoErr(t, client.ReadFront(t.Context(), ep, &got), "worker credential recovery")
 
 	replaceBundle := func(destination string, bundle []byte) {
 		t.Helper()
@@ -282,12 +268,8 @@ func TestDiagnosticClientReadsSelectedNetworkIdentity(t *testing.T) {
 	_, nextServerChain := pem.Decode(nextServer)
 	nextWorkerKey, _ := pem.Decode(nextWorker)
 	replaceBundle(serverDir, append(pem.EncodeToMemory(nextWorkerKey), nextServerChain...))
-	if err := client.ReadFront(t.Context(), ep, &got); err == nil {
-		t.Fatal("accepted the key from a different credential generation")
-	}
+	testkit.Require(t, client.ReadFront(t.Context(), ep, &got) != nil, "accepted the key from a different credential generation")
 	replaceBundle(serverDir, nextServer)
 	replaceBundle(clientDir, nextWorker)
-	if err := client.ReadFront(t.Context(), ep, &got); err != nil {
-		t.Fatalf("rotation did not recover without restarting either process: %v", err)
-	}
+	testkit.NoErr(t, client.ReadFront(t.Context(), ep, &got), "rotation did not recover without restarting either process")
 }

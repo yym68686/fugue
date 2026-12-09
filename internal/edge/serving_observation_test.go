@@ -32,9 +32,7 @@ func TestServingObservationBoundedPrivateAndIndependent(t *testing.T) {
 	read := func() map[string]any {
 		value, err := s.ServingObservationSnapshot(context.Background())
 		raw, marshalErr := json.Marshal(value)
-		if err != nil || marshalErr != nil || len(raw) > 1<<20 {
-			t.Fatal(err, marshalErr, len(raw))
-		}
+		testkit.Require(t, !(err != nil || marshalErr != nil || len(raw) > 1<<20), err, marshalErr, len(raw))
 		for _, private := range []string{"private-", "mutated-input"} {
 			testkit.Requiref(t, !strings.Contains(string(raw), private), "private input retained: %s", private)
 		}

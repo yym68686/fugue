@@ -84,14 +84,10 @@ func TestImageCacheAutomaticPlanSummaryPreservesFullPlanHashInPostgres(t *testin
 	duplicate.ID = "another-scheduler-tick"
 	duplicate.CreatedAt = duplicate.CreatedAt.Add(time.Minute)
 	repeated, err := s.UpsertImageCachePrunePlanSummary(duplicate)
-	if err != nil || repeated.ID != summary.ID {
-		t.Fatalf("unchanged automatic projection did not reuse identity: %s %s %v", summary.ID, repeated.ID, err)
-	}
+	testkit.Requiref(t, !(err != nil || repeated.ID != summary.ID), "unchanged automatic projection did not reuse identity: %s %s %v", summary.ID, repeated.ID, err)
 	got, err := s.ListImageCachePrunePlans(model.ImageCachePrunePlanFilter{Mode: model.ImageCachePruneModeDryRun, Limit: 10})
 	mustNoErr(t, err)
-	if len(got) != 2 {
-		t.Fatalf("manual preview plus deduplicated summary should be two rows, got %d", len(got))
-	}
+	testkit.Requiref(t, len(got) == 2, "manual preview plus deduplicated summary should be two rows, got %d", len(got))
 	var foundSummary, foundManual bool
 	for _, item := range got {
 		if item.ID == summary.ID {
@@ -104,9 +100,7 @@ func TestImageCacheAutomaticPlanSummaryPreservesFullPlanHashInPostgres(t *testin
 	testkit.Requiref(t, !(!foundSummary || !foundManual), "summary identity/detail or independent manual preview changed: %+v", got)
 	var details []byte
 	testkit.NoErr(t, s.db.QueryRow(`SELECT candidates_json FROM fugue_image_cache_prune_plans WHERE id=$1`, summary.ID).Scan(&details))
-	if string(details) != "null" {
-		t.Fatalf("automatic plan detail remained stored: %d bytes", len(details))
-	}
+	testkit.Requiref(t, string(details) == "null", "automatic plan detail remained stored: %d bytes", len(details))
 }
 
 func BenchmarkImageCachePruneTaskMetricRead(b *testing.B) {

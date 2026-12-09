@@ -8,6 +8,7 @@ import (
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 func TestSearchResourcesFindsProjectAppAndDomain(t *testing.T) {
@@ -72,9 +73,7 @@ func TestListAppsSupportsSearchAndProjectFilters(t *testing.T) {
 		Apps []model.App `json:"apps"`
 	}
 	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
-	if len(response.Apps) != 1 || response.Apps[0].ID != app.ID {
-		t.Fatalf("expected only filtered app %s, got %+v", app.ID, response.Apps)
-	}
+	testkit.Requiref(t, !(len(response.Apps) != 1 || response.Apps[0].ID != app.ID), "expected only filtered app %s, got %+v", app.ID, response.Apps)
 
 	mustJSONRequest(t, server, http.MethodGet, "/v1/apps?project_id="+app.ProjectID+"&q=sample-api&include_live_status=false&include_resource_usage=false", apiKey, nil, http.StatusOK)
 }

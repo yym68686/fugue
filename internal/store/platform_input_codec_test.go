@@ -186,9 +186,7 @@ func TestCompilerInputCodecPostgresReadersAndRecheck(t *testing.T) {
 			}
 			got, err := s.GetPlatformCompilerInputDNSSelections(digest, func(f CompilerDNSSelectionSummary) bool { return f.Hostname == "service-0.example.test" })
 			testkit.Require(t, !(err == nil || len(got.DNSSelections) != 0), "corruption authorized partial output")
-			if err := s.EnsurePlatformCompilerInput(snapshot, digest); err == nil {
-				t.Fatal("existing corrupted input accepted")
-			}
+			testkit.Require(t, s.EnsurePlatformCompilerInput(snapshot, digest) != nil, "existing corrupted input accepted")
 		})
 	}
 	// Reader rollout does not enable compressed production writes.

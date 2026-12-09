@@ -71,9 +71,7 @@ func TestAppStorageUnmountPlanAndAtomicExecution(t *testing.T) {
 		t.Fatalf("duplicate operation was not fenced: %d %s", second.Code, second.Body)
 	}
 	queued, err := st.ListOperationsByApp(app.TenantID, false, app.ID)
-	if err != nil || len(queued) != 1 {
-		t.Fatalf("expected one operation, got %d: %v", len(queued), err)
-	}
+	testkit.Requiref(t, !(err != nil || len(queued) != 1), "expected one operation, got %d: %v", len(queued), err)
 	op := queued[0]
 	expected := app.Spec.DeepCopy()
 	expected.PersistentStorage.Mounts = expected.PersistentStorage.Mounts[1:]

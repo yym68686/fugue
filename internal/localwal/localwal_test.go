@@ -19,14 +19,10 @@ func TestAppendAndReadAll(t *testing.T) {
 	testkit.NoErrf(t, err, "new record: %v", err)
 	record.SafetyClass = "observe_only"
 	path := filepath.Join(t.TempDir(), "autonomy.wal")
-	if err := Append(path, record); err != nil {
-		t.Fatalf("append record: %v", err)
-	}
+	testkit.NoErr(t, Append(path, record), "append record")
 	records, err := ReadAll(path)
 	testkit.NoErrf(t, err, "read wal: %v", err)
-	if len(records) != 1 {
-		t.Fatalf("expected 1 record, got %d", len(records))
-	}
+	testkit.Requiref(t, len(records) == 1, "expected 1 record, got %d", len(records))
 	if records[0].EvidenceHash == "" || records[0].EvidenceHash != EvidenceHash(records[0].Evidence) {
 		t.Fatalf("expected stable evidence hash, got %+v", records[0])
 	}
@@ -40,14 +36,10 @@ func TestReadAllRejectsEvidenceHashMismatch(t *testing.T) {
 	record, err := NewRecord("dns-server", "dns-1", "temporary_filter", map[string]string{"edge_id": "edge-a"}, "dnsgen_1", nil, now)
 	testkit.NoErrf(t, err, "new record: %v", err)
 	path := filepath.Join(t.TempDir(), "autonomy.wal")
-	if err := Append(path, record); err != nil {
-		t.Fatalf("append record: %v", err)
-	}
+	testkit.NoErr(t, Append(path, record), "append record")
 	body := mustReadFile(t, path)
 	body = strings.Replace(body, `"edge-a"`, `"edge-b"`, 1)
-	if err := writeFile(path, body); err != nil {
-		t.Fatalf("write corrupt wal: %v", err)
-	}
+	testkit.NoErr(t, writeFile(path, body), "write corrupt wal")
 	if _, err := ReadAll(path); err == nil || !strings.Contains(err.Error(), "evidence hash mismatch") {
 		t.Fatalf("expected evidence hash mismatch, got %v", err)
 	}
@@ -60,13 +52,9 @@ func TestSignAndVerifyRecord(t *testing.T) {
 	signed, err := SignRecord(record, "node-identity:edge-1", []byte("secret"))
 	testkit.NoErrf(t, err, "sign record: %v", err)
 	testkit.Requiref(t, !(signed.Signer == "" || signed.Signature == ""), "expected signer and signature, got %+v", signed)
-	if err := VerifyRecord(signed, []byte("secret")); err != nil {
-		t.Fatalf("verify record: %v", err)
-	}
+	testkit.NoErr(t, VerifyRecord(signed, []byte("secret")), "verify record")
 	signed.Evidence["generation"] = "routegen_2"
-	if err := VerifyRecord(signed, []byte("secret")); err == nil {
-		t.Fatal("expected signature verification failure after evidence tamper")
-	}
+	testkit.Require(t, VerifyRecord(signed, []byte("secret")) != nil, "expected signature verification failure after evidence tamper")
 }
 
 func mustReadFile(t *testing.T, path string) string {

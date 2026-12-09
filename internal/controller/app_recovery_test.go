@@ -201,22 +201,16 @@ func TestRecoveryReadinessRejectsOriginalEndpointAndDifferentImage(t *testing.T)
 	defer server.Close()
 	c := &kubeClient{baseURL: server.URL, client: server.Client()}
 	s := &Service{}
-	if err := s.recoveryReplacementReady(context.Background(), c, model.App{}, r); err == nil {
-		t.Fatal("old endpoint accepted")
-	}
+	testkit.Require(t, s.recoveryReplacementReady(context.Background(), c, model.App{}, r) != nil, "old endpoint accepted")
 	endpointUID = "new-pod"
 	mustNoErr(t, s.recoveryReplacementReady(context.Background(), c, model.App{}, r))
 	r.ReplacementPodUID = "previous-replacement-pod"
-	if err := s.recoveryReplacementReady(context.Background(), c, model.App{}, r); err == nil {
-		t.Fatal("pre-cutover Pod replacement reused business proof")
-	}
+	testkit.Require(t, s.recoveryReplacementReady(context.Background(), c, model.App{}, r) != nil, "pre-cutover Pod replacement reused business proof")
 	now := time.Now()
 	r.CutoverAt = &now
 	mustNoErr(t, s.recoveryReplacementReady(context.Background(), c, model.App{}, r))
 	imageID = "registry.example/worker@sha256:" + strings.Repeat("b", 64)
-	if err := s.recoveryReplacementReady(context.Background(), c, model.App{}, r); err == nil {
-		t.Fatal("different executable image accepted")
-	}
+	testkit.Require(t, s.recoveryReplacementReady(context.Background(), c, model.App{}, r) != nil, "different executable image accepted")
 }
 
 func TestRecoveryObjectsNeverAdoptCollidingNames(t *testing.T) {
@@ -233,9 +227,7 @@ func TestRecoveryObjectsNeverAdoptCollidingNames(t *testing.T) {
 	defer server.Close()
 	c := &kubeClient{baseURL: server.URL, client: server.Client()}
 	objects := []map[string]any{{"apiVersion": "v1", "kind": "PersistentVolumeClaim", "metadata": map[string]any{"name": "independent-volume"}}}
-	if err := createRecoveryObjects(context.Background(), c, "fixture", "recovery_fixture", objects); err == nil {
-		t.Fatal("adopted unrelated storage")
-	}
+	testkit.Require(t, createRecoveryObjects(context.Background(), c, "fixture", "recovery_fixture", objects) != nil, "adopted unrelated storage")
 	owner = "recovery_fixture"
 	mustNoErr(t, createRecoveryObjects(context.Background(), c, "fixture", owner, objects))
 	testkit.Require(t, created == 0, "colliding object changed")

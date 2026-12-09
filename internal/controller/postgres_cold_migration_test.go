@@ -28,9 +28,7 @@ func TestColdSeedEvidenceReadsCompleteLargeReceipt(t *testing.T) {
 	}))
 	defer server.Close()
 	ev, err := readColdSeedEvidence(context.Background(), &kubeClient{baseURL: server.URL, client: server.Client()}, "ns", "seed-verify")
-	if err != nil || ev.FileDigest != want.FileDigest || len(ev.MetadataEntries) != len(want.MetadataEntries) || ev.MetadataEntries[1999] != want.MetadataEntries[1999] {
-		t.Fatalf("incomplete evidence: entries=%d err=%v", len(ev.MetadataEntries), err)
-	}
+	testkit.Requiref(t, !(err != nil || ev.FileDigest != want.FileDigest || len(ev.MetadataEntries) != len(want.MetadataEntries) || ev.MetadataEntries[1999] != want.MetadataEntries[1999]), "incomplete evidence: entries=%d err=%v", len(ev.MetadataEntries), err)
 }
 
 func TestColdCutoverOnlyChangesStableServiceSelector(t *testing.T) {
@@ -86,9 +84,7 @@ func TestColdTargetBootstrapNeverTouchesSourceOrServingEndpoint(t *testing.T) {
 	st := &coldPostgresState{ServiceID: "service_test", TargetName: "restored", SeedName: "seed", SeedUID: "seed-uid", TargetClass: "cloneable", TargetSize: "4Gi", FileDigest: strings.Repeat("a", 64), SystemID: "1234"}
 	svc := &Service{}
 	mustNoErr(t, svc.ensureColdTarget(context.Background(), c, "namespace", st, app, pg, runtimepkg.SchedulingConstraints{}))
-	if len(writes) != 1 {
-		t.Fatalf("writes=%d", len(writes))
-	}
+	testkit.Requiref(t, len(writes) == 1, "writes=%d", len(writes))
 	spec := normalizeKubeMap(writes[0]["spec"])
 	recovery := normalizeKubeMap(normalizeKubeMap(spec["bootstrap"])["recovery"])
 	testkit.Require(t, !(recovery["database"] != "demo" || recovery["owner"] != "owner" || normalizeKubeMap(recovery["secret"])["name"] != "stable-secret"), "recovery lost application ownership/credentials", recovery)
@@ -178,9 +174,7 @@ func TestColdStateRetryKeepsUIDsAndUsesResourceVersion(t *testing.T) {
 	st.Phase = "validated"
 	mustNoErr(t, saveColdState(context.Background(), c, "ns", st, &rv))
 	st.Phase = "copying"
-	if err := saveColdState(context.Background(), c, "ns", st, &stale); err == nil {
-		t.Fatal("stale worker overwrote validated phase")
-	}
+	testkit.Require(t, saveColdState(context.Background(), c, "ns", st, &stale) != nil, "stale worker overwrote validated phase")
 	testkit.Require(t, writes == 2, "stale state write accepted")
 }
 

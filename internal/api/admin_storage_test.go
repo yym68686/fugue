@@ -26,9 +26,7 @@ func TestAdminStorageRequiresPlatformAdminAndReportsUnknowns(t *testing.T) {
 		req.Header.Set("Authorization", "Bearer "+tc.token)
 		rec := httptest.NewRecorder()
 		s.Handler().ServeHTTP(rec, req)
-		if rec.Code != tc.status {
-			t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
-		}
+		testkit.Requiref(t, rec.Code == tc.status, "status %d body %s", rec.Code, rec.Body.String())
 		if tc.status == 200 {
 			var out adminStorageOverview
 			mustNoErr(t, json.Unmarshal(rec.Body.Bytes(), &out))

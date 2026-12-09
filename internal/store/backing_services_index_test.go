@@ -51,15 +51,9 @@ func TestHydrateAppBackingServicesWithIndexPreservesBindingsAndDedupesServices(t
 	hydrateAppBackingServicesWithIndex(index, &app)
 	hydrateAppBackingServicesWithIndex(index, &otherApp)
 
-	if len(app.Bindings) != 3 {
-		t.Fatalf("expected duplicate live bindings to be preserved and deleted service skipped, got %+v", app.Bindings)
-	}
+	testkit.Requiref(t, len(app.Bindings) == 3, "expected duplicate live bindings to be preserved and deleted service skipped, got %+v", app.Bindings)
 	testkit.Requiref(t, !(app.Bindings[0].ID != "binding_early" || app.Bindings[1].ID != "binding_late" || app.Bindings[2].ID != "binding_duplicate"), "expected bindings sorted by creation time, got %+v", app.Bindings)
-	if len(app.BackingServices) != 2 {
-		t.Fatalf("expected duplicate service to be deduped, got %+v", app.BackingServices)
-	}
+	testkit.Requiref(t, len(app.BackingServices) == 2, "expected duplicate service to be deduped, got %+v", app.BackingServices)
 	testkit.Requiref(t, !(app.BackingServices[0].ID != secondService.ID || app.BackingServices[1].ID != firstService.ID), "expected services sorted by creation time, got %+v", app.BackingServices)
-	if len(otherApp.Bindings) != 1 || otherApp.Bindings[0].ID != "binding_other_app" {
-		t.Fatalf("expected independent hydration for other app, got %+v", otherApp.Bindings)
-	}
+	testkit.Requiref(t, !(len(otherApp.Bindings) != 1 || otherApp.Bindings[0].ID != "binding_other_app"), "expected independent hydration for other app, got %+v", otherApp.Bindings)
 }

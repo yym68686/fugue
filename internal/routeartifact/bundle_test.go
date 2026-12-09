@@ -61,9 +61,7 @@ func TestMaterializedCandidateMatchesRealGroupCompiler(t *testing.T) {
 		}
 		for _, route := range bundle.Routes {
 			got, err := routeproof.Digest(route)
-			if err != nil || got != want[route.Hostname+route.PathPrefix] {
-				t.Fatalf("candidate differs from group compiler: %s %s %s", group, route.Hostname, route.PathPrefix)
-			}
+			testkit.Requiref(t, !(err != nil || got != want[route.Hostname+route.PathPrefix]), "candidate differs from group compiler: %s %s %s", group, route.Hostname, route.PathPrefix)
 			switch route.PathPrefix {
 			case "/disabled", "/offline":
 				if route.Status == model.EdgeRouteStatusActive || route.UpstreamURL != "" || len(route.Upstreams) != 0 {

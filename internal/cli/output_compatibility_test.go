@@ -48,9 +48,7 @@ func TestOutputCompatibilityAppStatusJSONBaseline(t *testing.T) {
 	}
 	decodeJSONOutput(t, stdout, &payload)
 	testkit.Requiref(t, !(payload.App.ID != "app_123" || payload.App.Name != "demo" || payload.App.Status.Phase != "ready" || payload.App.Status.CurrentReplicas != 2), "unexpected app status payload %+v", payload.App)
-	if len(payload.ActiveOperations) != 1 || payload.ActiveOperations[0].ID != "op_running" || payload.ActiveOperations[0].Status != "running" {
-		t.Fatalf("unexpected active operations %+v", payload.ActiveOperations)
-	}
+	testkit.Requiref(t, !(len(payload.ActiveOperations) != 1 || payload.ActiveOperations[0].ID != "op_running" || payload.ActiveOperations[0].Status != "running"), "unexpected active operations %+v", payload.ActiveOperations)
 }
 
 func TestOutputCompatibilityAppOverviewJSONBaseline(t *testing.T) {
@@ -101,9 +99,7 @@ func TestOutputCompatibilityAppDiagnoseJSONBaseline(t *testing.T) {
 		} `json:"diagnosis"`
 	}
 	decodeJSONOutput(t, stdout, &payload)
-	if payload.Diagnosis.Category != "volume-affinity-conflict" || payload.Diagnosis.Component != "app" || payload.Diagnosis.ImplicatedNode != "gcp1" || len(payload.Diagnosis.Evidence) != 1 {
-		t.Fatalf("unexpected app diagnose JSON %+v", payload.Diagnosis)
-	}
+	testkit.Requiref(t, !(payload.Diagnosis.Category != "volume-affinity-conflict" || payload.Diagnosis.Component != "app" || payload.Diagnosis.ImplicatedNode != "gcp1" || len(payload.Diagnosis.Evidence) != 1), "unexpected app diagnose JSON %+v", payload.Diagnosis)
 }
 
 func TestOutputCompatibilityOperationExplainJSONBaseline(t *testing.T) {

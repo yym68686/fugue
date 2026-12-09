@@ -39,9 +39,7 @@ func TestCompilerInputPairPreservesAuditAndImmutableRegistration(t *testing.T) {
 	}
 	bad := runtime
 	bad.Facts = map[string]any{"unexpected": true}
-	if err := s.EnsurePlatformCompilerInputPairContext(t.Context(), original, digest, &bad, runtimeDigest); err == nil {
-		t.Fatal("non-equivalent operational input registered")
-	}
+	testkit.Require(t, s.EnsurePlatformCompilerInputPairContext(t.Context(), original, digest, &bad, runtimeDigest) != nil, "non-equivalent operational input registered")
 	for _, days := range []int{0, 1, 30} {
 		plan, err := s.PlanCompilerInputAuditRetention(t.Context(), days)
 		mustNoErr(t, err)

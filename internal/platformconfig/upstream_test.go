@@ -12,9 +12,7 @@ func TestValidateUpstreamIntentsRejectsAmbiguousUnsafeTargets(t *testing.T) {
 	for _, raw := range []string{"", "origin.example", "file:///tmp/file", "http://user:password@origin", "https://origin:65536", "https://origin/#fragment", " https://origin"} {
 		bad := valid
 		bad.UpstreamURL = raw
-		if err := ValidateUpstreamIntents([]UpstreamIntent{bad}); err == nil {
-			t.Fatalf("invalid upstream URL accepted: %q", raw)
-		}
+		testkit.Requiref(t, ValidateUpstreamIntents([]UpstreamIntent{bad}) != nil, "invalid upstream URL accepted: %q", raw)
 	}
 	for name, change := range map[string]func(*UpstreamIntent){
 		"negative port":        func(v *UpstreamIntent) { v.ServicePort = -1 },
@@ -28,20 +26,14 @@ func TestValidateUpstreamIntentsRejectsAmbiguousUnsafeTargets(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			bad := valid
 			change(&bad)
-			if err := ValidateUpstreamIntents([]UpstreamIntent{bad}); err == nil {
-				t.Fatal("invalid target accepted")
-			}
+			testkit.Require(t, ValidateUpstreamIntents([]UpstreamIntent{bad}) != nil, "invalid target accepted")
 		})
 	}
 	duplicate := []UpstreamIntent{valid, valid}
 	duplicate[0].Weight, duplicate[1].Weight = 50, 50
 	duplicate[1].UpstreamURL = "https://another.example"
-	if err := ValidateUpstreamIntents(duplicate); err == nil {
-		t.Fatal("duplicate selector identity accepted")
-	}
-	if err := ValidateUpstreamIntents(make([]UpstreamIntent, 17)); err == nil {
-		t.Fatal("unbounded target list accepted")
-	}
+	testkit.Require(t, ValidateUpstreamIntents(duplicate) != nil, "duplicate selector identity accepted")
+	testkit.Require(t, ValidateUpstreamIntents(make([]UpstreamIntent, 17)) != nil, "unbounded target list accepted")
 }
 
 func TestUpstreamNormalizationCopiesAndRetainsOrderedTargets(t *testing.T) {

@@ -60,9 +60,7 @@ func TestNodeLogModeRequiresAnExplicitSourceAndDurableDelivery(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			candidate := cfg
 			change(&candidate)
-			if err := candidate.Validate(); err == nil {
-				t.Fatal("accepted an unsafe node collection configuration")
-			}
+			testkit.Require(t, candidate.Validate() != nil, "accepted an unsafe node collection configuration")
 		})
 	}
 }
@@ -89,9 +87,7 @@ func TestNodeLogSpoolConfigurationRequiresLogBackendAndSeparateStorage(t *testin
 	} {
 		invalid := draining
 		mutate(&invalid)
-		if err := invalid.Validate(); err == nil {
-			t.Fatal("accepted drain-only mode without exclusive receiver journal")
-		}
+		testkit.Require(t, invalid.Validate() != nil, "accepted drain-only mode without exclusive receiver journal")
 	}
 	for _, mutate := range []func(*Config){
 		func(c *Config) { c.KubernetesLogSpoolDirectory = c.LogCheckpointDirectory },
@@ -103,9 +99,7 @@ func TestNodeLogSpoolConfigurationRequiresLogBackendAndSeparateStorage(t *testin
 	} {
 		invalid := cfg
 		mutate(&invalid)
-		if err := invalid.Validate(); err == nil {
-			t.Fatal("accepted an unsafe spool configuration")
-		}
+		testkit.Require(t, invalid.Validate() != nil, "accepted an unsafe spool configuration")
 	}
 }
 
@@ -129,9 +123,7 @@ func TestConfigStatusDoesNotExposeBackendSecrets(t *testing.T) {
 	testkit.Requiref(t, !(!status.RuntimeLogPipelineConfigured || !status.PrometheusScrapeConfigured || !status.IdentityConfigured), "expected input pipelines and identity to be marked configured, got %+v", status)
 	testkit.Requiref(t, status.KubernetesLogsConfigured, "expected Kubernetes log pipeline to be marked configured, got %+v", status)
 	testkit.Requiref(t, status.Retention == "24h0m0s", "expected normalized retention, got %s", status.Retention)
-	if len(status.Exporters) != 3 {
-		t.Fatalf("expected implemented exporter names only, got %+v", status.Exporters)
-	}
+	testkit.Requiref(t, len(status.Exporters) == 3, "expected implemented exporter names only, got %+v", status.Exporters)
 	testkit.Requiref(t, !(status.Exporters[0] != "analytics" || status.Exporters[1] != "logs" || status.Exporters[2] != "metrics"), "unexpected implemented exporters: %+v", status.Exporters)
 	backends := cfg.Backends()
 	testkit.Requiref(t, !(len(backends) != 4 || backends[0] != "analytics" || backends[1] != "logs" || backends[2] != "metrics" || backends[3] != "otlp"), "unexpected configured backends: %+v", backends)
@@ -216,8 +208,6 @@ func TestConfigValidateRejectsBadURLs(t *testing.T) {
 		{Enabled: true, OTLPEndpoint: "missing-port"},
 		{Enabled: true, PrometheusScrapeURLs: []string{"ftp://127.0.0.1/metrics"}},
 	} {
-		if err := cfg.Validate(); err == nil {
-			t.Fatalf("expected validation error for %+v", cfg)
-		}
+		testkit.Requiref(t, cfg.Validate() != nil, "expected validation error for %+v", cfg)
 	}
 }

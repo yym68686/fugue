@@ -89,9 +89,7 @@ func TestBootstrapDiagnosticMaterialRejectsInvalidDestinationAndName(t *testing.
 		{filepath.Join(base, "unused"), "*.diagnostics.svc", "diagnostics"},
 		{filepath.Join(base, "unused"), "issuer", "other.diagnostics"},
 	} {
-		if err := bootstrapMaterial(tt.dir, tt.service, tt.namespace, time.Now()); err == nil {
-			t.Fatal("unexpectedly admitted unbound issuer material")
-		}
+		testkit.Require(t, bootstrapMaterial(tt.dir, tt.service, tt.namespace, time.Now()) != nil, "unexpectedly admitted unbound issuer material")
 	}
 	if _, err := os.Stat(filepath.Join(base, "unused")); !os.IsNotExist(err) {
 		t.Fatal("invalid input created material")

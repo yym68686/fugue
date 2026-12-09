@@ -177,9 +177,7 @@ func TestDNSLateTransitionCannotBorrowOldHistoryOrCrossFailureBarrier(t *testing
 			testkit.Require(t, changed, "exact late proof missing")
 			policy := &model.DNSAvailabilityPolicy{Version: model.DNSAvailabilityVersion, OrderedEdgeIDs: []string{"edge-a", "edge-b"}, RecoverySuccesses: 3, RecoveryMinSeconds: 60}
 			for _, fact := range result {
-				if len(fact.ProbeHistory) != 1 || dnsAvailabilityRecovered(policy, fact, time.Duration(bridge.payload.Policy.DNSReadiness.FactFreshnessSeconds)*time.Second, now.Add(2*time.Millisecond)) {
-					t.Fatal("late proof inherited unqualified recovery", fact.ProbeHistory)
-				}
+				testkit.Require(t, !(len(fact.ProbeHistory) != 1 || dnsAvailabilityRecovered(policy, fact, time.Duration(bridge.payload.Policy.DNSReadiness.FactFreshnessSeconds)*time.Second, now.Add(2*time.Millisecond))), "late proof inherited unqualified recovery", fact.ProbeHistory)
 			}
 		})
 	}

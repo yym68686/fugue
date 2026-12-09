@@ -44,9 +44,7 @@ func TestPlatformResponseRetainsWholeBodyBoundAndEOFValidation(t *testing.T) {
 			client := Client{HTTPClient: &http.Client{Transport: responseMemoryTransport(tc.body)}}
 			var out map[string]any
 			err := client.json(context.Background(), "http://control.example.test/artifact", "synthetic-token", http.MethodGet, nil, &out)
-			if (err == nil) != tc.valid {
-				t.Fatalf("valid=%v: %v", tc.valid, err)
-			}
+			testkit.Requiref(t, (err == nil) == tc.valid, "valid=%v: %v", tc.valid, err)
 		})
 	}
 }

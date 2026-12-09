@@ -138,16 +138,12 @@ func TestDynamicDNSRouteSourcesObserveRecheckAndRecover(t *testing.T) {
 			mustNoErr(t, err)
 			if scenario == "success" {
 				for _, fact := range facts {
-					if fact.Ready && len(fact.ProbeHistory) != 1 {
-						t.Fatal("source projection lost original successful observation", fact.ProbeID, fact.ProbeHistory)
-					}
+					testkit.Require(t, !(fact.Ready && len(fact.ProbeHistory) != 1), "source projection lost original successful observation", fact.ProbeID, fact.ProbeHistory)
 				}
 				next, repeated, err := s.observeDNSRouteSources(context.Background(), client, platformconsumer.Identity{Token: "test"}, candidate, payload, effective.routeSources, probe)
 				mustNoErr(t, err)
 				for _, fact := range repeated {
-					if fact.Ready && len(fact.ProbeHistory) != 2 {
-						t.Fatal("source projection did not retain distinct probe continuity", fact.ProbeID, fact.ProbeHistory)
-					}
+					testkit.Require(t, !(fact.Ready && len(fact.ProbeHistory) != 2), "source projection did not retain distinct probe continuity", fact.ProbeID, fact.ProbeHistory)
 				}
 				effective, facts = next, repeated
 			}
@@ -171,9 +167,7 @@ func TestDynamicDNSRouteSourcesObserveRecheckAndRecover(t *testing.T) {
 					})
 				mustNoErr(t, err)
 				for _, f := range refreshed {
-					if len(f.ProbeHistory) != 0 {
-						t.Fatal("failed source refresh retained recovery progress", f.ProbeID)
-					}
+					testkit.Require(t, len(f.ProbeHistory) == 0, "failed source refresh retained recovery progress", f.ProbeID)
 					if scenario == "transient-refresh" {
 						old := original[f.ProbeID]
 						testkit.Require(t, !(f.Ready != old.Ready || !f.Proof.CheckedAt.Equal(old.Proof.CheckedAt) || !f.Proof.ValidUntil.Equal(old.Proof.ValidUntil)), "transient refresh renewed or lost actual proof", f)
@@ -268,9 +262,7 @@ func TestDNSRouteSourceVariantsDoNotOccupyNetworkWorkers(t *testing.T) {
 	}
 	close(release)
 	facts := <-finished
-	if len(facts) != 6 {
-		t.Fatal("lost source variants", len(facts))
-	}
+	testkit.Require(t, len(facts) == 6, "lost source variants", len(facts))
 	for _, f := range facts {
 		testkit.Require(t, !(f.Ready != strings.HasSuffix(f.ProbeID, "current") || !f.Proof.CheckedAt.Equal(checked)), "proof identity, original time, or digest evaluation changed", f)
 	}
@@ -357,9 +349,7 @@ func TestDNSRouteSourceSchedulerPrioritizesAliasAcrossPublicationVariants(t *tes
 			}, func(platformconfig.DNSReadinessProbe, routeprobe.Proof) bool { return false }, nil, scheduler, deps)
 			testkit.Requiref(t, len(calls) == 2, "did not probe both address families: %v", calls)
 			for address, hosts := range calls {
-				if len(hosts) != 2 || hosts[0] != tc.first {
-					t.Fatalf("%s: expected %s before the other host and one request per physical probe; got %v", address, tc.first, hosts)
-				}
+				testkit.Requiref(t, !(len(hosts) != 2 || hosts[0] != tc.first), "%s: expected %s before the other host and one request per physical probe; got %v", address, tc.first, hosts)
 			}
 		})
 	}

@@ -42,9 +42,7 @@ func TestAgentPublicationRecheckDoesNotFabricateObservedBinding(t *testing.T) {
 		testkit.Require(t, !(event.Stage != "cell_publication_changed" || event.Rejection != tc.rejection || event.ErrorClass != tc.errorClass ||
 			event.Publication == nil || event.Publication.Observed != nil || event.Publication.Expected.FencingToken != 9), "incorrect unsuccessful selection receipt", event)
 		raw, err := json.Marshal(event)
-		if err != nil || strings.Contains(string(raw), "private") || !strings.Contains(string(raw), captureIdentityHash(source.parent.ContentHash)) {
-			t.Fatal("selection receipt leaked raw input or lost the exact digest fingerprint", string(raw), err)
-		}
+		testkit.Require(t, !(err != nil || strings.Contains(string(raw), "private") || !strings.Contains(string(raw), captureIdentityHash(source.parent.ContentHash))), "selection receipt leaked raw input or lost the exact digest fingerprint", string(raw), err)
 	}
 }
 
@@ -92,9 +90,7 @@ func TestDNSCaptureFailuresSurviveSuccessfulReadsWithDetachedBoundedEvidence(t *
 		testkit.Require(t, row.ErrorClass == "", "successful reads failed to exercise ordinary-ring eviction")
 	}
 	raw, _ := json.Marshal(snapshot)
-	if len(raw) > 128<<10 || strings.Contains(string(raw), "private-") {
-		t.Fatal("DNS metadata leaked raw inputs or exceeded budget", len(raw))
-	}
+	testkit.Require(t, !(len(raw) > 128<<10 || strings.Contains(string(raw), "private-")), "DNS metadata leaked raw inputs or exceeded budget", len(raw))
 	sequence := rows[0].Sequence
 	_, trace := s.beginCaptureTrace(context.Background(), "dns-runtime-facts")
 	s.finishCaptureTrace(trace, "source", errDNSRuntimeFacts, 0, 0)
@@ -136,9 +132,7 @@ func TestCaptureReceiptsBoundedDetachedAndConcurrent(t *testing.T) {
 		testkit.Require(t, !(row.Events[0].Publication.Expected.FencingToken != 9 || row.Events[0].Publication.Observed.FencingToken != 8), "publication pair shares mutable input")
 	}
 	raw, _ := json.Marshal(snapshot)
-	if len(raw) > 1<<20 || strings.Contains(string(raw), "private-secret") || strings.Contains(string(raw), strings.Repeat("x", 129)) {
-		t.Fatal("receipt response budget or privacy violated", len(raw))
-	}
+	testkit.Require(t, !(len(raw) > 1<<20 || strings.Contains(string(raw), "private-secret") || strings.Contains(string(raw), strings.Repeat("x", 129))), "receipt response budget or privacy violated", len(raw))
 	oldSequence := rows[0].Sequence
 	_, trace := s.beginCaptureTrace(context.Background(), "synthetic")
 	s.finishCaptureTrace(trace, "ok", nil, 1, 1)
@@ -174,9 +168,7 @@ func TestAgentRejectedProofRetainsSameReadPublicationPairWithoutChangingDecision
 				wantStatus = http.StatusOK
 			}
 			rows := captureReceipts(t, f.s)
-			if response.Code != wantStatus || len(rows) != 1 {
-				t.Fatal("observation changed grant decision", response.Code, len(rows))
-			}
+			testkit.Require(t, !(response.Code != wantStatus || len(rows) != 1), "observation changed grant decision", response.Code, len(rows))
 			rejected := 0
 			for _, event := range rows[0].Events {
 				if event.Stage != "route_proof_rejected" {
@@ -221,9 +213,7 @@ func TestPublicationEvidenceHashesAndBoundsUntrustedValues(t *testing.T) {
 	pair := agentPublicationEvidence(source, proof, true)
 	testkit.Require(t, !(pair.Observed.ReleaseSetHash != "identity_exceeds_budget" || pair.Observed.Channel != "unrecognized"), "wire values exceeded diagnostic bounds", pair.Observed)
 	raw, _ := json.Marshal(pair)
-	if len(raw) > 1024 || strings.Contains(string(raw), "private") {
-		t.Fatal("untrusted publication metadata leaked or exceeded bounds", len(raw))
-	}
+	testkit.Require(t, !(len(raw) > 1024 || strings.Contains(string(raw), "private")), "untrusted publication metadata leaked or exceeded bounds", len(raw))
 }
 
 func TestAgentCaptureReceiptsPreserveActualRequestFailures(t *testing.T) {
@@ -240,9 +230,7 @@ func TestAgentCaptureReceiptsPreserveActualRequestFailures(t *testing.T) {
 			wantStatus, wantOutcome = 503, "grant_constraint"
 		}
 		rows := captureReceipts(t, f.s)
-		if response.Code != wantStatus || len(rows) != 1 || rows[0].Kind != "agent-request" || rows[0].Outcome != wantOutcome {
-			t.Fatal("decision or diagnostic attribution changed", response.Code, rows)
-		}
+		testkit.Require(t, !(response.Code != wantStatus || len(rows) != 1 || rows[0].Kind != "agent-request" || rows[0].Outcome != wantOutcome), "decision or diagnostic attribution changed", response.Code, rows)
 		raw, _ := json.Marshal(rows)
 		testkit.Require(t, !(strings.Contains(string(raw), "private-credential-and-path") || strings.Contains(string(raw), f.runtimeKey)), "private response diagnostics leaked")
 		testkit.Require(t, !(failure && !strings.Contains(string(raw), "route_proof_rejected")), "capture discarded candidate failure")

@@ -57,9 +57,7 @@ func TestTrafficFailureReceiptsBoundedPrivateAndIndependent(t *testing.T) {
 	last := s.captureSnapshot().(map[string]any)["traffic_failures"].(map[string]any)
 	testkit.Require(t, !(len(last["receipts"].([]trafficDiagnosticFailure)) != trafficFailureLimit || last["total"] != uint64(33) || last["evicted"] != uint64(33-trafficFailureLimit) || rows[0].Sequence != 1), "retention budget, accounting or detached snapshot violated", last)
 	raw, err := json.Marshal(last)
-	if err != nil || len(raw) > 128<<10 || strings.Contains(string(raw), "private-") {
-		t.Fatal("private values or oversized receipts", len(raw), err)
-	}
+	testkit.Require(t, !(err != nil || len(raw) > 128<<10 || strings.Contains(string(raw), "private-")), "private values or oversized receipts", len(raw), err)
 	testkit.Require(t, !(trafficDiagnosticState("private-state") != "unrecognized" || trafficDiagnosticReason("private-reason") != "unrecognized"), "unrecognized values were retained")
 }
 

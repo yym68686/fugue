@@ -55,9 +55,7 @@ func TestNodeUpdateTaskSchedulerIndexPostgres(t *testing.T) {
 		t.Fatal("online index blocked writer", err)
 	}
 	stop()
-	if err := <-done; err == nil {
-		t.Fatal("canceled builder succeeded")
-	}
+	testkit.Require(t, <-done != nil, "canceled builder succeeded")
 	testkit.NoErr(t, writer.Commit())
 	testkit.NoErr(t, MigrateNodeUpdateTaskScheduler(ctx, dsn))
 	oids := func() []int64 {

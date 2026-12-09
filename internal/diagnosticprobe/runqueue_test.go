@@ -24,9 +24,7 @@ func TestSchedulerPairsExcludeBlockedTimeAndSortCrossCPUCaptures(t *testing.T) {
 10.110000000: sched:sched_wakeup: comm=outside pid=99 prio=120 target_cpu=000
 `
 	events, lost, invalid, cut := parseSchedulerEvents([]byte(raw))
-	if lost != 0 || invalid != 0 || cut || len(events) != 6 {
-		t.Fatalf("capture decode: %d %d %d %v", len(events), lost, invalid, cut)
-	}
+	testkit.Requiref(t, !(lost != 0 || invalid != 0 || cut || len(events) != 6), "capture decode: %d %d %d %v", len(events), lost, invalid, cut)
 	out := schedulerLatencies(events, map[int]schedulerThread{42: {PID: 40, Start: "1"}})
 	testkit.Requiref(t, !(out["completed_pairs"] != 2 || out["sum_thread_wait_ns"] != int64(8000000) || out["max_wait_ns"] != int64(5000000) || out["p50_wait_ns"] != int64(3000000) || out["p95_wait_ns"] != int64(5000000) || out["conflicting_transitions"] != 0), "blocked time or another thread entered runqueue time: %+v", out)
 	pairs := out["longest_pairs"].([]schedulerPair)
@@ -56,9 +54,7 @@ func TestSchedulerStaleWakeupDoesNotHideCompletedLatencyPairs(t *testing.T) {
 func TestSchedulerEventLimitsAndMalformedLossCannotDisappear(t *testing.T) {
 	valid := "1.123456789: sched:sched_wakeup: comm=worker pid=42 prio=120 target_cpu=000\n"
 	events, lost, invalid, cut := parseSchedulerEvents([]byte(valid + "PERF_RECORD_LOST lost 4\nmalformed\n999999999999999.123456789: sched:sched_wakeup: pid=42 prio=120\n"))
-	if len(events) != 1 || lost != 1 || invalid != 2 || cut {
-		t.Fatalf("loss hidden %d %d %d %v", len(events), lost, invalid, cut)
-	}
+	testkit.Requiref(t, !(len(events) != 1 || lost != 1 || invalid != 2 || cut), "loss hidden %d %d %d %v", len(events), lost, invalid, cut)
 	_, _, _, cut = parseSchedulerEvents([]byte(strings.Repeat(valid, 32769)))
 	testkit.Require(t, cut, "unbounded scheduler events")
 }

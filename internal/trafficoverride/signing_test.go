@@ -54,7 +54,5 @@ func TestTrafficOverrideSignatureRejectsTamperingAndAcceptsPreviousKey(t *testin
 		PreviousPrivateKey: privateKey1,
 		PreviousPublicKey:  publicKey1,
 	}
-	if err := VerifyWithKeyring(signed, keyring); err != nil {
-		t.Fatalf("previous key should verify during rotation: %v", err)
-	}
+	testkit.NoErr(t, VerifyWithKeyring(signed, keyring), "previous key should verify during rotation")
 }

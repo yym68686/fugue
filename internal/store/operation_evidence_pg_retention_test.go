@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -40,15 +41,13 @@ func TestPostgresOrdinaryEvidencePrunePreservesNinetyDayMigrationLedger(t *testi
 			WillReturnResult(sqlmock.NewResult(0, 0))
 	}
 
-	if err := pruneOperationEvidenceTx(context.Background(), tx, model.OperationEvidence{
+	testkit.NoErr(t, pruneOperationEvidenceTx(context.Background(), tx, model.OperationEvidence{
 		TenantID:    "tenant-retention",
 		AppID:       "app-retention",
 		OperationID: "op-retention",
 		Type:        model.OperationEvidenceTypeRolloutProgress,
 		CollectedAt: time.Now().UTC(),
-	}); err != nil {
-		t.Fatalf("prune ordinary evidence: %v", err)
-	}
+	}), "prune ordinary evidence")
 	mustNoErr(t, mock.ExpectationsWereMet())
 	_ = tx.Rollback()
 }
@@ -75,13 +74,11 @@ func TestPostgresTenantEvidencePruneUsesContiguousParameters(t *testing.T) {
 			model.OperationEvidenceTypeMigrationFailed).
 		WillReturnResult(sqlmock.NewResult(0, 0))
 
-	if err := pruneOperationEvidenceTx(context.Background(), tx, model.OperationEvidence{
+	testkit.NoErr(t, pruneOperationEvidenceTx(context.Background(), tx, model.OperationEvidence{
 		TenantID:    "tenant-retention",
 		Type:        model.OperationEvidenceTypeRolloutProgress,
 		CollectedAt: time.Now().UTC(),
-	}); err != nil {
-		t.Fatalf("prune tenant evidence: %v", err)
-	}
+	}), "prune tenant evidence")
 	mustNoErr(t, mock.ExpectationsWereMet())
 	_ = tx.Rollback()
 }

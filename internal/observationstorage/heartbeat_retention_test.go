@@ -140,9 +140,7 @@ GRANT SELECT,INSERT ON public.fugue_meta TO ` + legacyRole)
 	if _, err = legacyTx.ExecContext(ctx, `DELETE FROM fugue_audit_events WHERE id='consumer-a-1'`); err == nil {
 		t.Fatal("legacy rollback deleted a worker-owned heartbeat event")
 	}
-	if err = legacyTx.Commit(); err == nil {
-		t.Fatal("legacy rollback committed a stale anchor")
-	}
+	testkit.Require(t, legacyTx.Commit() != nil, "legacy rollback committed a stale anchor")
 	check(worker, "ready", 2)
 	closeWorker()
 	replacement, closeReplacement := open()

@@ -192,9 +192,7 @@ func TestHostedDNSProbePathGuardIgnoresUnrelatedPublicationChanges(t *testing.T)
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := hostedDNSProbePathsChanged(tc.before, tc.after)
-			if err != nil || got != tc.want {
-				t.Fatalf("transition=%t, want %t; err=%v", got, tc.want, err)
-			}
+			testkit.Requiref(t, !(err != nil || got != tc.want), "transition=%t, want %t; err=%v", got, tc.want, err)
 		})
 	}
 }

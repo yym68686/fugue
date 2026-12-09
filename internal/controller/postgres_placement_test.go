@@ -110,11 +110,9 @@ func TestManagedPostgresPlacementsCanonicalizesMixedCaseServiceName(t *testing.T
 	stateStore := newStoreTestDatabase(t, "")
 
 	tenant := mustCreateTenant(t, stateStore, "Placement Tenant")
-	if err := stateStore.SyncManagedSharedLocationRuntimes([]map[string]string{{
+	testkit.NoErr(t, stateStore.SyncManagedSharedLocationRuntimes([]map[string]string{{
 		runtimepkg.LocationCountryCodeLabelKey: "us",
-	}}); err != nil {
-		t.Fatalf("sync shared runtimes: %v", err)
-	}
+	}}), "sync shared runtimes")
 
 	sourceRuntimeID := model.DefaultManagedRuntimeID
 	targetRuntime, _, err := stateStore.CreateRuntime(tenant.ID, "standby-runtime", model.RuntimeTypeManagedOwned, "", nil)
@@ -206,9 +204,7 @@ func TestManagedPostgresPlacementsCanonicalizesMixedCaseServiceName(t *testing.T
 	mustNoErr(t, err)
 
 	servicePlacements := placements["mecgod"]
-	if len(servicePlacements) != 2 {
-		t.Fatalf("expected two placements, got %d", len(servicePlacements))
-	}
+	testkit.Requiref(t, len(servicePlacements) == 2, "expected two placements, got %d", len(servicePlacements))
 	if got := servicePlacements[0].NodeSelector[kubeHostnameLabelKey]; got != sourceNodeName {
 		t.Fatalf("expected shared primary hostname %q, got %q", sourceNodeName, got)
 	}
@@ -232,16 +228,14 @@ func TestManagedPostgresPlacementsChoosesNonOverlappingSharedSourceNode(t *testi
 	stateStore := newStoreTestDatabase(t, "")
 
 	tenant := mustCreateTenant(t, stateStore, "Placement Tenant")
-	if err := stateStore.SyncManagedSharedLocationRuntimes([]map[string]string{
+	testkit.NoErr(t, stateStore.SyncManagedSharedLocationRuntimes([]map[string]string{
 		{
 			runtimepkg.LocationCountryCodeLabelKey: "us",
 		},
 		{
 			runtimepkg.RegionLabelKey: "us-west1",
 		},
-	}); err != nil {
-		t.Fatalf("sync shared runtimes: %v", err)
-	}
+	}), "sync shared runtimes")
 
 	sourceRuntimeID := managedSharedRuntimeIDForLabels(t, stateStore, map[string]string{
 		runtimepkg.LocationCountryCodeLabelKey: "us",
@@ -369,9 +363,7 @@ func TestManagedPostgresPlacementsChoosesNonOverlappingSharedSourceNode(t *testi
 	mustNoErr(t, err)
 
 	servicePlacements := placements["demo-postgres"]
-	if len(servicePlacements) != 2 {
-		t.Fatalf("expected two placements, got %d", len(servicePlacements))
-	}
+	testkit.Requiref(t, len(servicePlacements) == 2, "expected two placements, got %d", len(servicePlacements))
 	if got := servicePlacements[0].NodeSelector[kubeHostnameLabelKey]; got != sharedEastNode {
 		t.Fatalf("expected non-overlapping shared source node %q, got %q", sharedEastNode, got)
 	}
@@ -389,12 +381,10 @@ func TestManagedPostgresPlacementsPinsSharedPrimaryToLegacyPVCNode(t *testing.T)
 	stateStore := newStoreTestDatabase(t, "")
 
 	tenant := mustCreateTenant(t, stateStore, "Placement Tenant")
-	if err := stateStore.SyncManagedSharedLocationRuntimes([]map[string]string{
+	testkit.NoErr(t, stateStore.SyncManagedSharedLocationRuntimes([]map[string]string{
 		{runtimepkg.LocationCountryCodeLabelKey: "us"},
 		{runtimepkg.LocationCountryCodeLabelKey: "hk"},
-	}); err != nil {
-		t.Fatalf("sync shared runtimes: %v", err)
-	}
+	}), "sync shared runtimes")
 
 	sourceRuntimeID := managedSharedRuntimeIDForLabels(t, stateStore, map[string]string{
 		runtimepkg.LocationCountryCodeLabelKey: "us",
@@ -583,9 +573,7 @@ func TestManagedPostgresPlacementsPinsSharedPrimaryToLegacyPVCNode(t *testing.T)
 	mustNoErr(t, err)
 
 	servicePlacements := placements["demo-postgres"]
-	if len(servicePlacements) != 2 {
-		t.Fatalf("expected two placements, got %d", len(servicePlacements))
-	}
+	testkit.Requiref(t, len(servicePlacements) == 2, "expected two placements, got %d", len(servicePlacements))
 	if got := servicePlacements[0].NodeSelector[kubeHostnameLabelKey]; got != sourceNode {
 		t.Fatalf("expected existing legacy pv node %q, got %q", sourceNode, got)
 	}
@@ -600,11 +588,9 @@ func TestManagedPostgresPlacementsChoosesHealthiestSharedSourceNodeWithoutFailov
 	stateStore := newStoreTestDatabase(t, "")
 
 	tenant := mustCreateTenant(t, stateStore, "Placement Tenant")
-	if err := stateStore.SyncManagedSharedLocationRuntimes([]map[string]string{{
+	testkit.NoErr(t, stateStore.SyncManagedSharedLocationRuntimes([]map[string]string{{
 		runtimepkg.LocationCountryCodeLabelKey: "us",
-	}}); err != nil {
-		t.Fatalf("sync shared runtimes: %v", err)
-	}
+	}}), "sync shared runtimes")
 
 	sourceRuntimeID := managedSharedRuntimeIDForLabels(t, stateStore, map[string]string{
 		runtimepkg.LocationCountryCodeLabelKey: "us",
@@ -774,9 +760,7 @@ func TestManagedPostgresPlacementsChoosesHealthiestSharedSourceNodeWithoutFailov
 	mustNoErr(t, err)
 
 	servicePlacements := placements["demo-postgres"]
-	if len(servicePlacements) != 1 {
-		t.Fatalf("expected one placement, got %d", len(servicePlacements))
-	}
+	testkit.Requiref(t, len(servicePlacements) == 1, "expected one placement, got %d", len(servicePlacements))
 	if got := servicePlacements[0].NodeSelector[kubeHostnameLabelKey]; got != sharedHealthyNode {
 		t.Fatalf("expected healthiest shared node %q, got %q", sharedHealthyNode, got)
 	}
@@ -791,11 +775,9 @@ func TestManagedPostgresPlacementsAvoidsSharedNodeWithoutRequestHeadroom(t *test
 	stateStore := newStoreTestDatabase(t, "")
 
 	tenant := mustCreateTenant(t, stateStore, "Placement Tenant")
-	if err := stateStore.SyncManagedSharedLocationRuntimes([]map[string]string{{
+	testkit.NoErr(t, stateStore.SyncManagedSharedLocationRuntimes([]map[string]string{{
 		runtimepkg.LocationCountryCodeLabelKey: "us",
-	}}); err != nil {
-		t.Fatalf("sync shared runtimes: %v", err)
-	}
+	}}), "sync shared runtimes")
 
 	sourceRuntimeID := managedSharedRuntimeIDForLabels(t, stateStore, map[string]string{
 		runtimepkg.LocationCountryCodeLabelKey: "us",
@@ -893,9 +875,7 @@ func TestManagedPostgresPlacementsAvoidsSharedNodeWithoutRequestHeadroom(t *test
 	mustNoErr(t, err)
 
 	servicePlacements := placements["demo-postgres"]
-	if len(servicePlacements) != 1 {
-		t.Fatalf("expected one placement, got %d", len(servicePlacements))
-	}
+	testkit.Requiref(t, len(servicePlacements) == 1, "expected one placement, got %d", len(servicePlacements))
 	if got := servicePlacements[0].NodeSelector[kubeHostnameLabelKey]; got != sharedSmallFreeNode {
 		t.Fatalf("expected shared node with request headroom %q, got %q", sharedSmallFreeNode, got)
 	}

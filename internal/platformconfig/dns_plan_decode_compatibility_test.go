@@ -96,7 +96,5 @@ func TestDNSCellPlanDecodeReuseDoesNotCacheAcrossCalls(t *testing.T) {
 	plan := a.Content["readiness_plan"].(map[string]any)
 	probes := plan["probes"].([]any)
 	probes[0].(map[string]any)["cell_publication_digest"] = "foreign"
-	if err := ValidateDNSCellPlan(a); err == nil {
-		t.Fatal("same-artifact mutation reused validation")
-	}
+	testkit.Require(t, ValidateDNSCellPlan(a) != nil, "same-artifact mutation reused validation")
 }

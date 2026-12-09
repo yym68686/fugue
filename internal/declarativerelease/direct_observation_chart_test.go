@@ -99,9 +99,7 @@ func TestDirectObservationChart(t *testing.T) {
 			container := pod.Containers[0]
 			deployments[container.Name] = true
 			for _, v := range pod.Volumes {
-				if v.HostPath != nil || v.Secret.Name != "" && v.Secret.Name != "test-"+container.Name+"-tls" {
-					t.Fatalf("unexpected host or peer Secret mount on %s", container.Name)
-				}
+				testkit.Requiref(t, !(v.HostPath != nil || v.Secret.Name != "" && v.Secret.Name != "test-"+container.Name+"-tls"), "unexpected host or peer Secret mount on %s", container.Name)
 			}
 			switch container.Name {
 			case "relay":

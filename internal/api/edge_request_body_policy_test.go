@@ -41,9 +41,7 @@ func TestDeriveEdgeRouteBindingCarriesAppScopedRequestBodyPolicies(t *testing.T)
 	)
 
 	testkit.Requiref(t, binding.Status == model.EdgeRouteStatusActive, "expected valid policy route to stay active, got %+v", binding)
-	if len(binding.RequestBodyPolicies) != 1 {
-		t.Fatalf("expected request body policy in signed route material, got %+v", binding.RequestBodyPolicies)
-	}
+	testkit.Requiref(t, len(binding.RequestBodyPolicies) == 1, "expected request body policy in signed route material, got %+v", binding.RequestBodyPolicies)
 	policy := binding.RequestBodyPolicies[0]
 	testkit.Requiref(t, !(policy.Name != "source-imports" || policy.MaxBytes != 167772160 || policy.TimeoutSeconds != 300 || policy.MaxConcurrent != 2), "unexpected request body policy: %+v", policy)
 }

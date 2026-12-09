@@ -116,7 +116,5 @@ func TestMaybeHandleAppProxyReturnsDisabledWhenDesiredReplicasAreZero(t *testing
 	server.Handler().ServeHTTP(recorder, req)
 
 	mustStatus(t, recorder, http.StatusServiceUnavailable)
-	if !strings.Contains(recorder.Body.String(), "app is disabled") {
-		t.Fatalf("expected disabled message, got %q", recorder.Body.String())
-	}
+	testkit.Requiref(t, strings.Contains(recorder.Body.String(), "app is disabled"), "expected disabled message, got %q", recorder.Body.String())
 }

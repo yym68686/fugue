@@ -47,7 +47,5 @@ func TestEncodePersistentGroupStateWithDigestMatchesStandardMarshal(t *testing.T
 	mustNoErr(t, err)
 
 	testkit.Requiref(t, gotState.Digest == wantState.Digest, "digest mismatch: got %q want %q", gotState.Digest, wantState.Digest)
-	if !bytes.Equal(gotBytes, wantBytes) {
-		t.Fatalf("encoded bytes differ:\ngot:  %s\nwant: %s", string(gotBytes), string(wantBytes))
-	}
+	testkit.Requiref(t, bytes.Equal(gotBytes, wantBytes), "encoded bytes differ:\ngot:  %s\nwant: %s", string(gotBytes), string(wantBytes))
 }

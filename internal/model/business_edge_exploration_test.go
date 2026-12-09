@@ -25,9 +25,7 @@ func TestBusinessDNSBaselinesAreExplicitIndependentAndBounded(t *testing.T) {
 	policy.InitialDNSPublications["dns-b"] = anchor
 	for nodeID, expected := range map[string]string{"dns-a": "edge-a", "dns-b": "edge-b"} {
 		resolved, err := BusinessExplorationPolicyForDNS(policy, nodeID)
-		if err != nil || resolved.BaselineEdgeID != expected {
-			t.Fatal("node baseline differs", nodeID, resolved.BaselineEdgeID, err)
-		}
+		testkit.Require(t, !(err != nil || resolved.BaselineEdgeID != expected), "node baseline differs", nodeID, resolved.BaselineEdgeID, err)
 		resolved.CandidateEdgeIDs[0] = "changed"
 		delete(resolved.InitialDNSPublications, "dns-a")
 	}

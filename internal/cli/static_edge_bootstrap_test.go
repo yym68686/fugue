@@ -91,9 +91,7 @@ func TestStaticEdgeBootstrapCaddyConfigIsLocalAndBounded(t *testing.T) {
 	if e = json.Unmarshal(raw, &doc); e != nil {
 		t.Fatal(e)
 	}
-	if doc.Admin.Listen != "unix//run/static-caddy/admin.sock" || doc.Admin.Config.Persist {
-		t.Fatal(string(raw))
-	}
+	testkit.Require(t, !(doc.Admin.Listen != "unix//run/static-caddy/admin.sock" || doc.Admin.Config.Persist), string(raw))
 	found := false
 	for _, server := range doc.Apps.HTTP.Servers {
 		for _, listen := range server.Listen {

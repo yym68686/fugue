@@ -54,9 +54,7 @@ func TestBackupRunListCursorPaginationIsStableAndFilterBound(t *testing.T) {
 		var payload response
 		mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &payload))
 		testkit.Requiref(t, payload.PageInfo.Limit == 2, "unexpected page limit: %+v", payload.PageInfo)
-		if len(payload.Runs) > 2 {
-			t.Fatalf("page exceeded limit: %d", len(payload.Runs))
-		}
+		testkit.Requiref(t, len(payload.Runs) <= 2, "page exceeded limit: %d", len(payload.Runs))
 		for _, run := range payload.Runs {
 			if _, duplicate := seen[run.ID]; duplicate {
 				t.Fatalf("duplicate run %s", run.ID)
@@ -72,9 +70,7 @@ func TestBackupRunListCursorPaginationIsStableAndFilterBound(t *testing.T) {
 		}
 		cursor = payload.PageInfo.NextCursor
 	}
-	if len(seen) != 6 {
-		t.Fatalf("pagination omitted runs: got %d", len(seen))
-	}
+	testkit.Requiref(t, len(seen) == 6, "pagination omitted runs: got %d", len(seen))
 
 	changedFilter := performJSONRequest(t, server, http.MethodGet,
 		"/v1/backups/runs?limit=2&status=failed&cursor="+url.QueryEscape(firstCursor),
@@ -143,7 +139,5 @@ func TestBackupArtifactListCursorPaginationReturnsEveryArtifact(t *testing.T) {
 		testkit.Require(t, payload.PageInfo.NextCursor != "", "artifact page omitted next cursor")
 		cursor = payload.PageInfo.NextCursor
 	}
-	if len(seen) != 5 {
-		t.Fatalf("pagination omitted artifacts: got %d", len(seen))
-	}
+	testkit.Requiref(t, len(seen) == 5, "pagination omitted artifacts: got %d", len(seen))
 }

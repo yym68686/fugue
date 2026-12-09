@@ -108,9 +108,7 @@ func TestGetAppRuntimePodsReturnsReplicaSetHistory(t *testing.T) {
 	var response model.AppRuntimePodInventory
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Requiref(t, !(response.Component != "app" || response.Namespace != namespace || response.Container != runtime.RuntimeResourceName(app.Name)), "unexpected runtime pod inventory header %+v", response)
-	if len(response.Groups) != 2 {
-		t.Fatalf("expected two replica set groups, got %+v", response.Groups)
-	}
+	testkit.Requiref(t, len(response.Groups) == 2, "expected two replica set groups, got %+v", response.Groups)
 	if response.Groups[0].OwnerName != "demo-8c9f6d74f7" || response.Groups[0].Revision != "13" || len(response.Groups[0].Pods) != 1 {
 		t.Fatalf("expected current replica set group first, got %+v", response.Groups[0])
 	}

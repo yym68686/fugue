@@ -234,14 +234,10 @@ func TestMigrationCutoverGateRejectsMissingOrStaleEvidence(t *testing.T) {
 	mustNoErr(t, ValidateAppMigrationCutover(base))
 	missingTimestamp := base
 	missingTimestamp.ObservedAt = time.Time{}
-	if err := ValidateAppMigrationCutover(missingTimestamp); err == nil {
-		t.Fatal("missing observation timestamp must fail closed")
-	}
+	testkit.Require(t, ValidateAppMigrationCutover(missingTimestamp) != nil, "missing observation timestamp must fail closed")
 	stale := base
 	stale.ObservedAt = now.Add(-16 * time.Minute)
-	if err := ValidateAppMigrationCutover(stale); err == nil {
-		t.Fatal("stale migration evidence must fail closed")
-	}
+	testkit.Require(t, ValidateAppMigrationCutover(stale) != nil, "stale migration evidence must fail closed")
 }
 
 func intPointer(value int) *int { return &value }

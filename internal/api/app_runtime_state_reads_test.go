@@ -76,9 +76,7 @@ func TestRuntimeStatePreservesReferencedSnapshotsAndMissingEvidence(t *testing.T
 		}
 	}
 	testkit.Requiref(t, !(len(unknown) != 3 || !unknown["pod-02"] || !unknown["pod-03"] || !unknown["pod-04"] || validFiles != 2), "release eligibility/snapshot checks changed: unknown=%v valid_files=%d", unknown, validFiles)
-	if len(evidence.inspected) != 3 || !evidence.inspected["pod-00"] || !evidence.inspected["pod-01"] || !evidence.inspected["pod-05"] {
-		t.Fatalf("unexpected runtime inspection membership: %v", evidence.inspected)
-	}
+	testkit.Requiref(t, !(len(evidence.inspected) != 3 || !evidence.inspected["pod-00"] || !evidence.inspected["pod-01"] || !evidence.inspected["pod-05"]), "unexpected runtime inspection membership: %v", evidence.inspected)
 	for _, secret := range []string{"release-value", "private-config-marker"} {
 		testkit.Require(t, !strings.Contains(recorder.Body.String(), secret), "runtime response exposed snapshot values")
 	}
@@ -97,7 +95,5 @@ func TestRuntimeStatePreservesReferencedSnapshotsAndMissingEvidence(t *testing.T
 	evidence.inspected = map[string]bool{}
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/runtime-state", key, nil, http.StatusOK)
 	mustDecodeJSON(t, recorder, &result)
-	if len(result.ReadyPods) != 18 || !slices.Contains(result.MissingEvidence, "pod_inspection_limit") || len(evidence.inspected) != 16 || evidence.inspected["pod-16"] || evidence.inspected["pod-17"] {
-		t.Fatalf("bounded evidence or complete inventory changed: ready=%d inspected=%v missing=%v", len(result.ReadyPods), evidence.inspected, result.MissingEvidence)
-	}
+	testkit.Requiref(t, !(len(result.ReadyPods) != 18 || !slices.Contains(result.MissingEvidence, "pod_inspection_limit") || len(evidence.inspected) != 16 || evidence.inspected["pod-16"] || evidence.inspected["pod-17"]), "bounded evidence or complete inventory changed: ready=%d inspected=%v missing=%v", len(result.ReadyPods), evidence.inspected, result.MissingEvidence)
 }

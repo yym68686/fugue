@@ -29,9 +29,7 @@ func TestComponentLeaseLoadsDefaultKubeconfigAndFailsClosed(t *testing.T) {
 	testkit.NoErr(t, os.WriteFile(valid, content, 0o600))
 	t.Setenv("KUBECONFIG", valid)
 	config, err := loadComponentLeaseClientConfig()
-	if err != nil || config.Host != "https://127.0.0.1:6443" {
-		t.Fatalf("default kubeconfig loading rules did not select the explicit runner config: host=%q err=%v", config.Host, err)
-	}
+	testkit.Requiref(t, !(err != nil || config.Host != "https://127.0.0.1:6443"), "default kubeconfig loading rules did not select the explicit runner config: host=%q err=%v", config.Host, err)
 	t.Setenv("KUBECONFIG", filepath.Join(directory, "missing"))
 	if _, err := loadComponentLeaseClientConfig(); err == nil {
 		t.Fatal("missing explicit kubeconfig was accepted")
@@ -100,9 +98,7 @@ func TestComponentLeaseCASRejectsActiveForeignHolderAndReclaimsExpiredLease(t *t
 	held, err := coordinator.acquire(context.Background(), release, strings.Repeat("b", 40))
 	testkit.NoErrf(t, err, "reclaim expired lease: %v", err)
 	testkit.Requiref(t, held.Holder == "github:example/fugue:42:1:"+strings.Repeat("b", 40)+":controller", "unexpected held identity: %+v", held)
-	if err := coordinator.release(context.Background(), held); err != nil {
-		t.Fatalf("release exact lease: %v", err)
-	}
+	testkit.NoErr(t, coordinator.release(context.Background(), held), "release exact lease")
 	readback, err := client.CoordinationV1().Leases(release.Workload.Namespace).Get(context.Background(), release.Concurrency, metav1.GetOptions{})
 	testkit.NoErr(t, err)
 	holder, _, _, err := parseComponentLease(readback)

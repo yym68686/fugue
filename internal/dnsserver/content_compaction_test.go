@@ -34,9 +34,7 @@ func TestDNSContentCompactionIndexIsBounded(t *testing.T) {
 	for i := 0; i < dnsContentInternLimit+100; i++ {
 		c.visit(map[string]any{"value": fmt.Sprint(i)}, 0)
 	}
-	if len(c.objects) != dnsContentInternLimit {
-		t.Fatal("index exceeds bound", len(c.objects))
-	}
+	testkit.Require(t, len(c.objects) == dnsContentInternLimit, "index exceeds bound", len(c.objects))
 }
 func BenchmarkDNSContentCompaction(b *testing.B) {
 	rows := make([]any, 4096)

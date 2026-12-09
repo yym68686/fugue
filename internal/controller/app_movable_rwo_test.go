@@ -128,9 +128,7 @@ func TestDesiredPersistentStorageClaimNameMatchesRuntimeForLongExplicitClaim(t *
 	got := desiredPersistentStorageClaimName(app, storage)
 	want := runtimepkg.PersistentStoragePVCName(app, storage)
 	testkit.Requiref(t, got == want, "planned claim %q does not match rendered claim %q", got, want)
-	if len(got) != runtimepkg.PersistentStorageClaimNameMaxLength {
-		t.Fatalf("expected canonical claim length %d, got %d (%q)", runtimepkg.PersistentStorageClaimNameMaxLength, len(got), got)
-	}
+	testkit.Requiref(t, len(got) == runtimepkg.PersistentStorageClaimNameMaxLength, "expected canonical claim length %d, got %d (%q)", runtimepkg.PersistentStorageClaimNameMaxLength, len(got), got)
 }
 
 func TestMovableRWOTargetClaimNamePreservesSuffixWithinRuntimeLimit(t *testing.T) {
@@ -138,9 +136,7 @@ func TestMovableRWOTargetClaimNamePreservesSuffixWithinRuntimeLimit(t *testing.T
 	operationID := "op_aaaaaaaa1234567890ab"
 
 	claimName := movableRWOTargetClaimName(app, operationID)
-	if len(claimName) > runtimepkg.PersistentStorageClaimNameMaxLength {
-		t.Fatalf("target claim exceeds runtime limit: len=%d claim=%q", len(claimName), claimName)
-	}
+	testkit.Requiref(t, len(claimName) <= runtimepkg.PersistentStorageClaimNameMaxLength, "target claim exceeds runtime limit: len=%d claim=%q", len(claimName), claimName)
 	testkit.Requiref(t, strings.HasSuffix(claimName, "-mv-1234567890ab"), "target claim lost operation suffix: %q", claimName)
 	storage := model.AppPersistentStorageSpec{
 		Mode:      model.AppPersistentStorageModeMovableRWO,
@@ -196,9 +192,7 @@ func TestBuildMovableRWOCopyPlanGeneratedClaimMatchesRenderedWorkload(t *testing
 	testkit.Require(t, plan != nil, "expected movable RWO copy plan")
 	want := runtimepkg.PersistentStoragePVCName(prepared, *prepared.Spec.PersistentStorage)
 	testkit.Requiref(t, plan.targetClaimName == want, "copy target %q does not match rendered workload claim %q", plan.targetClaimName, want)
-	if len(plan.targetClaimName) > runtimepkg.PersistentStorageClaimNameMaxLength {
-		t.Fatalf("generated claim exceeds runtime limit: %q", plan.targetClaimName)
-	}
+	testkit.Requiref(t, len(plan.targetClaimName) <= runtimepkg.PersistentStorageClaimNameMaxLength, "generated claim exceeds runtime limit: %q", plan.targetClaimName)
 	testkit.Requiref(t, strings.HasSuffix(plan.targetClaimName, "-mv-1234567890ab"), "generated claim lost operation suffix: %q", plan.targetClaimName)
 }
 
@@ -293,9 +287,7 @@ func TestSchedulingForPodNodePinsToNFSNode(t *testing.T) {
 	if got := scheduling.NodeSelector[kubeHostnameLabelKey]; got != "gcp1" {
 		t.Fatalf("expected node selector to pin gcp1, got %q", got)
 	}
-	if len(scheduling.Tolerations) != 1 || scheduling.Tolerations[0].Key != "node-role.kubernetes.io/control-plane" {
-		t.Fatalf("expected NFS pod toleration to be preserved, got %#v", scheduling.Tolerations)
-	}
+	testkit.Requiref(t, !(len(scheduling.Tolerations) != 1 || scheduling.Tolerations[0].Key != "node-role.kubernetes.io/control-plane"), "expected NFS pod toleration to be preserved, got %#v", scheduling.Tolerations)
 }
 
 func TestMovableRWOTargetSchedulingPinsLonghornTransferToEligibleNode(t *testing.T) {

@@ -27,9 +27,7 @@ func TestRunReportsHTTPProbeAndObserveOnlyProviderAction(t *testing.T) {
 	}, NoopProviderPowerClient{Mode: ProviderActionModeObserve})
 
 	testkit.Requiref(t, !report.Pass, "expected failed report for HTTP 503, got %+v", report)
-	if len(report.ProviderActions) != 1 || report.ProviderActions[0].Status != "not_executed" || report.ProviderActions[0].Mode != ProviderActionModeObserve {
-		t.Fatalf("expected observe-only provider action evidence, got %+v", report.ProviderActions)
-	}
+	testkit.Requiref(t, !(len(report.ProviderActions) != 1 || report.ProviderActions[0].Status != "not_executed" || report.ProviderActions[0].Mode != ProviderActionModeObserve), "expected observe-only provider action evidence, got %+v", report.ProviderActions)
 	foundRunner := false
 	for _, probe := range report.Probes {
 		if probe.Name == "github_runner" {

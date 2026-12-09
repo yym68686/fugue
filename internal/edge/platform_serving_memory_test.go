@@ -84,9 +84,7 @@ func TestServingProjectionReuseRechecksLiveState(t *testing.T) {
 			case "duplicate":
 				s.bundle.Routes[1] = s.bundle.Routes[0]
 			}
-			if err = s.validatePlatformServingBundle(bundle, verified); err == nil {
-				t.Fatal("changed live state reused positive evidence")
-			}
+			testkit.Require(t, s.validatePlatformServingBundle(bundle, verified) != nil, "changed live state reused positive evidence")
 		})
 	}
 }

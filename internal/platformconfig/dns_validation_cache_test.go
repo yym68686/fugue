@@ -40,9 +40,7 @@ func TestDNSValidationRechecksMutatedInputs(t *testing.T) {
 			case "alias":
 				a.Content["Policy"] = map[string]any{"canary_weights": []any{float64(101)}}
 			}
-			if err := platformconfig.ValidateDNSCellPlan(a); err == nil {
-				t.Fatal("accepted mutation after successful validation")
-			}
+			testkit.Require(t, platformconfig.ValidateDNSCellPlan(a) != nil, "accepted mutation after successful validation")
 		})
 	}
 }
@@ -66,9 +64,7 @@ func TestPreviousValidationRechecksContentAndEnvelope(t *testing.T) {
 			case "status":
 				p.Route.Status = "rejected"
 			}
-			if err = platformconfig.ValidatePreviousTrafficPublication(*p); err == nil {
-				t.Fatal("accepted mutated predecessor")
-			}
+			testkit.Require(t, platformconfig.ValidatePreviousTrafficPublication(*p) != nil, "accepted mutated predecessor")
 		})
 	}
 }

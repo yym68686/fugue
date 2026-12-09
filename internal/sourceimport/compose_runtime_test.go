@@ -60,9 +60,7 @@ func TestComposeHealthDependencyRejectsUnsupportedIntent(t *testing.T) {
 				DependencyRules: map[string]ComposeDependency{"provider": {Condition: tc.condition, Required: true}}}
 			provider := ComposeService{Name: "provider", Kind: ComposeServiceKindApp, Healthcheck: tc.health}
 			_, err := AnalyzeNormalizedTopology(NormalizedTopology{Services: []ComposeService{consumer, provider}}, "")
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("expected %q, got %v", tc.want, err)
-			}
+			testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), tc.want)), "expected %q, got %v", tc.want, err)
 		})
 	}
 	a := ComposeService{Name: "a", Kind: ComposeServiceKindApp, DependsOn: []string{"b"}}

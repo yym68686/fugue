@@ -128,11 +128,9 @@ func TestPassiveASNInputsPostgresReadScopeAndFreshness(t *testing.T) {
 				 'dns_answer_bundle','global','','["dns_answer_bundle"]',true,'private-error',now(),now());
 	`)
 	candidates, err := worker.ReadPassiveASNDNSCandidates(ctx, "dns-fixture")
-	if err != nil || len(candidates) != 2 || candidates[0].Consumer.CredentialID != "kubernetes:fugue-system:dns:fixture-uid" ||
+	testkit.Requiref(t, !(err != nil || len(candidates) != 2 || candidates[0].Consumer.CredentialID != "kubernetes:fugue-system:dns:fixture-uid" ||
 		candidates[0].Expected == nil || len(candidates[0].Expected.Consumers) != 1 ||
-		candidates[0].Expected.Consumers[0].HeartbeatFreshnessSeconds != 60 || candidates[1].Consumer.CredentialID != "" {
-		t.Fatalf("scoped DNS candidates not projected: count=%d err=%v", len(candidates), err)
-	}
+		candidates[0].Expected.Consumers[0].HeartbeatFreshnessSeconds != 60 || candidates[1].Consumer.CredentialID != ""), "scoped DNS candidates not projected: count=%d err=%v", len(candidates), err)
 	var raw string
 	if err := db.QueryRowContext(ctx, `SELECT candidates::text FROM fugue_passive_asn.dns_candidates_v1('dns-fixture')`).Scan(&raw); err != nil ||
 		strings.Contains(raw, "private-") || strings.Contains(raw, "must-not-leak") {
@@ -205,18 +203,14 @@ func TestPassiveASNInputsPostgresReadScopeAndFreshness(t *testing.T) {
 	// Compare the incumbent's declared cutoff even if the worker's clock is
 	// already in the following closed window.
 	snapshot, windows, ready, err = worker.ReadPassiveASNComparisonInputs(ctx, observed.Add(5*time.Minute+time.Second))
-	if err != nil || !ready || snapshot.Owner != PassiveASNAPIWriter || snapshot.Witness == nil || !snapshot.Witness.ObservedAt.Equal(observed) ||
+	testkit.Requiref(t, !(err != nil || !ready || snapshot.Owner != PassiveASNAPIWriter || snapshot.Witness == nil || !snapshot.Witness.ObservedAt.Equal(observed) ||
 		len(windows.Current) != 1 || len(windows.Prior) != 1 ||
-		windows.Current[0].ID != "current" || windows.Prior[0].ID != "prior" {
-		t.Fatalf("comparison received unexpected samples: ready=%v current=%d prior=%d err=%v", ready, len(windows.Current), len(windows.Prior), err)
-	}
+		windows.Current[0].ID != "current" || windows.Prior[0].ID != "prior"), "comparison received unexpected samples: ready=%v current=%d prior=%d err=%v", ready, len(windows.Current), len(windows.Prior), err)
 	snapshot, windows, ready, err = worker.ReadPassiveASNComparisonInputs(ctx, observed.Add(7*time.Minute))
 	testkit.Require(t, !(err != nil || !ready || snapshot.Witness != nil || len(windows.Current)+len(windows.Prior) != 0), "an expired witness was used for comparison", ready, err)
 	exec(`UPDATE public.fugue_meta SET value='observation-worker' WHERE key='edge-passive-asn-writer/v1'`)
 	snapshot, windows, ready, err = worker.ReadPassiveASNComparisonInputs(ctx, now)
-	if err != nil || ready || snapshot.Owner != PassiveASNObservationWriter || len(windows.Current) != 0 || len(windows.Prior) != 0 {
-		t.Fatalf("shadow kept reading outside API custody: owner=%q ready=%v err=%v", snapshot.Owner, ready, err)
-	}
+	testkit.Requiref(t, !(err != nil || ready || snapshot.Owner != PassiveASNObservationWriter || len(windows.Current) != 0 || len(windows.Prior) != 0), "shadow kept reading outside API custody: owner=%q ready=%v err=%v", snapshot.Owner, ready, err)
 	exec(`UPDATE public.fugue_meta SET value='api' WHERE key='edge-passive-asn-writer/v1'`)
 	if _, err := admin.ExecContext(ctx, `
 		UPDATE public.fugue_edge_network_samples SET sample_json=sample_json || jsonb_build_object('oversized',repeat('x',65536))

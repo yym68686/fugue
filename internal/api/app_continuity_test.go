@@ -137,9 +137,7 @@ func TestPatchAppContinuitySafeZeroDowntimeRequiresPublicFlagForTenant(t *testin
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	recorder := mustJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/continuity", apiKey, safeZeroDowntimeContinuityPatch(), http.StatusForbidden)
-	if !strings.Contains(recorder.Body.String(), "not open") {
-		t.Fatalf("expected public rollout gate message, got %s", recorder.Body.String())
-	}
+	testkit.Requiref(t, strings.Contains(recorder.Body.String(), "not open"), "expected public rollout gate message, got %s", recorder.Body.String())
 }
 
 func TestPatchAppContinuitySafeZeroDowntimeAllowsPlatformAdminDuringPrivateRollout(t *testing.T) {

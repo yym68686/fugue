@@ -23,13 +23,11 @@ func TestAppResourceRecommendationIgnoresLegacyAggregateSamples(t *testing.T) {
 	legacyCPU := int64(800)
 	perReplicaCPUOne := int64(40)
 	perReplicaCPUTwo := int64(50)
-	if err := stateStore.RecordResourceUsageSamples([]model.ResourceUsageSample{
+	testkit.NoErr(t, stateStore.RecordResourceUsageSamples([]model.ResourceUsageSample{
 		{TenantID: tenant.ID, TargetKind: model.ClusterNodeWorkloadKindApp, TargetID: "app_a", ObservedAt: now.Add(-3 * time.Minute), CPUMilliCores: &legacyCPU},
 		{TenantID: tenant.ID, TargetKind: rightSizingSampleTargetKindAppV1, TargetID: "app_a", ObservedAt: now.Add(-2 * time.Minute), CPUMilliCores: &perReplicaCPUOne},
 		{TenantID: tenant.ID, TargetKind: rightSizingSampleTargetKindAppV1, TargetID: "app_a", ObservedAt: now.Add(-time.Minute), CPUMilliCores: &perReplicaCPUTwo},
-	}, time.Time{}); err != nil {
-		t.Fatalf("record samples: %v", err)
-	}
+	}, time.Time{}), "record samples")
 
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	recommendation, err := server.appResourceRecommendation(model.App{
@@ -77,9 +75,7 @@ func TestApplyAppRightSizingRecommendationQueuesDeployForAppAndPostgres(t *testi
 		},
 	})
 	mustNoErr(t, err)
-	if len(app.BackingServices) != 1 {
-		t.Fatalf("expected one backing service, got %+v", app.BackingServices)
-	}
+	testkit.Requiref(t, len(app.BackingServices) == 1, "expected one backing service, got %+v", app.BackingServices)
 	postgresService := app.BackingServices[0]
 	samples := rightSizingUsageSamples(tenant.ID, model.ClusterNodeWorkloadKindApp, app.ID, []rightSizingUsageValue{
 		{cpuMilli: 20, memoryMiB: 64},
@@ -218,9 +214,7 @@ func TestAutoRightSizingActiveDeployReturnsBenignSkip(t *testing.T) {
 	testkit.Requiref(t, !(!alreadyCurrent || op != nil), "expected active deploy benign skip, already_current=%v op=%+v", alreadyCurrent, op)
 	operations, err := stateStore.ListOperationsByApp(tenant.ID, false, app.ID)
 	mustNoErr(t, err)
-	if len(operations) != 1 || operations[0].ID != activeOp.ID {
-		t.Fatalf("expected only active operation %s, got %+v", activeOp.ID, operations)
-	}
+	testkit.Requiref(t, !(len(operations) != 1 || operations[0].ID != activeOp.ID), "expected only active operation %s, got %+v", activeOp.ID, operations)
 }
 
 func TestAutoRightSizingAlreadyCurrentReturnsBenignSkipWithoutOperation(t *testing.T) {

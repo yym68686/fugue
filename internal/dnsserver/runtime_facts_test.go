@@ -154,9 +154,7 @@ func TestDNSRuntimeFactsRequireAnAnswerFromTheExactSignedSelector(t *testing.T) 
 	blocked := build(payload)
 	testkit.Require(t, dnsServingReady(blocked, now), "the fallback's fresh proof must still satisfy the generic route quorum")
 	snapshot, err := dnsRuntimeFacts(blocked, now)
-	if err != nil || snapshot.Ready {
-		t.Fatalf("unranked proof appeared as an answer from the checkpoint: ready=%v err=%v", snapshot.Ready, err)
-	}
+	testkit.Requiref(t, !(err != nil || snapshot.Ready), "unranked proof appeared as an answer from the checkpoint: ready=%v err=%v", snapshot.Ready, err)
 	for _, fact := range snapshot.Facts {
 		testkit.Require(t, fact.Ready == (fact.Proof.EdgeID == "edge-b"), "the transport verdict must not erase individual route evidence")
 	}

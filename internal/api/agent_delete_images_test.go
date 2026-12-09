@@ -97,8 +97,6 @@ func TestAgentCompleteDeleteOperationBlocksWhenLiveReferenceScanIncomplete(t *te
 	server.Handler().ServeHTTP(recorder, req)
 
 	mustStatus(t, recorder, http.StatusOK)
-	if len(fakeRegistry.deleted) != 0 {
-		t.Fatalf("deleted image despite incomplete live scan: %#v", fakeRegistry.deleted)
-	}
+	testkit.Requiref(t, len(fakeRegistry.deleted) == 0, "deleted image despite incomplete live scan: %#v", fakeRegistry.deleted)
 	testkit.Requiref(t, gcRequests == 0, "queued registry GC despite incomplete live scan: %d", gcRequests)
 }

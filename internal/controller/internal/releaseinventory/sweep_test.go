@@ -39,9 +39,7 @@ func TestRetirementNamespaceDiscoverySharedButProofReadsFresh(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(reader.calls) != 5 {
-		t.Fatalf("unexpected discovery inputs: %v", reader.calls)
-	}
+	testkit.Requiref(t, len(reader.calls) == 5, "unexpected discovery inputs: %v", reader.calls)
 	for path, count := range reader.calls {
 		want := 1
 		if strings.HasSuffix(path, "/pods full=false") {
@@ -73,9 +71,7 @@ func TestRetirementDiscoveryNeverCachesIncompleteInventory(t *testing.T) {
 			t.Fatal("partial ownership accepted")
 		}
 	}
-	if len(reader.calls) != 4 {
-		t.Fatalf("unexpected discovery inputs: %v", reader.calls)
-	}
+	testkit.Requiref(t, len(reader.calls) == 4, "unexpected discovery inputs: %v", reader.calls)
 	for path, count := range reader.calls {
 		testkit.Requiref(t, count == 2, "incomplete discovery cached: %s count=%d", path, count)
 	}

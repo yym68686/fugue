@@ -13,9 +13,7 @@ func TestNormalizeAppZeroDowntimePolicyDefaultsSafeCanary(t *testing.T) {
 	if policy.Canary == nil || !policy.Canary.Enabled || policy.Canary.InitialWeight != 1 || policy.Canary.MaxWeight != 100 {
 		t.Fatalf("unexpected safe canary defaults: %+v", policy.Canary)
 	}
-	if err := ValidateAppZeroDowntimePolicy(policy); err != nil {
-		t.Fatalf("expected safe policy to validate: %v", err)
-	}
+	testkit.NoErr(t, ValidateAppZeroDowntimePolicy(policy), "expected safe policy to validate")
 }
 
 func TestValidateAppZeroDowntimePolicyRejectsInvalidSafeCanary(t *testing.T) {
@@ -29,9 +27,7 @@ func TestValidateAppZeroDowntimePolicyRejectsInvalidSafeCanary(t *testing.T) {
 			MaxWeight:     100,
 		},
 	}
-	if err := ValidateAppZeroDowntimePolicy(policy); err == nil {
-		t.Fatal("expected invalid safe canary to fail validation")
-	}
+	testkit.Require(t, ValidateAppZeroDowntimePolicy(policy) != nil, "expected invalid safe canary to fail validation")
 }
 
 func TestAppSafeZeroDowntimeRolloutEnabled(t *testing.T) {

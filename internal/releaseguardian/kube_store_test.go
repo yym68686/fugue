@@ -113,13 +113,9 @@ func TestCanaryResultIsImmutableRecordBoundAndFresh(t *testing.T) {
 	result, err := NewCanaryResult(record, HealthHealthy, testDigest, now, now.Add(30*time.Second))
 	mustNoErr(t, err)
 	mustNoErr(t, result.Validate(now.Add(29*time.Second)))
-	if err := result.Validate(now.Add(31 * time.Second)); err == nil {
-		t.Fatal("expired canary result was accepted")
-	}
+	testkit.Require(t, result.Validate(now.Add(31*time.Second)) != nil, "expired canary result was accepted")
 	result.RecordDigest = otherDigest
-	if err := result.Validate(now); err == nil {
-		t.Fatal("record drift did not invalidate canary result digest")
-	}
+	testkit.Require(t, result.Validate(now) != nil, "record drift did not invalidate canary result digest")
 }
 
 func TestObjectNamesRemainComponentAndGroupScoped(t *testing.T) {
@@ -133,9 +129,7 @@ func TestGuardianWriterResourcesKeepIndependentProberAndComponentScopedRBAC(t *t
 	mustNoErr(t, err)
 	set, err := declarativerelease.DecodeResourceSet(bytes.NewReader(raw))
 	mustNoErr(t, err)
-	if len(set.Items) != 14 {
-		t.Fatalf("resource count=%d", len(set.Items))
-	}
+	testkit.Requiref(t, len(set.Items) == 14, "resource count=%d", len(set.Items))
 	encoded, _ := json.Marshal(set)
 	source := string(encoded)
 	testkit.Require(t, !strings.Contains(source, `"name":"FUGUE_RELEASE_GUARDIAN_AUTHORITY_BASELINES"`), "one-time authority baseline importer configuration is still present")

@@ -43,9 +43,7 @@ func TestDenyAllHasTLSReadinessButNoSigningCapability(t *testing.T) {
 		testkit.NoErr(t, err)
 		data, readErr := io.ReadAll(response.Body)
 		_ = response.Body.Close()
-		if readErr != nil || response.StatusCode != tc.status || string(data) != tc.response {
-			t.Fatalf("%s %s: unexpected response %d %q (%v)", tc.method, tc.path, response.StatusCode, data, readErr)
-		}
+		testkit.Requiref(t, !(readErr != nil || response.StatusCode != tc.status || string(data) != tc.response), "%s %s: unexpected response %d %q (%v)", tc.method, tc.path, response.StatusCode, data, readErr)
 	}
 }
 

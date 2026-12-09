@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestDataWorkspaceMigrationCommitsCutoverAndRollbackAtomically(t *testing.T) {
@@ -78,17 +79,11 @@ func TestDataWorkspaceMigrationCommitsCutoverAndRollbackAtomically(t *testing.T)
 	assertState := func(backend, status string, transfers int) model.DataWorkspace {
 		t.Helper()
 		current, err := s.GetDataWorkspace(workspace.ID, tenant.ID, false)
-		if err != nil || current.StorageBackendID != backend {
-			t.Fatalf("workspace backend is %q, want %q: %v", current.StorageBackendID, backend, err)
-		}
+		testkit.Requiref(t, !(err != nil || current.StorageBackendID != backend), "workspace backend is %q, want %q: %v", current.StorageBackendID, backend, err)
 		stored, err := s.GetDataTransfer(transfer.ID)
-		if err != nil || stored.Status != status {
-			t.Fatalf("transfer status is %q, want %q: %v", stored.Status, status, err)
-		}
+		testkit.Requiref(t, !(err != nil || stored.Status != status), "transfer status is %q, want %q: %v", stored.Status, status, err)
 		all, err := s.ListDataTransfers(tenant.ID, workspace.ID, false)
-		if err != nil || len(all) != transfers {
-			t.Fatalf("transfer count is %d, want %d: %v", len(all), transfers, err)
-		}
+		testkit.Requiref(t, !(err != nil || len(all) != transfers), "transfer count is %d, want %d: %v", len(all), transfers, err)
 		return current
 	}
 	assertState(source.ID, model.DataTransferStatusRunning, 1)

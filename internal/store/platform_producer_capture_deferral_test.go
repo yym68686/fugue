@@ -150,13 +150,9 @@ func TestCaptureDeferralPrivatePostgresAtomicDrainCrashAndExpiry(t *testing.T) {
 		t.Fatal(err)
 	}
 	participant := ProducerCaptureParticipant{ID: "boot-alpha", Scopes: []string{platformproducer.Scope}}
-	if err := s.RegisterProducerCaptureParticipant(ctx, participant, model.Principal{ActorID: "ordinary"}); err == nil {
-		t.Fatal("unprivileged replica registered")
-	}
+	testkit.Require(t, s.RegisterProducerCaptureParticipant(ctx, participant, model.Principal{ActorID: "ordinary"}) != nil, "unprivileged replica registered")
 	mustNoErr(t, s.RegisterProducerCaptureParticipant(ctx, participant, principal))
-	if err := s.RegisterProducerCaptureParticipant(ctx, participant, principal); err == nil {
-		t.Fatal("same boot registered twice")
-	}
+	testkit.Require(t, s.RegisterProducerCaptureParticipant(ctx, participant, principal) != nil, "same boot registered twice")
 	file := newStoreTestDatabase(t, "")
 	configureTestPlatformArtifactSigning(file)
 	mustNoErr(t, file.Init())
@@ -206,9 +202,7 @@ func TestCaptureDeferralPrivatePostgresAtomicDrainCrashAndExpiry(t *testing.T) {
 	if _, _, err := s.BeginProducerCapture(ctx, participant.ID, platformproducer.Scope+":other-cell", binding, principal); err == nil {
 		t.Fatal("process admitted an unenrolled scope")
 	}
-	if err := s.CloseProducerCaptureParticipant(ctx, participant, principal); err == nil {
-		t.Fatal("participant with admitted work closed")
-	}
+	testkit.Require(t, s.CloseProducerCaptureParticipant(ctx, participant, principal) != nil, "participant with admitted work closed")
 	req := request("control-alpha", 90*time.Second)
 	record, err := s.PrepareProducerCaptureDeferral(ctx, req, principal)
 	testkit.Require(t, !(err != nil || record.Phase != "draining"), "in-flight work was not retained", record, err)
@@ -232,17 +226,11 @@ func TestCaptureDeferralPrivatePostgresAtomicDrainCrashAndExpiry(t *testing.T) {
 	testkit.Require(t, !(err != nil || record.Phase != "draining" || !record.Request.ExpiresAt.Equal(req.ExpiresAt)), "crash lost the drain or reset its deadline", record, err)
 	wrong := work
 	wrong.Policy.FencingToken++
-	if err := restarted.FinishProducerCapture(ctx, wrong, principal); err == nil {
-		t.Fatal("different work authority completed a ticket")
-	}
+	testkit.Require(t, restarted.FinishProducerCapture(ctx, wrong, principal) != nil, "different work authority completed a ticket")
 	wrong = work
 	wrong.ParticipantID = "boot-other"
-	if err := restarted.FinishProducerCapture(ctx, wrong, principal); err == nil {
-		t.Fatal("another participant completed a ticket")
-	}
-	if err := restarted.CloseProducerCaptureParticipant(ctx, participant, principal); err == nil {
-		t.Fatal("crash erased an occupied participant")
-	}
+	testkit.Require(t, restarted.FinishProducerCapture(ctx, wrong, principal) != nil, "another participant completed a ticket")
+	testkit.Require(t, restarted.CloseProducerCaptureParticipant(ctx, participant, principal) != nil, "crash erased an occupied participant")
 	// Real concurrent clients all observe the same barrier; none obtains an
 	// admission while draining. This is not a fake single-process counter.
 	var wg sync.WaitGroup
@@ -306,9 +294,7 @@ func TestCaptureDeferralPrivatePostgresAtomicDrainCrashAndExpiry(t *testing.T) {
 	terminal, err = restarted.UpdateProducerCaptureDeferral(ctx, control(short, "observe"), principal)
 	testkit.Require(t, !(err != nil || terminal.Changed || terminal.Version != expired.Version || !terminal.Record.EndedAt.Equal(*expired.Record.EndedAt)), "terminal expiry observation rewrote its receipt", terminal, err)
 	policyOffline(false)
-	if err := restarted.CloseProducerCaptureParticipant(ctx, participant, principal); err == nil {
-		t.Fatal("expiry erased previously admitted work")
-	}
+	testkit.Require(t, restarted.CloseProducerCaptureParticipant(ctx, participant, principal) != nil, "expiry erased previously admitted work")
 	work, deferred, err = restarted.BeginProducerCapture(ctx, participant.ID, a.ScopeKey, binding, principal)
 	testkit.Require(t, !(err != nil || deferred || work.ID == ""), "absolute expiry remained restrictive", work, deferred, err)
 	mustNoErr(t, restarted.FinishProducerCapture(ctx, work, principal))
@@ -339,9 +325,7 @@ func TestCaptureDeferralPrivatePostgresAtomicDrainCrashAndExpiry(t *testing.T) {
 	mustNoErr(t, restarted.CloseProducerCaptureParticipant(ctx, participant, principal))
 	crash()
 	restarted = open()
-	if err := restarted.RegisterProducerCaptureParticipant(ctx, participant, principal); err == nil {
-		t.Fatal("closed boot identity was reused after PG restart")
-	}
+	testkit.Require(t, restarted.RegisterProducerCaptureParticipant(ctx, participant, principal) != nil, "closed boot identity was reused after PG restart")
 	if _, _, err := restarted.BeginProducerCapture(ctx, participant.ID, a.ScopeKey, binding, principal); err == nil {
 		t.Fatal("closed participant admitted new capture")
 	}

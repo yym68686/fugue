@@ -29,7 +29,5 @@ func TestCompilerInputSeparatedSchemaIdempotenceAndCompatibility(t *testing.T) {
 	if _, err = tx.Exec(`ALTER TABLE fugue_platform_input_component_refs DROP CONSTRAINT fugue_platform_input_component_refs_pack_id_fkey`); err != nil {
 		t.Fatal(err)
 	}
-	if err := VerifyCompilerInputSeparated(t.Context(), tx); err == nil {
-		t.Fatal("missing barrier accepted")
-	}
+	testkit.Require(t, VerifyCompilerInputSeparated(t.Context(), tx) != nil, "missing barrier accepted")
 }

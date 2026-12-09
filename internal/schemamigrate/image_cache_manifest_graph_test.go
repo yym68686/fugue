@@ -39,9 +39,7 @@ func TestApplyImageCacheManifestGraphIsLockedAndIdempotent(t *testing.T) {
 				mock.ExpectQuery(imageCacheManifestGraphInspectPattern).WillReturnRows(imageCacheManifestGraphRows())
 			}
 			mock.ExpectCommit()
-			if err := applyImageCacheManifestGraph(context.Background(), database); err != nil {
-				t.Fatalf("apply image-cache manifest graph: %v", err)
-			}
+			testkit.NoErr(t, applyImageCacheManifestGraph(context.Background(), database), "apply image-cache manifest graph")
 			testkit.NoErr(t, mock.ExpectationsWereMet())
 		})
 	}

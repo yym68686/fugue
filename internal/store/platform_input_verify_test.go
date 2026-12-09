@@ -123,9 +123,7 @@ func TestChunkedCompilerInputRechecksExistingBytes(t *testing.T) {
 			if _, err := state.db.Exec(query, digest); err != nil {
 				t.Fatal(err)
 			}
-			if err := state.EnsurePlatformCompilerInput(snapshot, digest); err == nil {
-				t.Fatal("existing stored corruption was accepted")
-			}
+			testkit.Require(t, state.EnsurePlatformCompilerInput(snapshot, digest) != nil, "existing stored corruption was accepted")
 		})
 	}
 }

@@ -235,13 +235,11 @@ type edgeRouteTestStore interface {
 
 func recordHealthyEdgeForRouteTest(t *testing.T, storeState edgeRouteHeartbeatStore, id, groupID, publicIPv4 string) {
 	t.Helper()
-	if err := recordActiveEdgeHeartbeatForAPITest(t, storeState, model.EdgeNode{
+	testkit.NoErr(t, recordActiveEdgeHeartbeatForAPITest(t, storeState, model.EdgeNode{
 		ID:          id,
 		EdgeGroupID: groupID,
 		PublicIPv4:  publicIPv4,
 		Status:      model.EdgeHealthHealthy,
 		Healthy:     true,
-	}); err != nil {
-		t.Fatalf("record healthy edge node: %v", err)
-	}
+	}), "record healthy edge node")
 }

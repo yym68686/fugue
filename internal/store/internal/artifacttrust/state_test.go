@@ -55,10 +55,8 @@ func TestRotationOwnsKeyringAndRejectsStaleOrExpiredProofs(t *testing.T) {
 	if err := state.WithCurrent(current.Revision, now, unexpected); !errors.Is(err, contract.ErrConflict) {
 		t.Fatalf("expired proof returned %v", err)
 	}
-	if err := state.WithCurrent(current.Revision, now.Add(time.Hour), func(signing Snapshot) error {
+	testkit.NoErr(t, state.WithCurrent(current.Revision, now.Add(time.Hour), func(signing Snapshot) error {
 		_, _, err := signing.SignPreparation(TaskPreparation, nil)
 		return err
-	}); err != nil {
-		t.Fatalf("current proof could not sign: %v", err)
-	}
+	}), "current proof could not sign")
 }

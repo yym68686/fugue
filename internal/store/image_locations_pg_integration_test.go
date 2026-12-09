@@ -88,7 +88,7 @@ VALUES
 	}
 	var refreshedDigest, refreshedStatus string
 	var observedRefreshedUpdatedAt time.Time
-	if err := stateStore.db.QueryRowContext(context.Background(), `
+	testkit.NoErr(t, stateStore.db.QueryRowContext(context.Background(), `
 SELECT digest, status, updated_at
 FROM fugue_image_locations
 WHERE id = $1
@@ -96,9 +96,7 @@ WHERE id = $1
 		&refreshedDigest,
 		&refreshedStatus,
 		&observedRefreshedUpdatedAt,
-	); err != nil {
-		t.Fatalf("read concurrently refreshed Postgres location: %v", err)
-	}
+	), "read concurrently refreshed Postgres location")
 	testkit.Requiref(t, !(refreshedDigest != "" || refreshedStatus != model.ImageLocationStatusPresent ||
 		!observedRefreshedUpdatedAt.Equal(refreshedUpdatedAt)), "concurrently refreshed Postgres location changed: digest=%q status=%q updated_at=%v", refreshedDigest, refreshedStatus, observedRefreshedUpdatedAt)
 
@@ -120,7 +118,7 @@ WHERE id = $1
 
 	var observedCanonicalAppID, canonicalDigest, canonicalStatus, canonicalLastError string
 	var canonicalUpdatedAt time.Time
-	if err := stateStore.db.QueryRowContext(context.Background(), `
+	testkit.NoErr(t, stateStore.db.QueryRowContext(context.Background(), `
 SELECT app_id, digest, status, last_error, updated_at
 FROM fugue_image_locations
 WHERE id = $1
@@ -130,9 +128,7 @@ WHERE id = $1
 		&canonicalStatus,
 		&canonicalLastError,
 		&canonicalUpdatedAt,
-	); err != nil {
-		t.Fatalf("read canonical Postgres location: %v", err)
-	}
+	), "read canonical Postgres location")
 	testkit.Requiref(t, !(observedCanonicalAppID != canonicalAppID || canonicalDigest != digest ||
 		canonicalStatus != model.ImageLocationStatusPresent ||
 		canonicalLastError != "" || !canonicalUpdatedAt.Equal(expectedUpdatedAt)), "canonical Postgres location changed: app_id=%q digest=%q status=%q error=%q updated_at=%v", observedCanonicalAppID, canonicalDigest, canonicalStatus, canonicalLastError, canonicalUpdatedAt)

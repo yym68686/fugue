@@ -116,12 +116,8 @@ func TestQueryAppDatabaseUsesEffectiveConnection(t *testing.T) {
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Requiref(t, !(response.Database != "demo" || response.Host != "demo-db."+runtime.NamespaceForTenant(app.TenantID)+".svc.cluster.local" || response.User != "demo"), "unexpected query target %+v", response)
 	testkit.Requiref(t, response.ReadOnly, "expected read_only=true, got %+v", response)
-	if len(response.Columns) != 2 || response.Columns[0].Name != "id" || response.Columns[1].Name != "status" {
-		t.Fatalf("unexpected columns %+v", response.Columns)
-	}
-	if len(response.Rows) != 2 {
-		t.Fatalf("expected 2 rows, got %+v", response.Rows)
-	}
+	testkit.Requiref(t, !(len(response.Columns) != 2 || response.Columns[0].Name != "id" || response.Columns[1].Name != "status"), "unexpected columns %+v", response.Columns)
+	testkit.Requiref(t, len(response.Rows) == 2, "expected 2 rows, got %+v", response.Rows)
 	if got := response.Rows[0]["status"]; got != "ok" {
 		t.Fatalf("expected first row status ok, got %#v", got)
 	}
@@ -166,9 +162,7 @@ func TestQueryAppDatabaseMapsExecutionErrors(t *testing.T) {
 			recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/database/query", apiKey, map[string]any{
 				"sql": "select missing_column from diagnostic_table",
 			})
-			if recorder.Code != tc.want {
-				t.Fatalf("unexpected status: got=%d want=%d body=%s", recorder.Code, tc.want, recorder.Body.String())
-			}
+			testkit.Requiref(t, recorder.Code == tc.want, "unexpected status: got=%d want=%d body=%s", recorder.Code, tc.want, recorder.Body.String())
 			var apiError struct {
 				Code string `json:"code"`
 			}

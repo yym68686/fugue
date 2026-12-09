@@ -67,9 +67,7 @@ func TestWriteDataBlobExactEnforcesPlannedSizeBeforeCommit(t *testing.T) {
 	digest := dataBlobTestDigest(content)
 	written, err := stateStore.WriteDataBlobExact(digest, strings.NewReader(content), int64(len(content)))
 	mustNoErr(t, err)
-	if written != int64(len(content)) {
-		t.Fatalf("written = %d, want %d", written, len(content))
-	}
+	testkit.Requiref(t, written == int64(len(content)), "written = %d, want %d", written, len(content))
 	file, info, err := stateStore.OpenDataBlob(digest)
 	mustNoErr(t, err)
 	defer file.Close()

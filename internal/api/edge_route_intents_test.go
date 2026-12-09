@@ -45,9 +45,7 @@ func TestEdgeRouteIntentsRequireExactEdgeControlIdentity(t *testing.T) {
 				mustNoErr(t, err)
 			}
 			recorder := performJSONRequest(t, server, http.MethodGet, "/v1/edge/route-intents?edge_group_id=edge-group-test", token, nil)
-			if recorder.Code != test.wantStatus {
-				t.Fatalf("expected status %d, got %d body=%s", test.wantStatus, recorder.Code, recorder.Body.String())
-			}
+			testkit.Requiref(t, recorder.Code == test.wantStatus, "expected status %d, got %d body=%s", test.wantStatus, recorder.Code, recorder.Body.String())
 		})
 	}
 }

@@ -272,14 +272,10 @@ func TestPersistentVolumeProbeUsesReadyNodeJanitor(t *testing.T) {
 	usage, err := source.RunDirectoryProbe(context.Background(), "node-a", script)
 	mustNoErr(t, err)
 	testkit.Requiref(t, string(usage) == "0\t26900922368\n", "unexpected probe result: %q", usage)
-	if len(runner.calls) != 1 {
-		t.Fatalf("expected one node-janitor exec, got %d", len(runner.calls))
-	}
+	testkit.Requiref(t, len(runner.calls) == 1, "expected one node-janitor exec, got %d", len(runner.calls))
 	call := runner.calls[0]
 	testkit.Requiref(t, !(call.namespace != "fugue-system" || call.podName != "node-janitor-a" || call.container != clusterNodeJanitorContainer), "unexpected node-janitor exec target: %#v", call)
-	if len(call.command) != 3 || call.command[0] != "/bin/bash" || call.command[1] != "-lc" || call.command[2] != script {
-		t.Fatalf("unexpected node-janitor command: %#v", call.command)
-	}
+	testkit.Requiref(t, !(len(call.command) != 3 || call.command[0] != "/bin/bash" || call.command[1] != "-lc" || call.command[2] != script), "unexpected node-janitor command: %#v", call.command)
 }
 
 func resourceUsageSnapshot(

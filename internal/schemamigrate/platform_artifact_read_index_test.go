@@ -57,9 +57,7 @@ func TestPlatformArtifactReadIndexPostgres(t *testing.T) {
 		t.Fatalf("concurrent write blocked: %v", err)
 	}
 	stopBuild()
-	if err := <-build; err == nil {
-		t.Fatal("canceled builder succeeded")
-	}
+	testkit.Require(t, <-build != nil, "canceled builder succeeded")
 	testkit.NoErr(t, writer.Commit())
 	// PostgreSQL leaves an invalid index after cancellation. A retry repairs
 	// exactly that definition, and a completed second run retains its OID.

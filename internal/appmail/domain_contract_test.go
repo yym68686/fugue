@@ -31,8 +31,6 @@ func TestAppMailProviderObservationMustMatchSavedGenerationAndOwner(t *testing.T
 		}
 		copy[key] = altered
 		raw, _ = json.Marshal(copy)
-		if err := ValidateObservation(raw, b); err == nil {
-			t.Fatal("accepted stale or foreign observation", key)
-		}
+		testkit.Require(t, ValidateObservation(raw, b) != nil, "accepted stale or foreign observation", key)
 	}
 }

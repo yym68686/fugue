@@ -144,7 +144,5 @@ func TestEdgeQualityRollupWorkerRequiresSeparateDatabaseRole(t *testing.T) {
 	if _, err := admin.ExecContext(ctx, "GRANT UPDATE (value) ON fugue_meta TO "+quotedRole); err != nil {
 		t.Fatal(err)
 	}
-	if err := worker.CheckEdgeQualityRollupWorker(ctx); err == nil {
-		t.Fatal("worker readiness accepted a column-level owner write grant")
-	}
+	testkit.Require(t, worker.CheckEdgeQualityRollupWorker(ctx) != nil, "worker readiness accepted a column-level owner write grant")
 }

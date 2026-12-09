@@ -203,9 +203,7 @@ func TestResizeBackingServiceReportsExactDatabaseMutationInterlocks(t *testing.T
 			recorder := httptest.NewRecorder()
 			server.writeBackingServiceResizeStoreError(recorder, test.err)
 			mustStatus(t, recorder, http.StatusConflict)
-			if !strings.Contains(recorder.Body.String(), test.message) {
-				t.Fatalf("expected exact interlock message %q, got %s", test.message, recorder.Body.String())
-			}
+			testkit.Requiref(t, strings.Contains(recorder.Body.String(), test.message), "expected exact interlock message %q, got %s", test.message, recorder.Body.String())
 		})
 	}
 }

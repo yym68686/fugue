@@ -70,9 +70,7 @@ func TestLogSpoolFullNeverEvictsAndAcknowledgementReleasesExactCapacity(t *testi
 	mustNoErr(t, err)
 	mustNoErr(t, spool.ack(head))
 	mustNoErr(t, spool.append(payload))
-	if len(spool.batch) != 2 {
-		t.Fatalf("full spool silently evicted data: %d batches", len(spool.batch))
-	}
+	testkit.Requiref(t, len(spool.batch) == 2, "full spool silently evicted data: %d batches", len(spool.batch))
 }
 
 func TestLogSpoolKeepsSourceDataForAmbiguousDownstreamAck(t *testing.T) {
@@ -130,9 +128,7 @@ func TestLogSpoolRejectsInvalidPayloadAndByteBudget(t *testing.T) {
 	spool, err := openLogSpool(dir, logSpoolFrameOverhead+4)
 	mustNoErr(t, err)
 	defer spool.close()
-	if err := spool.append([]byte("not JSON")); err == nil {
-		t.Fatal("invalid JSON entered the durable queue")
-	}
+	testkit.Require(t, spool.append([]byte("not JSON")) != nil, "invalid JSON entered the durable queue")
 	if err := spool.append([]byte(`{"line":"long"}`)); !errors.Is(err, errLogSpoolFull) {
 		t.Fatalf("byte cap was not enforced: %v", err)
 	}

@@ -172,9 +172,7 @@ func TestRelayTLSRequiresTrustedExactScraperIdentity(t *testing.T) {
 					err = errors.New("unexpected authenticated response")
 				}
 			}
-			if (err == nil) != tc.ok {
-				t.Fatalf("TLS result %v, expected success=%v", err, tc.ok)
-			}
+			testkit.Requiref(t, (err == nil) == tc.ok, "TLS result %v, expected success=%v", err, tc.ok)
 		})
 	}
 	t.Run("replace trust without restarting the listener", func(t *testing.T) {
@@ -222,9 +220,7 @@ func TestRelayTLSRequiresTrustedExactScraperIdentity(t *testing.T) {
 			if err == nil {
 				_, readErr := io.ReadAll(resp.Body)
 				_ = resp.Body.Close()
-				if readErr != nil || resp.StatusCode != 200 || !resp.Close {
-					t.Fatalf("invalid authenticated scrape: status=%d close=%v read=%v", resp.StatusCode, resp.Close, readErr)
-				}
+				testkit.Requiref(t, !(readErr != nil || resp.StatusCode != 200 || !resp.Close), "invalid authenticated scrape: status=%d close=%v read=%v", resp.StatusCode, resp.Close, readErr)
 			}
 			testkit.Requiref(t, (err == nil) == ok, "expected authenticated=%v: %v", ok, err)
 		}

@@ -11,13 +11,9 @@ import (
 )
 
 func TestWorkerTLSConfigValidatesServiceIdentityNotGroupID(t *testing.T) {
-	if err := (workerTLSConfig{}).validate(); err != nil {
-		t.Fatalf("disabled worker listener: %v", err)
-	}
+	testkit.NoErr(t, (workerTLSConfig{}).validate(), "disabled worker listener")
 	cfg := workerTLSConfig{"0.0.0.0:8443", "/var/run/fugue/tls", "edge-control-fixture.platform-system.svc"}
-	if err := cfg.validate(); err != nil {
-		t.Fatalf("valid Service DNS identity: %v", err)
-	}
+	testkit.NoErr(t, cfg.validate(), "valid Service DNS identity")
 	for _, host := range []string{"edge-group-fixture..svc", "edge-group-fixture.-platform.svc", "*.platform.svc", "edge-group-fixture.platform.svc.evil", "Edge-Control.platform.svc", "edge-group-fixture.platform.svc:8443"} {
 		cfg.name = host
 		testkit.Checkf(t, cfg.validate() != nil, "invalid TLS Service accepted: %q", host)

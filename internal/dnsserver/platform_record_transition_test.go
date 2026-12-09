@@ -543,14 +543,10 @@ func testDNSDeploymentTransition(t *testing.T, phase string) {
 		}
 		testkit.Require(t, len(s.servingDNSProbes.blockers) == 0, "superseded assignment changed probe priorities")
 		raceAssignment.Store(false)
-		if err := s.syncPlatformDNSServingOnce(context.Background(), probe, s.probeDNSServingListener); err == nil {
-			t.Fatal("wire-incomplete candidate promoted")
-		}
+		testkit.Require(t, s.syncPlatformDNSServingOnce(context.Background(), probe, s.probeDNSServingListener) != nil, "wire-incomplete candidate promoted")
 		scope, err := platformconfig.Digest(candidate.Assignment)
-		if err != nil || s.servingDNSProbes.blockerScope != scope ||
-			len(s.servingDNSProbes.blockers) != 1 || s.servingDNSProbes.blockers["other.example.test"].IsZero() {
-			t.Fatal("global DNS lost exact wire blocker for the next sweep", err, s.servingDNSProbes.blockers)
-		}
+		testkit.Require(t, !(err != nil || s.servingDNSProbes.blockerScope != scope ||
+			len(s.servingDNSProbes.blockers) != 1 || s.servingDNSProbes.blockers["other.example.test"].IsZero()), "global DNS lost exact wire blocker for the next sweep", err, s.servingDNSProbes.blockers)
 		active := s.platformServing.Load()
 		testkit.Require(t, !(!reflect.DeepEqual(active.record, checkpoint) || reports.Load() != 0), "wire rejection changed positive checkpoint or emitted success")
 		for _, network := range []string{"udp", "tcp"} {
@@ -591,9 +587,7 @@ func testDNSDeploymentTransition(t *testing.T, phase string) {
 	for _, invalid := range []int32{1, 2, 3, 4} {
 		badProof.Store(invalid)
 		s.platformServing.Store(old)
-		if err := s.syncPlatformDNSServingOnce(context.Background(), probe, s.probeDNSServingListener); err == nil {
-			t.Fatal("invalid candidate activated", invalid)
-		}
+		testkit.Require(t, s.syncPlatformDNSServingOnce(context.Background(), probe, s.probeDNSServingListener) != nil, "invalid candidate activated", invalid)
 		q := new(dns.Msg)
 		q.SetQuestion("app.example.test.", dns.TypeA)
 		if got := s.platformServing.Load().answer(q, "", time.Now()); got.Rcode != dns.RcodeServerFailure {
@@ -610,9 +604,7 @@ func testDNSDeploymentTransition(t *testing.T, phase string) {
 		assignmentChecks.Store(0)
 		raceAssignment.Store(race)
 		s.platformServing.Store(old)
-		if err := s.syncPlatformDNSServingOnce(context.Background(), probe, s.probeDNSServingListener); err == nil {
-			t.Fatal("partial candidate reported whole-artifact success")
-		}
+		testkit.Require(t, s.syncPlatformDNSServingOnce(context.Background(), probe, s.probeDNSServingListener) != nil, "partial candidate reported whole-artifact success")
 		if race {
 			testkit.Require(t, !(s.platformServing.Load() != old || reports.Load() != 0 || s.pendingDNSProbeWindow != nil), "late successor evidence bypassed the final assignment check")
 			continue
@@ -633,9 +625,7 @@ func testDNSDeploymentTransition(t *testing.T, phase string) {
 	}
 	lateProof.Store(false)
 	s.platformServing.Store(old)
-	if err := s.syncPlatformDNSServingOnce(context.Background(), probe, s.probeDNSServingListener); err == nil {
-		t.Fatal("partial candidate reported whole-artifact success")
-	}
+	testkit.Require(t, s.syncPlatformDNSServingOnce(context.Background(), probe, s.probeDNSServingListener) != nil, "partial candidate reported whole-artifact success")
 	for _, network := range []string{"udp", "tcp"} {
 		address := s.Config.UDPAddr
 		if network == "tcp" {
@@ -665,9 +655,7 @@ func testDNSDeploymentTransition(t *testing.T, phase string) {
 	// API loss keeps only already checked, volatile proof deadlines. Restart
 	// has no pending evidence and must recollect it from the signed authority.
 	offline.Store(true)
-	if err := s.syncPlatformDNSServingOnce(context.Background(), probe, s.probeDNSServingListener); err == nil {
-		t.Fatal("offline control plane reported success")
-	}
+	testkit.Require(t, s.syncPlatformDNSServingOnce(context.Background(), probe, s.probeDNSServingListener) != nil, "offline control plane reported success")
 	if got := s.platformServing.Load().answer(q, "", time.Now()); got.Rcode != dns.RcodeSuccess {
 		t.Fatal("control-plane outage discarded fresh transition evidence")
 	}

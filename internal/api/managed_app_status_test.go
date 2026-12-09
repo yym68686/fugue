@@ -63,9 +63,7 @@ func TestOverlayManagedAppStatusesUsesKubernetesObservedState(t *testing.T) {
 	}
 
 	apps := apiServer.overlayManagedAppStatuses(context.Background(), []model.App{app})
-	if len(apps) != 1 {
-		t.Fatalf("expected one app, got %d", len(apps))
-	}
+	testkit.Requiref(t, len(apps) == 1, "expected one app, got %d", len(apps))
 	if apps[0].Status.Phase != "deploying" {
 		t.Fatalf("expected phase deploying, got %q", apps[0].Status.Phase)
 	}
@@ -454,7 +452,7 @@ func TestManagedAppEvidenceTreatsConfiguredRegistryPushAndPullRefsAsSameImage(t 
 	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{}))
 	mustNoErr(t, err)
 	var deployment kubeDeploymentRuntimeEvidence
-	if err := decodeKubeObject(map[string]any{
+	testkit.NoErr(t, decodeKubeObject(map[string]any{
 		"metadata": map[string]any{
 			"namespace": runtime.NamespaceForTenant(app.TenantID),
 			"name":      runtime.RuntimeAppResourceName(app), "generation": 1,
@@ -464,9 +462,7 @@ func TestManagedAppEvidenceTreatsConfiguredRegistryPushAndPullRefsAsSameImage(t 
 			"template": map[string]any{"spec": map[string]any{"containers": []map[string]any{{"image": pushBase + imagePath}}}},
 		},
 		"status": map[string]any{"updatedReplicas": 1, "readyReplicas": 1, "availableReplicas": 1, "observedGeneration": 1},
-	}, &deployment); err != nil {
-		t.Fatalf("decode deployment: %v", err)
-	}
+	}, &deployment), "decode deployment")
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	evidence, err := (&Server{
 		store: stateStore, registryPushBase: pushBase, registryPullBase: pullBase,
@@ -551,7 +547,7 @@ func TestManagedAppEvidenceKeepsSourceRuntimeUntilTargetCohortIsReady(t *testing
 		Phase: runtime.ManagedAppPhaseError, DesiredReplicas: 1, ReadyReplicas: 1, ObservedGeneration: 2,
 	}
 	var deployment kubeDeploymentRuntimeEvidence
-	if err := decodeKubeObject(map[string]any{
+	testkit.NoErr(t, decodeKubeObject(map[string]any{
 		"metadata": map[string]any{
 			"namespace": runtime.NamespaceForTenant(app.TenantID),
 			"name":      runtime.RuntimeAppResourceName(app), "generation": 2,
@@ -564,9 +560,7 @@ func TestManagedAppEvidenceKeepsSourceRuntimeUntilTargetCohortIsReady(t *testing
 			"replicas": 2, "updatedReplicas": 1, "readyReplicas": 1,
 			"availableReplicas": 1, "observedGeneration": 2,
 		},
-	}, &deployment); err != nil {
-		t.Fatalf("decode deployment: %v", err)
-	}
+	}, &deployment), "decode deployment")
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	snapshot := managedAppKubeSnapshot{
 		namespaces: map[string]struct{}{namespace: {}},
@@ -619,7 +613,7 @@ func TestManagedAppEvidenceChecksImageOnlyForCompleteCurrentCohort(t *testing.T)
 			ObservedGeneration: 2,
 		}
 		var deployment kubeDeploymentRuntimeEvidence
-		if err := decodeKubeObject(map[string]any{
+		testkit.NoErr(t, decodeKubeObject(map[string]any{
 			"metadata": map[string]any{
 				"namespace":  runtime.NamespaceForTenant(app.TenantID),
 				"name":       runtime.RuntimeAppResourceName(app),
@@ -633,9 +627,7 @@ func TestManagedAppEvidenceChecksImageOnlyForCompleteCurrentCohort(t *testing.T)
 				"replicas": 3, "updatedReplicas": updated, "readyReplicas": ready,
 				"availableReplicas": available, "observedGeneration": 2,
 			},
-		}, &deployment); err != nil {
-			t.Fatalf("decode deployment: %v", err)
-		}
+		}, &deployment), "decode deployment")
 		namespace := runtime.NamespaceForTenant(app.TenantID)
 		evidence, err := (&Server{}).buildManagedAppRuntimeEvidence(app, managed, true, managedAppKubeSnapshot{
 			namespaces: map[string]struct{}{namespace: {}},
@@ -708,13 +700,11 @@ func TestManagedAppEvidenceDoesNotOverrideFreshImageLocationFailure(t *testing.T
 		t.Fatalf("record failed image location: %v", err)
 	}
 	var deployment kubeDeploymentRuntimeEvidence
-	if err := decodeKubeObject(map[string]any{
+	testkit.NoErr(t, decodeKubeObject(map[string]any{
 		"metadata": map[string]any{"namespace": runtime.NamespaceForTenant(app.TenantID), "name": runtime.RuntimeAppResourceName(app), "generation": 1},
 		"spec":     map[string]any{"replicas": 1, "template": map[string]any{"spec": map[string]any{"containers": []map[string]any{{"image": imageRef}}}}},
 		"status":   map[string]any{"replicas": 1, "updatedReplicas": 1, "readyReplicas": 1, "availableReplicas": 1, "observedGeneration": 1},
-	}, &deployment); err != nil {
-		t.Fatalf("decode deployment: %v", err)
-	}
+	}, &deployment), "decode deployment")
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	evidence, err := (&Server{store: stateStore}).buildManagedAppRuntimeEvidence(app, managed, true, managedAppKubeSnapshot{
 		namespaces:  map[string]struct{}{namespace: {}},
@@ -866,7 +856,7 @@ func TestManagedAppRuntimeEvidenceRejectsUnobservedDeploymentGeneration(t *testi
 		ObservedGeneration: 3,
 	}
 	var deployment kubeDeploymentRuntimeEvidence
-	if err := decodeKubeObject(map[string]any{
+	testkit.NoErr(t, decodeKubeObject(map[string]any{
 		"metadata": map[string]any{
 			"namespace":  runtime.NamespaceForTenant(app.TenantID),
 			"name":       runtime.RuntimeAppResourceName(app),
@@ -877,9 +867,7 @@ func TestManagedAppRuntimeEvidenceRejectsUnobservedDeploymentGeneration(t *testi
 			"template": map[string]any{"spec": map[string]any{"containers": []map[string]any{{"name": app.Name, "image": app.Spec.Image}}}},
 		},
 		"status": map[string]any{"readyReplicas": 1, "availableReplicas": 1, "observedGeneration": 8},
-	}, &deployment); err != nil {
-		t.Fatalf("decode deployment: %v", err)
-	}
+	}, &deployment), "decode deployment")
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	evidence, err := (&Server{store: stateStore}).buildManagedAppRuntimeEvidence(app, managed, true, managedAppKubeSnapshot{
 		namespaces:  map[string]struct{}{namespace: {}},
@@ -1278,9 +1266,7 @@ func TestLoadConsoleAppsUsesManagedAppOverlay(t *testing.T) {
 		TenantID: tenant.ID,
 	}, true, false)
 	mustNoErr(t, err)
-	if len(apps) != 1 {
-		t.Fatalf("expected one console app, got %d", len(apps))
-	}
+	testkit.Requiref(t, len(apps) == 1, "expected one console app, got %d", len(apps))
 	if apps[0].Status.Phase != "failed" {
 		t.Fatalf("expected failed phase from managed app overlay, got %q", apps[0].Status.Phase)
 	}
@@ -1672,9 +1658,7 @@ func TestOverlayManagedAppStatusCachedCoalescesBackgroundListRefresh(t *testing.
 	}
 
 	updated := apiServer.overlayManagedAppStatusesCached(apps)
-	if len(updated) != len(apps) {
-		t.Fatalf("expected %d apps, got %d", len(apps), len(updated))
-	}
+	testkit.Requiref(t, len(updated) == len(apps), "expected %d apps, got %d", len(apps), len(updated))
 	for i, app := range updated {
 		testkit.Requiref(t, app.Status.Phase == "deployed", "expected app %d phase deployed from managed status, got %q", i, app.Status.Phase)
 		testkit.Requiref(t, app.Status.LastMessage == "ready "+apps[i].ID, "expected app %d cached message, got %q", i, app.Status.LastMessage)
@@ -1842,7 +1826,7 @@ func TestOverlayManagedAppStatusesForEdgeRoutesRejectsEvidenceFromPreviousAppRev
 		ObservedGeneration: 2,
 	}
 	var deployment kubeDeploymentRuntimeEvidence
-	if err := decodeKubeObject(map[string]any{
+	testkit.NoErr(t, decodeKubeObject(map[string]any{
 		"metadata": map[string]any{
 			"namespace":  runtime.NamespaceForTenant(current.TenantID),
 			"name":       runtime.RuntimeAppResourceName(current),
@@ -1855,9 +1839,7 @@ func TestOverlayManagedAppStatusesForEdgeRoutesRejectsEvidenceFromPreviousAppRev
 		"status": map[string]any{
 			"updatedReplicas": 1, "readyReplicas": 1, "availableReplicas": 1, "observedGeneration": 2,
 		},
-	}, &deployment); err != nil {
-		t.Fatalf("decode deployment: %v", err)
-	}
+	}, &deployment), "decode deployment")
 	namespace := runtime.NamespaceForTenant(current.TenantID)
 	serviceKey := kubeNamespacedKey(namespace, runtime.RuntimeAppServiceName(current))
 	snapshot := managedAppKubeSnapshot{
@@ -1898,9 +1880,7 @@ func TestOverlayManagedAppStatusesForEdgeRoutesRejectsEvidenceFromPreviousAppRev
 	if updated.ObservedStatus == nil || updated.ObservedStatus.Phase != "unknown" || updated.ObservedStatus.Fresh {
 		t.Fatalf("previous-revision evidence must become unknown while it refreshes: %+v", updated.ObservedStatus)
 	}
-	if len(updated.ObservedStatus.InvariantViolations) != 0 || slices.Contains(updated.ObservedStatus.InvariantViolations, "image_missing") || !strings.Contains(updated.ObservedStatus.Message, "different app revision") {
-		t.Fatalf("previous-revision contradictions leaked into the current app: %+v", updated.ObservedStatus)
-	}
+	testkit.Requiref(t, !(len(updated.ObservedStatus.InvariantViolations) != 0 || slices.Contains(updated.ObservedStatus.InvariantViolations, "image_missing") || !strings.Contains(updated.ObservedStatus.Message, "different app revision")), "previous-revision contradictions leaked into the current app: %+v", updated.ObservedStatus)
 	if status, reason := edgeRouteStatus(updated, model.DefaultManagedRuntimeID, true); status != model.EdgeRouteStatusActive || !strings.Contains(reason, "last-known-good") {
 		t.Fatalf("revision refresh must preserve the serving route, got status=%q reason=%q", status, reason)
 	}
@@ -1919,9 +1899,7 @@ func TestOverlayManagedAppStatusesForEdgeRoutesRejectsEvidenceFromPreviousAppRev
 	if updated.ObservedStatus == nil || updated.ObservedStatus.Phase != "deployed" || !updated.ObservedStatus.Fresh {
 		t.Fatalf("current-revision evidence should restore a fresh deployed projection: %+v", updated.ObservedStatus)
 	}
-	if len(updated.ObservedStatus.InvariantViolations) != 0 || slices.Contains(updated.ObservedStatus.InvariantViolations, "image_missing") {
-		t.Fatalf("refreshed current-revision evidence retained a rollout image invariant: %+v", updated.ObservedStatus)
-	}
+	testkit.Requiref(t, !(len(updated.ObservedStatus.InvariantViolations) != 0 || slices.Contains(updated.ObservedStatus.InvariantViolations, "image_missing")), "refreshed current-revision evidence retained a rollout image invariant: %+v", updated.ObservedStatus)
 	if status, reason := edgeRouteStatus(updated, model.DefaultManagedRuntimeID, true); status != model.EdgeRouteStatusActive || reason != "" {
 		t.Fatalf("refreshed current revision must publish a clean route, got status=%q reason=%q", status, reason)
 	}

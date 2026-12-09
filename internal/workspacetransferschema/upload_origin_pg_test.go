@@ -103,7 +103,5 @@ func TestWorkspaceUploadOriginInstallAndFence(t *testing.T) {
 		t.Fatalf("orphaned origin records: %d, %v", remaining, err)
 	}
 	exec(`GRANT USAGE ON SCHEMA fugue_workspace_upload_origin TO PUBLIC`)
-	if err := workspacetransferschema.Install(ctx, dsn); err == nil {
-		t.Fatal("installer accepted a widened origin schema ACL")
-	}
+	testkit.Require(t, workspacetransferschema.Install(ctx, dsn) != nil, "installer accepted a widened origin schema ACL")
 }

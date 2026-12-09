@@ -21,9 +21,7 @@ func TestMigrationScannerNeverReportsArgumentsOrCredentialFiles(t *testing.T) {
 	result, err := scanCommandMigrations([]string{dir})
 	mustNoErr(t, err)
 	raw, _ := json.Marshal(result)
-	if len(result.Findings) != 2 || !result.Findings[1].ReviewRequired {
-		t.Fatal(string(raw))
-	}
+	testkit.Require(t, !(len(result.Findings) != 2 || !result.Findings[1].ReviewRequired), string(raw))
 	for _, secret := range []string{"synthetic-secret-arg", "private-app", "current-app", "private-env-value"} {
 		testkit.Requiref(t, !strings.Contains(string(raw), secret), "scanner disclosed %s", secret)
 	}
@@ -39,9 +37,7 @@ func TestRemovedCommandsAndFlagsDoNotMakeHTTPRequests(t *testing.T) {
 		err := runWithStreams(args, &out, &stderr)
 		testkit.Checkf(t, ExitCodeForError(err) == 2, "%s: %v", path, err)
 		var object map[string]any
-		if json.Unmarshal(out.Bytes(), &object) != nil {
-			t.Error(out.String())
-		}
+		testkit.Check(t, json.Unmarshal(out.Bytes(), &object) == nil, out.String())
 		testkit.Require(t, !strings.Contains(out.String(), "synthetic-secret"), "error disclosed credential")
 	}
 }

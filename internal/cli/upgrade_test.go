@@ -135,9 +135,7 @@ func TestRunUpgradeReplacesCurrentBinary(t *testing.T) {
 
 	installed, err := os.ReadFile(executablePath)
 	mustNoErr(t, err)
-	if string(installed) != "new-binary" {
-		t.Fatalf("expected upgraded executable contents, got %q", string(installed))
-	}
+	testkit.Requiref(t, string(installed) == "new-binary", "expected upgraded executable contents, got %q", string(installed))
 
 	out := stdout.String()
 	for _, want := range []string{

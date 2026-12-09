@@ -92,9 +92,7 @@ func TestAgentPollFailureWritesRuntimeAutonomyWAL(t *testing.T) {
 		ApplyWithKubectl: false,
 	}, log.New(io.Discard, "", 0))
 
-	if err := service.pollAndProcess(context.Background()); err == nil {
-		t.Fatal("expected poll failure")
-	}
+	testkit.Require(t, service.pollAndProcess(context.Background()) != nil, "expected poll failure")
 	records, err := localwal.ReadAll(walPath)
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(len(records) != 1 || records[0].Component != "runtime-agent" || records[0].Action != "control_plane_poll_failed"), "unexpected wal records: %+v", records)
@@ -181,17 +179,13 @@ func TestAgentCompletionOutboxReplaysAfterControlPlaneRecovery(t *testing.T) {
 	testkit.Requiref(t, pending == 1, "expected one pending completion, got %d", pending)
 	cellStoreData, err := os.ReadFile(filepath.Join(tempDir, "cell-store.json"))
 	mustNoErr(t, err)
-	if strings.Contains(string(cellStoreData), "nginx:1.27") || strings.Contains(string(cellStoreData), "desired_spec") {
-		t.Fatalf("cell store persisted raw desired task payload: %s", string(cellStoreData))
-	}
+	testkit.Requiref(t, !(strings.Contains(string(cellStoreData), "nginx:1.27") || strings.Contains(string(cellStoreData), "desired_spec")), "cell store persisted raw desired task payload: %s", string(cellStoreData))
 
 	mustNoErr(t, service.pollAndProcess(context.Background()))
 	testkit.Requiref(t, completeCalls == 1, "expected pending completion to avoid duplicate local apply before backoff, got %d calls", completeCalls)
 
 	cellStore.mu.Lock()
-	if len(cellStore.state.Outbox) != 1 {
-		t.Fatalf("expected one outbox event, got %d", len(cellStore.state.Outbox))
-	}
+	testkit.Requiref(t, len(cellStore.state.Outbox) == 1, "expected one outbox event, got %d", len(cellStore.state.Outbox))
 	cellStore.state.Outbox[0].NextAttemptAt = time.Now().UTC().Add(-time.Second)
 	cellStore.mu.Unlock()
 
@@ -275,9 +269,7 @@ func TestAgentCellSnapshotCachesMeshAndRoutes(t *testing.T) {
 	snapshot, err := service.RefreshCellSnapshot(context.Background())
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(snapshot.Mesh.Provider != "tailscale" || snapshot.Mesh.IP != "100.64.0.10"), "expected tailscale mesh snapshot, got %+v", snapshot.Mesh)
-	if len(snapshot.Peers) != 1 || snapshot.Peers[0].IP != "100.64.0.11" {
-		t.Fatalf("expected one mesh peer, got %+v", snapshot.Peers)
-	}
+	testkit.Requiref(t, !(len(snapshot.Peers) != 1 || snapshot.Peers[0].IP != "100.64.0.11"), "expected one mesh peer, got %+v", snapshot.Peers)
 	testkit.Requiref(t, snapshot.RouteCount == 1, "expected one cached route, got %d", snapshot.RouteCount)
 	routes, err := cellStore.ListRoutes()
 	mustNoErr(t, err)
@@ -353,21 +345,15 @@ func TestCellHTTPHandlerExposesSystemState(t *testing.T) {
 	request.RemoteAddr = "127.0.0.1:10000"
 	recorder := httptest.NewRecorder()
 	service.cellHTTPHandler().ServeHTTP(recorder, request)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d: %s", recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, recorder.Code == http.StatusOK, "expected status 200, got %d: %s", recorder.Code, recorder.Body.String())
 	var payload struct {
 		Snapshot CellSnapshot `json:"snapshot"`
 		Routes   []CellRoute  `json:"routes"`
 	}
 	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &payload))
 	testkit.Requiref(t, payload.Snapshot.Mesh.IP == "100.64.0.10", "expected mesh ip in snapshot, got %+v", payload.Snapshot.Mesh)
-	if len(payload.Routes) != 1 || payload.Routes[0].Hostname != "demo.apps.example.com" {
-		t.Fatalf("expected cached route, got %+v", payload.Routes)
-	}
-	if strings.Contains(recorder.Body.String(), "desired_tasks") {
-		t.Fatalf("cell bundle leaked desired task state: %s", recorder.Body.String())
-	}
+	testkit.Requiref(t, !(len(payload.Routes) != 1 || payload.Routes[0].Hostname != "demo.apps.example.com"), "expected cached route, got %+v", payload.Routes)
+	testkit.Requiref(t, !strings.Contains(recorder.Body.String(), "desired_tasks"), "cell bundle leaked desired task state: %s", recorder.Body.String())
 }
 
 func TestRefreshCellPeersStoresPeerSnapshot(t *testing.T) {
@@ -378,7 +364,7 @@ func TestRefreshCellPeersStoresPeerSnapshot(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		if err := json.NewEncoder(w).Encode(CellSnapshot{
+		testkit.NoErr(t, json.NewEncoder(w).Encode(CellSnapshot{
 			RuntimeID:   "runtime_peer",
 			RuntimeName: "worker-2",
 			Endpoint:    "100.64.0.11",
@@ -389,9 +375,7 @@ func TestRefreshCellPeersStoresPeerSnapshot(t *testing.T) {
 				DiscoverySource: "tailscale",
 			},
 			ObservedAt: time.Now().UTC(),
-		}); err != nil {
-			t.Fatalf("encode peer snapshot: %v", err)
-		}
+		}), "encode peer snapshot")
 	}))
 	defer peerServer.Close()
 

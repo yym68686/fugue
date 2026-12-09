@@ -110,9 +110,7 @@ func TestMutationMountRefusesTraversalAliasedWritesAndStaleTargets(t *testing.T)
 		t.Fatalf("substituted payload was not denied: %v", err)
 	}
 	got, err := os.ReadFile(outside)
-	if err != nil || string(got) != "keep" {
-		t.Fatal("a non-workspace inode changed", string(got), err)
-	}
+	testkit.Require(t, !(err != nil || string(got) != "keep"), "a non-workspace inode changed", string(got), err)
 }
 
 func TestMutationMountMkdirAndNonrecursiveRemove(t *testing.T) {

@@ -21,9 +21,7 @@ func TestValidateRouteBehaviorBindsCacheAndRequestPolicies(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			bad := route
 			mutate(&bad, &policies)
-			if err := ValidateRouteBehavior([]RouteIntent{bad}, policies); err == nil {
-				t.Fatal("invalid cache binding accepted")
-			}
+			testkit.Require(t, ValidateRouteBehavior([]RouteIntent{bad}, policies) != nil, "invalid cache binding accepted")
 		})
 	}
 	disabled := []model.CachePolicy{{ID: "off", Kind: model.CachePolicyKindDisabled}}
@@ -35,9 +33,7 @@ func TestValidateRouteBehaviorBindsCacheAndRequestPolicies(t *testing.T) {
 	mustNoErr(t, ValidateRouteBehavior([]RouteIntent{withBody}, nil))
 	badBody := withBody
 	badBody.RequestBodyPolicies = []model.EdgeRequestBodyPolicy{{Name: "upload", Methods: []string{"POST"}, Paths: []string{"/upload"}, MaxBytes: 1024, TimeoutSeconds: 10, MaxConcurrent: 2}}
-	if err := ValidateRouteBehavior([]RouteIntent{badBody}, nil); err == nil {
-		t.Fatal("non-canonical request policy accepted")
-	}
+	testkit.Require(t, ValidateRouteBehavior([]RouteIntent{badBody}, nil) != nil, "non-canonical request policy accepted")
 }
 
 func TestCachePoliciesAreSortedWithoutChangingRuleOrder(t *testing.T) {

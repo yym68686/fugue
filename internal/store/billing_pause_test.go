@@ -92,9 +92,7 @@ func TestBillingPausePostgresManualResume(t *testing.T) {
 		t.Fatalf("failed observation recorded shutdown: %v", err)
 	}
 	if ok, err := s.RunBillingPause(ctx, tenant.ID, app.ID, func(ev *BillingPauseEvidence) (bool, error) {
-		if len(ev.Nodes) != 1 || ev.Nodes[0] != "node" {
-			t.Fatalf("shutdown lost node evidence: %v", ev.Nodes)
-		}
+		testkit.Requiref(t, !(len(ev.Nodes) != 1 || ev.Nodes[0] != "node"), "shutdown lost node evidence: %v", ev.Nodes)
 		return true, nil
 	}); err != nil || !ok {
 		t.Fatalf("observe pause: %v %v", ok, err)
@@ -125,9 +123,7 @@ func TestBillingPausePostgresManualResume(t *testing.T) {
 		t.Fatalf("stale preview paused a funded app: %v %v", ok, err)
 	}
 	result, err := s.GetApp(app.ID)
-	if err != nil || result.Spec.Replicas != 1 || result.Spec.Image != app.Spec.Image {
-		t.Fatalf("stored intent changed: %+v %v", result.Spec, err)
-	}
+	testkit.Requiref(t, !(err != nil || result.Spec.Replicas != 1 || result.Spec.Image != app.Spec.Image), "stored intent changed: %+v %v", result.Spec, err)
 }
 
 func TestBillingPauseSnapshotIncludesManagedPostgres(t *testing.T) {

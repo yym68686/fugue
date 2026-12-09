@@ -64,9 +64,7 @@ func TestDNSClientMigrationRejectsUnresolvedConflictingOrInvalidDeclarations(t *
 	}
 	result := platformIntentProjectionResponse{Intent: platformconfig.PlatformIntent{Generation: "intent", DNSConsumers: []platformconfig.DNSConsumerIntent{{NodeID: "dns-a", EdgeGroupID: "group-a"}}}, Policy: platformconfig.PolicySnapshot{Generation: "old"}}
 	before, _ := json.Marshal(result)
-	if err := projectDNSClientPolicies(&result, nil); err == nil {
-		t.Fatal("missing consumer mapping accepted")
-	}
+	testkit.Require(t, projectDNSClientPolicies(&result, nil) != nil, "missing consumer mapping accepted")
 	after, _ := json.Marshal(result)
 	testkit.Require(t, string(before) == string(after), "failed capture partially changed configuration")
 }

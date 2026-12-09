@@ -326,9 +326,7 @@ func TestAutomationCommandsRejectUnsafeOrAmbiguousMutations(t *testing.T) {
 		test := test
 		t.Run(test.name, func(t *testing.T) {
 			_, err := runAutomationCommand(server.URL, test.args...)
-			if err == nil || !strings.Contains(err.Error(), test.want) {
-				t.Fatalf("expected error containing %q, got %v", test.want, err)
-			}
+			testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), test.want)), "expected error containing %q, got %v", test.want, err)
 		})
 	}
 	if got := requests.Load(); got != 2 {

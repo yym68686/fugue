@@ -173,9 +173,7 @@ func TestContinuityDoesNotRequireReadyEndpointForStoppedApp(t *testing.T) {
 		})
 		statuses, err := server.buildRuntimeContinuityStatuses()
 		mustNoErr(t, err)
-		if len(statuses) != 1 {
-			t.Fatalf("expected one status, got %d", len(statuses))
-		}
+		testkit.Requiref(t, len(statuses) == 1, "expected one status, got %d", len(statuses))
 		hasEndpointBlocker := strings.Contains(strings.Join(statuses[0].Blockers, ";"), "endpoint not ready")
 		if hasEndpointBlocker != (desired > 0) {
 			t.Fatalf("desired=%d endpoint availability classification: %+v", desired, statuses[0])

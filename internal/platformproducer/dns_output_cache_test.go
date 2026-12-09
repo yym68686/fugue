@@ -3,6 +3,7 @@ package platformproducer
 import (
 	"crypto/sha256"
 	"fmt"
+	"fugue/internal/testkit"
 	"sync"
 	"testing"
 )
@@ -24,7 +25,5 @@ func TestDNSOutputValidationCacheBoundedAndConcurrent(t *testing.T) {
 	wg.Wait()
 	cache.Lock()
 	defer cache.Unlock()
-	if len(cache.keys) != 64 {
-		t.Fatal("unbounded validation fingerprints", len(cache.keys))
-	}
+	testkit.Require(t, len(cache.keys) == 64, "unbounded validation fingerprints", len(cache.keys))
 }

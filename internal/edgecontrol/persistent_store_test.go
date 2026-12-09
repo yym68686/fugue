@@ -184,9 +184,7 @@ func TestPersistentGroupStoreCompactsLargeRecoveryWindowBelowDurableLimit(t *tes
 	mustNoErr(t, compactPersistentGroupStateForSize(&state))
 	encoded, err := json.Marshal(state)
 	mustNoErr(t, err)
-	if len(encoded) > targetPersistentGroupStateBytes {
-		t.Fatalf("compacted state bytes=%d target=%d", len(encoded), targetPersistentGroupStateBytes)
-	}
+	testkit.Requiref(t, len(encoded) <= targetPersistentGroupStateBytes, "compacted state bytes=%d target=%d", len(encoded), targetPersistentGroupStateBytes)
 	retained := 0
 	for _, entry := range state.Ledger {
 		if entry.Bundle != nil {
@@ -500,9 +498,7 @@ func TestPersistentGroupStoreCacheObservesOtherWriterAndDoesNotLeakFailedMutatio
 	next.Generation = "other-writer"
 	mustNoErr(t, other.StoreGroupInventoryCAS(ctx, group, before.Inventory.Sequence, next))
 	observed, err := store.ReadGroupInventory(ctx, group)
-	if err != nil || observed.Generation != next.Generation || observed.Sequence != next.Sequence {
-		t.Fatalf("cached read missed other writer: generation=%s sequence=%d err=%v", observed.Generation, observed.Sequence, err)
-	}
+	testkit.Requiref(t, !(err != nil || observed.Generation != next.Generation || observed.Sequence != next.Sequence), "cached read missed other writer: generation=%s sequence=%d err=%v", observed.Generation, observed.Sequence, err)
 	// Returned slices must also be isolated from the validated cache.
 	observed.Instances[0].InstanceUID = "caller-mutation"
 	again, err := store.ReadGroupInventory(ctx, group)
@@ -588,9 +584,7 @@ func TestPersistentGroupCacheFingerprintReadsSameSizeMutation(t *testing.T) {
 	}
 	testkit.NoErr(t, os.WriteFile(path, raw, 0600))
 	testkit.NoErr(t, os.Chtimes(path, before.ModTime(), before.ModTime()))
-	if err = store.withGroupState(ctx, group, false, func(*persistentGroupState) error { return nil }); err == nil {
-		t.Fatal("same-size durable corruption bypassed validation")
-	}
+	testkit.Require(t, store.withGroupState(ctx, group, false, func(*persistentGroupState) error { return nil }) != nil, "same-size durable corruption bypassed validation")
 }
 
 func BenchmarkPersistentGroupReadFingerprint(b *testing.B) {

@@ -53,9 +53,7 @@ func TestWorkspaceRetireCLIPreviewsBeforeConfirmation(t *testing.T) {
 				t.Fatal(err, stderr.String())
 			}
 			testkit.Require(t, executed == (mode == "confirm"), "unexpected execution", executed)
-			if mode == "preview" && !strings.Contains(out.String(), "estimated_unique_bytes") {
-				t.Fatal(out.String())
-			}
+			testkit.Require(t, !(mode == "preview" && !strings.Contains(out.String(), "estimated_unique_bytes")), out.String())
 		})
 	}
 }

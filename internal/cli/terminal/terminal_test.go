@@ -143,9 +143,7 @@ func TestSessionRestoresOnSuccessAndPanic(t *testing.T) {
 	})
 	testkit.NoErrf(t, err, "run session: %v", err)
 	for _, want := range []string{escapeAltScreenEnter, escapeCursorHide, escapeBracketedPasteOn, escapeBracketedPasteOff, escapeCursorShow, escapeAltScreenExit} {
-		if !strings.Contains(out.String(), want) {
-			t.Fatalf("expected session output to contain %q, got %q", want, out.String())
-		}
+		testkit.Requiref(t, strings.Contains(out.String(), want), "expected session output to contain %q, got %q", want, out.String())
 	}
 	testkit.Requiref(t, !(!controller.enabled || !controller.restored), "expected raw mode controller to enable and restore, got %+v", controller)
 
@@ -161,9 +159,7 @@ func TestSessionRestoresOnSuccessAndPanic(t *testing.T) {
 	})
 	var panicErr PanicError
 	testkit.Requiref(t, errors.As(err, &panicErr), "expected panic error, got %v", err)
-	if !strings.Contains(out.String(), escapeAltScreenExit) || !controller.restored {
-		t.Fatalf("expected panic path to restore terminal, output=%q controller=%+v", out.String(), controller)
-	}
+	testkit.Requiref(t, !(!strings.Contains(out.String(), escapeAltScreenExit) || !controller.restored), "expected panic path to restore terminal, output=%q controller=%+v", out.String(), controller)
 }
 
 func TestSessionRestoresOnCanceledAndFatalErrors(t *testing.T) {
@@ -194,9 +190,7 @@ func TestSessionRestoresOnCanceledAndFatalErrors(t *testing.T) {
 			})
 			testkit.Requiref(t, errors.Is(err, tc.err), "expected %v, got %v", tc.err, err)
 			for _, want := range []string{escapeBracketedPasteOff, escapeCursorShow, escapeAltScreenExit} {
-				if !strings.Contains(out.String(), want) {
-					t.Fatalf("expected restore output to contain %q, got %q", want, out.String())
-				}
+				testkit.Requiref(t, strings.Contains(out.String(), want), "expected restore output to contain %q, got %q", want, out.String())
 			}
 			if !controller.restored {
 				t.Fatalf("expected raw mode restore for %s", tc.name)

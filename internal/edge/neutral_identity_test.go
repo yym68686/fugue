@@ -62,9 +62,7 @@ func TestFencedCellWorkerNeverNeedsOrUsesLegacyCoreIdentity(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := newService()
 			mutate(s)
-			if err := s.validateConfig(); err == nil {
-				t.Fatal("incomplete independent identity accepted")
-			}
+			testkit.Require(t, s.validateConfig() != nil, "incomplete independent identity accepted")
 		})
 	}
 }

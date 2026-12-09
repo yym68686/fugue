@@ -66,9 +66,7 @@ func TestRunAppEdgeRouteDecisionsUsesDomainTimeQuery(t *testing.T) {
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
 	for _, want := range []string{"domain=fugue.pro", "decisions=1", "missing_links=0"} {
-		if !strings.Contains(stdout.String(), want) {
-			t.Fatalf("output missing %q: %s", want, stdout.String())
-		}
+		testkit.Requiref(t, strings.Contains(stdout.String(), want), "output missing %q: %s", want, stdout.String())
 	}
 }
 
@@ -177,9 +175,7 @@ func TestRunAppLogsQueryKeepsBusinessTableCompatibility(t *testing.T) {
 		"--since", "1h",
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
-	if !strings.Contains(stdout.String(), "500") {
-		t.Fatalf("expected business table query output, got %q", stdout.String())
-	}
+	testkit.Requiref(t, strings.Contains(stdout.String(), "500"), "expected business table query output, got %q", stdout.String())
 }
 
 func TestRunAppRequestsAndTracesUseObservabilityEndpoints(t *testing.T) {
@@ -288,9 +284,7 @@ func TestRunAppRequestsFollowUsesObservabilityStream(t *testing.T) {
 	for _, want := range []string{"TIMESTAMP\tSTATUS_CODE\tDURATION_MS\tSUMMARY_STAGE", "2026-04-20T00:00:01Z\t503\t1200\tretry"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected output to contain %q, got %q", want, out)
 	}
-	if !strings.Contains(stderr.String(), "observability_status=available") {
-		t.Fatalf("expected status on stderr, got %q", stderr.String())
-	}
+	testkit.Requiref(t, strings.Contains(stderr.String(), "observability_status=available"), "expected status on stderr, got %q", stderr.String())
 }
 
 func TestRunAppDiagnoseWindowUsesObservabilityEndpoint(t *testing.T) {

@@ -136,9 +136,7 @@ func TestPhysicalBarmanDisablePreservesHistoryAndUnrelatedSettings(t *testing.T)
 	}
 	writes := len(f.writes)
 	state, err = disablePhysicalBarman(context.Background(), f.kube, opts, false)
-	if err != nil || !state.Completed || len(f.writes) != writes {
-		t.Fatalf("disable is not idempotent: %+v %v %v", state, err, f.writes)
-	}
+	testkit.Requiref(t, !(err != nil || !state.Completed || len(f.writes) != writes), "disable is not idempotent: %+v %v %v", state, err, f.writes)
 }
 
 func TestPhysicalBarmanDisableDrainsRunningBackupAndCanResume(t *testing.T) {

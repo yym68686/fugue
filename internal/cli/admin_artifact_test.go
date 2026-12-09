@@ -160,9 +160,7 @@ func TestAdminArtifactReleaseRejectsInvalidBreakGlassLocally(t *testing.T) {
 			var stdout bytes.Buffer
 			var stderr bytes.Buffer
 			err := runWithStreams(args, &stdout, &stderr)
-			if err == nil || !strings.Contains(err.Error(), test.want) {
-				t.Fatalf("expected local error containing %q, got %v", test.want, err)
-			}
+			testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), test.want)), "expected local error containing %q, got %v", test.want, err)
 		})
 	}
 	if requests.Load() != 0 {

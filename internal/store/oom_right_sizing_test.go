@@ -74,9 +74,7 @@ func TestPGOOMRightSizingWritePortKeepsTenantAndEventFence(t *testing.T) {
 	}
 	testkit.Requiref(t, !(created != 1 || conflicts != 1), "created=%d conflicts=%d, want one of each", created, conflicts)
 	ops, err := s.ListOperationsByApp(tenant.ID, false, app.ID)
-	if err != nil || len(ops) != 1 {
-		t.Fatalf("expected exactly one persisted operation, got %d: %v", len(ops), err)
-	}
+	testkit.Requiref(t, !(err != nil || len(ops) != 1), "expected exactly one persisted operation, got %d: %v", len(ops), err)
 	if op := ops[0]; op.Type != model.OperationTypeDeploy || op.RequestedByType != model.ActorTypeSystem || op.RequestedByID != id {
 		t.Fatalf("specialized write stored wrong type or actor: %s %s %s", op.Type, op.RequestedByType, op.RequestedByID)
 	}

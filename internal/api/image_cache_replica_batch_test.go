@@ -118,9 +118,7 @@ func TestImageCacheReplicaProtectionPropagatesReadErrors(t *testing.T) {
 	images := []model.Image{{ID: "image", LifecycleState: model.ImageLifecycleAvailable}}
 	for _, run := range []func(*imageCacheProtectedSet, []model.Image) error{server.populateImageCacheReplicaCandidateRefs, server.populateImageCacheMinimumReplicaRefs} {
 		protected := newReplicaProtectionSet()
-		if err := run(&protected, images); err == nil {
-			t.Fatal("read failure became an empty, unprotected replica set")
-		}
+		testkit.Require(t, run(&protected, images) != nil, "read failure became an empty, unprotected replica set")
 		mustNoErr(t, run(&protected, nil))
 	}
 }

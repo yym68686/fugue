@@ -58,9 +58,7 @@ func TestImportedCustomDomainTLSChangesCaddyLoadAndPrefersValidatedMaterial(t *t
 		t.Fatalf("install validated material: %t %v", installed, err)
 	}
 	got, err := s.readLocalCaddyTLSCertificate(host)
-	if err != nil || got.IssuerStorage != tlscertificate.ImportedIssuerStorage || got.CertificatePEM != certPEM {
-		t.Fatalf("read import: issuer=%s err=%v", got.IssuerStorage, err)
-	}
+	testkit.Requiref(t, !(err != nil || got.IssuerStorage != tlscertificate.ImportedIssuerStorage || got.CertificatePEM != certPEM), "read import: issuer=%s err=%v", got.IssuerStorage, err)
 	after, err := s.caddyConfigSignature(bundle)
 	testkit.Requiref(t, !(err != nil || after == before), "import did not alter Caddy configuration signature: %v", err)
 	configBody, _, err := s.buildCaddyConfig(bundle)

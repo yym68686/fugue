@@ -279,9 +279,7 @@ func TestIdleRetirementRunsBeforeUnreadyCanonicalReconciliation(t *testing.T) {
 	defer cancel()
 	_ = s.reconcileManagedAppObject(ctx, client, managed)
 	got, err := s.Store.GetAppRelease(app.TenantID, true, failed.ID)
-	if err != nil || got.Status != model.AppReleaseStatusRetired || f.deleteCalls != 2 || f.proxyCalls < 4 {
-		t.Fatalf("unready canonical starved guarded retirement: status=%s deletes=%d observations=%d err=%v", got.Status, f.deleteCalls, f.proxyCalls, err)
-	}
+	testkit.Requiref(t, !(err != nil || got.Status != model.AppReleaseStatusRetired || f.deleteCalls != 2 || f.proxyCalls < 4), "unready canonical starved guarded retirement: status=%s deletes=%d observations=%d err=%v", got.Status, f.deleteCalls, f.proxyCalls, err)
 }
 
 func TestBoundRevisionRetiresAfterCanonicalAlignmentAndRetriesFailedDeletion(t *testing.T) {
@@ -294,9 +292,7 @@ func TestBoundRevisionRetiresAfterCanonicalAlignmentAndRetriesFailedDeletion(t *
 	f.failDelete = true
 	testkit.NoErr(t, s.retryDrainingAppReleaseRetirement(context.Background(), app))
 	retired, err := s.Store.GetAppRelease(app.TenantID, false, old.ID)
-	if err != nil || retired.Status != model.AppReleaseStatusRetired {
-		t.Fatal("bound workload did not retire", err, retired.Status)
-	}
+	testkit.Require(t, !(err != nil || retired.Status != model.AppReleaseStatusRetired), "bound workload did not retire", err, retired.Status)
 	testkit.Requiref(t, f.deleteCalls == 1, "unexpected first cleanup %d", f.deleteCalls)
 	protected := map[string]map[string]struct{}{}
 	testkit.NoErr(t, s.preserveActiveAppReleaseResources(app, protected))
@@ -359,9 +355,7 @@ func TestBoundRetirementRetainsResourcesWhenPostDrainStateChanges(t *testing.T) 
 			state := &safeRolloutState{Enabled: true, StableAlignmentAllowed: true, CandidateApp: app, Candidate: stable, StableRelease: old}
 			s.finalizeSafeZeroDowntimePreviousRetire(ctx, op, state)
 			kept, err := s.Store.GetAppRelease(app.TenantID, false, old.ID)
-			if err != nil || kept.Status != model.AppReleaseStatusDraining || f.deleteCalls != 0 {
-				t.Fatal("post-drain change authorized deletion", change, err, kept.Status, f.deleteCalls)
-			}
+			testkit.Require(t, !(err != nil || kept.Status != model.AppReleaseStatusDraining || f.deleteCalls != 0), "post-drain change authorized deletion", change, err, kept.Status, f.deleteCalls)
 		})
 	}
 }
@@ -381,9 +375,7 @@ func TestRetirementRetainsRevisionSelectedByCanonicalService(t *testing.T) {
 	s.safeRolloutDrainMetricsQuerier = kubeSafeRolloutDrainObserver{service: s}
 	s.finalizeSafeZeroDowntimePreviousRetire(context.Background(), op, &safeRolloutState{Enabled: true, StableAlignmentAllowed: true, CandidateApp: app, Candidate: stable, StableRelease: old})
 	kept, err := s.Store.GetAppRelease(app.TenantID, false, old.ID)
-	if err != nil || kept.Status != model.AppReleaseStatusDraining || f.deleteCalls != 0 {
-		t.Fatal("canonical target retired before Service handoff", err, kept.Status, f.deleteCalls)
-	}
+	testkit.Require(t, !(err != nil || kept.Status != model.AppReleaseStatusDraining || f.deleteCalls != 0), "canonical target retired before Service handoff", err, kept.Status, f.deleteCalls)
 	old.Role, old.Status = model.AppReleaseRoleRetired, model.AppReleaseStatusRetired
 	if err := s.cleanupSafeRolloutRetiredResources(context.Background(), app, old); err == nil || f.deleteCalls != 0 {
 		t.Fatal("cleanup ignored a canonical Service reference", err)
@@ -416,9 +408,7 @@ func TestBoundCleanupRejectsReplacementOrChangedIdentity(t *testing.T) {
 			case "not_retired":
 				r.Status = model.AppReleaseStatusServing
 			}
-			if err := s.cleanupSafeRolloutRetiredResources(context.Background(), app, r); err == nil {
-				t.Fatal("unsafe cleanup accepted")
-			}
+			testkit.Require(t, s.cleanupSafeRolloutRetiredResources(context.Background(), app, r) != nil, "unsafe cleanup accepted")
 			want := 0
 			if change == "conflict" {
 				want = 1

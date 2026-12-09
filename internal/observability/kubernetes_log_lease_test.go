@@ -30,19 +30,15 @@ func TestLogLeaseRenewalIndependentOfTwoMinutePoll(t *testing.T) {
 		go func() { defer close(done); c.run() }()
 		synctest.Wait()
 		initial, err := api.Get(ctx, "cursor", metav1.GetOptions{})
-		if err != nil || p.sourceCheckpoint.State != "draining" {
-			t.Fatal("drain did not acquire authority", err, p.sourceCheckpoint.State)
-		}
+		testkit.Require(t, !(err != nil || p.sourceCheckpoint.State != "draining"), "drain did not acquire authority", err, p.sourceCheckpoint.State)
 		firstCycle := p.sourceCheckpoint.ObservedAt
 		time.Sleep(95 * time.Second)
 		synctest.Wait()
 		live, err := api.Get(ctx, "cursor", metav1.GetOptions{})
-		if err != nil || !reflect.DeepEqual(initial.Annotations, live.Annotations) ||
+		testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(initial.Annotations, live.Annotations) ||
 			!reflect.DeepEqual(initial.Spec.HolderIdentity, live.Spec.HolderIdentity) ||
 			!live.Spec.RenewTime.Time.Equal(initial.Spec.RenewTime.Add(90*time.Second)) ||
-			api.revision != 4 || !p.sourceCheckpoint.LastSavedAt.IsZero() || !p.sourceCheckpoint.ObservedAt.Equal(firstCycle) {
-			t.Fatalf("heartbeat did not renew just ownership: writes=%d observation=%+v err=%v", api.revision, p.sourceCheckpoint, err)
-		}
+			api.revision != 4 || !p.sourceCheckpoint.LastSavedAt.IsZero() || !p.sourceCheckpoint.ObservedAt.Equal(firstCycle)), "heartbeat did not renew just ownership: writes=%d observation=%+v err=%v", api.revision, p.sourceCheckpoint, err)
 		if _, acquired, err := checkpointStore(t, api).acquire(ctx, time.Now()); err != nil || acquired {
 			t.Fatal("standby took over between the incumbent's collection cycles", acquired, err)
 		}

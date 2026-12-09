@@ -251,9 +251,7 @@ func TestRouteIntentClientRequiresExplicitCAAndServerName(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			candidate := config
 			mutate(&candidate)
-			if err := ValidateRouteIntentClientConfig(candidate); err == nil {
-				t.Fatal("unsafe RouteIntent TLS contract unexpectedly accepted")
-			}
+			testkit.Require(t, ValidateRouteIntentClientConfig(candidate) != nil, "unsafe RouteIntent TLS contract unexpectedly accepted")
 		})
 	}
 }

@@ -123,14 +123,10 @@ func TestManagedPostgresAutoMemoryFencesIdentityAndEnvelope(t *testing.T) {
 	} {
 		changed := cloneManagedPostgresResizeSnapshot(f.snapshot)
 		mutate(&changed)
-		if err := validateManagedPostgresAutomaticMemoryTarget(actor, changed, target); err == nil {
-			t.Fatal("identity or envelope drift accepted")
-		}
+		testkit.Require(t, validateManagedPostgresAutomaticMemoryTarget(actor, changed, target) != nil, "identity or envelope drift accepted")
 	}
 	for _, bad := range []string{"", managedPostgresAutoMemoryActor + "/hash/not-a-number", managedPostgresAutoMemoryActor + "/hash/0"} {
-		if err := validateManagedPostgresAutomaticMemoryTarget(bad, f.snapshot, target); err == nil {
-			t.Fatal("malformed actor accepted")
-		}
+		testkit.Require(t, validateManagedPostgresAutomaticMemoryTarget(bad, f.snapshot, target) != nil, "malformed actor accepted")
 	}
 	final, err := executeManagedPostgresResizeStages(context.Background(), target, config.ManagedPostgresInPlaceResizeConfig{Enabled: true, MemoryRequestDownscaleEnabled: true}, time.Second, time.Millisecond, f.hooks())
 	mustNoErr(t, err)
@@ -156,14 +152,10 @@ func TestManagedPostgresAutoMemoryPreservesUnlimitedCPU(t *testing.T) {
 	testkit.Require(t, !(f.patchCalls != 1 || final.Observation.PodUID != f.initialPodUID || final.Observation.RestartCount != f.initialRestartCount), "unexpected mutation/restart")
 	changed := cloneKubeResourceRequirements(target)
 	changed.Limits["cpu"] = "200m"
-	if err := validateManagedPostgresAutomaticMemoryTarget(actor, f.snapshot, changed); err == nil {
-		t.Fatal("introducing a CPU limit was accepted")
-	}
+	testkit.Require(t, validateManagedPostgresAutomaticMemoryTarget(actor, f.snapshot, changed) != nil, "introducing a CPU limit was accepted")
 	delete(changed.Limits, "cpu")
 	changed.Requests["cpu"] = "200m"
-	if err := validateManagedPostgresAutomaticMemoryTarget(actor, f.snapshot, changed); err == nil {
-		t.Fatal("changing CPU request was accepted")
-	}
+	testkit.Require(t, validateManagedPostgresAutomaticMemoryTarget(actor, f.snapshot, changed) != nil, "changing CPU request was accepted")
 }
 
 func TestManagedPostgresAutoMemoryRecoveryWaitsWithoutRepatch(t *testing.T) {
@@ -215,9 +207,7 @@ func TestManagedPostgresAutoMemoryRecoveryFencesAcceptedIdentity(t *testing.T) {
 				hooks.AcceptedBaseline = nil
 			}
 			_, err = executeManagedPostgresResizeStages(context.Background(), target, config.ManagedPostgresInPlaceResizeConfig{Enabled: true, RecoveryEnabled: true, MemoryRequestUpscaleEnabled: true}, time.Second, time.Millisecond, hooks)
-			if err == nil || f.patchCalls != 0 {
-				t.Fatalf("recovery accepted drift or replayed mutation: patches=%d err=%v", f.patchCalls, err)
-			}
+			testkit.Requiref(t, !(err == nil || f.patchCalls != 0), "recovery accepted drift or replayed mutation: patches=%d err=%v", f.patchCalls, err)
 		})
 	}
 }

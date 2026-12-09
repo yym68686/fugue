@@ -33,9 +33,7 @@ func TestEdgeControlUSNetworkPolicyAddsOnlyExactAuthorityReaders(t *testing.T) {
 	sharedPath := "internal/edgecontrol/component/resources.authority.group.json"
 	sharedItems := materializedResourceSetItems(t, sharedPath, us.Control.ManifestVariables)
 	usItems := materializedResourceSetItems(t, us.Control.ManifestPath, us.Control.ManifestVariables)
-	if len(sharedItems) != len(usItems) {
-		t.Fatalf("US authority prerequisite changed resource count: shared=%d US=%d", len(sharedItems), len(usItems))
-	}
+	testkit.Requiref(t, len(sharedItems) == len(usItems), "US authority prerequisite changed resource count: shared=%d US=%d", len(sharedItems), len(usItems))
 	for index := range sharedItems {
 		if sharedItems[index]["kind"] == "Service" {
 			copyUS := cloneJSONMap(t, usItems[index])
@@ -176,9 +174,7 @@ func TestEdgeControlUSNetworkPolicyAddsOnlyExactAuthorityReaders(t *testing.T) {
 		lkgSHA = intent.SupersedesFailedConfigSHA
 	}
 	bound, err := BindIntents(registry, plan, map[string]Intent{us.Control.ID: intent}, map[string]Intent{us.Control.ID: prior}, map[string]string{us.Control.ID: lkgSHA}, SupersededIntents{us.Control.ID: {intent.SupersedesFailedConfigSHA: failed}})
-	if err != nil || len(bound.Releases) != 1 || bound.Releases[0].ComponentID != "edge-control-us" {
-		t.Fatalf("US Edge Control prerequisite planner expanded: releases=%+v err=%v", bound.Releases, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(bound.Releases) != 1 || bound.Releases[0].ComponentID != "edge-control-us"), "US Edge Control prerequisite planner expanded: releases=%+v err=%v", bound.Releases, err)
 }
 
 func stripWorkerTLSProjection(t *testing.T, pod, base map[string]any, authority, generation string) {

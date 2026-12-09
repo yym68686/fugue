@@ -112,9 +112,7 @@ func TestUniqueStringsPreserveOrder(t *testing.T) {
 
 	got := uniqueStringsPreserveOrder([]string{"51.38.126.103", "15.204.94.71", "51.38.126.103", "", "15.204.94.71"})
 	want := []string{"51.38.126.103", "15.204.94.71"}
-	if len(got) != len(want) {
-		t.Fatalf("expected %d values, got %+v", len(want), got)
-	}
+	testkit.Requiref(t, len(got) == len(want), "expected %d values, got %+v", len(want), got)
 	for index := range want {
 		testkit.Requiref(t, got[index] == want[index], "expected order %+v, got %+v", want, got)
 	}

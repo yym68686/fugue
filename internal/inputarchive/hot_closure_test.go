@@ -202,9 +202,7 @@ func TestHotClosureBatchesPreserveEveryRootHashAndUnresolvedIdentity(t *testing.
 	batch := func(_ context.Context, refs []HotReference) (map[HotReference]HotNode, error) {
 		calls++
 		total += len(refs)
-		if len(refs) == 0 || len(refs) > 32 {
-			t.Fatal("unbounded transport batch", len(refs))
-		}
+		testkit.Require(t, !(len(refs) == 0 || len(refs) > 32), "unbounded transport batch", len(refs))
 		out := map[HotReference]HotNode{}
 		for _, ref := range refs {
 			testkit.Require(t, ref.ExpectedHash == "", "edge hash changed the resolver identity", ref)

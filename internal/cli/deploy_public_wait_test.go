@@ -35,9 +35,7 @@ func TestDeployWaitsForPublicRecoveryAndDoesNotRedeploy(t *testing.T) {
 	if err := cli.waitForPublicURL(ctx, edge.URL, edge.Client()); err != nil || hits != 3 {
 		t.Fatalf("premature success: hits=%d err=%v", hits, err)
 	}
-	if !bytes.Contains(stderr.Bytes(), []byte("public_route_ready=false")) || !bytes.Contains(stderr.Bytes(), []byte("public_route_ready=true")) {
-		t.Fatal(stderr.String())
-	}
+	testkit.Require(t, !(!bytes.Contains(stderr.Bytes(), []byte("public_route_ready=false")) || !bytes.Contains(stderr.Bytes(), []byte("public_route_ready=true"))), stderr.String())
 }
 func TestPublicWaitDeadlineIsIndeterminateNotSuccessfulOrRemoteFailure(t *testing.T) {
 	edge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(503) }))

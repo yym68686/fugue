@@ -44,9 +44,7 @@ func TestHostedProposalStorageRejectsLegacyPublish(t *testing.T) {
 	if _, err = busy.Exec("SELECT * FROM fugue_platform_artifact_releases"); err != nil {
 		t.Fatal(err)
 	}
-	if err = MigrateHostedProposalGuards(context.Background(), u.String()); err == nil {
-		t.Fatal("waited for or ignored busy publication table")
-	}
+	testkit.Require(t, MigrateHostedProposalGuards(context.Background(), u.String()) != nil, "waited for or ignored busy publication table")
 	busy.Rollback()
 	for i := 0; i < 2; i++ {
 		testkit.NoErr(t, MigrateHostedProposalGuards(context.Background(), u.String()))

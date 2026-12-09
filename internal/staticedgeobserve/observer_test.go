@@ -28,9 +28,7 @@ func TestReadWaitPreservesBodyAndDoesNotInventRootCause(t *testing.T) {
 	body := o.Body(reader)
 	go func() { time.Sleep(30 * time.Millisecond); writer.Write([]byte("synthetic-content")); writer.Close() }()
 	data, e := io.ReadAll(body)
-	if e != nil || string(data) != "synthetic-content" {
-		t.Fatal(string(data), e)
-	}
+	testkit.Require(t, !(e != nil || string(data) != "synthetic-content"), string(data), e)
 	body.Close()
 	o.Finish(200, false, "")
 	r := sink.r

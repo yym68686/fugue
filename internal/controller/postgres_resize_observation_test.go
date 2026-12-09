@@ -12,13 +12,11 @@ import (
 
 func TestObserveManagedPostgresResizeUsesActualContainerResources(t *testing.T) {
 	var pod kubeResizePod
-	if err := json.Unmarshal([]byte(`{
+	testkit.NoErr(t, json.Unmarshal([]byte(`{
 		"metadata":{"namespace":"tenant-a","name":"database-1","uid":"pod-uid","resourceVersion":"42","generation":7,"labels":{"cnpg.io/cluster":"database"},"ownerReferences":[{"apiVersion":"postgresql.cnpg.io/v1","kind":"Cluster","name":"database","uid":"cluster-uid","controller":true}]},
 		"spec":{"nodeName":"worker-a","resources":{"requests":{"cpu":"200m"}},"initContainers":[{"name":"bootstrap-controller","resources":{"requests":{"cpu":"100m","memory":"512Mi"}}}],"containers":[{"name":"postgres","resources":{"requests":{"cpu":"100m","memory":"512Mi"},"limits":{"cpu":"500m","memory":"1Gi"}},"resizePolicy":[{"resourceName":"cpu","restartPolicy":"NotRequired"},{"resourceName":"memory","restartPolicy":"NotRequired"}]}]},
 		"status":{"observedGeneration":7,"phase":"Running","conditions":[{"type":"Ready","status":"True"},{"type":"PodResizePending","status":"True","reason":"Deferred","message":"waiting for node capacity"}],"containerStatuses":[{"name":"postgres","ready":true,"restartCount":0,"state":{"running":{"startedAt":"2026-07-28T00:00:00Z"}},"resources":{"requests":{"cpu":"150m","memory":"512Mi"},"limits":{"cpu":"500m","memory":"1Gi"}}}]}
-	}`), &pod); err != nil {
-		t.Fatalf("decode pod: %v", err)
-	}
+	}`), &pod), "decode pod")
 
 	got, err := observeManagedPostgresResize(pod, managedPostgresMainContainerName)
 	mustNoErr(t, err)
@@ -30,15 +28,9 @@ func TestObserveManagedPostgresResizeUsesActualContainerResources(t *testing.T) 
 	if got.ActualResources == nil || got.ActualResources.Requests["cpu"] != "150m" {
 		t.Fatalf("expected actual CPU from container status, got %+v", got.ActualResources)
 	}
-	if len(got.Conditions) != 1 || got.Conditions[0].Reason != "Deferred" {
-		t.Fatalf("expected Deferred resize condition, got %+v", got.Conditions)
-	}
-	if len(got.ResizePolicy) != 2 || got.ResizePolicy[0].RestartPolicy != "NotRequired" {
-		t.Fatalf("unexpected resize policy: %+v", got.ResizePolicy)
-	}
-	if len(got.Containers) != 1 || len(got.InitContainers) != 1 || got.InitContainers[0].Name != "bootstrap-controller" {
-		t.Fatalf("expected complete Pod resource layout, got containers=%+v init=%+v", got.Containers, got.InitContainers)
-	}
+	testkit.Requiref(t, !(len(got.Conditions) != 1 || got.Conditions[0].Reason != "Deferred"), "expected Deferred resize condition, got %+v", got.Conditions)
+	testkit.Requiref(t, !(len(got.ResizePolicy) != 2 || got.ResizePolicy[0].RestartPolicy != "NotRequired"), "unexpected resize policy: %+v", got.ResizePolicy)
+	testkit.Requiref(t, !(len(got.Containers) != 1 || len(got.InitContainers) != 1 || got.InitContainers[0].Name != "bootstrap-controller"), "expected complete Pod resource layout, got containers=%+v init=%+v", got.Containers, got.InitContainers)
 	if got.PodResources == nil || got.PodResources.Requests["cpu"] != "200m" {
 		t.Fatalf("expected Pod-level resources, got %+v", got.PodResources)
 	}
@@ -81,9 +73,7 @@ func TestPatchPodContainerResourcesUsesResizeSubresource(t *testing.T) {
 		var patch kubeResizePodPatch
 		mustNoErr(t, json.NewDecoder(r.Body).Decode(&patch))
 		testkit.Requiref(t, patch.Metadata.ResourceVersion == "42", "expected resourceVersion guard, got %+v", patch.Metadata)
-		if len(patch.Spec.Containers) != 1 || patch.Spec.Containers[0].Name != managedPostgresMainContainerName {
-			t.Fatalf("unexpected resize containers: %+v", patch.Spec.Containers)
-		}
+		testkit.Requiref(t, !(len(patch.Spec.Containers) != 1 || patch.Spec.Containers[0].Name != managedPostgresMainContainerName), "unexpected resize containers: %+v", patch.Spec.Containers)
 		resources := patch.Spec.Containers[0].Resources
 		testkit.Requiref(t, !(resources.Requests["cpu"] != "150m" || resources.Requests["ephemeral-storage"] != "2Gi" || resources.Limits["memory"] != "1Gi"), "unexpected resize resources: %+v", resources)
 		w.Header().Set("Content-Type", "application/json")

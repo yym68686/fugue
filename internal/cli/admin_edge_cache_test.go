@@ -48,9 +48,7 @@ func TestAdminEdgeCacheCheckCommandReportsSecondHit(t *testing.T) {
 	var report edgeCacheCheckReport
 	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &report))
 	testkit.Requiref(t, report.Pass, "expected cache check to pass, got %+v", report)
-	if len(report.Attempts) != 2 {
-		t.Fatalf("expected 2 attempts, got %+v", report.Attempts)
-	}
+	testkit.Requiref(t, len(report.Attempts) == 2, "expected 2 attempts, got %+v", report.Attempts)
 	if got := strings.ToLower(strings.TrimSpace(report.Attempts[0].CacheStatus)); got != "miss" {
 		t.Fatalf("expected first attempt miss, got %+v", report.Attempts[0])
 	}

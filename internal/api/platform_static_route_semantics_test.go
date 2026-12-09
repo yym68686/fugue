@@ -22,9 +22,7 @@ func TestStaticProducerProjectionRetainsPinnedGroupModeAndTTL(t *testing.T) {
 			// The execution projection has intentionally lost region-aware and TTL.
 			first, err := projectBusinessRouteDraft(snapshot, nil, nil, []model.PlatformRoute{static}, nil, nil, nil, nil, nil, nil)
 			mustNoErr(t, err)
-			if len(first.Intent.Routes) != 1 {
-				t.Fatal(first.Intent.Routes)
-			}
+			testkit.Require(t, len(first.Intent.Routes) == 1, first.Intent.Routes)
 			desired := first.Intent.Routes[0]
 			testkit.Require(t, !(desired.EdgeGroupMode != mode || desired.EdgeGroupID != static.EdgeGroupID || desired.TTL != 180), "pinned intent semantics lost", desired)
 			compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: first.Intent, Policy: first.Policy, RuntimeSnapshot: first.RuntimeSnapshot})

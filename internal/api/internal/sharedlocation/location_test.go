@@ -41,9 +41,7 @@ func TestSyncRetriesFailedWritesAndDeduplicatesConcurrentInventory(t *testing.T)
 	calls := 0
 	writer := testWriter(func(locations []map[string]string) error {
 		calls++
-		if len(locations) != 2 {
-			t.Errorf("location count = %d", len(locations))
-		}
+		testkit.Checkf(t, len(locations) == 2, "location count = %d", len(locations))
 		if calls == 1 {
 			return unavailable
 		}

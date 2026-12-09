@@ -137,9 +137,7 @@ func TestIndependentImageMigrationRejectsUnboundAndCrossProjectConsumers(t *test
 				t.Fatalf("unsafe %s target accepted: %d %s", scenario, response.Code, response.Body.String())
 			}
 			ops, err := s.ListOperationsByApp(app.TenantID, false, app.ID)
-			if err != nil || len(ops) != 0 {
-				t.Fatalf("rejected migration created operation: %d %v", len(ops), err)
-			}
+			testkit.Requiref(t, !(err != nil || len(ops) != 0), "rejected migration created operation: %d %v", len(ops), err)
 		})
 	}
 }
@@ -187,9 +185,7 @@ func TestPostgresImageFastDrainBindsBudgetToPlanAndRequiresAcknowledgement(t *te
 		}
 	}
 	ops, err := state.ListOperationsByApp(app.TenantID, false, app.ID)
-	if err != nil || len(ops) != len(before)+1 {
-		t.Fatalf("rejected requests created operations: before=%d after=%d error=%v", len(before), len(ops), err)
-	}
+	testkit.Requiref(t, !(err != nil || len(ops) != len(before)+1), "rejected requests created operations: before=%d after=%d error=%v", len(before), len(ops), err)
 	op, err := state.GetOperation(acceptedID)
 	testkit.Requiref(t, !(err != nil || op.DesiredSpec == nil || op.DesiredSpec.Postgres == nil || op.DesiredSpec.Postgres.ImageMigrationDrainBudgetSeconds != 15), "budget not recorded in accepted operation: %v", err)
 }

@@ -96,9 +96,7 @@ print(activation_sql(provision, uid))
 	workerDB, err := sql.Open("pgx", workerURL.String())
 	testkit.NoErr(t, err)
 	defer workerDB.Close()
-	if err := workerDB.PingContext(ctx); err != nil {
-		t.Fatalf("open dedicated worker login: %v", err)
-	}
+	testkit.NoErr(t, workerDB.PingContext(ctx), "open dedicated worker login")
 	if _, err := workerDB.ExecContext(ctx, `SELECT ciphertext FROM public.fugue_backup_backend_secrets`); err == nil {
 		t.Fatal("worker can read shared credential storage")
 	}

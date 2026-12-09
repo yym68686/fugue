@@ -103,7 +103,5 @@ func TestPatchAppSourceRebindsOriginWithoutChangingBuildSource(t *testing.T) {
 	if got := persistedApp.OriginSource.ComposeService; got != "gateway" {
 		t.Fatalf("expected persisted origin compose service to be preserved, got %q", got)
 	}
-	if len(persistedApp.OriginSource.ComposeDependsOn) != 1 || persistedApp.OriginSource.ComposeDependsOn[0] != "runtime" {
-		t.Fatalf("expected persisted origin compose dependencies to be preserved, got %+v", persistedApp.OriginSource.ComposeDependsOn)
-	}
+	testkit.Requiref(t, !(len(persistedApp.OriginSource.ComposeDependsOn) != 1 || persistedApp.OriginSource.ComposeDependsOn[0] != "runtime"), "expected persisted origin compose dependencies to be preserved, got %+v", persistedApp.OriginSource.ComposeDependsOn)
 }

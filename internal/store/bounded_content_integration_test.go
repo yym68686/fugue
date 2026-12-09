@@ -92,9 +92,7 @@ func TestChunkedCompilerInputPostgresCompatibilityCorruptionAndRollback(t *testi
 	if _, err = s.GetPlatformCompilerInput(digest); err == nil {
 		t.Fatal("corrupt chunk accepted")
 	}
-	if err = s.EnsurePlatformCompilerInput(snapshot, digest); err == nil {
-		t.Fatal("corrupt existing content silently replaced")
-	}
+	testkit.Require(t, s.EnsurePlatformCompilerInput(snapshot, digest) != nil, "corrupt existing content silently replaced")
 	other, otherDigest := chunkedInputFixture(t)
 	wrong := "sha256:" + strings.Repeat("b", 64)
 	if err = s.EnsurePlatformCompilerInput(other, wrong); !errors.Is(err, ErrConflict) {
@@ -189,9 +187,7 @@ func TestObservationPagesPostgresAtomicCursorAndReplicaLock(t *testing.T) {
 	read, _, err = checkpoint.Read(t.Context(), digest)
 	_, deletedPresent := read.Pages["b"]
 	empty, emptyPresent := read.Pages["empty"]
-	if err != nil || string(read.Pages["a"]) != "Changed" || deletedPresent || !emptyPresent || len(empty) != 0 {
-		t.Fatalf("callback mutation/deletion/empty page lost: %v %v", read.Pages, err)
-	}
+	testkit.Requiref(t, !(err != nil || string(read.Pages["a"]) != "Changed" || deletedPresent || !emptyPresent || len(empty) != 0), "callback mutation/deletion/empty page lost: %v %v", read.Pages, err)
 	var legacyValue string
 	s.db.QueryRow(`SELECT value FROM fugue_meta WHERE key=$1`, observationCheckpointKey(key)).Scan(&legacyValue)
 	testkit.Require(t, legacyValue == string(raw), "legacy checkpoint overwritten")

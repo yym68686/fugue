@@ -90,9 +90,7 @@ func TestGroupShadowCompilerIsolatesMixedGroupFailures(t *testing.T) {
 		if groupID == "edge-group-country-de" {
 			wantRoutes = 2
 		}
-		if len(bundle.Routes) != wantRoutes {
-			t.Fatalf("group %s routes = %d, want %d: %+v", groupID, len(bundle.Routes), wantRoutes, bundle.Routes)
-		}
+		testkit.Requiref(t, len(bundle.Routes) == wantRoutes, "group %s routes = %d, want %d: %+v", groupID, len(bundle.Routes), wantRoutes, bundle.Routes)
 		for _, route := range bundle.Routes {
 			testkit.Requiref(t, !(route.EdgeGroupID != groupID || route.SelectedEdgeGroup != groupID || route.Status == model.EdgeRouteStatusUnavailable || route.HealthyEdgeNodeCount != 1), "group %s route crossed inventory boundary: %+v", groupID, route)
 		}
@@ -345,15 +343,11 @@ func TestGroupShadowCompilerRetainsRoutesDuringTrafficExclusion(t *testing.T) {
 	history := ledger.History(groupID)
 	testkit.Requiref(t, !(len(history) != 1 || history[0].Bundle == nil), "expected compiled route bundle, got %+v", history)
 	bundle := history[0].Bundle
-	if len(bundle.Routes) != 1 {
-		t.Fatalf("traffic exclusion removed the active route: %+v", bundle.Routes)
-	}
+	testkit.Requiref(t, len(bundle.Routes) == 1, "traffic exclusion removed the active route: %+v", bundle.Routes)
 	route := bundle.Routes[0]
 	testkit.Requiref(t, !(route.Hostname != "all.example.test" || route.Status != model.EdgeRouteStatusActive || !routeHasUpstream(route)), "traffic exclusion changed serving route material: %+v", route)
 	testkit.Requiref(t, !(route.HealthyEdgeNodeCount != 1 || len(route.ExcludedEdgeIDs) != 1 || len(route.ExcludedEdgeGroupIDs) != 1), "traffic drain metadata or healthy inventory was lost: %+v", route)
-	if len(bundle.TLSAllowlist) != 1 || bundle.TLSAllowlist[0].Hostname != route.Hostname {
-		t.Fatalf("traffic exclusion removed TLS readiness for retained route: %+v", bundle.TLSAllowlist)
-	}
+	testkit.Requiref(t, !(len(bundle.TLSAllowlist) != 1 || bundle.TLSAllowlist[0].Hostname != route.Hostname), "traffic exclusion removed TLS readiness for retained route: %+v", bundle.TLSAllowlist)
 }
 
 func TestMemoryGroupShadowLedgerRejectsCASAndLKGForgery(t *testing.T) {

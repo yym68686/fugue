@@ -34,9 +34,7 @@ func TestHostnameLineageDefaultsToBoundedMetadata(t *testing.T) {
 			Content   bool                              `json:"content_included"`
 		}
 		mustDecodeJSON(t, r, &response)
-		if len(response.Artifacts) != 1 || response.Content != test.body || (response.Artifacts[0].Artifact.Content != nil) != test.body {
-			t.Fatal("lineage content policy changed", test.query)
-		}
+		testkit.Require(t, !(len(response.Artifacts) != 1 || response.Content != test.body || (response.Artifacts[0].Artifact.Content != nil) != test.body), "lineage content policy changed", test.query)
 		testkit.Require(t, !(!test.body && r.Body.Len() > 10000), "large artifact leaked into metadata response")
 	}
 	if r := performJSONRequest(t, server, http.MethodGet, path, tenantKey, nil); r.Code != http.StatusForbidden {

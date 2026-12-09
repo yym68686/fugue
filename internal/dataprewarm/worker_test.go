@@ -42,9 +42,7 @@ func TestRuntimeCacheRequiresActualContentDigestAndCleansFailure(t *testing.T) {
 		t.Fatal("manifest path was interpreted")
 	}
 	corrupt = true
-	if err := Run(context.Background(), plan, cache, nil); err == nil {
-		t.Fatal("corrupt cache marked ready")
-	}
+	testkit.Require(t, Run(context.Background(), plan, cache, nil) != nil, "corrupt cache marked ready")
 	if _, err := os.Stat(filepath.Join(cache, "ready.json")); !os.IsNotExist(err) {
 		t.Fatal("failed attempt retained ready marker")
 	}
@@ -53,7 +51,5 @@ func TestRuntimeCacheRequiresActualContentDigestAndCleansFailure(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := Run(ctx, plan, t.TempDir(), nil); err == nil {
-		t.Fatal("canceled transfer completed")
-	}
+	testkit.Require(t, Run(ctx, plan, t.TempDir(), nil) != nil, "canceled transfer completed")
 }

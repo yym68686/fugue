@@ -48,9 +48,7 @@ func TestCanonicalAlignmentRetryKeepsPublicationTimestamp(t *testing.T) {
 	if ready, err := s.alignSafeRolloutPromotedStableRelease(ctx, op, state); err != nil || !ready {
 		t.Fatalf("retry did not accept fresh proof: ready=%v err=%v", ready, err)
 	}
-	if len(o.starts) != 2 || o.starts[0].IsZero() || !o.starts[0].Equal(o.starts[1]) {
-		t.Fatalf("retry moved the publication timestamp: %v", o.starts)
-	}
+	testkit.Requiref(t, !(len(o.starts) != 2 || o.starts[0].IsZero() || !o.starts[0].Equal(o.starts[1])), "retry moved the publication timestamp: %v", o.starts)
 }
 
 func TestSafeRolloutChildDeadlineRemainsPendingAndResumesSameRelease(t *testing.T) {
@@ -89,9 +87,7 @@ func TestSafeRolloutChildDeadlineRemainsPendingAndResumesSameRelease(t *testing.
 		t.Fatal("confirmed serving revision could not resume handoff during slow or failing business traffic", err)
 	}
 	releases, _ := st.ListAppReleases(model.AppReleaseFilter{AppID: candidate.ID, PlatformAdmin: true, IncludeRetired: true})
-	if len(releases) != 2 {
-		t.Fatal("retry created a different candidate", len(releases))
-	}
+	testkit.Require(t, len(releases) == 2, "retry created a different candidate", len(releases))
 }
 
 func TestSafeRolloutCanonicalWaitRemainsNonterminal(t *testing.T) {
@@ -195,9 +191,7 @@ func TestSafeRolloutCanaryChildDeadlineResumesBeforeHealthGate(t *testing.T) {
 				t.Fatal("confirmed canary did not progress", err, policy)
 			}
 			releases, _ := st.ListAppReleases(model.AppReleaseFilter{AppID: candidate.ID, PlatformAdmin: true, IncludeRetired: true})
-			if len(releases) != 2 {
-				t.Fatal("canary retry created a new release", len(releases))
-			}
+			testkit.Require(t, len(releases) == 2, "canary retry created a new release", len(releases))
 		})
 	}
 }

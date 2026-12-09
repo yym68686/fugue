@@ -45,9 +45,7 @@ func TestEdgeRouteIntentDerivationPersistsGenerationDriftWithoutChangingRoutes(t
 	after, err := server.deriveEdgeRouteIntentSnapshot(req, state)
 	mustNoErr(t, err)
 	testkit.Require(t, !(before.Generation != after.Generation || !reflect.DeepEqual(before.Routes, after.Routes) || !reflect.DeepEqual(before.TLSAllowlist, after.TLSAllowlist) || !reflect.DeepEqual(before.CachePolicies, after.CachePolicies)), "diagnostic logging changed route intent")
-	if len(after.Routes) != 1 || after.Routes[0].OriginStatus != model.EdgeRouteStatusUnavailable || !strings.Contains(after.Routes[0].OriginStatusReason, "deployment_generation_unobserved") {
-		t.Fatalf("generation protection was weakened: %+v", after.Routes)
-	}
+	testkit.Requiref(t, !(len(after.Routes) != 1 || after.Routes[0].OriginStatus != model.EdgeRouteStatusUnavailable || !strings.Contains(after.Routes[0].OriginStatusReason, "deployment_generation_unobserved")), "generation protection was weakened: %+v", after.Routes)
 	var event struct {
 		Type             string `json:"event_type"`
 		Table            string `json:"fugue_table"`
@@ -65,9 +63,7 @@ func TestEdgeRouteIntentDerivationPersistsGenerationDriftWithoutChangingRoutes(t
 		return entries
 	}
 	entries := observations()
-	if len(entries) != 1 {
-		t.Fatalf("expected one observation, got %d", len(entries))
-	}
+	testkit.Requiref(t, len(entries) == 1, "expected one observation, got %d", len(entries))
 	mustNoErr(t, json.Unmarshal([]byte(entries[0]), &event))
 	testkit.Requiref(t, !(event.Type != "edge_route_intent_observation" || event.Table != "app_events" || event.AppID != app.ID || event.IntentGeneration != after.Generation), "missing projection identity: %+v", event)
 	var material edgeRouteDecisionMaterial

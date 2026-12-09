@@ -101,9 +101,7 @@ func TestPodDrainObservationsRetainFailuresApartFromSuccessfulPolls(t *testing.T
 	snapshot := raw.(map[string]any)
 	latest := snapshot["latest"].([]podDrainObservation)
 	failures := snapshot["recent_failures"].([]podDrainObservation)
-	if len(latest) > 256 || len(failures) > 64 {
-		t.Fatalf("unbounded evidence: latest=%d failures=%d", len(latest), len(failures))
-	}
+	testkit.Requiref(t, !(len(latest) > 256 || len(failures) > 64), "unbounded evidence: latest=%d failures=%d", len(latest), len(failures))
 	found := false
 	for _, item := range failures {
 		found = found || item.Pod == failure.Pod && item.Cause == failure.Cause && item.ActiveConnections == -1

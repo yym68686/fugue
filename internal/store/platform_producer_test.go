@@ -357,22 +357,14 @@ func testProducerPublicationSessionReplacement(t *testing.T, s *Store, parent mo
 		if _, _, err := s.EnsurePlatformArtifactContext(old, draft); err == nil {
 			t.Fatal("lost session could sign a draft through the pool")
 		}
-		if err := check(); err == nil {
-			t.Fatal("scheduler would continue using its dead session")
-		}
+		testkit.Require(t, check() != nil, "scheduler would continue using its dead session")
 		_, active, found, err := s.GetActivePlatformArtifact(parent.ArtifactKind, parent.ScopeKey, "shadow")
-		if err != nil || !found || active.ID != baseline.ID {
-			t.Fatalf("old round changed the active publication: found=%t active=%s err=%v", found, active.ID, err)
-		}
+		testkit.Requiref(t, !(err != nil || !found || active.ID != baseline.ID), "old round changed the active publication: found=%t active=%s err=%v", found, active.ID, err)
 		if held, err := s.WithPlatformProducerScope(ctx, platformproducer.Scope, func(next context.Context, _ func() error) error {
 			r, err := publish(next)
-			if err != nil || r.ArtifactID != parent.ID || r.FencingToken != baseline.FencingToken+1 {
-				t.Fatalf("replacement could not continue from exact predecessor %s: release=%+v err=%v", baseline.ID, r, err)
-			}
+			testkit.Requiref(t, !(err != nil || r.ArtifactID != parent.ID || r.FencingToken != baseline.FencingToken+1), "replacement could not continue from exact predecessor %s: release=%+v err=%v", baseline.ID, r, err)
 			retry, err := publish(next)
-			if err != nil || retry.ID != r.ID {
-				t.Fatalf("replacement replay changed release: id=%s want=%s err=%v", retry.ID, r.ID, err)
-			}
+			testkit.Requiref(t, !(err != nil || retry.ID != r.ID), "replacement replay changed release: id=%s want=%s err=%v", retry.ID, r.ID, err)
 			return nil
 		}); !held || err != nil {
 			t.Fatalf("replacement election failed: held=%t err=%v", held, err)

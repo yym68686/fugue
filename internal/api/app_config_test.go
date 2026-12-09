@@ -72,9 +72,7 @@ func TestAppReadRedactsSecretFilesButDedicatedConfigEndpointsReturnValues(t *tes
 		Apps []model.App `json:"apps"`
 	}
 	mustDecodeJSON(t, recorder, &listResponse)
-	if len(listResponse.Apps) != 1 {
-		t.Fatalf("expected 1 app, got %d", len(listResponse.Apps))
-	}
+	testkit.Requiref(t, len(listResponse.Apps) == 1, "expected 1 app, got %d", len(listResponse.Apps))
 	if got := listResponse.Apps[0].Spec.Files[0].Content; got != "" {
 		t.Fatalf("expected secret file to be redacted in list response, got %q", got)
 	}
@@ -93,9 +91,7 @@ func TestAppReadRedactsSecretFilesButDedicatedConfigEndpointsReturnValues(t *tes
 		Files []model.AppFile `json:"files"`
 	}
 	mustDecodeJSON(t, recorder, &filesResponse)
-	if len(filesResponse.Files) != 2 {
-		t.Fatalf("expected 2 files, got %d", len(filesResponse.Files))
-	}
+	testkit.Requiref(t, len(filesResponse.Files) == 2, "expected 2 files, got %d", len(filesResponse.Files))
 	if got := filesResponse.Files[0].Content; got != "providers: []" {
 		t.Fatalf("expected dedicated files endpoint to return file content, got %q", got)
 	}
@@ -412,15 +408,11 @@ func TestRestartAppRejectsBlankDeployableImage(t *testing.T) {
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 
 	recorder := mustJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/restart", apiKey, map[string]any{}, http.StatusConflict)
-	if !strings.Contains(recorder.Body.String(), "app has no deployable image") {
-		t.Fatalf("expected conflict to mention missing deployable image, got body=%s", recorder.Body.String())
-	}
+	testkit.Requiref(t, strings.Contains(recorder.Body.String(), "app has no deployable image"), "expected conflict to mention missing deployable image, got body=%s", recorder.Body.String())
 
 	ops, err := s.ListOperationsByApp(app.TenantID, false, app.ID)
 	mustNoErr(t, err)
-	if len(ops) != 0 {
-		t.Fatalf("expected no operations to be queued, got %d", len(ops))
-	}
+	testkit.Requiref(t, len(ops) == 0, "expected no operations to be queued, got %d", len(ops))
 }
 
 func TestPatchAppImageMirrorLimitUpdatesAppWithoutDeployOperation(t *testing.T) {
@@ -458,9 +450,7 @@ func TestPatchAppImageMirrorLimitUpdatesAppWithoutDeployOperation(t *testing.T) 
 
 	ops, err := s.ListOperations("", true)
 	mustNoErr(t, err)
-	if len(ops) != 0 {
-		t.Fatalf("expected no deploy operations for image mirror limit patch, got %d", len(ops))
-	}
+	testkit.Requiref(t, len(ops) == 0, "expected no deploy operations for image mirror limit patch, got %d", len(ops))
 
 	updatedApp, err := s.GetApp(app.ID)
 	mustNoErr(t, err)
@@ -609,25 +599,19 @@ func TestPatchAppStartupCommandQueuesDeployOperation(t *testing.T) {
 	mustDecodeJSON(t, recorder, &patchResponse)
 	testkit.Require(t, !patchResponse.AlreadyCurrent, "expected startup command patch to report a change")
 	testkit.Require(t, patchResponse.Operation.ID != "", "expected deploy operation in patch response")
-	if len(patchResponse.App.Spec.Command) != 0 {
-		t.Fatalf("expected response app to remain unchanged until deploy completes, got %#v", patchResponse.App.Spec.Command)
-	}
+	testkit.Requiref(t, len(patchResponse.App.Spec.Command) == 0, "expected response app to remain unchanged until deploy completes, got %#v", patchResponse.App.Spec.Command)
 
 	op, err := s.GetOperation(patchResponse.Operation.ID)
 	mustNoErr(t, err)
 	testkit.Requiref(t, op.Type == model.OperationTypeDeploy, "expected deploy operation, got %q", op.Type)
 	testkit.Require(t, op.DesiredSpec != nil, "expected desired spec on deploy operation")
-	if len(op.DesiredSpec.Command) != 3 || op.DesiredSpec.Command[0] != "sh" || op.DesiredSpec.Command[1] != "-lc" || op.DesiredSpec.Command[2] != startupCommand {
-		t.Fatalf("expected desired spec command to wrap startup command, got %#v", op.DesiredSpec.Command)
-	}
+	testkit.Requiref(t, !(len(op.DesiredSpec.Command) != 3 || op.DesiredSpec.Command[0] != "sh" || op.DesiredSpec.Command[1] != "-lc" || op.DesiredSpec.Command[2] != startupCommand), "expected desired spec command to wrap startup command, got %#v", op.DesiredSpec.Command)
 
 	completeNextManagedOperation(t, s)
 
 	updatedApp, err := s.GetApp(app.ID)
 	mustNoErr(t, err)
-	if len(updatedApp.Spec.Command) != 3 || updatedApp.Spec.Command[0] != "sh" || updatedApp.Spec.Command[1] != "-lc" || updatedApp.Spec.Command[2] != startupCommand {
-		t.Fatalf("expected stored command to wrap startup command, got %#v", updatedApp.Spec.Command)
-	}
+	testkit.Requiref(t, !(len(updatedApp.Spec.Command) != 3 || updatedApp.Spec.Command[0] != "sh" || updatedApp.Spec.Command[1] != "-lc" || updatedApp.Spec.Command[2] != startupCommand), "expected stored command to wrap startup command, got %#v", updatedApp.Spec.Command)
 
 	recorder = performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID, apiKey, map[string]any{
 		"startup_command": startupCommand,
@@ -647,17 +631,13 @@ func TestPatchAppStartupCommandQueuesDeployOperation(t *testing.T) {
 	op, err = s.GetOperation(patchResponse.Operation.ID)
 	mustNoErr(t, err)
 	testkit.Require(t, op.DesiredSpec != nil, "expected desired spec when clearing startup command")
-	if len(op.DesiredSpec.Command) != 0 {
-		t.Fatalf("expected cleared startup command to remove command, got %#v", op.DesiredSpec.Command)
-	}
+	testkit.Requiref(t, len(op.DesiredSpec.Command) == 0, "expected cleared startup command to remove command, got %#v", op.DesiredSpec.Command)
 
 	completeNextManagedOperation(t, s)
 
 	updatedApp, err = s.GetApp(app.ID)
 	mustNoErr(t, err)
-	if len(updatedApp.Spec.Command) != 0 {
-		t.Fatalf("expected cleared startup command to persist, got %#v", updatedApp.Spec.Command)
-	}
+	testkit.Requiref(t, len(updatedApp.Spec.Command) == 0, "expected cleared startup command to persist, got %#v", updatedApp.Spec.Command)
 }
 
 func TestPatchAppPersistentStorageQueuesCombinedDeployOperation(t *testing.T) {
@@ -701,17 +681,13 @@ func TestPatchAppPersistentStorageQueuesCombinedDeployOperation(t *testing.T) {
 	if patchResponse.App.Spec.PersistentStorage != nil {
 		t.Fatalf("expected response app persistent storage to stay unchanged until deploy completes, got %+v", patchResponse.App.Spec.PersistentStorage)
 	}
-	if len(patchResponse.App.Spec.Command) != 0 {
-		t.Fatalf("expected response app command to stay unchanged until deploy completes, got %#v", patchResponse.App.Spec.Command)
-	}
+	testkit.Requiref(t, len(patchResponse.App.Spec.Command) == 0, "expected response app command to stay unchanged until deploy completes, got %#v", patchResponse.App.Spec.Command)
 
 	op, err := s.GetOperation(patchResponse.Operation.ID)
 	mustNoErr(t, err)
 	testkit.Requiref(t, op.Type == model.OperationTypeDeploy, "expected deploy operation, got %q", op.Type)
 	testkit.Require(t, op.DesiredSpec != nil, "expected desired spec on persistent storage patch operation")
-	if len(op.DesiredSpec.Command) != 3 || op.DesiredSpec.Command[0] != "sh" || op.DesiredSpec.Command[1] != "-lc" || op.DesiredSpec.Command[2] != startupCommand {
-		t.Fatalf("expected desired spec command to wrap startup command, got %#v", op.DesiredSpec.Command)
-	}
+	testkit.Requiref(t, !(len(op.DesiredSpec.Command) != 3 || op.DesiredSpec.Command[0] != "sh" || op.DesiredSpec.Command[1] != "-lc" || op.DesiredSpec.Command[2] != startupCommand), "expected desired spec command to wrap startup command, got %#v", op.DesiredSpec.Command)
 	if op.DesiredSpec.PersistentStorage == nil || len(op.DesiredSpec.PersistentStorage.Mounts) != 2 {
 		t.Fatalf("expected desired persistent storage mounts, got %+v", op.DesiredSpec.PersistentStorage)
 	}
@@ -733,17 +709,13 @@ func TestPatchAppPersistentStorageQueuesCombinedDeployOperation(t *testing.T) {
 
 	ops, err := s.ListOperations("", true)
 	mustNoErr(t, err)
-	if len(ops) != 1 {
-		t.Fatalf("expected a single combined deploy operation, got %d", len(ops))
-	}
+	testkit.Requiref(t, len(ops) == 1, "expected a single combined deploy operation, got %d", len(ops))
 
 	completeNextManagedOperation(t, s)
 
 	updatedApp, err := s.GetApp(app.ID)
 	mustNoErr(t, err)
-	if len(updatedApp.Spec.Command) != 3 || updatedApp.Spec.Command[0] != "sh" || updatedApp.Spec.Command[1] != "-lc" || updatedApp.Spec.Command[2] != startupCommand {
-		t.Fatalf("expected stored command to wrap startup command, got %#v", updatedApp.Spec.Command)
-	}
+	testkit.Requiref(t, !(len(updatedApp.Spec.Command) != 3 || updatedApp.Spec.Command[0] != "sh" || updatedApp.Spec.Command[1] != "-lc" || updatedApp.Spec.Command[2] != startupCommand), "expected stored command to wrap startup command, got %#v", updatedApp.Spec.Command)
 	if updatedApp.Spec.PersistentStorage == nil || len(updatedApp.Spec.PersistentStorage.Mounts) != 2 {
 		t.Fatalf("expected stored persistent storage mounts, got %+v", updatedApp.Spec.PersistentStorage)
 	}
@@ -774,9 +746,7 @@ func TestPatchAppPersistentStorageQueuesCombinedDeployOperation(t *testing.T) {
 	if op.DesiredSpec.PersistentStorage != nil {
 		t.Fatalf("expected persistent storage to be cleared in desired spec, got %+v", op.DesiredSpec.PersistentStorage)
 	}
-	if len(op.DesiredSpec.Command) != 3 || op.DesiredSpec.Command[0] != "sh" || op.DesiredSpec.Command[1] != "-lc" || op.DesiredSpec.Command[2] != startupCommand {
-		t.Fatalf("expected startup command to remain unchanged when clearing persistent storage, got %#v", op.DesiredSpec.Command)
-	}
+	testkit.Requiref(t, !(len(op.DesiredSpec.Command) != 3 || op.DesiredSpec.Command[0] != "sh" || op.DesiredSpec.Command[1] != "-lc" || op.DesiredSpec.Command[2] != startupCommand), "expected startup command to remain unchanged when clearing persistent storage, got %#v", op.DesiredSpec.Command)
 
 	completeNextManagedOperation(t, s)
 
@@ -806,13 +776,9 @@ func TestPatchAppPersistentStorageRejectsShrink(t *testing.T) {
 			"mounts": []map[string]any{{"kind": "directory", "path": "/var/lib/data"}},
 		},
 	})
-	if recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "cannot be shrunk") {
-		t.Fatalf("expected storage shrink rejection, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, !(recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "cannot be shrunk")), "expected storage shrink rejection, got %d body=%s", recorder.Code, recorder.Body.String())
 	unchanged, err := s.GetApp(app.ID)
-	if err != nil || unchanged.Spec.ImageMirrorLimit != app.Spec.ImageMirrorLimit {
-		t.Fatalf("rejected shrink partially changed settings: %+v err=%v", unchanged.Spec, err)
-	}
+	testkit.Requiref(t, !(err != nil || unchanged.Spec.ImageMirrorLimit != app.Spec.ImageMirrorLimit), "rejected shrink partially changed settings: %+v err=%v", unchanged.Spec, err)
 	ops, err := s.ListOperationsByApp(app.TenantID, false, app.ID)
 	testkit.Requiref(t, !(err != nil || len(ops) != 0), "rejected shrink queued operations: %+v err=%v", ops, err)
 	recorder = performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID, apiKey, map[string]any{
@@ -842,9 +808,7 @@ func TestAppStorageUpdateRejectsShrinkThroughDeployAndUpload(t *testing.T) {
 				recorder = httptest.NewRecorder()
 				server.Handler().ServeHTTP(recorder, req)
 			}
-			if recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "cannot be shrunk") {
-				t.Fatalf("shrink accepted: %d %s", recorder.Code, recorder.Body.String())
-			}
+			testkit.Requiref(t, !(recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "cannot be shrunk")), "shrink accepted: %d %s", recorder.Code, recorder.Body.String())
 			ops, err := s.ListOperationsByApp(app.TenantID, false, app.ID)
 			testkit.Requiref(t, !(err != nil || len(ops) != 0), "shrink queued operations: %+v err=%v", ops, err)
 		})
@@ -1078,9 +1042,7 @@ func TestUpsertAndDeleteAppFilesCreateDeployOperations(t *testing.T) {
 		Operation model.Operation `json:"operation"`
 	}
 	mustDecodeJSON(t, recorder, &upsertResponse)
-	if len(upsertResponse.Files) != 2 {
-		t.Fatalf("expected 2 files after upsert, got %d", len(upsertResponse.Files))
-	}
+	testkit.Requiref(t, len(upsertResponse.Files) == 2, "expected 2 files after upsert, got %d", len(upsertResponse.Files))
 	testkit.Require(t, !(upsertResponse.Operation.DesiredSpec == nil || len(upsertResponse.Operation.DesiredSpec.Files) != 2), "expected desired spec with 2 files")
 
 	completeNextManagedOperation(t, s)
@@ -1090,9 +1052,7 @@ func TestUpsertAndDeleteAppFilesCreateDeployOperations(t *testing.T) {
 		Files []model.AppFile `json:"files"`
 	}
 	mustDecodeJSON(t, recorder, &filesResponse)
-	if len(filesResponse.Files) != 2 {
-		t.Fatalf("expected 2 files after deploy, got %d", len(filesResponse.Files))
-	}
+	testkit.Requiref(t, len(filesResponse.Files) == 2, "expected 2 files after deploy, got %d", len(filesResponse.Files))
 	if got := filesResponse.Files[0].Content; got != "providers:\n  - gemini" {
 		t.Fatalf("expected updated file content, got %q", got)
 	}
@@ -1103,9 +1063,7 @@ func TestUpsertAndDeleteAppFilesCreateDeployOperations(t *testing.T) {
 
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/files", apiKey, nil, http.StatusOK)
 	mustDecodeJSON(t, recorder, &filesResponse)
-	if len(filesResponse.Files) != 1 {
-		t.Fatalf("expected 1 file after delete, got %d", len(filesResponse.Files))
-	}
+	testkit.Requiref(t, len(filesResponse.Files) == 1, "expected 1 file after delete, got %d", len(filesResponse.Files))
 	if filesResponse.Files[0].Path != "/home/api.yaml" {
 		t.Fatalf("unexpected remaining file path %q", filesResponse.Files[0].Path)
 	}
@@ -1133,9 +1091,7 @@ func TestDeleteAppIsIdempotentAndHiddenFromAppListWhileDeleting(t *testing.T) {
 		Apps []model.App `json:"apps"`
 	}
 	mustDecodeJSON(t, recorder, &listResponse)
-	if len(listResponse.Apps) != 0 {
-		t.Fatalf("expected deleting app to be hidden from app list, got %+v", listResponse.Apps)
-	}
+	testkit.Requiref(t, len(listResponse.Apps) == 0, "expected deleting app to be hidden from app list, got %+v", listResponse.Apps)
 
 	recorder = mustJSONRequest(t, server, http.MethodDelete, "/v1/apps/"+app.ID, apiKey, nil, http.StatusAccepted)
 	var secondDelete struct {
@@ -1148,9 +1104,7 @@ func TestDeleteAppIsIdempotentAndHiddenFromAppListWhileDeleting(t *testing.T) {
 
 	ops, err := s.ListOperations("", true)
 	mustNoErr(t, err)
-	if len(ops) != 1 {
-		t.Fatalf("expected exactly one delete operation, got %d", len(ops))
-	}
+	testkit.Requiref(t, len(ops) == 1, "expected exactly one delete operation, got %d", len(ops))
 }
 
 func TestForceDeletePurgesFailedImportedApp(t *testing.T) {
@@ -1292,9 +1246,7 @@ func TestForceDeleteBlocksActiveManagedPostgresResizeWithoutMutation(t *testing.
 		apiKey,
 		nil,
 	)
-	if recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), managedPostgresResizeForceDeleteConflictMessage) {
-		t.Fatalf("expected exact resize conflict, got status=%d body=%s", recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, !(recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), managedPostgresResizeForceDeleteConflictMessage)), "expected exact resize conflict, got status=%d body=%s", recorder.Code, recorder.Body.String())
 	storedResize, err := s.GetOperation(resizeOp.ID)
 	mustNoErr(t, err)
 	testkit.Requiref(t, storedResize.Status == model.OperationStatusRunning, "force delete mutated resize operation: %+v", storedResize)
@@ -1520,9 +1472,7 @@ func TestPatchAppPersistentStorageWriterPolicyPreservesExistingClaim(t *testing.
 				updated, err := st.GetApp(app.ID)
 				want := *storage
 				want.WriterPolicy = model.AppStorageWriterPolicyExclusive
-				if err != nil || !appPersistentStorageEqual(updated.Spec.PersistentStorage, &want) {
-					t.Fatalf("expected existing storage with exclusive policy: got=%+v err=%v", updated.Spec.PersistentStorage, err)
-				}
+				testkit.Requiref(t, !(err != nil || !appPersistentStorageEqual(updated.Spec.PersistentStorage, &want)), "expected existing storage with exclusive policy: got=%+v err=%v", updated.Spec.PersistentStorage, err)
 			}
 		})
 	}

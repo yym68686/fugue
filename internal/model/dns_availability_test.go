@@ -38,9 +38,7 @@ func TestDNSAvailabilityPolicyRequiresExplicitBoundedAuthority(t *testing.T) {
 				fields["recovery_min_seconds"] = 301
 			}
 			changed, _ := json.Marshal(fields)
-			if err := json.Unmarshal(changed, new(DNSAvailabilityPolicy)); err == nil {
-				t.Fatal("accepted incomplete or unsafe authority")
-			}
+			testkit.Require(t, json.Unmarshal(changed, new(DNSAvailabilityPolicy)) != nil, "accepted incomplete or unsafe authority")
 		})
 	}
 }
@@ -76,9 +74,7 @@ func TestDNSRedundantAvailabilityIsExplicitAndVersioned(t *testing.T) {
 				fields["skip_tls"] = true
 			}
 			changed, _ := json.Marshal(fields)
-			if json.Unmarshal(changed, new(DNSAvailabilityPolicy)) == nil {
-				t.Fatal("accepted ambiguous redundant authority", string(changed))
-			}
+			testkit.Require(t, json.Unmarshal(changed, new(DNSAvailabilityPolicy)) != nil, "accepted ambiguous redundant authority", string(changed))
 		})
 	}
 }

@@ -42,9 +42,7 @@ func TestBuildMemoryHistoryExpiresAndRemainsBounded(t *testing.T) {
 		testkit.NoErr(t, s.RecordMemoryPeak(t.Context(), app, fmt.Sprintf("%064x", i), "uid", 1<<30))
 	}
 	ledger, err = decodeBuildMemoryLedger(db[memoryLedgerKey(app)], time.Now().UTC())
-	if err != nil || len(ledger.Profiles) != buildMemoryProfileLimit {
-		t.Fatal("unbounded ledger", len(ledger.Profiles), err)
-	}
+	testkit.Require(t, !(err != nil || len(ledger.Profiles) != buildMemoryProfileLimit), "unbounded ledger", len(ledger.Profiles), err)
 	for i := 0; i < 10; i++ {
 		testkit.NoErr(t, s.RecordMemoryPeak(t.Context(), app, profile, fmt.Sprint(i), 1<<30))
 	}

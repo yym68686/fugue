@@ -92,9 +92,7 @@ func TestHTTPCacheGCConfinesFilesAndBypassesWithoutInventory(t *testing.T) {
 	}
 	mustNoErr(t, s.collectHTTPCache(context.Background(), time.Now()))
 	mustNoErr(t, os.Symlink(root, filepath.Join(cache, "escape")))
-	if err := s.storeHTTPCacheFile(filepath.Join(cache, "escape", "routes-cache.json"), []byte("bad")); err == nil {
-		t.Fatal("write followed escaping symlink")
-	}
+	testkit.Require(t, s.storeHTTPCacheFile(filepath.Join(cache, "escape", "routes-cache.json"), []byte("bad")) != nil, "write followed escaping symlink")
 	mustNoErr(t, s.collectHTTPCache(context.Background(), time.Now()))
 	if data, _ := os.ReadFile(outside); string(data) != "LKG" {
 		t.Fatal("LKG changed")

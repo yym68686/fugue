@@ -57,9 +57,7 @@ func TestCaptureControlHTTPRefusesAmbiguousTargetsBeforeNativeCall(t *testing.T)
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := captureControlHTTP(t, handler, keys["bootstrap"], tc.path, tc.media, tc.body)
-			if w.Code != tc.status || strings.Contains(w.Body.String(), `"record"`) {
-				t.Fatal("ambiguous request produced a receipt", w.Code, w.Body.String())
-			}
+			testkit.Require(t, !(w.Code != tc.status || strings.Contains(w.Body.String(), `"record"`)), "ambiguous request produced a receipt", w.Code, w.Body.String())
 		})
 	}
 }
@@ -123,9 +121,7 @@ func TestCaptureControlHTTPAuthenticatesExactCallerAndTerminalReceipt(t *testing
 			}
 			if status == 200 {
 				var receipt store.ProducerCaptureDeferralReceipt
-				if json.Unmarshal(w.Body.Bytes(), &receipt) != nil || receipt.Control != control || receipt.Record.Phase != "released" || !receipt.Record.Request.ExpiresAt.Equal(original.Request.ExpiresAt) || receipt.Version != 2 || w.Header().Get("Cache-Control") != "private, no-store" {
-					t.Fatal("HTTP receipt lost the original terminal binding", w.Body.String())
-				}
+				testkit.Require(t, !(json.Unmarshal(w.Body.Bytes(), &receipt) != nil || receipt.Control != control || receipt.Record.Phase != "released" || !receipt.Record.Request.ExpiresAt.Equal(original.Request.ExpiresAt) || receipt.Version != 2 || w.Header().Get("Cache-Control") != "private, no-store"), "HTTP receipt lost the original terminal binding", w.Body.String())
 			}
 		})
 	}
@@ -133,9 +129,7 @@ func TestCaptureControlHTTPAuthenticatesExactCallerAndTerminalReceipt(t *testing
 	// ordinary Store startup does not install or enable the optional controls.
 	s := NewServer(db, authn, nil, ServerConfig{})
 	w := performJSONRequest(t, s, http.MethodPost, captureControlPath, keys["bootstrap"], control)
-	if w.Code != http.StatusServiceUnavailable || strings.Contains(w.Body.String(), `"record"`) || s.captureAdmission() != nil {
-		t.Fatal("generated route bypassed the uninstalled-storage gate", w.Code, w.Body.String())
-	}
+	testkit.Require(t, !(w.Code != http.StatusServiceUnavailable || strings.Contains(w.Body.String(), `"record"`) || s.captureAdmission() != nil), "generated route bypassed the uninstalled-storage gate", w.Code, w.Body.String())
 }
 
 func TestCaptureControlHTTPNeverPublishesPartialOrUnboundReceipts(t *testing.T) {
@@ -171,9 +165,7 @@ func TestCaptureControlHTTPNeverPublishesPartialOrUnboundReceipts(t *testing.T) 
 				})
 			}))
 			w := captureControlHTTP(t, handler, keys["bootstrap"], captureControlPath, "application/json; charset=utf-8", string(body))
-			if w.Code != tc.status || strings.Contains(w.Body.String(), `"record"`) || strings.Contains(w.Body.String(), "private details") {
-				t.Fatal("failed or unbound transaction leaked a success receipt", w.Code, w.Body.String())
-			}
+			testkit.Require(t, !(w.Code != tc.status || strings.Contains(w.Body.String(), `"record"`) || strings.Contains(w.Body.String(), "private details")), "failed or unbound transaction leaked a success receipt", w.Code, w.Body.String())
 		})
 	}
 }

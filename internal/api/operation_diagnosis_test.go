@@ -221,9 +221,7 @@ func TestOperationDiagnosisIncludesControllerLaneOccupants(t *testing.T) {
 		t.Fatalf("expected controller lane diagnosis, got %+v", response.Diagnosis)
 	}
 	testkit.Requiref(t, response.Diagnosis.ControllerLane.Lane == model.OperationControllerLaneForegroundActivate, "unexpected lane: %+v", response.Diagnosis.ControllerLane)
-	if len(response.Diagnosis.ControllerLane.Active) != 1 || response.Diagnosis.ControllerLane.Active[0].OperationID != claimed.ID {
-		t.Fatalf("expected active lane occupant %s, got %+v", claimed.ID, response.Diagnosis.ControllerLane.Active)
-	}
+	testkit.Requiref(t, !(len(response.Diagnosis.ControllerLane.Active) != 1 || response.Diagnosis.ControllerLane.Active[0].OperationID != claimed.ID), "expected active lane occupant %s, got %+v", claimed.ID, response.Diagnosis.ControllerLane.Active)
 }
 
 func TestGetOperationDiagnosisExplainsBuilderPlacementFailure(t *testing.T) {

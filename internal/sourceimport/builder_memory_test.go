@@ -275,9 +275,7 @@ exit "$code"
 				var observation struct {
 					Peak int64 `json:"peak_bytes"`
 				}
-				if err != nil || json.Unmarshal(data, &observation) != nil || observation.Peak <= 0 || observation.Peak > tc.limit {
-					t.Fatalf("OOM child exit lost its bounded cgroup high-water mark: peak=%d limit=%d report=%s err=%v", observation.Peak, tc.limit, data, err)
-				}
+				testkit.Requiref(t, !(err != nil || json.Unmarshal(data, &observation) != nil || observation.Peak <= 0 || observation.Peak > tc.limit), "OOM child exit lost its bounded cgroup high-water mark: peak=%d limit=%d report=%s err=%v", observation.Peak, tc.limit, data, err)
 				return
 			}
 			data, err := os.ReadFile(termination)

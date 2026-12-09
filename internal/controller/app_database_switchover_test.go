@@ -677,24 +677,20 @@ func TestPrepareManagedPostgresInPlaceStorageExpansionRequiresPVCForExistingClus
 		target,
 	)
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "no postgres data PVCs found")), "expected existing-cluster PVC preflight failure, got %v", err)
-	if err := svc.prepareManagedPostgresInPlaceStorageExpansion(
+	testkit.NoErr(t, svc.prepareManagedPostgresInPlaceStorageExpansion(
 		context.Background(),
 		client,
 		namespace,
 		clusterName,
 		target,
-	); err != nil {
-		t.Fatalf("initial cluster without data PVCs must remain eligible for creation: %v", err)
-	}
-	if err := svc.prepareManagedPostgresInPlaceStorageExpansion(
+	), "initial cluster without data PVCs must remain eligible for creation")
+	testkit.NoErr(t, svc.prepareManagedPostgresInPlaceStorageExpansion(
 		context.Background(),
 		client,
 		namespace,
 		clusterName,
 		managedPostgresStorageTarget{StorageSize: "40Gi"},
-	); err != nil {
-		t.Fatalf("initial cluster using the default storage class must remain eligible for creation: %v", err)
-	}
+	), "initial cluster using the default storage class must remain eligible for creation")
 }
 
 func TestPrepareManagedPostgresInPlaceStorageExpansionRejectsInsufficientLocalPVCapacityBeforePatch(t *testing.T) {
@@ -829,7 +825,7 @@ func TestPrepareManagedPostgresInPlaceStorageExpansionRejectsInsufficientLocalPV
 	}, model.NodeUpdater{}, nil, nil); err != nil {
 		t.Fatalf("refresh LocalPV inventory: %v", err)
 	}
-	if err := svc.prepareManagedPostgresInPlaceStorageExpansion(
+	testkit.NoErr(t, svc.prepareManagedPostgresInPlaceStorageExpansion(
 		context.Background(),
 		client,
 		namespace,
@@ -838,9 +834,7 @@ func TestPrepareManagedPostgresInPlaceStorageExpansionRejectsInsufficientLocalPV
 			StorageClassName: "fugue-postgres-rwo",
 			StorageSize:      "40Gi",
 		},
-	); err != nil {
-		t.Fatalf("expected expansion preflight to pass with sufficient capacity: %v", err)
-	}
+	), "expected expansion preflight to pass with sufficient capacity")
 	testkit.Requiref(t, patchCount == 1, "expected one PVC patch after successful capacity preflight, got %d", patchCount)
 }
 
@@ -1122,7 +1116,7 @@ func TestPersistentVolumeNodeNameRejectsAmbiguousAffinity(t *testing.T) {
 	t.Parallel()
 
 	var pv kubePersistentVolume
-	if err := json.Unmarshal([]byte(`{
+	testkit.NoErr(t, json.Unmarshal([]byte(`{
 		"spec": {
 			"nodeAffinity": {
 				"required": {
@@ -1136,9 +1130,7 @@ func TestPersistentVolumeNodeNameRejectsAmbiguousAffinity(t *testing.T) {
 				}
 			}
 		}
-	}`), &pv); err != nil {
-		t.Fatalf("decode PV fixture: %v", err)
-	}
+	}`), &pv), "decode PV fixture")
 	if got := persistentVolumeNodeName(pv); got != "" {
 		t.Fatalf("ambiguous node affinity resolved to %q", got)
 	}
@@ -1311,11 +1303,9 @@ func TestSelectManagedPostgresSwitchoverTargetMatchesManagedSharedLocationNode(t
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.SyncManagedSharedLocationRuntimes([]map[string]string{{
+	testkit.NoErr(t, stateStore.SyncManagedSharedLocationRuntimes([]map[string]string{{
 		runtimepkg.LocationCountryCodeLabelKey: "us",
-	}}); err != nil {
-		t.Fatalf("sync shared location runtimes: %v", err)
-	}
+	}}), "sync shared location runtimes")
 
 	targetRuntimeID := managedSharedRuntimeIDForLabels(t, stateStore, map[string]string{
 		runtimepkg.LocationCountryCodeLabelKey: "us",

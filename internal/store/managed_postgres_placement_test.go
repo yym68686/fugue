@@ -61,9 +61,7 @@ func newManagedPostgresPlacementFixture(t *testing.T, bound bool) managedPostgre
 		app, err = s.GetApp(app.ID)
 		mustNoErr(t, err)
 	} else {
-		if len(app.BackingServices) != 1 {
-			t.Fatalf("expected one owned placement service, got %+v", app.BackingServices)
-		}
+		testkit.Requiref(t, len(app.BackingServices) == 1, "expected one owned placement service, got %+v", app.BackingServices)
 		service = app.BackingServices[0]
 	}
 

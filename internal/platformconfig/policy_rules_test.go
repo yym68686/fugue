@@ -32,9 +32,7 @@ func TestPolicyRuleValidationRejectsAmbiguousConstraints(t *testing.T) {
 		invalid.RouteConstraints = append([]RoutePolicyConstraint(nil), base.RouteConstraints...)
 		invalid.TrafficConstraints = append([]TrafficPolicyConstraint(nil), base.TrafficConstraints...)
 		mutate(&invalid)
-		if err := ValidatePolicySnapshot(invalid); err == nil {
-			t.Fatal("invalid policy constraint accepted")
-		}
+		testkit.Require(t, ValidatePolicySnapshot(invalid) != nil, "invalid policy constraint accepted")
 	}
 }
 

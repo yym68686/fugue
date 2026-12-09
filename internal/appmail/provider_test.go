@@ -62,11 +62,7 @@ func TestProviderReadinessRejectsMismatchedSuffixAndCredentials(t *testing.T) {
 	}
 	p := NewProvider(providerConfigFixture{app})
 	testkit.NoErr(t, p.CheckReconciliationConfig(" APPS.EXAMPLE.TEST. "))
-	if err := p.CheckReconciliationConfig("other.example.test"); err == nil {
-		t.Fatal("wrong application suffix admitted")
-	}
+	testkit.Require(t, p.CheckReconciliationConfig("other.example.test") != nil, "wrong application suffix admitted")
 	delete(app.Spec.Env, "FUGUE_MAIL_SERVICE_TOKEN")
-	if err := p.CheckReconciliationConfig("apps.example.test"); err == nil {
-		t.Fatal("missing mail service credential admitted")
-	}
+	testkit.Require(t, p.CheckReconciliationConfig("apps.example.test") != nil, "missing mail service credential admitted")
 }

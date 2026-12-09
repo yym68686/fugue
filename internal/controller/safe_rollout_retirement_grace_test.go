@@ -109,9 +109,7 @@ func TestStableTrafficRetriesDoNotStarveRetirement(t *testing.T) {
 	defer cancel()
 	mustNoErr(t, s.retryDrainingAppReleaseRetirement(ctx, app))
 	retired, err := s.Store.GetAppRelease(app.TenantID, true, previous.ID)
-	if err != nil || retired.Status != model.AppReleaseStatusRetired || fixture.deleteCalls != 2 || fixture.proxyCalls < 4 {
-		t.Fatalf("no-op retries starved verified retirement: status=%s deletes=%d observations=%d err=%v", retired.Status, fixture.deleteCalls, fixture.proxyCalls, err)
-	}
+	testkit.Requiref(t, !(err != nil || retired.Status != model.AppReleaseStatusRetired || fixture.deleteCalls != 2 || fixture.proxyCalls < 4), "no-op retries starved verified retirement: status=%s deletes=%d observations=%d err=%v", retired.Status, fixture.deleteCalls, fixture.proxyCalls, err)
 	current, err := s.Store.GetAppTrafficPolicy(app.TenantID, true, app.ID)
 	testkit.Require(t, !(err != nil || current != policy), "no-op retries or retirement changed serving intent/version", err)
 }

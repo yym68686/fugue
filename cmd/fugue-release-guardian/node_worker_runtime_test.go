@@ -133,16 +133,12 @@ func TestBoundedDrainRejectsAnotherIngressButNotAnUnselectedFront(t *testing.T) 
 		t.Fatalf("unselected old Front with no ingress blocked cutover of %s: %v", j.Recipient.Node, err)
 	}
 	legacy.Spec.Containers[0].Ports[0].HostPort = 443
-	if err := requireExclusiveNodeWorkerIngress(services, []corev1.Pod{*front, *legacy}, r); err == nil {
-		t.Fatal("accepted the legacy hostPort as an unowned path")
-	}
+	testkit.Require(t, requireExclusiveNodeWorkerIngress(services, []corev1.Pod{*front, *legacy}, r) != nil, "accepted the legacy hostPort as an unowned path")
 	legacy.Spec.Containers[0].Ports[0].HostPort = 0
 	extra := public.DeepCopy()
 	extra.Name, extra.UID, extra.Spec.Selector = "other-ingress", "other-service", map[string]string{"app": "old-front"}
 	extra.Spec.Ports = []corev1.ServicePort{{Name: "https-alt", Port: 16443, TargetPort: intstr.FromString("https")}}
-	if err := requireExclusiveNodeWorkerIngress(append(services, *extra), []corev1.Pod{*front, *legacy}, r); err == nil {
-		t.Fatal("accepted another Service exposing the old Front")
-	}
+	testkit.Require(t, requireExclusiveNodeWorkerIngress(append(services, *extra), []corev1.Pod{*front, *legacy}, r) != nil, "accepted another Service exposing the old Front")
 }
 
 func localPointer[T any](in T) *T { return &in }

@@ -41,9 +41,7 @@ func TestAuthorityReconcileObservationBoundsPrivacyAndCopies(t *testing.T) {
 	rows := got["failures"].([]authorityReconcileReceipt)
 	testkit.Require(t, !(len(rows) != authorityReconcileLimit || len(rows[0].Phases) != 2 || rows[0].Source.Parent != authorityReconcileHash("private-parent") || rows[0].Source.Channel != "unrecognized" || rows[0].Source.Fence != 7), rows)
 	raw, _ := json.Marshal(got)
-	if len(raw) > 128<<10 || strings.Contains(string(raw), "private-") {
-		t.Fatal("unbounded or private observation", len(raw))
-	}
+	testkit.Require(t, !(len(raw) > 128<<10 || strings.Contains(string(raw), "private-")), "unbounded or private observation", len(raw))
 	rows[0].Phases[0].Name = "mutated-snapshot"
 	testkit.Require(t, reconcileSnapshot(t, runtime)["failures"].([]authorityReconcileReceipt)[0].Phases[0].Name == "route_fetch", "snapshot aliases retained phases")
 	testkit.Require(t, authorityReconcileHash(strings.Repeat("x", 4097)) == "identity_exceeds_budget", "unbounded identity hashing")

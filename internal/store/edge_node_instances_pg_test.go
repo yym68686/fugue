@@ -48,9 +48,7 @@ func TestPostgresMigrationReceiptDistinguishesNewRegistrationFromLostLegacyMappi
 	if _, err = tx.ExecContext(ctx, `INSERT INTO fugue_edge_node_instances VALUES ('old-node','edge-group-fixture',$1,$2)`, edgeactivation.LegacySlot, edgeactivation.LegacyEpoch); err != nil {
 		t.Fatal(err)
 	}
-	if err = verifyEdgeInstanceMigrationReceipt(ctx, tx); err != nil {
-		t.Fatalf("post-migration registration blocked startup: %v", err)
-	}
+	testkit.NoErr(t, verifyEdgeInstanceMigrationReceipt(ctx, tx), "post-migration registration blocked startup")
 	if _, err = tx.ExecContext(ctx, `DELETE FROM fugue_edge_node_instances WHERE edge_id='old-node'`); err != nil {
 		t.Fatal(err)
 	}

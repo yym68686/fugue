@@ -302,9 +302,7 @@ func TestBackingServiceLifecycleRefreshesStaleTransitionToTerminal(t *testing.T)
 			testkit.Require(t, repeatPayload.AlreadyCurrent, "expected already_current=true after fresh terminal observation")
 			after, err := stateStore.ListOperations(app.TenantID, false)
 			mustNoErr(t, err)
-			if len(after) != len(before) {
-				t.Fatalf("terminal repeat queued a duplicate operation: before=%d after=%d", len(before), len(after))
-			}
+			testkit.Requiref(t, len(after) == len(before), "terminal repeat queued a duplicate operation: before=%d after=%d", len(before), len(after))
 		})
 	}
 }
@@ -413,9 +411,7 @@ func managedPostgresLifecycleFixture(t *testing.T, replicas int) (*store.Store, 
 		},
 	})
 	mustNoErr(t, err)
-	if len(app.BackingServices) != 1 {
-		t.Fatalf("expected one owned backing service, got %+v", app.BackingServices)
-	}
+	testkit.Requiref(t, len(app.BackingServices) == 1, "expected one owned backing service, got %+v", app.BackingServices)
 	if replicas == 0 {
 		zero := 0
 		op, err := stateStore.CreateOperation(model.Operation{
@@ -687,9 +683,7 @@ func TestManagedPostgresOrphanListAndAdoptAreAdminOnlyAndSecretSafe(t *testing.T
 		Orphans []managedPostgresOrphanSummary `json:"orphans"`
 	}
 	mustDecodeJSON(t, list, &listPayload)
-	if len(listPayload.Orphans) != 1 || listPayload.Orphans[0].AppID != managed.Spec.AppID || len(listPayload.Orphans[0].BackingServices) != 1 {
-		t.Fatalf("unexpected orphan summary: %+v", listPayload.Orphans)
-	}
+	testkit.Requiref(t, !(len(listPayload.Orphans) != 1 || listPayload.Orphans[0].AppID != managed.Spec.AppID || len(listPayload.Orphans[0].BackingServices) != 1), "unexpected orphan summary: %+v", listPayload.Orphans)
 	if !listPayload.Orphans[0].Actionable || listPayload.Orphans[0].ValidationStatus != managedPostgresOrphanValidationReady {
 		t.Fatalf("expected storage-verified actionable orphan, got %+v", listPayload.Orphans[0])
 	}
@@ -702,9 +696,7 @@ func TestManagedPostgresOrphanListAndAdoptAreAdminOnlyAndSecretSafe(t *testing.T
 		Orphans []managedPostgresOrphanSummary `json:"orphans"`
 	}
 	mustDecodeJSON(t, conflictList, &conflictPayload)
-	if len(conflictPayload.Orphans) != 1 || conflictPayload.Orphans[0].Actionable || conflictPayload.Orphans[0].ValidationStatus != managedPostgresOrphanValidationConflict || !strings.Contains(conflictPayload.Orphans[0].ValidationMessage, "not owned") {
-		t.Fatalf("expected visible non-actionable ownership conflict, got %+v", conflictPayload.Orphans)
-	}
+	testkit.Requiref(t, !(len(conflictPayload.Orphans) != 1 || conflictPayload.Orphans[0].Actionable || conflictPayload.Orphans[0].ValidationStatus != managedPostgresOrphanValidationConflict || !strings.Contains(conflictPayload.Orphans[0].ValidationMessage, "not owned")), "expected visible non-actionable ownership conflict, got %+v", conflictPayload.Orphans)
 	storageMode = "ready"
 	mustJSONRequest(t, server, http.MethodPost, "/v1/backing-services/orphans/"+managed.Spec.AppID+"/suspend", tenantKey, nil, http.StatusForbidden)
 	mustJSONRequest(t, server, http.MethodPost, "/v1/backing-services/orphans/"+managed.Spec.AppID+"/resume", bootstrapKey, nil, http.StatusOK)
@@ -759,9 +751,7 @@ func TestManagedPostgresOrphanListAndAdoptAreAdminOnlyAndSecretSafe(t *testing.T
 	}
 	mustDecodeJSON(t, adopt, &adoptPayload)
 	testkit.Requiref(t, !(adoptPayload.AlreadyAdopted || adoptPayload.App.Spec.Replicas != 0 || adoptPayload.App.Status.CurrentReplicas != 0), "adopted app must remain disabled: %+v", adoptPayload.App)
-	if len(adoptPayload.BackingServices) != 1 || adoptPayload.BackingServices[0].Spec.Postgres == nil || adoptPayload.BackingServices[0].Spec.Postgres.Password != apiRedactedSecretValue {
-		t.Fatalf("expected one redacted adopted service, got %+v", adoptPayload.BackingServices)
-	}
+	testkit.Requiref(t, !(len(adoptPayload.BackingServices) != 1 || adoptPayload.BackingServices[0].Spec.Postgres == nil || adoptPayload.BackingServices[0].Spec.Postgres.Password != apiRedactedSecretValue), "expected one redacted adopted service, got %+v", adoptPayload.BackingServices)
 	if adoptPayload.BackingServices[0].OwnerAppID != managed.Spec.AppID {
 		t.Fatalf("expected exclusive bound service ownership to transfer to restored app, got %+v", adoptPayload.BackingServices[0])
 	}

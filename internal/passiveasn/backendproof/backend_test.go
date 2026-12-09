@@ -26,10 +26,8 @@ func TestFrontEvidenceBindsTheVerifiedPodAndFiltersAddressFamilies(t *testing.T)
 	batch := frontnetwork.PassiveBatch{Schema: frontnetwork.PassiveSchema, EdgeID: node.ID, GroupID: node.EdgeGroupID,
 		Samples: []model.EdgeClientNetworkSample{v4, v6}}
 	first, status := BindFrontBatch(batch, node, &front, now)
-	if status != "ready" || len(first) != 1 || first[0].ClientNetwork.ConnectionID != v4.ConnectionID ||
-		*first[0].ClientNetwork.Backend != front.Backend || batch.Samples[0].Backend != nil {
-		t.Fatalf("valid v4 sample was not independently bound: %s, count %d", status, len(first))
-	}
+	testkit.Requiref(t, !(status != "ready" || len(first) != 1 || first[0].ClientNetwork.ConnectionID != v4.ConnectionID ||
+		*first[0].ClientNetwork.Backend != front.Backend || batch.Samples[0].Backend != nil), "valid v4 sample was not independently bound: %s, count %d", status, len(first))
 	replay, _ := BindFrontBatch(batch, node, &front, now)
 	other := front
 	other.Backend.PodUID = "pod-b"

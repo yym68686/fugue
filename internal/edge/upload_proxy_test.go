@@ -47,9 +47,7 @@ func TestProxyStreamsMultipartWithoutApplyingSSEJSONBufferLimit(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	service.ProxyHandler().ServeHTTP(recorder, req)
 
-	if recorder.Code != http.StatusCreated {
-		t.Fatalf("expected status %d, got %d body=%q", http.StatusCreated, recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, recorder.Code == http.StatusCreated, "expected status %d, got %d body=%q", http.StatusCreated, recorder.Code, recorder.Body.String())
 	testkit.Requiref(t, originBody == payload, "expected streamed origin body %q, got %q", payload, originBody)
 	testkit.Require(t, service.edgeRequestBodyBufferManager().activeRequests() == 0, "multipart upload unexpectedly acquired an edge replay-buffer reservation")
 }

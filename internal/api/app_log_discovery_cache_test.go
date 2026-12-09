@@ -55,9 +55,7 @@ func TestRuntimeLogDiscoverySharesWithoutSharingCancellationOrPodSlices(t *testi
 	}
 	close(proceed)
 	pods, err := cache.list(ctx, client, "tenant-a", "app=a", time.Minute)
-	if err != nil || len(pods) != 1 {
-		t.Fatalf("shared scope: pods=%v error=%v", len(pods), err)
-	}
+	testkit.Requiref(t, !(err != nil || len(pods) != 1), "shared scope: pods=%v error=%v", len(pods), err)
 	pods[0].Metadata.Name = "local viewer mutation"
 	again, err := cache.list(ctx, client, "tenant-a", "app=a", time.Minute)
 	if err != nil || len(again) != 1 || again[0].Metadata.Name != "tenant-aapp=a" || client.calls.Load() != 1 {

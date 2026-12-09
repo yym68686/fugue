@@ -72,9 +72,7 @@ func TestKubernetesLogDeduperStoresFixedHashesWithinTheConfiguredBound(t *testin
 		key := kubernetesLogDedupKey("ns", "pod", "container", now.Add(time.Duration(index)*time.Second), message)
 		testkit.Requiref(t, !deduper.Seen(key, now), "fresh fixed hash was treated as duplicate: %x", key)
 	}
-	if len(deduper.seen) > 2 {
-		t.Fatalf("deduper exceeded its fixed entry bound: %d", len(deduper.seen))
-	}
+	testkit.Requiref(t, len(deduper.seen) <= 2, "deduper exceeded its fixed entry bound: %d", len(deduper.seen))
 }
 
 func TestKubernetesLogNamespaceFilter(t *testing.T) {

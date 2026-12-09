@@ -64,9 +64,7 @@ func TestVerifyEdgeWorkerDrainRequiresStableInactiveSlotAndNoSockets(t *testing.
 				socketReads++
 				return tc.sockets, tc.socketErr
 			})
-			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
-				t.Fatalf("drain result=%v, want %q", err, tc.want)
-			}
+			testkit.Requiref(t, !(tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want))), "drain result=%v, want %q", err, tc.want)
 			testkit.Requiref(t, (socketReads == 1) == tc.readSocket, "socket inventory read %d times, expected %t", socketReads, tc.readSocket)
 			testkit.Requiref(t, errors.Is(err, declarativerelease.ErrInactiveWorkerDraining) == (tc.sockets > 0 && !tc.race), "unsafe wait classification: %v", err)
 		})

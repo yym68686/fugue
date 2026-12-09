@@ -61,9 +61,7 @@ func TestSelectBuilderCandidatesLightPrefersHigherOverallHeadroom(t *testing.T) 
 		builderTestNode("lower-headroom", "lower-headroom", policy, "2000m", "8Gi", "10Gi", "200m", "1Gi", "1Gi"),
 	}, nil, nil)
 
-	if len(candidates) != 2 {
-		t.Fatalf("expected 2 candidates, got %d", len(candidates))
-	}
+	testkit.Requiref(t, len(candidates) == 2, "expected 2 candidates, got %d", len(candidates))
 	if got := candidates[0].Node.Name; got != "higher-headroom" {
 		t.Fatalf("expected highest overall headroom node to rank first for light build, got %q", got)
 	}
@@ -81,9 +79,7 @@ func TestSelectBuilderCandidatesHeavyPrefersHigherOverallHeadroom(t *testing.T) 
 		builderTestNode("lower-headroom", "lower-headroom", policy, "2000m", "8Gi", "10Gi", "200m", "2Gi", "1Gi"),
 	}, nil, nil)
 
-	if len(candidates) != 2 {
-		t.Fatalf("expected 2 heavy candidates, got %d", len(candidates))
-	}
+	testkit.Requiref(t, len(candidates) == 2, "expected 2 heavy candidates, got %d", len(candidates))
 	if got := candidates[0].Node.Name; got != "lower-headroom" {
 		t.Fatalf("expected node with highest available memory to rank first for heavy build, got %q", got)
 	}
@@ -201,9 +197,7 @@ func TestSelectBuilderCandidatesReservationsReduceHeadroom(t *testing.T) {
 		},
 	}, nil)
 
-	if len(candidates) != 2 {
-		t.Fatalf("expected both nodes to remain candidates after reservation, got %d candidates", len(candidates))
-	}
+	testkit.Requiref(t, len(candidates) == 2, "expected both nodes to remain candidates after reservation, got %d candidates", len(candidates))
 	if got := candidates[0].Node.Name; got != "medium-b" {
 		t.Fatalf("expected medium-b to rank ahead after reservation reduces medium-a headroom, got %q", got)
 	}
@@ -242,9 +236,7 @@ func TestSelectBuilderCandidatesFallsBackWhenNoBuildPoolLabelsExist(t *testing.T
 	}
 
 	candidates := selectBuilderCandidates(policy, builderWorkloadProfileLight, demand, snapshots, nil, nil)
-	if len(candidates) != 2 {
-		t.Fatalf("expected unlabeled healthy nodes to remain eligible, got %d", len(candidates))
-	}
+	testkit.Requiref(t, len(candidates) == 2, "expected unlabeled healthy nodes to remain eligible, got %d", len(candidates))
 }
 
 func TestSelectBuilderCandidatesFallbackExcludesTenantScopedNodes(t *testing.T) {
@@ -278,9 +270,7 @@ func TestSelectBuilderCandidatesFallbackExcludesTenantScopedNodes(t *testing.T) 
 	}
 
 	candidates := selectBuilderCandidates(policy, builderWorkloadProfileLight, demand, snapshots, nil, nil)
-	if len(candidates) != 1 {
-		t.Fatalf("expected tenant-scoped node to be excluded, got %d candidates", len(candidates))
-	}
+	testkit.Requiref(t, len(candidates) == 1, "expected tenant-scoped node to be excluded, got %d candidates", len(candidates))
 	if got := candidates[0].Node.Name; got != "shared-a" {
 		t.Fatalf("expected shared node to remain eligible, got %q", got)
 	}
@@ -301,9 +291,7 @@ func TestSelectBuilderCandidatesIncludesExplicitBuildPoolTenantScopedNodes(t *te
 
 	candidates := selectBuilderCandidates(policy, builderWorkloadProfileHeavy, demand, []builderNodeSnapshot{shared, alicehk2}, nil, nil)
 
-	if len(candidates) != 2 {
-		t.Fatalf("expected explicit build-pool tenant node to remain eligible, got %d candidates", len(candidates))
-	}
+	testkit.Requiref(t, len(candidates) == 2, "expected explicit build-pool tenant node to remain eligible, got %d candidates", len(candidates))
 	if got := candidates[0].Node.Name; got != "alicehk2" {
 		t.Fatalf("expected explicit build-pool tenant node to rank first, got %q", got)
 	}
@@ -323,9 +311,7 @@ func TestSelectBuilderCandidatesIncludesInternalSharedPoolManagedOwnedNodesWitho
 	sharedPoolNode.Labels[runtime.SharedPoolLabelKey] = runtime.SharedPoolLabelValue
 
 	candidates := selectBuilderCandidates(policy, builderWorkloadProfileHeavy, demand, []builderNodeSnapshot{sharedPoolNode}, nil, nil)
-	if len(candidates) != 1 {
-		t.Fatalf("expected internal shared-pool managed-owned node to remain eligible, got %d candidates", len(candidates))
-	}
+	testkit.Requiref(t, len(candidates) == 1, "expected internal shared-pool managed-owned node to remain eligible, got %d candidates", len(candidates))
 	if got := candidates[0].Node.Name; got != "alicehk2" {
 		t.Fatalf("expected alicehk2 to remain eligible via shared-pool label, got %q", got)
 	}
@@ -343,9 +329,7 @@ func TestSelectBuilderCandidatesRanksSharedNodesAheadOfExhaustedBuildPoolNodes(t
 	delete(sharedFallback.Labels, policy.BuildNodeLabelKey)
 
 	candidates := selectBuilderCandidates(policy, builderWorkloadProfileHeavy, demand, []builderNodeSnapshot{exhaustedBuilder, sharedFallback}, nil, nil)
-	if len(candidates) != 2 {
-		t.Fatalf("expected exhausted explicit build node to remain in the ranked set, got %d candidates", len(candidates))
-	}
+	testkit.Requiref(t, len(candidates) == 2, "expected exhausted explicit build node to remain in the ranked set, got %d candidates", len(candidates))
 	if got := candidates[0].Node.Name; got != "gcp2" {
 		t.Fatalf("expected gcp2 shared fallback to rank ahead of exhausted explicit build node, got %q", got)
 	}
@@ -372,9 +356,7 @@ func TestSelectBuilderCandidatesFiltersByRequiredNodeLabels(t *testing.T) {
 		map[string]string{runtime.RegionLabelKey: "ap-east-1"},
 	)
 
-	if len(candidates) != 1 {
-		t.Fatalf("expected 1 region-matched candidate, got %d", len(candidates))
-	}
+	testkit.Requiref(t, len(candidates) == 1, "expected 1 region-matched candidate, got %d", len(candidates))
 	if got := candidates[0].Node.Name; got != "hongkong-a" {
 		t.Fatalf("expected hongkong-a to match required region, got %q", got)
 	}
@@ -393,9 +375,7 @@ func TestSelectBuilderCandidatesExcludesUntoleratedNoScheduleTaints(t *testing.T
 	}
 
 	candidates := selectBuilderCandidates(policy, builderWorkloadProfileLight, demand, []builderNodeSnapshot{node}, nil, nil)
-	if len(candidates) != 0 {
-		t.Fatalf("expected untolerated tainted node to be excluded, got %d candidates", len(candidates))
-	}
+	testkit.Requiref(t, len(candidates) == 0, "expected untolerated tainted node to be excluded, got %d candidates", len(candidates))
 }
 
 func TestSelectBuilderCandidatesAllowsConfiguredTolerations(t *testing.T) {
@@ -419,9 +399,7 @@ func TestSelectBuilderCandidatesAllowsConfiguredTolerations(t *testing.T) {
 	}
 
 	candidates := selectBuilderCandidates(policy, builderWorkloadProfileLight, demand, []builderNodeSnapshot{node}, nil, nil)
-	if len(candidates) != 1 {
-		t.Fatalf("expected configured toleration to keep node eligible, got %d candidates", len(candidates))
-	}
+	testkit.Requiref(t, len(candidates) == 1, "expected configured toleration to keep node eligible, got %d candidates", len(candidates))
 }
 
 func TestSelectBuilderCandidatesUsesFilesystemAvailabilityForEphemeralHeadroom(t *testing.T) {
@@ -436,9 +414,7 @@ func TestSelectBuilderCandidatesUsesFilesystemAvailabilityForEphemeralHeadroom(t
 		builderTestNodeWithFS("gcp3", "gcp3", policy, "2000m", "4Gi", "9140Mi", "2500Mi", "103m", "1200Mi", "56Ki"),
 	}, nil, nil)
 
-	if len(candidates) != 2 {
-		t.Fatalf("expected low-disk node to stay in ranking instead of being filtered, got %d candidates", len(candidates))
-	}
+	testkit.Requiref(t, len(candidates) == 2, "expected low-disk node to stay in ranking instead of being filtered, got %d candidates", len(candidates))
 	if got := candidates[0].Node.Name; got != "gcp1" {
 		t.Fatalf("expected node with enough ephemeral headroom to rank first, got %q", got)
 	}
@@ -530,9 +506,7 @@ func TestBuilderPlacementCandidatesCapsFallbackByProfile(t *testing.T) {
 	testkit.Requiref(t, !(len(heavy) != 2 || heavy[0].Node.Name != "node-a" || heavy[1].Node.Name != "node-b"), "expected heavy placement to keep the top two candidates, got %+v", heavy)
 
 	light := builderPlacementCandidates(candidates, builderWorkloadProfileLight, 3)
-	if len(light) != 2 {
-		t.Fatalf("expected light placement to keep only two fallback candidates, got %d", len(light))
-	}
+	testkit.Requiref(t, len(light) == 2, "expected light placement to keep only two fallback candidates, got %d", len(light))
 }
 
 func TestSelectBuilderCandidatesHeavyAllowsSharedFourGiNodesWithModerateHeadroom(t *testing.T) {
@@ -548,9 +522,7 @@ func TestSelectBuilderCandidatesHeavyAllowsSharedFourGiNodesWithModerateHeadroom
 		builderTestNode("gcp3", "instance-20260322-112657", policy, "2", "10Gi", "20Gi", "298m", "2Gi", "0"),
 	}, nil, nil)
 
-	if len(candidates) < 2 {
-		t.Fatalf("expected at least two eligible heavy builder nodes, got %d", len(candidates))
-	}
+	testkit.Requiref(t, len(candidates) >= 2, "expected at least two eligible heavy builder nodes, got %d", len(candidates))
 	if got := candidates[0].Node.Name; got != "fortedrape8" {
 		t.Fatalf("expected fortedrape8-like node to rank first, got %q", got)
 	}
@@ -638,9 +610,7 @@ func TestLoadNodeSnapshotsSkipsUnavailableNodeSummaries(t *testing.T) {
 
 	snapshots, err := scheduler.loadNodeSnapshots(context.Background())
 	mustNoErr(t, err)
-	if len(snapshots) != 1 {
-		t.Fatalf("expected 1 snapshot after skipping unavailable summary, got %d", len(snapshots))
-	}
+	testkit.Requiref(t, len(snapshots) == 1, "expected 1 snapshot after skipping unavailable summary, got %d", len(snapshots))
 	if got := snapshots[0].Name; got != "node-b" {
 		t.Fatalf("expected node-b snapshot to remain, got %q", got)
 	}
@@ -854,12 +824,8 @@ func TestInspectPlacementReportsReservationsLocksAndNodeReasons(t *testing.T) {
 	mustNoErr(t, err)
 	testkit.Requiref(t, report.Profile == "heavy", "expected heavy profile, got %+v", report)
 	testkit.Require(t, !(report.ObservedAt == nil || report.MemoryCeilingBytes != parseBuilderBytes("16Gi")), "missing inspection policy/time", report)
-	if len(report.Reservations) != 1 {
-		t.Fatalf("expected 1 reservation, got %+v", report.Reservations)
-	}
-	if len(report.Locks) != 1 {
-		t.Fatalf("expected 1 lock, got %+v", report.Locks)
-	}
+	testkit.Requiref(t, len(report.Reservations) == 1, "expected 1 reservation, got %+v", report.Reservations)
+	testkit.Requiref(t, len(report.Locks) == 1, "expected 1 lock, got %+v", report.Locks)
 
 	nodesByName := make(map[string]model.BuilderPlacementNodeInspection, len(report.Nodes))
 	for _, node := range report.Nodes {

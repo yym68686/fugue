@@ -213,9 +213,7 @@ func TestMigrateAppRequiresManagedPostgresLocalization(t *testing.T) {
 		"target_runtime_id": targetRuntime.ID,
 	})
 	mustStatus(t, recorder, http.StatusBadRequest)
-	if !strings.Contains(recorder.Body.String(), "managed Postgres must be localized") {
-		t.Fatalf("expected localization dependency response, got %s", recorder.Body.String())
-	}
+	testkit.Requiref(t, strings.Contains(recorder.Body.String(), "managed Postgres must be localized"), "expected localization dependency response, got %s", recorder.Body.String())
 	ops, err := s.ListOperationsByApp(tenant.ID, true, app.ID)
 	mustNoErr(t, err)
 	testkit.Requiref(t, len(ops) == 0, "expected no app operation before database localization, got %+v", ops)
@@ -277,9 +275,7 @@ func TestMigrateAppAllowsMovableRWOPersistentStorage(t *testing.T) {
 		"target_runtime_id": targetRuntime.ID,
 	})
 	mustStatus(t, recorder, http.StatusAccepted)
-	if !strings.Contains(recorder.Body.String(), "\"operation\"") {
-		t.Fatalf("expected operation response body, got %s", recorder.Body.String())
-	}
+	testkit.Requiref(t, strings.Contains(recorder.Body.String(), "\"operation\""), "expected operation response body, got %s", recorder.Body.String())
 }
 
 func TestMigrateAppRejectsExternalRuntimeForManagedPostgres(t *testing.T) {
@@ -309,9 +305,7 @@ func TestMigrateAppRejectsExternalRuntimeForManagedPostgres(t *testing.T) {
 		"target_runtime_id": targetRuntime.ID,
 	})
 	mustStatus(t, recorder, http.StatusBadRequest)
-	if !strings.Contains(recorder.Body.String(), "invalid input") {
-		t.Fatalf("expected invalid input response body, got %s", recorder.Body.String())
-	}
+	testkit.Requiref(t, strings.Contains(recorder.Body.String(), "invalid input"), "expected invalid input response body, got %s", recorder.Body.String())
 }
 
 func TestMigrateAppRecoversFailedImportedAppBaseline(t *testing.T) {

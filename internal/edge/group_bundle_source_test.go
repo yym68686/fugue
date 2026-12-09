@@ -98,9 +98,7 @@ func TestEdgeControlRouteSourceSurvivesCoreBlackholeAndRejectsGroupReplayAndBlac
 	service.mu.Lock()
 	service.etag = ""
 	service.mu.Unlock()
-	if err := service.SyncOnce(context.Background()); err == nil {
-		t.Fatal("replayed edge-control publication unexpectedly replaced LKG")
-	}
+	testkit.Require(t, service.SyncOnce(context.Background()) != nil, "replayed edge-control publication unexpectedly replaced LKG")
 	if got := service.Status(); got.PublicationSequence != 1 || got.ServingGeneration != "generation-one" || !got.Healthy {
 		t.Fatalf("replay did not preserve the group LKG: %+v", got)
 	}
@@ -115,9 +113,7 @@ func TestEdgeControlRouteSourceSurvivesCoreBlackholeAndRejectsGroupReplayAndBlac
 	publicationMu.Lock()
 	current = publication{bundle: blackhole, sequence: 2}
 	publicationMu.Unlock()
-	if err := service.SyncOnce(context.Background()); err == nil {
-		t.Fatal("catastrophic edge-control route candidate unexpectedly replaced LKG")
-	}
+	testkit.Require(t, service.SyncOnce(context.Background()) != nil, "catastrophic edge-control route candidate unexpectedly replaced LKG")
 	if got := service.Status(); got.PublicationSequence != 1 || got.ServingGeneration != "generation-one" || !got.Healthy {
 		t.Fatalf("catastrophic candidate did not preserve the group LKG: %+v", got)
 	}
@@ -148,9 +144,7 @@ func TestEdgeControlRouteHTTPClientIgnoresEnvironmentProxyAndRedirects(t *testin
 	if !ok || transport.Proxy != nil || transport.ForceAttemptHTTP2 {
 		t.Fatalf("route client can leak group credentials through proxy or HTTP/2: %#v", client.Transport)
 	}
-	if err := client.CheckRedirect(nil, nil); err == nil {
-		t.Fatal("route client unexpectedly follows redirects")
-	}
+	testkit.Require(t, client.CheckRedirect(nil, nil) != nil, "route client unexpectedly follows redirects")
 }
 
 func TestEdgeControlReaderCredentialNeverEntersRequestURLOrURLError(t *testing.T) {
@@ -322,18 +316,14 @@ func TestInactiveWorkerTreatsEmptyCandidateAsHealthyLKG(t *testing.T) {
 		status.DegradedReason != "inactive candidate is empty; retaining standby LKG beyond max_stale"), "expired inactive standby was not ready and degraded: %+v", status)
 	recorder := httptest.NewRecorder()
 	service.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/readyz", nil))
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expired inactive standby readiness=%d body=%s", recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, recorder.Code == http.StatusOK, "expired inactive standby readiness=%d body=%s", recorder.Code, recorder.Body.String())
 
 	service.recordNoCandidate(current.ValidUntil.Add(edgeEmergencyLKGMaxAge + time.Minute))
 	status = service.Status()
 	testkit.Requiref(t, !(status.Healthy || status.Status != "unhealthy"), "inactive standby exceeded emergency retention but remained ready: %+v", status)
 	recorder = httptest.NewRecorder()
 	service.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/readyz", nil))
-	if recorder.Code != http.StatusServiceUnavailable {
-		t.Fatalf("over-retained inactive standby readiness=%d body=%s", recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, recorder.Code == http.StatusServiceUnavailable, "over-retained inactive standby readiness=%d body=%s", recorder.Code, recorder.Body.String())
 
 	service.Config.CaddyEnabled = true
 	service.mu.Lock()
@@ -379,9 +369,7 @@ func TestEmptyCandidateRetriesFailedCaddyWithVerifiedCache(t *testing.T) {
 	cacheBefore, _ := os.ReadFile(service.Config.CachePath)
 	mustNoErr(t, service.LoadCache())
 	publicationBefore, _ := service.currentRoutePublicationAndBundle()
-	if err := service.applyCurrentCaddyConfig(context.Background()); err == nil {
-		t.Fatal("startup apply unexpectedly succeeded")
-	}
+	testkit.Require(t, service.applyCurrentCaddyConfig(context.Background()) != nil, "startup apply unexpectedly succeeded")
 	mustNoErr(t, service.SyncOnce(context.Background()))
 	testkit.Require(t, !(service.Status().Healthy || service.Status().CaddyLastError == ""), "failed retry masked Caddy failure")
 	mu.Lock()
@@ -461,9 +449,7 @@ func TestCandidateRouteSourceRejectsActivationChangeAndCrossSlotRecord(t *testin
 	}, now.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.validateRouteBundleSourceSelection(selection); err == nil {
-		t.Fatal("candidate bundle selection survived an authority CAS change")
-	}
+	testkit.Require(t, service.validateRouteBundleSourceSelection(selection) != nil, "candidate bundle selection survived an authority CAS change")
 	publication := routePublicationMetadata{Source: edgeControlRouteSourceV1, GroupID: "edge-group-country-us", Generation: "generation", PublicationSequence: 1}
 	headers := http.Header{}
 	headers.Set(edgeControlCandidateRecordHeader, "sha256:"+strings.Repeat("a", 64))
@@ -501,9 +487,7 @@ func TestActiveWorkerRejectsCurrentPublicationOutsideActivationGeneration(t *tes
 	selection := routeSourceSelection{candidate: false, activeSlot: model.EdgeSlotB, activationGeneration: 2, expectedGeneration: "verified-candidate-generation"}
 	oldCurrent := routePublicationMetadata{Source: edgeControlRouteSourceV1, GroupID: "edge-group-country-de",
 		Generation: "old-current-generation", PublicationSequence: 40, RecoveryEpoch: 3}
-	if err := validateRouteBundleActivationBinding(selection, oldCurrent); err == nil {
-		t.Fatal("active worker accepted old current during authority CAS window")
-	}
+	testkit.Require(t, validateRouteBundleActivationBinding(selection, oldCurrent) != nil, "active worker accepted old current during authority CAS window")
 	promoted := oldCurrent
 	promoted.Generation = selection.expectedGeneration
 	promoted.PublicationSequence++
@@ -531,9 +515,7 @@ func TestActiveWorkerAcceptsOnlyActivationBoundCurrentRefresh(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			changed := current
 			mutate(&changed)
-			if err := validateRouteBundleActivationBinding(selection, changed); err == nil {
-				t.Fatal("publication outside the Front authority was accepted")
-			}
+			testkit.Require(t, validateRouteBundleActivationBinding(selection, changed) != nil, "publication outside the Front authority was accepted")
 		})
 	}
 	generation, sequence, recovery, err := parseActivatedPublicationVersion("routes-current.p11341.r109")
@@ -591,9 +573,7 @@ func TestCandidatePublicationMayStartAtIndependentRecoveryEpoch(t *testing.T) {
 	candidate.WorkerSlot = model.EdgeSlotB
 	mustNoErr(t, validateRoutePublicationAdvance(current, candidate))
 	candidate.Candidate = false
-	if err := validateRoutePublicationAdvance(current, candidate); err == nil {
-		t.Fatal("ordinary publication regressed recovery epoch was accepted")
-	}
+	testkit.Require(t, validateRoutePublicationAdvance(current, candidate) != nil, "ordinary publication regressed recovery epoch was accepted")
 }
 
 func TestLegacyCacheDropsUnboundPromotedAttestation(t *testing.T) {
@@ -631,9 +611,7 @@ func TestCandidatePublicationCanPromoteToCurrentOnRecoveryAdvance(t *testing.T) 
 	current.WorkerSlot = ""
 	mustNoErr(t, validateRoutePublicationAdvance(previousCandidate, current))
 	current.RecoveryEpoch = previousCandidate.RecoveryEpoch
-	if err := validateRoutePublicationAdvance(previousCandidate, current); err == nil {
-		t.Fatal("candidate-to-current transition without recovery advance was accepted")
-	}
+	testkit.Require(t, validateRoutePublicationAdvance(previousCandidate, current) != nil, "candidate-to-current transition without recovery advance was accepted")
 }
 
 func signedEdgeControlTestBundle(groupID, generation string, sequence, recoveryEpoch uint64, keyID string, key []byte) model.EdgeRouteBundle {

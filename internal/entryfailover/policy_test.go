@@ -24,24 +24,16 @@ func TestPolicyValidatesExactScopeAndSharedManagedTarget(t *testing.T) {
 	testkit.NoErr(t, p.Validate())
 	first := p.Digest()
 	p.Targets[1].Address = "api.example.test"
-	if err := p.Validate(); err == nil {
-		t.Fatal("alias loop accepted")
-	}
+	testkit.Require(t, p.Validate() != nil, "alias loop accepted")
 	p = testPolicy()
 	p.Hostnames = append(p.Hostnames, "other.test")
-	if err := p.Validate(); err == nil {
-		t.Fatal("out-of-zone hostname accepted")
-	}
+	testkit.Require(t, p.Validate() != nil, "out-of-zone hostname accepted")
 	p = testPolicy()
 	p.Checks = p.Checks[:1]
-	if err := p.Validate(); err == nil {
-		t.Fatal("missing API check accepted")
-	}
+	testkit.Require(t, p.Validate() != nil, "missing API check accepted")
 	p = testPolicy()
 	p.Mode = "automatic"
-	if err := p.Validate(); err == nil {
-		t.Fatal("automatic mode accepted one vantage")
-	}
+	testkit.Require(t, p.Validate() != nil, "automatic mode accepted one vantage")
 	p.Vantages = append(p.Vantages, Vantage{ID: "remote", Transport: "ssh", SSHHost: "remote-probe", BinaryPath: "/usr/local/bin/fugue-entry-failover", PublicKeyPath: "/etc/fugue-entry-failover/policy.pub"})
 	if err := p.Validate(); err != nil || p.Digest() == first {
 		t.Fatalf("valid mode change did not alter digest: %v", err)

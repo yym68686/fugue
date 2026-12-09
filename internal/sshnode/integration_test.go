@@ -168,9 +168,7 @@ func TestNodeSSHIsolatedContainerd(t *testing.T) {
 	down.Store(true)
 	unavailable, err := sshClient.NewSession()
 	testkit.NoErr(t, err)
-	if err := unavailable.Run("true"); err == nil {
-		t.Fatal("fresh session used stale binding during API outage")
-	}
+	testkit.Require(t, unavailable.Run("true") != nil, "fresh session used stale binding during API outage")
 	_ = unavailable.Close()
 	for i := 0; i <= 12; i++ {
 		heartbeat(fmt.Sprint("outage-", i))

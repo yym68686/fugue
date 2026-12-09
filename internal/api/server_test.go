@@ -190,9 +190,7 @@ func TestMetricsHandlerReportsAPIReadiness(t *testing.T) {
 	recorder = httptest.NewRecorder()
 	mustNoErr(t, server.refreshMetrics(context.Background()))
 	server.MetricsHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
-	if !strings.Contains(recorder.Body.String(), `fugue_api_ready 0.000000`) {
-		t.Fatalf("expected not-ready gauge after SetReady(false), got:\n%s", recorder.Body.String())
-	}
+	testkit.Requiref(t, strings.Contains(recorder.Body.String(), `fugue_api_ready 0.000000`), "expected not-ready gauge after SetReady(false), got:\n%s", recorder.Body.String())
 }
 
 func TestHandlerDoesNotRegisterLegacyCoreEdgeRoutes(t *testing.T) {
@@ -368,9 +366,7 @@ func TestListAuditEventsDefaultsToRecentLimit(t *testing.T) {
 		AuditEvents []model.AuditEvent `json:"audit_events"`
 	}
 	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
-	if len(response.AuditEvents) != defaultAuditEventListLimit {
-		t.Fatalf("expected default limit %d, got %d", defaultAuditEventListLimit, len(response.AuditEvents))
-	}
+	testkit.Requiref(t, len(response.AuditEvents) == defaultAuditEventListLimit, "expected default limit %d, got %d", defaultAuditEventListLimit, len(response.AuditEvents))
 	if got := response.AuditEvents[0].TargetID; got != "event-204" {
 		t.Fatalf("expected newest event first, got %q", got)
 	}
@@ -381,9 +377,7 @@ func TestListAuditEventsDefaultsToRecentLimit(t *testing.T) {
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/audit-events?limit=3", secret, nil, http.StatusOK)
 	response.AuditEvents = nil
 	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
-	if len(response.AuditEvents) != 3 {
-		t.Fatalf("expected three audit events, got %+v", response.AuditEvents)
-	}
+	testkit.Requiref(t, len(response.AuditEvents) == 3, "expected three audit events, got %+v", response.AuditEvents)
 	if got := response.AuditEvents[2].TargetID; got != "event-202" {
 		t.Fatalf("expected custom limit to keep three newest events, got %q", got)
 	}
@@ -655,9 +649,7 @@ func TestJoinClusterEnvRejectsInvalidKubernetesNodeName(t *testing.T) {
 	server.Handler().ServeHTTP(recorder, req)
 
 	mustStatus(t, recorder, http.StatusBadRequest)
-	if !strings.Contains(recorder.Body.String(), "invalid cluster node name") {
-		t.Fatalf("expected invalid node name error, got %s", recorder.Body.String())
-	}
+	testkit.Requiref(t, strings.Contains(recorder.Body.String(), "invalid cluster node name"), "expected invalid node name error, got %s", recorder.Body.String())
 
 	events, err := s.ListAuditEvents(tenant.ID, false, 0)
 	mustNoErr(t, err)

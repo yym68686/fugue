@@ -103,9 +103,7 @@ func TestCompletedManagedHandoffDuringDNSChange(t *testing.T) {
 			}
 			promoted = promoted.Add(-time.Second)
 			persistHandoffBusiness(t, db, b)
-			if err = s.validateRetainedTrafficCompilation(ctx, compiled); err == nil {
-				t.Fatal("stale handoff claim bypassed fresh release and operation proof")
-			}
+			testkit.Require(t, s.validateRetainedTrafficCompilation(ctx, compiled) != nil, "stale handoff claim bypassed fresh release and operation proof")
 		})
 	}
 }

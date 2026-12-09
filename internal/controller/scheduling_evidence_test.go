@@ -91,9 +91,7 @@ func TestSchedulingEvidenceChunksAndDoesNotExposeUnrelatedRuntimeCapacity(t *tes
 	ctx := context.WithValue(context.Background(), schedulingOperationKey{}, op.ID)
 	svc.recordSchedulingObservation(ctx, app, o, nil)
 	items, err := svc.Store.ListOperationEvidence(model.OperationEvidenceFilter{PlatformAdmin: true, OperationID: op.ID, Types: []string{model.OperationEvidenceTypeSchedulingDecision}})
-	if err != nil || len(items) != 3 {
-		t.Fatalf("missing chunks: count=%d err=%v", len(items), err)
-	}
+	testkit.Requiref(t, !(err != nil || len(items) != 3), "missing chunks: count=%d err=%v", len(items), err)
 	count := 0
 	for _, e := range items {
 		b, _ := json.Marshal(e.Payload)
@@ -125,9 +123,7 @@ func TestSchedulingStopHasNoObservationDependencyAndIdleDoesNotInventOperation(t
 		t.Fatal(err)
 	}
 	items, _ := svc.Store.ListOperationEvidence(model.OperationEvidenceFilter{PlatformAdmin: true, OperationID: op.ID, Types: []string{model.OperationEvidenceTypeSchedulingDecision}})
-	if len(items) != 1 {
-		t.Fatalf("stop evidence count: %d", len(items))
-	}
+	testkit.Requiref(t, len(items) == 1, "stop evidence count: %d", len(items))
 	o := newSchedulingObservation(app, "app_placement")
 	svc.recordSchedulingObservation(context.Background(), app, o, nil)
 	after, _ := svc.Store.ListOperationEvidence(model.OperationEvidenceFilter{PlatformAdmin: true, OperationID: op.ID, Types: []string{model.OperationEvidenceTypeSchedulingDecision}})

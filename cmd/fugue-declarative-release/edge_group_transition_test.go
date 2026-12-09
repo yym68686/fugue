@@ -146,9 +146,7 @@ func TestFrontDeletionRequiresObservedZeroConnections(t *testing.T) {
 					deleted = true
 				}
 			}
-			if deleted != tc.deleted || (err == nil) != tc.deleted {
-				t.Fatalf("deletion=%t error=%v; wanted deletion=%t", deleted, err, tc.deleted)
-			}
+			testkit.Requiref(t, !(deleted != tc.deleted || (err == nil) != tc.deleted), "deletion=%t error=%v; wanted deletion=%t", deleted, err, tc.deleted)
 		})
 	}
 }
@@ -431,9 +429,7 @@ func TestStageCandidateRecoversExistingFailedCandidateBeforeFirstStage(t *testin
 		PreviousWorkerSlot: releaseguardian.AuthoritySlotB, PreviousFrontGeneration: 136, PreviousBundleGeneration: "routes.p5.r1",
 		PreviousWorkerSourceSHA: lkgSource, PreviousWorkerImageDigest: lkgImage, AuthorityEpoch: 23}
 	currentRaw, _ := json.Marshal(current)
-	if err := current.Validate(); err != nil {
-		t.Fatalf("authority fixture invalid: %v", err)
-	}
+	testkit.NoErr(t, current.Validate(), "authority fixture invalid")
 	authorityObject := &unstructured.Unstructured{Object: map[string]interface{}{
 		"apiVersion": "v1", "kind": "ConfigMap",
 		"metadata": map[string]interface{}{"name": "fugue-current-authority-edge-group-country-de", "namespace": "fugue-system", "uid": "authority-uid", "resourceVersion": "41"},
@@ -980,9 +976,7 @@ func TestVerifyEdgeGroupTransitionRetriesOnlyAnObservationTimeout(t *testing.T) 
 			observed.ActivationOnly = tc.witnessOnly
 			runtime := &fakeEdgeGroupRuntime{snapshots: []edgeGroupState{edgeStateFixture("b", target, observed)}, snapshotErrors: []error{tc.initialErr}}
 			err := verifyEdgeGroupTransition(context.Background(), runtime, transition, target, plan, false)
-			if (err != nil) != tc.wantErr || len(runtime.calls) != tc.wantCalls {
-				t.Fatalf("verification got err=%v, reads=%v", err, runtime.calls)
-			}
+			testkit.Requiref(t, !((err != nil) != tc.wantErr || len(runtime.calls) != tc.wantCalls), "verification got err=%v, reads=%v", err, runtime.calls)
 		})
 	}
 }
@@ -1220,9 +1214,7 @@ func TestEdgeForwardPreflightStopsBeforeWorkerOrAuthorityMutation(t *testing.T) 
 				frontDrainErr: errors.New(failure),
 			}
 			err := executeEdgeGroupAB(context.Background(), runtime, declarativerelease.PlanRelease{ExpectedPreviousConfigSHA: old.ConfigSHA}, transition, target)
-			if err == nil || !strings.Contains(err.Error(), failure) || strings.Join(runtime.calls, ",") != "snapshot" {
-				t.Fatalf("failed drain preflight performed mutations: calls=%v error=%v", runtime.calls, err)
-			}
+			testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), failure) || strings.Join(runtime.calls, ",") != "snapshot"), "failed drain preflight performed mutations: calls=%v error=%v", runtime.calls, err)
 		})
 	}
 }
@@ -1251,9 +1243,7 @@ func TestExecuteEdgeGroupABRollsInactiveAndObservesOriginalFormerActive(t *testi
 	testkit.NoErr(t, executeEdgeGroupAB(context.Background(), runtime, release, transition, target))
 	want := []string{"snapshot", "apply-shared", "stage:b", "apply:b", "roll:" + transition.WorkerBName, "wait-candidate-authority:" + transition.WorkerBName, "wait-current-authority", "wait-front:b", "apply:" + transition.FrontName, "roll:" + transition.FrontName, "wait-worker-authority:" + transition.WorkerBName, "stage-standby:a", "apply:" + transition.WorkerAName, "wait-candidate-authority:" + transition.WorkerAName, "snapshot"}
 	testkit.Requiref(t, strings.Join(runtime.calls, "\n") == strings.Join(want, "\n"), "edge forward order=%v want=%v", runtime.calls, want)
-	if len(runtime.requests) != 0 {
-		t.Fatalf("edge forward performed a direct Front activation CAS: %+v", runtime.requests)
-	}
+	testkit.Requiref(t, len(runtime.requests) == 0, "edge forward performed a direct Front activation CAS: %+v", runtime.requests)
 	if got, want := fmt.Sprint(runtime.rollAuthority), "[true true]"; got != want {
 		t.Fatalf("edge authority gates=%s want=%s", got, want)
 	}
@@ -1378,9 +1368,7 @@ func TestExecuteEdgeGroupABDoesNotMutateDriftedActiveWorkerBeforePromotion(t *te
 	if strings.Contains(joined, "apply:"+transition.WorkerAName) || strings.Contains(joined, "roll:"+transition.WorkerAName) {
 		t.Fatalf("drifted active Worker was rewritten from a stale declaration: %v", runtime.calls)
 	}
-	if len(runtime.requests) != 0 {
-		t.Fatalf("executor wrote traffic activation during promotion: %+v", runtime.requests)
-	}
+	testkit.Requiref(t, len(runtime.requests) == 0, "executor wrote traffic activation during promotion: %+v", runtime.requests)
 	if got := runtime.rollTargets[transition.FrontName]; got != frontTarget {
 		t.Fatalf("Front recovery used Worker target: got=%+v want=%+v", got, frontTarget)
 	}
@@ -1467,9 +1455,7 @@ func TestExecuteEdgeGroupABDoesNotCompensateGuardianActivationOnObservationFailu
 	if err := executeEdgeGroupAB(context.Background(), runtime, release, transition, target); err == nil || !strings.Contains(err.Error(), "observe Guardian authority switch") {
 		t.Fatalf("Guardian observation failure was not reported: %v", err)
 	}
-	if len(runtime.requests) != 0 {
-		t.Fatalf("executor raced Guardian compensation: %+v", runtime.requests)
-	}
+	testkit.Requiref(t, len(runtime.requests) == 0, "executor raced Guardian compensation: %+v", runtime.requests)
 	if runtime.activationState == nil || runtime.activationState.ActiveSlot != "b" || runtime.activationState.Generation != 5 {
 		t.Fatalf("executor mutated Guardian-owned activation: %+v", runtime.activationState)
 	}
@@ -1502,18 +1488,14 @@ func TestExecuteEdgeGroupABCompensationSwitchesBeforeRestoringFront(t *testing.T
 	testkit.NoErr(t, executeEdgeGroupAB(context.Background(), runtime, release, transition, lkg))
 	want := []string{"snapshot", "select-cas", "read-activation", "cas:rollback:a", "wait-front:a", "apply:", "roll:" + transition.WorkerAName, "roll:" + transition.WorkerBName, "roll:" + transition.FrontName}
 	testkit.Requiref(t, strings.Join(runtime.calls, "\n") == strings.Join(want, "\n"), "edge compensation order=%v want=%v", runtime.calls, want)
-	if len(runtime.requests) != 1 || runtime.requests[0].Operation != edgeActivationRollback || runtime.requests[0].TargetSlot != "a" || runtime.requests[0].RollbackOfGeneration != 4 {
-		t.Fatalf("exact LKG compensation did not restore authority first: %+v", runtime.requests)
-	}
+	testkit.Requiref(t, !(len(runtime.requests) != 1 || runtime.requests[0].Operation != edgeActivationRollback || runtime.requests[0].TargetSlot != "a" || runtime.requests[0].RollbackOfGeneration != 4), "exact LKG compensation did not restore authority first: %+v", runtime.requests)
 }
 
 func TestEdgeGroupAuthorityRequiresPublicationOnBothSlotsAndInventoryOnActive(t *testing.T) {
 	transition := edgeTransitionFixture()
 	target := edgeTargetFixture("2", "b")
 	state := edgeStateFixture("a", target, edgeFrontHealth{ActiveSlot: "a"})
-	if err := validateEdgeGroupAuthority(state, transition); err != nil {
-		t.Fatalf("valid authority evidence: %v", err)
-	}
+	testkit.NoErr(t, validateEdgeGroupAuthority(state, transition), "valid authority evidence")
 	pod := state.WorkerB["node-1"]
 	pod.RouteBundleSource = ""
 	state.WorkerB["node-1"] = pod
@@ -1611,9 +1593,7 @@ func TestValidateCommittedEdgeGroupStateUsesCurrentAuthorityForPreviousSlot(t *t
 		PreviousWorkerImageDigest: previousDigest, AuthorityEpoch: 39559,
 	}
 
-	if err := validateCommittedEdgeGroupState(state, current, transition, currentTarget); err != nil {
-		t.Fatalf("authority-bound previous slot was rejected: %v", err)
-	}
+	testkit.NoErr(t, validateCommittedEdgeGroupState(state, current, transition, currentTarget), "authority-bound previous slot was rejected")
 	state.WorkerB["node-1"] = state.WorkerA["node-1"]
 	if err := validateCommittedEdgeGroupState(state, current, transition, currentTarget); err == nil || !strings.Contains(err.Error(), "previous Edge Worker") {
 		t.Fatalf("static-forward previous slot was accepted: %v", err)

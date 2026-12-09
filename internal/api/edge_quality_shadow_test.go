@@ -46,9 +46,7 @@ func TestPhysicalQualityShadowReadOnlyAndLegacyUnknown(t *testing.T) {
 	testkit.Require(t, !(len(receipt.Snapshot.Observations) != 0 || len(receipt.Result.Candidates) != 2 || receipt.Result.PromotionReady || !receipt.Result.DNSUnchanged), receipt)
 	legacy, err := server.capturePhysicalQuality(context.Background(), "app.example.test", "streaming", edgeQualityRankScope{}, "", edgequality.DefaultNetworkPolicy())
 	testkit.Require(t, !(err != nil || len(legacy.Snapshot.Observations) != 1), "older evaluator capture semantics changed", legacy, err)
-	if len(receipt.Snapshot.NetworkSamples) != 1 || *receipt.Snapshot.NetworkSamples[0].ServiceRTTMS != rtt {
-		t.Fatal("captured socket evidence missing", receipt.Snapshot.NetworkSamples)
-	}
+	testkit.Require(t, !(len(receipt.Snapshot.NetworkSamples) != 1 || *receipt.Snapshot.NetworkSamples[0].ServiceRTTMS != rtt), "captured socket evidence missing", receipt.Snapshot.NetworkSamples)
 	for _, candidate := range receipt.Result.Candidates {
 		testkit.Require(t, !(candidate.Ready || candidate.Metrics["client_network_ms"].State != "unknown" || candidate.Metrics["service_network_ms"].State != "unknown"), candidate)
 	}
@@ -124,9 +122,7 @@ func TestBoundedQualityBindingRetainsProbeFailureWithoutFabricatedRTT(t *testing
 	snapshot := edgequality.Snapshot{Schema: edgequality.Schema, CapturedAt: now, Hostname: sample.Hostname, TrafficClass: sample.TrafficClass, Scope: "global", Policy: edgequality.DefaultNetworkPolicy(),
 		Candidates: []edgequality.Candidate{{EdgeID: sample.EdgeID, EdgeGroupID: sample.EdgeGroupID}}, NetworkSamples: []model.EdgeNetworkSample{sample}}
 	bindPhysicalQualityEvidence(&snapshot, evidence)
-	if len(snapshot.Observations) != 1 || snapshot.Observations[0].ServiceNetworkMS != nil || snapshot.Observations[0].ServiceFailureRate == nil || *snapshot.Observations[0].ServiceFailureRate != 1 {
-		t.Fatal("failed connection lost its outcome or fabricated RTT", snapshot.Observations)
-	}
+	testkit.Require(t, !(len(snapshot.Observations) != 1 || snapshot.Observations[0].ServiceNetworkMS != nil || snapshot.Observations[0].ServiceFailureRate == nil || *snapshot.Observations[0].ServiceFailureRate != 1), "failed connection lost its outcome or fabricated RTT", snapshot.Observations)
 	if receipt, err := edgequality.Capture(snapshot); err != nil {
 		t.Fatal(err)
 	} else if _, err := edgequality.Replay(receipt); err != nil {
@@ -192,10 +188,8 @@ func TestQualityCapacityUsesWitnessDenominatorsAndOfflineBinding(t *testing.T) {
 	snapshot := edgequality.Snapshot{Schema: edgequality.Schema, CapturedAt: now, Hostname: sample.Hostname, TrafficClass: sample.TrafficClass, Scope: "global",
 		Policy: edgequality.DefaultNetworkPolicy(), Candidates: []edgequality.Candidate{{EdgeID: sample.EdgeID, EdgeGroupID: sample.EdgeGroupID}}, NetworkSamples: []model.EdgeNetworkSample{witness}}
 	bindPhysicalQualityEvidence(&snapshot, evidence)
-	if len(snapshot.Observations) != 1 || snapshot.Observations[0].CapacityUtilization == nil || *snapshot.Observations[0].CapacityUtilization != 0.25 ||
-		!snapshot.Observations[0].ObservedAt.Equal(witness.RouteWitness.NodeCapacity.ObservedAt) {
-		t.Fatal("capacity denominator or metric time lost", snapshot.Observations)
-	}
+	testkit.Require(t, !(len(snapshot.Observations) != 1 || snapshot.Observations[0].CapacityUtilization == nil || *snapshot.Observations[0].CapacityUtilization != 0.25 ||
+		!snapshot.Observations[0].ObservedAt.Equal(witness.RouteWitness.NodeCapacity.ObservedAt)), "capacity denominator or metric time lost", snapshot.Observations)
 	receipt, err := edgequality.Capture(snapshot)
 	mustNoErr(t, err)
 	if _, err := edgequality.Replay(receipt); err != nil {
@@ -265,16 +259,12 @@ func TestPhysicalQualityBatchSnapshotReusesBatchStateAndFallsBackLive(t *testing
 	// Capture using batch context reuses the captured snapshot (only edge-a).
 	batchReceipt, err := server.capturePhysicalQualityPathForDNS(batchWithAdm, "app.example.test", "", "app.example.test", "streaming", edgeQualityRankScope{}, "", edgequality.DefaultNetworkPolicy(), nil)
 	mustNoErr(t, err)
-	if len(batchReceipt.Snapshot.Candidates) != 1 || batchReceipt.Snapshot.Candidates[0].EdgeID != "edge-a" {
-		t.Fatalf("expected batch snapshot candidates [edge-a], got %+v", batchReceipt.Snapshot.Candidates)
-	}
+	testkit.Requiref(t, !(len(batchReceipt.Snapshot.Candidates) != 1 || batchReceipt.Snapshot.Candidates[0].EdgeID != "edge-a"), "expected batch snapshot candidates [edge-a], got %+v", batchReceipt.Snapshot.Candidates)
 
 	// Capture outside a batch falls back to live store queries (edge-a and edge-b).
 	liveReceipt, err := server.capturePhysicalQualityPathForDNS(context.Background(), "app.example.test", "", "app.example.test", "streaming", edgeQualityRankScope{}, "", edgequality.DefaultNetworkPolicy(), nil)
 	mustNoErr(t, err)
-	if len(liveReceipt.Snapshot.Candidates) != 2 {
-		t.Fatalf("expected 2 live candidates outside batch, got %+v", liveReceipt.Snapshot.Candidates)
-	}
+	testkit.Requiref(t, len(liveReceipt.Snapshot.Candidates) == 2, "expected 2 live candidates outside batch, got %+v", liveReceipt.Snapshot.Candidates)
 }
 
 func TestPhysicalQualityBatchSnapshotReusesRoutePolicyAndHostSamples(t *testing.T) {

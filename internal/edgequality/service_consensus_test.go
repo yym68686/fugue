@@ -98,9 +98,7 @@ func TestSharedServiceConsensusKeepsDistinctPathsAndTrafficClasses(t *testing.T)
 	root, err := ServiceConsensusSnapshot("app.example.test", receipts)
 	testkit.NoErr(t, err)
 	receipt, err := Capture(root)
-	if err != nil || receipt.Result.Hypothesis != "switch" || receipt.Result.ProposedEdgeID != "edge-b" {
-		t.Fatal("complete route consensus did not preserve independent classes", receipt.Result, err)
-	}
+	testkit.Require(t, !(err != nil || receipt.Result.Hypothesis != "switch" || receipt.Result.ProposedEdgeID != "edge-b"), "complete route consensus did not preserve independent classes", receipt.Result, err)
 	if _, err := Replay(receipt); err != nil {
 		t.Fatal(err)
 	}

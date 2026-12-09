@@ -404,9 +404,7 @@ func cloneRouteBundle(t *testing.T, bundle model.EdgeRouteBundle) model.EdgeRout
 	raw, err := json.Marshal(bundle)
 	testkit.NoErrf(t, err, "marshal route bundle clone: %v", err)
 	var cloned model.EdgeRouteBundle
-	if err := json.Unmarshal(raw, &cloned); err != nil {
-		t.Fatalf("unmarshal route bundle clone: %v", err)
-	}
+	testkit.NoErr(t, json.Unmarshal(raw, &cloned), "unmarshal route bundle clone")
 	return cloned
 }
 
@@ -415,8 +413,6 @@ func cloneDNSBundle(t *testing.T, bundle model.EdgeDNSBundle) model.EdgeDNSBundl
 	raw, err := json.Marshal(bundle)
 	testkit.NoErrf(t, err, "marshal DNS bundle clone: %v", err)
 	var cloned model.EdgeDNSBundle
-	if err := json.Unmarshal(raw, &cloned); err != nil {
-		t.Fatalf("unmarshal DNS bundle clone: %v", err)
-	}
+	testkit.NoErr(t, json.Unmarshal(raw, &cloned), "unmarshal DNS bundle clone")
 	return cloned
 }

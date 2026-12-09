@@ -14,7 +14,7 @@ func TestRecordEdgePerformanceSamplesPrunesAndListsByHostname(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 
 	now := time.Date(2026, 5, 18, 10, 0, 0, 0, time.UTC)
-	if err := s.RecordEdgePerformanceSamples([]model.EdgePerformanceSample{
+	testkit.NoErr(t, s.RecordEdgePerformanceSamples([]model.EdgePerformanceSample{
 		{
 			ID:                    "old-us",
 			EdgeID:                "edge-us-1",
@@ -79,9 +79,7 @@ func TestRecordEdgePerformanceSamplesPrunesAndListsByHostname(t *testing.T) {
 			TTFBMS:      90,
 			SampledAt:   now.Add(-20 * time.Minute),
 		},
-	}, time.Time{}); err != nil {
-		t.Fatalf("record samples: %v", err)
-	}
+	}, time.Time{}), "record samples")
 	mustNoErr(t, s.RecordEdgePerformanceSamples(nil, now.Add(-2*time.Hour)))
 
 	samples, err := s.ListEdgePerformanceSamples("demo.fugue.pro", time.Time{})
@@ -130,7 +128,7 @@ func TestUpsertEdgeQualityRollupsPrunesAndListsByHostname(t *testing.T) {
 		}
 		return session.Commit(rollups, retention, nil)
 	}
-	if err := writeRollups([]model.EdgeQualityRollup{
+	testkit.NoErr(t, writeRollups([]model.EdgeQualityRollup{
 		{
 			Window:                "5m",
 			WindowStartedAt:       now.Add(-10 * time.Minute),
@@ -162,9 +160,7 @@ func TestUpsertEdgeQualityRollupsPrunesAndListsByHostname(t *testing.T) {
 			Score:                 42,
 			ScoreBreakdown:        map[string]float64{"cache": 24},
 		},
-	}, nil); err != nil {
-		t.Fatalf("upsert rollups: %v", err)
-	}
+	}, nil), "upsert rollups")
 	mustNoErr(t, writeRollups(nil, map[string]time.Time{"5m": now.Add(-2 * time.Minute)}))
 
 	rollups, err := s.ListEdgeQualityRollups("demo.fugue.pro", "5m", now.Add(-time.Minute))

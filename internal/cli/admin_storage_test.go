@@ -24,9 +24,7 @@ func TestAdminStorageCommandsAreReadOnlyAndKeepUnknownSources(t *testing.T) {
 			defer srv.Close()
 			var stdout, stderr bytes.Buffer
 			mustNoErr(t, runWithStreams([]string{"--base-url", srv.URL, "--token", "test-token", "admin", "storage", command, "--json"}, &stdout, &stderr))
-			if requests != 1 || !strings.Contains(stdout.String(), `"billing_status": "unavailable"`) || !strings.Contains(stdout.String(), `"buckets_complete": false`) {
-				t.Fatalf("unexpected output requests=%d %s", requests, stdout.String())
-			}
+			testkit.Requiref(t, !(requests != 1 || !strings.Contains(stdout.String(), `"billing_status": "unavailable"`) || !strings.Contains(stdout.String(), `"buckets_complete": false`)), "unexpected output requests=%d %s", requests, stdout.String())
 		})
 	}
 }
@@ -126,9 +124,7 @@ func TestAdminOrphanManifestCleanupPreviewsAndRechecksBeforeDelete(t *testing.T)
 				t.Fatalf("requests=%d, want %d; stdout=%s", requests, test.wantRequests, stdout.String())
 			}
 			want := `"executed": ` + fmt.Sprint(test.wantExecuted)
-			if !strings.Contains(stdout.String(), want) {
-				t.Fatalf("output missing %s: %s", want, stdout.String())
-			}
+			testkit.Requiref(t, strings.Contains(stdout.String(), want), "output missing %s: %s", want, stdout.String())
 		})
 	}
 }

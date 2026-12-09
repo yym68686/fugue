@@ -125,18 +125,12 @@ func TestGroupCompilerPreservesReleaseProvenanceAndSeparatesRollouts(t *testing.
 			original := append([]model.CachePolicy(nil), signed.CachePolicies...)
 			signed.CachePolicies = append([]model.CachePolicy(nil), original...)
 			signed.CachePolicies[0].TTLSeconds++
-			if err := bundleauth.VerifyEdgeRouteBundleWithKeyring(signed, keys, now); err == nil {
-				t.Fatal("tampered cache policy retained valid signature")
-			}
+			testkit.Require(t, bundleauth.VerifyEdgeRouteBundleWithKeyring(signed, keys, now) != nil, "tampered cache policy retained valid signature")
 			signed.CachePolicies = nil
-			if err := bundleauth.VerifyEdgeRouteBundleWithKeyring(signed, keys, now); err == nil {
-				t.Fatal("removed cache policies retained valid signature")
-			}
+			testkit.Require(t, bundleauth.VerifyEdgeRouteBundleWithKeyring(signed, keys, now) != nil, "removed cache policies retained valid signature")
 			signed.CachePolicies = original
 			signed.TrafficRelease = nil
-			if err := bundleauth.VerifyEdgeRouteBundleWithKeyring(signed, keys, now); err == nil {
-				t.Fatal("signed provenance stripped into legacy interpretation")
-			}
+			testkit.Require(t, bundleauth.VerifyEdgeRouteBundleWithKeyring(signed, keys, now) != nil, "signed provenance stripped into legacy interpretation")
 		}
 	}
 }

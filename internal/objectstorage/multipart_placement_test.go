@@ -14,9 +14,7 @@ func TestMultipartPlacementCommitment(t *testing.T) {
 	}
 	const key = "blobs/fixture"
 	want, err := MultipartPlacementCommitment(backend, key)
-	if err != nil || len(want) != 64 {
-		t.Fatalf("invalid commitment length=%d: %v", len(want), err)
-	}
+	testkit.Requiref(t, !(err != nil || len(want) != 64), "invalid commitment length=%d: %v", len(want), err)
 	for name, mutate := range map[string]func(*model.DataBackend){
 		"backend":  func(b *model.DataBackend) { b.ID += "-other" },
 		"region":   func(b *model.DataBackend) { b.Region = "different-region" },

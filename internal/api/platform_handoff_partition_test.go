@@ -121,9 +121,7 @@ func TestManagedHandoffPartitionPreservesPathAcrossOperationCacheAndDNSChurn(t *
 	mustNoErr(t, s.guardPendingStableHandoffs(ctx, p, b))
 	s.captureManagedHandoffPartitions(ctx, &p, b)
 	s.captureRetainedTrafficPartitions(ctx, &p)
-	if len(p.RuntimeSnapshot.RetainedTrafficPartitions) != 1 {
-		t.Fatal("operation/cache churn withdrew previously verified serving path", p.Issues)
-	}
+	testkit.Require(t, len(p.RuntimeSnapshot.RetainedTrafficPartitions) == 1, "operation/cache churn withdrew previously verified serving path", p.Issues)
 	part := p.RuntimeSnapshot.RetainedTrafficPartitions[0]
 	testkit.Require(t, !(p.RuntimeSnapshot.Releases[0].Status != model.EdgeRouteStatusUnavailable || p.RuntimeSnapshot.Origins[0].Status != model.EdgeRouteStatusUnavailable), "retention invented a healthy origin/release")
 	mustNoErr(t, projectReadyReleaseOrigins(&p, []releaseRuntimeReadiness{{ReleaseID: "release-a", Ready: false}}))

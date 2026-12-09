@@ -127,9 +127,7 @@ func TestMonitorActivationCannotReplaceChangedPredecessorPointer(t *testing.T) {
 		})
 	}
 	after, err := store.load(ctx, release.Workload.Namespace, release.ComponentID)
-	if err != nil || after.RecordName != before.RecordName {
-		t.Fatalf("rejected CAS moved the pointer: %s %v", after.RecordName, err)
-	}
+	testkit.Requiref(t, !(err != nil || after.RecordName != before.RecordName), "rejected CAS moved the pointer: %s %v", after.RecordName, err)
 	if adopted, err := store.persistVerifiedCAS(ctx, release, files, result, &after); err != nil || adopted.Bundle.Record.ConfigSHA != strings.Repeat("c", 40) {
 		t.Fatalf("exact predecessor could not advance: %s %v", adopted.Bundle.Record.ConfigSHA, err)
 	}

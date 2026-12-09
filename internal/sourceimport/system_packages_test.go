@@ -13,13 +13,11 @@ func TestAnalyzeSystemPackagesInfersGitFromPythonImports(t *testing.T) {
 	t.Parallel()
 
 	repoDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(repoDir, "app.py"), []byte(`from git import Repo
+	testkit.NoErr(t, os.WriteFile(filepath.Join(repoDir, "app.py"), []byte(`from git import Repo
 
 def clone(url, dst):
     return Repo.clone_from(url, dst)
-`), 0o644); err != nil {
-		t.Fatalf("write app.py: %v", err)
-	}
+`), 0o644), "write app.py")
 
 	analysis, err := analyzeSystemPackages(repoDir, ".")
 	mustNoErr(t, err)
@@ -32,24 +30,20 @@ func TestAnalyzeSystemPackagesInfersKnownCommandsAcrossLanguages(t *testing.T) {
 	t.Parallel()
 
 	repoDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(repoDir, "worker.ts"), []byte(`import { spawn } from "node:child_process";
+	testkit.NoErr(t, os.WriteFile(filepath.Join(repoDir, "worker.ts"), []byte(`import { spawn } from "node:child_process";
 
 export function probe(input: string) {
   return spawn("ffprobe", ["-v", "error", input]);
 }
-`), 0o644); err != nil {
-		t.Fatalf("write worker.ts: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(repoDir, "sync.go"), []byte(`package main
+`), 0o644), "write worker.ts")
+	testkit.NoErr(t, os.WriteFile(filepath.Join(repoDir, "sync.go"), []byte(`package main
 
 import "os/exec"
 
 func main() {
   exec.Command("git", "status")
 }
-`), 0o644); err != nil {
-		t.Fatalf("write sync.go: %v", err)
-	}
+`), 0o644), "write sync.go")
 
 	analysis, err := analyzeSystemPackages(repoDir, ".")
 	mustNoErr(t, err)
@@ -67,9 +61,7 @@ func TestBuildBuildpacksSystemPackageOverlayFilesGeneratesAptfileWhenMissing(t *
 	files, analysis, err := buildBuildpacksSystemPackageOverlayFiles(repoDir, ".")
 	mustNoErr(t, err)
 	testkit.Require(t, !analysis.HasExplicitBuildpackApt, "expected generated overlay path, not explicit Aptfile")
-	if len(files) != 1 {
-		t.Fatalf("expected one overlay file, got %d", len(files))
-	}
+	testkit.Requiref(t, len(files) == 1, "expected one overlay file, got %d", len(files))
 	if files[0].RelativePath != "Aptfile" {
 		t.Fatalf("expected Aptfile overlay, got %q", files[0].RelativePath)
 	}
@@ -89,9 +81,7 @@ func TestBuildBuildpacksSystemPackageOverlayFilesSkipsExplicitAptfile(t *testing
 	files, analysis, err := buildBuildpacksSystemPackageOverlayFiles(repoDir, ".")
 	mustNoErr(t, err)
 	testkit.Require(t, analysis.HasExplicitBuildpackApt, "expected explicit Aptfile to be detected")
-	if len(files) != 0 {
-		t.Fatalf("expected no generated overlay files when Aptfile exists, got %d", len(files))
-	}
+	testkit.Requiref(t, len(files) == 0, "expected no generated overlay files when Aptfile exists, got %d", len(files))
 }
 
 func TestBuildBuildpacksSystemPackageOverlayFilesAddsNodeRuntimeContract(t *testing.T) {

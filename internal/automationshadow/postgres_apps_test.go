@@ -116,9 +116,7 @@ func TestPostgresShadowAppProjectionResumesPastBrokenOrLockedApps(t *testing.T) 
 	state := store.New(dsn)
 	t.Cleanup(func() { _ = state.Close() })
 	testkit.NoErr(t, state.BootstrapSchema())
-	if err := state.ReconcileAutomationShadowApps(ctx); err != nil {
-		t.Fatalf("Controller without the worker schema: %v", err)
-	}
+	testkit.NoErr(t, state.ReconcileAutomationShadowApps(ctx), "Controller without the worker schema")
 	admin, err := sql.Open("pgx", dsn)
 	testkit.NoErr(t, err)
 	defer admin.Close()
@@ -186,9 +184,7 @@ func TestPostgresShadowAppProjectionResumesPastBrokenOrLockedApps(t *testing.T) 
 	}
 	assertIDs(14, []string{"app-16"}, []string{"app-01", "app-02", "app-17"})
 	testkit.NoErr(t, appLock.Commit())
-	if err := peer.ReconcileAutomationShadowApps(ctx); err != nil {
-		t.Fatalf("replacement did not start on the next page: %v", err)
-	}
+	testkit.NoErr(t, peer.ReconcileAutomationShadowApps(ctx), "replacement did not start on the next page")
 	assertIDs(15, []string{"app-17"}, []string{"app-01", "app-02"})
 	if _, err := admin.ExecContext(ctx, `UPDATE public.fugue_apps SET spec_json='{"replicas":1}' WHERE id='app-01'`); err != nil {
 		t.Fatal(err)

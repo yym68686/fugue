@@ -30,18 +30,14 @@ func TestRunIsFixedZeroArgumentAndUsesExactDatabaseURL(t *testing.T) {
 		testkit.Require(t, called == 1, "health became available before migration completed")
 		return nil
 	}
-	if err := run(context.Background(), []string{"fugue-schema-migrate"}, getenv, migrate, serve); err != nil {
-		t.Fatalf("run: %v", err)
-	}
+	testkit.NoErr(t, run(context.Background(), []string{"fugue-schema-migrate"}, getenv, migrate, serve), "run")
 	testkit.Requiref(t, !(called != 1 || served != 1), "migration calls = %d, health calls = %d", called, served)
 	for _, args := range [][]string{
 		{},
 		{"fugue-schema-migrate", "up"},
 		{"fugue-schema-migrate", "--database-url=caller"},
 	} {
-		if err := run(context.Background(), args, getenv, migrate, serve); err == nil {
-			t.Fatalf("arguments %q were accepted", args)
-		}
+		testkit.Requiref(t, run(context.Background(), args, getenv, migrate, serve) != nil, "arguments %q were accepted", args)
 	}
 	testkit.Requiref(t, !(called != 1 || served != 1), "rejected arguments invoked dependencies; migration=%d health=%d", called, served)
 }
@@ -55,21 +51,11 @@ func TestRunFailsClosedBeforeMigration(t *testing.T) {
 		t.Fatal("health must not run")
 		return nil
 	}
-	if err := run(context.Background(), []string{"fugue-schema-migrate"}, func(string) string { return "" }, migrate, serve); err == nil {
-		t.Fatal("missing database URL was accepted")
-	}
-	if err := run(nil, []string{"fugue-schema-migrate"}, func(string) string { return "postgres://example" }, migrate, serve); err == nil {
-		t.Fatal("nil context was accepted")
-	}
-	if err := run(context.Background(), []string{"fugue-schema-migrate"}, nil, migrate, serve); err == nil {
-		t.Fatal("nil environment reader was accepted")
-	}
-	if err := run(context.Background(), []string{"fugue-schema-migrate"}, func(string) string { return "postgres://example" }, nil, serve); err == nil {
-		t.Fatal("nil migration runner was accepted")
-	}
-	if err := run(context.Background(), []string{"fugue-schema-migrate"}, func(string) string { return "postgres://example" }, migrate, nil); err == nil {
-		t.Fatal("nil health runner was accepted")
-	}
+	testkit.Require(t, run(context.Background(), []string{"fugue-schema-migrate"}, func(string) string { return "" }, migrate, serve) != nil, "missing database URL was accepted")
+	testkit.Require(t, run(nil, []string{"fugue-schema-migrate"}, func(string) string { return "postgres://example" }, migrate, serve) != nil, "nil context was accepted")
+	testkit.Require(t, run(context.Background(), []string{"fugue-schema-migrate"}, nil, migrate, serve) != nil, "nil environment reader was accepted")
+	testkit.Require(t, run(context.Background(), []string{"fugue-schema-migrate"}, func(string) string { return "postgres://example" }, nil, serve) != nil, "nil migration runner was accepted")
+	testkit.Require(t, run(context.Background(), []string{"fugue-schema-migrate"}, func(string) string { return "postgres://example" }, migrate, nil) != nil, "nil health runner was accepted")
 }
 
 func TestRunReturnsMigrationFailureWithoutRetry(t *testing.T) {

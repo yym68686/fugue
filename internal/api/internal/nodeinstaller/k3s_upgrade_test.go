@@ -112,9 +112,7 @@ if upgrade_k3s_agent; then exit 0; else exit 1; fi
 			cmd := exec.Command("bash", filepath.Join(dir, "upgrade-test.sh"))
 			cmd.Env = append(os.Environ(), "FIXTURE="+dir, "CASE="+tc.name, "FUGUE_NODE_UPDATE_TASK_TARGET_K3S_VERSION="+tc.target)
 			out, err := cmd.CombinedOutput()
-			if (err == nil) != tc.wantSuccess {
-				t.Fatalf("success=%t want=%t: %v\n%s", err == nil, tc.wantSuccess, err, out)
-			}
+			testkit.Requiref(t, (err == nil) == tc.wantSuccess, "success=%t want=%t: %v\n%s", err == nil, tc.wantSuccess, err, out)
 			testkit.Requiref(t, !(!tc.wantSuccess && !strings.Contains(string(out), "failed at "+tc.phase+";")), "expected failure at %s, got:\n%s", tc.phase, out)
 			if tc.reached != "" {
 				trace, _ := os.ReadFile(filepath.Join(dir, "trace"))

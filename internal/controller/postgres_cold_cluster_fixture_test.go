@@ -55,11 +55,9 @@ func runColdCopyFixture(t *testing.T, f coldCopyFixture) {
 	mustNoErr(t, err)
 	testkit.Require(t, worker != "", "fixture worker not specified")
 	pod, found, err := c.getPod(ctx, ns, source)
-	if err != nil || !found || pod.ObservedUID == "" || pod.Metadata.DeletionTimestamp != "" ||
+	testkit.Requiref(t, !(err != nil || !found || pod.ObservedUID == "" || pod.Metadata.DeletionTimestamp != "" ||
 		pod.Spec.HostNetwork || pod.Spec.NodeName == "" || pod.Spec.NodeName == worker ||
-		len(pod.Spec.Containers) != 1 || pod.Spec.Containers[0].Name != "postgres" {
-		t.Fatalf("source Pod is not on a different node: found=%v node=%s err=%v", found, pod.Spec.NodeName, err)
-	}
+		len(pod.Spec.Containers) != 1 || pod.Spec.Containers[0].Name != "postgres"), "source Pod is not on a different node: found=%v node=%s err=%v", found, pod.Spec.NodeName, err)
 	testkit.Require(t, !(f.sourceUID != "" && (pod.ObservedUID != f.sourceUID || pod.Spec.NodeName != f.sourceNode ||
 		pod.Metadata.Labels[fixtureLabel] != "source" || pod.Spec.Containers[0].Image != f.image ||
 		len(pod.Spec.Volumes) != 1 || pod.Spec.Volumes[0].Name != "source-data" || pod.Spec.Volumes[0].PersistentVolumeClaim != nil)), "source Pod does not match the synthetic fixture")
@@ -102,9 +100,7 @@ func runColdCopyFixture(t *testing.T, f coldCopyFixture) {
 	}
 	mustNoErr(t, waitForMovableRWOPodReady(ctx, c, ns, receiver, 2*time.Minute))
 	selected, found, err := c.getPod(ctx, ns, receiver)
-	if err != nil || !found || selected.Spec.NodeName != worker || selected.ObservedUID != created.ObservedUID {
-		t.Fatalf("receiver not bound to intended Pod and node: found=%v node=%s err=%v", found, selected.Spec.NodeName, err)
-	}
+	testkit.Requiref(t, !(err != nil || !found || selected.Spec.NodeName != worker || selected.ObservedUID != created.ObservedUID), "receiver not bound to intended Pod and node: found=%v node=%s err=%v", found, selected.Spec.NodeName, err)
 	address, found, err := c.getPodIP(ctx, ns, receiver)
 	testkit.Requiref(t, !(err != nil || !found), "receiver IP not known: %v", err)
 	checkClaim()

@@ -454,9 +454,7 @@ func TestClusterNodeDeletionAuditRecordsExactActorReasonAndOutcome(t *testing.T)
 	testkit.Requiref(t, outcome == clusterNodeDeleteOutcomeDeleted, "deletion outcome = %q", outcome)
 	events, err := stateStore.ListAuditEvents("", true, 10)
 	mustNoErr(t, err)
-	if len(events) != 2 {
-		t.Fatalf("audit event count = %d, want 2: %+v", len(events), events)
-	}
+	testkit.Requiref(t, len(events) == 2, "audit event count = %d, want 2: %+v", len(events), events)
 	var operationID string
 	for _, event := range events {
 		testkit.Requiref(t, !(event.ActorType != principal.ActorType || event.ActorID != principal.ActorID ||

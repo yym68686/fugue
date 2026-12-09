@@ -52,14 +52,12 @@ func TestAutomationActionDispatchPostgresIsIdempotentAndFenced(t *testing.T) {
 	} else if didClaim {
 		t.Fatal("active dispatch lease was claimed twice")
 	}
-	if err := stateStore.ValidateAutomationActionDispatchFence(
+	testkit.NoErr(t, stateStore.ValidateAutomationActionDispatchFence(
 		claimed.ID,
 		claimed.FencingToken,
 		claimed.Version,
 		now.Add(2*time.Second),
-	); err != nil {
-		t.Fatalf("current fence was rejected: %v", err)
-	}
+	), "current fence was rejected")
 
 	reclaimed, didClaim, err := stateStore.ClaimAutomationActionDispatch(
 		created.ID,
@@ -77,14 +75,12 @@ func TestAutomationActionDispatchPostgresIsIdempotentAndFenced(t *testing.T) {
 	); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale fence validation error=%v, want conflict", err)
 	}
-	if err := stateStore.ValidateAutomationActionDispatchFence(
+	testkit.NoErr(t, stateStore.ValidateAutomationActionDispatchFence(
 		reclaimed.ID,
 		reclaimed.FencingToken,
 		reclaimed.Version,
 		now.Add(13*time.Second),
-	); err != nil {
-		t.Fatalf("new fence validation failed: %v", err)
-	}
+	), "new fence validation failed")
 
 	got, err := stateStore.GetAutomationActionDispatch(created.ID, tenant.ID, false)
 	mustNoErr(t, err)

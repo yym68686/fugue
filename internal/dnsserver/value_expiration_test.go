@@ -26,9 +26,7 @@ func TestDNSValueExpirationCapsEachResponseAndPreservesSignedInput(t *testing.T)
 		ttl     uint32
 	}{{0, 3, 10}, {10 * time.Second, 2, 20}, {30 * time.Second, 1, 60}} {
 		got := rrForEdgeDNSRecordAt(r, r.Name, now.Add(test.elapsed))
-		if len(got) != test.count {
-			t.Fatalf("wrong answer count: %d", len(got))
-		}
+		testkit.Requiref(t, len(got) == test.count, "wrong answer count: %d", len(got))
 		for _, rr := range got {
 			testkit.Requiref(t, rr.Header().Ttl == test.ttl, "renewed expiry: %+v", rr)
 		}
@@ -59,9 +57,7 @@ func TestDNSValueExpirationSurvivesSignedLKGReloadAndEmitsFact(t *testing.T) {
 	// A former consumer that ignores the expiry map cannot validate this signature.
 	b.Records = append([]model.EdgeDNSRecord(nil), b.Records...)
 	b.Records[0].ValueExpirations = nil
-	if err := s.verifyCachedBundle(b, now); err == nil {
-		t.Fatal("signature did not cover value expiration")
-	}
+	testkit.Require(t, s.verifyCachedBundle(b, now) != nil, "signature did not cover value expiration")
 }
 
 func TestDNSValueExpirationRejectsMalformedSignedBundle(t *testing.T) {
@@ -75,9 +71,7 @@ func TestDNSValueExpirationRejectsMalformedSignedBundle(t *testing.T) {
 		{Name: "app.example", Type: "TXT", Values: []string{"one"}, TTL: 0, ValueExpirations: map[string]time.Time{"one": now.Add(time.Minute)}},
 	} {
 		b := bundleauth.SignEdgeDNSBundle(model.EdgeDNSBundle{Version: "invalid", GeneratedAt: now, Records: []model.EdgeDNSRecord{record}}, key, "key", time.Hour)
-		if err := s.verifyBundle(b, now); err == nil {
-			t.Fatal("malformed signed expiry accepted")
-		}
+		testkit.Require(t, s.verifyBundle(b, now) != nil, "malformed signed expiry accepted")
 	}
 }
 

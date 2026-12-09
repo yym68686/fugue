@@ -98,9 +98,7 @@ func TestGroupAuthorityPublishesAndPreservesLKGWithoutCrossGroupTransaction(t *t
 	for groupID, wantCode := range map[string]int{groups[0]: http.StatusServiceUnavailable, groups[1]: http.StatusOK} {
 		recorder := httptest.NewRecorder()
 		statusHandler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, authorityGroupReadyPath(groupID), nil))
-		if recorder.Code != wantCode {
-			t.Fatalf("group %s readiness=%d want=%d body=%s", groupID, recorder.Code, wantCode, recorder.Body.String())
-		}
+		testkit.Requiref(t, recorder.Code == wantCode, "group %s readiness=%d want=%d body=%s", groupID, recorder.Code, wantCode, recorder.Body.String())
 	}
 
 	writeGroupSigningFixture(t, signingDir, groups[0], bytes.Repeat([]byte{0x11}, 32), now)
@@ -191,10 +189,8 @@ func TestGroupAuthorityConsumesBootstrapEligibilityOnlyForFirstPublicationAndRes
 	mustNoErr(t, err)
 	recorder := httptest.NewRecorder()
 	statusHandler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, authorityGroupReadyPath(groupID), nil))
-	if recorder.Code != http.StatusServiceUnavailable || !strings.Contains(recorder.Body.String(), `"status":"publication_ready"`) ||
-		!strings.Contains(recorder.Body.String(), `"ready":false`) {
-		t.Fatalf("refreshed LKG was confused with serving health: status=%d body=%s", recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, !(recorder.Code != http.StatusServiceUnavailable || !strings.Contains(recorder.Body.String(), `"status":"publication_ready"`) ||
+		!strings.Contains(recorder.Body.String(), `"ready":false`)), "refreshed LKG was confused with serving health: status=%d body=%s", recorder.Code, recorder.Body.String())
 
 	serving = true
 	bootstrapInventory.Sequence = 4
@@ -206,10 +202,8 @@ func TestGroupAuthorityConsumesBootstrapEligibilityOnlyForFirstPublicationAndRes
 	mustNoErr(t, restarted.StoreGroupInventoryCAS(ctx, groupID, 3, bootstrapInventory))
 	recorder = httptest.NewRecorder()
 	statusHandler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, authorityGroupReadyPath(groupID), nil))
-	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"status":"ready"`) ||
-		!strings.Contains(recorder.Body.String(), `"ready":true`) {
-		t.Fatalf("worker bundle sync did not establish serving health: status=%d body=%s", recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, !(recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"status":"ready"`) ||
+		!strings.Contains(recorder.Body.String(), `"ready":true`)), "worker bundle sync did not establish serving health: status=%d body=%s", recorder.Code, recorder.Body.String())
 }
 
 func TestGroupAuthorityReconcileIsIdempotentUntilSignatureRefreshWindow(t *testing.T) {
@@ -235,9 +229,7 @@ func TestGroupAuthorityReconcileIsIdempotentUntilSignatureRefreshWindow(t *testi
 	}
 	shadowHistory, _ := store.History(ctx, groupID)
 	authorityHistory, _ := store.AuthorityHistory(ctx, groupID)
-	if len(shadowHistory) != 1 || len(authorityHistory) != 1 {
-		t.Fatalf("unchanged reconcile grew durable ledgers: shadow=%d authority=%d", len(shadowHistory), len(authorityHistory))
-	}
+	testkit.Requiref(t, !(len(shadowHistory) != 1 || len(authorityHistory) != 1), "unchanged reconcile grew durable ledgers: shadow=%d authority=%d", len(shadowHistory), len(authorityHistory))
 }
 
 func TestGroupAuthorityConfigurationPublicationRetiresSupersededWorkerCandidate(t *testing.T) {
@@ -268,9 +260,7 @@ func TestGroupAuthorityConfigurationPublicationRetiresSupersededWorkerCandidate(
 		t.Fatalf("superseded Worker candidate still blocks configuration authority: exists=%t err=%v", exists, err)
 	}
 	persisted, err := store.readGroupState(store.groupStatePath(groupID), groupID)
-	if err != nil || len(persisted.CandidateHistory) != 0 {
-		t.Fatalf("superseded Worker candidate history was retained: count=%d err=%v", len(persisted.CandidateHistory), err)
-	}
+	testkit.Requiref(t, !(err != nil || len(persisted.CandidateHistory) != 0), "superseded Worker candidate history was retained: count=%d err=%v", len(persisted.CandidateHistory), err)
 }
 
 func TestGroupAuthorityClassifiesPublishedLKGRecoveryFailure(t *testing.T) {
@@ -349,9 +339,7 @@ func TestGroupAuthorityClassifiesPublishedLKGValidationFailure(t *testing.T) {
 	for _, testCase := range cases {
 		wrappedStore := &validationFailureRecoveryStore{PersistentGroupStore: store, err: testCase.err}
 		result, err := (GroupAuthorityPublisher{Store: wrappedStore, Signer: goodSigner, Now: func() time.Time { return now }}).Publish(ctx, compiled)
-		if err != nil || result.Failed != 1 || result.Results[0].FailureCode != testCase.code {
-			t.Fatalf("%s failure classification: batch=%+v err=%v", testCase.name, result, err)
-		}
+		testkit.Requiref(t, !(err != nil || result.Failed != 1 || result.Results[0].FailureCode != testCase.code), "%s failure classification: batch=%+v err=%v", testCase.name, result, err)
 	}
 }
 
@@ -466,9 +454,7 @@ func TestGroupAuthorityFailureServesOnlyThatGroupsDurableLKGAfterRestart(t *test
 	mustNoErr(t, err)
 	recorder := httptest.NewRecorder()
 	statusHandler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, AuthorityStatusPathV1, nil))
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("restart readiness=%d body=%s", recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, recorder.Code == http.StatusOK, "restart readiness=%d body=%s", recorder.Code, recorder.Body.String())
 	var status AuthorityStatusSnapshot
 	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &status))
 	statusByGroup := authorityStatusByGroup(status.Groups)
@@ -504,11 +490,9 @@ func TestGroupAuthorityRefreshesExpiredPublishedLKGWhenInventoryHeartbeatIsStale
 	refreshed, err := publisher.Publish(ctx, compiled)
 	testkit.Requiref(t, !(err != nil || refreshed.Published != 1 || refreshed.Failed != 0), "expired LKG refresh: batch=%+v err=%v", refreshed, err)
 	after, err := store.ReadGroupAuthority(ctx, groupID)
-	if err != nil || !after.PublishedExists || after.Published.Bundle.Generation != before.Published.Bundle.Generation ||
+	testkit.Requiref(t, !(err != nil || !after.PublishedExists || after.Published.Bundle.Generation != before.Published.Bundle.Generation ||
 		after.Published.Digest == before.Published.Digest || after.Published.RecoveryEpoch != before.Published.RecoveryEpoch+1 ||
-		!after.Published.Bundle.ValidUntil.After(now) {
-		t.Fatalf("refresh changed or lost the exact durable LKG: before=%+v after=%+v err=%v", before.Published, after.Published, err)
-	}
+		!after.Published.Bundle.ValidUntil.After(now)), "refresh changed or lost the exact durable LKG: before=%+v after=%+v err=%v", before.Published, after.Published, err)
 }
 
 func TestGroupBundleReaderAndRecoveryAreAuthenticatedGroupScopedCAS(t *testing.T) {
@@ -678,9 +662,7 @@ func TestGroupRecoveryRenewsCurrentPublishedBundleWithoutCandidateHistory(t *tes
 	request.Header.Set("Content-Type", "application/json")
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("current published recovery status=%d body=%s", recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, recorder.Code == http.StatusOK, "current published recovery status=%d body=%s", recorder.Code, recorder.Body.String())
 	after, err := persistent.ReadGroupAuthority(ctx, groupID)
 	testkit.Requiref(t, !(err != nil || after.Published.Bundle.Generation != before.Published.Bundle.Generation ||
 		after.Published.PublicationSequence != before.LedgerHead.Sequence+1 ||

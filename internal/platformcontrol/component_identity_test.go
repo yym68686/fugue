@@ -255,9 +255,7 @@ func TestValidatePlatformConsumerHeartbeatRejectsReplayAndRollback(t *testing.T)
 
 	now := time.Date(2026, 7, 10, 8, 0, 0, 0, time.UTC)
 	heartbeat := validPlatformConsumerHeartbeat(t, now)
-	if err := ValidatePlatformConsumerHeartbeat(heartbeat, nil, now, PlatformConsumerHeartbeatValidationPolicy{}); err != nil {
-		t.Fatalf("validate initial heartbeat: %v", err)
-	}
+	testkit.NoErr(t, ValidatePlatformConsumerHeartbeat(heartbeat, nil, now, PlatformConsumerHeartbeatValidationPolicy{}), "validate initial heartbeat")
 	previous := AdvancePlatformConsumerHeartbeatCursor(nil, heartbeat, 4)
 
 	tests := []struct {

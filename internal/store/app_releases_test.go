@@ -74,9 +74,7 @@ func TestListAppReleasesActiveOnlyFiltersRoutingReleases(t *testing.T) {
 	}
 	listed, err := s.ListAppReleases(model.AppReleaseFilter{TenantID: tenant.ID, AppID: app.ID, ActiveOnly: true})
 	mustNoErr(t, err)
-	if len(listed) != len(active) {
-		t.Fatalf("expected %d active releases, got %+v", len(active), listed)
-	}
+	testkit.Requiref(t, len(listed) == len(active), "expected %d active releases, got %+v", len(active), listed)
 	for _, release := range listed {
 		testkit.Requiref(t, appReleaseActiveForTest(release), "listed inactive release with active filter: %+v", release)
 	}

@@ -110,9 +110,7 @@ func TestCodeReleaseRestagesOnlySupersededConfigurationBeforeTrafficChanges(t *t
 					stages++
 				}
 			}
-			if stages != 2 || len(r.requests) != 0 {
-				t.Fatal("restaging mutated traffic or skipped fresh candidate", r.calls)
-			}
+			testkit.Require(t, !(stages != 2 || len(r.requests) != 0), "restaging mutated traffic or skipped fresh candidate", r.calls)
 		})
 	}
 }
@@ -160,9 +158,7 @@ func TestCodeReleaseRestagingIsBoundedAndRejectsChangedAuthority(t *testing.T) {
 				}
 				testkit.Require(t, call != "wait-front:b", "failed restaging reached traffic switch")
 			}
-			if stages != wantStages || len(r.requests) != 0 {
-				t.Fatal("unbounded or unsafe restaging", r.calls)
-			}
+			testkit.Require(t, !(stages != wantStages || len(r.requests) != 0), "unbounded or unsafe restaging", r.calls)
 		})
 	}
 }
@@ -251,9 +247,7 @@ func TestWaitCurrentAuthorityReadsSupersessionWithoutWritingTraffic(t *testing.T
 		})
 		observer := r
 		observer.client, observer.cluster = c, &kubectlCluster{timeout: 3 * time.Second}
-		if err := observer.WaitCurrentAuthority(context.Background(), staged); err != nil {
-			t.Fatalf("in-flight exact commit became a restage/rollback error: %v", err)
-		}
+		testkit.NoErr(t, observer.WaitCurrentAuthority(context.Background(), staged), "in-flight exact commit became a restage/rollback error")
 		testkit.Requiref(t, currentReads == 2, "expected fresh observation of exact commit, got %d reads", currentReads)
 		for _, action := range c.Actions() {
 			if action.GetVerb() != "get" {

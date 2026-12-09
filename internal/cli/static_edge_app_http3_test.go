@@ -16,7 +16,5 @@ func TestStaticEdgeAppHTTP3OverridePreservesOtherRoutes(t *testing.T) {
 	after, _ := json.Marshal(routes[1])
 	testkit.Require(t, string(before) == string(after), "other app route changed")
 	raw, _ := json.Marshal(routes[0])
-	if !strings.Contains(string(raw), "new.example.test") || !strings.Contains(string(raw), "31443") || !strings.Contains(string(raw), "deferred\":true") {
-		t.Fatal("wrong public QUIC advertisement", string(raw))
-	}
+	testkit.Require(t, !(!strings.Contains(string(raw), "new.example.test") || !strings.Contains(string(raw), "31443") || !strings.Contains(string(raw), "deferred\":true")), "wrong public QUIC advertisement", string(raw))
 }

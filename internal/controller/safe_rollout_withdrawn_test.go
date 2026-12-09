@@ -60,9 +60,7 @@ func TestWithdrawnRetirementDoesNotDependOnServingBusinessHealth(t *testing.T) {
 			s.safeRolloutDrainMetricsQuerier = kubeSafeRolloutDrainObserver{service: s}
 			mustNoErr(t, s.retryDrainingAppReleaseRetirement(context.Background(), app))
 			got, err := s.Store.GetAppRelease(app.TenantID, true, old.ID)
-			if err != nil || got.Status != model.AppReleaseStatusRetired || f.deleteCalls != 2 || f.proxyCalls < 4 || health.calls != 0 {
-				t.Fatalf("withdrawn release retained by business health: status=%s deletes=%d drain=%d gate=%d err=%v", got.Status, f.deleteCalls, f.proxyCalls, health.calls, err)
-			}
+			testkit.Requiref(t, !(err != nil || got.Status != model.AppReleaseStatusRetired || f.deleteCalls != 2 || f.proxyCalls < 4 || health.calls != 0), "withdrawn release retained by business health: status=%s deletes=%d drain=%d gate=%d err=%v", got.Status, f.deleteCalls, f.proxyCalls, health.calls, err)
 		})
 	}
 }

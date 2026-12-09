@@ -20,12 +20,8 @@ func TestSignedPolicyRejectsScopeAndModeTampering(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Policy.Mode = "automatic"
-	if err = s.Verify(keys); err == nil {
-		t.Fatal("unsigned mode escalation accepted")
-	}
+	testkit.Require(t, s.Verify(keys) != nil, "unsigned mode escalation accepted")
 	s.Policy.Mode = "shadow"
 	s.Policy.Hostnames[1] = "other.example.test"
-	if err = s.Verify(keys); err == nil {
-		t.Fatal("unsigned scope expansion accepted")
-	}
+	testkit.Require(t, s.Verify(keys) != nil, "unsigned scope expansion accepted")
 }

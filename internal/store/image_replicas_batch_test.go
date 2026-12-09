@@ -118,9 +118,7 @@ func TestImageReplicaBatchMatchesPostgresReads(t *testing.T) {
 		ids[i] = fmt.Sprintf("image-%d", i)
 	}
 	got, err := s.ListImageReplicasByImageIDs(model.ImageReplicaFilter{PlatformAdmin: true}, ids)
-	if err != nil || len(got) != 3 {
-		t.Fatalf("large batch failed: groups=%d err=%v", len(got), err)
-	}
+	testkit.Requiref(t, !(err != nil || len(got) != 3), "large batch failed: groups=%d err=%v", len(got), err)
 	// Keep the temporary table shadowing any public table in the disposable
 	// database; dropping it would accidentally expose that unrelated table.
 	if _, err := s.db.Exec(`ALTER TABLE fugue_image_replicas RENAME COLUMN id TO unavailable_id`); err != nil {

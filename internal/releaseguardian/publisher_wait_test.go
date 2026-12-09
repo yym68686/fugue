@@ -54,9 +54,7 @@ func TestWaitForTerminalSurvivesTransportLossAfterPublication(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 			defer cancel()
 			got, err := store.WaitForTerminal(ctx, key, expected, time.Second)
-			if reads != tc.want || tc.want == 2 && (err != nil || got.StatusDigest != status.StatusDigest) || tc.want == 1 && !apierrors.IsForbidden(err) {
-				t.Fatalf("reads=%d, status=%s, err=%v", reads, got.State, err)
-			}
+			testkit.Requiref(t, !(reads != tc.want || tc.want == 2 && (err != nil || got.StatusDigest != status.StatusDigest) || tc.want == 1 && !apierrors.IsForbidden(err)), "reads=%d, status=%s, err=%v", reads, got.State, err)
 			for _, action := range client.Actions() {
 				testkit.Requiref(t, action.GetVerb() == "get", "terminal observation modified cluster: %v", action)
 			}

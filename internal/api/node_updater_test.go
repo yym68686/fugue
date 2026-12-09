@@ -149,9 +149,7 @@ func TestNodeUpdaterAPILifecycle(t *testing.T) {
 		Tasks []model.NodeUpdateTask `json:"tasks"`
 	}
 	mustDecodeJSON(t, listRecorder, &listed)
-	if len(listed.Tasks) != 1 || listed.Tasks[0].ID != created.Task.ID || len(listed.Tasks[0].Logs) != 1 {
-		t.Fatalf("expected completed task with log, got %+v", listed.Tasks)
-	}
+	testkit.Requiref(t, !(len(listed.Tasks) != 1 || listed.Tasks[0].ID != created.Task.ID || len(listed.Tasks[0].Logs) != 1), "expected completed task with log, got %+v", listed.Tasks)
 }
 
 func TestNodeUpdaterTaskCreateConflictDoesNotQueueDependency(t *testing.T) {
@@ -722,9 +720,7 @@ func TestNodeUpdaterCanReportImageLocationForAppTenant(t *testing.T) {
 		ImageLocations []model.ImageLocation `json:"image_locations"`
 	}
 	mustDecodeJSON(t, listRecorder, &listResponse)
-	if len(listResponse.ImageLocations) != 1 || listResponse.ImageLocations[0].TenantID != appTenant.ID {
-		t.Fatalf("expected cross-tenant app image location, got %+v", listResponse.ImageLocations)
-	}
+	testkit.Requiref(t, !(len(listResponse.ImageLocations) != 1 || listResponse.ImageLocations[0].TenantID != appTenant.ID), "expected cross-tenant app image location, got %+v", listResponse.ImageLocations)
 
 	unfilteredRecorder := performFormRequest(t, server, http.MethodGet, "/v1/node-updater/image-locations", updaterToken, nil)
 	mustStatus(t, unfilteredRecorder, http.StatusBadRequest)

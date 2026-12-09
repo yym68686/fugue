@@ -142,9 +142,7 @@ func TestHostedWorkerIndependentSelectionOnWireAndRestart(t *testing.T) {
 		testkit.Require(t, e == nil, e)
 		defer resp.Body.Close()
 		body, _ := io.ReadAll(resp.Body)
-		if resp.StatusCode != code || (code == 200 && string(body) != want+" "+path) || len(resp.TLS.VerifiedChains) == 0 || !reflect.DeepEqual(resp.TLS.PeerCertificates[0].Raw, cert.Certificate[0]) {
-			t.Fatalf("%s%s = %d %q", host, path, resp.StatusCode, body)
-		}
+		testkit.Requiref(t, !(resp.StatusCode != code || (code == 200 && string(body) != want+" "+path) || len(resp.TLS.VerifiedChains) == 0 || !reflect.DeepEqual(resp.TLS.PeerCertificates[0].Raw, cert.Certificate[0])), "%s%s = %d %q", host, path, resp.StatusCode, body)
 	}
 	check := func(root, sub, peer string) {
 		get(a, "/", root, 200)
@@ -215,9 +213,7 @@ func TestHostedWorkerIndependentSelectionOnWireAndRestart(t *testing.T) {
 		if rows, e := o.Evaluate(packet, time.Now().UTC()); e != nil || len(rows) != 1 || !rows[0].Passing {
 			t.Fatal("server rejected exact route or TLS receipt", e)
 		}
-		if packet.Child == p.Child && len(samples) != 4 || packet.Child == c.Child && (len(samples) != 1 || samples[0].CertificateDigest == "" || samples[0].OwnerDigest == "") {
-			t.Fatal("incomplete physical evidence", packet.Child)
-		}
+		testkit.Require(t, !(packet.Child == p.Child && len(samples) != 4 || packet.Child == c.Child && (len(samples) != 1 || samples[0].CertificateDigest == "" || samples[0].OwnerDigest == "")), "incomplete physical evidence", packet.Child)
 		if _, e := o.Evaluate(s.hostedRoutes[b].packet, time.Now().UTC()); e == nil {
 			t.Fatal("B borrowed A receipt")
 		}

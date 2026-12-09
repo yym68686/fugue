@@ -70,17 +70,13 @@ func TestRequestAppInternalHTTPStreamCapturesSSEFrames(t *testing.T) {
 		Probes []model.HTTPStreamProbe `json:"probes"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if len(response.Probes) != 2 {
-		t.Fatalf("expected 2 probes, got %+v", response.Probes)
-	}
+	testkit.Requiref(t, len(response.Probes) == 2, "expected 2 probes, got %+v", response.Probes)
 
 	for _, probe := range response.Probes {
 		testkit.Requiref(t, probe.Timing.HeadersObserved, "expected headers observed, got %+v", probe)
 		testkit.Requiref(t, probe.Timing.BodyByteObserved, "expected first body byte observed, got %+v", probe)
 		testkit.Requiref(t, probe.Timing.SSEEventObserved, "expected first SSE event observed, got %+v", probe)
-		if len(probe.FirstChunks) < 2 {
-			t.Fatalf("expected at least 2 chunk samples, got %+v", probe.FirstChunks)
-		}
+		testkit.Requiref(t, len(probe.FirstChunks) >= 2, "expected at least 2 chunk samples, got %+v", probe.FirstChunks)
 		if probe.FirstChunks[0].Kind != "sse_comment" || probe.FirstChunks[0].Payload != ": keepalive\n\n" {
 			t.Fatalf("expected keepalive comment frame, got %+v", probe.FirstChunks[0])
 		}
@@ -138,9 +134,7 @@ func TestRequestAppInternalHTTPStreamMarksHeadersOnlyStall(t *testing.T) {
 		Probes []model.HTTPStreamProbe `json:"probes"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if len(response.Probes) != 1 {
-		t.Fatalf("expected 1 probe, got %+v", response.Probes)
-	}
+	testkit.Requiref(t, len(response.Probes) == 1, "expected 1 probe, got %+v", response.Probes)
 	probe := response.Probes[0]
 	testkit.Requiref(t, probe.StatusCode == http.StatusOK, "expected status 200, got %+v", probe)
 	testkit.Requiref(t, !(!probe.Timing.HeadersObserved || probe.Timing.BodyByteObserved), "expected headers without body bytes, got %+v", probe)

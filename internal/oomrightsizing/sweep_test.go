@@ -52,9 +52,7 @@ func TestSweepReleasesFailedClaimsAndClosesEachObserver(t *testing.T) {
 		HasActive: func(model.App) (bool, error) { return false, nil },
 		Enqueue: func(got model.App, targets []Target) error {
 			attempts++
-			if got.ID != app.ID || len(targets) != 1 || targets[0].ID != "db" {
-				t.Fatalf("wrong enqueue: %q %+v", got.ID, targets)
-			}
+			testkit.Requiref(t, !(got.ID != app.ID || len(targets) != 1 || targets[0].ID != "db"), "wrong enqueue: %q %+v", got.ID, targets)
 			if attempts == 1 {
 				return errors.New("transient write failure")
 			}

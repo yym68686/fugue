@@ -77,9 +77,7 @@ func TestSharedOnlyCaddyHasExplicitHTTPChallengeListener(t *testing.T) {
 	var document map[string]any
 	testkit.NoErr(t, json.Unmarshal(raw, &document))
 	servers := document["apps"].(map[string]any)["http"].(map[string]any)["servers"].(map[string]any)
-	if servers["fugue_http_challenges"] == nil || !strings.Contains(string(raw), "/.well-known/acme-challenge/*") || strings.Contains(string(raw), "on_demand") {
-		t.Fatal("consumer has no challenge listener or can issue", string(raw))
-	}
+	testkit.Require(t, !(servers["fugue_http_challenges"] == nil || !strings.Contains(string(raw), "/.well-known/acme-challenge/*") || strings.Contains(string(raw), "on_demand")), "consumer has no challenge listener or can issue", string(raw))
 	// Signature changes ensure the listener is actually applied.
 	before, _ := service.caddyConfigSignature(bundle)
 	service.Config.CaddyHTTPListenAddr = "127.0.0.1:28080"

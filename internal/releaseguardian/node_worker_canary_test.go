@@ -48,9 +48,7 @@ func TestIndependentNodeWorkerEvidenceCannotBeReplayedOrDowngraded(t *testing.T)
 		mustNoErr(t, err)
 		return e
 	}
-	if err := store.CreateNodeWorkerCanaryEvidence(ctx, legacy, signFor(arm, legacy)); err == nil {
-		t.Fatal("legacy protocol unexpectedly inherited independent evidence")
-	}
+	testkit.Require(t, store.CreateNodeWorkerCanaryEvidence(ctx, legacy, signFor(arm, legacy)) != nil, "legacy protocol unexpectedly inherited independent evidence")
 	// A genuinely separate operation and group, using the same observer key.
 	j.Recipient.Group, j.Expected.GroupID = "edge-group-new", "edge-group-new"
 	j, err = j.Seal()
@@ -63,9 +61,7 @@ func TestIndependentNodeWorkerEvidenceCannotBeReplayedOrDowngraded(t *testing.T)
 	changed.CreatedAt = j.CreatedAt.Add(time.Second)
 	changed, err = changed.Seal()
 	mustNoErr(t, err)
-	if err := store.ReserveNodeWorkerSubmission(ctx, changed, plan.SourceCommit, plan.DeclarationDigest); err == nil {
-		t.Fatal("a different journal reused the existing release submission")
-	}
+	testkit.Require(t, store.ReserveNodeWorkerSubmission(ctx, changed, plan.SourceCommit, plan.DeclarationDigest) != nil, "a different journal reused the existing release submission")
 	if _, err := store.ReadNodeWorkerSubmissionStatus(ctx, j.Recipient.Group, plan.SourceCommit, d("9")); err == nil {
 		t.Fatal("a different declaration reused the existing release submission")
 	}
@@ -83,22 +79,14 @@ func TestIndependentNodeWorkerEvidenceCannotBeReplayedOrDowngraded(t *testing.T)
 	if _, found, err := restarted.ReadNodeWorkerArm(ctx, j, j.CreatedAt); err != nil || found {
 		t.Fatalf("independent evidence leaked into an old reader: found=%t err=%v", found, err)
 	}
-	if err := arm.Verify(legacy, verifier); err == nil {
-		t.Fatal("proof from another operation was accepted")
-	}
+	testkit.Require(t, arm.Verify(legacy, verifier) != nil, "proof from another operation was accepted")
 	wrongFence := fence
 	wrongFence.UID = "replacement"
-	if err := arm.Verify(wrongFence, verifier); err == nil {
-		t.Fatal("proof for an earlier Kubernetes fence UID was accepted")
-	}
+	testkit.Require(t, arm.Verify(wrongFence, verifier) != nil, "proof for an earlier Kubernetes fence UID was accepted")
 	altered := arm
 	altered.RouteDigest = d("5")
-	if err := altered.Verify(fence, verifier); err == nil {
-		t.Fatal("modified proof was accepted")
-	}
-	if err := arm.Verify(fence, CandidateCanaryVerifier{KeyID: "wrong-key", Key: pub}); err == nil {
-		t.Fatal("proof with another signer ID was accepted")
-	}
+	testkit.Require(t, altered.Verify(fence, verifier) != nil, "modified proof was accepted")
+	testkit.Require(t, arm.Verify(fence, CandidateCanaryVerifier{KeyID: "wrong-key", Key: pub}) != nil, "proof with another signer ID was accepted")
 	on := j.Expected
 	on.Generation++
 	on.PreviousSlot, on.ActiveSlot, on.BundleGeneration = j.Expected.ActiveSlot, j.Candidate.Slot, j.Candidate.BundleGeneration
@@ -113,9 +101,7 @@ func TestIndependentNodeWorkerEvidenceCannotBeReplayedOrDowngraded(t *testing.T)
 	base.Witness = &witness
 	sealed := signFor(base, fence)
 	mustNoErr(t, sealed.ValidateCutover(fence, loaded, on, witness.ObservedAt))
-	if err := sealed.ValidateCutover(fence, loaded, on, loaded.Arm.Deadline); err == nil {
-		t.Fatal("expired observations verified a cutover")
-	}
+	testkit.Require(t, sealed.ValidateCutover(fence, loaded, on, loaded.Arm.Deadline) != nil, "expired observations verified a cutover")
 	for _, change := range []func(*NodeWorkerCanaryEvidence){
 		func(e *NodeWorkerCanaryEvidence) { e.RouteDigest = d("6") },
 		func(e *NodeWorkerCanaryEvidence) { e.RoutePublicationProofDigest = d("6") },
@@ -128,8 +114,6 @@ func TestIndependentNodeWorkerEvidenceCannotBeReplayedOrDowngraded(t *testing.T)
 		untrusted.Witness = &copyWitness
 		change(&untrusted)
 		signed := signFor(untrusted, fence)
-		if err := signed.ValidateCutover(fence, loaded, on, witness.ObservedAt); err == nil {
-			t.Fatal("even a signed witness must preserve the armed route and socket identities")
-		}
+		testkit.Require(t, signed.ValidateCutover(fence, loaded, on, witness.ObservedAt) != nil, "even a signed witness must preserve the armed route and socket identities")
 	}
 }

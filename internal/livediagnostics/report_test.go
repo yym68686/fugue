@@ -17,9 +17,7 @@ func TestProbeReportCannotSubstituteIdentityOrHidePartialEvidence(t *testing.T) 
 	for _, mutate := range []func(*ProbeReport){func(r *ProbeReport) { r.ProbeDigest = "different" }, func(r *ProbeReport) { r.Target.Node = "different" }, func(r *ProbeReport) { r.Quality.Truncated = true }, func(r *ProbeReport) { r.Evidence = nil }, func(r *ProbeReport) { r.Quality.Gaps = []string{"samples missing"} }} {
 		changed := report
 		mutate(&changed)
-		if err := ValidateProbeReport(changed, job); err == nil {
-			t.Fatal("accepted substituted or incomplete evidence as complete")
-		}
+		testkit.Require(t, ValidateProbeReport(changed, job) != nil, "accepted substituted or incomplete evidence as complete")
 	}
 	report.Quality.Status = "degraded"
 	report.Quality.Gaps = []string{"source unavailable"}

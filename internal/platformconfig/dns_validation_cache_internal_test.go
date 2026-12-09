@@ -27,9 +27,7 @@ func TestDNSValidationCacheBoundedAndConcurrent(t *testing.T) {
 	wg.Wait()
 	c.Lock()
 	defer c.Unlock()
-	if len(c.keys) != 64 {
-		t.Fatalf("cache contains %d keys; want bounded 64", len(c.keys))
-	}
+	testkit.Requiref(t, len(c.keys) == 64, "cache contains %d keys; want bounded 64", len(c.keys))
 }
 
 func TestDNSCellPublicationCacheCapacityAndEviction(t *testing.T) {

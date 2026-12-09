@@ -138,11 +138,9 @@ func TestPostgresAutomationActionDispatchCreateClaimAndFence(t *testing.T) {
 			automationActionDispatchSubjectKey(claimed), claimed.Status, claimed.FencingToken, claimed.Version,
 			claimed.ExpiresAt, claimed.LeaseExpiresAt, claimed.FencingToken,
 		))
-	if err := stateStore.ValidateAutomationActionDispatchFence(
+	testkit.NoErr(t, stateStore.ValidateAutomationActionDispatchFence(
 		claimed.ID, claimed.FencingToken, claimed.Version, claimedAt.Add(time.Second),
-	); err != nil {
-		t.Fatalf("validate current fence: %v", err)
-	}
+	), "validate current fence")
 
 	mock.ExpectQuery(`(?s)SELECT d\.tenant_id .*FROM fugue_automation_action_dispatches d\s+WHERE d\.id = \$1`).
 		WithArgs(dispatch.ID).

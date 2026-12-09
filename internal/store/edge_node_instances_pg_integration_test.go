@@ -372,9 +372,7 @@ func TestEdgeRemediationPostgresCrashCASAndTerminalPhases(t *testing.T) {
 	verified := edgeRemediationTestAdvance(state, state.Remediation.Sequence, model.EdgeRemediationPhaseVerified, target)
 	verified.ReleaseFence, verified.Nonce = state.Remediation.ReleaseFence, state.Remediation.Nonce
 	state, err = s.AdvanceEdgeRemediation(verified)
-	if err != nil || state.Remediation.Phase != model.EdgeRemediationPhaseVerified {
-		t.Fatalf("verify action: %+v err=%v", state.Remediation, err)
-	}
+	testkit.Requiref(t, !(err != nil || state.Remediation.Phase != model.EdgeRemediationPhaseVerified), "verify action: %+v err=%v", state.Remediation, err)
 	replay := edgeRemediationTestAdvance(state, state.Remediation.Sequence, model.EdgeRemediationPhasePrepared, target)
 	replay.Nonce = prepare.Nonce
 	if _, err := s.AdvanceEdgeRemediation(replay); !errors.Is(err, ErrConflict) {
@@ -391,9 +389,7 @@ func TestEdgeRemediationPostgresCrashCASAndTerminalPhases(t *testing.T) {
 	pending := edgeRemediationTestAdvance(state, state.Remediation.Sequence, model.EdgeRemediationPhaseRollbackPending, target)
 	pending.ReleaseFence, pending.Nonce = state.Remediation.ReleaseFence, state.Remediation.Nonce
 	state, err = s.AdvanceEdgeRemediation(pending)
-	if err != nil || state.Remediation.Phase != model.EdgeRemediationPhaseRollbackPending {
-		t.Fatalf("rollback-pending action: %+v err=%v", state.Remediation, err)
-	}
+	testkit.Requiref(t, !(err != nil || state.Remediation.Phase != model.EdgeRemediationPhaseRollbackPending), "rollback-pending action: %+v err=%v", state.Remediation, err)
 	finalReopen := New(databaseURL)
 	mustNoErr(t, finalReopen.Init())
 	final, _ := finalReopen.GetEdgeActivationState()

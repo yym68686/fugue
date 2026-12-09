@@ -260,9 +260,7 @@ func TestReleaseFileSecretRecoveryUsesImmutableBinding(t *testing.T) {
 			if scenario == "missing" || scenario == "ready" || scenario == "chunked" {
 				wantCreates = len(expected)
 			}
-			if len(cluster.created) != wantCreates || len(cluster.deleted) != 0 {
-				t.Fatalf("unexpected mutations: creates=%d deletes=%v", len(cluster.created), cluster.deleted)
-			}
+			testkit.Requiref(t, !(len(cluster.created) != wantCreates || len(cluster.deleted) != 0), "unexpected mutations: creates=%d deletes=%v", len(cluster.created), cluster.deleted)
 			for index, obj := range cluster.created {
 				data := objectStringMapValue(obj["stringData"])
 				for key, want := range objectStringMapValue(expected[index]["stringData"]) {

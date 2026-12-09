@@ -41,9 +41,7 @@ func TestListClusterNodesIncludesMetricsConditionsAndWorkloads(t *testing.T) {
 	mustNoErr(t, err)
 	app, err = s.GetApp(app.ID)
 	mustNoErr(t, err)
-	if len(app.BackingServices) != 1 {
-		t.Fatalf("expected one backing service, got %d", len(app.BackingServices))
-	}
+	testkit.Requiref(t, len(app.BackingServices) == 1, "expected one backing service, got %d", len(app.BackingServices))
 	service := app.BackingServices[0]
 	namespace := runtime.NamespaceForTenant(tenant.ID)
 
@@ -230,9 +228,7 @@ func TestListClusterNodesIncludesMetricsConditionsAndWorkloads(t *testing.T) {
 	}
 	mustDecodeJSON(t, recorder, &response)
 
-	if len(response.ClusterNodes) != 1 {
-		t.Fatalf("expected one cluster node, got %d", len(response.ClusterNodes))
-	}
+	testkit.Requiref(t, len(response.ClusterNodes) == 1, "expected one cluster node, got %d", len(response.ClusterNodes))
 	node := response.ClusterNodes[0]
 
 	testkit.Requiref(t, node.Name == "worker-1", "expected worker-1, got %q", node.Name)
@@ -296,9 +292,7 @@ func TestListClusterNodesIncludesMetricsConditionsAndWorkloads(t *testing.T) {
 		t.Fatalf("expected storage requests %d, got %#v", storageRequested, node.EphemeralStorage)
 	}
 
-	if len(node.Workloads) != 2 {
-		t.Fatalf("expected two workloads, got %#v", node.Workloads)
-	}
+	testkit.Requiref(t, len(node.Workloads) == 2, "expected two workloads, got %#v", node.Workloads)
 
 	appWorkload := node.Workloads[0]
 	testkit.Requiref(t, appWorkload.Kind == model.ClusterNodeWorkloadKindApp, "expected first workload kind app, got %#v", appWorkload)
@@ -347,9 +341,7 @@ func TestListClusterNodesIncludesSharedNodesHostingTenantWorkloads(t *testing.T)
 	mustNoErr(t, err)
 	app, err = s.GetApp(app.ID)
 	mustNoErr(t, err)
-	if len(app.BackingServices) != 1 {
-		t.Fatalf("expected one backing service, got %d", len(app.BackingServices))
-	}
+	testkit.Requiref(t, len(app.BackingServices) == 1, "expected one backing service, got %d", len(app.BackingServices))
 	service := app.BackingServices[0]
 
 	otherApp, err := s.CreateApp(otherTenant.ID, otherProject.ID, "other-demo", "", model.AppSpec{
@@ -522,18 +514,14 @@ func TestListClusterNodesIncludesSharedNodesHostingTenantWorkloads(t *testing.T)
 	}
 	mustDecodeJSON(t, recorder, &response)
 
-	if len(response.ClusterNodes) != 1 {
-		t.Fatalf("expected one visible shared cluster node, got %#v", response.ClusterNodes)
-	}
+	testkit.Requiref(t, len(response.ClusterNodes) == 1, "expected one visible shared cluster node, got %#v", response.ClusterNodes)
 
 	node := response.ClusterNodes[0]
 	testkit.Requiref(t, node.Name == tenantSharedClusterNodeName, "expected %q, got %q", tenantSharedClusterNodeName, node.Name)
 	testkit.Requiref(t, node.Region == "Japan", "expected aggregated region label %q, got %q", "Japan", node.Region)
 	testkit.Requiref(t, node.RuntimeID == tenantSharedRuntimeID, "expected shared node runtime id %q, got %q", tenantSharedRuntimeID, node.RuntimeID)
 	testkit.Requiref(t, node.TenantID == "", "expected shared node tenant id to stay empty, got %q", node.TenantID)
-	if len(node.Workloads) != 2 {
-		t.Fatalf("expected two visible workloads on shared node, got %#v", node.Workloads)
-	}
+	testkit.Requiref(t, len(node.Workloads) == 2, "expected two visible workloads on shared node, got %#v", node.Workloads)
 
 	if node.Workloads[0].Kind != model.ClusterNodeWorkloadKindApp || node.Workloads[0].ID != app.ID {
 		t.Fatalf("expected first workload to be tenant app, got %#v", node.Workloads[0])
@@ -573,9 +561,7 @@ func TestListClusterNodesIncludesCNPGBackingServiceWorkloads(t *testing.T) {
 	mustNoErr(t, err)
 	app, err = s.GetApp(app.ID)
 	mustNoErr(t, err)
-	if len(app.BackingServices) != 1 {
-		t.Fatalf("expected one backing service, got %d", len(app.BackingServices))
-	}
+	testkit.Requiref(t, len(app.BackingServices) == 1, "expected one backing service, got %d", len(app.BackingServices))
 	service := app.BackingServices[0]
 	namespace := runtime.NamespaceForTenant(tenant.ID)
 
@@ -747,13 +733,9 @@ func TestListClusterNodesIncludesCNPGBackingServiceWorkloads(t *testing.T) {
 	}
 	mustDecodeJSON(t, recorder, &response)
 
-	if len(response.ClusterNodes) != 1 {
-		t.Fatalf("expected one visible node, got %#v", response.ClusterNodes)
-	}
+	testkit.Requiref(t, len(response.ClusterNodes) == 1, "expected one visible node, got %#v", response.ClusterNodes)
 	node := response.ClusterNodes[0]
-	if len(node.Workloads) != 2 {
-		t.Fatalf("expected app and backing service workloads, got %#v", node.Workloads)
-	}
+	testkit.Requiref(t, len(node.Workloads) == 2, "expected app and backing service workloads, got %#v", node.Workloads)
 
 	serviceWorkload := node.Workloads[1]
 	testkit.Requiref(t, serviceWorkload.Kind == model.ClusterNodeWorkloadKindBackingService, "expected backing service workload, got %#v", serviceWorkload)
@@ -848,17 +830,13 @@ func TestListClusterNodesIncludesAggregatedSharedClusterWithoutVisibleTenantWork
 	}
 	mustDecodeJSON(t, recorder, &response)
 
-	if len(response.ClusterNodes) != 1 {
-		t.Fatalf("expected one aggregated shared cluster node, got %#v", response.ClusterNodes)
-	}
+	testkit.Requiref(t, len(response.ClusterNodes) == 1, "expected one aggregated shared cluster node, got %#v", response.ClusterNodes)
 
 	node := response.ClusterNodes[0]
 	testkit.Requiref(t, node.Name == tenantSharedClusterNodeName, "expected %q, got %q", tenantSharedClusterNodeName, node.Name)
 	testkit.Requiref(t, node.Region == tenantSharedClusterRegion, "expected aggregated region label %q, got %q", tenantSharedClusterRegion, node.Region)
 	testkit.Requiref(t, node.RuntimeID == tenantSharedRuntimeID, "expected shared node runtime id %q, got %q", tenantSharedRuntimeID, node.RuntimeID)
-	if len(node.Workloads) != 0 {
-		t.Fatalf("expected no visible workloads on aggregated shared cluster node, got %#v", node.Workloads)
-	}
+	testkit.Requiref(t, len(node.Workloads) == 0, "expected no visible workloads on aggregated shared cluster node, got %#v", node.Workloads)
 
 	runtimeObj, err := s.GetRuntime(tenantSharedRuntimeID)
 	mustNoErr(t, err)
@@ -950,9 +928,7 @@ func TestListClusterNodesDoesNotAggregateForeignDedicatedNodesIntoSharedCluster(
 	}
 	mustDecodeJSON(t, recorder, &response)
 
-	if len(response.ClusterNodes) != 0 {
-		t.Fatalf("expected foreign dedicated node to stay hidden, got %#v", response.ClusterNodes)
-	}
+	testkit.Requiref(t, len(response.ClusterNodes) == 0, "expected foreign dedicated node to stay hidden, got %#v", response.ClusterNodes)
 }
 
 func TestListRuntimesSyncsManagedSharedLocationTargetsFromClusterInventory(t *testing.T) {
@@ -1135,9 +1111,7 @@ func TestListClusterNodesCollapsesDuplicateManagedOwnedNodesForSameMachine(t *te
 	}
 	mustDecodeJSON(t, recorder, &response)
 
-	if len(response.ClusterNodes) != 1 {
-		t.Fatalf("expected one deduped cluster node, got %d body=%s", len(response.ClusterNodes), recorder.Body.String())
-	}
+	testkit.Requiref(t, len(response.ClusterNodes) == 1, "expected one deduped cluster node, got %d body=%s", len(response.ClusterNodes), recorder.Body.String())
 	node := response.ClusterNodes[0]
 	testkit.Requiref(t, node.Name == "fortedrape8", "expected current node fortedrape8, got %q", node.Name)
 	testkit.Requiref(t, node.Status == "ready", "expected current node ready, got %q", node.Status)

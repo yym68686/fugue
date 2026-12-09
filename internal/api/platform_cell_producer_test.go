@@ -240,15 +240,11 @@ func testCellRouteProducer(t *testing.T, single bool) {
 		} {
 			bad := pin
 			mutate(&bad)
-			if err := st.ValidateHostedDispatchSelections(context.Background(), []store.HostedDispatchSelection{bad}); err == nil {
-				t.Fatal("changed host source, fence or lifetime accepted")
-			}
+			testkit.Require(t, st.ValidateHostedDispatchSelections(context.Background(), []store.HostedDispatchSelection{bad}) != nil, "changed host source, fence or lifetime accepted")
 		}
 		other := pin
 		other.Scope = platformconfig.GlobalScopeKey
-		if err := st.ValidateHostedDispatchSelections(context.Background(), []store.HostedDispatchSelection{pin, other}); err == nil {
-			t.Fatal("one valid scope covered a second invalid source")
-		}
+		testkit.Require(t, st.ValidateHostedDispatchSelections(context.Background(), []store.HostedDispatchSelection{pin, other}) != nil, "one valid scope covered a second invalid source")
 		p.Generation, p.Mode = "producer-serving-once", "serving"
 		p.Serving = &platformproducer.ServingPolicy{SinglePublication: true, CanaryRuleRef: "cohort=complete", GrayMinSeconds: 1, FullMinSeconds: 1, RolloutTimeoutSeconds: 60}
 		raw, _ := json.Marshal(p)

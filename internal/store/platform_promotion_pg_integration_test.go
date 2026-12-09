@@ -34,9 +34,7 @@ func TestReleaseSetPostgresCommitWitness(t *testing.T) {
 	check := func(r model.PlatformArtifactRelease, returned time.Time) platformCommittedPublication {
 		t.Helper()
 		rows := find(r)
-		if len(rows) != 1 {
-			t.Fatalf("want one committed publication, got %d", len(rows))
-		}
+		testkit.Requiref(t, len(rows) == 1, "want one committed publication, got %d", len(rows))
 		p := rows[0]
 		wantSet := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(r.ArtifactID)))
 		testkit.Require(t, !(p.ReleaseSetHash != wantSet || p.Channel != r.ReleaseChannel || p.FencingToken != r.FencingToken ||

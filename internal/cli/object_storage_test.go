@@ -14,12 +14,8 @@ func TestObjectStorageEnvSecretsArePrivateAndNeverOverwrite(t *testing.T) {
 	mustNoErr(t, writePrivateObjectStorageEnv(path, env))
 	stat, err := os.Stat(path)
 	testkit.Require(t, !(err != nil || stat.Mode().Perm() != 0600), "connection permissions must be 0600")
-	if err = writePrivateObjectStorageEnv(path, map[string]string{"S3_BUCKET": "overwritten"}); err == nil {
-		t.Fatal("overwrote an existing connection")
-	}
+	testkit.Require(t, writePrivateObjectStorageEnv(path, map[string]string{"S3_BUCKET": "overwritten"}) != nil, "overwrote an existing connection")
 	data, _ := os.ReadFile(path)
 	testkit.Require(t, strings.Contains(string(data), "private-bucket"), "existing connection changed")
-	if err = writePrivateObjectStorageEnv(filepath.Join(t.TempDir(), "bad.env"), map[string]string{"S3_BUCKET": "bucket\nINJECTED=value"}); err == nil {
-		t.Fatal("accepted newline injection")
-	}
+	testkit.Require(t, writePrivateObjectStorageEnv(filepath.Join(t.TempDir(), "bad.env"), map[string]string{"S3_BUCKET": "bucket\nINJECTED=value"}) != nil, "accepted newline injection")
 }

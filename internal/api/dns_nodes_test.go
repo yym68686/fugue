@@ -63,9 +63,7 @@ func TestDNSHeartbeatRegistersInventoryAndAdminList(t *testing.T) {
 		Nodes []model.DNSNode `json:"nodes"`
 	}
 	mustDecodeJSON(t, list, &listResponse)
-	if len(listResponse.Nodes) != 1 || listResponse.Nodes[0].ID != "dns-us-1" {
-		t.Fatalf("unexpected dns node list: %+v", listResponse.Nodes)
-	}
+	testkit.Requiref(t, !(len(listResponse.Nodes) != 1 || listResponse.Nodes[0].ID != "dns-us-1"), "unexpected dns node list: %+v", listResponse.Nodes)
 
 	get := mustJSONRequest(t, server, http.MethodGet, "/v1/dns/nodes/dns-us-1", platformAdminKey, nil, http.StatusOK)
 	var getResponse struct {
@@ -187,9 +185,7 @@ func TestDNSDelegationPreflightPassesWithTwoHealthyNodes(t *testing.T) {
 	testkit.Requiref(t, !(!response.Pass || response.HealthyNodeCount != 2 ||
 		!strings.Contains(response.DNSBundleVersion, "edge-group-country-us=dnsgen_us") ||
 		!strings.Contains(response.DNSBundleVersion, "edge-group-country-de=dnsgen_de")), "expected passing preflight, got %+v", response)
-	if len(response.DelegationPlan.PlannedARecords) != 2 || len(response.DelegationPlan.PlannedNSRecords) != 2 {
-		t.Fatalf("expected ns1/ns2 plan, got %+v", response.DelegationPlan)
-	}
+	testkit.Requiref(t, !(len(response.DelegationPlan.PlannedARecords) != 2 || len(response.DelegationPlan.PlannedNSRecords) != 2), "expected ns1/ns2 plan, got %+v", response.DelegationPlan)
 	testkit.Requiref(t, strings.HasPrefix(response.DelegationPlan.PlannedARecords[0].Name, "ns1."), "expected ns1 A record first, got %+v", response.DelegationPlan.PlannedARecords)
 }
 
@@ -421,9 +417,7 @@ func TestDNSDelegationPlanUsesPublicNameserversWithoutVanityGlue(t *testing.T) {
 		},
 	}, []string{"current-parent.example"}, hint)
 
-	if len(plan.PlannedARecords) != 0 {
-		t.Fatalf("expected no child-zone glue for public nameservers outside oaix.cc, got %+v", plan.PlannedARecords)
-	}
+	testkit.Requiref(t, len(plan.PlannedARecords) == 0, "expected no child-zone glue for public nameservers outside oaix.cc, got %+v", plan.PlannedARecords)
 	testkit.Requiref(t, len(plan.PlannedNSRecords) == 2, "expected two planned NS records, got %+v", plan)
 	if got := plan.PlannedNSRecords[0].Values[0]; got != "ns1.dns.fugue.pro" {
 		t.Fatalf("expected first planned NS to use public ns1, got %q", got)

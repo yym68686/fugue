@@ -131,9 +131,7 @@ func TestRunAppRequestStreamClassifiesPublicHeadersOnlyStall(t *testing.T) {
 	testkit.Requiref(t, result.Category == "headers_only_stall", "expected headers_only_stall category, got %+v", result)
 	testkit.Requiref(t, result.Layer == "external_cdn", "expected external_cdn layer, got %+v", result)
 	testkit.Requiref(t, strings.Contains(result.Summary, "public route returned 200-style headers"), "expected public headers-only summary, got %+v", result)
-	if len(result.Probes) != 4 {
-		t.Fatalf("expected 4 probes, got %+v", result.Probes)
-	}
+	testkit.Requiref(t, len(result.Probes) == 4, "expected 4 probes, got %+v", result.Probes)
 	foundStall := false
 	for _, evidence := range result.Evidence {
 		if strings.Contains(evidence, "headers_only_stall=true") && strings.Contains(evidence, "public_route") {

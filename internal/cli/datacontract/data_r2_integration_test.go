@@ -30,9 +30,7 @@ func TestCloudflareR2DataWorkspacePushPullIntegration(t *testing.T) {
 	defer cleanupR2IntegrationPrefix(t, cfg)
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
+	testkit.NoErr(t, stateStore.Init(), "init store")
 	tenant, err := stateStore.CreateTenant("R2 Data Tenant")
 	testkit.NoErrf(t, err, "create tenant: %v", err)
 	_, secret, err := stateStore.CreateAPIKey(tenant.ID, "data", []string{"data.read", "data.write", "data.delete", "data.grant", "data.admin"})
@@ -58,12 +56,8 @@ func TestCloudflareR2DataWorkspacePushPullIntegration(t *testing.T) {
 	defer httpServer.Close()
 
 	sourceDir := filepath.Join(t.TempDir(), "r2-training-project")
-	if err := os.MkdirAll(filepath.Join(sourceDir, "data"), 0o755); err != nil {
-		t.Fatalf("create source data dir: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(sourceDir, "data", "sample.txt"), []byte("training-data-r2-e2e"), 0o644); err != nil {
-		t.Fatalf("write source file: %v", err)
-	}
+	testkit.NoErr(t, os.MkdirAll(filepath.Join(sourceDir, "data"), 0o755), "create source data dir")
+	testkit.NoErr(t, os.WriteFile(filepath.Join(sourceDir, "data", "sample.txt"), []byte("training-data-r2-e2e"), 0o644), "write source file")
 	runDataCLIInDir(t, sourceDir, "--base-url", httpServer.URL, "--token", secret, "data", "track", "./data")
 	_, err = stateStore.CreateDataWorkspace(model.DataWorkspace{
 		TenantID:         tenant.ID,
@@ -76,17 +70,13 @@ func TestCloudflareR2DataWorkspacePushPullIntegration(t *testing.T) {
 	testkit.Requiref(t, strings.Contains(pushOut, "r2-e2e"), "expected push output to mention r2-e2e, got %s", pushOut)
 
 	targetDir := filepath.Join(t.TempDir(), "r2-target")
-	if err := os.MkdirAll(targetDir, 0o755); err != nil {
-		t.Fatalf("create target dir: %v", err)
-	}
+	testkit.NoErr(t, os.MkdirAll(targetDir, 0o755), "create target dir")
 	runDataCLIInDir(t, targetDir, "--base-url", httpServer.URL, "--token", secret, "data", "workspace", "use", "r2-training-project")
 	pullOut := runDataCLIInDir(t, targetDir, "--base-url", httpServer.URL, "--token", secret, "data", "pull")
 	testkit.Requiref(t, strings.Contains(pullOut, "Restored version r2-e2e"), "expected pull output to mention restored r2-e2e, got %s", pullOut)
 	restored, err := os.ReadFile(filepath.Join(targetDir, "data", "sample.txt"))
 	testkit.NoErrf(t, err, "read restored R2 file: %v", err)
-	if string(restored) != "training-data-r2-e2e" {
-		t.Fatalf("unexpected restored R2 content %q", string(restored))
-	}
+	testkit.Requiref(t, string(restored) == "training-data-r2-e2e", "unexpected restored R2 content %q", string(restored))
 }
 
 type r2IntegrationConfig struct {

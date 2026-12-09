@@ -499,9 +499,7 @@ func TestLogCheckpointCompactionNeverAdvancesUnreadFrontier(t *testing.T) {
 			bounded, err := compactLogCheckpoint(state)
 			mustNoErr(t, err)
 			raw, _ := json.Marshal(bounded)
-			if len(raw) > logCheckpointLimit || len(bounded.Sources) > logCheckpointSources || bounded.ReplayFloor == 0 {
-				t.Fatal("checkpoint not bounded", len(raw), len(bounded.Sources))
-			}
+			testkit.Require(t, !(len(raw) > logCheckpointLimit || len(bounded.Sources) > logCheckpointSources || bounded.ReplayFloor == 0), "checkpoint not bounded", len(raw), len(bounded.Sources))
 			for key, before := range original {
 				if after, ok := bounded.Sources[key]; ok {
 					testkit.Require(t, reflect.DeepEqual(after, before), "retained frontier changed")
@@ -655,9 +653,7 @@ func TestLogCheckpointCompactionPreservesMembershipAcrossChurnAndSaturation(t *t
 		mustNoErr(t, err)
 		raw, _ := json.Marshal(state)
 		state, err = decodeLogCheckpoint(string(raw))
-		if err != nil || len(raw) > logCheckpointLimit {
-			t.Fatal("churn exceeded durable bound", len(raw), err)
-		}
+		testkit.Require(t, !(err != nil || len(raw) > logCheckpointLimit), "churn exceeded durable bound", len(raw), err)
 		// Each restart gets an independent exact-position map.
 		restored := make(map[string]logCheckpointPosition, len(state.Sources))
 		for key, position := range state.Sources {

@@ -93,9 +93,7 @@ func TestCandidateReaderReturnsNoContentWhenCandidateSlotIsEmpty(t *testing.T) {
 	request.Header.Set("Authorization", "Bearer "+readerToken)
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)
-	if recorder.Code != http.StatusNoContent || recorder.Body.Len() != 0 {
-		t.Fatalf("empty candidate slot status=%d body=%s", recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, !(recorder.Code != http.StatusNoContent || recorder.Body.Len() != 0), "empty candidate slot status=%d body=%s", recorder.Code, recorder.Body.String())
 }
 
 func TestCandidatePublisherRejectsUnboundReleaseIdentity(t *testing.T) {
@@ -127,9 +125,7 @@ func TestCandidateCurrentAuthorityBindingRejectsCrossReleaseAndSameSlot(t *testi
 	mustNoErr(t, err)
 	candidate.CurrentRecord = &current
 	candidate.CurrentWorkerSlot = candidate.WorkerSlot
-	if err := validateGroupCandidateBundle(candidate.GroupID, candidate); err == nil {
-		t.Fatal("candidate accepted the same current and inactive slot")
-	}
+	testkit.Require(t, validateGroupCandidateBundle(candidate.GroupID, candidate) != nil, "candidate accepted the same current and inactive slot")
 	candidate.CurrentWorkerSlot = "a"
 	if candidate.WorkerSlot == "a" {
 		candidate.CurrentWorkerSlot = "b"
@@ -139,9 +135,7 @@ func TestCandidateCurrentAuthorityBindingRejectsCrossReleaseAndSameSlot(t *testi
 	changed, err = changed.Seal()
 	mustNoErr(t, err)
 	candidate.CurrentRecord = &changed
-	if err := validateGroupCandidateBundle(candidate.GroupID, candidate); err == nil {
-		t.Fatal("candidate accepted a current record from another release")
-	}
+	testkit.Require(t, validateGroupCandidateBundle(candidate.GroupID, candidate) != nil, "candidate accepted a current record from another release")
 }
 
 func candidateWithCurrentRecordFixture(t *testing.T, groupID string) GroupCandidateBundle {

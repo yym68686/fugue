@@ -24,9 +24,7 @@ func TestPostgresAppPageQueryPlanUsesBoundedSortIndex(t *testing.T) {
 		Sort:          AppListSortCreatedAtDesc,
 	})
 	mustNoErr(t, err)
-	if len(page.Apps) > 50 {
-		t.Fatalf("page exceeded limit: %d", len(page.Apps))
-	}
+	testkit.Requiref(t, len(page.Apps) <= 50, "page exceeded limit: %d", len(page.Apps))
 
 	tx, err := stateStore.db.BeginTx(context.Background(), nil)
 	mustNoErr(t, err)

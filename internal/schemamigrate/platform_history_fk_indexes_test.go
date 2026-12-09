@@ -71,9 +71,7 @@ ANALYZE fugue_platform_release_messages;`)
 		t.Fatalf("online build blocked a writer: %v", err)
 	}
 	stop()
-	if err := <-done; err == nil {
-		t.Fatal("canceled index build unexpectedly succeeded")
-	}
+	testkit.Require(t, <-done != nil, "canceled index build unexpectedly succeeded")
 	testkit.NoErr(t, writer.Rollback())
 	if ready, exists, err := inspectPlatformHistoryFKIndex(ctx, db, platformHistoryFKIndexes[0]); err != nil || ready || !exists {
 		t.Fatalf("expected incomplete matching index: ready=%v exists=%v err=%v", ready, exists, err)

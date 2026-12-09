@@ -265,9 +265,7 @@ func TestCaptureParticipantJoinPreservesOccupiedWorkAndNoCancellation(t *testing
 			close(finishes)
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
-			if err := p.close(ctx); err == nil {
-				t.Fatal("close silently completed occupied work")
-			}
+			testkit.Require(t, p.close(ctx) != nil, "close silently completed occupied work")
 			testkit.Require(t, !(db.closeCalls != 0 || len(db.works) != cap(finishes)), "close reached durable exit before local work joined")
 			if _, _, err := p.admit(t.Context(), platformproducer.Scope, model.PlatformPublicationPrecondition{}); err == nil {
 				t.Fatal("closing process admitted later work")
@@ -301,9 +299,7 @@ func TestCaptureParticipantRefusesUncertainRegistrationAndLateInstall(t *testing
 		t.Fatal("uncertain enrollment installed capture admission")
 	}
 	s.Start()
-	if err := s.Configure(t.Context(), &captureParticipantTestStore{}, []string{platformproducer.Scope}); err == nil {
-		t.Fatal("capture boundary retrofitted after work could have started")
-	}
+	testkit.Require(t, s.Configure(t.Context(), &captureParticipantTestStore{}, []string{platformproducer.Scope}) != nil, "capture boundary retrofitted after work could have started")
 }
 
 func captureSnapshot(t *testing.T, capture *Capture) Observation {

@@ -325,9 +325,7 @@ func TestEdgeQualityRankResponseUsesPlatformFallbackRollup(t *testing.T) {
 	})
 
 	testkit.Requiref(t, !(response.FallbackLevel == 0 || !strings.Contains(response.FallbackReason, "platform global")), "expected platform fallback to be explicit, got %+v", response)
-	if len(response.Candidates) != 2 || response.Candidates[0].EdgeGroupID != "edge-group-country-us" {
-		t.Fatalf("expected platform rollup candidates to rank edges, got %+v", response.Candidates)
-	}
+	testkit.Requiref(t, !(len(response.Candidates) != 2 || response.Candidates[0].EdgeGroupID != "edge-group-country-us"), "expected platform rollup candidates to rank edges, got %+v", response.Candidates)
 }
 
 func TestEdgeQualityRankRejectsStaleRollupResponses(t *testing.T) {

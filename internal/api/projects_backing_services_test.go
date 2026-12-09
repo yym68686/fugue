@@ -126,9 +126,7 @@ func TestDeleteProjectCascadeQueuesDeleteAndFinalizesProject(t *testing.T) {
 	mustDecodeJSON(t, recorder, &deleteResponse)
 	testkit.Require(t, deleteResponse.DeleteRequested, "expected delete_requested=true")
 	testkit.Require(t, !deleteResponse.Deleted, "expected project delete to remain in progress")
-	if len(deleteResponse.Operations) != 1 {
-		t.Fatalf("expected one queued delete operation, got %+v", deleteResponse.Operations)
-	}
+	testkit.Requiref(t, len(deleteResponse.Operations) == 1, "expected one queued delete operation, got %+v", deleteResponse.Operations)
 	if deleteResponse.Operations[0].Type != model.OperationTypeDelete {
 		t.Fatalf("expected delete operation, got %q", deleteResponse.Operations[0].Type)
 	}
@@ -372,9 +370,7 @@ func TestRetireBackingServiceReplicaQueuesOnlyExactDatabaseIntent(t *testing.T) 
 		{key, map[string]any{"replica_node": "standby-node", "expected_replica_pod_uid": "standby-uid"}, http.StatusAccepted},
 	} {
 		rec := performJSONRequest(t, server, http.MethodPost, path, tc.key, tc.body)
-		if rec.Code != tc.code {
-			t.Fatalf("%+v: got HTTP %d want %d: %s", tc.body, rec.Code, tc.code, rec.Body.String())
-		}
+		testkit.Requiref(t, rec.Code == tc.code, "%+v: got HTTP %d want %d: %s", tc.body, rec.Code, tc.code, rec.Body.String())
 		if tc.code == http.StatusAccepted {
 			var out struct {
 				Operation model.Operation `json:"operation"`
@@ -529,9 +525,7 @@ func TestGetAppIncludesStructuredTechStack(t *testing.T) {
 		App model.App `json:"app"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if len(response.App.TechStack) != 1 {
-		t.Fatalf("expected one tech_stack entry, got %+v", response.App.TechStack)
-	}
+	testkit.Requiref(t, len(response.App.TechStack) == 1, "expected one tech_stack entry, got %+v", response.App.TechStack)
 	if tech := response.App.TechStack[0]; tech.Kind != "stack" || tech.Slug != "nextjs" || tech.Name != "Next.js" {
 		t.Fatalf("expected nextjs tech stack entry, got %+v", tech)
 	}

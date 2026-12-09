@@ -16,23 +16,17 @@ func TestProjectDefaultAppDNSAddsOnlyRootBusinessRoutes(t *testing.T) {
 	}, DNS: []platformconfig.DNSIntent{{Hostname: "one.example.test", Type: "FUGUE_APP", AppID: "app-a", TenantID: "tenant-a", Values: []string{"app-a"}, TTL: 60, Application: &platformconfig.DNSApplicationIntent{IPv4Policy: "auto", IPv6Policy: "auto", TTLPolicy: "record", FallbackPolicy: "fail_closed"}}}}}
 	apps := map[string]model.App{"app-a": {ID: "app-a", TenantID: "tenant-a", Route: &model.AppRoute{Hostname: "one.example.test"}}}
 	mustNoErr(t, projectDefaultAppDNS(&r, apps, "example.test", 90))
-	if len(r.Intent.DNS) != 1 {
-		t.Fatalf("existing explicit app record was duplicated: %+v", r.Intent.DNS)
-	}
+	testkit.Requiref(t, len(r.Intent.DNS) == 1, "existing explicit app record was duplicated: %+v", r.Intent.DNS)
 	r.Intent.DNS = nil
 	mustNoErr(t, projectDefaultAppDNS(&r, apps, "example.test", 90))
-	if len(r.Intent.DNS) != 1 || r.Intent.DNS[0].Hostname != "one.example.test" || r.Intent.DNS[0].AppID != "app-a" || r.Intent.DNS[0].Route == nil || r.Intent.DNS[0].TTL != 90 {
-		t.Fatalf("default app DNS=%+v", r.Intent.DNS)
-	}
+	testkit.Requiref(t, !(len(r.Intent.DNS) != 1 || r.Intent.DNS[0].Hostname != "one.example.test" || r.Intent.DNS[0].AppID != "app-a" || r.Intent.DNS[0].Route == nil || r.Intent.DNS[0].TTL != 90), "default app DNS=%+v", r.Intent.DNS)
 	mustNoErr(t, platformconfig.ValidatePlatformIntent(r.Intent))
 }
 
 func TestProjectDefaultAppDNSRejectsAmbiguousRootOwner(t *testing.T) {
 	r := platformIntentProjectionResponse{Intent: platformconfig.PlatformIntent{Routes: []platformconfig.RouteIntent{{Hostname: "one.example.test", AppID: "app-a", TenantID: "tenant-a", UpstreamURL: "http://one", Enabled: true}, {Hostname: "one.example.test", AppID: "app-b", TenantID: "tenant-b", UpstreamURL: "http://two", Enabled: true}}}}
 	apps := map[string]model.App{"app-a": {ID: "app-a", TenantID: "tenant-a", Route: &model.AppRoute{Hostname: "one.example.test"}}, "app-b": {ID: "app-b", TenantID: "tenant-b", Route: &model.AppRoute{Hostname: "one.example.test"}}}
-	if err := projectDefaultAppDNS(&r, apps, "example.test", 90); err == nil {
-		t.Fatal("ambiguous route owner accepted")
-	}
+	testkit.Require(t, projectDefaultAppDNS(&r, apps, "example.test", 90) != nil, "ambiguous route owner accepted")
 }
 
 func TestProjectDefaultAppDNSCoexistsWithMailRecords(t *testing.T) {
@@ -42,9 +36,7 @@ func TestProjectDefaultAppDNSCoexistsWithMailRecords(t *testing.T) {
 			r := platformIntentProjectionResponse{Intent: platformconfig.PlatformIntent{DNS: []platformconfig.DNSIntent{record}, Routes: []platformconfig.RouteIntent{{Hostname: record.Hostname, AppID: "app", TenantID: "tenant", PathPrefix: "/", UpstreamURL: "http://application", Enabled: true}}}}
 			apps := map[string]model.App{"app": {ID: "app", TenantID: "tenant", Route: &model.AppRoute{Hostname: record.Hostname}}}
 			mustNoErr(t, projectDefaultAppDNS(&r, apps, "example.test", 60))
-			if len(r.Intent.DNS) != 2 {
-				t.Fatalf("mail record suppressed Web DNS: %+v", r.Intent.DNS)
-			}
+			testkit.Requiref(t, len(r.Intent.DNS) == 2, "mail record suppressed Web DNS: %+v", r.Intent.DNS)
 			foundMail, foundWeb := false, false
 			for _, actual := range r.Intent.DNS {
 				if actual.Type == recordType && len(actual.Values) == 1 && actual.Values[0] == "mail-value" && actual.TTL == 300 {
@@ -94,9 +86,7 @@ func TestProjectDefaultAppDNSRequiresFrozenDefaultHostnameAndOwner(t *testing.T)
 			if scenario == "matching" || scenario == "explicit_alias" {
 				want = 1
 			}
-			if len(r.Intent.DNS) != want {
-				t.Fatal("default DNS publication exceeded frozen owner intent", r.Intent.DNS)
-			}
+			testkit.Require(t, len(r.Intent.DNS) == want, "default DNS publication exceeded frozen owner intent", r.Intent.DNS)
 			testkit.Require(t, !(scenario == "explicit_alias" && (r.Intent.DNS[0].Type != "A" || r.Intent.DNS[0].Values[0] != "192.0.2.8")), "explicit alias DNS changed")
 		})
 	}

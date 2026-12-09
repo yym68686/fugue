@@ -172,9 +172,7 @@ func TestCandidateStartupFailedReleaseBudgetAndExplicitReset(t *testing.T) {
 	}
 	for _, requested := range []string{model.OperationRequestedByImageTracking, model.OperationRequestedByGitHubSyncController, model.OperationRequestedByImageRebuild} {
 		auto := makeOperation(model.ActorTypeSystem, requested)
-		if err := s.checkCandidateStartupRetryBudget(ctx, app, auto); err == nil {
-			t.Fatal("direct automatic creation bypassed budget", requested)
-		}
+		testkit.Require(t, s.checkCandidateStartupRetryBudget(ctx, app, auto) != nil, "direct automatic creation bypassed budget", requested)
 		_, _ = s.Store.FailOperation(auto.ID, "blocked")
 	}
 	manual := makeOperation(model.ActorTypeAPIKey, "explicit-deploy")

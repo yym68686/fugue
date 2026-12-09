@@ -64,9 +64,7 @@ func TestDNSOutputValidationObservation(t *testing.T) {
 	got = check(changed, []event{policy, {platformproducer.DNSOutputFingerprint, platformproducer.DNSOutputCacheNotApplicable}, childDecode})
 	testkit.Requiref(t, !(want == nil || got == nil || got.Error() != want.Error()), "non-native input changed validation result: plain %v, observed %v", want, got)
 	p.DNSSource = nil
-	if err := check(child, []event{policy}); err == nil {
-		t.Fatal("invalid policy accepted")
-	}
+	testkit.Require(t, check(child, []event{policy}) != nil, "invalid policy accepted")
 }
 
 func TestDNSOutputValidationReuseReadsActualInputs(t *testing.T) {

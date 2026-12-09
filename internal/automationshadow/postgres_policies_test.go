@@ -66,9 +66,7 @@ VALUES
 		}
 	}
 	rows, err := projection.ListAutomationShadowPolicies(ctx)
-	if err != nil || len(rows) != 3 {
-		t.Fatalf("cannot read ordered projection: rows=%d err=%v", len(rows), err)
-	}
+	testkit.Requiref(t, !(err != nil || len(rows) != 3), "cannot read ordered projection: rows=%d err=%v", len(rows), err)
 	testkit.Requiref(t, !(rows[0].ID != "disabled" || rows[0].Mode != model.GatePolicyModeDisabled || len(rows[0].Rules) != 0 ||
 		rows[1].ID != "shadow-a" || rows[1].Generation != 4 || len(rows[1].Rules) != 1 || rows[1].Rules[0].ID != "rule-a" ||
 		rows[2].ID != "shadow-z"), "policy order, evaluation input or redaction changed: %+v", rows)

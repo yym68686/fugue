@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -58,8 +59,6 @@ func TestDeleteObjectStorePostgresRollsBackCredentialRemovalOnFailure(t *testing
 	mock.ExpectExec(regexp.QuoteMeta("DELETE FROM fugue_object_storage_credentials WHERE store_id=$1")).WithArgs("one").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec(regexp.QuoteMeta("DELETE FROM fugue_object_stores WHERE id=$1")).WithArgs("one").WillReturnError(errors.New("synthetic failure"))
 	mock.ExpectRollback()
-	if err := s.DeleteObjectStore("one"); err == nil {
-		t.Fatal("failed store removal committed")
-	}
+	testkit.Require(t, s.DeleteObjectStore("one") != nil, "failed store removal committed")
 	mustNoErr(t, mock.ExpectationsWereMet())
 }

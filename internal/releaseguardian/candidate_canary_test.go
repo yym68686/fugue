@@ -72,9 +72,7 @@ func TestCandidateCanaryRequiresThreeCandidateBoundRouteSuccesses(t *testing.T) 
 	mustNoErr(t, result.VerifySignature(publicKey))
 	tampered := result
 	tampered.RouteState = HealthDegraded
-	if err := tampered.VerifySignature(publicKey); err == nil {
-		t.Fatal("tampered candidate canary signature was accepted")
-	}
+	testkit.Require(t, tampered.VerifySignature(publicKey) != nil, "tampered candidate canary signature was accepted")
 }
 
 func TestCandidateCanaryAcceptsAnExactAttestedPreviousControlAndRejectsReplay(t *testing.T) {

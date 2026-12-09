@@ -75,15 +75,11 @@ func TestEdgeHeartbeatRegistersInventoryAndAdminList(t *testing.T) {
 		Groups []model.EdgeGroup `json:"groups"`
 	}
 	mustDecodeJSON(t, list, &listResponse)
-	if len(listResponse.Nodes) != 1 || listResponse.Nodes[0].ID != "edge-us-1" || listResponse.Nodes[0].TokenHash != "" {
-		t.Fatalf("unexpected edge node list: %+v", listResponse.Nodes)
-	}
-	if len(listResponse.Groups) != 1 ||
+	testkit.Requiref(t, !(len(listResponse.Nodes) != 1 || listResponse.Nodes[0].ID != "edge-us-1" || listResponse.Nodes[0].TokenHash != ""), "unexpected edge node list: %+v", listResponse.Nodes)
+	testkit.Requiref(t, !(len(listResponse.Groups) != 1 ||
 		listResponse.Groups[0].ID != "edge-group-country-us" ||
 		!listResponse.Groups[0].HasHealthyNodes ||
-		listResponse.Groups[0].HealthyNodeCount != 1 {
-		t.Fatalf("unexpected edge group summary: %+v", listResponse.Groups)
-	}
+		listResponse.Groups[0].HealthyNodeCount != 1), "unexpected edge group summary: %+v", listResponse.Groups)
 
 	get := mustJSONRequest(t, server, http.MethodGet, "/v1/edge/nodes/edge-us-1", platformAdminKey, nil, http.StatusOK)
 	var getResponse struct {
@@ -414,9 +410,7 @@ func TestGetEdgeNodeQualityAggregatesOnlyRequestedEdge(t *testing.T) {
 		!edgeQualityFloatClose(summary.AvgOriginTTFBMS, (90.0*4.0+130.0*2.0)/6.0) ||
 		!edgeQualityFloatClose(summary.AvgActiveRequests, (2.0*4.0+1.0*2.0)/6.0) ||
 		!edgeQualityFloatClose(summary.AvgActiveBodyBuffers, (1.0*4.0)/6.0)), "unexpected quality rates/averages: %+v", summary)
-	if len(response.Routes) != 2 {
-		t.Fatalf("expected two route summaries, got %+v", response.Routes)
-	}
+	testkit.Requiref(t, len(response.Routes) == 2, "expected two route summaries, got %+v", response.Routes)
 	testkit.Requiref(t, !(response.Routes[0].Hostname != "demo.fugue.pro" ||
 		response.Routes[0].PathPrefix != "/" ||
 		response.Routes[0].Method != "POST" ||

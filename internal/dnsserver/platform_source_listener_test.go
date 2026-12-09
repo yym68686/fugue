@@ -241,9 +241,7 @@ func TestSourceContextFailureKeepsVerifiedListenerWithoutAdmittingNegativeCandid
 	plans, err = dnsroutesource.Build(compiled.DNSArtifact, snapshot, keys, time.Now())
 	mustNoErr(t, err)
 	negative = true
-	if err := service.syncPlatformDNSServingOnce(context.Background(), probe, func(*dnsServingState) error { return nil }); err == nil {
-		t.Fatal("incomplete changed source context admitted")
-	}
+	testkit.Require(t, service.syncPlatformDNSServingOnce(context.Background(), probe, func(*dnsServingState) error { return nil }) != nil, "incomplete changed source context admitted")
 	current := service.platformServing.Load()
 	testkit.Require(t, !(current == nil || !reflect.DeepEqual(current.record, previous.record)), "changed source failure invalidated or rewrote positive DNS identity")
 	service.udpListening.Store(true)

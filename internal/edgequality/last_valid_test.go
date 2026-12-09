@@ -22,9 +22,7 @@ func TestLastValidPolicyRetainsOldOrderWithoutHistoryAndWithoutRenewingTime(t *t
 	binding.ObservedAt = snapshot.CapturedAt
 	for i := 0; i < 2; i++ {
 		receipt, err := Capture(snapshot)
-		if err != nil || receipt.Result.QualityState != "retained" || !receipt.Result.QualityObservedAt.Equal(original) {
-			t.Fatal("age alone discarded or renewed last order", receipt.Result, err)
-		}
+		testkit.Require(t, !(err != nil || receipt.Result.QualityState != "retained" || !receipt.Result.QualityObservedAt.Equal(original)), "age alone discarded or renewed last order", receipt.Result, err)
 		selection, err := CompileSelection(receipt, binding, snapshot.CapturedAt)
 		testkit.Require(t, !(err != nil || !reflect.DeepEqual(selection.OrderedEdgeIDs, []string{"edge-b", "edge-a"})), "last valid order was not publishable", selection, err)
 		raw, _ := json.Marshal(receipt)

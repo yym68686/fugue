@@ -44,17 +44,13 @@ func TestNodeWorkerGrantRequiresVerifiedProbeAndKeepsDeadlineAcrossRestart(t *te
 	w := NodeWorkerWitness{Schema: NodeWorkerWitnessSchema, JournalDigest: j.Digest, Held: old, Fresh: new, ObservedAt: start.Add(-time.Second)}
 	for _, invalid := range []*NodeWorkerConnection{nil, &new} {
 		w.ProbeFresh = invalid
-		if err := store.RecordNodeWorkerDrainStart(ctx, f, active, w, start); err == nil {
-			t.Fatal("accepted missing or reused probe connection")
-		}
+		testkit.Require(t, store.RecordNodeWorkerDrainStart(ctx, f, active, w, start) != nil, "accepted missing or reused probe connection")
 	}
 	p := new
 	p.ID = "probe"
 	w.ProbeFresh = &p
 	mustNoErr(t, store.RecordNodeWorkerDrainStart(ctx, f, active, w, start))
-	if err := store.RecordNodeWorkerDrainStart(ctx, f, active, w, start.Add(time.Second)); err == nil {
-		t.Fatal("cutover start was rewritten")
-	}
+	testkit.Require(t, store.RecordNodeWorkerDrainStart(ctx, f, active, w, start.Add(time.Second)) != nil, "cutover start was rewritten")
 	first, err := store.ProjectNodeWorkerDrain(ctx, f, start)
 	mustNoErr(t, err)
 	restarted, _ := NewAuthorityStore(client, "test-system")
@@ -71,18 +67,12 @@ func TestNodeWorkerGrantRequiresVerifiedProbeAndKeepsDeadlineAcrossRestart(t *te
 		{Serving: fresh.Serving, FrontUID: "another-front", Deadline: fresh.Deadline},
 		{Serving: fresh.Serving, FrontUID: fresh.FrontUID, Deadline: fresh.Deadline.Add(time.Second)},
 	} {
-		if err := restarted.RecordNodeWorkerFrontDrain(ctx, f, invalid, 0, now); err == nil {
-			t.Fatal("accepted a drain observation from a different Front or deadline")
-		}
+		testkit.Require(t, restarted.RecordNodeWorkerFrontDrain(ctx, f, invalid, 0, now) != nil, "accepted a drain observation from a different Front or deadline")
 	}
-	if err := restarted.RecordNodeWorkerFrontDrain(ctx, f, fresh, 2, now); err == nil {
-		t.Fatal("accepted a forced drain before the deadline")
-	}
+	testkit.Require(t, restarted.RecordNodeWorkerFrontDrain(ctx, f, fresh, 2, now) != nil, "accepted a forced drain before the deadline")
 	mustNoErr(t, restarted.RecordNodeWorkerFrontDrain(ctx, f, fresh, 2, fresh.Deadline))
 	mustNoErr(t, restarted.RecordNodeWorkerFrontDrain(ctx, f, fresh, 2, fresh.Deadline.Add(time.Second)))
-	if err := restarted.RecordNodeWorkerFrontDrain(ctx, f, fresh, 0, fresh.Deadline.Add(time.Second)); err == nil {
-		t.Fatal("rewrote the verified forced count")
-	}
+	testkit.Require(t, restarted.RecordNodeWorkerFrontDrain(ctx, f, fresh, 0, fresh.Deadline.Add(time.Second)) != nil, "rewrote the verified forced count")
 	mustNoErr(t, restarted.FinalizeNodeWorker(ctx, f))
 	status, err = restarted.ReadNodeWorkerStatus(ctx, j.Recipient.Group, j.Digest)
 	testkit.Requiref(t, !(err != nil || status.Phase != "archived" || status.FrontDrain == nil ||

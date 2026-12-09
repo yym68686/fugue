@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestQueueTerminalFailureCannotOverwriteClaimOrCancellation(t *testing.T) {
@@ -26,9 +27,7 @@ func TestQueueTerminalFailureCannotOverwriteClaimOrCancellation(t *testing.T) {
 			t.Fatalf("stale snapshot wrote: %v %v", wrote, err)
 		}
 		current, err := s.GetOperation(op.ID)
-		if err != nil || current.Status != want {
-			t.Fatalf("status=%q, want=%q err=%v", current.Status, want, err)
-		}
+		testkit.Requiref(t, !(err != nil || current.Status != want), "status=%q, want=%q err=%v", current.Status, want, err)
 	}
 	expectStatus(model.OperationStatusRunning)
 	if _, err := cancelOperationForTest(s, op, "user cancelled"); err != nil {

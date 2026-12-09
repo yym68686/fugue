@@ -18,7 +18,5 @@ func TestManifestPushDoesNotAcknowledgeFailedJournal(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPut, "/v2/apps/sample/manifests/unique", strings.NewReader(`{"schemaVersion":2}`))
 	rec := httptest.NewRecorder()
 	cache.serveRegistryWrite(rec, req)
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("acknowledged non-durable push: %d %s", rec.Code, rec.Body.String())
-	}
+	testkit.Requiref(t, rec.Code == http.StatusServiceUnavailable, "acknowledged non-durable push: %d %s", rec.Code, rec.Body.String())
 }

@@ -14,6 +14,7 @@ import (
 
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestEdgeRequestBodyPolicyRejectsKnownOversizeBeforeOrigin(t *testing.T) {
@@ -34,9 +35,7 @@ func TestEdgeRequestBodyPolicyRejectsKnownOversizeBeforeOrigin(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "http://demo.fugue.pro/upload", strings.NewReader("12345"))
 	service.ProxyHandler().ServeHTTP(recorder, req)
 
-	if recorder.Code != http.StatusRequestEntityTooLarge {
-		t.Fatalf("expected 413, got %d body=%q", recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, recorder.Code == http.StatusRequestEntityTooLarge, "expected 413, got %d body=%q", recorder.Code, recorder.Body.String())
 	if originRequests.Load() != 0 {
 		t.Fatalf("expected content-length preflight before origin, got %d origin requests", originRequests.Load())
 	}
@@ -63,9 +62,7 @@ func TestEdgeRequestBodyPolicyRejectsChunkedOversizeWhileStreaming(t *testing.T)
 	req.TransferEncoding = []string{"chunked"}
 	service.ProxyHandler().ServeHTTP(recorder, req)
 
-	if recorder.Code != http.StatusRequestEntityTooLarge {
-		t.Fatalf("expected streaming 413, got %d body=%q", recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, recorder.Code == http.StatusRequestEntityTooLarge, "expected streaming 413, got %d body=%q", recorder.Code, recorder.Body.String())
 	if got := originBytes.Load(); got > 4 {
 		t.Fatalf("edge forwarded %d bytes beyond the 4-byte policy", got)
 	}
@@ -158,9 +155,7 @@ func TestEdgeRequestBodyPolicyStreamsToOriginWithoutPrereadingBody(t *testing.T)
 	}
 	mustNoErr(t, writer.Close())
 	recorder := <-result
-	if recorder.Code != http.StatusCreated {
-		t.Fatalf("expected streamed request to succeed, got %d body=%q", recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, recorder.Code == http.StatusCreated, "expected streamed request to succeed, got %d body=%q", recorder.Code, recorder.Body.String())
 }
 
 func TestEdgeRequestBodyPolicySharesConcurrencyAcrossExactPathsAndReleasesSlots(t *testing.T) {
@@ -241,9 +236,7 @@ func TestEdgeRequestBodyPolicyMapsDeadlineToRequestTimeout(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "http://demo.fugue.pro/upload", strings.NewReader("x"))
 	service.ProxyHandler().ServeHTTP(recorder, req)
 
-	if recorder.Code != http.StatusRequestTimeout {
-		t.Fatalf("expected 408, got %d body=%q", recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, recorder.Code == http.StatusRequestTimeout, "expected 408, got %d body=%q", recorder.Code, recorder.Body.String())
 }
 
 func TestEdgeRequestBodyPolicyInterruptsBlockedClientBodyRead(t *testing.T) {

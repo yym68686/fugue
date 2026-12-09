@@ -147,7 +147,8 @@ RUNNER_JOB_INPUTS = {
 
 def touches(changes, inputs):
     return any(path in changes if not path.endswith('/') else any(
-        changed.startswith(path) for changed in changes) for path in inputs)
+        changed.startswith(path) and not changed.endswith('_test.go')
+        for changed in changes) for path in inputs)
 
 
 def git(*args):

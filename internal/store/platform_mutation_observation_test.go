@@ -111,9 +111,7 @@ func TestPlatformMutationObservationDriverHookRetainsBoundedHeadAndTail(t *testi
 	r := &platformMutationRecorder{}
 	r.record(trace, nil)
 	receipt := r.snapshot()["receipts"].([]platformMutationReceipt)[0]
-	if receipt.Completed != 100 || receipt.Omitted != 52 || receipt.Dropped != 0 || len(receipt.Queries) != platformMutationQueryLimit {
-		t.Fatal("query limit or coverage counters incorrect", receipt.Completed, receipt.Omitted, receipt.Dropped, len(receipt.Queries))
-	}
+	testkit.Require(t, !(receipt.Completed != 100 || receipt.Omitted != 52 || receipt.Dropped != 0 || len(receipt.Queries) != platformMutationQueryLimit), "query limit or coverage counters incorrect", receipt.Completed, receipt.Omitted, receipt.Dropped, len(receipt.Queries))
 	for i, q := range receipt.Queries {
 		index := i
 		if i >= platformMutationQueryHead {
@@ -181,9 +179,7 @@ func TestPlatformMutationObservationFailureRetentionAndResponseBudget(t *testing
 		testkit.Require(t, !(!f.Failed || f.Failure.ErrorClass != "unclassified"), "success erased or relabeled failures")
 	}
 	encoded, err := json.Marshal(snapshot)
-	if err != nil || len(encoded) > 800<<10 || strings.Contains(string(encoded), "never-retain") {
-		t.Fatal("owner-only observation exceeded budget or retained private errors", len(encoded), err)
-	}
+	testkit.Require(t, !(err != nil || len(encoded) > 800<<10 || strings.Contains(string(encoded), "never-retain")), "owner-only observation exceeded budget or retained private errors", len(encoded), err)
 }
 
 func TestPlatformAdmissionObservationIsBoundedAndRedacted(t *testing.T) {
@@ -218,9 +214,7 @@ func TestPlatformAdmissionObservationIsBoundedAndRedacted(t *testing.T) {
 		got.Artifacts != 1 || got.ExpectedSets != 1 || got.ServingFacts != 1 || got.RequiredConsumers != 2 ||
 		got.CapabilityProjections != 2 || got.CapabilityFacts != 5), "fixed admission phase measurements or bounded counts incorrect", got)
 	encoded, err := json.Marshal(receipts[0])
-	if err != nil || strings.Contains(string(encoded), "private-") || len(encoded) > 800<<10 {
-		t.Fatal("admission receipt retained private state or exceeded budget", len(encoded), err)
-	}
+	testkit.Require(t, !(err != nil || strings.Contains(string(encoded), "private-") || len(encoded) > 800<<10), "admission receipt retained private state or exceeded budget", len(encoded), err)
 }
 
 func TestPlatformMutationObservationRetainsPromotionLocksAfterPreparationAndQueryChurn(t *testing.T) {
@@ -252,9 +246,7 @@ func TestPlatformMutationObservationRetainsPromotionLocksAfterPreparationAndQuer
 	r := &platformMutationRecorder{}
 	r.record(trace, ErrConflict)
 	receipt := r.snapshot()["receipts"].([]platformMutationReceipt)[0]
-	if receipt.LockCompleted != 20 || receipt.LockOmitted != 12 || len(receipt.Locks) != platformMutationLockQueryLimit || receipt.Dropped != 0 {
-		t.Fatal("promotion lock retention or coverage incorrect", receipt.LockCompleted, receipt.LockOmitted, len(receipt.Locks), receipt.Dropped)
-	}
+	testkit.Require(t, !(receipt.LockCompleted != 20 || receipt.LockOmitted != 12 || len(receipt.Locks) != platformMutationLockQueryLimit || receipt.Dropped != 0), "promotion lock retention or coverage incorrect", receipt.LockCompleted, receipt.LockOmitted, len(receipt.Locks), receipt.Dropped)
 	for i, lock := range receipt.Locks {
 		index := 41 + i
 		if i >= platformMutationLockQueryHead {
@@ -335,9 +327,7 @@ func TestPlatformMutationObservationPostgresPublicationDriverAndStages(t *testin
 	for _, query := range receipt.Queries {
 		testkit.Require(t, !(query.BackendPID == 0 || query.Connection == 0 || query.ConnectionFirstObserved.IsZero() || query.Fingerprint == "" || query.Finished.Before(query.Started)), "real driver identity or timing missing", query)
 	}
-	if receipt.LockCompleted == 0 || len(receipt.Locks) == 0 || receipt.LockOmitted != 0 {
-		t.Fatal("real publication promotion lock driver facts missing", receipt.LockCompleted, receipt.LockOmitted)
-	}
+	testkit.Require(t, !(receipt.LockCompleted == 0 || len(receipt.Locks) == 0 || receipt.LockOmitted != 0), "real publication promotion lock driver facts missing", receipt.LockCompleted, receipt.LockOmitted)
 	for _, lock := range receipt.Locks {
 		testkit.Require(t, !(lock.Caller != "fugue/internal/store.pgLockPromotionScope" || lock.BackendPID == 0 || lock.Connection == 0 || lock.Failed || lock.Finished.Before(lock.Started)), "real promotion lock identity or outcome missing", lock)
 	}

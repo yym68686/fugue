@@ -34,9 +34,7 @@ func TestMetricsHandlerReportsControllerConfiguration(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	mustNoErr(t, service.refreshMetrics(context.Background()))
 	service.MetricsHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, recorder.Code == http.StatusOK, "expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
 	body := recorder.Body.String()
 	for _, want := range []string{
 		`fugue_component_info{component="controller"} 1.000000`,

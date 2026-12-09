@@ -104,15 +104,11 @@ func TestPlatformDiagnosticStartRejectsTenantAndArbitraryTargets(t *testing.T) {
 	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/admin/diagnostics/sessions", "bootstrap-secret", map[string]any{
 		"target": map[string]any{"type": "platform_component", "component": "api", "namespace": "tenant-runtime"},
 	})
-	if recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), "limited") {
-		t.Fatalf("expected namespace rejection, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, !(recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), "limited")), "expected namespace rejection, got %d body=%s", recorder.Code, recorder.Body.String())
 	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/admin/diagnostics/sessions", "bootstrap-secret", map[string]any{
 		"target": map[string]any{"type": "node_process", "node": "node-1", "process_name": "bash"},
 	})
-	if recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), "allowlist") {
-		t.Fatalf("expected process allowlist rejection, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, !(recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), "allowlist")), "expected process allowlist rejection, got %d body=%s", recorder.Code, recorder.Body.String())
 }
 
 func TestResolveNodeProcessDiagnosticTargetRequiresReadyNode(t *testing.T) {

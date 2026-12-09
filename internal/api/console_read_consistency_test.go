@@ -28,9 +28,7 @@ func TestPlatformAppListPreservesPaginationAndSubsequentWrites(t *testing.T) {
 		Apps []model.App `json:"apps"`
 	}
 	mustDecodeJSON(t, latest, &list)
-	if len(list.Apps) != 2 {
-		t.Fatalf("write not visible in next list: %d apps", len(list.Apps))
-	}
+	testkit.Requiref(t, len(list.Apps) == 2, "write not visible in next list: %d apps", len(list.Apps))
 	page := performJSONRequest(t, server, http.MethodGet, path+"&limit=1", key, nil)
 	var paged struct {
 		Apps []model.App      `json:"apps"`
@@ -70,9 +68,7 @@ func TestGalleryDoesNotServeExpiredSummaryIndefinitely(t *testing.T) {
 	clock = time.Now()
 	response, err := server.cachedConsoleGalleryResponse(context.Background(), principal, false)
 	mustNoErr(t, err)
-	if len(response.Projects) != 1 || response.Projects[0].ID != app.ProjectID {
-		t.Fatalf("expired summary substituted for current projects: %+v", response.Projects)
-	}
+	testkit.Requiref(t, !(len(response.Projects) != 1 || response.Projects[0].ID != app.ProjectID), "expired summary substituted for current projects: %+v", response.Projects)
 }
 
 func TestBillingServerTimingDistinguishesLedgerAndUsage(t *testing.T) {

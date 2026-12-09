@@ -43,8 +43,6 @@ func TestServicePostgresImageMigrationRejectsUnacknowledgedApplyLocally(t *testi
 	} {
 		var stdout, stderr bytes.Buffer
 		args := append([]string{"--base-url", "http://127.0.0.1:1", "--token", "test", "service", "postgres", "migrate-image", "main-db"}, flags...)
-		if err := runWithStreams(args, &stdout, &stderr); err == nil {
-			t.Fatalf("unsafe apply accepted: %v", flags)
-		}
+		testkit.Requiref(t, runWithStreams(args, &stdout, &stderr) != nil, "unsafe apply accepted: %v", flags)
 	}
 }

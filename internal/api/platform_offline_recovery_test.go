@@ -90,9 +90,7 @@ func TestOfflineRecoveryProjectionVerifiesPinnedInputsAndRejectsReplay(t *testin
 	mustNoErr(t, err)
 	got, err := offlinerecovery.VerifyRouteProjection(public, now, current, raw, signature)
 	testkit.Requiref(t, !(err != nil || len(got.RouteHolds) != 1 || platformproducer.OfflineRecoveryDigest(got.RouteHolds[0]) != platformproducer.OfflineRecoveryDigest(hold)), "Guardian projection differs from API inputs: %+v, %v", got, err)
-	if len(got.RouteKeys) != 1 || got.RouteKeys[0] != platformproducer.OfflineRecoveryDigest(hold) {
-		t.Fatalf("Guardian checkpoint scope differs from API inputs: %v", got.RouteKeys)
-	}
+	testkit.Requiref(t, !(len(got.RouteKeys) != 1 || got.RouteKeys[0] != platformproducer.OfflineRecoveryDigest(hold)), "Guardian checkpoint scope differs from API inputs: %v", got.RouteKeys)
 	baselineReconciler := s.offlineRecoveryReconciler()
 	baselineReconciler.ExternalCapacity = true
 	baselineReconciler.Checkpoints = nil
@@ -354,9 +352,7 @@ func TestOfflineRecoveryRetainsSignedHoldForRetiredRouteEnrollment(t *testing.T)
 			}
 			projection := platformIntentProjectionResponse{Policy: platformconfig.PolicySnapshot{Generation: "old", Scope: "global"}}
 			mustNoErr(t, s.projectDNSReadinessWithRecoveryChecked(t.Context(), &projection, nodes, at, &input, batchLookup))
-			if calls != 1 || len(projection.RuntimeSnapshot.DNSEdgeEndpoints) != 2 {
-				t.Fatal("retired enrollment blocked independent recovery or serving membership", calls, projection.RuntimeSnapshot.DNSEdgeEndpoints)
-			}
+			testkit.Require(t, !(calls != 1 || len(projection.RuntimeSnapshot.DNSEdgeEndpoints) != 2), "retired enrollment blocked independent recovery or serving membership", calls, projection.RuntimeSnapshot.DNSEdgeEndpoints)
 			for _, e := range projection.RuntimeSnapshot.DNSEdgeEndpoints {
 				testkit.Require(t, e.EdgeID != retiredHold.EdgeID, "retired enrollment returned to DNS candidates")
 			}
@@ -427,7 +423,5 @@ func TestOfflineRecoveryDoesNotProbeExplicitlyDisabledStaticRoute(t *testing.T) 
 		t.Error("disabled route was probed")
 		return routeprobe.Proof{}, nil
 	}
-	if err = s.reconcileOfflineEdgeRecovery(context.Background(), policy); err == nil {
-		t.Fatal("disabled route authorized recovery")
-	}
+	testkit.Require(t, s.reconcileOfflineEdgeRecovery(context.Background(), policy) != nil, "disabled route authorized recovery")
 }

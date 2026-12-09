@@ -57,9 +57,7 @@ func TestSweepProtectsContainersRollbackAliasesAndPinned(t *testing.T) {
 	state := matureState(now, images...)
 	result, err := Sweep(context.Background(), f, testPolicy(), &state, now)
 	testkit.NoErr(t, err)
-	if result.Protected != 4 || len(f.removed) != 1 || f.removed[0] != images[4].ID {
-		t.Fatalf("unsafe plan: %+v removed=%v", result, f.removed)
-	}
+	testkit.Requiref(t, !(result.Protected != 4 || len(f.removed) != 1 || f.removed[0] != images[4].ID), "unsafe plan: %+v removed=%v", result, f.removed)
 }
 func TestSweepRechecksReferencesAndFailsClosed(t *testing.T) {
 	im := testImage("a")

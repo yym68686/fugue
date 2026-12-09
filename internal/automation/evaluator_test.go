@@ -17,14 +17,12 @@ func TestEvaluatePolicyCreatesDeterministicObserveOnlyIntent(t *testing.T) {
 	input := evaluationFixture(now)
 	result, err := EvaluatePolicy(input)
 	testkit.NoErrf(t, err, "evaluate policy: %v", err)
-	if !result.Decision.Matched ||
+	testkit.Requiref(t, !(!result.Decision.Matched ||
 		!result.Decision.WouldAction ||
 		result.Decision.ProductionMutationAllowed ||
 		result.Decision.MatchingSamples != 3 ||
 		!reflect.DeepEqual(result.Decision.FailureDomains, []string{"edge-us"}) ||
-		len(result.Decision.ReasonCodes) != 0 {
-		t.Fatalf("unexpected shadow decision: %+v", result.Decision)
-	}
+		len(result.Decision.ReasonCodes) != 0), "unexpected shadow decision: %+v", result.Decision)
 	testkit.Requiref(t, !(len(result.Evidence.RequestOutcomes) != 3 ||
 		result.Evidence.RequestOutcomes[0].StatusCode != 200 ||
 		result.Decision.EvidenceHash == ""), "evidence was not normalized and hashed: %+v", result)

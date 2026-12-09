@@ -57,9 +57,7 @@ func TestMigrationSnapshotRecoveryIncludesRunningRollbackAndFailedRetry(t *testi
 				ctx = withManagedAppApplySource(ctx, managedAppApplySourceOperation, retry.ID)
 			}
 			recovered, ok, err := svc.recoverManagedAppPendingDeploySnapshot(ctx, managed, app, key)
-			if err != nil || !ok || recovered.Operation.ID != op.ID || recovered.App.Spec.RuntimeID != target.ID || recovered.App.Spec.RolloutIntent != model.AppRolloutIntentOnlineRestart {
-				t.Fatalf("migration provenance not recovered: ok=%v err=%v operation=%s", ok, err, recovered.Operation.ID)
-			}
+			testkit.Requiref(t, !(err != nil || !ok || recovered.Operation.ID != op.ID || recovered.App.Spec.RuntimeID != target.ID || recovered.App.Spec.RolloutIntent != model.AppRolloutIntentOnlineRestart), "migration provenance not recovered: ok=%v err=%v operation=%s", ok, err, recovered.Operation.ID)
 			if running {
 				live, _ := svc.expectedManagedAppDeployment(svc.Renderer.PrepareApp(next), sched)
 				live.Metadata.Generation = 2

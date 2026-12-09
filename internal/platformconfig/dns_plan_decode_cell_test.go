@@ -17,9 +17,7 @@ type countedDNSCellJSON struct {
 func TestDNSCellPlanDoesNotIgnoreEarlierPolicyAlias(t *testing.T) {
 	a := celldns.Compile(t, celldns.Request(t)).DNSArtifact
 	a.Content["Policy"] = map[string]any{"canary_weights": []any{float64(101)}}
-	if err := platformconfig.ValidateDNSCellPlan(a); err == nil {
-		t.Fatal("invalid earlier policy alias was silently ignored")
-	}
+	testkit.Require(t, platformconfig.ValidateDNSCellPlan(a) != nil, "invalid earlier policy alias was silently ignored")
 }
 
 func (c countedDNSCellJSON) MarshalJSON() ([]byte, error) { (*c.calls)++; return c.raw, nil }

@@ -29,9 +29,7 @@ func TestAdminDiagnosticsStartSendsPlatformMemoryProbe(t *testing.T) {
 		"--component", "api", "--kind", "memory-profile", "--duration", "300", "--sample-interval-ms", "500",
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
-	if !strings.Contains(stdout.String(), `"control_path": "api"`) {
-		t.Fatalf("unexpected output: %s", stdout.String())
-	}
+	testkit.Requiref(t, strings.Contains(stdout.String(), `"control_path": "api"`), "unexpected output: %s", stdout.String())
 }
 
 func TestUnifiedRegisteredProbeSendsPinnedReferenceAndParameters(t *testing.T) {
@@ -44,7 +42,5 @@ func TestUnifiedRegisteredProbeSendsPinnedReferenceAndParameters(t *testing.T) {
 	defer server.Close()
 	var stdout, stderr bytes.Buffer
 	mustNoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "bootstrap", "--json", "diagnostics", "run", "--probe", "observer-test", "--target-type", "node", "--node", "node-test", "--param", "scope=status"}, &stdout, &stderr))
-	if !strings.Contains(stdout.String(), `"probe_ref": "observer-test"`) {
-		t.Fatal("missing probe identity", stdout.String())
-	}
+	testkit.Require(t, strings.Contains(stdout.String(), `"probe_ref": "observer-test"`), "missing probe identity", stdout.String())
 }

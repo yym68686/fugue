@@ -53,9 +53,7 @@ func TestCaptureParticipantPrivatePostgresDynamicRosterAndCrash(t *testing.T) {
 		t.Fatal("extension renewed the original enrollment", err)
 	}
 	// A stale process cache cannot close a larger durable roster.
-	if err := s.CloseProducerCaptureParticipant(ctx, p, principal); err == nil {
-		t.Fatal("incomplete cached roster certified exit")
-	}
+	testkit.Require(t, s.CloseProducerCaptureParticipant(ctx, p, principal) != nil, "incomplete cached roster certified exit")
 	crashRestart()
 	restarted := open()
 	current, err := restarted.GetProducerCaptureParticipant(ctx, p.ID, principal)
@@ -69,9 +67,7 @@ func TestCaptureParticipantPrivatePostgresDynamicRosterAndCrash(t *testing.T) {
 	if _, err := final.AddProducerCaptureParticipantScopes(ctx, ProducerCaptureParticipant{ID: p.ID, Scopes: []string{platformproducer.Scope + ":zone-next"}}, principal); err == nil {
 		t.Fatal("closed boot reopened through scope extension")
 	}
-	if err := final.RegisterProducerCaptureParticipant(ctx, p, principal); err == nil {
-		t.Fatal("closed boot reopened through registration")
-	}
+	testkit.Require(t, final.RegisterProducerCaptureParticipant(ctx, p, principal) != nil, "closed boot reopened through registration")
 }
 
 func TestCaptureParticipantPrivatePostgresScopeAndRetainedRowBounds(t *testing.T) {

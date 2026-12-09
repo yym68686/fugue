@@ -41,9 +41,7 @@ func TestListClusterNodesSeedsBootstrapControlPlaneMachineForPlatformAdmin(t *te
 		ClusterNodes []model.ClusterNode `json:"cluster_nodes"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if len(response.ClusterNodes) != 1 {
-		t.Fatalf("expected one cluster node, got %d", len(response.ClusterNodes))
-	}
+	testkit.Requiref(t, len(response.ClusterNodes) == 1, "expected one cluster node, got %d", len(response.ClusterNodes))
 
 	node := response.ClusterNodes[0]
 	testkit.Requiref(t, node.Machine != nil, "expected bootstrap control-plane node to expose machine metadata, got %#v", node)
@@ -86,9 +84,7 @@ func TestClusterNodePolicyStatusReportsDesiredActualAndDrift(t *testing.T) {
 	}
 	mustDecodeJSON(t, statusRecorder, &statusResponse)
 	testkit.Requiref(t, !(statusResponse.Summary.Total != 1 || statusResponse.Summary.Drifted != 1 || statusResponse.Summary.Ready != 1 || statusResponse.Summary.DiskPressure != 0), "unexpected policy status summary: %+v", statusResponse.Summary)
-	if len(statusResponse.NodePolicies) != 1 {
-		t.Fatalf("expected one node policy status, got %+v", statusResponse.NodePolicies)
-	}
+	testkit.Requiref(t, len(statusResponse.NodePolicies) == 1, "expected one node policy status, got %+v", statusResponse.NodePolicies)
 	nodePolicy := statusResponse.NodePolicies[0]
 	testkit.Requiref(t, !(nodePolicy.NodeName != "gcp1" || nodePolicy.Policy == nil), "unexpected node policy status: %+v", nodePolicy)
 	testkit.Requiref(t, nodePolicy.Policy.DesiredControlPlaneRole == model.MachineControlPlaneRoleMember, "expected desired control-plane role backfill, got %+v", nodePolicy.Policy)
@@ -130,9 +126,7 @@ func TestListClusterNodesSeedsBootstrapControlPlaneMachineBuildPolicyFromLiveLab
 		ClusterNodes []model.ClusterNode `json:"cluster_nodes"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if len(response.ClusterNodes) != 1 {
-		t.Fatalf("expected one cluster node, got %d", len(response.ClusterNodes))
-	}
+	testkit.Requiref(t, len(response.ClusterNodes) == 1, "expected one cluster node, got %d", len(response.ClusterNodes))
 
 	node := response.ClusterNodes[0]
 	testkit.Requiref(t, node.Policy != nil, "expected bootstrap control-plane node policy, got %#v", node)
@@ -178,9 +172,7 @@ func TestReconcileLegacyBuildTierLabelsFromSnapshotsRemovesLabelWithoutMachine(t
 	})
 	mustNoErr(t, err)
 	testkit.Require(t, changed, "expected legacy build-tier cleanup to report changes")
-	if len(refreshed) != 1 {
-		t.Fatalf("expected one refreshed snapshot, got %d", len(refreshed))
-	}
+	testkit.Requiref(t, len(refreshed) == 1, "expected one refreshed snapshot, got %d", len(refreshed))
 	if got := strings.TrimSpace(firstNodeLabel(refreshed[0].labels, nodepolicy.LegacyBuildTierLabelKey)); got != "" {
 		t.Fatalf("expected legacy build-tier label removed, got %q", got)
 	}
@@ -193,11 +185,9 @@ func TestStartBackgroundWarmersBackfillsLegacyBootstrapControlPlaneMachinePolicy
 	stateStore := newStoreTestDatabase(t, storePath)
 
 	seeded := legacyBootstrapControlPlaneMachine()
-	if err := seedBootstrapControlPlaneMachine(t, storePath, func(machine *model.Machine) {
+	testkit.NoErr(t, seedBootstrapControlPlaneMachine(t, storePath, func(machine *model.Machine) {
 		*machine = seeded
-	}); err != nil {
-		t.Fatalf("seed legacy bootstrap control-plane machine: %v", err)
-	}
+	}), "seed legacy bootstrap control-plane machine")
 
 	kubeServer := newBootstrapControlPlaneKubeServerWithLabels(t, map[string]string{
 		runtimepkg.BuildNodeLabelKey:  runtimepkg.BuildNodeLabelValue,
@@ -313,15 +303,13 @@ func TestSyncBootstrapControlPlaneMachinesBackfillsAuditlessLegacyControlPlaneRo
 	stateStore := newStoreTestDatabase(t, storePath)
 
 	updatedAt := time.Date(2026, time.April, 20, 12, 0, 0, 0, time.UTC)
-	if err := seedBootstrapControlPlaneMachine(t, storePath, func(machine *model.Machine) {
+	testkit.NoErr(t, seedBootstrapControlPlaneMachine(t, storePath, func(machine *model.Machine) {
 		*machine = legacyBootstrapControlPlaneMachine()
 		machine.Policy.AllowBuilds = true
 		machine.Policy.AllowSharedPool = true
 		machine.UpdatedAt = updatedAt
 		machine.LastSeenAt = &updatedAt
-	}); err != nil {
-		t.Fatalf("seed partially backfilled bootstrap control-plane machine: %v", err)
-	}
+	}), "seed partially backfilled bootstrap control-plane machine")
 
 	kubeServer := newBootstrapControlPlaneKubeServerWithLabels(t, map[string]string{
 		runtimepkg.BuildNodeLabelKey:  runtimepkg.BuildNodeLabelValue,
@@ -354,16 +342,14 @@ func TestSyncBootstrapControlPlaneMachinesPreservesAuditedControlPlaneRole(t *te
 	stateStore := newStoreTestDatabase(t, storePath)
 
 	updatedAt := time.Date(2026, time.April, 20, 12, 0, 0, 0, time.UTC)
-	if err := seedBootstrapControlPlaneMachine(t, storePath, func(machine *model.Machine) {
+	testkit.NoErr(t, seedBootstrapControlPlaneMachine(t, storePath, func(machine *model.Machine) {
 		*machine = legacyBootstrapControlPlaneMachine()
 		machine.Policy.AllowBuilds = true
 		machine.Policy.AllowSharedPool = true
 		machine.UpdatedAt = updatedAt
 		machine.LastSeenAt = &updatedAt
-	}); err != nil {
-		t.Fatalf("seed audited bootstrap control-plane machine: %v", err)
-	}
-	if err := stateStore.AppendAuditEvent(model.AuditEvent{
+	}), "seed audited bootstrap control-plane machine")
+	testkit.NoErr(t, stateStore.AppendAuditEvent(model.AuditEvent{
 		ID:         model.NewID("audit"),
 		ActorType:  model.ActorTypeSystem,
 		ActorID:    "system",
@@ -372,9 +358,7 @@ func TestSyncBootstrapControlPlaneMachinesPreservesAuditedControlPlaneRole(t *te
 		TargetID:   "gcp1",
 		Metadata:   map[string]string{"cluster_node_name": "gcp1"},
 		CreatedAt:  updatedAt.Add(time.Minute),
-	}); err != nil {
-		t.Fatalf("append cluster node policy audit event: %v", err)
-	}
+	}), "append cluster node policy audit event")
 
 	kubeServer := newBootstrapControlPlaneKubeServerWithLabels(t, map[string]string{
 		runtimepkg.BuildNodeLabelKey:  runtimepkg.BuildNodeLabelValue,
@@ -464,9 +448,7 @@ func TestSetClusterNodePolicySeedsBootstrapControlPlaneMachine(t *testing.T) {
 		NodePolicy model.ClusterNodePolicyStatus `json:"node_policy"`
 	}
 	mustDecodeJSON(t, statusRecorder, &statusResponse)
-	if !statusResponse.NodePolicy.Reconciled || len(statusResponse.NodePolicy.ReconcileReasons) != 0 {
-		t.Fatalf("expected patched healthy node policy to be reconciled, got %+v", statusResponse.NodePolicy)
-	}
+	testkit.Requiref(t, !(!statusResponse.NodePolicy.Reconciled || len(statusResponse.NodePolicy.ReconcileReasons) != 0), "expected patched healthy node policy to be reconciled, got %+v", statusResponse.NodePolicy)
 }
 
 func TestSetClusterNodePolicyRemovesStaleRuntimeAppRoleLabel(t *testing.T) {
@@ -513,9 +495,7 @@ func TestSetClusterNodePolicyRemovesStaleRuntimeAppRoleLabel(t *testing.T) {
 	}
 	mustDecodeJSON(t, statusRecorder, &statusResponse)
 	testkit.Requiref(t, statusResponse.NodePolicy.Labels[runtimepkg.AppRuntimeRoleLabelKey] == "", "expected stale app-runtime role label removed, got %+v", statusResponse.NodePolicy)
-	if !statusResponse.NodePolicy.Reconciled || len(statusResponse.NodePolicy.ReconcileReasons) != 0 {
-		t.Fatalf("expected edge-only runtime node policy to be reconciled, got %+v", statusResponse.NodePolicy)
-	}
+	testkit.Requiref(t, !(!statusResponse.NodePolicy.Reconciled || len(statusResponse.NodePolicy.ReconcileReasons) != 0), "expected edge-only runtime node policy to be reconciled, got %+v", statusResponse.NodePolicy)
 }
 
 func TestSetClusterNodePolicyDisablingEdgeRemovesDynamicSchedulingLabels(t *testing.T) {
@@ -600,9 +580,7 @@ func TestSetClusterNodePolicyDisablingEdgeRemovesDynamicSchedulingLabels(t *test
 	if statusResponse.NodePolicy.Policy == nil || statusResponse.NodePolicy.Policy.EffectiveEdge {
 		t.Fatalf("expected effective edge policy disabled after label reconcile, got %+v", statusResponse.NodePolicy)
 	}
-	if !statusResponse.NodePolicy.Reconciled || len(statusResponse.NodePolicy.ReconcileReasons) != 0 {
-		t.Fatalf("expected disabled edge policy to be reconciled, got %+v", statusResponse.NodePolicy)
-	}
+	testkit.Requiref(t, !(!statusResponse.NodePolicy.Reconciled || len(statusResponse.NodePolicy.ReconcileReasons) != 0), "expected disabled edge policy to be reconciled, got %+v", statusResponse.NodePolicy)
 }
 
 func TestSharedPoolDriftReconcileHonorsEdgeOnlyMachinePolicy(t *testing.T) {
@@ -651,9 +629,7 @@ func TestSharedPoolDriftReconcileHonorsEdgeOnlyMachinePolicy(t *testing.T) {
 		labels: liveLabels,
 	}})
 	mustNoErr(t, err)
-	if len(refreshed) != 1 {
-		t.Fatalf("expected one refreshed snapshot, got %d", len(refreshed))
-	}
+	testkit.Requiref(t, len(refreshed) == 1, "expected one refreshed snapshot, got %d", len(refreshed))
 	if got := strings.TrimSpace(firstNodeLabel(refreshed[0].labels, runtimepkg.AppRuntimeRoleLabelKey)); got != "" {
 		t.Fatalf("expected shared-pool drift reconcile to preserve edge-only app-runtime removal, got %q", got)
 	}
@@ -698,12 +674,10 @@ func TestReconcileSharedPoolPolicyDriftFromSnapshotsRemovesBootstrapControlPlane
 
 	storePath := filepath.Join(t.TempDir(), "postgres-fixture")
 	stateStore := newStoreTestDatabase(t, storePath)
-	if err := seedBootstrapControlPlaneMachine(t, storePath, func(machine *model.Machine) {
+	testkit.NoErr(t, seedBootstrapControlPlaneMachine(t, storePath, func(machine *model.Machine) {
 		*machine = legacyBootstrapControlPlaneMachine()
 		machine.Policy.AllowSharedPool = false
-	}); err != nil {
-		t.Fatalf("seed bootstrap control-plane machine: %v", err)
-	}
+	}), "seed bootstrap control-plane machine")
 
 	kubeServer := newBootstrapControlPlaneKubeServerWithLabels(t, map[string]string{
 		runtimepkg.SharedPoolLabelKey: runtimepkg.SharedPoolLabelValue,
@@ -727,9 +701,7 @@ func TestReconcileSharedPoolPolicyDriftFromSnapshotsRemovesBootstrapControlPlane
 	})
 	mustNoErr(t, err)
 	testkit.Require(t, changed, "expected shared-pool policy drift reconciliation to report changes")
-	if len(refreshed) != 1 {
-		t.Fatalf("expected one refreshed snapshot, got %d", len(refreshed))
-	}
+	testkit.Requiref(t, len(refreshed) == 1, "expected one refreshed snapshot, got %d", len(refreshed))
 	if got := strings.TrimSpace(firstNodeLabel(refreshed[0].labels, runtimepkg.SharedPoolLabelKey)); got != "" {
 		t.Fatalf("expected shared-pool label removed after reconciliation, got %q", got)
 	}
@@ -740,12 +712,10 @@ func TestReconcileSharedPoolPolicyDriftFromSnapshotsAddsBootstrapControlPlaneLab
 
 	storePath := filepath.Join(t.TempDir(), "postgres-fixture")
 	stateStore := newStoreTestDatabase(t, storePath)
-	if err := seedBootstrapControlPlaneMachine(t, storePath, func(machine *model.Machine) {
+	testkit.NoErr(t, seedBootstrapControlPlaneMachine(t, storePath, func(machine *model.Machine) {
 		*machine = legacyBootstrapControlPlaneMachine()
 		machine.Policy.AllowSharedPool = true
-	}); err != nil {
-		t.Fatalf("seed bootstrap control-plane machine: %v", err)
-	}
+	}), "seed bootstrap control-plane machine")
 
 	kubeServer := newBootstrapControlPlaneKubeServer(t)
 	defer kubeServer.Close()
@@ -767,9 +737,7 @@ func TestReconcileSharedPoolPolicyDriftFromSnapshotsAddsBootstrapControlPlaneLab
 	})
 	mustNoErr(t, err)
 	testkit.Require(t, changed, "expected shared-pool policy drift reconciliation to report changes")
-	if len(refreshed) != 1 {
-		t.Fatalf("expected one refreshed snapshot, got %d", len(refreshed))
-	}
+	testkit.Requiref(t, len(refreshed) == 1, "expected one refreshed snapshot, got %d", len(refreshed))
 	if got := strings.TrimSpace(firstNodeLabel(refreshed[0].labels, runtimepkg.SharedPoolLabelKey)); got != runtimepkg.SharedPoolLabelValue {
 		t.Fatalf("expected shared-pool label restored after reconciliation, got %q", got)
 	}

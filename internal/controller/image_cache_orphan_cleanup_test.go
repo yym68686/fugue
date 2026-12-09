@@ -103,9 +103,7 @@ func TestScheduleOrphanImageCachePruneDryRunCreatesNonDeletingTask(t *testing.T)
 	testkit.Require(t, !(tasks[0].Payload["prune_plan_id"] != plans[0].ID || tasks[0].Payload["plan_hash"] != plans[0].PlanHash), "scheduled task lost its persisted full-plan binding")
 	mustNoErr(t, svc.scheduleOrphanImageCachePrune(context.Background()))
 	again, err := stateStore.ListImageCachePrunePlans(model.ImageCachePrunePlanFilter{Mode: model.ImageCachePruneModeDryRun})
-	if err != nil || len(again) != 1 {
-		t.Fatalf("active-task pass appended another plan: %d %v", len(again), err)
-	}
+	testkit.Requiref(t, !(err != nil || len(again) != 1), "active-task pass appended another plan: %d %v", len(again), err)
 }
 
 func TestScheduleOrphanImageCachePruneDeleteCreatesLimitedDeletingTask(t *testing.T) {

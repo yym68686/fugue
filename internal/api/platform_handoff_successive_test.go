@@ -28,9 +28,7 @@ func TestManagedHandoffAfterAutomaticStableSyncRetainsVerifiedPath(t *testing.T)
 	mustNoErr(t, err)
 	before, _ := json.Marshal(p)
 	testkit.NoErr(t, s.captureManagedHandoffPartitions(ctx, &p, b))
-	if len(p.RuntimeSnapshot.RetainedTrafficPartitions) != 1 {
-		t.Fatal("successive automatic deploy withdrew the verified path", p.Issues)
-	}
+	testkit.Require(t, len(p.RuntimeSnapshot.RetainedTrafficPartitions) == 1, "successive automatic deploy withdrew the verified path", p.Issues)
 	part := p.RuntimeSnapshot.RetainedTrafficPartitions[0]
 	testkit.Require(t, !(!reflect.DeepEqual(part.Routes, source.routes["tenant-a\x00app-a"]) || !part.ExpiresAt.Equal(source.expiry("tenant-a", "app-a"))), "successive handoff changed route or renewed evidence")
 	testkit.Require(t, !(p.RuntimeSnapshot.Releases[0].Status != model.EdgeRouteStatusUnavailable || p.RuntimeSnapshot.Origins[0].Status != model.EdgeRouteStatusUnavailable), "handoff invented readiness")
@@ -58,9 +56,7 @@ func TestManagedHandoffAfterAutomaticStableSyncRetainsVerifiedPath(t *testing.T)
 	// capture's claimed handoff. A later operator edit revokes this exception.
 	b.TrafficPolicies[0].UpdatedByType = "user"
 	persistHandoffBusiness(t, db, b)
-	if err = s.validateRetainedTrafficCompilation(ctx, compiled); err == nil {
-		t.Fatal("operator edit after capture retained automatic selection authority")
-	}
+	testkit.Require(t, s.validateRetainedTrafficCompilation(ctx, compiled) != nil, "operator edit after capture retained automatic selection authority")
 	b.TrafficPolicies[0].UpdatedByType = model.ActorTypeSystem
 	persistHandoffBusiness(t, db, b)
 	// Retention itself can become the next verified full publication. Its

@@ -30,9 +30,7 @@ func TestCollectLocalCacheObservationsPassesExactRouteAndDNSGenerations(t *testi
 	}
 
 	observations := CollectLocalCacheObservations(requirements, inventory, testKeyring())
-	if len(observations) != 2 {
-		t.Fatalf("local cache observation count = %d, want 2: %+v", len(observations), observations)
-	}
+	testkit.Requiref(t, len(observations) == 2, "local cache observation count = %d, want 2: %+v", len(observations), observations)
 	result := platformsafety.EvaluateRollbackAssetPreflight(requirements, LocalCacheEvidence(observations), now)
 	testkit.Requiref(t, result.Pass, "verified exact local cache generations must pass: %+v", result)
 	for _, observation := range observations {
@@ -217,10 +215,8 @@ func TestCollectLocalCacheObservationsFailsClosed(t *testing.T) {
 				inventory,
 				test.keyring,
 			)
-			if len(observations) != 1 || observations[0].Evidence.State != test.wantState ||
-				!strings.Contains(observations[0].Detail, test.wantDetail) {
-				t.Fatalf("observations = %+v, want state=%q detail containing %q", observations, test.wantState, test.wantDetail)
-			}
+			testkit.Requiref(t, !(len(observations) != 1 || observations[0].Evidence.State != test.wantState ||
+				!strings.Contains(observations[0].Detail, test.wantDetail)), "observations = %+v, want state=%q detail containing %q", observations, test.wantState, test.wantDetail)
 			result := platformsafety.EvaluateRollbackAssetPreflight(
 				[]platformsafety.RollbackAssetRequirement{requirement},
 				LocalCacheEvidence(observations),
@@ -277,9 +273,7 @@ func TestCollectLocalCacheObservationsUsesVerifiedCopyWhenAnotherCopyIsCorrupt(t
 	requirement := localCacheRequirementsForTest()[0]
 	corrupt := localRouteCacheCandidate(t, requirement, "previous", now, 10*time.Minute, time.Hour)
 	var cached localEdgeRouteCacheFile
-	if err := json.Unmarshal(corrupt.Data, &cached); err != nil {
-		t.Fatalf("decode route fixture: %v", err)
-	}
+	testkit.NoErr(t, json.Unmarshal(corrupt.Data, &cached), "decode route fixture")
 	cached.Bundle.Signature = "invalid"
 	cached.Bundle.Signatures = nil
 	corrupt.Data, _ = json.Marshal(cached)
@@ -322,9 +316,7 @@ func TestCollectLocalCacheObservationsVerifiesDNSEnvelopeAndInnerBundle(t *testi
 			candidate: func(t *testing.T) LocalCacheCandidate {
 				candidate := localDNSCacheCandidate(t, requirement, "current", now, 10*time.Minute, time.Hour, true)
 				var envelope lkgcache.Envelope
-				if err := json.Unmarshal(candidate.Data, &envelope); err != nil {
-					t.Fatalf("decode envelope fixture: %v", err)
-				}
+				testkit.NoErr(t, json.Unmarshal(candidate.Data, &envelope), "decode envelope fixture")
 				envelope.ContentHash = "sha256:" + strings.Repeat("0", 64)
 				candidate.Data, _ = json.Marshal(envelope)
 				return candidate
@@ -336,9 +328,7 @@ func TestCollectLocalCacheObservationsVerifiesDNSEnvelopeAndInnerBundle(t *testi
 			candidate: func(t *testing.T) LocalCacheCandidate {
 				candidate := localDNSCacheCandidate(t, requirement, "current", now.Add(-time.Minute), 10*time.Minute, time.Hour, true)
 				var envelope lkgcache.Envelope
-				if err := json.Unmarshal(candidate.Data, &envelope); err != nil {
-					t.Fatalf("decode envelope fixture: %v", err)
-				}
+				testkit.NoErr(t, json.Unmarshal(candidate.Data, &envelope), "decode envelope fixture")
 				envelope.ExpiresAt = now.Add(-time.Second)
 				candidate.Data, _ = json.Marshal(envelope)
 				return candidate
@@ -350,9 +340,7 @@ func TestCollectLocalCacheObservationsVerifiesDNSEnvelopeAndInnerBundle(t *testi
 			candidate: func(t *testing.T) LocalCacheCandidate {
 				candidate := localDNSCacheCandidate(t, requirement, "current", now, 10*time.Minute, time.Hour, true)
 				var envelope lkgcache.Envelope
-				if err := json.Unmarshal(candidate.Data, &envelope); err != nil {
-					t.Fatalf("decode envelope fixture: %v", err)
-				}
+				testkit.NoErr(t, json.Unmarshal(candidate.Data, &envelope), "decode envelope fixture")
 				envelope.CreatedAt = now.Add(time.Minute)
 				candidate.Data, _ = json.Marshal(envelope)
 				return candidate
@@ -364,9 +352,7 @@ func TestCollectLocalCacheObservationsVerifiesDNSEnvelopeAndInnerBundle(t *testi
 			candidate: func(t *testing.T) LocalCacheCandidate {
 				candidate := localDNSCacheCandidate(t, requirement, "current", now, 10*time.Minute, time.Hour, true)
 				var envelope lkgcache.Envelope
-				if err := json.Unmarshal(candidate.Data, &envelope); err != nil {
-					t.Fatalf("decode envelope fixture: %v", err)
-				}
+				testkit.NoErr(t, json.Unmarshal(candidate.Data, &envelope), "decode envelope fixture")
 				envelope.Kind = "other_kind"
 				candidate.Data, _ = json.Marshal(envelope)
 				return candidate
@@ -378,9 +364,7 @@ func TestCollectLocalCacheObservationsVerifiesDNSEnvelopeAndInnerBundle(t *testi
 			candidate: func(t *testing.T) LocalCacheCandidate {
 				candidate := localDNSCacheCandidate(t, requirement, "current", now, 10*time.Minute, time.Hour, false)
 				var cached localDNSCacheFile
-				if err := json.Unmarshal(candidate.Data, &cached); err != nil {
-					t.Fatalf("decode dns fixture: %v", err)
-				}
+				testkit.NoErr(t, json.Unmarshal(candidate.Data, &cached), "decode dns fixture")
 				cached.Bundle.Version = "dnsgen_other"
 				cached.Bundle.Generation = "dnsgen_other"
 				cached.Bundle = bundleauth.SignEdgeDNSBundleWithKeyring(cached.Bundle, testKeyring(), 10*time.Minute)
@@ -404,9 +388,7 @@ func TestCollectLocalCacheObservationsVerifiesDNSEnvelopeAndInnerBundle(t *testi
 			candidate: func(t *testing.T) LocalCacheCandidate {
 				candidate := localDNSCacheCandidate(t, requirement, "legacy", now, 10*time.Minute, time.Hour, false)
 				var cached localDNSCacheFile
-				if err := json.Unmarshal(candidate.Data, &cached); err != nil {
-					t.Fatalf("decode dns fixture: %v", err)
-				}
+				testkit.NoErr(t, json.Unmarshal(candidate.Data, &cached), "decode dns fixture")
 				cached.Version = 2
 				candidate.Data, _ = json.Marshal(cached)
 				return candidate
@@ -428,10 +410,8 @@ func TestCollectLocalCacheObservationsVerifiesDNSEnvelopeAndInnerBundle(t *testi
 			observations := CollectLocalCacheObservations(
 				[]platformsafety.RollbackAssetRequirement{requirement}, inventory, testKeyring(),
 			)
-			if len(observations) != 1 || observations[0].Evidence.State != test.wantState ||
-				!strings.Contains(observations[0].Detail, test.wantDetail) {
-				t.Fatalf("observations = %+v, want state=%q detail containing %q", observations, test.wantState, test.wantDetail)
-			}
+			testkit.Requiref(t, !(len(observations) != 1 || observations[0].Evidence.State != test.wantState ||
+				!strings.Contains(observations[0].Detail, test.wantDetail)), "observations = %+v, want state=%q detail containing %q", observations, test.wantState, test.wantDetail)
 		})
 	}
 }

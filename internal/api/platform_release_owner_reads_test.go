@@ -162,9 +162,7 @@ func TestReleaseOwnerReadFailuresDoNotPublishPartialSnapshot(t *testing.T) {
 			}))
 			defer server.Close()
 			client := &managedAppStatusClient{baseURL: server.URL, client: server.Client()}
-			if err := client.captureReleaseEndpointOwners(ctx, &snapshot); err == nil {
-				t.Fatal("incomplete owner read accepted")
-			}
+			testkit.Require(t, client.captureReleaseEndpointOwners(ctx, &snapshot) != nil, "incomplete owner read accepted")
 			afterPods, _ := json.Marshal(snapshot.releasePods)
 			afterOwners, _ := json.Marshal(snapshot.releaseReplicaSets)
 			testkit.Require(t, !(string(beforePods) != string(afterPods) || string(beforeOwners) != string(afterOwners)), "failed read changed prior snapshot")

@@ -46,12 +46,8 @@ func TestCheckPackagesRejectsMismatches(t *testing.T) {
 			x := in
 			x.Packages = append([]leafPackage(nil), in.Packages...)
 			mutate(&x)
-			if err := check(x, now); err == nil {
-				t.Fatal("foreign or ambiguous private material passed")
-			}
+			testkit.Require(t, check(x, now) != nil, "foreign or ambiguous private material passed")
 		})
 	}
-	if err := check(in, now.Add(time.Hour)); err == nil {
-		t.Fatal("allowed package without sufficient release validity")
-	}
+	testkit.Require(t, check(in, now.Add(time.Hour)) != nil, "allowed package without sufficient release validity")
 }

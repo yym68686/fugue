@@ -41,9 +41,7 @@ func TestPublicIngressEgressAllowsOnlyPublishedFrontPortsAndNamespace(t *testing
 	raw, _ := json.Marshal(object)
 	var policy networkingv1.NetworkPolicy
 	mustNoErr(t, json.Unmarshal(raw, &policy))
-	if len(policy.Spec.Egress) != 1 || len(policy.Spec.Egress[0].To) != 1 || len(policy.Spec.Egress[0].Ports) != 2 || len(policy.Spec.Ingress) != 0 {
-		t.Fatalf("unexpected permissions: %+v", policy.Spec)
-	}
+	testkit.Requiref(t, !(len(policy.Spec.Egress) != 1 || len(policy.Spec.Egress[0].To) != 1 || len(policy.Spec.Egress[0].Ports) != 2 || len(policy.Spec.Ingress) != 0), "unexpected permissions: %+v", policy.Spec)
 	peer := policy.Spec.Egress[0].To[0]
 	testkit.Requiref(t, !(peer.IPBlock != nil || peer.NamespaceSelector == nil || peer.PodSelector == nil || peer.NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] != "platform-system" || len(peer.PodSelector.MatchLabels) != 2 || peer.PodSelector.MatchLabels["node"] != "node-a"), "private destinations are not isolated: %+v", peer)
 	testkit.Require(t, !(policy.Spec.Egress[0].Ports[0].Port.IntValue() != 80 || policy.Spec.Egress[0].Ports[1].Port.IntValue() != 443), "management port exposed")

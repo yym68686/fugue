@@ -73,9 +73,7 @@ func TestDNSDelegationPlanSafetyRejectsNonDelegationRecords(t *testing.T) {
 		}},
 	}
 
-	if err := validateDNSDelegationPlanSafety("dns.fugue.pro", plan); err == nil {
-		t.Fatal("expected wildcard delegation plan to be rejected")
-	}
+	testkit.Require(t, validateDNSDelegationPlanSafety("dns.fugue.pro", plan) != nil, "expected wildcard delegation plan to be rejected")
 }
 
 func writeJSONResponse(t *testing.T, w http.ResponseWriter, value any) {
@@ -98,9 +96,7 @@ func TestDNSDelegationPreflightForApplyRequiresPassingHealthyNodes(t *testing.T)
 		}},
 	}
 
-	if err := validateDNSDelegationPreflightForApply(response); err == nil {
-		t.Fatal("expected preflight with one healthy node to be rejected")
-	}
+	testkit.Require(t, validateDNSDelegationPreflightForApply(response) != nil, "expected preflight with one healthy node to be rejected")
 }
 
 func TestResolveCloudflareTokenFromEnvFile(t *testing.T) {

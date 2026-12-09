@@ -367,27 +367,17 @@ func TestReleaseEvidenceViewBuilderIncludesReleaseSections(t *testing.T) {
 		ReleaseTimeline: []model.ReleaseTimelineEntry{{ID: "step_1", ReleaseAttemptID: attempt.ID, Type: model.ReleaseStepTypeHealthCheck}},
 		Evidence:        []model.OperationEvidence{{ID: "evidence_1", TenantID: "tenant_demo", OperationID: "op_123"}},
 	})
-	if bundle.Metadata["redacted"] != true || len(bundle.RedactionReport) == 0 {
-		t.Fatalf("expected redacted bundle metadata, got %+v report=%+v", bundle.Metadata, bundle.RedactionReport)
-	}
-	if len(bundle.AppReleases) != 1 || bundle.AppReleases[0].ID != release.ID {
-		t.Fatalf("expected release records section, got %+v", bundle.AppReleases)
-	}
-	if len(bundle.TrafficPolicies) != 1 || bundle.TrafficPolicies[0].ID != policy.ID {
-		t.Fatalf("expected traffic policy section, got %+v", bundle.TrafficPolicies)
-	}
-	if len(bundle.GateResults) != 1 || bundle.GateResults[0].ReleaseID != release.ID {
-		t.Fatalf("expected gate result section, got %+v", bundle.GateResults)
-	}
+	testkit.Requiref(t, !(bundle.Metadata["redacted"] != true || len(bundle.RedactionReport) == 0), "expected redacted bundle metadata, got %+v report=%+v", bundle.Metadata, bundle.RedactionReport)
+	testkit.Requiref(t, !(len(bundle.AppReleases) != 1 || bundle.AppReleases[0].ID != release.ID), "expected release records section, got %+v", bundle.AppReleases)
+	testkit.Requiref(t, !(len(bundle.TrafficPolicies) != 1 || bundle.TrafficPolicies[0].ID != policy.ID), "expected traffic policy section, got %+v", bundle.TrafficPolicies)
+	testkit.Requiref(t, !(len(bundle.GateResults) != 1 || bundle.GateResults[0].ReleaseID != release.ID), "expected gate result section, got %+v", bundle.GateResults)
 }
 
 func TestRolloutReadinessResultError(t *testing.T) {
 	t.Parallel()
 
 	ready := RolloutReadinessResult{Ready: true, Message: "ok"}
-	if err := ready.Error(); err != nil {
-		t.Fatalf("expected ready result to have no error: %v", err)
-	}
+	testkit.NoErr(t, ready.Error(), "expected ready result to have no error")
 	failed := RolloutReadinessResult{Ready: false, Phase: "pod_failure", Message: "image pull failed"}
 	if err := failed.Error(); err == nil || !strings.Contains(err.Error(), "image pull failed") {
 		t.Fatalf("expected failed result error, got %v", err)

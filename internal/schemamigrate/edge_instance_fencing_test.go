@@ -57,9 +57,7 @@ ORDER BY n.id FOR UPDATE OF n`)).
 	mock.ExpectCommit()
 	tx, err := database.BeginTx(context.Background(), nil)
 	testkit.NoErr(t, err)
-	if err := copyLegacyEdgeInstances(context.Background(), tx); err != nil {
-		t.Fatalf("copyLegacyEdgeInstances: %v", err)
-	}
+	testkit.NoErr(t, copyLegacyEdgeInstances(context.Background(), tx), "copyLegacyEdgeInstances")
 	testkit.NoErr(t, tx.Commit())
 	testkit.NoErr(t, mock.ExpectationsWereMet())
 }
@@ -85,12 +83,8 @@ func TestEdgeInstanceFencingMigrationLive(t *testing.T) {
 	if databaseURL == "" {
 		t.Skip("set FUGUE_EDGE_SCHEMA_TEST_DATABASE_URL to run the live edge-instance migration test")
 	}
-	if err := MigrateEdgeInstanceFencing(context.Background(), databaseURL); err != nil {
-		t.Fatalf("first edge-instance schema migration: %v", err)
-	}
-	if err := MigrateEdgeInstanceFencing(context.Background(), databaseURL); err != nil {
-		t.Fatalf("idempotent edge-instance schema migration: %v", err)
-	}
+	testkit.NoErr(t, MigrateEdgeInstanceFencing(context.Background(), databaseURL), "first edge-instance schema migration")
+	testkit.NoErr(t, MigrateEdgeInstanceFencing(context.Background(), databaseURL), "idempotent edge-instance schema migration")
 	database, err := sql.Open("pgx", databaseURL)
 	testkit.NoErr(t, err)
 	defer database.Close()

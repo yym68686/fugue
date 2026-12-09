@@ -48,9 +48,7 @@ func TestCompilerInputCodecProductionWriterPostgres(t *testing.T) {
 		s.db.Exec(`DELETE FROM fugue_platform_input_manifests WHERE content_hash=$1`, digest)
 	})
 	m, err := readInputManifest(t.Context(), s.db, digest)
-	if err != nil || m.Format != inputFormatCodecV2 {
-		t.Fatal("writer did not use codec", m.Format, err)
-	}
+	testkit.Require(t, !(err != nil || m.Format != inputFormatCodecV2), "writer did not use codec", m.Format, err)
 	var stored int64
 	testkit.NoErr(t, s.db.QueryRow(`SELECT sum(octet_length(data)) FROM fugue_platform_input_hot_chunks WHERE content_hash=$1`, digest).Scan(&stored))
 	testkit.Require(t, stored < m.Size/2, "compressible fixture not reduced", stored, m.Size)
@@ -101,9 +99,7 @@ func TestCompilerInputCodecWriterRollsBackChangedStoredBytes(t *testing.T) {
 		s.db.Exec("DROP TRIGGER " + name + " ON fugue_platform_input_hot_chunks")
 		s.db.Exec("DROP FUNCTION " + name + "()")
 	})
-	if err := s.EnsurePlatformCompilerInput(snapshot, digest); err == nil {
-		t.Fatal("stored corruption plus false claim accepted")
-	}
+	testkit.Require(t, s.EnsurePlatformCompilerInput(snapshot, digest) != nil, "stored corruption plus false claim accepted")
 	var count int
 	if err := s.db.QueryRow(`SELECT (SELECT count(*) FROM fugue_platform_input_manifests WHERE content_hash=$1)+(SELECT count(*) FROM fugue_platform_input_hot_chunks WHERE content_hash=$1)`, digest).Scan(&count); err != nil || count != 0 {
 		t.Fatal("transaction did not roll back", count, err)

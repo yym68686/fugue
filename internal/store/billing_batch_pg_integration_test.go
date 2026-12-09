@@ -213,9 +213,7 @@ func TestBillingBatchPostgresConcurrentTopupsAndBoundedRead(t *testing.T) {
 	}
 	start := time.Now()
 	result, missing, err := s.GetTenantBillingSummaries(ctx, ids)
-	if err != nil || len(result) != len(ids) || len(missing) != 0 {
-		t.Fatalf("incomplete batch: %d %v %v", len(result), missing, err)
-	}
+	testkit.Requiref(t, !(err != nil || len(result) != len(ids) || len(missing) != 0), "incomplete batch: %d %v %v", len(result), missing, err)
 	t.Logf("106-tenant complete billing transaction: %s", time.Since(start))
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()

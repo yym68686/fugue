@@ -68,9 +68,7 @@ func TestDNSPreflightReceiptsJoinExactReadsAndStayBounded(t *testing.T) {
 		{NodeHash: captureIdentityHash("private-legacy"), Projection: "inventory_only"},
 		{NodeHash: captureIdentityHash("private-dns-b"), Projection: "read_not_projected", FactSequence: ready.receipt.Sequence},
 	}
-	if !reflect.DeepEqual(first.Nodes[:len(want)], want) {
-		t.Fatalf("incorrect read or projection evidence: %+v", first.Nodes)
-	}
+	testkit.Requiref(t, reflect.DeepEqual(first.Nodes[:len(want)], want), "incorrect read or projection evidence: %+v", first.Nodes)
 	if got := first.Nodes[0].FactFailure; got == nil || got.Predicate == nil || got.Predicate.Rejection != "consumer_assignment_unavailable" || got.Input == nil ||
 		got.Input.Stage != "source_assignment_rejected" || got.Input.Rejection != "fact_expected_set" ||
 		got.Input.ExpectedSetHash != captureIdentityHash("expected-set") || got.Input.ObservedSetHash != captureIdentityHash("observed-set") ||
@@ -108,9 +106,7 @@ func TestDNSPreflightReceiptsJoinExactReadsAndStayBounded(t *testing.T) {
 	testkit.Requiref(t, !(last["total"] != uint64(dnsPreflightFailureLimit*2+1) || last["completed"] != uint64(dnsPreflightFailureLimit*5+1) ||
 		last["evicted"] != uint64(dnsPreflightFailureLimit+1) || len(last["receipts"].([]dnsPreflightFailure)) != dnsPreflightFailureLimit || first.Sequence != 1), "ring accounting or detached snapshot violated: %+v", last)
 	raw, err := json.Marshal(last)
-	if err != nil || len(raw) > 16<<10 || strings.Contains(string(raw), "private-") {
-		t.Fatalf("receipt oversized or contains raw input: bytes=%d err=%v", len(raw), err)
-	}
+	testkit.Requiref(t, !(err != nil || len(raw) > 16<<10 || strings.Contains(string(raw), "private-")), "receipt oversized or contains raw input: bytes=%d err=%v", len(raw), err)
 }
 
 func TestDNSPreflightFactWitnessLeavesDroppedTerminalPredicateUnknown(t *testing.T) {

@@ -65,15 +65,11 @@ func TestPartialFrontRollbackRepairPlanBindsBothCodeAndPublication(t *testing.T)
 	replayed, err := planPartialFrontRollbackRepair(before, "pointer-uid", "101", cohort, reordered)
 	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(replayed, plan)), "evidence reordering changed the plan: %+v, error=%v", replayed, err)
 	newRV, err := planPartialFrontRollbackRepair(before, "pointer-uid", "102", cohort, observed)
-	if err != nil || newRV.Digest == plan.Digest {
-		t.Fatalf("authority resourceVersion is not bound: %q, error=%v", newRV.Digest, err)
-	}
+	testkit.Requiref(t, !(err != nil || newRV.Digest == plan.Digest), "authority resourceVersion is not bound: %q, error=%v", newRV.Digest, err)
 	observed[0].Activation.BundleGeneration = before.PreviousBundleGeneration
 	observed[0].LiveFront = liveFrontRepairFixture(observed[0].Activation)
 	previousPublication, err := planPartialFrontRollbackRepair(before, "pointer-uid", "101", cohort, observed)
-	if err != nil || previousPublication.Digest == plan.Digest {
-		t.Fatalf("exact previous publication should be accepted with a different digest: %q, error=%v", previousPublication.Digest, err)
-	}
+	testkit.Requiref(t, !(err != nil || previousPublication.Digest == plan.Digest), "exact previous publication should be accepted with a different digest: %q, error=%v", previousPublication.Digest, err)
 }
 
 func TestPartialFrontRollbackRepairPlanRejectsUnprovenState(t *testing.T) {
@@ -165,22 +161,12 @@ func TestPartialFrontRollbackRepairPlanRequiresPreparedWorkerBeforeSwitch(t *tes
 		return verifyFrontRepairPrepared(plan, before, "pointer-uid", rv, cohort, w, preparations, at)
 	}
 	preparations := map[string]edgegroupfront.PublicationPreparation{observed[0].Node.Name: p}
-	if err := verify(observed, "101", preparations, now); err == nil {
-		t.Fatal("switch was permitted on degraded standby even with preparation")
-	}
+	testkit.Require(t, verify(observed, "101", preparations, now) != nil, "switch was permitted on degraded standby even with preparation")
 	observed[0].TargetWorkerHealth = currentHealth
-	if err := verify(observed, "101", preparations, now.Add(time.Second)); err != nil {
-		t.Fatalf("prepared Worker never became eligible: %v", err)
-	}
-	if err := verify(observed, "101", nil, now); err == nil {
-		t.Fatal("missing publication preparation was accepted")
-	}
-	if err := verify(observed, "101", preparations, p.ExpiresAt.Add(-5*time.Second)); err == nil {
-		t.Fatal("publication preparation too close to expiry was accepted")
-	}
-	if err := verify(observed, "102", preparations, now); err == nil {
-		t.Fatal("changed authority CAS was accepted")
-	}
+	testkit.NoErr(t, verify(observed, "101", preparations, now.Add(time.Second)), "prepared Worker never became eligible")
+	testkit.Require(t, verify(observed, "101", nil, now) != nil, "missing publication preparation was accepted")
+	testkit.Require(t, verify(observed, "101", preparations, p.ExpiresAt.Add(-5*time.Second)) != nil, "publication preparation too close to expiry was accepted")
+	testkit.Require(t, verify(observed, "102", preparations, now) != nil, "changed authority CAS was accepted")
 	for _, tc := range []struct {
 		name   string
 		mutate func(*frontRepairWitness)
@@ -205,9 +191,7 @@ func TestPartialFrontRollbackRepairPlanRequiresPreparedWorkerBeforeSwitch(t *tes
 		t.Run(tc.name, func(t *testing.T) {
 			changed := append([]frontRepairWitness(nil), observed...)
 			tc.mutate(&changed[0])
-			if err := verify(changed, "101", preparations, now); err == nil {
-				t.Fatal("changed or unready target Worker was accepted")
-			}
+			testkit.Require(t, verify(changed, "101", preparations, now) != nil, "changed or unready target Worker was accepted")
 		})
 	}
 }
@@ -251,8 +235,6 @@ func TestPartialFrontRollbackRepairOnlyPreparesDivergedMemberWithoutSwitch(t *te
 	for i := range observed {
 		observed[i].ObservedAt = now
 	}
-	if err := verifyFrontRepairPrepared(plan, before, "pointer-uid", "101", cohort, observed,
-		map[string]edgegroupfront.PublicationPreparation{observed[0].Node.Name: prepared}, now.Add(time.Second)); err != nil {
-		t.Fatalf("exact current route and real preparation were not accepted: %v", err)
-	}
+	testkit.NoErr(t, verifyFrontRepairPrepared(plan, before, "pointer-uid", "101", cohort, observed,
+		map[string]edgegroupfront.PublicationPreparation{observed[0].Node.Name: prepared}, now.Add(time.Second)), "exact current route and real preparation were not accepted")
 }

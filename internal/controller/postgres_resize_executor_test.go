@@ -460,9 +460,7 @@ func TestExecuteManagedPostgresResizeFromUnlimitedCPU(t *testing.T) {
 			}
 			final, err := executeManagedPostgresResizeStages(context.Background(), target, gates, 5*time.Second, time.Millisecond, fixture.hooks())
 			if !allowDownscale {
-				if err == nil || !strings.Contains(err.Error(), "limits_cpu_downscale_disabled") || fixture.patchCalls != 0 {
-					t.Fatalf("CPU limit introduction bypassed its downscale gate: patches=%d err=%v", fixture.patchCalls, err)
-				}
+				testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "limits_cpu_downscale_disabled") || fixture.patchCalls != 0), "CPU limit introduction bypassed its downscale gate: patches=%d err=%v", fixture.patchCalls, err)
 				return
 			}
 			mustNoErr(t, err)

@@ -23,9 +23,7 @@ func TestTrafficPlannerFailsClosedToStableWhenCandidateUnavailable(t *testing.T)
 	policy := model.AppTrafficPolicy{AppID: binding.AppID, Mode: model.AppTrafficModeCanary, StableReleaseID: stable.ID, CandidateReleaseID: candidate.ID, StableWeight: 95, CandidateWeight: 5}
 
 	planned := PlanAppReleaseTraffic(binding, map[string]model.AppTrafficPolicy{binding.AppID: policy}, AppReleaseByID([]model.AppRelease{stable, candidate}))
-	if len(planned.Binding.Upstreams) != 2 {
-		t.Fatalf("expected stable and candidate upstreams, got %+v", planned.Binding.Upstreams)
-	}
+	testkit.Requiref(t, len(planned.Binding.Upstreams) == 2, "expected stable and candidate upstreams, got %+v", planned.Binding.Upstreams)
 	if planned.Binding.Upstreams[0].Weight != 100 || planned.Binding.Upstreams[0].Status != model.EdgeRouteStatusActive {
 		t.Fatalf("expected stable fail-closed to 100 active, got %+v", planned.Binding.Upstreams[0])
 	}

@@ -58,9 +58,7 @@ func TestColdUnstartedPrimaryAndVolumeLayout(t *testing.T) {
 	} {
 		changed := cloneKubeMap(raw)
 		mutation(coldTestMap(changed["spec"]))
-		if err := coldRecordVolumeLayout(changed, &coldPostgresState{SourcePVC: "primary"}); err == nil {
-			t.Fatal("unproven source layout accepted")
-		}
+		testkit.Require(t, coldRecordVolumeLayout(changed, &coldPostgresState{SourcePVC: "primary"}) != nil, "unproven source layout accepted")
 	}
 }
 

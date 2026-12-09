@@ -34,17 +34,13 @@ func TestNetworkWitnessBatchBoundsAndRotatesUniversalRoutes(t *testing.T) {
 		}
 		node := model.EdgeNode{ID: samples[0].EdgeID, EdgeGroupID: samples[0].EdgeGroupID}
 		batch := state.selectBatch(node, samples, at, 96)
-		if len(batch) != 96 || state.inFlight != 1 || len(state.selectBatch(node, samples, at, 96)) != 0 {
-			t.Fatal("batch exceeds per-node or concurrency budget", len(batch), state.inFlight)
-		}
+		testkit.Require(t, !(len(batch) != 96 || state.inFlight != 1 || len(state.selectBatch(node, samples, at, 96)) != 0), "batch exceeds per-node or concurrency budget", len(batch), state.inFlight)
 		for _, sample := range batch {
 			seen[sample.Hostname] = true
 		}
 		state.release()
 	}
-	if len(seen) != 251 {
-		t.Fatal("universal witness rotation starved routes", len(seen))
-	}
+	testkit.Require(t, len(seen) == 251, "universal witness rotation starved routes", len(seen))
 	for _, value := range []string{"", "invalid", "0", "129"} {
 		t.Setenv("FUGUE_EDGE_NETWORK_WITNESS_BATCH_SIZE", value)
 		testkit.Require(t, networkWitnessBatchSize() == 1, "invalid explicit budget enabled universal probes")

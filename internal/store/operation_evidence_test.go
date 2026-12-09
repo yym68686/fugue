@@ -92,9 +92,7 @@ func TestOperationEvidenceStoreRecordsListsTimelinePayloadLimitAndMetrics(t *tes
 
 	listed, err := s.ListOperationEvidence(model.OperationEvidenceFilter{TenantID: tenant.ID, OperationID: op.ID, Limit: 1})
 	mustNoErr(t, err)
-	if len(listed) != 1 || listed[0].ID != third.ID {
-		t.Fatalf("expected limit to return newest evidence %s, got %+v", third.ID, listed)
-	}
+	testkit.Requiref(t, !(len(listed) != 1 || listed[0].ID != third.ID), "expected limit to return newest evidence %s, got %+v", third.ID, listed)
 	logsOnly, err := s.ListOperationEvidence(model.OperationEvidenceFilter{TenantID: tenant.ID, OperationID: op.ID, Types: []string{model.OperationEvidenceTypeRolloutPreviousLogs}})
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(len(logsOnly) != 1 || logsOnly[0].ID != first.ID), "expected logs evidence, got %+v", logsOnly)
@@ -191,9 +189,7 @@ func TestOperationEvidenceRetentionKeepsRecentBoundedHistory(t *testing.T) {
 		Limit:       maxOperationEvidenceLimit,
 	})
 	mustNoErr(t, err)
-	if len(listed) != operationEvidenceRetentionLimitPerOperation {
-		t.Fatalf("expected %d retained evidence records, got %d", operationEvidenceRetentionLimitPerOperation, len(listed))
-	}
+	testkit.Requiref(t, len(listed) == operationEvidenceRetentionLimitPerOperation, "expected %d retained evidence records, got %d", operationEvidenceRetentionLimitPerOperation, len(listed))
 	for _, item := range listed {
 		testkit.Requiref(t, item.ID != old.ID, "expected old evidence %s to be pruned", old.ID)
 	}

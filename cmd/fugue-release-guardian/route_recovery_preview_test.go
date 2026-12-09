@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
@@ -22,9 +23,7 @@ func TestRouteRecoveryEvaluationTime(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := routeRecoveryEvaluationTime(now, tc.issued, tc.compare)
-			if !got.Equal(tc.want) || (err != nil) != tc.want.IsZero() {
-				t.Fatalf("time=%v, err=%v; want %v", got, err, tc.want)
-			}
+			testkit.Requiref(t, !(!got.Equal(tc.want) || (err != nil) != tc.want.IsZero()), "time=%v, err=%v; want %v", got, err, tc.want)
 		})
 	}
 }

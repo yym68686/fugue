@@ -42,9 +42,7 @@ func TestRecoveryCLIInspectAndReleaseUseCapturedIdentity(t *testing.T) {
 		var out, stderr bytes.Buffer
 		err := runWithStreams([]string{"--base-url", server.URL, "--token", "fixture-token", "app", "recovery", action, app.ID, record.ID}, &out, &stderr)
 		mustNoErr(t, err)
-		if action == "inspect" && (!strings.Contains(out.String(), "UID=original-uid") || !strings.Contains(out.String(), "--container business-worker")) {
-			t.Fatal("investigation command lost container identity", out.String())
-		}
+		testkit.Require(t, !(action == "inspect" && (!strings.Contains(out.String(), "UID=original-uid") || !strings.Contains(out.String(), "--container business-worker"))), "investigation command lost container identity", out.String())
 	}
 	testkit.Require(t, post == 1, "release intent not submitted exactly once", post)
 }

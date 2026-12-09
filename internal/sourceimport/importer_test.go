@@ -102,9 +102,7 @@ func TestOperationScopedBuildTagBoundsUnexpectedOperationIdentity(t *testing.T) 
 	tag := operationScopedBuildTag("git-abcdef123456", map[string]string{
 		builderOperationIDLabel: strings.Repeat("invalid/operation/", 32),
 	})
-	if len(tag) > maximumImageTagLength {
-		t.Fatalf("operation-scoped tag length = %d, want <= %d: %q", len(tag), maximumImageTagLength, tag)
-	}
+	testkit.Requiref(t, len(tag) <= maximumImageTagLength, "operation-scoped tag length = %d, want <= %d: %q", len(tag), maximumImageTagLength, tag)
 	testkit.Requiref(t, validImageTag(tag), "operation-scoped fallback tag is invalid: %q", tag)
 }
 

@@ -48,22 +48,16 @@ func TestMoveAppProjectMovesOwnedBackingServiceAtomically(t *testing.T) {
 		"include_owned_services": true,
 	})
 	mustStatus(t, recorder, http.StatusOK)
-	if !strings.Contains(recorder.Body.String(), "\"plan\"") {
-		t.Fatalf("expected plan response, got %s", recorder.Body.String())
-	}
+	testkit.Requiref(t, strings.Contains(recorder.Body.String(), "\"plan\""), "expected plan response, got %s", recorder.Body.String())
 
 	movedApp, err := s.GetApp(app.ID)
 	mustNoErr(t, err)
 	testkit.Requiref(t, movedApp.ProjectID != sourceProject.ID, "expected app to move out of source project, got %s", movedApp.ProjectID)
-	if len(movedApp.BackingServices) != 1 || movedApp.BackingServices[0].ID != ownedServiceID {
-		t.Fatalf("expected owned service to follow app, got %+v", movedApp.BackingServices)
-	}
+	testkit.Requiref(t, !(len(movedApp.BackingServices) != 1 || movedApp.BackingServices[0].ID != ownedServiceID), "expected owned service to follow app, got %+v", movedApp.BackingServices)
 	if movedApp.BackingServices[0].ProjectID != movedApp.ProjectID {
 		t.Fatalf("expected owned service project %s, got %s", movedApp.ProjectID, movedApp.BackingServices[0].ProjectID)
 	}
-	if len(movedApp.Bindings) != 1 || movedApp.Bindings[0].ServiceID != ownedServiceID {
-		t.Fatalf("expected binding to keep service attachment, got %+v", movedApp.Bindings)
-	}
+	testkit.Requiref(t, !(len(movedApp.Bindings) != 1 || movedApp.Bindings[0].ServiceID != ownedServiceID), "expected binding to keep service attachment, got %+v", movedApp.Bindings)
 	if _, err := s.GetProject(movedApp.ProjectID); err != nil {
 		t.Fatalf("expected target project to exist: %v", err)
 	}

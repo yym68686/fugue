@@ -51,9 +51,7 @@ func TestConsumerReadsDiscardMixedParentAuthority(t *testing.T) {
 				}
 				if endpoint == "assignment" {
 					items, _, err := s.readCheckedConsumerAssignments(t.Context(), claims, false, time.Now(), factory)
-					if (err == nil && len(items) > 0) != (scenario == "stabilizes") {
-						t.Fatal("unexpected assignment result", len(items), err)
-					}
+					testkit.Require(t, (err == nil && len(items) > 0) == (scenario == "stabilizes"), "unexpected assignment result", len(items), err)
 				} else {
 					item, status, message := s.readCheckedConsumerArtifact(t.Context(), claims, artifactID, wanted.Assignment.ExpectedConsumerSetID, factory)
 					if scenario == "stabilizes" {
@@ -127,9 +125,7 @@ func TestConsumerAssignmentReadRetriesCompleteVerificationTransition(t *testing.
 				}
 			}
 			items, stage, err := s.readCheckedConsumerAssignments(context.Background(), claims, servingOnly, time.Now(), factory)
-			if err != nil || stage != "" || sessions != 2 || !verified || len(items) == 0 {
-				t.Fatal("stable verified reread did not recover", len(items), stage, err, sessions, verified)
-			}
+			testkit.Require(t, !(err != nil || stage != "" || sessions != 2 || !verified || len(items) == 0), "stable verified reread did not recover", len(items), stage, err, sessions, verified)
 			current, err := s.store.GetPlatformArtifactRelease(gray.ID)
 			testkit.Require(t, !(err != nil || current.VerificationState != "verified"), current, err)
 			grayItems := 0
@@ -173,9 +169,7 @@ func TestConsumerAssignmentReadDoesNotRetryOtherFailures(t *testing.T) {
 				}
 			}
 			items, _, err := s.readCheckedConsumerAssignments(ctx, claims, false, time.Now(), factory)
-			if err == nil || len(items) != 0 || sessions != 1 {
-				t.Fatal("unrelated failure retried or disclosed assignments", len(items), err, sessions)
-			}
+			testkit.Require(t, !(err == nil || len(items) != 0 || sessions != 1), "unrelated failure retried or disclosed assignments", len(items), err, sessions)
 			for name, count := range assignmentReadStageCounts(t, s) {
 				testkit.Require(t, !((name == "consumer-assignment-retry" || name == "consumer-assignment-retry-ok" || name == "consumer-assignment-retry-empty" || name == "consumer-assignment-retry-exhausted") && count != 0), "unrelated failure counted as assignment change", name, count)
 			}

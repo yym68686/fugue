@@ -56,9 +56,7 @@ func TestSyncGitHubAppsQueuesImportWhenCommitChanges(t *testing.T) {
 
 	ops, err := stateStore.ListOperations("", true)
 	mustNoErr(t, err)
-	if len(ops) != 1 {
-		t.Fatalf("expected 1 queued operation, got %d", len(ops))
-	}
+	testkit.Requiref(t, len(ops) == 1, "expected 1 queued operation, got %d", len(ops))
 	op := ops[0]
 	testkit.Requiref(t, op.Type == model.OperationTypeImport, "expected import operation, got %q", op.Type)
 	testkit.Requiref(t, op.RequestedByID == model.OperationRequestedByGitHubSyncController, "expected requested by %q, got %q", model.OperationRequestedByGitHubSyncController, op.RequestedByID)
@@ -67,9 +65,7 @@ func TestSyncGitHubAppsQueuesImportWhenCommitChanges(t *testing.T) {
 	testkit.Requiref(t, op.DesiredSource.CommitSHA == "newcommit", "expected queued source commit newcommit, got %q", op.DesiredSource.CommitSHA)
 	testkit.Requiref(t, op.DesiredSource.ImageNameSuffix == "web", "expected queued image suffix web, got %q", op.DesiredSource.ImageNameSuffix)
 	testkit.Requiref(t, op.DesiredSource.ComposeService == "app", "expected queued compose service app, got %q", op.DesiredSource.ComposeService)
-	if len(op.DesiredSource.ComposeDependsOn) != 1 || op.DesiredSource.ComposeDependsOn[0] != "redis" {
-		t.Fatalf("expected queued compose dependencies [redis], got %v", op.DesiredSource.ComposeDependsOn)
-	}
+	testkit.Requiref(t, !(len(op.DesiredSource.ComposeDependsOn) != 1 || op.DesiredSource.ComposeDependsOn[0] != "redis"), "expected queued compose dependencies [redis], got %v", op.DesiredSource.ComposeDependsOn)
 
 	app, err = stateStore.GetApp(app.ID)
 	mustNoErr(t, err)
@@ -165,9 +161,7 @@ func TestSyncGitHubAppsBacksOffAndSuspendsDiscoveryFailures(t *testing.T) {
 	testkit.Requiref(t, attempts == 3, "expected suspended app to skip upstream checks, got %d attempts", attempts)
 	ops, err := stateStore.ListOperations("", true)
 	mustNoErr(t, err)
-	if len(ops) != 0 {
-		t.Fatalf("expected discovery failures to avoid creating operations, got %d", len(ops))
-	}
+	testkit.Requiref(t, len(ops) == 0, "expected discovery failures to avoid creating operations, got %d", len(ops))
 
 	originSource := model.AppOriginSource(app)
 	testkit.Require(t, originSource != nil, "expected app origin source")
@@ -313,9 +307,7 @@ func TestSyncGitHubAppsQueuesImportWhenCurrentRuntimeIsHiddenInternalShared(t *t
 
 	ops, err := stateStore.ListOperations("", true)
 	mustNoErr(t, err)
-	if len(ops) != 1 {
-		t.Fatalf("expected 1 queued operation, got %d", len(ops))
-	}
+	testkit.Requiref(t, len(ops) == 1, "expected 1 queued operation, got %d", len(ops))
 	op := ops[0]
 	testkit.Require(t, op.DesiredSpec != nil, "expected desired spec on queued operation")
 	testkit.Requiref(t, op.DesiredSpec.RuntimeID == hiddenRuntime.ID, "expected queued import to preserve runtime %q, got %q", hiddenRuntime.ID, op.DesiredSpec.RuntimeID)
@@ -374,9 +366,7 @@ func TestSyncGitHubAppsSkipsAppsWithInFlightOperations(t *testing.T) {
 
 	ops, err := stateStore.ListOperations("", true)
 	mustNoErr(t, err)
-	if len(ops) != 1 {
-		t.Fatalf("expected existing operation only, got %d operations", len(ops))
-	}
+	testkit.Requiref(t, len(ops) == 1, "expected existing operation only, got %d operations", len(ops))
 }
 
 func TestSyncGitHubAppsSkipsCommitThatAlreadyFailed(t *testing.T) {
@@ -446,9 +436,7 @@ func TestSyncGitHubAppsSkipsCommitThatAlreadyFailed(t *testing.T) {
 
 	ops, err := stateStore.ListOperations("", true)
 	mustNoErr(t, err)
-	if len(ops) != 1 {
-		t.Fatalf("expected no extra retry for already-failed commit, got %d operations", len(ops))
-	}
+	testkit.Requiref(t, len(ops) == 1, "expected no extra retry for already-failed commit, got %d operations", len(ops))
 }
 
 func TestSyncGitHubAppsRetriesFailedCommitAfterBackoff(t *testing.T) {
@@ -518,9 +506,7 @@ func TestSyncGitHubAppsRetriesFailedCommitAfterBackoff(t *testing.T) {
 
 	ops, err := stateStore.ListOperations("", true)
 	mustNoErr(t, err)
-	if len(ops) != 2 {
-		t.Fatalf("expected 1 retry operation after backoff, got %d operations", len(ops))
-	}
+	testkit.Requiref(t, len(ops) == 2, "expected 1 retry operation after backoff, got %d operations", len(ops))
 	retry := ops[1]
 	if retry.DesiredSource == nil || retry.DesiredSource.CommitSHA != "newcommit" {
 		t.Fatalf("expected retry for commit newcommit, got %#v", retry.DesiredSource)
@@ -594,9 +580,7 @@ func TestSyncGitHubAppsRetriesTransientControlPlaneFailureQuickly(t *testing.T) 
 
 	ops, err := stateStore.ListOperations("", true)
 	mustNoErr(t, err)
-	if len(ops) != 2 {
-		t.Fatalf("expected transient control-plane failure retry, got %d operations", len(ops))
-	}
+	testkit.Requiref(t, len(ops) == 2, "expected transient control-plane failure retry, got %d operations", len(ops))
 	retry := ops[1]
 	if retry.DesiredSource == nil || retry.DesiredSource.CommitSHA != "newcommit" {
 		t.Fatalf("expected retry for commit newcommit, got %#v", retry.DesiredSource)
@@ -691,9 +675,7 @@ func TestSyncGitHubAppsSkipsDeletedTombstoneAfterLaterFailure(t *testing.T) {
 
 	ops, err := stateStore.ListOperations("", true)
 	mustNoErr(t, err)
-	if len(ops) != 2 {
-		t.Fatalf("expected sync to skip deleted tombstone, got %d operations", len(ops))
-	}
+	testkit.Requiref(t, len(ops) == 2, "expected sync to skip deleted tombstone, got %d operations", len(ops))
 }
 
 func TestSyncGitHubAppsBacksOffRepeatedFailuresForSameCommit(t *testing.T) {
@@ -782,9 +764,7 @@ func TestSyncGitHubAppsBacksOffRepeatedFailuresForSameCommit(t *testing.T) {
 
 	ops, err := stateStore.ListOperations("", true)
 	mustNoErr(t, err)
-	if len(ops) != 2 {
-		t.Fatalf("expected retry to remain backed off after two failures, got %d operations", len(ops))
-	}
+	testkit.Requiref(t, len(ops) == 2, "expected retry to remain backed off after two failures, got %d operations", len(ops))
 }
 
 func TestSyncGitHubAppsStopsAfterThreeAutomaticFailuresForSameCommit(t *testing.T) {
@@ -858,9 +838,7 @@ func TestSyncGitHubAppsStopsAfterThreeAutomaticFailuresForSameCommit(t *testing.
 
 	ops, err := stateStore.ListOperations("", true)
 	mustNoErr(t, err)
-	if len(ops) != 3 {
-		t.Fatalf("expected automatic retries to stop after three failures, got %d operations", len(ops))
-	}
+	testkit.Requiref(t, len(ops) == 3, "expected automatic retries to stop after three failures, got %d operations", len(ops))
 }
 
 func TestSyncGitHubAppsManualRebuildResetsAutomaticFailureBudget(t *testing.T) {
@@ -967,9 +945,7 @@ func TestSyncGitHubAppsManualRebuildResetsAutomaticFailureBudget(t *testing.T) {
 
 	ops, err := stateStore.ListOperations("", true)
 	mustNoErr(t, err)
-	if len(ops) != 5 {
-		t.Fatalf("expected manual retry to re-arm automatic retries, got %d operations", len(ops))
-	}
+	testkit.Requiref(t, len(ops) == 5, "expected manual retry to re-arm automatic retries, got %d operations", len(ops))
 	retry := ops[4]
 	testkit.Requiref(t, retry.RequestedByID == model.OperationRequestedByGitHubSyncController, "expected re-armed retry to be requested by %q, got %q", model.OperationRequestedByGitHubSyncController, retry.RequestedByID)
 	if retry.DesiredSource == nil || retry.DesiredSource.CommitSHA != "newcommit" {

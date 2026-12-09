@@ -132,17 +132,11 @@ func TestNodeWorkerCommandBindsFixedProjectionAndRecipient(t *testing.T) {
 		out.Reset()
 		return runNativeNodeWorker([]string{"--node-worker-advance", base64.RawURLEncoding.EncodeToString(body)}, &out, func() (st.NativeRecipient, error) { return id, nil }, cfg, journal)
 	}
-	if err := run(encode(w)); err == nil {
-		t.Fatal("CLI wrote without a projection")
-	}
+	testkit.Require(t, run(encode(w)) != nil, "CLI wrote without a projection")
 	testkit.NoErr(t, os.WriteFile(journal, encode(j), 0444))
-	if err := run(append(encode(w), ' ')); err == nil {
-		t.Fatal("CLI accepted a noncanonical envelope")
-	}
+	testkit.Require(t, run(append(encode(w), ' ')) != nil, "CLI accepted a noncanonical envelope")
 	id.Incarnation = digest("e")
-	if err := run(encode(w)); err == nil {
-		t.Fatal("CLI accepted a different process incarnation")
-	}
+	testkit.Require(t, run(encode(w)) != nil, "CLI accepted a different process incarnation")
 	id = j.Recipient
 	testkit.NoErr(t, run(encode(w)))
 	var prep st.PublicationPreparation

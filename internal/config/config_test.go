@@ -138,12 +138,8 @@ func TestObservabilityFromEnvReadsExporterConfiguration(t *testing.T) {
 	testkit.Requiref(t, !(!status.MetricsConfigured || !status.MetricsQueryConfigured || !status.LogsConfigured || !status.AnalyticsConfigured || !status.OTLPConfigured), "expected all exporters configured, got %+v", status)
 	testkit.Requiref(t, !(!status.RuntimeLogPipelineConfigured || !status.PrometheusScrapeConfigured || !status.IdentityConfigured), "expected pipeline inputs and identity configured, got %+v", status)
 	testkit.Requiref(t, status.KubernetesLogsConfigured, "expected Kubernetes logs configured, got %+v", status)
-	if len(cfg.RuntimeLogPaths) != 1 || cfg.RuntimeLogPaths[0] != "/var/log/pods/app.log" {
-		t.Fatalf("expected runtime log paths to be normalized, got %+v", cfg.RuntimeLogPaths)
-	}
-	if len(cfg.KubernetesLogNamespaces) != 2 || cfg.KubernetesLogNamespaces[0] != "fugue-system" || cfg.KubernetesLogNamespaces[1] != "fg-tenant" {
-		t.Fatalf("expected Kubernetes log namespaces to be parsed, got %+v", cfg.KubernetesLogNamespaces)
-	}
+	testkit.Requiref(t, !(len(cfg.RuntimeLogPaths) != 1 || cfg.RuntimeLogPaths[0] != "/var/log/pods/app.log"), "expected runtime log paths to be normalized, got %+v", cfg.RuntimeLogPaths)
+	testkit.Requiref(t, !(len(cfg.KubernetesLogNamespaces) != 2 || cfg.KubernetesLogNamespaces[0] != "fugue-system" || cfg.KubernetesLogNamespaces[1] != "fg-tenant"), "expected Kubernetes log namespaces to be parsed, got %+v", cfg.KubernetesLogNamespaces)
 	testkit.Requiref(t, !(cfg.KubernetesLogLabelSelector != "app.kubernetes.io/managed-by=fugue" || cfg.KubernetesLogPollInterval != 7*time.Second || cfg.KubernetesLogQPS != 12.5 || cfg.KubernetesLogBurst != 25 || cfg.KubernetesLogTailLines != 33 || cfg.KubernetesLogMaxLineBytes != 2097152 || cfg.KubernetesLogMaxPods != 44 || cfg.KubernetesLogMaxLinesPerCycle != 55), "expected Kubernetes log settings from env, got %+v", cfg)
 	testkit.Requiref(t, !(cfg.QueueSize != 66 || cfg.BatchSize != 11 || cfg.ClickHouseQueryMaxPayloadBytes != 888 || cfg.MemoryLimitBytes != 777), "expected telemetry pipeline sizing from env, got %+v", cfg)
 	testkit.Requiref(t, !(cfg.TenantEventQuotaPerMinute != 1000 || cfg.AppEventQuotaPerMinute != 100), "expected quota settings from env, got %+v", cfg)
@@ -172,9 +168,7 @@ func TestAPIFromEnvReadsDNSNameservers(t *testing.T) {
 	t.Setenv("FUGUE_DNS_NAMESERVERS", "ns1.dns.fugue.pro, ns2.dns.fugue.pro")
 
 	cfg := APIFromEnv()
-	if len(cfg.DNSNameservers) != 2 || cfg.DNSNameservers[0] != "ns1.dns.fugue.pro" || cfg.DNSNameservers[1] != "ns2.dns.fugue.pro" {
-		t.Fatalf("expected API DNS nameservers from env, got %+v", cfg.DNSNameservers)
-	}
+	testkit.Requiref(t, !(len(cfg.DNSNameservers) != 2 || cfg.DNSNameservers[0] != "ns1.dns.fugue.pro" || cfg.DNSNameservers[1] != "ns2.dns.fugue.pro"), "expected API DNS nameservers from env, got %+v", cfg.DNSNameservers)
 }
 
 func TestAPIFromEnvReadsSafeZeroDowntimePublicFlag(t *testing.T) {
@@ -346,9 +340,7 @@ func TestOriginNetworkProbeRequiresExplicitConfiguration(t *testing.T) {
 	t.Setenv("FUGUE_EDGE_ORIGIN_NETWORK_PROBE_INTERVAL", "30s")
 	t.Setenv("FUGUE_EDGE_ORIGIN_NETWORK_PROBE_HOSTNAMES", "app.example.test,other.example.test")
 	configured := EdgeFromEnv()
-	if configured.OriginNetworkProbeInterval != 30*time.Second || len(configured.OriginNetworkProbeHostnames) != 2 || configured.OriginNetworkProbeHostnames[0] != "app.example.test" {
-		t.Fatal("explicit observation configuration lost", configured.OriginNetworkProbeInterval, configured.OriginNetworkProbeHostnames)
-	}
+	testkit.Require(t, !(configured.OriginNetworkProbeInterval != 30*time.Second || len(configured.OriginNetworkProbeHostnames) != 2 || configured.OriginNetworkProbeHostnames[0] != "app.example.test"), "explicit observation configuration lost", configured.OriginNetworkProbeInterval, configured.OriginNetworkProbeHostnames)
 }
 
 func TestControllerFromEnvManagedAppRolloutTimeout(t *testing.T) {

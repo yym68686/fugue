@@ -109,9 +109,7 @@ func TestRunAppListSearchSendsServerSideFilters(t *testing.T) {
 		"--source-ref", "github.com/example/uni",
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
-	if !strings.Contains(stdout.String(), "sample-api-web-api") {
-		t.Fatalf("expected app list output, got %q", stdout.String())
-	}
+	testkit.Requiref(t, strings.Contains(stdout.String(), "sample-api-web-api"), "expected app list output, got %q", stdout.String())
 }
 
 func TestRunProjectOverviewSearchesAllProjectsWhenTenantIsAmbiguous(t *testing.T) {
@@ -147,9 +145,7 @@ func TestRunProjectOverviewSearchesAllProjectsWhenTenantIsAmbiguous(t *testing.T
 		"--with-db=false",
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
-	if !strings.Contains(stdout.String(), "project=sample-api-web") {
-		t.Fatalf("expected project overview output, got %q", stdout.String())
-	}
+	testkit.Requiref(t, strings.Contains(stdout.String(), "project=sample-api-web"), "expected project overview output, got %q", stdout.String())
 }
 
 func TestRunAppDatabaseTablesBuildsCatalogQuery(t *testing.T) {
@@ -182,7 +178,5 @@ func TestRunAppDatabaseTablesBuildsCatalogQuery(t *testing.T) {
 	}, &stdout, &stderr)
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(!strings.Contains(querySQL, "information_schema.tables") || !strings.Contains(querySQL, "users")), "expected catalog query with users filter, got %q", querySQL)
-	if !strings.Contains(stdout.String(), "public") || !strings.Contains(stdout.String(), "users") {
-		t.Fatalf("expected table output, got %q", stdout.String())
-	}
+	testkit.Requiref(t, !(!strings.Contains(stdout.String(), "public") || !strings.Contains(stdout.String(), "users")), "expected table output, got %q", stdout.String())
 }

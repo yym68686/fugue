@@ -105,16 +105,12 @@ func TestFailAssignedAgentOperationAtomicallyFinalizesReleaseAttempt(t *testing.
 		OperationID:   op.ID,
 		Limit:         10,
 	})
-	if err != nil || len(evidence) != 1 {
-		t.Fatalf("expected one refusal evidence record, got %d err=%v", len(evidence), err)
-	}
+	testkit.Requiref(t, !(err != nil || len(evidence) != 1), "expected one refusal evidence record, got %d err=%v", len(evidence), err)
 	if evidence[0].ID != updatedAttempt.FailureEvidenceID || evidence[0].Reason != "zero_downtime_preflight_refused" {
 		t.Fatalf("unexpected refusal evidence: %+v", evidence[0])
 	}
 	steps, err := s.ListReleaseSteps(tenant.ID, false, attempt.ID)
-	if err != nil || len(steps) != 1 {
-		t.Fatalf("expected one release finalization step, got %d err=%v", len(steps), err)
-	}
+	testkit.Requiref(t, !(err != nil || len(steps) != 1), "expected one release finalization step, got %d err=%v", len(steps), err)
 	if steps[0].Type != model.ReleaseStepTypeFinalize || steps[0].Status != model.ReleaseStepStatusFailed || steps[0].EvidenceID != evidence[0].ID {
 		t.Fatalf("unexpected release finalization step: %+v", steps[0])
 	}
@@ -124,9 +120,7 @@ func TestFailAssignedAgentOperationAtomicallyFinalizesReleaseAttempt(t *testing.
 	}
 	steps, _ = s.ListReleaseSteps(tenant.ID, false, attempt.ID)
 	evidence, _ = s.ListOperationEvidence(model.OperationEvidenceFilter{TenantID: tenant.ID, PlatformAdmin: true, OperationID: op.ID, Limit: 10})
-	if len(steps) != 1 || len(evidence) != 1 {
-		t.Fatalf("duplicate refusal must be idempotent, got steps=%d evidence=%d", len(steps), len(evidence))
-	}
+	testkit.Requiref(t, !(len(steps) != 1 || len(evidence) != 1), "duplicate refusal must be idempotent, got steps=%d evidence=%d", len(steps), len(evidence))
 }
 
 func TestFailAssignedAgentOperationHasSingleCASWinner(t *testing.T) {
@@ -485,9 +479,7 @@ func TestNodeUpdaterTaskLifecycle(t *testing.T) {
 
 	logged, err := s.AppendNodeUpdateTaskLog(firstTask.ID, updater.ID, "diagnosis complete")
 	mustNoErr(t, err)
-	if len(logged.Logs) != 1 || logged.Logs[0].Message != "diagnosis complete" {
-		t.Fatalf("expected task log, got %+v", logged.Logs)
-	}
+	testkit.Requiref(t, !(len(logged.Logs) != 1 || logged.Logs[0].Message != "diagnosis complete"), "expected task log, got %+v", logged.Logs)
 
 	completed, err := s.CompleteNodeUpdateTask(firstTask.ID, updater.ID, model.NodeUpdateTaskStatusCompleted, "ok", "")
 	mustNoErr(t, err)
@@ -616,9 +608,7 @@ func TestAppDatabaseImportJobAndAccessGrantLifecycle(t *testing.T) {
 	testkit.Requiref(t, !(claimed.Status != model.OperationStatusRunning || claimed.StartedAt == nil), "unexpected claimed job: %+v", claimed)
 	logged, err := s.AppendAppDatabaseImportJobLog(job.ID, "loaded dump")
 	mustNoErr(t, err)
-	if len(logged.Logs) != 1 || logged.Logs[0].Message != "loaded dump" {
-		t.Fatalf("unexpected job logs: %+v", logged.Logs)
-	}
+	testkit.Requiref(t, !(len(logged.Logs) != 1 || logged.Logs[0].Message != "loaded dump"), "unexpected job logs: %+v", logged.Logs)
 	completed, err := s.CompleteAppDatabaseImportJob(job.ID, model.OperationStatusCompleted, "done", "")
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(completed.Status != model.OperationStatusCompleted || completed.CompletedAt == nil || completed.ResultMessage != "done"), "unexpected completed job: %+v", completed)
@@ -1202,9 +1192,7 @@ func TestDatabaseSwitchoverOperationUsesManagedPostgresPrimaryAndPreservesAppSta
 	if got := currentDatabase.FailoverTargetRuntimeID; got != databaseSource.ID {
 		t.Fatalf("expected owned managed postgres failover runtime %q, got %q", databaseSource.ID, got)
 	}
-	if len(app.BackingServices) != 1 || app.BackingServices[0].Spec.Postgres == nil {
-		t.Fatalf("expected one managed postgres backing service, got %+v", app.BackingServices)
-	}
+	testkit.Requiref(t, !(len(app.BackingServices) != 1 || app.BackingServices[0].Spec.Postgres == nil), "expected one managed postgres backing service, got %+v", app.BackingServices)
 	if got := app.BackingServices[0].Spec.Postgres.RuntimeID; got != databaseTarget.ID {
 		t.Fatalf("expected backing service postgres runtime %q, got %q", databaseTarget.ID, got)
 	}
@@ -1287,9 +1275,7 @@ func TestFailoverOperationPreservesManagedPostgresPlacement(t *testing.T) {
 	if got := currentDatabase.Instances; got != 1 {
 		t.Fatalf("expected managed postgres instances 1, got %d", got)
 	}
-	if len(app.BackingServices) != 1 || app.BackingServices[0].Spec.Postgres == nil {
-		t.Fatalf("expected one managed postgres backing service, got %+v", app.BackingServices)
-	}
+	testkit.Requiref(t, !(len(app.BackingServices) != 1 || app.BackingServices[0].Spec.Postgres == nil), "expected one managed postgres backing service, got %+v", app.BackingServices)
 	if got := app.BackingServices[0].Spec.Postgres.RuntimeID; got != sourceRuntime.ID {
 		t.Fatalf("expected backing service postgres runtime %q, got %q", sourceRuntime.ID, got)
 	}
@@ -1377,9 +1363,7 @@ func TestFailoverOperationConsumesManagedPostgresContinuityTarget(t *testing.T) 
 		t.Fatalf("expected managed postgres synchronous replicas 0 after failover, got %d", got)
 	}
 	testkit.Requiref(t, !currentDatabase.PrimaryPlacementPendingRebalance, "expected managed postgres pending rebalance to clear after failover, got %+v", currentDatabase)
-	if len(app.BackingServices) != 1 || app.BackingServices[0].Spec.Postgres == nil {
-		t.Fatalf("expected one managed postgres backing service, got %+v", app.BackingServices)
-	}
+	testkit.Requiref(t, !(len(app.BackingServices) != 1 || app.BackingServices[0].Spec.Postgres == nil), "expected one managed postgres backing service, got %+v", app.BackingServices)
 	if got := app.BackingServices[0].Spec.Postgres.RuntimeID; got != targetRuntime.ID {
 		t.Fatalf("expected backing service postgres runtime %q, got %q", targetRuntime.ID, got)
 	}
@@ -1626,16 +1610,12 @@ func TestSharedNodeKeyBootstrapsMultipleNodesAndCanBeRevoked(t *testing.T) {
 
 	keys, err := s.ListNodeKeys(tenant.ID, false)
 	mustNoErr(t, err)
-	if len(keys) != 1 {
-		t.Fatalf("expected 1 node key, got %d", len(keys))
-	}
+	testkit.Requiref(t, len(keys) == 1, "expected 1 node key, got %d", len(keys))
 	testkit.Require(t, keys[0].LastUsedAt != nil, "expected node key last_used_at to be populated")
 
 	nodes, err := s.ListNodes(tenant.ID, false)
 	mustNoErr(t, err)
-	if len(nodes) != 2 {
-		t.Fatalf("expected 2 nodes, got %d", len(nodes))
-	}
+	testkit.Requiref(t, len(nodes) == 2, "expected 2 nodes, got %d", len(nodes))
 
 	revoked, err := s.RevokeNodeKey(key.ID)
 	mustNoErr(t, err)
@@ -1696,9 +1676,7 @@ func TestEnsureDefaultProjectReusesExistingProject(t *testing.T) {
 
 	projects, err := s.ListProjects(tenant.ID)
 	mustNoErr(t, err)
-	if len(projects) != 1 {
-		t.Fatalf("expected 1 project after ensure default project, got %d", len(projects))
-	}
+	testkit.Requiref(t, len(projects) == 1, "expected 1 project after ensure default project, got %d", len(projects))
 }
 
 func TestCreateAppConvertsInlinePostgresToBackingService(t *testing.T) {
@@ -1728,12 +1706,8 @@ func TestCreateAppConvertsInlinePostgresToBackingService(t *testing.T) {
 	mustNoErr(t, err)
 
 	testkit.Require(t, app.Spec.Postgres == nil, "expected inline postgres to be removed from app spec")
-	if len(app.BackingServices) != 1 {
-		t.Fatalf("expected 1 backing service, got %d", len(app.BackingServices))
-	}
-	if len(app.Bindings) != 1 {
-		t.Fatalf("expected 1 binding, got %d", len(app.Bindings))
-	}
+	testkit.Requiref(t, len(app.BackingServices) == 1, "expected 1 backing service, got %d", len(app.BackingServices))
+	testkit.Requiref(t, len(app.Bindings) == 1, "expected 1 binding, got %d", len(app.Bindings))
 	service := app.BackingServices[0]
 	testkit.Requiref(t, service.OwnerAppID == app.ID, "expected owner_app_id=%s, got %s", app.ID, service.OwnerAppID)
 	testkit.Require(t, service.Spec.Postgres != nil, "expected postgres backing service spec")
@@ -1759,9 +1733,7 @@ func TestCreateAppConvertsInlinePostgresToBackingService(t *testing.T) {
 	persisted, err := s.GetApp(app.ID)
 	mustNoErr(t, err)
 	testkit.Require(t, persisted.Spec.Postgres == nil, "expected persisted app spec without inline postgres")
-	if len(persisted.BackingServices) != 1 || len(persisted.Bindings) != 1 {
-		t.Fatalf("expected persisted backing resources, got services=%d bindings=%d", len(persisted.BackingServices), len(persisted.Bindings))
-	}
+	testkit.Requiref(t, !(len(persisted.BackingServices) != 1 || len(persisted.Bindings) != 1), "expected persisted backing resources, got services=%d bindings=%d", len(persisted.BackingServices), len(persisted.Bindings))
 }
 
 func TestCreateAppGeneratesManagedPostgresPasswordWhenMissing(t *testing.T) {
@@ -1786,9 +1758,7 @@ func TestCreateAppGeneratesManagedPostgresPasswordWhenMissing(t *testing.T) {
 		},
 	})
 	mustNoErr(t, err)
-	if len(app.BackingServices) != 1 {
-		t.Fatalf("expected 1 backing service, got %d", len(app.BackingServices))
-	}
+	testkit.Requiref(t, len(app.BackingServices) == 1, "expected 1 backing service, got %d", len(app.BackingServices))
 	testkit.Require(t, app.BackingServices[0].Spec.Postgres != nil, "expected postgres backing service spec")
 	if got := strings.TrimSpace(app.BackingServices[0].Spec.Postgres.Password); got == "" {
 		t.Fatal("expected managed postgres password to be generated")
@@ -1872,12 +1842,8 @@ func TestDeployOperationConvertsInlinePostgresToBackingServiceOnComplete(t *test
 	persisted, err := s.GetApp(app.ID)
 	mustNoErr(t, err)
 	testkit.Require(t, persisted.Spec.Postgres == nil, "expected persisted app spec without inline postgres after deploy")
-	if len(persisted.BackingServices) != 1 {
-		t.Fatalf("expected 1 backing service after deploy, got %d", len(persisted.BackingServices))
-	}
-	if len(persisted.Bindings) != 1 {
-		t.Fatalf("expected 1 binding after deploy, got %d", len(persisted.Bindings))
-	}
+	testkit.Requiref(t, len(persisted.BackingServices) == 1, "expected 1 backing service after deploy, got %d", len(persisted.BackingServices))
+	testkit.Requiref(t, len(persisted.Bindings) == 1, "expected 1 binding after deploy, got %d", len(persisted.Bindings))
 	testkit.Require(t, persisted.BackingServices[0].Spec.Postgres != nil, "expected postgres backing service spec after deploy")
 	if got := persisted.BackingServices[0].Spec.Postgres.Database; got != "demo" {
 		t.Fatalf("expected database demo after deploy, got %q", got)
@@ -1970,9 +1936,7 @@ func TestCreateDeployOperationGeneratesManagedPostgresPasswordWhenMissing(t *tes
 	}
 	persisted, err = s.GetApp(app.ID)
 	mustNoErr(t, err)
-	if len(persisted.BackingServices) != 1 || persisted.BackingServices[0].Spec.Postgres == nil {
-		t.Fatalf("expected one postgres backing service after redeploy, got %+v", persisted.BackingServices)
-	}
+	testkit.Requiref(t, !(len(persisted.BackingServices) != 1 || persisted.BackingServices[0].Spec.Postgres == nil), "expected one postgres backing service after redeploy, got %+v", persisted.BackingServices)
 	if got := persisted.BackingServices[0].Spec.Postgres.Password; got != generatedPassword {
 		t.Fatalf("expected persisted postgres password %q after redeploy, got %q", generatedPassword, got)
 	}
@@ -2053,9 +2017,7 @@ func TestBootstrapNodeReusesRuntimeByFingerprint(t *testing.T) {
 
 	nodes, err := s.ListNodes(tenant.ID, false)
 	mustNoErr(t, err)
-	if len(nodes) != 1 {
-		t.Fatalf("expected 1 compatibility node runtime, got %d", len(nodes))
-	}
+	testkit.Requiref(t, len(nodes) == 1, "expected 1 compatibility node runtime, got %d", len(nodes))
 }
 
 func TestListRuntimesByNodeKey(t *testing.T) {
@@ -2076,9 +2038,7 @@ func TestListRuntimesByNodeKey(t *testing.T) {
 
 	runtimes, err := s.ListRuntimesByNodeKey(key.ID, tenant.ID, false)
 	mustNoErr(t, err)
-	if len(runtimes) != 2 {
-		t.Fatalf("expected 2 runtimes for node key, got %d", len(runtimes))
-	}
+	testkit.Requiref(t, len(runtimes) == 2, "expected 2 runtimes for node key, got %d", len(runtimes))
 }
 
 func TestEnsurePlatformMachineForClusterNodeReusesSeededBootstrapMachine(t *testing.T) {
@@ -2118,9 +2078,7 @@ func TestEnsurePlatformMachineForClusterNodeReusesSeededBootstrapMachine(t *test
 
 	machines, err := s.ListMachines("", true)
 	mustNoErr(t, err)
-	if len(machines) != 1 {
-		t.Fatalf("expected 1 platform machine after attach, got %d", len(machines))
-	}
+	testkit.Requiref(t, len(machines) == 1, "expected 1 platform machine after attach, got %d", len(machines))
 }
 
 func TestEnsurePlatformMachineForClusterNodePreservesEditedDefaultPolicy(t *testing.T) {
@@ -2341,13 +2299,11 @@ func TestSyncManagedSharedLocationRuntimesMaterializesSelectableTargets(t *testi
 
 	s := newStoreTestDatabase(t, "")
 
-	if err := s.SyncManagedSharedLocationRuntimes([]map[string]string{
+	testkit.NoErr(t, s.SyncManagedSharedLocationRuntimes([]map[string]string{
 		{runtimepkg.LocationCountryCodeLabelKey: "HK"},
 		{runtimepkg.LocationCountryCodeLabelKey: "JP"},
 		{runtimepkg.LocationCountryCodeLabelKey: "hk"},
-	}); err != nil {
-		t.Fatalf("sync managed shared location runtimes: %v", err)
-	}
+	}), "sync managed shared location runtimes")
 
 	baseRuntime, err := s.GetRuntime(model.DefaultManagedRuntimeID)
 	mustNoErr(t, err)
@@ -2377,13 +2333,11 @@ func TestSyncManagedSharedLocationRuntimesDeletesUnusedTargetsAndKeepsReferenced
 	tenant := mustCreateTenant(t, s, "Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 
-	if err := s.SyncManagedSharedLocationRuntimes([]map[string]string{
+	testkit.NoErr(t, s.SyncManagedSharedLocationRuntimes([]map[string]string{
 		{runtimepkg.LocationCountryCodeLabelKey: "HK"},
 		{runtimepkg.LocationCountryCodeLabelKey: "JP"},
 		{runtimepkg.LocationCountryCodeLabelKey: "US"},
-	}); err != nil {
-		t.Fatalf("initial sync managed shared location runtimes: %v", err)
-	}
+	}), "initial sync managed shared location runtimes")
 
 	const (
 		hkRuntimeID = "runtime_managed_shared_loc_country-hk-56a83941"
@@ -2398,23 +2352,17 @@ func TestSyncManagedSharedLocationRuntimesDeletesUnusedTargetsAndKeepsReferenced
 	}); err != nil {
 		t.Fatalf("create app on japan shared runtime: %v", err)
 	}
-	if err := s.EnsureManagedSharedLocationRuntime(map[string]string{
+	testkit.NoErr(t, s.EnsureManagedSharedLocationRuntime(map[string]string{
 		runtimepkg.LocationCountryCodeLabelKey: "HK",
-	}); err != nil {
-		t.Fatalf("ensure one observed location: %v", err)
-	}
+	}), "ensure one observed location")
 	for _, runtimeID := range []string{jpRuntimeID, usRuntimeID} {
 		runtimeObj, err := s.GetRuntime(runtimeID)
-		if err != nil || runtimeObj.Status != model.RuntimeStatusActive {
-			t.Fatalf("point observation changed unrelated location %s: status=%q err=%v", runtimeID, runtimeObj.Status, err)
-		}
+		testkit.Requiref(t, !(err != nil || runtimeObj.Status != model.RuntimeStatusActive), "point observation changed unrelated location %s: status=%q err=%v", runtimeID, runtimeObj.Status, err)
 	}
 
-	if err := s.SyncManagedSharedLocationRuntimes([]map[string]string{
+	testkit.NoErr(t, s.SyncManagedSharedLocationRuntimes([]map[string]string{
 		{runtimepkg.LocationCountryCodeLabelKey: "HK"},
-	}); err != nil {
-		t.Fatalf("resync managed shared location runtimes: %v", err)
-	}
+	}), "resync managed shared location runtimes")
 
 	if _, err := s.GetRuntime(hkRuntimeID); err != nil {
 		t.Fatalf("expected hong kong runtime to remain active: %v", err)
@@ -2426,16 +2374,12 @@ func TestSyncManagedSharedLocationRuntimesDeletesUnusedTargetsAndKeepsReferenced
 	jpRuntime, err := s.GetRuntime(jpRuntimeID)
 	mustNoErr(t, err)
 	testkit.Requiref(t, jpRuntime.Status == model.RuntimeStatusOffline, "expected referenced japan runtime to become offline, got %q", jpRuntime.Status)
-	if err := s.EnsureManagedSharedLocationRuntime(map[string]string{
+	testkit.NoErr(t, s.EnsureManagedSharedLocationRuntime(map[string]string{
 		runtimepkg.LocationCountryCodeLabelKey: "JP",
-	}); err != nil {
-		t.Fatalf("restore observed location: %v", err)
-	}
+	}), "restore observed location")
 	for _, runtimeID := range []string{hkRuntimeID, jpRuntimeID} {
 		runtimeObj, err := s.GetRuntime(runtimeID)
-		if err != nil || runtimeObj.Status != model.RuntimeStatusActive {
-			t.Fatalf("expected active location %s: status=%q err=%v", runtimeID, runtimeObj.Status, err)
-		}
+		testkit.Requiref(t, !(err != nil || runtimeObj.Status != model.RuntimeStatusActive), "expected active location %s: status=%q err=%v", runtimeID, runtimeObj.Status, err)
 	}
 }
 
@@ -2733,16 +2677,14 @@ func TestDeleteTenantRemovesTenantOwnedResources(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("create operation: %v", err)
 	}
-	if err := s.AppendAuditEvent(model.AuditEvent{
+	testkit.NoErr(t, s.AppendAuditEvent(model.AuditEvent{
 		TenantID:   tenant.ID,
 		ActorType:  model.ActorTypeBootstrap,
 		ActorID:    "bootstrap",
 		Action:     "tenant.test",
 		TargetType: "tenant",
 		TargetID:   tenant.ID,
-	}); err != nil {
-		t.Fatalf("append audit event: %v", err)
-	}
+	}), "append audit event")
 
 	deletedTenant, err := s.DeleteTenant(tenant.ID)
 	mustNoErr(t, err)
@@ -4203,9 +4145,7 @@ func TestMoveAppProjectMovesOwnedPostgresAtomically(t *testing.T) {
 	mustNoErr(t, err)
 	app, err = s.GetApp(app.ID)
 	mustNoErr(t, err)
-	if len(app.BackingServices) != 1 || len(app.Bindings) != 1 {
-		t.Fatalf("expected owned postgres and binding, got services=%d bindings=%d", len(app.BackingServices), len(app.Bindings))
-	}
+	testkit.Requiref(t, !(len(app.BackingServices) != 1 || len(app.Bindings) != 1), "expected owned postgres and binding, got services=%d bindings=%d", len(app.BackingServices), len(app.Bindings))
 	ownedServiceID := app.BackingServices[0].ID
 	bindingID := app.Bindings[0].ID
 
@@ -4217,27 +4157,17 @@ func TestMoveAppProjectMovesOwnedPostgresAtomically(t *testing.T) {
 	})
 	mustNoErr(t, err)
 	testkit.Require(t, !plan.DryRun, "expected write plan")
-	if len(plan.CreatedProjects) != 1 || plan.CreatedProjects[0].Slug != "dataocean" {
-		t.Fatalf("expected created dataocean project, got %+v", plan.CreatedProjects)
-	}
-	if len(plan.Apps) != 1 || plan.Apps[0].ProjectID != plan.CreatedProjects[0].ID {
-		t.Fatalf("expected moved app in created project, got %+v", plan.Apps)
-	}
-	if len(plan.BackingServices) != 1 || plan.BackingServices[0].ID != ownedServiceID || plan.BackingServices[0].ProjectID != plan.CreatedProjects[0].ID {
-		t.Fatalf("expected owned service moved with app, got %+v", plan.BackingServices)
-	}
+	testkit.Requiref(t, !(len(plan.CreatedProjects) != 1 || plan.CreatedProjects[0].Slug != "dataocean"), "expected created dataocean project, got %+v", plan.CreatedProjects)
+	testkit.Requiref(t, !(len(plan.Apps) != 1 || plan.Apps[0].ProjectID != plan.CreatedProjects[0].ID), "expected moved app in created project, got %+v", plan.Apps)
+	testkit.Requiref(t, !(len(plan.BackingServices) != 1 || plan.BackingServices[0].ID != ownedServiceID || plan.BackingServices[0].ProjectID != plan.CreatedProjects[0].ID), "expected owned service moved with app, got %+v", plan.BackingServices)
 
 	movedApp, err := s.GetApp(app.ID)
 	mustNoErr(t, err)
 	if movedApp.ProjectID != plan.CreatedProjects[0].ID {
 		t.Fatalf("expected app project %s, got %s", plan.CreatedProjects[0].ID, movedApp.ProjectID)
 	}
-	if len(movedApp.BackingServices) != 1 || movedApp.BackingServices[0].ProjectID != movedApp.ProjectID {
-		t.Fatalf("expected hydrated owned service in app target project, got %+v", movedApp.BackingServices)
-	}
-	if len(movedApp.Bindings) != 1 || movedApp.Bindings[0].ID != bindingID || movedApp.Bindings[0].ServiceID != ownedServiceID {
-		t.Fatalf("expected original binding to remain attached, got %+v", movedApp.Bindings)
-	}
+	testkit.Requiref(t, !(len(movedApp.BackingServices) != 1 || movedApp.BackingServices[0].ProjectID != movedApp.ProjectID), "expected hydrated owned service in app target project, got %+v", movedApp.BackingServices)
+	testkit.Requiref(t, !(len(movedApp.Bindings) != 1 || movedApp.Bindings[0].ID != bindingID || movedApp.Bindings[0].ServiceID != ownedServiceID), "expected original binding to remain attached, got %+v", movedApp.Bindings)
 	services, err := s.ListBackingServices(tenant.ID, false)
 	mustNoErr(t, err)
 	for _, service := range services {
@@ -4475,9 +4405,7 @@ func TestSetTenantBillingBalanceRecordsSignedAdjustments(t *testing.T) {
 	mustNoErr(t, err)
 
 	testkit.Requiref(t, summary.BalanceMicroCents == 300*microCentsPerCent, "expected final balance 300 cents, got %d microcents", summary.BalanceMicroCents)
-	if len(summary.Events) < 3 {
-		t.Fatalf("expected at least 3 billing events, got %+v", summary.Events)
-	}
+	testkit.Requiref(t, len(summary.Events) >= 3, "expected at least 3 billing events, got %+v", summary.Events)
 
 	latest := summary.Events[0]
 	testkit.Requiref(t, latest.Type == model.BillingEventTypeBalanceAdjusted, "expected latest event type %q, got %q", model.BillingEventTypeBalanceAdjusted, latest.Type)
@@ -4492,9 +4420,7 @@ func TestSetTenantBillingBalanceRecordsSignedAdjustments(t *testing.T) {
 
 	noOpSummary, err := s.SetTenantBillingBalance(tenant.ID, 300, metadata)
 	mustNoErr(t, err)
-	if len(noOpSummary.Events) != len(summary.Events) {
-		t.Fatalf("expected no-op balance set to avoid creating a new event, got %+v", noOpSummary.Events)
-	}
+	testkit.Requiref(t, len(noOpSummary.Events) == len(summary.Events), "expected no-op balance set to avoid creating a new event, got %+v", noOpSummary.Events)
 	if noOpSummary.Events[0].ID != latest.ID {
 		t.Fatalf("expected no-op balance set to keep latest event %s, got %s", latest.ID, noOpSummary.Events[0].ID)
 	}
