@@ -39,11 +39,8 @@ func TestApplyPostgresSchemaTxSkipsDDLWhenFingerprintMatches(t *testing.T) {
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	mock.ExpectBegin()
 	tx := testkit.Must(db.BeginTx(context.Background(), nil))(t)
-	mock.ExpectExec(regexp.QuoteMeta(postgresMetaSchemaStatement)).
-		WillReturnResult(sqlmock.NewResult(0, 0))
-	mock.ExpectQuery(regexp.QuoteMeta(`SELECT value FROM fugue_meta WHERE key = $1`)).
-		WithArgs(postgresSchemaFingerprintMetaKey).
-		WillReturnRows(sqlmock.NewRows([]string{"value"}).AddRow(postgresSchemaFingerprint()))
+	mock.ExpectExec(regexp.QuoteMeta(postgresMetaSchemaStatement)).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT value FROM fugue_meta WHERE key = $1`)).WithArgs(postgresSchemaFingerprintMetaKey).WillReturnRows(sqlmock.NewRows([]string{"value"}).AddRow(postgresSchemaFingerprint()))
 	applied := testkit.Must(s.applyPostgresSchemaTx(context.Background(), tx))(t)
 	testkit.Require(t, !applied, "expected schema bootstrap to skip DDL when fingerprint matches")
 	mock.ExpectRollback()
@@ -57,11 +54,8 @@ func TestSchemaBatchFailureDoesNotAdvanceFingerprint(t *testing.T) {
 	mock.ExpectBegin()
 	tx := testkit.Must(db.BeginTx(context.Background(), nil))(t)
 	mock.ExpectExec(regexp.QuoteMeta(postgresMetaSchemaStatement)).WillReturnResult(sqlmock.NewResult(0, 0))
-	mock.ExpectQuery(regexp.QuoteMeta(`SELECT value FROM fugue_meta WHERE key = $1`)).
-		WithArgs(postgresSchemaFingerprintMetaKey).
-		WillReturnRows(sqlmock.NewRows([]string{"value"}).AddRow("previous-schema"))
-	mock.ExpectExec(regexp.QuoteMeta(`SELECT set_config('lock_timeout', $1, true)`)).
-		WithArgs(formatPostgresDuration(postgresBootstrapLockTimeout)).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT value FROM fugue_meta WHERE key = $1`)).WithArgs(postgresSchemaFingerprintMetaKey).WillReturnRows(sqlmock.NewRows([]string{"value"}).AddRow("previous-schema"))
+	mock.ExpectExec(regexp.QuoteMeta(`SELECT set_config('lock_timeout', $1, true)`)).WithArgs(formatPostgresDuration(postgresBootstrapLockTimeout)).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec(regexp.QuoteMeta(postgresSchemaBatch())).WillReturnError(fmt.Errorf("synthetic DDL failure"))
 	if applied, err := (&Store{}).applyPostgresSchemaTx(context.Background(), tx); err == nil || applied {
 		t.Fatalf("failed schema batch was accepted: applied=%t err=%v", applied, err)
@@ -78,16 +72,10 @@ func TestApplyPostgresSchemaTxAppliesDDLAndStoresFingerprintWhenMissing(t *testi
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	mock.ExpectBegin()
 	tx := testkit.Must(db.BeginTx(context.Background(), nil))(t)
-	mock.ExpectExec(regexp.QuoteMeta(postgresMetaSchemaStatement)).
-		WillReturnResult(sqlmock.NewResult(0, 0))
-	mock.ExpectQuery(regexp.QuoteMeta(`SELECT value FROM fugue_meta WHERE key = $1`)).
-		WithArgs(postgresSchemaFingerprintMetaKey).
-		WillReturnRows(sqlmock.NewRows([]string{"value"}))
-	mock.ExpectExec(regexp.QuoteMeta(`SELECT set_config('lock_timeout', $1, true)`)).
-		WithArgs(formatPostgresDuration(postgresBootstrapLockTimeout)).
-		WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec(regexp.QuoteMeta(postgresSchemaBatch())).
-		WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec(regexp.QuoteMeta(postgresMetaSchemaStatement)).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT value FROM fugue_meta WHERE key = $1`)).WithArgs(postgresSchemaFingerprintMetaKey).WillReturnRows(sqlmock.NewRows([]string{"value"}))
+	mock.ExpectExec(regexp.QuoteMeta(`SELECT set_config('lock_timeout', $1, true)`)).WithArgs(formatPostgresDuration(postgresBootstrapLockTimeout)).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(regexp.QuoteMeta(postgresSchemaBatch())).WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectExec(regexp.QuoteMeta(`
 INSERT INTO fugue_meta (key, value, updated_at)
 VALUES ($1, $2, NOW())
@@ -120,14 +108,7 @@ func TestPostgresSchemaDoesNotRecreateRetiredEdgeDNSCompatibilityStore(t *testin
 func TestPostgresSchemaIncludesBoundedAppPaginationIndexes(t *testing.T) {
 	t.Parallel()
 	schema := strings.Join(postgresSchemaStatements, "\n")
-	for _, indexName := range []string{
-		"idx_fugue_apps_created_id_desc",
-		"idx_fugue_apps_updated_id_desc",
-		"idx_fugue_apps_name_id_ci",
-		"idx_fugue_apps_tenant_project_created_id_desc",
-		"idx_fugue_apps_phase_created_id_desc",
-		"idx_fugue_app_domains_verified_app_hostname_ci",
-	} {
+	for _, indexName := range []string{"idx_fugue_apps_created_id_desc", "idx_fugue_apps_updated_id_desc", "idx_fugue_apps_name_id_ci", "idx_fugue_apps_tenant_project_created_id_desc", "idx_fugue_apps_phase_created_id_desc", "idx_fugue_app_domains_verified_app_hostname_ci"} {
 		testkit.Requiref(t, strings.Contains(schema, indexName), "postgres schema is missing pagination index %s", indexName)
 	}
 }
@@ -135,12 +116,7 @@ func TestPostgresSchemaIncludesBoundedAppPaginationIndexes(t *testing.T) {
 func TestPostgresSchemaIncludesExpectedConsumerSetPersistence(t *testing.T) {
 	t.Parallel()
 	schema := strings.Join(postgresSchemaStatements, "\n")
-	for _, required := range []string{
-		"CREATE TABLE IF NOT EXISTS fugue_platform_expected_consumer_sets",
-		"idx_fugue_platform_expected_consumers_release_revision",
-		"idx_fugue_platform_expected_consumers_artifact_release",
-		"idx_fugue_platform_expected_consumers_kind_scope",
-	} {
+	for _, required := range []string{"CREATE TABLE IF NOT EXISTS fugue_platform_expected_consumer_sets", "idx_fugue_platform_expected_consumers_release_revision", "idx_fugue_platform_expected_consumers_artifact_release", "idx_fugue_platform_expected_consumers_kind_scope"} {
 		testkit.Requiref(t, strings.Contains(schema, required), "postgres schema is missing %s", required)
 	}
 }
@@ -170,14 +146,7 @@ func TestPostgresSchemaIncludesPlatformConsumerHeartbeatEnvelope(t *testing.T) {
 func TestPostgresSchemaIncludesPlatformLKGHistoryRetention(t *testing.T) {
 	t.Parallel()
 	schema := strings.Join(postgresSchemaStatements, "\n")
-	for _, required := range []string{
-		"CREATE TABLE IF NOT EXISTS fugue_platform_lkg_snapshot_history",
-		"DROP CONSTRAINT IF EXISTS fugue_platform_lkg_snapshot_h_artifact_kind_scope_key_gener_key",
-		"idx_fugue_platform_lkg_history_kind_scope_sequence",
-		"idx_fugue_platform_lkg_history_kind_scope_verified",
-		"FROM fugue_platform_lkg_snapshots",
-		"ON CONFLICT (id) DO NOTHING",
-	} {
+	for _, required := range []string{"CREATE TABLE IF NOT EXISTS fugue_platform_lkg_snapshot_history", "DROP CONSTRAINT IF EXISTS fugue_platform_lkg_snapshot_h_artifact_kind_scope_key_gener_key", "idx_fugue_platform_lkg_history_kind_scope_sequence", "idx_fugue_platform_lkg_history_kind_scope_verified", "FROM fugue_platform_lkg_snapshots", "ON CONFLICT (id) DO NOTHING"} {
 		testkit.Requiref(t, strings.Contains(schema, required), "postgres schema is missing %s", required)
 	}
 	testkit.Require(t, !strings.Contains(schema, "UNIQUE (artifact_kind, scope_key, generation)"), "PostgreSQL LKG history must allow a rollback generation to be re-verified as a new immutable event")

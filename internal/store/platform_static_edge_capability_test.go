@@ -12,11 +12,8 @@ import (
 func TestStaticEdgeCapabilityDoesNotEnrollRouteAndTLSWorkers(t *testing.T) {
 	availability := model.DNSAvailabilityPolicy{Version: model.DNSAvailabilityVersion, OrderedEdgeIDs: []string{"static-a", "edge-a"}, RecoverySuccesses: 3, RecoveryMinSeconds: 30}
 	policy := platformconfig.PolicySnapshot{
-		StaticEdgeRoutes: []platformconfig.StaticEdgeDNSRoute{{AppID: "app-a", TenantID: "tenant-a", Hostname: "app.example.test", Routing: model.AppStaticEdgeRouting{
-			Version: model.StaticEdgeDNSVersion, Availability: availability,
-			Candidates: []model.StaticEdgeDNSCandidate{{RegistrationID: "registration-a", EdgeID: "static-a", Addresses: []string{"1.1.1.1"}, ProbePath: "/health", RouteDigest: "sha256:" + strings.Repeat("c", 64), StatusCode: 200}},
-		}}},
-		DNSQueryPolicy: &platformconfig.DNSQueryPolicy{RankingMode: "active", PreferenceMode: "runtime_locality", MinimumTTLSeconds: 60, MaximumTTLSeconds: 120, AvailabilityRoutes: []platformconfig.DNSAvailabilityRoute{{Hostname: "app.example.test", Policy: availability}}},
+		StaticEdgeRoutes: []platformconfig.StaticEdgeDNSRoute{{AppID: "app-a", TenantID: "tenant-a", Hostname: "app.example.test", Routing: model.AppStaticEdgeRouting{Version: model.StaticEdgeDNSVersion, Availability: availability, Candidates: []model.StaticEdgeDNSCandidate{{RegistrationID: "registration-a", EdgeID: "static-a", Addresses: []string{"1.1.1.1"}, ProbePath: "/health", RouteDigest: "sha256:" + strings.Repeat("c", 64), StatusCode: 200}}}}},
+		DNSQueryPolicy:   &platformconfig.DNSQueryPolicy{RankingMode: "active", PreferenceMode: "runtime_locality", MinimumTTLSeconds: 60, MaximumTTLSeconds: 120, AvailabilityRoutes: []platformconfig.DNSAvailabilityRoute{{Hostname: "app.example.test", Policy: availability}}},
 	}
 	for _, kind := range []string{model.PlatformArtifactKindDNSAnswerBundle, model.PlatformArtifactKindEdgeRouteBundle, model.PlatformArtifactKindCaddyRouteConfig} {
 		t.Run(kind, func(t *testing.T) {

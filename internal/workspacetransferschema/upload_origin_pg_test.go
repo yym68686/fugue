@@ -76,8 +76,7 @@ func TestWorkspaceUploadOriginInstallAndFence(t *testing.T) {
 	}, when time.Time, key, upload, want string) {
 		t.Helper()
 		var got sql.NullString
-		err := db.QueryRowContext(ctx, `SELECT fugue_workspace_upload_origin.resolve_v1($1,$2,$3,$4,$5,$6,$7)`,
-			job, jobUpdated, token, id, when, key, upload).Scan(&got)
+		err := db.QueryRowContext(ctx, `SELECT fugue_workspace_upload_origin.resolve_v1($1,$2,$3,$4,$5,$6,$7)`, job, jobUpdated, token, id, when, key, upload).Scan(&got)
 		testkit.Requiref(t, !(err != nil || got.Valid != (want != "") || got.String != want), "resolved %v, want %q: %v", got, want, err)
 	}
 	resolve(conn, updated, "file", "provider-id", "")

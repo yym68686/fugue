@@ -15,11 +15,7 @@ class ArtifactContentGateTest(unittest.TestCase):
                      'platformArtifactBodies.ReadArtifact(ctx, s.db, &reader, id, session)')
         other_reader = 'fugue_platform_artifact_body content_ref_hash hot_body.body'
 
-        for entry, domain, accepted in ((resolved, None, True),
-                                        (delegated, resolved, True),
-                                        (delegated, 'inline_content', False),
-                                        (delegated, None, False),
-                                        ('legacy inline reader', resolved, False)):
+        for entry, domain, accepted in ((resolved, None, True), (delegated, resolved, True), (delegated, 'inline_content', False), (delegated, None, False), ('legacy inline reader', resolved, False)):
             with self.subTest(entry=entry, domain=domain):
                 def git_show(args):
                     _, path = args[-1].split(':', 1)
@@ -78,12 +74,8 @@ class ArtifactContentGateTest(unittest.TestCase):
         compatible.assert_not_called()
 
     def registry_fixture(self, store_worker=False):
-        base = {'components': [{'id': 'service', 'sourceRoots': ['internal/store']}],
-                'edgeGroupRegistryPath': 'releases/groups.json'}
-        groups = {'apiVersion': 'release.fugue.dev/v1', 'kind': 'EdgeGroupRegistry',
-                  'groups': [{key: {'id': key+'-region', 'sourceRoots':
-                              ['internal/store'] if key == 'worker' and store_worker else ['internal/edge']}
-                              for key in ('client', 'control', 'worker')}]}
+        base = {'components': [{'id': 'service', 'sourceRoots': ['internal/store']}], 'edgeGroupRegistryPath': 'releases/groups.json'}
+        groups = {'apiVersion': 'release.fugue.dev/v1', 'kind': 'EdgeGroupRegistry', 'groups': [{key: {'id': key+'-region', 'sourceRoots': ['internal/store'] if key == 'worker' and store_worker else ['internal/edge']} for key in ('client', 'control', 'worker')}]}
         return base, groups
 
     @patch('scripts.artifact_content_storage.Path.read_text')
@@ -102,8 +94,7 @@ class ArtifactContentGateTest(unittest.TestCase):
         base, groups = self.registry_fixture(True)
         read.side_effect = [json.dumps(base), json.dumps(groups)]
         check_readers()
-        self.assertEqual([c['id'] for c in readers.call_args.args[0]['components']],
-                         ['service', 'client-region', 'control-region', 'worker-region'])
+        self.assertEqual([c['id'] for c in readers.call_args.args[0]['components']], ['service', 'client-region', 'control-region', 'worker-region'])
 
     @patch('scripts.artifact_content_storage.Path.read_text')
     def test_group_inventory_fails_closed_on_duplicates_and_invalid_paths(self, read):

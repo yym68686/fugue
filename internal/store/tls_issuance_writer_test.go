@@ -69,9 +69,7 @@ func TestPostgresTLSIssuanceSideEffectsRequireCurrentWriterAndLease(t *testing.T
 	testkit.NoErr(t, testkit.Err(s.PutHostedZone(model.HostedZone{ZoneName: zone, TenantID: tenant, ProjectID: project, Status: "active", DelegationStatus: "ready"})))
 	testkit.NoErr(t, testkit.Err(s.PutAppDomain(model.AppDomain{Hostname: host, TenantID: tenant, AppID: app, Status: model.AppDomainStatusVerified, DNSMode: model.AppDomainDNSModeManual})))
 	domain := tlsissuance.DomainPolicy{Hostname: host, TenantID: tenant, AppID: app, Mode: "dns-01", DNSZone: zone, ValidationTargets: []string{"192.0.2.1:53"}}
-	policy := tlsissuance.Policy{Schema: "fugue.tls-issuance-policy/v1", Generation: 1, Enabled: true,
-		DirectoryURL: "https://ca.example.test/directory", IssuerID: "test-issuer", RenewBeforeHours: 720,
-		RetryBaseSeconds: 3600, Domains: []tlsissuance.DomainPolicy{domain}}
+	policy := tlsissuance.Policy{Schema: "fugue.tls-issuance-policy/v1", Generation: 1, Enabled: true, DirectoryURL: "https://ca.example.test/directory", IssuerID: "test-issuer", RenewBeforeHours: 720, RetryBaseSeconds: 3600, Domains: []tlsissuance.DomainPolicy{domain}}
 	mustNoErr(t, s.PutTLSIssuancePolicy(ctx, policy))
 	now := time.Now().UTC()
 	lease := func(writer TLSIssuanceWriter, owner string, until time.Time) {

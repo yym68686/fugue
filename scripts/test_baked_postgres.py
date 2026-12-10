@@ -14,8 +14,7 @@ from scripts import verify_baked_postgres as verifier
 
 class BakedPostgresTests(unittest.TestCase):
     def test_initialization_evidence_is_verified_before_job_garbage_collection(self):
-        job = {"metadata": {"uid": "initialization-job"}, "spec": {"template": {"spec": {
-            "containers": [{"command": ["/usr/local/bin/fugue-cnpg-manager", "instance", "init"]}]}}}}
+        job = {"metadata": {"uid": "initialization-job"}, "spec": {"template": {"spec": {"containers": [{"command": ["/usr/local/bin/fugue-cnpg-manager", "instance", "init"]}]}}}}
         self.assertEqual(verify_initdb_job(job), "initialization-job")
         for change in ({"initContainers": [{"name": "bootstrap-controller"}]}, {"containers": []}):
             invalid = copy.deepcopy(job)
@@ -55,17 +54,13 @@ class BakedPostgresTests(unittest.TestCase):
             self.assertEqual(read.call_count, 1)
 
     def proof(self, suffix="a"):
-        return {"image": "registry.invalid/postgres:18.3@sha256:" + suffix * 64,
-                "manager_image": contract.MANAGER_IMAGE, "manager_sha256": contract.MANAGER_SHA256.copy(),
-                "postgres_base": contract.POSTGRES_IMAGE, "platforms": ["linux/amd64", "linux/arm64"],
-                "readonly_startup_verified": True, "upgrade_path_verified": True}
+        return {"image": "registry.invalid/postgres:18.3@sha256:" + suffix * 64, "manager_image": contract.MANAGER_IMAGE, "manager_sha256": contract.MANAGER_SHA256.copy(), "postgres_base": contract.POSTGRES_IMAGE, "platforms": ["linux/amd64", "linux/arm64"], "readonly_startup_verified": True, "upgrade_path_verified": True}
 
     def test_only_fully_verified_immutable_images_are_approved(self):
         first = contract.build_catalog(self.proof(), {})
         second = contract.build_catalog(self.proof("b"), {"baked_postgres_contract": first})
         self.assertEqual(second["images"], [first["defaultImage"], second["defaultImage"]])
-        for field, value in (("image", "registry.invalid/postgres:18.3"), ("manager_sha256", {}),
-                             ("platforms", ["linux/amd64"]), ("readonly_startup_verified", False), ("upgrade_path_verified", False)):
+        for field, value in (("image", "registry.invalid/postgres:18.3"), ("manager_sha256", {}), ("platforms", ["linux/amd64"]), ("readonly_startup_verified", False), ("upgrade_path_verified", False)):
             invalid = dict(self.proof(), **{field: value})
             with self.subTest(field=field), self.assertRaises(ValueError):
                 contract.build_catalog(invalid, {})

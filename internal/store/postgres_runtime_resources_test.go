@@ -13,9 +13,7 @@ func TestReconcileManagedPostgresRuntimeResourcesIsServerOwned(t *testing.T) {
 	current := &model.AppPostgresSpec{RuntimeResources: &model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 768}}
 	omitted := &model.AppPostgresSpec{}
 	mustNoErr(t, reconcileManagedPostgresRuntimeResources(omitted, current))
-	if omitted.RuntimeResources == nil || *omitted.RuntimeResources != *current.RuntimeResources {
-		t.Fatalf("runtime target was not preserved: %+v", omitted.RuntimeResources)
-	}
+	testkit.Requiref(t, !(omitted.RuntimeResources == nil || *omitted.RuntimeResources != *current.RuntimeResources), "runtime target was not preserved: %+v", omitted.RuntimeResources)
 	testkit.Require(t, omitted.RuntimeResources != current.RuntimeResources, "preserved runtime target aliases persisted state")
 	roundTrip := &model.AppPostgresSpec{RuntimeResources: model.CloneResourceSpec(current.RuntimeResources)}
 	mustNoErr(t, reconcileManagedPostgresRuntimeResources(roundTrip, current))

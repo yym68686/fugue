@@ -6,18 +6,11 @@ from scripts.audit_dns_selector_retirement import audit_artifact, canonical
 
 
 def fixture(kind="geo"):
-    record = {"name": "app.example.test", "type": "A", "values": ["8.8.8.8"],
-        "answer_policy": {"policy_kind": kind},
-        "candidates": [{"edge_id": "edge-a", "ip": "8.8.8.8"}]}
+    record = {"name": "app.example.test", "type": "A", "values": ["8.8.8.8"], "answer_policy": {"policy_kind": kind}, "candidates": [{"edge_id": "edge-a", "ip": "8.8.8.8"}]}
     if kind == "physical_quality":
-        record["answer_policy"]["physical_selection"] = {
-            "version": "physical-edge-network-v1", "scope": "global",
-            "primary_edge_id": "edge-a", "ordered_edge_ids": ["edge-a"]}
-    content = {"query_views": [{"node_id": "dns-a", "zone": "example.test", "records": [record]}],
-        "policy": {"dns_answer_rules": [{"node_id": "dns-a", "hostname": "app.example.test",
-            "type": "A", "selection_mode": kind, "exploration_percent": 0}]}}
-    artifact = {"id": "artifact-example", "artifact_kind": "dns_answer_bundle",
-        "status": "validated", "content": content}
+        record["answer_policy"]["physical_selection"] = {"version": "physical-edge-network-v1", "scope": "global", "primary_edge_id": "edge-a", "ordered_edge_ids": ["edge-a"]}
+    content = {"query_views": [{"node_id": "dns-a", "zone": "example.test", "records": [record]}], "policy": {"dns_answer_rules": [{"node_id": "dns-a", "hostname": "app.example.test", "type": "A", "selection_mode": kind, "exploration_percent": 0}]}}
+    artifact = {"id": "artifact-example", "artifact_kind": "dns_answer_bundle", "status": "validated", "content": content}
     return seal(artifact)
 
 
@@ -59,8 +52,7 @@ class RetirementAuditTests(unittest.TestCase):
 
     def test_physical_and_static_queries_are_separate(self):
         artifact = fixture("physical_quality")
-        artifact["content"]["query_views"][0]["records"].append({
-            "name": "static.example.test", "type": "A", "values": ["9.9.9.9"]})
+        artifact["content"]["query_views"][0]["records"].append({"name": "static.example.test", "type": "A", "values": ["9.9.9.9"]})
         before = copy.deepcopy(seal(artifact))
         result = audit_artifact(artifact)
         self.assertTrue(result["query_policy_compatible_with_legacy_removal"])
@@ -69,8 +61,7 @@ class RetirementAuditTests(unittest.TestCase):
         self.assertEqual(artifact, before)
 
     def test_incomplete_or_conflicting_exports_fail_closed(self):
-        for name in ["digest", "missing_views", "missing_rule", "orphan_rule", "duplicate",
-                     "mode", "unbound_edge", "exploration", "group_override"]:
+        for name in ["digest", "missing_views", "missing_rule", "orphan_rule", "duplicate", "mode", "unbound_edge", "exploration", "group_override"]:
             with self.subTest(name=name):
                 artifact = fixture("physical_quality")
                 content = artifact["content"]

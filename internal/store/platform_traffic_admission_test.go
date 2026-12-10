@@ -75,13 +75,10 @@ func testTrafficExecutionAdmission(t *testing.T, address string, planning bool) 
 				route.UpstreamKind, route.UpstreamScope = model.EdgeRouteUpstreamKindKubernetesService, model.EdgeRouteUpstreamScopeLocalService
 				route.UpstreamURL, route.ServicePort = upstream, 8080
 				input.Policy.TrafficConstraints = []platformconfig.TrafficPolicyConstraint{{ID: "traffic-a", AppID: app, TenantID: tenant, Mode: model.AppTrafficModeSingle, StableReleaseID: release, StableWeight: 100}}
-				input.RuntimeSnapshot.Releases = []platformconfig.ReleaseObservation{{ID: release, AppID: app, TenantID: tenant, RuntimeID: runtime, UpstreamURL: upstream, Status: model.EdgeRouteStatusActive, ObservedAt: now,
-					OriginBinding: &model.EdgeOriginServiceBinding{ClusterID: "cluster-a", TenantID: tenant, AppID: app, ReleaseID: release, RuntimeID: runtime, ServiceUID: "service-a", ClusterIP: "10.43.0.10", Port: 8080, IssuedAt: now, ValidUntil: now.Add(15 * time.Minute)},
-				}}
+				input.RuntimeSnapshot.Releases = []platformconfig.ReleaseObservation{{ID: release, AppID: app, TenantID: tenant, RuntimeID: runtime, UpstreamURL: upstream, Status: model.EdgeRouteStatusActive, ObservedAt: now, OriginBinding: &model.EdgeOriginServiceBinding{ClusterID: "cluster-a", TenantID: tenant, AppID: app, ReleaseID: release, RuntimeID: runtime, ServiceUID: "service-a", ClusterIP: "10.43.0.10", Port: 8080, IssuedAt: now, ValidUntil: now.Add(15 * time.Minute)}}}
 			}
 			if strings.HasPrefix(scenario, "availability ") {
-				input.Policy.DNSQueryPolicy = &platformconfig.DNSQueryPolicy{RankingMode: "active", PreferenceMode: "runtime_locality", MinimumTTLSeconds: 60, MaximumTTLSeconds: 120,
-					AvailabilityRoutes: []platformconfig.DNSAvailabilityRoute{{Hostname: "app.example.test", Policy: model.DNSAvailabilityPolicy{Version: model.DNSAvailabilityVersion, OrderedEdgeIDs: []string{"edge-a", "edge-b"}, RecoverySuccesses: 3, RecoveryMinSeconds: 60}}}}
+				input.Policy.DNSQueryPolicy = &platformconfig.DNSQueryPolicy{RankingMode: "active", PreferenceMode: "runtime_locality", MinimumTTLSeconds: 60, MaximumTTLSeconds: 120, AvailabilityRoutes: []platformconfig.DNSAvailabilityRoute{{Hostname: "app.example.test", Policy: model.DNSAvailabilityPolicy{Version: model.DNSAvailabilityVersion, OrderedEdgeIDs: []string{"edge-a", "edge-b"}, RecoverySuccesses: 3, RecoveryMinSeconds: 60}}}}
 				if strings.HasPrefix(scenario, "availability redundant ") {
 					policy := &input.Policy.DNSQueryPolicy.AvailabilityRoutes[0].Policy
 					policy.Version, policy.MaxAnswers = model.DNSAvailabilityRedundantVersion, 2
@@ -92,14 +89,10 @@ func testTrafficExecutionAdmission(t *testing.T, address string, planning bool) 
 				input.Policy.DNSQueryPolicy.RankingMode = "active"
 				availability := model.DNSAvailabilityPolicy{Version: model.DNSAvailabilityVersion, OrderedEdgeIDs: []string{"static-a", "edge-a"}, RecoverySuccesses: 3, RecoveryMinSeconds: 60}
 				input.Policy.DNSQueryPolicy.AvailabilityRoutes = []platformconfig.DNSAvailabilityRoute{{Hostname: "app.example.test", Policy: availability}}
-				input.Policy.StaticEdgeRoutes = []platformconfig.StaticEdgeDNSRoute{{AppID: "app-a", TenantID: "tenant-a", Hostname: "app.example.test", Routing: model.AppStaticEdgeRouting{
-					Version: model.StaticEdgeDNSVersion, Availability: availability,
-					Candidates: []model.StaticEdgeDNSCandidate{{RegistrationID: "registration-a", EdgeID: "static-a", Addresses: []string{"1.1.1.1"}, ProbePath: "/health", RouteDigest: "sha256:" + strings.Repeat("c", 64), StatusCode: 200}},
-				}}}
+				input.Policy.StaticEdgeRoutes = []platformconfig.StaticEdgeDNSRoute{{AppID: "app-a", TenantID: "tenant-a", Hostname: "app.example.test", Routing: model.AppStaticEdgeRouting{Version: model.StaticEdgeDNSVersion, Availability: availability, Candidates: []model.StaticEdgeDNSCandidate{{RegistrationID: "registration-a", EdgeID: "static-a", Addresses: []string{"1.1.1.1"}, ProbePath: "/health", RouteDigest: "sha256:" + strings.Repeat("c", 64), StatusCode: 200}}}}}
 			}
 			if strings.HasPrefix(scenario, "physical ") {
-				input.Policy.DNSQueryPolicy = &platformconfig.DNSQueryPolicy{RankingMode: "active", PreferenceMode: "runtime_locality", MinimumTTLSeconds: 60, MaximumTTLSeconds: 120,
-					PhysicalRoutes: []platformconfig.PhysicalQualityRoute{{Hostname: "app.example.test", TrafficClass: "streaming", Policy: edgequality.DefaultNetworkPolicy()}}}
+				input.Policy.DNSQueryPolicy = &platformconfig.DNSQueryPolicy{RankingMode: "active", PreferenceMode: "runtime_locality", MinimumTTLSeconds: 60, MaximumTTLSeconds: 120, PhysicalRoutes: []platformconfig.PhysicalQualityRoute{{Hostname: "app.example.test", TrafficClass: "streaming", Policy: edgequality.DefaultNetworkPolicy()}}}
 			}
 			if strings.HasPrefix(scenario, "failure aware ") || strings.HasPrefix(scenario, "comparable ") || strings.HasPrefix(scenario, "paired ") || strings.HasPrefix(scenario, "last valid ") {
 				policy := edgequality.DefaultNetworkPolicy()
@@ -113,12 +106,10 @@ func testTrafficExecutionAdmission(t *testing.T, address string, planning bool) 
 				if strings.HasPrefix(scenario, "comparable ") {
 					policy.Version = model.PhysicalComparableDeliveryPolicyVersion
 				}
-				input.Policy.DNSQueryPolicy = &platformconfig.DNSQueryPolicy{RankingMode: "active", PreferenceMode: "runtime_locality", MinimumTTLSeconds: 60, MaximumTTLSeconds: 120,
-					PhysicalRoutes: []platformconfig.PhysicalQualityRoute{{Hostname: "app.example.test", TrafficClass: "streaming", Policy: policy}}}
+				input.Policy.DNSQueryPolicy = &platformconfig.DNSQueryPolicy{RankingMode: "active", PreferenceMode: "runtime_locality", MinimumTTLSeconds: 60, MaximumTTLSeconds: 120, PhysicalRoutes: []platformconfig.PhysicalQualityRoute{{Hostname: "app.example.test", TrafficClass: "streaming", Policy: policy}}}
 			}
 			if strings.HasPrefix(scenario, "projection ") {
-				input.Policy.DNSQueryPolicy = &platformconfig.DNSQueryPolicy{RankingMode: "active", PreferenceMode: "runtime_locality", MinimumTTLSeconds: 60, MaximumTTLSeconds: 120,
-					OrderedProjection: &platformconfig.DNSOrderedProjection{DefaultOrder: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a"}}, Overrides: []platformconfig.DNSOrderOverride{}}}
+				input.Policy.DNSQueryPolicy = &platformconfig.DNSQueryPolicy{RankingMode: "active", PreferenceMode: "runtime_locality", MinimumTTLSeconds: 60, MaximumTTLSeconds: 120, OrderedProjection: &platformconfig.DNSOrderedProjection{DefaultOrder: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a"}}, Overrides: []platformconfig.DNSOrderOverride{}}}
 			}
 			if strings.HasPrefix(scenario, "business ") {
 				input.Policy.DNSQueryPolicy = &platformconfig.DNSQueryPolicy{RankingMode: "active", PreferenceMode: "runtime_locality", MinimumTTLSeconds: 60, MaximumTTLSeconds: 120,

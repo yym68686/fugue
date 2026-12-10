@@ -57,13 +57,7 @@ func TestRunReportsDBTCPProbe(t *testing.T) {
 }
 
 func TestClassifyProviderPowerEvent(t *testing.T) {
-	event := ClassifyProviderPowerEvent(
-		ProviderPowerTarget{Provider: "dmit", Region: "tokyo", InstanceID: "vm-1", FailureDomain: "provider:dmit/region:tokyo"},
-		ProviderActionResult{Action: "power_on", ActionID: "act-1", Status: "completed", RecordedAt: time.Date(2026, 7, 9, 10, 0, 0, 0, time.UTC)},
-		"poweroff",
-		"hypervisor stopped instance",
-		time.Date(2026, 7, 9, 9, 0, 0, 0, time.UTC),
-	)
+	event := ClassifyProviderPowerEvent(ProviderPowerTarget{Provider: "dmit", Region: "tokyo", InstanceID: "vm-1", FailureDomain: "provider:dmit/region:tokyo"}, ProviderActionResult{Action: "power_on", ActionID: "act-1", Status: "completed", RecordedAt: time.Date(2026, 7, 9, 10, 0, 0, 0, time.UTC)}, "poweroff", "hypervisor stopped instance", time.Date(2026, 7, 9, 9, 0, 0, 0, time.UTC))
 	testkit.Requiref(t, !(event.EventClass != "provider_unplanned" || event.ActionID != "act-1" || event.Evidence["failure_domain"] == ""), "unexpected provider event classification: %+v", event)
 	missing := ClassifyProviderPowerEvent(ProviderPowerTarget{}, ProviderActionResult{}, "", "", time.Time{})
 	testkit.Requiref(t, missing.EventClass == "no_provider_evidence", "expected no provider evidence, got %+v", missing)

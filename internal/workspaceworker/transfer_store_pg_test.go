@@ -69,10 +69,7 @@ func TestTransferExpiryPostgreSQLAdapterFencesAndRetries(t *testing.T) {
 		fmt.Fprint(w, "<Error><Code>NoSuchUpload</Code></Error>")
 	}))
 	defer provider.Close()
-	originalBackend := model.DataBackend{ID: original, Provider: model.DataBackendProviderS3, Region: "us-east-1",
-		Bucket: "fixture-bucket", Endpoint: provider.URL, Prefix: "original",
-		Capabilities: model.DataBackendCapabilities{S3Compatible: true},
-		Credentials:  model.DataBackendCredentials{AccessKeyID: "fixture-key", SecretAccessKey: "fixture-secret"}}
+	originalBackend := model.DataBackend{ID: original, Provider: model.DataBackendProviderS3, Region: "us-east-1", Bucket: "fixture-bucket", Endpoint: provider.URL, Prefix: "original", Capabilities: model.DataBackendCapabilities{S3Compatible: true}, Credentials: model.DataBackendCredentials{AccessKeyID: "fixture-key", SecretAccessKey: "fixture-secret"}}
 	placement, err := objectstorage.MultipartPlacementCommitment(originalBackend, "blob")
 	testkit.NoErr(t, err)
 	var recorded bool

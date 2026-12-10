@@ -21,8 +21,7 @@ class HostedDNSHandoffTest(unittest.TestCase):
         executors = (("deployment-uid", 1, [self.worker]), ("a" * 40, "test-image"))
         self.executors = {"api": executors, "worker": executors}
         self.before = {"owner": "api", "completedAt": None, "transferAt": None, "updated": None}
-        self.after = {"owner": "worker", "completedAt": "2026-11-28T00:01:00+00:00",
-                      "transferAt": "2026-11-28T00:00:00+00:00", "updated": 0}
+        self.after = {"owner": "worker", "completedAt": "2026-11-28T00:01:00+00:00", "transferAt": "2026-11-28T00:00:00+00:00", "updated": 0}
 
     def test_busy_retry_rechecks_exact_runtime_before_committing(self):
         self.provision.sql.side_effect = [ProvisionLockBusy("busy"), ""]

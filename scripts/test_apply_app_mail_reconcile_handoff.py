@@ -7,63 +7,40 @@ from scripts.provision_observation_worker_database import ProvisionError, Provis
 
 
 def target(component):
-    return {"revision": "a" * 40, "image": f"ghcr.io/test/{component}@sha256:" + "1" * 64,
-            "deployment": f"control-{component}", "container": component, "replicas": 1}
+    return {"revision": "a" * 40, "image": f"ghcr.io/test/{component}@sha256:" + "1" * 64, "deployment": f"control-{component}", "container": component, "replicas": 1}
 
 
-STANDBY = {
-    "schema": mail.SCHEMA, "api": target("api"), "controller": target("controller"),
-    **{role + kind + "Floor": "b" * 40 for role in ("api", "controller") for kind in ("Forward", "Rollback")},
-}
-PROVIDER = {"repository": "https://github.com/example/fixture", "revision": "d" * 40,
-            "imageDigest": "sha256:" + "1" * 64, "imageEvidence": "digest-pinned-reference"}
+STANDBY = {"schema": mail.SCHEMA, "api": target("api"), "controller": target("controller"), **{role + kind + "Floor": "b" * 40 for role in ("api", "controller") for kind in ("Forward", "Rollback")}}
+PROVIDER = {"repository": "https://github.com/example/fixture", "revision": "d" * 40, "imageDigest": "sha256:" + "1" * 64, "imageEvidence": "digest-pinned-reference"}
 DECLARATION = {**STANDBY, "provider": PROVIDER}
 PROVIDER_RUNTIME = ({**PROVIDER, "readyPods": 1}, {"deployment": ("pod",)})
 API = {"owner": "api", "activated": None, "seeded": True, "active": 2, "confirmed": 0}
-CONTROLLER = {"owner": "controller", "activated": "2026-11-01T12:15:01Z",
-              "seeded": True, "active": 2, "confirmed": 2}
+CONTROLLER = {"owner": "controller", "activated": "2026-11-01T12:15:01Z", "seeded": True, "active": 2, "confirmed": 2}
 LEADER = ("lease-uid", "controller-one", "pod-uid")
 RUNTIME = {"controller": (("deployment-uid", 4, [(LEADER[1], LEADER[2])]), ("rollback", "image"))}
 NOW = datetime(2026, 11, 1, 12, 15, 2, tzinfo=timezone.utc)
 
 
 def metrics(*, owner=0, read_age=8, check_age=1):
-    return "\n".join("fugue_controller_app_mail_" + key + f" {value:.6f}" for key, value in {
-        "seed_complete": 1, "provider_config_ready": 1, "executor_owner": owner,
-        "last_check_timestamp_seconds": NOW.timestamp() - check_age,
-        "provider_read_timestamp_seconds": NOW.timestamp() - read_age,
-    }.items())
+    return "\n".join("fugue_controller_app_mail_" + key + f" {value:.6f}" for key, value in {"seed_complete": 1, "provider_config_ready": 1, "executor_owner": owner, "last_check_timestamp_seconds": NOW.timestamp() - check_age, "provider_read_timestamp_seconds": NOW.timestamp() - read_age}.items())
 
 
 class MailHandoffTests(unittest.TestCase):
     def test_declaration_requires_immutable_roles_and_floors(self):
         self.assertEqual(mail.parse_release(DECLARATION), DECLARATION)
         self.assertEqual(mail.parse_release(STANDBY, standby=True), STANDBY)
-        for candidate in (
-            STANDBY,
-            {**DECLARATION, "provider": {**PROVIDER, "revision": "main"}},
-            {**DECLARATION, "provider": {**PROVIDER, "imageEvidence": "tag"}},
-            {**DECLARATION, "controller": {**DECLARATION["controller"], "container": "worker"}},
-            {**DECLARATION, "api": {**DECLARATION["api"], "image": "image:latest"}},
-            {**DECLARATION, "controllerRollbackFloor": "main"},
-        ):
+        for candidate in (STANDBY, {**DECLARATION, "provider": {**PROVIDER, "revision": "main"}}, {**DECLARATION, "provider": {**PROVIDER, "imageEvidence": "tag"}}, {**DECLARATION, "controller": {**DECLARATION["controller"], "container": "worker"}}, {**DECLARATION, "api": {**DECLARATION["api"], "image": "image:latest"}}, {**DECLARATION, "controllerRollbackFloor": "main"},):
             with self.assertRaises(ProvisionError):
                 mail.parse_release(candidate)
 
     def test_standby_requires_current_leader_and_authenticated_provider_get(self):
         p = Mock(config={"namespace": "test"})
-        p.get.return_value = {"metadata": {"uid": LEADER[0]}, "spec": {
-            "holderIdentity": LEADER[1], "renewTime": "2026-11-01T12:15:01Z", "leaseDurationSeconds": 15,
-        }}
+        p.get.return_value = {"metadata": {"uid": LEADER[0]}, "spec": {"holderIdentity": LEADER[1], "renewTime": "2026-11-01T12:15:01Z", "leaseDurationSeconds": 15}}
         pods = [(LEADER[1], LEADER[2])]
         workload = DECLARATION["controller"]
         p.kube.return_value = metrics()
         self.assertEqual(mail.check_leader(p, workload, pods, "api", NOW), LEADER)
-        for series, owner, expected in [
-            (metrics(read_age=90), "api", "no fresh authenticated read"),
-            (metrics(check_age=65), "api", "not freshly ready"),
-            (metrics(owner=0), "controller", "not freshly ready"),
-        ]:
+        for series, owner, expected in [(metrics(read_age=90), "api", "no fresh authenticated read"), (metrics(check_age=65), "api", "not freshly ready"), (metrics(owner=0), "controller", "not freshly ready")]:
             p.kube.return_value = series
             with self.assertRaisesRegex(ProvisionError, expected):
                 mail.check_leader(p, workload, pods, owner, NOW)
@@ -151,5 +128,4 @@ class MailHandoffTests(unittest.TestCase):
               patch.object(mail, "checked_rollback", side_effect=[("api-lkg", "image"), ("controller-lkg", "image")]),
               patch.object(mail, "verify_source") as source):
             mail.runtime_snapshot(Mock(), DECLARATION)
-        self.assertEqual([call.args[1] for call in source.call_args_list],
-                         [DECLARATION["api"]["revision"], "api-lkg", DECLARATION["controller"]["revision"], "controller-lkg"])
+        self.assertEqual([call.args[1] for call in source.call_args_list], [DECLARATION["api"]["revision"], "api-lkg", DECLARATION["controller"]["revision"], "controller-lkg"])

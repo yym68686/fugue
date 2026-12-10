@@ -16,11 +16,7 @@ func TestStaticEdgeRegistrationTenantAndProjectBoundaries(t *testing.T) {
 	project := mustCreateProject(t, s, owner.ID, "project", "")
 	otherProject := mustCreateProject(t, s, other.ID, "project", "")
 	registration := model.StaticEdgeRegistration{TenantID: owner.ID, ProjectID: project.ID, Name: "edge", EdgeID: "edge-one", Transport: model.StaticEdgeTransportMTLS, SigningKeyID: "key-one", PossessionProofDigest: "sha256:" + strings.Repeat("a", 64)}
-	if _, err := s.CreateStaticEdgeRegistration(model.StaticEdgeRegistration{
-		TenantID: owner.ID, ProjectID: otherProject.ID, Name: "cross-tenant", EdgeID: "cross-tenant",
-		Transport: model.StaticEdgeTransportMTLS, SigningKeyID: "key-one",
-		PossessionProofDigest: registration.PossessionProofDigest,
-	}); err != ErrNotFound {
+	if _, err := s.CreateStaticEdgeRegistration(model.StaticEdgeRegistration{TenantID: owner.ID, ProjectID: otherProject.ID, Name: "cross-tenant", EdgeID: "cross-tenant", Transport: model.StaticEdgeTransportMTLS, SigningKeyID: "key-one", PossessionProofDigest: registration.PossessionProofDigest}); err != ErrNotFound {
 		t.Fatalf("cross-tenant project must be rejected, got %v", err)
 	}
 	testkit.WantErr(t, testkit.Err(s.CreateStaticEdgeRegistration(model.StaticEdgeRegistration{TenantID: owner.ID, ProjectID: project.ID, Name: "missing-proof", EdgeID: "missing-proof", Transport: model.StaticEdgeTransportMTLS})), "missing observation digest was accepted")

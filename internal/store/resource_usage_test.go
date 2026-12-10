@@ -17,17 +17,11 @@ func TestRecordResourceUsageSamplesPrunesAndListsByTarget(t *testing.T) {
 	oldCPU := int64(10)
 	recentCPU := int64(40)
 	otherCPU := int64(90)
-	testkit.NoErr(t, s.RecordResourceUsageSamples([]model.ResourceUsageSample{
-		{TenantID: tenant.ID, TargetKind: model.ClusterNodeWorkloadKindApp, TargetID: "app_a", ObservedAt: now.Add(-3 * time.Hour), CPUMilliCores: &oldCPU},
-		{TenantID: tenant.ID, TargetKind: model.ClusterNodeWorkloadKindApp, TargetID: "app_a", ObservedAt: now.Add(-1 * time.Hour), CPUMilliCores: &recentCPU},
-		{TenantID: tenant.ID, TargetKind: model.ClusterNodeWorkloadKindBackingService, TargetID: "app_a", ObservedAt: now.Add(-30 * time.Minute), CPUMilliCores: &otherCPU},
-	}, time.Time{}), "record samples")
+	testkit.NoErr(t, s.RecordResourceUsageSamples([]model.ResourceUsageSample{{TenantID: tenant.ID, TargetKind: model.ClusterNodeWorkloadKindApp, TargetID: "app_a", ObservedAt: now.Add(-3 * time.Hour), CPUMilliCores: &oldCPU}, {TenantID: tenant.ID, TargetKind: model.ClusterNodeWorkloadKindApp, TargetID: "app_a", ObservedAt: now.Add(-1 * time.Hour), CPUMilliCores: &recentCPU}, {TenantID: tenant.ID, TargetKind: model.ClusterNodeWorkloadKindBackingService, TargetID: "app_a", ObservedAt: now.Add(-30 * time.Minute), CPUMilliCores: &otherCPU}}, time.Time{}), "record samples")
 	mustNoErr(t, s.RecordResourceUsageSamples(nil, now.Add(-2*time.Hour)))
 	samples := testkit.Must(s.ListResourceUsageSamples(tenant.ID, model.ClusterNodeWorkloadKindApp, "app_a", time.Time{}))(t)
 	testkit.Requiref(t, len(samples) == 1, "expected one current app sample, got %+v", samples)
-	if samples[0].CPUMilliCores == nil || *samples[0].CPUMilliCores != recentCPU {
-		t.Fatalf("expected recent cpu sample %d, got %+v", recentCPU, samples[0].CPUMilliCores)
-	}
+	testkit.Requiref(t, !(samples[0].CPUMilliCores == nil || *samples[0].CPUMilliCores != recentCPU), "expected recent cpu sample %d, got %+v", recentCPU, samples[0].CPUMilliCores)
 }
 
 func TestCreateAppRejectsInvalidResourcePolicyFields(t *testing.T) {

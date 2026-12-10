@@ -50,15 +50,7 @@ func TestAppReleasesByIDsMatchFilteredFullList(t *testing.T) {
 			makeRelease(app.ID, model.AppReleaseRolePrevious, model.AppReleaseStatusServing)
 			ids := []string{second.ID, " " + first.ID + " ", second.ID, retired.ID, foreign.ID, "missing"}
 			membership := trimmedStringSet(ids)
-			filters := []model.AppReleaseFilter{
-				{TenantID: app.TenantID, AppID: app.ID, PlatformAdmin: true},
-				{TenantID: app.TenantID, AppID: app.ID},
-				{TenantID: "other-tenant", AppID: app.ID, PlatformAdmin: true},
-				{TenantID: app.TenantID, AppID: other.ID},
-				{TenantID: app.TenantID, AppID: app.ID, IncludeRetired: true},
-				{TenantID: app.TenantID, AppID: app.ID, ActiveOnly: true},
-				{TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRolePrevious},
-			}
+			filters := []model.AppReleaseFilter{{TenantID: app.TenantID, AppID: app.ID, PlatformAdmin: true}, {TenantID: app.TenantID, AppID: app.ID}, {TenantID: "other-tenant", AppID: app.ID, PlatformAdmin: true}, {TenantID: app.TenantID, AppID: other.ID}, {TenantID: app.TenantID, AppID: app.ID, IncludeRetired: true}, {TenantID: app.TenantID, AppID: app.ID, ActiveOnly: true}, {TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRolePrevious}}
 			verify := func() {
 				t.Helper()
 				for _, filter := range filters {

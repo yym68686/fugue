@@ -75,8 +75,7 @@ VALUES ($1,$2,$3,'deploy','running','managed','system','snapshot-test',now(),now
 			}
 		}
 	}
-	testkit.Requiref(t, !(len(current.Operations) != 1 || current.Operations[0].ID != opID || current.Operations[0].ActiveDeploy() ||
-		len(current.TrafficPolicies) != 1 || promoted.ID == release.ID || !current.Operations[0].SyncedStableRelease(current.TrafficPolicies[0], promoted)), "missing completed deploy and its automatic policy sync: ops=%+v policies=%+v", current.Operations, current.TrafficPolicies)
+	testkit.Requiref(t, !(len(current.Operations) != 1 || current.Operations[0].ID != opID || current.Operations[0].ActiveDeploy() || len(current.TrafficPolicies) != 1 || promoted.ID == release.ID || !current.Operations[0].SyncedStableRelease(current.TrafficPolicies[0], promoted)), "missing completed deploy and its automatic policy sync: ops=%+v policies=%+v", current.Operations, current.TrafficPolicies)
 	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_app_traffic_policies SET updated_at=updated_at+interval '30 milliseconds' WHERE id=$1`, current.TrafficPolicies[0].ID)))
 	legacy, err := s.CaptureRouteBusinessSnapshot(ctx)
 	testkit.Requiref(t, !(err != nil || len(legacy.Operations) != 1), "legacy writer lost exact promotion evidence: %+v, %v", legacy.Operations, err)

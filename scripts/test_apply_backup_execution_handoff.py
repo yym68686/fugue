@@ -64,5 +64,4 @@ $$;
             self.assertIsNone(transfer())
             self.assertEqual((owner(), fixture.lease_checks), ("worker", 2))
         finally:
-            fixture.sql("DROP FUNCTION fugue_backup_execution.owner_v1(); DROP SCHEMA fugue_backup_execution; "
-                        "DROP TABLE public.fugue_meta, public.fugue_backup_runs;")
+            fixture.sql("DROP FUNCTION fugue_backup_execution.owner_v1(); DROP SCHEMA fugue_backup_execution; " "DROP TABLE public.fugue_meta, public.fugue_backup_runs;")

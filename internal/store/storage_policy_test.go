@@ -28,12 +28,7 @@ func updateStoragePolicy(t testing.TB, s *Store, update func(*storagePolicySnaps
 	}
 	settings.Policy.Version = 1
 	write("policy.json", settings.Policy)
-	for name, policy := range map[string]storagepolicy.Toggle{
-		"compiler-input-codec.json":        settings.Codec.Policy,
-		"compiler-input-shared.json":       settings.Shared.Policy,
-		"compiler-input-separated.json":    settings.Separated.Policy,
-		"artifact-content-references.json": settings.ArtifactReferences.Policy,
-	} {
+	for name, policy := range map[string]storagepolicy.Toggle{"compiler-input-codec.json": settings.Codec.Policy, "compiler-input-shared.json": settings.Shared.Policy, "compiler-input-separated.json": settings.Separated.Policy, "artifact-content-references.json": settings.ArtifactReferences.Policy} {
 		if policy.Version != 0 {
 			write(name, policy)
 		}

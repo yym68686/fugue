@@ -58,8 +58,7 @@ func TestSourceSyncCheckKeepsExactAcceptedReleaseAcrossUnrelatedOperations(t *te
 		t.Fatalf("record source check: %v, %v", ok, err)
 	}
 	source.CommitSHA = "target"
-	syncOp := testkit.Must(st.CreateOperation(model.Operation{AppID: app.ID, TenantID: app.TenantID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeBootstrap,
-		RequestedByID: model.OperationRequestedByGitHubSyncController, DesiredSpec: &app.Spec, DesiredSource: &source, DesiredOriginSource: &source}))(t)
+	syncOp := testkit.Must(st.CreateOperation(model.Operation{AppID: app.ID, TenantID: app.TenantID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, DesiredSpec: &app.Spec, DesiredSource: &source, DesiredOriginSource: &source}))(t)
 	testkit.NoErr(t, testkit.Err(st.FailOperation(syncOp.ID, "synthetic failure")))
 	resize := testkit.Must(st.CreateOperation(managedPostgresResizeOperation(f, managedPostgresResizeTarget())))(t)
 	testkit.NoErr(t, testkit.Err(st.FailOperation(resize.ID, "synthetic failure")))

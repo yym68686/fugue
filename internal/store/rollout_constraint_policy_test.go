@@ -23,10 +23,7 @@ func testRolloutConstraintPolicyOperation(t *testing.T, s *Store) {
 	t.Helper()
 	tenant := mustCreateTenant(t, s, model.NewID("constraint-policy"))
 	project := mustCreateProject(t, s, tenant.ID, "policy", "")
-	app, err := s.CreateApp(tenant.ID, project.ID, "service", "", model.AppSpec{
-		Image: "registry.example/service:v1", Replicas: 1, Ports: []int{8080},
-		Continuity: &model.AppContinuityPolicy{ZeroDowntime: &model.AppZeroDowntimePolicy{Enabled: true, Mode: model.AppZeroDowntimeModeSafe, Strategy: model.AppZeroDowntimeStrategyStableCandidate}},
-	})
+	app, err := s.CreateApp(tenant.ID, project.ID, "service", "", model.AppSpec{Image: "registry.example/service:v1", Replicas: 1, Ports: []int{8080}, Continuity: &model.AppContinuityPolicy{ZeroDowntime: &model.AppZeroDowntimePolicy{Enabled: true, Mode: model.AppZeroDowntimeModeSafe, Strategy: model.AppZeroDowntimeStrategyStableCandidate}}})
 	mustNoErr(t, err)
 	desired := app.Spec
 	desired.Continuity = model.CloneAppContinuityPolicy(app.Spec.Continuity)

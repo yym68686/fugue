@@ -15,10 +15,7 @@ import (
 
 func TestConfigurationRuntimeRetentionStillProtectsOriginalProvenancePostgres(t *testing.T) {
 	db, address, _ := hotInventoryTestDatabase(t)
-	compiled, err := platformconfig.Compile(platformconfig.CompileRequest{
-		Intent: platformconfig.PlatformIntent{Generation: "intent"}, Policy: platformconfig.PolicySnapshot{Generation: "policy", RuntimeInputMode: platformconfig.RuntimeInputConfigurationV1},
-		RuntimeSnapshot: platformconfig.RuntimeSnapshot{Facts: map[string]any{"audit": "original"}},
-	})
+	compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: platformconfig.PlatformIntent{Generation: "intent"}, Policy: platformconfig.PolicySnapshot{Generation: "policy", RuntimeInputMode: platformconfig.RuntimeInputConfigurationV1}, RuntimeSnapshot: platformconfig.RuntimeSnapshot{Facts: map[string]any{"audit": "original"}}})
 	mustNoErr(t, err)
 	// Retention must resolve the original compiler sources as well as the
 	// independently stored runtime input. A source absent from the ledger is
@@ -56,10 +53,7 @@ func TestConfigurationRuntimeUsesSeparatedPGWithoutOriginalChunks(t *testing.T) 
 	s := separatedTestStore(t)
 	keys := bundleauth.NewKeyring("synthetic-runtime-pg-key", "runtime", "", "", nil)
 	s.ConfigurePlatformArtifactSigning(keys)
-	compiled := testkit.Must(platformconfig.Compile(platformconfig.CompileRequest{
-		Intent: platformconfig.PlatformIntent{Generation: "intent"}, Policy: platformconfig.PolicySnapshot{Generation: "policy", RuntimeInputMode: platformconfig.RuntimeInputConfigurationV1},
-		RuntimeSnapshot: platformconfig.RuntimeSnapshot{Facts: map[string]any{"original": strings.Repeat("audit", 10000)}},
-	}))(t)
+	compiled := testkit.Must(platformconfig.Compile(platformconfig.CompileRequest{Intent: platformconfig.PlatformIntent{Generation: "intent"}, Policy: platformconfig.PolicySnapshot{Generation: "policy", RuntimeInputMode: platformconfig.RuntimeInputConfigurationV1}, RuntimeSnapshot: platformconfig.RuntimeSnapshot{Facts: map[string]any{"original": strings.Repeat("audit", 10000)}}}))(t)
 	// Never persist the old snapshot. This is local storage/read-path coverage,
 	// not a representative confidential recovery or full business E2E proof.
 	mustNoErr(t, s.EnsurePlatformCompilerInput(*compiled.RuntimeInput, compiled.Lineage.RuntimeInputDigest))

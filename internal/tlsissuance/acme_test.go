@@ -230,9 +230,7 @@ func TestACMEOrderCreationWithLostResultIsNotRetriedByReplacement(t *testing.T) 
 	orderURL := authority.URL + "/order/recovered"
 	testkit.NoErr(t, replacement.RecoverOrder(t.Context(), "site.example.test", orderURL))
 	state = b.states["site.example.test"]
-	if state.Order == nil || state.Order.CreationPending || state.Order.URI != orderURL || !state.NextAttempt.IsZero() || requests.Load() != 1 || lookups.Load() != 2 || b.publishes != 0 {
-		t.Fatalf("verified recovery changed the wrong state: %+v", state.Order)
-	}
+	testkit.Requiref(t, !(state.Order == nil || state.Order.CreationPending || state.Order.URI != orderURL || !state.NextAttempt.IsZero() || requests.Load() != 1 || lookups.Load() != 2 || b.publishes != 0), "verified recovery changed the wrong state: %+v", state.Order)
 }
 
 func TestACMELegacyWriterLeavesOrderStateReadableByRollback(t *testing.T) {

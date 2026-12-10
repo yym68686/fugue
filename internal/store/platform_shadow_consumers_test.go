@@ -83,8 +83,7 @@ func testShadowObservationIsolation(t *testing.T, s *Store, parent model.Platfor
 	if _, err := s.AcceptPlatformShadowConsumerHeartbeat(claims, h, time.Now().UTC(), celldns.Keys()); err == nil || consumerInputCounts(t, s) != counts {
 		t.Fatal("cold shadow advanced observation/audit", err)
 	}
-	plan, err := s.planConsumerInputPreparation(t.Context(), ConsumerInputPreparationContract{Version: 1, Mode: "shadow", ExpectedSetID: set.ID, Heartbeat: &h, OperationKey: "neutral-shadow-preparation",
-		CompilerInputPreparationBudget: CompilerInputPreparationBudget{MaxInputs: 32, MaxRawBytes: 128 << 20, MaxStoredBytes: 128 << 20, MaxGetBytes: 448 << 20, MaxGetRequests: 32768, MaxSeconds: 30}}, "sha256:"+strings.Repeat("b", 64))
+	plan, err := s.planConsumerInputPreparation(t.Context(), ConsumerInputPreparationContract{Version: 1, Mode: "shadow", ExpectedSetID: set.ID, Heartbeat: &h, OperationKey: "neutral-shadow-preparation", CompilerInputPreparationBudget: CompilerInputPreparationBudget{MaxInputs: 32, MaxRawBytes: 128 << 20, MaxStoredBytes: 128 << 20, MaxGetBytes: 448 << 20, MaxGetRequests: 32768, MaxSeconds: 30}}, "sha256:"+strings.Repeat("b", 64))
 	mustNoErr(t, err)
 	objects := &archiveTestObjects{failGet: true}
 	if restored, err := restoreConsumerInputs(t.Context(), s.db, plan.Ticket, plan.VerificationKey, objects); err != nil || restored.Prepared || restored.ConsumerActivated || restored.Usage.GetRequests != 0 || consumerInputCounts(t, s) != counts {

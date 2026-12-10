@@ -111,9 +111,7 @@ VALUES ('tls_app','tls_tenant','tls_project','tls-app','{}','{}',clock_timestamp
 	testkit.NoErr(t, testkit.Err(api.PutHostedZone(model.HostedZone{ZoneName: zone, TenantID: tenant, ProjectID: project, Status: "active", DelegationStatus: "ready"})))
 	testkit.NoErr(t, testkit.Err(api.PutAppDomain(model.AppDomain{Hostname: host, TenantID: tenant, AppID: app, Status: model.AppDomainStatusVerified, DNSMode: model.AppDomainDNSModeManual})))
 	domain := tlsissuance.DomainPolicy{Hostname: host, TenantID: tenant, AppID: app, Mode: "dns-01", DNSZone: zone, ValidationTargets: []string{"192.0.2.1:53"}}
-	policy := tlsissuance.Policy{Schema: "fugue.tls-issuance-policy/v1", Generation: 1, Enabled: true,
-		DirectoryURL: "https://ca.example.test/directory", IssuerID: "test-issuer", RenewBeforeHours: 720,
-		RetryBaseSeconds: 3600, Domains: []tlsissuance.DomainPolicy{domain}}
+	policy := tlsissuance.Policy{Schema: "fugue.tls-issuance-policy/v1", Generation: 1, Enabled: true, DirectoryURL: "https://ca.example.test/directory", IssuerID: "test-issuer", RenewBeforeHours: 720, RetryBaseSeconds: 3600, Domains: []tlsissuance.DomainPolicy{domain}}
 	testkit.NoErr(t, api.PutTLSIssuancePolicy(ctx, policy))
 	if p, err := worker.ReadTLSIssuancePolicy(ctx); err != nil || p.Generation != policy.Generation {
 		t.Fatalf("standby policy: generation %d, error %v", p.Generation, err)
@@ -149,11 +147,7 @@ VALUES ('tls_app','tls_tenant','tls_project','tls-app','{}','{}',clock_timestamp
 			t.Fatalf("transfer failed on fixture: %v\n%s", err, output)
 		}
 	}
-	for _, statement := range []string{
-		`UPDATE public.fugue_meta SET value='api' WHERE key='tls-issuance/v1/writer'`,
-		`DELETE FROM public.fugue_meta WHERE key LIKE 'tls-issuance/v1/state/%'`,
-		`ALTER TABLE public.fugue_meta DISABLE TRIGGER fugue_tls_issuer_writer_v1`,
-	} {
+	for _, statement := range []string{`UPDATE public.fugue_meta SET value='api' WHERE key='tls-issuance/v1/writer'`, `DELETE FROM public.fugue_meta WHERE key LIKE 'tls-issuance/v1/state/%'`, `ALTER TABLE public.fugue_meta DISABLE TRIGGER fugue_tls_issuer_writer_v1`} {
 		tx, err := admin.BeginTx(ctx, nil)
 		testkit.NoErr(t, err)
 		if _, err := tx.ExecContext(ctx, `SET LOCAL ROLE `+runtimeRole); err != nil {

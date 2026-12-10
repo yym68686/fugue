@@ -10,12 +10,7 @@ from scripts import bootstrap_cell_producer as bootstrap
 def fixture():
     cell = "cell-a"
     scope = "authority-cell:" + cell
-    topology = {
-        "schema_version": "edge-topology/v1",
-        "authority_cells": [{"id": cell}],
-        "serving_pools": [{"id": "pool-public"}],
-        "edges": [{"id": "edge-a", "authority_cell_id": cell, "serving_pool_ids": ["pool-public"], "capabilities": ["http", "tls"], "failure_domains": {"host": "edge-a"}}],
-    }
+    topology = {"schema_version": "edge-topology/v1", "authority_cells": [{"id": cell}], "serving_pools": [{"id": "pool-public"}], "edges": [{"id": "edge-a", "authority_cell_id": cell, "serving_pool_ids": ["pool-public"], "capabilities": ["http", "tls"], "failure_domains": {"host": "edge-a"}}]}
     intent = {"schema_version": "fugue.platform.config/v1", "generation": "intent", "scope": scope, "authority_cell_id": cell, "edge_topology": topology, "dns_consumers": [{"node_id": "dns-a", "edge_group_id": cell, "zones": ["example.test"], "probe_label": "probe", "probe_ttl": 60}]}
     membership = {"schema_version": "fugue.traffic-consumer-topology/v1", "authority_cell_id": cell, "edge_node_ids": ["edge-a"], "dns_node_ids": ["dns-a"]}
     topology_digest = "sha256:" + hashlib.sha256(json.dumps(membership, separators=(",", ":")).encode()).hexdigest()
@@ -149,12 +144,7 @@ class BootstrapTests(unittest.TestCase):
     def test_validate_requires_exact_cell_scope_and_shadow_only(self):
         config = fixture()
         self.assertIs(bootstrap.validate(config), config)
-        for mutate in [
-            lambda c: c["producer"].update(mode="serving"),
-            lambda c: c["producer"].update(target_scope="global"),
-            lambda c: c["projection_policy"].update(consumer_topology_digest="sha256:" + "0" * 64),
-            lambda c: c["static_intent"].update(authority_cell_id="cell-b"),
-        ]:
+        for mutate in [lambda c: c["producer"].update(mode="serving"), lambda c: c["producer"].update(target_scope="global"), lambda c: c["projection_policy"].update(consumer_topology_digest="sha256:" + "0" * 64), lambda c: c["static_intent"].update(authority_cell_id="cell-b")]:
             changed = copy.deepcopy(config)
             mutate(changed)
             with self.assertRaises(ValueError):

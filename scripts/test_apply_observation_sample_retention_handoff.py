@@ -12,20 +12,10 @@ class SampleRetentionHandoffTest(unittest.TestCase):
         provision.config = CONFIG
         provision.credential.return_value = UID, "synthetic-unused-password"
         provision.find_primary.return_value = ("synthetic-primary", UID)
-        release = {
-            "api": {"revision": "a" * 40}, "worker": {"revision": "b" * 40},
-            "apiForwardFloor": "a" * 40, "apiRollbackFloor": "c" * 40,
-            "workerForwardFloor": "b" * 40, "workerRollbackFloor": "d" * 40,
-        }
+        release = {"api": {"revision": "a" * 40}, "worker": {"revision": "b" * 40}, "apiForwardFloor": "a" * 40, "apiRollbackFloor": "c" * 40, "workerForwardFloor": "b" * 40, "workerRollbackFloor": "d" * 40}
         target = ((UID, 1, [("synthetic-pod", UID)]), ("f" * 40, "synthetic-image"))
-        before = {name: {
-            "owner": "api", "fence": False, "transferAt": None, "completedAt": None,
-            "completedPasses": 0, "totalDeleted": 0,
-        } for name in handoff.TARGETS}
-        after = {name: {
-            "owner": "worker", "fence": True, "transferAt": "2026-01-01T00:00:00+00:00",
-            "completedAt": "2026-01-01T00:00:01+00:00", "completedPasses": 1,
-        } for name in handoff.TARGETS}
+        before = {name: {"owner": "api", "fence": False, "transferAt": None, "completedAt": None, "completedPasses": 0, "totalDeleted": 0} for name in handoff.TARGETS}
+        after = {name: {"owner": "worker", "fence": True, "transferAt": "2026-01-01T00:00:00+00:00", "completedAt": "2026-01-01T00:00:01+00:00", "completedPasses": 1} for name in handoff.TARGETS}
         return provision, release, target, before, after
 
     def test_old_rollback_or_changed_policy_stops_before_activation(self):
@@ -79,8 +69,7 @@ class SampleRetentionHandoffTest(unittest.TestCase):
             self.assertEqual(handoff.apply(provision, release, {}, {}, handoff.ACTIVATION.read_text(), 0), after)
         self.assertEqual(check.call_count, 6)
         self.assertEqual(provision.sql.call_count, 2)
-        self.assertTrue(all(call.kwargs["busy_messages"] == handoff.ACTIVATION_LOCK_MESSAGES
-                            for call in provision.sql.call_args_list))
+        self.assertTrue(all(call.kwargs["busy_messages"] == handoff.ACTIVATION_LOCK_MESSAGES for call in provision.sql.call_args_list))
         delay.assert_called_once_with(handoff.ACTIVATION_RETRY_DELAYS[0])
 
     def test_lost_response_cannot_trigger_an_automatic_second_write(self):
