@@ -13,25 +13,19 @@ from scripts import publish_diagnostic_catalog as publisher
 def config():
     return {
         "namespace": "system-test", "repository": "registry.example/diagnostics",
-        "catalog": {"protocol": "fugue.diagnostics/v1", "generation": 1, "runner_image": "$runner",
-                    "policy": {"namespaces": ["system-test"], "profiles": ["cluster-read"], "service_account": "observer-test"},
-                    "probes": [{"id": "sample-test", "image": "$runner", "profile": "cluster-read", "target_types": ["node"],
-                                "max_duration_seconds": 30, "parameters": {}, "config": {"collectors": []}}]},
+        "catalog": {"protocol": "fugue.diagnostics/v1", "generation": 1, "runner_image": "$runner", "policy": {"namespaces": ["system-test"], "profiles": ["cluster-read"], "service_account": "observer-test"}, "probes": [{"id": "sample-test", "image": "$runner", "profile": "cluster-read", "target_types": ["node"], "max_duration_seconds": 30, "parameters": {}, "config": {"collectors": []}}]},
         "reader_rules": [{"apiGroups": [""], "resources": ["pods"], "verbs": ["get", "list"]}],
     }
 
 
 class DiagnosticPublicationTest(unittest.TestCase):
     def test_storage_probe_reports_single_copy_and_block_profile(self):
-        value = json.loads((Path(__file__).resolve().parents[1] /
-                            'deploy/environments/production/diagnostics/catalog.json').read_text())
+        value = json.loads((Path(__file__).resolve().parents[1] / 'deploy/environments/production/diagnostics/catalog.json').read_text())
         probes = [p for p in value['catalog']['probes'] if p['id'] == 'runtime-storage-budget']
         self.assertEqual(len(probes), 1)
         collectors = probes[0]['config']['collectors']
         fields = next(c['fields'] for c in collectors if c.get('path') == '/v1/snapshots/storage')
-        self.assertTrue({'artifact_content_references', 'artifact_content_references_read_failed',
-                         'artifact_content_deduplicated_rows', 'artifact_content_deduplicate_failed',
-                         'compiler_input_blocks', 'compiler_input_blocks_read_failed', 'storage_lifecycle'} <= set(fields))
+        self.assertTrue({'artifact_content_references', 'artifact_content_references_read_failed', 'artifact_content_deduplicated_rows', 'artifact_content_deduplicate_failed', 'compiler_input_blocks', 'compiler_input_blocks_read_failed', 'storage_lifecycle'} <= set(fields))
 
     def test_initial_recovery_waits_without_creating_partial_configuration(self):
         with mock.patch.object(publisher, "get", return_value=None), mock.patch.object(publisher, "put") as put:
@@ -62,8 +56,7 @@ class DiagnosticPublicationTest(unittest.TestCase):
         public = publisher.public_key(seed)
         payload = publisher.canonical({"observation": "original"})
         key_id = hashlib.sha256(public).hexdigest()[:16]
-        envelope = {"key_id": key_id, "payload": base64.b64encode(payload).decode(),
-                    "signature": base64.b64encode(publisher.sign(payload, seed + public)).decode()}
+        envelope = {"key_id": key_id, "payload": base64.b64encode(payload).decode(), "signature": base64.b64encode(publisher.sign(payload, seed + public)).decode()}
         keys = {key_id: base64.b64encode(public).decode()}
         self.assertEqual(publisher.verify(envelope, keys), {"observation": "original"})
         changed = dict(envelope, payload=base64.b64encode(b'{"observation":"changed"}').decode())
@@ -74,9 +67,7 @@ class DiagnosticPublicationTest(unittest.TestCase):
 
     def test_policy_cannot_add_mutations_or_credentials(self):
         image = "registry.example/diagnostics@sha256:" + "a" * 64
-        for rule in [{"apiGroups": [""], "resources": ["pods"], "verbs": ["delete"]},
-                     {"apiGroups": [""], "resources": ["secrets"], "verbs": ["get"]},
-                     {"apiGroups": [""], "resources": ["pods/exec"], "verbs": ["get"]}]:
+        for rule in [{"apiGroups": [""], "resources": ["pods"], "verbs": ["delete"]}, {"apiGroups": [""], "resources": ["secrets"], "verbs": ["get"]}, {"apiGroups": [""], "resources": ["pods/exec"], "verbs": ["get"]}]:
             value = config()
             value["reader_rules"] = [rule]
             with self.assertRaises(ValueError):

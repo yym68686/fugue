@@ -13,11 +13,7 @@ from scripts.observation_rollup_writer_fence import handoff_sql
 from scripts.provision_observation_worker_database import BINDING, SCHEMA, Provision, ProvisionError, scram_verifier
 
 
-CONFIG = {
-    "schema": SCHEMA, "namespace": "test-system", "cluster": "test-postgres",
-    "clusterUID": "a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0a0", "systemID": "1234567890123456789",
-    "database": "observation_test", "role": "fugue_observation_synthetic", "secret": "worker-database",
-}
+CONFIG = {"schema": SCHEMA, "namespace": "test-system", "cluster": "test-postgres", "clusterUID": "a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0a0", "systemID": "1234567890123456789", "database": "observation_test", "role": "fugue_observation_synthetic", "secret": "worker-database"}
 SECRET_UID = "b0b0b0b0-b0b0-b0b0-b0b0-b0b0b0b0b0b0"
 
 
@@ -95,10 +91,7 @@ class ProvisionTests(unittest.TestCase):
             self.fail("refusing non-disposable provision test target")
 
         def sql(body, address=dsn):
-            return subprocess.run(
-                ["psql", "-qXAtw", "-v", "ON_ERROR_STOP=1", address],
-                input=body, text=True, capture_output=True, check=False, timeout=15,
-            )
+            return subprocess.run(["psql", "-qXAtw", "-v", "ON_ERROR_STOP=1", address], input=body, text=True, capture_output=True, check=False, timeout=15)
         identity = sql("SELECT system_identifier::text FROM pg_control_system();")
         self.assertEqual(0, identity.returncode)
         config = dict(CONFIG, systemID=identity.stdout.strip())
@@ -144,8 +137,7 @@ INSERT INTO fugue_edge_quality_rollup_watermarks (window_name) VALUES ('5m');
         self.assertEqual(0, sql("INSERT INTO fugue_edge_quality_rollups VALUES ('initial');", old).returncode)
         # Model a pre-compatibility API transaction that never took the named
         # advisory lock. The handoff must still fail before installing a fence.
-        holder = subprocess.Popen(["psql", "-qXAtw", "-v", "ON_ERROR_STOP=1", old],
-                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        holder = subprocess.Popen(["psql", "-qXAtw", "-v", "ON_ERROR_STOP=1", old], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         try:
             holder.stdin.write("BEGIN;\nINSERT INTO fugue_edge_quality_rollups VALUES ('in flight');\nSELECT 'held';\n")
             holder.stdin.flush()
@@ -169,13 +161,7 @@ INSERT INTO fugue_edge_quality_rollup_watermarks (window_name) VALUES ('5m');
             self.assertGreater(json.loads(snapshot)["cutoverUnix"], 0)
         self.assertEqual("worker", sql("SELECT owner FROM fugue_edge_quality_rollup_owner;", address).stdout.strip())
         self.assertEqual(0, sql("INSERT INTO fugue_edge_quality_rollup_watermarks SELECT '5m' WHERE false;", old).returncode)
-        for change in (
-            "INSERT INTO fugue_edge_quality_rollups VALUES ('duplicate');",
-            "INSERT INTO fugue_edge_quality_rollup_watermarks VALUES ('older');",
-            "UPDATE fugue_edge_quality_rollups SET hostname = 'rewound';",
-            "DELETE FROM fugue_edge_quality_rollups;",
-            "TRUNCATE fugue_edge_quality_rollups;",
-        ):
+        for change in ("INSERT INTO fugue_edge_quality_rollups VALUES ('duplicate');", "INSERT INTO fugue_edge_quality_rollup_watermarks VALUES ('older');", "UPDATE fugue_edge_quality_rollups SET hostname = 'rewound';", "DELETE FROM fugue_edge_quality_rollups;", "TRUNCATE fugue_edge_quality_rollups;",):
             denied = sql(change, old)
             self.assertNotEqual(0, denied.returncode)
             self.assertIn("observation rollup writes belong to the worker", denied.stderr)

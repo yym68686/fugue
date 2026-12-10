@@ -53,11 +53,7 @@ class IssuerReleaseCase(TestCase):
 
     def test_active_predecessor_does_not_allow_a_binding_or_policy_change(self):
         self.assertEqual("active", run.predecessor_mode(deepcopy(self.manifest), self.manifest))
-        for kind, edit in (
-            ("NetworkPolicy", lambda obj: obj["spec"]["egress"].append({})),
-            ("ConfigMap", lambda obj: obj["data"].update({"bindings.json": '{"bindings":[{"role":"dns"}]}'})),
-            ("Deployment", lambda obj: obj["spec"].update(replicas=2)),
-        ):
+        for kind, edit in (("NetworkPolicy", lambda obj: obj["spec"]["egress"].append({})), ("ConfigMap", lambda obj: obj["data"].update({"bindings.json": '{"bindings":[{"role":"dns"}]}'})), ("Deployment", lambda obj: obj["spec"].update(replicas=2)),):
             changed = deepcopy(self.manifest)
             edit(next(obj for obj in changed["items"] if obj["kind"] == kind))
             with self.subTest(kind=kind), self.assertRaises(run.ProvisionError):
@@ -67,13 +63,9 @@ class IssuerReleaseCase(TestCase):
         fixture = mock.Mock()
         intent = json.loads((run.BASE / "intent.json").read_text())
         accepted = run.standby_predecessor(intent)
-        fixture.get.return_value = {"metadata": {"uid": "same-uid", "generation": 8,
-            "annotations": {"fugue.pro/production-config-sha": accepted["revision"]}}}
+        fixture.get.return_value = {"metadata": {"uid": "same-uid", "generation": 8, "annotations": {"fugue.pro/production-config-sha": accepted["revision"]}}}
         old = ("same-uid", 8, [("pod", "old-pod-uid")])
-        with mock.patch.object(run, "verify_network_peer") as peers, mock.patch.object(
-                run.gate, "observe", return_value={"custody": "api"}) as custody, mock.patch.object(
-                run, "active_identity", return_value=old) as serving, mock.patch.object(
-                run, "verified_public_trust") as trust:
+        with mock.patch.object(run, "verify_network_peer") as peers, mock.patch.object(run.gate, "observe", return_value={"custody": "api"}) as custody, mock.patch.object(run, "active_identity", return_value=old) as serving, mock.patch.object(run, "verified_public_trust") as trust:
             evidence = run.preflight(fixture, self.release, self.network, intent, "active")
             peers.assert_called_once_with(fixture, self.network)
             custody.assert_called_once_with(fixture, self.release)
@@ -102,11 +94,8 @@ class IssuerReleaseCase(TestCase):
                     run.check_manifest(altered, self.release, self.network)
 
     def test_api_peer_drift_is_rejected(self):
-        service = {"metadata": {"uid": self.network["serviceUID"]}, "spec": {"clusterIPs": [self.network["serviceIP"]],
-                   "ports": [{"name": "https", "port": 443, "protocol": "TCP", "targetPort": 6443}]}}
-        slice_data = {"items": [{"metadata": {"uid": self.network["endpointUID"]}, "addressType": "IPv4",
-                      "ports": [{"name": "https", "port": 6443, "protocol": "TCP"}],
-                      "endpoints": [{"conditions": {"ready": True}, "addresses": [self.network["endpointIP"]]}]}]}
+        service = {"metadata": {"uid": self.network["serviceUID"]}, "spec": {"clusterIPs": [self.network["serviceIP"]], "ports": [{"name": "https", "port": 443, "protocol": "TCP", "targetPort": 6443}]}}
+        slice_data = {"items": [{"metadata": {"uid": self.network["endpointUID"]}, "addressType": "IPv4", "ports": [{"name": "https", "port": 6443, "protocol": "TCP"}], "endpoints": [{"conditions": {"ready": True}, "addresses": [self.network["endpointIP"]]}]}]}
         fixture = mock.Mock()
         fixture.kube.side_effect = lambda *args: json.dumps(service if args[1] == "service" else slice_data)
         run.verify_network_peer(fixture, self.network)
@@ -118,8 +107,7 @@ class IssuerReleaseCase(TestCase):
         atom = json.loads((run.BASE / "intent.json").read_text())
         predecessor = run.standby_predecessor(atom)
         self.assertEqual(predecessor, run.standby_predecessor({**atom, "generation": atom["generation"] + 1}))
-        for changed in ({"generation": True}, {"generation": 2}, {"expectedPreviousPresent": False},
-                        {"expectedPreviousManifestSha": "9" * 40}, {"expectedPreviousImageDigest": "mutable"}):
+        for changed in ({"generation": True}, {"generation": 2}, {"expectedPreviousPresent": False}, {"expectedPreviousManifestSha": "9" * 40}, {"expectedPreviousImageDigest": "mutable"}):
             with self.subTest(changed=changed), self.assertRaises(run.ProvisionError):
                 run.standby_predecessor({**atom, **changed})
 
@@ -138,12 +126,7 @@ class IssuerReleaseCase(TestCase):
 
     def test_unavailable_and_denied_reads_never_report_a_secret_or_retry_writes(self):
         provision = self.new_provision()
-        for reason, count, category in (
-            ("Forbidden: synthetic-private-content", 1, "not authorized"),
-            ("NotFound: synthetic-private-content", 1, "not found"),
-            ("ServiceUnavailable: synthetic-private-content", 3, "temporarily unavailable"),
-            ("unrecognized synthetic-private-content", 1, "unclassified error"),
-        ):
+        for reason, count, category in (("Forbidden: synthetic-private-content", 1, "not authorized"), ("NotFound: synthetic-private-content", 1, "not found"), ("ServiceUnavailable: synthetic-private-content", 3, "temporarily unavailable"), ("unrecognized synthetic-private-content", 1, "unclassified error"),):
             result = run.subprocess.CompletedProcess([], 1, "synthetic-private-content", reason)
             with self.subTest(category=category), mock.patch.object(run.subprocess, "run", return_value=result) as command, mock.patch.object(run.time, "sleep"):
                 with self.assertRaisesRegex(run.ProvisionError, rf"configmap/{run.BINDINGS}.*{category}") as err:

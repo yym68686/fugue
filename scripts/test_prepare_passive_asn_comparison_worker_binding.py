@@ -26,14 +26,11 @@ class ComparisonWorkerBindingTest(TestCase):
         self.backends = setup.backends
         self.name = worker_admission.SUFFIX + "1"
         self.image = self.release["worker"]["image"].split("@")[0] + "@sha256:" + "a" * 64
-        self.declaration = {"schema": "fugue.passive-asn-comparison-binding/v1", "bindingName": self.name,
-                            "workerRevision": "f" * 40, "workerImage": self.image,
-                            "stageRun": "123456", "stageAttempt": "1"}
+        self.declaration = {"schema": "fugue.passive-asn-comparison-binding/v1", "bindingName": self.name, "workerRevision": "f" * 40, "workerImage": self.image, "stageRun": "123456", "stageAttempt": "1"}
         self.helper = "ghcr.io/yym68686/fugue-observation-identity@sha256:" + "5" * 64
 
     def render(self, previous=None, **options):
-        return worker_admission.render(self.previous if previous is None else previous, self.release, self.backends,
-                                       **({"name": self.name, "image": self.image} | options))
+        return worker_admission.render(self.previous if previous is None else previous, self.release, self.backends, **({"name": self.name, "image": self.image} | options))
 
     def test_preserves_existing_binding_bytes_and_admits_only_candidate_and_incumbent(self):
         original = deepcopy(self.previous)
@@ -48,13 +45,11 @@ class ComparisonWorkerBindingTest(TestCase):
             self.assertEqual(after[key], before[key])
         old = json.loads(before[old_binding]["data"]["bindings.json"])
         new = json.loads(after["ConfigMap", self.name]["data"]["bindings.json"])
-        self.assertEqual(new["bindings"][0], {**old["bindings"][0], "image": self.image,
-                                             "rollbackImage": self.release["worker"]["image"]})
+        self.assertEqual(new["bindings"][0], {**old["bindings"][0], "image": self.image, "rollbackImage": self.release["worker"]["image"]})
         self.assertEqual(new["bindings"][1:], old["bindings"][1:])
 
     def test_refuses_old_non_pinned_or_foreign_image_and_changed_predecessor(self):
-        for image in (self.release["worker"]["image"], self.release["rollback"]["image"],
-                      "registry.example/worker:latest", "registry.example/worker@sha256:" + "a" * 64):
+        for image in (self.release["worker"]["image"], self.release["rollback"]["image"], "registry.example/worker:latest", "registry.example/worker@sha256:" + "a" * 64):
             with self.subTest(image=image), self.assertRaises(ProvisionError):
                 self.render(image=image)
         with self.assertRaises(ProvisionError):
@@ -69,9 +64,7 @@ class ComparisonWorkerBindingTest(TestCase):
             self.render(changed)
 
     def backend_declaration(self, name, backends):
-        return {"schema": "fugue.passive-asn-backend-admission/v1", "bindingName": name,
-                "renewerImage": self.helper,
-                "backends": [{"binding": binding, "selector": selector} for binding, selector in backends]}
+        return {"schema": "fugue.passive-asn-backend-admission/v1", "bindingName": name, "renewerImage": self.helper, "backends": [{"binding": binding, "selector": selector} for binding, selector in backends]}
 
     def test_backend_extension_preserves_exact_worker_and_all_rollback_bindings(self):
         installed = self.render()
@@ -85,19 +78,16 @@ class ComparisonWorkerBindingTest(TestCase):
             self.assertEqual((actual, admitted, helper), (name, all_backends, self.helper))
             before, after = map(backend_admission.resource_index, (installed, forward))
             self.assertEqual(backend_admission.mounted_binding(forward), name)
-            self.assertEqual({key: after[key] for key in before if key[0] == "ConfigMap"},
-                             {key: before[key] for key in before if key[0] == "ConfigMap"})
+            self.assertEqual({key: after[key] for key in before if key[0] == "ConfigMap"}, {key: before[key] for key in before if key[0] == "ConfigMap"})
             old, new = (json.loads(after["ConfigMap", key]["data"]["bindings.json"]) for key in (self.name, name))
             self.assertEqual(new["bindings"][0], old["bindings"][0])
             self.assertCountEqual(new["bindings"][1:], old["bindings"][1:] + [extra[0]])
             with self.assertRaisesRegex(ProvisionError, "preserve the admitted Worker"):
                 worker_admission.release_manifest(*args, {**self.declaration, "workerImage": "other"}, **options)
             with self.assertRaisesRegex(ProvisionError, "preserve the admitted renewer"):
-                worker_admission.release_manifest(*args, self.declaration, backend_declaration={
-                    **options["backend_declaration"], "renewerImage": self.helper[:-1] + "6"})
+                worker_admission.release_manifest(*args, self.declaration, backend_declaration={**options["backend_declaration"], "renewerImage": self.helper[:-1] + "6"})
             with self.assertRaisesRegex(ProvisionError, "retain existing"):
-                worker_admission.release_manifest(*args, self.declaration, backend_declaration=
-                                                  self.backend_declaration(name, [self.backends[1], extra]))
+                worker_admission.release_manifest(*args, self.declaration, backend_declaration= self.backend_declaration(name, [self.backends[1], extra]))
 
     def test_replays_backend_then_worker_then_backend_without_accepting_changed_history(self):
         base, first, enrolled_worker, extension = (str(i) * 40 for i in range(1, 5))
@@ -105,8 +95,7 @@ class ComparisonWorkerBindingTest(TestCase):
         all_backends = self.backends + [extra]
         final_name = self.setup.name + "-again"
         intermediate = self.render()
-        final = backend_admission.add_backends(intermediate, self.setup.network, binding_name=final_name,
-                                               backends=all_backends, retained=self.backends)
+        final = backend_admission.add_backends(intermediate, self.setup.network, binding_name=final_name, backends=all_backends, retained=self.backends)
         path = worker_admission.issuer.BASE / "resources.json"
         files = {(base, path): self.setup.previous, (first, path): self.previous,
                  (enrolled_worker, path): intermediate, (extension, path): final,
@@ -116,20 +105,13 @@ class ComparisonWorkerBindingTest(TestCase):
                  (extension, path.parent / backend_admission.DECLARATION):
                      self.backend_declaration(final_name, all_backends)}
         for rev, predecessor in ((first, base), (enrolled_worker, first), (extension, enrolled_worker)):
-            files[rev, path.parent / "intent.json"] = {
-                "component": "observation-identity", "expectedPreviousPresent": True,
-                "expectedPreviousOciRevision": predecessor, "expectedPreviousConfigSha": predecessor,
-                "expectedPreviousManifestSha": predecessor, "expectedPreviousImageDigest": "sha256:" + "0" * 64,
-                "generation": 5, "rollback": "previous-git-lkg",
-            }
+            files[rev, path.parent / "intent.json"] = {"component": "observation-identity", "expectedPreviousPresent": True, "expectedPreviousOciRevision": predecessor, "expectedPreviousConfigSha": predecessor, "expectedPreviousManifestSha": predecessor, "expectedPreviousImageDigest": "sha256:" + "0" * 64, "generation": 5, "rollback": "previous-git-lkg"}
         options = self.setup.standby, self.setup.network, self.setup.admission
         with (patch.object(backend_admission, "git_json", side_effect=lambda *key: files[key]),
               patch.object(backend_admission.subprocess, "check_output", side_effect=lambda argv, **_: argv[-3] + "\n"),
               patch.object(enrolled, "read_binding_origin", return_value=self.setup.original)):
-            self.assertEqual(backend_admission.read_predecessor(extension, final, *options),
-                             (all_backends, self.helper))
-            files[enrolled_worker, path.parent / worker_admission.DECLARATION] = {
-                **self.declaration, "workerImage": self.image[:-1] + "c"}
+            self.assertEqual(backend_admission.read_predecessor(extension, final, *options), (all_backends, self.helper))
+            files[enrolled_worker, path.parent / worker_admission.DECLARATION] = {**self.declaration, "workerImage": self.image[:-1] + "c"}
             with self.assertRaisesRegex(ProvisionError, "exceeds its exact declaration"):
                 backend_admission.read_predecessor(extension, final, *options)
 
@@ -139,8 +121,7 @@ class ComparisonWorkerBindingTest(TestCase):
             checkout = Path(temporary)
 
             def git(*args):
-                return subprocess.run(["git", *args], cwd=checkout, text=True, capture_output=True,
-                                      check=True, timeout=10).stdout.strip()
+                return subprocess.run(["git", *args], cwd=checkout, text=True, capture_output=True, check=True, timeout=10).stdout.strip()
 
             git("init", "-q", "-b", "main")
             git("remote", "add", "origin", ".")
@@ -152,8 +133,7 @@ class ComparisonWorkerBindingTest(TestCase):
 
             def commit():
                 git("add", ".")
-                git("-c", "user.email=fixture@example.invalid", "-c", "user.name=fixture",
-                    "-c", "commit.gpgsign=false", "commit", "-qm", "fixture")
+                git("-c", "user.email=fixture@example.invalid", "-c", "user.name=fixture", "-c", "commit.gpgsign=false", "commit", "-qm", "fixture")
                 return git("rev-parse", "HEAD")
 
             base = commit()
@@ -161,12 +141,7 @@ class ComparisonWorkerBindingTest(TestCase):
 
             def select(base, components='["observation-identity"]'):
                 output.unlink(missing_ok=True)
-                return subprocess.run(
-                    ["bash", str(root / "scripts/observation_issuer_release.sh"), "select-comparison"],
-                    cwd=checkout, env={**os.environ, "PYTHONPATH": str(root), "BASE_SHA": base,
-                                       "SELECTED": components, "GITHUB_OUTPUT": str(output)},
-                    text=True, capture_output=True, timeout=15,
-                )
+                return subprocess.run(["bash", str(root / "scripts/observation_issuer_release.sh"), "select-comparison"], cwd=checkout, env={**os.environ, "PYTHONPATH": str(root), "BASE_SHA": base, "SELECTED": components, "GITHUB_OUTPUT": str(output)}, text=True, capture_output=True, timeout=15)
 
             (config / worker_admission.DECLARATION).write_text(json.dumps(self.declaration))
             for number, mode in enumerate(("worker", "backends", "mixed"), start=1):
@@ -177,8 +152,7 @@ class ComparisonWorkerBindingTest(TestCase):
                 if mode != "worker":
                     (config / backend_admission.DECLARATION).write_text(str(number))
                 if mode == "mixed":
-                    (config / worker_admission.DECLARATION).write_text(json.dumps({
-                        **self.declaration, "bindingName": self.name + "-new"}))
+                    (config / worker_admission.DECLARATION).write_text(json.dumps({**self.declaration, "bindingName": self.name + "-new"}))
                 for name in ("intent.json", "resources.json"):
                     (config / name).write_text(str(number))
                 candidate = commit()
@@ -193,10 +167,7 @@ class ComparisonWorkerBindingTest(TestCase):
                 base = candidate
 
             def fence():
-                return subprocess.run(
-                    ["bash", str(root / "scripts/observation_issuer_release.sh"), "fence"],
-                    cwd=checkout, text=True, capture_output=True, timeout=15,
-                )
+                return subprocess.run(["bash", str(root / "scripts/observation_issuer_release.sh"), "fence"], cwd=checkout, text=True, capture_output=True, timeout=15)
 
             shared = checkout / "internal/declarativerelease"
             shared.mkdir(parents=True)
@@ -217,8 +188,7 @@ class ComparisonWorkerBindingTest(TestCase):
             checkout = Path(temporary)
 
             def git(*args):
-                return subprocess.run(["git", *args], cwd=checkout, text=True, capture_output=True,
-                                      check=True, timeout=10).stdout.strip()
+                return subprocess.run(["git", *args], cwd=checkout, text=True, capture_output=True, check=True, timeout=10).stdout.strip()
 
             git("init", "-q", "-b", "main")
             git("remote", "add", "origin", ".")
@@ -231,8 +201,7 @@ class ComparisonWorkerBindingTest(TestCase):
 
             def commit(message):
                 git("add", ".")
-                git("-c", "user.email=fixture@example.invalid", "-c", "user.name=fixture",
-                    "-c", "commit.gpgsign=false", "commit", "-qm", message)
+                git("-c", "user.email=fixture@example.invalid", "-c", "user.name=fixture", "-c", "commit.gpgsign=false", "commit", "-qm", message)
                 return git("rev-parse", "HEAD")
 
             previous = commit("admit the exact staged worker")
@@ -251,26 +220,15 @@ class ComparisonWorkerBindingTest(TestCase):
             (config / "intent.json").write_text(json.dumps(intent) + "\n")
             revision = commit("retry only the admitted backend release")
             output = checkout / "github-output"
-            result = subprocess.run(
-                ["bash", str(root / "scripts/observation_issuer_release.sh"), "select-comparison"],
-                cwd=checkout, env={**os.environ, "PYTHONPATH": str(root), "BASE_SHA": failed,
-                                   "SELECTED": '["observation-identity"]', "GITHUB_OUTPUT": str(output)},
-                text=True, capture_output=True, timeout=15,
-            )
+            result = subprocess.run(["bash", str(root / "scripts/observation_issuer_release.sh"), "select-comparison"], cwd=checkout, env={**os.environ, "PYTHONPATH": str(root), "BASE_SHA": failed, "SELECTED": '["observation-identity"]', "GITHUB_OUTPUT": str(output)}, text=True, capture_output=True, timeout=15)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("mode=backends\n", output.read_text())
             self.assertEqual(git("rev-parse", "HEAD"), revision)
 
             (config / backend_admission.DECLARATION).write_text("mutated\n")
             git("add", ".")
-            git("-c", "user.email=fixture@example.invalid", "-c", "user.name=fixture",
-                "-c", "commit.gpgsign=false", "commit", "-qm", "stale admission mutation")
-            stale = subprocess.run(
-                ["bash", str(root / "scripts/observation_issuer_release.sh"), "select-comparison"],
-                cwd=checkout, env={**os.environ, "PYTHONPATH": str(root), "BASE_SHA": revision,
-                                   "SELECTED": '["observation-identity"]', "GITHUB_OUTPUT": str(output)},
-                text=True, capture_output=True, timeout=15,
-            )
+            git("-c", "user.email=fixture@example.invalid", "-c", "user.name=fixture", "-c", "commit.gpgsign=false", "commit", "-qm", "stale admission mutation")
+            stale = subprocess.run(["bash", str(root / "scripts/observation_issuer_release.sh"), "select-comparison"], cwd=checkout, env={**os.environ, "PYTHONPATH": str(root), "BASE_SHA": revision, "SELECTED": '["observation-identity"]', "GITHUB_OUTPUT": str(output)}, text=True, capture_output=True, timeout=15)
             self.assertNotEqual(stale.returncode, 0)
 
     def test_pins_the_stage_evidence_artifact_and_unchanged_api_writer(self):
@@ -278,29 +236,20 @@ class ComparisonWorkerBindingTest(TestCase):
         setup.setUp()
         image, rev = setup.receipt['immutableRef'], setup.receipt['ociRevision']
         prior = {'revision': setup.admission['workerRevision'], 'image': setup.admission['workerImage']}
-        declaration = {'schema': 'fugue.passive-asn-comparison-binding/v1', 'bindingName': self.name,
-                       'workerRevision': rev, 'workerImage': image, 'stageRun': '123456', 'stageAttempt': '1'}
-        result = {'owner': 'api', 'revision': rev, 'image': image, 'rollbackRevision': prior['revision'],
-                  'rollbackImage': prior['image'], 'continuousCredentialRenewal': 'not_checked',
-                  'credentialUsable': False, 'comparisonRead': False, 'checkpointWrite': False,
-                  'podUID': setup.admission['workerReleasePodUID'], 'generation': 6}
+        declaration = {'schema': 'fugue.passive-asn-comparison-binding/v1', 'bindingName': self.name, 'workerRevision': rev, 'workerImage': image, 'stageRun': '123456', 'stageAttempt': '1'}
+        result = {'owner': 'api', 'revision': rev, 'image': image, 'rollbackRevision': prior['revision'], 'rollbackImage': prior['image'], 'continuousCredentialRenewal': 'not_checked', 'credentialUsable': False, 'comparisonRead': False, 'checkpointWrite': False, 'podUID': setup.admission['workerReleasePodUID'], 'generation': 6}
         self.assertEqual(worker_admission.staged_target(declaration, setup.receipt, result, prior)['image'], image)
-        for changed in ({'owner': 'worker'}, {'image': prior['image']}, {'checkpointWrite': True},
-                        {'comparisonRead': True}, {'credentialUsable': True},
-                        {'continuousCredentialRenewal': 'verified'}, {'generation': True}, {'podUID': ''}):
+        for changed in ({'owner': 'worker'}, {'image': prior['image']}, {'checkpointWrite': True}, {'comparisonRead': True}, {'credentialUsable': True}, {'continuousCredentialRenewal': 'verified'}, {'generation': True}, {'podUID': ''}):
             with self.subTest(changed=changed), self.assertRaisesRegex(ProvisionError, 'exact verified no-grant'):
                 worker_admission.staged_target(declaration, setup.receipt, {**result, **changed}, prior)
 
     @patch.object(worker_admission.stage, 'observe_denied_current', return_value={'credentialUsable': True})
     @patch.object(worker_admission.stage, 'worker_metrics', side_effect=('unavailable', 'current'))
-    @patch.object(worker_admission.stage, 'verify_denied_snapshot',
-                  side_effect=({'credentialUsable': False}, {'credentialUsable': True}))
+    @patch.object(worker_admission.stage, 'verify_denied_snapshot', side_effect=({'credentialUsable': False}, {'credentialUsable': True}))
     @patch.object(worker_admission.stage, 'parse_passive_metrics', side_effect=({'credential_usable': 0}, {'credential_usable': 1}))
     @patch.object(worker_admission.stage, 'worker_snapshot', return_value=(('deploy', 6, [('pod', 'uid')]), {'worker': ('container', 0, 'start')}))
     def test_initial_acquisition_does_not_require_continuous_renewal(self, snapshot, parse, check, metrics, observe):
-        options = dict(template={}, rollback_template={}, release={}, candidate={}, incumbent={}, helper='helper',
-                       dns_nodes=('dns',), evidence={'podUID': 'uid', 'generation': 6}, usable=True,
-                       clock=lambda: 1000, monotonic=lambda: 0, sleep=Mock())
+        options = dict(template={}, rollback_template={}, release={}, candidate={}, incumbent={}, helper='helper', dns_nodes=('dns'), evidence={'podUID': 'uid', 'generation': 6}, usable=True, clock=lambda: 1000, monotonic=lambda: 0, sleep=Mock())
         result = worker_admission.observe_worker(Mock(), **options)
         self.assertEqual(result['continuousCredentialRenewal'], 'skipped')
         self.assertFalse(result['comparisonRead'])
@@ -312,13 +261,9 @@ class ComparisonWorkerBindingTest(TestCase):
         self.assertTrue(observe.call_args.kwargs['expect_usable'])
 
     def test_issuer_replacement_preserves_trust_service_and_retained_binding(self):
-        before = dict(deploymentUID='deployment', originalBindingUID='original', trustUID='trust',
-                      serviceUID='service', previousBindingUID='original', activeBindingUID='prior',
-                      bindingUIDs={'old': 'prior'}, generation=1, podUID='first')
-        after = {**before, 'previousBindingUID': 'prior', 'activeBindingUID': 'new',
-                 'bindingUIDs': {'old': 'prior', self.name: 'new'}, 'generation': 2, 'podUID': 'second'}
+        before = dict(deploymentUID='deployment', originalBindingUID='original', trustUID='trust', serviceUID='service', previousBindingUID='original', activeBindingUID='prior', bindingUIDs={'old': 'prior'}, generation=1, podUID='first')
+        after = {**before, 'previousBindingUID': 'prior', 'activeBindingUID': 'new', 'bindingUIDs': {'old': 'prior', self.name: 'new'}, 'generation': 2, 'podUID': 'second'}
         worker_admission.verify_issuer_replacement(before, after, self.name)
-        for changed in ({'trustUID': 'other'}, {'bindingUIDs': {self.name: 'new'}}, {'podUID': 'first'},
-                        {'previousBindingUID': 'unknown'}, {'generation': 1}):
+        for changed in ({'trustUID': 'other'}, {'bindingUIDs': {self.name: 'new'}}, {'podUID': 'first'}, {'previousBindingUID': 'unknown'}, {'generation': 1}):
             with self.subTest(changed=changed), self.assertRaisesRegex(ProvisionError, 'changed the issuer lineage'):
                 worker_admission.verify_issuer_replacement(before, {**after, **changed}, self.name)

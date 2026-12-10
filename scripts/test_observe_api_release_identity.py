@@ -44,42 +44,23 @@ class APIReleaseIdentityTests(unittest.TestCase):
 
         deploy_name = "fugue-fugue-api"
         api = {"name": "api", "image": image, "env": [{"name": "TOKEN", "value": "private-fixture"}]}
-        deployment = {
-            "metadata": {**meta(deploy_name, "deployment"), "generation": 5,
-                         "annotations": {"fugue.pro/production-config-sha": old_rev}},
-            "spec": {"template": {"metadata": {"annotations": {"fugue.pro/oci-revision": new_rev if drift else old_rev}},
-                                  "spec": {"containers": [api]}}},
-            "status": {"readyReplicas": 1, "observedGeneration": 5},
-        }
+        deployment = {"metadata": {**meta(deploy_name, "deployment"), "generation": 5, "annotations": {"fugue.pro/production-config-sha": old_rev}}, "spec": {"template": {"metadata": {"annotations": {"fugue.pro/oci-revision": new_rev if drift else old_rev}}, "spec": {"containers": [api]}}}, "status": {"readyReplicas": 1, "observedGeneration": 5}}
         monitor_name = "fugue-release-monitor-api"
         desired_name = "fugue-desired-release-api-global"
         status_name = "fugue-release-status-api-global"
         objects = {
             ("deployment", deploy_name): deployment,
-            ("configmap", monitor_name): cm(monitor_name, {"recordName": stable_name,
-                "state.json": json.dumps({"recordDigest": stable})}),
+            ("configmap", monitor_name): cm(monitor_name, {"recordName": stable_name, "state.json": json.dumps({"recordDigest": stable})}),
             ("configmap", desired_name): cm(desired_name, {"desired.json": json.dumps({"recordDigest": desired})}),
-            ("configmap", status_name): cm(status_name, {"status.json": json.dumps({
-                "component": "api", "group": "global", "currentRecordDigest": stable,
-                "targetRecordDigest": desired, "lastSuccessfulLkg": stable, "state": "recovery_required"})}),
+            ("configmap", status_name): cm(status_name, {"status.json": json.dumps({"component": "api", "group": "global", "currentRecordDigest": stable, "targetRecordDigest": desired, "lastSuccessfulLkg": stable, "state": "recovery_required"})}),
             ("configmap", stable_name): cm(stable_name, {
-                "record.json": json.dumps({"component": "api", "recordDigest": stable,
-                                           "forwardManifestDigest": manifest_digest}),
-                "artifact-receipt.json": json.dumps({"component": "api", "configSha": old_rev,
-                                                     "immutableRef": image, "topDigest": stable}),
-                "release-plan.json": json.dumps({"releases": [{"component": "api", "health": [
-                    {"name": "fixture", "type": "pod-http", "expected": "<ok>&"},
-                ]}]}),
-                "execution-plan.json": json.dumps({"component": "api", "forward": {
-                    "configSha": old_rev, "manifestSha": old_rev, "manifestDigest": manifest_digest,
-                    "ociRevision": old_rev, "imageRef": image}})}, True),
-            ("configmap", candidate_name): cm(candidate_name, {"guardian-record.json": json.dumps({
-                "component": "api", "group": "global", "recordDigest": desired,
-                "configSha": new_rev, "imageDigest": desired, "lkgRecordDigest": stable})}, True),
+                "record.json": json.dumps({"component": "api", "recordDigest": stable, "forwardManifestDigest": manifest_digest}),
+                "artifact-receipt.json": json.dumps({"component": "api", "configSha": old_rev, "immutableRef": image, "topDigest": stable}),
+                "release-plan.json": json.dumps({"releases": [{"component": "api", "health": [{"name": "fixture", "type": "pod-http", "expected": "<ok>&"}]}]}),
+                "execution-plan.json": json.dumps({"component": "api", "forward": {"configSha": old_rev, "manifestSha": old_rev, "manifestDigest": manifest_digest, "ociRevision": old_rev, "imageRef": image}})}, True),
+            ("configmap", candidate_name): cm(candidate_name, {"guardian-record.json": json.dumps({"component": "api", "group": "global", "recordDigest": desired, "configSha": new_rev, "imageDigest": desired, "lkgRecordDigest": stable})}, True),
             ("replicasets", None): {"items": [{"metadata": meta("api-rs", "rs", "deployment")}]},
-            ("pods", None): {"items": [{"metadata": meta("api-pod", "pod", owner),
-                "status": {"phase": phase, "containerStatuses": [{"name": "api", "ready": True, "imageID": image}]}}
-                for owner, phase in (("rs", "Running"), ("rs", "Failed"), ("unrelated", "Running"))]},
+            ("pods", None): {"items": [{"metadata": meta("api-pod", "pod", owner), "status": {"phase": phase, "containerStatuses": [{"name": "api", "ready": True, "imageID": image}]}} for owner, phase in (("rs", "Running"), ("rs", "Failed"), ("unrelated", "Running"))]},
         }
         deployment_version = 0
 
@@ -168,9 +149,7 @@ class APIReleaseIdentityTests(unittest.TestCase):
                 deployment_reads += 1
                 if deployment_reads == 2:
                     deployment = objects[(resource, name)]
-                    objects[(resource, name)] = {
-                        **deployment, "metadata": {**deployment["metadata"], "resourceVersion": "2"}
-                    }
+                    objects[(resource, name)] = {**deployment, "metadata": {**deployment["metadata"], "resourceVersion": "2"}}
             return read_fixture(resource, name, selector=selector)
 
         self.assertTrue(snapshot(read)["releaseRecordsVerified"])
@@ -214,10 +193,8 @@ class APIReleaseIdentityTests(unittest.TestCase):
                 return obj
             status_reads += 1
             payload = json.loads(obj["data"]["status.json"])
-            payload.update(observedAt=str(status_reads), statusDigest=str(status_reads),
-                           health={"private": str(status_reads)})
-            return {**obj, "metadata": {**obj["metadata"], "resourceVersion": str(status_reads)},
-                    "data": {"status.json": json.dumps(payload)}}
+            payload.update(observedAt=str(status_reads), statusDigest=str(status_reads), health={"private": str(status_reads)})
+            return {**obj, "metadata": {**obj["metadata"], "resourceVersion": str(status_reads)}, "data": {"status.json": json.dumps(payload)}}
 
         report = snapshot(read)
         self.assertTrue(report["releaseRecordsVerified"])

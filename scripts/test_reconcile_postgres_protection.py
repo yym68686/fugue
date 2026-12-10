@@ -5,10 +5,7 @@ from reconcile_postgres_protection import validate
 
 class ProtectionSafetyTest(unittest.TestCase):
     def setUp(self):
-        self.config = {'expectedSystemID': '123', 'spec': {
-            'primaryUpdateStrategy': 'supervised',
-            'postgresql': {'synchronous': {'method': 'any', 'number': 1, 'dataDurability': 'required'}},
-            'backup': {'target': 'prefer-standby', 'barmanObjectStore': {'destinationPath': 's3://test/archive'}}}}
+        self.config = {'expectedSystemID': '123', 'spec': {'primaryUpdateStrategy': 'supervised', 'postgresql': {'synchronous': {'method': 'any', 'number': 1, 'dataDurability': 'required'}}, 'backup': {'target': 'prefer-standby', 'barmanObjectStore': {'destinationPath': 's3://test/archive'}}}}
         self.live = {'status': {'systemID': '123', 'readyInstances': 2, 'currentPrimary': 'db-1', 'targetPrimary': 'db-1'}, 'spec': {}}
 
     def test_accepts_protected_existing_database(self):

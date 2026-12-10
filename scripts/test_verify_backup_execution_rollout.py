@@ -16,18 +16,12 @@ class BackupExecutionRolloutTest(unittest.TestCase):
         self.previous = {"revision": "b" * 40, "image": "worker predecessor image"}
         self.worker = {"revision": "c" * 40, "image": "worker current image"}
         self.live_api = {**self.api, "pods": [["api-1", "unchanged"]]}
-        self.old_worker = {**self.previous, "uid": "worker-deployment", "generation": 3,
-                           "pods": [["worker-3", self.old_pod]], "rollback": ["older revision", "older image"]}
-        self.new_worker = {**self.worker, "uid": "worker-deployment", "generation": 4,
-                           "pods": [["worker-4", self.new_pod]],
-                           "rollback": [self.previous["revision"], self.previous["image"]]}
+        self.old_worker = {**self.previous, "uid": "worker-deployment", "generation": 3, "pods": [["worker-3", self.old_pod]], "rollback": ["older revision", "older image"]}
+        self.new_worker = {**self.worker, "uid": "worker-deployment", "generation": 4, "pods": [["worker-4", self.new_pod]], "rollback": [self.previous["revision"], self.previous["image"]]}
         now = datetime.now(timezone.utc)
-        self.old_state = {"owner": "worker", "transferredAt": (now - timedelta(minutes=5)).isoformat(),
-                          "scanAt": (now - timedelta(minutes=2)).isoformat(), "scanPod": self.old_pod,
-                          "scanAfterTransfer": True}
+        self.old_state = {"owner": "worker", "transferredAt": (now - timedelta(minutes=5)).isoformat(), "scanAt": (now - timedelta(minutes=2)).isoformat(), "scanPod": self.old_pod, "scanAfterTransfer": True}
         self.new_state = {**self.old_state, "scanAt": (now - timedelta(seconds=3)).isoformat(), "scanPod": self.new_pod}
-        self.before = {"schema": "fugue.backup-execution-worker-rollout/v1", "database": list(self.primary),
-                       "api": self.live_api, "worker": self.old_worker, "state": self.old_state}
+        self.before = {"schema": "fugue.backup-execution-worker-rollout/v1", "database": list(self.primary), "api": self.live_api, "worker": self.old_worker, "state": self.old_state}
         self.provision = Mock()
         self.provision.find_primary.return_value = self.primary
         self.provision.enabled_state.return_value = "worker"
@@ -50,8 +44,7 @@ class BackupExecutionRolloutTest(unittest.TestCase):
         wrong_image = {**self.new_worker, "rollback": [self.previous["revision"], "different image"]}
         wrong_epoch = {**self.new_state, "transferredAt": self.new_state["scanAt"]}
         overlap = {**self.new_worker, "pods": [["worker-3", self.old_pod]]}
-        for api, worker, state in ((wrong_api, self.new_worker, self.new_state), (self.live_api, wrong_image, self.new_state),
-                                   (self.live_api, self.new_worker, wrong_epoch), (self.live_api, overlap, self.new_state)):
+        for api, worker, state in ((wrong_api, self.new_worker, self.new_state), (self.live_api, wrong_image, self.new_state), (self.live_api, self.new_worker, wrong_epoch), (self.live_api, overlap, self.new_state)):
             with self.subTest(api=api, worker=worker, state=state), \
                     patch.object(rollout, "executor", side_effect=[api, worker]), \
                     patch.object(rollout, "observe", return_value=state), self.assertRaises(ProvisionError):
@@ -78,9 +71,7 @@ class BackupExecutionRolloutTest(unittest.TestCase):
     def test_maintenance_rollback_requires_the_switch_on_the_pinned_predecessor(self):
         self.provision.maintenance_owner.return_value = "api"
         before = {**self.before, "maintenanceOwner": "api"}
-        qualified = {"spec": {"containers": [{"env": [{
-            "name": "FUGUE_BACKUP_MAINTENANCE_CAPABILITIES", "value": "true",
-        }]}]}}
+        qualified = {"spec": {"containers": [{"env": [{"name": "FUGUE_BACKUP_MAINTENANCE_CAPABILITIES", "value": "true"}]}]}}
         legacy = {"spec": {"containers": [{"env": []}]}}
 
         def check(rollback_template):
@@ -94,8 +85,7 @@ class BackupExecutionRolloutTest(unittest.TestCase):
             with patch.object(rollout, "executor", side_effect=executor), \
                     patch.object(rollout, "verify_worker_template"), \
                     patch.object(rollout, "observe", return_value=self.new_state):
-                return rollout.verify(self.provision, self.api, self.worker, self.previous, before,
-                                      maintenance_standby=True, maintenance_rollback=True)
+                return rollout.verify(self.provision, self.api, self.worker, self.previous, before, maintenance_standby=True, maintenance_rollback=True)
 
         with self.assertRaisesRegex(ProvisionError, "lacks the backup maintenance capability"):
             check(legacy)
@@ -105,14 +95,11 @@ class BackupExecutionRolloutTest(unittest.TestCase):
         self.provision.maintenance_owner.return_value = "worker"
         epoch = self.old_state["transferredAt"]
         ready = datetime.fromisoformat(self.new_state["scanAt"])
-        baseline = {"observedAt": self.old_state["scanAt"], "transferredAt": epoch, "lastRetention": None,
-                    "handoffPreviewCompleted": False}
+        baseline = {"observedAt": self.old_state["scanAt"], "transferredAt": epoch, "lastRetention": None, "handoffPreviewCompleted": False}
         before = {**self.before, "maintenanceOwner": "worker", "maintenance": baseline}
         at_ready = {**baseline, "observedAt": ready.isoformat()}
         stale = {**at_ready, "lastRetention": {"createdAt": baseline["observedAt"], "finishedAt": ready.isoformat()}}
-        fresh = {**baseline, "observedAt": (ready + timedelta(seconds=2)).isoformat(), "handoffPreviewCompleted": True, "lastRetention": {
-            "createdAt": (ready + timedelta(seconds=1)).isoformat(), "finishedAt": (ready + timedelta(seconds=2)).isoformat(),
-        }}
+        fresh = {**baseline, "observedAt": (ready + timedelta(seconds=2)).isoformat(), "handoffPreviewCompleted": True, "lastRetention": {"createdAt": (ready + timedelta(seconds=1)).isoformat(), "finishedAt": (ready + timedelta(seconds=2)).isoformat()}}
         with patch.object(rollout, "executor", side_effect=[self.live_api, self.new_worker] * 2), \
                 patch.object(rollout, "observe", return_value=self.new_state), \
                 patch.object(rollout, "observe_maintenance", side_effect=[at_ready, stale, {**fresh, "handoffPreviewCompleted": False}, fresh]), \
@@ -132,10 +119,7 @@ class BackupExecutionRolloutTest(unittest.TestCase):
     def test_rejects_artifact_that_disagrees_with_the_pinned_revision_or_digest(self):
         revision = self.worker["revision"]
         digest = "sha256:" + "a" * 64
-        raw = {"apiVersion": "release.fugue.dev/v2", "kind": "ImmutableComponentArtifactReceipt",
-               "component": rollout.COMPONENT, "sourceSha": revision, "configSha": revision, "ociRevision": revision,
-               "immutableRef": f"ghcr.io/yym68686/fugue-{rollout.COMPONENT}@{digest}",
-               "topDigest": digest, "platformManifestDigest": digest, "configDigest": digest}
+        raw = {"apiVersion": "release.fugue.dev/v2", "kind": "ImmutableComponentArtifactReceipt", "component": rollout.COMPONENT, "sourceSha": revision, "configSha": revision, "ociRevision": revision, "immutableRef": f"ghcr.io/yym68686/fugue-{rollout.COMPONENT}@{digest}", "topDigest": digest, "platformManifestDigest": digest, "configDigest": digest}
         self.assertEqual(rollout.artifact(raw, rollout.COMPONENT, revision)["image"], raw["immutableRef"])
         mismatched = deepcopy(raw)
         mismatched["configSha"] = self.previous["revision"]

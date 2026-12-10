@@ -11,11 +11,7 @@ class DiagnosticObservationTests(unittest.TestCase):
         config = fixture()
         image = "sha256:" + "a" * 64
         old = {"metadata": {"uid": "old"}, "spec": {}, "status": {"podIP": "10.0.0.1"}}
-        candidate = {"metadata": {"uid": "new"}, "spec": {}, "status": {"podIP": "10.0.0.2",
-            "containerStatuses": [{"name": "diagnostic-renewer", "imageID": "helper"},
-                {"name": "edge-front", "imageID": "example.test/front@" + image,
-                 "containerID": "containerd://one", "restartCount": 0,
-                 "state": {"running": {"startedAt": "2026-01-01T00:00:00Z"}}}]}}
+        candidate = {"metadata": {"uid": "new"}, "spec": {}, "status": {"podIP": "10.0.0.2", "containerStatuses": [{"name": "diagnostic-renewer", "imageID": "helper"}, {"name": "edge-front", "imageID": "example.test/front@" + image, "containerID": "containerd://one", "restartCount": 0, "state": {"running": {"startedAt": "2026-01-01T00:00:00Z"}}}]}}
         receipt = {"edge": config["node"], "group": config["group"]}
         for fault in (None, "restarted", "changed_route", "changed_activation"):
             changed = deepcopy(candidate)

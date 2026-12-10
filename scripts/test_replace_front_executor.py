@@ -13,8 +13,7 @@ def fixture():
     previous = {"metadata": {"name": "public-front", "namespace": "test-system", "uid": "service-one", "resourceVersion": "10", "labels": {"app.kubernetes.io/managed-by": replacement.stage.MANAGER}, "annotations": {replacement.stage.GENERATION: "2", "transport.fugue.dev/phase": "serving"}},
                 "spec": {"type": "ClusterIP", "clusterIP": "10.1.0.1", "selector": profile["legacySelector"], "externalIPs": ["8.8.8.8"], "externalTrafficPolicy": "Local", "ports": [{"port": 80, "targetPort": 80, "protocol": "TCP"}, {"port": 443, "targetPort": 443, "protocol": "TCP"}]}}
     previous["metadata"]["annotations"][replacement.stage.DIGEST] = replacement.transport.digest(replacement.projection(previous["spec"]))
-    evidence = {"schema": "fugue.front-executor-replacement-evidence/v1", "declaration_digest": replacement.transport.digest(config), "at": replacement.front.now().isoformat(), "baseline": previous,
-                "old_uid": "old", "candidate_uid": "new", "observations": {"observations": [{"activation": {"generation": 10}}]}}
+    evidence = {"schema": "fugue.front-executor-replacement-evidence/v1", "declaration_digest": replacement.transport.digest(config), "at": replacement.front.now().isoformat(), "baseline": previous, "old_uid": "old", "candidate_uid": "new", "observations": {"observations": [{"activation": {"generation": 10}}]}}
     evidence["digest"] = replacement.transport.digest(evidence)
     return config, previous, evidence
 
@@ -26,12 +25,8 @@ def probe_fixture():
     profile["legacySelector"]["fugue.io/edge-node"] = profile["node"]
     profile["candidateSelector"]["fugue.io/edge-node"] = profile["node"]
     profile["activationPath"] = "/var/lib/fugue-edge-front/activation.json"
-    config.update(schema=replacement.PROBE_FOLLOW, candidateAuthority="node-worker-v1", candidateImageDigest="sha256:"+"b"*64,
-                  service="probe-front", serviceUID="probe-uid", probePort=15443,
-                  servingSource={"service": "public-front", "serviceUID": "service-one", "generation": 7, "podUID": "new"})
-    probe = transport.desired({"namespace": profile["namespace"], "generation": 2},
-                              {"name": config["service"], "address": config["address"], "port": config["probePort"]},
-                              dict(profile, candidateSelector=profile["legacySelector"]))
+    config.update(schema=replacement.PROBE_FOLLOW, candidateAuthority="node-worker-v1", candidateImageDigest="sha256:"+"b"*64, service="probe-front", serviceUID="probe-uid", probePort=15443, servingSource={"service": "public-front", "serviceUID": "service-one", "generation": 7, "podUID": "new"})
+    probe = transport.desired({"namespace": profile["namespace"], "generation": 2}, {"name": config["service"], "address": config["address"], "port": config["probePort"]}, dict(profile, candidateSelector=profile["legacySelector"]))
     probe["spec"]["clusterIP"] = "10.1.0.2"
     probe["metadata"].update(uid="probe-uid", resourceVersion="12", managedFields=[{"manager": transport.MANAGER}])
     source["spec"]["selector"] = profile["candidateSelector"]
@@ -39,8 +34,7 @@ def probe_fixture():
     source["spec"]["ports"][0]["name"] = "http"
     source["spec"]["ports"][1]["name"] = "https"
     source["metadata"]["annotations"][replacement.stage.DIGEST] = transport.digest(replacement.projection(source["spec"]))
-    evidence.update(baseline=probe, declaration_digest=transport.digest(config),
-                    serving_source={"service": source, "endpoint": {"pod_uid": "new"}})
+    evidence.update(baseline=probe, declaration_digest=transport.digest(config), serving_source={"service": source, "endpoint": {"pod_uid": "new"}})
     evidence["digest"] = transport.digest({k:v for k,v in evidence.items() if k != "digest"})
     return config, probe, source, evidence
 
@@ -54,12 +48,7 @@ class ReplacementTests(unittest.TestCase):
         def unavailable():
             return ValueError("Front observation unavailable after bounded read attempts")
 
-        for authority, first, second, retries in (
-                (replacement.SERVING_READ_ONLY, unavailable(), fresh_evidence, 1),
-                (replacement.SERVING_READ_ONLY, unavailable(), unavailable(), 1),
-                (replacement.SERVING_READ_ONLY, ValueError("activation changed during observation"), None, 0),
-                (replacement.SERVING_READ_ONLY, ValueError("candidate Front route or publication differs"), None, 0),
-                ("node-worker-v1", unavailable(), None, 0)):
+        for authority, first, second, retries in ((replacement.SERVING_READ_ONLY, unavailable(), fresh_evidence, 1), (replacement.SERVING_READ_ONLY, unavailable(), unavailable(), 1), (replacement.SERVING_READ_ONLY, ValueError("activation changed during observation"), None, 0), (replacement.SERVING_READ_ONLY, ValueError("candidate Front route or publication differs"), None, 0), ("node-worker-v1", unavailable(), None, 0)):
             with self.subTest(authority=authority, first=first, second=second), ExitStack() as stack:
                 declaration = dict(config, candidateAuthority=authority)
                 prepare = stack.enter_context(patch.object(replacement, "prepare", side_effect=[first, second]))
@@ -80,11 +69,7 @@ class ReplacementTests(unittest.TestCase):
         new = dict(old, version="v2", digest="new")
         self.assertTrue(replacement.same_publication(profile, old, old, lambda: self.fail("unneeded replay")))
         self.assertFalse(replacement.same_publication(profile, old, new, lambda: new))
-        for first, second, repeat in [
-            (old, new, old), (new, old, new), (old, dict(new, digest="wrong"), new),
-            (old, dict(old, digest="wrong"), dict(old, digest="wrong")),
-            (old, dict(new, edge="wrong-edge"), new),
-        ]:
+        for first, second, repeat in [(old, new, old), (new, old, new), (old, dict(new, digest="wrong"), new), (old, dict(old, digest="wrong"), dict(old, digest="wrong")), (old, dict(new, edge="wrong-edge"), new)]:
             with self.subTest(first=first, second=second, repeat=repeat), self.assertRaises(ValueError):
                 replacement.same_publication(profile, first, second, lambda: repeat)
 
@@ -98,11 +83,7 @@ class ReplacementTests(unittest.TestCase):
             replacement.validate(public)
         image = "example.test/front@" + config["candidateImageDigest"]
         old = {"metadata": {"uid": "old"}, "spec": {"containers": []}}
-        candidate = {
-            "metadata": {"uid": "new"},
-            "spec": {"containers": [{"name": "edge-front", "image": image}]},
-            "status": {"containerStatuses": [{"name": "edge-front", "imageID": image}]},
-        }
+        candidate = {"metadata": {"uid": "new"}, "spec": {"containers": [{"name": "edge-front", "image": image}]}, "status": {"containerStatuses": [{"name": "edge-front", "imageID": image}]}}
         with patch.object(replacement.front, "pod", side_effect=[old, candidate, old, candidate]) as pod, \
              patch.object(replacement.front, "node_worker_recipient") as recipient:
             self.assertEqual(replacement.executors(config), (old, candidate))
@@ -118,9 +99,7 @@ class ReplacementTests(unittest.TestCase):
         transport = replacement.transport
         replacement.validate(config)
         replacement.validate_evidence(config, evidence)
-        for bad in (dict(config, probePort=443), dict(config, probePort=80),
-                    dict(config, service=source["metadata"]["name"]),
-                    dict(config, serviceUID=source["metadata"]["uid"])):
+        for bad in (dict(config, probePort=443), dict(config, probePort=80), dict(config, service=source["metadata"]["name"]), dict(config, serviceUID=source["metadata"]["uid"])):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 replacement.validate(bad)
         for fault in ["port", "internal_policy", "conflicting_writer", "annotations", "selector"]:
@@ -184,10 +163,8 @@ class ReplacementTests(unittest.TestCase):
         config, probe, _, _ = probe_fixture()
         profile = config["observation"]
         del profile["legacySelector"]["fugue.io/edge-node"]
-        probe["metadata"]["annotations"][replacement.transport.DIGEST] = replacement.transport.digest(
-            replacement.projection(probe["spec"], probe=True))
-        config["candidateDiagnostic"] = {"renewerImage": "example.test/identity@sha256:" + "c" * 64,
-                                         "trustConfigMap": "diagnostic-roots"}
+        probe["metadata"]["annotations"][replacement.transport.DIGEST] = replacement.transport.digest(replacement.projection(probe["spec"], probe=True))
+        config["candidateDiagnostic"] = {"renewerImage": "example.test/identity@sha256:" + "c" * 64, "trustConfigMap": "diagnostic-roots"}
         replacement.validate(config)
         replacement.baseline(config, probe)
         with self.assertRaises(ValueError):
@@ -197,8 +174,7 @@ class ReplacementTests(unittest.TestCase):
             replacement.validate(config)
 
     def test_probe_handoff_preserves_held_connection_and_never_writes_serving(self):
-        for fault in [None, "source_before", "source_after", "worker_after", "candidate_is_not_serving",
-                      "stable_pinned", "missing_runtime", "restart_before", "restart_prewrite", "restart_after"]:
+        for fault in [None, "source_before", "source_after", "worker_after", "candidate_is_not_serving", "stable_pinned", "missing_runtime", "restart_before", "restart_prewrite", "restart_after"]:
             with self.subTest(fault=fault), ExitStack() as stack:
                 config, probe, source, evidence = probe_fixture()
                 live, writes, sockets, clock = [copy.deepcopy(probe)], [], [], [0.0]
@@ -209,9 +185,7 @@ class ReplacementTests(unittest.TestCase):
                 pinned = fault in {"stable_pinned", "missing_runtime", "restart_before", "restart_prewrite", "restart_after"}
                 if pinned:
                     config["candidateAuthority"] = replacement.SERVING_READ_ONLY
-                    candidate["status"]["containerStatuses"] = [{"name": "edge-front", "containerID": "containerd://first",
-                        "imageID": "front@" + config["candidateImageDigest"], "restartCount": 9,
-                        "state": {"running": {"startedAt": "2026-01-01T00:00:00Z"}}}]
+                    candidate["status"]["containerStatuses"] = [{"name": "edge-front", "containerID": "containerd://first", "imageID": "front@" + config["candidateImageDigest"], "restartCount": 9, "state": {"running": {"startedAt": "2026-01-01T00:00:00Z"}}}]
                     if fault != "missing_runtime":
                         evidence["observations"]["candidate_runtime"] = replacement.front.process_identity(candidate)
                     evidence["declaration_digest"] = replacement.transport.digest(config)
@@ -259,8 +233,7 @@ class ReplacementTests(unittest.TestCase):
                     return proof
 
                 def fact(_, pod, socket):
-                    return {"pod_uid": pod["metadata"]["uid"], "connection_id": str(socket.index), "slot": "b",
-                            "target": "wrong-worker" if fault == "worker_after" and pod is candidate else "worker"}
+                    return {"pod_uid": pod["metadata"]["uid"], "connection_id": str(socket.index), "slot": "b", "target": "wrong-worker" if fault == "worker_after" and pod is candidate else "worker"}
 
                 if fault == "candidate_is_not_serving":
                     candidate["metadata"]["uid"] = evidence["candidate_uid"] = "other"
@@ -283,15 +256,13 @@ class ReplacementTests(unittest.TestCase):
                     result = replacement.apply(config, evidence)
                     self.assertEqual(writes, ["3"])
                     self.assertEqual(result["listener_port"], 15443)
-                    self.assertEqual({(row["old_connection"]["connection_id"], row["new_connection"]["connection_id"])
-                                      for row in result["observations"]}, {("0", "1")})
+                    self.assertEqual({(row["old_connection"]["connection_id"], row["new_connection"]["connection_id"]) for row in result["observations"]}, {("0", "1")})
                 self.assertTrue(all(s.closed and ip == config["address"] and port == 15443 for s, ip, port in sockets))
 
     def test_node_worker_front_is_explicit_and_has_one_writable_mount(self):
         config, _, _ = fixture()
         profile = config["observation"]
-        config.update(schema="fugue.front-executor-replacement/v2", candidateAuthority="node-worker-v1",
-                      candidateImageDigest="sha256:" + "b"*64)
+        config.update(schema="fugue.front-executor-replacement/v2", candidateAuthority="node-worker-v1", candidateImageDigest="sha256:" + "b"*64)
         with self.assertRaises(ValueError):
             replacement.validate(config)
         profile["candidateSelector"]["fugue.io/edge-node"] = profile["node"]
@@ -300,26 +271,15 @@ class ReplacementTests(unittest.TestCase):
 
         def node_front():
             image = "example.test/front@" + config["candidateImageDigest"]
-            return {"metadata": {"uid": "new", "name": "candidate", "namespace": profile["namespace"],
-                                 "annotations": {"fugue.pro/source-commit": profile["candidateSource"]}},
+            return {"metadata": {"uid": "new", "name": "candidate", "namespace": profile["namespace"], "annotations": {"fugue.pro/source-commit": profile["candidateSource"]}},
                     "spec": {
                         "nodeName": profile["node"], "automountServiceAccountToken": False,
                         "containers": [{"name": "edge-front", "image": image,
-                                        "env": [{"name": "FUGUE_EDGE_FRONT_EDGE_GROUP_ID", "value": profile["group"]},
-                                                {"name": "FUGUE_EDGE_FRONT_ACTIVE_SLOT_FILE", "value": profile["activationPath"]},
-                                                {"name": "FUGUE_EDGE_FRONT_REQUIRE_ACTIVATION_STATE", "value": "true"}],
-                                        "securityContext": {"readOnlyRootFilesystem": True, "allowPrivilegeEscalation": False,
-                                                            "capabilities": {"drop": ["ALL"]}},
-                                        "volumeMounts": [
-                                            {"name": "activation", "mountPath": "/var/lib/fugue-edge-front"},
-                                            {"name": "journal", "mountPath": "/var/run/fugue-worker-transaction", "readOnly": True}]}],
-                        "volumes": [{"name": "activation", "hostPath": {
-                            "path": "/var/lib/fugue/edge-owned/" + profile["group"] + "/front", "type": "Directory"}},
-                            {"name": "journal", "configMap": {"name": replacement.front.node_worker_projection_name(profile["group"], profile["node"]),
-                                                               "items": [{"key": "journal.json", "path": "journal.json"}], "optional": True}}]},
-                    "status": {"phase": "Running", "podIP": "10.0.0.2",
-                               "conditions": [{"type": "Ready", "status": "True"}],
-                               "containerStatuses": [{"name": "edge-front", "ready": True, "imageID": image, "restartCount": 0}]}}
+                                        "env": [{"name": "FUGUE_EDGE_FRONT_EDGE_GROUP_ID", "value": profile["group"]}, {"name": "FUGUE_EDGE_FRONT_ACTIVE_SLOT_FILE", "value": profile["activationPath"]}, {"name": "FUGUE_EDGE_FRONT_REQUIRE_ACTIVATION_STATE", "value": "true"}],
+                                        "securityContext": {"readOnlyRootFilesystem": True, "allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}},
+                                        "volumeMounts": [{"name": "activation", "mountPath": "/var/lib/fugue-edge-front"}, {"name": "journal", "mountPath": "/var/run/fugue-worker-transaction", "readOnly": True}]}],
+                        "volumes": [{"name": "activation", "hostPath": {"path": "/var/lib/fugue/edge-owned/" + profile["group"] + "/front", "type": "Directory"}}, {"name": "journal", "configMap": {"name": replacement.front.node_worker_projection_name(profile["group"], profile["node"]), "items": [{"key": "journal.json", "path": "journal.json"}], "optional": True}}]},
+                    "status": {"phase": "Running", "podIP": "10.0.0.2", "conditions": [{"type": "Ready", "status": "True"}], "containerStatuses": [{"name": "edge-front", "ready": True, "imageID": image, "restartCount": 0}]}}
 
         candidate = node_front()
         with patch.object(replacement.front, "read", return_value={"items": [candidate]}):
@@ -329,8 +289,7 @@ class ReplacementTests(unittest.TestCase):
 
         from scripts import prepare_passive_asn_server_diagnostics as wiring
         from scripts import observe_diagnostic_front
-        diagnostic = {"renewerImage": "example.test/identity@sha256:" + "c" * 64,
-                      "trustConfigMap": "diagnostic-roots"}
+        diagnostic = {"renewerImage": "example.test/identity@sha256:" + "c" * 64, "trustConfigMap": "diagnostic-roots"}
         config["candidateDiagnostic"] = diagnostic
         replacement.validate(config)
         with self.assertRaises(ValueError):
@@ -338,9 +297,7 @@ class ReplacementTests(unittest.TestCase):
         del config["candidateDiagnostic"]
         candidate["metadata"]["ownerReferences"] = [{"apiVersion": "apps/v1", "kind": "DaemonSet", "name": "front-test", "controller": True}]
         candidate["spec"]["serviceAccountName"] = "front-test"
-        rendered = wiring.prepare({"kind": "ComponentResourceSet", "items": [{"kind": "DaemonSet",
-            "metadata": {"name": "front-test", "namespace": profile["namespace"]},
-            "spec": {"template": {"spec": candidate["spec"]}}}]}, kind="DaemonSet", workload="front-test",
+        rendered = wiring.prepare({"kind": "ComponentResourceSet", "items": [{"kind": "DaemonSet", "metadata": {"name": "front-test", "namespace": profile["namespace"]}, "spec": {"template": {"spec": candidate["spec"]}}}]}, kind="DaemonSet", workload="front-test",
             container="edge-front", role="front", account="front-test", renewer_image=diagnostic["renewerImage"],
             trust=diagnostic["trustConfigMap"], origin=f"https://fugue-observation-identity.{profile['namespace']}.svc:8443")
         candidate["spec"] = rendered["items"][0]["spec"]["template"]["spec"]
@@ -349,16 +306,14 @@ class ReplacementTests(unittest.TestCase):
         helper["terminationMessagePath"] = "/dev/termination-log"
         helper["terminationMessagePolicy"] = "File"
         del helper["volumeMounts"][0]["readOnly"]
-        candidate["status"]["containerStatuses"].insert(0, {"name": "diagnostic-renewer", "ready": True,
-            "containerID": "containerd://test", "imageID": diagnostic["renewerImage"], "state": {"running": {}}})
+        candidate["status"]["containerStatuses"].insert(0, {"name": "diagnostic-renewer", "ready": True, "containerID": "containerd://test", "imageID": diagnostic["renewerImage"], "state": {"running": {}}})
         # A later release appends its own fields after the diagnostic fields.
         candidate["spec"]["containers"][0]["env"].append({"name": "OTHER_FRONT_FIELD", "value": "true"})
         with patch.object(replacement.front, "read", return_value={"items": [candidate]}):
             with self.assertRaises(ValueError):
                 replacement.front.pod(profile, profile["candidateSelector"], True, node_worker=True)
             self.assertIs(observe_diagnostic_front.pod(profile, diagnostic, config["candidateImageDigest"]), candidate)
-        for fault in ("writable_front_bundle", "helper_activation", "helper_capabilities", "token_audience", "wrong_image",
-                      "env_expansion_order", "diagnostic_env_reorder"):
+        for fault in ("writable_front_bundle", "helper_activation", "helper_capabilities", "token_audience", "wrong_image", "env_expansion_order", "diagnostic_env_reorder"):
             invalid = copy.deepcopy(candidate)
             spec = invalid["spec"]
             if fault == "writable_front_bundle":
@@ -384,10 +339,8 @@ class ReplacementTests(unittest.TestCase):
             container = spec["containers"][0]
             path = "/var/run/fugue-worker-drain"
             grant_mount = {"name": "grant", "mountPath": path, "readOnly": True}
-            grant_cm = {"name": replacement.front.node_worker_drain_name(profile["group"], profile["node"]),
-                        "items": [{"key": "grant.json", "path": "grant.json"}], "optional": True}
-            grant_uid = {"name": "FUGUE_EDGE_FRONT_WORKER_DRAIN_FRONT_UID",
-                         "valueFrom": {"fieldRef": {"fieldPath": "metadata.uid"}}}
+            grant_cm = {"name": replacement.front.node_worker_drain_name(profile["group"], profile["node"]), "items": [{"key": "grant.json", "path": "grant.json"}], "optional": True}
+            grant_uid = {"name": "FUGUE_EDGE_FRONT_WORKER_DRAIN_FRONT_UID", "valueFrom": {"fieldRef": {"fieldPath": "metadata.uid"}}}
             grant_path = {"name": "FUGUE_EDGE_FRONT_WORKER_DRAIN_GRANT_PATH", "value": path + "/grant.json"}
             container["env"].extend([grant_uid, grant_path])
             if fault != "missing_volume":
@@ -433,13 +386,10 @@ class ReplacementTests(unittest.TestCase):
 
         candidate, old = node_front(), node_front()
         old["metadata"]["uid"] = "old"
-        with patch.object(replacement.front, "pod", side_effect=[old, candidate]), patch.object(
-                replacement.front, "read", return_value={"pod_uid": "new", "node": profile["node"], "group": profile["group"],
-                                                        "incarnation": "sha256:" + "a"*64}):
+        with patch.object(replacement.front, "pod", side_effect=[old, candidate]), patch.object(replacement.front, "read", return_value={"pod_uid": "new", "node": profile["node"], "group": profile["group"], "incarnation": "sha256:" + "a"*64}):
             self.assertEqual(replacement.executors(config), (old, candidate))
         candidate["status"]["containerStatuses"][0]["imageID"] = "example.test/front@sha256:" + "c"*64
-        with patch.object(replacement.front, "pod", side_effect=[old, candidate]), patch.object(
-                replacement.front, "node_worker_recipient") as recipient:
+        with patch.object(replacement.front, "pod", side_effect=[old, candidate]), patch.object(replacement.front, "node_worker_recipient") as recipient:
             with self.assertRaisesRegex(ValueError, "running image"):
                 replacement.executors(config)
             recipient.assert_not_called()
@@ -488,16 +438,9 @@ class ReplacementTests(unittest.TestCase):
         profile = config["observation"]
 
         def pod(uid, node, ip):
-            return {"metadata": {"name": uid, "namespace": profile["namespace"], "uid": uid,
-                                 "annotations": {"fugue.pro/source-commit": profile["candidateSource"]}},
-                    "spec": {"nodeName": node, "automountServiceAccountToken": False, "containers": [{
-                        "name": "edge-front", "env": [
-                            {"name": "FUGUE_EDGE_FRONT_EDGE_GROUP_ID", "value": profile["group"]},
-                            {"name": "FUGUE_EDGE_FRONT_ACTIVE_SLOT_FILE", "value": profile["activationPath"]},
-                            {"name": "FUGUE_EDGE_FRONT_REQUIRE_ACTIVATION_STATE", "value": "true"}]}]},
-                    "status": {"phase": "Running", "podIP": ip,
-                               "conditions": [{"type": "Ready", "status": "True"}], "containerStatuses": [
-                                   {"name": "edge-front", "ready": True, "imageID": "front@sha256:" + "b"*64, "restartCount": 0}]}}
+            return {"metadata": {"name": uid, "namespace": profile["namespace"], "uid": uid, "annotations": {"fugue.pro/source-commit": profile["candidateSource"]}},
+                    "spec": {"nodeName": node, "automountServiceAccountToken": False, "containers": [{"name": "edge-front", "env": [{"name": "FUGUE_EDGE_FRONT_EDGE_GROUP_ID", "value": profile["group"]}, {"name": "FUGUE_EDGE_FRONT_ACTIVE_SLOT_FILE", "value": profile["activationPath"]}, {"name": "FUGUE_EDGE_FRONT_REQUIRE_ACTIVATION_STATE", "value": "true"}]}]},
+                    "status": {"phase": "Running", "podIP": ip, "conditions": [{"type": "Ready", "status": "True"}], "containerStatuses": [{"name": "edge-front", "ready": True, "imageID": "front@sha256:" + "b"*64, "restartCount": 0}]}}
 
         old = pod("old", "node-a", "10.0.0.1")
         local = pod("candidate-a", "node-a", "10.0.0.2")

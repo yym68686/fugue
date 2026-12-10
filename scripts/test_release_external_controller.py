@@ -15,10 +15,8 @@ def fixture():
     new = {"image": "registry.example/controller@sha256:" + "b" * 64, "revision": "b" * 40, "command": ["/controller"]}
     config = {"apiVersion": "release.fugue.dev/v1", "kind": "ExternalControllerRelease", "namespace": "system-test", "deployment": "operator", "container": "manager",
               "uid": "11111111-1111-1111-1111-111111111111", "predecessor": old, "candidate": new, "operandGuard": "cnpg-instance-identity-v1", "configurationGuards": [], "apply": False,
-              "candidateReceipt": {"base_image": old["image"], "candidate_image": new["image"], "source_revision": new["revision"], "controller_command_verified": True, "production_deployed": False,
-                                   "instance_manager_sha256": {"manager_amd64": "c" * 64, "manager_arm64": "d" * 64}}}
-    deployment = {"metadata": {"uid": config["uid"], "resourceVersion": "42", "generation": 1}, "spec": {"replicas": 2, "strategy": {"type": "RollingUpdate", "rollingUpdate": {"maxUnavailable": "25%"}},
-                  "selector": {"matchLabels": {"component": "operator"}}, "template": {"spec": {"containers": [{"name": "manager", "image": old["specImage"], "command": old["command"], "env": [{"name": "OPERATOR_IMAGE_NAME", "value": old["specImage"]}]}]}}},
+              "candidateReceipt": {"base_image": old["image"], "candidate_image": new["image"], "source_revision": new["revision"], "controller_command_verified": True, "production_deployed": False, "instance_manager_sha256": {"manager_amd64": "c" * 64, "manager_arm64": "d" * 64}}}
+    deployment = {"metadata": {"uid": config["uid"], "resourceVersion": "42", "generation": 1}, "spec": {"replicas": 2, "strategy": {"type": "RollingUpdate", "rollingUpdate": {"maxUnavailable": "25%"}}, "selector": {"matchLabels": {"component": "operator"}}, "template": {"spec": {"containers": [{"name": "manager", "image": old["specImage"], "command": old["command"], "env": [{"name": "OPERATOR_IMAGE_NAME", "value": old["specImage"]}]}]}}},
                   "status": {"observedGeneration": 1, "readyReplicas": 2, "availableReplicas": 2, "updatedReplicas": 2, "replicas": 2}}
     config["preservedSpecSHA256"] = release.preserved_spec(config, deployment)
     return config, deployment
@@ -27,17 +25,13 @@ def fixture():
 class ExternalControllerReleaseTests(unittest.TestCase):
     def test_baked_release_binds_both_images_and_full_rehearsal(self):
         config, _ = fixture()
-        proof = {"image": "registry.invalid/postgres:18.3@sha256:" + "f" * 64,
-                 "source_revision": config["candidate"]["revision"], "manager_image": baked.MANAGER_IMAGE,
-                 "manager_sha256": baked.MANAGER_SHA256.copy(), "postgres_base": baked.POSTGRES_IMAGE,
-                 "platforms": ["linux/amd64", "linux/arm64"], "readonly_startup_verified": True, "upgrade_path_verified": True}
+        proof = {"image": "registry.invalid/postgres:18.3@sha256:" + "f" * 64, "source_revision": config["candidate"]["revision"], "manager_image": baked.MANAGER_IMAGE, "manager_sha256": baked.MANAGER_SHA256.copy(), "postgres_base": baked.POSTGRES_IMAGE, "platforms": ["linux/amd64", "linux/arm64"], "readonly_startup_verified": True, "upgrade_path_verified": True}
         receipt = config["candidateReceipt"]
         receipt.update(base_image=baked.MANAGER_IMAGE, instance_manager_sha256=baked.MANAGER_SHA256.copy())
         config["predecessorReceipt"] = dict(receipt, candidate_image=config["predecessor"]["image"], source_revision=config["predecessor"]["revision"])
         receipt["baked_postgres_contract"] = baked.build_catalog(proof, {})
         receipt["baked_postgres_verification"] = proof
-        receipt["isolated_cluster_verification"] = {"candidate_image": config["candidate"]["image"], "source_revision": config["candidate"]["revision"],
-            "baked_image": proof["image"], "checks": ["default_initdb_without_bootstrap", "sql_read_write", "container_restart", "pod_recreation", "legacy_unchanged"]}
+        receipt["isolated_cluster_verification"] = {"candidate_image": config["candidate"]["image"], "source_revision": config["candidate"]["revision"], "baked_image": proof["image"], "checks": ["default_initdb_without_bootstrap", "sql_read_write", "container_restart", "pod_recreation", "legacy_unchanged"]}
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "release.json"
             path.write_text(json.dumps(config))
@@ -60,8 +54,7 @@ class ExternalControllerReleaseTests(unittest.TestCase):
         config, _ = fixture()
         image = "registry.invalid/postgres:18.3@sha256:" + "f" * 64
         config["candidateReceipt"]["baked_postgres_contract"] = {"images": [image]}
-        for inventory in (({"items": [{"spec": {"imageName": image}}]}, {"items": []}),
-                          ({"items": []}, {"items": [{"spec": {"containers": [{"image": image}]}}]})):
+        for inventory in (({"items": [{"spec": {"imageName": image}}]}, {"items": []}), ({"items": []}, {"items": [{"spec": {"containers": [{"image": image}]}}]})):
             with patch.object(release, "kube", side_effect=inventory), self.assertRaisesRegex(ValueError, "active baked-manager"):
                 release.assert_rollback_preserves_baked_support(config)
         with patch.object(release, "kube", return_value={"items": []}):
@@ -138,8 +131,7 @@ class ExternalControllerReleaseTests(unittest.TestCase):
         after = copy.deepcopy(deployment)
         after["metadata"]["resourceVersion"] = "43"
         after["spec"]["template"]["spec"]["containers"][0].update(image=config["candidate"]["image"], command=config["candidate"]["command"])
-        prepared = {"schema": "fugue.external-controller.prepared.v1", "configDigest": release.digest(config), "config": config, "preparedAt": time.time(), "operands": {"clusters": {}, "pods": {}},
-                    "observedResourceVersion": "42", "currentArtifact": config["predecessor"], "candidateVerification": {}, "predecessorVerification": {}}
+        prepared = {"schema": "fugue.external-controller.prepared.v1", "configDigest": release.digest(config), "config": config, "preparedAt": time.time(), "operands": {"clusters": {}, "pods": {}}, "observedResourceVersion": "42", "currentArtifact": config["predecessor"], "candidateVerification": {}, "predecessorVerification": {}}
         with patch.object(release, "prepare", return_value=prepared), patch.object(release, "observe_operands", return_value=prepared["operands"]), patch.object(release, "observe_deployment", side_effect=[deployment, after]), patch.object(release, "patch") as write, patch.object(release, "wait_healthy", side_effect=[RuntimeError("failed health"), None]):
             with self.assertRaisesRegex(RuntimeError, "predecessor restored"):
                 release.execute(config, prepared)
@@ -151,8 +143,7 @@ class ExternalControllerReleaseTests(unittest.TestCase):
             self.assertEqual(write.call_count, 1)
 
     def test_stable_never_started_cluster_is_preserved_but_active_transition_rejected(self):
-        cluster = {'metadata': {'name': 'pending-db', 'namespace': 'sample', 'uid': 'cluster-id', 'generation': 1},
-                   'spec': {'instances': 1}, 'status': {'targetPrimary': 'pending-db-1', 'readyInstances': 0, 'phase': 'Setting up primary'}}
+        cluster = {'metadata': {'name': 'pending-db', 'namespace': 'sample', 'uid': 'cluster-id', 'generation': 1}, 'spec': {'instances': 1}, 'status': {'targetPrimary': 'pending-db-1', 'readyInstances': 0, 'phase': 'Setting up primary'}}
         before = release.operand_snapshot({'items': [cluster]}, {'items': []})
         release.assert_operands_preserved(before, release.operand_snapshot({'items': [cluster]}, {'items': []}))
         cluster['status']['targetPrimary'] = 'pending-db-2'

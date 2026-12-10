@@ -11,9 +11,7 @@ NS = "fugue-log-courier-probe-1"
 
 def objects(stage, direction):
     argv = ["jq", "-nc"]
-    for name, value in dict(ns=NS, stage=stage, direction=direction, node="fixture-node",
-                            image="fixture-image", address="10.42.1.8:19443",
-                            serveScript="serve", fetchScript="fetch").items():
+    for name, value in dict(ns=NS, stage=stage, direction=direction, node="fixture-node", image="fixture-image", address="10.42.1.8:19443", serveScript="serve", fetchScript="fetch").items():
         argv += ["--arg", name, value]
     argv += ["--argjson", "args", '["fixture"]', "-f", "scripts/log_courier_probe_objects.jq"]
     return json.loads(subprocess.check_output(argv, cwd=ROOT))
@@ -35,16 +33,8 @@ class LogCourierProbeTests(unittest.TestCase):
                 local, peer = f"serve-{direction}", f"fetch-{direction}"
                 for resource in (ingress, egress, sender, receiver):
                     self.assertEqual(resource["metadata"]["namespace"], NS)
-                self.assertEqual(ingress["spec"], {
-                    "podSelector": {"matchLabels": {LABEL: local}}, "policyTypes": ["Ingress"],
-                    "ingress": [{"from": [{"podSelector": {"matchLabels": {LABEL: peer}}}],
-                                 "ports": [{"protocol": "TCP", "port": 19443}]}],
-                })
-                self.assertEqual(egress["spec"], {
-                    "podSelector": {"matchLabels": {LABEL: peer}}, "policyTypes": ["Egress"],
-                    "egress": [{"to": [{"podSelector": {"matchLabels": {LABEL: local}}}],
-                                "ports": [{"protocol": "TCP", "port": 19443}]}],
-                })
+                self.assertEqual(ingress["spec"], {"podSelector": {"matchLabels": {LABEL: local}}, "policyTypes": ["Ingress"], "ingress": [{"from": [{"podSelector": {"matchLabels": {LABEL: peer}}}], "ports": [{"protocol": "TCP", "port": 19443}]}]})
+                self.assertEqual(egress["spec"], {"podSelector": {"matchLabels": {LABEL: peer}}, "policyTypes": ["Egress"], "egress": [{"to": [{"podSelector": {"matchLabels": {LABEL: local}}}], "ports": [{"protocol": "TCP", "port": 19443}]}]})
                 for name, pod in ((local, sender), (peer, receiver)):
                     self.assertEqual(pod["kind"], "Pod")
                     spec = pod["spec"]
@@ -59,5 +49,4 @@ class LogCourierProbeTests(unittest.TestCase):
                         self.assertLessEqual(vol.keys(), {"name", "secret", "configMap", "emptyDir"})
                     self.assertEqual(spec["volumes"][0]["secret"]["secretName"], name)
                     self.assertTrue(spec["containers"][0]["securityContext"]["readOnlyRootFilesystem"])
-                self.assertEqual(receiver["spec"]["containers"][0]["command"][-2:],
-                                 ["10.42.1.8:19443", "fixture"])
+                self.assertEqual(receiver["spec"]["containers"][0]["command"][-2:], ["10.42.1.8:19443", "fixture"])

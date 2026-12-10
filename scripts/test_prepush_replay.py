@@ -12,25 +12,14 @@ from scripts import prepush, prepush_replay
 class ReplayTest(unittest.TestCase):
     def test_full_fallback_checks_exact_snapshot_and_does_not_qualify_for_p95(self):
         broad = {"paths": ["internal/a/a.go", "internal/b/b.go"], **prepush_replay.prepush_shadow.full("multiple owners")}
-        for selected, snapshots, should_fail in (
-            (broad, ["source", "source"], False),
-            (broad, ["source", "different"], True),
-            ({**broad, "goTests": [["go", "test", "./internal/a"]]}, ["source", "source"], True),
-        ):
+        for selected, snapshots, should_fail in ((broad, ["source", "source"], False), (broad, ["source", "different"], True), ({**broad, "goTests": [["go", "test", "./internal/a"]]}, ["source", "source"], True),):
             with self.subTest(selected=selected, snapshots=snapshots):
-                comparison = {
-                    "disposition": "full-verification-required",
-                    "sourceSnapshot": "source",
-                    "native": {"selection": selected},
-                }
+                comparison = {"disposition": "full-verification-required", "sourceSnapshot": "source", "native": {"selection": selected}}
 
                 def gate(*, shadow_select, shadow_result, shadow_build_first, shadow_full_timeout):
                     self.assertTrue(shadow_build_first)
                     self.assertEqual(shadow_full_timeout, prepush_replay.prepush.MAX_SHADOW_FULL_TIMEOUT_SECONDS)
-                    shadow_result({
-                        "status": "pass", "elapsedLimitMs": shadow_full_timeout * 1000,
-                        "selection": shadow_select("base"),
-                    })
+                    shadow_result({"status": "pass", "elapsedLimitMs": shadow_full_timeout * 1000, "selection": shadow_select("base")})
                     return 0
 
                 with (
@@ -101,14 +90,7 @@ class ReplayTest(unittest.TestCase):
 
     def test_test_archive_cache_seed_keeps_the_runtime_build_and_tests(self):
         self.assert_ordered_shadow("shadow_test_exports_first", ["test-export-compile", "run-verification", "run-verification"])
-        self.assertEqual(
-            prepush.test_archive_command(
-                ["go", "build", "-o", os.devnull, "./cmd/app"],
-                [["go", "test", "./internal/app", "-run", "^TestAPI$"],
-                 ["go", "test", "-count=1", "./internal/app", "./internal/contract"]],
-            ),
-            ["go", "list", "-export", "-test", "./cmd/app", "./internal/app", "./internal/contract"],
-        )
+        self.assertEqual(prepush.test_archive_command(["go", "build", "-o", os.devnull, "./cmd/app"], [["go", "test", "./internal/app", "-run", "^TestAPI$"], ["go", "test", "-count=1", "./internal/app", "./internal/contract"]]), ["go", "list", "-export", "-test", "./cmd/app", "./internal/app", "./internal/contract"])
 
     def test_graph_owner_is_compiled_before_dependent_code_and_tests(self):
         self.assert_ordered_shadow("shadow_owner_first", ["owner-compile", "run-verification", "run-verification"])
@@ -147,8 +129,7 @@ class ReplayTest(unittest.TestCase):
             mock.patch.object(prepush, "run", side_effect=command),
             mock.patch.object(prepush, "write_receipt", side_effect=AssertionError("shadow must never issue a receipt")),
         ):
-            code = prepush._run_gate(shadow_select=lambda _: selection, shadow_result=results.append,
-                                     shadow_primary_tests_first=True)
+            code = prepush._run_gate(shadow_select=lambda _: selection, shadow_result=results.append, shadow_primary_tests_first=True)
 
         self.assertEqual(code, 0)
         self.assertEqual(results[0]["checks"]["compile-all"]["status"], "pass")
@@ -192,8 +173,7 @@ class ReplayTest(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "non-authorizing shadow"):
             prepush._run_gate(**{option: True})
-        selection = {"scope": "dependency-closure", "goRuntimeOwner": "./internal/backupusage",
-                     "goTests": [test_command], "goBuilds": [compile_command]}
+        selection = {"scope": "dependency-closure", "goRuntimeOwner": "./internal/backupusage", "goTests": [test_command], "goBuilds": [compile_command]}
         with (
             mock.patch.dict(os.environ, {"PREPUSH_TIMEOUT_SECONDS": "5"}),
             mock.patch.object(prepush, "resolve_base", return_value="HEAD"),
@@ -205,8 +185,7 @@ class ReplayTest(unittest.TestCase):
             mock.patch.object(prepush, "run", side_effect=command),
             mock.patch.object(prepush, "write_receipt", side_effect=AssertionError("shadow must never issue a receipt")),
         ):
-            code = prepush._run_gate(shadow_select=lambda _: selection, shadow_result=results.append,
-                                     **{option: True})
+            code = prepush._run_gate(shadow_select=lambda _: selection, shadow_result=results.append, **{option: True})
         self.assertEqual(code, 0)
         self.assertEqual(seen, expected_order)
         self.assertTrue(vet_started.is_set())
@@ -235,48 +214,25 @@ class ReplayTest(unittest.TestCase):
         self.assertFalse(report["warmReplayCriteriaMet"])
 
     def test_full_oracle_collects_failure_packages_and_timeout(self):
-        with mock.patch.object(prepush, "run", return_value=(
-            124, '\n'.join([
-                "unstructured output",
-                '{"Package":"sample/contract","Action":"run","Test":"TestProjection"}',
-                '{"Package":"sample/contract","Action":"fail","Test":"TestProjection"}',
-                '{"Package":"sample/contract","Action":"fail"}',
-            ]),
-        )):
+        with mock.patch.object(prepush, "run", return_value=(124, '\n'.join(["unstructured output", '{"Package":"sample/contract","Action":"run","Test":"TestProjection"}', '{"Package":"sample/contract","Action":"fail","Test":"TestProjection"}', '{"Package":"sample/contract","Action":"fail"}']))):
             result = prepush_replay.go_oracle(3)
-        self.assertEqual(result, {
-            "status": "fail", "failedPackages": ["sample/contract"],
-            "failedTests": [{"package": "sample/contract", "test": "TestProjection"}],
-            "failedTestCount": 1,
-            "packagesWithExecutedTests": 1, "timedOut": True,
-        })
+        self.assertEqual(result, {"status": "fail", "failedPackages": ["sample/contract"], "failedTests": [{"package": "sample/contract", "test": "TestProjection"}], "failedTestCount": 1, "packagesWithExecutedTests": 1, "timedOut": True})
 
     def test_incremental_readiness_rejects_target_disagreement_even_within_budget(self):
         passed = {"status": "pass", "elapsedMs": 12_000}
         pairs = [{"candidate": passed, "legacy": passed}] * 20
         selection = {"scope": "test-only", "omittedLegacyPackagesBeforeFallback": []}
         oracle = {"status": "pass"}
-        for disposition, expected in (
-            ("same-selection-across-requested-profiles", True),
-            ("full-verification-required", False),
-        ):
+        for disposition, expected in (("same-selection-across-requested-profiles", True), ("full-verification-required", False),):
             with self.subTest(disposition=disposition):
-                summary = prepush_replay.summarize_incremental(pairs, selection, oracle, {
-                    "disposition": disposition,
-                })
+                summary = prepush_replay.summarize_incremental(pairs, selection, oracle, {"disposition": disposition})
                 self.assertEqual(summary["incrementalReplayCriteriaMet"], expected)
                 self.assertEqual(summary["candidateP95Ms"], 12_000)
                 self.assertEqual(summary["activationReadiness"], "not-evaluated")
 
     def test_incremental_replay_isolates_both_caches_and_restores_fixture(self):
-        selection = {
-            "scope": "test-only", "paths": ["suite_test.go"], "goTests": [],
-            "goBuilds": [], "omittedLegacyPackagesBeforeFallback": [],
-        }
-        target_comparison = {
-            "gate": "report-only", "disposition": "same-selection-across-requested-profiles",
-            "native": {"selection": selection},
-        }
+        selection = {"scope": "test-only", "paths": ["suite_test.go"], "goTests": [], "goBuilds": [], "omittedLegacyPackagesBeforeFallback": []}
+        target_comparison = {"gate": "report-only", "disposition": "same-selection-across-requested-profiles", "native": {"selection": selection}}
         with tempfile.TemporaryDirectory() as location:
             path = Path(location) / "suite_test.go"
             path.write_text("package demo\n", encoding="ascii")
@@ -294,8 +250,7 @@ class ReplayTest(unittest.TestCase):
                 mock.patch.object(prepush_replay.prepush_shadow, "snapshot", side_effect=lambda _base: path.read_text()),
                 mock.patch.object(prepush_replay.prepush_shadow, "compare_targets", return_value=target_comparison) as compare,
                 mock.patch.dict(prepush_replay.prepush_shadow_fixture.CASES, {"sample": (("suite_test.go", "", ""),)}),
-                mock.patch.object(prepush_replay.prepush_shadow_fixture, "prepare",
-                                  side_effect=lambda _case: path.write_bytes(original + b"const identifier = \"fugue_shadow_sample_001\"\n")),
+                mock.patch.object(prepush_replay.prepush_shadow_fixture, "prepare", side_effect=lambda _case: path.write_bytes(original + b"const identifier = \"fugue_shadow_sample_001\"\n")),
                 mock.patch.object(prepush_replay.subprocess, "check_output", return_value="{}"),
                 mock.patch.object(prepush, "run", return_value=(0, "")),
                 mock.patch.object(prepush_replay, "legacy_sample", side_effect=lambda: sample("legacy")),

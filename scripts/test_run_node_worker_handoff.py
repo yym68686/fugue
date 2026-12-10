@@ -17,14 +17,9 @@ class PeerServingIdentityTest(unittest.TestCase):
         cluster = driver.ActiveCluster({"namespace": "sample", "node": "pilot", "group": "group"})
         image = "sample.test/worker@sha256:" + "a" * 64
         identity = {"active_slot": "a", "worker_source_commit": "b" * 40, "worker_image_digest": image.split("@")[1]}
-        pod = {"metadata": {"uid": "active", "name": "worker", "labels": {"fugue.io/edge-slot": "a"},
-                            "annotations": {"fugue.pro/source-commit": identity["worker_source_commit"]}},
-               "spec": {"containers": [{"name": "edge", "image": image},
-                                       {"name": "caddy", "image": image, "ports": [{"hostPort": 18443}]}]},
-               "status": {"phase": "Running", "containerStatuses": [
-                   {"name": name, "imageID": image, "containerID": name, "ready": True, "restartCount": 0,
-                    "state": {"running": {"startedAt": "2026-11-01T00:00:00Z"}}}
-                   for name in ["edge", "caddy"]]}}
+        pod = {"metadata": {"uid": "active", "name": "worker", "labels": {"fugue.io/edge-slot": "a"}, "annotations": {"fugue.pro/source-commit": identity["worker_source_commit"]}},
+               "spec": {"containers": [{"name": "edge", "image": image}, {"name": "caddy", "image": image, "ports": [{"hostPort": 18443}]}]},
+               "status": {"phase": "Running", "containerStatuses": [{"name": name, "imageID": image, "containerID": name, "ready": True, "restartCount": 0, "state": {"running": {"startedAt": "2026-11-01T00:00:00Z"}}} for name in ["edge", "caddy"]]}}
         self.assertEqual(driver.peer_selected_worker(cluster, [pod], identity), "active")
         with self.assertRaisesRegex(ValueError, "host port"):
             driver.peer_selected_worker(cluster, [], identity)
@@ -33,12 +28,9 @@ class PeerServingIdentityTest(unittest.TestCase):
 
     def test_snapshots_legacy_peer_readyz_without_streaming_exec(self):
         pod = {"metadata": {"name": "peer-front"}}
-        health = {"status": "ok", "route_authority": "edge-control", "active_slot": "a",
-                  "activation_generation": 913, "bundle_generation": "bundle.p1.r2",
-                  "worker_source_commit": "e" * 40, "worker_image_digest": "sha256:" + "a" * 64}
+        health = {"status": "ok", "route_authority": "edge-control", "active_slot": "a", "activation_generation": 913, "bundle_generation": "bundle.p1.r2", "worker_source_commit": "e" * 40, "worker_image_digest": "sha256:" + "a" * 64}
         with patch.object(driver.front, "read", return_value=health) as read:
-            self.assertEqual(driver.peer_serving_identity("fugue-system", pod),
-                             {k: v for k, v in health.items() if k != "status"})
+            self.assertEqual(driver.peer_serving_identity("fugue-system", pod), {k: v for k, v in health.items() if k != "status"})
             read.assert_called_once_with("get", "--raw", "/api/v1/namespaces/fugue-system/pods/peer-front:7831/proxy/readyz")
         physical = dict(health, https_target="192.0.2.7:38443")
         with patch.object(driver.front, "read", return_value=physical) as read:
@@ -57,8 +49,7 @@ def independent_declaration():
     config["candidate"]["daemonSet"] = config["candidate"].pop("deployment")
     config["verifyDrain"] = True
     config["probe"]["bodyDigest"] = "sha256:" + "a" * 64
-    config["probeIngress"] = {"service": "front-probe", "uid": "00000000-0000-4000-8000-000000000010",
-                              "port": 15443, "generation": 1}
+    config["probeIngress"] = {"service": "front-probe", "uid": "00000000-0000-4000-8000-000000000010", "port": 15443, "generation": 1}
     return config
 
 
@@ -71,10 +62,8 @@ def pinned():
         return {"deployment": name, "source": "a"*40, "imageDigest": "sha256:" + "a"*64}
     return {"schema": "fugue.node-worker-handoff/v1", "namespace": "system-fixture", "group": "edge-group-fixture",
             "node": "node-pilot", "nodeUID": uid(1),
-            "front": {"service": "front-public", "uid": uid(2), "generation": 3, "address": "8.8.4.4",
-                      "source": "b"*40, "imageDigest": "sha256:" + "b"*64},
-            "guardian": actor("guardian"), "candidate": dict(actor("worker-overlap"), component="worker-pilot",
-                releaseDigest="sha256:" + "d"*64, slot="a", bundleGeneration="bundle.p45.r1"),
+            "front": {"service": "front-public", "uid": uid(2), "generation": 3, "address": "8.8.4.4", "source": "b"*40, "imageDigest": "sha256:" + "b"*64},
+            "guardian": actor("guardian"), "candidate": dict(actor("worker-overlap"), component="worker-pilot", releaseDigest="sha256:" + "d"*64, slot="a", bundleGeneration="bundle.p45.r1"),
             "expected": f.before, "peers": [{"node": "node-peer", "service": "peer-front", "uid": uid(3)}],
             "probe": {"host": "probe.example.test", "path": "/healthz"}}
 
@@ -89,17 +78,13 @@ class NodeWorkerDriverTests(unittest.TestCase):
 
     def test_overlap_retirement_requires_bound_probe_and_explicit_drain(self):
         config = pinned()
-        config["retirement"] = {"daemonSet": "worker-predecessor",
-                                "uid": "00000000-0000-4000-8000-000000000011",
-                                "generation": 8, "witness": "background"}
+        config["retirement"] = {"daemonSet": "worker-predecessor", "uid": "00000000-0000-4000-8000-000000000011", "generation": 8, "witness": "background"}
         with self.assertRaisesRegex(ValueError, "retirement must pin"):
             driver.validate(config)
         config["verifyDrain"] = True
-        config["probeIngress"] = {"service": "front-probe", "uid": "00000000-0000-4000-8000-000000000010",
-                                  "port": 15443, "generation": 1}
+        config["probeIngress"] = {"service": "front-probe", "uid": "00000000-0000-4000-8000-000000000010", "port": 15443, "generation": 1}
         config["probe"]["bodyDigest"] = "sha256:" + "a" * 64
-        config["frontDiagnostic"] = {"renewerImage": "registry.example/renewer@sha256:" + "e" * 64,
-                                     "trustConfigMap": "trust-fixture"}
+        config["frontDiagnostic"] = {"renewerImage": "registry.example/renewer@sha256:" + "e" * 64, "trustConfigMap": "trust-fixture"}
         self.assertEqual(driver.validate(config), config)
         with self.assertRaisesRegex(ValueError, "exact renewal image"):
             driver.validate(dict(config, frontDiagnostic=dict(config["frontDiagnostic"], renewerImage="renewer:latest")))
@@ -116,8 +101,7 @@ class NodeWorkerDriverTests(unittest.TestCase):
         declaration = driver.kube.digest(config)
         terminal = {"phase": "archived", "journal_digest": operation,
                     "journal": {"digest": operation, "recipient": {"group": config["group"], "node": config["node"]}},
-                    "plan": {"source_commit": commit, "declaration_digest": declaration, "journal_digest": operation,
-                             "probe_protocol": config["evidenceProtocol"], "scope": "node_local_keep_predecessor"},
+                    "plan": {"source_commit": commit, "declaration_digest": declaration, "journal_digest": operation, "probe_protocol": config["evidenceProtocol"], "scope": "node_local_keep_predecessor"},
                     "result": {"outcome": "verified"}, "front_drain": {"forced_connections": 0}}
         with TemporaryDirectory() as td, patch.dict(driver.os.environ, {"GITHUB_SHA": commit}), \
                 patch.object(driver, "ActiveCluster") as cluster, patch.object(driver.handoff, "handoff") as old_handoff:
@@ -128,8 +112,7 @@ class NodeWorkerDriverTests(unittest.TestCase):
             status = json.loads(path.read_text())
             self.assertEqual(status["observation"], "verified_and_drained")
             self.assertEqual(status["guardian"], terminal)
-            c.exec_guardian.assert_called_once_with(c.deployment_actor.return_value, "node-worker-status", b"",
-                                                     config["group"], commit, declaration)
+            c.exec_guardian.assert_called_once_with(c.deployment_actor.return_value, "node-worker-status", b"", config["group"], commit, declaration)
             c.exact_actors.assert_not_called()
             c.peer_snapshot.assert_not_called()
             old_handoff.assert_not_called()
@@ -149,14 +132,10 @@ class NodeWorkerDriverTests(unittest.TestCase):
                     patch.dict(driver.os.environ, {"GITHUB_SHA": commit}), patch.object(driver, "ActiveCluster") as cluster:
                 path = Path(td) / "receipt.json"
                 found = operation if same_journal else "sha256:" + "d" * 64
-                terminal = {"phase": "archived", "journal_digest": found, "journal": dict(journal, digest=found),
-                            "plan": {"source_commit": commit, "declaration_digest": declaration, "journal_digest": found,
-                                     "probe_protocol": config["evidenceProtocol"], "scope": "node_local_keep_predecessor"},
-                            "result": {"outcome": "verified"}, "front_drain": {"forced_connections": 0}}
+                terminal = {"phase": "archived", "journal_digest": found, "journal": dict(journal, digest=found), "plan": {"source_commit": commit, "declaration_digest": declaration, "journal_digest": found, "probe_protocol": config["evidenceProtocol"], "scope": "node_local_keep_predecessor"}, "result": {"outcome": "verified"}, "front_drain": {"forced_connections": 0}}
                 encode = lambda value: json.dumps(value).encode()
                 c = cluster.return_value
-                c.exec_guardian.side_effect = [encode({"phase": "reserved", "journal_digest": operation, "journal": journal}),
-                                               encode(journal), TimeoutExpired("claim", 1), encode(terminal)]
+                c.exec_guardian.side_effect = [encode({"phase": "reserved", "journal_digest": operation, "journal": journal}), encode(journal), TimeoutExpired("claim", 1), encode(terminal)]
                 if same_journal:
                     driver.run(config, path)
                     self.assertEqual(json.loads(path.read_text())["submission_reply"], "recovered_from_durable_claim")
@@ -171,9 +150,7 @@ class NodeWorkerDriverTests(unittest.TestCase):
         generation = "deprecated.daemonset.template.generation"
         before = {"metadata": {"uid": "controller", "generation": 32}}
         expected = {generation: "32", "rearmed": "receipt", "peer-retired": "retained"}
-        after = {"metadata": {"uid": "controller", "generation": 33,
-                              "annotations": dict(expected, **{generation: "33"})},
-                 "spec": {"template": {"placement": "unchanged-peer"}}}
+        after = {"metadata": {"uid": "controller", "generation": 33, "annotations": dict(expected, **{generation: "33"})}, "spec": {"template": {"placement": "unchanged-peer"}}}
         template = copy.deepcopy(after["spec"]["template"])
         driver.verify_rearm_write(before, after, template, expected)
         for key, value in [(generation, "34"), ("peer-retired", "changed"), ("rearmed", "different")]:
@@ -186,9 +163,7 @@ class NodeWorkerDriverTests(unittest.TestCase):
         cfg = pinned()
         helper = driver.parking.Cluster(cfg)
         name, labels = "fugue-production-worker", {"component": "worker"}
-        lease = {"metadata": {"name": name, "namespace": cfg["namespace"], "uid": "lease-uid",
-                              "resourceVersion": "10", "labels": labels},
-                 "spec": {"holderIdentity": "writer", "leaseDurationSeconds": 900}}
+        lease = {"metadata": {"name": name, "namespace": cfg["namespace"], "uid": "lease-uid", "resourceVersion": "10", "labels": labels}, "spec": {"holderIdentity": "writer", "leaseDurationSeconds": 900}}
         with patch.object(helper, "get", return_value=lease), patch.object(helper, "lease_patch") as write:
             with self.assertRaisesRegex(driver.parking.LeaseBusy, "in use"):
                 helper.lock(name, labels, 900)
@@ -213,9 +188,7 @@ class NodeWorkerDriverTests(unittest.TestCase):
         with patch.object(driver.time, "sleep", side_effect=lambda delay: calls.append(("wait", delay))):
             with driver.rearm_leases(Helper(), "worker", "pool") as held:
                 self.assertEqual(held, [component, group])
-        self.assertEqual(calls, [("lock", component), ("lock", group), ("release", component),
-                                 ("wait", 3), ("lock", component), ("lock", group),
-                                 ("release", group), ("release", component)])
+        self.assertEqual(calls, [("lock", component), ("lock", group), ("release", component), ("wait", 3), ("lock", component), ("lock", group), ("release", group), ("release", component)])
 
     def test_rearm_wait_is_bounded_and_binding_errors_fail_closed(self):
         class Helper:
@@ -250,21 +223,15 @@ class NodeWorkerDriverTests(unittest.TestCase):
         def terms(owner):
             affinity = owner["spec"]["template"]["spec"]["affinity"]["nodeAffinity"]
             return affinity["requiredDuringSchedulingIgnoredDuringExecution"]["nodeSelectorTerms"]
-        initial = {"metadata": {"uid": "worker-controller", "name": candidate["daemonSet"], "generation": 32,
-                                "annotations": {parked: json.dumps(decision), "other-receipt": "retained"}},
-                   "spec": {"updateStrategy": {"type": "OnDelete"},
-                            "template": {"metadata": {"labels": labels, "annotations": {"fugue.pro/source-commit": candidate["source"]}},
-                                         "spec": {"containers": [{"name": "edge", "image": "registry.example/worker@" + candidate["imageDigest"]}],
-                                                  "affinity": {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {
-                                                      "nodeSelectorTerms": [{"matchFields": [own, peer]}]}}}}}}}
+        initial = {"metadata": {"uid": "worker-controller", "name": candidate["daemonSet"], "generation": 32, "annotations": {parked: json.dumps(decision), "other-receipt": "retained"}},
+                   "spec": {"updateStrategy": {"type": "OnDelete"}, "template": {"metadata": {"labels": labels, "annotations": {"fugue.pro/source-commit": candidate["source"]}}, "spec": {"containers": [{"name": "edge", "image": "registry.example/worker@" + candidate["imageDigest"]}], "affinity": {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {"nodeSelectorTerms": [{"matchFields": [own, peer]}]}}}}}}}
         annotations, template = driver.candidate_rearm_template(initial, cfg, decision)
         self.assertEqual(annotations, {enabled: digest, "other-receipt": "retained"})
         rearmed = copy.deepcopy(initial)
         rearmed["metadata"].update(annotations=annotations, generation=33)
         rearmed["spec"]["template"] = template
         self.assertEqual(terms(rearmed), [{"matchFields": [peer]}])
-        self.assertEqual(driver.peer_template(initial, cfg, None, decision),
-                         driver.peer_template(rearmed, cfg, None, decision))
+        self.assertEqual(driver.peer_template(initial, cfg, None, decision), driver.peer_template(rearmed, cfg, None, decision))
         self.assertEqual(driver.candidate_rearm_template(rearmed, cfg, decision), (None, template))
         terms(rearmed)[0]["matchFields"].append(own)
         with self.assertRaisesRegex(ValueError, "outside the exact rearm"):
@@ -278,24 +245,15 @@ class NodeWorkerDriverTests(unittest.TestCase):
         config.pop("peers")
         driver.validate(config)
         cluster = driver.ActiveCluster(config)
-        physical = {"metadata": {"name": "peer-node", "uid": "peer-uid"},
-                    "status": {"conditions": [{"type": "Ready", "status": "Unknown"}]}}
+        physical = {"metadata": {"name": "peer-node", "uid": "peer-uid"}, "status": {"conditions": [{"type": "Ready", "status": "Unknown"}]}}
         member = {"node": "peer-node", "node_uid": "peer-uid", "group": config["group"], "component": "edge-worker-fixture", "reason": "network_unavailable"}
         policy = {"namespace": config["namespace"], "members": [member]}
         cluster.participation_policy = policy
         selector = {"fugue.io/edge-node": "peer-node"}
-        spec = {"type": "ClusterIP", "selector": selector, "externalIPs": ["9.9.9.9"], "externalTrafficPolicy": "Local",
-                "ports": [{"name": "http", "port": 80, "targetPort": 80, "protocol": "TCP"},
-                          {"name": "https", "port": 443, "targetPort": 443, "protocol": "TCP"}]}
-        svc = {"metadata": {"name": "peer-service", "uid": "service-peer", "annotations": {
-            "transport.fugue.dev/phase": "serving", driver.stage.GENERATION: "1",
-                            driver.stage.DIGEST: driver.kube.digest(driver.kube.service_projection(spec))}},
-               "spec": spec}
-        edge = {"public_ipv4": "9.9.9.9", "observation": {"reason": "heartbeat_stale", "heartbeat_fresh": False,
-                "dns_admission_intent": {"state": "suspended", "reason": "network_unavailable", "serving_evidence": "excluded_from_verified_full"}}}
-        endpoints = {"items": [{"metadata": {"uid": "slice", "ownerReferences": [
-            {"kind": "Service", "uid": "service-peer", "controller": True}]},
-            "endpoints": [{"nodeName": "peer-node", "conditions": {"ready": False, "serving": False}}]}]}
+        spec = {"type": "ClusterIP", "selector": selector, "externalIPs": ["9.9.9.9"], "externalTrafficPolicy": "Local", "ports": [{"name": "http", "port": 80, "targetPort": 80, "protocol": "TCP"}, {"name": "https", "port": 443, "targetPort": 443, "protocol": "TCP"}]}
+        svc = {"metadata": {"name": "peer-service", "uid": "service-peer", "annotations": {"transport.fugue.dev/phase": "serving", driver.stage.GENERATION: "1", driver.stage.DIGEST: driver.kube.digest(driver.kube.service_projection(spec))}}, "spec": spec}
+        edge = {"public_ipv4": "9.9.9.9", "observation": {"reason": "heartbeat_stale", "heartbeat_fresh": False, "dns_admission_intent": {"state": "suspended", "reason": "network_unavailable", "serving_evidence": "excluded_from_verified_full"}}}
+        endpoints = {"items": [{"metadata": {"uid": "slice", "ownerReferences": [{"kind": "Service", "uid": "service-peer", "controller": True}]}, "endpoints": [{"nodeName": "peer-node", "conditions": {"ready": False, "serving": False}}]}]}
         roster = {config["node"]: {}, "peer-node": physical}
         with patch.object(cluster, "roster", return_value=roster), patch.object(participation, "serving_services", return_value=[svc]), \
                 patch.object(cluster, "read_service", return_value=svc), patch.object(participation, "read_edge_node", return_value=edge), \
@@ -335,11 +293,7 @@ class NodeWorkerDriverTests(unittest.TestCase):
                     cluster.participation_policy = policy
             physical["status"]["conditions"][0]["status"] = "True"
             edge["observation"].update(reason="inventory_checks_passed", heartbeat_fresh=True)
-            annotations = physical["metadata"]["annotations"] = {
-                participation.ANNOTATION: json.dumps(participation.hold(member)),
-                participation.STATE: json.dumps({"schema": participation.STATE_SCHEMA,
-                    "owner": participation.participation_owner(member), "phase": "recovering"}),
-            }
+            annotations = physical["metadata"]["annotations"] = {participation.ANNOTATION: json.dumps(participation.hold(member)), participation.STATE: json.dumps({"schema": participation.STATE_SCHEMA, "owner": participation.participation_owner(member), "phase": "recovering"})}
             live.reset_mock()
             self.assertEqual(cluster.peer_snapshot()["peer-node"]["state"], "isolated")
             live.assert_not_called()
@@ -353,24 +307,15 @@ class NodeWorkerDriverTests(unittest.TestCase):
                 cluster.peer_snapshot()
 
     def test_shadow_keeps_verified_dns_exclusion_separate_from_direct_front(self):
-        member = {"node": "peer-node", "node_uid": "physical-uid", "group": "pool-a",
-                  "component": "edge-worker-fixture", "reason": "quota_exhausted"}
+        member = {"node": "peer-node", "node_uid": "physical-uid", "group": "pool-a", "component": "edge-worker-fixture", "reason": "quota_exhausted"}
         node = {"metadata": {"name": "peer-node", "uid": "physical-uid"}}
         policy = {"namespace": "platform"}
-        spec = {"type": "ClusterIP", "selector": {"fugue.io/edge-node": "peer-node"},
-                "externalIPs": ["192.0.2.10"], "externalTrafficPolicy": "Local",
-                "ports": [{"name": "https", "port": 443, "targetPort": 443, "protocol": "TCP"}]}
-        svc = {"metadata": {"name": "peer-service", "uid": "service-uid",
-                            "labels": {"app.kubernetes.io/managed-by": driver.stage.MANAGER},
-                            "annotations": {"transport.fugue.dev/phase": "serving",
-                                            driver.stage.DIGEST: driver.kube.digest(driver.kube.service_projection(spec))}},
-               "spec": spec}
+        spec = {"type": "ClusterIP", "selector": {"fugue.io/edge-node": "peer-node"}, "externalIPs": ["192.0.2.10"], "externalTrafficPolicy": "Local", "ports": [{"name": "https", "port": 443, "targetPort": 443, "protocol": "TCP"}]}
+        svc = {"metadata": {"name": "peer-service", "uid": "service-uid", "labels": {"app.kubernetes.io/managed-by": driver.stage.MANAGER}, "annotations": {"transport.fugue.dev/phase": "serving", driver.stage.DIGEST: driver.kube.digest(driver.kube.service_projection(spec))}}, "spec": spec}
         intent = {"state": "suspended", "reason": "quota_exhausted", "serving_evidence": "excluded_from_verified_full"}
-        edge = {"id": "peer-node", "edge_group_id": "pool-a", "public_ipv4": "192.0.2.10",
-                "observation": {"heartbeat_fresh": True, "dns_admission_intent": intent}}
+        edge = {"id": "peer-node", "edge_group_id": "pool-a", "public_ipv4": "192.0.2.10", "observation": {"heartbeat_fresh": True, "dns_admission_intent": intent}}
         endpoint = {"nodeName": "peer-node", "conditions": {"ready": True}}
-        slices = {"items": [{"metadata": {"uid": "slice", "ownerReferences": [
-            {"kind": "Service", "uid": "service-uid", "controller": True}]}, "endpoints": [endpoint]}]}
+        slices = {"items": [{"metadata": {"uid": "slice", "ownerReferences": [{"kind": "Service", "uid": "service-uid", "controller": True}]}, "endpoints": [endpoint]}]}
         with patch.object(driver.front, "read", return_value=slices) as read:
             def observe():
                 return participation.observe_handoff_participation(policy, member, node, svc, edge)
@@ -399,10 +344,7 @@ class NodeWorkerDriverTests(unittest.TestCase):
 
     def test_candidate_uses_guardian_repair_release_wire_fields(self):
         candidate = pinned()["candidate"]
-        self.assertEqual(driver.candidate_wire(candidate), {
-            "Slot": "a", "BundleGeneration": "bundle.p45.r1",
-            "WorkerSourceCommit": "a"*40, "WorkerImageDigest": "sha256:" + "a"*64,
-        })
+        self.assertEqual(driver.candidate_wire(candidate), {"Slot": "a", "BundleGeneration": "bundle.p45.r1", "WorkerSourceCommit": "a"*40, "WorkerImageDigest": "sha256:" + "a"*64})
 
     def test_declaration_allows_no_generic_command_or_unpinned_candidate(self):
         config = pinned()
@@ -421,8 +363,7 @@ class NodeWorkerDriverTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "fixed rotation"):
             driver.validate(dict(config, fixedRotation=True))
         config["candidate"]["daemonSet"] = config["candidate"].pop("deployment")
-        config["probeIngress"] = {"service": "probe-front", "uid": "00000000-0000-4000-8000-000000000004",
-                                  "generation": 1, "port": 15443}
+        config["probeIngress"] = {"service": "probe-front", "uid": "00000000-0000-4000-8000-000000000004", "generation": 1, "port": 15443}
         with self.assertRaisesRegex(ValueError, "drain evidence"):
             driver.validate(dict(config, fixedRotation=True))
         config.update(verifyDrain=True, fixedRotation=True)
@@ -434,8 +375,7 @@ class NodeWorkerDriverTests(unittest.TestCase):
         self.assertEqual(driver.handoff.slot_phase(f.journal, f.activation), "activated")
 
     def test_immutable_input_readback_does_not_repeat_a_lost_write(self):
-        adapter = driver.ClaimedHandoff(unittest.mock.Mock(), {}, {"recipient": {"group": "edge-group-fixture"},
-                                                                  "digest": "sha256:" + "b"*64})
+        adapter = driver.ClaimedHandoff(unittest.mock.Mock(), {}, {"recipient": {"group": "edge-group-fixture"}, "digest": "sha256:" + "b"*64})
         adapter.cluster.ns = "system-fixture"
         target = {}
 
@@ -463,8 +403,7 @@ class NodeWorkerDriverTests(unittest.TestCase):
                 unsigned = {k: v for k, v in f.journal.items() if k not in ("digest", "created_at")}
                 baseline = {"peer": {"process": "same"}}
                 different = {"peer": {"process": "new"}}
-                with patch.object(driver, "ActiveCluster") as cluster_class, patch.object(
-                        driver, "ClaimedHandoff") as adapter_class, patch.object(driver.handoff, "handoff") as exercise:
+                with patch.object(driver, "ActiveCluster") as cluster_class, patch.object(driver, "ClaimedHandoff") as adapter_class, patch.object(driver.handoff, "handoff") as exercise:
                     cluster = cluster_class.return_value
                     cluster.exact_actors.return_value = ({"name": "front"}, {"name": "guardian"}, copy.deepcopy(unsigned))
                     cluster.peer_snapshot.side_effect = [baseline, baseline, different if result == "peer_moved" else baseline, baseline]

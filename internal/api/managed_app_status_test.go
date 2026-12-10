@@ -465,7 +465,7 @@ func TestCurrentManagedImagePresenceRequiresFreshExplicitEvidence(t *testing.T) 
 	apiServer := &Server{store: stateStore}
 	app.Spec.RuntimeID = "runtime-target"
 	present := testkit.Must(apiServer.currentManagedImagePresence(app, imageRef, app.Spec.RuntimeID))(t)
-	testkit.Requiref(t, present == nil, "absence of a report must remain unknown, got %v", *present)
+	testkit.Requiref(t, present == nil, "absence of a report must remain unknown, got %v", present)
 	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{TenantID: app.TenantID, AppID: app.ID, ImageRef: imageRef, RuntimeID: "runtime-target", Status: model.ImageLocationStatusMissing})), "record missing image")
 	present = testkit.Must(apiServer.currentManagedImagePresence(app, imageRef, app.Spec.RuntimeID))(t)
 	testkit.Requiref(t, !(present == nil || *present), "fresh explicit missing report must be false, got %v", present)
@@ -483,7 +483,7 @@ func TestCurrentManagedImagePresenceDoesNotUseSourceRuntimeEvidence(t *testing.T
 	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{TenantID: app.TenantID, AppID: app.ID, ImageRef: imageRef, RuntimeID: "runtime-source", Status: model.ImageLocationStatusPresent})), "record source image evidence")
 	apiServer := &Server{store: stateStore}
 	present := testkit.Must(apiServer.currentManagedImagePresence(app, imageRef, app.Spec.RuntimeID))(t)
-	testkit.Requiref(t, present == nil, "source-runtime evidence must not prove target image presence, got %v", *present)
+	testkit.Requiref(t, present == nil, "source-runtime evidence must not prove target image presence, got %v", present)
 }
 
 func TestManagedAppRuntimeEvidenceRejectsUnobservedDeploymentGeneration(t *testing.T) {

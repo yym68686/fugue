@@ -28,8 +28,7 @@ class ScrapePolicyTest(unittest.TestCase):
         self.assertEqual(cadvisor_proxy_selection(selected, nodes), selected)
         self.assertEqual(previous_cadvisor_selection(selected), {"node.one"})
         expanded = cadvisor_proxy_selection(selected, {"node.one": uid, "node.two": uid})
-        self.assertEqual(previous_cadvisor_selection(expanded) - previous_cadvisor_selection(selected),
-                         {"node.two"})
+        self.assertEqual(previous_cadvisor_selection(expanded) - previous_cadvisor_selection(selected), {"node.two"})
         self.assertEqual(previous_cadvisor_selection(original), set())
         with self.assertRaises(ValueError):
             previous_cadvisor_selection(selected.replace("node[.]one", "node.one"))
@@ -38,8 +37,7 @@ class ScrapePolicyTest(unittest.TestCase):
             cadvisor_proxy_selection(original.replace("proxy/metrics/cadvisor", "proxy/metrics"), nodes)
         with self.assertRaisesRegex(ValueError, "ambiguous"):
             cadvisor_proxy_selection(original + CADVISOR_DROP_BEGIN, nodes)
-        for entries in [[{"name": "node.(a|b)", "uid": uid}], [{"name": "node", "uid": ""}],
-                        [{"name": "node", "uid": uid}] * 2]:
+        for entries in [[{"name": "node.(a|b)", "uid": uid}], [{"name": "node", "uid": ""}], [{"name": "node", "uid": uid}] * 2]:
             with self.assertRaises(ValueError):
                 cadvisor_direct_nodes({"cadvisorDirectNodes": entries})
 
@@ -63,30 +61,20 @@ class ScrapePolicyTest(unittest.TestCase):
                 self.assertIn('transport="direct_mtls"}[135s]', expr)
                 self.assertTrue(expr.endswith(" > 0"))
                 return [{"metric": {}, "value": [0, "12"]}] if full_series else []
-            node = {"kind": "Node", "metadata": {"name": "node", "uid": actual_uid},
-                    "status": {"conditions": [{"type": "Ready", "status": "True"}]}}
+            node = {"kind": "Node", "metadata": {"name": "node", "uid": actual_uid}, "status": {"conditions": [{"type": "Ready", "status": "True"}]}}
             targets = [{"scrapePool": CADVISOR_PROXY_JOB, "labels": {"node": "another-node"}}]
             if old_proxy:
                 targets.append({"scrapePool": CADVISOR_PROXY_JOB, "labels": {"node": "node"}})
-            with patch(scope + "run", side_effect=[json.dumps(node), json.dumps(
-                    {"status": "success", "data": {"activeTargets": targets}})]), \
+            with patch(scope + "run", side_effect=[json.dumps(node), json.dumps({"status": "success", "data": {"activeTargets": targets}})]), \
                  patch(scope + "query_prometheus", side_effect=lambda _, expr: sample(expr)) as query:
-                verify_cadvisor_direct_cutover("/proxy", ["kubectl"], {"node": uid},
-                                               loaded=loaded, require_comparator=required)
+                verify_cadvisor_direct_cutover("/proxy", ["kubectl"], {"node": uid}, loaded=loaded, require_comparator=required)
             return [call.args[1] for call in query.call_args_list]
 
         self.assertTrue(any("label_replace" in expr for expr in check()))
         self.assertTrue(any("min_over_time" in expr for expr in check(required={"node"})))
         self.assertTrue(all("min_over_time" not in expr for expr in check(stable=False)))
         self.assertTrue(all("label_replace" not in expr for expr in check(loaded=True, old_proxy=False)))
-        for options, reason in [
-            ({"actual_uid": "replacement"}, "node incarnation"),
-            ({"freshness": False}, "fresh direct"),
-            ({"full_series": False}, "does not cover"),
-            ({"required": {"node"}, "stable": False}, "10-minute health window"),
-            ({"loaded": True}, "active proxy target"),
-            ({"required": {"node"}, "old_proxy": False}, "proxy comparator"),
-        ]:
+        for options, reason in [({"actual_uid": "replacement"}, "node incarnation"), ({"freshness": False}, "fresh direct"), ({"full_series": False}, "does not cover"), ({"required": {"node"}, "stable": False}, "10-minute health window"), ({"loaded": True}, "active proxy target"), ({"required": {"node"}, "old_proxy": False}, "proxy comparator")]:
             with self.assertRaisesRegex(RuntimeError, reason):
                 check(**options)
 
@@ -101,8 +89,7 @@ class ScrapePolicyTest(unittest.TestCase):
             patch_body = json.loads(run.call_args.args[1])
             self.assertEqual(patch_body[0], {"op": "test", "path": "/metadata/resourceVersion", "value": "5"})
             self.assertEqual(patch_body[1]["value"], predecessor["data"])
-        for conflict in [dict(live, data={"prometheus.yml": "another publication"}),
-                         dict(live, metadata={"uid": "replacement", "resourceVersion": "5"})]:
+        for conflict in [dict(live, data={"prometheus.yml": "another publication"}), dict(live, metadata={"uid": "replacement", "resourceVersion": "5"})]:
             with patch(scope + "run", return_value=json.dumps(conflict)) as run:
                 with self.assertRaisesRegex(RuntimeError, "rollback refused"):
                     restore_failed_cadvisor_cutover(["kubectl"], policy, predecessor, candidate, [], {})
@@ -124,11 +111,7 @@ class ScrapePolicyTest(unittest.TestCase):
                 direct = "direct_mtls" in expr
                 if "label_replace" not in expr:
                     return [sample("member-a")] + ([] if omit_member and direct else [sample("member-b")])
-                return [
-                    sample("member-a", fugue_verify_metric="etcd_metric_a", series="first"),
-                    sample("member-b", fugue_verify_metric="" if direct and missing_name else
-                           "etcd_metric_c" if direct and wrong_family else "etcd_metric_b", series="second"),
-                ]
+                return [sample("member-a", fugue_verify_metric="etcd_metric_a", series="first"), sample("member-b", fugue_verify_metric="" if direct and missing_name else "etcd_metric_c" if direct and wrong_family else "etcd_metric_b", series="second")]
             with patch(scope + "run", return_value=inventory), patch(scope + "query_prometheus", side_effect=query):
                 verify_etcd_direct_cutover("/proxy", ["kubectl"], candidate, previous)
 
@@ -141,16 +124,12 @@ class ScrapePolicyTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "missing its series"):
             check(missing_name=True)
         with patch(scope + "run") as run:
-            verify_etcd_direct_cutover("/proxy", ["kubectl"], {
-                "additionalScrapeConfigs": [{"job_name": "fugue-etcd"}],
-            }, old)
+            verify_etcd_direct_cutover("/proxy", ["kubectl"], {"additionalScrapeConfigs": [{"job_name": "fugue-etcd"}]}, old)
             run.assert_not_called()
         with self.assertRaisesRegex(ValueError, "explicit direct cutover"):
             verify_etcd_direct_cutover("/proxy", ["kubectl"], {}, old)
         with self.assertRaisesRegex(ValueError, "legacy job"):
-            verify_etcd_direct_cutover("/proxy", ["kubectl"], {
-                **candidate, "additionalScrapeConfigs": [{"job_name": "fugue-etcd"}],
-            }, old)
+            verify_etcd_direct_cutover("/proxy", ["kubectl"], {**candidate, "additionalScrapeConfigs": [{"job_name": "fugue-etcd"}]}, old)
 
     def test_heartbeat_runtime_verification_happens_after_worker_deploy(self):
         from scripts.verify_observation_heartbeat_standby import HEARTBEAT_JOB, HEARTBEAT_SCRAPE
@@ -221,11 +200,7 @@ class ScrapePolicyTest(unittest.TestCase):
         gates = [rule for rule in job["relabel_configs"] if rule.get("action") == "keep"]
 
         def included(service, owner="fugue-dns-transport", container="dns", port="http", protocol="TCP"):
-            labels = {"__meta_kubernetes_service_name": service,
-                      "__meta_kubernetes_service_label_app_kubernetes_io_managed_by": owner,
-                      "__meta_kubernetes_pod_container_name": container,
-                      "__meta_kubernetes_pod_container_port_name": port,
-                      "__meta_kubernetes_pod_container_port_protocol": protocol}
+            labels = {"__meta_kubernetes_service_name": service, "__meta_kubernetes_service_label_app_kubernetes_io_managed_by": owner, "__meta_kubernetes_pod_container_name": container, "__meta_kubernetes_pod_container_port_name": port, "__meta_kubernetes_pod_container_port_protocol": protocol}
             return all(re.fullmatch(rule["regex"], ";".join(labels.get(key, "") for key in rule["source_labels"])) for rule in gates)
 
         # Public identity is the Service, not a country, slot, or Pod name.
@@ -249,9 +224,7 @@ class ScrapePolicyTest(unittest.TestCase):
                 verify_queries("/proxy", ["up{job=\"storage\"} == 1"])
 
     def test_verification_waits_for_all_predicates_together(self):
-        with patch("scripts.reconcile_prometheus_scrape_policy.query_prometheus", side_effect=[
-                [{"value": [1, "1"]}], [], [], [{"value": [2, "1"]}],
-                [{"value": [3, "1"]}], [{"value": [3, "1"]}]]) as query, \
+        with patch("scripts.reconcile_prometheus_scrape_policy.query_prometheus", side_effect=[[{"value": [1, "1"]}], [], [], [{"value": [2, "1"]}], [{"value": [3, "1"]}], [{"value": [3, "1"]}]]) as query, \
              patch("scripts.reconcile_prometheus_scrape_policy.time.sleep") as sleep:
             verify_queries("/proxy", ["healthy", "fresh"])
             self.assertEqual(query.call_count, 6)
@@ -277,8 +250,7 @@ remote_write:
     def test_conflicting_jobs_and_broken_ownership_fail_closed(self):
         for name in ['node-storage', '"node-storage"', "'node-storage'"]:
             with self.assertRaises(ValueError):
-                additional_scrapes("scrape_configs:\n  - job_name: " + name + "\n", {
-                    "additionalScrapeConfigs": [{"job_name": "node-storage"}]})
+                additional_scrapes("scrape_configs:\n  - job_name: " + name + "\n", {"additionalScrapeConfigs": [{"job_name": "node-storage"}]})
         for jobs in [[{"job_name": "same"}, {"job_name": "same"}], [{"job_name": "bad\nname"}], "invalid"]:
             with self.assertRaises(ValueError):
                 additional_scrapes("scrape_configs:\n", {"additionalScrapeConfigs": jobs})
@@ -330,10 +302,7 @@ scrape_configs:
             "  - job_name: unrelated\n"
         )
         uid = "11111111-1111-1111-1111-111111111111"
-        drop_nodes, dedup_nodes = kubelet_direct_nodes({
-            "kubeletDirectNodes": [{"name": "worker.one", "uid": uid}],
-            "kubeletDirectDedupNodes": [{"name": "server.one", "uid": uid}],
-        })
+        drop_nodes, dedup_nodes = kubelet_direct_nodes({"kubeletDirectNodes": [{"name": "worker.one", "uid": uid}], "kubeletDirectDedupNodes": [{"name": "server.one", "uid": uid}]})
         selected = kubelet_proxy_selection(original, drop_nodes, dedup_nodes)
         self.assertEqual(selected.count(KUBELET_DROP_BEGIN), 1)
         self.assertEqual(selected.count(KUBELET_DEDUP_BEGIN), 1)
@@ -344,10 +313,7 @@ scrape_configs:
         self.assertEqual(previous_kubelet_dedup_selection(selected), {"server.one"})
         self.assertEqual(kubelet_proxy_selection(selected, {}, {}), original)
         with self.assertRaisesRegex(ValueError, "disjoint"):
-            kubelet_direct_nodes({
-                "kubeletDirectNodes": [{"name": "node.one", "uid": uid}],
-                "kubeletDirectDedupNodes": [{"name": "node.one", "uid": uid}],
-            })
+            kubelet_direct_nodes({"kubeletDirectNodes": [{"name": "node.one", "uid": uid}], "kubeletDirectDedupNodes": [{"name": "node.one", "uid": uid}]})
         with self.assertRaisesRegex(ValueError, "predecessor"):
             kubelet_proxy_selection(original.replace("proxy/metrics", "proxy/other"), drop_nodes, {})
 
@@ -362,33 +328,19 @@ scrape_configs:
                 if "label_replace" not in expr:
                     return [{}] if freshness else []
                 return [{"metric": {}, "value": [0, "12"]}] if full_series else []
-            nodes = [
-                {"kind": "Node", "metadata": {"name": "server.one", "uid": actual_uid},
-                 "status": {"conditions": [{"type": "Ready", "status": "True"}]}},
-                {"kind": "Node", "metadata": {"name": "worker.one", "uid": actual_uid},
-                 "status": {"conditions": [{"type": "Ready", "status": "True"}]}},
-            ]
+            nodes = [{"kind": "Node", "metadata": {"name": "server.one", "uid": actual_uid}, "status": {"conditions": [{"type": "Ready", "status": "True"}]}}, {"kind": "Node", "metadata": {"name": "worker.one", "uid": actual_uid}, "status": {"conditions": [{"type": "Ready", "status": "True"}]}}]
             targets = [{"scrapePool": KUBELET_PROXY_JOB, "labels": {"node": "another-node"}}]
             if drop_proxy:
                 targets.append({"scrapePool": KUBELET_PROXY_JOB, "labels": {"node": "worker.one"}})
             if dedup_proxy:
                 targets.append({"scrapePool": KUBELET_PROXY_JOB, "labels": {"node": "server.one"}})
-            with patch(scope + "run", side_effect=[json.dumps({"kind": "List", "items": nodes}), json.dumps(
-                    {"status": "success", "data": {"activeTargets": targets}})]), \
+            with patch(scope + "run", side_effect=[json.dumps({"kind": "List", "items": nodes}), json.dumps({"status": "success", "data": {"activeTargets": targets}})]), \
                  patch(scope + "query_prometheus", side_effect=lambda _, expr: sample(expr)):
-                verify_kubelet_direct_cutover("/proxy", ["kubectl"], {"worker.one": uid}, {"server.one": uid},
-                                               loaded=loaded, require_comparator=required)
+                verify_kubelet_direct_cutover("/proxy", ["kubectl"], {"worker.one": uid}, {"server.one": uid}, loaded=loaded, require_comparator=required)
 
         check()
         check(loaded=True, drop_proxy=False, dedup_proxy=True)
-        for options, reason in [
-            ({"actual_uid": "replacement"}, "node incarnation"),
-            ({"freshness": False}, "fresh direct"),
-            ({"full_series": False}, "does not cover"),
-            ({"required": {"worker.one"}, "stable": False}, "10-minute health window"),
-            ({"loaded": True, "drop_proxy": True}, "still has an active proxy target"),
-            ({"loaded": True, "drop_proxy": False, "dedup_proxy": False}, "lost its active proxy target"),
-        ]:
+        for options, reason in [({"actual_uid": "replacement"}, "node incarnation"), ({"freshness": False}, "fresh direct"), ({"full_series": False}, "does not cover"), ({"required": {"worker.one"}, "stable": False}, "10-minute health window"), ({"loaded": True, "drop_proxy": True}, "still has an active proxy target"), ({"loaded": True, "drop_proxy": False, "dedup_proxy": False}, "lost its active proxy target")]:
             with self.assertRaisesRegex(RuntimeError, reason):
                 check(**options)
 

@@ -10,19 +10,11 @@ from scripts import configure_postgres_bootstrap as policy
 
 def fixture():
     resources = {'requests': {'cpu': '100m', 'memory': '256Mi'}, 'limits': {'cpu': '250m', 'memory': '384Mi'}}
-    target = {'namespace': 'tenant', 'cluster': 'sample-db', 'clusterUID': '11111111-1111-1111-1111-111111111111',
-              'systemID': '123456789', 'pod': 'sample-db-1', 'originalPodUID': '22222222-2222-2222-2222-222222222222',
-              'node': 'worker-a', 'cpuRequest': '1m', 'expectedMainResources': copy.deepcopy(resources), 'expectedInitResources': copy.deepcopy(resources)}
-    config = {'schema': 'fugue.postgres-bootstrap-cpu/v1', 'apply': True, 'operator': {
-        'namespace': 'system', 'deployment': 'cnpg', 'uid': 'operator-uid', 'image': 'registry/controller@sha256:' + 'a' * 64}, 'targets': [target]}
-    cluster = {'metadata': {'name': target['cluster'], 'namespace': target['namespace'], 'uid': target['clusterUID'], 'resourceVersion': '20',
-                            'annotations': {'existing': 'retained'}},
-               'spec': {'instances': 1, 'resources': copy.deepcopy(resources), 'storage': {'size': '1Gi'}},
-               'status': {'systemID': target['systemID'], 'currentPrimary': target['pod'], 'targetPrimary': target['pod'], 'readyInstances': 1}}
-    pod = {'metadata': {'name': target['pod'], 'namespace': target['namespace'], 'uid': target['originalPodUID'], 'resourceVersion': '30',
-                        'labels': {'cnpg.io/cluster': target['cluster']}, 'ownerReferences': [{'uid': target['clusterUID'], 'kind': 'Cluster', 'controller': True}]},
-           'spec': {'nodeName': target['node'], 'containers': [{'name': 'postgres', 'resources': copy.deepcopy(resources)}],
-                    'initContainers': [{'name': policy.INIT, 'resources': copy.deepcopy(resources)}]},
+    target = {'namespace': 'tenant', 'cluster': 'sample-db', 'clusterUID': '11111111-1111-1111-1111-111111111111', 'systemID': '123456789', 'pod': 'sample-db-1', 'originalPodUID': '22222222-2222-2222-2222-222222222222', 'node': 'worker-a', 'cpuRequest': '1m', 'expectedMainResources': copy.deepcopy(resources), 'expectedInitResources': copy.deepcopy(resources)}
+    config = {'schema': 'fugue.postgres-bootstrap-cpu/v1', 'apply': True, 'operator': {'namespace': 'system', 'deployment': 'cnpg', 'uid': 'operator-uid', 'image': 'registry/controller@sha256:' + 'a' * 64}, 'targets': [target]}
+    cluster = {'metadata': {'name': target['cluster'], 'namespace': target['namespace'], 'uid': target['clusterUID'], 'resourceVersion': '20', 'annotations': {'existing': 'retained'}}, 'spec': {'instances': 1, 'resources': copy.deepcopy(resources), 'storage': {'size': '1Gi'}}, 'status': {'systemID': target['systemID'], 'currentPrimary': target['pod'], 'targetPrimary': target['pod'], 'readyInstances': 1}}
+    pod = {'metadata': {'name': target['pod'], 'namespace': target['namespace'], 'uid': target['originalPodUID'], 'resourceVersion': '30', 'labels': {'cnpg.io/cluster': target['cluster']}, 'ownerReferences': [{'uid': target['clusterUID'], 'kind': 'Cluster', 'controller': True}]},
+           'spec': {'nodeName': target['node'], 'containers': [{'name': 'postgres', 'resources': copy.deepcopy(resources)}], 'initContainers': [{'name': policy.INIT, 'resources': copy.deepcopy(resources)}]},
            'status': {'phase': 'Running', 'conditions': [{'type': 'Ready', 'status': 'True'}], 'containerStatuses': [{'name': 'postgres', 'restartCount': 0}]}}
     return config, cluster, pod
 
@@ -38,10 +30,7 @@ class BootstrapPolicyTests(unittest.TestCase):
         self.assertEqual(len(writes), 1)
         self.assertEqual(writes[0]['path'], '/metadata/annotations')
         self.assertEqual(writes[0]['value']['existing'], 'retained')
-        self.assertEqual(json.loads(value), [
-            {'op': 'test', 'path': '/spec/initContainers/0/name', 'value': policy.INIT},
-            {'op': 'replace', 'path': '/spec/initContainers/0/resources/requests/cpu', 'value': '1m'},
-        ])
+        self.assertEqual(json.loads(value), [{'op': 'test', 'path': '/spec/initContainers/0/name', 'value': policy.INIT}, {'op': 'replace', 'path': '/spec/initContainers/0/resources/requests/cpu', 'value': '1m'}])
         self.assertEqual({p['path'] for p in operations if p['op'] == 'test'}, {'/metadata/uid', '/metadata/resourceVersion', '/spec'})
         expected = copy.deepcopy(pod['spec']['initContainers'][0]['resources'])
         expected['requests']['cpu'] = '1m'
@@ -143,8 +132,7 @@ class BootstrapPolicyTests(unittest.TestCase):
     def test_restart_requires_spare_capacity_without_counting_original_pod_release(self):
         config, _, pod = fixture()
         target = config['targets'][0]
-        node = {'metadata': {'name': target['node']}, 'spec': {}, 'status': {
-            'allocatable': {'cpu': '200m', 'memory': '512Mi'}, 'conditions': [{'type': 'Ready', 'status': 'True'}]}}
+        node = {'metadata': {'name': target['node']}, 'spec': {}, 'status': {'allocatable': {'cpu': '200m', 'memory': '512Mi'}, 'conditions': [{'type': 'Ready', 'status': 'True'}]}}
         pods = {'items': [pod]}
         self.assertEqual(policy.capacity_witness(target, pod, node, pods)['cpu']['spare'], '0.100')
         for resource, value in (('cpu', '199m'), ('memory', '511Mi')):

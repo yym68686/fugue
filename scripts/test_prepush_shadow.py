@@ -13,11 +13,7 @@ ROOT = Path("/checkout")
 
 
 def pkg(path, **fields):
-    return {
-        "Dir": str(ROOT / path), "ImportPath": "demo/" + path,
-        "GoFiles": ["impl.go"], "TestGoFiles": ["impl_test.go"],
-        **fields,
-    }
+    return {"Dir": str(ROOT / path), "ImportPath": "demo/" + path, "GoFiles": ["impl.go"], "TestGoFiles": ["impl_test.go"], **fields}
 
 
 def repository_consumers():
@@ -26,20 +22,11 @@ def repository_consumers():
 
 class SelectionTest(unittest.TestCase):
     def setUp(self):
-        self.graph = [
-            pkg("domain"),
-            pkg("facade", Imports=["demo/domain"]),
-            pkg("cmd", Imports=["demo/facade"]),
-            pkg("contract", XTestImports=["demo/facade"]),
-            pkg("extra", TestImports=["demo/domain"]),
-            pkg("unrelated"),
-        ]
+        self.graph = [pkg("domain"), pkg("facade", Imports=["demo/domain"]), pkg("cmd", Imports=["demo/facade"]), pkg("contract", XTestImports=["demo/facade"]), pkg("extra", TestImports=["demo/domain"]), pkg("unrelated")]
 
     def test_runtime_reverse_closure_includes_internal_and_external_test_imports(self):
         result = shadow.select(["domain/impl.go"], self.graph, ROOT)
-        self.assertEqual(result["goTests"], [
-            ["go", "test", "./cmd", "./contract", "./domain", "./extra", "./facade"],
-        ])
+        self.assertEqual(result["goTests"], [["go", "test", "./cmd", "./contract", "./domain", "./extra", "./facade"]])
         self.assertEqual(result["goBuilds"], [["go", "build", "./cmd", "./domain", "./facade"]])
         self.assertEqual(result["goRuntimeOwner"], "./domain")
 
@@ -48,20 +35,12 @@ class SelectionTest(unittest.TestCase):
         api = pkg("internal/api", Imports=["demo/internal/backupusage/inventoryscan"])
         command = pkg("cmd/fugue-api", Imports=["demo/internal/api"])
         graph = [source, api, command]
-        result = shadow.select(
-            ["internal/backupusage/inventoryscan/service.go"], graph, ROOT,
-        )
+        result = shadow.select(["internal/backupusage/inventoryscan/service.go"], graph, ROOT)
         pattern = shadow.DEPENDENT_TEST_FILTERS[("./internal/backupusage/inventoryscan", "./internal/api")]
         self.assertEqual(result["scope"], "dependency-closure")
         self.assertIn(["go", "test", "-run", pattern, "./internal/api"], result["goTests"])
-        self.assertFalse(any("./internal/api" in command and "-run" not in command
-                             for command in result["goTests"]))
-        for name in (
-            "TestBackupInventoryResumesAcrossReplicasAndPreservesComplete",
-            "TestBackupUsageEndpointAndMetricsExposeCompletePhysicalInventory",
-            "TestMetricsReadCannotStartR2Work",
-            "TestInventorySeparatesDeclaredRepositoryBlocksFromArtifactObjects",
-        ):
+        self.assertFalse(any("./internal/api" in command and "-run" not in command for command in result["goTests"]))
+        for name in ("TestBackupInventoryResumesAcrossReplicasAndPreservesComplete", "TestBackupUsageEndpointAndMetricsExposeCompletePhysicalInventory", "TestMetricsReadCannotStartR2Work", "TestInventorySeparatesDeclaredRepositoryBlocksFromArtifactObjects",):
             self.assertRegex(name, pattern)
         direct_api_change = shadow.select(["internal/api/impl.go"], graph, ROOT)
         self.assertIn("./internal/api", direct_api_change["goTests"][0])
@@ -86,10 +65,7 @@ class SelectionTest(unittest.TestCase):
             (root / owner).mkdir(parents=True)
             fixture = root / owner / filename
             fixture.write_text("# test data\n")
-            graph = [
-                pkg(owner, Dir=str(root / owner), EmbedFiles=["localpv_unit.py"], TestEmbedPatterns=[filename]),
-                pkg("internal/api", Dir=str(root / "internal/api"), Imports=["demo/" + owner]),
-            ]
+            graph = [pkg(owner, Dir=str(root / owner), EmbedFiles=["localpv_unit.py"], TestEmbedPatterns=[filename]), pkg("internal/api", Dir=str(root / "internal/api"), Imports=["demo/" + owner])]
             plan = shadow.select([owner + "/" + filename], graph, root)
             self.assertEqual(plan["scope"], "test-only")
             self.assertEqual(plan["goTests"], [["go", "test", "./" + owner]])
@@ -104,17 +80,14 @@ class SelectionTest(unittest.TestCase):
         for field in ("CXXFiles", "HFiles", "SFiles", "SysoFiles"):
             graph = [pkg("domain", **{field: ["native"]}), pkg("cmd", Imports=["demo/domain"])]
             with self.subTest(field=field):
-                self.assertEqual(shadow.select(["domain/native"], graph, ROOT)["goBuilds"], [
-                    ["go", "build", "./cmd", "./domain"],
-                ])
+                self.assertEqual(shadow.select(["domain/native"], graph, ROOT)["goBuilds"], [["go", "build", "./cmd", "./domain"]])
         for field in ("Error", "DepsErrors"):
             with self.subTest(field=field):
                 graph = [pkg("domain", **{field: {"Err": "missing input"}})]
                 self.assertEqual(shadow.select(["domain/impl.go"], graph, ROOT)["scope"], "full")
 
     def test_unknown_deleted_cross_package_or_incomplete_graph_fail_wide(self):
-        for paths in (["go.mod"], ["domain/deleted.go"], ["assets/fixture.json"],
-                      ["domain/impl.go", "unrelated/impl.go"], []):
+        for paths in (["go.mod"], ["domain/deleted.go"], ["assets/fixture.json"], ["domain/impl.go", "unrelated/impl.go"], []):
             with self.subTest(paths=paths):
                 self.assertEqual(shadow.select(paths, self.graph, ROOT)["scope"], "full")
         self.assertEqual(shadow.select(["domain/impl.go"], [pkg("domain", Incomplete=True)], ROOT)["scope"], "full")
@@ -210,10 +183,7 @@ class SelectionTest(unittest.TestCase):
         reader = pkg("internal/platformsafety")
         # There is deliberately no import in either direction.
         plan = shadow.select([path], [owner, reader], ROOT)
-        self.assertEqual(plan["goTests"], [
-            ["go", "test", "./internal/observability"],
-            ["go", "test", "-count=1", "./internal/platformsafety"],
-        ])
+        self.assertEqual(plan["goTests"], [["go", "test", "./internal/observability"], ["go", "test", "-count=1", "./internal/platformsafety"]])
         self.assertEqual(plan["goBuilds"], [["go", "build", "-o", os.devnull, "./internal/observability"]])
         self.assertEqual(shadow.select([path], [owner], ROOT)["scope"], "full")
         unrelated = shadow.select(["internal/observability/impl_test.go"], [owner, reader], ROOT)
@@ -222,19 +192,13 @@ class SelectionTest(unittest.TestCase):
     def test_repository_reader_covers_runtime_and_test_only_changes_uncached(self):
         audits = repository_consumers()
         owner = pkg("domain")
-        for name, scope, builds in [
-            ("impl.go", "dependency-closure", [["go", "build", "-o", os.devnull, "./domain"]]),
-            ("impl_test.go", "test-only", []),
-        ]:
+        for name, scope, builds in [("impl.go", "dependency-closure", [["go", "build", "-o", os.devnull, "./domain"]]), ("impl_test.go", "test-only", [])]:
             with self.subTest(name=name):
                 path = f"domain/{name}"
                 kwargs = {"repository_tests": shadow.REPOSITORY_TEST_CONSUMERS}
                 plan = shadow.select([path], [owner, *audits], ROOT, **kwargs)
                 self.assertEqual(plan["scope"], scope)
-                self.assertEqual(plan["goTests"], [
-                    ["go", "test", "./domain"],
-                    ["go", "test", "-count=1", "./internal/platformsafety", "./internal/releasesourceaudit"],
-                ])
+                self.assertEqual(plan["goTests"], [["go", "test", "./domain"], ["go", "test", "-count=1", "./internal/platformsafety", "./internal/releasesourceaudit"]])
                 self.assertEqual(plan["goBuilds"], builds)
                 self.assertEqual(shadow.select([path], [owner, *audits[1:]], ROOT, **kwargs)["scope"], "full")
 
@@ -250,10 +214,7 @@ class SelectionTest(unittest.TestCase):
         ):
             plan = shadow.report("HEAD")
         self.assertEqual(plan["scope"], "test-only")
-        self.assertIn(
-            ["go", "test", "-count=1", "./internal/platformsafety", "./internal/releasesourceaudit"],
-            plan["goTests"],
-        )
+        self.assertIn(["go", "test", "-count=1", "./internal/platformsafety", "./internal/releasesourceaudit"], plan["goTests"])
         self.assertEqual(plan["goBuilds"], [])
 
     def test_edge_source_changes_keep_the_configured_group_audit(self):
@@ -289,10 +250,7 @@ class SelectionTest(unittest.TestCase):
             with self.subTest(path=path):
                 owner = pkg(path)
                 plan = shadow.select([path + "/impl.go"], [owner, *audits], ROOT, **options)
-                self.assertEqual(plan["goTests"], [
-                    ["go", "test", "./" + path],
-                    ["go", "test", "-count=1", "-run", plan["goTests"][-1][4], *labels],
-                ])
+                self.assertEqual(plan["goTests"], [["go", "test", "./" + path], ["go", "test", "-count=1", "-run", plan["goTests"][-1][4], *labels]])
                 for guard in guards.values():
                     self.assertRegex(guard, plan["goTests"][-1][4])
                 self.assertNotRegex("TestUnrelated", plan["goTests"][-1][4])
@@ -350,10 +308,7 @@ class SelectionTest(unittest.TestCase):
         tool = pkg("cmd/fugue-openapi-gen", Imports=["demo/render"])
         contract = pkg("internal/apispec")
         plan = shadow.select(["render/impl.go"], [dep, tool, contract], ROOT)
-        self.assertEqual(plan["goTests"], [
-            ["go", "test", "./cmd/fugue-openapi-gen", "./render"],
-            ["go", "test", "-count=1", "./internal/apispec"],
-        ])
+        self.assertEqual(plan["goTests"], [["go", "test", "./cmd/fugue-openapi-gen", "./render"], ["go", "test", "-count=1", "./internal/apispec"]])
         self.assertEqual(plan["goBuilds"], [["go", "build", "./cmd/fugue-openapi-gen", "./render"]])
         self.assertEqual(shadow.select(["render/impl.go"], [dep, tool], ROOT)["scope"], "full")
 
@@ -361,10 +316,7 @@ class SelectionTest(unittest.TestCase):
         tool = pkg("cmd/fugue-backup-inventory-worker", Imports=["demo/internal/backupinventory"])
         contract = pkg("internal/backupinventory")
         plan = shadow.select(["cmd/fugue-backup-inventory-worker/impl.go"], [tool, contract], ROOT)
-        self.assertEqual(plan["goTests"], [
-            ["go", "test", "./cmd/fugue-backup-inventory-worker"],
-            ["go", "test", "-count=1", "./internal/backupinventory"],
-        ])
+        self.assertEqual(plan["goTests"], [["go", "test", "./cmd/fugue-backup-inventory-worker"], ["go", "test", "-count=1", "./internal/backupinventory"]])
 
     def test_go_test_binary_contract_includes_fixture_test_sources_and_test_imports(self):
         probe = pkg("probe")
@@ -372,35 +324,19 @@ class SelectionTest(unittest.TestCase):
         consumer = pkg("internal/sshkube")
         helper = pkg("cmd/fugue-ssh-helper")
         graph = [probe, fixture, consumer, helper]
-        for path, owner in (
-            ("internal/sshexecutor/impl_test.go", "./internal/sshexecutor"),
-            ("probe/impl.go", "./probe"),
-            ("cmd/fugue-ssh-helper/impl.go", "./cmd/fugue-ssh-helper"),
-        ):
+        for path, owner in (("internal/sshexecutor/impl_test.go", "./internal/sshexecutor"), ("probe/impl.go", "./probe"), ("cmd/fugue-ssh-helper/impl.go", "./cmd/fugue-ssh-helper"),):
             with self.subTest(path=path):
                 plan = shadow.select([path], graph, ROOT)
                 self.assertIn(owner, plan["goTests"][0])
-                self.assertEqual(plan["goTests"][-1], [
-                    "go", "test", "-count=1", "./internal/sshkube",
-                ])
+                self.assertEqual(plan["goTests"][-1], ["go", "test", "-count=1", "./internal/sshkube"])
                 self.assertFalse(any("./internal/sshkube" in cmd for cmd in plan["goBuilds"]))
                 self.assertEqual(shadow.select([path], [probe, fixture, helper], ROOT)["scope"], "full")
-        self.assertEqual(shadow.select(["probe/impl_test.go"], graph, ROOT)["goTests"], [
-            ["go", "test", "./probe"],
-        ])
+        self.assertEqual(shadow.select(["probe/impl_test.go"], graph, ROOT)["goTests"], [["go", "test", "./probe"]])
 
     def test_live_target_comparison_fails_wide_when_build_tags_change_consumers(self):
         with tempfile.TemporaryDirectory() as location:
             root = Path(location)
-            files = {
-                "go.mod": "module test.example/target-audit\n\ngo 1.22\n",
-                "domain/domain.go": "package domain\nfunc Value() int { return 1 }\n",
-                "consumer/base.go": "package consumer\n",
-                "consumer/uses_windows.go": (
-                    'package consumer\nimport "test.example/target-audit/domain"\n'
-                    'var value = domain.Value()\n'
-                ),
-            }
+            files = {"go.mod": "module test.example/target-audit\n\ngo 1.22\n", "domain/domain.go": "package domain\nfunc Value() int {return 1}\n", "consumer/base.go": "package consumer\n", "consumer/uses_windows.go": ('package consumer\nimport "test.example/target-audit/domain"\n' 'var value = domain.Value()\n')}
             for name, contents in files.items():
                 path = root / name
                 path.parent.mkdir(exist_ok=True)
@@ -430,10 +366,7 @@ class SelectionTest(unittest.TestCase):
 
     def test_conservative_report_requires_both_artifact_profiles(self):
         native = {"scope": "test-only", "goTests": [["go", "test", "./package"]], "goBuilds": []}
-        with patch.object(shadow, "compare_targets", return_value={
-            "native": {"selection": native},
-            "disposition": "same-selection-across-requested-profiles",
-        }) as compare:
+        with patch.object(shadow, "compare_targets", return_value={"native": {"selection": native}, "disposition": "same-selection-across-requested-profiles"}) as compare:
             selected = shadow.conservative_report("exact-base")
         compare.assert_called_once_with("exact-base", ("linux/amd64", "linux/arm64"))
         self.assertEqual(selected["goTests"], native["goTests"])
@@ -441,11 +374,7 @@ class SelectionTest(unittest.TestCase):
 
     def test_target_comparison_rejects_content_changes_even_if_paths_are_unchanged(self):
         env = '{"GOVERSION":"go1.25.7","GOOS":"darwin","GOARCH":"arm64","CGO_ENABLED":"1","GOFLAGS":""}'
-        unchanged_plan = {
-            "scope": "test-only", "baseCommit": "base", "sourceCommit": "source",
-            "paths": ["p/p_test.go"], "goRuntimeOwner": None, "goTests": [], "goBuilds": [],
-            "omittedLegacyPackagesBeforeFallback": [],
-        }
+        unchanged_plan = {"scope": "test-only", "baseCommit": "base", "sourceCommit": "source", "paths": ["p/p_test.go"], "goRuntimeOwner": None, "goTests": [], "goBuilds": [], "omittedLegacyPackagesBeforeFallback": []}
         with (
             patch.object(prepush, "git_output", return_value=b"base\n"),
             patch.object(prepush, "run", return_value=(0, env)),

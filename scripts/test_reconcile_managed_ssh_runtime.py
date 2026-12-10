@@ -17,19 +17,12 @@ class ManagedSSHRuntimeTest(unittest.TestCase):
         path = Path(directory.name)
 
         def openssl(*args):
-            subprocess.run(["openssl", *args], cwd=path, check=True, timeout=10,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(["openssl", *args], cwd=path, check=True, timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-        openssl("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-noenc",
-                "-days", "2", "-subj", "/CN=fixture-ca", "-keyout", "ca.key", "-out", "ca.pem",
-                "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign")
-        openssl("req", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-noenc",
-                "-subj", "/CN=fixture-gateway", "-keyout", "tls.key", "-out", "gateway.csr")
-        (path / "extensions.cnf").write_text("basicConstraints=critical,CA:FALSE\n"
-                                            "keyUsage=critical,digitalSignature\n"
-                                            "extendedKeyUsage=clientAuth\n")
-        openssl("x509", "-req", "-in", "gateway.csr", "-CA", "ca.pem", "-CAkey", "ca.key",
-                "-set_serial", "2", "-days", "1", "-extfile", "extensions.cnf", "-out", "tls.crt")
+        openssl("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-noenc", "-days", "2", "-subj", "/CN=fixture-ca", "-keyout", "ca.key", "-out", "ca.pem", "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign")
+        openssl("req", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-noenc", "-subj", "/CN=fixture-gateway", "-keyout", "tls.key", "-out", "gateway.csr")
+        (path / "extensions.cnf").write_text("basicConstraints=critical,CA:FALSE\n" "keyUsage=critical,digitalSignature\n" "extendedKeyUsage=clientAuth\n")
+        openssl("x509", "-req", "-in", "gateway.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-set_serial", "2", "-days", "1", "-extfile", "extensions.cnf", "-out", "tls.crt")
         cls.gateway_data = {name: base64.b64encode((path / name).read_bytes()).decode()
                             for name in ("ca.pem", "tls.crt", "tls.key")}
 
@@ -103,27 +96,11 @@ class ManagedSSHRuntimeTest(unittest.TestCase):
             runtime.reconcile(config, receipt, kube)
             config.update(generation=2, expectedPreviousGeneration=1, expectedPreviousDigest=runtime.digest(config))
             writes.clear()
-        enrollment = {"node": "worker-a", "tls_identity": "worker-a.ssh.internal", "tls_secret": "ssh-fixture-gateway",
-                      "address": "10.1.2.3:8443", "target": {"tenant_id": "tenant", "app_id": "app", "namespace": "test-tenant",
-                      "pod_name": "sandbox", "pod_uid": "pod-uid", "container": "workspace", "container_id": "containerd://" + "a"*64,
-                      "user": "root", "working_directory": "/workspace"}}
+        enrollment = {"node": "worker-a", "tls_identity": "worker-a.ssh.internal", "tls_secret": "ssh-fixture-gateway", "address": "10.1.2.3:8443", "target": {"tenant_id": "tenant", "app_id": "app", "namespace": "test-tenant", "pod_name": "sandbox", "pod_uid": "pod-uid", "container": "workspace", "container_id": "containerd://" + "a"*64, "user": "root", "working_directory": "/workspace"}}
         config["runtime"]["node_executors"] = [enrollment]
-        state["pod", "test-tenant", "sandbox"] = {
-            "metadata": {"name": "sandbox", "namespace": "test-tenant", "uid": "pod-uid",
-                         "labels": {"fugue.pro/tenant-id": "tenant", "fugue.pro/app-id": "app"}},
-            "spec": {"nodeName": "worker-a", "containers": [{"name": "workspace"}]},
-            "status": {"containerStatuses": [{"name": "workspace", "containerID": enrollment["target"]["container_id"],
-                                             "state": {"running": {}}}]},
-        }
-        state["node", "", "worker-a"] = {
-            "metadata": {"name": "worker-a"},
-            "status": {"nodeInfo": {"operatingSystem": "linux", "architecture": "amd64", "containerRuntimeVersion": "containerd://2.2"},
-                       "conditions": [{"type": "Ready", "status": "True"}]},
-        }
-        state["secret", "test-ssh", "ssh-fixture-gateway"] = {
-            "metadata": {"name": "ssh-fixture-gateway", "namespace": "test-ssh"}, "type": "Opaque",
-            "data": copy.deepcopy(self.gateway_data),
-        }
+        state["pod", "test-tenant", "sandbox"] = {"metadata": {"name": "sandbox", "namespace": "test-tenant", "uid": "pod-uid", "labels": {"fugue.pro/tenant-id": "tenant", "fugue.pro/app-id": "app"}}, "spec": {"nodeName": "worker-a", "containers": [{"name": "workspace"}]}, "status": {"containerStatuses": [{"name": "workspace", "containerID": enrollment["target"]["container_id"], "state": {"running": {}}}]}}
+        state["node", "", "worker-a"] = {"metadata": {"name": "worker-a"}, "status": {"nodeInfo": {"operatingSystem": "linux", "architecture": "amd64", "containerRuntimeVersion": "containerd://2.2"}, "conditions": [{"type": "Ready", "status": "True"}]}}
+        state["secret", "test-ssh", "ssh-fixture-gateway"] = {"metadata": {"name": "ssh-fixture-gateway", "namespace": "test-ssh"}, "type": "Opaque", "data": copy.deepcopy(self.gateway_data)}
         return config, receipt, state, writes, kube
 
     def test_node_transport_requires_exact_enrollment_and_continuity_receipt(self):
@@ -143,8 +120,7 @@ class ManagedSSHRuntimeTest(unittest.TestCase):
             runtime.validate(config, receipt)
 
     def test_node_prerequisite_failures_keep_previous_production_intent_unchanged(self):
-        for problem in ("pod missing", "pod replaced", "container restarted", "pod moved", "pod privileged", "node not ready",
-                        "node architecture", "secret missing", "secret terminating", "invalid key", "wrong CA"):
+        for problem in ("pod missing", "pod replaced", "container restarted", "pod moved", "pod privileged", "node not ready", "node architecture", "secret missing", "secret terminating", "invalid key", "wrong CA"):
             with self.subTest(problem=problem):
                 config, receipt, state, writes, kube = self.node_fixture(previous=True)
                 receipt["checks"].append("direct-runtime-api-outage-60s")

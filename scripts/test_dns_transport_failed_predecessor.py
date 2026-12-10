@@ -18,25 +18,18 @@ class FailedPredecessorTests(unittest.TestCase):
     def setUp(self):
         public = {"address": "1.1.1.1", "name": "public", "port": 53, "targetPort": 5353, "selector": {"app": "new"}}
         self.diagnostic = dict(public, name="diagnostic", port=15353)
-        self.config = {"apiVersion": "transport.fugue.dev/v4", "kind": "DNSLocalTransport", "namespace": "system",
-                       "generation": 2, "rollback_generation": 3, "listeners": [self.diagnostic, public]}
+        self.config = {"apiVersion": "transport.fugue.dev/v4", "kind": "DNSLocalTransport", "namespace": "system", "generation": 2, "rollback_generation": 3, "listeners": [self.diagnostic, public]}
         self.failure = {"node_uid": uid(1), "public_service_uid": uid(2), "diagnostic_service_uid": uid(3),
                         "pod_uid": uid(4), "candidate_pod_uid": uid(5), "release_id": "failed_release",
                         "parent_digest": "sha256:" + "1"*64, "fencing_token": 8,
                         "query": {"hostname": "example.test", "type": "A"},
                         "api": {"origin": "https://control.example.test", "api_address": "1.0.0.1"},
-                        "rollback": {"artifact_id": "parent", "parent_digest": "sha256:" + "2"*64,
-                                     "release_id": "restored_full", "fencing_token": 9, "lkg_release_id": "lkg",
-                                     "lkg_evidence_hash": "sha256:" + "3"*64}}
+                        "rollback": {"artifact_id": "parent", "parent_digest": "sha256:" + "2"*64, "release_id": "restored_full", "fencing_token": 9, "lkg_release_id": "lkg", "lkg_evidence_hash": "sha256:" + "3"*64}}
         self.fallback = {"selector": {"app": "backup"}, "revision": "3"*40, "pod_uid": uid(6)}
-        self.stage = {"address": public["address"], "previous_revision": "1"*40, "candidate_revision": "2"*40,
-                      "recovery_fallback": self.fallback, "failed_predecessor": self.failure}
+        self.stage = {"address": public["address"], "previous_revision": "1"*40, "candidate_revision": "2"*40, "recovery_fallback": self.fallback, "failed_predecessor": self.failure}
         self.config["handoffs"] = [self.stage]
-        self.old = {"assignment": {"artifact_release_id": "failed_release", "fencing_token": 8},
-                    "parent_digest": self.failure["parent_digest"], "plan_digest": "sha256:" + "4"*64}
-        self.witness = {"old_uid": uid(4), "candidate_uid": uid(5), "fallback_uid": uid(6), "node_uid": uid(1),
-                        "assignment": {"fencing_token": 9}, "parent_digest": self.failure["rollback"]["parent_digest"],
-                        "plan_digest": "sha256:" + "5"*64, "failed_predecessor": self.old}
+        self.old = {"assignment": {"artifact_release_id": "failed_release", "fencing_token": 8}, "parent_digest": self.failure["parent_digest"], "plan_digest": "sha256:" + "4"*64}
+        self.witness = {"old_uid": uid(4), "candidate_uid": uid(5), "fallback_uid": uid(6), "node_uid": uid(1), "assignment": {"fencing_token": 9}, "parent_digest": self.failure["rollback"]["parent_digest"], "plan_digest": "sha256:" + "5"*64, "failed_predecessor": self.old}
         self.operations = []
         for listener, identity in ((self.diagnostic, uid(3)), (public, uid(2))):
             previous = transport.service(dict(self.config, generation=1), dict(listener, selector={"app": "old"}))
@@ -44,21 +37,15 @@ class FailedPredecessorTests(unittest.TestCase):
             self.operations.append((["patch", listener["name"]], "{}", listener, previous, self.witness))
         self.public = public
         now = datetime.datetime.now(datetime.timezone.utc)
-        sample = dict(self.failure["query"], response_code=2, policy_digests=["sha256:" + "6"*64],
-                      started_at=(now - datetime.timedelta(seconds=1)).isoformat(), finished_at=now.isoformat())
-        self.report = dict(self.old, schema="fugue.dns-unready-predecessor-observation/v1", authorizes_traffic=False,
-                           node_uid=uid(1), service_uid=uid(2), pod_uid=uid(4), service_resource_version="7",
-                           samples=[dict(sample, transport=protocol) for protocol in ("udp", "tcp")])
+        sample = dict(self.failure["query"], response_code=2, policy_digests=["sha256:" + "6"*64], started_at=(now - datetime.timedelta(seconds=1)).isoformat(), finished_at=now.isoformat())
+        self.report = dict(self.old, schema="fugue.dns-unready-predecessor-observation/v1", authorizes_traffic=False, node_uid=uid(1), service_uid=uid(2), pod_uid=uid(4), service_resource_version="7", samples=[dict(sample, transport=protocol) for protocol in ("udp", "tcp")])
 
     def test_declaration_requires_three_exact_backends_and_both_service_identities(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "intent.json"
             path.write_text(json.dumps(self.config))
             self.assertEqual(transport.load_config(path), self.config)
-            for change in ({"pod_uid": uid(5)}, {"candidate_pod_uid": uid(6)}, {"diagnostic_service_uid": uid(2)},
-                           {"query": {"hostname": "other.example.test", "type": "TXT"}}, {"rollback": {}},
-                           {"api": {"origin": "http://control.example.test", "api_address": "1.0.0.1"}},
-                           {"fencing_token": True}):
+            for change in ({"pod_uid": uid(5)}, {"candidate_pod_uid": uid(6)}, {"diagnostic_service_uid": uid(2)}, {"query": {"hostname": "other.example.test", "type": "TXT"}}, {"rollback": {}}, {"api": {"origin": "http://control.example.test", "api_address": "1.0.0.1"}}, {"fencing_token": True}):
                 with self.subTest(change=change), self.assertRaises(ValueError):
                     broken = copy.deepcopy(self.config)
                     broken["handoffs"][0]["failed_predecessor"].update(change)
@@ -92,13 +79,10 @@ class FailedPredecessorTests(unittest.TestCase):
     def test_negative_evidence_is_fresh_exact_and_not_traffic_authority(self):
         current = self.operations[1][3]
         failed.validate_failure_observation(self.report, self.stage, current, self.witness)
-        for changes in ({"service_resource_version": "8"}, {"pod_uid": uid(9)}, {"authorizes_traffic": True},
-                        {"parent_digest": "changed"}, {"samples": self.report["samples"][:1]}):
+        for changes in ({"service_resource_version": "8"}, {"pod_uid": uid(9)}, {"authorizes_traffic": True}, {"parent_digest": "changed"}, {"samples": self.report["samples"][:1]}):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 failed.validate_failure_observation(dict(self.report, **changes), self.stage, current, self.witness)
-        for changes in ({"response_code": -1}, {"response_code": 0}, {"started_at": "2020-01-01T00:00:00Z"},
-                        {"finished_at": "2090-01-01T00:00:00Z"}, {"hostname": "unrelated.example.test"},
-                        {"transport": "tcp"}):
+        for changes in ({"response_code": -1}, {"response_code": 0}, {"started_at": "2020-01-01T00:00:00Z"}, {"finished_at": "2090-01-01T00:00:00Z"}, {"hostname": "unrelated.example.test"}, {"transport": "tcp"}):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 broken = copy.deepcopy(self.report)
                 broken["samples"][0].update(changes)
@@ -136,16 +120,14 @@ class FailedPredecessorTests(unittest.TestCase):
                     return transport.recovery_listener_config(config, operation[2], self.stage)[0]
 
                 def execute():
-                    transport.apply_transport_steps(self.config, self.operations, evidence, lambda: None, verify_stage,
-                                                    verify_fallback, verify_failure)
+                    transport.apply_transport_steps(self.config, self.operations, evidence, lambda: None, verify_stage, verify_fallback, verify_failure)
 
                 with patch.object(transport, "kubectl", side_effect=lambda *args, **kwargs: events.append(("write", args[1]))), \
                      patch.object(transport, "revalidate_handoff_witness", return_value=self.witness), \
                      patch.object(transport, "restore_staged_listener", side_effect=restore):
                     if scenario == "success":
                         execute()
-                        self.assertEqual(events, [("fallback", 15353), ("write", "diagnostic"), ("observed", 15353, uid(5)),
-                                                  ("fallback", 53), ("failed", 53), ("write", "public"), ("observed", 53, uid(5))])
+                        self.assertEqual(events, [("fallback", 15353), ("write", "diagnostic"), ("observed", 15353, uid(5)), ("fallback", 53), ("failed", 53), ("write", "public"), ("observed", 53, uid(5))])
                     else:
                         with self.assertRaises((ValueError, transport.PublicDNSVerificationFailed)):
                             execute()

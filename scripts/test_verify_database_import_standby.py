@@ -14,11 +14,7 @@ SHA = "a" * 40
 TOP = "sha256:" + "b" * 64
 PLATFORM = "sha256:" + "c" * 64
 CONFIG = "sha256:" + "d" * 64
-RECEIPT = {
-    "apiVersion": "release.fugue.dev/v2", "kind": "ImmutableComponentArtifactReceipt", "component": COMPONENT,
-    "sourceSha": SHA, "configSha": SHA, "ociRevision": SHA, "topDigest": TOP,
-    "platformManifestDigest": PLATFORM, "configDigest": CONFIG, "immutableRef": f"{REPOSITORY}@{TOP}",
-}
+RECEIPT = {"apiVersion": "release.fugue.dev/v2", "kind": "ImmutableComponentArtifactReceipt", "component": COMPONENT, "sourceSha": SHA, "configSha": SHA, "ociRevision": SHA, "topDigest": TOP, "platformManifestDigest": PLATFORM, "configDigest": CONFIG, "immutableRef": f"{REPOSITORY}@{TOP}"}
 
 
 class Fixture:
@@ -45,8 +41,7 @@ class Fixture:
 class VerifyImportStandbyTest(unittest.TestCase):
     def test_binds_receipt_config_and_runtime_image(self):
         expected = component_from_receipt(RECEIPT, SHA)
-        for field, value in (("ociRevision", "e" * 40), ("platformManifestDigest", "latest"),
-                             ("immutableRef", f"{REPOSITORY}:latest")):
+        for field, value in (("ociRevision", "e" * 40), ("platformManifestDigest", "latest"), ("immutableRef", f"{REPOSITORY}:latest")):
             with self.subTest(field=field), self.assertRaises(ProvisionError):
                 component_from_receipt({**RECEIPT, field: value}, SHA)
         resources = Path(__file__).resolve().parents[1] / "deploy/releases/database-import-worker/resources.json"
@@ -69,9 +64,7 @@ class VerifyImportStandbyTest(unittest.TestCase):
         self.assertFalse(verify_standby(fixture, expected)["writerTransferred"])
         fixture.metrics = STANDBY_METRICS | {f"{QUEUE_POLL_METRIC} 1234"}
         self.assertFalse(verify_standby(fixture, expected)["writerTransferred"])
-        for field, value in (("owner", "worker"), ("fence", True),
-                             ("metrics", {"fugue_database_import_worker_owns_execution 1"}),
-                             ("metrics", STANDBY_METRICS | {f"{QUEUE_POLL_METRIC} broken"})):
+        for field, value in (("owner", "worker"), ("fence", True), ("metrics", {"fugue_database_import_worker_owns_execution 1"}), ("metrics", STANDBY_METRICS | {f"{QUEUE_POLL_METRIC} broken"})):
             with self.subTest(field=field), patch.object(fixture, field, value), self.assertRaises(ProvisionError):
                 verify_standby(fixture, expected)
 

@@ -8,15 +8,12 @@ from scripts import install_compiler_input_zero_temp as z
 
 
 def config():
-    return dict(version=1, namespace='neutral', cluster='neutral-db', clusterUID='a'*8+'-aaaa-aaaa-aaaa-'+'a'*12,
-                primary='neutral-db-1', primaryUID='b'*8+'-bbbb-bbbb-bbbb-'+'b'*12,
-                systemID='123', database='neutral', container='postgres')
+    return dict(version=1, namespace='neutral', cluster='neutral-db', clusterUID='a'*8+'-aaaa-aaaa-aaaa-'+'a'*12, primary='neutral-db-1', primaryUID='b'*8+'-bbbb-bbbb-bbbb-'+'b'*12, systemID='123', database='neutral', container='postgres')
 
 
 class ZeroTempInstallerTest(unittest.TestCase):
     def test_accepts_only_fixed_identity_not_sql_or_settings(self):
-        for field, value in [('version', True), ('systemID', "1';SELECT 1;--"), ('systemID', str(1 << 64)),
-                             ('namespace', 'other;'), ('primaryUID', ''), ('sql', 'SELECT 1')]:
+        for field, value in [('version', True), ('systemID', "1';SELECT 1;--"), ('systemID', str(1 << 64)), ('namespace', 'other;'), ('primaryUID', ''), ('sql', 'SELECT 1')]:
             c = config()
             c[field] = value
             with self.subTest(field=field), self.assertRaises(ValueError):
@@ -38,12 +35,8 @@ class ZeroTempInstallerTest(unittest.TestCase):
 
     def test_identity_and_health_checked_before_and_after(self):
         c = config()
-        cluster = dict(metadata=dict(uid=c['clusterUID']), spec=dict(instances=1),
-                       status=dict(systemID='123', currentPrimary=c['primary'], targetPrimary=c['primary'],
-                                   phase='Cluster in healthy state', readyInstances=1))
-        pod = dict(metadata=dict(uid=c['primaryUID'], labels={'cnpg.io/cluster': c['cluster']}),
-                   status=dict(containerStatuses=[dict(name='postgres', ready=True)],
-                               conditions=[dict(type='Ready', status='True')]))
+        cluster = dict(metadata=dict(uid=c['clusterUID']), spec=dict(instances=1), status=dict(systemID='123', currentPrimary=c['primary'], targetPrimary=c['primary'], phase='Cluster in healthy state', readyInstances=1))
+        pod = dict(metadata=dict(uid=c['primaryUID'], labels={'cnpg.io/cluster': c['cluster']}), status=dict(containerStatuses=[dict(name='postgres', ready=True)], conditions=[dict(type='Ready', status='True')]))
         with patch.object(z, 'get', side_effect=[cluster, pod, cluster, pod]), patch.object(z.subprocess, 'run') as run:
             run.return_value = types.SimpleNamespace(returncode=0, stdout='1\n', stderr='')
             self.assertTrue(z.install(c, True)['applied'])

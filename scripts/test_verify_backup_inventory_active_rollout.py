@@ -13,26 +13,19 @@ from scripts.verify_backup_inventory_active_rollout import verify
 class BackupInventoryActiveRolloutTest(unittest.TestCase):
     def setUp(self):
         now = datetime.now(timezone.utc)
-        self.state = {"owner": "worker", "transferAt": (now - timedelta(hours=1)).isoformat(),
-                      "progress": {"committed_pages": 7, "first_page_at": (now - timedelta(minutes=59)).isoformat(),
-                                   "last_page_at": (now - timedelta(minutes=1)).isoformat()}}
+        self.state = {"owner": "worker", "transferAt": (now - timedelta(hours=1)).isoformat(), "progress": {"committed_pages": 7, "first_page_at": (now - timedelta(minutes=59)).isoformat(), "last_page_at": (now - timedelta(minutes=1)).isoformat()}}
         self.next_state = deepcopy(self.state)
         self.next_state["progress"].update(committed_pages=8, last_page_at=now.isoformat())
         self.api = {"revision": "api", "image": "api-image"}
         self.previous = {"revision": "worker-old", "image": "worker-old-image"}
         self.worker = {"revision": "worker-new", "image": "worker-new-image"}
-        self.api_executor = {"workload": ("api-deployment", 70, [("a", "a-old"), ("b", "b-old")]),
-                             "rollback": ("previous-api", "previous-api-image")}
-        self.previous_executor = {"workload": ("worker-deployment", 12, [("old", "old-id")]),
-                                  "rollback": ("first-worker", "first-worker-image")}
-        self.worker_executor = {"workload": ("worker-deployment", 13, [("new", "new-id")]),
-                                "rollback": ("worker-old", "worker-old-image")}
+        self.api_executor = {"workload": ("api-deployment", 70, [("a", "a-old"), ("b", "b-old")]), "rollback": ("previous-api", "previous-api-image")}
+        self.previous_executor = {"workload": ("worker-deployment", 12, [("old", "old-id")]), "rollback": ("first-worker", "first-worker-image")}
+        self.worker_executor = {"workload": ("worker-deployment", 13, [("new", "new-id")]), "rollback": ("worker-old", "worker-old-image")}
         self.database = ("db-primary", "db-id")
         self.provision = Mock()
         self.provision.find_primary.return_value = self.database
-        self.before = json.loads(json.dumps({"state": self.state, "api": self.api, "apiExecutor": self.api_executor,
-                                              "database": self.database, "worker": self.previous,
-                                              "workerExecutor": self.previous_executor}))
+        self.before = json.loads(json.dumps({"state": self.state, "api": self.api, "apiExecutor": self.api_executor, "database": self.database, "worker": self.previous, "workerExecutor": self.previous_executor}))
 
     def check(self, *, baseline=False, final_api=None, outstanding=0):
         module = "scripts.verify_backup_inventory_active_rollout."
@@ -46,8 +39,7 @@ class BackupInventoryActiveRolloutTest(unittest.TestCase):
                 result = verify(self.provision, self.api, self.previous, self.previous)
             else:
                 result = verify(self.provision, self.api, self.worker, self.previous, self.before)
-            witness.assert_called_once_with(self.provision, self.database, worker_executor["workload"], self.state,
-                                            require_new=not baseline)
+            witness.assert_called_once_with(self.provision, self.database, worker_executor["workload"], self.state, require_new=not baseline)
             return result
 
     def test_baseline_and_replacement_witness_keep_api_and_pin_rollback(self):
@@ -59,8 +51,7 @@ class BackupInventoryActiveRolloutTest(unittest.TestCase):
 
     def test_old_pod_or_different_rollback_cannot_satisfy_the_gate(self):
         original = self.worker_executor
-        for changed in ({"workload": ("worker-deployment", 13, [("old", "old-id")])},
-                        {"rollback": ("wrong", "wrong-image")}):
+        for changed in ({"workload": ("worker-deployment", 13, [("old", "old-id")])}, {"rollback": ("wrong", "wrong-image")}):
             self.worker_executor = {**original, **changed}
             with self.subTest(changed=changed), self.assertRaisesRegex(ProvisionError, "independently replaced"):
                 self.check()

@@ -18,8 +18,7 @@ class CPUWeightTests(unittest.TestCase):
     def test_schema_bounds_and_no_extra_settings(self):
         compile(cpu.host_program(), "host-executor", "exec")
         self.assertEqual(cpu.validate(POLICY), (100, 150))
-        for bad in ({}, {**POLICY, "weight": True}, {**POLICY, "weight": 151},
-                    {**POLICY, "weight": 100}, {**POLICY, "weight": 99}, {**POLICY, "quota": 0}):
+        for bad in ({}, {**POLICY, "weight": True}, {**POLICY, "weight": 151}, {**POLICY, "weight": 100}, {**POLICY, "weight": 99}, {**POLICY, "quota": 0}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 cpu.validate(bad)
 
@@ -59,8 +58,7 @@ class CPUWeightTests(unittest.TestCase):
 
     def test_runner_policy_does_not_accept_a_different_kind_of_unit(self):
         self.assertEqual(cpu.validate(RUNNER_POLICY), (100, 50))
-        for fields in ({"unit": "k3s.service"}, {"unit": "actions.runner.fixture/escape.service"},
-                       {"weight": 10}, {"memoryMax": 1}):
+        for fields in ({"unit": "k3s.service"}, {"unit": "actions.runner.fixture/escape.service"}, {"weight": 10}, {"memoryMax": 1}):
             with self.subTest(fields=fields), self.assertRaises(ValueError):
                 cpu.validate({**RUNNER_POLICY, **fields})
 

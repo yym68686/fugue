@@ -23,10 +23,7 @@ class TrialInputTest(TestCase):
         bound = trial.verify.binding.binding_release(release, admission)
         worker_revision = options["revision"]
         self.worker_receipt = self.receipt("worker", worker_revision, "sha256:" + "7" * 64)
-        self.compare = {"schema": "fugue.passive-asn-comparison-binding/v1",
-                        "bindingName": trial.worker_binding.SUFFIX + "test",
-                        "workerRevision": worker_revision, "workerImage": self.worker_receipt["immutableRef"],
-                        "stageRun": "1234567", "stageAttempt": "1"}
+        self.compare = {"schema": "fugue.passive-asn-comparison-binding/v1", "bindingName": trial.worker_binding.SUFFIX + "test", "workerRevision": worker_revision, "workerImage": self.worker_receipt["immutableRef"], "stageRun": "1234567", "stageAttempt": "1"}
         # Use a full synthetic issuer/Worker template; separately exercise
         # Git/history replay through the issuer renderer's own tests.
         previous = server.render()
@@ -34,33 +31,17 @@ class TrialInputTest(TestCase):
         payload = json.loads(active["data"]["bindings.json"])
         payload["bindings"][0] = trial.issuer.binding_map(bound)["bindings"][0]
         active["data"]["bindings.json"] = json.dumps(payload)
-        manifest = trial.worker_binding.render(previous, bound, self.backends, name=self.compare["bindingName"],
-                                               image=self.compare["workerImage"])
-        intent = {"component": "observation-identity", "expectedPreviousPresent": True,
-                  "expectedPreviousManifestSha": self.prev_revision, "expectedPreviousConfigSha": self.prev_revision,
-                  "expectedPreviousOciRevision": self.prev_revision, "expectedPreviousImageDigest": "sha256:" + "e" * 64,
-                  "generation": 6, "rollback": "previous-git-lkg"}
-        db_fixture = {"schema": "fugue.observation-worker-database/v1", "namespace": trial.gate.NAMESPACE,
-                      "cluster": "test-db", "clusterUID": "00000000-0000-0000-0000-000000000012", "systemID": "1234567890123456789",
-                      "database": "test_db", "role": "fugue_observation_test", "secret": "test-secret"}
+        manifest = trial.worker_binding.render(previous, bound, self.backends, name=self.compare["bindingName"], image=self.compare["workerImage"])
+        intent = {"component": "observation-identity", "expectedPreviousPresent": True, "expectedPreviousManifestSha": self.prev_revision, "expectedPreviousConfigSha": self.prev_revision, "expectedPreviousOciRevision": self.prev_revision, "expectedPreviousImageDigest": "sha256:" + "e" * 64, "generation": 6, "rollback": "previous-git-lkg"}
+        db_fixture = {"schema": "fugue.observation-worker-database/v1", "namespace": trial.gate.NAMESPACE, "cluster": "test-db", "clusterUID": "00000000-0000-0000-0000-000000000012", "systemID": "1234567890123456789", "database": "test_db", "role": "fugue_observation_test", "secret": "test-secret"}
         self.release_files, w = trial.issuer.BASE, trial.WORKER
-        self.current = {self.release_files / k: v for k, v in {
-            "enrollment-observation.json": release, "enrollment-network.json": server.network, "worker-binding-v2.json": admission,
-            "backend-admission.json": {"fixture": self.backends}, "resources.json": manifest, "intent.json": intent,
-            trial.worker_binding.DECLARATION: self.compare}.items()}
-        self.current.update({w / k: v for k, v in {"resources.json": options["comparison_manifest"], "intent.json": {},
-                            "database.json": db_fixture, "enrollment-only.json": {"issuerImage": self.helper},
-                            "comparison-stage.json": {"dnsNodes": ["test-dns"]}}.items()})
+        self.current = {self.release_files / k: v for k, v in {"enrollment-observation.json": release, "enrollment-network.json": server.network, "worker-binding-v2.json": admission, "backend-admission.json": {"fixture": self.backends}, "resources.json": manifest, "intent.json": intent, trial.worker_binding.DECLARATION: self.compare}.items()}
+        self.current.update({w / k: v for k, v in {"resources.json": options["comparison_manifest"], "intent.json": {}, "database.json": db_fixture, "enrollment-only.json": {"issuerImage": self.helper}, "comparison-stage.json": {"dnsNodes": ["test-dns"]}}.items()})
         self.versions = {(worker_revision if p.parent == w else self.issuer_revision, p): v for p, v in self.current.items()}
         self.versions[self.prev_revision, self.release_files / "resources.json"] = previous
         self.versions[release["worker"]["revision"], w / "resources.json"] = options["standby_manifest"]
         self.versions[admission["workerRevision"], w / "resources.json"] = options["enrolled_manifest"]
-        self.worker_stage = {
-            "owner": "api", "revision": worker_revision, "image": self.compare["workerImage"],
-            "rollbackRevision": admission["workerRevision"], "rollbackImage": admission["workerImage"],
-            "continuousCredentialRenewal": "not_checked", "credentialUsable": False,
-            "comparisonRead": False, "checkpointWrite": False, "podUID": "d1c9a9a1-eb64-419c-9925-8ab27cb39382", "generation": 3,
-        }
+        self.worker_stage = {"owner": "api", "revision": worker_revision, "image": self.compare["workerImage"], "rollbackRevision": admission["workerRevision"], "rollbackImage": admission["workerImage"], "continuousCredentialRenewal": "not_checked", "credentialUsable": False, "comparisonRead": False, "checkpointWrite": False, "podUID": "d1c9a9a1-eb64-419c-9925-8ab27cb39382", "generation": 3}
         self.issuer_receipt = self.receipt("identity", self.issuer_revision, "sha256:" + "a" * 64)
         replay = patch.object(trial.server_binding, "read_predecessor", return_value=(self.backends, self.helper))
         replay.start()
@@ -70,9 +51,7 @@ class TrialInputTest(TestCase):
     def receipt(component, revision, digest):
         name = "observation-" + component
         repository = "ghcr.io/yym68686/fugue-" + name
-        return {"apiVersion": "release.fugue.dev/v2", "kind": "ImmutableComponentArtifactReceipt",
-                "component": name, "repository": repository, "topDigest": digest,
-                "immutableRef": repository + "@" + digest, "sourceSha": revision, "configSha": revision, "ociRevision": revision}
+        return {"apiVersion": "release.fugue.dev/v2", "kind": "ImmutableComponentArtifactReceipt", "component": name, "repository": repository, "topDigest": digest, "immutableRef": repository + "@" + digest, "sourceSha": revision, "configSha": revision, "ociRevision": revision}
 
     def read_exact(self, path):
         return deepcopy(self.current[path])
@@ -81,8 +60,7 @@ class TrialInputTest(TestCase):
         return deepcopy(self.versions[revision, path])
 
     def prepare(self, **changes):
-        inputs = {"issuer_revision": self.issuer_revision, "issuer_receipt": self.issuer_receipt, "worker_receipt": self.worker_receipt,
-                  "worker_stage": self.worker_stage, "read": self.read_exact, "git_json": self.git_json}
+        inputs = {"issuer_revision": self.issuer_revision, "issuer_receipt": self.issuer_receipt, "worker_receipt": self.worker_receipt, "worker_stage": self.worker_stage, "read": self.read_exact, "git_json": self.git_json}
         return trial.prepare(**(inputs | changes))
 
     def test_matches_git_contract_and_refuses_drift_before_a_cluster_read(self):
@@ -124,28 +102,15 @@ class StandbyProofTest(TestCase):
         self.provision.get.return_value = None
         self.identity = (("deployment", 3, (("worker", "pod-uid"),)), {"worker": ("container", 0, "start")})
         self.fleet = {"front": (("svc1", "front1"),), "dns": (("dns-svc", "dns1"),)}
-        self.proof = trial.TrialPreflight(
-            self.provision, issuer_target={"revision": "issue-new"}, issuer_predecessor={}, issuer_manifest={}, issuer_rollback={},
-            network={}, admission={}, original={}, release={}, worker={"revision": "worker-sha"}, incumbent={}, helper="", template={},
-            rollback_template={}, dns_nodes=(), backends=[], backend_helper="", clock=lambda: 222,
-        )
+        self.proof = trial.TrialPreflight(self.provision, issuer_target={"revision": "issue-new"}, issuer_predecessor={}, issuer_manifest={}, issuer_rollback={}, network={}, admission={}, original={}, release={}, worker={"revision": "worker-sha"}, incumbent={}, helper="", template={}, rollback_template={}, dns_nodes=(), backends=[], backend_helper="", clock=lambda: 222)
         self.proof.issuer_identity = Mock(return_value={"issuerGeneration": 9})
         self.proof.ready_fleet = Mock(return_value=(201, self.fleet))
         self.proof.worker_identity = Mock(return_value=self.identity)
         self.inventory = Mock()
-        self.admission_observation = patch.object(
-            trial.serving, "observe_admission_gap",
-            return_value={"daemonSet": "edge-daemon", "daemonSetUID": "deployment-uid",
-                          "pod": "edge-pod", "podUID": "serving-pod-uid",
-                          "image": "registry.example/edge@sha256:" + "a" * 64},
-        )
+        self.admission_observation = patch.object(trial.serving, "observe_admission_gap", return_value={"daemonSet": "edge-daemon", "daemonSetUID": "deployment-uid", "pod": "edge-pod", "podUID": "serving-pod-uid", "image": "registry.example/edge@sha256:" + "a" * 64})
         self.observe_admission_gap = self.admission_observation.start()
         self.addCleanup(self.admission_observation.stop)
-        patches = (
-            patch.object(trial.server_binding, "observe_backends", return_value={"item": {"uid": "workload"}}),
-            patch.object(trial.verify, "observe_denied_current", side_effect=self.denied),
-            patch.object(trial.verify, "require_closed_trial_acl"),
-        )
+        patches = (patch.object(trial.server_binding, "observe_backends", return_value={"item": {"uid": "workload"}}), patch.object(trial.verify, "observe_denied_current", side_effect=self.denied), patch.object(trial.verify, "require_closed_trial_acl"),)
         self.observe_backends, self.observe_denied, self.check_acl = (mock.start() for mock in patches)
         for mock in patches:
             self.addCleanup(mock.stop)
@@ -154,16 +119,12 @@ class StandbyProofTest(TestCase):
         self.assertTrue(expect_usable)
         self.assertEqual(clock(), 222)
         check_inventory_denied()
-        return {"credentialUsable": True, "checkedAt": 210, "owner": "api", "revision": "worker-sha",
-                "podUID": "pod-uid", "generation": 3}
+        return {"credentialUsable": True, "checkedAt": 210, "owner": "api", "revision": "worker-sha", "podUID": "pod-uid", "generation": 3}
 
     def test_records_skip_and_current_evidence_without_granting_reads(self):
         identity, proof = self.proof.observe_standby(self.inventory)
         self.assertEqual(identity, self.identity)
-        self.assertEqual(proof, {"owner": "api", "credentialUsable": True, "checkedAt": 210, "referenceAt": 201,
-                                 "fronts": 1, "dns": 1, "issuerRevision": "issue-new", "revision": "worker-sha",
-                                 "podUID": "pod-uid", "generation": 3, "comparisonRead": False,
-                                 "checkpointWrite": False, "continuousRenewalObservation": "skipped", "trialCustody": "idle"})
+        self.assertEqual(proof, {"owner": "api", "credentialUsable": True, "checkedAt": 210, "referenceAt": 201, "fronts": 1, "dns": 1, "issuerRevision": "issue-new", "revision": "worker-sha", "podUID": "pod-uid", "generation": 3, "comparisonRead": False, "checkpointWrite": False, "continuousRenewalObservation": "skipped", "trialCustody": "idle"})
         self.inventory.verify.assert_called_once_with(enabled=False)
         self.inventory.grant.assert_not_called()
         self.check_acl.assert_called_once_with(self.provision, ("primary", "database"))
@@ -205,12 +166,7 @@ class StandbyProofTest(TestCase):
             "owner": "api", "credentialUsable": True, "checkedAt": 210, "revision": "worker-sha",
             "podUID": "pod-uid", "generation": 3, "issuerRevision": "issue-new",
             "comparisonRead": False, "checkpointWrite": False, "continuousRenewalObservation": "skipped",
-            "servingAdmissionGaps": [{
-                "role": "front", "service": "front-transport", "reason": "no admission",
-                "daemonSet": "edge-daemon", "daemonSetUID": "deployment-uid",
-                "pod": "edge-pod", "podUID": "serving-pod-uid",
-                "image": "registry.example/edge@sha256:" + "a" * 64,
-            }],
+            "servingAdmissionGaps": [{"role": "front", "service": "front-transport", "reason": "no admission", "daemonSet": "edge-daemon", "daemonSetUID": "deployment-uid", "pod": "edge-pod", "podUID": "serving-pod-uid", "image": "registry.example/edge@sha256:" + "a" * 64}],
         })
         self.assertEqual(self.observe_admission_gap.call_args_list, [call(self.provision, target)] * 2)
         self.inventory.verify.assert_called_once_with(enabled=False)
@@ -221,14 +177,8 @@ class StandbyProofTest(TestCase):
     def test_changing_backends_do_not_hide_other_admission_gaps(self):
         front = trial.serving.Target("front", "front-transport", "front-svc", "", "edge-node")
         dns = trial.serving.Target("dns", "dns-transport", "dns-svc", "", "dns-node")
-        self.observe_admission_gap.side_effect = (
-            {"podUID": "before"}, {"podUID": "after"}, {"podUID": "unchanged"}, {"podUID": "unchanged"},
-        )
-        self.assertEqual(self.proof.observe_admission_gaps([(front, "no admission"), (dns, "no admission")]), [
-            {"role": "front", "service": "front-transport", "reason": "no admission",
-             "observationError": "selected backend changed during observation"},
-            {"role": "dns", "service": "dns-transport", "reason": "no admission", "podUID": "unchanged"},
-        ])
+        self.observe_admission_gap.side_effect = ({"podUID": "before"}, {"podUID": "after"}, {"podUID": "unchanged"}, {"podUID": "unchanged"},)
+        self.assertEqual(self.proof.observe_admission_gaps([(front, "no admission"), (dns, "no admission")]), [{"role": "front", "service": "front-transport", "reason": "no admission", "observationError": "selected backend changed during observation"}, {"role": "dns", "service": "dns-transport", "reason": "no admission", "podUID": "unchanged"}])
 
     def test_admission_gap_emits_no_worker_evidence_if_identity_or_credential_changes(self):
         self.proof.ready_fleet.side_effect = trial.serving.AdmissionGap("missing serving diagnostic admission")
@@ -276,8 +226,7 @@ class StandbyProofTest(TestCase):
             self.assertEqual(started_after, 220)
             self.assertEqual(clock(), 222)
             # New classifier reference is allowed; a different serving Pod is not.
-            self.assertEqual(observe_serving(provision, "primary", 221, backends, approved_dns_nodes=approved_dns_nodes),
-                             self.fleet)
+            self.assertEqual(observe_serving(provision, "primary", 221, backends, approved_dns_nodes=approved_dns_nodes), self.fleet)
             return match
 
         with patch.object(trial.comparison, "ComparisonTrial", side_effect=enact) as executor, \

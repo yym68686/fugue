@@ -11,15 +11,13 @@ from scripts.verify_backup_inventory_worker import standby_metrics, verify_templ
 
 class StandbyEvidenceTest(unittest.TestCase):
     def test_standby_requires_fresh_probes_for_every_backend_and_zero_commits(self):
-        samples = {"store_available": 1, "owns_execution": 0, "last_commit_timestamp_seconds": 0,
-                   "standby_backends": 2, "last_standby_timestamp_seconds": 100}
+        samples = {"store_available": 1, "owns_execution": 0, "last_commit_timestamp_seconds": 0, "standby_backends": 2, "last_standby_timestamp_seconds": 100}
 
         def metrics(overrides):
             return "\n".join(f"fugue_backup_inventory_{name} {value}" for name, value in (samples | overrides).items())
 
         self.assertEqual(100, standby_metrics(metrics({}), 2, 101))
-        for overrides in ({"store_available": 0}, {"owns_execution": 1}, {"last_commit_timestamp_seconds": 99},
-                          {"standby_backends": 1}, {"last_standby_timestamp_seconds": 10}):
+        for overrides in ({"store_available": 0}, {"owns_execution": 1}, {"last_commit_timestamp_seconds": 99}, {"standby_backends": 1}, {"last_standby_timestamp_seconds": 10}):
             with self.subTest(overrides=overrides), self.assertRaises(ProvisionError):
                 standby_metrics(metrics(overrides), 2, 101)
         with self.assertRaises(ProvisionError):

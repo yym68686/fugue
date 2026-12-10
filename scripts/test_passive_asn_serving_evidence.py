@@ -15,8 +15,7 @@ class ServingEvidenceTest(TestCase):
     def setUp(self):
         ns = "fixture-zone"
         self.provision = Mock(config={"namespace": ns})
-        self.targets = [evidence.Target("front", "front-transport", uid(1), uid(2), "front-node"),
-                        evidence.Target("dns", "dns-transport", uid(3), uid(4), "2-dns-node.example")]
+        self.targets = [evidence.Target("front", "front-transport", uid(1), uid(2), "front-node"), evidence.Target("dns", "dns-transport", uid(3), uid(4), "2-dns-node.example")]
         self.objects, self.slices = {}, {}
 
         def obj(name, uuid, **meta):
@@ -27,21 +26,12 @@ class ServingEvidenceTest(TestCase):
             pod_name = target.role + "-pod"
             address = f"192.0.2.{index + 1}"
             labels = {"slot": target.role + "-selected"}
-            self.objects["service", target.service] = {
-                **obj(target.service, target.service_uid), "spec": {"selector": labels}}
-            self.objects["pod", pod_name] = {
-                **obj(pod_name, pod_uid, labels=labels, ownerReferences=[
-                    {"kind": "DaemonSet", "uid": target.workload_uid, "controller": True}]),
-                "spec": {"nodeName": target.node},
-                "status": {"podIP": address, "phase": "Running", "conditions": [{"type": "Ready", "status": "True"}]},
-            }
+            self.objects["service", target.service] = {**obj(target.service, target.service_uid), "spec": {"selector": labels}}
+            self.objects["pod", pod_name] = {**obj(pod_name, pod_uid, labels=labels, ownerReferences=[{"kind": "DaemonSet", "uid": target.workload_uid, "controller": True}]), "spec": {"nodeName": target.node}, "status": {"podIP": address, "phase": "Running", "conditions": [{"type": "Ready", "status": "True"}]}}
             self.slices[target.service] = {"items": [{
-                **obj(target.service + "-slice", slice_uid, labels={"kubernetes.io/service-name": target.service},
-                      ownerReferences=[{"kind": "Service", "uid": target.service_uid, "controller": True}]),
+                **obj(target.service + "-slice", slice_uid, labels={"kubernetes.io/service-name": target.service}, ownerReferences=[{"kind": "Service", "uid": target.service_uid, "controller": True}]),
                 "addressType": "IPv4",
-                "endpoints": [{"nodeName": target.node, "targetRef": {"kind": "Pod", "namespace": ns,
-                              "name": pod_name, "uid": pod_uid}, "addresses": [address],
-                              "conditions": {"ready": True, "serving": True, "terminating": False}}],
+                "endpoints": [{"nodeName": target.node, "targetRef": {"kind": "Pod", "namespace": ns, "name": pod_name, "uid": pod_uid}, "addresses": [address], "conditions": {"ready": True, "serving": True, "terminating": False}}],
             }]}
         self.provision.get.side_effect = lambda kind, name: self.objects[kind, name]
 
@@ -87,27 +77,19 @@ class ServingEvidenceTest(TestCase):
             role = target.role
             obj = self.objects["service", target.service]
             labels = {"app.kubernetes.io/component": role + "-active"}
-            obj["metadata"]["labels"] = {"app.kubernetes.io/managed-by": (
-                evidence.front_stage.MANAGER if role == "front" else evidence.dns_transport.MANAGER)}
+            obj["metadata"]["labels"] = {"app.kubernetes.io/managed-by": (evidence.front_stage.MANAGER if role == "front" else evidence.dns_transport.MANAGER)}
             service_ports = [("https", 443, "TCP")] if role == "front" else [("tcp", 53, "TCP"), ("udp", 53, "UDP")]
-            obj["spec"].update(selector=labels, type="ClusterIP", externalIPs=[address],
-                               externalTrafficPolicy="Local",
-                               ports=[{"name": name, "port": port, "targetPort": port, "protocol": proto}
-                                      for name, port, proto in service_ports])
+            obj["spec"].update(selector=labels, type="ClusterIP", externalIPs=[address], externalTrafficPolicy="Local", ports=[{"name": name, "port": port, "targetPort": port, "protocol": proto} for name, port, proto in service_ports])
             if role == "dns":
                 obj["spec"]["internalTrafficPolicy"] = "Local"
             digest = evidence.transport.digest(evidence.transport.service_projection(obj["spec"], probe=role == "dns"))
-            obj["metadata"]["annotations"] = {"transport.fugue.dev/phase": "serving",
-                                               "transport.fugue.dev/generation": "7",
-                                               "transport.fugue.dev/digest": digest}
+            obj["metadata"]["annotations"] = {"transport.fugue.dev/phase": "serving", "transport.fugue.dev/generation": "7", "transport.fugue.dev/digest": digest}
             services.append(obj)
-            backends.append(({"role": role, "uid": target.workload_uid, "container": role, "image": image},
-                             {"matchLabels": labels}))
+            backends.append(({"role": role, "uid": target.workload_uid, "container": role, "image": image}, {"matchLabels": labels}))
             pod = self.objects["pod", role + "-pod"]
             pod["metadata"]["labels"] = {**labels, "fugue.io/edge-group-id": "test-group"}
             pod["spec"]["containers"] = [{"name": role, "image": image}]
-            pod["status"]["containerStatuses"] = [{"name": role, "imageID": image, "ready": True,
-                                                    "containerID": "fixture-runtime", "state": {"running": {}}}]
+            pod["status"]["containerStatuses"] = [{"name": role, "imageID": image, "ready": True, "containerID": "fixture-runtime", "state": {"running": {}}}]
         node = {"metadata": {"name": dns.node}, "status": {"addresses": [{"address": address}]}}
         call_kube = self.provision.kube.side_effect
 
@@ -133,8 +115,7 @@ class ServingEvidenceTest(TestCase):
                 evidence.discover(self.provision, "primary", 914, [standby, backends[1]], **opts)
             # Report every missing or ambiguous serving choice from the
             # admitted inventory rather than stopping after the first Front.
-            with self.assertRaisesRegex(ProvisionError,
-                    r"dns/dns-transport \(ambiguous admission\), front/front-transport \(no admission\)"):
+            with self.assertRaisesRegex(ProvisionError, r"dns/dns-transport \(ambiguous admission\), front/front-transport \(no admission\)"):
                 evidence.discover(self.provision, "primary", 914, [standby, backends[1], backends[1]], **opts)
             with patch.dict(services[0]["metadata"], name="front\nnot-safe"):
                 with self.assertRaisesRegex(ProvisionError, r"invalid identity$"):
@@ -157,14 +138,8 @@ class ServingEvidenceTest(TestCase):
         pod["metadata"]["ownerReferences"][0].update(apiVersion="apps/v1", name="front-daemon")
         container = {"name": "edge-front", "image": image}
         pod["spec"]["containers"] = [container]
-        pod["status"]["containerStatuses"] = [{"name": "edge-front", "imageID": image, "ready": True,
-                                               "containerID": "fixture-runtime", "state": {"running": {}}}]
-        self.objects["daemonset", "front-daemon"] = {
-            "metadata": {"name": "front-daemon", "namespace": "fixture-zone", "uid": front.workload_uid, "generation": 3},
-            "spec": {"template": {"metadata": {"annotations": pod["metadata"]["annotations"]},
-                                  "spec": {"containers": [container]}}},
-            "status": {"observedGeneration": 3},
-        }
+        pod["status"]["containerStatuses"] = [{"name": "edge-front", "imageID": image, "ready": True, "containerID": "fixture-runtime", "state": {"running": {}}}]
+        self.objects["daemonset", "front-daemon"] = {"metadata": {"name": "front-daemon", "namespace": "fixture-zone", "uid": front.workload_uid, "generation": 3}, "spec": {"template": {"metadata": {"annotations": pod["metadata"]["annotations"]}, "spec": {"containers": [container]}}}, "status": {"observedGeneration": 3}}
         target = evidence.Target(front.role, front.service, front.service_uid, "", front.node, service_version="4")
         result = evidence.observe_admission_gap(self.provision, target)
         self.assertEqual(result, {
@@ -184,8 +159,7 @@ class ServingEvidenceTest(TestCase):
 
     def test_authority_requires_current_owner_and_comparison_reference(self):
         self.provision.identity_sql.return_value = "SELECT 1;"
-        present = {"front": [{"id": "front-node", "edge_group_id": "group"}],
-                   "dns": ["2-dns-node.example"], "ready": True, "reference": True}
+        present = {"front": [{"id": "front-node", "edge_group_id": "group"}], "dns": ["2-dns-node.example"], "ready": True, "reference": True}
         self.provision.sql.return_value = "1\n" + json.dumps(present)
         front, dns = evidence.authority_snapshot(self.provision, "primary", 914)
         self.assertEqual((front, dns), (present["front"], present["dns"]))
@@ -205,10 +179,8 @@ class ServingEvidenceTest(TestCase):
         options = {"approved_dns_nodes": ("dns-node",), "clock": lambda: 1000}
         fleet = {"front": ("front-a", "front-b"), "dns": ("dns-a",)}
         with patch.object(evidence, "discover", return_value=fleet) as discover:
-            self.assertEqual(evidence.verify_ready_fleet(self.provision, admitted, **options),
-                             {"referenceAt": 914, "fronts": 2, "dns": 1})
-            discover.assert_called_once_with(self.provision, "primary", 914, admitted,
-                                             approved_dns_nodes=("dns-node",))
+            self.assertEqual(evidence.verify_ready_fleet(self.provision, admitted, **options), {"referenceAt": 914, "fronts": 2, "dns": 1})
+            discover.assert_called_once_with(self.provision, "primary", 914, admitted, approved_dns_nodes=("dns-node",))
             sql = self.provision.sql.call_args.args[1]
             self.assertIn("REPEATABLE READ READ ONLY", sql)
             self.assertIn("doc->'meaningful' = 'true'::jsonb", sql)

@@ -8,15 +8,11 @@ from scripts.verify_app_mail_api_rollout import controller_target, observe
 
 class AppMailRolloutTest(unittest.TestCase):
     def setUp(self):
-        self.api = {"deployment": "test-api", "replicas": 2, "container": "api",
-                    "image": "ghcr.io/example/api@sha256:" + "d" * 64, "revision": "a" * 40}
+        self.api = {"deployment": "test-api", "replicas": 2, "container": "api", "image": "ghcr.io/example/api@sha256:" + "d" * 64, "revision": "a" * 40}
         self.controller = {"deployment": "test-controller", "replicas": 2, "container": "controller"}
         self.provider = {"repository": "https://github.com/example/provider", "imageEvidence": "verified-build-receipt"}
-        self.handoff = {"api": self.api, "controller": self.controller, "provider": self.provider,
-                        "apiRollbackFloor": "a" * 40, "controllerRollbackFloor": "b" * 40,
-                        "controllerForwardFloor": "c" * 40}
-        self.state = {"owner": "controller", "activated": "2026-01-01T00:00:00Z",
-                      "active": 2, "confirmed": 2, "missing": 0}
+        self.handoff = {"api": self.api, "controller": self.controller, "provider": self.provider, "apiRollbackFloor": "a" * 40, "controllerRollbackFloor": "b" * 40, "controllerForwardFloor": "c" * 40}
+        self.state = {"owner": "controller", "activated": "2026-01-01T00:00:00Z", "active": 2, "confirmed": 2, "missing": 0}
         self.receipt = {"database": self.state, "applied": True, "providerRuntime": self.provider}
         self.pods = [("api-1", "a1"), ("api-2", "a2")]
         self.controller_pods = [("controller-1", "c1"), ("controller-2", "c2")]
@@ -26,8 +22,7 @@ class AppMailRolloutTest(unittest.TestCase):
         self.controller_rollback = ("b" * 40, "sha256:" + "f" * 64)
         self.provision = MagicMock()
         self.provision.find_primary.return_value = ("db", "primary")
-        names = ("api_target", "verify_workload", "checked_rollback", "verify_source", "read_progress",
-                 "check_leader", "verify_provider")
+        names = ("api_target", "verify_workload", "checked_rollback", "verify_source", "read_progress", "check_leader", "verify_provider")
         self.mock = {}
         for name in names:
             patcher = patch("scripts.verify_app_mail_api_rollout." + name)
@@ -71,9 +66,7 @@ class AppMailRolloutTest(unittest.TestCase):
         revision = "e" * 40
         image = "ghcr.io/example/controller@sha256:" + "c" * 64
         previous = {**self.controller, "image": image, "revision": "d" * 40}
-        receipt = {"sourceSha": revision, "configSha": revision, "ociRevision": revision, "immutableRef": image,
-                   "apiVersion": "release.fugue.dev/v2", "kind": "ImmutableComponentArtifactReceipt",
-                   "component": "controller"}
+        receipt = {"sourceSha": revision, "configSha": revision, "ociRevision": revision, "immutableRef": image, "apiVersion": "release.fugue.dev/v2", "kind": "ImmutableComponentArtifactReceipt", "component": "controller"}
         controller = controller_target(previous, receipt, revision)
         self.mock["verify_workload"].side_effect = lambda _, workload: (
             self.controller_snapshot if workload == controller else self.api_snapshot)

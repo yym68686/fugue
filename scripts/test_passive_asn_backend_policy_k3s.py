@@ -69,8 +69,7 @@ class DisposableK3sPolicyTest(unittest.TestCase):
         self.assertRegex(image, r"^[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}$")
 
         def kube(*args, body=None):
-            result = subprocess.run(["docker", "exec", "-i", container, "kubectl", "--request-timeout=6s", *args],
-                                    input=body, text=True, capture_output=True, timeout=15)
+            result = subprocess.run(["docker", "exec", "-i", container, "kubectl", "--request-timeout=6s", *args], input=body, text=True, capture_output=True, timeout=15)
             if result.returncode:
                 self.fail(f"K3s {args[:4]} failed: {result.stderr.strip()}")
             return result.stdout.strip()
@@ -85,9 +84,7 @@ class DisposableK3sPolicyTest(unittest.TestCase):
             kube("apply", "-f", "-", body=json.dumps(obj))
 
         for namespace in (ns, foreign):
-            apply({"apiVersion": "v1", "kind": "ServiceAccount",
-                   "metadata": {"name": "rehearsal", "namespace": namespace},
-                   "automountServiceAccountToken": False})
+            apply({"apiVersion": "v1", "kind": "ServiceAccount", "metadata": {"name": "rehearsal", "namespace": namespace}, "automountServiceAccountToken": False})
 
         fixture = fixtures.BackendPolicyTest()
         fixture.setUp()
@@ -100,28 +97,15 @@ class DisposableK3sPolicyTest(unittest.TestCase):
         labels = forward["spec"]["template"]["metadata"]["labels"]
         daemon = {"apiVersion": "apps/v1", "kind": "DaemonSet",
                   "metadata": {"namespace": ns, "name": forward["metadata"]["name"]},
-                  "spec": {"selector": forward["spec"]["selector"], "template": {"metadata": {"labels": labels},
-                           "spec": {"serviceAccountName": "rehearsal", "automountServiceAccountToken": False, "containers": [
-                               {"name": "server", "image": image,
-                                "command": ["python3", "-u", "-c", SERVER, *(f"{protocol}:{p}" for protocol, p in ports)],
-                                "readinessProbe": {"tcpSocket": {"port": health_port}}},
-                           ]}}}}
+                  "spec": {"selector": forward["spec"]["selector"], "template": {"metadata": {"labels": labels}, "spec": {"serviceAccountName": "rehearsal", "automountServiceAccountToken": False, "containers": [{"name": "server", "image": image, "command": ["python3", "-u", "-c", SERVER, *(f"{protocol}:{p}" for protocol, p in ports)], "readinessProbe": {"tcpSocket": {"port": health_port}}}]}}}}
         apply(daemon)
         serving = "current-serving"
-        apply({"apiVersion": "v1", "kind": "Service", "metadata": {"name": serving, "namespace": ns},
-               "spec": {"selector": daemon["spec"]["selector"]["matchLabels"], "ports": [
-                   {"name": f"public-{protocol.lower()}-{p}", "port": p, "targetPort": p, "protocol": protocol}
-                   for protocol, p in sorted(public_ports)]}})
+        apply({"apiVersion": "v1", "kind": "Service", "metadata": {"name": serving, "namespace": ns}, "spec": {"selector": daemon["spec"]["selector"]["matchLabels"], "ports": [{"name": f"public-{protocol.lower()}-{p}", "port": p, "targetPort": p, "protocol": protocol} for protocol, p in sorted(public_ports)]}})
         service_ip = json.loads(kube("-n", ns, "get", "service", serving, "-o", "json"))["spec"]["clusterIP"]
         live = json.loads(kube("-n", ns, "get", "daemonset", daemon["metadata"]["name"], "-o", "json"))
         forward["metadata"]["uid"] = live["metadata"]["uid"]
-        for namespace, name, peer_labels in ((ns, "worker", network.WORKER_LABELS), (ns, "untrusted", {}),
-                                             (foreign, "worker-lookalike", network.WORKER_LABELS)):
-            apply({"apiVersion": "v1", "kind": "Pod", "metadata": {"namespace": namespace, "name": name,
-                                                                       "labels": peer_labels},
-                   "spec": {"serviceAccountName": "rehearsal", "automountServiceAccountToken": False, "containers": [
-                       {"name": "client", "image": image, "command": ["sleep", "300"]},
-                   ]}})
+        for namespace, name, peer_labels in ((ns, "worker", network.WORKER_LABELS), (ns, "untrusted", {}), (foreign, "worker-lookalike", network.WORKER_LABELS)):
+            apply({"apiVersion": "v1", "kind": "Pod", "metadata": {"namespace": namespace, "name": name, "labels": peer_labels}, "spec": {"serviceAccountName": "rehearsal", "automountServiceAccountToken": False, "containers": [{"name": "client", "image": image, "command": ["sleep", "300"]}]}})
 
         def inventory(kind):
             return json.loads(kube("-n", ns, "get", kind, "-o", "json"))["items"]
@@ -130,8 +114,7 @@ class DisposableK3sPolicyTest(unittest.TestCase):
         while True:
             pods = inventory("pods")
             other = json.loads(kube("-n", foreign, "get", "pods", "-o", "json"))["items"]
-            if len(pods) == 3 and len(other) == 1 and all(any(c["type"] == "Ready" and c["status"] == "True"
-                    for c in p["status"].get("conditions", [])) for p in pods + other):
+            if len(pods) == 3 and len(other) == 1 and all(any(c["type"] == "Ready" and c["status"] == "True" for c in p["status"].get("conditions", [])) for p in pods + other):
                 break
             self.assertLess(time.monotonic(), deadline, "rehearsal workloads did not reach Ready")
             time.sleep(2)
@@ -157,7 +140,5 @@ class DisposableK3sPolicyTest(unittest.TestCase):
         for namespace, pod in peers:
             for protocol, port in public_ports:
                 self.assertEqual(connect(namespace, pod, protocol, port), "reachable", (namespace, pod, protocol, port))
-                self.assertEqual(connect(namespace, pod, protocol, port, service_ip), "reachable",
-                                 (namespace, pod, protocol, port, "service"))
-            self.assertEqual(connect(namespace, pod, "TCP", 9443),
-                             "reachable" if (namespace, pod) == (ns, "worker") else "filtered")
+                self.assertEqual(connect(namespace, pod, protocol, port, service_ip), "reachable", (namespace, pod, protocol, port, "service"))
+            self.assertEqual(connect(namespace, pod, "TCP", 9443), "reachable" if (namespace, pod) == (ns, "worker") else "filtered")

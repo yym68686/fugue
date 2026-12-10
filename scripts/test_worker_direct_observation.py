@@ -24,17 +24,8 @@ FIXTURE = {
     "relayRevision": "f" * 40,
     "values": {
         "enabled": True,
-        "relay": {
-            "node": "fixture-worker", "kubeletNodeUID": "12345678-0000-0000-0000-0123456789ab",
-            "address": "10.42.9.1", "port": 19443, "image": "fixture/relay@sha256:" + "a" * 64,
-            "secret": f"{RELEASE}-relay", "serverName": f"relay.{RELEASE}.internal",
-            "kubeletOnly": True, "kubeletMetrics": True,
-        },
-        "scraper": {
-            "node": "fixture-scraper", "nodeUID": "12345678-0000-0000-0000-0123456789ac",
-            "image": "fixture/prometheus@sha256:" + "b" * 64, "receiverAddress": "10.43.0.3",
-            "secret": f"{RELEASE}-scraper", "clientName": f"scraper.{RELEASE}.internal",
-        },
+        "relay": {"node": "fixture-worker", "kubeletNodeUID": "12345678-0000-0000-0000-0123456789ab", "address": "10.42.9.1", "port": 19443, "image": "fixture/relay@sha256:" + "a" * 64, "secret": f"{RELEASE}-relay", "serverName": f"relay.{RELEASE}.internal", "kubeletOnly": True, "kubeletMetrics": True},
+        "scraper": {"node": "fixture-scraper", "nodeUID": "12345678-0000-0000-0000-0123456789ac", "image": "fixture/prometheus@sha256:" + "b" * 64, "receiverAddress": "10.43.0.3", "secret": f"{RELEASE}-scraper", "clientName": f"scraper.{RELEASE}.internal"},
     },
 }
 
@@ -92,11 +83,7 @@ raise AssertionError(args)
 
 
 def resource(kind, owned=True):
-    obj = {"metadata": {
-        "annotations": {"fugue.pro/worker-observation-release": RELEASE if owned else "unrelated"},
-        "generation": 1, "uid": f"{kind}-uid", "resourceVersion": "812",
-        "managedFields": [{"manager": MANAGER, "operation": "Apply"}],
-    }}
+    obj = {"metadata": {"annotations": {"fugue.pro/worker-observation-release": RELEASE if owned else "unrelated"}, "generation": 1, "uid": f"{kind}-uid", "resourceVersion": "812", "managedFields": [{"manager": MANAGER, "operation": "Apply"}]}}
     if kind == "role":
         obj["rules"] = [{"resources": ["nodes/metrics"], "verbs": ["get"]}]
     else:
@@ -114,18 +101,11 @@ class WorkerObservationTest(unittest.TestCase):
         kubectl.chmod(0o700)
         self.config = folder / "worker-direct-observation-fixture.json"
         self.state = folder / "state.json"
-        self.env = os.environ | {
-            "PATH": str(folder) + os.pathsep + os.environ["PATH"],
-            "WORKER_OBSERVATION_FIXTURE": str(self.state),
-            "WORKER_TEST_PREFIX": PREFIX,
-        }
+        self.env = os.environ | {"PATH": str(folder) + os.pathsep + os.environ["PATH"], "WORKER_OBSERVATION_FIXTURE": str(self.state), "WORKER_TEST_PREFIX": PREFIX}
 
     def run_stage(self, config):
         self.config.write_text(json.dumps(config))
-        return subprocess.run(
-            ["bash", "scripts/stage_worker_direct_observation.sh", str(self.config)],
-            cwd=ROOT, env=self.env, capture_output=True, text=True, timeout=25,
-        )
+        return subprocess.run(["bash", "scripts/stage_worker_direct_observation.sh", str(self.config)], cwd=ROOT, env=self.env, capture_output=True, text=True, timeout=25)
 
     def test_pause_is_fenced_and_idempotent(self):
         self.state.write_text(json.dumps({ROLE: resource("role"), RELAY: resource("relay"), SCRAPER: resource("scraper")}))
@@ -160,10 +140,7 @@ class WorkerObservationTest(unittest.TestCase):
             self.assertEqual(result.stderr, "")
 
     def test_comparison_attempt_does_not_authorize_a_pause_or_invalid_attempt(self):
-        for config in (FIXTURE | {"comparisonAttempt": 1},
-                       FIXTURE | {"state": "compare", "comparisonAttempt": 0},
-                       FIXTURE | {"state": "compare", "comparisonAttempt": "1"},
-                       FIXTURE | {"state": "compare", "comparisonAttempt": 1.5}):
+        for config in (FIXTURE | {"comparisonAttempt": 1}, FIXTURE | {"state": "compare", "comparisonAttempt": 0}, FIXTURE | {"state": "compare", "comparisonAttempt": "1"}, FIXTURE | {"state": "compare", "comparisonAttempt": 1.5}):
             with self.subTest(config=config):
                 result = self.run_stage(config)
                 self.assertNotEqual(result.returncode, 0)
@@ -181,9 +158,7 @@ class WorkerObservationTest(unittest.TestCase):
         for limit in (0, 35999, 48001, 40000.5, "42000", None, 42000):
             with self.subTest(limit=limit):
                 values = FIXTURE["values"]
-                config = FIXTURE | {"state": "compare", "values": values | {
-                    "scraper": values["scraper"] | {"cadvisorSampleLimit": limit},
-                }}
+                config = FIXTURE | {"state": "compare", "values": values | {"scraper": values["scraper"] | {"cadvisorSampleLimit": limit}}}
                 result = self.run_stage(config)
                 self.assertNotEqual(result.returncode, 0)
                 if limit == 42000:
@@ -197,14 +172,8 @@ class WorkerObservationTest(unittest.TestCase):
         values = FIXTURE["values"]
 
         def render(worker_only, full):
-            self.config.write_text(json.dumps(values | {
-                "relay": values["relay"] | {"kubeletOnly": worker_only},
-                "scraper": values["scraper"] | {"fullWorkerKubeletMetrics": full},
-            }))
-            return subprocess.run(
-                ["helm", "template", RELEASE, "deploy/helm/fugue-direct-observation", "-f", str(self.config)],
-                cwd=ROOT, capture_output=True, text=True, timeout=20,
-            )
+            self.config.write_text(json.dumps(values | {"relay": values["relay"] | {"kubeletOnly": worker_only}, "scraper": values["scraper"] | {"fullWorkerKubeletMetrics": full}}))
+            return subprocess.run(["helm", "template", RELEASE, "deploy/helm/fugue-direct-observation", "-f", str(self.config)], cwd=ROOT, capture_output=True, text=True, timeout=20)
 
         def job(output, name):
             # The embedded Prometheus YAML orders these job keys
@@ -227,9 +196,7 @@ class WorkerObservationTest(unittest.TestCase):
     def test_edge_declaration_is_exact_even_on_the_pause_path(self):
         self.state.write_text("{}")
         declared = {"group": "edge-group-fixture", "tenant": "tenant_fixture", "workload": "static"}
-        for edge in (None, {}, {"group": "edge-group-fixture", "workload": "static"},
-                     declared | {"group": "any"}, declared | {"tenant": "*"},
-                     declared | {"workload": "*"}, declared | {"allow": True}):
+        for edge in (None, {}, {"group": "edge-group-fixture", "workload": "static"}, declared | {"group": "any"}, declared | {"tenant": "*"}, declared | {"workload": "*"}, declared | {"allow": True}):
             with self.subTest(edge=edge):
                 result = self.run_stage(FIXTURE | {"edge": edge})
                 self.assertNotEqual(result.returncode, 0)
@@ -243,21 +210,10 @@ class WorkerObservationTest(unittest.TestCase):
         internal = {"fugue.io/shared-pool": "internal"}
         declared = {"group": "edge-group-fixture", "tenant": "tenant_fixture", "workload": "static"}
         taint = {"key": "fugue.io/tenant", "value": declared["tenant"], "effect": "NoSchedule"}
-        edge_labels = {
-            "fugue.io/role.edge": "true", "fugue.io/node-health": "ready",
-            "fugue.io/edge-location-status": "ready", "fugue.io/edge-group-id": declared["group"],
-            "fugue.io/edge-workload": declared["workload"], "fugue.io/tenant-id": declared["tenant"],
-        }
+        edge_labels = {"fugue.io/role.edge": "true", "fugue.io/node-health": "ready", "fugue.io/edge-location-status": "ready", "fugue.io/edge-group-id": declared["group"], "fugue.io/edge-workload": declared["workload"], "fugue.io/tenant-id": declared["tenant"]}
 
         def node(name, uid, labels):
-            return {
-                "metadata": {"name": name, "uid": uid, "labels": {
-                    "kubernetes.io/hostname": name, "fugue.io/node-mode": "managed-owned",
-                } | labels},
-                "status": {"conditions": [
-                    {"type": "Ready", "status": "True"}, {"type": "DiskPressure", "status": "False"},
-                ]},
-            }
+            return {"metadata": {"name": name, "uid": uid, "labels": {"kubernetes.io/hostname": name, "fugue.io/node-mode": "managed-owned"} | labels}, "status": {"conditions": [{"type": "Ready", "status": "True"}, {"type": "DiskPressure", "status": "False"}]}}
 
         uid = relay["kubeletNodeUID"]
         for labels, edge, expected, changes, taints in (
@@ -285,28 +241,20 @@ class WorkerObservationTest(unittest.TestCase):
                 selected["metadata"].update(changes)
                 selected["spec"] = {"taints": taints}
                 collector = node(scraper["node"], scraper["nodeUID"], internal)
-                cmd = ["jq", "-e", "--arg", "n", relay["node"], "--arg", "a", uid,
-                       "--arg", "s", scraper["node"], "--arg", "b", scraper["nodeUID"],
-                       "--argjson", "edge", json.dumps(edge), "-f", "scripts/worker_direct_observation_nodes.jq"]
-                result = subprocess.run(cmd, cwd=ROOT, input=json.dumps({"items": [collector, selected]}),
-                                        text=True, capture_output=True, timeout=5)
+                cmd = ["jq", "-e", "--arg", "n", relay["node"], "--arg", "a", uid, "--arg", "s", scraper["node"], "--arg", "b", scraper["nodeUID"], "--argjson", "edge", json.dumps(edge), "-f", "scripts/worker_direct_observation_nodes.jq"]
+                result = subprocess.run(cmd, cwd=ROOT, input=json.dumps({"items": [collector, selected]}), text=True, capture_output=True, timeout=5)
                 self.assertEqual(result.returncode, 0 if expected else 1, result.stderr)
 
     def test_render_changes_only_one_exact_relay_placement(self):
         def deployment(name):
-            return {"kind": "Deployment", "metadata": {"name": name},
-                    "spec": {"template": {"spec": {"nodeSelector": {"kubernetes.io/hostname": name}}}}}
+            return {"kind": "Deployment", "metadata": {"name": name}, "spec": {"template": {"spec": {"nodeSelector": {"kubernetes.io/hostname": name}}}}}
 
         relay, scraper = deployment(RELAY), deployment(SCRAPER)
-        resources = [relay, scraper, *({"kind": kind} for kind in (
-            "ConfigMap", "ServiceAccount", "ClusterRole", "ClusterRoleBinding",
-        ))]
-        cmd = ["jq", "-se", "--arg", "tenant", "tenant_fixture", "--arg", "relay", RELAY,
-               "-f", "scripts/worker_direct_observation_placement.jq"]
+        resources = [relay, scraper, *({"kind": kind} for kind in ("ConfigMap", "ServiceAccount", "ClusterRole", "ClusterRoleBinding"))]
+        cmd = ["jq", "-se", "--arg", "tenant", "tenant_fixture", "--arg", "relay", RELAY, "-f", "scripts/worker_direct_observation_placement.jq"]
 
         def render(items):
-            return subprocess.run(cmd, cwd=ROOT, input="\n".join(map(json.dumps, items)),
-                                  text=True, capture_output=True, timeout=5)
+            return subprocess.run(cmd, cwd=ROOT, input="\n".join(map(json.dumps, items)), text=True, capture_output=True, timeout=5)
 
         output = render(resources)
         self.assertEqual(output.returncode, 0, output.stderr)
@@ -314,9 +262,7 @@ class WorkerObservationTest(unittest.TestCase):
         self.assertEqual(live[1:], resources[1:])
         pod = live[0]["spec"]["template"]["spec"]
         self.assertEqual(pod["nodeSelector"], {"kubernetes.io/hostname": RELAY, "fugue.io/tenant-id": "tenant_fixture"})
-        self.assertEqual(pod["tolerations"], [
-            {"key": "fugue.io/tenant", "operator": "Equal", "value": "tenant_fixture", "effect": "NoSchedule"},
-        ])
+        self.assertEqual(pod["tolerations"], [{"key": "fugue.io/tenant", "operator": "Equal", "value": "tenant_fixture", "effect": "NoSchedule"}])
         self.assertNotEqual(render([relay, relay, *resources[2:]]).returncode, 0)
         relay["spec"]["template"]["spec"]["tolerations"] = [{"operator": "Exists"}]
         self.assertNotEqual(render(resources).returncode, 0)
@@ -328,39 +274,25 @@ class WorkerObservationTest(unittest.TestCase):
             {"scrapePool": prefix + "cadvisor-direct-canary", "health": "down", "lastError": "sample limit exceeded: sensitive-detail", "lastScrapeDuration": 0.42, "scrapeUrl": "https://private-address/", "labels": {"secret": "sensitive-label"}},
             {"scrapePool": "unrelated", "health": "up", "lastError": "sensitive-other"},
         ]}}
-        result = subprocess.run(
-            ["jq", "-ce", "-f", "scripts/worker_direct_observation_targets.jq"], cwd=ROOT,
-            input=json.dumps(raw), capture_output=True, text=True, check=True, timeout=5,
-        )
-        self.assertEqual(json.loads(result.stdout), [
-            {"job": prefix + "nodes-direct-canary", "health": "up", "durationSeconds": 0.12, "error": "none"},
-            {"job": prefix + "cadvisor-direct-canary", "health": "down", "durationSeconds": 0.42, "error": "sample_limit"},
-        ])
+        result = subprocess.run(["jq", "-ce", "-f", "scripts/worker_direct_observation_targets.jq"], cwd=ROOT, input=json.dumps(raw), capture_output=True, text=True, check=True, timeout=5)
+        self.assertEqual(json.loads(result.stdout), [{"job": prefix + "nodes-direct-canary", "health": "up", "durationSeconds": 0.12, "error": "none"}, {"job": prefix + "cadvisor-direct-canary", "health": "down", "durationSeconds": 0.42, "error": "sample_limit"}])
 
     def test_legacy_comparators_distinguish_health_missing_and_duplicate(self):
         nodes, cadvisor = "fugue-kubernetes-nodes", "fugue-kubernetes-cadvisor"
 
         def target(job, node="selected", health="up", error=""):
-            return {"labels": {"job": job, "node": node}, "health": health,
-                    "lastError": error, "scrapeUrl": "https://private-address/"}
+            return {"labels": {"job": job, "node": node}, "health": health, "lastError": error, "scrapeUrl": "https://private-address/"}
 
         cases = [
             ([target(nodes), target(cadvisor), target(cadvisor, "other")], ["ok", "ok"]),
             ([target(nodes), target(cadvisor, "other")], ["ok", "missing"]),
             ([target(nodes), target(nodes, health="down"), target(cadvisor)], ["duplicate", "ok"]),
-            ([target(nodes, health="down", error="deadline exceeded private-address"),
-              target(cadvisor, health="down", error="server returned HTTP status 503")], ["timeout", "http_status"]),
+            ([target(nodes, health="down", error="deadline exceeded private-address"), target(cadvisor, health="down", error="server returned HTTP status 503")], ["timeout", "http_status"]),
         ]
         for targets, expected in cases:
             with self.subTest(expected=expected):
-                result = subprocess.run(
-                    ["jq", "-ce", "--arg", "node", "selected", "-f", "scripts/worker_direct_observation_legacy.jq"],
-                    cwd=ROOT, input=json.dumps({"status": "success", "data": {"activeTargets": targets}}),
-                    capture_output=True, text=True, check=True, timeout=5,
-                )
-                self.assertEqual(json.loads(result.stdout), [
-                    {"job": job, "outcome": outcome} for job, outcome in zip((nodes, cadvisor), expected)
-                ])
+                result = subprocess.run(["jq", "-ce", "--arg", "node", "selected", "-f", "scripts/worker_direct_observation_legacy.jq"], cwd=ROOT, input=json.dumps({"status": "success", "data": {"activeTargets": targets}}), capture_output=True, text=True, check=True, timeout=5)
+                self.assertEqual(json.loads(result.stdout), [{"job": job, "outcome": outcome} for job, outcome in zip((nodes, cadvisor), expected)])
 
 
 if __name__ == "__main__":

@@ -12,23 +12,13 @@ class RetirementTests(unittest.TestCase):
     def fixture(self, kind='DaemonSet'):
         workload = {'apiVersion': 'apps/v1', 'kind': kind,
                     'metadata': {'name': 'obsolete-dns', 'uid': '11111111-1111-1111-1111-111111111111', 'resourceVersion': '12'},
-                    'spec': {'selector': {'matchLabels': {'app': 'obsolete'}},
-                             'template': {'metadata': {'labels': {'app': 'obsolete'}}, 'spec': {
-                                 'containers': [{'name': 'dns', 'image': 'registry.example/dns@sha256:' + 'a' * 64,
-                                                 'ports': [{'containerPort': 53, 'protocol': 'UDP'}, {'containerPort': 53, 'protocol': 'TCP'}]}],
-                                 'volumes': [{'name': 'positive-lkg', 'hostPath': {'path': '/retained/checkpoint'}}]}}}}
+                    'spec': {'selector': {'matchLabels': {'app': 'obsolete'}}, 'template': {'metadata': {'labels': {'app': 'obsolete'}}, 'spec': {'containers': [{'name': 'dns', 'image': 'registry.example/dns@sha256:' + 'a' * 64, 'ports': [{'containerPort': 53, 'protocol': 'UDP'}, {'containerPort': 53, 'protocol': 'TCP'}]}], 'volumes': [{'name': 'positive-lkg', 'hostPath': {'path': '/retained/checkpoint'}}]}}}}
         if kind == 'Deployment':
             workload['spec']['replicas'] = 1
-        item = {'kind': kind, 'name': 'obsolete-dns', 'uid': workload['metadata']['uid'],
-                'image': workload['spec']['template']['spec']['containers'][0]['image'],
-                'before_spec_digest': retirement.digest(workload['spec']),
-                'retired_spec_digest': retirement.digest(retirement.retired_spec(workload))}
+        item = {'kind': kind, 'name': 'obsolete-dns', 'uid': workload['metadata']['uid'], 'image': workload['spec']['template']['spec']['containers'][0]['image'], 'before_spec_digest': retirement.digest(workload['spec']), 'retired_spec_digest': retirement.digest(retirement.retired_spec(workload))}
         config = {'schema': 'fugue.dns-slot-retirement/v1', 'generation': 1, 'namespace': 'system',
                   'origin': 'https://api.example.test', 'api_address': '8.8.8.8', 'workloads': [item], 'quiescent_services': [], 'verifier_revision': 'a' * 40,
-                  'replacements': [{'node': 'dns-node', 'service': 'public-dns', 'service_uid': '22222222-2222-2222-2222-222222222222',
-                                    'active_uid': '33333333-3333-3333-3333-333333333333', 'active_image': 'registry.example/dns@sha256:' + 'b' * 64,
-                                    'standby_selector': {'app': 'standby'}, 'standby_uid': '44444444-4444-4444-4444-444444444444',
-                                    'standby_image': 'registry.example/dns@sha256:' + 'c' * 64}]}
+                  'replacements': [{'node': 'dns-node', 'service': 'public-dns', 'service_uid': '22222222-2222-2222-2222-222222222222', 'active_uid': '33333333-3333-3333-3333-333333333333', 'active_image': 'registry.example/dns@sha256:' + 'b' * 64, 'standby_selector': {'app': 'standby'}, 'standby_uid': '44444444-4444-4444-4444-444444444444', 'standby_image': 'registry.example/dns@sha256:' + 'c' * 64}]}
         return config, workload, item
 
     def test_stop_is_fenced_replayable_and_preserves_images_and_lkg(self):
@@ -38,9 +28,7 @@ class RetirementTests(unittest.TestCase):
             before = copy.deepcopy(workload)
             operations = retirement.retirement_patch(workload, item, config)
             self.assertEqual(workload, before)
-            self.assertEqual(operations[:3], [{'op': 'test', 'path': '/metadata/uid', 'value': item['uid']},
-                                             {'op': 'test', 'path': '/metadata/resourceVersion', 'value': '12'},
-                                             {'op': 'test', 'path': '/spec', 'value': before['spec']}])
+            self.assertEqual(operations[:3], [{'op': 'test', 'path': '/metadata/uid', 'value': item['uid']}, {'op': 'test', 'path': '/metadata/resourceVersion', 'value': '12'}, {'op': 'test', 'path': '/spec', 'value': before['spec']}])
             workload['metadata']['annotations'] = operations[3]['value']
             workload['spec'] = operations[4]['value']
             self.assertEqual(workload['spec']['template']['spec']['containers'], before['spec']['template']['spec']['containers'])
@@ -96,14 +84,10 @@ class RetirementTests(unittest.TestCase):
 
     def test_only_exact_internal_nonpublic_services_can_be_quiesced(self):
         _, workload, _ = self.fixture()
-        service = {'metadata': {'name': 'validation', 'uid': 'uid'},
-                   'spec': {'selector': {'app': 'obsolete'}, 'type': 'ClusterIP', 'ports': [{'port': 5353}]}}
+        service = {'metadata': {'name': 'validation', 'uid': 'uid'}, 'spec': {'selector': {'app': 'obsolete'}, 'type': 'ClusterIP', 'ports': [{'port': 5353}]}}
         quiescent = [{'name': 'validation', 'uid': 'uid', 'spec_digest': retirement.digest(service['spec'])}]
         retirement.ensure_unselected(workload, [service], quiescent)
-        for mutation in [lambda s: s['metadata'].update(uid='changed'),
-                         lambda s: s['spec'].update(type='LoadBalancer'),
-                         lambda s: s['spec'].update(externalIPs=['8.8.8.8']),
-                         lambda s: s['spec']['ports'][0].update(port=53)]:
+        for mutation in [lambda s: s['metadata'].update(uid='changed'), lambda s: s['spec'].update(type='LoadBalancer'), lambda s: s['spec'].update(externalIPs=['8.8.8.8']), lambda s: s['spec']['ports'][0].update(port=53)]:
             changed = copy.deepcopy(service)
             mutation(changed)
             with self.assertRaises(ValueError):
@@ -112,11 +96,7 @@ class RetirementTests(unittest.TestCase):
 
     def test_even_explicit_quiescence_never_allows_a_public_dns_service(self):
         _, workload, _ = self.fixture()
-        for spec in [
-            {'type': 'ClusterIP', 'ports': [{'port': 53}]},
-            {'type': 'ClusterIP', 'externalIPs': ['8.8.8.8'], 'ports': [{'port': 5353}]},
-            {'type': 'NodePort', 'ports': [{'port': 5353, 'nodePort': 30053}]},
-        ]:
+        for spec in [{'type': 'ClusterIP', 'ports': [{'port': 53}]}, {'type': 'ClusterIP', 'externalIPs': ['8.8.8.8'], 'ports': [{'port': 5353}]}, {'type': 'NodePort', 'ports': [{'port': 5353, 'nodePort': 30053}]}]:
             spec['selector'] = {'app': 'obsolete'}
             service = {'metadata': {'name': 'listener', 'uid': 'uid'}, 'spec': spec}
             quiescent = [{'name': 'listener', 'uid': 'uid', 'spec_digest': retirement.digest(spec)}]
@@ -142,8 +122,7 @@ class RetirementTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'authority_or_freshness'):
                 retirement.replacements(config)
             self.assertEqual(observe.call_count, 24)
-        for message in ['replacement public Service changed', 'DNS recovery candidate identity or image changed',
-                        'DNS recovery observation failed cryptographic or readiness verification: checkpoint_authentication']:
+        for message in ['replacement public Service changed', 'DNS recovery candidate identity or image changed', 'DNS recovery observation failed cryptographic or readiness verification: checkpoint_authentication']:
             with patch.object(retirement, 'replacements_once', side_effect=ValueError(message)) as observe, patch.object(retirement.time, 'sleep'):
                 with self.assertRaises(ValueError):
                     retirement.replacements(config)

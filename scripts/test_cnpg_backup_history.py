@@ -225,15 +225,11 @@ class HistoryTest(unittest.TestCase):
         head = dict(ETag='same', ContentLength=10, LastModified=s.old())
         self.assertTrue(h.unchanged_head(obj, head))
         self.assertTrue(h.unchanged_head(obj, dict(head, LastModified=s.old().replace(microsecond=435000))))
-        for field, value in [('ETag', 'new-etag'), ('ContentLength', 11),
-                             ('LastModified', s.old() + dt.timedelta(seconds=1)),
-                             ('LastModified', s.old().replace(microsecond=436000))]:
+        for field, value in [('ETag', 'new-etag'), ('ContentLength', 11), ('LastModified', s.old() + dt.timedelta(seconds=1)), ('LastModified', s.old().replace(microsecond=436000))]:
             self.assertFalse(h.unchanged_head(obj, dict(head, **{field: value})))
 
     def test_unknown_tree_keep_and_foreign_database_fail_closed(self):
-        for key, data in [('blocks/shared', b'block'), ('base/20260101T030000/annotations/keep', b'full'),
-                          ('base/20260101T030000/backup.info', b'systemid=67890\n'),
-                          ('base/20260101T030000/backup.info', b'systemid=12345\nparent_backup_id=20251201T030000\n')]:
+        for key, data in [('blocks/shared', b'block'), ('base/20260101T030000/annotations/keep', b'full'), ('base/20260101T030000/backup.info', b'systemid=67890\n'), ('base/20260101T030000/backup.info', b'systemid=12345\nparent_backup_id=20251201T030000\n')]:
             with self.subTest(key=key):
                 k, s = HistoryKube(), FakeS3()
                 s.add(key, data)

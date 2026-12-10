@@ -8,29 +8,17 @@ NS = "test-system"
 DNS = "dns-standby"
 DS_UID, POD_UID, NS_UID, CLUSTER_UID = (f"10000000-1000-1000-1000-{i:012d}" for i in range(4))
 IMAGE = "registry.example/dns@sha256:" + "d" * 64
-CONFIG = {"schema": "fugue.unselected-dns-roll/v1", "namespace": NS, "namespaceUID": NS_UID,
-          "clusterUID": CLUSTER_UID, "workload": DNS, "workloadUID": DS_UID, "generation": 4,
-          "image": IMAGE, "podUID": POD_UID}
+CONFIG = {"schema": "fugue.unselected-dns-roll/v1", "namespace": NS, "namespaceUID": NS_UID, "clusterUID": CLUSTER_UID, "workload": DNS, "workloadUID": DS_UID, "generation": 4, "image": IMAGE, "podUID": POD_UID}
 
 
 def inventory():
     labels = {"app": "dns", "slot": "standby"}
     container = {"name": "dns", "image": IMAGE, "ports": [{"containerPort": 53, "protocol": "UDP"}]}
     spec = {"containers": [container]}
-    ds = {"metadata": {"name": DNS, "namespace": NS, "uid": DS_UID, "generation": 4},
-          "status": {"observedGeneration": 4, "desiredNumberScheduled": 1, "numberReady": 1,
-                     "updatedNumberScheduled": 1},
-          "spec": {"selector": {"matchLabels": labels},
-                   "template": {"metadata": {"labels": dict(labels)}, "spec": deepcopy(spec)}}}
-    pod = {"metadata": {"name": DNS + "-test", "namespace": NS, "uid": POD_UID, "labels": dict(labels),
-                        "ownerReferences": [{"apiVersion": "apps/v1", "kind": "DaemonSet",
-                                             "name": DNS, "uid": DS_UID, "controller": True}]},
-           "spec": spec, "status": {"phase": "Running", "podIP": "192.0.2.8", "containerStatuses": [
-               {"name": "dns", "imageID": IMAGE, "ready": True, "containerID": "runtime://dns", "restartCount": 0}]}}
-    return (ds, [pod], [{"spec": {"selector": {"slot": "serving"}}}],
-            [{"addressType": "IPv4", "endpoints": [{"addresses": ["192.0.2.7"]}]},
-             {"addressType": "IPv4", "endpoints": None},
-             {"addressType": "FQDN", "endpoints": [{"addresses": ["dns.example.test"]}]}])
+    ds = {"metadata": {"name": DNS, "namespace": NS, "uid": DS_UID, "generation": 4}, "status": {"observedGeneration": 4, "desiredNumberScheduled": 1, "numberReady": 1, "updatedNumberScheduled": 1}, "spec": {"selector": {"matchLabels": labels}, "template": {"metadata": {"labels": dict(labels)}, "spec": deepcopy(spec)}}}
+    pod = {"metadata": {"name": DNS + "-test", "namespace": NS, "uid": POD_UID, "labels": dict(labels), "ownerReferences": [{"apiVersion": "apps/v1", "kind": "DaemonSet", "name": DNS, "uid": DS_UID, "controller": True}]},
+           "spec": spec, "status": {"phase": "Running", "podIP": "192.0.2.8", "containerStatuses": [{"name": "dns", "imageID": IMAGE, "ready": True, "containerID": "runtime://dns", "restartCount": 0}]}}
+    return (ds, [pod], [{"spec": {"selector": {"slot": "serving"}}}], [{"addressType": "IPv4", "endpoints": [{"addresses": ["192.0.2.7"]}]}, {"addressType": "IPv4", "endpoints": None}, {"addressType": "FQDN", "endpoints": [{"addresses": ["dns.example.test"]}]}])
 
 
 class UnselectedDNSRollTest(unittest.TestCase):
@@ -39,9 +27,7 @@ class UnselectedDNSRollTest(unittest.TestCase):
         ds, pods, services, slices = inventory()
         for spec in (ds["spec"]["template"]["spec"], pods[0]["spec"]):
             spec["containers"].append({"name": "diagnostic-renewer", "image": helper})
-        pods[0]["status"]["containerStatuses"].append(
-            {"name": "diagnostic-renewer", "imageID": helper, "ready": True, "containerID": "runtime://renewer",
-             "restartCount": 0})
+        pods[0]["status"]["containerStatuses"].append({"name": "diagnostic-renewer", "imageID": helper, "ready": True, "containerID": "runtime://renewer", "restartCount": 0})
         with self.assertRaisesRegex(ValueError, "exact running predecessor"):
             guard.verify(CONFIG, ds, pods, services, slices)
         configured = guard.load({**CONFIG, "diagnosticRenewerImage": helper})

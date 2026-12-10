@@ -13,15 +13,12 @@ class InspectionTests(unittest.TestCase):
         self.snap, self.full, self.lkg, ref = reference_tests.DNSTransportRollbackAuthorityTests().inputs()
         self.lkg["expires_at"]=(datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(hours=1)).isoformat()
         self.node={"metadata":{"name":"node-a","uid":str(UUID(int=9))}}
-        self.backends=[{"component":"dns-"+c, "service_account":"reader-"+c, "pod_uid":str(UUID(int=i)),
-                        "revision":c*40, "image":"registry.example.test/dns@sha256:"+c*64, "target_port":53}
+        self.backends=[{"component":"dns-"+c, "service_account":"reader-"+c, "pod_uid":str(UUID(int=i)), "revision":c*40, "image":"registry.example.test/dns@sha256:"+c*64, "target_port":53}
                        for i,c in enumerate(("a","b"),1)]
-        self.d={"schema":"fugue.dns.rollback-ledger-inspection/v1", "namespace":"test", "node":"node-a",
-                "node_uid":self.node["metadata"]["uid"],"api_address":"8.8.8.8","rollback":ref,"backends":self.backends}
+        self.d={"schema":"fugue.dns.rollback-ledger-inspection/v1", "namespace":"test", "node":"node-a", "node_uid":self.node["metadata"]["uid"],"api_address":"8.8.8.8","rollback":ref,"backends":self.backends}
 
     def run_inspection(self, *, cold="", replace="", bad_image=False):
-        meta = {b["component"]: {"name":b["component"],"uid":b["pod_uid"],"resourceVersion":"41",
-                                "annotations":{"fugue.pro/oci-revision":b["revision"]}} for b in self.backends}
+        meta = {b["component"]: {"name":b["component"],"uid":b["pod_uid"],"resourceVersion":"41", "annotations":{"fugue.pro/oci-revision":b["revision"]}} for b in self.backends}
         def read(*args):
             self.assertEqual(args[0],"get")
             if args[1:3]==("node","node-a"): return self.node
@@ -33,9 +30,7 @@ class InspectionTests(unittest.TestCase):
             name=selector["app.kubernetes.io/component"]
             b=next(x for x in self.backends if x["component"]==name)
             self.assertEqual((ns,node,port),("test","node-a",53))
-            return {"pod":{"metadata":meta[name],"spec":{"serviceAccountName":b["service_account"],
-                    "containers":[{"name":"dns","image":"wrong" if bad_image else b["image"]}]}},
-                    "snapshot":dict(self.snap,ready=(name!=cold))}
+            return {"pod":{"metadata":meta[name],"spec":{"serviceAccountName":b["service_account"], "containers":[{"name":"dns","image":"wrong" if bad_image else b["image"]}]}}, "snapshot":dict(self.snap,ready=(name!=cold))}
         def api(cfg,path):
             self.assertEqual(cfg["origin"],"https://api.example.test")
             if path=="/v1/admin/artifacts/parent/lkg": return {"lkg":self.lkg}

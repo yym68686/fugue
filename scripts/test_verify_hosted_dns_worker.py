@@ -16,10 +16,6 @@ class HostedDNSStandbyMetricsTest(unittest.TestCase):
         verify_standby_metrics(STANDBY.replace("1.000000", "1"))
 
     def test_refuses_wrong_owner_unavailable_storage_or_completed_work(self):
-        for metrics in (
-            STANDBY.replace('owner="api"', 'owner="worker"'),
-            STANDBY.replace("storage_available 1", "storage_available 0"),
-            STANDBY + "fugue_hosted_dns_last_completed_at_seconds 42.000000\n",
-        ):
+        for metrics in (STANDBY.replace('owner="api"', 'owner="worker"'), STANDBY.replace("storage_available 1", "storage_available 0"), STANDBY + "fugue_hosted_dns_last_completed_at_seconds 42.000000\n",):
             with self.subTest(metrics=metrics), self.assertRaises(ProvisionError):
                 verify_standby_metrics(metrics)

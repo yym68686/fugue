@@ -27,7 +27,7 @@ func TestLocalPathPersistentVolumeUsesDirectoryUsageWithoutCapacity(t *testing.T
 	usage, ok := overlay.apps[app.ID]
 	testkit.Require(t, ok, "expected app resource usage")
 	testkit.Requiref(t, !(usage.PersistentStorageUsedBytes == nil || *usage.PersistentStorageUsedBytes != directoryBytes), "expected directory usage %d, got %#v", directoryBytes, usage.PersistentStorageUsedBytes)
-	testkit.Requiref(t, usage.PersistentStorageCapacityBytes == nil, "expected unenforced local-path capacity to be omitted, got %d", *usage.PersistentStorageCapacityBytes)
+	testkit.Requiref(t, usage.PersistentStorageCapacityBytes == nil, "expected unenforced local-path capacity to be omitted, got %v", usage.PersistentStorageCapacityBytes)
 }
 
 func TestStrictPersistentVolumePoliciesSuppressUnclassifiedKubeletValues(t *testing.T) {

@@ -28,59 +28,16 @@ class RegistryFixture:
     def __init__(self):
         self.revision = FIXTURE_REVISION
         self.source_tag = "b" * 40
-        config_body = encoded(
-            {
-                "architecture": "amd64",
-                "config": {"Labels": {"org.opencontainers.image.revision": self.revision}},
-                "os": "linux",
-                "rootfs": {"diff_ids": [], "type": "layers"},
-            }
-        )
+        config_body = encoded({"architecture": "amd64", "config": {"Labels": {"org.opencontainers.image.revision": self.revision}}, "os": "linux", "rootfs": {"diff_ids": [], "type": "layers"}})
         layer_body = b"synthetic-layer-content"
         self.config_digest = digest(config_body)
         self.layer_digest = digest(layer_body)
-        manifest_body = encoded(
-            {
-                "config": {
-                    "digest": self.config_digest,
-                    "mediaType": "application/vnd.oci.image.config.v1+json",
-                    "size": len(config_body),
-                },
-                "layers": [
-                    {
-                        "digest": self.layer_digest,
-                        "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
-                        "size": len(layer_body),
-                    }
-                ],
-                "mediaType": "application/vnd.oci.image.manifest.v1+json",
-                "schemaVersion": 2,
-            }
-        )
+        manifest_body = encoded({"config": {"digest": self.config_digest, "mediaType": "application/vnd.oci.image.config.v1+json", "size": len(config_body)}, "layers": [{"digest": self.layer_digest, "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip", "size": len(layer_body)}], "mediaType": "application/vnd.oci.image.manifest.v1+json", "schemaVersion": 2})
         self.manifest_digest = digest(manifest_body)
-        index_body = encoded(
-            {
-                "manifests": [
-                    {
-                        "digest": self.manifest_digest,
-                        "mediaType": "application/vnd.oci.image.manifest.v1+json",
-                        "platform": {"architecture": "amd64", "os": "linux"},
-                        "size": len(manifest_body),
-                    }
-                ],
-                "mediaType": "application/vnd.oci.image.index.v1+json",
-                "schemaVersion": 2,
-            }
-        )
+        index_body = encoded({"manifests": [{"digest": self.manifest_digest, "mediaType": "application/vnd.oci.image.manifest.v1+json", "platform": {"architecture": "amd64", "os": "linux"}, "size": len(manifest_body)}], "mediaType": "application/vnd.oci.image.index.v1+json", "schemaVersion": 2})
         self.index_digest = digest(index_body)
-        self.manifests = {
-            self.index_digest: index_body,
-            self.manifest_digest: manifest_body,
-        }
-        self.blobs = {
-            self.config_digest: config_body,
-            self.layer_digest: layer_body,
-        }
+        self.manifests = {self.index_digest: index_body, self.manifest_digest: manifest_body}
+        self.blobs = {self.config_digest: config_body, self.layer_digest: layer_body}
         self.requests = []
         self.token_requests = 0
         self.deny_layer_get = False
@@ -132,10 +89,7 @@ def fixture_handler(fixture):
             self.send_response(401)
             self.send_header("Connection", "close")
             self.send_header("Content-Length", "0")
-            self.send_header(
-                "WWW-Authenticate",
-                f'Bearer realm="{realm}",service="fixture-registry",scope="repository:acme/image:pull"',
-            )
+            self.send_header("WWW-Authenticate", f'Bearer realm="{realm}",service="fixture-registry",scope="repository:acme/image:pull"')
             self.end_headers()
             return False
 
@@ -192,13 +146,7 @@ def fixture_handler(fixture):
                     content_range = f"bytes 0-0/{len(body)}"
                     if fixture.invalid_layer_content_range:
                         content_range = f"bytes 1-1/{len(body)}"
-                    self.send_bytes(
-                        206,
-                        body[:1],
-                        "application/octet-stream",
-                        requested_digest,
-                        {"Content-Range": content_range},
-                    )
+                    self.send_bytes(206, body[:1], "application/octet-stream", requested_digest, {"Content-Range": content_range})
                     return
                 self.send_bytes(200, body, "application/octet-stream", requested_digest)
                 return
@@ -244,17 +192,7 @@ def run_verifier(
             if source_tag
             else f"{host}:{port}/acme/image@{selected_digest}"
         )
-        command = [
-            "python3",
-            str(VERIFIER),
-            "--image",
-            image,
-            "--platform",
-            platform,
-            "--timeout-seconds",
-            "5",
-            "--insecure",
-        ]
+        command = ["python3", str(VERIFIER), "--image", image, "--platform", platform, "--timeout-seconds", "5", "--insecure"]
         if source_tag:
             command.append("--allow-missing-tag")
             if expected_revision is None:
@@ -264,23 +202,11 @@ def run_verifier(
         command.extend(extra_args or [])
         environment = os.environ.copy()
         if source_tag and authenticated:
-            environment.update(
-                {
-                    "FUGUE_REGISTRY_USERNAME": "fixture-user",
-                    "FUGUE_REGISTRY_PASSWORD": "fixture-password",
-                }
-            )
+            environment.update({"FUGUE_REGISTRY_USERNAME": "fixture-user", "FUGUE_REGISTRY_PASSWORD": "fixture-password"})
         else:
             environment.pop("FUGUE_REGISTRY_USERNAME", None)
             environment.pop("FUGUE_REGISTRY_PASSWORD", None)
-        return subprocess.run(
-            command,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=10,
-            env=environment,
-        )
+        return subprocess.run(command, check=False, capture_output=True, text=True, timeout=10, env=environment)
     finally:
         server.shutdown()
         server.server_close()
@@ -574,13 +500,7 @@ class RegistryImageVerificationTests(unittest.TestCase):
         self.assertIn("image config platform mismatch", result.stderr)
 
     def test_invalid_reference_fails_without_network(self):
-        result = subprocess.run(
-            ["python3", str(VERIFIER), "--image", "ghcr.io/acme/image:mutable"],
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
+        result = subprocess.run(["python3", str(VERIFIER), "--image", "ghcr.io/acme/image:mutable"], check=False, capture_output=True, text=True, timeout=5)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("registry/repository@sha256:digest", result.stderr)
 

@@ -15,9 +15,7 @@ from scripts.provision_observation_worker_database import ProvisionError, scram_
 
 class LocalPrimary(ExecutionProvision):
     def __init__(self, command, system_id, database):
-        super().__init__({"schema": SCHEMA, "role": ROLE, "secret": SECRET, "namespace": "test-system",
-                          "cluster": "test-db", "clusterUID": "00000000-1111-2222-3333-444444444444",
-                          "systemID": system_id, "database": database})
+        super().__init__({"schema": SCHEMA, "role": ROLE, "secret": SECRET, "namespace": "test-system", "cluster": "test-db", "clusterUID": "00000000-1111-2222-3333-444444444444", "systemID": system_id, "database": database})
         self.command = command
         self.uid = "11111111-2222-3333-4444-555555555555"
         self.password = "a" * 64
@@ -25,9 +23,7 @@ class LocalPrimary(ExecutionProvision):
     def get(self, kind, name):
         if (kind, name) != ("secret", SECRET):
             raise AssertionError("unexpected Kubernetes object")
-        return self.secret_body(self.password) | {"metadata": {
-            "uid": self.uid, "annotations": {self.binding_annotation: self.binding},
-        }}
+        return self.secret_body(self.password) | {"metadata": {"uid": self.uid, "annotations": {self.binding_annotation: self.binding}}}
 
     def find_primary(self):
         return "test-db-1", "22222222-3333-4444-5555-666666666666"
@@ -50,8 +46,7 @@ class BackupMaintenanceProvision(unittest.TestCase):
         self.assertIn(endpoint.hostname, ("127.0.0.1", "localhost"))
         self.assertEqual(endpoint.path, "/fugue_test_backup_maintenance")
         command = ["psql", dsn, "-XAtqw", "-v", "ON_ERROR_STOP=1"]
-        system_id = subprocess.check_output([*command, "-c", "SELECT system_identifier FROM pg_control_system()"],
-                                            text=True, timeout=10).strip()
+        system_id = subprocess.check_output([*command, "-c", "SELECT system_identifier FROM pg_control_system()"], text=True, timeout=10).strip()
         provision = LocalPrimary(command, system_id, endpoint.path[1:])
         sql = lambda body: provision.sql("test-db-1", body)
         sql("REVOKE CREATE ON SCHEMA public FROM PUBLIC;")
@@ -142,10 +137,6 @@ SELECT fugue_backup_execution.maintenance_save_v1('{scheduled_id}',
 COMMIT;
 """)
             self.assertEqual(output, "true\nt\nt")
-            self.assertTrue(retention_advanced(observe_maintenance(provision, primary),
-                                              timestamp(baseline["transferredAt"]), timestamp(baseline["observedAt"])))
+            self.assertTrue(retention_advanced(observe_maintenance(provision, primary), timestamp(baseline["transferredAt"]), timestamp(baseline["observedAt"])))
         finally:
-            sql(f"DELETE FROM public.fugue_storage_maintenance_jobs WHERE id='{scheduled_id}' "
-                f"OR id=(SELECT value FROM public.fugue_meta WHERE key='{handoff.PROBE}');"
-                f"DELETE FROM public.fugue_meta WHERE key IN ('{handoff.EXECUTION_OWNER}','{handoff.OWNER}','{handoff.PROBE}');"
-                f"DROP SCHEMA fugue_backup_execution CASCADE; DROP ROLE {ROLE};")
+            sql(f"DELETE FROM public.fugue_storage_maintenance_jobs WHERE id='{scheduled_id}' " f"OR id=(SELECT value FROM public.fugue_meta WHERE key='{handoff.PROBE}');" f"DELETE FROM public.fugue_meta WHERE key IN ('{handoff.EXECUTION_OWNER}','{handoff.OWNER}','{handoff.PROBE}');" f"DROP SCHEMA fugue_backup_execution CASCADE; DROP ROLE {ROLE};")

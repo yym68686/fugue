@@ -8,11 +8,9 @@ from urllib.parse import parse_qs, urlparse
 from scripts import verify_observation_worker_recovery as recovery
 
 
-WORKER = dict(deployment="observation", container="observation-worker",
-              image="registry.test/worker@sha256:" + "a" * 64, revision="b" * 40, replicas=1)
+WORKER = dict(deployment="observation", container="observation-worker", image="registry.test/worker@sha256:" + "a" * 64, revision="b" * 40, replicas=1)
 CUTOFF = "2026-11-28T11:12:28+00:00"
-BEFORE = dict(owner="worker", fence=True, transferAt="2026-11-26T10:00:00+00:00",
-              completedAt="2026-11-28T11:13:00+00:00", completedPasses=7)
+BEFORE = dict(owner="worker", fence=True, transferAt="2026-11-26T10:00:00+00:00", completedAt="2026-11-28T11:13:00+00:00", completedPasses=7)
 AFTER = dict(BEFORE, completedAt="2026-11-28T11:14:00+00:00", completedPasses=8)
 LIVE = ("deployment", 2, [("observation", "new-pod")])
 
@@ -26,19 +24,15 @@ class RecoveryTests(unittest.TestCase):
         self.live = methods.enter_context(patch.object(recovery, "verify_workload", return_value=LIVE))
         self.rollback = methods.enter_context(patch.object(recovery, "checked_rollback", return_value=("previous", "image")))
         self.policy = methods.enter_context(patch.object(recovery, "verify_policy", return_value=("policy", "revision")))
-        self.database = methods.enter_context(patch.object(
-            recovery, "observe_database", return_value={"owner": "worker", "watermark": CUTOFF}))
-        self.rollup = methods.enter_context(patch.object(
-            recovery, "verify_committed_progress", return_value={"podUID": "new-pod"}))
+        self.database = methods.enter_context(patch.object(recovery, "observe_database", return_value={"owner": "worker", "watermark": CUTOFF}))
+        self.rollup = methods.enter_context(patch.object(recovery, "verify_committed_progress", return_value={"podUID": "new-pod"}))
         self.samples = methods.enter_context(patch.object(recovery, "sample_progress"))
-        self.samples.side_effect = [{target: BEFORE for target in recovery_targets()},
-                                    {target: AFTER for target in recovery_targets()}]
+        self.samples.side_effect = [{target: BEFORE for target in recovery_targets()}, {target: AFTER for target in recovery_targets()}]
         self.evidence = methods.enter_context(patch.object(recovery, "evidence_progress", side_effect=[BEFORE, AFTER]))
         self.collector = methods.enter_context(patch.object(recovery, "verify_collector"))
 
     def verify(self):
-        return recovery.verify_recovery(self.provision, WORKER, datetime.fromisoformat(CUTOFF), {}, {},
-                                        retention_wait_seconds=0)
+        return recovery.verify_recovery(self.provision, WORKER, datetime.fromisoformat(CUTOFF), {}, {}, retention_wait_seconds=0)
 
     def test_requires_fresh_progress_and_receipts(self):
         result = self.verify()
@@ -68,8 +62,7 @@ class RecoveryTests(unittest.TestCase):
 
     def test_rejects_convergence_start_earlier_than_the_pinned_cutoff(self):
         with self.assertRaisesRegex(ValueError, "version cutoff"):
-            recovery.parse_request({"worker": WORKER, "notBefore": CUTOFF,
-                                    "convergenceFrom": "2026-11-28T11:12:27+00:00", "convergenceSegment": 1})
+            recovery.parse_request({"worker": WORKER, "notBefore": CUTOFF, "convergenceFrom": "2026-11-28T11:12:27+00:00", "convergenceSegment": 1})
 
     def test_requires_explicit_valid_segment(self):
         base = {"worker": WORKER, "notBefore": CUTOFF, "convergenceFrom": CUTOFF}
@@ -100,9 +93,7 @@ class ConvergenceTests(unittest.TestCase):
             points = [[timestamp, "1"] for timestamp in range(first, last + step, step)]
             if self.skip_second:
                 points[1][1] = "0"
-            return json.dumps({"status": "success", "data": {"resultType": "matrix", "result": [
-                {"metric": {"pod": self.result_pod}, "values": points},
-            ]}})
+            return json.dumps({"status": "success", "data": {"resultType": "matrix", "result": [{"metric": {"pod": self.result_pod}, "values": points}]}})
 
         self.provision.kube.side_effect = metrics
         collectors = patch.object(recovery, "ready_collector_paths", return_value=["/metrics"])
@@ -110,8 +101,7 @@ class ConvergenceTests(unittest.TestCase):
         collectors.start()
 
     def observe(self, now=None, segment=1):
-        return recovery.verify_convergence(self.provision, {}, "observation-verified", self.start,
-                                           segment, self.end if now is None else now)
+        return recovery.verify_convergence(self.provision, {}, "observation-verified", self.start, segment, self.end if now is None else now)
 
     def test_requires_all_minute_samples_on_every_signal(self):
         receipt = self.observe()
@@ -135,10 +125,8 @@ class ConvergenceTests(unittest.TestCase):
         self.provision.kube.assert_not_called()
 
     def full_receipt(self, segment, uid="pod-uid"):
-        history = dict(self.observe(segment=segment), deploymentUID="deployment-uid", generation=2,
-                       pod="observation-verified", podUID=uid)
-        return {"worker": WORKER, "convergence": history, "rollup": {"after": {"podUID": uid}},
-                "rollback": {"revision": "previous", "image": "image"}, "ownershipChanged": False}
+        history = dict(self.observe(segment=segment), deploymentUID="deployment-uid", generation=2, pod="observation-verified", podUID=uid)
+        return {"worker": WORKER, "convergence": history, "rollup": {"after": {"podUID": uid}}, "rollback": {"revision": "previous", "image": "image"}, "ownershipChanged": False}
 
     def test_combines_two_retention_safe_queries_without_double_counting(self):
         first = self.full_receipt(1)

@@ -14,9 +14,7 @@ class DatabaseImportCleanupContinuityTest(unittest.TestCase):
         self.candidate = {"revision": "b" * 40, "image": "ghcr.io/example/api@sha256:" + "2" * 64}
         self.active = {"owner": "worker", "fenced": True, "transferUnix": 100}
         self.handoff = {"writerTransferred": True, "transferUnix": 100, "worker": {}, "lastQueuePoll": 103}
-        self.before = {"primary": list(self.primary), "apiDeploymentUID": "api-deployment", "apiGeneration": 10,
-                       "apiPods": [["old-1", "old-uid-1"], ["old-2", "old-uid-2"]],
-                       "workerPodUID": "worker-uid", "workerRollback": {"revision": "c" * 40}, "lastQueuePoll": 110}
+        self.before = {"primary": list(self.primary), "apiDeploymentUID": "api-deployment", "apiGeneration": 10, "apiPods": [["old-1", "old-uid-1"], ["old-2", "old-uid-2"]], "workerPodUID": "worker-uid", "workerRollback": {"revision": "c" * 40}, "lastQueuePoll": 110}
         self.poll = {"workerPodUID": "worker-uid", "workerRollback": self.before["workerRollback"], "lastQueuePoll": 120}
         self.serving = ("api-deployment", 11, [("new-1", "new-uid-1"), ("new-2", "new-uid-2")])
 

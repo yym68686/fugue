@@ -35,10 +35,7 @@ class ExecTransportTests(unittest.TestCase):
         self.timeout = subprocess.TimeoutExpired(["kubectl"], 16)
 
     def pod(self, name, restart=0):
-        return {"metadata": {"uid": name, "name": name}, "status": {
-            "podIP": "192.0.2.1", "containerStatuses": [{"name": "edge-front", "containerID": name,
-                "imageID": "example/front@sha256:test", "restartCount": restart,
-                "state": {"running": {"startedAt": "2026-01-01T00:00:00Z"}}}]}}
+        return {"metadata": {"uid": name, "name": name}, "status": {"podIP": "192.0.2.1", "containerStatuses": [{"name": "edge-front", "containerID": name, "imageID": "example/front@sha256:test", "restartCount": restart, "state": {"running": {"startedAt": "2026-01-01T00:00:00Z"}}}]}}
 
     def test_retries_transport_and_rechecks_snapshot(self):
         with patch.object(guard, "snapshot", return_value=(self.old, self.serving)) as snapshot, \
@@ -50,8 +47,7 @@ class ExecTransportTests(unittest.TestCase):
 
     def test_rejects_process_changes_before_retry_or_after_success(self):
         for effect, calls in ((self.timeout, 1), (Mock(returncode=0, stdout=self.tcp), 1)):
-            with self.subTest(result=effect), patch.object(guard, "snapshot", side_effect=[
-                    (self.old, self.serving), (self.pod("standby", 1), self.serving)]), \
+            with self.subTest(result=effect), patch.object(guard, "snapshot", side_effect=[(self.old, self.serving), (self.pod("standby", 1), self.serving)]), \
                     patch.object(guard.subprocess, "run", side_effect=[effect]) as run:
                 with self.assertRaisesRegex(ValueError, "Front process"):
                     guard.observe(self.config, object())
@@ -79,24 +75,16 @@ class PinnedTransportTests(unittest.TestCase):
 
         # Public IP syntax is separately checked; this fixture tests only the
         # transport selection/digest and authorization boundaries.
-        self.config = {"schema": guard.PINNED_TRANSPORT, "namespace": "test", "group": "test-group",
-                       "node": "test-node", "address": "192.0.2.1", "daemonSet": "standby",
-                       "daemonSetUID": uid(1), "daemonSetGeneration": 5, "oldUID": uid(2), "frontUID": uid(3),
-                       "maxSessions": 0, "probeFollowsServing": False}
+        self.config = {"schema": guard.PINNED_TRANSPORT, "namespace": "test", "group": "test-group", "node": "test-node", "address": "192.0.2.1", "daemonSet": "standby", "daemonSetUID": uid(1), "daemonSetGeneration": 5, "oldUID": uid(2), "frontUID": uid(3), "maxSessions": 0, "probeFollowsServing": False}
         self.services = {}
         kube = guard.transport.kube
         stage = guard.transport.stage
         for i, key in enumerate(("serving", "probe"), 4):
             probe = key == "probe"
-            spec = {"selector": {"slot": "active"}, "externalIPs": [self.config["address"]],
-                    "ports": [{"name": key, "protocol": "TCP", "port": 15443 if probe else 443,
-                               "targetPort": 443}], "type": "ClusterIP", "externalTrafficPolicy": "Local"}
+            spec = {"selector": {"slot": "active"}, "externalIPs": [self.config["address"]], "ports": [{"name": key, "protocol": "TCP", "port": 15443 if probe else 443, "targetPort": 443}], "type": "ClusterIP", "externalTrafficPolicy": "Local"}
             digest = kube.digest(kube.service_projection(spec, probe=probe))
             self.config[key] = {"name": key, "uid": uid(i), "generation": 1, "digest": digest}
-            self.services[key] = {"metadata": {"namespace": "test", "name": key, "uid": uid(i),
-                                               "labels": {"app.kubernetes.io/managed-by": kube.MANAGER if probe else stage.MANAGER},
-                                               "annotations": {kube.GENERATION: "1", kube.DIGEST: digest}},
-                                  "spec": spec}
+            self.services[key] = {"metadata": {"namespace": "test", "name": key, "uid": uid(i), "labels": {"app.kubernetes.io/managed-by": kube.MANAGER if probe else stage.MANAGER}, "annotations": {kube.GENERATION: "1", kube.DIGEST: digest}}, "spec": spec}
         self.services["serving"]["metadata"]["annotations"]["transport.fugue.dev/phase"] = "serving"
         self.active = {"metadata": {"uid": self.config["frontUID"]}}
         self.old = {"metadata": {"labels": {"slot": "standby"}}, "status": {"podIP": "192.0.2.2"}}
@@ -104,8 +92,7 @@ class PinnedTransportTests(unittest.TestCase):
     def test_pins_legacy_probe_without_relaxing_selector_or_endpoint_rules(self):
         c = guard.transport.Cluster(self.config)
         c.get = Mock(side_effect=lambda _, name: self.services[name])
-        c.list = Mock(side_effect=lambda resource, *_: {"pods": [self.active],
-                      "services": list(self.services.values()), "endpointslices": []}[resource])
+        c.list = Mock(side_effect=lambda resource, *_: {"pods": [self.active], "services": list(self.services.values()), "endpointslices": []}[resource])
         with patch.object(guard.transport.stage, "selected_endpoint_witness") as endpoints:
             self.assertEqual(guard.pinned_ingress(c, {"slot": "standby"}, self.old), self.active)
             self.assertEqual(endpoints.call_count, 2)

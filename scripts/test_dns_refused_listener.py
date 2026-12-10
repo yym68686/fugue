@@ -16,17 +16,13 @@ from scripts import test_dns_transport_failed_predecessor as staged
 
 def uid(i): return str(UUID(int=i))
 def sites():
-    return {"control":"1.1.1.1","sources":[{"pod":"pod-"+v,"pod_uid":uid(i+10),"node":"node-"+v,
-            "node_uid":uid(i+20),"ip":ip,"country":v,"container":"probe",
-            "image":"registry.example/probe@sha256:"+"1"*64} for i,(ip,v) in enumerate((("8.8.8.8","us"),("9.9.9.9","de")))]}
+    return {"control":"1.1.1.1","sources":[{"pod":"pod-"+v,"pod_uid":uid(i+10),"node":"node-"+v, "node_uid":uid(i+20),"ip":ip,"country":v,"container":"probe", "image":"registry.example/probe@sha256:"+"1"*64} for i,(ip,v) in enumerate((("8.8.8.8","us"),("9.9.9.9","de")))]}
 
 class RefusedTests(unittest.TestCase):
     def test_pair_rejects_single_receipt_and_keeps_role_without_private_input(self):
         from scripts import recover_dns_transport as recovery
         data = {"candidate":{"snapshot":{"ready":True}},"fallback":{"snapshot":{"ready":False},"signing_key":"private-value"}}
-        for result, category, role in (
-            (subprocess.CompletedProcess([],0,'{"verified":true}',""),"verifier_failed",None),
-            (subprocess.CompletedProcess([],1,"","fallback: DNS observation lacks complete record readiness"),"record_readiness","fallback")):
+        for result, category, role in ((subprocess.CompletedProcess([],0,'{"verified":true}',""),"verifier_failed",None), (subprocess.CompletedProcess([],1,"","fallback: DNS observation lacks complete record readiness"),"record_readiness","fallback")):
             with patch.object(recovery.subprocess,"run",return_value=result), self.assertRaises(recovery.DNSObservationRejected) as raised:
                 recovery.verify_observation_input(data,"/test/verifier",["--verify-serving-pair"],'{"verified_serving_pair":true}')
             self.assertEqual(raised.exception.category,category)
@@ -81,8 +77,7 @@ class RefusedTests(unittest.TestCase):
         raw=q[:2]+struct.pack("!5H",0x8400,1,1,0,0)+q[12:]+b"\xc0\x0c"+struct.pack("!HHIH",1,1,30,4)+b"\x08\x08\x08\x08"
         wire.positive(raw,q,False)
         wire.positive(struct.pack("!H",len(raw))+raw,q,True)
-        for bad in (raw[:-1],raw[:2]+b"\x80\x00"+raw[4:],b"XX"+raw[2:],raw[:2]+b"\x84\x02"+raw[4:],
-                    raw[:len(q)+2]+b"\x00\x1c"+raw[len(q)+4:],raw[:-4]+b"\x7f\0\0\1"):
+        for bad in (raw[:-1],raw[:2]+b"\x80\x00"+raw[4:],b"XX"+raw[2:],raw[:2]+b"\x84\x02"+raw[4:], raw[:len(q)+2]+b"\x00\x1c"+raw[len(q)+4:],raw[:-4]+b"\x7f\0\0\1"):
             with self.assertRaises(ValueError): wire.positive(bad,q,False)
 
     def test_only_explicit_refusal_works_never_timeout_or_exec_error(self):
@@ -106,11 +101,9 @@ class RefusedTests(unittest.TestCase):
         rows=[{"pod_uid":s["pod_uid"],"country":s["country"],"server":ip,"transport":kind,"outcome":r}
               for s in spec["sources"] for ip,r in ((t["address"],"connection_refused"),(spec["control"],"authoritative_positive"))
               for kind in ("tcp","udp")]
-        receipt={"schema":"fugue.dns.explicit-refusal/v1","query":failure["query"],"authorizes_traffic":False,"challenge":"0"*32,
-                 "finished_at":now.isoformat(),"started_at":now.isoformat(),"topology":t,"public_topology":t,"samples":rows}
+        receipt={"schema":"fugue.dns.explicit-refusal/v1","query":failure["query"],"authorizes_traffic":False,"challenge":"0"*32, "finished_at":now.isoformat(),"started_at":now.isoformat(),"topology":t,"public_topology":t,"samples":rows}
         listener.validate(receipt,stage,svc,witness,now)
-        for changes in ({"started_at":(now-dt.timedelta(seconds=61)).isoformat()},{"samples":rows[:-1]},{"samples":rows[:-1]+[rows[0]]},
-                        {"challenge":""},{"authorizes_traffic":True},{"topology":dict(t,selector={"app":"different"})}):
+        for changes in ({"started_at":(now-dt.timedelta(seconds=61)).isoformat()},{"samples":rows[:-1]},{"samples":rows[:-1]+[rows[0]]}, {"challenge":""},{"authorizes_traffic":True},{"topology":dict(t,selector={"app":"different"})}):
             with self.assertRaises(ValueError): listener.validate(dict(receipt,**changes),stage,svc,witness,now)
 
     def test_node_status_revision_requires_a_completely_new_two_site_sample(self):
@@ -120,11 +113,9 @@ class RefusedTests(unittest.TestCase):
             n=t["node"]
             return dict(t,node=(n[0],n[1],str(int(n[2])+1)))
         updated=advanced(t)
-        policy={"servers":[d["address"],"1.1.1.1"],"queries":[{"hostname":"example.test","type":"A",
-                "answer_source":"verified_serving_policy","minimum_answers":1}]}
+        policy={"servers":[d["address"],"1.1.1.1"],"queries":[{"hostname":"example.test","type":"A", "answer_source":"verified_serving_policy","minimum_answers":1}]}
         stage={"address":d["address"],"failed_predecessor":{"refused_listener":sites(),"query":{"hostname":"example.test","type":"A"}}}
-        for snapshots,ok,nprobes in (([t,updated,updated,updated],True,2),([t,updated,updated,advanced(updated)],False,2),
-                                     ([t,dict(updated,slice=("other",uid(31),"12"))],False,1)):
+        for snapshots,ok,nprobes in (([t,updated,updated,updated],True,2),([t,updated,updated,advanced(updated)],False,2), ([t,dict(updated,slice=("other",uid(31),"12"))],False,1)):
             with self.subTest(ok=ok,n=nprobes),patch.object(listener.transport,"read_json",return_value=svc), \
                     patch.object(listener.transport,"read_observation_declaration",return_value=policy), \
                     patch.object(listener,"empty",side_effect=[(x,None) for x in snapshots]), \
@@ -142,17 +133,13 @@ class RefusedTests(unittest.TestCase):
         svc,slices,pods,node,d=fixture()
         t=listener.explicit_unready_snapshot(svc,slices,pods,node,d)
         n=t["node"]
-        before={"assignment":"signed","node_uid":n[1],"candidate_uid":"candidate","failed_predecessor":
-                {"assignment":"old","empty_topology":t}}
+        before={"assignment":"signed","node_uid":n[1],"candidate_uid":"candidate","failed_predecessor": {"assignment":"old","empty_topology":t}}
         def changed(topology):
             return dict(before,failed_predecessor=dict(before["failed_predecessor"],empty_topology=topology))
         updated=dict(t,node=(n[0],n[1],str(int(n[2])+1)))
         fresh=changed(updated)
         self.assertTrue(listener.same_plan_after_node_update(before,fresh))
-        for invalid in (dict(fresh,assignment="changed"),dict(fresh,candidate_uid="changed"),
-                        changed(dict(updated,service=("new",uid(39),"100"))),changed(dict(updated,port=8053)),
-                        changed(dict(updated,pod=("new",uid(38),"13"))),changed(dict(updated,node=(n[0],uid(18),"100"))),
-                        changed(dict(updated,node=(n[0],n[1],"0")))):
+        for invalid in (dict(fresh,assignment="changed"),dict(fresh,candidate_uid="changed"), changed(dict(updated,service=("new",uid(39),"100"))),changed(dict(updated,port=8053)), changed(dict(updated,pod=("new",uid(38),"13"))),changed(dict(updated,node=(n[0],uid(18),"100"))), changed(dict(updated,node=(n[0],n[1],"0")))):
             self.assertFalse(listener.same_plan_after_node_update(before,invalid))
         tr=preview.transport
         with patch.object(tr,"handoff_witness",return_value=fresh):
@@ -207,8 +194,7 @@ class RefusedTests(unittest.TestCase):
             fx=staged.FailedPredecessorTests();fx.setUp()
             fx.failure["refused_listener"]=sites()
             fresh=dict(fx.witness,failed_predecessor=dict(fx.witness["failed_predecessor"],empty_topology=new))
-            obs=[{"challenge":"1"*32,"topology":old},{"challenge":("1" if scenario=="replayed" else "2")*32,
-                "topology":old if scenario=="changed_again" else new}]
+            obs=[{"challenge":"1"*32,"topology":old},{"challenge":("1" if scenario=="replayed" else "2")*32, "topology":old if scenario=="changed_again" else new}]
             def validate(report,stage,current,witness,now):
                 if report["topology"]!=witness["failed_predecessor"]["empty_topology"]:raise ValueError("unbound")
             def stage_check(config,stage,witness,port):
@@ -218,8 +204,7 @@ class RefusedTests(unittest.TestCase):
                     patch.object(listener.transport,"kubectl") as write,patch.object(listener.transport,"revalidate_handoff_witness",return_value=fresh), \
                     patch.object(wire,"observe",side_effect=obs) as observe:
                 report={"applied":[]}
-                apply=lambda:listener.transport.apply_transport_steps(fx.config,fx.operations[:1],report,
-                    lambda:None,stage_check,fallback,lambda *a:observe())
+                apply=lambda:listener.transport.apply_transport_steps(fx.config,fx.operations[:1],report, lambda:None,stage_check,fallback,lambda *a:observe())
                 if scenario=="stable_retry":
                     apply()
                     self.assertEqual([r["challenge"] for r in report["predecessor_verifications"]],["2"*32])

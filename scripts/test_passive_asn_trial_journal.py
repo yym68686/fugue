@@ -39,21 +39,14 @@ class JournalTest(unittest.TestCase):
         if args[0] == "patch":
             self.assertEqual(args[:5], ("patch", "configmap", journal.NAME, "--type=json", "-p"))
             self.assertEqual(args[6:], ("-o", "json"))
-            self.assertEqual(data, [
-                {"op": "test", "path": "/metadata/uid", "value": uid(3)},
-                {"op": "test", "path": "/metadata/resourceVersion", "value": "9"},
-                {"op": "test", "path": journal.STATE_PATH, "value": "open"},
-                {"op": "replace", "path": journal.STATE_PATH, "value": "closed"},
-            ])
+            self.assertEqual(data, [{"op": "test", "path": "/metadata/uid", "value": uid(3)}, {"op": "test", "path": "/metadata/resourceVersion", "value": "9"}, {"op": "test", "path": journal.STATE_PATH, "value": "open"}, {"op": "replace", "path": journal.STATE_PATH, "value": "closed"}])
             self.live["metadata"]["annotations"][journal.STATE] = "closed"
             self.live["metadata"]["resourceVersion"] = "10"
             if self.lose_close:
                 raise ProvisionError("lost CAS response")
             return json.dumps(self.live)
-        self.assertEqual(args, ("delete", "--raw",
-                                "/api/v1/namespaces/trial-system/configmaps/" + journal.NAME, "-f", "-"))
-        self.assertEqual(data, {"apiVersion": "v1", "kind": "DeleteOptions",
-                                "preconditions": {"uid": uid(3), "resourceVersion": "10"}})
+        self.assertEqual(args, ("delete", "--raw", "/api/v1/namespaces/trial-system/configmaps/" + journal.NAME, "-f", "-"))
+        self.assertEqual(data, {"apiVersion": "v1", "kind": "DeleteOptions", "preconditions": {"uid": uid(3), "resourceVersion": "10"}})
         self.live = None
 
     def test_singleton_create_and_exact_cas_clear(self):

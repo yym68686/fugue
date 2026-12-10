@@ -20,12 +20,7 @@ class RetirementTests(unittest.TestCase):
     def workload(self):
         config = self.config()
         return {'metadata': {'uid': config['workload_uid'], 'resourceVersion': '10', 'annotations': {'unrelated': 'keep'}},
-                'spec': {'updateStrategy': {'type': 'RollingUpdate'}, 'template': {'spec': {
-                    'volumes': [{'name': 'cache', 'hostPath': {'path': '/state/retained'}}],
-                    'containers': [{'name': 'dns', 'image': config['image'], 'ports': [
-                        {'containerPort': 7834, 'protocol': 'TCP'},
-                        {'containerPort': 53, 'hostPort': 53, 'hostIP': '8.8.8.8', 'protocol': 'UDP'},
-                        {'containerPort': 53, 'hostPort': 53, 'hostIP': '8.8.8.8', 'protocol': 'TCP'}]}]}}}}
+                'spec': {'updateStrategy': {'type': 'RollingUpdate'}, 'template': {'spec': {'volumes': [{'name': 'cache', 'hostPath': {'path': '/state/retained'}}], 'containers': [{'name': 'dns', 'image': config['image'], 'ports': [{'containerPort': 7834, 'protocol': 'TCP'}, {'containerPort': 53, 'hostPort': 53, 'hostIP': '8.8.8.8', 'protocol': 'UDP'}, {'containerPort': 53, 'hostPort': 53, 'hostIP': '8.8.8.8', 'protocol': 'TCP'}]}]}}}}
 
     def test_retirement_only_releases_dns_ports_with_exact_workload_cas(self):
         config, workload = self.config(), self.workload()
@@ -33,9 +28,7 @@ class RetirementTests(unittest.TestCase):
         before = copy.deepcopy(workload)
         operations = retirement.port_patch(workload, config)
         self.assertEqual(workload, before)
-        self.assertEqual(operations[:3], [{'op': 'test', 'path': '/metadata/uid', 'value': config['workload_uid']},
-                                          {'op': 'test', 'path': '/metadata/resourceVersion', 'value': '10'},
-                                          {'op': 'test', 'path': '/spec', 'value': workload['spec']}])
+        self.assertEqual(operations[:3], [{'op': 'test', 'path': '/metadata/uid', 'value': config['workload_uid']}, {'op': 'test', 'path': '/metadata/resourceVersion', 'value': '10'}, {'op': 'test', 'path': '/spec', 'value': workload['spec']}])
         self.assertEqual({entry['path'] for entry in operations[3:]}, {'/metadata/annotations', '/spec/template/spec/containers/0/ports'})
         self.assertEqual(operations[3]['value']['unrelated'], 'keep')
         self.assertEqual(operations[4]['value'], [{'containerPort': 7834, 'protocol': 'TCP'}, {'containerPort': 53, 'protocol': 'UDP'}, {'containerPort': 53, 'protocol': 'TCP'}])

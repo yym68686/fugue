@@ -80,8 +80,7 @@ class InternalFrontStageTests(unittest.TestCase):
         declaration = config()["services"][0]
         candidate = {"metadata": {"uid": "pod-one", "name": "candidate"}, "status": {"podIP": "10.0.0.2"}}
         owner = {"ownerReferences": [{"kind": "Service", "uid": "service-one", "controller": True}]}
-        endpoint = {"nodeName": "node-a", "addresses": ["10.0.0.2"], "conditions": {"ready": True},
-                    "targetRef": {"kind": "Pod", "uid": "pod-one", "name": "candidate", "namespace": "test-system"}}
+        endpoint = {"nodeName": "node-a", "addresses": ["10.0.0.2"], "conditions": {"ready": True}, "targetRef": {"kind": "Pod", "uid": "pod-one", "name": "candidate", "namespace": "test-system"}}
         port = {"name": "https-probe", "protocol": "TCP", "port": 443}
         for ports in [[port], [dict(port, port=15443)], [dict(port, name="https")], [port, port]]:
             slices = {"items": [{"metadata": owner, "ports": ports, "endpoints": [endpoint]}]}

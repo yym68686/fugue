@@ -15,12 +15,9 @@ class TLSIssuerContinuityTest(unittest.TestCase):
         self.worker = {"revision": "worker"}
         self.rollback = {"revision": "rollback"}
         self.persisted = {"owner": "worker", "fenced": True, "transferUnix": 100, "policyGeneration": 4}
-        self.handoff = {**self.persisted, "writerTransferred": True, "activePassObserved": True,
-                        "worker": self.worker, "workerRollback": self.rollback}
+        self.handoff = {**self.persisted, "writerTransferred": True, "activePassObserved": True, "worker": self.worker, "workerRollback": self.rollback}
         self.declaration = {"workerRevision": "worker", "rollbackRevision": "rollback", "apiFloor": "floor"}
-        self.before = {"primary": list(self.primary), "apiDeploymentUID": "api-uid", "apiGeneration": 3,
-                       "apiPods": [["previous-one", "old-1"], ["previous-two", "old-2"]],
-                       "pods": [["issuer", "issuer-uid"]], "lastActivePass": 120}
+        self.before = {"primary": list(self.primary), "apiDeploymentUID": "api-uid", "apiGeneration": 3, "apiPods": [["previous-one", "old-1"], ["previous-two", "old-2"]], "pods": [["issuer", "issuer-uid"]], "lastActivePass": 120}
         self.active = {**self.persisted, "pods": [("issuer", "issuer-uid")], "lastActivePass": 160}
         self.serving = ("api-uid", 4, [("forward-one", "new-1"), ("forward-two", "new-2")])
 

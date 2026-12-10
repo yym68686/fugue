@@ -13,12 +13,9 @@ from scripts import verify_storage_audit_activation as activation
 class StorageAuditActivationAdmissionTest(unittest.TestCase):
     def declaration(self):
         raw = {"schema": activation.SCHEMA, "policyDigest": "e" * 64}
-        for name, (deployment, container, replicas), live, previous in (
-            ("api", activation.API, "a", "b"), ("worker", activation.WORKER, "c", "d"),
-        ):
+        for name, (deployment, container, replicas), live, previous in (("api", activation.API, "a", "b"), ("worker", activation.WORKER, "c", "d"),):
             repo = f"registry.example/platform/{container}@sha256:"
-            raw[name] = {"deployment": deployment, "container": container, "replicas": replicas,
-                         "revision": live * 40, "image": repo + live * 64}
+            raw[name] = {"deployment": deployment, "container": container, "replicas": replicas, "revision": live * 40, "image": repo + live * 64}
             raw[name + "Rollback"] = {"revision": previous * 40, "image": repo + previous * 64}
         return raw
 
@@ -26,12 +23,7 @@ class StorageAuditActivationAdmissionTest(unittest.TestCase):
         raw = self.declaration()
         self.assertEqual(activation.parse_declaration(raw), raw)
         self.assertEqual(activation.declaration_digest(raw), activation.declaration_digest(dict(reversed(list(raw.items())))))
-        for key, field, wrong in (
-            ("api", "replicas", 1), ("worker", "deployment", "shared-worker"),
-            ("apiRollback", "revision", raw["api"]["revision"]),
-            ("workerRollback", "image", raw["worker"]["image"]),
-            ("workerRollback", "image", "registry.example/another@sha256:" + "f" * 64),
-        ):
+        for key, field, wrong in (("api", "replicas", 1), ("worker", "deployment", "shared-worker"), ("apiRollback", "revision", raw["api"]["revision"]), ("workerRollback", "image", raw["worker"]["image"]), ("workerRollback", "image", "registry.example/another@sha256:" + "f" * 64),):
             bad = copy.deepcopy(raw)
             bad[key][field] = wrong
             with self.subTest(key=key, field=field), self.assertRaises(ProvisionError):
@@ -73,10 +65,7 @@ class StorageAuditActivationAdmissionTest(unittest.TestCase):
     def test_worker_only_accepts_its_required_secret_without_kubernetes_token(self):
         worker = self.declaration()["worker"]
         ref = {"name": "audit-secret", "key": "database-url"}
-        template = {"spec": {"automountServiceAccountToken": False,
-            "containers": [{"name": worker["container"], "env": [
-                {"name": "FUGUE_STORAGE_AUDIT_DATABASE_URL", "valueFrom": {"secretKeyRef": ref}},
-            ]}]}}
+        template = {"spec": {"automountServiceAccountToken": False, "containers": [{"name": worker["container"], "env": [{"name": "FUGUE_STORAGE_AUDIT_DATABASE_URL", "valueFrom": {"secretKeyRef": ref}}]}]}}
         activation.verify_worker_template(template, worker, "audit-secret")
         with self.assertRaisesRegex(ProvisionError, "restricted database identity"):
             activation.verify_worker_template(template, worker, "other-secret")
@@ -89,8 +78,7 @@ class StorageAuditActivationAdmissionTest(unittest.TestCase):
             activation.verify_worker_template(template, worker, "audit-secret")
 
     def test_commit_must_be_after_ownership_and_have_current_policy(self):
-        state = {"failed": False, "completedPasses": 1, "policyDigest": "e" * 64, "samplePolicyDigest": "e" * 64,
-                 "sampleAt": "2026-11-28T04:30:00+08:00", "activatedAt": "2026-11-27T20:29:59+00:00"}
+        state = {"failed": False, "completedPasses": 1, "policyDigest": "e" * 64, "samplePolicyDigest": "e" * 64, "sampleAt": "2026-11-28T04:30:00+08:00", "activatedAt": "2026-11-27T20:29:59+00:00"}
         self.assertTrue(activation.has_committed_sample(state))
         self.assertFalse(activation.has_committed_sample({**state, "samplePolicyDigest": "f" * 64}))
         self.assertFalse(activation.has_committed_sample({**state, "failed": True}))
@@ -127,11 +115,7 @@ class StorageAuditActivationAdmissionTest(unittest.TestCase):
         result = activation.preflight(*args)
         self.assertEqual(result["workerPod"], pod)
         self.assertNotIn("never-printed", str(result))
-        for dependency, first, second in (
-            (provision.find_primary, ("primary", "uid-one"), ("primary", "uid-two")),
-            (provision.credential, ("secret-uid", "omitted"), ("new-secret-uid", "omitted")),
-            (executors, identity, {**identity, "worker": ("worker-uid", 4, [pod])}),
-        ):
+        for dependency, first, second in ((provision.find_primary, ("primary", "uid-one"), ("primary", "uid-two")), (provision.credential, ("secret-uid", "omitted"), ("new-secret-uid", "omitted")), (executors, identity, {**identity, "worker": ("worker-uid", 4, [pod])}),):
             dependency.side_effect = [first, second]
             with self.subTest(dependency=dependency), self.assertRaisesRegex(ProvisionError, "identity changed"):
                 activation.preflight(*args)
@@ -148,8 +132,7 @@ class StorageAuditActivationAdmissionTest(unittest.TestCase):
         provision = Mock(config={"secret": "audit-secret"}, policy_digest=raw["policyDigest"])
         provision.find_primary.return_value = ("primary", "primary-uid")
         provision.credential.return_value = ("secret-uid", "omitted")
-        preflight.return_value = {"primary": "primary", "primaryUid": "primary-uid", "secretUid": "secret-uid",
-                                  "declarationSha256": activation.declaration_digest(raw)}
+        preflight.return_value = {"primary": "primary", "primaryUid": "primary-uid", "secretUid": "secret-uid", "declarationSha256": activation.declaration_digest(raw)}
         provision.sql.side_effect = ["1\napi", ProvisionError("response lost"), "1\nworker"]
         args = (provision, raw, {}, {}, "a" * 40, "c" * 40)
         with self.assertRaisesRegex(ProvisionError, "response lost"):

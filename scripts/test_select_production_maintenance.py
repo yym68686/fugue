@@ -12,8 +12,7 @@ from scripts.test_recover_longhorn_snapshot import approval, config
 
 
 class SelectionTests(unittest.TestCase):
-    outputs = [*plan.DECLARATIONS, *plan.RUNNER_JOB_INPUTS, 'cleanup_observer', 'cleanup_executor',
-               'cnpg_retention', 'local_node_resources', 'platform_wildcard']
+    outputs = [*plan.DECLARATIONS, *plan.RUNNER_JOB_INPUTS, 'cleanup_observer', 'cleanup_executor', 'cnpg_retention', 'local_node_resources', 'platform_wildcard']
 
     def setUp(self):
         self.repo = tempfile.TemporaryDirectory()
@@ -71,29 +70,25 @@ class SelectionTests(unittest.TestCase):
         code = self.commit()
         self.assertEqual(plan.select(self.base, code), dict.fromkeys(self.outputs, False))
         self.write(plan.ROOT + "/node-file/volume-fixture.json", {"run": 1})
-        self.assertEqual(plan.select(code, self.commit()),
-                         {key: key == "node_file_volume_fixture" for key in self.outputs})
+        self.assertEqual(plan.select(code, self.commit()), {key: key == "node_file_volume_fixture" for key in self.outputs})
 
     def test_ssh_handoff_observation_does_not_select_the_traffic_writer(self):
         self.write('scripts/observe_managed_ssh_serving_handoff.py', {'changed': True})
         code = self.commit()
         self.assertEqual(plan.select(self.base, code), dict.fromkeys(self.outputs, False))
         self.write(plan.SSH + 'handoff-observation.json', {'changed': True})
-        self.assertEqual(plan.select(code, self.commit()),
-                         {key: key == 'managed_ssh_handoff_observation' for key in self.outputs})
+        self.assertEqual(plan.select(code, self.commit()), {key: key == 'managed_ssh_handoff_observation' for key in self.outputs})
 
     def test_observer_changes_never_select_snapshot_recovery(self):
         self.write(plan.OBSERVER + 'observe.py', {'updated': True})
-        self.assertEqual(plan.select(self.base, self.commit()),
-                         {**dict.fromkeys(self.outputs, False), 'cleanup_observer': True})
+        self.assertEqual(plan.select(self.base, self.commit()), {**dict.fromkeys(self.outputs, False), 'cleanup_observer': True})
 
     def test_postgres_cold_requires_an_explicit_synthetic_declaration(self):
         self.write("scripts/verify_postgres_cold_synthetic.sh", {"changed": True})
         code = self.commit()
         self.assertEqual(plan.select(self.base, code), dict.fromkeys(self.outputs, False))
         self.write(plan.ROOT + "/postgres-cold/synthetic.json", {"run": 1})
-        self.assertEqual(plan.select(code, self.commit()),
-                         {key: key == "postgres_cold_synthetic" for key in self.outputs})
+        self.assertEqual(plan.select(code, self.commit()), {key: key == "postgres_cold_synthetic" for key in self.outputs})
 
     def test_log_courier_probe_requires_an_explicit_production_declaration(self):
         self.write("scripts/verify_log_courier_route.sh", {"changed": True})
@@ -101,14 +96,10 @@ class SelectionTests(unittest.TestCase):
         code = self.commit()
         self.assertEqual(plan.select(self.base, code), dict.fromkeys(self.outputs, False))
         self.write(plan.OBSERVABILITY + "log-courier-probe.json", {"run": 1})
-        self.assertEqual(plan.select(code, self.commit()),
-                         {key: key == "observability_configuration" for key in self.outputs})
+        self.assertEqual(plan.select(code, self.commit()), {key: key == "observability_configuration" for key in self.outputs})
 
     def test_runner_only_tests_or_reader_barriers_do_not_select_production_mutations(self):
-        for path in ('scripts/test_reconcile_app_tcp_transport.py',
-                     'scripts/app_tcp_transport_ci.sh',
-                     'scripts/compiler_input_storage.py',
-                     'deploy/releases/automation-shadow-worker/database.json'):
+        for path in ('scripts/test_reconcile_app_tcp_transport.py', 'scripts/app_tcp_transport_ci.sh', 'scripts/compiler_input_storage.py', 'deploy/releases/automation-shadow-worker/database.json'):
             self.write(path, {'changed': True})
         self.assertEqual(plan.select(self.base, self.commit()), dict.fromkeys(self.outputs, False))
 
@@ -197,8 +188,7 @@ class SelectionTests(unittest.TestCase):
                     before = after
 
     def test_no_runner_for_absent_ssh_intent_or_an_unrelated_prefix(self):
-        for path in ('cmd/fugue-ssh-probe-other/example.go', 'internal/sshmaintenance-extra/test.go',
-                     plan.SSH + 'transport-lookalike/test.json', 'scripts/run_managed_ssh_transport.py'):
+        for path in ('cmd/fugue-ssh-probe-other/example.go', 'internal/sshmaintenance-extra/test.go', plan.SSH + 'transport-lookalike/test.json', 'scripts/run_managed_ssh_transport.py'):
             self.write(path, {'fixture': True})
         after = self.commit()
         self.assertEqual(plan.select(self.base, after), dict.fromkeys(self.outputs, False))
@@ -234,16 +224,10 @@ class SelectionTests(unittest.TestCase):
         self.write(plan.SSH_IDENTITY_MAINTENANCE, {'generation': 1})
         self.write(plan.SSH_TRANSPORT_OPERATION, {'generation': 1})
         before = self.commit()
-        for path in ('cmd/fugue-agent-edge-keyring/main_test.go',
-                     'cmd/fugue-ssh-identity-maintenance/main_test.go',
-                     'internal/sshmaintenance/plan_test.go',
-                     'cmd/fugue-ssh-probe/main_test.go'):
+        for path in ('cmd/fugue-agent-edge-keyring/main_test.go', 'cmd/fugue-ssh-identity-maintenance/main_test.go', 'internal/sshmaintenance/plan_test.go', 'cmd/fugue-ssh-probe/main_test.go'):
             self.write(path, {'test': True})
         after = self.commit()
         self.assertEqual(plan.select(before, after), dict.fromkeys(self.outputs, False))
         self.write('cmd/fugue-agent-edge-keyring/main.go', {'prod': True})
         prod_after = self.commit()
-        self.assertEqual(
-            plan.select(after, prod_after),
-            {key: key in {'agent_edge_activation', 'agent_edge_trust'} for key in self.outputs},
-        )
+        self.assertEqual(plan.select(after, prod_after), {key: key in {'agent_edge_activation', 'agent_edge_trust'} for key in self.outputs})

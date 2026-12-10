@@ -20,15 +20,12 @@ def config():
 
 
 def approval(c):
-    return dict(schema='fugue.local-snapshot-recovery/v1', declarationSHA256=hashlib.sha256(canonical(c).encode()).hexdigest(),
-                snapshotUID=c['snapshotUID'], authorized=True, maxWaitSeconds=60, readyURL='https://health.example.test/readyz')
+    return dict(schema='fugue.local-snapshot-recovery/v1', declarationSHA256=hashlib.sha256(canonical(c).encode()).hexdigest(), snapshotUID=c['snapshotUID'], authorized=True, maxWaitSeconds=60, readyURL='https://health.example.test/readyz')
 
 
 def review():
     return dict(ready_for_review=True, snapshot_resource_version='12',
-                snapshot_chain={'volume-head': dict(parent='kept', children={}, removed=False, usercreated=False),
-                                'old-point': dict(parent='', children={'kept': True}, removed=False, usercreated=True),
-                                'kept': dict(parent='old-point', children={'volume-head': True}, removed=False, usercreated=True)},
+                snapshot_chain={'volume-head': dict(parent='kept', children={}, removed=False, usercreated=False), 'old-point': dict(parent='', children={'kept': True}, removed=False, usercreated=True), 'kept': dict(parent='old-point', children={'volume-head': True}, removed=False, usercreated=True)},
                 collateral_head_parent_prunes=[], budget=dict(physical_free_bytes=50 << 30, minimum_physical_free_bytes=25 << 30))
 
 
@@ -36,8 +33,7 @@ class FakeCluster:
     def __init__(self):
         self.objects = {}
         self.deletes = 0
-        self.lease = dict(apiVersion='coordination.k8s.io/v1', kind='Lease',
-                          metadata=dict(name='db-backup', uid='lease-uid', resourceVersion='1'), spec=dict(holderIdentity=''))
+        self.lease = dict(apiVersion='coordination.k8s.io/v1', kind='Lease', metadata=dict(name='db-backup', uid='lease-uid', resourceVersion='1'), spec=dict(holderIdentity=''))
         self.snapshot = dict(metadata=dict(name='old-point', uid='snapshot-uid', resourceVersion='12'))
         self.fail_delete = False
 
@@ -123,10 +119,8 @@ class RecoveryTests(unittest.TestCase):
         c = self.c
         kube = Mock()
         objects = {
-            'clusters.postgresql.cnpg.io': dict(metadata=dict(name=c['cluster'], uid=c['clusterUID']),
-                status=dict(phase='Cluster in healthy state', readyInstances=1, currentPrimary=c['primary'], targetPrimary=c['primary'])),
-            'pod': dict(metadata=dict(name=c['primary'], uid=c['primaryUID']),
-                        status=dict(conditions=[dict(type='Ready', status='True')])),
+            'clusters.postgresql.cnpg.io': dict(metadata=dict(name=c['cluster'], uid=c['clusterUID']), status=dict(phase='Cluster in healthy state', readyInstances=1, currentPrimary=c['primary'], targetPrimary=c['primary'])),
+            'pod': dict(metadata=dict(name=c['primary'], uid=c['primaryUID']), status=dict(conditions=[dict(type='Ready', status='True')])),
             'pvc': dict(metadata=dict(name=c['primary'], uid=c['pvcUID'])),
         }
         kube.get.side_effect = lambda resource, *_: objects[resource]
@@ -216,8 +210,7 @@ class RecoveryTests(unittest.TestCase):
         r.own_lease = lambda: None
         r.native_state = lambda _: (None, True, True)
         r.physical = Mock(side_effect=[dict(available_bytes=30 << 30), dict(available_bytes=40 << 30)])
-        r.health = Mock(side_effect=[dict(database_probe_seconds=.8, api_probe_seconds=1.2),
-                                   dict(database_probe_seconds=.2, api_probe_seconds=.3), {}])
+        r.health = Mock(side_effect=[dict(database_probe_seconds=.8, api_probe_seconds=1.2), dict(database_probe_seconds=.2, api_probe_seconds=.3), {}])
         with patch('scripts.recover_longhorn_snapshot.time.sleep'):
             r.wait_native(dict(budget=dict(completion_floor_bytes=18 << 30)))
         self.assertEqual(r.state['minimum_observed_native_available_bytes'], 30 << 30)
@@ -226,13 +219,10 @@ class RecoveryTests(unittest.TestCase):
 
     def test_fixed_health_enforces_database_and_api_latency_limits(self):
         r = self.fixed_recovery()
-        cluster = dict(metadata=dict(name='db', uid='cluster-uid'), status=dict(
-            phase='Cluster in healthy state', readyInstances=1, currentPrimary='db-1', targetPrimary='db-1'))
-        pod = dict(metadata=dict(name='db-1', uid='pod-uid'), status=dict(
-            conditions=[dict(type='Ready', status='True')], containerStatuses=[dict(restartCount=0)]))
+        cluster = dict(metadata=dict(name='db', uid='cluster-uid'), status=dict(phase='Cluster in healthy state', readyInstances=1, currentPrimary='db-1', targetPrimary='db-1'))
+        pod = dict(metadata=dict(name='db-1', uid='pod-uid'), status=dict(conditions=[dict(type='Ready', status='True')], containerStatuses=[dict(restartCount=0)]))
         self.kube.get = Mock(side_effect=[cluster, pod] * 3)
-        for times, message in [([0, 6], 'database latency'), ([0, .1, 1, 5], 'API latency'),
-                               ([0, .2, 1, 1.3], None)]:
+        for times, message in [([0, 6], 'database latency'), ([0, .1, 1, 5], 'API latency'), ([0, .2, 1, 1.3], None)]:
             self.kube.command = Mock(side_effect=['Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/data 1048577 1 1048576 1% /var/lib/postgresql/data', '1\n'])
             with patch('scripts.recover_longhorn_snapshot.time.monotonic', side_effect=times), \
                  patch('scripts.recover_longhorn_snapshot.urllib.request.urlopen') as opened:
@@ -423,10 +413,7 @@ class NativeFinalizerRecoveryTests(unittest.TestCase):
             with self.assertRaises(TimeoutError):
                 self.r.run()
         self.kube.fail_delete = False
-        self.kube.snapshot = dict(apiVersion='longhorn.io/v1beta2', kind='Snapshot',
-            metadata=dict(name='old-point', uid='snapshot-uid', resourceVersion='13',
-                          deletionTimestamp='2026-01-01T00:00:00Z', finalizers=['longhorn.io']),
-            spec=dict(volume='pvc-data', createSnapshot=True))
+        self.kube.snapshot = dict(apiVersion='longhorn.io/v1beta2', kind='Snapshot', metadata=dict(name='old-point', uid='snapshot-uid', resourceVersion='13', deletionTimestamp='2026-01-01T00:00:00Z', finalizers=['longhorn.io']), spec=dict(volume='pvc-data', createSnapshot=True))
         identities = []
         for obj in barrier_objects(self.c, review(), self.r.operation, legacy_snapshot_spec=True):
             obj['metadata'].update(uid=obj['metadata']['name'], resourceVersion='1')
@@ -437,14 +424,11 @@ class NativeFinalizerRecoveryTests(unittest.TestCase):
         original_get, original_replace = self.kube.get, self.kube.replace
         self.updates, self.dry_runs, self.checks = [], [], []
         def get(kind, name, ns=None):
-            kinds = dict(validatingadmissionpolicies='ValidatingAdmissionPolicy',
-                         validatingadmissionpolicybindings='ValidatingAdmissionPolicyBinding')
+            kinds = dict(validatingadmissionpolicies='ValidatingAdmissionPolicy', validatingadmissionpolicybindings='ValidatingAdmissionPolicyBinding')
             if kind in kinds:
                 return copy.deepcopy(self.kube.objects[name + kinds[kind]])
             if kind == 'snapshots.longhorn.io' and name == 'kept':
-                return dict(apiVersion='longhorn.io/v1beta2', kind='Snapshot',
-                    metadata=dict(name='kept', uid='kept-uid', finalizers=['longhorn.io']),
-                    spec=dict(volume='pvc-data', createSnapshot=True))
+                return dict(apiVersion='longhorn.io/v1beta2', kind='Snapshot', metadata=dict(name='kept', uid='kept-uid', finalizers=['longhorn.io']), spec=dict(volume='pvc-data', createSnapshot=True))
             return original_get(kind, name, ns)
         def replace(obj):
             if obj['kind'] in ('ValidatingAdmissionPolicy', 'ValidatingAdmissionPolicyBinding'):
@@ -544,8 +528,7 @@ class AdmissionCheckTests(unittest.TestCase):
     setUp = RecoveryTests.setUp
 
     def check(self, statuses, uid='policy-uid'):
-        self.r.record = dict(data=dict(barriers=canonical([
-            dict(kind='ValidatingAdmissionPolicy', name='guard', uid='policy-uid')])))
+        self.r.record = dict(data=dict(barriers=canonical([dict(kind='ValidatingAdmissionPolicy', name='guard', uid='policy-uid')])))
         self.r.own_lease = lambda: None
         self.probes = []
         self.r.denied_probe = lambda args, body: self.probes.append(body)
@@ -563,8 +546,7 @@ class AdmissionCheckTests(unittest.TestCase):
 
     def test_stale_warning_must_wait_for_current_generation(self):
         with patch('scripts.recover_longhorn_snapshot.time.sleep') as sleep:
-            self.check([dict(observedGeneration=2, typeChecking=dict(expressionWarnings=[dict(warning='old')])),
-                        dict(observedGeneration=3)])
+            self.check([dict(observedGeneration=2, typeChecking=dict(expressionWarnings=[dict(warning='old')])), dict(observedGeneration=3)])
         sleep.assert_called_once_with(1)
 
     def test_missing_acknowledgement_times_out_without_accepting_no_warnings(self):
@@ -582,19 +564,12 @@ class SnapshotSchemaTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             c = config()
             r = Recovery(FakeCluster(), c, approval(c), Path(directory) / 'receipt.json')
-            spec = dict(type='object', properties=dict(volume=dict(type='string'),
-                createSnapshot=dict(type='boolean'), labels=dict(type='object', nullable=True,
-                    additionalProperties=dict(type='string'))))
+            spec = dict(type='object', properties=dict(volume=dict(type='string'), createSnapshot=dict(type='boolean'), labels=dict(type='object', nullable=True, additionalProperties=dict(type='string'))))
             def crd(value):
-                return dict(spec=dict(versions=[dict(name='v1beta2', served=True,
-                    schema=dict(openAPIV3Schema=dict(properties=dict(spec=value))))]))
+                return dict(spec=dict(versions=[dict(name='v1beta2', served=True, schema=dict(openAPIV3Schema=dict(properties=dict(spec=value))))]))
             r.kube.get = lambda *args: crd(spec)
             r.check_snapshot_schema()
-            for mutate in [lambda s:s['properties'].__setitem__('newControl', dict(type='string')),
-                           lambda s:s.__setitem__('additionalProperties', True),
-                           lambda s:s.__setitem__('x-kubernetes-preserve-unknown-fields', True),
-                           lambda s:s['properties']['labels'].__setitem__('nullable', False),
-                           lambda s:s['properties']['createSnapshot'].__setitem__('type', 'string')]:
+            for mutate in [lambda s:s['properties'].__setitem__('newControl', dict(type='string')), lambda s:s.__setitem__('additionalProperties', True), lambda s:s.__setitem__('x-kubernetes-preserve-unknown-fields', True), lambda s:s['properties']['labels'].__setitem__('nullable', False), lambda s:s['properties']['createSnapshot'].__setitem__('type', 'string')]:
                 changed = copy.deepcopy(spec)
                 mutate(changed)
                 r.kube.get = lambda *args: crd(changed)

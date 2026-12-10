@@ -13,31 +13,16 @@ from scripts.reconcile_agent_edge_trust import canonical
 class HandoffObservationTest(unittest.TestCase):
     def setUp(self):
         selector = {handoff.SLOT: 'old-slot'}
-        self.edge = {'namespace': 'system', 'edge_id': 'edge-a', 'public_service': 'ssh',
-                     'service_uid': 'service-a', 'pod_labels': selector, 'public_address': '8.8.8.8',
-                     'image': 'registry.example/front@sha256:'+'a'*64,
-                     'binding_publication': {'intent_digest': 'sha256:'+'c'*64}}
-        self.spec = {'type': 'ClusterIP', 'selector': selector, 'externalIPs': ['8.8.8.8'],
-                     'externalTrafficPolicy': 'Local', 'internalTrafficPolicy': 'Local',
-                     'ports': [{'name': 'ssh-22001', 'port': 22001, 'targetPort': 22001, 'protocol': 'TCP'}]}
-        self.binding = {'id': 'binding-a', 'tenant_id': 'tenant-a', 'app_id': 'app_fixture',
-                        'identity_id': 'identity-a', 'public_port': 22001}
+        self.edge = {'namespace': 'system', 'edge_id': 'edge-a', 'public_service': 'ssh', 'service_uid': 'service-a', 'pod_labels': selector, 'public_address': '8.8.8.8', 'image': 'registry.example/front@sha256:'+'a'*64, 'binding_publication': {'intent_digest': 'sha256:'+'c'*64}}
+        self.spec = {'type': 'ClusterIP', 'selector': selector, 'externalIPs': ['8.8.8.8'], 'externalTrafficPolicy': 'Local', 'internalTrafficPolicy': 'Local', 'ports': [{'name': 'ssh-22001', 'port': 22001, 'targetPort': 22001, 'protocol': 'TCP'}]}
+        self.binding = {'id': 'binding-a', 'tenant_id': 'tenant-a', 'app_id': 'app_fixture', 'identity_id': 'identity-a', 'public_port': 22001}
         self.service = {'metadata': {'name': 'ssh', 'namespace': 'system', 'uid': 'service-a', 'resourceVersion': '20',
                                      'labels': {'app.kubernetes.io/managed-by': transport.MANAGER},
-                                     'annotations': {transport.GENERATION: '4', transport.PHASE: 'serving',
-                                                     transport.INTENT: self.edge['binding_publication']['intent_digest'],
-                                                     transport.SELECTION: transport.digest(transport.projection(self.spec)),
-                                                     transport.BINDINGS: canonical({'22001': self.binding})}},
+                                     'annotations': {transport.GENERATION: '4', transport.PHASE: 'serving', transport.INTENT: self.edge['binding_publication']['intent_digest'], transport.SELECTION: transport.digest(transport.projection(self.spec)), transport.BINDINGS: canonical({'22001': self.binding})}},
                         'spec': self.spec}
-        self.old_pod = {'metadata': {'uid': 'pod-a', 'name': 'old-pod', 'namespace': 'system'},
-                        'spec': {'nodeName': 'edge-a'}, 'status': {'podIP': '10.2.0.2',
-                        'containerStatuses': [{'imageID': self.edge['image'], 'ready': True}]}}
-        self.candidate = {'bindings': [dict(self.binding, binding_id='binding-a')],
-                          'selector': {handoff.SLOT: 'new-slot'}, 'image': 'registry.example/front@sha256:'+'b'*64,
-                          'pod': {'metadata': {'uid': 'pod-b'}}, 'route_digest': 'sha256:'+'d'*64}
-        self.endpoint = {'nodeName': 'edge-a', 'addresses': ['10.2.0.2'],
-                         'targetRef': dict(self.old_pod['metadata'], kind='Pod'),
-                         'conditions': {'ready': True}}
+        self.old_pod = {'metadata': {'uid': 'pod-a', 'name': 'old-pod', 'namespace': 'system'}, 'spec': {'nodeName': 'edge-a'}, 'status': {'podIP': '10.2.0.2', 'containerStatuses': [{'imageID': self.edge['image'], 'ready': True}]}}
+        self.candidate = {'bindings': [dict(self.binding, binding_id='binding-a')], 'selector': {handoff.SLOT: 'new-slot'}, 'image': 'registry.example/front@sha256:'+'b'*64, 'pod': {'metadata': {'uid': 'pod-b'}}, 'route_digest': 'sha256:'+'d'*64}
+        self.endpoint = {'nodeName': 'edge-a', 'addresses': ['10.2.0.2'], 'targetRef': dict(self.old_pod['metadata'], kind='Pod'), 'conditions': {'ready': True}}
         self.reads = []
 
     def kube(self, args):
@@ -49,8 +34,7 @@ class HandoffObservationTest(unittest.TestCase):
         if kind == 'pods':
             return canonical({'items': [self.old_pod]})
         if kind == 'endpointslices':
-            return canonical({'items': [{'metadata': {'ownerReferences': [{'kind': 'Service', 'controller': True, 'uid': 'service-a'}]},
-                                        'endpoints': [self.endpoint], 'ports': [{'name': 'ssh-22001', 'port': 22001, 'protocol': 'TCP'}]}]})
+            return canonical({'items': [{'metadata': {'ownerReferences': [{'kind': 'Service', 'controller': True, 'uid': 'service-a'}]}, 'endpoints': [self.endpoint], 'ports': [{'name': 'ssh-22001', 'port': 22001, 'protocol': 'TCP'}]}]})
         self.fail(args)
 
     def observe_candidate(self, stage, node, apps, api, probe, **kwargs):
@@ -102,12 +86,7 @@ class HandoffObservationTest(unittest.TestCase):
         target = '192.0.2.1:22001'
         binding = {'public_key': 'key', 'fingerprint': 'fingerprint'}
         with patch.object(front.subprocess, 'run') as run:
-            for path, reported, expected in (
-                ('candidate', 'target_unreachable', 'target_unreachable'),
-                ('serving public', 'handshake_failed', 'handshake_failed'),
-                ('serving public', 'identity_mismatch', 'identity_mismatch'),
-                ('candidate', 'private diagnostic contents', 'probe_failed'),
-            ):
+            for path, reported, expected in (('candidate', 'target_unreachable', 'target_unreachable'), ('serving public', 'handshake_failed', 'handshake_failed'), ('serving public', 'identity_mismatch', 'identity_mismatch'), ('candidate', 'private diagnostic contents', 'probe_failed'),):
                 with self.subTest(path=path, reported=reported):
                     run.return_value = subprocess.CompletedProcess([], 1, canonical({'reason': reported}), 'private stderr')
                     probe = lambda address, identity: front.probe_identity('probe', address, identity)
@@ -120,20 +99,10 @@ class HandoffObservationTest(unittest.TestCase):
     def test_fresh_but_pending_identity_is_diagnostic_not_traffic_authority(self):
         issued = front.now()
         until = (issued + datetime.timedelta(minutes=2)).isoformat()
-        active = {'id': 'slot', 'namespace': 'fixture', 'valid_until': until,
-                  'serving': True, 'verified': False, 'convergence_state': 'pending_apply',
-                  'loaded_artifact_digest': 'digest', 'pending_apply': {'deadline': until},
-                  'evidence': {'fingerprint': 'fingerprint', 'identity_id': 'key', 'artifact_digest': 'digest',
-                               'expires_at': until, 'runtime_verified': True, 'key_exchange_verified': True}}
-        status = {'intent': {'app_id': 'app_fixture', 'tenant_id': 'tenant',
-                             'spec': {'enabled': True, 'identity_id': 'key'}},
-                  'binding': {'app_id': 'app_fixture', 'tenant_id': 'tenant', 'identity_id': 'key',
-                              'public_port': 22001, 'id': 'binding'},
-                  'control': {'identity_id': 'key', 'route_generation': 1, 'active': active}}
-        identity = {'app_id': 'app_fixture', 'tenant_id': 'tenant', 'id': 'key',
-                    'fingerprint': 'fingerprint', 'public_key': 'key text'}
-        ack = {'routes': [{'public_port': 22001, 'app_id': 'app_fixture', 'tenant_id': 'tenant',
-                           'target_host': 'slot.fixture.svc.cluster.local', 'target_port': 2222, 'status': 'ready'}]}
+        active = {'id': 'slot', 'namespace': 'fixture', 'valid_until': until, 'serving': True, 'verified': False, 'convergence_state': 'pending_apply', 'loaded_artifact_digest': 'digest', 'pending_apply': {'deadline': until}, 'evidence': {'fingerprint': 'fingerprint', 'identity_id': 'key', 'artifact_digest': 'digest', 'expires_at': until, 'runtime_verified': True, 'key_exchange_verified': True}}
+        status = {'intent': {'app_id': 'app_fixture', 'tenant_id': 'tenant', 'spec': {'enabled': True, 'identity_id': 'key'}}, 'binding': {'app_id': 'app_fixture', 'tenant_id': 'tenant', 'identity_id': 'key', 'public_port': 22001, 'id': 'binding'}, 'control': {'identity_id': 'key', 'route_generation': 1, 'active': active}}
+        identity = {'app_id': 'app_fixture', 'tenant_id': 'tenant', 'id': 'key', 'fingerprint': 'fingerprint', 'public_key': 'key text'}
+        ack = {'routes': [{'public_port': 22001, 'app_id': 'app_fixture', 'tenant_id': 'tenant', 'target_host': 'slot.fixture.svc.cluster.local', 'target_port': 2222, 'status': 'ready'}]}
         with self.assertRaisesRegex(front.EvidencePending, r'state=pending_apply, serving=true, evidence=fresh_unverified'):
             front.selected_binding('app_fixture', status, identity, ack, {'group': 'group'})
         active['evidence']['expires_at'] = issued.isoformat()

@@ -9,8 +9,7 @@ from scripts.test_verify_route_recovery_schedule_comparison import preview
 
 class RouteRecoveryBaselineTest(unittest.TestCase):
     def test_requires_the_exact_api_image_and_known_runtime_options(self):
-        request = {"schema": SCHEMA, "revision": "a" * 40,
-                   "image": "ghcr.io/yym68686/fugue-api@sha256:" + "b" * 64, "request": 1}
+        request = {"schema": SCHEMA, "revision": "a" * 40, "image": "ghcr.io/yym68686/fugue-api@sha256:" + "b" * 64, "request": 1}
         component = target(request)
         self.assertEqual(component["replicas"], 2)
         for bad in ({"revision": "main"}, {"request": True}, {"image": "another-image@sha256:" + "b" * 64}):
@@ -35,8 +34,7 @@ class RouteRecoveryBaselineTest(unittest.TestCase):
         self.assertFalse(report["hasDueWork"])
         self.assertEqual(report["baseline"], result)
         self.assertEqual(check.call_count, 2)
-        provision.kube.assert_called_once_with("exec", "api-1", "-c", "api", "--",
-                                                "/usr/local/bin/fugue-api", "route-recovery-baseline")
+        provision.kube.assert_called_once_with("exec", "api-1", "-c", "api", "--", "/usr/local/bin/fugue-api", "route-recovery-baseline")
         check.side_effect = [ready, ("deployment", 3, ready[2])]
         with self.assertRaisesRegex(ProvisionError, "changed"):
             observe(provision, component, check)

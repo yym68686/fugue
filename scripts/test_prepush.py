@@ -66,11 +66,7 @@ class LocalPVGenerationTest(unittest.TestCase):
 
     def test_relocation_only_allows_equivalent_sources(self):
         def previous(command, _timeout):
-            before = {
-                "base:internal/api/localpv_unit.py": "same renderer\n",
-                "base:internal/api/localpv_unit.go": "package api\n\nfunc localPVUnitShellLibrary() string {\n\treturn `same`\n}\n",
-                "base:internal/model/model.go": 'const NodeUpdaterCurrentVersion = "v7"',
-            }
+            before = {"base:internal/api/localpv_unit.py": "same renderer\n", "base:internal/api/localpv_unit.go": "package api\n\nfunc localPVUnitShellLibrary() string {\n\treturn `same`\n}\n", "base:internal/model/model.go": 'const NodeUpdaterCurrentVersion = "v7"'}
             return (0, before[command[-1]]) if command[-1] in before else (128, "")
 
         equivalent_library = (
@@ -78,11 +74,7 @@ class LocalPVGenerationTest(unittest.TestCase):
             "// BootUnitShellLibrary renders the LocalPV functions bundled by the node updater.\n"
             "func BootUnitShellLibrary() string {\n\treturn `same`\n}\n"
         )
-        for renderer, library, expected in [
-            ("same renderer\n", equivalent_library, 0),
-            ("different renderer\n", equivalent_library, 1),
-            ("same renderer\n", equivalent_library.replace("return `same`", "return `different`"), 1),
-        ]:
+        for renderer, library, expected in [("same renderer\n", equivalent_library, 0), ("different renderer\n", equivalent_library, 1), ("same renderer\n", equivalent_library.replace("return `same`", "return `different`"), 1)]:
             with self.subTest(expected=expected, renderer=renderer, library=library), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 (root / self.renderer).parent.mkdir(parents=True)
@@ -127,9 +119,7 @@ class CanonicalReceiptTest(unittest.TestCase):
                 self.assertIn(["go", "test", "-count=1", "./internal/localpvsafety/host"], commands)
 
     def test_history_capability_gate_and_import_dependencies_are_checked(self):
-        for dependency in ('internal/inputhistory/capabilities.json', 'internal/inputhistory/capabilities.go',
-                           'scripts/compiler_input_history_compatibility.py', 'scripts/test_compiler_input_history_compatibility.py',
-                           'scripts/compiler_input_storage.py', 'deploy/releases/components.json'):
+        for dependency in ('internal/inputhistory/capabilities.json', 'internal/inputhistory/capabilities.go', 'scripts/compiler_input_history_compatibility.py', 'scripts/test_compiler_input_history_compatibility.py', 'scripts/compiler_input_storage.py', 'deploy/releases/components.json'):
             with self.subTest(dependency=dependency):
                 status, receipt = self.run_main_with_fake(lambda *args: (0, ''), paths=[dependency])
                 self.assertEqual(status, 0)
@@ -141,8 +131,7 @@ class CanonicalReceiptTest(unittest.TestCase):
     def test_retired_input_coordinators_are_not_in_production_workflow(self):
         root = Path(__file__).resolve().parent.parent
         workflow = (root / ".github/workflows/ci.yml").read_text()
-        for name in ("readonly", "copy", "hot_index", "stage1", "task_prepare",
-                     "publication_prepare", "consumer_prepare"):
+        for name in ("readonly", "copy", "hot_index", "stage1", "task_prepare", "publication_prepare", "consumer_prepare"):
             with self.subTest(name=name):
                 self.assertNotIn("-m scripts.compiler_input_" + name, workflow)
                 self.assertFalse((root / ("scripts/compiler_input_" + name + ".py")).exists())
@@ -212,10 +201,7 @@ class CanonicalReceiptTest(unittest.TestCase):
             intervals[key] = (started, ended)
             return 0, ""
 
-        result, receipt = self.run_main_with_fake(
-            fake_run,
-            paths=["scripts/prepush.py"],
-        )
+        result, receipt = self.run_main_with_fake(fake_run, paths=["scripts/prepush.py"])
         self.assertEqual(result, 0)
         self.assertLess(intervals["compile-all"][0], intervals["prepush-receipt-tests"][1])
         self.assertLess(intervals["prepush-receipt-tests"][0], intervals["compile-all"][1])
@@ -232,17 +218,11 @@ class CanonicalReceiptTest(unittest.TestCase):
             if command[:2] == ["go", "vet"]:
                 order.append("vet")
                 return 0, ""
-            if command == [
-                "go", "test", "./internal/declarativerelease",
-                "./cmd/fugue-declarative-release", "./internal/releasesourceaudit",
-            ]:
+            if command == ["go", "test", "./internal/declarativerelease", "./cmd/fugue-declarative-release", "./internal/releasesourceaudit"]:
                 order.append("test")
             return 0, ""
 
-        result, receipt = self.run_main_with_fake(
-            fake_run,
-            paths=["cmd/fugue-declarative-release/edge_group_transition.go"],
-        )
+        result, receipt = self.run_main_with_fake(fake_run, paths=["cmd/fugue-declarative-release/edge_group_transition.go"])
         self.assertEqual(result, 0)
         self.assertLess(order.index("compile"), order.index("vet"))
         self.assertLess(order.index("vet"), order.index("test"))
@@ -255,32 +235,24 @@ class CanonicalReceiptTest(unittest.TestCase):
         def fake_run(command, _timeout):
             if command == ["go", "build", "-p", "4", "./..."]:
                 order.append("compile")
-            elif command == [
-                "go", "test", "./internal/declarativerelease", "-run",
-                prepush.DECLARATIVE_DATA_TEST_PATTERN,
-            ]:
+            elif command == ["go", "test", "./internal/declarativerelease", "-run", prepush.DECLARATIVE_DATA_TEST_PATTERN]:
                 order.append("test")
             return 0, ""
 
-        result, receipt = self.run_main_with_fake(
-            fake_run,
-            paths=["deploy/releases/edge-worker-de/intent.json"],
-        )
+        result, receipt = self.run_main_with_fake(fake_run, paths=["deploy/releases/edge-worker-de/intent.json"])
         self.assertEqual(result, 0)
         self.assertLess(order.index("compile"), order.index("test"))
         self.assertEqual(receipt["checks"]["declarative-release-tests"]["status"], "pass")
 
     def test_workflow_changes_always_run_declarative_safety_tests(self) -> None:
-        suite = ["go", "test", "./internal/declarativerelease", "./cmd/fugue-declarative-release",
-                 "./internal/releasesourceaudit"]
+        suite = ["go", "test", "./internal/declarativerelease", "./cmd/fugue-declarative-release", "./internal/releasesourceaudit"]
 
         def broken_policy(command, _timeout):
             if command == suite:
                 return 1, "workflow contract is invalid"
             return 0, ""
 
-        for path in (".github/workflows/daily-audit.yml", ".github/workflows/build-cli.yml",
-                     ".github/workflows/extra-workflow.yml"):
+        for path in (".github/workflows/daily-audit.yml", ".github/workflows/build-cli.yml", ".github/workflows/extra-workflow.yml"):
             with self.subTest(path=path):
                 status, receipt = self.run_main_with_fake(broken_policy, paths=[path])
                 self.assertNotEqual(0, status)
@@ -293,16 +265,10 @@ class CanonicalReceiptTest(unittest.TestCase):
             commands.append(command)
             return 0, ""
 
-        result, receipt = self.run_main_with_fake(
-            fake_run,
-            paths=["scripts/prepush.py", "scripts/test_prepush.py"],
-        )
+        result, receipt = self.run_main_with_fake(fake_run, paths=["scripts/prepush.py", "scripts/test_prepush.py"])
         self.assertEqual(result, 0)
         self.assertNotIn("declarative-release-tests", receipt["checks"])
-        self.assertNotIn(
-            ["go", "test", "./internal/declarativerelease", "./cmd/fugue-declarative-release", "./internal/releasesourceaudit"],
-            commands,
-        )
+        self.assertNotIn(["go", "test", "./internal/declarativerelease", "./cmd/fugue-declarative-release", "./internal/releasesourceaudit"], commands)
 
     def test_compile_and_affected_tests_overlap(self) -> None:
         barrier = threading.Barrier(2)
@@ -341,10 +307,7 @@ class CanonicalReceiptTest(unittest.TestCase):
                 compile_observed.append(test_finished.is_set())
             return 0, ""
 
-        result, receipt = self.run_main_with_fake(
-            fake_run,
-            paths=["internal/api/routes_gen.go"],
-        )
+        result, receipt = self.run_main_with_fake(fake_run, paths=["internal/api/routes_gen.go"])
         self.assertEqual(result, 0)
         self.assertEqual(compile_observed, [True])
         self.assertEqual(receipt["checks"]["affected-tests"]["status"], "pass")
@@ -438,10 +401,7 @@ class CanonicalReceiptTest(unittest.TestCase):
                 helm_observations.append(compile_finished.is_set())
             return 0, ""
 
-        result, receipt = self.run_main_with_fake(
-            fake_run,
-            paths=["deploy/helm/fugue/values.yaml"],
-        )
+        result, receipt = self.run_main_with_fake(fake_run, paths=["deploy/helm/fugue/values.yaml"])
         self.assertEqual(result, 0)
         self.assertEqual(helm_observations, [True, True, True])
         self.assertEqual(receipt["checks"]["helm-lint-render"]["status"], "pass")
@@ -456,16 +416,10 @@ class CanonicalReceiptTest(unittest.TestCase):
                 helm_commands.append(command)
             return 0, ""
 
-        result, receipt = self.run_main_with_fake(
-            fake_run,
-            paths=["deploy/helm/fugue/values.yaml"],
-        )
+        result, receipt = self.run_main_with_fake(fake_run, paths=["deploy/helm/fugue/values.yaml"])
         self.assertEqual(result, 1)
         self.assertEqual(helm_commands, [])
-        self.assertEqual(
-            receipt["checks"]["helm-lint-render"],
-            {"durationMs": 0, "status": "skipped"},
-        )
+        self.assertEqual(receipt["checks"]["helm-lint-render"], {"durationMs": 0, "status": "skipped"})
 
     def test_compile_failure_does_not_start_go_dependent_tasks(self) -> None:
         dependent_commands = []
@@ -487,51 +441,28 @@ class CanonicalReceiptTest(unittest.TestCase):
             self.assertEqual(receipt["checks"][name], {"durationMs": 0, "status": "skipped"})
 
     def test_test_only_package_selects_exact_current_tests(self) -> None:
-        diff = b"\n".join(
-            (
-                b"@@ -2855 +2855 @@ func TestControlPlaneDeployRequiresInternalReleaseGate(t *testing.T) {",
-                b"@@ -5699 +5700 @@ func TestControlPlaneReleaseConvergenceAuthorizationHarness(t *testing.T) {",
-            )
-        )
+        diff = b"\n".join((b"@@ -2855 +2855 @@ func TestControlPlaneDeployRequiresInternalReleaseGate(t *testing.T) {", b"@@ -5699 +5700 @@ func TestControlPlaneReleaseConvergenceAuthorizationHarness(t *testing.T) {"))
         with mock.patch.object(prepush, "unified_diff_for_path", return_value=diff):
-            commands = prepush.affected_test_commands(
-                "HEAD^", ["internal/platformsafety/release_workflow_test.go"]
-            )
-        self.assertEqual(
-            commands,
-            [[
-                "go", "test", "./internal/platformsafety", "-run",
-                "^(TestControlPlaneDeployRequiresInternalReleaseGate|"
-                "TestControlPlaneReleaseConvergenceAuthorizationHarness)$",
-            ]],
-        )
+            commands = prepush.affected_test_commands("HEAD^", ["internal/platformsafety/release_workflow_test.go"])
+        self.assertEqual(commands, [["go", "test", "./internal/platformsafety", "-run", "^(TestControlPlaneDeployRequiresInternalReleaseGate|" "TestControlPlaneReleaseConvergenceAuthorizationHarness)$"]])
 
     def test_helper_or_global_hunk_falls_back_to_full_package(self) -> None:
-        for header in (
-            b"@@ -12 +12 @@ func helper(t *testing.T) {",
-            b"@@ -1 +1 @@",
-        ):
+        for header in (b"@@ -12 +12 @@ func helper(t *testing.T) {", b"@@ -1 +1 @@",):
             with self.subTest(header=header):
                 with mock.patch.object(prepush, "unified_diff_for_path", return_value=header):
-                    commands = prepush.affected_test_commands(
-                        "HEAD^", ["internal/example/example_test.go"]
-                    )
+                    commands = prepush.affected_test_commands("HEAD^", ["internal/example/example_test.go"])
                 self.assertEqual(commands, [["go", "test", "./internal/example"]])
 
     def test_non_test_go_change_runs_full_package(self) -> None:
         with mock.patch.object(prepush, "unified_diff_for_path") as unified:
-            commands = prepush.affected_test_commands(
-                "HEAD^", ["internal/declarativerelease/execution.go"]
-            )
+            commands = prepush.affected_test_commands("HEAD^", ["internal/declarativerelease/execution.go"])
         unified.assert_not_called()
         self.assertEqual(commands, [["go", "test", "./internal/declarativerelease"]])
 
     def test_near_miss_test_name_falls_back_to_full_package(self) -> None:
         diff = b"@@ -12 +12 @@ func Testhelper(t *testing.T) {"
         with mock.patch.object(prepush, "unified_diff_for_path", return_value=diff):
-            commands = prepush.affected_test_commands(
-                "HEAD^", ["internal/example/example_test.go"]
-            )
+            commands = prepush.affected_test_commands("HEAD^", ["internal/example/example_test.go"])
         self.assertEqual(commands, [["go", "test", "./internal/example"]])
 
     def test_package_tests_overlap_and_aggregate_failures(self) -> None:
@@ -548,10 +479,7 @@ class CanonicalReceiptTest(unittest.TestCase):
                 return 7, "a failed"
             return 9, "b failed"
 
-        commands = [
-            ["go", "test", "./internal/a"],
-            ["go", "test", "./internal/b"],
-        ]
+        commands = [["go", "test", "./internal/a"], ["go", "test", "./internal/b"]]
         with mock.patch.object(prepush, "run", side_effect=fake_run):
             status, output = prepush.run_test_commands(commands, time.monotonic() + 2)
         self.assertEqual(status, 7)
@@ -567,10 +495,7 @@ class CanonicalReceiptTest(unittest.TestCase):
         controller = ["go", "test", "./internal/controller"]
         store = ["go", "test", "./internal/store"]
         commands = [small, focused, store, controller, api]
-        self.assertEqual(
-            sorted(commands, key=prepush.test_command_priority),
-            [api, controller, store, small, focused],
-        )
+        self.assertEqual(sorted(commands, key=prepush.test_command_priority), [api, controller, store, small, focused])
         started = []
         lock = threading.Lock()
         barrier = threading.Barrier(2)
@@ -604,9 +529,7 @@ class CanonicalReceiptTest(unittest.TestCase):
             return (124, "deadline") if command == guard else (0, "")
 
         with mock.patch.object(prepush, "run", side_effect=fake_run):
-            status, output = prepush.run_test_commands(
-                commands, time.monotonic() + 5, prioritized=False, shadow_timings=timing,
-            )
+            status, output = prepush.run_test_commands(commands, time.monotonic() + 5, prioritized=False, shadow_timings=timing)
         self.assertEqual(status, 124)
         self.assertEqual(output, "$ go test -count=1 ./internal/guard\ndeadline")
         self.assertEqual([item["command"] for item in timing], commands)
@@ -617,9 +540,7 @@ class CanonicalReceiptTest(unittest.TestCase):
 
         timing.clear()
         with mock.patch.object(prepush, "run") as run:
-            status, _ = prepush.run_test_commands(
-                commands, time.monotonic() - 1, prioritized=False, shadow_timings=timing,
-            )
+            status, _ = prepush.run_test_commands(commands, time.monotonic() - 1, prioritized=False, shadow_timings=timing)
         run.assert_not_called()
         self.assertEqual(status, 124)
         self.assertEqual([item["status"] for item in timing], ["not-started", "not-started"])
@@ -644,20 +565,8 @@ class CanonicalReceiptTest(unittest.TestCase):
         self.assertIn("tail sentinel", bounded)
 
     def test_dedicated_declarative_packages_are_not_run_twice(self) -> None:
-        commands = [
-            ["go", "test", "./cmd/fugue-declarative-release"],
-            ["go", "test", "./internal/api", "-run", "^(TestOne)$"],
-            ["go", "test", "./internal/declarativerelease"],
-            ["go", "test", "./internal/releasesourceaudit"],
-            ["go", "test", "./internal/cli"],
-        ]
-        self.assertEqual(
-            prepush.without_dedicated_declarative_tests(commands),
-            [
-                ["go", "test", "./internal/api", "-run", "^(TestOne)$"],
-                ["go", "test", "./internal/cli"],
-            ],
-        )
+        commands = [["go", "test", "./cmd/fugue-declarative-release"], ["go", "test", "./internal/api", "-run", "^(TestOne)$"], ["go", "test", "./internal/declarativerelease"], ["go", "test", "./internal/releasesourceaudit"], ["go", "test", "./internal/cli"]]
+        self.assertEqual(prepush.without_dedicated_declarative_tests(commands), [["go", "test", "./internal/api", "-run", "^(TestOne)$"], ["go", "test", "./internal/cli"]])
 
     def test_affected_go_tests_have_a_global_two_process_limit(self) -> None:
         lock = threading.Lock()
@@ -674,15 +583,9 @@ class CanonicalReceiptTest(unittest.TestCase):
                 active -= 1
             return 0, ""
 
-        commands = [
-            ["go", "test", "./internal/a"],
-            ["go", "test", "./internal/b"],
-            ["go", "test", "./internal/c"],
-        ]
+        commands = [["go", "test", "./internal/a"], ["go", "test", "./internal/b"], ["go", "test", "./internal/c"]]
         with mock.patch.object(prepush, "run", side_effect=fake_run):
-            status, output = prepush.run_test_commands(
-                commands, time.monotonic() + 2
-            )
+            status, output = prepush.run_test_commands(commands, time.monotonic() + 2)
         self.assertEqual((status, output), (0, ""))
         self.assertEqual(peak, 2)
 
@@ -696,24 +599,14 @@ class CanonicalReceiptTest(unittest.TestCase):
             self.assertFalse(prepush.elapsed_timeout_exceeded({"compile-all"}, 59_999))
             self.assertTrue(prepush.elapsed_timeout_exceeded({"compile-all"}, 60_000))
 
-        with mock.patch.dict(
-            os.environ,
-            {"PREPUSH_TIMEOUT_SECONDS": "150", "PREPUSH_MAX_ELAPSED_SECONDS": "160"},
-            clear=True,
-        ):
+        with mock.patch.dict(os.environ, {"PREPUSH_TIMEOUT_SECONDS": "150", "PREPUSH_MAX_ELAPSED_SECONDS": "160"}, clear=True):
             self.assertEqual(prepush.elapsed_timeout_seconds({"compile-all"}), 160.0)
             result, _ = self.run_main_with_fake(lambda _command, _timeout: (0, ""))
             self.assertEqual(result, 0)
 
         result, receipt = self.run_main_with_fake(lambda _command, _timeout: (0, ""))
         self.assertEqual(result, 0)
-        self.assertEqual(
-            set(receipt),
-            {
-                "apiVersion", "baseCommit", "changedFilesDigest", "checks",
-                "elapsedMs", "kind", "sourceCommit", "status",
-            },
-        )
+        self.assertEqual(set(receipt), {"apiVersion", "baseCommit", "changedFilesDigest", "checks", "elapsedMs", "kind", "sourceCommit", "status"})
 
     def test_command_environment_preserves_default_and_explicit_go_cache(self) -> None:
         with mock.patch.dict(os.environ, {}, clear=True):
@@ -726,12 +619,7 @@ class CanonicalReceiptTest(unittest.TestCase):
         with self.assertRaisesRegex(TypeError, "tuple"):
             prepush.validate_json_value({"images": ("api", "edge")}, "$")
         prepush.validate_json_value({"images": ["api", "edge"]}, "$")
-        self.assertFalse(
-            prepush.exact_json_types_equal(
-                {"images": ["api", "edge"]},
-                {"images": ("api", "edge")},
-            )
-        )
+        self.assertFalse(prepush.exact_json_types_equal({"images": ["api", "edge"]}, {"images": ("api", "edge")}))
 
     def test_writer_round_trips_array_type_exactly(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

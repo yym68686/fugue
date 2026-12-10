@@ -14,12 +14,10 @@ class AppMailRuntimeRolloutTest(unittest.TestCase):
         self.controller_intent = self.intent("controller", "c")
         self.provision = Mock()
         self.provision.find_primary.return_value = ("primary", "uid")
-        self.progress = {"owner": "controller", "activated": "2026-01-01T00:00:00Z", "active": 2,
-                         "confirmed": 2, "missing": 0}
+        self.progress = {"owner": "controller", "activated": "2026-01-01T00:00:00Z", "active": 2, "confirmed": 2, "missing": 0}
         self.pods = {component: (component, 2, [(component + "-pod", "uid")])
                      for component in ("api", "controller")}
-        self.rollback = {component: (target["revision"], target["image"]) for component, target in (
-            ("api", self.target("api", "b")), ("controller", self.target("controller", "c")))}
+        self.rollback = {component: (target["revision"], target["image"]) for component, target in (("api", self.target("api", "b")), ("controller", self.target("controller", "c")))}
         self.mocks = {}
         for name in ("verify_workload", "checked_rollback", "read_progress", "await_progress", "check_leader", "verify_provider"):
             patcher = patch("scripts.verify_app_mail_runtime_rollout." + name)
@@ -32,25 +30,18 @@ class AppMailRuntimeRolloutTest(unittest.TestCase):
         self.mocks["verify_provider"].return_value = (self.handoff["provider"], {})
 
     def target(self, component, digit):
-        return {"revision": digit * 40, "image": f"ghcr.io/example/{component}@sha256:" + digit * 64,
-                "container": component, "deployment": component, "replicas": 2}
+        return {"revision": digit * 40, "image": f"ghcr.io/example/{component}@sha256:" + digit * 64, "container": component, "deployment": component, "replicas": 2}
 
     def intent(self, component, digit):
         revision = digit * 40
-        return {"apiVersion": "release.fugue.dev/v2", "kind": "ProductionComponentIntent",
-                "component": component, "expectedPreviousPresent": True, "expectedPreviousConfigSha": revision,
-                "expectedPreviousManifestSha": revision, "expectedPreviousOciRevision": revision,
-                "expectedPreviousImageDigest": "sha256:" + digit * 64}
+        return {"apiVersion": "release.fugue.dev/v2", "kind": "ProductionComponentIntent", "component": component, "expectedPreviousPresent": True, "expectedPreviousConfigSha": revision, "expectedPreviousManifestSha": revision, "expectedPreviousOciRevision": revision, "expectedPreviousImageDigest": "sha256:" + digit * 64}
 
     def artifact(self, component, digit):
         target = self.target(component, digit)
-        return {"apiVersion": "release.fugue.dev/v2", "kind": "ImmutableComponentArtifactReceipt",
-                "component": component, "sourceSha": target["revision"], "configSha": target["revision"],
-                "ociRevision": target["revision"], "immutableRef": target["image"]}
+        return {"apiVersion": "release.fugue.dev/v2", "kind": "ImmutableComponentArtifactReceipt", "component": component, "sourceSha": target["revision"], "configSha": target["revision"], "ociRevision": target["revision"], "immutableRef": target["image"]}
 
     def observe(self, api_digit="d"):
-        return observe(self.provision, self.handoff, self.api_intent, self.controller_intent,
-                       self.artifact("api", api_digit), self.artifact("controller", "d"), self.source)
+        return observe(self.provision, self.handoff, self.api_intent, self.controller_intent, self.artifact("api", api_digit), self.artifact("controller", "d"), self.source)
 
     def test_binds_both_images_and_requires_new_progress(self):
         with patch("scripts.verify_app_mail_runtime_rollout.time.time", return_value=100):

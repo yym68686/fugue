@@ -99,9 +99,7 @@ class LocalVerificationTest(unittest.TestCase):
                     mock.patch.object(prepush, "elapsed_timeout_seconds", side_effect=AssertionError("local elapsed limit")),
                     mock.patch.object(prepush, "write_receipt", side_effect=AssertionError("unexpected receipt")),
                 ):
-                    self.assertEqual(prepush._run_gate(
-                        shadow_select=lambda _: plan, shadow_result=reports.append, local_unbounded=True,
-                    ), 0)
+                    self.assertEqual(prepush._run_gate(shadow_select=lambda _: plan, shadow_result=reports.append, local_unbounded=True), 0)
                 run.assert_any_call(plan["goTests"][0], None)
                 self.assertIsNone(reports[0]["elapsedLimitMs"])
 
@@ -135,9 +133,7 @@ class LocalVerificationTest(unittest.TestCase):
                     mock.patch.object(prepush, "run", side_effect=run),
                     mock.patch.object(prepush, "write_receipt", side_effect=AssertionError("unexpected receipt")),
                 ):
-                    self.assertEqual(prepush._run_gate(
-                        shadow_select=lambda _: plan, shadow_result=reports.append, shadow_full_timeout=600,
-                    ), 0)
+                    self.assertEqual(prepush._run_gate(shadow_select=lambda _: plan, shadow_result=reports.append, shadow_full_timeout=600), 0)
                 self.assertEqual(reports[0]["elapsedLimitMs"], expected_limit * 1000)
                 test_timeout = seen[("go", "test", "-count=1", "./...")]
                 if scope == "full":

@@ -45,8 +45,7 @@ class BusinessExplorationConfigurationTests(unittest.TestCase):
         ledger_config["projection_policy"]["dns_query_policy"]["physical_routes"] = source["dns_query_policy"]["physical_routes"]
         ledger = Ledger(ledger_config, old, source)
         ledger.preview.update(intent={"generation": "unchanged"}, business_snapshot_revision="fixed")
-        ledger.preview["runtime_snapshot"] = {"dns_selections": [{"hostname": host, "node_id": node, "type": "A"} for node in ["dns-a", "dns-b"]],
-            "facts": {"dynamic_quality_coverage": {"mode": "all_dynamic", "query_count": 2, "hostnames": {host: "learning_current_ready_primary"}}}}
+        ledger.preview["runtime_snapshot"] = {"dns_selections": [{"hostname": host, "node_id": node, "type": "A"} for node in ["dns-a", "dns-b"]], "facts": {"dynamic_quality_coverage": {"mode": "all_dynamic", "query_count": 2, "hostnames": {host: "learning_current_ready_primary"}}}}
         return config, source, ledger
 
     def test_expired_retirement_rejoins_dynamic_learning_through_existing_cas(self):
@@ -108,8 +107,7 @@ class BusinessExplorationConfigurationTests(unittest.TestCase):
         config, _ = fixture()
         routes = config["projection_policy"]["dns_query_policy"]["physical_routes"]
         policy = routes[0]["business_exploration"]
-        policy.update(version="business-edge-unified-v2", maximum_candidate_basis_points=10000, minimum_connections_per_bucket=1,
-                      unified={"minimum_connections_per_cohort": 5, "rtt_advantage_ms": 20, "promotion_minimum_connections": 8, "promotion_minimum_coverage_basis_points": 9000})
+        policy.update(version="business-edge-unified-v2", maximum_candidate_basis_points=10000, minimum_connections_per_bucket=1, unified={"minimum_connections_per_cohort": 5, "rtt_advantage_ms": 20, "promotion_minimum_connections": 8, "promotion_minimum_coverage_basis_points": 9000})
         business.validate_business_routes(routes)
         for field, value in [("maximum_candidate_basis_points", 1000), ("unified", {}), ("exploration_basis_points", 1)]:
             invalid = copy.deepcopy(routes)
@@ -127,8 +125,7 @@ class BusinessExplorationConfigurationTests(unittest.TestCase):
         for node_id, baseline in [("dns-a", "edge-a"), ("dns-b", "edge-b")]:
             snapshots[node_id] = {"snapshot": {"hostname": route["hostname"], "traffic_class": route["traffic_class"], "path_prefix": route["path_prefix"], "policy": route["policy"], "blockers": [], "current_edge_id": baseline,
                 "candidates": [{"edge_id": edge, "route_proof_verified": True, "hard_gates": []} for edge in ["edge-a", "edge-b"]],
-                "actual_dns_receipt": {"node_id": node_id, "decision_id": "decision-" + node_id, "rcode": 0, "qtype": 1, "write_succeeded": True, "publication": {"serving_lkg": False, "rejected": False},
-                    "answer_publication": {"release_set_id": full["artifact"]["id"], "parent_digest": full["artifact"]["content_hash"], "digest": "sha256:" + "b" * 64, "fencing_token": full["release"]["fencing_token"], "release_channel": "full"}}}}
+                "actual_dns_receipt": {"node_id": node_id, "decision_id": "decision-" + node_id, "rcode": 0, "qtype": 1, "write_succeeded": True, "publication": {"serving_lkg": False, "rejected": False}, "answer_publication": {"release_set_id": full["artifact"]["id"], "parent_digest": full["artifact"]["content_hash"], "digest": "sha256:" + "b" * 64, "fencing_token": full["release"]["fencing_token"], "release_channel": "full"}}}}
         def api(method, path):
             self.assertEqual(method, "GET")
             node_id = business.urllib.parse.parse_qs(business.urllib.parse.urlsplit(path).query)["dns_node_id"][0]

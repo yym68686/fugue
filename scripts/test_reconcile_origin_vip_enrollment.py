@@ -7,9 +7,7 @@ from scripts import reconcile_origin_vip_enrollment as enrollment
 
 
 def declaration():
-    return {"schema": "fugue.origin-vip-enrollment/v1", "clusterUID": "00000000-0000-4000-8000-000000000001",
-            "target": {"tenant": "tenant", "app": "app", "namespace": "fixture", "managedApp": "sample",
-                       "uid": "00000000-0000-4000-8000-000000000002"}, "previousTargets": ["peer/app"]}
+    return {"schema": "fugue.origin-vip-enrollment/v1", "clusterUID": "00000000-0000-4000-8000-000000000001", "target": {"tenant": "tenant", "app": "app", "namespace": "fixture", "managedApp": "sample", "uid": "00000000-0000-4000-8000-000000000002"}, "previousTargets": ["peer/app"]}
 
 
 class EnrollmentTest(unittest.TestCase):
@@ -34,8 +32,7 @@ class EnrollmentTest(unittest.TestCase):
             enrollment.stage_index(states, (old, new, old))
 
     def test_cas_never_force_replaces_policy(self):
-        obj = {"apiVersion": "admissionregistration.k8s.io/v1", "kind": "ValidatingAdmissionPolicy",
-               "metadata": {"uid": "uid", "resourceVersion": "42", "name": "cohort", "annotations": {"keep": "yes"}}, "spec": {"old": True}}
+        obj = {"apiVersion": "admissionregistration.k8s.io/v1", "kind": "ValidatingAdmissionPolicy", "metadata": {"uid": "uid", "resourceVersion": "42", "name": "cohort", "annotations": {"keep": "yes"}}, "spec": {"old": True}}
         with patch.object(enrollment, "kube", return_value={}) as kube:
             enrollment.replace_spec(copy.deepcopy(obj), {"new": True})
         args, kwargs = kube.call_args

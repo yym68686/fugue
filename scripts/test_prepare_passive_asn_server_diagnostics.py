@@ -10,11 +10,7 @@ def fixture():
         {"apiVersion": "apps/v1", "kind": "DaemonSet", "metadata": dict(meta), "spec": {"selector": {"matchLabels": {"example": "edge"}},
          "template": {"metadata": {"labels": {"example": "edge"}}, "spec": {
             "serviceAccountName": "test-edge", "automountServiceAccountToken": False,
-            "containers": [{"name": "dns", "image": "registry.example/edge:build-source",
-                            "ports": [{"name": "dns-udp", "containerPort": 53, "protocol": "UDP"}],
-                            "readinessProbe": {"tcpSocket": {"port": 53}},
-                            "volumeMounts": [{"name": "data", "mountPath": "/var/lib/edge"}],
-                            "securityContext": {"allowPrivilegeEscalation": False}}],
+            "containers": [{"name": "dns", "image": "registry.example/edge:build-source", "ports": [{"name": "dns-udp", "containerPort": 53, "protocol": "UDP"}], "readinessProbe": {"tcpSocket": {"port": 53}}, "volumeMounts": [{"name": "data", "mountPath": "/var/lib/edge"}], "securityContext": {"allowPrivilegeEscalation": False}}],
             "volumes": [{"name": "data", "hostPath": {"path": "/var/lib/edge"}}],
          }}}},
         {"apiVersion": "v1", "kind": "ServiceAccount", "metadata": dict(meta), "automountServiceAccountToken": False},
@@ -24,9 +20,7 @@ def fixture():
 
 class ServerDiagnosticWiringTest(unittest.TestCase):
     def setUp(self):
-        self.options = dict(kind="DaemonSet", workload="test-edge", container="dns", role="dns", account="test-edge",
-                            renewer_image="registry.example/diagnostics@sha256:" + "7" * 64,
-                            trust="test-public-roots", origin="https://fugue-observation-identity.test-system.svc:8443")
+        self.options = dict(kind="DaemonSet", workload="test-edge", container="dns", role="dns", account="test-edge", renewer_image="registry.example/diagnostics@sha256:" + "7" * 64, trust="test-public-roots", origin="https://fugue-observation-identity.test-system.svc:8443")
 
     @staticmethod
     def spec(resources):
@@ -51,23 +45,19 @@ class ServerDiagnosticWiringTest(unittest.TestCase):
         self.assertNotIn("ports", helper)
         self.assertEqual([m["name"] for m in main["volumeMounts"]], ["data", "passive-asn-bundle", "passive-asn-trust"])
         self.assertTrue(main["volumeMounts"][-2]["readOnly"])
-        self.assertEqual([m["name"] for m in helper["volumeMounts"]],
-                         ["passive-asn-bundle", "passive-asn-trust", "passive-asn-enrollment"])
+        self.assertEqual([m["name"] for m in helper["volumeMounts"]], ["passive-asn-bundle", "passive-asn-trust", "passive-asn-enrollment"])
         self.assertFalse(helper["volumeMounts"][0]["readOnly"])
         token = new["volumes"][-1]["projected"]["sources"][0]["serviceAccountToken"]
         self.assertEqual(token, {"audience": wiring.AUDIENCE, "expirationSeconds": 600, "path": "token"})
 
     def test_rejects_default_account_host_network_conflicts_and_existing_group(self):
         base = fixture()
-        for field, value in (("serviceAccountName", "default"), ("hostNetwork", True),
-                             ("automountServiceAccountToken", True), ("securityContext", {"fsGroup": 1})):
+        for field, value in (("serviceAccountName", "default"), ("hostNetwork", True), ("automountServiceAccountToken", True), ("securityContext", {"fsGroup": 1})):
             obj = deepcopy(base)
             self.spec(obj)[field] = value
             with self.assertRaises(ValueError):
                 wiring.prepare(obj, **self.options)
-        for key, addition in (("ports", {"containerPort": 80, "hostPort": wiring.PORT}),
-                              ("volumeMounts", {"name": "other", "mountPath": "/var/run/fugue-passive-asn"}),
-                              ("env", {"name": wiring.PREFIX + "PORT", "value": "12345"})):
+        for key, addition in (("ports", {"containerPort": 80, "hostPort": wiring.PORT}), ("volumeMounts", {"name": "other", "mountPath": "/var/run/fugue-passive-asn"}), ("env", {"name": wiring.PREFIX + "PORT", "value": "12345"})):
             obj = deepcopy(base)
             self.spec(obj)["containers"][0].setdefault(key, []).append(addition)
             with self.assertRaises(ValueError):

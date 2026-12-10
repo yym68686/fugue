@@ -13,8 +13,7 @@ class WorkerRolloutTest(unittest.TestCase):
         rollback = {"image": "rollback-image", "revision": "rollback"}
         declaration = {"workerRevision": "old", "rollbackRevision": "rollback", "apiFloor": "api-floor"}
         state = {"owner": "worker", "fenced": True, "transferUnix": 42, "policyGeneration": 13}
-        handoff = {**state, "policyGeneration": 1, "worker": old, "workerRollback": rollback,
-                   "writerTransferred": True, "activePassObserved": True}
+        handoff = {**state, "policyGeneration": 1, "worker": old, "workerRollback": rollback, "writerTransferred": True, "activePassObserved": True}
         api = {"image": "api-image", "revision": "api", "rollback": rollback, "pods": [("api", "api-uid")]}
         provision = Mock()
         provision.find_primary.return_value = ("primary", "primary-uid")

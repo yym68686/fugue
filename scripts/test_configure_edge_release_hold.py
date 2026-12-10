@@ -18,9 +18,7 @@ def reader_fixture(reader):
         env.append({'name': 'FUGUE_RELEASE_GUARDIAN_AUTHORITY_ACTIVATORS', 'value': 'edge-pool-a,http://control,identity,2,address,host,/,digest,slot-a,slot-b'})
     spec = {'containers': [{'name': 'process', 'image': reader['image'], 'env': env}]}
     meta = {'annotations': {'fugue.pro/oci-revision': reader['revision']}, 'labels': {'app': reader['role']}}
-    deployment = {'metadata': {'name': reader['deployment'], 'uid': reader['uid'], 'generation': 3, 'annotations': {p.CAPABILITY: 'v1'}},
-                  'spec': {'replicas': 1, 'template': {'metadata': meta, 'spec': spec}},
-                  'status': dict(observedGeneration=3, replicas=1, updatedReplicas=1, readyReplicas=1, availableReplicas=1)}
+    deployment = {'metadata': {'name': reader['deployment'], 'uid': reader['uid'], 'generation': 3, 'annotations': {p.CAPABILITY: 'v1'}}, 'spec': {'replicas': 1, 'template': {'metadata': meta, 'spec': spec}}, 'status': dict(observedGeneration=3, replicas=1, updatedReplicas=1, readyReplicas=1, availableReplicas=1)}
     pod = {'metadata': dict(meta, uid='pod-uid'), 'spec': spec, 'status': {'phase': 'Running', 'conditions': [{'type': 'Ready', 'status': 'True'}], 'containerStatuses': [{'name': 'process', 'imageID': reader['image'], 'ready': True, 'state': {'running': {}}}]}}
     return deployment, {'items': [pod]}
 

@@ -32,8 +32,7 @@ class DynamicQualityConfigurationTests(unittest.TestCase):
         dynamic.update(fleet_default="active", fleet_default_hosts=["app.example.test"])
         quality.validate(config)
         quality.check_delta(previous, config["projection_policy"])
-        for change in ({"fleet_default": "other"}, {"fleet_default_hosts": []},
-                       {"fleet_default_hosts": ["app.example.test", "app.example.test"]}):
+        for change in ({"fleet_default": "other"}, {"fleet_default_hosts": []}, {"fleet_default_hosts": ["app.example.test", "app.example.test"]}):
             invalid = copy.deepcopy(config)
             invalid["projection_policy"]["dns_query_policy"]["dynamic_quality"].update(change)
             with self.assertRaises(ValueError):
@@ -149,9 +148,7 @@ class DynamicQualityConfigurationTests(unittest.TestCase):
                 self.assertEqual(client("GET", "/v1/fixture"), {"ok": True})
                 self.assertEqual(request.call_count, 2)
                 wait.assert_called_once_with(2)
-        cases = [("POST", None, quality.ArtifactTransportError()), ("POST", {"idempotency_key": "fixed"}, quality.ArtifactHTTPError(503)),
-                 ("GET", {}, quality.ArtifactTransportError()), ("GET", None, quality.ArtifactHTTPError(409)),
-                 ("GET", None, quality.ArtifactHTTPError(403)), ("GET", None, ValueError("invalid JSON or response bound"))]
+        cases = [("POST", None, quality.ArtifactTransportError()), ("POST", {"idempotency_key": "fixed"}, quality.ArtifactHTTPError(503)), ("GET", {}, quality.ArtifactTransportError()), ("GET", None, quality.ArtifactHTTPError(409)), ("GET", None, quality.ArtifactHTTPError(403)), ("GET", None, ValueError("invalid JSON or response bound"))]
         for method, body, failure in cases:
             with self.subTest(method=method, failure=str(failure)), patch.object(quality.API, "__call__", side_effect=failure) as request, patch.object(quality.time, "sleep") as wait:
                 with self.assertRaises(type(failure)):

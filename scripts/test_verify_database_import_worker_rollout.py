@@ -14,11 +14,9 @@ class ImportWorkerRolloutTest(unittest.TestCase):
         self.new_worker = {"revision": "new-revision", "image": "new-image", "runtimeDigests": ["new-image"]}
         self.state = {"owner": "worker", "fenced": True, "transferUnix": 100}
         self.handoff = {**self.state, "writerTransferred": True, "worker": self.old_worker}
-        self.before = {"primary": list(self.primary), "generation": 2, "deploymentUID": "deployment-uid",
-                       "workerPodUID": "old-pod-uid", "lastQueuePoll": 150, "worker": self.old_worker}
+        self.before = {"primary": list(self.primary), "generation": 2, "deploymentUID": "deployment-uid", "workerPodUID": "old-pod-uid", "lastQueuePoll": 150, "worker": self.old_worker}
         self.workload = "deployment-uid", 3, [("new-pod", "new-pod-uid")]
-        self.progress = {**self.state, "workerPodUID": "new-pod-uid", "lastQueuePoll": 165,
-                         "workerRollback": {"revision": "old-revision", "image": "old-image"}}
+        self.progress = {**self.state, "workerPodUID": "new-pod-uid", "lastQueuePoll": 165, "workerRollback": {"revision": "old-revision", "image": "old-image"}}
 
     def observe(self):
         with (patch.object(rollout, "verify_workload", return_value=self.workload),

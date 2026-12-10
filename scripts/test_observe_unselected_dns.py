@@ -5,8 +5,7 @@ from scripts import observe_unselected_dns as observer
 from scripts.test_check_unselected_dns_roll import CLUSTER_UID, DNS, NS, NS_UID, POD_UID, inventory
 
 
-CONFIG = {"schema": "fugue.unselected-dns-observation/v1", "namespace": NS, "namespaceUID": NS_UID,
-          "clusterUID": CLUSTER_UID, "workloads": [DNS]}
+CONFIG = {"schema": "fugue.unselected-dns-observation/v1", "namespace": NS, "namespaceUID": NS_UID, "clusterUID": CLUSTER_UID, "workloads": [DNS]}
 REVISION = {"fugue.pro/oci-revision": "1" * 40, "fugue.pro/production-config-sha": "2" * 40}
 
 
@@ -23,8 +22,7 @@ class Inventory:
             raise AssertionError("observation must be read-only")
         if kind == "namespace":
             return {"metadata": {"uid": {"kube-system": CLUSTER_UID, NS: NS_UID}[args[0]]}}
-        return {"items": deepcopy({"daemonsets": self.workloads, "pods": self.pods, "services": self.services,
-                                  "endpointslices": self.slices}[kind])}
+        return {"items": deepcopy({"daemonsets": self.workloads, "pods": self.pods, "services": self.services, "endpointslices": self.slices}[kind])}
 
 
 class ObserveStandbyTest(unittest.TestCase):
@@ -67,8 +65,7 @@ class ObserveStandbyTest(unittest.TestCase):
                     result["metadata"]["uid"] = POD_UID
                 return result
 
-            with self.subTest(wrong_cluster=wrong_cluster), self.assertRaisesRegex(
-                    ValueError, "incarnation" if wrong_cluster else "changed during"):
+            with self.subTest(wrong_cluster=wrong_cluster), self.assertRaisesRegex(ValueError, "incarnation" if wrong_cluster else "changed during"):
                 observer.observe(CONFIG, read=read)
 
     def test_declaration_scope_is_explicit_and_bounded(self):

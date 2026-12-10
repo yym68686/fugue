@@ -20,14 +20,11 @@ class SyntheticRevisionTests(unittest.TestCase):
         self.write(release.WORKFLOW, self.workflow)
         self.before = self.commit('source')
         run, check_output = subprocess.run, subprocess.check_output
-        self.enterContext(patch.object(release.subprocess, 'run',
-            side_effect=lambda cmd, **kw: run(cmd, cwd=kw.pop('cwd', self.repo), **kw)))
-        self.enterContext(patch.object(release.subprocess, 'check_output',
-            side_effect=lambda cmd, **kw: check_output(cmd, cwd=self.repo, **kw)))
+        self.enterContext(patch.object(release.subprocess, 'run', side_effect=lambda cmd, **kw: run(cmd, cwd=kw.pop('cwd', self.repo), **kw)))
+        self.enterContext(patch.object(release.subprocess, 'check_output', side_effect=lambda cmd, **kw: check_output(cmd, cwd=self.repo, **kw)))
 
     def git(self, *args):
-        return subprocess.run(['git', *args], cwd=self.repo, check=True,
-                              capture_output=True, text=True).stdout.strip()
+        return subprocess.run(['git', *args], cwd=self.repo, check=True, capture_output=True, text=True).stdout.strip()
 
     def write(self, path, contents):
         target = self.repo / path

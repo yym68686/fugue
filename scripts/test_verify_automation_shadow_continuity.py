@@ -7,16 +7,11 @@ from scripts.provision_observation_worker_database import ProvisionError
 
 
 def release(component, revision, generation):
-    return {"target": {"revision": revision, "image": f"image-{revision}"},
-            "deployment": f"deployment-{component}", "generation": generation,
-            "pods": [[f"{component}-pod-{generation}", f"{component}-uid-{generation}"]],
-            "rollback": ["predecessor", "image-predecessor"]}
+    return {"target": {"revision": revision, "image": f"image-{revision}"}, "deployment": f"deployment-{component}", "generation": generation, "pods": [[f"{component}-pod-{generation}", f"{component}-uid-{generation}"]], "rollback": ["predecessor", "image-predecessor"]}
 
 
 def database(completed, timestamp, holder="worker-uid-1", failed=0):
-    return {"owner": "worker", "cursor": True, "gateReady": True, "completed": completed,
-            "failed": failed, "lastSuccessfulAt": timestamp,
-            "lockHolders": [{"owner": "worker", "uid": holder}]}
+    return {"owner": "worker", "cursor": True, "gateReady": True, "completed": completed, "failed": failed, "lastSuccessfulAt": timestamp, "lockHolders": [{"owner": "worker", "uid": holder}]}
 
 
 class ContinuityTests(unittest.TestCase):
@@ -33,8 +28,7 @@ class ContinuityTests(unittest.TestCase):
         return result
 
     def baseline(self, component):
-        return {"schema": continuity.SCHEMA, "component": component, "revision": f"{component}-1",
-                "primary": ["pg", "pg-uid"], "workloads": self.original, "database": self.original_database}
+        return {"schema": continuity.SCHEMA, "component": component, "revision": f"{component}-1", "primary": ["pg", "pg-uid"], "workloads": self.original, "database": self.original_database}
 
     def test_accepts_exact_api_rollout_and_rejects_old_pod_or_worker_replacement(self):
         new = self.rollout("api")
@@ -63,8 +57,7 @@ class ContinuityTests(unittest.TestCase):
         metrics.side_effect = [disabled, disabled]
         continuity.verify_retired_api_pods(self.provision, pods)
         self.assertEqual(["api-a", "api-b"], [call.args[1] for call in metrics.call_args_list])
-        for bad in ("", disabled.replace("leader 0", "leader 1"), disabled + disabled,
-                    disabled + 'fugue_automation_shadow_loop_active{extra="true"} 1\n'):
+        for bad in ("", disabled.replace("leader 0", "leader 1"), disabled + disabled, disabled + 'fugue_automation_shadow_loop_active{extra="true"} 1\n'):
             with self.subTest(sample=bad):
                 metrics.side_effect = [disabled, bad]
                 with self.assertRaisesRegex(ProvisionError, "API Pod api-b"):
@@ -74,8 +67,7 @@ class ContinuityTests(unittest.TestCase):
         with self.assertRaisesRegex(ProvisionError, "requires an API rollout baseline"):
             continuity.observe(self.provision, "api", "api-2", api_scheduler_disabled=True)
         with self.assertRaisesRegex(ProvisionError, "requires an API rollout baseline"):
-            continuity.observe(self.provision, "worker", "worker-2", self.baseline("worker"),
-                               api_scheduler_disabled=True)
+            continuity.observe(self.provision, "worker", "worker-2", self.baseline("worker"), api_scheduler_disabled=True)
 
     @patch.object(continuity.time, "sleep")
     @patch.object(continuity, "verify_retired_api_pods")
@@ -89,8 +81,7 @@ class ContinuityTests(unittest.TestCase):
         settled = database(11, "2026-12-02T12:00:30+00:00")
         advanced = database(12, "2026-12-02T12:01:00+00:00")
         db.side_effect = [settled, advanced, advanced]
-        receipt = continuity.observe(self.provision, "api", "api-2", self.baseline("api"),
-                                     api_scheduler_disabled=True)
+        receipt = continuity.observe(self.provision, "api", "api-2", self.baseline("api"), api_scheduler_disabled=True)
         self.assertTrue(receipt["apiSchedulerDisabled"])
         self.assertEqual(advanced, receipt["database"])
         retired.assert_called_once_with(self.provision, identify.return_value["api"]["pods"])

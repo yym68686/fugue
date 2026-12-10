@@ -20,15 +20,10 @@ class SelectPassiveASNTrialPreflightTest(unittest.TestCase):
         self.git("config", "user.email", "test@example.test")
         self.git("commit", "-qm", "stage worker", "--allow-empty")
         self.worker = self.git("rev-parse", "HEAD")
-        self.binding = {"schema": "fugue.passive-asn-comparison-binding/v1",
-                        "bindingName": "fugue-observation-identity-bindings-r1-worker-v2-compare-1",
-                        "workerRevision": self.worker,
-                        "workerImage": "ghcr.io/yym68686/fugue-observation-worker@sha256:" + "a" * 64,
-                        "stageRun": "100001", "stageAttempt": "2"}
+        self.binding = {"schema": "fugue.passive-asn-comparison-binding/v1", "bindingName": "fugue-observation-identity-bindings-r1-worker-v2-compare-1", "workerRevision": self.worker, "workerImage": "ghcr.io/yym68686/fugue-observation-worker@sha256:" + "a" * 64, "stageRun": "100001", "stageAttempt": "2"}
         self.write(preflight.BINDING, self.binding)
         self.before = self.commit("admit issuer")
-        self.declaration = {"schema": "fugue.passive-asn-trial-preflight/v1", "issuerRevision": self.before,
-                            "issuerRun": "100002", "attempt": 1}
+        self.declaration = {"schema": "fugue.passive-asn-trial-preflight/v1", "issuerRevision": self.before, "issuerRun": "100002", "attempt": 1}
 
     def git(self, *args):
         return subprocess.check_output(["git", *args], stderr=subprocess.PIPE, text=True).strip()
@@ -50,9 +45,7 @@ class SelectPassiveASNTrialPreflightTest(unittest.TestCase):
     def test_only_reports_exact_historical_artifact_coordinates(self):
         revision = self.declare()
         self.git("update-ref", "refs/remotes/origin/main", revision)
-        self.assertEqual(preflight.select(self.before, revision, latest="origin/main"),
-                         {"issuerRun": "100002", "issuerRevision": self.before, "stageRun": "100001",
-                          "stageAttempt": "2", "workerRevision": self.worker})
+        self.assertEqual(preflight.select(self.before, revision, latest="origin/main"), {"issuerRun": "100002", "issuerRevision": self.before, "stageRun": "100001", "stageAttempt": "2", "workerRevision": self.worker})
         self.assertEqual(preflight.select(self.worker, self.before), {})
 
     def test_rejects_declaration_bundled_with_other_change(self):
@@ -107,11 +100,9 @@ class SelectPassiveASNTrialPreflightTest(unittest.TestCase):
         trial = self.commit("declare comparison")
         self.assertEqual(preflight.select(self.before, trial), {})
         self.assertEqual(preflight.select(self.before, trial, mode="comparison")["issuerRun"], "100002")
-        self.write(preflight.RECOVERY, {"schema": "fugue.passive-asn-production-recovery/v1",
-                                        "trialRevision": trial, "trialRun": "100003"})
+        self.write(preflight.RECOVERY, {"schema": "fugue.passive-asn-production-recovery/v1", "trialRevision": trial, "trialRun": "100003"})
         recover = self.commit("revoke prior comparison")
-        self.assertEqual(preflight.select(trial, recover, mode="recovery"),
-                         {"trialRevision": trial, "trialRun": "100003"})
+        self.assertEqual(preflight.select(trial, recover, mode="recovery"), {"trialRevision": trial, "trialRun": "100003"})
         self.git("update-ref", "refs/remotes/origin/main", recover)
         self.git("switch", "--detach", trial)
         with self.assertRaisesRegex(ProvisionError, "inputs changed on main"):
@@ -119,8 +110,7 @@ class SelectPassiveASNTrialPreflightTest(unittest.TestCase):
 
     def test_cannot_combine_comparison_and_recovery_or_use_same_commit(self):
         self.write(preflight.COMPARISON, {**self.declaration, "schema": preflight.COMPARISON_SCHEMA})
-        self.write(preflight.RECOVERY, {"schema": "fugue.passive-asn-production-recovery/v1",
-                                       "trialRevision": self.before, "trialRun": "100003"})
+        self.write(preflight.RECOVERY, {"schema": "fugue.passive-asn-production-recovery/v1", "trialRevision": self.before, "trialRun": "100003"})
         bundled = self.commit("bundle requests")
         for mode in ("comparison", "recovery"):
             with self.assertRaisesRegex(ProvisionError, "declaration-only"):

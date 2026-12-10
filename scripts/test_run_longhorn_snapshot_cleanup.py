@@ -14,9 +14,7 @@ SECOND = ('pvc-other', 'second-point', 'run_other')
 
 
 def event(kind='DELETED', version='10', deleting=True):
-    return dict(type=kind, object=dict(kind='Backup', metadata=dict(
-        resourceVersion=version, deletionTimestamp='2026-01-01T02:00:00Z' if deleting else None,
-        labels={worker.WATCH_LABEL: KEY[2]}), spec=dict(snapshotName=KEY[1]), status=dict(volumeName=KEY[0])))
+    return dict(type=kind, object=dict(kind='Backup', metadata=dict(resourceVersion=version, deletionTimestamp='2026-01-01T02:00:00Z' if deleting else None, labels={worker.WATCH_LABEL: KEY[2]}), spec=dict(snapshotName=KEY[1]), status=dict(volumeName=KEY[0])))
 
 
 class QueueTests(unittest.TestCase):
@@ -61,20 +59,16 @@ class QueueTests(unittest.TestCase):
 
     def test_capacity_deferral_does_not_delay_another_volume_and_keeps_reason(self):
         self.queue.refill([KEY, SECOND], 100)
-        worker.reconcile_job(self.queue, self.queue.due(100), dict(
-            phase='blocked', observed_targets=[KEY],
-            blocked=[dict(snapshot=KEY[1], reason='database filesystem below stop line')]), 100, True)
+        worker.reconcile_job(self.queue, self.queue.due(100), dict(phase='blocked', observed_targets=[KEY], blocked=[dict(snapshot=KEY[1], reason='database filesystem below stop line')]), 100, True)
         self.assertEqual(self.queue.due(100), (*SECOND, 0))
         with self.queue.transaction() as db:
-            self.assertEqual(db.execute('SELECT state,reason,due FROM jobs WHERE volume=?', (KEY[0],)).fetchone(),
-                             ('retry', 'database filesystem below stop line', 130))
+            self.assertEqual(db.execute('SELECT state,reason,due FROM jobs WHERE volume=?', (KEY[0],)).fetchone(), ('retry', 'database filesystem below stop line', 130))
 
     def test_absence_is_not_a_native_completion_and_can_be_reconsidered(self):
         self.queue.refill([KEY, SECOND], 100)
         worker.reconcile_job(self.queue, self.queue.due(100), dict(phase='idle', observed_targets=[]), 100, True)
         self.assertEqual(self.queue.count(), {'absent': 1, 'pending': 1})
-        worker.reconcile_job(self.queue, self.queue.due(100),
-                             dict(phase='completed', selected_target=SECOND), 100, True)
+        worker.reconcile_job(self.queue, self.queue.due(100), dict(phase='completed', selected_target=SECOND), 100, True)
         self.assertEqual(self.queue.count(), {'absent': 1, 'completed': 1})
         self.queue.recheck_gone([KEY, SECOND], 200)
         self.assertEqual(self.queue.due(200), (*KEY, 1))
@@ -128,15 +122,11 @@ class QueueTests(unittest.TestCase):
     def test_database_filesystem_block_defers_sibling_snapshots_on_same_volume_only(self):
         sibling = (KEY[0], 'snap-sibling', 'run-sibling')
         self.queue.refill([KEY, sibling, SECOND], 100)
-        worker.reconcile_job(self.queue, self.queue.due(100), dict(
-            phase='blocked', observed_targets=[KEY],
-            blocked=[dict(kind='target_blocked_pre_delete', capacity_scope='database-filesystem',
-                          snapshot=KEY[1], reason='target database space is below the hard stop')]), 100, True)
+        worker.reconcile_job(self.queue, self.queue.due(100), dict(phase='blocked', observed_targets=[KEY], blocked=[dict(kind='target_blocked_pre_delete', capacity_scope='database-filesystem', snapshot=KEY[1], reason='target database space is below the hard stop')]), 100, True)
         # Other volume remains immediately due while sibling on blocked volume is deferred.
         self.assertEqual(self.queue.due(100), (*SECOND, 0))
         with self.queue.transaction() as db:
-            rows = dict((snap, (state, due)) for snap, state, due in
-                        db.execute('SELECT snapshot,state,due FROM jobs WHERE volume=?', (KEY[0],)).fetchall())
+            rows = dict((snap, (state, due)) for snap, state, due in db.execute('SELECT snapshot,state,due FROM jobs WHERE volume=?', (KEY[0],)).fetchall())
         self.assertEqual(rows[KEY[1]], ('retry', 130))
         self.assertEqual(rows[sibling[1]], ('retry', 130))
 

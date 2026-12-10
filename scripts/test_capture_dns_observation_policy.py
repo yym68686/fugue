@@ -21,17 +21,13 @@ class ObservationPolicyTests(unittest.TestCase):
         candidate = fixture.candidate()
         current = transport.service(config, config['listeners'][0])
         current['metadata'].update(uid='service', resourceVersion='1')
-        declaration = {'schema': 'fugue.dns-public-observation/v2', 'servers': ['8.8.8.8'],
-                       'queries': [{'hostname': 'app.example.test', 'type': 'A', 'answer_source': 'verified_serving_policy'}]}
+        declaration = {'schema': 'fugue.dns-public-observation/v2', 'servers': ['8.8.8.8'], 'queries': [{'hostname': 'app.example.test', 'type': 'A', 'answer_source': 'verified_serving_policy'}]}
         return config, candidate, current, declaration
 
     def coherent_fixture(self):
         config, candidate, current, declaration = self.fixture()
         queries = declaration['queries']
-        request = {'signing_key': 'synthetic-private-material',
-                   'checkpoint': {'applied_at': '2026-01-01T00:00:00Z', 'private': 'synthetic-private-material'},
-                   'snapshot': {'checkpoint_valid_until': '2026-01-02T00:01:00Z',
-                                'evaluated_at': '2026-01-01T00:01:01Z', 'ready': True}}
+        request = {'signing_key': 'synthetic-private-material', 'checkpoint': {'applied_at': '2026-01-01T00:00:00Z', 'private': 'synthetic-private-material'}, 'snapshot': {'checkpoint_valid_until': '2026-01-02T00:01:00Z', 'evaluated_at': '2026-01-01T00:01:01Z', 'ready': True}}
         assignment = {'artifact_id': 'dns-bundle', 'artifact_release_id': 'release', 'fencing_token': 7}
         request['checkpoint']['candidate'] = {'assignment': assignment}
         request['snapshot']['assignment'] = copy.deepcopy(assignment)
@@ -55,9 +51,7 @@ class ObservationPolicyTests(unittest.TestCase):
             start = datetime.datetime.fromisoformat(request['checkpoint']['applied_at'].replace('Z', '+00:00'))
             until = datetime.datetime.fromisoformat(request['snapshot']['checkpoint_valid_until'].replace('Z', '+00:00'))
             mixed = start + datetime.timedelta(days=1) != until
-            return subprocess.CompletedProcess(args, int(mixed),
-                                               json.dumps({'schema': 'fugue.dns-observation-policy/v1'}),
-                                               'DNS observation policy rejected: checkpoint_deadline' if mixed else '')
+            return subprocess.CompletedProcess(args, int(mixed), json.dumps({'schema': 'fugue.dns-observation-policy/v1'}), 'DNS observation policy rejected: checkpoint_deadline' if mixed else '')
         output = io.StringIO()
         with patch.object(observation, 'candidate_request', side_effect=requests) as read, \
                 patch.object(observation.subprocess, 'run', side_effect=verify), \
@@ -69,8 +63,7 @@ class ObservationPolicyTests(unittest.TestCase):
         self.assertEqual(read.call_count, 3)
         self.assertEqual(unchanged.call_count, 3)
         self.assertEqual(sleep.call_count, 2)
-        self.assertEqual([value['checkpoint']['applied_at'] for value in seen],
-                         [first['checkpoint']['applied_at']] * 2 + [last['checkpoint']['applied_at']])
+        self.assertEqual([value['checkpoint']['applied_at'] for value in seen], [first['checkpoint']['applied_at']] * 2 + [last['checkpoint']['applied_at']])
         self.assertEqual(seen[-1]['signing_key'], 'synthetic-current-key')
         self.assertNotIn('synthetic-private-material', output.getvalue())
         self.assertNotIn('synthetic-current-key', output.getvalue())
@@ -82,8 +75,7 @@ class ObservationPolicyTests(unittest.TestCase):
         config, candidate, current, queries, request = self.coherent_fixture()
         output = io.StringIO()
         with patch.object(observation, 'candidate_request', side_effect=lambda *args: copy.deepcopy(request)) as read, \
-                patch.object(observation.subprocess, 'run', return_value=subprocess.CompletedProcess(
-                    [], 1, '', 'DNS observation policy rejected: checkpoint_deadline')) as verify, \
+                patch.object(observation.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1, '', 'DNS observation policy rejected: checkpoint_deadline')) as verify, \
                 patch.object(observation, 'unchanged_backend') as unchanged, \
                 patch.object(observation.time, 'monotonic', return_value=0), \
                 patch.object(observation.time, 'sleep') as sleep, \
@@ -108,9 +100,7 @@ class ObservationPolicyTests(unittest.TestCase):
             request = json.loads(kwargs['input'])
             seen.append(request)
             mixed = request['checkpoint']['parent']['content_hash'] != request['snapshot']['parent_digest']
-            return subprocess.CompletedProcess(args, int(mixed),
-                json.dumps({'schema': 'fugue.dns-observation-policy/v1'}),
-                'DNS observation policy rejected: snapshot_parent' if mixed else '')
+            return subprocess.CompletedProcess(args, int(mixed), json.dumps({'schema': 'fugue.dns-observation-policy/v1'}), 'DNS observation policy rejected: snapshot_parent' if mixed else '')
         with patch.object(observation, 'candidate_request', side_effect=[first, last]), \
                 patch.object(observation.subprocess, 'run', side_effect=verify), \
                 patch.object(observation, 'unchanged_backend') as unchanged, \
@@ -124,8 +114,7 @@ class ObservationPolicyTests(unittest.TestCase):
     def test_persistent_parent_mismatch_never_becomes_verified(self):
         config, candidate, current, queries, request = self.coherent_fixture()
         with patch.object(observation, 'candidate_request', return_value=request) as read, \
-                patch.object(observation.subprocess, 'run', return_value=subprocess.CompletedProcess(
-                    [], 1, '', 'DNS observation policy rejected: snapshot_parent')), \
+                patch.object(observation.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1, '', 'DNS observation policy rejected: snapshot_parent')), \
                 patch.object(observation, 'unchanged_backend'), \
                 patch.object(observation.time, 'monotonic', return_value=0), \
                 patch.object(observation.time, 'sleep'), \
@@ -173,8 +162,7 @@ class ObservationPolicyTests(unittest.TestCase):
     def test_expected_set_mismatch_stays_fail_closed(self):
         config, candidate, current, queries, request = self.coherent_fixture()
         with patch.object(observation, 'candidate_request', return_value=request) as read, \
-                patch.object(observation.subprocess, 'run', return_value=subprocess.CompletedProcess(
-                    [], 1, '', 'DNS observation policy rejected: assignment_expected_set')) as verify, \
+                patch.object(observation.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1, '', 'DNS observation policy rejected: assignment_expected_set')) as verify, \
                 patch.object(observation, 'unchanged_backend'), \
                 patch.object(observation.time, 'monotonic', return_value=0), \
                 patch.object(observation.time, 'sleep'), \
@@ -188,8 +176,7 @@ class ObservationPolicyTests(unittest.TestCase):
         config, candidate, current, queries, request = self.coherent_fixture()
         messages = [message for message, category in observation.POLICY_VERIFIER_REJECTIONS.items()
                     if category not in observation.CAPTURE_PAIR_REJECTIONS]
-        messages += ['synthetic-private-material',
-                     'DNS observation policy rejected: checkpoint_deadline\nsynthetic-private-material']
+        messages += ['synthetic-private-material', 'DNS observation policy rejected: checkpoint_deadline\nsynthetic-private-material']
         for message in messages:
             with self.subTest(message=message), \
                     patch.object(observation, 'candidate_request', return_value=copy.deepcopy(request)) as read, \
@@ -229,9 +216,7 @@ class ObservationPolicyTests(unittest.TestCase):
         for rejected in [False, True]:
             with self.subTest(rejected=rejected), \
                     patch.object(observation, 'candidate_request', return_value=copy.deepcopy(request)) as read, \
-                    patch.object(observation.subprocess, 'run', return_value=subprocess.CompletedProcess(
-                        [], int(rejected), json.dumps({'schema': 'fugue.dns-observation-policy/v1'}),
-                        'DNS observation policy rejected: checkpoint_deadline' if rejected else '')), \
+                    patch.object(observation.subprocess, 'run', return_value=subprocess.CompletedProcess([], int(rejected), json.dumps({'schema': 'fugue.dns-observation-policy/v1'}), 'DNS observation policy rejected: checkpoint_deadline' if rejected else '')), \
                     patch.object(observation, 'unchanged_backend', side_effect=ValueError('backend changed')), \
                     patch.object(observation.time, 'sleep') as sleep, \
                     patch.object(observation.sys, 'stderr', io.StringIO()):
@@ -264,8 +249,7 @@ class ObservationPolicyTests(unittest.TestCase):
                 def read(*args):
                     self.assertEqual(args[0], 'get', 'observation attempted a write')
                     if args[1] == 'nodes':
-                        return {'items': [{'metadata': {'name': candidate['pod']['spec']['nodeName']},
-                                           'status': {'addresses': [{'address': '1.1.1.1' if scenario == 'wrong-node' else '8.8.8.8'}]}}]}
+                        return {'items': [{'metadata': {'name': candidate['pod']['spec']['nodeName']}, 'status': {'addresses': [{'address': '1.1.1.1' if scenario == 'wrong-node' else '8.8.8.8'}]}}]}
                     if args[1] == 'service':
                         value = copy.deepcopy(current)
                         if read.services and scenario == 'service-changed':
@@ -285,8 +269,7 @@ class ObservationPolicyTests(unittest.TestCase):
                     self.assertEqual(request['observation_queries'], [{'hostname': 'app.example.test', 'type': 'A'}])
                     self.assertEqual(request['signing_key'], 'synthetic-private-material')
                     self.assertNotIn('synthetic-private-material', ' '.join(args))
-                    return subprocess.CompletedProcess(args, int(scenario == 'verification-failed'),
-                                                       json.dumps({'schema': 'fugue.dns-observation-policy/v1'}), 'synthetic-private-material')
+                    return subprocess.CompletedProcess(args, int(scenario == 'verification-failed'), json.dumps({'schema': 'fugue.dns-observation-policy/v1'}), 'synthetic-private-material')
                 with patch.object(transport, 'read_json', side_effect=read), \
                         patch.object(transport, 'handoff_backend', return_value=candidate), \
                         patch.object(transport, 'validate_handoff_endpoints') as endpoints, \
@@ -313,8 +296,7 @@ class ObservationPolicyTests(unittest.TestCase):
                 checkpoints = []
                 def read(*args):
                     if args[:2] == ('get', 'nodes'):
-                        return {'items': [{'metadata': {'name': pod['spec']['nodeName']},
-                                           'status': {'addresses': [{'address': '8.8.8.8'}]}}]}
+                        return {'items': [{'metadata': {'name': pod['spec']['nodeName']}, 'status': {'addresses': [{'address': '8.8.8.8'}]}}]}
                     if args[:2] == ('get', 'service'):
                         return copy.deepcopy(current)
                     if args[:2] == ('get', 'pods'):
@@ -325,14 +307,9 @@ class ObservationPolicyTests(unittest.TestCase):
                             fresh['metadata']['uid'] = 'replacement'
                         return fresh
                     if args[:2] == ('get', 'endpointslices'):
-                        owner = {'kind': 'Service', 'name': current['metadata']['name'],
-                                 'uid': current['metadata']['uid'], 'controller': True}
+                        owner = {'kind': 'Service', 'name': current['metadata']['name'], 'uid': current['metadata']['uid'], 'controller': True}
                         ref = {key: pod['metadata'][key] for key in ('name', 'namespace', 'uid')}
-                        return {'items': [{'metadata': {'namespace': config['namespace'], 'ownerReferences': [owner]},
-                                           'ports': [{'protocol': p, 'port': 53} for p in ('UDP', 'TCP')],
-                                           'endpoints': [{'nodeName': pod['spec']['nodeName'],
-                                                          'targetRef': dict(ref, kind='Pod'),
-                                                          'addresses': ['10.0.0.2'], 'conditions': {'ready': True}}]}]}
+                        return {'items': [{'metadata': {'namespace': config['namespace'], 'ownerReferences': [owner]}, 'ports': [{'protocol': p, 'port': 53} for p in ('UDP', 'TCP')], 'endpoints': [{'nodeName': pod['spec']['nodeName'], 'targetRef': dict(ref, kind='Pod'), 'addresses': ['10.0.0.2'], 'conditions': {'ready': True}}]}]}
                     if args[:2] == ('get', 'secret'):
                         return {'data': {'key': 'c3ludGhldGljLXRlc3Qta2V5'}}
                     if args[0] == 'exec':
@@ -362,13 +339,11 @@ class ObservationPolicyTests(unittest.TestCase):
                         result = observation.capture(declaration, b'declaration', config, '/approved/verifier')
                         self.assertEqual(result['servers'][0]['pod_uid'], uid)
                         self.assertEqual(checkpoints, [1, 2])
-                        self.assertEqual([json.loads(line)['outcome'] for line in output.getvalue().splitlines()],
-                                         ['retry', 'verified'])
+                        self.assertEqual([json.loads(line)['outcome'] for line in output.getvalue().splitlines()], ['retry', 'verified'])
                         check.assert_called_once()
                         sleep.assert_called_once()
                     else:
-                        error = {'replaced': ValueError, 'unavailable': transport.ObservationUnavailable,
-                                 'forbidden': RuntimeError}[scenario]
+                        error = {'replaced': ValueError, 'unavailable': transport.ObservationUnavailable, 'forbidden': RuntimeError}[scenario]
                         with self.assertRaises(error):
                             observation.capture(declaration, b'declaration', config, '/approved/verifier')
                         check.assert_not_called()
@@ -392,31 +367,21 @@ class ObservationPolicyTests(unittest.TestCase):
 
     def test_verifier_failures_keep_only_allowlisted_categories(self):
         cases = [(message, category) for message, category in observation.POLICY_VERIFIER_REJECTIONS.items()]
-        cases += [('synthetic-private-material', 'verifier_failed'),
-                  ('DNS observation policy authority or freshness mismatch\nsynthetic-private-material', 'verifier_failed'),
-                  ('DNS observation policy rejected: snapshot_plan\nsynthetic-private-material', 'verifier_failed'),
-                  ('DNS observation policy rejected: synthetic-private-material', 'verifier_failed')]
+        cases += [('synthetic-private-material', 'verifier_failed'), ('DNS observation policy authority or freshness mismatch\nsynthetic-private-material', 'verifier_failed'), ('DNS observation policy rejected: snapshot_plan\nsynthetic-private-material', 'verifier_failed'), ('DNS observation policy rejected: synthetic-private-material', 'verifier_failed')]
         for message, category in cases:
-            with self.subTest(category=category, message=message), patch.object(
-                    observation.subprocess, 'run', return_value=subprocess.CompletedProcess(
-                        ['/approved/verifier', '--export-policy'], 1, 'synthetic-private-material', message)):
+            with self.subTest(category=category, message=message), patch.object(observation.subprocess, 'run', return_value=subprocess.CompletedProcess(['/approved/verifier', '--export-policy'], 1, 'synthetic-private-material', message)):
                 with self.assertRaisesRegex(ValueError, ': ' + category + '$') as raised:
                     observation.verified_policy({'signing_key': 'synthetic-private-material'}, '/approved/verifier')
                 self.assertNotIn('synthetic-private-material', str(raised.exception))
 
     def test_verifier_output_and_timeout_fail_closed_without_private_details(self):
-        cases = [('not-json synthetic-private-material', 'output_encoding'),
-                 (json.dumps(['synthetic-private-material']), 'output_schema'),
-                 (json.dumps({'schema': 'synthetic-private-material'}), 'output_schema'),
-                 ('synthetic-private-material' * (256 << 10), 'output_size')]
+        cases = [('not-json synthetic-private-material', 'output_encoding'), (json.dumps(['synthetic-private-material']), 'output_schema'), (json.dumps({'schema': 'synthetic-private-material'}), 'output_schema'), ('synthetic-private-material' * (256 << 10), 'output_size')]
         for output, category in cases:
-            with self.subTest(category=category), patch.object(observation.subprocess, 'run',
-                    return_value=subprocess.CompletedProcess(['/approved/verifier'], 0, output, 'synthetic-private-material')):
+            with self.subTest(category=category), patch.object(observation.subprocess, 'run', return_value=subprocess.CompletedProcess(['/approved/verifier'], 0, output, 'synthetic-private-material')):
                 with self.assertRaisesRegex(ValueError, ': ' + category + '$') as raised:
                     observation.verified_policy({}, '/approved/verifier')
                 self.assertNotIn('synthetic-private-material', str(raised.exception))
-        with patch.object(observation.subprocess, 'run', side_effect=subprocess.TimeoutExpired(
-                ['/approved/verifier'], 30, output='synthetic-private-material', stderr='synthetic-private-material')):
+        with patch.object(observation.subprocess, 'run', side_effect=subprocess.TimeoutExpired(['/approved/verifier'], 30, output='synthetic-private-material', stderr='synthetic-private-material')):
             with self.assertRaisesRegex(ValueError, ': verifier_timeout$') as raised:
                 observation.verified_policy({}, '/approved/verifier')
             self.assertNotIn('synthetic-private-material', str(raised.exception))

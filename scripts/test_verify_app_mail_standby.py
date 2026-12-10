@@ -39,10 +39,7 @@ class AppMailStandbyTests(unittest.TestCase):
               patch.object(standby, "checked_rollback", return_value=("f" * 40, "pinned")),
               patch.object(standby, "read_progress") as read,
               patch.object(standby, "check_leader") as leader):
-            for state, message in (
-                ({**API, "missing": 1}, "queue coverage"),
-                ({**API, "missing": 0, "owner": "controller"}, "standby writer"),
-            ):
+            for state, message in (({**API, "missing": 1}, "queue coverage"), ({**API, "missing": 0, "owner": "controller"}, "standby writer"),):
                 with self.subTest(state=state):
                     read.return_value = state
                     with self.assertRaisesRegex(ProvisionError, message):

@@ -52,14 +52,12 @@ class TransportTests(unittest.TestCase):
         for listener in config['listeners']:
             matching = [(meta, pod) for meta, pod in workloads
                         if meta.get('namespace') == config['namespace'] and
-                        all(pod['metadata']['labels'].get(key) == value
-                            for key, value in listener['selector'].items())]
+                        all(pod['metadata']['labels'].get(key) == value for key, value in listener['selector'].items())]
             self.assertEqual(len(matching), 1, listener['name'])
             ports = [port for container in matching[0][1]['spec']['containers']
                      for port in container.get('ports', [])]
             for protocol in ('UDP', 'TCP'):
-                self.assertEqual(sum(p.get('containerPort') == listener['targetPort'] and
-                                     p.get('protocol', 'TCP') == protocol for p in ports), 1)
+                self.assertEqual(sum(p.get('containerPort') == listener['targetPort'] and p.get('protocol', 'TCP') == protocol for p in ports), 1)
 
     def test_staged_dns_receivers_isolate_rollback_from_the_declared_listener_target(self):
         root = Path(__file__).resolve().parents[1]
@@ -111,9 +109,7 @@ class TransportTests(unittest.TestCase):
             self.assertFalse(any(matches(rollback, x['selector']) for x in config['listeners']))
 
     def config(self):
-        return {"apiVersion": "transport.fugue.dev/v1", "kind": "DNSLocalTransport", "generation": 1,
-                "namespace": "system", "listeners": [{"name": "listener", "address": "8.8.8.8", "port": 15353,
-                "targetPort": 53, "selector": {"app": "dns"}}]}
+        return {"apiVersion": "transport.fugue.dev/v1", "kind": "DNSLocalTransport", "generation": 1, "namespace": "system", "listeners": [{"name": "listener", "address": "8.8.8.8", "port": 15353, "targetPort": 53, "selector": {"app": "dns"}}]}
 
     def load(self, config):
         with tempfile.TemporaryDirectory() as directory:
@@ -211,11 +207,8 @@ class TransportTests(unittest.TestCase):
         rejected = DNSObservationRejected("wire_materialization")
         rejected.backend_role = "predecessor"
         rejected.add_note("private subprocess details")
-        pod = {"metadata": {"name": "backend"}, "spec": {"nodeName": "node"},
-               "status": {"conditions": [{"type": "Ready", "status": "True"}]}}
-        reads = ['{"items":[]}', "", json.dumps({"items": [pod]}),
-                 '{"status":{"addresses":[{"address":"8.8.8.8"}]}}', "{}",
-                 "", json.dumps({"items": [pod]}), '{"status":{"addresses":[{"address":"8.8.8.8"}]}}']
+        pod = {"metadata": {"name": "backend"}, "spec": {"nodeName": "node"}, "status": {"conditions": [{"type": "Ready", "status": "True"}]}}
+        reads = ['{"items":[]}', "", json.dumps({"items": [pod]}), '{"status":{"addresses":[{"address":"8.8.8.8"}]}}', "{}", "", json.dumps({"items": [pod]}), '{"status":{"addresses":[{"address":"8.8.8.8"}]}}']
         with tempfile.TemporaryDirectory() as directory, \
              patch.object(transport, "kubectl", side_effect=reads) as kubectl, \
              patch.object(transport, "handoff_witness", side_effect=[None, rejected]):
@@ -228,24 +221,17 @@ class TransportTests(unittest.TestCase):
             self.assertNotIn("private subprocess details", raw)
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
             receipt = json.loads(raw)
-            self.assertEqual(receipt["preflight"], {"status": "rejected", "gate": "handoff_witness",
-                                                   "listener": "public", "backend_role": "predecessor",
-                                                   "reason": "wire_materialization"})
+            self.assertEqual(receipt["preflight"], {"status": "rejected", "gate": "handoff_witness", "listener": "public", "backend_role": "predecessor", "reason": "wire_materialization"})
             self.assertEqual([operation["listener"] for operation in receipt["operations"]], ["listener"])
             self.assertEqual(receipt["applied"], [])
-            self.assertFalse(any(call.args[0] != "get" and "--dry-run=server" not in call.args
-                                 for call in kubectl.call_args_list))
+            self.assertFalse(any(call.args[0] != "get" and "--dry-run=server" not in call.args for call in kubectl.call_args_list))
 
     def snapshot(self):
         now = datetime.datetime.now(datetime.timezone.utc)
         stamp = lambda delta: (now + datetime.timedelta(seconds=delta)).isoformat()
         digest = "sha256:" + "a" * 64
-        assignment = {"artifact_id":"dns", "artifact_kind":"dns_answer_bundle", "scope_key":"global",
-                      "release_channel":"full", "release_set_id":"parent", "artifact_release_id":"release",
-                      "expected_consumer_set_id":"set", "expected_generation":"generation", "fencing_token":7,
-                      "generation_sequence":12, "content_hash":digest}
-        binding = {"release_set_id":"parent", "release_set_digest":digest, "route_artifact_id":"route",
-                   "release_id":"release", "release_channel":"full", "fencing_token":7, "scope_key":"global"}
+        assignment = {"artifact_id":"dns", "artifact_kind":"dns_answer_bundle", "scope_key":"global", "release_channel":"full", "release_set_id":"parent", "artifact_release_id":"release", "expected_consumer_set_id":"set", "expected_generation":"generation", "fencing_token":7, "generation_sequence":12, "content_hash":digest}
+        binding = {"release_set_id":"parent", "release_set_digest":digest, "route_artifact_id":"route", "release_id":"release", "release_channel":"full", "fencing_token":7, "scope_key":"global"}
         return {"schema":"fugue.dns.runtime-facts/v1", "node_id":"node", "edge_group_id":"group",
                 "assignment":assignment, "parent_digest":digest, "route_artifact_id":"route", "plan_digest":digest,
                 "observed_at":stamp(-2), "evaluated_at":stamp(-1), "checkpoint_valid_until":stamp(300), "ready":True,
@@ -327,8 +313,7 @@ class TransportTests(unittest.TestCase):
                 transport.validate_handoff_snapshots(old, candidate, "node")
 
     def backend(self):
-        return {"metadata":{"name":"candidate", "namespace":"system", "uid":"candidate-uid", "resourceVersion":"20",
-                            "annotations":{"fugue.pro/consumer-identity":json.dumps({"version":"v1","component":"dns-server","scope_key":"global","artifact_kinds":["dns_answer_bundle"]})}},
+        return {"metadata":{"name":"candidate", "namespace":"system", "uid":"candidate-uid", "resourceVersion":"20", "annotations":{"fugue.pro/consumer-identity":json.dumps({"version":"v1","component":"dns-server","scope_key":"global","artifact_kinds":["dns_answer_bundle"]})}},
                 "spec":{"nodeName":"node","serviceAccountName":"candidate-sa","containers":[{"name":"dns","ports":[{"name":"udp","protocol":"UDP","containerPort":53},{"name":"tcp","protocol":"TCP","containerPort":53},{"name":"http","protocol":"TCP","containerPort":8080}],"readinessProbe":{"httpGet":{"path":"/healthz","port":"http"}}}]},
                 "status":{"phase":"Running","podIPs":[{"ip":"10.0.0.2"}],"conditions":[{"type":"Ready","status":"True"}]}}
 
@@ -356,16 +341,9 @@ class TransportTests(unittest.TestCase):
     def test_current_endpoint_cannot_be_foreign_unready_or_duplicate(self):
         pod=self.backend()
         service={'metadata':{'name':'listener','uid':'service-uid'}}
-        slices=[{'metadata':{'namespace':'system','ownerReferences':[{'kind':'Service','name':'listener','uid':'service-uid','controller':True}]},
-                 'ports':[{'protocol':'UDP','port':53},{'protocol':'TCP','port':53}],
-                 'endpoints':[{'nodeName':'node','targetRef':{'kind':'Pod','name':'candidate','namespace':'system','uid':'candidate-uid'},'addresses':['10.0.0.2'],'conditions':{'ready':True}}]}]
+        slices=[{'metadata':{'namespace':'system','ownerReferences':[{'kind':'Service','name':'listener','uid':'service-uid','controller':True}]}, 'ports':[{'protocol':'UDP','port':53},{'protocol':'TCP','port':53}], 'endpoints':[{'nodeName':'node','targetRef':{'kind':'Pod','name':'candidate','namespace':'system','uid':'candidate-uid'},'addresses':['10.0.0.2'],'conditions':{'ready':True}}]}]
         transport.validate_handoff_endpoints(service,pod,slices,53)
-        for change in [lambda x:x[0]['metadata']['ownerReferences'][0].update(uid='other'),
-                       lambda x:x[0]['endpoints'][0]['targetRef'].update(uid='other'),
-                       lambda x:x[0]['endpoints'][0]['conditions'].update(ready=False),
-                       lambda x:x[0]['endpoints'][0]['conditions'].update(terminating=True),
-                       lambda x:x[0]['endpoints'].append(copy.deepcopy(x[0]['endpoints'][0])),
-                       lambda x:x[0].update(ports=[]),lambda x:x.clear()]:
+        for change in [lambda x:x[0]['metadata']['ownerReferences'][0].update(uid='other'), lambda x:x[0]['endpoints'][0]['targetRef'].update(uid='other'), lambda x:x[0]['endpoints'][0]['conditions'].update(ready=False), lambda x:x[0]['endpoints'][0]['conditions'].update(terminating=True), lambda x:x[0]['endpoints'].append(copy.deepcopy(x[0]['endpoints'][0])), lambda x:x[0].update(ports=[]),lambda x:x.clear()]:
             changed=copy.deepcopy(slices);change(changed)
             with self.assertRaises(ValueError):transport.validate_handoff_endpoints(service,pod,changed,53)
 
@@ -387,8 +365,7 @@ class TransportTests(unittest.TestCase):
             self.fail(args)
         for drift in [False,True]:
             writes.clear()
-            observations=[{'node_uid':'node','old_uid':'old','candidate_uid':'first'},
-                          {'node_uid':'node','old_uid':'old','candidate_uid':'changed' if drift else 'first'}]
+            observations=[{'node_uid':'node','old_uid':'old','candidate_uid':'first'}, {'node_uid':'node','old_uid':'old','candidate_uid':'changed' if drift else 'first'}]
             with patch.object(transport,'kubectl',fake),patch.object(transport,'handoff_witness',side_effect=observations):
                 if drift:
                     with self.assertRaises(ValueError):transport.reconcile(config,apply=True)
@@ -424,8 +401,7 @@ class TransportTests(unittest.TestCase):
         config = self.config()
         current = transport.service(config, config["listeners"][0])
         listener = dict(config["listeners"][0], selector={"app": "candidate"})
-        config["handoffs"] = [{"address": listener["address"], "previous_revision": "1"*40,
-                               "candidate_revision": "2"*40}]
+        config["handoffs"] = [{"address": listener["address"], "previous_revision": "1"*40, "candidate_revision": "2"*40}]
         node = {"metadata": {"name": "node", "uid": "node-uid"}}
         parallel = threading.Barrier(2, timeout=2)
         snapshot = self.snapshot()
@@ -433,9 +409,7 @@ class TransportTests(unittest.TestCase):
         def backend(namespace, selector, node_name, port):
             parallel.wait()
             candidate = selector == listener["selector"]
-            return {"pod": {"metadata": {"uid": "new" if candidate else "old", "annotations":
-                        {"fugue.pro/oci-revision": ("2" if candidate else "1")*40}}},
-                    "snapshot": copy.deepcopy(snapshot)}
+            return {"pod": {"metadata": {"uid": "new" if candidate else "old", "annotations": {"fugue.pro/oci-revision": ("2" if candidate else "1")*40}}}, "snapshot": copy.deepcopy(snapshot)}
 
         with patch.object(transport, "listener_node", return_value=node), \
              patch.object(transport, "read_json", return_value={"items": []}), \
@@ -447,8 +421,7 @@ class TransportTests(unittest.TestCase):
             self.assertEqual(witness["candidate_revision"], "2"*40)
             endpoints.assert_called_once()
             self.assertEqual([call.args[0]["pod"]["metadata"]["uid"] for call in verify.call_args_list], ["old", "new"])
-            self.assertTrue(all(call.args[1:] == (config["namespace"], listener["targetPort"])
-                                for call in verify.call_args_list))
+            self.assertTrue(all(call.args[1:] == (config["namespace"], listener["targetPort"]) for call in verify.call_args_list))
             with patch.object(transport, "HANDOFF_ATTEMPTS", 1):
                 verify.side_effect = ValueError("DNS recovery observation failed cryptographic or readiness verification: record_readiness")
                 with self.assertRaisesRegex(ValueError, "record_readiness"):
@@ -490,17 +463,12 @@ class TransportTests(unittest.TestCase):
 
         port = 5353
         image = "registry.example/dns@sha256:" + "a"*64
-        pod = {"metadata": {"name": "new", "uid": "uid", "resourceVersion": "11"},
-               "spec": {"containers": [{"image": "other", "ports": [{"containerPort": port}]},
-                                        {"image": image, "ports": [{"containerPort": port, "protocol": protocol}
-                                                                   for protocol in ("UDP", "TCP")]}]},
-               "status": {"phase": "Running", "conditions": [{"type": "Ready", "status": "True"}]}}
+        pod = {"metadata": {"name": "new", "uid": "uid", "resourceVersion": "11"}, "spec": {"containers": [{"image": "other", "ports": [{"containerPort": port}]}, {"image": image, "ports": [{"containerPort": port, "protocol": protocol} for protocol in ("UDP", "TCP")]}]}, "status": {"phase": "Running", "conditions": [{"type": "Ready", "status": "True"}]}}
         candidate = {"pod": pod}
         with patch.object(recover_dns_transport, "verify_candidate") as verify, \
              patch.object(transport, "read_json", return_value=copy.deepcopy(pod)) as read:
             transport.verify_staged_backend(candidate, "system", port, "/approved/verifier")
-            verify.assert_called_once_with(candidate, {"namespace": "system", "recovery":
-                {"candidate_image": image, "candidate_pod_uid": "uid"}}, "/approved/verifier")
+            verify.assert_called_once_with(candidate, {"namespace": "system", "recovery": {"candidate_image": image, "candidate_pod_uid": "uid"}}, "/approved/verifier")
             read.return_value["metadata"]["resourceVersion"] = "12"
             with self.assertRaisesRegex(ValueError, "backend changed"):
                 transport.verify_staged_backend(candidate, "system", port)
@@ -513,13 +481,10 @@ class TransportTests(unittest.TestCase):
         port = 53
         pod = self.backend()
         pod["spec"]["containers"][0]["image"] = "registry.example/dns@sha256:" + "a"*64
-        for category in ("wire_materialization", "positive_proof", "artifact_authentication",
-                         "proof_membership", "record_readiness", "expired"):
-            for role, recovery in (("predecessor", True), ("predecessor", False),
-                                   ("candidate", True), ("fallback", True)):
+        for category in ("wire_materialization", "positive_proof", "artifact_authentication", "proof_membership", "record_readiness", "expired"):
+            for role, recovery in (("predecessor", True), ("predecessor", False), ("candidate", True), ("fallback", True)):
                 with self.subTest(category=category, role=role, recovery=recovery), \
-                     patch("scripts.recover_dns_transport.verify_candidate",
-                           side_effect=DNSObservationRejected(category)), \
+                     patch("scripts.recover_dns_transport.verify_candidate", side_effect=DNSObservationRejected(category)), \
                      patch.object(transport, "read_json", return_value=pod) as read:
                     if category == "wire_materialization" and role == "predecessor" and recovery:
                         transport.verify_handoff_backend(role, {"pod": pod}, "system", port, recovery=recovery)
@@ -534,18 +499,14 @@ class TransportTests(unittest.TestCase):
         config = self.config()
         public = dict(config["listeners"][0], name="public", port=53, selector={"app": "new"})
         diagnostic = dict(public, name="diagnostic", port=15353)
-        fallback = {"selector": {"app": "fallback"}, "revision": "3"*40,
-                    "pod_uid": "00000000-0000-0000-0000-000000000003"}
-        stage = {"address": public["address"], "previous_revision": "1"*40,
-                 "candidate_revision": "2"*40, "recovery_fallback": fallback}
-        config.update(apiVersion="transport.fugue.dev/v4", generation=2, rollback_generation=3,
-                      listeners=[diagnostic, public], handoffs=[stage])
+        fallback = {"selector": {"app": "fallback"}, "revision": "3"*40, "pod_uid": "00000000-0000-0000-0000-000000000003"}
+        stage = {"address": public["address"], "previous_revision": "1"*40, "candidate_revision": "2"*40, "recovery_fallback": fallback}
+        config.update(apiVersion="transport.fugue.dev/v4", generation=2, rollback_generation=3, listeners=[diagnostic, public], handoffs=[stage])
         return self.load(config), stage, public
 
     def test_recovery_declaration_rejects_ambiguous_fallbacks(self):
         config, _, public = self.recovery_fixture()
-        for change in ({"pod_uid": "unknown"}, {"revision": "main"}, {"selector": {}},
-                       {"selector": public["selector"]}, {"port": 53}):
+        for change in ({"pod_uid": "unknown"}, {"revision": "main"}, {"selector": {}}, {"selector": public["selector"]}, {"port": 53}):
             changed = copy.deepcopy(config)
             changed["handoffs"][0]["recovery_fallback"].update(change)
             with self.assertRaisesRegex(ValueError, "fallback"):
@@ -557,9 +518,7 @@ class TransportTests(unittest.TestCase):
         before = transport.service(dict(config, generation=1), dict(public, selector={"app": "old"}))
         before["metadata"].update(uid="service", resourceVersion="11")
         before["spec"]["clusterIP"] = "10.0.0.1"
-        witness = {"node_uid":"node", "old_uid":"old", "candidate_uid":"new", "fallback_uid":fallback["pod_uid"],
-                   "previous_revision":stage["previous_revision"], "assignment":{"fencing_token":1},
-                   "parent_digest":"parent", "plan_digest":"plan"}
+        witness = {"node_uid":"node", "old_uid":"old", "candidate_uid":"new", "fallback_uid":fallback["pod_uid"], "previous_revision":stage["previous_revision"], "assignment":{"fencing_token":1}, "parent_digest":"parent", "plan_digest":"plan"}
         operation = (["patch", "public"], "{}", public, before, witness)
 
         def live(listener, generation, rv):
@@ -600,22 +559,17 @@ class TransportTests(unittest.TestCase):
             with self.assertRaises(transport.PublicDNSVerificationFailed):
                 transport.apply_transport_steps(config, [operation], evidence, lambda: None, observe, verify_fallback)
             self.assertEqual(fallback_observations, ["11", "12"])
-            self.assertEqual(observations, [(stage["candidate_revision"], 15353), (stage["previous_revision"], 53),
-                                            (stage["candidate_revision"], 53), (fallback["revision"], 53)])
-            self.assertEqual(evidence["compensations"], [
-                {"listener":"public", "result":"restored", "public_verification":{"passed":True}}])
+            self.assertEqual(observations, [(stage["candidate_revision"], 15353), (stage["previous_revision"], 53), (stage["candidate_revision"], 53), (fallback["revision"], 53)])
+            self.assertEqual(evidence["compensations"], [{"listener":"public", "result":"restored", "public_verification":{"passed":True}}])
             self.assertEqual(evidence["fallback_verifications"], [verified])
             self.assertEqual(write.call_count, 2)
-            self.assertIn({"op":"add", "path":"/spec/selector", "value":fallback["selector"]},
-                          json.loads(write.call_args.kwargs["body"]))
+            self.assertIn({"op":"add", "path":"/spec/selector", "value":fallback["selector"]}, json.loads(write.call_args.kwargs["body"]))
             old_check.assert_not_called()
 
-        for relaxation in ({"candidate_uid": "unreviewed"}, {"assignment": {"fencing_token": 2}},
-                           {"parent_digest": "different"}, {"plan_digest": "different"}):
+        for relaxation in ({"candidate_uid": "unreviewed"}, {"assignment": {"fencing_token": 2}}, {"parent_digest": "different"}, {"plan_digest": "different"}):
             with self.subTest(relaxation=relaxation), patch.object(transport, "kubectl") as write:
                 with self.assertRaisesRegex(ValueError, "assignment changed"):
-                    transport.apply_transport_steps(config, [operation], {"applied": []}, lambda: None, observe,
-                                                     lambda *_: dict(verified, **relaxation))
+                    transport.apply_transport_steps(config, [operation], {"applied": []}, lambda: None, observe, lambda *_: dict(verified, **relaxation))
                 write.assert_not_called()
 
     def test_staged_handoff_compensates_only_attempted_stage_and_reverifies_on_resume(self):
@@ -623,10 +577,7 @@ class TransportTests(unittest.TestCase):
         two = dict(one, name="public-two", address="9.9.9.9")
         diagnose = dict(one, port=15353, name="diagnostic-one")
         diagnose_two = dict(two, port=15353, name="diagnostic-two")
-        config = dict(self.config(), apiVersion="transport.fugue.dev/v4", rollback_generation=2,
-                      listeners=[one, two, diagnose, diagnose_two],
-                      handoffs=[{"address": x["address"], "previous_revision": "1"*40,
-                                 "candidate_revision": "2"*40} for x in (one, two)])
+        config = dict(self.config(), apiVersion="transport.fugue.dev/v4", rollback_generation=2, listeners=[one, two, diagnose, diagnose_two], handoffs=[{"address": x["address"], "previous_revision": "1"*40, "candidate_revision": "2"*40} for x in (one, two)])
         config = self.load(config)
         with self.assertRaisesRegex(ValueError, "reserved next generation"):
             self.load(dict(config, rollback_generation=3))
@@ -634,9 +585,7 @@ class TransportTests(unittest.TestCase):
             old_config = dict(config)
             del old_config["rollback_generation"]
             transport.reconcile(self.load(old_config), apply=True, evidence_path=Path("unused"), verify_stage=object())
-        witness = {"candidate_uid": "candidate", "old_uid": "old", "node_uid": "node",
-                   "previous_revision": "1"*40, "assignment": {"fencing_token": 1},
-                   "parent_digest": "parent", "plan_digest": "plan"}
+        witness = {"candidate_uid": "candidate", "old_uid": "old", "node_uid": "node", "previous_revision": "1"*40, "assignment": {"fencing_token": 1}, "parent_digest": "parent", "plan_digest": "plan"}
         predecessor_binding = {"candidate_uid": "old", "node_uid": "node"}
         def op(listener):
             old = transport.service(config, dict(listener, selector={"app": "predecessor"}))
@@ -653,8 +602,7 @@ class TransportTests(unittest.TestCase):
                 if port == fail_port and (fail_address is None or stage["address"] == fail_address) and binding == witness:
                     raise ValueError("UDP failed")
                 if binding == predecessor_binding and predecessor_failure:
-                    raise transport.PublicDNSVerificationFailed([{"hostname": "app.example.test",
-                                                                  "transport": "udp", "response_code": 2}])
+                    raise transport.PublicDNSVerificationFailed([{"hostname": "app.example.test", "transport": "udp", "response_code": 2}])
                 if advance_publication and evidence.get("publication_refreshes"):
                     result = dict(advanced, candidate_uid=witness["old_uid"]) if binding == predecessor_binding else advanced
                 elif binding == predecessor_binding:
@@ -710,8 +658,7 @@ class TransportTests(unittest.TestCase):
         self.assertEqual(evidence["applied"], ["diagnostic-one", "public-one"])
         self.assertEqual(evidence["public_verifications"], [{"address": one["address"], "port": 53, "passed": False}])
         self.assertEqual([x["listener"] for x in evidence["compensations"]], ["public-one", "diagnostic-one"])
-        self.assertEqual(history, [(one["address"], 15353, witness), (one["address"], 53, predecessor_binding),
-                                   (one["address"], 53, witness), (one["address"], 53, predecessor_binding)])
+        self.assertEqual(history, [(one["address"], 15353, witness), (one["address"], 53, predecessor_binding), (one["address"], 53, witness), (one["address"], 53, predecessor_binding)])
         evidence, history = run(operations, predecessor_failure=True)
         self.assertEqual(evidence["applied"], ["diagnostic-one"])
         self.assertEqual(evidence["compensations"], [{"listener": "diagnostic-one", "result": "retained_diagnostic_stage"}])
@@ -727,11 +674,9 @@ class TransportTests(unittest.TestCase):
         evidence, history = run(operations, changed_diagnostic=True)
         self.assertEqual(evidence["applied"], ["diagnostic-one"])
         diagnostic_binding = {"candidate_uid": "candidate", "node_uid": "node"}
-        self.assertEqual(history, [(one["address"], 15353, witness), (one["address"], 53, predecessor_binding),
-                                   (one["address"], 15353, diagnostic_binding), (one["address"], 53, predecessor_binding)])
+        self.assertEqual(history, [(one["address"], 15353, witness), (one["address"], 53, predecessor_binding), (one["address"], 15353, diagnostic_binding), (one["address"], 53, predecessor_binding)])
         self.assertEqual(evidence["publication_refreshes"], [{"address": one["address"], "port": 53}])
-        for drift in ({"assignment": {"fencing_token": 2}}, {"parent_digest": "other"},
-                      {"plan_digest": "other"}, {"candidate_uid": "replacement"}):
+        for drift in ({"assignment": {"fencing_token": 2}}, {"parent_digest": "other"}, {"plan_digest": "other"}, {"candidate_uid": "replacement"}):
             with self.subTest(predecessor=drift):
                 evidence, history = run(operations, changed_predecessor=drift)
                 self.assertEqual(evidence["applied"], ["diagnostic-one"])
@@ -747,22 +692,17 @@ class TransportTests(unittest.TestCase):
         self.assertNotIn("publication_refreshes", evidence)
         evidence, history = run([op(one)])
         self.assertEqual(evidence["applied"], ["public-one"])
-        self.assertEqual(history[:3], [(one["address"], 15353, None), (one["address"], 53, predecessor_binding),
-                                      (one["address"], 53, witness)])
+        self.assertEqual(history[:3], [(one["address"], 15353, None), (one["address"], 53, predecessor_binding), (one["address"], 53, witness)])
         evidence, history = run([op(one)], advance_publication=True)
         self.assertEqual(evidence["applied"], ["public-one"])
         self.assertEqual(evidence["publication_refreshes"], [{"address": one["address"], "port": 53}])
-        self.assertEqual(history[:4], [(one["address"], 15353, None), (one["address"], 53, predecessor_binding),
-                                      (one["address"], 15353, diagnostic_binding), (one["address"], 53, predecessor_binding)])
+        self.assertEqual(history[:4], [(one["address"], 15353, None), (one["address"], 53, predecessor_binding), (one["address"], 15353, diagnostic_binding), (one["address"], 53, predecessor_binding)])
         self.assertEqual(history[4][:2], (one["address"], 53))
         self.assertEqual(history[4][2]["assignment"], {"fencing_token": 2})
-        self.assertEqual([r["result"]["verified_backend"]["assignment"]["fencing_token"]
-                          for r in evidence["predecessor_verifications"]], [1, 2])
+        self.assertEqual([r["result"]["verified_backend"]["assignment"]["fencing_token"] for r in evidence["predecessor_verifications"]], [1, 2])
         evidence, history = run([op(two), op(diagnose_two)])
         self.assertEqual(evidence["applied"], ["diagnostic-two", "public-two"])
-        self.assertEqual(history, [(one["address"], 15353, None), (one["address"], 53, None),
-                                   (two["address"], 15353, witness), (two["address"], 53, predecessor_binding),
-                                   (two["address"], 53, witness)])
+        self.assertEqual(history, [(one["address"], 15353, None), (one["address"], 53, None), (two["address"], 15353, witness), (two["address"], 53, predecessor_binding), (two["address"], 53, witness)])
 
     def test_staged_compensation_cas_restores_exact_predecessor_and_rejects_drift(self):
         prior = self.config()
@@ -787,8 +727,7 @@ class TransportTests(unittest.TestCase):
         live = applied(desired, "12")
         restored = applied(transport.service(dict(prior, generation=3), old_listener), "13")
         node = {"metadata": {"name": "node", "uid": witness["node_uid"]}}
-        backend = {"pod": {"metadata": {"uid": witness["old_uid"], "annotations":
-                                       {"fugue.pro/oci-revision": witness["previous_revision"]}}}}
+        backend = {"pod": {"metadata": {"uid": witness["old_uid"], "annotations": {"fugue.pro/oci-revision": witness["previous_revision"]}}}}
         with patch.object(transport, "listener_node", return_value=node), \
              patch.object(transport, "handoff_backend", return_value=backend) as read_backend, \
              patch.object(transport, "verify_staged_backend") as verify, \
@@ -855,12 +794,7 @@ class TransportTests(unittest.TestCase):
         current['metadata'].update(uid='service-uid', resourceVersion='10')
         candidate_listener = copy.deepcopy(config['listeners'][0])
         candidate_listener['selector'] = {'app': 'candidate'}
-        observations = [
-            ValueError('DNS handoff backend changed while reading runtime facts'),
-            {'pod': {'metadata': {'uid': 'old'}}, 'snapshot': {}},
-            {'pod': {'metadata': {'uid': 'new'}}, 'snapshot': {'assignment': {},
-             'parent_digest': 'sha256:' + 'a' * 64, 'plan_digest': 'sha256:' + 'b' * 64}},
-        ]
+        observations = [ValueError('DNS handoff backend changed while reading runtime facts'), {'pod': {'metadata': {'uid': 'old'}}, 'snapshot': {}}, {'pod': {'metadata': {'uid': 'new'}}, 'snapshot': {'assignment': {}, 'parent_digest': 'sha256:' + 'a' * 64, 'plan_digest': 'sha256:' + 'b' * 64}}]
         with patch.object(transport, 'handoff_backend', side_effect=observations), \
              patch.object(transport, 'read_json', return_value={'items': [{'metadata': {'name': 'node', 'uid': 'node-uid'}, 'status': {'addresses': [{'address': config['listeners'][0]['address']}]}}]}), \
              patch.object(transport, 'validate_handoff_endpoints'), \
@@ -878,8 +812,7 @@ class TransportTests(unittest.TestCase):
         old = {'pod': {'metadata': {'uid': 'old'}}, 'snapshot': self.snapshot()}
         candidate = {'pod': {'metadata': {'uid': 'new'}}, 'snapshot': copy.deepcopy(old['snapshot'])}
         expired = ValueError('DNS handoff proof is expired or from the future')
-        nodes = {'items': [{'metadata': {'name': 'node', 'uid': 'node-uid'},
-                           'status': {'addresses': [{'address': config['listeners'][0]['address']}]}}]}
+        nodes = {'items': [{'metadata': {'name': 'node', 'uid': 'node-uid'}, 'status': {'addresses': [{'address': config['listeners'][0]['address']}]}}]}
         for persistent in [False, True]:
             with self.subTest(persistent=persistent), \
                  patch.object(transport, 'handoff_backend', side_effect=[old, candidate] * transport.HANDOFF_ATTEMPTS) as backend, \
@@ -923,11 +856,8 @@ class TransportTests(unittest.TestCase):
         listener = copy.deepcopy(config['listeners'][0])
         listener['selector'] = {'app': 'candidate'}
         snapshot = self.snapshot()
-        observations = [transport.ObservationUnavailable('temporarily unavailable'),
-                        {'pod': {'metadata': {'uid': 'old'}}, 'snapshot': snapshot},
-                        {'pod': {'metadata': {'uid': 'new'}}, 'snapshot': copy.deepcopy(snapshot)}]
-        nodes = {'items': [{'metadata': {'name': 'node', 'uid': 'node-uid'},
-                           'status': {'addresses': [{'address': listener['address']}]}}]}
+        observations = [transport.ObservationUnavailable('temporarily unavailable'), {'pod': {'metadata': {'uid': 'old'}}, 'snapshot': snapshot}, {'pod': {'metadata': {'uid': 'new'}}, 'snapshot': copy.deepcopy(snapshot)}]
+        nodes = {'items': [{'metadata': {'name': 'node', 'uid': 'node-uid'}, 'status': {'addresses': [{'address': listener['address']}]}}]}
         with patch.object(transport, 'handoff_backend', side_effect=observations) as backend, \
              patch.object(transport, 'read_json', return_value=nodes), \
              patch.object(transport, 'validate_handoff_endpoints'), \

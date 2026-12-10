@@ -23,19 +23,12 @@ class StagedComparisonTest(TestCase):
         revision = "b" * 40
         image = "ghcr.io/yym68686/fugue-observation-worker@sha256:" + "c" * 64
         repository, digest = image.split("@")
-        self.receipt = {"apiVersion": "release.fugue.dev/v2", "kind": "ImmutableComponentArtifactReceipt",
-                        "component": "observation-worker", "configSha": revision, "ociRevision": revision,
-                        "sourceSha": revision, "repository": repository, "topDigest": digest, "immutableRef": image}
+        self.receipt = {"apiVersion": "release.fugue.dev/v2", "kind": "ImmutableComponentArtifactReceipt", "component": "observation-worker", "configSha": revision, "ociRevision": revision, "sourceSha": revision, "repository": repository, "topDigest": digest, "immutableRef": image}
         self.args = dict(standby_manifest=wiring.standby, enrolled_manifest=wiring.rendered,
-                         comparison_manifest=compare.enrolled.wiring.prepare_comparison(
-                             wiring.standby, wiring.rendered, **wiring.options),
+                         comparison_manifest=compare.enrolled.wiring.prepare_comparison(wiring.standby, wiring.rendered, **wiring.options),
                          release=issuer.release, admission=self.admission, receipt=self.receipt,
                          revision=revision, helper_image=wiring.helper_image, dns_nodes=("dns-a",), expect_usable=True,
-                         before={"owner": "api", "worker": {
-                             "workerRevision": self.admission["workerRevision"], "workerImage": self.admission["workerImage"],
-                             "renewerImage": wiring.helper_image, "deploymentUID": issuer.release["worker"]["workloadUID"],
-                             "podUID": self.admission["workerReleasePodUID"], "generation": 5,
-                         }})
+                         before={"owner": "api", "worker": {"workerRevision": self.admission["workerRevision"], "workerImage": self.admission["workerImage"], "renewerImage": wiring.helper_image, "deploymentUID": issuer.release["worker"]["workloadUID"], "podUID": self.admission["workerReleasePodUID"], "generation": 5}})
 
     @patch.object(compare.enrolled, "observe", return_value={"credentialUsable": True})
     @patch.object(compare, "observe_access", return_value="api")
@@ -45,8 +38,7 @@ class StagedComparisonTest(TestCase):
         provision.find_primary.return_value = ("primary", "database")
         fields = ("expectedPreviousConfigSha", "expectedPreviousManifestSha", "expectedPreviousOciRevision")
         intent = {field: self.admission["workerRevision"] for field in fields}
-        intent.update(component="observation-worker", expectedPreviousPresent=True, rollback="previous-git-lkg",
-                      expectedPreviousImageDigest=self.admission["workerImage"].split("@")[1])
+        intent.update(component="observation-worker", expectedPreviousPresent=True, rollback="previous-git-lkg", expectedPreviousImageDigest=self.admission["workerImage"].split("@")[1])
         args = {key: value for key, value in self.args.items() if key not in ("receipt", "revision", "expect_usable", "before")}
         result = compare.preflight_stage(provision, **args, intent=intent)
         self.assertEqual(result["owner"], "api")
@@ -54,8 +46,7 @@ class StagedComparisonTest(TestCase):
         self.assertEqual(access.call_args_list, [call(provision, ("primary", "database"), enabled=False)] * 2)
         self.assertEqual(inventory.call_count, 2)
         self.assertEqual(worker.call_args.kwargs, {"expect_usable": True})
-        for update in ({"expectedPreviousOciRevision": "d" * 40}, {"supersedesFailedConfigSha": "d" * 40},
-                       {"expectedPreviousImageDigest": "sha256:" + "d" * 64}):
+        for update in ({"expectedPreviousOciRevision": "d" * 40}, {"supersedesFailedConfigSha": "d" * 40}, {"expectedPreviousImageDigest": "sha256:" + "d" * 64}):
             with self.subTest(update=update), self.assertRaisesRegex(ProvisionError, "exact enrolled Worker"):
                 compare.preflight_stage(provision, **args, intent={**intent, **update})
         provision.find_primary.side_effect = [("primary", "database"), ("primary", "replacement")]
@@ -100,12 +91,7 @@ class StagedComparisonTest(TestCase):
 
     @patch.object(compare, "observe_denied_current")
     def test_stage_refuses_mismatched_artifact_template_or_pod(self, observe):
-        for update in (
-            {"ociRevision": "a" * 40}, {"component": "api"},
-            {"immutableRef": self.admission["workerImage"]}, {"configSha": self.admission["workerRevision"]},
-            {"sourceSha": "a" * 40}, {"kind": "Fixture"}, {"apiVersion": "release.fugue.dev/v1"},
-            {"repository": "registry.example/incorrect"}, {"topDigest": "sha256:" + "a" * 64},
-        ):
+        for update in ({"ociRevision": "a" * 40}, {"component": "api"}, {"immutableRef": self.admission["workerImage"]}, {"configSha": self.admission["workerRevision"]}, {"sourceSha": "a" * 40}, {"kind": "Fixture"}, {"apiVersion": "release.fugue.dev/v1"}, {"repository": "registry.example/incorrect"}, {"topDigest": "sha256:" + "a" * 64},):
             with self.subTest(update=update), self.assertRaisesRegex(ProvisionError, "exact Observation Worker build"):
                 compare.observe_staged(Mock(), **{**self.args, "receipt": {**self.receipt, **update}})
         with self.assertRaisesRegex(ProvisionError, "isolated inventory projection"):
@@ -136,9 +122,7 @@ class TrialACLPreflightTest(TestCase):
             self.assertNotRegex(sql, r"\b(?:GRANT|REVOKE|INSERT|UPDATE|DELETE)\b")
 
     def test_distinguishes_uninstalled_fence_from_unresolved_trial(self):
-        for rows, message, queries in ((["1"], "fence is not installed", 1),
-                                       (["1\nready", "1"], "trial ACL requires recovery", 2),
-                                       (["1\nready", "closed"], "trial ACL requires recovery", 2)):
+        for rows, message, queries in ((["1"], "fence is not installed", 1), (["1\nready", "1"], "trial ACL requires recovery", 2), (["1\nready", "closed"], "trial ACL requires recovery", 2)):
             with self.subTest(rows=rows):
                 provision = Mock(config={"role": "fugue_observation_test"})
                 provision.sql.side_effect = rows
@@ -184,21 +168,17 @@ class ComparisonSnapshotTest(TestCase):
         self.elapsed = 0
         self.sleep = Mock(side_effect=lambda seconds: setattr(self, "elapsed", self.elapsed + seconds))
         self.read_metrics = Mock(side_effect=[render(snapshot) for snapshot in snapshots])
-        return compare.comparison_seed(self.read_metrics, owner="api", started_after=started_after,
-                                       clock=lambda: self.now + self.elapsed,
-                                       monotonic=lambda: self.elapsed, sleep=self.sleep)
+        return compare.comparison_seed(self.read_metrics, owner="api", started_after=started_after, clock=lambda: self.now + self.elapsed, monotonic=lambda: self.elapsed, sleep=self.sleep)
 
     def test_trial_polls_past_pre_grant_denial_and_same_second_match(self):
-        before = {**self.metrics, 'status{status="complete"}': 0, 'status{status="input_unavailable"}': 1,
-                  "credential_checked_timestamp_seconds": 989}
+        before = {**self.metrics, 'status{status="complete"}': 0, 'status{status="input_unavailable"}': 1, "credential_checked_timestamp_seconds": 989}
         same_second = {**self.metrics, "credential_checked_timestamp_seconds": 990}
         fresh = self.comparison_seed(before, same_second, self.metrics)
         self.assertEqual(fresh["collectionStartedAt"], 991)
         self.assertEqual(self.sleep.call_count, 2)
 
     def test_trial_never_retries_a_fresh_mismatch_or_invalid_timestamp(self):
-        mismatch = {**self.metrics, 'classification{status="matched"}': 0,
-                    'classification{status="decision_mismatch"}': 1}
+        mismatch = {**self.metrics, 'classification{status="matched"}': 0, 'classification{status="decision_mismatch"}': 1}
         invalid = {**self.metrics, "credential_checked_timestamp_seconds": 1001}
         for snapshot, message in ((mismatch, "meaningful comparison"), (invalid, "pass timestamp")):
             with self.subTest(message=message), self.assertRaisesRegex(ProvisionError, message):
@@ -246,15 +226,11 @@ class ComparisonSnapshotTest(TestCase):
     def test_staged_comparison_is_distinct_from_enrollment_or_an_actual_collection(self):
         denied = {key: (0 if key.startswith("backends") else value) for key, value in self.metrics.items()
                   if not key.startswith(("status{", "classification{"))}
-        denied.update({'status{status="input_unavailable"}': 1, 'classification{status="not_compared"}': 1,
-                       "last_complete_timestamp_seconds": 0, "reference_timestamp_seconds": 0})
+        denied.update({'status{status="input_unavailable"}': 1, 'classification{status="not_compared"}': 1, "last_complete_timestamp_seconds": 0, "reference_timestamp_seconds": 0})
         for usable in (True, False):
             rows = {**denied, "credential_usable": int(usable)}
-            self.assertEqual(compare.verify_denied_snapshot(render(rows), self.now, expect_usable=usable),
-                             {"checkedAt": 991, "credentialUsable": usable})
-            for update in ({"credential_checked_timestamp_seconds": 934},
-                           {"credential_usable": int(not usable)}, {"last_complete_timestamp_seconds": 999},
-                           {'backends{role="dns",state="read"}': 1}, {'status{status="enrollment_only"}': 1}):
+            self.assertEqual(compare.verify_denied_snapshot(render(rows), self.now, expect_usable=usable), {"checkedAt": 991, "credentialUsable": usable})
+            for update in ({"credential_checked_timestamp_seconds": 934}, {"credential_usable": int(not usable)}, {"last_complete_timestamp_seconds": 999}, {'backends{role="dns",state="read"}': 1}, {'status{status="enrollment_only"}': 1}):
                 with self.subTest(update=update), self.assertRaises(ProvisionError):
                     compare.verify_denied_snapshot(render({**rows, **update}), self.now, expect_usable=usable)
 
@@ -270,16 +246,12 @@ class ComparisonSnapshotTest(TestCase):
         args = provision, {}, {}, {"revision": "staged"}, "helper", rollback
         options = {"check_inventory_denied": inventory, "expect_usable": False, "clock": lambda: self.now}
         result = compare.observe_denied_current(*args, **options)
-        self.assertEqual(result, {"credentialUsable": False, "owner": "api", "podUID": "pod", "generation": 2,
-                                  "revision": "staged"})
+        self.assertEqual(result, {"credentialUsable": False, "owner": "api", "podUID": "pod", "generation": 2, "revision": "staged"})
         self.assertEqual(rollback.call_count, 2)
         self.assertEqual(inventory.call_count, 2)
         self.assertEqual(cluster.call_count, 2)
         self.assertEqual(snap.call_count, 3)
-        self.assertEqual(metrics.call_args_list, [
-            call("initial", self.now, expect_usable=False),
-            call("final", self.now, expect_usable=False),
-        ])
+        self.assertEqual(metrics.call_args_list, [call("initial", self.now, expect_usable=False), call("final", self.now, expect_usable=False)])
         self.assertEqual(access.call_args_list, [call(provision, ("primary", "uid"), enabled=False)] * 2)
         provision.kube.side_effect = None
         access.side_effect = ("api", ProvisionError("granted during observation"))
@@ -296,8 +268,7 @@ class ComparisonSnapshotTest(TestCase):
         restart = (old[0], {"worker": ("replacement", 1, "later")})
         denied = {key: (0 if key.startswith("backends") else value) for key, value in self.metrics.items()
                   if not key.startswith(("status{", "classification{"))}
-        denied.update({'status{status="input_unavailable"}': 1, 'classification{status="not_compared"}': 1,
-                       "last_complete_timestamp_seconds": 0, "reference_timestamp_seconds": 0})
+        denied.update({'status{status="input_unavailable"}': 1, 'classification{status="not_compared"}': 1, "last_complete_timestamp_seconds": 0, "reference_timestamp_seconds": 0})
         args = provision, {}, {}, {"revision": "staged"}, "helper", Mock()
         for identity in (old, restart):
             snap.side_effect = [old, old, identity]
@@ -324,24 +295,19 @@ class ComparisonSnapshotTest(TestCase):
         worker = {"workloadUID": "deploy-uid", "accountUID": "account-uid"}
         candidate = {"revision": "d" * 40, "image": "immutable-test-image"}
         objects = {
-            "deployment": {"metadata": {"uid": "deploy-uid", "generation": 4, "annotations": {
-                "fugue.pro/production-config-sha": candidate["revision"]}}},
-            "pod": {"metadata": {"uid": "pod-uid"}, "status": {"containerStatuses": [
-                {"name": "observation-worker", "containerID": "test", "restartCount": 0, "state": {"running": {"startedAt": "x"}}}
-            ]}},
+            "deployment": {"metadata": {"uid": "deploy-uid", "generation": 4, "annotations": {"fugue.pro/production-config-sha": candidate["revision"]}}},
+            "pod": {"metadata": {"uid": "pod-uid"}, "status": {"containerStatuses": [{"name": "observation-worker", "containerID": "test", "restartCount": 0, "state": {"running": {"startedAt": "x"}}}]}},
             "serviceaccount": {"metadata": {"uid": "account-uid"}, "automountServiceAccountToken": False},
         }
         provision.get.side_effect = lambda kind, _: objects[kind]
         opts = (provision, {}, {"worker": worker}, candidate, "immutable-helper", rollback)
         fleet = {"front": ("front-a-uid", "front-b-uid"), "dns": ("dns-a-uid",)}
         serving = Mock(return_value=fleet)
-        kwargs = {"backends": ("admitted-backend",), "approved_dns_nodes": ("dns-node",),
-                  "observe_serving": serving, "clock": lambda: self.now}
+        kwargs = {"backends": ("admitted-backend",), "approved_dns_nodes": ("dns-node",), "observe_serving": serving, "clock": lambda: self.now}
         result = compare.observe_current(*opts, **kwargs)
         self.assertEqual(result["podUID"], "pod-uid")
         self.assertEqual(result["continuousCredentialRenewal"], "not_checked")
-        metrics_read = call("get", "--raw",
-                            "/api/v1/namespaces/fugue-system/pods/test-worker:9090/proxy/passive-asn-shadow/metrics")
+        metrics_read = call("get", "--raw", "/api/v1/namespaces/fugue-system/pods/test-worker:9090/proxy/passive-asn-shadow/metrics")
         self.assertEqual(provision.kube.call_args_list, [metrics_read, metrics_read])
         self.assertEqual(rollback.call_count, 2)
         self.assertEqual(provision.sql.call_count, 2)

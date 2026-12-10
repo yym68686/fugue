@@ -5,25 +5,14 @@ from scripts.expand_postgres_volume import WORKING_RESERVE_BYTES, plan, quantity
 
 
 def fixture():
-    config = dict(schema='fugue.postgres-volume-expansion/v1', namespace='system', cluster='control-db',
-                  clusterUID='cluster-uid', primary='control-db-1', pvcUID='claim-uid', pvUID='pv-uid',
-                  volumeUID='volume-uid', storageClass='expandable', previousSize='10Gi', targetSize='14Gi',
-                  minimumFreeAfterReserveGiB=16, longhornNamespace='storage')
-    cluster = dict(metadata=dict(name='control-db', namespace='system', uid='cluster-uid'),
-                   spec=dict(instances=1, imageName='postgres:18', storage=dict(size='10Gi', storageClass='expandable', resizeInUseVolumes=True)),
-                   status=dict(currentPrimary='control-db-1', targetPrimary='control-db-1', phase='Not enough disk space'))
-    pvc = dict(metadata=dict(name='control-db-1', namespace='system', uid='claim-uid', resourceVersion='20',
-                             ownerReferences=[dict(uid='cluster-uid', kind='Cluster', controller=True)]),
-               spec=dict(volumeName='volume', storageClassName='expandable', accessModes=['ReadWriteOnce'], resources=dict(requests=dict(storage='10Gi'))),
-               status=dict(phase='Bound', capacity=dict(storage='10Gi')))
+    config = dict(schema='fugue.postgres-volume-expansion/v1', namespace='system', cluster='control-db', clusterUID='cluster-uid', primary='control-db-1', pvcUID='claim-uid', pvUID='pv-uid', volumeUID='volume-uid', storageClass='expandable', previousSize='10Gi', targetSize='14Gi', minimumFreeAfterReserveGiB=16, longhornNamespace='storage')
+    cluster = dict(metadata=dict(name='control-db', namespace='system', uid='cluster-uid'), spec=dict(instances=1, imageName='postgres:18', storage=dict(size='10Gi', storageClass='expandable', resizeInUseVolumes=True)), status=dict(currentPrimary='control-db-1', targetPrimary='control-db-1', phase='Not enough disk space'))
+    pvc = dict(metadata=dict(name='control-db-1', namespace='system', uid='claim-uid', resourceVersion='20', ownerReferences=[dict(uid='cluster-uid', kind='Cluster', controller=True)]), spec=dict(volumeName='volume', storageClassName='expandable', accessModes=['ReadWriteOnce'], resources=dict(requests=dict(storage='10Gi'))), status=dict(phase='Bound', capacity=dict(storage='10Gi')))
     pv = dict(metadata=dict(name='volume', uid='pv-uid'), spec=dict(claimRef=dict(uid='claim-uid'), csi=dict(driver='driver.longhorn.io', volumeHandle='volume')))
     sc = dict(metadata=dict(name='expandable'), provisioner='driver.longhorn.io', allowVolumeExpansion=True)
     volume = dict(metadata=dict(name='volume', uid='volume-uid'), spec=dict(numberOfReplicas=1), status=dict(state='attached', robustness='healthy'))
     replicas = [dict(spec=dict(volumeName='volume', active=True, nodeID='node-a', diskID='disk-a'), status=dict(currentState='running'))]
-    nodes = [dict(metadata=dict(name='node-a'), spec=dict(disks=dict(data=dict(storageReserved=quantity('20Gi')))),
-                  status=dict(diskStatus=dict(data=dict(diskUUID='disk-a', storageAvailable=quantity('60Gi'),
-                                                       storageMaximum=quantity('100Gi'), storageScheduled=quantity('40Gi'),
-                                                       conditions=[dict(type='Ready', status='True')]))))]
+    nodes = [dict(metadata=dict(name='node-a'), spec=dict(disks=dict(data=dict(storageReserved=quantity('20Gi')))), status=dict(diskStatus=dict(data=dict(diskUUID='disk-a', storageAvailable=quantity('60Gi'), storageMaximum=quantity('100Gi'), storageScheduled=quantity('40Gi'), conditions=[dict(type='Ready', status='True')]))))]
     settings = {'storage-minimal-available-percentage': '20', 'storage-over-provisioning-percentage': '100'}
     return [config, cluster, pvc, pv, sc, volume, replicas, nodes, settings]
 

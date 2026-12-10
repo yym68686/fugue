@@ -17,11 +17,8 @@ class SignedHeartbeatAPIRolloutTest(TestCase):
         self.previous_api = {"revision": "old", "image": "old-image"}
         self.api = {"revision": "new", "image": "new-image"}
         self.api_pods = [("api-new-a", "new-a"), ("api-new-b", "new-b")]
-        self.progress = {"owner": "worker", "fence": True, "transferAt": "2026-12-02T00:01:00Z",
-                         "completedPasses": 8, "integrityFailures": 0}
-        self.before = {"primary": list(self.primary), "keys": ["keys"], "policy": ["policy"],
-                       "worker": [list(pod) for pod in self.worker_pods], "api": [["api-old-a", "old-a"], ["api-old-b", "old-b"]],
-                       "progress": {**self.progress, "completedPasses": 3}}
+        self.progress = {"owner": "worker", "fence": True, "transferAt": "2026-12-02T00:01:00Z", "completedPasses": 8, "integrityFailures": 0}
+        self.before = {"primary": list(self.primary), "keys": ["keys"], "policy": ["policy"], "worker": [list(pod) for pod in self.worker_pods], "api": [["api-old-a", "old-a"], ["api-old-b", "old-b"]], "progress": {**self.progress, "completedPasses": 3}}
 
     def observe(self):
         def workload(_provision, target):

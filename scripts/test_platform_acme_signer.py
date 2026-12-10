@@ -67,8 +67,6 @@ class SelectionTests(unittest.TestCase):
         declaration = Path.cwd() / "renewal.json"
         self.assertFalse(renewal.bootstrap_signer(declaration, after, "", Path.cwd()))
         for change in (b"M\tsigner.json\n", b"D\tsigner.json\n", b"M\trenewal.json\nA\tsigner.json\n"):
-            with patch.object(renewal, "capture", side_effect=[
-                subprocess.CompletedProcess([], 0), subprocess.CompletedProcess([], 0, change),
-            ]):
+            with patch.object(renewal, "capture", side_effect=[subprocess.CompletedProcess([], 0), subprocess.CompletedProcess([], 0, change)]):
                 with self.assertRaisesRegex(renewal.RenewalError, "isolated"):
                     renewal.bootstrap_signer(declaration, after, before, Path.cwd())

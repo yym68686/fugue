@@ -9,11 +9,7 @@ from scripts.provision_database_import_worker import DEFINER, ROLE, SCHEMA, SECR
 from scripts.provision_observation_worker_database import ProvisionError, scram_verifier
 
 
-CONFIG = {
-    "schema": SCHEMA, "namespace": "fixture", "cluster": "test-postgres",
-    "clusterUID": "a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0a0", "systemID": "1234567890123456789",
-    "database": "fugue_test_import_standby", "role": ROLE, "secret": SECRET,
-}
+CONFIG = {"schema": SCHEMA, "namespace": "fixture", "cluster": "test-postgres", "clusterUID": "a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0a0", "systemID": "1234567890123456789", "database": "fugue_test_import_standby", "role": ROLE, "secret": SECRET}
 SECRET_UID = "b0b0b0b0-b0b0-b0b0-b0b0-b0b0b0b0b0b0"
 OTHER_UID = "c0c0c0c0-c0c0-c0c0-c0c0-c0c0c0c0c0c0"
 
@@ -30,12 +26,10 @@ class ProvisionImportWorkerTest(unittest.TestCase):
         if not dsn:
             self.skipTest("requires a disposable PostgreSQL instance")
         address = urlsplit(dsn)
-        self.assertEqual(("postgresql", "127.0.0.1", "/fugue_test_import_standby", "sslmode=disable", ""),
-                         (address.scheme, address.hostname, address.path, address.query, address.fragment))
+        self.assertEqual(("postgresql", "127.0.0.1", "/fugue_test_import_standby", "sslmode=disable", ""), (address.scheme, address.hostname, address.path, address.query, address.fragment))
 
         def sql(body, target=dsn, success=True):
-            result = subprocess.run(["psql", "-XAtqw", "-v", "ON_ERROR_STOP=1", target],
-                                    input=body, capture_output=True, text=True, timeout=12)
+            result = subprocess.run(["psql", "-XAtqw", "-v", "ON_ERROR_STOP=1", target], input=body, capture_output=True, text=True, timeout=12)
             if success:
                 self.assertEqual(0, result.returncode, result.stderr)
             else:

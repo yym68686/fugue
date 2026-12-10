@@ -13,22 +13,14 @@ from scripts import test_reconcile_dns_transport as fixtures
 
 class RecoveryTests(unittest.TestCase):
     def test_ordinary_handoff_recaptures_and_verifies_independent_forward_pair(self):
-        pod = {'metadata': {'name':'receiver','uid':'id','resourceVersion':'8'},
-               'status': {'phase':'Running','conditions':[{'type':'Ready','status':'True'}]}}
-        old = {'artifact_kind':'dns_answer_bundle', 'scope_key':'global', 'release_channel':'full',
-               'artifact_release_id':'old', 'fencing_token':40, 'generation_sequence':9}
+        pod = {'metadata': {'name':'receiver','uid':'id','resourceVersion':'8'}, 'status': {'phase':'Running','conditions':[{'type':'Ready','status':'True'}]}}
+        old = {'artifact_kind':'dns_answer_bundle', 'scope_key':'global', 'release_channel':'full', 'artifact_release_id':'old', 'fencing_token':40, 'generation_sequence':9}
         new = dict(old, artifact_release_id='new', fencing_token=41, generation_sequence=10)
         base = {'schema':'checkpoint', 'node_id':'node', 'group_id':'group', 'key_id':'key'}
-        for scenario in ('success', 'strict', 'older_fence', 'older_sequence', 'foreign_scope',
-                         'changed_pod', 'changed_node', 'different_checkpoint', 'forged_checkpoint'):
+        for scenario in ('success', 'strict', 'older_fence', 'older_sequence', 'foreign_scope', 'changed_pod', 'changed_node', 'different_checkpoint', 'forged_checkpoint'):
             with self.subTest(scenario=scenario):
-                before = {'checkpoint':dict(base, applied_at='2026-12-03T11:00:00Z', signature='before',
-                                            candidate={'assignment':old}),
-                          'snapshot':{'assignment':new, 'parent_digest':'new-parent',
-                                      'node_id':'node', 'edge_group_id':'group', 'facts':['read-1']}}
-                after = {'checkpoint':dict(base, applied_at='2026-12-03T11:05:00Z', signature='after',
-                                           candidate={'assignment':dict(new)}),
-                         'snapshot':dict(before['snapshot'], facts=['read-2'])}
+                before = {'checkpoint':dict(base, applied_at='2026-12-03T11:00:00Z', signature='before', candidate={'assignment':old}), 'snapshot':{'assignment':new, 'parent_digest':'new-parent', 'node_id':'node', 'edge_group_id':'group', 'facts':['read-1']}}
+                after = {'checkpoint':dict(base, applied_at='2026-12-03T11:05:00Z', signature='after', candidate={'assignment':dict(new)}), 'snapshot':dict(before['snapshot'], facts=['read-2'])}
                 if scenario == 'older_fence':
                     after['snapshot']['assignment'] = dict(new, fencing_token=39)
                 if scenario == 'older_sequence':
@@ -48,8 +40,7 @@ class RecoveryTests(unittest.TestCase):
                      patch.object(recovery,'verify_observation_input',side_effect=[mismatch,final_error]) as verify, \
                      patch.object(transport,'read_json',side_effect=pods),patch.object(recovery.time,'sleep'):
                     def verify_backend():
-                        recovery.verify_candidate({'pod':pod},{'namespace':'dns'},'/protected/verify',
-                                                  ordinary_handoff=scenario != 'strict')
+                        recovery.verify_candidate({'pod':pod},{'namespace':'dns'},'/protected/verify', ordinary_handoff=scenario != 'strict')
                     if scenario == 'success':
                         verify_backend()
                     else:
@@ -60,17 +51,10 @@ class RecoveryTests(unittest.TestCase):
                         self.assertIs(verify.call_args.args[0],after)
 
     def test_ordinary_pair_detection_preserves_lane_fence_and_original_deadline(self):
-        old = {'artifact_kind':'dns_answer_bundle','scope_key':'global','release_channel':'gray',
-               'artifact_release_id':'gray','release_set_id':'parent','fencing_token':40,'generation_sequence':9}
-        self.assertTrue(recovery.ordinary_assignment_at_least(
-            old, dict(old, release_channel='full', artifact_release_id='full', fencing_token=41)))
-        self.assertFalse(recovery.ordinary_assignment_at_least(
-            old, dict(old, release_channel='full', release_set_id='foreigner', artifact_release_id='full', fencing_token=41)))
-        request = {'checkpoint':{'node_id':'node','group_id':'group','applied_at':'2026-01-01T00:00:00Z',
-                                 'parent':{'content_hash':'parent'},'candidate':{'assignment':old,
-                                 'artifact':{'content':{'policy':{'max_stale_seconds':60}}}}},
-                   'snapshot':{'node_id':'node','edge_group_id':'group','parent_digest':'parent','assignment':old,
-                               'checkpoint_valid_until':'2026-01-01T00:01:01Z'}}
+        old = {'artifact_kind':'dns_answer_bundle','scope_key':'global','release_channel':'gray', 'artifact_release_id':'gray','release_set_id':'parent','fencing_token':40,'generation_sequence':9}
+        self.assertTrue(recovery.ordinary_assignment_at_least(old, dict(old, release_channel='full', artifact_release_id='full', fencing_token=41)))
+        self.assertFalse(recovery.ordinary_assignment_at_least(old, dict(old, release_channel='full', release_set_id='foreigner', artifact_release_id='full', fencing_token=41)))
+        request = {'checkpoint':{'node_id':'node','group_id':'group','applied_at':'2026-01-01T00:00:00Z', 'parent':{'content_hash':'parent'},'candidate':{'assignment':old, 'artifact':{'content':{'policy':{'max_stale_seconds':60}}}}}, 'snapshot':{'node_id':'node','edge_group_id':'group','parent_digest':'parent','assignment':old, 'checkpoint_valid_until':'2026-01-01T00:01:01Z'}}
         self.assertTrue(recovery.ordinary_pair_in_transition(request))
         request['snapshot']['checkpoint_valid_until'] = '2026-01-01T00:01:00Z'
         self.assertFalse(recovery.ordinary_pair_in_transition(request))
@@ -78,15 +62,9 @@ class RecoveryTests(unittest.TestCase):
         self.assertFalse(recovery.ordinary_pair_in_transition(request))
 
     def test_only_same_publication_forward_renewal_can_repeat_complete_serving_verification(self):
-        pod = {'metadata': {'name':'receiver','uid':'id','resourceVersion':'8'},
-               'status': {'phase':'Running','conditions':[{'type':'Ready','status':'True'}]}}
-        initial = {'checkpoint':{'applied_at':'2020-01-01T00:00:00Z', 'signature':'first',
-                                 'parent':{'content_hash':'parent'},'candidate':{'assignment':{'fence':1}}},
-                   'snapshot':{'assignment':{'fence':1},'checkpoint_valid_until':'2020-01-01T00:03:00Z',
-                               'node_id':'node','facts':['old']}}
-        for case in ('ok','same_disk','older_disk','new_parent','new_disk_assignment','new_assignment',
-                     'new_deadline','new_node','pod_before','pod_after','bad_fresh_signature',
-                     'other_failure','wrong_signature','unready_verifier','trust_change','still_wrong_authority'):
+        pod = {'metadata': {'name':'receiver','uid':'id','resourceVersion':'8'}, 'status': {'phase':'Running','conditions':[{'type':'Ready','status':'True'}]}}
+        initial = {'checkpoint':{'applied_at':'2020-01-01T00:00:00Z', 'signature':'first', 'parent':{'content_hash':'parent'},'candidate':{'assignment':{'fence':1}}}, 'snapshot':{'assignment':{'fence':1},'checkpoint_valid_until':'2020-01-01T00:03:00Z', 'node_id':'node','facts':['old']}}
+        for case in ('ok','same_disk','older_disk','new_parent','new_disk_assignment','new_assignment', 'new_deadline','new_node','pod_before','pod_after','bad_fresh_signature', 'other_failure','wrong_signature','unready_verifier','trust_change','still_wrong_authority'):
             with self.subTest(case=case):
                 new = copy.deepcopy(initial)
                 new['checkpoint'].update(applied_at='2020-01-01T00:01:00Z', signature='second')
@@ -101,8 +79,7 @@ class RecoveryTests(unittest.TestCase):
                 if case == 'trust_change': new['signing_key_id'] = 'replacement'
                 pods = [copy.deepcopy(pod),copy.deepcopy(pod)]
                 if case.startswith('pod_'): pods[int(case=='pod_after')]['metadata']['uid'] = 'other'
-                fault = recovery.DNSObservationRejected({'other_failure':'temporal_ordering',
-                    'wrong_signature':'artifact_authentication'}.get(case,'authority_mismatch'))
+                fault = recovery.DNSObservationRejected({'other_failure':'temporal_ordering', 'wrong_signature':'artifact_authentication'}.get(case,'authority_mismatch'))
                 follow = recovery.DNSObservationRejected('positive_proof') if case == 'bad_fresh_signature' else None
                 bridge = fault if case == 'still_wrong_authority' else None
                 with patch.object(recovery,'candidate_request',side_effect=[initial,new]) as read, \
@@ -121,19 +98,13 @@ class RecoveryTests(unittest.TestCase):
                         self.assertIs(stitched['checkpoint'],new['checkpoint'])
                         self.assertIs(stitched['snapshot'],initial['snapshot'])
                     if verified == 3: self.assertIs(verify.call_args.args[0],new)
-                    self.assertEqual(read.call_count, 1 if case in ('pod_before','other_failure',
-                                     'wrong_signature','unready_verifier') else 2)
+                    self.assertEqual(read.call_count, 1 if case in ('pod_before','other_failure', 'wrong_signature','unready_verifier') else 2)
 
     def config(self):
         config = fixtures.TransportTests().config()
         config['apiVersion'] = 'transport.fugue.dev/v2'
         config['listeners'][0]['port'] = 53
-        config['recovery'] = {'listener': 'listener', 'node_uid': '11111111-1111-1111-1111-111111111111',
-                              'service_uid': '22222222-2222-2222-2222-222222222222',
-                              'old_pod_uid': '33333333-3333-3333-3333-333333333333',
-                              'candidate_pod_uid': '44444444-4444-4444-4444-444444444444',
-                              'candidate_image': 'registry.example/dns@sha256:' + 'a' * 64,
-                              'origin': 'https://api.example.test', 'api_address': '8.8.8.8'}
+        config['recovery'] = {'listener': 'listener', 'node_uid': '11111111-1111-1111-1111-111111111111', 'service_uid': '22222222-2222-2222-2222-222222222222', 'old_pod_uid': '33333333-3333-3333-3333-333333333333', 'candidate_pod_uid': '44444444-4444-4444-4444-444444444444', 'candidate_image': 'registry.example/dns@sha256:' + 'a' * 64, 'origin': 'https://api.example.test', 'api_address': '8.8.8.8'}
         return config
 
     def candidate(self):
@@ -142,28 +113,18 @@ class RecoveryTests(unittest.TestCase):
         pod['metadata']['uid'] = config['recovery']['candidate_pod_uid']
         container = pod['spec']['containers'][0]
         container['image'] = config['recovery']['candidate_image']
-        container['env'] = [{'name': 'FUGUE_DNS_CACHE_PATH', 'value': '/state/cache'},
-                            {'name': 'FUGUE_EDGE_GROUP_ID', 'value': 'group'},
-                            {'name': 'FUGUE_BUNDLE_SIGNING_KEY_ID', 'value': 'key'},
-                            {'name': 'FUGUE_BUNDLE_SIGNING_KEY', 'valueFrom': {'secretKeyRef': {'name': 'signing', 'key': 'key'}}}]
+        container['env'] = [{'name': 'FUGUE_DNS_CACHE_PATH', 'value': '/state/cache'}, {'name': 'FUGUE_EDGE_GROUP_ID', 'value': 'group'}, {'name': 'FUGUE_BUNDLE_SIGNING_KEY_ID', 'value': 'key'}, {'name': 'FUGUE_BUNDLE_SIGNING_KEY', 'valueFrom': {'secretKeyRef': {'name': 'signing', 'key': 'key'}}}]
         return {'pod': pod, 'snapshot': fixtures.TransportTests().snapshot(), 'snapshot_path': '/api/v1/namespaces/system/pods/candidate:8080/proxy/runtime-facts'}
 
     def publication(self, snapshot):
         assignment = snapshot['assignment']
-        return {'artifact': {'artifact_kind': 'release_set', 'scope_key': 'global', 'status': 'validated',
-                             'id': assignment['release_set_id'], 'content_hash': snapshot['parent_digest'], 'generation': 'generation'},
-                'release': {'artifact_kind': 'release_set', 'scope_key': 'global', 'status': 'active', 'release_channel': 'full',
-                            'artifact_id': assignment['release_set_id'], 'id': assignment['artifact_release_id'],
-                            'fencing_token': assignment['fencing_token'], 'verification_state': 'verified', 'verified_lkg_generation': 'generation'}}
+        return {'artifact': {'artifact_kind': 'release_set', 'scope_key': 'global', 'status': 'validated', 'id': assignment['release_set_id'], 'content_hash': snapshot['parent_digest'], 'generation': 'generation'},
+                'release': {'artifact_kind': 'release_set', 'scope_key': 'global', 'status': 'active', 'release_channel': 'full', 'artifact_id': assignment['release_set_id'], 'id': assignment['artifact_release_id'], 'fencing_token': assignment['fencing_token'], 'verification_state': 'verified', 'verified_lkg_generation': 'generation'}}
 
     def test_recovery_requires_explicit_distinct_instances_and_https(self):
         config = self.config()
         fixtures.TransportTests().load(config)
-        for mutate in [lambda value: value['recovery'].update(candidate_pod_uid=value['recovery']['old_pod_uid']),
-                       lambda value: value['recovery'].update(candidate_image='registry.example/dns:latest'),
-                       lambda value: value['recovery'].update(origin='http://api.example.test'),
-                       lambda value: value['listeners'][0].update(targetPort=15353),
-                       lambda value: value['recovery'].update(skip_verification=True)]:
+        for mutate in [lambda value: value['recovery'].update(candidate_pod_uid=value['recovery']['old_pod_uid']), lambda value: value['recovery'].update(candidate_image='registry.example/dns:latest'), lambda value: value['recovery'].update(origin='http://api.example.test'), lambda value: value['listeners'][0].update(targetPort=15353), lambda value: value['recovery'].update(skip_verification=True)]:
             altered = copy.deepcopy(config)
             mutate(altered)
             with self.assertRaises(ValueError):
@@ -188,11 +149,7 @@ class RecoveryTests(unittest.TestCase):
         second = dict(config['recoveries'][0], listener=listener['name'])
         config['recoveries'].append(second)
         fixtures.TransportTests().load(config)
-        for change in [lambda c: c['recoveries'].append(second),
-                       lambda c: c['recoveries'][1].update(candidate_image='unverified:latest'),
-                       lambda c: c['recoveries'][1].update(listener='unknown'),
-                       lambda c: c.update(recovery=second),
-                       lambda c: c.update(recoveries=[])]:
+        for change in [lambda c: c['recoveries'].append(second), lambda c: c['recoveries'][1].update(candidate_image='unverified:latest'), lambda c: c['recoveries'][1].update(listener='unknown'), lambda c: c.update(recovery=second), lambda c: c.update(recoveries=[])]:
             altered = copy.deepcopy(config)
             change(altered)
             with self.assertRaises(ValueError):
@@ -245,12 +202,7 @@ class RecoveryTests(unittest.TestCase):
         snapshot = self.candidate()['snapshot']
         publication = self.publication(snapshot)
         recovery.validate_publication(snapshot, publication)
-        for mutate in [lambda value: value['release'].update(fencing_token=999),
-                       lambda value: value['artifact'].update(content_hash='sha256:' + 'f' * 64),
-                       lambda value: value['release'].update(verification_state='pending'),
-                       lambda value: value['release'].update(verified_lkg_generation='older'),
-                       lambda value: value['release'].update(status='revoked'),
-                       lambda value: value['release'].update(scope_key='foreign')]:
+        for mutate in [lambda value: value['release'].update(fencing_token=999), lambda value: value['artifact'].update(content_hash='sha256:' + 'f' * 64), lambda value: value['release'].update(verification_state='pending'), lambda value: value['release'].update(verified_lkg_generation='older'), lambda value: value['release'].update(status='revoked'), lambda value: value['release'].update(scope_key='foreign')]:
             altered = copy.deepcopy(publication)
             mutate(altered)
             with self.assertRaises(ValueError):
@@ -310,13 +262,7 @@ class RecoveryTests(unittest.TestCase):
 
     def test_unready_witness_cannot_be_used_as_serving_proof(self):
         candidate, config = self.candidate(), self.config()
-        for method, flags, output in [
-            (recovery.verify_unready_predecessor, ['--verify-unready-predecessor'],
-             '{"verified_unready_predecessor":true,"authorizes_traffic":false}'),
-            (recovery.verify_candidate, [], '{"verified":true}'),
-            (recovery.verify_expired_predecessor, ['--verify-expired-predecessor'],
-             '{"verified_expired_predecessor":true,"authorizes_traffic":false}'),
-        ]:
+        for method, flags, output in [(recovery.verify_unready_predecessor, ['--verify-unready-predecessor'], '{"verified_unready_predecessor":true,"authorizes_traffic":false}'), (recovery.verify_candidate, [], '{"verified":true}'), (recovery.verify_expired_predecessor, ['--verify-expired-predecessor'], '{"verified_expired_predecessor":true,"authorizes_traffic":false}')]:
             with self.subTest(method=method.__name__), patch.object(recovery, 'candidate_request', return_value={}), \
                     patch.object(recovery.subprocess, 'run') as run:
                 run.return_value = subprocess.CompletedProcess([], 0, output, '')

@@ -19,35 +19,20 @@ def fixture():
     return relay.validate_declaration({"schema": "fugue.edge.origin-relay-trust-stage/v2", "namespace": "test-system", "group": "edge-group-test",
             "ca_sha256": "sha256:" + "2" * 64,
             "policy_verify_key": "4" * 64, "targets": [
-                {"edge": f"node-{i}", "slot": "b", "tls_name": f"slot-b.node-{i}.example.test", "leaf_sha256": "sha256:" + str(i) * 64,
-                 "retained_image": "registry.example.test/team/edge@sha256:" + "7" * 64,
-                 "node_uid": uid(i), "workload": "test-worker-b", "workload_uid": uid(10)} for i in (1, 2)]})
+                {"edge": f"node-{i}", "slot": "b", "tls_name": f"slot-b.node-{i}.example.test", "leaf_sha256": "sha256:" + str(i) * 64, "retained_image": "registry.example.test/team/edge@sha256:" + "7" * 64, "node_uid": uid(i), "workload": "test-worker-b", "workload_uid": uid(10)} for i in (1, 2)]})
 
 
 def private(d):
-    return {"ca_pem": "fixture CA", "packages": [
-        {"edge": t["edge"], "slot": t["slot"], "cert_pem": f"certificate for {t['edge']}", "key_pem": f"PRIVATE for {t['edge']}"} for t in d["targets"]]}
+    return {"ca_pem": "fixture CA", "packages": [{"edge": t["edge"], "slot": t["slot"], "cert_pem": f"certificate for {t['edge']}", "key_pem": f"PRIVATE for {t['edge']}"} for t in d["targets"]]}
 
 
 def observed(d, t):
-    worker = {"name": "edge", "image": t["retained_image"], "resources": {"limits": {"memory": "1Gi"}},
-              "securityContext": {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True, "capabilities": {"drop": ["ALL"]}},
-              "volumeMounts": [{"name": "worker-state", "mountPath": relay.MOUNT}]}
-    spec = {"nodeName": t["edge"], "automountServiceAccountToken": False, "containers": [worker],
-            "volumes": [{"name": "worker-state", "hostPath": {"type": "DirectoryOrCreate", "path": relay.slot_home(d, t)}}]}
-    node = {"metadata": {"name": t["edge"], "uid": t["node_uid"]}, "status": {"conditions": [
-        {"type": "Ready", "status": "True"},
-        *({"type": c, "status": "False"} for c in ("MemoryPressure", "DiskPressure", "PIDPressure")),
-    ]}}
-    ds = {"metadata": {"name": t["workload"], "namespace": d["namespace"], "uid": t["workload_uid"]},
-          "spec": {"template": {"spec": copy.deepcopy(spec)}}}
-    pod = {"metadata": {"name": "test-worker-b-pod", "namespace": d["namespace"], "uid": uid(72),
-                        "labels": {"fugue.io/edge-slot": t["slot"]},
-                        "ownerReferences": [{"kind": "DaemonSet", "apiVersion": "apps/v1", "controller": True,
-                                             "name": t["workload"], "uid": t["workload_uid"]}]},
-           "spec": spec, "status": {"conditions": [{"type": "Ready", "status": "True"}], "containerStatuses": [
-               {"name": "edge", "state": {"running": {"startedAt": "fixture"}}, "ready": True, "started": True,
-                "imageID": t["retained_image"], "containerID": "containerd://fixture"}]}}
+    worker = {"name": "edge", "image": t["retained_image"], "resources": {"limits": {"memory": "1Gi"}}, "securityContext": {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True, "capabilities": {"drop": ["ALL"]}}, "volumeMounts": [{"name": "worker-state", "mountPath": relay.MOUNT}]}
+    spec = {"nodeName": t["edge"], "automountServiceAccountToken": False, "containers": [worker], "volumes": [{"name": "worker-state", "hostPath": {"type": "DirectoryOrCreate", "path": relay.slot_home(d, t)}}]}
+    node = {"metadata": {"name": t["edge"], "uid": t["node_uid"]}, "status": {"conditions": [{"type": "Ready", "status": "True"}, *({"type": c, "status": "False"} for c in ("MemoryPressure", "DiskPressure", "PIDPressure"))]}}
+    ds = {"metadata": {"name": t["workload"], "namespace": d["namespace"], "uid": t["workload_uid"]}, "spec": {"template": {"spec": copy.deepcopy(spec)}}}
+    pod = {"metadata": {"name": "test-worker-b-pod", "namespace": d["namespace"], "uid": uid(72), "labels": {"fugue.io/edge-slot": t["slot"]}, "ownerReferences": [{"kind": "DaemonSet", "apiVersion": "apps/v1", "controller": True, "name": t["workload"], "uid": t["workload_uid"]}]},
+           "spec": spec, "status": {"conditions": [{"type": "Ready", "status": "True"}], "containerStatuses": [{"name": "edge", "state": {"running": {"startedAt": "fixture"}}, "ready": True, "started": True, "imageID": t["retained_image"], "containerID": "containerd://fixture"}]}}
     return node, ds, pod
 
 
@@ -178,8 +163,7 @@ class StageRelayTest(unittest.TestCase):
 
         with patch.object(relay, "read_checkpoint", side_effect=retained) as checkpoint, patch.object(relay, "kubectl", side_effect=kube):
             receipt = relay.stage(d, checked)
-        self.assertEqual(calls, [("check", "node-1"), ("check", "node-2"),
-                                 ("node-1", "PRIVATE for node-1"), ("node-2", "PRIVATE for node-2")])
+        self.assertEqual(calls, [("check", "node-1"), ("check", "node-2"), ("node-1", "PRIVATE for node-1"), ("node-2", "PRIVATE for node-2")])
         self.assertGreaterEqual(checkpoint.call_count, 6)
         self.assertNotIn(b"PRIVATE", relay.canonical(receipt))
         self.assertFalse(receipt["lease_published"])
@@ -187,12 +171,7 @@ class StageRelayTest(unittest.TestCase):
     def test_no_leaf_streamed_on_preflight_failure_or_container_churn(self):
         d = fixture()
         checked = relay.pair_packages(d, private(d))
-        for checkpoints, replies in (
-            ([("pod-one", uid(72), "containerd://one"), ("pod-two", uid(73), "containerd://two")],
-             [b"relay-trust-checked\n", b"rejected"]),
-            ([("pod-one", uid(72), "containerd://one"), ("pod-two", uid(73), "containerd://two"),
-              ("pod-one", uid(72), "containerd://replacement")], [b"relay-trust-checked\n"] * 2),
-        ):
+        for checkpoints, replies in (([("pod-one", uid(72), "containerd://one"), ("pod-two", uid(73), "containerd://two")], [b"relay-trust-checked\n", b"rejected"]), ([("pod-one", uid(72), "containerd://one"), ("pod-two", uid(73), "containerd://two"), ("pod-one", uid(72), "containerd://replacement")], [b"relay-trust-checked\n"] * 2),):
             with patch.object(relay, "read_checkpoint", side_effect=checkpoints), patch.object(relay, "worker_exec", side_effect=replies) as execute:
                 with self.assertRaises(ValueError):
                     relay.stage(d, checked)
@@ -211,8 +190,7 @@ class StageRelayTest(unittest.TestCase):
 
             def install(key, edge="node-1"):
                 data = b"".join(base64.b64encode(x) + b"\n" for x in (b"root", b"leaf", key, b"verify"))
-                return subprocess.run(["/bin/sh", "-ec", script, "fixture", edge, "b", "test-group", "2" * 64],
-                                      input=data, capture_output=True, timeout=10)
+                return subprocess.run(["/bin/sh", "-ec", script, "fixture", edge, "b", "test-group", "2" * 64], input=data, capture_output=True, timeout=10)
 
             self.assertNotEqual(install(b"key-1", "wrong-node").returncode, 0)
             self.assertFalse(epoch.exists())

@@ -18,12 +18,7 @@ class ObservationReleaseRevisionTests(unittest.TestCase):
         self.registry = json.loads((ROOT / release.REGISTRY).read_text())
 
     def verify(self, current_workflow=None, current_registry=None, path_status=0):
-        inputs = {
-            'before:' + release.WORKFLOW: self.workflow,
-            'after:' + release.WORKFLOW: current_workflow if current_workflow is not None else self.workflow,
-            'before:' + release.REGISTRY: json.dumps(self.registry),
-            'after:' + release.REGISTRY: json.dumps(current_registry if current_registry is not None else self.registry),
-        }
+        inputs = {'before:' + release.WORKFLOW: self.workflow, 'after:' + release.WORKFLOW: current_workflow if current_workflow is not None else self.workflow, 'before:' + release.REGISTRY: json.dumps(self.registry), 'after:' + release.REGISTRY: json.dumps(current_registry if current_registry is not None else self.registry)}
         with patch.object(release.subprocess, 'check_output', side_effect=lambda command, **_: inputs[command[2]]), \
                 patch.object(release.subprocess, 'run', return_value=subprocess.CompletedProcess([], path_status)) as diff:
             release.verify('before', 'after')
@@ -47,13 +42,7 @@ class ObservationReleaseRevisionTests(unittest.TestCase):
             run, check_output = subprocess.run, subprocess.check_output
             with patch.object(release.subprocess, 'check_output', side_effect=lambda cmd, **kw: check_output(cmd, cwd=directory, **kw)), \
                     patch.object(release.subprocess, 'run', side_effect=lambda cmd, **kw: run(cmd, cwd=kw.pop('cwd', directory), **kw)):
-                for path, accepted in (
-                    ('internal/declarativerelease/manifest_test.go', True),
-                    ('internal/declarativerelease/sub/runner_test.go', True),
-                    ('internal/declarativerelease/sub/runner.go', False),
-                    ('internal/declarativerelease/testdata/assets.json', False),
-                    ('scripts/test_verify_observation_worker_enrollment.py', False),
-                ):
+                for path, accepted in (('internal/declarativerelease/manifest_test.go', True), ('internal/declarativerelease/sub/runner_test.go', True), ('internal/declarativerelease/sub/runner.go', False), ('internal/declarativerelease/testdata/assets.json', False), ('scripts/test_verify_observation_worker_enrollment.py', False),):
                     with self.subTest(path=path):
                         dest = Path(directory, path)
                         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -106,11 +95,7 @@ class ObservationReleaseRevisionTests(unittest.TestCase):
 
     def test_every_provisioning_step_uses_the_same_current_input_check(self):
         job = release.workflow_projection(self.workflow, ['deploy_observation_worker'])[1]
-        for name in ('Provision the declared standby database credential',
-                     'Provision the rehearsed quality evidence retention capability',
-                     'Provision the rehearsed sample retention capability in standby',
-                     'Provision the signed heartbeat retention standby capability',
-                     'Verify the Observation Worker inputs at deployment'):
+        for name in ('Provision the declared standby database credential', 'Provision the rehearsed quality evidence retention capability', 'Provision the rehearsed sample retention capability in standby', 'Provision the signed heartbeat retention standby capability', 'Verify the Observation Worker inputs at deployment'):
             body = job.split(f'- name: {name}\n', 1)[1].split('      - ', 1)[0]
             self.assertIn('git fetch origin main\n', body)
             self.assertIn('python3 -B -m scripts.verify_observation_release_revision HEAD origin/main\n', body)
@@ -127,10 +112,7 @@ class ObservationReleaseRevisionTests(unittest.TestCase):
         script = 'scripts/passive_asn_comparison_stage.sh'
         self.assertIn(script, release.FENCE_PATHS)
         self.assertIn('--credential unavailable', (ROOT / script).read_text())
-        for name in ('Provision the declared standby database credential',
-                     'Provision the rehearsed quality evidence retention capability',
-                     'Provision the rehearsed sample retention capability in standby',
-                     'Provision the signed heartbeat retention standby capability'):
+        for name in ('Provision the declared standby database credential', 'Provision the rehearsed quality evidence retention capability', 'Provision the rehearsed sample retention capability in standby', 'Provision the signed heartbeat retention standby capability'):
             step = job.split(f'- name: {name}\n', 1)[1].split('      - ', 1)[0]
             self.assertIn("steps.comparison_stage.outputs.selected != 'true'", step)
 

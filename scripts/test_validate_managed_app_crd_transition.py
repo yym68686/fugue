@@ -21,16 +21,7 @@ def scalar(kind):
 
 
 def backing_services_schema():
-    return {
-        "type": "array",
-        "items": {
-            "type": "object",
-            "properties": {
-                field: scalar(kind)
-                for field, kind in MODULE.REQUIRED_BACKING_SERVICE_FIELDS.items()
-            },
-        },
-    }
+    return {"type": "array", "items": {"type": "object", "properties": {field: scalar(kind) for field, kind in MODULE.REQUIRED_BACKING_SERVICE_FIELDS.items()}}}
 
 
 def document(status_properties):
@@ -40,64 +31,26 @@ def document(status_properties):
         "metadata": {"name": MODULE.CRD_NAME, "resourceVersion": "12345"},
         "spec": {
             "group": "fugue.pro",
-            "names": {
-                "kind": "ManagedApp",
-                "plural": "managedapps",
-                "singular": "managedapp",
-            },
+            "names": {"kind": "ManagedApp", "plural": "managedapps", "singular": "managedapp"},
             "scope": "Namespaced",
-            "versions": [
-                {
-                    "name": "v1alpha1",
-                    "served": True,
-                    "storage": True,
-                    "schema": {
-                        "openAPIV3Schema": {
-                            "type": "object",
-                            "properties": {
-                                "spec": {"type": "object"},
-                                "status": {
-                                    "type": "object",
-                                    "properties": copy.deepcopy(status_properties),
-                                },
-                            },
-                        }
-                    },
-                    "subresources": {"status": {}},
-                }
-            ],
+            "versions": [{"name": "v1alpha1", "served": True, "storage": True, "schema": {"openAPIV3Schema": {"type": "object", "properties": {"spec": {"type": "object"}, "status": {"type": "object", "properties": copy.deepcopy(status_properties)}}}}, "subresources": {"status": {}}}],
         },
     }
 
 
 def current_properties():
-    return {
-        "phase": scalar("string"),
-        "message": scalar("string"),
-        "readyReplicas": scalar("integer"),
-        "desiredReplicas": scalar("integer"),
-    }
+    return {"phase": scalar("string"), "message": scalar("string"), "readyReplicas": scalar("integer"), "desiredReplicas": scalar("integer")}
 
 
 def target_properties():
     properties = current_properties()
     properties["backingServices"] = backing_services_schema()
-    properties.update(
-        {field: scalar(kind) for field, kind in MODULE.REQUIRED_RELEASE_FIELDS.items()}
-    )
+    properties.update({field: scalar(kind) for field, kind in MODULE.REQUIRED_RELEASE_FIELDS.items()})
     return properties
 
 
 def with_tolerations(doc):
-    doc["spec"]["versions"][0]["schema"]["openAPIV3Schema"]["properties"]["spec"] = {
-        "type": "object", "properties": {
-            "scheduling": {"type": "object", "properties": {
-                "tolerations": {"type": "array", "items": {
-                    "type": "object", "properties": {"key": scalar("string")}
-                }}
-            }}
-        }
-    }
+    doc["spec"]["versions"][0]["schema"]["openAPIV3Schema"]["properties"]["spec"] = {"type": "object", "properties": {"scheduling": {"type": "object", "properties": {"tolerations": {"type": "array", "items": {"type": "object", "properties": {"key": scalar("string")}}}}}}}
     return doc
 
 
@@ -112,11 +65,7 @@ class ManagedAppCRDTransitionTest(unittest.TestCase):
         self.assertEqual(MODULE.validate_transition(live, target), ["v1alpha1.spec.storageUnmountOperationID"])
         patch = MODULE.build_json_patch(live, target)
         self.assertEqual(len(patch), 3)
-        self.assertEqual(patch[-1], {
-            "op": "add",
-            "path": "/spec/versions/0/schema/openAPIV3Schema/properties/spec/properties/storageUnmountOperationID",
-            "value": schema,
-        })
+        self.assertEqual(patch[-1], {"op": "add", "path": "/spec/versions/0/schema/openAPIV3Schema/properties/spec/properties/storageUnmountOperationID", "value": schema})
         self.assertEqual(MODULE.validate_transition(target, copy.deepcopy(target)), [])
         with self.assertRaisesRegex(MODULE.TransitionError, "outside additive"):
             MODULE.validate_transition(target, live)
@@ -131,16 +80,10 @@ class ManagedAppCRDTransitionTest(unittest.TestCase):
     def test_adds_exact_toleration_seconds_without_replacing_spec(self):
         live = with_tolerations(document(target_properties()))
         target = copy.deepcopy(live)
-        MODULE._toleration_properties(target["spec"]["versions"][0])["tolerationSeconds"] = {
-            "type": "integer", "format": "int64"
-        }
+        MODULE._toleration_properties(target["spec"]["versions"][0])["tolerationSeconds"] = {"type": "integer", "format": "int64"}
         patch = MODULE.build_json_patch(live, target)
         self.assertEqual(len(patch), 3)
-        self.assertEqual(patch[-1], {
-            "op": "add",
-            "path": "/spec/versions/0/schema/openAPIV3Schema/properties/spec/properties/scheduling/properties/tolerations/items/properties/tolerationSeconds",
-            "value": {"type": "integer", "format": "int64"},
-        })
+        self.assertEqual(patch[-1], {"op": "add", "path": "/spec/versions/0/schema/openAPIV3Schema/properties/spec/properties/scheduling/properties/tolerations/items/properties/tolerationSeconds", "value": {"type": "integer", "format": "int64"}})
         self.assertEqual(MODULE.validate_transition(target, copy.deepcopy(target)), [])
         MODULE._toleration_properties(target["spec"]["versions"][0])["key"] = scalar("integer")
         with self.assertRaisesRegex(MODULE.TransitionError, "outside additive"):
@@ -152,27 +95,13 @@ class ManagedAppCRDTransitionTest(unittest.TestCase):
         MODULE._toleration_properties(target["spec"]["versions"][0])["tolerationSeconds"] = scalar("string")
         with self.assertRaisesRegex(MODULE.TransitionError, "tolerationSeconds"):
             MODULE.validate_transition(live, target)
-        MODULE._toleration_properties(live["spec"]["versions"][0])["tolerationSeconds"] = {
-            "type": "integer", "format": "int64"
-        }
+        MODULE._toleration_properties(live["spec"]["versions"][0])["tolerationSeconds"] = {"type": "integer", "format": "int64"}
         with self.assertRaisesRegex(MODULE.TransitionError, "outside additive"):
             MODULE.validate_transition(live, target)
 
     def test_accepts_only_additive_status_properties(self):
-        additions = MODULE.validate_transition(
-            document(current_properties()), document(target_properties())
-        )
-        self.assertEqual(
-            additions,
-            [
-                "v1alpha1.backingServices",
-                "v1alpha1.currentReleaseKey",
-                "v1alpha1.currentReleaseReadyAt",
-                "v1alpha1.currentReleaseStartedAt",
-                "v1alpha1.pendingReleaseKey",
-                "v1alpha1.pendingReleaseStartedAt",
-            ],
-        )
+        additions = MODULE.validate_transition(document(current_properties()), document(target_properties()))
+        self.assertEqual(additions, ["v1alpha1.backingServices", "v1alpha1.currentReleaseKey", "v1alpha1.currentReleaseReadyAt", "v1alpha1.currentReleaseStartedAt", "v1alpha1.pendingReleaseKey", "v1alpha1.pendingReleaseStartedAt"])
 
     def test_accepts_converged_schema_as_noop(self):
         target = document(target_properties())
@@ -211,26 +140,10 @@ class ManagedAppCRDTransitionTest(unittest.TestCase):
         live = document(current_properties())
         target = document(target_properties())
         patch = MODULE.build_json_patch(live, target)
-        self.assertEqual(
-            patch[:2],
-            [
-                {"op": "test", "path": "/metadata/name", "value": MODULE.CRD_NAME},
-                {
-                    "op": "test",
-                    "path": "/metadata/resourceVersion",
-                    "value": "12345",
-                },
-            ],
-        )
+        self.assertEqual(patch[:2], [{"op": "test", "path": "/metadata/name", "value": MODULE.CRD_NAME}, {"op": "test", "path": "/metadata/resourceVersion", "value": "12345"}])
         self.assertEqual(len(patch), 8)
         self.assertTrue(all(operation["op"] == "add" for operation in patch[2:]))
-        self.assertEqual(
-            [operation["path"].rsplit("/", 1)[-1] for operation in patch[2:]],
-            [
-                addition.split(".", 1)[1]
-                for addition in MODULE.validate_transition(live, target)
-            ],
-        )
+        self.assertEqual([operation["path"].rsplit("/", 1)[-1] for operation in patch[2:]], [addition.split(".", 1)[1] for addition in MODULE.validate_transition(live, target)])
 
     def test_json_patch_requires_resource_version(self):
         live = document(current_properties())
@@ -298,32 +211,13 @@ exec "$@"
             )
             fake_timeout.chmod(0o700)
             env = os.environ.copy()
-            env.update(
-                {
-                    "CALLS_FILE": str(calls_path),
-                    "KUBECTL_BIN": str(fake_kubectl),
-                    "LIVE_FILE": str(live_path),
-                    "PATH": str(temporary) + os.pathsep + env.get("PATH", ""),
-                    "STATE_FILE": str(state_path),
-                    "TARGET_FILE": str(target_path),
-                }
-            )
-            result = subprocess.run(
-                ["bash", str(root / "scripts" / "sync_managed_app_crd.sh")],
-                cwd=root,
-                env=env,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                check=False,
-            )
+            env.update({"CALLS_FILE": str(calls_path), "KUBECTL_BIN": str(fake_kubectl), "LIVE_FILE": str(live_path), "PATH": str(temporary) + os.pathsep + env.get("PATH", ""), "STATE_FILE": str(state_path), "TARGET_FILE": str(target_path)})
+            result = subprocess.run(["bash", str(root / "scripts" / "sync_managed_app_crd.sh")], cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)
             calls = calls_path.read_text(encoding="utf-8") if calls_path.exists() else ""
             return result, calls, state_path.exists()
 
     def test_sync_script_applies_and_verifies_additive_schema(self):
-        result, calls, applied = self.run_sync(
-            document(current_properties()), document(target_properties())
-        )
+        result, calls, applied = self.run_sync(document(current_properties()), document(target_properties()))
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertTrue(applied)
         self.assertIn("patch crd/managedapps.fugue.pro --type=json --patch-file", calls)
@@ -344,9 +238,7 @@ exec "$@"
     def test_sync_script_upgrades_toleration_schema(self):
         live = with_tolerations(document(target_properties()))
         target = copy.deepcopy(live)
-        MODULE._toleration_properties(target["spec"]["versions"][0])["tolerationSeconds"] = {
-            "type": "integer", "format": "int64"
-        }
+        MODULE._toleration_properties(target["spec"]["versions"][0])["tolerationSeconds"] = {"type": "integer", "format": "int64"}
         result, calls, applied = self.run_sync(live, target)
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertTrue(applied)

@@ -11,16 +11,7 @@ from scripts.provision_observation_worker_database import Provision, ProvisionEr
 
 
 UID = "33759d3c-def3-4490-aa6c-deb4b77cc4f0"
-CONFIG = {
-    "schema": "fugue.observation-worker-database/v1",
-    "namespace": "fixture",
-    "cluster": "example",
-    "clusterUID": UID,
-    "systemID": "123456789012345678",
-    "database": "fugue_test",
-    "role": "fugue_observation_fixture",
-    "secret": "fixture-credential",
-}
+CONFIG = {"schema": "fugue.observation-worker-database/v1", "namespace": "fixture", "cluster": "example", "clusterUID": UID, "systemID": "123456789012345678", "database": "fugue_test", "role": "fugue_observation_fixture", "secret": "fixture-credential"}
 
 
 class SampleRetentionStandbyTest(unittest.TestCase):
@@ -33,11 +24,7 @@ class SampleRetentionStandbyTest(unittest.TestCase):
         self.assertNotIn("CREATE OR REPLACE TRIGGER", sql)
         self.assertNotIn("INSERT INTO public.fugue_meta", sql)
         self.assertEqual(sql.count("\nCOMMIT;\n"), 1)
-        self.assertEqual([line for line in sql.splitlines() if line.startswith("GRANT ")], [
-            "GRANT USAGE ON SCHEMA fugue_observation_maintenance TO fugue_observation_fixture;",
-            "GRANT EXECUTE ON FUNCTION fugue_observation_maintenance.prune_samples_v1(text,boolean,integer,integer,integer) TO fugue_observation_fixture;",
-            "GRANT SELECT ON fugue_observation_maintenance.sample_worker_progress TO fugue_observation_fixture;",
-        ])
+        self.assertEqual([line for line in sql.splitlines() if line.startswith("GRANT ")], ["GRANT USAGE ON SCHEMA fugue_observation_maintenance TO fugue_observation_fixture;", "GRANT EXECUTE ON FUNCTION fugue_observation_maintenance.prune_samples_v1(text,boolean,integer,integer,integer) TO fugue_observation_fixture;", "GRANT SELECT ON fugue_observation_maintenance.sample_worker_progress TO fugue_observation_fixture;"])
 
     def test_refuses_incomplete_or_moved_standby(self):
         with self.assertRaises(ProvisionError):
@@ -62,14 +49,12 @@ class SampleRetentionStandbyTest(unittest.TestCase):
             if role:
                 sql = f"SET ROLE {role};\n" + sql
             options = ["-v", "VERBOSITY=verbose"] if verbose else []
-            result = subprocess.run(["psql", "-XAtqw", "-v", "ON_ERROR_STOP=1", *options, dsn],
-                                    input=sql, capture_output=True, text=True, timeout=12)
+            result = subprocess.run(["psql", "-XAtqw", "-v", "ON_ERROR_STOP=1", *options, dsn], input=sql, capture_output=True, text=True, timeout=12)
             self.assertEqual(result.returncode == 0, ok, result.stderr)
             return result.stdout.strip() if ok else result.stderr
 
         role = "fugue_observation_sample_fixture"
-        config = {**CONFIG, "database": "sample_retention_test", "role": role,
-                  "systemID": run("SELECT system_identifier FROM pg_control_system();")}
+        config = {**CONFIG, "database": "sample_retention_test", "role": role, "systemID": run("SELECT system_identifier FROM pg_control_system();")}
         run(f"""
 CREATE ROLE {role} LOGIN NOINHERIT;
 COMMENT ON ROLE {role} IS 'fugue.observation-worker-database/v1:{UID}';
@@ -102,21 +87,18 @@ INSERT INTO fugue_edge_network_samples VALUES ('expired', now()-interval '8 days
         run(f"REVOKE DELETE ON fugue_edge_network_samples FROM {role}")
 
         activate = activation_sql(Provision(config), UID, FENCE.with_name("observation_sample_retention_activate.sql").read_text())
-        with subprocess.Popen(["psql", "-XAtqw", "-v", "ON_ERROR_STOP=1", dsn],
-                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as legacy:
+        with subprocess.Popen(["psql", "-XAtqw", "-v", "ON_ERROR_STOP=1", dsn], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as legacy:
             try:
                 legacy.stdin.write("SELECT pg_advisory_lock(315609238744311::bigint) \\g /dev/null\nSELECT 'held';\n")
                 legacy.stdin.flush()
                 self.assertTrue(select.select([legacy.stdout], [], [], 5)[0])
                 self.assertEqual(legacy.stdout.readline().strip(), "held")
-                self.assertIsInstance(classify_sql_failure(run(activate, ok=False, verbose=True),
-                                                           ACTIVATION_LOCK_MESSAGES), ProvisionLockBusy)
+                self.assertIsInstance(classify_sql_failure(run(activate, ok=False, verbose=True), ACTIVATION_LOCK_MESSAGES), ProvisionLockBusy)
                 self.assertEqual(run(progress, role=role), "api|0|0")
             finally:
                 legacy.communicate(timeout=5)
         run(activate)
-        run("BEGIN; DELETE FROM fugue_edge_network_samples; INSERT INTO fugue_edge_network_samples VALUES ('fresh',now()); COMMIT;",
-            role="sample_retention_legacy")
+        run("BEGIN; DELETE FROM fugue_edge_network_samples; INSERT INTO fugue_edge_network_samples VALUES ('fresh',now()); COMMIT;", role="sample_retention_legacy")
         self.assertEqual(run(prune, role=role), "completed|1")
         self.assertEqual(run(progress, role=role), "worker|1|1")
         self.assertEqual(run("SELECT id FROM fugue_edge_network_samples ORDER BY id;"), "fresh\nprotected")

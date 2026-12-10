@@ -27,7 +27,9 @@ func TestAutomationInventoryProjectsManagedPolicies(t *testing.T) {
 	contracts := platformcontrol.AutomaticActionContracts()
 	testkit.Requiref(t, !(len(response.Policies) != len(contracts) || response.GeneratedAt.IsZero()), "unexpected automation inventory: policies=%d contracts=%d generated_at=%v", len(response.Policies), len(contracts), response.GeneratedAt)
 	for index, policy := range response.Policies {
-		testkit.Requiref(t, !(index > 0 && response.Policies[index-1].ID >= policy.ID), "automation inventory is not sorted: %q before %q", response.Policies[index-1].ID, policy.ID)
+		if index > 0 {
+			testkit.Requiref(t, response.Policies[index-1].ID < policy.ID, "automation inventory is not sorted: %q before %q", response.Policies[index-1].ID, policy.ID)
+		}
 		testkit.Requiref(t, !(!strings.HasPrefix(policy.ID, "system.") || policy.OwnerType != model.AutomationOwnerSystem || policy.Kind != model.AutomationPolicyKindManagedSystem || !policy.Managed || policy.Generation != 1 || len(policy.Rules) != 1), "incomplete managed automation policy: %+v", policy)
 		testkit.Requiref(t, !(policy.CreatedAt.IsZero() || policy.UpdatedAt.IsZero() || policy.UpdatedAt.Before(policy.CreatedAt)), "managed automation policy has invalid timestamps: %+v", policy)
 		testkit.Requiref(t, !(policy.Rules[0].Safety.ActionContractID == "" || policy.Rules[0].Safety.GatePolicyID == "" || policy.Rules[0].Trigger.Source == "" || policy.Rules[0].Action.Type == ""), "incomplete managed automation rule: %+v", policy.Rules[0])

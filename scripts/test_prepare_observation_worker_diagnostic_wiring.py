@@ -9,31 +9,23 @@ def standby_manifest():
         {"kind": "Deployment", "metadata": {"name": wiring.WORKER, "namespace": "fugue-system"},
          "spec": {"template": {"spec": {
              "serviceAccountName": wiring.WORKER, "automountServiceAccountToken": False,
-             "securityContext": {"runAsNonRoot": True, "runAsUser": wiring.UID, "runAsGroup": wiring.UID,
-                                 "seccompProfile": {"type": "RuntimeDefault"}},
+             "securityContext": {"runAsNonRoot": True, "runAsUser": wiring.UID, "runAsGroup": wiring.UID, "seccompProfile": {"type": "RuntimeDefault"}},
              "containers": [{"name": wiring.CONTAINER, "image": "registry.example/worker:build-placeholder",
-                             "env": [{"name": "EXAMPLE_DSN", "valueFrom": {
-                                 "secretKeyRef": {"name": "test-database", "key": "dsn"}}}],
+                             "env": [{"name": "EXAMPLE_DSN", "valueFrom": {"secretKeyRef": {"name": "test-database", "key": "dsn"}}}],
                              "volumeMounts": [{"name": "worker-policy", "mountPath": "/etc/worker-policy", "readOnly": True}],
                              "readinessProbe": {"httpGet": {"path": "/readyz", "port": "metrics"}, "timeoutSeconds": 3},
                              "livenessProbe": {"httpGet": {"path": "/healthz", "port": "metrics"}, "timeoutSeconds": 3},
-                             "securityContext": {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True,
-                                                 "capabilities": {"drop": ["ALL"]}}}],
+                             "securityContext": {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True, "capabilities": {"drop": ["ALL"]}}}],
              "volumes": [{"name": "worker-policy", "configMap": {"name": "test-policy"}}],
          }}}},
-        {"kind": "ServiceAccount", "metadata": {"name": wiring.WORKER, "namespace": "fugue-system"},
-         "automountServiceAccountToken": False},
+        {"kind": "ServiceAccount", "metadata": {"name": wiring.WORKER, "namespace": "fugue-system"}, "automountServiceAccountToken": False},
     ]}
 
 
 class WorkerWiringTest(TestCase):
     def setUp(self):
         self.standby = standby_manifest()
-        self.options = {
-            "renewer_image": "registry.example/test-renewer@sha256:" + "f" * 64,
-            "trust": "diagnostic-public-roots-r1",
-            "origin": "https://fugue-observation-identity.fugue-system.svc:8443",
-        }
+        self.options = {"renewer_image": "registry.example/test-renewer@sha256:" + "f" * 64, "trust": "diagnostic-public-roots-r1", "origin": "https://fugue-observation-identity.fugue-system.svc:8443"}
 
     @staticmethod
     def spec(resource_set):
@@ -85,22 +77,16 @@ class WorkerWiringTest(TestCase):
     def test_comparison_derives_from_the_exact_enrollment_predecessor(self):
         enrolled = wiring.prepare(self.standby, **self.options)
         original = deepcopy(enrolled)
-        self.assertEqual(wiring.prepare_comparison(self.standby, enrolled, **self.options),
-                         wiring.prepare(self.standby, with_inventory=True, **self.options))
+        self.assertEqual(wiring.prepare_comparison(self.standby, enrolled, **self.options), wiring.prepare(self.standby, with_inventory=True, **self.options))
         self.assertEqual(original, enrolled)
-        for change in (
-            lambda obj: obj["items"].append({"kind": "RoleBinding"}),
-            lambda obj: self.spec(obj)["containers"][1]["args"].append("--extra"),
-            lambda obj: self.spec(obj)["containers"][0]["env"].clear(),
-        ):
+        for change in (lambda obj: obj["items"].append({"kind": "RoleBinding"}), lambda obj: self.spec(obj)["containers"][1]["args"].append("--extra"), lambda obj: self.spec(obj)["containers"][0]["env"].clear(),):
             drift = deepcopy(enrolled)
             change(drift)
             with self.assertRaisesRegex(ValueError, "exact enrollment-only predecessor"):
                 wiring.prepare_comparison(self.standby, drift, **self.options)
 
     def test_rejects_unbound_transport_and_inherited_token(self):
-        for update in ({"renewer_image": "test-renewer:latest"}, {"trust": "../ca"},
-                       {"origin": self.options["origin"] + "/"}, {"origin": "https://example.test:8443"}):
+        for update in ({"renewer_image": "test-renewer:latest"}, {"trust": "../ca"}, {"origin": self.options["origin"] + "/"}, {"origin": "https://example.test:8443"}):
             with self.subTest(update=update), self.assertRaises(ValueError):
                 wiring.prepare(self.standby, **{**self.options, **update})
         for change in (

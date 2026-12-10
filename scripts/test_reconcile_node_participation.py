@@ -15,8 +15,7 @@ from scripts import reconcile_node_participation as p
 
 def policy():
     return dict(schema='fugue.automatic-node-participation/v1', generation=1, namespace='system', origin='https://api.example.test',
-                readers={'guardian':'guardian', 'canary-prober':'canary'}, members=[dict(node='intermittent', node_uid='physical-uid', group='pool-a', component='worker-a', front='front', workers={'a':'worker-a', 'b':'worker-b'}, reason='network_unavailable', adopt_hold=True, stable_seconds=300,
-                probes=[{'host':'one.example.test','path':'/'}, {'host':'two.example.test','path':'/health'}])])
+                readers={'guardian':'guardian', 'canary-prober':'canary'}, members=[dict(node='intermittent', node_uid='physical-uid', group='pool-a', component='worker-a', front='front', workers={'a':'worker-a', 'b':'worker-b'}, reason='network_unavailable', adopt_hold=True, stable_seconds=300, probes=[{'host':'one.example.test','path':'/'}, {'host':'two.example.test','path':'/health'}])])
 
 
 class Participant(p.Participant):
@@ -74,8 +73,7 @@ class FinalRecovery:
 class ParticipationTests(unittest.TestCase):
     def test_api_runtime_can_start_without_front_release_entrypoints(self):
         repo = Path(__file__).resolve().parents[1]
-        copy = next(line.split() for line in (repo / "Dockerfile.api").read_text().splitlines()
-                    if line.startswith("COPY scripts/") and line.endswith(" ./scripts/"))
+        copy = next(line.split() for line in (repo / "Dockerfile.api").read_text().splitlines() if line.startswith("COPY scripts/") and line.endswith(" ./scripts/"))
         shipped = set(copy[1:-1])
         release_only = {"scripts/replace_front_executor.py", "scripts/handoff_front_serving_transport.py"}
         self.assertTrue(shipped.isdisjoint(release_only))
@@ -90,8 +88,7 @@ class ParticipationTests(unittest.TestCase):
                 copyfile(repo / path, root / path)
             for module in ("reconcile_node_participation", "run_node_worker_handoff"):
                 with self.subTest(module=module):
-                    run = subprocess.run([sys.executable, "-E", "-B", "-m", "scripts." + module, "--help"],
-                                         cwd=root, capture_output=True, text=True, timeout=10)
+                    run = subprocess.run([sys.executable, "-E", "-B", "-m", "scripts." + module, "--help"], cwd=root, capture_output=True, text=True, timeout=10)
                     self.assertEqual(run.returncode, 0, run.stderr)
 
     def test_policy_requires_bounded_uid_bound_automatic_intent(self):
@@ -198,8 +195,7 @@ class ParticipationTests(unittest.TestCase):
         origin = (object(), {'spec': {'externalIPs': ['9.9.9.9']}})
         snap = {'activation': {'updated_at': (first-dt.timedelta(days=1)).isoformat()}, 'address': '9.9.9.9'}
         intent = {'state': 'allowed', 'recovery_last_success_at': (first-dt.timedelta(seconds=2)).isoformat()}
-        obs = {'observation': {'heartbeat_fresh': True, 'admission_allows_dns': True, 'eligible': True,
-                               'fresh_until': (checked+dt.timedelta(seconds=60)).isoformat(), 'dns_admission_intent': intent}}
+        obs = {'observation': {'heartbeat_fresh': True, 'admission_allows_dns': True, 'eligible': True, 'fresh_until': (checked+dt.timedelta(seconds=60)).isoformat(), 'dns_admission_intent': intent}}
         with patch.object(member, 'public_service', return_value=origin), \
                 patch.object(member, 'node_local_snapshot', return_value=snap), \
                 patch.object(member, 'approved_network_recovery', p.Participant.approved_network_recovery.__get__(member)), \
@@ -252,8 +248,7 @@ class ParticipationTests(unittest.TestCase):
         member = Participant()
         member.value['status']['conditions'][0]['status'] = 'True'
         public = (object(), {'spec': {'externalIPs': ['9.9.9.9']}})
-        excluded = {'public_ipv4': '9.9.9.9', 'observation': {'heartbeat_fresh': True, 'dns_admission_intent': {
-            'state': 'suspended', 'reason': 'network_unavailable', 'serving_evidence': 'excluded_across_full_transition'}}}
+        excluded = {'public_ipv4': '9.9.9.9', 'observation': {'heartbeat_fresh': True, 'dns_admission_intent': {'state': 'suspended', 'reason': 'network_unavailable', 'serving_evidence': 'excluded_across_full_transition'}}}
         with patch.object(member, 'public_service', return_value=public), \
                 patch.object(p, 'read_edge_node', side_effect=[excluded, {}]):
             with self.assertRaisesRegex(ValueError, 'phase changed'):

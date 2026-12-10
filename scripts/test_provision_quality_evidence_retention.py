@@ -10,16 +10,7 @@ from scripts.provision_quality_evidence_retention import INSTALLER, prepare_stan
 
 
 UID = "9422dc91-0aa8-4a6b-b047-4d8ab4cf662c"
-CONFIG = {
-    "schema": "fugue.observation-worker-database/v1",
-    "namespace": "test",
-    "cluster": "example",
-    "clusterUID": UID,
-    "systemID": "123456789012345678",
-    "database": "fugue_test",
-    "role": "fugue_observation_fixture",
-    "secret": "fixture-credential",
-}
+CONFIG = {"schema": "fugue.observation-worker-database/v1", "namespace": "test", "cluster": "example", "clusterUID": UID, "systemID": "123456789012345678", "database": "fugue_test", "role": "fugue_observation_fixture", "secret": "fixture-credential"}
 
 
 class QualityEvidenceStandbyTest(unittest.TestCase):
@@ -29,11 +20,7 @@ class QualityEvidenceStandbyTest(unittest.TestCase):
         self.assertLess(sql.index("$binding$"), sql.index("CREATE SCHEMA"))
         self.assertIn("has_any_column_privilege", sql)
         grants = [line for line in sql.splitlines() if line.startswith("GRANT ")]
-        self.assertEqual(grants, [
-            "GRANT USAGE ON SCHEMA fugue_observation_maintenance TO fugue_observation_fixture;",
-            "GRANT EXECUTE ON FUNCTION fugue_observation_maintenance.prune_quality_evidence_v1() TO fugue_observation_fixture;",
-            "GRANT SELECT ON fugue_observation_maintenance.quality_evidence_worker_progress TO fugue_observation_fixture;",
-        ])
+        self.assertEqual(grants, ["GRANT USAGE ON SCHEMA fugue_observation_maintenance TO fugue_observation_fixture;", "GRANT EXECUTE ON FUNCTION fugue_observation_maintenance.prune_quality_evidence_v1() TO fugue_observation_fixture;", "GRANT SELECT ON fugue_observation_maintenance.quality_evidence_worker_progress TO fugue_observation_fixture;"])
         self.assertNotIn("CREATE TRIGGER", sql)
         self.assertNotIn("INSERT INTO public.fugue_meta", sql)
         self.assertEqual(sql.count("\nCOMMIT;\n"), 1)
@@ -62,14 +49,12 @@ class QualityEvidenceStandbyTest(unittest.TestCase):
         def run(sql, *, role="", ok=True):
             if role:
                 sql = f"SET ROLE {role};\n" + sql
-            result = subprocess.run(["psql", "-XAtqw", "-v", "ON_ERROR_STOP=1", dsn],
-                                    input=sql, capture_output=True, text=True, timeout=12)
+            result = subprocess.run(["psql", "-XAtqw", "-v", "ON_ERROR_STOP=1", dsn], input=sql, capture_output=True, text=True, timeout=12)
             self.assertEqual(result.returncode == 0, ok, result.stderr)
             return result.stdout.strip() if ok else result.stderr
 
         role = CONFIG["role"]
-        config = {**CONFIG, "database": "quality_evidence_test",
-                  "systemID": run("SELECT system_identifier FROM pg_control_system();")}
+        config = {**CONFIG, "database": "quality_evidence_test", "systemID": run("SELECT system_identifier FROM pg_control_system();")}
         run(f"""
 CREATE ROLE {role} LOGIN NOINHERIT;
 COMMENT ON ROLE {role} IS 'fugue.observation-worker-database/v1:{UID}';
@@ -84,8 +69,7 @@ INSERT INTO fugue_platform_quality_evidence VALUES ('expired', clock_timestamp()
         installer = standby_sql(Provision(config), UID, INSTALLER.read_text())
         run(installer)
         run(installer)
-        self.assertEqual(run("SELECT owner, completed_passes FROM fugue_observation_maintenance.quality_evidence_worker_progress;",
-                             role=role), "api|0")
+        self.assertEqual(run("SELECT owner, completed_passes FROM fugue_observation_maintenance.quality_evidence_worker_progress;", role=role), "api|0")
         prune = "SELECT state, deleted FROM fugue_observation_maintenance.prune_quality_evidence_v1();"
         self.assertEqual(run(prune, role=role), "standby|0")
         run("SELECT * FROM fugue_platform_quality_evidence;", role=role, ok=False)
@@ -96,11 +80,9 @@ INSERT INTO fugue_platform_quality_evidence VALUES ('expired', clock_timestamp()
         delete = "DELETE FROM fugue_platform_quality_evidence WHERE content_hash='expired';"
         denied = run(delete, role="quality_evidence_old_api", ok=False)
         self.assertIn("legacy periodic quality evidence deletion fenced", denied)
-        run("BEGIN; SET LOCAL fugue.quality_evidence_admission='v1';" + delete + "ROLLBACK;",
-            role="quality_evidence_old_api")
+        run("BEGIN; SET LOCAL fugue.quality_evidence_admission='v1';" + delete + "ROLLBACK;", role="quality_evidence_old_api")
         self.assertEqual(run(prune, role=role), "completed|1")
-        self.assertEqual(run("SELECT owner,completed_passes,total_deleted FROM fugue_observation_maintenance.quality_evidence_worker_progress;",
-                             role=role), "worker|1|1")
+        self.assertEqual(run("SELECT owner,completed_passes,total_deleted FROM fugue_observation_maintenance.quality_evidence_worker_progress;", role=role), "worker|1|1")
         self.assertEqual(run("SELECT content_hash FROM fugue_platform_quality_evidence;"), "preserve")
 
 

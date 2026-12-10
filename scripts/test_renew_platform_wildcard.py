@@ -39,12 +39,7 @@ class RenewalTests(unittest.TestCase):
         checkout = Path(__file__).resolve().parents[1]
         with tempfile.TemporaryDirectory() as work:
             hook = checkout / "scripts/dns_platform_wildcard.sh"
-            result = subprocess.run(["bash", "-c", '. "$1"; dns_platform_wildcard_add fixture.test token',
-                                     "test-hook", str(hook)], cwd=work,
-                                    env={**os.environ, "FUGUE_WILDCARD_CHECKOUT": str(checkout),
-                                         "FUGUE_WILDCARD_PYTHON": "python3",
-                                         "FUGUE_WILDCARD_CONFIG": str(Path(work) / "does-not-exist.json")},
-                                    capture_output=True, text=True, timeout=10)
+            result = subprocess.run(["bash", "-c", '. "$1"; dns_platform_wildcard_add fixture.test token', "test-hook", str(hook)], cwd=work, env={**os.environ, "FUGUE_WILDCARD_CHECKOUT": str(checkout), "FUGUE_WILDCARD_PYTHON": "python3", "FUGUE_WILDCARD_CONFIG": str(Path(work) / "does-not-exist.json")}, capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode, 1)
             self.assertIn("Platform wildcard renewal failed on malformed or unavailable input", result.stderr)
             self.assertNotIn("No module named", result.stderr)
@@ -61,23 +56,17 @@ class RenewalTests(unittest.TestCase):
     def test_dns_requires_exact_authoritative_nontruncated_answer(self):
         name = "_acme-challenge.example.org"
         token = "A" * 43
-        example = (f";; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 42\n"
-                   f";; flags: qr aa; QUERY: 1, ANSWER: 1, AUTHORITY: 0, ADDITIONAL: 0\n"
-                   f"\n;; ANSWER SECTION:\n{name}. 60 IN TXT \"{token}\"\n\n").encode()
+        example = (f";; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 42\n" f";; flags: qr aa; QUERY: 1, ANSWER: 1, AUTHORITY: 0, ADDITIONAL: 0\n" f"\n;; ANSWER SECTION:\n{name}. 60 IN TXT \"{token}\"\n\n").encode()
         with patch.object(renewal, "capture", return_value=result(example)):
             self.assertEqual(renewal.query("8.8.8.8", name, "TXT", "tcp"), [f'"{token}"'])
-        for changed in (example.replace(b"qr aa;", b"qr;"),
-                        example.replace(b"qr aa;", b"qr aa tc;"),
-                        example.replace(b"NOERROR", b"SERVFAIL"),
-                        example.replace(b".example.org", b".example.net")):
+        for changed in (example.replace(b"qr aa;", b"qr;"), example.replace(b"qr aa;", b"qr aa tc;"), example.replace(b"NOERROR", b"SERVFAIL"), example.replace(b".example.org", b".example.net")):
             with patch.object(renewal, "capture", return_value=result(changed)):
                 self.assertEqual(renewal.query("8.8.8.8", name, "TXT", "udp"), [])
 
     def test_hook_only_writes_and_cleans_up_exact_lease(self):
         token = "A" * 43
         name = "_acme-challenge.example.org"
-        reply = {"challenge": {"id": "acme-unique-id", "zone": "example.org",
-                               "name": name, "value": token}}
+        reply = {"challenge": {"id": "acme-unique-id", "zone": "example.org", "name": name, "value": token}}
         with tempfile.TemporaryDirectory() as tmp, \
                 patch.object(renewal, "request", return_value=reply) as request, \
                 patch.object(renewal, "query", return_value=[f'"{token}"']) as query, \
@@ -96,19 +85,13 @@ class RenewalTests(unittest.TestCase):
     def test_tls_secret_compare_and_swap_preserves_unrelated_annotations(self):
         cluster = renewal.Cluster(declared())
         revision = "1" * 40
-        old = {"metadata": {"uid": declared()["tls_secret_uid"], "resourceVersion": "42",
-                            "annotations": {"unrelated": "keep"}}}
-        actual = {"data": {"tls.crt": base64.b64encode(b"cert").decode(),
-                           "tls.key": base64.b64encode(b"key").decode()},
-                  "metadata": {"annotations": {renewal.REVISION: revision}}}
+        old = {"metadata": {"uid": declared()["tls_secret_uid"], "resourceVersion": "42", "annotations": {"unrelated": "keep"}}}
+        actual = {"data": {"tls.crt": base64.b64encode(b"cert").decode(), "tls.key": base64.b64encode(b"key").decode()}, "metadata": {"annotations": {renewal.REVISION: revision}}}
         cluster.secret = Mock(return_value=actual)
         with patch.object(renewal, "capture", return_value=result()) as capture:
             cluster.publish(old, b"cert", b"key", revision)
             patch_data = json.loads(capture.call_args.kwargs["data"])
-            self.assertEqual(patch_data[:2], [
-                {"op": "test", "path": "/metadata/uid", "value": declared()["tls_secret_uid"]},
-                {"op": "test", "path": "/metadata/resourceVersion", "value": "42"},
-            ])
+            self.assertEqual(patch_data[:2], [{"op": "test", "path": "/metadata/uid", "value": declared()["tls_secret_uid"]}, {"op": "test", "path": "/metadata/resourceVersion", "value": "42"}])
             self.assertEqual(patch_data[-1]["value"]["unrelated"], "keep")
             self.assertNotIn("key", " ".join(capture.call_args.args[0]))
         cluster.secret.return_value = {"data": {}, "metadata": {}}

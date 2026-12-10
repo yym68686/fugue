@@ -18,7 +18,9 @@ func TestBuildManagedPoliciesProjectsEveryCompiledActionContract(t *testing.T) {
 	testkit.Requiref(t, len(policies) == len(contracts), "expected %d policies, got %d", len(contracts), len(policies))
 	byContract := make(map[string]model.AutomationPolicy, len(policies))
 	for index, policy := range policies {
-		testkit.Requiref(t, !(index > 0 && policies[index-1].ID >= policy.ID), "policies are not sorted: %q then %q", policies[index-1].ID, policy.ID)
+		if index > 0 {
+			testkit.Requiref(t, policies[index-1].ID < policy.ID, "policies are not sorted: %q then %q", policies[index-1].ID, policy.ID)
+		}
 		testkit.Requiref(t, !(!policy.Managed || policy.OwnerType != model.AutomationOwnerSystem), "compiled policy must be system managed: %+v", policy)
 		testkit.Requiref(t, !(policy.Kind != model.AutomationPolicyKindManagedSystem || policy.Generation != 1), "compiled policy has invalid identity: %+v", policy)
 		testkit.Requiref(t, !(policy.CreatedAt.IsZero() || policy.UpdatedAt.IsZero() || policy.UpdatedAt.Before(policy.CreatedAt)), "compiled policy has invalid timestamps: %+v", policy)

@@ -8,9 +8,7 @@ class SelectAppMailReceiptTest(unittest.TestCase):
     def setUp(self):
         self.repository = "owner/example"
         self.revision = "a" * 40
-        self.run = {"id": 123, "run_attempt": 2, "status": "completed", "conclusion": "failure",
-                    "head_sha": self.revision, "head_branch": "main", "event": "push",
-                    "path": WORKFLOW, "repository": {"full_name": self.repository}}
+        self.run = {"id": 123, "run_attempt": 2, "status": "completed", "conclusion": "failure", "head_sha": self.revision, "head_branch": "main", "event": "push", "path": WORKFLOW, "repository": {"full_name": self.repository}}
 
     def test_selects_only_the_successful_job_in_the_exact_attempt(self):
         calls = []
@@ -18,8 +16,7 @@ class SelectAppMailReceiptTest(unittest.TestCase):
         def read(path):
             calls.append(path)
             if len(calls) == 1:
-                self.assertEqual(parse_qs(urlsplit(path).query), {"branch": ["main"], "event": ["push"],
-                                 "head_sha": [self.revision], "per_page": ["100"]})
+                self.assertEqual(parse_qs(urlsplit(path).query), {"branch": ["main"], "event": ["push"], "head_sha": [self.revision], "per_page": ["100"]})
                 return {"total_count": 2, "workflow_runs": [self.run, {**self.run, "head_branch": "review"}]}
             if len(calls) == 2:
                 self.assertEqual(path, "/actions/runs/123/attempts/2/jobs?per_page=100&page=1")
@@ -31,8 +28,7 @@ class SelectAppMailReceiptTest(unittest.TestCase):
         self.assertEqual(len(calls), 3)
 
     def test_rejects_failed_or_nonunique_production_job(self):
-        for runs, conclusion, expected in [([self.run], "failure", 0),
-                                           ([self.run, {**self.run, "id": 124}], "success", 2)]:
+        for runs, conclusion, expected in [([self.run], "failure", 0), ([self.run, {**self.run, "id": 124}], "success", 2)]:
             with self.subTest(conclusion=conclusion, count=len(runs)):
                 def read(path):
                     if "/workflows/" in path:

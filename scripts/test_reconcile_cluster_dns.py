@@ -11,25 +11,8 @@ def sample_config():
     return {
         'schema': 'fugue.cluster-dns-reconcile/v1',
         'generation': 1,
-        'coredns': {
-            'namespace': 'kube-system',
-            'deployment': 'coredns',
-            'replicas': 2,
-            'removeNodeSelectorKeys': ['node-role.kubernetes.io/control-plane'],
-            'preferredNodes': ['node-cp', 'node-worker-a'],
-            'upstreamService': 'fugue-fugue-dns-upstream',
-            'kubeDNSService': 'kube-dns',
-        },
-        'nodeLocalDNS': {
-            'namespace': 'kube-system',
-            'daemonSet': 'fugue-fugue-node-local-dns-active',
-            'configMap': 'fugue-fugue-node-local-dns',
-            'mode': 'iptables',
-            'localIP': '169.254.20.10',
-            'kubeDNSServiceIP': '10.43.0.10',
-            'upstreamService': 'fugue-fugue-dns-upstream',
-            'targetNodes': ['node-worker-a', 'node-edge-us', 'node-edge-de'],
-        },
+        'coredns': {'namespace': 'kube-system', 'deployment': 'coredns', 'replicas': 2, 'removeNodeSelectorKeys': ['node-role.kubernetes.io/control-plane'], 'preferredNodes': ['node-cp', 'node-worker-a'], 'upstreamService': 'fugue-fugue-dns-upstream', 'kubeDNSService': 'kube-dns'},
+        'nodeLocalDNS': {'namespace': 'kube-system', 'daemonSet': 'fugue-fugue-node-local-dns-active', 'configMap': 'fugue-fugue-node-local-dns', 'mode': 'iptables', 'localIP': '169.254.20.10', 'kubeDNSServiceIP': '10.43.0.10', 'upstreamService': 'fugue-fugue-dns-upstream', 'targetNodes': ['node-worker-a', 'node-edge-us', 'node-edge-de']},
     }
 
 
@@ -39,54 +22,25 @@ class FakeCluster:
             name: {'metadata': {'name': name}, 'status': {'conditions': [{'type': 'Ready', 'status': 'True'}]}}
             for name in ('node-cp', 'node-worker-a', 'node-edge-us', 'node-edge-de')
         }
-        self.coredns_deploy = {
-            'metadata': {'name': 'coredns', 'namespace': 'kube-system'},
-            'spec': {
-                'replicas': 1,
-                'template': {
-                    'spec': {
-                        'nodeSelector': {'kubernetes.io/os': 'linux', 'node-role.kubernetes.io/control-plane': 'true'},
-                    }
-                },
-            },
-            'status': {'readyReplicas': 1},
-        }
-        self.coredns_pods = [
-            {'metadata': {'name': 'coredns-1'}, 'spec': {'nodeName': 'node-cp'}, 'status': {'phase': 'Running', 'conditions': [{'type': 'Ready', 'status': 'True'}]}},
-        ]
+        self.coredns_deploy = {'metadata': {'name': 'coredns', 'namespace': 'kube-system'}, 'spec': {'replicas': 1, 'template': {'spec': {'nodeSelector': {'kubernetes.io/os': 'linux', 'node-role.kubernetes.io/control-plane': 'true'}}}}, 'status': {'readyReplicas': 1}}
+        self.coredns_pods = [{'metadata': {'name': 'coredns-1'}, 'spec': {'nodeName': 'node-cp'}, 'status': {'phase': 'Running', 'conditions': [{'type': 'Ready', 'status': 'True'}]}}]
         self.coredns_endpoints = ['10.42.0.10']
-        self.cm = {
-            'data': {
-                'Corefile.shadow': 'bind 169.254.20.10\nforce_tcp\n',
-                'Corefile.iptables': 'bind 169.254.20.10 10.43.0.10\nforce_tcp\n',
-            }
-        }
+        self.cm = {'data': {'Corefile.shadow': 'bind 169.254.20.10\nforce_tcp\n', 'Corefile.iptables': 'bind 169.254.20.10 10.43.0.10\nforce_tcp\n'}}
         self.ds = {
             'metadata': {'name': 'fugue-fugue-node-local-dns-active', 'namespace': 'kube-system'},
             'spec': {
                 'updateStrategy': {'type': 'OnDelete'},
                 'template': {
-                    'metadata': {
-                        'labels': {'app.kubernetes.io/component': 'node-local-dns-active', 'fugue.io/node-local-dns-mode': 'shadow'},
-                        'annotations': {'checksum/node-local-dns-config': 'old'},
-                    },
+                    'metadata': {'labels': {'app.kubernetes.io/component': 'node-local-dns-active', 'fugue.io/node-local-dns-mode': 'shadow'}, 'annotations': {'checksum/node-local-dns-config': 'old'}},
                     'spec': {
-                        'affinity': {
-                            'nodeAffinity': {
-                                'requiredDuringSchedulingIgnoredDuringExecution': {
-                                    'nodeSelectorTerms': [{'matchExpressions': [{'key': 'kubernetes.io/hostname', 'operator': 'In', 'values': ['node-worker-a']}]}]
-                                }
-                            }
-                        },
+                        'affinity': {'nodeAffinity': {'requiredDuringSchedulingIgnoredDuringExecution': {'nodeSelectorTerms': [{'matchExpressions': [{'key': 'kubernetes.io/hostname', 'operator': 'In', 'values': ['node-worker-a']}]}]}}},
                         'containers': [{'name': 'node-cache', 'args': ['-localip', '169.254.20.10', '-conf', '/etc/Corefile', '-upstreamsvc', 'fugue-fugue-dns-upstream']}],
                         'volumes': [{'name': 'config-volume', 'configMap': {'name': 'fugue-fugue-node-local-dns', 'items': [{'key': 'Corefile.shadow', 'path': 'Corefile.base'}]}}],
                     },
                 },
             },
         }
-        self.nld_pods = {
-            'node-worker-a': self._make_nld_pod('node-worker-a', 'shadow'),
-        }
+        self.nld_pods = {'node-worker-a': self._make_nld_pod('node-worker-a', 'shadow')}
         self.setup_error_nodes = set()
         self.calls = []
 
@@ -95,11 +49,7 @@ class FakeCluster:
         key = 'Corefile.shadow' if mode == 'shadow' else 'Corefile.iptables'
         return {
             'metadata': {'name': f'nld-{node_name}-{mode}', 'labels': {'fugue.io/node-local-dns-mode': mode}},
-            'spec': {
-                'nodeName': node_name,
-                'containers': [{'name': 'node-cache', 'args': args}],
-                'volumes': [{'name': 'config-volume', 'configMap': {'name': 'fugue-fugue-node-local-dns', 'items': [{'key': key, 'path': 'Corefile.base'}]}}],
-            },
+            'spec': {'nodeName': node_name, 'containers': [{'name': 'node-cache', 'args': args}], 'volumes': [{'name': 'config-volume', 'configMap': {'name': 'fugue-fugue-node-local-dns', 'items': [{'key': key, 'path': 'Corefile.base'}]}}]},
             'status': {'phase': 'Running', 'conditions': [{'type': 'Ready', 'status': 'True'}]},
         }
 
@@ -179,10 +129,7 @@ class ReconcileClusterDNSTests(unittest.TestCase):
             self.assertTrue(result['applied'])
             self.assertEqual(result['coredns']['verified']['readyReplicas'], 2)
             self.assertEqual(len(result['coredns']['verified']['nodes']), 2)
-            self.assertEqual(
-                [item['node'] for item in result['nodeLocalDNS']['nodeVerifications']],
-                ['node-worker-a', 'node-edge-us', 'node-edge-de'],
-            )
+            self.assertEqual([item['node'] for item in result['nodeLocalDNS']['nodeVerifications']], ['node-worker-a', 'node-edge-us', 'node-edge-de'])
             self.assertEqual(cluster.coredns_deploy['spec']['template']['spec']['nodeSelector'], {'kubernetes.io/os': 'linux'})
 
     def test_apply_aborts_on_node_setup_error(self):

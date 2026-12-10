@@ -22,8 +22,7 @@ def fixture():
               prefix+'token':{'token':key(4)},
               prefix+'readers':{'keyring.json':trust.canonical({'schema':'edge-control-group-bundle-reader-keyring/v1','generation':1,'edge_group_id':cell,'credentials':[{'credential_id':'reader-v1','edge_id':edge,'token_digest':'sha256:'+hashlib.sha256(key(4).encode()).hexdigest(),'not_before_unix':1790640000,'not_after_unix':1800640000,'revoked':False}]})}}
     purposes={'signing':'bundle-signing','inventory':'inventory-writer','recovery':'recovery','token':'reader-token/'+edge,'readers':'bundle-readers'}
-    config={'schema':'fugue.cell-trust/v1','namespace':'test-system','cell':cell,'generation':1,'previousGeneration':0,'previousDigest':'','edgeIds':[edge],
-            'secrets':[{'name':prefix+n,'purpose':purpose,'digest':trust.digest(material[prefix+n])} for n,purpose in purposes.items()]}
+    config={'schema':'fugue.cell-trust/v1','namespace':'test-system','cell':cell,'generation':1,'previousGeneration':0,'previousDigest':'','edgeIds':[edge], 'secrets':[{'name':prefix+n,'purpose':purpose,'digest':trust.digest(material[prefix+n])} for n,purpose in purposes.items()]}
     return config,material
 
 
@@ -104,21 +103,16 @@ class CellTrustTests(unittest.TestCase):
 
 def add_reader(previous, material, edge='node-b', key_byte=5):
     config, material = copy.deepcopy(previous), copy.deepcopy(material)
-    config.update(schema='fugue.cell-trust/v2', operation='add-reader',
-                  generation=previous['generation'] + 1,
-                  previousGeneration=previous['generation'], previousDigest=trust.digest(previous))
+    config.update(schema='fugue.cell-trust/v2', operation='add-reader', generation=previous['generation'] + 1, previousGeneration=previous['generation'], previousDigest=trust.digest(previous))
     config['edgeIds'] = sorted(previous['edgeIds'] + [edge])
     token_name = 'fugue-cell-test-token-' + edge
     token = base64.urlsafe_b64encode(bytes([key_byte]) * 32).decode().rstrip('=')
     material[token_name] = {'token': token}
-    config['secrets'].append({'name': token_name, 'purpose': 'reader-token/' + edge,
-                              'digest': trust.digest(material[token_name])})
+    config['secrets'].append({'name': token_name, 'purpose': 'reader-token/' + edge, 'digest': trust.digest(material[token_name])})
     reader = next(s for s in config['secrets'] if s['purpose'] == 'bundle-readers')
     ring = json.loads(material[reader['name']]['keyring.json'])
     ring['generation'] = config['generation']
-    ring['credentials'].append({'credential_id': 'reader-' + edge, 'edge_id': edge,
-                                'token_digest': 'sha256:' + hashlib.sha256(token.encode()).hexdigest(),
-                                'not_before_unix': 1790640000, 'not_after_unix': 1800640000, 'revoked': False})
+    ring['credentials'].append({'credential_id': 'reader-' + edge, 'edge_id': edge, 'token_digest': 'sha256:' + hashlib.sha256(token.encode()).hexdigest(), 'not_before_unix': 1790640000, 'not_after_unix': 1800640000, 'revoked': False})
     ring['credentials'].sort(key=lambda c: c['edge_id'])
     material[reader['name']]['keyring.json'] = trust.canonical(ring)
     reader['digest'] = trust.digest(material[reader['name']])
@@ -369,8 +363,7 @@ class CellReaderAdditionTests(unittest.TestCase):
             previous = Path(folder) / 'previous.json'
             previous.write_text(json.dumps(self.previous))
             env = dict(os.environ, FUGUE_EDGE_CELL_TRUST=json.dumps({self.config['cell']: {'private': marker}}))
-            result = subprocess.run([sys.executable, '-m', 'scripts.reconcile_cell_trust', str(path), '--previous', str(previous)],
-                                    capture_output=True, text=True, env=env, timeout=10)
+            result = subprocess.run([sys.executable, '-m', 'scripts.reconcile_cell_trust', str(path), '--previous', str(previous)], capture_output=True, text=True, env=env, timeout=10)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.stdout, '')
         self.assertNotIn(marker, result.stderr)

@@ -11,21 +11,12 @@ def declaration():
     def image(ch):
         return "ghcr.io/yym68686/fugue-observation-worker@sha256:" + ch * 64
 
-    return {"schema": gate.SOURCE, "clusterUID": uid(1), "namespaceUID": uid(2),
-            "worker": {"revision": "a" * 40, "image": image("a"), "workloadUID": uid(3), "accountUID": uid(4)},
-            "rollback": {"revision": "b" * 40, "image": image("b")}}
+    return {"schema": gate.SOURCE, "clusterUID": uid(1), "namespaceUID": uid(2), "worker": {"revision": "a" * 40, "image": image("a"), "workloadUID": uid(3), "accountUID": uid(4)}, "rollback": {"revision": "b" * 40, "image": image("b")}}
 
 
 class EnrollmentGate(TestCase):
     def test_refuses_nonpinned_or_overbroad_configuration(self):
-        for mutate in (
-            lambda d: d.update(clusterUID=d["namespaceUID"]),
-            lambda d: d["worker"].update(accountUID=""),
-            lambda d: d["worker"].update(image=d["worker"]["image"].replace("yym68686", "another")),
-            lambda d: d["rollback"].update(revision=d["worker"]["revision"]),
-            lambda d: d["rollback"].update(image=d["worker"]["image"]),
-            lambda d: d["worker"].update(role="front"),
-        ):
+        for mutate in (lambda d: d.update(clusterUID=d["namespaceUID"]), lambda d: d["worker"].update(accountUID=""), lambda d: d["worker"].update(image=d["worker"]["image"].replace("yym68686", "another")), lambda d: d["rollback"].update(revision=d["worker"]["revision"]), lambda d: d["rollback"].update(image=d["worker"]["image"]), lambda d: d["worker"].update(role="front"),):
             with self.subTest(mutate=mutate):
                 value = declaration()
                 mutate(value)
@@ -33,8 +24,7 @@ class EnrollmentGate(TestCase):
                     gate.load_declaration(value)
 
     def test_refuses_token_projection_and_shadow_config(self):
-        good = {"spec": {"serviceAccountName": gate.WORKER, "automountServiceAccountToken": False,
-                         "containers": [{"name": "observation-worker"}]}}
+        good = {"spec": {"serviceAccountName": gate.WORKER, "automountServiceAccountToken": False, "containers": [{"name": "observation-worker"}]}}
         gate.verify_standby_template(good, {})
         for mutate in (
             lambda s: s.update(serviceAccountName="default"),
@@ -57,12 +47,8 @@ class EnrollmentGate(TestCase):
         worker, rollback = release["worker"], release["rollback"]
         live.return_value = (worker["workloadUID"], 42, [("worker-pod", "worker-pod-uid")])
         checked.return_value = (rollback["revision"], rollback["image"])
-        account = {"metadata": {"namespace": gate.NAMESPACE, "uid": worker["accountUID"]},
-                   "automountServiceAccountToken": False}
-        pod = {"metadata": {"uid": "worker-pod-uid"}, "spec": {"serviceAccountName": gate.WORKER,
-               "automountServiceAccountToken": False, "containers": [{"name": "observation-worker"}]},
-               "status": {"containerStatuses": [{"name": "observation-worker", "ready": True,
-                          "imageID": worker["image"], "containerID": "containerd://fixture", "state": {"running": {}}}]}}
+        account = {"metadata": {"namespace": gate.NAMESPACE, "uid": worker["accountUID"]}, "automountServiceAccountToken": False}
+        pod = {"metadata": {"uid": "worker-pod-uid"}, "spec": {"serviceAccountName": gate.WORKER, "automountServiceAccountToken": False, "containers": [{"name": "observation-worker"}]}, "status": {"containerStatuses": [{"name": "observation-worker", "ready": True, "imageID": worker["image"], "containerID": "containerd://fixture", "state": {"running": {}}}]}}
         provision = mock.Mock()
         provision.get.side_effect = lambda kind, _: {"serviceaccount": account, "pod": pod}[kind]
         self.assertEqual(gate.observe_workload(provision, release), {"generation": 42, "pod": "worker-pod", "podUID": "worker-pod-uid"})

@@ -14,19 +14,13 @@ RELEASE = {"schema": observation.SCHEMA, "revision": "a" * 40, "imageDigest": "s
 class FakeCluster:
     def __init__(self):
         self.workload = observation.load_release(RELEASE)
-        self.projection = {"owner": "api", "inventory": 100, "mapping": 101,
-                           "routeAuthority": "active-epoch", "routeGeneration": 5, "mappingAuthorityPresent": True,
-                           "inventoryFresh": True, "mappingFresh": True}
+        self.projection = {"owner": "api", "inventory": 100, "mapping": 101, "routeAuthority": "active-epoch", "routeGeneration": 5, "mappingAuthorityPresent": True, "inventoryFresh": True, "mappingFresh": True}
         self.primary = ("primary-0", "primary-uid")
         self.renewal = datetime.now(timezone.utc) - timedelta(seconds=2)
-        self.lease = {"metadata": {"uid": "lease-uid"},
-                      "spec": {"holderIdentity": "controller-0", "leaseTransitions": 3,
-                               "leaseDurationSeconds": 15, "renewTime": self.renewal.isoformat()}}
+        self.lease = {"metadata": {"uid": "lease-uid"}, "spec": {"holderIdentity": "controller-0", "leaseTransitions": 3, "leaseDurationSeconds": 15, "renewTime": self.renewal.isoformat()}}
         self.live = ("deployment-uid", 17, [("controller-0", "pod-0"), ("controller-1", "pod-1")])
         self.pods = {
-            name: {"metadata": {"uid": uid},
-                   "status": {"containerStatuses": [{"name": "controller", "ready": True,
-                                                    "imageID": "containerd://" + self.workload["image"]}]}}
+            name: {"metadata": {"uid": uid}, "status": {"containerStatuses": [{"name": "controller", "ready": True, "imageID": "containerd://" + self.workload["image"]}]}}
             for name, uid in self.live[2]
         }
         self.provision = Mock()
@@ -56,19 +50,15 @@ class FakeCluster:
 
 class InputObservationTest(unittest.TestCase):
     def test_pins_only_the_controller_repository(self):
-        self.assertEqual(observation.load_release(RELEASE)["image"],
-                         observation.REPOSITORY + "@" + RELEASE["imageDigest"])
-        for bad in (None, {**RELEASE, "image": "other.invalid/example"},
-                    {**RELEASE, "revision": "main"}, {**RELEASE, "imageDigest": "latest"},
-                    {**RELEASE, "request": True}, {**RELEASE, "request": 0}):
+        self.assertEqual(observation.load_release(RELEASE)["image"], observation.REPOSITORY + "@" + RELEASE["imageDigest"])
+        for bad in (None, {**RELEASE, "image": "other.invalid/example"}, {**RELEASE, "revision": "main"}, {**RELEASE, "imageDigest": "latest"}, {**RELEASE, "request": True}, {**RELEASE, "request": 0}):
             with self.subTest(bad=bad), self.assertRaises(ProvisionError):
                 observation.load_release(bad)
 
     def test_requires_publisher_and_leader_election(self):
         cluster = FakeCluster()
         names = ("FUGUE_CONTROLLER_LEADER_ELECTION_ENABLED", "FUGUE_CONTROLLER_PASSIVE_ASN_INPUT_PUBLISHER")
-        template = {"spec": {"containers": [{"name": "controller",
-                                            "env": [{"name": n, "value": "true"} for n in names]}]}}
+        template = {"spec": {"containers": [{"name": "controller", "env": [{"name": n, "value": "true"} for n in names]}]}}
         observation.check_enabled(template, cluster.workload)
         for index in range(2):
             disabled = copy.deepcopy(template)
@@ -81,32 +71,19 @@ class InputObservationTest(unittest.TestCase):
             with self.subTest(mode=mode):
                 cluster = FakeCluster()
                 cluster.projection["routeAuthority"] = mode
-                self.assertEqual(cluster.verify(cluster.advance),
-                                 {"schema": observation.SCHEMA, "controller": cluster.workload,
-                                  "generation": 17, "readyPods": 2, "owner": "api",
-                                  "routeAuthority": mode, "routeGeneration": 5,
-                                  "inventoryObservedAtUnix": 115, "mappingObservedAtUnix": 116,
-                                  "podCertificateRequestDiscovery": "not-advertised"})
+                self.assertEqual(cluster.verify(cluster.advance), {"schema": observation.SCHEMA, "controller": cluster.workload, "generation": 17, "readyPods": 2, "owner": "api", "routeAuthority": mode, "routeGeneration": 5, "inventoryObservedAtUnix": 115, "mappingObservedAtUnix": 116, "podCertificateRequestDiscovery": "not-advertised"})
                 self.assertEqual(cluster.provision.sql.call_count, 2)
 
     def test_certificate_discovery_is_read_only_and_distinguishes_absence_from_failure(self):
         group = observation.CERTIFICATE_API
-        groups = {"kind": "APIGroupList", "groups": [
-            {"name": "certificates.k8s.io", "versions": [{"groupVersion": group}]},
-        ]}
-        resource = {"name": "podcertificaterequests", "kind": "PodCertificateRequest",
-                    "namespaced": True, "verbs": ["get", "create"]}
-        for resources, expected in (([], "not-advertised"), ([resource], "advertised"),
-                                    ([{**resource, "verbs": ["get"]}], "unknown"),
-                                    ([resource, resource], "unknown")):
+        groups = {"kind": "APIGroupList", "groups": [{"name": "certificates.k8s.io", "versions": [{"groupVersion": group}]}]}
+        resource = {"name": "podcertificaterequests", "kind": "PodCertificateRequest", "namespaced": True, "verbs": ["get", "create"]}
+        for resources, expected in (([], "not-advertised"), ([resource], "advertised"), ([{**resource, "verbs": ["get"]}], "unknown"), ([resource, resource], "unknown")):
             with self.subTest(resources=resources):
                 kube = Mock()
-                kube.kube.side_effect = [json.dumps(groups), json.dumps({
-                    "kind": "APIResourceList", "groupVersion": group, "resources": resources,
-                })]
+                kube.kube.side_effect = [json.dumps(groups), json.dumps({"kind": "APIResourceList", "groupVersion": group, "resources": resources})]
                 self.assertEqual(observation.certificate_api_discovery(kube), expected)
-                self.assertEqual(kube.kube.call_args_list,
-                                 [call("get", "--raw", "/apis"), call("get", "--raw", "/apis/" + group)])
+                self.assertEqual(kube.kube.call_args_list, [call("get", "--raw", "/apis"), call("get", "--raw", "/apis/" + group)])
         for failure in (ProvisionError("discovery refused"), "{}"):
             with self.subTest(failure=failure):
                 kube = Mock()
@@ -128,8 +105,7 @@ class InputObservationTest(unittest.TestCase):
                 cluster.provision.sql.assert_not_called()
 
     def test_requires_both_fresh_projections_with_api_still_owning(self):
-        for key, value in (("owner", "worker"), ("inventory", None), ("mapping", None),
-                           ("inventoryFresh", False), ("mappingFresh", False)):
+        for key, value in (("owner", "worker"), ("inventory", None), ("mapping", None), ("inventoryFresh", False), ("mappingFresh", False)):
             with self.subTest(key=key):
                 cluster = FakeCluster()
                 cluster.projection[key] = value
@@ -139,12 +115,10 @@ class InputObservationTest(unittest.TestCase):
 
     def test_reports_fixed_failure_categories_without_source_data(self):
         cluster = FakeCluster()
-        cluster.projection.update(owner="unexpected-private-owner", mapping=None,
-                                  routeAuthority="unexpected-private-authority", inventoryFresh=False)
+        cluster.projection.update(owner="unexpected-private-owner", mapping=None, routeAuthority="unexpected-private-authority", inventoryFresh=False)
         with self.assertRaises(ProvisionError) as err:
             cluster.verify(cluster.advance)
-        self.assertEqual(str(err.exception), "ownership is not API; inventory source authority absent; "
-                         "inventory projection stale or authority binding invalid; mapping projection absent")
+        self.assertEqual(str(err.exception), "ownership is not API; inventory source authority absent; " "inventory projection stale or authority binding invalid; mapping projection absent")
 
     def test_refuses_route_authority_or_generation_changes(self):
         for key, value in (("routeAuthority", "legacy"), ("routeGeneration", 6)):

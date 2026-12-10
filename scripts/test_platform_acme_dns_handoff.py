@@ -13,16 +13,8 @@ class WireTests(unittest.TestCase):
                          b"\xc0\x0c" + struct.pack("!HHIH4B", 1, 1, 60, 4, 192, 0, 2, 5))
 
     def test_matches_question_and_canonical_record(self):
-        self.assertEqual(wire.parse(self.response, "fixture.test", "A", 17),
-                         (0, (("fixture.test", 1, "192.0.2.5"),), ()))
-        for packet, name, kind, ident in (
-            (self.response, "another.test", "A", 17),
-            (self.response, "fixture.test", "AAAA", 17),
-            (self.response, "fixture.test", "A", 18),
-            (self.response[:2] + b"\x86\x00" + self.response[4:], "fixture.test", "A", 17),
-            (self.response[:-1], "fixture.test", "A", 17),
-            (self.response + b"\0", "fixture.test", "A", 17),
-        ):
+        self.assertEqual(wire.parse(self.response, "fixture.test", "A", 17), (0, (("fixture.test", 1, "192.0.2.5"),), ()))
+        for packet, name, kind, ident in ((self.response, "another.test", "A", 17), (self.response, "fixture.test", "AAAA", 17), (self.response, "fixture.test", "A", 18), (self.response[:2] + b"\x86\x00" + self.response[4:], "fixture.test", "A", 17), (self.response[:-1], "fixture.test", "A", 17), (self.response + b"\0", "fixture.test", "A", 17),):
             with self.assertRaises(ValueError):
                 wire.parse(packet, name, kind, ident)
 
@@ -51,8 +43,7 @@ class CutoverTests(unittest.TestCase):
     def test_only_explicitly_broken_query_may_remain_failed(self):
         samples = self.samples()
         handoff.baseline(samples, self.broken, zone=self.zone)
-        for changed in ({(True, *self.broken): self.empty}, {(False, *self.safe): self.failed},
-                        {(True, *self.soa): self.empty}):
+        for changed in ({(True, *self.broken): self.empty}, {(False, *self.safe): self.failed}, {(True, *self.soa): self.empty}):
             with self.assertRaises(ValueError):
                 handoff.baseline(samples | changed, self.broken, zone=self.zone)
             with self.assertRaises(ValueError):
@@ -66,8 +57,7 @@ class CutoverTests(unittest.TestCase):
         new = {key: (0, (existing, record), ()) for key in prior}
         with patch.object(handoff, "measurements", return_value=new):
             handoff.signed_txt("192.0.2.5", 53, self.txt[0], prior, token)
-        for answers in (new | {(True, *self.txt): prior[(True, *self.txt)]},
-                        {key: (0, (record,), ()) for key in prior}):
+        for answers in (new | {(True, *self.txt): prior[(True, *self.txt)]}, {key: (0, (record,), ()) for key in prior}):
             with patch.object(handoff, "measurements", return_value=answers), self.assertRaises(ValueError):
                 handoff.signed_txt("192.0.2.5", 53, self.txt[0], prior, token)
 
@@ -76,8 +66,7 @@ class CutoverTests(unittest.TestCase):
         listener = {"address": "192.0.2.5"}
         source = {"pod_uid": "old", "image": "predecessor", "revision": "previous"}
         item = {"node_uid": "node", "port": 53}
-        assignment = {k: "same" for k in ("artifact_kind", "scope_key", "artifact_id", "content_hash",
-                                          "expected_generation", "generation_sequence", "release_set_id")}
+        assignment = {k: "same" for k in ("artifact_kind", "scope_key", "artifact_id", "content_hash", "expected_generation", "generation_sequence", "release_set_id")}
         bound = {"release_id": "r", "parent_hash": "d", "fence": 1, "assignment": assignment, "plan_digest": "p"}
         candidate = {**bound, "release_id": "different-channel-release", "fence": 2, "pod_uid": "new", "pod_ip": "10.0.0.5"}
         with self.assertRaises(ValueError):
@@ -98,8 +87,7 @@ class CutoverTests(unittest.TestCase):
                 patch.object(wire, "exchange", side_effect=[self.stable_soa, OSError("closed") if break_flow else self.stable_soa]) as exchange,
             ):
                 report = {}
-                args = (config, {}, listener, source, item, candidate, "verifier", lambda: None, (),
-                        self.samples(), {}, self.txt[0], "token", report, lambda: None)
+                args = (config, {}, listener, source, item, candidate, "verifier", lambda: None, (), self.samples(), {}, self.txt[0], "token", report, lambda: None)
                 if break_flow:
                     with self.assertRaisesRegex(RuntimeError, "existing DNS TCP flow closed"):
                         handoff.switch_one(*args)

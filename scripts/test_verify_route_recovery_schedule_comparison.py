@@ -12,15 +12,7 @@ def digest(char):
 
 
 def preview():
-    return {
-        "binding": {
-            "release_id": "release-1", "release_version": 2, "release_fence": 3,
-            "policy_id": "policy-4", "policy_digest": digest("a"),
-            "dns_policy_digest": digest("b"), "static_intent_digest": digest("c"),
-        },
-        "at": "2026-01-02T03:04:05.123456789Z",
-        "schedule": {"declarations": 3, "due": 2, "input_digest": digest("d"), "due_digest": digest("e")},
-    }
+    return {"binding": {"release_id": "release-1", "release_version": 2, "release_fence": 3, "policy_id": "policy-4", "policy_digest": digest("a"), "dns_policy_digest": digest("b"), "static_intent_digest": digest("c")}, "at": "2026-01-02T03:04:05.123456789Z", "schedule": {"declarations": 3, "due": 2, "input_digest": digest("d"), "due_digest": digest("e")}}
 
 
 class ScheduleComparisonTest(unittest.TestCase):

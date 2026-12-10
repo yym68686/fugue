@@ -42,12 +42,10 @@ class ShadowProvisionTest(unittest.TestCase):
             self.skipTest("requires a disposable initialized PostgreSQL fixture")
         address = urlsplit(dsn)
         self.assertIn(address.scheme, ("postgres", "postgresql"))
-        self.assertEqual(("127.0.0.1", "/fugue_test_automation_provision", "sslmode=disable", ""),
-                         (address.hostname, address.path, address.query, address.fragment))
+        self.assertEqual(("127.0.0.1", "/fugue_test_automation_provision", "sslmode=disable", ""), (address.hostname, address.path, address.query, address.fragment))
 
         def sql(body, uri=dsn, succeeds=True):
-            result = subprocess.run(["psql", "-XAtqw", "-v", "ON_ERROR_STOP=1", uri],
-                                    input=body, capture_output=True, text=True, timeout=15)
+            result = subprocess.run(["psql", "-XAtqw", "-v", "ON_ERROR_STOP=1", uri], input=body, capture_output=True, text=True, timeout=15)
             if succeeds:
                 self.assertEqual(result.returncode, 0, result.stderr)
             else:
@@ -60,8 +58,7 @@ SELECT to_regnamespace('{SQL_SCHEMA}') IS NULL AND NOT EXISTS
 """))
         sql("REVOKE CREATE ON SCHEMA public FROM PUBLIC")
         identity = sql("SELECT system_identifier::text FROM pg_control_system()")
-        provision = ShadowProvision({**CONFIG, "systemID": identity,
-                                     "database": "fugue_test_automation_provision"})
+        provision = ShadowProvision({**CONFIG, "systemID": identity, "database": "fugue_test_automation_provision"})
         password = "b" * 64
         install = provision.role_sql(SECRET_UID, scram_verifier(password))
         sql(install)

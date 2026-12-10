@@ -13,22 +13,15 @@ from scripts.verify_backup_inventory_api_rollout import verify
 class BackupInventoryAPIRolloutTest(unittest.TestCase):
     def setUp(self):
         now = datetime.now(timezone.utc)
-        self.state = {"owner": "worker", "transferAt": (now - timedelta(hours=1)).isoformat(), "progress": {
-            "committed_pages": 9, "first_page_at": (now - timedelta(minutes=55)).isoformat(),
-            "last_page_at": now.isoformat()}}
+        self.state = {"owner": "worker", "transferAt": (now - timedelta(hours=1)).isoformat(), "progress": {"committed_pages": 9, "first_page_at": (now - timedelta(minutes=55)).isoformat(), "last_page_at": now.isoformat()}}
         self.prior = {"revision": "old-api", "image": "old-api-image"}
         self.current = {"revision": "new-api", "image": "new-api-image"}
         self.worker = {"revision": "current-worker", "image": "current-worker-image"}
         self.primary = ("db", "db-uid")
         self.worker_live = ("worker-deployment", 3, [("worker", "worker-uid")])
         self.worker_rollback = ("old-worker", "old-worker-image")
-        self.api_old = {"workload": ["api-deployment", 70, [["api-a", "old-a"], ["api-b", "old-b"]]],
-                        "rollback": ["older-api", "older-api-image"]}
-        self.recovery = {"workerReplaced": True, "api": self.prior, "worker": self.worker,
-                         "database": list(self.primary), "state": self.state,
-                         "executors": {"api": self.api_old, "worker": {
-                             "workload": ["worker-deployment", 3, [["worker", "worker-uid"]]],
-                             "rollback": list(self.worker_rollback)}}}
+        self.api_old = {"workload": ["api-deployment", 70, [["api-a", "old-a"], ["api-b", "old-b"]]], "rollback": ["older-api", "older-api-image"]}
+        self.recovery = {"workerReplaced": True, "api": self.prior, "worker": self.worker, "database": list(self.primary), "state": self.state, "executors": {"api": self.api_old, "worker": {"workload": ["worker-deployment", 3, [["worker", "worker-uid"]]], "rollback": list(self.worker_rollback)}}}
         self.release = {"worker": dict(zip(("revision", "image"), self.worker_rollback))}
         self.before = {"api": self.api_old, "worker": self.worker, "database": list(self.primary), "state": self.state}
         self.service = Mock()
@@ -39,12 +32,9 @@ class BackupInventoryAPIRolloutTest(unittest.TestCase):
         worker_live = self.worker_live if worker_live is None else worker_live
         with ExitStack() as stack:
             api_checks = iter((api_live, final_api if final_api is not None else api_live))
-            stack.enter_context(patch(module + "verify_workload", side_effect=lambda _provision, target, **_: (
-                worker_live if target == self.worker else next(api_checks))))
-            stack.enter_context(patch(module + "checked_rollback", side_effect=lambda _provision, component, *_args, **_: (
-                api_rollback if component == "api" else self.worker_rollback)))
-            stack.enter_context(patch(module + "api_target", side_effect=lambda _release, _intent, receipt: (
-                self.current if receipt else self.prior)))
+            stack.enter_context(patch(module + "verify_workload", side_effect=lambda _provision, target, **_: (worker_live if target == self.worker else next(api_checks))))
+            stack.enter_context(patch(module + "checked_rollback", side_effect=lambda _provision, component, *_args, **_: (api_rollback if component == "api" else self.worker_rollback)))
+            stack.enter_context(patch(module + "api_target", side_effect=lambda _release, _intent, receipt: (self.current if receipt else self.prior)))
             source_check = stack.enter_context(patch(module + "check_api_predecessor"))
             stack.enter_context(patch(module + "observe_credentials", return_value={"outstanding": 0}))
             stack.enter_context(patch(module + "observe", return_value=self.state))
@@ -76,8 +66,7 @@ class BackupInventoryAPIRolloutTest(unittest.TestCase):
         partial_api = ("api-deployment", 71, [("api-a", "old-a"), ("api-d", "new-d")])
         replaced_worker = ("worker-deployment", 4, [("worker", "unexpected-worker")])
         expected = ("old-api", "old-api-image")
-        for case in ((partial_api, expected, None), (new_api, expected, replaced_worker),
-                     (new_api, ("older-api", "older-api-image"), None)):
+        for case in ((partial_api, expected, None), (new_api, expected, replaced_worker), (new_api, ("older-api", "older-api-image"), None)):
             with self.subTest(case=case), self.assertRaises(ProvisionError):
                 self.check(*case)
 

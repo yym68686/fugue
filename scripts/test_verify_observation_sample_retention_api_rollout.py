@@ -13,13 +13,8 @@ class SampleRetentionContinuityTest(unittest.TestCase):
         self.worker = [("worker", "worker-uid")]
         self.api = [("new-api-1", "new-api-1-uid"), ("new-api-2", "new-api-2-uid")]
         self.policy = ("policy-uid", "version")
-        self.row = {"owner": "worker", "fence": True, "transferAt": "2026-11-28T00:00:00+00:00",
-                    "completedPasses": 1, "completedAt": "2026-11-28T00:01:00+00:00"}
-        self.previous = {
-            "primary": ["primary", "primary-uid"], "policy": list(self.policy),
-            "worker": [["worker", "worker-uid"]], "api": [["old-api", "old-api-uid"]],
-            "progress": {target: self.row.copy() for target in TARGETS},
-        }
+        self.row = {"owner": "worker", "fence": True, "transferAt": "2026-11-28T00:00:00+00:00", "completedPasses": 1, "completedAt": "2026-11-28T00:01:00+00:00"}
+        self.previous = {"primary": ["primary", "primary-uid"], "policy": list(self.policy), "worker": [["worker", "worker-uid"]], "api": [["old-api", "old-api-uid"]], "progress": {target: self.row.copy() for target in TARGETS}}
         self.progress = {
             target: {**self.row, "completedPasses": 2, "completedAt": "2026-11-28T00:02:00+00:00"}
             for target in TARGETS

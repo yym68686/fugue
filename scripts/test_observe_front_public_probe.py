@@ -19,8 +19,7 @@ class ExternalFrontTests(unittest.TestCase):
         self.assertNotIn('private transport diagnostic', str(progress))
 
     def test_selected_release_does_not_probe_unrelated_offline_listener(self):
-        config = {'listeners': [{'name': 'changed', 'address': '8.8.8.8', 'port': 15443},
-                                {'name': 'unchanged', 'address': '9.9.9.9', 'port': 15443}]}
+        config = {'listeners': [{'name': 'changed', 'address': '8.8.8.8', 'port': 15443}, {'name': 'unchanged', 'address': '9.9.9.9', 'port': 15443}]}
         profiles = {name: {'node': 'node-a', 'group': 'cell-a', 'probes': [{'host': 'api.example.test', 'path': '/'}]}
                     for name in ['changed', 'unchanged']}
         def proof(address, port, host, path, node, group):

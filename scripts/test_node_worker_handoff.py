@@ -20,18 +20,9 @@ PROBE = {"host": "probe.example.test", "path": "/healthz"}
 class Fixture:
     def __init__(self, failure=None):
         self.clock = datetime.datetime(2026, 11, 25, tzinfo=datetime.timezone.utc) + datetime.timedelta(seconds=1)
-        self.before = {"schema": "fugue.edge-front-activation/v1", "edge_group_id": PROFILE["group"], "generation": 912,
-                       "active_slot": "b", "bundle_generation": "bundle.p45.r1", "worker_source_commit": "b"*40,
-                       "worker_image_digest": "sha256:" + "b"*64, "authority": "edge-control", "operation": "init",
-                       "reason": "observed predecessor", "updated_at": "2026-11-24T23:58:00Z"}
-        self.journal = {"expected": self.before, "candidate": {"Slot": "a", "BundleGeneration": "bundle.p45.r1",
-                        "WorkerSourceCommit": "a"*40, "WorkerImageDigest": "sha256:" + "a"*64},
-                        "digest": "sha256:" + "c"*64, "recipient": {"pod_uid": "front-uid"},
-                        "created_at": "2026-11-25T00:00:00Z"}
-        self.activation = dict(self.before, active_slot="a", previous_slot="b", generation=913,
-                               worker_source_commit="a"*40, worker_image_digest="sha256:" + "a"*64,
-                               operation="promote", reason="advance node Worker using journal " + self.journal["digest"],
-                               updated_at="2026-11-25T00:00:04Z")
+        self.before = {"schema": "fugue.edge-front-activation/v1", "edge_group_id": PROFILE["group"], "generation": 912, "active_slot": "b", "bundle_generation": "bundle.p45.r1", "worker_source_commit": "b"*40, "worker_image_digest": "sha256:" + "b"*64, "authority": "edge-control", "operation": "init", "reason": "observed predecessor", "updated_at": "2026-11-24T23:58:00Z"}
+        self.journal = {"expected": self.before, "candidate": {"Slot": "a", "BundleGeneration": "bundle.p45.r1", "WorkerSourceCommit": "a"*40, "WorkerImageDigest": "sha256:" + "a"*64}, "digest": "sha256:" + "c"*64, "recipient": {"pod_uid": "front-uid"}, "created_at": "2026-11-25T00:00:00Z"}
+        self.activation = dict(self.before, active_slot="a", previous_slot="b", generation=913, worker_source_commit="a"*40, worker_image_digest="sha256:" + "a"*64, operation="promote", reason="advance node Worker using journal " + self.journal["digest"], updated_at="2026-11-25T00:00:04Z")
         self.arm_input, self.witness_input = None, None
         self.reads = 0
         self.sockets = []
@@ -55,9 +46,7 @@ class Fixture:
         self.reads += 1
         if self.reads <= 2:
             return None
-        result = {"schema": "edge-node-worker-result/v1", "journal_digest": self.journal["digest"],
-                "outcome": "verified", "activation": dict(self.activation),
-                "witness": dict(self.witness_input, observed_at=self.witness_input["observed_at"].replace("Z", "+00:00"))}
+        result = {"schema": "edge-node-worker-result/v1", "journal_digest": self.journal["digest"], "outcome": "verified", "activation": dict(self.activation), "witness": dict(self.witness_input, observed_at=self.witness_input["observed_at"].replace("Z", "+00:00"))}
         if self.journal.get("probe_service_uid"):
             result["drain_start"] = worker.wire_time(self.now())
         return result
@@ -68,9 +57,7 @@ class Fixture:
         if self.failure == "external":
             return dict(self.activation, reason="some other writer")
         if self.failure == "reverted":
-            return dict(self.before, generation=914, previous_slot="a", updated_at=self.activation["updated_at"],
-                        operation="rollback", rollback_of_generation=913,
-                        reason="restore node Worker using journal " + self.journal["digest"])
+            return dict(self.before, generation=914, previous_slot="a", updated_at=self.activation["updated_at"], operation="rollback", rollback_of_generation=913, reason="restore node Worker using journal " + self.journal["digest"])
         return self.activation
 
     def open(self, address, host, port=443):
@@ -89,8 +76,7 @@ class Fixture:
             connection = "different-original"
         target = ADDRESS + (":28443" if old or self.failure == "wrong_new_listener" else
                             (":18443" if self.journal.get("fixed_transport") else ":38443"))
-        return {"pod_uid": "front-uid", "connection_id": connection, "started_at": sock.started_at,
-                "slot": "b" if old else "a", "target": target, "source_evidence": "socket"}
+        return {"pod_uid": "front-uid", "connection_id": connection, "started_at": sock.started_at, "slot": "b" if old else "a", "target": target, "source_evidence": "socket"}
 
 
 class Socket:
@@ -122,9 +108,7 @@ class Socket:
 
 
 def simulate(fixture):
-    return worker.handoff(fixture, PROFILE, {"pod": "existing-front"}, ADDRESS, PROBE, fixture.journal,
-                          probe_port=15443 if fixture.journal.get("probe_service_uid") else None,
-                          now=fixture.now, pause=fixture.pause, open_tls=fixture.open)
+    return worker.handoff(fixture, PROFILE, {"pod": "existing-front"}, ADDRESS, PROBE, fixture.journal, probe_port=15443 if fixture.journal.get("probe_service_uid") else None, now=fixture.now, pause=fixture.pause, open_tls=fixture.open)
 
 
 class DrainFixture(Fixture):
@@ -145,9 +129,7 @@ class DrainFixture(Fixture):
         self.evidence.update(data)
 
     def drain_grant(self):
-        grant = {"schema": "edge-worker-bounded-drain/v1", "front_uid": "front-uid", "node": PROFILE["node"],
-                 "previous": self.before, "serving": self.activation, "start": worker.wire_time(self.start),
-                 "deadline": worker.wire_time(self.deadline), "healthy_at": worker.wire_time(self.now())}
+        grant = {"schema": "edge-worker-bounded-drain/v1", "front_uid": "front-uid", "node": PROFILE["node"], "previous": self.before, "serving": self.activation, "start": worker.wire_time(self.start), "deadline": worker.wire_time(self.deadline), "healthy_at": worker.wire_time(self.now())}
         elapsed = (self.now() - self.start).total_seconds()
         if self.failure == "previous_grant" and elapsed < 30 or self.failure == "previous_grant_only" or (
                 self.failure == "regressed_grant" and elapsed >= 5):
@@ -160,8 +142,7 @@ class DrainFixture(Fixture):
 
     def drain_metrics(self):
         expired = self.now() >= self.deadline
-        return {"capability": 1, "last_generation": 913, "last_deadline_seconds": int(self.deadline.timestamp()),
-                "last_forced": int(expired), "last_remaining": int(not expired), "last_completed": int(expired)}
+        return {"capability": 1, "last_generation": 913, "last_deadline_seconds": int(self.deadline.timestamp()), "last_forced": int(expired), "last_remaining": int(not expired), "last_completed": int(expired)}
 
     def forced_connection(self, conn_id, generation, deadline):
         assert (conn_id, generation, deadline) == ("original", 913, self.deadline)
@@ -183,8 +164,7 @@ class DrainFixture(Fixture):
         return sock
 
     def verify(self):
-        return worker.handoff(self, PROFILE, {"pod": "existing-front"}, ADDRESS, PROBE, self.journal, probe_port=15443,
-                              now=self.now, pause=self.pause, open_tls=self.open, drain_record=self.record)
+        return worker.handoff(self, PROFILE, {"pod": "existing-front"}, ADDRESS, PROBE, self.journal, probe_port=15443, now=self.now, pause=self.pause, open_tls=self.open, drain_record=self.record)
 
 
 class NodeWorkerHandoffTests(unittest.TestCase):
@@ -204,11 +184,7 @@ class NodeWorkerHandoffTests(unittest.TestCase):
         self.assertLessEqual(f.evidence["drain_started"]["remaining_seconds"], 570)
         self.assertEqual(f.evidence["drain_completed"]["grant"]["serving"], f.activation)
 
-        for case, error in (
-                ("previous_grant_only", "without a verified"),
-                ("regressed_grant", "did not bind"),
-                ("wrong_current_grant", "did not bind"),
-                ("future_grant", "did not bind")):
+        for case, error in (("previous_grant_only", "without a verified"), ("regressed_grant", "did not bind"), ("wrong_current_grant", "did not bind"), ("future_grant", "did not bind")):
             fixture = DrainFixture(case)
             with self.subTest(case=case), self.assertRaisesRegex(ValueError, error):
                 fixture.verify()
@@ -216,17 +192,14 @@ class NodeWorkerHandoffTests(unittest.TestCase):
 
     def test_drain_continuity_uses_real_canary_when_old_worker_no_longer_signs(self):
         f = DrainFixture("inactive_probe_denied")
-        result = worker.handoff(f, PROFILE, {"pod": "existing-front"}, ADDRESS, dict(PROBE, bodyDigest="sha256:" + "e" * 64),
-                                f.journal, probe_port=15443, now=f.now, pause=f.pause, open_tls=f.open, drain_record=f.record)
+        result = worker.handoff(f, PROFILE, {"pod": "existing-front"}, ADDRESS, dict(PROBE, bodyDigest="sha256:" + "e" * 64), f.journal, probe_port=15443, now=f.now, pause=f.pause, open_tls=f.open, drain_record=f.record)
         self.assertEqual(result["outcome"], "verified")
         self.assertEqual(f.sockets[0].requests, 1)
         self.assertIn("drain_completed", f.evidence)
 
     def test_background_retirement_closes_test_sockets_after_verified_handoff(self):
         f = DrainFixture("inactive_probe_denied")
-        result = worker.handoff(f, PROFILE, {"pod": "existing-front"}, ADDRESS, dict(PROBE, bodyDigest="sha256:" + "e" * 64),
-                                f.journal, probe_port=15443, now=f.now, pause=f.pause, open_tls=f.open,
-                                drain_record=f.record, retirement={"witness": "background"})
+        result = worker.handoff(f, PROFILE, {"pod": "existing-front"}, ADDRESS, dict(PROBE, bodyDigest="sha256:" + "e" * 64), f.journal, probe_port=15443, now=f.now, pause=f.pause, open_tls=f.open, drain_record=f.record, retirement={"witness": "background"})
         self.assertEqual(result["outcome"], "verified")
         self.assertEqual(f.evidence["guardian_result"], result)
         self.assertEqual(f.evidence["retirement_pending"]["journal_digest"], f.journal["digest"])
@@ -327,9 +300,7 @@ class RetirementLoopbackTLSTest(unittest.TestCase):
     def test_early_idle_and_deadline_use_the_original_tls_socket(self):
         with TemporaryDirectory() as root:
             key, cert = (str(Path(root) / file) for file in ("key.pem", "cert.pem"))
-            subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
-                            "-nodes", "-days", "1", "-subj", "/CN=worker-test", "-addext", "subjectAltName=DNS:worker-test",
-                            "-keyout", key, "-out", cert], check=True, capture_output=True)
+            subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "1", "-subj", "/CN=worker-test", "-addext", "subjectAltName=DNS:worker-test", "-keyout", key, "-out", cert], check=True, capture_output=True)
             server_tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             server_tls.load_cert_chain(cert, key)
             client_tls = ssl.create_default_context(cafile=cert)
@@ -356,17 +327,12 @@ class RetirementLoopbackTLSTest(unittest.TestCase):
                 return state
 
             def drain_metrics(self):
-                return {"last_generation": state["generation"], "last_deadline_seconds": int(deadline.timestamp()),
-                        "last_remaining": int(legacy.fileno() >= 0), "last_forced": 0}
+                return {"last_generation": state["generation"], "last_deadline_seconds": int(deadline.timestamp()), "last_remaining": int(legacy.fileno() >= 0), "last_forced": 0}
 
             def retired(self):
                 if initiated is None:
                     return None
-                return {"plan": {"schema": "edge-node-worker-retirement/v1", "journal_digest": journal["digest"],
-                                  "daemonset": "older", "daemonset_uid": "controller", "generation": 7},
-                        "node": PROFILE["node"], "worker_uid": "pinned-old", "outcome": target,
-                        "initiated_at": worker.wire_time(initiated), "deadline": worker.wire_time(deadline),
-                        "old_sockets": int(target == "deadline")}
+                return {"plan": {"schema": "edge-node-worker-retirement/v1", "journal_digest": journal["digest"], "daemonset": "older", "daemonset_uid": "controller", "generation": 7}, "node": PROFILE["node"], "worker_uid": "pinned-old", "outcome": target, "initiated_at": worker.wire_time(initiated), "deadline": worker.wire_time(deadline), "old_sockets": int(target == "deadline")}
 
         def pause(seconds):
             nonlocal clock, initiated
@@ -377,8 +343,6 @@ class RetirementLoopbackTLSTest(unittest.TestCase):
                 legacy.close()
                 initiated = clock
 
-        worker.verify_retirement(Adapter(), journal, {"drain_start": worker.wire_time(start)}, state, {"id": "original"},
-                                 lambda: self.roundtrip(original, legacy), lambda: self.roundtrip(fresh, active),
-                                 original.close, lambda: clock, pause, lambda **kwargs: events.update(kwargs), declared)
+        worker.verify_retirement(Adapter(), journal, {"drain_start": worker.wire_time(start)}, state, {"id": "original"}, lambda: self.roundtrip(original, legacy), lambda: self.roundtrip(fresh, active), original.close, lambda: clock, pause, lambda **kwargs: events.update(kwargs), declared)
         self.assertEqual(events["retirement_completed"]["receipt"]["outcome"], target)
         self.roundtrip(fresh, active)

@@ -11,8 +11,7 @@ module.loader.exec_module(observer)
 
 
 class TestObserver(unittest.TestCase):
-    policy = dict(enabled=True, namespace='control', cluster='core-db',
-                  longhornNamespace='storage', coordinationLease='backup')
+    policy = dict(enabled=True, namespace='control', cluster='core-db', longhornNamespace='storage', coordinationLease='backup')
     cluster = '/apis/postgresql.cnpg.io/v1/namespaces/control/clusters/core-db'
     lease = '/apis/coordination.k8s.io/v1/namespaces/control/leases/backup'
     pod = '/api/v1/namespaces/control/pods/core-db-1'
@@ -28,15 +27,9 @@ class TestObserver(unittest.TestCase):
             self.lease: dict(metadata=dict(uid='lease'), spec=dict(holderIdentity='')),
             self.pod: dict(metadata=dict(uid='pod')),
             self.claim: dict(metadata=dict(uid='claim'), spec=dict(volumeName='pv')),
-            self.pv: dict(metadata=dict(uid='pv'), spec=dict(
-                csi=dict(driver='driver.longhorn.io', volumeHandle='vol'),
-                claimRef=dict(uid='claim', name='core-db-1', namespace='control'))),
+            self.pv: dict(metadata=dict(uid='pv'), spec=dict(csi=dict(driver='driver.longhorn.io', volumeHandle='vol'), claimRef=dict(uid='claim', name='core-db-1', namespace='control'))),
             self.volume: dict(metadata=dict(uid='vol')),
-            self.snapshots: dict(metadata={}, items=[
-                dict(spec=dict(volume='vol'), metadata={}),
-                dict(spec=dict(volume='vol'), metadata=dict(deletionTimestamp='now')),
-                dict(spec=dict(volume='another'), metadata={}),
-            ]),
+            self.snapshots: dict(metadata={}, items=[dict(spec=dict(volume='vol'), metadata={}), dict(spec=dict(volume='vol'), metadata=dict(deletionTimestamp='now')), dict(spec=dict(volume='another'), metadata={})]),
         }
 
     def get(self, path, **query):
@@ -46,8 +39,7 @@ class TestObserver(unittest.TestCase):
     def test_reports_inventory_only_and_uses_bounded_list(self):
         self.live[self.lease]['spec']['holderIdentity'] = 'backup/example'
         result = observer.observe(self.get, self.policy)
-        self.assertEqual(result, dict(phase='inventory_observed', policy_enabled=True,
-                                      coordination_occupied=True, labelled_snapshots_on_platform_volume=1))
+        self.assertEqual(result, dict(phase='inventory_observed', policy_enabled=True, coordination_occupied=True, labelled_snapshots_on_platform_volume=1))
         self.assertIn((self.snapshots, dict(limit=500, labelSelector='fugue.pro/backup-run')), self.calls)
         self.assertEqual(sum(path == self.lease for path, _ in self.calls), 2)
 
@@ -60,11 +52,7 @@ class TestObserver(unittest.TestCase):
             observer.observe(self.get, self.policy)
 
     def test_identity_and_lease_races_are_not_an_observation(self):
-        for path, key, replacement, reason in (
-            (self.pod, 'metadata', dict(uid='replacement'), 'identity_changed_during_inventory'),
-            (self.lease, 'spec', dict(holderIdentity='backup/new'), 'lease_owner_changed_during_inventory'),
-            (self.cluster, 'status', dict(currentPrimary='core-db-1', targetPrimary='core-db-2'), 'primary_transition'),
-        ):
+        for path, key, replacement, reason in ((self.pod, 'metadata', dict(uid='replacement'), 'identity_changed_during_inventory'), (self.lease, 'spec', dict(holderIdentity='backup/new'), 'lease_owner_changed_during_inventory'), (self.cluster, 'status', dict(currentPrimary='core-db-1', targetPrimary='core-db-2'), 'primary_transition'),):
             with self.subTest(path=path):
                 def get(p, **query):
                     result = self.get(p, **query)

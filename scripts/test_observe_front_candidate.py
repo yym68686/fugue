@@ -16,19 +16,12 @@ class FrontObservationTests(unittest.TestCase):
         from types import SimpleNamespace
         args = ("-n", "test-system", "exec", "front", "-c", "edge-front", "--", "cat", "/state/activation.json")
         valid = SimpleNamespace(returncode=0, stdout='{"generation":2}')
-        with patch.object(front.subprocess, "run", side_effect=[TimeoutExpired("kubectl", 20),
-                     TimeoutExpired("kubectl", 20), valid]) as run, patch.object(front.time, "sleep"):
+        with patch.object(front.subprocess, "run", side_effect=[TimeoutExpired("kubectl", 20), TimeoutExpired("kubectl", 20), valid]) as run, patch.object(front.time, "sleep"):
             self.assertEqual(front.read(*args, activation_exec=True), {"generation": 2})
             self.assertEqual([call.args[0] for call in run.call_args_list], [["kubectl", *args]] * 3)
-            self.assertEqual([call.kwargs.get("env", {}).get("KUBECTL_REMOTE_COMMAND_WEBSOCKETS")
-                              for call in run.call_args_list], ["false", "false", None])
+            self.assertEqual([call.kwargs.get("env", {}).get("KUBECTL_REMOTE_COMMAND_WEBSOCKETS") for call in run.call_args_list], ["false", "false", None])
 
-        with patch.object(front, "read", side_effect=[
-            {"edge_group_id": "cell-a", "authority": "edge-control", "active_slot": "a", "generation": 2,
-             "bundle_generation": "bundle", "worker_source_commit": "source", "worker_image_digest": "image"},
-            {"status": "ok", "active_slot": "a", "activation_generation": 1, "bundle_generation": "bundle",
-             "worker_source_commit": "source", "worker_image_digest": "image", "route_authority": "edge-control"},
-        ]) as read, self.assertRaisesRegex(ValueError, "readiness differs from durable activation"):
+        with patch.object(front, "read", side_effect=[{"edge_group_id": "cell-a", "authority": "edge-control", "active_slot": "a", "generation": 2, "bundle_generation": "bundle", "worker_source_commit": "source", "worker_image_digest": "image"}, {"status": "ok", "active_slot": "a", "activation_generation": 1, "bundle_generation": "bundle", "worker_source_commit": "source", "worker_image_digest": "image", "route_authority": "edge-control"}]) as read, self.assertRaisesRegex(ValueError, "readiness differs from durable activation"):
             front.state(fixture(), {"metadata": {"name": "front"}})
         self.assertEqual(read.call_args_list[0].kwargs, {"activation_exec": True})
         self.assertFalse(read.call_args_list[1].kwargs)
@@ -100,23 +93,12 @@ class FrontObservationTests(unittest.TestCase):
     def test_in_service_front_may_have_historical_restarts_but_only_read_local_activation(self):
         config = fixture()
         config["activationPath"] = "/var/lib/fugue-edge-front/activation.json"
-        env = [
-            {"name": "FUGUE_EDGE_FRONT_EDGE_GROUP_ID", "value": config["group"]},
-            {"name": "FUGUE_EDGE_FRONT_ACTIVE_SLOT_FILE", "value": config["activationPath"]},
-            {"name": "FUGUE_EDGE_FRONT_REQUIRE_ACTIVATION_STATE", "value": "true"},
-        ]
+        env = [{"name": "FUGUE_EDGE_FRONT_EDGE_GROUP_ID", "value": config["group"]}, {"name": "FUGUE_EDGE_FRONT_ACTIVE_SLOT_FILE", "value": config["activationPath"]}, {"name": "FUGUE_EDGE_FRONT_REQUIRE_ACTIVATION_STATE", "value": "true"}]
         runtime = {"containerID": "containerd://first", "restartCount": 3, "imageID": "front@sha256:" + "a" * 64}
-        container = {"name": "edge-front", "env": env, "securityContext": {
-            "allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True, "capabilities": {"drop": ["ALL"]}},
-            "volumeMounts": [{"name": "activation", "mountPath": "/var/lib/fugue-edge-front", "readOnly": True}]}
-        pod = {"metadata": {"uid": "new", "namespace": config["namespace"],
-                            "annotations": {"fugue.pro/source-commit": config["candidateSource"]}},
-               "spec": {"nodeName": config["node"], "automountServiceAccountToken": False, "containers": [container],
-                        "volumes": [{"name": "activation", "hostPath": {
-                            "path": "/var/lib/fugue/edge-owned/cell-a/front", "type": "Directory"}}]},
-               "status": {"phase": "Running", "podIP": "10.0.0.2", "conditions": [{"type": "Ready", "status": "True"}],
-                          "containerStatuses": [{**runtime, "name": "edge-front", "ready": True,
-                                                 "state": {"running": {"startedAt": "2026-01-01T00:00:00Z"}}}]}}
+        container = {"name": "edge-front", "env": env, "securityContext": {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True, "capabilities": {"drop": ["ALL"]}}, "volumeMounts": [{"name": "activation", "mountPath": "/var/lib/fugue-edge-front", "readOnly": True}]}
+        pod = {"metadata": {"uid": "new", "namespace": config["namespace"], "annotations": {"fugue.pro/source-commit": config["candidateSource"]}},
+               "spec": {"nodeName": config["node"], "automountServiceAccountToken": False, "containers": [container], "volumes": [{"name": "activation", "hostPath": {"path": "/var/lib/fugue/edge-owned/cell-a/front", "type": "Directory"}}]},
+               "status": {"phase": "Running", "podIP": "10.0.0.2", "conditions": [{"type": "Ready", "status": "True"}], "containerStatuses": [{**runtime, "name": "edge-front", "ready": True, "state": {"running": {"startedAt": "2026-01-01T00:00:00Z"}}}]}}
         with patch.object(front, "read", return_value={"items": [pod]}):
             with self.assertRaisesRegex(ValueError, "restart state"):
                 front.pod(config, config["candidateSelector"], True)
@@ -145,11 +127,7 @@ class FrontObservationTests(unittest.TestCase):
                     calls.append(is_candidate)
                     if restart_at is not None and len(calls) >= restart_at:
                         process = "next"
-                return {"metadata": {"uid": "new" if is_candidate else "old"}, "spec": {},
-                        "status": {"podIP": "10.0.0.2", "containerStatuses": [{
-                            "name": "edge-front", "imageID": "registry.test/front@sha256:" + "a" * 64,
-                            "containerID": "containerd://" + process, "restartCount": 3 if process == "original" else 4,
-                            "state": {"running": {"startedAt": "2026-01-01T00:00:00Z"}}}]}}
+                return {"metadata": {"uid": "new" if is_candidate else "old"}, "spec": {}, "status": {"podIP": "10.0.0.2", "containerStatuses": [{"name": "edge-front", "imageID": "registry.test/front@sha256:" + "a" * 64, "containerID": "containerd://" + process, "restartCount": 3 if process == "original" else 4, "state": {"running": {"startedAt": "2026-01-01T00:00:00Z"}}}]}}
 
             with self.subTest(restart_at=restart_at), patch.object(front, "pod", side_effect=pod), \
                     patch.object(front, "state", return_value={}), patch.object(front, "proof", return_value=proof), \

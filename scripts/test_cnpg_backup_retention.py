@@ -10,15 +10,10 @@ from scripts import cnpg_backup_retention as r
 
 
 def fixture():
-    policy = dict(schema=r.SCHEMA, namespace='platform-test', cluster='sample-db',
-                  cluster_uid='cluster-uid', system_id='12345', destination='s3://sample/archive',
-                  endpoint='https://objects.example.test', server_name='sample-db', enabled=True, retain_count=3)
-    cluster = dict(metadata=dict(namespace=policy['namespace'], name=policy['cluster'], uid=policy['cluster_uid'],
-                                 annotations={r.ANNOTATION: 'policy-uid'}),
-                   spec=dict(backup=dict(barmanObjectStore=dict(destinationPath=policy['destination'], endpointURL=policy['endpoint'],
-                        s3Credentials=dict(accessKeyId=dict(name='sample-secret', key='access'), secretAccessKey=dict(name='sample-secret', key='secret'))))),
-                   status=dict(systemID=policy['system_id'], phase='Cluster in healthy state', readyInstances=1,
-                               currentPrimary='sample-db-1', targetPrimary='sample-db-1', conditions=[dict(type='ContinuousArchiving', status='True')]))
+    policy = dict(schema=r.SCHEMA, namespace='platform-test', cluster='sample-db', cluster_uid='cluster-uid', system_id='12345', destination='s3://sample/archive', endpoint='https://objects.example.test', server_name='sample-db', enabled=True, retain_count=3)
+    cluster = dict(metadata=dict(namespace=policy['namespace'], name=policy['cluster'], uid=policy['cluster_uid'], annotations={r.ANNOTATION: 'policy-uid'}),
+                   spec=dict(backup=dict(barmanObjectStore=dict(destinationPath=policy['destination'], endpointURL=policy['endpoint'], s3Credentials=dict(accessKeyId=dict(name='sample-secret', key='access'), secretAccessKey=dict(name='sample-secret', key='secret'))))),
+                   status=dict(systemID=policy['system_id'], phase='Cluster in healthy state', readyInstances=1, currentPrimary='sample-db-1', targetPrimary='sample-db-1', conditions=[dict(type='ContinuousArchiving', status='True')]))
     return policy, cluster
 
 

@@ -11,12 +11,7 @@ class HostedDNSCleanupContinuityTest(unittest.TestCase):
         self.provision.find_primary.return_value = ("primary", "primary-uid")
         self.worker = ("worker", "worker-uid")
         self.api = [("new-api-1", "new-api-1-uid"), ("new-api-2", "new-api-2-uid")]
-        self.previous = {
-            "primary": ["primary", "primary-uid"], "workerPod": list(self.worker),
-            "apiPods": [["old-api-1", "old-api-1-uid"], ["old-api-2", "old-api-2-uid"]],
-            "owner": "worker", "transferAt": "2026-11-28T00:00:00+00:00",
-            "completedAt": "2026-11-28T00:01:00+00:00", "updated": 0,
-        }
+        self.previous = {"primary": ["primary", "primary-uid"], "workerPod": list(self.worker), "apiPods": [["old-api-1", "old-api-1-uid"], ["old-api-2", "old-api-2-uid"]], "owner": "worker", "transferAt": "2026-11-28T00:00:00+00:00", "completedAt": "2026-11-28T00:01:00+00:00", "updated": 0}
         self.progress = {key: self.previous[key] for key in ("owner", "transferAt", "updated")}
         self.progress["completedAt"] = "2026-11-28T00:02:00+00:00"
         self.scraped = True
@@ -27,10 +22,8 @@ class HostedDNSCleanupContinuityTest(unittest.TestCase):
               patch.object(rollout, "prometheus_pods", return_value=["prometheus"]),
               patch.object(rollout, "observe", return_value=self.progress),
               patch.object(rollout, "scrape_observed", return_value=self.scraped) as collector):
-            result = rollout.continuity(self.provision, {"worker": {}}, {}, {},
-                                        self.previous if previous else None, wait_seconds=0)
-            collector.assert_called_once_with(self.provision, "prometheus", self.worker, "worker",
-                                              self.progress["completedAt"])
+            result = rollout.continuity(self.provision, {"worker": {}}, {}, {}, self.previous if previous else None, wait_seconds=0)
+            collector.assert_called_once_with(self.provision, "prometheus", self.worker, "worker", self.progress["completedAt"])
             return result
 
     def test_same_worker_commits_and_replaces_all_api_pods(self):

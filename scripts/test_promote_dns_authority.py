@@ -96,8 +96,7 @@ class PrivateDNSPromotionTests(unittest.TestCase):
     def test_resume_replaces_only_physical_executors_with_original_operation_pins(self):
         previous = config()
         c = copy.deepcopy(previous)
-        c.update(schema="fugue.private-dns-promotion/v2", generation=2, verifier_revision="f" * 40, api_connect_address="8.8.8.8",
-                 resume={"declaration": previous, "gray_release": {"id": "gray", "fencing_token": 4}})
+        c.update(schema="fugue.private-dns-promotion/v2", generation=2, verifier_revision="f" * 40, api_connect_address="8.8.8.8", resume={"declaration": previous, "gray_release": {"id": "gray", "fencing_token": 4}})
         c["readers"][0].update(pod="replacement", uid="22222222-2222-2222-2222-222222222222", image="registry.example/dns@sha256:" + "f" * 64)
         p.validate(c)
         state = {"artifact": {"id": "parent", "content_hash": c["release_set"]["digest"]}, "release": release(previous, "gray")}

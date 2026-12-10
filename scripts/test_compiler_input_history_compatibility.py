@@ -27,22 +27,13 @@ class HistoryCompatibilityTest(unittest.TestCase):
     def fixture(self):
         revision, rollback = 'a'*40, 'd'*40
         image = 'registry.example.test/control@sha256:'+'b'*64
-        template = {'metadata': {'annotations': {'fugue.pro/source-commit': revision}},
-                    'spec': {'containers': [{'name': 'control', 'image': image}]}}
-        component = {'id': 'control', 'sourceRoots': ['internal/store'],
-                     'artifact': {'buildPackage': './cmd/fugue-api'},
-                     'workload': {'kind': 'Deployment', 'name': 'control', 'namespace': 'system', 'container': 'control'}}
-        deployment = {'kind': 'Deployment', 'metadata': {'name': 'control', 'uid': 'deployment-id', 'namespace': 'system', 'generation': 2},
-                      'spec': {'replicas': 1, 'template': template, 'selector': {'matchLabels': {'app': 'shared'}}},
-                      'status': {'observedGeneration': 2, 'replicas': 1, 'updatedReplicas': 1, 'readyReplicas': 1, 'availableReplicas': 1}}
-        pod = {'metadata': {'name': 'control-pod', 'uid': 'pod-id', 'annotations': copy.deepcopy(template['metadata']['annotations']),
-                            'ownerReferences': [{'kind': 'ReplicaSet', 'name': 'control-rs', 'uid': 'rs-id', 'controller': True}]},
+        template = {'metadata': {'annotations': {'fugue.pro/source-commit': revision}}, 'spec': {'containers': [{'name': 'control', 'image': image}]}}
+        component = {'id': 'control', 'sourceRoots': ['internal/store'], 'artifact': {'buildPackage': './cmd/fugue-api'}, 'workload': {'kind': 'Deployment', 'name': 'control', 'namespace': 'system', 'container': 'control'}}
+        deployment = {'kind': 'Deployment', 'metadata': {'name': 'control', 'uid': 'deployment-id', 'namespace': 'system', 'generation': 2}, 'spec': {'replicas': 1, 'template': template, 'selector': {'matchLabels': {'app': 'shared'}}}, 'status': {'observedGeneration': 2, 'replicas': 1, 'updatedReplicas': 1, 'readyReplicas': 1, 'availableReplicas': 1}}
+        pod = {'metadata': {'name': 'control-pod', 'uid': 'pod-id', 'annotations': copy.deepcopy(template['metadata']['annotations']), 'ownerReferences': [{'kind': 'ReplicaSet', 'name': 'control-rs', 'uid': 'rs-id', 'controller': True}]},
                'spec': copy.deepcopy(template['spec']),
-               'status': {'containerStatuses': [{'name': 'control', 'ready': True, 'imageID': 'containerd://sha256:'+'b'*64,
-                                                 'containerID': 'containerd://original', 'restartCount': 0}],
-                          'conditions': [{'type': 'Ready', 'status': 'True'}]}}
-        rs = {'metadata': {'name': 'control-rs', 'uid': 'rs-id',
-                           'ownerReferences': [{'kind': 'Deployment', 'uid': 'deployment-id', 'controller': True}]}}
+               'status': {'containerStatuses': [{'name': 'control', 'ready': True, 'imageID': 'containerd://sha256:'+'b'*64, 'containerID': 'containerd://original', 'restartCount': 0}], 'conditions': [{'type': 'Ready', 'status': 'True'}]}}
+        rs = {'metadata': {'name': 'control-rs', 'uid': 'rs-id', 'ownerReferences': [{'kind': 'Deployment', 'uid': 'deployment-id', 'controller': True}]}}
         envelope = {'component': 'control', 'configSha': revision}
         data = {}
         for filename, key in (('forward.json', 'forwardManifestDigest'), ('lkg.json', 'lkgManifestDigest')):
@@ -54,10 +45,8 @@ class HistoryCompatibilityTest(unittest.TestCase):
             envelope[key] = 'sha256:'+hashlib.sha256(data[filename].encode()).hexdigest()
         data['record.json'] = json.dumps(envelope)
         record = {'metadata': {'uid': 'record-id'}, 'immutable': True, 'data': data}
-        pointer = {'metadata': {'uid': 'monitor-id'}, 'data': {'recordName': 'fugue-release-record-control-'+'a'*16,
-                   'state.json': json.dumps({'consecutiveFailures': 0, 'rollbackStatus': ''})}}
-        return {'registry': {'components': [component]}, 'deployment': deployment, 'pod': pod, 'rs': rs,
-                'record': record, 'pointer': pointer, 'after': False, 'commands': []}
+        pointer = {'metadata': {'uid': 'monitor-id'}, 'data': {'recordName': 'fugue-release-record-control-'+'a'*16, 'state.json': json.dumps({'consecutiveFailures': 0, 'rollbackStatus': ''})}}
+        return {'registry': {'components': [component]}, 'deployment': deployment, 'pod': pod, 'rs': rs, 'record': record, 'pointer': pointer, 'after': False, 'commands': []}
 
     def execute(self, f, mutation=None):
         def get(namespace, kind, name):
@@ -70,8 +59,7 @@ class HistoryCompatibilityTest(unittest.TestCase):
         def kube(namespace, *args):
             self.assertEqual(args[:2], ('get', 'pods'))
             self.assertIn('-l', args)
-            return json.dumps({'items': copy.deepcopy(f.get('pods', [f['pod']])),
-                               'metadata': {'continue': f.get('continue', '')}})
+            return json.dumps({'items': copy.deepcopy(f.get('pods', [f['pod']])), 'metadata': {'continue': f.get('continue', '')}})
         def command(args, **kw):
             f['commands'].append((args, kw))
             if args[:2] == ['git', 'show']:
@@ -107,9 +95,7 @@ class HistoryCompatibilityTest(unittest.TestCase):
         self.assertEqual(len(runtime), 1)
 
     def test_old_or_unreported_running_binary_refuses(self):
-        for mutate in (lambda r: r.pop('contract_sha256'), lambda r: r.update(role='schema'),
-                       lambda r: r['capabilities'].pop(), lambda r: r.update(contract_sha256='0'*64),
-                       lambda r: r.update(operatorReady=True)):
+        for mutate in (lambda r: r.pop('contract_sha256'), lambda r: r.update(role='schema'), lambda r: r['capabilities'].pop(), lambda r: r.update(contract_sha256='0'*64), lambda r: r.update(operatorReady=True)):
             f = self.fixture(); f['runtime_change'] = mutate
             with self.subTest(mutate=mutate), self.assertRaisesRegex(ValueError, 'live executable'):
                 self.execute(f)
@@ -142,8 +128,7 @@ class HistoryCompatibilityTest(unittest.TestCase):
         self.assertFalse(any(x[0][0] == 'kubectl' for x in f['commands']))
 
     def test_unknown_monitor_health_and_incomplete_pod_list_refuse(self):
-        for state in ({}, {'consecutiveFailures': False, 'rollbackStatus': ''},
-                      {'consecutiveFailures': 0, 'rollbackStatus': None}, {'consecutiveFailures': 1, 'rollbackStatus': ''}):
+        for state in ({}, {'consecutiveFailures': False, 'rollbackStatus': ''}, {'consecutiveFailures': 0, 'rollbackStatus': None}, {'consecutiveFailures': 1, 'rollbackStatus': ''}):
             f = self.fixture(); f['pointer']['data']['state.json'] = json.dumps(state)
             with self.subTest(state=state), self.assertRaisesRegex(ValueError, 'failure or rollback'):
                 self.execute(f)
@@ -209,8 +194,7 @@ class HistoryCompatibilityTest(unittest.TestCase):
 
     def test_contract_is_strict_and_bound_to_executable_role(self):
         raw = (ROOT/h.CONTRACT_PATH).read_text()
-        for change in (lambda v: v.update(version=True), lambda v: v.update(operatorReady=True),
-                       lambda v: v['roles']['store'].pop(), lambda v: v['roles']['store'].append(v['roles']['store'][0])):
+        for change in (lambda v: v.update(version=True), lambda v: v.update(operatorReady=True), lambda v: v['roles']['store'].pop(), lambda v: v['roles']['store'].append(v['roles']['store'][0])):
             value = json.loads(raw); change(value)
             with patch.object(h, 'command', return_value=json.dumps(value)), self.assertRaises(ValueError):
                 h.source_contract('a'*40, 'store', './cmd/fugue-api', {})

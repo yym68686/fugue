@@ -5,8 +5,7 @@ from scripts.measure_public_ingress_recovery import SiteMeasurement, targets
 
 class MeasurementTests(unittest.TestCase):
     def samples(self, start, outcomes):
-        return [{"started_ns": (start + i) * 1_000_000, "finished_ns": (start + i + duration) * 1_000_000,
-                 "status": status, "fingerprint": pin} for i, (duration, status, pin) in enumerate(outcomes)]
+        return [{"started_ns": (start + i) * 1_000_000, "finished_ns": (start + i + duration) * 1_000_000, "status": status, "fingerprint": pin} for i, (duration, status, pin) in enumerate(outcomes)]
 
     def test_single_site_bound_includes_probe_gap_and_last_path(self):
         site = SiteMeasurement({"old", "new"}, mode="recovery")
@@ -39,9 +38,7 @@ class MeasurementTests(unittest.TestCase):
         self.assertEqual(site.finish(20, True)["result"], "invalid_baseline")
 
     def test_all_hosts_are_measured_at_all_addresses(self):
-        self.assertEqual(len(targets({"probe_host": "api.fixture.test", "probe_path": "/healthz",
-                                      "additional_probes": [{"host": "console.fixture.test", "path": "/"}],
-                                      "edge_addresses": ["192.0.2.5", "192.0.2.6"]})), 4)
+        self.assertEqual(len(targets({"probe_host": "api.fixture.test", "probe_path": "/healthz", "additional_probes": [{"host": "console.fixture.test", "path": "/"}], "edge_addresses": ["192.0.2.5", "192.0.2.6"]})), 4)
 
     def test_baseline_is_neither_rotation_evidence_nor_a_recovery_trial(self):
         site = SiteMeasurement({"cert"}, mode="baseline")

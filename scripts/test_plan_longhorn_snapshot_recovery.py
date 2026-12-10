@@ -7,9 +7,7 @@ from scripts.test_recover_longhorn_snapshot import config
 class SnapshotReviewTests(unittest.TestCase):
     def test_native_build_is_exact_not_just_a_version_suffix(self):
         from unittest.mock import Mock
-        item = dict(metadata=dict(name='engine-image', uid='image-uid'), spec=dict(image=FOLD_IMAGE),
-                    status=dict(state='deployed', version='v1.12.1', gitCommit=FOLD_COMMIT,
-                                nodeDeploymentMap={'storage-node': True}))
+        item = dict(metadata=dict(name='engine-image', uid='image-uid'), spec=dict(image=FOLD_IMAGE), status=dict(state='deployed', version='v1.12.1', gitCommit=FOLD_COMMIT, nodeDeploymentMap={'storage-node': True}))
         kube = Mock()
         kube.items.return_value = [item]
         kube.get.return_value = item
@@ -25,17 +23,10 @@ class SnapshotReviewTests(unittest.TestCase):
             engine_implementation(kube, 'storage', 'unreviewed/engine:v1.12.1', 'storage-node')
 
     def fixed_config(self):
-        return {**config(), 'schema': 'fugue.local-snapshot-review/v2', 'maxFoldWriteBytes': 128 << 30,
-                'workingReserveBytes': 1 << 30,
-                'recoveryBudget': dict(schema='fugue.fixed-capacity-ext4/v1', foregroundReserveBytes=32 << 30,
-                                       growthSampleSeconds=2, operationWindowSeconds=3600,
-                                       minimumFoldBytesPerSecond=32 << 20,
-                                       maxDatabaseProbeSeconds=5, maxAPIProbeSeconds=3)}
+        return {**config(), 'schema': 'fugue.local-snapshot-review/v2', 'maxFoldWriteBytes': 128 << 30, 'workingReserveBytes': 1 << 30, 'recoveryBudget': dict(schema='fugue.fixed-capacity-ext4/v1', foregroundReserveBytes=32 << 30, growthSampleSeconds=2, operationWindowSeconds=3600, minimumFoldBytesPerSecond=32 << 20, maxDatabaseProbeSeconds=5, maxAPIProbeSeconds=3)}
 
     def fixed_observation(self):
-        return {**self.observation(), 'physical_available_bytes': 160 << 30, 'physical_free_bytes': 210 << 30,
-                'physical_total_bytes': 900 << 30, 'filesystem': dict(type='ext4', read_only=False),
-                'growth_sample_seconds': 2.1, 'observed_growth_bytes': 1024}
+        return {**self.observation(), 'physical_available_bytes': 160 << 30, 'physical_free_bytes': 210 << 30, 'physical_total_bytes': 900 << 30, 'filesystem': dict(type='ext4', read_only=False), 'growth_sample_seconds': 2.1, 'observed_growth_bytes': 1024}
 
     def test_duration_must_fit_the_declared_foreground_growth_window(self):
         c = self.fixed_config()
@@ -69,25 +60,19 @@ class SnapshotReviewTests(unittest.TestCase):
         self.assertFalse(report['capacity_gate_passed'])
 
     def test_fixed_budget_rejects_unknown_fs_and_missing_samples(self):
-        for change in [dict(filesystem=dict(type='xfs', read_only=False)), dict(growth_sample_seconds=0),
-                       dict(growth_sample_seconds=float('nan')), dict(observed_growth_bytes=-1),
-                       dict(filesystem=dict(type='ext4', read_only=True))]:
+        for change in [dict(filesystem=dict(type='xfs', read_only=False)), dict(growth_sample_seconds=0), dict(growth_sample_seconds=float('nan')), dict(observed_growth_bytes=-1), dict(filesystem=dict(type='ext4', read_only=True))]:
             with self.subTest(change=change), self.assertRaises(ValueError):
                 recovery_budget({**self.fixed_observation(), **change}, self.fixed_config())
 
     def test_large_fold_is_not_misclassified_as_six_gib_limit(self):
         value = self.fixed_observation()
-        value.update(files=[dict(mapped_bytes=90 << 30), dict(mapped_bytes=70 << 30)],
-                     fold_write_bytes=70 << 30, overlap_bytes=8 << 30, new_mapped_bytes=62 << 30)
+        value.update(files=[dict(mapped_bytes=90 << 30), dict(mapped_bytes=70 << 30)], fold_write_bytes=70 << 30, overlap_bytes=8 << 30, new_mapped_bytes=62 << 30)
         report = recovery_budget(value, self.fixed_config())
         self.assertTrue(report['capacity_gate_passed'])
         self.assertEqual(report['peak_allocation_bound_bytes'], 70 << 30)
 
     def observation(self):
-        return dict(files=[dict(mapped_bytes=8 << 30), dict(mapped_bytes=6 << 30)],
-                    overlap_bytes=5 << 30, new_mapped_bytes=1 << 30,
-                    fold_write_bytes=6 << 30, physical_total_bytes=100 << 30,
-                    physical_free_bytes=43 << 30, content_bytes_read=0, sync_requested=False)
+        return dict(files=[dict(mapped_bytes=8 << 30), dict(mapped_bytes=6 << 30)], overlap_bytes=5 << 30, new_mapped_bytes=1 << 30, fold_write_bytes=6 << 30, physical_total_bytes=100 << 30, physical_free_bytes=43 << 30, content_bytes_read=0, sync_requested=False)
 
     def test_requires_peak_work_space_before_reclaim(self):
         value = self.observation()
@@ -111,12 +96,9 @@ class SnapshotReviewTests(unittest.TestCase):
             fold_budget(self.observation(), 25, 16 << 30, 192 << 20, 2 << 30)
 
     def test_every_alias_must_be_terminal_unprotected_and_not_restoring(self):
-        good = dict(id='artifact', run='run', status='deleted', protected=False,
-                    physical_deleted=True, run_terminal=True, run_lease_active=False,
-                    restore_references=0, target_type='control-plane-db')
+        good = dict(id='artifact', run='run', status='deleted', protected=False, physical_deleted=True, run_terminal=True, run_lease_active=False, restore_references=0, target_type='control-plane-db')
         terminal_ledger([good], 'artifact', 'run')
-        for field, value in [('protected', True), ('status', 'active'), ('physical_deleted', False),
-                             ('run_terminal', None), ('run_lease_active', True), ('restore_references', 1)]:
+        for field, value in [('protected', True), ('status', 'active'), ('physical_deleted', False), ('run_terminal', None), ('run_lease_active', True), ('restore_references', 1)]:
             alias = {**good, 'id': 'other', field: value}
             with self.assertRaises(ValueError):
                 terminal_ledger([good, alias], 'artifact', 'run')
@@ -124,9 +106,7 @@ class SnapshotReviewTests(unittest.TestCase):
             terminal_ledger([], 'artifact', 'run')
 
     def test_native_purge_collateral_is_not_ignored(self):
-        chain = {'volume-head': {}, 'candidate': {},
-                 'kept': dict(usercreated=True, removed=False),
-                 'expansion': dict(usercreated=False, removed=True, children={'volume-head': True})}
+        chain = {'volume-head': {}, 'candidate': {}, 'kept': dict(usercreated=True, removed=False), 'expansion': dict(usercreated=False, removed=True, children={'volume-head': True})}
         self.assertEqual(collateral_purges(chain, 'candidate'), ['expansion'])
         chain['unknown'] = dict(usercreated=False, removed=False, children={'kept': True})
         with self.assertRaises(ValueError):
@@ -136,8 +116,7 @@ class SnapshotReviewTests(unittest.TestCase):
         point = dict(metadata=dict(name='tail', deletionTimestamp='now'), spec=dict(volume='volume'), status=dict(markRemoved=True))
         chain = {'tail': dict(removed=True, children={'volume-head': True})}
         check_pending_snapshot_deletions([point], 'volume', chain, ['tail'])
-        for change in [dict(removed=False, children={'volume-head': True}),
-                       dict(removed=True, children={'immutable-point': True})]:
+        for change in [dict(removed=False, children={'volume-head': True}), dict(removed=True, children={'immutable-point': True})]:
             with self.assertRaises(ValueError):
                 check_pending_snapshot_deletions([point], 'volume', {'tail': change}, ['tail'])
         with self.assertRaises(ValueError):
@@ -154,8 +133,7 @@ class SnapshotReviewTests(unittest.TestCase):
                      artifact='artifact_example', run='run_example', coordinationLease='db-backup',
                      minimumExtraFreeBytes=16 << 30, workingReserveBytes=192 << 20, maxFoldWriteBytes=6 << 30)
         validate(value)
-        for key, replacement in [('apply', True), ('snapshot', 'volume-head'),
-                                 ('minimumExtraFreeBytes', 15 << 30), ('workingReserveBytes', 191 << 20)]:
+        for key, replacement in [('apply', True), ('snapshot', 'volume-head'), ('minimumExtraFreeBytes', 15 << 30), ('workingReserveBytes', 191 << 20)]:
             broken = copy.deepcopy(value)
             broken[key] = replacement
             with self.assertRaises(ValueError):

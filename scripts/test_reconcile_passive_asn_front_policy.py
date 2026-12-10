@@ -11,15 +11,8 @@ class ReconcileFrontPolicyTest(unittest.TestCase):
         self.config = {"namespace": "demo", "policyUID": "test-policy"}
         self.labels = {"app.kubernetes.io/component": "example", "fugue.io/edge-node": "test-node"}
         self.selector = {"matchLabels": self.labels}
-        self.spec = {
-            "podSelector": self.selector,
-            "policyTypes": ["Ingress"],
-            "ingress": [{"ports": [{"port": 443}]}],
-        }
-        self.policy = {
-            "metadata": {"name": "test-front-asn-observation", "uid": "test-policy", "resourceVersion": "3"},
-            "spec": deepcopy(self.spec),
-        }
+        self.spec = {"podSelector": self.selector, "policyTypes": ["Ingress"], "ingress": [{"ports": [{"port": 443}]}]}
+        self.policy = {"metadata": {"name": "test-front-asn-observation", "uid": "test-policy", "resourceVersion": "3"}, "spec": deepcopy(self.spec)}
         del self.policy["spec"]["podSelector"]["matchLabels"]["fugue.io/edge-node"]
         self.updated = deepcopy(self.policy)
         self.updated["metadata"]["resourceVersion"] = "4"
@@ -47,9 +40,7 @@ class ReconcileFrontPolicyTest(unittest.TestCase):
         dry, live = (c.args for c in run.call_args_list)
         self.assertEqual(dry, (*live, "--dry-run=server"))
         self.assertEqual(live[:3], ("patch", "networkpolicy", "test-front-asn-observation"))
-        self.assertEqual([(op["op"], op["path"]) for op in json.loads(live[live.index("-p") + 1])],
-                         [("test", "/metadata/uid"), ("test", "/metadata/resourceVersion"),
-                          ("test", "/spec"), ("replace", "/spec/podSelector")])
+        self.assertEqual([(op["op"], op["path"]) for op in json.loads(live[live.index("-p") + 1])], [("test", "/metadata/uid"), ("test", "/metadata/resourceVersion"), ("test", "/spec"), ("replace", "/spec/podSelector")])
         fence.assert_called_once_with()
 
     def test_front_change_before_write_stops_after_dry_run(self):

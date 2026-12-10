@@ -40,26 +40,14 @@ def fixture():
         return {"name": name, "uid": str(UUID(int=number)), "resourceVersion": "70", "namespace": "fixture"}
 
     n = "node-x"
-    node = {"apiVersion": "v1", "kind": "Node", "metadata": metadata(n, 1),
-            "status": {"addresses": [{"address": "192.0.2.12"}], "conditions": [{"type": "Ready", "status": "True"}]}}
-    d = {"namespace": "fixture", "name": "listener", "address": "192.0.2.12", "port": 53,
-         "targetPort": 9053, "selector": {"role": "dns-a"}}
-    svc = {"apiVersion": "v1", "kind": "Service", "metadata": metadata("listener", 2),
-           "spec": {"type": "ClusterIP", "selector": d["selector"].copy(), "externalIPs": [d["address"]],
-                    "externalTrafficPolicy": "Local", "internalTrafficPolicy": "Local",
-                    "ports": [{"protocol": p, "port": 53, "targetPort": 9053} for p in ["UDP", "TCP"]]}}
-    pod = {"metadata": dict(metadata("pod-x", 3), labels=d["selector"].copy()), "spec": {"nodeName": n},
-           "status": {"phase": "Running", "podIPs": [{"ip": "192.0.2.22"}],
-                      "conditions": [{"type": "Ready", "status": "False"}]}}
-    sl = {"metadata": dict(metadata("slice", 4), labels={"kubernetes.io/service-name": "listener"},
-                           ownerReferences=[{"apiVersion": "v1", "kind": "Service", "name": "listener",
-                                             "uid": svc["metadata"]["uid"], "controller": True}]), "addressType": "IPv4",
+    node = {"apiVersion": "v1", "kind": "Node", "metadata": metadata(n, 1), "status": {"addresses": [{"address": "192.0.2.12"}], "conditions": [{"type": "Ready", "status": "True"}]}}
+    d = {"namespace": "fixture", "name": "listener", "address": "192.0.2.12", "port": 53, "targetPort": 9053, "selector": {"role": "dns-a"}}
+    svc = {"apiVersion": "v1", "kind": "Service", "metadata": metadata("listener", 2), "spec": {"type": "ClusterIP", "selector": d["selector"].copy(), "externalIPs": [d["address"]], "externalTrafficPolicy": "Local", "internalTrafficPolicy": "Local", "ports": [{"protocol": p, "port": 53, "targetPort": 9053} for p in ["UDP", "TCP"]]}}
+    pod = {"metadata": dict(metadata("pod-x", 3), labels=d["selector"].copy()), "spec": {"nodeName": n}, "status": {"phase": "Running", "podIPs": [{"ip": "192.0.2.22"}], "conditions": [{"type": "Ready", "status": "False"}]}}
+    sl = {"metadata": dict(metadata("slice", 4), labels={"kubernetes.io/service-name": "listener"}, ownerReferences=[{"apiVersion": "v1", "kind": "Service", "name": "listener", "uid": svc["metadata"]["uid"], "controller": True}]), "addressType": "IPv4",
           "ports": [{"protocol": p, "port": 9053} for p in ["UDP", "TCP"]],
-          "endpoints": [{"nodeName": n, "addresses": ["192.0.2.22"], "targetRef": {"kind": "Pod", "name": "pod-x",
-                         "namespace": "fixture", "uid": pod["metadata"]["uid"]},
-                         "conditions": {"ready": False, "serving": False, "terminating": False}}]}
-    return [svc, {"apiVersion": "discovery.k8s.io/v1", "kind": "EndpointSliceList", "metadata": {}, "items": [sl]},
-            {"apiVersion": "v1", "kind": "PodList", "metadata": {}, "items": [pod]}, node, d]
+          "endpoints": [{"nodeName": n, "addresses": ["192.0.2.22"], "targetRef": {"kind": "Pod", "name": "pod-x", "namespace": "fixture", "uid": pod["metadata"]["uid"]}, "conditions": {"ready": False, "serving": False, "terminating": False}}]}
+    return [svc, {"apiVersion": "discovery.k8s.io/v1", "kind": "EndpointSliceList", "metadata": {}, "items": [sl]}, {"apiVersion": "v1", "kind": "PodList", "metadata": {}, "items": [pod]}, node, d]
 
 
 class DiagnosticTest(unittest.TestCase):

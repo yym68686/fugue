@@ -108,15 +108,11 @@ class OfflineConfigurationTests(unittest.TestCase):
         hold = config['projection_policy']['offline_edges'][0]
         hold.update(reason='quota_exhausted', recovery={'hostname': 'api.example.test', 'path': '/', 'probe_interval_seconds': 300, 'probe_timeout_seconds': 5, 'success_threshold': 3, 'failure_threshold': 1, 'freshness_seconds': 1800})
         hold.pop('expected_recovery_date')
-        hold['worker_enrollment'] = dict(id='a'*32, node_uid='11111111-1111-1111-1111-111111111111',
-                                         service_account='worker-account', daemonset_uids=['22222222-2222-2222-2222-222222222222'],
-                                         pod_created_after='2030-01-01T00:00:00Z')
+        hold['worker_enrollment'] = dict(id='a'*32, node_uid='11111111-1111-1111-1111-111111111111', service_account='worker-account', daemonset_uids=['22222222-2222-2222-2222-222222222222'], pod_created_after='2030-01-01T00:00:00Z')
         previous = copy.deepcopy(config['projection_policy'])
         pin = offline.recovery_declaration_digest(hold)
         self.assertEqual(pin, 'sha256:29db956b07289dc7761a3421444a3b9df04a2af3156a944f6b6590f541958f02')
-        grant = dict(name='local-worker', uid='33333333-3333-3333-3333-333333333333',
-                     edge_image='registry.example/system/edge@sha256:'+'a'*64,
-                     caddy_image='registry.example/system/caddy@sha256:'+'b'*64)
+        grant = dict(name='local-worker', uid='33333333-3333-3333-3333-333333333333', edge_image='registry.example/system/edge@sha256:'+'a'*64, caddy_image='registry.example/system/caddy@sha256:'+'b'*64)
         hold['worker_enrollment']['independent_deployment'] = grant
         config['projection_policy']['generation'] += '-handoff'
         offline.validate(config)
@@ -131,12 +127,9 @@ class OfflineConfigurationTests(unittest.TestCase):
         config, _ = self.fixture()
         hold = config['projection_policy']['offline_edges'][0]
         hold.pop('expected_recovery_date')
-        hold.update(reason='quota_exhausted', recovery={'hostname': 'api.example.test', 'path': '/',
-            'probe_interval_seconds': 300, 'probe_timeout_seconds': 5, 'success_threshold': 3,
-            'failure_threshold': 1, 'freshness_seconds': 1800})
+        hold.update(reason='quota_exhausted', recovery={'hostname': 'api.example.test', 'path': '/', 'probe_interval_seconds': 300, 'probe_timeout_seconds': 5, 'success_threshold': 3, 'failure_threshold': 1, 'freshness_seconds': 1800})
         old = offline.recovery_declaration_digest(hold)
-        target = dict(node_uid='11111111-1111-1111-1111-111111111111', service_uid='22222222-2222-2222-2222-222222222222',
-                      release_digest='sha256:'+'c'*64, worker_source_sha='d'*40, worker_image_digest='sha256:'+'e'*64)
+        target = dict(node_uid='11111111-1111-1111-1111-111111111111', service_uid='22222222-2222-2222-2222-222222222222', release_digest='sha256:'+'c'*64, worker_source_sha='d'*40, worker_image_digest='sha256:'+'e'*64)
         hold['recovery']['worker_target'] = target
         offline.validate(config)
         self.assertNotEqual(offline.recovery_declaration_digest(hold), old)
@@ -186,8 +179,7 @@ class OfflineConfigurationTests(unittest.TestCase):
                   'intent': {'routes': [{'deployment_generation': 'd1', 'cache_namespace': 'n1'}]},
                   'policy': {'scope': 'global'}, 'issues': [],
                   'omitted_runtime_fields': ['runtime_snapshot.dns_selections[].physical_evidence'],
-                  'runtime_summary': {'schema': 'fugue.runtime-preview-summary/v1', 'full_snapshot_digest': 'sha256:'+'a'*64,
-                                      'omitted_physical_evidence_count': 0, 'omitted_physical_evidence_bytes': 0},
+                  'runtime_summary': {'schema': 'fugue.runtime-preview-summary/v1', 'full_snapshot_digest': 'sha256:'+'a'*64, 'omitted_physical_evidence_count': 0, 'omitted_physical_evidence_bytes': 0},
                   'runtime_snapshot': {'dns_edge_endpoints': [{'edge_id': 'edge-b'}]}}
         advanced = copy.deepcopy(before)
         advanced['business_snapshot_revision'] = 'r2'
@@ -206,10 +198,8 @@ class OfflineConfigurationTests(unittest.TestCase):
         for scenario, mode, pairs, error, calls in [
             ('keeps drifting', 'latest_verified_same_policy', [(before, advanced)]*2, offline.OfflinePreviewIntentChanged, 2),
             ('manual baseline', 'declared', [(before, advanced)], offline.OfflinePreviewIntentChanged, 1),
-            ('same revision', 'latest_verified_same_policy',
-             [(before, advanced | {'business_snapshot_revision': 'r1'})], ValueError, 1),
-            ('unrelated policy delta', 'latest_verified_same_policy',
-             [(before, before | {'policy': {'scope': 'global', 'minimum_healthy_edges': 2}})], ValueError, 1),
+            ('same revision', 'latest_verified_same_policy', [(before, advanced | {'business_snapshot_revision': 'r1'})], ValueError, 1),
+            ('unrelated policy delta', 'latest_verified_same_policy', [(before, before | {'policy': {'scope': 'global', 'minimum_healthy_edges': 2}})], ValueError, 1),
         ]:
             with self.subTest(scenario=scenario), patch.object(offline, 'capture_preview_pair', side_effect=pairs) as read:
                 with self.assertRaises(error):

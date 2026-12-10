@@ -24,18 +24,14 @@ class TrialTest(unittest.TestCase):
         self.inventory_revocation_fails = False
         self.observation_fails = False
         self.now = 200
-        self.observation_result = {"owner": "api", "classification": "matched", "dnsDecisionParity": "not_checked",
-                                   "collectionStartedAt": 201}
+        self.observation_result = {"owner": "api", "classification": "matched", "dnsDecisionParity": "not_checked", "collectionStartedAt": 201}
         self.config = {"role": "fugue_observation_test", "secret": "test-login"}
         self.journal = Mock()
-        self.record = ({"runAttempt": "1234567/1", "secretUID": self.secret_uid},
-                       {"uid": uid(4), "resourceVersion": "9", "phase": "open"})
+        self.record = ({"runAttempt": "1234567/1", "secretUID": self.secret_uid}, {"uid": uid(4), "resourceVersion": "9", "phase": "open"})
         self.closed = (self.record[0], {**self.record[1], "resourceVersion": "10", "phase": "closed"})
         self.journal.arm.return_value = self.record
         self.journal.close.return_value = self.closed
-        self.trial = trial.ComparisonTrial(self, self, prove_standby=self.standby,
-                                          worker_identity=lambda: self.worker, observe_match=self.observe, journal=self.journal,
-                                          clock=lambda: self.now)
+        self.trial = trial.ComparisonTrial(self, self, prove_standby=self.standby, worker_identity=lambda: self.worker, observe_match=self.observe, journal=self.journal, clock=lambda: self.now)
         mock = patch.object(trial.verify, "observe_access", side_effect=self.access)
         mock.start()
         self.addCleanup(mock.stop)

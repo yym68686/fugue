@@ -10,11 +10,7 @@ from scripts.verify_observation_identity_standby import (
 class ObservationIdentityStandbyTest(unittest.TestCase):
     def setUp(self):
         self.items = {
-            "Deployment": {"spec": {"template": {"metadata": {"labels": dict(LABELS)}, "spec": {
-                "serviceAccountName": WORKLOAD, "automountServiceAccountToken": False,
-                "containers": [{"args": ["issuer", "--deny-all", "--listen=:8443"],
-                                "securityContext": {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True}}],
-            }}}},
+            "Deployment": {"spec": {"template": {"metadata": {"labels": dict(LABELS)}, "spec": {"serviceAccountName": WORKLOAD, "automountServiceAccountToken": False, "containers": [{"args": ["issuer", "--deny-all", "--listen=:8443"], "securityContext": {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True}}]}}}},
             "NetworkPolicy": {"spec": {"podSelector": {"matchLabels": dict(LABELS)}, "policyTypes": ["Ingress", "Egress"]}},
             "ServiceAccount": {"automountServiceAccountToken": False},
         }
@@ -52,9 +48,7 @@ class ObservationIdentityStandbyTest(unittest.TestCase):
 
     def test_release_receipt_binds_all_revisions_and_registry(self):
         rev, digest = "a" * 40, "sha256:" + "b" * 64
-        receipt = {"apiVersion": "release.fugue.dev/v2", "kind": "ImmutableComponentArtifactReceipt",
-                   "component": COMPONENT, "sourceSha": rev, "configSha": rev, "ociRevision": rev,
-                   "immutableRef": "ghcr.io/yym68686/" + WORKLOAD + "@" + digest, "topDigest": digest}
+        receipt = {"apiVersion": "release.fugue.dev/v2", "kind": "ImmutableComponentArtifactReceipt", "component": COMPONENT, "sourceSha": rev, "configSha": rev, "ociRevision": rev, "immutableRef": "ghcr.io/yym68686/" + WORKLOAD + "@" + digest, "topDigest": digest}
         self.assertEqual(exact_component(receipt, rev)["image"], receipt["immutableRef"])
         for key in ("sourceSha", "configSha", "ociRevision", "topDigest", "component"):
             with self.assertRaises(ProvisionError):

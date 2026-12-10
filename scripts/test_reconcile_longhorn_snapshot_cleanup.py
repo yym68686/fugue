@@ -12,24 +12,17 @@ from scripts.test_recover_longhorn_snapshot import config, review
 
 
 def policy():
-    return dict(schema='fugue.local-snapshot-cleanup/v1', enabled=True, namespace='platform', cluster='db',
-                longhornNamespace='storage', coordinationLease='db-backup', minimumExtraFreeBytes=16 << 30,
-                workingReserveBytes=192 << 20, maxFoldWriteBytes=6 << 30, maxWaitSeconds=60,
-                readyURL='https://health.example.test/readyz')
+    return dict(schema='fugue.local-snapshot-cleanup/v1', enabled=True, namespace='platform', cluster='db', longhornNamespace='storage', coordinationLease='db-backup', minimumExtraFreeBytes=16 << 30, workingReserveBytes=192 << 20, maxFoldWriteBytes=6 << 30, maxWaitSeconds=60, readyURL='https://health.example.test/readyz')
 
 
 def row():
-    return dict(id='artifact_example', run='run_example', snapshot='old-point', alternate_snapshot=None,
-                status='expired', protected=False, physical_deleted=True, run_terminal=True,
-                run_lease_active=False, restore_references=0, target_type='control-plane-db')
+    return dict(id='artifact_example', run='run_example', snapshot='old-point', alternate_snapshot=None, status='expired', protected=False, physical_deleted=True, run_terminal=True, run_lease_active=False, restore_references=0, target_type='control-plane-db')
 
 
 def fixed_policy():
     from scripts.test_plan_longhorn_snapshot_recovery import SnapshotReviewTests
     c = SnapshotReviewTests().fixed_config()
-    return {**policy(), 'schema': 'fugue.local-snapshot-cleanup/v2',
-            'recoveryBudget': c['recoveryBudget'], 'workingReserveBytes': c['workingReserveBytes'],
-            'maxFoldWriteBytes': c['maxFoldWriteBytes'], 'maxOperationsPerPass': 20, 'maxPassSeconds': 600}
+    return {**policy(), 'schema': 'fugue.local-snapshot-cleanup/v2', 'recoveryBudget': c['recoveryBudget'], 'workingReserveBytes': c['workingReserveBytes'], 'maxFoldWriteBytes': c['maxFoldWriteBytes'], 'maxOperationsPerPass': 20, 'maxPassSeconds': 600}
 
 
 class FakeCluster:
@@ -47,8 +40,7 @@ class FakeCluster:
         if path == '/api/v1/configmaps':
             return self.records
         if path.endswith('/snapshots'):
-            return [dict(metadata=dict(name='old-point', uid='snapshot-uid', labels={'fugue.pro/backup-run': 'run_example'}),
-                         spec=dict(volume='pvc-data'))]
+            return [dict(metadata=dict(name='old-point', uid='snapshot-uid', labels={'fugue.pro/backup-run': 'run_example'}), spec=dict(volume='pvc-data'))]
         if path.endswith('/volumes'):
             return [dict(metadata=dict(name='pvc-data'), status={})]
         if path == '/api/v1/pods':
@@ -81,8 +73,7 @@ class CleanupTests(unittest.TestCase):
         self.addCleanup(self.fs_patch.stop)
 
     def test_all_aliases_must_be_retired_before_any_native_request(self):
-        for field, value in [('protected', True), ('status', 'active'), ('physical_deleted', False),
-                             ('run_terminal', None), ('run_lease_active', True), ('restore_references', 1), ('run', 'other')]:
+        for field, value in [('protected', True), ('status', 'active'), ('physical_deleted', False), ('run_terminal', None), ('run_lease_active', True), ('restore_references', 1), ('run', 'other')]:
             with self.subTest(field=field), patch.object(gc, 'observe') as observe:
                 self.kube.ledger = [row(), {**row(), 'id': 'alias', field: value}]
                 result = gc.reconcile(self.kube, policy(), self.path, execute=True)
@@ -145,8 +136,7 @@ class CleanupTests(unittest.TestCase):
         def items(path, **selectors):
             values = original(path, **selectors)
             if path.endswith('/snapshots'):
-                values.append(dict(metadata=dict(name='second-point', uid='second-snapshot',
-                    labels={'fugue.pro/backup-run': 'second_run'}), spec=dict(volume='second-volume')))
+                values.append(dict(metadata=dict(name='second-point', uid='second-snapshot', labels={'fugue.pro/backup-run': 'second_run'}), spec=dict(volume='second-volume')))
             if path.endswith('/volumes'):
                 values[0]['metadata']['uid'] = self.binding['volumeUID']
                 values.append(dict(metadata=dict(name='second-volume', uid='second-volume-uid'), status={}))
@@ -197,8 +187,7 @@ class CleanupTests(unittest.TestCase):
         def items(path, **selectors):
             values = original(path, **selectors)
             if path.endswith('/snapshots'):
-                values.append(dict(metadata=dict(name='second-point', uid='second-snapshot',
-                    labels={'fugue.pro/backup-run': 'second_run'}), spec=dict(volume='pvc-data')))
+                values.append(dict(metadata=dict(name='second-point', uid='second-snapshot', labels={'fugue.pro/backup-run': 'second_run'}), spec=dict(volume='pvc-data')))
             return values
         self.kube.items = items
         self.kube.ledger += [{**row(), 'run': 'second_run', 'snapshot': 'second-point', 'id': 'second-artifact'}]
@@ -231,13 +220,10 @@ class CleanupTests(unittest.TestCase):
 
     def test_restart_resumes_intent_even_after_snapshot_is_gone(self):
         p, c = policy(), config()
-        c.update(ledgerNamespace='platform', ledgerPrimary='db-1', ledgerPrimaryUID='pod-uid',
-                 coordinationNamespace='platform', targetType='control-plane-db')
+        c.update(ledgerNamespace='platform', ledgerPrimary='db-1', ledgerPrimaryUID='pod-uid', coordinationNamespace='platform', targetType='control-plane-db')
         digest = hashlib.sha256(gc.canonical(p).encode()).hexdigest()
         r = gc.Recovery(None, c, gc.approval(p, c), self.path)
-        self.kube.records = [dict(metadata=dict(name=r.operation, namespace='platform'), data=dict(
-            cleanup_policy_sha256=digest, **{'receipt.json': json.dumps(dict(phase='delete-intent')),
-             'declaration.json': json.dumps(c), 'approval.json': json.dumps(gc.approval(p, c))}))]
+        self.kube.records = [dict(metadata=dict(name=r.operation, namespace='platform'), data=dict(cleanup_policy_sha256=digest, **{'receipt.json': json.dumps(dict(phase='delete-intent')), 'declaration.json': json.dumps(c), 'approval.json': json.dumps(gc.approval(p, c))}))]
         with patch.object(gc, 'observe') as observe, patch.object(gc.Recovery, 'run') as run:
             result = gc.reconcile(self.kube, p, self.path, execute=True)
             run.assert_called_once()
@@ -279,18 +265,14 @@ class CleanupTests(unittest.TestCase):
         self.assertEqual(c['coordinationNamespace'], 'platform')
 
     def test_failed_source_without_artifacts_uses_distinct_terminal_run_proof(self):
-        proof = dict(id='run_example', run='run_example', snapshot='old-point', kind='failed-run',
-                     status='failed', no_artifacts=True, terminal_source=True, run_terminal=True,
-                     run_lease_active=False, target_type='control-plane-db', restore_references=0)
+        proof = dict(id='run_example', run='run_example', snapshot='old-point', kind='failed-run', status='failed', no_artifacts=True, terminal_source=True, run_terminal=True, run_lease_active=False, target_type='control-plane-db', restore_references=0)
         self.assertEqual(gc.candidate_ledger([proof], 'old-point', 'run_example'), [proof])
         for field, value in [('no_artifacts', False), ('terminal_source', False), ('run_lease_active', True)]:
             with self.assertRaises(ValueError):
                 gc.candidate_ledger([{**proof, field: value}], 'old-point', 'run_example')
 
     def test_drain_replans_after_every_completion_and_stops_on_native_running(self):
-        results = [dict(phase='completed', completed=1, candidates=3),
-                   dict(phase='completed', completed=1, candidates=2),
-                   dict(phase='native-running', completed=0, candidates=1)]
+        results = [dict(phase='completed', completed=1, candidates=3), dict(phase='completed', completed=1, candidates=2), dict(phase='native-running', completed=0, candidates=1)]
         with patch.object(gc, 'reconcile', side_effect=results) as reconcile:
             result = gc.drain(self.kube, fixed_policy(), self.path, execute=True)
         self.assertEqual(reconcile.call_count, 3)
@@ -327,8 +309,7 @@ class CleanupTests(unittest.TestCase):
         def items(path, **selectors):
             values = original(path, **selectors)
             if path.endswith('/snapshots'):
-                values += [{**copy.deepcopy(values[0]), 'metadata': dict(name='small-point', uid='small-uid',
-                            labels={'fugue.pro/backup-run': 'small_run'})}]
+                values += [{**copy.deepcopy(values[0]), 'metadata': dict(name='small-point', uid='small-uid', labels={'fugue.pro/backup-run': 'small_run'})}]
             return values
         self.kube.items = items
         self.kube.ledger += [{**row(), 'run': 'small_run', 'snapshot': 'small-point', 'id': 'small-artifact'}]
@@ -344,14 +325,10 @@ class CleanupTests(unittest.TestCase):
         original['maxOperationsPerPass'] = 1
         from scripts.test_plan_longhorn_snapshot_recovery import SnapshotReviewTests
         c = SnapshotReviewTests().fixed_config()
-        c.update(ledgerNamespace='platform', ledgerPrimary='db-1', ledgerPrimaryUID='pod-uid',
-                 coordinationNamespace='platform', targetType='control-plane-db')
+        c.update(ledgerNamespace='platform', ledgerPrimary='db-1', ledgerPrimaryUID='pod-uid', coordinationNamespace='platform', targetType='control-plane-db')
         digest = hashlib.sha256(gc.canonical(original).encode()).hexdigest()
         r = gc.Recovery(None, c, gc.approval(original, c), self.path)
-        self.kube.records = [dict(metadata=dict(name=r.operation, namespace='platform'), data=dict(
-            cleanup_policy_sha256=digest, **{'receipt.json': json.dumps(dict(phase='native-running')),
-             'declaration.json': json.dumps(c), 'approval.json': json.dumps(gc.approval(original, c)),
-             'cleanup_policy.json': json.dumps(original)}))]
+        self.kube.records = [dict(metadata=dict(name=r.operation, namespace='platform'), data=dict(cleanup_policy_sha256=digest, **{'receipt.json': json.dumps(dict(phase='native-running')), 'declaration.json': json.dumps(c), 'approval.json': json.dumps(gc.approval(original, c)), 'cleanup_policy.json': json.dumps(original)}))]
         with patch.object(gc.Recovery, 'run') as run, patch.object(gc, 'observe') as observe:
             gc.reconcile(self.kube, p, self.path, execute=True)
         run.assert_called_once()
@@ -367,8 +344,7 @@ class CleanupWorkflowTests(unittest.TestCase):
         self.assertIn("github.event_name == 'push'", cleanup)
         self.assertNotIn('--apply', cleanup)
         group = re.search(r'concurrency: \{group: ([^,}]+)', cleanup).group(1)
-        shared = [block for block in blocks if re.search(
-            r'concurrency: \{group: ' + re.escape(group) + r'[,}]', block)]
+        shared = [block for block in blocks if re.search(r'concurrency: \{group: ' + re.escape(group) + r'[,}]', block)]
         self.assertGreaterEqual(len(shared), 2)
         for block in shared:
             with self.subTest(job=block.splitlines()[0].strip()):

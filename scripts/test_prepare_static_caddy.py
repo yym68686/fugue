@@ -19,11 +19,7 @@ class DependencyPatchIsolation(unittest.TestCase):
             source.write_text("before\n")
             patches = repo / "patches"
             patches.mkdir()
-            (patches / "001.patch").write_text(
-                "diff --git a/modules/fixture b/modules/fixture\n"
-                "--- a/modules/fixture\n+++ b/modules/fixture\n"
-                "@@ -1 +1 @@\n-before\n+after\n"
-            )
+            (patches / "001.patch").write_text("diff --git a/modules/fixture b/modules/fixture\n" "--- a/modules/fixture\n+++ b/modules/fixture\n" "@@ -1 +1 @@\n-before\n+after\n")
             apply_patches(target, patches)
             self.assertEqual(source.read_text(), "after\n")
             self.assertEqual((repo / "modules" / "fixture").read_text(), "enclosing tree\n")
@@ -38,11 +34,7 @@ class DependencyPatchIsolation(unittest.TestCase):
             patches.mkdir()
             outside = root / "outside"
             outside.write_text("preserved\n")
-            (patches / "001.patch").write_text(
-                "diff --git a/../outside b/../outside\n"
-                "--- a/../outside\n+++ b/../outside\n"
-                "@@ -1 +1 @@\n-preserved\n+changed\n"
-            )
+            (patches / "001.patch").write_text("diff --git a/../outside b/../outside\n" "--- a/../outside\n+++ b/../outside\n" "@@ -1 +1 @@\n-preserved\n+changed\n")
             with self.assertRaises(subprocess.CalledProcessError):
                 apply_patches(target, patches)
             self.assertEqual(outside.read_text(), "preserved\n")

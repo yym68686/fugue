@@ -13,16 +13,7 @@ JOURNAL = "4251b360-f1e6-4abc-9000-4ae344ae6501"
 LATER_JOURNAL = "4251b360-f1e6-4abc-9000-4ae344ae6502"
 ROLE = "fugue_observation_passive_acl_fixture"
 SCHEMA_OWNER = "fugue_passive_acl_schema_fixture"
-CONFIG = {
-    "schema": "fugue.observation-worker-database/v1",
-    "namespace": "fixture",
-    "cluster": "example",
-    "clusterUID": UID,
-    "systemID": "123456789012345678",
-    "database": "fugue_passive_acl_test",
-    "role": ROLE,
-    "secret": "fixture-credential",
-}
+CONFIG = {"schema": "fugue.observation-worker-database/v1", "namespace": "fixture", "cluster": "example", "clusterUID": UID, "systemID": "123456789012345678", "database": "fugue_passive_acl_test", "role": ROLE, "secret": "fixture-credential"}
 
 
 class ComparisonAccessTest(unittest.TestCase):
@@ -30,12 +21,7 @@ class ComparisonAccessTest(unittest.TestCase):
         for enabled, verb, direction in ((True, "GRANT", "TO"), (False, "REVOKE", "FROM")):
             sql = comparison_access_sql(Provision(CONFIG), UID, JOURNAL, enabled=enabled)
             self.assertEqual([line for line in sql.splitlines() if line.startswith(("GRANT ", "REVOKE "))],
-                             ([f"GRANT USAGE ON SCHEMA fugue_passive_asn TO {ROLE};"] if enabled else []) + [
-                f"{verb} EXECUTE ON FUNCTION fugue_passive_asn.owner_v1(), fugue_passive_asn.route_inventory_v1(), "
-                "fugue_passive_asn.client_mapping_v1(), fugue_passive_asn.dns_candidates_v1(text), "
-                "fugue_passive_asn.classification_witness_v1(), "
-                f"fugue_passive_asn.classification_samples_v1(text[],text,timestamptz) {direction} {ROLE};"
-            ] + ([] if enabled else [f"REVOKE USAGE ON SCHEMA fugue_passive_asn FROM {ROLE};"]))
+                             ([f"GRANT USAGE ON SCHEMA fugue_passive_asn TO {ROLE};"] if enabled else []) + [f"{verb} EXECUTE ON FUNCTION fugue_passive_asn.owner_v1(), fugue_passive_asn.route_inventory_v1(), " "fugue_passive_asn.client_mapping_v1(), fugue_passive_asn.dns_candidates_v1(text), " "fugue_passive_asn.classification_witness_v1(), " f"fugue_passive_asn.classification_samples_v1(text[],text,timestamptz) {direction} {ROLE};"] + ([] if enabled else [f"REVOKE USAGE ON SCHEMA fugue_passive_asn FROM {ROLE};"]))
         for uid, journal, enabled in ((UID, JOURNAL, "true"), ("invalid", JOURNAL, True), (UID, "invalid", True)):
             with self.assertRaises(ProvisionError):
                 comparison_access_sql(Provision(CONFIG), uid, journal, enabled=enabled)
@@ -50,8 +36,7 @@ class ComparisonAccessTest(unittest.TestCase):
         self.assertFalse(host.query and host.query != "sslmode=disable")
 
         def run(sql, *, ok=True):
-            result = subprocess.run(["psql", "-XAtqw", "-v", "ON_ERROR_STOP=1", dsn],
-                                    input=sql, capture_output=True, text=True, timeout=10)
+            result = subprocess.run(["psql", "-XAtqw", "-v", "ON_ERROR_STOP=1", dsn], input=sql, capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode == 0, ok, result.stderr)
             return result.stdout.strip() if ok else result.stderr
 
@@ -74,15 +59,9 @@ CREATE TABLE fugue_passive_asn.comparison_trial_acl (
 CREATE UNIQUE INDEX comparison_trial_acl_one_open ON fugue_passive_asn.comparison_trial_acl (reader_role) WHERE NOT closed;
 CREATE FUNCTION fugue_passive_asn.owner_v1() RETURNS text LANGUAGE sql SECURITY DEFINER
   SET search_path = pg_catalog AS $$ SELECT owner FROM public.fugue_meta $$;
-""" + "\n".join(
-            f"CREATE FUNCTION fugue_passive_asn.{name} RETURNS text LANGUAGE sql SECURITY DEFINER "
-            "SET search_path = pg_catalog AS $$ SELECT 'fixture'::text $$;"
-            for name in (*READ_FUNCTIONS[1:], "save_checkpoint_v1(text)", "samples_v1()")
-        ) + "\nREVOKE ALL ON ALL FUNCTIONS IN SCHEMA fugue_passive_asn FROM PUBLIC;\n" +
+""" + "\n".join(f"CREATE FUNCTION fugue_passive_asn.{name} RETURNS text LANGUAGE sql SECURITY DEFINER " "SET search_path = pg_catalog AS $$ SELECT 'fixture'::text $$;" for name in (*READ_FUNCTIONS[1:], "save_checkpoint_v1(text)", "samples_v1()")) + "\nREVOKE ALL ON ALL FUNCTIONS IN SCHEMA fugue_passive_asn FROM PUBLIC;\n" +
             f"ALTER SCHEMA fugue_passive_asn OWNER TO {SCHEMA_OWNER};\n"
-            f"ALTER TABLE fugue_passive_asn.comparison_trial_acl OWNER TO {SCHEMA_OWNER};\n" + "\n".join(
-                f"ALTER FUNCTION fugue_passive_asn.{name} OWNER TO {SCHEMA_OWNER};" for name in READ_FUNCTIONS
-            ))
+            f"ALTER TABLE fugue_passive_asn.comparison_trial_acl OWNER TO {SCHEMA_OWNER};\n" + "\n".join(f"ALTER FUNCTION fugue_passive_asn.{name} OWNER TO {SCHEMA_OWNER};" for name in READ_FUNCTIONS))
         config = {**CONFIG, "systemID": run("SELECT system_identifier FROM pg_control_system();")}
         class LocalProvision(Provision):
             def sql(self, primary, sql):
@@ -136,12 +115,7 @@ CREATE FUNCTION fugue_passive_asn.owner_v1() RETURNS text LANGUAGE sql SECURITY 
             self.assertIn("another Passive ASN comparison owns", run(revoke, ok=False))
             self.assertEqual(observe_access(provision, primary), "api")
             self.assertEqual(run(f"SET ROLE {ROLE}; SELECT fugue_passive_asn.owner_v1();"), "api")
-            for statement in ("SELECT * FROM fugue_passive_asn.inventory",
-                              "SELECT * FROM fugue_passive_asn.comparison_trial_acl",
-                              "SELECT * FROM public.fugue_edge_network_samples",
-                              "UPDATE public.fugue_meta SET owner='observation-worker'",
-                              "SELECT fugue_passive_asn.save_checkpoint_v1('{}')",
-                              "SELECT fugue_passive_asn.samples_v1()"):
+            for statement in ("SELECT * FROM fugue_passive_asn.inventory", "SELECT * FROM fugue_passive_asn.comparison_trial_acl", "SELECT * FROM public.fugue_edge_network_samples", "UPDATE public.fugue_meta SET owner='observation-worker'", "SELECT fugue_passive_asn.save_checkpoint_v1('{}')", "SELECT fugue_passive_asn.samples_v1()"):
                 self.assertIn("permission denied", run(f"SET ROLE {ROLE}; {statement};", ok=False))
             run(f"GRANT UPDATE(id) ON public.fugue_edge_network_samples TO {ROLE};")
             with self.assertRaisesRegex(ProvisionError, "permissions or API custody"):

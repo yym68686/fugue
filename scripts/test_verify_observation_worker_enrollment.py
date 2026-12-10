@@ -13,18 +13,13 @@ class EnrollmentOnlyVerificationTest(TestCase):
     def setUp(self):
         self.standby = standby_manifest()
         self.helper_image = "ghcr.io/yym68686/fugue-observation-identity@sha256:" + "a" * 64
-        self.options = {"renewer_image": self.helper_image, "trust": "fugue-observation-identity-r1",
-                        "origin": "https://fugue-observation-identity.fugue-system.svc:8443"}
+        self.options = {"renewer_image": self.helper_image, "trust": "fugue-observation-identity-r1", "origin": "https://fugue-observation-identity.fugue-system.svc:8443"}
         self.rendered = wiring.prepare(self.standby, **self.options)
         self.template = next(obj for obj in self.rendered["items"] if obj["kind"] == "Deployment")["spec"]["template"]
 
     def test_manifest_changes_only_the_declared_enrollment_wiring(self):
         self.assertEqual(verify.verify_manifest(self.standby, self.rendered, self.helper_image), self.template)
-        for changed in (
-            wiring.prepare(self.standby, **self.options, with_inventory=True),
-            wiring.prepare(self.standby, **{**self.options, "trust": "outside-roots"}),
-            {**self.rendered, "items": self.rendered["items"] + [{"kind": "Role"}]},
-        ):
+        for changed in (wiring.prepare(self.standby, **self.options, with_inventory=True), wiring.prepare(self.standby, **{**self.options, "trust": "outside-roots"}), {**self.rendered, "items": self.rendered["items"] + [{"kind": "Role"}]},):
             with self.assertRaises(ProvisionError):
                 verify.verify_manifest(self.standby, changed, self.helper_image)
         with self.assertRaises(ProvisionError):
@@ -73,39 +68,24 @@ class EnrollmentOnlyVerificationTest(TestCase):
             return "ghcr.io/yym68686/fugue-observation-worker@sha256:" + char * 64
 
         def target(char):
-            return {"present": True, "configSha": char * 40, "ociRevision": char * 40,
-                    "manifestSha": char * 40, "imageRef": image(char)}
+            return {"present": True, "configSha": char * 40, "ociRevision": char * 40, "manifestSha": char * 40, "imageRef": image(char)}
 
-        intent = {"supersedesFailedConfigSha": "f" * 40, "expectedPreviousPresent": True,
-                  "expectedPreviousConfigSha": "a" * 40, "expectedPreviousManifestSha": "a" * 40,
-                  "expectedPreviousOciRevision": "a" * 40, "expectedPreviousImageDigest": image("a").split("@")[1]}
+        intent = {"supersedesFailedConfigSha": "f" * 40, "expectedPreviousPresent": True, "expectedPreviousConfigSha": "a" * 40, "expectedPreviousManifestSha": "a" * 40, "expectedPreviousOciRevision": "a" * 40, "expectedPreviousImageDigest": image("a").split("@")[1]}
         release = {"worker": {"revision": "a" * 40, "image": image("a"), "workloadUID": "worker-uid"}}
         common = {"apiVersion": "release.fugue.dev/v2", "component": "observation-worker", "configSha": "f" * 40}
         plan_digest = "sha256:" + "c" * 64
-        execution = {**common, "kind": "DeclarativeComponentExecutionPlan", "planDigest": plan_digest,
-                     "forward": target("f"), "lkg": target("a"), "prewrite": {"uid": "worker-uid"}}
-        terminal = {**common, "kind": "DeclarativeComponentExecutionResult", "executionPlanDigest": plan_digest,
-                    "status": "recovery-required", "reason": "lkg-unproven", "failureClass": "forward_convergence",
-                    "forwardApplyCount": 1, "lkgApplyCount": 1}
+        execution = {**common, "kind": "DeclarativeComponentExecutionPlan", "planDigest": plan_digest, "forward": target("f"), "lkg": target("a"), "prewrite": {"uid": "worker-uid"}}
+        terminal = {**common, "kind": "DeclarativeComponentExecutionResult", "executionPlanDigest": plan_digest, "status": "recovery-required", "reason": "lkg-unproven", "failureClass": "forward_convergence", "forwardApplyCount": 1, "lkgApplyCount": 1}
 
         def load(prepared, outcome, *, altered=False):
             prepared_raw, outcome_raw = (json.dumps(v).encode() for v in (prepared, outcome))
-            recovery = {"schema": "fugue.observation-worker.enrollment-recovery/v1",
-                        "failedRun": "123456", "failedAttempt": "1",
-                        "executionArtifactSha256": sha256(prepared_raw).hexdigest(),
-                        "terminalArtifactSha256": sha256(outcome_raw).hexdigest()}
+            recovery = {"schema": "fugue.observation-worker.enrollment-recovery/v1", "failedRun": "123456", "failedAttempt": "1", "executionArtifactSha256": sha256(prepared_raw).hexdigest(), "terminalArtifactSha256": sha256(outcome_raw).hexdigest()}
             if altered:
                 outcome_raw += b"\n"
             return verify.failed_worker_from_receipts(recovery, prepared_raw, outcome_raw, intent, release)
 
         self.assertEqual(load(execution, terminal)["image"], image("f"))
-        for rejected in (
-            ({**execution, "lkg": target("f")}, terminal),
-            ({**execution, "prewrite": {"uid": "other"}}, terminal),
-            (execution, {**terminal, "executionPlanDigest": "sha256:" + "d" * 64}),
-            (execution, {**terminal, "status": "verified"}),
-            (execution, {**terminal, "forwardApplyCount": 0}),
-        ):
+        for rejected in (({**execution, "lkg": target("f")}, terminal), ({**execution, "prewrite": {"uid": "other"}}, terminal), (execution, {**terminal, "executionPlanDigest": "sha256:" + "d" * 64}), (execution, {**terminal, "status": "verified"}), (execution, {**terminal, "forwardApplyCount": 0}),):
             with self.assertRaises(ProvisionError):
                 load(*rejected)
         with self.assertRaisesRegex(ProvisionError, "reviewed Actions artifacts"):
@@ -125,14 +105,8 @@ fugue_passive_asn_shadow_backends{role="dns",state="read"} 0.000000
 fugue_passive_asn_shadow_backends{role="dns",state="wire_verified"} 0.000000
 fugue_passive_asn_shadow_backends{role="dns",state="asn_verified"} 0.000000
 '''
-        self.assertEqual(verify.read_enrollment_metrics(raw, 131, expect_usable=False),
-                         {"credentialUsable": False, "checkedAt": 100, "collectionEnabled": False})
-        self.assertTrue(verify.read_enrollment_metrics(raw.replace("credential_usable 0", "credential_usable 1"), 101,
-                                                       expect_usable=True)["credentialUsable"])
-        for unsafe, now in (
-            (raw, 166), (raw, 94), (raw + raw, 131), (raw.replace("enrollment_only", "complete"), 131),
-            (raw.replace('state="expected"} 0', 'state="expected"} 1'), 131),
-            (raw.replace("credential_usable 0", "credential_usable 1"), 131),
-        ):
+        self.assertEqual(verify.read_enrollment_metrics(raw, 131, expect_usable=False), {"credentialUsable": False, "checkedAt": 100, "collectionEnabled": False})
+        self.assertTrue(verify.read_enrollment_metrics(raw.replace("credential_usable 0", "credential_usable 1"), 101, expect_usable=True)["credentialUsable"])
+        for unsafe, now in ((raw, 166), (raw, 94), (raw + raw, 131), (raw.replace("enrollment_only", "complete"), 131), (raw.replace('state="expected"} 0', 'state="expected"} 1'), 131), (raw.replace("credential_usable 0", "credential_usable 1"), 131),):
             with self.subTest(now=now), self.assertRaises(ProvisionError):
                 verify.read_enrollment_metrics(unsafe, now, expect_usable=False)

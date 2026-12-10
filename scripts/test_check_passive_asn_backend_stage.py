@@ -21,11 +21,9 @@ class BackendStageTest(unittest.TestCase):
         spec = next(obj for obj in proposed["items"] if obj["kind"] == "DaemonSet")["spec"]["template"]["spec"]
         dns, renewer = spec["containers"]
         self.assertIn({"name": "FUGUE_DNS_PLATFORM_ACME_PUBLIC_KEY", "value": reader["publicKey"]}, dns["env"])
-        self.assertEqual([v["configMap"] for v in spec["volumes"] if v["name"] == stage.ACME_VOLUME], [{
-            "name": reader["configMap"], "optional": True, "items": [{"key": stage.ACME_KEY, "path": stage.ACME_KEY}]}])
+        self.assertEqual([v["configMap"] for v in spec["volumes"] if v["name"] == stage.ACME_VOLUME], [{"name": reader["configMap"], "optional": True, "items": [{"key": stage.ACME_KEY, "path": stage.ACME_KEY}]}])
         self.assertNotIn(stage.ACME_VOLUME, {m["name"] for m in renewer["volumeMounts"]})
-        self.assertEqual([o for o in baseline["items"] if o["kind"] != "DaemonSet"],
-                         [o for o in proposed["items"] if o["kind"] != "DaemonSet"])
+        self.assertEqual([o for o in baseline["items"] if o["kind"] != "DaemonSet"], [o for o in proposed["items"] if o["kind"] != "DaemonSet"])
         for invalid in ({**with_reader, "role": "front"}, {**with_reader, "platformACMEReader": {**reader, "publicKey": "not-a-key"}}):
             with self.assertRaisesRegex(ValueError, "isolated platform ACME"):
                 stage.load_declaration(invalid)
@@ -40,16 +38,9 @@ class BackendStageTest(unittest.TestCase):
     def test_acme_projection_must_not_share_active_objects_or_signer(self):
         reader = {"configMap": "standby-map", "publicKey": "public-key"}
         incumbent = {"workload": "current", "workload_uid": "current-uid", "config_map": "current-map"}
-        config = {"schema": "fugue.platform-acme-readers/v1", "namespace": "system",
-                  "public_key": "public-key", "readers": [incumbent]}
+        config = {"schema": "fugue.platform-acme-readers/v1", "namespace": "system", "public_key": "public-key", "readers": [incumbent]}
         stage.verify_acme_standby(reader, config, "system", "standby", "other-uid", {"items": []})
-        for row, active, existing in [
-            ({**reader, "publicKey": "other-key"}, config, {"items": []}),
-            ({**reader, "configMap": incumbent["config_map"]}, config, {"items": []}),
-            (reader, {**config, "readers": [{**incumbent, "workload_uid": "other-uid"}]}, {"items": []}),
-            (reader, config, {"items": [{}]}),
-            (reader, config, {"items": [], "metadata": {"continue": "token"}}),
-        ]:
+        for row, active, existing in [({**reader, "publicKey": "other-key"}, config, {"items": []}), ({**reader, "configMap": incumbent["config_map"]}, config, {"items": []}), (reader, {**config, "readers": [{**incumbent, "workload_uid": "other-uid"}]}, {"items": []}), (reader, config, {"items": [{}]}), (reader, config, {"items": [], "metadata": {"continue": "token"}})]:
             with self.assertRaisesRegex(ValueError, "unused private projection"):
                 stage.verify_acme_standby(row, active, "system", "standby", "other-uid", existing)
 
@@ -73,24 +64,15 @@ class BackendStageTest(unittest.TestCase):
             account["metadata"]["uid"] = "fixture-account"
         daemonset = deepcopy(base)
         daemonset["metadata"].update(uid="fixture-daemonset", generation=4)
-        daemonset["status"] = {"observedGeneration": 4, "desiredNumberScheduled": 1,
-                               "numberReady": 1, "updatedNumberScheduled": 1}
-        pods = [{"metadata": {"namespace": namespace, "labels": labels, "ownerReferences": [
-                    {"kind": "DaemonSet", "name": base["metadata"]["name"], "uid": "fixture-daemonset", "controller": True}]},
-                 "spec": {}, "status": {"conditions": [{"type": "Ready", "status": "True"}]}}]
+        daemonset["status"] = {"observedGeneration": 4, "desiredNumberScheduled": 1, "numberReady": 1, "updatedNumberScheduled": 1}
+        pods = [{"metadata": {"namespace": namespace, "labels": labels, "ownerReferences": [{"kind": "DaemonSet", "name": base["metadata"]["name"], "uid": "fixture-daemonset", "controller": True}]}, "spec": {}, "status": {"conditions": [{"type": "Ready", "status": "True"}]}}]
         revision = "a" * 40
         image = "ghcr.io/yym68686/fugue-observation-identity@sha256:" + "b" * 64
-        issuer = {"kind": "Deployment", "metadata": {"name": stage.ISSUER, "namespace": namespace, "uid": "fixture-issuer", "generation": 2,
-                               "annotations": {"fugue.pro/production-config-sha": revision}},
+        issuer = {"kind": "Deployment", "metadata": {"name": stage.ISSUER, "namespace": namespace, "uid": "fixture-issuer", "generation": 2, "annotations": {"fugue.pro/production-config-sha": revision}},
                   "status": {"observedGeneration": 2, "replicas": 1, "readyReplicas": 1, "updatedReplicas": 1},
-                  "spec": {"template": {"spec": {
-                      "containers": [{"name": "observation-identity", "image": image}],
-                      "volumes": [{"name": "bindings", "configMap": {"name": stage.enrollment.WORKER_V2_BINDINGS}}],
-                  }}}}
-        trust = {"kind": "ConfigMap", "metadata": {"name": stage.TRUST, "namespace": namespace, "uid": "fixture-trust"},
-                 "immutable": True, "data": {key: "-----BEGIN CERTIFICATE-----" for key in ("diagnostic-ca.crt", "issuer-tls-ca.crt")}}
-        declaration = {"schema": "fugue.passive-asn-backend-stage/v1", "role": role,
-                       "issuerRevision": revision, "renewerImage": image}
+                  "spec": {"template": {"spec": {"containers": [{"name": "observation-identity", "image": image}], "volumes": [{"name": "bindings", "configMap": {"name": stage.enrollment.WORKER_V2_BINDINGS}}]}}}}
+        trust = {"kind": "ConfigMap", "metadata": {"name": stage.TRUST, "namespace": namespace, "uid": "fixture-trust"}, "immutable": True, "data": {key: "-----BEGIN CERTIFICATE-----" for key in ("diagnostic-ca.crt", "issuer-tls-ca.crt")}}
+        declaration = {"schema": "fugue.passive-asn-backend-stage/v1", "role": role, "issuerRevision": revision, "renewerImage": image}
         return previous, declaration, daemonset, pods, [], account, issuer, trust
 
     def test_only_reviewed_wiring_and_the_private_ingress_policy_are_allowed(self):
@@ -99,8 +81,7 @@ class BackendStageTest(unittest.TestCase):
                 previous, *state = self.fixture(role)
                 desired, evidence = stage.plan(previous, *state)
                 self.assertEqual(stage.verify(previous, desired, *state), evidence)
-                self.assertEqual([obj for obj in previous["items"] if obj["kind"] == "Service"],
-                                 [obj for obj in desired["items"] if obj["kind"] == "Service"])
+                self.assertEqual([obj for obj in previous["items"] if obj["kind"] == "Service"], [obj for obj in desired["items"] if obj["kind"] == "Service"])
                 account = next(obj for obj in desired["items"] if obj["kind"] == "ServiceAccount")
                 self.assertFalse(account["automountServiceAccountToken"])
                 for kind in ("Service", "NetworkPolicy"):
@@ -115,8 +96,7 @@ class BackendStageTest(unittest.TestCase):
         bad["status"]["updatedReplicas"] = 0
         with self.assertRaisesRegex(ValueError, "verified deployed issuer"):
             stage.plan(previous, declaration, daemonset, pods, [], account, bad, trust)
-        existing = {"metadata": {"namespace": daemonset["metadata"]["namespace"]},
-                    "spec": {"podSelector": {}}}
+        existing = {"metadata": {"namespace": daemonset["metadata"]["namespace"]}, "spec": {"podSelector": {}}}
         with self.assertRaisesRegex(ValueError, "additive ingress"):
             stage.plan(previous, declaration, daemonset, pods, [existing], account, issuer, trust)
 
@@ -139,8 +119,7 @@ class BackendStageTest(unittest.TestCase):
         takeover = {**desired, "items": [*desired["items"], account]}
         with self.assertRaisesRegex(ValueError, "beyond the reviewed diagnostic wiring"):
             stage.verify(previous, takeover, declaration, ds, pods, policies, account, issuer, trust, binding)
-        for key, value in (("annotations", {"fugue.pro/front-workload-uid": "foreign"}),
-                           ("labels", {}), ("ownerReferences", [{}]), ("deletionTimestamp", "now")):
+        for key, value in (("annotations", {"fugue.pro/front-workload-uid": "foreign"}), ("labels", {}), ("ownerReferences", [{}]), ("deletionTimestamp", "now")):
             foreign = deepcopy(account)
             foreign["metadata"][key] = value
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, "existing Front account"):
@@ -179,8 +158,7 @@ class BackendStageTest(unittest.TestCase):
         pod["spec"] = deepcopy(spec)
 
         def verify(**overrides):
-            args = dict(previous=previous, forward=forward, declaration=declaration, daemonset=ds,
-                        pods=pods, account=account, default_account=default)
+            args = dict(previous=previous, forward=forward, declaration=declaration, daemonset=ds, pods=pods, account=account, default_account=default)
             return stage.verify_front_account_baseline(**{**args, **overrides})
 
         self.assertEqual(verify()["accountUID"], ADMISSION_UID)
@@ -191,8 +169,7 @@ class BackendStageTest(unittest.TestCase):
             verify(declaration={**declaration, "prestageAccountUID": "33333333-3333-3333-3333-333333333333"})
         with self.assertRaisesRegex(ValueError, "default rollback account"):
             verify(default_account={**default, "imagePullSecrets": [{"name": "test-secret"}]})
-        for overrides in ({"automountServiceAccountToken": True}, {"serviceAccountName": "different"},
-                          {"volumes": [{"name": "token", "projected": {"sources": [{"serviceAccountToken": {}}]}}]}):
+        for overrides in ({"automountServiceAccountToken": True}, {"serviceAccountName": "different"}, {"volumes": [{"name": "token", "projected": {"sources": [{"serviceAccountToken": {}}]}}]}):
             with self.subTest(overrides=overrides):
                 with self.assertRaisesRegex(ValueError, "not credential-free"):
                     verify(pods=[{**pod, "spec": {**pod["spec"], **overrides}}])
@@ -220,20 +197,15 @@ class BackendStageTest(unittest.TestCase):
         spec = issuer["spec"]["template"]["spec"]
         spec["containers"][0]["image"] = issuer_image
         spec["volumes"][0]["configMap"]["name"] = name
-        binding = {"kind": "ConfigMap", "immutable": True, "metadata": {
-            "name": name, "namespace": daemonset["metadata"]["namespace"], "uid": ADMISSION_UID}}
+        binding = {"kind": "ConfigMap", "immutable": True, "metadata": {"name": name, "namespace": daemonset["metadata"]["namespace"], "uid": ADMISSION_UID}}
         declaration.update(schema="fugue.passive-asn-backend-stage/v2", issuerImage=issuer_image)
         self.set_binding(binding, declaration, "other-dns", "other-daemonset")
         return previous, declaration, daemonset, pods, policies, account, issuer, trust, binding
 
     def set_binding(self, binding, declaration, workload, uid, service_account="other-dns"):
-        raw = json.dumps({"schema": "fugue.passive-asn-diagnostic-binding/v1", "bindings": [{
-            "namespace": binding["metadata"]["namespace"], "kind": "DaemonSet", "name": workload,
-            "uid": uid, "serviceAccount": service_account,
-        }]})
+        raw = json.dumps({"schema": "fugue.passive-asn-diagnostic-binding/v1", "bindings": [{"namespace": binding["metadata"]["namespace"], "kind": "DaemonSet", "name": workload, "uid": uid, "serviceAccount": service_account}]})
         binding["data"] = {"bindings.json": raw}
-        declaration["issuerBinding"] = {"name": binding["metadata"]["name"],
-                                        "sha256": hashlib.sha256(raw.encode()).hexdigest()}
+        declaration["issuerBinding"] = {"name": binding["metadata"]["name"], "sha256": hashlib.sha256(raw.encode()).hexdigest()}
 
     def test_stage_after_an_exact_issuer_admission_keeps_the_reviewed_renewer(self):
         previous, *state = self.admitted_fixture()
@@ -242,13 +214,11 @@ class BackendStageTest(unittest.TestCase):
         self.assertEqual(stage.verify(previous, desired, *state), evidence)
         target = next(row for row in desired["items"] if row["kind"] == "DaemonSet")
         containers = target["spec"]["template"]["spec"]["containers"]
-        self.assertEqual(next(c for c in containers if c["name"] == "diagnostic-renewer")["image"],
-                         state[0]["renewerImage"])
+        self.assertEqual(next(c for c in containers if c["name"] == "diagnostic-renewer")["image"], state[0]["renewerImage"])
 
     def test_comparison_binding_does_not_change_the_reviewed_backend_helper(self):
         _, declaration, *_ = self.admitted_fixture()
-        backends = {"schema": "fugue.passive-asn-backend-admission/v1",
-                    "bindingName": declaration["issuerBinding"]["name"], "renewerImage": declaration["renewerImage"]}
+        backends = {"schema": "fugue.passive-asn-backend-admission/v1", "bindingName": declaration["issuerBinding"]["name"], "renewerImage": declaration["renewerImage"]}
         stage.verify_reviewed_issuer(declaration, backends)
         name = stage.enrollment.WORKER_V2_BINDINGS + "-compare-1"
         declaration["issuerBinding"]["name"] = name
@@ -262,13 +232,10 @@ class BackendStageTest(unittest.TestCase):
 
     def test_rejects_binding_drift_or_an_already_admitted_backend(self):
         previous, *state, binding = self.admitted_fixture()
-        for invalid in (None, {**binding, "immutable": False},
-                        {**binding, "data": {"bindings.json": binding["data"]["bindings.json"] + "\n"}}):
+        for invalid in (None, {**binding, "immutable": False}, {**binding, "data": {"bindings.json": binding["data"]["bindings.json"] + "\n"}}):
             with self.subTest(binding=invalid), self.assertRaisesRegex(ValueError, "binding"):
                 stage.plan(previous, *state, invalid)
-        for name, uid, account in ((state[1]["metadata"]["name"], "old-uid", "other-dns"),
-                                   ("other-dns", state[1]["metadata"]["uid"], "other-dns"),
-                                   ("other-dns", "old-uid", state[1]["metadata"]["name"])):
+        for name, uid, account in ((state[1]["metadata"]["name"], "old-uid", "other-dns"), ("other-dns", state[1]["metadata"]["uid"], "other-dns"), ("other-dns", "old-uid", state[1]["metadata"]["name"])):
             self.set_binding(binding, state[0], name, uid, account)
             with self.assertRaisesRegex(ValueError, "already admitted"):
                 stage.plan(previous, *state, binding)
@@ -279,8 +246,7 @@ class BackendStageTest(unittest.TestCase):
                 previous, *state = self.fixture(role)
                 previous["items"] = [obj for obj in previous["items"] if obj["kind"] != "Service"]
                 desired, evidence = stage.plan(previous, *state)
-                self.assertEqual([obj["kind"] for obj in desired["items"]],
-                                 ["DaemonSet", "NetworkPolicy", "ServiceAccount"])
+                self.assertEqual([obj["kind"] for obj in desired["items"]], ["DaemonSet", "NetworkPolicy", "ServiceAccount"])
                 self.assertEqual(stage.verify(previous, desired, *state), evidence)
                 desired["items"][1:] = reversed(desired["items"][1:])
                 with self.assertRaisesRegex(ValueError, "beyond the reviewed diagnostic wiring"):

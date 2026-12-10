@@ -64,10 +64,7 @@ class PreviewProvisionTests(unittest.TestCase):
             self.fail("refusing non-disposable preview test target")
 
         def sql(body, address=dsn):
-            return subprocess.run(
-                ["psql", "-qXAtw", "-v", "ON_ERROR_STOP=1", address],
-                input=body, text=True, capture_output=True, check=False, timeout=15,
-            )
+            return subprocess.run(["psql", "-qXAtw", "-v", "ON_ERROR_STOP=1", address], input=body, text=True, capture_output=True, check=False, timeout=15)
 
         def ok(body, address=dsn):
             result = sql(body, address)
@@ -104,11 +101,8 @@ CREATE FUNCTION fugue_platform_ownership.put_route_checkpoint_v1() RETURNS void
   LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog
   AS $$INSERT INTO public.fugue_meta VALUES ('test', 'owned')$$;
 """)
-        install_sql = INSTALLER_SQL.read_text().split(
-            "CREATE FUNCTION fugue_platform_ownership.install_route_projection_v1(", 1,
-        )[1]
-        ok("CREATE FUNCTION fugue_platform_ownership.install_route_projection_v1(" + install_sql
-           + "\nREVOKE ALL ON ALL FUNCTIONS IN SCHEMA fugue_platform_ownership FROM PUBLIC;")
+        install_sql = INSTALLER_SQL.read_text().split("CREATE FUNCTION fugue_platform_ownership.install_route_projection_v1(", 1)[1]
+        ok("CREATE FUNCTION fugue_platform_ownership.install_route_projection_v1(" + install_sql + "\nREVOKE ALL ON ALL FUNCTIONS IN SCHEMA fugue_platform_ownership FROM PUBLIC;")
         self.assertEqual(ok(install), "1\n1")
         self.assertEqual(ok(run.role_sql(SECRET_UID, scram_verifier("b" * 64))), "1\n1")
         self.assertNotEqual(sql(run.role_sql("c" * 8 + "-cccc-cccc-cccc-" + "c" * 12, verifier)).returncode, 0)
@@ -138,12 +132,7 @@ REVOKE ALL ON FUNCTION fugue_platform_ownership.route_projection_install_source_
         self.assertEqual(ok(authorization_only), "1\n1")
         authorizer_dsn = urlunsplit(original._replace(netloc=f"{AUTHORIZER_ROLE}:{'a' * 64}@127.0.0.1:{original.port}"))
         self.assertEqual(ok("SHOW default_transaction_read_only;", authorizer_dsn), "on")
-        self.assertEqual(ok(
-            "BEGIN ISOLATION LEVEL REPEATABLE READ READ WRITE;"
-            "SELECT fugue_platform_ownership.authorize_route_projection_v1('absent',1,1,"
-            "decode(repeat('aa',32),'hex'),decode(repeat('bb',32),'hex'),decode(repeat('cc',32),'hex')); COMMIT;",
-            authorizer_dsn,
-        ), "f")
+        self.assertEqual(ok("BEGIN ISOLATION LEVEL REPEATABLE READ READ WRITE;" "SELECT fugue_platform_ownership.authorize_route_projection_v1('absent',1,1," "decode(repeat('aa',32),'hex'),decode(repeat('bb',32),'hex'),decode(repeat('cc',32),'hex')); COMMIT;", authorizer_dsn), "f")
         for query in ("SELECT * FROM public.fugue_platform_artifacts",
                       "SELECT * FROM fugue_platform_ownership.route_projection_install_intent",
                       "SELECT * FROM fugue_platform_ownership.route_projection_install_source_v1('absent',1,1)",
@@ -156,30 +145,18 @@ REVOKE ALL ON FUNCTION fugue_platform_ownership.route_projection_install_source_
                 self.assertIn("permission denied", refusal.stderr)
         installer_dsn = urlunsplit(original._replace(netloc=f"{INSTALLER_ROLE}:{'a' * 64}@127.0.0.1:{original.port}"))
         self.assertEqual(ok("SHOW default_transaction_read_only;", installer_dsn), "on")
-        self.assertEqual(ok(
-            "BEGIN ISOLATION LEVEL REPEATABLE READ READ WRITE;"
-            "SELECT fugue_platform_ownership.install_route_projection_v1("
-            "decode('7b7d','hex'),decode(repeat('11',64),'hex')); COMMIT;", installer_dsn,
-        ), "f")
-        ok("CREATE OR REPLACE FUNCTION fugue_platform_ownership.install_route_projection_v1("
-           "projection_body bytea, projection_signature bytea) RETURNS boolean LANGUAGE plpgsql "
-           "VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $$BEGIN RETURN false; END$$;")
+        self.assertEqual(ok("BEGIN ISOLATION LEVEL REPEATABLE READ READ WRITE;" "SELECT fugue_platform_ownership.install_route_projection_v1(" "decode('7b7d','hex'),decode(repeat('11',64),'hex')); COMMIT;", installer_dsn), "f")
+        ok("CREATE OR REPLACE FUNCTION fugue_platform_ownership.install_route_projection_v1(" "projection_body bytea, projection_signature bytea) RETURNS boolean LANGUAGE plpgsql " "VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $$BEGIN RETURN false; END$$;")
         self.assertNotEqual(sql(install_only).returncode, 0)
         ok("CREATE OR REPLACE FUNCTION fugue_platform_ownership.install_route_projection_v1(" + install_sql)
-        for query in ("SELECT * FROM public.fugue_meta",
-                      "SELECT * FROM fugue_platform_ownership.route_projection_install_intent",
-                      "SELECT fugue_platform_ownership.read_route_projection_v1()",
-                      "SELECT fugue_platform_ownership.preview_route_last_attempt_v1('test')",
-                      "SELECT fugue_platform_ownership.put_route_checkpoint_v1()"):
+        for query in ("SELECT * FROM public.fugue_meta", "SELECT * FROM fugue_platform_ownership.route_projection_install_intent", "SELECT fugue_platform_ownership.read_route_projection_v1()", "SELECT fugue_platform_ownership.preview_route_last_attempt_v1('test')", "SELECT fugue_platform_ownership.put_route_checkpoint_v1()"):
             with self.subTest(installer_query=query):
                 refusal = sql("SET default_transaction_read_only=off; " + query + ";", installer_dsn)
                 self.assertNotEqual(refusal.returncode, 0)
                 self.assertIn("permission denied", refusal.stderr)
         scoped = urlunsplit(original._replace(netloc=f"{ROLE}:{'a' * 64}@127.0.0.1:{original.port}"))
         self.assertEqual(ok("SHOW default_transaction_read_only;", scoped), "on")
-        self.assertEqual(ok("SELECT fugue_platform_ownership.read_route_projection_v1(), "
-                            "fugue_platform_ownership.preview_route_last_attempt_v1('test');", scoped),
-                         "projection|attempt")
+        self.assertEqual(ok("SELECT fugue_platform_ownership.read_route_projection_v1(), " "fugue_platform_ownership.preview_route_last_attempt_v1('test');", scoped), "projection|attempt")
         for query in ("SELECT * FROM public.fugue_meta",
                       "SELECT * FROM fugue_platform_ownership.route_projection",
                       "SELECT fugue_platform_ownership.read_route_node_v1('test')",
@@ -196,15 +173,10 @@ REVOKE ALL ON FUNCTION fugue_platform_ownership.route_projection_install_source_
         # a re-run never silently widens or corrects existing custody.
         for extra, restore in (
             ("GRANT SELECT ON public.fugue_meta TO PUBLIC", "REVOKE SELECT ON public.fugue_meta FROM PUBLIC"),
-            ("GRANT EXECUTE ON FUNCTION fugue_platform_ownership.read_route_node_v1(text) TO PUBLIC",
-             "REVOKE EXECUTE ON FUNCTION fugue_platform_ownership.read_route_node_v1(text) FROM PUBLIC"),
-            ("GRANT EXECUTE ON FUNCTION fugue_platform_ownership.read_route_projection_v1() TO PUBLIC",
-             "REVOKE EXECUTE ON FUNCTION fugue_platform_ownership.read_route_projection_v1() FROM PUBLIC"),
-            ("CREATE OR REPLACE FUNCTION fugue_input_safety.zero_temp_v1() RETURNS void "
-             "LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $$BEGIN NULL; END$$",
-             ZERO_TEMP_SQL.read_text()),
-            ("INSERT INTO fugue_platform_ownership.writer VALUES ('offline-recovery')",
-             "DELETE FROM fugue_platform_ownership.writer"),
+            ("GRANT EXECUTE ON FUNCTION fugue_platform_ownership.read_route_node_v1(text) TO PUBLIC", "REVOKE EXECUTE ON FUNCTION fugue_platform_ownership.read_route_node_v1(text) FROM PUBLIC"),
+            ("GRANT EXECUTE ON FUNCTION fugue_platform_ownership.read_route_projection_v1() TO PUBLIC", "REVOKE EXECUTE ON FUNCTION fugue_platform_ownership.read_route_projection_v1() FROM PUBLIC"),
+            ("CREATE OR REPLACE FUNCTION fugue_input_safety.zero_temp_v1() RETURNS void " "LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $$BEGIN NULL; END$$", ZERO_TEMP_SQL.read_text()),
+            ("INSERT INTO fugue_platform_ownership.writer VALUES ('offline-recovery')", "DELETE FROM fugue_platform_ownership.writer"),
         ):
             ok(extra)
             self.assertNotEqual(sql(install).returncode, 0)
@@ -218,10 +190,7 @@ REVOKE ALL ON FUNCTION fugue_platform_ownership.route_projection_install_source_
     def test_capability_list_does_not_include_node_or_writer(self):
         self.assertEqual(SIGNATURES, ("read_route_projection_v1()", "preview_route_last_attempt_v1(text)"))
         self.assertEqual(INSTALLER_SIGNATURES, ("install_route_projection_v1(bytea,bytea)",))
-        self.assertEqual(AUTHORIZER_SIGNATURES, (
-            "read_route_projection_authorization_v1(text,bigint,bigint)",
-            "authorize_route_projection_v1(text,bigint,bigint,bytea,bytea,bytea)",
-        ))
+        self.assertEqual(AUTHORIZER_SIGNATURES, ("read_route_projection_authorization_v1(text,bigint,bigint)", "authorize_route_projection_v1(text,bigint,bigint,bytea,bytea,bytea)"))
 
 
 @unittest.skipUnless(shutil.which("git") and shutil.which("jq"), "Git and jq required for release selection")
@@ -249,12 +218,8 @@ class ReleaseSelectionTests(unittest.TestCase):
             def select(releases=(), pinned=None, accepted=True):
                 plan.write_text(json.dumps({"releases": releases}))
                 output.write_text("")
-                env = {**os.environ, "BASE_SHA": base, "GITHUB_SHA": pinned or git("rev-parse", "HEAD"),
-                       "GITHUB_OUTPUT": str(output), "PLAN": str(plan), "PYTHONPATH": str(source)}
-                result = subprocess.run(
-                    ["bash", str(source / "scripts/guardian_route_preview_database_release.sh"), "select"],
-                    cwd=repo, env=env, text=True, capture_output=True, timeout=10,
-                )
+                env = {**os.environ, "BASE_SHA": base, "GITHUB_SHA": pinned or git("rev-parse", "HEAD"), "GITHUB_OUTPUT": str(output), "PLAN": str(plan), "PYTHONPATH": str(source)}
+                result = subprocess.run(["bash", str(source / "scripts/guardian_route_preview_database_release.sh"), "select"], cwd=repo, env=env, text=True, capture_output=True, timeout=10)
                 if accepted:
                     self.assertEqual(result.returncode, 0, result.stderr)
                 return result.returncode, output.read_text().strip()
@@ -285,9 +250,7 @@ class ReleaseSelectionTests(unittest.TestCase):
             git("commit", "--amend", "--no-edit")
             self.assertEqual(select(), (0, "selected=true"))
             baseline = declarations / "api-route-recovery-baseline.json"
-            baseline.write_text(json.dumps({"schema": BASELINE_SCHEMA, "revision": "a" * 40,
-                                            "image": "ghcr.io/yym68686/fugue-api@sha256:" + "b" * 64,
-                                            "request": 1}))
+            baseline.write_text(json.dumps({"schema": BASELINE_SCHEMA, "revision": "a" * 40, "image": "ghcr.io/yym68686/fugue-api@sha256:" + "b" * 64, "request": 1}))
             git("add", "deploy")
             git("commit", "--amend", "--no-edit")
             self.assertNotEqual(select(accepted=False)[0], 0)

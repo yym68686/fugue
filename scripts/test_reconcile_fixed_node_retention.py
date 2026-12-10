@@ -10,15 +10,11 @@ from scripts import reconcile_fixed_node_retention as retention
 class RetentionTests(unittest.TestCase):
     def fixture(self):
         selector = {'app.kubernetes.io/component': 'fixed-front', 'app.kubernetes.io/managed-by': 'front-owner'}
-        config = {'schema': 'fugue.fixed-node-retention/v1', 'generation': 1, 'expected_previous_digest': '',
-                  'namespace': 'system', 'state_configmap': 'retention', 'owner_manager': 'front-owner', 'pod_selector': selector,
-                  'nodes': [{'id': 'node-a', 'uid': '11111111-1111-1111-1111-111111111111', 'reason': 'quota_exhausted', 'expected_recovery_date': '2020-01-01'}]}
-        pod = {'metadata': {'name': 'pending', 'uid': 'pending-uid', 'resourceVersion': '10', 'labels': copy.deepcopy(selector),
-                            'ownerReferences': [{'kind': 'ReplicaSet', 'name': 'replica', 'uid': 'replica-uid', 'controller': True}]},
+        config = {'schema': 'fugue.fixed-node-retention/v1', 'generation': 1, 'expected_previous_digest': '', 'namespace': 'system', 'state_configmap': 'retention', 'owner_manager': 'front-owner', 'pod_selector': selector, 'nodes': [{'id': 'node-a', 'uid': '11111111-1111-1111-1111-111111111111', 'reason': 'quota_exhausted', 'expected_recovery_date': '2020-01-01'}]}
+        pod = {'metadata': {'name': 'pending', 'uid': 'pending-uid', 'resourceVersion': '10', 'labels': copy.deepcopy(selector), 'ownerReferences': [{'kind': 'ReplicaSet', 'name': 'replica', 'uid': 'replica-uid', 'controller': True}]},
                'spec': {'nodeName': 'node-a', 'tolerations': [{'key': key, 'operator': 'Exists', 'effect': 'NoExecute', 'tolerationSeconds': 300} for key in sorted(retention.TAINTS)]},
                'status': {'phase': 'Pending'}}
-        deployment = {'metadata': {'name': 'fixed-front', 'uid': 'deployment-uid', 'resourceVersion': '20', 'labels': copy.deepcopy(selector)},
-                      'spec': {'template': {'metadata': {'labels': copy.deepcopy(selector)}, 'spec': {'nodeName': 'node-a', 'tolerations': [{'operator': 'Exists', 'effect': 'NoSchedule'}]}}}}
+        deployment = {'metadata': {'name': 'fixed-front', 'uid': 'deployment-uid', 'resourceVersion': '20', 'labels': copy.deepcopy(selector)}, 'spec': {'template': {'metadata': {'labels': copy.deepcopy(selector)}, 'spec': {'nodeName': 'node-a', 'tolerations': [{'operator': 'Exists', 'effect': 'NoSchedule'}]}}}}
         state = {'pod': pod, 'deployment': deployment, 'ready': False, 'configmap': None}
         writes = []
         def kube(arguments, value=None):

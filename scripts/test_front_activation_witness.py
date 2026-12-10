@@ -24,28 +24,15 @@ def fixtures():
         image = "registry.example.test/edge@sha256:" + pin * 64
         return {
             "metadata": {"name": "front-" + pin, "uid": uid, "namespace": profile["namespace"]},
-            "spec": {"nodeName": profile["node"], "containers": [{"name": "edge-front", "image": image,
-                     "volumeMounts": [{"name": "activation", "mountPath": witness.DIRECTORY, "readOnly": True}]}],
-                     "volumes": [{"name": "activation", "hostPath": {
-                         "path": "/var/lib/fugue/edge-owned/" + profile["group"] + "/front", "type": "Directory"}}]},
-            "status": {"containerStatuses": [{"name": "edge-front", "containerID": "containerd://" + pin,
-                       "restartCount": 1, "imageID": image, "state": {"running": {"startedAt": "2026-11-01T00:00:00Z"}}}]},
+            "spec": {"nodeName": profile["node"], "containers": [{"name": "edge-front", "image": image, "volumeMounts": [{"name": "activation", "mountPath": witness.DIRECTORY, "readOnly": True}]}], "volumes": [{"name": "activation", "hostPath": {"path": "/var/lib/fugue/edge-owned/" + profile["group"] + "/front", "type": "Directory"}}]},
+            "status": {"containerStatuses": [{"name": "edge-front", "containerID": "containerd://" + pin, "restartCount": 1, "imageID": image, "state": {"running": {"startedAt": "2026-11-01T00:00:00Z"}}}]},
         }
 
     old, candidate = pod(OLD, "a"), pod(NEW, "b")
     job = witness.job(profile, old, candidate)
-    activation = {"schema": "edge-front-group-activation/v1", "edge_group_id": profile["group"], "generation": 2,
-                  "active_slot": "a", "previous_slot": "b", "bundle_generation": "test-bundle",
-                  "worker_source_commit": "e" * 40, "worker_image_digest": "sha256:" + "f" * 64,
-                  "authority": "edge-control", "operation": "promote", "reason": "Test activated bundle",
-                  "updated_at": "2026-11-01T00:00:00Z"}
-    reader = {"metadata": {"namespace": profile["namespace"], "labels": {witness.LABEL: "true"},
-                           "ownerReferences": [{"apiVersion": "batch/v1", "kind": "Job", "name": JOB_NAME,
-                                                "uid": JOB, "controller": True}]},
-              "spec": copy.deepcopy(job["spec"]["template"]["spec"]), "status": {"phase": "Succeeded",
-                         "containerStatuses": [{"name": witness.CONTAINER, "restartCount": 0,
-                           "imageID": candidate["spec"]["containers"][0]["image"],
-                           "state": {"terminated": {"exitCode": 0, "message": json.dumps(activation)}}}]}}
+    activation = {"schema": "edge-front-group-activation/v1", "edge_group_id": profile["group"], "generation": 2, "active_slot": "a", "previous_slot": "b", "bundle_generation": "test-bundle", "worker_source_commit": "e" * 40, "worker_image_digest": "sha256:" + "f" * 64, "authority": "edge-control", "operation": "promote", "reason": "Test activated bundle", "updated_at": "2026-11-01T00:00:00Z"}
+    reader = {"metadata": {"namespace": profile["namespace"], "labels": {witness.LABEL: "true"}, "ownerReferences": [{"apiVersion": "batch/v1", "kind": "Job", "name": JOB_NAME, "uid": JOB, "controller": True}]},
+              "spec": copy.deepcopy(job["spec"]["template"]["spec"]), "status": {"phase": "Succeeded", "containerStatuses": [{"name": witness.CONTAINER, "restartCount": 0, "imageID": candidate["spec"]["containers"][0]["image"], "state": {"terminated": {"exitCode": 0, "message": json.dumps(activation)}}}]}}
     return config, old, candidate, reader, activation
 
 
@@ -62,8 +49,7 @@ class ActivationWitnessTest(unittest.TestCase):
         pod = job["spec"]["template"]["spec"]
         self.assertEqual(pod["nodeName"], profile["node"])
         self.assertFalse(pod["automountServiceAccountToken"])
-        self.assertEqual(pod["volumes"], [{"name": "activation", "hostPath": {
-            "path": "/var/lib/fugue/edge-owned/group-a/front/activation.json", "type": "File"}}])
+        self.assertEqual(pod["volumes"], [{"name": "activation", "hostPath": {"path": "/var/lib/fugue/edge-owned/group-a/front/activation.json", "type": "File"}}])
         container = pod["containers"][0]
         self.assertTrue(container["volumeMounts"][0]["readOnly"])
         self.assertEqual(container["imagePullPolicy"], "Never")
@@ -136,8 +122,7 @@ class ActivationWitnessTest(unittest.TestCase):
     def test_capture_uses_job_uid_and_requires_both_processes_to_agree(self):
         config, old, candidate, reader, activation = fixtures()
         profile = config["observation"]
-        created = SimpleNamespace(stdout=json.dumps({"metadata": {
-            "uid": JOB, "name": JOB_NAME, "namespace": profile["namespace"], "labels": {witness.LABEL: "true"}}}))
+        created = SimpleNamespace(stdout=json.dumps({"metadata": {"uid": JOB, "name": JOB_NAME, "namespace": profile["namespace"], "labels": {witness.LABEL: "true"}}}))
         with patch.object(witness.subprocess, "run", return_value=created) as run, \
                 patch.object(witness.front, "read", return_value={"items": [reader]}) as read, \
                 patch.object(witness.front, "require_activation_ready") as ready, \
@@ -169,8 +154,6 @@ class ActivationWitnessTest(unittest.TestCase):
             self.assertEqual(replacement.compare_activation(config, old, candidate), activation)
             capture.assert_called_once_with(config["observation"], old, candidate)
             legacy.assert_not_called()
-        for changed in (dict(config, candidateAuthority="node-worker-v1"),
-                        dict(config, activationEvidence="readyz"),
-                        dict(config, observation=dict(config["observation"], samples=6))):
+        for changed in (dict(config, candidateAuthority="node-worker-v1"), dict(config, activationEvidence="readyz"), dict(config, observation=dict(config["observation"], samples=6))):
             with self.assertRaises(ValueError):
                 replacement.validate(changed)

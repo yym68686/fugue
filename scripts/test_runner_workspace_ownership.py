@@ -81,8 +81,7 @@ class RunnerWorkspaceOwnershipTests(unittest.TestCase):
                         self.assertEqual('retained content', (destination / '.git/worktrees/fixture/generated').read_text())
             if not changes:
                 self.assertEqual('preserve', untouched.read_text())
-                self.assertTrue(all((workspace / rel / 'generated').read_text() == 'retained content'
-                                    for rel in ['scripts/__pycache__', '.git/worktrees/fixture']))
+                self.assertTrue(all((workspace / rel / 'generated').read_text() == 'retained content' for rel in ['scripts/__pycache__', '.git/worktrees/fixture']))
 
     def test_bounded_metadata_audit(self):
         for scenario in ['root', 'owned', 'symlink', 'hardlink', 'foreign', 'wrong path']:

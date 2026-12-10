@@ -8,26 +8,18 @@ from scripts.provision_observation_worker_database import ProvisionError
 from scripts.verify_observation_writer_handoff import RELEASE_SCHEMA, load_release, verify_workload
 
 
-WORKER = {"deployment": "worker-test", "container": "worker", "image": "registry.example/worker@sha256:" + "1" * 64,
-          "revision": "a" * 40, "replicas": 1}
-TEMPLATE = {"metadata": {"annotations": {"fugue.pro/oci-revision": WORKER["revision"]}},
-            "spec": {"containers": [{"name": "worker", "image": WORKER["image"]}]}}
+WORKER = {"deployment": "worker-test", "container": "worker", "image": "registry.example/worker@sha256:" + "1" * 64, "revision": "a" * 40, "replicas": 1}
+TEMPLATE = {"metadata": {"annotations": {"fugue.pro/oci-revision": WORKER["revision"]}}, "spec": {"containers": [{"name": "worker", "image": WORKER["image"]}]}}
 
 
 class FakeProvision:
     def __init__(self):
         selector = {"matchLabels": {"app": "worker-test"}}
-        self.deployment = {"metadata": {"uid": "deployment-uid", "generation": 3},
-                           "spec": {"replicas": 1, "template": TEMPLATE, "selector": selector},
-                           "status": {"observedGeneration": 3, "replicas": 1, "updatedReplicas": 1,
-                                      "readyReplicas": 1, "availableReplicas": 1}}
-        self.replica_sets = [{"metadata": {"uid": "replica-uid", "ownerReferences": [
-            {"kind": "Deployment", "uid": "deployment-uid", "controller": True}]}}]
+        self.deployment = {"metadata": {"uid": "deployment-uid", "generation": 3}, "spec": {"replicas": 1, "template": TEMPLATE, "selector": selector}, "status": {"observedGeneration": 3, "replicas": 1, "updatedReplicas": 1, "readyReplicas": 1, "availableReplicas": 1}}
+        self.replica_sets = [{"metadata": {"uid": "replica-uid", "ownerReferences": [{"kind": "Deployment", "uid": "deployment-uid", "controller": True}]}}]
         self.pods = [copy.deepcopy(TEMPLATE)]
-        self.pods[0]["metadata"].update(name="worker-pod", uid="pod-uid", ownerReferences=[
-            {"kind": "ReplicaSet", "uid": "replica-uid", "controller": True}])
-        self.pods[0]["status"] = {"phase": "Running", "conditions": [{"type": "Ready", "status": "True"}],
-                                  "containerStatuses": [{"name": "worker", "ready": True, "imageID": "runtime-id"}]}
+        self.pods[0]["metadata"].update(name="worker-pod", uid="pod-uid", ownerReferences=[{"kind": "ReplicaSet", "uid": "replica-uid", "controller": True}])
+        self.pods[0]["status"] = {"phase": "Running", "conditions": [{"type": "Ready", "status": "True"}], "containerStatuses": [{"name": "worker", "ready": True, "imageID": "runtime-id"}]}
 
     def get(self, kind, name):
         assert kind == "deployment" and name == WORKER["deployment"]
@@ -68,8 +60,7 @@ class PreflightTests(unittest.TestCase):
         provision.get.return_value = {"spec": {"selector": {"matchLabels": {"app": "test-metrics"}}}}
         def query(*args):
             if args[:2] == ("get", "pods"):
-                return json.dumps({"items": [{"metadata": {"name": "metrics-pod"},
-                                             "status": {"conditions": [{"type": "Ready", "status": "True"}]}}]})
+                return json.dumps({"items": [{"metadata": {"name": "metrics-pod"}, "status": {"conditions": [{"type": "Ready", "status": "True"}]}}]})
             self.assertTrue(args[2].startswith("/api/v1/namespaces/test-system/pods/metrics-pod:9090/proxy/api/v1/query?"))
             return json.dumps({"status": "success", "data": {"result": [{"metric": {"pod": "old-pod"}}]}})
         provision.kube.side_effect = query
@@ -92,8 +83,7 @@ class PreflightTests(unittest.TestCase):
         with self.assertRaisesRegex(ProvisionError, "new committed watermark"):
             verify_committed_progress(provision, release, primary, previous, 100, wait_seconds=0)
         metrics.return_value = "fugue_edge_quality_rollup_last_success_timestamp_seconds 102.000000\n"
-        self.assertEqual("worker-uid", verify_committed_progress(
-            provision, release, primary, previous, 100, wait_seconds=0)["podUID"])
+        self.assertEqual("worker-uid", verify_committed_progress(provision, release, primary, previous, 100, wait_seconds=0)["podUID"])
         observe.return_value = {"owner": "worker", **previous}
         with self.assertRaisesRegex(ProvisionError, "new committed watermark"):
             verify_committed_progress(provision, release, primary, previous, 100, wait_seconds=0)

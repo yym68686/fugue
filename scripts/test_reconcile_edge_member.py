@@ -16,13 +16,9 @@ import base64
 
 
 def fixture():
-    state = {'schema': 'edge-front-group-activation/v1', 'edge_group_id': 'group-a', 'generation': 10,
-             'active_slot': 'b', 'previous_slot': 'a', 'bundle_generation': 'bundle.p10.r1',
-             'worker_source_commit': 'a' * 40, 'worker_image_digest': 'sha256:' + 'b' * 64,
-             'authority': 'edge-control', 'operation': 'promote', 'reason': 'Committed group promotion', 'updated_at': '2026-01-01T00:00:00Z'}
+    state = {'schema': 'edge-front-group-activation/v1', 'edge_group_id': 'group-a', 'generation': 10, 'active_slot': 'b', 'previous_slot': 'a', 'bundle_generation': 'bundle.p10.r1', 'worker_source_commit': 'a' * 40, 'worker_image_digest': 'sha256:' + 'b' * 64, 'authority': 'edge-control', 'operation': 'promote', 'reason': 'Committed group promotion', 'updated_at': '2026-01-01T00:00:00Z'}
     previous = dict(state, generation=3, active_slot='a', previous_slot='b')
-    authority = dict(groupId='group-a', currentFrontGeneration=10, currentWorkerSlot='b', currentWorkerSourceSha='a'*40,
-                     currentWorkerImageDigest='sha256:'+'b'*64, currentBundleGeneration='bundle.p10.r1', currentRecordDigest='sha256:'+'c'*64)
+    authority = dict(groupId='group-a', currentFrontGeneration=10, currentWorkerSlot='b', currentWorkerSourceSha='a'*40, currentWorkerImageDigest='sha256:'+'b'*64, currentBundleGeneration='bundle.p10.r1', currentRecordDigest='sha256:'+'c'*64)
     config = dict(schema='fugue.edge-member-recovery/v1', namespace='system', component='edge-worker-a', group='group-a', node='node-returned',
                   front='front-returned', frontUID='front-uid', worker='worker-returned', workerUID='worker-uid', referenceFront='front-reference', referenceFrontUID='reference-front-uid',
                   referenceWorker='worker-reference', referenceWorkerUID='reference-worker-uid', authorityUID='authority-uid', authorityRecord=authority['currentRecordDigest'],
@@ -37,20 +33,14 @@ def inactive_fixture():
     images = dict(edge='registry.example.test/worker@' + target['worker_image_digest'], caddy='registry.example.test/caddy@sha256:' + 'd' * 64)
     def worker(name, uid, node):
         containers = [dict(name=k, image=v, ports=[dict(name='https-slot', protocol='TCP', containerPort=28443)] if k == 'caddy' else []) for k, v in images.items()]
-        return dict(metadata=dict(name=name, uid=uid, namespace=c['namespace'], resourceVersion='1',
-                    labels={'fugue.io/edge-group-id': c['group'], 'fugue.io/edge-slot': 'b'},
-                    annotations={'fugue.pro/source-commit': target['worker_source_commit']},
-                    ownerReferences=[dict(kind='DaemonSet', name='workers-b', uid='workload-uid', controller=True)]),
-                    spec=dict(nodeName=node, containers=containers), status=dict(phase='Running', podIP='10.0.0.1',
-                    containerStatuses=[dict(name=k, ready=True, imageID=v, state=dict(running={'startedAt':'2026-01-01T00:00:00Z'})) for k,v in images.items()]))
+        return dict(metadata=dict(name=name, uid=uid, namespace=c['namespace'], resourceVersion='1', labels={'fugue.io/edge-group-id': c['group'], 'fugue.io/edge-slot': 'b'}, annotations={'fugue.pro/source-commit': target['worker_source_commit']}, ownerReferences=[dict(kind='DaemonSet', name='workers-b', uid='workload-uid', controller=True)]),
+                    spec=dict(nodeName=node, containers=containers), status=dict(phase='Running', podIP='10.0.0.1', containerStatuses=[dict(name=k, ready=True, imageID=v, state=dict(running={'startedAt':'2026-01-01T00:00:00Z'})) for k,v in images.items()]))
     reference = worker(c['referenceWorker'], c['referenceWorkerUID'], 'node-reference')
     old = worker(c['worker'], c['workerUID'], c['node'])
     old['metadata']['annotations']['fugue.pro/source-commit'] = 'f' * 40
     old['spec']['containers'][0]['image'] = 'registry.example.test/worker@sha256:' + 'e' * 64
     old['status']['containerStatuses'][0]['imageID'] = old['spec']['containers'][0]['image']
-    ds = dict(metadata=dict(name='workers-b', uid='workload-uid', namespace=c['namespace']),
-              spec=dict(updateStrategy=dict(type='OnDelete'), template=dict(metadata=copy.deepcopy(reference['metadata']),
-                   spec=dict(containers=copy.deepcopy(reference['spec']['containers']), nodeSelector={'role': 'edge'}))))
+    ds = dict(metadata=dict(name='workers-b', uid='workload-uid', namespace=c['namespace']), spec=dict(updateStrategy=dict(type='OnDelete'), template=dict(metadata=copy.deepcopy(reference['metadata']), spec=dict(containers=copy.deepcopy(reference['spec']['containers']), nodeSelector={'role': 'edge'}))))
     node = dict(metadata=dict(name=c['node'], uid='node-uid', labels={'role': 'edge'}), spec={})
     return c, ds, node, target, previous, old, reference
 
@@ -81,32 +71,23 @@ class MemberRecoveryTest(unittest.TestCase):
     @staticmethod
     def standby_fixture():
         c, a, target, prev = fixture()
-        prev.update(generation=11, rollback_of_generation=10, operation='rollback',
-                    worker_source_commit='f'*40, worker_image_digest='sha256:'+'e'*64)
-        a.update(previousFrontGeneration=9, previousRecordDigest='sha256:'+'d'*64,
-                 previousWorkerSlot='a', previousWorkerSourceSha=prev['worker_source_commit'],
-                 previousWorkerImageDigest=prev['worker_image_digest'], previousBundleGeneration='bundle.p8.r1')
+        prev.update(generation=11, rollback_of_generation=10, operation='rollback', worker_source_commit='f'*40, worker_image_digest='sha256:'+'e'*64)
+        a.update(previousFrontGeneration=9, previousRecordDigest='sha256:'+'d'*64, previousWorkerSlot='a', previousWorkerSourceSha=prev['worker_source_commit'], previousWorkerImageDigest=prev['worker_image_digest'], previousBundleGeneration='bundle.p8.r1')
         c.update(schema=STANDBY_ONLY, nodeUID='10000000-0000-0000-0000-000000000000', previousState=copy.deepcopy(prev))
         return c, a, target, prev
 
     def test_standby_uses_only_preparation_and_requires_stable_real_proofs(self):
         c, _, target, prev = self.standby_fixture()
         def pod(key, node, names):
-            return dict(metadata=dict(uid=c[key+'UID'], namespace=c['namespace'], labels={'fugue.io/edge-group-id':c['group']}),
-                        spec=dict(nodeName=node), status=dict(phase='Running', podIP='10.0.0.1',
-                        containerStatuses=[dict(name=n, containerID=key+'-'+n, ready=True,
-                                             restartCount=0, state=dict(running=dict(startedAt='time'))) for n in names]))
+            return dict(metadata=dict(uid=c[key+'UID'], namespace=c['namespace'], labels={'fugue.io/edge-group-id':c['group']}), spec=dict(nodeName=node), status=dict(phase='Running', podIP='10.0.0.1', containerStatuses=[dict(name=n, containerID=key+'-'+n, ready=True, restartCount=0, state=dict(running=dict(startedAt='time'))) for n in names]))
         class Fake:
             def __init__(self, fault):
                 self.config=c
                 self.fault=fault
                 self.events=[]
-                self.pods={c[key]:pod(key, node, names) for key,node,names in (
-                    ('worker',c['node'],['edge','caddy']),('referenceWorker','ref',['edge','caddy']),
-                    ('front',c['node'],['edge-front']),('referenceFront','ref',['edge-front']))}
+                self.pods={c[key]:pod(key, node, names) for key,node,names in (('worker',c['node'],['edge','caddy']),('referenceWorker','ref',['edge','caddy']), ('front',c['node'],['edge-front']),('referenceFront','ref',['edge-front']))}
             def snapshot(self):
-                return ({'metadata':{'resourceVersion':'5'}}, target, prev, canonical(prev),
-                        self.pods[c['worker']], self.pods[c['referenceWorker']])
+                return ({'metadata':{'resourceVersion':'5'}}, target, prev, canonical(prev), self.pods[c['worker']], self.pods[c['referenceWorker']])
             def get(self, kind, key):
                 if kind=='node': return {'metadata':{'uid':c['nodeUID']}}
                 p=copy.deepcopy(self.pods[key])
@@ -115,8 +96,7 @@ class MemberRecoveryTest(unittest.TestCase):
                 return p
             def health(self, name, *args):
                 if name==c['worker']:
-                    return dict(healthy=True,status='ok',bundle_version='v',caddy_applied_version='v',
-                                edge_group_id=c['group'],bundle_valid_until=(now()+dt.timedelta(seconds=120)).isoformat())
+                    return dict(healthy=True,status='ok',bundle_version='v',caddy_applied_version='v', edge_group_id=c['group'],bundle_valid_until=(now()+dt.timedelta(seconds=120)).isoformat())
                 st=prev if name==c['front'] else target
                 return dict(st,status='ok',route_authority='edge-control',activation_generation=st['generation'])
             @contextlib.contextmanager
@@ -133,11 +113,7 @@ class MemberRecoveryTest(unittest.TestCase):
             def prepare(self, previous, t):
                 self.events.append('prepare')
                 start=now()-dt.timedelta(seconds=120 if self.fault=='expired' else 1)
-                return dict(schema='edge-worker-publication-preparation/v1',previous=previous,
-                            target_slot='a' if self.fault=='slot' else t['active_slot'],
-                            bundle_generation=t['bundle_generation'],worker_source_commit=t['worker_source_commit'],
-                            worker_image_digest=t['worker_image_digest'],created_at=start.isoformat(),
-                            expires_at=(start+dt.timedelta(seconds=90)).isoformat())
+                return dict(schema='edge-worker-publication-preparation/v1',previous=previous, target_slot='a' if self.fault=='slot' else t['active_slot'], bundle_generation=t['bundle_generation'],worker_source_commit=t['worker_source_commit'], worker_image_digest=t['worker_image_digest'],created_at=start.isoformat(), expires_at=(start+dt.timedelta(seconds=90)).isoformat())
         for fault in ('', 'preview', 'busy', 'expired', 'slot', 'restart', 'route'):
             f=Fake(fault)
             receipts=[]
@@ -196,19 +172,16 @@ class MemberRecoveryTest(unittest.TestCase):
     def test_read_only_serving_front_cannot_be_the_activation_writer(self):
         c, _, _, _ = fixture()
         mount = dict(name='state', mountPath='/var/lib/fugue-edge-front')
-        pod = dict(spec=dict(containers=[dict(name='edge-front', volumeMounts=[mount])],
-                             volumes=[dict(name='state', hostPath={'path': '/var/lib/group/front'})]))
+        pod = dict(spec=dict(containers=[dict(name='edge-front', volumeMounts=[mount])], volumes=[dict(name='state', hostPath={'path': '/var/lib/group/front'})]))
         require_activation_writer(pod, c['activationPath'])
         for field, value in [('readOnly', True), ('subPath', 'other'), ('name', 'unknown')]:
             with self.assertRaisesRegex(ValueError, 'writable host activation'):
-                require_activation_writer(dict(spec=dict(pod['spec'], containers=[
-                    dict(name='edge-front', volumeMounts=[dict(mount, **{field: value})])])), c['activationPath'])
+                require_activation_writer(dict(spec=dict(pod['spec'], containers=[dict(name='edge-front', volumeMounts=[dict(mount, **{field: value})])])), c['activationPath'])
 
     def test_retained_worker_is_compared_to_current_front_not_inactive_listener(self):
         c, _, _, _ = fixture()
         c['retainedPrevious'] = True
-        baseline = dict(digest='digest', traffic={'release_id': 'signed-full'}, app_traffic='app-proof',
-                        version='active-version', edge='node-reference', group=c['group'])
+        baseline = dict(digest='digest', traffic={'release_id': 'signed-full'}, app_traffic='app-proof', version='active-version', edge='node-reference', group=c['group'])
         subject = dict(baseline, version='prepared-version', edge=c['node'])
         health = {'caddy_applied_version': 'prepared-version'}
         worker = {'status': {'podIP': '10.0.0.1'}}
@@ -216,8 +189,7 @@ class MemberRecoveryTest(unittest.TestCase):
         with patch('scripts.reconcile_edge_member.proof', side_effect=[baseline, subject, baseline] * 2) as probe:
             self.assertEqual(len(verify_pair(c, worker, reference, health)), 2)
             self.assertEqual(probe.call_args_list[0].args, ('10.0.0.2', 443, c['probes'][0], False))
-        for changed in [dict(subject, digest='wrong'), dict(subject, traffic={}), dict(subject, app_traffic='wrong'),
-                        dict(subject, edge='foreign'), dict(subject, group='foreign'), dict(subject, version='not-applied')]:
+        for changed in [dict(subject, digest='wrong'), dict(subject, traffic={}), dict(subject, app_traffic='wrong'), dict(subject, edge='foreign'), dict(subject, group='foreign'), dict(subject, version='not-applied')]:
             with patch('scripts.reconcile_edge_member.proof', side_effect=[baseline, changed, baseline]):
                 with self.assertRaises(ValueError):
                     verify_pair(c, worker, reference, health)
@@ -231,8 +203,7 @@ class MemberRecoveryTest(unittest.TestCase):
 
     def test_check_requires_full_idle_front_inventory(self):
         require_idle_front({'count': 1, 'active': [{'slot': 'b'}]}, 'a')
-        for inputs in [{'count': 1, 'active': [{'slot': 'a'}]}, {'count': 1, 'active': []},
-                       {'count': True, 'active': [{'slot': 'b'}]}, {'count': 1, 'active': [{'slot': ''}]}]:
+        for inputs in [{'count': 1, 'active': [{'slot': 'a'}]}, {'count': 1, 'active': []}, {'count': True, 'active': [{'slot': 'b'}]}, {'count': 1, 'active': [{'slot': ''}]}]:
             with self.assertRaises(ValueError):
                 require_idle_front(inputs, 'a')
 
@@ -274,8 +245,7 @@ class MemberRecoveryTest(unittest.TestCase):
         replacement['metadata'].update(name='worker-replacement', uid='replacement-uid')
         replacement['spec']['nodeName'] = c['node']
         owner = dict(metadata=dict(resourceVersion='1'))
-        lease = dict(metadata=dict(name='release-lease', uid='lease-uid', resourceVersion='1'),
-                     spec=dict(renewTime=now().isoformat(), leaseDurationSeconds=120))
+        lease = dict(metadata=dict(name='release-lease', uid='lease-uid', resourceVersion='1'), spec=dict(renewTime=now().isoformat(), leaseDurationSeconds=120))
         class FakeRecovery(Recovery):
             def __init__(self):
                 super().__init__(copy.deepcopy(c))
@@ -318,10 +288,7 @@ class MemberRecoveryTest(unittest.TestCase):
         args=fixture()
         validate(*args)
         changed=list(copy.deepcopy(args));changed[3]=dict(changed[2],updated_at='2026-01-02T00:00:00Z');validate(*changed)
-        for change in [lambda a:a[1].update(currentFrontGeneration=11), lambda a:a[3].update(generation=2),
-                       lambda a:a[2].update(worker_image_digest='sha256:'+'d'*64), lambda a:a[2].update(operation='initialize'),
-                       lambda a:a[0].update(workerPort=18443), lambda a:a[0].update(probes=[]),
-                       lambda a:a[0].update(arbitraryPath='/tmp/other')]:
+        for change in [lambda a:a[1].update(currentFrontGeneration=11), lambda a:a[3].update(generation=2), lambda a:a[2].update(worker_image_digest='sha256:'+'d'*64), lambda a:a[2].update(operation='initialize'), lambda a:a[0].update(workerPort=18443), lambda a:a[0].update(probes=[]), lambda a:a[0].update(arbitraryPath='/tmp/other')]:
             a=copy.deepcopy(fixture());change(a)
             with self.assertRaises(ValueError):validate(*a)
 

@@ -16,11 +16,7 @@ class StoragePolicyTest(unittest.TestCase):
         before = manifest(base)['data']['policy.json']
         self.assertEqual(base['storageLifecycle']['mode'], 'audit')
         self.assertEqual(json.loads(manifest(base)['data']['storage-lifecycle.json']), base['storageLifecycle'])
-        for key, value in [('mode', 'enforce'), ('mode', True), ('version', True), ('history_days', 6),
-                           ('minimum_verified_versions', 2), ('source_page_rows', 129), ('interval_seconds', 299),
-                           ('unused_upload_hours', 23), ('unreferenced_upload_days', 29),
-                           ('critical_free_percent', 15), ('effective_from', '2026-02-30T00:00:00Z'),
-                           ('effective_from', '2026-01-01'), ('tables', ['fugue_apps'])]:
+        for key, value in [('mode', 'enforce'), ('mode', True), ('version', True), ('history_days', 6), ('minimum_verified_versions', 2), ('source_page_rows', 129), ('interval_seconds', 299), ('unused_upload_hours', 23), ('unreferenced_upload_days', 29), ('critical_free_percent', 15), ('effective_from', '2026-02-30T00:00:00Z'), ('effective_from', '2026-01-01'), ('tables', ['fugue_apps'])]:
             changed = copy.deepcopy(base)
             changed['storageLifecycle'][key] = value
             with self.assertRaises(ValueError, msg=key):
@@ -30,9 +26,7 @@ class StoragePolicyTest(unittest.TestCase):
         self.assertEqual(manifest(base)['data']['policy.json'], before)
 
     def test_standalone_publisher_gates_before_dry_run_or_apply(self):
-        document = {"namespace": "control", "name": "storage-policy", "policy": {"version": 1, "compiler_input_chunks": True, "checkpoint_pages": True, "database_max_open": 24, "database_max_idle": 8, "database_idle_seconds": 60},
-                    "compilerInputSeparated": {"version": 1, "enabled": True},
-                    "artifactContentReferences": {"version": 1, "enabled": True}}
+        document = {"namespace": "control", "name": "storage-policy", "policy": {"version": 1, "compiler_input_chunks": True, "checkpoint_pages": True, "database_max_open": 24, "database_max_idle": 8, "database_idle_seconds": 60}, "compilerInputSeparated": {"version": 1, "enabled": True}, "artifactContentReferences": {"version": 1, "enabled": True}}
         script = Path(__file__).resolve().with_name('publish_storage_policy.py')
         real_import = builtins.__import__
         def standalone_import(name, *args, **kwargs):
@@ -43,9 +37,7 @@ class StoragePolicyTest(unittest.TestCase):
             argv = [str(script), 'policy.json'] + (['--apply'] if apply else [])
             with patch.object(sys, 'argv', argv), patch.object(Path, 'read_text', return_value=json.dumps(document)), patch('subprocess.run') as run, patch('builtins.__import__', side_effect=standalone_import):
                 runpy.run_path(str(script), run_name='__main__')
-            self.assertEqual([call.args[0] for call in run.call_args_list[:2]], [
-                ['python3', '-m', 'scripts.compiler_input_storage'],
-                ['python3', '-m', 'scripts.artifact_content_storage']])
+            self.assertEqual([call.args[0] for call in run.call_args_list[:2]], [['python3', '-m', 'scripts.compiler_input_storage'], ['python3', '-m', 'scripts.artifact_content_storage']])
             self.assertEqual(run.call_args_list[1].kwargs, {'check': True, 'timeout': 90})
             command = run.call_args_list[2].args[0]
             self.assertEqual(command[0:2], ['kubectl', 'apply'])
@@ -118,8 +110,7 @@ class StoragePolicyTest(unittest.TestCase):
     def test_retention_cannot_select_business_tables_or_remove_minimum_history(self):
         base = {"namespace": "control", "name": "storage-policy", "policy": {"version": 1, "compiler_input_chunks": False, "checkpoint_pages": False, "database_max_open": 0, "database_max_idle": 16, "database_idle_seconds": 300}}
         original = manifest(base)["data"]["policy.json"]
-        base["observationRetention"] = {"version": 1, "enabled": True, "interval_seconds": 30, "batch_rows": 500,
-            "heartbeat_days": 7, "heartbeat_rows_per_chain": 10000, "probe_days": 7, "probe_rows_per_table": 1000000}
+        base["observationRetention"] = {"version": 1, "enabled": True, "interval_seconds": 30, "batch_rows": 500, "heartbeat_days": 7, "heartbeat_rows_per_chain": 10000, "probe_days": 7, "probe_rows_per_table": 1000000}
         self.assertEqual(manifest(base)["data"]["policy.json"], original)
         self.assertIn("observation-retention.json", manifest(base)["data"])
         for key, value in (("tables", ["fugue_apps"]), ("probe_days", 1), ("heartbeat_days", 0), ("batch_rows", 1001), ("enabled", "true")):

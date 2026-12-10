@@ -12,12 +12,8 @@ class StorageAuditContinuityTest(unittest.TestCase):
         self.provision.credential.return_value = ("secret-uid", None)
         self.worker = ("new-worker", "worker-uid")
         self.api = [("new-api", "new-api-uid"), ("new-api-2", "new-api-uid-2")]
-        self.before = {"workerPod": list(self.worker), "primary": ["primary", "primary-uid"],
-                       "apiPods": [["old-api", "old-api-uid"]], "completedPasses": 3,
-                       "sampleAt": "2026-11-28T00:00:00+00:00"}
-        self.state = {"owner": "worker", "completedPasses": 4, "failed": False,
-                      "policyDigest": "policy", "samplePolicyDigest": "policy",
-                      "sampleAt": "2026-11-28T00:01:00+00:00", "activatedAt": "2026-11-27T23:59:00+00:00"}
+        self.before = {"workerPod": list(self.worker), "primary": ["primary", "primary-uid"], "apiPods": [["old-api", "old-api-uid"]], "completedPasses": 3, "sampleAt": "2026-11-28T00:00:00+00:00"}
+        self.state = {"owner": "worker", "completedPasses": 4, "failed": False, "policyDigest": "policy", "samplePolicyDigest": "policy", "sampleAt": "2026-11-28T00:01:00+00:00", "activatedAt": "2026-11-27T23:59:00+00:00"}
 
     def observe(self):
         with (patch.object(rollout, "verify_workload", return_value=("worker-deployment", 1, [self.worker])),
@@ -25,8 +21,7 @@ class StorageAuditContinuityTest(unittest.TestCase):
               patch.object(rollout, "activated_status", return_value=self.state),
               patch.object(rollout, "api_audit_metrics_retired", return_value=True),
               patch.object(rollout, "scrape_observed", return_value=True)):
-            return rollout.continuity(self.provision, {}, {}, {"worker": {}},
-                                      lambda: ("api-deployment", 2, self.api), self.before, wait_seconds=0)
+            return rollout.continuity(self.provision, {}, {}, {"worker": {}}, lambda: ("api-deployment", 2, self.api), self.before, wait_seconds=0)
 
     def test_new_api_with_same_worker_and_new_committed_pass(self):
         result = self.observe()
@@ -52,15 +47,9 @@ class StorageAuditContinuityTest(unittest.TestCase):
         repository = "ghcr.io/example/fugue-api"
         prior = "b" * 40
         candidate = "c" * 40
-        workload = {"deployment": "api", "container": "api", "replicas": 2,
-                    "revision": "a" * 40, "image": repository + "@sha256:" + "1" * 64}
-        intent = {"apiVersion": "release.fugue.dev/v2", "kind": "ProductionComponentIntent",
-                  "component": "api", "expectedPreviousPresent": True, "expectedPreviousOciRevision": prior,
-                  "expectedPreviousConfigSha": prior, "expectedPreviousManifestSha": prior,
-                  "expectedPreviousImageDigest": "sha256:" + "2" * 64}
-        receipt = {"apiVersion": intent["apiVersion"], "kind": "ImmutableComponentArtifactReceipt",
-                   "component": "api", "sourceSha": candidate, "configSha": candidate, "ociRevision": candidate,
-                   "immutableRef": repository + "@sha256:" + "3" * 64}
+        workload = {"deployment": "api", "container": "api", "replicas": 2, "revision": "a" * 40, "image": repository + "@sha256:" + "1" * 64}
+        intent = {"apiVersion": "release.fugue.dev/v2", "kind": "ProductionComponentIntent", "component": "api", "expectedPreviousPresent": True, "expectedPreviousOciRevision": prior, "expectedPreviousConfigSha": prior, "expectedPreviousManifestSha": prior, "expectedPreviousImageDigest": "sha256:" + "2" * 64}
+        receipt = {"apiVersion": intent["apiVersion"], "kind": "ImmutableComponentArtifactReceipt", "component": "api", "sourceSha": candidate, "configSha": candidate, "ociRevision": candidate, "immutableRef": repository + "@sha256:" + "3" * 64}
         before = rollout.api_target({"api": workload}, intent, None)
         self.assertEqual(before, {**workload, "revision": prior, "image": repository + "@sha256:" + "2" * 64})
         after = rollout.api_target({"api": workload}, intent, receipt)
